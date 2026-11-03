@@ -742,6 +742,17 @@ public sealed partial class RealPlayProbe
         // `SampleUiAndMusic` 在 B 端由 `ObserveReplica` 每两帧调一次；A 端此前只在 intro 阶段
         // （经 `SampleIntro`）调，所以战斗阶段的血条根本没有采样点。这里补上同一个出口。
         if (bossPresentationGorgunStage != "intro") BossPresentationGorgunSampleUiAndMusic();
+        // #84 N4「死亡镜头」：死亡阶段开始**之前**的每一帧也记一次 manual，用来排除
+        // 「更早就被接管」这一解释。只在本端、只在死亡前的阶段采。
+        if (bossPresentationGorgunStage != "death" && bossPresentationGorgunStage != "shatter")
+        {
+            try
+            {
+                CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+                if (camera != null && camera.ManualControl) bossPresentationGorgunPreDeathCameraManual = true;
+            }
+            catch (Exception) { }
+        }
     }
 
     // #84 N3：主机侧的身体剪辑读数（只读）。客机侧的对应物是 `bossPresentationGorgunReplicaClips`，
@@ -1078,6 +1089,10 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunDeathCameraManualFrame = -1;
     private bool bossPresentationGorgunDeathCameraManual;
     private bool bossPresentationGorgunDeathCameraLerped;
+    // 死亡阶段**之前**（入场/战斗/转阶段）是否已经出现过 manual 接管。
+    // 没有这个，`manualFrame == deathFrame` 分不清「kill cam 在判死那一帧接管」
+    // 与「更早就被接管了、只是死亡阶段第一帧才被采到」。
+    private bool bossPresentationGorgunPreDeathCameraManual;
 
     private void BossPresentationGorgunSampleDeath()
     {
@@ -2064,16 +2079,25 @@ public sealed partial class RealPlayProbe
             // `EndBossState(triggerKillCam:true)`（`decompiled/HealthHaver.cs:881-884`），
             // 后者再 `GameUIRoot.TriggerBossKillCam`（`:987-989`）→ `BossKillCam.TriggerSequence`
             // → `m_camera.SetManualControl(true)`（`decompiled/BossKillCam.cs:78-80`）。
-            // 所以主机这边「死亡期间镜头被接管」是有原生触发的，可以作判据。
-            // 客机侧不同（副本不走 Die），那半只发布事实、不判失败。
+            //
+            // **但实测表明这个夹具里 manual 早就是 true 了**：`preDeathManual=True`
+            // （窗口 `native84n4cam9`），也就是说在 death 阶段之前摄像机就已经被接管，
+            // 因此 `manualFrame == deathFrame` **不能**用来归因到 kill cam。
+            // 所以这条判据不再声称「是 kill cam 接管的」，只声称可观测的那件事：
+            // 死亡/碎裂期间镜头处于手动控制、且尸体留在可视矩形内。
+            // kill cam 的归属需要「死亡前 manual=false」的窗口才能证明，本夹具做不到
+            // （它在入场/战斗期就接管了镜头，原因未查明，见 docs）。
             BossPresentationGorgunCheck("screenVisible",
                 bossPresentationGorgunDeathCameraFrames > 0
                 && bossPresentationGorgunDeathCameraManual
                 && bossPresentationGorgunDeathCameraBossVisibleFrames > 0,
-                "the boss kill cam took the camera and kept the dying boss inside the visible rect",
+                "the camera was under manual control during the death show and kept the dying boss"
+                + " inside its visible rect (kill-cam attribution not claimed: manual was already on"
+                + " before the death stage in this fixture)",
                 "frames=" + bossPresentationGorgunDeathCameraFrames
                 + " manual=" + bossPresentationGorgunDeathCameraManual
                 + " manualFrame=" + bossPresentationGorgunDeathCameraManualFrame
+                + " preDeathManual=" + bossPresentationGorgunPreDeathCameraManual
                 + " lerped=" + bossPresentationGorgunDeathCameraLerped
                 + " bossVisibleFrames=" + bossPresentationGorgunDeathCameraBossVisibleFrames);
             // #84 N3「dive/surface」：主机侧重在**自己**的读数上。客机侧那半在客机分支单独判。
@@ -2199,10 +2223,16 @@ public sealed partial class RealPlayProbe
             // 接管了要记，没接管也要记，不把「没接管」判成失败——原版对客机这一侧根本没有
             // 这个动作的触发点，把它当失败就是给产品加一条原版没有的要求。
             // 真正要判的是「客机看得见这具尸体」，那条用 bossVisibleFrames。
-            // 实测 `native84n4cam8`：A `manual=True`（原生 kill cam 接管了），
-            // B `manual=False`（客机没有被接管，只是把尸体留在可视区内）。
-            // 这个不对称已登记为 `product-gap:meduzi-death-kill-cam-client`，
-            // 本轮**不**替它补任何东西。
+            //
+            // 实测 `native84n4cam9` 把结论改了：主机 `manual=True` **在死亡之前就已经是 true**
+            // （`preDeathManual=True`），所以「A 被 kill cam 接管 / B 没有」这个读法不成立——
+            // 两端都不该被当成 kill cam 的观测点。
+            // 产品侧确实有一条 Boss 死亡视图通道（`src/EtgMultiplayerBossDeathView.cs:138`
+            // 会 `SetManualControl(true)`），但它只在 `HasStreamedBossDeath`
+            // （要求 `DragunCracktonMap`，见 `src/EtgMultiplayerBossChildren.cs:87-90`）下启动，
+            // Meduzi 不满足，所以那条通道对这两端都不该出现。
+            // 结论：这一格能给的是「死亡期间尸体在可视矩形内」这一条可观测事实，
+            // **不是** kill cam 已同步/未同步。
             BossPresentationGorgunCheck("screenVisible",
                 bossPresentationGorgunDeathCameraFrames > 0
                 && bossPresentationGorgunDeathCameraBossVisibleFrames > 0,
@@ -2472,6 +2502,7 @@ public sealed partial class RealPlayProbe
                 "deathCameraBossVisibleFrames", bossPresentationGorgunDeathCameraBossVisibleFrames,
                 "deathCameraManual", bossPresentationGorgunDeathCameraManual,
                 "deathCameraManualFrame", bossPresentationGorgunDeathCameraManualFrame,
+                "deathCameraPreDeathManual", bossPresentationGorgunPreDeathCameraManual,
                 "deathCameraLerped", bossPresentationGorgunDeathCameraLerped);
             Dictionary<string, object> audioMusic = ChancebulonObject(
                 "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
@@ -2511,8 +2542,7 @@ public sealed partial class RealPlayProbe
                 "uncovered", bossPresentationGorgunUncovered.Count > 0, "uncoveredCount", bossPresentationGorgunUncovered.Count,
                 "uncoveredItems", bossPresentationGorgunUncovered,
                 "productGapCandidates", new List<string> {
-                    "product-gap:meduzi-shatter-client", "product-gap:meduzi-stone-eyes-client-player",
-                    "product-gap:meduzi-death-kill-cam-client" },
+                    "product-gap:meduzi-shatter-client", "product-gap:meduzi-stone-eyes-client-player" },
                 "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
                 "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
                 "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
