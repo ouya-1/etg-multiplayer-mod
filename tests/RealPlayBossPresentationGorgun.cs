@@ -184,6 +184,9 @@ public sealed partial class RealPlayProbe
     private float bossPresentationGorgunStoneDistanceLast = -1f;
     // 石眼阶段传送之后、开火之前玩家是否恢复可受伤害（`WarpToPoint` 自带传送无敌）。
     private bool bossPresentationGorgunPlayerVulnerableBeforeWave;
+    // #84：石眼阶段选落点时，波带内有没有找到脚下没有 Goop 的位置。false 表示沿原方向
+    // 从 12 一路试到 18 全是 Goop —— 这时仍落在波带内，但石化的 `UNOBSERVED` 要带着这条一起读。
+    private bool bossPresentationGorgunStoneLandingCleared;
     private bool bossPresentationGorgunStoneAnimSeen, bossPresentationGorgunStoneWiredErrorSeen;
     private string bossPresentationGorgunStoneAnimClip = "-", bossPresentationGorgunStoneWiredError;
     private readonly List<Dictionary<string, object>> bossPresentationGorgunStoneRows = new List<Dictionary<string, object>>();
@@ -641,6 +644,16 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return "?"; }
     }
 
+    // #84：`HealthHaver.lastIncurredDamageSource` 是原生自己记的最近一次伤害来源
+    // （`decompiled/HealthHaver.cs:794`）。石眼阶段玩家掉 0.5 血、随后整段波都在无敌期里，
+    // 光看「不可受伤害」分不清是被谁打的；这个字段是只读的既成事实，直接读它比继续猜便宜。
+    private static string BossPresentationGorgunDamageSource(PlayerController player)
+    {
+        if (player == null || player.healthHaver == null) return "-";
+        string source = player.healthHaver.lastIncurredDamageSource;
+        return string.IsNullOrEmpty(source) ? "-" : source;
+    }
+
     // Meduzi 死亡剪辑的双名判定：AIAnimator 的 `death` 方向动画前缀在 prefab 里是 `die`，
     // 所以既有资源里叫 `die`，也有按方向动画名查出来叫 `death` 的路径。
     private static bool BossPresentationGorgunIsDeathClip(string clip)
@@ -886,7 +899,15 @@ public sealed partial class RealPlayProbe
                         && bossPresentationGorgunPlayer.spriteAnimator.QueryInvulnerabilityFrame()) reason = "dodge-invulnerable";
                     else if (bossPresentationGorgunPlayer.healthHaver != null && !bossPresentationGorgunPlayer.healthHaver.IsVulnerable)
                         reason = "not-vulnerable(currentHealth=" + (bossPresentationGorgunPlayer.healthHaver.GetCurrentHealth())
-                            + ",clip=" + BossPresentationGorgunClip(bossPresentationGorgunPlayer.spriteAnimator) + ")";
+                            + ",clip=" + BossPresentationGorgunClip(bossPresentationGorgunPlayer.spriteAnimator)
+                            // #84：只要玩家在 Goop 里，每一跳伤害都会重置
+                            // `HandleInvulnerablePeriod` 的 `vulnerable=false`，而
+                            // `MeduziStoneEyesBehavior` 的 `!IsVulnerable` 直接跳过整帧 ——
+                            // 光记「不可受伤害」分不清是翻滚无敌帧、受击后的无敌期、还是持续
+                            // 环境伤害在反复重置，所以把最近一次伤害的来源一并读出来。
+                            // 只读；不写任何产品字段。
+                            + ",damageSource=" + BossPresentationGorgunDamageSource(bossPresentationGorgunPlayer)
+                            + ")";
                     if (reason != null)
                     {
                         bossPresentationGorgunStoneGateReasonSet = true;
@@ -1512,7 +1533,31 @@ public sealed partial class RealPlayProbe
                         ? bossPoint : bossPresentationGorgunPlayer.specRigidbody.UnitCenter;
                     Vector2 offset = self - waveCenter;
                     if (offset.sqrMagnitude < .01f) offset = Vector2.down;
-                    bossPresentationGorgunPlayer.WarpToPoint(waveCenter + offset.normalized * 12f, false, true);
+                    offset = offset.normalized;
+                    // #84：落点必须在波带内（距波心 12），但**不能站在 Goop 上**。
+                    // 站在 Goop 里会被原生持续施加环境伤害（`DeadlyDeadlyGoopManager.cs:1007`，
+                    // 伤害源 `StringTableManager.GetEnemiesString("#GOOP")`；对玩家是每次施加
+                    // `goopDefinition.damageToPlayers`，不是按 DeltaTime 折算）。
+                    // 每一跳非致命伤害都会在 `HealthHaver.cs:822-824` 重新起
+                    // `HandleInvulnerablePeriod`（`vulnerable=false` 一段时间），而
+                    // `MeduziStoneEyesBehavior.cs:80` 的 `!IsVulnerable` 直接跳过整帧 ——
+                    // 于是整个 1.5 s 波里玩家持续不可受伤害，石化永远不可能发生。
+                    // 实测 `gateSkip=not-vulnerable(currentHealth=99.5, damageSource=<#GOOP 的本地化串>)`。
+                    // 这不是产品缺陷，是夹具把玩家放进了 Goop。
+                    //
+                    // 只沿**原方向**把半径往外挪，不转角度：转角度会把玩家送到房间另一侧，
+                    // 后半段 shatter 的射线就打不到尸体了（转 30 度的版本实测
+                    // `pulses=226 burst=False`，而沿原方向只挪半径的版本 7 次就中）。
+                    // 半径上限 18：`distortionMaxRadius=20`，仍要留在波带内。
+                    Vector2 landing = waveCenter + offset * 12f;
+                    bool clear = DeadlyDeadlyGoopManager.CountGoopsInRadius(landing, .5f) == 0;
+                    for (float radius = 12.5f; !clear && radius <= 18f; radius += 0.5f)
+                    {
+                        landing = waveCenter + offset * radius;
+                        clear = DeadlyDeadlyGoopManager.CountGoopsInRadius(landing, .5f) == 0;
+                    }
+                    bossPresentationGorgunStoneLandingCleared = clear;
+                    bossPresentationGorgunPlayer.WarpToPoint(landing, false, true);
                     Vector2 landed = bossPresentationGorgunPlayer.specRigidbody == null
                         ? waveCenter : bossPresentationGorgunPlayer.specRigidbody.UnitCenter;
                     Vector2 toward = waveCenter - landed;
@@ -1567,6 +1612,16 @@ public sealed partial class RealPlayProbe
                 }, BossPresentationGorgunDeathTimeoutSeconds);
                 yield return new WaitForSeconds(.5f);
                 BossPresentationGorgunEnterStage("shatter");
+                // #84：石眼这一格修好之后，玩家在 shatter 阶段是**真的被石化**的
+                // （`CurrentStoneGunTimer = stoneDuration = 5s`，`decompiled/MeduziStoneEyesBehavior.cs:91`）。
+                // 原生 `PlayerController.m_CanAttack` 要求 `CurrentStoneGunTimer <= 0f`
+                // （`decompiled/PlayerController.cs:828`），石化期间扣扳机不会开火 ——
+                // 上一窗 `pulses=226 burst=False` 就是这件事：脉冲发了，枪没响。
+                // 先等计时器归零再开火，而不是把石化的结果当成夹具缺陷。
+                float thawedUntil = Time.realtimeSinceStartup + 8f;
+                while (Time.realtimeSinceStartup < thawedUntil && bossPresentationGorgunPlayer != null
+                    && bossPresentationGorgunPlayer.CurrentStoneGunTimer > 0f)
+                    yield return null;
                 float deadline = Time.realtimeSinceStartup + BossPresentationGorgunShatterTimeoutSeconds;
                 int pulse = 0;
                 while (Time.realtimeSinceStartup < deadline && bossPresentationGorgunRoot != null
@@ -1700,6 +1755,7 @@ public sealed partial class RealPlayProbe
                     "CurrentStoneGunTimer stayed 0 during the wave window; gateFrames=" + bossPresentationGorgunStoneGateFrames
                     + " gateSkip=" + (bossPresentationGorgunStoneGateReason ?? "none")
                     + " vulnerableBeforeWave=" + bossPresentationGorgunPlayerVulnerableBeforeWave
+                    + " landingCleared=" + bossPresentationGorgunStoneLandingCleared
                     + " distance=" + bossPresentationGorgunStoneDistanceMin + ".." + bossPresentationGorgunStoneDistanceMax
                     + " facing=" + bossPresentationGorgunPlayerFacingBoss
                     + "; the wave-band/facing preconditions the original checks were not met, so this is not turned"
