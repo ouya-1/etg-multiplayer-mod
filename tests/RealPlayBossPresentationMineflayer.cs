@@ -92,7 +92,7 @@ public sealed partial class RealPlayProbe
     // ---------------------------------------------------------------- 两端采样行
     private sealed class MineflayerBellRow
     {
-        public int id, firstFrame = -1, lastFrame = -1, removedFrame = -1;
+        public int id, firstFrame = -1, lastFrame = -1, removedFrame = -1, lifetimeFrames = -1;
         public float spawnX, spawnY, lastX, lastY;
         public bool aliveSeen, visibleSeen, deadSeen;
         public int deadFrame = -1;
@@ -190,7 +190,6 @@ public sealed partial class RealPlayProbe
     private bool mineflayerTrailOwnerOk;
     private int mineflayerRingBindingErrors;
     private bool mineflayerPlayerDown;
-    private int mineflayerClientBellRemovalMisses;
     private BulletScriptSource mineflayerScriptSource;
     private AIBulletBank mineflayerSubscribedBank;
     private int mineflayerScriptPhase;
@@ -706,9 +705,13 @@ public sealed partial class RealPlayProbe
             MineflayerBellRow row = mineflayerBells[i];
             if (row.removedFrame >= 0 || live.Contains(row.id)) continue;
             row.removedFrame = Time.frameCount;
-            if (mineflayerStageStartFrame > 0
-                && row.removedFrame - mineflayerStageStartFrame > MineflayerPresentationRules.ReplicaDeadlineFrames * 8)
-                mineflayerClientBellRemovalMisses++;
+            // #87：这里原先按「距阶段起点超过 ReplicaDeadlineFrames*8 = 960 帧」记超时。
+            // 但自然轮本身就跑满 MineflayerRoundSeconds=30s（≈1800 帧），到铃铛被移除时
+            // 距阶段起点必然远超 960 —— 18 只铃铛 18 次全判超时，这条计数器在自然轮里恒为真、
+            // 区分不出产品行为。真正要问的是「客机有没有留下没被清掉的复制体」，即 residual；
+            // 存活时长只作读数发布，不充当判据。
+            if (mineflayerStageStartFrame > 0)
+                row.lifetimeFrames = row.removedFrame - mineflayerStageStartFrame;
         }
         mineflayerBellReplicaIdsAtEnd = mineflayerBells.Count;
     }
@@ -1066,9 +1069,10 @@ public sealed partial class RealPlayProbe
             int residual = 0;
             for (int i = 0; i < mineflayerBells.Count; i++)
                 if (mineflayerBells[i].removedFrame < 0) residual++;
-            bool destroyOk = bells > 0 && residual == 0 && mineflayerClientBellRemovalMisses == 0;
+            bool destroyOk = bells > 0 && residual == 0;
             MineflayerCheck("bellsDestroy", destroyOk, "client bell replicas retired",
-                "replicas=" + bells + " residual=" + residual + " deadlineMisses=" + mineflayerClientBellRemovalMisses);
+                "replicas=" + bells + " residual=" + residual
+                + " lifetimeFrames=" + MineflayerBellLifetimeRange());
             mineflayerBellsDestroyObserved = destroyOk;
             if (bells == 0) MineflayerUnobserved("bellsDestroy", "client bell retirement", "没有铃铛复制体可判");
         }
@@ -1202,6 +1206,22 @@ public sealed partial class RealPlayProbe
         return null;
     }
 
+    // 客机铃铛从「本阶段起点」到「被清掉」的帧数范围。只作读数发布，不充当判据：
+    // 它随阶段长度与收包时刻变化，不是产品契约。
+    private string MineflayerBellLifetimeRange()
+    {
+        int min = -1, max = -1, measured = 0;
+        for (int i = 0; i < mineflayerBells.Count; i++)
+        {
+            int frames = mineflayerBells[i].lifetimeFrames;
+            if (frames < 0) continue;
+            measured++;
+            if (min < 0 || frames < min) min = frames;
+            if (frames > max) max = frames;
+        }
+        return measured == 0 ? "-" : min + ".." + max;
+    }
+
     private bool MineflayerHasBell(int id)
     {
         for (int i = 0; i < mineflayerBells.Count; i++)
@@ -1280,7 +1300,8 @@ public sealed partial class RealPlayProbe
             {
                 MineflayerBellRow row = mineflayerBells[i];
                 bellRows.Add(ChancebulonObject("id", row.id, "firstFrame", row.firstFrame, "lastFrame", row.lastFrame,
-                    "removedFrame", row.removedFrame, "spawnX", row.spawnX, "spawnY", row.spawnY,
+                    "removedFrame", row.removedFrame, "lifetimeFrames", row.lifetimeFrames,
+                    "spawnX", row.spawnX, "spawnY", row.spawnY,
                     "lastX", row.lastX, "lastY", row.lastY, "aliveSeen", row.aliveSeen,
                     "visibleSeen", row.visibleSeen, "deadSeen", row.deadSeen, "deadFrame", row.deadFrame,
                     "poseFrames", row.poseFrames, "poseX", row.poseX, "poseY", row.poseY));
