@@ -114,6 +114,23 @@ public sealed partial class RealPlayProbe
     }
 
     // ---------------------------------------------------------------- 一轮 shell game
+    // 提前击杀轮的可击杀窗口：原版 `OnMyBellDeath` 只在 `State != Reappear` 时置
+    // `m_correctBellHit` 并切 Reappear（decompiled/MineFlayerShellGameBehavior.cs:259-263）。
+    // 旧条件只要求「本轮采到过铃铛」，而上一轮的铃铛在 Reappear 之后仍留在场上，于是
+    // early 轮开跑第一帧就命中 `m_myBell`，此时 State 还是上一轮残留的 Reappear ⇒
+    // 原生那句 if 不成立（窗口 `_87native1/2` 两轮都是 `correctBellHit=False`）。
+    //
+    // 第二轮尝试要求 State == "Disappear"，结果一整轮都没等到（`earlyKillTriggered=False`）：
+    // shell game 在两轮之间的推进不是由本夹具的 `Update()` 驱动的，等不到那个状态。
+    // 这里改用「本轮见到过非 Reappear 状态」这个更宽的条件——它同样保证击杀时不在 Reappear 里，
+    // 但不会因为等不到某个具体状态而整轮不触发。
+    private bool MineflayerEarlyKillWindow(MineflayerShellRound round)
+    {
+        if (round.bellsFrame < 0) return false;
+        string state = MineflayerMemberText(mineflayerShell, "m_state");
+        return state != "-" && state != "Reappear";
+    }
+
     private IEnumerator MineflayerRunShellRound(string kind, bool earlyKill)
     {
         MineflayerShellRound round = new MineflayerShellRound { kind = kind };
@@ -123,7 +140,7 @@ public sealed partial class RealPlayProbe
         {
             MineflayerPumpShell(round);
             MineflayerCaptureRoundBells(round);
-            if (earlyKill && round.bellsFrame >= 0 && !round.earlyKillTriggered)
+            if (earlyKill && !round.earlyKillTriggered && MineflayerEarlyKillWindow(round))
             {
                 if (!MineflayerKillSelectedBell(round))
                     MineflayerHarness("提前击杀轮没有拿到原版自己的 m_myBell");
@@ -324,7 +341,24 @@ public sealed partial class RealPlayProbe
 
             // ---- S1b 提前击杀轮：只对原版自己选中的那只铃铛施加一次真实伤害
             MineflayerEnterStage("shell-early");
-            if (role == "A") { yield return StartCoroutine(MineflayerRunShellRound("early", true)); }
+            if (role == "A")
+            {
+                // 自然轮结束时 shell game 停在 Reappear（它自己的 State 机在 `BeginState` 里
+                // 等到下一次 Disappear 才继续）。不等它复位就直接开泵，early 轮会在 Reappear 里
+                // 击杀选中铃铛 —— 原版 `OnMyBellDeath` 的 `State != Reappear` 不成立，
+                // `m_correctBellHit` 永远不置位（窗口 `_87native1/2/3` 三窗一致）。
+                // 这段等待必须自己泵：状态机只有 `Upkeep()`/`Update()` 才会往前走，
+                // 空转的 `MineflayerWaitUntil` 会把整个 12 秒耗在同一个状态上。
+                float resetDeadline = Time.realtimeSinceStartup + 12f;
+                MineflayerShellRound warmup = new MineflayerShellRound { kind = "early-warmup" };
+                while (Time.realtimeSinceStartup < resetDeadline)
+                {
+                    MineflayerPumpShell(warmup);
+                    if (MineflayerMemberText(mineflayerShell, "m_state") != "Reappear") break;
+                    yield return null;
+                }
+                yield return StartCoroutine(MineflayerRunShellRound("early", true));
+            }
             else
             {
                 yield return StartCoroutine(MineflayerWaitClientRound(mineflayerStageStartFrame, MineflayerRoundSeconds + 6f));

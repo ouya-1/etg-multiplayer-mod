@@ -413,10 +413,14 @@ def load_cycles(root):
         cycle_dir = os.path.join(root, name)
         if not (name.startswith("cycle-") and os.path.isdir(cycle_dir)):
             continue
+        # F-family 的规范布局是直接 `<cycle>/<role>/`，旧 runner 布局才嵌套在 `native/` 下。
+        # 与 wrapper 的判定保持同一顺序，否则收据明明落盘，分析器仍报 missing receipt。
         native = os.path.join(cycle_dir, "native")
         receipts = {}
         for role in ("A", "B"):
-            path = os.path.join(native, role, "projectile-instance.json")
+            path = os.path.join(cycle_dir, role, "projectile-instance.json")
+            if not os.path.isfile(path):
+                path = os.path.join(native, role, "projectile-instance.json")
             if not os.path.isfile(path):
                 continue
             with open(path, "r", encoding="utf-8") as handle:

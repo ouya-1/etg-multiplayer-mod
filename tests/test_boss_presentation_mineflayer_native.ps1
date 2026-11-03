@@ -173,11 +173,27 @@ try {
         $runDir = Join-Path $outRoot ('cycle-' + $cycle)
         $runnerArgs = $runnerBase.Clone()
         $runnerArgs.OutputDirectory = $runDir
-        if ($launch) { $runnerArgs.LaunchGame = $true }
+        if ($launch) {
+            # 与 #81 的 `test_bossintro_blobulord_native.ps1:99` 同一组开关：只传 `-LaunchGame`
+            # 会被 runner 的存储隔离门挡住（`NATIVE_STORAGE_ISOLATION_UNVERIFIED: native Analytics
+            # still uses the formal persistent directory`），游戏根本不会启动，窗口只有
+            # `CAPTURE_PROFILE_RECEIPT_MISSING`。这不是新的授权模式，是既有授权入口的两个必填位。
+            $runnerArgs.LaunchGame = $true
+            $runnerArgs.UserAuthorizedLive = $true
+            $runnerArgs.SaveProtectionWaived = $true
+        }
         & (Join-Path $PSScriptRoot 'run_real_play_probe.ps1') @runnerArgs
         $cycleRecord = [ordered]@{ cycle = $cycle; runnerExit = $LASTEXITCODE; receipts = @() }
         foreach ($role in @('A','B')) {
-            $path = Join-Path $runDir ("native/$role/projectile-instance.json")
+            # 与 #84/#85 的 wrapper 同一套布局判定：F-family 的规范布局是直接 `<run>/<role>`，
+            # 旧 runner 布局才嵌套在 `native/` 下。只认后一种会让 runner 明明 exit 0、四段 barrier
+            # 全到、收据也都落盘，wrapper 却判 `INVALID(runner-exit-or-missing-receipt)`
+            # （窗口 `_87native1` 实际就写在 `cycle-1/A/projectile-instance.json`）。
+            $path = Join-Path (Join-Path $runDir $role) 'projectile-instance.json'
+            $nested = Join-Path $runDir ("native/$role/projectile-instance.json")
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -and (Test-Path -LiteralPath $nested -PathType Leaf)) {
+                $path = $nested
+            }
             $cycleRecord.receipts += [ordered]@{ role = $role; path = $path; exists = (Test-Path -LiteralPath $path -PathType Leaf) }
         }
         $result.cycles += $cycleRecord

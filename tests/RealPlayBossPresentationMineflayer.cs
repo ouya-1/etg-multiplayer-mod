@@ -445,14 +445,25 @@ public sealed partial class RealPlayProbe
             }
             if (round.updateFrame >= 0 && round.endFrame < 0)
             {
-                if (round.reappearFrame < 0 && state == "Reappear") round.reappearFrame = Time.frameCount;
+                if (round.reappearFrame < 0 && state == "Reappear")
+                {
+                    round.reappearFrame = Time.frameCount;
+                    // #87：`m_correctBellHit` 只在 `OnMyBellDeath` 且 `State != Reappear` 时置 true
+                    // （decompiled/MineFlayerShellGameBehavior.cs:259-263），而 `BeginState` 一进入
+                    // Reappear 就把它写回 false（:211）。所以只能在**首次**看到 Reappear 的那一帧读，
+                    // 等到 `ContinuousUpdate() == Finished` 时它早已复位——窗口 `_87native1` 两轮都
+                    // 读到 `correctBellHit=False` 却又有合法的 `reappear` 帧，正是读晚了。
+                    round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
+                }
                 ContinuousBehaviorResult continuous = mineflayerShell.ContinuousUpdate();
                 if (continuous == ContinuousBehaviorResult.Finished)
                 {
                     round.endFrame = Time.frameCount;
-                    // EndContinuousUpdate 自己会把 m_correctBellHit 复位成 false（decompiled/MineFlayerShellGameBehavior.cs:216），
-                    // 所以必须在它之前读这次 Reappear 的真实成因。
-                    round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
+                    // 兜底：若这一轮从未观察到 Reappear 状态（`reappearFrame` 仍为 -1），
+                    // 才在这里读一次。迟到读通常已是 false，所以它只用来避免完全没读数，
+                    // 不覆盖上面在 Reappear 首帧取到的值。
+                    if (round.reappearFrame < 0)
+                        round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
                     mineflayerShell.EndContinuousUpdate();
                     object bells = MineflayerMember(mineflayerShell, "m_spawnedActors");
                     IList list = bells as IList;
