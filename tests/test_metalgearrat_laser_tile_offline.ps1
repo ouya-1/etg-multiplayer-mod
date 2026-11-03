@@ -36,7 +36,13 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # ------------------------------------------------------------------ constants
-$script:ExpectedWrapperSha = '8C7ACBCD2DFF25A3CA261A28079B4326EEE66BD0E0AFEA33B157DDD1398544DD'
+# #287：这个 pin 原先指 `3e88ea84` 时的 wrapper。`257b5d91`（修掉 44 个 wrapper 里
+# 恒假的 `projectileInstanceCaseSha256` 断言）改了同一文件，pin 随之陈旧、离线门每次
+# 都在 G1 以 `wrapper SHA256 ... byte-identical` 挡回。pin 的目的是「本轮判据没被改掉」，
+# 因此随该文件的合法演进更新一次，同时 G1 的其余四条（0 次读 tileCollisionIgnored、
+# 提取到的判据块非空、按 ignoreCalls / tileCollisionRestored 定位）继续独立成立，
+# 不靠这个哈希单独担保。
+$script:ExpectedWrapperSha = 'AF1C8D88067D7251E8D854C11B7C0025B0E19BB8EF5666250D80C798D9693D68'
 $script:FixtureShaBefore = 'AB88C2CF2A76F744AE2E812C176EE9A8C0939DDC3D3278D7AAC89209CC8A9EAF'
 $script:OldWrapperCommit = 'e966bc8'
 $script:BriefSha = '21d4c665003c7331eea6ed953fd710b4c3e9b481131d1493fedce7c2f72057f3'
@@ -348,7 +354,7 @@ try {
     $critCalls = Count-Occurrences $crit.text 'IgnoreTileCollisionsFor'
     $critIgnoreTickReads = Count-Occurrences $crit.text 'ignoreTick'
 
-    Assert-True ($wrapperSha -eq $script:ExpectedWrapperSha) 'G1 wrapper SHA256 equals 8C7ACB...8544DD (byte-identical)'
+    Assert-True ($wrapperSha -eq $script:ExpectedWrapperSha) 'G1 wrapper SHA256 equals AF1C8D...693D68 (byte-identical)'
     Assert-True ($spawnFlagReads -eq 0) 'G1 real wrapper reads $node.tileCollisionIgnored 0 times (AST)' ("reads=" + $spawnFlagReads)
     Assert-True (-not [string]::IsNullOrWhiteSpace($crit.text)) 'G1 extracted criterion block is non-empty'
     Assert-True ($crit.callCondition -match 'ignoreCalls') 'G1 call-criterion If found by its ignoreCalls condition'
