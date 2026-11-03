@@ -88,6 +88,36 @@ Shadow（part 6）走另一条分支，同窗已实测 `key=3` 正常，未改�
 两周期窗口 `goal-20261103-i91s`（`checks=100 failed=6`）暴露上面记的两个既有竞态：
 cycle-1 只有 `replay-ended`（+ UNCOVERED），cycle-2 因死亡描述符被判重复而整场没有死亡流。
 
+## 性能轴：本轮第一次真正测到（窗口 `goal-20261103-i91perf`）
+
+此前每个窗口的 `perf-ab-status.json` 都是 `mode:"off" / segmentsWritten:0`。原因查明：
+`tests/RealPlayPerfAb.cs:34` 要求环境变量 `ETGM_PERF_AB=1`，而 runner 只**继承**、不设置它。
+补上之后（`ETGM_PERF_AB=1`，窗口 260 s、1 周期）该轴确实启动：
+
+```
+A: state=finished              enabled=True  segmentsWritten=0
+B: state=UNCOVERED(p2-install-failed) enabled=True patchFailures=1
+```
+
+**但这个轴不是 #91 的性能量具**：它是 P2 弹体精灵的 A/B（#304 的仪器），
+`SetPerfP2Patched` 在客机侧装不上，`segmentsWritten=0`。不能拿它当墙魔的负载结论。
+
+墙魔这一场真正的负载读数是同窗两端都产出的 `frame-times.tsv`
+（`captureProfile:"Performance"`、`dropped:0`）：
+
+| 端 | gameplay 帧数 | p50 | p95 | p99 | max | mean | >100ms 尖峰 |
+|---|---|---|---|---|---|---|---|
+| A（主机） | 3448 | 9.36 ms | 17.35 ms | 20.71 ms | 1011 ms | 11.92 ms | 6 |
+| B（客机） | 2061 | 16.20 ms | 17.73 ms | 22.81 ms | 1018 ms | 14.30 ms | 6 |
+
+**这两个 p50 不能直接对比**：两端采样窗不同（A 5.6–57.9 s，B 6.2–46.0 s），
+帧数也不同（3448 vs 2061），差异里混着采样段构成而不是纯负载差。
+可说的是：p95/p99 两端接近（17.3/20.7 与 17.7/22.8 ms），
+整段没有出现持续性掉帧，尖峰各 6 次且与载入/入场重合。
+
+按票面「性能与表现正确性分别测量」的口径，本节是**表现侧窗口顺带测到的负载读数**，
+不是一次专门设计的性能实验；`productAcceptance`/`issueClosureEligible` 仍为 false。
+
 ## 全绿窗口（`goal-20261103-i91z`）与它**不能**关闭本票的原因
 
 两周期双端窗口，四个真实 `EtG.exe` 进程（pid 7580 / 25940 / 36984 / 7688），
