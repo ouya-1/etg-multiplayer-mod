@@ -1198,6 +1198,14 @@ public sealed partial class RealPlayProbe
         return -1;
     }
 
+    // #84 N5：`EndContinuousUpdate` 之后逐项复核残留（crawl 精灵 / renderer / IsGone / 碰撞 / 覆盖材质）。
+    private bool bossPresentationGorgunCrawlRestoredCrawlHidden;
+    private bool bossPresentationGorgunCrawlRestoredRendererOn;
+    private bool bossPresentationGorgunCrawlRestoredNotGone;
+    private bool bossPresentationGorgunCrawlRestoredCollides;
+    private bool bossPresentationGorgunCrawlRestoredNoOverride;
+    private int bossPresentationGorgunCrawlRestoreFrame = -1;
+
     private static int BossPresentationGorgunStageIndex(string stage)
     {
         if (stage == "setup") return 0;
@@ -1332,6 +1340,23 @@ public sealed partial class RealPlayProbe
                             && bossPresentationGorgunActor.specRigidbody.CollideWithOthers
                             && !bossPresentationGorgunActor.IsGone
                             && bossPresentationGorgunCrawlObject != null && !bossPresentationGorgunCrawlObject.activeSelf;
+                        // #84 N5：逐项复核，而不是把五件事塞进一个 `&&`，
+                        // 否则失败时看不出是哪一项没收回去。
+                        bossPresentationGorgunCrawlRestoreFrame = Time.frameCount;
+                        bossPresentationGorgunCrawlRestoredCrawlHidden =
+                            bossPresentationGorgunCrawlObject != null && !bossPresentationGorgunCrawlObject.activeSelf;
+                        bossPresentationGorgunCrawlRestoredRendererOn =
+                            bossPresentationGorgunActor != null && bossPresentationGorgunActor.sprite != null
+                            && bossPresentationGorgunActor.sprite.renderer != null
+                            && bossPresentationGorgunActor.sprite.renderer.enabled;
+                        bossPresentationGorgunCrawlRestoredNotGone =
+                            bossPresentationGorgunActor != null && !bossPresentationGorgunActor.IsGone;
+                        bossPresentationGorgunCrawlRestoredCollides =
+                            bossPresentationGorgunActor != null && bossPresentationGorgunActor.specRigidbody != null
+                            && bossPresentationGorgunActor.specRigidbody.CollideWithOthers;
+                        bossPresentationGorgunCrawlRestoredNoOverride =
+                            bossPresentationGorgunActor != null && bossPresentationGorgunActor.sprite != null
+                            && !bossPresentationGorgunActor.sprite.usesOverrideMaterial;
                     }
                     catch (Exception error) { bossPresentationGorgunProblem = "underwater EndContinuousUpdate threw: " + error; }
                     Log("GORGUN-CRAWL finished frame=" + bossPresentationGorgunCrawlEndFrame + " restored=" + bossPresentationGorgunCrawlEndRestored);
@@ -1907,6 +1932,26 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunCrawlEndCalled && bossPresentationGorgunCrawlEndRestored,
                 "EndContinuousUpdate restored the original actor state", "endCalled=" + bossPresentationGorgunCrawlEndCalled
                 + " restored=" + bossPresentationGorgunCrawlEndRestored);
+            // #84 N5「水下/枪口/材质残留都需实际结束」：这几样都必须**收回去**，不只是「退出过」。
+            // 判定点取 `EndContinuousUpdate` 之后那一帧的实际值（不是开始时的快照）：
+            //   * crawlSprite 必须被 SetActive(false)（`MeduziUnderwaterBehavior.cs:229/:405`）；
+            //   * 本体 renderer 必须重新开着（`:207` `m_aiActor.sprite.renderer.enabled = true`）；
+            //   * `IsGone` 必须为 false、`CollideWithOthers` 必须为 true（`:212-213`）。
+            // `requiresTransparency=false`（prefab 直读）时覆盖材质分支本来就不执行，所以
+            // 只在它为 true 时要求 `usesOverrideMaterial` 归位。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunCrawlRestoredCrawlHidden
+                && bossPresentationGorgunCrawlRestoredRendererOn
+                && bossPresentationGorgunCrawlRestoredNotGone
+                && bossPresentationGorgunCrawlRestoredCollides
+                && (!bossPresentationGorgunCrawlRequiresTransparency || bossPresentationGorgunCrawlRestoredNoOverride),
+                "the crawl sprite, renderer and rigidbody were actually put back after the water phase",
+                "crawlHidden=" + bossPresentationGorgunCrawlRestoredCrawlHidden
+                + " rendererOn=" + bossPresentationGorgunCrawlRestoredRendererOn
+                + " notGone=" + bossPresentationGorgunCrawlRestoredNotGone
+                + " collides=" + bossPresentationGorgunCrawlRestoredCollides
+                + " noOverride=" + bossPresentationGorgunCrawlRestoredNoOverride
+                + " requiresTransparency=" + bossPresentationGorgunCrawlRequiresTransparency);
             bool stoneOk = bossPresentationGorgunStoneStarted && bossPresentationGorgunStoneFiringFrames > 0
                 && bossPresentationGorgunStoneAnimSeen && bossPresentationGorgunStoneWaveCalls > 0;
             BossPresentationGorgunCheck("screenVisible", stoneOk, "original stone-eyes invocation reached Firing and called Exploder.DoDistortionWave",
@@ -2216,9 +2261,16 @@ public sealed partial class RealPlayProbe
                 "transitions", bossPresentationGorgunCrawlTransitions, "transitionsDropped", bossPresentationGorgunCrawlRowsDropped,
                 "activeFrames", bossPresentationGorgunCrawlActiveFrames, "activeSeen", bossPresentationGorgunCrawlActiveSeen,
                 "bodyHiddenSeen", bossPresentationGorgunCrawlBodyHiddenSeen, "transparencySeen", bossPresentationGorgunCrawlTransparencySeen,
+                "requiresTransparency", bossPresentationGorgunCrawlRequiresTransparency,
                 "quantizeBad", bossPresentationGorgunCrawlQuantizeBad, "velocityBad", bossPresentationGorgunCrawlVelocityBad,
                 "materialYOffset", bossPresentationGorgunCrawlMaterialYOffset, "materialBad", bossPresentationGorgunCrawlMaterialBad,
                 "stateClipFrames", bossPresentationGorgunStateClipFrames,
+                "restoreFrame", bossPresentationGorgunCrawlRestoreFrame,
+                "restoredCrawlHidden", bossPresentationGorgunCrawlRestoredCrawlHidden,
+                "restoredRendererOn", bossPresentationGorgunCrawlRestoredRendererOn,
+                "restoredNotGone", bossPresentationGorgunCrawlRestoredNotGone,
+                "restoredCollides", bossPresentationGorgunCrawlRestoredCollides,
+                "restoredNoOverride", bossPresentationGorgunCrawlRestoredNoOverride,
                 // 跨端口径交给 analyze_gorgun.py 时不能写死 "dive"/"surface"（字段默认是
                 // teleport_out/teleport_in），所以把这一具实例上的实际名字一并发布。
                 "diveClip", BossPresentationGorgunUnderwaterClip(true),
