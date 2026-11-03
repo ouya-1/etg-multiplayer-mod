@@ -48,25 +48,45 @@ if ($native.projectileInstanceCaseSha256 -cne $recordHash -or
 - 不影响证据本身：`<run>/native/A|B/projectile-instance.json` 与日志都是完整落盘的，
   逐项读数仍可独立复算。**既有历史结论不因此改写。**
 
-## 已处理 / 未处理
+## 已处理（2026-11-03 全量修完）
 
-- **#77**（`tests/test_boss_presentation_bulletking_native.ps1`）：本轮已按 `7a9556e0`
-  的同一口径去掉该死断言，保留「用例文件」与「候选 DLL」两条真实的前后一致性检查。
-  其他 41 个**本轮未动**，使用时按同一改法处理，不要把它当成产品失败。
-- 清单（`grep -l "projectileInstanceCaseSha256 -cne \$recordHash" tests/*.ps1`）：
-  black_hole_base_field、blue_shotgun_staggered_waves、boomerang_return、
-  bossintro_blobulord、bulletking_crazy_spin、bulletking_homing_ring、
-  bulletking_homing_ring_pattern、chaingunner_chain_spin_live、chaingunner_chain_spin、
-  chancebulon_mouth、chancebulon_ring、circleburst_challenge、demonwall_spew、
-  dragun_negative_space_pattern、dragun_negative_wiggle、dragun_rocket1_burst、
-  dragun_rocket1_shrapnel、forge_flame_pipe、gatlinggull_bigshot_death_ring、
-  grenade_height_bounce、helicopter_lightning、input_guided_owner_aim、instant_room_damage、
-  instant_single_target、leadmaiden_wall_reaim、meduzi_stone_eyes_wave、metalgearrat_laser、
-  mineflayer_seeking_mine_convert、projectiletrap_volley、purple_wizard_bard、
-  purple_wizard_knight、purple_wizard_mage、purple_wizard_rogue、raiden_multitarget_beam、
-  replica_hit、robotech_lock_countercurve、shotgrub_grub_wiggle、snake_guy_parts_pose、
-  tachyon_endpoint_reverse、tanktreader_area_denial_emitter、tarnisher_parts、
-  trail_zone_delayed_hit（均 `tests/test_*_native.ps1`）。
+全部 44 个受影响 wrapper 已按 `7a9556e0` 的同一口径修好，产品源码未动：
+
+- **42 个 `-cne` 形态**：去掉恒真的 `$native.projectileInstanceCaseSha256 -cne $recordHash -or`
+  子句，保留后面的「用例文件」与「候选 DLL」两条真实前后一致性检查。
+  五种书写形态（单行 `if(` / `if (` / `$nativeReceipt.` / 跨行 `-or` 结尾 / 独立单句 throw）逐一处理。
+- **2 个 `-ceq` 形态**（`test_bashellisk_side_wave_native.ps1:232`、
+  `test_red_shotgun_spread_native.ps1:284`）：`$nativeReceipt.projectileInstanceCaseSha256 -ceq …`
+  同样恒假，改为比**用例文件当前哈希** `(Get-FileHash -LiteralPath $instancePath).Hash -ceq $instanceCaseSha256`，
+  仍然证明「窗口期间用例没有被改」。
+- 每处都加了三行注释说明来历，避免以后有人按旧语义再加回来。
+
+验证：
+
+- 44 个 `tests/test_*_native.ps1` 全部通过 PowerShell AST 解析（`SYNTAX-OK`，0 错误）。
+- 全仓残余 `projectileInstanceCaseSha256 -cne/-ceq` 比较：**0 处**。
+- 保留的真实冻结检查：43 个文件仍含
+  `(Get-FileHash -LiteralPath $recordPath).Hash -cne $recordHash`。
+- `test_boss_presentation_bulletking_native.ps1 -ValidateOnly` exit 0。
+
+**边界**：这是移除一条恒假的断言，不是放松校验——真正的前后一致性检查原样保留。
+未逐个跑原生窗验证（本轮只做静态改写 + 语法/入口验证）；既有历史窗口的结论不因此改写。
+
+## 清单（原受影响范围）
+
+`black_hole_base_field`、`blue_shotgun_staggered_waves`、`boomerang_return`、
+`bossintro_blobulord`、`bulletking_crazy_spin`、`bulletking_homing_ring`、
+`bulletking_homing_ring_pattern`、`chaingunner_chain_spin_live`、`chaingunner_chain_spin`、
+`chancebulon_mouth`、`chancebulon_ring`、`circleburst_challenge`、`demonwall_spew`、
+`dragun_negative_space_pattern`、`dragun_negative_wiggle`、`dragun_rocket1_burst`、
+`dragun_rocket1_shrapnel`、`forge_flame_pipe`、`gatlinggull_bigshot_death_ring`、
+`grenade_height_bounce`、`helicopter_lightning`、`input_guided_owner_aim`、`instant_room_damage`、
+`instant_single_target`、`leadmaiden_wall_reaim`、`meduzi_stone_eyes_wave`、`metalgearrat_laser`、
+`mineflayer_seeking_mine_convert`、`projectiletrap_volley`、`purple_wizard_bard`、
+`purple_wizard_knight`、`purple_wizard_mage`、`purple_wizard_rogue`、`raiden_multitarget_beam`、
+`replica_hit`、`robotech_lock_countercurve`、`shotgrub_grub_wiggle`、`snake_guy_parts_pose`、
+`tachyon_endpoint_reverse`、`tanktreader_area_denial_emitter`、`tarnisher_parts`、
+`trail_zone_delayed_hit`、`bashellisk_side_wave`、`red_shotgun_spread`（均 `tests/test_*_native.ps1`）。
 
 ## 边界
 

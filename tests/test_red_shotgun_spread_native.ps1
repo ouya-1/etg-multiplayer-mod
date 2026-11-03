@@ -281,7 +281,8 @@ try {
     $receipt.childExit = $LASTEXITCODE
     $receipt.status = if ($LASTEXITCODE -eq 0) { 'NATIVE_OBSERVED_REVIEW_REQUIRED' } else { 'FAIL_NATIVE' }
     $nativeReceipt = Get-Content -LiteralPath (Join-Path $native 'result.json') -Raw | ConvertFrom-Json
-    $receipt.instanceInputMatch = $nativeReceipt.projectileInstanceCaseSha256 -ceq $instanceCaseSha256
+    # `projectileInstanceCaseSha256` 自 7a9556e0 起在 runner 里恒为 $null，改成只比用例文件本身。
+    $receipt.instanceInputMatch = (Get-FileHash -LiteralPath $instancePath).Hash -ceq $instanceCaseSha256
     if (-not $receipt.instanceInputMatch) {
         $receipt.status = 'FAIL_INSTANCE_INPUT'
         throw 'Native instance input differs from wrapper admission.'

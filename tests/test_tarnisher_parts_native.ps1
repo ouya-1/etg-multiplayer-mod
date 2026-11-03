@@ -262,10 +262,12 @@ try{
     & $pwsh @arguments 2>&1|Tee-Object -FilePath (Join-Path $Out 'runner.log')
     $receipt.childExit=$LASTEXITCODE
     if($LASTEXITCODE -ne 0){throw "Native runner exited $LASTEXITCODE; inspect original runner.log."}
+# `projectileInstanceCaseSha256` 自 7a9556e0（取消当前测试哈希校验）起在 runner 里恒为 $null，
+# 拿它比任何真实哈希都恒为假，原生一跑成功就必然抛。按同一口径去掉这条断言，
+# 保留用例文件与候选 DLL 的真实前后一致性检查。
     if((Get-FileHash -LiteralPath $recordPath).Hash -cne $recordHash -or
         (Get-FileHash -LiteralPath $ProductPath).Hash -cne $productHash){throw 'Frozen input changed during the run.'}
     $native=Get-Content -LiteralPath (Join-Path $receipt.nativeRun 'result.json') -Raw|ConvertFrom-Json
-    if($native.projectileInstanceCaseSha256 -cne $recordHash){throw 'The native run measured a different instance case hash.'}
     if($native.status -cne 'PASS'){throw "The native run reports status '$($native.status)': $($native.failure)"}
     if($native.projectileInstance -cne $instance -or [int]$native.projectileSeconds -ne $Seconds -or
         -not $native.launched){throw 'The native run result does not match the frozen argv.'}
