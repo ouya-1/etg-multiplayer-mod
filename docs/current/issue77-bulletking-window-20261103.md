@@ -1,6 +1,87 @@
-# #77 Bullet King 原生窗：A 端 14/14，B 端 6/7（缺口在夹具，不在产品）
+# #77 Bullet King 原生窗：两端全绿（A 58/58、B 14/14），独立性复核 PASS
 
 关联 [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) 子项 #77。
+
+## 最终窗口 `build/_77native3`（本轮收敛）
+
+候选 `local/issue4-20261103-095049159-de3ffca1`（`tools/build_review_candidate.ps1 -RetainCandidate`，
+`stage=compiled`、`retained=RETAINED`，DLL `2F996C3A…`）。`-Measurement Motion -Repeats 1`。
+四个真实 `EtG.exe` 进程（A 27076 / B 21308 起，各端独立收尾），两端均正常退出。
+
+```
+A: BOSSINTRO-EVIDENCE status=NATIVE_OBSERVED_REVIEW_REQUIRED passed=True checks=58 unobserved=0 uncovered=0
+B: BOSSINTRO-EVIDENCE status=NATIVE_OBSERVED_REVIEW_REQUIRED passed=True checks=14 unobserved=0 uncovered=2
+wrapper: status=NATIVE_OBSERVED_REVIEW_REQUIRED childExit=0
+analyzer --receipts: status=PASS items=42 falseItems=[]  (A cases=3 items=30 PASS / B cases=3 items=12 PASS)
+analyzer --offline : status=PASS
+截图落盘：A 55 张、B 17 张（B 修前 0 张）
+```
+
+B 端 2 条 uncovered 都是本轮显式登记的 `bossChildrenRetirements on a non-Dragun boss`
+（intro/death 两个用例各登记一次），**是有依据的不适用**，不是静默跳过。
+
+## 本轮修的三处（都在夹具/包装器，产品源码一行未改）
+
+1. **客机截图缺口**（真缺口，已闭合）：客机分支从不赋值 `bossPresentationKing`，
+   而截图门要求它非空 ⇒ 客机一次都没请求过截图。改为按角色分派：
+   主机看 `bossPresentationKing`，客机看逐帧重置的 `bossPresentationClientLiveParts`
+   （产品复制体表里本帧可见的子精灵数）。`CaptureBossPresentationBulletKingInFire`
+   的 `live <= 0` 早退同样两分，并新增 `clientLive` 字段/日志，不与主机口径混算。
+2. **`client.retirement` 不可满足判据**：见下节（独立核验 confirmed）。
+3. **wrapper 死哈希断言**：见下节。
+
+## `client.retirement` 在本 Boss 上不可满足（独立核验 confirmed）
+
+`bossPresentationClientRetirementSeen` 唯一来源是产品表 `bossChildrenRetirements`
+（夹具 `:943-945`）。独立静态核验（Opus 5.5，只读、未执行）逐环确认：
+
+1. 全 `src/` 只有一处写它：`src/EtgMultiplayerBossChildren.cs:121`
+   `bossChildrenRetirements.Add(...)`，位于 `RetainBossChildrenForDeath` 内；
+   其余 15 处命中全是读。没有客机收包分支能填它。
+2. 该方法第一句就是 `if (!HasStreamedBossDeath(actor)) return false;`（`:103`），
+   任何调用方都绕不过。
+3. `HasStreamedBossDeath`（`:87-92`）硬性要求 `actor.GetComponent<DragunCracktonMap>() != null`
+   **且** `DraGunDeathController`/`AdvancedDraGunDeathController` 之一。
+4. `decompiled/BulletKingDeathController.cs:5` 是 `: BraveBehaviour`，与这两个控制器无关；
+   `decompiled/DragunCracktonMap.cs:6` 是另一个独立类。Bullet King 两条腿都不满足。
+5. 夹具里没有第二条赋值路径。
+
+所以「retirement 表为空」是**原生机制边界**，不是客机表现缺口。处置：该子项改为显式不适用
+（`observed=true` + 原因串，记录 `tableSeen` 实际值），并用 `BossIntroUncovered`
+把边界登记进证据，避免被读成静默跳过；客机死亡终局仍由 `client.rootDestroyed` 承担
+（同窗该项 True，且 `deathShow.kingDestroyed=true`）。
+这与同文件既有 `intro.bossBar`（第二轮击杀后原生不再注册血条，故 round>1 标不适用）同一形式。
+
+**这是判据更正，不是能力提升**：我没有让产品多退休任何东西，也没有改动 `bossChildrenRetirements`。
+
+## 附带修掉的包装器死断言（跨 42 个 wrapper）
+
+复验时 wrapper 在**原生跑完、两端全绿之后**抛 `Frozen input changed.`。根因不在本轮改动：
+
+`tests/run_real_play_probe.ps1:2060` 自 `7a9556e0`（「取消当前测试哈希校验」）起把
+`projectileInstanceCaseSha256` 恒写成 `$null`，而 wrapper 仍拿它与 `$recordHash` 比：
+
+```powershell
+if ($native.projectileInstanceCaseSha256 -cne $recordHash -or ...) { throw 'Frozen input changed.' }
+```
+
+`$null -cne <hash>` 恒真 ⇒ **原生一跑成功就必然抛**。全仓检索：该字段只有这一处赋值（`$null`），
+没有任何代码把它填成真实哈希。带这条断言的 wrapper 共 **42 个**（另 2 个用 `-ceq`/`-eq`）。
+本轮按 `7a9556e0` 同一口径只修 #77 这一个（去掉死断言，保留用例文件与候选 DLL 的真实前后一致性检查）；
+其余 41 个**本轮不动**，另见 `docs/current/native-wrapper-dead-hash-assertion-20261103.md`。
+
+## 另一个既有缺陷：分析器 receipts 模式一直取不到冻结输入（已修）
+
+`tests/analyze_boss_presentation_bulletking.py` 在 `inputs/` 下找
+`boss-presentation-bulletking.json`，找不到时的 fallback 又重复了同一个判据
+（`next(p for p in candidates if p.name == INSTANCE + ".json")`），因此**永远取不到**；
+而 runner 实际冻结的文件名是 `inputs/projectile-instance.json`
+（`tests/run_real_play_probe.ps1:1182`）。结果每一轮 receipts 复核都在入口就
+`ANALYZER-ERROR run directory has no frozen instance record` 退出——独立复核形同未跑。
+本轮把 fallback 改成真实文件名，receipts 模式才第一次真正跑起来（本次 PASS 42/42）。
+
+## 上一轮（窗口 `goal-20261103-i77c`）的读数，保留不改写
+
 候选：`local/issue4-20261103-070000058-01c8b9f5/EtgMultiplayerMod.dll`
 （`tools/build_review_candidate.ps1 -RetainCandidate`，`stage=compiled`、`retained=RETAINED`）。
 窗口：`build/goal-20261103-i77c`，`-Measurement Motion -Repeats 1`。

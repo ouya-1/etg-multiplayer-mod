@@ -111,9 +111,12 @@ def receipts(run_dir):
     result = {"status": "PASS", "mode": "receipts", "peers": {}, "items": 0, "falseItems": []}
     record_path = run_dir / "inputs" / (INSTANCE + ".json")
     if not record_path.exists():
-        # The runner freezes the record under inputs/ with the original name.
-        candidates = list((run_dir / "inputs").glob("*.json"))
-        record_path = next((p for p in candidates if p.name == INSTANCE + ".json"), None)
+        # The runner freezes the record as inputs/projectile-instance.json
+        # (tests/run_real_play_probe.ps1: $instanceFrozenPath = Join-Path $inputs 'projectile-instance.json'),
+        # not under the instance's original name. The earlier fallback repeated the same test, so it
+        # could never match and every receipts run aborted as "no frozen instance record".
+        frozen = run_dir / "inputs" / "projectile-instance.json"
+        record_path = frozen if frozen.exists() else None
     if record_path is None or not pathlib.Path(record_path).exists():
         raise Failure("run directory has no frozen instance record")
     record = load_json(record_path)

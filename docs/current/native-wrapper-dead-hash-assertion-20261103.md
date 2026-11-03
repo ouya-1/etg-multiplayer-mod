@@ -1,0 +1,76 @@
+# 原生 wrapper 的死哈希断言（42 个，2026-11-03 发现）
+
+关联 [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332)、#77、#318。
+
+## 现象
+
+原生窗**跑完、两端证据全绿**之后，wrapper 仍抛：
+
+```
+Exception: ... throw 'Frozen input changed.'
+  at test_..._native.ps1:<行> 字符: ...
++ if ($native.projectileInstanceCaseSha256 -cne $recordHash -or ...
+```
+
+即「产品全绿的窗口被判成输入漂移」。
+
+## 根因（静态可证，不需要跑游戏）
+
+`tests/run_real_play_probe.ps1:2060` 把该字段**恒**写成 `$null`：
+
+```powershell
+projectileInstanceCaseSha256=$null;
+```
+
+全仓检索：这是该字段唯一的赋值（`tests/test_bashellisk_side_wave_native_options.ps1:555`
+只是对源码文本做正则断言，不是赋值）。没有任何代码把它填成真实哈希。
+
+而 42 个 wrapper 仍写：
+
+```powershell
+if ($native.projectileInstanceCaseSha256 -cne $recordHash -or
+    (Get-FileHash -LiteralPath $recordPath).Hash -cne $recordHash -or
+    (Get-FileHash -LiteralPath $ProductPath).Hash -cne $productHash) { throw 'Frozen input changed.' }
+```
+
+`$null -cne <任意非 null 字符串>` **恒为真** ⇒ 整个条件恒真 ⇒ **每次原生成功运行后必抛**。
+
+## 来历
+
+`7a9556e0`「补血条嵌套JSON与取消当前测试哈希校验」把 runner 的这一项改成 `$null`
+（对应 2026-11-01 用户规则「取消新增 SHA256…当前 checker 移除哈希断言，不因哈希差异判失败」），
+但当时没有同步清理各 wrapper 里对它的比较。
+
+## 影响
+
+- 这 **42 个 wrapper 的原生窗，产品再绿也会在收尾处抛**；`$LASTEXITCODE` 非 0，
+  容易被读成「产品失败」，实际是包装器残留。
+- 不影响证据本身：`<run>/native/A|B/projectile-instance.json` 与日志都是完整落盘的，
+  逐项读数仍可独立复算。**既有历史结论不因此改写。**
+
+## 已处理 / 未处理
+
+- **#77**（`tests/test_boss_presentation_bulletking_native.ps1`）：本轮已按 `7a9556e0`
+  的同一口径去掉该死断言，保留「用例文件」与「候选 DLL」两条真实的前后一致性检查。
+  其他 41 个**本轮未动**，使用时按同一改法处理，不要把它当成产品失败。
+- 清单（`grep -l "projectileInstanceCaseSha256 -cne \$recordHash" tests/*.ps1`）：
+  black_hole_base_field、blue_shotgun_staggered_waves、boomerang_return、
+  bossintro_blobulord、bulletking_crazy_spin、bulletking_homing_ring、
+  bulletking_homing_ring_pattern、chaingunner_chain_spin_live、chaingunner_chain_spin、
+  chancebulon_mouth、chancebulon_ring、circleburst_challenge、demonwall_spew、
+  dragun_negative_space_pattern、dragun_negative_wiggle、dragun_rocket1_burst、
+  dragun_rocket1_shrapnel、forge_flame_pipe、gatlinggull_bigshot_death_ring、
+  grenade_height_bounce、helicopter_lightning、input_guided_owner_aim、instant_room_damage、
+  instant_single_target、leadmaiden_wall_reaim、meduzi_stone_eyes_wave、metalgearrat_laser、
+  mineflayer_seeking_mine_convert、projectiletrap_volley、purple_wizard_bard、
+  purple_wizard_knight、purple_wizard_mage、purple_wizard_rogue、raiden_multitarget_beam、
+  replica_hit、robotech_lock_countercurve、shotgrub_grub_wiggle、snake_guy_parts_pose、
+  tachyon_endpoint_reverse、tanktreader_area_denial_emitter、tarnisher_parts、
+  trail_zone_delayed_hit（均 `tests/test_*_native.ps1`）。
+
+## 边界
+
+- 本文是静态结论 + 一次实测复现（#77 窗口 `build/_77native2`：两端全绿、wrapper 抛该异常）。
+- 没有跑其余 41 个 wrapper，不声称它们当前一定失败——只说明**这条断言恒真**，
+  一旦走到就必抛。
+- 不改写任何历史窗口的结论；既往「产品失败」的判断若源于此，需另行复核，不在本文追认。

@@ -200,8 +200,10 @@ foreach ($flag in $authorizationFlags) {
 $receipt.childExit = $LASTEXITCODE
 if ($LASTEXITCODE -ne 0) { throw "Native runner exited $LASTEXITCODE; inspect runner.log." }
 $native = Get-Content -LiteralPath (Join-Path $nativeRun 'result.json') -Raw | ConvertFrom-Json
-if ($native.projectileInstanceCaseSha256 -cne $recordHash -or
-    (Get-FileHash -LiteralPath $recordPath).Hash -cne $recordHash -or
+# `projectileInstanceCaseSha256` 自 7a9556e0（取消当前测试哈希校验）起在 runner 里恒为 $null，
+# 拿它比 $recordHash 永远失败、原生一跑成功就必然走到这里抛。按同一口径去掉这条断言；
+# 保留下面两条真实的前后一致性检查（输入用例与候选 DLL 在窗口期间没有被改动）。
+if ((Get-FileHash -LiteralPath $recordPath).Hash -cne $recordHash -or
     (Get-FileHash -LiteralPath $ProductPath).Hash -cne $productHash) { throw 'Frozen input changed.' }
 $perPeer = @{}
 foreach ($peerName in @('A', 'B')) {

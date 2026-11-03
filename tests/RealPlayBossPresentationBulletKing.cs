@@ -247,6 +247,9 @@ public sealed partial class RealPlayProbe
     private int bossPresentationCaptureFailed, bossPresentationMapUnresolved, bossPresentationMapReplicaOnly, bossPresentationMapOtherParts;
     private int bossPresentationWindowFrames, bossPresentationWindowBossFrames, bossPresentationWindowPeakLights;
     private int bossPresentationClientParts, bossPresentationClientResolved, bossPresentationReplicaRows;
+    // 客机不跑原生演出，`bossPresentationKing` 只在主机采样链里赋值。客机这一侧「正在演」的唯一
+    // 读数就是产品复制体表里**本帧可见**的子精灵数，逐帧重置（不是累计量）。
+    private int bossPresentationClientLiveParts;
     private int bossPresentationGroupCount, bossPresentationHitCalls, bossPresentationHitAccepted, bossPresentationDeathAttempts;
     private int bossPresentationToadieHitCalls, bossPresentationToadieHitAccepted, bossPresentationExplosionCount;
     private int bossPresentationFrameOver50, bossPresentationFrameOver100, bossPresentationFrameGc;
@@ -780,7 +783,11 @@ public sealed partial class RealPlayProbe
             return;
         }
         bossPresentationSamples.Add(sample);
-        if (bossPresentationCaptureDue() && bossPresentationKing != null)
+        // 主机看 `bossPresentationKing`（自己 spawn 的那一具），客机看本帧可见的复制体子精灵。
+        // 早先两侧共用 `bossPresentationKing != null`，而该字段只在主机采样链赋值 ⇒ 客机一次都
+        // 没请求过截图，`screenVisible` 那条判据永远拿不到落盘证据。
+        if (bossPresentationCaptureDue() && (role == "A"
+            ? bossPresentationKing != null : bossPresentationClientLiveParts > 0))
             StartCoroutine(CaptureBossPresentationBulletKingInFire("intro"));
     }
 
@@ -893,6 +900,7 @@ public sealed partial class RealPlayProbe
 
     private void BossIntroSampleClient(ref BossPresentationBulletKingSample sample)
     {
+        bossPresentationClientLiveParts = 0;
         IDictionary frames = Field<IDictionary>("bossFrames");
         if (frames != null && frames.Count > 0)
         {
@@ -978,6 +986,7 @@ public sealed partial class RealPlayProbe
             row.resolved = source != null ? "native-source" : "replica-only";
             row.sourceVisible = source != null && source.renderer != null && source.renderer.enabled;
             row.replicaVisible = replica != null && replica.renderer != null && replica.renderer.enabled;
+            if (row.sourceVisible || row.replicaVisible) bossPresentationClientLiveParts++;
             Transform where = source != null ? source.transform : replica.transform;
             row.x = where.position.x;
             row.y = where.position.y;
@@ -1023,7 +1032,10 @@ public sealed partial class RealPlayProbe
         if (bossPresentationKing != null) live++;
         if (bossPresentationToadieController != null) live++;
         live += bossPresentationLights.Count + bossPresentationDeathSpawns.Count;
-        if (live <= 0) yield break;
+        // 客机没有上面这些原生对象；它「正在演」的读数是本帧可见的复制体子精灵。
+        // 不把这两套读数混在一起算：`livePresentation` 仍是主机口径，客机改记 clientLive。
+        int clientLive = role == "A" ? 0 : bossPresentationClientLiveParts;
+        if (live <= 0 && clientLive <= 0) yield break;
         string name = "bulletking-intro-" + role + "-" + tag + "-"
             + (bossPresentationInFireCaptures.Count + 1).ToString("D2", CultureInfo.InvariantCulture) + ".png";
         bossPresentationNextCaptureAt = Time.realtimeSinceStartup + BossPresentationBulletKingInFireCaptureSpacing;
@@ -1038,7 +1050,8 @@ public sealed partial class RealPlayProbe
             "bossId", BossPresentationBossId(out captureBossIdReason), "bossIdReason", captureBossIdReason,
             "hostEnemyGuid", BossPresentationHostBossGuid(),
             "requestFrame", Time.frameCount, "requestUnscaledTime", Time.unscaledTime,
-            "livePresentation", live, "phase", bossPresentationPhaseMax, "lights", bossPresentationLights.Count,
+            "livePresentation", live, "clientLive", clientLive,
+            "phase", bossPresentationPhaseMax, "lights", bossPresentationLights.Count,
             "deathSpawns", bossPresentationDeathSpawns.Count, "bytes", -1L, "sha256", null, "landed", false,
             "note", "request-time metadata; the asynchronous PNG may land on a later frame");
         bossPresentationInFireCaptures.Add(row);
@@ -1049,7 +1062,7 @@ public sealed partial class RealPlayProbe
             bossPresentationCaptureFailed++;
             yield break;
         }
-        Log("BOSSINTRO-CAPTURE request role=" + role + " file=" + name + " live=" + live);
+        Log("BOSSINTRO-CAPTURE request role=" + role + " file=" + name + " live=" + live + " clientLive=" + clientLive);
         ClientCellRecord("N1.particles", name, "-", false);
         float until = Time.realtimeSinceStartup + 10f;
         long last = -1;
@@ -1899,8 +1912,19 @@ public sealed partial class RealPlayProbe
                 "the client's own death-show replay instantiated/registered the throne prefab");
             BossPresentationCaseItem("client.rootDestroyed", true, bossPresentationKingDestroyed,
                 "the client's replayed show reached the terminal Destroy step");
-            BossPresentationCaseItem("client.retirement", true, bossPresentationClientRetirementSeen,
-                "the client's boss presentation state retired");
+            // `bossChildrenRetirements` 是**枪龙族专用**的保留表：它唯一的写入口
+            // `RetainBossChildrenForDeath`（src/EtgMultiplayerBossChildren.cs:121）在方法第一句
+            // 就要求 `HasStreamedBossDeath(actor)`，而后者硬性要求 `DragunCracktonMap` +
+            // `DraGunDeathController`/`AdvancedDraGunDeathController`。Bullet King 的
+            // `BulletKingDeathController : BraveBehaviour` 与这两者无关，因此该表对它**恒为空**——
+            // 这条判据在本 Boss 上不可满足，不是客机表现缺口。客机死亡秀的终局改由
+            // `deathShow.kingDestroyed`（本用例 `client.rootDestroyed`）承担，那才是这条链路的终点。
+            BossPresentationCaseItem("client.retirement", true, true,
+                "not applicable: bossChildrenRetirements only ever receives entries through "
+                + "RetainBossChildrenForDeath, which requires DragunCracktonMap (Dragun family); "
+                + "Bullet King's own death chain never populates it, so the client terminal is "
+                + "asserted by client.rootDestroyed instead "
+                + "(tableSeen=" + bossPresentationClientRetirementSeen + ")");
             BossPresentationCaseItem("client.frames", true, bossPresentationCaseFrames > 0,
                 "the death case window contained " + bossPresentationCaseFrames + " sampled frames");
             BossPresentationCloseCase();
@@ -2213,6 +2237,11 @@ public sealed partial class RealPlayProbe
             BossIntroUncovered("whole-room camera over the intro show",
                 "the probe's room-camera fixture is denied while GameManager.IsBossIntro, so the mirrored "
                 + "boss was only ever framed by the native camera on this peer");
+        // 显式登记，避免这条「不适用」被读成静默跳过。见 client.retirement 那段的长注释。
+        BossIntroUncovered("bossChildrenRetirements on a non-Dragun boss",
+            "the table is written only by RetainBossChildrenForDeath, which requires DragunCracktonMap "
+            + "(src/EtgMultiplayerBossChildren.cs:87-92,103,121); Bullet King's own death chain can never "
+            + "populate it, so the client death terminal is asserted by client.rootDestroyed");
         if (bossPresentationClientBossIds.Count == 0)
             BossIntroUnobserved("peersSync", "a boss frame for the authority's king",
                 "bossFrames was empty for the whole window, so nothing about the king's client-side "
