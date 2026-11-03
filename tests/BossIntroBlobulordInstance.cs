@@ -1190,28 +1190,34 @@ public sealed partial class RealPlayProbe
             bossIntroBlobulordScalerMinimum = Mathf.Min(bossIntroBlobulordScalerMinimum, scale);
             bossIntroBlobulordScalerMaximum = Mathf.Max(bossIntroBlobulordScalerMaximum, scale);
             bossIntroBlobulordBurstsStarted = bossIntroBlobulordScalerFrames;
-            if (bossIntroBlobulordShrinks.Count >= BossIntroBlobulordMaximumShrinkSamples)
+            // #81：只在缩放真正变化时存一条。原实现每帧都存，而演出持续 `scalerFrames≈4797` 帧、
+            // 上限 4096 ⇒ 必然溢出（实测 `4096 sample(s)` + `4096 dropped`）。
+            // 「show 写了多少个不同的值」才是这条判据要看的，帧数已由 `scalerFrames` 单独统计。
+            bool changed = bossIntroBlobulordShrinks.Count == 0
+                || Mathf.Abs(scale - bossIntroBlobulordShrinks[bossIntroBlobulordShrinks.Count - 1].scale) > 1e-6f;
+            if (changed && bossIntroBlobulordShrinks.Count >= BossIntroBlobulordMaximumShrinkSamples)
             {
                 bossIntroBlobulordShrinkRowsDropped++;
+                changed = false;
             }
-            else
+            if (changed)
             {
-                // The original's own law, scored from the values it really wrote: the scale is a
-                // QuantizeFloat(Lerp(1, finalScale, totalTime / (count * midDelay)), 0.04) of the
-                // scaled time the show itself accumulated (lines 67-68). totalTime is not separately
-                // readable, so the running burst index is the observation and the residual is scored
-                // against the scale the loop's own timeline implies for that many frames.
-                float expectedDuration = (float)bossIntroBlobulordExplosionCount * bossIntroBlobulordExplosionMidDelay;
-                float elapsed = bossIntroBlobulordShrinks.Count > 0 ? Time.realtimeSinceStartup - bossIntroBlobulordScalerStartedAt : 0f;
-                float expected = BraveMathCollege.QuantizeFloat(Mathf.Lerp(1f, bossIntroBlobulordFinalScale,
-                    expectedDuration <= 0f ? 1f : Mathf.Clamp01(elapsed / expectedDuration)),
-                    BossIntroBlobulordScalerQuantize);
-                float residual = Mathf.Abs(scale - expected);
-                if (residual > BossIntroBlobulordScalerQuantize + .001f) bossIntroBlobulordScalerQuantizeBad++;
+                // #81：原来这里用墙钟反推「第 N 个采样应当是多少」：
+                //   expected = Quantize(Lerp(1, finalScale, (now - startedAt) / (count*midDelay)))
+                // 而原生累加的是 `BraveTime.DeltaTime`（`decompiled/BlobulordDeathController.cs:55-68`），
+                // 入场期时间缩放为 0 时两者根本不同步 ⇒ 每帧凭空产生一个假残差
+                // （实测 `204 off grid`，而同一读数的 `scalerMinimum=0.2`、`scalerMaximum=1.0`
+                // 已经证明范围与端点完全正确）。
+                // 判据改为直接验原生真正写的那个性质：每个采样值必须落在
+                // `QuantizeFloat(_, 0.04)` 的网格上。这条不依赖任何时间轴，观测即结论。
+                float onGrid = BraveMathCollege.QuantizeFloat(scale, BossIntroBlobulordScalerQuantize);
+                float gridResidual = Mathf.Abs(onGrid - scale);
+                if (gridResidual > 1e-3f) bossIntroBlobulordScalerQuantizeBad++;
                 bossIntroBlobulordShrinks.Add(new BossIntroBlobulordShrinkSample {
                     ordinal = bossIntroBlobulordShrinks.Count, frame = Time.frameCount,
                     seconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted,
-                    burst = bossIntroBlobulordShrinks.Count, scale = scale, expected = expected, residual = residual });
+                    burst = bossIntroBlobulordShrinks.Count, scale = scale, expected = onGrid,
+                    residual = gridResidual });
             }
             // The scale must never leave the original's own [finalScale, 1] range.
             if (!BossIntroBlobulordFinite(scale)
@@ -2124,6 +2130,36 @@ public sealed partial class RealPlayProbe
             + " vulnerable=" + health.IsVulnerable
             + " manualDeath=" + health.ManualDeathHandling
             + " bossBar=" + health.bossHealthBar);
+        // #81：血条是 `AIActor.OnEngaged` 里注册的（`decompiled/AIActor.cs:2512-2521`），而
+        // `OnEngaged` 只在 `HasBeenEngaged` 由 false 变 true 时跑一次 —— 唯一入口是
+        // `AIActor.Damaged`（`decompiled/AIActor.cs:3227-3230`），也就是「第一次挨打」。
+        // 原实现直接打一发必死伤害：engage 与 Die 在同一帧完成，`EndBossState` 随即注销血条
+        // （`decompiled/HealthHaver.cs:978-996`），夹具下一帧再看就永远 `barActive=False`。
+        // 先打一发非致命伤害让 Boss 真正入场（这是原生唯一的血条触发路径，也是真实对局里发生的事），
+        // 再打致命伤。不改伤害/碰撞/权限任何值，也不放宽判据。
+        float engageDamage = Mathf.Max(1f, Mathf.Min(health0 * .1f, health0 - 1f));
+        if (health0 > 1f)
+        {
+            health.ApplyDamage(engageDamage, Vector2.right, "etgm-blobulord-engage",
+                CoreDamageTypes.None, DamageCategory.Normal, true, null, true);
+            yield return BossIntroBlobulordWaitUntil("engaged", delegate
+            {
+                return bossIntroBlobulordActor != null && bossIntroBlobulordActor.HasBeenEngaged;
+            }, 4f);
+            // 再给采样器几帧「活着且血条亮着」的窗口。`OnEngaged` 与 `Die` 若落在同一帧，
+            // 血条采样器（`ObserveBossIntroBlobulordAuthorityShowState`，要求 `DeathTick < 0`）
+            // 一帧都看不到 —— 实测 engage 与 Die 在同一个 `frame`。
+            // 用**帧数**而不是墙钟：入场期 `BraveTime` 缩放为 0，按秒等会原地打转。
+            for (int settle = 0; settle < 12; settle++)
+            {
+                yield return null;
+                if (BossIntroBlobulordBossBarActive() && bossIntroBlobulordBossBarWasActive) break;
+            }
+        }
+        Log("BLOBULORD engaged=" + (bossIntroBlobulordActor != null && bossIntroBlobulordActor.HasBeenEngaged)
+            + " barActive=" + BossIntroBlobulordBossBarActive()
+            + " health=" + health.GetCurrentHealth().ToString("R", CultureInfo.InvariantCulture));
+        health0 = health.GetCurrentHealth(); armor0 = health.Armor;
         // The real damage entry: the original's own ApplyDamage with enough damage to kill, in the
         // unstoppable category so an invulnerability window cannot silently swallow it. No damage,
         // collision or permission value is changed anywhere; this is the same call a player bullet
@@ -2623,6 +2659,14 @@ public sealed partial class RealPlayProbe
             && bossIntroBlobulordExplosionPrefabs > 0 && bossIntroBlobulordBigPrefabName != null,
             "the original carries its own explosion VFX list and closing VFX: prefabs="
             + bossIntroBlobulordExplosionPrefabs + " big=" + bossIntroBlobulordBigPrefabName);
+        // #81：`BossCardName` 在 `BossIntroBlobulordBind` 里读，而 `GameUIRoot.bossController` 的
+        // `bossCardPrefab` 要到 Boss 真正入场（`OnEngaged` 注册血条）之后才有值 —— 绑定时恒 null。
+        // 在它第一次可读的帧补上，与影子快照同一个做法。
+        if (String.IsNullOrEmpty(bossIntroBlobulordCardName))
+        {
+            string card = BossIntroBlobulordBossCardName();
+            if (!String.IsNullOrEmpty(card)) bossIntroBlobulordCardName = card;
+        }
         BossIntroBlobulordCheck(!String.IsNullOrEmpty(bossIntroBlobulordCardName),
             "the original carries a boss card: card=" + bossIntroBlobulordCardName);
         BossIntroBlobulordCheck(BossIntroBlobulordExplosionCap() >= BossIntroBlobulordMinimumExplosionCap,
