@@ -98,12 +98,19 @@ try {
         if ($receipts.Count -eq 2 -and $receipts.A.roomEntry.room.dungeonSha -ne $receipts.B.roomEntry.room.dungeonSha) { $transport = $false }
         foreach ($receipt in $receipts.Values) {
             $entry = $receipt.roomEntry
+            # `fourLines` 读**顶层**那份，不读 `$entry.fourLines`：驱动把同一个字典写进收据两次
+            # （`tests/RealPlayBossPresentationFixture.cs:2319` 顶层与 `:2340` roomEntry 内），
+            # FullSerializer 第二次改写成 `{"$ref":"1"}`，`ConvertFrom-Json` 不解析该标记 ⇒
+            # `$entry.fourLines.room` 恒为 $null，比较必然失败，整窗被压成
+            # `INCOMPLETE(native-transport-or-runner)`（窗口 `_93native3`：两端 `transportPassed=True`、
+            # `fourLines` 全是 `{'$ref':'1'}`，而顶层那份是完整字典）。
+            $lines = $receipt.fourLines
             if ($null -eq $entry -or $receipt.test_id -ne $id -or $receipt.issue -ne [int]$config.issue -or
                 $entry.transport.floorAfter -ne [int]$config.targetFloor -or $entry.room.roomName -ne $config.expectedRoom.name -or
                 $entry.room.bossGuid -ne $config.bossGuid -or $entry.transport.normalRoomsCleared -ne 0 -or
                 $entry.transport.pinUsed -ne $false -or $entry.transport.forbidden -ne 'none' -or
-                $entry.problem -ne '-' -or $entry.fourLines.room -ne $true -or
-                $entry.fourLines.gather -ne $true -or $entry.fourLines.introCardBar -ne $true) { $transport = $false }
+                $entry.problem -ne '-' -or $lines.room -ne $true -or
+                $lines.gather -ne $true -or $lines.introCardBar -ne $true) { $transport = $false }
         }
         if ($transport -and -not $ObserveOnly) {
             $transport = @($receipts.Values | Where-Object { $_.transportPassed -eq $true }).Count -eq 2
