@@ -174,3 +174,32 @@ dwell 内 40 次采样全部是 `14/7/7`，没有波动。
   **仍不是像素验收**：没有放大截图确认这 7 个部件在客机屏幕上真的以黑化外观呈现。
 - 只在 Beholster 与 Ammoconda 两族上取过证；其它 `bodySprites` 用法（若有）未普查。
 - 产品协议与通道语义未改：只改了「哪些视图有资格接收既有材质」这一判定。
+
+## 补：核验者指出的剩余缺口，已用测量关掉
+
+`verify-318-beholster-fix` 先给 `unverifiable`、后给 `confirmed`，两次都点到同一处：
+`AIActor.UpdateBlackPhantomShaders` 还有一条**不在 `bodySprites` 里**的换色路径——
+`aiShooter.CurrentGun.GetSprite()`（`decompiled/AIActor.cs:1343-1372`，`_ApplyFade=0.3`）。
+它没有 Beholster 的组件清单，无法排除这具 Boss 身上也挂着 `AIShooter`，
+所以「谓词没漏」这句话它只能写成推理。
+
+**这一条我自己先判断错了一次**：我一度认为 `UpdateBlackPhantomShaders` 有
+`bodySprites.Count == m_cachedBodySpriteCount` 的早退（`:1306`），黑化时数量没变所以不会进去。
+读 `:1910` 才发现 `BecomeBlackPhantom` 先把 `m_cachedBodySpriteCount = -1`，早退不成立，
+那段枪的代码**确实会跑**。核验者是对的。
+
+关掉它的办法是直接量，于是给主机的 `ROSTER-PART-SHADER` 加了两个字段：
+`shooterGun=`（有没有 `aiShooter.CurrentGun`）与 `gunSprite=`（那个精灵的 shader 与对象名）。
+窗口 `build/_318beh6` 两端读数：
+
+```
+A(主机) ROSTER-PART-SHADER ... phantom=1 ... shooterGun=0 gunSprite=- ...
+B(客机) JAMMED-PROBE: tag=tick role=B ... children=14 eligible=7 phantom=7
+```
+
+**Beholster 没有 `aiShooter`**，所以 `AIActor.cs:1345` 的
+`if (!base.aiShooter || !base.aiShooter.CurrentGun) return;` 直接返回，那条路径对这具 Boss 不适用。
+「14 个子部件 = 眼+瞳+6 身体+6 枪，所以没有对象」这条推理因此换成了实测的 `shooterGun=0`。
+
+边界照旧：这条排除只对 **Beholster** 成立。其它 Boss 若有 `AIShooter`，枪精灵的 phantom 换色
+仍然不在 `BossChildIsNativeBodySprite` 的覆盖范围内——本轮没有普查，不当作已覆盖。

@@ -183,6 +183,16 @@
     "13:02:36.846 JAMMED-PROBE: tag=tick role=B slot=1 id=60 phantom=1 main=Brave/LitCutoutUberPhantom bodies=1 children=14 eligible=7 phantom=7",
     "13:02:37.849 JAMMED-PROBE: tag=tick role=B slot=1 id=60 phantom=1 main=Brave/LitCutoutUberPhantom bodies=1 children=14 eligible=7 phantom=7"
    ]
+  },
+  "_318beh6_gun_path_closed": {
+   "A_gun_gauge": [
+    "72.78 ROSTER-PART-SHADER role=host guid=4b992de5b4274168a8878ef9bf7ea36b inst=-114484 tc=134681562 phantom=1 body0=1:Brave/LitCutoutUberPhantom@Beholster(Clone) body1=1:Brave/LitTk2dCustomFalloffTiltedCutoutEmissive@eye body2=1:Brave/LitCutoutUberPhantom@sprite body3=1:Brave/LitCutoutUberPhantom@tentacle upper left body4=1:Brave/LitCutoutUberPhantom@tentacle middle left body5=1:Brave/LitCutoutUberPhantom@tentacle bottom left body6=1:Brave/LitCutoutUberPhantom@tentacle upper right body7=1:Brave/LitCutoutUberPhantom@tentacle middle right body8=1:Brave/LitCutoutUberPhantom@tentacle bottom right bodies=9 shooterGun=0 gunSprite=- parts=0",
+    "72.79 ROSTER-PART-SHADER role=host guid=4b992de5b4274168a8878ef9bf7ea36b inst=-114484 tc=134681578 phantom=1 body0=1:Brave/LitCutoutUberPhantom@Beholster(Clone) body1=1:tk2d/CutoutVertexColorTintableTilted@eye body2=1:Brave/LitCutoutUberPhantom@sprite body3=1:Brave/LitCutoutUberPhantom@tentacle upper left body4=1:Brave/LitCutoutUberPhantom@tentacle middle left body5=1:Brave/LitCutoutUberPhantom@tentacle bottom left body6=1:Brave/LitCutoutUberPhantom@tentacle upper right body7=1:Brave/LitCutoutUberPhantom@tentacle middle right body8=1:Brave/LitCutoutUberPhantom@tentacle bottom right bodies=9 shooterGun=0 gunSprite=- parts=0"
+   ],
+   "B_product": [
+    "13:07:19.975 JAMMED-PROBE: tag=tick role=B slot=1 id=60 phantom=1 main=Brave/LitCutoutUberPhantom bodies=1 children=14 eligible=7 phantom=7",
+    "13:07:20.979 JAMMED-PROBE: tag=tick role=B slot=1 id=60 phantom=1 main=Brave/LitCutoutUberPhantom bodies=1 children=14 eligible=7 phantom=7"
+   ]
   }
  }
 }

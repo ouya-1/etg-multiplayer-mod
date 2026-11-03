@@ -1828,6 +1828,20 @@ public sealed partial class RealPlayProbe
                     bodies++;
                 }
             line.Append(" bodies=").Append(bodies);
+            // 主机：`AIActor.UpdateBlackPhantomShaders` 还有一条**不在 `bodySprites` 里**的换色路径——
+            // `aiShooter.CurrentGun.GetSprite()`（`decompiled/AIActor.cs:1343-1372`，`_ApplyFade=0.3`），
+            // 并且 `BecomeBlackPhantom` 会重置 `m_cachedBodySpriteCount`（`:1910`）让它真的执行。
+            // 不读这一项，「子部件谓词是否漏了枪」就只能靠推理。这里如实记本端有没有这把枪、它是什么 shader。
+            Gun shooterGun = null;
+            try { shooterGun = actor.aiShooter != null ? actor.aiShooter.CurrentGun : null; }
+            catch (Exception) { shooterGun = null; }
+            tk2dBaseSprite gunSprite = null;
+            try { gunSprite = shooterGun != null ? shooterGun.GetSprite() : null; }
+            catch (Exception) { gunSprite = null; }
+            line.Append(" shooterGun=").Append(shooterGun != null ? 1 : 0)
+                .Append(" gunSprite=").Append(gunSprite != null
+                    ? EnemyRosterPartShader(gunSprite) + '@' + (gunSprite.gameObject != null ? gunSprite.gameObject.name : "-")
+                    : "-");
             // 主机：原生节段链表（`Body` 的第一项是头部自身，跳过它——头部由根精灵那条读数负责）。
             BashelliskHeadController head = null;
             try { head = actor.GetComponent<BashelliskHeadController>(); } catch (Exception) { head = null; }
