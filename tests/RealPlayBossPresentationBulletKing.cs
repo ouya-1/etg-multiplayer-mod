@@ -1693,17 +1693,15 @@ public sealed partial class RealPlayProbe
     {
         if (bossPresentationDeath != null && bossPresentationThroneName != null) return;
         AIActor replica = null;
-        try
+        // 与同文件的 `BossPresentationLiveBossReplicas` / `BossPresentationClientCryClipSeen` 一致：
+        // `Field<>`/`Member<>` 这层反射读不包空 catch（G5 允许的非探针空 catch 恰为 2 处）。
+        foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
         {
-            foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
-            {
-                AIActor actor = Member<AIActor>(entry.Value, "actor");
-                if (actor == null || actor.EnemyGuid != BossPresentationBulletKingGuid) continue;
-                replica = actor;
-                break;
-            }
+            AIActor actor = Member<AIActor>(entry.Value, "actor");
+            if (actor == null || actor.EnemyGuid != BossPresentationBulletKingGuid) continue;
+            replica = actor;
+            break;
         }
-        catch (Exception) { }
         if (replica == null) return;
         bossPresentationDeath = replica.GetComponent<BulletKingDeathController>();
         if (bossPresentationDeath == null) return;
