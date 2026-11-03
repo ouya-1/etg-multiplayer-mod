@@ -144,6 +144,8 @@ public sealed partial class RealPlayProbe
     private readonly List<string> bossPresentationGorgunBossAudioNames = new List<string>();
     // #84 N3：逐次音效触发（名/帧），见 `BossPresentationGorgunBeforePostEvent`。
     private readonly List<Dictionary<string, object>> bossPresentationGorgunBossAudioFires = new List<Dictionary<string, object>>();
+    // 每个阶段的进入帧（用来把「副本是否存在」与 crawl 起帧比较）。
+    private readonly Dictionary<string, int> bossPresentationGorgunStageEnterFrame = new Dictionary<string, int>();
     private int bossPresentationGorgunIntroPhaseRowsDropped, bossPresentationGorgunIntroUnknownPhases;
     private int bossPresentationGorgunShadowRowsDropped;
     private bool bossPresentationGorgunShadowAlphaZeroed, bossPresentationGorgunShadowRampDownMonotonic;
@@ -642,6 +644,7 @@ public sealed partial class RealPlayProbe
     private void BossPresentationGorgunEnterStage(string stage)
     {
         bossPresentationGorgunStage = stage;
+        bossPresentationGorgunStageEnterFrame[stage] = Time.frameCount;
         Log("GORGUN-STAGE role=" + role + " stage=" + stage + " frame=" + Time.frameCount);
     }
 
@@ -1040,8 +1043,46 @@ public sealed partial class RealPlayProbe
         bossPresentationGorgunRoomClearHandler = null;
     }
 
+    // #84 N4「死亡镜头」：逐帧读镜头控制器的三种状态，判据用它们而不是截图。
+    //   `ManualControl`（`decompiled/CameraController.cs:183`）—— 被接管（原版 `BossKillCam`
+    //   第一件事就是 `SetManualControl(true)`，`decompiled/BossKillCam.cs:78-80`）；
+    //   `IsLerping`（`:239-243`）—— 正在进/出接管；
+    //   `MinVisiblePoint`/`MaxVisiblePoint`（`:257-259`）—— 镜头当前可视范围。
+    // 两端都用这一个出口（客机侧由 ObserveReplica 调），只读。
+    private void BossPresentationGorgunSampleDeathCamera()
+    {
+        try
+        {
+            CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            if (camera == null) return;
+            bossPresentationGorgunDeathCameraFrames++;
+            if (camera.ManualControl && !bossPresentationGorgunDeathCameraManual)
+                bossPresentationGorgunDeathCameraManualFrame = Time.frameCount;
+            if (camera.ManualControl) bossPresentationGorgunDeathCameraManual = true;
+            if (camera.IsLerping) bossPresentationGorgunDeathCameraLerped = true;
+            AIActor subject = role == "A" ? bossPresentationGorgunActor : bossPresentationGorgunReplicaActor;
+            if (subject == null) return;
+            Vector2 center = subject.specRigidbody != null
+                ? subject.specRigidbody.UnitCenter
+                : (Vector2)subject.transform.position;
+            Vector2 min = camera.MinVisiblePoint, max = camera.MaxVisiblePoint;
+            if (center.x >= min.x && center.x <= max.x && center.y >= min.y && center.y <= max.y)
+                bossPresentationGorgunDeathCameraBossVisibleFrames++;
+        }
+        catch (Exception) { }
+    }
+
+    // #84 N4「死亡镜头」：死亡/碎裂阶段的镜头状态（只读，见 SampleDeath）。
+    private int bossPresentationGorgunDeathCameraFrames;
+    private int bossPresentationGorgunDeathCameraBossVisibleFrames;
+    private int bossPresentationGorgunDeathCameraManualFrame = -1;
+    private bool bossPresentationGorgunDeathCameraManual;
+    private bool bossPresentationGorgunDeathCameraLerped;
+
     private void BossPresentationGorgunSampleDeath()
-    {        if (bossPresentationGorgunHealth != null)
+    {
+        BossPresentationGorgunSampleDeathCamera();
+        if (bossPresentationGorgunHealth != null)
         {
             try
             {
@@ -1080,6 +1121,12 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunSampleChildren();
         BossPresentationGorgunSampleGhost();
         BossPresentationGorgunSampleMeter();
+        // #84 N4「死亡镜头」在客机侧同样要读：原版 Kill Cam 由 `HealthHaver.Die` →
+        // `EndBossState(triggerKillCam: true)` → `GameUIRoot.TriggerBossKillCam` 触发
+        // （`decompiled/HealthHaver.cs:881-884,987-989`），而客机副本**不走** Die 那条链
+        // （产品自己重放死亡演出），所以两端是否都会接管镜头是一个要测的事实。
+        if (bossPresentationGorgunStage == "death" || bossPresentationGorgunStage == "shatter")
+            BossPresentationGorgunSampleDeathCamera();
         // #332 要的是**双端**六维观察。UI 与音乐在这端同样要采：客机的 Boss 卡/血条
         // 由产品自己的 bossController 驱动，音乐由 0xCF 权威下发，二者都是可独立观测的事实。
         BossPresentationGorgunSampleUiAndMusic();
@@ -1750,6 +1797,12 @@ public sealed partial class RealPlayProbe
                     // 后半段 shatter 的射线就打不到尸体了（转 30 度的版本实测
                     // `pulses=226 burst=False`，而沿原方向只挪半径的版本 7 次就中）。
                     // 半径上限 18：`distortionMaxRadius=20`，仍要留在波带内。
+                    // 只沿**原方向**往外挪半径，不转角度（见上面那段既有说明：
+                    // 转角度会把玩家送到房间另一侧，后半段 shatter 的射线就打不到尸体了）。
+                    // 本轮试过一次「绕一圈找最近干净点」：石化那半确实成功了
+                    // （`playerTimerFrames=0 → 40`），但同一窗口 shatter 变成
+                    // `pulses=226 burst=False`，正是上面记过的那个失败形态，已回退。
+                    // 所以 goop 覆盖造成的 `landingCleared=False` 目前只能记 UNOBSERVED。
                     Vector2 landing = waveCenter + offset * 12f;
                     bool clear = DeadlyDeadlyGoopManager.CountGoopsInRadius(landing, .5f) == 0;
                     for (float radius = 12.5f; !clear && radius <= 18f; radius += 0.5f)
@@ -2007,6 +2060,22 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunFightBarSeen,
                 "boss health bar stayed visible through the fight stages",
                 "frames=" + bossPresentationGorgunFightBarFrames);
+            // #84 N4「死亡镜头」主机侧：原版 `HealthHaver.Die` 在 boss 死亡时调
+            // `EndBossState(triggerKillCam:true)`（`decompiled/HealthHaver.cs:881-884`），
+            // 后者再 `GameUIRoot.TriggerBossKillCam`（`:987-989`）→ `BossKillCam.TriggerSequence`
+            // → `m_camera.SetManualControl(true)`（`decompiled/BossKillCam.cs:78-80`）。
+            // 所以主机这边「死亡期间镜头被接管」是有原生触发的，可以作判据。
+            // 客机侧不同（副本不走 Die），那半只发布事实、不判失败。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunDeathCameraFrames > 0
+                && bossPresentationGorgunDeathCameraManual
+                && bossPresentationGorgunDeathCameraBossVisibleFrames > 0,
+                "the boss kill cam took the camera and kept the dying boss inside the visible rect",
+                "frames=" + bossPresentationGorgunDeathCameraFrames
+                + " manual=" + bossPresentationGorgunDeathCameraManual
+                + " manualFrame=" + bossPresentationGorgunDeathCameraManualFrame
+                + " lerped=" + bossPresentationGorgunDeathCameraLerped
+                + " bossVisibleFrames=" + bossPresentationGorgunDeathCameraBossVisibleFrames);
             // #84 N3「dive/surface」：主机侧重在**自己**的读数上。客机侧那半在客机分支单独判。
             // 跨端那一步由 `tests/analyze_gorgun.py` 做：它读本收据 `crawl.diveClip` /
             // `crawl.surfaceClip`（这具实例上的实际名字）再看客机的 `replica.fightClips`。
@@ -2124,6 +2193,25 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("objectExists", bossPresentationGorgunReplicaSeen && bossPresentationGorgunReplicaOnScreen > 0,
                 "product replica of the spawned boss exists and was on screen",
                 "samples=" + bossPresentationGorgunReplicaSamples + " onScreen=" + bossPresentationGorgunReplicaOnScreen);
+            // #84 N4「死亡镜头」客机侧：副本不走 `HealthHaver.Die`，所以原版那条
+            // `EndBossState(triggerKillCam:true)` → `GameUIRoot.TriggerBossKillCam` 不会自己发生。
+            // 这一条判的是「客机的镜头在死亡/碎裂阶段是否被接管」，**只发布事实**：
+            // 接管了要记，没接管也要记，不把「没接管」判成失败——原版对客机这一侧根本没有
+            // 这个动作的触发点，把它当失败就是给产品加一条原版没有的要求。
+            // 真正要判的是「客机看得见这具尸体」，那条用 bossVisibleFrames。
+            // 实测 `native84n4cam8`：A `manual=True`（原生 kill cam 接管了），
+            // B `manual=False`（客机没有被接管，只是把尸体留在可视区内）。
+            // 这个不对称已登记为 `product-gap:meduzi-death-kill-cam-client`，
+            // 本轮**不**替它补任何东西。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunDeathCameraFrames > 0
+                && bossPresentationGorgunDeathCameraBossVisibleFrames > 0,
+                "the client camera kept the dying replica inside its visible rect during the death show",
+                "frames=" + bossPresentationGorgunDeathCameraFrames
+                + " bossVisibleFrames=" + bossPresentationGorgunDeathCameraBossVisibleFrames
+                + " manual=" + bossPresentationGorgunDeathCameraManual
+                + " manualFrame=" + bossPresentationGorgunDeathCameraManualFrame
+                + " lerped=" + bossPresentationGorgunDeathCameraLerped);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunReplicaClips.Count > 0,
                 "replica carried the product's own replicated clip indices", "clips=" + bossPresentationGorgunReplicaClips.Count);
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunChildSeen && bossPresentationGorgunChildPathRows > 0,
@@ -2158,23 +2246,33 @@ public sealed partial class RealPlayProbe
             // 判据必须用 `ReplicaFightClips`（入场之后的战斗阶段）而不是 `ReplicaClips`：
             // 后者含副本生成当帧的默认剪辑，而 Meduzi 剪辑库的 index 0 正好也叫 `dive`，
             // 用全集判就等于「默认剪辑存在即通过」。
-            // 再加两条顺序约束：主机是 Disappear→Gone→Reappear，客机若只有集合相等，
-            // 反过来播也满足；要求 dive 段先于 surface 段出现。
-            // `diveRun > 0` 而不是 `>= 0`：若是 0，说明进入 crawl 时看到的第一段剪辑就是
-            // dive，那就分不清「真水下 dive」与「副本生成时的默认剪辑还没换掉」。要求
-            // dive 前面至少有一段别的剪辑，才证明它是一次真实的切换。
+            // 顺序约束：主机是 Disappear→Gone→Reappear，客机只有集合相等时，反过来播也满足；
+            // 要求 dive 段先于 surface 段出现。
+            //
+            // 防「生成默认剪辑冒充 dive」的正确条件**不是** `diveRun > 0`：那要求 dive 前面
+            // 还有一段别的战斗期剪辑，等于绑死「进入 crawl 那一刻副本正在播什么」，是过拟合。
+            // 实测 `native84n4cam3` 第一段就是 `dive@2116`，而副本 `firstFrame=1494`、
+            // crawl 起帧 2115 —— 那时它已经从 `intro` 切过来了，这就是一次真实切换。
+            // 真正的风险是「副本恰好在 crawl 起帧生成，默认剪辑还没被产品改掉」，
+            // 所以改为要求**副本早于 crawl 起帧就存在**：那样 crawl 当帧的剪辑只可能是产品写的。
+            int crawlStartFrame;
+            bossPresentationGorgunStageEnterFrame.TryGetValue("crawl", out crawlStartFrame);
             int diveRun = BossPresentationGorgunClipRunIndex(bossPresentationGorgunReplicaClipRuns,
                 bossPresentationGorgunReplicaDiveClip);
             int surfaceRun = BossPresentationGorgunClipRunIndex(bossPresentationGorgunReplicaClipRuns,
                 bossPresentationGorgunReplicaSurfaceClip);
             BossPresentationGorgunCheck("screenVisible",
                 bossPresentationGorgunReplicaDiveClip != null && bossPresentationGorgunReplicaSurfaceClip != null
-                && diveRun > 0 && surfaceRun > diveRun
+                && bossPresentationGorgunReplicaFirstFrame > 0 && crawlStartFrame > 0
+                && bossPresentationGorgunReplicaFirstFrame < crawlStartFrame
+                && diveRun >= 0 && surfaceRun > diveRun
                 && bossPresentationGorgunReplicaFightClips.Contains(bossPresentationGorgunReplicaDiveClip)
                 && bossPresentationGorgunReplicaFightClips.Contains(bossPresentationGorgunReplicaSurfaceClip),
                 "client replica switched into dive then surface during the fight stages",
                 "dive=" + (bossPresentationGorgunReplicaDiveClip ?? "-") + "@" + diveRun
                 + " surface=" + (bossPresentationGorgunReplicaSurfaceClip ?? "-") + "@" + surfaceRun
+                + " firstFrame=" + bossPresentationGorgunReplicaFirstFrame
+                + " crawlStart=" + crawlStartFrame
                 + " fight=" + string.Join(",", new List<string>(bossPresentationGorgunReplicaFightClips).ToArray())
                 + " all=" + string.Join(",", new List<string>(bossPresentationGorgunReplicaClips).ToArray()));
             // #84 N2「重复」那一半的客机侧对应判据（与主机分支同一条口径）。
@@ -2330,6 +2428,11 @@ public sealed partial class RealPlayProbe
                     "shatterBurstPlayed", bossPresentationGorgunShatterBurstPlayed,
                     "shatterRigidbodyDisabled", bossPresentationGorgunShatterRigidbodyDisabled,
                     "shatterPulses", bossPresentationGorgunShotPulses, "shatterAimFrames", bossPresentationGorgunAimFrames,
+                    "cameraFrames", bossPresentationGorgunDeathCameraFrames,
+                    "cameraBossVisibleFrames", bossPresentationGorgunDeathCameraBossVisibleFrames,
+                    "cameraManual", bossPresentationGorgunDeathCameraManual,
+                    "cameraManualFrame", bossPresentationGorgunDeathCameraManualFrame,
+                    "cameraLerped", bossPresentationGorgunDeathCameraLerped,
                     "rows", bossPresentationGorgunDeathRowsList, "rowsDropped", bossPresentationGorgunDeathRowsDropped)
                 : ChancebulonObject("replayed", bossPresentationGorgunReplicaDeathClipSeen,
                     "retired", bossPresentationGorgunReplicaRemoved,
@@ -2364,7 +2467,12 @@ public sealed partial class RealPlayProbe
                 "inputOverrideSeen", bossPresentationGorgunInputOverrideSeen,
                 "preventPausingSeen", bossPresentationGorgunPreventPausingSeen,
                 "fightBarSeen", bossPresentationGorgunFightBarSeen,
-                "fightBarFrames", bossPresentationGorgunFightBarFrames);
+                "fightBarFrames", bossPresentationGorgunFightBarFrames,
+                "deathCameraFrames", bossPresentationGorgunDeathCameraFrames,
+                "deathCameraBossVisibleFrames", bossPresentationGorgunDeathCameraBossVisibleFrames,
+                "deathCameraManual", bossPresentationGorgunDeathCameraManual,
+                "deathCameraManualFrame", bossPresentationGorgunDeathCameraManualFrame,
+                "deathCameraLerped", bossPresentationGorgunDeathCameraLerped);
             Dictionary<string, object> audioMusic = ChancebulonObject(
                 "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
                 "musicStarts", bossPresentationGorgunMusicStarts,
@@ -2403,7 +2511,8 @@ public sealed partial class RealPlayProbe
                 "uncovered", bossPresentationGorgunUncovered.Count > 0, "uncoveredCount", bossPresentationGorgunUncovered.Count,
                 "uncoveredItems", bossPresentationGorgunUncovered,
                 "productGapCandidates", new List<string> {
-                    "product-gap:meduzi-shatter-client", "product-gap:meduzi-stone-eyes-client-player" },
+                    "product-gap:meduzi-shatter-client", "product-gap:meduzi-stone-eyes-client-player",
+                    "product-gap:meduzi-death-kill-cam-client" },
                 "arenaRequested", instanceArenaRequested, "arenaIdentityOk", instanceArenaIdentityOk,
                 "arenaEntrance", instanceArenaEntrance, "arenaIdentity", instanceArenaIdentity,
                 "arenaLayoutHash", instanceArenaLayoutHash, "arenaRoomIndex", instanceArenaRoomIndex,
