@@ -185,6 +185,14 @@ namespace EtgMultiplayer
                         try
                         {
                             EnemyState state;
+                            // 原生死亡演出的最后一步就是 Destroy(aiActor)（DemonWallDeathController.cs:92）。
+                            // actorIdentity 是 Unity 组件，被销毁后 `== null` 成立；这是主机侧唯一能观测到的
+                            // 「演出结束」，没有它 capture 永远不 closed，客机也就永远收不到 Ended 帧。
+                            if (capture.actorIdentity == null)
+                            {
+                                EndDemonWallDeathCapture(capture);
+                                continue;
+                            }
                             // Removal of AIActor/EnemyState is native corpse retirement,
                             // not visual destruction. Only a different live owner closes it.
                             if (enemyStates.TryGetValue(capture.id, out state) && state != null
