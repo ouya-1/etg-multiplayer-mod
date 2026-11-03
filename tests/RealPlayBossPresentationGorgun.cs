@@ -135,6 +135,8 @@ public sealed partial class RealPlayProbe
     private bool bossPresentationGorgunFightBarSeen;
     private int bossPresentationGorgunFightBarFrames;
     private bool bossPresentationGorgunMusicStarted, bossPresentationGorgunMusicStopped;
+    // #84 N2：同一场战斗里战斗音乐被发起过几次（重复维）。
+    private int bossPresentationGorgunMusicStarts;
     private string bossPresentationGorgunMusicTrackSeen = "-";
     private int bossPresentationGorgunMusicStartFrame = -1, bossPresentationGorgunMusicStopFrame = -1;
     private int bossPresentationGorgunBossAudioEvents;
@@ -323,8 +325,13 @@ public sealed partial class RealPlayProbe
         probe.bossPresentationGorgunMusicStarted = true;
         probe.bossPresentationGorgunMusicTrackSeen = bossMusicString ?? "-";
         probe.bossPresentationGorgunMusicStartFrame = Time.frameCount;
+        // #84 N2「动画/移动/战斗音乐分开；实际播放、重复与停止待验」里的**重复**那一半：
+        // 数实际发起过几次 SwitchToBossMusic。换阶段/重入若让同一场战斗反复重启战斗音乐，
+        // 只记 bool 会看不出来；这里只计数，不改变既有判据。
+        probe.bossPresentationGorgunMusicStarts++;
         probe.Log("GORGUN-PRESENTATION music start track=" + probe.bossPresentationGorgunMusicTrackSeen
-            + " frame=" + Time.frameCount + " source=" + (source == null ? "null" : source.name));
+            + " frame=" + Time.frameCount + " count=" + probe.bossPresentationGorgunMusicStarts
+            + " source=" + (source == null ? "null" : source.name));
     }
 
     public static void BossPresentationGorgunBeforeEndBossMusic(DungeonFloorMusicController __instance)
@@ -773,6 +780,9 @@ public sealed partial class RealPlayProbe
         {
             GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
             DungeonFloorMusicController music = manager == null ? null : manager.DungeonMusicController;
+            // 兜底赋值：hook 没装上时至少不整块空白。它**不**增加 `MusicStarts`——
+            // 那是「实际发起过几次 SwitchToBossMusic」的计数，只能由 hook 累加，否则
+            // 兜底会把「0 次发起」粉饰成「1 次」。
             if (music != null && music.MusicOverridden) bossPresentationGorgunMusicStarted = true;
         }
         catch (Exception) { }
@@ -1791,10 +1801,17 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped && bossPresentationGorgunBossAudioEvents > 0,
                 "boss music started and stopped, and the boss itself emitted native audio",
                 "musicStart=" + bossPresentationGorgunMusicStarted + " track=" + bossPresentationGorgunMusicTrackSeen
-                + " startFrame=" + bossPresentationGorgunMusicStartFrame
+                + " startFrame=" + bossPresentationGorgunMusicStartFrame + " starts=" + bossPresentationGorgunMusicStarts
                 + " musicStop=" + bossPresentationGorgunMusicStopped + " stopFrame=" + bossPresentationGorgunMusicStopFrame
                 + " audioEvents=" + bossPresentationGorgunBossAudioEvents
                 + " audioNames=" + string.Join(",", bossPresentationGorgunBossAudioNames.ToArray()));
+            // #84 N2「重复」那一半：这一场只该发起一次战斗音乐。换阶段若让它反复重启，
+            // 上面那条 bool 判据看不出来，这里单独判一次。
+            BossPresentationGorgunCheck("peersSync",
+                bossPresentationGorgunMusicStarts == 1,
+                "boss music was started exactly once for this fight (no stage re-entry restart)",
+                "starts=" + bossPresentationGorgunMusicStarts
+                + " track=" + bossPresentationGorgunMusicTrackSeen);
         }
         else
         {
@@ -1825,8 +1842,14 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunMusicStarted && bossPresentationGorgunMusicStopped,
                 "client switched to the boss theme and left it at the death",
                 "musicStart=" + bossPresentationGorgunMusicStarted + " track=" + bossPresentationGorgunMusicTrackSeen
-                + " startFrame=" + bossPresentationGorgunMusicStartFrame
+                + " startFrame=" + bossPresentationGorgunMusicStartFrame + " starts=" + bossPresentationGorgunMusicStarts
                 + " musicStop=" + bossPresentationGorgunMusicStopped + " stopFrame=" + bossPresentationGorgunMusicStopFrame);
+            // #84 N2「重复」那一半的客机侧对应判据（与主机分支同一条口径）。
+            BossPresentationGorgunCheck("peersSync",
+                bossPresentationGorgunMusicStarts == 1,
+                "client switched to the boss theme exactly once for this fight",
+                "starts=" + bossPresentationGorgunMusicStarts
+                + " track=" + bossPresentationGorgunMusicTrackSeen);
             // The ghost stone window and this peer's own stone timer are published as product-gap candidates, not
             // as pass cells: the cross-peer requirement is recomputed by tests/analyze_gorgun.py from both receipts.
         }
@@ -1991,6 +2014,7 @@ public sealed partial class RealPlayProbe
                 "fightBarFrames", bossPresentationGorgunFightBarFrames);
             Dictionary<string, object> audioMusic = ChancebulonObject(
                 "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
+                "musicStarts", bossPresentationGorgunMusicStarts,
                 "musicStartFrame", bossPresentationGorgunMusicStartFrame,
                 "musicStopped", bossPresentationGorgunMusicStopped, "musicStopFrame", bossPresentationGorgunMusicStopFrame,
                 "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
