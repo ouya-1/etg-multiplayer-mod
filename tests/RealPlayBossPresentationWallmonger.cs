@@ -747,8 +747,10 @@ public sealed partial class RealPlayProbe
             // expected/actual travel pair so a clamp is visible instead of being read as a formula defect.
             if (BossPresentationWallmongerFinite(timer) && timer >= 0f)
                 bossPresentationWallmongerExpectedTravel = BossPresentationWallmongerSpeed * timer;
-            if (BossPresentationWallmongerFinite(lowest) && lowest > -180f
-                && BossPresentationWallmongerFinite(bossPresentationWallmongerExpectedTravel)
+            // `lowestGoalY` 的初始哨兵是 float.MaxValue（DemonWallMovementBehavior 字段默认值），
+            // 窗口 goal-20261103-i91m 里它一直是哨兵，旧条件 `lowest > -180` 因此恒假，clamped 永远不置位。
+            // 夹住与否本来就是「期望推进 > 实际推进」，不需要 lowestGoalY 参与。
+            if (BossPresentationWallmongerFinite(bossPresentationWallmongerExpectedTravel)
                 && bossPresentationWallmongerExpectedTravel - bossPresentationWallmongerTravelUnits > .5f
                 && !bossPresentationWallmongerWallClamped)
             {
