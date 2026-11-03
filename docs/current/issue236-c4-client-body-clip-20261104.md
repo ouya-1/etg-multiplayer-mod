@@ -115,14 +115,25 @@ B/BepInEx        oldking client intro clip id=0 clip=throne_throned phase=4
 
 ## 六、同窗的一条无关失败（不属本票）
 
+窗口 `native236c4c`（**已删除，读数无法复核**）曾出现：
+
 ```
 OLDKING-CHECK False no screen-shake row was dropped (limit 16)
 OLDKING-UNOBSERVED screenVisible every screen shake of this sequence
                   (57 shake row(s) exceeded the published 16-row budget)
 ```
 
-`BossIntroOldKingMaximumShakes = 16` 自 `6d5293b8` 起未变，而这一窗摇了 57 次。
-这是**夹具容量**断言（记录够不够），不是产品事实；修前窗口同样存在。归属 #376，不在本票改。
+`BossIntroOldKingMaximumShakes = 16` 自 `6d5293b8` 起未变。这一条问的是夹具记录了
+多少行（容量），不是产品事实，所以它红了不代表产品有问题。
+
+**但本轮没有据此改它，也不建议改。** 理由是证据链断了：
+
+1. 那个窗口已删，「57 次」无法复核；
+2. 随后用 128 的预算重跑一窗，两端 `shakes=0` —— 那一窗**一次都没摇**，
+   因此既不能证实也不能否证「16 太小」。
+
+按「不为理论上更稳扩大改动」的规则，把 128 改回去了，常量保持 16。
+若将来再遇到这条变红，正确做法是**保留窗口**并记下真实摇动次数，再决定预算。
 
 ## 七、清理
 
