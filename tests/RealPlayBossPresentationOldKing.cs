@@ -210,6 +210,10 @@ public sealed partial class RealPlayProbe
     private GenericIntroDoer bossIntroOldKingGeneric;
     private BulletKingIntroDoer bossIntroOldKingSpecific;
     private BulletKingDeathController bossIntroOldKingDeath;
+    // #236 C5：客机自己那具副本上的死亡演出控制器。**不能**与 `bossIntroOldKingDeath` 共用一个字段：
+    // 那个字段还守着 `BeforeOnBossDeath`（`:432`），在客机上置它会让主机的死亡入口判据在客机上也变真，
+    // 而那几处判据是主机分支专用的。客机只取它来识别自己死亡演出发出的 VFX。
+    private BulletKingDeathController bossIntroOldKingClientDeath;
     private readonly List<AIActor> bossIntroOldKingToadieActors = new List<AIActor>();
     private readonly List<BulletKingToadieController> bossIntroOldKingToadieControllers =
         new List<BulletKingToadieController>();
@@ -450,7 +454,7 @@ public sealed partial class RealPlayProbe
         // spawns and tripping the cap check. This is the same guard the other death-show hooks already
         // carry (see BossIntroOldKingBeforeSetActive, BossIntroOldKingBeforeOverlapRegistration,
         // BossIntroOldKingAfterDeathAnimationComplete).
-        if (p.bossIntroOldKingDeath == null) return;
+        if (p.BossIntroOldKingShowController() == null) return;
         p.ObserveBossIntroOldKingDeathSpawn(prefab, position, __result);
     }
 
@@ -597,14 +601,16 @@ public sealed partial class RealPlayProbe
 
     private void ObserveBossIntroOldKingDeathSpawn(GameObject prefab, Vector3 position, GameObject result)
     {
+        // #236 C5：主机看主机那具的控制器，客机看客机自己那具（`BossIntroOldKingShowController`）。
+        BulletKingDeathController show = BossIntroOldKingShowController();
         // Count authored VFX independently of bounded diagnostic rows. A same-frame dust
         // burst cannot hide the later native explosion sequence by filling this list first.
-        bool countedAuthored = prefab != null && bossIntroOldKingDeath != null
-            && bossIntroOldKingDeath.explosionVfx != null
-            && bossIntroOldKingDeath.explosionVfx.Contains(prefab);
-        bool countedBig = prefab != null && bossIntroOldKingDeath != null
-            && bossIntroOldKingDeath.bigExplosionVfx != null
-            && ReferenceEquals(prefab, bossIntroOldKingDeath.bigExplosionVfx);
+        bool countedAuthored = prefab != null && show != null
+            && show.explosionVfx != null
+            && show.explosionVfx.Contains(prefab);
+        bool countedBig = prefab != null && show != null
+            && show.bigExplosionVfx != null
+            && ReferenceEquals(prefab, show.bigExplosionVfx);
         if (countedAuthored) bossIntroOldKingAuthoredExplosionsSeen++;
         if (countedBig) bossIntroOldKingBigExplosionsSeen++;
         if (!countedAuthored && !countedBig)
@@ -621,16 +627,10 @@ public sealed partial class RealPlayProbe
         }
         string prefabName = prefab == null ? null : prefab.name;
         string resultName = result == null ? null : result.name;
-        bool authoredExplosion = prefab != null && bossIntroOldKingDeath != null
-            && bossIntroOldKingDeath.explosionVfx != null
-            && bossIntroOldKingDeath.explosionVfx.Contains(prefab);
-        bool authoredBig = prefab != null && bossIntroOldKingDeath != null
-            && bossIntroOldKingDeath.bigExplosionVfx != null
-            && ReferenceEquals(prefab, bossIntroOldKingDeath.bigExplosionVfx);
         bossIntroOldKingDeathSpawns.Add(ChancebulonObject("role", role, "frame", Time.frameCount,
             "seconds", Time.realtimeSinceStartup - bossIntroOldKingStarted,
             "prefab", prefabName, "result", resultName,
-            "authoredExplosion", authoredExplosion, "authoredBigExplosion", authoredBig,
+            "authoredExplosion", countedAuthored, "authoredBigExplosion", countedBig,
             "x", position.x, "y", position.y,
             "onScreen", BossIntroOldKingOnScreen(BossIntroOldKingCamera(), position)));
     }
@@ -1041,6 +1041,25 @@ public sealed partial class RealPlayProbe
         }
         bossIntroOldKingOnPreDeathHandlers = handlers;
         bossIntroOldKingBarWasActive = BossIntroOldKingBossBarActive(health);
+    }
+
+    // #236 C5：客机侧同一个死亡演出控制器与同一套生成表上限。主机走 `ArmDeathShow`（它还有活着的
+    // HealthHaver 可读），客机只有副本，从副本自己的控制器取 `explosionCount`，与主机同一口径。
+    private void BossIntroOldKingArmClientDeathSpawns(AIActor actor)
+    {
+        if (role != "B" || actor == null || bossIntroOldKingClientDeath != null) return;
+        bossIntroOldKingClientDeath = actor.GetComponent<BulletKingDeathController>();
+        if (bossIntroOldKingClientDeath == null) return;
+        int count = bossIntroOldKingClientDeath.explosionCount;
+        if (count < 0) count = 0;
+        bossIntroOldKingAuthoredExplosions = count;
+        bossIntroOldKingDeathSpawnCap = count + 1;
+    }
+
+    // 客机 VFX 用哪个控制器认出自己的演出：主机看 `bossIntroOldKingDeath`，客机看自己那份。
+    private BulletKingDeathController BossIntroOldKingShowController()
+    {
+        return role == "B" ? bossIntroOldKingClientDeath : bossIntroOldKingDeath;
     }
 
     private IEnumerator BossIntroOldKingRunCycle()
@@ -1621,6 +1640,11 @@ public sealed partial class RealPlayProbe
                     if (candidate == null || candidate.EnemyGuid != bossIntroOldKingGuid) continue;
                     if (candidate.gameObject == null || !candidate.gameObject.name.StartsWith("EtgmEnemy_", StringComparison.Ordinal)) continue;
                     bossIntroOldKingClientActor = candidate;
+                    // #236 C5：客机的粒子维度此前没有读数，因为 `bossIntroOldKingDeath` 只在主机
+                    // spawn 分支赋值（`:1125`），而 `AfterSpawnVfx` 的守卫是 `bossIntroOldKingDeath == null
+                    // → return`。客机自己那具副本上同样有 `BulletKingDeathController`，从它取即可；
+                    // 生成表的 cap 也跟着这具控制器自己的 explosionCount 走（与主机同一口径）。
+                    BossIntroOldKingArmClientDeathSpawns(candidate);
                     break;
                 }
         }
@@ -2317,8 +2341,36 @@ public sealed partial class RealPlayProbe
                 "the client's native death show disabled its original child animator");
             BossIntroOldKingCheck(bossIntroOldKingClientDeathShows > 0,
                 "the client's own death-show replay counter was read (" + bossIntroOldKingClientDeathShows + ")");
-            BossIntroOldKingCheck(bossIntroOldKingClientThroneSeen && bossIntroOldKingClientLightCopySeen,
-                "the client native death show produced its throne and copied light");
+            // #236 C1：附属对象与灯光此前被合并成一条 `A && B`，两个维度共用一次判定——
+            // 任一项为假时另一项的真实读数会被一起判掉，也看不出是哪一维缺。拆成两条。
+            BossIntroOldKingCheck(bossIntroOldKingClientThroneSeen,
+                "the client native death show produced its own throne object");
+            if (!bossIntroOldKingClientThroneSeen)
+                BossIntroOldKingUnobserved("objectExists", "the client's throne object",
+                    "the client's own death show never Instantiated the OldBulletKingThrone prefab");
+            BossIntroOldKingCheck(bossIntroOldKingClientLightCopySeen,
+                "the client native death show produced its copied light");
+            if (!bossIntroOldKingClientLightCopySeen)
+                BossIntroOldKingUnobserved("screenVisible", "the client's copied death light",
+                    "the client's own death show never initialised its AdditionalBraveLight copy");
+            // #236 C5：附属对象里的**粒子**那一维。Old King 的入场没有粒子（原生
+            // `BulletKingIntroDoer.StartIntro` 只登记侍卫 animator，`GenericIntroDoer` 也不发粒子），
+            // 粒子只在死亡演出——`BulletKingDeathController.explosionVfx` 的随机爆点与
+            // `bigExplosionVfx`。两端共用 `SpawnManager.SpawnVFX` 这一个 hook，客机侧此前只记不判。
+            // 判据与主机同口径：客机自己那具控制器的 `explosionCount` 逐个对上，大爆炸恰好 1 次。
+            // 只写 `> 0` 会放行"15 个里只出 1 个"。
+            BossIntroOldKingCheck(bossIntroOldKingAuthoredExplosionsSeen == bossIntroOldKingAuthoredExplosions
+                && bossIntroOldKingBigExplosionsSeen == 1,
+                "the client's death show spawned its own explosionCount explosions and one big one ("
+                + bossIntroOldKingAuthoredExplosionsSeen + " of " + bossIntroOldKingAuthoredExplosions
+                + ", big=" + bossIntroOldKingBigExplosionsSeen + ")");
+            if (bossIntroOldKingAuthoredExplosionsSeen != bossIntroOldKingAuthoredExplosions
+                || bossIntroOldKingBigExplosionsSeen != 1)
+                BossIntroOldKingUnobserved("objectExists", "the client's authored death-show particles",
+                    "the client's own BulletKingDeathController spawn series produced "
+                    + bossIntroOldKingAuthoredExplosionsSeen + " of " + bossIntroOldKingAuthoredExplosions
+                    + " explosion(s) and " + bossIntroOldKingBigExplosionsSeen + " big explosion(s), so the"
+                    + " ticket's 粒子 dimension is not fully observed on this peer");
             BossIntroOldKingCheck(bossIntroOldKingClientActorGoneFrame >= 0,
                 "the retained online replica disappeared after the native death show (frame="
                 + bossIntroOldKingClientActorGoneFrame + ")");
@@ -3012,6 +3064,7 @@ public sealed partial class RealPlayProbe
         bossIntroOldKingGeneric = null;
         bossIntroOldKingSpecific = null;
         bossIntroOldKingDeath = null;
+        bossIntroOldKingClientDeath = null;
         bossIntroOldKingCorpse = null;
         bossIntroOldKingHarnessReason = null;
         bossIntroOldKingPhaseTrace = null;

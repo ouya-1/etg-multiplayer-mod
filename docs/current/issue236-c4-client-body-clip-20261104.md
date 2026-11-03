@@ -59,39 +59,59 @@ phase5 Cleanup       f4780..5180  clips=[..., throne_fire, throne_death]
 
 ## 四、三窗对照
 
+> **本文曾据一份不含补丁的候选判过一次「成立」，已撤回。** 那一轮用的是
+> `local/issue4-20261104-015355660-b362f981`，构建于 01:53:56，而
+> `src/EtgMultiplayerBosses.cs` 的补丁改于 01:57:55；候选内那份源码 99,860 字节，
+> 当前 100,091 字节，**DLL 里没有 `TryStartClientOldKingIntro`**。
+> `build_review_candidate.ps1` 从当时的工作树取源，`result.json` 的 `baseline.head`
+> 只是一条 Git 提交号，不反映未提交改动，所以我当时没看出差别。
+> 下表最后一行的读数来自**重建后**的候选 `local/issue4-20261104-023516648-1478f5f1`
+> （源 100,091 字节，与当前文件逐字节等长），窗口 `native236v2-20261104-023601`。
+
 | 窗口 | 量具 | 产品 | 客机入场期读数 | 判定 |
 |---|---|---|---|---|
 | `native236c4-20261104-012500` | 粘性标志（错） | 修前 | 0 条真切换，4 条被误标 `@intro` | 假通过 |
 | `native236c4b-20261104-013309` | 当帧标志（对） | 修前 | 0 条（4 条全 `@after`） | **正确失败**（对照） |
-| `native236c4c-20261104-015536` | 当帧标志（对） | 修后 | 2 条 `@intro` | **正确通过** |
+| `native236v2-20261104-023601` | 当帧标志 + 只数真切换 | **修后（含补丁）** | 2 条 `@intro` | **正确通过** |
 
-修后窗口（候选 `local/issue4-20261104-015355660-b362f981`，`status=PASS`，两个真实 `EtG.exe`）：
+修后窗口（候选 `local/issue4-20261104-023516648-1478f5f1`，DLL SHA256
+`f227dc83f30e695f37240349c7c9ffd48beb8964e47c14a3e21efeb75e6bec79`，
+`status=PASS`，两个真实 `EtG.exe`）：
 
 ```
-OLDKING-CHECK True the client replica's body clip advanced while the entrance was
-actually running (body:throne_idle@intro/f1655 -> body:throne_throned@intro/f2249
--> body:throne_idle@after/f2571 -> child:king_die@after/f2571
--> body:throne_death@after/f2774 -> body:throne_throned@after/f2780)
+OLDKING-CHECK True the client replica's body clip really changed while the entrance was
+actually running (body:throne_idle@intro/f1636 -> body:throne_throned@intro/f2232
+-> body:throne_idle@after/f2439 -> child:king_die@after/f2439
+-> body:throne_death@after/f2647 -> body:throne_throned@after/f2650)
 
 产品日志（同一客机）：
 oldking client intro clip id=0 clip=throne_idle phase=0
 oldking client intro clip id=0 clip=throne_throned phase=4
+
+主机侧同一日志文件：0 条（`hosting` 守卫）
 ```
 
-`clientBodyClipSwitches=5`、`clientBodyEntranceSwitches=2`、
+`clientBodyClipSwitches=5`、`clientBodyEntranceSwitches=1`、
 `rootClips=["throne_idle","throne_throned","throne_death"]`。
 
 ## 五、时序对齐
 
-剪辑切换由**产品广播的相位号**驱动（`frame.phase >= 4`），不是按墙钟猜的：
+剪辑切换由**产品广播的相位号**驱动（`frame.phase >= 4`），不是按墙钟猜的，
+这一点由客机日志直接坐实：
 
 ```
-主机 CameraOutro 相位 4 起   10.0436 s
-客机换 throne_throned        10.1495 s      Δ = 106 ms
+B/realplay.log   BOSS-ANIM ... clip=throne_idle ... flags=95 phase=3 intro=1
+B/BepInEx        oldking client intro clip id=0 clip=throne_idle   phase=0
+B/BepInEx        oldking client intro clip id=0 clip=throne_throned phase=4
 ```
 
-106 ms ≈ 一个 10 Hz boss 帧周期（状态广播周期），即「主机进相位 4 → 下一帧广播 →
-客机当帧换剪辑」。这是发收相位差，不是窗口配对，未使用 WINDOW 口径。
+即客机在相位 3 仍握 `throne_idle`、到相位 4 才换 `throne_throned`，与产品
+`frame.phase >= 4` 的谓词一致，没有 off-by-one。
+
+**跨端时刻差本轮没有测到。** 主机侧只有相位时长（`CameraOutro@69` 帧这类），
+没有逐帧时刻戳，也没有两端共享时钟的对齐记录，所以「Δ ≈ 一个 10 Hz 广播周期」
+这一说法**不成立为实测**，撤回。要测它需要在窗口里同时记录两端的相位进入时刻。
+本窗口能证的是**相位序**正确，不是**相位时差**。
 
 ## 六、同窗的一条无关失败（不属本票）
 
@@ -106,5 +126,6 @@ OLDKING-UNOBSERVED screenVisible every screen shake of this sequence
 
 ## 七、清理
 
-窗口 `native236c4-20261104-012500`、`native236c4b-20261104-013309` 已删除（读数已引用在本文）。
-`native236c4c-20261104-015536` 保留至本轮收尾。
+窗口 `native236c4-20261104-012500`、`native236c4b-20261104-013309`、
+`native236c4c-20261104-015536` 已删除（读数已引用在本文）。
+`native236v2-20261104-023601` 保留至本轮收尾。
