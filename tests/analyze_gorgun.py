@@ -152,6 +152,19 @@ def main(argv):
             problems.append("FAIL_NATIVE(intro-incomplete) cycle=%s" % cycle)
         if not bool((client.get("replica") or {}).get("seen", False)):
             problems.append("FAIL_NATIVE(client-replica-missing) cycle=%s" % cycle)
+        # #84 N3 跨端不变式：主机本体在战斗阶段实际播过的 dive/surface，客机副本也要在
+        # **战斗阶段**播过。夹具两端各自只判本端集合，跨端只能在这里做。
+        # 剪辑名一律从主机收据读（`crawl.diveClip`/`surfaceClip`），不写死字面量——
+        # `MeduziUnderwaterBehavior` 的字段默认是 teleport_out/teleport_in，prefab 可覆盖。
+        crawl = authority.get("crawl") or {}
+        client_fight = set((client.get("replica") or {}).get("fightClips") or [])
+        for key in ("diveClip", "surfaceClip"):
+            clip = crawl.get(key)
+            if not clip:
+                problems.append("FAIL_NATIVE(cross-peer-clip-unbound) cycle=%s key=%s" % (cycle, key))
+            elif clip not in client_fight:
+                problems.append("FAIL_NATIVE(cross-peer-%s) cycle=%s host=%r clientFight=%r"
+                                % (key, cycle, clip, sorted(client_fight)))
     fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
     invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
     summary["failed"] = fail

@@ -218,6 +218,19 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunReplicaFirstFrame = -1, bossPresentationGorgunReplicaLastFrame = -1;
     private int bossPresentationGorgunReplicaRowsDropped, bossPresentationGorgunReplicaSamples, bossPresentationGorgunReplicaOnScreen;
     private readonly HashSet<string> bossPresentationGorgunReplicaClips = new HashSet<string>();
+    // #84 N3：主机侧本体剪辑集合（只读）。客机对应物是上面那个 ReplicaClips。
+    private readonly HashSet<string> bossPresentationGorgunHostClips = new HashSet<string>();
+    // #84 N3：副本还活着时读到的 dive/surface 剪辑名（判据执行时副本已销毁，读不到）。
+    private string bossPresentationGorgunReplicaDiveClip;
+    private string bossPresentationGorgunReplicaSurfaceClip;
+    // #84 N3：`水上状态/当前剪辑名` 的同帧配对计数（"Disappear/dive" 这类键）。
+    private readonly Dictionary<string, int> bossPresentationGorgunStateClipFrames = new Dictionary<string, int>();
+    // #84 N3：客机**战斗阶段**内出现的剪辑名。不能直接用 `ReplicaClips`：Meduzi 的剪辑库里
+    // index 0 就是 `dive`，副本生成当帧的默认剪辑也叫 `dive`（实测 `native84dive5` B 端
+    // 第 1492 帧 = 入场起帧、clipIndex=0），所以「集合里有 dive」会被默认剪辑白白满足。
+    private readonly HashSet<string> bossPresentationGorgunReplicaFightClips = new HashSet<string>();
+    private readonly List<Dictionary<string, object>> bossPresentationGorgunReplicaClipRuns = new List<Dictionary<string, object>>();
+    private string bossPresentationGorgunReplicaLastClipName;
     private readonly HashSet<int> bossPresentationGorgunReplicaClipIndices = new HashSet<int>();
     private bool bossPresentationGorgunReplicaDeathClipSeen, bossPresentationGorgunReplicaIntroRowsSeen;
     private readonly List<Dictionary<string, object>> bossPresentationGorgunReplicaRows = new List<Dictionary<string, object>>();
@@ -699,6 +712,10 @@ public sealed partial class RealPlayProbe
 
     private void BossPresentationGorgunObserveAuthority()
     {
+        // #84 N3「dive/surface」：客机侧一直有 `ReplicaClips` 集合（经 clipIndex 读产品流），
+        // 主机侧却没有任何剪辑读数，所以那两支水下剪辑无法两端对照。这里补同口径的只读采样：
+        // 直接读本体 animator 的 `CurrentClip.name`，与客机读的是同一族名字。
+        BossPresentationGorgunSampleHostClip();
         if (bossPresentationGorgunStage == "intro") BossPresentationGorgunSampleIntro();
         else if (bossPresentationGorgunStage == "crawl") BossPresentationGorgunSampleCrawl();
         else if (bossPresentationGorgunStage == "stone") BossPresentationGorgunSampleStone();
@@ -706,6 +723,28 @@ public sealed partial class RealPlayProbe
         // `SampleUiAndMusic` 在 B 端由 `ObserveReplica` 每两帧调一次；A 端此前只在 intro 阶段
         // （经 `SampleIntro`）调，所以战斗阶段的血条根本没有采样点。这里补上同一个出口。
         if (bossPresentationGorgunStage != "intro") BossPresentationGorgunSampleUiAndMusic();
+    }
+
+    // #84 N3：主机侧的身体剪辑读数（只读）。客机侧的对应物是 `bossPresentationGorgunReplicaClips`，
+    // 它经产品的 clipIndex 读同一族名字，所以两端可以直接比集合。
+    // #84 N3：主机侧这具实例上实际的 dive / surface 剪辑名。`MeduziUnderwaterBehavior`
+    // 的两个字段默认是 teleport_out/teleport_in，prefab 可覆盖，所以读实例而不是照抄默认值。
+    private string BossPresentationGorgunUnderwaterClip(bool dive)
+    {
+        MeduziUnderwaterBehavior behavior = bossPresentationGorgunUnderwater;
+        if (behavior == null) return null;
+        string clip = dive ? behavior.disappearAnim : behavior.reappearAnim;
+        return string.IsNullOrEmpty(clip) ? null : clip;
+    }
+
+    private void BossPresentationGorgunSampleHostClip()
+    {
+        if (bossPresentationGorgunActor == null) return;
+        tk2dSpriteAnimator animator = bossPresentationGorgunActor.spriteAnimator;
+        if (animator == null || animator.CurrentClip == null) return;
+        string clip = animator.CurrentClip.name;
+        if (string.IsNullOrEmpty(clip)) return;
+        bossPresentationGorgunHostClips.Add(clip);
     }
 
     private void BossPresentationGorgunSampleIntro()
@@ -813,6 +852,18 @@ public sealed partial class RealPlayProbe
     {
         if (bossPresentationGorgunUnderwater == null || bossPresentationGorgunActor == null) return;
         string state = BossPresentationGorgunReadState(bossPresentationGorgunUnderwater);
+        // #84 N3：票面这一格要的是「dive/surface 与组合状态一起」。只记集合成员关系只能证明
+        // 这两个剪辑名出现过，证不了 dive 落在 Disappear、surface 落在 Reappear。这里把
+        // 「同帧的水下状态」和「本体当前剪辑名」配成一对计数。
+        tk2dSpriteAnimator bodyAnimator = bossPresentationGorgunActor.spriteAnimator;
+        string clipNow = bodyAnimator == null || bodyAnimator.CurrentClip == null ? null : bodyAnimator.CurrentClip.name;
+        if (!string.IsNullOrEmpty(clipNow))
+        {
+            string pair = state + "/" + clipNow;
+            int seen;
+            bossPresentationGorgunStateClipFrames.TryGetValue(pair, out seen);
+            bossPresentationGorgunStateClipFrames[pair] = seen + 1;
+        }
         if (state != bossPresentationGorgunCrawlLastState)
         {
             bossPresentationGorgunCrawlStatesSeen.Add(state);
@@ -1053,6 +1104,18 @@ public sealed partial class RealPlayProbe
         }
         bossPresentationGorgunReplicaSeen = true;
         bossPresentationGorgunReplicaActor = found;
+        // #84 N3：副本上的 dive/surface 剪辑名只在它活着时读得到。`behaviorSpeculator` 在
+        // 销毁后是 fake-null，判据执行时再找就永远是 null（首两版都踩了这个，客机恒报
+        // dive=- surface=- 而同一端 clientClips 里明明有这两个名字）。
+        if (bossPresentationGorgunReplicaDiveClip == null)
+        {
+            MeduziUnderwaterBehavior replicaUnderwater = FindBossPresentationGorgunUnderwater(found);
+            if (replicaUnderwater != null)
+            {
+                bossPresentationGorgunReplicaDiveClip = replicaUnderwater.disappearAnim;
+                bossPresentationGorgunReplicaSurfaceClip = replicaUnderwater.reappearAnim;
+            }
+        }
         if (bossPresentationGorgunReplicaFirstFrame < 0) bossPresentationGorgunReplicaFirstFrame = Time.frameCount;
         bossPresentationGorgunReplicaLastFrame = Time.frameCount;
         byte clipIndex = 0, frameIndex = 0;
@@ -1086,6 +1149,22 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunReplicaClips.Add(clipName);
             bossPresentationGorgunReplicaClipIndices.Add(clipIndex);
             if (BossPresentationGorgunIsDeathClip(clipName)) bossPresentationGorgunReplicaDeathClipSeen = true;
+            // #84 N3：只收**入场之后**（stage 已离开 setup/intro）的剪辑名，并记成连续段。
+            // Meduzi 的剪辑库里 index 0 就是 `dive`，副本生成当帧的默认剪辑也叫 `dive`
+            // （实测 `native84dive5` B 端第 1492 帧 = 入场起帧、clipIndex=0），
+            // 所以「集合里有 dive」会被默认剪辑白白满足，不能当水下转阶段的证据。
+            if (BossPresentationGorgunStageIndex(bossPresentationGorgunStage) >= BossPresentationGorgunStageIndex("crawl")
+                && !BossPresentationGorgunIsDeathClip(clipName))
+            {
+                bossPresentationGorgunReplicaFightClips.Add(clipName);
+                if (clipName != bossPresentationGorgunReplicaLastClipName)
+                {
+                    bossPresentationGorgunReplicaLastClipName = clipName;
+                    if (bossPresentationGorgunReplicaClipRuns.Count < BossPresentationGorgunReplicaRowsCap)
+                        bossPresentationGorgunReplicaClipRuns.Add(ChancebulonObject(
+                            "clip", clipName, "frame", Time.frameCount, "clipIndex", clipIndex));
+                }
+            }
         }
         if (found.sprite != null && found.sprite.renderer != null && found.sprite.renderer.enabled) bossPresentationGorgunReplicaOnScreen++;
         if (bossPresentationGorgunReplicaRows.Count < BossPresentationGorgunReplicaRowsCap)
@@ -1094,6 +1173,13 @@ public sealed partial class RealPlayProbe
                 "renderer", found.sprite != null && found.sprite.renderer != null && found.sprite.renderer.enabled,
                 "x", found.transform.position.x, "y", found.transform.position.y));
         else bossPresentationGorgunReplicaRowsDropped++;
+    }
+
+    private static int BossPresentationGorgunClipRunIndex(List<Dictionary<string, object>> runs, string clip)
+    {
+        for (int i = 0; i < runs.Count; i++)
+            if (string.Equals((string)runs[i]["clip"], clip, StringComparison.Ordinal)) return i;
+        return -1;
     }
 
     private static int BossPresentationGorgunStageIndex(string stage)
@@ -1824,6 +1910,33 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunFightBarSeen,
                 "boss health bar stayed visible through the fight stages",
                 "frames=" + bossPresentationGorgunFightBarFrames);
+            // #84 N3「dive/surface」：主机侧重在**自己**的读数上。客机侧那半在客机分支单独判。
+            // 跨端那一步由 `tests/analyze_gorgun.py` 做：它读本收据 `crawl.diveClip` /
+            // `crawl.surfaceClip`（这具实例上的实际名字）再看客机的 `replica.fightClips`。
+            // 夹具进程里拿不到对端的集合，所以不在这一端冒充跨端结论。
+            // 剪辑名不能硬编码成 "dive"/"surface"：原生字段默认是
+            // `disappearAnim = "teleport_out"` / `reappearAnim = "teleport_in"`
+            // （decompiled/MeduziUnderwaterBehavior.cs:45,48），prefab 可以覆盖，
+            // 所以读这具实例上的实际值。
+            string diveClip = BossPresentationGorgunUnderwaterClip(true);
+            string surfaceClip = BossPresentationGorgunUnderwaterClip(false);
+            BossPresentationGorgunCheck("screenVisible",
+                diveClip != null && surfaceClip != null
+                && bossPresentationGorgunHostClips.Contains(diveClip)
+                && bossPresentationGorgunHostClips.Contains(surfaceClip),
+                "host played the authored dive and surface clips",
+                "dive=" + (diveClip ?? "-") + " surface=" + (surfaceClip ?? "-")
+                + " host=" + string.Join(",", new List<string>(bossPresentationGorgunHostClips).ToArray()));
+            // #84 N3：票面要求「dive/surface 和组合状态一起终验」。上面那条只证明两个剪辑名
+            // 出现过；这条要求它们在**对应的状态段里**有同帧读数。
+            int diveInDisappear, surfaceInReappear;
+            bossPresentationGorgunStateClipFrames.TryGetValue("Disappear/" + diveClip, out diveInDisappear);
+            bossPresentationGorgunStateClipFrames.TryGetValue("Reappear/" + surfaceClip, out surfaceInReappear);
+            BossPresentationGorgunCheck("screenVisible",
+                diveInDisappear > 0 && surfaceInReappear > 0,
+                "dive played inside the Disappear state and surface inside the Reappear state",
+                "Disappear/dive=" + diveInDisappear + " Reappear/surface=" + surfaceInReappear
+                + " pairs=" + string.Join(";", new List<string>(bossPresentationGorgunStateClipFrames.Keys).ToArray()));
             // #84 N5「清房通知」：`RoomHandler.cs:4222` 的 `NotifyCurrentRoomEnemiesCleared()`
             // 与 `:4223` 的 `OnEnemiesCleared()` 在同一条件块里依次调用，所以主机侧观察到
             // 这个事件即证明那条通知通道被走到。客机侧没有同一条判据（副本无 ParentRoom）。
@@ -1879,6 +1992,33 @@ public sealed partial class RealPlayProbe
                 "musicStart=" + bossPresentationGorgunMusicStarted + " track=" + bossPresentationGorgunMusicTrackSeen
                 + " startFrame=" + bossPresentationGorgunMusicStartFrame + " starts=" + bossPresentationGorgunMusicStarts
                 + " musicStop=" + bossPresentationGorgunMusicStopped + " stopFrame=" + bossPresentationGorgunMusicStopFrame);
+            // #84 N3「dive/surface」的客机侧：只判本端读到的集合；跨端由 analyze_gorgun.py 复算。
+            // 剪辑名来自副本**还活着时**缓存的实例值（`MeduziUnderwaterBehavior` 是
+            // AttackBehaviors 里的条目，不是 MonoBehaviour 组件，`GetComponent` 找不到；
+            // 且副本死亡后 GameObject 已销毁，`== null` 为真）——见 ObserveReplica。
+            //
+            // 判据必须用 `ReplicaFightClips`（入场之后的战斗阶段）而不是 `ReplicaClips`：
+            // 后者含副本生成当帧的默认剪辑，而 Meduzi 剪辑库的 index 0 正好也叫 `dive`，
+            // 用全集判就等于「默认剪辑存在即通过」。
+            // 再加两条顺序约束：主机是 Disappear→Gone→Reappear，客机若只有集合相等，
+            // 反过来播也满足；要求 dive 段先于 surface 段出现。
+            // `diveRun > 0` 而不是 `>= 0`：若是 0，说明进入 crawl 时看到的第一段剪辑就是
+            // dive，那就分不清「真水下 dive」与「副本生成时的默认剪辑还没换掉」。要求
+            // dive 前面至少有一段别的剪辑，才证明它是一次真实的切换。
+            int diveRun = BossPresentationGorgunClipRunIndex(bossPresentationGorgunReplicaClipRuns,
+                bossPresentationGorgunReplicaDiveClip);
+            int surfaceRun = BossPresentationGorgunClipRunIndex(bossPresentationGorgunReplicaClipRuns,
+                bossPresentationGorgunReplicaSurfaceClip);
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunReplicaDiveClip != null && bossPresentationGorgunReplicaSurfaceClip != null
+                && diveRun > 0 && surfaceRun > diveRun
+                && bossPresentationGorgunReplicaFightClips.Contains(bossPresentationGorgunReplicaDiveClip)
+                && bossPresentationGorgunReplicaFightClips.Contains(bossPresentationGorgunReplicaSurfaceClip),
+                "client replica switched into dive then surface during the fight stages",
+                "dive=" + (bossPresentationGorgunReplicaDiveClip ?? "-") + "@" + diveRun
+                + " surface=" + (bossPresentationGorgunReplicaSurfaceClip ?? "-") + "@" + surfaceRun
+                + " fight=" + string.Join(",", new List<string>(bossPresentationGorgunReplicaFightClips).ToArray())
+                + " all=" + string.Join(",", new List<string>(bossPresentationGorgunReplicaClips).ToArray()));
             // #84 N2「重复」那一半的客机侧对应判据（与主机分支同一条口径）。
             BossPresentationGorgunCheck("peersSync",
                 bossPresentationGorgunMusicStarts == 1,
@@ -1983,6 +2123,11 @@ public sealed partial class RealPlayProbe
                 "bodyHiddenSeen", bossPresentationGorgunCrawlBodyHiddenSeen, "transparencySeen", bossPresentationGorgunCrawlTransparencySeen,
                 "quantizeBad", bossPresentationGorgunCrawlQuantizeBad, "velocityBad", bossPresentationGorgunCrawlVelocityBad,
                 "materialYOffset", bossPresentationGorgunCrawlMaterialYOffset, "materialBad", bossPresentationGorgunCrawlMaterialBad,
+                "stateClipFrames", bossPresentationGorgunStateClipFrames,
+                // 跨端口径交给 analyze_gorgun.py 时不能写死 "dive"/"surface"（字段默认是
+                // teleport_out/teleport_in），所以把这一具实例上的实际名字一并发布。
+                "diveClip", BossPresentationGorgunUnderwaterClip(true),
+                "surfaceClip", BossPresentationGorgunUnderwaterClip(false),
                 "wiredError", bossPresentationGorgunCrawlWiredError);
             Dictionary<string, object> stone = ChancebulonObject("startFrame", bossPresentationGorgunStoneStartFrame,
                 "fireFrame", bossPresentationGorgunStoneFireFrame, "endFrame", bossPresentationGorgunStoneEndFrame,
@@ -2029,6 +2174,8 @@ public sealed partial class RealPlayProbe
                 "samples", bossPresentationGorgunReplicaSamples, "onScreen", bossPresentationGorgunReplicaOnScreen,
                 "clipIndices", new List<int>(bossPresentationGorgunReplicaClipIndices),
                 "clips", new List<string>(bossPresentationGorgunReplicaClips),
+                "fightClips", new List<string>(bossPresentationGorgunReplicaFightClips),
+                "clipRuns", bossPresentationGorgunReplicaClipRuns,
                 "deathClipSeen", bossPresentationGorgunReplicaDeathClipSeen, "removed", bossPresentationGorgunReplicaRemoved,
                 "rows", bossPresentationGorgunReplicaRows, "rowsDropped", bossPresentationGorgunReplicaRowsDropped);
             Dictionary<string, object> children = ChancebulonObject("seen", bossPresentationGorgunChildSeen,
@@ -2056,6 +2203,8 @@ public sealed partial class RealPlayProbe
                 "musicStarts", bossPresentationGorgunMusicStarts,
                 "roomClearSeen", bossPresentationGorgunRoomClearSeen,
                 "roomClearFrame", bossPresentationGorgunRoomClearFrame,
+                "hostClips", new List<string>(bossPresentationGorgunHostClips),
+                "clientClips", new List<string>(bossPresentationGorgunReplicaClips),
                 "musicStartFrame", bossPresentationGorgunMusicStartFrame,
                 "musicStopped", bossPresentationGorgunMusicStopped, "musicStopFrame", bossPresentationGorgunMusicStopFrame,
                 "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
