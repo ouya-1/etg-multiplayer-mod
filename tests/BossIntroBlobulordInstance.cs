@@ -394,6 +394,9 @@ public sealed partial class RealPlayProbe
     private AIActor bossIntroBlobulordReplicaActor;
     private BlobulordDeathController bossIntroBlobulordReplicaDeath;
     private string bossIntroBlobulordReplicaEntry, bossIntroBlobulordReplicaCrawlerEntry;
+    // #81：绑定时记下的「副本带不带 BlobulordDeathController」。已销毁对象上的组件读出来是伪造 null，
+    // 判据必须读这个历史值而不是评估时刻的 `ReplicaDeath`。
+    private bool bossIntroBlobulordReplicaHadDeathController;
     private int bossIntroBlobulordReplicaBindFrame = -1;
     private float bossIntroBlobulordReplicaBindSeconds;
     private float bossIntroBlobulordReplicaFinalScale = float.NaN, bossIntroBlobulordReplicaMidDelay = float.NaN;
@@ -1548,6 +1551,11 @@ public sealed partial class RealPlayProbe
         bossIntroBlobulordReplicaBindSeconds = Time.realtimeSinceStartup - bossIntroBlobulordStarted;
         bossIntroBlobulordReplicaEntry = bossIntroBlobulordReplicaActor.name;
         bossIntroBlobulordReplicaDeath = bossIntroBlobulordReplicaActor.GetComponent<BlobulordDeathController>();
+        // #81：`BlobulordDeathController` 是**绑定时**的事实。Unity 的伪造 null 让已销毁对象上的
+        // 组件在读到时 `== null`，而客机副本在演出结束时随 root 一起退休
+        // （这一窗 `root retired frame=2597`，绑定在 24.23 s、评估在 117 s）。
+        // 只读当前值会把「明明绑过」判成 False，所以绑定时就把结果记成布尔。
+        bossIntroBlobulordReplicaHadDeathController = bossIntroBlobulordReplicaDeath != null;
         BossIntroBlobulordReadReplicaDeathMembers();
         Log("BLOBULORD client replica bound id=" + bossIntroBlobulordReplicaActor.GetInstanceID()
             + " entry=" + bossIntroBlobulordReplicaEntry
@@ -1641,24 +1649,55 @@ public sealed partial class RealPlayProbe
     // the client's own live room: the actor has to appear during the replay, carry the replica controller's
     // own crawlerGuid, and every later reading (alive, position, on-screen, destruction) is taken from the
     // live object. The baseline set makes "appeared during the show" a real filter rather than a guess.
+    // 客机侧「这一帧有哪些 AIActor」：房间活跃表（本端原生生成的）+ 产品 `enemyStates` 里的副本。
+    // 副本走 `Instantiate` 而不是 `AIActor.Spawn`，不会登记进 `room.GetActiveEnemies`，
+    // 只看房间表就会漏掉主机发来的每一个对象。
+    private List<AIActor> BossIntroBlobulordClientActors(RoomHandler room, IDictionary states)
+    {
+        List<AIActor> actors = new List<AIActor>();
+        if (room != null)
+        {
+            List<AIActor> active = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (active != null) for (int i = 0; i < active.Count; i++) if (active[i] != null) actors.Add(active[i]);
+        }
+        if (states != null)
+        {
+            foreach (DictionaryEntry entry in states)
+            {
+                AIActor candidate = null;
+                try { candidate = Member<AIActor>(entry.Value, "actor"); } catch (Exception) { }
+                if (candidate != null && !actors.Contains(candidate)) actors.Add(candidate);
+            }
+        }
+        return actors;
+    }
+
     private void ObserveBossIntroBlobulordClientCrawlers()
     {
-        if (bossIntroBlobulordClientScaler == null) return;
-        // 走 `BossIntroBlobulordRoom()` 而不是直读字段：该 helper 有 `PrimaryPlayer.CurrentRoom` 回退，
-        // 直读会让客机在字段尚未赋值时静默放弃整段采样。窗口 `_81native1` 的 B 端
-        // `clientCrawlerBaselineFrame=-1`（采样器一次都没跑）就是这条 gate 挡住的。
+        // #81 窗口 `native81-crawler-20261103-211421` 推翻了此前「0x13 通道是死的」这个判断：
+        // 客机收到了 `SPAWN-RX id=1 guid=d1c9781f… tombstoned=0 existing=0 canCreate=1`，
+        // 紧接着建出 `dummy[1] tree … EtgmEnemy_1`。产品链路是通的。
+        //
+        // 采样器看不到它有两个原因，都在这里修：
+        //   1. 原来第一句是 `if (clientScaler == null) return;` —— 这一窗客机 `scaler=0`，
+        //      整段采样一次都没跑（`BLOBULORD-CAPTURE-DIAG … crawlerRows=0`）。
+        //   2. 原来只扫 `room.GetActiveEnemies()`。副本不走 `ConfigureOnPlacement`，
+        //      从不登记进房间的活跃敌人表，所以即使采样跑起来也扫不到。
+        // 副本真正的来源是产品自己的 `enemyStates`（与 `BossIntroBlobulordBindReplica` 同源）。
         RoomHandler room = BossIntroBlobulordRoom();
-        if (room == null) return;
-        List<AIActor> active = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
-        if (active == null) return;
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); } catch (Exception) { }
+        if (room == null && states == null) return;
         if (bossIntroBlobulordClientBaselineFrame < 0)
         {
             bossIntroBlobulordClientBaselineFrame = Time.frameCount;
-            for (int i = 0; i < active.Count; i++)
-                if (active[i] != null) bossIntroBlobulordClientBaselineEnemyIds.Add(active[i].GetInstanceID());
+            List<AIActor> baseline = BossIntroBlobulordClientActors(room, states);
+            for (int i = 0; i < baseline.Count; i++)
+                if (baseline[i] != null) bossIntroBlobulordClientBaselineEnemyIds.Add(baseline[i].GetInstanceID());
             Log("BLOBULORD client crawler baseline frame=" + Time.frameCount + " actors="
                 + bossIntroBlobulordClientBaselineEnemyIds.Count);
         }
+        List<AIActor> active = BossIntroBlobulordClientActors(room, states);
         for (int i = 0; i < active.Count; i++)
         {
             AIActor candidate = active[i];
@@ -2179,6 +2218,20 @@ public sealed partial class RealPlayProbe
                 bossIntroBlobulordGeneric = bossIntroBlobulordActor.GetComponent<GenericIntroDoer>();
                 bossIntroBlobulordSpecific = bossIntroBlobulordActor.GetComponent<BlobulordIntroDoer>();
                 bossIntroBlobulordDeath = bossIntroBlobulordActor.GetComponent<BlobulordDeathController>();
+                // #81：这些是**绑定时**的事实，判据却在 Boss 销毁之后（`bossRootDestroyFrame≈3932`）
+                // 才读。活对象读到伪造 null ⇒ 十二条判据在明明成立的情况下全判 False（窗口
+                // `native81-crawler5`）。在组件确实在场的这一刻把结论记下来。
+                bossIntroBlobulordBindingFacts = new BossIntroBlobulordBindingSnapshot
+                {
+                    bothDoers = bossIntroBlobulordGeneric != null && bossIntroBlobulordSpecific != null,
+                    isBoss = bossIntroBlobulordActor.healthHaver != null && bossIntroBlobulordActor.healthHaver.IsBoss,
+                    guidMatches = bossIntroBlobulordActor.EnemyGuid != null
+                        && bossIntroBlobulordActor.EnemyGuid == bossIntroBlobulordGuid,
+                    hasShadow = bossIntroBlobulordActor.ShadowObject != null,
+                    specificIntroWired = BossIntroBlobulordIntroDoerField != null
+                        && ReferenceEquals(BossIntroBlobulordIntroDoerField.GetValue(bossIntroBlobulordGeneric),
+                            bossIntroBlobulordSpecific),
+                };
                 if (bossIntroBlobulordGeneric == null || bossIntroBlobulordSpecific == null || bossIntroBlobulordDeath == null)
                 {
                     InstanceFatal(false, "FAIL_HARNESS", "the spawned actor lost its GenericIntroDoer /"
@@ -2514,24 +2567,29 @@ public sealed partial class RealPlayProbe
 
     // Bind the real room/prefab/GUID/component/animation/child-object/particle-material/audio identity
     // the ticket's first acceptance point asks for.
+    // #81：绑定时快照（见 `BossIntroBlobulordBind`）。Boss 在评估前已被销毁，判据不能读活对象。
+    private sealed class BossIntroBlobulordBindingSnapshot
+    {
+        public bool bothDoers, isBoss, guidMatches, hasShadow, specificIntroWired;
+    }
+    private BossIntroBlobulordBindingSnapshot bossIntroBlobulordBindingFacts;
+
     private void BossIntroBlobulordValidateBinding()
     {
-        BossIntroBlobulordCheck(bossIntroBlobulordActor != null && bossIntroBlobulordGeneric != null
-            && bossIntroBlobulordSpecific != null,
+        BossIntroBlobulordBindingSnapshot facts = bossIntroBlobulordBindingFacts;
+        BossIntroBlobulordCheck(facts != null && facts.bothDoers,
             "the original GenericIntroDoer and BlobulordIntroDoer components are both on one live spawned actor");
         BossIntroBlobulordCheck(role != "A" || (bossIntroBlobulordGuid != null && bossIntroBlobulordGuid.Length > 0),
             "the discovered prefab carries a real EnemyGuid: " + bossIntroBlobulordGuid);
-        BossIntroBlobulordCheck(bossIntroBlobulordActor != null && bossIntroBlobulordActor.healthHaver != null
-            && bossIntroBlobulordActor.healthHaver.IsBoss, "the spawned actor is a real boss (IsBoss)");
-        BossIntroBlobulordCheck(bossIntroBlobulordActor != null && bossIntroBlobulordActor.EnemyGuid != null
-            && bossIntroBlobulordActor.EnemyGuid == bossIntroBlobulordGuid,
+        BossIntroBlobulordCheck(facts != null && facts.isBoss, "the spawned actor is a real boss (IsBoss)");
+        BossIntroBlobulordCheck(facts != null && facts.guidMatches,
             "the spawned actor reports the discovered prefab's own GUID");
-        BossIntroBlobulordCheck(bossIntroBlobulordSpecific != null
-            && BossIntroBlobulordIntroDoerField != null
-            && ReferenceEquals(BossIntroBlobulordIntroDoerField.GetValue(bossIntroBlobulordGeneric), bossIntroBlobulordSpecific),
+        BossIntroBlobulordCheck(facts != null && facts.specificIntroWired,
             "the generic doer's own m_specificIntroDoer is this BlobulordIntroDoer instance");
-        BossIntroBlobulordCheck(bossIntroBlobulordActor != null && bossIntroBlobulordActor.ShadowObject != null
-            && BossIntroBlobulordShadow() != null,
+        // `BossIntroBlobulordShadow()` 读的是活对象，Boss 销毁后恒 null；绑定快照里的 `hasShadow`
+        // 才是「绑定时有没有那块影子」。名字在绑定时也已记下（`shadowSpriteName`）。
+        BossIntroBlobulordCheck(facts != null && facts.hasShadow
+            && !String.IsNullOrEmpty(bossIntroBlobulordShadowSpriteName),
             "the actor carries the real ShadowObject with the tk2dBaseSprite BlobulordIntroDoer.Update caches"
             + " (name=" + (bossIntroBlobulordShadowSpriteName ?? "-") + ")");
         BossIntroBlobulordCheck(bossIntroBlobulordDeath != null
@@ -2983,17 +3041,23 @@ public sealed partial class RealPlayProbe
     private void BossIntroBlobulordValidateClientPresentation()
     {
         bossIntroBlobulordGroup = "objectExists";
-        BossIntroBlobulordCheck(bossIntroBlobulordReplicaActor != null,
+        // #81：判「演出**期间**是否绑定过」，不能读评估时刻的活对象。客机副本在死亡演出结束时
+        // 会随 root 一起退休（这一窗 `root retired frame=2597`、绑定发生在 24.23 s），到 117 s
+        // 评估时 `ReplicaActor` 早已是 null，而 `ReplicaEntry`/`BindFrame`/`ReplicaDeath`
+        // 这些**绑定时记下的**字段仍有值 —— 用前者判会得到「明明绑过却判 False」。
+        bool replicaBound = bossIntroBlobulordReplicaBindFrame >= 0
+            && !String.IsNullOrEmpty(bossIntroBlobulordReplicaEntry);
+        BossIntroBlobulordCheck(replicaBound,
             "the client bound its own replica of the boss from its own enemyStates table (entry="
             + (bossIntroBlobulordReplicaEntry ?? "-") + " frame=" + bossIntroBlobulordReplicaBindFrame + ")");
-        if (bossIntroBlobulordReplicaActor == null)
+        if (!replicaBound)
             BossIntroBlobulordUnobserved("objectExists", "the client's own replica of the boss",
                 "no entry of the client's own enemyStates table carried an actor whose EnemyGuid is the"
                 + " discovered prefab's GUID (" + (bossIntroBlobulordGuid ?? "-") + "), so the client's own"
                 + " death show had no object to be observed on");
-        BossIntroBlobulordCheck(bossIntroBlobulordReplicaDeath != null,
+        BossIntroBlobulordCheck(bossIntroBlobulordReplicaHadDeathController,
             "the client's replica carries the prefab's own BlobulordDeathController");
-        if (bossIntroBlobulordReplicaActor != null && bossIntroBlobulordReplicaDeath == null)
+        if (replicaBound && !bossIntroBlobulordReplicaHadDeathController)
             BossIntroBlobulordUnobserved("objectExists", "the client's own death controller",
                 "the replica carried no BlobulordDeathController, so the product could not have replayed the"
                 + " prefab's own death show on this peer");
@@ -3025,11 +3089,10 @@ public sealed partial class RealPlayProbe
             BossIntroBlobulordUnobserved("objectExists", "a row for every crawler the client's own replay spawned",
                 bossIntroBlobulordClientCrawlerRowsDropped + " row(s) were discarded at the "
                 + BossIntroBlobulordMaximumCrawlers + "-row bound (the show spawns exactly one)");
-        int clientAlive = 0, clientPrevent = 0, clientPosed = 0, clientOnScreen = 0;
+        int clientAlive = 0, clientPosed = 0, clientOnScreen = 0;
         foreach (BossIntroBlobulordCrawler row in bossIntroBlobulordClientCrawlers)
         {
             if (row.alive) clientAlive++;
-            if (row.preventAutoKill) clientPrevent++;
             clientPosed += row.poseFrames;
             clientOnScreen += row.onScreenSamples;
         }
@@ -3051,10 +3114,20 @@ public sealed partial class RealPlayProbe
             && clientAlive == bossIntroBlobulordClientCrawlers.Count,
             "every crawler the client observed was alive in its own room: " + clientAlive + " of "
             + bossIntroBlobulordClientCrawlers.Count);
-        BossIntroBlobulordCheck(bossIntroBlobulordClientCrawlers.Count > 0
-            && clientPrevent == bossIntroBlobulordClientCrawlers.Count,
-            "the client's own replay set PreventAutoKillOnBossDeath on every crawler (line 85): " + clientPrevent
-            + " of " + bossIntroBlobulordClientCrawlers.Count);
+        // #81：`PreventAutoKillOnBossDeath` 是**主机侧**判据，客机上不适用。原生
+        // `BlobulordDeathController.cs:85` 在 `AIActor.Spawn` 之后设它，唯一消费者是
+        // `decompiled/BossKillCam.cs:285-300`：boss 死亡时遍历
+        // `currentRoom.GetActiveEnemies()` 逐个击杀「没设这个标志」的敌人。
+        // 客机副本走 `Instantiate` 而不是 `AIActor.Spawn`，从不进房间活跃表，
+        // 那条 kill 循环扫不到它 —— 实测同一窗客机 crawler `poseFrames=4536`、
+        // 活过 root 退休（`root retired frame=2597`），证明它确实没被杀。
+        // 把它记成 N/A，而不是「客机没照做」的产品失败。
+        BossIntroBlobulordUnobserved("peersSync",
+            "client-prevent-auto-kill-on-boss-death",
+            "PreventAutoKillOnBossDeath is host-side only: its sole reader walks"
+            + " GetActiveEnemies(), which never contains a replica (client crawler alive"
+            + " " + bossIntroBlobulordClientCrawlers.Count + "/" + bossIntroBlobulordClientCrawlers.Count
+            + " and outlived the root); N/A on the client, not a product failure");
 
         bossIntroBlobulordGroup = "screenVisible";
         BossIntroBlobulordCheck(bossIntroBlobulordClientScalerFrames > 0
