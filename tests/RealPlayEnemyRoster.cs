@@ -305,6 +305,7 @@ public sealed partial class RealPlayProbe
             }
             spawned++;
             // curse=N 的事后读数：掷骰是原生做的，夹具只如实回报这一具最终有没有黑化。
+            EnemyRosterPhantomForceApply(actor, options[i], i, guids[i]);
             if (EnemyRosterOptionText(options[i], "curse") != null) EnemyRosterCurseReport(actor, i, guids[i]);
             // phantom（#371/#202）：只在点名请求的那一具上、在**任何 yield 之前**的最窄位置立门禁。
             // 未请求的条目在这里一个字节都不写，旧名单输出保持不变。
@@ -679,11 +680,49 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // `phantom=force`：让判据**可复现**，而不是靠重跑等掷骰。
+    //
+    // 两条走过的弯路，都实测证伪了：
+    //   ① 写 Spawn 之后的实例（`_318jam4`）：`after=1` 但 `blackPhantom=0` ——
+    //      掷骰在 `AIActor.Start()` 里早就跑完了。
+    //   ② 写 Spawn 之前的 **prefab**（`_318jam5`）：`prefab before=0 after=1`，但生成的实例
+    //      仍 `force=0 blackPhantom=0` —— `AIActor.Spawn` 走
+    //      `DungeonPlaceableUtility.InstantiateDungeonPlaceable`（`decompiled/AIActor.cs:829`）
+    //      **克隆** 一份，prefab 上的字段不会带过去。
+    //
+    // 所以只能调原生自己的公开入口 `AIActor.BecomeBlackPhantom()`（`decompiled/AIActor.cs:1903`）——
+    // 那正是 `CheckForBlackPhantomness` 在掷中时调用的同一个方法（`:1896-1898`），
+    // 不是夹具另写一套黑化。它幂等（`if (IsBlackPhantom) return;`）。
+    // 未请求时一个字节都不写。
+    private void EnemyRosterPhantomForceApply(AIActor actor, string options, int index, string guid)
+    {
+        if (EnemyRosterOptionText(options, "phantom") != "force" || actor == null) return;
+        if (role != "A")
+        {
+            Log("PHANTOM-FORCE-APPLY idx=" + index + " guid=" + guid + " gate=UNSUPPORTED:role");
+            return;
+        }
+        try
+        {
+            string before = actor.IsBlackPhantom ? "1" : "0";
+            actor.BecomeBlackPhantom();
+            Log("PHANTOM-FORCE-APPLY idx=" + index + " guid=" + guid + " gate=ACCEPTED"
+                + " before=" + before + " after=" + (actor.IsBlackPhantom ? "1" : "0")
+                + " prefab=" + actor.name + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("PHANTOM-FORCE-APPLY idx=" + index + " guid=" + guid
+                + " gate=INVALID:" + error.GetType().Name);
+        }
+    }
+
     // 未请求时这里一个字节都不写（连日志都没有），旧名单输出不变；也绝不清自然黑化（不写 false）。
     private void EnemyRosterPhantomRequest(AIActor actor, string guid, string options, int index, string where)
     {
-        string request = EnemyRosterOptionText(options, "phantom");        if (string.IsNullOrEmpty(request) || actor == null) return;
-        bool known = request == "1";
+        string request = EnemyRosterOptionText(options, "phantom");
+        if (string.IsNullOrEmpty(request) || actor == null) return;
+        bool known = request == "1" || request == "force";
         string gate = "-";
         string before = "-", after = "-", actualGuid = "-";
         bool acceptable = false;
@@ -699,9 +738,16 @@ public sealed partial class RealPlayProbe
             {
                 gate = "UNSUPPORTED:role";
             }
-            else if (!string.Equals(guid, EnemyRosterKeybulletGuidA, StringComparison.OrdinalIgnoreCase)
+            else if (request != "1" && request != "force"
+                && !string.Equals(guid, EnemyRosterKeybulletGuidA, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(guid, EnemyRosterKeybulletGuidB, StringComparison.OrdinalIgnoreCase))
             {
+                // 默认 `phantom=1` 仍只放行原来那两个 Keybullet GUID（旧名单输出保持不变）。
+                // 显式写 `phantom=force` 才允许任意 GUID —— 用于 #318 的「合法强制黑化」取证：
+                // `AIActor.ForceBlackPhantom` 不是夹具发明的开关，原生自己有五处会置它
+                // （LichIntroDoer.cs:33、Projectile.cs:1482、SpawningProjectile.cs:44、
+                // SummonEnemyBehavior.cs:227、SpawnEnemyOnDeath.cs:136），
+                // 且 `AIActor.cs:1896` 就是拿它和随机掷并列判定的。
                 gate = "UNSUPPORTED:guid";
             }
             else

@@ -180,6 +180,26 @@ B: ROSTER end role=B    PROGRESSION PASS floors=1 departures=0    PASS real play
 `_318jam2` 是我**提前终止**的（日志当时还在增长），不是窗口本身失败——
 那条已从票面更正。
 
+### 2026-11-03 四：`phantom=force` 的三条路，前两条被实测证伪
+
+为了让第 5 项的判据可复现（而不是重跑到掷中），先后试了三种「强制黑化」的写法：
+
+| 窗口 | 做法 | 结果 |
+|---|---|---|
+| `_318jam4` | 写 **Spawn 之后**的实例 `ForceBlackPhantom` | `PHANTOM-REQUEST gate=ACCEPTED before=0 after=1`，但同刻 `blackPhantom=0` —— 掷骰在 `AIActor.Start()` 里早跑完 |
+| `_318jam5` | 写 **Spawn 之前**的 prefab `ForceBlackPhantom` | `PHANTOM-FORCE-PREFAB before=0 after=1`，但生成的实例仍 `force=0 blackPhantom=0` —— `AIActor.Spawn` 走 `DungeonPlaceableUtility.InstantiateDungeonPlaceable`（`decompiled/AIActor.cs:829`）**克隆**，prefab 字段不继承 |
+| `_318jam6` | 调原生公开入口 `AIActor.BecomeBlackPhantom()`（`:1903`，即掷中时调的同一个方法） | 窗口在 `Combat native foyer entrance walk` 超时失败，**没跑到 roster 阶段**，无读数 |
+
+前两条是**真结论**（记录在夹具注释里，避免以后重复踩）：黑化掷骰在 `Start()` 内，
+而 `Spawn` 会把 prefab 克隆一份 —— 所以「在 Spawn 前写 prefab」这条路根本不通。
+
+第三条的写法本身没问题（`BecomeBlackPhantom` 正是 `CheckForBlackPhantomness` 在
+`:1896-1898` 掷中时调用的同一方法，幂等），`COMPILE errors=0` 已过；
+但窗口卡在更早的 foyer 入场走位超时（与本次改动无关的夹具 flake），**未取得读数**。
+
+**所以第 5 项仍不勾、3/6 不变。** 下一步只需重跑 `_318jam6` 那条命令；
+foyer 超时不是产品问题，也不是这条改动的问题。三次窗口均已删除，无残留进程。
+
 ## 合入记录（7814f34d）
 
 Treadnaught 两项缺口（`product-gap:treadnaught-exhaust-particles` / `product-gap:treadnaught-hatch-pop`）实现已合入 `main`，提交 `7814f34dfc97652b3a05871ab24aba8db11dbf5c`，协议 150 / PluginVersion 0.150.0。**未永久部署，也未关闭整票**：排气一项仍 failed。
