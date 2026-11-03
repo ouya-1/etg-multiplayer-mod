@@ -193,6 +193,18 @@
     "13:07:19.975 JAMMED-PROBE: tag=tick role=B slot=1 id=60 phantom=1 main=Brave/LitCutoutUberPhantom bodies=1 children=14 eligible=7 phantom=7",
     "13:07:20.979 JAMMED-PROBE: tag=tick role=B slot=1 id=60 phantom=1 main=Brave/LitCutoutUberPhantom bodies=1 children=14 eligible=7 phantom=7"
    ]
+  },
+  "_182age1_particle_age": {
+   "A": [
+    "39.96 ROSTER-ROOT-STATE role=A guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=4877 tc=136109468 clip=spawn frameIndex=0 playing=1 animEnabled=1 spriteEnabled=1 instance=-114258 xyz=174.250,16.375,16.000 hp=13.0 dead=0 particles=60 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=1.145 pdy=1.174 page=1.011/2.061 po=n/a state=1 sampleSeq=0 net=174.250,16.000,16.000 lastPacket=-99.000 lastPoseAt=0.000",
+    "39.98 ROSTER-ROOT-STATE role=A guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=4880 tc=136109500 clip=spawn frameIndex=1 playing=1 animEnabled=1 spriteEnabled=1 instance=-114258 xyz=174.250,16.375,16.500 hp=13.0 dead=0 particles=59 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=1.150 pdy=1.182 page=0.988/2.047 po=n/a state=1 sampleSeq=0 net=174.250,16.000,16.000 lastPacket=-99.000 lastPoseAt=0.000",
+    "40.04 ROSTER-ROOT-STATE role=A guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=4889 tc=136109546 clip=spawn frameIndex=1 playing=1 animEnabled=1 spriteEnabled=1 instance=-114258 xyz=174.250,16.375,16.500 hp=13.0 dead=0 particles=57 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=1.150 pdy=1.201 page=0.990/2.072 po=n/a state=1 sampleSeq=1 net=174.250,16.000,16.000 lastPacket=-99.000 lastPoseAt=0.000"
+   ],
+   "B": [
+    "30.28 ROSTER-ROOT-STATE role=B guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=3485 tc=136109515 clip=- frameIndex=-1 playing=0 animEnabled=0 spriteEnabled=0 instance=-108352 xyz=174.250,16.000,16.000 hp=13.0 dead=0 particles=62 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=-174.377 pdy=-15.577 page=1.044/1.980 po=n/a state=1 sampleSeq=0 net=174.250,16.000,16.000 lastPacket=-99.000 lastPoseAt=0.000",
+    "30.33 ROSTER-ROOT-STATE role=B guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=3489 tc=136109562 clip=spawn frameIndex=1 playing=1 animEnabled=1 spriteEnabled=1 instance=-108352 xyz=174.250,16.064,16.064 hp=13.0 dead=0 particles=58 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=-165.275 pdy=-14.787 page=0.993/1.957 po=n/a state=1 sampleSeq=1 net=174.250,16.375,16.375 lastPacket=30.327 lastPoseAt=30.327",
+    "30.43 ROSTER-ROOT-STATE role=B guid=af84951206324e349e1f13f9b7b60c1a label=182:PowderSkull id=60 live=1 frame=3497 tc=136109656 clip=spawn frameIndex=1 playing=1 animEnabled=1 spriteEnabled=1 instance=-108352 xyz=174.250,16.517,16.517 hp=13.0 dead=0 particles=59 ps=vfx_particles world=1 pc=1 vf=0.90 pdx=-156.509 pdy=-13.900 page=1.007/1.960 po=n/a state=1 sampleSeq=2 net=174.250,16.375,16.375 lastPacket=30.422 lastPoseAt=30.422"
+   ]
   }
  }
 }
