@@ -107,6 +107,16 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator BossPresentationWallmongerRoomDescend()
     {
+        // floor-progression 在场时，它才是唯一的换层驱动（FI-020 白名单）。此时 pilot 再自己踩电梯
+        // 只会和它抢同一次推进：窗口 `_91pilot3` A 端 pilot 在 t=218.9 把楼层推到 2，progression
+        // 紧接着在 t=229.0 报同一次 floor 2；B 端 pilot 找电梯失败（t=37.3），却照样被 progression
+        // 带到了 floor 5。所以有 progression 时不跑这段，直接交给它。
+        if (string.Equals(Arg("-etgm-floor-progression"), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            bossPresentationWallmongerRoomTransport = "descend:floor-progression";
+            BossPresentationWallmongerRoomLogBoth("transport=descend:floor-progression (the progression driver owns floor advance)");
+            yield break;
+        }
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player == null)
         {
@@ -115,7 +125,10 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         ElevatorDepartureController elevator = null;
-        float findUntil = Time.realtimeSinceStartup + 20f;
+        // 客机可能早于本层加载完成（窗口 `_91pilot3` B 端 t=17.3 s 开始找，37.3 s 判 elevator-missing，
+        // 而主机直到 t=55 s 才起来）。等的应该是「楼层就绪」，不是固定秒数——所以先等玩家所在层就绪，
+        // 再在同一个界内找电梯。界与 gather 预算一致，不新增时限语义。
+        float findUntil = Time.realtimeSinceStartup + BossPresentationWallmongerRoomGatherBudget;
         while (elevator == null && Time.realtimeSinceStartup < findUntil)
         {
             elevator = BossPresentationWallmongerRoomFindElevator();
@@ -220,7 +233,11 @@ public sealed partial class RealPlayProbe
     private IEnumerator BossPresentationWallmongerRoomHoldFloor()
     {
         int target = BossPresentationWallmongerRoomTargetFloor;
-        float until = Time.realtimeSinceStartup + BossPresentationWallmongerRoomGatherBudget;
+        // 这一段等的是**整个多楼层推进**，不是单层集结：pilot 自己那次 descend 只挪一层，
+        // 剩下的层由 floor-progression 驱动走完（窗口 `_91pilot3` 实测 floor 4 在 t=623 s、
+        // pilot 于 t=55 s 启动 ⇒ 需要 568 s）。用 180 s 的 gather 预算必然提前判 floor-not-ready。
+        // 改成用整体预算：它是同一个窗口的上界，不引入新的时限语义。
+        float until = Time.realtimeSinceStartup + BossPresentationWallmongerRoomOverallBudget;
         bool ready = false;
         while (!ready && Time.realtimeSinceStartup < until)
         {
@@ -327,6 +344,14 @@ public sealed partial class RealPlayProbe
     private void BossPresentationWallmongerRoomBaselineObserve(int floor)
     {
         if (floor <= 0 || floor == bossPresentationWallmongerRoomBaselineLastFloor) return;
+        // 这段是**被动基线**（Phase A，`-etgm-boss-room-entry-mode baseline`）的判据：不 arm、不改房，
+        // 只核对本种子各层的默认 Boss 房是否仍是 GatlingGullRoom05 / MeduziRoom01。
+        //
+        // pin 模式下它必须跳过：pin 成功恰恰意味着房名**偏离**基线，拿默认名去比会把
+        // 「钉房生效」判成 `INVALID(fixture:seed-baseline-diverged)`。窗口 `_91pilot3` 就是这样——
+        // `resolve-before-descend` 提前解析后 floor 1 的 Boss 房真的被钉成 `DemonWallRoom01`，
+        // 紧接着这一行把它当成了种子漂移。
+        if (!BossPresentationWallmongerRoomBaselineMode) return;
         if (!BossPresentationWallmongerRoomNativeFloorReady(floor))
         {
             if (floor != bossPresentationWallmongerRoomBaselineWaitFloor)
