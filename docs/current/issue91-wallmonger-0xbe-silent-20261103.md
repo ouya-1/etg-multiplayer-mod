@@ -88,7 +88,37 @@ Shadow（part 6）走另一条分支，同窗已实测 `key=3` 正常，未改�
 两周期窗口 `goal-20261103-i91s`（`checks=100 failed=6`）暴露上面记的两个既有竞态：
 cycle-1 只有 `replay-ended`（+ UNCOVERED），cycle-2 因死亡描述符被判重复而整场没有死亡流。
 
-## 仍未解决：`replay-ended`
+## 全绿窗口（`goal-20261103-i91z`）与它**不能**关闭本票的原因
+
+两周期双端窗口，四个真实 `EtG.exe` 进程（pid 7580 / 25940 / 36984 / 7688），
+两端收据 `validated=True`：
+
+```
+{"status": "PASS_OFFLINE", "cycles": 2, "receipts": 4, "checks": 100, "failed": 0}
+crossPeerWallPairing = STRICT(Δt<=50ms, pairs=458)
+cycle-1  replay-ended endedFrame=2817 partsHeld=7   death-colliders 110000->001111
+cycle-2  replay-ended endedFrame=2854 partsHeld=7   death-colliders 110000->001111
+```
+
+136 条检查里只有两条 `False`，且都是既有的 `*group* blocked=True` 汇总行，不是判据失败。
+
+**但它不能作为关闭依据**，理由是夹具自己写死的：
+
+```csharp
+"productAcceptance", false,
+"issueClosureEligible", false,
+"boundary", "fixture only: no src change, no prefab/asset mutation, ... no deployment of the formal plugin;"
+```
+
+`tests/RealPlayBossPresentationWallmonger.cs:2321-2324` 把这两个字段固定为 `false`：
+这套量具是夹具侧仪器，无论多绿都不宣称产品验收。另外同窗
+`perf-ab-status.json` 是 `mode:"off" / segmentsWritten:0`，即**性能轴没有测**，
+而票面要求「性能与表现正确性分别测量」。
+
+所以本轮结论是：**夹具侧判据全部通过、产品缺陷已修**，但按票面口径，
+关闭 #91 仍需要一次产品验收口径下的原生观察与一次实际负载性能结果。不勾。
+
+## 仍未解决：`replay-ended` 的历史记录（已由上面的语义改写解决）
 
 客机 `terminalSeen=True`、7 个部件全部见到、`errors=0`，但 `ended=False`。
 
