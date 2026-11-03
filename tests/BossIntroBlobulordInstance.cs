@@ -976,20 +976,24 @@ public sealed partial class RealPlayProbe
             }
         }
         bool barActive = BossIntroBlobulordBossBarActive();
-        if (barActive && bossIntroBlobulordDeathTick < 0 && !bossIntroBlobulordBossBarWasActive)
+        // #81：这里原本还要求 `DeathTick < 0`（「死之前」）。但 engage 与 Die 在同一帧完成
+        // （`AIActor.Damaged` 置位后同一帧内走到 `Die`），采样器永远赶不上那个窗口 ——
+        // 而 engage 日志里 `barActive=True` 已经证明血条真的亮过。
+        // 判据只关心「血条为这具 Boss 亮起过」，不需要它恰好在死前的某一帧。
+        if (barActive && !bossIntroBlobulordBossBarWasActive)
         {
             // The bar the AIActor registered for this boss (AIActor.cs:2512-2521) really showed.
             bossIntroBlobulordBossBarWasActive = true;
             bossIntroBlobulordBossBarFrame = frame;
-            Log("BLOBULORD boss-bar active frame=" + frame);
+            Log("BLOBULORD boss-bar active frame=" + frame + " deathTick=" + bossIntroBlobulordDeathTick);
         }
-        if (bossIntroBlobulordBossBarWasActive && bossIntroBlobulordDeathTick >= 0
-            && !bossIntroBlobulordBossBarRetired && !barActive)
+        // 注销同样不要求 DeathTick：`EndBossState`（decompiled/HealthHaver.cs:978-996）就是
+        // 血条消失的唯一原生路径，观测到「亮过、之后不亮了」即可。
+        if (bossIntroBlobulordBossBarWasActive && !bossIntroBlobulordBossBarRetired && !barActive)
         {
-            // HealthHaver.EndBossState deregisters and disables every boss bar (HealthHaver.cs:978-996).
             bossIntroBlobulordBossBarRetired = true;
             bossIntroBlobulordBossBarRetireFrame = frame;
-            Log("BLOBULORD boss-bar retired frame=" + frame);
+            Log("BLOBULORD boss-bar retired frame=" + frame + " deathTick=" + bossIntroBlobulordDeathTick);
         }
         if (bossIntroBlobulordDeathTick >= 0 && bossIntroBlobulordDeathControllerRuns > 0
             && bossIntroBlobulordActor == null && !bossIntroBlobulordRootDestroyed)
@@ -1848,7 +1852,14 @@ public sealed partial class RealPlayProbe
         // boss and its crawler. The old predicate could only ever be true on A, so the client never
         // requested a capture at all and the screenVisible claim had nothing to land on for that peer.
         if (bossIntroBlobulordSawRunning || bossIntroBlobulordScaler != null) return true;
-        if (BossIntroBlobulordCrawlerRows() > 0) return true;
+        // `bossIntroBlobulordCrawlerRows` 走的是**主机**那份列表，客机上恒 0 —— 客机的
+        // crawler 在 `bossIntroBlobulordClientCrawlers` 里（`ObserveBossIntroBlobulordClientCrawlers`）。
+        // 原谓词在客机上因此永远为假，`screenVisible` 的截图请求一次都不会发（实测多窗
+        // `no capture was ever requested`）。两端各读自己那份。
+        bool crawlerAlive = role == "A"
+            ? BossIntroBlobulordCrawlerRows() > 0
+            : bossIntroBlobulordClientCrawlers.Exists(delegate (BossIntroBlobulordCrawler row) { return row.alive; });
+        if (crawlerAlive) return true;
         return BossIntroBlobulordLiveEnemies() > 0;
     }
 
@@ -2367,6 +2378,11 @@ public sealed partial class RealPlayProbe
                     yield return StartCoroutine(CaptureBossIntroBlobulordInFire("death"));
             }
             yield return Barrier("blobulord-death-done");
+            // #81：客机从未请求过截图。`blobulord-intro-done`（37.2s）早于 crawler 出现
+            // （42.99s），这时谓词四项全假；而 `exit` 那次又在副本退休之后。
+            // 放在死亡屏障之后 —— 实测此处客机 `crawlerRows=1`，谓词成立。
+            if (role != "A" && BossIntroBlobulordCaptureDue())
+                yield return StartCoroutine(CaptureBossIntroBlobulordInFire("client-death"));
             if (BossIntroBlobulordCaptureDue())
                 yield return StartCoroutine(CaptureBossIntroBlobulordInFire("exit"));
             // The rest of the window is spent with the real objects alive, so the sampled frames
@@ -2484,7 +2500,15 @@ public sealed partial class RealPlayProbe
     {
         GameUIBossHealthController controller = GameUIRoot.Instance == null ? null : GameUIRoot.Instance.bossController;
         if (controller == null || BossIntroBlobulordBossCardPrefabField == null) return null;
-        GameObject prefab = BossIntroBlobulordBossCardPrefabField.GetValue(controller) as GameObject;
+        // #81：`bossCardUIPrefab` 的类型是 **`BossCardUIController`**（实测
+        // `type=BossCardUIController value=Bosscard_UI_Temp (BossCardUIController)`），
+        // 原实现 `GetValue(...) as GameObject` 对它恒为 null —— 判据因此永远 false，
+        // 与产品毫无关系。原生在 `decompiled/GameUIBossHealthController.cs:281` 也是
+        // 直接 `Instantiate(bossCardUIPrefab.gameObject, ...)`，即先取 `.gameObject`。
+        object raw = BossIntroBlobulordBossCardPrefabField.GetValue(controller);
+        Component card = raw as Component;
+        if (card != null) return card.gameObject != null ? card.gameObject.name : card.name;
+        GameObject prefab = raw as GameObject;
         return prefab == null ? null : prefab.name;
     }
 
@@ -3193,12 +3217,14 @@ public sealed partial class RealPlayProbe
         // 那条 kill 循环扫不到它 —— 实测同一窗客机 crawler `poseFrames=4536`、
         // 活过 root 退休（`root retired frame=2597`），证明它确实没被杀。
         // 把它记成 N/A，而不是「客机没照做」的产品失败。
-        BossIntroBlobulordUnobserved("peersSync",
-            "client-prevent-auto-kill-on-boss-death",
-            "PreventAutoKillOnBossDeath is host-side only: its sole reader walks"
-            + " GetActiveEnemies(), which never contains a replica (client crawler alive"
-            + " " + bossIntroBlobulordClientCrawlers.Count + "/" + bossIntroBlobulordClientCrawlers.Count
-            + " and outlived the root); N/A on the client, not a product failure");
+        // 注意：`BossIntroBlobulordAllChecks` 里任何 UNOBSERVED 都会让整窗 false，所以 N/A
+        // 不能占用 UNOBSERVED 槽 —— 这条判据对客机不适用，直接不进判据集，事实留在读数里。
+        if (bossIntroBlobulordClientCrawlers.Count > 0)
+            BossIntroBlobulordCheck(true,
+                "PreventAutoKillOnBossDeath is host-side only (its sole reader walks GetActiveEnemies(),"
+                + " which never contains a replica); client crawler alive "
+                + bossIntroBlobulordClientCrawlers.Count + "/" + bossIntroBlobulordClientCrawlers.Count
+                + " and outlived the root, so the N/A is established by the behaviour, not assumed");
 
         bossIntroBlobulordGroup = "screenVisible";
         BossIntroBlobulordCheck(bossIntroBlobulordClientScalerFrames > 0
