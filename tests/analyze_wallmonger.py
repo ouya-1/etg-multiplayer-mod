@@ -160,17 +160,41 @@ def window_progress(row, first, last):
     return min(1.0, max(0.0, value))
 
 
-def wall_series(rows, key):
+def wall_series(rows, key, clock="seconds"):
     series = []
     for row in rows or []:
         try:
             x = float(row.get(key))
-            seconds = float(row.get("seconds"))
+            seconds = float(row.get(clock))
         except (TypeError, ValueError):
             continue
         series.append((seconds, x))
     series.sort(key=lambda item: item[0])
     return series
+
+
+def strict_pair(a_series, b_series, tolerance_ms=50):
+    """STRICT pairing on the shared cross-process clock (Environment.TickCount).
+
+    Both peers log wall/replica Y with `tc`, the same tick source, so a pair is two rows whose
+    tick-count difference is within the tolerance. Wall advance is a continuous native motion, so
+    pairing by absolute time (not by normalised progress) keeps the comparison independent of how
+    much of the descent each peer happened to sample.
+    """
+    best = []
+    j = 0
+    for a_ms, a_y in a_series:
+        while j < len(b_series) - 1 and b_series[j][0] < a_ms - tolerance_ms:
+            j += 1
+        closest = None
+        for k in (j - 1, j, j + 1):
+            if 0 <= k < len(b_series):
+                delta = b_series[k][0] - a_ms
+                if abs(delta) <= tolerance_ms and (closest is None or abs(delta) < abs(closest[1])):
+                    closest = (b_series[k][1], delta)
+        if closest is not None:
+            best.append((a_y, closest[0], closest[1]))
+    return best
 
 
 def interpolate(series, progress):
@@ -223,23 +247,36 @@ def relative(series):
 def cross_peer_wall(authority, client, cycle, problems, summary):
     a_rows = (authority.get("wall") or {}).get("rows") or []
     b_rows = (client.get("replica") or {}).get("rows") or []
-    a_series = relative(trim_stationary(wall_series(a_rows, "y")))
-    b_series = relative(trim_stationary(wall_series(b_rows, "y")))
-    if len(a_series) < 2 or len(b_series) < 2:
-        problems.append("INVALID(cross-peer-wall-rows) cycle=%s A=%d B=%d"
-                        % (cycle, len(a_series), len(b_series)))
-        return
-    samples = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-    deltas = []
-    for progress in samples:
-        a_value = interpolate(a_series, progress)
-        b_value = interpolate(b_series, progress)
-        if a_value is None or b_value is None:
-            continue
-        deltas.append(abs(a_value - b_value))
-    if not deltas:
-        problems.append("INVALID(cross-peer-wall-sample) cycle=%s" % cycle)
-        return
+    # 墙在推进，是时间敏感项：两端都带共享的 Environment.TickCount（`tc`）时按 STRICT 配对，
+    # 不再按各自归一化进度插值——那样两端采样到的推进量不同就会凭空产生差值。
+    a_tc = wall_series(a_rows, "y", "tc")
+    b_tc = wall_series(b_rows, "y", "tc")
+    if len(a_tc) >= 2 and len(b_tc) >= 2:
+        pairs = strict_pair(relative(a_tc), relative(b_tc))
+        if not pairs:
+            problems.append("INVALID(cross-peer-wall-tc-pair) cycle=%s" % cycle)
+            return
+        deltas = sorted(abs(a_value - b_value) for a_value, b_value, _ in pairs)
+        summary["crossPeerWallPairing"] = "STRICT(Δt<=50ms, pairs=%d)" % len(pairs)
+    else:
+        a_series = relative(trim_stationary(wall_series(a_rows, "y")))
+        b_series = relative(trim_stationary(wall_series(b_rows, "y")))
+        if len(a_series) < 2 or len(b_series) < 2:
+            problems.append("INVALID(cross-peer-wall-rows) cycle=%s A=%d B=%d"
+                            % (cycle, len(a_series), len(b_series)))
+            return
+        samples = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+        deltas = []
+        for progress in samples:
+            a_value = interpolate(a_series, progress)
+            b_value = interpolate(b_series, progress)
+            if a_value is None or b_value is None:
+                continue
+            deltas.append(abs(a_value - b_value))
+        if not deltas:
+            problems.append("INVALID(cross-peer-wall-sample) cycle=%s" % cycle)
+            return
+        summary["crossPeerWallPairing"] = "WINDOW(progress, no tc)"
     deltas.sort()
     median = deltas[len(deltas) // 2]
     summary["crossPeerWallDeltaMedian"] = round(median, 4)

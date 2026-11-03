@@ -764,6 +764,7 @@ public sealed partial class RealPlayProbe
         {
             bossPresentationWallmongerWallRows.Add(ChancebulonObject(
                 "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(), "stage", stage,
+                "tc", System.Environment.TickCount,
                 "state", state, "locked", locked,
                 "x", wallNow.x, "y", wallNow.y,
                 "bottomY", bossPresentationWallmongerActor.specRigidbody == null ? float.NaN
@@ -1171,6 +1172,7 @@ public sealed partial class RealPlayProbe
         if (bossPresentationWallmongerReplicaRows.Count < BossPresentationWallmongerReplicaRowsCap)
             bossPresentationWallmongerReplicaRows.Add(ChancebulonObject(
                 "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
+                "tc", System.Environment.TickCount,
                 "stage", bossPresentationWallmongerStage,
                 "clipIndex", clipIndex, "frameIndex", frameIndex, "clip", clipName, "gone", gone,
                 "controller", replicaController != null,
