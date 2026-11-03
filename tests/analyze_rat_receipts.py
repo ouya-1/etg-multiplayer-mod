@@ -221,7 +221,7 @@ def check_transition(summary, failures):
         failures.append("mech-transition: MetalGearRatIntroDoer.Init was not observed")
 
 
-def check_client(summary_b, case_receipts, selected, failures, problems, uncovered):
+def check_client(summary_b, case_receipts, selected, failures, problems, uncovered, observed):
     status = str(summary_b.get("status") or "")
     if status != PASS_STATUS:
         if status.startswith("INVALID"):
@@ -249,10 +249,22 @@ def check_client(summary_b, case_receipts, selected, failures, problems, uncover
                          + " positive control seen=" + str(replica.get("textboxPositiveControlSeen"))
                          + " max=" + str(replica.get("textboxPositiveControlMax")) + ")")
     if "burrow" in selected:
-        uncovered.append("UNCOVERED(product-gap:rat-burrow-death-show): client ratGoneFrame="
-                         + str(replica.get("ratGoneFrame")) + " lastClip=" + str(replica.get("ratLastClip"))
-                         + " (no move/dodge/pitfall replay; evidence only; replica instrument moved="
-                         + str(replica.get("replicaInstrumentMoved")) + ")")
+        # #94：客机的死亡重放发生在 `enemyStates.Remove` 之后，所以必须读 retired 采样
+        # （`retiringClips`），不能只看表内的 `ratLastClip`。
+        retiring = [str(clip) for clip in (replica.get("retiringClips") or [])]
+        missing = [family for family in ("move", "dodge", "pitfall")
+                   if not any(clip_matches(clip, family) for clip in retiring)]
+        if missing:
+            uncovered.append("UNCOVERED(product-gap:rat-burrow-death-show): client ratGoneFrame="
+                             + str(replica.get("ratGoneFrame")) + " lastClip=" + str(replica.get("ratLastClip"))
+                             + " retiringClips=" + ">".join(retiring)
+                             + " (no " + "/".join(missing) + " replay; evidence only;"
+                             + " replica instrument moved=" + str(replica.get("replicaInstrumentMoved")) + ")")
+        else:
+            observed.append("rat-burrow-death-show: client replayed move>dodge>pitfall after the removal"
+                            " (retiringClips=" + ">".join(retiring)
+                            + " retiringFrame=" + str(replica.get("retiringFrame"))
+                            + " goneFrame=" + str(replica.get("retiringGoneFrame")) + ")")
     if "mech-transition" in selected:
         uncovered.append("UNCOVERED(product-gap:rat-mech-room-transition): client mechId="
                          + str(replica.get("mechId")) + " zoomMax=" + str(summary_b.get("transition", {}).get("clientZoomMax"))
@@ -277,7 +289,7 @@ def check_performance(summary_a, summary_b, failures, problems):
 
 
 def analyze_receipts(summary_a, summary_b, case_receipts):
-    report = {"verdict": "INVALID", "failures": [], "cases": {}, "uncovered": [],
+    report = {"verdict": "INVALID", "failures": [], "cases": {}, "uncovered": [], "notes": [],
               "problems": [], "selected": selected_cases(summary_a),
               "rules": {"clipAliases": CLIP_ALIASES, "clipAliasBasis": CLIP_ALIAS_BASIS,
                         "pitfallBaseline": "before is sampled after the fixture room controller's LateStart"
@@ -292,6 +304,7 @@ def analyze_receipts(summary_a, summary_b, case_receipts):
     failures = report["failures"]
     problems = report["problems"]
     uncovered = report["uncovered"]
+    observed = report["notes"]
     for case in CASES:
         report["cases"][case] = "SKIPPED" if case not in selected else "CHECKED"
     if summary_a.get("harnessFailed") or summary_b.get("harnessFailed"):
@@ -299,7 +312,7 @@ def analyze_receipts(summary_a, summary_b, case_receipts):
         report["verdict"] = "INVALID"
         return report
     check_authority(summary_a, case_receipts, selected, failures, problems)
-    check_client(summary_b, case_receipts, selected, failures, problems, uncovered)
+    check_client(summary_b, case_receipts, selected, failures, problems, uncovered, observed)
     if "dialogue" in selected:
         check_dialogue(summary_a, failures, problems)
     if "burrow" in selected:
@@ -434,6 +447,30 @@ def self_test():
     def pitfall_unobserved(a, b, rows):
         a["burrow"].update({"pitfallBefore": -1, "pitfallAfter": -1})
     control("pitfall-unobserved", "INVALID", pitfall_unobserved)
+
+    # #94: the client death replay lands after `enemyStates.Remove`, so the verdict reads
+    # `retiringClips` rather than the in-table `ratLastClip`. Both directions must be exercised:
+    # a replay that happened is reported as a note and drops the product-gap UNCOVERED row;
+    # an absent one keeps the row and never becomes a failure (B-side expectation evidence).
+    def client_replay_present(a, b, rows):
+        a["status"] = PASS_STATUS
+        b["replica"] = {"textboxMax": 0, "ratGoneFrame": 4483, "ratLastClip": "-", "mechId": -1,
+                        "retiringClips": ["idle", "run_left", "dodge_left", "pitfall"],
+                        "retiringFrame": 4490, "retiringGoneFrame": 4600}
+    control("client-burrow-replay-present", "PASS", client_replay_present)
+
+    def client_replay_absent(a, b, rows):
+        a["status"] = PASS_STATUS
+        b["replica"] = {"textboxMax": 0, "ratGoneFrame": 4483, "ratLastClip": "-", "mechId": -1,
+                        "retiringClips": ["idle"], "retiringFrame": 4490, "retiringGoneFrame": 4600}
+    control("client-burrow-replay-absent", "PASS", client_replay_absent)
+
+    # The gap row must survive a replay that only reached move: a partial show is still a gap.
+    def client_replay_partial(a, b, rows):
+        a["status"] = PASS_STATUS
+        b["replica"] = {"textboxMax": 0, "ratGoneFrame": 4483, "ratLastClip": "-", "mechId": -1,
+                        "retiringClips": ["idle", "run_left"], "retiringFrame": 4490}
+    control("client-burrow-replay-partial", "PASS", client_replay_partial)
 
     print("RAT-ANALYZER-SELFTEST controls=" + str(controls) + " ok=" + str(ok))
     return 0 if ok else 1

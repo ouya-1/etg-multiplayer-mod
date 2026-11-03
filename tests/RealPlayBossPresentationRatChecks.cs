@@ -441,7 +441,25 @@ public sealed partial class RealPlayProbe
         {
             yield return RatWaitUntil("client-burrow-removal", delegate
             { return ratClientRat != null && ratClientRat.goneFrame >= 0; }, 15f);
+            // #94：重放在这一具移出 `enemyStates` 之后才开始（0.99 s 预热 + 7 单位/秒的 move 段），
+            // 所以不能在 goneFrame 当帧就收工——那正好会漏掉整场戏。等到三个剪辑都出现，
+            // 或身体被销毁（`retiringGoneFrame`）为止，上限沿用夹具的观察窗。
+            yield return RatWaitUntil("client-burrow-replay", delegate
+            {
+                if (ratClientRetiringGoneFrame >= 0) return true;
+                bool move = false, dodge = false, pitfall = false;
+                for (int i = 0; i < ratClientRetiringClips.Count; i++)
+                {
+                    string clip = ratClientRetiringClips[i];
+                    if (RatClipMatchesFamily(clip, RatMoveClipAliases)) move = true;
+                    if (RatClipMatchesFamily(clip, RatDodgeClipAliases)) dodge = true;
+                    if (RatClipMatchesFamily(clip, RatPitfallClipAliases)) pitfall = true;
+                }
+                return move && dodge && pitfall;
+            }, 20f);
             string clips = ratClientRat == null ? "-" : (ratClientRat.firstClip + ".." + ratClientRat.lastClip);
+            string retiring = ratClientRetiringClips.Count == 0
+                ? "-" : String.Join(">", ratClientRetiringClips.ToArray());
             // The client's replica values are gap evidence, not a product assertion: a missing replica must not
             // turn the window into a harness failure. This check only proves the observation path ran.
             RatCheck("harness", "burrow", ratFrameDeltas.Count > 0,
@@ -449,11 +467,29 @@ public sealed partial class RealPlayProbe
                 "id=" + (ratClientRat == null ? -1 : ratClientRat.id) + " first..last=" + clips
                 + " goneFrame=" + (ratClientRat == null ? -1 : ratClientRat.goneFrame)
                 + " tombstoned=" + (ratClientRat != null && ratClientRat.tombstoned)
+                + " retiringClips=" + retiring
+                + " retiringFrame=" + ratClientRetiringFrame
+                + " retiringGoneFrame=" + ratClientRetiringGoneFrame
                 + " frames=" + ratFrameDeltas.Count);
-            RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 主机死亡当帧 IsDead 即把实体移出 0x10 快照 alive 表"
-                + "（src/EtgMultiplayerMod.cs:3598-3619），客机收不到 move/dodge/pitfall；手动死亡演出白名单不含 ResourcefulRatDeathController"
-                + "（src/EtgMultiplayerBossDeath.cs:32-57）。客机实测 first..last=" + clips
-                + " goneFrame=" + (ratClientRat == null ? -1 : ratClientRat.goneFrame) + "，只作 gap 证据，不判 PASS。");
+            // #94：缺口行只在**实测不完整**时登记。判据与分析器同一套别名族
+            // （`RatClipMatchesFamily` / `clip_matches`），两边不会各说一套。
+            bool replayMove = false, replayDodge = false, replayPitfall = false;
+            for (int i = 0; i < ratClientRetiringClips.Count; i++)
+            {
+                string clip = ratClientRetiringClips[i];
+                if (RatClipMatchesFamily(clip, RatMoveClipAliases)) replayMove = true;
+                if (RatClipMatchesFamily(clip, RatDodgeClipAliases)) replayDodge = true;
+                if (RatClipMatchesFamily(clip, RatPitfallClipAliases)) replayPitfall = true;
+            }
+            if (!(replayMove && replayDodge && replayPitfall))
+            {
+                RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 客机钻地重放未完整——"
+                    + "实测 retiringClips=" + retiring + " move=" + replayMove + " dodge=" + replayDodge
+                    + " pitfall=" + replayPitfall + " goneFrame=" + (ratClientRat == null ? -1 : ratClientRat.goneFrame)
+                    + "。客机不进原生 `BossDeathCR`（`OpenGrate`/`EnablePitfalls` 是权威写，且"
+                    + "`FindObjectOfType<ResourcefulRatBossRoomController>` 无 null 保护），走专用重放"
+                    + "（src/EtgMultiplayerBossDeath.cs 的 `ReplayRatBurrowDeathShowRoutine`）。");
+            }
             yield break;
         }
         if (ratActor == null || ratActor.healthHaver == null)
@@ -765,6 +801,9 @@ public sealed partial class RealPlayProbe
             "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
             "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
             "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
+            // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。
+            "retiringClips", ratClientRetiringClips.ToArray(),
+            "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,
             "rows", ratReplicaRows.ToArray());
         Dictionary<string, object> stageRow = ChancebulonObject("case", caseName, "selected", true,
             "role", role, "dialogue", dialogue, "burrow", burrow, "transition", transition, "client", client);
@@ -804,8 +843,8 @@ public sealed partial class RealPlayProbe
             + "但窗口内仍未对鼠王逐帧确认根精灵画出来。");
         RatAddUncovered("UNCOVERED(product-gap:rat-intro-dialogue): 0x70 只发 Boss 状态（src/EtgMultiplayerBosses.cs:182-285），无 TextBox；"
             + "客机副本组件全冻结（src/EtgMultiplayerMod.cs:2473-2498），客机不跑鼠王入场。");
-        RatAddUncovered("UNCOVERED(product-gap:rat-burrow-death-show): 死亡当帧 IsDead 即移出快照 alive 表"
-            + "（src/EtgMultiplayerMod.cs:3298-3303）；手动死亡白名单不含鼠王（src/EtgMultiplayerBossDeath.cs:32-49；:3314）。");
+        // #94 钻地重放的缺口判据只在 `RatCaseBurrow` 里以实测结果登记（那里能读到 retiring 剪辑）；
+        // 这里不再无条件补一条，否则会把已经成立的重放又记成缺口。
         RatAddUncovered("UNCOVERED(cell:rat-dialogue-mouth-animation): 原生对白协程无嘴型/动画调用"
             + "（decompiled/ResourcefulRatIntroDoer.cs:96-106；decompiled/SpecificIntroDoer.cs:29-31）。");
         RatAddUncovered("UNCOVERED(fixture:grate-animation-not-authored): arena 无原生格栅资源，grateAnimator 借用鼠王 animator，"
@@ -931,7 +970,9 @@ public sealed partial class RealPlayProbe
                 "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,
                 "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
                 "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
-                "replicaInstrumentMoved", ratClientReplicaInstrumentMoved);
+                "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
+                "retiringClips", ratClientRetiringClips.ToArray(),
+                "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame);
             Dictionary<string, object> performance = ChancebulonObject("axis", Arg("-etgm-projectile-observation"),
                 "frames", ratPerfFrames, "p50", ratPerfP50, "p95", ratPerfP95, "p99", ratPerfP99,
                 "max", ratPerfMax, "over50", ratPerfOver50, "over100", ratPerfOver100,

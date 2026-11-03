@@ -171,6 +171,10 @@ public sealed partial class RealPlayProbe
     private bool ratClientTextboxPositiveControlArmed, ratClientTextboxPositiveControlSeen;
     private int ratClientTextboxPositiveControlMax = -1;
     private bool ratClientReplicaInstrumentMoved;
+    // #94：死亡重放在 `enemyStates.Remove` 之后，表内采样拍不到；这一组记录退休期间看到的剪辑。
+    private readonly List<string> ratClientRetiringClips = new List<string>();
+    private string ratClientRetiringClip = "-";
+    private int ratClientRetiringFrame = -1, ratClientRetiringGoneFrame = -1;
 
     // burrow
     private bool ratDeathPreconditions, ratDeathDispatched, ratDeathObserved;
@@ -693,6 +697,24 @@ public sealed partial class RealPlayProbe
         }
         if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
             ratClientMech.goneFrame = Time.frameCount;
+        // #94：死亡重放发生在这一具被移出 `enemyStates` **之后**（`HandleEnemyRemove` 先
+        // `enemyStates.Remove(id)` 再 `ReplayBossDeathShow`），上面那个循环只看表内存活项，
+        // 拍不到 miss/dodge/pitfall。这里对已经离开表的那具身体继续采样：`actor` 引用是
+        // 早先存下的，对象还在就还能读动画器。
+        if (ratClientRat != null && ratClientRat.actor != null && ratClientRat.actor.gameObject != null)
+        {
+            string retiringClip = RatClipName(ratClientRat.actor);
+            if (!String.Equals(retiringClip, ratClientRetiringClip, StringComparison.Ordinal))
+            {
+                ratClientRetiringClip = retiringClip;
+                if (ratClientRetiringClips.Count < 32) ratClientRetiringClips.Add(retiringClip);
+            }
+            if (ratClientRetiringFrame < 0) ratClientRetiringFrame = Time.frameCount;
+        }
+        else if (ratClientRetiringFrame >= 0 && ratClientRetiringGoneFrame < 0)
+        {
+            ratClientRetiringGoneFrame = Time.frameCount;
+        }
         // Positive control for the client death-show instrument: the replica row recorded a real clip
         // change and/or a removal frame, so the same sampler that reports "no move/dodge/pitfall replay"
         // demonstrably moves on native traffic.

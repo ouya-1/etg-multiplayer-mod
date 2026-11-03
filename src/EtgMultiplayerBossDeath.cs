@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -53,6 +54,17 @@ namespace EtgMultiplayer
                 || actor.GetComponent("BossFinalGuideDeathController") != null
                 || actor.GetComponent("DemonWallDeathController") != null
                 || actor.GetComponent("GiantPowderSkullDeathController") != null
+                // #94 鼠王：`ResourcefulRatDeathController` 与上面这些同形——`Start()` 里
+                // `ManualDeathHandling = true` 并订阅 `OnPreDeath`
+                // （decompiled/ResourcefulRatDeathController.cs:8-9），`OnBossDeath` 启
+                // `BossDeathCR` 播 move/dodge/pitfall。缺这一条时它进不了 `removeBossDeathIds`，
+                // 移除包不带 `DeathFlagsBoss`，客机的 `ReplayBossDeathShow` 根本不触发——
+                // 客机实测 `ratGoneFrame=4483 lastClip=-`（窗口 `_94native1`）。
+                // 客机**不能**走通用反射入口：`BossDeathCR` 头三句的前提只有真实鼠王房成立
+                // （`FindObjectOfType<ResourcefulRatBossRoomController>` 无 null 保护、
+                // `OpenGrate`/`EnablePitfalls` 是权威写、副本 `ParentRoom` 为 null），
+                // 所以走下面的专用重放，与 Meduzi/Convict 同一条路径。
+                || actor.GetComponent("ResourcefulRatDeathController") != null
                 || actor.GetComponent("InfinilichDeathController") != null;
         }
 
@@ -126,6 +138,22 @@ namespace EtgMultiplayer
                 if (controller.GetType().Name == "MeduziDeathController")
                 {
                     ReplayMeduziDeathShow(actor, controller, token);
+                    return;
+                }
+
+                // #94 鼠王钻地：原版 `BossDeathCR`（decompiled/ResourcefulRatDeathController.cs:25-70）
+                // 的三处前提只有真实鼠王房成立，客机这边三处全不成立：
+                //   * `Object.FindObjectOfType<ResourcefulRatBossRoomController>().OpenGrate()`
+                //     —— 无 null 保护，arena 没有该组件；上一轮直接放行就是崩在这一行
+                //     （窗口 `goal-20261103-i94burrow2`，`NullReferenceException at <BossDeathCR>`）。
+                //   * `OpenGrate`/`EnablePitfalls` 本身是**权威写**：房间 `npcSealState`、连接门的
+                //     `KeepBossDoorSealed`、`Dungeon.data` 4×4 格 `fallingPrevented`（:73-97）。
+                //   * `base.aiActor.ParentRoom.area` —— 副本不走 `ConfigureOnPlacement`，`ParentRoom` 是 null。
+                // 所以客机不进入原生协程，只按原版时间轴重放三个剪辑与那段位移，与 Meduzi/Convict
+                // 同一条"专用重放"路径；房间/地牢/击杀镜头三项原版副作用不在此端伪造。
+                if (controller.GetType().Name == "ResourcefulRatDeathController")
+                {
+                    StartCoroutine(ReplayRatBurrowDeathShowRoutine(actor, token));
                     return;
                 }
 
@@ -306,6 +334,149 @@ namespace EtgMultiplayer
             while (Time.unscaledTime < burstUntil && actor != null && actor.gameObject != null)
                 yield return null;
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+        }
+
+        // #94：原版时间轴（decompiled/ResourcefulRatDeathController.cs:27-70）与客机只重放的部分。
+        // 0.66s 等待 → move 7 单位/秒朝 (17,12) 偏移点走 → 距 2.5 时切 dodge → 停下 → pitfall
+        // → 等当前剪辑长度 → 销毁。房间侧与击杀镜头在客机不执行（见 `ReplayBossDeathShow` 的注释）。
+        private IEnumerator ReplayRatBurrowDeathShowRoutine(AIActor actor, int token)
+        {
+            long shows = ++ratBurrowShows;
+            // 原版在 move 之前有两段等待：`WaitForSeconds(0.66f)` → `OpenGrate()` → `(0.33f)`
+            // （:27-31）。客机不开格栅，但这 0.99 s 决定了两端相位：省掉它，客机会比主机早将近
+            // 一秒开始走，同屏时看得见错位。所以等待照留，只是中间那一步不执行。
+            float warmup = Time.unscaledTime + RatBurrowWarmupSeconds;
+            while (actor != null && actor.gameObject != null && Time.unscaledTime < warmup) yield return null;
+            // 原版目标点是 `ParentRoom.area.UnitBottomLeft + (17,12)`
+            // （decompiled/ResourcefulRatDeathController.cs:32）。副本没有 `ParentRoom`，但脚下这一格
+            // 属于哪个房间是能查的 —— 与 `BeginBossDeathView` 同一条解析
+            // （`Dungeon.data.GetAbsoluteRoomFromPosition`）。这样目标点与原版同一个定义，
+            // 不会像"自身位置 + (17,12)"那样凭空多走十几单位（`_94native2` 实测走出来 20.8 单位、
+            // 按 7 单位/秒要 3 秒，窗口在收尾前就关了）。
+            Vector2 origin = actor != null && actor.transform != null
+                ? (Vector2)actor.transform.position : Vector2.zero;
+            Vector2 target = RatBurrowTarget(actor, origin);
+            bool started = false;
+            try
+            {
+                if (actor != null && actor.aiAnimator != null)
+                {
+                    actor.aiAnimator.enabled = true;
+                    if (actor.spriteAnimator != null) actor.spriteAnimator.enabled = true;
+                    // 原版先锁朝向再选剪辑（:33-35），否则 move 播的是默认朝向。
+                    SpeculativeRigidbody body = actor.specRigidbody;
+                    Vector2 from = body != null ? body.UnitCenter : origin;
+                    actor.aiAnimator.LockFacingDirection = true;
+                    actor.aiAnimator.FacingDirection = (target - from).ToAngle();
+                }
+                started = PlayRatBurrowClip(actor, "move");
+            }
+            catch (Exception error)
+            {
+                LogBoth("rat client burrow show: could not start move: " + error.Message);
+            }
+            LogBoth("rat client burrow show: token=" + token + " moveStarted=" + (started ? 1 : 0)
+                + " shows=" + shows);
+            // yield 一帧再读剪辑：`tk2dSpriteAnimator.CurrentClip` 要等播放头推一次才更新。
+            yield return null;
+            float deadline = Time.unscaledTime + BossShowDeadlineSeconds;
+            bool dodgeStarted = false;
+            bool pitfallStarted = false;
+            // move 段：原版按 timer 走完 `toTarget.magnitude / 7` 秒，并在距目标 <2.5 时切 dodge
+            // （:36-51）。客机这段只搬位置，不设 `specRigidbody.Velocity` —— 副本的刚体被
+            // `RetainBossChildrenForDeath`/副本创建链禁掉了碰撞，写速度不会自动积分。
+            Vector2 step = target - origin;
+            float distance = step.magnitude;
+            float speed = 7f;
+            float walked = 0f;
+            if (distance > 0.001f) step /= distance;
+            while (walked < distance && actor != null && actor.gameObject != null
+                && Time.unscaledTime < deadline)
+            {
+                walked += speed * BraveTime.DeltaTime;
+                float here = Mathf.Min(walked, distance);
+                try { actor.transform.position = origin + step * here; } catch (Exception) { }
+                if (!dodgeStarted && distance - here < 2.5f)
+                {
+                    dodgeStarted = PlayRatBurrowClip(actor, "dodge");
+                }
+                yield return null;
+            }
+            if (!dodgeStarted) { dodgeStarted = PlayRatBurrowClip(actor, "dodge"); }
+            // 原版 dodge 是 `PlayUntilCancelled` 后立刻切 pitfall（:46-52），中间没有等待；
+            // 这里让它至少渲染一帧，否则客机会跳过这唯一的 dove 帧。
+            yield return null;
+            pitfallStarted = PlayRatBurrowClip(actor, "pitfall");
+            float pitfallLength = 0f;
+            try
+            {
+                if (actor != null && actor.aiAnimator != null) pitfallLength = actor.aiAnimator.CurrentClipLength;
+            }
+            catch (Exception) { }
+            // 原版 `WaitForSeconds(CurrentClipLength)`（:53）。缩放到 unscaled 只是因为副本
+            // 的 BraveTime 倍率不受本端控制，而这段演出只关乎画面。
+            float holdUntil = Time.unscaledTime + Mathf.Clamp(pitfallLength, 0f, BossShowDeadlineSeconds);
+            while (actor != null && actor.gameObject != null && Time.unscaledTime < holdUntil) yield return null;
+            LogBoth("rat client burrow show complete: token=" + token + " move=" + (started ? 1 : 0)
+                + " dodge=" + (dodgeStarted ? 1 : 0) + " pitfall=" + (pitfallStarted ? 1 : 0)
+                + " pitfallLen=" + pitfallLength.ToString("0.00")
+                + " walked=" + walked.ToString("0.0")
+                + " shows=" + shows);
+            RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+        }
+
+        private long ratBurrowShows;
+        // `decompiled/ResourcefulRatDeathController.cs:27` 的 0.66 s 与 `:30` 的 0.33 s。
+        private const float RatBurrowWarmupSeconds = 0.99f;
+
+        // `decompiled/ResourcefulRatDeathController.cs:32` 的目标点：房间 `UnitBottomLeft + (17,12)`。
+        // 副本的 `ParentRoom` 是 null，所以按脚下格子查房间（与 `BeginBossDeathView` 同一条解析）。
+        // 查不到时退回自身位置偏移 —— 方向不变，位移量可能比原版短，不会更长。
+        private static Vector2 RatBurrowTarget(AIActor actor, Vector2 fallbackOrigin)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            try
+            {
+                if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                {
+                    IntVector2 cell = new IntVector2(Mathf.FloorToInt(fallbackOrigin.x),
+                        Mathf.FloorToInt(fallbackOrigin.y));
+                    if (gm.Dungeon.data.CheckInBoundsAndValid(cell))
+                    {
+                        RoomHandler room = gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell);
+                        if (room != null) return room.area.UnitBottomLeft + new Vector2(17f, 12f);
+                    }
+                }
+            }
+            catch (Exception) { }
+            return fallbackOrigin + new Vector2(17f, 12f);
+        }
+
+        // 原版那三个剪辑名在真实动画库里分别是 move/dodge/pitfall
+        // （`decompiled/ResourcefulRatDeathController.cs:40/:46/:52`）。走 `PlayUntilCancelled`
+        // 与原生同一条路径，让它按方向选帧；失败时退回精灵动画器。
+        private bool PlayRatBurrowClip(AIActor actor, string clip)
+        {
+            if (actor == null || actor.gameObject == null) return false;
+            bool played = false;
+            try
+            {
+                if (actor.aiAnimator != null)
+                    played = actor.aiAnimator.PlayUntilCancelled(clip, suppressHitStates: true);
+            }
+            catch (Exception) { }
+            if (played) return true;
+            try
+            {
+                if (actor.spriteAnimator != null && actor.spriteAnimator.GetClipByName(clip) != null)
+                {
+                    actor.spriteAnimator.enabled = true;
+                    actor.spriteAnimator.Play(clip);
+                    return true;
+                }
+            }
+            catch (Exception) { }
+            return false;
         }
 
         private IEnumerator WatchBossDeathShow(AIActor actor, int token)

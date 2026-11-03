@@ -3164,7 +3164,7 @@ public sealed partial class FourPlayerScenario
         "BulletKingDeathController", "BlobulordDeathController", "HelicopterDeathController",
         "TankTreaderDeathController", "BunkerBossDeathController", "GunonDeathController",
         "MeduziDeathController", "DemonWallDeathController", "GiantPowderSkullDeathController",
-        "InfinilichDeathController"
+        "ResourcefulRatDeathController", "InfinilichDeathController"
     };
 
     private static string BossControllersOf(AIActor prefab)
