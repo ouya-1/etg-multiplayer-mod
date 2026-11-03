@@ -1659,6 +1659,16 @@ try {
             # driver (the pilot never calls GameManager.LoadLevel), while -etgm-boss-room-entry owns
             # pinning/gathering/combat. Both gates are independent and do not mutate each other; this
             # pair is the single exception to the dual-mode NO-GO rule (tools/go_precheck.ps1 -AllowDualMode).
+            #
+            # The pilot sidecar is started from inside `if (FloorProgressionMode)`
+            # (RealPlayProbe.cs:1777-1783), so the floor gate must be on for the pilot to exist at all.
+            # It was never passed here, which is why three -BossRoomEntry runs (`_91perf1/2/3`) fell
+            # through to the generic per-floor loop and logged `floorProgression=<none>` with no
+            # `WALLMONGER-ROOM start` line. Passing it is the documented dual-mode pair, not a new mode.
+            if (-not $FloorProgression) {
+                $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
+                    '-etgm-progression-seconds',$ProgressionSeconds.ToString())
+            }
             $argsList += @('-etgm-boss-room-entry',$BossRoomEntry,'-etgm-progression-start-floor',$ProgressionStartFloor.ToString(),
                 '-etgm-boss-room-entry-target-floor',$BossRoomTargetFloor.ToString(),
                 '-etgm-boss-room-entry-boss-hint',$BossRoomBossHint,
