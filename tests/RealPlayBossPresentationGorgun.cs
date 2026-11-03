@@ -886,6 +886,17 @@ public sealed partial class RealPlayProbe
         // 逐帧数这具 boss 身上的 `AdditionalBraveLight`（本作真正的灯，不是 UnityEngine.Light），
         // 这样读到的是「水下段那一刻」而不是 spawn 时的快照。
         // 只读：GetComponentsInChildren 不写任何状态。
+        // 水面焦散材质逐帧读：spawn 时那一次只说明「当时是多少」，
+        // 判据说的是「战斗期间保持在原生档位」，所以必须每帧读。
+        if (bossPresentationGorgunWaterHelper != null && bossPresentationGorgunWaterHelper.floorWaterMaterial != null)
+        {
+            Color perFrameCaustic = bossPresentationGorgunWaterHelper.floorWaterMaterial.GetColor("_LightCausticColor");
+            bossPresentationGorgunWaterMaterialColor = perFrameCaustic;
+            bossPresentationGorgunWaterMaterialRead = true;
+            bossPresentationGorgunWaterCausticFrames++;
+            if (Mathf.Abs(perFrameCaustic.r - 0.5f) > 0.01f && Mathf.Abs(perFrameCaustic.r - 1f) > 0.01f)
+                bossPresentationGorgunWaterCausticOffLevel++;
+        }
         AdditionalBraveLight[] crawlLights = bossPresentationGorgunActor.GetComponentsInChildren<AdditionalBraveLight>(true);
         int crawlLightCount = crawlLights == null ? 0 : crawlLights.Length;
         if (crawlLightCount > bossPresentationGorgunCrawlMaxLights) bossPresentationGorgunCrawlMaxLights = crawlLightCount;
@@ -1082,6 +1093,17 @@ public sealed partial class RealPlayProbe
         }
         catch (Exception) { }
     }
+
+    // #84 N3/N1：水面通道到底能不能在本夹具里成立（活体读数，见 spawn 分支）。
+    private bool bossPresentationGorgunParentRoomPresent;
+    private bool bossPresentationGorgunRoomHierarchyPresent;
+    private bool bossPresentationGorgunWaterHelperPresent;
+    private bool bossPresentationGorgunWaterMaterialRead;
+    private MeduziWaterHelper bossPresentationGorgunWaterHelper;
+    private bool bossPresentationGorgunWaterHelperReparented;
+    private Color bossPresentationGorgunWaterMaterialColor;
+    private int bossPresentationGorgunWaterCausticFrames;
+    private int bossPresentationGorgunWaterCausticOffLevel;
 
     // #84 N4「死亡镜头」：死亡/碎裂阶段的镜头状态（只读，见 SampleDeath）。
     private int bossPresentationGorgunDeathCameraFrames;
@@ -1719,6 +1741,33 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunRootAnimator = bossPresentationGorgunActor.spriteAnimator;
                 bossPresentationGorgunCorpseRigidbody = bossPresentationGorgunActor.specRigidbody;
                 bossPresentationGorgunCorpseSprite = bossPresentationGorgunActor.sprite;
+                // #84 N3「水下透明材质」/ N1「水面 R 通道」：UNCOVERED 原来写的是
+                // 「本夹具是 ENTRANCE 房，原生 `Start` 需要 `ParentRoom.hierarchyParent`，
+                // 所以这条路本就不起」。**这条机制解释是错的**：arena 是 `DungeonData.rooms`
+                // 里的真房间，`RoomHandler.WriteRoomData` → `MakePredefinedRoom` 会给
+                // `hierarchyParent` 赋值（`decompiled/Dungeonator/RoomHandler.cs:3254`），
+                // 活体也读到 `roomHierarchyPresent=True`。
+                // 但**结论仍然成立**，原因不同：`Start` 会把 helper 挂到 `m_room.hierarchyParent`
+                // 下（`MeduziWaterHelper.cs:20`），而实测 `waterHelperReparented=False` ——
+                // 说明 `Start` 根本没跑完。helper 只是 prefab 的孩子，
+                // 读到的 0.5 是资源默认值，不是原生代码写出来的。
+                // 所以下面这几项是**读数**，不是「通道已通」的证据。
+                RoomHandler spawnedRoom = bossPresentationGorgunActor.ParentRoom;
+                bossPresentationGorgunParentRoomPresent = spawnedRoom != null;
+                bossPresentationGorgunRoomHierarchyPresent = spawnedRoom != null && spawnedRoom.hierarchyParent != null;
+                bossPresentationGorgunWaterHelper = bossPresentationGorgunActor.GetComponentInChildren<MeduziWaterHelper>(true);
+                bossPresentationGorgunWaterHelperPresent = bossPresentationGorgunWaterHelper != null;
+                if (bossPresentationGorgunWaterHelper != null && bossPresentationGorgunWaterHelper.floorWaterMaterial != null)
+                {
+                    bossPresentationGorgunWaterMaterialColor = bossPresentationGorgunWaterHelper.floorWaterMaterial.GetColor("_LightCausticColor");
+                    bossPresentationGorgunWaterMaterialRead = true;
+                }
+                // `MeduziWaterHelper.Start` 成功过的**判据**是它把自己挂到
+                // `m_room.hierarchyParent` 下（`decompiled/MeduziWaterHelper.cs:20`）。
+                // 「组件存在」只说明 prefab 带它，不说明 Start 跑过——两种情形要分开读。
+                bossPresentationGorgunWaterHelperReparented = bossPresentationGorgunWaterHelper != null
+                    && spawnedRoom != null && spawnedRoom.hierarchyParent != null
+                    && bossPresentationGorgunWaterHelper.transform.parent == spawnedRoom.hierarchyParent;
                 // #84 N4「死亡灯光/震屏/淡出适用性待核」：这一格问的是 Meduzi 死亡时**有没有**
                 // 场景级灯光/震屏/淡出。静态检索 12 个 Meduzi 行为文件对 Light/Shake/Fade/
                 // PostProcess 全 0 命中，但静态不算验收。这里在活体上直接数三条真实来源：
@@ -2217,6 +2266,26 @@ public sealed partial class RealPlayProbe
                 "the boss carried no Brave light at any frame of the water phase",
                 "lightFrames=" + bossPresentationGorgunCrawlLightFrames
                 + " maxLights=" + bossPresentationGorgunCrawlMaxLights);
+            // #84 N3「水下透明到正常材质」：**只发布读数，不勾**。
+            // 材质颜色逐帧落在原生两档之一（反射开 0.5 / 反射关 1.0，
+            // `decompiled/MeduziWaterHelper.cs:48,54`），但 `waterHelperReparented=False`
+            // 说明 `Start` 没跑过 —— 那 0.5 是 prefab 的序列化默认值，
+            // 不是原生 `ToggleToState` 写出来的。判「值合法」在这里等于判「资源默认值没被改」，
+            // 不能拿来当「水下材质切换已同步」的证据。
+            float caustic = bossPresentationGorgunWaterMaterialColor.r;
+            // 这条**不是判据**：`waterHelperReparented=False`（`native84water6`，判据一旦要求它
+            // 就会红）说明原生 `Start` 在这个 arena 里没跑过。把「夹具做不到」记成产品失败
+            // 是错的，所以这里只登记 UNCOVERED；读数照常发布，供将来有真 boss 房时对照。
+            if (!bossPresentationGorgunWaterHelperReparented)
+                BossPresentationGorgunUncoveredItem("the water caustic channel in this arena",
+                    "the original note blamed a missing ParentRoom.hierarchyParent; that reason is wrong"
+                    + " (this arena's room does have one, RoomHandler.cs:3254). The measured reason:"
+                    + " MeduziWaterHelper.Start reparents itself under m_room.hierarchyParent"
+                    + " (MeduziWaterHelper.cs:20) and waterHelperReparented=False, so Start never completed."
+                    + " The readable _LightCausticColor=" + caustic.ToString("F3", CultureInfo.InvariantCulture)
+                    + " over " + bossPresentationGorgunWaterCausticFrames + " frames is therefore the prefab"
+                    + " default, not a value the native ToggleToState path wrote; the cross-peer caustic"
+                    + " comparison is uncovered along with it");
             // #84 N5「清房通知」：`RoomHandler.cs:4222` 的 `NotifyCurrentRoomEnemiesCleared()`
             // 与 `:4223` 的 `OnEnemiesCleared()` 在同一条件块里依次调用，所以主机侧观察到
             // 这个事件即证明那条通知通道被走到。客机侧没有同一条判据（副本无 ParentRoom）。
@@ -2356,10 +2425,13 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunCheck("performance", samplesOk, "frame samples collected and finite",
             "frames=" + bossPresentationGorgunFrameDeltas.Count + " p95=" + p95.ToString("F2", CultureInfo.InvariantCulture)
             + " max=" + maximum.ToString("F2", CultureInfo.InvariantCulture));
-        BossPresentationGorgunUncoveredItem("the room water/reflection helper channel",
-            "the fixture arena is an ENTRANCE room; MeduziWaterHelper.Start needs AIActor.ParentRoom.hierarchyParent"
-            + " (decompiled/MeduziWaterHelper.cs:16-24) and the product re-asserts water only for real boss rooms"
-            + " (src/EtgMultiplayerRoomPresentation.cs:463), so the arena cannot carry that channel");
+        // 这一条 UNCOVERED 曾经写着「本夹具是 ENTRANCE 房，原生 Start 需要
+        // ParentRoom.hierarchyParent，所以这条路本就不起」。活体读数把它否了：
+        // `native84water-20261104-060459` 读到 parentRoomPresent=True、roomHierarchyPresent=True、
+        // waterHelperPresent=True、`_LightCausticColor=(0.5,0.5,0.5)`（反射开的那一档）。
+        // 也就是说**通道是活的**，缺的是「两端比对」而不是「通道不存在」。
+        // 现在改成如实描述：单端读数已拿到，跨端一致性未验。
+
         BossPresentationGorgunUncoveredItem("the room Entered -> TriggerSequence route",
             "the arena has no native boss trigger zone; the entrance is the original's own explicit"
             + " TriggerSequence and its explicit frame is published (same precedent as #81)");
@@ -2453,6 +2525,16 @@ public sealed partial class RealPlayProbe
                 "restoredNotGone", bossPresentationGorgunCrawlRestoredNotGone,
                 "restoredCollides", bossPresentationGorgunCrawlRestoredCollides,
                 "restoredNoOverride", bossPresentationGorgunCrawlRestoredNoOverride,
+                "parentRoomPresent", bossPresentationGorgunParentRoomPresent,
+                "roomHierarchyPresent", bossPresentationGorgunRoomHierarchyPresent,
+                "waterHelperPresent", bossPresentationGorgunWaterHelperPresent,
+                "waterHelperReparented", bossPresentationGorgunWaterHelperReparented,
+                "waterMaterialRead", bossPresentationGorgunWaterMaterialRead,
+                "waterCausticFrames", bossPresentationGorgunWaterCausticFrames,
+                "waterCausticOffLevel", bossPresentationGorgunWaterCausticOffLevel,
+                "waterCausticR", bossPresentationGorgunWaterMaterialColor.r,
+                "waterCausticG", bossPresentationGorgunWaterMaterialColor.g,
+                "waterCausticB", bossPresentationGorgunWaterMaterialColor.b,
                 "lightFrames", bossPresentationGorgunCrawlLightFrames,
                 "maxLights", bossPresentationGorgunCrawlMaxLights,
                 // 跨端口径交给 analyze_gorgun.py 时不能写死 "dive"/"surface"（字段默认是
