@@ -337,7 +337,11 @@ public sealed partial class RealPlayProbe
             string replay = EnemyRosterOptionText(options[i], "replay");
             if (replay != null) yield return EnemyRosterReplay(actor, i, replay);
             // endform：让「只在自身 AI tick 里翻形态」的控制器真的翻一次（GripMaster 的 m_isEnemy）。
-            // 只调用它自己的公开 `End()`，不改字段、不改其它任何状态。
+            // `End()` 走哪一支由私有 `m_shouldBecomeEnemy` 决定（`GripMasterController.cs:154`）：
+            // 置位 → 变敌人；不置位 → `ApplyDamage(10000)` 自杀。原生只在 `Start()` 里按
+            // `ShouldBecomeEnemy()` 掷骰置这一位（`:72`），prefab 又是 `Grip_StartAsEnemy=0`、
+            // `BecomeEnemyChance=0.2`，所以直接调 `End()` 永远走自杀支。这里补的正是原生掷中之后
+            // 会做的那一步，再走同一个公开入口；不写 `m_isEnemy`、不碰其它状态。
             if (EnemyRosterOptionFlag(options[i], "endform"))
             {
                 GripMasterController grip = actor.GetComponent<GripMasterController>();
@@ -345,8 +349,15 @@ public sealed partial class RealPlayProbe
                 {
                     try
                     {
+                        if (EnemyRosterGripMasterShouldBecomeEnemy != null)
+                            EnemyRosterGripMasterShouldBecomeEnemy.SetValue(grip, true);
                         grip.End(false);
-                        Log("ROSTER-ENDFORM idx=" + i + " guid=" + guids[i] + " grip=1 tc=" + EnemyRosterClock());
+                        // 把「翻没翻成」一次记全：`State`/`HasBeenAwoken` 决定 `invisibleUntilAwaken`
+                        // 会不会在下一帧把 `IsGone` 又压回 true（`AIActor.cs:1037-1044`）。
+                        Log("ROSTER-ENDFORM idx=" + i + " guid=" + guids[i] + " grip=1 shouldBecome=1"
+                            + " isEnemy=" + (EnemyRosterInt(EnemyRosterGripMasterEnemy, grip))
+                            + " state=" + actor.State + " awoken=" + (actor.HasBeenAwoken ? 1 : 0)
+                            + " gone=" + (actor.IsGone ? 1 : 0) + " tc=" + EnemyRosterClock());
                     }
                     catch (Exception error)
                     {
@@ -1636,6 +1647,10 @@ public sealed partial class RealPlayProbe
         typeof(TBulonController).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo EnemyRosterShelletonState =
         typeof(ShelletonRespawnController).GetField("m_state", BindingFlags.Instance | BindingFlags.NonPublic);
+    // `endform` 用：原生只在 `Start()` 掷中之后置的这一位（`GripMasterController.cs:72`）。
+    private static readonly FieldInfo EnemyRosterGripMasterShouldBecomeEnemy =
+        typeof(GripMasterController).GetField("m_shouldBecomeEnemy",
+            BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo EnemyRosterGripMasterEnemy =
         typeof(GripMasterController).GetField("m_isEnemy", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo EnemyRosterTransformState =
