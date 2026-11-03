@@ -141,6 +141,31 @@ cycle-1 的「通过」正是建立在这个提前消失上。**用视觉回退�
 - **cycle-2 主机墙体不推进**：`timer` 冻在 0.1153、`velocity=0`、`locked=True`，
   即 native `BraveTime` 缩放时间不再前进；同构建 cycle-1 推进 6.2 单位。
 
+### 进一步：原版的墙尸体会一直留着
+
+上一节按「离线断言保护设计意图」撤回了改动是对的，但继续读原生后发现更基本的事实：
+
+```csharp
+// HealthHaver.FinalizeDeath（decompiled/HealthHaver.cs:1322-1325）
+if (!persistsOnDeath) { UnityEngine.Object.Destroy(base.gameObject); }
+```
+
+而 DemonWall 的死亡协程在调它之前就把这个标志置上了：
+
+```csharp
+base.healthHaver.persistsOnDeath = true;
+base.healthHaver.DeathAnimationComplete(null, null);   // DemonWallDeathController.cs:81-82
+```
+
+**所以原版里这面墙的尸体根本不会消失**——`Destroy(aiActor)` 只销毁 AIActor 组件，
+GameObject 因为 `persistsOnDeath` 被保留。这与本轮所有窗口的实测一致
+（retire 阶段躯干仍在场、`heightOffGround=-1.5`、`clip=die`）。
+
+由此 `replay-ended` 这条判据问的是「客机有没有等到一个在原生里不会发生的事件」。
+它不该靠客户端猜（陈旧超时）、也不该在组件销毁时提前收尾（会丢尸体）。
+合理的处置是**按原版语义重新表述该判据**，而不是继续给产品加一条没有原生依据的终止信号；
+本轮只记录该结论，不擅自改判据，等口径确认。
+
 ## `death-body-collidersFlipped`：夹具判据写错了原生语义
 
 这条 A 端判据在修复前后四个窗口里都是 `flipped=False total=6`。本轮加了只读位图诊断
