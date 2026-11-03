@@ -2042,12 +2042,26 @@ public sealed partial class RealPlayProbe
             BossIntroOldKingUnobserved("objectExists", "every audio event of this sequence",
                 bossIntroOldKingAudioRowsDropped + " audio row(s) exceeded the published "
                 + BossIntroOldKingMaximumAudioRows + "-row budget");
+        // #376：这条记录器挂在**全局** `CameraController.DoScreenShake` 上。`ScreenShakeSettings`
+        // （decompiled/ScreenShakeSettings.cs:6-24）只有 magnitude/speed/time/falloff，不带归属对象，
+        // 所以在这个 hook 内无法判断是谁发起的。除 Boss 攻击的具名动画事件（AIAnimator:963）外，
+        // HealthHaver:798、PlayerController:4288 等十来个原生调用方也都会走到这里。
+        // 而 Old King 自己的 BulletKingIntroDoer / GenericIntroDoer / BulletKingDeathController
+        // **都不调用**（decompiled/*Intro*.cs 里只有 Guide/Statues/Gull 三个会场摇屏）。
+        // 因此这张表记的是「本进程窗口内的全部 shake」，不是 Old King 入场专有；
+        // 下面的判据只回答「记录表够不够用」，不回答「Old King 摇得对不对」。
+        // 超预算仍然会让本窗判失败：夹具没有把这个序列的 shake 数封顶的手段，
+        // 记不全时它给不出完整读数，按缺证处理。
         BossIntroOldKingCheck(bossIntroOldKingShakesDropped == 0,
-            "no screen-shake row was dropped (limit " + BossIntroOldKingMaximumShakes + ")");
+            "the process-wide screen-shake log fit its published budget (limit "
+            + BossIntroOldKingMaximumShakes + ", rows=" + bossIntroOldKingShakeRowsList.Count
+            + "); this is a recording-capacity bound, not an Old King behaviour verdict");
         if (bossIntroOldKingShakesDropped > 0)
-            BossIntroOldKingUnobserved("screenVisible", "every screen shake of this sequence",
-                bossIntroOldKingShakesDropped + " shake row(s) exceeded the published "
-                + BossIntroOldKingMaximumShakes + "-row budget");
+            BossIntroOldKingUncovered("screen shake rows beyond the diagnostic budget",
+                bossIntroOldKingShakesDropped + " shake row(s) exceeded the "
+                + BossIntroOldKingMaximumShakes + "-row budget; the recorder is process-wide"
+                + " (AIAnimator:963, HealthHaver:798 and others also shake) so the overflow says"
+                + " nothing about Old King, only that this window's shake log is incomplete");
         BossIntroOldKingCheck(bossIntroOldKingDeathSpawnsDropped == 0,
             "no death-show spawn row was dropped (limit " + bossIntroOldKingDeathSpawnCap + ")");
         if (bossIntroOldKingDeathSpawnsDropped > 0)
