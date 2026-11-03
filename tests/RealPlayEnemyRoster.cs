@@ -2238,6 +2238,39 @@ public sealed partial class RealPlayProbe
             else if (transform != null) { adapter = "transform"; state = EnemyRosterInt(EnemyRosterTransformState, transform); }
             else if (flee != null) { adapter = "keybullet"; state = EnemyRosterInt(EnemyRosterKeybulletState, flee); }
             if (blood != null && EnemyRosterBool(EnemyRosterBloodbulonTransitioning, blood)) flags |= 1;
+            // #166：`GripMasterBehavior` 那一声 `Play_ENM_Grip_Master_Lockon_01` 只在
+            // `Update()` 的两道门都过之后才发（`GripMasterBehavior.cs:69-83`）：
+            // ① `IsReady()`（`BasicAttackBehavior.cs:225`，含血量/距离/冷却/墙角闸）
+            // ② `m_behaviorSpeculator.TargetRigidbody != null`。
+            // 不把这两项读出来，「为什么没发那一声」就只能靠猜闸门。
+            // 只读属性/字段，不调用任何会改变状态的方法。
+            if (grip != null)
+            {
+                GripMasterBehavior gripBehavior = EnemyRosterFindBehavior<GripMasterBehavior>(speculator);
+                line.Append(" gripReady=").Append(gripBehavior != null && gripBehavior.IsReady() ? 1 : 0);
+                line.Append(" gripHasBehavior=").Append(gripBehavior != null ? 1 : 0);
+                bool hasTarget = false;
+                try { hasTarget = actor.TargetRigidbody != null; } catch (Exception) { hasTarget = false; }
+                line.Append(" gripTarget=").Append(hasTarget ? 1 : 0);
+                // `End()` 会把 `AttackBehaviors[0].Probability=0`、`[1]=1`（`GripMasterController.cs:184-185`），
+                // 也就是**按索引**切换哪一个攻击在跑。若 `GripMasterBehavior` 恰好在索引 0，
+                // 变身之后它就永远不会再 Update，那一声 Lockon 也就永远不发。
+                // 这里把每个条目的类型名与概率读出来，直接回答「变身后跑的是哪一个」。
+                try
+                {
+                    AttackBehaviorGroup group = speculator != null ? speculator.AttackBehaviorGroup : null;
+                    if (group != null && group.AttackBehaviors != null)
+                        for (int g = 0; g < group.AttackBehaviors.Count && g < 4; g++)
+                        {
+                            AttackBehaviorGroup.AttackGroupItem item = group.AttackBehaviors[g];
+                            if (item == null) continue;
+                            line.Append(" ab").Append(g).Append('=')
+                                .Append(item.Behavior != null ? item.Behavior.GetType().Name : "-")
+                                .Append(':').Append(item.Probability.ToString("0.0", CultureInfo.InvariantCulture));
+                        }
+                }
+                catch (Exception) { }
+            }
             if (tbulon != null && (state == 1 || state == 2)) flags |= 1;
             if (transform != null && (state == 1 || state == 3)) flags |= 1;
             if (flee != null && state == 3) flags |= 1;
