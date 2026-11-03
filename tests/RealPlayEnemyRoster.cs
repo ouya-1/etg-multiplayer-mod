@@ -1440,6 +1440,7 @@ public sealed partial class RealPlayProbe
         // 累加阶段——若真是这个原因，客机的逐粒子年龄/剩余寿命分布会与主机不同。
         // 只多读两个每粒子字段（age/lifetime，本就随 GetParticles 一起回来），不额外调用。
         float ageSum = 0f, lifeSum = 0f;
+        float speedSum = 0f;
         int ageCount = 0;
         for (int i = 0; i < count; i++)
         {
@@ -1448,11 +1449,17 @@ public sealed partial class RealPlayProbe
             float life = Mathf.Max(particle.startLifetime, 0.0001f);
             ageSum += life - particle.remainingLifetime;
             lifeSum += life;
+            // #182 下一个候选：粒子系统 `simulationSpace=World`，两端各自自模拟；
+            // 若客机的世界速度分布与主机不同，粒子会各自散开而不是跟着身体——
+            // 那正是「pdx 散布大但仍跟着走」的样子。`velocity` 本就随 GetParticles 回来。
+            speedSum += particle.velocity.magnitude;
             ageCount++;
         }
         string ageText = ageCount == 0 ? "-"
             : (ageSum / ageCount).ToString("0.000", CultureInfo.InvariantCulture) + "/"
               + (lifeSum / ageCount).ToString("0.000", CultureInfo.InvariantCulture);
+        string speedText = ageCount == 0 ? "-"
+            : (speedSum / ageCount).ToString("0.000", CultureInfo.InvariantCulture);
         // #182：豁免是否真的生效。`PowderSkullParticleController` 是那套粒子跟随身体的唯一来源，
         // 复制体禁用循环里给它放了行，这里读它自己的 enabled —— 没有这个字段，
         // pdx 的改善就无法与「组件到底开没开」对上号。
@@ -1474,7 +1481,7 @@ public sealed partial class RealPlayProbe
             + " vf=" + (float.IsNaN(pcFraction) ? "-" : pcFraction.ToString("0.00", CultureInfo.InvariantCulture))
             + " pdx=" + (mean.x - body.x).ToString("0.000", CultureInfo.InvariantCulture)
             + " pdy=" + (mean.y - body.y).ToString("0.000", CultureInfo.InvariantCulture)
-            + " page=" + ageText
+            + " page=" + ageText + " pvel=" + speedText
             + EnemyRosterPlayoutDelay(actor);
     }
 
