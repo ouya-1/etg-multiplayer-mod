@@ -395,16 +395,28 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, at + 68)));
         }
 
-        // #116: the host's phantom shader reaches every native bodySprite
-        // (`AIActor.UpdateBlackPhantomShaders`, decompiled/AIActor.cs:1304-1373), including the child
-        // animator sprite (`decompiled/AIAnimator.cs:368-370`) and TankTreader's hatch/guy
-        // (`decompiled/TankTreaderController.cs:38-39`). The replica never runs those Start
-        // registrations (its MonoBehaviours are disabled right after Instantiate,
-        // `src/EtgMultiplayerMod.cs:2474-2499`), so its `healthHaver.bodySprites` only carries the
-        // main sprite. These mirrored part views are the only client-visible copies of those child
-        // body sprites, so they receive the same shader/parameters themselves.
-        // Eligibility is replayed from the same serialized prefab fields the native registrations
-        // read; registering anything else would show a client-only phantom the host never draws.
+        // #116 / #318: the host's phantom shader reaches every sprite in `healthHaver.bodySprites`
+        // (`AIActor.UpdateBlackPhantomShaders`, decompiled/AIActor.cs:1304-1373).  Which sprites are in
+        // that list is decided by the boss controllers' own `Start`:
+        //   * `AIAnimator.cs:368-370` -- the child animator sprite;
+        //   * `TankTreaderController.cs:38-39` -- hatch / guy;
+        //   * `BeholsterController.cs:82,87` -- eye / pupil;
+        //   * `BeholsterTentacleController.cs:181` -- the six tentacle bodies.
+        // A Beholster written off as "not eligible" leaves seven non-root phantom sprites on the host
+        // with no client counterpart: `build/_318beh2` measured host bodies=9 (8 phantom, one of them
+        // the root, which `MirrorJammedShader` handles separately) against a client
+        // `children=14 eligible=0 phantom=0`.
+        //
+        // The eye is registered like the others but is *not* phantom on the host: `BeholsterController
+        // .LateUpdate` (:146) clears `eyeSprite.usesOverrideMaterial` every frame, so the shader that
+        // `UpdateBlackPhantomShaders` writes into the sprite's own material never reaches the renderer --
+        // `build/_318beh3` measured host `body1=tk2d/CutoutVertexColorTintableTilted@eye` next to eight
+        // phantom bodies.  Admitting it would paint a client-only phantom the host never draws, so it is
+        // deliberately left out.
+        //
+        // Eligibility is replayed from the same serialized prefab fields the native `Start` methods read
+        // (never from what the host happens to be drawing at this instant); registering anything else
+        // would show a client-only phantom the host never draws.
         private static bool BossChildIsNativeBodySprite(AIActor actor, BossChildView part)
         {
             if (actor == null || part == null || part.source == null) return false;
@@ -414,6 +426,12 @@ namespace EtgMultiplayer
             TankTreaderController tank = actor.GetComponent<TankTreaderController>();
             if (tank != null && ((tank.hatch != null && tank.hatch.sprite == part.source)
                 || (tank.guy != null && tank.guy.sprite == part.source))) return true;
+            BeholsterController beholster = actor.GetComponent<BeholsterController>();
+            if (beholster != null && beholster.pupilSprite == part.source) return true;
+            BeholsterTentacleController[] tentacles =
+                actor.GetComponentsInChildren<BeholsterTentacleController>(true);
+            for (int i = 0; i < tentacles.Length; i++)
+                if (tentacles[i] != null && tentacles[i].sprite == part.source) return true;
             return false;
         }
 

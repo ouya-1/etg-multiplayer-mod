@@ -109,3 +109,68 @@ AIAnimator.ChildAnimator.IsBodySprite && ChildAnimator.sprite == part.source
 `_318jam14ctl` 的全部 `native/` 运行副本，以及 `_318jam8/_318jam9/_318jam10` 编译检查目录。
 保留 `docs/current/evidence-318-parts/readings.json`（4 KB，两端原行）；
 输入 `tests/fixtures/enemy-roster/roster-318-jammed-boss.tsv` 保留。
+
+---
+
+# 追加：Beholster 侧是真缺口，已修（2026-11-03）
+
+上面那节把 Beholster 写成「静态推断，未跑原生窗」。**原生窗跑了，推断成立，而且是真缺陷。**
+
+## 修前的原生读数（窗口 `build/_318beh2`）
+
+`ETGM_JAMMED_PROBE=1` 打开产品自己的探针，同一具 Beholster（id=60）两端：
+
+```
+A(主机) ROSTER-PART-SHADER ... body0=1:Brave/LitCutoutUberPhantom@Beholster(Clone)
+                              body1=1:tk2d/CutoutVertexColorTintableTilted@eye
+                              body2=1:Brave/LitCutoutUberPhantom@sprite
+                              body3..8=1:Brave/LitCutoutUberPhantom@tentacle ×6
+                              bodies=9
+B(客机) JAMMED-PROBE: tag=tick role=B ... phantom=1 main=Brave/LitCutoutUberPhantom
+                              bodies=1 children=14 eligible=0 phantom=0
+```
+
+主机原生 `healthHaver.bodySprites` 里 9 个精灵、其中 **7 个非根精灵是 phantom**；
+客机 14 个部件视图 **一个都没换**。这就是缺口本身，不需要再推断。
+
+## 修法与一次自我纠正
+
+`BossChildIsNativeBodySprite`（`src/EtgMultiplayerBossChildren.cs`）加两支：
+`BeholsterController.pupilSprite` 与每个 `BeholsterTentacleController.sprite`。
+
+**第一版我还放了 `eyeSprite`，跑出来是错的。** 窗口 `_318beh3` 的主机读数：
+
+```
+body1=1:tk2d/CutoutVertexColorTintableTilted@eye     ← 眼睛在主机上根本不是 phantom
+```
+
+原因在 `decompiled/BeholsterController.cs:146`：`LateUpdate` **每帧**都写
+`eyeSprite.usesOverrideMaterial = false`，于是 `UpdateBlackPhantomShaders` 写进该精灵自身材质的
+phantom shader 永远到不了 renderer。**登记在 `bodySprites` 里 ≠ 画出来是 phantom**——
+第一版按「谁被登记」判定，而正确的判据是「谁真的被画成 phantom」。眼因此被移出，注释里留了这条原因。
+
+改后（窗口 `build/_318beh4`）：客机 `children=14 eligible=7 phantom=7`，
+与主机 7 个非根 phantom 精灵（pupil + 6 触手）**数目与身份都对上**；
+dwell 内 40 次采样全部是 `14/7/7`，没有波动。
+
+根精灵不在此列：它由 `MirrorJammedShader` 单独负责（`ApplyBossChildJammedMaterial` 只管子部件）。
+
+## 独立核验
+
+`verify-318-beholster-fix`（wf-verifier / Opus 5.5，只读）对**改后**版本判 **confirmed**：
+
+- 放行集合 `{pupil} ∪ {每个触手 sprite}` 与主机实测的非根 phantom 集合逐一对上；
+- 排除眼是正确的、不是缺口，理由即 `BeholsterController.cs:140-153`；
+- 六条触手的 **枪** 精灵在 `BeholsterTentacleController.cs:179-181` 只被挂载/加描边、
+  从未 `RegisterBodySprite`，因此排除是对的；
+- 它自查过的另一条原生换色路径（`AIActor.cs:1343-1372`，`aiShooter.CurrentGun`）在 Beholster 上
+  没有对象——`children=14` 就是 眼+瞳+6 身体+6 枪，主机 body 表里没有任何手部精灵。
+
+它同时写明：**执行证据是我提供的读数，它只做了静态审读**，没有自己跑窗口。
+
+## 边界
+
+- 本轮验证的是「客机部件视图拿到了 phantom 材质」（产品读数 `phantom=7`），
+  **仍不是像素验收**：没有放大截图确认这 7 个部件在客机屏幕上真的以黑化外观呈现。
+- 只在 Beholster 与 Ammoconda 两族上取过证；其它 `bodySprites` 用法（若有）未普查。
+- 产品协议与通道语义未改：只改了「哪些视图有资格接收既有材质」这一判定。

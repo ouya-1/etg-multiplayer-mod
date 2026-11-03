@@ -1811,6 +1811,23 @@ public sealed partial class RealPlayProbe
         int count = 0;
         if (role == "A")
         {
+            // 主机：先读**原生自己的那一张表** `healthHaver.bodySprites` —— `UpdateBlackPhantomShaders`
+            // 遍历的就是它，所以这张表里的内容直接回答「原生会给哪些精灵换 phantom 材质」。
+            // 这一项与下面按控制器链表读的节段不重复：控制器链表是 Ammoconda 专用，这张表是通用的。
+            int bodies = 0;
+            HealthHaver haver = null;
+            try { haver = actor.healthHaver; } catch (Exception) { haver = null; }
+            if (haver != null && haver.bodySprites != null)
+                for (int i = 0; i < haver.bodySprites.Count && i < 16; i++)
+                {
+                    tk2dBaseSprite body = haver.bodySprites[i];
+                    if (body == null) continue;
+                    string bodyName = body.gameObject != null ? body.gameObject.name : "-";
+                    line.Append(" body").Append(i).Append('=')
+                        .Append(EnemyRosterPartShader(body)).Append('@').Append(bodyName);
+                    bodies++;
+                }
+            line.Append(" bodies=").Append(bodies);
             // 主机：原生节段链表（`Body` 的第一项是头部自身，跳过它——头部由根精灵那条读数负责）。
             BashelliskHeadController head = null;
             try { head = actor.GetComponent<BashelliskHeadController>(); } catch (Exception) { head = null; }
