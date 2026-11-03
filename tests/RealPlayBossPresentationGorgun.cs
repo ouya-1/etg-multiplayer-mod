@@ -231,6 +231,13 @@ public sealed partial class RealPlayProbe
     private readonly HashSet<string> bossPresentationGorgunReplicaFightClips = new HashSet<string>();
     private readonly List<Dictionary<string, object>> bossPresentationGorgunReplicaClipRuns = new List<Dictionary<string, object>>();
     private string bossPresentationGorgunReplicaLastClipName;
+    // #84 N4：这具活体上的灯组件数与「受伤震屏」开关（只读，见 spawn 分支）。
+    private int bossPresentationGorgunActorLightCount;
+    private int bossPresentationGorgunActorFadeLights;
+    private int bossPresentationGorgunActorShakeCount;
+    private bool bossPresentationGorgunActorShakesCamera;
+    // `shakesCameraOnDamage` 是否真的读到了（读不到就不能当 false 用）。
+    private bool bossPresentationGorgunActorShakesCameraKnown;
     private readonly HashSet<int> bossPresentationGorgunReplicaClipIndices = new HashSet<int>();
     private bool bossPresentationGorgunReplicaDeathClipSeen, bossPresentationGorgunReplicaIntroRowsSeen;
     private readonly List<Dictionary<string, object>> bossPresentationGorgunReplicaRows = new List<Dictionary<string, object>>();
@@ -1584,6 +1591,31 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunRootAnimator = bossPresentationGorgunActor.spriteAnimator;
                 bossPresentationGorgunCorpseRigidbody = bossPresentationGorgunActor.specRigidbody;
                 bossPresentationGorgunCorpseSprite = bossPresentationGorgunActor.sprite;
+                // #84 N4「死亡灯光/震屏/淡出适用性待核」：这一格问的是 Meduzi 死亡时**有没有**
+                // 场景级灯光/震屏/淡出。静态检索 12 个 Meduzi 行为文件对 Light/Shake/Fade/
+                // PostProcess 全 0 命中，但静态不算验收。这里在活体上直接数三条真实来源：
+                //   * `AdditionalBraveLight` —— 这个游戏里 Boss 的灯是它，**不是** UnityEngine.Light
+                //     （对照 `decompiled/BulletKingDeathController.cs:64-73` 的 Boss 死亡灯）；
+                //     它自己就带 `FadeOnActorDeath`（`AdditionalBraveLight.cs:14,82-89`）。
+                //   * `AIAnimator.OtherScreenShake` —— 动画/VFX 事件触发的震屏
+                //     （`decompiled/AIAnimator.cs:957-965`），比 `HealthHaver` 那个开关更广。
+                //   * `HealthHaver.shakesCameraOnDamage` —— 受伤震屏（`HealthHaver.cs:795-799`）。
+                // 三项都只读。
+                AdditionalBraveLight[] bossLights =
+                    bossPresentationGorgunActor.GetComponentsInChildren<AdditionalBraveLight>(true);
+                bossPresentationGorgunActorLightCount = bossLights == null ? 0 : bossLights.Length;
+                bossPresentationGorgunActorFadeLights = 0;
+                if (bossLights != null)
+                    for (int i = 0; i < bossLights.Length; i++)
+                        if (bossLights[i] != null && bossLights[i].FadeOnActorDeath) bossPresentationGorgunActorFadeLights++;
+                bossPresentationGorgunActorShakeCount = bossPresentationGorgunActor.aiAnimator != null
+                    && bossPresentationGorgunActor.aiAnimator.OtherScreenShake != null
+                    ? bossPresentationGorgunActor.aiAnimator.OtherScreenShake.Count : 0;
+                // `healthHaver` 缺失时不能把「没读到」当成「不需要震屏」：那样这条判据会
+                // 在什么都没检查的情况下通过。只有真读到 HealthHaver 才算数。
+                bossPresentationGorgunActorShakesCameraKnown = bossPresentationGorgunActor.healthHaver != null;
+                bossPresentationGorgunActorShakesCamera = bossPresentationGorgunActorShakesCameraKnown
+                    && bossPresentationGorgunActor.healthHaver.shakesCameraOnDamage;
                 if (!BossPresentationGorgunWireBehaviors(out problem))
                 {
                     InstanceFatal(false, "FAIL_HARNESS", problem);
@@ -1937,6 +1969,23 @@ public sealed partial class RealPlayProbe
                 "dive played inside the Disappear state and surface inside the Reappear state",
                 "Disappear/dive=" + diveInDisappear + " Reappear/surface=" + surfaceInReappear
                 + " pairs=" + string.Join(";", new List<string>(bossPresentationGorgunStateClipFrames.Keys).ToArray()));
+            // #84 N4「死亡灯光/震屏/淡出」：活体读数证明这具 boss **没有**可同步的灯光与
+            // 自身震屏来源，所以这一格是「不适用」而不是「未验」。三条来源都数过：
+            // `AdditionalBraveLight`（含 `FadeOnActorDeath`）、`AIAnimator.OtherScreenShake`、
+            // `HealthHaver.shakesCameraOnDamage`。任一非零就说明这格适用而本轮没验，判失败。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunActorShakesCameraKnown
+                && bossPresentationGorgunActorLightCount == 0
+                && bossPresentationGorgunActorFadeLights == 0
+                && bossPresentationGorgunActorShakeCount == 0
+                && !bossPresentationGorgunActorShakesCamera,
+                "the boss carries no Brave light, no authored screen shake and no damage shake,"
+                + " so the death light/shake/fade dimension has no counterpart to synchronise",
+                "braveLights=" + bossPresentationGorgunActorLightCount
+                + " fadeOnDeathLights=" + bossPresentationGorgunActorFadeLights
+                + " otherScreenShake=" + bossPresentationGorgunActorShakeCount
+                + " shakesKnown=" + bossPresentationGorgunActorShakesCameraKnown
+                + " shakesCameraOnDamage=" + bossPresentationGorgunActorShakesCamera);
             // #84 N5「清房通知」：`RoomHandler.cs:4222` 的 `NotifyCurrentRoomEnemiesCleared()`
             // 与 `:4223` 的 `OnEnemiesCleared()` 在同一条件块里依次调用，所以主机侧观察到
             // 这个事件即证明那条通知通道被走到。客机侧没有同一条判据（副本无 ParentRoom）。
@@ -2205,6 +2254,11 @@ public sealed partial class RealPlayProbe
                 "roomClearFrame", bossPresentationGorgunRoomClearFrame,
                 "hostClips", new List<string>(bossPresentationGorgunHostClips),
                 "clientClips", new List<string>(bossPresentationGorgunReplicaClips),
+                "actorLightCount", bossPresentationGorgunActorLightCount,
+                "actorFadeOnDeathLights", bossPresentationGorgunActorFadeLights,
+                "actorOtherScreenShake", bossPresentationGorgunActorShakeCount,
+                "actorShakesCameraOnDamage", bossPresentationGorgunActorShakesCamera,
+                "actorShakesCameraKnown", bossPresentationGorgunActorShakesCameraKnown,
                 "musicStartFrame", bossPresentationGorgunMusicStartFrame,
                 "musicStopped", bossPresentationGorgunMusicStopped, "musicStopFrame", bossPresentationGorgunMusicStopFrame,
                 "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
