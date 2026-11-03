@@ -1884,16 +1884,28 @@ public sealed partial class RealPlayProbe
                 "distanceMax", bossPresentationGorgunStoneDistanceMax,
                 "distanceLast", bossPresentationGorgunStoneDistanceLast,
                 "playerFacingBoss", bossPresentationGorgunPlayerFacingBoss);
-            Dictionary<string, object> death = ChancebulonObject("viaHealthHaver", bossPresentationGorgunDeathViaHealthHaver,
-                "deathFrame", bossPresentationGorgunDeathFrame, "clipSeen", bossPresentationGorgunDeathClipSeen,
-                "stealthDeath", bossPresentationGorgunStealthDeath, "persistsOnDeath", bossPresentationGorgunPersistsOnDeath,
-                "deathAnimComplete", bossPresentationGorgunDeathAnimComplete,
-                "actorDestroyedFrame", bossPresentationGorgunActorDestroyedFrame,
-                "corpseFrames", bossPresentationGorgunCorpseFrames, "shatterObserved", bossPresentationGorgunShatterObserved,
-                "shatterBurstPlayed", bossPresentationGorgunShatterBurstPlayed,
-                "shatterRigidbodyDisabled", bossPresentationGorgunShatterRigidbodyDisabled,
-                "shatterPulses", bossPresentationGorgunShotPulses, "shatterAimFrames", bossPresentationGorgunAimFrames,
-                "rows", bossPresentationGorgunDeathRowsList, "rowsDropped", bossPresentationGorgunDeathRowsDropped);
+            // #84：`viaHealthHaver` / `clipSeen` / `actorDestroyedFrame` / `shatter*` 只在 `role == "A"`
+            // 的分支里赋值（`:1558` 一带），客机上它们必然是默认值。把它们当客机的死亡读数读，
+            // 会把「客机自己的死亡重放已经跑完」误判成「客机死亡表现缺失」—— 客机的死亡事实是
+            // `replica.deathClipSeen`（`clips` 里出现 `die`/`burst`）与 `replica.removed`，
+            // 这两条各自是独立判据。客机侧这一段只发布客机真正维护的字段，主机专有的字段不发布，
+            // 以免下游再把默认值当成观测结果。
+            Dictionary<string, object> death = role == "A"
+                ? ChancebulonObject("viaHealthHaver", bossPresentationGorgunDeathViaHealthHaver,
+                    "deathFrame", bossPresentationGorgunDeathFrame, "clipSeen", bossPresentationGorgunDeathClipSeen,
+                    "stealthDeath", bossPresentationGorgunStealthDeath, "persistsOnDeath", bossPresentationGorgunPersistsOnDeath,
+                    "deathAnimComplete", bossPresentationGorgunDeathAnimComplete,
+                    "actorDestroyedFrame", bossPresentationGorgunActorDestroyedFrame,
+                    "corpseFrames", bossPresentationGorgunCorpseFrames, "shatterObserved", bossPresentationGorgunShatterObserved,
+                    "shatterBurstPlayed", bossPresentationGorgunShatterBurstPlayed,
+                    "shatterRigidbodyDisabled", bossPresentationGorgunShatterRigidbodyDisabled,
+                    "shatterPulses", bossPresentationGorgunShotPulses, "shatterAimFrames", bossPresentationGorgunAimFrames,
+                    "rows", bossPresentationGorgunDeathRowsList, "rowsDropped", bossPresentationGorgunDeathRowsDropped)
+                : ChancebulonObject("replayed", bossPresentationGorgunReplicaDeathClipSeen,
+                    "retired", bossPresentationGorgunReplicaRemoved,
+                    "lastFrame", bossPresentationGorgunReplicaLastFrame,
+                    "note", "the client does not run HealthHaver's death chain on the replica; its death facts are"
+                        + " replica.deathClipSeen and replica.removed");
             Dictionary<string, object> replica = ChancebulonObject("seen", bossPresentationGorgunReplicaSeen,
                 "firstFrame", bossPresentationGorgunReplicaFirstFrame, "lastFrame", bossPresentationGorgunReplicaLastFrame,
                 "samples", bossPresentationGorgunReplicaSamples, "onScreen", bossPresentationGorgunReplicaOnScreen,
