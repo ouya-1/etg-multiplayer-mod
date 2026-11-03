@@ -1,52 +1,74 @@
-# #84 N3「灯光/屏幕」按水下段逐帧判为不适用（2026-11-04）
+# #84 N3「灯光/屏幕」：一次被驳回的「不适用」判定（2026-11-04）
 
 关联 [#84](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/84)
 N3 行「灯光/屏幕适用性与精确绑定待核」。
 
-## 为什么不能直接沿用 N4 的静态结论
+**状态：撤回。这一格仍然未确定。** 下面是完整经过，留着是为了别重犯。
 
-N4 那一格证明了「这具 boss 死亡时没有灯光/震屏/淡出」，但那是**死亡时刻**的判据。
-这一格问的是**转阶段期间**，而且原来的依据只有静态检索（12 个 Meduzi 行为文件
-对 `Light`/`Shake`/`Fade`/`PostProcess` 零命中）。静态检索看不出：
-组件可能是 prefab 挂的（源码里不出现），也可能在运行时才被加上。
+## 我做了什么
 
-所以我按 N4 修正后的同一条口径，把灯光读数改成**逐帧**。
-
-## 改法
-
-在 `BossPresentationGorgunSampleCrawl` 里每帧数这具 boss 身上的
+在 `BossPresentationGorgunSampleCrawl` 里每帧数本具 boss 身上的
 `AdditionalBraveLight`（本作真正的灯组件，不是 `UnityEngine.Light`——
-对照 `decompiled/BulletKingDeathController.cs:64-73` 的 boss 死亡灯用法），
-记峰值 `maxLights` 与采样帧数 `lightFrames`。
+这一点是对的，对照 `decompiled/BulletKingDeathController.cs:64-73`），
+得到 `lightFrames=469 / maxLights=0`，据此把整格勾成「不适用」。
 
-判据：`lightFrames > 0 && maxLights == 0`。
-两个条件缺一不可——只判 `maxLights == 0` 会在「一帧都没采」时也算通过。
+## 为什么这个结论不成立
 
-## 实测
+独立核验（Opus）驳回，理由成立：
 
-窗口 `native84n3m-20261104-050427`（候选 `local/issue4-20261104-023516648-1478f5f1`）：
+**`MeduziWaterHelper.Start()` 会把自己从 actor 下面移走。**
 
+```csharp
+:16  private void Start()
+:17  {
+:18      AIActor component = base.transform.parent.GetComponent<AIActor>();
+:19      m_room = component.ParentRoom;
+:20      base.transform.parent = m_room.hierarchyParent;   // ← 挂到房间层级
+:21      ...
+:22      ToggleToState(m_cachedReflectionsEnabled);
+:23  }
 ```
-A lightFrames = 469   maxLights = 0   activeFrames = 338
-A statesSeen  = Disappear, Gone, Reappear, None
+
+也就是说：**一旦它跑过，它就不在 actor 层级里**。
+而它恰恰就是这间房的水上外观开关：
+
+```csharp
+:43  Material sharedMaterial = m_quadInstance.GetComponent<MeshRenderer>().sharedMaterial;
+:46      m_quadInstance.gameObject.SetLayerRecursively(LayerMask.NameToLayer("FG_Reflection"));
+:47      sharedMaterial.shader = ShaderCache.Acquire("Brave/ReflectionOnly");
+:48      floorWaterMaterial.SetColor("_LightCausticColor", new Color(0.5f, 0.5f, 0.5f));
+:52      m_quadInstance.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));
+:53      sharedMaterial.shader = ShaderCache.Acquire("Particles/Additive");
+:54      floorWaterMaterial.SetColor("_LightCausticColor", new Color(1f, 1f, 1f));
 ```
 
-`lightFrames(469) > activeFrames(338)`：采样覆盖了 crawl 阶段的**全部帧**，
-不只是 crawl 精灵可见的那 338 帧——所以 Disappear / Gone / Reappear 三段都被覆盖。
-两端 `status=PASS`，`analyze_gorgun.py` 复算 `PASS_OFFLINE 38 checks / 0 failed / 0 incomplete`。
+所以「actor 上 0 盏 `AdditionalBraveLight`」是**场景结构决定的空读数**，
+不是「这具 boss 转阶段没有灯」。
 
-## 边界
+更糟的是：本夹具用的是 **ENTRANCE 房**，而原生 `Start()` 要求
+`AIActor.ParentRoom.hierarchyParent`。那条路在这里本来就不起
+（既有 UNCOVERED 条目已登记）。用一个结构上不会发生的通道去判「不适用」，
+等于用缺席证明缺席。
 
-- 这条证据的强度是「这具 boss 的层级上，水下那段逐帧没有 `AdditionalBraveLight`」。
-  它**不能**证明房间级灯光 / 后处理 / 屏幕特效不存在——那些属于 N5 的
-  「环境/灯光/后处理复原」格，不在这里冒充。
-- 阴影淡入淡出（`ShadowSupport.Fade`）是**精灵阴影**不是屏幕效果，
-  由既有 shadow-alpha 判据覆盖（`MeduziUnderwaterBehavior.cs:12,154,180,220,415`），
-  不并进这一格。
-- 夹具改动，**产品源码一行未动**。
+## 撤回后的状态
 
-## 一次被打断的运行
+- 票面 N3「灯光/屏幕」格撤销勾选（18/34 → 17/34），正文改写为「读数成立、判据不成立」。
+- 夹具里那条 `lightFrames / maxLights` 读数**保留**（它是真的，只是不足以支撑结论），
+  仍作为读数发布。
+- 静态依据仍只有「12 个 Meduzi 行为文件对 Light/Shake/Fade/PostProcess 零命中」，
+  按票面规矩静态不算验收。
 
-`native84n3l` 判据本身通过，但分析器判 `INVALID`：石化项 `UNOBSERVED`、
-`landingCleared=False`、伤害源 `#GOOP`。那是票面已登记的夹具缺陷
-（玩家被放进 Goop ⇒ 持续环境伤害重置无敌期），与本次改动无关；重跑取干净窗口。
+## 顺带核清的一件事
+
+`_MeduziReflectionsEnabled` 这个 shader 全局量，全仓只有两处写成 `0`
+（`decompiled/GameManager.cs:2643`、`decompiled/PlayerController.cs:8703`），
+**没有任何一处写 1**。所以它不是本格要验的「屏幕效果」，也不该拿它当
+「已同步」或「未同步」的依据。
+
+## 要真正关掉这一格还需要什么
+
+同一窗口里同时采样房间级的：
+`floorWaterMaterial._LightCausticColor`、倒影 quad 的存在与层/shader、
+以及 room 上的 `Pixelator` 后处理状态。
+这些都需要**真 boss 房**夹具（ENTRANCE 房没有 `hierarchyParent`），
+不是在本夹具上加几行能补的。
