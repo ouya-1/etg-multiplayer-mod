@@ -1,53 +1,59 @@
-# #84 N5「专曲停止 / 遗留循环」两端判据（2026-11-04）
+# #84 N5「专曲停止 / 遗留循环」：判据被驳回并撤回（2026-11-04）
 
 关联 [#84](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/84)
 N5 行「清房通知有通道；遗留循环/专曲停止待验」。
 
-## 缺口
+**状态：撤回。这一格仍然不勾。** 下面是完整经过。
 
-「清房通知」那一段上一轮补了主机侧判据（订阅 `OnEnemiesCleared`）。
-「专曲停止」只有一条隐式的 `musicStopped` 布尔挤在音效维度的大判据里，
-「遗留循环」则**完全没有读数**——没有任何东西回答「音乐停了之后还有没有循环配音在响」。
+## 我做了什么
 
-## 改法
+复用逐次音效记录 `bossAudioFires`，加了 `BossPresentationGorgunAudioAfterMusicStop()`：
+数「音乐停止帧之后、名字含 `gorgun_laugh`/`gorgun_breech`/`gorgun_dive` 的触发次数」，
+两端各判 `musicStopped && stopFrame > 0 && 该计数 == 0`。
 
-复用已有的逐次音效记录 `bossAudioFires`（`name` + `frame`），加一条：
+窗口 `native84n5t-20261104-055705` 两端都过，我据此勾了格。
 
-```
-BossPresentationGorgunAudioAfterMusicStop():
-  -1  —— 音乐没停，或停止帧无效
-   n  —— 停止帧之后、名字含 gorgun_laugh / gorgun_breech / gorgun_dive 的触发次数
-```
+## 为什么这个判据不成立（核验驳回，三条都成立）
 
-两端各一条判据：`musicStopped && stopFrame > 0 && AudioAfterMusicStop() == 0`。
+### 1. 那三个名字是**一次性帧事件**，不是循环
 
-### 为什么只排除这三种，而不是全部
+我自己的注释就写着（`tests/RealPlayBossPresentationGorgun.cs:1283-1284`）：
 
-`gorgun_laugh` / `gorgun_breech` / `gorgun_dive` 是**战斗期的循环类事件**——
-本轮实测它们在 crawl/stone 段被反复触发（A 端 17 次触发里这三种占 5 次，
-分布在 3130..4082 帧的整段战斗中）。
-而 `ENM_death` / `statue_glow` / `boulder_break` 是**死亡之后的收尾音效**，
-本来就应该在音乐停止后响。把它们算进「遗留循环」等于要求产品在死亡时静音，
-那不是原版行为。
+> 都是一次性帧事件
 
-**这不是为了让判据通过而挑的排除项**，有窗口读数作证（下面「实测」一段）。
+而且 N3 那轮已经证明 `dive` 绑在 `Disappear` 状态、`breech` 绑在 `Reappear` 状态
+（见 `issue84-n3-transition-audio-20261104.md`）——都是状态/帧触发的单次播放。
+所以「停止后这三个名字又响了几次」测的是**一次性事件的重复 Post**，
+不是「循环配音还在响」。判据名不副实。
 
-## 实测
+### 2. 静默漏掉了两个同类事件
 
-窗口 `native84n5t-20261104-055705`（候选 `local/issue4-20261104-023516648-1478f5f1`）：
+同一场里还会响 `Play_ENM_gorgun_gaze_01` 和 `Play_VO_gorgun_attack_01`。
+它们不在我的三名字白名单里，**停止后响多少次都不会被计入**。
+一个为了通过而挑的白名单，天然会漏掉它没想到的那几个。
 
-```
-A  musicStop=4168   触发 17 次   停止后循环类 0
-B  musicStop=2741   触发  9 次   停止后 2 次：statue_glow@2743、boulder_break@2844
-B  death 阶段起于 2740 —— 这两次都在死亡段里，属收尾音效，不是循环
-```
+### 3. 客机侧没有采集门控，空采集恒真
 
-两端 `status=PASS`，`analyze_gorgun.py` 复算 `PASS_OFFLINE 42 checks / 0 failed / 0 incomplete`
-（比上一轮多 2 条，即两端新增的这一条）。
+主机分支另有 `bossAudioEvents > 0` 兜底；客机分支没有。
+所以客机的 `PostEvent` 钩子没装上、或者发射器归属判定把副本拒掉时，
+`bossAudioFires` 为空 ⇒ 计数 0 ⇒ **判据通过**。这是恒真。
 
-## 边界
+### 附：就算名字对了，也看不到真正的「loop 还在响」
 
-- 这一格现在覆盖「专曲确实停了」+「停下之后没有战斗期循环配音继续响」。
-- **不覆盖**：声音是否与主机逐帧对齐（那属于音效同步，不是本格）；
-  也不覆盖 `Wwise` 内部是否真的把 loop 停了（只能看到 `PostEvent` 不再发生）。
-- 夹具改动，**产品源码一行未动**。
+只挂了 `AkSoundEngine.PostEvent(string, GameObject)`，
+没有挂任何 `Stop_*` / `StopAll` / `ExecuteActionOnEvent`。
+一个在停止前就已启动、之后一直没停的 Wwise loop **不会产生任何 `PostEvent`**，
+本判据对它完全无感。
+
+## 撤回后
+
+- 票面 N5 音效格撤销勾选（18/34 → 17/34）。
+- 正文保留**站得住的那一半**：「清房通知」主机侧实测
+  （`native84clear-20261104-031932` `room cleared frame=4396`），以及
+  「专曲确实停过」（两端 `musicStopped=True`、停止帧有效）。
+- 夹具里这段代码保留（它是真实的、无害的读数），但**不再当验收判据**。
+
+## 要真正验「遗留循环」还需要什么
+
+要么在客机侧也挂 `Stop_*` 系列并比对，要么读 Wwise 侧的播放状态。
+两者都超出本夹具现在的观测面，不是在白名单上再加几个名字能补的。
