@@ -189,6 +189,12 @@ public sealed partial class RealPlayProbe
     private int bossPresentationWallmongerWallClampFrame = -1;
     private bool bossPresentationWallmongerDeathClipUnobservable;
     private int bossPresentationWallmongerColliderTotal;
+    // 原生 DemonWallDeathController.cs:86 做的是 `Enabled = !Enabled`（逐体取反），不是「全部禁用」。
+    // 窗口 goal-20261103-i91i 实测 110000 -> 001111，正是完整取反；按「全 0」判会永远判不出翻转。
+    // 因此记录死亡前的位图，按「当前是否为它的精确取反」判定；位图序列本身作为判据证据保留。
+    private string bossPresentationWallmongerColliderBits = "";
+    private string bossPresentationWallmongerColliderBitsSeen = "";
+    private string bossPresentationWallmongerColliderBitsBeforeDeath;
     private float bossPresentationWallmongerControllerStateSeen = float.NaN;
     private float bossPresentationWallmongerHitboxWidth = float.NaN, bossPresentationWallmongerHitboxHeight = float.NaN;
     private float bossPresentationWallmongerRoomWidth = float.NaN, bossPresentationWallmongerRoomHeight = float.NaN;
@@ -971,15 +977,35 @@ public sealed partial class RealPlayProbe
                 && Mathf.Abs(bossPresentationWallmongerSprite.HeightOffGround
                     - BossPresentationWallmongerSinkHeight) <= .01f)
                 bossPresentationWallmongerSinkSeen = true;
-            if (bossPresentationWallmongerRigidbody != null && bossPresentationWallmongerRigidbody.PixelColliders != null)
+        }
+        // 原生 flip 与 Destroy(aiActor) 在同一个协程步里（DemonWallDeathController.cs:84-99），
+        // 所以翻转后的碰撞体只能在 AIActor 组件已销毁之后读到；rigidbody 是本端缓存的独立引用，
+        // 不随该组件消失，因此这一段不能挂在 actor != null 里面。
+        if (bossPresentationWallmongerRigidbody != null && bossPresentationWallmongerRigidbody.PixelColliders != null)
+        {
+            if (bossPresentationWallmongerRigidbody.PixelColliders.Count > bossPresentationWallmongerColliderTotal)
+                bossPresentationWallmongerColliderTotal = bossPresentationWallmongerRigidbody.PixelColliders.Count;
+            var bits = new System.Text.StringBuilder(bossPresentationWallmongerRigidbody.PixelColliders.Count);
+            for (int i = 0; i < bossPresentationWallmongerRigidbody.PixelColliders.Count; i++)
             {
-                if (bossPresentationWallmongerRigidbody.PixelColliders.Count > bossPresentationWallmongerColliderTotal)
-                    bossPresentationWallmongerColliderTotal = bossPresentationWallmongerRigidbody.PixelColliders.Count;
-                int enabled = 0;
-                for (int i = 0; i < bossPresentationWallmongerRigidbody.PixelColliders.Count; i++)
-                    if (bossPresentationWallmongerRigidbody.PixelColliders[i] != null
-                        && bossPresentationWallmongerRigidbody.PixelColliders[i].Enabled) enabled++;
-                if (enabled == 0 && bossPresentationWallmongerRigidbody.PixelColliders.Count > 0)
+                var collider = bossPresentationWallmongerRigidbody.PixelColliders[i];
+                bits.Append(collider == null ? '?' : (collider.Enabled ? '1' : '0'));
+            }
+            bossPresentationWallmongerColliderBits = bits.ToString();
+            if (bossPresentationWallmongerColliderBitsSeen.IndexOf(bossPresentationWallmongerColliderBits,
+                    System.StringComparison.Ordinal) < 0)
+                bossPresentationWallmongerColliderBitsSeen += (bossPresentationWallmongerColliderBitsSeen.Length == 0
+                    ? "" : "->") + bossPresentationWallmongerColliderBits;
+            // 首次读到的位图就是死亡前的状态（死亡演出开始后才会有 flip）。
+            if (bossPresentationWallmongerColliderBitsBeforeDeath == null)
+                bossPresentationWallmongerColliderBitsBeforeDeath = bossPresentationWallmongerColliderBits;
+            else if (bossPresentationWallmongerColliderBitsBeforeDeath.Length == bossPresentationWallmongerColliderBits.Length)
+            {
+                bool inverted = true;
+                for (int i = 0; i < bossPresentationWallmongerColliderBits.Length; i++)
+                    if (bossPresentationWallmongerColliderBits[i]
+                        == bossPresentationWallmongerColliderBitsBeforeDeath[i]) { inverted = false; break; }
+                if (inverted)
                 {
                     bossPresentationWallmongerCollidersFlipped = true;
                     bossPresentationWallmongerColliderFlipCount = bossPresentationWallmongerRigidbody.PixelColliders.Count;
@@ -1807,9 +1833,8 @@ public sealed partial class RealPlayProbe
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerStealthDeath
                 && bossPresentationWallmongerPersistsOnDeath, "death-stealth-persists",
                 "stealth=" + bossPresentationWallmongerStealthDeath + " persists=" + bossPresentationWallmongerPersistsOnDeath);
-            // DemonWall has no PixelColliders in this fixture, so the controller's flip loop
-            // (decompiled/DemonWallDeathController.cs:82-86) has nothing to toggle; that is published as a
-            // coverage boundary instead of being counted as a failed flip.
+            // DemonWall 在本 arena 里没有 PixelColliders 时，控制器的取反循环没有对象可翻；
+            // 那是覆盖边界，不是失败的翻转。判据取「看到了精确取反」，与原生 `Enabled = !Enabled` 一致。
             int colliderTotal = Math.Max(bossPresentationWallmongerColliderTotal, bossPresentationWallmongerColliderFlipCount);
             if (colliderTotal == 0)
             {
@@ -1818,7 +1843,8 @@ public sealed partial class RealPlayProbe
             }
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerCollidersFlipped || colliderTotal == 0,
                 "death-colliders", "flipped=" + bossPresentationWallmongerCollidersFlipped
-                    + " total=" + colliderTotal + " flippedCount=" + bossPresentationWallmongerColliderFlipCount);
+                    + " total=" + colliderTotal + " flippedCount=" + bossPresentationWallmongerColliderFlipCount
+                    + " bits=" + bossPresentationWallmongerColliderBits + " seq=" + bossPresentationWallmongerColliderBitsSeen);
             BossPresentationWallmongerCheck("deathBody", bossPresentationWallmongerActorDestroyed
                 && bossPresentationWallmongerDeathAnimComplete, "death-actor-destroyed",
                 "frame=" + bossPresentationWallmongerActorDestroyedFrame);

@@ -83,24 +83,51 @@ Shadow（part 6）走另一条分支，同窗已实测 `key=3` 正常，未改�
 
 客机 `terminalSeen=True`、`seen=True`、7 个部件全部见到、`errors=0`，但 `ended=False`。
 
-原因是**主机侧到窗口结束都没有发出终态帧**：`Capture` 只接受 `sample.Ended`
-（`demonWallCaptureRoutine` 置 `capture.frame` 的全是 `!Ended` 分支，
-`EndDemonWallDeathCapture` 造的 `Ended=true` 帧**从不写入 `capture.frame`**），
-于是终态包永远只在 `capture.frame == null` 时才可能被编码——而那个条件在循环里恒不成立。
+初稿把原因写成「`EndDemonWallDeathCapture` 造的 `Ended=true` 帧从不写入 `capture.frame`」。
+**那是错的**：`src/EtgMultiplayerDemonWallDeathCapture.cs:235` 明确写了
+`capture.frame = new DemonWallDeathSampler.Frame { Ended = true, ... }`。
 
-同窗主机读数（`death/body/rows`）：到 `frame 4962`（stage=retire）躯干**仍在场**、
-`heightOffGround=-1.5`、`clip=die`。也就是说**原版尸体并没有消失**，
-夹具期待的「重放结束」在当前判定下本来就等不到。
+真正的原因是**三条收尾条件一条都没触发**：
 
-这一条本轮**不修**：改它要么让客机在尸体仍可见时收掉重放（视觉上会早退），
-要么给终态单独开一条发送路径（动通道语义）。两者都需要先确认原版尸体的真实退场时机，
-本轮没有取得该证据。保持缺证，不勾。
+| 收尾条件 | 位置 | 为何没触发 |
+|---|---|---|
+| 采样器报告 `Current.Ended` | `:198` | `Sample` 里 `ended = root == null`（`Sampler.cs:199`），而 `root` 只在 `EndDemonWallDeathCapture` 里置空——先有收尾才有 `Ended`，循环依赖 |
+| 出现不同的活体拥有者 | `:190-195` | 原版只 `Destroy(aiActor)` 组件，`enemyStates` 里那份仍指向同一个 actor |
+| 采样/校验抛异常 | `:207` | 同窗 `errors=0` |
 
-## 同轮未过的另一条
+于是 `capture` 一直不 `closed`，`Ended` 帧永远不产生，客机也就永远收不到终态。
 
-`death-body-collidersFlipped`（A 端，`flipped=False total=6`）是原生 flip 循环
-（`DemonWallDeathController.cs:84-89`）把 6 个 PixelCollider 全禁用后
-夹具判据要求的翻转未被观察到。它与 0xBE 无关，本轮未处理。
+同窗主机读数（`death/body/rows`）显示到 `frame 4962`（stage=retire）躯干**仍在场**、
+`heightOffGround=-1.5`、`clip=die`：**原版尸体并没有消失**。
+
+这一条本轮**不修**。可能的修法都要动语义：让「躯干消失」成为收尾信号、
+或给终态单独开一条发送路径、或让客机在存活帧停止后自行收尾。
+三者都需要先确认原版尸体的真实退场时机，本轮没有取得该证据。保持缺证，不勾。
+
+## `death-body-collidersFlipped`：夹具判据写错了原生语义
+
+这条 A 端判据在修复前后四个窗口里都是 `flipped=False total=6`。本轮加了只读位图诊断
+（窗口 `goal-20261103-i91i`）后拿到：
+
+```
+bits=001111  seq=110000->001111
+```
+
+原生 `decompiled/DemonWallDeathController.cs:84-88` 做的是**逐体取反**：
+
+```csharp
+for (int i = 0; i < base.specRigidbody.PixelColliders.Count; i++)
+    base.specRigidbody.PixelColliders[i].Enabled = !base.specRigidbody.PixelColliders[i].Enabled;
+```
+
+`110000` 取反正是 `001111`——**翻转确实发生了**。夹具原先按「全部为 0」判定，
+所以永远判不出。这是夹具判据缺陷，不是产品缺陷。
+
+修法：记录死亡前位图，按「当前是否为它的精确取反」判定，位图序列进判据证据。
+
+（同一处还顺手修了观测窗口：原生的取反与 `Destroy(aiActor)` 在同一个协程步里，
+而碰撞体采样原先挂在 `actor != null` 分支内，故第一帧就可能读不到；
+rigidbody 是本端缓存的独立引用，采样因此提到该分支之外。）
 
 ## 边界
 
