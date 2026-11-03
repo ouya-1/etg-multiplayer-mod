@@ -142,6 +142,8 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunBossAudioEvents;
     private string bossPresentationGorgunBossAudioFirst;
     private readonly List<string> bossPresentationGorgunBossAudioNames = new List<string>();
+    // #84 N3：逐次音效触发（名/帧），见 `BossPresentationGorgunBeforePostEvent`。
+    private readonly List<Dictionary<string, object>> bossPresentationGorgunBossAudioFires = new List<Dictionary<string, object>>();
     private int bossPresentationGorgunIntroPhaseRowsDropped, bossPresentationGorgunIntroUnknownPhases;
     private int bossPresentationGorgunShadowRowsDropped;
     private bool bossPresentationGorgunShadowAlphaZeroed, bossPresentationGorgunShadowRampDownMonotonic;
@@ -384,6 +386,13 @@ public sealed partial class RealPlayProbe
         if (probe.bossPresentationGorgunBossAudioNames.Count < 32
             && !probe.bossPresentationGorgunBossAudioNames.Contains(in_pszEventName))
             probe.bossPresentationGorgunBossAudioNames.Add(in_pszEventName);
+        // #84 N3「转阶段音效/音乐适用性与实际事件待核」：转阶段（dive/breech/eye 一族）
+        // 的音效是动画帧事件发的，落在同一条 `PostEvent` 上。这里记**每一次**触发，
+        // 不是按名字折叠成首帧：同名事件在入场和转阶段都会响（`_01`/`_02` 只是本次实测
+        // 恰好分工），折叠会让后一次的帧号被首帧吃掉，判据就只能误判。
+        if (probe.bossPresentationGorgunBossAudioFires.Count < 128)
+            probe.bossPresentationGorgunBossAudioFires.Add(ChancebulonObject(
+                "name", in_pszEventName, "frame", Time.frameCount));
         if (probe.bossPresentationGorgunBossAudioEvents <= 6)
             probe.Log("GORGUN-PRESENTATION boss audio name=" + in_pszEventName + " frame=" + Time.frameCount
                 + " emitter=" + in_gameObjectID.name);
@@ -1986,6 +1995,43 @@ public sealed partial class RealPlayProbe
                 + " otherScreenShake=" + bossPresentationGorgunActorShakeCount
                 + " shakesKnown=" + bossPresentationGorgunActorShakesCameraKnown
                 + " shakesCameraOnDamage=" + bossPresentationGorgunActorShakesCamera);
+            // #84 N3「转阶段音效」：这一格问的是**转阶段那一段**有没有音效，不是「这一场
+            // 有没有 gorgun_dive 这个名字响过」。实测同一场里两次 dive 音频分属不同阶段：
+            // 一次在 intro（入场编排的一部分），一次在 Disappear→Gone 内。
+            // 所以判据不能用「阶段窗口」，要用**水下状态段**：dive 音效必须落在
+            // Disappear 段内，breech 落在 Reappear 段内，才算转阶段音效成立。
+            // 每次触发单独看（不是按名字折叠首帧），否则入场的同名事件会把转阶段那次吃掉。
+            int disappearFrom = -1, disappearTo = -1, reappearFrom = -1, reappearTo = -1;
+            for (int i = 0; i < bossPresentationGorgunCrawlTransitions.Count; i++)
+            {
+                string stateName = (string)bossPresentationGorgunCrawlTransitions[i]["state"];
+                int at = (int)bossPresentationGorgunCrawlTransitions[i]["frame"];
+                if (stateName == "Disappear") disappearFrom = at;
+                else if (stateName == "Gone") disappearTo = at;
+                else if (stateName == "Reappear") reappearFrom = at;
+                else if (stateName == "None") reappearTo = at;
+            }
+            int diveAudioInDisappear = 0, breechInReappear = 0;
+            for (int i = 0; i < bossPresentationGorgunBossAudioFires.Count; i++)
+            {
+                string audioName = (string)bossPresentationGorgunBossAudioFires[i]["name"];
+                if (audioName == null) continue;
+                int at = (int)bossPresentationGorgunBossAudioFires[i]["frame"];
+                if (audioName.IndexOf("gorgun_dive", StringComparison.Ordinal) >= 0
+                    && disappearFrom > 0 && at >= disappearFrom && (disappearTo <= 0 || at <= disappearTo))
+                    diveAudioInDisappear++;
+                if (audioName.IndexOf("gorgun_breech", StringComparison.Ordinal) >= 0
+                    && reappearFrom > 0 && at >= reappearFrom && (reappearTo <= 0 || at <= reappearTo))
+                    breechInReappear++;
+            }
+            BossPresentationGorgunCheck("screenVisible",
+                diveAudioInDisappear > 0 && breechInReappear > 0,
+                "the transition dive sound fired inside the Disappear state and the breech sound"
+                + " inside the Reappear state",
+                "disappear=" + disappearFrom + ".." + disappearTo + " diveIn=" + diveAudioInDisappear
+                + " reappear=" + reappearFrom + ".." + reappearTo + " breechIn=" + breechInReappear
+                + " fires=" + string.Join(";", bossPresentationGorgunBossAudioFires.ConvertAll(
+                    delegate(Dictionary<string, object> r) { return r["name"] + "@" + r["frame"]; }).ToArray()));
             // #84 N5「清房通知」：`RoomHandler.cs:4222` 的 `NotifyCurrentRoomEnemiesCleared()`
             // 与 `:4223` 的 `OnEnemiesCleared()` 在同一条件块里依次调用，所以主机侧观察到
             // 这个事件即证明那条通知通道被走到。客机侧没有同一条判据（副本无 ParentRoom）。
@@ -2263,7 +2309,8 @@ public sealed partial class RealPlayProbe
                 "musicStopped", bossPresentationGorgunMusicStopped, "musicStopFrame", bossPresentationGorgunMusicStopFrame,
                 "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
                 "bossAudioFirst", bossPresentationGorgunBossAudioFirst ?? "-",
-                "bossAudioNames", new List<string>(bossPresentationGorgunBossAudioNames));
+                "bossAudioNames", new List<string>(bossPresentationGorgunBossAudioNames),
+                "bossAudioFires", bossPresentationGorgunBossAudioFires);
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);
