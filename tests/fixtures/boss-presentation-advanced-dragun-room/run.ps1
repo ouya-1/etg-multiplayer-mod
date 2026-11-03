@@ -75,7 +75,13 @@ try {
     if ($LaunchGame) {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
-        $arguments.SaveProtectionWaived = ($config.route.saveAdvance -eq $true)
+        # `-SaveProtectionWaived` 与 `route.saveAdvance` 是两个概念：前者是「跳过正式存档备份、
+        # 走显式授权 live 通道」，后者是「这条 boss 路线是否推进存档」。绑在一起会让
+        # `saveAdvance=false` 的路线落回 `Assert-ProbeNativeStorageLaunch` 而抛
+        # `NATIVE_STORAGE_ISOLATION_UNVERIFIED`——游戏根本不启动（窗口 `_93native1` 实测）。
+        # 授权在上一行已经显式给出（`-LaunchGame` 是调用方明确的开关），这里与 #81/#84 的
+        # wrapper 同一写法。
+        $arguments.SaveProtectionWaived = $true
         $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }

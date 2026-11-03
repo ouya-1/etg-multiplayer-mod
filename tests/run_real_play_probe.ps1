@@ -1655,15 +1655,19 @@ try {
             }
         }
         if ($BossRoomEntry) {
-            # Pilot (#91) whitelist exception (FI-020): the floor-progression instance is the ONLY floor
-            # advance driver (the pilot never calls GameManager.LoadLevel), while -etgm-boss-room-entry
-            # owns pinning/gathering/combat. DemonWall (Wallmonger) only appears on floor 4
-            # (CATACOMBGEON), so the pilot sidecar needs the progression driver to walk the floors.
+            # Pilot (#91) whitelist exception (FI-020): for the Wallmonger pilot ONLY, the
+            # floor-progression instance is the floor-advance driver (the pilot never calls
+            # GameManager.LoadLevel) while -etgm-boss-room-entry owns pinning/gathering/combat.
+            # DemonWall only appears on floor 4 (CATACOMBGEON), so that pilot needs the progression
+            # driver to walk the floors.
             #
-            # The pilot is started as a sibling `StartCoroutine` (RealPlayProbe.cs, before the
-            # `if (FloorProgressionMode)` block), so without this flag the probe falls through to the
-            # generic per-floor loop and logs `floorProgression=<none>` with no `WALLMONGER-ROOM start`.
-            if (-not $FloorProgression) {
+            # This must stay scoped to that one instance: the other boss-room entries reject the
+            # combination themselves and say so — #93's run.ps1 fails with
+            # `BOSS-FIXTURE INVALID(fixture:transport-not-native:floor-progression-or-start-floor)`
+            # (measured, window `_93native2`). Passing the flag unconditionally made every
+            # -BossRoomEntry run look like #91.
+            $pilotNeedsProgression = $BossRoomEntry -eq 'boss-presentation-wallmonger-room'
+            if ($pilotNeedsProgression -and -not $FloorProgression) {
                 $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                     '-etgm-progression-seconds',$ProgressionSeconds.ToString())
             }
