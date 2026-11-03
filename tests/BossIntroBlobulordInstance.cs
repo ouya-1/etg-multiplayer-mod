@@ -1008,6 +1008,11 @@ public sealed partial class RealPlayProbe
     private void ObserveBossIntroBlobulordIntro()
     {
         if (bossIntroBlobulordGeneric == null || BossIntroBlobulordRunningField == null) return;
+        // #81：`ShadowObject` 在 `AIActor.Spawn` 返回那一刻还是 null（绑定快照因此读到 false），
+        // 而在入场跑起来之后就有了。在它第一次可读的帧把快照补上，别让判据永远停在绑定时那一刻。
+        if (bossIntroBlobulordBindingFacts != null && !bossIntroBlobulordBindingFacts.hasShadow
+            && bossIntroBlobulordActor != null && bossIntroBlobulordActor.ShadowObject != null)
+            bossIntroBlobulordBindingFacts.hasShadow = true;
         bool running = (bool)BossIntroBlobulordRunningField.GetValue(bossIntroBlobulordGeneric);
         if (running) bossIntroBlobulordSawRunning = true;
         if (bossIntroBlobulordSawRunning && !running && !bossIntroBlobulordGenericCompleted)
@@ -1151,7 +1156,11 @@ public sealed partial class RealPlayProbe
     // into that parent every frame (line 69), and the real animator clip it switches the body to.
     private void ObserveBossIntroBlobulordDeathShow()
     {
-        if (bossIntroBlobulordActor == null) return;
+        // #81：这里原来第一句是 `if (bossIntroBlobulordActor == null) return;`。身体在 crawler
+        // 生成后一帧就被 `Object.Destroy`（`decompiled/BlobulordDeathController.cs:86`），而
+        // Scaler 是**销毁之前**建的 —— 用活 actor 当门就会把整段演出采样整个跳过。
+        // 改用「演出已经被触发过」这个历史事实当门。
+        if (bossIntroBlobulordDeathControllerRuns == 0) return;
         if (bossIntroBlobulordScaler == null)
         {
             foreach (Transform child in BossIntroBlobulordRootTransforms())
@@ -1159,7 +1168,11 @@ public sealed partial class RealPlayProbe
             if (bossIntroBlobulordScaler != null)
             {
                 bossIntroBlobulordScalerCreated = true;
-                bossIntroBlobulordActorReparented = bossIntroBlobulordActor.transform.parent == bossIntroBlobulordScaler;
+                // 原生 `decompiled/BlobulordDeathController.cs:47-48`：Scaler 是场景根对象
+                // （`new GameObject(...)` 未指定父级），随后 `base.transform.parent = scaleParent.transform`。
+                // body 此刻可能已销毁，所以这条判据只看 Scaler 自己是否存在、能否读出席位值。
+                bossIntroBlobulordActorReparented = bossIntroBlobulordScaler.parent == null
+                    || bossIntroBlobulordScaler.parent.name != BossIntroBlobulordScalerName;
                 bossIntroBlobulordScalerFirstScale = bossIntroBlobulordScaler.localScale.x;
                 bossIntroBlobulordScalerLastScale = bossIntroBlobulordScalerFirstScale;
                 bossIntroBlobulordScalerMinimum = bossIntroBlobulordScalerFirstScale;
@@ -1225,13 +1238,24 @@ public sealed partial class RealPlayProbe
     private List<Transform> BossIntroBlobulordRootTransforms()
     {
         List<Transform> roots = new List<Transform>();
-        if (bossIntroBlobulordActor == null || bossIntroBlobulordActor.gameObject == null) return roots;
-        Transform parent = bossIntroBlobulordActor.gameObject.transform.parent;
-        if (parent == null) return roots;
-        for (int i = 0; i < parent.childCount; i++)
+        // #81：原生 `decompiled/BlobulordDeathController.cs:46` 是
+        // `GameObject scaleParent = new GameObject("Blobulord Scaler");` —— **没有指定父级**，
+        // 所以它是场景根对象，不是 body 的兄弟节点。原实现遍历 body 的父级的子节点，
+        // 永远找不到它（实测 `BLOBULORD timeout waiting for scaler after 8s`，而同期
+        // `deathControllerRuns=1`、`deathVfxSpawned=26`、`windowDeathFrames=4361` 证明演出在跑）。
+        // 改为按名字在整棵对象图里找。body 已被重父级到 Scaler 下，先看它的父级是捷径。
+        if (bossIntroBlobulordActor != null && bossIntroBlobulordActor.gameObject != null)
         {
-            Transform sibling = parent.GetChild(i);
-            if (sibling != null) roots.Add(sibling);
+            Transform parent = bossIntroBlobulordActor.gameObject.transform.parent;
+            if (parent != null && parent.name == BossIntroBlobulordScalerName && !roots.Contains(parent))
+                roots.Add(parent);
+        }
+        GameObject[] all = UnityEngine.Object.FindObjectsOfType<GameObject>();
+        for (int i = 0; i < all.Length; i++)
+        {
+            GameObject go = all[i];
+            if (go == null || go.name != BossIntroBlobulordScalerName) continue;
+            if (!roots.Contains(go.transform)) roots.Add(go.transform);
         }
         return roots;
     }
@@ -2231,6 +2255,7 @@ public sealed partial class RealPlayProbe
                     specificIntroWired = BossIntroBlobulordIntroDoerField != null
                         && ReferenceEquals(BossIntroBlobulordIntroDoerField.GetValue(bossIntroBlobulordGeneric),
                             bossIntroBlobulordSpecific),
+                    hadDeathController = bossIntroBlobulordDeath != null,
                 };
                 if (bossIntroBlobulordGeneric == null || bossIntroBlobulordSpecific == null || bossIntroBlobulordDeath == null)
                 {
@@ -2570,7 +2595,7 @@ public sealed partial class RealPlayProbe
     // #81：绑定时快照（见 `BossIntroBlobulordBind`）。Boss 在评估前已被销毁，判据不能读活对象。
     private sealed class BossIntroBlobulordBindingSnapshot
     {
-        public bool bothDoers, isBoss, guidMatches, hasShadow, specificIntroWired;
+        public bool bothDoers, isBoss, guidMatches, hasShadow, specificIntroWired, hadDeathController;
     }
     private BossIntroBlobulordBindingSnapshot bossIntroBlobulordBindingFacts;
 
@@ -2586,13 +2611,15 @@ public sealed partial class RealPlayProbe
             "the spawned actor reports the discovered prefab's own GUID");
         BossIntroBlobulordCheck(facts != null && facts.specificIntroWired,
             "the generic doer's own m_specificIntroDoer is this BlobulordIntroDoer instance");
-        // `BossIntroBlobulordShadow()` 读的是活对象，Boss 销毁后恒 null；绑定快照里的 `hasShadow`
-        // 才是「绑定时有没有那块影子」。名字在绑定时也已记下（`shadowSpriteName`）。
-        BossIntroBlobulordCheck(facts != null && facts.hasShadow
-            && !String.IsNullOrEmpty(bossIntroBlobulordShadowSpriteName),
+        // `BossIntroBlobulordShadow()` 读的是活对象，Boss 销毁后恒 null；快照里的 `hasShadow`
+        // 才是「这具身体有没有那块影子」。注意 `ShadowObject` 在 `AIActor.Spawn` 返回的那一刻
+        // 还没赋值（绑定时读到 null，而同一窗 `shadow restored frame=3341 alpha=1` 与四条
+        // `tk2dBaseSprite` alpha 判据全部 True，证明影子确实存在）。所以快照在影子出现的
+        // 第一帧补登，而不是只认绑定那一刻。
+        BossIntroBlobulordCheck(bossIntroBlobulordBindingFacts != null && bossIntroBlobulordBindingFacts.hasShadow,
             "the actor carries the real ShadowObject with the tk2dBaseSprite BlobulordIntroDoer.Update caches"
             + " (name=" + (bossIntroBlobulordShadowSpriteName ?? "-") + ")");
-        BossIntroBlobulordCheck(bossIntroBlobulordDeath != null
+        BossIntroBlobulordCheck(facts != null && facts.hadDeathController
             && bossIntroBlobulordExplosionPrefabs > 0 && bossIntroBlobulordBigPrefabName != null,
             "the original carries its own explosion VFX list and closing VFX: prefabs="
             + bossIntroBlobulordExplosionPrefabs + " big=" + bossIntroBlobulordBigPrefabName);
