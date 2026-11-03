@@ -1770,8 +1770,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         }
         if (BossPresentationWallmongerRoomMode)
         {
-            // #91 pilot: the floor-progression driver below owns floor advance (whitelisted dual mode),
-            // so the pilot runs as a sidecar coroutine instead of competing for this yield chain.
+            // #91 pilot: the floor-progression driver below owns floor advance (whitelisted dual mode,
+            // FI-020), so the pilot runs as a sidecar coroutine instead of competing for this yield chain.
+            // DemonWall only appears on floor 4 (CATACOMBGEON), which the pilot cannot reach with a
+            // single elevator descent — the multi-floor walk is the progression driver's job.
             StartCoroutine(BossPresentationWallmongerRoomChecks());
         }
         if (FloorProgressionMode)

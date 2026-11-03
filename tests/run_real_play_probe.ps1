@@ -1655,16 +1655,14 @@ try {
             }
         }
         if ($BossRoomEntry) {
-            # Pilot (#91) whitelist exception: the floor-progression instance is the ONLY floor advance
-            # driver (the pilot never calls GameManager.LoadLevel), while -etgm-boss-room-entry owns
-            # pinning/gathering/combat. Both gates are independent and do not mutate each other; this
-            # pair is the single exception to the dual-mode NO-GO rule (tools/go_precheck.ps1 -AllowDualMode).
+            # Pilot (#91) whitelist exception (FI-020): the floor-progression instance is the ONLY floor
+            # advance driver (the pilot never calls GameManager.LoadLevel), while -etgm-boss-room-entry
+            # owns pinning/gathering/combat. DemonWall (Wallmonger) only appears on floor 4
+            # (CATACOMBGEON), so the pilot sidecar needs the progression driver to walk the floors.
             #
-            # The pilot sidecar is started from inside `if (FloorProgressionMode)`
-            # (RealPlayProbe.cs:1777-1783), so the floor gate must be on for the pilot to exist at all.
-            # It was never passed here, which is why three -BossRoomEntry runs (`_91perf1/2/3`) fell
-            # through to the generic per-floor loop and logged `floorProgression=<none>` with no
-            # `WALLMONGER-ROOM start` line. Passing it is the documented dual-mode pair, not a new mode.
+            # The pilot is started as a sibling `StartCoroutine` (RealPlayProbe.cs, before the
+            # `if (FloorProgressionMode)` block), so without this flag the probe falls through to the
+            # generic per-floor loop and logs `floorProgression=<none>` with no `WALLMONGER-ROOM start`.
             if (-not $FloorProgression) {
                 $argsList += @('-etgm-floor-progression','true','-etgm-progression-floors',$ProgressionFloors.ToString(),
                     '-etgm-progression-seconds',$ProgressionSeconds.ToString())

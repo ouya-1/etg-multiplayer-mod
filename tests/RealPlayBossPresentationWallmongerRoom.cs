@@ -92,6 +92,19 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return -1; }
     }
 
+    private string BossPresentationWallmongerRoomElevatorState(ElevatorDepartureController elevator)
+    {
+        try
+        {
+            FieldInfo field = typeof(ElevatorDepartureController).GetField("m_isArrived",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field == null) return "unknown";
+            object value = field.GetValue(elevator);
+            return value == null ? "null" : value.ToString();
+        }
+        catch (Exception) { return "unknown"; }
+    }
+
     private IEnumerator BossPresentationWallmongerRoomDescend()
     {
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
@@ -124,16 +137,63 @@ public sealed partial class RealPlayProbe
         int slot = 0;
         try { slot = (int)Field<byte>("mySlot"); } catch (Exception) { slot = 0; }
         Vector2 offset = new Vector2((slot % 2) * 0.8f - 0.4f, (slot / 2) * 0.6f - 0.3f);
+        Vector2 platform = (Vector2)elevator.spawnTransform.position;
         player.ClearInputOverride("etgm-wallmonger-room");
-        player.WarpToPoint((Vector2)elevator.spawnTransform.position + offset, false, true);
+        player.WarpToPoint(platform + offset, false, true);
         player.specRigidbody.Velocity = Vector2.zero;
-        float until = Time.realtimeSinceStartup + 75f;
-        while (Time.realtimeSinceStartup < until)
+        // 等电梯自己走到 Ready（原生 COOP 门要求所有活着的玩家都在 trigger 里）。
+        // 旧写法直接进 75 s 计时，不区分「电梯还没到」和「电梯到了但不走」：窗口 `_91pilot1/2`
+        // 在 t≈70 s 就已经读到 state=Ready，却仍一路等到窗口结束才判 descend-not-counted。
+        // 这里把两段分开：先等 Ready，再离开 trigger / 回到平台重试，最后才用电梯自己的 DoDeparture()。
+        float arrivalUntil = Time.realtimeSinceStartup + 40f;
+        while (Time.realtimeSinceStartup < arrivalUntil
+            && BossPresentationWallmongerRoomElevatorState(elevator) != "Ready"
+            && BossPresentationWallmongerRoomFloorCounter() <= before)
         {
+            if (BossPresentationWallmongerRoomArmWanted()) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
+            BossPresentationWallmongerRoomBaselineObserve(BossPresentationWallmongerRoomCurrentFloor());
+            yield return null;
+        }
+        BossPresentationWallmongerRoomLogBoth("descend elevator state=" + BossPresentationWallmongerRoomElevatorState(elevator)
+            + " platform=" + platform + " before=" + before);
+        int attempts = 0;
+        float departUntil = Time.realtimeSinceStartup + 90f;
+        float retryAt = Time.realtimeSinceStartup + 8f;
+        while (Time.realtimeSinceStartup < departUntil
+            && BossPresentationWallmongerRoomFloorCounter() <= before)
+        {
+            if (Time.realtimeSinceStartup >= retryAt && attempts < 4)
+            {
+                attempts++;
+                // 离开 trigger 再回来：原生 departure 触发器要重新看到玩家进入。
+                Vector2 away = platform + new Vector2(attempts % 2 == 0 ? 7f : -7f, 0f);
+                BossPresentationWallmongerRoomLogBoth("descend platform-trigger retry=" + attempts
+                    + " state=" + BossPresentationWallmongerRoomElevatorState(elevator));
+                player.WarpToPoint(away, false, true);
+                yield return null;
+                yield return null;
+                player.WarpToPoint(platform + offset, false, true);
+                player.specRigidbody.Velocity = Vector2.zero;
+                retryAt = Time.realtimeSinceStartup + 8f;
+            }
             if (BossPresentationWallmongerRoomArmWanted()) RealPlayBossRoomEntry.Arm(bossPresentationWallmongerRoomPinned, ref bossPresentationWallmongerRoomArmWrites);
             BossPresentationWallmongerRoomBaselineObserve(BossPresentationWallmongerRoomCurrentFloor());
             if (!GameManager.Instance.IsLoadingLevel && BossPresentationWallmongerRoomFloorCounter() > before) break;
             yield return null;
+        }
+        if (BossPresentationWallmongerRoomFloorCounter() <= before && role == "A")
+        {
+            // 电梯自己的公开出发方法（仍是这台原生电梯、仍是它自己的 DelayedLoadNextLevel），
+            // 不是 tests-only 的 LoadLevel。只主机侧调用：#84 同族入口同一个做法。
+            BossPresentationWallmongerRoomLogBoth("platform-trigger did not advance; calling the elevator's own DoDeparture()");
+            elevator.DoDeparture();
+            float counterUntil = Time.realtimeSinceStartup + 60f;
+            while (Time.realtimeSinceStartup < counterUntil
+                && BossPresentationWallmongerRoomFloorCounter() <= before)
+            {
+                BossPresentationWallmongerRoomBaselineObserve(BossPresentationWallmongerRoomCurrentFloor());
+                yield return null;
+            }
         }
         int after = BossPresentationWallmongerRoomFloorCounter();
         BossPresentationWallmongerRoomLogBoth("transport=descend:warp-elevator before=" + before + " after=" + after
@@ -475,6 +535,24 @@ public sealed partial class RealPlayProbe
         }
         if (!BossPresentationWallmongerRoomBaselineMode)
         {
+            // 0) 先把目标层的 Boss 房解析出来。`ArmWanted()` 要求 `pinned != null`，
+            // 而旧顺序是 descend → hold-floor → 才解析：目标层在 hold-floor 返回时**已经生成完了**，
+            // 于是 armedFrames 恒 0（窗口 `_91pilot1/2`：两端 ready=1 armedFrames=0 pinned=<none>）。
+            // 解析是纯静态查表，不碰楼层/布局，提前到这里不改变换层路径本身。
+            // 注意：目标层必须选对该 Boss 实际出现的层（DemonWall 在 floor 4 / CATACOMBGEON），
+            // 选错层时 Resolve 会返回 false，`pinned` 保持 null —— 这是「层选错」不是「解析坏」。
+            if (bossPresentationWallmongerRoomPinned == null)
+            {
+                string how0;
+                PrototypeDungeonRoom pinned0;
+                if (RealPlayBossRoomEntry.Resolve(BossPresentationWallmongerRoomTargetTileset,
+                        BossPresentationWallmongerRoomBossGuid, BossPresentationWallmongerRoomBossHint, out pinned0, out how0))
+                {
+                    bossPresentationWallmongerRoomPinned = pinned0;
+                    bossPresentationWallmongerRoomResolveHow = how0;
+                    BossPresentationWallmongerRoomLogBoth("resolve-before-descend " + how0);
+                }
+            }
             // 1b: native descend first, then hold until the target floor's boss room is placed.
             yield return BossPresentationWallmongerRoomDescend();
             if (bossPresentationWallmongerRoomProblem != null) yield break;
