@@ -140,6 +140,11 @@ cycle-1 的「通过」正是建立在这个提前消失上。**用视觉回退�
   cycle-1 正常，属既有竞态，与本轮改动无关。
 - **cycle-2 主机墙体不推进**：`timer` 冻在 0.1153、`velocity=0`、`locked=True`，
   即 native `BraveTime` 缩放时间不再前进；同构建 cycle-1 推进 6.2 单位。
+  本轮进一步定位：`timer` 只涨了 7 帧（0.017/0.033/…/0.116）就停住，是**运行中**时间缩放
+  掉到 0 的形态，不是入场期那一次 `RegisterTimeScaleMultiplier(0f)`（那一次会在
+  `FinishIntro` 里被 `ClearMultiplier` 清掉，且 `m_isRunning=false` 在它之后才置位，
+  宿主的「入场完成」判定没有提前）。这是既有的 `BraveTime` 冻结族问题（与客机 Boss 动画
+  冻结同源），本轮未处理，也未归因到 #91 的改动——同一构建的 cycle-1 正常推进。
 
 ### 进一步：原版的墙尸体会一直留着
 
@@ -162,9 +167,32 @@ GameObject 因为 `persistsOnDeath` 被保留。这与本轮所有窗口的实�
 （retire 阶段躯干仍在场、`heightOffGround=-1.5`、`clip=die`）。
 
 由此 `replay-ended` 这条判据问的是「客机有没有等到一个在原生里不会发生的事件」。
-它不该靠客户端猜（陈旧超时）、也不该在组件销毁时提前收尾（会丢尸体）。
-合理的处置是**按原版语义重新表述该判据**，而不是继续给产品加一条没有原生依据的终止信号；
-本轮只记录该结论，不擅自改判据，等口径确认。
+已按原版语义改写（本轮完成）：
+
+> 等「**全部 7 个部件都已在场并稳定 1 秒**」，并把收尾时刻仍在场的部件数
+> （`partsHeld`）写进判据证据。
+
+这仍然要求真实收齐全部 7 个部件，不是放宽为恒真；变的是「结束」的定义——
+从「重放消失」改成「重放稳定停在最终姿态」。
+
+### 改写后的读数（两周期窗口 `goal-20261103-i91t`）
+
+```
+cycle-1  B: seen/terminal/ended 全 True  endedFrame=2813  partsHeld=7  errors=0
+cycle-2  B: seen/terminal/ended 全 True  endedFrame=2812  partsHeld=7  errors=0
+replay-terminal / replay-body / replay-ended  两个周期都 PASS
+```
+
+分组统计：
+
+| 端 | cycle | 检查数 | 失败 |
+|---|---|---|---|
+| A | 1 | 36 | **0** |
+| A | 2 | 36 | 1（`advance-travel`） |
+| B | 1 | 14 | **0** |
+| B | 2 | 14 | **0** |
+
+**客机侧两个周期全部通过**；唯一剩下的失败是下面那条既有 `BraveTime` 竞态。
 
 ## `death-body-collidersFlipped`：夹具判据写错了原生语义
 
