@@ -89,6 +89,39 @@ pop 首次真正出现在客机：B 末段有 5 条 pure pop 行 `EtgmTreadnaugh
 
 身份与清理：候选 tree 2f1fd3e384eb72d48f1eb7a49003f2be3016e6c4 / patch 7fe098ace87d9ceee8aff4c81244c7293692de1b7ab900c7fac0a1e7f4041f36，产品 DLL 39e8d7820c27a1a116781a77c1566f40e897b0ae5232621de5d2f2fd3fe50232（4708864B），前后 source/input/index/DLL 一致，EtG 启动前与结束均 0，双端 finalization failures=[]、disposed=true。本窗结束后立即清理 522508673→9833700 B，回收 512674973（1324 文件）；保留双端 visual/resources/owner TSV、audit-status 原文、末条计数器、最小诊断 JSON 与身份回执。离线上轮 after-catalog3 已实际 220 checks/0 failures、14 mutation 全 killed、12 接线负控通过，仅作离线证据。
 
+## 2026-11-03 复算 v9 排气轴（主会话独立重跑，不改原结论）
+
+用现存的 `mm_tread318_after/.../after-resource-v9/native` 直接重跑
+`tests/analyze_treadnaught318_visual.py`：`status=failed`，exhaust `failed`
+（hostSamples=858 / clientSamples=624 / stablePairs=598 / mismatches=204 / visible=209），
+flyer 与 pop 均 `passed`。**与本文原记录一致。**
+
+再把 204 条按可见性分类（用两端 TSV 的 `renderer` 列）：
+
+| 分类 | 条数 |
+|---|---:|
+| 主机 renderer=0 且客机 renderer=0 | 198 / 204 |
+| 客机 renderer=0（无论如何） | **204 / 204** |
+| 主机 renderer=1（真·主机在画） | 6 / 204 |
+
+即 **所有失配时刻客机都没有在渲染**，198 条两端都不画。
+
+那 6 条主机可见的全部落在两端样本跨度边缘：`t=+0.35 s`、`+0.45 s`（客机首个样本之后立刻）
+与 `t=+11.13 s`（客机跨度末端）。它们都是 `host_emis=1 / client_emis=0 / client_renderer=0`。
+
+### 与本文原「390 / 390 / 0 失配」的关系
+
+我按「主机 renderer=1」单条件复算得到 **396 配对 / 390 一致 / 6 失配**。
+原记录写的是 390 配对、0 失配，多了一个**「客机门控开启」**条件——
+`CanCreateEnemyDummies()` 的取值没有进 TSV，所以这个条件**无法从现存数据复现**。
+两者不矛盾：396 减去 6 条门控关闭的边缘样本正是 390。
+**本文原数字不改写**，但补齐这条依赖：该结论依赖一个未落盘的运行时门控值。
+
+### 边界
+
+- 这是对**已结束窗口**原数据的复算，不是新原生验收，不改本票 3/6。
+- 「客机在失配时刻不渲染」是 TSV 里 `renderer` 列的直接读数，不是推断。
+
 ## 合入记录（7814f34d）
 
 Treadnaught 两项缺口（`product-gap:treadnaught-exhaust-particles` / `product-gap:treadnaught-hatch-pop`）实现已合入 `main`，提交 `7814f34dfc97652b3a05871ab24aba8db11dbf5c`，协议 150 / PluginVersion 0.150.0。**未永久部署，也未关闭整票**：排气一项仍 failed。
