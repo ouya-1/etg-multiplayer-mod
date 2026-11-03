@@ -271,6 +271,19 @@ public sealed partial class RealPlayProbe
             Vector2 at = wallCell.HasValue ? wallCell.Value.ToCenterVector2()
                 : places[i] != null ? EnemyRosterSidePoint(room, player, places[i], prefab)
                 : EnemyRosterSpawnPoint(room, player, i, prefab);
+            // curse=N（#318 jammed-replica-body-parts）：让**任意**敌人合法进入原生黑化分支。
+            //
+            // 必须**在 Spawn 之前**设：原生在 `AIActor.Start()` 里掷黑化
+            //（`CheckForBlackPhantomness`，`decompiled/AIActor.cs:1024` 调用，`:1885-1901` 实现），
+            // 那之后改诅咒对已经生成的这一具不起作用。
+            //
+            // 为什么不用 `phantom=1`：那条直接写 `AIActor.ForceBlackPhantom`，且只放行两个
+            // Keybullet GUID，Boss 走不到。这里只按给定值设玩家诅咒，走**原生**
+            // `PlayerStats.SetBaseStatValue(StatType.Curse, N)` + `RecalculateStats`
+            // （与 `tests/FourPlayerCurseScenario.cs:152-156` 同一做法）；掷骰仍由原生做，
+            // 夹具不写 `ForceBlackPhantom`、不调 `BecomeBlackPhantom`、不改概率，
+            // 事后如实回报这一具最终有没有黑化。未请求时一个字节都不写。
+            EnemyRosterCurseRequest(options[i], i, guids[i]);
             AIActor actor = null;
             try
             {
@@ -291,6 +304,8 @@ public sealed partial class RealPlayProbe
                 continue;
             }
             spawned++;
+            // curse=N 的事后读数：掷骰是原生做的，夹具只如实回报这一具最终有没有黑化。
+            if (EnemyRosterOptionText(options[i], "curse") != null) EnemyRosterCurseReport(actor, i, guids[i]);
             // phantom（#371/#202）：只在点名请求的那一具上、在**任何 yield 之前**的最窄位置立门禁。
             // 未请求的条目在这里一个字节都不写，旧名单输出保持不变。
             EnemyRosterPhantomRequest(actor, guids[i], options[i], i, "post-spawn");
@@ -606,13 +621,68 @@ public sealed partial class RealPlayProbe
     // 只有第三段吻合时才写：`nativeForceBlackPhantom=true` 写的是原生 `AIActor.ForceBlackPhantom`
     // （本就不支持随机掷，不是「已黑化」——真正的黑化发生在原生 `Start` 读它的时候，由新原生
     // phantom=1 + 产品 JAMMED 回执确认；静态顺序不算通过）。
+    // curse=N：把玩家诅咒设成 N（**在 Spawn 之前**），让任意敌人走原生黑化掷骰。
+    // 只做这一件事：不写 ForceBlackPhantom、不调 BecomeBlackPhantom、不改概率。
+    private void EnemyRosterCurseRequest(string options, int index, string guid)
+    {
+        string request = EnemyRosterOptionText(options, "curse");
+        if (string.IsNullOrEmpty(request)) return;
+        float value;
+        if (!float.TryParse(request, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            || value < 0f || value > 20f)
+        {
+            Log("ROSTER-CURSE idx=" + index + " guid=" + guid + " gate=INVALID:value:" + request);
+            return;
+        }
+        if (role != "A")
+        {
+            Log("ROSTER-CURSE idx=" + index + " guid=" + guid + " gate=UNSUPPORTED:role");
+            return;
+        }
+        PlayerController player = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+        if (player == null || player.stats == null)
+        {
+            Log("ROSTER-CURSE idx=" + index + " guid=" + guid + " gate=INVALID:no-player");
+            return;
+        }
+        try
+        {
+            player.stats.SetBaseStatValue(PlayerStats.StatType.Curse, value, player);
+            player.stats.RecalculateStats(player, true, true);
+            Log("ROSTER-CURSE idx=" + index + " guid=" + guid + " gate=ACCEPTED req=" + value.ToString("0.00", CultureInfo.InvariantCulture)
+                + " now=" + player.stats.GetStatValue(PlayerStats.StatType.Curse).ToString("0.00", CultureInfo.InvariantCulture)
+                + " total=" + PlayerStats.GetTotalCurse() + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-CURSE idx=" + index + " guid=" + guid + " gate=INVALID:" + error.GetType().Name);
+        }
+    }
+
     // 不调用 `BecomeBlackPhantom`/`Check` 一类入口、不碰 `m_championType`、不改概率/种子；绝不向
     // role B 下发；非目标 GUID 一律 `UNSUPPORTED` 并且一个字段都不改。
+    // curse=N 的事后读数：掷骰是原生做的，夹具只如实回报这一具最终有没有黑化。
+    private void EnemyRosterCurseReport(AIActor actor, int index, string guid)
+    {
+        if (actor == null) return;
+        try
+        {
+            Log("ROSTER-CURSE-RESULT idx=" + index + " guid=" + guid
+                + " isBoss=" + (actor.healthHaver != null && actor.healthHaver.IsBoss ? 1 : 0)
+                + " blackPhantom=" + (actor.IsBlackPhantom ? 1 : 0)
+                + " force=" + (actor.ForceBlackPhantom ? 1 : 0)
+                + " total=" + PlayerStats.GetTotalCurse() + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-CURSE-RESULT idx=" + index + " guid=" + guid + " gate=INVALID:" + error.GetType().Name);
+        }
+    }
+
     // 未请求时这里一个字节都不写（连日志都没有），旧名单输出不变；也绝不清自然黑化（不写 false）。
     private void EnemyRosterPhantomRequest(AIActor actor, string guid, string options, int index, string where)
     {
-        string request = EnemyRosterOptionText(options, "phantom");
-        if (string.IsNullOrEmpty(request) || actor == null) return;
+        string request = EnemyRosterOptionText(options, "phantom");        if (string.IsNullOrEmpty(request) || actor == null) return;
         bool known = request == "1";
         string gate = "-";
         string before = "-", after = "-", actualGuid = "-";
