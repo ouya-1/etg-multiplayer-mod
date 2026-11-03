@@ -1,0 +1,42 @@
+{
+ "note": "A=host, B=client; ROSTER-PART-SHADER lines verbatim from each peer realplay.log",
+ "windows": {
+  "_318jam7": {
+   "A": [
+    "54.03 PHANTOM-FORCE-APPLY idx=0 guid=da797878d215453abba824ff902e21b4 gate=ACCEPTED before=0 after=1 prefab=Bashellisk(Clone) tc=131534796",
+    "54.03 ROSTER-CURSE-RESULT idx=0 guid=da797878d215453abba824ff902e21b4 isBoss=1 blackPhantom=1 force=0 total=10 tc=131534796"
+   ],
+   "B": []
+  },
+  "_318jam11": {},
+  "_318jam12": {},
+  "_318jam13": {
+   "A": [
+    "41.48 PHANTOM-FORCE-APPLY idx=0 guid=da797878d215453abba824ff902e21b4 gate=ACCEPTED before=0 after=1 prefab=Bashellisk(Clone) tc=132671375",
+    "41.48 ROSTER-CURSE-RESULT idx=0 guid=da797878d215453abba824ff902e21b4 isBoss=1 blackPhantom=1 force=0 total=10 tc=132671375",
+    "41.49 ROSTER-PART-SHADER role=host guid=da797878d215453abba824ff902e21b4 inst=-114026 tc=132671375 phantom=1 parts=0",
+    "41.55 ROSTER-PART-SHOT role=host guid=da797878d215453abba824ff902e21b4 parts=10 tc=132671437",
+    "41.55 ROSTER-PART-SHADER role=host guid=da797878d215453abba824ff902e21b4 inst=-114026 tc=132671437 phantom=1 part0=1:Brave/LitCutoutUberPhantom part1=1:Brave/LitCutoutUberPhantom part2=1:Brave/LitCutoutUberPhantom part3=1:Brave/LitCutoutUberPhantom part4=1:Brave/LitCutoutUberPhantom part5=1:Brave/LitCutoutUberPhantom part6=1:Brave/LitCutoutUberPhantom part7=1:Brave/LitCutoutUberPhantom part8=1:Brave/LitCutoutUberPhantom part9=1:Brave/LitCutoutUberPhantom parts=10",
+    "74.48 ROSTER-PART-SHADER role=host guid=da797878d215453abba824ff902e21b4 inst=-114026 tc=132704359 phantom=1 part0=1:Brave/LitCutoutUberPhantom part1=1:Brave/LitCutoutUberPhantom part2=1:Brave/LitCutoutUberPhantom part3=1:Brave/LitCutoutUberPhantom part4=1:Brave/LitCutoutUberPhantom part5=1:Brave/LitCutoutUberPhantom part6=1:Brave/LitCutoutUberPhantom part7=1:Brave/LitCutoutUberPhantom part8=1:Brave/LitCutoutUberPhantom part9=1:Brave/LitCutoutUberPhantom part10=1:Brave/LitCutoutUberPhantom parts=11"
+   ],
+   "B": [
+    "31.32 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108156 tc=132671421 phantom=0 parts=0",
+    "31.34 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108156 tc=132671437 phantom=1 parts=0",
+    "31.38 ROSTER-PART-SHOT role=B guid=da797878d215453abba824ff902e21b4 parts=10 tc=132671453",
+    "31.38 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108156 tc=132671468 phantom=1 part0=1:Brave/LitCutoutUberPhantom part1=1:Brave/LitCutoutUberPhantom part2=1:Brave/LitCutoutUberPhantom part3=1:Brave/LitCutoutUberPhantom part4=1:Brave/LitCutoutUberPhantom part5=1:Brave/LitCutoutUberPhantom part6=1:Brave/LitCutoutUberPhantom part7=1:Brave/LitCutoutUberPhantom part8=1:Brave/LitCutoutUberPhantom part9=1:Brave/LitCutoutUberPhantom parts=10",
+    "64.32 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108156 tc=132704406 phantom=1 part0=1:Brave/LitCutoutUberPhantom part1=1:Brave/LitCutoutUberPhantom part2=1:Brave/LitCutoutUberPhantom part3=1:Brave/LitCutoutUberPhantom part4=1:Brave/LitCutoutUberPhantom part5=1:Brave/LitCutoutUberPhantom part6=1:Brave/LitCutoutUberPhantom part7=1:Brave/LitCutoutUberPhantom part8=1:Brave/LitCutoutUberPhantom part9=1:Brave/LitCutoutUberPhantom part10=1:Brave/LitCutoutUberPhantom parts=11",
+    "71.33 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108156 tc=132711421 phantom=1 part0=1:Brave/LitCutoutUberPhantom part1=1:Brave/LitCutoutUberPhantom part2=1:Brave/LitCutoutUberPhantom part3=1:Brave/LitCutoutUberPhantom part4=1:Brave/LitCutoutUberPhantom part5=1:Brave/LitCutoutUberPhantom part6=1:Brave/LitCutoutUberPhantom part7=1:Brave/LitCutoutUberPhantom part8=1:Brave/LitCutoutUberPhantom part9=1:Brave/LitCutoutUberPhantom parts=10"
+   ]
+  },
+  "_318jam14ctl": {
+   "A": [
+    "40.16 ROSTER-PART-SHADER role=host guid=da797878d215453abba824ff902e21b4 inst=-114056 tc=133091843 phantom=0 parts=0",
+    "40.23 ROSTER-PART-SHADER role=host guid=da797878d215453abba824ff902e21b4 inst=-114056 tc=133091906 phantom=0 part0=1:Brave/LitCutoutUber part1=1:Brave/LitCutoutUber part2=1:Brave/LitCutoutUber part3=1:Brave/LitCutoutUber part4=1:Brave/LitCutoutUber part5=1:Brave/LitCutoutUber part6=1:Brave/LitCutoutUber part7=1:Brave/LitCutoutUber part8=1:Brave/LitCutoutUber part9=1:Brave/LitCutoutUber parts=10"
+   ],
+   "B": [
+    "30.30 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108204 tc=133091875 phantom=0 parts=0",
+    "30.33 ROSTER-PART-SHADER role=B guid=da797878d215453abba824ff902e21b4 inst=-108204 tc=133091921 phantom=0 part0=1:Brave/LitCutoutUber part1=1:Brave/LitCutoutUber part2=1:Brave/LitCutoutUber part3=1:Brave/LitCutoutUber part4=1:Brave/LitCutoutUber part5=1:Brave/LitCutoutUber part6=1:Brave/LitCutoutUber part7=1:Brave/LitCutoutUber part8=1:Brave/LitCutoutUber part9=1:Brave/LitCutoutUber parts=10"
+   ]
+  }
+ }
+}

@@ -91,6 +91,14 @@ public sealed partial class RealPlayProbe
     // `EnemyRosterRootEmit` 是否把这一具的**实际** transform/健康/产品 state 缓存字段尾追加到既有行里；
     // 关着时既有字段、顺序与去重键完全不变。
     private static bool EnemyRosterRootPoseWatch;
+    // parts（#318 `jammed-replica-body-parts` 量具）：名单里任何一具显式开 `parts` 就打开。
+    // 只读两端「本端身体节段精灵」的材质 shader —— 主机读 `BashelliskHeadController.Body` 的原生节段，
+    // 客机读产品建出来的 `EtgmBossPart_*` 视图。这个量具存在的原因：客机节段不在
+    // `healthHaver.bodySprites` 里（那是 `BashelliskBodyController.cs:68` 主机侧才做的事），
+    // 产品的 `JAMMED-BODY` 探针因此看不到它们，黑化换了没有只能由夹具自己读。
+    private static bool EnemyRosterPartWatch;
+    private readonly Dictionary<string, string> enemyRosterPartLogged = new Dictionary<string, string>();
+    private bool partShot;
 
     private IEnumerator RunEnemyRoster()
     {
@@ -137,6 +145,11 @@ public sealed partial class RealPlayProbe
             + " dwell=" + dwell.ToString("0.0", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
         // #202/#371：这里只一次性设置可视量具开关；phantom 选项在每个 Spawn 返回后独立处理。
         EnemyRosterKeybulletVisualArm(guids, options);
+        // parts（#318）：两端共用同一个开关，必须在角色分流**之前**定下来 —— 只在客机分支里设
+        // 会让主机一条 `ROSTER-PART-SHADER` 都不写，两端就没有可比对照（-318jam9 实际发生过）。
+        EnemyRosterPartWatch = false;
+        for (int i = 0; i < options.Count; i++)
+            if (EnemyRosterOptionFlag(options[i], "parts")) EnemyRosterPartWatch = true;
         string donePath = Path.Combine(root, "A-enemy-roster-done.ok");
         if (role != "A")
         {
@@ -157,6 +170,7 @@ public sealed partial class RealPlayProbe
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
+            // parts（#318）：开关已在角色分流之前定好（两端共用），这里不再重设。
             // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
             // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
             // 这一条只能由客机副本的根 clip/帧回答；产品没有这个只读出口，子动画通道（#369）
@@ -394,6 +408,7 @@ public sealed partial class RealPlayProbe
                 // 必须分开记，否则同一个 guid 下会出现两具身份不同的实体，两端配对就错位了。
                 if (formEachFrame) EnemyRosterFormSample(actor, EnemyRosterActorGuid(actor, guids[i]), "host",
                     i.ToString(CultureInfo.InvariantCulture));
+                if (EnemyRosterPartWatch) EnemyRosterPartsSample(actor, guids[i], "host", -1);
                 if (landed < steps && Time.realtimeSinceStartup >= started + entryDwell * (landed + 1) / (steps + 1))
                 {
                     landed++;
@@ -1242,6 +1257,9 @@ public sealed partial class RealPlayProbe
             // 形态采样按**这一具自己的** guid 记，不看它是否在名单里：`transmog` 的源怪不在名单上，
             // 但两端都必须有它的读数，否则「变形有没有同步」这件事根本无从比较。
             if (EnemyRosterFormWatch) EnemyRosterFormSample(actor, guid, role, "id=" + unchecked((ushort)(int)entry.Key));
+            // #318 parts：只在显式开了 `parts` 的名单上写行（名单里其它具不受影响）。
+            if (EnemyRosterPartWatch && roots.ContainsKey(guid))
+                EnemyRosterPartsSample(actor, guid, role, unchecked((ushort)(int)entry.Key));
             if (!roots.ContainsKey(guid)) continue;
             live.Add(actor.GetInstanceID());
             // 生命周期 watch 与 root 的 `id=` 来源是同一具：同一个 native instance 只登记一次。
@@ -1774,6 +1792,90 @@ public sealed partial class RealPlayProbe
         enemyRosterAttachLogged[stamp] = text;
         Log("ROSTER-ATTACH role=" + role + " guid=" + guid + " key=" + key
             + " tc=" + EnemyRosterClock() + " nodes=" + text);
+    }
+
+    // #318 `jammed-replica-body-parts` 量具（只读）：本端「这一具的身体节段精灵」各自用的 shader 名。
+    //   * 主机：`BashelliskHeadController.Body`（原生节段，`AIActor.UpdateBlackPhantomShaders` 直接换它们的材质）；
+    //   * 客机：产品按 0xAC 建的 `EtgmBossPart_*` 视图（不在 `healthHaver.bodySprites` 里，
+    //     产品的 `JAMMED-BODY` 探针看不到，所以必须由夹具自己读）。
+    // 两端读同一个字段（`sharedMaterial.shader.name`）才有可比性；**只用 `sharedMaterial`**——
+    // `.material` 会实例化材质，那就是改产品，读数会污染被观测对象。
+    // 每一项是 `画着没有:shader 名`。只报 shader 名不够：票面要的是「不是占位、不是静默不画」，
+    // 而换对了材质但 renderer 关着的节段在画面上一片都没有 —— 这两件事必须在同一行里分开写。
+    // 值串不变不写行；未开 `parts` 时两端一个字节都不写。
+    private void EnemyRosterPartsSample(AIActor actor, string guid, string who, int wireId)
+    {
+        if (!EnemyRosterPartWatch || actor == null || actor.gameObject == null) return;
+        System.Text.StringBuilder line = new System.Text.StringBuilder();
+        line.Append("phantom=").Append(actor.IsBlackPhantom ? 1 : 0);
+        int count = 0;
+        if (role == "A")
+        {
+            // 主机：原生节段链表（`Body` 的第一项是头部自身，跳过它——头部由根精灵那条读数负责）。
+            BashelliskHeadController head = null;
+            try { head = actor.GetComponent<BashelliskHeadController>(); } catch (Exception) { head = null; }
+            if (head != null && head.Body != null)
+                foreach (BashelliskSegment segment in head.Body)
+                {
+                    if (segment == null || ReferenceEquals(segment, head) || segment.sprite == null) continue;
+                    if (count >= 16) break;
+                    line.Append(" part").Append(count).Append('=')
+                        .Append(EnemyRosterPartShader(segment.sprite));
+                    count++;
+                }
+        }
+        else
+        {
+            // 客机：产品建的节段视图。它们是**根**对象（`CreateRocketSprite` 里 `new GameObject(name)`，
+            // 不设父节点，位置由 `ApplyReplicaBodyPose` 直接写世界坐标），所以 `GetComponentsInChildren`
+            // 一个都找不到 —— 必须全场扫。名字 `EtgmBossPart_<wireId>_<i>` 带本具的连线 id，
+            // 按它过滤才不会抓到同一场景里别的 Boss 的节段。
+            string prefix = "EtgmBossPart_" + wireId + "_";
+            UnityEngine.Object[] found = null;
+            try { found = UnityEngine.Object.FindObjectsOfType(typeof(tk2dBaseSprite)); }
+            catch (Exception) { found = null; }
+            if (found != null)
+                for (int i = 0; i < found.Length; i++)
+                {
+                    tk2dBaseSprite sprite = found[i] as tk2dBaseSprite;
+                    if (sprite == null || sprite.gameObject == null) continue;
+                    if (!sprite.gameObject.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    if (count >= 16) break;
+                    line.Append(" part").Append(count).Append('=').Append(EnemyRosterPartShader(sprite));
+                    count++;
+                }
+        }
+        line.Append(" parts=").Append(count);
+        // 第一次读到「本端有节段」时存一张图。票面的判据是「客机侧真实呈现（不是占位、不是静默不画）」，
+        // 而那三个读数（IsBlackPhantom / shader 名 / renderer.enabled）都是元数据 —— 它们能说明
+        // 材质换对了、renderer 开着，但说明不了画面里真的有这具 Boss。只有截图是像素证据。
+        // 只在**已经读到节段**的那一次拍，一拍即止（不刷盘）。
+        if (count > 0 && !partShot)
+        {
+            partShot = true;
+            long shotTc = EnemyRosterClock();
+            CaptureProbeScreenshot(Path.Combine(Path.Combine(output, "roster-parts"),
+                guid + "-" + who + "-parts-tc" + shotTc + ".png"));
+            Log("ROSTER-PART-SHOT role=" + who + " guid=" + guid + " parts=" + count + " tc=" + shotTc);
+        }
+        string text = line.ToString();
+        string key = who + "/" + guid;
+        string previous;
+        if (enemyRosterPartLogged.TryGetValue(key, out previous) && previous == text) return;
+        if (enemyRosterPartLogged.Count > 256) return;
+        enemyRosterPartLogged[key] = text;
+        Log("ROSTER-PART-SHADER role=" + who + " guid=" + guid
+            + " inst=" + actor.gameObject.GetInstanceID()
+            + " tc=" + EnemyRosterClock() + " " + text);
+    }
+
+    private static string EnemyRosterPartShader(tk2dBaseSprite sprite)
+    {
+        if (sprite == null || sprite.renderer == null) return "-";
+        Material shared = sprite.renderer.sharedMaterial;
+        int drawn = sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0;
+        string name = shared == null || shared.shader == null ? "-" : shared.shader.name;
+        return drawn + ":" + name;
     }
 
     // #202/#371：钥匙/Chance 子弹（KeybulletFleeBehavior）的**只读可视读证**，默认关闭。
