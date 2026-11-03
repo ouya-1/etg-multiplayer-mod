@@ -150,6 +150,36 @@ Boss 的黑化概率本来就是诅咒值的函数（`AIActor.CheckForBlackPhant
 但**没有原生证据**，所以第 5 项仍不勾、票面 3/6 不变。
 下一步需要一个能在 1 层稳定推进到「清房后 roster 阶段」的入口。
 
+### 2026-11-03 三：`curse=N` 已在原生窗跑通，但这次掷骰没黑化
+
+窗口 `build/_318jam3`（`-Floors 1 -Seconds 300 -TimeoutSeconds 900`，
+`ETGM_PROBE_ENEMY_ROSTER=roster-318-jammed-boss.tsv`、`_DWELL=40`）：
+
+```
+A: ROSTER-CURSE idx=0 gate=ACCEPTED req=10.00 now=10.00 total=10
+A: ROSTER-CURSE-RESULT idx=0 isBoss=1 blackPhantom=0 force=0 total=10
+A: ROSTER-SPAWN idx=0 name=Bashellisk ai=1
+A: ROSTER end entries=1 spawned=1 missing=0 killed=1 erased=0 scriptAudioCaptured=94
+B: ROSTER end role=B    PROGRESSION PASS floors=1 departures=0    PASS real play
+```
+
+`status=NATIVE_OBSERVED_REVIEW_REQUIRED`，两端 `PASS real play`，`remainingGamePids=[]`。
+
+**通道本身验证通过**：诅咒按原生路径设到 10（`req=10.00 now=10.00 total=10`），
+`isBoss=1`，`force=0`（没有走 `ForceBlackPhantom` 那条捷径），
+夹具的「在 Spawn 之前设、由原生在 `AIActor.Start()` 里掷骰」这条路径是通的。
+
+**但这次没掷中**：`blackPhantom=0`。原生 Boss 在 curse=10 时是 50%，
+这正是设计里要如实回报的那一半。
+
+**所以第 5 项仍不勾。** 需要再跑窗口直到掷中——但那属于重复采样同一场景，
+按纪律不能靠「跑到成功为止」充证据。要稳定复现，得另开一个受控场景（例如
+`LichIntroDoer` 那条原生强制源），那是独立工作，不在本票范围内。
+
+**上一段记录的两轮失败也保留**：`_318jam1` 卡在 1 层 `inputReady=False`；
+`_318jam2` 是我**提前终止**的（日志当时还在增长），不是窗口本身失败——
+那条已从票面更正。
+
 ## 合入记录（7814f34d）
 
 Treadnaught 两项缺口（`product-gap:treadnaught-exhaust-particles` / `product-gap:treadnaught-hatch-pop`）实现已合入 `main`，提交 `7814f34dfc97652b3a05871ab24aba8db11dbf5c`，协议 150 / PluginVersion 0.150.0。**未永久部署，也未关闭整票**：排气一项仍 failed。
