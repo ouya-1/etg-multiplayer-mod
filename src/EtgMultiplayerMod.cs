@@ -796,6 +796,8 @@ namespace EtgMultiplayer
         private long replicaBodiesActivated;
         // 前几只复制体的解析诊断（有界 6 条）：条目 prefab / 是否 dummy / 定义包的 realBody 位 / 包长。
         private long replicaSpawnDiag;
+        // #81：`HandleEnemySpawn` 的有界接收回执（见该方法的注释）。只增计数与日志。
+        private long spawnReceiveDiag;
         // 描边补建的两条失败路径（原来那只 `catch (Exception) { }` 是**空**的，静默失败 ⇒ 客户端
         // `comps=…nooutline` 时无从判断"没进分支"还是"进了但建不出来"）。
         private long replicaOutlineFailures, replicaOutlineExceptions;
@@ -2621,6 +2623,18 @@ namespace EtgMultiplayer
             int guidLen = data[8];
             if (guidLen == 0 || 9 + guidLen > data.Length) return;
             string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
+            // #81：客机到底有没有收到主机的敌人出生包。主机侧实测 crawler 进了 `enemyStates`
+            // （`inEnemyStates=1`），客机却始终没有那个对象；此前只有 dummy 条目会打日志，
+            // 普通 guid 一律静默，无法区分「没收到包」与「收到了但被某道闸门挡掉」。
+            // 有界 8 条，只读，不改任何分支。
+            if (spawnReceiveDiag < 8)
+            {
+                spawnReceiveDiag++;
+                LogBoth("SPAWN-RX id=" + id + " guid=" + guid + " len=" + data.Length
+                    + " tombstoned=" + (IsEnemyTombstoned(id) ? 1 : 0)
+                    + " existing=" + (enemyStates.ContainsKey(id) ? 1 : 0)
+                    + " canCreate=" + (CanCreateEnemyDummies() ? 1 : 0));
+            }
             int positionOffset = 9 + guidLen;
             bool haveSpawnPosition = data.Length >= positionOffset + 12;
             Vector3 spawnPosition = Vector3.zero;

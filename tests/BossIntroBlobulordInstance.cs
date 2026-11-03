@@ -1299,7 +1299,12 @@ public sealed partial class RealPlayProbe
                 bossIntroBlobulordTrackedEnemyIds.Add(id);
                 if (bossIntroBlobulordCrawlerActor == null) bossIntroBlobulordCrawlerActor = candidate;
                 Log("BLOBULORD crawler discovered id=" + id + " guid=" + guid + " entry=" + row.entry
-                    + " frame=" + Time.frameCount);
+                    + " frame=" + Time.frameCount
+                    // #81：这条决定客机会不会收到它。产品的 `BroadcastEnemyDefinition` 只发
+                    // `enemyStates` 里的条目，所以「crawler 在不在表里」就是「有没有被广播」。
+                    // 窗口 `_81native2` 客机 `roomActive=0` 而主机 crawler 活着，需要这个读数才能分清
+                    // 「主机没广播」与「客机收到但没建出实体」。
+                    + " inEnemyStates=" + BossIntroBlobulordHostCrawlerRegistered(candidate));
             }
             if (!bossIntroBlobulordTrackedEnemyIds.Contains(id)) continue;
             if (row.destroyed) continue;
@@ -1547,6 +1552,11 @@ public sealed partial class RealPlayProbe
         Log("BLOBULORD client replica bound id=" + bossIntroBlobulordReplicaActor.GetInstanceID()
             + " entry=" + bossIntroBlobulordReplicaEntry
             + " controller=" + (bossIntroBlobulordReplicaDeath != null)
+            // #81：产品在 `BlobulordCrawlerSpawnPrefix` 里跳过客机本地 crawler 生成，理由写的是
+            // 「客机副本的 ParentRoom 为 null，原生 Spawn 会在 AIActor.cs:855 NRE」。
+            // 这条前提要用实测回答：副本自己的 ParentRoom 到底是不是 null。
+            + " parentRoom=" + (bossIntroBlobulordReplicaActor.ParentRoom == null ? "null"
+                : bossIntroBlobulordReplicaActor.ParentRoom.GetRoomName())
             + " finalScale=" + bossIntroBlobulordReplicaFinalScale.ToString("R", CultureInfo.InvariantCulture)
             + " explosions=" + bossIntroBlobulordReplicaExplosionCount
             + " crawlerGuid=" + bossIntroBlobulordReplicaCrawlerGuid);
@@ -1634,9 +1644,10 @@ public sealed partial class RealPlayProbe
     private void ObserveBossIntroBlobulordClientCrawlers()
     {
         if (bossIntroBlobulordClientScaler == null) return;
-        RoomHandler room = bossIntroBlobulordRoom;
-        if (room == null && bossIntroBlobulordReplicaActor != null && bossIntroBlobulordReplicaActor.gameObject != null)
-            room = bossIntroBlobulordReplicaActor.ParentRoom;
+        // 走 `BossIntroBlobulordRoom()` 而不是直读字段：该 helper 有 `PrimaryPlayer.CurrentRoom` 回退，
+        // 直读会让客机在字段尚未赋值时静默放弃整段采样。窗口 `_81native1` 的 B 端
+        // `clientCrawlerBaselineFrame=-1`（采样器一次都没跑）就是这条 gate 挡住的。
+        RoomHandler room = BossIntroBlobulordRoom();
         if (room == null) return;
         List<AIActor> active = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
         if (active == null) return;
@@ -1770,6 +1781,34 @@ public sealed partial class RealPlayProbe
         if (bossIntroBlobulordSawRunning || bossIntroBlobulordScaler != null) return true;
         if (BossIntroBlobulordCrawlerRows() > 0) return true;
         return BossIntroBlobulordLiveEnemies() > 0;
+    }
+
+    // #81：为什么客机一张图都请求不到。窗口 `_81native1` 的 B 端 `inFireCaptures` 是空数组，
+    // 而同一端明明读到了副本（`client replica bound controller=True`）与 scaler（`client scaler found`）。
+    // 逐谓词打印一次，避免再靠猜。
+    private bool bossIntroBlobulordCaptureDueLogged;
+    private void BossIntroBlobulordCaptureDueDiag()
+    {
+        if (bossIntroBlobulordCaptureDueLogged || role == "A") return;
+        bossIntroBlobulordCaptureDueLogged = true;
+        RoomHandler room = BossIntroBlobulordRoom();
+        int live = 0;
+        if (room != null)
+        {
+            List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies != null) live = enemies.Count;
+        }
+        Log("BLOBULORD-CAPTURE-DIAG running=" + (bossIntroBlobulordRunning ? 1 : 0)
+            + " sawRunning=" + (bossIntroBlobulordSawRunning ? 1 : 0)
+            + " scaler=" + (bossIntroBlobulordScaler != null ? 1 : 0)
+            + " crawlerRows=" + BossIntroBlobulordCrawlerRows()
+            + " liveEnemies=" + BossIntroBlobulordLiveEnemies()
+            + " roomActive=" + live
+            + " room=" + (room == null ? "null" : room.GetRoomName())
+            + " currentRoom=" + (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null
+                || GameManager.Instance.PrimaryPlayer.CurrentRoom == null ? "null"
+                : GameManager.Instance.PrimaryPlayer.CurrentRoom.GetRoomName())
+            + " captures=" + bossIntroBlobulordInFireCaptures.Count);
     }
 
     private IEnumerator CaptureBossIntroBlobulordInFire(string tag)
@@ -2047,6 +2086,20 @@ public sealed partial class RealPlayProbe
         return rows;
     }
 
+    // #81：主机侧 crawler 是否进了产品的 `enemyStates` 表（那正是 `BroadcastEnemyDefinition` 的唯一来源）。
+    private int BossIntroBlobulordHostCrawlerRegistered(AIActor candidate)
+    {
+        try
+        {
+            IDictionary states = Field<IDictionary>("enemyStates");
+            if (states == null) return -1;
+            foreach (DictionaryEntry entry in states)
+                if (ReferenceEquals(Member<AIActor>(entry.Value, "actor"), candidate)) return 1;
+            return 0;
+        }
+        catch (Exception) { return -1; }
+    }
+
     private int bossIntroBlobulordIntroTriggerFrame = -1;
     private float bossIntroBlobulordIntroTriggerSeconds;
 
@@ -2206,6 +2259,7 @@ public sealed partial class RealPlayProbe
             // describe the sequence rather than an idle room.
             while (Time.realtimeSinceStartup < until)
             {
+                BossIntroBlobulordCaptureDueDiag();
                 if (BossIntroBlobulordCaptureDue())
                 {
                     yield return StartCoroutine(CaptureBossIntroBlobulordInFire("tail"));
