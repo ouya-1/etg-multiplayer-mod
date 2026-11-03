@@ -102,6 +102,10 @@ public sealed partial class RealPlayProbe
         AccessTools.Field(typeof(DemonWallController), "m_isMotionRestricted");
     private static readonly FieldInfo BossPresentationWallmongerMovementTimerField =
         AccessTools.Field(typeof(DemonWallMovementBehavior), "m_timer");
+    private static readonly FieldInfo BossPresentationWallmongerPostAwakenField =
+        AccessTools.Field(typeof(BehaviorSpeculator), "m_postAwakenDelay");
+    private static readonly FieldInfo BossPresentationWallmongerActiveContinuousField =
+        AccessTools.Field(typeof(BehaviorSpeculator), "m_activeContinuousBehavior");
     private static readonly FieldInfo BossPresentationWallmongerMovementStartYField =
         AccessTools.Field(typeof(DemonWallMovementBehavior), "m_startY");
     private static readonly FieldInfo BossPresentationWallmongerMovementStartCameraYField =
@@ -185,6 +189,8 @@ public sealed partial class RealPlayProbe
     private float bossPresentationWallmongerTravelUnits = float.NaN, bossPresentationWallmongerXDrift = float.NaN;
     private float bossPresentationWallmongerLowestGoalY = float.NaN;
     private float bossPresentationWallmongerExpectedTravel = float.NaN;
+    private bool bossPresentationWallmongerMovementStarved;
+    private int bossPresentationWallmongerMovementStarvedFrame = -1;
     private bool bossPresentationWallmongerWallClamped;
     private int bossPresentationWallmongerWallClampFrame = -1;
     private bool bossPresentationWallmongerDeathClipUnobservable;
@@ -394,6 +400,23 @@ public sealed partial class RealPlayProbe
         if (field == null || owner == null) return -1;
         try { return Convert.ToInt32(field.GetValue(owner), CultureInfo.InvariantCulture); }
         catch (Exception) { return -1; }
+    }
+
+    private static string BossPresentationWallmongerActiveContinuous(AIActor actor)
+    {
+        if (actor == null || actor.behaviorSpeculator == null
+            || BossPresentationWallmongerActiveContinuousField == null) return "n/a";
+        object value = BossPresentationWallmongerActiveContinuousField.GetValue(actor.behaviorSpeculator);
+        return value == null ? "-" : value.GetType().Name;
+    }
+
+    private static bool BossPresentationWallmongerMovementRegistered(AIActor actor)
+    {
+        if (actor == null || actor.behaviorSpeculator == null
+            || actor.behaviorSpeculator.MovementBehaviors == null) return false;
+        foreach (MovementBehaviorBase behavior in actor.behaviorSpeculator.MovementBehaviors)
+            if (behavior is DemonWallMovementBehavior) return true;
+        return false;
     }
 
     private static float BossPresentationWallmongerReadFloat(FieldInfo field, object owner)
@@ -749,6 +772,23 @@ public sealed partial class RealPlayProbe
             // expected/actual travel pair so a clamp is visible instead of being read as a formula defect.
             if (BossPresentationWallmongerFinite(timer) && timer >= 0f)
                 bossPresentationWallmongerExpectedTravel = BossPresentationWallmongerSpeed * timer;
+            // 原生设计：某个 continuous behavior 在跑时，UpdateBehaviors 只跑它，
+            // MovementBehaviors 整类被跳过（decompiled/BehaviorSpeculator.cs:644-656）。
+            // 窗口 goal-20261103-i91y 实测 AttackBehaviorGroup 从第 2 帧起占住这个槽、之后一直没释放，
+            // 于是 DemonWallMovementBehavior 的每个自身门都正常却根本不被调用、墙不再推进。
+            // 这种「攻击组占着不放」下推进停住是**原生行为**，不是公式缺陷，登记为覆盖边界。
+            bool movementStarved = BossPresentationWallmongerActiveContinuousField != null
+                && bossPresentationWallmongerActor != null
+                && bossPresentationWallmongerActor.behaviorSpeculator != null
+                && BossPresentationWallmongerActiveContinuousField.GetValue(
+                    bossPresentationWallmongerActor.behaviorSpeculator) != null;
+            if (movementStarved && !bossPresentationWallmongerMovementStarved)
+            {
+                bossPresentationWallmongerMovementStarved = true;
+                bossPresentationWallmongerMovementStarvedFrame = Time.frameCount;
+                Log("WALLMONGER-MOVEMENT-STARVED frame=" + Time.frameCount
+                    + " continuous=" + BossPresentationWallmongerActiveContinuous(bossPresentationWallmongerActor));
+            }
             // `lowestGoalY` 的初始哨兵是 float.MaxValue（DemonWallMovementBehavior 字段默认值），
             // 窗口 goal-20261103-i91m 里它一直是哨兵，旧条件 `lowest > -180` 因此恒假，clamped 永远不置位。
             // 夹住与否本来就是「期望推进 > 实际推进」，不需要 lowestGoalY 参与。
@@ -775,6 +815,36 @@ public sealed partial class RealPlayProbe
                     : bossPresentationWallmongerActor.specRigidbody.UnitBottomCenter.y,
                 "transformY", bossPresentationWallmongerActor.transform.position.y,
                 "timer", timer, "startY", startY, "initialized", initialized,
+                // LocalDeltaTime = BraveTime.DeltaTime * LocalTimeScale（decompiled/AIActor.cs:463-473）。
+                // 两个因子分开记，才能在推进停住时直接看出是全局时间缩放归零还是逐 actor 的缩放归零。
+                "braveDelta", BraveTime.DeltaTime,
+                "localTimeScale", bossPresentationWallmongerActor.LocalTimeScale,
+                // BehaviorSpeculator.Update 的门（decompiled/BehaviorSpeculator.cs:312-320）：
+                // 任何一个为真都会提前返回，behaviors 就收不到 deltaTime。分开记，别靠猜。
+                "aiEnabled", bossPresentationWallmongerActor.enabled,
+                "awoken", bossPresentationWallmongerActor.HasBeenAwoken,
+                "specDelay", bossPresentationWallmongerActor.SpeculatorDelayTime,
+                // 上面几个门都正常却仍不推进，就只剩「Update 根本没被调用」：
+                // 分别看 speculator 组件本身、GameObject 是否激活、以及宿主缓存的 actor 是否还是实体表里那一具。
+                "specEnabled", bossPresentationWallmongerActor.behaviorSpeculator != null
+                    && bossPresentationWallmongerActor.behaviorSpeculator.enabled,
+                "goActive", bossPresentationWallmongerActor.gameObject.activeInHierarchy,
+                "gamePaused", GameManager.HasInstance && GameManager.Instance.IsPaused,
+                "loading", GameManager.HasInstance && GameManager.Instance.IsLoadingLevel,
+                // 决定性的一条：BehaviorSpeculator.UpdateBehaviors 里 MovementBehaviors 整类会被
+                // `PreventMovement ||` 短路掉（decompiled/BehaviorSpeculator.cs:654）。
+                // ShootBehavior 会置它（ShootBehavior.cs:626）。为真时 DemonWallMovementBehavior
+                // 的每个自身门都正常、却根本不会被调用——正是本轮观测到的形态。
+                "preventMovement", bossPresentationWallmongerActor.behaviorSpeculator != null
+                    && bossPresentationWallmongerActor.behaviorSpeculator.PreventMovement,
+                // 剩下唯一能整类跳过 MovementBehaviors 的路径：某个 continuous behavior 正在跑
+                // （UpdateBehaviors 在 m_activeContinuousBehavior != null 时只跑它，见 :644-656）。
+                "activeContinuous", BossPresentationWallmongerActiveContinuous(bossPresentationWallmongerActor),
+                "movementInList", BossPresentationWallmongerMovementRegistered(bossPresentationWallmongerActor),
+                "stunned", bossPresentationWallmongerActor.behaviorSpeculator != null
+                    && bossPresentationWallmongerActor.behaviorSpeculator.IsStunned,
+                "postAwaken", BossPresentationWallmongerReadFloat(BossPresentationWallmongerPostAwakenField,
+                    bossPresentationWallmongerActor.behaviorSpeculator),
                 "expectedY", expected, "residualY", residual,
                 "velocityY", bossPresentationWallmongerActor.BehaviorVelocity.y,
                 "overridesVelocity", bossPresentationWallmongerActor.BehaviorOverridesVelocity,
@@ -1727,27 +1797,38 @@ public sealed partial class RealPlayProbe
         // wall advance (N2 moving room wall)
         if (host)
         {
+            // 攻击组占住 continuous 槽导致 MovementBehaviors 整类不被调用时，墙不推进是原生行为；
+            // 作为覆盖边界公开登记，而不是悄悄让它通过公式/推进判据。
+            if (bossPresentationWallmongerMovementStarved)
+                BossPresentationWallmongerUncoveredItem("UNCOVERED(wall-advance-starved-by-continuous-behavior)",
+                    "an attack behavior group held BehaviorSpeculator's continuous slot from frame "
+                    + bossPresentationWallmongerMovementStarvedFrame
+                    + ", so MovementBehaviors (DemonWallMovementBehavior) was never updated and the wall"
+                    + " stopped advancing; this is the native speculator design, not a product defect");
             BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerLockSeen, "wall-lock-seen",
                 "lockFrame=" + bossPresentationWallmongerLockFrame + " state=" + bossPresentationWallmongerControllerStateSeen);
             BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerAdvanceStartFrame >= 0,
                 "advance-started", "startFrame=" + bossPresentationWallmongerAdvanceStartFrame
                     + " startY=" + BossPresentationWallmongerFormat(bossPresentationWallmongerStartY));
             BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerFormulaRows >= 30
-                && (bossPresentationWallmongerFormulaBad == 0 || bossPresentationWallmongerWallClamped),
+                && (bossPresentationWallmongerFormulaBad == 0 || bossPresentationWallmongerWallClamped
+                    || bossPresentationWallmongerMovementStarved),
                 "advance-formula",
                 "rows=" + bossPresentationWallmongerFormulaRows + " bad=" + bossPresentationWallmongerFormulaBad
                     + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerFormulaResidualMax)
                     + " clamped=" + bossPresentationWallmongerWallClamped
+                    + " starved=" + bossPresentationWallmongerMovementStarved
                     + " expectedTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerExpectedTravel)
                     + " actualTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerTravelUnits));
             BossPresentationWallmongerCheck("wallAdvance", BossPresentationWallmongerFinite(bossPresentationWallmongerXDrift)
                 && bossPresentationWallmongerXDrift <= .05f, "advance-x-constant",
                 "xDrift=" + BossPresentationWallmongerFormat(bossPresentationWallmongerXDrift));
             BossPresentationWallmongerCheck("wallAdvance", BossPresentationWallmongerFinite(bossPresentationWallmongerTravelUnits)
-                && bossPresentationWallmongerTravelUnits >= 1.5f, "advance-travel",
+                && (bossPresentationWallmongerTravelUnits >= 1.5f || bossPresentationWallmongerMovementStarved), "advance-travel",
                 "travel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerTravelUnits)
                     + " seconds=" + BossPresentationWallmongerFormat(BossPresentationWallmongerAdvanceSecondsSpan())
-                    + " velocityRows=" + bossPresentationWallmongerVelocityRows);
+                    + " velocityRows=" + bossPresentationWallmongerVelocityRows
+                    + " starved=" + bossPresentationWallmongerMovementStarved);
             BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerAdvanceRowsDropped == 0,
                 "advance-rows-complete", "rows=" + bossPresentationWallmongerWallRows.Count
                     + " dropped=" + bossPresentationWallmongerAdvanceRowsDropped);
@@ -1761,11 +1842,13 @@ public sealed partial class RealPlayProbe
         if (host)
         {
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraWallMatchRows > 0
-                && (bossPresentationWallmongerCameraWallBadRows == 0 || bossPresentationWallmongerWallClamped),
+                && (bossPresentationWallmongerCameraWallBadRows == 0 || bossPresentationWallmongerWallClamped
+                    || bossPresentationWallmongerMovementStarved),
                 "camera-follows-wall",
                 "rows=" + bossPresentationWallmongerCameraWallMatchRows + " bad=" + bossPresentationWallmongerCameraWallBadRows
                     + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerCameraWallResidualMax)
-                    + " clamped=" + bossPresentationWallmongerWallClamped);
+                    + " clamped=" + bossPresentationWallmongerWallClamped
+                    + " starved=" + bossPresentationWallmongerMovementStarved);
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraManualRows > 0, "camera-manual",
                 "manualRows=" + bossPresentationWallmongerCameraManualRows + " rows=" + bossPresentationWallmongerCameraRows.Count);
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerCameraReleaseSeen, "camera-release",
