@@ -115,15 +115,42 @@ B  dt<=63ms: sd=0.380 (n=221)   dt>63ms: sd=0.341 (n=218)
 
 尚未验证：客机的 `PlayoutClock` 延迟（`po=` 本轮没读出来——B 端该敌人的 playoutClock 未 Started）。
 
-## 2026-11-03 补：最后一条未验假设已被排除
+## 2026-11-03 补：`po=` 缺失是量具 bug，不是「不适用」
 
-上一段列的「尚未验证：客机的 `PlayoutClock` 延迟」。查完源码，这条**不适用于敌人副本**：
+上一段把「B 端读不到 `po=`」解释成「这具敌人不经过播放缓冲」。**那个解释只对了一半，
+而且掩盖了一个真 bug。**
 
-`playoutClock` 定义在 **玩家幽灵**的状态里（`src/EtgMultiplayerMod.cs:402`，同一结构体里是
-`prevNetPos`/`netPos`/`presClip` 这类远端玩家姿态字段），只在 `:5199` 的
-`cfgRemotePlayout.Value && p.playoutClock.Started` 分支使用。敌人副本走的是
+`po=` 一次都打不出来的真正原因：`EnemyRosterPlayoutDelay` 反射读的是
+**`EnemyState.playoutClock`**，而 `playoutClock` 是 **`Peer`** 的字段
+（`src/EtgMultiplayerMod.cs:402`，`class Peer` 起于 `:286`）。`AccessTools.Field` 找不到该字段
+就抛异常，被同一函数的空 `catch` 吞掉 ⇒ 永远返回空串。**读错了对象。**
+
+已修（`tests/RealPlayEnemyRoster.cs`）：改读 `peers` 里已 `Started` 的那个 `Peer.playoutClock.Delay`，
+读不到时显式写 `po=n/a`、异常写 `po=error`——不再用空串冒充「没有这一项」。
+顺带补上 `Started` 判定，未启动的时钟不再贡献一个有误导性的数值。
+
+需要说清楚的两件事：
+
+1. **敌人副本确实不经过 playoutClock**（位移由 0x10 采样经 `InterpEnemyHistory` 驱动，
+   `:3528`）。这一点是之前那段判断正确的地方。
+2. 但「所以 `po=` 缺失是正常的」是错的——量具本来就该打出**本端对远端玩家的播放延迟**
+   作为同窗缓冲量级参考，之前它只是读崩了。混淆这两件事，正是把一个量具 bug
+   写成了「不适用」。
+
+修好之后这一列才有意义；在拿到带 `po=` 的新窗口之前，
+「缓冲延迟是否影响 pdx」仍然**未测**，所以 #182 依旧不勾。
+
+## 2026-11-03 补：身体步长对照
+
+「客机的 `PlayoutClock` 延迟」这条假设对敌人副本**不适用**：
+
+`playoutClock` 是 **`Peer`** 的字段（`src/EtgMultiplayerMod.cs:402`，`class Peer` 起于 `:286`），
+只在 `:5199` 的 `cfgRemotePlayout.Value && p.playoutClock.Started` 分支使用。敌人副本走的是
 `EnemyState` + `InterpEnemyHistory`（`:3528`，按 `state.history` 的时间/年龄采样），
-两条路径没有交集。**所以「未看到 `po=`」不是缺证，是这具敌人本来就不经过播放缓冲。**
+两条路径没有交集 —— **敌人位移不由播放缓冲驱动**。
+
+（注意：这只说明「敌人不过播放缓冲」，**不**解释 `po=` 为什么缺失；
+`po=` 缺失是量具读错对象，见上一节。）
 
 用同一窗口复核身体运动（`ROSTER-ROOT-STATE` 的 `xyz`，按 `sampleSeq` 换号取步长）：
 

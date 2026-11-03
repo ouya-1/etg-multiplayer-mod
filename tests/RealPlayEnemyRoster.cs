@@ -1313,29 +1313,39 @@ public sealed partial class RealPlayProbe
             + EnemyRosterPlayoutDelay(actor);
     }
 
-    // #182：客机的远端身体走播放缓冲（`PlayoutClock`，MinDelay 60 ms / MaxDelay 300 ms），
-    // 主机没有这一层。所以两端的身体位置**本来就差一个「速度 × 延迟」**。
-    // 量粒子偏移时若不把这一项记下来，会把正常的缓冲滞后误读成「粒子没跟身体」。
-    // 只读：反射取该敌人 state 上的 playoutClock.Delay（秒），主机侧没有 state 时记 "-"。
+    // #182：播放缓冲（`PlayoutClock`）延迟 —— 用来把「缓冲滞后」与「粒子没跟身体」区分开。
+    //
+    // 归属先查清楚再读：`playoutClock` 是 **`Peer`** 的字段
+    // （`src/EtgMultiplayerMod.cs:402`，class Peer 起于 :286），不是 `EnemyState` 的。
+    // 早先这里反射读 `EnemyState.playoutClock` ⇒ `AccessTools.Field` 抛异常 ⇒ 被空 catch 吞掉
+    // ⇒ `po=` 一次都没打出来。这不是「该敌人不经过播放缓冲」，是**读错了对象**。
+    //
+    // 另：`Started` / `Delay` 在 `EtgMultiplayerPlayout.cs:36,38` 是**属性**，不是字段，
+    // 所以不能用本文件那个按 `AccessTools.Field` 实现的 `Member<T>` —— 那会再抛一次。
+    // 这里直接用 `GetProperty`。敌人的位移由 0x10 采样经 `InterpEnemyHistory` 驱动，
+    // 本来就不走 playoutClock，所以这一列记的是「本端对远端玩家的播放延迟」。
     private string EnemyRosterPlayoutDelay(AIActor actor)
     {
-        if (role != "B" || actor == null) return "";
+        if (role != "B" || actor == null) return " po=n/a";
         try
         {
-            IDictionary states = Field<IDictionary>("enemyStates");
-            if (states == null) return "";
-            foreach (DictionaryEntry entry in states)
+            IDictionary peers = Field<IDictionary>("peers");
+            if (peers == null || peers.Count == 0) return " po=n/a";
+            foreach (DictionaryEntry entry in peers)
             {
                 if (entry.Value == null) continue;
-                if (Member<AIActor>(entry.Value, "actor") != actor) continue;
-                object clock = Member<object>(entry.Value, "playoutClock");
-                if (clock == null) return "";
-                float delay = Member<float>(clock, "Delay");
+                object clock = entry.Value.GetType().GetField("playoutClock",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(entry.Value);
+                if (clock == null) continue;
+                Type type = clock.GetType();
+                if (!(bool)type.GetProperty("Started").GetValue(clock, null)) continue;
+                float delay = Convert.ToSingle(type.GetProperty("Delay").GetValue(clock, null),
+                    CultureInfo.InvariantCulture);
                 return " po=" + Mathf.RoundToInt(delay * 1000f);
             }
         }
-        catch (Exception) { }
-        return "";
+        catch (Exception) { return " po=error"; }
+        return " po=n/a";
     }
 
     private void EnemyRosterRootLifePoll()
