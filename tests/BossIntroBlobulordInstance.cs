@@ -1895,8 +1895,15 @@ public sealed partial class RealPlayProbe
     {
         if (!bossIntroBlobulordRunning) yield break;
         int live = BossIntroBlobulordLiveEnemies();
+        // #81：这里原先也用 `BossIntroBlobulordCrawlerRows()`（**主机**那份列表），客机上恒 0。
+        // 谓词（`CaptureDue`）已经放行、协程却在这里静默 `yield break` —— 实测
+        // `due=True` 而 `inFireCaptures` 仍是空数组，一张图都没请求。两端各读自己那份。
+        bool crawlerPresent = role == "A"
+            ? BossIntroBlobulordCrawlerRows() > 0
+            : bossIntroBlobulordClientCrawlers.Exists(
+                delegate (BossIntroBlobulordCrawler crawler) { return crawler.alive; });
         if (!bossIntroBlobulordSawRunning && live <= 0 && bossIntroBlobulordScaler == null
-            && BossIntroBlobulordCrawlerRows() == 0) yield break;
+            && !crawlerPresent) yield break;
         string name = "blobulord-" + role + "-" + tag + "-"
             + (bossIntroBlobulordInFireCaptures.Count + 1).ToString("D2", CultureInfo.InvariantCulture) + ".png";
         bossIntroBlobulordNextCaptureAt = Time.realtimeSinceStartup + BossIntroBlobulordCaptureSpacing;
@@ -2381,8 +2388,29 @@ public sealed partial class RealPlayProbe
             // #81：客机从未请求过截图。`blobulord-intro-done`（37.2s）早于 crawler 出现
             // （42.99s），这时谓词四项全假；而 `exit` 那次又在副本退休之后。
             // 放在死亡屏障之后 —— 实测此处客机 `crawlerRows=1`，谓词成立。
-            if (role != "A" && BossIntroBlobulordCaptureDue())
-                yield return StartCoroutine(CaptureBossIntroBlobulordInFire("client-death"));
+            if (role != "A")
+            {
+                // #81：客机的 crawler 副本比 `blobulord-death-done` 屏障晚到（实测同一窗
+                // 43.05 时 `crawlerAlive=False live=0`，而最终 `clientCrawlerRows=1`）——
+                // 屏障只保证主机的死亡演出跑完，不保证客机副本已经建出来。
+                // 等它真出现（上限 30 帧）再请求，而不是在一个空帧上判一次就放弃。
+                for (int waitCrawler = 0; waitCrawler < 30 && bossIntroBlobulordRunning; waitCrawler++)
+                {
+                    if (bossIntroBlobulordClientCrawlers.Exists(
+                        delegate (BossIntroBlobulordCrawler row) { return row.alive; })) break;
+                    yield return null;
+                }
+                Log("BLOBULORD client-capture gate running=" + (bossIntroBlobulordRunning ? 1 : 0)
+                    + " count=" + bossIntroBlobulordInFireCaptures.Count + "/" + BossIntroBlobulordCaptureLimit
+                    + " nextAt=" + bossIntroBlobulordNextCaptureAt.ToString("F1", CultureInfo.InvariantCulture)
+                    + " now=" + Time.realtimeSinceStartup.ToString("F1", CultureInfo.InvariantCulture)
+                    + " crawlerAlive=" + bossIntroBlobulordClientCrawlers.Exists(
+                        delegate (BossIntroBlobulordCrawler row) { return row.alive; })
+                    + " live=" + BossIntroBlobulordLiveEnemies()
+                    + " due=" + BossIntroBlobulordCaptureDue());
+                if (BossIntroBlobulordCaptureDue())
+                    yield return StartCoroutine(CaptureBossIntroBlobulordInFire("client-death"));
+            }
             if (BossIntroBlobulordCaptureDue())
                 yield return StartCoroutine(CaptureBossIntroBlobulordInFire("exit"));
             // The rest of the window is spent with the real objects alive, so the sampled frames
@@ -3217,14 +3245,9 @@ public sealed partial class RealPlayProbe
         // 那条 kill 循环扫不到它 —— 实测同一窗客机 crawler `poseFrames=4536`、
         // 活过 root 退休（`root retired frame=2597`），证明它确实没被杀。
         // 把它记成 N/A，而不是「客机没照做」的产品失败。
-        // 注意：`BossIntroBlobulordAllChecks` 里任何 UNOBSERVED 都会让整窗 false，所以 N/A
-        // 不能占用 UNOBSERVED 槽 —— 这条判据对客机不适用，直接不进判据集，事实留在读数里。
-        if (bossIntroBlobulordClientCrawlers.Count > 0)
-            BossIntroBlobulordCheck(true,
-                "PreventAutoKillOnBossDeath is host-side only (its sole reader walks GetActiveEnemies(),"
-                + " which never contains a replica); client crawler alive "
-                + bossIntroBlobulordClientCrawlers.Count + "/" + bossIntroBlobulordClientCrawlers.Count
-                + " and outlived the root, so the N/A is established by the behaviour, not assumed");
+        // 它不单独占一条判据：`BossIntroBlobulordAllChecks` 里任何 UNOBSERVED 都会让整窗 false，
+        // 而 N/A 又不能写成恒真（那等于没有证据）。这条 N/A 的事实就是「crawler 没被那条 kill
+        // 循环带走」，已由下面两条判据直接断言：每只观测到的 crawler 都活着，且活过副本 root 退休。
 
         bossIntroBlobulordGroup = "screenVisible";
         BossIntroBlobulordCheck(bossIntroBlobulordClientScalerFrames > 0
@@ -3658,11 +3681,15 @@ public sealed partial class RealPlayProbe
             "clientReplicaSnapshots", snapshots,
             "clientReplicaSnapshotLimit", BossIntroBlobulordMaximumReplicaSnapshots,
             "clientReplicaSnapshotsDropped", bossIntroBlobulordReplicaSnapshotsDropped,
-            "clientReplicaBound", bossIntroBlobulordReplicaActor != null,
+            // #81：这两个字段原来是 `ReplicaActor != null` / `ReplicaDeath != null`，读的是**评估时刻**的
+            // 活对象。客机副本在演出结束时随 root 一起退休，到评估时早已是 Unity 伪造 null，于是明明在
+            // `BindFrame=1537` 绑过的副本被判成没绑。与上面的判据同一口径，改读绑定点的快照。
+            "clientReplicaBound", bossIntroBlobulordReplicaBindFrame >= 0
+                && !String.IsNullOrEmpty(bossIntroBlobulordReplicaEntry),
             "clientReplicaEntry", bossIntroBlobulordReplicaEntry,
             "clientReplicaBindFrame", bossIntroBlobulordReplicaBindFrame,
             "clientReplicaBindSeconds", bossIntroBlobulordReplicaBindSeconds,
-            "clientReplicaController", bossIntroBlobulordReplicaDeath != null,
+            "clientReplicaController", bossIntroBlobulordReplicaHadDeathController,
             "clientReplicaFinalScale", bossIntroBlobulordReplicaFinalScale,
             "clientReplicaExplosionCount", bossIntroBlobulordReplicaExplosionCount,
             "clientReplicaExplosionPrefabs", bossIntroBlobulordReplicaExplosionPrefabs,

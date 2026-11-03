@@ -264,8 +264,13 @@ try{
     if(@($b.clientCrawlerRows).Count -ne 1){
         throw "The client's own replay produced $(@($b.clientCrawlerRows).Count) crawler row(s) instead of 1; see the productGaps/uncovered entries."}
     $clientCrawler=@($b.clientCrawlerRows)[0]
-    if(-not $clientCrawler.alive -or -not $clientCrawler.preventAutoKillOnBossDeath){
-        throw "The client crawler was not alive with PreventAutoKillOnBossDeath set (alive=$($clientCrawler.alive))."}
+    # `PreventAutoKillOnBossDeath` 是主机侧标志，客机上不适用：它唯一的读取方
+    # `decompiled/BossKillCam.cs:291` 遍历 `currentRoom.GetActiveEnemies()` 击杀没设该标志的敌人；
+    # 客机副本不经过 `ConfigureOnPlacement`，从不进房间活跃表（本窗 `roomActive=0`），
+    # 那条 kill 循环扫不到它。客机 crawler 未设该标志是**正确的**，不是缺陷。
+    # 客机的等价事实是它确实没被杀，由下面的活体帧数与「活过副本 root 退休」承担。
+    if(-not $clientCrawler.alive){
+        throw "The client's own crawler was not alive (alive=$($clientCrawler.alive))."}
     if([int]$clientCrawler.poseFrames -lt 1){throw 'The client crawler was never sampled as a live object.'}
     if([int]$clientCrawler.onScreenSamples -lt 1){throw 'The client crawler was never projected inside the camera viewport.'}
     if([int]$b.clientRootRetiredFrame -lt 0 -or $b.clientCrawlerOutlivedRoot -ne $true){
