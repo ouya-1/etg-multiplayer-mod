@@ -428,6 +428,21 @@ public sealed partial class RealPlayProbe
             }
             yield return Barrier("mineflayer-trail-done");
 
+            // ---- S4 具名 VFX：驱动 ShootBehavior 播 Tell/Fire 剪辑，触发动画帧的 eventVfx
+            //      （三个池 poof/bong/shoot 唯一的生产路径），两端各读一次实际池对象。
+            MineflayerEnterStage("shoot-vfx");
+            if (role == "A")
+            {
+                yield return StartCoroutine(MineflayerRunShootRound("Spiral Bong", 12f));
+                yield return StartCoroutine(MineflayerRunShootRound("Shoot", 12f));
+            }
+            else
+            {
+                float clientVfxDeadline = Time.realtimeSinceStartup + 26f;
+                while (Time.realtimeSinceStartup < clientVfxDeadline) yield return null;
+            }
+            yield return Barrier("mineflayer-shoot-vfx-done");
+
             mineflayerPlayerDown = player == null || player.healthHaver == null || !player.healthHaver.IsAlive;
             if (mineflayerPlayerDown) MineflayerHarness("玩家在窗口内倒地（INVALID(player-down)）");
             MineflayerEnterStage("evaluate");

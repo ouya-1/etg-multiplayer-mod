@@ -174,6 +174,9 @@ public sealed partial class RealPlayProbe
 
     private readonly List<MineflayerBellRow> mineflayerBells = new List<MineflayerBellRow>();
     private readonly List<MineflayerVfxRow> mineflayerVfx = new List<MineflayerVfxRow>();
+    // #87「粒子/材质」：驱动 ShootBehavior 的轮次记录（每轮播哪个剪辑、走了多少帧、有没有问题）。
+    private readonly List<Dictionary<string, object>> mineflayerShootRounds = new List<Dictionary<string, object>>();
+    private string mineflayerShootProblem;
     private readonly List<MineflayerMineRow> mineflayerMines = new List<MineflayerMineRow>();
     private readonly List<MineflayerRingRow> mineflayerRings = new List<MineflayerRingRow>();
     private readonly List<MineflayerCaptureRow> mineflayerCaptures = new List<MineflayerCaptureRow>();
@@ -270,10 +273,163 @@ public sealed partial class RealPlayProbe
         return result;
     }
 
+    // #87：驱动一次 `ShootBehavior`，让它的 Tell/Fire 剪辑真的播出来 —— 那是三个具名
+    // VFX 池唯一的触发路径（`tk2dSpriteAnimator.cs:963-969` 的帧事件）。
+    // 与 shell game 同一套泵法：Init/Start → Update → ContinuousUpdate → EndContinuousUpdate。
+    // 不自己播动画、不调 PlayVfx、不造弹；弹幕由 behavior 自己的 BulletScript 负责。
+    private IEnumerator MineflayerRunShootRound(string nickname, float seconds)
+    {
+        ShootBehavior shoot = MineflayerShootOf(mineflayerActor, nickname);
+        Dictionary<string, object> round = ChancebulonObject("nickname", nickname,
+            "found", shoot != null, "updateResult", "-", "frames", 0, "finished", false,
+            "problem", "-", "vfxBefore", MineflayerNamedVfxPlays(), "vfxAfter", -1);        mineflayerShootRounds.Add(round);
+        if (shoot == null)
+        {
+            round["problem"] = "no ShootBehavior nicknamed " + nickname;
+            yield break;
+        }
+        try
+        {
+            shoot.Init(mineflayerActor.gameObject, mineflayerActor, mineflayerActor.aiShooter);
+            shoot.Start();
+        }        catch (Exception error)
+        {
+            round["problem"] = "Init/Start threw: " + error.Message;
+            mineflayerShootProblem = nickname + ": " + error.Message;
+            yield break;
+        }
+        float deadline = Time.realtimeSinceStartup + seconds;
+        int frames = 0;
+        bool continuous = false;
+        // #87：`ShootBehavior.Update()` 的 `:325` 查的是 **`m_behaviorSpeculator.TargetRigidbody`**
+        // （`decompiled/ShootBehavior.cs:325`），而那个属性转发到 speculator 自己的 `m_aiActor`
+        // （`decompiled/BehaviorSpeculator.cs:219-232`）。`m_aiActor` 只在
+        // `BehaviorSpeculator.Start()`（`:280-283`）里赋值；夹具 spawn 后立刻把 speculator
+        // 关掉（`RealPlayBossPresentationMineflayerDrive.cs:292`），Start 没跑 ⇒ `m_aiActor` 为 null
+        // ⇒ 那里恒返回 Continue，`TellAnimation` 永远播不出来。
+        //
+        // 这与 `IsReady()` 用的是**另一个**字段（`BehaviorBase.m_aiActor`，由行为自己的
+        // `Init` 设）——所以会出现「`IsReady()` 读 true、`Update()` 却按无目标早退」的矛盾。
+        // 窗口 `native87shoot6` 的 `ready=True targetRigidbody=True 但 Update=Continue 725 帧` 就是它。
+        //
+        // 补这一处：只把 speculator 缺的那个引用补上，不跑它的整段 Start（那段会订阅死亡事件、
+        // 设朝向、起行为树）。这是夹具在补自己的接线，不是改产品。
+        FieldInfo specActor = typeof(BehaviorSpeculator).GetField("m_aiActor",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        if (specActor != null && specActor.GetValue(mineflayerActor.behaviorSpeculator) == null)
+        {
+            specActor.SetValue(mineflayerActor.behaviorSpeculator, mineflayerActor);
+            round["speculatorActorRepaired"] = true;
+        }
+        // #87：`IsReady()` 是这道门（`ShootBehavior.Update` 的 `:321`）。第一次进去之前
+        // 把它的输入读数记下来 —— 直接问「为什么没过」比反复试错省窗口。
+        round["ready"] = shoot.IsReady();
+        round["targetRigidbody"] = mineflayerActor.TargetRigidbody != null;
+        round["requiresTarget"] = shoot.RequiresTarget;
+        round["actorHealthPct"] = mineflayerActor.healthHaver == null
+            ? -1f : mineflayerActor.healthHaver.GetCurrentHealthPercentage();
+        // `IsReady()` 外部读到 true、`Update()` 内部却像 false 时，只能逐条把它的输入摊开。
+        // 这几个字段都是 public（prefab 值），读它们不改变任何状态。
+        round["gateRange"] = shoot.Range;
+        round["gateMinRange"] = shoot.MinRange;
+        round["gateGroupName"] = shoot.GroupName ?? "-";
+        round["gateGroupCooldown"] = string.IsNullOrEmpty(shoot.GroupName)
+            ? -1f : mineflayerActor.behaviorSpeculator.GetGroupCooldownTimer(shoot.GroupName);
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            try
+            {
+                shoot.SetDeltaTime(Time.deltaTime);
+                shoot.Upkeep();
+                if (!continuous)
+                {
+                    // #87：`IsReady()` 与 `Update()` 必须**同一帧**读，否则两者矛盾时无法归因。
+                    round["readyAtUpdate"] = shoot.IsReady();
+                    BehaviorResult started = shoot.Update();
+                    round["updateResult"] = started.ToString();
+                    continuous = started == BehaviorResult.RunContinuous
+                        || started == BehaviorResult.RunContinuousInClass;
+                    if (!continuous)
+                    {
+                        // 没进连续段就只能是一帧一判，保持泵到超时，别秒退——
+                        // 冷却/距离这类条件本来就会在后续帧变化。
+                        // 注意字典索引器在键不存在时**抛 KeyNotFoundException**（第一版就是这里崩的，
+                        // 栈顶落在本方法里，看起来像产品的异常）。用 TryGetValue。
+                        object seen;
+                        int count = round.TryGetValue("continueFrames", out seen) ? Convert.ToInt32(seen) : 0;
+                        round["continueFrames"] = count + 1;
+                    }
+                }
+                else
+                {
+                    ContinuousBehaviorResult step = shoot.ContinuousUpdate();
+                    frames++;
+                    if (step != ContinuousBehaviorResult.Continue)
+                    {
+                        round["finished"] = true;
+                        break;
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                // #87：只记 Message 会把「哪个调用点的哪个键」丢掉，这轮就是靠完整栈才定位的。
+                round["problem"] = "Update/ContinuousUpdate threw: " + error;
+                mineflayerShootProblem = nickname + ": " + error;
+                break;
+            }
+            yield return null;
+        }
+        try { shoot.EndContinuousUpdate(); }
+        catch (Exception error) { round["problem"] = "EndContinuousUpdate threw: " + error.Message; }
+        round["frames"] = frames;
+        round["vfxAfter"] = MineflayerNamedVfxPlays();
+        // 收尾给帧事件播出来的池对象一点时间落地，否则读数会停在 0。
+        float settle = Time.realtimeSinceStartup + 1.5f;
+        while (Time.realtimeSinceStartup < settle) yield return null;
+        Log("MINEFLAYER-SHOOT nick=" + nickname + " frames=" + frames
+            + " result=" + round["updateResult"] + " vfxBefore=" + round["vfxBefore"]
+            + " vfxAfter=" + round["vfxAfter"] + " problem=" + round["problem"]);
+    }
+
+    private int MineflayerNamedVfxPlays()
+    {
+        int total = 0;
+        for (int i = 0; i < mineflayerVfx.Count; i++) total += mineflayerVfx[i].plays;
+        return total;
+    }
+
     private static MineFlayerShellGameBehavior MineflayerShellOf(AIActor actor)
     {
         if (actor == null || actor.behaviorSpeculator == null) return null;
         return MineflayerFindBehavior<MineFlayerShellGameBehavior>(actor.behaviorSpeculator.AttackBehaviors);
+    }
+
+    // #87「粒子/材质」：三个具名 VFX 池（poof/bong/shoot）只由**动画帧事件**触发，
+    // 而播这些剪辑的是 `ShootBehavior`（prefab 直读：`Spiral Bong` 的 TellAnimation=bong、
+    // `Shoot` 的 TellAnimation=shoot、`Mines (Circle)` 的 FireAnimation=spin）。
+    // 夹具此前只驱动 shell game，从不播这三个剪辑 ⇒ `eventVfx` 一次都不触发
+    // （窗口 `native87vfx1` 两端 plays=0 就是这件事）。
+    //
+    // 按昵称挑这几个行为：不按数组下标、不按类型（五个全是 `ShootBehavior`）。
+    // 昵称不在 `ShootBehavior` 上，而在 `AttackBehaviorGroup.AttackGroupItem.NickName`
+    // （`decompiled/AttackBehaviorGroup.cs:9-16`）——prefab 里那层就是 group，
+    // 所以必须走 group 的 item 列表，不能在 `AttackBehaviors` 顶层按属性找。
+    private static ShootBehavior MineflayerShootOf(AIActor actor, string nickname)
+    {
+        if (actor == null || actor.behaviorSpeculator == null) return null;
+        foreach (AttackBehaviorBase behavior in actor.behaviorSpeculator.AttackBehaviors)
+        {
+            AttackBehaviorGroup group = behavior as AttackBehaviorGroup;
+            if (group == null || group.AttackBehaviors == null) continue;
+            foreach (AttackBehaviorGroup.AttackGroupItem item in group.AttackBehaviors)
+            {
+                if (item == null || item.Behavior == null) continue;
+                if (!string.Equals(item.NickName, nickname, StringComparison.Ordinal)) continue;
+                return item.Behavior as ShootBehavior;
+            }
+        }
+        return null;
     }
 
     private static bool MineflayerBankHasBounce(AIActor actor)
@@ -1440,7 +1596,9 @@ public sealed partial class RealPlayProbe
                                 "plays", row.plays, "stops", row.stops, "maxLive", row.maxLive,
                                 "firstLiveFrame", row.firstLiveFrame);
                         })),
-                    "poolCount", mineflayerVfx.Count),
+                    "poolCount", mineflayerVfx.Count,
+                    "shootRounds", new List<Dictionary<string, object>>(mineflayerShootRounds),
+                    "shootProblem", mineflayerShootProblem ?? "-"),
                 "preconditions", ChancebulonObject("prefabShapeOk", mineflayerPrefabShapeOk,
                     "mineScriptFired", mineflayerMineScriptFired, "mineBullets", mineflayerMineBullets,
                     "trailScriptFired", mineflayerTrailScriptFired, "trailBullets", mineflayerTrailBullets,
