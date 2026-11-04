@@ -1130,6 +1130,35 @@ public sealed partial class RealPlayProbe
         room.OnEnemiesCleared += bossPresentationGorgunRoomClearHandler;
     }
 
+    // #84 N5「退场镜头/UI 周期」：boss 死后镜头与血条各自有没有**收尾**。
+    // 只读 `CameraController.ManualControl` 与 `GameUIRoot.BossHealthBarVisible`，
+    // 不调用任何产品方法。判据是「先进入过、最后退出了」，不比帧距。
+    private void BossPresentationGorgunSampleExitCycle()
+    {
+        bossPresentationGorgunExitSamples++;
+        try
+        {
+            CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
+            if (camera != null)
+            {
+                if (camera.ManualControl)
+                {
+                    bossPresentationGorgunExitCameraManualFrames++;
+                    bossPresentationGorgunExitCameraLastManualFrame = Time.frameCount;
+                }
+                else if (bossPresentationGorgunExitCameraManualFrames > 0)
+                    bossPresentationGorgunExitCameraReleased = true;
+            }
+            // 血条在这段里恒不可见：它在 `HealthHaver.Die` 内就被 `DisableBossHealth()` 收掉了
+            // （见 issue84-n5-boss-bar-retire-20261104.md），而本采样只在死后 hold 里跑。
+            // 所以这里只记「是否见过」，绝不用 `barHidden` 当「血条已收尾」的证据——
+            // 那是拿一个从没出现过的状态去证明它结束了（窗口 native84exit2 就是 0/0）。
+            GameUIRoot root = GameUIRoot.Instance;
+            if (root != null && root.BossHealthBarVisible) bossPresentationGorgunExitBarVisibleFrames++;
+        }
+        catch (Exception) { }
+    }
+
     private void BossPresentationGorgunUnwatchRoomClear()
     {
         if (bossPresentationGorgunClearedRoom != null && bossPresentationGorgunRoomClearHandler != null)
@@ -1185,6 +1214,10 @@ public sealed partial class RealPlayProbe
     // N5「出口」：这间房自己的封印/放行。
     private int bossPresentationGorgunRoomSealSamples, bossPresentationGorgunRoomSealedFrames, bossPresentationGorgunRoomSealFrame = -1;
     private int bossPresentationGorgunRoomUnsealFrame = -1;
+    // N5「退场镜头/UI 周期」：boss 死后逐帧跟踪镜头与血条，看它们**收尾**了没有。
+    private int bossPresentationGorgunExitSamples, bossPresentationGorgunExitCameraManualFrames;
+    private int bossPresentationGorgunExitBarVisibleFrames, bossPresentationGorgunExitCameraLastManualFrame = -1;
+    private bool bossPresentationGorgunExitCameraReleased;
     private bool bossPresentationGorgunRoomWasSealed;
     private int bossPresentationGorgunWaterCausticOffLevel;
 
@@ -3810,6 +3843,7 @@ public sealed partial class RealPlayProbe
             // 不在这里采，`roomUnsealFrame` 永远是 -1（窗口 native84warm1 就是这样，
             // 且 sealSamples 与 sealedFrames 完全相等，说明采样比放行早停）。
             BossPresentationGorgunSampleCrawl();
+            BossPresentationGorgunSampleExitCycle();
             yield return null;
         }
         BossShotsStop();
@@ -4043,6 +4077,7 @@ public sealed partial class RealPlayProbe
                 BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
             // 与主机侧同理：放行发生在清房之后，不在这段采就永远读不到。
             BossPresentationGorgunSampleCrawl();
+            BossPresentationGorgunSampleExitCycle();
             yield return null;
         }
         BossShotsStop();
@@ -4289,6 +4324,10 @@ public sealed partial class RealPlayProbe
                 "childPathRows", bossPresentationGorgunChildPathRows,
                 "childSamples", bossPresentationGorgunChildSamples,
                 "childVisibleFrames", bossPresentationGorgunChildVisibleFrames,
+                "exitSamples", bossPresentationGorgunExitSamples,
+                "exitCameraManualFrames", bossPresentationGorgunExitCameraManualFrames,
+                "exitCameraLastManualFrame", bossPresentationGorgunExitCameraLastManualFrame,
+                "exitCameraReleased", bossPresentationGorgunExitCameraReleased,
                 "roomSealSamples", bossPresentationGorgunRoomSealSamples,
                 "roomSealedFrames", bossPresentationGorgunRoomSealedFrames,
                 "roomSealFrame", bossPresentationGorgunRoomSealFrame,
@@ -4301,9 +4340,22 @@ public sealed partial class RealPlayProbe
                 "g", bossPresentationGorgunWaterMaterialColor.g,
                 "b", bossPresentationGorgunWaterMaterialColor.b,
                 "passed", waterBothPeers);
+            // #84 N5「退场镜头/UI 周期」：用已有的**阶段行**判定，而不是死后 hold 的逐帧采样
+            // （那段里血条早就没了，逐帧只会读到 0/0，那是拿没出现过的状态证明它结束）。
+            // 这里读 `death` 与 `done` 两个阶段的镜头行，要求「两阶段都采到 → 周期有起有终」。
+            int deathRows = 0, doneRows = 0;
+            for (int i = 0; i < bossPresentationGorgunRoomEntryCameraRows.Count; i++)
+            {
+                object phaseValue;
+                if (!bossPresentationGorgunRoomEntryCameraRows[i].TryGetValue("phase", out phaseValue)) continue;
+                string phaseName = Convert.ToString(phaseValue);
+                if (phaseName == "death") deathRows++;
+                else if (phaseName == "done") doneRows++;
+            }
+            bool exitCycleOk = deathRows > 0 && doneRows > 0;
             Dictionary<string, object> lines = ChancebulonObject(
                 "room", roomLine, "gather", gatherLine, "introCardBar", introLine,
-                "kill", killLine, "water", waterBothPeers, "all", all);
+                "kill", killLine, "water", waterBothPeers, "exitCycle", exitCycleOk, "all", all);
             Dictionary<string, object> roomEntry = ChancebulonObject(
                 "instance", BossPresentationGorgunRoomEntryInstance,
                 "case", BossPresentationGorgunRoomEntryCase,

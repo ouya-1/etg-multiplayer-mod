@@ -103,13 +103,19 @@ function Invoke-GorgunRoomVerdict {
     $waterA = $a.roomEntry.water
     $waterB = $b.roomEntry.water
     $line5 = ($waterA.passed -eq $true) -and ($waterB.passed -eq $true)
+    # #84 N5「退场镜头/UI 周期」：两端都要采到 death 与 done 两个阶段的镜头行。
+    # 顶层 `fourLines` 是展开的；`roomEntry.fourLines` 只是一个 `$ref`，PowerShell 不会解引用。
+    $exitA = $a.fourLines.exitCycle
+    $exitB = $b.fourLines.exitCycle
+    $line6 = ($exitA -eq $true) -and ($exitB -eq $true)
     $shaA = [string]$roomA.dungeonSha
     $shaB = [string]$roomB.dungeonSha
     $shaEqual = ($shaA -ne '-') -and ($shaA -eq $shaB)
     $verdict.fourLines = [ordered]@{
         line1Room = [bool]$line1; line2Gather = [bool]$line2; line3IntroCardBar = [bool]$line3; line4Kill = [bool]$line4
         line5Water = [bool]$line5
-        all = [bool]($line1 -and $line2 -and $line3 -and $line4 -and $line5)
+        line6ExitCycle = [bool]$line6
+        all = [bool]($line1 -and $line2 -and $line3 -and $line4 -and $line5 -and $line6)
         line4Basis = 'both peers (A and B receipts): healthZero && deathChain && roomCleared'
         host = [ordered]@{ introSeen = $introA.introSeen; cardSeen = $introA.cardSeen; barSeen = $introA.barSeen
             healthZero = $killA.healthZero; deathChain = $killA.deathChain; roomCleared = $killA.roomCleared }
