@@ -108,4 +108,31 @@ cycle-2  lease=685  hostFlag=1134  followRows=688  bad=0  max=0.356  tol=0.5  re
 - 产品改动只有 `src/EtgMultiplayerBosses.cs` 一个文件；`frame.flags`、既有 wire 布局、
   `ProtocolRevision` 均未改。
 - 结论来自两个真实 `EtG.exe` 的两个独立周期，不是离线替身。
-- 静态核验另记，见票面。
+
+## 九、静态核验（四条，逐条给证据）
+
+独立核验代理未回传结论，本节由编排方自己逐条核对，**不是**独立第三方核验。
+
+1. **`packet[5]` 在 0x70 上确实无人使用**：
+   `src/EtgMultiplayerMod.cs:6637` 的 `MsgBossState` 形状校验只读
+   `data.Length` / `data[6]` / `data[7]`，**不读 `data[5]`**；
+   `EnvelopeCodec.Write`（`src/EtgMultiplayerProtocol.cs:990-1007`）把 inner 逐字节复制到
+   `packet[EnvelopeSize..]`，不碰 `inner[5]`。`data[5] == 0` 的检查在
+   `MsgReject`（`:6593`）与 `MsgRoster`（`:6599`）上，是各自消息类型，不共享。
+2. **不会把镜头永久卡在手动**：终窗收据 `native91lease13` cycle-1 B 的最后一行
+   `camera.rows` 是 `manualControl=False`（frame 3006），645 行里 345 行为真 ——
+   租约退出后确实还回去了。该窗口 `BOSS-CAMERA-LEASE release` 出现两次。
+3. **`want` 为真时 `frame == null` 的提前返回不会把租约冻住**：
+   该 `return` 只在 `want` 为真时可达，而 `want` 为真意味着「应当继续持有」；
+   释放分支在下一个 `if (!bossCameraLeaseApplied) return;` 之后，只有 `want` 为假才到达。
+   `native91lease11` 的 445 帧冻结正是**修复前**这条提前返回还会掉进释放分支造成的。
+4. **`OverridePosition` 不存在 1/32 偏移双加**：
+   `decompiled/CameraController.cs:209-215` 的 `PLATFORM_CAMERA_OFFSET` 在 D3D11 下是
+   `Vector3.zero`；且与同一文件里已经验证过的入场路径
+   （`src/EtgMultiplayerBosses.cs:832`，`running.camera.ToVector3ZUp(-10f)`）写法完全相同。
+
+## 十、边界（补）
+
+- 上述第 1–4 条是本轮**编排方自核**；按规则「静态核验不当测试通过」，
+  它们支撑的是「改动没有踩到既有通道」这一类结构性判断，
+  产品行为本身仍以两个真实窗口的读数为准。
