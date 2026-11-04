@@ -141,8 +141,15 @@ PIT attributes-after  pit-A ownerless=0 curse=0 guns=1 passives=2 actives=1
 
 pit-D（客机当受害者）在**同一窗口**里没走完：D 本端日志确有
 `Player DOWN slot=3 death=1`（`downedFrames767`，`dstrm=1` 也已发出），
-但 **20 秒内主机的 `coopLives[3]` 一直是未倒地**，于是救起段超时。
-这是**客机倒地上报到权威端的时延**问题，与本票的复位逻辑无关（复位代码根本没被执行到）。
+但 **20 秒内主机日志里从未出现 slot=3 的倒地**，于是救起段超时。
+
+已排除「夹具自己丢包」这个解释：lifecycle 夹具确有一条故意丢第一条 `0x34` 的钩子
+（`tests/FourPlayerLifecycleScenario.cs:338-343`），但 r12 四份 `player.log` 里
+**没有任何一端打出 `TEST DROP first native death report`**，`lifecycleSilent` /
+`LIFECYCLE silence armed` 也都是 0 条 —— 那两个钩子这一轮根本没生效。
+
+因此这是**客机倒地传播到权威端**这一跳的缺口。它与本票修法无关：复位代码在救起时才执行，
+而救起段从未开始。该缺口不在本票范围内，本节只留证，不在此修复。
 按票面口径：**A4 记「主机侧已验收、客机侧缺证」**，不整条勾。
 
 ### 仍然不勾
