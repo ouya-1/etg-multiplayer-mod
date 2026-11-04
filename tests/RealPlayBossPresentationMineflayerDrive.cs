@@ -19,7 +19,45 @@ public sealed partial class RealPlayProbe
         mineflayerMotion = string.Equals(Arg("-etgm-projectile-observation"), "Motion", StringComparison.OrdinalIgnoreCase);
         // 本驱动不从 Harmony 钩子取数：铃铛/地雷/拖尾都读产品自己的表（enemyStates/bossChildren/
         // mineFlayerTrailCaptures/mineFlayerTrailStreams）与原版行为/脚本自己的字段。
-        Log("MINEFLAYER-DIAGNOSTICS installed role=" + role + " motion=" + mineflayerMotion);
+        //
+        // 唯一例外：#87「粒子/材质」。具名 VFX 池的存活对象数**在那里读不到**——
+        // 窗口 `native87shoot8` 里行为跑了 218/348 帧 `RunContinuous`，三个池却全程
+        // `plays=0/maxLive=0`。要分清「帧事件没到」与「池 spawn 了但计数方式不对」，
+        // 只能观测 `AIAnimator.PlayVfx` 这个**调用点**本身。它是只读 postfix，不改任何状态。
+        try
+        {
+            System.Reflection.MethodInfo play = typeof(AIAnimator).GetMethod("PlayVfx",
+                new Type[] { typeof(string), typeof(Vector2?), typeof(Vector2?), typeof(Vector2?) });
+            if (play == null)
+            {
+                mineflayerVfxPatchProblem = "AIAnimator.PlayVfx(string,Vector2?,Vector2?,Vector2?) not found";
+            }
+            else
+            {
+                observation.Patch(play, postfix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "MineflayerPlayVfxPostfix"));
+                mineflayerVfxPatchInstalled = true;
+            }
+        }
+        catch (Exception error) { mineflayerVfxPatchProblem = "PlayVfx patch threw: " + error; }
+        Log("MINEFLAYER-DIAGNOSTICS installed role=" + role + " motion=" + mineflayerMotion
+            + " vfxPatch=" + mineflayerVfxPatchInstalled + " problem=" + (mineflayerVfxPatchProblem ?? "-"));
+    }
+
+    // 只读：记录原版的每一次具名 VFX 调用。按名字计数，另存前若干条的帧号，
+    // 便于和 `MineflayerRunShootRound` 的帧区间对齐。
+    public static void MineflayerPlayVfxPostfix(AIAnimator __instance, string name)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.MineflayerMode || !probe.mineflayerRunning) return;
+        if (__instance == null || string.IsNullOrEmpty(name)) return;
+        probe.mineflayerVfxCalls++;
+        if (probe.mineflayerVfxCallNames.Count < 16 && !probe.mineflayerVfxCallNames.Contains(name))
+            probe.mineflayerVfxCallNames.Add(name);
+        int seen;
+        probe.mineflayerVfxCallCounts.TryGetValue(name, out seen);
+        probe.mineflayerVfxCallCounts[name] = seen + 1;
+        if (probe.mineflayerVfxCallFrames.Count < 64)
+            probe.mineflayerVfxCallFrames.Add(ChancebulonObject("name", name, "frame", Time.frameCount));
     }
 
     // ---------------------------------------------------------------- 原版脚本（真实 AIBulletBank）

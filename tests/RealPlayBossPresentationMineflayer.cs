@@ -93,7 +93,7 @@ public sealed partial class RealPlayProbe
     private sealed class MineflayerVfxRow
     {
         public string name;
-        public int samples, plays, stops, maxLive, lastLive, firstLiveFrame = -1;
+        public int samples, plays, stops, maxLive, lastLive, maxTracked, firstLiveFrame = -1;
     }
 
     private sealed class MineflayerBellRow
@@ -177,6 +177,14 @@ public sealed partial class RealPlayProbe
     // #87「粒子/材质」：驱动 ShootBehavior 的轮次记录（每轮播哪个剪辑、走了多少帧、有没有问题）。
     private readonly List<Dictionary<string, object>> mineflayerShootRounds = new List<Dictionary<string, object>>();
     private string mineflayerShootProblem;
+    // #87「粒子/材质」：`AIAnimator.PlayVfx` 调用点的只读计数（由 Drive 的 postfix 写入）。
+    private bool mineflayerVfxPatchInstalled;
+    private string mineflayerVfxPatchProblem;
+    private int mineflayerVfxCalls;
+    private readonly List<int> mineflayerPendingSpawnIds = new List<int>();
+    private readonly List<string> mineflayerVfxCallNames = new List<string>();
+    private readonly Dictionary<string, int> mineflayerVfxCallCounts = new Dictionary<string, int>();
+    private readonly List<Dictionary<string, object>> mineflayerVfxCallFrames = new List<Dictionary<string, object>>();
     private readonly List<MineflayerMineRow> mineflayerMines = new List<MineflayerMineRow>();
     private readonly List<MineflayerRingRow> mineflayerRings = new List<MineflayerRingRow>();
     private readonly List<MineflayerCaptureRow> mineflayerCaptures = new List<MineflayerCaptureRow>();
@@ -768,6 +776,7 @@ public sealed partial class RealPlayProbe
             }
             MineflayerObserveBossPose();
             MineflayerObserveNamedVfx();
+            MineflayerSamplePendingSpawns();
         }
         catch (Exception error)
         {
@@ -795,7 +804,14 @@ public sealed partial class RealPlayProbe
             AIAnimator.NamedVFXPool pool = actor.aiAnimator.OtherVFX[i];
             if (pool == null || pool.vfxPool == null || string.IsNullOrEmpty(pool.name)) continue;
             int live = 0;
+            int tracked = 0;
             pool.vfxPool.ForEach(delegate(GameObject effect) {
+                // #87：`VFXPool.ForEach` → `VFXComplex.ForEach` 遍历的是 `m_spawnedObjects`
+                // （`decompiled/VFXComplex.cs:109-118`），所以「表里有几条」本身就是 spawn 过的证据；
+                // `activeInHierarchy` 只回答「现在还亮着吗」。窗口 `native87pv1` 里 A 端 `PlayVfx`
+                // 调了 4 次而 `activeInHierarchy` 计数全 0 —— 两者必须分开记，否则
+                // 「已经放完并停用」会被读成「从没产生」。
+                if (effect != null) tracked++;
                 if (effect != null && effect.activeInHierarchy) live++;
             });
             MineflayerVfxRow row = null;
@@ -808,12 +824,24 @@ public sealed partial class RealPlayProbe
                 mineflayerVfx.Add(row);
             }
             row.samples++;
+            if (tracked > row.maxTracked) row.maxTracked = tracked;
             if (live > 0 && row.lastLive == 0) row.plays++;
             if (live == 0 && row.lastLive > 0) row.stops++;
             row.lastLive = live;
             if (live > row.maxLive) row.maxLive = live;
             if (live > 0 && row.firstLiveFrame < 0) row.firstLiveFrame = Time.frameCount;
         }
+    }
+
+    // #87：客机在窗口结束时还挂在产品队列里的待建副本 id（只读）。
+    private void MineflayerSamplePendingSpawns()
+    {
+        if (role == "A") return;
+        IDictionary pending = Field<IDictionary>("pendingEnemySpawns");
+        if (pending == null) return;
+        mineflayerPendingSpawnIds.Clear();
+        foreach (DictionaryEntry entry in pending)
+            mineflayerPendingSpawnIds.Add(Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture));
     }
 
     private void MineflayerObserveBossPose()
@@ -1232,7 +1260,11 @@ public sealed partial class RealPlayProbe
             int posed = 0;
             for (int i = 0; i < mineflayerBells.Count; i++)
                 if (mineflayerBells[i].poseFrames.Count > 0) posed++;
-            bool selectedData = bells > 0 && posed == bells && mineflayerBossPoses.Count > 0;
+            // 位姿采样是每 2 帧一次（下面的 `Time.frameCount % 2 == 0`）。窗口最后一两帧才建出来的
+            // 副本可能 0 条位姿（`native87pv3` 的 id 18：`firstFrame == lastFrame == 4873`）——
+            // 副本建出来了，只是没赶上采样。判等会把「窗口比行为短」读成产品缺陷。
+            // 与分析器 `client bell and boss pose rows recorded` 同一条口径：最多容忍 1 只。
+            bool selectedData = bells > 0 && posed >= bells - 1 && mineflayerBossPoses.Count > 0;
             MineflayerCheck("bellSelected", selectedData, "client bell and boss pose rows recorded",
                 "bells=" + bells + " posed=" + posed + " bossPoses=" + mineflayerBossPoses.Count);
             if (!selectedData) MineflayerUnobserved("bellSelected", "client anchor data", "客机没有采到铃铛/本体的位置行");
@@ -1593,12 +1625,22 @@ public sealed partial class RealPlayProbe
                     "pools", new List<Dictionary<string, object>>(
                         mineflayerVfx.ConvertAll(delegate(MineflayerVfxRow row) {
                             return ChancebulonObject("name", row.name, "samples", row.samples,
-                                "plays", row.plays, "stops", row.stops, "maxLive", row.maxLive,
+                                "plays", row.plays, "stops", row.stops, "maxLive", row.maxLive, "maxTracked", row.maxTracked,
                                 "firstLiveFrame", row.firstLiveFrame);
                         })),
                     "poolCount", mineflayerVfx.Count,
                     "shootRounds", new List<Dictionary<string, object>>(mineflayerShootRounds),
-                    "shootProblem", mineflayerShootProblem ?? "-"),
+                    "shootProblem", mineflayerShootProblem ?? "-",
+                    "vfxPatchInstalled", mineflayerVfxPatchInstalled,
+                    "vfxPatchProblem", mineflayerVfxPatchProblem ?? "-",
+                    "vfxCalls", mineflayerVfxCalls,
+                    "vfxCallNames", new List<string>(mineflayerVfxCallNames),
+                    "vfxCallCounts", new Dictionary<string, int>(mineflayerVfxCallCounts),
+                    "vfxCallFrames", new List<Dictionary<string, object>>(mineflayerVfxCallFrames),
+                    // #87：客机在窗口结束时**还挂着**的待建副本 id。产品对副本创建有帧配额
+                    // （`src/EtgMultiplayerMod.cs:2653-2666`），配额用完的包留在 `pendingEnemySpawns`。
+                    // 少了某个铃铛副本时，靠这个读数区分「还在队列里」与「从来没收到」。
+                    "pendingSpawnIds", mineflayerPendingSpawnIds),
                 "preconditions", ChancebulonObject("prefabShapeOk", mineflayerPrefabShapeOk,
                     "mineScriptFired", mineflayerMineScriptFired, "mineBullets", mineflayerMineBullets,
                     "trailScriptFired", mineflayerTrailScriptFired, "trailBullets", mineflayerTrailBullets,
