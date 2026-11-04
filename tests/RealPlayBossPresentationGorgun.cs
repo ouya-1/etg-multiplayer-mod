@@ -3805,6 +3805,11 @@ public sealed partial class RealPlayProbe
         {
             BossShotsTick(bossPresentationGorgunRoomEntryRoom,
                 BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
+            // 放行就发生在这段 hold 里：上面那个清房循环一看到 `RoomCleared` 就 break，
+            // 而 `UnsealRoom` 要等房间的 `ON_ENEMIES_CLEARED` 事件走完。
+            // 不在这里采，`roomUnsealFrame` 永远是 -1（窗口 native84warm1 就是这样，
+            // 且 sealSamples 与 sealedFrames 完全相等，说明采样比放行早停）。
+            BossPresentationGorgunSampleCrawl();
             yield return null;
         }
         BossShotsStop();
@@ -4036,6 +4041,8 @@ public sealed partial class RealPlayProbe
         {
             BossShotsTick(bossPresentationGorgunRoomEntryRoom,
                 BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
+            // 与主机侧同理：放行发生在清房之后，不在这段采就永远读不到。
+            BossPresentationGorgunSampleCrawl();
             yield return null;
         }
         BossShotsStop();
