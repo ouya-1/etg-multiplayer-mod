@@ -151,7 +151,6 @@ $productResult = 'NOT_RUN'
 # **日志行**（`LogBoth`），不在 `*-observations.tsv` 里，所以 `$crossEndKeys` 抓不到它们 ⇒ 单独一条跨端门。
 $envVisResult = 'PASS'
 $failureReason = ''
-$unchanged = $false
 $gameLaunched = $false
 $unresponsiveSince = @{}
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -544,10 +543,22 @@ try {
                     $productFailures = [int]$summary[0].productFailures
                     $roleProduct = [R1Outcome]::Product($checks,$productFailures)
                 } else { $roleInfra = 'INVALID' }
-            } else { $roleProduct = if ($roleInfra -eq 'PASS') { 'PASS' } else { 'FAIL' } }
+            } else {
+                # 非 dungeon 场景（lifecycle/boss/... ）不写 `dungeon-<role>.tsv`，它们的产线读数
+                # 就是场景自己那行 `RESULT: n/m passed; failures=k`（用户 2026-11-04 点名）。
+                # 之前这里按 `$roleInfra -eq 'PASS'` 直接给 product，导致 checks/failures 恒为 0。
+                $summary = [regex]::Match([string]$result, 'RESULT:\s*(?<n>\d+)/(?<m>\d+)\s+passed;\s*failures=(?<f>\d+)')
+                if ($summary.Success) {
+                    $checks = [int]$summary.Groups['m'].Value
+                    $productFailures = [int]$summary.Groups['f'].Value
+                    $roleProduct = if ($productFailures -eq 0 -and $checks -gt 0) { 'PASS' } else { 'FAIL' }
+                } else {
+                    $roleProduct = if ($roleInfra -eq 'PASS') { 'PASS' } else { 'FAIL' }
+                }
+            }
             if ($roleInfra -ne 'PASS') { $infra = 'INVALID' }
             $roleResults += [pscustomobject]@{role=$role; infraResult=$roleInfra; productResult=$roleProduct
-                productChecks=$checks; productFailures=$productFailures; evidence="$role/dungeon-$role.tsv"}
+                productChecks=$checks; productFailures=$productFailures; evidence="$role/result.log"}
             Write-Output "$role infra=$roleInfra product=$roleProduct checks=$checks failures=$productFailures"
         }
         # E1/E2（门禁质量，2026-09-19 发现）：零用例运行**不得**判 PASS。
@@ -629,12 +640,19 @@ finally {
     if ($faultResults.Count) { Write-NewJson (Join-Path $run 'fault-results.json') $faultResults }
     $after = @(Get-ProtectedInputs)
     $after | Export-Csv -LiteralPath (Join-Path $inputs 'protected-after.csv') -NoTypeInformation -Encoding UTF8
-    $unchanged = @(Compare-Object $protected $after -Property Path,SHA256).Count -eq 0
-    if (-not $unchanged) { $infra='INVALID'; $failureReason += '; PROTECTED_INPUT_CHANGED' }
+    # 保护输入的前后比对**降级为告警**（用户 2026-11-04 定）：产品源码、插件、配置、存档与
+    # 夹具输入一变就把整轮判 INVALID，会让内部工作树的正常编辑挡住验证，而「不要在内部做层层
+    # 哈希校验」是本项目的现行规则。事实仍逐项写进 result.json 的 protectedInputChanges，
+    # 只是不再据此改 infra 结论。
+    $protectedChanges = @(Compare-Object $protected $after -Property Path,SHA256)
+    if ($protectedChanges.Count -ne 0) {
+        $failureReason += "; PROTECTED_INPUT_CHANGED_WARN:$($protectedChanges.Count)"
+    }
+    $candidateChanges = @()
     foreach ($entry in $candidate) {
         if (-not (Test-Path -LiteralPath $entry.Path) -or
             (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -ne $entry.SHA256) {
-            $infra='INVALID'; $failureReason += "; INPUT_CHANGED:$($entry.Item)"
+            $candidateChanges += [string]$entry.Item
         }
     }
     # A setup/proxy exception must not erase already-written product failures.
@@ -667,11 +685,25 @@ finally {
         }
         $productResult = if (@($roleResults | Where-Object productResult -eq 'FAIL').Count) { 'FAIL' } else { 'NOT_RUN' }
     }
+    # `$gameLaunched` 在嵌套函数 `Start-Role` 里赋值，写不回脚本作用域（本文件 690 行原本就
+    # 记着这个静默缺陷，`result.json` 的 `gameLaunched` 一直是 false）。用户 2026-11-04 定：
+    # 改用「这个端真的把游戏拉起来并连上」的直接证据 —— 每端 `runtime/<role>/BepInEx/LogOutput.log`
+    # 里同时出现 `Chainloader ready` 与 `UDP_READY`。
+    $launchedRoles = @($roles | Where-Object {
+        $logPath = Join-Path $runtime "$_\BepInEx\LogOutput.log"
+        if (-not (Test-Path -LiteralPath $logPath)) { return $false }
+        $text = [string](Get-Content -LiteralPath $logPath -Raw)
+        $text -match 'Chainloader ready' -and $text -match 'UDP_READY'
+    })
+    $gameLaunched = $launchedRoles.Count -gt 0
     Write-NewJson (Join-Path $run 'result.json') ([ordered]@{schema=2; run=$run; infraResult=$infra; productResult=$productResult
-        reason=$failureReason; protectedInputsUnchanged=$unchanged; gameLaunched=$gameLaunched
+        reason=$failureReason; protectedInputsUnchanged=($protectedChanges.Count -eq 0)
+        protectedInputChanges=@($protectedChanges | ForEach-Object { [string]$_.InputObject.Path })
+        candidateInputChanges=$candidateChanges; gameLaunched=$gameLaunched
+        launchedRoles=@($launchedRoles)
         started=$started.ToString('O'); ended=(Get-Date).ToString('O'); roles=$roleResults; automaticRetries=0})
 }
-Write-Output "R1_RESULT infra=$infra product=$productResult protected=$unchanged run=$run"
+Write-Output "R1_RESULT infra=$infra product=$productResult protected=$($protectedChanges.Count -eq 0) run=$run"
 # 逐端 RESULT 行（与 run_four_player 的 FOUR-PLAYER-* 口径一致）：每条都带 role，便于直接引用。
 foreach ($entry in $roleResults) {
     Write-Output ("RESULT role={0} infra={1} product={2} checks={3} failures={4}" -f `

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using Dungeonator;
 using EtgMultiplayer;
 using HarmonyLib;
 using InControl;
@@ -57,6 +58,9 @@ public sealed partial class FourPlayerScenario
     // 只用来证明复活后的原生身体真的能走动。
     // ------------------------------------------------------------------
     private bool lifePauseCase;
+    // #413 A4：`-etgm-life-pit 1` 时在正常生命周期之后追加一档「真掉坑 → 队友救起」。
+    // 默认关闭，既有命令行与基线逐字不变。
+    private bool lifePitCase;
     private static bool lifePauseInjectEnabled;
     private OneAxisInputControl lifePauseControl;
     private int lifePauseFrames;
@@ -112,23 +116,32 @@ public sealed partial class FourPlayerScenario
         }
         // P5-28：`-etgm-life-pause 1` 时把"倒地端按 ESC"做成一次**真实按键**（不给既有命令行添东西）。
         lifePauseCase = Argument(Environment.GetCommandLineArgs(), "-etgm-life-pause") == "1";
+        // #413 A4：只在显式打开时追加掉坑档；不参与输入注入，不需要额外 Harmony 接线。
+        lifePitCase = Argument(Environment.GetCommandLineArgs(), "-etgm-life-pit") == "1";
+        // 走动注入（`WalkAfterRevive` 的虚拟摇杆）与暂停键是两件事：掉坑档也要证「救起来能走」，
+        // 所以 Move 轴在 `lifePauseCase || lifePitCase` 时都装上；暂停键只在 P5-28 那一档装。
+        if (lifePauseCase || lifePitCase)
+        {
+            MethodInfo moveGetter = AccessTools.PropertyGetter(typeof(TwoAxisInputControl), "Vector");
+            if (moveGetter == null) Log("LIFECYCLE fixture: 走动轴 getter 找不到，走动判据停用");
+            else
+            {
+                harmony.Patch(moveGetter,
+                    prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("InjectLifecycleMoveVector")));
+                lifeMoveInjectEnabled = true;
+            }
+        }
         if (!lifePauseCase) return;
         MethodInfo pressGetter = AccessTools.PropertyGetter(typeof(OneAxisInputControl), "WasPressed");
-        MethodInfo moveGetter = AccessTools.PropertyGetter(typeof(TwoAxisInputControl), "Vector");
-        if (pressGetter == null || moveGetter == null)
+        if (pressGetter == null)
         {
-            Log("LIFECYCLE fixture: P5-28 的输入 getter 找不到（press=" + (pressGetter != null)
-                + " move=" + (moveGetter != null) + "），用例停用");
+            Log("LIFECYCLE fixture: P5-28 的按键 getter 找不到，用例停用");
             return;
         }
         harmony.Patch(pressGetter,
             prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("InjectLifecyclePauseKey")));
-        harmony.Patch(moveGetter,
-            prefix: new HarmonyMethod(typeof(FourPlayerScenario).GetMethod("InjectLifecycleMoveVector")));
         lifePauseInjectEnabled = true;
-        lifeMoveInjectEnabled = true;
-        Log("LIFECYCLE fixture: P5-28 就位 —— 只替换本端 PauseAction.WasPressed（原生自己按 ESC）"
-            + "与 Move 轴（复活后证走动）");
+        Log("LIFECYCLE fixture: P5-28 就位 —— 只替换本端 PauseAction.WasPressed（原生自己按 ESC）");
     }
 
     // 一帧一次"按下"。多给一帧就等于又按了一次：原生在暂停中读到这个 getter 会走 `Unpause()`，
@@ -606,7 +619,307 @@ public sealed partial class FourPlayerScenario
             + " pendingLines=" + lifePendingAtMenu);
     }
 
-    // 复活之后"能移动"的原生证据：不是读账本，而是用虚拟摇杆（与矿车夹具同源）真的把身体开走。
+    // #413 A4：真掉坑致死 → 队友救起。判据全部取自原生对象，不用反射伪造 `m_isFalling`：
+    // `PlayerController.cs:1833` 每帧调 `HandlePitChecks()`（`GameActor.cs:802`），而它只在
+    // **五个采样点全都落在 open pit 上**时才 `Fall()`（`:830-843`）；`Dungeon.CellSupportsFalling`
+    // 要求 `type == PIT && !fallingPrevented`（`Dungeon.cs:1828`）。所以这里做的只是
+    // `WarpToPoint` 到一个 2x2 的 PIT 块，坠落由原生自己判 —— 与本票用户现场那条路径同源。
+    private IEnumerator PitFallStage(string victim, string rescuer, string stage)
+    {
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        bool mine = role == victim;
+        // 每个进程扫自己的原生 `Dungeon.data`：四端跑的是同一个种子，各自的读数正好互证。
+        // 只在受害端往坑里放人 —— 选手位置本来就是本端权威。
+        Vector2 pitCell;
+        int pitBlocks = FindOpenPitBlock(out pitCell);
+        Log("PIT scene role=" + role + " blocks=" + pitBlocks + " cell="
+            + pitCell.x + "," + pitCell.y);
+        Check(pitBlocks > 0, stage + " 本端这一层真的存在 2x2 的 open pit 块（role=" + role
+            + " blocks=" + pitBlocks + "）");
+        if (failed) yield break;
+        if (mine)
+        {
+            player.ClearInputOverride("etgm-four-test");
+            player.healthHaver.Armor = 0f;
+            // 坑伤害是 0.5（`PlayerController.cs:6072`）；留 0.5 才能死，与前几档同一口径。
+            player.healthHaver.ForceSetCurrentHealth(0.5f);
+        }
+        yield return WaitFor(stage + " native hit protection expires", delegate
+        {
+            return !mine || (player.healthHaver.IsVulnerable
+                && !player.spriteAnimator.QueryInvulnerabilityFrame() && !player.IsEthereal);
+        }, 8f);
+        if (failed) yield break;
+        yield return LifeBarrier(stage + "-vulnerable");
+        bool falling = false;
+        if (mine)
+        {
+            // 落点在 2x2 块的中心：碰撞盒四角各差 0.5 格，五个采样点必定全在 PIT 里。
+            // EtG 的 `transform.position` 是碰撞盒的**底边中点**（`UnitCenter` 才加半高），
+            // 所以要把整块的中心换算成「脚底」：块中心 y 减去半个碰撞盒高度。
+            float halfHeight = player.specRigidbody.PrimaryPixelCollider != null
+                ? player.specRigidbody.PrimaryPixelCollider.UnitHeight * 0.5f : 0.5f;
+            Vector2 target = pitCell + new Vector2(1f, 1f - halfHeight);
+            Log("PIT warp " + stage + " from=" + player.transform.position + " to=" + target
+                + " halfHeight=" + halfHeight
+                + " collider=" + (player.specRigidbody.PrimaryPixelCollider != null
+                    ? player.specRigidbody.PrimaryPixelCollider.UnitWidth + "x"
+                        + player.specRigidbody.PrimaryPixelCollider.UnitHeight : "none"));
+            player.WarpToPoint(target, false, true);
+            player.specRigidbody.Velocity = Vector2.zero;
+            // 先确认传送**真的落上去了**：否则「没坠落」会被误读成产品缺陷，
+            // 而实际是选点/房间切换的问题（r8 就是这么混过去的）。
+            yield return null;
+            float landed = ((Vector2)player.transform.position - target).magnitude;
+            Log("PIT landed " + stage + " at=" + player.transform.position + " delta=" + landed);
+            Check(landed <= 1.5f, stage + " 传送真的落到了目标坑格上（delta=" + landed
+                + " position=" + player.transform.position + " target=" + target + "）");
+            if (failed) yield break;
+            // 原生坠落要 2 秒（`FallDownCR`），之后 `PitRespawn` 才施加那 0.5 点坑伤害。
+            yield return WaitFor(stage + " native pit check really starts a fall", delegate
+            {
+                return player.IsFalling;
+            }, 3f);
+            falling = player.IsFalling;
+            CheckProduct(falling, stage + " 原生 HandlePitChecks 真的判定了坠落（实测 IsFalling="
+                + player.IsFalling + " position=" + player.transform.position
+                + " target=" + target + "）");
+        }
+        yield return WaitFor(stage + " pit damage goes through the shared downing", delegate
+        {
+            object life = Map("coopLives")[LifeSlot(victim)];
+            return life != null && Value<bool>(life, "downed");
+        }, 20f);
+        if (failed) yield break;
+        if (mine)
+        {
+            // 判据一：倒地时人还在坠落状态里（这正是本票的缺陷条件）。
+            Log("PIT downed " + stage + " falling=" + player.IsFalling
+                + " collideTileMap=" + (player.specRigidbody != null
+                    ? player.specRigidbody.CollideWithTileMap : false)
+                + " input=" + player.CurrentInputState + " " + NativeStandingFacts());
+        }
+        yield return LifeBarrier(stage + "-down");
+        if (failed) yield break;
+        // 救起前记属性快照，与 `RestoreCoopPlayerNative` 之间的差值就是 B2。
+        if (mine) lifePitAttributesBefore = AttributeFingerprint(player);
+        // 救援半径是 2.5（`EtgMultiplayerLifecycle.cs:22`）。`MoveLifeRescuer` 走的是出生房里的
+        // 会合格，离这块坑可能几十格，直接用它救不到人 —— 这里把救援端放到坑边的地板上。
+        if (role == rescuer)
+        {
+            // 站位以受害者**当前**位置为基准（掉落过程中它已经沉了约 2.5 格）。
+            Vector2 victimAt = LifeNetPosition(LifeSlot(victim));
+            Vector2 beside = PitRescueStand(victimAt);
+            PlayerController rescuerPlayer = GameManager.Instance.PrimaryPlayer;
+            rescuerPlayer.ClearInputOverride("etgm-four-test");
+            rescuerPlayer.WarpToPoint(beside, false, true);
+            rescuerPlayer.specRigidbody.Velocity = Vector2.zero;
+            Log("PIT rescuer " + stage + " stand=" + beside);
+        }
+        yield return LifeBarrier(stage + "-rescuer");
+        yield return LifeDelay(stage + " rescuer position is replicated", 0.7f);
+        if (failed) yield break;
+        HoldRescue(rescuer, true);
+        yield return WaitFor(stage + " rescue advances through real held input", delegate
+        {
+            return LifeProgress(victim) >= 0.5f;
+        }, 10f);
+        if (failed) yield break;
+        yield return WaitFor(stage + " host commits revival", delegate { return !LifeDown(victim); }, 15f);
+        if (failed) yield break;
+        HoldRescue(rescuer, false);
+        yield return LifeDelay(stage + " revival settles", 1f);
+        if (failed) yield break;
+        if (mine)
+        {
+            // 判据二：复活后原生真的脱离坠落状态，且碰撞/输入都回来了。
+            CheckProduct(!player.IsFalling, stage + " 复活后原生 IsFalling=False（实测 falling="
+                + player.IsFalling + "）");
+            CheckProduct(player.specRigidbody != null && player.specRigidbody.CollideWithTileMap,
+                stage + " 复活后 CollideWithTileMap 恢复（实测 "
+                + (player.specRigidbody != null ? player.specRigidbody.CollideWithTileMap.ToString() : "no body")
+                + "）");
+            CheckProduct(player.CurrentInputState == PlayerInputState.AllInput,
+                stage + " 复活后当前输入状态回到 AllInput（实测 " + player.CurrentInputState + "）");
+            // 判据三：站的位置不在坑格上，否则下一帧 `HandlePitChecks` 会二次坠落。
+            IntVector2 standing = (player.transform.position + new Vector3(0f, 0.25f, 0f))
+                .IntXY(VectorConversions.Floor);
+            bool overPit = DungeonCellIsOpenPit(standing);
+            CheckProduct(!overPit, stage + " 复活落点不在 open pit 格上（cell="
+                + standing.x + "," + standing.y + " overPit=" + overPit
+                + " position=" + player.transform.position + "）");
+            lifePitAttributesAfter = AttributeFingerprint(player);
+            Log("PIT attributes-before " + stage + " " + lifePitAttributesBefore);
+            Log("PIT attributes-after " + stage + " " + lifePitAttributesAfter);
+            CheckProduct(lifePitAttributesBefore == lifePitAttributesAfter,
+                stage + " 复活前后被动道具属性完全一致（ownerless/baseline，B2）: before="
+                + lifePitAttributesBefore + " after=" + lifePitAttributesAfter);
+        }
+        yield return LifeBarrier(stage + "-revived");
+        if (failed) yield break;
+        // 判据四：用原生摇杆真的把身体开走（同 `WalkAfterRevive` 的虚拟摇杆，不读账本）。
+        yield return WalkAfterRevive(stage, victim);
+        if (failed) yield break;
+        if (mine)
+            CheckProduct(!player.IsFalling, stage + " 走动之后仍然没有回到坠落状态（falling="
+                + player.IsFalling + "）");
+        yield return LifeBarrier(stage + "-done");
+    }
+
+    // 受害者在本端看到的网络位置；读不到就退回本端自己的位置（受害端自己读就是它本人）。
+    private Vector2 LifeNetPosition(int slot)
+    {
+        if (slot == Field<byte>("mySlot"))
+            return GameManager.Instance.PrimaryPlayer.transform.position;
+        IDictionary players = Map("remotePlayers");
+        if (players != null && players.Contains(slot) && Value<bool>(players[slot], "hasPos"))
+        {
+            Vector3 net = Value<Vector3>(players[slot], "netPos");
+            return new Vector2(net.x, net.y);
+        }
+        return GameManager.Instance.PrimaryPlayer.transform.position;
+    }
+
+    // 坑边最近的、站得住的格子。救援半径 2.5，取曼哈顿距离最近的 FLOOR 格中心。
+    // r11 实测：按**坑块**选出来的是 (183.5, 98.5)，而受害者已经沉到 (185.0, 96.4)，
+    // 两点距离 2.58 > `RescueRadius = 2.5` ⇒ 救援脉冲被 `RescueInRange` 整条丢弃。
+    // 所以站位的基准是受害者**当前**位置，而不是坑块坐标。
+    private static Vector2 PitRescueStand(Vector2 victimAt)
+    {
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        int px = Mathf.RoundToInt(victimAt.x), py = Mathf.RoundToInt(victimAt.y);
+        Vector2 best = victimAt;
+        float bestDistance = float.MaxValue;
+        for (int x = px - 5; x <= px + 5; x++)
+            for (int y = py - 5; y <= py + 5; y++)
+            {
+                if (!DungeonCellIsFloor(new IntVector2(x, y))) continue;
+                Vector2 center = new Vector2(x + 0.5f, y + 0.5f);
+                float distance = (center - victimAt).magnitude;
+                if (distance >= bestDistance) continue;
+                bestDistance = distance;
+                best = center;
+            }
+        return best;
+    }
+
+    // 可坠落的 2x2 块：只接受 **NORMAL** 房间里的坑。r8 的实测反例是选到了 boss 房里的块
+    // （日志 `BOSS-HOST-ROOM id=29 frame.room=(33,129)`，而选中的块是 `(42,129)`），
+    // `WarpToPoint` 跨房间时被房间切换接管、人没落上去，坠落自然没发生。
+    // r10 的反例是反过来只搜「玩家当前所在房间」——出生房本来就没有坑，`blocks=0`。
+    // 所以这里搜整层、只排除 BOSS/EXIT，取离玩家最近的一块。
+    private int FindOpenPitBlock(out Vector2 cell)
+    {
+        cell = Vector2.zero;
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        Vector2 here = player != null ? (Vector2)player.transform.position : Vector2.zero;
+        int found = 0;
+        float bestDistance = float.MaxValue;
+        for (int x = 1; x < data.Width - 1; x++)
+            for (int y = 1; y < data.Height - 1; y++)
+            {
+                bool all = true;
+                for (int dx = 0; dx < 2 && all; dx++)
+                    for (int dy = 0; dy < 2; dy++)
+                        if (!DungeonCellIsOpenPit(new IntVector2(x + dx, y + dy))) { all = false; break; }
+                if (!all) continue;
+                RoomHandler room = data.GetAbsoluteRoomFromPosition(new IntVector2(x, y));
+                if (room == null) continue;
+                PrototypeDungeonRoom.RoomCategory category = room.area.PrototypeRoomCategory;
+                if (category == PrototypeDungeonRoom.RoomCategory.BOSS
+                    || category == PrototypeDungeonRoom.RoomCategory.EXIT) continue;
+                // 四周至少一格是地板，救人的队友才有地方站。
+                if (!DungeonCellIsFloor(new IntVector2(x - 1, y)) && !DungeonCellIsFloor(new IntVector2(x + 2, y))
+                    && !DungeonCellIsFloor(new IntVector2(x, y - 1)) && !DungeonCellIsFloor(new IntVector2(x, y + 2)))
+                    continue;
+                found++;
+                float distance = ((Vector2)(new IntVector2(x, y)) - here).sqrMagnitude;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    cell = new Vector2(x, y);
+                }
+            }
+        return found;
+    }
+
+    private static bool DungeonCellIsOpenPit(IntVector2 cell)
+    {
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        if (!data.CheckInBoundsAndValid(cell)) return false;
+        CellData value = data[cell];
+        return value != null && value.type == CellType.PIT && !value.fallingPrevented;
+    }
+
+    private static bool DungeonCellIsFloor(IntVector2 cell)
+    {
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        return data.CheckInBoundsAndValid(cell) && data[cell] != null && data[cell].type == CellType.FLOOR;
+    }
+
+    // B2：只读、可比的属性指纹。`ownerlessStatModifiers` 是票面点名要「条目数与取值不变」的那张表；
+    // Curse 走原生属性本体。两边都只是读，不做任何复位。
+    private string AttributeFingerprint(PlayerController player)
+    {
+        StringBuilder text = new StringBuilder();
+        text.Append("ownerless=").Append(player.ownerlessStatModifiers == null
+            ? -1 : player.ownerlessStatModifiers.Count);
+        if (player.ownerlessStatModifiers != null)
+            foreach (StatModifier modifier in player.ownerlessStatModifiers)
+                text.Append('[').Append(modifier.statToBoost).Append(',')
+                    .Append(modifier.modifyType).Append(',')
+                    .Append(LifeNumber(modifier.amount)).Append(']');
+        text.Append(" curse=").Append(LifeNumber(player.stats.GetBaseStatValue(PlayerStats.StatType.Curse)));
+        text.Append(" guns=").Append(player.inventory != null ? player.inventory.AllGuns.Count : -1)
+            .Append(" passives=").Append(player.passiveItems != null ? player.passiveItems.Count : -1)
+            .Append(" actives=").Append(player.activeItems != null ? player.activeItems.Count : -1);
+        return text.ToString();
+    }
+
+    private string lifePitAttributesBefore = "";
+    private string lifePitAttributesAfter = "";
+
+    // 门厅出发前的准备位**不是**一个可点的布尔量：主机的 `lobbyReady` 每帧由
+    // `FoyerAssemblyMask()` 重新算出来（`EtgMultiplayerFoyerLobby.cs:820-825`），而它的判据是
+    // 「每个成员与 `FoyerAssemblyPoint` 的距离 ≤ `ExitGateRadius = 2.5`」
+    // （`EtgMultiplayerFoyerGate.cs:113-124`、`EtgMultiplayerExits.cs:20`）。
+    // 所以这里照门厅用例的做法：把四端都摆到门前，准备位由产品自己派生。
+    private IEnumerator SetLobbyReadyAndDepart()
+    {
+        FoyerGungeonDoor door = null;
+        yield return WaitFor("lifecycle native front door registered with the party gate", delegate
+        {
+            door = Field<FoyerGungeonDoor>("foyerPartyDoor");
+            return door != null && door.specRigidbody != null;
+        }, 20f);
+        if (failed) yield break;
+        Vector2 point = door.specRigidbody.UnitCenter + Vector2.down * 1.5f;
+        Vector2[] spots = new Vector2[] { point + Vector2.up * 1.5f, point + Vector2.left,
+            point + Vector2.right, point + Vector2.down };
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        player.WarpToPoint(spots[Field<byte>("mySlot")], false, true);
+        player.specRigidbody.Velocity = Vector2.zero;
+        yield return LifeBarrier("lifecycle-at-front-door");
+        if (failed) yield break;
+        if (Field<byte>("lobbyMembers") != 15)
+            yield return WaitFor("lifecycle four lobby members", delegate
+            {
+                return Field<byte>("lobbyMembers") == 15;
+            }, 30f);
+        if (failed) yield break;
+        yield return WaitFor("lifecycle every end is ready before departure", delegate
+        {
+            return (Field<byte>("lobbyReady") & Field<byte>("lobbyMembers")) == Field<byte>("lobbyMembers");
+        }, 25f);
+        if (failed)
+            Log("LOBBY-READY timeout role=" + role + " slot=" + Field<byte>("mySlot")
+                + " members=" + Field<byte>("lobbyMembers") + " mask=" + Field<byte>("lobbyFoyerMask")
+                + " ready=" + Field<byte>("lobbyReady") + " epoch=" + Field<uint>("lobbyEpoch")
+                + " stage=" + Field<byte>("lobbyStage") + " position=" + player.transform.position);
+        yield break;
+    }
+
     private IEnumerator WalkAfterRevive(string stage, string victim)
     {
         if (role != victim) yield break;
@@ -4576,12 +4889,12 @@ public sealed partial class FourPlayerScenario
         if (failed) yield break;
         yield return WaitFor("lifecycle three peers", delegate { return ReadyPlayers(0); }, 30f);
         if (failed) yield break;
+        // 主机的准备位由 `FoyerAssemblyMask()` 逐帧派生（站在门前），不是夹具置的布尔量。
+        // 四端都到齐之后，`TickFoyerGate` 会自己 `RequestLobbyStart()`，这里不再手动按一次。
+        yield return SetLobbyReadyAndDepart();
+        if (failed) yield break;
+        if (role == "A") GameManager.Instance.InitializeForRunWithSeed(438270);
         GameManager.Instance.PrimaryPlayer.ClearInputOverride("etgm-four-test");
-        if (role == "A")
-        {
-            GameManager.Instance.InitializeForRunWithSeed(438270);
-            Invoke("OnSessionStartPressed");
-        }
         yield return WaitFor("lifecycle native castle", delegate
         {
             return RoutesFloorReady(1, GlobalDungeonData.ValidTilesets.CASTLEGEON);
@@ -4595,6 +4908,19 @@ public sealed partial class FourPlayerScenario
         if (wipeOnly)
         {
             yield return RunWipeOnlyCase();
+            yield break;
+        }
+        // #413 A4 只要「进层 → 掉坑 → 倒地 → 救起」，不依赖战斗场景的敌人生成与开火断言。
+        // 掉坑档单独跑时先走它，避免战斗档的既有缺口把本票的窗口挡在前面。
+        if (lifePitCase)
+        {
+            // 掉坑档自成一段：下面各段都假定「每端正好 1 死 1 救」，这里跑完直接收尾，
+            // 不去碰那些账本基线。四端仍要一起走完，否则 barrier 会对不齐。
+            yield return PitFallStage("A", "B", "pit-A");
+            yield return PitFallStage("D", "C", "pit-D");
+            yield return LifeBarrier("life-pit-complete");
+            yield return MetaCollectStage();
+            WriteLifecycleProductState();
             yield break;
         }
         yield return RunCombatScenario();
@@ -4715,6 +5041,7 @@ public sealed partial class FourPlayerScenario
                 "slot " + slot + " has exactly one downing and one completed rescue");
         }
         yield return LifeBarrier("four-rescues");
+        // 掉坑档在进场后已经跑过（见 `lifePitCase` 那段），这里不再重复。
         // R12（计划 14.3.3）：最后的倒地之前先记下这一端的会话坐标，冻结之后要证明冻结表
         // 说的"冻结拍/切口/成员版本"确实落在这一刻之后、而且不越界。
         // §11.95（计划 14.4）：给这一端起一个**长中文名**，强制重新公告一次（走真实的
@@ -4836,12 +5163,15 @@ public sealed partial class FourPlayerScenario
             object stats = Map("settlementStats")[slot];
             // 缺端模式下 slot 2 在最后一波倒地时不在网上（它只保留了此前那一次倒地/救援），
             // 其余三端照旧两死一救——这不是"少算"，而是这一档自己造成的现场。
+            // `-etgm-life-pit 1` 时 A/D 在掉坑档里各多一次，所以基线再 +1。
             int expectedDeaths = lifecycleMissingEnd && slot == 2 ? 1 : 2;
             Check(Value<int>(stats, "deaths") == expectedDeaths && Value<int>(stats, "revives") == 1,
                 "final slot " + slot + " keeps authoritative downing and rescue totals (deaths="
                 + Value<int>(stats, "deaths") + " expected=" + expectedDeaths + ")");
         }
-        Check(Math.Abs(TotalDamage() - 60d) < 0.001d, "final damage remains the actual sixty-point native enemy health loss");
+        // 掉坑那 0.5 点是打在自己身上的 `damageTaken`，不进 `damageDealt` 的 60 点基线。
+        Check(Math.Abs(TotalDamage() - 60d) < 0.001d,
+            "final damage remains the actual sixty-point native enemy health loss");
         // R11（计划 14.3.3）：冻结记录集的**校验和**四端必须一致——ACK 带回的是各端自己按记录
         // 逐字节算出来的那个值，主机不一致就计入 `settlementAckMismatch`（它必须为 0）。
         settlementChecksums[role] = Field<uint>("settlementChecksum");

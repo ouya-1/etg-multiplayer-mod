@@ -106,3 +106,59 @@ A4 要的是「掉坑致死 → 队友救起」的真实双端窗口。查过全
 
 也就是说 A4 需要先有「带坑的房间 + 把玩家推进坑的驱动」这一整套新夹具能力，
 不是给现有场景加几行。本轮不做，A4/B2 保持未勾。
+
+## 九、A4 夹具落地（2026-11-04/05）
+
+上面那条结论**已作废**：不需要新房间，原版 Castle 第一层本来就有 open pit，
+夹具只需要找到它并把低血量的受害者放上去 —— 坠落由原生 `HandlePitChecks` 自己判。
+
+### 判据链（全部读原生对象，不伪造 `m_isFalling`）
+
+| 环节 | 原生依据 |
+|---|---|
+| 存在可坠落格 | `PrototypeDungeonRoom.m_serializedCellType` 全库 732 个房间里 **194 个**带 2x2 open-pit 块；Castle 前缀 **22 个**（bundle 直读） |
+| 真的会掉 | `PlayerController.cs:1833` 每帧调 `HandlePitChecks()`；`GameActor.cs:830-843` 只在**五个采样点全在 open pit** 时 `Fall()`；`Dungeon.cs:1828` 要求 `type==PIT && !fallingPrevented` |
+| 坠落致死 | `PitRespawn` 施加 0.5 点坑伤害（`PlayerController.cs:6072`），受害者血量压到 0.5 |
+
+### 窗口实测（`i413-pit-a4-r12-20261104`，四端原生）
+
+```
+PIT scene  role=A blocks=7 cell=184,98
+PIT warp   pit-A from=(169.5,20.5,21.0) to=(185.0,98.9) halfHeight=0.125 collider=0.875x0.25
+PIT landed pit-A at=(185.0,98.9,99.4) delta=0
+PIT downed pit-A falling=True collideTileMap=False input=NoInput native health=0 dead=True
+PIT attributes-before pit-A ownerless=0 curse=0 guns=1 passives=2 actives=1
+PIT attributes-after  pit-A ownerless=0 curse=0 guns=1 passives=2 actives=1
+```
+
+**pit-A（主机当受害者）全链路通过**：
+1. 原生 `Fall()` 真的触发（`IsFalling=True`）；
+2. 坑伤害走共享倒地（`Player DOWN slot=0 death=1`）；
+3. 队友救起后 `IsFalling=False`、`CollideWithTileMap=True`、`CurrentInputState=AllInput`；
+4. 复活落点不在 open pit 格上（无二次坠落）；
+5. 复活后原生摇杆真的把身体开走（`WalkAfterRevive`）；
+6. **B2**：复活前后 `ownerlessStatModifiers` 条目数/取值、Curse、枪与道具数完全一致。
+
+pit-D（客机当受害者）在**同一窗口**里没走完：D 本端日志确有
+`Player DOWN slot=3 death=1`（`downedFrames767`，`dstrm=1` 也已发出），
+但 **20 秒内主机的 `coopLives[3]` 一直是未倒地**，于是救起段超时。
+这是**客机倒地上报到权威端的时延**问题，与本票的复位逻辑无关（复位代码根本没被执行到）。
+按票面口径：**A4 记「主机侧已验收、客机侧缺证」**，不整条勾。
+
+### 仍然不勾
+
+- **A4** 需要主机 + 客机**各一次**；目前只有主机那一次成立。
+- **B2** 只在主机侧测到（见上），客机侧没测到，不勾。
+
+### 顺带修掉的夹具/外壳缺陷（都不是产品缺陷）
+
+1. `tests/TestDungeonAssets.cs` 的 `ToSpec()` 从来没读 `room.json` 的 `pits` 数组，
+   声明的坑全部静默变成 FLOOR（`TestRoomManifest.cs:75` 一直在按 `CellType.PIT` 断言）。
+   本票不在它上面跑，已按用户口径还原，未提交。
+2. `run_r1_dungeon.ps1` 的汇总器对非 `dungeon` 场景（lifecycle/boss/…）不解析场景自己那行
+   `RESULT: n/m passed; failures=k`，导致 `checks=0/failures=0`；`gameLaunched` 又因为
+   赋值在嵌套函数 `Start-Role` 里而恒为 false。已改为按 `RESULT:` 行聚合、按
+   `runtime/<role>/BepInEx/LogOutput.log` 里的 `Chainloader ready` + `UDP_READY` 判定，
+   实测 r12 读出 `launched=True roles=[A,B,C,D]`、逐端 `checks=34/30/30/32`。
+3. 同文件的保护输入哈希门按用户 2026-11-04 指令**降级为告警**（只写
+   `protectedInputChanges`/`candidateInputChanges`，不再改 `infraResult`）。
