@@ -12,6 +12,11 @@ namespace EtgMultiplayer
     {
         private const byte MsgBossState = 0x70;
         private const int BossRecordSize = 104;
+        // #91：`packet[5]` 的 bit0 = 主机在本拍处于**非暂停的**原生手动镜头接管
+        // （`CameraController.ManualControl`）。`frame.flags` 的 bit0..6 已被占满、接收端还有
+        // `(flags & ~127) != 0` 的整包拒收，所以这一位走包里空着的 `+5` 而不是扩 flags。
+        // 旧端不认识这一位也不会误读：`+5` 在 0x70 上原本无人读，位为 0 与旧包等价。
+        private const byte BossPacketFlagHostManualCamera = 1;
         private static readonly FieldInfo BossIntroRunning = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
         private static readonly FieldInfo BossIntroPhase = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
         private static readonly FieldInfo GullIntroRunning = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_isRunning");
@@ -48,6 +53,20 @@ namespace EtgMultiplayer
         // 修复前二者逐帧相等（= 频闪）；修复后 `gateRescue` 应远小于 `gateFrames`。
         private long bossGateClosedFrames, bossGateClosedRescues;
         private bool bossSavedPreventPausing;
+        // #91：主机在战斗期用原生 `DemonWallController`/`DemonWallMovementBehavior` 锁住镜头
+        // （`decompiled/DemonWallController.cs:51` 取锁、`:69-72` 的 OnDestroy 释放），客机副本
+        // 不跑那条流程（`controllerSeen=true` 但 `controllerState` 恒 0=Intro，刚体不碰撞 ⇒
+        // `CollideWithOthers` 永不成立）。这里镜像原生的取锁/释放语义：只在主机那一位为真时持有。
+        // `bossCameraLeaseApplied` 记住本端**自己**改过这个私有标志，释放时只在仍为自己所写
+        // 的值时才还回去——原生入场/死亡回放也在写它，不能覆盖别人的锁。
+        private bool bossCameraLeaseApplied;
+        private bool bossCameraLeaseSavedManual;
+        private Vector3 bossCameraLeaseSavedPosition;
+        private Vector3 bossCameraLeaseAppliedPosition;
+        private int bossCameraLeaseFrames;
+        // 最近一包 0x70 里主机那一位的读数（包级事实，见 `BossPacketFlagHostManualCamera`）。
+        // 新鲜度沿用整条 Boss 帧通道的 3s 窗口：主机停发就等于这个事实不再成立。
+        private bool bossHostManualCamera;
         private Minimap bossIntroMinimap;
         private bool bossSavedPreventMinimap;
         private float bossSavedZoomTarget = 1f;
@@ -154,6 +173,9 @@ namespace EtgMultiplayer
             // 靠插值追会有明显滞后）。
             public float zoomTarget;
             public float zoomCurrent;
+            // #91：本包 `+5` 的 bit0——主机这一拍处于原生手动镜头接管
+            // （`CameraController.ManualControl`）。包级事实，同包内每条记录同值。
+            public bool hostManualCamera;
             // Boss 本体的 `sprite.color`（RGBA）。原生入场会把 Boss 从暗色**淡入**到常色；复制体不跑
             // 原生演出 ⇒ 颜色停在初始值（实测：主机 Boss 亮、客户端 Boss 暗）。逐帧镜像即同色。
             public Color color;
@@ -477,6 +499,13 @@ namespace EtgMultiplayer
             byte[] packet = new byte[12 + frames.Count * BossRecordSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgBossState;
+            // #91：主机这一拍是否处于原生手动镜头接管。暂停也会置 `ManualControl`
+            // （`decompiled/GameManager.cs:2269` 在 `!ManualControl` 时抢锁且不归还），
+            // 而那是**本端**的 UI 状态，不该传到客机去锁别人的镜头 ⇒ 暂停时这一位恒 0。
+            if (GameManager.HasInstance && !GameManager.Instance.IsPaused
+                && GameManager.Instance.MainCameraController != null
+                && GameManager.Instance.MainCameraController.ManualControl)
+                packet[5] = BossPacketFlagHostManualCamera;
             packet[6] = (byte)frames.Count;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(++bossSequence), 0, packet, 8, 4);
@@ -517,6 +546,7 @@ namespace EtgMultiplayer
         {
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence == 0 || unchecked((int)(sequence - bossSequence)) <= 0) { bossRxStale++; return; }
+            bool hostManualCamera = (packet[5] & BossPacketFlagHostManualCamera) != 0;
             Dictionary<int, BossFrame> incoming = new Dictionary<int, BossFrame>();
             for (int i = 0; i < packet[6]; i++)
             {
@@ -525,6 +555,7 @@ namespace EtgMultiplayer
                 frame.id = BitConverter.ToUInt16(packet, offset);
                 frame.flags = packet[offset + 2];
                 frame.phase = packet[offset + 3];
+                frame.hostManualCamera = hostManualCamera;
                 frame.room = new IntVector2(BitConverter.ToInt16(packet, offset + 4), BitConverter.ToInt16(packet, offset + 6));
                 float[] values = new float[8];
                 for (int n = 0; n < values.Length; n++)
@@ -592,6 +623,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, BossFrame> frame in incoming) bossFrames[frame.Key] = frame.Value;
             bossSequence = sequence;
             bossReceivedAt = Time.unscaledTime;
+            bossHostManualCamera = hostManualCamera;
         }
 
         private void TickBossSync(float dt)
@@ -791,6 +823,9 @@ namespace EtgMultiplayer
                 for (int i = 0; i < introIds.Count; i++)
                     if (!extant.Contains(introIds[i])) DestroyBossIntroActors(introIds[i]);
             }
+            // 顺序契约：#91 的镜头租约必须在入场分支**之前**结算。入场自己会取同一把锁
+            // （`BeginClientBossIntro`），若租约的释放跑在它后面，就会把入场刚拿到的锁还回去。
+            TickBossCameraLease(gm);
             if (running != null)
             {
                 BeginClientBossIntro();
@@ -1589,6 +1624,66 @@ namespace EtgMultiplayer
             }
         }
 
+        // #91：镜像原生 `DemonWallController.ModifyCamera`（`decompiled/DemonWallController.cs:224-236`）
+        // 的取锁/释放语义。主机在战斗期由 `DemonWallMovementBehavior.Update` 每帧算跟墙机位
+        // （`decompiled/DemonWallMovementBehavior.cs:54-58`）并写进它自己的 `OverridePosition`；
+        // 客机拿到的是同一个读数（`frame.camera` = 主机 `MainCameraController.transform.position`），
+        // 但它此前只在入场 `running != null` 时写一次机位，战斗期 `ManualControl` 恒假 ⇒
+        // `CameraController.Update` 走「跟踪玩家」分支，**根本不读** `OverridePosition`
+        // （`decompiled/CameraController.cs:497`）。这里补的就是那把锁。
+        //
+        // 只在主机那一位为真时持有，且仅在帧新鲜时（3s，同本文件既有窗口）——主机停发、
+        // 主机暂停（发送侧已排除）、或主机自己松手，客机都必须还回去。
+        private void TickBossCameraLease(GameManager gm)
+        {
+            if (gm == null || gm.MainCameraController == null) return;
+            CameraController camera = gm.MainCameraController;
+            // 入场期间锁归 `BeginClientBossIntro`，租约不参与（否则释放会把入场的锁还回去）。
+            bool want = !clientBossIntro && bossHostManualCamera
+                && Time.unscaledTime - bossReceivedAt <= 3f && !gm.IsPaused;
+            if (want)
+            {
+                BossFrame frame = null;
+                RoomHandler room = gm.PrimaryPlayer != null ? gm.PrimaryPlayer.CurrentRoom : null;
+                foreach (BossFrame candidate in bossFrames.Values)
+                    if (room != null && candidate.room == room.area.basePosition) { frame = candidate; break; }
+                // 主机说「我还锁着」但本端这一帧找不到同房帧（换房/闸门抖动/该帧被规则挡掉）：
+                // 保持现状**不释放**。实测（`native91lease11` cycle-1）这里若返回，租约会在 7 帧
+                // 后被释放、然后卡 445 帧不重取，镜头停在旧机位。主机并未松手，本端也不该松。
+                if (frame == null) return;
+                if (!bossCameraLeaseApplied)
+                {
+                    bossCameraLeaseApplied = true;
+                    bossCameraLeaseSavedManual = camera.ManualControl;
+                    bossCameraLeaseSavedPosition = camera.OverridePosition;
+                    bossCameraLeaseFrames = 0;
+                    camera.StopTrackingPlayer();
+                    camera.SetManualControl(true, false);
+                }
+                camera.OverridePosition = frame.camera.ToVector3ZUp(-10f);
+                bossCameraLeaseAppliedPosition = camera.OverridePosition;
+                bossCameraLeaseFrames++;
+                return;
+            }
+            if (!bossCameraLeaseApplied) return;
+            bossCameraLeaseApplied = false;
+            // 只在值仍是自己写的那一份时才还——与 `EtgMultiplayerBossDeathView.ClearBossDeathView`
+            // 对同一把锁的既有做法同形（它比对 `OverridePosition == bossDeathAppliedPosition`）。
+            // `TickBossDeathView` 排在本函数之后，Boss 死亡演出会在我们写完之后接管同一把锁；
+            // 无条件还就会把别人的机位覆盖掉、并让它的清理判据认不出自己，把镜头永久留成手动。
+            if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
+            {
+                camera.OverridePosition = bossCameraLeaseSavedPosition;
+                if (camera.ManualControl)
+                {
+                    camera.SetManualControl(bossCameraLeaseSavedManual, false);
+                    if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
+                }
+            }
+            LogBoth("BOSS-CAMERA-LEASE release frames=" + bossCameraLeaseFrames
+                + " restored=" + (bossCameraLeaseSavedManual ? 1 : 0));
+        }
+
         private void UpdateClientBossBars(List<HealthHaver> visible, RoomHandler room, string signature)
         {
             if (GameUIRoot.Instance == null) return;
@@ -1661,6 +1756,23 @@ namespace EtgMultiplayer
             bossSequence = 0;
             bossSendTimer = 0f;
             bossReceivedAt = -100f;
+            // #91：会话结束时先还镜头锁，再丢帧——否则 `bossReceivedAt` 清掉后
+            // `TickBossCameraLease` 已经不会再被这次状态变化驱动到。
+            if (bossCameraLeaseApplied && GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+            {
+                CameraController camera = GameManager.Instance.MainCameraController;
+                bossCameraLeaseApplied = false;
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
+                {
+                    camera.OverridePosition = bossCameraLeaseSavedPosition;
+                    if (camera.ManualControl)
+                    {
+                        camera.SetManualControl(bossCameraLeaseSavedManual, false);
+                        if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
+                    }
+                }
+            }
+            bossHostManualCamera = false;
         }
     }
 }

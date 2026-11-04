@@ -47,9 +47,7 @@ REQUIRED_GROUPS = {
     "B": ("objectExists", "entry", "camera", "deathEyes", "deathOil", "retire", "replica", "performance",
           "namedVfx", "audioMusic"),
 }
-REQUIRED_GAPS = ("product-gap:wallmonger-combat-camera",
-                 "product-gap:client-boss-intro-animation",
-                 "product-gap:wallmonger-camera-release")
+REQUIRED_GAPS = ("product-gap:client-boss-intro-animation",)
 WALL_DELTA_MAX = 2.0
 
 
@@ -476,6 +474,39 @@ def client_invariants(client, cycle, problems):
     ys = [float(row.get("y")) for row in rows if row.get("y") is not None]
     if ys and (ys[0] - ys[-1]) < 0.5:
         problems.append("FAIL_NATIVE(client-wall-moves) cycle=%s firstY=%r lastY=%r" % (cycle, ys[0], ys[-1]))
+    # #91 N2：客机战斗期镜头租约。产品在 `TickBossCameraLease` 里镜像原生的取锁/释放；
+    # 量具分三个事实（`camera.clientLease*`），这里逐条判：
+    #   * 主机那一位必须出现过（否则「客机没跟」与「主机没发」无法区分）；
+    #   * 租约必须真的活过，且拿到过与主机机位的残差样本；
+    #   * 残差必须落在**推导出的**上界内：墙速 4 单位/秒 × 主机 10Hz 广播周期 = 0.4 单位，
+    #     加既有容差。客机逐帧采样、主机 10Hz 发包，所以任意时刻最多落后一个周期。
+    #     不跟随的客机会停在 33–38 一带（修复前实测差 13.8），数量级远超这一界。
+    camera = client.get("camera") or {}
+    tolerance = float(camera.get("clientLeaseTolerance") or 0.0)
+    if int(camera.get("clientLeaseHostFlagFrames") or 0) <= 0:
+        problems.append("FAIL_NATIVE(client-combat-camera-host-flag) cycle=%s frames=%r"
+                        % (cycle, camera.get("clientLeaseHostFlagFrames")))
+    if int(camera.get("clientLeaseFrames") or 0) <= 0:
+        problems.append("FAIL_NATIVE(client-combat-camera-lease) cycle=%s frames=%r"
+                        % (cycle, camera.get("clientLeaseFrames")))
+    residual_rows = int(camera.get("clientLeaseResidualRows") or 0)
+    if residual_rows <= 0:
+        problems.append("FAIL_NATIVE(client-combat-camera-residual-rows) cycle=%s" % cycle)
+    elif tolerance <= 0.0:
+        problems.append("INVALID(client-camera-tolerance-missing) cycle=%s tolerance=%r"
+                        % (cycle, camera.get("clientLeaseTolerance")))
+    elif int(camera.get("clientLeaseBadRows") or 0) != 0:
+        problems.append("FAIL_NATIVE(client-camera-follows-host) cycle=%s bad=%r maxResidual=%r tolerance=%r"
+                        % (cycle, camera.get("clientLeaseBadRows"),
+                           camera.get("clientLeaseResidualMax"), tolerance))
+    # 追平段：取锁后 `CameraController` 从上一个机位搬过来，唯一的判据是残差在收敛。
+    # 「客机根本没动」会让残差恒定 ⇒ flatSamples 涨满 ⇒ 这里红；而正常搬移只是暂时超界。
+    if not bool(camera.get("clientLeaseResponded", False)):
+        problems.append("FAIL_NATIVE(client-camera-never-converged) cycle=%s approachStart=%r tolerance=%r"
+                        % (cycle, camera.get("clientLeaseApproachStart"), tolerance))
+    elif int(camera.get("clientLeaseFlatSamples") or 0) >= 8:
+        problems.append("FAIL_NATIVE(client-camera-approach-flat) cycle=%s flatSamples=%r"
+                        % (cycle, camera.get("clientLeaseFlatSamples")))
     replay = client.get("replay") or {}
     parts = replay.get("partsSeen") or []
     seen = {int(part.get("part", -1)): bool(part.get("seen")) for part in parts}
@@ -669,7 +700,13 @@ def _synthetic_receipt(role):
                  "travelUnits": 12.0, "xDrift": 0.0, "formulaRows": 40, "formulaRowsBad": 0,
                  "formulaResidualMax": 0.01, "tolerance": 0.05, "rows": a_rows, "rowsDropped": 0},
         "camera": {"manualRows": 30, "releaseSeen": True, "fixtureFrames": 0, "wallMatchRows": 30,
-                   "wallMatchBadRows": 0, "rows": [], "rowsDropped": 0},
+                   "wallMatchBadRows": 0, "rows": [], "rowsDropped": 0,
+                   # #91 客机战斗期镜头租约（`client_invariants` 的三条新判据读这三个键）。
+                   "clientLeaseHostFlagFrames": 40, "clientLeaseFrames": 40,
+                   "clientLeaseResidualRows": 40, "clientLeaseBadRows": 0,
+                   "clientLeaseResidualMax": 0.02, "clientLeaseTolerance": 0.5,
+                   "clientLeaseResponded": True, "clientLeaseFlatSamples": 0,
+                   "clientLeaseApproachStart": 9.85, "clientLeaseSettledSkip": 6},
         "restriction": {"staged": True, "installed": True, "cleared": True, "inaccessibleCellsMax": 20},
         "death": {"eyes": {"seen": True, "activateFrame": 300, "clip": "death eyes", "finished": True,
                            "spriteIds": [1, 2], "rows": []},
@@ -789,6 +826,40 @@ def self_test():
     cases.append(("camera-fixture",
                   run(mutate_a=lambda receipt: receipt["camera"].__setitem__("fixtureFrames", 5)),
                   ("INVALID", 2)))
+    # #91 客机战斗期镜头租约：三条判据各自的负控。
+    #   ① 主机那一位从没出现过（分不清「客机没跟」与「主机没发」）；
+    #   ② 租约没活过（产品没取锁）；
+    #   ③ 锁住了但机位跟错 —— 这一条最关键：只判「锁住」会把它放过。
+    cases.append(("client-combat-camera-host-flag-missing",
+                  run(mutate_b=lambda receipt: receipt["camera"].__setitem__(
+                      "clientLeaseHostFlagFrames", 0)),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("client-combat-camera-lease-missing",
+                  run(mutate_b=lambda receipt: receipt["camera"].update(
+                      {"clientLeaseFrames": 0, "clientLeaseResidualRows": 0})),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("client-camera-locked-but-wrong-position",
+                  run(mutate_b=lambda receipt: receipt["camera"].update(
+                      {"clientLeaseBadRows": 12, "clientLeaseResidualMax": 6.45})),
+                  ("FAIL_NATIVE", 1)))
+    # 缺失推导容差 ⇒ 收据不足以判，INVALID 而不是默认放行。
+    cases.append(("client-camera-tolerance-missing",
+                  run(mutate_b=lambda receipt: receipt["camera"].pop("clientLeaseTolerance", None)),
+                  ("INVALID", 2)))
+    # 正控：残差落在推导上界内（0.4+0.1）必须能过 —— 否则「有界」等于恒红。
+    cases.append(("client-camera-within-derived-bound",
+                  run(mutate_b=lambda receipt: receipt["camera"].update(
+                      {"clientLeaseResidualMax": 0.342, "clientLeaseBadRows": 0})),
+                  ("PASS_OFFLINE", 0)))
+    # 追平段的两个负控：① 客机镜头压根没动（残差恒定）；② 一直没进容差。
+    cases.append(("client-camera-approach-flat",
+                  run(mutate_b=lambda receipt: receipt["camera"].update(
+                      {"clientLeaseFlatSamples": 8})),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("client-camera-never-converged",
+                  run(mutate_b=lambda receipt: receipt["camera"].update(
+                      {"clientLeaseResponded": False})),
+                  ("FAIL_NATIVE", 1)))
     cases.append(("client-replay-oil",
                   run(mutate_b=lambda receipt: receipt["replay"]["partsSeen"][2].__setitem__("seen", False)),
                   ("FAIL_NATIVE", 1)))

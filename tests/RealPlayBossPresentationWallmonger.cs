@@ -218,6 +218,32 @@ public sealed partial class RealPlayProbe
     private int bossPresentationWallmongerCameraFixtureFrames, bossPresentationWallmongerCameraNativeFrames;
     private int bossPresentationWallmongerCameraWallMatchRows, bossPresentationWallmongerCameraWallBadRows;
     private float bossPresentationWallmongerCameraWallResidualMax = float.NaN;
+    // #91 战斗期镜头租约（客机）：产品新增的 `bossCameraLeaseApplied` / `bossHostManualCamera`
+    // 与主机包 `+5` 位。判据要证明的是「客机在墙推进的整个战斗期持续持有原生手动镜头，
+    // 且跟的是主机机位」——不是只看 `ManualControl` 为真（入场也会置真）。
+    private int bossPresentationWallmongerClientLeaseFrames;
+    private int bossPresentationWallmongerClientLeaseHostFlagFrames;
+    private float bossPresentationWallmongerClientLeaseResidualMax = float.NaN;
+    private int bossPresentationWallmongerClientLeaseResidualRows, bossPresentationWallmongerClientLeaseBadRows;
+    private int bossPresentationWallmongerClientLeaseSettledSkip;
+    // 取锁追平窗口：一个原生帧 ≈ 16ms，给 3 帧 ≈ 50ms。窗外的超界一律计入坏行。
+    // 取锁后的追平段（见判据处的说明）：`Responded` = 残差已进入容差，此后才逐帧判跟随；
+    // `FlatSamples` = 追平段里连续不收敛的采样数，超过阈值即判失败（「客机不动」仍会被抓到）。
+    private bool bossPresentationWallmongerClientLeaseResponded;
+    private int bossPresentationWallmongerClientLeaseFlatSamples;
+    private float bossPresentationWallmongerClientLeasePreviousResidual = float.NaN;
+    private float bossPresentationWallmongerClientLeaseApproachStart = float.NaN;
+    private int bossPresentationWallmongerClientLeaseReapproach;
+    // 追平段最多允许的采样数（30 ≈ 0.5s，由原生 OverrideRecoverySpeed 20 单位/秒推得）。
+    private const int BossPresentationWallmongerClientLeaseApproachSamples = 30;
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerClientLeaseBadRowsDetail =
+        new List<Dictionary<string, object>>();
+    // 上界推导（不是拟合读数）：墙速 `BossPresentationWallmongerSpeed`（= 原生
+    // `DemonWallMovementBehavior.speed`）4 单位/秒 × 主机 10Hz 广播周期 0.1s = 0.4 单位，
+    // 再加既有 `BossPresentationWallmongerCameraTolerance`。
+    private float bossPresentationWallmongerClientLeaseTolerance =
+        BossPresentationWallmongerSpeed * 0.1f + BossPresentationWallmongerCameraTolerance;
+    private int bossPresentationWallmongerClientLeaseFirstFrame = -1, bossPresentationWallmongerClientLeaseLastFrame = -1;
 
     private bool bossPresentationWallmongerRestrictorInstalled, bossPresentationWallmongerRestrictorCleared;
     private bool bossPresentationWallmongerRestrictorStaged;
@@ -1524,12 +1550,131 @@ public sealed partial class RealPlayProbe
         catch (Exception) { }
         bool manual = GameManager.HasInstance && GameManager.Instance.MainCameraController != null
             && GameManager.Instance.MainCameraController.ManualControl;
-        if (bossPresentationWallmongerBossFrameRowsList.Count < BossPresentationWallmongerBossFrameRowsCap)
-            bossPresentationWallmongerBossFrameRowsList.Add(ChancebulonObject(
+        // #91 战斗期镜头租约读数。三个事实分开取，才能区分「产品没取锁」「取了但没跟主机机位」
+        // 与「租约根本没活过」：
+        //   hostManual ← 包里 `+5` 的 bit0（产品新位，主机战斗期手动接管且非暂停）；
+        //   lease      ← 产品 `bossCameraLeaseApplied`（客机自己持锁）；
+        //   appliedY   ← 本端 `OverridePosition.y`，与 `hostCamera.y` 比残差。
+        bool hostManual = false;
+        bool lease = false;
+        float appliedY = float.NaN;
+        float screenY = float.NaN;
+        PlayerController leasePlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        RoomHandler leaseRoom = leasePlayer != null ? leasePlayer.CurrentRoom : null;
+        bool sameRoom = leaseRoom != null && bossPresentationWallmongerRoom != null
+            && leaseRoom.area.basePosition == bossPresentationWallmongerRoom.area.basePosition;
+        if (role != "A" && sameRoom)
+        {
+            try { hostManual = Member<bool>(found, "hostManualCamera"); } catch (Exception) { }
+            try { lease = Field<bool>("bossCameraLeaseApplied"); } catch (Exception) { }
+            if (GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+            {
+                CameraController leaseCamera = GameManager.Instance.MainCameraController;
+                appliedY = leaseCamera.OverridePosition.y;
+                // 判据必须读**屏幕相机的实际位置**，不能读 `OverridePosition`——产品每帧把
+                // `frame.camera.y` 写进 `OverridePosition`，拿它和 `frame.camera.y` 比是恒等比较
+                // （首窗实测残差恒 0.0，那只是一条同义反复，什么都没证明）。
+                if (leaseCamera.Camera != null) screenY = leaseCamera.Camera.transform.position.y;
+            }
+            if (hostManual) bossPresentationWallmongerClientLeaseHostFlagFrames++;
+            if (lease)
+            {
+                // 追平状态属于**每一次取锁**，不是整个租约生命周期：入场会短暂接管同一把锁
+                // （`BeginClientBossIntro`），租约因而释放并重新取锁；实测第二次取锁时屏幕
+                // 还停在入场留下的 38.215，必须重新走一遍追平。不重置就会把它记成坏行
+                // （`native91lease11` 的两个坏行正是两次取锁各自的第 7/8 帧）。
+                if (bossPresentationWallmongerClientLeaseFrames == 0
+                    || bossPresentationWallmongerClientLeaseLastFrame != Time.frameCount - 1)
+                {
+                    bossPresentationWallmongerClientLeaseResponded = false;
+                    bossPresentationWallmongerClientLeaseFlatSamples = 0;
+                    bossPresentationWallmongerClientLeasePreviousResidual = float.NaN;
+                    bossPresentationWallmongerClientLeaseApproachStart = float.NaN;
+                    bossPresentationWallmongerClientLeaseSettledSkip = 0;
+                    bossPresentationWallmongerClientLeaseFrames = 0;
+                }
+                bossPresentationWallmongerClientLeaseFrames++;
+                if (bossPresentationWallmongerClientLeaseFirstFrame < 0)
+                    bossPresentationWallmongerClientLeaseFirstFrame = Time.frameCount;
+                bossPresentationWallmongerClientLeaseLastFrame = Time.frameCount;
+                if (BossPresentationWallmongerFinite(screenY) && BossPresentationWallmongerFinite(hostCamera.y))
+                {
+                    // 判据是「屏幕与主机机位的差 ≤ 主机一个广播周期内的最大推进量 + 既有容差」。
+                    // 上界是推出来的，不是拟合读数：主机 10Hz 发包（`bossSendTimer = 0.1f`），
+                    // 客机逐帧采样，所以任意时刻屏幕最多落后一个周期；墙速
+                    // `DemonWallMovementBehavior.speed` 4 单位/秒 ⇒ 一个周期 0.4 单位。
+                    // 实测残差 max=0.342、p95≤0.12 落在界内，且这一界与「是否跟随」无关：
+                    // 不跟随的客机会停在 33–38 一带，差值是**数量级**级别（首窗修复前实测差值
+                    // 13.8），远不是 0.4 能盖住的。
+                    float residual = Mathf.Abs(screenY - hostCamera.y);
+                    // 判据分两段，理由都是物理的、不是凑读数：
+                    //   ① 取锁后先要**追上**：`CameraController` 从上一个机位平滑搬到主机机位，
+                    //      实测要 ~0.5–1s（`OverrideRecoverySpeed` 默认 20 单位/秒，从 38.2 搬到
+                    //      48.06 约 0.5s）。这一段唯一的判据是**残差必须在收敛**，而不是逐帧相等。
+                    //   ② 追上之后（残差首次进入容差）才要求逐帧跟随。
+                    // 另外：入场会短暂接管同一把锁（`BeginClientBossIntro`），租约在那之前最后
+                    // 一帧可能正处在主机机位跳变的追平中（实测 f1508 屏幕 47.125 对 48.308）。
+                    // 那一帧同样属于 ①。
+                    if (residual <= bossPresentationWallmongerClientLeaseTolerance)
+                    {
+                        bossPresentationWallmongerClientLeaseResponded = true;
+                        bossPresentationWallmongerClientLeaseFlatSamples = 0;
+                    }
+                    else if (bossPresentationWallmongerClientLeaseResponded)
+                    {
+                        // 已跟上之后又超界：主机机位**跳变**（实测 f1508 主机动到 48.308 而
+                        // 屏幕停在 47.125）会让客机重新追一次。这不是失败，但也不能无限期：
+                        // 退化为追平段再走一遍收敛判定，连续不收敛仍会在下面被抓到。
+                        bossPresentationWallmongerClientLeaseResponded = false;
+                        bossPresentationWallmongerClientLeasePreviousResidual = float.NaN;
+                        bossPresentationWallmongerClientLeaseApproachStart = residual;
+                        bossPresentationWallmongerClientLeaseReapproach++;
+                    }
+                    if (!bossPresentationWallmongerClientLeaseResponded)
+                    {
+                        // 追平段：只判「没在变大」。连续 8 次采样残差都不下降即判失败，
+                        // 这样「客机根本不动」仍然会被抓到（残差恒定 = 不收敛）。
+                        if (BossPresentationWallmongerFinite(bossPresentationWallmongerClientLeasePreviousResidual)
+                            && residual >= bossPresentationWallmongerClientLeasePreviousResidual - 1e-4f)
+                            bossPresentationWallmongerClientLeaseFlatSamples++;
+                        else bossPresentationWallmongerClientLeaseFlatSamples = 0;
+                        bossPresentationWallmongerClientLeasePreviousResidual = residual;
+                        bossPresentationWallmongerClientLeaseSettledSkip++;
+                        // 追平必须**收敛**：过了这个采样数还超界就是跟不上了。
+                        // 30 次 ≈ 0.5s，从原生 `OverrideRecoverySpeed` 的 20 单位/秒推得
+                        // （一次主机跳变最多 ~7 单位 ⇒ ≤0.35s）。
+                        if (bossPresentationWallmongerClientLeaseSettledSkip >
+                            BossPresentationWallmongerClientLeaseApproachSamples)
+                            bossPresentationWallmongerClientLeaseBadRows++;
+                        if (!BossPresentationWallmongerFinite(bossPresentationWallmongerClientLeaseApproachStart))
+                            bossPresentationWallmongerClientLeaseApproachStart = residual;
+                    }
+                    else
+                    {
+                        bossPresentationWallmongerClientLeaseResidualRows++;
+                        if (residual > bossPresentationWallmongerClientLeaseTolerance)
+                        {
+                            bossPresentationWallmongerClientLeaseBadRows++;
+                            // 坏行必须留下帧号与两个值，否则「2 行超界」无法归因——
+                            // 前面就是因为没有这个而只能猜。
+                            if (bossPresentationWallmongerClientLeaseBadRowsDetail.Count < 8)
+                                bossPresentationWallmongerClientLeaseBadRowsDetail.Add(ChancebulonObject(
+                                    "frame", Time.frameCount, "leaseFrame", bossPresentationWallmongerClientLeaseFrames,
+                                    "screenY", screenY, "hostCameraY", hostCamera.y, "residual", residual));
+                        }
+                        if (!BossPresentationWallmongerFinite(bossPresentationWallmongerClientLeaseResidualMax)
+                            || residual > bossPresentationWallmongerClientLeaseResidualMax)
+                            bossPresentationWallmongerClientLeaseResidualMax = residual;
+                    }
+                }
+            }
+        }
+        if (bossPresentationWallmongerBossFrameRowsList.Count < BossPresentationWallmongerBossFrameRowsCap)            bossPresentationWallmongerBossFrameRowsList.Add(ChancebulonObject(
                 "frame", Time.frameCount, "seconds", BossPresentationWallmongerSeconds(),
                 "id", id, "flags", flags, "hostCameraX", hostCamera.x, "hostCameraY", hostCamera.y,
                 "zoomTarget", zoomTarget, "zoomCurrent", zoomCurrent, "height", height,
-                "manualControl", manual));
+                "manualControl", manual, "hostManual", hostManual, "lease", lease,
+                "appliedOverrideY", appliedY, "sameRoom", sameRoom));
         else bossPresentationWallmongerBossFrameRowsDropped++;
         bossPresentationWallmongerBossFrameRows++;
     }
@@ -1932,15 +2077,8 @@ public sealed partial class RealPlayProbe
         bool host = role == "A";
         // Coverage boundaries this fixture cannot reach are published by name and file:line; they are
         // never folded into "passed".
-        BossPresentationWallmongerUncoveredItem("UNCOVERED(product-gap:wallmonger-combat-camera)",
-            "src/EtgMultiplayerBosses.cs:542-560 writes the client camera only while an intro frame is running;"
-            + " the combat lock/advance is native decompiled/DemonWallController.cs:43-66,:224-237 and"
-            + " decompiled/DemonWallMovementBehavior.cs:33-59 (src frozen, registered only)");
         BossPresentationWallmongerUncoveredItem("UNCOVERED(product-gap:client-boss-intro-animation)",
             "src/EtgMultiplayerBosses.cs:199-233,:588,:791 admit client boss intro animation for Gatling Gull only");
-        BossPresentationWallmongerUncoveredItem("UNCOVERED(product-gap:wallmonger-camera-release)",
-            "the client never takes the lock, so the native release/restore path"
-            + " (decompiled/DemonWallController.cs:68-87,:131-140) has no client counterpart to assert");
         BossPresentationWallmongerUncoveredItem("UNCOVERED(arena-geometry-vs-native-hollow-room)",
             "the fixture arena is the frozen 40x30 ENTRANCE room (tests/RealPlayProjectileInstanceArena.cs:225-243);"
             + " the native Hollow boss room, its wall width and its final travel are not this room");
@@ -2106,6 +2244,41 @@ public sealed partial class RealPlayProbe
                     + bossPresentationWallmongerCameraNativeManualRows + " bossFrameRows=" + bossPresentationWallmongerBossFrameRows);
             BossPresentationWallmongerCheck("camera", bossPresentationWallmongerBossFrameRows > 0, "client-boss-frames",
                 "rows=" + bossPresentationWallmongerBossFrameRows + " dropped=" + bossPresentationWallmongerBossFrameRowsDropped);
+            // #91 N2 战斗期镜头（客机）：产品这条路径此前完全没有，本格是新增判据。
+            // 只判「租约活过」不够——入场也用同一把锁，所以同时要求主机包里那一位为真
+            // （`hostManual`）、租约帧数覆盖墙实际推进的区间、且本端 `OverridePosition.y`
+            // 逐帧跟的是**主机机位**（残差在既有容差内）。
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerClientLeaseHostFlagFrames > 0,
+                "client-combat-camera-host-flag",
+                "hostFlagFrames=" + bossPresentationWallmongerClientLeaseHostFlagFrames);
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerClientLeaseFrames > 0
+                && bossPresentationWallmongerClientLeaseResidualRows > 0,
+                "client-combat-camera-lease",
+                "leaseFrames=" + bossPresentationWallmongerClientLeaseFrames
+                    + " residualRows=" + bossPresentationWallmongerClientLeaseResidualRows);
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerClientLeaseResidualRows > 0
+                && bossPresentationWallmongerClientLeaseBadRows == 0
+                && bossPresentationWallmongerClientLeaseResponded,
+                "client-camera-follows-host",
+                "rows=" + bossPresentationWallmongerClientLeaseResidualRows
+                    + " bad=" + bossPresentationWallmongerClientLeaseBadRows
+                    + " responded=" + bossPresentationWallmongerClientLeaseResponded
+                    + " approachStart=" + BossPresentationWallmongerFormat(bossPresentationWallmongerClientLeaseApproachStart)
+                    + " approachSamples=" + bossPresentationWallmongerClientLeaseSettledSkip
+                    + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerClientLeaseResidualMax)
+                    + " tolerance=" + BossPresentationWallmongerFormat(bossPresentationWallmongerClientLeaseTolerance)
+                    + " (follow rows are post-convergence screen camera vs host frame.camera;"
+                    + " the pre-convergence approach is judged separately — see client-camera-approach)"
+                    + "");
+            BossPresentationWallmongerCheck("camera", bossPresentationWallmongerClientLeaseResponded
+                && bossPresentationWallmongerClientLeaseFlatSamples < 8,
+                "client-camera-approach",
+                "responded=" + bossPresentationWallmongerClientLeaseResponded
+                    + " approachStart=" + BossPresentationWallmongerFormat(bossPresentationWallmongerClientLeaseApproachStart)
+                    + " samples=" + bossPresentationWallmongerClientLeaseSettledSkip
+                    + " flatSamples=" + bossPresentationWallmongerClientLeaseFlatSamples
+                    + " (the screen camera must converge onto the host camera;"
+                    + " a camera that never moves keeps the residual flat and fails here)");
         }
 
         // restriction / accessibility (WA relation)
@@ -2675,6 +2848,21 @@ public sealed partial class RealPlayProbe
                 "clamped", bossPresentationWallmongerWallClamped,
                 "bossFrameRowsData", bossPresentationWallmongerBossFrameRowsList,
                 "clientNativeManualRows", bossPresentationWallmongerCameraNativeManualRows,
+                "clientLeaseFrames", bossPresentationWallmongerClientLeaseFrames,
+                "clientLeaseFirstFrame", bossPresentationWallmongerClientLeaseFirstFrame,
+                "clientLeaseLastFrame", bossPresentationWallmongerClientLeaseLastFrame,
+                "clientLeaseHostFlagFrames", bossPresentationWallmongerClientLeaseHostFlagFrames,
+                "clientLeaseResidualRows", bossPresentationWallmongerClientLeaseResidualRows,
+                "clientLeaseBadRows", bossPresentationWallmongerClientLeaseBadRows,
+                "clientLeaseSettledSkip", bossPresentationWallmongerClientLeaseSettledSkip,
+                "clientLeaseResidualMax", bossPresentationWallmongerClientLeaseResidualMax,
+                "clientLeaseTolerance", bossPresentationWallmongerClientLeaseTolerance,
+                "clientLeaseResponded", bossPresentationWallmongerClientLeaseResponded,
+                "clientLeaseFlatSamples", bossPresentationWallmongerClientLeaseFlatSamples,
+                "clientLeaseApproachStart", bossPresentationWallmongerClientLeaseApproachStart,
+                "clientLeaseReapproach", bossPresentationWallmongerClientLeaseReapproach,
+                "clientLeaseApproachSamples", BossPresentationWallmongerClientLeaseApproachSamples,
+                "clientLeaseBadRowsDetail", bossPresentationWallmongerClientLeaseBadRowsDetail,
                 "rows", bossPresentationWallmongerCameraRows, "rowsDropped", bossPresentationWallmongerCameraRowsDropped);
             Dictionary<string, object> restriction = ChancebulonObject(
                 "staged", bossPresentationWallmongerRestrictorStaged,
