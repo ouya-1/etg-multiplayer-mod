@@ -1177,12 +1177,65 @@ public sealed partial class RealPlayProbe
         room.OnEnemiesCleared += bossPresentationGorgunRoomClearHandler;
     }
 
+    // #84 N5「遗留对象/奖励关联物」：数本端场景里真实存在的 `RewardPedestal` 及其状态。
+    //
+    // 三处 spawn 都在 `RoomHandler.HandleBossClearReward` 里：
+    //   `:1446` 主基座（`IsBossRewardPedestal=true`）、
+    //   `:1467` DoubleBeholster 的八个附加基座（同样置 true，Meduzi 不会走）、
+    //   `:1494` 无伤清场的 Master Round 基座（**不置**标志，靠 `contents` 是精通代币来认）。
+    // `RewardPedestal.Spawn` 直接 `Instantiate` 到场景根（`:117`），所以只能全局找。
+    // 只读：不 spawn、不 pick、不销毁。
+    private void BossPresentationGorgunSamplePedestals()
+    {
+        bossPresentationGorgunPedestalSamples++;
+        int seen = 0, bossFlag = 0, mastery = 0, picked = 0, withContents = 0;
+        try
+        {
+            RewardPedestal[] all = UnityEngine.Object.FindObjectsOfType<RewardPedestal>();
+            int masteryId = GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                ? GameManager.Instance.Dungeon.BossMasteryTokenItemId : -1;
+            for (int i = 0; i < all.Length; i++)
+            {
+                RewardPedestal pedestal = all[i];
+                if (pedestal == null) continue;
+                seen++;
+                if (pedestal.IsBossRewardPedestal) bossFlag++;
+                bool isMastery = pedestal.contents != null && masteryId >= 0
+                    && pedestal.contents.PickupObjectId == masteryId;
+                if (isMastery) mastery++;
+                if (pedestal.pickedUp) picked++;
+                if (pedestal.contents != null) withContents++;
+                if (bossPresentationGorgunPedestalNames.Count < 32
+                    && !bossPresentationGorgunPedestalNames.Contains(pedestal.name))
+                    bossPresentationGorgunPedestalNames.Add(pedestal.name);
+            }
+        }
+        catch (Exception) { return; }
+        if (seen > bossPresentationGorgunPedestalSeen) bossPresentationGorgunPedestalSeen = seen;
+        if (bossFlag > bossPresentationGorgunPedestalBossFlag) bossPresentationGorgunPedestalBossFlag = bossFlag;
+        if (mastery > bossPresentationGorgunPedestalMastery) bossPresentationGorgunPedestalMastery = mastery;
+        if (picked > bossPresentationGorgunPedestalPickedUp) bossPresentationGorgunPedestalPickedUp = picked;
+        if (withContents > bossPresentationGorgunPedestalWithContents) bossPresentationGorgunPedestalWithContents = withContents;
+        if (seen > 0 && bossPresentationGorgunPedestalFirstFrame < 0) bossPresentationGorgunPedestalFirstFrame = Time.frameCount;
+        // 「清房之后才出现」才是奖励对象的证据：入场前房间里也可能有别的基座。
+        // 房间流程不订阅 `OnEnemiesCleared`（那是 arena 流程的），所以这里用房间**放行**帧
+        // 当清房锚点：`RoomHandler` 的 `ON_ENEMIES_CLEARED -> UNSEAL_ROOM` 是同一条件块的结果。
+        int clearAnchor = bossPresentationGorgunRoomUnsealFrame >= 0
+            ? bossPresentationGorgunRoomUnsealFrame : bossPresentationGorgunRoomClearFrame;
+        if (seen > 0 && clearAnchor >= 0 && Time.frameCount >= clearAnchor
+            && bossPresentationGorgunPedestalAfterClearFrame < 0)
+            bossPresentationGorgunPedestalAfterClearFrame = Time.frameCount;
+        bossPresentationGorgunPedestalLastAlive = seen;
+    }
+
     // #84 N5「退场镜头/UI 周期」：boss 死后镜头与血条各自有没有**收尾**。
     // 只读 `CameraController.ManualControl` 与 `GameUIRoot.BossHealthBarVisible`，
     // 不调用任何产品方法。判据是「先进入过、最后退出了」，不比帧距。
     private void BossPresentationGorgunSampleExitCycle()
     {
         bossPresentationGorgunExitSamples++;
+        // 与遗留循环量具同一条教训：挂在**两端都走**的公开出口上，而不是逐个调用点补。
+        BossPresentationGorgunSamplePedestals();
         // #84 N5「环境/灯光/后处理复原」：那间房没有 `BECOME_TERRIFYING_AND_DARK` 事件，
         // 但「没有那条路径」是推理，「数值确实没被动过」才是测量。这里逐帧读两个真实开关：
         // `Pixelator.pointLightMultiplier`（公开字段，decompiled/Pixelator.cs:42）与
@@ -3366,7 +3419,18 @@ public sealed partial class RealPlayProbe
                 "spinVfxStops", bossPresentationGorgunSpinVfxStops,
                 "spinVfxLiveMax", bossPresentationGorgunSpinVfxLiveMax,
                 "spinVfxLiveAtEnd", bossPresentationGorgunSpinVfxLiveAtEnd,
-                "spinVfxFramesAfterStop", bossPresentationGorgunSpinVfxFramesAfterStop);
+                "spinVfxFramesAfterStop", bossPresentationGorgunSpinVfxFramesAfterStop,
+                // #84 N5「遗留对象/奖励关联物」：本周清房后原版基座的对象数与状态。
+                "pedestalSamples", bossPresentationGorgunPedestalSamples,
+                "pedestalSeen", bossPresentationGorgunPedestalSeen,
+                "pedestalBossFlag", bossPresentationGorgunPedestalBossFlag,
+                "pedestalMastery", bossPresentationGorgunPedestalMastery,
+                "pedestalPickedUp", bossPresentationGorgunPedestalPickedUp,
+                "pedestalWithContents", bossPresentationGorgunPedestalWithContents,
+                "pedestalFirstFrame", bossPresentationGorgunPedestalFirstFrame,
+                "pedestalAfterClearFrame", bossPresentationGorgunPedestalAfterClearFrame,
+                "pedestalLastAlive", bossPresentationGorgunPedestalLastAlive,
+                "pedestalNames", new List<string>(bossPresentationGorgunPedestalNames));
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);
@@ -3467,6 +3531,16 @@ public sealed partial class RealPlayProbe
     private Action bossPresentationGorgunRoomClearHandler;
     private bool bossPresentationGorgunRoomClearSeen;
     private int bossPresentationGorgunRoomClearFrame = -1;
+    // #84 N5「遗留对象/奖励关联物」：清房后原版会 spawn Boss 奖励基座
+    // （`decompiled/Dungeonator/RoomHandler.cs:1446` 主基座置 `IsBossRewardPedestal=true`；
+    //  `:1494` 的 Master Round 基座**不置**这个标志，靠 `contents` 是精通代币来认）。
+    // 这一格问的是：这些对象在两端各自是什么状态、有没有被留下或收走。
+    private int bossPresentationGorgunPedestalSamples;
+    private int bossPresentationGorgunPedestalSeen, bossPresentationGorgunPedestalBossFlag, bossPresentationGorgunPedestalMastery;
+    private int bossPresentationGorgunPedestalPickedUp, bossPresentationGorgunPedestalWithContents;
+    private int bossPresentationGorgunPedestalLastAlive = -1, bossPresentationGorgunPedestalFirstFrame = -1;
+    private int bossPresentationGorgunPedestalAfterClearFrame = -1;
+    private readonly List<string> bossPresentationGorgunPedestalNames = new List<string>();
     private string bossPresentationGorgunRoomEntryRoomName = "-";
     private string bossPresentationGorgunRoomEntryRoomGuid = "-";
     private string bossPresentationGorgunRoomEntryRoomFingerprint = "-";
@@ -4916,6 +4990,18 @@ public sealed partial class RealPlayProbe
                 "r", bossPresentationGorgunWaterMaterialColor.r,
                 "g", bossPresentationGorgunWaterMaterialColor.g,
                 "b", bossPresentationGorgunWaterMaterialColor.b,
+                // #84 N5「遗留对象/奖励关联物」：房间流程的基座读数放这里
+                // （arena 收据的 `audioMusic` 里那份房间流程用不到）。
+                "pedestalSamples", bossPresentationGorgunPedestalSamples,
+                "pedestalSeen", bossPresentationGorgunPedestalSeen,
+                "pedestalBossFlag", bossPresentationGorgunPedestalBossFlag,
+                "pedestalMastery", bossPresentationGorgunPedestalMastery,
+                "pedestalPickedUp", bossPresentationGorgunPedestalPickedUp,
+                "pedestalWithContents", bossPresentationGorgunPedestalWithContents,
+                "pedestalFirstFrame", bossPresentationGorgunPedestalFirstFrame,
+                "pedestalAfterClearFrame", bossPresentationGorgunPedestalAfterClearFrame,
+                "pedestalLastAlive", bossPresentationGorgunPedestalLastAlive,
+                "pedestalNames", new List<string>(bossPresentationGorgunPedestalNames),
                 "passed", waterBothPeers);
             // #84 N5「退场镜头/UI 周期」：用已有的**阶段行**判定，而不是死后 hold 的逐帧采样
             // （那段里血条早就没了，逐帧只会读到 0/0，那是拿没出现过的状态证明它结束）。
