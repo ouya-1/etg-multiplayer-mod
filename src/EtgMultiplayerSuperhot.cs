@@ -8,8 +8,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgSuperhotReport = 0xD6;
-        private const byte MsgSuperhotState = 0xD7;
+        private const byte MsgSuperhotReport = 0xD8;
+        private const byte MsgSuperhotState = 0xD9;
 
         private struct SuperhotSample
         {
@@ -91,7 +91,7 @@ namespace EtgMultiplayer
                 long watches = local.rolling ? 0 : local.watchCount;
                 foreach (Peer peer in peers.Values)
                 {
-                    if (peer.loadedFloor != hostFloorCounter || peer.superhotFloor != hostFloorCounter
+                    if (peer.superhotFloor != hostFloorCounter
                         || peer.recoveryRequired || peer.transportRecoveryPending || peer.lastRx >= PeerTimeout)
                         continue;
                     movementRatio = Mathf.Max(movementRatio, peer.superhot.movementRatio);
@@ -122,6 +122,7 @@ namespace EtgMultiplayer
 
         private void HandleSuperhotReport(byte[] packet, Peer peer)
         {
+            if (peer.superhotFloor != hostFloorCounter && peer.loadedFloor != hostFloorCounter) return;
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (peer.superhotSequence != 0 && unchecked((int)(sequence - peer.superhotSequence)) <= 0) return;
             peer.superhotSequence = sequence;

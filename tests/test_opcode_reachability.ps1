@@ -716,7 +716,7 @@ function Invoke-TransportPolicyCheck {
         # #193: audited table puts 0xC6 (DynamiteGuy vfx/spark child pose) on the State lane.
         0xC6 = 'State'
         0xD5 = 'State'
-        0xD6 = 'State'; 0xD7 = 'State'
+        0xD8 = 'State'; 0xD9 = 'State'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'

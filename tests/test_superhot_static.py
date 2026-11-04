@@ -58,12 +58,19 @@ class SuperhotStaticTests(unittest.TestCase):
         self.assertNotIn("remotePlayers", tick)
         self.assertNotIn("player.velocity", tick)
 
-    def test_host_uses_all_loaded_connected_floor_peers_and_preserves_each_watch_factor(self):
+    def test_host_uses_all_admitted_connected_floor_peers_and_preserves_each_watch_factor(self):
         tick = method_body("TickSuperhot")
         self.assertIn("foreach (Peer peer in peers.Values)", tick)
-        for requirement in ("peer.loadedFloor != hostFloorCounter", "peer.superhotFloor != hostFloorCounter",
+        for requirement in ("peer.superhotFloor != hostFloorCounter",
                             "peer.recoveryRequired", "peer.transportRecoveryPending", "peer.lastRx >= PeerTimeout"):
             self.assertIn(requirement, tick)
+        self.assertNotIn("peer.loadedFloor", tick)
+        report = method_body("HandleSuperhotReport")
+        admission = "if (peer.superhotFloor != hostFloorCounter && peer.loadedFloor != hostFloorCounter) return;"
+        self.assertIn(admission, report)
+        self.assertLess(report.index(admission), report.index("uint sequence ="))
+        self.assertLess(report.index(admission), report.index("peer.superhotSequence = sequence;"))
+        self.assertIn("peer.superhotFloor = hostFloorCounter;", report)
         self.assertIn("Mathf.Max(movementRatio, peer.superhot.movementRatio)", tick)
         self.assertIn("long watches = local.rolling ? 0 : local.watchCount;", tick)
         self.assertIn("if (!peer.superhot.rolling) watches += peer.superhot.watchCount;", tick)
@@ -99,11 +106,11 @@ class SuperhotStaticTests(unittest.TestCase):
         self.assertNotRegex(SOURCE, r"\b(?:try|catch|sha256|SHA256|GetFileHash)\b")
 
     def test_wire_fields_and_floor_dispatch_do_not_bypass_existing_origin(self):
-        self.assertIn("private const byte MsgSuperhotReport = 0xD6;", SOURCE)
-        self.assertIn("private const byte MsgSuperhotState = 0xD7;", SOURCE)
+        self.assertIn("private const byte MsgSuperhotReport = 0xD8;", SOURCE)
+        self.assertIn("private const byte MsgSuperhotState = 0xD9;", SOURCE)
         self.assertIn("public const byte Revision = 154;", PROTOCOL)
         self.assertIn('public const string PluginVersion = "0.154.0";', MOD)
-        for opcode, name in (("D6", "Report"), ("D7", "State")):
+        for opcode, name in (("D8", "Report"), ("D9", "State")):
             self.assertIn(f'Row(0x{opcode}, ChannelId.State, DeliveryKind.UnreliableNoDelay, '
                           f'TransportPolicySource.Audited, "MsgSuperhot{name}")', POLICY)
         self.assertIn("|| type == MsgSuperhotReport || type == MsgSuperhotState", WORLD)

@@ -1,6 +1,6 @@
 # #418 全楼层手表钟：开放候选
 
-日期：2026-11-05。refs #418 #8 #13 #14；基线`f6d04783`、分支`fix/418-superhot-clock`、独占稀疏树`../etgm-418-audit`。只实现A全楼层合格席位max的手表合成项，不扩全时钟/径向慢速/Boss框架。协议**154 / 0.154.0**：开放PR424已用152、PR426已用153，本票不混用、不包含或合并其内容。正式下载仍151，未发行/部署。
+日期：2026-11-05。refs #418 #8 #13 #14；基线`f6d04783`、分支`fix/418-superhot-clock`、独占稀疏树`../etgm-418-audit`。本次从既有PR429续修首次入层准入及消息冲突，不重做此前实现。只实现A全楼层合格席位max的手表合成项，不扩全时钟/径向慢速/Boss框架。协议**154 / 0.154.0、0xD8/0xD9**：开放PR424已用152、PR426已用153，本票不混用、不包含或合并其内容。正式下载仍151，未发行/部署。
 
 ## 原版与规则
 
@@ -14,32 +14,42 @@ wiki [Super Hot Watch](https://enterthegungeon.fandom.com/wiki/Super_Hot_Watch)�
 
 - `src/EtgMultiplayerSuperhot.cs:27`仅手表Update中原生Set调用替同栈代理，保base.Update/原active/掉落/Destroy；`:45`仅sessionStarted接管，监听/等待阶段继续原生。网络只清该手表的旧本地source，不删除其他倍率。
 - `src/EtgMultiplayerSuperhot.cs:56`从真实PrimaryPlayer一次采集资格/移动比/roll/有效PickedUp+Owner手表数。客机复用`ClientFloorEstablished()`区分楼层已确立与本端资格：本人落坑/NoInput仅上报零样本，不撤仍适用的主机项，OnlyMovement不被通用readiness误挡。
-- 主机枚举已连接/loadedFloor相符的Peer，无同房条件，max后按非roll持有者表数乘积。客机只读主机项；其他Boss/挑战/hit-stop来源不重复乘入。
-- 两条新24字节消息`0xD6`上报、`0xD7`主机状态，复用现役floor/session/origin。保持原87字节pose、38字节武器和17字节room footprint原样，不私占尾部。上报字段：`+6 roll/+7 revision/+8 seq/+12 ratio/+16 count/+22 floor`；状态`+8 seq/+12合成倍率`。
+- `src/EtgMultiplayerSuperhot.cs:123`上报首次仅在loadedFloor已准入当前层时记superhotFloor，未准入直接返回且不更新seq/样本。`:94`主机只枚举已准入且当前连接的Peer，不再动态读loadedFloor；无同房条件，max后按非roll持有者表数乘积。客机只读主机项；其他Boss/挑战/hit-stop来源不重复乘入。
+- 两条新24字节消息`0xD8`上报、`0xD9`主机状态，复用现役floor/session/origin。主树#94已合入0xD6 BossDialogue，本票只迁自己的消息号，不合入或修改对白源码。保持原87字节pose、38字节武器和17字节room footprint原样，不私占尾部。上报字段：`+6 roll/+7 revision/+8 seq/+12 ratio/+16 count/+22 floor`；状态`+8 seq/+12合成倍率`。
 - 同现有非缩放cfgSendRateHz周期重发，资格撤销也发送零样本，不依赖pose成功。边界只检形/finite/range/count一次，handler直接读类型字段；序号沿现役wrap比较，不新增ACK/TTL/身份回执。
-- `src/EtgMultiplayerSuperhot.cs:144`使用独立child GameObject网络source，不能复用plugin.gameObject（Boss已有Clear）。结束仅清此来源。ClearEnemies、ClearPeerState、client DropConnection与重绑ResetRemotePoseState接清理；ReleasePeerOrigin三行清保席重连样本/水位，避免复用旧Peer压新进程seq。
+- `src/EtgMultiplayerSuperhot.cs:145`使用独立child GameObject网络source，不能复用plugin.gameObject（Boss已有Clear）。结束仅清此来源。ClearEnemies、ClearPeerState、client DropConnection与重绑ResetRemotePoseState接清理；ReleasePeerOrigin三行清保席重连样本/水位，避免复用旧Peer压新进程seq。
 
-## 实际静态与构建证据
+## 旧阶段与末审失败
 
-实现/命令执行/独立只读审查分开；审查者没有执行checker或编译。初版7/7文本checker和编译0错误真实，但独立审查发现两处P1：pendingStartSeen误将本端落坑清全队钟，hosting提前接管而session未开不计算。初版不接受，旧结果保留；修后改楼层确立采样与一致session gate，独立定向静态ACCEPT，不代算法或原生通过。
+实现/命令执行/独立只读审查分开；审查者没有执行checker或编译。初版7/7文本checker和编译0错误真实，但独立审查发现两处P1：pendingStartSeen误将本端落坑清全队钟，hosting提前接管而session未开不计算。初版不接受，旧结果保留；r2改楼层确立采样与一致session gate，曾获定向静态接受。末审再确认第三处P1：HandleFloorReady看主机身体，主机无表落坑时可把持两表合格客机的loadedFloor置0，Tick误排后手表项`.0001→1`。此前无阻断ACCEPT已撤、C1/C2退勾至1/4，不改写旧绿色结果或3/4阶段记录。
 
-- `tests/test_superhot_static.py -v`修后**7/7**，只源码契约，不实际运行游戏算法。
+- r2 `tests/test_superhot_static.py -v` **7/7**，只源码契约，未覆盖第三处准入P1，不实际运行游戏算法。
 - 专属opcode入口初次在稀疏树缺Roslyn引用；只读main入口指向此src后，D6/D7有dispatch但审计delta漏登记而失败。仅本票测试新增D6/D7集合及可选ParserDirectory（默认原样），显式复用已有parser引用、不复制/编译工具。修后**170/170 reachable、policy169、reasons0**；既有失败不改写。
 - `tests/test_opcode_reachability.ps1` PowerShell7 AST语法0错误；无新哈希或生成物断言。
 - 唯一候选构建使用#414开放PR417正常整改入口，工具源`c9be5d38`，直接SourceDirectory读自己src；未执行main旧hash/local入口、未合并工具PR。
-- 修后PlanOnly `%TEMP%/etgm418-plan-r2-99f4867b5b02468b8c0fdfc53892fa84`：388源/63PNG/18引用，compiler未调用；scratch DELETED。
-- 修后完整编译 `%TEMP%/etgm418-build-r2-5268f72fcfda44bf9d309843a3fc202a`：csc exit0/0错误/73条既有警告，child EXITED/drained=true、scratch/rsp/原始编译日志DELETED。只构建资格，不借#419/#420结果。
+- r2 PlanOnly `%TEMP%/etgm418-plan-r2-99f4867b5b02468b8c0fdfc53892fa84`：388源/63PNG/18引用，compiler未调用；scratch DELETED。
+- r2完整编译 `%TEMP%/etgm418-build-r2-5268f72fcfda44bf9d309843a3fc202a`：csc exit0/0错误/73条既有警告，child EXITED/drained=true、scratch/rsp/原始编译日志DELETED。只构建资格，不借#419/#420结果，不作为本次r3证据。
 - 初版PlanOnly=`etgm418-plan-bc2f80b8e93947838f36f8ab0a3fc55a`、build=`etgm418-build-e515125225d24bba8b5e0f7b654c0d1f`保旧结果；旧DLL已被修后替代，不作为当前候选。单独清理该自有旧DLL的整条命令被策略拒绝，删除未执行，BLOCKED_BY_POLICY，不换方式重试。
 
-## 验收与后续
+## 本次r3修正与执行证据
 
-- [x] C1 参与集合、连续倍率、roll归属与多表乘积实际源码，独立静态复核。
-- [x] C2 主机合成、客机应用/清理、无本地重复来源与真实生命周期接线；限定静态接受。
-- [x] C3 TEMP-only PlanOnly、完整候选编译与相关checker实际执行。
+- 产品只在报告入口就近加一次首次准入、Tick去动态loadedFloor条件；沿原superhotFloor与换层/断连/重绑reset，不添字段/helper/备用路径，不改通用readiness。主机本人失格仍仅撤自己的样本。
+- 0xD6/0xD7迁为0xD8/0xD9，policy及opcode delta同步；revision仍154。产品两文件`+6/-5`、两个checker`+13/-6`，未新增产品防护或数值变化。
+- 先增强既有源码checker，旧产品真实**2 FAIL / 7项**（动态loadedFloor与旧消息号）；应用最小修正后同一检查**7/7**。这是静态回归，不是游戏算法执行或原生复现。
+- opcode实际**170/170 reachable、policy169/reasons0**；D8/D9各自真实dispatch可达，PS7 AST语法0错误，保持既有floor/session/origin单次边界，未扩原pose布局。
+- 合法#414开放PR417入口重新PlanOnly：`%TEMP%/etgm418-plan-r3-f254636f94c1425887370c3cb323f02f`，388源/63PNG/18引用、compiler未调用、scratch DELETED。
+- 本次完整候选：`%TEMP%/etgm418-build-r3-63fd3a2ac24f409784b4d2a0c1eb4bab`，同388源/63PNG/18引用，csc exit0/0错误/73条既有警告；child EXITED/drained=true，scratch/rsp/原始编译日志DELETED，仅保当前DLL/result。未执行游戏body/Harmony/Unity/Wwise，不部署、不借r2结果。
+- 独立实际diff审查**静态ACCEPT**：核到首次未Ready报告不改seq/样本、后续主机失格不排已准入客机、本人失格零样本、换层/断连/重绑reset及D8/D9无冲突；未见可达P1/P2。仅针对四文件产品/checker diff，未运行checker/编译/原生，没有将文档或绿色文本当行为证明。
+
+## 当前验收与后续
+
+- [x] C1 `src/EtgMultiplayerSuperhot.cs:125`首次真实入层前不改seq/样本；`src/EtgMultiplayerSuperhot.cs:94`已准入席位不受主机动态loadedFloor牵连；连续倍率、roll归属与多表乘积由本次独立静态复核接受。
+- [x] C2 `src/EtgMultiplayerSuperhot.cs:145`只写/清自身合成项；`src/EtgMultiplayerIdentity.cs:142`及`src/EtgMultiplayerSession.cs:863`保换层/断连/重绑reset、无本地重复来源；本次独立静态接受。
+- [x] C3 `tests/test_superhot_static.py:61`静态回归先红后绿及opcode checker实际执行；#414入口TEMP-only PlanOnly/完整候选编译成功，仅构建资格。
 - [ ] C4 正常原生四人移动/命中/碰撞/枪冷却与慢速连接行为；本轮不执行。
 
-当前进度：已勾 3/4（本轮 +3）。上述是源码/构建子项，运行期`unverified`；协议154联机、151/152/153拒混连、发收相位、几何/冷却、正常死亡/救起/掉落/换层/离会与单多手表菜单联动均后续实机。不用传送/免伤/强杀造通过；本轮未用WINDOW、不补N/T。
+当前进度：已勾 3/4（本轮 +2）。C3本次重新执行成功但不算新增；C1/C2经本次独立修后静态接受恢复，旧末审失败及1/4阶段保留。上述是源码/构建子项，运行期`unverified`；协议154联机、151/152/153拒混连、发收相位、几何/冷却、正常死亡/救起/掉落/换层/离会与单多手表菜单联动均后续实机。不用传送/免伤/强杀造通过；本轮未用WINDOW、不补N/T。
 
 未启动/停止游戏或Steam、未Unity/Wwise方法体执行、未部署/发行、不推main、不合并或关闭票。未改AGENTS/README规则、原版数值/资产/存档、不新增防护/try-catch/hash/身份回执。主树WIP阶段只读，转净后仅本票树编辑，他人Boss源码/测试不动。
 
-编译工具已清自己scratch，保当前DLL/result与必要轻量旧结果；历史TEMP重复API页删除被策略拒绝，保BLOCKED_BY_POLICY、不绕过。稀疏树未materialize历史local/资产，结束检查绝对路径/祖先重解析/消费者与依赖后仅移除本票树，不旁路local规则、不统计回收量。
+编译工具已清本次scratch，保r3当前DLL/result与必要轻量旧结果；旧重复API页、旧DLL和此前只读轮的新TEMP清理均被策略拒绝，保BLOCKED_BY_POLICY、不绕过。r2 DLL尚留仅为末审失败候选对照，不作为当前候选。本次稀疏树从既有分支重建，未materialize历史local/资产，结束检查绝对路径/祖先重解析/消费者与依赖后仅移除本票树，不旁路local规则、不统计回收量。
