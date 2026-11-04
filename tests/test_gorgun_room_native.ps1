@@ -176,8 +176,23 @@ if ($AnalyzeOnly) {
     if ([string]::IsNullOrEmpty($RunDir)) { throw 'RunDir is required with -AnalyzeOnly.' }
     $resolved = [IO.Path]::GetFullPath($RunDir)
     if (-not (Test-Path -LiteralPath $resolved -PathType Container)) { throw 'RunDir does not exist.' }
+    # 复判只更新判定，**不覆盖**原始运行记录：`productPath`/`productSha256`/`seconds`
+    # 只在真正跑过的那一份里有，`Invoke-GorgunRoomVerdict` 不产出它们。
+    # 之前这里整份覆盖，导致复判后候选身份丢失（native84roomw3 就是这样）。
+    $previous = $null
+    $resultPath = Join-Path $resolved 'wrapper-result.json'
+    if (Test-Path -LiteralPath $resultPath) {
+        try { $previous = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json } catch { $previous = $null }
+    }
     $verdict = Invoke-GorgunRoomVerdict -Dir $resolved
-    $verdict | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $resolved 'wrapper-result.json') -Encoding utf8NoBOM
+    if ($null -ne $previous) {
+        foreach ($name in @('productPath','productSha256','seconds','argv','repeats','launchRequested','compileOnly','cameraView')) {
+            if ($null -ne $previous.PSObject.Properties[$name] -and $null -eq $verdict.PSObject.Properties[$name]) {
+                $verdict | Add-Member -NotePropertyName $name -NotePropertyValue $previous.$name
+            }
+        }
+    }
+    $verdict | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $resultPath -Encoding utf8NoBOM
     Write-Output ('ANALYZE status=' + $verdict.status + ' all=' + $verdict.fourLines.all)
     if ($verdict.status -eq 'NATIVE_OBSERVED_REVIEW_REQUIRED') { exit 0 }
     exit 1

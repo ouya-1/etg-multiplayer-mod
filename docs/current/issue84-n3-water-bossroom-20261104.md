@@ -68,6 +68,18 @@ wrapper: line5Water=true  all=true
   旧收据不能充当新判据的证据。`native84roomw2` 在新规则下确实变成 `all=False`，
   而新跑的 `native84roomw3` 是 `all=True`，说明这条线能红能绿。
 
+## 一处身份缺失（如实记录）
+
+这条窗口的 `wrapper-result.json` 里 **`productPath` / `productSha256` 是空的**。
+原因是我用 `-AnalyzeOnly` 复判时，脚本整份覆盖了原始记录，而那些字段只有真正跑过的
+那一份才有（`Invoke-GorgunRoomVerdict` 不产出它们）。已修脚本（复判时保留原字段），
+但**本次窗口的身份值已经丢失，不能补造**。
+
+仍然能核的是：两端 receipt 同为 `status=PASS`、`roomName=MeduziRoom01`、`floor=2`、
+`dungeonSha` A=B=`268572BE`、`seed=892748981`。候选路径按运行记录是
+`local/issue4-20261104-023516648-1478f5f1/EtgMultiplayerMod.dll`
+（当前该文件 SHA256 = `F227DC83…6BEC79`），但**这是旁证，不是该窗口自记的绑定**。
+
 ## 边界
 
 - 夹具与 wrapper 改动，**产品源码一行未动**。
