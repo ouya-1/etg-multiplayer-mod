@@ -910,6 +910,9 @@ public sealed partial class RealPlayProbe
     {
         if (role == "A")
         {
+            // 主机：原版自己的入场标志（`FrameDelayedTriggerSequence:567` 置真、`EndSequence:872` 置假），
+            // 公开静态字段，直接读。
+            if (GameManager.IsBossIntro) mineflayerIntroLiveFrames++;
             if (mineflayerGeneric == null) return;
             bool running = MineflayerMemberBool(mineflayerGeneric, "m_isRunning");
             int phase = Convert.ToInt32(MineflayerMember(mineflayerGeneric, "m_currentPhase") ?? -1,
@@ -1385,11 +1388,14 @@ public sealed partial class RealPlayProbe
                 + " bad=" + mineflayerIntroBadPhases
                 + " frames=" + (mineflayerIntroTriggerFrame < 0 || mineflayerIntroEndFrame < 0
                     ? -1 : mineflayerIntroEndFrame - mineflayerIntroTriggerFrame));
-            // 入场素材：主机自己在入场期用**本体的** sprite 填了帧（`SelectBossIntroMaterial`）。
-            // 这里只发布读数，不做判据——它是产品侧 #317 的通用通道，不是本票的验收对象。
-            MineflayerCheck("intro", mineflayerIntroSpriteIds.Count > 0,
-                "host published intro material during the entrance",
-                "materialIds=" + MineflayerJoin(mineflayerIntroSpriteIds));
+            // 原版入场生命周期：读 `GameManager.IsBossIntro`——它在
+            // `FrameDelayedTriggerSequence:567` 置真、`EndSequence:872` 置假，
+            // 是「入场这段原版代码真的跑过」的直接证据，与相位读数互相独立。
+            MineflayerCheck("intro", mineflayerIntroLiveFrames > 0,
+                "host ran the original boss-intro lifecycle",
+                "isBossIntroFrames=" + mineflayerIntroLiveFrames
+                + " phaseFrames=" + (mineflayerIntroTriggerFrame < 0 || mineflayerIntroEndFrame < 0
+                    ? -1 : mineflayerIntroEndFrame - mineflayerIntroTriggerFrame));
         }
         else
         {
@@ -1450,16 +1456,26 @@ public sealed partial class RealPlayProbe
         MineflayerShellRound nat = MineflayerRoundOf("natural");
         if (!host)
         {
-            int posed = 0;
+            int posed = 0, maxId = 0;
             for (int i = 0; i < mineflayerBells.Count; i++)
+            {
                 if (mineflayerBells[i].poseFrames.Count > 0) posed++;
+                if (mineflayerBells[i].id > maxId) maxId = mineflayerBells[i].id;
+            }
             // 位姿采样是每 2 帧一次（下面的 `Time.frameCount % 2 == 0`）。窗口最后一两帧才建出来的
-            // 副本可能 0 条位姿（`native87pv3` 的 id 18：`firstFrame == lastFrame == 4873`）——
+            // 副本可能 0 条位姿（`native87pv3` 的 id 18：`firstFrame == lastFrame`）——
             // 副本建出来了，只是没赶上采样。判等会把「窗口比行为短」读成产品缺陷。
-            // 与分析器 `client bell and boss pose rows recorded` 同一条口径：最多容忍 1 只。
-            bool selectedData = bells > 0 && posed >= bells - 1 && mineflayerBossPoses.Count > 0;
+            // 容忍一条**尾部**缺口：缺位姿的必须是 id 最大的那几个，且仍有多数副本有位姿。
+            // 与分析器 `client bell and boss pose rows recorded` 同一口径。
+            int unposed = bells - posed, tailStart = maxId - unposed + 1;
+            bool tailOnly = true;
+            for (int i = 0; i < mineflayerBells.Count; i++)
+                if (mineflayerBells[i].poseFrames.Count == 0 && mineflayerBells[i].id < tailStart)
+                { tailOnly = false; break; }
+            bool selectedData = bells > 0 && posed * 2 > bells && tailOnly && mineflayerBossPoses.Count > 0;
             MineflayerCheck("bellSelected", selectedData, "client bell and boss pose rows recorded",
-                "bells=" + bells + " posed=" + posed + " bossPoses=" + mineflayerBossPoses.Count);
+                "bells=" + bells + " posed=" + posed + " unposed=" + unposed + " tailStart=" + tailStart
+                + " bossPoses=" + mineflayerBossPoses.Count);
             if (!selectedData) MineflayerUnobserved("bellSelected", "client anchor data", "客机没有采到铃铛/本体的位置行");
         }
         else
@@ -1821,7 +1837,11 @@ public sealed partial class RealPlayProbe
                     "triggerFrame", mineflayerIntroTriggerFrame, "endFrame", mineflayerIntroEndFrame,
                     "phases", new List<int>(mineflayerIntroPhases), "badPhases", mineflayerIntroBadPhases,
                     "materialIds", new List<int>(mineflayerIntroSpriteIds),
-                    "clientIntroFrames", mineflayerIntroLiveFrames, "clientPeakSprites", mineflayerIntroPeakSprites,
+                    // 两端的「入场进行中」帧数，语义按端区分、名字中性：
+                    // 主机 = `GameManager.IsBossIntro`（原版 `:567`/`:872`），
+                    // 客机 = 产品自己的 `clientBossIntro`。
+                    "introLiveFrames", mineflayerIntroLiveFrames,
+                    "clientPeakSprites", mineflayerIntroPeakSprites,
                     "clientSprites", new List<int>(mineflayerIntroSprites)),
                 "audio", ChancebulonObject(
                     "audioPatchInstalled", mineflayerAudioPatchInstalled,

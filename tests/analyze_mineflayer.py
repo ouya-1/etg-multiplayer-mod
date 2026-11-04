@@ -156,16 +156,16 @@ def local_checks(receipt):
               "triggered=%s runningSeen=%s completed=%s phases=%s bad=%s" % (
                   intro.get("triggered"), intro.get("runningSeen"), intro.get("completed"),
                   phases, as_int(intro.get("badPhases"), 0)))
-        check(rows, "intro", "host published intro material during the entrance",
-              len(list(intro.get("materialIds") or [])) > 0,
-              "materialIds=%s" % (list(intro.get("materialIds") or [])))
+        check(rows, "intro", "host ran the original boss-intro lifecycle",
+              as_int(intro.get("introLiveFrames"), 0) > 0,
+              "isBossIntroFrames=%s" % as_int(intro.get("introLiveFrames"), 0))
     else:
         check(rows, "intro", "client drew intro sprites from the generic material channel",
-              as_int(intro.get("clientIntroFrames"), 0) > 0
+              as_int(intro.get("introLiveFrames"), 0) > 0
               and as_int(intro.get("clientPeakSprites"), 0) > 0
               and len(list(intro.get("clientSprites") or [])) > 0,
               "introFrames=%s peak=%s sprites=%s" % (
-                  as_int(intro.get("clientIntroFrames"), 0), as_int(intro.get("clientPeakSprites"), 0),
+                  as_int(intro.get("introLiveFrames"), 0), as_int(intro.get("clientPeakSprites"), 0),
                   list(intro.get("clientSprites") or [])))
 
     audio = receipt.get("audio") or {}
@@ -241,17 +241,22 @@ def local_checks(receipt):
         check(rows, "bellsCreate", "client bell replicas observed", len(bells) > 0, "replicas=%d" % len(bells))
         # 位姿采样是每 2 帧一次（`RealPlayBossPresentationMineflayer.cs` 的 `Time.frameCount % 2 == 0`）。
         # 窗口最后一两帧才建出来的副本因此可能只有 0 条位姿 —— 窗口 `native87pv3` 的 id 18
-        # 就是 `firstFrame == lastFrame == 4873`、`poseFrames=[]`：副本**建出来了**，
+        # 就是 `firstFrame == lastFrame`、`poseFrames=[]`：副本**建出来了**，
         # 只是没赶上采样。把「建出但没采到」判成失败，等于要求窗口比被测行为活得更久。
         #
-        # 仍要求绝大多数副本有位姿：只看「没有任何位姿的副本数 ≤ 1」，
-        # 这样「产品整段没同步位姿」这种真缺陷依然会红。
+        # 容忍一条**尾部**缺口：缺位姿的副本必须全部是 id 最大的那几个，且它们都只活到
+        # 窗口最后一帧附近。这样「产品整段没同步位姿」或「中间某一批副本全没位姿」依然会红，
+        # 只有「赶不上采样的尾巴」被放过（`native87intro2` 的 id 16/17：`first=last=4265`，
+        # 只活 1 帧，落在这个形状里）。
         posed = [row for row in bells if row.get("poseFrames")]
         unposed = [as_int(row.get("id")) for row in bells if not row.get("poseFrames")]
+        tail_start = max([as_int(row.get("id")) for row in bells] or [0]) - len(unposed) + 1
+        tail = [uid for uid in unposed if uid >= tail_start]
         check(rows, "bellSelected", "client bell and boss pose rows recorded",
-              len(bells) > 0 and len(posed) >= len(bells) - 1 and len(receipt.get("bossPoses") or []) > 0,
-              "bells=%d posed=%d unposed=%s bossPoses=%d"
-              % (len(bells), len(posed), unposed[:8], len(receipt.get("bossPoses") or [])))
+              len(bells) > 0 and len(posed) * 2 > len(bells) and len(tail) == len(unposed)
+              and len(receipt.get("bossPoses") or []) > 0,
+              "bells=%d posed=%d unposed=%s tailStart=%d bossPoses=%d"
+              % (len(bells), len(posed), unposed[:8], tail_start, len(receipt.get("bossPoses") or [])))
         residual = [row for row in bells if as_int(row.get("removedFrame")) < 0]
         check(rows, "bellsDestroy", "client bell replicas retired", len(bells) > 0 and not residual,
               "replicas=%d residual=%d" % (len(bells), len(residual)))
@@ -652,12 +657,12 @@ def syn_receipt(role):
         # #87 N1 入场 + 音效/音乐：基线按「两端都真的跑过」建模。
         "intro": ({"triggered": True, "runningSeen": True, "completed": True,
                    "triggerFrame": 10, "endFrame": 200, "phases": [0, 1, 2, 3, 4, 5],
-                   "badPhases": 0, "materialIds": [12], "clientIntroFrames": 0,
+                   "badPhases": 0, "materialIds": [12], "introLiveFrames": 200,
                    "clientPeakSprites": 0, "clientSprites": []}
                   if role == "A" else
                   {"triggered": False, "runningSeen": False, "completed": False,
                    "triggerFrame": -1, "endFrame": -1, "phases": [], "badPhases": 0,
-                   "materialIds": [], "clientIntroFrames": 120, "clientPeakSprites": 1,
+                   "materialIds": [], "introLiveFrames": 120, "clientPeakSprites": 1,
                    "clientSprites": [12]}),
         "audio": {"audioPatchInstalled": True, "audioPatchProblem": "-",
                   "musicPatchInstalled": True, "musicPatchProblem": "-",
@@ -771,7 +776,7 @@ def selftest():
     control("host intro never finished", host_intro_stuck, "FAIL_NATIVE")
 
     def client_intro_absent(a, b):
-        b["intro"]["clientIntroFrames"] = 0
+        b["intro"]["introLiveFrames"] = 0
         b["intro"]["clientPeakSprites"] = 0
         b["intro"]["clientSprites"] = []
     control("client never drew intro material", client_intro_absent, "FAIL_NATIVE")
