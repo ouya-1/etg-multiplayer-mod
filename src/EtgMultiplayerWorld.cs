@@ -330,7 +330,7 @@ namespace EtgMultiplayer
                 || type == MsgPickupRetract
                 || type == MsgCoopLife || type == MsgRescuePulse
                 || type == MsgSettlementAck || type == MsgFinalStatsReady
-                || type == MsgBossState || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
+                || type == MsgBossState || type == BossDialogueWire.Message || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
                 || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
                 || type == MeduziPresentationWire.ProjectileMessage || type == MeduziPresentationWire.AnimationMessage
                 || type == BossDeathViewWire.MsgBossDeathView || type == BossMusicWire.Message || type == EnemyLaserWire.MsgEnemyLaser

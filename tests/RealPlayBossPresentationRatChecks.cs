@@ -304,6 +304,17 @@ public sealed partial class RealPlayProbe
                 + " maxTextBoxes=" + ratClientTextboxMax
                 + " controlSeen=" + ratClientTextboxPositiveControlSeen
                 + " controlMax=" + ratClientTextboxPositiveControlMax);
+            // 客机真的把主机那段对白画出来了吗（#94 缺口 2026-11-05 已修）。
+            // 正控会短暂显示一个合成框，但它被 `ratClientTextboxPositiveControlArmed` 排除在
+            // `ratClientTextboxMax` 之外，所以这里的 max 只反映**产品**画上去的框。
+            if (ratClientTextboxMax > 0)
+                RatCheck("screenVisible", "dialogue", true, "the client replayed the boss dialogue box",
+                    "maxTextBoxes=" + ratClientTextboxMax);
+            else
+                RatAddUncovered("UNCOVERED(product-gap:rat-intro-dialogue): client textboxMax=0"
+                    + " controlSeen=" + ratClientTextboxPositiveControlSeen
+                    + " controlMax=" + ratClientTextboxPositiveControlMax
+                    + "（正控可见 ⇒ 采样器可用，产品没把对白发到客机）");
             yield break;
         }
         if (ratGeneric == null || ratIntro == null)
@@ -841,8 +852,10 @@ public sealed partial class RealPlayProbe
             + "Gull-only 前置条件已由 #317 E7 移除（提交 72434090；SelectBossIntroDrawState 只读 bit0+bit3，"
             + "src/EtgMultiplayerBosses.cs:233-241），本条不再是 product-gap，"
             + "但窗口内仍未对鼠王逐帧确认根精灵画出来。");
-        RatAddUncovered("UNCOVERED(product-gap:rat-intro-dialogue): 0x70 只发 Boss 状态（src/EtgMultiplayerBosses.cs:182-285），无 TextBox；"
-            + "客机副本组件全冻结（src/EtgMultiplayerMod.cs:2473-2498），客机不跑鼠王入场。");
+        // #94 对白缺口 2026-11-05 已修（0xD6 `BossDialogueWire`：主机在 `TextBoxManager.ShowTextBox`
+        // 的 prefix 截获已解析文本，客机用原生 `ShowTextBox` 在鼠王副本上重放）。
+        // 与下面 burrow 那条同口径：只在**实测仍然没收到**时登记，不无条件补一条，
+        // 否则会把已闭合的缺口一直挂在票上。
         // #94 钻地重放的缺口判据只在 `RatCaseBurrow` 里以实测结果登记（那里能读到 retiring 剪辑）；
         // 这里不再无条件补一条，否则会把已经成立的重放又记成缺口。
         RatAddUncovered("UNCOVERED(cell:rat-dialogue-mouth-animation): 原生对白协程无嘴型/动画调用"

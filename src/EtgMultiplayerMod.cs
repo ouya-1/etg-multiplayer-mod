@@ -1388,6 +1388,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
                 try { InstallDemonWallDeathCapture(h); }
                 catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
+                try { InstallBossDialogueHook(h); }
+                catch (Exception e) { LogBoth("Boss dialogue hook failed: " + e); }
                 try { InstallNativeCorpseHooks(h); }
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
                 try { InstallTreadnaughtPresentationHooks(h); }
@@ -1812,6 +1814,7 @@ namespace EtgMultiplayer
             TickRocketSync(dt);
             ProfileCombatMark(CombatProfilePart.Rockets);
             TickBossSync(dt);
+            TickBossDialogue();
             TickBossMusic();
             TickBossActorVisuals(dt);
             // 顺序契约：`TickBossSync` 的 bit2 分支会对整个 actor 子树 `ToggleOutlineRenderers`
@@ -6402,6 +6405,7 @@ namespace EtgMultiplayer
             else if (type == MsgSettlement) { HandleSettlement(data); }
             else if (type == MsgCoopLife) { if (IsClient) HandleCoopLife(data); }
             else if (type == MsgBossState) { if (IsClient) HandleBossState(data); }
+            else if (type == BossDialogueWire.Message) { if (IsClient) HandleBossDialogue(data); }
             else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); }
             else if (type == BossChildrenWire.MsgBossChildren) { if (IsClient) HandleBossChildren(data); }
             else if (type == MsgMeduziVisual) { if (IsClient) HandleMeduziVisual(data); }
@@ -6637,6 +6641,8 @@ namespace EtgMultiplayer
                 case MsgBossState:
                     return data.Length >= 12 && data[6] <= 12 && data[7] == ProtocolRevision
                         && data.Length == 12 + data[6] * BossRecordSize;
+                case BossDialogueWire.Message:
+                    return BossDialogueWire.Valid(data, ProtocolRevision);
                 case BossPartsWire.MsgBossParts:
                     return BossPartsWire.Valid(data, ProtocolRevision);
                 case BossChildrenWire.MsgBossChildren:

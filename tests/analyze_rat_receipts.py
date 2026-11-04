@@ -244,10 +244,16 @@ def check_client(summary_b, case_receipts, selected, failures, problems, uncover
         check_checks(receipt, failures, problems, "B " + case)
     replica = summary_b.get("replica") or {}
     if "dialogue" in selected:
-        uncovered.append("UNCOVERED(product-gap:rat-intro-dialogue): client textboxMax="
-                         + str(replica.get("textboxMax")) + " (expected 0; evidence only;"
-                         + " positive control seen=" + str(replica.get("textboxPositiveControlSeen"))
-                         + " max=" + str(replica.get("textboxPositiveControlMax")) + ")")
+        # 2026-11-05：这条缺口**已修**（0xD6 BossDialogueWire，客机用原生
+        # TextBoxManager.ShowTextBox 重放主机解析好的文本）。只有客机仍然一个框都没收到时才登记；
+        # 修好后继续无条件报会把已闭合的缺口一直挂在票上。
+        # 目录里的 `uncovered_declared` 是身份目录（`catalog` 校验要求它存在），不改。
+        client_boxes = replica.get("textboxMax")
+        if not client_boxes:
+            uncovered.append("UNCOVERED(product-gap:rat-intro-dialogue): client textboxMax="
+                             + str(client_boxes) + " (expected 0; evidence only;"
+                             + " positive control seen=" + str(replica.get("textboxPositiveControlSeen"))
+                             + " max=" + str(replica.get("textboxPositiveControlMax")) + ")")
     if "burrow" in selected:
         # #94：客机的死亡重放发生在 `enemyStates.Remove` 之后，所以必须读 retired 采样
         # （`retiringClips`），不能只看表内的 `ratLastClip`。

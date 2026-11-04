@@ -1,0 +1,102 @@
+using System;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    // #94：鼠王入场对白的客机重放。
+    //
+    // 原生 `ResourcefulRatIntroDoer.TalkRaw`（decompiled/ResourcefulRatIntroDoer.cs:96-106）
+    // 调 `TextBoxManager.ShowTextBox(位置, 锚点, 5f, plaintext, "ratboss", instant:false)`，
+    // 等玩家按继续键再 `ClearTextBox`。客机不跑这条原生协程（副本组件冻结），所以此前
+    // `maxTextBoxes=0`（`native94-20261105`，同窗正控 `controlMax=1` 证明采样器可用）。
+    //
+    // 发**已经解析好的文本**，不发 stringKey：原生 `SelectIntroString`
+    // （decompiled/ResourcefulRatIntroDoer.cs:30-75）按 GameStatsManager 标记选不同台词，
+    // 让客机自己选会与主机分叉。文本由主机解析后逐字带过来。
+    //
+    // 布局：header 16B（byte6/byte14 = 负载长度 hi/lo）| X,Y,Z,Seconds 16B | UTF-8 文本。
+    public static class BossDialogueWire
+    {
+        public const byte Message = 0xD6;
+        public const int HeaderSize = 16;
+        public const int PayloadFixed = 16;              // X,Y,Z,Seconds
+        public const int MaxTextBytes = 900;             // MaxInnerPayload 1200-36，留足余量
+        public const float RefreshSeconds = 0.2f;
+
+        public const byte FlagVisible = 1;               // 0 = 清除
+
+        public sealed class Frame
+        {
+            public uint Sequence;
+            public ushort Enemy;
+            public byte Flags;
+            public float X, Y, Z;
+            public float Seconds;
+            public string Text;
+        }
+
+        private static bool Finite(float value)
+        { return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= 10000f; }
+
+        public static byte[] Encode(Frame frame, byte revision)
+        {
+            if (frame == null || frame.Sequence == 0) return null;
+            string text = frame.Text ?? "";
+            byte[] utf8 = Encoding.UTF8.GetBytes(text);
+            if (utf8.Length > MaxTextBytes) return null;
+            int length = PayloadFixed + utf8.Length;
+            byte[] packet = new byte[HeaderSize + length];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            packet[4] = Message;
+            packet[5] = frame.Flags;
+            packet[6] = (byte)(length >> 8);
+            packet[7] = revision;
+            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(frame.Enemy), 0, packet, 12, 2);
+            packet[14] = (byte)(length & 0xFF);
+            packet[15] = 0;
+            Array.Copy(BitConverter.GetBytes(frame.X), 0, packet, HeaderSize, 4);
+            Array.Copy(BitConverter.GetBytes(frame.Y), 0, packet, HeaderSize + 4, 4);
+            Array.Copy(BitConverter.GetBytes(frame.Z), 0, packet, HeaderSize + 8, 4);
+            Array.Copy(BitConverter.GetBytes(frame.Seconds), 0, packet, HeaderSize + 12, 4);
+            Array.Copy(utf8, 0, packet, HeaderSize + PayloadFixed, utf8.Length);
+            return Valid(packet, revision) ? packet : null;
+        }
+
+        public static bool Valid(byte[] packet, byte revision)
+        {
+            if (packet == null || packet.Length < HeaderSize + PayloadFixed
+                || packet.Length > WireProtocol.MaxInnerPayload
+                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+                || packet[4] != Message || packet[7] != revision
+                || (packet[5] & ~FlagVisible) != 0 || packet[15] != 0
+                || BitConverter.ToUInt32(packet, 8) == 0) return false;
+            int length = (packet[6] << 8) | packet[14];
+            if (length < PayloadFixed || length > PayloadFixed + MaxTextBytes
+                || packet.Length != HeaderSize + length) return false;
+            for (int n = 0; n < PayloadFixed; n += 4)
+                if (!Finite(BitConverter.ToSingle(packet, HeaderSize + n))) return false;
+            return true;
+        }
+
+        public static bool TryRead(byte[] packet, byte revision, out Frame frame)
+        {
+            frame = null;
+            if (!Valid(packet, revision)) return false;
+            int textLength = ((packet[6] << 8) | packet[14]) - PayloadFixed;
+            frame = new Frame
+            {
+                Sequence = BitConverter.ToUInt32(packet, 8),
+                Enemy = BitConverter.ToUInt16(packet, 12),
+                Flags = packet[5],
+                X = BitConverter.ToSingle(packet, HeaderSize),
+                Y = BitConverter.ToSingle(packet, HeaderSize + 4),
+                Z = BitConverter.ToSingle(packet, HeaderSize + 8),
+                Seconds = BitConverter.ToSingle(packet, HeaderSize + 12),
+                Text = textLength > 0
+                    ? Encoding.UTF8.GetString(packet, HeaderSize + PayloadFixed, textLength) : ""
+            };
+            return true;
+        }
+    }
+}

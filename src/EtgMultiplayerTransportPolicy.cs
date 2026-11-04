@@ -258,6 +258,7 @@ namespace EtgMultiplayer
             Row(0x62, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSettlementAck"),   // MsgSettlementAck
             Row(0x63, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFinalStatsReady"),   // MsgFinalStatsReady
             Row(0x70, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossState"),   // MsgBossState
+            Row(0xD6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "BossDialogueWire"),   // BossDialogueWire
             Row(0x71, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRocketState"),   // MsgRocketState
             Row(0x72, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRocketEnd"),     // MsgRocketEnd
             Row(0x73, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRocketAck"),     // MsgRocketAck
