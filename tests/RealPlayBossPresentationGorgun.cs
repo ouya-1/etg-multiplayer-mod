@@ -763,6 +763,9 @@ public sealed partial class RealPlayProbe
             {
                 CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
                 if (camera != null && camera.ManualControl) bossPresentationGorgunPreDeathCameraManual = true;
+                // 同一个「死亡前」区间也读一次 kill cam 静态位：若它在判死之前就已经是真，
+                // 那「死亡演出期间运行过」就不能归因到这次死亡。
+                if (BossKillCam.BossDeathCamRunning) bossPresentationGorgunKillCamBeforeDeath = true;
             }
             catch (Exception) { }
         }
@@ -1225,6 +1228,9 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunDeathCameraManualFrame = Time.frameCount;
             if (camera.ManualControl) bossPresentationGorgunDeathCameraManual = true;
             if (camera.IsLerping) bossPresentationGorgunDeathCameraLerped = true;
+            // #84 N4「死亡镜头」归属：读原生 kill cam 自己的静态位（只读）。
+            // 这一段只在 death/shatter 阶段被调用，所以这里的「已运行」就是「死亡演出期间运行过」。
+            BossPresentationGorgunSampleKillCamFlag();
             AIActor subject = role == "A" ? bossPresentationGorgunActor : bossPresentationGorgunReplicaActor;
             if (subject == null) return;
             Vector2 center = subject.specRigidbody != null
@@ -1235,6 +1241,19 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunDeathCameraBossVisibleFrames++;
         }
         catch (Exception) { }
+    }
+
+    // #84 N4「死亡镜头」：原生 kill cam 自己有没有跑过。
+    // 只读静态位 `BossKillCam.BossDeathCamRunning`，不调用它的任何方法。
+    private void BossPresentationGorgunSampleKillCamFlag()
+    {
+        bool running;
+        try { running = BossKillCam.BossDeathCamRunning; }
+        catch (Exception) { return; }
+        if (!running) return;
+        bossPresentationGorgunKillCamRunning = true;
+        bossPresentationGorgunKillCamFrames++;
+        if (bossPresentationGorgunKillCamFrame < 0) bossPresentationGorgunKillCamFrame = Time.frameCount;
     }
 
     // #84 N3/N1：水面通道到底能不能在本夹具里成立（活体读数，见 spawn 分支）。
@@ -1279,6 +1298,24 @@ public sealed partial class RealPlayProbe
     // 没有这个，`manualFrame == deathFrame` 分不清「kill cam 在判死那一帧接管」
     // 与「更早就被接管了、只是死亡阶段第一帧才被采到」。
     private bool bossPresentationGorgunPreDeathCameraManual;
+    // #84 N4「死亡镜头」的真正归属量具：原生 `BossKillCam.BossDeathCamRunning`
+    // （`decompiled/BossKillCam.cs:7`）。只有 `TriggerSequence` `:90` 把它置**真**；
+    // 置**假**的四处在 `ForceCancelSequence:51`、`EndSequence:130`，以及楼层清理
+    // `GameManager.ClearPerLevelData` `:2824` 与 `:2893`。
+    // 也就是说「真」只可能来自一次真实的 kill cam 触发，这正是本格要的归属。
+    //
+    // 为什么不能继续用 `CameraController.ManualControl` 判归属：本夹具的 room 窗口
+    // 自身就在 `ProbeRoomCameraPrefix` 里写 `___m_manualControl = true`
+    // （`tests/RealPlayRoomCamera.cs:212`），所以死亡前 manual 恒真、
+    // `preDeathManual=True` 是**夹具自己造成的**，不是产品也不是原生 kill cam。
+    // 上一轮据此撤回勾选是对的，但结论应是「这个量具选错了」而不是「归属做不到」：
+    // `BossDeathCamRunning` 是原生静态位，夹具既不写它，读到的「真」也只可能来自
+    // `TriggerSequence`（唯一置真点）——同一仓库的
+    // `tests/RealPlayBossPresentationGlitchBeholster.cs:632` 就是这么用的。
+    private bool bossPresentationGorgunKillCamRunning;
+    private int bossPresentationGorgunKillCamFrame = -1;
+    private int bossPresentationGorgunKillCamFrames;
+    private bool bossPresentationGorgunKillCamBeforeDeath;
 
     private void BossPresentationGorgunSampleDeath()
     {
@@ -2345,20 +2382,27 @@ public sealed partial class RealPlayProbe
             // 后者再 `GameUIRoot.TriggerBossKillCam`（`:987-989`）→ `BossKillCam.TriggerSequence`
             // → `m_camera.SetManualControl(true)`（`decompiled/BossKillCam.cs:78-80`）。
             //
-            // **但实测表明这个夹具里 manual 早就是 true 了**：`preDeathManual=True`
-            // （窗口 `native84n4cam9`），也就是说在 death 阶段之前摄像机就已经被接管，
-            // 因此 `manualFrame == deathFrame` **不能**用来归因到 kill cam。
-            // 所以这条判据不再声称「是 kill cam 接管的」，只声称可观测的那件事：
-            // 死亡/碎裂期间镜头处于手动控制、且尸体留在可视矩形内。
-            // kill cam 的归属需要「死亡前 manual=false」的窗口才能证明，本夹具做不到
-            // （它在入场/战斗期就接管了镜头，原因未查明，见 docs）。
+            // 上一轮用 `CameraController.ManualControl` 判归属，被 `preDeathManual=True` 打回。
+            // 那个读数是**夹具自己造成的**：room 窗口的 `ProbeRoomCameraPrefix` 本身就在写
+            // `___m_manualControl = true`（`tests/RealPlayRoomCamera.cs:212`），死亡前当然恒真。
+            // 所以问题不在「归属做不到」，而在**量具选错**。这一轮换成原生 kill cam 自己的
+            // 静态位 `BossKillCam.BossDeathCamRunning`（`decompiled/BossKillCam.cs:7`；
+            // 唯一置真点是 `TriggerSequence:90`，置假的四处是 `ForceCancelSequence:51`、
+            // `EndSequence:130`、`GameManager.ClearPerLevelData:2824/:2893`）。
+            // 夹具不写它，所以 `killCamBeforeDeath` 用来排除「死前就在跑」。
+            BossPresentationGorgunCheck("screenVisible",
+                bossPresentationGorgunKillCamRunning && !bossPresentationGorgunKillCamBeforeDeath,
+                "the native boss kill-cam sequence actually ran, and only after the death (it was not"
+                + " already running before the death stage)",
+                "killCamRunning=" + bossPresentationGorgunKillCamRunning
+                + " firstFrame=" + bossPresentationGorgunKillCamFrame
+                + " frames=" + bossPresentationGorgunKillCamFrames
+                + " beforeDeath=" + bossPresentationGorgunKillCamBeforeDeath
+                + " deathFrame=" + bossPresentationGorgunDeathFrame);
             BossPresentationGorgunCheck("screenVisible",
                 bossPresentationGorgunDeathCameraFrames > 0
-                && bossPresentationGorgunDeathCameraManual
                 && bossPresentationGorgunDeathCameraBossVisibleFrames > 0,
-                "the camera was under manual control during the death show and kept the dying boss"
-                + " inside its visible rect (kill-cam attribution not claimed: manual was already on"
-                + " before the death stage in this fixture)",
+                "the camera kept the dying boss inside its visible rect during the death show",
                 "frames=" + bossPresentationGorgunDeathCameraFrames
                 + " manual=" + bossPresentationGorgunDeathCameraManual
                 + " manualFrame=" + bossPresentationGorgunDeathCameraManualFrame
@@ -2847,6 +2891,11 @@ public sealed partial class RealPlayProbe
                 "deathCameraManual", bossPresentationGorgunDeathCameraManual,
                 "deathCameraManualFrame", bossPresentationGorgunDeathCameraManualFrame,
                 "deathCameraPreDeathManual", bossPresentationGorgunPreDeathCameraManual,
+                // #84 N4「死亡镜头」归属：原生 `BossKillCam.BossDeathCamRunning` 的读数。
+                "killCamRunning", bossPresentationGorgunKillCamRunning,
+                "killCamFrame", bossPresentationGorgunKillCamFrame,
+                "killCamFrames", bossPresentationGorgunKillCamFrames,
+                "killCamBeforeDeath", bossPresentationGorgunKillCamBeforeDeath,
                 "deathCameraLerped", bossPresentationGorgunDeathCameraLerped);
             Dictionary<string, object> audioMusic = ChancebulonObject(
                 "musicStarted", bossPresentationGorgunMusicStarted, "musicTrack", bossPresentationGorgunMusicTrackSeen,
