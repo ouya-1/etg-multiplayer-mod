@@ -208,6 +208,16 @@ A/B  uvMaterial = Dark Tell (Instance)
 
 未命中共同弹号时记 `INVALID(cross-peer-uv-unbound)`（缺证），不判产品失败。
 
+**这一条被独立核验抓到一个真缺陷，已修**：第一版把整块包在 `if uv_host or uv_client:`
+里，于是「**两侧都没有一行 Trigger 样本**」时什么也不报、静默通过——而那正是证据缺失。
+改成恒判，三种状态都实测过：
+
+```
+真实窗口                                 → PASS_OFFLINE
+B 端 16 号弹 offset +0.01                 → FAIL_NATIVE(cross-peer-uv) ids=[16]
+两侧 uvRows 清空                          → INVALID(cross-peer-uv-unbound) host=0 client=0
+```
+
 ## 四、结论
 
 | 半 | 结论 | 依据 |
@@ -223,7 +233,25 @@ UV 那半的关键在「客机不跑尖叫脚本」：客机上的 `_ForcedFrame
 
 ## 五、独立核验
 
-（核验返回后补写。）
+三支独立静态核验（opus，无 shell）分别查了不同层面，**五条断言全部 `confirmed`**：
+
+1. `MeduziUnderwaterBehavior` 的 `m_cachedShader` 只有 `:323` 一处非空赋值、在 `:321` 门内；
+2. `UVScrollTriggerableInitializer` 两个方法只写 `_TimeOffset`/`_ForcedFrame`，
+   `ResetAnimation` **不动** `_TimeOffset`；
+3. 产品的客机重放与原生语义逐字段一致（reset 分支调原生 `ResetAnimation()`
+   而不是自己写 `_TimeOffset`——这一点与原版 quirk 相同）；
+4. `MeduziScream2` 的 95/45 帧顺序；
+5. 尖叫阶段不构造弹幕、不写伤害/时序、**全文件对 `Random`/`InitState`/`seed` 零命中**
+   （不会扰动原版的随机），且采样器全文件对 `SetFloat`/`TriggerAnimation`/`ResetAnimation`
+   **没有任何调用点**，即不存在写路径。
+
+它同时指出两处，都已改：
+
+- **真缺陷**（见 3.7）：`cross-peer-uv` 在两侧都空时静默通过。已改成恒判。
+- **注释过窄**：我写「只有 `m_bulletsFromSafeDir == 4` 那一发才调 Trigger」，
+  实际 `:87-88` 的螺旋段也会调。结论不变（阶段本来就会发满 16 波），但注释已按实际改。
+- 它另外提了一条边界观察：采样用的是 `renderer.material`（Unity 的实例化访问器），
+  而原生 `TriggerAnimation` 用的也是同一个访问器，所以看到的是同一个材质实例。
 
 ## 边界
 

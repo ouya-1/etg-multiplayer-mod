@@ -2391,8 +2391,9 @@ public sealed partial class RealPlayProbe
     //
     // 为什么必须真的发弹：UV 状态挂在子弹自己的 `Sprite` 材质上
     // （`decompiled/MeduziScream2.cs:49` 就在 `Projectile.sprite` 上取组件），
-    // 不发弹就没有对象可读。而 `MeduziScream2` 只有在 `m_bulletsFromSafeDir == 4` 的那一发上
-    // 才调 Trigger/Reset（`:47-53`），所以随便发一发也不算数。
+    // 不发弹就没有对象可读。而 Trigger 只写在 `MeduziScream2` 自己的两条路径上
+    // （`m_bulletsFromSafeDir == 4` 的 `:49-50`，以及 0..3 螺旋段的 `:87-88`），
+    // 所以随便发一发普通子弹也不算数。
     //
     // 写法照 `tests/DemonWallSpewInstance.cs:1033-1047` 的既有先例：用一个真实
     // `BulletScriptSource`，把 `BulletScript` 指向原版脚本类型本身，`BulletManager` 指向

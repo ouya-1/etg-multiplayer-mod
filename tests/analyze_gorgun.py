@@ -172,18 +172,24 @@ def main(argv):
         # 没有共同弹号 = 缺证（UNOBSERVED），不判产品失败。
         uv_host = (authority.get("audioMusic") or {}).get("uvRows") or []
         uv_client = (client.get("audioMusic") or {}).get("uvRows") or []
-        if uv_host or uv_client:
-            def uv_values(rows):
-                out = {}
-                for row in rows:
-                    if row.get("forcedFrame") is None or abs(float(row["forcedFrame"]) + 1.0) > .001:
-                        continue      # 只比 Trigger 之后：出生时那段 0 是 OnSpawned 的 Reset
-                    out.setdefault(int(row.get("netId", -1)), set()).add(float(row.get("offset", 0.0)))
-                return out
-            host_uv, client_uv = uv_values(uv_host), uv_values(uv_client)
+        # 不能写成 `if uv_host or uv_client:` ——两侧都空时那样会**静默通过**，
+        # 而「两侧都没有一行 Trigger 样本」恰恰是证据缺失，不是通过。所以恒判。
+        def uv_values(rows):
+            out = {}
+            for row in rows:
+                if row.get("forcedFrame") is None or abs(float(row["forcedFrame"]) + 1.0) > .001:
+                    continue      # 只比 Trigger 之后：出生时那段 0 是 OnSpawned 的 Reset
+                out.setdefault(int(row.get("netId", -1)), set()).add(float(row.get("offset", 0.0)))
+            return out
+        host_uv, client_uv = uv_values(uv_host), uv_values(uv_client)
+        if not host_uv or not client_uv:
+            problems.append("INVALID(cross-peer-uv-unbound) cycle=%s host=%d client=%d"
+                            " (no Trigger-frame samples; UV not observed)"
+                            % (cycle, len(host_uv), len(client_uv)))
+        else:
             shared = sorted(set(host_uv) & set(client_uv))
             if not shared:
-                problems.append("INVALID(cross-peer-uv-unbound) cycle=%s host=%d client=%d"
+                problems.append("INVALID(cross-peer-uv-unbound) cycle=%s host=%d client=%d (no shared id)"
                                 % (cycle, len(host_uv), len(client_uv)))
             else:
                 mismatched = [key for key in shared if not (host_uv[key] & client_uv[key])]
