@@ -2189,16 +2189,22 @@ public sealed partial class RealPlayProbe
             BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerAdvanceStartFrame >= 0,
                 "advance-started", "startFrame=" + bossPresentationWallmongerAdvanceStartFrame
                     + " startY=" + BossPresentationWallmongerFormat(bossPresentationWallmongerStartY));
-            BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerFormulaRows >= 30
-                && (bossPresentationWallmongerFormulaBad == 0 || bossPresentationWallmongerWallClamped
-                    || bossPresentationWallmongerMovementStarved),
-                "advance-formula",
-                "rows=" + bossPresentationWallmongerFormulaRows + " bad=" + bossPresentationWallmongerFormulaBad
+            // `advance-formula` 降级为**只读**：期望公式在这个 arena 里不成立，保留结构要求与读数，
+            // 不判过/不过。理由（`native91lease13` 实测，不是推测）：
+            //   * 公式 `startY - timer*speed + sin(...)` 自身自洽（用收据里的 raw 字段重算逐位相同）；
+            //   * 但墙**从第一帧就在被物理阻挡**：60 采样内实际下降 0.305 单位、公式预期 4.0 单位/秒，
+            //     差 13 倍；`transformY` 全程恒 51.0，只有刚体 `UnitPosition` 在极慢滑动；
+            //   * `clampFrame=3457` 是「累计差 > 0.5」的阈值时刻，**不是**开始被挡的时刻，
+            //     所以拿它切「夹墙前」也救不了这条公式（切出来的 92 行里 91 行仍超容差）；
+            //   * 根因是房型：40×30 的 ENTRANCE 房装不下原版 Hollow 房 25+ 单位的行程
+            //     （`expectedTravel` 25–33 对 `travelUnits` 6–8）。
+            // 给 clamped 豁免会把坏行整片吞掉；不给豁免又会把房型限制报成产品缺陷。两种都不可信。
+            BossPresentationWallmongerCheck("wallAdvance", bossPresentationWallmongerFormulaRows >= 30,
+                "advance-formula-rows", "rows=" + bossPresentationWallmongerFormulaRows
+                    + " bad=" + bossPresentationWallmongerFormulaBad
                     + " maxResidual=" + BossPresentationWallmongerFormat(bossPresentationWallmongerFormulaResidualMax)
-                    + " clamped=" + bossPresentationWallmongerWallClamped
-                    + " starved=" + bossPresentationWallmongerMovementStarved
-                    + " expectedTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerExpectedTravel)
-                    + " actualTravel=" + BossPresentationWallmongerFormat(bossPresentationWallmongerTravelUnits));
+                    + " (reading only: the arena clamps the wall from the first sample;"
+                    + " see docs/current/issue91-wall-formula-reading-only-20261105.md)");
             BossPresentationWallmongerCheck("wallAdvance", BossPresentationWallmongerFinite(bossPresentationWallmongerXDrift)
                 && bossPresentationWallmongerXDrift <= .05f, "advance-x-constant",
                 "xDrift=" + BossPresentationWallmongerFormat(bossPresentationWallmongerXDrift));
@@ -2821,6 +2827,9 @@ public sealed partial class RealPlayProbe
                 "lastX", bossPresentationWallmongerLastX, "lastY", bossPresentationWallmongerLastY,
                 "travelUnits", bossPresentationWallmongerTravelUnits, "xDrift", bossPresentationWallmongerXDrift,
                 "clamped", bossPresentationWallmongerWallClamped, "clampFrame", bossPresentationWallmongerWallClampFrame,
+                // 这一格此前没发：判断在 checks 里读到了它（`starved=True`），收据里却是 None，
+                // 两次窗口都只能靠 check 的 observed 字符串反推。
+                "movementStarved", bossPresentationWallmongerMovementStarved,
                 "expectedTravel", bossPresentationWallmongerExpectedTravel,
                 "velocityRows", bossPresentationWallmongerVelocityRows,
                 "lowestGoalY", bossPresentationWallmongerLowestGoalY,

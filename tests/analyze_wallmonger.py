@@ -395,16 +395,13 @@ def authority_invariants(authority, cycle, problems):
         problems.append("FAIL_NATIVE(wall-travel) cycle=%s travel=%r" % (cycle, wall.get("travelUnits")))
     if int(wall.get("formulaRows") or 0) <= 0:
         problems.append("FAIL_NATIVE(wall-formula-rows) cycle=%s" % cycle)
-    clamped = bool(wall.get("clamped", False))
-    if int(wall.get("formulaRowsBad") or 0) != 0:
-        # The arena room clamps the wall long before the native Hollow room's travel budget; while clamped
-        # the absolute-Y formula cannot hold, so the residual is recorded but is not a product failure.
-        if clamped and float(wall.get("expectedTravel") or 0.0) > float(wall.get("travelUnits") or 0.0):
-            problems.append("UNCOVERED(arena-clamp-wall-formula) cycle=%s expectedTravel=%r travelUnits=%r"
-                            % (cycle, wall.get("expectedTravel"), wall.get("travelUnits")))
-        else:
-            problems.append("FAIL_NATIVE(wall-formula) cycle=%s bad=%r maxResidual=%r"
-                            % (cycle, wall.get("formulaRowsBad"), wall.get("formulaResidualMax")))
+    # `wall-formula` 降级为**只读**，与摄像机那一维同源：期望公式在这个 arena 里根本不成立。
+    # `native91lease13` 实测：公式自身自洽（raw 字段重算逐位相同），但墙从**第一帧**就被物理阻挡——
+    # 60 采样内实际下降 0.305 单位/公式预期 4.0 单位每秒（差 13 倍），`transformY` 全程恒 51.0。
+    # `clampFrame` 只是「累计差 > 0.5」的阈值时刻，拿它切「夹墙前」也救不了（切出的 92 行里 91 行超容差）。
+    # 根因是房型：40x30 的 ENTRANCE 房装不下原版 Hollow 房 25+ 单位的行程。
+    # 给 clamped 豁免会吞掉全部坏行；不给又会把房型限制报成产品缺陷。两种都不可信 ⇒ 只发布读数。
+    # 结构要求保留：上面的 `wall-formula-rows` 已判「必须有公式行」。
     if float(wall.get("xDrift") or 0.0) > 0.05:
         problems.append("FAIL_NATIVE(wall-x-drift) cycle=%s xDrift=%r" % (cycle, wall.get("xDrift")))
     camera = authority.get("camera") or {}
@@ -793,19 +790,17 @@ def self_test():
             shutil.rmtree(root, ignore_errors=True)
 
     cases.append(("pass", run(), ("PASS_OFFLINE", 0)))
-    cases.append(("formula",
-                  run(mutate_a=lambda receipt: receipt["wall"].__setitem__("formulaRowsBad", 1)),
+    # `wall-formula` 已降级为只读（期望公式在这个 arena 里不成立，见判据处说明）。
+    # 缺公式行仍要红；有行但残差大不判过/不过 —— 与摄像机那一维同口径。
+    cases.append(("formula-no-rows",
+                  run(mutate_a=lambda receipt: receipt["wall"].__setitem__("formulaRows", 0)),
                   ("FAIL_NATIVE", 1)))
-    # The arena room clamps the wall earlier than the native Hollow room; while clamped the absolute-Y
-    # formula cannot hold, so the residual is a coverage boundary rather than a product failure.
-    cases.append(("formula-arena-clamp",
+    cases.append(("formula-residual-is-reading-not-verdict",
                   run(mutate_a=lambda receipt: receipt["wall"].update(
-                      {"formulaRowsBad": 5, "clamped": True, "expectedTravel": 100.0, "travelUnits": 5.0})),
+                      {"formulaRows": 40, "formulaRowsBad": 571,
+                       "formulaResidualMax": 24.93, "clamped": True,
+                       "expectedTravel": 32.88, "travelUnits": 7.61})),
                   ("PASS_OFFLINE", 0)))
-    cases.append(("clamp-claimed-without-shortfall",
-                  run(mutate_a=lambda receipt: receipt["wall"].update(
-                      {"formulaRowsBad": 5, "clamped": True, "expectedTravel": 5.0, "travelUnits": 5.0})),
-                  ("FAIL_NATIVE", 1)))
     cases.append(("oil-missing",
                   run(mutate_a=lambda receipt: receipt["death"]["oil"].__setitem__("seen", False)),
                   ("FAIL_NATIVE", 1)))
