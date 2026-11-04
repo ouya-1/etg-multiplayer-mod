@@ -1195,12 +1195,47 @@ public sealed partial class RealPlayProbe
             if (root != null && root.BossHealthBarVisible) bossPresentationGorgunExitBarVisibleFrames++;
         }
         catch (Exception) { }
+        // #84 N5「遗留循环」：停曲后每帧问一次引擎「这具身上还在播什么」。
+        // 放在同一个出口，主机/客机、arena/真 boss 房四处调用点都覆盖到。
+        BossPresentationGorgunSamplePlayingIds();
     }
 
     private static bool BossPresentationGorgunBarVisibleNow()
     {
         GameUIRoot root = GameUIRoot.Instance;
         return root != null && root.BossHealthBarVisible;
+    }
+
+    // #84 N5「遗留循环」：直接问引擎「这具 boss 身上还有什么在响」。
+    //
+    // 为什么必须换这一根量具：`PostEvent` 计数只能看见**新发起**的播放。
+    // 一个早就开始、之后一直没停的 Wwise loop 期间不会再产生 `PostEvent`，
+    // 所以「停曲后 PostEvent=0」根本推不出「没有循环在响」——上一轮就是在这里被驳回的。
+    // `AkSoundEngine.GetPlayingIDsFromGameObject` 读的是引擎侧的**当前播放实例**，
+    // 早开始且未停的循环会一直出现在这个列表里，正是需要的那一问。
+    // 只读：不 Post、不 Stop、不注册/注销任何 game object。
+    private void BossPresentationGorgunSamplePlayingIds()
+    {
+        if (!bossPresentationGorgunMusicStopped) return;
+        AIActor actor = BossPresentationGorgunObservedActor();
+        if (actor == null || actor.gameObject == null) return;
+        bossPresentationGorgunPostStopIdReads++;
+        try
+        {
+            uint count = BossPresentationGorgunPlayingIdCapacity;
+            uint[] ids = new uint[BossPresentationGorgunPlayingIdCapacity];
+            AKRESULT result = AkSoundEngine.GetPlayingIDsFromGameObject(actor.gameObject, ref count, ids);
+            if (result != AKRESULT.AK_Success) return;
+            if (count > bossPresentationGorgunPostStopMaxIds) bossPresentationGorgunPostStopMaxIds = (int)count;
+            for (int i = 0; i < count && i < ids.Length; i++)
+            {
+                uint eventId = AkSoundEngine.GetEventIDFromPlayingID(ids[i]);
+                if (!bossPresentationGorgunPostStopEventIds.Contains(eventId))
+                    bossPresentationGorgunPostStopEventIds.Add(eventId);
+                bossPresentationGorgunPostStopPlayingFrames++;
+            }
+        }
+        catch (Exception) { }
     }
 
     private void BossPresentationGorgunUnwatchRoomClear()
@@ -1277,6 +1312,11 @@ public sealed partial class RealPlayProbe
     // N5「退场镜头/UI 周期」：boss 死后逐帧跟踪镜头与血条，看它们**收尾**了没有。
     private int bossPresentationGorgunExitSamples, bossPresentationGorgunExitCameraManualFrames;
     private int bossPresentationGorgunExitBarVisibleFrames, bossPresentationGorgunExitCameraLastManualFrame = -1;
+    // #84 N5「遗留循环」：停曲之后引擎侧还在这具 boss 身上播放的实例。
+    // 这是唯一能看见「早就开始、一直没停」的循环的量具（`PostEvent` 看不见它）。
+    private const uint BossPresentationGorgunPlayingIdCapacity = 32;
+    private int bossPresentationGorgunPostStopIdReads, bossPresentationGorgunPostStopMaxIds, bossPresentationGorgunPostStopPlayingFrames;
+    private readonly List<uint> bossPresentationGorgunPostStopEventIds = new List<uint>();
     private bool bossPresentationGorgunExitCameraReleased;
     // N5「环境/灯光/后处理复原」：房间后处理开关的实测值。
     private int bossPresentationGorgunEnvReads, bossPresentationGorgunEnvMultiplierOffLevel, bossPresentationGorgunEnvAmbientReads;
@@ -2914,7 +2954,12 @@ public sealed partial class RealPlayProbe
                 "bossAudioEvents", bossPresentationGorgunBossAudioEvents,
                 "bossAudioFirst", bossPresentationGorgunBossAudioFirst ?? "-",
                 "bossAudioNames", new List<string>(bossPresentationGorgunBossAudioNames),
-                "bossAudioFires", bossPresentationGorgunBossAudioFires);
+                "bossAudioFires", bossPresentationGorgunBossAudioFires,
+                // #84 N5「遗留循环」：停曲后引擎侧仍在这具身上播放的实例数（不是 PostEvent 计数）。
+                "postStopIdReads", bossPresentationGorgunPostStopIdReads,
+                "postStopMaxIds", bossPresentationGorgunPostStopMaxIds,
+                "postStopPlayingFrames", bossPresentationGorgunPostStopPlayingFrames,
+                "postStopEventIds", new List<uint>(bossPresentationGorgunPostStopEventIds));
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);
