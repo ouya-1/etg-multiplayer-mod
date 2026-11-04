@@ -94,12 +94,18 @@ function Invoke-GorgunRoomVerdict {
         ($introB.introSeen -eq $true) -and ($introB.cardSeen -eq $true) -and ($introB.barSeen -eq $true)
     $line4 = ($killA.healthZero -eq $true) -and ($killA.deathChain -eq $true) -and ($killA.roomCleared -eq $true) -and
         ($killB.healthZero -eq $true) -and ($killB.deathChain -eq $true) -and ($killB.roomCleared -eq $true)
+    # #84 N3「水下透明材质」：两端都必须读到那层水，且逐帧都在合法档位。
+    # 这是**第五**条线，与原有四条并列，不改变它们。
+    $waterA = $a.roomEntry.water
+    $waterB = $b.roomEntry.water
+    $line5 = ($waterA.passed -eq $true) -and ($waterB.passed -eq $true)
     $shaA = [string]$roomA.dungeonSha
     $shaB = [string]$roomB.dungeonSha
     $shaEqual = ($shaA -ne '-') -and ($shaA -eq $shaB)
     $verdict.fourLines = [ordered]@{
         line1Room = [bool]$line1; line2Gather = [bool]$line2; line3IntroCardBar = [bool]$line3; line4Kill = [bool]$line4
-        all = [bool]($line1 -and $line2 -and $line3 -and $line4)
+        line5Water = [bool]$line5
+        all = [bool]($line1 -and $line2 -and $line3 -and $line4 -and $line5)
         line4Basis = 'both peers (A and B receipts): healthZero && deathChain && roomCleared'
         host = [ordered]@{ introSeen = $introA.introSeen; cardSeen = $introA.cardSeen; barSeen = $introA.barSeen
             healthZero = $killA.healthZero; deathChain = $killA.deathChain; roomCleared = $killA.roomCleared }
@@ -252,6 +258,17 @@ try {
             $runnerError = $_.Exception.Message
         }
         $runnerExit = $LASTEXITCODE
+        # 判定必须在收据落盘之后。实测（native84room-20261104-120000、native84roomp-...）：
+        # runner 返回时两端 receipt 往往还没写完，立刻判会得到
+        # INVALID(runner-exit-or-missing-receipt)，而同一份目录过后再判是全通的。
+        # 这里给一个有限的等待，拿不到就如实报缺收据，不伪造。
+        $receiptA = Join-Path (Join-Path $runDir 'A') 'projectile-instance.json'
+        $receiptB = Join-Path (Join-Path $runDir 'B') 'projectile-instance.json'
+        $deadline = (Get-Date).AddSeconds(60)
+        while ((Get-Date) -lt $deadline) {
+            if ((Test-Path -LiteralPath $receiptA) -and (Test-Path -LiteralPath $receiptB)) { break }
+            Start-Sleep -Milliseconds 500
+        }
         $verdict = Invoke-GorgunRoomVerdict -Dir $runDir
         $result.cycles += [ordered]@{ cycle = $cycle; runnerExit = $runnerExit; runnerError = $runnerError; verdict = $verdict }
         $result.fourLines = $verdict.fourLines

@@ -900,8 +900,11 @@ public sealed partial class RealPlayProbe
 
     private void BossPresentationGorgunSampleCrawl()
     {
-        if (bossPresentationGorgunUnderwater == null || bossPresentationGorgunActor == null) return;
-        string state = BossPresentationGorgunReadState(bossPresentationGorgunUnderwater);
+        // 水面焦散只依赖 helper，不依赖 `Underwater`；客机没有副本的 underwater 行为，
+        // 但**本端房间**同样有那一层水。以前这一行把客机整段挡掉，跨端只能一端有读数。
+        if (bossPresentationGorgunWaterHelper == null && bossPresentationGorgunUnderwater == null) return;
+        string state = bossPresentationGorgunUnderwater == null
+            ? "-" : BossPresentationGorgunReadState(bossPresentationGorgunUnderwater);
         // #84 N3「灯光/屏幕」：这一格问的是**转阶段期间**有没有灯光/屏幕效果要同步。
         // 逐帧数这具 boss 身上的 `AdditionalBraveLight`（本作真正的灯，不是 UnityEngine.Light），
         // 这样读到的是「水下段那一刻」而不是 spawn 时的快照。
@@ -917,6 +920,8 @@ public sealed partial class RealPlayProbe
             if (Mathf.Abs(perFrameCaustic.r - 0.5f) > 0.01f && Mathf.Abs(perFrameCaustic.r - 1f) > 0.01f)
                 bossPresentationGorgunWaterCausticOffLevel++;
         }
+        // 以下都要 actor；客机只做水面那一段（它没有副本 actor 的水下面）。
+        if (bossPresentationGorgunActor == null) return;
         AdditionalBraveLight[] crawlLights = bossPresentationGorgunActor.GetComponentsInChildren<AdditionalBraveLight>(true);
         int crawlLightCount = crawlLights == null ? 0 : crawlLights.Length;
         if (crawlLightCount > bossPresentationGorgunCrawlMaxLights) bossPresentationGorgunCrawlMaxLights = crawlLightCount;
@@ -3512,6 +3517,35 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         bossPresentationGorgunRoomEntryBossGuidSeen = boss.EnemyGuid;
+        // #84：把这条**真实 boss 房**路径接到已有的表现采样上。此前 room-entry 收据只有
+        // fourLines（room/gather/intro/kill），crawl/water/light 一格都读不到，所以 N1–N5
+        // 只能靠 ENTRANCE 夹具；而 ENTRANCE 房结构上缺 hierarchyParent 下的水面通道与 boss 门。
+        // 这里只把 actor 交给现有采样器，不新增采样逻辑。
+        bossPresentationGorgunActor = boss;
+        bossPresentationGorgunUnderwater = FindBossPresentationGorgunUnderwater(boss);
+        if (bossPresentationGorgunUnderwater != null)
+            bossPresentationGorgunCrawlObject = bossPresentationGorgunUnderwater.crawlSprite;
+        RoomHandler bossRoomNow = boss.ParentRoom;
+        bossPresentationGorgunParentRoomPresent = bossRoomNow != null;
+        bossPresentationGorgunRoomHierarchyPresent = bossRoomNow != null && bossRoomNow.hierarchyParent != null;
+        // 查找顺序与产品 `EtgMultiplayerRoomPresentation.ScanForWaterHelper` 一致：
+        // 先扫**房间层级**（原生 `Start` 把 helper 挂到 `m_room.hierarchyParent`），
+        // 扫不到才退回「活跃敌人子物体」（那是 Start 还没跑的实例）。
+        // 只扫 actor 层级会漏掉跑过 Start 的那一只——真实 boss 房里
+        // `waterHelperPresent=false` 就是这么来的（窗口 native84roomp2-20261104-152000）。
+        bossPresentationGorgunWaterHelper = null;
+        if (bossRoomNow != null && bossRoomNow.hierarchyParent != null)
+        {
+            MeduziWaterHelper[] inRoom = bossRoomNow.hierarchyParent.GetComponentsInChildren<MeduziWaterHelper>(true);
+            if (inRoom != null && inRoom.Length > 0) bossPresentationGorgunWaterHelper = inRoom[0];
+        }
+        if (bossPresentationGorgunWaterHelper == null)
+            bossPresentationGorgunWaterHelper = boss.GetComponentInChildren<MeduziWaterHelper>(true);
+        bossPresentationGorgunWaterHelperPresent = bossPresentationGorgunWaterHelper != null;
+        // 与 spawn 分支同一判据：`Start` 跑过的标志是它把自己挂到 `m_room.hierarchyParent`。
+        bossPresentationGorgunWaterHelperReparented = bossPresentationGorgunWaterHelper != null
+            && bossRoomNow != null && bossRoomNow.hierarchyParent != null
+            && bossPresentationGorgunWaterHelper.transform.parent == bossRoomNow.hierarchyParent;
         HealthHaver health = boss.healthHaver;
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player == null)
@@ -3650,6 +3684,8 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunRoomEntryHealthZeroFrame = Time.frameCount;
             BossShotsTick(bossPresentationGorgunRoomEntryRoom,
                 BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
+            // #84：真实 boss 房里的表现采样。只读，不改状态。
+            BossPresentationGorgunSampleCrawl();
             yield return null;
         }
         CombatTrigger(false);
@@ -3740,6 +3776,23 @@ public sealed partial class RealPlayProbe
         }
         Vector2 clientCenter = bossPresentationGorgunRoomEntryRoom.area.UnitCenter;
         float clientOrbitDirection = role == "A" ? 1f : -1f;
+        // 客机侧也采样房间水面：两端要能比对，就必须两边都有读数。
+        // 客机不用副本的（无 ParentRoom），而用**本端当前所在房间**的层级，
+        // 与产品 `EtgMultiplayerRoomPresentation.ScanForWaterHelper` 同一途经。
+        RoomHandler clientRoom = GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null
+            ? null : GameManager.Instance.PrimaryPlayer.CurrentRoom;
+        bossPresentationGorgunParentRoomPresent = clientRoom != null;
+        bossPresentationGorgunRoomHierarchyPresent = clientRoom != null && clientRoom.hierarchyParent != null;
+        bossPresentationGorgunWaterHelper = null;
+        if (clientRoom != null && clientRoom.hierarchyParent != null)
+        {
+            MeduziWaterHelper[] inRoom = clientRoom.hierarchyParent.GetComponentsInChildren<MeduziWaterHelper>(true);
+            if (inRoom != null && inRoom.Length > 0) bossPresentationGorgunWaterHelper = inRoom[0];
+        }
+        bossPresentationGorgunWaterHelperPresent = bossPresentationGorgunWaterHelper != null;
+        bossPresentationGorgunWaterHelperReparented = bossPresentationGorgunWaterHelper != null
+            && clientRoom != null && clientRoom.hierarchyParent != null
+            && bossPresentationGorgunWaterHelper.transform.parent == clientRoom.hierarchyParent;
         bool clientSawHost = false;
         bool clientReplicaSeen = false;
         float clientLostSince = 0f;
@@ -3786,6 +3839,7 @@ public sealed partial class RealPlayProbe
                 }
                 catch (Exception) { }
             }
+            BossPresentationGorgunSampleCrawl();
             // A closed host takes the product link down (mySlot back to 0, peers 0). At that point the
             // client is just a local unconnected game and must not keep firing; leave the loop so the
             // probe's normal Finish path quits this process instead of waiting out the whole budget.
@@ -4125,9 +4179,46 @@ public sealed partial class RealPlayProbe
                 "cameraBasis", BossPresentationGorgunRoomEntryCameraBasis(),
                 "cameraDeniedReason", BossPresentationGorgunRoomEntryCameraDeniedReason(),
                 "rows", bossPresentationGorgunRoomEntryCameraRows);
+            // #84：真实 boss 房的表现读数。ENTRANCE 夹具结构上读不到的两项（水面通道
+            // `MeduziWaterHelper.Start` 的重挂标志、房间级灯光）在这里才有意义。
+            Dictionary<string, object> presentation = ChancebulonObject(
+                "underwaterFound", bossPresentationGorgunUnderwater != null,
+                "parentRoomPresent", bossPresentationGorgunParentRoomPresent,
+                "roomHierarchyPresent", bossPresentationGorgunRoomHierarchyPresent,
+                "waterHelperPresent", bossPresentationGorgunWaterHelperPresent,
+                "waterHelperReparented", bossPresentationGorgunWaterHelperReparented,
+                "waterMaterialRead", bossPresentationGorgunWaterMaterialRead,
+                "waterCausticFrames", bossPresentationGorgunWaterCausticFrames,
+                "waterCausticOffLevel", bossPresentationGorgunWaterCausticOffLevel,
+                "waterCausticR", bossPresentationGorgunWaterMaterialColor.r,
+                "waterCausticG", bossPresentationGorgunWaterMaterialColor.g,
+                "waterCausticB", bossPresentationGorgunWaterMaterialColor.b,
+                "lightFrames", bossPresentationGorgunCrawlLightFrames,
+                "maxLights", bossPresentationGorgunCrawlMaxLights,
+                "crawlActiveFrames", bossPresentationGorgunCrawlActiveFrames,
+                "crawlStatesSeen", new List<string>(bossPresentationGorgunCrawlStatesSeen),
+                "stateClipFrames", bossPresentationGorgunStateClipFrames,
+                "materialYOffset", bossPresentationGorgunCrawlMaterialYOffset,
+                "quantizeBad", bossPresentationGorgunCrawlQuantizeBad,
+                "velocityBad", bossPresentationGorgunCrawlVelocityBad);
+            // #84 N3「水下透明材质」的跨端判据：两端都要真的读到那层水，
+            // 且逐帧都停在原生 `ToggleToState` 的两个合法档位之一（0.5 或 1.0）。
+            // 判据**不要求** `reparented` 一致——那是 `Start` 的重挂副作用，
+            // 两端取到 helper 的途经本来就不同（主机走房间层级，客机走本端房间层级）。
+            bool waterBothPeers = bossPresentationGorgunWaterMaterialRead
+                && bossPresentationGorgunWaterCausticFrames > 0
+                && bossPresentationGorgunWaterCausticOffLevel == 0;
+            Dictionary<string, object> waterLine = ChancebulonObject(
+                "materialRead", bossPresentationGorgunWaterMaterialRead,
+                "frames", bossPresentationGorgunWaterCausticFrames,
+                "offLevel", bossPresentationGorgunWaterCausticOffLevel,
+                "r", bossPresentationGorgunWaterMaterialColor.r,
+                "g", bossPresentationGorgunWaterMaterialColor.g,
+                "b", bossPresentationGorgunWaterMaterialColor.b,
+                "passed", waterBothPeers);
             Dictionary<string, object> lines = ChancebulonObject(
                 "room", roomLine, "gather", gatherLine, "introCardBar", introLine,
-                "kill", killLine, "all", all);
+                "kill", killLine, "water", waterBothPeers, "all", all);
             Dictionary<string, object> roomEntry = ChancebulonObject(
                 "instance", BossPresentationGorgunRoomEntryInstance,
                 "case", BossPresentationGorgunRoomEntryCase,
@@ -4142,6 +4233,8 @@ public sealed partial class RealPlayProbe
                 "gather", gatherInfo,
                 "intro", introInfo,
                 "kill", killInfo,
+                "presentation", presentation,
+                "water", waterLine,
                 "fourLines", lines,
                 "stage", bossPresentationGorgunRoomEntryStage,
                 "problem", bossPresentationGorgunRoomEntryProblem ?? "-",
