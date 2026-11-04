@@ -213,6 +213,29 @@ B 端 `boulder_break` 仍是余量 0。**读数形态不因这次改法而变**�
   只回答挂在**这个 gameObject** 上的实例。环境音、其他发射器不在此列，也不该在此列。
 - `frames` 是「被看到的帧数」，不是「实际持续时间」：B 端每 2 帧才读一次，
   45 帧的读数是 45 个**观测帧**跨度，不是 45 个连续帧。跨度语义已在表里逐条注明。
-- 本轮窗口：`loops`（量具未接上，作反例保留）、`loops5`/`loops6`/`loops8`
-  （三次独立读数，形态一致）；`loops2`/`loops4`/`loops7` 是 compile-only，只留回执。
+- 本轮窗口：`loops5`/`loops6`/`loops8`（三次独立读数，形态一致）保留两端收据 +
+  `wrapper-result.json` + `gorgun-analysis.*`，各 0.4 MB。
+- **`loops`（量具未接上的反例窗）、`loops3` 与三个 compile-only 窗（`loops2`/`loops4`/`loops7`）
+  已按本轮清理删除**：它们的读数（`loops` 的两端 `postStopIdReads=0`）在本文件里已逐字引用，
+  原始窗口不再是继续开发所需输入。**删除后未运行的检查不计为通过**——本文所有判据
+  都来自仍保留的三个窗口。
 - 本轮只改夹具（`tests/RealPlayBossPresentationGorgun.cs`），**产品源码一行未动**。
+
+## 清理记录
+
+| | 文件数前 → 后 | 占用前 → 后 |
+|---|---|---|
+| 本轮 8 个窗口合计 | 8 目录 → 3 目录（每目录 6 个文件） | 约 466 MB → 1.23 MB |
+| `build/` 总量 | — | 32 GB → 32 GB（四舍五入到 GB 看不出这 466 MB） |
+
+删除的都是本轮自己的运行副本。先整目录删掉 5 个窗口（原 `du` 读数：`loops` 54 MB、
+`loops2` 65 MB、`loops3` 54 MB、`loops4` 65 MB、`loops7` 65 MB，合计 303 MB）；
+剩下 3 个保留窗口各从 54~56 MB 瘦身到 0.4 MB，再减约 163 MB。
+删除内容包括每个窗口内的**整份复制源码树**（`cycle-1/inputs/`）、编译出的 DLL/EXE、
+截图、存档备份与审计 JSON。保留的是三个被引用的窗口的两端 `projectile-instance.json`、
+`wrapper-result.json`、`gorgun-analysis.{json,csv}`，共 18 个文件（3 窗 × 6），
+删后逐份重新解析确认字段仍在（`postStopIdReads`/`postStopLastReadFrame`/
+`postStopEventSpans` 均可读）。
+
+未清理：`local/`（3.8 GB）按规则只走 `tools/prune_local.ps1`，本轮未调用；
+正式插件、游戏资源、存档配置、`.codegraph` 一律未触碰。
