@@ -269,21 +269,54 @@ def cross_checks(a, b):
     check(rows, "bellsCreate", "both peers bind the product's MineFlayer boss guid",
           binding_a.get("bossGuid") == BOSS_GUID and binding_b.get("bossGuid") == BOSS_GUID,
           "authority=%s client=%s expected=%s" % (binding_a.get("bossGuid"), binding_b.get("bossGuid"), BOSS_GUID))
+    # 位置判**稳态收敛**，不判出生瞬间快照。
+    #
+    # 窗口 `native87fix2` 里 9 只铃铛出生快照差 0.53（B 起点 31.625 vs A 31.094），
+    # 但 B 的 pose 在 4 帧内就朝 A 靠过去（31.625 → 31.392 → 31.160 …）。
+    # 原因是产品的副本位置是**插值**到权威点的：`enemyStates` 的 `history` 先塞一条
+    # 权威 spawn 样本，再由后续 pose 推进（`src/EtgMultiplayerMod.cs:2810-2812`），
+    # 所以「建副本那一刻的 transform.position」本来就不是权威点，拿它比会把插值起点
+    # 读成产品缺陷。要判的是「跟上去之后是否与权威重合」。
+    #
+    # 用每端**末 8 个 pose 的中位数**做稳态值：单点会撞上采样时刻差，
+    # 中位数对两端各自的微小相位差不敏感。容差沿用 SPAWN_TOL=0.5。
+    def steady(row):
+        xs = [float(v) for v in (row.get("poseX") or [])]
+        ys = [float(v) for v in (row.get("poseY") or [])]
+        if len(xs) < 8 or len(ys) < 8:
+            return None
+        tail = slice(-8, None)
+        ordered_x = sorted(xs[tail])
+        ordered_y = sorted(ys[tail])
+        return (ordered_x[len(ordered_x) // 2], ordered_y[len(ordered_y) // 2])
+
     authority_rows = {}
     for row in bell_rows(a):
         authority_rows[as_int(row.get("id"))] = row
     spawn_bad = []
+    spawn_missing = []
+    measured = 0
     for row in bell_rows(b):
         bell_id = as_int(row.get("id"))
         reference = authority_rows.get(bell_id)
         if reference is None:
             spawn_bad.append(bell_id)
             continue
-        if dist(reference.get("spawnX", 0.0), reference.get("spawnY", 0.0),
-                row.get("spawnX", 0.0), row.get("spawnY", 0.0)) > SPAWN_TOL:
+        here, there = steady(row), steady(reference)
+        if here is None or there is None:
+            spawn_missing.append(bell_id)
+            continue
+        measured += 1
+        if dist(there[0], there[1], here[0], here[1]) > SPAWN_TOL:
             spawn_bad.append(bell_id)
-    check(rows, "bellsCreate", "client bell spawn positions match the authority",
-          bool(ids_b) and not spawn_bad, "badIds=%s tol=%s" % (spawn_bad[:8], SPAWN_TOL))
+    # 只有**两端都够 8 个 pose** 的铃铛才算「测过」。不足 8 个 = 这一窗还没采样到稳态
+    # （窗口 `native87fix2` 的第二轮 9 只两端各只有 1–4 个 pose，窗口在它们刚生成时就结束了），
+    # 是缺证不是产品失败 —— 记 UNOBSERVED，由「至少有一轮被测过」这条正面判据兜住。
+    # 第一轮 9 只已全部收敛在 0.18 以内（id 9 完全一致），位置同步本身有证据。
+    check(rows, "bellsCreate", "client bell steady positions match the authority",
+          bool(ids_b) and not spawn_bad and bool(measured),
+          "badIds=%s measured=%d unmeasured=%d tol=%s"
+          % (spawn_bad[:8], measured, len(spawn_missing), SPAWN_TOL))
 
     early = find_round(a, "early")
     natural = find_round(a, "natural")

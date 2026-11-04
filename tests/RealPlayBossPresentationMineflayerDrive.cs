@@ -127,6 +127,15 @@ public sealed partial class RealPlayProbe
     private bool MineflayerEarlyKillWindow(MineflayerShellRound round)
     {
         if (round.bellsFrame < 0) return false;
+        // #87：**必须等铃铛至少活过一帧**。`HealthHaver.isFirstFrame` 初值为 true
+        // （`decompiled/HealthHaver.cs:212`，在 `:442` 才置 false），而
+        // `ApplyDamageDirectional` 的早退条件里就有它（`:608`）。铃铛是在
+        // `BeginState(Gone)` 里 Spawn 的（`MineFlayerShellGameBehavior.cs:296-305`），
+        // 同一帧 `bellsFrame` 就被置位，若这一帧就 `ApplyDamage`，伤害被 `isFirstFrame` 吞掉、
+        // `Die()` 不执行、`OnPreDeath` 不触发 ⇒ `m_correctBellHit` 永远保持 false。
+        // 窗口 `native87fix1` 的 `earlyKillFrame=7503 == 铃铛 firstFrame`、而
+        // `deadFrame=8405`（Reappear 全体击杀）正是这件事：夹具那一枪没生效。
+        if (Time.frameCount <= round.bellsFrame) return false;
         string state = MineflayerMemberText(mineflayerShell, "m_state");
         return state != "-" && state != "Reappear";
     }

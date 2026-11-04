@@ -90,6 +90,12 @@ public sealed partial class RealPlayProbe
     private bool mineflayerPrefabShapeOk;
 
     // ---------------------------------------------------------------- 两端采样行
+    private sealed class MineflayerVfxRow
+    {
+        public string name;
+        public int samples, plays, stops, maxLive, lastLive, firstLiveFrame = -1;
+    }
+
     private sealed class MineflayerBellRow
     {
         public int id, firstFrame = -1, lastFrame = -1, removedFrame = -1, lifetimeFrames = -1;
@@ -167,6 +173,7 @@ public sealed partial class RealPlayProbe
     }
 
     private readonly List<MineflayerBellRow> mineflayerBells = new List<MineflayerBellRow>();
+    private readonly List<MineflayerVfxRow> mineflayerVfx = new List<MineflayerVfxRow>();
     private readonly List<MineflayerMineRow> mineflayerMines = new List<MineflayerMineRow>();
     private readonly List<MineflayerRingRow> mineflayerRings = new List<MineflayerRingRow>();
     private readonly List<MineflayerCaptureRow> mineflayerCaptures = new List<MineflayerCaptureRow>();
@@ -449,19 +456,21 @@ public sealed partial class RealPlayProbe
                     round.reappearFrame = Time.frameCount;
                     // #87：`m_correctBellHit` 只在 `OnMyBellDeath` 且 `State != Reappear` 时置 true
                     // （decompiled/MineFlayerShellGameBehavior.cs:259-263），而 `BeginState` 一进入
-                    // Reappear 就把它写回 false（:211）。所以只能在**首次**看到 Reappear 的那一帧读，
-                    // 等到 `ContinuousUpdate() == Finished` 时它早已复位——窗口 `_87native1` 两轮都
-                    // 读到 `correctBellHit=False` 却又有合法的 `reappear` 帧，正是读晚了。
-                    round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
+                    // Reappear 就把它写回 false（:211）。自然轮走到这里它本来就是 false（正确）；
+                    // 提前击杀轮的 true 已经在 `MineflayerKillSelectedBell` 的调用点当场取走，
+                    // 这里再读只会覆盖成 false —— 所以**只在还没取到 true 时**读。
+                    if (!round.correctBellHit)
+                        round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
                 }
                 ContinuousBehaviorResult continuous = mineflayerShell.ContinuousUpdate();
                 if (continuous == ContinuousBehaviorResult.Finished)
                 {
                     round.endFrame = Time.frameCount;
                     // 兜底：若这一轮从未观察到 Reappear 状态（`reappearFrame` 仍为 -1），
-                    // 才在这里读一次。迟到读通常已是 false，所以它只用来避免完全没读数，
-                    // 不覆盖上面在 Reappear 首帧取到的值。
-                    if (round.reappearFrame < 0)
+                    // 才在这里读一次。迟到读通常已是 false（`BeginState` 会复位，见
+                    // `MineflayerKillSelectedBell` 的说明），所以它只用来避免完全没读数，
+                    // 不覆盖上面在 Reappear 首帧或击杀调用点取到的值。
+                    if (round.reappearFrame < 0 && !round.correctBellHit)
                         round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
                     mineflayerShell.EndContinuousUpdate();
                     object bells = MineflayerMember(mineflayerShell, "m_spawnedActors");
@@ -520,6 +529,16 @@ public sealed partial class RealPlayProbe
             round.earlyKillTriggered = true;
             myBell.healthHaver.ApplyDamage(MineflayerMineKillDamage, Vector2.zero, MineflayerBellDeathSource,
                 CoreDamageTypes.None, DamageCategory.Unstoppable);
+            // #87：**必须在这里读**。`HealthHaver.Die` 同步调 `OnPreDeath`（`decompiled/HealthHaver.cs:864-867`），
+            // 于是 `OnMyBellDeath`（`decompiled/MineFlayerShellGameBehavior.cs:259-263`）在这一行返回前就把
+            // `m_correctBellHit` 置 true、并把 State 推进到 Reappear。而 `BeginState(Reappear)` 又在
+            // `:211` 立刻把它写回 false、`:210` 清空 `m_spawnedActors`。
+            //
+            // 所以「等看到 Reappear 再读」**结构上必然读到 false**：那个 true 的窗口只存在于
+            // `OnMyBellDeath` 与 `BeginState` 之间，同一次 `ApplyDamage` 调用里就走完了。
+            // 窗口 `native87base2` 的 `earlyKillTriggered=True` + `correctBellHit=False` 就是这个读法缺陷，
+            // 不是产品行为。这里在调用点当场读，读到的才是那一瞬间的真值。
+            round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
             return true;
         }
         catch (Exception error)
@@ -592,10 +611,52 @@ public sealed partial class RealPlayProbe
                 MineflayerObserveClientStreams();
             }
             MineflayerObserveBossPose();
+            MineflayerObserveNamedVfx();
         }
         catch (Exception error)
         {
             Log("MINEFLAYER observer error=" + error.Message);
+        }
+    }
+
+    // #87「粒子/材质」：Mine Flayer 的三个具名 VFX 池（`poof`/`bong`/`shoot`，prefab 直读
+    // `AIAnimator.OtherVFX`）由动画帧的 `eventVfx` 经 `aiAnimator.PlayVfx(name)` 触发
+    // （`decompiled/tk2dSpriteAnimator.cs:963-969`、`:1027-1033`）。
+    //
+    // 这一格此前**零采样**。普查把它判「适用」后先确认了一件重要的事：产品的通用具名 VFX 通道
+    // 明确跳过 Boss —— `src/EtgMultiplayerEnemyVfx.cs:386` 的 `if (owner.healthHaver.HasHealthBar)
+    // { skip = "boss"; return -1; }`。Mine Flayer 是 Boss，所以它这三个池**不在**通用通道里；
+    // 产品对它的专用支持只有拖尾（`src/EtgMultiplayerMineFlayerTrailResources.cs:8` 那个 GUID）。
+    // 也就是说客机上这三个池本来就没有来源 —— 这一格要回答的正是「客机到底有没有」。
+    //
+    // 只读：只数池内 `activeInHierarchy` 的对象，不 spawn、不 destroy、不调 PlayVfx。
+    private void MineflayerObserveNamedVfx()
+    {
+        AIActor actor = role == "A" ? mineflayerActor : MineflayerBossReplica();
+        if (actor == null || actor.aiAnimator == null || actor.aiAnimator.OtherVFX == null) return;
+        for (int i = 0; i < actor.aiAnimator.OtherVFX.Count; i++)
+        {
+            AIAnimator.NamedVFXPool pool = actor.aiAnimator.OtherVFX[i];
+            if (pool == null || pool.vfxPool == null || string.IsNullOrEmpty(pool.name)) continue;
+            int live = 0;
+            pool.vfxPool.ForEach(delegate(GameObject effect) {
+                if (effect != null && effect.activeInHierarchy) live++;
+            });
+            MineflayerVfxRow row = null;
+            for (int r = 0; r < mineflayerVfx.Count; r++)
+                if (mineflayerVfx[r].name == pool.name) { row = mineflayerVfx[r]; break; }
+            if (row == null)
+            {
+                if (mineflayerVfx.Count >= 16) continue;
+                row = new MineflayerVfxRow { name = pool.name };
+                mineflayerVfx.Add(row);
+            }
+            row.samples++;
+            if (live > 0 && row.lastLive == 0) row.plays++;
+            if (live == 0 && row.lastLive > 0) row.stops++;
+            row.lastLive = live;
+            if (live > row.maxLive) row.maxLive = live;
+            if (live > 0 && row.firstLiveFrame < 0) row.firstLiveFrame = Time.frameCount;
         }
     }
 
@@ -1371,6 +1432,15 @@ public sealed partial class RealPlayProbe
                     "clientStreams", streamRows, "clientStreamsPresentAtEnd", mineflayerStreamIdsSeenAtEnd,
                     "scriptFired", mineflayerTrailScriptFired, "bullets", mineflayerTrailBullets),
                 "bossPoses", poses,
+                // #87「粒子/材质」：三个具名 VFX 池的实际存活对象数（两端各答一次）。
+                "namedVfx", ChancebulonObject(
+                    "pools", new List<Dictionary<string, object>>(
+                        mineflayerVfx.ConvertAll(delegate(MineflayerVfxRow row) {
+                            return ChancebulonObject("name", row.name, "samples", row.samples,
+                                "plays", row.plays, "stops", row.stops, "maxLive", row.maxLive,
+                                "firstLiveFrame", row.firstLiveFrame);
+                        })),
+                    "poolCount", mineflayerVfx.Count),
                 "preconditions", ChancebulonObject("prefabShapeOk", mineflayerPrefabShapeOk,
                     "mineScriptFired", mineflayerMineScriptFired, "mineBullets", mineflayerMineBullets,
                     "trailScriptFired", mineflayerTrailScriptFired, "trailBullets", mineflayerTrailBullets,
