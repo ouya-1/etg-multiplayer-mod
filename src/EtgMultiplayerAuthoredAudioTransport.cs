@@ -7,6 +7,9 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int AuthoredAudioPeerLimit = 3, AuthoredAudioLeaseLimit = 2048;
+        // 死亡当帧租约的宽限秒数。与 #368 死亡表同量级（8 s）取 1 s：只需要覆盖
+        // 「同一帧捕获、同一帧或下一帧发出」这一小段，不需要跟着死亡演出走。
+        private const float AuthoredAudioDyingGraceSeconds = 1f;
         private sealed class AuthoredAudioPeerDelivery
         {
             internal Peer connection;
@@ -45,6 +48,10 @@ namespace EtgMultiplayer
             internal AuthoredAudioEnemyOwner owner;
             internal AuthoredAudioEmitterOwner emitter;
             internal AuthoredAudioGunSource gun;
+            // 死亡当帧的租约宽限到什么时候（`unscaledTime`）。0 = 不适用（活体或非敌人）。
+            // 见 `PruneAuthoredAudioLeaseIdentities` 的说明：没有这个界限，一局里死掉的每一个敌人
+            // 都会把租约永久留在表里，直到吃满 `AuthoredAudioLeaseLimit`（2048）而拒绝此后所有音效。
+            internal float dyingUntil;
         }
         // Host relay: the source machine's (slot, ownerLease, emitterLease) identity maps onto
         // host-namespace wire ids so relayed frames never collide with the host's own leases.
@@ -405,6 +412,20 @@ namespace EtgMultiplayer
             {
                 AuthoredAudioEnemyOwner owner = pair.Value.owner;
                 EnemyState current;
+                // 死亡当帧（见 `AuthoredAudioEnemyOwnerCurrent` 的同一条说明）：这具身体已经不在
+                // `enemyStates` 里，但它是死了、不是退役，它的租约要留到这一帧的音效发出去。
+                // 宽限必须有界：没有 `dyingUntil` 的话，一局里每一具死掉的敌人都会永久占一个槽位，
+                // 直到吃满 `AuthoredAudioLeaseLimit`（2048）而拒绝此后所有敌人音效。
+                if (owner.actor != null && owner.floor == hostFloorCounter && owner.state != null
+                    && object.ReferenceEquals(owner.state.actor, owner.actor)
+                    && owner.actor.healthHaver != null && owner.actor.healthHaver.IsDead
+                    && !enemyStates.ContainsKey(owner.id))
+                {
+                    if (pair.Value.dyingUntil <= 0f) pair.Value.dyingUntil = Time.unscaledTime + AuthoredAudioDyingGraceSeconds;
+                    if (Time.unscaledTime <= pair.Value.dyingUntil) continue;
+                    expired.Add(pair.Key);
+                    continue;
+                }
                 if (owner.actor == null || owner.actor.CompanionOwner != null || owner.floor != hostFloorCounter
                     || !enemyStates.TryGetValue(owner.id, out current) || !object.ReferenceEquals(current, owner.state)
                     || !object.ReferenceEquals(current.actor, owner.actor) || !object.ReferenceEquals(current.authoredAudioLease, pair.Key))

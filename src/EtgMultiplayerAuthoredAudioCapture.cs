@@ -983,9 +983,20 @@ namespace EtgMultiplayer
             if (owner.state == null || owner.actor == null || owner.actor.CompanionOwner != null
                 || !object.ReferenceEquals(AuthoredAudioSourceActor(source, site), owner.actor)) return false;
             AuthoredAudioEnemyOwner current = CaptureAuthoredAudioEnemyOwner(source, site);
-            return current.id == owner.id && current.floor == owner.floor && current.guid == owner.guid
-                && object.ReferenceEquals(current.state, owner.state)
-                && object.ReferenceEquals(current.lease, owner.lease);
+            if (current.state != null)
+                return current.id == owner.id && current.floor == owner.floor && current.guid == owner.guid
+                    && object.ReferenceEquals(current.state, owner.state)
+                    && object.ReferenceEquals(current.lease, owner.lease);
+            // 死亡当帧：`TickEnemySync` 先于 `TickAuthoredAudioTransport` 跑，并在同一帧把死者移出
+            // `enemyStates`。与死亡同帧发出的两条音效（`decompiled/HealthHaver.cs:817-818` 的
+            // `Play_ENM_death` / `Play_CHR_general_death_01`）于是在这里查不到 owner，被判陈旧丢掉。
+            // 窗口 `native91phase1`/`audiofix1`/`phase2` 客机各少这 2 条，`vfx3` 因为音效比移除早一帧才齐。
+            //
+            // 接受条件是「这具身体确实死了」而不是「它不在表里」：`IsDead` 把死亡移除与换层/主动
+            // 退役区分开，后者仍按原判据丢弃。
+            return owner.floor == hostFloorCounter && owner.actor.healthHaver != null
+                && owner.actor.healthHaver.IsDead
+                && object.ReferenceEquals(owner.state.actor, owner.actor);
         }
 
         private void RenewAuthoredAudioEnemyLease(AIActor actor)

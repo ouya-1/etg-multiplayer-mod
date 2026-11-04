@@ -458,7 +458,8 @@ public sealed partial class RealPlayProbe
         probe.bossPresentationWallmongerVfxCallCounts.TryGetValue(name, out seen);
         probe.bossPresentationWallmongerVfxCallCounts[name] = seen + 1;
         if (probe.bossPresentationWallmongerVfxCallFrames.Count < 64)
-            probe.bossPresentationWallmongerVfxCallFrames.Add(ChancebulonObject("name", name, "frame", Time.frameCount));
+            probe.bossPresentationWallmongerVfxCallFrames.Add(ChancebulonObject("name", name,
+                "frame", Time.frameCount, "seconds", probe.BossPresentationWallmongerSeconds()));
     }
 
     // 音效只数**这一场 boss 的**那些：主机按父链归属（发射器挂在这具 boss 下面），
@@ -483,6 +484,7 @@ public sealed partial class RealPlayProbe
         if (probe.bossPresentationWallmongerBossAudioFires.Count < 128)
             probe.bossPresentationWallmongerBossAudioFires.Add(ChancebulonObject(
                 "name", in_pszEventName, "frame", Time.frameCount,
+                "seconds", probe.BossPresentationWallmongerSeconds(),
                 "emitter", in_gameObjectID.name));
     }
 
@@ -689,7 +691,10 @@ public sealed partial class RealPlayProbe
     {
         if (stage == "setup") return 0;
         if (stage == "intro") return 1;
-        if (stage == "advance") return 2;
+        // `leap` 属于战斗期的一次攻击，与 `advance` 同为阶段 2：`SampleWall` 的逐帧行
+        // 只在 stage==2 时继续采，给它一个独立名字只是为了把攻击期读数单独归账，
+        // 不改变阶段语义（也不新增一个「阶段」）。
+        if (stage == "advance" || stage == "advance-leap") return 2;
         if (stage == "death") return 3;
         if (stage == "retire") return 4;
         return 5;
@@ -1840,7 +1845,9 @@ public sealed partial class RealPlayProbe
             }
             yield return Barrier("wallmonger-advance-done");
             // 「粒子/材质」：先驱动一次会播 `leap` 的 `ShootBehavior`，得到的 `eventVfx=pound_vfx`
-            // 才是这一维的真实产出点。阶段名沿用 `advance`（行为属于战斗期），只在收据里单独记。
+            // 才是这一维的真实产出点。阶段名 `advance-leap` 仍是战斗期（StageIndex==2），
+            // 只是把攻击期读数单独归账。
+            BossPresentationWallmongerEnterStage("advance-leap");
             if (role == "A") yield return BossPresentationWallmongerLeapVfxStage();
             yield return Barrier("wallmonger-leap-done");
             BossPresentationWallmongerEnterStage("death");
@@ -2250,6 +2257,25 @@ public sealed partial class RealPlayProbe
                     + " track=" + bossPresentationWallmongerMusicTrackSeen
                     + " musicStop=" + bossPresentationWallmongerMusicStopped
                     + " stopFrame=" + bossPresentationWallmongerMusicStopFrame);
+                // 逐阶段归属：矩阵按 N1/N2/N4 分格，一条「这一场响过」的汇总数不能说明哪一格成立。
+                // 用**已发布的帧边界**归类，不给量具加新字段（旧窗口也能复算）：
+                //   N1 = 入场区间 `[introBeginFrame, introEndFrame]`
+                //   N4 = 死亡之后 `[deathFrame, ∞)`（含 retire）
+                //   N2 = 其余（战斗期）
+                // 边界本身是夹具自己的阶段时钟，与事件同一帧号来源。
+                int introAudio = BossPresentationWallmongerAudioInFrames(
+                    bossPresentationWallmongerIntroBeginFrame, bossPresentationWallmongerIntroEndFrame);
+                int deathAudio = BossPresentationWallmongerAudioInFrames(
+                    bossPresentationWallmongerDeathFrame, int.MaxValue);
+                int fightAudio = bossPresentationWallmongerBossAudioFires.Count - introAudio - deathAudio;
+                BossPresentationWallmongerCheck("audioMusic",
+                    introAudio > 0 && fightAudio > 0 && deathAudio > 0,
+                    "authored boss audio fires in the entrance, the fight and the death phases",
+                    "intro=" + introAudio + " fight=" + fightAudio + " death=" + deathAudio
+                    + " introWindow=" + bossPresentationWallmongerIntroBeginFrame + ".."
+                    + bossPresentationWallmongerIntroEndFrame
+                    + " deathFrom=" + bossPresentationWallmongerDeathFrame
+                    + " fires=" + BossPresentationWallmongerAudioFireSummary());
             }
             else
             {
@@ -2410,6 +2436,32 @@ public sealed partial class RealPlayProbe
             }
         }
         return null;
+    }
+
+    private int BossPresentationWallmongerAudioInFrames(int from, int to)
+    {
+        if (from < 0) return 0;
+        int count = 0;
+        for (int i = 0; i < bossPresentationWallmongerBossAudioFires.Count; i++)
+        {
+            int frame = Convert.ToInt32(bossPresentationWallmongerBossAudioFires[i]["frame"],
+                CultureInfo.InvariantCulture);
+            if (frame >= from && frame <= to) count++;
+        }
+        return count;
+    }
+
+    private string BossPresentationWallmongerAudioFireSummary()
+    {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < bossPresentationWallmongerBossAudioFires.Count && i < 24; i++)
+        {
+            if (i > 0) text.Append(';');
+            text.Append(bossPresentationWallmongerBossAudioFires[i]["name"]).Append('@')
+                .Append(bossPresentationWallmongerBossAudioFires[i]["frame"])
+                .Append('/').Append(bossPresentationWallmongerBossAudioFires[i]["emitter"]);
+        }
+        return text.ToString();
     }
 
     private static string BossPresentationWallmongerVfxPoolSummary(List<BossPresentationWallmongerVfxRow> rows)
