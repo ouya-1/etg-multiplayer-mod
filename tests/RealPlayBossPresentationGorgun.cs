@@ -231,6 +231,18 @@ public sealed partial class RealPlayProbe
     private string bossPresentationGorgunUvMaterialName, bossPresentationGorgunUvShaderName;
     private float bossPresentationGorgunUvOffsetMin = float.NaN, bossPresentationGorgunUvOffsetMax = float.NaN;
     private bool bossPresentationGorgunScreamStarted, bossPresentationGorgunScreamInitialized;
+    // #84 N2「身体动画 / N5 枪口残留」：原版 `SpinAttackBehavior` 的一次完整转圈。
+    // 这一格此前一直缺证，原因是夹具从不驱动它，`spin_vfx` 池对象根本不会产生。
+    private SpinAttackBehavior bossPresentationGorgunSpin;
+    private bool bossPresentationGorgunSpinStarted, bossPresentationGorgunSpinFinished, bossPresentationGorgunSpinContinuous;
+    private int bossPresentationGorgunSpinFrames, bossPresentationGorgunSpinUpdateCalls, bossPresentationGorgunSpinProblemFrames;
+    private int bossPresentationGorgunSpinStartFrame = -1, bossPresentationGorgunSpinEndFrame = -1;
+    private string bossPresentationGorgunSpinProblem;
+    private readonly List<string> bossPresentationGorgunSpinClips = new List<string>();
+    // `spin_vfx` 的池对象：`PlayVfx`/`StopVfx` 各记一次，另逐帧数实际活着的对象。
+    private int bossPresentationGorgunSpinVfxPlays, bossPresentationGorgunSpinVfxStops;
+    private int bossPresentationGorgunSpinVfxLiveMax, bossPresentationGorgunSpinVfxLiveAtEnd = -1;
+    private int bossPresentationGorgunSpinVfxLastLive, bossPresentationGorgunSpinVfxFramesAfterStop;
     private string bossPresentationGorgunScreamProblem;
     private int bossPresentationGorgunScreamClipFrames;
     private GameObject bossPresentationGorgunScreamSourceObject;
@@ -1447,6 +1459,12 @@ public sealed partial class RealPlayProbe
     // 加上 16 波 × Wait(20) 的齐射段（`:174-176`），整脚本约 320 帧 ≈ 5.3 s。
     // 取 12 s：留足余量，但仍远短于整个窗口。
     private const float BossPresentationGorgunScreamSeconds = 12f;
+    // 原版转圈 = spin_start → spin（弹幕脚本跑完）→ spin_end（`SpinAttackBehavior.cs:63-140`）。
+    // 取 20 s：够跑完三个剪辑，又远短于整窗。
+    private const float BossPresentationGorgunSpinSeconds = 20f;
+    // prefab 直读值（`tools/inspect_meduzi_intro_flags.py` 同 bundle）：
+    // `SpinAttackBehavior.spinVfx = "spin_vfx"`。写成常量只为在采样里按名字取池。
+    private const string BossPresentationGorgunSpinVfxName = "spin_vfx";
     // 逐帧采样，缓冲提到字段上，避免停曲后每帧都新建数组。
     private readonly uint[] bossPresentationGorgunPlayingIds = new uint[BossPresentationGorgunPlayingIdCapacity];
     private int bossPresentationGorgunPostStopIdReads, bossPresentationGorgunPostStopMaxIds, bossPresentationGorgunPostStopPlayingFrames;
@@ -1713,10 +1731,11 @@ public sealed partial class RealPlayProbe
         if (stage == "intro") return 1;
         if (stage == "crawl") return 2;
         if (stage == "stone") return 3;
-        if (stage == "scream") return 4;
-        if (stage == "death") return 5;
-        if (stage == "shatter") return 6;
-        return 7;
+        if (stage == "spin") return 4;
+        if (stage == "scream") return 5;
+        if (stage == "death") return 6;
+        if (stage == "shatter") return 7;
+        return 8;
     }
 
     private void BossPresentationGorgunSampleChildren()
@@ -2318,6 +2337,9 @@ public sealed partial class RealPlayProbe
                 if (bossPresentationGorgunPlayer != null) bossPresentationGorgunPlayer.forceAimPoint = null;
             }
             yield return Barrier("gorgun-stone-done");
+            BossPresentationGorgunEnterStage("spin");
+            if (role == "A") yield return BossPresentationGorgunSpinStage();
+            yield return Barrier("gorgun-spin-done");
             BossPresentationGorgunEnterStage("scream");
             if (role == "A") yield return BossPresentationGorgunScreamStage();
             yield return Barrier("gorgun-scream-done");
@@ -2445,6 +2467,143 @@ public sealed partial class RealPlayProbe
             UnityEngine.Object.Destroy(bossPresentationGorgunScreamSourceObject);
             bossPresentationGorgunScreamSourceObject = null;
         }
+    }
+
+    // #84 N2「身体动画」/ N5「枪口残留」：跑一次**原版** `SpinAttackBehavior`。
+    //
+    // 这一格此前一直缺证，原因很直接：夹具从不驱动它，所以 `spin`/`spin_start`/`spin_end`
+    // 三个剪辑和 `spin_vfx` 池对象根本不会出现，判「有没有残留」也就无从谈起。
+    //
+    // 做法与 `BossPresentationGorgunPumpUnderwater` 同一套：`Update()` 起头，
+    // `ContinuousUpdate()` 逐帧泵到 `Finished`，最后 `EndContinuousUpdate()`。
+    // **不新写弹幕、不改参数**：`BulletScript`、`spinBeginAnim/spinAnim/spinEndAnim`、
+    // `spinVfx`、`ShootPoint` 全部用 prefab 的原值。
+    private IEnumerator BossPresentationGorgunSpinStage()
+    {
+        bossPresentationGorgunSpinStarted = true;
+        AIActor actor = bossPresentationGorgunActor;
+        if (actor == null || actor.behaviorSpeculator == null)
+        {
+            bossPresentationGorgunSpinProblem = "no actor or behavior speculator";
+            yield break;
+        }
+        bossPresentationGorgunSpin = FindBossPresentationGorgunBehavior<SpinAttackBehavior>(
+            actor.behaviorSpeculator.AttackBehaviors);
+        if (bossPresentationGorgunSpin == null)
+        {
+            bossPresentationGorgunSpinProblem = "no SpinAttackBehavior on this prefab";
+            yield break;
+        }
+        // 与 `WireBehaviors` 同一套：夹具把 `behaviorSpeculator.enabled` 关掉了
+        // （`:2112`），所以这些 behavior 的 `Init/Start` 从来没跑过，字段全是默认值。
+        // 不先 Init 就 `Update()` 会 NRE —— 第一版就是这样，`spinProblem=Update threw: NRE`。
+        try
+        {
+            bossPresentationGorgunSpin.Init(actor.gameObject, actor, actor.aiShooter);
+            bossPresentationGorgunSpin.Start();
+        }
+        catch (Exception error)
+        {
+            bossPresentationGorgunSpinProblem = "Init/Start threw: " + error.Message;
+            yield break;
+        }
+        BehaviorResult started;
+        try { started = bossPresentationGorgunSpin.Update(); }
+        catch (Exception error)
+        {
+            bossPresentationGorgunSpinProblem = "Update threw: " + error.Message;
+            yield break;
+        }
+        if (started != BehaviorResult.RunContinuous)
+        {
+            // 没进连续态说明 `IsReady()` 没成立（冷却/前提）。如实记，不硬造一次转圈。
+            bossPresentationGorgunSpinProblem = "Update returned " + started + " (not RunContinuous)";
+            yield break;
+        }
+        bossPresentationGorgunSpinContinuous = true;
+        bossPresentationGorgunSpinStartFrame = Time.frameCount;
+        float deadline = Time.realtimeSinceStartup + BossPresentationGorgunSpinSeconds;
+        while (bossPresentationGorgunSpinContinuous && Time.realtimeSinceStartup < deadline)
+        {
+            bossPresentationGorgunSpinFrames++;
+            bool playing;
+            try
+            {
+                bossPresentationGorgunSpin.SetDeltaTime(Time.deltaTime);
+                bossPresentationGorgunSpin.Upkeep();
+                playing = bossPresentationGorgunSpin.ContinuousUpdate() == ContinuousBehaviorResult.Continue;
+                bossPresentationGorgunSpinUpdateCalls++;
+            }
+            catch (Exception error)
+            {
+                bossPresentationGorgunSpinProblem = "ContinuousUpdate threw: " + error.Message;
+                bossPresentationGorgunSpinProblemFrames++;
+                break;
+            }
+            BossPresentationGorgunSampleSpinClip(actor);
+            BossPresentationGorgunSampleSpinVfx(actor);
+            if (!playing)
+            {
+                bossPresentationGorgunSpinContinuous = false;
+                bossPresentationGorgunSpinFinished = true;
+                bossPresentationGorgunSpinEndFrame = Time.frameCount;
+            }
+            yield return null;
+        }
+        try
+        {
+            bossPresentationGorgunSpin.EndContinuousUpdate();
+            bossPresentationGorgunSpinContinuous = false;
+        }
+        catch (Exception error)
+        {
+            bossPresentationGorgunSpinProblem = "EndContinuousUpdate threw: " + error.Message;
+        }
+        // 收尾之后再读一次池对象：`StopVfx` 会走 `DestroyAll`，所以这个读数应该是 0。
+        BossPresentationGorgunSampleSpinVfx(actor);
+        bossPresentationGorgunSpinVfxLiveAtEnd = bossPresentationGorgunSpinVfxLastLive;
+    }
+
+    private void BossPresentationGorgunSampleSpinClip(AIActor actor)
+    {
+        try
+        {
+            tk2dSpriteAnimator animator = actor.aiAnimator == null ? null : actor.aiAnimator.spriteAnimator;
+            if (animator == null || animator.CurrentClip == null) return;
+            string name = animator.CurrentClip.name;
+            if (!string.IsNullOrEmpty(name) && !bossPresentationGorgunSpinClips.Contains(name))
+                bossPresentationGorgunSpinClips.Add(name);
+        }
+        catch (Exception) { }
+    }
+
+    // `spin_vfx` 的真实池对象。原版 `PlayVfx` 从 `AIAnimator.OtherVFX` 里按名字取
+    // （`decompiled/AIAnimator.cs:933-935`），`StopVfx` 走 `DestroyAll`（`:460-462`）。
+    // 只读：只数 `activeInHierarchy`，不 spawn、不 destroy。
+    private void BossPresentationGorgunSampleSpinVfx(AIActor actor)
+    {
+        try
+        {
+            if (actor == null || actor.aiAnimator == null || actor.aiAnimator.OtherVFX == null) return;
+            int live = 0;
+            for (int i = 0; i < actor.aiAnimator.OtherVFX.Count; i++)
+            {
+                AIAnimator.NamedVFXPool pool = actor.aiAnimator.OtherVFX[i];
+                if (pool == null || pool.vfxPool == null) continue;
+                if (!string.Equals(pool.name, BossPresentationGorgunSpinVfxName)) continue;
+                pool.vfxPool.ForEach(delegate(GameObject effect) {
+                    if (effect != null && effect.activeInHierarchy) live++;
+                });
+            }
+            if (live > bossPresentationGorgunSpinVfxLiveMax) bossPresentationGorgunSpinVfxLiveMax = live;
+            // 从池对象数量变化反推 play/stop，而不是另挂 Harmony 补丁：
+            // 0→>0 就是一次 `PlayVfx` 真的 spawn 出了对象，>0→0 就是 `StopVfx` 的 `DestroyAll` 生效了。
+            if (live > 0 && bossPresentationGorgunSpinVfxLastLive == 0) bossPresentationGorgunSpinVfxPlays++;
+            if (live == 0 && bossPresentationGorgunSpinVfxLastLive > 0) bossPresentationGorgunSpinVfxStops++;
+            bossPresentationGorgunSpinVfxLastLive = live;
+            if (bossPresentationGorgunSpinFinished && live > 0) bossPresentationGorgunSpinVfxFramesAfterStop++;
+        }
+        catch (Exception) { }
     }
 
     private Vector2 bossPresentationGorgunFacingBossVector()
@@ -3191,7 +3350,23 @@ public sealed partial class RealPlayProbe
                 "screamStarted", bossPresentationGorgunScreamStarted,
                 "screamInitialized", bossPresentationGorgunScreamInitialized,
                 "screamClipFrames", bossPresentationGorgunScreamClipFrames,
-                "screamProblem", bossPresentationGorgunScreamProblem ?? "-");
+                "screamProblem", bossPresentationGorgunScreamProblem ?? "-",
+                // #84 N2「身体动画」/ N5「枪口残留」：原版 SpinAttackBehavior 的一次完整转圈。
+                "spinStarted", bossPresentationGorgunSpinStarted,
+                "spinFinished", bossPresentationGorgunSpinFinished,
+                "spinStartFrame", bossPresentationGorgunSpinStartFrame,
+                "spinEndFrame", bossPresentationGorgunSpinEndFrame,
+                "spinFrames", bossPresentationGorgunSpinFrames,
+                "spinUpdateCalls", bossPresentationGorgunSpinUpdateCalls,
+                "spinProblemFrames", bossPresentationGorgunSpinProblemFrames,
+                "spinProblem", bossPresentationGorgunSpinProblem ?? "-",
+                "spinClips", new List<string>(bossPresentationGorgunSpinClips),
+                "spinVfxName", BossPresentationGorgunSpinVfxName,
+                "spinVfxPlays", bossPresentationGorgunSpinVfxPlays,
+                "spinVfxStops", bossPresentationGorgunSpinVfxStops,
+                "spinVfxLiveMax", bossPresentationGorgunSpinVfxLiveMax,
+                "spinVfxLiveAtEnd", bossPresentationGorgunSpinVfxLiveAtEnd,
+                "spinVfxFramesAfterStop", bossPresentationGorgunSpinVfxFramesAfterStop);
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);

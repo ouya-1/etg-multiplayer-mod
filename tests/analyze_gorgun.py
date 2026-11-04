@@ -165,6 +165,18 @@ def main(argv):
             elif clip not in client_fight:
                 problems.append("FAIL_NATIVE(cross-peer-%s) cycle=%s host=%r clientFight=%r"
                                 % (key, cycle, clip, sorted(client_fight)))
+        # #84 N2「身体动画」跨端不变式：主机本体实际播过的**转圈**剪辑，客机副本也要播过。
+        # 剪辑名从主机收据读（`spinClips`），不写死字面量——逻辑名与真实剪辑名不同
+        # （`spin_start`→`spin_charge`、`spin_end`→`spin_out`，见
+        # `docs/current/issue84-meduzi-spin-20261106.json`），写死会把资源改名当成产品缺陷。
+        # 只比**转圈三个**：`idle_gun` 是恢复态，副本本来就有。
+        spin_clips = (authority.get("audioMusic") or {}).get("spinClips") or []
+        for clip in spin_clips:
+            if clip == "idle_gun":
+                continue
+            if clip not in client_fight:
+                problems.append("FAIL_NATIVE(cross-peer-spin-clip) cycle=%s host=%r clientFight=%r"
+                                % (cycle, clip, sorted(client_fight)))
         # #84 N2「UV」跨端不变式：同一发尖叫弹的 `_TimeOffset` 必须逐位相同。
         # 原版的 offset 是 `Time.realtimeSinceStartup % (NumberFrames * TimePerFrame)`
         # （`decompiled/UVScrollTriggerableInitializer.cs:16-17`），两端时钟原点不同，
