@@ -39,8 +39,42 @@ public sealed partial class RealPlayProbe
             }
         }
         catch (Exception error) { mineflayerVfxPatchProblem = "PlayVfx patch threw: " + error; }
+        // #87 N1/音效/音乐：入场量的是原版自己的 `m_isRunning`/`m_currentPhase`（读字段，不需要补丁），
+        // 音效与音乐才需要调用点。参数名必须与原生签名逐字一致——Harmony 按**参数名**解析
+        // postfix 实参，写成 eventName/emitter 会在装补丁时抛（#84 记过同一条教训）。
+        try
+        {
+            System.Reflection.MethodInfo post = typeof(AkSoundEngine).GetMethod("PostEvent",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (post == null)
+                mineflayerAudioPatchProblem = "AkSoundEngine.PostEvent(string,GameObject) not found";
+            else
+            {
+                observation.Patch(post, prefix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "MineflayerPostEventPrefix"));
+                mineflayerAudioPatchInstalled = true;
+            }
+            System.Reflection.MethodInfo bossMusic = typeof(DungeonFloorMusicController).GetMethod(
+                "SwitchToBossMusic", new Type[] { typeof(string), typeof(GameObject) });
+            System.Reflection.MethodInfo endMusic = typeof(DungeonFloorMusicController).GetMethod(
+                "EndBossMusic", new Type[0]);
+            System.Reflection.MethodInfo endMusicNoVictory = typeof(DungeonFloorMusicController).GetMethod(
+                "EndBossMusicNoVictory", new Type[0]);
+            if (bossMusic == null || endMusic == null)
+                mineflayerMusicPatchProblem = "DungeonFloorMusicController.SwitchToBossMusic/EndBossMusic not found";
+            else
+            {
+                observation.Patch(bossMusic, prefix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "MineflayerBossMusicPrefix"));
+                observation.Patch(endMusic, prefix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "MineflayerBossMusicEndPrefix"));
+                if (endMusicNoVictory != null)
+                    observation.Patch(endMusicNoVictory, prefix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "MineflayerBossMusicEndPrefix"));
+                mineflayerMusicPatchInstalled = true;
+            }
+        }
+        catch (Exception error) { mineflayerAudioPatchProblem = "audio/music patch threw: " + error; }
         Log("MINEFLAYER-DIAGNOSTICS installed role=" + role + " motion=" + mineflayerMotion
-            + " vfxPatch=" + mineflayerVfxPatchInstalled + " problem=" + (mineflayerVfxPatchProblem ?? "-"));
+            + " vfxPatch=" + mineflayerVfxPatchInstalled + " problem=" + (mineflayerVfxPatchProblem ?? "-")
+            + " audioPatch=" + mineflayerAudioPatchInstalled + "(" + (mineflayerAudioPatchProblem ?? "-") + ")"
+            + " musicPatch=" + mineflayerMusicPatchInstalled + "(" + (mineflayerMusicPatchProblem ?? "-") + ")");
     }
 
     // 只读：记录原版的每一次具名 VFX 调用。按名字计数，另存前若干条的帧号，
@@ -306,8 +340,16 @@ public sealed partial class RealPlayProbe
                 InstanceFatal(false, "FAIL_HARNESS", problem);
                 yield break;
             }
-            MineflayerUncovered("product-gap:client-boss-intro-gull-only",
-                "客机 Boss 入场 sprite/相位只对 Gatling Gull 放开（src/EtgMultiplayerBosses.cs:199-233/:588/:791）；本票 N1 行不判");
+            // #87 N1 入场：本驱动从未驱动 `GenericIntroDoer`（没有 intro 阶段），所以本票对入场段
+            // 没有任何读数。原先这里登记的是 `product-gap:client-boss-intro-gull-only`，
+            // 该依据已过时：Gull-only 在 `72434090`（2026-10-25, #317）就泛化为全 Boss
+            // （`SelectBossIntroDrawState` 只要求 bit0+bit3；主机侧 `SelectBossIntroMaterial`
+            // 对非 Gull 用自身 `actor.sprite` 填素材），`MineFlayer` prefab 也确带
+            // `GenericIntroDoer`（`introDirectionalAnim=intro`、`Play_MUS_Boss_Theme_Beholster`）。
+            // 缺读数的是夹具不是产品，故改记夹具缺口。
+            MineflayerUncovered("fixture-not-driven:mineflayer-intro",
+                "本驱动不调 GenericIntroDoer.TriggerSequence ⇒ N1 入场段无量具；"
+                + "产品侧的通用入场素材通道（#317）不在本票判定范围内");
             MineflayerUncovered("product-gap:replica-frozen-behaviour",
                 "客机敌人复制体的 MonoBehaviour 全被关掉（src/EtgMultiplayerMod.cs:2294-2309），铃铛自身行为表现不判");
             MineflayerUncovered("channel-absent:bells-vfx-audio",
@@ -344,6 +386,15 @@ public sealed partial class RealPlayProbe
                     InstanceFatal(false, "FAIL_HARNESS", "MineFlayerShellGameBehavior missing on the spawned actor");
                     yield break;
                 }
+                mineflayerGeneric = mineflayerActor.GetComponent<GenericIntroDoer>();
+                if (mineflayerGeneric == null)
+                {
+                    // prefab 直读确认 `MineFlayer` 带 `GenericIntroDoer`（`introDirectionalAnim=intro`、
+                    // `Play_MUS_Boss_Theme_Beholster`）；缺了说明选中的 prefab 不是这具。
+                    MineflayerHarness("生成的本体上没有 GenericIntroDoer（入场段无法驱动）");
+                    InstanceFatal(false, "FAIL_HARNESS", "Mine Flayer actor has no GenericIntroDoer");
+                    yield break;
+                }
                 // 原版行为自己的 Init/Start（BehaviorBase.Init/Start 是 public）：之后由本驱动按
                 // BehaviorSpeculator 自己的顺序泵它；不自己生成铃铛、不写 m_myBell。
                 try
@@ -376,6 +427,38 @@ public sealed partial class RealPlayProbe
                 }, 10f);
             }
             yield return Barrier("mineflayer-ready");
+
+            // ---- S0 入场 N1：原版自己的 GenericIntroDoer.TriggerSequence（与 #84/#91 同一形态）。
+            // `m_room` 由 `AIActor.Spawn` → `DungeonPlaceableUtility.InstantiateDungeonPlaceable`
+            // 遍历 `IPlaceConfigurable` 时经 `ConfigureOnPlacement`（`GenericIntroDoer.cs:512`）写入，
+            // 夹具不需要自己接。入场期间原版会锁输入、停镜头、锁暂停并注册 0 时标——
+            // 这些是原版演出自己的副作用，不做任何绕过；结束后原版在 `EndSequence` 里逐项恢复。
+            MineflayerEnterStage("intro");
+            if (role == "A")
+            {
+                mineflayerIntroTriggered = true;
+                mineflayerIntroTriggerFrame = Time.frameCount;
+                mineflayerGeneric.TriggerSequence(player);
+                Log("MINEFLAYER-INTRO explicit TriggerSequence frame=" + mineflayerIntroTriggerFrame);
+                yield return MineflayerWaitUntil("intro-complete", delegate {
+                    int phase = Convert.ToInt32(MineflayerMember(mineflayerGeneric, "m_currentPhase") ?? -1,
+                        CultureInfo.InvariantCulture);
+                    return phase >= 5 && !MineflayerMemberBool(mineflayerGeneric, "m_isRunning");
+                }, 40f);
+                mineflayerIntroEndFrame = Time.frameCount;
+                mineflayerIntroCompleted = !MineflayerMemberBool(mineflayerGeneric, "m_isRunning");
+                // #87：`MineflayerWaitUntil` 超时只打日志、不抛。入场没走完就继续跑，
+                // `shell-natural` 会在「输入被 BossIntro override 锁住、时标仍是 0」的状态下开始
+                // （`FrameDelayedTriggerSequence` 的 :566/:572/:575 只在 `EndSequence` :853-871 才恢复），
+                // 那条链读出来的东西不能当这一窗的结论。所以这里显式判失败，不静默继续。
+                if (!mineflayerIntroCompleted)
+                {
+                    MineflayerHarness("原版入场在 40s 内没有走到 Cleanup（IntroSequence 未恢复输入/时标）");
+                    InstanceFatal(false, "FAIL_HARNESS", "Mine Flayer intro did not finish");
+                    yield break;
+                }
+            }
+            yield return Barrier("mineflayer-intro-done");
 
             // ---- S1a 自然轮：Gone 由 MaxGoneTime 自然计时结束
             MineflayerEnterStage("shell-natural");

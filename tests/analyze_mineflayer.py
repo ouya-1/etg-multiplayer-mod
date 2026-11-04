@@ -143,6 +143,41 @@ def local_checks(receipt):
     rings = ring_rows(receipt)
     trail = trail_rows(receipt)
 
+    # #87 N1 入场 + 音效/音乐：这两维此前在本票零读数，判据按「该端自己有没有真的发生」重算。
+    # 主机必须由原版 GenericIntroDoer 走完相位 0..5；客机不跑原生 intro 生命周期，
+    # 只能判产品自己的通用入场素材通道（#317）有没有真的建出对象。
+    intro = receipt.get("intro") or {}
+    if role == "A":
+        phases = list(intro.get("phases") or [])
+        ok = bool(intro.get("triggered")) and bool(intro.get("runningSeen")) \
+            and bool(intro.get("completed")) and len(phases) >= 5 \
+            and as_int(intro.get("badPhases"), 0) == 0
+        check(rows, "intro", "host original intro walked its phases", ok,
+              "triggered=%s runningSeen=%s completed=%s phases=%s bad=%s" % (
+                  intro.get("triggered"), intro.get("runningSeen"), intro.get("completed"),
+                  phases, as_int(intro.get("badPhases"), 0)))
+        check(rows, "intro", "host published intro material during the entrance",
+              len(list(intro.get("materialIds") or [])) > 0,
+              "materialIds=%s" % (list(intro.get("materialIds") or [])))
+    else:
+        check(rows, "intro", "client drew intro sprites from the generic material channel",
+              as_int(intro.get("clientIntroFrames"), 0) > 0
+              and as_int(intro.get("clientPeakSprites"), 0) > 0
+              and len(list(intro.get("clientSprites") or [])) > 0,
+              "introFrames=%s peak=%s sprites=%s" % (
+                  as_int(intro.get("clientIntroFrames"), 0), as_int(intro.get("clientPeakSprites"), 0),
+                  list(intro.get("clientSprites") or [])))
+
+    audio = receipt.get("audio") or {}
+    check(rows, "audio", "sound event meter installed", bool(audio.get("audioPatchInstalled")),
+          "installed=%s problem=%s" % (audio.get("audioPatchInstalled"), audio.get("audioPatchProblem")))
+    check(rows, "audio", "boss music meter installed", bool(audio.get("musicPatchInstalled")),
+          "installed=%s problem=%s" % (audio.get("musicPatchInstalled"), audio.get("musicPatchProblem")))
+    check(rows, "audio", "boss sound events fired on this end", as_int(audio.get("events"), 0) > 0,
+          "events=%s names=%s" % (as_int(audio.get("events"), 0), len(list(audio.get("names") or []))))
+    check(rows, "audio", "boss music started on this end", bool(audio.get("musicStarted")),
+          "track=%s frame=%s" % (audio.get("musicTrack"), audio.get("musicStartFrame")))
+
     if role == "A":
         count = as_int((natural or {}).get("bellCount"))
         ok = natural is not None and configured > 0 and count == configured
@@ -614,6 +649,22 @@ def syn_receipt(role):
                   "hostCaptures": captures, "clientStreams": streams, "hostMaxSequence": 3,
                   "clientStreamsPresentAtEnd": 0},
         "bossPoses": boss_poses if role == "B" else [],
+        # #87 N1 入场 + 音效/音乐：基线按「两端都真的跑过」建模。
+        "intro": ({"triggered": True, "runningSeen": True, "completed": True,
+                   "triggerFrame": 10, "endFrame": 200, "phases": [0, 1, 2, 3, 4, 5],
+                   "badPhases": 0, "materialIds": [12], "clientIntroFrames": 0,
+                   "clientPeakSprites": 0, "clientSprites": []}
+                  if role == "A" else
+                  {"triggered": False, "runningSeen": False, "completed": False,
+                   "triggerFrame": -1, "endFrame": -1, "phases": [], "badPhases": 0,
+                   "materialIds": [], "clientIntroFrames": 120, "clientPeakSprites": 1,
+                   "clientSprites": [12]}),
+        "audio": {"audioPatchInstalled": True, "audioPatchProblem": "-",
+                  "musicPatchInstalled": True, "musicPatchProblem": "-",
+                  "events": 6 if role == "A" else 6,
+                  "names": ["Play_ENM_mineflayer_intro_01"],
+                  "fires": [], "musicStarted": True, "musicTrack": "Play_MUS_Boss_Theme_Beholster",
+                  "musicStartFrame": 12, "musicStopped": True, "musicStopFrame": 900},
         # 基线按「产品已放开 Boss 具名 VFX」建模：主机画过 poof，客机同名也重放过。
         "namedVfx": {"vfxPatchInstalled": True, "vfxPatchProblem": "-",
                      "vfxCalls": 2 if role == "A" else 2,
@@ -712,6 +763,22 @@ def selftest():
         b["namedVfx"]["vfxCalls"] = 0
     # 主机画过 `poof` 而客机一次没重放 —— 通用通道放开后这就是跨端缺口，必须红。
     control("client vfx call missing", client_vfx_pool_empty, "FAIL_NATIVE")
+
+    # #87 N1/音效：新分组必须可证伪，不能永远绿。
+    def host_intro_stuck(a, b):
+        a["intro"]["completed"] = False
+        a["intro"]["phases"] = [0, 1]
+    control("host intro never finished", host_intro_stuck, "FAIL_NATIVE")
+
+    def client_intro_absent(a, b):
+        b["intro"]["clientIntroFrames"] = 0
+        b["intro"]["clientPeakSprites"] = 0
+        b["intro"]["clientSprites"] = []
+    control("client never drew intro material", client_intro_absent, "FAIL_NATIVE")
+
+    def no_sound_events(a, b):
+        a["audio"]["events"] = 0
+    control("no boss sound events", no_sound_events, "FAIL_NATIVE")
 
     print("MINEFLAYER_ANALYZER_SELFTEST controls=%d failures=%d" % (controls, failures))
     return 0 if failures == 0 else 1

@@ -89,6 +89,34 @@ public sealed partial class RealPlayProbe
     private float mineflayerBossHealthAtStart = -1f, mineflayerBossHealthAtEnd = -1f;
     private bool mineflayerPrefabShapeOk;
 
+    // ---------------------------------------------------------------- N1 入场 + 音效/音乐（只读）
+    // N1 此前**零量具**：本驱动只驱动 `MineFlayerShellGameBehavior`，从不调 `GenericIntroDoer`。
+    // 入场走原版自己的 `TriggerSequence`（`decompiled/GenericIntroDoer.cs:532`），与 #84/#91 同一形态；
+    // `m_room` 由 `AIActor.Spawn` → `DungeonPlaceableUtility.InstantiateDungeonPlaceable`
+    // 遍历 `IPlaceConfigurable` 时经 `ConfigureOnPlacement`（`:512`）写入，不需要夹具自己接。
+    private GenericIntroDoer mineflayerGeneric;
+    private bool mineflayerIntroTriggered, mineflayerIntroCompleted, mineflayerIntroRunningSeen;
+    private int mineflayerIntroTriggerFrame = -1, mineflayerIntroEndFrame = -1;
+    private int mineflayerIntroLastPhase = -1, mineflayerIntroBadPhases;
+    // 两端各自观察到的入场相位集合与「客机是否真的建了入场精灵」。
+    // 客机不跑原生 intro 生命周期，只能看产品自己的通用素材通道（#317）画出来的
+    // `EtgmBossIntro_<id>` 精灵，因此这里必须按端记录。
+    private readonly List<int> mineflayerIntroPhases = new List<int>();
+    private readonly List<int> mineflayerIntroSprites = new List<int>();
+    private readonly List<int> mineflayerIntroSpriteIds = new List<int>();
+    private int mineflayerIntroLiveFrames, mineflayerIntroPeakSprites;
+    // 音效/音乐：`AkSoundEngine.PostEvent` 与 `DungeonFloorMusicController` 的起停。
+    // 主机按父链判定发射器是否属于这具 boss；客机没有原生 boss 实例，改用产品重放发射器的
+    // `EtgmAudio_` 前缀（与 #91 同一条口径，见 boss-named-vfx-channel-20261104.md）。
+    private bool mineflayerAudioPatchInstalled, mineflayerMusicPatchInstalled;
+    private string mineflayerAudioPatchProblem, mineflayerMusicPatchProblem;
+    private int mineflayerAudioEvents;
+    private readonly List<string> mineflayerAudioNames = new List<string>();
+    private readonly List<Dictionary<string, object>> mineflayerAudioFires = new List<Dictionary<string, object>>();
+    private bool mineflayerMusicStarted, mineflayerMusicStopped;
+    private string mineflayerMusicTrack = "-";
+    private int mineflayerMusicStartFrame = -1, mineflayerMusicStopFrame = -1;
+
     // ---------------------------------------------------------------- 两端采样行
     private sealed class MineflayerVfxRow
     {
@@ -619,10 +647,12 @@ public sealed partial class RealPlayProbe
                 {
                     round.reappearFrame = Time.frameCount;
                     // #87：`m_correctBellHit` 只在 `OnMyBellDeath` 且 `State != Reappear` 时置 true
-                    // （decompiled/MineFlayerShellGameBehavior.cs:259-263），而 `BeginState` 一进入
-                    // Reappear 就把它写回 false（:211）。自然轮走到这里它本来就是 false（正确）；
-                    // 提前击杀轮的 true 已经在 `MineflayerKillSelectedBell` 的调用点当场取走，
-                    // 这里再读只会覆盖成 false —— 所以**只在还没取到 true 时**读。
+                    // （decompiled/MineFlayerShellGameBehavior.cs:258-265），复位则只在
+                    // `EndContinuousUpdate()` 的 :211（**不在** `BeginState`：Reappear 分支
+                    // :312-355 只有 :331 的只读判断）。全文件对该字段的引用仅 :70/:211/:262/:331 四处。
+                    // 自然轮走到这里它本来就是 false（正确）；提前击杀轮的 true 已经在
+                    // `MineflayerKillSelectedBell` 的调用点当场取走，这里再读只会覆盖成 false
+                    // —— 所以**只在还没取到 true 时**读。
                     if (!round.correctBellHit)
                         round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
                 }
@@ -631,8 +661,8 @@ public sealed partial class RealPlayProbe
                 {
                     round.endFrame = Time.frameCount;
                     // 兜底：若这一轮从未观察到 Reappear 状态（`reappearFrame` 仍为 -1），
-                    // 才在这里读一次。迟到读通常已是 false（`BeginState` 会复位，见
-                    // `MineflayerKillSelectedBell` 的说明），所以它只用来避免完全没读数，
+                    // 才在这里读一次。此时 `EndContinuousUpdate()` 还没执行，`:211` 的复位也没发生，
+                    // 所以仍能读到当前真值；它只用来避免完全没读数，
                     // 不覆盖上面在 Reappear 首帧或击杀调用点取到的值。
                     if (round.reappearFrame < 0 && !round.correctBellHit)
                         round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
@@ -694,12 +724,13 @@ public sealed partial class RealPlayProbe
             myBell.healthHaver.ApplyDamage(MineflayerMineKillDamage, Vector2.zero, MineflayerBellDeathSource,
                 CoreDamageTypes.None, DamageCategory.Unstoppable);
             // #87：**必须在这里读**。`HealthHaver.Die` 同步调 `OnPreDeath`（`decompiled/HealthHaver.cs:864-867`），
-            // 于是 `OnMyBellDeath`（`decompiled/MineFlayerShellGameBehavior.cs:259-263`）在这一行返回前就把
-            // `m_correctBellHit` 置 true、并把 State 推进到 Reappear。而 `BeginState(Reappear)` 又在
-            // `:211` 立刻把它写回 false、`:210` 清空 `m_spawnedActors`。
+            // 于是 `OnMyBellDeath`（`decompiled/MineFlayerShellGameBehavior.cs:258-265`）在这一行返回前就把
+            // `m_correctBellHit` 置 true、并把 State 推进到 Reappear。复位点只有
+            // `EndContinuousUpdate()` 的 `:211`（附带 `:210` 清空 `m_spawnedActors`），
+            // 而 `BeginState(Reappear)`（:312-355）对该字段只读不写（唯一引用是 `:331`）。
             //
-            // 所以「等看到 Reappear 再读」**结构上必然读到 false**：那个 true 的窗口只存在于
-            // `OnMyBellDeath` 与 `BeginState` 之间，同一次 `ApplyDamage` 调用里就走完了。
+            // 所以「等看到 Reappear 再读」读到的是本帧末的状态：`ContinuousUpdate` 在同一帧稍后
+            // 才会推进到 Finished 并调用 `EndContinuousUpdate`，届时 true 已被 `:211` 复位。
             // 窗口 `native87base2` 的 `earlyKillTriggered=True` + `correctBellHit=False` 就是这个读法缺陷，
             // 不是产品行为。这里在调用点当场读，读到的才是那一瞬间的真值。
             round.correctBellHit = MineflayerMemberBool(mineflayerShell, "m_correctBellHit");
@@ -776,6 +807,7 @@ public sealed partial class RealPlayProbe
             }
             MineflayerObserveBossPose();
             MineflayerObserveNamedVfx();
+            MineflayerObserveIntro();
             MineflayerSamplePendingSpawns();
         }
         catch (Exception error)
@@ -864,6 +896,114 @@ public sealed partial class RealPlayProbe
             y = replica.transform.position.y;
         }
         mineflayerBossPoses.Add(new MineflayerBossPose { frame = Time.frameCount, stage = stage, x = x, y = y });
+    }
+
+    // #87 N1 入场：两端各答一次「入场到底跑没跑、跑到哪些相位、客机有没有画出入场精灵」。
+    //
+    // 主机读原版自己的 `m_isRunning`/`m_currentPhase`（`decompiled/GenericIntroDoer.cs:77/:83`）；
+    // 客机不跑原生 intro 生命周期，只能读产品自己发的 `clientBossIntro` 与它按 bit0+bit3
+    // 建出来的 `EtgmBossIntro_<id>` 精灵（`src/EtgMultiplayerBosses.cs:824-877`）。
+    // 这两组读数回答的是两件不同的事，不能互相代替：
+    //   - 主机相位 → 原版演出真的走过 0..5；
+    //   - 客机精灵 → 产品的通用入场素材通道（#317）真的在客机上建了对象。
+    private void MineflayerObserveIntro()
+    {
+        if (role == "A")
+        {
+            if (mineflayerGeneric == null) return;
+            bool running = MineflayerMemberBool(mineflayerGeneric, "m_isRunning");
+            int phase = Convert.ToInt32(MineflayerMember(mineflayerGeneric, "m_currentPhase") ?? -1,
+                CultureInfo.InvariantCulture);
+            if (running) mineflayerIntroRunningSeen = true;
+            if (phase >= 0)
+            {
+                // `Phase` 枚举 0..5（PreIntroAnim..Cleanup，`GenericIntroDoer.cs:20-24` 的六项）。
+                if (phase > 5) mineflayerIntroBadPhases++;
+                if (phase != mineflayerIntroLastPhase)
+                {
+                    mineflayerIntroLastPhase = phase;
+                    if (!mineflayerIntroPhases.Contains(phase)) mineflayerIntroPhases.Add(phase);
+                }
+            }
+            return;
+        }
+        // 客机：产品自己的入场标志 + 它建出来的入场精灵。
+        if (Field<bool>("clientBossIntro")) mineflayerIntroLiveFrames++;
+        IDictionary sprites = Field<IDictionary>("bossIntroSprites");
+        if (sprites == null) return;
+        int live = 0;
+        foreach (DictionaryEntry entry in sprites)
+        {
+            tk2dSprite sprite = entry.Value as tk2dSprite;
+            if (sprite == null) continue;
+            live++;
+            int bossId = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+            if (!mineflayerIntroSpriteIds.Contains(bossId)) mineflayerIntroSpriteIds.Add(bossId);
+            int id = sprite.spriteId;
+            if (!mineflayerIntroSprites.Contains(id)) mineflayerIntroSprites.Add(id);
+        }
+        if (live > mineflayerIntroPeakSprites) mineflayerIntroPeakSprites = live;
+    }
+
+    // #87 音效/音乐：`AkSoundEngine.PostEvent` 与 `DungeonFloorMusicController` 的起停。
+    // 与 #91 同一条口径：主机按父链判归属，客机按产品重放发射器的 `EtgmAudio_` 前缀
+    // （客机没有原生 boss 实例，用主机那套父链会恒为 0，那是量具盲区而不是没重放）。
+    private bool MineflayerEmitterBelongsTo(GameObject emitter)
+    {
+        if (emitter == null) return false;
+        if (role != "A")
+            return emitter.name != null && emitter.name.StartsWith("EtgmAudio_", StringComparison.Ordinal);
+        GameObject boss = mineflayerActor != null ? mineflayerActor.gameObject : null;
+        if (boss == null) return false;
+        if (emitter == boss) return true;
+        Transform node = emitter.transform;
+        for (int depth = 0; node != null && depth < 8; depth++)
+        {
+            if (node.gameObject == boss) return true;
+            node = node.parent;
+        }
+        return false;
+    }
+
+    public static void MineflayerPostEventPrefix(string in_pszEventName, GameObject in_gameObjectID)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.MineflayerMode || !probe.mineflayerRunning) return;
+        if (probe.mineflayerStage != "intro" && probe.mineflayerStage != "shell-natural"
+            && probe.mineflayerStage != "shell-early" && probe.mineflayerStage != "shoot-vfx") return;
+        if (string.IsNullOrEmpty(in_pszEventName)) return;
+        if (!probe.MineflayerEmitterBelongsTo(in_gameObjectID)) return;
+        probe.mineflayerAudioEvents++;
+        if (probe.mineflayerAudioNames.Count < 32 && !probe.mineflayerAudioNames.Contains(in_pszEventName))
+            probe.mineflayerAudioNames.Add(in_pszEventName);
+        // 逐次记、不按名字折叠：同名事件在入场与战斗都会响，折叠会让后一次被首帧吃掉。
+        if (probe.mineflayerAudioFires.Count < 128)
+            probe.mineflayerAudioFires.Add(ChancebulonObject("name", in_pszEventName,
+                "frame", Time.frameCount, "stage", probe.mineflayerStage,
+                "emitter", in_gameObjectID != null ? in_gameObjectID.name : "-"));
+    }
+
+    public static void MineflayerBossMusicPrefix(string bossMusicString, GameObject source)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.MineflayerMode || !probe.mineflayerRunning) return;
+        if (probe.role == "A")
+        {
+            GameObject boss = probe.mineflayerActor != null ? probe.mineflayerActor.gameObject : null;
+            if (boss == null || source != boss) return;
+        }
+        probe.mineflayerMusicStarted = true;
+        probe.mineflayerMusicTrack = bossMusicString ?? "-";
+        probe.mineflayerMusicStartFrame = Time.frameCount;
+    }
+
+    public static void MineflayerBossMusicEndPrefix(DungeonFloorMusicController __instance)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.MineflayerMode || !probe.mineflayerRunning) return;
+        if (!probe.mineflayerMusicStarted || probe.mineflayerMusicStopped) return;
+        probe.mineflayerMusicStopped = true;
+        probe.mineflayerMusicStopFrame = Time.frameCount;
     }
 
     private void MineflayerObserveHostBells()
@@ -1218,12 +1358,65 @@ public sealed partial class RealPlayProbe
         mineflayerUncovered.Add(name + " -- " + why);
     }
 
+    private static string MineflayerJoin(List<int> values)
+    {
+        if (values == null || values.Count == 0) return "[]";
+        List<string> parts = new List<string>(values.Count);
+        for (int i = 0; i < values.Count; i++) parts.Add(values[i].ToString(CultureInfo.InvariantCulture));
+        return "[" + string.Join(",", parts.ToArray()) + "]";
+    }
+
     // ---------------------------------------------------------------- 结果评估
     private void MineflayerEvaluate()
     {
         int bells = mineflayerBells.Count;
         int mineIds = mineflayerMines.Count;
         bool host = role == "A";
+
+        // ---- intro（N1）
+        if (host)
+        {
+            // 原版自己的 `GenericIntroDoer` 从 PreIntroAnim 走到 Cleanup，且期间 `m_isRunning` 真置过。
+            bool ran = mineflayerIntroTriggered && mineflayerIntroRunningSeen && mineflayerIntroCompleted
+                && mineflayerIntroPhases.Count >= 5 && mineflayerIntroBadPhases == 0;
+            MineflayerCheck("intro", ran, "host original intro walked its phases",
+                "triggered=" + mineflayerIntroTriggered + " runningSeen=" + mineflayerIntroRunningSeen
+                + " completed=" + mineflayerIntroCompleted + " phases=" + MineflayerJoin(mineflayerIntroPhases)
+                + " bad=" + mineflayerIntroBadPhases
+                + " frames=" + (mineflayerIntroTriggerFrame < 0 || mineflayerIntroEndFrame < 0
+                    ? -1 : mineflayerIntroEndFrame - mineflayerIntroTriggerFrame));
+            // 入场素材：主机自己在入场期用**本体的** sprite 填了帧（`SelectBossIntroMaterial`）。
+            // 这里只发布读数，不做判据——它是产品侧 #317 的通用通道，不是本票的验收对象。
+            MineflayerCheck("intro", mineflayerIntroSpriteIds.Count > 0,
+                "host published intro material during the entrance",
+                "materialIds=" + MineflayerJoin(mineflayerIntroSpriteIds));
+        }
+        else
+        {
+            // 客机不跑原生 intro 生命周期。能判的只有「产品自己的通用入场素材通道有没有真的建对象」。
+            bool drew = mineflayerIntroLiveFrames > 0 && mineflayerIntroPeakSprites > 0
+                && mineflayerIntroSprites.Count > 0;
+            MineflayerCheck("intro", drew, "client drew intro sprites from the generic material channel",
+                "introFrames=" + mineflayerIntroLiveFrames + " peak=" + mineflayerIntroPeakSprites
+                + " sprites=" + MineflayerJoin(mineflayerIntroSprites)
+                + " bossIds=" + MineflayerJoin(mineflayerIntroSpriteIds));
+            if (!drew) MineflayerUnobserved("intro", "client intro material",
+                "客机没有从通用入场素材通道建出任何入场精灵");
+        }
+
+        // ---- audio（N1/N2/N4/N5 的音效与音乐；两端各答一次）
+        // 判据只回答「原版/产品重放这一侧有没有真的发生过」，不比较两端名字集合：
+        // 客机没有原生 boss 实例，发射器归属口径本来就不同（见 MineflayerEmitterBelongsTo）。
+        MineflayerCheck("audio", mineflayerAudioPatchInstalled, "sound event meter installed",
+            "installed=" + mineflayerAudioPatchInstalled + " problem=" + (mineflayerAudioPatchProblem ?? "-"));
+        MineflayerCheck("audio", mineflayerMusicPatchInstalled, "boss music meter installed",
+            "installed=" + mineflayerMusicPatchInstalled + " problem=" + (mineflayerMusicPatchProblem ?? "-"));
+        MineflayerCheck("audio", mineflayerAudioEvents > 0, "boss sound events fired on this end",
+            "events=" + mineflayerAudioEvents + " names=" + mineflayerAudioNames.Count
+            + " first=" + (mineflayerAudioNames.Count > 0 ? mineflayerAudioNames[0] : "-"));
+        MineflayerCheck("audio", mineflayerMusicStarted, "boss music started on this end",
+            "started=" + mineflayerMusicStarted + " track=" + mineflayerMusicTrack
+            + " frame=" + mineflayerMusicStartFrame);
 
         // ---- bellsCreate
         if (!host)
@@ -1620,6 +1813,26 @@ public sealed partial class RealPlayProbe
                     "clientStreams", streamRows, "clientStreamsPresentAtEnd", mineflayerStreamIdsSeenAtEnd,
                     "scriptFired", mineflayerTrailScriptFired, "bullets", mineflayerTrailBullets),
                 "bossPoses", poses,
+                // #87 N1 入场 + 音效/音乐：此前这两维在本票**零读数**。
+                // 主机读原版 GenericIntroDoer 自己的相位；客机读产品通用素材通道建出的入场精灵。
+                "intro", ChancebulonObject(
+                    "triggered", mineflayerIntroTriggered, "runningSeen", mineflayerIntroRunningSeen,
+                    "completed", mineflayerIntroCompleted,
+                    "triggerFrame", mineflayerIntroTriggerFrame, "endFrame", mineflayerIntroEndFrame,
+                    "phases", new List<int>(mineflayerIntroPhases), "badPhases", mineflayerIntroBadPhases,
+                    "materialIds", new List<int>(mineflayerIntroSpriteIds),
+                    "clientIntroFrames", mineflayerIntroLiveFrames, "clientPeakSprites", mineflayerIntroPeakSprites,
+                    "clientSprites", new List<int>(mineflayerIntroSprites)),
+                "audio", ChancebulonObject(
+                    "audioPatchInstalled", mineflayerAudioPatchInstalled,
+                    "audioPatchProblem", mineflayerAudioPatchProblem ?? "-",
+                    "musicPatchInstalled", mineflayerMusicPatchInstalled,
+                    "musicPatchProblem", mineflayerMusicPatchProblem ?? "-",
+                    "events", mineflayerAudioEvents, "names", new List<string>(mineflayerAudioNames),
+                    "fires", new List<Dictionary<string, object>>(mineflayerAudioFires),
+                    "musicStarted", mineflayerMusicStarted, "musicTrack", mineflayerMusicTrack,
+                    "musicStartFrame", mineflayerMusicStartFrame,
+                    "musicStopped", mineflayerMusicStopped, "musicStopFrame", mineflayerMusicStopFrame),
                 // #87「粒子/材质」：三个具名 VFX 池的实际存活对象数（两端各答一次）。
                 "namedVfx", ChancebulonObject(
                     "pools", new List<Dictionary<string, object>>(
