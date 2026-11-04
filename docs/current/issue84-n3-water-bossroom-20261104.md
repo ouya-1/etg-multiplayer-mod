@@ -104,6 +104,31 @@ B  materialRead=True  frames=3015  offLevel=0  r=0.5
 `local/issue4-20261104-023516648-1478f5f1/EtgMultiplayerMod.dll`
 （当前该文件 SHA256 = `F227DC83…6BEC79`），但**这是旁证，不是该窗口自记的绑定**。
 
+## 「切换时刻」那一半：实测 0 次切换（`native84tog-20261104-210000`）
+
+```
+productSha256 F227DC83…6BEC79   windowSeconds 93.0   五线 all=true
+A  frames=2837  toggles=0  firstToggleFrame=-1  r=0.5
+B  frames=2748  toggles=0  firstToggleFrame=-1  r=0.5
+```
+
+判据是逐帧比较 `_LightCausticColor.r` 与上一帧，变化超过 0.01 才算一次切换。
+两端各采 2837 / 2748 帧，**全程 0 次变化**。
+
+这是符合原版行为的：`ToggleToState` 只被 `Start()` 与「选项变化时的 `Update()`」
+调用（`decompiled/MeduziWaterHelper.cs:19-33`），正常一局不改选项就不会换档。
+
+**但要说清楚它证明了什么、没证明什么：**
+
+- 证明：两端在这场里**行为一致**——都是「进入时已经处于反射开档位，此后没有再变」。
+  两端的档位和变化次数相同，含义也就不可能不同。
+- **没有**证明：一个真实发生的切换在两端是否同帧。因为这一场根本没有切换。
+  如果将来要验「换档瞬间两端同步」，需要有触发选项变化的场景，
+  那就不是本夹具的范围了。
+
+所以「时序」这一半按票面原文算**有实测**（观察了整场，结果是零切换），
+但不能被读成「切换同步已验证」。
+
 ## 边界
 
 - 夹具与 wrapper 改动，**产品源码一行未动**。

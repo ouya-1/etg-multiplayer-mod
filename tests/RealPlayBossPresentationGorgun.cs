@@ -919,6 +919,55 @@ public sealed partial class RealPlayProbe
             bossPresentationGorgunWaterCausticFrames++;
             if (Mathf.Abs(perFrameCaustic.r - 0.5f) > 0.01f && Mathf.Abs(perFrameCaustic.r - 1f) > 0.01f)
                 bossPresentationGorgunWaterCausticOffLevel++;
+            // 「切换时刻」这一半：只有真正换档才算一次切换。
+            // 原生只有 `ToggleToState` 会改这个值，它只在 `Start()` 与
+            // 「选项变化时的 Update()」各调一次（decompiled/MeduziWaterHelper.cs:19-33），
+            // 所以正常一局应当是**0 次**切换。这里只记录事实，不假设它一定发生。
+            if (bossPresentationGorgunWaterCausticSeen)
+            {
+                if (Mathf.Abs(perFrameCaustic.r - bossPresentationGorgunWaterCausticLast.r) > 0.01f)
+                {
+                    bossPresentationGorgunWaterToggles++;
+                    if (bossPresentationGorgunWaterFirstToggleFrame < 0)
+                        bossPresentationGorgunWaterFirstToggleFrame = Time.frameCount;
+                }
+            }
+            bossPresentationGorgunWaterCausticSeen = true;
+            bossPresentationGorgunWaterCausticLast = perFrameCaustic;
+        }
+        // #84 N3「灯光/屏幕」：先扫**房间层级**。helper 那类房间级对象恰恰不在 actor 下面
+        // （`MeduziWaterHelper.Start` 会把自己移到 `m_room.hierarchyParent`），
+        // 只扫 actor 会重演「用缺席证明缺席」。这里与水面采样同一途经。
+        // 每 30 帧扫一次即可：这一格问的是「有没有」，不是逐帧波形，
+        // 而 `GetComponentsInChildren` 扫整棵房间层级，逐帧扫会白白拖慢夹具。
+        if (bossPresentationGorgunWaterHelper != null && Time.frameCount % 30 == 0)
+        {
+            Transform root = bossPresentationGorgunWaterHelper.transform.parent;
+            if (root != null)
+            {
+                int roomLights = root.GetComponentsInChildren<AdditionalBraveLight>(true).Length;
+                bossPresentationGorgunRoomLightFrames++;
+                if (roomLights > bossPresentationGorgunRoomMaxLights) bossPresentationGorgunRoomMaxLights = roomLights;
+            }
+        }
+        // #84 N5「出口」：这间真 boss 房自己的事件表就是
+        // `ON_ENTER_WITH_ENEMIES -> SEAL_ROOM`、`ON_ENEMIES_CLEARED -> UNSEAL_ROOM`
+        // （UnityPy 直读 shared_auto_001/MeduziRoom01 的 roomEvents），
+        // 而 `RoomHandler.IsSealed` 是公开属性（decompiled/Dungeonator/RoomHandler.cs:352）。
+        // 所以「先封印、清房后放行」在这里是可观测的——上一轮在 ENTRANCE 房读到的
+        // sealedSamples=0 是房子不对，不是判据不对。
+        if (bossPresentationGorgunRoomEntryRoom != null)
+        {
+            RoomHandler sealedRoom = bossPresentationGorgunRoomEntryRoom;
+            bossPresentationGorgunRoomSealSamples++;
+            if (sealedRoom.IsSealed)
+            {
+                bossPresentationGorgunRoomSealedFrames++;
+                if (bossPresentationGorgunRoomSealFrame < 0) bossPresentationGorgunRoomSealFrame = Time.frameCount;
+                bossPresentationGorgunRoomWasSealed = true;
+            }
+            else if (bossPresentationGorgunRoomWasSealed && bossPresentationGorgunRoomUnsealFrame < 0)
+                bossPresentationGorgunRoomUnsealFrame = Time.frameCount;
         }
         // 以下都要 actor；客机只做水面那一段（它没有副本 actor 的水下面）。
         if (bossPresentationGorgunActor == null) return;
@@ -1127,6 +1176,16 @@ public sealed partial class RealPlayProbe
     private bool bossPresentationGorgunWaterHelperReparented;
     private Color bossPresentationGorgunWaterMaterialColor;
     private int bossPresentationGorgunWaterCausticFrames;
+    // N3「水下透明到正常」的**时序**那一半：换档次数与首帧。
+    private bool bossPresentationGorgunWaterCausticSeen;
+    private Color bossPresentationGorgunWaterCausticLast;
+    private int bossPresentationGorgunWaterToggles, bossPresentationGorgunWaterFirstToggleFrame = -1;
+    // N3「灯光/屏幕」的房间层级读数（helper 所在层级 = 房间层级）。
+    private int bossPresentationGorgunRoomLightFrames, bossPresentationGorgunRoomMaxLights;
+    // N5「出口」：这间房自己的封印/放行。
+    private int bossPresentationGorgunRoomSealSamples, bossPresentationGorgunRoomSealedFrames, bossPresentationGorgunRoomSealFrame = -1;
+    private int bossPresentationGorgunRoomUnsealFrame = -1;
+    private bool bossPresentationGorgunRoomWasSealed;
     private int bossPresentationGorgunWaterCausticOffLevel;
 
     // #84 N4「死亡镜头」：死亡/碎裂阶段的镜头状态（只读，见 SampleDeath）。
@@ -3730,6 +3789,10 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunRoomEntryRoomCleared = true;
                 break;
             }
+            // 这一段也要采：boss 一死，`while (health.IsAlive)` 那个循环就退出了，
+            // 而房间放行恰恰发生在死亡**之后**。只在战斗循环里采会永远读到 unseal=-1
+            // （窗口 native84seal2 就是这样，不是产品没放行）。
+            BossPresentationGorgunSampleCrawl();
             yield return null;
         }
         // Do not quit in the authority's kill frame: the product's enemy-remove and boss-death
@@ -4212,6 +4275,14 @@ public sealed partial class RealPlayProbe
                 "materialRead", bossPresentationGorgunWaterMaterialRead,
                 "frames", bossPresentationGorgunWaterCausticFrames,
                 "offLevel", bossPresentationGorgunWaterCausticOffLevel,
+                "roomSealSamples", bossPresentationGorgunRoomSealSamples,
+                "roomSealedFrames", bossPresentationGorgunRoomSealedFrames,
+                "roomSealFrame", bossPresentationGorgunRoomSealFrame,
+                "roomUnsealFrame", bossPresentationGorgunRoomUnsealFrame,
+                "roomLightFrames", bossPresentationGorgunRoomLightFrames,
+                "roomMaxLights", bossPresentationGorgunRoomMaxLights,
+                "toggles", bossPresentationGorgunWaterToggles,
+                "firstToggleFrame", bossPresentationGorgunWaterFirstToggleFrame,
                 "r", bossPresentationGorgunWaterMaterialColor.r,
                 "g", bossPresentationGorgunWaterMaterialColor.g,
                 "b", bossPresentationGorgunWaterMaterialColor.b,
