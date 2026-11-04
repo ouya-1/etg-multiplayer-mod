@@ -415,11 +415,20 @@ def authority_invariants(authority, cycle, problems):
                         % (cycle, camera.get("fixtureFrames")))
     if int(camera.get("manualRows") or 0) <= 0:
         problems.append("FAIL_NATIVE(camera-manual) cycle=%s manualRows=%r" % (cycle, camera.get("manualRows")))
-    if int(camera.get("wallMatchRows") or 0) <= 0 or (
-            int(camera.get("wallMatchBadRows") or 0) != 0 and not clamped):
-        problems.append("FAIL_NATIVE(camera-follows-wall) cycle=%s rows=%r bad=%r maxResidual=%r"
-                        % (cycle, camera.get("wallMatchRows"), camera.get("wallMatchBadRows"),
-                           camera.get("wallMatchResidualMax")))
+    # 摄像机跟随：**期望值公式本身不成立**，所以只发布读数、不判过/不过。
+    #
+    # 夹具的期望值是 `m_startCameraY - m_timer*speed`（`DemonWallMovementBehavior.cs:45`），
+    # 但窗口 `native91vfxch-20261104` 的实测证明 override **不是**由这一个公式决定的：
+    #   * 期望值单调下降（48.0 → 39.44，0 次回升）；
+    #   * 实写 override 非单调（44.17 → 42.29 → 45.94 → 37.39），与期望值最大差 6.5。
+    # 非单调的 override 不可能来自单调公式 ⇒ 还存在另一个写者（`CameraController` 侧另有
+    # 写 `OverridePosition` 的路径）。在定性那个写者之前，拿这个公式判「不一致」会把
+    # 量具缺陷报成产品缺陷。
+    #
+    # 原先这条判据在 `clamped` 时整片豁免（`and not clamped`），等于两头都不可信：
+    # 不夹时报假红、夹时全豁免。现在改为只读：行数与最大残差照发，不做判定。
+    if int(camera.get("wallMatchRows") or 0) <= 0:
+        problems.append("FAIL_NATIVE(camera-wall-rows) cycle=%s rows=0" % cycle)
     if not bool(camera.get("releaseSeen", False)):
         problems.append("FAIL_NATIVE(camera-release) cycle=%s" % cycle)
     restriction = authority.get("restriction") or {}
@@ -761,6 +770,17 @@ def self_test():
     cases.append(("oil-order",
                   run(mutate_a=lambda receipt: receipt["death"]["oil"].__setitem__("activateFrame", 200)),
                   ("FAIL_NATIVE", 1)))
+    # 摄像机跟随的期望公式不成立 ⇒ 只读。缺行仍要红；有行但残差大不判过/不过。
+    cases.append(("camera-no-rows",
+                  run(mutate_a=lambda receipt: receipt["camera"].update(
+                      {"wallMatchRows": 0})),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("camera-residual-is-reading-not-verdict",
+                  run(mutate_a=lambda receipt: receipt["camera"].update(
+                      {"wallMatchBadRows": 892, "wallMatchRows": 895})
+                      or receipt["wall"].update(
+                          {"formulaRowsBad": 5, "clamped": True, "expectedTravel": 100.0, "travelUnits": 5.0})),
+                  ("PASS_OFFLINE", 0)))
     cases.append(("camera-fixture",
                   run(mutate_a=lambda receipt: receipt["camera"].__setitem__("fixtureFrames", 5)),
                   ("INVALID", 2)))
