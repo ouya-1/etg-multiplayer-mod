@@ -67,7 +67,7 @@ try {
         Write-Host ("MUTATION=" + $Mutation)
     }
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-    $names = @('NetworkProjectile', 'ProjectileRecordSize', 'TrapOwnerFamily', 'remoteProjectiles',
+    $names = @('NetworkProjectile', 'ProjectileRecordSize', 'projectileTrailStoppingField', 'TrapOwnerFamily', 'remoteProjectiles',
         'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived',
         'scratchPendingProjectileIds', 'scratchExpiredProjectileIds', 'scratchRemoteProjectileStates',
         'remoteProjectileTickActive', 'HandleProjectileSnapshot', 'IsProjectileSampleNewer',

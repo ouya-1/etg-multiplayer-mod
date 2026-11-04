@@ -10,16 +10,19 @@ namespace EtgMultiplayer
     {
         private const byte MsgProjectileSnapshot = 0x30;
         private const byte MsgProjectileRemove = 0x31;
+        private static readonly System.Reflection.FieldInfo projectileTrailStoppingField =
+            typeof(ProjectileTrailRendererController).GetField("isStopping",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
-        // [7] 保留 0。记录 48B 不变。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
+        // [7] 保留 0。记录 52B。精确长度/版本门在 HandleProjectileSnapshot 自防卫（不改
         // Mod.cs/World.cs）。
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
-        private const int ProjectileRecordSize = 48;
+        private const int ProjectileRecordSize = 52;
         // #246 native 回归修复：0x30 头 12→16B 后单包 24 记录 = 16 + 24*48 = 1168 > MaxInnerPayload(1164)，
         // 会在 WireProtocol.Write 抛 v18 datagram budget 异常。按预算向下取整 = 23 记录/包
-        // （16 + 23*48 = 1120 ≤ 1164）；一个采样 tick 的 live 弹丸仍由多包完整覆盖。
-        private const int MaxProjectileSnapshotRecords = 23; // (MaxInnerPayload 1164 - 16) / 48 = 23.9
+        // 当前 52B 记录取 22 条（16 + 22*52 = 1160 ≤ 1164）；一个采样 tick 的 live 弹丸仍由多包完整覆盖。
+        private const int MaxProjectileSnapshotRecords = 22;
         private const float ProjectileSnapshotInterval = 0.05f;
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
@@ -215,6 +218,7 @@ namespace EtgMultiplayer
             public ushort spriteId;
             public float angle;
             public Vector2 scale = Vector2.one;
+            public float stoppingTrailLifetime;
             public uint sequence;
             // #246：该样本在发送端的源采样时刻（Time.unscaledTime 毫秒，LE 上线）；0=未知/旧包。
             public uint sourceMillis;
@@ -1130,6 +1134,15 @@ namespace EtgMultiplayer
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
             state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0));
+            state.stoppingTrailLifetime = 0f;
+            ProjectileTrailRendererController trailController = projectile.TrailRendererController;
+            if (trailController != null && trailController.customTrailRenderer != null
+                && (bool)projectileTrailStoppingField.GetValue(trailController))
+            {
+                state.flags |= 0x10;
+                state.stoppingTrailLifetime = trailController.customTrailRenderer.lifeTime;
+                if (trailController.customTrailRenderer.emit) state.flags |= 0x20;
+            }
             if (projectile.sprite != null)
             {
                 state.spriteId = (ushort)Mathf.Clamp(projectile.sprite.spriteId, 0, ushort.MaxValue);
@@ -1486,7 +1499,7 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        // #248：48B 记录编码（原 BroadcastProjectileChunk 循环内联体抽取）；发送帧批在抓取时刻
+        // #248：52B 记录编码（原 BroadcastProjectileChunk 循环内联体抽取）；发送帧批在抓取时刻
         // 用它写捕获快照，flush 只复制字节、不重读 state（保 #246 样本值=样本时刻语义）。
         private void WriteProjectileRecord(byte[] packet, int offset, NetworkProjectile state)
         {
@@ -1507,6 +1520,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteUInt16(packet, offset + 38, (ushort)(Mathf.Repeat(state.angle, 360f) * 65535f / 360f));
             ProjectileWire.WriteSingle(packet, offset + 40, state.scale.x);
             ProjectileWire.WriteSingle(packet, offset + 44, state.scale.y);
+            ProjectileWire.WriteSingle(packet, offset + 48, state.stoppingTrailLifetime);
         }
 
         // Sequence comparison for one entity, correct across uint wrap-around:
@@ -1589,11 +1603,13 @@ namespace EtgMultiplayer
                 float angle = BitConverter.ToUInt16(packet, offset + 38) * 360f / 65535f;
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
-                // #246：bit7 (0x80)=SOURCE_RELOCATED（仅 0x30）；其余保留位仍拒绝。单条 continue，不影响同包。
-                if (id == 0 || kind > 3 || (flags & ~(15 | 0x80)) != 0 || damage < 0f
+                float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
+                // bit4/5=停止/停止阶段emit，bit7 (0x80)=SOURCE_RELOCATED；其余保留位拒绝。
+                if (id == 0 || kind > 3 || (flags & ~(15 | 0x10 | 0x20 | 0x80)) != 0 || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
-                    || !IsFinite(scale.y)) continue;
+                    || !IsFinite(scale.y) || !IsFinite(stoppingTrailLifetime)
+                    || stoppingTrailLifetime < 0f) continue;
                 NetworkProjectile previous;
                 bool existed = remoteProjectiles.TryGetValue(id, out previous)
                     || pendingProjectiles.TryGetValue(id, out previous)
@@ -1642,6 +1658,7 @@ namespace EtgMultiplayer
                 state.spriteId = spriteId;
                 state.angle = angle;
                 state.scale = scale;
+                state.stoppingTrailLifetime = stoppingTrailLifetime;
                 state.sequence = sequence;
                 state.sourceMillis = sourceMillis;
                 // TTL/新鲜度仍用到达时间（lastPacket），历史 key 用源时间映射值；两者不混。
@@ -2209,6 +2226,13 @@ namespace EtgMultiplayer
             ApplyProjectileReflectionComponents(state);
             ApplyMeduziProjectileVisual(state.id, projectile);
             if (hosting) CaptureMeduziProjectileVisual(state.id, projectile);
+            ProjectileTrailRendererController trailController = projectile.TrailRendererController;
+            if ((state.flags & 0x10) != 0 && trailController != null && trailController.customTrailRenderer != null)
+            {
+                projectileTrailStoppingField.SetValue(trailController, true);
+                trailController.customTrailRenderer.lifeTime = state.stoppingTrailLifetime;
+                trailController.customTrailRenderer.emit = (state.flags & 0x20) != 0;
+            }
             if (projectile.sprite == null || projectile.sprite.Collection == null) return;
             projectile.transform.rotation = Quaternion.Euler(0f, 0f, state.angle);
             if (state.spriteId < projectile.sprite.Collection.spriteDefinitions.Length
@@ -2568,7 +2592,7 @@ namespace EtgMultiplayer
             if (birthGroupTraceCount < BirthGroupTraceCapacity) birthGroupTraceCount++;
         }
 
-        // 发送端捕获快照：记录 48B 字节 + captureMillis，入当前帧批；不即时广播（同帧末 flush）。
+        // 发送端捕获快照：记录 52B 字节 + captureMillis，入当前帧批；不即时广播（同帧末 flush）。
         private void CaptureBirthGroupMember(NetworkProjectile state, uint captureMillis)
         {
             if (state == null) return;
@@ -2592,7 +2616,7 @@ namespace EtgMultiplayer
                 member.ordinal, birthBatchMembers.Count, -1);
         }
 
-        // 帧尾 flush：成员包（23 记录/包，共用批源时刻）+ 16B count=0 封口（不占 projectileSequence）。
+        // 帧尾 flush：成员包（22 记录/包，共用批源时刻）+ 16B count=0 封口（不占 projectileSequence）。
         // 失败整组放弃、不重试（避免序号已消耗导致成员首见序号漂移），成员交下一 tick 普通包。
         private bool FlushBirthGroupBatch(bool fallback)
         {

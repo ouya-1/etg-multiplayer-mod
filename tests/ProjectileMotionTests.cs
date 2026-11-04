@@ -72,6 +72,16 @@ public sealed class Sprite
     public Vector3 scale = new Vector3(1, 1, 1);
     public bool FlipX, FlipY;
 }
+public sealed class CustomTrailRenderer
+{
+    public float lifeTime;
+    public bool emit;
+}
+public sealed class ProjectileTrailRendererController
+{
+    private bool isStopping;
+    public CustomTrailRenderer customTrailRenderer;
+}
 public sealed class Projectile
 {
     public readonly Transform transform = new Transform();
@@ -79,6 +89,7 @@ public sealed class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly Sprite sprite = new Sprite();
+    public ProjectileTrailRendererController TrailRendererController;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer = true;
     public void UpdateCollisionMask() { }

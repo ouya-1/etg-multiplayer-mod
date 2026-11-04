@@ -90,7 +90,7 @@ try {
     Append-Member $file 'NetworkProjectile' 'class' 'EtgMultiplayerPlugin'
     foreach ($name in @('ProjectileSnapshotInterval', 'TrapOwnerFamily', 'hostProjectiles',
         'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
-        'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer')) {
+        'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer', 'projectileTrailStoppingField')) {
         Append-Member $file $name 'field' 'EtgMultiplayerPlugin'
     }
     foreach ($name in @('NetworkProjectileUpdate', 'ReadHostProjectile', 'TickProjectileSync',

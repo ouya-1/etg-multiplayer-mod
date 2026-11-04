@@ -71,6 +71,16 @@ public sealed class Sprite
     public Vector3 scale = new Vector3(1f, 1f, 1f);
     public bool FlipX, FlipY;
 }
+public sealed class CustomTrailRenderer
+{
+    public float lifeTime;
+    public bool emit;
+}
+public sealed class ProjectileTrailRendererController
+{
+    private bool isStopping;
+    public CustomTrailRenderer customTrailRenderer;
+}
 public sealed class Projectile
 {
     public readonly GameObject gameObject = new GameObject();
@@ -78,6 +88,7 @@ public sealed class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Sprite sprite = new Sprite();
+    public ProjectileTrailRendererController TrailRendererController;
     public GameActor Owner;
     public SpeculativeRigidbody Shooter;
     public CoreDamageTypes damageTypes;
@@ -131,7 +142,7 @@ namespace EtgMultiplayer
 
         // #248 F13 (a2) 最小桩：抽取的 host 发送成员引用下列 #246/#248 产品成员；本夹具不复制
         // 产品实现，权威断言仍走抽取的 TickProjectileSync/ReadHostProjectile 真实成员。
-        private const int MaxProjectileSnapshotRecords = 23; // identity: Projectiles.cs:22
+        private const int MaxProjectileSnapshotRecords = 22;
         private bool birthGroupScanCapture;
         private uint SourceMillisNow() { return 0u; }
         private void AdvanceReplicaPresentationClock() { }
