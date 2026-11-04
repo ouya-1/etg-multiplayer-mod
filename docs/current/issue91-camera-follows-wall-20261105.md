@@ -74,8 +74,10 @@ f 3943  manual=False  ovY 48.6  camY 33.4     ← 全程不跟
    （`decompiled/CameraController.cs:497 if (!m_manualControl)`），**完全不读 `OverridePosition`**。
    所以只写 `OverridePosition` 而不置 `m_manualControl`，画面不会动。
 2. `m_manualControl` 的唯一写入口是 `SetManualControl`（`:647-658`）。
-3. 产品侧：
+3. 产品侧（**不是**「唯一」——死亡回放路径也有 `SetManualControl`）：
    - `SetManualControl(true, false)` 在 `BeginClientBossIntro`（`src/EtgMultiplayerBosses.cs:1511`）；
+     另有 `src/EtgMultiplayerBossDeathView.cs:138` 与 Convict/Guide/Gunon 三个死亡回放
+     （`EtgMultiplayerConvictDeathReplay.cs:473` 等）——**都在死亡/回放路径，不在 Wallmonger 战斗路径**；
    - `SetManualControl(false)` 在 `EndClientBossIntro`（`:1523` 定义，`:1579` 释放）；
    - `EndClientBossIntro` 的调用点是 `:813` 的 `else`（即 `running == null`，入场结束），
      另有 `:632/:643/:1638` 同样是退出路径。
@@ -86,6 +88,25 @@ f 3943  manual=False  ovY 48.6  camY 33.4     ← 全程不跟
    `ModifyCamera`（`:224-236`）只被 `OnDestroy`（`:71`）调用，不是战斗期周期入口。
 
 ⇒ 客机在战斗期没有任何路径让摄像机跟随主机机位。
+
+### 独立核验的结论与边界（Opus，只读静态）
+
+核验判 `confirmed`（核心因果链成立），并纠正了两处：
+
+1. **「产品唯一的 `SetManualControl(true)`」为假**：死亡回放路径另有多处（已改到上面第 3 条）。
+   但它们都不在 Wallmonger 战斗路径上，不影响结论。
+2. **一个必须警惕的反向可能**：若客机副本挂载了原生 `DemonWallController`，
+   则 `DemonWallIntroDoer.EndIntro()` → `ModifyCamera(true)`（`decompiled/DemonWallIntroDoer.cs:27`）
+   会在入场结束时把 `m_manualControl` 置为**真**并一直持有到 `OnDestroy`，
+   此时摄像机锁定在原生 `CameraPos`——「不跟随主机」的结论不变，但「因为 manual control 为假」
+   这个**理由**就不对了。
+
+   收据对这一点的读数是：客机 `wall.locked=false`、`wall.controllerState=NaN`，
+   即**读不到控制器状态**（`DemonWallController` 在副本上不存在或未运行）。
+   同一收据里 `manualRows=444` 是**逐帧计数且不带阶段过滤**，而行表要 `stage>=2` 才记；
+   行表里 `manualControl` 为真的样本只有 `f 3000`，紧接着 `f 3002..3006` 的 `camY`
+   从 48.65 平滑降到 47.97/47.34——这正是入场结束后的恢复插值。
+   ⇒ 444 帧的接管发生在入场期，与 `BeginClientBossIntro` 一致；战斗期没有接管。
 
 ## 六、边界
 
