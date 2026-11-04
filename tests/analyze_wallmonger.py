@@ -28,18 +28,23 @@ import os
 import shutil
 import sys
 import tempfile
+from collections import Counter
 
 ISSUE = 91
 CASE = "boss-presentation/wallmonger-normal"
 INSTANCE = "boss-presentation-wallmonger"
 GROUPS = ("objectExists", "entry", "wallAdvance", "camera", "restriction",
-          "deathEyes", "deathOil", "deathBody", "retire", "replica", "performance")
+          "deathEyes", "deathOil", "deathBody", "retire", "replica", "performance",
+          "namedVfx", "audioMusic")
 # Which groups each peer can actually own: the client has no native restriction/body/watchdog role,
 # so demanding those groups from B would turn a product gap into a missing row.
+# `audioMusic` 只有主机产生判据（客机的音乐起停是产品 0xCF 通道的另一条链路，本轮未判）；
+# `namedVfx` 两端都有判据，但客机侧只发布池的存活读数、判据只要求两端量具都装上。
 REQUIRED_GROUPS = {
     "A": ("objectExists", "entry", "wallAdvance", "camera", "restriction",
-          "deathEyes", "deathOil", "deathBody", "retire", "performance"),
-    "B": ("objectExists", "entry", "camera", "deathEyes", "deathOil", "retire", "replica", "performance"),
+          "deathEyes", "deathOil", "deathBody", "retire", "performance", "namedVfx", "audioMusic"),
+    "B": ("objectExists", "entry", "camera", "deathEyes", "deathOil", "retire", "replica", "performance",
+          "namedVfx", "audioMusic"),
 }
 REQUIRED_GAPS = ("product-gap:wallmonger-combat-camera",
                  "product-gap:client-boss-intro-animation",
@@ -286,6 +291,42 @@ def cross_peer_wall(authority, client, cycle, problems, summary):
                         % (cycle, median, deltas[-1], WALL_DELTA_MAX))
 
 
+def cross_peer_audio(authority, client, cycle, problems, summary):
+    """#91「音效/音乐」跨端：主机发出的每一条 boss 音效，客机都要按同一条重放。
+
+    这是**时间不敏感**项（比的是「这一场响过哪些事件、各几次」，不是某一刻的相位），
+    所以按多重集比，不按帧号配对。两端各自由自己的发射器归属过滤后发布：
+    主机按父链（boss 本体及其子物体），客机按产品重放发射器的 `EtgmAudio_` 前缀
+    （`src/EtgMultiplayerAuthoredAudioPlayback.cs:337`）——客机上没有原生 boss 实例，
+    拿主机那套父链判会恒为 0，那是量具盲区。
+    """
+    if not any(c.get("group") == "audioMusic" for c in (authority.get("checks") or [])):
+        return  # 这一窗没装音效量具（旧收据），不伪造跨端结论
+    a_fires = (authority.get("audioMusic") or {}).get("bossAudioFires") or []
+    b_fires = (client.get("audioMusic") or {}).get("bossAudioFires") or []
+    a_names = [str(f.get("name")) for f in a_fires if f.get("name")]
+    b_names = [str(f.get("name")) for f in b_fires if f.get("name")]
+    a_count, b_count = Counter(a_names), Counter(b_names)
+    summary["crossPeerAudio"] = "multiset A=%d B=%d" % (len(a_names), len(b_names))
+    if not a_names:
+        problems.append("FAIL_NATIVE(cross-peer-audio-empty) cycle=%s the authority emitted no boss audio" % cycle)
+        return
+    missing = sorted((a_count - b_count).elements())
+    extra = sorted((b_count - a_count).elements())
+    if missing or extra:
+        problems.append("FAIL_NATIVE(cross-peer-audio) cycle=%s missing=%s extra=%s A=%d B=%d"
+                        % (cycle, missing[:8], extra[:8], len(a_names), len(b_names)))
+    # 音乐起停也是时间不敏感的事实（这一场起过几次、停过没有），按读数比。
+    a_music, b_music = authority.get("audioMusic") or {}, client.get("audioMusic") or {}
+    if bool(a_music.get("musicStarted")) != bool(b_music.get("musicStarted")) \
+            or int(a_music.get("musicStarts") or 0) != int(b_music.get("musicStarts") or 0) \
+            or bool(a_music.get("musicStopped")) != bool(b_music.get("musicStopped")):
+        problems.append("FAIL_NATIVE(cross-peer-music) cycle=%s A=start/%s/%s stopped=%s B=start/%s/%s stopped=%s"
+                        % (cycle, a_music.get("musicStarted"), a_music.get("musicStarts"),
+                           a_music.get("musicStopped"), b_music.get("musicStarted"),
+                           b_music.get("musicStarts"), b_music.get("musicStopped")))
+
+
 def authority_invariants(authority, cycle, problems):
     binding = authority.get("binding") or {}
     if not bool(binding.get("guidMatchesProduct", False)):
@@ -506,6 +547,7 @@ def classify(root, expected_camera_view="room"):
         authority_invariants(receipts["A"], cycle, problems)
         client_invariants(receipts["B"], cycle, problems)
         cross_peer_wall(receipts["A"], receipts["B"], cycle, problems, summary)
+        cross_peer_audio(receipts["A"], receipts["B"], cycle, problems, summary)
     fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
     invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
     summary["failed"] = fail
@@ -570,13 +612,32 @@ def _synthetic_receipt(role):
                    "rows": []},
         "checks": checks, "conclusions": conclusions,
         "performance": {"p50Ms": 1.0, "p95Ms": 2.0, "p99Ms": 3.0, "maximumMs": 4.0, "frames": 600},
+        "namedVfx": {"vfxPatchInstalled": True, "vfxPatchProblem": "-", "vfxCalls": 4,
+                     "vfxCallNames": ["pound_vfx"], "vfxCallCounts": {"pound_vfx": 4},
+                     "vfxCallFrames": [{"name": "pound_vfx", "frame": 400 + i} for i in range(4)],
+                     "leapStarted": True, "leapFound": True, "leapFinished": True, "leapFrames": 30,
+                     "leapUpdateResult": "RunContinuous", "leapProblem": "-",
+                     "leapSpeculatorWasEnabled": True, "leapSpeculatorRestored": True,
+                     "leapSpeculatorActorRepaired": False,
+                     "hostPools": [{"name": "pound_vfx", "samples": 600, "plays": 1, "stops": 1,
+                                    "maxLive": 1, "firstLiveFrame": 401}],
+                     "clientPools": [{"name": "pound_vfx", "samples": 600, "plays": 0, "stops": 0,
+                                      "maxLive": 0, "firstLiveFrame": -1}]},
+        "audioMusic": {"audioPatchInstalled": True, "audioPatchProblem": "-", "bossAudioEvents": 3,
+                       "bossAudioFirst": "Play_ENM_demonwall_intro_01",
+                       "bossAudioNames": ["Play_ENM_demonwall_intro_01"],
+                       "bossAudioFires": [{"name": "Play_ENM_demonwall_intro_01", "frame": 150 + i}
+                                          for i in range(3)],
+                       "musicStarted": True, "musicStarts": 1, "musicStartFrame": 149,
+                       "musicTrack": "Play_MUS_Boss_Theme_Beholster",
+                       "musicStopped": True, "musicStopFrame": 420},
         "unobserved": 0, "unobservedItems": [], "uncovered": len(gaps), "uncoveredItems": gaps,
         "writeRead": {"okBasis": "okBasis = (writeFrames==readFrames) && (writeGroups==readGroups)"
                                  " && (writeChecks+writeGroups==readChecks)",
                       "tokenFrames": "\"frame\": ", "tokenGroups": "\"conclusion\": ",
-                      "writeFrames": len(a_rows) + len(b_rows),
+                      "writeFrames": len(a_rows) + len(b_rows) + 7,
                       "writeChecks": len(GROUPS), "writeGroups": len(GROUPS),
-                      "readFrames": len(a_rows) + len(b_rows),
+                      "readFrames": len(a_rows) + len(b_rows) + 7,
                       "readChecks": len(GROUPS) + len(GROUPS), "readGroups": len(GROUPS), "ok": True},
         "productGapCandidates": [{"id": gap} for gap in REQUIRED_GAPS],
         "arenaRequested": True, "arenaIdentityOk": True, "fixtureHealth": 100,
@@ -694,6 +755,24 @@ def self_test():
                   run(mutate_a=lambda receipt: receipt["writeRead"].update(
                       {"writeFrames": 0, "readFrames": 0})),
                   ("INVALID", 2)))
+    # 新维度的三条控制：缺量具必须红、主机没产出必须红、客机那半只发布读数（池空也不许判失败）。
+    cases.append(("named-vfx-meter-missing",
+                  run(mutate_a=lambda receipt: receipt["checks"].__setitem__(
+                      next(i for i, c in enumerate(receipt["checks"]) if c.get("group") == "namedVfx"),
+                      {"group": "namedVfx", "name": "synthetic", "passed": False,
+                       "observed": "installed=False"})),
+                  ("FAIL_NATIVE", 1)))
+    cases.append(("named-vfx-meter-absent-from-receipt",
+                  run(mutate_b=lambda receipt: (receipt.__setitem__("checks", [
+                      c for c in receipt["checks"] if c.get("group") != "namedVfx"]),
+                      receipt.__setitem__("conclusions", [
+                          c for c in receipt["conclusions"] if c.get("group") != "namedVfx"]))),
+                  ("INVALID", 2)))
+    def client_pool_empty(receipt):
+        receipt["namedVfx"]["clientPools"] = [{"name": "pound_vfx", "samples": 600, "plays": 0,
+                                               "stops": 0, "maxLive": 0, "firstLiveFrame": -1}]
+    cases.append(("client-vfx-pool-empty-is-reading-only", run(mutate_b=client_pool_empty),
+                  ("PASS_OFFLINE", 0)))
     failures = []
     for name, observed, expected in cases:
         if observed != expected:

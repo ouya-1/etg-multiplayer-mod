@@ -71,6 +71,9 @@ public sealed partial class RealPlayProbe
     private const float BossPresentationWallmongerDeathOilClipSlack = 12f;
     private const float BossPresentationWallmongerSteerInterval = .4f;
     private const float BossPresentationWallmongerPlayerFloorMargin = 2.5f;
+    // "Leap Line" 的 `leap` 剪辑 7 帧、`ShootBehavior` 的 Tell 段就播它；12 秒足够覆盖
+    // 一次 `Update()` 起步 + 整段 Tell，又不至于把窗口拖长（#87 用 12 秒驱动同类行为）。
+    private const float BossPresentationWallmongerLeapSeconds = 12f;
 
     // Bounded observation caps: every overflow is counted and published as unobserved, none is silent.
     private const int BossPresentationWallmongerPhaseRowsCap = 256;
@@ -297,6 +300,52 @@ public sealed partial class RealPlayProbe
     private readonly List<float> bossPresentationWallmongerFrameDeltas = new List<float>();
     private int bossPresentationWallmongerFrameDeltasDropped;
 
+    // #91「粒子/材质」与「音效/音乐」两维此前**零采样**（普查把两维都判适用：prefab 直读
+    // `OtherVFX=[pound_vfx]`、13 条剪辑里 1 条带 `eventVfx`、4 条带 `eventAudio`，
+    // `GenericIntroDoer.BossMusicEvent=Play_MUS_Boss_Theme_Beholster`）。这里补两组只读量具：
+    //   * `PlayVfx` 调用点（`decompiled/AIAnimator.cs:923` 唯一重载）——帧事件的 `eventVfx`
+    //     与 `ShootBehavior.Vfx` 最终都落在这里，池的存活对象数在 `VFXComplex.cs:221` 那层会被
+    //     `keepReferences/persistsOnDeath` 挡掉，只有调用点能回答「原版有没有要求播」。
+    //   * `AkSoundEngine.PostEvent` 与 `DungeonFloorMusicController` 的起停——帧事件的
+    //     `eventAudio` 与脚本直发都走 PostEvent（`decompiled/tk2dSpriteAnimator.cs:961-963`）。
+    // 两者都不改任何状态；发射器按父链归属到这具 boss 才计数，否则玩家开枪会让「有声」恒真。
+    private bool bossPresentationWallmongerVfxPatchInstalled;
+    private string bossPresentationWallmongerVfxPatchProblem;
+    private int bossPresentationWallmongerVfxCalls;
+    private readonly List<string> bossPresentationWallmongerVfxCallNames = new List<string>();
+    private readonly Dictionary<string, int> bossPresentationWallmongerVfxCallCounts = new Dictionary<string, int>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerVfxCallFrames =
+        new List<Dictionary<string, object>>();
+    private bool bossPresentationWallmongerAudioPatchInstalled;
+    private string bossPresentationWallmongerAudioPatchProblem;
+    private int bossPresentationWallmongerBossAudioEvents;
+    private string bossPresentationWallmongerBossAudioFirst = "-";
+    private readonly List<string> bossPresentationWallmongerBossAudioNames = new List<string>();
+    private readonly List<Dictionary<string, object>> bossPresentationWallmongerBossAudioFires =
+        new List<Dictionary<string, object>>();
+    private bool bossPresentationWallmongerMusicStarted, bossPresentationWallmongerMusicStopped;
+    private int bossPresentationWallmongerMusicStarts, bossPresentationWallmongerMusicStartFrame = -1;
+    private int bossPresentationWallmongerMusicStopFrame = -1;
+    private string bossPresentationWallmongerMusicTrackSeen = "-";
+    // 两端各自的具名 VFX 池存活读数。`maxLive` 只说明「现在还亮着」；`plays` 数的是
+    // 0→非0 的次数，`maxTracked` 记的是池内表长（`VFXPool.ForEach` → `m_spawnedObjects`）。
+    private sealed class BossPresentationWallmongerVfxRow
+    {
+        public string name;
+        public int samples, plays, stops, maxLive, lastLive, firstLiveFrame = -1;
+    }
+    private readonly List<BossPresentationWallmongerVfxRow> bossPresentationWallmongerVfxPools =
+        new List<BossPresentationWallmongerVfxRow>();
+    private readonly List<BossPresentationWallmongerVfxRow> bossPresentationWallmongerHostVfxPools =
+        new List<BossPresentationWallmongerVfxRow>();
+    private AIActor bossPresentationWallmongerReplicaActor;
+    // 「粒子/材质」的驱动段：单泵一次 "Leap Line" `ShootBehavior`，让 `leap` 剪辑真的播出来。
+    private bool bossPresentationWallmongerLeapStarted, bossPresentationWallmongerLeapFound;
+    private bool bossPresentationWallmongerLeapFinished, bossPresentationWallmongerLeapSpeculatorActorRepaired;
+    private bool bossPresentationWallmongerLeapSpeculatorWasEnabled, bossPresentationWallmongerLeapSpeculatorRestored;
+    private int bossPresentationWallmongerLeapFrames;
+    private string bossPresentationWallmongerLeapUpdateResult = "-", bossPresentationWallmongerLeapProblem;
+
     private bool bossPresentationWallmongerArenaRequested, bossPresentationWallmongerArenaIdentityOk;
     private bool bossPresentationWallmongerArenaEntrance;
     private string bossPresentationWallmongerArenaIdentity = "-", bossPresentationWallmongerArenaProblem = "-";
@@ -337,6 +386,147 @@ public sealed partial class RealPlayProbe
             bossPresentationWallmongerProblem = "hook installation threw: " + error;
             Log("WALLMONGER presentation hook failed: " + error);
         }
+        InstallBossPresentationWallmongerPresentationMeters(observation);
+    }
+
+    // 两个维度（粒子/材质、音效/音乐）的只读量具。各自独立 try：一个装不上不应把另一个也弄丢，
+    // 装不上的原因写进收据（`namedVfx.vfxPatchProblem` / `audioMusic.audioPatchProblem`），
+    // 判据据此判红而不是静默整组失效。
+    private void InstallBossPresentationWallmongerPresentationMeters(Harmony observation)
+    {
+        try
+        {
+            MethodInfo play = AccessTools.Method(typeof(AIAnimator), "PlayVfx",
+                new Type[] { typeof(string), typeof(Vector2?), typeof(Vector2?), typeof(Vector2?) });
+            if (play == null)
+                bossPresentationWallmongerVfxPatchProblem = "AIAnimator.PlayVfx(string,Vector2?,Vector2?,Vector2?) not found";
+            else
+            {
+                observation.Patch(play, postfix: new HarmonyMethod(
+                    typeof(RealPlayProbe), "BossPresentationWallmongerPlayVfxPostfix"));
+                bossPresentationWallmongerVfxPatchInstalled = true;
+            }
+        }
+        catch (Exception error) { bossPresentationWallmongerVfxPatchProblem = "PlayVfx patch threw: " + error; }
+        try
+        {
+            // 参数名必须与原生签名逐字一致：Harmony 按**参数名**解析 postfix 实参，
+            // 写成 eventName/emitter 会在装补丁时抛 "Parameter ... not found"（#84 记过同一条教训）。
+            MethodInfo post = AccessTools.Method(typeof(AkSoundEngine), "PostEvent",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (post == null)
+                bossPresentationWallmongerAudioPatchProblem = "AkSoundEngine.PostEvent(string,GameObject) not found";
+            else
+            {
+                observation.Patch(post, prefix: new HarmonyMethod(
+                    typeof(RealPlayProbe), "BossPresentationWallmongerPostEventPrefix"));
+                bossPresentationWallmongerAudioPatchInstalled = true;
+            }
+            MethodInfo bossMusic = AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic",
+                new Type[] { typeof(string), typeof(GameObject) });
+            if (bossMusic != null)
+                observation.Patch(bossMusic, prefix: new HarmonyMethod(
+                    typeof(RealPlayProbe), "BossPresentationWallmongerBossMusicPrefix"));
+            MethodInfo endMusic = AccessTools.Method(typeof(DungeonFloorMusicController), "EndBossMusic", new Type[0]);
+            if (endMusic != null)
+                observation.Patch(endMusic, prefix: new HarmonyMethod(
+                    typeof(RealPlayProbe), "BossPresentationWallmongerBossMusicEndPrefix"));
+            MethodInfo endMusicNoVictory = AccessTools.Method(typeof(DungeonFloorMusicController),
+                "EndBossMusicNoVictory", new Type[0]);
+            if (endMusicNoVictory != null)
+                observation.Patch(endMusicNoVictory, prefix: new HarmonyMethod(
+                    typeof(RealPlayProbe), "BossPresentationWallmongerBossMusicEndPrefix"));
+        }
+        catch (Exception error) { bossPresentationWallmongerAudioPatchProblem = "audio patch threw: " + error; }
+        Log("WALLMONGER presentation meters vfx=" + bossPresentationWallmongerVfxPatchInstalled
+            + "(" + (bossPresentationWallmongerVfxPatchProblem ?? "-") + ") audio="
+            + bossPresentationWallmongerAudioPatchInstalled + "("
+            + (bossPresentationWallmongerAudioPatchProblem ?? "-") + ")");
+    }
+
+    // 只读：记录原版的每一次具名 VFX 调用。名字与帧号用于和阶段区间对齐。
+    public static void BossPresentationWallmongerPlayVfxPostfix(AIAnimator __instance, string name)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationWallmongerMode || !probe.bossPresentationWallmongerRunning) return;
+        if (__instance == null || string.IsNullOrEmpty(name)) return;
+        probe.bossPresentationWallmongerVfxCalls++;
+        if (probe.bossPresentationWallmongerVfxCallNames.Count < 16
+            && !probe.bossPresentationWallmongerVfxCallNames.Contains(name))
+            probe.bossPresentationWallmongerVfxCallNames.Add(name);
+        int seen;
+        probe.bossPresentationWallmongerVfxCallCounts.TryGetValue(name, out seen);
+        probe.bossPresentationWallmongerVfxCallCounts[name] = seen + 1;
+        if (probe.bossPresentationWallmongerVfxCallFrames.Count < 64)
+            probe.bossPresentationWallmongerVfxCallFrames.Add(ChancebulonObject("name", name, "frame", Time.frameCount));
+    }
+
+    // 音效只数**这一场 boss 的**那些：主机按父链归属（发射器挂在这具 boss 下面），
+    // 客机按产品自己的重放发射器命名（`src/EtgMultiplayerAuthoredAudioPlayback.cs:337` 建的
+    // `EtgmAudio_<stream>_<lease>`）——客机上没有原生 boss 实例，拿主机那套父链判会恒为 0，
+    // 那是量具盲区而不是产品没重放。
+    public static void BossPresentationWallmongerPostEventPrefix(string in_pszEventName, GameObject in_gameObjectID)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationWallmongerMode || !probe.bossPresentationWallmongerRunning) return;
+        if (in_gameObjectID == null || string.IsNullOrEmpty(in_pszEventName)) return;
+        if (!probe.BossPresentationWallmongerEmitterBelongsTo(in_gameObjectID)) return;
+        probe.bossPresentationWallmongerBossAudioEvents++;
+        if (probe.bossPresentationWallmongerBossAudioFirst == "-")
+            probe.bossPresentationWallmongerBossAudioFirst = in_pszEventName;
+        if (probe.bossPresentationWallmongerBossAudioNames.Count < 32
+            && !probe.bossPresentationWallmongerBossAudioNames.Contains(in_pszEventName))
+            probe.bossPresentationWallmongerBossAudioNames.Add(in_pszEventName);
+        // 逐次记，不按名字折叠：同名事件在入场与战斗都会响，折叠会让后一次被首帧吃掉。
+        // 发射器名字一并记：`Play_WPN_gun_shot_01` 这类名字出现时必须能当场判断归属对不对，
+        // 而不是靠猜（窗口 native91vfx1 就出现了这一条）。
+        if (probe.bossPresentationWallmongerBossAudioFires.Count < 128)
+            probe.bossPresentationWallmongerBossAudioFires.Add(ChancebulonObject(
+                "name", in_pszEventName, "frame", Time.frameCount,
+                "emitter", in_gameObjectID.name));
+    }
+
+    private bool BossPresentationWallmongerEmitterBelongsTo(GameObject emitter)
+    {
+        if (emitter == null) return false;
+        // 客机：产品重放发射器。
+        if (role != "A")
+            return emitter.name != null && emitter.name.StartsWith("EtgmAudio_", StringComparison.Ordinal);
+        GameObject boss = bossPresentationWallmongerActor != null ? bossPresentationWallmongerActor.gameObject : null;
+        if (boss == null) return false;
+        if (emitter == boss) return true;
+        Transform node = emitter.transform;
+        for (int depth = 0; node != null && depth < 8; depth++)
+        {
+            if (node.gameObject == boss) return true;
+            node = node.parent;
+        }
+        return false;
+    }
+
+    public static void BossPresentationWallmongerBossMusicPrefix(string bossMusicString, GameObject source)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationWallmongerMode || !probe.bossPresentationWallmongerRunning) return;
+        if (probe.role == "A")
+        {
+            GameObject boss = probe.bossPresentationWallmongerActor != null
+                ? probe.bossPresentationWallmongerActor.gameObject : null;
+            if (boss == null || source != boss) return;
+        }
+        probe.bossPresentationWallmongerMusicStarted = true;
+        probe.bossPresentationWallmongerMusicTrackSeen = bossMusicString ?? "-";
+        probe.bossPresentationWallmongerMusicStartFrame = Time.frameCount;
+        probe.bossPresentationWallmongerMusicStarts++;
+    }
+
+    public static void BossPresentationWallmongerBossMusicEndPrefix(DungeonFloorMusicController __instance)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationWallmongerMode || !probe.bossPresentationWallmongerRunning) return;
+        if (!probe.bossPresentationWallmongerMusicStarted) return;
+        probe.bossPresentationWallmongerMusicStopped = true;
+        probe.bossPresentationWallmongerMusicStopFrame = Time.frameCount;
     }
 
     // Observes the original's own animation event (decompiled/DemonWallDeathController.cs:105-113);
@@ -651,6 +841,8 @@ public sealed partial class RealPlayProbe
         if (stage == 2) BossPresentationWallmongerSampleWall(stage);
         if (stage >= 3) BossPresentationWallmongerSampleDeath();
         if (stage >= 2) BossPresentationWallmongerSampleRestriction();
+        BossPresentationWallmongerSampleVfxPools(bossPresentationWallmongerActor,
+            bossPresentationWallmongerHostVfxPools);
     }
 
     private void BossPresentationWallmongerSampleIntro()
@@ -1175,6 +1367,43 @@ public sealed partial class RealPlayProbe
         BossPresentationWallmongerSampleReplica();
         BossPresentationWallmongerSampleBossFrames();
         BossPresentationWallmongerSampleReplay();
+        BossPresentationWallmongerSampleNamedVfxPools();
+    }
+
+    // #91「粒子/材质」客机侧：读副本自己那三个 `OtherVFX` 池（DemonWall 只有 `pound_vfx` 一个）
+    // 里实际活着的对象，与主机侧同一读法。它回答「客机上到底有没有这个效果」，
+    // 和调用点计数（主机有没有要求播）是两件事，分开记。
+    private void BossPresentationWallmongerSampleNamedVfxPools()
+    {
+        BossPresentationWallmongerSampleVfxPools(bossPresentationWallmongerReplicaActor,
+            bossPresentationWallmongerVfxPools);
+    }
+
+    private static void BossPresentationWallmongerSampleVfxPools(AIActor actor,
+        List<BossPresentationWallmongerVfxRow> rows)
+    {
+        if (actor == null || actor.aiAnimator == null || actor.aiAnimator.OtherVFX == null) return;
+        foreach (AIAnimator.NamedVFXPool entry in actor.aiAnimator.OtherVFX)
+        {
+            if (entry == null || entry.vfxPool == null || string.IsNullOrEmpty(entry.name)) continue;
+            int live = 0;
+            entry.vfxPool.ForEach(delegate(GameObject effect) { if (effect != null && effect.activeInHierarchy) live++; });
+            BossPresentationWallmongerVfxRow row = null;
+            for (int i = 0; i < rows.Count; i++)
+                if (string.Equals(rows[i].name, entry.name, StringComparison.Ordinal))
+                { row = rows[i]; break; }
+            if (row == null)
+            {
+                row = new BossPresentationWallmongerVfxRow { name = entry.name };
+                rows.Add(row);
+            }
+            row.samples++;
+            if (live > row.maxLive) row.maxLive = live;
+            if (live > 0 && row.lastLive == 0) row.plays++;
+            if (live == 0 && row.lastLive > 0) row.stops++;
+            row.lastLive = live;
+            if (live > 0 && row.firstLiveFrame < 0) row.firstLiveFrame = Time.frameCount;
+        }
     }
 
     private void BossPresentationWallmongerSampleReplica()
@@ -1211,6 +1440,7 @@ public sealed partial class RealPlayProbe
             return;
         }
         bossPresentationWallmongerReplicaSeen = true;
+        bossPresentationWallmongerReplicaActor = found;
         if (bossPresentationWallmongerReplicaFirstFrame < 0)
             bossPresentationWallmongerReplicaFirstFrame = Time.frameCount;
         bossPresentationWallmongerReplicaLastFrame = Time.frameCount;
@@ -1609,6 +1839,10 @@ public sealed partial class RealPlayProbe
                     + " steers=" + bossPresentationWallmongerSteers);
             }
             yield return Barrier("wallmonger-advance-done");
+            // 「粒子/材质」：先驱动一次会播 `leap` 的 `ShootBehavior`，得到的 `eventVfx=pound_vfx`
+            // 才是这一维的真实产出点。阶段名沿用 `advance`（行为属于战斗期），只在收据里单独记。
+            if (role == "A") yield return BossPresentationWallmongerLeapVfxStage();
+            yield return Barrier("wallmonger-leap-done");
             BossPresentationWallmongerEnterStage("death");
             if (role == "A")
             {
@@ -1976,6 +2210,68 @@ public sealed partial class RealPlayProbe
                 "destroyedFrame=" + bossPresentationWallmongerActorDestroyedFrame);
         }
 
+        // 「粒子/材质」与「音效/音乐」两维：判据只建在**量具装没装**与**主机本窗有没有产出**上。
+        //
+        // 客机的具名 VFX 只发布读数，不判过/不过：`src/EtgMultiplayerEnemyVfx.cs:386` 对
+        // `HasHealthBar` 直接 `skip = "boss"`，DemonWall 是 Boss ⇒ 它的 `pound_vfx` 不在通用
+        // 通道内；写成 passes=true 等于给已知缺口发通行证，写成 false 会把「尚未实现」误报成回归。
+        // 音效不同：`AkSoundEngine.PostEvent` 的捕获站点（`src/EtgMultiplayerAuthoredAudioCapture.cs:135-142`
+        // 的 site 1..4）不含 Boss 排除，Boss 的 `eventAudio` 走 `AIActor.HandleAnimationEvent`
+        // 那一档；`src/EtgMultiplayerEnemyScriptAudio.cs:99-115` 另把脚本直调也纳入了同一通道。
+        // 无条件发这两个组：量具装不上时判据本身为假（原因在 observed 里），
+        // 而不是整组消失——那会被分析器读成「这一窗没测」而与「产品没产出」混为一谈。
+        {
+            if (host)
+            {
+                BossPresentationWallmongerCheck("namedVfx",
+                    bossPresentationWallmongerVfxPatchInstalled && bossPresentationWallmongerVfxCalls > 0,
+                    "host produced named VFX calls this window and the call-site meter is installed",
+                    "installed=" + bossPresentationWallmongerVfxPatchInstalled
+                    + " problem=" + (bossPresentationWallmongerVfxPatchProblem ?? "-")
+                    + " calls=" + bossPresentationWallmongerVfxCalls
+                    + " names=" + string.Join(",", bossPresentationWallmongerVfxCallNames.ToArray())
+                    + " hostPoolLive=" + BossPresentationWallmongerVfxPoolSummary(bossPresentationWallmongerHostVfxPools)
+                    + " leapFound=" + bossPresentationWallmongerLeapFound
+                    + " leapFrames=" + bossPresentationWallmongerLeapFrames
+                    + " leapResult=" + bossPresentationWallmongerLeapUpdateResult
+                    + " leapFinished=" + bossPresentationWallmongerLeapFinished
+                    + " leapProblem=" + (bossPresentationWallmongerLeapProblem ?? "-"));
+                BossPresentationWallmongerCheck("audioMusic",
+                    bossPresentationWallmongerAudioPatchInstalled && bossPresentationWallmongerBossAudioEvents > 0
+                    && bossPresentationWallmongerMusicStarted && bossPresentationWallmongerMusicStarts == 1,
+                    "host boss emitted its authored audio and started the boss theme exactly once",
+                    "installed=" + bossPresentationWallmongerAudioPatchInstalled
+                    + " problem=" + (bossPresentationWallmongerAudioPatchProblem ?? "-")
+                    + " events=" + bossPresentationWallmongerBossAudioEvents
+                    + " first=" + bossPresentationWallmongerBossAudioFirst
+                    + " names=" + string.Join(",", bossPresentationWallmongerBossAudioNames.ToArray())
+                    + " musicStart=" + bossPresentationWallmongerMusicStarted
+                    + " starts=" + bossPresentationWallmongerMusicStarts
+                    + " track=" + bossPresentationWallmongerMusicTrackSeen
+                    + " musicStop=" + bossPresentationWallmongerMusicStopped
+                    + " stopFrame=" + bossPresentationWallmongerMusicStopFrame);
+            }
+            else
+            {
+                // 客机：只判**量具装上**，池的存活读数与重放到的音效原样发布。
+                // 这一格该不该有客机产出取决于产品有没有通道，而不是夹具；把读数判成通过/失败都会失真。
+                BossPresentationWallmongerCheck("namedVfx", bossPresentationWallmongerVfxPatchInstalled,
+                    "client installed the named VFX call-site meter",
+                    "installed=" + bossPresentationWallmongerVfxPatchInstalled
+                    + " problem=" + (bossPresentationWallmongerVfxPatchProblem ?? "-")
+                    + " calls=" + bossPresentationWallmongerVfxCalls
+                    + " clientPoolLive=" + BossPresentationWallmongerVfxPoolSummary(bossPresentationWallmongerVfxPools));
+                BossPresentationWallmongerCheck("audioMusic", bossPresentationWallmongerAudioPatchInstalled,
+                    "client installed the authored-audio meter",
+                    "installed=" + bossPresentationWallmongerAudioPatchInstalled
+                    + " problem=" + (bossPresentationWallmongerAudioPatchProblem ?? "-")
+                    + " replayEvents=" + bossPresentationWallmongerBossAudioEvents
+                    + " names=" + string.Join(",", bossPresentationWallmongerBossAudioNames.ToArray())
+                    + " musicStart=" + bossPresentationWallmongerMusicStarted
+                    + " starts=" + bossPresentationWallmongerMusicStarts);
+            }
+        }
+
         // performance (measurement only, no threshold)
         BossPresentationWallmongerCheck("performance", bossPresentationWallmongerFrameDeltas.Count >= 200,
             "frames-sampled", "frames=" + bossPresentationWallmongerFrameDeltas.Count
@@ -2003,6 +2299,141 @@ public sealed partial class RealPlayProbe
         if (bossPresentationWallmongerCameraFixtureFrames > 0)
             BossPresentationWallmongerUnobserved("camera", "fixture-takeover",
                 "the room camera fixture owned frames; native camera behaviour is not asserted there");
+    }
+
+    // 「粒子/材质」这一维的唯一产出点是 `leap` 剪辑上的 `eventVfx=pound_vfx`
+    // （prefab 直读：13 条剪辑里只有这一条带 `eventVfx`）。`leap` 由昵称 "Leap Line" 的
+    // `ShootBehavior` 的 `TellAnimation` 播放，而那个行为在 speculator 自己的攻击轮转里，
+    // 什么时候轮到取决于 Probability 与冷却 —— 拿窗口去等它是不可能的。
+    //
+    // 这一段的做法与 #87 驱动 `ShootBehavior` 完全同构：按 `BehaviorSpeculator` 自己的顺序
+    // 单泵一个行为（`SetDeltaTime/Upkeep/IsReady/Update/ContinuousUpdate/EndContinuousUpdate`），
+    // 不自己播动画、不调 PlayVfx、不造弹。泵之前把 speculator 关掉（否则同一帧会泵两次），
+    // 结束后恢复，前后状态都进收据。
+    private IEnumerator BossPresentationWallmongerLeapVfxStage()
+    {
+        bossPresentationWallmongerLeapStarted = true;
+        AIActor actor = bossPresentationWallmongerActor;
+        // #87 的同一条接线：`ShootBehavior.Update()` 查的是 speculator 自己的 `m_aiActor`
+        // （`decompiled/ShootBehavior.cs:325` → `BehaviorSpeculator.cs:219-232`），而那个字段只在
+        // `BehaviorSpeculator.Start()` 里赋值。本夹具的 arena 里 speculator 是启用的，所以它通常
+        // 已经跑过 Start；这里只在为空时补上，不覆盖既有值。
+        FieldInfo specActor = typeof(BehaviorSpeculator).GetField("m_aiActor",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        if (specActor != null && actor.behaviorSpeculator != null
+            && specActor.GetValue(actor.behaviorSpeculator) == null)
+        {
+            specActor.SetValue(actor.behaviorSpeculator, actor);
+            bossPresentationWallmongerLeapSpeculatorActorRepaired = true;
+        }
+        ShootBehavior leap = BossPresentationWallmongerShootOf(actor, "Leap Line");
+        bossPresentationWallmongerLeapFound = leap != null;
+        if (leap == null)
+        {
+            bossPresentationWallmongerLeapProblem = "no ShootBehavior nicknamed Leap Line";
+            yield break;
+        }
+        try
+        {
+            leap.Init(actor.gameObject, actor, actor.aiShooter);
+            leap.Start();
+        }
+        catch (Exception error)
+        {
+            bossPresentationWallmongerLeapProblem = "Init/Start threw: " + error;
+            yield break;
+        }
+        bool speculatorWasEnabled = actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled;
+        bossPresentationWallmongerLeapSpeculatorWasEnabled = speculatorWasEnabled;
+        if (actor.behaviorSpeculator != null) actor.behaviorSpeculator.enabled = false;
+        bool continuous = false;
+        float deadline = Time.realtimeSinceStartup + BossPresentationWallmongerLeapSeconds;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            try
+            {
+                leap.SetDeltaTime(Time.deltaTime);
+                leap.Upkeep();
+                if (!continuous)
+                {
+                    BehaviorResult started = leap.Update();
+                    bossPresentationWallmongerLeapUpdateResult = started.ToString();
+                    continuous = started == BehaviorResult.RunContinuous
+                        || started == BehaviorResult.RunContinuousInClass;
+                }
+                else
+                {
+                    bossPresentationWallmongerLeapFrames++;
+                    if (leap.ContinuousUpdate() != ContinuousBehaviorResult.Continue)
+                    {
+                        bossPresentationWallmongerLeapFinished = true;
+                        break;
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                bossPresentationWallmongerLeapProblem = "Update/ContinuousUpdate threw: " + error;
+                break;
+            }
+            yield return null;
+        }
+        try { leap.EndContinuousUpdate(); }
+        catch (Exception error) { bossPresentationWallmongerLeapProblem = "EndContinuousUpdate threw: " + error.Message; }
+        if (actor.behaviorSpeculator != null) actor.behaviorSpeculator.enabled = speculatorWasEnabled;
+        bossPresentationWallmongerLeapSpeculatorRestored = actor.behaviorSpeculator != null
+            && actor.behaviorSpeculator.enabled == speculatorWasEnabled;
+        // 帧事件放出来的池对象要有一点落地时间，否则读数会停在 0（#87 同一条）。
+        float settle = Time.realtimeSinceStartup + 1.5f;
+        while (Time.realtimeSinceStartup < settle) yield return null;
+        Log("WALLMONGER-LEAP frames=" + bossPresentationWallmongerLeapFrames
+            + " result=" + bossPresentationWallmongerLeapUpdateResult
+            + " vfxCalls=" + bossPresentationWallmongerVfxCalls
+            + " problem=" + (bossPresentationWallmongerLeapProblem ?? "-"));
+    }
+
+    // 按昵称取 `ShootBehavior`：昵称在 `AttackBehaviorGroup.AttackGroupItem.NickName` 上，
+    // 不在行为本身上（`decompiled/AttackBehaviorGroup.cs:9-16`）。
+    private static ShootBehavior BossPresentationWallmongerShootOf(AIActor actor, string nickname)
+    {
+        if (actor == null || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
+            return null;
+        foreach (AttackBehaviorBase behavior in actor.behaviorSpeculator.AttackBehaviors)
+        {
+            AttackBehaviorGroup group = behavior as AttackBehaviorGroup;
+            if (group == null || group.AttackBehaviors == null) continue;
+            foreach (AttackBehaviorGroup.AttackGroupItem item in group.AttackBehaviors)
+            {
+                if (item == null || item.Behavior == null) continue;
+                if (!string.Equals(item.NickName, nickname, StringComparison.Ordinal)) continue;
+                return item.Behavior as ShootBehavior;
+            }
+        }
+        return null;
+    }
+
+    private static string BossPresentationWallmongerVfxPoolSummary(List<BossPresentationWallmongerVfxRow> rows)
+    {
+        if (rows.Count == 0) return "-";
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (i > 0) text.Append(';');
+            text.Append(rows[i].name).Append(":plays=").Append(rows[i].plays)
+                .Append(",maxLive=").Append(rows[i].maxLive).Append(",samples=").Append(rows[i].samples);
+        }
+        return text.ToString();
+    }
+
+    private List<Dictionary<string, object>> BossPresentationWallmongerVfxPoolRows(
+        List<BossPresentationWallmongerVfxRow> rows)
+    {
+        List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+        for (int i = 0; i < rows.Count; i++)
+            list.Add(ChancebulonObject("name", rows[i].name, "samples", rows[i].samples,
+                "plays", rows[i].plays, "stops", rows[i].stops, "maxLive", rows[i].maxLive,
+                "firstLiveFrame", rows[i].firstLiveFrame));
+        return list;
     }
 
     private List<int> BossPresentationWallmongerPhaseList()
@@ -2254,6 +2685,37 @@ public sealed partial class RealPlayProbe
                 "partsSeen", BossPresentationWallmongerReplayPartRows(),
                 "rows", bossPresentationWallmongerReplayRows, "rowsDropped", bossPresentationWallmongerReplayRowsDropped);
             Dictionary<string, object> performance = BossPresentationWallmongerPerformance();
+            Dictionary<string, object> namedVfx = ChancebulonObject(
+                "vfxPatchInstalled", bossPresentationWallmongerVfxPatchInstalled,
+                "vfxPatchProblem", bossPresentationWallmongerVfxPatchProblem ?? "-",
+                "vfxCalls", bossPresentationWallmongerVfxCalls,
+                "vfxCallNames", new List<string>(bossPresentationWallmongerVfxCallNames),
+                "vfxCallCounts", new Dictionary<string, int>(bossPresentationWallmongerVfxCallCounts),
+                "vfxCallFrames", new List<Dictionary<string, object>>(bossPresentationWallmongerVfxCallFrames),
+                "hostPools", BossPresentationWallmongerVfxPoolRows(bossPresentationWallmongerHostVfxPools),
+                "clientPools", BossPresentationWallmongerVfxPoolRows(bossPresentationWallmongerVfxPools),
+                "leapStarted", bossPresentationWallmongerLeapStarted,
+                "leapFound", bossPresentationWallmongerLeapFound,
+                "leapFinished", bossPresentationWallmongerLeapFinished,
+                "leapFrames", bossPresentationWallmongerLeapFrames,
+                "leapUpdateResult", bossPresentationWallmongerLeapUpdateResult,
+                "leapProblem", bossPresentationWallmongerLeapProblem ?? "-",
+                "leapSpeculatorWasEnabled", bossPresentationWallmongerLeapSpeculatorWasEnabled,
+                "leapSpeculatorRestored", bossPresentationWallmongerLeapSpeculatorRestored,
+                "leapSpeculatorActorRepaired", bossPresentationWallmongerLeapSpeculatorActorRepaired);
+            Dictionary<string, object> audioMusic = ChancebulonObject(
+                "audioPatchInstalled", bossPresentationWallmongerAudioPatchInstalled,
+                "audioPatchProblem", bossPresentationWallmongerAudioPatchProblem ?? "-",
+                "bossAudioEvents", bossPresentationWallmongerBossAudioEvents,
+                "bossAudioFirst", bossPresentationWallmongerBossAudioFirst,
+                "bossAudioNames", new List<string>(bossPresentationWallmongerBossAudioNames),
+                "bossAudioFires", new List<Dictionary<string, object>>(bossPresentationWallmongerBossAudioFires),
+                "musicStarted", bossPresentationWallmongerMusicStarted,
+                "musicStarts", bossPresentationWallmongerMusicStarts,
+                "musicStartFrame", bossPresentationWallmongerMusicStartFrame,
+                "musicTrack", bossPresentationWallmongerMusicTrackSeen,
+                "musicStopped", bossPresentationWallmongerMusicStopped,
+                "musicStopFrame", bossPresentationWallmongerMusicStopFrame);
 
             List<Dictionary<string, object>> productGaps = new List<Dictionary<string, object>>();
             productGaps.Add(ChancebulonObject("id", "product-gap:wallmonger-combat-camera",
@@ -2297,6 +2759,8 @@ public sealed partial class RealPlayProbe
                 "death", death,
                 "replica", replica,
                 "replay", replay,
+                "namedVfx", namedVfx,
+                "audioMusic", audioMusic,
                 "checks", bossPresentationWallmongerChecks,
                 "checkRowsDropped", bossPresentationWallmongerCheckRowsDropped,
                 "conclusions", groups,
@@ -2402,7 +2866,10 @@ public sealed partial class RealPlayProbe
             + bossPresentationWallmongerDeathBodyRows.Count + bossPresentationWallmongerEyesRows.Count
             + bossPresentationWallmongerOilRows.Count + bossPresentationWallmongerEventRows.Count
             + bossPresentationWallmongerReplicaRows.Count + bossPresentationWallmongerBossFrameRowsList.Count
-            + bossPresentationWallmongerReplayRows.Count;
+            + bossPresentationWallmongerReplayRows.Count
+            // 这两张表也带 `"frame": ` 键（调用点/音效逐次触发的帧号），writeRead 的 token 计数
+            // 按整份序列化文本数，所以它们必须计入写侧，否则每次读到都会比写侧多。
+            + bossPresentationWallmongerVfxCallFrames.Count + bossPresentationWallmongerBossAudioFires.Count;
     }
 
     private static int BossPresentationWallmongerCountToken(string text, string token)
