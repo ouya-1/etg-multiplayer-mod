@@ -419,14 +419,19 @@ def authority_invariants(authority, cycle, problems):
     #
     # 夹具的期望值是 `m_startCameraY - m_timer*speed`（`DemonWallMovementBehavior.cs:45`），
     # 但窗口 `native91vfxch-20261104` 的实测证明 override **不是**由这一个公式决定的：
-    #   * 期望值单调下降（48.0 → 39.44，0 次回升）；
-    #   * 实写 override 非单调（44.17 → 42.29 → 45.94 → 37.39），与期望值最大差 6.5。
-    # 非单调的 override 不可能来自单调公式 ⇒ 还存在另一个写者（`CameraController` 侧另有
-    # 写 `OverridePosition` 的路径）。在定性那个写者之前，拿这个公式判「不一致」会把
-    # 量具缺陷报成产品缺陷。
+    #   * 期望值单调下降（48.0 → 39.44，0 次回升），且在 frame 5584 冻结；
+    #   * 实写 override 有 46 次回升，下降总量 11.08 反而**大于**公式的 8.56；
+    #   * 即使在 movement 仍在跑的窗口内（5448–5584），残差也从 0.05 一路涨到 6.45。
     #
-    # 原先这条判据在 `clamped` 时整片豁免（`and not clamped`），等于两头都不可信：
-    # 不夹时报假红、夹时全豁免。现在改为只读：行数与最大残差照发，不做判定。
+    # 「movement 停了」本身是原生行为：`BehaviorSpeculator.UpdateBehaviors` 在
+    # `m_activeContinuousBehavior` 非空时只跑它自己，`MovementBehaviors` 整类被跳过
+    # （`decompiled/BehaviorSpeculator.cs:644-656`）。所以公式只在 movement 被调用的帧上成立，
+    # 而本窗里即使那些帧，override 也不跟随。
+    #
+    # 也就是说：**这一维缺的不是读数，是一个能证明「摄像机应当跟墙」的期望**。
+    # 在找到与原生走法一致的期望之前，拿这个公式判「不一致」会把量具缺陷报成产品缺陷；
+    # 反过来给它 `clamped` 豁免（原来的 `and not clamped`）又会把 892/895 个坏行整片吞掉。
+    # 两种都不可信，所以只保留「有行」这一条结构性要求，坏行数与最大残差作读数发布。
     if int(camera.get("wallMatchRows") or 0) <= 0:
         problems.append("FAIL_NATIVE(camera-wall-rows) cycle=%s rows=0" % cycle)
     if not bool(camera.get("releaseSeen", False)):
