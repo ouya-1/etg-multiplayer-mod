@@ -108,6 +108,10 @@ function Invoke-GorgunRoomVerdict {
     $exitA = $a.fourLines.exitCycle
     $exitB = $b.fourLines.exitCycle
     $line6 = ($exitA -eq $true) -and ($exitB -eq $true)
+    # #84 N5「环境/灯光/后处理复原」：两端四个值整场都停在 1.0。
+    $envA = $a.fourLines.environment
+    $envB = $b.fourLines.environment
+    $line7 = ($envA -eq $true) -and ($envB -eq $true)
     $shaA = [string]$roomA.dungeonSha
     $shaB = [string]$roomB.dungeonSha
     $shaEqual = ($shaA -ne '-') -and ($shaA -eq $shaB)
@@ -115,7 +119,8 @@ function Invoke-GorgunRoomVerdict {
         line1Room = [bool]$line1; line2Gather = [bool]$line2; line3IntroCardBar = [bool]$line3; line4Kill = [bool]$line4
         line5Water = [bool]$line5
         line6ExitCycle = [bool]$line6
-        all = [bool]($line1 -and $line2 -and $line3 -and $line4 -and $line5 -and $line6)
+        line7Environment = [bool]$line7
+        all = [bool]($line1 -and $line2 -and $line3 -and $line4 -and $line5 -and $line6 -and $line7)
         line4Basis = 'both peers (A and B receipts): healthZero && deathChain && roomCleared'
         host = [ordered]@{ introSeen = $introA.introSeen; cardSeen = $introA.cardSeen; barSeen = $introA.barSeen
             healthZero = $killA.healthZero; deathChain = $killA.deathChain; roomCleared = $killA.roomCleared }

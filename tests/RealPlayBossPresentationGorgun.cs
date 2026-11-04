@@ -1151,6 +1151,16 @@ public sealed partial class RealPlayProbe
                 if (bossPresentationGorgunEnvMultiplierFirst < 0f) bossPresentationGorgunEnvMultiplierFirst = multiplier;
                 bossPresentationGorgunEnvMultiplierLast = multiplier;
                 if (Mathf.Abs(multiplier - 1f) > .01f) bossPresentationGorgunEnvMultiplierOffLevel++;
+                // 楼层转场会写 `saturation`/`fade`（`decompiled/GameManager.cs:2345-2387`），
+                // 它们同属「环境/后处理」，一并读同一组判据。
+                float saturation = pixelator.saturation;
+                if (bossPresentationGorgunEnvSaturationFirst < 0f) bossPresentationGorgunEnvSaturationFirst = saturation;
+                bossPresentationGorgunEnvSaturationLast = saturation;
+                if (Mathf.Abs(saturation - 1f) > .01f) bossPresentationGorgunEnvOffLevel++;
+                float fade = pixelator.fade;
+                if (bossPresentationGorgunEnvFadeFirst < 0f) bossPresentationGorgunEnvFadeFirst = fade;
+                bossPresentationGorgunEnvFadeLast = fade;
+                if (Mathf.Abs(fade - 1f) > .01f) bossPresentationGorgunEnvOffLevel++;
             }
             bossPresentationGorgunEnvAmbientReads++;
             float ambient = RenderSettings.ambientIntensity;
@@ -1244,6 +1254,9 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunEnvReads, bossPresentationGorgunEnvMultiplierOffLevel, bossPresentationGorgunEnvAmbientReads;
     private float bossPresentationGorgunEnvMultiplierFirst = -1f, bossPresentationGorgunEnvMultiplierLast = -1f;
     private float bossPresentationGorgunEnvAmbientFirst = -1f, bossPresentationGorgunEnvAmbientLast = -1f;
+    private float bossPresentationGorgunEnvSaturationFirst = -1f, bossPresentationGorgunEnvSaturationLast = -1f;
+    private float bossPresentationGorgunEnvFadeFirst = -1f, bossPresentationGorgunEnvFadeLast = -1f;
+    private int bossPresentationGorgunEnvOffLevel;
     private bool bossPresentationGorgunRoomWasSealed;
     private int bossPresentationGorgunWaterCausticOffLevel;
 
@@ -4359,6 +4372,11 @@ public sealed partial class RealPlayProbe
                 "envAmbientReads", bossPresentationGorgunEnvAmbientReads,
                 "envAmbientFirst", bossPresentationGorgunEnvAmbientFirst,
                 "envAmbientLast", bossPresentationGorgunEnvAmbientLast,
+                "envSaturationFirst", bossPresentationGorgunEnvSaturationFirst,
+                "envSaturationLast", bossPresentationGorgunEnvSaturationLast,
+                "envFadeFirst", bossPresentationGorgunEnvFadeFirst,
+                "envFadeLast", bossPresentationGorgunEnvFadeLast,
+                "envOffLevel", bossPresentationGorgunEnvOffLevel,
                 "exitSamples", bossPresentationGorgunExitSamples,
                 "exitCameraManualFrames", bossPresentationGorgunExitCameraManualFrames,
                 "exitCameraLastManualFrame", bossPresentationGorgunExitCameraLastManualFrame,
@@ -4388,9 +4406,15 @@ public sealed partial class RealPlayProbe
                 else if (phaseName == "done") doneRows++;
             }
             bool exitCycleOk = deathRows > 0 && doneRows > 0;
+            // #84 N5「环境/灯光/后处理复原」：四个会被房间/楼层切换改动的值，整场都该停在 1.0。
+            // 只判本端读数，跨端由 wrapper 合取。
+            bool environmentOk = bossPresentationGorgunEnvReads > 0
+                && bossPresentationGorgunEnvMultiplierOffLevel == 0
+                && bossPresentationGorgunEnvOffLevel == 0;
             Dictionary<string, object> lines = ChancebulonObject(
                 "room", roomLine, "gather", gatherLine, "introCardBar", introLine,
-                "kill", killLine, "water", waterBothPeers, "exitCycle", exitCycleOk, "all", all);
+                "kill", killLine, "water", waterBothPeers, "exitCycle", exitCycleOk,
+                "environment", environmentOk, "all", all);
             Dictionary<string, object> roomEntry = ChancebulonObject(
                 "instance", BossPresentationGorgunRoomEntryInstance,
                 "case", BossPresentationGorgunRoomEntryCase,
