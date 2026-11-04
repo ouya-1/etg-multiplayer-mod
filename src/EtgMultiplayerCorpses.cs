@@ -259,8 +259,13 @@ namespace EtgMultiplayer
                 }
             }
             corpseSendTimer += dt;
-            if (corpseSendTimer < CorpseSendInterval) return;
-            corpseSendTimer = 0f;
+            bool corpseDue = corpseSendTimer >= CorpseSendInterval;
+            if (corpseDue) corpseSendTimer = 0f;
+            // #412：正在演死亡剪辑的本体每帧都在被击退推动（实测 die 帧之间单帧位移约 1 单位），
+            // 而尸体通道是 10 Hz —— 那样每一帧都会有最多一个采样间隔的残差。这一路单独每帧发，
+            // 仍复用同一条记录格式与同一条包，只是不受 `CorpseSendInterval` 节流。
+            SendDyingBodyPositions();
+            if (!corpseDue) return;
             SendCorpseRemovals();
             corpseRemovalResendTimer += CorpseSendInterval;
             if (corpseRemovalResendTimer >= CorpseRemovalResendPeriod)
@@ -305,45 +310,63 @@ namespace EtgMultiplayer
                     count++;
                     corpseSamplesSent++;
                 }
-                // #412：没有尸体对象的那些敌人（`CorpseObject == null`，bundle 里 261 具中有 113 具）
-                // 原生根本不建尸体，可见的那具就是**正在演死亡剪辑的 AIActor 本体**，而主机在 `IsDead`
-                // 之后仍继续写它的击退位移（本窗量到 die 帧 0→7 走了 x +2.187 / y +4.875）。
-                // 客机侧的同一具副本在移除包之后已经离开 `enemyStates`，0x10 被墓碑丢弃，
-                // 所以这条位移没有任何通道 —— 客机那 8 帧的读数是 x/y 各 0.000。
-                //
-                // 复用本通道的位置记录：两者都是「按实体 id 跟随权威端那具已死身体的位置」，
-                // 记录格式不变、协议不变。只发没有尸体认领的那些，有真尸体的仍由上面那段负责。
-                foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
-                {
-                    AIActor dying = pair.Value != null ? pair.Value.actor : null;
-                    if (dying == null || dying.transform == null) continue;
-                    if (corpseObjectByEntity.ContainsKey(pair.Key)) continue;
-                    ushort dyingId = pair.Key;
-                    Vector2 at = dying.transform.position;
-                    Vector2 last;
-                    bool moved = !corpseDyingLastSample.TryGetValue(dyingId, out last)
-                        || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
-                    corpseDyingLastSample[dyingId] = at;
-                    if (!moved) continue;
-                    if (packet == null || count >= maxRecords)
-                    {
-                        if (packet != null && count > 0)
-                        {
-                            packet[6] = (byte)count;
-                            BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
-                        }
-                        packet = NewCorpseStatePacket();
-                        count = 0;
-                    }
-                    int off = 8 + count * CorpseRecordSize;
-                    Array.Copy(BitConverter.GetBytes(dyingId), 0, packet, off, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
-                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
-                    count++;
-                    corpseDyingSamplesSent++;
-                }
             }
             catch (Exception) { }
+            if (packet != null && count > 0)
+            {
+                packet[6] = (byte)count;
+                BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+            }
+        }
+
+        // #412：`CorpseObject == null` 的敌人（bundle 里 261 具中有 113 具）原生根本不建尸体，
+        // 可见的那具就是**正在演死亡剪辑的 AIActor 本体**，而主机在 `IsDead` 之后仍继续写它的
+        // 击退位移（实测 die 帧 0→7 走 x +2.187 / y +4.875）。客机那具副本在移除包之后已离开
+        // `enemyStates`，0x10 被墓碑丢弃，这条位移没有任何通道。
+        // 复用尸体通道的位置记录（按实体 id 跟随权威端那一具），记录格式与包头都不变；
+        // 只发没有尸体认领的那些，有真尸体的仍由 `TickCorpseSync` 那段负责。
+        // 单独每帧调用：这一路的速度远高于尸体（单帧约 1 单位），10 Hz 不够。
+        // #412：`CorpseObject == null` 的敌人（bundle 里 261 具中有 113 具）原生根本不建尸体，
+        // 可见的那具就是**正在演死亡剪辑的 AIActor 本体**，而主机在 `IsDead` 之后仍继续写它的
+        // 击退位移（实测 die 帧 0→7 走 x +2.187 / y +4.875）。客机那具副本在移除包之后已离开
+        // `enemyStates`，0x10 被墓碑丢弃，这条位移没有任何通道。
+        // 复用尸体通道的位置记录（按实体 id 跟随权威端那一具），记录格式与包头都不变；
+        // 只发没有尸体认领的那些，有真尸体的仍由 `TickCorpseSync` 那段负责。
+        // 单独每帧调用：这一路的速度远高于尸体（单帧约 1 单位），10 Hz 不够。
+        private void SendDyingBodyPositions()
+        {
+            byte[] packet = null;
+            int count = 0;
+            int maxRecords = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize);
+            foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
+            {
+                AIActor dying = pair.Value != null ? pair.Value.actor : null;
+                if (dying == null || dying.transform == null) continue;
+                if (corpseObjectByEntity.ContainsKey(pair.Key)) continue;
+                ushort dyingId = pair.Key;
+                Vector2 at = dying.transform.position;
+                Vector2 last;
+                bool moved = !corpseDyingLastSample.TryGetValue(dyingId, out last)
+                    || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
+                corpseDyingLastSample[dyingId] = at;
+                if (!moved) continue;
+                if (packet == null || count >= maxRecords)
+                {
+                    if (packet != null && count > 0)
+                    {
+                        packet[6] = (byte)count;
+                        BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+                    }
+                    packet = NewCorpseStatePacket();
+                    count = 0;
+                }
+                int off = 8 + count * CorpseRecordSize;
+                Array.Copy(BitConverter.GetBytes(dyingId), 0, packet, off, 2);
+                Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
+                Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
+                count++;
+                corpseDyingSamplesSent++;
+            }
             if (packet != null && count > 0)
             {
                 packet[6] = (byte)count;
