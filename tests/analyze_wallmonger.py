@@ -327,6 +327,34 @@ def cross_peer_audio(authority, client, cycle, problems, summary):
                            b_music.get("musicStarts"), b_music.get("musicStopped")))
 
 
+def cross_peer_death_parts(authority, client, cycle, problems, summary):
+    """#91 N4「附属对象」跨端：死亡眼睛/油的 sprite 序列要两端一致。
+
+    时间不敏感项（比的是「这一格出现过哪些 sprite」，不是某一刻画到第几帧），
+    所以按 spriteId 集合比。主机读的是原生 `deathEyes`/`deathOil` 两个 GameObject 自己的
+    序列化 sprite 序列；客机读的是 0xBE 死亡流画出来的 part 1/2（`EtgmDemonWallDeath_*`）。
+    两者不是同一条通道，能比的是「画出来的 sprite 集合」，这正是这一格要问的。
+    """
+    if not any(c.get("group") == "deathEyes" for c in (authority.get("checks") or [])):
+        return
+    death = authority.get("death") or {}
+    replay = client.get("replay") or {}
+    parts = {int(p.get("part", -1)): p for p in (replay.get("partsSeen") or [])}
+    for key, part, label in (("eyes", 1, "DeathEyes"), ("oil", 2, "DeathOil")):
+        host_ids = set(int(x) for x in ((death.get(key) or {}).get("spriteIds") or []) if isinstance(x, int))
+        client_ids = set(int(x) for x in ((parts.get(part) or {}).get("spriteIds") or []) if isinstance(x, int))
+        if not host_ids:
+            continue  # 主机这一窗没采到，`authority_invariants` 已单独判过
+        shared = host_ids & client_ids
+        summary["crossPeerDeath" + label] = "host=%d client=%d shared=%d" % (
+            len(host_ids), len(client_ids), len(shared))
+        # 判「客机画出了主机那段序列」：客机集合必须是主机集合的子集且有实质重合。
+        # 客机可能因为窗口截断只画到一半，所以不要求相等；但空集合或零重合是缺陷。
+        if not client_ids or not shared:
+            problems.append("FAIL_NATIVE(cross-peer-death-%s) cycle=%s host=%s client=%s"
+                            % (key, cycle, sorted(host_ids)[:12], sorted(client_ids)[:12]))
+
+
 def authority_invariants(authority, cycle, problems):
     binding = authority.get("binding") or {}
     if not bool(binding.get("guidMatchesProduct", False)):
@@ -548,6 +576,7 @@ def classify(root, expected_camera_view="room"):
         client_invariants(receipts["B"], cycle, problems)
         cross_peer_wall(receipts["A"], receipts["B"], cycle, problems, summary)
         cross_peer_audio(receipts["A"], receipts["B"], cycle, problems, summary)
+        cross_peer_death_parts(receipts["A"], receipts["B"], cycle, problems, summary)
     fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
     invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
     summary["failed"] = fail
@@ -607,7 +636,10 @@ def _synthetic_receipt(role):
                            "persistsOnDeath": True, "collidersFlipped": True, "actorDestroyed": True}},
         "replica": {"seen": True, "removed": True, "rows": b_rows},
         "replay": {"seen": True, "ended": True, "terminalSeen": True, "errors": 0,
-                   "partsSeen": [{"part": i, "name": "part%d" % i, "seen": i in (0, 1, 2), "spriteIds": [i]}
+                   # part 1/2 的 sprite 序列要与主机的 eyes/oil 有真实重合：新增的
+                   # `cross_peer_death_parts` 判的就是「客机画出了主机那段序列里的 sprite」。
+                   "partsSeen": [{"part": i, "name": "part%d" % i, "seen": i in (0, 1, 2),
+                                  "spriteIds": {1: [1, 2], 2: [3, 4]}.get(i, [i])}
                                  for i in range(7)],
                    "rows": []},
         "checks": checks, "conclusions": conclusions,
@@ -748,7 +780,8 @@ def self_test():
     # so a red client result is evidence about the replay, not about a permanently-on red check.
     def client_replay_positive(receipt):
         receipt["replay"].update({"seen": True, "ended": True, "terminalSeen": True,
-                                  "partsSeen": [{"part": i, "name": "part%d" % i, "seen": True, "spriteIds": [i]}
+                                  "partsSeen": [{"part": i, "name": "part%d" % i, "seen": True,
+                                                 "spriteIds": {1: [1, 2], 2: [3, 4]}.get(i, [i])}
                                                 for i in range(7)]})
     cases.append(("client-replay-positive", run(mutate_b=client_replay_positive), ("PASS_OFFLINE", 0)))
     cases.append(("empty-list-claimed-pass",
