@@ -29,7 +29,7 @@ wiki [Super Hot Watch](https://enterthegungeon.fandom.com/wiki/Super_Hot_Watch)�
 - 唯一候选构建使用#414开放PR417正常整改入口，工具源`c9be5d38`，直接SourceDirectory读自己src；未执行main旧hash/local入口、未合并工具PR。
 - 修后PlanOnly `%TEMP%/etgm418-plan-r2-99f4867b5b02468b8c0fdfc53892fa84`：388源/63PNG/18引用，compiler未调用；scratch DELETED。
 - 修后完整编译 `%TEMP%/etgm418-build-r2-5268f72fcfda44bf9d309843a3fc202a`：csc exit0/0错误/73条既有警告，child EXITED/drained=true、scratch/rsp/原始编译日志DELETED。只构建资格，不借#419/#420结果。
-- 初版PlanOnly=`etgm418-plan-bc2f80b8e93947838f36f8ab0a3fc55a`、build=`etgm418-build-e515125225d24bba8b5e0f7b654c0d1f`保旧最小结果；旧DLL已被修后替代，不作为当前候选依赖，收尾按用途清理，实际结果另记。
+- 初版PlanOnly=`etgm418-plan-bc2f80b8e93947838f36f8ab0a3fc55a`、build=`etgm418-build-e515125225d24bba8b5e0f7b654c0d1f`保旧结果；旧DLL已被修后替代，不作为当前候选。单独清理该自有旧DLL的整条命令被策略拒绝，删除未执行，BLOCKED_BY_POLICY，不换方式重试。
 
 ## 验收与后续
 
