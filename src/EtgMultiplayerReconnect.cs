@@ -311,6 +311,8 @@ namespace EtgMultiplayer
         {
             bool ownLock = Instance != null && Instance.recoveryProtectedPlayer == player;
             bool lobbyLock = Instance != null && Instance.lobbyLoadLockedPlayer == player;
+            bool pauseLock = Instance != null && Instance.personalPauseActive
+                && Instance.personalPausePlayer == player;
             // The boss-door gather holds native input on purpose between the landing warp and the intro
             // commit (EtgMultiplayerBossAssembly.ApplyBossBoarding). It is *our* gameplay lock, not a
             // readiness problem: counting it here made NativeFloorReady()/ExplicitFloorRecoveryReady()
@@ -345,6 +347,7 @@ namespace EtgMultiplayer
             if (ownLock) player.ClearInputOverride(RecoveryInput);
             if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);
             if (boardingLock) player.ClearInputOverride("etgm-boss-assembly");
+            if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -361,6 +364,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (boardingLock) player.SetInputOverride("etgm-boss-assembly");
                 if (lobbyLock) player.SetInputOverride(LobbyLoadInput);
                 if (ownLock) player.SetInputOverride(RecoveryInput);

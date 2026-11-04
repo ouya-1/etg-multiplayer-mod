@@ -155,6 +155,7 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseMenuStartedPostfix")));
             harmony.Patch(AccessTools.Method(typeof(PauseMenuController), "DoExitToMainMenu"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseRoomExitPrefix")));
+            InstallPersonalPauseHooks(harmony);
             LogBoth("Native multiplayer menu installed below New Game; pause leave hook installed.");
         }
 
