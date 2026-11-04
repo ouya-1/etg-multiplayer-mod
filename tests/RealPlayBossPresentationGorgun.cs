@@ -932,6 +932,8 @@ public sealed partial class RealPlayProbe
         BossPresentationGorgunSamplePlayingIds();
         // #84 N2「UV」：同一个出口，逐帧读尖叫弹上的两个 UV 材质浮点。
         BossPresentationGorgunSampleUv();
+        // #84 N2「Scream2 电弧」：同一批尖叫弹上的 `BulletArcLightningController`。
+        BossPresentationGorgunSampleArc();
     }
 
     // 一次采样点要问的两个问题，用的都是"这一场 boss 是谁"这个唯一身份。
@@ -1383,6 +1385,67 @@ public sealed partial class RealPlayProbe
         catch (Exception) { }
     }
 
+    // #84 N2「Scream2 电弧」：只读采样。原版在 `MeduziScream2.cs:45-47` 给**同一发弹**
+    // 加 `BulletArcLightningController`，产品在客机侧用同一套 `Initialize` 重放
+    // （`src/EtgMultiplayerMeduziProjectileVisuals.cs:157-175`）。判「两端都有电弧」
+    // 之前，先得能读到它——此前夹具完全没有这个读数。
+    //
+    // 读的是组件自己的字段（`m_currentRadius`/`m_startAngle`/`m_endAngle`）与它挂出来的
+    // `LineRenderer` 顶点数：`UpdateRendering` 每次都用这三个值重算 16 个点
+    // （`decompiled/BulletArcLightningController.cs:63-75`）。只读，不驱动、不改值。
+    // 客机侧 `arc.enabled` 被产品置 false（`EtgMultiplayerMeduziProjectileVisuals.cs:186`），
+    // 所以**不能**用 `enabled` 判有没有，只看组件在不在、顶点数是否已铺开。
+    private void BossPresentationGorgunSampleArc()
+    {
+        try
+        {
+            IDictionary ids = role == "A" ? Field<IDictionary>("hostProjectileIds") : Field<IDictionary>("remoteProjectiles");
+            if (ids == null || ids.Count == 0) return;
+            int live = 0;
+            foreach (DictionaryEntry entry in ids)
+            {
+                Projectile projectile = role == "A" ? entry.Key as Projectile : Member<Projectile>(entry.Value, "projectile");
+                if (projectile == null || projectile.gameObject == null) continue;
+                BulletArcLightningController arc = projectile.GetComponent<BulletArcLightningController>();
+                if (arc == null) continue;
+                live++;
+                float radius = 0f, start = 0f, end = 0f;
+                int vertices = 0;
+                try
+                {
+                    radius = (float)AccessTools.Field(typeof(BulletArcLightningController), "m_currentRadius").GetValue(arc);
+                    start = (float)AccessTools.Field(typeof(BulletArcLightningController), "m_startAngle").GetValue(arc);
+                    end = (float)AccessTools.Field(typeof(BulletArcLightningController), "m_endAngle").GetValue(arc);
+                }
+                catch (Exception error)
+                {
+                    bossPresentationGorgunArcProblem = "arc field read threw: " + error.Message;
+                    continue;
+                }
+                LineRenderer line = arc.GetComponent<LineRenderer>();
+                if (line != null) vertices = line.positionCount;
+                if (float.IsNaN(radius) || float.IsInfinity(radius)) continue;
+                bossPresentationGorgunArcSamples++;
+                if (bossPresentationGorgunArcFirstFrame < 0) bossPresentationGorgunArcFirstFrame = Time.frameCount;
+                bossPresentationGorgunArcLastFrame = Time.frameCount;
+                if (float.IsNaN(bossPresentationGorgunArcRadiusFirst)) bossPresentationGorgunArcRadiusFirst = radius;
+                bossPresentationGorgunArcRadiusLast = radius;
+                if (float.IsNaN(bossPresentationGorgunArcSpanFirst)) bossPresentationGorgunArcSpanFirst = end - start;
+                if (vertices > bossPresentationGorgunArcLineVertices) bossPresentationGorgunArcLineVertices = vertices;
+                uint arcId = role == "A" ? Convert.ToUInt32(entry.Value) : Convert.ToUInt32(entry.Key);
+                if (bossPresentationGorgunArcIds.Count < BossPresentationGorgunUvIdsCap
+                    && !bossPresentationGorgunArcIds.Contains(arcId))
+                    bossPresentationGorgunArcIds.Add(arcId);
+                if (bossPresentationGorgunArcRows.Count < BossPresentationGorgunUvRowsCap)
+                    bossPresentationGorgunArcRows.Add(ChancebulonObject("frame", Time.frameCount,
+                        "netId", arcId, "radius", radius, "start", start, "end", end, "vertices", vertices));
+            }
+            if (live > bossPresentationGorgunArcMaxLive) bossPresentationGorgunArcMaxLive = live;
+            bossPresentationGorgunArcBullets = live;
+        }
+        catch (Exception error) { bossPresentationGorgunArcProblem = "arc sampling threw: " + error.Message; }
+    }
+
     private void BossPresentationGorgunSamplePlayingIds()
     {
         if (!bossPresentationGorgunMusicStopped) return;
@@ -1508,6 +1571,21 @@ public sealed partial class RealPlayProbe
     private const uint BossPresentationGorgunPlayingIdCapacity = 32;
     private const int BossPresentationGorgunUvRowsCap = 256;
     private const int BossPresentationGorgunUvIdsCap = 256;
+    // #84 N2「Scream2 电弧」：`MeduziScream2.cs:45-47` 对**同一发弹** `GetOrAddComponent
+    // <BulletArcLightningController>()` 并 `Initialize(center, Speed, OwnerName, startAngle,
+    // endAngle, 0.25f)`。产品在客机侧重放它（`src/EtgMultiplayerMeduziProjectileVisuals.cs:157-175`
+    // 自己 `AddComponent` + `Initialize`）。此前夹具对这条线**零采样**，是本轮普查里
+    // 唯一的 #84 缺量具项。这里只读：数实际存在的组件、读它的半径/角度与 LineRenderer 顶点数。
+    private int bossPresentationGorgunArcSamples, bossPresentationGorgunArcBullets, bossPresentationGorgunArcMaxLive;
+    private int bossPresentationGorgunArcLineVertices, bossPresentationGorgunArcFirstFrame = -1, bossPresentationGorgunArcLastFrame = -1;
+    private float bossPresentationGorgunArcRadiusFirst = float.NaN, bossPresentationGorgunArcRadiusLast = float.NaN;
+    private float bossPresentationGorgunArcSpanFirst = float.NaN;
+    private string bossPresentationGorgunArcProblem;
+    private readonly List<Dictionary<string, object>> bossPresentationGorgunArcRows = new List<Dictionary<string, object>>();
+    // 有电弧的**弹**（按网络 id 去重）。`arcRows` 有 256 行上限，本窗主机侧正好顶满
+    // （4810 次采样只存下 256 行），所以行表里的 id 集合是**截断的**；判「主机有的客机也有」
+    // 必须用这个不受行上限影响的去重表，否则一条落在上限之后的主机电弧会被当成「不存在」。
+    private readonly List<uint> bossPresentationGorgunArcIds = new List<uint>();
     // 原版 Scream2 的 UV 段是 Wait(95) → Trigger → Wait(45) → Reset（`MeduziScream2.cs:47-53`），
     // 加上 16 波 × Wait(20) 的齐射段（`:174-176`），整脚本约 320 帧 ≈ 5.3 s。
     // 取 12 s：留足余量，但仍远短于整个窗口。
@@ -3397,6 +3475,19 @@ public sealed partial class RealPlayProbe
                 "uvTriggerIds", new List<uint>(bossPresentationGorgunUvTriggerIds),
                 "uvMaterial", bossPresentationGorgunUvMaterialName ?? "-",
                 "uvShader", bossPresentationGorgunUvShaderName ?? "-",
+                // #84 N2「Scream2 电弧」：`BulletArcLightningController` 的实际存在与几何。
+                "arcSamples", bossPresentationGorgunArcSamples,
+                "arcBullets", bossPresentationGorgunArcBullets,
+                "arcMaxLive", bossPresentationGorgunArcMaxLive,
+                "arcLineVertices", bossPresentationGorgunArcLineVertices,
+                "arcFirstFrame", bossPresentationGorgunArcFirstFrame,
+                "arcLastFrame", bossPresentationGorgunArcLastFrame,
+                "arcRadiusFirst", bossPresentationGorgunArcRadiusFirst,
+                "arcRadiusLast", bossPresentationGorgunArcRadiusLast,
+                "arcSpanFirst", bossPresentationGorgunArcSpanFirst,
+                "arcProblem", bossPresentationGorgunArcProblem ?? "-",
+                "arcIds", new List<uint>(bossPresentationGorgunArcIds),
+                "arcRows", bossPresentationGorgunArcRows,
                 "uvOffsetMin", bossPresentationGorgunUvOffsetMin,
                 "uvOffsetMax", bossPresentationGorgunUvOffsetMax,
                 // #84 N2「UV」：这一格是否真的把原版 Scream2 跑起来了。

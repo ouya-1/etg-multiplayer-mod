@@ -210,6 +210,36 @@ def main(argv):
                                     % (cycle, mismatched[:8],
                                        [sorted(host_uv[k]) for k in mismatched[:4]],
                                        [sorted(client_uv[k]) for k in mismatched[:4]]))
+        # #84 N2「Scream2 电弧」：原版只在 `m_bulletsFromSafeDir == 4` 的那批弹上加
+        # `BulletArcLightningController`（`decompiled/MeduziScream2.cs:43-47`），产品在
+        # 客机侧用同一套 `Initialize` 重放。判据是**同一发弹**两端都得有电弧组件：
+        # 主机有而客机没有 = 产品的电弧重放失效。
+        #
+        # 不判半径相等：两端的 `m_currentRadius` 各自按 `BraveTime.DeltaTime * velocity` 推进
+        # （`BulletArcLightningController.cs:44-49`），不是同一时间基准上的量，比它会把
+        # 「采样时刻不同」读成缺陷。这里只判存在性与几何下限（顶点已铺开、角度跨度为正）。
+        arc_host = (authority.get("audioMusic") or {}).get("arcIds") or []
+        arc_client = (client.get("audioMusic") or {}).get("arcIds") or []
+        # id 用驱动侧发布的去重表，不用 `arcRows`：行表有 256 行上限，
+        # 主机侧一次尖叫就有 4810 次采样，用行表会得到被截断的 id 集合。
+        host_arc_ids = set(int(x) for x in arc_host)
+        client_arc_ids = set(int(x) for x in arc_client)
+        arc_client_rows = (client.get("audioMusic") or {}).get("arcRows") or []
+        if not host_arc_ids:
+            # 主机自己没产生电弧 = 这一窗没走到电弧那一段，是缺证不是产品失败。
+            problems.append("INVALID(cross-peer-arc-unbound) cycle=%s host=0 client=%d"
+                            " (authority produced no arc this window)" % (cycle, len(client_arc_ids)))
+        else:
+            missing = sorted(host_arc_ids - client_arc_ids)
+            if missing:
+                problems.append("FAIL_NATIVE(cross-peer-arc) cycle=%s ids=%r host=%d client=%d"
+                                % (cycle, missing[:8], len(host_arc_ids), len(client_arc_ids)))
+            else:
+                flat = [row for row in arc_client_rows
+                        if not (float(row.get("end", 0.0)) > float(row.get("start", 0.0)))]
+                if flat:
+                    problems.append("FAIL_NATIVE(cross-peer-arc-span) cycle=%s rows=%d (client arc has no angular span)"
+                                    % (cycle, len(flat)))
     fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
     invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
     summary["failed"] = fail
