@@ -212,6 +212,13 @@ namespace EtgMultiplayer
         private float localRecoveryStart, vitalsSendTimer = 4f, recoveryHandshakeTimer, clientRecoveryTimer;
         private float clientHostResumeDiagTimer, recoveryHandshakeRejectTimer, sinceLastRx, helloTimer;
         private long clientRecoveryRestores;
+        // #413：产品在 `RestoreCoopPlayerNative` 里新调的两个方法。这个切片只投影该函数本体，
+        // 而它自己的 stub 世界没有 Unity 类型，所以这里给它们留空实现，让切片的契约不变。
+        private void RestoreCoopStatusLayer(PlayerController player) { }
+        // 既有缺口：`EtgMultiplayerLifecycle.cs:829` 在投影进来的 `RestoreCoopPlayerNative` 里调它，
+        // 而这个切片从没投影过它 —— 在本次改动之前这条切片就已经编译失败。
+        private void ClearCoopGunHideKey(PlayerController player, string key) { }
+        private void RecoverCoopPitFall(PlayerController player) { }
         private string recoveryHandshakeRejectReason = "", linkError = "", error = "";
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();
         private Guid connectionProcessId = Guid.NewGuid(), hostIdentity = Guid.NewGuid(), clientHostTransfer;

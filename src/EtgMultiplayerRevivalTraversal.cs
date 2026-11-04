@@ -59,6 +59,12 @@ namespace EtgMultiplayer
                     .Append(" ghost=").Append(player.IsGhost)
                     .Append(" dead=").Append(player.healthHaver == null || player.healthHaver.IsDead)
                     .Append(" input=").Append(player.CurrentInputState)
+                    // #413：坑致死复活后「有血不能动」的判据是 `m_isFalling` 没清（`PlayerController.cs:1623`
+                    // 的 `if (m_isFalling) return;`）。这三项让下次复现能直接读出来，不必再靠代码路径推断。
+                    .Append(" falling=").Append(player.IsFalling)
+                    .Append(" collideTileMap=").Append(player.specRigidbody != null
+                        ? player.specRigidbody.CollideWithTileMap : false)
+                    .Append(" rollState=").Append(player.CurrentRollState)
                     .Append(" roomSealed=").Append(room.IsSealed)
                     .Append(" nativeUnseal=").Append(room.UnsealConditionsMet())
                     .Append(" localEnemies=").Append(room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear))

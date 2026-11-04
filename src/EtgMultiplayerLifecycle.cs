@@ -38,6 +38,12 @@ namespace EtgMultiplayer
         private static FieldInfo coopHideGunField;
         private static FieldInfo coopHideHandField;
         private static FieldInfo coopOverrideListField;
+        // #413：`CoopResurrectInternal` 复位组里三个没有公开 setter 的字段。
+        private static FieldInfo coopDodgeRollStateField;
+        private static FieldInfo coopDodgeRollDepthField;
+        private static FieldInfo coopLeapInteractablesField;
+        private static FieldInfo coopInterruptingPitRespawnField;
+        private int coopPitRecoveries;
         private static bool coopHideFieldMissingLogged;
         private int coopStrandedHideClears;
         private float coopStrandedHideLogAt;
@@ -832,8 +838,91 @@ namespace EtgMultiplayer
             ValidateCoopNative(validate);
             if (player.spriteAnimator != null) player.spriteAnimator.Stop();
             ValidateCoopNative(validate);
+            // #413：坑致死复活的两段复位（见下面两个方法）。
+            if (heal) RestoreCoopStatusLayer(player);
+            RecoverCoopPitFall(player);
+            ValidateCoopNative(validate);
             if (heal) player.healthHaver.TriggerInvulnerabilityPeriod(2f);
             ValidateCoopNative(validate);
+        }
+
+        // #413 A3：坑致死时 `PitRespawn` 在单机分支（`PlayerController.cs:6130`，判 `IsDead` 就
+        // `yield break`）提前退出，把「清 `m_isFalling`、传回安全格、恢复碰撞、恢复输入」整段跳过
+        // （`:6193/:6197/:6225-6226/:6246`）。本 mod 把致死改成本地倒地，那一刻 `IsDead` 为真
+        // ⇒ 这条分支必定成立 ⇒ 坠落在 UPDATE 的 `if (m_isFalling) return;`（`:1623`）里永久冻结：
+        // 复活后血量有、输入字段是 `AllInput`，但人动不了。
+        // 复位顺序照 `CoopResurrectInternal`（`:2526-2528`、`:2566-2571`）：**先选址传送再清标志**，
+        // 反了会让 `HandlePitChecks` 下一帧原地再 `Fall()` 一次。
+        private void RecoverCoopPitFall(PlayerController player)
+        {
+            if (player == null || !player.IsFalling) return;
+            Dungeonator.RoomHandler room = player.CurrentRoom;
+            Vector3 at = player.transform.position;
+            // 与 `PitRespawn` 同一条选格路径（`:6172-6191`）：优先队友脚下，其次 2x3 地板格。
+            PlayerController teammate = null;
+            try
+            {
+                if (GameManager.HasInstance
+                    && GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER)
+                    teammate = GameManager.Instance.GetOtherPlayer(player);
+            }
+            catch (Exception) { }
+            if (teammate != null && teammate.healthHaver != null && teammate.healthHaver.IsAlive
+                && teammate.CurrentRoom == room)
+                at = teammate.transform.position;
+            else if (room != null)
+            {
+                IntVector2? cell = room.GetNearestAvailableCell(at, new IntVector2(2, 3),
+                    Dungeonator.CellTypes.FLOOR);
+                if (cell.HasValue) at = cell.Value.ToVector2() + new Vector2(0f, 1f);
+                else at = room.GetBestRewardLocation(IntVector2.One).ToVector2();
+            }
+            player.transform.position = new Vector3(at.x, at.y, player.transform.position.z);
+            player.RecoverFromFall();
+            player.specRigidbody.CollideWithTileMap = true;
+            // `ClearDodgeRollState` 与 `m_interruptingPitRespawn` 都不是公开成员，
+            // 复位的正是 `CoopResurrectInternal:2566-2569` 那一组。
+            if (coopDodgeRollStateField == null)
+            {
+                coopDodgeRollStateField = typeof(PlayerController).GetField("m_dodgeRollState",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                coopDodgeRollDepthField = typeof(PlayerController).GetField("m_currentDodgeRollDepth",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                coopLeapInteractablesField = typeof(PlayerController).GetField("m_leapInteractables",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                coopInterruptingPitRespawnField = typeof(PlayerController).GetField("m_interruptingPitRespawn",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+            }
+            if (coopDodgeRollStateField != null)
+                coopDodgeRollStateField.SetValue(player, System.Enum.ToObject(coopDodgeRollStateField.FieldType, 0));
+            if (coopDodgeRollDepthField != null) coopDodgeRollDepthField.SetValue(player, 0);
+            System.Collections.IList leaps = coopLeapInteractablesField != null
+                ? coopLeapInteractablesField.GetValue(player) as System.Collections.IList : null;
+            if (leaps != null) leaps.Clear();
+            player.previousMineCart = null;
+            if (coopInterruptingPitRespawnField != null)
+                coopInterruptingPitRespawnField.SetValue(player, false);
+            player.specRigidbody.Velocity = Vector2.zero;
+            player.specRigidbody.Reinitialize();
+            coopPitRecoveries++;
+        }
+
+        // #413 B1：复活时清状态层。原生把这套挂在 `ResetToFactorySettings`/`CoopResurrectInternal` 上，
+        // 本 mod 的倒地两条链都没走，所以火烧/中毒/诅咒罐/吸血会带着复活继续结算。
+        // 只清**状态**：Curse 属性、被动道具与枪械带来的永久属性、`ownerlessStatModifiers` 整表都不动
+        // （票面已定界：整表清会静默丢掉道具加成）。
+        private void RestoreCoopStatusLayer(PlayerController player)
+        {
+            if (player == null) return;
+            player.IsOnFire = false;
+            player.CurrentFireMeterValue = 0f;
+            player.CurrentPoisonMeterValue = 0f;
+            player.CurrentCurseMeterValue = 0f;
+            player.CurrentDrainMeterValue = 0f;
+            player.CurrentStoneGunTimer = 0f;
+            player.IsFrozen = false;
+            player.IsEthereal = false;
+            player.SetIsStealthed(false, CoopDownInput);
         }
 
         private void ApplyLocalCoopRevival()
