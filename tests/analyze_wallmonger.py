@@ -329,33 +329,30 @@ def cross_peer_audio(authority, client, cycle, problems, summary):
 
 
 def cross_peer_named_vfx(authority, client, cycle, problems, summary):
-    """#91「粒子/材质」跨端：主机调过的每个具名 VFX，客机都要画进自己的池。
+    """#91「粒子/材质」跨端：主机调过的每个具名 VFX，客机都要按同名重放。
 
-    时间不敏感项（比的是「这一格画出来过哪些池、各几次」，不是某一刻的存活数），
-    所以按池名的 `plays`（live 0→正 的累计次数）多重集比，不按帧号配对。
-    两端读法相同：各自的 `AIAnimator.OtherVFX` 池里 `activeInHierarchy` 的个数，
-    从 0 变正才算一次 plays —— 主机是原生生出的，客机是 0xD1 重放生出的。
+    时间不敏感项（比「这一场画过哪些具名 VFX、各几次」，不按帧号配对）。
+    判据建在**调用点**而不是池的存活读数：`AIAnimator.Update` 每帧
+    `vfxPool.RemoveDespawnedVfx()`（`decompiled/AIAnimator.cs:436-439`），放完即回收的特效
+    在下一次采样前就离开 `m_spawnedObjects`（#87 窗口 `native87pv4` 主机 4 次调用、池 `maxTracked` 全程 0）。
+    主机那侧是原生命中，客机那侧是 0xD1 重放（`ReplayEnemyVfx` 里同样调 `animator.PlayVfx`）。
     """
     if not any(c.get("group") == "namedVfx" for c in (authority.get("checks") or [])):
         return  # 这一窗没装 VFX 量具（旧收据），不伪造跨端结论
-    a_pools = {str(p.get("name")): p for p in ((authority.get("namedVfx") or {}).get("hostPools") or [])}
-    b_pools = {str(p.get("name")): p for p in ((client.get("namedVfx") or {}).get("clientPools") or [])}
-    a_plays = Counter()
-    for name, row in a_pools.items():
-        plays = int(row.get("plays") or 0)
-        if plays > 0:
-            a_plays[name] = plays
-    if not a_plays:
-        return  # 主机本窗没画过具名 VFX：这一格没有可比对的对象，不伪造结论
-    missing = []
-    for name, plays in sorted(a_plays.items()):
-        got = int((b_pools.get(name) or {}).get("plays") or 0)
-        summary["crossPeerVfx" + name] = "host=%d client=%d" % (plays, got)
-        if got <= 0:
-            missing.append("%s(host=%d client=%d)" % (name, plays, got))
+    a_vfx, b_vfx = authority.get("namedVfx") or {}, client.get("namedVfx") or {}
+
+    def counts(section):
+        return dict((str(k), int(v)) for k, v in (section.get("vfxCallCounts") or {}).items()
+                    if not str(k).startswith("$") and int(v) > 0)
+
+    a_calls, b_calls = counts(a_vfx), counts(b_vfx)
+    if not a_calls:
+        return  # 主机本窗没调过具名 VFX：这一格没有可比对的对象，不伪造结论
+    missing = sorted(name for name in a_calls if b_calls.get(name, 0) <= 0)
+    summary["crossPeerVfx"] = "A=%s B=%s" % (sorted(a_calls.items()), sorted(b_calls.items()))
     if missing:
         problems.append("FAIL_NATIVE(cross-peer-named-vfx) cycle=%s missing=%s A=%s B=%s"
-                        % (cycle, missing[:8], sorted(a_pools), sorted(b_pools)))
+                        % (cycle, missing[:8], sorted(a_calls.items()), sorted(b_calls.items())))
 
 
 def cross_peer_death_parts(authority, client, cycle, problems, summary):
@@ -838,9 +835,12 @@ def self_test():
     def client_pool_empty(receipt):
         receipt["namedVfx"]["clientPools"] = [{"name": "pound_vfx", "samples": 600, "plays": 0,
                                                "stops": 0, "maxLive": 0, "firstLiveFrame": -1}]
-    # 客机池空 = 主机那次调用没画到客机 ⇒ 跨端缺口，必须红。旧基线里这条是 PASS，
+        # 跨端判据读调用计数：客机池空且一次也没重放，才是真缺口。
+        receipt["namedVfx"]["vfxCallCounts"] = {}
+        receipt["namedVfx"]["vfxCalls"] = 0
+    # 客机一次都没重放主机那次调用 ⇒ 跨端缺口，必须红。旧基线里这条是 PASS，
     # 因为那时产品对 Boss 整条通道 `skip="boss"`；#368 放开后它才是真缺陷。
-    cases.append(("client-vfx-pool-empty-is-a-gap", run(mutate_b=client_pool_empty),
+    cases.append(("client-vfx-call-missing-is-a-gap", run(mutate_b=client_pool_empty),
                   ("FAIL_NATIVE", 1)))
     failures = []
     for name, observed, expected in cases:

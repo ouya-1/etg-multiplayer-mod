@@ -70,31 +70,51 @@ A 10:01:07.165 tx …   B 10:01:07.195 replay … lat=31ms late=0
 
 ## 五、判据
 
-1. **客机 `namedVfx`**（夹具）：从「只判量具装上」改为判**客机自己的池从 0 变正**
-   （`BossPresentationWallmongerVfxPlays(pools) > 0`）。旧写法是给已知缺口发通行证。
-2. **跨端 `cross_peer_named_vfx`**（`tests/analyze_wallmonger.py`）：主机 `hostPools` 里
-   每个 `plays>0` 的池名，客机 `clientPools` 同名也必须 `plays>0`。时间不敏感项
-   （比「画出来过哪些池、各几次」，不按帧号配对）。
-3. `--self-test` 20 项控制全过；原来那条 `client-vfx-pool-empty-is-reading-only`
-   改成 `client-vfx-pool-empty-is-a-gap`（旧基线是「产品整条通道没有」，现在它才是真缺口）。
+判据建在**调用点**，不建在池的存活读数上。原因有实测：`AIAnimator.Update` 每帧调
+`vfxPool.RemoveDespawnedVfx()`（`decompiled/AIAnimator.cs:436-439`），放完即回收的特效
+在下一次采样前就离开 `m_spawnedObjects`。Mine Flayer 窗 `native87vfxch` 里主机 `PlayVfx`
+4 次、三个池 `maxLive`/`maxTracked` **全程 0**；Wallmonger 的 `pound_vfx` 只是恰好活得比
+一帧久才读得到。所以判据用 `vfxCallCounts`（同名调用次数），池读数照发但只作读数。
 
-窗口结果：
+1. **跨端 `cross_peer_named_vfx`**（`tests/analyze_wallmonger.py`）：主机 `vfxCallCounts` 里
+   每个 `>0` 的名字，客机同名也要 `>0`。时间不敏感项（比「画过哪些具名 VFX」，不按帧号配对）。
+2. **#87** `analyze_mineflayer.py` 新增同一条 `client replayed every named VFX the authority played`。
+3. **客机夹具判据**（Wallmonger）不再只判量具装上，改为「量具装上且客机确有重放」。
+4. `--self-test`：Wallmonger 20 项、Mine Flayer 12 项全过；原来「客机池空算 reading-only」
+   的控制改成「客机一次没重放就是缺口」，必须红。
+
+判据能分得开：修复前窗口 `native87pv4` 现在**红**（`client=[] missing=[bong,poof,shoot]`），
+修复后 `native87vfxch` **绿**（两端 `poof×2 bong×1 shoot×1`）。
+
+### 两个窗口的读数
+
+Wallmonger（`native91vfxch-20261104`）：
 
 ```
 PASS_OFFLINE checks=55 failed=0 incomplete=0
-crossPeerVfxpound_vfx = host=2 client=2
+crossPeerVfx = A=[('pound_vfx', 2)] B=[('pound_vfx', 2)]
 crossPeerAudio = multiset A=22 B=22
 crossPeerDeath  eyes 5/5 shared 5, oil 12/12 shared 12
 ```
 
+Mine Flayer（`native87vfxch-20261104`，三个池第一次进跨端判据）：
+
+```
+PASS_NATIVE checks=60 failed=0
+A: calls=4  poof=2 bong=1 shoot=1    pools maxLive/maxTracked 全 0
+B: calls=4  poof=2 bong=1 shoot=1    pools maxLive/maxTracked 全 0
+产品 trace B: replay poof×2 bong×1 shoot×1，unresolved=0 gone=0 failed=0
+```
+
 ## 六、边界
 
-- 这次只证明 **Wallmonger 战斗期**的 `pound_vfx` 两端一致。Mine Flayer / Dragun / Rat /
-  MetalGearRat 的池**没有**在本窗出现，它们的格仍要各自的窗口。
+- 这次证明 **Wallmonger 战斗期**的 `pound_vfx` 与 **Mine Flayer 的 `poof`/`bong`/`shoot`**
+  两端一致。Dragun / Rat / MetalGearRat 的池**没有**在本轮任何窗口出现，它们的格仍要各自开窗。
 - Meduzi 的整 GUID 排除是**新的行为约束**：它的具名 VFX 只走自己的 0xAD/专用通道。
   本窗没有 Meduzi，这条排除未在原生窗验证（静态依据是它的通道转发任意名字）。
 - `GunNut_Spectre` 是唯一 `ForceKillVfxOnPreDeath=true` 的敌人，它的 predeath `DestroyAll`
   现在会经 0xD1 到客机——这是**新上线的行为**，本窗未覆盖。
 - 清理：删 `build/_wm91compile`、`_wm91compile2`（各 65 MB）、`native91audiofix4-20261104`
-  与 `native91vfx3-20261104`（各 52 MB）；保留 `native91vfxch-20261104`（53 MB，本轮新读数）
-  与 `native91audiofix5-20261104`（52 MB，修复前对照）。
+  与 `native91vfx3-20261104`（各 52 MB）；保留 `native91vfxch-20261104`、`native87vfxch-20261104`
+  （本轮新读数）、`native87pv4-20261107-021500`（修复前对照，跨端判据在它上面是红的）
+  与 `native91audiofix5-20261104`（修复前的音效窗）。

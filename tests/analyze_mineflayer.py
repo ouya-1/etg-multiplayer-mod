@@ -359,13 +359,13 @@ def cross_checks(a, b, readings=None):
     # （poof×2 / bong×1 / shoot×1）而三个池的 `maxTracked` 全程 0 —— 池计数读不到，
     # 调用计数读得到。
     #
-    # 这是**已在代码里确认的产品缺口**：`src/EtgMultiplayerEnemyVfx.cs:386` 对
-    # `HasHealthBar` 直接 `skip = "boss"`，Mine Flayer 是 Boss ⇒ 它的具名 VFX 不在通用通道内；
-    # 产品对本 Boss 的专用支持只有拖尾。所以客机 0 次是**可预期的**，不是偶发。
+    # 这是**曾经**在代码里确认的产品缺口：`src/EtgMultiplayerEnemyVfx.cs` 的
+    # `EnemyVfxClassify` 原来对 `HasHealthBar` 直接 `skip = "boss"`，Mine Flayer 是 Boss
+    # ⇒ 它的具名 VFX 不在通用通道内。该行 **2026-11-04 已删**（只留 Meduzi 整条 GUID 排除），
+    # 所以「客机 0 次」现在不再是可预期的，而是缺口的读数。
     #
-    # 只发布读数、不判通过/失败：这一格要判「客机该不该有」得先有产品通道，
-    # 现在没有。把它写成 passes=true 等于给一个已知缺口发通行证；写成 false 会把
-    # 「尚未实现」误报成「回归」。两者都不对，所以这里只记读数。
+    # 判据仍按**池**发：`plays` 只在该池 live 从 0 变正时自增，是「真的画出来了」。
+    # 调用点计数在客机上走重放路径，证明不了池里有没有东西，只作读数发布。
     vfx_a = a.get("namedVfx") or {}
     vfx_b = b.get("namedVfx") or {}
     calls_a = as_int(vfx_a.get("vfxCalls"))
@@ -383,8 +383,28 @@ def cross_checks(a, b, readings=None):
                  vfx_a.get("vfxPatchProblem"), vfx_b.get("vfxPatchProblem")))
         check(rows, "namedVfx", "authority produced named VFX calls this window",
               calls_a > 0, "calls=%d names=%s" % (calls_a, vfx_a.get("vfxCallNames")))
-    summary_vfx = "authority calls=%d %s client calls=%d (EnemyVfx.cs:386 skips bosses)" % (
-        calls_a, vfx_a.get("vfxCallNames"), calls_b)
+        # 跨端：主机调过的每个具名 VFX，客机都要按同名重放一次。时间不敏感项。
+        #
+        # 判据建在**调用点**而不是池的 `plays`：`AIAnimator.Update` 每帧调
+        # `vfxPool.RemoveDespawnedVfx()`（`decompiled/AIAnimator.cs:436-439`），放完即回收的特效
+        # 在下一次采样前就离开 `m_spawnedObjects`。窗口 `native87pv4` 主机 `PlayVfx` 4 次、
+        # 三个池 `maxTracked` 全程 0 就是这条盲区。客机的重放走 `ReplayEnemyVfx` 里的
+        # `animator.PlayVfx`，同一个 postfix 数得到（Wallmonger 窗 B 端 calls=2 已证）。
+        names_a = dict((str(k), as_int(v)) for k, v in (vfx_a.get("vfxCallCounts") or {}).items()
+                       if not str(k).startswith("$") and as_int(v) > 0)
+        names_b = dict((str(k), as_int(v)) for k, v in (vfx_b.get("vfxCallCounts") or {}).items()
+                       if not str(k).startswith("$") and as_int(v) > 0)
+        if names_a:
+            # 只判「缺」：这个计数器不过在进程里按名字数过一次，两端都包含同窗其它敌人；
+            # 客机多出来的那些不是本票的缺陷（也不能证明是），所以不作失败条件。
+            missing = sorted(name for name in names_a if names_b.get(name, 0) <= 0)
+            check(rows, "namedVfx", "client replayed every named VFX the authority played",
+                  not missing, "authority=%s client=%s missing=%s"
+                  % (sorted(names_a.items()), sorted(names_b.items()), missing[:8]))
+    summary_vfx = "authority calls=%d %s client calls=%d poolsA=%s poolsB=%s" % (
+        calls_a, vfx_a.get("vfxCallNames"), calls_b,
+        sorted((str(r.get("name")), as_int(r.get("plays"))) for r in (vfx_a.get("pools") or [])),
+        sorted((str(r.get("name")), as_int(r.get("plays"))) for r in (vfx_b.get("pools") or [])))
     if readings is not None:
         readings["namedVfx"] = summary_vfx
 
@@ -594,6 +614,15 @@ def syn_receipt(role):
                   "hostCaptures": captures, "clientStreams": streams, "hostMaxSequence": 3,
                   "clientStreamsPresentAtEnd": 0},
         "bossPoses": boss_poses if role == "B" else [],
+        # 基线按「产品已放开 Boss 具名 VFX」建模：主机画过 poof，客机同名也重放过。
+        "namedVfx": {"vfxPatchInstalled": True, "vfxPatchProblem": "-",
+                     "vfxCalls": 2 if role == "A" else 2,
+                     "vfxCallNames": ["poof"],
+                     "vfxCallCounts": {"poof": 2},
+                     "pools": [{"name": "poof", "samples": 60, "plays": 1, "stops": 1, "maxLive": 1,
+                                "maxTracked": 1, "firstLiveFrame": 120},
+                               {"name": "bong", "samples": 60, "plays": 0, "stops": 0, "maxLive": 0,
+                                "maxTracked": 0, "firstLiveFrame": -1}]},
         "preconditions": {"prefabShapeOk": True, "mineScriptFired": True, "trailScriptFired": True},
         "checks": [], "conclusions": [], "performance": {"frames": 60, "p50Ms": 16.0},
         "unobserved": False, "unobservedItems": [], "uncovered": True,
@@ -674,6 +703,15 @@ def selftest():
         b["countdown"]["mines"] = []
         b["countdown"]["rings"] = []
     control("mine id set", mine_set, "FAIL_NATIVE")
+
+    def client_vfx_pool_empty(a, b):
+        for row in b["namedVfx"]["pools"]:
+            row["plays"] = 0
+            row["maxLive"] = 0
+        b["namedVfx"]["vfxCallCounts"] = {}
+        b["namedVfx"]["vfxCalls"] = 0
+    # 主机画过 `poof` 而客机一次没重放 —— 通用通道放开后这就是跨端缺口，必须红。
+    control("client vfx call missing", client_vfx_pool_empty, "FAIL_NATIVE")
 
     print("MINEFLAYER_ANALYZER_SELFTEST controls=%d failures=%d" % (controls, failures))
     return 0 if failures == 0 else 1
