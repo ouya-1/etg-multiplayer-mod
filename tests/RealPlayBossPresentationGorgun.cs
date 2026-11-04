@@ -234,6 +234,14 @@ public sealed partial class RealPlayProbe
     // #84 N2「身体动画 / N5 枪口残留」：原版 `SpinAttackBehavior` 的一次完整转圈。
     // 这一格此前一直缺证，原因是夹具从不驱动它，`spin_vfx` 池对象根本不会产生。
     private SpinAttackBehavior bossPresentationGorgunSpin;
+    // #84 N2「三方向」：`MeduziUziFireLeft/Right/Down` 各自逐帧 `SampleAnimation` 骨架位姿。
+    // 产品按动画对象名判方向（`src/EtgMultiplayerMeduziAnimation.cs:89`），客机用同一 clip 重放
+    // （`:206-230`）。此前夹具从未驱动过这三个方向，所以两端的逐位对比一直没有采样点。
+    private bool bossPresentationGorgunUziStarted;
+    private string bossPresentationGorgunUziProblem;
+    private readonly List<string> bossPresentationGorgunUziDirectionRows = new List<string>();
+    private readonly Dictionary<string, List<float>> bossPresentationGorgunUziSamplesByDirection =
+        new Dictionary<string, List<float>>();
     private bool bossPresentationGorgunSpinStarted, bossPresentationGorgunSpinFinished, bossPresentationGorgunSpinContinuous;
     private int bossPresentationGorgunSpinFrames, bossPresentationGorgunSpinUpdateCalls, bossPresentationGorgunSpinProblemFrames;
     private int bossPresentationGorgunSpinStartFrame = -1, bossPresentationGorgunSpinEndFrame = -1;
@@ -374,6 +382,35 @@ public sealed partial class RealPlayProbe
             Log("GORGUN presentation audio hook installed");
         }
         catch (Exception error) { Log("GORGUN presentation audio hook failed: " + error); }
+        // #84 N2「三方向」：数 `AnimationClip.SampleAnimation` 真的被调用了多少次，按**动画对象名**
+        // 归到三个方向。产品自己的捕获钩子就挂在同一处（`src/EtgMultiplayerMeduziAnimation.cs:84-94`），
+        // 所以这是同源读数，而不是夹具另算一套。只数、不改。
+        try
+        {
+            MethodInfo sample = AccessTools.Method(typeof(AnimationClip), "SampleAnimation",
+                new Type[] { typeof(GameObject), typeof(float) });
+            if (sample != null)
+            {
+                observation.Patch(sample,
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "BossPresentationGorgunUziSamplePostfix"));
+                Log("GORGUN presentation uzi sample hook installed");
+            }
+            else Log("GORGUN presentation uzi sample hook missing");
+        }
+        catch (Exception error) { Log("GORGUN presentation uzi sample hook failed: " + error); }
+    }
+
+    // 三个方向各数一次。动画对象名就是方向判据（产品同一行：`__instance.name == "MeduziFireLeft"`）。
+    public static void BossPresentationGorgunUziSamplePostfix(UnityEngine.Object __instance, float time)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || !probe.BossPresentationGorgunMode || !probe.bossPresentationGorgunRunning) return;
+        string name = __instance == null ? null : __instance.name;
+        if (string.IsNullOrEmpty(name)) return;
+        if (name != "MeduziFireLeft" && name != "MeduziFireRight" && name != "MeduziFireDown") return;
+        if (!probe.bossPresentationGorgunUziSamplesByDirection.ContainsKey(name))
+            probe.bossPresentationGorgunUziSamplesByDirection[name] = new List<float>();
+        probe.bossPresentationGorgunUziSamplesByDirection[name].Add(time);
     }
 
     // 音乐起停：只记"这一场 boss 战"的那一次。`source` 是发起切换的 GameObject——
@@ -1863,10 +1900,11 @@ public sealed partial class RealPlayProbe
         if (stage == "crawl") return 2;
         if (stage == "stone") return 3;
         if (stage == "spin") return 4;
-        if (stage == "scream") return 5;
-        if (stage == "death") return 6;
-        if (stage == "shatter") return 7;
-        return 8;
+        if (stage == "uzi") return 5;
+        if (stage == "scream") return 6;
+        if (stage == "death") return 7;
+        if (stage == "shatter") return 8;
+        return 9;
     }
 
     private void BossPresentationGorgunSampleChildren()
@@ -2471,6 +2509,9 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunEnterStage("spin");
             if (role == "A") yield return BossPresentationGorgunSpinStage();
             yield return Barrier("gorgun-spin-done");
+            BossPresentationGorgunEnterStage("uzi");
+            if (role == "A") yield return BossPresentationGorgunUziStage();
+            yield return Barrier("gorgun-uzi-done");
             BossPresentationGorgunEnterStage("scream");
             if (role == "A") yield return BossPresentationGorgunScreamStage();
             yield return Barrier("gorgun-scream-done");
@@ -2552,6 +2593,88 @@ public sealed partial class RealPlayProbe
     // `BulletScriptSource`，把 `BulletScript` 指向原版脚本类型本身，`BulletManager` 指向
     // 这具 boss 自己的 bank，然后 `Initialize()`。**不新写弹幕、不改时序、不改伤害**：
     // 原版 `Top()` 里的 Wait(95)/Wait(45) 是它自己跑的。
+    // #84 N2「同候选三方向」：`MeduziFireLeft/Right/Down` 的 `SampleAnimation` 骨架位姿。
+    //
+    // 原版三个方向是三个 `BulletScript` 子类（`decompiled/MeduziUziFireLeft/Right/Down.cs`），
+    // 它们只覆写 `UnityAnimationName`，`Top()` 在**基类**里逐帧
+    // `clip.SampleAnimation(animation.gameObject, i/60f)`（`MeduziUziFire1.cs:13-24`）。
+    // 所以驱动方式与 Scream2 完全同构：用真实 `BulletScriptSource` 指向原版脚本类型本身，
+    // 让它自己跑完 60 帧。**不新写弹幕、不改时序、不改伤害**。
+    //
+    // 采样点就是产品自己的捕获钩子所在处：`AnimationClip.SampleAnimation` 被调用时，
+    // `MeduziUnityAnimationSamplePostfix` 按**动画对象名**判方向并回传
+    // （`src/EtgMultiplayerMeduziAnimation.cs:84-94`）。夹具这边只做只读记录：每个方向
+    // 有没有被驱动到、采到多少帧位姿、以及最后一次的时间参数。
+    private IEnumerator BossPresentationGorgunUziStage()
+    {
+        bossPresentationGorgunUziStarted = true;
+        AIActor actor = bossPresentationGorgunActor;
+        if (actor == null || actor.bulletBank == null)
+        {
+            bossPresentationGorgunUziProblem = "no actor or bullet bank";
+            yield break;
+        }
+        if (!GameManager.HasInstance || GameManager.Instance.PrimaryPlayer == null
+            || GameManager.Instance.PrimaryPlayer.specRigidbody == null)
+        {
+            bossPresentationGorgunUziProblem = "no primary player rigidbody";
+            yield break;
+        }
+        Animation animation = actor.bulletBank.GetUnityAnimation();
+        if (animation == null)
+        {
+            bossPresentationGorgunUziProblem = "bullet bank has no unity animation";
+            yield break;
+        }
+        Type[] directions = new Type[] { typeof(MeduziUziFireLeft), typeof(MeduziUziFireRight), typeof(MeduziUziFireDown) };
+        string[] names = new string[] { "MeduziFireLeft", "MeduziFireRight", "MeduziFireDown" };
+        for (int i = 0; i < directions.Length; i++)
+        {
+            // 先确认这一方向的 clip 真的在这具 boss 的动画上：没有就不是产品缺陷，是这具 prefab 不产出它。
+            AnimationClip clip = animation.GetClip(names[i]);
+            if (clip == null)
+            {
+                bossPresentationGorgunUziDirectionRows.Add(names[i] + ":noclip");
+                continue;
+            }
+            GameObject host = new GameObject("etgm-meduzi-uzi-" + names[i]);
+            BulletScriptSource source = host.AddComponent<BulletScriptSource>();
+            source.BulletManager = actor.bulletBank;
+            source.BulletScript = new BulletScriptSelector { scriptTypeName = directions[i].AssemblyQualifiedName };
+            int before = BossPresentationGorgunUziSampleCount(names[i]);
+            try { source.Initialize(); }
+            catch (Exception error)
+            {
+                bossPresentationGorgunUziDirectionRows.Add(names[i] + ":init-threw:" + error.Message);
+                UnityEngine.Object.Destroy(host);
+                continue;
+            }
+            // 原版 `Top()` 自己跑 60 帧（每帧 `Wait(1)`）。
+            float deadline = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < deadline && host != null) yield return null;
+            UnityEngine.Object.Destroy(host);
+            bossPresentationGorgunUziDirectionRows.Add(names[i] + ":clip=" + clip.name
+                + ":samples=" + (BossPresentationGorgunUziSampleCount(names[i]) - before));
+            yield return null;
+        }
+    }
+
+    // 只数产品同源的那一刻（`AnimationClip.SampleAnimation` 被调用）。
+    private int BossPresentationGorgunUziSampleCount(string directionName)
+    {
+        List<float> times;
+        return bossPresentationGorgunUziSamplesByDirection.TryGetValue(directionName, out times)
+            ? times.Count : 0;
+    }
+
+    private List<string> BossPresentationGorgunUziSampleCounts()
+    {
+        List<string> rows = new List<string>();
+        foreach (string name in new string[] { "MeduziFireLeft", "MeduziFireRight", "MeduziFireDown" })
+            rows.Add(name + "=" + BossPresentationGorgunUziSampleCount(name));
+        return rows;
+    }
+
     private IEnumerator BossPresentationGorgunScreamStage()
     {
         bossPresentationGorgunScreamStarted = true;
@@ -3492,6 +3615,11 @@ public sealed partial class RealPlayProbe
                 "uvOffsetMax", bossPresentationGorgunUvOffsetMax,
                 // #84 N2「UV」：这一格是否真的把原版 Scream2 跑起来了。
                 "screamStarted", bossPresentationGorgunScreamStarted,
+                // #84 N2「三方向」：`MeduziUziFireLeft/Right/Down` 的驱动与位姿采样。
+                "uziStarted", bossPresentationGorgunUziStarted,
+                "uziDirections", new List<string>(bossPresentationGorgunUziDirectionRows),
+                "uziSampleCounts", BossPresentationGorgunUziSampleCounts(),
+                "uziProblem", bossPresentationGorgunUziProblem ?? "-",
                 "screamInitialized", bossPresentationGorgunScreamInitialized,
                 "screamClipFrames", bossPresentationGorgunScreamClipFrames,
                 "screamProblem", bossPresentationGorgunScreamProblem ?? "-",
