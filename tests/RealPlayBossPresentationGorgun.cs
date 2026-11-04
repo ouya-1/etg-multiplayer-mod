@@ -891,6 +891,11 @@ public sealed partial class RealPlayProbe
                 bossPresentationGorgunInputOverrideSeen = true;
         }
         catch (Exception) { }
+        // #84 N5「遗留循环」：停曲后每帧问一次引擎「这具身上还在播什么」。
+        // 放在这里而不是 `SampleExitCycle`：那个出口只有 room 流程的两条协程调，
+        // arena 流程一次都到不了（窗口 native84loops 里 46 项全过、`postStopIdReads` 却是 0，
+        // 就是这根线根本没接上）。本方法是 A/B 两端逐帧都走的唯一出口。
+        BossPresentationGorgunSamplePlayingIds();
     }
 
     // 一次采样点要问的两个问题，用的都是"这一场 boss 是谁"这个唯一身份。
@@ -1195,9 +1200,6 @@ public sealed partial class RealPlayProbe
             if (root != null && root.BossHealthBarVisible) bossPresentationGorgunExitBarVisibleFrames++;
         }
         catch (Exception) { }
-        // #84 N5「遗留循环」：停曲后每帧问一次引擎「这具身上还在播什么」。
-        // 放在同一个出口，主机/客机、arena/真 boss 房四处调用点都覆盖到。
-        BossPresentationGorgunSamplePlayingIds();
     }
 
     private static bool BossPresentationGorgunBarVisibleNow()
@@ -1223,19 +1225,41 @@ public sealed partial class RealPlayProbe
         try
         {
             uint count = BossPresentationGorgunPlayingIdCapacity;
-            uint[] ids = new uint[BossPresentationGorgunPlayingIdCapacity];
+            uint[] ids = bossPresentationGorgunPlayingIds;
             AKRESULT result = AkSoundEngine.GetPlayingIDsFromGameObject(actor.gameObject, ref count, ids);
             if (result != AKRESULT.AK_Success) return;
+            // 只有查询成功才记「看过这一帧」：失败返回的 count 不可信，算进去会把
+            // 「量具停了」伪装成「事件停了」。
+            bossPresentationGorgunPostStopLastReadFrame = Time.frameCount;
             if (count > bossPresentationGorgunPostStopMaxIds) bossPresentationGorgunPostStopMaxIds = (int)count;
             for (int i = 0; i < count && i < ids.Length; i++)
             {
                 uint eventId = AkSoundEngine.GetEventIDFromPlayingID(ids[i]);
                 if (!bossPresentationGorgunPostStopEventIds.Contains(eventId))
+                {
                     bossPresentationGorgunPostStopEventIds.Add(eventId);
+                    bossPresentationGorgunPostStopEventFirst[eventId] = Time.frameCount;
+                }
+                bossPresentationGorgunPostStopEventLast[eventId] = Time.frameCount;
                 bossPresentationGorgunPostStopPlayingFrames++;
             }
         }
         catch (Exception) { }
+    }
+
+    // 停曲后每个仍在播的事件 id 的存活跨度（首帧、末帧、帧数）。有界的字典副本，只读。
+    private List<Dictionary<string, object>> BossPresentationGorgunPostStopSpans()
+    {
+        List<Dictionary<string, object>> spans = new List<Dictionary<string, object>>();
+        for (int i = 0; i < bossPresentationGorgunPostStopEventIds.Count; i++)
+        {
+            uint id = bossPresentationGorgunPostStopEventIds[i];
+            int first, last;
+            bossPresentationGorgunPostStopEventFirst.TryGetValue(id, out first);
+            if (!bossPresentationGorgunPostStopEventLast.TryGetValue(id, out last)) last = first;
+            spans.Add(ChancebulonObject("eventId", id, "firstFrame", first, "lastFrame", last, "frames", last - first + 1));
+        }
+        return spans;
     }
 
     private void BossPresentationGorgunUnwatchRoomClear()
@@ -1315,8 +1339,17 @@ public sealed partial class RealPlayProbe
     // #84 N5「遗留循环」：停曲之后引擎侧还在这具 boss 身上播放的实例。
     // 这是唯一能看见「早就开始、一直没停」的循环的量具（`PostEvent` 看不见它）。
     private const uint BossPresentationGorgunPlayingIdCapacity = 32;
+    // 逐帧采样，缓冲提到字段上，避免停曲后每帧都新建数组。
+    private readonly uint[] bossPresentationGorgunPlayingIds = new uint[BossPresentationGorgunPlayingIdCapacity];
     private int bossPresentationGorgunPostStopIdReads, bossPresentationGorgunPostStopMaxIds, bossPresentationGorgunPostStopPlayingFrames;
+    // 最后一次真的问到引擎的帧。没有它，「某个事件最后一帧」和「量具最后一帧」分不开：
+    // 前者是事件停了，后者只是没再看。判「停没停」必须比这两个数。
+    private int bossPresentationGorgunPostStopLastReadFrame = -1;
     private readonly List<uint> bossPresentationGorgunPostStopEventIds = new List<uint>();
+    // 每个事件 id 在停曲后第一次/最后一次被看见的帧。只有「有没有出现过」不够：
+    // 持续 1 帧和持续整个窗口是相反结论，必须能分开。
+    private readonly Dictionary<uint, int> bossPresentationGorgunPostStopEventFirst = new Dictionary<uint, int>();
+    private readonly Dictionary<uint, int> bossPresentationGorgunPostStopEventLast = new Dictionary<uint, int>();
     private bool bossPresentationGorgunExitCameraReleased;
     // N5「环境/灯光/后处理复原」：房间后处理开关的实测值。
     private int bossPresentationGorgunEnvReads, bossPresentationGorgunEnvMultiplierOffLevel, bossPresentationGorgunEnvAmbientReads;
@@ -2959,7 +2992,9 @@ public sealed partial class RealPlayProbe
                 "postStopIdReads", bossPresentationGorgunPostStopIdReads,
                 "postStopMaxIds", bossPresentationGorgunPostStopMaxIds,
                 "postStopPlayingFrames", bossPresentationGorgunPostStopPlayingFrames,
-                "postStopEventIds", new List<uint>(bossPresentationGorgunPostStopEventIds));
+                "postStopEventIds", new List<uint>(bossPresentationGorgunPostStopEventIds),
+                "postStopEventSpans", BossPresentationGorgunPostStopSpans(),
+                "postStopLastReadFrame", bossPresentationGorgunPostStopLastReadFrame);
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);
