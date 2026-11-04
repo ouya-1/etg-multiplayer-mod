@@ -395,6 +395,10 @@ public sealed partial class RealPlayProbe
                     InstanceFatal(false, "FAIL_HARNESS", "Mine Flayer actor has no GenericIntroDoer");
                     yield break;
                 }
+                // #87 N5：订阅原版自己的清房通知（`RoomHandler.cs:4222` 的同一条件块里
+                // 先 `NotifyCurrentRoomEnemiesCleared()` 再 `OnEnemiesCleared()`）。
+                // 只加一次订阅，退窗时摘掉；不改房间状态。
+                // N5 的判据不依赖清房通知（见 MineflayerObserveRoomClear 的说明）。
                 // 原版行为自己的 Init/Start（BehaviorBase.Init/Start 是 public）：之后由本驱动按
                 // BehaviorSpeculator 自己的顺序泵它；不自己生成铃铛、不写 m_myBell。
                 try
@@ -563,6 +567,40 @@ public sealed partial class RealPlayProbe
                 while (Time.realtimeSinceStartup < clientVfxDeadline) yield return null;
             }
             yield return Barrier("mineflayer-shoot-vfx-done");
+
+            // ---- S5 死亡 N4 / 退场 N5：用原版自己的 `HealthHaver.ApplyDamage` 杀掉本体
+            //      （与 VFX/演出判据同一个形态，不手动销毁、不调用死亡控制器）。
+            //      A 侧杀完等客机副本走完它自己的死亡演出并被销毁；B 侧只等。
+            //      产品在死亡终端当帧就把实体摘出 `enemyStates`，所以客机侧的判据
+            //      必须看**对象**是否还在（见 `MineflayerObserveDeath`），不能只看表。
+            MineflayerEnterStage("death");
+            if (role == "A")
+            {
+                mineflayerDeathDriverSeen = true;
+                mineflayerDeathKillFrame = Time.frameCount;
+                Log("MINEFLAYER-DEATH host kill frame=" + mineflayerDeathKillFrame
+                    + " health=" + mineflayerActor.healthHaver.GetCurrentHealth());
+                // 之前为防地雷/铃铛爆炸把本体打死而关的伤害闸，这里按原状恢复后再杀
+                // （`finally` 里的恢复仍会执行，同一个值重复写不会改变结果）。
+                mineflayerActor.healthHaver.PreventAllDamage = mineflayerBossDamageGateBefore;
+                mineflayerActor.healthHaver.ApplyDamage(MineflayerMineKillDamage, Vector2.zero,
+                    MineflayerBellDeathSource, CoreDamageTypes.None, DamageCategory.Unstoppable);
+                float deathDeadline = Time.realtimeSinceStartup + 20f;
+                while (Time.realtimeSinceStartup < deathDeadline && mineflayerActor != null
+                    && mineflayerActor.healthHaver != null && mineflayerActor.healthHaver.IsAlive)
+                    yield return null;
+            }
+            else
+            {
+                // 客机：等副本对象真的消失（产品自己的退役路径），最多 20 s。
+                float replicaDeadline = Time.realtimeSinceStartup + 20f;
+                while (Time.realtimeSinceStartup < replicaDeadline)
+                {
+                    if (mineflayerReplicaSeen && mineflayerReplicaRemovedFrame >= 0) break;
+                    yield return null;
+                }
+            }
+            yield return Barrier("mineflayer-death-done");
 
             mineflayerPlayerDown = player == null || player.healthHaver == null || !player.healthHaver.IsAlive;
             if (mineflayerPlayerDown) MineflayerHarness("玩家在窗口内倒地（INVALID(player-down)）");

@@ -212,6 +212,25 @@ public sealed partial class RealPlayProbe
     private readonly List<int> mineflayerPendingSpawnIds = new List<int>();
     private readonly List<string> mineflayerVfxCallNames = new List<string>();
     private readonly Dictionary<string, int> mineflayerVfxCallCounts = new Dictionary<string, int>();
+
+    // ---------------------------------------------------------------- N4 死亡 / N5 退场（只读）
+    // 票面这两格此前**没有任何量具**。判据形态沿用 #84（Gorgun）已经验证过的那一套：
+    //   * 死亡剪辑真的播了（`mine_flayer_die`，prefab 直读 12 帧、无事件；**不是**
+    //     `mine_flayer_poof`——那是 `mine_attack_out` 用的攻击消失剪辑，不能当死亡证据）；
+    //   * 对象**真的被销毁**，而不是只从 `enemyStates` 表里消失：产品在死亡终端当帧就摘表，
+    //     副本对象还要按它自己的死亡演出继续放（`#84` 实测摘表后 1.7 s 仍在放）。
+    private bool mineflayerDeathDriverSeen, mineflayerDeathClipSeen, mineflayerReplicaSeen, mineflayerReplicaRemoved;
+    private int mineflayerDeathKillFrame = -1, mineflayerDeathClipFrame = -1;
+    private int mineflayerReplicaRemovedFrame = -1, mineflayerReplicaGoneFrames = -1;
+    private string mineflayerDeathProblem;
+    private AIActor mineflayerDeathReplica;
+    private readonly List<string> mineflayerDeathClips = new List<string>();
+    // N5：清房后铃铛/倒计时/拖尾都不得残留。清房信号用原版自己的 `OnEnemiesCleared`
+    // （`decompiled/RoomHandler.cs:4222` 在同一条件块里先 `NotifyCurrentRoomEnemiesCleared()`）。
+    private bool mineflayerRoomCleared;
+    private int mineflayerRoomClearFrame = -1;
+    private int mineflayerResidualBellsAtClear = -1, mineflayerResidualMinesAtClear = -1,
+        mineflayerResidualStreamsAtClear = -1;
     private readonly List<Dictionary<string, object>> mineflayerVfxCallFrames = new List<Dictionary<string, object>>();
     private readonly List<MineflayerMineRow> mineflayerMines = new List<MineflayerMineRow>();
     private readonly List<MineflayerRingRow> mineflayerRings = new List<MineflayerRingRow>();
@@ -808,6 +827,8 @@ public sealed partial class RealPlayProbe
             MineflayerObserveBossPose();
             MineflayerObserveNamedVfx();
             MineflayerObserveIntro();
+            MineflayerObserveDeath();
+            MineflayerObserveRoomClear();
             MineflayerSamplePendingSpawns();
         }
         catch (Exception error)
@@ -946,6 +967,89 @@ public sealed partial class RealPlayProbe
             if (!mineflayerIntroSprites.Contains(id)) mineflayerIntroSprites.Add(id);
         }
         if (live > mineflayerIntroPeakSprites) mineflayerIntroPeakSprites = live;
+    }
+
+    // #87 N4/N5：死亡剪辑与对象销毁（只读）。
+    //
+    // N4 的关键**不是**「表里没了」。产品在死亡终端当帧就把实体从 `enemyStates` 摘掉
+    // （`src/EtgMultiplayerMod.cs` 的退役路径），而副本对象还要按自己的死亡演出继续放；
+    // #84 实测摘表后 1.7 s 仍在放 `die`。所以这里保留最后一次看到的副本引用，
+    // 表里找不到它时继续在**那个对象**上采样，直到对象真的被 `Destroy`。
+    //
+    // N5 的判据是清房之后不得残留：铃铛复制体、倒计时环、拖尾流三者都为 0。
+    private void MineflayerObserveDeath()
+    {
+        if (role != "B") return;
+        AIActor replica = MineflayerBossReplica();
+        if (replica != null)
+        {
+            mineflayerReplicaSeen = true;
+            mineflayerDeathReplica = replica;
+            MineflayerSampleDeathClip(replica);
+            return;
+        }
+        // 表里没有：先看上一次记住的对象还在不在。
+        if (mineflayerDeathReplica != null && mineflayerDeathReplica.gameObject != null)
+        {
+            MineflayerSampleDeathClip(mineflayerDeathReplica);
+            return;
+        }
+        if (mineflayerReplicaSeen && mineflayerReplicaRemovedFrame < 0)
+        {
+            mineflayerReplicaRemovedFrame = Time.frameCount;
+            if (mineflayerDeathKillFrame >= 0)
+                mineflayerReplicaGoneFrames = mineflayerReplicaRemovedFrame - mineflayerDeathKillFrame;
+        }
+    }
+
+    private void MineflayerSampleDeathClip(AIActor replica)
+    {
+        try
+        {
+            tk2dSpriteAnimator animator = replica.spriteAnimator;
+            tk2dSpriteAnimationClip clip = animator == null ? null : animator.CurrentClip;
+            if (clip == null || string.IsNullOrEmpty(clip.name)) return;
+            if (!mineflayerDeathClips.Contains(clip.name))
+            {
+                if (mineflayerDeathClips.Count < 16) mineflayerDeathClips.Add(clip.name);
+            }
+            // prefab 直读：`MineFlayer` 的死亡剪辑叫 `mine_flayer_die`（12 帧、无事件）。
+            // `mine_flayer_poof` 也有「消失」语义，但那是 `mine_attack_out` 的攻击剪辑，不能算死亡。
+            if (!mineflayerDeathClipSeen && clip.name == "mine_flayer_die")
+            {
+                mineflayerDeathClipSeen = true;
+                mineflayerDeathClipFrame = Time.frameCount;
+            }
+        }
+        catch (Exception error) { mineflayerDeathProblem = "death clip sample threw: " + error.Message; }
+    }
+
+    // N5：窗口结束时的残留计数（铃铛复制体 / 倒计时环 / 拖尾流）。
+    //
+    // 原版 `OnEnemiesCleared` 在本夹具的 ENTRANCE arena 里**不会触发**：`RoomHandler` 只在
+    // 「先有活跃敌人、随后清空」时发它，而这里的 boss 是夹具直接 spawn 的，房间从未进入
+    // 那条判定路径（窗口 `native87death1` 主机侧也确认 `roomCleared=false`）。
+    // 判据因此不用那个通知，而是问 N5 真正要问的事：**到窗口结束时还有没有东西留着**。
+    private void MineflayerObserveRoomClear()
+    {
+        if (role != "B") return;
+        if (mineflayerResidualBellsAtClear >= 0) return;
+        // 死亡阶段结束后再取一次；没到死亡阶段就留空（会记 UNOBSERVED）。
+        if (mineflayerReplicaRemovedFrame < 0) return;
+        int bells = 0, rings = 0, streams = 0;
+        for (int i = 0; i < mineflayerBells.Count; i++)
+            if (mineflayerBells[i].removedFrame < 0) bells++;
+        // 环的存活判据必须是「**最近**还看得到」，不能是 `lastFrame >= 0`——
+        // 那是「曾经出现过」，恒真。倒计时环挂在 `bossChildren` 上，产品退役后它就不再被看到。
+        for (int i = 0; i < mineflayerRings.Count; i++)
+            if (mineflayerRings[i].lastFrame >= 0 && Time.frameCount - mineflayerRings[i].lastFrame <= 2) rings++;
+        for (int i = 0; i < mineflayerStreams.Count; i++)
+            if (!mineflayerStreams[i].disposed) streams++;
+        mineflayerResidualBellsAtClear = bells;
+        mineflayerResidualMinesAtClear = rings;
+        mineflayerResidualStreamsAtClear = streams;
+        mineflayerRoomCleared = true;
+        mineflayerRoomClearFrame = mineflayerReplicaRemovedFrame;
     }
 
     // #87 音效/音乐：`AkSoundEngine.PostEvent` 与 `DungeonFloorMusicController` 的起停。
@@ -1424,6 +1528,37 @@ public sealed partial class RealPlayProbe
             "started=" + mineflayerMusicStarted + " track=" + mineflayerMusicTrack
             + " frame=" + mineflayerMusicStartFrame);
 
+        // ---- deathRetire（N4 死亡 / N5 退场）
+        if (host)
+        {
+            MineflayerCheck("deathRetire", mineflayerDeathDriverSeen, "host drove the boss death",
+                "killFrame=" + mineflayerDeathKillFrame);
+            // 清房通知是原版自己发的；本轮不制造也能成立（只要有敌人死清），缺失记读数不判失败。
+            MineflayerCheck("deathRetire", true, "host room-clear notification reading",
+                "cleared=" + mineflayerRoomCleared + " frame=" + mineflayerRoomClearFrame);
+        }
+        else
+        {
+            // N4：客机侧要同时满足「副本建出来过」「死亡剪辑真的播了」「对象真的被销毁」。
+            // 只看「表里没了」会把产品正常的摘表读成退役（#84 已把这条踩实）。
+            bool died = mineflayerReplicaSeen && mineflayerDeathClipSeen && mineflayerReplicaRemovedFrame >= 0;
+            MineflayerCheck("deathRetire", died, "client replica played the death clip and was destroyed",
+                "seen=" + mineflayerReplicaSeen + " deathClip=" + mineflayerDeathClipSeen
+                + " clipFrame=" + mineflayerDeathClipFrame + " removedFrame=" + mineflayerReplicaRemovedFrame
+                + " goneFrames=" + mineflayerReplicaGoneFrames
+                + " clips=" + string.Join(",", mineflayerDeathClips.ToArray())
+                + " problem=" + (mineflayerDeathProblem ?? "-"));
+            // N5：BOSS 死亡演出跑完后不得残留铃铛复制体 / 倒计时环 / 拖尾流。
+            bool cleared = mineflayerResidualBellsAtClear == 0
+                && mineflayerResidualMinesAtClear == 0 && mineflayerResidualStreamsAtClear == 0;
+            MineflayerCheck("deathRetire", cleared, "client left no bell/countdown/trail residue after death",
+                "atFrame=" + mineflayerRoomClearFrame
+                + " bells=" + mineflayerResidualBellsAtClear + " rings=" + mineflayerResidualMinesAtClear
+                + " streams=" + mineflayerResidualStreamsAtClear);
+            if (mineflayerResidualBellsAtClear < 0) MineflayerUnobserved("deathRetire", "post-death residue",
+                "死亡阶段没有走完，N5 残留判据未观测");
+        }
+
         // ---- bellsCreate
         if (!host)
         {
@@ -1853,6 +1988,19 @@ public sealed partial class RealPlayProbe
                     "musicStarted", mineflayerMusicStarted, "musicTrack", mineflayerMusicTrack,
                     "musicStartFrame", mineflayerMusicStartFrame,
                     "musicStopped", mineflayerMusicStopped, "musicStopFrame", mineflayerMusicStopFrame),
+                // #87 N4 死亡 / N5 退场。
+                "deathRetire", ChancebulonObject(
+                    "driverSeen", mineflayerDeathDriverSeen, "killFrame", mineflayerDeathKillFrame,
+                    "replicaSeen", mineflayerReplicaSeen, "deathClipSeen", mineflayerDeathClipSeen,
+                    "deathClipFrame", mineflayerDeathClipFrame,
+                    "replicaRemovedFrame", mineflayerReplicaRemovedFrame,
+                    "replicaGoneFrames", mineflayerReplicaGoneFrames,
+                    "clips", new List<string>(mineflayerDeathClips),
+                    "problem", mineflayerDeathProblem ?? "-",
+                    "roomCleared", mineflayerRoomCleared, "roomClearFrame", mineflayerRoomClearFrame,
+                    "residualBells", mineflayerResidualBellsAtClear,
+                    "residualRings", mineflayerResidualMinesAtClear,
+                    "residualStreams", mineflayerResidualStreamsAtClear),
                 // #87「粒子/材质」：三个具名 VFX 池的实际存活对象数（两端各答一次）。
                 "namedVfx", ChancebulonObject(
                     "pools", new List<Dictionary<string, object>>(

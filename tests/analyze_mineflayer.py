@@ -168,6 +168,28 @@ def local_checks(receipt):
                   as_int(intro.get("introLiveFrames"), 0), as_int(intro.get("clientPeakSprites"), 0),
                   list(intro.get("clientSprites") or [])))
 
+    # #87 N4 死亡 / N5 退场：这两格此前零量具。客机侧的退役判据必须是
+    # 「对象真的被销毁」而不是「从 enemyStates 表里没了」——产品在死亡终端当帧就摘表。
+    death = receipt.get("deathRetire") or {}
+    if role == "A":
+        check(rows, "deathRetire", "host drove the boss death",
+              bool(death.get("driverSeen")), "killFrame=%s" % as_int(death.get("killFrame")))
+    else:
+        clips = list(death.get("clips") or [])
+        check(rows, "deathRetire", "client replica played the death clip and was destroyed",
+              bool(death.get("replicaSeen")) and bool(death.get("deathClipSeen"))
+              and as_int(death.get("replicaRemovedFrame")) >= 0,
+              "seen=%s deathClip=%s removedFrame=%s clips=%s" % (
+                  bool(death.get("replicaSeen")), bool(death.get("deathClipSeen")),
+                  as_int(death.get("replicaRemovedFrame")), clips))
+        check(rows, "deathRetire", "client left no bell/countdown/trail residue after death",
+              as_int(death.get("residualBells"), -1) == 0
+              and as_int(death.get("residualRings"), -1) == 0
+              and as_int(death.get("residualStreams"), -1) == 0,
+              "atFrame=%s bells=%s rings=%s streams=%s" % (
+                  as_int(death.get("roomClearFrame")), death.get("residualBells"),
+                  death.get("residualRings"), death.get("residualStreams")))
+
     audio = receipt.get("audio") or {}
     check(rows, "audio", "sound event meter installed", bool(audio.get("audioPatchInstalled")),
           "installed=%s problem=%s" % (audio.get("audioPatchInstalled"), audio.get("audioPatchProblem")))
@@ -664,6 +686,11 @@ def syn_receipt(role):
                    "triggerFrame": -1, "endFrame": -1, "phases": [], "badPhases": 0,
                    "materialIds": [], "introLiveFrames": 120, "clientPeakSprites": 1,
                    "clientSprites": [12]}),
+        "deathRetire": ({"driverSeen": True, "killFrame": 800}
+                        if role == "A" else
+                        {"replicaSeen": True, "deathClipSeen": True, "replicaRemovedFrame": 900,
+                         "clips": ["mine_flayer_die"], "roomCleared": True, "roomClearFrame": 900,
+                         "residualBells": 0, "residualRings": 0, "residualStreams": 0}),
         "audio": {"audioPatchInstalled": True, "audioPatchProblem": "-",
                   "musicPatchInstalled": True, "musicPatchProblem": "-",
                   "events": 6 if role == "A" else 6,
@@ -784,6 +811,19 @@ def selftest():
     def no_sound_events(a, b):
         a["audio"]["events"] = 0
     control("no boss sound events", no_sound_events, "FAIL_NATIVE")
+
+    def no_death_clip(a, b):
+        b["deathRetire"]["deathClipSeen"] = False
+        b["deathRetire"]["clips"] = ["mine_flayer_idle"]
+    control("client never played the death clip", no_death_clip, "FAIL_NATIVE")
+
+    def replica_never_destroyed(a, b):
+        b["deathRetire"]["replicaRemovedFrame"] = -1
+    control("client replica never destroyed", replica_never_destroyed, "FAIL_NATIVE")
+
+    def residue_at_clear(a, b):
+        b["deathRetire"]["residualBells"] = 2
+    control("bells still present after death", residue_at_clear, "FAIL_NATIVE")
 
     print("MINEFLAYER_ANALYZER_SELFTEST controls=%d failures=%d" % (controls, failures))
     return 0 if failures == 0 else 1
