@@ -353,10 +353,23 @@ def cross_checks(a, b, readings=None):
     # 没有队列读数时**不放过**缺失：不能区分延迟与丢件 ≠ 可以当作没事。
     # 这时按「缺失即失败」处理，并要求调用方补量具——否则「没装量具」会变成免检通道。
     lost = [bell for bell in missing if bell not in pending_b]
+    # #87：`lost` 只说明「没记进铃铛表」，不区分产品责任：
+    #   墓碑里有、铃铛表里没有 -> 客机收到过这一具，但移除包先到就 bury 了（产品时序）
+    #   两处都没有             -> 定义包从没到过客机（主机没发 / 收包路径）
+    # 这条读数不参与通过判定（判据仍是 `not lost`，不放宽），只把 lost 分类发布出去，
+    # 让下一次窗口能直接读出归属而不是靠推断。旧收据没有这个键，按「未测量」处理。
+    buried_b = set(as_int(x) for x in (vfx_b_raw.get("buriedWithoutReplicaIds") or []))
+    burial_measured = "buriedWithoutReplicaIds" in vfx_b_raw
+    lost_buried = [bell for bell in lost if bell in buried_b]
+    lost_neverarrived = [bell for bell in lost if bell not in buried_b]
     check(rows, "bellsCreate", "client bell wire ids reconcile with the authority's",
           bool(ids_a) and not extra and not lost,
           "authority=%d client=%d extra=%s deferred=%s lost=%s queueMeasured=%s"
           % (len(ids_a), len(ids_b), extra[:8], deferred[:8], lost[:8], queue_measured))
+    if readings is not None:
+        readings["lostAttribution"] = (
+            "measured=%s buriedBeforeRecord=%s neverArrived=%s"
+            % (burial_measured, lost_buried[:8], lost_neverarrived[:8]))
 
     check(rows, "bellsCreate", "both peers agree on the bell prefab guid",
           bool(shell_a.get("bellGuid")) and shell_a.get("bellGuid") == shell_b.get("bellGuid"),

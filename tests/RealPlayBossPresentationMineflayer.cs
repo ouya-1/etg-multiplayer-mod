@@ -247,6 +247,9 @@ public sealed partial class RealPlayProbe
     private int mineflayerCheckRowsDropped, mineflayerFrameDeltasDropped;
     private int mineflayerStreamIdsSeenAtEnd;
     private int mineflayerBellReplicaIdsAtEnd;
+    // #87：客机墓碑表里存在、但从未记进 mineflayerBells 的 id（有界 64）。
+    // 用来区分「主机没发定义包」与「建了但被移除抢先 bury」，见 MineflayerObserveClientBells 尾注。
+    private readonly List<int> mineflayerBuriedWithoutReplica = new List<int>();
     private bool mineflayerBellsCreateObserved, mineflayerBellsDestroyObserved;
     private bool mineflayerCountdownObserved, mineflayerTrailObserved;
     private bool mineflayerTrailScriptFired, mineflayerMineScriptFired;
@@ -1206,6 +1209,24 @@ public sealed partial class RealPlayProbe
                 row.lifetimeFrames = row.removedFrame - mineflayerStageStartFrame;
         }
         mineflayerBellReplicaIdsAtEnd = mineflayerBells.Count;
+        // #87：`lost=[id]` 这条判据在客机端只回答「没记进 mineflayerBells」，无法区分
+        // ①主机没发定义包 ②客机建了但被移除包抢先 bury，二者对产品责任完全不同。
+        // 客机的墓碑表 (`removedEnemyIds`) 只在该 id 收到过移除包时才有条目，所以
+        // 「墓碑里有、铃铛表里没有」⇒ ②，而「两处都没有」⇒ ①。只读，不改任何分支。
+        IDictionary tombstones = Field<IDictionary>("removedEnemyIds");
+        if (tombstones != null)
+        {
+            foreach (DictionaryEntry entry in tombstones)
+            {
+                int buried = Convert.ToInt32(entry.Key, CultureInfo.InvariantCulture);
+                bool known = false;
+                for (int r = 0; r < mineflayerBells.Count; r++)
+                    if (mineflayerBells[r].id == buried) { known = true; break; }
+                if (!known && mineflayerBuriedWithoutReplica.Count < 64
+                    && !mineflayerBuriedWithoutReplica.Contains(buried))
+                    mineflayerBuriedWithoutReplica.Add(buried);
+            }
+        }
     }
 
     private void MineflayerObserveHostRings()
@@ -2021,7 +2042,10 @@ public sealed partial class RealPlayProbe
                     // #87：客机在窗口结束时**还挂着**的待建副本 id。产品对副本创建有帧配额
                     // （`src/EtgMultiplayerMod.cs:2653-2666`），配额用完的包留在 `pendingEnemySpawns`。
                     // 少了某个铃铛副本时，靠这个读数区分「还在队列里」与「从来没收到」。
-                    "pendingSpawnIds", mineflayerPendingSpawnIds),
+                    "pendingSpawnIds", mineflayerPendingSpawnIds,
+                    // #87：墓碑里存在、铃铛表里没有的 id。分析器用它与 lost 求交，
+                    // 交集即「建了又被移除抢先 bury」，差集即「定义包从没到」。只读读数。
+                    "buriedWithoutReplicaIds", new List<int>(mineflayerBuriedWithoutReplica)),
                 "preconditions", ChancebulonObject("prefabShapeOk", mineflayerPrefabShapeOk,
                     "mineScriptFired", mineflayerMineScriptFired, "mineBullets", mineflayerMineBullets,
                     "trailScriptFired", mineflayerTrailScriptFired, "trailBullets", mineflayerTrailBullets,
