@@ -2495,7 +2495,7 @@ public sealed partial class RealPlayProbe
             yield break;
         }
         // 与 `WireBehaviors` 同一套：夹具把 `behaviorSpeculator.enabled` 关掉了
-        // （`:2112`），所以这些 behavior 的 `Init/Start` 从来没跑过，字段全是默认值。
+        // （`:2131`），所以这些 behavior 的 `Init/Start` 从来没跑过，字段全是默认值。
         // 不先 Init 就 `Update()` 会 NRE —— 第一版就是这样，`spinProblem=Update threw: NRE`。
         try
         {

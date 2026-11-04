@@ -61,7 +61,7 @@ bossPresentationGorgunSpin.EndContinuousUpdate();
 全用 prefab 原值；`MeduziSpinFire1` 的时序是它自己跑的。
 
 `Init`/`Start` 那两行不是可选的：夹具把 `behaviorSpeculator.enabled` 关掉了
-（`:2112`），所以这些 behavior 的 `Init/Start` 从来没跑过，`m_aiActor`/
+（`:2131`），所以这些 behavior 的 `Init/Start` 从来没跑过，`m_aiActor`/
 `m_behaviorSpeculator` 全是默认值（null）。**第一版没写这两行，`Update()` 直接
 NRE**，窗口 `native84spin2` 记的就是 `spinProblem=Update threw: Object reference
 not set to an instance of an object`。夹具里 `WireBehaviors` 早就为水下/石眼做过同样的事，
@@ -118,6 +118,27 @@ B  spinStarted=False（客机不跑 AI，结构使然）
 | N5 | 附属对象（c1 枪口那半） | **闭合**：池对象 2→0，停后 0 帧残留 |
 | N2 | c0 的「水面组合及退场未终验」 | **仍未闭合**，见边界 |
 
+## 六、独立核验
+
+五条断言全部 `confirmed`（opus，无 shell，静态读）：
+
+1. `SpinAttackBehavior` 的中段枪口块整段在 `if (SpawnMuzzleVfx)`（`:97-115`）内，
+   全文件另一个 VFX 产生路径只有 `PlayVfx(spinVfx)`（`:90`）；
+2. `StopVfx(spinVfx)` 恰好两处：`:129`（脚本结束）与 `:152`（`EndContinuousUpdate`）；
+3. `Init`/`Start` 在 `Update()` 之前，且夹具确实把 `behaviorSpeculator.enabled` 关掉了；
+4. 采样器只读 `activeInHierarchy`，`plays/stops` 从 0↔>0 转变推导，没有 Harmony 补丁；
+5. `cross-peer-spin-clip` 从收据读剪辑名（不写死字面量）、跳过 `idle_gun`、缺失判 `FAIL_NATIVE`。
+
+它另指出两处，都已改：
+
+- 我注释里的行号 `:2112` 写错了，实际是 `:2131`（已改）；
+- `plays/stops` 是逐帧采样推导的，若 play+stop 落在两帧之间会被漏掉——
+  **`plays=1` 能证明产生过，`plays=0` 不能证明从未产生**。已写进边界。
+
+它还提了一条未跟踪的边界：转圈中途死亡时 `OnActorPreDeath` 自己不调 `StopVfx`，
+正常拆解走 `BehaviorSpeculator.EndContinuousBehavior`（`:716`）→ `EndContinuousUpdate`，
+但**死亡路径没有追到底**，记 unverified 而不是「不会残留」。本窗不涉及中途死亡，不影响结论。
+
 ## 边界
 
 - **「转圈 + 水下」这个组合本轮仍然没测到。** 收据里 `stateClipFrames` 只有
@@ -130,5 +151,8 @@ B  spinStarted=False（客机不跑 AI，结构使然）
   它的残留由产品那格的既有读数覆盖，不由本夹具覆盖。
 - `SpawnMuzzleVfx=False` 只说明**中段间隔 spawn** 不发生；`spinVfx` 本身仍然是
   真实产生的池对象，两者别混为一谈。
+- `plays/stops` 是从**逐帧采样**的池数量变化反推的：若一次 play+stop 落在两次采样之间，
+  那一次就会被漏掉。所以 `plays=1` 证明「真的产生过」，而 `plays=0` 不能证明「从未产生」。
+  本窗 `plays=1/stops=1/liveMax=2/liveAtEnd=0` 是正向读数，不受这条影响。
 - 本轮只改夹具与分析器；**产品源码一行未动**。新增工具
   `tools/inspect_meduzi_spin.py` 与产物 `docs/current/issue84-meduzi-spin-20261106.json` 均只读。
