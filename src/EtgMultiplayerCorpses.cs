@@ -97,13 +97,16 @@ namespace EtgMultiplayer
         // 实测 `r1-20260917-210842-264`：三个客户端各报 2 次 = 6 次，全部照施加就是两次冲量）
         private readonly Dictionary<int, Vector2> corpseKickLastApplied = new Dictionary<int, Vector2>();
         private readonly Dictionary<int, float> corpseKickLastAppliedAt = new Dictionary<int, float>();
+        // #412：`CorpseObject == null` 的敌人在死亡演出期的位置采样（按线上实体 id，不是实例）。
+        private readonly Dictionary<ushort, Vector2> corpseDyingLastSample = new Dictionary<ushort, Vector2>();
 
         private float corpseSendTimer;
         private float corpseRemovalResendTimer;
         private long corpseClaimsBound, corpseSamplesSent, corpseRecordsSent, corpseRecordsReceived,
             corpseFollowersMoved, corpseFollowMissing, corpseSamplesSkipped,
             corpseRemovalsSent, corpseRemovalsReceived, corpseFollowersRemoved, corpseRemovalsResent,
-            corpseKicksReported, corpseKicksReceived, corpseKicksApplied, corpseKicksDeduped;
+            corpseKicksReported, corpseKicksReceived, corpseKicksApplied, corpseKicksDeduped,
+            corpseDyingSamplesSent, corpseDyingSamplesApplied;
 
         // 权威端在装配死亡描述时调用（策略为 CorpseAuthoritative 的那一具）。
         private void NoteCorpseClaim(ushort entityId, Vector2 at)
@@ -164,6 +167,7 @@ namespace EtgMultiplayer
             // 扫描缓存也是本模块自己的状态：换层之后旧层的引用不该留在里面（实测 `r1-20260917-202836-153`：
             // A 端的扫描缓存里还留着一个已销毁的尸体引用，六个容器里只有它没被清）。
             corpseScan.Clear();
+            corpseDyingLastSample.Clear();
             ReleaseCorpseFollowers();
             LogBoth("corpse sync state reset (" + reason + ")");
         }
@@ -284,13 +288,7 @@ namespace EtgMultiplayer
                         || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
                     corpseLastSample[instance] = at;
                     if (!moved) { corpseSamplesSkipped++; continue; }
-                    if (packet == null)
-                    {
-                        packet = new byte[8 + maxRecords * CorpseRecordSize];
-                        Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
-                        packet[4] = MsgCorpseState;
-                        packet[7] = ProtocolRevision;
-                    }
+                    if (packet == null) packet = NewCorpseStatePacket();
                     if (count >= maxRecords)
                     {
                         packet[6] = (byte)count;
@@ -306,6 +304,43 @@ namespace EtgMultiplayer
                     Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
                     count++;
                     corpseSamplesSent++;
+                }
+                // #412：没有尸体对象的那些敌人（`CorpseObject == null`，bundle 里 261 具中有 113 具）
+                // 原生根本不建尸体，可见的那具就是**正在演死亡剪辑的 AIActor 本体**，而主机在 `IsDead`
+                // 之后仍继续写它的击退位移（本窗量到 die 帧 0→7 走了 x +2.187 / y +4.875）。
+                // 客机侧的同一具副本在移除包之后已经离开 `enemyStates`，0x10 被墓碑丢弃，
+                // 所以这条位移没有任何通道 —— 客机那 8 帧的读数是 x/y 各 0.000。
+                //
+                // 复用本通道的位置记录：两者都是「按实体 id 跟随权威端那具已死身体的位置」，
+                // 记录格式不变、协议不变。只发没有尸体认领的那些，有真尸体的仍由上面那段负责。
+                foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
+                {
+                    AIActor dying = pair.Value != null ? pair.Value.actor : null;
+                    if (dying == null || dying.transform == null) continue;
+                    if (corpseObjectByEntity.ContainsKey(pair.Key)) continue;
+                    ushort dyingId = pair.Key;
+                    Vector2 at = dying.transform.position;
+                    Vector2 last;
+                    bool moved = !corpseDyingLastSample.TryGetValue(dyingId, out last)
+                        || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
+                    corpseDyingLastSample[dyingId] = at;
+                    if (!moved) continue;
+                    if (packet == null || count >= maxRecords)
+                    {
+                        if (packet != null && count > 0)
+                        {
+                            packet[6] = (byte)count;
+                            BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+                        }
+                        packet = NewCorpseStatePacket();
+                        count = 0;
+                    }
+                    int off = 8 + count * CorpseRecordSize;
+                    Array.Copy(BitConverter.GetBytes(dyingId), 0, packet, off, 2);
+                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
+                    Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
+                    count++;
+                    corpseDyingSamplesSent++;
                 }
             }
             catch (Exception) { }
@@ -399,6 +434,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private static byte[] NewCorpseStatePacket()
+        {
+            int capacity = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize);
+            byte[] packet = new byte[8 + capacity * CorpseRecordSize];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            packet[4] = MsgCorpseState;
+            packet[7] = ProtocolRevision;
+            return packet;
+        }
+
         private static byte[] ResizeCorpsePacket(byte[] packet, int count)
         {
             if (packet.Length == 8 + count * CorpseRecordSize) return packet;
@@ -435,7 +480,19 @@ namespace EtgMultiplayer
                 GameObject corpse;
                 if (!corpseFollowers.TryGetValue(entityId, out corpse) || corpse == null)
                 {
-                    corpseFollowMissing++;
+                    // #412：没有尸体对象的敌人在死亡演出期也发这条记录，落点是那具还在演 `die`
+                    // 的副本本体（客机 `NoteEnemyVfxDying` 已把它登记在 `enemyVfxDying`）。
+                    AIActor dying = EnemyVfxDyingBodyFor((ushort)entityId);
+                    if (dying != null && dying.transform != null)
+                    {
+                        try
+                        {
+                            dying.transform.position = new Vector3(x, y, dying.transform.position.z);
+                            corpseDyingSamplesApplied++;
+                        }
+                        catch (Exception) { }
+                    }
+                    else corpseFollowMissing++;
                     continue;
                 }
                 try
