@@ -156,3 +156,15 @@ B  spinStarted=False（客机不跑 AI，结构使然）
   本窗 `plays=1/stops=1/liveMax=2/liveAtEnd=0` 是正向读数，不受这条影响。
 - 本轮只改夹具与分析器；**产品源码一行未动**。新增工具
   `tools/inspect_meduzi_spin.py` 与产物 `docs/current/issue84-meduzi-spin-20261106.json` 均只读。
+
+## 清理记录
+
+| | 占用前 → 后 |
+|---|---|
+| 本轮 6 个窗口（`spin1/2/3/4`、`spinc`、`spinc2`） | 约 370 MB → 1.04 MB |
+
+`spin1`/`spin3`/`spinc`/`spinc2` 是 compile-only，整目录删除；
+`spin4`（成功）与 `spin2`（NRE 反例）保留两端 `projectile-instance.json` +
+`wrapper-result.json` + `gorgun-analysis.*`，各 0.52 MB。
+删后重新跑 `analyze_gorgun.py` 仍判 `PASS_OFFLINE`，读数（`spinClips`、`spin_vfx` 五个计数）逐项可读。
+`local/` 未动（按规则只走 `tools/prune_local.ps1`）；正式插件、游戏资源、存档配置、`.codegraph` 未触碰。
