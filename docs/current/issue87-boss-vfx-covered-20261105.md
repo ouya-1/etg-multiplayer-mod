@@ -64,7 +64,7 @@ if (record.kind == EnemyVfxWire.Play) animator.PlayVfx(name, normal, velocity, p
 播完即回收的特效在下一次采样前就离开 `m_spawnedObjects`。所以判据建在**调用点**上，
 这也是分析器 `:450-455` 明确写下的取舍。
 
-## 二、产品结论 2：铃铛副本缺 1 个，但那是**帧内击杀**，不是产品缺陷
+## 二、铃铛副本缺 1 个（`lost=[16]`）——**根因未定**，不能算产品缺陷也不算夹具缺陷
 
 三条失败：
 
@@ -74,26 +74,43 @@ FAILED bellSelected  myBellId=16 clientIds=[1..15, 17, 18]
 FAILED bellSelected  authority=18 client=17 deferred=0 lost=[16]
 ```
 
-主机第二轮读数说明原因：
+已知的确定事实：
 
-```
-kind=early  bellIds=[10..18]  myBellId=16
-bellsFrame=5654  goneFrame=5655  earlyKillFrame=5655  goneFrames=1
-earlyKillTriggered=True  spawnedActorsCleared=True
-```
+- 客机 `shellGame.bells` 是**整窗累积**（`analyze_mineflayer.py:63` 直接读 `bells`，不分轮），
+  17 项 = 第一轮 9 个 + 第二轮 8 个。所以客机第二轮**确实建了 8 个副本**，只漏 id=16。
+- 主机第二轮 `kind=early`、`bellIds=[10..18]`、`myBellId=16`、
+  `bellsFrame=5654 / goneFrame=5655 / earlyKillFrame=5655 / goneFrames=1`。
+- 客机 `pendingSpawnIds` 为空 ⇒ 分析器把 id=16 记成 `lost` 而不是 `deferred`。
 
-即：这一轮是**「提前击杀被选中铃铛」用例**，铃铛在被选中的**同一帧**就被打死了
-（`bellsFrame` 与 `earlyKillFrame` 差 1 帧）。客机这一端还没建出 id=16 的副本，
-主机就已经把它移除。**没有窗口可以建出它。**
+**我上一版把这里写成「帧内击杀所以没机会建」，那是未经验证的解释，已撤回。**
+核对源码后该解释站不住：
 
-这是夹具**故意驱动**的极端时序（用例名就叫 `early`），不是产品漏建。
-判据 `lost=[16]` 把「选中铃铛在生成帧即被击杀」当成失败，缺一条针对该用例的豁免。
+- 主机的移除包走 10 Hz 快照节拍（`src/EtgMultiplayerMod.cs:3581-3742`），
+  不是当帧发出，所以定义包与移除包**不可能同帧**。
+- 客机 `CanCreateEnemyDummies()` 为假或帧配额（`CreateQuota[CreateClassEnemy]=2`）用尽时，
+  包会留在 `pendingEnemySpawns`（`:2654-2672`），不会被丢弃；而收据里该队列是空的。
+- `HandleEnemySpawn` 唯一的静默丢弃是 `IsEnemyTombstoned(id)`（`:2651`），
+  即「移除包先到、客机已为这个 id 建墓碑」。
 
-### 我没有改这条判据
+所以候选根因只剩「移除先于定义到达并建了墓碑」，但那需要客机侧
+`SPAWN-RX id=16 ... tombstoned=1` 这条诊断行来证实。
 
-改分析器判据属于该票自己的夹具工作，且要区分「真的丢了」与「从来没机会建」，
-需要新读数（比如主机的 `definition→remove` 间隔帧数）才能判准。
-本轮只如实记录，不擅自放宽判据——放宽会让真正的丢失也混过去。
+### 一个更可能的读法缺陷（源码可读，未在本窗证实）
+
+夹具记录铃铛用的是 `MineflayerObserveHostBells`（`tests/RealPlayBossPresentationMineflayer.cs:1117`），
+它对每个铃铛调 `MineflayerEnemyId(bell)`，**`id < 0` 直接 `continue`**（`:1126-1128`）。
+而 `MineflayerEnemyId`（`:612`）是**从 `enemyStates` 反查**（遍历字典找 `actor` 相等项）。
+
+于是：**如果客机建出了 id=16 的副本、随后 `BuryEnemyId(16)` 把它移出 `enemyStates`，
+夹具就永远看不到这个铃铛**——即使那个 actor 还在场上。
+
+这与观测到的形状一致：客机 `bells` 有 17 项且没有任何一项的 id 是 16，
+而 `pendingSpawnIds` 为空（不是「没建出来」）。
+
+这条要证实需要客机侧读数：`m_spawnedActors` 的实际条目数 vs 能反查到 id 的条目数。
+现有收据不记这两个数，所以**仍属未证实**。
+
+我不在没有证据的情况下把它记成产品缺陷，也不记成夹具缺陷。
 
 ## 三、其余读数
 
