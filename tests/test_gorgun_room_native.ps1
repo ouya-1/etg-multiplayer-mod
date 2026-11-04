@@ -62,7 +62,11 @@ function Invoke-GorgunRoomVerdict {
         receipts = [ordered]@{ A = $null; B = $null }; runner = $null
         fourLines = $null; dungeonSha = $null; windowSeconds = $null; status = 'INCOMPLETE'
     }
-    $cycle = Join-Path $Dir 'cycle-1'
+    # `$Dir` 可以是输出根（下面有 cycle-1），也可以直接是 cycle-1 本身
+    # （-AnalyzeOnly -RunDir 传的就是它）。以前一律再拼一次 cycle-1，于是
+    # 路径变成 cycle-1/cycle-1/A/...，receipts 恒为 missing
+    # （native84roomw5-20261104-200000 即此）。
+    $cycle = if ((Split-Path -Leaf $Dir) -eq 'cycle-1') { $Dir } else { Join-Path $Dir 'cycle-1' }
     $resultPath = Join-Path $cycle 'result.json'
     if (Test-Path -LiteralPath $resultPath) {
         try { $verdict.runner = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json } catch { }
@@ -273,13 +277,13 @@ try {
             $runnerError = $_.Exception.Message
         }
         $runnerExit = $LASTEXITCODE
-        # 判定必须在收据落盘之后。实测（native84room-20261104-120000、native84roomp-...）：
-        # runner 返回时两端 receipt 往往还没写完，立刻判会得到
-        # INVALID(runner-exit-or-missing-receipt)，而同一份目录过后再判是全通的。
-        # 这里给一个有限的等待，拿不到就如实报缺收据，不伪造。
+        # 等两端收据落盘再判（收据可能稍晚于 runner 返回）。
+        # 注意：先前把 INVALID(runner-exit-or-missing-receipt) 归因成这个竞态是**错的**，
+        # 真因是 `$runDir` 已是 cycle-1、而判定又拼了一次 cycle-1（见 Invoke-GorgunRoomVerdict）。
+        # 等待本身保留，但它不是那个 INVALID 的原因。
         $receiptA = Join-Path (Join-Path $runDir 'A') 'projectile-instance.json'
         $receiptB = Join-Path (Join-Path $runDir 'B') 'projectile-instance.json'
-        $deadline = (Get-Date).AddSeconds(60)
+        $deadline = (Get-Date).AddSeconds(180)
         while ((Get-Date) -lt $deadline) {
             if ((Test-Path -LiteralPath $receiptA) -and (Test-Path -LiteralPath $receiptB)) { break }
             Start-Sleep -Milliseconds 500

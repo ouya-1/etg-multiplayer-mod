@@ -68,7 +68,31 @@ wrapper: line5Water=true  all=true
   旧收据不能充当新判据的证据。`native84roomw2` 在新规则下确实变成 `all=False`，
   而新跑的 `native84roomw3` 是 `all=True`，说明这条线能红能绿。
 
-## 一处身份缺失（如实记录）
+## 补跑了一窗，身份自记（`native84roomw5-20261104-200000`）
+
+```
+productPath   local\issue4-20261104-023516648-1478f5f1\EtgMultiplayerMod.dll
+productSha256 F227DC83F30E695F37240349C7C9FFD48BEB8964E47C14A3E21EFEB75E6BEC79
+windowSeconds 95.6
+line1Room/line2Gather/line3IntroCardBar/line4Kill/line5Water = 全 true，all=true
+
+A  materialRead=True  frames=3083  offLevel=0  r=0.5
+B  materialRead=True  frames=3015  offLevel=0  r=0.5
+```
+
+这一窗的候选身份是**窗口自己记的**，不是旁证。
+
+### 顺带修掉一个真 bug（我先前的判断是错的）
+
+我先前把 `INVALID(runner-exit-or-missing-receipt)` 归因为「收据落盘晚于判定」并加了等待。
+加完仍复现，才查到真因：`$runDir` 本身已经是 `cycle-1`，而 `Invoke-GorgunRoomVerdict`
+又拼了一次 `cycle-1`，于是路径成了 `cycle-1/cycle-1/A/projectile-instance.json`，
+**永远 missing**。修掉之后同一份目录立刻 `all=true`。
+
+原来那句「等 60 秒不够」的注释是错的，已改成如实描述。等待逻辑保留（收据确实可能稍晚落盘），
+但它不是这个 INVALID 的原因。
+
+## 一处身份缺失（更早那一窗，如实记录）
 
 这条窗口的 `wrapper-result.json` 里 **`productPath` / `productSha256` 是空的**。
 原因是我用 `-AnalyzeOnly` 复判时，脚本整份覆盖了原始记录，而那些字段只有真正跑过的
