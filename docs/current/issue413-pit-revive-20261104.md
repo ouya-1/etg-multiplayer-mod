@@ -71,3 +71,38 @@ falling=False collideTileMap=True rollState=None
 - A4（主机/客机各一次「掉坑致死 → 救起 → 能移动/开枪/上下矿车/进电梯」）与
   B2（复活前后被动道具属性完全一致）都需要实机，本轮没有跑，**不勾**。
 - 本轮没有改坑伤害数值、矿车同步、尸体通道。
+
+## 七、反射成员已对着实际出货程序集核验（2026-11-04）
+
+A3 的复位组里有四个成员不是公开 API，是反射写的。只看反编译文本不够——
+反编译产物可能与实际 `Assembly-CSharp.dll` 不一致。这里直接对出货程序集做反射核验：
+
+```
+FIELD  m_dodgeRollState        -> DodgeRollState
+FIELD  m_currentDodgeRollDepth -> Int32
+FIELD  m_leapInteractables     -> List`1
+FIELD  m_interruptingPitRespawn-> Boolean
+METHOD RecoverFromFall         declaring=GameActor
+METHOD SetIsStealthed          declaring=GameActor
+PROP   CurrentRollState / IsFalling / IsFrozen
+FIELD  IsEthereal / previousMineCart
+```
+
+八项全部解析成功，而且 `RecoverFromFall` / `SetIsStealthed` 声明在 `GameActor` 上（public），
+通过 `PlayerController` 实例调用同样成立。四个私有字段的 `BindingFlags.Instance | NonPublic`
+也就是产品用的那一组，能取到。
+
+⇒ **A3 的反射路径不会在运行时静默落空**：`coopDodgeRollStateField` 等不会是 null，
+复位组每一项都真的写进去。这是本票在没有实机窗口的情况下能拿到的最强证据。
+
+## 八、A4 为什么没跑
+
+A4 要的是「掉坑致死 → 队友救起」的真实双端窗口。查过全部夹具：
+
+- 现有 arena（`RealPlayProjectileInstanceArena.cs:1542`）**每个格子都显式建成
+  `CellType.FLOOR`**，没有任何 pit 格；
+- `FourPlayerLifecycleScenario` 全程用 `WarpToPoint` 摆位，没有一处调原生 `Fall()`；
+- 没有夹具房间带 `PitRespawn` / `CellSupportsFalling` 的覆盖。
+
+也就是说 A4 需要先有「带坑的房间 + 把玩家推进坑的驱动」这一整套新夹具能力，
+不是给现有场景加几行。本轮不做，A4/B2 保持未勾。
