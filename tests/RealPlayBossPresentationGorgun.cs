@@ -3903,6 +3903,9 @@ public sealed partial class RealPlayProbe
                 catch (Exception) { }
             }
             BossPresentationGorgunSampleCrawl();
+            // #84 N1/N2「附属对象：crawl 化身」的客机侧：这条通路读的是产品自己的
+            // `bossChildren` 镜像（0xAD 通道），与 ENTRANCE 夹具同一个出口。
+            BossPresentationGorgunSampleChildren();
             // A closed host takes the product link down (mySlot back to 0, peers 0). At that point the
             // client is just a local unconnected game and must not keep firing; leave the loop so the
             // probe's normal Finish path quits this process instead of waiting out the whole budget.
@@ -4275,6 +4278,10 @@ public sealed partial class RealPlayProbe
                 "materialRead", bossPresentationGorgunWaterMaterialRead,
                 "frames", bossPresentationGorgunWaterCausticFrames,
                 "offLevel", bossPresentationGorgunWaterCausticOffLevel,
+                "childSeen", bossPresentationGorgunChildSeen,
+                "childPathRows", bossPresentationGorgunChildPathRows,
+                "childSamples", bossPresentationGorgunChildSamples,
+                "childVisibleFrames", bossPresentationGorgunChildVisibleFrames,
                 "roomSealSamples", bossPresentationGorgunRoomSealSamples,
                 "roomSealedFrames", bossPresentationGorgunRoomSealedFrames,
                 "roomSealFrame", bossPresentationGorgunRoomSealFrame,
