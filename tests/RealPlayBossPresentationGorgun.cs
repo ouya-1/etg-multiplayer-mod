@@ -997,7 +997,10 @@ public sealed partial class RealPlayProbe
                     "bodyHidden", !bossPresentationGorgunActor.sprite.renderer.enabled,
                     "isGone", bossPresentationGorgunActor.IsGone,
                     "collide", bossPresentationGorgunActor.specRigidbody != null && bossPresentationGorgunActor.specRigidbody.CollideWithOthers,
-                    "overrideMaterial", bossPresentationGorgunActor.sprite.usesOverrideMaterial));
+                    "overrideMaterial", bossPresentationGorgunActor.sprite.usesOverrideMaterial,
+                    // #84 N3「镜头/UI」：转阶段**边界那一帧**的血条可见性。
+                    // 累计帧数回答不了「边界前后连续」，只有在边界上各记一次才行。
+                    "barVisible", BossPresentationGorgunBarVisibleNow()));
             else bossPresentationGorgunCrawlRowsDropped++;
             bossPresentationGorgunCrawlLastState = state;
         }
@@ -1189,6 +1192,12 @@ public sealed partial class RealPlayProbe
             if (root != null && root.BossHealthBarVisible) bossPresentationGorgunExitBarVisibleFrames++;
         }
         catch (Exception) { }
+    }
+
+    private static bool BossPresentationGorgunBarVisibleNow()
+    {
+        GameUIRoot root = GameUIRoot.Instance;
+        return root != null && root.BossHealthBarVisible;
     }
 
     private void BossPresentationGorgunUnwatchRoomClear()
@@ -2307,6 +2316,20 @@ public sealed partial class RealPlayProbe
             BossPresentationGorgunCheck("screenVisible", bossPresentationGorgunFightBarSeen,
                 "boss health bar stayed visible through the fight stages",
                 "frames=" + bossPresentationGorgunFightBarFrames);
+            // #84 N3「镜头/UI」不适用：转阶段**边界帧**上血条仍可见（不是累计帧数）。
+            // 累计数在中间被收走几帧也看不出来；这里逐边界判，缺边界即不成立。
+            int transitionBarOk = 0, transitionBarSeen = 0;
+            for (int i = 0; i < bossPresentationGorgunCrawlTransitions.Count; i++)
+            {
+                object barValue;
+                if (!bossPresentationGorgunCrawlTransitions[i].TryGetValue("barVisible", out barValue)) continue;
+                transitionBarSeen++;
+                if (Convert.ToBoolean(barValue, CultureInfo.InvariantCulture)) transitionBarOk++;
+            }
+            BossPresentationGorgunCheck("screenVisible",
+                transitionBarSeen >= 3 && transitionBarOk == transitionBarSeen,
+                "the boss health bar was still up on every crawl-stage boundary",
+                "boundaries=" + transitionBarSeen + " barVisible=" + transitionBarOk);
             // #84 N5「血条/出口」的血条那一半：死亡段的血条必须先可见、再被
             // `DisableBossHealth()` 收掉（decompiled/HealthHaver.cs:991-996）。
             // 判据只要求「先见到、后退场」，不要求具体帧距——退场时机属时间敏感项，
