@@ -39,7 +39,8 @@ GROUPS = ("objectExists", "entry", "wallAdvance", "camera", "restriction",
 # Which groups each peer can actually own: the client has no native restriction/body/watchdog role,
 # so demanding those groups from B would turn a product gap into a missing row.
 # `audioMusic` 只有主机产生判据（客机的音乐起停是产品 0xCF 通道的另一条链路，本轮未判）；
-# `namedVfx` 两端都有判据，但客机侧只发布池的存活读数、判据只要求两端量具都装上。
+# `namedVfx` 两端都有判据：主机判「本窗调过具名 VFX」，客机判「重放画进了自己的池」；
+# 跨端由 `cross_peer_named_vfx` 按池名比 plays。
 REQUIRED_GROUPS = {
     "A": ("objectExists", "entry", "wallAdvance", "camera", "restriction",
           "deathEyes", "deathOil", "deathBody", "retire", "performance", "namedVfx", "audioMusic"),
@@ -327,6 +328,36 @@ def cross_peer_audio(authority, client, cycle, problems, summary):
                            b_music.get("musicStarts"), b_music.get("musicStopped")))
 
 
+def cross_peer_named_vfx(authority, client, cycle, problems, summary):
+    """#91「粒子/材质」跨端：主机调过的每个具名 VFX，客机都要画进自己的池。
+
+    时间不敏感项（比的是「这一格画出来过哪些池、各几次」，不是某一刻的存活数），
+    所以按池名的 `plays`（live 0→正 的累计次数）多重集比，不按帧号配对。
+    两端读法相同：各自的 `AIAnimator.OtherVFX` 池里 `activeInHierarchy` 的个数，
+    从 0 变正才算一次 plays —— 主机是原生生出的，客机是 0xD1 重放生出的。
+    """
+    if not any(c.get("group") == "namedVfx" for c in (authority.get("checks") or [])):
+        return  # 这一窗没装 VFX 量具（旧收据），不伪造跨端结论
+    a_pools = {str(p.get("name")): p for p in ((authority.get("namedVfx") or {}).get("hostPools") or [])}
+    b_pools = {str(p.get("name")): p for p in ((client.get("namedVfx") or {}).get("clientPools") or [])}
+    a_plays = Counter()
+    for name, row in a_pools.items():
+        plays = int(row.get("plays") or 0)
+        if plays > 0:
+            a_plays[name] = plays
+    if not a_plays:
+        return  # 主机本窗没画过具名 VFX：这一格没有可比对的对象，不伪造结论
+    missing = []
+    for name, plays in sorted(a_plays.items()):
+        got = int((b_pools.get(name) or {}).get("plays") or 0)
+        summary["crossPeerVfx" + name] = "host=%d client=%d" % (plays, got)
+        if got <= 0:
+            missing.append("%s(host=%d client=%d)" % (name, plays, got))
+    if missing:
+        problems.append("FAIL_NATIVE(cross-peer-named-vfx) cycle=%s missing=%s A=%s B=%s"
+                        % (cycle, missing[:8], sorted(a_pools), sorted(b_pools)))
+
+
 def cross_peer_death_parts(authority, client, cycle, problems, summary):
     """#91 N4「附属对象」跨端：死亡眼睛/油的 sprite 序列要两端一致。
 
@@ -576,6 +607,7 @@ def classify(root, expected_camera_view="room"):
         client_invariants(receipts["B"], cycle, problems)
         cross_peer_wall(receipts["A"], receipts["B"], cycle, problems, summary)
         cross_peer_audio(receipts["A"], receipts["B"], cycle, problems, summary)
+        cross_peer_named_vfx(receipts["A"], receipts["B"], cycle, problems, summary)
         cross_peer_death_parts(receipts["A"], receipts["B"], cycle, problems, summary)
     fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
     invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
@@ -653,8 +685,10 @@ def _synthetic_receipt(role):
                      "leapSpeculatorActorRepaired": False,
                      "hostPools": [{"name": "pound_vfx", "samples": 600, "plays": 1, "stops": 1,
                                     "maxLive": 1, "firstLiveFrame": 401}],
-                     "clientPools": [{"name": "pound_vfx", "samples": 600, "plays": 0, "stops": 0,
-                                      "maxLive": 0, "firstLiveFrame": -1}]},
+                     # 客机的池由 0xD1 重放生出：基线按「产品有这条通道」建模，
+                     # `cross_peer_named_vfx` 判的就是客机池从 0 变正过。
+                     "clientPools": [{"name": "pound_vfx", "samples": 600, "plays": 1, "stops": 1,
+                                      "maxLive": 1, "firstLiveFrame": 402}]},
         "audioMusic": {"audioPatchInstalled": True, "audioPatchProblem": "-", "bossAudioEvents": 3,
                        "bossAudioFirst": "Play_ENM_demonwall_intro_01",
                        "bossAudioNames": ["Play_ENM_demonwall_intro_01"],
@@ -804,8 +838,10 @@ def self_test():
     def client_pool_empty(receipt):
         receipt["namedVfx"]["clientPools"] = [{"name": "pound_vfx", "samples": 600, "plays": 0,
                                                "stops": 0, "maxLive": 0, "firstLiveFrame": -1}]
-    cases.append(("client-vfx-pool-empty-is-reading-only", run(mutate_b=client_pool_empty),
-                  ("PASS_OFFLINE", 0)))
+    # 客机池空 = 主机那次调用没画到客机 ⇒ 跨端缺口，必须红。旧基线里这条是 PASS，
+    # 因为那时产品对 Boss 整条通道 `skip="boss"`；#368 放开后它才是真缺陷。
+    cases.append(("client-vfx-pool-empty-is-a-gap", run(mutate_b=client_pool_empty),
+                  ("FAIL_NATIVE", 1)))
     failures = []
     for name, observed, expected in cases:
         if observed != expected:

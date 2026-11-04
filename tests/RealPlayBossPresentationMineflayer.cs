@@ -788,11 +788,11 @@ public sealed partial class RealPlayProbe
     // `AIAnimator.OtherVFX`）由动画帧的 `eventVfx` 经 `aiAnimator.PlayVfx(name)` 触发
     // （`decompiled/tk2dSpriteAnimator.cs:963-969`、`:1027-1033`）。
     //
-    // 这一格此前**零采样**。普查把它判「适用」后先确认了一件重要的事：产品的通用具名 VFX 通道
-    // 明确跳过 Boss —— `src/EtgMultiplayerEnemyVfx.cs:386` 的 `if (owner.healthHaver.HasHealthBar)
-    // { skip = "boss"; return -1; }`。Mine Flayer 是 Boss，所以它这三个池**不在**通用通道里；
-    // 产品对它的专用支持只有拖尾（`src/EtgMultiplayerMineFlayerTrailResources.cs:8` 那个 GUID）。
-    // 也就是说客机上这三个池本来就没有来源 —— 这一格要回答的正是「客机到底有没有」。
+    // 这一格此前**零采样**。普查把它判「适用」时，产品的通用具名 VFX 通道还明确跳过 Boss
+    // （`src/EtgMultiplayerEnemyVfx.cs` 的 `if (owner.healthHaver.HasHealthBar) { skip = "boss"; ... }`），
+    // 所以当时客机上这三个池本来就没有来源。2026-11-04 那行已删（只留 Meduzi 的整 GUID 排除，
+    // 因为它的专用通道转发任意名字），Boss 现在与其它敌人同走 0xD1；这一格要回答的是
+    // 「客机到底有没有画出来」。
     //
     // 只读：只数池内 `activeInHierarchy` 的对象，不 spawn、不 destroy、不调 PlayVfx。
     private void MineflayerObserveNamedVfx()

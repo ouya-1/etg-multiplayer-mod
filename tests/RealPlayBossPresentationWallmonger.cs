@@ -2219,9 +2219,11 @@ public sealed partial class RealPlayProbe
 
         // 「粒子/材质」与「音效/音乐」两维：判据只建在**量具装没装**与**主机本窗有没有产出**上。
         //
-        // 客机的具名 VFX 只发布读数，不判过/不过：`src/EtgMultiplayerEnemyVfx.cs:386` 对
-        // `HasHealthBar` 直接 `skip = "boss"`，DemonWall 是 Boss ⇒ 它的 `pound_vfx` 不在通用
-        // 通道内；写成 passes=true 等于给已知缺口发通行证，写成 false 会把「尚未实现」误报成回归。
+        // 客机的具名 VFX：`pound_vfx` 走 #368 通用通道
+        // （`src/EtgMultiplayerEnemyVfx.cs` 的 EnemyVfxClassify → 0xD1 → 客机 ReplayEnemyVfx），
+        // 所以这一格能判「客机本窗画出了主机那次调用」。判法是**客机自己那个池的存活读数**：
+        // 池从 0 变正才算「真的画出来」，调用点计数只发布（客机那侧的计数就是重放次数，
+        // 它证明不了池里有没有东西）。主机对应读数在 A 侧同判据里发，跨端配对在分析器里做。
         // 音效不同：`AkSoundEngine.PostEvent` 的捕获站点（`src/EtgMultiplayerAuthoredAudioCapture.cs:135-142`
         // 的 site 1..4）不含 Boss 排除，Boss 的 `eventAudio` 走 `AIActor.HandleAnimationEvent`
         // 那一档；`src/EtgMultiplayerEnemyScriptAudio.cs:99-115` 另把脚本直调也纳入了同一通道。
@@ -2279,10 +2281,13 @@ public sealed partial class RealPlayProbe
             }
             else
             {
-                // 客机：只判**量具装上**，池的存活读数与重放到的音效原样发布。
-                // 这一格该不该有客机产出取决于产品有没有通道，而不是夹具；把读数判成通过/失败都会失真。
-                BossPresentationWallmongerCheck("namedVfx", bossPresentationWallmongerVfxPatchInstalled,
-                    "client installed the named VFX call-site meter",
+                // 客机：判**主机那次调用被重放到了池上**。`pound_vfx` 的存活读数在客机上从 0 变正，
+                // 就是「画出来了」；调用点计数恒 0 是重放路径不经原生命中点的必然结果，不是缺口。
+                // 量具没装上时这一条为假并写明原因，不让「没测」冒充「没画」。
+                BossPresentationWallmongerCheck("namedVfx",
+                    bossPresentationWallmongerVfxPatchInstalled
+                    && BossPresentationWallmongerVfxPlays(bossPresentationWallmongerVfxPools) > 0,
+                    "client replayed the authority's named VFX into its own pool",
                     "installed=" + bossPresentationWallmongerVfxPatchInstalled
                     + " problem=" + (bossPresentationWallmongerVfxPatchProblem ?? "-")
                     + " calls=" + bossPresentationWallmongerVfxCalls
@@ -2475,6 +2480,14 @@ public sealed partial class RealPlayProbe
                 .Append(",maxLive=").Append(rows[i].maxLive).Append(",samples=").Append(rows[i].samples);
         }
         return text.ToString();
+    }
+
+    // 池从空变活的累计次数。它就是「画出来过」：`Row.plays` 只在 live 0→正 的那一帧加一。
+    private static int BossPresentationWallmongerVfxPlays(List<BossPresentationWallmongerVfxRow> rows)
+    {
+        int total = 0;
+        for (int i = 0; i < rows.Count; i++) total += rows[i].plays;
+        return total;
     }
 
     private List<Dictionary<string, object>> BossPresentationWallmongerVfxPoolRows(

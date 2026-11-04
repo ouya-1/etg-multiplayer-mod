@@ -9,7 +9,7 @@ namespace EtgMultiplayer
 {
     // #368：通用「敌人具名 VFX」通道的主机捕获与客机重放（线上契约见 EtgMultiplayerEnemyVfxWire.cs）。
     //
-    // 主机是联网非 Boss 敌人根 AIAnimator 上全部具名 VFX 的唯一来源：
+    // 主机是联网敌人（含 Boss）根 AIAnimator 上全部具名 VFX 的唯一来源：
     //   * 行为树（ShootBehavior/SpinAttack/Summon…）、弹幕脚本、死亡控制器的调用：客机副本不跑行为，
     //     一条都不会出现，只能由主机转发。
     //   * 动画帧事件：`tk2dSpriteAnimator.ProcessEvents/WarpClipToLocalTime` 里的
@@ -25,8 +25,11 @@ namespace EtgMultiplayer
     //     所以不能借用把 0 当「无」的 #205 碎片映射。
     // 转发根 AIAnimator（`actor.aiAnimator`）及其 ChildAnimator 链上的调用：根调用原生会自己递归 ChildAnimator，
     // 客机在副本根上重放即得到同样的递归（递归下来的那层不另发）；直接打在链上子动画器的调用（行为引用子动画器、
-    // 子精灵自己的帧事件）带上层数，客机在副本同一层上重放。Boss（HasHealthBar，与副本动画路径同一判据）、
-    // 已有专用通道的 (GUID, 名字) 两端都排除；是否联网两端各按自己的 enemyStates（加上死亡表）判断，同伴也一样。
+    // 子精灵自己的帧事件）带上层数，客机在副本同一层上重放。已有专用整通道的 Boss 按 GUID 排除——
+    // Meduzi 的 `MeduziVfxPlayPostfix` 转发该 actor 上**任意**名字的 PlayVfx，名字级排除做不干净；
+    // 其余 Boss 专用通道（DemonWall 0xBE、Dragun 入场资源、MineFlayer 拖尾、BeholsterCharge、
+    // Cannonbalrog 眼、Mimic 入场）都不调 `AIAnimator.PlayVfx`，不冲突。
+    // 是否联网两端各按自己的 enemyStates（加上死亡表）判断，同伴也一样。
     // 两端共用同一个判定函数 EnemyVfxClassify。排除都记计数，不静默。
     public partial class EtgMultiplayerPlugin
     {
@@ -75,7 +78,7 @@ namespace EtgMultiplayer
         private readonly List<ushort> enemyVfxDyingStale = new List<ushort>();
         private readonly EnemyVfxWire.Record[] enemyVfxChunk = new EnemyVfxWire.Record[EnemyVfxWire.MaxRecords];
         private long enemyVfxCaptured, enemyVfxSent, enemyVfxBatches, enemyVfxSendFailed, enemyVfxOverflow;
-        private long enemyVfxCapturedFrame, enemyVfxCapturedDying, enemyVfxSkipBoss, enemyVfxSkipChild, enemyVfxSkipNested;
+        private long enemyVfxCapturedFrame, enemyVfxCapturedDying, enemyVfxSkipChild, enemyVfxSkipNested;
         private long enemyVfxSkipExcluded, enemyVfxSkipNoName, enemyVfxSkipUnnetworked, enemyVfxCaptureErrors;
         private long enemyVfxReceived, enemyVfxReplayed, enemyVfxQueued, enemyVfxUnresolved, enemyVfxExpired;
         private long enemyVfxGone, enemyVfxFailed, enemyVfxInvalid, enemyVfxKilled, enemyVfxPendingOverflow;
@@ -383,7 +386,6 @@ namespace EtgMultiplayer
                 chain = EnemyVfxChainDepth(owner, animator);
                 if (chain <= 0) { skip = "child"; return -1; }
             }
-            if (owner.healthHaver != null && owner.healthHaver.HasHealthBar) { skip = "boss"; return -1; }
             if (kind != EnemyVfxWire.KillAll && EnemyVfxExcluded(owner, name)) { skip = "excluded"; return -1; }
             if (kind != EnemyVfxWire.KillAll && !EnemyVfxNameKnown(animator, name)) { skip = "noName"; return -1; }
             int id = EnemyIdForActor(owner);
@@ -399,7 +401,6 @@ namespace EtgMultiplayer
         private void EnemyVfxCountSkip(string skip, AIActor owner, AIAnimator animator, byte kind, string name, bool frame)
         {
             if (skip == "nested") { enemyVfxSkipNested++; return; }
-            if (skip == "boss") { enemyVfxSkipBoss++; return; }
             if (skip == "excluded") { enemyVfxSkipExcluded++; return; }
             if (skip == "child") enemyVfxSkipChild++;
             else if (skip == "noName") enemyVfxSkipNoName++;
@@ -522,8 +523,11 @@ namespace EtgMultiplayer
 
         // 已有专用通道的 (GUID, 名字)：拟态入场枪口焰与 Cannonbalrog 眼睛走 BeholsterCharge 通道
         // （EtgMultiplayerMimicIntro.cs / EtgMultiplayerCannonbalrogEyes.cs），这里再发就是双播。
+        // Meduzi 是整条 GUID：`EtgMultiplayerMeduziAnimation.cs:47-50` 在 PlayVfx/StopVfx 上转发该
+        // actor 的**任意**名字（客机 `EtgMultiplayerMeduziBodyAnimation.cs:240-241` 原样重放），名字级排除做不干净。
         private static bool EnemyVfxExcluded(AIActor actor, string name)
         {
+            if (actor.EnemyGuid == MeduziMuzzleGuid) return true;
             if (name == "intro_shoot" && HasMimicIntro(actor)) return true;
             if ((name == "eyeflash" || name == "shoot_vfx") && actor.EnemyGuid == CannonbalrogEyeGuid) return true;
             return false;
@@ -831,7 +835,7 @@ namespace EtgMultiplayer
                 : "host captured=" + enemyVfxCaptured + " frame=" + enemyVfxCapturedFrame
                     + " dying=" + enemyVfxCapturedDying + " sent=" + enemyVfxSent + " batches=" + enemyVfxBatches
                     + " sendFailed=" + enemyVfxSendFailed + " overflow=" + enemyVfxOverflow
-                    + " skip(boss=" + enemyVfxSkipBoss + " child=" + enemyVfxSkipChild
+                    + " skip(child=" + enemyVfxSkipChild
                     + " nested=" + enemyVfxSkipNested + " excluded=" + enemyVfxSkipExcluded
                     + " noName=" + enemyVfxSkipNoName + " unnetworked=" + enemyVfxSkipUnnetworked + ")"
                     + " errors=" + enemyVfxCaptureErrors + " frameEvents=" + enemyVfxFrameEvents;
