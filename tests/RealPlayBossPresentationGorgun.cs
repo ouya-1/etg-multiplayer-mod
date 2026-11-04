@@ -213,6 +213,28 @@ public sealed partial class RealPlayProbe
     private bool bossPresentationGorgunWaveParamsOk;
     private float bossPresentationGorgunPlayerFacingBoss = float.NaN;
 
+    // #84 N2「UV」：尖叫弹上的 `UVScrollTriggerableInitializer` 两个材质浮点。
+    // 原版只写这两个（`decompiled/UVScrollTriggerableInitializer.cs`），所以它们就是 UV 状态的全集。
+    // 按**同一发弹**在两端配对：主机侧拿产品的 `hostProjectileIds` 拿到网络 id，
+    // 客机侧按同一个 id 找副本，这样比的是同一发弹，不是"两边各有一个弹"。
+    // 只读：只 GetFloat，不 SetFloat，不调 Trigger/Reset。
+    private int bossPresentationGorgunUvSamples, bossPresentationGorgunUvTriggerFrames, bossPresentationGorgunUvResetFrames;
+    private int bossPresentationGorgunUvFirstFrame = -1, bossPresentationGorgunUvLastFrame = -1;
+    private int bossPresentationGorgunUvBullets;
+    private float bossPresentationGorgunUvOffsetFirst = float.NaN, bossPresentationGorgunUvOffsetLast = float.NaN;
+    private float bossPresentationGorgunUvForcedFirst = float.NaN, bossPresentationGorgunUvForcedLast = float.NaN;
+    private bool bossPresentationGorgunUvForcedMinusOneSeen, bossPresentationGorgunUvForcedZeroSeen;
+    private readonly List<Dictionary<string, object>> bossPresentationGorgunUvRows = new List<Dictionary<string, object>>();
+    // 触发过 UV 的**弹**数（按网络 id 去重）。uvSamples 是「每帧每弹一次」的累计数，
+    // 不能回答「有多少发弹真的走到了 Trigger」。
+    private readonly List<uint> bossPresentationGorgunUvTriggerIds = new List<uint>();
+    private string bossPresentationGorgunUvMaterialName, bossPresentationGorgunUvShaderName;
+    private float bossPresentationGorgunUvOffsetMin = float.NaN, bossPresentationGorgunUvOffsetMax = float.NaN;
+    private bool bossPresentationGorgunScreamStarted, bossPresentationGorgunScreamInitialized;
+    private string bossPresentationGorgunScreamProblem;
+    private int bossPresentationGorgunScreamClipFrames;
+    private GameObject bossPresentationGorgunScreamSourceObject;
+
     private bool bossPresentationGorgunDeathStarted, bossPresentationGorgunDeathClipSeen, bossPresentationGorgunDeathViaHealthHaver;
     private int bossPresentationGorgunDeathFrame = -1, bossPresentationGorgunDeathRowsDropped, bossPresentationGorgunDeathRows;
     private int bossPresentationGorgunControllerDeathCalls, bossPresentationGorgunActorDestroyedFrame = -1;
@@ -896,6 +918,8 @@ public sealed partial class RealPlayProbe
         // arena 流程一次都到不了（窗口 native84loops 里 46 项全过、`postStopIdReads` 却是 0，
         // 就是这根线根本没接上）。本方法是 A/B 两端逐帧都走的唯一出口。
         BossPresentationGorgunSamplePlayingIds();
+        // #84 N2「UV」：同一个出口，逐帧读尖叫弹上的两个 UV 材质浮点。
+        BossPresentationGorgunSampleUv();
     }
 
     // 一次采样点要问的两个问题，用的都是"这一场 boss 是谁"这个唯一身份。
@@ -1216,6 +1240,84 @@ public sealed partial class RealPlayProbe
     // `AkSoundEngine.GetPlayingIDsFromGameObject` 读的是引擎侧的**当前播放实例**，
     // 早开始且未停的循环会一直出现在这个列表里，正是需要的那一问。
     // 只读：不 Post、不 Stop、不注册/注销任何 game object。
+    // #84 N2「UV」：逐帧读尖叫弹上的 UV 状态。
+    //
+    // 为什么必须按**同一发弹**配对：原版 UV 的 offset 是
+    // `Time.realtimeSinceStartup % (NumberFrames * TimePerFrame)`（`UVScrollTriggerableInitializer.cs:16-17`），
+    // 两端时钟原点不同，所以「两端各有一个 offset」什么也证明不了。要判「客机复述对了」，
+    // 只能盯住同一发弹的网络 id：主机侧用产品的 `hostProjectileIds` 取 id，
+    // 客机侧用 `remoteProjectiles` 取同一 id 的副本。
+    // 命中的是子弹本体：`MeduziScream2` 是在 `Projectile.sprite` 上取的组件
+    // （`decompiled/MeduziScream2.cs:49`），所以这里也先 sprite 再本体。
+    private void BossPresentationGorgunSampleUv()
+    {
+        try
+        {
+            IDictionary ids = role == "A" ? Field<IDictionary>("hostProjectileIds") : Field<IDictionary>("remoteProjectiles");
+            if (ids == null || ids.Count == 0) return;
+            foreach (DictionaryEntry entry in ids)
+            {
+                Projectile projectile = role == "A" ? entry.Key as Projectile : Member<Projectile>(entry.Value, "projectile");
+                if (projectile == null || projectile.sprite == null) continue;
+                UVScrollTriggerableInitializer scroll = projectile.sprite.GetComponent<UVScrollTriggerableInitializer>();
+                if (scroll == null) scroll = projectile.GetComponent<UVScrollTriggerableInitializer>();
+                if (scroll == null) continue;
+                MeshRenderer renderer = scroll.GetComponent<MeshRenderer>();
+                if (renderer == null) continue;
+                Material material = renderer.material;
+                if (material == null) continue;
+                float offset = material.GetFloat("_TimeOffset");
+                float forced = material.GetFloat("_ForcedFrame");
+                if (float.IsNaN(offset) || float.IsInfinity(offset)
+                    || float.IsNaN(forced) || float.IsInfinity(forced)) continue;
+                bossPresentationGorgunUvSamples++;
+                bossPresentationGorgunUvBullets++;
+                if (bossPresentationGorgunUvFirstFrame < 0) bossPresentationGorgunUvFirstFrame = Time.frameCount;
+                bossPresentationGorgunUvLastFrame = Time.frameCount;
+                if (float.IsNaN(bossPresentationGorgunUvOffsetFirst)) bossPresentationGorgunUvOffsetFirst = offset;
+                bossPresentationGorgunUvOffsetLast = offset;
+                if (float.IsNaN(bossPresentationGorgunUvForcedFirst)) bossPresentationGorgunUvForcedFirst = forced;
+                bossPresentationGorgunUvForcedLast = forced;
+                // 原版只有两个取值：Trigger 写 -1、Reset 写 0。
+                // **`0` 不能当证据**：`OnSpawned()` 本身就调 `ResetAnimation()`
+                // （`decompiled/UVScrollTriggerableInitializer.cs:9-12`），所以每发弹出生时
+                // `_ForcedFrame` 天然就是 0，两端都会看到。只有 `-1` 是 Trigger 独有的写入，
+                // 而客机不跑 `MeduziScream2`，所以客机上的 `-1` 只能来自产品重放。
+                if (Mathf.Abs(forced + 1f) < .001f)
+                {
+                    bossPresentationGorgunUvForcedMinusOneSeen = true;
+                    bossPresentationGorgunUvTriggerFrames++;
+                    uint triggerId = role == "A" ? Convert.ToUInt32(entry.Value) : Convert.ToUInt32(entry.Key);
+                    if (bossPresentationGorgunUvTriggerIds.Count < BossPresentationGorgunUvIdsCap
+                        && !bossPresentationGorgunUvTriggerIds.Contains(triggerId))
+                        bossPresentationGorgunUvTriggerIds.Add(triggerId);
+                }
+                else if (Mathf.Abs(forced) < .001f) { bossPresentationGorgunUvForcedZeroSeen = true; bossPresentationGorgunUvResetFrames++; }
+                // 「同材质」也要有读数，不能只比组件是否存在。
+                if (string.IsNullOrEmpty(bossPresentationGorgunUvMaterialName))
+                    bossPresentationGorgunUvMaterialName = material.name;
+                if (string.IsNullOrEmpty(bossPresentationGorgunUvShaderName))
+                    bossPresentationGorgunUvShaderName = material.shader == null ? "-" : material.shader.name;
+                // 上行数据只记 **Trigger 之后**（`forced == -1`）的样本：出生时那段 0.0
+                // 会瞬间把 256 条上限占满，真正要看的 offset 反而被挤掉（uv6 就是这样）。
+                if (Mathf.Abs(forced + 1f) < .001f && bossPresentationGorgunUvRows.Count < BossPresentationGorgunUvRowsCap)
+                {
+                    uint rowId = role == "A" ? Convert.ToUInt32(entry.Value) : Convert.ToUInt32(entry.Key);
+                    if (bossPresentationGorgunUvOffsetMin != bossPresentationGorgunUvOffsetMin)
+                        bossPresentationGorgunUvOffsetMin = offset;
+                    else if (offset < bossPresentationGorgunUvOffsetMin) bossPresentationGorgunUvOffsetMin = offset;
+                    if (bossPresentationGorgunUvOffsetMax != bossPresentationGorgunUvOffsetMax)
+                        bossPresentationGorgunUvOffsetMax = offset;
+                    else if (offset > bossPresentationGorgunUvOffsetMax) bossPresentationGorgunUvOffsetMax = offset;
+                    bossPresentationGorgunUvRows.Add(ChancebulonObject("frame", Time.frameCount,
+                        "netId", rowId, "sprite", projectile.sprite.name,
+                        "offset", offset, "forcedFrame", forced));
+                }
+            }
+        }
+        catch (Exception) { }
+    }
+
     private void BossPresentationGorgunSamplePlayingIds()
     {
         if (!bossPresentationGorgunMusicStopped) return;
@@ -1339,6 +1441,12 @@ public sealed partial class RealPlayProbe
     // #84 N5「遗留循环」：停曲之后引擎侧还在这具 boss 身上播放的实例。
     // 这是唯一能看见「早就开始、一直没停」的循环的量具（`PostEvent` 看不见它）。
     private const uint BossPresentationGorgunPlayingIdCapacity = 32;
+    private const int BossPresentationGorgunUvRowsCap = 256;
+    private const int BossPresentationGorgunUvIdsCap = 256;
+    // 原版 Scream2 的 UV 段是 Wait(95) → Trigger → Wait(45) → Reset（`MeduziScream2.cs:47-53`），
+    // 加上 16 波 × Wait(20) 的齐射段（`:174-176`），整脚本约 320 帧 ≈ 5.3 s。
+    // 取 12 s：留足余量，但仍远短于整个窗口。
+    private const float BossPresentationGorgunScreamSeconds = 12f;
     // 逐帧采样，缓冲提到字段上，避免停曲后每帧都新建数组。
     private readonly uint[] bossPresentationGorgunPlayingIds = new uint[BossPresentationGorgunPlayingIdCapacity];
     private int bossPresentationGorgunPostStopIdReads, bossPresentationGorgunPostStopMaxIds, bossPresentationGorgunPostStopPlayingFrames;
@@ -1605,9 +1713,10 @@ public sealed partial class RealPlayProbe
         if (stage == "intro") return 1;
         if (stage == "crawl") return 2;
         if (stage == "stone") return 3;
-        if (stage == "death") return 4;
-        if (stage == "shatter") return 5;
-        return 6;
+        if (stage == "scream") return 4;
+        if (stage == "death") return 5;
+        if (stage == "shatter") return 6;
+        return 7;
     }
 
     private void BossPresentationGorgunSampleChildren()
@@ -2209,6 +2318,9 @@ public sealed partial class RealPlayProbe
                 if (bossPresentationGorgunPlayer != null) bossPresentationGorgunPlayer.forceAimPoint = null;
             }
             yield return Barrier("gorgun-stone-done");
+            BossPresentationGorgunEnterStage("scream");
+            if (role == "A") yield return BossPresentationGorgunScreamStage();
+            yield return Barrier("gorgun-scream-done");
             BossPresentationGorgunEnterStage("death");
             if (role == "A")
             {
@@ -2272,6 +2384,65 @@ public sealed partial class RealPlayProbe
             if (bossPresentationGorgunStatus == "INCOMPLETE" && !bossPresentationGorgunHarnessFailed)
                 bossPresentationGorgunStatus = bossPresentationGorgunProductFailed ? "FAIL_PRODUCT" : "PASS";
             WriteBossPresentationGorgunEvidence();
+        }
+    }
+
+    // #84 N2「UV」：跑一次**原版**的 `MeduziScream2`，只为让尖叫弹真的出现。
+    //
+    // 为什么必须真的发弹：UV 状态挂在子弹自己的 `Sprite` 材质上
+    // （`decompiled/MeduziScream2.cs:49` 就在 `Projectile.sprite` 上取组件），
+    // 不发弹就没有对象可读。而 `MeduziScream2` 只有在 `m_bulletsFromSafeDir == 4` 的那一发上
+    // 才调 Trigger/Reset（`:47-53`），所以随便发一发也不算数。
+    //
+    // 写法照 `tests/DemonWallSpewInstance.cs:1033-1047` 的既有先例：用一个真实
+    // `BulletScriptSource`，把 `BulletScript` 指向原版脚本类型本身，`BulletManager` 指向
+    // 这具 boss 自己的 bank，然后 `Initialize()`。**不新写弹幕、不改时序、不改伤害**：
+    // 原版 `Top()` 里的 Wait(95)/Wait(45) 是它自己跑的。
+    private IEnumerator BossPresentationGorgunScreamStage()
+    {
+        bossPresentationGorgunScreamStarted = true;
+        AIActor actor = bossPresentationGorgunActor;
+        if (actor == null || actor.bulletBank == null)
+        {
+            bossPresentationGorgunScreamProblem = "no actor or bullet bank";
+            yield break;
+        }
+        GameObject host = new GameObject("etgm-meduzi-scream-source");
+        bossPresentationGorgunScreamSourceObject = host;
+        host.transform.position = actor.transform.position;
+        BulletScriptSource source = host.AddComponent<BulletScriptSource>();
+        source.BulletManager = actor.bulletBank;
+        source.BulletScript = new BulletScriptSelector {
+            scriptTypeName = typeof(MeduziScream2).AssemblyQualifiedName
+        };
+        // 原版 `Top()` 一上来就解引用 `PrimaryPlayer.specRigidbody`（`:128`），
+        // 没有主玩家会直接抛。这里先确认它在，再起脚本。
+        if (!GameManager.HasInstance || GameManager.Instance.PrimaryPlayer == null
+            || GameManager.Instance.PrimaryPlayer.specRigidbody == null)
+        {
+            bossPresentationGorgunScreamProblem = "no primary player rigidbody";
+            yield break;
+        }
+        try { source.Initialize(); }
+        catch (Exception error)
+        {
+            bossPresentationGorgunScreamProblem = "Initialize threw: " + error.Message;
+            yield break;
+        }
+        bossPresentationGorgunScreamInitialized = true;
+        bossPresentationGorgunScreamClipFrames = 0;
+        float deadline = Time.realtimeSinceStartup + BossPresentationGorgunScreamSeconds;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            // 每帧读一次「这一发到底有没有走到 UV 那一步」：`uvSamples` 由同一帧的
+            // `BossPresentationGorgunSampleUv` 累加，所以这里只需要等它非零。
+            if (bossPresentationGorgunUvSamples > 0) bossPresentationGorgunScreamClipFrames++;
+            yield return null;
+        }
+        if (bossPresentationGorgunScreamSourceObject != null)
+        {
+            UnityEngine.Object.Destroy(bossPresentationGorgunScreamSourceObject);
+            bossPresentationGorgunScreamSourceObject = null;
         }
     }
 
@@ -2994,7 +3165,32 @@ public sealed partial class RealPlayProbe
                 "postStopPlayingFrames", bossPresentationGorgunPostStopPlayingFrames,
                 "postStopEventIds", new List<uint>(bossPresentationGorgunPostStopEventIds),
                 "postStopEventSpans", BossPresentationGorgunPostStopSpans(),
-                "postStopLastReadFrame", bossPresentationGorgunPostStopLastReadFrame);
+                "postStopLastReadFrame", bossPresentationGorgunPostStopLastReadFrame,
+                // #84 N2「UV」：尖叫弹 UV 的逐帧读数（只读材质浮点）。
+                "uvSamples", bossPresentationGorgunUvSamples,
+                "uvBulletFrames", bossPresentationGorgunUvBullets,
+                "uvFirstFrame", bossPresentationGorgunUvFirstFrame,
+                "uvLastFrame", bossPresentationGorgunUvLastFrame,
+                "uvOffsetFirst", bossPresentationGorgunUvOffsetFirst,
+                "uvOffsetLast", bossPresentationGorgunUvOffsetLast,
+                "uvForcedFirst", bossPresentationGorgunUvForcedFirst,
+                "uvForcedLast", bossPresentationGorgunUvForcedLast,
+                "uvTriggerFrames", bossPresentationGorgunUvTriggerFrames,
+                "uvResetFrames", bossPresentationGorgunUvResetFrames,
+                "uvForcedMinusOneSeen", bossPresentationGorgunUvForcedMinusOneSeen,
+                "uvForcedZeroSeen", bossPresentationGorgunUvForcedZeroSeen,
+                "uvRows", bossPresentationGorgunUvRows,
+                "uvTriggerBullets", bossPresentationGorgunUvTriggerIds.Count,
+                "uvTriggerIds", new List<uint>(bossPresentationGorgunUvTriggerIds),
+                "uvMaterial", bossPresentationGorgunUvMaterialName ?? "-",
+                "uvShader", bossPresentationGorgunUvShaderName ?? "-",
+                "uvOffsetMin", bossPresentationGorgunUvOffsetMin,
+                "uvOffsetMax", bossPresentationGorgunUvOffsetMax,
+                // #84 N2「UV」：这一格是否真的把原版 Scream2 跑起来了。
+                "screamStarted", bossPresentationGorgunScreamStarted,
+                "screamInitialized", bossPresentationGorgunScreamInitialized,
+                "screamClipFrames", bossPresentationGorgunScreamClipFrames,
+                "screamProblem", bossPresentationGorgunScreamProblem ?? "-");
             Dictionary<string, object> performance = ChancebulonObject("p50Ms", p50, "p95Ms", p95, "p99Ms", p99,
                 "maximumMs", maximum, "framesOver50", over50, "framesOver100", over100,
                 "frames", bossPresentationGorgunFrameDeltas.Count, "framesDropped", bossPresentationGorgunFrameDeltasDropped);

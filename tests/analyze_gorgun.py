@@ -165,6 +165,33 @@ def main(argv):
             elif clip not in client_fight:
                 problems.append("FAIL_NATIVE(cross-peer-%s) cycle=%s host=%r clientFight=%r"
                                 % (key, cycle, clip, sorted(client_fight)))
+        # #84 N2「UV」跨端不变式：同一发尖叫弹的 `_TimeOffset` 必须逐位相同。
+        # 原版的 offset 是 `Time.realtimeSinceStartup % (NumberFrames * TimePerFrame)`
+        # （`decompiled/UVScrollTriggerableInitializer.cs:16-17`），两端时钟原点不同，
+        # 所以只有**把主机的值发过去**才可能相等；相等即证明产品确实复述了它。
+        # 没有共同弹号 = 缺证（UNOBSERVED），不判产品失败。
+        uv_host = (authority.get("audioMusic") or {}).get("uvRows") or []
+        uv_client = (client.get("audioMusic") or {}).get("uvRows") or []
+        if uv_host or uv_client:
+            def uv_values(rows):
+                out = {}
+                for row in rows:
+                    if row.get("forcedFrame") is None or abs(float(row["forcedFrame"]) + 1.0) > .001:
+                        continue      # 只比 Trigger 之后：出生时那段 0 是 OnSpawned 的 Reset
+                    out.setdefault(int(row.get("netId", -1)), set()).add(float(row.get("offset", 0.0)))
+                return out
+            host_uv, client_uv = uv_values(uv_host), uv_values(uv_client)
+            shared = sorted(set(host_uv) & set(client_uv))
+            if not shared:
+                problems.append("INVALID(cross-peer-uv-unbound) cycle=%s host=%d client=%d"
+                                % (cycle, len(host_uv), len(client_uv)))
+            else:
+                mismatched = [key for key in shared if not (host_uv[key] & client_uv[key])]
+                if mismatched:
+                    problems.append("FAIL_NATIVE(cross-peer-uv) cycle=%s ids=%r host=%r client=%r"
+                                    % (cycle, mismatched[:8],
+                                       [sorted(host_uv[k]) for k in mismatched[:4]],
+                                       [sorted(client_uv[k]) for k in mismatched[:4]]))
     fail = sum(1 for problem in problems if problem.startswith("FAIL_NATIVE"))
     invalid = sum(1 for problem in problems if problem.startswith("INVALID"))
     summary["failed"] = fail
