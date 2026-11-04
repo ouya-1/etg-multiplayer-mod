@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.154.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -285,6 +285,9 @@ namespace EtgMultiplayer
 
         private sealed class Peer
         {
+            public SuperhotSample superhot;
+            public uint superhotSequence;
+            public int superhotFloor;
             public GenAuthoritySendState genAuthoritySend;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
             // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
@@ -1465,6 +1468,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
                 catch (Exception e) { LogBoth("Native network menu hooks failed: " + e); }
+                InstallSuperhotHooks(h);
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
             catch (Exception e)
@@ -1751,6 +1755,7 @@ namespace EtgMultiplayer
             }
             tickMark = TickSectionBegin(); TickSend(dt); TickSectionEnd(TickSlotSend, tickMark);
             tickMark = TickSectionBegin(); TickSession(dt); TickSectionEnd(TickSlotSession, tickMark);
+            TickSuperhot(dt);
             // R13（计划 16.2）：Steam lobby/连接的每帧推进——消费状态机的决定、处理排队邀请、
             // 刷新菜单状态行。没有 `-etgm-steam-*` 时它只在菜单打开时做一次可用性探测。
             tickMark = TickSectionBegin(); TickSteamBridge(dt); TickSectionEnd(TickSlotSteamBridge, tickMark);
@@ -5027,6 +5032,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
@@ -6431,6 +6437,7 @@ namespace EtgMultiplayer
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
             else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
             else if (type == EnemyChildAnimatorWire.Message) { if (IsClient) HandleEnemyChildAnimator(data); }
+            else if (type == MsgSuperhotState) { if (IsClient) HandleSuperhotState(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
@@ -6525,6 +6532,15 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case MsgSuperhotReport:
+                case MsgSuperhotState:
+                    {
+                        if (data.Length != PacketSize || data[7] != ProtocolRevision || data[6] > 1) return false;
+                        float multiplier = BitConverter.ToSingle(data, 12);
+                        return BitConverter.ToUInt32(data, 8) != 0 && IsFinite(multiplier)
+                            && multiplier >= 0f && multiplier <= 1f
+                            && (data[4] != MsgSuperhotReport || BitConverter.ToInt32(data, 16) >= 0);
+                    }
                 case MsgEnemySnap:
                     return data.Length >= 8 + EnemySnapshotRecordSize * data[6]
                         && data[6] <= EnemySnapshotChunkSize;

@@ -381,6 +381,7 @@ namespace EtgMultiplayer
         // is monotonic across floors by design.
         private void ResetRemotePoseState(string reason)
         {
+            ClearSuperhotClock();
             WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
@@ -882,6 +883,7 @@ namespace EtgMultiplayer
 
         private void ClearPeerState()
         {
+            ClearSuperhotClock();
             ClearGoopBaselineSender();
             pendingTransportRecovery.Clear();
             ClearLobbyRemovals();
@@ -917,6 +919,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 ClearPlayerShotState();
+                ClearSuperhotClock();
                 remotePlayers.Clear();
                 ClearGhosts();
                 mySlot = 0;
