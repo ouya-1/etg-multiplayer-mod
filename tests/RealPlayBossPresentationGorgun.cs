@@ -1136,6 +1136,28 @@ public sealed partial class RealPlayProbe
     private void BossPresentationGorgunSampleExitCycle()
     {
         bossPresentationGorgunExitSamples++;
+        // #84 N5「环境/灯光/后处理复原」：那间房没有 `BECOME_TERRIFYING_AND_DARK` 事件，
+        // 但「没有那条路径」是推理，「数值确实没被动过」才是测量。这里逐帧读两个真实开关：
+        // `Pixelator.pointLightMultiplier`（公开字段，decompiled/Pixelator.cs:42）与
+        // `RenderSettings.ambientIntensity`（`HandleBecomeTerrifyingDarkRoom` 写的就是它，
+        // decompiled/Dungeonator/RoomHandler.cs:742-744）。只读。
+        try
+        {
+            Pixelator pixelator = Pixelator.Instance;
+            if (pixelator != null)
+            {
+                bossPresentationGorgunEnvReads++;
+                float multiplier = pixelator.pointLightMultiplier;
+                if (bossPresentationGorgunEnvMultiplierFirst < 0f) bossPresentationGorgunEnvMultiplierFirst = multiplier;
+                bossPresentationGorgunEnvMultiplierLast = multiplier;
+                if (Mathf.Abs(multiplier - 1f) > .01f) bossPresentationGorgunEnvMultiplierOffLevel++;
+            }
+            bossPresentationGorgunEnvAmbientReads++;
+            float ambient = RenderSettings.ambientIntensity;
+            if (bossPresentationGorgunEnvAmbientFirst < 0f) bossPresentationGorgunEnvAmbientFirst = ambient;
+            bossPresentationGorgunEnvAmbientLast = ambient;
+        }
+        catch (Exception) { }
         try
         {
             CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
@@ -1218,6 +1240,10 @@ public sealed partial class RealPlayProbe
     private int bossPresentationGorgunExitSamples, bossPresentationGorgunExitCameraManualFrames;
     private int bossPresentationGorgunExitBarVisibleFrames, bossPresentationGorgunExitCameraLastManualFrame = -1;
     private bool bossPresentationGorgunExitCameraReleased;
+    // N5「环境/灯光/后处理复原」：房间后处理开关的实测值。
+    private int bossPresentationGorgunEnvReads, bossPresentationGorgunEnvMultiplierOffLevel, bossPresentationGorgunEnvAmbientReads;
+    private float bossPresentationGorgunEnvMultiplierFirst = -1f, bossPresentationGorgunEnvMultiplierLast = -1f;
+    private float bossPresentationGorgunEnvAmbientFirst = -1f, bossPresentationGorgunEnvAmbientLast = -1f;
     private bool bossPresentationGorgunRoomWasSealed;
     private int bossPresentationGorgunWaterCausticOffLevel;
 
@@ -3778,6 +3804,7 @@ public sealed partial class RealPlayProbe
                 BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
             // #84：真实 boss 房里的表现采样。只读，不改状态。
             BossPresentationGorgunSampleCrawl();
+            BossPresentationGorgunSampleExitCycle();
             yield return null;
         }
         CombatTrigger(false);
@@ -4065,6 +4092,7 @@ public sealed partial class RealPlayProbe
             if (bossPresentationGorgunRoomEntryDeathChain && boss == null) break;
             BossShotsTick(bossPresentationGorgunRoomEntryRoom,
                 BossPresentationGorgunRoomEntryKillBudget + 30f, BossPresentationGorgunRoomEntryShotHz);
+            BossPresentationGorgunSampleExitCycle();
             yield return null;
         }
         CombatTrigger(false);
@@ -4324,6 +4352,13 @@ public sealed partial class RealPlayProbe
                 "childPathRows", bossPresentationGorgunChildPathRows,
                 "childSamples", bossPresentationGorgunChildSamples,
                 "childVisibleFrames", bossPresentationGorgunChildVisibleFrames,
+                "envReads", bossPresentationGorgunEnvReads,
+                "envMultiplierOffLevel", bossPresentationGorgunEnvMultiplierOffLevel,
+                "envMultiplierFirst", bossPresentationGorgunEnvMultiplierFirst,
+                "envMultiplierLast", bossPresentationGorgunEnvMultiplierLast,
+                "envAmbientReads", bossPresentationGorgunEnvAmbientReads,
+                "envAmbientFirst", bossPresentationGorgunEnvAmbientFirst,
+                "envAmbientLast", bossPresentationGorgunEnvAmbientLast,
                 "exitSamples", bossPresentationGorgunExitSamples,
                 "exitCameraManualFrames", bossPresentationGorgunExitCameraManualFrames,
                 "exitCameraLastManualFrame", bossPresentationGorgunExitCameraLastManualFrame,
