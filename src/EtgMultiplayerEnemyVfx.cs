@@ -523,11 +523,18 @@ namespace EtgMultiplayer
 
         // 已有专用通道的 (GUID, 名字)：拟态入场枪口焰与 Cannonbalrog 眼睛走 BeholsterCharge 通道
         // （EtgMultiplayerMimicIntro.cs / EtgMultiplayerCannonbalrogEyes.cs），这里再发就是双播。
-        // Meduzi 是整条 GUID：`EtgMultiplayerMeduziAnimation.cs:47-50` 在 PlayVfx/StopVfx 上转发该
-        // actor 的**任意**名字（客机 `EtgMultiplayerMeduziBodyAnimation.cs:240-241` 原样重放），名字级排除做不干净。
+        // 整条 GUID 排除的是「专用通道已经搬运该 actor 的 OtherVFX 池内容」的两具：
+        //   * Meduzi：`EtgMultiplayerMeduziAnimation.cs:47-50` 在 PlayVfx/StopVfx 上转发该 actor 的
+        //     **任意**名字（客机 `EtgMultiplayerMeduziBodyAnimation.cs:240-241` 原样重放），名字级做不干净。
+        //   * DraGun / AdvancedDraGun：`EtgMultiplayerDragunIntroResources.cs:33-36` 把这个 actor 上
+        //     每个 `AIAnimator.OtherVFX` 池都收进 `pools`，`LiveRoots()` 把池里活实例原样交给采样器，
+        //     客机 `DragunIntroVisual` 再逐个画成 sprite（`ApplySprite`）。`heart_burst`/`hand_poof_*`/
+        //     `heart_heal` 全在这条通道里，走 0xD1 就是同一池再生成一份。
         private static bool EnemyVfxExcluded(AIActor actor, string name)
         {
             if (actor.EnemyGuid == MeduziMuzzleGuid) return true;
+            if (actor.EnemyGuid == "465da2bb086a4a88a803f79fe3a27677") return true;   // DraGun
+            if (actor.EnemyGuid == "05b8afe0b6cc4fffa9dc6036fa24c8ec") return true;   // AdvancedDraGun
             if (name == "intro_shoot" && HasMimicIntro(actor)) return true;
             if ((name == "eyeflash" || name == "shoot_vfx") && actor.EnemyGuid == CannonbalrogEyeGuid) return true;
             return false;
