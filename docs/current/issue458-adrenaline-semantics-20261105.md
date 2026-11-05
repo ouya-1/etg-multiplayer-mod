@@ -1,6 +1,6 @@
-# #458 Adrenaline：A，BLOCKED草稿
+# #458 Adrenaline：A，实际产品候选
 
-基线 `5c6e46be`，协议151。refs #458；关联 #8/#14/#7，依赖 #457；[草稿PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)保持open、不合并。族矩阵在 `fix/457-challenge-room-semantics` 分支的 `docs/current/challenge-modifier-semantics-20261105.md`。本票只有语义文档，无产品半实现，运行期unverified。
+原审计基线 `5c6e46be`、协议151只作为历史输入保留。refs #458；关联 #8/#14/#7，依赖 #457；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)原文档交付不算产品实现。本轮已叠加#457实际房组源码，新增 `EtgMultiplayerAdrenaline.cs`、`EtgMultiplayerAdrenalineWire.cs`、产品源离线测试及公共接线，候选协议166、插件0.166.0、0xE2。PR保持open/unmerged，不推main、不实机、部署或发行。
 
 ## 1. 原版行为
 
@@ -26,15 +26,33 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 
 钟状态层级写定为**仅Adrenaline的未Clamp房源乘积**，不发送含手表/Boss等其他源的最终Time.timeScale。主机按房保存原累计因子，合成一个Adrenaline权威输出；主客各以一个专属镜像source通过现有SetTimeScaleMultiplier替值，由各自原BraveTime栈同其他来源相乘并最终Clamp。客机不订roll后自行裁决/Register，只应用这个主机值；它是权威镜像，不是第二个随机/时间裁决源。主机不同时把每房因子再Register到栈，避免自我重复；客机也不把最终钟再次乘入/直接覆盖Time.timeScale。
 
-某房组结束只从主机合成中移去该房因子，重发乘积；全部Adrenaline结束才清专属镜像source。其他活跃房因子、手表、Boss镜头和揭示manager源保持，不ClearAll。两房普通源的乘积可在最终Clamp前超过1.5，**不能提前把Adrenaline乘积夹到1.5**，否则与其他慢镜相乘会改原公式。原生同源Register相乘，更新只用Set。此为待实现协议层级，不声称现有产品已有镜像。
+某房组结束只从主机合成中移去该房因子，重发乘积；全部Adrenaline结束才清专属镜像source。其他活跃房因子、手表、Boss镜头和揭示manager源保持，不ClearAll。两房普通源的乘积可在最终Clamp前超过1.5，**不能提前把Adrenaline乘积夹到1.5**，否则与其他慢镜相乘会改原公式。原生同源Register相乘，更新只用Set。此层级已接公共路由，但未经真实双端运行，不声称已上线。
 
-## 6. 影响面与阻塞
+## 6. 实际结构与主接线
 
-依赖 #457分房挑战集合、实际尝试事件与参与者/房关联、倍率终止/恢复状态。未来涉及Rooms/RecoveryState/Clock/Protocol及真实OnPre入口，须实际升版；本轮仅文档WIP，**不改151、不预占opcode、不造新身份/房间框架、不给Ghost加PlayerController、不搬Primary**。#120的Boss局部Rage仍归 #332，不改旧条款。
+`AdrenalineRoomFor`扫描每房 `Manager.ActiveChallenges` 的真实Dodge modifier，按该房普通/Boss类别读取原prefab参数。host的每帧Tick初始化所有房，包括远端独占、没有跑原Start的房；不依赖本端加入。原Start/OnDestroy订阅仍由 #457 固定Subscriber对象且同步退启，#458只prefix原 `OnDodgeRoll`：网络正文改累计尝试事件，离线照旧。OnDestroy内原Clear调用替为网络不执行、离线原Clear；不另挂第二个翻滚订阅、不从姿态猜事件。
+
+个人退场的同步OnDestroy**不等于房组结束**。它只注销本端事件，房内远端继续打时必须保住共享累计；host Tick以 `challengeRoomGroups`、Generation及ActiveChallenges成员变化撤房因子，全部结束输出零房快照。这个区别已经产品源测试覆盖。ClearNetworkAdrenaline只清自己的mirror和计数；不会操作其他倍率source。
+
+已完成公共接线：
+
+- 安装一次 `InstallNetworkAdrenalineHooks(harmony)`。
+- 每frame在 `TickNetworkChallengeRooms(dt)`之后调用 `TickNetworkAdrenaline(dt)`；`ClearNetworkChallengeRooms()`入口先清本模块，覆盖session/楼层及根manager结束。
+- `IsCompletePacket`的0xE2分支调用 `AdrenalineWire.Valid(data, ProtocolRevision)`，只在此做外部wire校验；handler用Read读取已验证对象，不重复Valid。
+- 0xE2注册为Floor/world消息。客机既有host来源路由调用 `HandleAdrenalinePacket(packet)`；主机既有PeerHandle认证、recovery/readiness通过后调用 `HandleClientAdrenalinePacket(packet, source)`。该handler直接使用已认证 `peers[source]`，再在事件边界核当前ResolveRemoteRoom、活group/generation及Dodge归属，不另造身份。
+- ProtocolRevision已为166。0xE2承载累计尝试与host完整聚合快照；累计尝试每0.35s重发，host变化即时下发并每0.35s重播完整结果。使用Event/可靠投递，不给多房累计上行做opcode级单样本合并。
+
+0xE2固定20字节：0–3沿Magic，4消息号，5发送slot（上行1–3、下行0），6种类（0尝试、1快照），7协议。尝试8–11 roomKey、12–15 generation、16–19累计attempt ordinal；快照8–11 host sequence、12–15活Adrenaline房数、16–19未Clamp乘积。roomKey=0合法；零房快照倍率=1，负责清source。主机以已认证Peer的现役 `originBinding` 而非payload slot或裸传输句柄分记水位；丢中间包由下一累计恢复，重复/乱序不重复加。#120的Boss局部Rage仍归 #332，不改旧条款。
+
+独立审查的同进程重连疑点已复现为实际缺陷：新句柄会把旧累计再加一次。只在现役身份边界修正：接受新binding触发的 `RotateLocalIncarnation` 清本端尝试；`ReleasePeerOrigin` 清旧binding水位但保房倍率。没有新增epoch、身份合同或轮询防护。
 
 ## 7. 静态判据与实际结果
 
-独立只读反驳确认原事件顺序、普通/Boss默认值、最终Clamp与远端无逻辑。未来检查主机按触发者实际房判Boss、客机无独立裁决源（保权威镜像），某房结束移除贡献重算、全组结束才清镜像，不以收到姿态/播放roll clip当事件成立。本轮无产品代码、无事件/协议测试，不声称编译启动通过。
+运行 `tests/test_adrenaline_offline.ps1`，编译两个完整产品源，并提取真实RotateLocalIncarnation/ReleasePeerOrigin；使用实际0Harmony.dll在fake引擎安装执行prefix/OnDestroy transpiler，不复制产品数学。原版PC、modifier、BraveTime、房和transport是fixture：不是原Unity事件、实际接包或引擎副作用验证。最终92检查/0失败、exit0；新重连用例修前92检查4失败，保留红例结论。最终TEMP为 `etgm-adrenaline-offline-240175149b3a479dbab8687fe11e4a32`，结束按绝对路径、祖先/所有权和已终止消费者核验后自清，结果记录在本专题及终端输出；未重试历史拒绝。
+
+已覆盖普通/Boss原gain/cap、自定义prefab值、同房累计去重/丢中间包、连接binding独立序列、错房/代次、远端独占房无Start初始化、个人退场保因子、原事件注销、换代撤源、延后旧Destroy、未Clamp乘积叠慢源、客机仅上报/镜像、零房终止及session清理。另有同句柄/换句柄重连实际identity边界红绿。
+
+公共接线后已先PlanOnly、再PR417私有全编译：397源、0错误/73警告，结果 `%TEMP%/etgm458-integrated-build-c8a08c770f1442de869ec5241b4b99c2/result.json`。身份边界修订和最终依赖同步后另记最新构建；不借fixture编译代整插件编译。
 
 ## 8. 待实机与进度
 
@@ -44,6 +62,6 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 - [ ] C2 主机钟保原gain/cap/最终Clamp，房组启动/终止/恢复完整。
 - [ ] C3 四人同房/两房原生累计、生命周期与命中/冷却/超时验证。
 
-当前进度：已勾 0/3（本轮 +0）。BLOCKED是房实例与事件依赖，不是等待用户决定。
+当前进度：已勾 0/3（本轮 +0）。最终修订的编译和独立静态复核完成后再回写C1/C2，C3本轮不运行；不凭离线fixture独自勾完整实际生命周期。#457的动态产物/PVP等实际缺口仍单独保留，不宣称依赖全量验收。
 
-收尾：本轮完整`etgm-458-audit` checkout带历史tracked local/assets，现役local prune仍要求取消的SHA门，不直接worktree remove绕过，保留BLOCKED。本轮新TEMP结果删除命令被策略拒绝，不换方法重试；不触碰主树或他人工作。
+旧文档轮的TEMP策略拒绝与local旧SHA门仍保留其历史结论，本轮没有恢复旧清理、没有删树。本次专属离线生成物已按本轮独占路径清理，仅留源码、测试和本专题摘要。未用WINDOW。
