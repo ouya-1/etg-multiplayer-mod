@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -15,11 +16,36 @@ namespace EtgMultiplayer
         internal const byte Blank = 3;
         internal const byte Hit = 4;
         internal const byte Stop = 5;
-        internal const int Size = 32;
+        internal const int Size = 108;
         internal const byte BlackBullet = 1;
         internal const byte IgnoreDamageCaps = 2;
         internal const byte Survive = 4;
         internal const byte KnownFlags = BlackBullet | IgnoreDamageCaps | Survive;
+        internal const byte SpeedEffect = 1;
+        internal const byte DirectFire = 2;
+        internal const byte FireBullets = 4;
+
+        internal struct ShotData
+        {
+            internal ushort Template;
+            internal byte Module;
+            internal byte Variant;
+            internal byte Kind;
+            internal byte Effects;
+            internal byte FireSource;
+            internal byte Flip;
+            internal float Force;
+            internal float VelocityX;
+            internal float VelocityY;
+            internal float KnockbackX;
+            internal float KnockbackY;
+            internal float Angle;
+            internal float SpeedChance;
+            internal float FireChance;
+            internal float MotionX;
+            internal float MotionY;
+            internal string FireGoop;
+        }
 
         internal struct Event
         {
@@ -33,11 +59,20 @@ namespace EtgMultiplayer
             internal byte Flags;
             internal byte DamageTypes;
             internal uint HitIndex;
+            internal ShotData Source;
+            internal float ContactX;
+            internal float ContactY;
+            internal float ShotX;
+            internal float ShotY;
+            internal float ShotZ;
+            internal float CenterX;
+            internal float CenterY;
         }
 
         internal static byte[] Build(uint magic, byte revision, Event value)
         {
-            byte[] packet = new byte[Size];
+            byte[] goop = Encoding.UTF8.GetBytes(value.Source.FireGoop ?? string.Empty);
+            byte[] packet = new byte[Size + goop.Length];
             Array.Copy(BitConverter.GetBytes(magic), packet, 4);
             packet[4] = Message;
             packet[5] = value.OwnerSlot;
@@ -51,12 +86,38 @@ namespace EtgMultiplayer
             packet[25] = value.Flags;
             packet[26] = value.DamageTypes;
             Array.Copy(BitConverter.GetBytes(value.HitIndex), 0, packet, 27, 4);
+            packet[31] = value.Source.Effects;
+            Array.Copy(BitConverter.GetBytes(value.Source.Template), 0, packet, 32, 2);
+            packet[34] = value.Source.Module;
+            packet[35] = value.Source.Variant;
+            packet[36] = value.Source.Kind;
+            packet[37] = value.Source.FireSource;
+            packet[38] = value.Source.Flip;
+            packet[39] = (byte)goop.Length;
+            Array.Copy(BitConverter.GetBytes(value.Source.Force), 0, packet, 40, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.VelocityX), 0, packet, 44, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.VelocityY), 0, packet, 48, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.KnockbackX), 0, packet, 52, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.KnockbackY), 0, packet, 56, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.Angle), 0, packet, 60, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.SpeedChance), 0, packet, 64, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.FireChance), 0, packet, 68, 4);
+            Array.Copy(BitConverter.GetBytes(value.ContactX), 0, packet, 72, 4);
+            Array.Copy(BitConverter.GetBytes(value.ContactY), 0, packet, 76, 4);
+            Array.Copy(BitConverter.GetBytes(value.ShotX), 0, packet, 80, 4);
+            Array.Copy(BitConverter.GetBytes(value.ShotY), 0, packet, 84, 4);
+            Array.Copy(BitConverter.GetBytes(value.ShotZ), 0, packet, 88, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.MotionX), 0, packet, 92, 4);
+            Array.Copy(BitConverter.GetBytes(value.Source.MotionY), 0, packet, 96, 4);
+            Array.Copy(BitConverter.GetBytes(value.CenterX), 0, packet, 100, 4);
+            Array.Copy(BitConverter.GetBytes(value.CenterY), 0, packet, 104, 4);
+            Array.Copy(goop, 0, packet, Size, goop.Length);
             return packet;
         }
 
         internal static bool IsComplete(byte[] packet, uint magic, byte revision)
         {
-            return packet != null && packet.Length == Size
+            return packet != null && packet.Length >= Size && packet.Length == Size + packet[39]
                 && BitConverter.ToUInt32(packet, 0) == magic
                 && packet[4] == Message && packet[7] == revision;
         }
@@ -66,7 +127,9 @@ namespace EtgMultiplayer
             value = new Event();
             if (packet[6] < Arm || packet[6] > Stop
                 || packet[5] > 3 || packet[24] > 3
-                || (packet[25] & ~KnownFlags) != 0 || packet[31] != 0) return false;
+                || (packet[25] & ~KnownFlags) != 0
+                || (packet[31] & ~(SpeedEffect | DirectFire | FireBullets)) != 0
+                || packet[36] > 2 || packet[37] > 2 || packet[38] > 3) return false;
             float damage = BitConverter.ToSingle(packet, 20);
             bool zeroDamage = packet[6] == Claim || packet[6] == Blank || packet[6] == Stop;
             if (BitConverter.ToUInt32(packet, 12) == 0
@@ -74,6 +137,12 @@ namespace EtgMultiplayer
                 || float.IsNaN(damage) || float.IsInfinity(damage)
                 || (zeroDamage ? damage != 0f : damage <= 0f || damage > 1000000f))
                 return false;
+            if (!zeroDamage && packet[36] == 0) return false;
+            for (int offset = 40; offset < Size; offset += 4)
+            {
+                float number = BitConverter.ToSingle(packet, offset);
+                if (float.IsNaN(number) || float.IsInfinity(number)) return false;
+            }
             value.OwnerSlot = packet[5];
             value.Kind = packet[6];
             value.Room = BitConverter.ToInt32(packet, 8);
@@ -84,6 +153,25 @@ namespace EtgMultiplayer
             value.Flags = packet[25];
             value.DamageTypes = packet[26];
             value.HitIndex = BitConverter.ToUInt32(packet, 27);
+            value.Source = new ShotData
+            {
+                Template = BitConverter.ToUInt16(packet, 32), Module = packet[34], Variant = packet[35],
+                Kind = packet[36], Effects = packet[31], FireSource = packet[37], Flip = packet[38],
+                Force = BitConverter.ToSingle(packet, 40),
+                VelocityX = BitConverter.ToSingle(packet, 44), VelocityY = BitConverter.ToSingle(packet, 48),
+                KnockbackX = BitConverter.ToSingle(packet, 52), KnockbackY = BitConverter.ToSingle(packet, 56),
+                Angle = BitConverter.ToSingle(packet, 60), SpeedChance = BitConverter.ToSingle(packet, 64),
+                FireChance = BitConverter.ToSingle(packet, 68),
+                MotionX = BitConverter.ToSingle(packet, 92), MotionY = BitConverter.ToSingle(packet, 96),
+                FireGoop = Encoding.UTF8.GetString(packet, Size, packet[39])
+            };
+            value.ContactX = BitConverter.ToSingle(packet, 72);
+            value.ContactY = BitConverter.ToSingle(packet, 76);
+            value.ShotX = BitConverter.ToSingle(packet, 80);
+            value.ShotY = BitConverter.ToSingle(packet, 84);
+            value.ShotZ = BitConverter.ToSingle(packet, 88);
+            value.CenterX = BitConverter.ToSingle(packet, 100);
+            value.CenterY = BitConverter.ToSingle(packet, 104);
             return true;
         }
     }
@@ -122,8 +210,14 @@ namespace EtgMultiplayer
             public bool VictimConsumed;
             public float NextArmAt;
             public Projectile SourceProjectile;
+            public GameActorFireEffect FireEffect;
+            public ChallengeFriendlyFireWire.ShotData Source;
+            public Vector2 Contact;
+            public Vector3 HitPosition;
+            public Vector2 HitCenter;
             public List<PixelCollider> ContactColliders;
-            public readonly Queue<int> PendingVictims = new Queue<int>();
+            public readonly Queue<ChallengeFriendlyFireWire.Event> PendingVictims =
+                new Queue<ChallengeFriendlyFireWire.Event>();
             public byte ClaimedVictims;
         }
 
@@ -132,6 +226,7 @@ namespace EtgMultiplayer
             public ChallengeFriendlyFireWire.Event Value;
             public bool LocalDamageApplied;
             public bool LocalShotAdvanced;
+            public bool ImpactPlayed;
         }
 
         private sealed class ChallengeFriendlyFireShotResult
@@ -149,6 +244,8 @@ namespace EtgMultiplayer
             typeof(Projectile).GetField("m_healthHaverHitCount", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ChallengeFriendlyFireImpactedField =
             typeof(Projectile).GetField("m_hasImpactedEnemy", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly MethodInfo ChallengeFriendlyFireDeathMethod =
+            AccessTools.Method(typeof(Projectile), "HandleNormalProjectileDeath");
         private readonly Dictionary<ulong, ChallengeFriendlyFireArmedShot> challengeFriendlyFireArmed =
             new Dictionary<ulong, ChallengeFriendlyFireArmedShot>();
         private readonly Dictionary<ulong, ChallengeFriendlyFireShotResult> challengeFriendlyFireResults =
@@ -205,6 +302,10 @@ namespace EtgMultiplayer
             ChallengeFriendlyFireArmedShot armed = plugin.ChallengeFriendlyFireRemember(value);
             if (armed == null) return;
             armed.SourceProjectile = projectile;
+            armed.Source.Template = shot.frame.template;
+            armed.Source.Module = shot.frame.module;
+            armed.Source.Variant = shot.frame.variant;
+            armed.Source.Kind = shot.frame.kind;
             plugin.ChallengeFriendlyFireSendArm(armed);
         }
 
@@ -287,6 +388,7 @@ namespace EtgMultiplayer
                 armed.Damage = value.Damage;
                 armed.Flags = value.Flags;
                 armed.DamageTypes = value.DamageTypes;
+                armed.Source = value.Source;
                 return armed;
             }
             armed = new ChallengeFriendlyFireArmedShot
@@ -299,6 +401,7 @@ namespace EtgMultiplayer
                 Flags = value.Flags,
                 DamageTypes = value.DamageTypes,
                 HitIndex = value.HitIndex,
+                Source = value.Source,
                 NextArmAt = Time.unscaledTime + ChallengeFriendlyFireArmReplay
             };
             challengeFriendlyFireArmed.Add(key, armed);
@@ -337,6 +440,47 @@ namespace EtgMultiplayer
                     ? int.MaxValue : pierce != null && !pierce.preventPenetrationOfActors ? pierce.penetration : 0;
                 armed.Flags = ChallengeFriendlyFireProjectileFlags(projectile);
                 armed.DamageTypes = (byte)projectile.damageTypes;
+                armed.Source.Force = projectile.baseData.force;
+                Vector2 velocity = projectile.specRigidbody.Velocity;
+                armed.Source.VelocityX = velocity.x;
+                armed.Source.VelocityY = velocity.y;
+                Vector2 motion = projectile.Direction * projectile.Speed;
+                armed.Source.MotionX = motion.x;
+                armed.Source.MotionY = motion.y;
+                Vector2 knockback = projectile.HasFixedKnockbackDirection
+                    ? BraveMathCollege.DegreesToVector(projectile.FixedKnockbackDirection) : projectile.LastVelocity;
+                armed.Source.KnockbackX = knockback.x;
+                armed.Source.KnockbackY = knockback.y;
+                armed.Source.Angle = projectile.transform.eulerAngles.z;
+                armed.Source.Flip = (byte)((projectile.sprite.FlipX ? 1 : 0) | (projectile.sprite.FlipY ? 2 : 0));
+                armed.Source.Effects = 0;
+                if (projectile.AppliesSpeedModifier && projectile.speedEffect.AffectsPlayers)
+                    armed.Source.Effects |= ChallengeFriendlyFireWire.SpeedEffect;
+                armed.Source.SpeedChance = projectile.SpeedApplyChance;
+                if (projectile.AppliesFire && projectile.fireEffect.AffectsPlayers)
+                {
+                    armed.Source.Effects |= ChallengeFriendlyFireWire.DirectFire;
+                    armed.Source.FireChance = projectile.FireApplyChance;
+                    if (!ReferenceEquals(armed.FireEffect, projectile.fireEffect))
+                    {
+                        armed.FireEffect = projectile.fireEffect;
+                        armed.Source.FireSource = 0;
+                        armed.Source.FireGoop = string.Empty;
+                        ModifyProjectileSynergyProcessor synergy = projectile.GetComponent<ModifyProjectileSynergyProcessor>();
+                        if (synergy != null && ReferenceEquals(synergy.FireEffect, projectile.fireEffect))
+                            armed.Source.FireSource = 1;
+                        else
+                            foreach (GoopDefinition goop in Resources.FindObjectsOfTypeAll<GoopDefinition>())
+                                if (ReferenceEquals(goop.fireEffect, projectile.fireEffect))
+                                {
+                                    armed.Source.FireSource = 2;
+                                    armed.Source.FireGoop = goop.name;
+                                    break;
+                                }
+                    }
+                }
+                if (projectile.statusEffectsToApply.Exists(effect => effect is GameActorFireEffect && effect.AffectsPlayers))
+                    armed.Source.Effects |= ChallengeFriendlyFireWire.FireBullets;
             }
             ChallengeFriendlyFireWire.Event value = new ChallengeFriendlyFireWire.Event
             {
@@ -348,7 +492,8 @@ namespace EtgMultiplayer
                 Damage = armed.Damage,
                 Flags = armed.Flags,
                 DamageTypes = armed.DamageTypes,
-                HitIndex = armed.HitIndex
+                HitIndex = armed.HitIndex,
+                Source = armed.Source
             };
             byte[] packet = ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value);
             if (IsClient) SendWorldPacket(packet, manualPeer);
@@ -367,7 +512,14 @@ namespace EtgMultiplayer
                 ShotId = armed.ShotId,
                 Flags = armed.Flags,
                 DamageTypes = armed.DamageTypes,
-                HitIndex = armed.HitIndex
+                HitIndex = armed.HitIndex,
+                ContactX = armed.Contact.x,
+                ContactY = armed.Contact.y,
+                ShotX = armed.HitPosition.x,
+                ShotY = armed.HitPosition.y,
+                ShotZ = armed.HitPosition.z,
+                CenterX = armed.HitCenter.x,
+                CenterY = armed.HitCenter.y
             };
             SendWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value), manualPeer);
         }
@@ -407,8 +559,13 @@ namespace EtgMultiplayer
                 if (ownerShot == null) return;
                 BroadcastWorldPacket(packet);
                 if (!ownerShot.HitPending && ownerShot.PendingVictims.Count > 0)
+                {
+                    ChallengeFriendlyFireWire.Event pending = ownerShot.PendingVictims.Dequeue();
                     ChallengeFriendlyFireAcceptResult(ownerShot, ChallengeFriendlyFireWire.Hit,
-                        ownerShot.PendingVictims.Dequeue());
+                        pending.VictimSlot, new Vector2(pending.ContactX, pending.ContactY),
+                        new Vector3(pending.ShotX, pending.ShotY, pending.ShotZ),
+                        new Vector2(pending.CenterX, pending.CenterY));
+                }
                 return;
             }
             if (value.Kind != ChallengeFriendlyFireWire.Claim && value.Kind != ChallengeFriendlyFireWire.Blank)
@@ -428,11 +585,14 @@ namespace EtgMultiplayer
                 armed.ClaimedVictims |= (byte)(1 << connection.assignedSlot);
                 if (armed.HitPending)
                 {
-                    armed.PendingVictims.Enqueue(connection.assignedSlot);
+                    value.VictimSlot = (byte)connection.assignedSlot;
+                    armed.PendingVictims.Enqueue(value);
                     return;
                 }
                 ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Hit,
-                    connection.assignedSlot);
+                    connection.assignedSlot, new Vector2(value.ContactX, value.ContactY),
+                    new Vector3(value.ShotX, value.ShotY, value.ShotZ),
+                    new Vector2(value.CenterX, value.CenterY));
             }
             else ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Stop, 0);
         }
@@ -472,9 +632,15 @@ namespace EtgMultiplayer
                 else if (armed.HitPending)
                 {
                     armed.ClaimedVictims |= (byte)(1 << localSlot);
-                    armed.PendingVictims.Enqueue(localSlot);
+                    armed.PendingVictims.Enqueue(new ChallengeFriendlyFireWire.Event
+                    {
+                        VictimSlot = (byte)localSlot, ContactX = armed.Contact.x, ContactY = armed.Contact.y,
+                        ShotX = armed.HitPosition.x, ShotY = armed.HitPosition.y, ShotZ = armed.HitPosition.z,
+                        CenterX = armed.HitCenter.x, CenterY = armed.HitCenter.y
+                    });
                 }
-                else ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Hit, 0);
+                else ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Hit, 0,
+                    armed.Contact, armed.HitPosition, armed.HitCenter);
             }
         }
 
@@ -521,13 +687,21 @@ namespace EtgMultiplayer
                 PixelCollider collider = armed.ContactColliders[index];
                 collider.Sprite = shot.visual;
                 collider.Regenerate(shot.visual.transform, true, true);
-                if (collider.CanCollideWith(hitbox) && collider.Overlaps(hitbox)) return true;
+                if (collider.CanCollideWith(hitbox) && collider.Overlaps(hitbox))
+                {
+                    armed.Contact = (Vector2.Max(collider.UnitBottomLeft, hitbox.UnitBottomLeft)
+                        + Vector2.Min(collider.UnitTopRight, hitbox.UnitTopRight)) * 0.5f;
+                    armed.HitPosition = shot.visual.transform.position;
+                    armed.HitCenter = collider.UnitCenter;
+                    return true;
+                }
             }
             return false;
         }
 
         private void ChallengeFriendlyFireAcceptResult(ChallengeFriendlyFireArmedShot armed, byte kind,
-            int victimSlot)
+            int victimSlot, Vector2 contact = default(Vector2), Vector3 shotPosition = default(Vector3),
+            Vector2 shotCenter = default(Vector2))
         {
             ulong key = PlayerShotKey(armed.OwnerSlot, armed.ShotId);
             ChallengeFriendlyFireShotResult result;
@@ -545,8 +719,25 @@ namespace EtgMultiplayer
                 VictimSlot = (byte)victimSlot,
                 Flags = armed.Flags,
                 DamageTypes = armed.DamageTypes,
-                HitIndex = armed.HitIndex
+                HitIndex = armed.HitIndex,
+                Source = armed.Source,
+                ContactX = contact.x,
+                ContactY = contact.y,
+                ShotX = shotPosition.x,
+                ShotY = shotPosition.y,
+                ShotZ = shotPosition.z,
+                CenterX = shotCenter.x,
+                CenterY = shotCenter.y
             };
+            if (kind == ChallengeFriendlyFireWire.Hit)
+            {
+                if ((value.Source.Effects & ChallengeFriendlyFireWire.SpeedEffect) != 0
+                    && !(UnityEngine.Random.value < value.Source.SpeedChance))
+                    value.Source.Effects &= unchecked((byte)~ChallengeFriendlyFireWire.SpeedEffect);
+                if ((value.Source.Effects & ChallengeFriendlyFireWire.DirectFire) != 0
+                    && !(UnityEngine.Random.value < value.Source.FireChance))
+                    value.Source.Effects &= unchecked((byte)~ChallengeFriendlyFireWire.DirectFire);
+            }
             ChallengeFriendlyFireApplyResult(value);
             BroadcastWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value));
         }
@@ -583,6 +774,12 @@ namespace EtgMultiplayer
                 shot.Hits.Add(value.HitIndex, hit);
             }
             else value = hit.Value;
+            Projectile prefab = ResolvePlayerShotPrefab(new NetworkProjectile
+            {
+                template = value.Source.Template, module = value.Source.Module,
+                variant = value.Source.Variant, kind = value.Source.Kind
+            });
+            Vector2 velocity = new Vector2(value.Source.VelocityX, value.Source.VelocityY);
             if (value.VictimSlot == localSlot && !hit.LocalDamageApplied)
             {
                 hit.LocalDamageApplied = true;
@@ -594,15 +791,104 @@ namespace EtgMultiplayer
                 {
                     PlayerShot sourceShot;
                     teammateShots.TryGetValue(key, out sourceShot);
-                    Vector2 direction = sourceShot != null && sourceShot.frame != null
-                        ? sourceShot.frame.velocity : Vector2.zero;
-                    local.healthHaver.ApplyDamage(value.Damage, direction,
+                    local.healthHaver.ApplyDamage(value.Damage, velocity,
                         "etgm-friendly-fire-" + value.OwnerSlot, (CoreDamageTypes)value.DamageTypes,
                         (value.Flags & ChallengeFriendlyFireWire.BlackBullet) != 0
                             ? DamageCategory.BlackBullet : DamageCategory.Normal,
                         false, local.specRigidbody.HitboxPixelCollider,
                         (value.Flags & ChallengeFriendlyFireWire.IgnoreDamageCaps) != 0);
+                    bool killed = local.healthHaver.IsDead;
+                    if (!killed && prefab != null)
+                    {
+                        if ((value.Source.Effects & ChallengeFriendlyFireWire.SpeedEffect) != 0)
+                            local.ApplyEffect(prefab.speedEffect);
+                        if ((value.Source.Effects & ChallengeFriendlyFireWire.DirectFire) != 0)
+                        {
+                            GameActorFireEffect fire = prefab.fireEffect;
+                            if (value.Source.FireSource == 1)
+                                fire = prefab.GetComponent<ModifyProjectileSynergyProcessor>().FireEffect;
+                            else if (value.Source.FireSource == 2)
+                            {
+                                GoopDefinition goop = ResolveGoopDefinition(value.Source.FireGoop);
+                                fire = goop != null ? goop.fireEffect : null;
+                            }
+                            if (fire != null) local.ApplyEffect(fire);
+                        }
+                        if ((value.Source.Effects & ChallengeFriendlyFireWire.FireBullets) != 0)
+                            local.ApplyEffect(((BulletStatusEffectItem)PickupObjectDatabase.GetById(295)).FireModifierEffect);
+                    }
+                    KnockbackDoer knockback = local.specRigidbody.knockbackDoer;
+                    if (knockback != null)
+                        knockback.ApplySourcedKnockback(new Vector2(value.Source.KnockbackX, value.Source.KnockbackY),
+                            value.Source.Force * (killed ? knockback.deathMultiplier : 1f),
+                            sourceShot != null && sourceShot.visual != null ? sourceShot.visual.gameObject : null);
                 }
+            }
+            if (!hit.ImpactPlayed)
+            {
+                hit.ImpactPlayed = true;
+                SpeculativeRigidbody target;
+                if (value.VictimSlot == localSlot) target = GameManager.Instance.PrimaryPlayer.specRigidbody;
+                else remoteTargetBodies.TryGetValue(value.VictimSlot, out target);
+                if (prefab != null && !prefab.SuppressHitEffects && prefab.hitEffects != null)
+                {
+                    ProjectileImpactVFXPool pool = prefab.hitEffects;
+                    Vector3 position = new Vector2(value.ContactX, value.ContactY).ToVector3ZUp(-1f);
+                    Vector2 normal = -velocity.normalized;
+                    if (pool.alwaysUseMidair)
+                    {
+                        if (!pool.suppressMidairDeathVfx)
+                        {
+                            GameObject visual = SpawnManager.SpawnVFX(pool.overrideMidairDeathVFX,
+                                new Vector3(value.ShotX, value.ShotY, value.ShotZ), pool.midairInheritsRotation
+                                    ? Quaternion.Euler(0f, 0f, value.Source.Angle) : Quaternion.identity);
+                            BraveBehaviour behaviour = visual.GetComponent<BraveBehaviour>();
+                            if (pool.midairInheritsFlip)
+                            {
+                                behaviour.sprite.FlipX = (value.Source.Flip & 1) != 0;
+                                behaviour.sprite.FlipY = (value.Source.Flip & 2) != 0;
+                            }
+                            if (pool.overrideMidairZHeight != -1)
+                                behaviour.sprite.HeightOffGround = pool.overrideMidairZHeight;
+                            if (pool.midairInheritsVelocity)
+                            {
+                                if (behaviour.debris != null)
+                                    behaviour.debris.Trigger(velocity.ToVector3ZUp(0.5f), 0.1f);
+                                else
+                                {
+                                    SimpleMover mover = visual.GetOrAddComponent<SimpleMover>();
+                                    mover.velocity = new Vector2(value.Source.MotionX, value.Source.MotionY) * 0.4f;
+                                    if (behaviour.spriteAnimator != null)
+                                    {
+                                        float duration = behaviour.spriteAnimator.DefaultClip.frames.Length
+                                            / behaviour.spriteAnimator.DefaultClip.fps;
+                                        mover.acceleration = -mover.velocity / duration;
+                                    }
+                                }
+                            }
+                            else if (behaviour.debris != null)
+                                behaviour.debris.Trigger(new Vector3(UnityEngine.Random.value * 2f - 1f,
+                                    UnityEngine.Random.value * 2f - 1f, 5f), 0.1f);
+                            if (behaviour.particleSystem != null)
+                                visual.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                        }
+                    }
+                    else
+                    {
+                        Transform parent = target != null ? target.transform : null;
+                        GameObject ghost;
+                        if (parent == null && ghosts.TryGetValue(value.VictimSlot, out ghost)) parent = ghost.transform;
+                        pool.HandleEnemyImpact(position, 0f, parent, normal, velocity,
+                            (value.Flags & ChallengeFriendlyFireWire.Survive) == 0);
+                    }
+                }
+                if ((value.Flags & ChallengeFriendlyFireWire.Survive) == 0 && prefab != null
+                    && prefab.hitEffects != null && prefab.hitEffects.HasProjectileDeathVFX
+                    && (value.OwnerSlot != localSlot
+                        || ChallengeFriendlyFireFindLocalShot(value.OwnerSlot, value.ShotId) == null))
+                    prefab.hitEffects.HandleProjectileDeathVFX(prefab.hitEffects.CenterDeathVFXOnProjectile
+                        ? new Vector2(value.CenterX, value.CenterY) : new Vector2(value.ContactX, value.ContactY),
+                        0f, null, -velocity.normalized, velocity);
             }
             if (value.OwnerSlot == localSlot && !hit.LocalShotAdvanced)
             {
@@ -626,7 +912,19 @@ namespace EtgMultiplayer
                 ChallengeFriendlyFireImpactedField.SetValue(projectile, true);
                 if (!survives)
                 {
-                    projectile.DieInAir();
+                    SpeculativeRigidbody target;
+                    remoteTargetBodies.TryGetValue(value.VictimSlot, out target);
+                    CollisionData collision = CollisionData.Pool.Allocate();
+                    collision.Contact = new Vector2(value.ContactX, value.ContactY);
+                    collision.Normal = -new Vector2(value.Source.VelocityX, value.Source.VelocityY).normalized;
+                    collision.MyRigidbody = projectile.specRigidbody;
+                    collision.OtherRigidbody = target;
+                    collision.MyPixelCollider = projectile.specRigidbody.PrimaryPixelCollider;
+                    collision.OtherPixelCollider = target != null ? target.HitboxPixelCollider : null;
+                    collision.NewPixelsToMove = PhysicsEngine.UnitToPixel(
+                        new Vector2(value.CenterX, value.CenterY) - projectile.specRigidbody.UnitCenter);
+                    ChallengeFriendlyFireDeathMethod.Invoke(projectile, new object[] { collision, true });
+                    CollisionData.Pool.Free(ref collision);
                     return;
                 }
                 ChallengeFriendlyFirePiercedField.SetValue(projectile, true);
