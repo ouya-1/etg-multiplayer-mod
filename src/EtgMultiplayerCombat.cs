@@ -25,7 +25,7 @@ namespace EtgMultiplayer
         // 自检：上面三段的起点必须正好铺满一条记录，多一段少一段都在这里暴露。
         // 整包必须放得进一个数据报：这是**硬**约束，不是风格问题。多一条记录、多一段卡片区
         // 都可能让结算包超预算而被静默拒收，所以在这里用编译期常量把它钉住。
-        public const bool SettlementPacketFits = 76 + 4 * StatsRecordSize
+        public const bool SettlementPacketFits = SettlementHeaderSize + 4 * StatsRecordSize
             <= WireProtocol.DatagramBudget - WireProtocol.EnvelopeSize;
         private const bool StatsLayoutOk = StatsSharesOffset == 56
             && StatsCardOffset == StatsSharesOffset + StatsSharesSize

@@ -38,7 +38,7 @@ namespace EtgMultiplayer
         //   52..68  branch
         //   68..72  冻结时仍未落地的已接纳事务数（完整性那一位说的"多少"，四端都能显示）
         //   72..    记录（4 × 52）
-        private const int SettlementHeaderSize = 76;
+        private const int SettlementHeaderSize = 80;
         private const int SettlementChecksumOffset = 16;
         private const int SettlementProtocolOffset = 13;
         private const int SettlementIntegrityOffset = 14;
@@ -48,6 +48,7 @@ namespace EtgMultiplayer
         private const int SettlementIdOffset = 36;
         private const int SettlementBranchOffset = 52;
         private const int SettlementBacklogOffset = 68;
+        private const int SettlementDurationOffset = 76;
         // R11（计划 14.3.4/14.4）：两张逐端位掩码——**谁没确认最终状态**、**哪几个座位缺端**。
         // §11.94 把它们留在主机的字段和日志里，接收端只能看见一位"不完整"：既说不出缺的是哪一端，
         // 也说不清是"没确认"还是"人不在"（实测 `20260918-083911-662`：缺端那一档四端读到的
@@ -79,6 +80,7 @@ namespace EtgMultiplayer
         private Guid settlementBranch;
         private uint settlementFreezeTick;
         private long settlementCommitCut;
+        private float settlementDurationSeconds = -1f;
         private uint settlementMembershipRevision;
         private byte settlementIntegrity;
         private long settlementIncompleteBacklog;
@@ -213,6 +215,7 @@ namespace EtgMultiplayer
         // 本局时长：会话开始的那一刻起算（重开一局即重算）。
         private float RunDurationSeconds()
         {
+            if (settlementFinalized) return settlementDurationSeconds;
             if (!sessionStarted) return settlementFreezeTick > 0u ? -1f : -1f;
             float start = runStartUnscaled;
             if (start < 0f && settlementDrainStarted > 0f) start = settlementDrainStarted;
@@ -1003,6 +1006,7 @@ namespace EtgMultiplayer
             // 两次之间的空档里，那份快照就会带着上一次（甚至空的）装备列表。实测
             // `20260918-151524-966`：实时报告 `items=4`，冻结表 `items=0`，断言读冻结表所以一直红。
             RefreshCardData();
+            settlementDurationSeconds = RunDurationSeconds();
             settlementFreezeTick = sessionTick;
             settlementCommitCut = appliedHitOrdinal;
             settlementIntegrity = SettlementIntegrityNow(out settlementIncompleteBacklog);
@@ -1075,6 +1079,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(backlog), 0, packet, SettlementBacklogOffset, 4);
             packet[SettlementUnconfirmedOffset] = settlementUnconfirmedSlots;
             packet[SettlementMissingOffset] = settlementMissingSlots;
+            Array.Copy(BitConverter.GetBytes(settlementDurationSeconds), 0, packet,
+                SettlementDurationOffset, 4);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 int offset = SettlementHeaderSize + slot * SettlementRecordSize;
@@ -1126,6 +1132,8 @@ namespace EtgMultiplayer
                 return;
             }
             uint revision = BitConverter.ToUInt32(packet, 8);
+            float duration = BitConverter.ToSingle(packet, SettlementDurationOffset);
+            if (!IsFinite(duration) || (duration < 0f && duration != -1f)) return;
             if (revision == 0 || (settlementFinalized && revision != settlementRevision)) return;
             if (settlementFinalized)
             {
@@ -1171,6 +1179,7 @@ namespace EtgMultiplayer
             // 哪一个结算实例、哪条分支、完整性如何）逐字收下来——四端必须读到同一份。
             settlementFreezeTick = BitConverter.ToUInt32(packet, SettlementFreezeTickOffset);
             settlementCommitCut = BitConverter.ToInt64(packet, SettlementCommitCutOffset);
+            settlementDurationSeconds = duration;
             settlementMembershipRevision = BitConverter.ToUInt32(packet, SettlementMembershipOffset);
             settlementId = ReadParticipantId(packet, SettlementIdOffset);
             settlementBranch = ReadParticipantId(packet, SettlementBranchOffset);
@@ -1486,6 +1495,7 @@ namespace EtgMultiplayer
             settlementId = settlementBranch = Guid.Empty;
             settlementFreezeTick = settlementMembershipRevision = 0;
             settlementCommitCut = settlementIncompleteBacklog = 0;
+            settlementDurationSeconds = -1f;
             settlementIntegrity = 0;
             settlementMissingSlots = settlementUnconfirmedSlots = 0;
             settlementDrainStarted = -1f;
