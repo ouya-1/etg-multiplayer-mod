@@ -594,6 +594,36 @@ boss 退役只该让计数**回落**（65→62 正好是那 3 具高级体系族
 
 证据：`docs/current/evidence-93/go93p-perf4-20261105.json`。
 
+### 八之五、GO-93-P 四条判据全绿（`adv93-perf5-20261105a`）
+
+判据 ④ 之前卡在「两端峰值不是同一时刻读的」。查清根因：两端 `realplay.log`
+的时间前缀是各自进程的 `Time.realtimeSinceStartup`（`tests/RealPlayProbe.cs:852`），
+**原点不同，本来就无法按 `t=` 直接配对**。而判据问的是「客机是不是少见了弹幕」——
+那是分布问题：若客机为省性能减弹，计数分布会整体低于主机。
+
+本轮据此：
+
+1. 夹具按 0.5s 节流写 `ADVDRAGUN-PROJ t=… n=…`（两端各一份，逐帧写会有两万多行）。
+2. 新增 `tests/analyze_go93p_projectiles.py`：比分布不比时刻，阈值**开窗前写死**为
+   「客机中位数不得低于主机 80%」。
+3. `tests/test_analyze_go93p_projectiles_negative.py` 六个负控全绿
+   （缺一端→UNVERIFIED、客机减到 30%→FAIL、两端一致→PASS、85%→PASS、主机全 0→UNVERIFIED）。
+
+| # | 判据 | 结果 |
+| --- | --- | --- |
+| ① | 帧率跌幅 > 20% | **PASS**：客机 p95 19.96→18.69（反而快 6.36%） |
+| ② | 退役后回落 | **PASS**：死前 45 → 死后 42，稳定 42，`proxies=0` |
+| ③ | NRE/`BP93-` 刷屏 | **PASS**：两端 NRE=0，主机 BP93=2、客机 0 |
+| ④ | 弹幕数量 | **PASS**：主机 538 样本 / 客机 526；中位数 9 vs 11（122.2%）、均值 47.08 vs 47.69（101.3%）、峰值 370 vs 373（100.8%） |
+
+**④ 的边界**：它证明的是「客机没有系统性减弹」，不证明逐帧一一对应——
+两端时钟原点不同，逐点配对本就不可能。这一句必须跟着读数一起读。
+
+生命周期第 7 次复现：`advancedIntroEnded=1`、`deathClip=death_body_head_explode`、
+`deathView=1`、客机 15846 帧 / 26 件子精灵、两端 `problem=-`、`elapsed≈333s`。
+
+证据：`docs/current/evidence-93/go93p-perf5-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期

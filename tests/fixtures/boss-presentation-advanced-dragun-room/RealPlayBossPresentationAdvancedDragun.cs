@@ -55,6 +55,7 @@ public sealed partial class RealPlayProbe
     private static readonly BossPresentationFixtureObservation AdvancedDragunObservation = new BossPresentationFixtureObservation();
     private AdvPureFacts AdvFacts;
     private string AdvLastHost = "", AdvLastClient = "";
+    private float AdvProjectileSampleAt;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -143,13 +144,23 @@ public sealed partial class RealPlayProbe
     internal void SampleAdvancedDragun(RoomHandler room, string phase)
     {
         AdvFacts.samples++;
-        // GO-93-P ④：两端各读一次原生全表。只读，不干预。
+        // GO-93-P ④「弹幕数量与原生一致（不得减弹/降特效换性能）」。
+        // 两端各读一次原生全表，只读不干预。按 0.5s 节流写时序行：
+        // 逐帧写会有两万多行，而 0.5s 足以看清峰值与分布，
+        // 也不至于把日志变成新的性能负担（那正是本判据要排除的事）。
         try
         {
             var shots = StaticReferenceManager.AllProjectiles;
             AdvFacts.liveProjectiles = shots == null ? -1 : shots.Count;
             if (AdvFacts.liveProjectiles > AdvFacts.liveProjectilesMax)
                 AdvFacts.liveProjectilesMax = AdvFacts.liveProjectiles;
+            float now = Time.realtimeSinceStartup;
+            if (now - AdvProjectileSampleAt >= 0.5f)
+            {
+                AdvProjectileSampleAt = now;
+                BossFixtureLogBoth("ADVDRAGUN-PROJ t=" + now.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " n=" + AdvFacts.liveProjectiles);
+            }
         }
         catch (Exception) { AdvFacts.liveProjectiles = -1; }
         try
