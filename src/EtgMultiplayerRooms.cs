@@ -554,7 +554,10 @@ namespace EtgMultiplayer
             {
                 IntVector2 cell = body.UnitCenter.ToIntVector2(VectorConversions.Floor);
                 for (int i = 0; i < areas.Count; i++)
-                    if (areas[i].triggerCells.Contains(cell)) areas[i].Trigger(i);
+                    if (areas[i].triggerCells.Contains(cell))
+                        for (int eventIndex = 0; eventIndex < areas[i].events.Count; eventIndex++)
+                            if (!(areas[i].events[eventIndex] is ArtfulDodgerCameraManipulator))
+                                areas[i].events[eventIndex].Trigger(i);
             }
             List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
             if (enemies != null)
