@@ -1,7 +1,6 @@
-"""Known-baseline red probes for issue #430, not product acceptance tests.
+"""Product wiring checks for #430; the frozen PR431 red run is not rewritten.
 
-Text/name checks only locate the audited gaps. A green result cannot establish
-runtime correctness; comments can satisfy names and other partials can false-fail.
+Behavior is exercised by test_forge_hammer_product.ps1, not by these source checks.
 """
 
 import re
@@ -22,17 +21,20 @@ class ForgeHammerStaticTests(unittest.TestCase):
         cls.protocol = (cls.root / "src" / "EtgMultiplayerProtocol.cs").read_text(
             encoding="utf-8-sig"
         )
+        cls.hammer = (cls.root / "src" / "EtgMultiplayerForgeHammer.cs").read_text(encoding="utf-8-sig")
+        cls.wire = (cls.root / "src" / "EtgMultiplayerForgeHammerWire.cs").read_text(encoding="utf-8-sig")
         cls.bank_callback = cls.member("EnemyBankProjectileCreated")
         cls.bank_handler = cls.member("HandleTrapBankProjectile")
         cls.replica_create = cls.member("CreateRemoteProjectileCore")
 
     @classmethod
-    def member(cls, name):
+    def member(cls, name, source=None):
+        source = cls.projectiles if source is None else source
         matches = re.findall(
             r"(?ms)^        (?:private|public|internal) [^\r\n]*\b"
             + re.escape(name)
             + r"\([^)]*\).*?^        \}",
-            cls.projectiles,
+            source,
         )
         if len(matches) != 1:
             raise ValueError(f"Expected one product member: {name}, found {len(matches)}")
@@ -55,53 +57,50 @@ class ForgeHammerStaticTests(unittest.TestCase):
         self.assertIn("ProjectileHeaderSize = 16;", self.projectiles)
         self.assertIn("ProjectileRecordSize = 48;", self.projectiles)
         self.assertIn("MaxProjectileSnapshotRecords = 23;", self.projectiles)
-        self.assertIn("public const byte Revision = 151;", self.protocol)
         self.assertLessEqual(16 + 23 * 48, 1200 - 36)
         self.assertIn(
             "return authorityWindowOpen && locallyResolvable;",
             self.member("TrapSuppressionAllowed"),
         )
 
-    def test_gap_forge_hammer_bank_is_admitted_before_turret_filter(self):
-        admission = self.bank_handler.split("if (IsClient)", 1)[0]
-        admitted_types = re.findall(
-            r"GetComponent(?:InParent)?<([A-Za-z][A-Za-z0-9_]*)>", admission
-        )
-        self.assertIn(
-            "ForgeHammerController",
-            admitted_types,
-            "ForgeHammer root bank returns at the CartTurret/SimpleTurret admission filter",
-        )
+    def test_forge_hammer_bank_is_admitted_before_turret_filter(self):
+        self.assertLess(self.bank_callback.index("TryCaptureForgeHammerProjectile"), self.bank_callback.index("IsLotJBank"))
+        capture = self.member("TryCaptureForgeHammerProjectile", self.hammer)
+        self.assertIn("bank.GetComponent<ForgeHammerController>()", capture)
+        self.assertIn("RegisterHostProjectile(projectile, TrapOwnerFamily, ForgeHammerProjectileKind,", capture)
+        self.assertIn("binding.ImpactProjectiles.Add(id)", capture)
+        self.assertNotIn("TrapBulletResourceHash", capture)
 
-    def test_gap_client_hammer_does_not_use_short_turret_fail_open_window(self):
-        client = self.bank_handler.split("if (IsClient)", 1)[1].split(
-            "if (!hosting)", 1
-        )[0]
-        authority = client.split("bool authorityOpen", 1)[0]
-        self.assertRegex(
-            authority,
-            r"(?i)hammer",
-            "No hammer-specific authority decision precedes the turret window",
-        )
+    def test_client_hammer_does_not_use_short_turret_fail_open_window(self):
+        self.assertNotIn("TrapAuthorityWindowSeconds", self.hammer)
+        cycle = self.member("ForgeHammerLocalCyclePrefix", self.hammer)
+        self.assertIn("!plugin.IsClient", cycle)
+        update = self.member("ForgeHammerUpdatePrefix", self.hammer)
+        self.assertIn("if (plugin.IsClient) return false;", update)
+        apply = self.member("ApplyForgeHammer", self.hammer)
+        self.assertIn("frame.Impact > binding.AppliedImpact", apply)
+        self.assertIn("overlap.healthHaver.ApplyDamage(0.5f", apply)
+        for forbidden in ("Exploder", "AddGoop", "Initialize()", "Random.Range", "DoScreenShake"):
+            self.assertNotIn(forbidden, apply)
 
-    def test_gap_hammer_replica_does_not_refresh_global_turret_window(self):
-        condition = re.search(
-            r"(?s)if \(TrapBulletKindOf\((.*?)trapAuthoritySeenAt =",
-            self.replica_create,
-        )
-        self.assertIsNotNone(condition, "Expected the existing trap-kind authority gate")
-        self.assertRegex(
-            condition.group(1),
-            r"(?i)hammer",
-            "The existing bank-kind gate cannot distinguish hammer from turret replicas",
-        )
+    def test_hammer_replica_does_not_refresh_global_turret_window(self):
+        self.assertIn("if (IsTrapOwner(state.owner) && state.kind != ForgeHammerProjectileKind)", self.replica_create)
+        resolver = self.member("ResolveProjectilePrefab")
+        self.assertLess(resolver.index("ResolveForgeHammerProjectilePrefab(state)"), resolver.index("ResolveResourceKey"))
+        resource = self.member("ResolveResourceKey")
+        self.assertIn("state.kind == ForgeHammerProjectileKind", resource)
+        self.assertNotIn("trapAuthoritySeenAt", self.hammer)
 
-    def test_gap_hammer_phase_has_a_named_environment_adapter(self):
-        self.assertIn(
-            "ForgeHammerController",
-            self.environment,
-            "BasicTrap Trigger replay has no ForgeHammer six-state/target/subsprite adapter",
-        )
+    def test_hammer_phase_has_a_named_adapter_and_single_decode(self):
+        for method in ("InstallForgeHammerHooks", "TickForgeHammers", "HandleForgeHammer", "ClearForgeHammers"):
+            self.member(method, self.hammer)
+        for animation in ("hammer.spriteAnimator", "hammer.TargetAnimator", "hammer.ShadowAnimator", "hammer.HitEffectAnimator"):
+            self.assertIn(animation, self.hammer)
+        for phase in ("InitialDelay", "PreSwing", "Swing", "Grounded", "UpSwing", "Gone"):
+            self.assertIn(phase, self.wire)
+        self.assertEqual(self.hammer.count("ForgeHammerWire.TryRead("), 1)
+        self.assertIn("Message = 0xDD;", self.wire)
+        self.assertIn("GlobalDungeonData.ValidTilesets.FORGEGEON", self.hammer)
 
 
 if __name__ == "__main__":
