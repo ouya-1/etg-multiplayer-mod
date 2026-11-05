@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。#492基线`cb449b38`，协议176独立候选；A当前38项，不从V47重做。C45项已有draft PR472/479，B/D未完成。所有主题PR保持open，不合并、关票、发行、部署或推main。
+更新：2026-11-06。#492基线`cb449b38`，协议176独立候选已交[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522)；A当前38项，不从V47重做。C45项已有draft PR472/479，B/D未完成。所有主题PR保持open，不合并、关票、发行、部署或推main。
 
 ## 边界与事实源
 
@@ -77,6 +77,6 @@ Key实际67/Chance-1，Springheel原>14与wiki15一致；Cheese127先Force、130
 
 ## 交付与清理
 
-#492当前2/4（本轮+1），S2为最小候选/离线审查，主题尚未提交/PR；41/0、19/0、PlanOnly/full与独立静态不代实机。后续仅明确路径、安全检查、主题push/draft，禁止main/合并/关票/Release。当前已有#494主题已同步，不提供main同步保证；总A–D未完成。
+#492当前2/4（本轮+1），S2为最小候选/离线审查；十明确路径提交`0ab868cd`经index/提交安全检查，只推主题，远端tip一致，draft PR522已回读open/未合并与十路径。41/0、19/0、PlanOnly/full与独立静态不代实机；禁止main/合并/关票/Release。#494主题亦已同步，无待推产品，不提供main同步保证；总A–D未完成。
 
-本票输出事前限定TEMP `etgm-492-p176-20261106-0145-*r1` 与 `0400-*r2`；旧失败轻量结果、当前候选/最小证据保留，编译scratch由现役#414工具清。收尾核绝对路径/祖先/重解析点/owner/活跃消费者；既有TEMP删除保护拒绝不换法重试，历史local现役ApprovePlanSha256门BLOCKED，不用worktree remove递归旁路。不统计回收量/hash，不碰正式插件、资源、存档配置或.codegraph。
+本票输出事前限定TEMP `etgm-492-p176-20261106-0145-*r1` 与 `0400-*r2`；旧失败轻量结果、当前候选/最小证据保留，编译scratch由现役#414工具清。收尾六个实际输出根核绝对路径/祖先、重解析点0、本用户owner/活跃消费者0；test EXE/Cecil副本可退役但既有TEMP删除保护拒绝不换法重试，历史local现役ApprovePlanSha256门BLOCKED，不用worktree remove递归旁路。不统计回收量/hash，不碰正式插件、资源、存档配置或.codegraph。

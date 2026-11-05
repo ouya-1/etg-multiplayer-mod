@@ -26,7 +26,7 @@
 ## 内容归属候选
 
 - A当前38项（既定9/沿原生10/待实现10/缺证8/NO_SAMPLE1），不是全部成就/stat穷举；C45项已有draft PR472/479。B/D未完成，Hector不猜；铁匠/Ledge/Ox/Ruby服务移交#10。
-- #492普通猎杀候选协议176，2/4：真实资格事件给在场各自任务，E5/E6 run scope与固定连接ACK；41/0源绑定替身、19/0只读IL、PlanOnly/full及独立静态已收，未实机/持久化，待主题draft。
+- #492 [draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522)已同步、协议176/2/4：真实资格事件给在场各自任务，E5/E6 run scope与固定连接ACK；41/0替身、19/0只读IL、PlanOnly/full及独立静态已收，未实机/持久化。
 - #494 [draft PR514](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/514)已同步/2/4，本人继续免再5/7选角费，正常unlock/费用不动；21/0替身、14/0只读IL/full不重跑。包装缺日志返回1边界保留。
 - #480 [draft PR482](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/482)协议173/2/4、本人原槽；#486 [draft PR496](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/496)普通本人终局/2/4。旧结果与失败保留，结构/持久化未验。
 - #504/#505/#506/#508/#512/#515均1/4仅静态，无产品/PR；Master三账/COMPLETION_TIME缺证，TIME_PLAYED沿本人原生。均未验证，需实机并先备份存档，清理BLOCKED。[A专题](content-ownership-a-20261105.md)。
