@@ -67,6 +67,7 @@ namespace EtgMultiplayer
 
         private void InstallNetworkRoomHooks(Harmony harmony)
         {
+            InstallPersonalChallengeRevealHooks(harmony);
             InstallRoomLightingHooks(harmony);
             InstallRoomMusicHooks(harmony);
             InstallBossMusicHooks(harmony);
