@@ -136,3 +136,50 @@ cycle-2  lease=685  hostFlag=1134  followRows=688  bad=0  max=0.356  tol=0.5  re
 - 上述第 1–4 条是本轮**编排方自核**；按规则「静态核验不当测试通过」，
   它们支撑的是「改动没有踩到既有通道」这一类结构性判断，
   产品行为本身仍以两个真实窗口的读数为准。
+
+## 十一、独立核验发现的一处真缺陷（2026-11-05，已修 `9af68f93`）
+
+`lease-verifier` 与 `final-verifier` 各自独立指出，并由我读码确认：
+
+**释放路径会抢走入场的锁。** `want` 里的 `!clientBossIntro` 只表达
+「我该不该持有」，不是「这把锁现在归谁」。`BeginClientBossIntro` 自己会
+`SetManualControl(true)`，而它写的机位 `running.camera.ToVector3ZUp(-10f)`
+与租约 `want` 分支写的是**同一个表达式、同一份主机读数**。于是入场拿到锁的下一帧，
+`want` 因 `!clientBossIntro` 变假走到释放分支，位置判据恰好相等 ⇒ 旧代码把入场
+刚拿到的锁还了回去；`BeginClientBossIntro` 开头的 `if (clientBossIntro) return;`
+让它无法重取 —— 整段入场演出镜头都在跟玩家。
+
+修法：释放前加 `if (clientBossIntro) return;`，锁交回 `EndClientBossIntro`。
+位置判据保留（与 `EtgMultiplayerBossDeathView.ClearBossDeathView` 同形）。
+
+## 十二、尚未证实的一条（B-ii）：`savedManual` 残留
+
+`BeginBossDeathView` 存 `bossDeathSavedManual = camera.ManualControl`。若租约此时
+正持有，存下的就是 `true`；死亡演出结束时 `SetManualControl(true)` 会把 manual
+留在没人接手的镜头上。
+
+- **对 #91 的 Wallmonger 不可达**（`final-verifier`）：`BeginBossDeathView` 只能经
+  `TryRetainStreamedBossTerminal` → `HasStreamedBossDeath` 到达，要求
+  `DragunCracktonMap` + `DraGunDeathController`/`AdvancedDraGunDeathController`，
+  Wallmonger 两个都没有。**这是 Dragun 家族的问题。**
+- **可达性未证**：需要 `savedManual == 1` 的实测。为此在
+  `src/EtgMultiplayerBossDeathView.cs` 的 acquire/release 各加一行诊断
+  （`d3c4e743`、`d1efeeab`）。release 那行**拆在守卫之外**，否则「没打印」
+  无法区分「没走这条路径」与「位置被抢写」。
+
+读法（`lease-verifier` 的三分法）：
+- `owned=1 restored=1 manual=1` → 把 `true` 还了回去，锁可能真散着
+- `owned=1 restored=0 manual=1` → 还原成 `false` 后又被别人锁上，正常
+- `owned=0` → 守卫没进，`savedManual` 被丢弃；本行证明不了锁的归属
+
+**两条调用方的 `restored=1 manual=1` 都是散锁**：`ClearBossState`（teardown，
+最易读）与 `TickBossDeathView` 自己的早退（换房 / `IsBossIntro` / 视图超时）。
+不要把前者好读反推成后者无害。
+
+## 十三、边界（补充）
+
+- 代码核对：`TickBossSync` 在前、`TickBossDeathView` 在后
+  （`src/EtgMultiplayerMod.cs` 的 tick 链），死亡演出后写。
+- `errors=0` 是编排方的编译预检，不是独立编译或测试结论。
+- 上述诊断**尚无原生读数**：`savedManual`/`owned`/`manual` 的实际值未知。
+  要闭合 B-ii 必须跑一个 Dragun 家族窗口。
