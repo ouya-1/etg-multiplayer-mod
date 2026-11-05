@@ -87,8 +87,8 @@ internal static class EnemyKillProgressNativeIlTests
             int clientWrite = Array.FindIndex(receive, instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange"));
             Check(clientWrite >= 2 && receive.Count(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")) == 1
                 && receive[clientWrite - 1].OpCode == OpCodes.Ldc_R4 && Convert.ToSingle(receive[clientWrite - 1].Operand) == 1f
-                && Convert.ToInt32(receive[clientWrite - 2].Operand) == 22,
-                "candidate-client-consumes-original-enemy-stat-one-once");
+                && receive.Any(instruction => Calls(instruction, "System.BitConverter", "ToInt32")),
+                "candidate-client-consumes-original-packet-stat-one-once");
             Check(!receive.Any(instruction => Calls(instruction, "MonsterHuntProgress", "ForceIncrementKillCount")
                 || Calls(instruction, "AIActor", "HandleRewards") || Calls(instruction, "GameStatsManager", "SetStat")
                 || Calls(instruction, "GameStatsManager", "SetFlag")), "candidate-client-does-not-replay-hunt-total-flags-or-loot");
@@ -101,9 +101,23 @@ internal static class EnemyKillProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 179
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.179.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 183
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.183.0",
                 "candidate-revision-and-version-match");
+            MethodDefinition floorClear = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared");
+            Instruction[] floor = floorClear.Body.Instructions.ToArray();
+            Instruction[] writes = floor.Where(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")).ToArray();
+            Check(writes.Length == 14 && writes.All(instruction => instruction.Previous.OpCode == OpCodes.Ldc_R4
+                && Convert.ToSingle(instruction.Previous.Operand) == 1f), "native-floor-cleared-has-fourteen-original-one-writers");
+            Check(floor.Any(instruction => Calls(instruction, "GameManager", "get_CurrentLevelOverrideState")),
+                "native-floor-cleared-keeps-level-override-gate");
+            Instruction[] forceDeath = Method(actor, "ForceDeath").Body.Instructions.ToArray();
+            Check(forceDeath.Any(instruction => Calls(instruction, "HealthHaver", "get_IsBoss"))
+                && forceDeath.Any(instruction => Calls(instruction, "HealthHaver", "get_IsSubboss"))
+                && forceDeath.Any(instruction => Calls(instruction, "Dungeonator.Dungeon", "FloorCleared")),
+                "native-last-boss-reward-source-reaches-original-floor-clear");
+            Check(!receive.Any(instruction => Calls(instruction, "Dungeonator.Dungeon", "FloorCleared")),
+                "candidate-client-does-not-replay-floor-challenge-beetle-side-effects");
         }
         Console.WriteLine("ENEMY_KILL_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

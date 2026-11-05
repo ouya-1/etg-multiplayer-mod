@@ -12,7 +12,15 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; }
 }
 
-public enum TrackedStats { BULLETS_FIRED = 0, NUMBER_DEATHS = 3, ENEMIES_KILLED = 22 }
+public enum TrackedStats
+{
+    BULLETS_FIRED = 0, NUMBER_DEATHS = 3, ENEMIES_KILLED = 22,
+    TIMES_CLEARED_CASTLE = 65, TIMES_CLEARED_GUNGEON = 66, TIMES_CLEARED_MINES = 67,
+    TIMES_CLEARED_CATACOMBS = 68, TIMES_CLEARED_FORGE = 69, TIMES_CLEARED_BULLET_HELL = 70,
+    TIMES_CLEARED_SEWERS = 71, TIMES_CLEARED_CATHEDRAL = 72, TIMES_CLEARED_WEST = 73,
+    TIMES_CLEARED_FUTURE = 74, TIMES_CLEARED_NAKATOMI = 75, TIMES_CLEARED_JUNGLE = 76,
+    TIMES_CLEARED_BELLY = 77, TIMES_CLEARED_PHOBOS = 78, KEYBULLETMEN_KILLED = 80
+}
 
 public class GameStats
 {
@@ -67,6 +75,20 @@ public class FakeEnemy
     }
     public void ForceDeath(GameStatsManager manager) { Rewards(manager); }
     public void EraseWithRewards(GameStatsManager manager) { Rewards(manager); }
+}
+
+public class FakeFloor
+{
+    public int clears, subsequentEffects;
+    public TrackedStats stat;
+    public bool ordinary = true;
+    public void Clear(GameStatsManager manager)
+    {
+        if (!ordinary) return;
+        manager.RegisterStatChange(stat, 1f);
+        clears++;
+        subsequentEffects++;
+    }
 }
 
 namespace EtgMultiplayer
@@ -147,14 +169,15 @@ namespace EtgMultiplayer
                 && (packet[4] == MsgEnemyKillProgress || packet[4] == MsgEnemyKillProgressAck)
                 && EnemyKillProgressPacketValid(packet);
         }
-        public static byte[] Event(uint eventId, uint binding)
+        public static byte[] Event(uint eventId, uint binding, TrackedStats stat = TrackedStats.ENEMIES_KILLED)
         {
-            byte[] packet = new byte[16];
+            byte[] packet = new byte[20];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
             packet[4] = MsgEnemyKillProgress;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(binding), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes((int)stat), 0, packet, 16, 4);
             return packet;
         }
         public static byte[] AckPacket(uint eventId)
@@ -211,7 +234,7 @@ internal static class EnemyKillProgressTests
         Check(host.valuesAtSend.All(value => value == 41f) && host.callbacksAtSend.All(value => value == 0)
             && hostStats.subsequentCalls == 1, "observer-runs-after-counter-write-before-subsequent-native-callbacks");
         byte[] first = host.sent[0];
-        Check(EtgMultiplayerPlugin.Valid(first) && first.Length == 16 && first[4] == 0xE7
+        Check(EtgMultiplayerPlugin.Valid(first) && first.Length == 20 && first[4] == 0xE7
             && BitConverter.ToUInt32(first, 8) == 1u && BitConverter.ToUInt32(first, 12) == 101u,
             "source-packet-is-dedicated-event-and-recipient-not-historical-total");
         host.ClearSent(); ordinary.Rewards(hostStats);
@@ -313,7 +336,7 @@ internal static class EnemyKillProgressTests
             truncatedRejected &= !EtgMultiplayerPlugin.Valid(truncated);
         }
         Check(truncatedRejected, "all-truncated-event-lengths-rejected-at-boundary");
-        byte[] extra = new byte[17]; Array.Copy(valid, extra, valid.Length);
+        byte[] extra = new byte[21]; Array.Copy(valid, extra, valid.Length);
         Check(!EtgMultiplayerPlugin.Valid(extra), "trailing-event-bytes-rejected");
         byte[] bad = (byte[])valid.Clone(); bad[7] = 178;
         Check(!EtgMultiplayerPlugin.Valid(bad), "prior-revision-event-rejected");
@@ -331,12 +354,57 @@ internal static class EnemyKillProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
             "dedicated-event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 179, "candidate-protocol-is-179");
+        Check(WireProtocol.Revision == 183, "candidate-protocol-is-183");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE8, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "ack-policy-is-reliable-no-nagle");
+
+        TrackedStats[] floorStats = { TrackedStats.TIMES_CLEARED_CASTLE, TrackedStats.TIMES_CLEARED_GUNGEON,
+            TrackedStats.TIMES_CLEARED_MINES, TrackedStats.TIMES_CLEARED_CATACOMBS, TrackedStats.TIMES_CLEARED_FORGE,
+            TrackedStats.TIMES_CLEARED_BULLET_HELL, TrackedStats.TIMES_CLEARED_SEWERS, TrackedStats.TIMES_CLEARED_CATHEDRAL,
+            TrackedStats.TIMES_CLEARED_WEST, TrackedStats.TIMES_CLEARED_FUTURE, TrackedStats.TIMES_CLEARED_NAKATOMI,
+            TrackedStats.TIMES_CLEARED_JUNGLE, TrackedStats.TIMES_CLEARED_BELLY, TrackedStats.TIMES_CLEARED_PHOBOS };
+        EtgMultiplayerPlugin floorHost = new EtgMultiplayerPlugin(); GameStatsManager floorHostStats = new GameStatsManager();
+        floorHost.AddPeer(1, 1, 301u, 0f, true); floorHost.Activate(floorHostStats);
+        uint floorEvent = 0u;
+        foreach (TrackedStats stat in floorStats)
+        {
+            floorHost.ClearSent(); FakeFloor floor = new FakeFloor { stat = stat }; floor.Clear(floorHostStats);
+            Check(floorHost.sent.Count == 1 && EtgMultiplayerPlugin.Valid(floorHost.sent[0])
+                && BitConverter.ToInt32(floorHost.sent[0], 16) == (int)stat
+                && BitConverter.ToUInt32(floorHost.sent[0], 8) == ++floorEvent
+                && floorHostStats.session.GetStatValue(stat) == 1f, "true-counter-source-keeps-original-one-" + stat);
+            EtgMultiplayerPlugin floorClient = new EtgMultiplayerPlugin(); GameStatsManager floorClientStats = new GameStatsManager();
+            floorClientStats.session.values[stat] = 100f;
+            floorClient.Client(301u); floorClient.Activate(floorClientStats); floorClient.Receive(floorHost.sent[0]);
+            Check(floorClientStats.session.GetStatValue(stat) == 101f && floorClientStats.session.increments == 1,
+                "client-own-old-floor-total-increments-by-one-" + stat);
+            floorClient.Receive(floorHost.sent[0]);
+            Check(floorClientStats.session.GetStatValue(stat) == 101f && floorClientStats.session.increments == 1,
+                "floor-event-retransmission-does-not-increment-again-" + stat);
+            floorHost.Activate(floorHostStats);
+        }
+        floorHost.ClearSent(); FakeFloor nonOrdinary = new FakeFloor { stat = TrackedStats.TIMES_CLEARED_FORGE, ordinary = false };
+        nonOrdinary.Clear(floorHostStats);
+        Check(floorHost.sent.Count == 0 && nonOrdinary.clears == 0, "nonordinary-floor-model-does-not-reach-writer");
+        GameStats historicalFloor = new GameStats(); historicalFloor.values[TrackedStats.TIMES_CLEARED_CASTLE] = 7f;
+        floorHostStats.session.AddStats(historicalFloor);
+        Check(floorHost.sent.Count == 0 && floorHostStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_CASTLE) == 8f,
+            "historical-floor-merge-does-not-publish-live-event");
+        floorHostStats.RegisterStatChange(TrackedStats.KEYBULLETMEN_KILLED, 1f);
+        Check(floorHost.sent.Count == 0 && floorHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 1f,
+            "key-special-stat-remains-outside-floor-and-enemy-contract");
+        floorHostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        Check(floorHost.sent.Count == 1 && BitConverter.ToUInt32(floorHost.sent[0], 8) == 15u
+            && BitConverter.ToInt32(floorHost.sent[0], 16) == 22, "enemy-and-floor-facts-share-one-event-number-space");
+        Check(!EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 301u, TrackedStats.NUMBER_DEATHS)),
+            "unrelated-stat-is-rejected-at-single-receive-boundary");
+        byte[] oldSize = new byte[16]; Array.Copy(valid, oldSize, oldSize.Length);
+        Check(!EtgMultiplayerPlugin.Valid(oldSize), "parent-sixteen-byte-layout-is-rejected");
+        Check(floorHostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 1f,
+            "floor-events-do-not-increment-native-enemy-stat");
         Console.WriteLine("ENEMY_KILL_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
