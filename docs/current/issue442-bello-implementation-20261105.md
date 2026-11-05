@@ -26,3 +26,5 @@ S1/S2已按实际源测试、公共接线与独立静态复核验收，当前进
 ## 清理
 
 只生成私有TEMP，保轻量结果和活跃输入。新离线副本按绝对路径、所有权、重解析点和已结束消费者清理；旧拒绝不重试。worktree带tracked local/assets，现役prune旧SHA门仍BLOCKED，不用worktree remove绕过。不改主树、AGENTS/README规则、正式资源、存档或配置。
+
+收尾实际：指定final-tests/native-il-final/reconnect-tests的CLR及生成源码副本已核路径、祖先/后代无重解析、所有者和无活跃消费者；删除在CreateProcess前被策略拒绝，未执行，保留BLOCKED且不重试。result/log继续作轻量证据，编译入口此前已自清；验收结论不变。
