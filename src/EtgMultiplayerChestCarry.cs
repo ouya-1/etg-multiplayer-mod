@@ -539,10 +539,11 @@ namespace EtgMultiplayer
                 long key = (ChestCarryKey(ownerSlot, token) << 16) | entry.ordinal;
                 if (chestCarryResolvedKeys.Contains(key)) { chestCarryIgnored++; continue; }  // 幂等：重复移除不重播
                 string serialized = ChestCarryWire.Serialize(entry.quality, entry.flags);
+                bool placedEarlier = entry.floor < myFloor;
                 bool spawned = false;
                 try
                 {
-                    if (serialized != null)
+                    if (entry.floor == myFloor && serialized != null)
                     {
                         CachedChestData data = new CachedChestData(serialized);
                         IntVector2 cell = new IntVector2((int)entry.x, (int)entry.y);
@@ -553,7 +554,7 @@ namespace EtgMultiplayer
                     }
                 }
                 catch (Exception error) { LogBoth("Chest carry spawn failed: " + error.Message); }
-                if (!spawned) continue;
+                if (!spawned && !placedEarlier) continue;
                 RememberResolvedCarry(key);
                 // 摘掉本端缓存里的同一口箱（按宣告时的对象引用；主机裁决过的条目不再参与下一次重放）。
                 if (pending != null && entry.ordinal < pending.chests.Count)
@@ -577,7 +578,8 @@ namespace EtgMultiplayer
                 ChestCarryLog("resolve", "CHESTCARRY: token=" + token + " ordinal=" + entry.ordinal
                     + " cell=" + (int)entry.x + "," + (int)entry.y
                     + " quality=" + ChestCarrryQualityName(entry.quality) + " flags=" + entry.flags
-                    + " pad=" + entry.pad + " spawned=" + (spawned ? 1 : 0) + " ends=" + ends);
+                    + " pad=" + entry.pad + " placedFloor=" + entry.floor
+                    + " spawned=" + (spawned ? 1 : 0) + " ends=" + ends);
             }
         }
 
@@ -905,6 +907,7 @@ namespace EtgMultiplayer
                     if (entry.localItem != null) RemoveCachedChest(entry.localItem, entry.localData[i]);
                     ChestCarryWire.RemoveRecord placedEntry = new ChestCarryWire.RemoveRecord();
                     placedEntry.ordinal = (ushort)i;
+                    placedEntry.floor = hostFloorCounter;
                     placedEntry.x = cell.x;
                     placedEntry.y = cell.y;
                     placedEntry.quality = decision.quality;

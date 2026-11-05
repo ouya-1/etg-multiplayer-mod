@@ -556,7 +556,7 @@ namespace EtgMultiplayer
             client.AnnounceChestCarry(client.item, new List<CachedChestData> { held }, false);
             uint token = client.pendingChestCarryOrder[0];
             List<ChestCarryWire.RemoveRecord> records = new List<ChestCarryWire.RemoveRecord> {
-                new ChestCarryWire.RemoveRecord { ordinal = 0, x = 40, y = 50, quality = 2 } };
+                new ChestCarryWire.RemoveRecord { ordinal = 0, floor = 5, x = 40, y = 50, quality = 2 } };
             byte[] other = ChestCarryWire.BuildRemove(token, records, 2);
             client.Receive(other);
             Check(client.item.Cache.Count == 1 && client.pendingChestCarries.Count == 1, "same token from other slot does not remove owner cache");
@@ -605,18 +605,47 @@ namespace EtgMultiplayer
             host.ClearChestCarrySources(); host.environmentStates.Clear();
             int before = host.sent.Count;
             host.ResendHostCarryResolve(peer.handle, token, 1);
-            Check(host.sent.Count == before && host.hostCarryResolvePackets.Count == 0 && host.hostCarryResolvedTokens.Count == 0,
-                "floor clear prevents rewrapping an old placement cell as a new-floor result");
+            Check(host.sent.Count == before + 1 && host.hostCarryResolvePackets.Count == 1 && host.hostCarryResolvedTokens.Count == 1,
+                "floor clear retains host placement fact despite missing owner receipt");
             client.UseScene(); Time.unscaledTime = 3; client.TickChestCarryAnnounces();
             host.UseScene(); host.room.Placement = new IntVector2(70, 80);
             host.HandleChestCarry(client.LastPacket(ChestCarryWire.MsgChestCarry), peer);
             host.TickChestCarryPlan(); Time.unscaledTime = 5; host.TickChestCarryPlan();
-            byte[] replacement = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
+            byte[] settlement = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
             uint resolvedToken; List<ChestCarryWire.RemoveRecord> placed;
-            Check(ChestCarryWire.ReadRemove(replacement, out resolvedToken, out placed) && resolvedToken == token
-                && placed[0].x == 71 && placed[0].y == 81, "missed old placement is replanned rather than replaying its old cell");
-            client.Receive(replacement);
-            Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0, "replanned placement completes the retained owner cache");
+            Check(ChestCarryWire.ReadRemove(settlement, out resolvedToken, out placed) && resolvedToken == token
+                && placed[0].floor == 5 && placed[0].x == 31 && placed[0].y == 41,
+                "late result retains the actual placed floor rather than granting a second placement");
+            Check(CachedChestData.Spawned.Count == 1 && host.hostChestCarries.Count == 0,
+                "owner receipt loss cannot create a second host chest on the next floor");
+            client.Receive(settlement);
+            Check(CachedChestData.Spawned.Count == 1, "past-floor result never spawns into the current client world");
+            Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
+                "past-floor result only settles the retained owner cache");
+        }
+        private static void TestPartialResultsAcrossFloors()
+        {
+            CachedChestData.Spawned.Clear(); Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            client.myFloor = 6;
+            CachedChestData first = new CachedChestData("C|False|False|False|False");
+            CachedChestData second = new CachedChestData("B|False|False|False|False");
+            client.item.Cache.Add(first); client.item.Cache.Add(second);
+            client.AnnounceChestCarry(client.item, new List<CachedChestData> { first, second }, false);
+            uint token = client.pendingChestCarryOrder[0];
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            host.RememberHostCarryResolve(token, ChestCarryWire.BuildRemove(token, new List<ChestCarryWire.RemoveRecord> {
+                new ChestCarryWire.RemoveRecord { ordinal = 0, floor = 5, x = 31, y = 41, quality = 2 } }, 1));
+            host.RememberHostCarryResolve(token, ChestCarryWire.BuildRemove(token, new List<ChestCarryWire.RemoveRecord> {
+                new ChestCarryWire.RemoveRecord { ordinal = 1, floor = 6, x = 71, y = 81, quality = 3 } }, 1));
+            host.ResendHostCarryResolve(new PeerHandle(1), token, 1);
+            byte[] combined = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
+            client.Receive(combined);
+            client.Receive(combined);
+            Check(CachedChestData.Spawned.Count == 1 && CachedChestData.Spawned[0].Position.x == 71,
+                "mixed-floor ordinal results spawn only the current-floor chest once");
+            Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
+                "old and current ordinal completions both settle their original cache references");
         }
         public static int Main()
         {
@@ -627,6 +656,7 @@ namespace EtgMultiplayer
             TestDeferredSource();
             TestOwnerSlotsAndWire();
             TestMissedPlacementAcrossFloors();
+            TestPartialResultsAcrossFloors();
             Check(AkSoundEngine.Events.Count > 0 && SpawnManager.VfxPositions.Count > 0, "native event and teleport VFX ports are actually called");
             Console.WriteLine("CHEST_SOURCE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;

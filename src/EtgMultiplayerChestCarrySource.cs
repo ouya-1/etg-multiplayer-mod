@@ -125,10 +125,6 @@ namespace EtgMultiplayer
         private void ClearChestCarrySources()
         {
             chestCarryLedgers.Clear();
-            hostCarryResolvedTokens.Clear();
-            hostCarryResolvedOrder.Clear();
-            hostCarryResolvePackets.Clear();
-            hostCarryResolvePacketOrder.Clear();
             chestCarryResolvedKeys.Clear();
             chestCarryResolvedOrder.Clear();
             foreach (uint token in new List<uint>(pendingChestCarryOrder))

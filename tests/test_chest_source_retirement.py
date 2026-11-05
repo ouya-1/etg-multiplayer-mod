@@ -19,7 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-directory", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
-    parser.add_argument("--mutation", choices=("none", "pending", "same-floor", "neighbor"), default="none")
+    parser.add_argument("--mutation", choices=("none", "pending", "same-floor", "neighbor", "forget-placement"), default="none")
     arguments = parser.parse_args()
     source = arguments.source_directory.resolve(strict=True)
     output = arguments.output_directory.resolve()
@@ -73,6 +73,12 @@ def main():
             "            foreach (Chest candidate in StaticReferenceManager.AllChests)\n"
             "                if (candidate != null) return candidate;\n            return null;\n        }\n\n"
         ) + source_methods[end:]
+    elif arguments.mutation == "forget-placement":
+        needle = "            chestCarryLedgers.Clear();"
+        if source_methods.count(needle) != 1:
+            raise ValueError("placement history mutation target changed")
+        source_methods = source_methods.replace(needle, needle + "\n"
+            "            hostCarryResolvedTokens.Clear();\n            hostCarryResolvePackets.Clear();")
     carry_path = output / "EtgMultiplayerChestCarry.cs"
     source_path = output / "EtgMultiplayerChestCarrySource.cs"
     carry_path.write_text(carry, encoding="utf-8")

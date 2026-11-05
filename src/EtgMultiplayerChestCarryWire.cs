@@ -27,9 +27,9 @@ namespace EtgMultiplayer
     //     总长 = 14；登记/重复答复表示主机已经接纳该缓存；有源箱时退休在答复之前完成。
     //   MsgChestCarryRemove  0x9D  host -> all    floor
     //     [5] owner slot u8 | [6] count u8 | [8..11] token u32
-    //     每条记录 i（14 字节，起点 13+14i）：chestOrdinal u16 | x f32 | y f32 | quality i8 | flags u8
-    //                                      | pad u8 | reserved u8
-    //     总长 = 13 + 14*count
+    //     每条记录 i（18 字节，起点 13+18i）：chestOrdinal u16 | x f32 | y f32 | quality i8 | flags u8
+    //                                      | pad u8 | reserved u8 | placedFloor i32
+    //     总长 = 13 + 18*count；已在旧层放置的记录只结清缓存，不在新层再次生成。
     //
     // 两处与设计包 §6.2 的**刻意偏差**（都已复核源码，且已报协议所有者照录）：
     //   1) 设计包把记录里的 `pad` 写成 `u16`（那样字段表是 12 字节），但同一张表的**偏移表达式
@@ -59,7 +59,7 @@ namespace EtgMultiplayer
         public const int CarryMaxCount = 4;
         public const int AckSize = 14;
         public const int RemoveHeaderSize = 13;
-        public const int RemoveRecordSize = 14;
+        public const int RemoveRecordSize = 18;
         public const int RemoveMaxCount = 4;
 
         public const int SlotOffset = 5;
@@ -84,6 +84,7 @@ namespace EtgMultiplayer
         public const int RemoveRecordFlagsOffset = 11;
         public const int RemoveRecordPadOffset = 12;
         public const int RemoveRecordReservedOffset = 13;
+        public const int RemoveRecordFloorOffset = 14;
 
         public const byte FlagGlitch = 0x01;
         public const byte FlagRainbow = 0x02;
@@ -141,6 +142,7 @@ namespace EtgMultiplayer
         internal struct RemoveRecord
         {
             public ushort ordinal;
+            public int floor;
             public float x;
             public float y;
             public sbyte quality;
@@ -417,6 +419,7 @@ namespace EtgMultiplayer
                 packet[at + RemoveRecordFlagsOffset] = (byte)(entry.flags & FlagMask);
                 packet[at + RemoveRecordPadOffset] = (byte)(entry.pad & PadMask);
                 packet[at + RemoveRecordReservedOffset] = 0;
+                Array.Copy(BitConverter.GetBytes(entry.floor), 0, packet, at + RemoveRecordFloorOffset, 4);
             }
             return packet;
         }
@@ -451,7 +454,9 @@ namespace EtgMultiplayer
                 entry.quality = unchecked((sbyte)data[at + RemoveRecordQualityOffset]);
                 entry.flags = (byte)(data[at + RemoveRecordFlagsOffset] & FlagMask);
                 entry.pad = (byte)(data[at + RemoveRecordPadOffset] & PadMask);
+                entry.floor = BitConverter.ToInt32(data, at + RemoveRecordFloorOffset);
                 if (entry.ordinal >= RemoveMaxCount) return false;
+                if (entry.floor < 0) return false;
                 if (!IsKnownQuality(entry.quality)) return false;
                 if (!IsCell(entry.x) || !IsCell(entry.y)) return false;
                 list.Add(entry);
