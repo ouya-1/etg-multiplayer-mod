@@ -380,6 +380,17 @@ namespace EtgMultiplayer
             }
             Check(plugin.fakeAcquisitions == 1 && LootEngine.notes == 1, "host acquires once and makes one native note model");
 
+            plugin = Fresh(4);
+            AddMenu(plugin, 600);
+            for (int slot = 0; slot < 4; slot++)
+            {
+                NetPickup sameChoice = Entry(plugin, slot, 1600);
+                if (slot == 0) plugin.FilterEquipmentPickup(sameChoice.pickup, GameManager.Instance.PrimaryPlayer);
+                else RemoteClaim(plugin, slot, sameChoice);
+                Check(CountOwner(plugin, slot) == 0, "different owners may select the same original item");
+                Check(plugin.netPickupsById.Count == (3 - slot) * 8, "same item choices do not affect later owners");
+            }
+
             plugin = Fresh(2);
             AddMenu(plugin, 100);
             NetPickup removed = Entry(plugin, 1, 1100);
