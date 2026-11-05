@@ -75,6 +75,8 @@ TEMP编译入口自清scratch/DLL，只留轻量结果；新测试副本按真�
 
 本轮统一收尾：六票指定TEMP的CLR二进制/生成源码副本已单独核绝对路径、祖先/后代无重解析、所有者和无活跃消费者；后续删除命令在CreateProcess前被策略拒绝，整条未执行。包括本票final-tests/lifecycle-driver/review-red/owner-review-red/review-green，均不重试；result/log与独立审查短结果保留。交付请求目录`%TEMP%/etgm-implementation-delivery-20261105-f025b967`留作本轮票面回读与待续#457输入，不触碰旧拒绝或local。
 
-本轮新Boss/RoomDriver/最终silent三个输出的源码副本/EXE删除同样在CreateProcess前被拒；不重试。上述最终Placeable/Forge/Circle/FF目录已核所有者及无重解析/活跃消费者，保必要result；工作者旧Circle、FF和8个Placeable目录已有拒绝，未换方式续删。借用430/458树的新源码通过apply_patch迁入本树，借用树tracked恢复，不调用worktree remove绕过local。
+本轮新Boss/RoomDriver/最终silent三个输出的源码副本/EXE删除同样在CreateProcess前被拒；不重试。最终Placeable/Forge/Circle/FF四个目录已核所有者及无重解析/活跃消费者，其后一次删除源码副本/EXE请求也在CreateProcess前被拒，未删、不换方式重试；必要result保留。工作者旧Circle、FF和8个Placeable目录已有拒绝，未续删。借用430/458树的新源码通过apply_patch迁入本树，借用树tracked恢复，不调用worktree remove绕过local。
+
+独立审者一度将“checkpoint只存挑战mode”判为C2产品缺陷，核现役入口后撤回：checkpoint只在楼层切换生产，没有活动挑战房中途抓拍的合法生产路径。本票不追加“中途主机恢复挑战抽签”验收条件，C2不勾仍仅基于当前完整消费/恢复链证据未收口。
 
 执行偏差如实登记：FF工作者误调用458树旧`tools/build_review_candidate.ps1`，额外生成`../etgm-458-audit/local/issue4-20261105-212414544-02ccb2ba/result.json`（含旧身份/哈希记录）。主线程发现后停止该入口并核result：只有私有编译，临时DLL已自清，无共享build/插件/存档配置写入记录、无部署/实机；该398源结果不计本轮合法验收，不提交其报告，也不绕local专用prune删除。正式构建结论仅采用上表PR417纯TEMP403源结果。
