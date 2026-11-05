@@ -84,9 +84,9 @@ internal static class BossFlagProgressNativeIlTests
                 && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "SetSharedBossFlag"))),
                 "candidate-transpiler-selects-original-setflag-call-and-wrapper");
             Instruction[] receive = Method(plugin, "HandleBossFlagProgress").Body.Instructions.ToArray();
-            Check(receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 1
+            Check(receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 4
                 && !receive.Any(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")
-                    || Calls(instruction, "AIActor", "HandleRewards")), "candidate-client-only-consumes-own-original-flag");
+                    || Calls(instruction, "AIActor", "HandleRewards")), "candidate-client-only-consumes-world-and-own-character-flags");
             Check(Method(plugin, "HandleWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
                 "EtgMultiplayer.EtgMultiplayerPlugin", "HandleBossFlagProgress"))
                 && Method(plugin, "HandleClientWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
@@ -96,9 +96,22 @@ internal static class BossFlagProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 180
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.180.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 181
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.181.0",
                 "candidate-revision-and-version-match");
+            Check(receive.Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer"))
+                && receive.Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return field != null && field.DeclaringType.FullName == "PlayerController" && field.Name == "characterIdentity";
+                }), "candidate-character-condition-reads-own-native-primary-player");
+            int[] receiveConstants = receive.Where(instruction => instruction.OpCode == OpCodes.Ldc_I4)
+                .Select(instruction => Convert.ToInt32(instruction.Operand)).ToArray();
+            Check(new[] { 10500, 19001, 10501, 10502, 10504 }.All(value => receiveConstants.Contains(value)),
+                "candidate-keeps-two-dragun-sources-and-three-original-character-flags");
+            Check(!receive.Any(instruction => {
+                MethodReference method = instruction.Operand as MethodReference;
+                return method != null && (method.Name == "get_IsAlive" || method.Name == "get_IsDead" || method.Name == "GetOtherPlayer");
+            }), "candidate-does-not-add-alive-or-other-player-condition");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
