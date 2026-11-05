@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "boss-presentation-pilot-past-room",
+  "kind": "past-scene",
+  "scene": "fs_pilot",
+  "seedBaseline": "not-applicable",
+  "steps": [
+    {
+      "index": 0,
+      "kind": "past-scene",
+      "expect": {
+        "scene": "fs_pilot",
+        "bossGuid": "dc3cd41623d447aeba77c77c99598426"
+      },
+      "allowRoomClears": false
+    },
+    {
+      "index": 1,
+      "kind": "boss-door",
+      "expect": {
+        "bossGuid": "dc3cd41623d447aeba77c77c99598426"
+      },
+      "allowRoomClears": false
+    }
+  ],
+  "bossDoorStep": 1,
+  "gatherRequired": true,
+  "budgetSeconds": 900,
+  "saveAdvance": false,
+  "multiActor": false
+}
