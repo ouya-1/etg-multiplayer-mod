@@ -250,6 +250,11 @@ public sealed partial class RealPlayProbe
             return;
         }
         AdvFacts.advancedSeen = true;
+        // #93：`advancedIntroEnded` 以前是个**死字段**——只出现在结构体和格式串里，
+        // 从没有一处赋值，于是每一轮都印 0，被当成「入场没走完」的产品缺口。
+        // 真正的产品信号是 `DraGunController.HasDoneIntro`：只有
+        // `decompiled/AdvancedDraGunIntroDoer.cs:120`（EndIntro）会置 true。
+        if (controller.HasDoneIntro) AdvFacts.advancedIntroEnded = true;
         if (AdvFacts.normalBodySeen) AdvFacts.oldBodyGone = true;
         if (boss.GetComponent<AdvancedDraGunDeathController>() != null) AdvFacts.advancedDeathPresent = true;
         HealthHaver health = boss.healthHaver;
@@ -265,8 +270,12 @@ public sealed partial class RealPlayProbe
             Material material = boss.sprite.renderer.material;
             float crack = AdvMaterialFloat(material, "_CrackAmount");
             float charAmount = AdvMaterialFloat(material, "_CharAmount");
-            if (crack >= 0f) AdvFacts.crackAmount = crack.ToString("0.00", CultureInfo.InvariantCulture);
-            if (charAmount >= 0f) AdvFacts.crackChar = charAmount.ToString("0.00", CultureInfo.InvariantCulture);
+            // #93：裂纹是**衰减**的（实测 0.45 → 0.32 → 0.19 → 0.06 → 0.00），
+            // 覆盖写会在记账时只剩末尾的 0.00，读起来像"从未金化"。记峰值。
+            if (crack >= 0f && crack > AdvCrackAmountMax) AdvCrackAmountMax = crack;
+            if (charAmount >= 0f && charAmount > AdvCrackCharMax) AdvCrackCharMax = charAmount;
+            AdvFacts.crackAmount = AdvCrackAmountMax.ToString("0.00", CultureInfo.InvariantCulture);
+            AdvFacts.crackChar = AdvCrackCharMax.ToString("0.00", CultureInfo.InvariantCulture);
             if (!AdvAlive(health) && boss.sprite.renderer.enabled) AdvFacts.advancedDeathView = true;
         }
         string line = "ADVDRAGUN-HOST phase=" + phase + " advanced=1 clip=" + AdvFacts.advancedClip
@@ -345,6 +354,9 @@ public sealed partial class RealPlayProbe
 
 
     private bool AdvSummaryEmitted;
+    // 裂纹/炭化是衰减曲线，记峰值而不是末值。
+    private float AdvCrackAmountMax = -1f;
+    private float AdvCrackCharMax = -1f;
 
     internal void SummarizeAdvancedDragun()
     {

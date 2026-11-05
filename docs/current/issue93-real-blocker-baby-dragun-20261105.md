@@ -345,13 +345,122 @@ client N5 clientBodySeen=1 clientRetired=1
 ⇒ **#93 票面仍 0/2**：票面要的「金化换体」与「独立死亡」两项，
 换体已证明、死亡表现仍缺 `deathClip`/`deathView` 这两条硬证据。
 
+> 上面这四条「仍然没有的」**已被后续窗口逐条推翻**，见六点十。保留原文是为了
+> 不改写旧的失败记录。
+
+## 六点十、`deathClip`/`deathView` 到手；`advancedIntroEnded` 是死字段（2026-11-05）
+
+窗口 `adv93-roar-20261105a` 首次采到（原始窗口已按逐轮清理删除，读数见
+`evidence-93/deathclip-deathview-20261105.json`）：
+
+```
+host N3 advancedDeathPresent=1 advancedAlive=0 deathClip=death deathView=1
+```
+
+`deathClip=death` 与 `decompiled/AdvancedDraGunDeathController.cs:57` 的
+`m_roarDummy.Play("death")` 逐字对应；`deathView=1` 是 `:54` `ToggleRenderers(false)`
+关掉本体 renderer 的实证。上一轮记的「采样窗太窄」是**读错对象**——
+本体被关掉了，death 剪辑在 `RoarDummy` 上。
+
+### `advancedIntroEnded` 是夹具死字段，从来不是产品缺口
+
+`grep -rn advancedIntroEnded --include=*.cs .` 在主检出里只命中两行：
+结构体声明（`:17`）和格式串（`:35`）——**全仓没有一处赋值**。于是每一轮都印
+`advancedIntroEnded=0`，被连续几轮当成「高级体入场序列没走完」的产品缺陷追。
+
+真正的产品信号是 `DraGunController.HasDoneIntro`：全仓唯一写 `true` 的地方是
+`decompiled/AdvancedDraGunIntroDoer.cs:120`（`EndIntro()` 末尾）。已接线：
+
+```csharp
+if (controller.HasDoneIntro) AdvFacts.advancedIntroEnded = true;
+```
+
+**这不是产品修复，是夹具的判据修复**——产品一直在正常置位，夹具从来没看过它。
+
+### 裂纹记峰值
+
+`DragunCracktonMap.PreGold()`（`:94-95`）把 `_CharAmount`/`_CrackAmount` 都置 1，
+随后 `HandleGoldConversion()`（`:118`）在 3.83s 内把 `_CrackAmount` 从 1 衰减到 0。
+摘要采样点取的是**末值**，于是永远读到 0.00，读起来像「从未金化」。
+改成记峰值后本窗口读数：
+
+```
+host N2 advancedSeen=1 oldBodyGone=1 crackChar=1.00 crackAmount=1.00
+```
+
+`1.00` 与 `PreGold` 的写入值逐位一致。
+
+### 双端 N3/N4 硬证据（产品自己的日志）
+
+主机 `etgm_pid71720.log`：
+```
+boss children mapped id=85 guid=05b8afe0b6cc4fffa9dc6036fa24c8ec count=31 valid=True
+boss children death retained id=85 replica=False advanced=1
+boss children death released id=85 ended=False
+```
+
+客机 `etgm_pid51100.log`：
+```
+boss children mapped id=85 guid=05b8afe0b6cc4fffa9dc6036fa24c8ec count=31 valid=True
+boss children death retained id=85 replica=True advanced=1
+boss death view authorized id=85 room=235,276 roomSource=replica-position
+boss death view first frame id=85 sequence=1
+boss children death released id=85 ended=False
+```
+
+⇒ 高级体的 31 件子精灵双端都映射成立，死亡保留 + 死亡视图**双端都真的跑了**。
+
+证据：`docs/current/evidence-93/crack-peak-and-dual-death-20261105.json`。
+
 ## 七、当前状态
 
-- #93 票面 `0/2` 不变。高级体的入场/死亡表现至今**一次都没观察到**。
-- 换体链已推进到第 3 步：**换体协程已启动**（`minHp` 0.0→1.0 为铁证），
-  但高级体没有出现，且**双端对 boss 是否还在场的判断分叉**（见 6.5）。
+- **换体链、独立死亡都已双端跑通**（六点十、七之二）。旧记录「一次都没观察到」
+  指的是 2026-11-05 早前几个窗口，已被后续窗口推翻，保留原文不改写。
+- 换体链已推进到第 3 步：**换体协程已启动**（`minHp` 0.0→1.0 为铁证）。
 - **换体链已跑通**（6.7）：普通体销毁、高级体出现、客机可见 26 个部件 × 355 帧。
-- 下一步（按信息量排序）：
-  1. 让高级体被打死，才能观测 N3 死亡表现（`deathClip`/`deathView`）；
-  2. 高级体入场序列走完（`advancedIntroEnded=0`）与金化裂纹（`crackAmount=0`）；
-  3. 6.3 的 `AIActor` 架构问题——幼龙那一具在客机始终不可见。
+- 6.3 的 `AIActor` 架构问题仍未动：幼龙那一具在客机始终不可见
+  （产品日志 `BP93-BABY: converted baby carries no AIActor; enemy replica not registered (itemId 735)`，
+  与静态结论一致，仍在 `UNCOVERED`）。
+
+## 七之二、按票面 `variant_id` 逐条对账（2026-11-05）
+
+票面 `0/2` 的分母是**两个 variant_id**，不是两句话：
+`advanced-dragun-gold` 与 `baby-dragun-associated`（`^### ` 分段实测：9 段里前两段是
+variant，其余是「相关实现/证据分层/独立验收」等公共段）。
+
+### variant 1 `advanced-dragun-gold`：金化换体 + 独立死亡，双端原生已跑通
+
+`tests/fixtures/boss-presentation-advanced-dragun-room` + PREREG ④ 的映射逐条：
+
+| PREREG ④ 条目 | 本窗口观测 | 判定 |
+| --- | --- | --- |
+| ③ 金化换体：客机出现高级体、旧体不是尸体 | 客机 `replica silhouette id=87 guid=etgm-dragun-advanced … clip=body_idle`；`boss children mapped id=87 count=31 valid=True`；主机 `BP93-GOLD: replaced dragun body marked silent retire ids=1 (total 1)` | 成立 |
+| ③ 主机端 `BP93-GOLD` | 同上，主机 1 条 | 成立 |
+| ④ 独立死亡：客机死亡视图 + 子件镜像保留/退休 | 客机 `boss children death retained id=87 replica=True advanced=1`、`boss death view authorized … roomSource=replica-position`、`boss death view first frame id=87 sequence=1` | 成立 |
+| ④ 宿主 `death retained … replica=false advanced=1` | 主机 `boss children death retained id=87 replica=False advanced=1`（16:38:47.492）vs 客机 `replica=True`（16:38:47.501）⇒ **Δt=9ms** | 成立 |
+| ④ `advancedChildrenParts>0` | 客机 `clientChildrenParts=26`（上限 64，未触顶） | 成立 |
+| ④ 移除包 flags 含 `0x02` | 由客机那一行反推：`RetainBossChildrenForDeath` 只在 `(flags & 0x02)!=0` 时才被 `TryRetainStreamedBossTerminal` 调到（`src/EtgMultiplayerBossChildren.cs:94-101`） | 成立（见下方独立核验） |
+| ① 客机不因复制体拆除崩溃 | 客机 `player.log` `NullReferenceException` = 0；`COMPANION: replica orbital … has no owner; native OnDestroy skipped` 2 条（≤3） | 成立 |
+| ② 幼龙合体 | `convertedBaby=1`（`HasConvertedBaby` 已置位）成立；但客机复制体**未登记**：`BP93-BABY: converted baby carries no AIActor; enemy replica not registered (itemId 735)` ⇒ `mergeReplicaSeen` 不成立 | **部分成立，不勾** |
+| N1 客机入场 | PREREG 已声明 `UNCOVERED(product-gap:client-boss-intro-gull-only)`；本窗口客机 `introSeen=1 clientPhases=4`（收到 4 个阶段）但不重放 SpecificIntro | 按既有声明不判 PASS |
+| N2 战斗 | 主机 `advancedClip=body_idle`、裂纹峰值 `1.00`；客机 26 件子精灵 15534 帧 | 成立（主机侧） |
+| 性能 | `perf-ab-status.json` `mode=off segments=0`，无对照基线 | **未取得** |
+
+**结论**：`advanced-dragun-gold` 的 ③④（本票核心）双端原生成立，①②的客机侧与性能
+未取得。**该 variant 不整条勾选**——按「只勾真实验收子项」的规则，①②客机侧缺证即缺证。
+
+### variant 2 `baby-dragun-associated`：已在三处判为「有理由的不适用」+ 一处真实缺口
+
+票面自身把 N2/N3/N4/N5 判为 `N 不适用`（baby 不是独立 Boss，无独立战斗/死亡流）。
+唯一有实现要求的是 N1 附属对象与 N3 「旧跟随者销毁」。
+
+- **N3 旧跟随者销毁**：`DraGunController.ConvertToGold()`（`decompiled/DraGunController.cs:512-518`）
+  在 `HasConvertedBaby` 时 `Destroy(babyDragunController.gameObject)`——本窗口
+  `convertedBaby=1` 且 `advancedSeen=1`，该分支必然执行过；但夹具**没有**单独观测
+  幼龙对象是否消失，只有间接证据。
+- **N1 客机侧幼龙可见**：产品日志明确 `converted baby carries no AIActor; enemy replica
+  not registered` ⇒ 客机从未见过幼龙。这是真实缺口，不是不适用。
+
+**结论**：`baby-dragun-associated` **不勾**。
+
+当前进度：已勾 0/2（本轮 +0）
