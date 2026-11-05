@@ -93,4 +93,4 @@ TEMP编译入口自清scratch/DLL，只留轻量结果；新测试副本按真�
 
 最终API回读后，`%TEMP%/etgm-457-delivery-20261105-7d093416`九份非秘密payload已核路径、祖先/子项、所有者和无消费者；删除请求在CreateProcess前被拒，保留BLOCKED、不重试。结果已在服务端票面/原PR回读确认，不以缓存是否删除改变验收。
 
-本轮新snapshot最终及10个早期目录的生成提取源码/EXE、FF各次EXE均已核TEMP绝对路径、祖先/所有者/无活跃消费者后清理；result保留。8个早期C2失败由缺fake边界、旧binding引用、共享静态mode和Cecil过滤/计数错误造成，均保最小真实失败说明，不记产品红例。角标runner及PR417自清成功。资产审计9个可再生probe脚本及清理脚本已删，只留4个轻量JSON。旧拒绝/local/正式产物未动；原程序集/资产、反编译源码和TEMP产物不入Git。
+本轮新snapshot最终及10个早期目录的生成提取源码/EXE、FF各次EXE均已核TEMP绝对路径、祖先/所有者/无活跃消费者后清理；result保留。8个早期C2失败由缺fake边界、旧binding引用、共享静态mode和Cecil过滤/计数错误造成，均保最小真实失败说明，不记产品红例。角标runner及PR417自清成功。资产审计9个可再生probe脚本及清理脚本已删，只留4个轻量JSON。两原PR回读后，本轮7份API payload及其独占目录已核路径/重解析/owner/consumer后删除成功。旧拒绝/local/正式产物未动；原程序集/资产、反编译源码和TEMP产物不入Git。
