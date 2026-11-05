@@ -4,13 +4,13 @@
 
 ## 本分支候选
 
-- refs #457 / PR461：原“仅文档”已补真实分房ChallengeManager、Start/协程/事件/收尾绑定、房组0xE1传输及具名消费者。候选协议165、插件0.165.0，依赖#459个人揭示；open/unmerged，不推main。
-- 仍为partial：动态FlameTrap/CursePot/HammerTime重建、FriendlyFire跨端反弹伤害及CircleBurst附属特效未闭环，不能报26类全部完成。C1/C2/C3继续0/3；[实现与证据](issue457-challenge-room-semantics-20261105.md)。#458共享钟由独立堆叠PR提供。
-- 真实driver/移除边界/Wire离线104检查，独立Boss收尾夹具5场景/41检查，Cecil只读2选择点/3迭代器；已全编译0错误/73警告。修正单房Suppress误停别房初抽与旧槽水位阻塞，红例保留；stub或编译不是原生验收。
+- refs #458 / PR462：原文档PR已补真实OnPreDodgeRoll上行、按房gain/cap、未Clamp乘积及单专属镜像源。公共安装/收发/tick/清理已接，协议166、插件0.166.0；叠加#457与#459源码，open/unmerged，不推main。
+- C1/C2已收2/3（本轮+2）：实际产品源与identity边界离线92检查、独立静态复核、最终397源全编译0错误/73警告。修正常同句柄/换句柄重连重复累计，旧92/4红例保留；[本票证据](issue458-adrenaline-semantics-20261105.md)。C3原生未验。
+- 依赖#457仍partial/0/3：动态FlameTrap/CursePot/HammerTime重建、跨端反弹PVP及CircleBurst附属特效未闭环，不宣称26类全部完成；[父候选范围](issue457-challenge-room-semantics-20261105.md)。本分支包含其104项driver/连接/Wire与独立41项Boss收尾回归。
 
 ## 主线与已有边界
 
-- 最近只读核对主线 `b197ad67`，另一会话仍在推进；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
+- 最近只读核对主线 `d4f43e55`，Bosses有他人在办差异，未触碰；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
 - #369/#370/#371已关闭只代表原票清单内有限判据；原失败、死亡边界和残余缺口不洗绿。#318余项、#332及各Boss专题、#14全量机制与#15终验仍开放；#21/#389暂缓，具体用户任务优先。
 - 既有大厅/传输、独立探索、奖励、交互、倒地救援、重连/楼层检查点及HUD实现保留；已有代码或局部测试不是全量终验。四人真实Steam、正常难度连续全流程与全Boss像素/死亡生命周期未由本候选重新验收。
 
