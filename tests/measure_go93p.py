@@ -105,8 +105,13 @@ def last_match_after(path, pattern, after_pattern, cast=int):
 
 
 def count_matches(path, pattern):
+    """返回命中行数；文件不存在返回 None（不是 0）。
+
+    区分「0 条」与「文件没读到」是必须的：判据 ③ 是「每类 ≤ 3 条」，
+    把缺失当 0 会让一个根本没采集到日志的窗口判 PASS。
+    """
     if not os.path.isfile(path):
-        return 0
+        return None
     regex = re.compile(pattern)
     total = 0
     with open(path, encoding="utf-8", errors="replace") as handle:
@@ -117,9 +122,9 @@ def count_matches(path, pattern):
 
 
 def count_after(path, pattern, after_pattern):
-    """`after_pattern` 最后一次出现之后，`pattern` 命中多少行。"""
+    """`after_pattern` 最后一次出现之后，`pattern` 命中多少行。文件缺失返回 None。"""
     if not os.path.isfile(path):
-        return 0
+        return None
     regex = re.compile(pattern)
     after = re.compile(after_pattern)
     total = 0
@@ -132,6 +137,26 @@ def count_after(path, pattern, after_pattern):
             if seen_after and regex.search(line):
                 total += 1
     return total
+
+
+def frame_capture_complete(role_dir):
+    """读 frame-times-status.json，判断这份帧表是不是完整采集。
+
+    `tests/RealPlayProbe.cs:966-980` 在关闭时写这个文件；崩溃/被杀时
+    `closeReason` 不是 "probe-close"，而 tsv 可能停在最后一个心跳、
+    看起来仍然格式完好。缺失或非 probe-close 一律判不完整。
+    """
+    path = os.path.join(role_dir, "frame-times-status.json")
+    if not os.path.isfile(path):
+        return {"complete": False, "reason": "frame-times-status.json 缺失"}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:
+        return {"complete": False, "reason": "frame-times-status.json 无法解析"}
+    reason = data.get("closeReason", "")
+    return {"complete": reason == "probe-close", "reason": reason,
+            "rows": data.get("rows"), "enabled": data.get("enabled")}
 
 
 def newest_product_log(role_dir):
@@ -160,6 +185,7 @@ def role_report(role_dir, label):
     report = {
         "role": label,
         "frameTimes": frame_stats(os.path.join(role_dir, "frame-times.tsv")),
+        "frameCapture": frame_capture_complete(role_dir),
         "productLog": product,
         # ② 泄漏：死亡结算之后还在涨的计数才是泄漏。None = 该计数器没打出（不是 0）。
         "enemyStatesAfterDeath": last_match_after(product, r"enemy tick: driving (\d+) frozen enemies",
@@ -171,11 +197,11 @@ def role_report(role_dir, label):
         "companionProxyAfterDeath": last_match_after(product, r"COMPANION: local=\d+ proxies=(\d+)",
                                                      after_death) if product else None,
         "enemyTickLinesAfterDeath": count_after(product, r"enemy tick: driving \d+ frozen enemies",
-                                                after_death) if product else 0,
-        "deathRetainedLines": count_matches(product, r"boss children death retained") if product else 0,
-        # ③ 刷屏：每类 ≤ 3 条
+                                                after_death) if product else None,
+        "deathRetainedLines": count_matches(product, r"boss children death retained") if product else None,
+        # ③ 刷屏：每类 ≤ 3 条。None = 文件没读到，不是 0 条。
         "nreCount": count_matches(player, r"NullReferenceException"),
-        "bp93Count": count_matches(product, r"BP93-") if product else 0,
+        "bp93Count": count_matches(product, r"BP93-") if product else None,
     }
     return report
 
@@ -241,6 +267,16 @@ def main():
     current = client.get("frameTimes")
     result["criterion1_frameDrop"] = compare_to_baseline(current, baseline)
     result["criterion1_frameDrop"]["baselineSource"] = baseline_source
+    # 帧表被截断时 p95 会偏低（停在崩溃前的平稳段），那样算出的"跌幅"方向恰好是 PASS。
+    # 所以先看 status 文件的 closeReason 是不是正常关闭，不完整就不采信。
+    capture = client.get("frameCapture") or {"complete": False, "reason": "无 frameCapture 记录"}
+    if not capture.get("complete"):
+        result["criterion1_frameDrop"] = {
+            "verdict": "UNVERIFIED",
+            "reason": "帧表采集不完整（closeReason=" + str(capture.get("reason")) + "），p95 不可信",
+            "baselineSource": baseline_source,
+        }
+    result["criterion1_frameDrop"]["capture"] = capture
     # 主机侧同样比一遍，供交叉核对（判据本身只要求客机不显著下降）。
     host = result["roles"].get("A", {})
     result["criterion1_frameDropHost"] = compare_to_baseline(
@@ -249,17 +285,25 @@ def main():
     # ② 退役后计数回落。
     # `None` 的含义必须区分清楚：这个计数器每 300 个 tick 才打一行，死亡结算后如果
     # 剩余 tick 数不够 300，就一行都不会再出 —— 那是**没测到**，不是「泄漏为 0」。
-    # 判 PASS 只允许在**读到了死亡后的值且它为 0**时；读不到一律 UNVERIFIED。
+    # 判 PASS 只允许在**两个计数器都读到了、且都为 0** 时。
+    # 只读到其中一个不算：另一个的泄漏没被排除。COMPANION 行在「全零」时被静默，
+    # 所以「读不到 proxies」正是最干净的退役状态，绝不能当成通过。
     enemy_after = client.get("enemyStatesAfterDeath")
     proxy_after = client.get("companionProxyAfterDeath")
-    enemy_ticks = client.get("enemyTickLinesAfterDeath") or 0
-    if enemy_after is None and proxy_after is None:
-        verdict, reason = "UNVERIFIED", "死亡结算后计数器一次都没打出来（不足 300 tick 或已停轮），无读数"
+    enemy_ticks = client.get("enemyTickLinesAfterDeath")
+    if enemy_after is None or proxy_after is None:
+        missing = []
+        if enemy_after is None:
+            missing.append("enemyStates")
+        if proxy_after is None:
+            missing.append("companionProxies")
+        verdict = "UNVERIFIED"
+        reason = "死亡结算后读不到 " + "/".join(missing) + "（不足 300 tick 或该类日志被静默），另一侧的泄漏未排除"
     else:
         leaks = []
-        if enemy_after not in (None, 0):
+        if enemy_after != 0:
             leaks.append("enemyStates=" + str(enemy_after))
-        if proxy_after not in (None, 0):
+        if proxy_after != 0:
             leaks.append("companionProxies=" + str(proxy_after))
         verdict = "PASS" if not leaks else "FAIL"
         reason = "死亡后读到 enemyStates=" + str(enemy_after) + " proxies=" + str(proxy_after)
@@ -273,14 +317,35 @@ def main():
 
     # ③ 每类 ≤ 3 条。**两端都算** —— PREREG 写的是"无重复 NRE/BP93 刷屏"，没限定哪一端；
     # 只数客机会漏掉主机侧的 BP93-BABY 行。
-    nre = max((role.get("nreCount", 0) for role in result["roles"].values()), default=0)
-    bp93 = max((role.get("bp93Count", 0) for role in result["roles"].values()), default=0)
-    result["criterion3_logFlood"] = {
-        "verdict": "PASS" if nre <= 3 and bp93 <= 3 else "FAIL",
-        "nreMaxPerRole": nre, "bp93MaxPerRole": bp93, "threshold": 3,
-        "perRole": {label: {"nre": r.get("nreCount", 0), "bp93": r.get("bp93Count", 0)}
-                    for label, r in result["roles"].items()},
-    }
+    # 缺任何一个角色目录、或缺任何一份日志文件，都不能判 PASS：那是没采到，不是 0 条。
+    required_roles = ("A", "B")
+    absent_roles = [r for r in required_roles if r not in result["roles"]]
+    unread = []
+    for label in required_roles:
+        role = result["roles"].get(label)
+        if role is None:
+            continue
+        if role.get("nreCount") is None:
+            unread.append(label + ":player.log")
+        if role.get("bp93Count") is None:
+            unread.append(label + ":etgm_logs")
+    if absent_roles or unread:
+        result["criterion3_logFlood"] = {
+            "verdict": "UNVERIFIED",
+            "reason": ("缺角色目录 " + ",".join(absent_roles) if absent_roles else "")
+                      + ("；" if absent_roles and unread else "")
+                      + ("日志未读到 " + ",".join(unread) if unread else ""),
+            "absentRoles": absent_roles, "unread": unread,
+        }
+    else:
+        nre = max(role.get("nreCount") or 0 for role in result["roles"].values())
+        bp93 = max(role.get("bp93Count") or 0 for role in result["roles"].values())
+        result["criterion3_logFlood"] = {
+            "verdict": "PASS" if nre <= 3 and bp93 <= 3 else "FAIL",
+            "nreMaxPerRole": nre, "bp93MaxPerRole": bp93, "threshold": 3,
+            "perRole": {label: {"nre": r.get("nreCount"), "bp93": r.get("bp93Count")}
+                        for label, r in result["roles"].items()},
+        }
 
     # ④ 弹幕数量：需要 ETGM_PERF_AB 产物，没有就明说缺证。
     result["criterion4_projectiles"] = {"verdict": "MISSING",

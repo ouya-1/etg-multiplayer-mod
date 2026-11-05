@@ -506,6 +506,15 @@ variant，其余是「相关实现/证据分层/独立验收」等公共段）�
 | ③ | 无重复 NRE / `BP93-` 刷屏（每类 ≤ 3） | **PASS**：两端 NRE=0；主机 BP93=2（`BP93-BABY` + `BP93-GOLD` 各一条，本就该各打一次）、客机 0 |
 | ④ | 弹幕数量与原生一致 | **MISSING**：`ETGM_PERF_AB` 只测 P2 弹体扫描补丁，不是 boss 弹幕计数，需另造量具 |
 
+> **上表已被独立核验推翻一部分。** 量具第一版有三处「缺数据判 PASS」：
+> ③ 对不存在的文件返回 0（缺 `player.log` 或缺角色目录即判 PASS）、
+> ② 只读到 `enemyStates=0` 而 `companionProxies` 读不到时仍判 PASS（应为 AND）、
+> ① 不看 `frame-times-status.json` 的 `closeReason`（截断帧表 p95 偏低会偏向 PASS）。
+> 已修：`tests/measure_go93p.py` 改为缺数据一律 `UNVERIFIED`，并新增
+> `tests/test_measure_go93p_negative.py`（5 个负控 + 1 个正控，全绿）。
+> **但派生窗口已在写证据后按逐轮清理删除，无法用修好的量具重算**——上表读数
+> （尤其③的 PASS）不得当作已验收结论。下次开窗必须用修好的量具重测。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期
