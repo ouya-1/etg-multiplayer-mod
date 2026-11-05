@@ -56,4 +56,6 @@
 
 ## 清理
 
-所有CLR runner与PR417编译scratch/DLL已自清，仅最终结果/负控/必要诊断与当前PR源码保留。本轮重复中间结果及一次性非秘密API输入的终末清理另登记；原#521/#517/#510等拒绝绝不重试，不碰local/他人工作树/游戏资源。清理不改变功能判定，不统计哈希或回收量。
+所有CLR runner与PR417编译scratch/DLL已自清。最终独立CLR、两负控、最终181 Plan/full、首编译失败及当前PR源保留。终末11个本轮中间结果在独立只读命令已核绝对TEMP范围、祖先/子项无重解析、同用户所有者、无活跃消费者和真实终态；随后删除命令在CreateProcess前被策略拒绝，其自身复核与Remove-Item均未执行，记 **BLOCKED_CLEANUP**，不重试/换shell/搬移绕过：
+
+`TEMP/etgm529-plan-be3756ee40ad40dfb7b2d8e66ddf9108`、`etgm529-build-844b5908c9bd4623b30aeb6c598ff8e5`、`etgm529-final-plan-565c64474cf14e70afb8ec18fe86fea4`、`etgm529-final-build-741bbc19d9b04ddb87ecc1482904cdcc`、`etgm529-clr-9ab45cbc7a8843e293d899eb066da608`、`etgm529-clr-11aa4c851d6b464fa3102f692904ea85`、`etgm529-clr-b72bf57455bb473a966ddf486f7d9145`、`etgm529-clr-b2bfe42f369c477d8674749ae7a6eb78`、`etgm529-clr-a7fd58739e514ab8a7938e5110ef1d0e`、`etgm529-clr-e9e1d428e9154b64ac44c567b7ac0684`、`etgm529-clr-93e0ac3cc3564b8e9b97da672ec7a25a`。它们非必要输入，不因曾绿/失败永久保整套；本轮只有轻量记录残留，原生/完整功能判定不降低。旧#521/#517/#510等拒绝不碰，local/游戏资源/他人工作树不动，不统计哈希或回收量。
