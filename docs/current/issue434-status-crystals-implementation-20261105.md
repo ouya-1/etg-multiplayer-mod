@@ -73,3 +73,5 @@ flags：`1 Visible / 2 FlipX / 4 FlipY / 8 RendererAttached / 16 Perpendicular /
 R1 Cold45自然积冻 / R2 Elimentaler自然奶酪、双端实际集合/可见性/脱落、时间门限和像素 **均未验**。不启动游戏、不部署、不停止任何进程、不合并/推main。未用WINDOW，没有N/T采样依据，不倒填旧窗口。
 
 最终修正后 **PR417** PlanOnly及私有全编译391源、0错误、73警告，结果 `%TEMP%/etgm434-review-final-build-d2cda8e0e7cc4797b5274bf74d54c0d3/result.json`。工具自清scratch/DLL；只保轻量结果、活跃候选和必要输入。旧TEMP拒绝不重试，local旧SHA门保持BLOCKED，不以worktree remove绕过。
+
+收尾实际：指定integrated-tests/reconnect-tests临时API DLL/EXE已核绝对路径、祖先/后代无重解析、所有者与无活跃消费者；删除命令在CreateProcess前被策略拒绝，未执行。生成副本受阻保留，result/log作最小证据；不改入口重试，也不改变静态3/5或原生未验结论。
