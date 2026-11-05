@@ -82,6 +82,8 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo RatTextBoxMeshField = AccessTools.Field(typeof(TextBoxManager), "textMesh");
     private static readonly FieldInfo RatGenericRunningField = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
     private static readonly FieldInfo RatGenericPhaseField = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
+    // spinfall 的判据，见 RatObserveAuthority 里那段注释。
+    private static readonly FieldInfo RatQueuedAnimationField = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
 
     private bool BossPresentationRatMode
     {
@@ -607,8 +609,38 @@ public sealed partial class RealPlayProbe
             }
             if (ratPlayer != null && ratPlayer.IsInputOverridden && ratMechCallbackCalled)
                 ratMechInputOverrideSeen = true;
-            if (ratPlayer != null && ratPlayer.IsFalling) ratMechSpinfallSeen = true;
+            // spinfall 的判据**不是** `IsFalling`：`DoMetalGearPitfall` 调的是
+            // `PlayerController.DoSpinfallSpawn(3f)`（decompiled/ResourcefulRatBossRoomController.cs:149），
+            // 而 `HandleSpinfallSpawn`（PlayerController.cs:5743-5788）全程不碰 `m_isFalling`
+            // ——它设的是 `m_handlingQueuedAnimation`（:5758 置真、:5784 置假）并播
+            // `spinfall`/`spinfall_armorless`。用 `IsFalling` 当判据永远是 false，
+            // 会把一次**已经播了 spinfall** 的链报成 FAIL_NATIVE（窗口 `rat-mech-native-a` 实测：
+            // cameraLocked/zoom/Init/intro 四项全 True，唯独 `inputOverride && spinfall` 判红）。
+            if (ratPlayer != null && ratMechCallbackCalled
+                && (RatSpinfallRunning(ratPlayer) || RatPlayerClip(ratPlayer) == "spinfall"
+                    || RatPlayerClip(ratPlayer) == "spinfall_armorless"))
+                ratMechSpinfallSeen = true;
         }
+    }
+
+    // `m_handlingQueuedAnimation` 是 protected（PlayerController.cs:386），反射只读。
+    private static bool RatSpinfallRunning(PlayerController player)
+    {
+        try
+        {
+            return Convert.ToBoolean(RatQueuedAnimationField.GetValue(player), CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static string RatPlayerClip(PlayerController player)
+    {
+        try
+        {
+            return player.spriteAnimator != null && player.spriteAnimator.CurrentClip != null
+                ? player.spriteAnimator.CurrentClip.name : "-";
+        }
+        catch (Exception) { return "-"; }
     }
 
     private void RatObserveClient()
