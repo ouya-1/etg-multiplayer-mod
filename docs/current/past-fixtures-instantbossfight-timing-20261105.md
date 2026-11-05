@@ -65,16 +65,30 @@ gun combat gun=… hp=5200.0 distance=14.5 ammo=80
 
 `input=NoInput`、`shots=0`：玩家的输入被 `"past"` 覆盖锁着，夹具的枪根本开不出去。
 
-`"past"` 锁的来龙去脉：
+`"past"` 锁的来龙去脉（**这是原版行为，不是夹具或产品的缺陷**）：
 
 ```csharp
-decompiled/PilotPastController.cs:80    m_pilot.SetInputOverride("past");
-decompiled/PilotPastController.cs:146   PastCameraUtility.UnlockConversation();   // 只解镜头
+decompiled/PastCameraUtility.cs:19-26
+  public static void LockConversation(Vector2 lockPos)
+  {
+      GameManager.Instance.PrimaryPlayer.SetInputOverride("past");   // ← 真的禁输入
+      ...
+      mainCameraController.SetManualControl(true);
+  }
+decompiled/PastCameraUtility.cs:8-17
+  UnlockConversation()  → SetManualControl(false)，**不清 `past` 覆盖**
 ```
 
-`UnlockConversation` **不清输入覆盖**，整个 Past 场景期间 `"past"` 都在。
-原版的 Pilot Past 是**过场推进**的，玩家不是自由跑打。
-所以「驱动玩家开枪把 Boss 打死」这个夹具模型对 `fs_pilot` 不成立。
+`PlayerController.SetInputOverride` 是 `m_disableInput.AddOverride(reason)`
+（`decompiled/PlayerController.cs:1154-1157`），即**真的禁用玩家输入**，
+不是只挡一部分。
+
+所以原版 Pilot Past 的 Boss 战本来就不是自由射击，玩家由过场推进。
+产品侧也明确把这个当事实处理：`src/EtgMultiplayerReconnect.cs:349-352` 的
+`onlyCutsceneLock` 分支写着「场景自带的过场锁不归我们管，也不代表加载没完成」。
+
+⇒ 「驱动玩家开枪打死 Boss」这个夹具模型对 `fs_pilot` **不成立**，
+不是参数不对、不是补几行能解决。
 
 ## 六、结论
 
