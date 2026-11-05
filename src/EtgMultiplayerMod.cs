@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.180.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1457,6 +1457,12 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Boss assembly hooks failed: " + e); }
                 try { InstallPickupHooks(h); }
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
+                h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallGuideReplayHooks(h); }
@@ -1875,6 +1881,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickShrines(dt); WorldTickSectionEnd(WorldTickSlotShrines, worldTickMark);
             // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
             worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
+            TickBossFlagProgress();
             // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
             // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
             worldTickMark = WorldTickSectionBegin(); TickMineCart(dt); WorldTickSectionEnd(WorldTickSlotMineCart, worldTickMark);
@@ -6304,7 +6311,11 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (type == MsgEnemySnap)
+            if (type == MsgBossFlagProgress)
+            {
+                if (IsClient) HandleBossFlagProgress(data);
+            }
+            else if (type == MsgEnemySnap)
             {
                 if (IsClient) HandleEnemySnap(data);
             }
@@ -6529,6 +6540,9 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case MsgBossFlagProgress:
+                case MsgBossFlagProgressAck:
+                    return BossFlagProgressPacketValid(data);
                 case MsgEnemySnap:
                     return data.Length >= 8 + EnemySnapshotRecordSize * data[6]
                         && data[6] <= EnemySnapshotChunkSize;
@@ -7388,6 +7402,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            RefreshBossFlagProgressRun();
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
