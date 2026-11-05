@@ -62,3 +62,5 @@
 两个新稀疏树在checkout前排除local/assets/build/decompiled；不复制主树在办文件、不改旧local准入或旁路prune。候选树保留供开放PR审查；测试树是本轮两份测试的重复工作副本，最终仅候选tests版本实际执行。测试/构建均用独占fresh TEMP，提取源/EXE/scratch/DLL自清，保轻量结果，不回头清旧目录。
 
 资产worker两次清理调用均在执行前被策略拒绝，未删除；探针、中间JSON和最小结果仍留，记 `BLOCKED_BY_POLICY`，不改方式重试。此前#493及更旧清理拒绝不再触碰，不将未删包装成全部清空，不统计回收量。
+
+最终回收自有重复测试树 `../etgm-500-tests` 与API payload目录 `%TEMP%/etgm-artful-api-ce88c713be84475497a4ad2e1a26b2d0` 的整条命令又在 `CreateProcess` 前被策略拒绝，**核验与删除均未执行**，两项保留 `BLOCKED_BY_POLICY`，不改方式重试。重复测试树内两份未跟踪旧测试不是继续运行入口，最终已验/已推版本在本候选tests；API payload仅为已回读的票面/PR输入。当前候选 `../etgm-500-audit` 保留供PR503审查，不将这三个树/目录作为永久证据。此前fake/PR417自清真实完成分开记，功能2/3与原生未验不变。

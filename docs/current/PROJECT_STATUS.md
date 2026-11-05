@@ -18,4 +18,4 @@
 
 开场按[NEXT_GOAL](NEXT_GOAL.md)、父/本仓AGENTS及实时Gitea，不按旧版本或勾选数量排期。本会话不实机、不执行Unity/Wwise、启停他人进程、写存档/资源、改规则、合并PR或推main；只明确路径topic提交、安全检查及开放PR。
 
-新稀疏候选/测试树checkout前排除local/assets/build/decompiled，不以worktree删除旁路旧prune。资产probe与中间JSON清理调用被策略拒绝，未删、不重试，轻量结果保留。此前所有清理拒绝不重试；本轮测试/构建的清理和最小证据按专题实记，不统计回收量。
+新稀疏候选/测试树checkout前排除local/assets/build/decompiled，不以worktree删除旁路旧prune。资产probe与中间JSON清理调用被策略拒绝，未删、不重试。fake/PR417自清真实完成；最终重复测试树/API输入目录的核验与删除又在CreateProcess前拒绝，未执行、BLOCKED_BY_POLICY，不重试，具体路径/用途见专题。当前候选保留供open PR审查，不统计回收量。
