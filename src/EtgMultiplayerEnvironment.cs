@@ -1083,12 +1083,12 @@ namespace EtgMultiplayer
             return false;
         }
 
-        public static bool MajorBreakPrefix(MajorBreakable __instance)
+        public static bool MajorBreakPrefix(MajorBreakable __instance, Vector2 __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
             if (!plugin.EnvironmentSceneReady()) return false;
-            plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, 100000f);
+            plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, 100000f, __0, false, false, true);
             return false;
         }
 
@@ -1107,14 +1107,15 @@ namespace EtgMultiplayer
             plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f);
         }
 
-        public static bool MajorDamagePrefix(MajorBreakable __instance, float __0)
+        public static bool MajorDamagePrefix(MajorBreakable __instance, float __0, Vector2 __1, bool __2,
+            bool __3, bool __4)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
             // Client-side bullet/explosion damage on a major breakable becomes
             // a host request; the host applies it natively and broadcasts the
             // resulting HP stage back to everyone.
-            plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, __0);
+            plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, __0, __1, __2, __3, __4);
             return false;
         }
 
@@ -1163,6 +1164,9 @@ namespace EtgMultiplayer
             // Trap/flip actions carry no damage. Only damage requests require a positive amount.
             else if (status == EnvironmentDamaged
                 && (float.IsNaN(damage) || float.IsInfinity(damage) || damage <= 0f)) return;
+            if (status == EnvironmentDamaged && kind == EnvironmentMajor
+                && ((packet[27] & ~7) != 0 || !IsFinite(BitConverter.ToSingle(packet, 32))
+                    || !IsFinite(BitConverter.ToSingle(packet, 36)))) return;
             // Transaction de-duplication: the retry loop is allowed to re-send
             // the same request until it is answered, and a duplicated datagram
             // must not damage the object twice.  The ledger answers duplicates
@@ -1498,7 +1502,10 @@ namespace EtgMultiplayer
                         return;
                     }
                     float before = major.HitPoints;
-                    major.ApplyDamage(Mathf.Min(damage, 100000f), Vector2.zero, false, false, true);
+                    Vector2 sourceDirection = new Vector2(BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36));
+                    byte damageFlags = packet[27];
+                    major.ApplyDamage(Mathf.Min(damage, 100000f), sourceDirection, (damageFlags & 1) != 0,
+                        (damageFlags & 2) != 0, (damageFlags & 4) != 0);
                     applied = Mathf.Max(0f, before - major.HitPoints);
                 }
                 else if (kind == EnvironmentMinor)
@@ -1755,7 +1762,9 @@ namespace EtgMultiplayer
         // Client -> host request.  Damage carries the requested amount; the
         // break styles send an unbreakable amount so the host's native path
         // destroys the object in one step.
-        private void SendEnvironmentRequest(Component component, byte kind, float damage)
+        private void SendEnvironmentRequest(Component component, byte kind, float damage,
+            Vector2 sourceDirection = default(Vector2), bool isSourceEnemy = false, bool isExplosion = false,
+            bool forceDamageOverride = false)
         {
             if (component == null || !TransportReady || !HasManualPeer) return;
             int id = EnvironmentId(kind, component);
@@ -1765,7 +1774,8 @@ namespace EtgMultiplayer
                 || float.IsNaN(damage) || float.IsInfinity(damage)) return;
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
-            byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn);
+            byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn, sourceDirection,
+                isSourceEnemy, isExplosion, forceDamageOverride);
             DispatchEnvironmentRequest(packet, id, txn);
         }
 
@@ -1920,7 +1930,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private byte[] BuildEnvironmentRequestPacket(int id, byte kind, float damage, Vector2 position, uint txn)
+        private byte[] BuildEnvironmentRequestPacket(int id, byte kind, float damage, Vector2 position, uint txn,
+            Vector2 sourceDirection = default(Vector2), bool isSourceEnemy = false, bool isExplosion = false,
+            bool forceDamageOverride = false)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
@@ -1933,6 +1945,12 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
             packet[24] = EnvironmentDamaged;
             packet[25] = kind;
+            if (kind == EnvironmentMajor)
+            {
+                packet[27] = (byte)((isSourceEnemy ? 1 : 0) | (isExplosion ? 2 : 0) | (forceDamageOverride ? 4 : 0));
+                BitConverter.GetBytes(sourceDirection.x).CopyTo(packet, 32);
+                BitConverter.GetBytes(sourceDirection.y).CopyTo(packet, 36);
+            }
             Array.Copy(BitConverter.GetBytes(damage), 0, packet, 28, 4);
             return packet;
         }
