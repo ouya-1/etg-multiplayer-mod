@@ -53,9 +53,9 @@
 
 | Issue | 判定 | 子范围/候选 | 证据与台账 | 协议 |
 |---|---|---|---|---|
-| #457 | A 房内共享、主机裁决 | BLOCKED，文档WIP；需房组状态及逐类消费者归属，不写通用Primary替换 | [八段](issue457-challenge-room-semantics-20261105.md)；PR待创建回填 | 不改151，不预占opcode |
-| #458 | A 主机共享世界加速 | BLOCKED，文档WIP；依赖 #457 及真实OnPreDodgeRoll事件/结束状态 | 其分支 `docs/current/issue458-adrenaline-semantics-20261105.md`；PR待创建回填 | 不改151；实际实现须升版 |
-| #459 | B 保个人揭示、去自身慢速 | 仅MoveNext中两种clock调用operand，同签名网络no-op/离线原生；不跳UI | 其分支 `docs/current/issue459-personal-challenge-reveal-20261105.md`；PR待创建回填 | 不改151 |
+| #457 | A 房内共享、主机裁决 | BLOCKED，文档WIP；需房组状态及逐类消费者归属，不写通用Primary替换 | [八段](issue457-challenge-room-semantics-20261105.md)；[草稿PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 不改151，不预占opcode |
+| #458 | A 主机共享世界加速 | BLOCKED，文档WIP；依赖 #457 及真实OnPreDodgeRoll事件/结束状态 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[草稿PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 不改151；实际实现须升版 |
+| #459 | B 保个人揭示、去自身慢速 | 仅MoveNext中两种clock调用operand，同签名网络no-op/离线原生；不跳UI | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/459-personal-challenge-reveal/docs/current/issue459-personal-challenge-reveal-20261105.md)；[开放PR463](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/463) | 不改151 |
 
 判定分布：**A=2、B=1、C=0、D=0**。不需要用户再选技术方向。32项中本轮深判3项、新票3张；0项新增原生适配完成。其余条目是有证据的覆盖/移交，不是29个新产品缺陷。
 
@@ -74,6 +74,7 @@
 - 独立执行核验者另跑 #459 checker6/6和`git diff --check`均exit0；只读回核既有私有构建报告的工具/SourceDirectory、ran/exit/drained/EXITED及cleanup。未再编译、未执行原生；实现、命令执行检查、静态反驳职责分开。
 - 未启动游戏/Steam/Unity/Wwise、未结束他人进程，未写 `local/`、共享build、正式插件、资源、存档或配置。**未用WINDOW**，没有采样间隔或N/T数据，不给旧窗口倒填口径。
 - 收尾拟仅删本轮独占TEMP/三个自有worktree，不涉及历史清理拒绝、主树untracked、他人树或`.codegraph`。**本轮两个新TEMP结果目录的删除命令被策略拒绝，未执行，保留BLOCKED_BY_POLICY，不换方法重试。** 完整worktree checkout还带tracked `local/`/`assets/`；local只能走prune，现役入口仍要求已取消的SHA门，不能直接git worktree remove绕过，三个树均保留并记BLOCKED。不是承诺永久保留，不将清理失败当产品失败，也不因收尾阻断取消已核静态/编译资格。
-- 残留用途：两个TEMP轻量result留作此次构建最小记录；`%TEMP%/etgm-challenge-audit-20261105-1f764669682e40118e350ecf90592383`为本轮Gitea payload/回读，不含凭据，交付后亦拟清；三个`etgm-457/458/459-audit`为本轮开放候选checkout。旧清理拒绝未重试，未运行新的local清理，也不统计回收量。
+- 残留用途：两个TEMP轻量result留作此次构建最小记录；`%TEMP%/etgm-challenge-audit-20261105-1f764669682e40118e350ecf90592383`为本轮Gitea payload/回读，不含凭据，与本轮策略拒绝同类收尾保留，未换方法续删；三个`etgm-457/458/459-audit`为本轮开放候选checkout。旧清理拒绝未重试，未运行新的local清理，也不统计回收量。
+- 交付回读：PR461/462均draft=true、PR463非草稿，全部open/unmerged；三topic正常push且各自远端tip与本票HEAD一致，每待推commit均安全检查。主树HEAD由其他会话推进，仅观察fetch并核与origin/main一致，不切主树分支、不把其在办差异纳入本轮。**无UNSYNCED；没有合并main或关闭票。** 已回读三Issue正文、实际checkbox与全部评论：#457/#458 0/3（+0）、#459 3/4（+3），各结论评论≤300字；#9/#373同步范围建议已贴并回读，未改其正文/旧验收。
 
 最值得下一轮真实联机验证的是 **#459**：独立房战斗中另端揭示UI不写自身时钟、同时保离线选项与无关慢镜源。#457/#458先补房实例与事件设计/逐类实现，不能直接拿半成品跑通过。

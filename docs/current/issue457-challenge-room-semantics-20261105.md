@@ -1,6 +1,6 @@
 # #457 挑战房生命周期：A，BLOCKED草稿
 
-基线 `5c6e46be`，协议151。refs #457；关联 #14/#7/#6，四挑战Boss原 #117–120→#332。族矩阵见 [挑战审计](challenge-modifier-semantics-20261105.md)。本票仅文档，无产品半实现；运行期unverified。
+基线 `5c6e46be`，协议151。refs #457；关联 #14/#7/#6，四挑战Boss原 #117–120→#332。族矩阵见 [挑战审计](challenge-modifier-semantics-20261105.md)；[草稿PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461)保持open，不合并。本票仅文档，无产品半实现；运行期unverified。
 
 ## 1. 原版行为
 
