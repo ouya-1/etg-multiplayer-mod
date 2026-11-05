@@ -410,7 +410,7 @@ namespace EtgMultiplayer
             FoyerCharacterSelectFlag saved = null;
             foreach (FoyerCharacterSelectFlag flag in flags)
                 if (flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
-                    && flag.CanBeSelected() && flag.PrerequisitesFulfilled())
+                    && flag.PrerequisitesFulfilled())
                 {
                     saved = flag;
                     break;
@@ -422,7 +422,7 @@ namespace EtgMultiplayer
             // 与主机权威保持一致。高亮相同也照样提交，理由见上面 (ii)。
             if (selected != null && selected != saved)
                 LogBoth("Host continuation: 强制回到检查点角色 " + (PlayableCharacters)character);
-            Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, saved));
+            StartRecoveryCharacterSelection(saved);
             return true;
         }
 
