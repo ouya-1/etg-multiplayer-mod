@@ -64,6 +64,8 @@ public static class ObservationHarness
         full.armSteps = new List<string>();
         full.armSteps.Add("a");
         full.armSteps.Add("b");
+        full.clientArmSteps = new List<string>();
+        full.clientArmSteps.Add("1>2>3");
         string children = RealPlayProbeStub.AdvPureObserver.ChildrenSummary(full);
         Check("n1-intro-dummy", Has(children, "introDummy=3/3"), children);
         Check("n3-old-body", Has(children, "oldBodyParts=26"), children);
@@ -71,6 +73,7 @@ public static class ObservationHarness
         Check("n3-client-normal-dropped", Has(children, "clientNormalDropped=1"), children);
         Check("n4-arm-clips", Has(children, "armClips=LeftHand:predeath>RightHand:predeath>head:death"), children);
         Check("n4-arm-steps", Has(children, "armSteps=2"), children);
+        Check("n4-client-arm-steps", Has(children, "clientArmSteps=1"), children);
         // 负控：没换体时这一行必须是 0/0 而不是「已退役」。`clientNormalDropped=0`
         // 就是把「还没换体」和「换体后旧表已退」分开的那一位；同样，
         // 「从没见过普通体 part」也不能算退役（`clientNormalParts=0` 时为 0）。
