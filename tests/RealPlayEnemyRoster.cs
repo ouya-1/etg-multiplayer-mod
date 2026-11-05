@@ -382,6 +382,12 @@ public sealed partial class RealPlayProbe
             float started = Time.realtimeSinceStartup;
             float until = started + entryDwell;
             int landed = 0;
+            // #456 R1/R2：`stun=秒` 走原生 `BehaviorSpeculator.Stun(duration, false)`，
+            // 它内部 `PlayEffectOnActor("Global VFX/VFX_Stun")` 并把结果记进私有
+            // `m_extantStunVFX`（`decompiled/BehaviorSpeculator.cs:414-443`）。夹具不自己建环，
+            // 只在驻留期间**读**这一具的 `m_extantStunVFX` 是否非空。
+            float stunDuration = EnemyRosterOptionFloat(options[i], "stun", 0f, 0f, 60f);
+            bool stunLanded = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -425,6 +431,14 @@ public sealed partial class RealPlayProbe
                     landed++;
                     EnemyRosterStep(actor, i, landed);
                 }
+                // #456：驻留走过 1/4 时施加一次原生 Stun，之后每帧读星环。
+                if (stunDuration > 0f && !stunLanded && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
+                {
+                    stunLanded = true;
+                    EnemyRosterStun(actor, i, stunDuration);
+                }
+                if (stunDuration > 0f || stunLanded) EnemyRosterStunSample(actor, guids[i], i, "host");
+                if (stunDuration > 0f) EnemyRosterStunSampleClient();
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
                     EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
@@ -2642,8 +2656,120 @@ public sealed partial class RealPlayProbe
             + "->" + health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
     }
 
-    private static Vector2 EnemyRosterSidePoint(RoomHandler room, PlayerController player, string side, AIActor prefab)
+    // #456：走原生 `BehaviorSpeculator.Stun(duration, true)`。上面两行早退条件
+    //（Boss / 非脆弱 / ImmuneToStun）是原生自己的门，夹具不绕过——被它们挡掉就记 `skipped`。
+    private void EnemyRosterStun(AIActor actor, int index, float duration)
     {
+        if (actor == null || actor.behaviorSpeculator == null)
+        {
+            Log("ROSTER-STUN idx=" + index + " result=no-speculator");
+            return;
+        }
+        string gate = "-";
+        try
+        {
+            if (actor.healthHaver != null && actor.healthHaver.IsBoss) gate = "boss";
+            else if (actor.healthHaver != null && !actor.healthHaver.IsVulnerable) gate = "not-vulnerable";
+            else if (actor.behaviorSpeculator.ImmuneToStun) gate = "immune";
+        }
+        catch (Exception) { }
+        if (gate != "-")
+        {
+            Log("ROSTER-STUN idx=" + index + " result=skipped gate=" + gate);
+            return;
+        }
+        try
+        {
+            actor.behaviorSpeculator.Stun(duration, true);
+            Log("ROSTER-STUN idx=" + index + " result=applied duration="
+                + duration.ToString("0.00", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-STUN idx=" + index + " result=threw " + error.GetType().Name + ": " + error.Message);
+        }
+    }
+
+    // 星环读数：原生把它记在私有 `m_extantStunVFX`（`decompiled/BehaviorSpeculator.cs:58`），
+    // 由 `UpdateStunVFX`（`:361-372`）在计时结束时 Despawn 并清空。夹具只读这个字段的存在性
+    // 与位置，不自己建环、不碰计时器。
+    private static FieldInfo EnemyStunVfxField;
+
+    private bool EnemyRosterStunAlive(AIActor actor, out Vector3 at)
+    {
+        at = Vector3.zero;
+        if (actor == null || actor.behaviorSpeculator == null) return false;
+        if (EnemyStunVfxField == null)
+            EnemyStunVfxField = AccessTools.Field(typeof(BehaviorSpeculator), "m_extantStunVFX");
+        if (EnemyStunVfxField == null) return false;
+        try
+        {
+            tk2dSpriteAnimator vfx = EnemyStunVfxField.GetValue(actor.behaviorSpeculator) as tk2dSpriteAnimator;
+            if (vfx == null) return false;
+            at = vfx.transform.position;
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void EnemyRosterStunSample(AIActor actor, string guid, int index, string who)
+    {
+        Vector3 at;
+        bool alive = EnemyRosterStunAlive(actor, out at);
+        string key = who + ":" + index;
+        if (alive && !enemyRosterStunSeen.Contains(key))
+        {
+            enemyRosterStunSeen.Add(key);
+            Log("ROSTER-STUN-VFX who=" + who + " idx=" + index + " guid=" + guid + " state=up"
+                + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                + at.y.ToString("0.00", CultureInfo.InvariantCulture));
+        }
+        else if (!alive && enemyRosterStunSeen.Contains(key) && !enemyRosterStunGone.Contains(key))
+        {
+            enemyRosterStunGone.Add(key);
+            Log("ROSTER-STUN-VFX who=" + who + " idx=" + index + " guid=" + guid + " state=down");
+        }
+    }
+
+    private readonly HashSet<string> enemyRosterStunSeen = new HashSet<string>();
+    private readonly HashSet<string> enemyRosterStunGone = new HashSet<string>();
+
+    // #456 客机侧：产品副本表里每一具的 `m_extantStunVFX`。只在 host 那端会施加 Stun，
+    // 所以客机这一侧回答的是「产品的状态/星环通道有没有把环带过来」，不是「客机自己会不会造环」。
+    private void EnemyRosterStunSampleClient()
+    {
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { return; }
+        if (states == null) return;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor actor = null;
+            try { actor = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { actor = null; }
+            if (actor == null) continue;
+            string guid = null;
+            try { guid = Member<string>(entry.Value, "guid"); }
+            catch (Exception) { guid = null; }
+            Vector3 at;
+            bool alive = EnemyRosterStunAlive(actor, out at);
+            string key = "client:" + entry.Key;
+            if (alive && !enemyRosterStunSeen.Contains(key))
+            {
+                enemyRosterStunSeen.Add(key);
+                Log("ROSTER-STUN-VFX who=client id=" + entry.Key + " guid=" + (guid ?? "-") + " state=up"
+                    + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                    + at.y.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+            else if (!alive && enemyRosterStunSeen.Contains(key) && !enemyRosterStunGone.Contains(key))
+            {
+                enemyRosterStunGone.Add(key);
+                Log("ROSTER-STUN-VFX who=client id=" + entry.Key + " guid=" + (guid ?? "-") + " state=down");
+            }
+        }
+    }
+
+    private static Vector2 EnemyRosterSidePoint(RoomHandler room, PlayerController player, string side, AIActor prefab)    {
         Vector2 offset = side == "N" ? Vector2.up : side == "S" ? -Vector2.up : side == "E" ? Vector2.right : -Vector2.right;
         Vector2 wanted = player.CenterPosition + offset * EnemyRosterSideDistance;
         IntVector2? cell = null;
