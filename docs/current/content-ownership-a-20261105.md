@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线/本票基线`cb449b38`，#504独立`etgm-504-audit`从origin/main创建，不合并其它候选。#492 PR522、#512 PR525、#506 PR528、#494 PR514均draft/open已同步，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`，#505独立树仅快进自有[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)父候选`6974367c`，child181在途，不合并PR。#492 PR522、#512 PR525、#506 PR528、#494 PR514均draft/open已同步，不从V47重做。
 
 ## 边界
 
@@ -18,7 +18,7 @@
 | A03 session统计 | 个人 / 回写各自存档 | Stats422/324/201；checkpoint275；#7 | 既定：原增量与恢复分开 |
 | A04 成就提示 | 个人 / 回写各自存档 | Stats465/1081；#14 | 沿原生：合法writer触发原条件 |
 | A05 Boss首杀 | 全队共享 / 回写各自存档 | AIActor2983；Bro24；Statues129；#504 | 已定待实现：2/4，22普通原旗候选52/0/IL17/full仅离线 |
-| A06 Dragun个人条件 | 个人 / 回写各自存档 | AIActor2984–2996；#505 | 已定待实现：1/4，Robot/Bullet/Eevee本人，模式留B |
+| A06 Dragun个人条件 | 个人 / 回写各自存档 | AIActor2984–2996；#505 | 已定待实现：2/4，181本人三原位73/0/IL20/full仅离线，模式留B |
 | A07 原生击杀累计 | 全队共享 / 回写各自存档 | AIActor3013；Stats431；#506 PR528 | 已定待实现：2/4，48/0替身/18/0只读IL/full仅离线 |
 | A08 mod击杀结算 | 主机权威 / 仅会话内临时 | Combat1054/1123；#436 PR437 | 既定：信用/世界Boss数，不写永久累计 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | Health741；DeathPage240/248 | 既定：旧本地双人页不代永久统计 |
@@ -74,10 +74,22 @@
 
 #506 PR528/2/4、产品890085ff/tip1d161b2d，真实GSM IncrementStat返回后观察、AddStats历史不纳；48/0/IL18/full，E7/E8独立179，不混猎杀。#494 PR514/2/4、tip0a4d180b本人继续免再5/7，21/0/IL14/full；包装缺compile.log返回1保留，host成功快照覆盖临时fee，不称所有恢复永久双扣。#480 PR482/2/4保43/0/IL21/full原槽、#486 PR496/2/4保22/0/IL10/full本人終局；全部native/持久化未验。
 
-#505/#508/#515均1/4静态；Master房旗/资格/生成永久stat/run账与个人Pickup分开，不能拿拾取授永久/删已有补记。Key真实67/Chance-1、Springheel>14，Cheese原Force+通用两次各记，不按actor压一次。铁匠/TV/Ledge/Ox/Ruby继续#10。六Past/Clockhair参与者待B，既有屏障保留，不批量新guard；Hector/CatThrone/Ticket/COMPLETION_TIME缺证不猜。
+#508/#515均1/4静态；Master房旗/资格/生成永久stat/run账与个人Pickup分开，不能拿拾取授永久/删已有补记。Key真实67/Chance-1、Springheel>14，Cheese原Force+通用两次各记，不按actor压一次。铁匠/TV/Ledge/Ox/Ruby继续#10。六Past/Clockhair参与者待B，既有屏障保留，不批量新guard；Hector/CatThrone/Ticket/COMPLETION_TIME缺证不猜。
+
+## #505当前子候选
+
+选择个人 / 回写各自存档；复用权威原枪龙奖旗资格，不把主机限定角色结论授全队。原AIActor2984–2996在10500/19001后读本机PrimaryPlayer.characterIdentity，Robot/Bullet/Eevee分别10501/10502/10504；不要求本人存活，不新角色/数量/资格。
+
+- 06:07:09同次main0/EtG0从origin/main建独立`etgm-505-audit`，06:07:12再核空闲仅ff自有PR530父6974367c；父仍draft/open未原生验收，child以`fix/504-personal-boss-flags`为base，不合并PR/重复算父验收。
+- 06:07:48空闲写三产品源：既有BossFlagProgress接收dedup内先本人普通flag，再仅10500/19001就近按本人原三if写对应位，主机原条件不动；Mod181/plugin0.181.0、Protocol181。不新消息/opcode/helper/ledger/存档结构/guard，不传host角色，不加活人门。普通/组猎杀、累计、Blessing/Turbo/Beastmode/Past保持另票，原SetFlag本端consumer保持不代B模式验收。
+- 同段三测试：完整181产品/Protocol/Policy/ReliableStream+真实工具Harmony只patchCLR显式actor/Bro/Statues/GSM/character替身，不引用或执行游戏模块。独立06:09:15 fresh main0/EtG0首次新r1实际73/0、csc/test0（父普通回归52+六普通/高级×身份组合各3+ordinary/nonDragun/rebind3），只证明按本人原条件/不新增alive门，不代实机倒地身份时序。
+- 06:09:22 PlanOnly、06:10:38 full、06:11:57 IL各段fresh main0/EtG0。PlanOnly exit0/390源63PNG18引用；full exit0、0错误73既有警告、compiler自然EXITED/drained，唯一私有候选未部署。首次只读Cecil实际20/0、csc/checker0，本人Primary getter/identity field、10500/19001与三原位、无alive/other-player门均核；只读原模块/候选，不执行游戏writer。未执行前“19001仅cctor”静态猜测已按当前if和首次真实IL证伪，不改正确断言或重跑。
+- 新r1事前独占TEMP `etgm-505-p181-20261106-0608-tests-r1/plan-r1/compile-r1/il-r1`，各独立目录，Plan/full沿PR417现役工具；旧父/其它票窗口不重跑，独立静态与命令执行分责。
+
+S2仅按原票离线条件勾，2/4（本轮+1），N1/N2未勾；八明确路径待安全主题提交/child draft。真实Unity/Harmony/角色/加载/null身份时序/正常双端/退出/恢复/落盘未验证，需实机并先备份存档。未用WINDOW，N/T不适用。父180和其它旧窗口不重跑，不把子回归改写父原生结论。
 
 ## 交付与清理
 
-本票五产品源/三测试/两当前文档为十明确路径集，离线已收，安全检查后只主题推送/draft，不main/合并/关票/Release或部署。主树HEAD/origin/main仍cb449b38，不给后台同步保证；总A–D未完成。
+#504已交PR530/2/4，产品fade8d80/tip6974367c安全只推主题，旧52/17/full离线保留不重跑。#505子增量三产品/三测试/两文档为八明确路径，离线已收，待安全提交/主题推送/child draft；不main/合并/关票/Release或部署，主树HEAD/origin/main仍cb449b38，不给后台同步保证；总A–D未完成。
 
 Plan/full scratch由现役工具清，保唯一私有候选与最小结果。旧TEMP保护拒绝不换法续删；自有worktree历史tracked local已materialize，旧ApprovePlanSha256门BLOCKED，不worktree remove绕过。新输出收尾核绝对路径/祖先/重解析点/owner/活跃消费者，不统计回收量/hash，不碰正式插件/资源/存档配置/.codegraph，清理不改变判定。
