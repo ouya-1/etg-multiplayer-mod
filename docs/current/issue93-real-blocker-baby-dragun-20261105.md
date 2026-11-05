@@ -194,6 +194,24 @@ client: 184.20 client fight observed bossGone=1 roomCleared=1 -> PASS real play
 客机在 180.06s 报 `client replica boss gone`，而主机到 184s 仍是
 `state=Normal gone=0`、枪龙还在场上。**两端对「boss 还在不在」的判断不一致。**
 
+不过「主机枪龙还在场上」这句要打折：夹具读的是 `BossFixtureFindBoss(room)`,
+而原生换体在 `decompiled/DraGunController.cs:505-512` 里是三步连做：
+
+```csharp
+AIActor advancedDraGun = AIActor.Spawn(AdvancedDraGunPrefab, ...);  // ① 建高级体
+base.healthHaver.EndBossState(triggerKillCam: false);                // ② 收 boss 状态
+UnityEngine.Object.Destroy(base.gameObject);                         // ③ 销毁普通体
+```
+
+②③ 都会让产品看见「这具 boss 没了」，而 ① 产生的是**另一具 `AIActor`、另一套身份**。
+夹具在 184s 仍读到 `state=Normal gone=0`，说明它读到的那具身体**不是**已经
+`Destroy` 的那具——很可能是换了 `FindBoss` 的命中对象，而不是「主机没换体」。
+这一点本轮没有证实，按未定性记录。
+
+**未核实**：客机是否在普通体移除前收到高级体的 enemy 定义。
+产品侧 `AIActor.Spawn` 会触发 `OnEnable → EnemyEnableHook → OnEnemyEnabled` 登记，
+但若移除包先到，客机会先给该 id 建墓碑。这个时序本轮没有测到。
+
 本轮不判定归属（产品通道 or 夹具时序），只记录事实。
 
 ### 一处我自己的读数错误（记下来避免重犯）
