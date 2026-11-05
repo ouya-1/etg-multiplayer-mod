@@ -36,6 +36,11 @@ namespace EtgMultiplayer
 
         private void HandleRoomChallengePacket(byte[] packet)
         {
+            if (packet[5] == ChallengePlaceableWire.Kind)
+            {
+                HandleRoomChallengePlaceables(packet);
+                return;
+            }
             if (packet[5] == ChallengeRoomWire.StoneWave)
             {
                 int room = BitConverter.ToInt32(packet, 8);

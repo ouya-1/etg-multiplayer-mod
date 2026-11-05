@@ -65,6 +65,13 @@ public class ChallengeModifier : UnityEngine.Object
 
 public class HighPriestChallengeModifier : ChallengeModifier { }
 
+public class DemonWallChallengeModifier : ChallengeModifier
+{
+    private AIActor m_sniper1;
+    private AIActor m_sniper2;
+    public void SetSnipers(AIActor first, AIActor second) { m_sniper1 = first; m_sniper2 = second; }
+}
+
 public class DragunRageChallengeModifier : ChallengeModifier
 {
     private AIActor m_boss;
@@ -148,6 +155,7 @@ namespace Dungeonator
 
     public class AIActor : UnityEngine.Object
     {
+        public GameObject gameObject = new GameObject();
         public float LocalTimeScale = 1f;
         public HealthHaver healthHaver;
         public BehaviorSpeculator behaviorSpeculator;
@@ -208,6 +216,9 @@ namespace EtgMultiplayer
         }
 
         public static EtgMultiplayerPlugin Instance;
+        private sealed class EnemyState { public AIActor actor; }
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly HashSet<int> silentRetiredEnemyIds = new HashSet<int>();
         private readonly Dictionary<ChallengeModifier, ChallengeBinding> challengeModifierBindings =
             new Dictionary<ChallengeModifier, ChallengeBinding>();
         private static int checks;
@@ -451,6 +462,46 @@ namespace EtgMultiplayer
                 "BestForLast lifecycle stubs complete once");
         }
 
+        private static void DemonWallStopsOnlyItsSnipers()
+        {
+            Console.WriteLine("SCENARIO DemonWallStopsOnlyItsSnipers");
+            Instance = new EtgMultiplayerPlugin();
+            AIActor boss = new AIActor { healthHaver = new HealthHaver { IsBoss = true } };
+            AIActor first = new AIActor();
+            AIActor second = new AIActor();
+            AIActor unrelated = new AIActor();
+            RoomHandler room = new RoomHandler();
+            room.ActiveEnemies.Add(boss);
+            room.ActiveEnemies.Add(first);
+            room.ActiveEnemies.Add(second);
+            room.ActiveEnemies.Add(unrelated);
+            Instance.enemyStates.Add(1, new EnemyState { actor = boss });
+            Instance.enemyStates.Add(2, new EnemyState { actor = first });
+            Instance.enemyStates.Add(3, new EnemyState { actor = second });
+            Instance.enemyStates.Add(4, new EnemyState { actor = unrelated });
+            DemonWallChallengeModifier modifier = new DemonWallChallengeModifier();
+            modifier.SetSnipers(first, second);
+            ChallengeBinding binding = Couple(NewGroup(room), modifier);
+            Instance.StartBoundRoomChallenge(binding);
+            Instance.StopBoundRoomChallenge(binding);
+            Check(first.gameObject.DestroyCalls == 1 && second.gameObject.DestroyCalls == 1,
+                "DemonWall stop retires both modifier-owned snipers");
+            Check(boss.gameObject.DestroyCalls == 0 && unrelated.gameObject.DestroyCalls == 0,
+                "DemonWall stop never destroys the boss or unrelated room enemies");
+            Check(Instance.silentRetiredEnemyIds.Count == 2 && Instance.silentRetiredEnemyIds.Contains(2)
+                && Instance.silentRetiredEnemyIds.Contains(3),
+                "DemonWall uses existing silent retirement only for its spawned snipers");
+            Instance.StopBoundRoomChallenge(binding);
+            Check(first.gameObject.DestroyCalls == 1 && second.gameObject.DestroyCalls == 1,
+                "DemonWall repeated stop does not retire twice");
+            DemonWallChallengeModifier waiting = new DemonWallChallengeModifier();
+            ChallengeBinding waitingBinding = Couple(NewGroup(room), waiting);
+            Instance.StartBoundRoomChallenge(waitingBinding);
+            Instance.StopBoundRoomChallenge(waitingBinding);
+            Check(!waitingBinding.Started && waiting.StopAllCoroutinesCalls == 1,
+                "DemonWall stop before coroutine spawns cancels without room-wide destruction");
+        }
+
         public static int Main()
         {
             HighPriestRestoreAndRestart();
@@ -458,7 +509,8 @@ namespace EtgMultiplayer
             DragunRestoresNonDefaultTimeScale();
             KingCrownAndDeathEventRestart();
             BestForLastAndSiblingUnaffected();
-            Console.WriteLine("CHALLENGE_BOSS_LIFECYCLE scenarios=5 checks=" + checks + " status=PASS");
+            DemonWallStopsOnlyItsSnipers();
+            Console.WriteLine("CHALLENGE_BOSS_LIFECYCLE scenarios=6 checks=" + checks + " status=PASS");
             return 0;
         }
     }

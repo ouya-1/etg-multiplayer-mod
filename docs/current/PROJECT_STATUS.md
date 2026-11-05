@@ -4,13 +4,13 @@
 
 ## 本分支候选
 
-- refs #457 / PR461：真实分房ChallengeManager、Start/协程/事件/收尾绑定、房组0xE1传输及具名消费者。当前继续补动态生成物，叠加#430真实锤源，候选协议168、插件0.168.0；依赖#459个人揭示，open/unmerged，不推main。
-- 仍为partial：动态FlameTrap/CursePot/HammerTime重建、FriendlyFire跨端反弹伤害及CircleBurst附属特效未闭环，不能报26类全部完成。C1/C2/C3继续0/3；[实现与证据](issue457-challenge-room-semantics-20261105.md)。#458共享钟由独立堆叠PR提供。
-- 真实driver/移除边界/Wire离线104检查，独立Boss收尾夹具5场景/41检查，Cecil只读2选择点/3迭代器；已全编译0错误/73警告。修正单房Suppress误停别房初抽与旧槽水位阻塞，红例保留；stub或编译不是原生验收。
+- refs #457 / PR461：已有真实分房生命周期，本轮新增动态Flame/Curse/Web/前三层挑战锤、Circle真实出生登记及链电/tell、反弹PVP裁决/穿透/Blank和DemonWall静默收尾。依赖#459、#430、#465候选，协议170、插件0.170.0，E1(kind5)/E3/E4，draft/open/unmerged。
+- 仍为partial：反弹伤害尚未完整接原OnHitByProjectile/概率状态附加/击退效果；C2完整client恢复/NPC链证据不足，不能报26类全完成。票面0/3（+0）；[实现与证据](issue457-challenge-room-semantics-20261105.md)。#458实际共享钟保原验收，随本父分支正常更新到171。
+- 独立定向结果：Placeable80、Forge67＋原5mutation、Circle190、FriendlyFire15场景69、Boss收尾46、driver104；真实IL只读，均不是原生。最终PR417纯TEMP协议170全编译403源/0错误/74警告。真实红例保留，原0xD6 opcode policy失败未顺手修。
 
 ## 主线与已有边界
 
-- 最近只读核对主线 `d4f43e55`，Bosses有他人在办差异，未触碰；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
+- 最近只读核对主线 `78e6e910`，#93由他会话继续，未触碰；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
 - #369/#370/#371已关闭只代表原票清单内有限判据；原失败、死亡边界和残余缺口不洗绿。#318余项、#332及各Boss专题、#14全量机制与#15终验仍开放；#21/#389暂缓，具体用户任务优先。
 - 既有大厅/传输、独立探索、奖励、交互、倒地救援、重连/楼层检查点及HUD实现保留；已有代码或局部测试不是全量终验。四人真实Steam、正常难度连续全流程与全Boss像素/死亡生命周期未由本候选重新验收。
 
@@ -19,3 +19,5 @@
 开场按[NEXT_GOAL](NEXT_GOAL.md)及实时Gitea，不按旧版本或勾选数量排期。当前任务只离线实现/静态审查/私有TEMP构建，未执行游戏/Unity/Wwise，未用WINDOW，N/T不适用。
 
 只提交明确源码、测试和短文档；不改主树他人工作/AGENTS/README规则，不合并PR、不推main、不发行。旧TEMP删除拒绝不重试；本树tracked local/assets受现役prune旧SHA门阻塞，不以worktree remove绕过。冻结证据与历史通过Git原提交查阅，不恢复旧计划或复制另一套历史。
+
+本轮工作者误用458旧构建入口写一份local报告，已停用并核无部署/共享build写入记录；该结果不计合法验收，报告不入Git、不绕prune。新编译scratch/DLL由PR417自清；若TEMP源码/EXE删除被策略拒绝则原样记BLOCKED，不换方法。当前测试、失败与偏差详见专题。

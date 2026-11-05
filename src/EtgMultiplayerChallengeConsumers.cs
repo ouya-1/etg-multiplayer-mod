@@ -140,7 +140,8 @@ namespace EtgMultiplayer
                             break;
                         }
                     if (nearParticipant || UnityEngine.Random.value >= __instance.ChanceToTrap - decrement) continue;
-                    GameObject trap = __instance.FlameTrap.InstantiateObject(group.Room, cell.position - group.Room.area.basePosition);
+                    GameObject trap = Instance.SpawnRoomChallengePlaceable(__instance, __instance.FlameTrap,
+                        cell.position - group.Room.area.basePosition, ChallengePlaceableWire.Flame);
                     group.FlameTraps.Add(trap.GetComponent<BasicTrapController>());
                     Exploder.DoRadialMinorBreakableBreak(cell.position.ToCenterVector3(cell.position.y), 1f);
                     cell.containsTrap = true;
@@ -405,7 +406,8 @@ namespace EtgMultiplayer
                     && !cell.containsTrap && !cell.isOccludedByTopWall)
                 {
                     cell.containsTrap = true;
-                    __instance.CursePot.InstantiateObject(group.Room, cell.position - group.Room.area.basePosition);
+                    Instance.SpawnRoomChallengePlaceable(__instance, __instance.CursePot,
+                        cell.position - group.Room.area.basePosition, ChallengePlaceableWire.Curse);
                 }
             }
             return false;

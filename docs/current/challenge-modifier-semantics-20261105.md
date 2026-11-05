@@ -1,6 +1,6 @@
 # 挑战与修改器族：多人语义审计
 
-日期：2026-11-05。审计原基线 `5c6e46be` / 协议151；下表原版事实保留，候选实现在交付表及专题更新。#457已补房组源码、候选协议165，#458实际共享钟源码在依赖分支待集成166；不实机、不部署、不合并PR、不推main。主树另一会话已推进到 `b197ad67`，未接管其路径。候选不是已接受产品。
+日期：2026-11-05。审计原基线 `5c6e46be` / 协议151；下表原版事实与初审线索保留，不能将初审现状当成当前实现。#457本轮补动态产物、挑战锤、链电和基础反弹PVP，候选170；#458实际共享钟正常堆叠更新171。主树他会话已推进到 `78e6e910`，不接管其路径。不实机、不部署、不合并PR、不推main；候选不是已接受产品。
 
 ## 分母与事实源
 
@@ -53,8 +53,8 @@
 
 | Issue | 判定 | 子范围/候选 | 证据与台账 | 协议 |
 |---|---|---|---|---|
-| #457 | A 房内共享、主机裁决 | 已有真实房组/生命周期/传输/具名消费者；动态放置物、反弹PVP等实际缺口仍partial | [实现与边界](issue457-challenge-room-semantics-20261105.md)；[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 165 / 0xE1 |
-| #458 | A 主机共享世界加速 | 已写真实OnPreDodgeRoll、按房累计及单镜像源；依赖#457集成，原生未验 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 候选166 / 0xE2 |
+| #457 | A 房内共享、主机裁决 | 真实房组及本轮动态产物/锤/链电/基础PVP；附加命中效果与完整恢复证据仍partial | [实现与边界](issue457-challenge-room-semantics-20261105.md)；[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 170 / E1(kind5)、E3、E4 |
+| #458 | A 主机共享世界加速 | 真实OnPreDodgeRoll、按房累计及单镜像源；更新#457父依赖，C1/C2原验收保留，原生未验 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 候选171 / 0xE2 |
 | #459 | B 保个人揭示、去自身慢速 | 仅MoveNext中两种clock调用operand，同签名网络no-op/离线原生；不跳UI | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/459-personal-challenge-reveal/docs/current/issue459-personal-challenge-reveal-20261105.md)；[开放PR463](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/463) | 不改151 |
 
 判定分布：**A=2、B=1、C=0、D=0**。不需要用户再选技术方向。32项中本轮深判3项、新票3张；0项新增原生适配完成。其余条目是有证据的覆盖/移交，不是29个新产品缺陷。
@@ -77,4 +77,4 @@
 - 残留用途：两个TEMP轻量result留作此次构建最小记录；`%TEMP%/etgm-challenge-audit-20261105-1f764669682e40118e350ecf90592383`为本轮Gitea payload/回读，不含凭据，与本轮策略拒绝同类收尾保留，未换方法续删；三个`etgm-457/458/459-audit`为本轮开放候选checkout。旧清理拒绝未重试，未运行新的local清理，也不统计回收量。
 - 初轮文档PR的推送回读保存在Git历史；本轮产品交付须重新核topic/PR head和票面，不能借初轮“已同步”代证新源码已上传。#9/#373移交建议与#459原3/4保留，不改其正文或旧验收。
 
-后续先收口#457实际动态产物与跨端PVP，再做#457/#458的真实联机；本轮不把静态候选当原生通过，也不再只提没有源码的PR。
+本轮后续已补#457动态产物与基础PVP，定向结果Placeable80、Forge67＋5mutation、Circle190、PVP69、Boss46、driver104；协议170最终403源全编译0错74警告，独立审查及真实红例见专题。仍缺原PVP附加效果链及完整恢复证据，0/3（+0）不冒进。#458另行叠父依赖验证，不把这些静态结果当原生；原PR必须有源码，而不是只继续提方案。

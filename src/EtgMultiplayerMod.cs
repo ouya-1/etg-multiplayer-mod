@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.168.0";
+        public const string PluginVersion = "0.170.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1861,7 +1861,9 @@ namespace EtgMultiplayer
             ProfileMark("vitals");
             TickNetworkRooms(dt);
             TickNetworkChallengeRooms(dt);
+            TickRoomChallengePlaceables();
             TickForgeHammers();
+            TickCircleBurstChallenge();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -6487,6 +6489,8 @@ namespace EtgMultiplayer
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
+            else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
+            else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
             else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
@@ -6796,7 +6800,12 @@ namespace EtgMultiplayer
                 case EnemyFormWire.Message:
                     return EnemyFormWire.Valid(data, ProtocolRevision);
                 case ChallengeRoomWire.Message:
-                    return ChallengeRoomWire.IsValid(data);
+                    return data[5] == ChallengePlaceableWire.Kind ? ChallengePlaceableWire.Valid(data, ProtocolRevision)
+                        : ChallengeRoomWire.IsValid(data);
+                case ChallengeCircleWire.Message:
+                    return ChallengeCircleWire.IsShapeValid(data, ProtocolRevision);
+                case ChallengeFriendlyFireWire.Message:
+                    return ChallengeFriendlyFireWire.IsComplete(data, Magic, ProtocolRevision);
                 case ForgeHammerWire.Message:
                     return data.Length >= ForgeHammerWire.Size && data[37] <= ForgeHammerWire.MaxImpactProjectiles
                         && data.Length == ForgeHammerWire.Size + data[37] * 4;

@@ -169,6 +169,9 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(ChallengeManager), "set_SuppressChallengeStart"),
                 postfix: new HarmonyMethod(hooks, "RoomChallengeSuppressionPostfix"));
             InstallRoomChallengeConsumerHooks(harmony);
+            InstallRoomChallengePlaceableHooks(harmony);
+            InstallCircleBurstChallengeHooks(harmony);
+            InstallRoomChallengeFriendlyFireHooks(harmony);
         }
 
         private static ChallengeRoomGroup ChallengeGroupFor(ChallengeModifier modifier)
@@ -398,6 +401,8 @@ namespace EtgMultiplayer
                 UnityEngine.Object.Destroy(binding.Modifier.gameObject);
             }
             group.Bindings.Clear();
+            StopRoomChallengePlaceables(group);
+            ClearCircleBurstChallenge(group);
             group.Manager.ActiveChallenges.Clear();
             group.OwnerEvents.Clear();
             group.ForceStopped = keepManager;
@@ -572,6 +577,8 @@ namespace EtgMultiplayer
         {
             foreach (ChallengeRoomGroup group in new List<ChallengeRoomGroup>(challengeRoomGroups.Values))
                 StopRoomChallengeGroup(group, false);
+            ClearAllCircleBurstChallenge();
+            ClearChallengeFriendlyFire();
             challengeOwnerProfiles.Clear();
             challengeBossRooms.Clear();
             challengeWaveSequences.Clear();

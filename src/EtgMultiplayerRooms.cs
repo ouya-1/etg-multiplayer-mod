@@ -867,6 +867,7 @@ namespace EtgMultiplayer
         private void ClearNetworkRooms()
         {
             ClearNetworkChallengeRooms();
+            ClearRoomChallengePlaceables();
             ClearForgeHammers();
             ClearRoomLightingObservation();
             ClearBossWalls();
