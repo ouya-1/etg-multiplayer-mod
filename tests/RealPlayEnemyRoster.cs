@@ -169,8 +169,15 @@ public sealed partial class RealPlayProbe
             // 客机这一侧就得对产品表里每一具都采样（采样函数自己按 guid 记账）。
             // #446 R1 客机那一半：产品代理上的真实 clip/frame/FlipX。
             bool knightWatch = false;
+            bool knightClient = false;
             for (int i = 0; i < options.Count; i++)
+            {
                 if (EnemyRosterOptionFlag(options[i], "knight")) knightWatch = true;
+                if (EnemyRosterOptionFlag(options[i], "knightclient")) { knightWatch = true; knightClient = true; }
+            }
+            // R1 的「主客轮换持有者」：`knightclient` 让**客机**自己也造一具真实君坎并走动，
+            // 主机侧则只观察产品在它那边建出来的代理。两端各持一次，合起来覆盖两个方向。
+            bool knightClientSpawned = false;
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
@@ -189,6 +196,16 @@ public sealed partial class RealPlayProbe
             yield return Wait("enemy roster host done", delegate
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
+                if (knightClient)
+                {
+                    PlayerController self = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+                    if (self != null && !knightClientSpawned)
+                    {
+                        EnemyRosterKnightSpawn(self);
+                        knightClientSpawned = true;
+                    }
+                    if (knightClientSpawned) EnemyRosterKnightWalk(self, 0f, 0f);
+                }
                 if (knightWatch) EnemyRosterKnightSample(-1);
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 if (shootMode)
@@ -391,6 +408,7 @@ public sealed partial class RealPlayProbe
             // 两端逐帧读同一具同伴的真实 clip/frame/FlipX。位置推进与朝向全由原生
             // `CompanionFollowPlayerBehavior` / `AIAnimator` 决定，夹具不写 FlipX、不选 clip。
             bool knightMode = EnemyRosterOptionFlag(options[i], "knight");
+            if (EnemyRosterOptionFlag(options[i], "knightclient")) knightObserveProxy = true;
             bool knightSpawned = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
@@ -2678,6 +2696,8 @@ public sealed partial class RealPlayProbe
     // 左右朝向与 clip 由原生 `AIAnimator`（`:1013` 选朝向、`:1121` 选 clip）自己决定。
     private const string KnightCompanionGuid = "c6c8e59d0f5d41969c74e802c9d67d07";
     private CompanionController knightCompanion;
+    // 轮换窗口：主机不持君坎，只观察产品在它这边建出来的客机代理。
+    private bool knightObserveProxy;
     private float knightNextTurnAt;
     private int knightDirection = 1;
 
@@ -2722,7 +2742,9 @@ public sealed partial class RealPlayProbe
     private void EnemyRosterKnightSample(int index)
     {
         string row;
-        if (role == "A")
+        // 轮换窗口（`knightclient`）：客机持君坎、主机观察产品在它那边建出来的代理，
+        // 所以主机侧必须走**代理**那条读法，不能读自己本地那具（那一具根本不存在）。
+        if (role == "A" && !knightObserveProxy)
         {
             if (knightCompanion == null) return;
             AIActor actor = knightCompanion.aiActor;
@@ -2730,7 +2752,20 @@ public sealed partial class RealPlayProbe
             // `CurrentFrame` 在还没有 clip 时会 NRE（`tk2dSpriteAnimator.get_CurrentFrame`），
             // 所以帧号只在 clip 存在时读。
             bool hasClip = actor.spriteAnimator != null && actor.spriteAnimator.CurrentClip != null;
+            // clip 索引：客机侧解析出的是 `proxy.clips[wireClip]`，而**有些条目没有名字**
+            //（`r9` 实测客机 `clip=101` 但 `clipName=none`），只按名字配不上。
+            // 这里报主机本地 Library 里的下标，让两端能按同一索引对齐。
+            int clipIndex = -1, clipFrames = -1;
+            if (hasClip && actor.spriteAnimator.Library != null && actor.spriteAnimator.Library.clips != null)
+            {
+                tk2dSpriteAnimationClip[] hostClips = actor.spriteAnimator.Library.clips;
+                for (int c = 0; c < hostClips.Length; c++)
+                    if (ReferenceEquals(hostClips[c], actor.spriteAnimator.CurrentClip)) { clipIndex = c; break; }
+                clipFrames = actor.spriteAnimator.CurrentClip.frames != null
+                    ? actor.spriteAnimator.CurrentClip.frames.Length : -1;
+            }
             row = "clip=" + (hasClip ? actor.spriteAnimator.CurrentClip.name : "-")
+                + " clipIdx=" + clipIndex + " clipFrames=" + clipFrames
                 + " frame=" + (hasClip ? actor.spriteAnimator.CurrentFrame : -1)
                 + " flip=" + (actor.sprite != null && actor.sprite.FlipX ? 1 : 0)
                 + " at=" + EnemyRosterVec(actor.CenterPosition);
@@ -2749,9 +2784,13 @@ public sealed partial class RealPlayProbe
                 if (inner == null) continue;
                 foreach (DictionaryEntry entry in inner)
                 {
-                    // 只认 580（SackKnightBoon）：同伴表里可能还有别的代理（召唤物/其他同伴），
-                    // 取第一个会读到不相干的 clip（上一窗读到 `training_droid_idle`）。
-                    if (CrystalText(entry.Value, "itemId") != "580") continue;
+                    // 按 **guid** 认这一具，不按 itemId：夹具是按 `CompanionItem.CreateCompanion` 的同一串
+                    // 直接 Instantiate 的，没经过 `CompanionItem` 本身，所以产品登记时
+                    // `MarkLocalCompanion(actor, CompanionKindActor, guid, 0, stamp)`
+                    //（`src/EtgMultiplayerCompanions.cs:662`）给的 `itemId` 就是 0，
+                    // 客机代理上的 `itemId` 也是 0。上一版按 `itemId == "580"` 过滤，一条都匹配不上。
+                    // guid 才是这一具的真实身份（原生 `EnemyGuid`）。
+                    if (CrystalText(entry.Value, "guid") != KnightCompanionGuid) continue;
                     // 产品的代理动画器是**故意禁用**的（`EtgMultiplayerCompanions.cs:2027-2029`：原生帧上
                     // 挂着动画事件，不能让本地动画器自己跑），所以 `CurrentClip` 永远是 null。
                     // 读产品自己那对 `proxy.clip` / `proxy.frame`——它们才是驱动 sprite 的真值。
@@ -2761,6 +2800,8 @@ public sealed partial class RealPlayProbe
                     object clipObj = CrystalField(entry.Value, "clip");
                     tk2dSpriteAnimationClip clip = clipObj as tk2dSpriteAnimationClip;
                     best = "clip=" + (clip != null ? clip.name : "-")
+                        + " clipIdx=" + CrystalText(entry.Value, "wireClip")
+                        + " clipFrames=" + (clip != null && clip.frames != null ? clip.frames.Length : -1)
                         + " frame=" + CrystalField(entry.Value, "frame")
                         + " flip=" + (baseSprite.FlipX ? 1 : 0)
                         + " at=" + EnemyRosterVec(baseSprite.transform.position);

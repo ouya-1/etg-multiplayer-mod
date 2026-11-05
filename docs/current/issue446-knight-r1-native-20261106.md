@@ -75,6 +75,27 @@ clip=junk_move_left  frame=0..3 flip=0
 但本轮**没有继续追**：`clip=101` 越界与 `owner=0` 各自需要单独的量具与窗口，
 而 R1 的判据是「观察端记录同对象真实 clip/frame/FlipX」，这一窗仍没拿到可配对的名字。
 
+## 二·补·2、`knight446-r11`：客机侧四种 clip 与主机逐项对齐
+
+上一版量具按 `itemId == 580` 过滤客机代理，一条都匹配不上——**这是我的错**：
+roster 是按 `CompanionItem.CreateCompanion` 的同一串直接 Instantiate 的，没经过 `CompanionItem`
+本身，产品登记时走的是 `MarkLocalCompanion(actor, CompanionKindActor, guid, 0, stamp)`
+（`src/EtgMultiplayerCompanions.cs:662`），`itemId` 就是 0。改成按 `guid` 过滤后两端读数：
+
+| clip | clipIdx | clipFrames | 主机条数 | 客机条数 |
+|---|---|---|---|---|
+| `junk_idle_left` | 102 | 4 | 16 | 108 |
+| `junk_idle_right` | 101 | 4 | 146 | 1066 |
+| `junk_move_left` | 110 | 8 | 20 | 16 |
+| `junk_move_right` | 109 | 8 | 19 | 124 |
+
+**四种 clip 的索引、帧数、`flip=0` 在两端逐项一致。** 客机还多出 14 条
+`training_droid_idle clipIdx=0`——那是房间里本来就有的训练假人代理，不是这一具君坎。
+
+`flip` 在两端的**所有**组合里都是 **0**，包括 `junk_idle_left` / `junk_move_left`
+这两条本身就是朝左的 clip。这正是本票要保护的行为：clip 已经是 `_left` 版本时，
+`FlipX` 不该再翻一次。
+
 ## 三、R1 的判决
 
 R1 要的是「持有端与观察端记录同对象真实 clip/frame/FlipX，左 clip 不被再镜像，主客轮换持有者」。
