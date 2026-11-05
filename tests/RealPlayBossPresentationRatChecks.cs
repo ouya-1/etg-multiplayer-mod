@@ -872,6 +872,29 @@ public sealed partial class RealPlayProbe
                 "Punchout took player input (SetInputOverride(\"punchout\"))",
                 "input=" + ratPunchoutInput + " inited=" + ratPunchoutInited
                 + " initFrame=" + ratPunchoutInitFrame);
+            // #96 N5 退场：走原生超时/落败收尾（`DoLoseFade`，`:332` → `TeardownPunchout` `:537`），
+            // 看镜头与输入有没有还回去。只在确实接管过之后才请求。
+            if (ratPunchoutCamera && ratPunchoutInput && !ratPunchoutLoseRequested)
+            {
+                ratPunchoutLoseRequested = true;
+                ratPunchoutLoseFrame = Time.frameCount;
+                try { ratPunchout.DoLoseFade(false); }
+                catch (Exception error)
+                {
+                    RatUnobserved("screenVisible", "mech-transition", "punchout-teardown",
+                        "DoLoseFade threw: " + error.Message);
+                }
+            }
+            yield return RatObserveWindow(10f);
+            if (!ratPunchoutLoseRequested)
+                RatUnobserved("screenVisible", "mech-transition", "punchout-teardown",
+                    "Punchout never took camera+input, so TeardownPunchout's restore half has nothing to undo");
+            else
+                RatCheck("screenVisible", "mech-transition", ratPunchoutCameraReleased,
+                    "Punchout teardown restored the camera (LockToRoom=false)",
+                    "loseFrame=" + ratPunchoutLoseFrame + " cameraReleased=" + ratPunchoutCameraReleased
+                    + " zoomAfter=" + ratPunchoutZoomAfter + " zoomDuring=" + ratPunchoutZoom
+                    + " inputReleased=" + ratPunchoutInputReleased);
         }
         else
         {
@@ -936,6 +959,11 @@ public sealed partial class RealPlayProbe
             "skipRequested", ratMechSkipRequested, "skipFrame", ratMechSkipFrame,
             "darkEnded", ratMechDarkEnded, "darkEndFrame", ratMechDarkEndFrame,
             "ambientAfterEnd", ratMechAmbientAfterEnd,
+            // #96 N5：Punchout 退场把镜头/输入还回去。
+            "punchoutLoseFrame", ratPunchoutLoseFrame, "punchoutCameraReleased", ratPunchoutCameraReleased,
+            "punchoutInputReleased", ratPunchoutInputReleased, "punchoutZoomAfter", ratPunchoutZoomAfter,
+            "punchoutZoomDuring", ratPunchoutZoom, "punchoutParts", ratPunchoutParts,
+            "punchoutState", ratPunchoutState, "punchoutSamples", ratPunchoutSamples,
             "rows", ratTransitionRows.ToArray(), "rowsDropped", ratTransitionRowsDropped);
         Dictionary<string, object> client = ChancebulonObject(
             "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,

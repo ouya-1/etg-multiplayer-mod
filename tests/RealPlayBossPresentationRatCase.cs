@@ -243,6 +243,14 @@ public sealed partial class RealPlayProbe
     private string ratPunchoutParts = "-", ratPunchoutState = "-";
     private float ratPunchoutZoom = -1f;
     private int ratPunchoutSamples;
+    // #96 N5 退场：原生超时分支（`Timer <= 0f`，`:149-163`）会让对手进 `EscapeState`；
+    // 胜负两条收尾都是 public（`DoWinFade` `:296` / `DoLoseFade` `:332`），最终都调
+    // `TeardownPunchout`（`:537`）把镜头/输入/UI 还回去。本窗用 `DoLoseFade` 这条
+    // ——它是游戏在计时耗尽时自己走的路，不是自造演出。
+    private bool ratPunchoutLoseRequested;
+    private int ratPunchoutLoseFrame = -1;
+    private bool ratPunchoutCameraReleased, ratPunchoutInputReleased;
+    private float ratPunchoutZoomAfter = -1f;
 
     // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
     private RatReplicaRow ratClientRat, ratClientMech;
@@ -853,6 +861,22 @@ public sealed partial class RealPlayProbe
         if (ratPlayer != null)
         {
             if (PlayerHasOverride("punchout")) ratPunchoutInput = true;
+            if (ratPunchoutLoseRequested && !PlayerHasOverride("punchout")) ratPunchoutInputReleased = true;
+        }
+        // #96 N5：`TeardownPunchout` 把 `LockToRoom` 关掉并 `SetZoomScaleImmediate(1f)`
+        // （`PunchoutController.cs:545-548`）。只有在曾经锁过之后才认，避免把从未接管时的默认值读成归还。
+        if (ratPunchoutCamera && !ratPunchoutCameraReleased)
+        {
+            try
+            {
+                CameraController camera = GameManager.Instance != null ? GameManager.Instance.MainCameraController : null;
+                if (camera != null && !camera.LockToRoom)
+                {
+                    ratPunchoutCameraReleased = true;
+                    ratPunchoutZoomAfter = camera.CurrentZoomScale;
+                }
+            }
+            catch (Exception) { }
         }
     }
 
