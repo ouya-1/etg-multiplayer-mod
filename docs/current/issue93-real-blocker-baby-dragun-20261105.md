@@ -624,6 +624,35 @@ boss 退役只该让计数**回落**（65→62 正好是那 3 具高级体系族
 
 证据：`docs/current/evidence-93/go93p-perf5-20261105.json`。
 
+## 九、更正：客机**见过**幼龙（`adv93-baby-20261105b`）
+
+六点八之一写的「合体后它是一具只存在于场景里、不属于任何玩家列表的 MonoBehaviour」
+只在**合体之后**成立。合体**之前**它是带 `SourceItem` 的 `PlayerOrbital`（itemId 735），
+走的是既有 0x9E 同伴通道。实测：
+
+```
+主管 18:36:39.100  COMPANION: key=1 kind=orbital id=735 owner=0 spawned=1 local=1
+客机 18:36:39.109  COMPANION: key=1 kind=orbital id=orbital owner=0 spawned=1 ... pos=(252.25,270.13)
+客机 18:37:10.119  COMPANION: local=0 proxies=0 ... spawned=2 destroyed=1 ... (owner said gone)
+```
+
+客机在主机交付后 **9 毫秒**就建出了幼龙的代理，并持续显示约 **31 秒**，然后随合体
+被正确销毁（`destroyed=1`）。
+
+**所以「客机从未见过幼龙」是错的**——那是我只读了 `BP93-BABY` 那一行得出的。
+那一行说的是「**合体之后**那一具没有作为 AIActor 登记」，不是「从未见过」。
+
+仍然成立且仍然只有一次的那行：
+
+```
+18:37:08.335 BP93-BABY: converted baby carries no AIActor; enemy replica not registered (itemId 735)
+```
+
+它的影响面比原先记的窄：合体后那具身体在客机上的表现由高级体一侧的 0xAD 子件镜像
+与死亡流覆盖；缺的只是「它作为一个独立 enemy 的复制体」这条登记，不是「整具不可见」。
+
+证据：`docs/current/evidence-93/baby-visible-correction-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期
