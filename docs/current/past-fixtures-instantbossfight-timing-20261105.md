@@ -29,60 +29,64 @@
 
 guid 已改为 `b98b10fca77d469e80fb45f3c5badec5`，driver 注册与 fixture/route/run 同步。
 
-## 三、未解决的阻塞：`fs_pilot` 的原生开场不交还输入
+## 三、第一次失败：`past-intro-input-held`
 
-原版给这两个场景各留了一个跳过开场的开关：
+`fs_pilot` 的原生开场由 `PilotPastController.Start()` 驱动
+（`decompiled/PilotPastController.cs:36`），它在 `Dungeon.IsGenerating` 之后立刻读
+`InstantBossFight`（`:48`）。我最初把置位写在 observer 协程里——**太晚**，
+`Start()` 早读过，所以开场没被跳过，夹具等输入交还等到超时：
 
 ```
-decompiled/PilotPastController.cs:8   public bool InstantBossFight;
-decompiled/PilotPastController.cs:48  if (InstantBossFight) { ... TriggerSequence(...); yield break; }
-decompiled/RobotPastController.cs:9/:87  同形
+BOSS-FIXTURE FAIL OBSERVED(stage:past-intro-input-held)
 ```
 
-prefab 上默认 `0`（UnityPy 直读 `dungeons/EndingRoom_Pilot`、`EndingRoom_Robot`）。
+## 四、修法：把置位挂到框架的 pastIntroTick 钩子
 
-**我一开始以为**问题是「驱动在 observer 里置位太晚」。读框架后这是错的，
-真正的机制在 `tests/RealPlayBossPastFixture.cs:527-559`：
+`tests/RealPlayBossPastFixture.cs:527-559` 有两条路径：driver 提供
+`BossFixturePastIntroTick/Done` 就由它泵开场，否则等原生自己松手。
+`fs_convict` 走前者（逐帧喂对白输入）。
+
+`fs_pilot` 没有对白链，正确做法是前者 + `InstantBossFight`：
+把置位放到 tick 上（它在 `Start()` 之前每帧跑），开场终点判据改成
+「Boss 已被 `TriggerSequence` 推起来」，而不是 Convict 那种「输入交还」。
+
+实测 `pilot108-20261105e`：`PILOT-INSTANT set=1` 后 observer 立刻开始采样
+（`clips=[core_idle]`），**不再卡在开场**。
+
+## 五、第二次失败：Boss 打不死，因为 `fs_pilot` 根本不是自由战斗
+
+开场打通后暴露出更根本的问题：
+
+```
+gun combat gun=… hp=5200.0 distance=14.5 ammo=80
+  bossSprite=(59.0,46.5) body=(59.0,38.5) bodyEnabled=1 bodyCollide=0
+  vulnerable=1 state=Inactive gone=1 shots=0 hits=0 liveShots=0 input=NoInput
+```
+
+`input=NoInput`、`shots=0`：玩家的输入被 `"past"` 覆盖锁着，夹具的枪根本开不出去。
+
+`"past"` 锁的来龙去脉：
 
 ```csharp
-if (BossFixturePastIntroDone != null && BossFixturePastIntroTick != null)
-{
-    // 场景自己走完开场并交还输入，driver 泵它
-    yield return BossFixtureWait("Past native opening reaches its own boss start", ...);
-}
-else
-{
-    // 否则等原生开场自己松手
-    yield return BossFixtureWait("Past native opening hands input back", ...);
-    if (!BossFixtureWaitOk)
-        BossFixtureFail("OBSERVED(stage:past-intro-input-held)", "heldBy=[" + ... + "]");
-}
+decompiled/PilotPastController.cs:80    m_pilot.SetInputOverride("past");
+decompiled/PilotPastController.cs:146   PastCameraUtility.UnlockConversation();   // 只解镜头
 ```
 
-`fs_convict` 走上面那条（Convict 驱动注册了 `BossFixturePastIntroTick/Done`，
-逐帧泵原生对白链）。我给 `fs_pilot` 写的驱动**没有**提供这两个钩子，
-于是落到下面那条：等原生开场自己释放输入——而 `PilotPastController` 的开场
-由它自己的 `Start()` 协程驱动，在这套夹具的等待窗口里不会交还。
+`UnlockConversation` **不清输入覆盖**，整个 Past 场景期间 `"past"` 都在。
+原版的 Pilot Past 是**过场推进**的，玩家不是自由跑打。
+所以「驱动玩家开枪把 Boss 打死」这个夹具模型对 `fs_pilot` 不成立。
 
-所以 `InstantBossFight` 不是「设晚了」，而是**这两条路径我都没走通**：
-设开关要早于 `Start()`，不设开关就要 driver 泵开场。
+## 六、结论
 
-## 四、我为什么没有硬修
+- 两套夹具**编译通过、身份正确、开场能过**（`InstantBossFight` + tick 钩子），
+  这部分是真实进展，`ROBOT` 侧同形改动也已落地。
+- 但 `fs_pilot` 的战斗模型与「输入驱动击杀」不符，**原生窗仍未通过**，
+  #108 不勾。
+- `fs_robot` 未验证是否同病（`RobotPastController` 的输入处理没读到底）。
+- 若要继续，需要换一种击杀驱动（例如原生 `HandleBossCutscene` 的推进路径），
+  那是夹具模型的重新设计，不是补几行。
 
-可选做法：
+## 七、边界
 
-1. 驱动实现 `BossFixturePastIntroTick/Done`，自己泵 `PilotPastController` 的开场
-   （照 Convict 的写法）；
-2. 用 Harmony prefix 拦 `PilotPastController.Start` 置 `InstantBossFight`；
-3. 改夹具框架的初始化时机。
-
-第 1 条是正确方向，但要读完 `PilotPastController.Start()` 的整条协程并逐帧对齐，
-我没有验证过；第 2、3 条要动框架或产品挂载点，更不该在没验证时改。
-
-按规则「单次使用的逻辑就近内联、不提前拆分」，我不在没有验证过的前提下动框架时序。
-
-## 五、边界
-
-- 产品源码**本轮未因此改动**（同期另有一个相机租约修复，见提交 `9af68f93`，与本条无关）。
-- 两套夹具文件保留（编译通过、身份正确），但**原生窗尚未通过**，不构成任何验收。
-- #108 / #112 本轮**不勾**。
+- 产品源码**本轮未因此改动**（同期另有一个相机租约修复 `9af68f93`，与本条无关）。
+- 本窗口由我启动，结束时已停止（`Get-Process EtG | Stop-Process`，只停自己这两个）。
