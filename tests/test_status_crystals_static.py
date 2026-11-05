@@ -1,7 +1,7 @@
-"""Known-baseline red probes for issue #434, not product acceptance tests.
+"""Source routing checks for issue #434, not native rendering acceptance.
 
-These text checks locate the audited gaps only. Alternate implementations can
-false-fail, and matching names cannot establish rendering or native correctness.
+The original red baseline remains in Git history. Behavior is exercised by the
+separate fixture compiling the complete crystal product sources.
 """
 
 import re
@@ -17,7 +17,10 @@ class StatusCrystalsStaticTests(unittest.TestCase):
     def setUpClass(cls):
         root = Path(__file__).resolve().parent.parent
         cls.sources = {}
-        for name in ("EnemyStatus", "EnemyChildAnimator", "EnemyVfx", "EnemyDeathDrop", "EnemyShardFx"):
+        for name in (
+            "EnemyStatus", "EnemyChildAnimator", "EnemyVfx", "EnemyDeathDrop", "EnemyShardFx",
+            "StatusCrystals", "StatusCrystalsWire",
+        ):
             text = (root / "src" / f"EtgMultiplayer{name}.cs").read_text(encoding="utf-8-sig")
             cls.sources[name] = re.sub(r"/\*.*?\*/|//[^\r\n]*", "", text, flags=re.S)
 
@@ -60,23 +63,48 @@ class StatusCrystalsStaticTests(unittest.TestCase):
         self.assertIn("SpawnShardsOnDeath __instance", shards)
         self.assertIn("__instance.shardClusters", shards)
 
-    def test_gap_fully_frozen_state_is_distinguished_from_partial_tint(self):
-        capture = self.member("EnemyStatus", "ReadEnemyStatus")
-        self.assertTrue("actor.IsFrozen" in capture, "The existing freeze bit reads a tint source, not complete freezing")
+    def test_capture_uses_selected_native_prefab_and_effect_owned_complete_state(self):
+        spawn = self.member("StatusCrystals", "StatusCrystalSpawn")
+        self.assertIn("SpawnManager.SpawnVFX(prefab, position, rotation, ignoresPools)", spawn)
+        self.assertIn("Array.IndexOf(StatusCrystalResources()", spawn)
+        capture = self.member("StatusCrystals", "StatusCrystalEffectTickPostfix")
+        self.assertIn("effectData.vfxObjects", capture)
+        self.assertIn("actor.IsFrozen : actor.IsCheezen", capture)
+        self.assertIn("if (complete)", capture)
 
-    def test_gap_cheese_crystals_have_state_separate_from_other_tint(self):
-        capture = self.member("EnemyStatus", "ReadEnemyStatus")
-        self.assertTrue("actor.IsCheezen" in capture, "OtherTint does not identify the native cheese crystallization state")
+    def test_native_pose_and_independent_instance_lifecycle_are_explicit(self):
+        capture = self.member("StatusCrystals", "CaptureStatusCrystal")
+        self.assertIn("transform.localPosition", capture)
+        self.assertIn("transform.localRotation", capture)
+        self.assertIn("sprite.attachParent == crystal.actor.sprite", capture)
+        self.assertIn("debris.HasBeenTriggered", capture)
+        detach = self.member("StatusCrystals", "StatusCrystalDetachPostfix")
+        self.assertIn("crystal.effectData == effectData", detach)
+        tick = self.member("StatusCrystals", "TickStatusCrystals")
+        self.assertIn("CaptureStatusCrystal(crystal)", tick)
+        self.assertIn("StatusCrystalPhase.Gone", tick)
 
-    def test_gap_native_crystal_instance_input_is_captured(self):
-        capture_sources = "\n".join(self.sources.values())
-        self.assertTrue("RuntimeGameActorEffectData" in capture_sources, "No audited lane captures the effect-owned crystal instance list")
-        self.assertTrue("vfxObjects" in capture_sources, "No audited lane consumes the actual effect-owned crystal instances")
+    def test_client_draws_host_resource_and_debris_pose_without_gameplay_or_random(self):
+        replay = self.member("StatusCrystals", "ApplyStatusCrystal")
+        self.assertIn("StatusCrystalResources()[(int)record.kind - 1][record.resource]", replay)
+        self.assertIn("actor.transform : SpawnManager.Instance.VFX", replay)
+        self.assertIn("AttachRenderer(crystal.sprite)", replay)
+        self.assertIn("DetachRenderer(crystal.sprite)", replay)
+        self.assertIn("behavior.enabled = false", replay)
+        self.assertIn("UnityEngine.Object.Destroy(behavior)", replay)
+        self.assertNotRegex(replay, r"ApplyEffect\(|ApplyDamage\(|Trigger\(|Random\.|Goop")
+        self.assertNotRegex(self.sources["StatusCrystals"], r"EnemyDeathDrop|EnemyShard|SpawnShardsOnDeath")
 
-    def test_gap_crystal_replay_and_detachment_are_explicit(self):
-        replay = self.sources["EnemyStatus"]
-        self.assertIsNotNone(re.search(r"FreezeCrystals|CheeseCrystals", replay), "Overhead and fire replay have no native crystal resource path")
-        self.assertTrue("DebrisObject" in replay, "Natural crystal removal is not only a Destroy endpoint")
+    def test_wire_validates_only_at_ingress_and_handler_consumes_typed_records(self):
+        wire = self.sources["StatusCrystalsWire"]
+        self.assertIn("Message = 0xDE", wire)
+        self.assertIn("RecordSize = 74", wire)
+        self.assertIn("public static bool Validate", wire)
+        receive = self.member("StatusCrystals", "HandleStatusCrystals")
+        self.assertIn("StatusCrystalsWire.Read(data, index)", receive)
+        self.assertIn("SourceTickCodec.IsNewer(record.sequence, crystal.record.sequence)", receive)
+        self.assertNotIn("Validate(", receive)
+        self.assertNotRegex(self.sources["StatusCrystals"], r"\btry\b|\bcatch\b|SHA256|nameHash")
 
 
 if __name__ == "__main__":
