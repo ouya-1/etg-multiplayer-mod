@@ -59,7 +59,11 @@ public sealed partial class RealPlayProbe
             // #93：换体会把普通体换成另一具 AIActor（AdvancedDraGun），guid 不同。
             // 两个都登记，客机复制体查找才能在换体后继续命中；主 guid 必须是击杀目标。
             bossGuids = new string[] { "465da2bb086a4a88a803f79fe3a27677", "05b8afe0b6cc4fffa9dc6036fa24c8ec" },
-            targetFloor = 5, expectedRoom = "DraGunRoom01", observationSeconds = 180f
+            targetFloor = 5, expectedRoom = "DraGunRoom01", observationSeconds = 900f,
+            // 换体后目标是另一具 5199.6 血的高级体（普通体 3817.8）。共享的 180s 击杀预算
+            // 按普通体算，实测 180s 只打到一半 ⇒ 高级体活着但 N3 死亡表现永远观测不到。
+            // 实测掉血约 6 血/秒，5199.6 血需要约 870s，取 900s 留余量。
+            killBudgetSeconds = 900f
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveAdvancedDragunPresentation(room); },
         AdvancedDragunObservation);

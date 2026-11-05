@@ -27,6 +27,10 @@ public sealed partial class RealPlayProbe
         // Multi-actor extension: primary guid is bossGuid, bossGuids lists every target in kill order
         // priority (first must equal bossGuid). Null/empty keeps the original single-target behaviour.
         public string[] bossGuids;
+        // #93：换体会把目标换成血量更高的新体（普通 Dragun 3817.8 → 高级 5199.6），
+        // 共享的 BossFixtureKillBudget（180s）按原体算，打不完就会出现「高级体活着但没死」。
+        // 0 = 沿用共享常量；>0 时覆盖本票的击杀预算。
+        public float killBudgetSeconds;
     }
     [Serializable]
     public sealed class BossPresentationFixtureObservation
@@ -227,6 +231,17 @@ public sealed partial class RealPlayProbe
     private const float BossFixtureGatherBudget = 180f;
     private const float BossFixtureIntroBudget = 150f;
     private const float BossFixtureKillBudget = 180f;
+    // 票面可用 identity.killBudgetSeconds 覆盖（0 = 用共享常量）。
+    // #93 换体后目标是 5199.6 血的高级体，按普通体的 180s 预算打不完。
+    private static float BossFixtureKillBudgetSeconds
+    {
+        get
+        {
+            float over = BossFixtureRegistrationIdentity == null
+                ? 0f : BossFixtureRegistrationIdentity.killBudgetSeconds;
+            return over > 0f ? over : BossFixtureKillBudget;
+        }
+    }
     private const float BossFixtureOverallBudget = 600f;
     private const float BossFixturePostKillHoldDefault = 4f;
     private float BossFixturePostKillHoldSeconds
@@ -1505,7 +1520,7 @@ public sealed partial class RealPlayProbe
         while (BossFixtureHasLivingTarget() && (!BossPresentationFixtureObservationMode || Time.realtimeSinceStartup < BossFixtureObserveUntil))
         {
             if (boss != null && boss.healthHaver != null && !boss.healthHaver.IsAlive) BossFixtureRecordKill(boss);
-            if (Time.realtimeSinceStartup - killStarted > BossFixtureKillBudget)
+            if (Time.realtimeSinceStartup - killStarted > BossFixtureKillBudgetSeconds)
             {
                 CombatTrigger(false);
                 player.usingForcedInput = false;
@@ -1727,10 +1742,10 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator BossFixtureShotPump(RoomHandler room)
     {
-        float until = Time.realtimeSinceStartup + BossFixtureKillBudget + 60f;
+        float until = Time.realtimeSinceStartup + BossFixtureKillBudgetSeconds + 60f;
         while (room != null && Time.realtimeSinceStartup < until)
         {
-            BossShotsTick(room, BossFixtureKillBudget + 30f,
+            BossShotsTick(room, BossFixtureKillBudgetSeconds + 30f,
                 BossFixtureShotHz);
             yield return null;
         }

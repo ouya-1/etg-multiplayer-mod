@@ -268,6 +268,39 @@ client N5 clientBodySeen=1
 - `crackChar=0.00 crackAmount=0.00`——金化裂纹材质未出现。
 - 所以 #93 票面**仍然 0/2**：这三项才是票面要的验收内容。
 
+
+## 六点八、`RegisterConvertedBabyEnemy` 是死分支——已用资产实读坐实（2026-11-05）
+
+6.3 记过这条，当时只有「原生 `BabyDragunController` 不创建 `AIActor`」这一半证据。
+本轮把另一半也读了：**整个 prefab 的父链上都没有 `AIActor`**。
+
+UnityPy 直读 `EtG_Data/StreamingAssets/Assets/brave_resources_001`，逐级走父链：
+
+```
+BabyDragunFollower  (自身组件) AIBulletBank / BabyDragunController /
+                               BehaviorSpeculator / PlayerOrbital / SpeculativeRigidbody
+                    (父链)     <无父级，就是根>
+BabyDragunItem      (自身组件) EncounterTrackable / PlayerOrbitalItem / tk2dSprite
+```
+
+`AIActor` 一个都没有。而 `RegisterConvertedBabyEnemy`
+（`src/EtgMultiplayerCompanions.cs:1022-1023`）正是：
+
+```csharp
+AIActor actor = baby.GetComponent<AIActor>();
+if (actor == null) actor = baby.GetComponentInParent<AIActor>();
+if (actor == null) { …return; }
+```
+
+⇒ **这两行永远返回 null，该函数必然在第一个 `if` 处返回。**
+`companionBabyEnemiesRegistered` 恒为 0，幼龙合体后的敌人复制体从未、也不会被登记。
+这是**死分支**，不是偶发失败。
+
+**为什么不本轮修**：修它要先回答「一具不是 `AIActor` 的敌人如何进入 `enemyStates`」。
+`enemyStates` / `ObserveEnemyShooter` / `BuildEnemyDefinition` / 快照 / 死亡流
+整条链都以 `AIActor` 为载体。给幼龙造一条并行身份通道是架构改动，不是补个判空。
+按「严禁为理论上更稳私自膨胀代码」，本轮只登记事实，不动它。
+
 ## 七、当前状态
 
 - #93 票面 `0/2` 不变。高级体的入场/死亡表现至今**一次都没观察到**。
