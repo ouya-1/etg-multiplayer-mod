@@ -1,6 +1,6 @@
 # #458 Adrenaline：A，BLOCKED草稿
 
-基线 `5c6e46be`，协议151。refs #458；关联 #8/#14/#7，依赖 #457。族矩阵在 `fix/457-challenge-room-semantics` 分支的 `docs/current/challenge-modifier-semantics-20261105.md`。本票只有语义文档，无产品半实现，运行期unverified。
+基线 `5c6e46be`，协议151。refs #458；关联 #8/#14/#7，依赖 #457；[草稿PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)保持open、不合并。族矩阵在 `fix/457-challenge-room-semantics` 分支的 `docs/current/challenge-modifier-semantics-20261105.md`。本票只有语义文档，无产品半实现，运行期unverified。
 
 ## 1. 原版行为
 
