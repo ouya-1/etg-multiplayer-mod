@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。#492基线`cb449b38`，协议176已交[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522)；#512仅快进自有父候选`ce33b14d`，协议178子候选待交draft。A当前38项，不从V47重做。C45项已有draft PR472/479，B/D未完成。主题PR保持open，不合并、关票、发行、部署或推main。
+更新：2026-11-06。#492基线`cb449b38`，协议176已交[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522)；#512仅快进自有父候选`ce33b14d`，协议178已交[draft PR525](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/525)。A当前38项，不从V47重做。C45项已有draft PR472/479，B/D未完成。主题PR保持open，不合并、关票、发行、部署或推main。
 
 ## 边界与事实源
 
@@ -89,8 +89,8 @@ Key实际67/Chance-1，Springheel原>14与wiki15一致；Cheese127先Force、130
 
 ## 交付与清理
 
-#512当前2/4（本轮+1），S2仅离线，八明确路径待安全提交、只推主题、以PR522主题为base开放child draft；不向main推送，不合并/关票/Release。#492/#494主题已同步，旧验收/失败不重跑或改写，不提供main同步保证；总A–D未完成。
+#512当前2/4（本轮+1），S2仅离线。八明确路径提交`d467e3d1`经index/待推提交安全检查，04:56:58暂存、04:57:12提交、04:57:27推送均同次fresh main0/EtG0；只推主题且远端tip一致。04:58:00再核空闲开放child draft PR525，以PR522主题为base，回读draft/open/未合并和八路径。两当前文档补链接另作安全主题提交；不向main推送，不合并/关票/Release。#492/#494已同步，旧验收/失败不重跑或改写，不提供main同步保证；总A–D未完成。
 
 本票输出事前限定TEMP `etgm-492-p176-20261106-0145-*r1` 与 `0400-*r2`；旧失败轻量结果、当前候选/最小证据保留，编译scratch由现役#414工具清。收尾六个实际输出根核绝对路径/祖先、重解析点0、本用户owner/活跃消费者0；test EXE/Cecil副本可退役但既有TEMP删除保护拒绝不换法重试，历史local现役ApprovePlanSha256门BLOCKED，不用worktree remove递归旁路。不统计回收量/hash，不碰正式插件、资源、存档配置或.codegraph。
 
-#512新四输出根事前限定TEMP `etgm-512-p178-20261106-0448-tests-r1/plan-r1/compile-r1/il-r1`（各独立目录）；保最小结果和唯一私有候选，Plan/full compile scratch由现役工具清。本票新输入/消费者与祖先/重解析点/所有权收尾只读核；既有TEMP保护拒绝不换法续删，worktree历史tracked local仍受已取消hash门阻断，不用worktree remove绕过。清理不改变离线/原生判定。
+#512新四输出根事前限定TEMP `etgm-512-p178-20261106-0448-tests-r1/plan-r1/compile-r1/il-r1`（各独立目录）；04:55:31只读核全部绝对路径/祖先与子项重解析点0、同用户owner、活跃消费者0。保最小结果/日志和唯一私有候选，Plan/full scratch由现役工具清。CLR EXE/IL EXE/Cecil副本为可退役残留，但既有TEMP保护拒绝不换法续删；worktree历史385条tracked local已materialize，旧hash门BLOCKED，不用remove绕过。未统计回收量，不碰正式插件、资源、存档配置/codegraph；清理不改变离线/原生判定。
