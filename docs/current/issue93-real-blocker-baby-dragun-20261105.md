@@ -697,6 +697,36 @@ introOn 分布：introOn=0 ×31、introOn=-1 ×190、introOn=1 ×0
 
 证据：`docs/current/evidence-93/client-intro-draw-gap-20261105.json`。
 
+### 十之一、修复普通枪龙；高级枪龙需要协议改动（`adv93-introfix-20261105a`）
+
+修法（`src/EtgMultiplayerBosses.cs`，16 行 + 一处调用点替换）：本体 renderer 关着时，
+按**结构**找一个「同 collection 且 animator 正在播」的替身来采样，不按 doer 类型或替身名字硬编码
+（普通体叫 `IntroDummy`，高级体还有 `baby`/`vfx`，按名字枚举必漏）。
+
+**普通枪龙：修复成立。**
+
+```
+修复前  BOSS-INTRO-MATERIAL id=35 sprite=59 flags=9  height=-2   visible=0
+修复后  BOSS-INTRO-MATERIAL id=35 sprite=27 flags=25 height=0.3  visible=1
+客机    introOn=1 ×20（修复前 0 次）
+```
+
+**高级枪龙：仍未修，且原因已查明。**
+
+```
+BOSS-INTRO-MATERIAL id=85 sprite=58 phase=2 flags=11 visible=0
+```
+
+`AdvancedDraGun` 的 `IntroDummy` 用的是**另一个 collection**——UnityPy 直读
+`enemies_base_001`：本体 sprite 指向 `8797435810921243989`（433 帧），
+`IntroDummy` 的 `tk2dSprite` 指向 `-3196559154887604386`（135 帧）。
+而客机是按 `actor.sprite.Collection` 克隆、再用 wire 上的帧号去 `SetSprite`。
+**帧号跨 collection 没有意义**，所以只改采样对象不够，必须让 wire 带上 collection 身份。
+
+这属于协议层改动，不在本轮范围内，也没有在你没点头的前提下动它。
+
+证据：`docs/current/evidence-93/intro-dummy-visibility-fix-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期

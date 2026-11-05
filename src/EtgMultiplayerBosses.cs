@@ -268,6 +268,29 @@ namespace EtgMultiplayer
 
         // #317：客机绘制决策。bit0=入场在跑、bit3=本帧有素材；只有两者同时成立才建/画替身。
         // 入场在跑却没有素材（例如 Meduzi 的专属 clip 通道）必须显式记录，不能静默 return。
+        // #93：入场替身查找。Dragun 族关掉本体 renderer、改让子节点上的替身播 intro
+        // （decompiled/DraGunIntroDoer.cs:58/:88、AdvancedDraGunIntroDoer.cs:55/:41-43）。
+        // 判据只有两条：**同一个 collection**（客机就是按本体 collection 克隆的），
+        // 且它的 animator **确实在播**。不按 doer 类型枚举——替身名在普通体是 IntroDummy、
+        // 高级体还有 IntroDummy/baby、IntroDummy/vfx，按名字硬编码会漏；按结构找才不会。
+        private static tk2dBaseSprite FindPlayingIntroSprite(AIActor actor, tk2dBaseSprite body)
+        {
+            if (actor == null || body == null || body.Collection == null) return null;
+            tk2dSpriteAnimator[] animators = actor.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+            for (int i = 0; i < animators.Length; i++)
+            {
+                tk2dSpriteAnimator animator = animators[i];
+                if (animator == null || !animator.enabled) continue;
+                if (animator.CurrentClip == null) continue;
+                tk2dBaseSprite candidate = animator.Sprite;
+                if (candidate == null || ReferenceEquals(candidate, body)) continue;
+                if (candidate.Collection != body.Collection) continue;
+                if (candidate.renderer == null || !candidate.renderer.enabled) continue;
+                return candidate;
+            }
+            return null;
+        }
+
         private static BossIntroDrawState SelectBossIntroDrawState(byte flags)
         {
             BossIntroDrawState state = new BossIntroDrawState();
@@ -455,13 +478,27 @@ namespace EtgMultiplayer
                 // 非 Gull 的枪/附属 sprite 没有可确证的谓词 ⇒ gunSprite=-1、bit5=0（客户端不建/不画枪）。
                 if (running && !gullIntroFilled && actor.GetComponent<MeduziIntroDoer>() == null)
                 {
+                    // #93：Dragun 族的入场 doer 会把本体 renderer 关掉、改让一个**同 collection 的替身**
+                    // 播 intro（decompiled/DraGunIntroDoer.cs:58 关本体、:88 `m_introDummy.Play("intro")`；
+                    // AdvancedDraGunIntroDoer.cs:55 同理，替身是 `IntroDummy`）。
+                    // 直接采 `actor.sprite` 会拿到「正在播动画但 renderer 已关」的那一具 ⇒ 永远 visible=0，
+                    // 客机把替身 renderer 也关着，于是入场替身从未被看见。
+                    // 替身与本体**共用同一个 collection**（UnityPy 直读 enemies_base_001：本体 sprite 与
+                    // IntroDummy 的 tk2dSprite 都指向 8797435810921243989），所以客机仍用本体 collection
+                    // 克隆、只是把帧号与可见性取自真正在播的那一具。
+                    tk2dBaseSprite introSource = actor.sprite;
+                    if (introSource != null && introSource.renderer != null && !introSource.renderer.enabled)
+                    {
+                        tk2dBaseSprite dummy = FindPlayingIntroSprite(actor, introSource);
+                        if (dummy != null) introSource = dummy;
+                    }
                     BossIntroMaterialSelection material = SelectBossIntroMaterial(true, false,
-                        actor.sprite != null, actor.sprite != null ? actor.sprite.spriteId : -1,
-                        actor.sprite != null ? actor.sprite.transform.position.x : 0f,
-                        actor.sprite != null ? actor.sprite.transform.position.y : 0f,
-                        actor.sprite != null ? actor.sprite.transform.position.z : 0f,
-                        actor.sprite != null ? actor.sprite.HeightOffGround : 0f,
-                        actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled,
+                        introSource != null, introSource != null ? introSource.spriteId : -1,
+                        introSource != null ? introSource.transform.position.x : 0f,
+                        introSource != null ? introSource.transform.position.y : 0f,
+                        introSource != null ? introSource.transform.position.z : 0f,
+                        introSource != null ? introSource.HeightOffGround : 0f,
+                        introSource != null && introSource.renderer != null && introSource.renderer.enabled,
                         false, -1, false);
                     frame.flags |= material.flags;
                     frame.introSprite = material.introSprite;
