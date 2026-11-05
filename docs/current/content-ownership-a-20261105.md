@@ -54,11 +54,12 @@
 
 自然问题链：A槽合法checkpoint→离会→原生选项切B→旧GameManager保存A后ChangeSlot→新Awake调用GameStatsManager.Load。原InitializeRecovery不重跑，旧availableHostCheckpoint仍驱动Continue；文件只按participant，恢复把旧session装到新槽。这是静态自然可达，不称已发生磁盘损坏。
 
-候选范围：8源、3测试及本专题/短状态。
+候选`400aad9a`已正常推主题`fix/480-save-slot-recovery`，远端tip一致；[draft PR482](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/482)保持open/unmerged。范围8源、3测试及本专题/短状态；逐提交仓库安全检查通过，非main交付。
 
 - Reconnect新增Load postfix与首次/实际换槽刷新：未Load不先读默认A，同槽Load直接返回；实际换槽清旧恢复cache/preparation，重算host/client两路径，不重写连接框架。
 - CheckpointPlayer和ClientRecoveryJournal各加一个原生SaveSlot字段，生产采集读本人CurrentSaveSlot；编码边界检范围。主机Continue、本地client文件准入、远端host记录准入各在真实边界比本人槽一次，不给库存/统计内层重复guard。
 - EndHostCheckpoint写记录原槽。旧无槽文件只说明不兼容、不改写；菜单点名当前槽、拒绝理由，已有当前client记录不被旧host错误盖住。
+- 远端槽不匹配的SetRecoveryError沿既有DrawRecoveryNotice横幅显示，未另加UI/超时guard；这只核源码可见渠道，不是实机像素验收。
 - kind1独立HostCheckpointFormat11、kind2 ClientJournalFormat12；kind3仍RecoveryFormat10、kind4 NPC2。原income/NPC目录与branch校验保持，不能把公共格式常量误升成整套迁移。协议173/插件0.173.0，与151或其他开放候选不可混跑。
 - 原产品已有SHA存储校验不倒删；本轮不新增hash断言、身份回执、fallback、try/catch或理论防护。
 
@@ -76,5 +77,7 @@
 ## 保留与移交
 
 主树他人tracked/index不动，仅主题分支正常推送与draft PR，不推main/合并/关Issue/发行。工作树首稿与当前候选DLL是活跃输入，必要结果留TEMP；此前TEMP删除保护拒绝不换方法重试。local只能现役prune入口，旧hash门仍BLOCKED，不用worktree remove绕过。
+
+收尾只读盘点：本票10个预定TEMP根均核绝对路径与所有权，现有9个、r2从未创建，子项无重解析点、无活跃消费者。final compile DLL/结果为活跃审查输入；r5/IL日志是最小证据，旧编译DLL、测试exe/投影源/依赖副本及重复plan为可退役物，但既有TEMP删除拒绝不改方法重试，本轮未手工删除。PR417工具自身已清编译scratch；local现役入口仍要求ApprovePlanSha256，不执行旧hash门，不移除worktree绕过。清理BLOCKED不改变2/4结论，无UNSYNCED。
 
 A05/A06/A07/A11/A12为已选方向的后续窄范围；实际Boss绑定同时含Gull召唤/Past/教程/模板，不能按名字复制flag。猎杀缺资格结果、飞船死亡override、Past及Infinilich需各自原条件闭环。现有#10/#14合同与纯同步/适配缺口移交，不凑票数、不把A全表装进#480实现。

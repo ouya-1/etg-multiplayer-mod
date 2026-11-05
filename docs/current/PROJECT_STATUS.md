@@ -27,7 +27,7 @@
 
 - C神龛/NPC矩阵45项已交开放draft PR472（#470老者沿原生拒赠）/479（#464魔眼共享配方、个人供品与在场清零，协议169），未合并/未实机；历史失败保留。独立静态/替身结果不代正常放置与真实个人档验收。
 - A矩阵30项分类：既定9、沿原生6、已定待实现6、缺证8、NO_SAMPLE1，不是完成率；B/D尚未完成。Tailor就是内部Elevator Sherpa，已更正别名；Hector未绑定不猜。猎杀表现包缺原生奖励资格，不能直接加永久进度。
-- #480原槽续局候选：每账号保本人A–D，hostA/clientB合法，换槽清旧cache、拒跨槽导入；host11/client12、income10/NPC2，协议173。最终PlanOnly/私有编译通过，替身43/0、只读IL21/0，独立静态接受，2/4（+1）。仅代码/draft；结构变更保BLOCKED。未验证，需实机并先备份存档；未游戏/存档/部署，详见[专题](content-ownership-a-20261105.md)。
+- #480已交[draft PR482](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/482)：本人A–D原槽，hostA/clientB合法；host11/client12、income10/NPC2，协议173。最终PlanOnly/私有编译通过，替身43/0、只读IL21/0，独立静态接受，2/4（+1）。未验证，需实机并先备份存档；未游戏/存档/部署，结构变更保BLOCKED，详见[专题](content-ownership-a-20261105.md)。
 
 ## 整体仍需验收
 
