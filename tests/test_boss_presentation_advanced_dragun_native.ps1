@@ -14,7 +14,9 @@
 param(
     [string]$ProductPath = 'G:/SteamLibrary/steamapps/common/Enter the Gungeon/multiplayer_mod/build/EtgMultiplayerMod.dll',
     [string]$Out = '',
-    [ValidateRange(5,240)][int]$Seconds = 180,
+    # #93：换体后目标是 5199.6 血的高级体，实测约 6 血/秒 ⇒ 需要约 900s 才打得到死亡。
+    # 上限从 240 提到 1200，与 BudgetSeconds/TimeoutSeconds 的上限对齐。
+    [ValidateRange(5,1200)][int]$Seconds = 180,
     [ValidateRange(1,5)][int]$Repeats = 2,
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 1200,
     [ValidateRange(60,1800)][int]$BudgetSeconds = 1200,
