@@ -30,7 +30,9 @@ refs #457；原文档候选 `6c0a4a0a`，已叠加#459个人揭示实现。当�
 
 ## 5. 实际验证与限制
 
-- `tests/test_challenge_rooms_offline.ps1`：真实提取并执行TickNetworkChallengeRooms＋真实Wire，98检查通过；native selection与consumer是明示stub，不是26类运行通过。结果 `%TEMP%/etgm457-final-tests-131e6935fb524e1b8c967115e7e4719b/result.json`。
+- `tests/test_challenge_rooms_offline.ps1`：真实提取并执行TickNetworkChallengeRooms/RemoveRemotePlayer＋真实Wire，104检查通过；native selection与consumer是明示stub，不是26类运行通过。结果 `%TEMP%/etgm457-review-green-6d30a25e413747cb886eb6315bc593e9/result.json`。
+- 独立测试工作者补并执行 `tests/test_challenge_boss_lifecycle.ps1`：5场景/41检查通过，实际提取Start/Stop/Crown/清理四个产品方法，原生生命周期为stub。结果 `%TEMP%/etgm-457-challenge-boss-lifecycle-781e7d50d14044f6a8c2c7d13218a892/result.json`；首次夹具静态调用实例方法的编译失败保留。
+- 独立静态审查指出槽位复用会继承旧owner水位；在现役RemoveRemotePlayer边界清该槽profile/OwnerEvents。另移除“任一房Suppress就抑制全场”的OR，保根级原抑制；新离线两轮红例退出1，修后104全绿，不为此增加新身份/epoch或全房ForceStop。
 - Cecil只读当前游戏IL：原生普通/Boss Instantiate位置2个、3种Start迭代器owner字段匹配；不调用游戏方法体。
 - mode/收尾修订后已重新先PlanOnly、再PR417私有全构建：395源、0错误/73警告，结果 `%TEMP%/etgm457-lifecycle-build-fd5c6cf6f6474eb19236140615a66d71/result.json`。工具自清scratch/DLL；首轮Infinilich大小写编译失败保留。
 - opcode可达性已通过；旧checker另有既存0xD6 BossDialogue未登记的policy失败，未顺手修改无关条款。
@@ -51,4 +53,4 @@ refs #457；原文档候选 `6c0a4a0a`，已叠加#459个人揭示实现。当�
 
 原生待验同房/两房进出、Primary离战/倒地、最后成员撤离与重新抽组、普通/Mega/Boss/NPC临时资格及迟到恢复；本轮不执行。未用WINDOW，N/T不适用。未实机、部署、发行或修改AGENTS/README规则。
 
-TEMP编译入口自清scratch/DLL，只留轻量结果；新测试副本按真实所有权和消费者清理，旧拒绝不重试。worktree带历史tracked local/assets，现役local旧SHA门未解除，不用worktree remove绕过，保留BLOCKED。
+TEMP编译入口自清scratch/DLL，只留轻量结果；新测试副本按真实所有权和消费者清理，旧拒绝不重试。独立Boss夹具两个新TEMP目录的清理被策略拒绝，源码副本/EXE未删，不换方式重试。worktree带历史tracked local/assets，现役local旧SHA门未解除，不用worktree remove绕过，保留BLOCKED。

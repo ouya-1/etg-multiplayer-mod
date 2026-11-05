@@ -510,8 +510,6 @@ namespace EtgMultiplayer
                     foreach (ChallengeBinding binding in group.Bindings) binding.BlobCooldown -= BraveTime.DeltaTime;
                 }
                 bool suppressed = root != null && root.SuppressChallengeStart;
-                foreach (ChallengeRoomGroup group in challengeRoomGroups.Values)
-                    suppressed |= group.Manager.SuppressChallengeStart;
                 if (root != null && !suppressed && manager.CurrentLevelOverrideState
                     != GameManager.LevelOverrideState.CHARACTER_PAST && !manager.InTutorial)
                 {

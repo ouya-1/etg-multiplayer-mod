@@ -6,6 +6,8 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public class GameObject { }
+    public static class Object { public static void Destroy(GameObject instance) { } }
     public static class Time { public static float realtimeSinceStartup; }
     public static class Random { public static int Range(int minimum, int maximum) { return minimum; } }
 }
@@ -105,11 +107,14 @@ namespace EtgMultiplayer
             public bool LocalActive, ForceStopped;
             public readonly List<ChallengeParticipant> Participants = new List<ChallengeParticipant>();
             public readonly List<ChallengeBinding> Bindings = new List<ChallengeBinding>();
+            public readonly Dictionary<int, uint> OwnerEvents = new Dictionary<int, uint>();
         }
         private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups = new Dictionary<int, ChallengeRoomGroup>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies = new Dictionary<int, SpeculativeRigidbody>();
         private readonly Dictionary<int, ChallengeParticipant> challengeOwnerProfiles = new Dictionary<int, ChallengeParticipant>();
+        private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
+        private readonly Dictionary<int, int> ghostIdentity = new Dictionary<int, int>();
         private bool sessionStarted = true, IsClient;
         private byte mySlot;
         private object manualPeer;
@@ -125,6 +130,10 @@ namespace EtgMultiplayer
         private void StartBoundRoomChallenge(ChallengeBinding binding) { }
         private void BroadcastRoomChallengeSnapshot() { }
         private void SendWorldPacket(byte[] packet, object source) { }
+        private void RetireRemoteIdentity(int slot, Peer peer) { }
+        private void InvalidatePingSlot(int slot) { }
+        private void RemoveRemoteTarget(int slot) { remoteTargetBodies.Remove(slot); }
+        private void RetirePlayerShotPeer(Peer peer) { }
         private ChallengeRoomGroup CreateRoomChallengeGroup(RoomHandler room, ChallengeManager template, uint generation)
         {
             ChallengeRoomGroup group = new ChallengeRoomGroup
@@ -150,7 +159,11 @@ namespace EtgMultiplayer
         private static void Check(bool condition, string message)
         {
             checks++;
-            if (!condition) throw new Exception(message);
+            if (!condition)
+            {
+                Console.Error.WriteLine("FAIL " + message);
+                throw new Exception(message);
+            }
         }
         private static RoomHandler Room(int key) { return new RoomHandler { area = new RoomArea { basePosition = new IntVector2(key, 0) } }; }
         private void PeerIn(int slot, RoomHandler room)
@@ -235,6 +248,35 @@ namespace EtgMultiplayer
             Check(plugin.challengeRoomGroups[0].Generation == before && plugin.challengeRoomGroups[0].Manager.Draws == 1,
                 "continued combat never rerolls");
         }
+        private static void TestRoomSuppressionAndPeerReuse()
+        {
+            RoomHandler first = Room(0), second = Room(20);
+            PlayerController local = new PlayerController { CurrentRoom = first };
+            GameManager.Instance = new GameManager { PrimaryPlayer = local, AllPlayers = new[] { local } };
+            ChallengeManager.Instance = new ChallengeManager();
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            plugin.PeerIn(1, first);
+            plugin.TickNetworkChallengeRooms(0.02f);
+            ChallengeRoomGroup active = plugin.challengeRoomGroups[0];
+            uint generation = active.Generation;
+            active.Manager.SuppressChallengeStart = true;
+            active.ForceStopped = true;
+            plugin.PeerIn(2, second);
+            plugin.TickNetworkChallengeRooms(0.02f);
+            Check(plugin.challengeRoomGroups.ContainsKey(20), "one boss phase cannot suppress another room's first challenge");
+            Check(plugin.challengeRoomGroups[0] == active, "boss phase retains its own manager for native continuation");
+            active.Manager.SuppressChallengeStart = false;
+            active.ForceStopped = false;
+            active.OwnerEvents[1] = 27;
+            plugin.RemoveRemotePlayer(1);
+            Check(!active.OwnerEvents.ContainsKey(1), "actual disconnect boundary releases the old owner event sequence");
+            Check(!plugin.challengeOwnerProfiles.ContainsKey(1), "actual disconnect boundary releases old gun and entry facts");
+            plugin.PeerIn(1, first);
+            plugin.TickNetworkChallengeRooms(0.02f);
+            Check(plugin.challengeRoomGroups[0].Generation == generation, "slot reuse does not restart other members' room group");
+            Check(!active.OwnerEvents.ContainsKey(1), "replacement owner starts without the old sequence watermark");
+        }
+
         private static void TestWire()
         {
             ChallengeRoomWire.GroupRecord first = new ChallengeRoomWire.GroupRecord
@@ -280,6 +322,7 @@ namespace EtgMultiplayer
         public static int Main()
         {
             TestDriver();
+            TestRoomSuppressionAndPeerReuse();
             TestWire();
             Console.WriteLine("CHALLENGE_ROOM_DRIVER_WIRE checks=" + checks + " failures=0 native=false");
             return 0;

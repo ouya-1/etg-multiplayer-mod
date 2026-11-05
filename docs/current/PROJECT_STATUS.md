@@ -6,7 +6,7 @@
 
 - refs #457 / PR461：原“仅文档”已补真实分房ChallengeManager、Start/协程/事件/收尾绑定、房组0xE1传输及具名消费者。候选协议165、插件0.165.0，依赖#459个人揭示；open/unmerged，不推main。
 - 仍为partial：动态FlameTrap/CursePot/HammerTime重建、FriendlyFire跨端反弹伤害及CircleBurst附属特效未闭环，不能报26类全部完成。C1/C2/C3继续0/3；[实现与证据](issue457-challenge-room-semantics-20261105.md)。#458共享钟由独立堆叠PR提供。
-- 真实driver/Wire离线98检查，Cecil只读2选择点/3迭代器；曾全编译0错误/73警告。最终修订的构建/独立审查按专题更新，不把stub或编译当原生验收。
+- 真实driver/移除边界/Wire离线104检查，独立Boss收尾夹具5场景/41检查，Cecil只读2选择点/3迭代器；已全编译0错误/73警告。修正单房Suppress误停别房初抽与旧槽水位阻塞，红例保留；stub或编译不是原生验收。
 
 ## 主线与已有边界
 
