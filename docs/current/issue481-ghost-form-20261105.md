@@ -49,4 +49,4 @@ Goal已由用户恢复active；上轮S3是进展，不重计验收。S3清理保
 
 不启动/停止游戏或Steam，不探针/部署/联机/存档读写复制迁移删除、不写共享build/local/product-compile.rsp、不改AGENTS/README/decompiled/资源。不碰其他会话票/里程碑/分支/进程。静态候选只推自有branch，PR保持open；主树与main不强制对齐，不推main/合并/Release/关闭票。
 
-最终候选DLL/result为开放PR审查输入。清理前核绝对路径、祖先/子项重解析点、所有权、活跃消费者；本轮新树与TEMP不自动接续S3被拒清理。隔离色工作者删除在CreateProcess前被保护拒绝，保留`etgm-481-color-worker/tests/__pycache__`及TEMP下`etgm-481-color-worker.patch`、`etgm-481-color-worker-test.patch`、`etgm-481-ghost-scan.py`，不换入口。具体清理实际结果在收尾更新，不以计划冒称删除成功。
+PR #484保持open；自有分支tip已正常推送并回读一致，S1静态5/5、运行期unverified。最终build-r5 DLL/result保留审查。已核自有树/TEMP绝对路径、祖先/子项无重解析点、同用户所有权和树无活跃命令行消费者；计划删S1旧build-r1–r4/plan-r1–r5时，命令在CreateProcess前被环境保护拒绝，**TEMP清理BLOCKED，不换方式重试**，上述旧输出和API输入均仍在。色worker之前同样保留`etgm-481-color-worker/tests/__pycache__`及TEMP下`etgm-481-color-worker.patch`、`etgm-481-color-worker-test.patch`、`etgm-481-ghost-scan.py`；该worker不移除，避免以整树删除绕过已拒缓存。自有交付树在后续文档提交/推送和API回读后按正常git移除；实际结果票面登记，未执行不记成功。S3被拒对象不续删。所有清理受阻不改变功能结论。
