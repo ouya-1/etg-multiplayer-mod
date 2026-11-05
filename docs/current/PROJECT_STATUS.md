@@ -28,8 +28,8 @@
 - C矩阵45项已交开放draft PR472（#470老者沿原生拒赠）/479（#464魔眼共享配方、个人供品与在场清零，协议169），未合并/未实机。静态和替身结果不代实际NPC/个人档验收。
 - A矩阵30项，B/D未完成；Tailor就是内部Elevator Sherpa，Hector未绑定不猜。角色实际prefab个人解锁门已补核；普通服装实际为CharacterCostumeSwapper，不把无实例FoyerCostumeController当绑定证据。猎杀仍需原生资格事件，death/remove不代进度。
 - #480已交[draft PR482](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/482)，本人A–D原槽、hostA/clientB合法；host11/client12、income10/NPC2，协议173。2/4，最终编译、替身43/0、只读IL21/0；存储结构与持久化仍BLOCKED，未验证，需实机并先备份存档。
-- #486普通终局本人NUMBER_DEATHS一次，协议/存储不动；替身22/0、只读IL10/0、PlanOnly/full exit0（0错误/73既有警告），独立静态接受，2/4（本轮+1）。主题候选待draft；持久化未验证，需实机并先备份存档，详见[A专题](content-ownership-a-20261105.md)。
-- #492普通Frifle资格按本人任务、#494续局角色不再按新选角收费均1/4，仅裁定，无代码/测试/PR；不把建票算功能完成。Ledge实际FSM已补绑定，完整交付/生成仍缺证。
+- #486已交[draft PR496](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/496)：本人最终死亡一次，15行、协议/存储不动。替身22/0、只读IL10/0、full0错误/73既有警告，独立静态接受，2/4（+1）。持久化未验证，需实机并先备份存档；[A专题](content-ownership-a-20261105.md)。
+- #492 Frifle本人任务、#494续局不重新收费均1/4，仅裁定，无代码/测试/PR。Ledge已绑实际FSM，交付/生成仍缺证；建票不算功能完成。
 
 ## 整体仍需验收
 
