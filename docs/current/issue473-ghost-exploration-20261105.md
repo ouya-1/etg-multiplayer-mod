@@ -44,4 +44,4 @@
 
 当前进度：已勾 5/5（本轮 +5），仅C1–C5静态/构建部分；全部运行期仍unverified。按此更新#473；PR保持open，不推main/合并/关闭票。产品11文件增541/删32行，只提交列明源码、测试、专题及短状态，无二进制/凭据/原始游戏日志。每个待推commit执行仓库安全检查，推自有分支并核远端tip；main后续#93提交不被覆盖。
 
-保留最终r6候选DLL/result作为开放PR审查输入；旧r1–r5和PlanOnly只保本报告中的有限结论，清理已替代DLL/API输入/自有worktree。删除前核绝对路径/重解析点/活跃消费者与依赖，local/.codegraph/他人worktree不动；清理不改任何功能结论。
+最终r6候选DLL/result保留作为开放PR审查输入。已核绝对路径、祖先/子项重解析点、同用户所有权和无活跃命令行消费者；工作者旧草稿已整合并撤销，两个自有worktree均clean。随后合并清理命令在CreateProcess前被环境保护拒绝，未执行worktree remove或TEMP删除，**清理BLOCKED，不换方式重试**。因此自有`etgm-473-map-worker`/`etgm-473-ghost-map`与TEMP旧r1–r5/PlanOnly/API输入仍在；前两者和旧输出只是待清理副本，不冒称必要运行输入。local/.codegraph/他人树未动，清理受阻不改变5/5静态结论。
