@@ -1365,7 +1365,12 @@ public sealed partial class RealPlayProbe
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
                 AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
                 if (actor == null || actor.healthHaver == null) continue;
-                if (!string.Equals(actor.EnemyGuid, BossFixtureBossGuid, StringComparison.Ordinal)) continue;
+                // #93：换体会把普通体换成另一个 guid 的高级体（DraGun 465da2bb… →
+                // AdvancedDraGun 05b8afe0…，UnityPy 直读 enemies_base_001）。这里原先只认
+                // 注册时的单个 bossGuid，于是换体后客机明明还在画高级体，夹具却报
+                // "client replica boss gone"。改成走家族判定（BossFixtureIsTargetGuid 认
+                // bossGuids 全集），普通体仍然命中，高级体也能命中。
+                if (!BossFixtureIsTargetGuid(actor.EnemyGuid)) continue;
                 if (best == null || (actor.healthHaver.IsAlive && !best.healthHaver.IsAlive)) best = actor;
             }
             return best;

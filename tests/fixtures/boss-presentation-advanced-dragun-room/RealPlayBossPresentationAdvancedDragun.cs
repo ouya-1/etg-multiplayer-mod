@@ -56,6 +56,9 @@ public sealed partial class RealPlayProbe
     {
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-advanced-dragun-room", issue = 93, bossGuid = "465da2bb086a4a88a803f79fe3a27677",
+            // #93：换体会把普通体换成另一具 AIActor（AdvancedDraGun），guid 不同。
+            // 两个都登记，客机复制体查找才能在换体后继续命中；主 guid 必须是击杀目标。
+            bossGuids = new string[] { "465da2bb086a4a88a803f79fe3a27677", "05b8afe0b6cc4fffa9dc6036fa24c8ec" },
             targetFloor = 5, expectedRoom = "DraGunRoom01", observationSeconds = 180f
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveAdvancedDragunPresentation(room); },
@@ -187,20 +190,70 @@ public sealed partial class RealPlayProbe
         AIActor replica = BossFixtureFindReplicaBoss();
         if (replica == null) { if (AdvFacts.clientSeen) AdvFacts.clientRetired = true; return; }
         AdvFacts.clientSeen = true;
-        if (replica.sprite != null && replica.sprite.renderer != null && replica.sprite.renderer.enabled)
-        {
-            AdvFacts.clientBodySeen = true;
-            AdvFacts.clientBodyOnFrames++;
-        }
-        tk2dSprite[] sprites = replica.GetComponentsInChildren<tk2dSprite>(true);
-        int visible = 0;
-        for (int i = 0; i < sprites.Length; i++)
-            if (sprites[i] != null && sprites[i].renderer != null && sprites[i].renderer.enabled) visible++;
+        // #93：客机画的是产品的 0xAD 镜像件，不是复制体自己的 renderer。产品在
+        // `src/EtgMultiplayerBossChildren.cs:641` 显式把 `part.source.renderer.enabled = false`
+        // 交给镜像件接管（`:640` 画自建精灵）。所以读 `replica.sprite.renderer` 永远是 0，
+        // 那是判据读错了对象，不是产品没画。这里按镜像表判：
+        // 任一 part 的 sprite renderer 亮，就算这具 boss 在客机上可见。
+        AdvFacts.clientBodySeen = AdvMirrorBodyDrawn(replica);
+        if (AdvFacts.clientBodySeen) AdvFacts.clientBodyOnFrames++;
+        int visible = AdvMirrorVisibleParts(replica);
         AdvFacts.clientChildrenParts = visible;
         string line = "ADVDRAGUN-CLIENT phase=" + phase + " body=" + (AdvFacts.clientBodySeen ? "1" : "0")
             + " parts=" + visible + " intros=" + BossFixtureClientIntroSprites.Count;
         if (line != AdvLastClient) { AdvLastClient = line; BossFixtureLogBoth(line); }
     }
+
+    // 产品镜像表：`bossChildren[key].parts`，每个 part 有 `sprite` 与 `path`。
+    // 与 `tests/RealPlayBossPresentationDragun.cs` 的 `BpDrBodyDrawn` 同一读法。
+    private System.Collections.IDictionary AdvMirrorParts(AIActor replica)
+    {
+        if (replica == null) return null;
+        try
+        {
+            System.Collections.IDictionary children = Field<System.Collections.IDictionary>("bossChildren");
+            if (children == null) return null;
+            foreach (System.Collections.DictionaryEntry entry in children)
+            {
+                object value = entry.Value;
+                if (value == null) continue;
+                System.Reflection.FieldInfo actorField = value.GetType().GetField("actor",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                if (actorField == null || !ReferenceEquals(actorField.GetValue(value), replica)) continue;
+                System.Reflection.FieldInfo partsField = value.GetType().GetField("parts",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                return partsField == null ? null : partsField.GetValue(value) as System.Collections.IDictionary;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    private bool AdvMirrorBodyDrawn(AIActor replica)
+    {
+        System.Collections.IDictionary parts = AdvMirrorParts(replica);
+        if (parts == null) return false;
+        foreach (System.Collections.DictionaryEntry part in parts)
+        {
+            tk2dBaseSprite sprite = Member<tk2dBaseSprite>(part.Value, "sprite");
+            if (sprite != null && sprite.renderer != null && sprite.renderer.enabled) return true;
+        }
+        return false;
+    }
+
+    private int AdvMirrorVisibleParts(AIActor replica)
+    {
+        System.Collections.IDictionary parts = AdvMirrorParts(replica);
+        if (parts == null) return 0;
+        int visible = 0;
+        foreach (System.Collections.DictionaryEntry part in parts)
+        {
+            tk2dBaseSprite sprite = Member<tk2dBaseSprite>(part.Value, "sprite");
+            if (sprite != null && sprite.renderer != null && sprite.renderer.enabled) visible++;
+        }
+        return visible;
+    }
+
 
     private void SummarizeAdvancedDragun()
     {

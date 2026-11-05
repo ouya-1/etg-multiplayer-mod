@@ -221,13 +221,60 @@ UnityEngine.Object.Destroy(base.gameObject);                         // ③ 销�
 `player.log` 的 91.5s 只是该文件被截断，不是进程终态。
 判进程终态看 `done.txt` / `realplay.log` 的 `done` 行，不看 `player.log` 尾部时间戳。
 
+
+## 六点七、换体链首次完整观测到（2026-11-05，两处夹具缺陷已修）
+
+上一节把 `client replica boss gone` 记成「双端状态分叉」。**那是夹具缺陷，不是产品问题。**
+两处都已定位并修复：
+
+### 缺陷 1：复制体查找只认普通体 guid
+
+`BossFixtureFindReplicaBoss`（`tests/RealPlayBossPresentationFixture.cs`）
+用 `actor.EnemyGuid == BossFixtureBossGuid` 过滤，而注册的只有普通体
+`465da2bb086a4a88a803f79fe3a27677`。换体后场上那具是高级体
+`05b8afe0b6cc4fffa9dc6036fa24c8ec`（UnityPy 直读 `enemies_base_001`），
+⇒ 查找器永远找不到它，于是报 `boss gone`。
+
+修法：改走已有的家族判定 `BossFixtureIsTargetGuid`（认 `bossGuids` 全集），
+夹具注册补上高级体 guid。
+
+### 缺陷 2：客机侧读错了对象
+
+修完 guid 后客机仍报 `clientBodyOnFrames=0`。原因：夹具读的是**复制体自己的**
+`replica.sprite.renderer`，而产品在 `src/EtgMultiplayerBossChildren.cs:641` 显式把
+`part.source.renderer.enabled = false`，交给 0xAD 镜像件绘制（`:640`）。
+⇒ 读对了才有鬼。改成读产品镜像表（`bossChildren[key].parts[*].sprite.renderer`）。
+
+### 修完之后的实测（`adv93-mirror-20261105a`）
+
+```
+host   N1 normalBodySeen=1 convertedBaby=1 advancedClip=body_idle
+host   N2 advancedSeen=1 oldBodyGone=1 crackChar=0.00 crackAmount=0.00
+host   N3 advancedDeathPresent=1 advancedAlive=1 deathClip=MISSING deathView=0
+host   N5 hostSeen=1
+client N4 clientSeen=1 clientBodyOnFrames=355 clientChildrenParts=26
+client N5 clientBodySeen=1
+```
+
+**换体链第一次跑通**：幼龙交付（id 735）→ 原生 `BecomeEnemy` →
+`MaybeConvertToGold` → 普通体销毁（`oldBodyGone=1`）→ 高级体出现（`advancedSeen=1`）
+→ **客机画着 26 个可见部件、身体可见 355 帧**。
+
+### 仍然没有的（如实记录）
+
+- `N3 deathClip=MISSING deathView=0 advancedAlive=1`——高级体本窗口没被打死，
+  **死亡表现一次都没观测到**。
+- `advancedIntroEnded=0`——高级体入场序列未走完。
+- `crackChar=0.00 crackAmount=0.00`——金化裂纹材质未出现。
+- 所以 #93 票面**仍然 0/2**：这三项才是票面要的验收内容。
+
 ## 七、当前状态
 
 - #93 票面 `0/2` 不变。高级体的入场/死亡表现至今**一次都没观察到**。
 - 换体链已推进到第 3 步：**换体协程已启动**（`minHp` 0.0→1.0 为铁证），
   但高级体没有出现，且**双端对 boss 是否还在场的判断分叉**（见 6.5）。
-- 下一步（按信息量排序，都需单独评估）：
-  1. 定位客机 `replica boss gone` 的来源：是主机发了移除包，还是客机自己判的？
-     这决定分叉是产品缺陷还是夹具时序；
-  2. `ConvertToGold` 里生成高级体的那一步有没有真的执行（`Spawn` 日志 / 场景对象计数）；
+- **换体链已跑通**（6.7）：普通体销毁、高级体出现、客机可见 26 个部件 × 355 帧。
+- 下一步（按信息量排序）：
+  1. 让高级体被打死，才能观测 N3 死亡表现（`deathClip`/`deathView`）；
+  2. 高级体入场序列走完（`advancedIntroEnded=0`）与金化裂纹（`crackAmount=0`）；
   3. 6.3 的 `AIActor` 架构问题——幼龙那一具在客机始终不可见。
