@@ -65,15 +65,41 @@ creditsStart=1  creditsEnd=1  victoryPage=False  victoryPageCalls=0
 
 ## 四、两处必须如实记录的读数问题
 
-1. **Wwise 位置查询全部失败**：`advancingPositions=0`、`positionUnsupported` 等于
-   `playingIds` 全量（A 98/98，B 7/7），每条都是 `AK_Fail@0`。
-   夹具因此降级到「voice 跨帧存活」（`sustainedVoices`），并在 N5 里明确写成
-   `observed:wwise-voice-alive-across-frames` 而不是位置推进。
-   **这是夹具量具的能力上限，不是我修好的东西**，也不构成音效已验。
-2. **音乐事件名是 `Play_MUS_Boss_Theme_Beholster`，不是 Gunon 专属名**。
-   核实过：两端完全一致，且 `emitter=BossFinalBullet_Gunon(Clone)`（A 端），
-   即**事件由 Gunon 本体发出**。原生 `GunonIntroDoer` 就复用这个事件名。
-   ⇒ 跨端没有分叉，不是产品缺陷；但这条不能用来证明「Gunon 专属曲目」。
+1. **Wwise 位置查询全部失败，根因已查到（此前写成「量具上限」是不准确的）。**
+   读数：`advancingPositions=0`、`positionUnsupported` 等于 `playingIds` 全量
+   （A 98/98，B 7/7），每条都是 `AK_Fail@0`。
+
+   根因不在夹具也不在产品逻辑，而在 **Wwise 的启用手续**：
+
+   ```
+   decompiled/AkCallbackType.cs:21   AK_EnableGetSourcePlayPosition = 1048576
+   decompiled/AkSoundEngine.cs:1267  GetSourcePlayPosition(uint, out int, bool)
+   decompiled/AkSoundEngine.cs:930   PostEvent(..., uint in_uFlags, ...)
+   ```
+
+   `AK_EnableGetSourcePlayPosition` 是 `PostEvent` 的**标志位**，只有发事件时带上它，
+   `GetSourcePlayPosition` 才返回 `AK_Success`。全仓库检索：这个标志
+   **从未在 `decompiled/` 或 `src/` 的任何 `PostEvent` 调用点被设置**
+   （唯一出现是枚举定义本身）。
+   ⇒ `AK_Fail` 是「没启用」的必然结果，不是「引擎不给」。
+
+   夹具已把这类 voice 降级为「跨帧存活」（`sustainedVoices`）并明确标成
+   `observed:wwise-voice-alive-across-frames`。**这不构成音效已验**：
+   现有读数只能证明 voice 活着，不能证明在播、更不能证明播得对。
+2. **音乐事件名是 `Play_MUS_Boss_Theme_Beholster`——这不是缺证，是原生常量。**
+   核实过两端完全一致，且 `emitter=BossFinalBullet_Gunon(Clone)`（A 端），
+   即事件由 Gunon 本体发出。源码层面也已闭合：
+
+   ```csharp
+   decompiled/CoopPastController.cs:148
+     GameManager.Instance.DungeonMusicController
+       .SwitchToBossMusic("Play_MUS_Boss_Theme_Beholster", ...);
+   decompiled/GenericIntroDoer.cs:34
+     public string BossMusicEvent = "Play_MUS_Boss_Theme_Beholster";
+   ```
+
+   Past 场景（含 Gunon）**原生就复用这个事件名**，没有专属曲目可证——
+   因为原版就没有。所以这条从「缺证」改判为**已闭合**：跨端无分叉即正确行为。
 
 ## 五、性能（`{A,B}/frame-times.tsv`，已剔除 `loading=1` 行）
 
