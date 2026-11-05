@@ -59,6 +59,7 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 - `tests/test_adrenaline_offline.ps1`：真实产品源/identity提取与真实Harmony fake引擎92检查、0失败、exit0。输出`%TEMP%/etgm-adrenaline-offline-240b5819519f41adb9d22f949cf54902`已由runner核路径/所有权/消费者后自清，不重启旧测试。
 - PR417纯TEMP入口先PlanOnly、再协议171完整编译：405源/63PNG/18引用、0错误/74警告、exit0。`%TEMP%/etgm458-p171-plan-568e35e8bd9a4fe1a355b07eedc636a3/result.json`及`%TEMP%/etgm458-p171-build-aa7c6018bf6f4fd1b412aaa89a24625d/result.json`；scratch/DLL自清，无RetainCandidate。
 - 六处正常merge冲突保两侧安装/tick/上下行/单次shape/清理，Identity两处原恢复修正保留。父候选实际新增动态Flame/Curse/Web/前三层锤、真实Circle出生/链/tell、基础PVP/穿透/Blank及DemonWall静默收尾，详见父专题；这些不是本票新增验收项。
+- 独立只读审查确认冲突合并没有丢两侧接线：Adrenaline/Placeables/Forge/Circle位于房tick，FF仍在PlayerShots推进；E1/E2/E3/E4/锤shape与World/Policy均保留，Identity旋转/Release与合并前语义一致。只认静态接线资格，不当原生通过。
 
 ## 8. 待实机与进度
 
