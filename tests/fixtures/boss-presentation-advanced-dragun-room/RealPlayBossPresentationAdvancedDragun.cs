@@ -59,14 +59,23 @@ public sealed partial class RealPlayProbe
             // #93：换体会把普通体换成另一具 AIActor（AdvancedDraGun），guid 不同。
             // 两个都登记，客机复制体查找才能在换体后继续命中；主 guid 必须是击杀目标。
             bossGuids = new string[] { "465da2bb086a4a88a803f79fe3a27677", "05b8afe0b6cc4fffa9dc6036fa24c8ec" },
-            targetFloor = 5, expectedRoom = "DraGunRoom01", observationSeconds = 900f,
+            targetFloor = 5, expectedRoom = "DraGunRoom01",
             // 换体后目标是另一具 5199.6 血的高级体（普通体 3817.8）。共享的 180s 击杀预算
             // 按普通体算，实测 180s 只打到一半 ⇒ 高级体活着但 N3 死亡表现永远观测不到。
-            // 实测掉血约 6 血/秒，5199.6 血需要约 870s，取 900s 留余量。
-            killBudgetSeconds = 900f
+            // 实测：从进入战斗到高级体血量归零用了 185.1s（窗口 adv93-death-20261105a），
+            // 所以击杀预算 360s 有近一倍余量。
+            // observationSeconds 必须**略大于**实际战斗时长：观察协程要在窗口内自然跑完
+            // 才会调 `SummarizeAdvancedDragun()` 输出 N1–N5；设成 900 会让协程在 teardown
+            // 前始终不结束，反而一行摘要都出不来（本窗口踩过）。
+            observationSeconds = 300f,
+            killBudgetSeconds = 360f
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveAdvancedDragunPresentation(room); },
-        AdvancedDragunObservation);
+        AdvancedDragunObservation,
+        // #93：观察协程的 while 循环要等 observationSeconds 到期才调 SummarizeAdvancedDragun()，
+        // 但进程会在 postKillHold 之后 teardown；两者赛跑时摘要会一行不出（本票踩过两次）。
+        // 挂 finalize 钩子，保证 teardown 时摘要必定产出。
+        delegate(RealPlayProbe probe) { probe.SummarizeAdvancedDragun(); });
     }
 
     private IEnumerator ObserveAdvancedDragunPresentation(RoomHandler room)
@@ -147,7 +156,19 @@ public sealed partial class RealPlayProbe
     private void SampleAdvancedHost(RoomHandler room, string phase)
     {
         AIActor boss = BossFixtureFindBoss(room);
-        if (boss == null) { if (AdvFacts.hostSeen) AdvFacts.advancedRetired = true; return; }
+        // #93：高级体被打死后 GameObject 会被销毁，FindBoss 返回 null。原实现只置
+        // `advancedRetired`，`advancedAlive` 停在最后一次采样值 1，于是摘要里出现
+        // 「advancedAlive=1 且 advancedRetired=1」这种自相矛盾的读数（窗口
+        // adv93-death3-20261105a 实测）。这里在已经见过高级体的前提下把它归零。
+        if (boss == null)
+        {
+            if (AdvFacts.hostSeen)
+            {
+                AdvFacts.advancedRetired = true;
+                if (AdvFacts.advancedSeen) AdvFacts.advancedAlive = false;
+            }
+            return;
+        }
         AdvFacts.hostSeen = true;
         DraGunController controller = boss.GetComponent<DraGunController>();
         if (controller != null && !controller.isAdvanced)
@@ -259,8 +280,13 @@ public sealed partial class RealPlayProbe
     }
 
 
-    private void SummarizeAdvancedDragun()
+    private bool AdvSummaryEmitted;
+
+    internal void SummarizeAdvancedDragun()
     {
+        // 协程自然结束与 teardown 的 finalize 都会调这里，只让第一次生效。
+        if (AdvSummaryEmitted) return;
+        AdvSummaryEmitted = true;
         string[] rows = AdvPureObserver.Summarize(AdvFacts);
         AdvancedDragunObservation.N1 = rows[0];
         AdvancedDragunObservation.N2 = rows[1];

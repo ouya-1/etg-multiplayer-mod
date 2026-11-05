@@ -301,6 +301,50 @@ if (actor == null) { …return; }
 整条链都以 `AIActor` 为载体。给幼龙造一条并行身份通道是架构改动，不是补个判空。
 按「严禁为理论上更稳私自膨胀代码」，本轮只登记事实，不动它。
 
+
+## 六点九、高级体全生命周期跑通（2026-11-05，`adv93-final-20261105a`）
+
+修完三处夹具缺陷后，第一次拿到**自洽的完整读数**：
+
+```
+host   N1 normalBodySeen=1 convertedBaby=1 advancedClip=body_idle samples=446
+host   N2 advancedSeen=1 oldBodyGone=1 crackChar=0.00 crackAmount=0.00 advancedIntroEnded=0
+host   N3 advancedDeathPresent=1 advancedAlive=0 deathClip=MISSING(field-absent) deathView=0
+host   N4 advancedRetired=1
+host   N5 hostSeen=1
+client N4 clientSeen=1 clientBodyOnFrames=425 clientChildrenParts=26
+client N5 clientBodySeen=1 clientRetired=1
+```
+
+**换体 → 在场 → 死亡 → 退役，两端都观测到了**（高级体 5199.6 血全程真实枪械伤害打到 0）。
+
+### 本轮修掉的第三、第四处夹具缺陷
+
+**③ 摘要与 teardown 赛跑，一行都不出。**
+观察协程要等 `observationSeconds` 到期才调 `SummarizeAdvancedDragun()`，
+但进程在 `postKillHold`(4s) 之后 teardown；把 `observationSeconds` 设成 900 时
+协程永远等不到，设成 300 时进程又在 295s 结束——两次都是零摘要。
+修法：接上 `BossFixtureObserverFinalize` 钩子，teardown 时必定产出一份（加
+`AdvSummaryEmitted` 保证只输出一次）。
+
+**④ `advancedAlive=1` 与 `advancedRetired=1` 自相矛盾。**
+`SampleAdvancedHost` 在 `boss == null`（已销毁）时只置 `advancedRetired`，
+`advancedAlive` 停在最后一次采样值 1。修法：已见过高级体时把它归零。
+
+### 仍然没有的
+
+- `deathClip=MISSING(field-absent)`：死亡瞬间的 animator 没被采到——
+  GameObject 销毁快于 0.5s 采样间隔，`deathClip` 只在该帧 `!Alive` 且 animator
+  可读时记录，两者同时成立的时间窗太窄。
+- `deathView=0`：高级体自己的死亡视图未观测到。
+- `advancedIntroEnded=0`：入场序列完成标记未置位。
+- 摘要采样点的 `crackChar/crackAmount` 是 0.00，但 fight 期实测到过
+  **crack=0.45 峰值**（见 `evidence-93/advanced-killed-20261105.json`），
+  不是常驻 0——那条读数没有被摘要采样点捕捉。
+
+⇒ **#93 票面仍 0/2**：票面要的「金化换体」与「独立死亡」两项，
+换体已证明、死亡表现仍缺 `deathClip`/`deathView` 这两条硬证据。
+
 ## 七、当前状态
 
 - #93 票面 `0/2` 不变。高级体的入场/死亡表现至今**一次都没观察到**。
