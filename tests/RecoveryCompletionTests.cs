@@ -36,6 +36,15 @@ namespace UnityEngine
         public Color(float r, float g, float b, float a) { this.r = r; this.g = g; this.b = b; this.a = a; }
         public static Color white { get { return new Color(1, 1, 1, 1); } }
     }
+    public struct Vector4 { public float x, y, z, w; }
+    public sealed class Material
+    {
+        public Color GetColor(string name) { return Color.white; }
+        public Vector4 GetVector(string name) { return new Vector4(); }
+    }
+    public sealed class Renderer { public bool enabled = true; public Material material = new Material(); }
+    public sealed class GameObject { public void SetLayerRecursively(int layer) { } }
+    public static class LayerMask { public static int NameToLayer(string name) { return 0; } }
     public static class Mathf
     {
         public static float Min(float a, float b) { return Math.Min(a, b); }
@@ -66,6 +75,24 @@ public enum PlayerInputState { NoInput, AllInput }
 public enum ColliderType { HitBox }
 public struct IntVector2 { public int x, y; }
 namespace Dungeonator { public sealed class RoomHandler { } }
+public enum PlayableCharacters { Pilot, Eevee }
+public enum CollisionLayer { EnemyHitBox, EnemyCollider }
+public static class CollisionMask
+{
+    public static int LayerToMask(params CollisionLayer[] layers) { return 1; }
+}
+public sealed class PhysicsEngine
+{
+    public static readonly PhysicsEngine Instance = new PhysicsEngine();
+    public void RegisterOverlappingGhostCollisionExceptions(SpeculativeRigidbody body) { }
+}
+public static class SpriteOutlineManager
+{
+    public enum OutlineType { NORMAL, EEVEE }
+    public static bool HasOutline(Sprite sprite) { return true; }
+    public static void AddOutlineToSprite(Sprite sprite, Color color, float offset, float cutoff, OutlineType type) { }
+    public static void ToggleOutlineRenderers(Sprite sprite, bool visible) { }
+}
 public sealed class HealthHaver : UnityEngine.Object
 {
     public PlayerController owner;
@@ -105,6 +132,9 @@ public sealed class SpeculativeRigidbody : UnityEngine.Object
     public delegate void MovementRestrictorDelegate(SpeculativeRigidbody body, IntVector2 previous,
         IntVector2 current, ref bool valid);
     public MovementRestrictorDelegate MovementRestrictor;
+    public bool enabled = true, CollideWithTileMap = true;
+    public void AddCollisionLayerIgnoreOverride(int mask) { }
+    public void RemoveCollisionLayerIgnoreOverride(int mask) { }
     public Vector2 GetUnitCenter(ColliderType type) { return Vector2.zero; }
     public bool collide = true;
     public Vector2 velocity;
@@ -134,6 +164,8 @@ public sealed class KnockbackDoer : UnityEngine.Object
 }
 public sealed class Sprite : UnityEngine.Object
 {
+    public GameObject gameObject = new GameObject();
+    public Renderer renderer = new Renderer();
     public Color tint = Color.white;
     public Color color
     {
@@ -153,18 +185,32 @@ public sealed class SpriteAnimator : UnityEngine.Object
     public void Play(string name) { CompletionNative.Run("animation-play", delegate { playing = true; }); }
     public void Stop() { CompletionNative.Run("animation-stop", delegate { playing = false; }); }
 }
+public sealed class PlayerInventory
+{
+    public Gun CurrentGun = new Gun(), CurrentSecondaryGun = new Gun();
+}
 public sealed class PlayerController : UnityEngine.Object
 {
-    public object inventory = new object(), carriedConsumables = new object();
+    public PlayerInventory inventory = new PlayerInventory();
+    public object carriedConsumables = new object();
     public HealthHaver healthHaver;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
-    public Gun CurrentGun = new Gun(), CurrentSecondaryGun = new Gun();
+    public Gun CurrentGun { get { return IsGhost ? null : inventory.CurrentGun; } }
+    public Gun CurrentSecondaryGun { get { return IsGhost ? null : inventory.CurrentSecondaryGun; } }
     public KnockbackDoer knockbackDoer = new KnockbackDoer();
     public Sprite sprite = new Sprite();
     public SpriteAnimator spriteAnimator = new SpriteAnimator();
     public UnityEngine.Object primaryHand = new UnityEngine.Object(), secondaryHand = new UnityEngine.Object();
     public int DeathsThisRun = 2;
     public bool ForceZeroHealthState, gunVisible = true, handsVisible = true;
+    public bool IsGhost, IsVisible = true, FlatColorOverridden, m_handlingQueuedAnimation;
+    public Color m_ghostChargedColor, m_ghostUnchargedColor, baseFlatColorOverride, outlineColor;
+    public PlayableCharacters characterIdentity;
+    public Vector2 knockbackComponent, immutableKnockbackComponent, ImpartedVelocity;
+    public void ChangeFlatColorOverride(Color color) { CompletionNative.Run("flat-color", delegate { }); }
+    public void ChangeSpecialShaderFlag(int flag, float value) { CompletionNative.Run("shader-flag", delegate { }); }
+    public void ToggleShadowVisiblity(bool value) { CompletionNative.Run("shadow", delegate { }); }
+    public void OnOverrideColorsChanged() { CompletionNative.Run("override-color", delegate { }); }
     public readonly HashSet<string> inputs = new HashSet<string>();
     public PlayerInputState input = PlayerInputState.AllInput;
     public PlayerController() { healthHaver = new HealthHaver { owner = this }; }
@@ -221,6 +267,13 @@ namespace EtgMultiplayer
         private float clientHostResumeDiagTimer, recoveryHandshakeRejectTimer, sinceLastRx, helloTimer;
         private long clientRecoveryRestores;
         private Vector2 localDownAnchor;
+        private float localGhostSpeed, ghostSavedShaderFlag;
+        private PlayerController ghostFormPlayer;
+        private Color ghostSavedChargedColor, ghostSavedUnchargedColor, ghostSavedFlatColor;
+        private static readonly Color GhostFormColor = new Color(0.65f, 0.65f, 0.65f, 1f);
+        private static readonly FieldInfo GhostChargedColorField = typeof(PlayerController).GetField("m_ghostChargedColor");
+        private static readonly FieldInfo GhostUnchargedColorField = typeof(PlayerController).GetField("m_ghostUnchargedColor");
+        private static readonly FieldInfo GhostQueuedAnimationField = typeof(PlayerController).GetField("m_handlingQueuedAnimation");
         private SpeculativeRigidbody ghostMovementBody;
         private Dungeonator.RoomHandler ghostDepartureRoom;
         private static bool IsPermanentSecretRoom(Dungeonator.RoomHandler room) { return false; }
@@ -322,7 +375,7 @@ namespace EtgMultiplayer
         private uint CheckpointLayoutHash() { return 99; }
         private void ProtectForRecovery() { }
         private CoopLife GetCoopLife(int slot) { return coopLives[slot]; }
-        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? anchor) { observations++; }
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? anchor, float speed) { observations++; }
         private void PersistClientRecovery() { persists++; }
         private void ReplayRecentDeathDescriptors() { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
@@ -373,6 +426,7 @@ namespace EtgMultiplayer
             {
                 p.coopLives[p.mySlot].downed = true;
                 p.coopLives[p.mySlot].revivedDeaths = 2;
+                p.coopLives[p.mySlot].ghostSpeed = 12f;
             }
             else if (mode == "revive" || mode == "robot" || mode == "already-alive" || mode == "armor-only")
             {
@@ -387,6 +441,8 @@ namespace EtgMultiplayer
                 player.gunVisible = player.handsVisible = false; player.knockbackDoer.immobile = true;
                 player.inputs.Add(CoopDownInput); player.inputs.Add(CoopResultsInput);
                 player.input = PlayerInputState.NoInput; player.spriteAnimator.playing = true;
+                player.IsGhost = true;
+                p.ghostFormPlayer = player;
                 if (mode == "robot") { player.ForceZeroHealthState = true; player.healthHaver.maximum = 0f; }
             }
         }
@@ -554,13 +610,15 @@ namespace EtgMultiplayer
                         if (route == "down")
                         {
                             Check(player.healthHaver.IsDead && player.healthHaver.PreventAllDamage
-                                && !player.specRigidbody.collide && !player.gunVisible && !player.handsVisible
-                                && player.knockbackDoer.immobile && player.inputs.Contains(CoopDownInput),
+                                && player.IsGhost && player.specRigidbody.collide && !player.gunVisible && !player.handsVisible
+                                && !player.knockbackDoer.immobile && !player.inputs.Contains(CoopDownInput)
+                                && p.localGhostSpeed == 12f && player.CurrentGun == null && player.inventory.CurrentGun != null,
                                 "Downed presentation or protection was incomplete.");
                         }
                         else if (route != "alive")
                         {
                             Check(!player.healthHaver.IsDead && !player.healthHaver.PreventAllDamage
+                                && !player.IsGhost
                                 && player.specRigidbody.collide && player.gunVisible && player.handsVisible
                                 && !player.knockbackDoer.immobile && player.input == PlayerInputState.AllInput
                                 && !player.inputs.Contains(CoopDownInput) && !player.inputs.Contains(CoopResultsInput)
@@ -644,9 +702,9 @@ namespace EtgMultiplayer
                     Check(p.localVitals.sequence == (noCore ? 1u : 2u), "Serial wrap produced a stale or zero sequence.");
                 });
             }
-            string[] downPoints = { "health", "armor", "set:etgm-down", "roll-stop", "gun-stop", "gun-render",
-                "hand-render", "damage-protection", "velocity", "collisions", "immobile", "color",
-                "clip-lookup", "animation-play", "clear:etgm-reconnect" };
+            string[] downPoints = { "health", "armor", "clear:etgm-down", "roll-stop", "gun-stop", "gun-render",
+                "hand-render", "damage-protection", "velocity", "collisions", "immobile",
+                "flat-color", "shader-flag", "shadow", "animation-stop", "input-state", "clear:etgm-reconnect" };
             string[] revivePoints = { "health", "armor", "vulnerability", "damage-protection", "clear:etgm-down",
                 "clear:etgm-results", "gun-render", "hand-render", "collisions", "velocity", "body-reinitialize",
                 "immobile", "color", "animation-stop", "input-state", "invulnerability", "clear:etgm-reconnect" };
@@ -729,7 +787,7 @@ namespace EtgMultiplayer
             Retire("player-destroyed", p => GameManager.Instance.PrimaryPlayer.destroyed = true);
             Retire("health", p => GameManager.Instance.PrimaryPlayer.healthHaver = new HealthHaver());
             Retire("health-destroyed", p => GameManager.Instance.PrimaryPlayer.healthHaver.destroyed = true);
-            Retire("inventory", p => GameManager.Instance.PrimaryPlayer.inventory = new object());
+            Retire("inventory", p => GameManager.Instance.PrimaryPlayer.inventory = new PlayerInventory());
             Retire("consumables", p => GameManager.Instance.PrimaryPlayer.carriedConsumables = new object());
             Retire("manager", p => GameManager.Instance = new GameManager {
                 PrimaryPlayer = GameManager.Instance.PrimaryPlayer, Dungeon = GameManager.Instance.Dungeon });
@@ -788,7 +846,7 @@ namespace EtgMultiplayer
             Retire("native-damage", p => GameManager.Instance.PrimaryPlayer.healthHaver.preventDamage = false);
             Retire("native-deaths", p => GameManager.Instance.PrimaryPlayer.DeathsThisRun++);
             Retire("native-force-zero", p => GameManager.Instance.PrimaryPlayer.ForceZeroHealthState = true);
-            foreach (string member in new[] { "specRigidbody", "CurrentGun", "CurrentSecondaryGun",
+            foreach (string member in new[] { "specRigidbody",
                 "knockbackDoer", "sprite", "spriteAnimator", "primaryHand", "secondaryHand" })
             {
                 string fieldName = member;
@@ -798,6 +856,14 @@ namespace EtgMultiplayer
                 });
                 Retire("destroyed-" + fieldName, p =>
                     ((UnityEngine.Object)typeof(PlayerController).GetField(fieldName).GetValue(GameManager.Instance.PrimaryPlayer)).destroyed = true);
+            }
+            foreach (string member in new[] { "CurrentGun", "CurrentSecondaryGun" })
+            {
+                string fieldName = member;
+                Retire("native-" + fieldName, p => typeof(PlayerInventory).GetField(fieldName)
+                    .SetValue(GameManager.Instance.PrimaryPlayer.inventory, new Gun()));
+                Retire("destroyed-" + fieldName, p => ((Gun)typeof(PlayerInventory).GetField(fieldName)
+                    .GetValue(GameManager.Instance.PrimaryPlayer.inventory)).destroyed = true);
             }
             foreach (FieldInfo field in typeof(PlayerVitals).GetFields(BindingFlags.Instance | BindingFlags.Public))
             {
@@ -843,7 +909,7 @@ namespace EtgMultiplayer
                 player.healthHaver.health = 0; player.healthHaver.preventDamage = false; player.inputs.Clear();
                 p.IsClient = false; p.ApplyLocalDowning(player, true);
                 Check(p.localDowned && p.localVitals.deaths == 3 && player.DeathsThisRun == 3
-                    && p.observations == 1 && !player.specRigidbody.collide && !player.gunVisible,
+                    && p.observations == 1 && player.IsGhost && player.specRigidbody.collide && !player.gunVisible,
                     "Ordinary downing changed behavior.");
                 p.RestoreCoopPlayer(true);
                 Check(!p.localDowned && p.coopProtectedPlayer == null && player.healthHaver.health == 1
