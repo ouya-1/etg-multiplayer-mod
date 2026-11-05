@@ -140,7 +140,7 @@
         "streams": 1,
         "partsMax": 9,
         "visibleMax": 4,
-        "particleMax": 3,
+        "particleMax": 0,
         "runningFrames": 300,
         "bodyFrames": 900,
         "zoomMax": 0.75,

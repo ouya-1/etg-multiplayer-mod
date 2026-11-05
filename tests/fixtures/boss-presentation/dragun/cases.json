@@ -72,7 +72,6 @@
         "streams>0",
         "partsMax>0",
         "visibleMax>0",
-        "particleMax>0",
         "childrenMax>0"
       ]
     },

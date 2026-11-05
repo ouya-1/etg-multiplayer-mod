@@ -103,11 +103,16 @@ def rules_intro(role, c):
     # Client-observable channels only: 0xBB (entrance lane) + 0xAD (children map). 0x70 body/running/zoom
     # are replayed for the Gull entrance only (UNCOVERED(product-gap:client-boss-intro-gull-only)); the
     # driver records them but never asserts them.
+    #
+    # `particleMax>0` is deliberately NOT a rule. The plain DraGun prefab has zero ParticleSystem
+    # components in its whole subtree (61 objects, UnityPy re-read) and no DraGunThirdEyeController; the
+    # three eye-exhaust systems exist only under AdvancedDraGun/GreenEye, which is #93's scope. Asserting
+    # it here would pin an impossible condition on this ticket. The `particleMax` cell is still emitted by
+    # the driver and stays readable in caseCells.intro (mirrored as thirdEyeParticleMax).
     return [
         rule("streams>0", num(c.get("streams"), 0) > 0),
         rule("partsMax>0", num(c.get("partsMax"), 0) > 0),
         rule("visibleMax>0", num(c.get("visibleMax"), 0) > 0),
-        rule("particleMax>0", num(c.get("particleMax"), 0) > 0),
         rule("childrenMax>0", num(c.get("childrenMax"), 0) > 0),
     ]
 
