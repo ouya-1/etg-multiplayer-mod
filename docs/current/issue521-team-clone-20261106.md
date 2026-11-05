@@ -1,0 +1,81 @@
+# Clone：全队倒地后保装备回起始路线
+
+2026-11-06，refs #521 / #6 / #7 / #12 / #14 / #486。基线 `cb449b38`，独立 `fix/521-team-clone`；实际产品 `d0154240` 已推并建 [PR526](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/526)（open、base=main、未合并），9产品路径173增10删，新Clone129行。主线151不改，本票177/0.177.0只是开放候选，未实机、未部署。最终编译、普通CLR75/0及独立STATIC成立；S1/S2有限接受2/3(+2)，R1未验，不是功能终验。
+
+## 大白话与裁定
+
+Clone不是原地拉起来：它保留背包，让整局从起始层重跑。原版只认识同一台电脑上的一名伙伴；联网每台电脑却只看见自己的原生玩家。照搬single会让一个先死的人自己改游标、回血并消耗道具，其他三人仍在旧世界，客机加载又会被主机权威挡住。
+
+采用 **A全局共享**：等连接队伍全灭，主机按席位升序选一个已触发Clone的玩家，只消耗他一件；其他玩家及多副本Clone保留。各端跑自己的原Clone效果，保各自装备、钱包、仍存在的属性修正和本局账，回主机本局的起始路线。持有者先倒地不重开、不消耗，可被救起；救起取消本次等待。没有Clone仍正常团队结算，客机先等主机明确终局，不自己抢失败。
+
+## 死亡与复活族矩阵（6项）
+
+| 机制 | 原版事实与多人假设 | 当前处置 |
+| --- | --- | --- |
+| 普通死亡/全灭 | `decompiled/PlayerController.cs:4458` 唯一partner；现役网络倒地替换Die | 已有Lifecycle及#486普通永久统计，保实现；本票只在全灭前接Clone，不重做结算 |
+| 倒地救援/坑复位 | `PlayerController.cs:2495` 原coop复活；网络已有3秒救援与#413坑复位 | 复用现役本体退出；Clone不套普通1HP/2甲/2秒恢复，不声称真实坑样本 |
+| Clone | `ExtraLifeItem.cs:73` OnPreDeath；`PlayerController.cs:3872` 唯一伙伴等待、`:3897`世界倒转 | 本票A真实实现；全灭、多个持有者/副本只选一件是新规则 |
+| Pig/圣君坎 | `PlayerController.cs:5052` 真死亡演出中的救回，不全在OnPreDeath | #486明确未验；Clone原Pig前置保留，完整网络救回单列，不用本票证明 |
+| Gun Soul/篝火 | `ExtraLifeItem.cs:14/:130` 全进程篝火与世界reset | 保原Clone资格前置，不把同步一个静态字段说成完整多人规则；待独立判定 |
+| 幽灵/换层/重连 | 原local两人体制；网络同体ghost与固定尸体 | #501/PR507另会话已有实际开放候选，未合并、不改其验收；本票基线仍现役down |
+
+矩阵是覆盖索引，不是完成率；本轮一票A1/B0/C0/D0。不以“原样同步仍缺规则”名义开纯副本缺失票。
+
+## 八项判定与事实源
+
+1. **原行为**：wiki [Clone raw](https://enterthegungeon.wiki.gg/wiki/Clone?action=raw)及Reader HTTP200，说明满血保装备回起始层、Shortcut回其起始层、Robot6甲、Pig/Gun Soul先救。`decompiled/ExtraLifeItem.cs:41/:73/:109` 每件OnPreDeath注册/前置/CLONE直接return；`PlayerController.cs:3872/:3897/:3931/:3986` 等唯一伙伴、完整效果、每效果移一件、最后回血。
+2. **单人假设**：本进程single/唯一GetOtherPlayer不等于网络全队；只能有一个世界目的地，不能让各持有者独立倒转。
+3. **破坏点**：先死的客机可本地回血、SetNextLevelIndex并消耗，实际DelayedLoad被guard挡下；主机先死可拖仍存活队友回层。现役全灭与自动RosterAllDead直接结算，不会选Clone。普通楼层携带是1HP/至少2甲，不能替原满血。
+4. **候选代价**：A等全灭/主机选一人，代价是waiting与选中slot进入现役消息及升协议；A任一先死立即拖全队背离local coop；B原地普通复活删除Clone核心。选A，不以D禁用省代码。
+5. **推荐理由**：世界倒转只能共享裁决，消费仍属于选中玩家；最小确定选择不依赖死亡上行包谁先到，不把四人奖励改成四份库存。
+6. **影响面**：Clone partial和Lifecycle/Vitals/Floors/BossRush/Checkpoint/Scoreboard/Protocol/Mod，共9产品路径。只四个MoveNext call替换，无新增消息族/通用保存框架/哈希回执/try-catch；完整native数值、等待、fade、UI、状态/returnteleporter程序保留。
+7. **静态判据**：waiting随down同份vitals进入原sequence更新；ReadVitalsCore单次校验合法0/1/3。真实全灭两入口先主机选，再现役floor/checkpoint；初CheckpointPrepare本体退出在ProtectForRecovery前，避免把倒地免伤true保存到恢复保护。完整原效果尾结束才quiet/capture/follow；描述符same generation重传不再执行，本次消费先于保存库存。
+8. **待实机**：正常双端/四端自然倒地/救起、多持有者和多副本、无Clone失败；各端真实满血/Robot6甲/状态与输入、库存/本局账；普通/Shortcut/BossRush实际加载、generation快照/readiness、检查点续局分开验。Pig/Gun Soul完整网络救回、原生Hive/坑/特殊模式等没有本轮证据，R1不勾。
+
+### 多Clone：纠正初稿的事实过推
+
+单条HandleCloneEffect只移一件，不等于一次死亡只启动一条。各Clone被动各注册OnPreDeath，`HealthHaver.cs:867` 调整组delegate后才在`:872`检查回血；内部没有“已经回血就跳过”判断，多件可能各启动协程并各移一件。wiki的全消耗说明不能凭单协程片段判矛盾。本票**主动选择全队全灭只消费一件**，不是原程序天然一次。`RemovePassiveItem:5588`按ID找首项后`:5601`实际移一个列表/销毁/重算，dock未实测，不把UI猜测当列表缺证。
+
+### 真实资源（只读）
+
+`EtG_Data/StreamingAssets/Assets/brave_resources_001`，ExtraLifeItem pathID `-5540137671338956894`，GameObject NextQuarter；PickupObjectDatabase `6081573529375381590` 的824项中Objects[311]同指。Clone id311，mode2/CLONE、consumedOnUse1、PersistsOnDeath0、CanBeDropped1、passiveStatModifiers空。名称key为`#CLONE_ENCNAME`，sprite `clone_002`。Gun Soul id489/mode1不是Clone。UnityPy只内存读，不输出游戏资源/程序集或写存档。
+
+### 原IL接点（只读Cecil）
+
+`PlayerController.HandleCloneEffect`工厂只new `<HandleCloneEffect>c__Iterator6`并赋本人后ret。MoveNext无异常区域；SetNextLevelIndex在IL_014D、DelayedBossrush IL_016C、DelayedNext IL_0180、RemovePassiveItem IL_0220，各一处。替同栈签名静态桥，不删原指令或分支，其他call不变；原FullHeal、Robot6、.5秒与1秒等待仍原体。只读安装0Harmony的EnumeratorMoveNext可从工厂newobj解析iterator，不执行Harmony装配或native体。
+
+## 产品接线
+
+- `src/EtgMultiplayerClone.cs:16` 前缀只记本人等待；`:24` 主机按连接slot升序选待触发，资格来自原ExtraLifeItem前置；`:40` IEnumerator wrapper去本轮down并推进完整原Clone效果，最后再清pending。
+- `src/EtgMultiplayerLifecycle.cs:151` 安装原入口/MoveNext；`:443` 客机未接主机settlement不自行冻结，host先Clone；普通RestoreCoopPlayer取消waiting，session reset清本票状态。原health死亡仍正常发生，没有先加血阻Die制造通过。
+- `src/EtgMultiplayerVitals.cs:260` down+waiting同份flags；`:512` 单次边界校验0/1/3，其余位/仅waiting拒绝，内部仍PlayerVitals类型流转。
+- `src/EtgMultiplayerClone.cs:83` 两Delayed bridge在原_CR置loading之前开启**既有**checkpoint。否则客机LocalVitalsReady会停上行，检查点与生命状态都卡在旧down。普通/Shortcut按原DescribeNativeDestination，BossRush按NativeNextFloor+1与原BossRushRoutes；target1后的cursor2是Castle不是第二段。**SuperBossRush有意映射**：原Clone只对BOSSRUSH分派rush，Super原会走DelayedNext；候选将Super转真实rush路线以保模式/flow，不声称原Clone dispatch完全不变。此模式的实际加载仍R1未验。
+- `src/EtgMultiplayerCheckpointTransfer.cs:99` 仅控制Prepare/Capture header72=selectedslot+1，0无Clone；`:296` 初Prepare先本体准备，再原protection，snapshot等完整尾回血。原上传/恢复digest布局和blob不变，Clone事件不持久编码，不会续局再耗；保存失败沿原CompleteCheckpointBarrier(false)继续加载，不清标后伪装成功或二次选Clone。
+- `src/EtgMultiplayerFloors.cs:264` descriptor cloneSlot搭原byte5；Describe/Begin/Build/Accept携主机事件、边界校验≤4。客户端按samegen只执行一次、本地准备/普通carry，实际follow仍原generation/readiness门，不私自设置已ready；自动结算加载期不抢失败。
+
+退出本体只用RestoreCoopPlayer(false)去本轮down键与恢复原collisions/savedDamage，不套普通1HP/2甲/2秒，也不清永久Curse/ownerless表。原spinfall/fallspawn `PlayerController.cs:5786/:5835`会清queuedAnimation并恢复AllInput，不强开原输入。完整角色/衣装/机器人/坑实际画面仍待原生。
+
+## 已跑验证与当前边界
+
+合法构建入口仅PR417 `c9be5d38` 的 `tools/build_review_candidate.ps1`，明确SourceDirectory本票src；最终d0154240先PlanOnly再full：390源码、63PNG、18引用，两个exit0，full0错误/73既有警告，compiler EXITED/drained。index/每待推commit安全检查通过，主题tip与PR526 head实际回核一致；没有推main。无RetainCandidate，scratch/DLL工具自清；最小结果：
+
+- `%TEMP%/etgm521-final-plan-30410bafff744dc68aa16999746e3490/result.json`
+- `%TEMP%/etgm521-final-build-7c22e47f6c8e4d6bb86231d7983c62e8/result.json`
+
+r1/r2各Plan/full也合格但不是最终完整wrapper/门形态，不冒充最后资格或复写旧结果。Cecil是只读原接点，不是执行原生。正式插件、游戏、Steam、Unity/Wwise方法体、存档/配置/资源没有本轮操作。主树#456新原生结果保留，不把它当本票测试。
+
+### 普通CLR与独立复核
+
+`tests/test_clone.ps1:1` 明确SourceDirectory为候选仓库根，缺源直接失败，不暗切main；Roslyn抽10个真实方法（CoopSlotConnected/IsCoopDown/CoopTeamWiped/RestoreCoopPlayer/RequestNativeGameOver、ReadVitalsCore、DescribeNativeDestination/BuildFloorDescriptor、BuildCheckpointPacket/IsCompleteCheckpointPacket），另编完整Clone产品与BossRushRoutes。`tests/CloneTests.cs:1` 的native IEnumerator、FullHeal/Robot6、Unity/本体恢复副作用、外层checkpoint/transport和synthetic IL均明确fake；不是运行游戏方法体。每case重新配置本人Primary/本机slot与remote life，不把四body放同一原生进程。
+
+独立执行一次，entry/compile/test均exit0，实际 **75/0**（70个规则/codec/桥与5个合成IL形状），13条fake未使用字段警告；结果 `%TEMP%/etgm521-clr-67f81fcc03de4b5ea40f9ebeef469938/result.json`。主代理回读result/compile.log/test.log，error=null，清理REMOVED_GENERATED_ONLY；投影源、fixture复制、Clone/Routes复制与EXE已删，只有轻量三个文件。覆盖实际waiting入口、原全队predicate/4席选择、timeout/recovery名单、client不抢失败、选中只移一件、同gen重复prepare、完整tail pending、普通救起取消、无Clone正常终局、普通/Shortcut/rush目的地桥、flags0/1/3及控制slot/digest区；外层Checkpoint barrier/FloorAccept/readiness是独立源码审查，**不是这75项的运行证据**。未做旧版本运行红绿，不把缺符号编译失败当旧产品反例。
+
+编辑worker初稿过宽抽取不可运行，未当验收；曾在不存在的CheckpointPlayer抽取阶段退出，compile/test未执行，结果 `%TEMP%/etgm-521-clone-b6141e69d0b24b52926387d6a3f931c9/result.json` 为INCOMPLETE。其清理曾被环境策略拒绝，不换方式重试；主代理接管精简成388行fake/真实投影入口后由另一独立执行者跑最终75/0，旧失败不改写。
+
+独立STATIC核当前d015候选接受S1/S2接线：完整原尾等待、client初Prepare在protection前、真正加载前checkpoint、选中本机只消费、消息单边界与samegen一次；R1缺证不据此拦静态PR，也不刷绿游戏。此前两误报已撤回：cursor2不是第二段；CompleteCheckpointBarrier(false)是**取消保存但继续原加载**，不是撤销Clone。不得据此清slot/二次消耗或造备用路径。多Clone“单协程一件”过推已纠正；Super有意映射明确列R1。
+
+## 清理与接续
+
+新自有候选/测试树checkout前排除local/assets/build/decompiled/.codegraph；新TEMP事前声明，不把历史untracked暂存。最终轻量result保留，r1/r2重复结果、API请求草稿和测试副本在本轮结束核绝对边界/祖先重解析/所有权/活跃消费者/真实依赖后清理。worker失败TEMP已发生保护拒绝，**不把失败结果仍在解释成再次删除授权**；旧#517/#510/#500/#493及更早拒绝同样永不重试，不绕local prune旧门。尚未执行的收尾不写已清理。
+
+未用WINDOW，无双端采样或N/T。Goal继续active；Clone一票的源码/编译不代表死亡族/全同步完成。此前#457/PR461、#458/PR462、#488/PR490、#493/PR497、#500/PR503、#510/PR511、#517/PR518均有真实产品代码，保有限验收，不再以文档代实现。
