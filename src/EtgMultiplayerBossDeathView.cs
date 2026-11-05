@@ -177,9 +177,13 @@ namespace EtgMultiplayer
             //   owned=1 restored=0 manual=1 → 还原成 false 后又被别人锁上，正常
             //   owned=0                     → 守卫没进，`savedManual` 被丢弃；锁在不在别人手上，
             //                                 这一行本身证明不了，要看下游有没有租约/暂停接手的证据
-            // 注意本方法有两条调用方：`TickBossDeathView` 的正常结束，以及 `ClearBossState`
-            // （`EtgMultiplayerBosses.cs` 的会话/换层清理）。**后者打出 `restored=1 manual=1`
-            // 才是确定的失败形态**——Boss 战早已结束、场景正在拆，镜头却还是手动、没人接手。
+            // 注意本方法有两条调用方，**两条**的 `restored=1 manual=1` 都是散锁：
+            // ① `ClearBossState`（`EtgMultiplayerBosses.cs` 的会话/换层清理）—— 最易读的形态：
+            //    Boss 战早已结束、场景正在拆，镜头却还是手动没人接手。它先调本方法再调
+            //    `EndClientBossIntro`，此刻租约是唯一的其他候选持有者且本帧已释放过，
+            //    所以这一处的读数没有歧义。
+            // ② `TickBossDeathView` 自己的早退（换房 / `IsBossIntro` / 视图超时）—— 同样会散锁，
+            //    只不过发生在演出中途，不如 ① 好读。**不要**把 ① 的结论反过来当成「别处无害」。
             LogBoth("BOSS-DEATH-VIEW release owned=" + (owned ? 1 : 0)
                 + " restored=" + (bossDeathSavedManual ? 1 : 0)
                 + " manual=" + (bossDeathCamera != null && bossDeathCamera.ManualControl ? 1 : 0));

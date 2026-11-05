@@ -1670,16 +1670,17 @@ namespace EtgMultiplayer
             // 入场接管期间不还锁。
             //
             // `want` 里有 `!clientBossIntro`，但那是「我该不该持有」的判据，不是「这把锁现在归谁」。
-            // `BeginClientBossIntro`（本文件 `:1546`）会自己 `SetManualControl(true)` 并把机位写到
-            // `:832`——与租约在 `:1663` 写的是**同一个表达式、同一份主机读数**
-            // （`running.camera.ToVector3ZUp(-10f)`）。所以入场拿到锁的下一帧，`want` 因
-            // `!clientBossIntro` 变假走到这里，而位置恰好相等 ⇒ 旧代码会把入场刚拿到的锁还回去
-            // （`SetManualControl(false)` + `StartTrackingPlayer()`）；`Begin` 开头的
+            // `BeginClientBossIntro` 会自己 `SetManualControl(true)`，并把机位写成
+            // `running.camera.ToVector3ZUp(-10f)` —— 与本函数 `want` 分支里写的是**同一个表达式、
+            // 同一份主机读数**。所以入场拿到锁的下一帧，`want` 因 `!clientBossIntro` 变假走到这里，
+            // 而位置恰好相等 ⇒ 旧代码会把入场刚拿到的锁还回去
+            // （`SetManualControl(false)` + `StartTrackingPlayer()`）；`BeginClientBossIntro` 开头的
             // `if (clientBossIntro) return;` 让它无法重取，整段入场演出镜头都在跟玩家。
             //
-            // 入场自己的 `EndClientBossIntro`（`:1612-1617`）负责还锁，所以这里只需清掉本端状态。
+            // 入场自己的 `EndClientBossIntro` 负责还锁，所以这里只需清掉本端状态。
             // 位置判据保留：锁已被死亡演出之类改过时同样不该动（与
             // `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
+            // 本节引方法名不引行号：行号会随无关改动漂移，已经因此错过一次。
             if (clientBossIntro) return;
             if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
             {
