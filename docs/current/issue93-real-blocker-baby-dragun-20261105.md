@@ -515,6 +515,26 @@ variant，其余是「相关实现/证据分层/独立验收」等公共段）�
 > **但派生窗口已在写证据后按逐轮清理删除，无法用修好的量具重算**——上表读数
 > （尤其③的 PASS）不得当作已验收结论。下次开窗必须用修好的量具重测。
 
+### 八之二、用修好的量具重测（2026-11-05，`adv93-perf2-20261105a`）
+
+| # | 判据 | 重测结果 |
+| --- | --- | --- |
+| ① | 帧率跌幅 > 20% 即不过 | **PASS**：客机 p95 19.96→20.60（+3.21%）、主机 17.64→18.20（+3.17%）；帧表 `closeReason=probe-close`、`rows=23418`，采集完整 |
+| ② | `enemyStates`/`companionProxies` 退役后回落 | **UNVERIFIED**（结构性不可观测，见下） |
+| ③ | 无重复 NRE / `BP93-` 刷屏 | **PASS**：两端 NRE=0；主机 BP93=2、客机 0 |
+| ④ | 弹幕数量与原生一致 | **MISSING**：`ETGM_PERF_AB` 不是 boss 弹幕计数 |
+
+**② 为什么是结构性不可观测**：`TickEnemyGhosts` 在 `enemyStates.Count == 0` 时
+**先 return 再打点**（`src/EtgMultiplayerMod.cs:4291`），而 `COMPANION:` 行在全零时
+也被静默（`src/EtgMultiplayerCompanions.cs:2459-2462`）。也就是说「计数降到 0」
+这个要判定的状态，恰好是两条日志都不打的状态。要测它必须先补一条"降空"打点——
+那是新的量具，不是本轮能顺手加的修复。
+
+本窗同时第四次独立复现完整生命周期（`advancedIntroEnded=1`、`deathClip=death`、
+`deathView=1`、客机 15047 帧、两端 `problem=-`）。
+
+证据：`docs/current/evidence-93/go93p-perf2-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期
