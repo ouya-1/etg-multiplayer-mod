@@ -301,6 +301,37 @@ if (actor == null) { …return; }
 整条链都以 `AIActor` 为载体。给幼龙造一条并行身份通道是架构改动，不是补个判空。
 按「严禁为理论上更稳私自膨胀代码」，本轮只登记事实，不动它。
 
+### 六点八之一：为什么不能改走同伴通道（本轮追加核实）
+
+2026-11-05 又核了一遍，确认幼龙在合体后**两条既有通道都不覆盖**：
+
+- **`player.orbitals`**：`BabyDragunController.BecomeEnemy`（`decompiled/BabyDragunController.cs:205-213`）
+  在 `if (IsEnemy) return;` 与 `GetComponent<PlayerOrbital>()` 之后，第一个动作就是
+  `:212` `component.DecoupleBabyDragun()`；后者在 `decompiled/PlayerOrbital.cs:187`
+  `m_owner.orbitals.Remove(this)` 并 `:193` `Object.Destroy(this)`。所以合体当帧它就离开了环绕体枚举。
+  **注意 `Destroy(this)` 销毁的只是 `PlayerOrbital` 组件，不是 GameObject**——
+  同一个方法接着在 `:219/:228/:231` 继续操作这具对象并启用 `AIBulletBank`/`BehaviorSpeculator`；
+  原生 `DraGunController.cs:518-521` 后来还能 `FindObjectOfType<BabyDragunController>()` 找到并销毁它。
+- **`player.companions`**：`List<AIActor>`（`decompiled/PlayerController.cs:183`），
+  全库只有 `CompanionController.cs:152` 一处 `owner.companions.Add(base.aiActor)`
+  ——幼龙没有 `AIActor`，也从不经过 `CompanionController`。
+
+另核了三处可能藏它的注册表，都不含它：`StaticReferenceManager.AllEnemies` 是
+`List<AIActor>`（`:14`）；房间的 `activeEnemies` 同样是 `List<AIActor>`
+（`decompiled/Dungeonator/RoomHandler.cs:209`，`GetActiveEnemies` 在 `:3931-3942`
+只是把它原样返回或过滤）；`AllHealthHavers` 是 `List<HealthHaver>`——而 UnityPy 直读
+`brave_resources_001` 证实 `BabyDragunFollower` 的组件只有
+`Transform / SpeculativeRigidbody / BabyDragunController / PlayerOrbital / AIBulletBank /
+BehaviorSpeculator`，**没有 `HealthHaver`，也没有 `AIActor`**（2026-11-05 实读）。
+
+⇒ 合体后它是一具**只存在于场景里、不属于任何玩家列表**的 `MonoBehaviour`。
+这条缺口不是「再调一次 `RegisterConvertedBabyEnemy`」能补的，
+而是要给它一条不以 `AIActor` 为载体的同步通道。
+
+PREREG 的 `P1`（`docs/current/issue93-advanced-dragun-prereg.md`）对这个情形写死的退路是
+**「停手报 sisyphus：② 需要独立『关联体』通道（新协议位），不在本票静默降级」**。
+本轮遵守该条：不新建协议位、不把幼龙塞进 `enemyStates`。
+
 
 ## 六点九、高级体全生命周期跑通（2026-11-05，`adv93-final-20261105a`）
 
