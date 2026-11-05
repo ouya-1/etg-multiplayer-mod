@@ -68,6 +68,13 @@ public sealed partial class RealPlayProbe
             + (room == null || room.area == null ? "no-room" : room.GetRoomName())
             + " bossGuid=" + BossFixtureRegistrationIdentity.bossGuid
             + " targetFloor=" + BossFixtureRegistrationIdentity.targetFloor);
+        // #93：换体链没有旁路 —— `DraGunController` 每 1s 找一次 `BabyDragunController`，
+        // 找到才置 `HasConvertedBaby = true`，`MaybeConvertToGold` 也只在它成立时才起协程
+        // （`decompiled/DraGunController.cs:249-261`、`:407-415`）。场上有幼龙才可能换体，
+        // 没有则换体永不发生、高级体的一切表现无从判定。本观察在 gather/入场之前启动
+        // （`tests/RealPlayBossPresentationFixture.cs`），所以在这里交付幼龙来得及。
+        // 只在 A 端交付：客机交付会多出一具它自己的幼龙，破坏双端对照。
+        if (role == "A") AdvGrantBabyDragun(room);
         float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
         float next = 0f;
         while (Time.realtimeSinceStartup < limit)
@@ -77,6 +84,38 @@ public sealed partial class RealPlayProbe
         }
         SampleAdvancedDragun(room, "final");
         SummarizeAdvancedDragun();
+    }
+
+    // #93：幼龙道具（`BabyDragunItem`）的 id。取自真实 prefab 的
+    // `GungeonEggItem.BabyDragunItemId` 字段（UnityPy 直读
+    // `EtG_Data/StreamingAssets/Assets/brave_resources_001`，实测值 735），
+    // 不是按名字猜的。交付后由原生 `PlayerOrbital` 自行生成
+    // `BabyDragunController`，再被 `DraGunController` 找到并转换。
+    private const int AdvBabyDragunItemId = 735;
+
+    private void AdvGrantBabyDragun(RoomHandler room)
+    {
+        try
+        {
+            if (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null)
+            {
+                BossFixtureLogBoth("ADVDRAGUN-BABY grant=skipped reason=no-primary-player");
+                return;
+            }
+            PickupObject item = PickupObjectDatabase.GetById(AdvBabyDragunItemId);
+            if (item == null)
+            {
+                BossFixtureLogBoth("ADVDRAGUN-BABY grant=failed reason=no-such-item id=" + AdvBabyDragunItemId);
+                return;
+            }
+            item.Pickup(GameManager.Instance.PrimaryPlayer);
+            BossFixtureLogBoth("ADVDRAGUN-BABY grant=ok id=" + AdvBabyDragunItemId
+                + " prefab=" + item.name + " type=" + item.GetType().Name);
+        }
+        catch (Exception error)
+        {
+            BossFixtureLogBoth("ADVDRAGUN-BABY grant=failed " + error.GetType().Name + ": " + error.Message);
+        }
     }
 
     internal void SampleAdvancedDragun(RoomHandler room, string phase)

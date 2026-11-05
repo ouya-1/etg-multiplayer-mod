@@ -111,3 +111,59 @@ TimeInFireToHatch  = 4.0
   高级体的入场/死亡表现一次都没观察到。
 - 不据此声称「#93 不可做」——资产已定位，阻塞是夹具能力，不是产品能力或资源缺失。
 - #93 票面 `0/2` 保持不变。
+
+## 六、夹具改动与首次原生验证（2026-11-05 追加）
+
+### 6.1 改动
+
+`tests/fixtures/boss-presentation-advanced-dragun-room/RealPlayBossPresentationAdvancedDragun.cs`：
+
+- 新增 `AdvBabyDragunItemId = 735`（取自真实 prefab 的 `GungeonEggItem.BabyDragunItemId`）；
+- 新增 `AdvGrantBabyDragun(room)`，用 `PickupObjectDatabase.GetById(735).Pickup(PrimaryPlayer)` 交付；
+- 在 `ObserveAdvancedDragunPresentation` 开头、**只在 A 端**调用
+  （观察协程在 gather/入场之前启动，所以来得及；客机交付会多出一具自己的幼龙，破坏双端对照）。
+
+编译：`COMPILE_ONLY_DIAGNOSTICS=errors=0 warnings=159`。
+
+### 6.2 首次原生验证：`adv93-baby-20261105a`
+
+```
+ADVDRAGUN-BABY grant=ok id=735 prefab=BabyDragunItem type=PlayerOrbitalItem
+ADVDRAGUN-HOST phase=fight advanced=0 convertedBaby=1
+BP93-BABY: converted baby carries no AIActor; enemy replica not registered (itemId 735)
+```
+
+**两条成立**：幼龙交付成功；`convertedBaby=1` 证明原生
+`BabyDragunController.BecomeEnemy` 真的被调用了。
+
+**一条不成立**：`advanced=0`——换体没发生。原因不是换体失败，而是**枪龙没打到近死**
+（窗口只采到 2 个 fight 采样点，`MaybeConvertToGold` 的触发条件从未到达）。
+这是夹具时长/战斗推进问题，不是产品缺陷。
+
+### 6.3 顺带暴露的一处真实产品缺陷
+
+```
+BP93-BABY: converted baby carries no AIActor; enemy replica not registered (itemId 735)
+```
+
+`RegisterConvertedBabyEnemy`（`src/EtgMultiplayerCompanions.cs:1022-1023`）先
+`baby.GetComponent<AIActor>()`，再 `GetComponentInParent<AIActor>()`，两个都拿不到就返回。
+
+**但原生 `BabyDragunController` 从来不创建 `AIActor`**——`decompiled/BabyDragunController.cs`
+全文没有 `AIActor` 引用、也没有 `AddComponent`；它靠 `AIBulletBank` + `SpeculativeRigidbody`
+独立作战。⇒ 那两行查找**永远为 null**，`companionBabyEnemiesRegistered` 永远是 0，
+**幼龙合体后的敌人复制体从未被登记过一次**。
+
+这不是补个空判断能修的：`enemyStates` / `ObserveEnemyShooter` / `BuildEnemyDefinition`
+整条链都以 `AIActor` 为载体。要让幼龙被复制，得先回答「一具不是 `AIActor` 的敌人如何进入
+`enemyStates`」——那是架构级问题，不是本次能做的小修。
+
+**本轮不修它**，如实登记。
+
+## 七、当前状态
+
+- #93 票面 `0/2` 不变。高级体的入场/死亡表现至今**一次都没观察到**。
+- 换体链已推进到第 2 步（幼龙在场且被原生转换），卡在第 3 步（枪龙没到近死）。
+- 下一步二选一，都需要单独评估：
+  1. 让夹具把枪龙打到近死（延长窗口 / 调整战斗推进），才能验证换体本身；
+  2. 先解决 6.3 的架构问题，否则即使换体成功，幼龙这一具在客机也仍然不可见。
