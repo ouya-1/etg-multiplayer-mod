@@ -82,3 +82,5 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 本轮执行偏差：借用此树的FF工作者误用本树旧构建入口，生成`local/issue4-20261105-212414544-02ccb2ba/result.json`。已停止并核仅私有编译、临时DLL已删、无共享build/插件/存档配置写入记录；该旧398源结果不计验收，报告不入Git、不绕local prune。实际FF源码和测试已迁入父#457，本树通过正常merge取得，不残留借用差异。正式本轮编译只采用上述PR417纯TEMP171结果。
 
 本轮最终API payload `%TEMP%/etgm-457-delivery-20261105-7d093416`已完成Issue/PR回读；核路径/无重解析/所有者/无消费者后，一次删除请求在CreateProcess前被拒，未删、不重试。父候选与本票结果保留服务端和轻量专题，清理受阻不改本票2/3（+0）。
+
+当前174交付回读后，本轮7份非秘密API请求payload及独占目录已核TEMP绝对路径、祖先无重解析、当前owner及无消费者后删除成功；新Adrenaline/角标/PR417生成物此前自清。以上旧拒绝目录未动，两原PR仍open/unmerged、topic/PR head一致，不因清理增加验收项。
