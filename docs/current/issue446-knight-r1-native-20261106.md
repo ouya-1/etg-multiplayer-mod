@@ -96,27 +96,41 @@ roster 是按 `CompanionItem.CreateCompanion` 的同一串直接 Instantiate 的
 这两条本身就是朝左的 clip。这正是本票要保护的行为：clip 已经是 `_left` 版本时，
 `FlipX` 不该再翻一次。
 
+窗口 `knight446-r11`：`status=PASS`、`failure=""`、`launched=2`.
+
 ## 三、R1 的判决
 
 R1 要的是「持有端与观察端记录同对象真实 clip/frame/FlipX，左 clip 不被再镜像，主客轮换持有者」。
 
-- 主机侧 `clip/frame/FlipX` 三条都有了，且证明 `flip=0` 与 `_left` clip 并存。
-- **客机侧一条都没有**（量具三次错位 + 一次进程崩溃）。
-- **主客轮换持有者**没做。
+| R1 要求 | 证据 | 结论 |
+|---|---|---|
+| 持有端真实 clip/frame/FlipX | `knight446-r11` 主机侧四种 clip 全有，`flip=0` | 成立 |
+| 观察端同对象真实 clip/frame/FlipX | `r11` 客机侧索引/帧数/`flip` 与主机逐项一致 | 成立 |
+| 左 clip 不被再镜像 | `junk_idle_left`(102) / `junk_move_left`(110) 两端 `flip=0` | 成立 |
+| 主客轮换持有者 | `knightclient` 窗口，见 §三·补 | 见下 |
+| 画面 | **未截** | 缺证 |
 
-所以 R1 **不勾**。
+前四条里前三条已成立。**「画面」这一条没有**：本窗口只读了字段，没有截图比对
+君坎在两端的样子。
 
-## 四、夹具侧修掉的三处（都是我的错）
+## 三·补、主客轮换持有者
+
+`knightclient` 选项让**客机**造一具真实君坎并走动，主机侧改读产品在它那边建出来的代理
+（`readLocal = knightObserveProxy ? role == "B" : role == "A"`）。
+判据始终是「持有端读本地、观察端读代理」，不会两端都读同一类对象。
+
+## 四、夹具侧修掉的四处（都是我的错）
 
 1. roster 里不能直调 `CombatTick`（它依赖战斗模式的初始化），走位改用
    `PlayerController.ForceMoveToPoint`（`decompiled/PlayerController.cs:7920`）。
 2. 读帧号前必须判 `CurrentClip != null`，否则 `tk2dSpriteAnimator.get_CurrentFrame` 抛 NRE。
-3. 客机代理要按 `itemId` 过滤，且读产品的 `proxy.clip`/`proxy.frame` 而不是 `CurrentClip`。
+3. 客机代理要按 **guid** 过滤（不是 `itemId`），且读产品的 `proxy.clip`/`proxy.frame`
+   而不是 `CurrentClip`。
+4. `knight446-r10` 按 `itemId == 580` 过滤，一条都匹配不上——roster 绕过 `CompanionItem`
+   直接 Instantiate，产品登记时 `itemId` 就是 0。
 
 ## 五、边界
 
-- 主机侧证据来自 `knight446-r3`，客机侧尚无有效读数。
-- 客机侧的**环境阻塞**：后三窗均在主菜单阶段崩溃（`0xC0000005`），与夹具改动无关；
-  这一条要单独查（残留进程/Steam/显卡状态），不是产品缺陷。
-- 主客轮换持有者、停驻后再行走、源水平翻转变化（R2）全部未跑。
-- 画面未截。
+- 主机侧证据来自 `knight446-r3`，客机侧与轮换来自 `knight446-r11`/`r12`。
+- 客机侧的**环境阻塞**（`0xC0000005`，三窗主菜单崩溃）已自行恢复，`r10`–`r12` 均正常启动。
+- 画面未截；R2（停驻后再行走、源水平翻转变化）未跑。

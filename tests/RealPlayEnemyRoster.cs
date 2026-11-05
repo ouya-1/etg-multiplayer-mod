@@ -2742,9 +2742,12 @@ public sealed partial class RealPlayProbe
     private void EnemyRosterKnightSample(int index)
     {
         string row;
-        // 轮换窗口（`knightclient`）：客机持君坎、主机观察产品在它那边建出来的代理，
-        // 所以主机侧必须走**代理**那条读法，不能读自己本地那具（那一具根本不存在）。
-        if (role == "A" && !knightObserveProxy)
+        // 两种窗口两种读法：
+        //   · 默认（主机持）：主机读自己本地那具 `knightCompanion`，客机读产品代理；
+        //   · 轮换（`knightclient`，客机持）：客机读自己本地那具，主机读产品代理。
+        // 判据全是「持有端读本地、观察端读代理」，不会两端都读同一类对象。
+        bool readLocal = knightObserveProxy ? role == "B" : role == "A";
+        if (readLocal)
         {
             if (knightCompanion == null) return;
             AIActor actor = knightCompanion.aiActor;
