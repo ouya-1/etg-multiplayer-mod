@@ -1,6 +1,6 @@
 # #459 挑战揭示：B，最小开放候选
 
-基线 `5c6e46be`，协议151。refs #459；关联 #8/#14/#420，挑战房生命周期另归 #457，不把缺少随机组同步算成本票完成。族矩阵位于 `fix/457-challenge-room-semantics` 分支的 `docs/current/challenge-modifier-semantics-20261105.md`。
+基线 `5c6e46be`，协议151。refs #459；关联 #8/#14/#420，挑战房生命周期另归 #457，不把缺少随机组同步算成本票完成；[开放PR463](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/463)不合并。族矩阵位于 `fix/457-challenge-room-semantics` 分支的 `docs/current/challenge-modifier-semantics-20261105.md`。
 
 ## 1. 原版行为
 
