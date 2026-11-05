@@ -128,8 +128,9 @@ namespace EtgMultiplayer
                 // #91 独立核验：若 `#91` 的镜头租约正持有这把锁，这里的 `savedManual` 会是 true，
                 // 而退出时 `SetManualControl(true)` 会把 manual 留在别人已经放手的镜头上。
                 // 这一行的作用是把「租约是不是在死亡演出之前拿到了锁」变成可读事实，
-                // 否则该路径的可达性只能靠猜（`EtgMultiplayerBosses.cs` 的 `TickBossSync` 在
-                // `EtgMultiplayerMod.cs:1816`，`TickBossDeathView` 在 `:1823`，死亡演出后写）。
+                // 否则该路径的可达性只能靠猜。顺序由 `EtgMultiplayerMod.cs` 的 tick 链决定：
+                // `TickBossSync` 在前、`TickBossDeathView` 在后（死亡演出后写）——
+                // 引方法名不引行号，行号会随无关改动漂移。
                 LogBoth("BOSS-DEATH-VIEW acquire savedManual=" + (bossDeathSavedManual ? 1 : 0)
                     + " manual=" + (bossDeathCamera.ManualControl ? 1 : 0));
             }
@@ -170,10 +171,15 @@ namespace EtgMultiplayer
             // ① 守卫不成立时（位置被别的持有者抢写）根本没进还原块，若把日志写在块内，
             //    「没打印」既可能是「没走这条路径」也可能是「被抢写」，两者无法分辨；
             // ② `acquire savedManual=1` 单独不算缺陷——最常见的情况就是 `#91` 租约自己拿着锁，
-            //    而租约释放时会正常还回去。真正要问的是**释放后 manual 是否仍为真且没人接手**。
-            // 所以这里无条件打，并带上 `owned` 与当前 `manual`：
-            //   owned=1 manual=1 → 还回了 savedManual=true，锁可能真散着（需配对看 acquire 行）
-            //   owned=0           → 守卫没进，锁归别人，`savedManual` 被丢弃（需看是谁接的手）
+            //    而租约释放时会正常还回去。
+            // 三分法（核验方给的读法）：
+            //   owned=1 restored=1 manual=1 → 把 true 还了回去，锁可能真散着（配 acquire 行确认）
+            //   owned=1 restored=0 manual=1 → 还原成 false 后又被别人锁上，正常
+            //   owned=0                     → 守卫没进，`savedManual` 被丢弃；锁在不在别人手上，
+            //                                 这一行本身证明不了，要看下游有没有租约/暂停接手的证据
+            // 注意本方法有两条调用方：`TickBossDeathView` 的正常结束，以及 `ClearBossState`
+            // （`EtgMultiplayerBosses.cs` 的会话/换层清理）。**后者打出 `restored=1 manual=1`
+            // 才是确定的失败形态**——Boss 战早已结束、场景正在拆，镜头却还是手动、没人接手。
             LogBoth("BOSS-DEATH-VIEW release owned=" + (owned ? 1 : 0)
                 + " restored=" + (bossDeathSavedManual ? 1 : 0)
                 + " manual=" + (bossDeathCamera != null && bossDeathCamera.ManualControl ? 1 : 0));
