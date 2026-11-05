@@ -92,10 +92,12 @@ public sealed partial class RealPlayProbe
         // 只在 A 端交付：客机交付会多出一具它自己的幼龙，破坏双端对照。
         if (role == "A") AdvGrantBabyDragun(room);
         float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
-        float next = 0f;
         while (Time.realtimeSinceStartup < limit)
         {
-            if (Time.realtimeSinceStartup >= next) { next = Time.realtimeSinceStartup + 0.5f; SampleAdvancedDragun(room, "fight"); }
+            // #93：原为每 0.5s 采一次。高级体血量归零后 GameObject 很快被销毁，
+            // 0.5s 间隔会整段错过死亡帧（deathClip 因此恒 MISSING）。改成每帧采；
+            // 每次采样只是一次 GetActiveEnemies + 少量字段读取，代价可接受。
+            SampleAdvancedDragun(room, "fight");
             yield return null;
         }
         SampleAdvancedDragun(room, "final");
@@ -153,8 +155,70 @@ public sealed partial class RealPlayProbe
 
     private static bool AdvAlive(HealthHaver health) { return health != null && health.IsAlive; }
 
+    // #93：把「已死但还没销毁」的高级体捞回来。`BossFixtureFindBoss` 只认 IsAlive，
+    // 死亡那一帧它立刻返回 null，deathClip/deathView 永远采不到。
+    private AIActor AdvFindDyingAdvancedBoss(RoomHandler room)
+    {
+        if (room == null) return null;
+        try
+        {
+            var enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return null;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                AIActor enemy = enemies[i];
+                if (enemy == null || enemy.healthHaver == null) continue;
+                if (!BossFixtureIsTargetGuid(enemy.EnemyGuid)) continue;
+                if (enemy.healthHaver.IsAlive) continue;
+                DraGunController controller = enemy.GetComponent<DraGunController>();
+                if (controller != null && controller.isAdvanced) return enemy;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    // `AdvancedDraGunDeathController.Start()` 把 RoarDummy 的 animator 缓存起来
+    // （decompiled/AdvancedDraGunDeathController.cs:18），死亡时由它播 "death"。
+    private static tk2dSpriteAnimator AdvFindRoarDummyAnimator(AIActor actor)
+    {
+        if (actor == null) return null;
+        try
+        {
+            Transform roar = actor.transform.Find("RoarDummy");
+            return roar == null ? null : roar.GetComponent<tk2dSpriteAnimator>();
+        }
+        catch (Exception) { return null; }
+    }
+
     private void SampleAdvancedHost(RoomHandler room, string phase)
     {
+        // #93：`BossFixtureFindBoss` 只返回 IsAlive 的 boss，一旦高级体血量归零就立刻返回 null，
+        // 于是死亡那一帧的 animator 永远采不到 ⇒ 摘要里 deathClip 恒为 MISSING。
+        // 这里先用同一套家族判定把**已死但还没被销毁**的那具也捞回来，采完再走原逻辑。
+        AIActor dying = AdvFindDyingAdvancedBoss(room);
+        if (dying != null && AdvFacts.advancedSeen)
+        {
+            AdvFacts.advancedAlive = false;
+            // #93：高级体的死亡表现不在本体上。`decompiled/AdvancedDraGunDeathController.cs:53-58`
+            // 先 `ToggleRenderers(false)` 把本体藏掉，再让 **RoarDummy** 播 "death"
+            // （`:57-61`），之后才是左右臂的 `DraGunLeftAdvancedDeath` / 右手 `predeath`
+            // （`:66-75`）。所以读本体的 animator 只能读到死前的 body_idle——
+            // 那是判据读错了对象，不是死亡剪辑不存在。
+            tk2dSpriteAnimator roar = AdvFindRoarDummyAnimator(dying);
+            if (roar != null && roar.CurrentClip != null && !String.IsNullOrEmpty(roar.CurrentClip.name))
+                AdvFacts.deathClip = roar.CurrentClip.name;
+            else
+            {
+                tk2dSpriteAnimator own = dying.sprite == null ? null
+                    : dying.sprite.GetComponent<tk2dSpriteAnimator>();
+                if (own != null && own.CurrentClip != null && !String.IsNullOrEmpty(own.CurrentClip.name))
+                    AdvFacts.deathClip = own.CurrentClip.name;
+            }
+            // 本体 renderer 被关掉就是 `ToggleRenderers(false)` 生效的证据。
+            if (dying.sprite != null && dying.sprite.renderer != null && !dying.sprite.renderer.enabled)
+                AdvFacts.advancedDeathView = true;
+        }
         AIActor boss = BossFixtureFindBoss(room);
         // #93：高级体被打死后 GameObject 会被销毁，FindBoss 返回 null。原实现只置
         // `advancedRetired`，`advancedAlive` 停在最后一次采样值 1，于是摘要里出现
