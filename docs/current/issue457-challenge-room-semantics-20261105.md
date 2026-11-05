@@ -1,6 +1,6 @@
 # #457 / PR461：分房挑战实际实现候选
 
-refs #457；原文档候选 `6c0a4a0a`，上轮实际源码交付 `22271f92`。本轮正常合入候选分支依赖#430/PR431及#465/PR467，保#459/PR463个人揭示；没有合并任何PR。当前协议170、插件0.170.0，避开其他会话PR478/479的168/169；[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461)保持draft/open、不推main。旧空文档交付不是实现，当前已有真实代码，仍不冒称26类全部闭环。
+refs #457；原文档候选 `6c0a4a0a` 不算实现，房组及动态产物的实际交付保留。本轮从 `e42db18a` 继续补反弹受击链和真实快照证据，保#430/PR431、#465/PR467及#459/PR463候选依赖；没有合并任何PR。E4新增真实受击资料后改协议173、插件0.173.0，避开其他会话172；#458后续父候选用174。[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461)保持draft/open、不推main。实际代码不等于26类原生全验。
 
 ## 1. 原版与单人假设
 
@@ -23,11 +23,19 @@ refs #457；原文档候选 `6c0a4a0a`，上轮实际源码交付 `22271f92`。�
 - `src/EtgMultiplayerChallengeFriendlyFire.cs` 与PlayerShots四接点：E4 Arm/Claim/Hit/Stop；反弹沿原10速、自伤和Blank资格，队友纯表现弹用真实prefab PixelCollider接触，本房主机裁决、受害端伤害、owner原弹终止/穿透推进。重复Arm保终态；0x78只退表现不丢已观测命中，穿透同拍多受害者排队，本体已消失仍用最后真实伤害/穿透计数完成裁决，不加新身份协议。反射型Blank不误当销毁。
 - DemonWall收尾只销毁本modifier的两只sniper，先将其真实enemy ID交现役silent-retire，避免普通死亡宽限/造尸体；不杀Boss、不清房、不发奖励。原生WebPlaceable等待下一次Entered的行为保留，没有为理论更稳提前调用。
 
-## 4. 尚未闭环的实际实现
+## 4. 本轮补成实际受击链
 
-上一轮列出的动态生成物、挑战锤、反弹基础PVP、链电/tell已经有实际实现，不再写成待做计划。仍有具体实现边界：FriendlyFire受害端目前直接ApplyDamage，尚未完整接原Projectile.HandleDamage里的OnHitByProjectile、概率状态附加及命中击退/效果链；这是代码缺口，不是仅缺实机。反射类主动效果由既有#17跟踪，不用本次Stop假装实现反射。
+`src/EtgMultiplayerChallengeFriendlyFire.cs:424` 每次Arm从真实原弹读取force、LastVelocity/固定击退方向、rigidbody velocity、Direction×Speed、翻转和原prefab描述，不从枪的静态数值猜动态加成。主机每个Hit只掷直接字段的Speed/Fire原chance一次，已在发射时进入statusEffectsToApply的Fire Bullets不再掷0.2。受害端调用原ApplyEffect及ApplySourcedKnockback，死亡跳状态、击退保deathMultiplier，视觉先退仍保最后真实受击资料。
 
-房组快照/迟到路径已有代码，但现有104项driver夹具将selection/consumer列为stub，没有完整运行实际client snapshot重建与NPC模式切换链，不能用数字代C2完整恢复证据。因此C1/C2继续不勾；旧#117–120/#332边界及历史失败保留。
+效果范围来自只读资产，而非通用效果框架：824项Pickup/379枪/302枚引用Projectile中，实际玩家适用的3枚speed为Bow210/693和Rail370，乘数均为1，不能宣传减速；Fire Bullets295在发射端已中签才进入列表；BGH两枚KILN_PEOPLE协同火从实际组件取源；CLEAR采用6种实际可燃Goop的原fireEffect。76个协同处理器中8个AddsSlow均不作用玩家；Chaos569及其余毒/冰/魅惑/奶酪实际效果不作用玩家，Morning Mallet流血为独立Beam路径，不进反弹挑战。32种Goop名字全唯一，复用现有名称resolver，不新增身份/哈希协议，不改原效果对象或数值。
+
+全端按同一Hit结果复用原命中VFX池，保普通/alwaysUseMidair、flip/rotation、真实motion和终弹deathAny。302枚中33枚有死亡池，10枚deathAny非空（Barrel7、Mailbox28、H4MMER91、Trash154等）；owner有原弹时由原normal-death子路径播放，其他端或已无原弹owner补一次，deathAny不误受SuppressHitEffects控制。13个真实玩家prefab均无HitEffectHandler，未添加无实际用途的override防御框架。
+
+owner终弹直接调用原 `HandleNormalProjectileDeath`，保Goop/collision子弹/爆炸及原销毁，不用DieInAir代碰撞收尾、不生成第二颗Projectile，也不重复调用伤害。Contact是现有PixelCollider重叠中心，normal为负velocity方向；Center是真collider.UnitCenter，均不是原生CollisionData测量。client本来没有remoteTargetBodies，OtherRigidbody可为空，显示parent用现有ghost；不为理论完全对称造新身体。原生几何、启动/终止时序及副作用仍未验，C1保持未勾；反射继续归#17，不用Stop冒充反射。
+
+`tests/test_challenge_room_snapshot.ps1` 实际提取9个产品方法及完整Wire，补重复快照、双房换代、空快照、mode握手、乱序catalog迟到/重连、Zone和个人激活；NPC目标房包在client.Target=null时仍按主机实际Room/Mode/Modifier重建。结合原104项真实driver的NPC资格门、产品transpiler作用域静审及Cecil原资格/权重/互斥路径，C2静态＋fake条件成立，不称原生抽签已运行。旧#117–120/#332和历史失败保留。
+
+独立反驳撤回三类误判：OnHitByProjectile的现有Ioun订阅要求AI owner，不是本PVP实缺；旧HitIndex的首次新victim Claim晚到仍应按主机当前穿透顺序裁决，额外相等门会重引同拍漏伤；实际synergy slow不作用玩家，不增加无用途speed-source字段。NPC target未传也不是client缺口，因为它只在主机资格路径消费。前审意见与撤回分别保留，不把撤回冒称新增实现。
 
 ## 5. 实际验证与限制
 
@@ -46,10 +54,12 @@ refs #457；原文档候选 `6c0a4a0a`，上轮实际源码交付 `22271f92`。�
 | 完整Placeables/Wire产品源＋fake边界 | 8场景80检查，exit0；含非零offset刷新、终态、主机激活及客机首锤 | `etgm-457-placeables-4c74eeedd186434787b500a89c453e25/result.json` |
 | 完整Forge产品源＋原0x30 writer | 原64项保留，新增3项共67检查；原5个mutation仍全部捕获 | `etgm457-forge-product-e3a7d0ebbd134effadb23bc9b8340e98/result.json` |
 | Circle完整产品源＋fake边界 | 190检查，exit0；真实出生回调登记、12弹先退一颗映射仍发ID、部分到达/断口 | `etgm457-circle-green-add3843fcbc245f2a1432fb9432de166/result.json` |
-| FriendlyFire完整产品源＋fake边界 | 15场景69检查，compile/run exit0；含host原弹结束迟Claim、同拍两受害者、原弹结束后穿透推进、Blank反射排除 | `etgm457-friendly-fire-5541d1458aad4aeb987fed6d7f8452cb/result.json` |
+| FriendlyFire完整产品源＋fake边界 | 本轮20场景115检查，compile/run exit0；原15场景69项保留，新增实际source/proc/击退/VFX、normal-death参数、晚到当前index与终弹去重 | `etgm457-ff-effects-0e779fe5df27465ca02ff3621ff6f3fd/result.json` |
 | 真实Boss四方法提取 | 6场景46检查，exit0；DemonWall自有对象及silent ID，原生生命周期为stub | `etgm457-boss-silent-final-86325d6a53d14787a56c662bd5242c00/result.json` |
 | 真实driver/连接移除/Wire | 104检查；只读IL原2选择点/3iterator owner，exit0 | `etgm457-room-driver-final-1c0479a318d94093ac1becb8b22d3bb6/result.json` |
-| PR417最终协议170 | 先PlanOnly再403源/63PNG/18引用全编译，0错误/74警告，exit0；无RetainCandidate，scratch/DLL自清 | `etgm457-p170-final-build-78645bca09ce4d55a7a2cab77550d5e3/result.json` |
+| 实际9方法快照＋完整Wire | 6场景17检查，exit0；Cecil普通/Boss选择点、资格/权重/互斥及NPC元数据只读通过 | `etgm457-c2-snapshot-790ed362d20b470faf35521715c8d101/result.json` |
+| PR417最终协议173 | 先PlanOnly再403源/63PNG/18引用全编译，0错误/74警告，exit0；无RetainCandidate，scratch/DLL自清 | `etgm457-effects-p173-final-delivery-cc0562162f414bac9e0bb0ec08a08ccd/result.json` |
+| 角标与版本规则 | 42项离线＋5项接线检查通过；0.173.0与协议173一致，不是像素验收 | `etgm457-p173-version-005dfe7ee7d14be28577d41d1356e7dc/result.json` |
 
 独立静审促成实际修正：锤销毁map/订阅、offset刚体、DemonWall silent终态、Circle错挂原bank和首次全齐门、PVP迟Claim/穿透队列均逐项复核。Circle首次ID映射丢失红例目录`etgm457-circle-red-41e6a4367849433d8b7f85b488e29565`，程序退出非零；FF两个独立红例`etgm457-friendly-fire-9bcbe682db1a44958e7263e4e3639747`、`etgm457-friendly-fire-20303ee4c9574d49924defd78b11d68c`均exit1。没有给未保留的早期红跑补造结果。Circle/FF fake协议168是fixture常量，不冒称产品170实际网络。
 
@@ -57,15 +67,15 @@ refs #457；原文档候选 `6c0a4a0a`，上轮实际源码交付 `22271f92`。�
 
 ## 6. 协议与恢复边界
 
-0xE1保原房组/事件布局，kind5放置物为12字节头＋60字节记录；E3 tell56字节/链接28＋4×实际弹数；E4固定32字节。外层只判形状，完整外部语义在入站边界验一次，内部typed记录流转。周期快照重建当前generation，不用旧模式枚举冒充完整modifier状态恢复；不加budget-exempt。真实Harmony注入、延迟/跨通道顺序与四人原生仍未验证。
+0xE1保原房组/事件布局，kind5放置物为12字节头＋60字节记录；E3 tell56字节/链接28＋4×实际弹数；E4为108字节＋实际Goop UTF-8名字，复用0x77的prefab描述和原shot ID，不另造身份。外层只判形状，完整外部语义在入站边界验一次，内部typed记录流转。周期快照重建当前generation，不用旧模式枚举冒充完整modifier状态恢复；不加budget-exempt。真实Harmony注入、延迟/跨通道顺序与四人原生仍未验证。旧170/171构建和15场景69项结果只认各自当时版本；本轮中途99/101/106/110绿跑不改写，最终115项对应当前完整src。
 
 ## 7. 验收清单
 
 - [ ] C1 按现役房身份完整实现并编译启动/终止与逐类消费者归属。
-- [ ] C2 房组主机裁决传递/恢复，保原资格、权重、互斥及NPC目标房。
+- [x] C2 房组主机裁决传递/恢复，保原资格、权重、互斥及NPC目标房。[STATIC＋fake；原生抽签未运行]
 - [ ] C3 四人原生不同房/同房生命周期验收。
 
-当前进度：已勾 0/3（本轮 +0）。原PR继续新增可审查产品代码；仍按完整条件保partial，不把基础PVP代所有附加效果，也不以未实机掩盖实现边界。
+当前进度：已勾 1/3（本轮 +1）。本轮具名受击代码缺口已补，C1仍缺原生启动/终止及几何运行证据，C3未实机；保持partial/draft/open，不把离线编译或17/115检查代四人产品验收。
 
 ## 8. 原生与清理
 
@@ -80,3 +90,7 @@ TEMP编译入口自清scratch/DLL，只留轻量结果；新测试副本按真�
 独立审者一度将“checkpoint只存挑战mode”判为C2产品缺陷，核现役入口后撤回：checkpoint只在楼层切换生产，没有活动挑战房中途抓拍的合法生产路径。本票不追加“中途主机恢复挑战抽签”验收条件，C2不勾仍仅基于当前完整消费/恢复链证据未收口。
 
 执行偏差如实登记：FF工作者误调用458树旧`tools/build_review_candidate.ps1`，额外生成`../etgm-458-audit/local/issue4-20261105-212414544-02ccb2ba/result.json`（含旧身份/哈希记录）。主线程发现后停止该入口并核result：只有私有编译，临时DLL已自清，无共享build/插件/存档配置写入记录、无部署/实机；该398源结果不计本轮合法验收，不提交其报告，也不绕local专用prune删除。正式构建结论仅采用上表PR417纯TEMP403源结果。
+
+最终API回读后，`%TEMP%/etgm-457-delivery-20261105-7d093416`九份非秘密payload已核路径、祖先/子项、所有者和无消费者；删除请求在CreateProcess前被拒，保留BLOCKED、不重试。结果已在服务端票面/原PR回读确认，不以缓存是否删除改变验收。
+
+本轮新snapshot最终及10个早期目录的生成提取源码/EXE、FF各次EXE均已核TEMP绝对路径、祖先/所有者/无活跃消费者后清理；result保留。8个早期C2失败由缺fake边界、旧binding引用、共享静态mode和Cecil过滤/计数错误造成，均保最小真实失败说明，不记产品红例。角标runner及PR417自清成功。资产审计9个可再生probe脚本及清理脚本已删，只留4个轻量JSON。旧拒绝/local/正式产物未动；原程序集/资产、反编译源码和TEMP产物不入Git。

@@ -1,6 +1,6 @@
 # #458 Adrenaline：A，实际产品候选
 
-原审计基线 `5c6e46be`、协议151只作为历史输入保留。refs #458；关联 #8/#14/#7，依赖 #457；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)原文档交付不算产品实现，上轮已经补真实Adrenaline产品/线格式/测试及全部公共接线。本轮从原交付`16b59770`正常合入父#457实际候选`f2b820c7`，保共享钟，候选协议171、插件0.171.0、0xE2（避开其他开放候选168/169及父170）。PR保持open/unmerged，不推main、不实机、部署或发行。
+原审计基线 `5c6e46be`、协议151只作为历史输入保留。refs #458；关联 #8/#14/#7，依赖 #457；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)原文档交付不算产品实现，真实Adrenaline产品/线格式/测试及公共接线已经实现。本轮从 `24061f82` 正常合入父#457真实受击/快照候选 `90b59396`，保共享钟，候选协议174、插件0.174.0、0xE2，避开其他开放候选172及父173。PR保持open/unmerged，不推main、不实机、部署或发行。
 
 ## 1. 原版行为
 
@@ -40,7 +40,7 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 - 每frame在 `TickNetworkChallengeRooms(dt)`之后调用 `TickNetworkAdrenaline(dt)`；`ClearNetworkChallengeRooms()`入口先清本模块，覆盖session/楼层及根manager结束。
 - `IsCompletePacket`的0xE2分支调用 `AdrenalineWire.Valid(data, ProtocolRevision)`，只在此做外部wire校验；handler用Read读取已验证对象，不重复Valid。
 - 0xE2注册为Floor/world消息。客机既有host来源路由调用 `HandleAdrenalinePacket(packet)`；主机既有PeerHandle认证、recovery/readiness通过后调用 `HandleClientAdrenalinePacket(packet, source)`。该handler直接使用已认证 `peers[source]`，再在事件边界核当前ResolveRemoteRoom、活group/generation及Dodge归属，不另造身份。
-- ProtocolRevision当前为171。0xE2承载累计尝试与host完整聚合快照；累计尝试每0.35s重发，host变化即时下发并每0.35s重播完整结果。使用Event/可靠投递，不给多房累计上行做opcode级单样本合并。
+- ProtocolRevision当前为174。0xE2布局不变，承载累计尝试与host完整聚合快照；累计尝试每0.35s重发，host变化即时下发并每0.35s重播完整结果。使用Event/可靠投递，不给多房累计上行做opcode级单样本合并。
 
 0xE2固定20字节：0–3沿Magic，4消息号，5发送slot（上行1–3、下行0），6种类（0尝试、1快照），7协议。尝试8–11 roomKey、12–15 generation、16–19累计attempt ordinal；快照8–11 host sequence、12–15活Adrenaline房数、16–19未Clamp乘积。roomKey=0合法；零房快照倍率=1，负责清source。主机以已认证Peer的现役 `originBinding` 而非payload slot或裸传输句柄分记水位；丢中间包由下一累计恢复，重复/乱序不重复加。#120的Boss局部Rage仍归 #332，不改旧条款。
 
@@ -69,7 +69,7 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 - [x] C2 主机钟保原gain/cap/最终Clamp，房组启动/终止/恢复完整。
 - [ ] C3 四人同房/两房原生累计、生命周期与命中/冷却/超时验证。
 
-当前进度：已勾 2/3（本轮 +0）。C1/C2原验收保留，本轮只是父候选集成和171回归，不重新累计旧勾；C3未运行。#457仍有PVP附加命中效果链与完整消费/恢复证据缺口，不把父候选基础实现称为26类全量验收。
+当前进度：已勾 2/3（本轮 +0）。C1/C2原验收保留，本轮只是父候选集成与174回归，不重新累计旧勾；C3未运行。#457已补本轮具名PVP受击链，C2实际snapshot/迟到/NPC静态＋fake证据收口1/3；C1原生启动/终止、精确几何及C3仍未验，不把父源码和离线数字称为26类原生全量验收。
 
 旧文档轮的TEMP策略拒绝与local旧SHA门仍保留其历史结论，本轮没有恢复旧清理、没有删树。本次专属离线生成物已按本轮独占路径清理，仅留源码、测试和本专题摘要。未用WINDOW。
 
