@@ -51,13 +51,43 @@ public sealed partial class RealPlayProbe
     private static void RegisterBossFixtureObserver()
     {
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
-            testId = "boss-presentation-robot-past-room", issue = 108,
+            testId = "boss-presentation-robot-past-room", issue = 112,
             bossGuid = "880bbe4ce1014740ba6b4e2ea521e49d", targetFloor = 0,
             routeKind = "past-scene", scene = "fs_robot", expectedRoom = "fs_robot",
             observationSeconds = RobotObservationBudgetSeconds()
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveRobotPresentation(room); },
-        RobotObservation);
+        RobotObservation,
+        null,
+        null,
+        // #112：原生开场在 `RobotPastController.Start()` 里读 `InstantBossFight`
+        // （decompiled/RobotPastController.cs:87）。这个 tick 在 Start 之前就跑。
+        delegate(RealPlayProbe probe) { probe.TickRobotNativeEntry(); },
+        delegate(RealPlayProbe probe) { return probe.RobotNativeEntryDone(); });
+    }
+
+    private bool RobotEntryReported;
+
+    private void TickRobotNativeEntry()
+    {
+        RobotPastController controller = UnityEngine.Object.FindObjectOfType<RobotPastController>();
+        if (controller == null) return;
+        if (!controller.InstantBossFight)
+        {
+            controller.InstantBossFight = true;
+            if (!RobotEntryReported)
+            {
+                RobotEntryReported = true;
+                BossFixtureLogBoth("ROBOT-INSTANT set=1 controller=" + controller.gameObject.name
+                    + " overrides=[" + BossFixtureInputOverrideKeys() + "]");
+            }
+        }
+    }
+
+    // 与 #108 同理：`fs_robot` 的输入覆盖在场景期间一直挂着，不能用「输入交还」当开场终点。
+    private bool RobotNativeEntryDone()
+    {
+        return RobotBoss != null || BossFixtureFindPastBossStrict() != null;
     }
 
     private static float RobotObservationBudgetSeconds()

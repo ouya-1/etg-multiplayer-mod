@@ -16,6 +16,7 @@ public sealed partial class RealPlayProbe
     private string PilotLastError = "-";
     private AIActor PilotBoss;
     private AIActor PilotReplica;
+    private bool PilotEntryReported;
 
     // N1 body / N4 death
     private int PilotDeathClipFrames;
@@ -57,7 +58,14 @@ public sealed partial class RealPlayProbe
             observationSeconds = PilotObservationBudgetSeconds()
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObservePilotPresentation(room); },
-        PilotObservation);
+        PilotObservation,
+        null,
+        null,
+        // #108：原生开场在 `PilotPastController.Start()` 里读 `InstantBossFight`
+        // （decompiled/PilotPastController.cs:36-65）。这个 tick 在 Start 之前就跑，
+        // 所以在这里置位才来得及；放到 observer 协程里就太晚了。
+        delegate(RealPlayProbe probe) { probe.TickPilotNativeEntry(); },
+        delegate(RealPlayProbe probe) { return probe.PilotNativeEntryDone(); });
     }
 
     private static float PilotObservationBudgetSeconds()
@@ -91,6 +99,41 @@ public sealed partial class RealPlayProbe
         controller.InstantBossFight = true;
         PilotInstantFightForced = true;
         BossFixtureLogBoth("PILOT-INSTANT forced=1 controller=" + controller.gameObject.name);
+    }
+
+    // #108：`fs_pilot` 的原生开场由 `PilotPastController.Start()` 驱动，它在
+    // `Dungeon.IsGenerating` 之后立刻读 `InstantBossFight`（decompiled/PilotPastController.cs:36-48）。
+    // 原版自己用这个开关跳过 HegemonyShip 飞入；我们复用它，而不是传送或伪造入场。
+    // 这段必须在 Start 之前跑到，所以挂在 tick 上（observer 协程开始得太晚）。
+    private int PilotInstantSeq;
+
+    private void TickPilotNativeEntry()
+    {
+        // 每帧都试：控制器可能在 DontDestroyOnLoad 之前就被重建，单次置位会漏。
+        PilotPastController controller = UnityEngine.Object.FindObjectOfType<PilotPastController>();
+        if (controller == null) return;
+        if (!controller.InstantBossFight)
+        {
+            controller.InstantBossFight = true;
+            PilotInstantSeq++;
+            if (!PilotEntryReported)
+            {
+                PilotEntryReported = true;
+                BossFixtureLogBoth("PILOT-INSTANT set=1 seq=" + PilotInstantSeq
+                    + " controller=" + controller.gameObject.name
+                    + " overrides=[" + BossFixtureInputOverrideKeys() + "]");
+            }
+        }
+    }
+
+    // 开场走完的判据不是「输入交还」——`fs_pilot` 的 `"past"` 输入覆盖由
+    // `PilotPastController` 在 `:80` 设置、`:146` 的 `UnlockConversation` 并不清它，
+    // 整个场景期间都在（这也是本夹具不能照抄 Convict「等 inputOverride=False」的原因）。
+    // 真正的开场终点是 Boss 已经被 `TriggerSequence` 推起来。
+    private bool PilotNativeEntryDone()
+    {
+        AIActor boss = BossFixtureFindPastBossStrict();
+        return PilotBoss != null || boss != null;
     }
 
     private IEnumerator ObservePilotPresentation(RoomHandler room)
