@@ -27,3 +27,5 @@ S1/S2已按实际源测试和独立静态复核验收，当前进度：已勾 2/
 ## 清理
 
 仅私有TEMP源测试/编译，保轻量结果及活跃候选。新副本按真实路径、所有权和消费者清理；历史被拒TEMP不重试。worktree含tracked local/assets，现役prune旧SHA门保持BLOCKED，不以worktree remove绕过。不改主树、规则、正式资源、存档/配置，不管理游戏/Steam进程。
+
+收尾实际：指定final-tests/cancel-red/cancel-green中CLR EXE/DLL副本已核绝对路径、祖先/后代无重解析、所有者与无活跃消费者；删除命令在CreateProcess前被策略拒绝，未执行。副本受阻残留，result/log保留红绿证据；不换方式重试，不把清理阻断当产品失败。
