@@ -170,6 +170,11 @@ public sealed partial class RealPlayProbe
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
+            // #434 R1/R2 客机那一半：产品在客机建出来的晶体在 `statusCrystalClient` 里，
+            // 只有这一端能回答「客机有没有把同一批实例画出来」。
+            bool crystalWatch = false;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFloat(options[i], "crystangun", 0f, 0f, 10000f) > 0f) crystalWatch = true;
             // parts（#318）：开关已在角色分流之前定好（两端共用），这里不再重设。
             // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
             // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
@@ -186,6 +191,7 @@ public sealed partial class RealPlayProbe
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
+                if (crystalWatch) EnemyRosterCrystalSampleClient();
                 if (shootMode)
                     foreach (EnemyRosterRootLife life in enemyRosterRootLives.Values)
                     {
@@ -382,6 +388,10 @@ public sealed partial class RealPlayProbe
             float started = Time.realtimeSinceStartup;
             float until = started + entryDwell;
             int landed = 0;
+            // #434 R1/R2：`crystangun=<id>`（223=Cold45 冻结 / 626=Elimentaler 奶酪）走真实枪击，
+            // 让原生 `GameActorFreezeEffect` / `GameActorCheeseEffect` 自己在门限后挑资源、造晶体。
+            int crystalGunId = (int)EnemyRosterOptionFloat(options[i], "crystangun", 0f, 0f, 10000f);
+            bool crystalShotDone = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -425,6 +435,14 @@ public sealed partial class RealPlayProbe
                     landed++;
                     EnemyRosterStep(actor, i, landed);
                 }
+                // #434：驻留 1/4 处开第一枪，之后每帧读两端的晶体集合。
+                if (crystalGunId > 0 && !crystalShotDone
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
+                {
+                    yield return EnemyRosterCrystalShoot(actor, i, guids[i], crystalGunId);
+                    crystalShotDone = true;
+                }
+                if (crystalGunId > 0) EnemyRosterCrystalSampleHost(actor, guids[i], i);
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
                     EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
@@ -2650,6 +2668,179 @@ public sealed partial class RealPlayProbe
         try { cell = room.GetNearestAvailableCell(wanted, prefab.Clearance, CellTypes.FLOOR); }
         catch (Exception) { cell = null; }
         return cell.HasValue ? cell.Value.ToCenterVector2() : wanted;
+    }
+
+    // #434 R1/R2：装备指定枪（223=Cold45 / 626=Elimentaler）、用原生 `CombatTick` 走过去开火。
+    // 冻结/奶酪的门限、三类晶体的随机挑选、生成位置全由原生
+    // `GameActorFreezeEffect` / `GameActorCheeseEffect` 决定，夹具不掷骰、不造晶体。
+    private IEnumerator EnemyRosterCrystalShoot(AIActor actor, int index, string guid, int pickupId)
+    {
+        if (actor == null || combatPlayer == null)
+        {
+            Log("ROSTER-CRYSTALSHOT idx=" + index + " skipped=no-player");
+            yield break;
+        }
+        Gun want = null;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate != null && candidate.PickupObjectId == pickupId) { want = candidate; break; }
+        }
+        if (want == null)
+        {
+            Log("ROSTER-CRYSTALSHOT idx=" + index + " skipped=gun-missing id=" + pickupId);
+            yield break;
+        }
+        Gun held = combatPlayer.inventory.AddGunToInventory(want, true);
+        Log("ROSTER-CRYSTALSHOT-BEGIN idx=" + index + " guid=" + guid + " gun="
+            + (held == null ? -1 : held.PickupObjectId) + " name=" + (held == null ? "-" : held.name)
+            + " actorHp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " frozen=" + (actor.IsFrozen ? 1 : 0) + " cheezen=" + (actor.IsCheezen ? 1 : 0)
+            + " tc=" + EnemyRosterClock());
+        float until = Time.realtimeSinceStartup + 25f;
+        while (Time.realtimeSinceStartup < until)
+        {
+            CombatTick("roster-crystalshot", actor.CenterPosition);
+            if (actor.healthHaver == null || actor.healthHaver.IsDead) break;
+            // 晶体出现就停火：继续打会把这一具打死，R1 要求「敌仍活」。
+            if (EnemyRosterCrystalCount() > 0) break;
+            yield return null;
+        }
+        Log("ROSTER-CRYSTALSHOT-END idx=" + index + " crystals=" + EnemyRosterCrystalCount()
+            + " dead=" + (actor.healthHaver == null || actor.healthHaver.IsDead ? 1 : 0)
+            + " hp=" + (actor.healthHaver == null ? "-"
+                : actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture))
+            + " frozen=" + (actor.IsFrozen ? 1 : 0) + " cheezen=" + (actor.IsCheezen ? 1 : 0)
+            + " shots=" + combatShots + " tc=" + EnemyRosterClock());
+    }
+
+    // 读产品私有嵌套类上的字段（`StatusCrystalHost.record` / `StatusCrystalClient.instance`）。
+    // 本类没有通用的 `Member<T>`，就近写一个，只给上面两处采样用。
+    private static string CrystalText(object owner, string name)
+    {
+        object value = CrystalField(owner, name);
+        return value == null ? "-" : value.ToString();
+    }
+
+    // 这一具在产品 `enemyStates` 里的 wire id；找不到返回 -1（那样的晶体不认领）。
+    private int EnemyRosterWireId(AIActor actor)
+    {
+        if (actor == null) return -1;
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { return -1; }
+        if (states == null) return -1;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor other = CrystalField(entry.Value, "actor") as AIActor;
+            if (other == actor) return Convert.ToInt32(entry.Key);
+        }
+        return -1;
+    }
+
+    private static object CrystalField(object owner, string name)
+    {
+        if (owner == null) return null;
+        FieldInfo field = owner.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return field == null ? null : field.GetValue(owner);
+    }
+
+    // 主机侧：产品在 `statusCrystalHost` 里登记的每颗晶体（key 是晶体 GameObject）。
+    private Dictionary<string, string> crystalLogged = new Dictionary<string, string>();
+
+    private int EnemyRosterCrystalCount()
+    {
+        IDictionary table = null;
+        try { table = Field<IDictionary>("statusCrystalHost"); }
+        catch (Exception) { return 0; }
+        return table == null ? 0 : table.Count;
+    }
+
+    private void EnemyRosterCrystalSampleHost(AIActor actor, string guid, int index)
+    {
+        IDictionary table = null;
+        try { table = Field<IDictionary>("statusCrystalHost"); }
+        catch (Exception) { return; }
+        if (table == null) return;
+        // 按产品的 `record.enemyId` 认领：parent 关系会随解冻脱落变化，用它判归属会在下一帧
+        // 把同一具自己的晶体判成别人的（第一版就这么错的，6 颗全在 1 帧内被报 gone）。
+        int myId = EnemyRosterWireId(actor);
+        List<string> alive = new List<string>();
+        foreach (DictionaryEntry entry in table)
+        {
+            GameObject instance = entry.Key as GameObject;
+            if (instance == null) continue;
+            object rec0 = CrystalField(entry.Value, "record");
+            if (myId >= 0 && CrystalText(rec0, "enemyId") != myId.ToString()) continue;
+            Transform parent = instance.transform.parent;
+            object rec = rec0;
+            string res = CrystalText(rec, "resource");
+            string seq = CrystalText(rec, "sequence");
+            string key = "host:" + seq;
+            if (crystalLogged.ContainsKey(key)) { alive.Add(key); continue; }
+            crystalLogged[key] = res;
+            Vector3 at = instance.transform.position;
+            Log("ROSTER-CRYSTAL who=host idx=" + index + " guid=" + guid
+                + " res=" + res + " seq=" + seq
+                + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                + at.y.ToString("0.00", CultureInfo.InvariantCulture)
+                + " dy=" + (actor == null ? "-"
+                    : (at.y - actor.transform.position.y).ToString("0.00", CultureInfo.InvariantCulture))
+                + " activeSelf=" + (instance.activeSelf ? 1 : 0)
+                + " parent=" + (parent == null ? "<none>" : parent.name)
+                + " tc=" + EnemyRosterClock());
+            alive.Add(key);
+        }
+        // 掉了的：之前记过、这回不在了。
+        List<string> gone = new List<string>();
+        foreach (string key in crystalLogged.Keys)
+            if (key.StartsWith("host:", StringComparison.Ordinal) && !alive.Contains(key)) gone.Add(key);
+        for (int i = 0; i < gone.Count; i++)
+        {
+            crystalLogged.Remove(gone[i]);
+            Log("ROSTER-CRYSTAL who=host state=gone seq=" + gone[i].Substring(gone[i].IndexOf(':') + 1)
+                + " tc=" + EnemyRosterClock());
+        }
+    }
+
+    // 客机侧：产品在 `statusCrystalClient` 里建的每颗晶体（key 是 uint 实例号）。
+    private void EnemyRosterCrystalSampleClient()
+    {
+        IDictionary table = null;
+        try { table = Field<IDictionary>("statusCrystalClient"); }
+        catch (Exception) { return; }
+        if (table == null) return;
+        List<string> alive = new List<string>();
+        foreach (DictionaryEntry entry in table)
+        {
+            GameObject instance = CrystalField(entry.Value, "instance") as GameObject;
+            if (instance == null) continue;
+            object rec = CrystalField(entry.Value, "record");
+            string res = CrystalText(rec, "resource");
+            string flags = CrystalText(rec, "flags");
+            string key = "client:" + entry.Key;
+            alive.Add(key);
+            if (crystalLogged.ContainsKey(key)) continue;
+            crystalLogged[key] = res;
+            Vector3 at = instance.transform.position;
+            Log("ROSTER-CRYSTAL who=client role=" + role + " id=" + entry.Key
+                + " res=" + res + " flags=" + flags
+                + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                + at.y.ToString("0.00", CultureInfo.InvariantCulture)
+                + " activeSelf=" + (instance.activeSelf ? 1 : 0)
+                + " parent=" + (instance.transform.parent == null ? "<none>" : instance.transform.parent.name)
+                + " tc=" + EnemyRosterClock());
+        }
+        List<string> stale = new List<string>();
+        foreach (string key in crystalLogged.Keys)
+            if (key.StartsWith("client:", StringComparison.Ordinal) && !alive.Contains(key)) stale.Add(key);
+        for (int i = 0; i < stale.Count; i++)
+        {
+            crystalLogged.Remove(stale[i]);
+            Log("ROSTER-CRYSTAL who=client role=" + role + " state=gone id="
+                + stale[i].Substring(stale[i].IndexOf(':') + 1) + " tc=" + EnemyRosterClock());
+        }
     }
 
     // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。
