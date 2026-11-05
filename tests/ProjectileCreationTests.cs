@@ -263,7 +263,7 @@ public class Projectile : MonoBehaviour
     // The native despawn event (`Projectile.OnDespawned` -> `Cleanup`): the pool
     // broadcasts it, and the fixture mirrors it so the reuse path exercises a real
     // despawn rather than a bare deactivation.
-    public void OnDespawned() { despawns++; m_initialized = false; }
+    public virtual void OnDespawned() { despawns++; m_initialized = false; }
     // A component this mod disables on a borrowed replica; it must be restored before
     // the object is re-issued, otherwise "reuse" would leak the previous shot's state.
     public sealed class SuppressedBehaviour : MonoBehaviour { }
