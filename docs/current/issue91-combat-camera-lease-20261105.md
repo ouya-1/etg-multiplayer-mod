@@ -253,24 +253,78 @@ status=FAIL_NATIVE cases=4 problems=0
 ⇒ **上一轮的结论「B-ii 因夹具缺 `MovingPlatform` 而不可达」作废**，它把一个
 未验证的推断写成了事实。正确的说法是：**B-ii 仍未判定**。
 
-## 十五、本轮对 #91 的净结论
+## 十五、B-ii 实测定论（`dv91-deathchain-20261105a`，2026-11-05）
+
+按十四之二的判定计划重跑 `tests/test_boss_presentation_dragun_native.ps1`
+（`-Seconds 150 -Repeats 1`，两个真实 `Etg.exe`，候选为当前源码重建的
+`build/EtgMultiplayerMod.dll`，重建时间晚于最新源码提交）：
+
+```
+status=PASS cases=4 problems=0
+  intro: A=PASS B=PASS        ← 上一轮那条 particleMax 失败已随 2b7b4f3e 消失
+  combat: A=PASS B=PASS
+  near-death: A=PASS B=PASS
+  death: A=PASS B=PASS
+```
+
+客机（B）的完整死亡链读数：
+
+```
+09:57:40.360  boss children death retained id=0 replica=True advanced=0
+09:57:40.360  boss death view authorized id=0 room=11,31 roomSource=replica-position
+09:57:40.371  boss death view first frame id=0 sequence=1
+09:57:40.372  BOSS-DEATH-VIEW acquire savedManual=0 manual=0
+09:57:50.654  BOSS-DEATH-VIEW release owned=1 restored=0 manual=0
+```
+
+### 结论：B-ii **未复现**，且此前两轮关于可达性的推断都是错的
+
+**`acquire savedManual=0`。** 死亡演出开始那一刻，相机租约**没有**持有这把锁，
+所以 `BeginBossDeathView` 存下的本来就是 `false`——
+「存下 `true`、结束时再 `SetManualControl(true)` 把 manual 留在别人放手的镜头上」
+这条路径**在本窗口没有发生**。
+
+`release owned=1 restored=0 manual=0` 落在三分法的**正常**一格：
+守卫进了、把 `false` 还了回去（`restored=0` 即 `savedManual` 的值），
+之后没人再锁，镜头上没有残留 `manual=true`。
+
+**同时证伪了我此前两轮的推断。** 退休流**是可达的**
+（`boss children death retained … replica=True`），
+`BeginBossDeathView` **也确实被调用**（`boss death view authorized … roomSource=replica-position`）。
+所以：
+
+| 时间 | 我说过 | 实际 |
+|---|---|---|
+| 上一轮 | 夹具缺 `MovingPlatform` ⇒ 退休流不建立 | 退休流建立了 |
+| 上一轮 | ⇒ `BeginBossDeathView` 从不调用 | 被调用了 |
+| 本轮早些 | 「B-ii 未判定」 | 现在已判定：未复现 |
+
+主机侧（A）只有 `boss children death retained id=0 replica=False` 与
+`BOSS-DEATH-VIEW release owned=0 …`，没有 `authorized`——
+与设计一致，`BeginBossDeathView` 只在客机路径。
+
+**仍未观测**：`Dragun death bridge published` / `replayed` 两条两端都没有。
+夹具不建 `MovingPlatform`（`src/EtgMultiplayerDragunBridge.cs:19-20` 硬要求），
+这与 B-ii 无关，是夹具补桥能力缺口，分开记录。
+
+边界：本窗口 `Repeats=1`、单一窗口、`Seconds=150`。它是**一次**实测，
+不重复便不外推。本条不新增 #91 的验收项（#91 已 2/2 关闭）。
+
+## 十六、本轮对 #91 的净结论
 
 - 入场锁缺陷（B-i）**已修**，两名独立核验者确认修法成立。
-- B-ii **仍未判定**。2026-11-05 复查推翻了「夹具缺 `MovingPlatform`」这一归因
-  （见十四之二）：该组件与退休记录建立无关。
-- 下一步：重跑一个 Dragun 窗口，读 `boss children death retained` /
-  `boss death view authorized` / `boss death view first frame` 三条
-  （它们不经过桥，现有夹具就能产生）。桥的 `published`/`replayed` 两条仍缺夹具能力，
-  与 B-ii 分开记录。
-- 该窗口 `intro` 客机 `particleMax>0` 失败已查明是分析器错挂断言，
-  见 `issue92-analyzers-particle-max-misscoped-20261105.md`（commit `2b7b4f3e`）。
+- **B-ii 已判定：未复现。** `acquire savedManual=0` 决定了它在本窗口没有发生路径。
+- 两轮关于「退休流不可达」的推断均被实测证伪，纠正记录保留在十四之二与本节上表。
+- `intro` 客机 `particleMax>0` 失败已查明是分析器错挂断言（`2b7b4f3e`），
+  本窗口 `intro` 两端 PASS 印证了该修复。
+- 未观测项：`Dragun death bridge published/replayed`（夹具补桥能力，与 B-ii 无关）。
 
-## 十六、本条的可信度边界（独立核验 2026-11-05 提出）
+## 十七、本条的可信度边界
 
-- 独立核验正确指出：`DraGun` prefab 根对象带两组件这件事，此前只是我本机 UnityPy
-  一次性脚本的输出，仓库里没有可复核的产物。**本轮已补**：
+- 独立核验指出：`DraGun` prefab 根对象带两组件此前无可复核产物。**已补**：
   脚本 `tools/inspect_dragun_prefab_components.py`（只读、可重跑、带 `--json`），
   读数落盘在 `docs/current/evidence-91/dragun-prefab-components-20261105.json`。
-  任何人都能重跑同一条命令核对。
-- 独立核验另指出的两处已在上文更正（`valid` 的四处失败、`Tick` 早退并非静默）。
-- 本轮**没有**重跑原生窗口，没有编译，没有跑任何测试。上面全部是静态读码 + 一次资产直读。
+- 独立核验另指出的两处已更正（`valid` 的四处失败、`Tick` 早退并非静默）。
+- 本轮有原生双端实测（`dv91-deathchain-20261105a`），读数落盘在
+  `docs/current/evidence-91/deathchain-window-20261105.json`；
+  61 MB 运行副本已按清理规则删除，只保留这份轻量读数。
