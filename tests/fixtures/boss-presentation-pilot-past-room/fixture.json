@@ -2,8 +2,8 @@
   "schema": 1,
   "testId": "boss-presentation-pilot-past-room",
   "issue": 108,
-  "bossType": "BossFinalMarine",
-  "bossGuid": "dc3cd41623d447aeba77c77c99598426",
+  "bossType": "BossFinalRogue",
+  "bossGuid": "b98b10fca77d469e80fb45f3c5badec5",
   "targetFloor": 0,
   "routeKind": "past-scene",
   "scene": "fs_pilot",
@@ -33,7 +33,7 @@
         "kind": "past-scene",
         "expect": {
           "scene": "fs_pilot",
-          "bossGuid": "dc3cd41623d447aeba77c77c99598426"
+          "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
         },
         "allowRoomClears": false
       },
@@ -41,7 +41,7 @@
         "index": 1,
         "kind": "boss-door",
         "expect": {
-          "bossGuid": "dc3cd41623d447aeba77c77c99598426"
+          "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
         },
         "allowRoomClears": false
       }

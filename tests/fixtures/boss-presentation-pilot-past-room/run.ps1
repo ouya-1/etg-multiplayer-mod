@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
 if ($config.mode -ne 'native-past-scene-boss-room' -or $config.routeKind -ne 'past-scene' -or $config.scene -ne 'fs_pilot') { throw 'Pilot Past scene identity required.' }
-if ($config.bossGuid -cne 'dc3cd41623d447aeba77c77c99598426') { throw 'Exact BossFinalMarine GUID required.' }
+if ($config.bossGuid -cne 'b98b10fca77d469e80fb45f3c5badec5') { throw 'Exact BossFinalRogue GUID required.' }
 $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) { throw 'Out must be a child of repository build/.' }

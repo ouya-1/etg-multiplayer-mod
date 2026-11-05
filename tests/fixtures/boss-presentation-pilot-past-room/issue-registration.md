@@ -1,11 +1,11 @@
 ## 原生 Boss 过去场景测试夹具登记
 
-- 关联 Issue：#108（飞行员过去 BossFinalMarine）
+- 关联 Issue：#108（飞行员过去 BossFinalRogue）
 - `test_id`：`boss-presentation-pilot-past-room`
 - 专属夹具目录：`tests/fixtures/boss-presentation-pilot-past-room/`
 - 专属观察器：`RealPlayBossPresentationPilotPast.cs`
 - 目标楼层：0（过去场景）；场景 `fs_pilot`；
-  Boss GUID：`dc3cd41623d447aeba77c77c99598426`（BossFinalMarine）。
+  Boss GUID：`b98b10fca77d469e80fb45f3c5badec5`（BossFinalRogue）。
 - 路线：`past-scene`，主机 `LoadCustomLevel("fs_pilot")`，客机跟随产品层描述符。
 - wrapper：`tests/fixtures/boss-presentation-pilot-past-room/run.ps1`
 - 回执：`boss-presentation-pilot-past-room.json`、`boss-presentation-pilot-past-room.trace.log`、

@@ -52,7 +52,7 @@ public sealed partial class RealPlayProbe
     {
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-pilot-past-room", issue = 108,
-            bossGuid = "dc3cd41623d447aeba77c77c99598426", targetFloor = 0,
+            bossGuid = "b98b10fca77d469e80fb45f3c5badec5", targetFloor = 0,
             routeKind = "past-scene", scene = "fs_pilot", expectedRoom = "fs_pilot",
             observationSeconds = PilotObservationBudgetSeconds()
         },
