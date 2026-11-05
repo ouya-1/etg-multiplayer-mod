@@ -12,6 +12,18 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; }
 }
 
+public enum PlayableCharacters { Pilot, Bullet, Robot, Eevee }
+public class PlayerController
+{
+    public PlayableCharacters characterIdentity;
+    public bool downed;
+}
+public class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public PlayerController PrimaryPlayer = new PlayerController();
+}
+
 public enum GungeonFlags
 {
     NONE = 0, TUTORIAL_COMPLETED = 1, TUTORIAL_RECEIVED_META_CURRENCY = 2,
@@ -333,12 +345,53 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 180, "candidate-protocol-is-180");
+        Check(WireProtocol.Revision == 181, "candidate-protocol-is-181");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
         Check(EtgMultiplayerTransportPolicy.TryGet(0xEA, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "ack-policy-is-reliable-no-nagle");
+
+        PlayableCharacters[] characters = { PlayableCharacters.Robot, PlayableCharacters.Bullet, PlayableCharacters.Eevee };
+        GungeonFlags[] ownFlags = { GungeonFlags.BOSSKILLED_DRAGUN_WITH_ROBOT, GungeonFlags.BOSSKILLED_DRAGUN_WITH_BULLET,
+            GungeonFlags.BOSSKILLED_DRAGUN_PARADOX };
+        foreach (GungeonFlags dragun in new[] { GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HIGHDRAGUN })
+        {
+            for (int index = 0; index < characters.Length; index++)
+            {
+                EtgMultiplayerPlugin personal = new EtgMultiplayerPlugin();
+                GameStatsManager personalStats = new GameStatsManager();
+                personal.Client(501u); personal.Activate(personalStats);
+                GameManager.Instance.PrimaryPlayer.characterIdentity = characters[index];
+                GameManager.Instance.PrimaryPlayer.downed = true;
+                byte[] dragunEvent = EtgMultiplayerPlugin.Event(1u, 501u, dragun);
+                personal.Receive(dragunEvent);
+                Check(personalStats.flags.Contains(dragun) && personalStats.flags.Contains(ownFlags[index])
+                    && ownFlags.Where(flag => flag != ownFlags[index]).All(flag => !personalStats.flags.Contains(flag))
+                    && personalStats.writes.Count == 2, "own-character-only-" + characters[index] + "-" + dragun);
+                personal.Receive(dragunEvent);
+                Check(personalStats.writes.Count == 2 && personalStats.achievements == 2,
+                    "duplicate-does-not-repeat-own-character-flag-" + characters[index] + "-" + dragun);
+                GameManager.Instance.PrimaryPlayer.characterIdentity = PlayableCharacters.Pilot;
+                personal.Receive(dragunEvent);
+                Check(personalStats.writes.Count == 2, "changing-character-does-not-reconsume-old-event-" + characters[index] + "-" + dragun);
+            }
+        }
+        EtgMultiplayerPlugin ordinaryCharacter = new EtgMultiplayerPlugin();
+        GameStatsManager ordinaryCharacterStats = new GameStatsManager();
+        ordinaryCharacter.Client(601u); ordinaryCharacter.Activate(ordinaryCharacterStats);
+        GameManager.Instance.PrimaryPlayer.characterIdentity = PlayableCharacters.Pilot;
+        ordinaryCharacter.Receive(EtgMultiplayerPlugin.Event(1u, 601u, GungeonFlags.BOSSKILLED_DRAGUN));
+        Check(ordinaryCharacterStats.writes.Count == 1 && ownFlags.All(flag => !ordinaryCharacterStats.flags.Contains(flag)),
+            "ordinary-character-only-gets-original-world-dragun-flag");
+        GameManager.Instance.PrimaryPlayer.characterIdentity = PlayableCharacters.Robot;
+        ordinaryCharacter.Receive(EtgMultiplayerPlugin.Event(2u, 601u, GungeonFlags.BOSSKILLED_BULLET_KING));
+        Check(ordinaryCharacterStats.writes.Count == 2 && ownFlags.All(flag => !ordinaryCharacterStats.flags.Contains(flag)),
+            "robot-non-dragun-world-event-does-not-grant-character-flag");
+        ordinaryCharacter.Client(999u);
+        ordinaryCharacter.Receive(EtgMultiplayerPlugin.Event(3u, 601u, GungeonFlags.BOSSKILLED_DRAGUN));
+        Check(ordinaryCharacterStats.writes.Count == 2 && ownFlags.All(flag => !ordinaryCharacterStats.flags.Contains(flag)),
+            "rebound-character-does-not-earn-old-recipient-dragun-event");
         Console.WriteLine("BOSS_FLAG_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
