@@ -653,6 +653,50 @@ boss 退役只该让计数**回落**（65→62 正好是那 3 具高级体系族
 
 证据：`docs/current/evidence-93/baby-visible-correction-20261105.json`。
 
+## 十、找到真实产品缺陷：客机入场替身对 Dragun 族永远不可见（2026-11-05）
+
+前几轮一直把「客机入场回放」记成既有 `UNCOVERED(product-gap:client-boss-intro-gull-only)`。
+核实后发现该描述已过时——**#317 已 closed，通用通道代码在位**（`src/EtgMultiplayerBosses.cs`
+的 `SelectBossIntroMaterial` / `SelectBossIntroDrawState` / `TickBossSync` 绘制分支）。
+但实测它对 Dragun 族**不生效**，原因不是"缺通道"，是**采样错了对象**。
+
+### 读数
+
+主机（`[diag]` 精确计数）：
+```
+introMat:297/2   ← 297 帧、2 个 Boss 的入场素材确实发出去了
+BOSS-INTRO-MATERIAL id=35 sprite=59 phase=0 flags=9  height=-2 visible=0 boss=枪龙
+BOSS-INTRO-MATERIAL id=87 sprite=58 phase=2 flags=11 height=-2 visible=0 boss=枪龙
+```
+
+客机：
+```
+BOSS-ANIM … introSpr=58 introOn=0 …, flags=9
+introOn 分布：introOn=0 ×31、introOn=-1 ×190、introOn=1 ×0
+```
+
+数据到了、校验过了（`introBad=0`）、绘制分支也进了，但 **`introOn` 一次都没变成 1**。
+
+### 根因
+
+通用通道采样的是 `actor.sprite.renderer.enabled`，而 Dragun 族的入场 doer **主动把本体关掉**、
+改画 IntroDummy 替身：
+
+- `decompiled/DraGunIntroDoer.cs:58` — `base.renderer.enabled = false;`（`:109` 入场结束才恢复）
+- `decompiled/AdvancedDraGunIntroDoer.cs:55` — 同上（`:96`/`:111` 恢复）
+- `AdvancedDraGunIntroDoer.cs:41-43` — 入场画的是 `IntroDummy` / `IntroDummy/baby` / `IntroDummy/vfx`
+
+⇒ 主机读到 `visible=0`，wire 不带 bit4，客机把替身 renderer 关着。**替身从来没有被看见过。**
+
+影响面：Dragun 与 Advanced Dragun 两族。其它 Boss（本体 renderer 未被关）不受影响。
+
+### 不是量具问题
+
+主机那三个 `introMat*` 计数器**都是主机侧**的；客机读到 `introMat:0/0` 是正常的，
+不是缺陷。判断客机是否真的画出来，要看客机 `BOSS-ANIM` 的 `introOn`。
+
+证据：`docs/current/evidence-93/client-intro-draw-gap-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期
