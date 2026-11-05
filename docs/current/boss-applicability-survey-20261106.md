@@ -103,10 +103,10 @@ MineFlayerShellGameBehavior
 
 | 阶段 | 身体动画 | 附属对象 | 粒子/材质 | 灯光/屏幕 | 镜头/UI | 音效/音乐 |
 |---|---|---|---|---|---|---|
-| N1 入场 | 适用 | **缺量具(K)**：`AdvancedDraGunIntroDoer` 的 IntroDummy/baby/vfx 三个替身未做身份绑定 | 适用（`intro_shake`/`hand_poof_left`/`hand_poof_right`） | **适用**：`DragunCracktonMap.cs:46-55/:110-119` 逐帧写 `RenderSettings.ambientLight`；`DraGunController.cs:221` 运行时 `AddComponent<AdditionalBraveLight>` | 适用（`DraGunController.cs:367-380` 缩放/锁房/加焦点） | 适用（`intro` 帧事件 4 条 + `SwitchToBossMusic`） |
+| N1 入场 | 适用 | **已补量具，原生双端已读（2026-11-06）**：`AdvancedDraGunIntroDoer` 的三具替身现在各端各数「存在/点亮」，主机 `introDummy=3/3`、客机 `clientIntroDummy=3/3` | 适用（`intro_shake`/`hand_poof_left`/`hand_poof_right`） | **适用**：`DragunCracktonMap.cs:46-55/:110-119` 逐帧写 `RenderSettings.ambientLight`；`DraGunController.cs:221` 运行时 `AddComponent<AdditionalBraveLight>` | 适用（`DraGunController.cs:367-380` 缩放/锁房/加焦点） | 适用（`intro` 帧事件 4 条 + `SwitchToBossMusic`） |
 | N2 战斗 | 适用 | 适用（手臂/头/第三眼多具控制器） | 适用（6 条 `eventVfx`） | 适用（同上 `RenderSettings`） | 适用（`:478-485` 换体时 `HideCoreUI`） | 适用（28 条 `eventAudio`） |
-| N3 转阶段（金化换体） | **适用，且是本票核心**：`DraGunController.cs:506` `AIActor.Spawn(AdvancedDraGunPrefab)` + 销毁旧体 | **缺量具(K)**：旧体子件退役无采样 | 适用（`heart_heal`/`heart_burst`） | 适用（`AdvancedDraGun` prefab 有 8 条 `OtherScreenShake`） | 适用（`:484-512` 隐藏/恢复 CoreUI） | 适用（`SwitchToBossMusic` 二次切曲） |
-| N4 死亡 | 适用 | **缺量具(K)**：`AdvancedDraGunDeathController.cs:74-86` 的三具独立动画器尚无拆分读数 | 适用（`death_*_explode` 帧事件 + `DebrisObject`） | 适用（`AdvancedDraGunDeathController.cs:48/134/144/198` 四处 `Pixelator.FadeToColor`） | 适用（`:189` `SetManualControl(true)`） | 适用（`death_head_explode` 等） |
+| N3 转阶段（金化换体） | **适用，且是本票核心**：`DraGunController.cs:506` `AIActor.Spawn(AdvancedDraGunPrefab)` + 销毁旧体 | **已补量具，原生双端已读（2026-11-06）**：主机遇换体前普通体 30 个亮着的子精灵；客机先见 29 个普通体 part，换体后降到 0（`clientNormalDropped=1`）。「从没见过」记 0/0，不算退役 | 适用（`heart_heal`/`heart_burst`） | 适用（`AdvancedDraGun` prefab 有 8 条 `OtherScreenShake`） | 适用（`:484-512` 隐藏/恢复 CoreUI） | 适用（`SwitchToBossMusic` 二次切曲） |
+| N4 死亡 | 适用 | **已补量具，原生两窗已读（2026-11-06）**：死亡那一帧 LeftHand/RightHand/head 分别播 `death_hand_left_explode` / `death_hand_right_explode` / `death_head_explode`；第二窗的 `armSteps` 记到 14 个变化点，起点三具都 idle → 2.5s 后左臂先 explode、右臂还停在 `death_hand_right` → 再 2.0s 右臂也 explode、头还在 left/right 间转 → 最后 1.5s 头到 `death_head_explode`. **客机侧逐帧比对未做**（客机这三具是 0xAD 镜像件，夹具只数了 part 数与可见数） | 适用（`death_*_explode` 帧事件 + `DebrisObject`） | 适用（`AdvancedDraGunDeathController.cs:48/134/144/198` 四处 `Pixelator.FadeToColor`） | 适用（`:189` `SetManualControl(true)`） | 适用（`death_head_explode` 等） |
 | N5 退场 | 适用 | 适用（`int death_big_shake` 等） | 适用 | 适用 | 适用（`:157-158` 恢复 UI） | 适用 |
 
 ### #93 第二组：baby-dragun（幼龙关联体）
@@ -173,7 +173,7 @@ framesOver50  2–6
 | 六张矩阵（#87/#91/#93×2/#94/#95，各 30 格） | **180 格** |
 | 其中 适用（可直接开窗） | 124 |
 | 其中 不适用(N) | 51 |
-| 其中 缺量具(K) | 5 |
+| 其中 缺量具(K) | 5 → **2**（#93 三格已于 2026-11-06 补完量具并跑过一窗；#95 两格仍缺） |
 | #84 剩余 3 条收尾 bullet | 3 项 |
 | 其中 适用且可做 | 2 项（性能汇总、清理记录） |
 | 其中 缺量具 | 1 项（电弧） |
@@ -184,7 +184,7 @@ framesOver50  2–6
 |---|---:|
 | **适用（可直接开窗）** | **126** |
 | **不适用（N，一次性批量勾掉）** | **51** |
-| **缺量具（K，先补量具）** | **6** |
+| **缺量具（K，先补量具）** | **6 → 3**（#93 三格已补）；其中 #84 电弧已随 `b543d701` 关闭 |
 | 合计 | 183 |
 
 不适用(N) 的 51 格按维度分布（脚本按本文件矩阵行统计，可复算）：
@@ -208,16 +208,21 @@ framesOver50  2–6
 
 缺量具(K) 的 6 项：
 
-| 票/格 | 缺什么 |
-|---|---|
-| #84 电弧 | 夹具无 `BulletArcLightningController` 采样（`MeduziScream2.cs:45` 会 `GetOrAddComponent`） |
-| #93 N1 附属对象 | AdvancedDraGun 的 IntroDummy/baby/vfx 三个替身未做身份绑定 |
-| #93 N3 附属对象 | 换体时旧体子件退役无采样 |
-| #93 N4 附属对象 | ExplodeHand/Ball/Shoulder 臂骨架拆分的可视化读数 |
-| #95 N2 附属对象 | 机甲臂/炮口的独立装配身份 |
-| #95 N3 附属对象 | Punchout 场景对象的身份绑定 |
+| 票/格 | 缺什么 | 现状 |
+|---|---|---|
+| #84 电弧 | 夹具无 `BulletArcLightningController` 采样（`MeduziScream2.cs:45` 会 `GetOrAddComponent`） | 已补（`b543d701`：Scream2 电弧首证 48/48 相同） |
+| #93 N1 附属对象 | AdvancedDraGun 的 IntroDummy/baby/vfx 三个替身未做身份绑定 | **已补并原生读到**：主机 `introDummy=3/3`、客机 `clientIntroDummy=3/3` |
+| #93 N3 附属对象 | 换体时旧体子件退役无采样 | **已补并原生读到**：主机 `oldBodyParts=30`；客机 29 → 0，`clientNormalDropped=1` |
+| #93 N4 附属对象 | ExplodeHand/Ball/Shoulder 臂骨架拆分的可视化读数 | **已补并原生读到**：三条不同 clip + `armSteps=14` 的变化序列；客机侧逐帧比对仍缺 |
+| #95 N2 附属对象 | 机甲臂/炮口的独立装配身份 | 未动 |
+| #95 N3 附属对象 | Punchout 场景对象的身份绑定 | 未动 |
 
 前 5 项已标进矩阵格（正文标 **缺量具(K)**），第 6 项在 #84 的 bullet 表里。
+2026-11-06 补：上面三项 #93 的量具已落地并跑过一窗，矩阵格已同步改成实测读数（见 §三 #93 表）。
+
+§三 的五张矩阵（#87/#91/#93/#94/#95）与 §四 的性能轴在 2026-11-06 之后继续被引用；
+本文件只保留普查当天的静态结论与 §五 的计数，逐格实测读数写回对应 Issue 与
+`docs/current/evidence-93/`（目前已有 `children-gauges-20261106.json` 与其 `.txt` 摘录）。
 
 ## 六、下一步
 
