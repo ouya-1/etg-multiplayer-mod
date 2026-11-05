@@ -535,6 +535,36 @@ variant，其余是「相关实现/证据分层/独立验收」等公共段）�
 
 证据：`docs/current/evidence-93/go93p-perf2-20261105.json`。
 
+### 八之三、判据④补量具后的第三次测量（2026-11-05，`adv93-perf3-20261105a`）
+
+本轮给夹具加了一行**只读**计数（`StaticReferenceManager.AllProjectiles.Count`，
+`tests/fixtures/.../RealPlayBossPresentationAdvancedDragun.cs` 的 `SampleAdvancedDragun`），
+零产品改动。成果：
+
+| # | 判据 | 结果 |
+| --- | --- | --- |
+| ① | 帧率跌幅 | **PASS**：客机 p95 19.96→19.31（快 3.26%），`probe-close` 采集完整 |
+| ② | 退役后回落 | **UNVERIFIED**（结构性，见下） |
+| ③ | NRE/`BP93-` 刷屏 | **PASS**：两端 NRE=0；主机 BP93=2、客机 0 |
+| ④ | 弹幕数量 | **PARTIAL**：主机峰值 383、客机 380（99.2%），客机**未被减弹**；但两端峰值非同时刻，缺逐样本序列做配对 |
+
+**② 为什么这次仍不可判**——已经量到具体原因，不是泛泛的"读不到"：
+
+```
+17:51:30.035  客机 boss children death retained id=87 replica=True advanced=1
+17:51:34.800  transport closed.
+```
+
+击杀到进程关闭只有 **4.8 秒**。而 `enemy tick` 每 300 tick 才打一行
+（`src/EtgMultiplayerMod.cs:4293`）、`snap rx` 每 50 包才打一行（`:3984`），
+4.8s 内两个都还没到下一个打印点。死亡前最后一次读数是 `tracked=45`。
+**读不到不等于 0**，所以维持 UNVERIFIED。
+
+要真正判定，需要在 `enemyStates` 降到空时补一条打点，或把 post-kill 观察窗拉长到
+≥300 tick。前者是产品改动（不是本轮范围），后者要改夹具节奏——都已登记，未做。
+
+证据：`docs/current/evidence-93/go93p-perf3-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期

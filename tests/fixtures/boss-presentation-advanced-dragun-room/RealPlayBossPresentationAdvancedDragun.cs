@@ -18,6 +18,9 @@ public struct AdvPureFacts
     public bool advancedDeathPresent, advancedAlive, advancedDeathView, advancedRetired;
     public bool clientSeen, clientBodySeen, clientRetired;
     public int samples, clientBodyOnFrames, clientChildrenParts;
+    // #93：GO-93-P 判据④「弹幕数量与原生一致」。`StaticReferenceManager.AllProjectiles.Count`
+    // 是原生自己的全表，两端各读各的；不另建计数机制，也不改产品。
+    public int liveProjectiles, liveProjectilesMax;
     public string advancedClip, deathClip, crackChar, crackAmount;
 }
 
@@ -40,7 +43,8 @@ public static class AdvPureObserver
         r[4] = "clientBodySeen=" + F(f.clientBodySeen) + " clientRetired=" + F(f.clientRetired)
             + " hostSeen=" + F(f.hostSeen);
         r[5] = "INCOMPLETE(native-readings-recorded; n1..n5 need per-cell judgment)";
-        r[6] = "samples=" + f.samples + " hostSeen=" + F(f.hostSeen) + " clientSeen=" + F(f.clientSeen);
+        r[6] = "samples=" + f.samples + " hostSeen=" + F(f.hostSeen) + " clientSeen=" + F(f.clientSeen)
+            + " projectiles=" + f.liveProjectiles + " projectilesMax=" + f.liveProjectilesMax;
         return r;
     }
 }
@@ -139,6 +143,15 @@ public sealed partial class RealPlayProbe
     internal void SampleAdvancedDragun(RoomHandler room, string phase)
     {
         AdvFacts.samples++;
+        // GO-93-P ④：两端各读一次原生全表。只读，不干预。
+        try
+        {
+            var shots = StaticReferenceManager.AllProjectiles;
+            AdvFacts.liveProjectiles = shots == null ? -1 : shots.Count;
+            if (AdvFacts.liveProjectiles > AdvFacts.liveProjectilesMax)
+                AdvFacts.liveProjectilesMax = AdvFacts.liveProjectiles;
+        }
+        catch (Exception) { AdvFacts.liveProjectiles = -1; }
         try
         {
             if (role == "A") SampleAdvancedHost(room, phase); else SampleAdvancedClient(room, phase);
