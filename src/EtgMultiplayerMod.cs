@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.181.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -298,6 +298,8 @@ namespace EtgMultiplayer
             // late datagram from a replaced connection cannot resolve.
             public Guid incarnationId;
             public uint originBinding;
+            public byte spiceStage;
+            public uint spiceSequence;
             public bool recoveryRequired;
             public bool hostResumeRequired;
             public CheckpointSender hostResumeSender;
@@ -1770,6 +1772,7 @@ namespace EtgMultiplayer
             TickEnemyStatus(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
             TickMagnificence(dt);
+            TickSpice(dt);
             // P5-26：Jammed 的每帧推进（主机每 0.5s 重播整层 Jam 集合；客户端重放/清理镜像）。
             TickJammed(dt);
             // P5-5：LotJ 的每帧推进（主机每 0.5s 心跳 + 补建本地实体；客户端重发上报/补齐镜像）。
@@ -6376,6 +6379,7 @@ namespace EtgMultiplayer
             else if (type == MsgProjectileContactAck) pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8));
             else if (type == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(data, from);
             else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
+            else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); }
             else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
@@ -6613,6 +6617,9 @@ namespace EtgMultiplayer
                     return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
                 case MsgVitalsReport:
                     return data.Length >= 8 + VitalsRecordSize;
+                case MsgSpiceState:
+                    return data.Length == 12 && data[5] <= MaxPeers && data[6] <= 4
+                        && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;
                 case MsgVitalsSnapshot:
                     return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
                 case MsgEnemyHit:

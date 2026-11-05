@@ -1,0 +1,113 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgSpiceState = 0xEB;
+        private const string GenerationSpiceKey = "P:Spice";
+        private byte spiceStage;
+        private byte generationSpiceStage;
+        private uint spiceReportSequence, spiceStateSequence;
+        private float spiceSendTimer;
+
+        private void InstallSpiceHooks(Harmony harmony)
+        {
+            foreach (Type type in new Type[] { typeof(GenericLootTable), typeof(LootData),
+                typeof(RewardManager), typeof(UINotificationController) })
+            {
+                string method = type == typeof(GenericLootTable) ? "GetCompiledCollection"
+                    : type == typeof(UINotificationController) ? "SetupTexts" : "GetItemForPlayer";
+                harmony.Patch(AccessTools.Method(type, method),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SpiceCountTranspiler"));
+            }
+            harmony.Patch(AccessTools.Method(typeof(SpiceItem), "DoEffect"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SpiceUsedPostfix"));
+        }
+
+        public static int SpiceLootCount(PlayerController player, bool secondary)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return player.spiceCount;
+            if (secondary) return 0;
+            if (plugin.generationAssemblyOpen) return plugin.generationSpiceStage;
+            if (plugin.IsClient) return plugin.spiceStage;
+            int count = Math.Min(4, GameManager.Instance.PrimaryPlayer.spiceCount);
+            foreach (Peer peer in plugin.peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !peer.recoveryRequired)
+                    count += peer.spiceStage;
+            return Math.Min(4, count);
+        }
+
+        public static IEnumerable<CodeInstruction> SpiceCountTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            FieldInfo count = AccessTools.Field(typeof(PlayerController), "spiceCount");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SpiceLootCount");
+            int reads = 0;
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, count))
+                {
+                    yield return new CodeInstruction(instruction) {
+                        opcode = reads++ == 0 ? OpCodes.Ldc_I4_0 : OpCodes.Ldc_I4_1, operand = null };
+                    yield return new CodeInstruction(OpCodes.Call, replacement);
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void SpiceUsedPostfix(PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && GameManager.Instance.PrimaryPlayer == __0) plugin.PublishSpiceState();
+        }
+
+        private void PublishSpiceState()
+        {
+            if (!LocalVitalsReady()) return;
+            byte stage = (byte)(IsClient ? Math.Min(4, GameManager.Instance.PrimaryPlayer.spiceCount)
+                : SpiceLootCount(GameManager.Instance.PrimaryPlayer, false));
+            uint sequence = IsClient ? ++spiceReportSequence : ++spiceStateSequence;
+            byte[] packet = new byte[12];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            packet[4] = MsgSpiceState;
+            packet[5] = IsClient ? mySlot : (byte)0;
+            packet[6] = stage;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            if (IsClient) SendWorldPacket(packet, manualPeer);
+            else { spiceStage = stage; BroadcastWorldPacket(packet); }
+        }
+
+        private void HandleSpiceState(byte[] packet, Peer sender = null)
+        {
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            if (IsClient)
+            {
+                if (packet[5] != 0 || unchecked((int)(sequence - spiceStateSequence)) <= 0) return;
+                spiceStateSequence = sequence;
+                spiceStage = packet[6];
+            }
+            else
+            {
+                if (unchecked((int)(sequence - sender.spiceSequence)) <= 0) return;
+                sender.spiceSequence = sequence;
+                sender.spiceStage = packet[6];
+                PublishSpiceState();
+            }
+        }
+
+        private void TickSpice(float dt)
+        {
+            if (!sessionStarted) return;
+            spiceSendTimer -= dt;
+            if (spiceSendTimer > 0f) return;
+            spiceSendTimer = 0.5f;
+            PublishSpiceState();
+        }
+    }
+}

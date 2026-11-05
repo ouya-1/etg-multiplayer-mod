@@ -1625,6 +1625,10 @@ namespace EtgMultiplayer
             ResetCoopSession();
             ResetPickupSession();
             ResetVitalsSession();
+            spiceStage = 0;
+            spiceReportSequence = spiceStateSequence = 0;
+            spiceSendTimer = 0f;
+            foreach (Peer peer in peers.Values) { peer.spiceStage = 0; peer.spiceSequence = 0; }
             pendingEnemyHits.Clear();
             hitHistories.Clear();
             // Review P1-02: the deferred host-hit queues are part of the combat

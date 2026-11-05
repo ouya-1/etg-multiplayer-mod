@@ -173,6 +173,7 @@ namespace EtgMultiplayer
 
         private void InstallPickupHooks(Harmony harmony)
         {
+            InstallSpiceHooks(harmony);
             BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
             Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(typeof(Gun).GetMethod("DropGun", all),
