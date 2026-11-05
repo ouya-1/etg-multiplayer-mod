@@ -10,6 +10,11 @@ $start = $source.IndexOf('        private void TickNetworkChallengeRooms(float d
 $end = $source.IndexOf('        private void ClearNetworkChallengeRooms()', [StringComparison]::Ordinal)
 if ($start -lt 0 -or $end -le $start) { throw 'Actual driver method boundaries not found' }
 $method = $source.Substring($start, $end - $start)
+$session = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerSession.cs'))
+$start = $session.IndexOf('        private void RemoveRemotePlayer(int slot)', [StringComparison]::Ordinal)
+$end = $session.IndexOf('        private void ClearPeerState()', [StringComparison]::Ordinal)
+if ($start -lt 0 -or $end -le $start) { throw 'Actual remote removal method boundaries not found' }
+$method += $session.Substring($start, $end - $start)
 $extracted = Join-Path $output 'ActualChallengeRoomDriver.cs'
 [IO.File]::WriteAllText($extracted, "using System; using System.Collections.Generic; using Dungeonator; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $method + "`n}}")
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -42,7 +47,7 @@ foreach ($name in @('CircleBurstChallengeModifier', 'FloorShockwaveChallengeModi
 }
 $assembly.Dispose()
 Write-Output "CHALLENGE_NATIVE_METADATA selectionSites=$($instantiates.Count) iteratorOwners=$iteratorChecks gameMethodsExecuted=false"
-[ordered]@{ driverAndWire = $result; actualSourceExtraction = 'TickNetworkChallengeRooms'; nativeMethodsExecuted = $false;
+[ordered]@{ driverAndWire = $result; actualSourceExtraction = @('TickNetworkChallengeRooms', 'RemoveRemotePlayer'); nativeMethodsExecuted = $false;
     nativeSelectionSites = $instantiates.Count; nativeIteratorOwners = $iteratorChecks;
     wholeModifierRuntime = 'unverified'; independentReview = 'unavailable' } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
