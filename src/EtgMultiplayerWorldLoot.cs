@@ -301,7 +301,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
                 postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             InstallPedestalHooks(harmony);
-            InstallRainbowLootHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(Chest), "HandleRainbowRunLootProcessing"),
+                prefix: new HarmonyMethod(hooks, "RainbowLootProcessingPrefix"));
             harmony.Patch(typeof(RewardPedestal).GetMethod("MaybeBecomeMimic"),
                 prefix: new HarmonyMethod(hooks.GetMethod("ConvertedPedestalMimicGuard")));
             // P4-4（D34）：Mimic 判定改用四人 Curse 的**均值**（主机权威，客户端照旧只做视觉重放）。

@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -12,12 +11,6 @@ namespace EtgMultiplayer
         {
             public Chest chest;
             public readonly HashSet<Guid> selectedOwners = new HashSet<Guid>();
-        }
-
-        private void InstallRainbowLootHooks(Harmony harmony)
-        {
-            harmony.Patch(AccessTools.Method(typeof(Chest), "HandleRainbowRunLootProcessing"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RainbowLootProcessingPrefix"));
         }
 
         public static bool RainbowLootProcessingPrefix(Chest __instance, List<DebrisObject> items,

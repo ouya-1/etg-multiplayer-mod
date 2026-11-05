@@ -1,0 +1,472 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using Dungeonator;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        private static int nextId;
+        private readonly int instanceId = ++nextId;
+        public int GetInstanceID() { return instanceId; }
+    }
+
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 operator +(Vector2 first, Vector2 second)
+        { return new Vector2(first.x + second.x, first.y + second.y); }
+    }
+
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth)
+        { x = horizontal; y = vertical; z = depth; }
+        public static Vector3 zero { get { return new Vector3(); } }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
+    }
+
+    public class Transform { public Vector3 position; }
+
+    public class GameObject : Object
+    {
+        public readonly Transform transform = new Transform();
+        public readonly List<GameObject> children = new List<GameObject>();
+        public readonly List<Component> components = new List<Component>();
+        public GameObject parent;
+        public bool activeInHierarchy = true;
+        public void SetActive(bool value) { activeInHierarchy = value; }
+        public void Attach(Component component) { component.gameObject = this; components.Add(component); }
+        public T GetComponent<T>() where T : class
+        {
+            foreach (Component component in components) if (component is T) return component as T;
+            return null;
+        }
+        public T GetComponentInChildren<T>() where T : class
+        {
+            T value = GetComponent<T>();
+            if (value != null) return value;
+            foreach (GameObject child in children)
+            {
+                value = child.GetComponentInChildren<T>();
+                if (value != null) return value;
+            }
+            return null;
+        }
+    }
+
+    public class Component : Object
+    {
+        public GameObject gameObject;
+        public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+        public T GetComponentInChildren<T>() where T : class { return gameObject.GetComponentInChildren<T>(); }
+        public T GetComponentInParent<T>() where T : class
+        {
+            for (GameObject current = gameObject; current != null; current = current.parent)
+            {
+                T value = current.GetComponent<T>();
+                if (value != null) return value;
+            }
+            return null;
+        }
+    }
+
+    public static class Mathf
+    {
+        public static int Clamp(int value, int minimum, int maximum)
+        { return Math.Min(maximum, Math.Max(minimum, value)); }
+        public static float Max(float first, float second) { return Math.Max(first, second); }
+    }
+
+    public static class Time { public static float unscaledTime; }
+}
+
+namespace Dungeonator
+{
+    public class RoomHandler
+    {
+        public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
+        public bool IsRegistered(IPlayerInteractable value) { return unassignedInteractableObjects.Contains(value); }
+        public void RegisterInteractable(IPlayerInteractable value) { unassignedInteractableObjects.Add(value); }
+    }
+    public class Dungeon { public int BossMasteryTokenItemId = 501; }
+}
+
+public interface IPlayerInteractable { }
+public class PickupObject : Component, IPlayerInteractable
+{
+    public enum ItemQuality { EXCLUDED = -100, SPECIAL = -50, COMMON = 0, D = 1, C, B, A, S }
+    public int PickupObjectId;
+    public ItemQuality quality;
+    public string name = "fake pickup";
+    public bool HasBeenStatProcessed, HasProcessedStatMods, destroyed;
+    public bool IgnoredByRat, ClearIgnoredByRatFlagOnPickup;
+    public readonly List<object> primitives = new List<object>();
+    public virtual void MidGameSerialize(List<object> values) { values.AddRange(primitives); }
+}
+public class Gun : PickupObject
+{
+    public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer;
+    public int ammo = 25, ClipShotsRemaining = 3;
+    public List<int> DuctTapeMergedGunIDs;
+}
+public class PassiveItem : PickupObject { protected bool m_pickedUpThisRun; }
+public class PlayerItem : PickupObject
+{
+    protected bool m_pickedUpThisRun;
+    public float CurrentTimeCooldown, CurrentDamageCooldown;
+    public int CurrentRoomCooldown, numberOfUses;
+}
+public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; }
+public class AmmoPickup : PickupObject { public enum AmmoPickupMode { Full, Spread, Other } public AmmoPickupMode mode; }
+public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
+public class CurrencyPickup : PickupObject { public int currencyValue; }
+public class SilencerItem : PickupObject { }
+public class EncounterTrackable : Component { public bool PrerequisitesMet() { return true; } }
+public class DebrisObject : Component { }
+public class MajorBreakable { public int breaks; public void Break(Vector2 direction) { breaks++; } }
+public class Chest : Component { public readonly MajorBreakable majorBreakable = new MajorBreakable(); }
+public class RewardPedestal : Component { }
+public class HealthHaver { public bool IsDead; }
+public class PlayerController { public readonly HealthHaver healthHaver = new HealthHaver(); public bool IsGhost; }
+public class RewardManager { public readonly GameObject BowlerNotePostRainbow = new GameObject(); }
+public class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
+    public Dungeon Dungeon = new Dungeon();
+    public readonly RewardManager RewardManager = new RewardManager();
+    public readonly PlayerController PrimaryPlayer = new PlayerController();
+}
+public static class PositionExtensions
+{
+    private static readonly RoomHandler room = new RoomHandler();
+    public static Vector2 XY(this Vector3 value) { return value; }
+    public static RoomHandler GetAbsoluteRoom(this Vector3 value) { return room; }
+    public static RoomHandler GetAbsoluteRoom(this Vector2 value) { return room; }
+}
+public static class LootEngine
+{
+    public static int notes;
+    public static void SpawnBowlerNote(GameObject prefab, Vector2 position, RoomHandler room, bool doPoof)
+    { notes++; }
+}
+public class PickupObjectDatabase
+{
+    public static PickupObjectDatabase Instance = new PickupObjectDatabase();
+    public static bool HasInstance { get { return Instance != null; } }
+    public readonly List<PickupObject> Objects = new List<PickupObject>();
+    public readonly Dictionary<int, PickupObject> byId = new Dictionary<int, PickupObject>();
+    public static PickupObject GetById(int id)
+    { PickupObject value; return Instance.byId.TryGetValue(id, out value) ? value : null; }
+}
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        public static EtgMultiplayerPlugin Instance;
+        private const int MaxPeers = 3, PacketSize = 24;
+        private const uint Magic = 0x4D475445;
+        private const byte ProtocolRevision = 151;
+        private int nextPickupNetId = 1, nextDropId = 1, hostFloorCounter = 1;
+        private uint sessionEpoch = 4;
+        private bool sessionStarted = true, hosting = true, client;
+        private bool ClientRecoveryBlocked, CheckpointLocalBlocked, localDowned, settlementPending, settlementFinalized;
+        private int mySlot = 1;
+        private bool canAcquire = true, reachable = true;
+        private int fakeAcquisitions, fakeDefinitions, fakeRejects, fakeResends;
+        private long pickupUnregisterIndexed, pickupUnregisterEntriesAvoided, pickupUnregisterFallbacks, pickupUnregisterEntriesScanned;
+        private long pickupSharesCommitted;
+        private readonly Guid participantId = new Guid("00000000-0000-0000-0000-000000000001");
+        private readonly Dictionary<int, Guid> slots = new Dictionary<int, Guid>();
+        private readonly List<byte[]> fakeBroadcasts = new List<byte[]>();
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private bool IsClient { get { return client; } }
+        private struct PeerHandle { public int value; }
+        private sealed class Peer { public int assignedSlot; public Guid participantId; }
+
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private Guid ParticipantForSlot(int slot)
+        { Guid owner; return slots.TryGetValue(slot, out owner) ? owner : Guid.Empty; }
+        private string ParticipantSlots() { return "fake connected slots"; }
+        private static void LogBoth(string message) { }
+        private void AlignSharedPickup(NetPickup entry) { }
+        private static void DetachPickupInteraction(PickupObject pickup) { }
+        private void RetirePedestalView(NetPickup entry) { }
+        private void EnsurePedestalView(NetPickup entry) { }
+        private void CommitNpcRewardPickup(PickupObject pickup) { }
+        private void ApplySpreadAmmoToTeammate(PickupState state, byte slot) { }
+        private void PublishPickupDefinition(NetPickup entry) { fakeDefinitions++; }
+        private void BroadcastRunPacket(byte[] packet) { fakeBroadcasts.Add(packet); }
+        private bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player) { return true; }
+        private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
+        { if (!canAcquire) return false; fakeAcquisitions++; return true; }
+        private void NpcRewardPickupGate(PickupObject pickup, ref bool blocked) { }
+        private void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled) { }
+        private bool ClaimIsInReach(int slot, NetPickup entry) { return reachable; }
+        private void TracePedestalClaim(int slot, NetPickup entry, string reason) { }
+        private void SendWorldPacket(byte[] packet, PeerHandle source) { fakeRejects++; }
+        private void SendRunPacket(byte[] packet, PeerHandle source) { fakeResends++; }
+        private void SendPickupClaim(NetPickup entry) { }
+        private static byte[] BuildPacket(byte type, byte slot, Vector3 position)
+        { byte[] packet = new byte[PacketSize]; packet[4] = type; return packet; }
+        private void ClearPedestalViews() { }
+        private void ClearPickupAcquisitions() { }
+        private void ResetNpcRewardOrigins() { }
+        private static void DestroyGroundPickup(PickupObject pickup, string reason)
+        { if (pickup != null) { pickup.destroyed = true; pickup.gameObject.SetActive(false); } }
+        private bool TryPersonalPedestalPosition(PersonalLootTemplate template, out Vector2 position)
+        { position = template.position; return true; }
+        private NetPickup CreatePedestalPickup(int id, PickupState state, Vector2 position, Guid owner,
+            byte variant, RewardPedestal pedestal)
+        { NetPickup entry = CreateOwnedSharedPickup(id, state, position, owner); entry.pedestalVariant = variant; return entry; }
+        private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
+        {
+            PickupObject pickup = FakePickup(state.pickupId, state.kind, PickupObjectDatabase.GetById(state.pickupId).quality);
+            pickup.transform.position = position;
+            NetPickup entry = new NetPickup { netId = id, pickupObjectId = state.pickupId,
+                state = state, pickup = pickup, debris = pickup.GetComponentInParent<DebrisObject>(), owner = owner, position = position };
+            TrackPickup(entry);
+            return entry;
+        }
+
+        private static PickupObject FakePickup(int id, byte kind, PickupObject.ItemQuality quality)
+        {
+            PickupObject pickup = kind == 1 ? (PickupObject)new Gun()
+                : kind == 2 ? (PickupObject)new PassiveItem() : new PlayerItem();
+            pickup.PickupObjectId = id;
+            pickup.quality = quality;
+            pickup.HasBeenStatProcessed = true;
+            pickup.HasProcessedStatMods = true;
+            pickup.primitives.Add(id);
+            pickup.primitives.Add("native-extra-model");
+            GameObject root = new GameObject();
+            root.Attach(new DebrisObject());
+            if (kind == 1)
+            {
+                GameObject child = new GameObject { parent = root };
+                root.children.Add(child);
+                child.Attach(pickup);
+            }
+            else root.Attach(pickup);
+            return pickup;
+        }
+
+        private static EtgMultiplayerPlugin Fresh(int count)
+        {
+            LootEngine.notes = 0;
+            GameManager.Instance = new GameManager();
+            PickupObjectDatabase.Instance = new PickupObjectDatabase();
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            Instance = plugin;
+            for (int slot = 0; slot < count; slot++)
+            {
+                Guid owner = new Guid("00000000-0000-0000-0000-" + (slot + 1).ToString("000000000000"));
+                plugin.slots[slot] = owner;
+                if (slot > 0) plugin.peers[new PeerHandle { value = slot }] = new Peer { assignedSlot = slot, participantId = owner };
+            }
+            for (byte kind = 1; kind <= 3; kind++)
+                for (int quality = 0; quality <= 5; quality++)
+                {
+                    int id = 2000 + kind * 100 + quality;
+                    PickupObject alternate = FakePickup(id, kind, (PickupObject.ItemQuality)quality);
+                    PickupObjectDatabase.Instance.Objects.Add(alternate);
+                    PickupObjectDatabase.Instance.byId[id] = alternate;
+                }
+            return plugin;
+        }
+
+        private static Chest AddMenu(EtgMultiplayerPlugin plugin, int offset)
+        {
+            Chest chest = new Chest();
+            new GameObject().Attach(chest);
+            chest.transform.position = new Vector3(offset, 0, 0);
+            List<DebrisObject> items = new List<DebrisObject>();
+            for (int index = 0; index < 8; index++)
+            {
+                byte kind = index % 2 == 0 ? (byte)1 : index % 4 == 1 ? (byte)2 : (byte)3;
+                PickupObject pickup = FakePickup(1000 + offset + index, kind,
+                    index == 0 ? PickupObject.ItemQuality.S : index == 1 ? PickupObject.ItemQuality.A : PickupObject.ItemQuality.B);
+                pickup.transform.position = new Vector3(offset + index, 0, 0);
+                PickupObjectDatabase.Instance.byId[pickup.PickupObjectId] = pickup;
+                plugin.pendingLocalDrops[pickup.GetInstanceID()] = new LocalDrop { pickup = pickup };
+                items.Add(pickup.GetComponentInParent<DebrisObject>());
+            }
+            IEnumerator result = null;
+            Check(!RainbowLootProcessingPrefix(chest, items, ref result), "host substitutes native list iterator");
+            Check(result != null && !result.MoveNext(), "replacement runs to terminal without a polling loop");
+            Check(chest.majorBreakable.breaks == 1, "native break runs exactly once");
+            Check(plugin.pendingLocalDrops.Count == 0, "original grounded callbacks cannot register menu again");
+            return chest;
+        }
+
+        private static NetPickup Entry(EtgMultiplayerPlugin plugin, int slot, int id)
+        {
+            foreach (NetPickup entry in plugin.netPickupsById.Values)
+                if (entry.owner == plugin.slots[slot] && entry.pickupObjectId == id) return entry;
+            return null;
+        }
+        private static int CountOwner(EtgMultiplayerPlugin plugin, int slot)
+        {
+            int count = 0;
+            foreach (NetPickup entry in plugin.netPickupsById.Values) if (entry.owner == plugin.slots[slot]) count++;
+            return count;
+        }
+        private static void RemoteClaim(EtgMultiplayerPlugin plugin, int slot, NetPickup entry)
+        { plugin.HandlePickupClaim(BuildPickupControl(MsgPickupClaim, entry.netId), new PeerHandle { value = slot }); }
+        private static int checks, failures;
+        private static void Check(bool condition, string message)
+        { checks++; if (!condition) { failures++; Console.WriteLine("FAIL " + message); } }
+
+        public static int RunRainbowTests()
+        {
+            EtgMultiplayerPlugin plugin = Fresh(4);
+            AddMenu(plugin, 0);
+            Check(plugin.netPickupsById.Count == 32, "four owners receive eight choices each");
+            for (int slot = 0; slot < 4; slot++)
+                for (int index = 0; index < 8; index++)
+                {
+                    NetPickup entry = Entry(plugin, slot, 1000 + index);
+                    Check(entry != null, "exact menu ID owner=" + slot + " item=" + index);
+                    if (entry == null) continue;
+                    Check(entry.state.pickupId == 1000 + index && entry.state.flags == 6
+                        && (int)entry.state.extra[0] == 1000 + index, "source flags and extra travel unchanged");
+                    byte expectedKind = index % 2 == 0 ? (byte)1 : index % 4 == 1 ? (byte)2 : (byte)3;
+                    Check(entry.state.kind == expectedKind, "source kind remains gun or native item");
+                    Check(entry.rainbowGroup != null, "every choice links to the original group");
+                }
+            if (failures != 0)
+            {
+                Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
+                return 1;
+            }
+            NetPickup original = Entry(plugin, 0, 1000);
+            plugin.canAcquire = false;
+            plugin.FilterEquipmentPickup(original.pickup, GameManager.Instance.PrimaryPlayer);
+            Check(CountOwner(plugin, 0) == 8 && plugin.fakeAcquisitions == 0, "failed native acquisition spends no budget");
+            plugin.canAcquire = true;
+            for (int slotIndex = 0; slotIndex < 4; slotIndex++)
+            {
+                int slot = new int[] { 2, 0, 3, 1 }[slotIndex];
+                NetPickup choice = Entry(plugin, slot, 1000 + slot);
+                if (choice == null) { Check(false, "choice remains available until its owner selects"); continue; }
+                int before = plugin.fakeBroadcasts.Count;
+                if (slot == 0) plugin.FilterEquipmentPickup(choice.pickup, GameManager.Instance.PrimaryPlayer);
+                else RemoteClaim(plugin, slot, choice);
+                Check(CountOwner(plugin, slot) == 0, "one successful choice retires only this owner menu");
+                Check(plugin.fakeBroadcasts.Count - before == 8, "one winner and seven no-grantee terminals");
+                int winners = 0, removals = 0;
+                for (int packetIndex = before; packetIndex < plugin.fakeBroadcasts.Count; packetIndex++)
+                {
+                    byte[] packet = plugin.fakeBroadcasts[packetIndex];
+                    if (packet[22] == slot) winners++;
+                    if (packet[22] == 255) removals++;
+                    Check(DecodePickupState(packet, PickupHeaderSize, packet.Length - PickupHeaderSize) != null,
+                        "existing terminal payload still decodes");
+                }
+                Check(winners == 1 && removals == 7, "withdrawals never grant another item");
+                if (slot == 0) plugin.FilterEquipmentPickup(choice.pickup, GameManager.Instance.PrimaryPlayer);
+                else RemoteClaim(plugin, slot, choice);
+                Check(plugin.fakeBroadcasts.Count == before + 8, "duplicate choice sends no new terminal");
+                Check(plugin.netPickupsById.Count == (3 - slotIndex) * 8, "other owners remain untouched");
+            }
+            Check(plugin.fakeAcquisitions == 1 && LootEngine.notes == 1, "host acquires once and makes one native note model");
+
+            plugin = Fresh(2);
+            AddMenu(plugin, 100);
+            NetPickup removed = Entry(plugin, 1, 1100);
+            plugin.CommitHostPickup(removed, 255);
+            Check(CountOwner(plugin, 1) == 7 && removed.rainbowGroup.selectedOwners.Count == 0,
+                "ambient withdrawal is not a player choice");
+            NetPickup share = Entry(plugin, 1, 1101);
+            int beforeShare = plugin.fakeBroadcasts.Count;
+            plugin.CommitPickupSharing(share);
+            Check(share.owner == Guid.Empty && share.rainbowGroup == null, "chosen item can become shared");
+            Check(CountOwner(plugin, 1) == 0 && CountOwner(plugin, 0) == 8, "sharing consumes only original owner's budget");
+            Check(plugin.fakeBroadcasts.Count == beforeShare + 6, "sharing retires remaining six after an ambient removal");
+            plugin.CommitPickupSharing(share);
+            RemoteClaim(plugin, 1, share);
+            Check(CountOwner(plugin, 0) == 8, "subsequent shared claim cannot spend another menu");
+            Check(plugin.fakeBroadcasts.Count == beforeShare + 7, "shared item has only its own later winner terminal");
+            plugin.slots[2] = new Guid("00000000-0000-0000-0000-000000000003");
+            plugin.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(plugin, 2) == 8, "new late-registered owner receives the same original menu");
+            foreach (PersonalLootTemplate template in plugin.personalLootTemplates) template.materializedSlots.Remove(1);
+            plugin.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(plugin, 1) == 0 && CountOwner(plugin, 2) == 8, "already-selected owner is not given a second menu");
+
+            plugin = Fresh(2);
+            AddMenu(plugin, 400);
+            NetPickup rejected = Entry(plugin, 1, 1400);
+            int beforeRejects = plugin.fakeRejects;
+            RemoteClaim(plugin, 1, Entry(plugin, 0, 1401));
+            Check(plugin.fakeRejects == beforeRejects + 1 && CountOwner(plugin, 0) == 8,
+                "a remote cannot select another owner's private candidate");
+            plugin.reachable = false;
+            RemoteClaim(plugin, 1, rejected);
+            Check(plugin.fakeRejects == beforeRejects + 2 && CountOwner(plugin, 1) == 8,
+                "an unreachable claim preserves the entire choice budget");
+            plugin.reachable = true;
+            RemoteClaim(plugin, 1, rejected);
+            RemoteClaim(plugin, 1, rejected);
+            Check(plugin.fakeResends == 1 && CountOwner(plugin, 1) == 0,
+                "accepted duplicate uses the existing outcome resend");
+
+            plugin = Fresh(2);
+            AddMenu(plugin, 500);
+            NetPickup hostShare = Entry(plugin, 0, 1500);
+            plugin.CommitPickupSharing(hostShare);
+            Check(CountOwner(plugin, 0) == 0 && CountOwner(plugin, 1) == 8 && LootEngine.notes == 1,
+                "host sharing selects one item and leaves the other menu intact");
+            RemoteClaim(plugin, 1, hostShare);
+            Check(CountOwner(plugin, 1) == 8 && LootEngine.notes == 1,
+                "receiving a teammate's chosen gift does not consume the recipient's own choice");
+
+            plugin = Fresh(2);
+            AddMenu(plugin, 200);
+            AddMenu(plugin, 300);
+            NetPickup oneGroup = Entry(plugin, 1, 1200);
+            RemoteClaim(plugin, 1, oneGroup);
+            Check(CountOwner(plugin, 1) == 8 && Entry(plugin, 1, 1300) != null, "distinct rainbow groups do not share budgets");
+            Check(CountOwner(plugin, 0) == 16, "other owner keeps both menus");
+            plugin.ClearPickupState();
+            Check(plugin.netPickupsById.Count == 0 && plugin.personalLootTemplates.Count == 0,
+                "floor teardown releases live entries and group-bearing templates");
+
+            plugin = Fresh(2);
+            PickupObject ordinary = FakePickup(5010, 1, PickupObject.ItemQuality.A);
+            PickupObjectDatabase.Instance.byId[5010] = ordinary;
+            plugin.RegisterPersonalWorldLoot(ordinary, CapturePickupState(ordinary), false);
+            NetPickup ordinaryCopy = null;
+            foreach (NetPickup entry in plugin.netPickupsById.Values) if (entry.owner == plugin.slots[1]) ordinaryCopy = entry;
+            Check(ordinaryCopy != null && ordinaryCopy.pickupObjectId != 5010 && ordinaryCopy.rainbowGroup == null,
+                "ordinary rewards retain independent per-kind rerolls");
+            plugin.ResetPickupSession();
+            Check(plugin.pickupOutcomes.Count == 0 && plugin.retiredPickupObjects.Count == 0,
+                "session reset retains original terminal lifecycle");
+            IEnumerator marker = new object[0].GetEnumerator(), unchanged = marker;
+            plugin.sessionStarted = false;
+            Check(RainbowLootProcessingPrefix(null, null, ref unchanged) && unchanged == marker, "offline factory remains native");
+            plugin.sessionStarted = true;
+            plugin.client = true;
+            Check(RainbowLootProcessingPrefix(null, null, ref unchanged) && unchanged == marker, "client factory remains native");
+            Instance = null;
+            Check(RainbowLootProcessingPrefix(null, null, ref unchanged), "absent plugin remains native");
+            Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}
+
+public static class RainbowLootTests
+{
+    public static int Main() { return EtgMultiplayer.EtgMultiplayerPlugin.RunRainbowTests(); }
+}
