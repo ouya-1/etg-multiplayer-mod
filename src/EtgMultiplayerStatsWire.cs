@@ -313,6 +313,11 @@ namespace EtgMultiplayer
             return bySlot.ContainsKey(slot);
         }
 
+        public void Remove(int slot)
+        {
+            if (bySlot.Remove(slot)) Revision++;
+        }
+
         public byte[] Slots()
         {
             slotScratch.Clear();
