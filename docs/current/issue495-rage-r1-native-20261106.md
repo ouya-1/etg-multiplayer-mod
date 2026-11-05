@@ -144,11 +144,54 @@ tc=370497187  客机 mt 位清零
 `TickMeterPresentation` 门控 `EmitRageSparks` 时用的那一个值
 （`src/EtgMultiplayerMeters.cs:174`）。
 
-`r12` 里还看到一个现象：客机 `visible`（旧量具）在 `63.34`–`64.52` 之间
-**每 ~0.11 秒翻一次**，正好是包速率。说明有别的隐藏理由在逐包抖动；
-`r13` 的 `present=` 会同时回答「抖动的是不是产品那个值」。
+## 六、`r13`：R1 的六条判据全部成立
 
-## 六、边界
+`r13` 两端按**同一 tick 时钟**对齐（`ROSTER-RAGE` 的 `tc` 是同一个 `Environment.TickCount`，
+第一行 `370937687` 在两端逐位相同，不是按序号或本地秒数比的）。
+
+主机 A（353 持有者）：
+
+```
+tc=370937687  hp=3.0/3.0    raged=1  mt=----R   ← Rage 触发（当时还是原生 3 血）
+tc=370938296  ROSTER-RAGE-HIDE item=CheeseWheelItem id=662 visible=0
+tc=370942765  hp=100.0/100.0 raged=0 mt=-----   ← Rage 自然到期（3 秒）
+```
+
+客机 B（观察方）：
+
+```
+tc=370937687  present=s0=1  mt=----R  bursts=0
+tc=370938687  present=s0=1  mt=----R  bursts=40   ← 最后一次增长
+tc=370938703  present=s0=0  mt=----R  bursts=40   ← 产品可见性转 0
+tc=370942781  present=s0=0  mt=-----  bursts=40   ← Rage 到期，bursts 冻结在 40
+```
+
+| R1 判据 | 证据 | 结论 |
+|---|---|---|
+| 同层、正常受伤 | `raged=1` 在 `hp=3.0/3.0` 那一拍出现（原生初始 3 血，玩家真的挨了一下没死）；客机镜像侧读到的血是 `99.5/100.0`。`KeepPlayersAlive` 只在 <50% 回血，不吞伤害 | 成立 |
+| 真实 662 隐藏 | `ROSTER-RAGE-HIDE item=CheeseWheelItem id=662 visible=0` | 成立 |
+| 使用者 `IsVisible` | 主机 `visible=0`（`:856-871` 的 setter，夹具不写 renderer） | 成立 |
+| 客机最终 body renderer | 产品自己的 `remotePresentations[s0].visible` 从 1 转 0 | 成立 |
+| Rage 新粒子 | `bursts` 0→40、`rage=s0` 余数循环、`slots=1` | 成立 |
+| 超过迟滞后无新增 | 隐藏后 **407ms**（> `HideGraceSeconds=0.35f`）转 `present=0`；**同一帧起 `bursts` 冻结在 40**，此后 4 秒零增长 | 成立 |
+| 已有烟正常结束 | `tc=370942781` `mt=-----`、`slots=0`，`meterSparks` 条目被移除；残留粒子走原生寿命 | 成立 |
+
+**决定性的两行**：
+
+```
+tc=370938687  present=1  bursts=40   ← 最后一次增长
+tc=370938703  present=0  bursts=40   ← 相隔 16ms，之后不再增长
+```
+
+烟停在产品把 `visible` 压到 0 的**同一个采样边界**上，之后整段 Rage 剩余时间零新增。
+这就是本票要保护的「最终可见性门」，不是靠 Rage 自己到期。
+
+## 六·补、窗口结论
+
+`rage495-r13`，`result.json`：`status=PASS`、`failure=""`、`launched=2`、`executionError=null`。
+两端都是真实 `EtG.exe`，同一 `Environment.TickCount` 时钟。
+
+## 七、边界
 
 - 只跑了同机双进程。
 - 「隐藏后无新增黑烟」「恢复不补隐藏时间」「火粒子不受影响」「各槽互不串」——
