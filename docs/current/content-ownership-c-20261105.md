@@ -2,6 +2,8 @@
 
 refs #464、#470。日期：2026-11-05。仅C（NPC/商店）；A元进度、B模式、D房间秘密未完成。完整45行矩阵、wiki及原版逐项证据在[#464](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/464)，不复制第二套长表。
 
+魔眼产品候选`14e34f75`已通过每提交安全检查、正常推主题分支并核tip，开放draft [PR479](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/479)。本记录后续修改只补交付/来源，不改变该产品或169验证输入；Issue静态2/4（本轮+0），N1/N2未勾。
+
 ## 当前裁定
 
 - 魔眼#464：全队共享供品、回写各自存档，原生入口支持，主机裁决后广播。主机个人旧六位初始化共享配方；合法checkpoint沿自身mask；客机旧档不并入/覆盖。新成功供品记在场账号，未完成时保各自旧位加实际新位。六枪仅给最后交互者，完成时在场账号的同名六位全清（包括旧位），其他进度不动。离线账号不追改，晚加入快照不写个人flags。**未验证，需实机并先备份存档**。
@@ -46,10 +48,12 @@ refs #464、#470。日期：2026-11-05。仅C（NPC/商店）；A元进度、B�
 
 - Winchester付款/临时枪用TalkingPlayer；ArtfulDodgerRoomController写当前进程成绩并生成世界箱，不把箱内容绑定付款者。Gunsling遍历本进程AllPlayers，Manservantes后续礼物用当前TalkingPlayer而非强绑原付款人。跨端参与、各账号成绩、唯一结果与实际领取仍#10 C-R5缺证；时钟/镜头交适配性，不新综合协议。
 - Dice源码先立即累加，再判次数≥2且到过Forge；wiki“三次”不能由计数延迟解释。Sorceress另有解锁路径；冲突保附录，不改原生数值、不建新解锁票。
-- HealthArmorSwap仅有源码分支及PlayerController字段；此前两个shared_auto样本未读到启用实例，不证明全游戏不存在，实际放置仍缺证，不增Unknown防护。
+- HealthArmorSwap有完整个人消费者：`GameUIHeartController.cs:522`按associatedPlayer换心甲图；`HealthPickup.cs:102/:165/:194/:209`按实际玩家互换心/甲拾取收益，不是无效字段。此前两个shared_auto样本未读到启用实例，本轮只读UnityPy追加shared_base（79对象）、dungeon_scene（4106）、encounters_base（3）仍零匹配；不证明全游戏不存在，实际放置仍缺证，不新增Unknown防护或内容票。
 
 ## 清理
 
 构建工具已清scratch。r1–r4测试exe/依赖删除在CreateProcess前被策略拒绝，未执行、不换方式重试；其他最终测试/IL输出及旧DLL仍留，记BLOCKED。之后只读核9个具名TEMP目录均在TEMP内、当前用户所有、祖先/后代无重解析、无消费者；不等于删除成功，不统计回收量。
+
+169新生成的5个输出目录也完成同项只读检查，无重解析/消费者；只把当前DLL、result及命令日志视为必要输入/证据。测试exe、依赖副本与原始IL可再生，尚未删除，按既有策略拒绝保留BLOCKED，不以换目录重试删除。
 
 两审计worktree带历史tracked local，唯一prune_local仍要求已取消的ApprovePlanSha256，回收BLOCKED；不用git worktree remove旁路或手删local。留必要源码/轻量结果及活跃候选，未完成清理不改变功能判定。
