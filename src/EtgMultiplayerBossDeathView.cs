@@ -179,9 +179,10 @@ namespace EtgMultiplayer
             //                                 这一行本身证明不了，要看下游有没有租约/暂停接手的证据
             // 注意本方法有两条调用方，**两条**的 `restored=1 manual=1` 都是散锁：
             // ① `ClearBossState`（`EtgMultiplayerBosses.cs` 的会话/换层清理）—— 最易读的形态：
-            //    Boss 战早已结束、场景正在拆，镜头却还是手动没人接手。它先调本方法再调
-            //    `EndClientBossIntro`，此刻租约是唯一的其他候选持有者且本帧已释放过，
-            //    所以这一处的读数没有歧义。
+            //    Boss 战早已结束、场景正在拆，镜头却还是手动没人接手。
+            //    这一处读数没有歧义的理由不是「租约本帧已经释放过」（清理由会话/换层触发，
+            //    不保证那一帧跑过 `TickBossSync`），而是：若租约这一刻仍持有，它自己的清理块
+            //    会先把锁还掉，轮不到这里留下 manual=true。
             // ② `TickBossDeathView` 自己的早退（换房 / `IsBossIntro` / 视图超时）—— 同样会散锁，
             //    只不过发生在演出中途，不如 ① 好读。**不要**把 ① 的结论反过来当成「别处无害」。
             LogBoth("BOSS-DEATH-VIEW release owned=" + (owned ? 1 : 0)
