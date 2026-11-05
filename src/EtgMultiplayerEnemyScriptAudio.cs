@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -41,7 +42,28 @@ namespace EtgMultiplayer
             // `BeginState(FireState.Charging)`，发射器是 `PrimaryPlayer.gameObject`，按发射器解析
             // 宿主时会被放行，所以在实例上按 `BehaviorBase.m_aiActor` 捕获。
             PatchBehaviorAudio(harmony, typeof(ZeldaChargeBehavior), "EnemyScriptAudioZeldaPrefix");
+            harmony.Patch(AccessTools.Method(typeof(GameActorCharmEffect), "OnEffectApplied",
+                new Type[] { typeof(GameActor), typeof(RuntimeGameActorEffectData), typeof(float) }),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CharmEffectAudioTranspiler"));
             enemyScriptAudioHookInstalled = true;
+        }
+
+        public static IEnumerable<CodeInstruction> CharmEffectAudioTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            foreach (CodeInstruction instruction in original)
+            {
+                CodeInstruction rewritten = new CodeInstruction(instruction);
+                if (rewritten.opcode == OpCodes.Call && Equals(rewritten.operand, AuthoredAudioNativePost))
+                {
+                    CodeInstruction source = new CodeInstruction(OpCodes.Ldarg_1);
+                    source.labels.AddRange(rewritten.labels);
+                    rewritten.labels.Clear();
+                    yield return source;
+                    yield return new CodeInstruction(OpCodes.Ldc_I4_3);
+                    rewritten.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "PostAuthoredAudio");
+                }
+                yield return rewritten;
+            }
         }
 
         private static void PatchBehaviorAudio(Harmony harmony, Type behavior, string prefix)
