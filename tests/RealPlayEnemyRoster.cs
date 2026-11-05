@@ -173,7 +173,14 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < options.Count; i++)
             {
                 if (EnemyRosterOptionFlag(options[i], "knight")) knightWatch = true;
-                if (EnemyRosterOptionFlag(options[i], "knightclient")) { knightWatch = true; knightClient = true; }
+                if (EnemyRosterOptionFlag(options[i], "knightclient"))
+                {
+                    knightWatch = true; knightClient = true;
+                    // 客机侧也要置：`EnemyRosterKnightSample` 用 `knightObserveProxy` 决定
+                    // 「本端是持有端还是观察端」。只在主机循环里设会让客机误判成代理端，
+                    // 而客机这一窗恰恰是**持有**那具的。
+                    knightObserveProxy = true;
+                }
             }
             // R1 的「主客轮换持有者」：`knightclient` 让**客机**自己也造一具真实君坎并走动，
             // 主机侧则只观察产品在它那边建出来的代理。两端各持一次，合起来覆盖两个方向。

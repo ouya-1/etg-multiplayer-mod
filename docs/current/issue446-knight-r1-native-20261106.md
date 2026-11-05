@@ -132,7 +132,22 @@ R1 要的是「持有端与观察端记录同对象真实 clip/frame/FlipX，左
 
 但这一窗的 `ROSTER-KNIGHT` 量具是 0 条：主机侧的采样调用挂在 `knightMode` 分支里，
 而轮换窗口只开 `knightclient`（`knightMode=false`），所以主机一直没采样。
-`r14` 补上 `if (knightClientMode) EnemyRosterKnightSample(i);`。
+
+补上 `if (knightClientMode) EnemyRosterKnightSample(i);` 之后，**主机侧（观察端）**
+读到的代理同样是四种 clip：
+
+```
+junk_idle_left  102 frames=4  flip=0    94 条
+junk_idle_right 101 frames=4  flip=0  1172 条
+junk_move_left  110 frames=8  flip=0    62 条
+junk_move_right 109 frames=8  flip=0   165 条
+```
+
+索引、帧数、`flip=0` 与 `r11` 客机（观察端）读到的**完全一致**——
+两个方向的观察端看到的是同一组（clip, frame, FlipX），左 clip 在两边都没有被再镜像。
+
+持有端（客机本地那具）的读数还缺：客机侧的 `knightObserveProxy` 只在主机循环里置过，
+客机误判成代理端、而它那一侧 `proxies=0`，所以 0 条。已补在客机选项解析处。
 
 ## 四、夹具侧修掉的四处（都是我的错）
 
