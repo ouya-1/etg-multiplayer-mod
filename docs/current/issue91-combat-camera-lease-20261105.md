@@ -184,7 +184,7 @@ cycle-2  lease=685  hostFlag=1134  followRows=688  bad=0  max=0.356  tol=0.5  re
 - 上述诊断**尚无原生读数**：`savedManual`/`owned`/`manual` 的实际值未知。
   要闭合 B-ii 必须跑一个 Dragun 家族窗口。
 
-## 十四、Dragun 窗口实测（`dragun92-dv-20261105b`）：B-ii 在这个夹具下不可达
+## 十四、Dragun 窗口实测（`dragun92-dv-20261105b`）：当时的「不可达」结论已作废
 
 跑了 `tests/test_boss_presentation_dragun_native.ps1`（注意它**没有 `-LaunchGame`**，
 内部自己传），两个真实 `Etg.exe`，`Repeats=1`：
@@ -200,28 +200,77 @@ status=FAIL_NATIVE cases=4 problems=0
 **death 两端都 PASS**，说明客机确实应用了 0xAF 死亡视图
 （`DRAGUN-CHECK True clientDeath: the client applied the 0xAF boss death view (seen=1)`）。
 
-但新增的两行诊断**两端都没有输出**。原因是夹具自己声明的边界：
+但新增的两行诊断**两端都没有输出**。当时的归因是夹具没有 `MovingPlatform`，
+**这个归因是错的，2026-11-05 复查时推翻**（见下一节）。
 
-```
-UNCOVERED(fixture:dragun-death-bridge-not-simulated)
-  the fixture stages one native DraGunRoomPlaceable (component only: no MovingPlatform child,
-  no prefab clone, no visual fields) ... so bridge extension, the kind=7 replay and the
-  retirement stream stay declared and are never asserted
-```
+## 十四之二、上一次的归因错误，以及真正能分开链条的读数（2026-11-05 复查）
 
-链条：`BeginBossDeathView` 只由 `TryRetainStreamedBossTerminal`
-（`src/EtgMultiplayerBossChildren.cs:97`）调用，要求
-`(flags & DeathFlagsStreamedBoss) != 0`，而这个 flag 只在
-`src/EtgMultiplayerWorld.cs:920` 由 `bossChildrenRetirements` 建立后置位。
-夹具没有 `MovingPlatform` 子节点 ⇒ 退休流从不建立 ⇒ flag 恒不置位 ⇒ 诊断从不打印。
+上一轮写下的链条是：
 
-⇒ **B-ii 在现有 Dragun 夹具下不可达**。要判定它，得先让夹具真的模拟死亡桥
-（`decompiled/DraGunRoomPlaceable.cs:95-101` 的 `ExtendDeathBridge`），
-那是夹具能力扩展，不是补判据。
+> 夹具没有 `MovingPlatform` ⇒ 退休流从不建立 ⇒ `flag` 恒不置位 ⇒ 诊断从不打印
+
+三处都站不住，逐条纠正：
+
+**(1) `MovingPlatform` 与退休记录的建立无关。** 实测普通 `DraGun` prefab 根对象
+（UnityPy 直读 `enemies_base_001`，按 `m_Script` → `MonoScript.m_ClassName` 解析）：
+`DraGun` 同时带 `AIActor`/`HealthHaver`/`DraGunController`/`DraGunIntroDoer`/
+`DragunCracktonMap`/**`DraGunDeathController`**（`AdvancedDraGun` 同理，换成
+`AdvancedDraGunDeathController`）。而 `RetainBossChildrenForDeath`
+（`src/EtgMultiplayerBossChildren.cs`）的前提是：
+`HasStreamedBossDeath(actor)`（= `DragunCracktonMap` + 本族死亡控制器）、
+`GetBossChildren(id, actor).valid`、容量上限，以及**仅对客机副本**的
+`retiringVisuals.Begin(token, …)`。**没有一条涉及 `MovingPlatform` 或
+`DraGunRoomPlaceable`。**
+
+> 独立核验（2026-11-05）指出两处我写过头、已按代码更正：
+> ① 原文写「`valid` **唯一**失败于重复键」——错。实际有四处置 `false`：
+> `:293`（同集合名不同对象）、`:318`（重复部件键）、`:332`（超出 `MaxParts`）、
+> `:344`（裂纹纹理键为 0 或同名异对象）。四条都由**资源/路径**决定，没有一条
+> 取决于房间有没有 `DraGunRoomPlaceable`，所以结论不变，但「唯一」这个词是错的。
+> ② 原文把「`Tick` 早退」列为静默路径——错。`TickBossDeathView` 的
+> `:108-115` 早退分支会调 `ClearBossDeathView()`，而 release 行在 `:188`
+> **无条件打印**。真正静默的只有 `:105`（`bossDeathView == null`）与
+> `:117`（没有 0xAF 帧 / 相机缺失）。
+
+**(2) 那两行 `BOSS-DEATH-VIEW` 不在 `BeginBossDeathView` 里。** 它们在
+`TickBossDeathView` / `ClearBossDeathView` 内部。所以「没打印」既可能是
+「`BeginBossDeathView` 从没调用」，也可能是「调用了、但 0xAF 帧从未到达或
+在首帧前就被消费条件挡掉」——这两件事上一轮**没有被分开**。
+
+**(3) 真正能分开它们的读数当时没记。** `BeginBossDeathView` 成功建立视图时会打印
+`boss death view authorized id=… room=… roomSource=…`；链路上还有
+`boss children death retained id=… replica=…`、`boss death view first frame id=…`、
+主机侧 `Dragun death bridge published: …`、客机侧 `Dragun death bridge replayed: …`。
+
+**但五条不是无条件可得的**（独立核验指出）：`Dragun death bridge published`
+的门槛里明确要求 `MovingPlatform != null && specRigidbody.enabled`
+（`src/EtgMultiplayerDragunBridge.cs:19-20`），所以**这一条确实依赖夹具补桥**；
+客机侧的 `replayed` 同理。前三条——`retained` / `authorized` / `first frame`——
+不经过桥，现有夹具就能产生。因此正确的下一步是：**先重跑读前三条**，
+它们足以判定 `bossChildrenRetirements` 有没有建立、`BeginBossDeathView` 有没有被调用；
+桥的两条仍属夹具能力缺口，与 B-ii 本身是两个问题。
+
+⇒ **上一轮的结论「B-ii 因夹具缺 `MovingPlatform` 而不可达」作废**，它把一个
+未验证的推断写成了事实。正确的说法是：**B-ii 仍未判定**。
 
 ## 十五、本轮对 #91 的净结论
 
 - 入场锁缺陷（B-i）**已修**，两名独立核验者确认修法成立。
-- B-ii **仍未闭合**：判据已埋、可观测，但现有夹具触发不到。
-  不再靠读代码推断——**缺的是夹具能力**。
-- 该窗口 `intro` 客机 `particleMax>0` 失败，是另一条独立缺口，本轮未查。
+- B-ii **仍未判定**。2026-11-05 复查推翻了「夹具缺 `MovingPlatform`」这一归因
+  （见十四之二）：该组件与退休记录建立无关。
+- 下一步：重跑一个 Dragun 窗口，读 `boss children death retained` /
+  `boss death view authorized` / `boss death view first frame` 三条
+  （它们不经过桥，现有夹具就能产生）。桥的 `published`/`replayed` 两条仍缺夹具能力，
+  与 B-ii 分开记录。
+- 该窗口 `intro` 客机 `particleMax>0` 失败已查明是分析器错挂断言，
+  见 `issue92-analyzers-particle-max-misscoped-20261105.md`（commit `2b7b4f3e`）。
+
+## 十六、本条的可信度边界（独立核验 2026-11-05 提出）
+
+- 独立核验正确指出：`DraGun` prefab 根对象带两组件这件事，此前只是我本机 UnityPy
+  一次性脚本的输出，仓库里没有可复核的产物。**本轮已补**：
+  脚本 `tools/inspect_dragun_prefab_components.py`（只读、可重跑、带 `--json`），
+  读数落盘在 `docs/current/evidence-91/dragun-prefab-components-20261105.json`。
+  任何人都能重跑同一条命令核对。
+- 独立核验另指出的两处已在上文更正（`valid` 的四处失败、`Tick` 早退并非静默）。
+- 本轮**没有**重跑原生窗口，没有编译，没有跑任何测试。上面全部是静态读码 + 一次资产直读。
