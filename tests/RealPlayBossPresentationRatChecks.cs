@@ -646,6 +646,13 @@ public sealed partial class RealPlayProbe
                 + " samples=" + ratClientMechPartSamples + " differ=" + ratClientMechPartDiffer
                 + " changed=" + ratClientMechPartChanged
                 + " mechReplicaId=" + (ratClientMech == null ? -1 : ratClientMech.id));
+            // #95 N1：产品的 0xB8 灯光流在客机上有没有把这次变暗落下来。只记录，不判红——
+            // 客机这一具是**夹具在同房 spawn 出来的**，原生路径上它属于另一个房间，
+            // 所以本窗的客机读数不能当成产品缺口证据。
+            RatUnobserved("screenVisible", "mech-transition", "fixture:client-dark-same-room",
+                "client darkSeen=" + ratClientDarkSeen + " pointLightMin=" + ratClientLightMultiplierMin
+                + "; the arena is one room, so this reading cannot separate product lighting delivery"
+                + " from the fixture's own staged spawn");
             RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机没有跨房执行器（src/EtgMultiplayerRooms.cs:13 只有 0x74 房间状态；"
                 + "src/EtgMultiplayerDungeonLayout.cs:332/:506 只静态带 TargetPitfallRoom/DarkSouls 依赖），客机实测 zoomMax="
                 + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
@@ -773,6 +780,17 @@ public sealed partial class RealPlayProbe
             "first=" + ratMechPartFirst + " last=" + ratMechPartLast
             + " samples=" + ratMechPartSamples + " differ=" + ratMechPartDiffer
             + " changed=" + ratMechPartChanged);
+        // #95 N1：`Init()` 直调 ParentRoom.BecomeTerrifyingDarkRoom（`:51`），不经房间事件表。
+        // 判据只看「那次调用真的把房间变暗了」，不看幅度——0f 时长的目标值由原生取，
+        // 拿绝对值判红等于要求产品给出我没读过的常数。
+        RatCheck("screenVisible", "mech-transition", ratMechDarkSeen,
+            "MetalGearRatIntroDoer.Init drove the room dark (script call, not a room event table)",
+            "darkSeen=" + ratMechDarkSeen + " ambientLit=" + ratMechAmbientLit
+            + " ambientDark=" + ratMechAmbientDark + " pointLightMin=" + ratMechLightMultiplierMin);
+        RatCheck("screenVisible", "mech-transition", ratMechIntroDummySeen || ratMechIntroLightsSeen,
+            "the mech intro dummies were lit (intro dummy / intro dummy lights)",
+            "dummy=" + ratMechIntroDummySeen + " lights=" + ratMechIntroLightsSeen
+            + " samples=" + ratMechDummySamples + " row=" + ratMechDummyRow);
         RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
             "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
             + " same room and no real cross-room pit fall happens");
@@ -824,6 +842,11 @@ public sealed partial class RealPlayProbe
             // #95 N2：机甲臂/炮口的独立装配读数（TailGun > Radome，各自 clip#spriteId#autoAim）。
             "partFirst", ratMechPartFirst, "partLast", ratMechPartLast, "partSamples", ratMechPartSamples,
             "partDiffer", ratMechPartDiffer, "partChanged", ratMechPartChanged,
+            // #95 N1：Init() 直调的变暗与两具入场替身。
+            "darkSeen", ratMechDarkSeen, "ambientLit", ratMechAmbientLit, "ambientDark", ratMechAmbientDark,
+            "pointLightMin", ratMechLightMultiplierMin, "introDummy", ratMechIntroDummySeen,
+            "introDummyLights", ratMechIntroLightsSeen, "introDummyRow", ratMechDummyRow,
+            "introDummySamples", ratMechDummySamples,
             "rows", ratTransitionRows.ToArray(), "rowsDropped", ratTransitionRowsDropped);
         Dictionary<string, object> client = ChancebulonObject(
             "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,
@@ -844,6 +867,8 @@ public sealed partial class RealPlayProbe
             "mechPartFirst", ratClientMechPartFirst, "mechPartLast", ratClientMechPartLast,
             "mechPartSamples", ratClientMechPartSamples,
             "mechPartDiffer", ratClientMechPartDiffer, "mechPartChanged", ratClientMechPartChanged,
+            // #95 N1 客机侧：0xB8 灯光流有没有把这次变暗带过来（只读本端，同房夹具下不判红）。
+            "clientDarkSeen", ratClientDarkSeen, "clientPointLightMin", ratClientLightMultiplierMin,
             // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。
             "retiringClips", ratClientRetiringClips.ToArray(),
             "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,

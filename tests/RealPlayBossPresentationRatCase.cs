@@ -216,6 +216,15 @@ public sealed partial class RealPlayProbe
     private string ratMechPartFirst = "-", ratMechPartLast = "-";
     private int ratMechPartSamples;
     private bool ratMechPartDiffer, ratMechPartChanged;
+    // #95 N1：入场替身与环境灯。`MetalGearRatIntroDoer.Init()`（`:35-36` 取 `intro dummy` /
+    // `intro dummy lights`，`:51` 调 ParentRoom.BecomeTerrifyingDarkRoom）**不受房间原型事件表驱动**
+    // ——普查把「灯光/屏幕」18 格统一判 N 时只查了 SEAL/UNSEAL，漏了脚本直调这条路径。
+    // 这里读的就是那次调用的结果：房的 IsDarkAndTerrifying、ambientIntensity、
+    // pointLightMultiplier、PlayerLight*，以及两具替身的 active + 灯光替身的剪辑。
+    private bool ratMechDarkSeen, ratMechIntroDummySeen, ratMechIntroLightsSeen;
+    private string ratMechDummyRow = "-";
+    private float ratMechAmbientLit = -1f, ratMechAmbientDark = -1f, ratMechLightMultiplierMin = -1f;
+    private int ratMechDummySamples;
 
     // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
     private RatReplicaRow ratClientRat, ratClientMech;
@@ -230,6 +239,9 @@ public sealed partial class RealPlayProbe
     private string ratClientMechPartFirst = "-", ratClientMechPartLast = "-";
     private int ratClientMechPartSamples;
     private bool ratClientMechPartDiffer, ratClientMechPartChanged;
+    // #95 N1 客机侧：产品 0xB8 灯光流是否把这次变暗带过来（只读本端状态）。
+    private bool ratClientDarkSeen;
+    private float ratClientLightMultiplierMin = -1f;
 
     // input commit (native API, same shape as tests/FourPlayerFoyerInteractionScenario.cs:57-117)
     private static OneAxisInputControl ratAdvanceControl;
@@ -640,6 +652,7 @@ public sealed partial class RealPlayProbe
             int split = parts.IndexOf('>');
             if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
                 ratMechPartDiffer = true;
+            RatSampleMechIntroDummies();
         }
     }
 
@@ -685,6 +698,45 @@ public sealed partial class RealPlayProbe
         return (animator.CurrentClip != null ? animator.CurrentClip.name : "-")
             + "#" + (sprite != null ? sprite.spriteId : -1)
             + "#" + (part.AutoAimer != null && part.AutoAimer.enabled ? 1 : 0);
+    }
+
+    // #95 N1 量具：`Init()` 直接调 `ParentRoom.BecomeTerrifyingDarkRoom(0f, 0.1f, 1f, "Play_Empty_Event_01")`
+    // （`MetalGearRatIntroDoer.cs:51`），**不经过房间原型事件表** —— 普查按「事件表只有 SEAL/UNSEAL」
+    // 把灯光/屏幕 18 格统一判 N 时漏了脚本直调这条路径。这里读那次调用的结果，以及 `:58` 点亮、
+    // `:109-110` 关闭的两具入场替身。只读，不驱动任何东西。
+    private void RatSampleMechIntroDummies()
+    {
+        if (ratMechActor == null) return;
+        ratMechDummySamples++;
+        RoomHandler room = ratMechActor.ParentRoom;
+        if (room != null)
+        {
+            if (room.IsDarkAndTerrifying) ratMechDarkSeen = true;
+            float ambient = RenderSettings.ambientIntensity;
+            float min = float.MaxValue;
+            try { if (Pixelator.HasInstance) min = Pixelator.Instance.pointLightMultiplier; }
+            catch (Exception) { min = float.MaxValue; }
+            if (ratMechAmbientLit < 0f) ratMechAmbientLit = ambient;
+            if (room.IsDarkAndTerrifying)
+            {
+                ratMechAmbientDark = ambient;
+                if (min != float.MaxValue && (ratMechLightMultiplierMin < 0f || min < ratMechLightMultiplierMin))
+                    ratMechLightMultiplierMin = min;
+            }
+        }
+        Transform dummy = ratMechActor.transform.Find("intro dummy");
+        Transform lights = ratMechActor.transform.Find("intro dummy lights");
+        bool dummyOn = dummy != null && dummy.gameObject.activeInHierarchy;
+        bool lightsOn = lights != null && lights.gameObject.activeInHierarchy;
+        if (dummyOn) ratMechIntroDummySeen = true;
+        if (lightsOn) ratMechIntroLightsSeen = true;
+        if (dummyOn || lightsOn)
+        {
+            tk2dSpriteAnimator animator = lights != null ? lights.GetComponent<tk2dSpriteAnimator>() : null;
+            string clip = animator != null && animator.CurrentClip != null ? animator.CurrentClip.name : "-";
+            string row = "dummy=" + (dummyOn ? 1 : 0) + " lights=" + (lightsOn ? 1 : 0) + " clip=" + clip;
+            if (!String.Equals(row, ratMechDummyRow, StringComparison.Ordinal)) ratMechDummyRow = row;
+        }
     }
 
     private void RatObserveClient()
@@ -773,14 +825,12 @@ public sealed partial class RealPlayProbe
         }
         if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
             ratClientMech.goneFrame = Time.frameCount;
-        // #95 N2：客机机甲副本的两具部件自己的动画器读数。只在这个 case 里采，
-        // 每次记录「TailGun clip#spriteId#autoAim > Radome clip#spriteId#autoAim」。
-        // 两件事分开记：两具**彼此不同**（证明是两具独立装配，不是同一具读两遍）、
-        // 以及读数**曾经变过**（证明它是活的，不是冻结的 prefab 初值）。
+        // #95 N1：客机上同一件事的读数——产品的 0xB8 灯光流到底有没有把这一次变暗带过来。
+        // 只读本端 RenderSettings / Pixelator / 房状态，不看主机。
         if (ratClientMech != null && ratClientMech.actor != null)
         {
-            string parts = RatMechPartRow(ratClientMech.actor);
             ratClientMechPartSamples++;
+            string parts = RatMechPartRow(ratClientMech.actor);
             if (ratClientMechPartFirst == "-") ratClientMechPartFirst = parts;
             else if (!String.Equals(parts, ratClientMechPartLast, StringComparison.Ordinal))
                 ratClientMechPartChanged = true;
@@ -788,6 +838,15 @@ public sealed partial class RealPlayProbe
             int split = parts.IndexOf('>');
             if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
                 ratClientMechPartDiffer = true;
+            RoomHandler room = ratClientMech.actor.ParentRoom;
+            if (room != null && room.IsDarkAndTerrifying) ratClientDarkSeen = true;
+            try
+            {
+                float min = Pixelator.HasInstance ? Pixelator.Instance.pointLightMultiplier : 1f;
+                if (ratClientLightMultiplierMin < 0f || min < ratClientLightMultiplierMin)
+                    ratClientLightMultiplierMin = min;
+            }
+            catch (Exception) { }
         }
         // #94：死亡重放发生在这一具被移出 `enemyStates` **之后**（`HandleEnemyRemove` 先
         // `enemyStates.Remove(id)` 再 `ReplayBossDeathShow`），上面那个循环只看表内存活项，

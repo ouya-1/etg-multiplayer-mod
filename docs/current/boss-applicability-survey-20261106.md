@@ -49,9 +49,17 @@ MetalGearRatRoom01 / ResourcefulRatRoom01
 `END_TERRIFYING_AND_DARK`=3）的只有 4 间，全在 `Hollow_Joe_Dark_Zombie_*`（骨灰瓮）
 与 `Cathedral_Abbey_Crabby_*`（修道院）——五张票的 Boss 都不在其中。
 
-`decompiled/RoomHandler.cs:731-752` 是唯一会改
-`Pixelator.pointLightMultiplier` / `RenderSettings.ambientIntensity` 的房间级路径，
-它只由这两条动作驱动。**因此「房间级变暗」对五个 Boss 全部不适用。**
+`decompiled/Dungeonator/RoomHandler.cs:730-756` 是唯一会改
+`Pixelator.pointLightMultiplier` / `RenderSettings.ambientIntensity` 的房间级路径。
+
+> **2026-11-06 更正（原判错）**：本段原先接了一句「它只由这两条动作驱动，因此房间级变暗对
+> 五个 Boss 全部不适用」。这句是错的——`BecomeTerrifyingDarkRoom` 是 **public 方法**
+> （`RoomHandler.cs:704`），脚本可以直接调，不需要房间原型挂事件。反编译树里至少有 4 处直调：
+> `MetalGearRatIntroDoer.cs:51`（入场）、`DraGunSpotlight1.cs:53`（攻击期）、
+> `HighPriestMergoBehavior.cs:107`（战斗 Fading）、`GiantPowderSkullMergoBehavior.cs:92`（战斗 Fading）。
+> 后两处是**战斗期**。#95 的入场那条已于同日实测（`docs/current/issue95-mech-intro-light-20261106.md`：
+> `darkSeen=True`、`ambientIntensity 1→0.1`、`pointLightMultiplier→0`）；
+> 另外三条仍未测，保持缺证，不据此改写它们的判定。
 
 ## 三、逐格判定
 
@@ -143,7 +151,7 @@ baby-dragun 的矩阵**不是独立 Boss 的矩阵**：它没有自己的 prefab
 
 | 阶段 | 身体动画 | 附属对象 | 粒子/材质 | 灯光/屏幕 | 镜头/UI | 音效/音乐 |
 |---|---|---|---|---|---|---|
-| N1 入场 | 适用（`MetalGearRatIntroDoer.cs:114` `PlayUntilCancelled("intro")`） | 适用（`ChildAnimator` 三层，`:56-57` 三级 `PlayUntilCancelled("blank")`） | 适用（`intro` 帧 4 条 `eventVfx`；`OtherScreenShake` 7 条） | **适用**：`MetalGearRatRoomController.cs:47` `Pixelator.FadeToBlack(1f, reverse:true)`；`:100` 改 introDummy 材质 | 适用（`:155-169` `OverrideZoomScale=0.66f`+`LockToRoom`+`AddFocusPoint`） | 适用（`SwitchToBossMusic("Play_MUS_Rat_Theme_02")` 两次，`:70` `Stop_MUS_All`） |
+| N1 入场 | 适用（`MetalGearRatIntroDoer.cs:114` `PlayUntilCancelled("intro")`） | 适用（`ChildAnimator` 三层，`:56-57` 三级 `PlayUntilCancelled("blank")`）；**两具入场替身已实测（2026-11-06）**：主机 `dummy=1 lights=1 clip=intro_light` | 适用（`intro` 帧 4 条 `eventVfx`；`OtherScreenShake` 7 条） | **适用，已实测（2026-11-06）**：`MetalGearRatIntroDoer.cs:51` 的 `BecomeTerrifyingDarkRoom` 是**脚本直调**，不经房间事件表；主机 `darkSeen=True`、`ambientIntensity 1→0.1`、`pointLightMultiplier→0` | 适用（`:155-169` `OverrideZoomScale=0.66f`+`LockToRoom`+`AddFocusPoint`） | 适用（`SwitchToBossMusic("Play_MUS_Rat_Theme_02")` 两次，`:70` `Stop_MUS_All`） |
 | N2 战斗 | 适用 | **量具已补，原生双端已读（2026-11-06）**：`MetalGearRatController` 的 `Tailgun`/`Radome` 两具 `MetalGearPart` 现在两端各读自己的 `CurrentClip`+`spriteId`+`AutoAim`。主机首帧 `214/168` 两具不同 → `Init()` 的三级 blank 级联推到 `121/121`（`partChanged=True`）；客机 `mechReplicaId=1`、同一对 spriteId `214/168` 逐个相同（`partDiffer=True`），但两具全程无剪辑、`AutoAim=0` | 适用（`pound_*`/`jump_pound`/`destroy_*` 帧 `eventVfx`） | 适用（`OtherScreenShake` 7 条：`intro_roar`/`move_stomp`/`stomp`/`jump_pound`/`destroy_part`/`intro_stomp`/`death`） | 适用（血条） | 适用（20 条 `eventAudio`） |
 | N3 转阶段（机甲→Punchout） | **适用，且是本票核心**：`MetalGearRatController.cs:90` `PlayUntilFinished(destroyAnim)` + `MetalGearRatDeathController.cs:113` `Instantiate(PunchoutMinigamePrefab)` | **缺量具(K)**：Punchout 控制器与场景对象未绑定 | 适用（`destroy_*_vfx`） | 适用（`MetalGearRatDeathController.cs:69` `FadeToColor(0.75f)`） | 适用（`:70-72` 隐藏 Minimap/CoreUI，`:124` 恢复） | 适用（`magic_circle_in` 三条 `RatMech_Wizard_*`） |
 | N4 死亡 | 适用（`:36` `PlayUntilCancelled("death")`，`:19` `ManualDeathHandling=true`） | 适用 | 适用（`eventVfx=death`） | 不适用(N)：`OtherScreenShake` 里的 `death` 归 N1 的槽，实际由 `PlayVfx("death")` 触发；无 `AdditionalBraveLight` | 适用（`BossKillCam` 由 `EndBossState` 触发） | 适用 |
@@ -194,15 +202,18 @@ framesOver50  2–6
 | 身体动画 | 26 | 4 | 0 |
 | 附属对象 | 18 | 7 | 5 → 1（#93 三格 + #95 N2 已在 2026-11-06 补完） |
 | 粒子/材质 | 20 | 10 | 0 |
-| 灯光/屏幕 | 12 | 18 | 0 |
+| 灯光/屏幕 | 12 | ~~18~~ **待重判** | 0 |
 | 镜头/UI | 23 | 7 | 0 |
 | 音效/音乐 | 25 | 5 | 0 |
 
 不适用最多的两处都有统一根因，不是逐格零散判断：
 
-- **灯光/屏幕 18 格**：五间 Boss 房的原型事件表都只有 seal/unseal（§二），
-  全库 732 个房间原型里带暗房动作的只有 4 间、与此五票无关 ⇒ 房间级变暗路径不存在。
-  余下判 N 的是各 prefab 无 `AdditionalBraveLight`、`OtherScreenShake` 为空。
+- **灯光/屏幕 18 格**：~~五间 Boss 房的原型事件表都只有 seal/unseal ⇒ 房间级变暗路径不存在~~
+  **这个根因是错的（2026-11-06 更正，见 §二）**：变暗是 public 方法，脚本可直调，不经事件表。
+  已知至少 4 个 Boss 走这条路（MetalGearRat 入场 / DraGun 攻击期 / HighPriest 与
+  GiantPowderSkull 的战斗 Fading）。**这 18 格不能整体判 N**，需逐格重判；
+  本轮只实测了 MetalGearRat 入场那一格。余下仍成立的是「prefab 无 `AdditionalBraveLight`」与
+  「`OtherScreenShake` 为空」这两类。
 - **粒子/材质 10 格**：`requiresTransparency=False`（Meduzi 三变体、Mine Flayer
   的 shell game 均已实测为 False）+ 帧事件里 0 条 `eventVfx`（Resourceful Rat 全部 56 条剪辑）。
 
