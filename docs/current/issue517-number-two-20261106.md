@@ -68,4 +68,6 @@ S2独立审阅曾误要求执行原游戏PlayerStats体（超本会话边界）�
 
 候选/测试树checkout前稀疏排除local/assets/build/decompiled/.codegraph，不复制他人修改。freshTEMP输出在执行前声明，生成源码/EXE/scratch/DLL结束清掉，保轻量result/日志；原API写票输入只本轮自有目录。当前候选保留供实际PR审查，不用main或正式插件证明候选。旧#510/#500/#493及更早清理拒绝不重试、不换方式、不绕local prune。
 
+测试/专题/短状态提交 `ec892047` 已安全检查、正常topic推送，HEAD＝远端topic＝PR518 head当次回读一致；主树仍 `cb449b38`。结束对重复 `G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-517-tests` 及 `%TEMP%/etgm-number-two-api-4cd8790362cd4ac998cd7431f5f530f7` 中过时create/progress/结论请求拟清理，工具在**CreateProcess前策略拒绝**，整条命令未执行，路径/所有权/重解析/消费者核验及删除均未发生；两范围 **BLOCKED_CLEANUP** 保留，不重试、不换方式。候选最终tests已提交，草稿只是可再生重复副本而非必须保持的功能输入；失败如实记录，不统计回收量或因清理改功能判定。
+
 本会话未启动/停止游戏/Steam、执行Unity/Wwise/原生方法体、部署/发行/写共享资源存档配置、修改规则或README、推main或合并。未用WINDOW，N/T/实测采样间隔不适用。主树#456新增夹具/原生结果保留，不回退；#513/PR516是另一同步会话的未修调查不接管，#515等内容票不抢。

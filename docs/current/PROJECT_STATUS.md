@@ -18,4 +18,4 @@
 
 按[NEXT_GOAL](NEXT_GOAL.md)、父/本树AGENTS与实时Gitea，不按旧版本或闭票数量排期。本会话只静态/普通CLR与TEMP编译，不启停游戏/Steam，不执行Unity/Wwise/游戏方法体，不部署/发行/写资源存档配置/改规则/推main/合并。未用WINDOW，N/T不适用。
 
-新候选/测试树checkout前排除local/assets/build/decompiled/.codegraph。freshTEMP先声明，编译scratch/DLL及两次CLR生成源/EXE均已自清、消费者0，只留轻量result/日志；候选供open PR审查，tests/API重复输入按本轮实际核验后一次清理。旧#510/#500/#493及更早拒绝不重试、不换方式、不绕local prune，不动他人进程/文件，不统计回收量。
+新候选/测试树checkout前排除local/assets/build/decompiled/.codegraph。freshTEMP先声明，编译scratch/DLL及两次CLR生成源/EXE均已自清、消费者0，只留轻量result/日志；候选供open PR审查。重复etgm-517-tests与本轮API初稿清理在CreateProcess前被策略拒绝，核验/删除均未执行，BLOCKED_CLEANUP保留且不重试。旧#510/#500/#493等同样不换方式/不绕local prune，不动他人进程/文件，不统计回收量。
