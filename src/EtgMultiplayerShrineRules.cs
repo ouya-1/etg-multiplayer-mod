@@ -121,7 +121,8 @@ namespace EtgMultiplayer
         Spent = 1,
         Rejected = 2,
         Reserved = 3,
-        Failed = 4
+        Failed = 4,
+        Recipe = 5
     }
 
     // 世界物件结果（收益里会生成世界物件的那三种入口）。
@@ -248,6 +249,9 @@ namespace EtgMultiplayer
         public uint txn;
         public byte requesterSlot;
         public uint requesterBinding;
+        public byte donationMask;
+        public uint donationRevision;
+        public uint donationCompletedRevision;
     }
 
     public static class ShrineRules
@@ -256,7 +260,7 @@ namespace EtgMultiplayer
         public const byte MsgUse = 0x96;      // client -> host（请求）/ host -> all（世界物件结果 relay）
         public const byte MsgState = 0x97;    // host -> all（消耗登记 + 兼作 ACK）
         public const int UseSize = 32;
-        public const int StateSize = 22;
+        public const int StateSize = 31;
         // 与 `EtgMultiplayerPlugin` 的 magic 同一个值（"ETGM" LE）。本层不引用插件类型，
         // 所以这里自带一份常量，组包函数另收一个 `revision` 参数（形状函数本来就是这个纪律）——
         // 这样这一层可以脱离插件/Unity 离线逐字编译。
@@ -276,6 +280,9 @@ namespace EtgMultiplayer
         public const int StateTxnOffset = 13;
         public const int StateRequesterOffset = 17;
         public const int StateBindingOffset = 18;
+        public const int StateDonationMaskOffset = 22;
+        public const int StateDonationRevisionOffset = 23;
+        public const int StateDonationCompletedRevisionOffset = 27;
 
         // `decision` 的三态（低三位互斥，高位必须 0）：
         //   `UseEffectRequested`  —— phase 1：发起端请求"把这次消耗/收益裁决给我"
@@ -518,7 +525,16 @@ namespace EtgMultiplayer
             if (BitConverter.ToUInt32(data, 0) != WireMagic || data[4] != MsgState || data[7] != revision) return false;
             if (data[5] != 0) return false;
             if ((data[StateFlagsOffset] & ~StateFlagKnown) != 0) return false;
-            if (data[StateVerdictOffset] > (byte)ShrineVerdict.Failed) return false;
+            if (data[StateVerdictOffset] > (byte)ShrineVerdict.Recipe
+                || data[StateDonationMaskOffset] > ShrineMeta.DonationMaskAll
+                || BitConverter.ToUInt32(data, StateDonationCompletedRevisionOffset)
+                    > BitConverter.ToUInt32(data, StateDonationRevisionOffset)) return false;
+            if (data[StateVerdictOffset] == (byte)ShrineVerdict.Recipe)
+                return BitConverter.ToInt32(data, StateShrineIdOffset) == 0
+                    && BitConverter.ToUInt32(data, StateTxnOffset) == 0
+                    && data[StateRequesterOffset] == 0 && data[StateFlagsOffset] == 0
+                    && BitConverter.ToUInt32(data, StateBindingOffset) != 0
+                    && BitConverter.ToUInt32(data, StateDonationRevisionOffset) != 0;
             if (BitConverter.ToInt32(data, StateShrineIdOffset) <= 0) return false;
             if (data[StateRequesterOffset] > MaxSlots - 1) return false;
             uint txn = BitConverter.ToUInt32(data, StateTxnOffset);
@@ -579,7 +595,8 @@ namespace EtgMultiplayer
         }
 
         public static byte[] BuildState(byte revision, byte senderSlot, int shrineId, ShrineVerdict verdict, uint txn,
-            byte requesterSlot, byte flags, uint requesterBinding = 0)
+            byte requesterSlot, byte flags, uint requesterBinding = 0, byte donationMask = 0, uint donationRevision = 0,
+            uint donationCompletedRevision = 0)
         {
             byte[] packet = new byte[StateSize];
             Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
@@ -592,6 +609,9 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(txn), 0, packet, StateTxnOffset, 4);
             packet[StateRequesterOffset] = requesterSlot;
             Array.Copy(BitConverter.GetBytes(requesterBinding), 0, packet, StateBindingOffset, 4);
+            packet[StateDonationMaskOffset] = donationMask;
+            Array.Copy(BitConverter.GetBytes(donationRevision), 0, packet, StateDonationRevisionOffset, 4);
+            Array.Copy(BitConverter.GetBytes(donationCompletedRevision), 0, packet, StateDonationCompletedRevisionOffset, 4);
             return packet;
         }
 
@@ -621,6 +641,9 @@ namespace EtgMultiplayer
             fields.txn = BitConverter.ToUInt32(data, StateTxnOffset);
             fields.requesterSlot = data[StateRequesterOffset];
             fields.requesterBinding = BitConverter.ToUInt32(data, StateBindingOffset);
+            fields.donationMask = data[StateDonationMaskOffset];
+            fields.donationRevision = BitConverter.ToUInt32(data, StateDonationRevisionOffset);
+            fields.donationCompletedRevision = BitConverter.ToUInt32(data, StateDonationCompletedRevisionOffset);
             return true;
         }
 
@@ -812,6 +835,8 @@ namespace EtgMultiplayer
         public ShrineVerdict verdict;
         public byte stateFlags;
         public byte donationMask;
+        public uint donationRevision;
+        public uint donationCompletedRevision;
         public bool duplicate;          // 这是 (shrineId, txn) 的重复提交
         public bool relay;              // 主机需要回放（phase 2 请求 / relay 本身）
         public bool relayToAll;         // 主机要把这一份 0x96 广播给全体
@@ -837,6 +862,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte> spentFlags = new Dictionary<int, byte>();
         private readonly Dictionary<int, int> uses = new Dictionary<int, int>();
         public byte beholsterDonationMask;
+        public uint beholsterDonationRevision;
+        public uint beholsterCompletedRevision;
 
         public long Grants, Spends, Duplicates, Rejects, Relays, FloorResets, Donations;
 
@@ -904,13 +931,16 @@ namespace EtgMultiplayer
             ClearFloor();
             uses.Clear();
             beholsterDonationMask = 0;
+            beholsterDonationRevision = 0;
+            beholsterCompletedRevision = 0;
         }
 
         // Reserve before native work, then commit only the same owner's immutable completion.
         public ShrineDecision Decide(ShrineUseRequest request)
         {
             ShrineDecision rejected = new ShrineDecision { verdict = ShrineVerdict.Rejected,
-                donationMask = beholsterDonationMask };
+                donationMask = beholsterDonationMask, donationRevision = beholsterDonationRevision,
+                donationCompletedRevision = beholsterCompletedRevision };
             if (request.shrineId <= 0 || request.txn == 0 || request.txn == uint.MaxValue
                 || request.requesterSlot < 0 || request.requesterSlot >= ShrineRules.MaxSlots
                 || request.requesterBinding == 0 || request.kind == ShrineUseKind.OutcomeRelay) return rejected;
@@ -954,9 +984,12 @@ namespace EtgMultiplayer
                 {
                     byte bit = (byte)(1 << (donationSlot - 1));
                     if ((beholsterDonationMask & bit) == 0) { beholsterDonationMask |= bit; Donations++; }
+                    beholsterDonationRevision++;
                 }
                 ShrineDecision committed = new ShrineDecision { verdict = ShrineVerdict.Granted,
-                    donationMask = beholsterDonationMask, relay = request.outcome != ShrineOutcome.None,
+                    donationMask = beholsterDonationMask, donationRevision = beholsterDonationRevision,
+                    donationCompletedRevision = beholsterCompletedRevision,
+                    relay = request.outcome != ShrineOutcome.None,
                     relayToAll = request.outcome != ShrineOutcome.None,
                     stateFlags = ComposeStateFlags(request.outcome, request.outcome != ShrineOutcome.None, donationSlot) };
                 if (!prior.request.reusable || (donationSlot != 0 && beholsterDonationMask == 0x3F))
@@ -967,6 +1000,11 @@ namespace EtgMultiplayer
                     spentTransactions[request.shrineId] = key;
                     spentFlags[request.shrineId] = (byte)(committed.stateFlags
                         & ~(ShrineRules.StateFlagOutcomeMask | ShrineRules.StateFlagRelayPending));
+                    if (donationSlot != 0 && beholsterDonationMask == ShrineMeta.DonationMaskAll)
+                    {
+                        committed.donationMask = beholsterDonationMask = 0;
+                        committed.donationCompletedRevision = beholsterCompletedRevision = beholsterDonationRevision;
+                    }
                 }
                 reservations.Remove(request.shrineId);
                 NoteUse(request.shrineId);
@@ -1046,6 +1084,8 @@ namespace EtgMultiplayer
             ClearFloor();
             uses.Clear();
             beholsterDonationMask = 0;
+            beholsterDonationRevision = 1;
+            beholsterCompletedRevision = 0;
             if (meta == null) return;
             beholsterDonationMask = meta.beholsterDonationMask;
             foreach (KeyValuePair<int, byte> pair in meta.usesByShrine) uses[pair.Key] = pair.Value;

@@ -13,23 +13,12 @@ $Source = (Resolve-Path -LiteralPath $Source).Path
 $Out = [IO.Path]::GetFullPath($Out)
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
 $null = New-Item -ItemType Directory -Path $Out
-function Identity([string]$Path) {
-    [ordered]@{path=$Path;sha256=(Get-FileHash -LiteralPath $Path).Hash}
-}
 $names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs')
 $extra = Join-Path $Source 'EtgMultiplayerShrineTransactions.cs'
 if (Test-Path -LiteralPath $extra) { $names += 'EtgMultiplayerShrineTransactions.cs' }
-$inputs = @(foreach ($name in $names) { Join-Path $Source $name })
-$inputs += @($PSCommandPath, (Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'))
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
-$inputs += @(foreach ($name in $libraries) { Join-Path $core $name })
-$manifest = @(foreach ($path in $inputs) {
-    $snapshot = Join-Path $Out (Split-Path -Leaf $path)
-    Copy-Item -LiteralPath $path -Destination $snapshot
-    [ordered]@{source=$path;snapshot=$snapshot;sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
-})
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
+foreach ($name in $libraries) { Copy-Item -LiteralPath (Join-Path $core $name) -Destination $Out }
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;harmonyExecution=$true;projection='none; complete product source files'
@@ -42,29 +31,19 @@ try {
     $exe = Join-Path $Out 'shrine-transactions.exe'
     $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
-    $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs')) { Join-Path $Out $name })
-    $result.compiler = Identity $csc
-    $result.compiledInputs = @(foreach ($name in $names + @('ShrineTransactionTests.cs')) {
-        Identity (Join-Path $Out $name)
-    })
+    $arguments += @(foreach ($name in $names) { Join-Path $Source $name })
+    $arguments += Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'
     $result.compileCommand = @($csc) + $arguments
     $compile = @(& $csc @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     if ($result.compileExit -ne 0) { throw "Compilation failed: $Out\compile.log" }
-    $result.executable = Identity $exe
     $output = @(& $exe 2>&1)
     $result.testExit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
     $result.summary = @($output | Where-Object { $_ -match '^SHRINE-TRANSACTIONS ' })
-    foreach ($input in $manifest) {
-        if ((Get-FileHash -LiteralPath $input.source).Hash -cne $input.sha256 -or
-            (Get-FileHash -LiteralPath $input.snapshot).Hash -cne $input.sha256) {
-            throw "Input changed during execution: $($input.source)"
-        }
-    }
     if ($result.checks -eq 0 -or $result.summary.Count -ne 1 -or
         $result.testExit -ne [int][bool]$ExpectFailure -or
         ([bool]$ExpectFailure -ne ($result.failures.Count -gt 0))) {

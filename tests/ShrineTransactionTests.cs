@@ -32,7 +32,25 @@ namespace UnityEngine
         public override int GetHashCode() { return RuntimeHelpers.GetHashCode(this); }
     }
     public class Transform { public Vector3 position = new Vector3(10, 10, 0); }
-    public class Component : Object { public Transform transform = new Transform(); }
+    public class Component : Object
+    {
+        public Transform transform = new Transform();
+        public readonly List<IEnumerator> coroutines = new List<IEnumerator>();
+        public void StartCoroutine(IEnumerator routine)
+        {
+            if (routine.MoveNext()) coroutines.Add(routine);
+        }
+        public void AdvanceCoroutines()
+        {
+            foreach (IEnumerator routine in new List<IEnumerator>(coroutines))
+                if (!routine.MoveNext()) coroutines.Remove(routine);
+        }
+    }
+    public class WaitForSeconds
+    {
+        public readonly float seconds;
+        public WaitForSeconds(float seconds) { this.seconds = seconds; }
+    }
     public class GameObject : Object { }
     public struct Vector2
     {
@@ -95,6 +113,8 @@ public class PlayerController : Component
 {
     public Gun CurrentGun = new Gun();
     public int currency = 100;
+    public int destroyedGuns;
+    public readonly List<int> awardedGuns = new List<int>();
     public RoomHandler CurrentRoom { get { return RoomLookup.room; } }
 }
 public class PlayerStats { public enum StatType { Health, Curse } }
@@ -219,17 +239,64 @@ public class BeholsterShrineController : Component
 {
     private int m_useCount;
     public int Gun01ID = 1, Gun02ID = 2, Gun03ID = 3, Gun04ID = 4, Gun05ID = 5, Gun06ID = 6;
+    public byte visibleMask;
+    public int completionSounds;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool NeedsGun(int id)
+    {
+        return id >= 1 && id <= 6 && !GameStatsManager.Instance.GetFlag((GungeonFlags)(id - 1));
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private bool CheckCanBeUsed(PlayerController player)
     {
         if (player == null || player.CurrentGun == null || m_useCount > 10) return false;
         int id = player.CurrentGun.PickupObjectId;
-        return id >= 1 && id <= 6 && !GameStatsManager.Instance.GetFlag((GungeonFlags)(id - 1));
+        return NeedsGun(id);
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void UpdateSpriteVisibility()
+    {
+        visibleMask = 0;
+        for (int slot = 0; slot < 6; slot++)
+            if (GameStatsManager.Instance.GetFlag((GungeonFlags)slot)) visibleMask |= (byte)(1 << slot);
+    }
+    private void SetFlagForID(int id)
+    {
+        GameStatsManager.Instance.SetFlag((GungeonFlags)(id - 1), true);
+        UpdateSpriteVisibility();
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void DoShrineEffect(PlayerController player)
     {
-        GameStatsManager.Instance.SetFlag((GungeonFlags)(player.CurrentGun.PickupObjectId - 1), true);
-        NativeFixture.Effect(this, player, false);
+        NativeFixture.attempts++;
+        SetFlagForID(player.CurrentGun.PickupObjectId);
+        int count = 0;
+        for (int slot = 0; slot < 6; slot++)
+            if (GameStatsManager.Instance.GetFlag((GungeonFlags)slot)) count++;
+        if (count == 6)
+        {
+            for (int slot = 1; slot <= 6; slot++) player.awardedGuns.Add(slot);
+            StartCoroutine(HandleShrineCompletionVisuals());
+            m_useCount = 100;
+        }
+        else
+        {
+            player.destroyedGuns++;
+            player.CurrentGun = null;
+        }
+        NativeFixture.completed++;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IEnumerator HandleShrineCompletionVisuals()
+    {
+        completionSounds++;
+        yield return new WaitForSeconds(0.5f);
+        for (int slot = 0; slot < 6; slot++)
+        {
+            GameStatsManager.Instance.SetFlag((GungeonFlags)slot, false);
+            UpdateSpriteVisibility();
+            if (slot < 5) yield return new WaitForSeconds(0.2f);
+        }
     }
     private void ResetForReuse() { m_useCount--; }
     private IEnumerator HandleShrineConversation(PlayerController player)
@@ -300,13 +367,13 @@ public class GameStatsManager
 {
     public static GameStatsManager Instance = new GameStatsManager();
     public static bool HasInstance { get { return Instance != null; } }
-    public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
+    public readonly HashSet<GungeonFlags> m_flags = new HashSet<GungeonFlags>();
     public int writes;
-    public bool GetFlag(GungeonFlags flag) { return flags.Contains(flag); }
+    public bool GetFlag(GungeonFlags flag) { return m_flags.Contains(flag); }
     public void SetFlag(GungeonFlags flag, bool value)
     {
         writes++;
-        if (value) flags.Add(flag); else flags.Remove(flag);
+        if (value) m_flags.Add(flag); else m_flags.Remove(flag);
     }
 }
 namespace EtgMultiplayer
@@ -454,10 +521,7 @@ namespace EtgMultiplayer
         }
         private static byte[] State(int id, uint txn, int slot, ShrineVerdict verdict, byte flags, uint origin)
         {
-            MethodInfo builder = AccessTools.Method(typeof(ShrineRules), "BuildState");
-            List<object> args = new List<object> { ProtocolRevision, (byte)0, id, verdict, txn, (byte)slot, flags };
-            if (builder.GetParameters().Length == 8) args.Add(origin);
-            return (byte[])builder.Invoke(null, args.ToArray());
+            return ShrineRules.BuildState(ProtocolRevision, 0, id, verdict, txn, (byte)slot, flags, origin);
         }
         private static byte[] Completion(Component shrine, uint txn, uint origin)
         {
@@ -528,6 +592,9 @@ namespace EtgMultiplayer
                 client.plugin.FindPeerBySlot(0).participantId = host.plugin.participantId;
                 host.Activate(); host.plugin.TrackShrineFloor();
                 client.Activate(); client.plugin.TrackShrineFloor();
+                if (client.shrine is BeholsterShrineController)
+                    client.plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                        ShrineVerdict.Recipe, 0, 0, 0, host.plugin.binding, 0, 1));
             }
             public void Start()
             {
@@ -879,6 +946,7 @@ namespace EtgMultiplayer
             });
             Case("beholster-conversation-held-until-effect", delegate {
                 EtgMultiplayerPlugin p = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
+                p.shrineLedger.beholsterDonationRevision = 1;
                 Accept(shrine);
                 Check(ShrineUseCountOf(shrine) == 1, "beholster unlocked while waiting");
                 p.Grant(p.Pending(shrine));
@@ -1018,13 +1086,16 @@ namespace EtgMultiplayer
             });
             Case("beholster-gun-replaced-before-effect", delegate {
                 EtgMultiplayerPlugin p = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
+                p.shrineLedger.beholsterDonationRevision = 1;
                 Accept(shrine); PendingShrineInteraction pending = p.Pending(shrine);
                 GameManager.Instance.PrimaryPlayer.CurrentGun = new Gun { PickupObjectId = 2 }; p.Grant(pending);
                 Check(NativeFixture.attempts == 0 && !pending.effectDone, "different gun paid for old donation reservation");
             });
             Case("beholster-already-donated-not-reserved", delegate {
                 EtgMultiplayerPlugin p = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
-                GameStatsManager.Instance.SetFlag(GungeonFlags.SHRINE_BEHOLSTER_GUN_01, true); Accept(shrine);
+                p.shrineLedger.beholsterDonationMask = 1;
+                p.shrineLedger.beholsterDonationRevision = 1;
+                Accept(shrine);
                 Check(p.Pending(shrine) == null && NativeFixture.attempts == 0 && ShrineUseCountOf(shrine) == 0,
                     "already donated gun accepted");
             });
@@ -1674,7 +1745,10 @@ namespace EtgMultiplayer
                 NativeFixture.spawnChest = true; p.sendResult = SendResult.WouldBlock; Accept(shrine);
                 p.hostFloorCounter++; p.sendResult = SendResult.Sent;
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
-                Check(p.sent.Count == 0 && NativeFixture.spawns == 0, "old-floor delivery or reward crossed floors");
+                Check(NativeFixture.spawns == 0, "old-floor reward crossed floors");
+                foreach (SentPacket packet in p.sent)
+                    Check(packet.packet[4] == ShrineRules.MsgState && packet.packet[12] == (byte)ShrineVerdict.Recipe,
+                        "old-floor transaction delivery crossed floors");
             });
             Case("delivery-retry-send-budget", delegate {
                 EtgMultiplayerPlugin p = Fresh(false);
@@ -1885,7 +1959,9 @@ namespace EtgMultiplayer
                 p.peers.Add(late.handle, late); p.remotePlayers.Add(2, late); p.participants.Add(late.participantId, late);
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
                 foreach (SentPacket packet in p.sent)
-                    Check(packet.target.value != 2, "a later participant inherited the original delivery audience");
+                    Check(packet.target.value != 2 || (packet.packet[4] == ShrineRules.MsgState
+                        && packet.packet[12] == (byte)ShrineVerdict.Recipe),
+                        "a later participant inherited the original transaction audience");
             });
             Case("replay-full-receipt-capacity-and-overflow", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);
@@ -2000,6 +2076,195 @@ namespace EtgMultiplayer
                 };
                 p.TickShrines(0);
                 Check(reentered && p.sendAttempts.Count <= 4, "nested delivery callback skipped or expanded the shared tick budget");
+            });
+            Case("beholster-host-old-flags-initialize-shared-recipe", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(false);
+                GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_02);
+                plugin.InitializeBeholsterRecipe();
+                Check(plugin.shrineLedger.beholsterDonationMask == 2 && GameStatsManager.Instance.writes == 0,
+                    "host recipe initialization changed native progress or lost old flags");
+            });
+            Case("beholster-recipe-wire-boundary", delegate {
+                byte[] packet = ShrineRules.BuildState(ProtocolRevision, 0, 0, ShrineVerdict.Recipe, 0, 0, 0, 10, 3, 5, 2);
+                ShrineStateFields fields;
+                Check(ShrineRules.ReadState(packet, ProtocolRevision, out fields) && fields.donationMask == 3
+                    && fields.donationRevision == 5 && fields.donationCompletedRevision == 2,
+                    "valid shared recipe did not decode");
+                packet[ShrineRules.StateDonationMaskOffset] = 64;
+                Check(!ShrineRules.ReadState(packet, ProtocolRevision, out fields), "out-of-recipe flag admitted");
+                packet[ShrineRules.StateDonationMaskOffset] = 3;
+                Array.Copy(BitConverter.GetBytes(6u), 0, packet, ShrineRules.StateDonationCompletedRevisionOffset, 4);
+                Check(!ShrineRules.ReadState(packet, ProtocolRevision, out fields), "future completion revision admitted");
+                Array.Copy(BitConverter.GetBytes(2u), 0, packet, ShrineRules.StateDonationCompletedRevisionOffset, 4);
+                packet[ShrineRules.StateShrineIdOffset] = 1;
+                Check(!ShrineRules.ReadState(packet, ProtocolRevision, out fields), "recipe treated as a shrine transaction");
+            });
+            Case("beholster-client-eligibility-waits-for-shared-recipe", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                player.CurrentGun = new Gun { PickupObjectId = 1 };
+                MethodInfo eligibility = AccessTools.Method(typeof(BeholsterShrineController), "CheckCanBeUsed");
+                Check(!(bool)eligibility.Invoke(shrine, new object[] { player }), "client used personal flags before recipe arrived");
+                GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_01);
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                    ShrineVerdict.Recipe, 0, 0, 0, 10, 2, 1));
+                Check((bool)eligibility.Invoke(shrine, new object[] { player }), "personal old bit overrode the shared missing slot");
+                player.CurrentGun = new Gun { PickupObjectId = 2 };
+                Check(!(bool)eligibility.Invoke(shrine, new object[] { player }) && GameStatsManager.Instance.writes == 0,
+                    "shared existing slot allowed another donation or eligibility wrote progress");
+            });
+            Case("beholster-recipe-snapshot-does-not-write-personal-flags", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_06);
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                    ShrineVerdict.Recipe, 0, 0, 0, 10, 3, 5));
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                    ShrineVerdict.Recipe, 0, 0, 0, 10, 1, 4));
+                Check(plugin.shrineLedger.beholsterDonationMask == 3
+                    && plugin.shrineLedger.beholsterDonationRevision == 5
+                    && GameStatsManager.Instance.writes == 0
+                    && GameStatsManager.Instance.m_flags.SetEquals(new GungeonFlags[] { GungeonFlags.SHRINE_BEHOLSTER_GUN_06 }),
+                    "world snapshot overwrote personal progress or rolled back recipe");
+            });
+            Case("beholster-host-native-completion-keeps-reward-and-delays", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(false);
+                BeholsterShrineController shrine = new BeholsterShrineController();
+                for (int slot = 0; slot < 5; slot++) GameStatsManager.Instance.m_flags.Add((GungeonFlags)slot);
+                GameManager.Instance.PrimaryPlayer.CurrentGun = new Gun { PickupObjectId = 6 };
+                Accept(shrine);
+                Check(GameManager.Instance.PrimaryPlayer.awardedGuns.Count == 6
+                    && GameManager.Instance.PrimaryPlayer.destroyedGuns == 0
+                    && plugin.shrineLedger.beholsterDonationMask == 0
+                    && shrine.visibleMask == 63 && shrine.completionSounds == 1
+                    && ((WaitForSeconds)shrine.coroutines[0].Current).seconds == 0.5f,
+                    "native completion reward, visibility or first delay changed");
+                for (int slot = 0; slot < 6; slot++)
+                {
+                    shrine.AdvanceCoroutines();
+                    Check(shrine.visibleMask == (byte)(63 & ~((1 << (slot + 1)) - 1)), "completion did not clear one sprite");
+                    if (slot < 5) Check(((WaitForSeconds)shrine.coroutines[0].Current).seconds == 0.2f,
+                        "native next delay changed");
+                }
+                Check(GameStatsManager.Instance.m_flags.Count == 0 && GameStatsManager.Instance.writes == 7,
+                    "owner native completion did not clear its six flags exactly once");
+            });
+            Case("beholster-client-different-old-flags-do-not-change-shared-completion", delegate {
+                Pair pair = new Pair(delegate { return new BeholsterShrineController(); });
+                for (int slot = 0; slot < 5; slot++) pair.host.stats.m_flags.Add((GungeonFlags)slot);
+                pair.host.Activate(); pair.host.plugin.InitializeBeholsterRecipe();
+                pair.client.Activate(); pair.client.game.PrimaryPlayer.CurrentGun = new Gun { PickupObjectId = 6 };
+                pair.client.plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                    ShrineVerdict.Recipe, 0, 0, 0, 10, 31, 1));
+                pair.Start(); pair.Finish();
+                Check(pair.client.game.PrimaryPlayer.awardedGuns.Count == 6
+                    && pair.host.game.PrimaryPlayer.awardedGuns.Count == 0
+                    && pair.client.game.PrimaryPlayer.destroyedGuns == 0
+                    && ((BeholsterShrineController)pair.host.shrine).visibleMask == 63,
+                    "shared native completion used personal missing bits or gave observer guns");
+                for (int step = 0; step < 6; step++)
+                {
+                    pair.client.Activate(); pair.client.shrine.AdvanceCoroutines();
+                    pair.host.Activate(); pair.host.shrine.AdvanceCoroutines();
+                }
+                Check(pair.client.stats.m_flags.Count == 0 && pair.host.stats.m_flags.Count == 0
+                    && pair.client.stats.writes == 7 && pair.host.stats.writes == 7,
+                    "one side did not complete the six native clears");
+            });
+            Case("beholster-unfinished-donation-preserves-each-old-record", delegate {
+                Pair pair = new Pair(delegate { return new BeholsterShrineController(); });
+                pair.host.stats.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_01);
+                pair.client.stats.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_02);
+                pair.host.Activate(); pair.host.plugin.TickShrines(0); pair.Downlink(false);
+                pair.client.Activate(); pair.client.game.PrimaryPlayer.CurrentGun = new Gun { PickupObjectId = 3 };
+                pair.Start(); pair.Finish();
+                Check(pair.client.game.PrimaryPlayer.destroyedGuns == 1 && pair.host.game.PrimaryPlayer.destroyedGuns == 0
+                    && pair.client.game.PrimaryPlayer.awardedGuns.Count == 0 && pair.host.game.PrimaryPlayer.awardedGuns.Count == 0,
+                    "unfinished donation changed the wrong inventory or awarded completion guns");
+                Check(pair.host.stats.m_flags.SetEquals(new[] { GungeonFlags.SHRINE_BEHOLSTER_GUN_01, GungeonFlags.SHRINE_BEHOLSTER_GUN_03 })
+                    && pair.client.stats.m_flags.SetEquals(new[] { GungeonFlags.SHRINE_BEHOLSTER_GUN_02, GungeonFlags.SHRINE_BEHOLSTER_GUN_03 })
+                    && pair.host.stats.writes == 1 && pair.client.stats.writes == 1
+                    && pair.host.plugin.shrineLedger.beholsterDonationMask == 5
+                    && pair.client.plugin.shrineLedger.beholsterDonationMask == 5,
+                    "new donation did not reach both present accounts or merged their old flags");
+            });
+            Case("beholster-owner-late-granted-does-not-resurrect-completed-donation", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
+                plugin.shrineLedger.beholsterDonationMask = 31; plugin.shrineLedger.beholsterDonationRevision = 1;
+                GameManager.Instance.PrimaryPlayer.CurrentGun = new Gun { PickupObjectId = 6 };
+                Accept(shrine); PendingShrineInteraction pending = plugin.Pending(shrine);
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, pending.shrineId,
+                    ShrineVerdict.Reserved, pending.txn, plugin.mySlot, 0, plugin.binding, 31, 1));
+                plugin.TickShrines(0);
+                for (int step = 0; step < 6; step++) shrine.AdvanceCoroutines();
+                byte flags = (byte)(ShrineRules.StateFlagSpent | (6 << ShrineRules.StateFlagDonationShift));
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, pending.shrineId,
+                    ShrineVerdict.Granted, pending.txn, plugin.mySlot, flags, plugin.binding, 0, 2));
+                plugin.DrainShrineReplays();
+                Check(GameStatsManager.Instance.m_flags.Count == 0 && GameStatsManager.Instance.writes == 7
+                    && shrine.completionSounds == 1 && plugin.Pending(shrine) == null,
+                    "late self result repeated writes/completion or stranded pending");
+            });
+            Case("beholster-repeat-before-granted-is-only-world-state", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
+                GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_02);
+                int id = ShrineIdOf(shrine); byte flags = (byte)(128 | 96);
+                plugin.HandleShrineStatePacket(State(id, uint.MaxValue, 0, ShrineVerdict.Spent, flags, 10));
+                plugin.DrainShrineReplays();
+                plugin.HandleShrineStatePacket(State(id, 1, 0, ShrineVerdict.Granted, 16, 10));
+                plugin.DrainShrineReplays();
+                Check(GameStatsManager.Instance.writes == 0 && shrine.completionSounds == 0
+                    && !plugin.appliedSpentShrineStates.ContainsKey(id),
+                    "repeat or late nonterminal grant changed old personal progress");
+                plugin.HandleShrineStatePacket(State(id, 2, 0, ShrineVerdict.Granted, flags, 10));
+                plugin.DrainShrineReplays();
+                Check(shrine.completionSounds == 1 && plugin.appliedSpentShrineStates.ContainsKey(id),
+                    "world repeat prevented actual in-audience completion");
+            });
+            Case("beholster-terminal-recipe-suppresses-old-donation-event", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true); BeholsterShrineController shrine = new BeholsterShrineController();
+                int id = ShrineIdOf(shrine);
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                    ShrineVerdict.Recipe, 0, 0, 0, 10, 0, 7, 7));
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, id,
+                    ShrineVerdict.Granted, 1, 0, 16, 10, 1, 2));
+                plugin.DrainShrineReplays();
+                Check(GameStatsManager.Instance.writes == 0 && plugin.shrineLedger.beholsterDonationMask == 0,
+                    "old donation resurrected after completed world recipe");
+                byte flags = (byte)(128 | 96);
+                plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, id,
+                    ShrineVerdict.Granted, 6, 0, flags, 10, 0, 7, 7));
+                plugin.DrainShrineReplays();
+                Check(shrine.completionSounds == 1 && shrine.visibleMask == 63,
+                    "terminal world snapshot prevented original completion event or its first visual frame");
+            });
+            Case("beholster-host-unrelated-gun-does-not-enter-native", delegate {
+                Fresh(false); BeholsterShrineController shrine = new BeholsterShrineController();
+                GameManager.Instance.PrimaryPlayer.CurrentGun = new Gun { PickupObjectId = 99 };
+                Accept(shrine);
+                Check(NativeFixture.attempts == 0 && GameStatsManager.Instance.writes == 0,
+                    "host admitted a zero donation slot into native work");
+            });
+            Case("beholster-checkpoint-resets-recipe-version-on-both-ends", delegate {
+                Pair pair = new Pair(delegate { return new BeholsterShrineController(); });
+                foreach (Endpoint endpoint in new Endpoint[] { pair.host, pair.client })
+                {
+                    endpoint.Activate();
+                    endpoint.plugin.shrineLedger.beholsterDonationRevision = 20;
+                    endpoint.plugin.shrineLedger.beholsterCompletedRevision = 15;
+                    endpoint.stats.m_flags.Add(GungeonFlags.SHRINE_BEHOLSTER_GUN_06);
+                    endpoint.plugin.checkpointGenerationContext = new CheckpointNativeContext {
+                        shrine = new ShrineMeta { beholsterDonationMask = 1 }
+                    };
+                    endpoint.plugin.InitializeBeholsterRecipe();
+                    Check(endpoint.plugin.shrineLedger.beholsterDonationRevision == 1
+                        && endpoint.plugin.shrineLedger.beholsterCompletedRevision == 0
+                        && endpoint.plugin.shrineLedger.beholsterDonationMask == 1 && endpoint.stats.writes == 0,
+                        "checkpoint shared boundary kept old version or imported personal flags");
+                }
+                pair.client.plugin.HandleShrineStatePacket(ShrineRules.BuildState(ProtocolRevision, 0, 0,
+                    ShrineVerdict.Recipe, 0, 0, 0, 10, 3, 2));
+                Check(pair.client.plugin.shrineLedger.beholsterDonationMask == 3,
+                    "client ignored new host recipe after shared checkpoint reset");
             });
         }
     }
