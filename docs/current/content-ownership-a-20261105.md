@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线/本票基线`cb449b38`；#506独立`etgm-506-audit`已交[draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)，不合并自有或他人PR。#492 draft PR522、#512 draft PR525、#494 draft PR514仍open未合并，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#508独立树仅快进自有[draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)父候选`1d161b2d`，183子增量在途，不合并PR。#492/512/494/504/505主题draft/open已同步，不从V47重做。
 
 ## 边界
 
@@ -17,8 +17,8 @@
 | A02 角色flags | 个人 / 回写各自存档 | Stats480/499；Past replay；#108–114 | 既定：本人账号/角色，不授所有Past |
 | A03 session统计 | 个人 / 回写各自存档 | Stats422/324/201；checkpoint275；#7 | 既定：原增量与恢复不混 |
 | A04 成就提示 | 个人 / 回写各自存档 | Stats465/1081；#14 | 沿原生：合法writer触发原条件 |
-| A05 Boss首杀 | 全队共享 / 回写各自存档 | AIActor2970/2983；Replica28/37；#504 | 已定待实现：1/4，普通22旗与Bro/Statues真实writer |
-| A06 Dragun个人条件 | 个人 / 回写各自存档 | AIActor2984–2996；#505 | 已定待实现：1/4，Robot/Bullet/Eevee本人，模式留B |
+| A05 Boss首杀 | 全队共享 / 回写各自存档 | AIActor2983；Bro24；Statues129；#504 PR530 | 已定待实现：2/4，22原旗52/0/IL17/full仅离线 |
+| A06 Dragun个人条件 | 个人 / 回写各自存档 | AIActor2984–2996；#505 PR532 | 已定待实现：2/4，182本人三原位73/0/IL20/full仅离线，模式留B |
 | A07 原生击杀累计 | 全队共享 / 回写各自存档 | AIActor3013；Stats431；#506 | 已定待实现：2/4，原+1；48/0替身/18/0只读IL/full仅离线 |
 | A08 mod击杀结算 | 主机权威 / 仅会话内临时 | Combat1054/1123；#436 PR437 | 既定：致命信用/世界Boss数，不写永久累计 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | Health741；DeathPage240/248；Lifecycle439 | 既定：旧本地双人页不代永久统计 |
@@ -44,7 +44,7 @@
 | A29 本人原槽续局 | 个人 / 回写各自存档 | SaveManager28/213/313；#480 PR482 | 已定待实现：2/4，173/43/0/IL21；持久化BLOCKED |
 | A30 楼层继续/永久档 | 主机权威 / 仅会话内临时 | SaveButton；Manager1561/1574；checkpoint275 | 既定：主机楼层边界，不回滚永久flags |
 | A31 EncounterCount | 未裁 / 未裁 | Stats1036/1048原GUID+1；AIActor3027 | 缺证：CatThrone/Ticket资源wiki阈值冲突保留 |
-| A32 永久清层次数 | 全队共享 / 回写各自存档 | Dungeon1410–1458；AIActor3187；#508 | 已定待实现：1/4，只真实FloorCleared+1 |
+| A32 永久清层次数 | 全队共享 / 回写各自存档 | Dungeon1410–1458；AIActor3187；#508 | 已定待实现：2/4，183有限统计子候选97/0/IL22/full仅离线 |
 | A33 到达层/开局次数 | 个人 / 回写各自存档 | Dungeon483/826–884；Generation30/531 | 沿原生：各端装配原writer；RAT两条件分开 |
 | A34 Ruby重铸 | 个人 / 回写各自存档 | FSM Take440→Set51501→Give440；#10 | 沿原生：本人位与重给/拾取缓存分开 |
 | A35 Master无伤记账 | 未裁 / 未裁 | Room1376/1439/1486/1487；Pickup1087 | 缺证：生成永久账≠个人拾取run账 |
@@ -74,12 +74,27 @@
 
 #494 PR514/2/4、tip`0a4d180b`已同步，本人继续免再5/7选角费，新unlock/费用不变；21/0替身、IL14/full旧结果保留，包装缺compile.log返回1边界不改绿。host成功快照覆盖临时fee，不能称所有旧恢复永久双扣。#480 PR482/2/4保43/0/IL21/full原槽；#486 PR496/2/4保22/0/IL10/full本人终局；持久化/恢复与Pig/Clone/Past未验。
 
-#504/#505/#508/#515均1/4仅静态，无产品/PR。真实NPC四材料/TV/Ledge/Ox/Ruby服务继续#10，不另造全队任务。Master房旗NONE门、资格与生成永久stat/run三账分开，个人Pickup只run，不据此私授永久stat或删已有补记。Key真实67/Chance-1，Springheel原>14与wiki15相合；Cheese Force再通用奖励原可两次，不按actor压成一次。
+#504 PR530/2/4，产品fade8d80/tip6974367c，原22Boss旗三真实source，52/0/IL17/full；#505 child PR532/182/2/4、tipe62f7a86，仅本人三角色条件73/0/IL20/full。并行PR531占181后本票避让182，旧181结果保留，新182独立r2已验/同步，不重跑旧窗。普通/组任务、累计、奖旗与角色/模式分开，不合并这些draft。
+
+#515仅1/4静态，无产品/PR。真实NPC四材料/TV/Ledge/Ox/Ruby服务继续#10，不另造全队任务。Master房旗NONE门、资格与生成永久stat/run三账分开，个人Pickup只run，不据此私授永久stat或删已有补记。Key真实67/Chance-1，Springheel原>14与wiki15相合；Cheese Force再通用奖励原可两次，不按actor压成一次。
 
 六Past参与者与Clockhair/终点链待B，已有replay屏障保持，不批量新增；Hector NO_SAMPLE，CatThrone/Ticket阈值冲突和COMPLETION_TIME缺producer/consumer保缺证。
 
+## #508当前清层子候选
+
+选择全队共享 / 回写各自存档；分享本次原清层增量，不复制主机历史统计。原AIActor.ForceDeath3187后需boss/non-subboss/普通override、同房无另一活Boss，HELL需Infinilich终体；Dungeon1410/1412再普通override门，1419–1458按14tileset原+1。后段Challenge/Beetle/Forge副作用不重放，descriptor/checkpoint/每体死亡不代资格。
+
+- 06:49:37同次main0/EtG0从origin/main建独立etgm-508-audit，06:49:39再核空闲仅ff自有PR528父1d161b2d；child以fix/506-personal-enemy-kill-stat为base，不合并PR/重复算父验收。06:50:08空闲写三产品源/三测试增量。
+- 明确改父E7合同16→20B尾`stat int32`，有限集合ENEMIES_KILLED+14TIMES_CLEARED，E8 ACK保12B。既有GSM唯一IncrementStat正常返回后source观察原stat，AddStats历史不经GSM，未写不发；client单网络边界核集合后仅本人原RegisterStatChange(stat,1f)。不新source/message/helper/registry/通用meta engine或存档结构，不调用FloorCleared，不加活人/理论guard。
+- Protocol183/plugin0.183.0是实载荷改变，不声称父179合同未变；父分支保持，开放55PR和主题源未占183，提交前再核。事件号/固定观众/ACK重发/同run去重共享，不向晚加入/换绑定补旧统计，不拿ACK代落盘。
+- 新源绑定CLR r1完整产品/Protocol/Policy/ReliableStream+真实工具Harmony仅patch显式GSM/GameStats/FakeEnemy/FakeFloor替身，不引用或执行游戏模块。06:51:42.84 fresh main0/EtG0实际97/0、csc/test0（父回归48+14×3+7），只离线，不代原生source/14路线支持。
+- 06:51:48.30 PlanOnly、06:53:07.39 full各fresh main0/EtG0，PlanOnly0/390源63PNG18引用；full0/0错误73既有警告、compiler自然EXITED/drained，唯一TEMP候选保留未部署。首次IL前06:53:58空闲按真实3022起ForceDeath边界纠正pinata/静态Rewards误称，产品真writer不改；未跑旧checker、不制造旧失败。
+- 06:54:45.99 fresh main0/EtG0首次只读Cecil22/0、csc/checker0，原14writer/override/ForceDeath最后Boss来源、客户端不重放FloorCleared与父接线已核，只读原模块/候选不执行writer。无IL r2，所有已结束窗口不重跑；独立产品/静态和执行分责。
+
+事前新四独占TEMP `etgm-508-p183-20261106-0651-tests-r1/plan-r1/compile-r1/il-r1`，各独立目录/阶段fresh门，Plan/full用PR417现役工具。S2按原票离线条件勾为2/4（本轮+1），N1/N2未勾，八路径待安全提交/只推主题/child draft。真实Unity/Harmony/正常双端/14路线/退出/恢复/平台/落盘未验证，需实机并先备份存档；未用WINDOW，N/T不适用。父179与其它旧票窗口不重跑。
+
 ## 交付与清理
 
-五产品源共167增5删，三测试/两当前文档为十明确路径集。05:30:20暂存、05:30:37提交、05:30:52推送均同次fresh main0/EtG0；index/待推提交安全通过，产品`890085ff`只推主题且远端tip一致。05:31:23再核空闲开放draft PR528，以main为base，回读draft/open/未合并与十路径；两文档补链接另作安全主题提交。主树HEAD/origin/main仍cb449b38，不提供main/后台同步保证，不合并/关票/发行；总A–D未完成。
+#506五源父产品890085ff/tip1d161b2d安全主题同步、draft PR528/2/4开放，原48/18/full离线保留。#508三产品/三测试/两当前摘要为八明确增量路径，新离线已收，待安全提交/只推主题/child draft；主树HEAD/origin/main仍cb449b38，不提供main/后台同步保证，不合并/关票/发行；总A–D未完成。
 
 Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果。05:25:04新四根只读核全部绝对路径/祖先/子项reparse0、同用户owner、活跃消费者0。CLR EXE/Harmony四工具DLL/IL EXE/Cecil副本可退役，但旧TEMP保护拒绝不换法续删；自有worktree历史tracked local已materialize，旧ApprovePlanSha256门BLOCKED，不用remove绕过。不统计回收量/hash，不碰正式插件/资源/存档配置/.codegraph，清理不改变功能判定。
