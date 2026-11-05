@@ -70,12 +70,22 @@ r1/r2各Plan/full也合格但不是最终完整wrapper/门形态，不冒充最�
 
 独立执行一次，entry/compile/test均exit0，实际 **75/0**（70个规则/codec/桥与5个合成IL形状），13条fake未使用字段警告；结果 `%TEMP%/etgm521-clr-67f81fcc03de4b5ea40f9ebeef469938/result.json`。主代理回读result/compile.log/test.log，error=null，清理REMOVED_GENERATED_ONLY；投影源、fixture复制、Clone/Routes复制与EXE已删，只有轻量三个文件。覆盖实际waiting入口、原全队predicate/4席选择、timeout/recovery名单、client不抢失败、选中只移一件、同gen重复prepare、完整tail pending、普通救起取消、无Clone正常终局、普通/Shortcut/rush目的地桥、flags0/1/3及控制slot/digest区；外层Checkpoint barrier/FloorAccept/readiness是独立源码审查，**不是这75项的运行证据**。未做旧版本运行红绿，不把缺符号编译失败当旧产品反例。
 
-编辑worker初稿过宽抽取不可运行，未当验收；曾在不存在的CheckpointPlayer抽取阶段退出，compile/test未执行，结果 `%TEMP%/etgm-521-clone-b6141e69d0b24b52926387d6a3f931c9/result.json` 为INCOMPLETE。其清理曾被环境策略拒绝，不换方式重试；主代理接管精简成388行fake/真实投影入口后由另一独立执行者跑最终75/0，旧失败不改写。
+编辑worker初稿过宽抽取不可运行，未当验收；曾在不存在的CheckpointPlayer抽取阶段退出，compile/test未执行，结果 `%TEMP%/etgm-521-clone-b6141e69d0b24b52926387d6a3f931c9/result.json` 为INCOMPLETE。其清理曾被环境策略拒绝，不换方式重试；主代理接管精简成387行fake/真实投影入口后由另一独立执行者跑最终75/0，旧失败不改写。
 
 独立STATIC核当前d015候选接受S1/S2接线：完整原尾等待、client初Prepare在protection前、真正加载前checkpoint、选中本机只消费、消息单边界与samegen一次；R1缺证不据此拦静态PR，也不刷绿游戏。此前两误报已撤回：cursor2不是第二段；CompleteCheckpointBarrier(false)是**取消保存但继续原加载**，不是撤销Clone。不得据此清slot/二次消耗或造备用路径。多Clone“单协程一件”过推已纠正；Super有意映射明确列R1。
 
 ## 清理与接续
 
-新自有候选/测试树checkout前排除local/assets/build/decompiled/.codegraph；新TEMP事前声明，不把历史untracked暂存。最终轻量result保留，r1/r2重复结果、API请求草稿和测试副本在本轮结束核绝对边界/祖先重解析/所有权/活跃消费者/真实依赖后清理。worker失败TEMP已发生保护拒绝，**不把失败结果仍在解释成再次删除授权**；旧#517/#510/#500/#493及更早拒绝同样永不重试，不绕local prune旧门。尚未执行的收尾不写已清理。
+新自有候选/测试树checkout前排除local/assets/build/decompiled/.codegraph；新TEMP事前声明，不把历史untracked暂存。最终轻量result保留，最终CLR投影/复制源码/EXE及final Plan/full scratch/DLL已由实际入口清理。worker失败TEMP已发生保护拒绝，**不把失败结果仍在解释成再次删除授权**；旧#517/#510/#500/#493及更早拒绝同样永不重试，不绕local prune旧门。
+
+本轮终末拟删除r1/r2重复Plan/full结果与已用完API输入，整条exec在CreateProcess前被策略拒绝，**路径/祖先重解析/owner/消费者核验及Remove-Item均未执行**。五范围保留BLOCKED_CLEANUP，不统计回收量，不再重试/换shell/改工具或以搬移绕过：
+
+- `%TEMP%/etgm521-plan-6613b2c1f5314183b915875162c5e15e`
+- `%TEMP%/etgm521-build-2cea6daa0eeb411ca21a012314c99e30`
+- `%TEMP%/etgm521-plan-r2-0f81a048a4bd406ea346bcb8fdf3f022`
+- `%TEMP%/etgm521-build-r2-9e8ececaaa5f4c5babd6802c05e58131`
+- `%TEMP%/etgm-clone-api-ea6368a2c03a4b07a3156aaca6f6d9c5`
+
+上述只是重复结果/API请求，不伪称功能必要输入或永久pin；实际最终源码/PR与轻量证据不依赖它们。对自有 `G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-521-tests` 未接受测试草稿另行清理，核路径/owner/重解析/进程/仅草稿与移除的整条命令也在CreateProcess前被拒绝，**所有核验、Remove-Item和git worktree remove均未执行**；该树保留BLOCKED_CLEANUP，不重试/换方式、不与被拒TEMP合并续删。当前 `etgm-521-audit` 为已推实际开放候选，保最终源码供PR审查；不是用永久pin保全部复制。清理受阻不改变S1/S2有限2/3或R1未验。
 
 未用WINDOW，无双端采样或N/T。Goal继续active；Clone一票的源码/编译不代表死亡族/全同步完成。此前#457/PR461、#458/PR462、#488/PR490、#493/PR497、#500/PR503、#510/PR511、#517/PR518均有真实产品代码，保有限验收，不再以文档代实现。
