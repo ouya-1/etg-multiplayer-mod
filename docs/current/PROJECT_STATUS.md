@@ -18,4 +18,4 @@
 
 按[NEXT_GOAL](NEXT_GOAL.md)、父/本树AGENTS与实时Gitea，不按旧版本/勾选量排期。本会话不启停游戏/Steam、不执行Unity/Wwise/原生方法体、写存档/资源、改规则、推main或合并。源码/测试/文档只明确路径安全topic推送，编译/静审/fake不当原生通过。
 
-新稀疏候选/测试树checkout前排除local/assets/build/decompiled；freshTEMP测试前声明，结束清可再生源/EXE/scratch/DLL，只留轻量结果。资产probe与本轮PR417已自清；旧#500/#493及更早清理拒绝不重试、不换方式、不旁路local prune，不碰正式插件或他人进程/修改。当前候选保留供open PR审查，清理按专题实际登记，不统计回收量。
+新稀疏候选/测试树checkout前排除local/assets/build/decompiled；freshTEMP测试前声明，结束清可再生源/EXE/scratch/DLL，只留轻量结果。资产probe与本轮PR417已自清；重复etgm-510-tests工作树已核绝对路径/所有权/重解析/消费者与已提交替代夹具后移除。API输入目录预检发现1个活跃消费者，删除未执行、保留BLOCKED_CLEANUP，不重试；旧#500/#493及更早拒绝同样不重试、不旁路local prune，不碰他人进程/修改。当前候选保留供open PR审查，不统计回收量。

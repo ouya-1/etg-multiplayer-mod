@@ -73,4 +73,8 @@
 
 新候选/测试树checkout前排除local/assets/build/decompiled；当前候选用于开放PR审查，测试树只有本轮两tests写入，未编译/运行。最终夹具在候选集成并独立执行；测试树初稿静态提取/计时错误已替换，没有跑半成品、没有将构建失败记为旧红。fresh TEMP运行前声明，结束已清本轮生成源/EXE/scratch/DLL，保轻量结果。资产probe已自清，旧#500/#493等策略拒绝不重试、不换方式；当前不会清他人RealPlay修改/游戏进程或正式插件/存档。
 
+源码/测试/专题已明确路径提交、安全检查并推到PR511，测试/文档提交 `3566cf08`；HEAD＝远端topic＝PR head当次回读一致，主树HEAD＝origin/main仍 `2150b17d`。重复 `G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-510-tests` 在worker终态后核绝对目标、全部祖先/重解析、所有权、消费者0、仅两个本轮untracked测试与候选已提交替代输入，`git worktree remove --force` 成功，目标不存在。
+
+`%TEMP%/etgm-radial-api-c8806a09fd2142ab9bdc7baa0a7d0b6a` 预检所有权/重解析成立，但发现1个活跃消费者，**BLOCKED_CLEANUP**；删除未执行、不重试或换方式，API输入保留作本轮写票依据。未涉及游戏/Steam进程结束，未扩大旧拒绝范围。两个测试结果仍只保轻量result/log，不因清理阻断降低或改写功能结论。
+
 仅组合host上已经存在的radial源，不证明缺同步的TableFlip/RadialSlowInterface或附加slow均已在四端可达，不处理外部字段写者或全局Clock，不改原#45失败/通过。**未用WINDOW**，N/T与采样间隔不适用。
