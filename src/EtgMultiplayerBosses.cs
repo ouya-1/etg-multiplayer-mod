@@ -17,6 +17,12 @@ namespace EtgMultiplayer
         // `(flags & ~127) != 0` 的整包拒收，所以这一位走包里空着的 `+5` 而不是扩 flags。
         // 旧端不认识这一位也不会误读：`+5` 在 0x70 上原本无人读，位为 0 与旧包等价。
         private const byte BossPacketFlagHostManualCamera = 1;
+        // #93：本帧入场素材取自**替身**那一具（Dragun 族把本体 renderer 关掉、让 IntroDummy 播 intro）。
+        // 替身与本体不一定同 collection（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
+        // 帧号跨 collection 没有意义 ⇒ 接收端必须知道去哪一具上取 collection。
+        // 用 bit6：接收端既有校验是 `(flags & ~127) != 0`（:625），这一位本来就在允许范围内，
+        // 不需要升 revision，也不改动任何既有字段的语义。
+        private const byte BossIntroFlagDummySource = 64;
         private static readonly FieldInfo BossIntroRunning = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
         private static readonly FieldInfo BossIntroPhase = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
         private static readonly FieldInfo GullIntroRunning = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_isRunning");
@@ -108,6 +114,7 @@ namespace EtgMultiplayer
         //   客机：入场在跑但本帧无素材的帧数/已记录 Boss 数（Meduzi 专属 clip 通道属预期，每入场 1 条）。
         private long bossIntroMaterialFrames, bossIntroMaterialBosses;
         private readonly HashSet<int> bossIntroMaterialLogged = new HashSet<int>();
+        private readonly HashSet<int> bossIntroDummyMissLogged = new HashSet<int>();
         private long bossIntroMaterialUnavailableFrames, bossIntroMaterialUnavailableBosses;
         private readonly HashSet<int> bossIntroMaterialUnavailableLogged = new HashSet<int>();
         private long bossIntroNoMaterialFrames, bossIntroNoMaterialBosses;
@@ -268,14 +275,16 @@ namespace EtgMultiplayer
 
         // #317：客机绘制决策。bit0=入场在跑、bit3=本帧有素材；只有两者同时成立才建/画替身。
         // 入场在跑却没有素材（例如 Meduzi 的专属 clip 通道）必须显式记录，不能静默 return。
-        // #93：入场替身查找。Dragun 族关掉本体 renderer、改让子节点上的替身播 intro
+        // #93：入场替身的查找。Dragun 族关掉本体 renderer、改让子节点上的替身播 intro
         // （decompiled/DraGunIntroDoer.cs:58/:88、AdvancedDraGunIntroDoer.cs:55/:41-43）。
-        // 判据只有两条：**同一个 collection**（客机就是按本体 collection 克隆的），
-        // 且它的 animator **确实在播**。不按 doer 类型枚举——替身名在普通体是 IntroDummy、
-        // 高级体还有 IntroDummy/baby、IntroDummy/vfx，按名字硬编码会漏；按结构找才不会。
+        // 判据就三条：**animator 在播、renderer 亮着、不是本体**。
+        // **不能**要求与本体同 collection：普通体的 IntroDummy 与本体共用 `Boss_DraGun_Collection`，
+        // 而高级体替身用的是 `Boss_DraGun_Gold_Collection`（运行时读数：
+        // sameCol=none、playing=IntroDummy/on=1、lit=IntroDummy/diffCol）。
+        // 替身自己就是那一帧的正确来源——帧号与 collection 都取自它，客机按 bit6 同样从替身取 collection。
         private static tk2dBaseSprite FindPlayingIntroSprite(AIActor actor, tk2dBaseSprite body)
         {
-            if (actor == null || body == null || body.Collection == null) return null;
+            if (actor == null || body == null) return null;
             tk2dSpriteAnimator[] animators = actor.GetComponentsInChildren<tk2dSpriteAnimator>(true);
             for (int i = 0; i < animators.Length; i++)
             {
@@ -284,8 +293,28 @@ namespace EtgMultiplayer
                 if (animator.CurrentClip == null) continue;
                 tk2dBaseSprite candidate = animator.Sprite;
                 if (candidate == null || ReferenceEquals(candidate, body)) continue;
-                if (candidate.Collection != body.Collection) continue;
+                if (candidate.Collection == null) continue;
                 if (candidate.renderer == null || !candidate.renderer.enabled) continue;
+                return candidate;
+            }
+            return null;
+        }
+
+        // #93：客机侧替身查找。复制体由同一 prefab 实例化，所以**它自己的子树里就带着**同一个替身
+        // 节点、同一个 collection。主机置 bit6 时已经明确「这帧素材来自替身」，所以这里不需要
+        // 靠帧号反推是哪一具——那会歧义（高级体帧号 58 在本体 491 帧与替身 135 帧里都合法）。
+        // 按「与主机同一判定」挑：**displaying（动画器在播且 renderer 亮）的非本体 sprite**。
+        // 复制体的动画器是冻结的，所以退化到「collection 能容纳该帧号」作为兜底。
+        private static tk2dBaseSprite FindReplicaIntroSprite(AIActor actor, int spriteId)
+        {
+            if (actor == null || actor.sprite == null) return null;
+            tk2dBaseSprite[] sprites = actor.GetComponentsInChildren<tk2dBaseSprite>(true);
+            for (int i = 0; i < sprites.Length; i++)
+            {
+                tk2dBaseSprite candidate = sprites[i];
+                if (candidate == null || ReferenceEquals(candidate, actor.sprite)) continue;
+                if (candidate.Collection == null) continue;
+                if (spriteId < 0 || spriteId >= candidate.Collection.spriteDefinitions.Length) continue;
                 return candidate;
             }
             return null;
@@ -487,10 +516,11 @@ namespace EtgMultiplayer
                     // IntroDummy 的 tk2dSprite 都指向 8797435810921243989），所以客机仍用本体 collection
                     // 克隆、只是把帧号与可见性取自真正在播的那一具。
                     tk2dBaseSprite introSource = actor.sprite;
+                    bool dummySource = false;
                     if (introSource != null && introSource.renderer != null && !introSource.renderer.enabled)
                     {
                         tk2dBaseSprite dummy = FindPlayingIntroSprite(actor, introSource);
-                        if (dummy != null) introSource = dummy;
+                        if (dummy != null) { introSource = dummy; dummySource = true; }
                     }
                     BossIntroMaterialSelection material = SelectBossIntroMaterial(true, false,
                         introSource != null, introSource != null ? introSource.spriteId : -1,
@@ -501,6 +531,31 @@ namespace EtgMultiplayer
                         introSource != null && introSource.renderer != null && introSource.renderer.enabled,
                         false, -1, false);
                     frame.flags |= material.flags;
+                    if (dummySource && material.active) frame.flags |= BossIntroFlagDummySource;
+                    // #93 诊断：本体关着却没找到替身时打一次，说明是「找不到」而不是「没置位」。
+                    if (!dummySource && introSource != null && introSource.renderer != null
+                        && !introSource.renderer.enabled && bossIntroDummyMissLogged.Add(frame.id))
+                    {
+                        // 找出"最接近"的候选：同 collection、或在播、或亮着的，各报一个，用来分辨
+                        // 是「没有替身」还是「替身存在但条件没满足」。
+                        tk2dSpriteAnimator[] all = actor.GetComponentsInChildren<tk2dSpriteAnimator>(true);
+                        string sameCollection = "none", playing = "none", lit = "none";
+                        for (int i = 0; i < all.Length; i++)
+                        {
+                            tk2dSpriteAnimator a = all[i];
+                            if (a == null || a.Sprite == null || ReferenceEquals(a.Sprite, introSource)) continue;
+                            bool en = a.Sprite.renderer != null && a.Sprite.renderer.enabled;
+                            bool clip = a.CurrentClip != null;
+                            bool same = a.Sprite.Collection == introSource.Collection;
+                            if (same && sameCollection == "none") sameCollection = a.gameObject.name + "/on=" + (en ? 1 : 0);
+                            if (clip && playing == "none") playing = a.gameObject.name + "/on=" + (en ? 1 : 0);
+                            if (en && lit == "none") lit = a.gameObject.name + "/" + (same ? "sameCol" : "diffCol");
+                        }
+                        LogBoth("BOSS-INTRO-NODUMMY id=" + frame.id + " bodyCollection="
+                            + (introSource.Collection != null ? introSource.Collection.name : "null")
+                            + " animators=" + all.Length + " sameCol=" + sameCollection
+                            + " playing=" + playing + " lit=" + lit);
+                    }
                     frame.introSprite = material.introSprite;
                     frame.introPosition = new Vector3(material.x, material.y, material.z);
                     frame.introHeight = material.introHeight;
@@ -928,7 +983,17 @@ namespace EtgMultiplayer
             tk2dSprite sprite;
             if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)
             {
-                sprite = CreateRocketSprite(actor.sprite, "EtgmBossIntro_" + frame.id);
+                // #93：bit6 表示主机那帧的素材取自**替身**（Dragun 族关掉本体 renderer 改画 IntroDummy）。
+                // 替身的 collection 与本体不同（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
+                // 帧号必须配同源 collection 才有意义。复制体由同一 prefab 实例化 ⇒ 它自己带着替身节点，
+                // 在复制体子树里找**第一个能容纳该帧号**的 sprite，取它的 collection。
+                tk2dBaseSprite source = actor.sprite;
+                if ((frame.flags & BossIntroFlagDummySource) != 0)
+                {
+                    tk2dBaseSprite dummy = FindReplicaIntroSprite(actor, frame.introSprite);
+                    if (dummy != null) source = dummy;
+                }
+                sprite = CreateRocketSprite(source, "EtgmBossIntro_" + frame.id);
                 bossIntroSprites[frame.id] = sprite;
             }
             if (frame.introSprite < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(frame.introSprite);

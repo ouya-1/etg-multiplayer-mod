@@ -727,6 +727,47 @@ BOSS-INTRO-MATERIAL id=85 sprite=58 phase=2 flags=11 visible=0
 
 证据：`docs/current/evidence-93/intro-dummy-visibility-fix-20261105.json`。
 
+### 十之二、高级枪龙也修好了：bit6 标「素材来自替身」（`adv93-bit6b-20261105a`）
+
+上一节说「高级枪龙需要协议改动」——**那个判断是错的**，不需要改 revision。
+
+真因由诊断一次问清：
+
+```
+BOSS-INTRO-NODUMMY id=87 bodyCollection=Boss_DraGun_Gold_Collection animators=31
+  sameCol=none  playing=IntroDummy/on=1  lit=IntroDummy/diffCol
+```
+
+替身**正在播、也亮着**，只是它是**另一个 collection**——普通体 `IntroDummy` 与本体共用
+`Boss_DraGun_Collection`，高级体替身用 `Boss_DraGun_Gold_Collection`。
+第一版修法要求「同 collection」，所以高级体永远选不到。改成只看「在播 + 亮 + 非本体」即可。
+
+客机那边需要知道「这帧的帧号属于替身 collection」，于是加一个标志位：
+
+```csharp
+private const byte BossIntroFlagDummySource = 64;   // bit6
+```
+
+接收端既有校验是 `(flags & ~127) != 0`，**bit6 本来就在允许范围内**，所以不升 revision、
+不改任何既有字段的语义。客机在 bit6 置位时，从复制体子树里按「collection 能容纳该帧号」取源。
+
+结果：
+
+```
+普通枪龙  id=35 sprite=9   flags=89 height=0.3 visible=1
+高级枪龙  修复前 id=85 sprite=58  flags=11 height=-2 visible=0
+          修复后 id=85 sprite=129 flags=91 height=0   visible=1
+客机      introOn=1 ×29（只修普通体时 20，最早 0）
+```
+
+`sprite=129` 正是 `AdvancedDraGun` 的 `IntroDummy` 在 prefab 里的 `_spriteId`——
+证明取到的确实是替身，不是本体凑巧。
+
+无回归：完整生命周期第 11 次复现（`advancedIntroEnded=1`、`deathClip=death_body_head_explode`、
+`deathView=1`、客机 15019 帧、`clientRetired=1`、两端 `problem=-`）。
+
+证据：`docs/current/evidence-93/intro-dummy-bit6-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期
