@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#508独立树仅快进自有[draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)父候选`1d161b2d`，183子增量在途，不合并PR。#492/512/494/504/505主题draft/open已同步，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#508仅快进自有[draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)父`1d161b2d`，183已交[draft PR535](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/535)，不合并PR。#492/512/494/504/505主题已同步，不从V47重做。
 
 ## 边界
 
@@ -91,10 +91,12 @@
 - 06:51:48.30 PlanOnly、06:53:07.39 full各fresh main0/EtG0，PlanOnly0/390源63PNG18引用；full0/0错误73既有警告、compiler自然EXITED/drained，唯一TEMP候选保留未部署。首次IL前06:53:58空闲按真实3022起ForceDeath边界纠正pinata/静态Rewards误称，产品真writer不改；未跑旧checker、不制造旧失败。
 - 06:54:45.99 fresh main0/EtG0首次只读Cecil22/0、csc/checker0，原14writer/override/ForceDeath最后Boss来源、客户端不重放FloorCleared与父接线已核，只读原模块/候选不执行writer。无IL r2，所有已结束窗口不重跑；独立产品/静态和执行分责。
 
-事前新四独占TEMP `etgm-508-p183-20261106-0651-tests-r1/plan-r1/compile-r1/il-r1`，各独立目录/阶段fresh门，Plan/full用PR417现役工具。S2按原票离线条件勾为2/4（本轮+1），N1/N2未勾，八路径待安全提交/只推主题/child draft。真实Unity/Harmony/正常双端/14路线/退出/恢复/平台/落盘未验证，需实机并先备份存档；未用WINDOW，N/T不适用。父179与其它旧票窗口不重跑。
+事前新四独占TEMP `etgm-508-p183-20261106-0651-tests-r1/plan-r1/compile-r1/il-r1`，各独立目录/阶段fresh门，Plan/full用PR417现役工具。S2按原票离线条件勾为2/4（本轮+1），N1/N2未勾；八路径安全主题提交、draft PR535开放。真实Unity/Harmony/正常双端/14路线/退出/恢复/平台/落盘未验证，需实机并先备份存档；未用WINDOW，N/T不适用。父179与其它旧票窗口不重跑。
 
 ## 交付与清理
 
-#506五源父产品890085ff/tip1d161b2d安全主题同步、draft PR528/2/4开放，原48/18/full离线保留。#508三产品/三测试/两当前摘要为八明确增量路径，新离线已收，待安全提交/只推主题/child draft；主树HEAD/origin/main仍cb449b38，不提供main/后台同步保证，不合并/关票/发行；总A–D未完成。
+#506五源父890085ff/tip1d161b2d已同步，原48/18/full离线保留。#508三产品共15增6删，三测试/两摘要八路径；06:56:34暂存、06:56:49提交、06:57:04推送各fresh main0/EtG0，index/待推安全通过，产品9c464611只推主题/远端一致。06:57:37再核空闲开放child draft PR535，base父主题，回读draft/open/未合并与八路径。两摘要补链接另作安全主题提交；主树HEAD/origin/main仍cb449b38，不main/后台同步保证、不合并/关票/发行；总A–D未完成。
 
 Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果。05:25:04新四根只读核全部绝对路径/祖先/子项reparse0、同用户owner、活跃消费者0。CLR EXE/Harmony四工具DLL/IL EXE/Cecil副本可退役，但旧TEMP保护拒绝不换法续删；自有worktree历史tracked local已materialize，旧ApprovePlanSha256门BLOCKED，不用remove绕过。不统计回收量/hash，不碰正式插件/资源/存档配置/.codegraph，清理不改变功能判定。
+
+#508新四根06:56:34只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一183私有候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但既有TEMP拒绝不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/存档配置/codegraph，判定不放宽。
