@@ -183,3 +183,45 @@ cycle-2  lease=685  hostFlag=1134  followRows=688  bad=0  max=0.356  tol=0.5  re
 - `errors=0` 是编排方的编译预检，不是独立编译或测试结论。
 - 上述诊断**尚无原生读数**：`savedManual`/`owned`/`manual` 的实际值未知。
   要闭合 B-ii 必须跑一个 Dragun 家族窗口。
+
+## 十四、Dragun 窗口实测（`dragun92-dv-20261105b`）：B-ii 在这个夹具下不可达
+
+跑了 `tests/test_boss_presentation_dragun_native.ps1`（注意它**没有 `-LaunchGame`**，
+内部自己传），两个真实 `Etg.exe`，`Repeats=1`：
+
+```
+status=FAIL_NATIVE cases=4 problems=0
+  intro:     A=PASS B=FAIL_NATIVE   (FAIL B particleMax>0)
+  combat:    A=PASS B=PASS
+  near-death:A=PASS B=PASS
+  death:     A=PASS B=PASS
+```
+
+**death 两端都 PASS**，说明客机确实应用了 0xAF 死亡视图
+（`DRAGUN-CHECK True clientDeath: the client applied the 0xAF boss death view (seen=1)`）。
+
+但新增的两行诊断**两端都没有输出**。原因是夹具自己声明的边界：
+
+```
+UNCOVERED(fixture:dragun-death-bridge-not-simulated)
+  the fixture stages one native DraGunRoomPlaceable (component only: no MovingPlatform child,
+  no prefab clone, no visual fields) ... so bridge extension, the kind=7 replay and the
+  retirement stream stay declared and are never asserted
+```
+
+链条：`BeginBossDeathView` 只由 `TryRetainStreamedBossTerminal`
+（`src/EtgMultiplayerBossChildren.cs:97`）调用，要求
+`(flags & DeathFlagsStreamedBoss) != 0`，而这个 flag 只在
+`src/EtgMultiplayerWorld.cs:920` 由 `bossChildrenRetirements` 建立后置位。
+夹具没有 `MovingPlatform` 子节点 ⇒ 退休流从不建立 ⇒ flag 恒不置位 ⇒ 诊断从不打印。
+
+⇒ **B-ii 在现有 Dragun 夹具下不可达**。要判定它，得先让夹具真的模拟死亡桥
+（`decompiled/DraGunRoomPlaceable.cs:95-101` 的 `ExtendDeathBridge`），
+那是夹具能力扩展，不是补判据。
+
+## 十五、本轮对 #91 的净结论
+
+- 入场锁缺陷（B-i）**已修**，两名独立核验者确认修法成立。
+- B-ii **仍未闭合**：判据已埋、可观测，但现有夹具触发不到。
+  不再靠读代码推断——**缺的是夹具能力**。
+- 该窗口 `intro` 客机 `particleMax>0` 失败，是另一条独立缺口，本轮未查。
