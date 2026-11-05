@@ -120,7 +120,7 @@ def wire_contract(files):
     assert "life.ghostSpeed = BitConverter.ToSingle(packet, offset + 56);" in files["Lifecycle"]
     assert "!IsFinite(life.ghostSpeed) || life.ghostSpeed < 0f" in files["Lifecycle"]
     assert "private const int VitalsCoreSize = 56;" in files["Vitals"]
-    assert "public const byte Revision = 174;" in files["Protocol"]
+    assert "public const byte Revision = 175;" in files["Protocol"]
 
 
 CHECKS = (entry_contract, speed_contract, native_branch_contract, exit_contract, wire_contract)

@@ -1856,6 +1856,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickGhostShots(dt);
             TickRemoteTargets(dt);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
@@ -2479,11 +2480,12 @@ namespace EtgMultiplayer
             inst.RecordDeathDirection(__instance, finalDamageDirection);
         }
 
-        public static void HealthHaverDamageHook(HealthHaver __instance, CoreDamageTypes damageTypes,
-            DamageCategory damageCategory)
+        public static void HealthHaverDamageHook(HealthHaver __instance, string sourceName,
+            CoreDamageTypes damageTypes, DamageCategory damageCategory)
         {
             EtgMultiplayerPlugin inst = Instance;
             if (inst == null || !inst.hosting) return;
+            if (inst.IsGhostDamage(__instance, sourceName)) return;
             inst.RecordDamageCause(__instance, damageTypes, damageCategory);
         }
 
@@ -5674,6 +5676,7 @@ namespace EtgMultiplayer
 
         private void ClearGhosts()
         {
+            ClearGhostShots();
             foreach (KeyValuePair<int, GameObject> kv in ghosts)
             {
                 // The outline is released while the body it belongs to still exists.
@@ -5961,6 +5964,9 @@ namespace EtgMultiplayer
                 // #370：死亡附属物事实是死亡事务的一部分（同 0x1A/0x1B），丢失无法本地重建。
                 || type == EnemyDeathDropWire.Message
                 || type == EnemyFormWire.Message
+                || type == GhostShotWire.MsgGhostShotIntent
+                || type == GhostShotWire.MsgGhostShotState
+                || type == GhostShotWire.MsgGhostShotEnd
                 || type == MsgProjectileRemove
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
@@ -6510,6 +6516,8 @@ namespace EtgMultiplayer
             else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
+            else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
+            else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6817,6 +6825,10 @@ namespace EtgMultiplayer
                 // + 严格长度 + adapter/flags/seq 白名单。
                 case EnemyFormWire.Message:
                     return EnemyFormWire.Valid(data, ProtocolRevision);
+                case GhostShotWire.MsgGhostShotIntent:
+                case GhostShotWire.MsgGhostShotState:
+                case GhostShotWire.MsgGhostShotEnd:
+                    return GhostShotWire.ValidateShape(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

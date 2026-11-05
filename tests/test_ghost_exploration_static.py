@@ -98,7 +98,7 @@ def wire_contract(files):
     assert "case MsgVitalsReport:\n                    return data.Length == 20 + VitalsRecordSize;" in files["Mod"]
     assert "BitConverter.GetBytes(hostFloorCounter), 0, packet, 12, 4" in method(files["Lifecycle"], "BuildCoopLifePacket")
     assert "life.anchorFloor = floor;" in method(files["Lifecycle"], "HandleCoopLife")
-    assert "public const byte Revision = 174;" in files["Protocol"]
+    assert "public const byte Revision = 175;" in files["Protocol"]
 
 
 def teardown_contract(files):

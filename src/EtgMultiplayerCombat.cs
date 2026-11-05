@@ -384,6 +384,7 @@ namespace EtgMultiplayer
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider,
             bool ignoreCaps, ref object observation)
         {
+            if (IsGhostDamage(health, source)) return true;
             int id;
             EnemyState enemy;
             if (!TryFindEnemy(health, out id, out enemy)) return true;
