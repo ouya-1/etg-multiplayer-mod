@@ -113,11 +113,26 @@ R1 要的是「持有端与观察端记录同对象真实 clip/frame/FlipX，左
 前四条里前三条已成立。**「画面」这一条没有**：本窗口只读了字段，没有截图比对
 君坎在两端的样子。
 
-## 三·补、主客轮换持有者
+## 三·补、主客轮换持有者：`knight446-r13` 同步层成立
 
-`knightclient` 选项让**客机**造一具真实君坎并走动，主机侧改读产品在它那边建出来的代理
-（`readLocal = knightObserveProxy ? role == "B" : role == "A"`）。
-判据始终是「持有端读本地、观察端读代理」，不会两端都读同一类对象。
+`knightclient` 选项让**客机**造一具真实君坎并走动，主机侧改读产品在它那边建出来的代理。
+产品自己的 `COMPANION:` 行把方向证得很干净：
+
+```
+客机 B（持有端）  COMPANION: key=1 kind=actor id=c6c8e59d0f5d41969c74e802c9d67d07
+                             owner=1 spawned=1 local=1 clip=0 ...
+                  local=1 proxies=0 sent=1018/963 received=1015
+主机 A（观察端）  COMPANION: key=1 kind=actor id=actor
+                             owner=1 spawned=1 ends=0 clip=0 ... pos=(175.25,21.63)
+                  local=0 proxies=1 sent=1031/0 received=1009 relayed=1009
+```
+
+`local`/`proxies` 正好和 `r11` 反过来（那一窗主机 `local=1`、客机 `proxies=1`），
+而且持有端的 `key=1` 在两端是同一个，`slot=1`。**轮换的同步链路成立。**
+
+但这一窗的 `ROSTER-KNIGHT` 量具是 0 条：主机侧的采样调用挂在 `knightMode` 分支里，
+而轮换窗口只开 `knightclient`（`knightMode=false`），所以主机一直没采样。
+`r14` 补上 `if (knightClientMode) EnemyRosterKnightSample(i);`。
 
 ## 四、夹具侧修掉的四处（都是我的错）
 

@@ -408,7 +408,8 @@ public sealed partial class RealPlayProbe
             // 两端逐帧读同一具同伴的真实 clip/frame/FlipX。位置推进与朝向全由原生
             // `CompanionFollowPlayerBehavior` / `AIAnimator` 决定，夹具不写 FlipX、不选 clip。
             bool knightMode = EnemyRosterOptionFlag(options[i], "knight");
-            if (EnemyRosterOptionFlag(options[i], "knightclient")) knightObserveProxy = true;
+            bool knightClientMode = EnemyRosterOptionFlag(options[i], "knightclient");
+            if (knightClientMode) knightObserveProxy = true;
             bool knightSpawned = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
@@ -464,6 +465,8 @@ public sealed partial class RealPlayProbe
                     EnemyRosterKnightWalk(combatPlayer, started, entryDwell);
                     EnemyRosterKnightSample(i);
                 }
+                // 轮换窗口：主机不持君坎，只逐帧读产品为本端建出来的客机代理。
+                if (knightClientMode) EnemyRosterKnightSample(i);
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
                     EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
