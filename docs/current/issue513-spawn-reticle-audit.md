@@ -4,7 +4,7 @@
 
 **PARTIAL / S2 BLOCKED：查清默认增援缺圈，未实施修复。** 本轮原生、双端、听感、像素、同时性、预警剩余时长均 `unverified`；开放 WIP PR 不合并、不关闭票。
 
-实际基线为已 fetch 的 `origin/main 2150b17d`。主树 `multiplayer_mod` 不切换、不提交、不 stash/restore；所有交付在 `fix/513-spawn-reticle` / `../etgm-513-reticle`。只新增本审计、轻量 prefab 表和静态 checker，并缩短现有状态页到规则上限；产品源码、协议、原生协程、预警数值、资源、两份 AGENTS 和 README 均未改。
+产品候选基线仍为 `2150b17d`；本次重新 fetch 并核实主树 HEAD / `origin/main` 为 `cb449b38`，两者产品 `src/` 无差异，新增主线工作属于 #456 的夹具与证据，不混入本票。用户已明确按原 Goal 的限制继续：可以查 Mod、在自有工作树修改和交付，不是只能查看 `decompiled/`；仍不实机、不部署、不合并、不新增协议或主机 VFX 广播。主树 `multiplayer_mod` 不切换、不提交、不 stash/restore；所有交付在 `fix/513-spawn-reticle` / `../etgm-513-reticle`。产品源码、协议、原生协程、预警数值、资源、两份 AGENTS 和 README 均未改。
 
 停止原因不是“网络必须零延迟”，也不是 H2 失败：**仅按复制体创建 / 现有音频的墙钟时刻，不能恢复主机已经播放的 scaled 动画相位。** 最低限度还需要允许主机观察实际 VFX 相位并传递；观察本身不等于改协程，但传递这条新事实触及用户“主机不额外广播 VFX”的边界。能否复用现役通道须另审，不擅自增字段、改现役字段语义或改原生出生协程。正常网络估时误差可留 `unverified`，但不能把缺失的游戏时轴用到达时轴替代。这按用户停止条款留待拍板，不提交违反 S2 的占位圈。
 
@@ -102,7 +102,7 @@ SkipVfx 的资产锚点：GameObject `8533748145009161175` / AIActor `8105028235
 | H1 复制体不走出生协程导致缺圈 | **成立，限默认增援** | `src/EtgMultiplayerMod.cs:2725` 裸 Instantiate、`:2758` 冻结组件；没有调用 `decompiled/AIActor.cs:2338`，也没有 reticle/appear 对应播放点 |
 | H2 能读 prefab.reinforceType，不用传类型 | **成立** | `src/EtgMultiplayerEnemyResources.cs:84` 解析真实 prefab，`src/EtgMultiplayerMod.cs:2725` 克隆；`:2806` 获取 AIActor；字段 `decompiled/AIActor.cs:222`，未找到 C# 赋值覆盖。dummy/real-body 仍须沿现役选择，不把字段替代路径判定 |
 | H3 只有 FullVfx 缺圈，Instant 原生无圈 | **成立但原叙述不完整** | 179/1/9 实值；SkipVfx 也原生无圈，FullVfx 有 custom 优先例外及非增援路径（`decompiled/AIActor.cs:2340` / `:2383`） |
-| H4 两声也完全缺 | **被证伪** | 已安装 `src/EtgMultiplayerMod.cs:1412` 全局 prefix；`src/EtgMultiplayerEnemyScriptAudio.cs:99` / `:145` 捕获真实原生调用，`src/EtgMultiplayerAuthoredAudioTransport.cs:354` 编帧，`src/EtgMultiplayerAuthoredAudioPlayback.cs:434` 消费后发声。听感仍未验 |
+| H4 两声也完全缺 | **被证伪；已有接线不等于及时播放** | 已安装 `src/EtgMultiplayerMod.cs:1412` 全局 prefix；`src/EtgMultiplayerEnemyScriptAudio.cs:99` / `:145` 捕获真实原生调用，`src/EtgMultiplayerAuthoredAudioTransport.cs:354` 编帧，`src/EtgMultiplayerAuthoredAudioPlayback.cs:434` 消费后发声，但该函数未用 CreatedMs 判迟到。听感仍未验 |
 | H5 只有部分出生路径有默认圈 | **成立** | 上表7入口；首刷 `decompiled/Dungeonator/RoomHandler.cs:3383`、普通召唤 `decompiled/SummonEnemyBehavior.cs:217`、mimic `decompiled/MimicAwakenBehavior.cs:51` 都不能硬套默认增援 |
 | H6 birth 时间戳足以判迟到/恢复 | **原起点被证伪，严格剩余相位 BLOCKED** | `src/EtgMultiplayerBirthGroupPolicy.cs:11` 是 0x30 弹丸；`src/EtgMultiplayerWorld.cs:820` 的0x13无时间/phase。0xBF虽有 CreatedMs（`src/EtgMultiplayerAuthoredAudioDelivery.cs:130`），却是墙钟而非 native game phase |
 | H7 客机自播绝不会重复 | **视觉未见已有广播，但不能笼统成立** | 红圈/appear 是 `decompiled/AIActor.cs:2385` / `:2410` 本地 Instantiate，不走 NamedVFX；两声已由 `src/EtgMultiplayerEnemyScriptAudio.cs:99` 广播，客机再 PostEvent 会重复，不能新增第二条音频播放点 |
@@ -117,6 +117,12 @@ SkipVfx 的资产锚点：GameObject `8533748145009161175` / AIActor `8105028235
 6. **root+prefab默认帧就是精确位置**：实际 reticle 用当前 sprite LowerCenter（`decompiled/AIActor.cs:2386`），appear 用当下 UnitCenter（`:2414`）。音频包有 emitter root，但没有该事件时的 spriteId/scale。`decompiled/tk2dBaseSprite.cs:625` / `:850` 的 anchor 依赖当前几何；后到0x10可帮助重建，但不证明事件开始时必然先到。此项为缺同步数据，未冒充测到偏移。
 
 独立复核首次把两声误写成同名、把已seed的B5估时当“造age0”，经主代理反驳已撤回；默认 `reticle_01` / `appear_01` **是两种不同事件**，两组 override 也可按 prefab 两列识别。可以复用现有音频事实来区分阶段；真正缺的是该阶段下实际游戏动画相位/位置，不是事件名。正常估时与这种缺数据分别报告，不用错误理由扩大阻塞。
+
+本次独立只读核验进一步限定现役音频的能力：`src/EtgMultiplayerAuthoredAudioPlayback.cs:317` 的事件消费只按 stream/sequence/lease 和原生调用结果推进；`:428` 使用 emitter 根位置，`:434` 消费后 `:437` 发声，未读取 CreatedMs。`:450` / `:468` 的队头与 hold 重试没有出生阶段过期判断。因此“音效已有真实捕获”不能升级为“迟到音效已正确截断/跳过”，C7 保持未勾；不另加第二声，也不把可靠去重当及时性证明。
+
+`src/EtgMultiplayerAuthoredAudioTransport.cs:283` / `:285` 的 End 来源是 actor/emitter 租约终结，`:343` 明确只是最后一次音频事件的元数据；它不是 `decompiled/SpriteAnimatorKiller.cs:187` 的动画完成。当前 emitter 可在红圈结束后继续存活；不能用该 End 当作红圈退休事实。`:214` / `:219` 会在没有当前 peer 时移除待交付事件，新 stream 没有历史红圈基线；已错过的重连不补播，但尚存红圈的剩余阶段仍缺来源。
+
+本次核验中的“两个等待都用 LocalDeltaTime”表述已由原生源码纠正：初始 delay 是 `decompiled/AIActor.cs:2379` 的 BraveTime.DeltaTime；随后隐藏等待才是 `:2400` 的 LocalDeltaTime。独立 VFX 的 `decompiled/tk2dSpriteAnimator.cs:1096` / `:1125` 与 `decompiled/BraveTime.cs:27` / `:36` 是游戏时轴，现役心跳 `src/EtgMultiplayerMod.cs:7825` 和 B5 的 TickCount 不是可直接替换它的时轴。这里按原 Goal 的迟到判据检查，不增加“网络零误差”或其它验收条件。
 
 严格 S2 还要求主机不额外广播VFX、不新增协议、不得改原生出场流程：本轮不实施。建议最小拍板方向是**允许主机观察已生成红圈/appear 的实际相位与 LowerCenter/UnitCenter，并传输这条事实；不改 reinforceType、不改预警时长、不新增第二声**。观察器不必修改协程；但额外VFX事实超出现授权，可否复用现役通道、是否需要新的字段语义，先写清代价再实施。
 
@@ -147,11 +153,11 @@ SkipVfx 的资产锚点：GameObject `8533748145009161175` / AIActor `8105028235
 - 旧 `origin/main` 的 `tools/build_review_candidate.ps1` 仍含身份门与 local输出，**未执行旧入口**，旧入口 BLOCKED 不改写。只读使用既有开放 PR417 的 `../etgm-414-audit/tools/build_review_candidate.ps1`（工具候选 c9be5d38）及 SourceDirectory 参数；没有编辑其分支或 #414 票面，没有把该PR合入本候选。
 - PlanOnly 成功：sourceHead=2150b17d，来源明确为本票worktree/src，389 C# / 63 PNG / 18引用；未调用编译器。输出 `%TEMP%/etgm-reticle-20261106-ced473f2/plan-0094090e6d3140b79d9eeb8799a5b17c/result.json`。
 - 串行私有完整编译成功：相同源/资源/引用，csc exit=0、errors=0、warnings=73；子进程 EXITED、drained=true，compile scratch DELETED，未保留DLL。输出 `%TEMP%/etgm-reticle-20261106-ced473f2/compile-839221b3eb4947fbaac6e499085d8eb1/result.json`。**这是未改产品的基线构建，不是修复编译通过。**
-- TEMP-only工具静态checker21项成功；`python -I -B -X utf8 tests/test_spawn_reticle_audit.py` 的8项全部成功，只查完整族表、真实capture接线和已明确的时间数据反例。它不运行 Unity/游戏，不生成哈希或身份回执，不称两端时间/像素验收。
-- 候选仅文档/静态checker，不称最小修复PR。C1可按静态调查完成记1项；C2–C8未实施/缺证，C9仅基线构建不能充当修复验证，票面继续 `当前进度：已勾 1/9（本轮 +1）`。
+- 既有 TEMP-only 工具静态 checker21项、审计 checker8项结果保留，只证明当时的完整族表、真实 capture 接线与数学时间反例。本次 `python -I -B -X utf8 tests/test_spawn_reticle_audit.py` 10/10 成功，新增“消费未用 CreatedMs”与“音频 End 不等于动画 End”两项源码证据；它们是对现有缺口的检查，不是修复通过。未重编译未改产品的基线，不运行 Unity/游戏，不生成哈希或身份回执，不称两端时间/像素验收。
+- 候选仅文档/静态 checker，不称最小修复 PR。原始交付 C1 静态调查记 +1 保留；本次只新增缺口证据，C2–C8未实施/缺证，C9仅旧基线构建不能充当修复验证，当前票面 `当前进度：已勾 1/9（本轮 +0）`。
 
 ### 与两个并行会话的交叉
 
-开场他人的 tracked 改动是 RealPlayEnemyRoster / RealPlayFloorProgressionInstance；结束过程中又看到 `tests/fixtures/enemy-roster/roster-456-stun.tsv` 改动，均未触碰。产品源和本票摘要没有目标冲突；幽灵模式开放分支/票面只读。没有部署、共享build、local写入、游戏/Steam/Unity/Wwise/探针启动；没有停止任何游戏或他人进程。评论接口忽略page反复返回同一comment，取消的是本轮自己的重复GET命令，不是测试或其它会话。
+原始交付时他人的 tracked 改动是 RealPlayEnemyRoster / RealPlayFloorProgressionInstance 与 `tests/fixtures/enemy-roster/roster-456-stun.tsv`，均未触碰；本次主树 tracked 无待提交，历史 untracked 未暂存。产品源和本票摘要没有目标冲突；幽灵模式开放分支/票面只读。没有部署、共享 build、local 写入、游戏/Steam/Unity/Wwise/探针启动；没有停止任何游戏或他人进程。评论接口忽略 page 反复返回同一 comment，取消了本轮自己的重复 GET 命令，随后改为按返回条数及实际 ID 终止，3条本票评论、0条PR评论/审查均已读全；不是测试或其它会话。
 
 没有 WINDOW 判定或样本，不填N/T、不把旧FAIL/BLOCKED改PASS。仍需要用户决定上述真实相位观测范围；批准后最先实机建议非 instant 单房波次≥5只 FullVfx，比较STRICT同事件/同采样的开始、LowerCenter、余时长、两声和appear，再测暂停与迟到/重连。**本轮不执行该实机。**

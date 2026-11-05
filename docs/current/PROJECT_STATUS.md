@@ -13,7 +13,7 @@
 
 ## 当前优先项
 
-- **#513 红圈审计1/9：C1静态；S2 BLOCKED，产品未改。** 普通189=Full179/Skip1/Instant9，Full有1具custom；两声已捕获，不重复补。现役包缺scaled VFX相位，墙钟不能代原生余时长。独立WIP PR，未实机/合并；[族×路径及阻塞](issue513-spawn-reticle-audit.md)。
+- **#513 1/9（本轮+0）：C1静态，S2 BLOCKED，未修复。** 按原Goal在自有工作树调查。普通189=Full179/Skip1/Instant9，另1具custom；两声已接但未判迟到，音频End非VFX终点。缺scaled相位；PR516 open/WIP，未实机/合并；[审计](issue513-spawn-reticle-audit.md)。
 
 | Issue | 已合入与当前边界 | 下一步/按需证据 |
 |---|---|---|

@@ -25,6 +25,9 @@ class SpawnReticleStaticAuditTests(unittest.TestCase):
         cls.playback = (ROOT / "src/EtgMultiplayerAuthoredAudioPlayback.cs").read_text(
             encoding="utf-8-sig"
         )
+        cls.transport = (ROOT / "src/EtgMultiplayerAuthoredAudioTransport.cs").read_text(
+            encoding="utf-8-sig"
+        )
 
     def test_complete_ordinary_prefab_census(self):
         self.assertEqual(len(self.rows), 189)
@@ -95,6 +98,24 @@ class SpawnReticleStaticAuditTests(unittest.TestCase):
         self.assertIn("f.CreatedMs = BitConverter.ToUInt32(packet, 60)", self.delivery)
         self.assertIn("if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;", self.playback)
         self.assertIn("AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject)", self.playback)
+
+    def test_audio_event_playback_does_not_use_created_time_to_skip_late_events(self):
+        playback = self.playback.split("private bool ApplyAuthoredAudioPlaybackFrame(", 1)[1].split(
+            "private void TickAuthoredAudioPlayback(", 1
+        )[0]
+        self.assertNotRegex(playback, r"\bCreatedMs\b")
+        self.assertIn("new Vector3(frame.X, frame.Y, frame.Z)", playback)
+        self.assertIn("if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;", playback)
+        self.assertIn("AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject)", playback)
+
+    def test_audio_emitter_end_is_not_a_reticle_animation_end(self):
+        lifecycle = self.transport.split("private void TickAuthoredAudioEmitterLifecycle(", 1)[1].split(
+            "private bool TryMakeAuthoredAudioDelivery(", 1
+        )[0]
+        self.assertIn("ended = !AuthoredAudioEnemyOwnerCurrent(tracked.owner, tracked.owner.actor, 3)", lifecycle)
+        self.assertIn("!AuthoredAudioEmitterOwnerCurrent(tracked.emitter, tracked.emitter.emitter)", lifecycle)
+        self.assertIn("frame.Kind = ended ? AuthoredAudioDeliveryWire.End : AuthoredAudioDeliveryWire.Position;", lifecycle)
+        self.assertNotRegex(lifecycle, r"\b(?:clipTime|DefaultClip|reinforceType)\b")
 
     def test_identical_wall_age_does_not_determine_remaining_game_phase(self):
         clip_duration = 17.0 / 16.0
