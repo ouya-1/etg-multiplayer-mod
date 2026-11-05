@@ -7,6 +7,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
 if ($BaselineRevision -and $Mutation) { throw 'Mutation requires current worktree source' }
 $project = Split-Path -Parent $PSScriptRoot
 $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd([char[]]'\/')
