@@ -1,6 +1,6 @@
 # #488：挑战共享单波采点
 
-refs #488、#457；#72已并#373，原预警/链电验收不改。本票是新的多人目标域判定，不是重复同步票。基线为父候选 `764e6413`，主线仅只读核至 `c3649ce0`；分支 `fix/488-challenge-burst-placement`，PR堆叠在 `fix/457-challenge-room-semantics`，不合并、不推main、不实机。
+refs #488、#457；#72已并#373，原预警/链电验收不改。本票是新的多人目标域判定，不是重复同步票。基线为父候选 `764e6413`，主线只读核至 `c6ef1c20`；分支 `fix/488-challenge-burst-placement`，实际产品提交 `06946613` 已推并建立 [PR490](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/490)，base为 `fix/457-challenge-room-semantics`，保持open/unmerged，不推main、不实机。
 
 ## 原版行为与问题
 
@@ -44,4 +44,4 @@ wiki Challenge Mode只作Shockwave/Gorgun's Gaze名称索引，官方raw403，�
 
 Darkness已经由#457本房激活/退场，视觉沿每端自己的Primary/镜头/Pixelator，当前个人视角无需四席共用shader。Boo主机本房四席OR与本地个人视觉分判，不以共享光锥缺失开伪缺口。诅咒的Mimic/Jammed/LotJ已有四席整数均值，不能把只搜GetTotalCurse误说完全未适配；其余原生全程未在本票验收。
 
-两个红绿输出的生成提取源码/EXE已按TEMP绝对路径、祖先无重解析、owner和已终态消费者核验后清理，只留轻量result及小型compile/test日志。资产probe已清，PR417编译scratch/DLL自清。自有worktree承袭历史tracked local，现役prune仍要求取消的SHA门，清树BLOCKED，不以worktree remove绕过；旧拒绝、主树他人Rat测试、正式资源/插件/存档配置均不动。
+两个红绿输出的生成提取源码/EXE已按TEMP绝对路径、祖先无重解析、owner和已终态消费者核验后清理，只留轻量result及小型compile/test日志。资产probe已清，PR417编译scratch/DLL自清；Issue/PR回读完成后，本轮7份API payload及独占目录也核路径/重解析/owner/consumer后删除成功。自有worktree承袭历史tracked local，现役prune仍要求取消的SHA门，清树BLOCKED，不以worktree remove绕过；旧拒绝、主树他人Rat测试、正式资源/插件/存档配置均不动。

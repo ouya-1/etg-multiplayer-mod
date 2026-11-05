@@ -56,7 +56,7 @@
 | #457 | A 房内共享、主机裁决 | 房组/产物/锤/链电/PVP真实受击链；C2静态＋fake收口1/3，原生startup/几何/C3未验 | [实现与边界](issue457-challenge-room-semantics-20261105.md)；[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 173 / E1(kind5)、E3、E4 |
 | #458 | A 主机共享世界加速 | 真实OnPreDodgeRoll、按房累计及单镜像源；更新#457父依赖，C1/C2原验收保留，原生未验 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 候选174 / 0xE2 |
 | #459 | B 保个人揭示、去自身慢速 | 仅MoveNext中两种clock调用operand，同签名网络no-op/离线原生；不跳UI | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/459-personal-challenge-reveal/docs/current/issue459-personal-challenge-reveal-20261105.md)；[开放PR463](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/463) | 不改151 |
-| #488 | A 房内共享单波采点 | 全员Near安全/任一Far近域，原随机单抽与nullable不改；实际6行diff，119项旧5失败→新0、完整编译/独立静审，2/3仅STATIC | [本票](issue488-challenge-burst-placement-20261106.md) | 不改父173 |
+| #488 | A 房内共享单波采点 | 全员Near安全/任一Far近域，原随机单抽与nullable不改；实际6行diff，119项旧5失败→新0、完整编译/独立静审，2/3仅STATIC | [本票](issue488-challenge-burst-placement-20261106.md)、[PR490](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/490) | 不改父173 |
 
 累计判定分布：**A=3、B=1、C=0、D=0**。前轮#457/#458/#459的三项不重新计票；本轮新增仅#488一项A，矩阵仍32机制。没有新增原生适配完成；Darkness/Boo/诅咒线索按现有代码反驳，不将覆盖矩阵剩余项冒称新产品缺陷。不需要用户再选普通技术方向。
 
