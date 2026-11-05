@@ -167,6 +167,18 @@ public sealed partial class RealPlayProbe
             }
             // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
             // 客机这一侧就得对产品表里每一具都采样（采样函数自己按 guid 记账）。
+            // #495 R1 客机那一半：产品自己的 Rage 余数在身体隐藏后还累不累。
+            bool rageWatch = false;
+            float rageDwell = 0f;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFlag(options[i], "rage"))
+                {
+                    rageWatch = true;
+                    rageDwell = EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f);
+                }
+            float rageStarted = Time.realtimeSinceStartup;
+            // 客机分支自己的进度位（主机循环里那两个同名变量在别的作用域）。
+            bool rageApplied = false, rageHidden = false;
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
@@ -185,6 +197,34 @@ public sealed partial class RealPlayProbe
             yield return Wait("enemy roster host done", delegate
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
+                if (rageWatch)
+                {
+                    // 客机这一端才是 Rage 物品的持有者：自己受伤 → 原生 `RagePassiveItem` 起效，
+                    // 产品把 Rage 位报给主机，主机据此为这一具 ghost 发黑烟。
+                    // 走到主机玩家身边：roster 的敌人生成在**主机**玩家 4 格内，
+                    // 客机站远处不会被它打到，Rage 也就永远不触发。
+                    // 走到最近的敌人副本旁边：客机的 Rage 由**本端受伤**触发，站远处永远等不到。
+                    // 敌人位置从产品 `enemyStates` 表读（只读），玩家用原生 `ForceMoveToPoint` 走过去。
+                    PlayerController me = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+                    if (me != null && !rageApplied)
+                    {
+                        Vector2 target;
+                        bool haveTarget = EnemyRosterNearestEnemy(me, out target);
+                        if (haveTarget && (target - me.CenterPosition).sqrMagnitude > 9f)
+                            me.ForceMoveToPoint(target, 0f, 2.5f);
+                    }
+                    if (!rageApplied && Time.realtimeSinceStartup >= rageStarted + rageDwell * 0.15f)
+                    {
+                        EnemyRosterRageApply(GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer);
+                        rageApplied = true;
+                    }
+                    if (rageApplied && !rageHidden && Time.realtimeSinceStartup >= rageStarted + rageDwell * 0.55f)
+                    {
+                        EnemyRosterRageHide(GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer);
+                        rageHidden = true;
+                    }
+                    EnemyRosterRageSample(rageHidden ? "client-hidden" : "client-visible");
+                }
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 if (shootMode)
                     foreach (EnemyRosterRootLife life in enemyRosterRootLives.Values)
@@ -382,6 +422,13 @@ public sealed partial class RealPlayProbe
             float started = Time.realtimeSinceStartup;
             float until = started + entryDwell;
             int landed = 0;
+            // #495 R1：`rage` 给主玩家真实 Rage 物品（353），中途用 662 奶酪变身把身体隐藏，
+            // 看客机侧的 Rage 黑烟有没有停止新增。可见性走原生 `PlayerController.IsVisible`
+            //（`:856/:866/:867` → `:7532/:7554` 关身体 renderer、保留 root），夹具不写 renderer。
+            // 注意：Rage 黑烟是**主机为远端 ghost** 发的（`TickMeterPresentation` 只在有 ghost 的端跑），
+            // 所以 `rage` 必须给**客机玩家**，主机才会为它发烟、并受客机上报的可见性门控。
+            bool rageMode = EnemyRosterOptionFlag(options[i], "rage");
+            bool rageApplied = false, rageHidden = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -424,6 +471,22 @@ public sealed partial class RealPlayProbe
                 {
                     landed++;
                     EnemyRosterStep(actor, i, landed);
+                }
+                if (rageMode)
+                {
+                    float elapsed = Time.realtimeSinceStartup - started;
+                    if (!rageApplied && elapsed >= entryDwell * 0.15f)
+                    {
+                        EnemyRosterRageApply(combatPlayer);
+                        rageApplied = true;
+                    }
+                    // 驻留过半时变身隐藏身体，之后不再恢复（R2 才要"恢复"，本窗不混）。
+                    if (rageApplied && !rageHidden && elapsed >= entryDwell * 0.55f)
+                    {
+                        EnemyRosterRageHide(combatPlayer);
+                        rageHidden = true;
+                    }
+                    if (rageApplied) EnemyRosterRageSample(rageHidden ? "hidden" : "visible");
                 }
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
@@ -2650,6 +2713,120 @@ public sealed partial class RealPlayProbe
         try { cell = room.GetNearestAvailableCell(wanted, prefab.Clearance, CellTypes.FLOOR); }
         catch (Exception) { cell = null; }
         return cell.HasValue ? cell.Value.ToCenterVector2() : wanted;
+    }
+
+    // #495 R1：给主玩家真实 Rage 物品。`RagePassiveItem.m_isRaged` 由原生自己按
+    // DamageMultiplier/Duration 维护（`decompiled/RagePassiveItem.cs:14,50,97`），
+    // 夹具只把物品放进背包，不写 `m_isRaged`。
+    // 最近的敌人副本位置（只读产品 `enemyStates` 的 actor 坐标）。
+    private bool EnemyRosterNearestEnemy(PlayerController me, out Vector2 target)
+    {
+        target = Vector2.zero;
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { return false; }
+        if (states == null || states.Count == 0) return false;
+        float best = float.MaxValue;
+        bool found = false;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor actor = CrystalText(entry.Value, "actor") == "-" ? null
+                : (AIActor)entry.Value.GetType().GetField("actor",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(entry.Value);
+            if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+            float d = (actor.CenterPosition - me.CenterPosition).sqrMagnitude;
+            if (d >= best) continue;
+            best = d;
+            target = actor.CenterPosition;
+            found = true;
+        }
+        return found;
+    }
+
+    private void EnemyRosterRageApply(PlayerController player)
+    {
+        if (player == null) { Log("ROSTER-RAGE skipped=no-player"); return; }
+        PickupObject item = PickupObjectDatabase.GetById(353);
+        if (item == null) { Log("ROSTER-RAGE skipped=item353-missing"); return; }
+        try
+        {
+            player.AcquirePassiveItem(item.GetComponent<PassiveItem>());
+            Log("ROSTER-RAGE-APPLY item=" + item.name + " id=" + item.PickupObjectId
+                + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-RAGE-APPLY failed=" + error.GetType().Name + ":" + error.Message);
+        }
+    }
+
+    // 用 662 奶酪变身隐藏身体：原生 `CheeseWheelItem`（`decompiled/CheeseWheelItem.cs:30/40/45/47`）
+    // 变身期间 `IsVisible=false`，退出恢复。夹具只走它自己的入口把物品给玩家。
+    private void EnemyRosterRageHide(PlayerController player)
+    {
+        if (player == null) return;
+        PickupObject item = PickupObjectDatabase.GetById(662);
+        if (item == null) { Log("ROSTER-RAGE-HIDE skipped=item662-missing"); return; }
+        try
+        {
+            // 原生入口就是 `PlayerItem.Pickup(player)`（`decompiled/PlayerController.cs:2449` 的同一调用）。
+            PlayerItem active = item as PlayerItem;
+            if (active == null) { Log("ROSTER-RAGE-HIDE skipped=not-playeritem"); return; }
+            active.Pickup(player);
+            // 放进背包还不算用；`PlayerItem.Use`（`:292`）才是玩家按键走的那条，
+            // 它内部 `DoEffect`（`:329`）→ `CheeseWheelItem.DoEffect` → `user.IsVisible = false`。
+            float destroyTime;
+            active.Use(player, out destroyTime);
+            Log("ROSTER-RAGE-HIDE item=" + item.name + " id=" + item.PickupObjectId
+                + " visible=" + (player.IsVisible ? 1 : 0) + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-RAGE-HIDE failed=" + error.GetType().Name + ":" + error.Message);
+        }
+    }
+
+    // 读数：玩家可见性 + 产品自己的 Rage 余数/总爆发数。
+    // `meterBursts` 混了红火与黑烟，所以真正的判据是**隐藏前后黑烟余数还累不累**：
+    // visible 期间 `state.rage` 会持续被扣到 <1，隐藏后不再增长。
+    private readonly Dictionary<string, string> rageLogged = new Dictionary<string, string>();
+
+    private static void MeterRage(List<string> parts, int slot, object state)
+    {
+        parts.Add("s" + slot + "=" + CrystalText(state, "rage"));
+    }
+
+    private void EnemyRosterRageSample(string phase)
+    {
+        IDictionary sparks = null;
+        try { sparks = Field<IDictionary>("meterSparks"); }
+        catch (Exception) { return; }
+        if (sparks == null) return;
+        // 每一槽都记：主机侧为远端玩家（ghost）发黑烟，slot 不一定是 0。
+        List<string> parts = new List<string>();
+        foreach (DictionaryEntry entry in sparks)
+        {
+            MeterRage(parts, Convert.ToInt32(entry.Key), entry.Value);
+        }
+        string rage = parts.Count == 0 ? "-" : string.Join("|", parts.ToArray());
+        string bursts = "-";
+        try { bursts = Field<object>("meterBursts").ToString(); } catch (Exception) { bursts = "-"; }
+        bool visible = combatPlayer != null && combatPlayer.IsVisible;
+        string row = "phase=" + phase + " visible=" + (visible ? 1 : 0)
+            + " rage=" + rage + " bursts=" + bursts + " slots=" + sparks.Count;
+        string seen;
+        if (rageLogged.TryGetValue(role, out seen) && seen == row) return;
+        rageLogged[role] = row;
+        Log("ROSTER-RAGE who=" + role + " " + row + " tc=" + EnemyRosterClock());
+    }
+
+    private static string CrystalText(object owner, string name)
+    {
+        FieldInfo field = owner == null ? null : owner.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field == null) return "-";
+        object value = field.GetValue(owner);
+        return value == null ? "-" : value.ToString();
     }
 
     // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。
