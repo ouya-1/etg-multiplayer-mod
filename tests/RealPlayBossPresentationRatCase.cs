@@ -212,6 +212,10 @@ public sealed partial class RealPlayProbe
     private bool ratMechCameraLocked, ratMechInputOverrideSeen, ratMechSpinfallSeen;
     private bool ratMechInitSeen, ratMechMusicSeen;
     private string ratMechProblem = "-";
+    // #95 N2：主机侧同一对部件读数（判「两具独立、各自活着」，不是只看根身 clip）。
+    private string ratMechPartFirst = "-", ratMechPartLast = "-";
+    private int ratMechPartSamples;
+    private bool ratMechPartDiffer, ratMechPartChanged;
 
     // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
     private RatReplicaRow ratClientRat, ratClientMech;
@@ -220,6 +224,12 @@ public sealed partial class RealPlayProbe
     private bool ratClientBossIntroSeen;
     private float ratClientZoomMax = -1f;
     private int ratClientRoomEntries;
+    // #95 N2：机甲两具部件的独立装配读数。B 端此前永远 `mechReplicaId=-1`，因为
+    // `ratMechGuid` 只在 `RatSpawnMech`（A 端）里赋值，B 端从没发现过那具预制体——
+    // 那是我的量具缺口，不是产品缺口。这里在两端都先跑一次 `RatDiscoverMech` 绑 guid。
+    private string ratClientMechPartFirst = "-", ratClientMechPartLast = "-";
+    private int ratClientMechPartSamples;
+    private bool ratClientMechPartDiffer, ratClientMechPartChanged;
 
     // input commit (native API, same shape as tests/FourPlayerFoyerInteractionScenario.cs:57-117)
     private static OneAxisInputControl ratAdvanceControl;
@@ -620,6 +630,16 @@ public sealed partial class RealPlayProbe
                 && (RatSpinfallRunning(ratPlayer) || RatPlayerClip(ratPlayer) == "spinfall"
                     || RatPlayerClip(ratPlayer) == "spinfall_armorless"))
                 ratMechSpinfallSeen = true;
+            // #95 N2：两具部件各自的动画器（与客机同一对读数）。
+            string parts = RatMechPartRow(ratMechActor);
+            ratMechPartSamples++;
+            if (ratMechPartFirst == "-") ratMechPartFirst = parts;
+            else if (!String.Equals(parts, ratMechPartLast, StringComparison.Ordinal))
+                ratMechPartChanged = true;
+            ratMechPartLast = parts;
+            int split = parts.IndexOf('>');
+            if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
+                ratMechPartDiffer = true;
         }
     }
 
@@ -641,6 +661,30 @@ public sealed partial class RealPlayProbe
                 ? player.spriteAnimator.CurrentClip.name : "-";
         }
         catch (Exception) { return "-"; }
+    }
+
+    // #95 N2 量具：机甲臂/炮口是**独立装配**的 AIActor 子树，不是根身精灵的一部分
+    // （`MetalGearRatController.cs:8-28` 的 `MetalGearPart { AIAnimator, PixelCollider, AutoAimer }`）：
+    //   TailGun — 自己的 `idle_tailgun` / `tailgun_fire` 等剪辑；
+    //   Radome  — 挂在 TailGun 下的第二具，`idle_radome` / `missile_in` 等剪辑；
+    //   两者 `BodyPartController` 各自 RegisterBodySprite，受击闪白独立。
+    // 判装配身份要读**部件自己**的动画器与它序列化的炮口/死亡碰撞体号，根身的 clip 相同不代表部件在动。
+    private string RatMechPartRow(AIActor actor)
+    {
+        MetalGearRatController controller = actor == null ? null
+            : RatComponent<MetalGearRatController>(actor.gameObject);
+        if (controller == null) return "no-controller";
+        return RatMechPartClip(controller.Tailgun) + ">" + RatMechPartClip(controller.Radome);
+    }
+
+    private static string RatMechPartClip(MetalGearRatController.MetalGearPart part)
+    {
+        if (part == null || part.AIAnimator == null || part.AIAnimator.spriteAnimator == null) return "-";
+        tk2dSpriteAnimator animator = part.AIAnimator.spriteAnimator;
+        tk2dBaseSprite sprite = part.AIAnimator.sprite;
+        return (animator.CurrentClip != null ? animator.CurrentClip.name : "-")
+            + "#" + (sprite != null ? sprite.spriteId : -1)
+            + "#" + (part.AutoAimer != null && part.AutoAimer.enabled ? 1 : 0);
     }
 
     private void RatObserveClient()
@@ -729,6 +773,22 @@ public sealed partial class RealPlayProbe
         }
         if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
             ratClientMech.goneFrame = Time.frameCount;
+        // #95 N2：客机机甲副本的两具部件自己的动画器读数。只在这个 case 里采，
+        // 每次记录「TailGun clip#spriteId#autoAim > Radome clip#spriteId#autoAim」。
+        // 两件事分开记：两具**彼此不同**（证明是两具独立装配，不是同一具读两遍）、
+        // 以及读数**曾经变过**（证明它是活的，不是冻结的 prefab 初值）。
+        if (ratClientMech != null && ratClientMech.actor != null)
+        {
+            string parts = RatMechPartRow(ratClientMech.actor);
+            ratClientMechPartSamples++;
+            if (ratClientMechPartFirst == "-") ratClientMechPartFirst = parts;
+            else if (!String.Equals(parts, ratClientMechPartLast, StringComparison.Ordinal))
+                ratClientMechPartChanged = true;
+            ratClientMechPartLast = parts;
+            int split = parts.IndexOf('>');
+            if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
+                ratClientMechPartDiffer = true;
+        }
         // #94：死亡重放发生在这一具被移出 `enemyStates` **之后**（`HandleEnemyRemove` 先
         // `enemyStates.Remove(id)` 再 `ReplayBossDeathShow`），上面那个循环只看表内存活项，
         // 拍不到 miss/dodge/pitfall。这里对已经离开表的那具身体继续采样：`actor` 引用是

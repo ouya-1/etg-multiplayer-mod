@@ -144,7 +144,7 @@ baby-dragun 的矩阵**不是独立 Boss 的矩阵**：它没有自己的 prefab
 | 阶段 | 身体动画 | 附属对象 | 粒子/材质 | 灯光/屏幕 | 镜头/UI | 音效/音乐 |
 |---|---|---|---|---|---|---|
 | N1 入场 | 适用（`MetalGearRatIntroDoer.cs:114` `PlayUntilCancelled("intro")`） | 适用（`ChildAnimator` 三层，`:56-57` 三级 `PlayUntilCancelled("blank")`） | 适用（`intro` 帧 4 条 `eventVfx`；`OtherScreenShake` 7 条） | **适用**：`MetalGearRatRoomController.cs:47` `Pixelator.FadeToBlack(1f, reverse:true)`；`:100` 改 introDummy 材质 | 适用（`:155-169` `OverrideZoomScale=0.66f`+`LockToRoom`+`AddFocusPoint`） | 适用（`SwitchToBossMusic("Play_MUS_Rat_Theme_02")` 两次，`:70` `Stop_MUS_All`） |
-| N2 战斗 | 适用 | **缺量具(K)**：机甲臂/炮口/光束的独立装配身份未绑定 | 适用（`pound_*`/`jump_pound`/`destroy_*` 帧 `eventVfx`） | 适用（`OtherScreenShake` 7 条：`intro_roar`/`move_stomp`/`stomp`/`jump_pound`/`destroy_part`/`intro_stomp`/`death`） | 适用（血条） | 适用（20 条 `eventAudio`） |
+| N2 战斗 | 适用 | **量具已补，原生双端已读（2026-11-06）**：`MetalGearRatController` 的 `Tailgun`/`Radome` 两具 `MetalGearPart` 现在两端各读自己的 `CurrentClip`+`spriteId`+`AutoAim`。主机首帧 `214/168` 两具不同 → `Init()` 的三级 blank 级联推到 `121/121`（`partChanged=True`）；客机 `mechReplicaId=1`、同一对 spriteId `214/168` 逐个相同（`partDiffer=True`），但两具全程无剪辑、`AutoAim=0` | 适用（`pound_*`/`jump_pound`/`destroy_*` 帧 `eventVfx`） | 适用（`OtherScreenShake` 7 条：`intro_roar`/`move_stomp`/`stomp`/`jump_pound`/`destroy_part`/`intro_stomp`/`death`） | 适用（血条） | 适用（20 条 `eventAudio`） |
 | N3 转阶段（机甲→Punchout） | **适用，且是本票核心**：`MetalGearRatController.cs:90` `PlayUntilFinished(destroyAnim)` + `MetalGearRatDeathController.cs:113` `Instantiate(PunchoutMinigamePrefab)` | **缺量具(K)**：Punchout 控制器与场景对象未绑定 | 适用（`destroy_*_vfx`） | 适用（`MetalGearRatDeathController.cs:69` `FadeToColor(0.75f)`） | 适用（`:70-72` 隐藏 Minimap/CoreUI，`:124` 恢复） | 适用（`magic_circle_in` 三条 `RatMech_Wizard_*`） |
 | N4 死亡 | 适用（`:36` `PlayUntilCancelled("death")`，`:19` `ManualDeathHandling=true`） | 适用 | 适用（`eventVfx=death`） | 不适用(N)：`OtherScreenShake` 里的 `death` 归 N1 的槽，实际由 `PlayVfx("death")` 触发；无 `AdditionalBraveLight` | 适用（`BossKillCam` 由 `EndBossState` 触发） | 适用 |
 | N5 退场 | 适用 | 适用（`PunchoutMinigame` 接管） | 适用 | 适用（`:122` `FadeToColor(1f, reverse:true)`） | 适用 | 适用 |
@@ -173,7 +173,7 @@ framesOver50  2–6
 | 六张矩阵（#87/#91/#93×2/#94/#95，各 30 格） | **180 格** |
 | 其中 适用（可直接开窗） | 124 |
 | 其中 不适用(N) | 51 |
-| 其中 缺量具(K) | 5 → **2**（#93 三格已于 2026-11-06 补完量具并跑过一窗；#95 两格仍缺） |
+| 其中 缺量具(K) | 5 → **1**（#93 三格与 #95 N2 均已于 2026-11-06 补完量具并跑过原生窗；#95 N3 的 Punchout 场景对象仍缺） |
 | #84 剩余 3 条收尾 bullet | 3 项 |
 | 其中 适用且可做 | 2 项（性能汇总、清理记录） |
 | 其中 缺量具 | 1 项（电弧） |
@@ -184,7 +184,7 @@ framesOver50  2–6
 |---|---:|
 | **适用（可直接开窗）** | **126** |
 | **不适用（N，一次性批量勾掉）** | **51** |
-| **缺量具（K，先补量具）** | **6 → 3**（#93 三格已补）；其中 #84 电弧已随 `b543d701` 关闭 |
+| **缺量具（K，先补量具）** | **6 → 2**（#93 三格 +#95 N2 已补）；其中 #84 电弧已随 `b543d701` 关闭 |
 | 合计 | 183 |
 
 不适用(N) 的 51 格按维度分布（脚本按本文件矩阵行统计，可复算）：
@@ -192,7 +192,7 @@ framesOver50  2–6
 | 维度 | 适用 | 不适用 | 缺量具 |
 |---|---:|---:|---:|
 | 身体动画 | 26 | 4 | 0 |
-| 附属对象 | 18 | 7 | 5 |
+| 附属对象 | 18 | 7 | 5 → 1（#93 三格 + #95 N2 已在 2026-11-06 补完） |
 | 粒子/材质 | 20 | 10 | 0 |
 | 灯光/屏幕 | 12 | 18 | 0 |
 | 镜头/UI | 23 | 7 | 0 |
@@ -214,7 +214,7 @@ framesOver50  2–6
 | #93 N1 附属对象 | AdvancedDraGun 的 IntroDummy/baby/vfx 三个替身未做身份绑定 | **已补并原生读到**：主机 `introDummy=3/3`、客机 `clientIntroDummy=3/3` |
 | #93 N3 附属对象 | 换体时旧体子件退役无采样 | **已补并原生读到**：主机 `oldBodyParts=30`；客机 29 → 0，`clientNormalDropped=1` |
 | #93 N4 附属对象 | ExplodeHand/Ball/Shoulder 臂骨架拆分的可视化读数 | **已补并原生读到**：三条不同 clip + `armSteps=14` 的变化序列；客机侧逐帧比对仍缺 |
-| #95 N2 附属对象 | 机甲臂/炮口的独立装配身份 | 未动 |
+| #95 N2 附属对象 | 机甲臂/炮口的独立装配身份 | **已补并原生读到**：两端同一对 `Tailgun`/`Radome`（spriteId 214/168），主机 `partChanged=True`、客机 `partChanged=False`（`AutoAim=0`） |
 | #95 N3 附属对象 | Punchout 场景对象的身份绑定 | 未动 |
 
 前 5 项已标进矩阵格（正文标 **缺量具(K)**），第 6 项在 #84 的 bullet 表里。

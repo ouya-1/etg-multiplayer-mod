@@ -218,6 +218,15 @@ public sealed partial class RealPlayProbe
             }
             else if (mechSelected && role != "A")
             {
+                // 两端都要先绑 guid：`ratMechGuid` 原先只在 A 端 `RatSpawnMech` 里赋值，
+                // B 端 `RatObserveClient` 的 guid 匹配于是永远对不上，`mechReplicaId=-1`
+                // 读的是**我的空量具**而不是产品没建副本。这是纯只读的 EnemyDatabase 查找。
+                string mechProblem;
+                if (!RatDiscoverMech(out mechProblem))
+                {
+                    ratMechProblem = mechProblem;
+                    Log("RAT mech discovery failed on client: " + mechProblem);
+                }
                 yield return RatWaitUntil("client-mech-replica", delegate
                 { return ratClientMech != null && ratClientMech.actor != null; }, RatReplicaWaitSeconds);
             }
@@ -628,6 +637,15 @@ public sealed partial class RealPlayProbe
                 + " firstClip=" + (ratClientMech == null ? "-" : ratClientMech.firstClip)
                 + " zoomMax=" + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
                 + " frames=" + ratFrameDeltas.Count);
+            // #95 N2：客机侧的两具部件读数。判据是「两具**彼此不同**」——同一具读两遍时
+            // 左右永远相等，那正是量具假阳性；`partChanged` 另记但不当判据：两具静止时
+            // clip 本来就不变，拿它判红等于要求产品在 idle 里换帧。
+            RatCheck("screenVisible", "mech-transition", ratClientMechPartDiffer,
+                "the client mech replica carries two independently-animated parts (TailGun vs Radome)",
+                "first=" + ratClientMechPartFirst + " last=" + ratClientMechPartLast
+                + " samples=" + ratClientMechPartSamples + " differ=" + ratClientMechPartDiffer
+                + " changed=" + ratClientMechPartChanged
+                + " mechReplicaId=" + (ratClientMech == null ? -1 : ratClientMech.id));
             RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机没有跨房执行器（src/EtgMultiplayerRooms.cs:13 只有 0x74 房间状态；"
                 + "src/EtgMultiplayerDungeonLayout.cs:332/:506 只静态带 TargetPitfallRoom/DarkSouls 依赖），客机实测 zoomMax="
                 + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
@@ -749,6 +767,12 @@ public sealed partial class RealPlayProbe
         RatCheck("peersSync", "mech-transition", ratMechInputOverrideSeen && ratMechSpinfallSeen,
             "the native chain overrode player input and spun the players down",
             "inputOverride=" + ratMechInputOverrideSeen + " spinfall=" + ratMechSpinfallSeen);
+        // #95 N2：主机侧两具部件各自在动。判据同客机：两具**彼此不同**（同一具读两遍时恒等）。
+        RatCheck("screenVisible", "mech-transition", ratMechPartDiffer,
+            "the host mech carries two independently-animated parts (TailGun vs Radome)",
+            "first=" + ratMechPartFirst + " last=" + ratMechPartLast
+            + " samples=" + ratMechPartSamples + " differ=" + ratMechPartDiffer
+            + " changed=" + ratMechPartChanged);
         RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
             "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
             + " same room and no real cross-room pit fall happens");
@@ -797,6 +821,9 @@ public sealed partial class RealPlayProbe
             "inputOverrideSeen", ratMechInputOverrideSeen, "spinfallSeen", ratMechSpinfallSeen,
             "mechIntroTriggered", ratMechIntroTriggered, "mechIntroPhaseSeen", ratMechIntroPhaseSeen,
             "mechInitSeen", ratMechInitSeen, "mechMusicSeen", ratMechMusicSeen, "problem", ratMechProblem,
+            // #95 N2：机甲臂/炮口的独立装配读数（TailGun > Radome，各自 clip#spriteId#autoAim）。
+            "partFirst", ratMechPartFirst, "partLast", ratMechPartLast, "partSamples", ratMechPartSamples,
+            "partDiffer", ratMechPartDiffer, "partChanged", ratMechPartChanged,
             "rows", ratTransitionRows.ToArray(), "rowsDropped", ratTransitionRowsDropped);
         Dictionary<string, object> client = ChancebulonObject(
             "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,
@@ -812,6 +839,11 @@ public sealed partial class RealPlayProbe
             "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
             "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
             "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
+            // #95 N2：客机上同一对部件的独立装配读数（`RatDiscoverMech` 现在两端都跑，
+            // 否则 `ratMechGuid` 在 B 端恒 "-"，`mechReplicaId=-1` 只是量具空着）。
+            "mechPartFirst", ratClientMechPartFirst, "mechPartLast", ratClientMechPartLast,
+            "mechPartSamples", ratClientMechPartSamples,
+            "mechPartDiffer", ratClientMechPartDiffer, "mechPartChanged", ratClientMechPartChanged,
             // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。
             "retiringClips", ratClientRetiringClips.ToArray(),
             "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,
