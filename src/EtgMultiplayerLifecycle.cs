@@ -148,6 +148,10 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopGameOverPrefix")));
             harmony.Patch(typeof(GameManager).GetMethod("QuickRestart", all),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopQuickRestartPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleCloneItem"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkClonePrefix"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(NativeCloneEffect),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkCloneTranspiler"));
             MethodInfo victory = AccessTools.Method(typeof(AmmonomiconController), "OpenAmmonomicon",
                 new Type[] { typeof(bool), typeof(bool) });
             if (victory == null) throw new MissingMethodException("AmmonomiconController.OpenAmmonomicon(bool,bool)");
@@ -439,6 +443,11 @@ namespace EtgMultiplayer
         private void RequestNativeGameOver(PlayerController player)
         {
             if (gameOverRequested) return;
+            if (IsClient)
+            {
+                if (!settlementPending && !settlementFinalized) return;
+            }
+            else if (teamCloneSlot != 0 || hostFloorLoading || TryBeginTeamClone()) return;
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
             gameOverRequested = true;
@@ -783,6 +792,7 @@ namespace EtgMultiplayer
             coopProtectedPlayer = null;
             coopProtectedPlayerId = 0;
             localDowned = false;
+            localCloneWaiting = false;
             localVitals.sequence++;
             vitalsSendTimer = 0f;
         }
@@ -1459,6 +1469,9 @@ namespace EtgMultiplayer
             localDowned = false;
             localLifePhase = LifePhaseAlive;
             localRecoveryStart = 0f;
+            localCloneWaiting = clonePreparationPending = false;
+            preparedCloneFloor = -1;
+            teamCloneSlot = localCloneSlot = 0;
             coopLives.Clear();
             // 新一局重新允许申请原生结算页，否则第二局全灭时就再也开不出页面了。
             gameOverRequested = false;

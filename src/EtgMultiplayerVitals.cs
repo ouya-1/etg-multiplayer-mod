@@ -257,6 +257,8 @@ namespace EtgMultiplayer
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 HealthHaver health = player.healthHaver;
                 byte flags = (byte)(health.IsDead || player.IsGhost || localDowned ? 1 : 0);
+                if (flags == 0) localCloneWaiting = false;
+                else if (localCloneWaiting) flags |= 2;
                 PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
                 Vector2 offset = hitbox.UnitCenter - (Vector2)player.transform.position;
                 Vector2 size = hitbox.UnitDimensions;
@@ -507,7 +509,7 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, offset + 44));
             vitals.hitboxSize = new Vector2(BitConverter.ToSingle(packet, offset + 48),
                 BitConverter.ToSingle(packet, offset + 52));
-            if (vitals.sequence == 0 || (vitals.flags & ~1) != 0 || !IsFinite(vitals.health) || vitals.health < 0f
+            if (vitals.sequence == 0 || (vitals.flags & ~3) != 0 || vitals.flags == 2 || !IsFinite(vitals.health) || vitals.health < 0f
                 || !IsFinite(vitals.maximum) || vitals.maximum < vitals.health || vitals.maximum > 1000f
                 || !IsFinite(vitals.armor) || vitals.armor < 0f || vitals.armor > 1000f
                 || double.IsNaN(vitals.damageTaken) || vitals.damageTaken < 0d || vitals.damageTaken > 1e9d
