@@ -160,10 +160,56 @@ BP93-BABY: converted baby carries no AIActor; enemy replica not registered (item
 
 **本轮不修它**，如实登记。
 
+
+## 六点五、换体确实启动了：`minHp` 是铁证（2026-11-05 追加）
+
+用户实机观察：「看到 500 血 boss 开始加载动画，客机客户端提前关闭或崩溃。」
+
+为了定位 500 血卡死，在共享夹具的 `gun combat` 诊断行加了一个字段
+`minHp=<HealthHaver.minimumHealth>`（单行内联，无新 helper）。
+
+窗口 `adv93-minhp-20261105a` 读数：
+
+```
+host: hp 3817.8 -> ... -> 619.8 -> 500.0 后不再下降
+host: vulnerable 1 -> 0
+host: minHp 0.0 ... 190.38s 变为 1.0
+host: state=Normal gone=0 bodyEnabled=1 bodyCollide=1（184s 仍然）
+client: 180.06 BOSS-FIXTURE client replica boss gone frame=16938
+client: 184.20 client fight observed bossGone=1 roomCleared=1 -> PASS real play
+```
+
+**`minHp` 由 0.0 变 1.0 是换体已启动的铁证**：
+`decompiled/DraGunNearDeathBehavior.cs:117-121` 里
+`minimumHealth = 1f` **只在** `if (m_dragun.MaybeConvertToGold())` 分支内写，
+而 `MaybeConvertToGold` 只在 `HasConvertedBaby` 时返回 true。
+同时 `ConvertToGold` 开头（`decompiled/DraGunController.cs:476`）设
+`IsVulnerable = false`——与实测 `vulnerable` 由 1 变 0、血量停在 500 完全一致。
+
+⇒ **用户的观察是对的**：500 血处正是换体开始。之前把 `advanced=0` 归因为
+「枪龙没打到近死」是错的，实际是**换体已经起跑，但高级体没有出现**。
+
+### 双端状态分叉（本轮新发现，未定性）
+
+客机在 180.06s 报 `client replica boss gone`，而主机到 184s 仍是
+`state=Normal gone=0`、枪龙还在场上。**两端对「boss 还在不在」的判断不一致。**
+
+本轮不判定归属（产品通道 or 夹具时序），只记录事实。
+
+### 一处我自己的读数错误（记下来避免重犯）
+
+我曾据 `B/player.log` 最后时间戳 91.5s 判断「客机提前停止」，**这是错的**：
+客机 `realplay.log` 跑到 174.2s 并以 `PASS real play` 结束，
+`player.log` 的 91.5s 只是该文件被截断，不是进程终态。
+判进程终态看 `done.txt` / `realplay.log` 的 `done` 行，不看 `player.log` 尾部时间戳。
+
 ## 七、当前状态
 
 - #93 票面 `0/2` 不变。高级体的入场/死亡表现至今**一次都没观察到**。
-- 换体链已推进到第 2 步（幼龙在场且被原生转换），卡在第 3 步（枪龙没到近死）。
-- 下一步二选一，都需要单独评估：
-  1. 让夹具把枪龙打到近死（延长窗口 / 调整战斗推进），才能验证换体本身；
-  2. 先解决 6.3 的架构问题，否则即使换体成功，幼龙这一具在客机也仍然不可见。
+- 换体链已推进到第 3 步：**换体协程已启动**（`minHp` 0.0→1.0 为铁证），
+  但高级体没有出现，且**双端对 boss 是否还在场的判断分叉**（见 6.5）。
+- 下一步（按信息量排序，都需单独评估）：
+  1. 定位客机 `replica boss gone` 的来源：是主机发了移除包，还是客机自己判的？
+     这决定分叉是产品缺陷还是夹具时序；
+  2. `ConvertToGold` 里生成高级体的那一步有没有真的执行（`Spawn` 日志 / 场景对象计数）；
+  3. 6.3 的 `AIActor` 架构问题——幼龙那一具在客机始终不可见。

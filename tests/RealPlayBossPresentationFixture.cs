@@ -1588,6 +1588,7 @@ public sealed partial class RealPlayProbe
                     + " bodyEnabled=" + (current.specRigidbody != null && current.specRigidbody.enabled ? 1 : 0)
                     + " bodyCollide=" + (current.specRigidbody != null && current.specRigidbody.CollideWithOthers ? 1 : 0)
                     + " vulnerable=" + (health != null && health.IsVulnerable ? 1 : 0)
+                    + " minHp=" + (health == null ? "none" : health.minimumHealth.ToString("0.0", CultureInfo.InvariantCulture))
                     + " prevent=" + (health != null && health.PreventAllDamage ? 1 : 0)
                     + " specialOnly=" + (health != null && health.OnlyAllowSpecialBossDamage ? 1 : 0)
                     + " state=" + current.State + " gone=" + (current.IsGone ? 1 : 0)
