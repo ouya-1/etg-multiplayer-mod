@@ -24,7 +24,7 @@
 - 前置源码回归：S2原6项，S1形态5/10、颜色4/9，S3探索6/6、地图2/7，S4弹幕5/18、wire2/11均通过。地图checker跟随真实slot0门更新，未删弱判据。RecoveryCompletion旧C#夹具补Downed phase，旧共享build/hash runner未跑，不宣称旧套件通过。
 - 只读开放PR417工具`../etgm-414-audit/tools/build_review_candidate.ps1`，工具21项静态检查通过。仅AST读取build_and_run的编译声明，不执行该入口；输出独占TEMP根`etgm-ghost-s5-03538a6757d24935a6a361ff8f393527`。
 - r1 PlanOnly/完整编译通过，但其后补检查点phase，不作为最终候选。**最终r2** PlanOnly通过；完整编译396源/63PNG/18引用，exit0、0错误/73既有警告，compiler EXITED/drained，scratch已清。Cecil只读最终DLL确认Revision175及BeginHostContinuation的phase写入，不安装Harmony、不执行产品或游戏方法。
-- 两名独立只读审查分工：floor/session/全灭与recovery/目标资格。前者指出检查点phase实际缺陷并修复；后者确认hostDown、stale ghost退出、原completion校验、FloorLoad集成与目标资格无新增具体缺陷。独立源审不冒称checker/编译/原生测试。
+- 两名独立只读审查分工：floor/session/全灭与recovery/目标资格。前者指出检查点phase实际缺陷并修复，最终回看确认C1静态通过；后者确认hostDown、stale ghost退出、原completion校验、FloorLoad集成与目标资格无新增具体缺陷。独立源审不冒称checker/编译/原生测试。
 - S4整套opcode checker已有D6 BossDialogue State审计清单漏项的exit1原样保留，本票未改消息/策略，未重跑或洗绿；DA/DB/DC前置源码合同通过不代整套PASS。
 - 提交前实时核main协议151、42个开放PR其他最高175，S5不改线格式，沿用父候选175；没有占用新号。未用WINDOW，不设置或倒填N/T。
 
@@ -45,8 +45,10 @@
 
 ## 交付与清理
 
-当前C1–C4静态完成；C5的源码checker、负控、独立审查与最终私有编译完成，开放叠加PR及最终票面/分支交付待收尾。只正常推自有`fix/501-ghost-lifecycle`，base为`fix/487-ghost-shots`，不推main、不合并/关票/Release。待推每commit单独安全检查，实际PR与最终勾选以Issue501实时正文为准。
+**当前进度：已勾5/5（本轮+5）**，只计C1–C5静态/构建交付；运行期全部unverified，Issue501保持open。开放叠加PR **#507**，base为`fix/487-ghost-shots`；产品提交`96306f66`，8产品文件增83/删38行，源码checker/负控/两名独立复核/最终PlanOnly与私有完整编译齐全。只正常推自有`fix/501-ghost-lifecycle`，每个待推commit单独安全检查并核远端tip；不推main、不合并/关票/Release。共享HEAD与origin/main仍`2150b17d`、他人dirty不动，分支候选不冒称已入main。
+
+原Goal的S0设计复核与S2→S3→S1→S4→S5分步源码/开放PR交付已齐，P1–P8/T1–T9逐项审计见本表与Issue466。玩法/像素/真实双端及Steam被本轮明确禁止，全部保留待实机，不以静态计数当功能完成率。最值得首个实机窗的是0HP可动但不入活人/选靶集合、固定尸体边救援与换层/同身份重连；本会话不执行。
 
 未启动/停止游戏Steam/探针/联机/部署，不读写复制迁移删除存档，不写共享build/local/product-compile.rsp，不改AGENTS/README规则/decompiled/游戏资源/正式插件/他人票分支进程。没有新增try/catch、一次性helper、防御或备用框架。独立checker与native行为清楚分开，未用WINDOW。
 
-恢复worker的重复草稿已撤销，核绝对路径、祖先/子项无重解析点、当前用户所有权与无活跃消费者、clean后正常worktree remove成功。保最终build-r2 DLL/result及plan-r2最小结论；旧r1/API输入清理与交付树移除在同步后核验执行，未执行不记成功。S1/S3/S4此前保护拒绝目录不续删、不换方式，不触碰local/.codegraph/他人对象。
+恢复worker的重复草稿已撤销，核绝对路径、祖先/子项无重解析点、当前用户所有权与无活跃消费者、clean后正常worktree remove成功。最终build-r2 DLL/result与plan-r2最小结论保留审查。旧build-r1/plan-r1/API输入的删除命令在CreateProcess前被环境保护拒绝，**S5 TEMP清理BLOCKED**；随后只读盘点确认真实路径/同用户所有权/无重解析点与活跃消费者，旧副本仍在，仅待清理、不冒称当前运行输入。没有换方式重试，S1/S3/S4此前被拒目录亦不续删；不触碰local/.codegraph/他人对象。清理受阻不改变静态5/5。交付树在最终文档同步/API回读后核clean正常移除，未执行不记成功。
