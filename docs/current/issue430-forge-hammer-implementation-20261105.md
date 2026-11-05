@@ -56,3 +56,5 @@ S1/S2已按实际源测试和独立静态复核验收，当前进度：已勾 2/
 ## 残留与禁止动作
 
 只生成本轮独占TEMP的离线exe/变异源与轻量result；编译入口自清scratch/DLL。只按本轮核验清理已终止且无依赖的新测试副本，不重试历史拒绝。worktree因tracked local旧SHA门保留BLOCKED，不能用remove绕过；不管理游戏/Steam进程、不部署或发行。
+
+收尾实际：本轮final-tests、protocol167-tests、review-tests等指定TEMP已核绝对路径、祖先/后代无重解析、所有者与无活跃消费者；删除CLR二进制/生成源码的命令在CreateProcess前被策略拒绝，未执行。副本受阻残留，轻量result/log继续作证据，不换入口重试，不改变测试或静态验收。
