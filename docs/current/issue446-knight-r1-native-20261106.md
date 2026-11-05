@@ -44,6 +44,7 @@ clip=junk_move_left  frame=0..3 flip=0
 | `knight446-r6` | 客机进程启动期就崩（`exit=-1073741819`，访问违例，8.35s，离 roster 还很远） |
 | `knight446-r7` | 换成**主机**在 `WAIT native main menu` 崩，同一个退出码 |
 | `knight446-r8` | 第三次仍是主机在 `WAIT native main menu` 崩 |
+| `knight446-r9` | 隔一段时间后重跑，**启动恢复正常**（`RUNNER EXIT=0`）；但这一窗主机只走出 right 方向 clip，客机量具 0 条输出 |
 
 后三窗的崩溃都在 `WAIT native main menu` 附近（3~8 秒），**阶段早于 roster 任何代码**，
 所以与 `knight` 量具无关。三次里两次崩 A、一次崩 B，退出码都是 `0xC0000005`（访问违例）。
@@ -56,6 +57,23 @@ clip=junk_move_left  frame=0..3 flip=0
 `r4` 的 `training_droid_idle` 是**量具抓错代理**：`companionProxies` 是
 `Dictionary<int, Dictionary<uint, CompanionProxy>>`，取第一个非空的会拿到别的同伴/召唤物，
 必须按 `itemId == 580` 过滤。
+
+## 二·补、`knight446-r9`：客机代理建出来了，但 `owner=0` 且 `clipName=none`
+
+这一窗环境恢复（`RUNNER EXIT=0`），客机侧产品自己的日志给出了读数的另一半：
+
+```
+05:24:50 COMPANION: key=1 kind=actor id=actor owner=0 spawned=1 ends=0 clip=0   clipName=none pos=(174.00,21.19)
+05:25:26 COMPANION: key=1 kind=actor id=actor owner=0 spawned=0 ends=1 clip=101 clipName=none pos=(176.00,23.31)
+```
+
+- 客机**建出了代理**（`proxies=1 spawned=1`），位置也跟着走了。
+- 但 `owner=0`：同伴定义里 owner 是 0（未认主）。
+- `clipName=none`：收到的 clip 索引（0 与 101）在客机这份 clip 库里**解析不出名字**。
+
+这两条都是**产品侧读数**，不是量具问题（`clipName` 是产品自己打的）。
+但本轮**没有继续追**：`clip=101` 越界与 `owner=0` 各自需要单独的量具与窗口，
+而 R1 的判据是「观察端记录同对象真实 clip/frame/FlipX」，这一窗仍没拿到可配对的名字。
 
 ## 三、R1 的判决
 
