@@ -20,4 +20,4 @@
 
 只提交明确源码、测试和短文档；不改主树他人工作/AGENTS/README规则，不合并PR、不推main、不发行。旧TEMP删除拒绝不重试；新树在checkout前稀疏范围排除local/assets，无旧生成物，不以worktree remove绕旧prune拒绝。父旧树仍由原入口处理。冻结证据与历史通过Git原提交查阅，不恢复旧计划。
 
-前轮工作者误用458旧构建入口写local报告的偏差保留，不计验收、不入Git、不绕prune。本轮只用PR417，scratch/DLL及fake提取源码/EXE自清，只留轻量result/小日志；新API和自有稀疏重复测试树在回读后核路径/owner/消费者清理，受阻不绕过。当前证据详见专题。
+前轮误用458旧构建入口写local报告的偏差保留，不计验收、不入Git、不绕prune。本轮PR417 scratch/DLL、fake提取源/EXE及资产probe自清，保轻量结果。最终API payload/自有稀疏重复测试树删除在CreateProcess前被策略拒绝，未执行、BLOCKED_BY_POLICY，不重试；当前PR候选保留。具体路径/用途见专题。

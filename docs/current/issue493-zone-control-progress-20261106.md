@@ -55,3 +55,5 @@ fake只记录传给动画/Pop的结果，`zone_active/zone_idle`是记录器标�
 NPC Gunsling完整完成器/选枪/目标房/供枪及#10全部评论已读。普通NPC仍是本端服务；没有成立的新四人共用规则反例。远端实际受害、翻滚/指定枪失败、临时manager及flags/奖励保持既有#10/#6同步范围，已在[#10评论](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/10#issuecomment-12282)移交，不新建一个空方案票。
 
 本轮两个新worktree均在checkout前设置稀疏范围，没有materialize历史local/assets；不是搬移或删除被拒旧树。旧拒/local SHA门、主树他人Rat测试/专题、正式资源/插件/存档配置不动。两次fake结果的提取源码/EXE已在owner/独占consumer核验后自清，仅留轻量result/小日志；资产probe已清、PR417 scratch/DLL已清。API payload和自有稀疏测试树在最终回读后核路径、重解析、owner和依赖再清；未清部分如实登记。
+
+最终清理请求在CreateProcess前被策略拒绝，**未执行、BLOCKED_BY_POLICY，不换方法重试**。只读盘点已确认API目录六份非秘密payload、稀疏测试树仅两份已提交测试副本；worker也确认没有在途编辑/消费者。待清目标为`%TEMP%/etgm-zone-audit-api-5917f7ec06f344f3bec9586035afb84e`与`../etgm-493-tests`，仍保留，不能声称已删。当前`../etgm-493-audit`是开放PR候选，轻量红绿/编译/资产结果继续留作证据；清理阻断不降低或伪造功能验收，也不重试任何旧拒绝。
