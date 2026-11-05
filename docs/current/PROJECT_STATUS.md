@@ -26,10 +26,11 @@
 ## 内容归属候选
 
 - C矩阵45项，draft PR472（#470老者）/479（#464魔眼协议169）开放未合并；静态/替身不代实际NPC/个人档验收。
-- A矩阵30项，B/D未完成；Tailor是内部Elevator Sherpa，Hector未绑定不猜。普通服装实为CharacterCostumeSwapper；Ledge实际FSM已绑，完整交付/生成未验。
+- A矩阵38项（既定9/沿原生10/待实现10/缺证8/NO_SAMPLE1），不代表全部成就/stat穷举；B/D未完成，Hector不猜。铁匠/Ledge/Ox/Ruby实际服务已移交#10，正常交互/持久化未验。
 - #480 [draft PR482](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/482)，协议173、本人A–D原槽，2/4；替身43/0、IL21/0、最终编译。结构/持久化BLOCKED，需实机并先备份存档。
 - #486 [draft PR496](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/496)，本人普通最终死亡一次、15行，2/4；替身22/0、只读IL10/0、full0错误/73既有警告，未实机/持久化。
-- #494本人续局免再次选角费：2源13增/5删，正常5/7与个人解锁不动；替身21/0、只读IL14/0、full0错误/73既有警告、独立静态接受，2/4，待主题draft。包装读缺失日志exit1非csc/checker失败。#492猎杀1/4仅裁定；均未实机/持久化，清理BLOCKED。[A专题](content-ownership-a-20261105.md)。
+- #494 [draft PR514](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/514)已同步主题，2/4；2源13增/5删，正常5/7与解锁不动。21/0替身、14/0只读IL、full与独立静态已收，不重跑；包装读缺日志exit1边界保留。未实机/持久化，清理BLOCKED。
+- #492/#504/#505/#506/#508/#512/#515均1/4仅静态，无产品/PR；分别普通猎杀、Boss奖旗、角色条件、普通累计、清层、Kali组、Key专stat。Master三账/COMPLETION_TIME缺证，TIME_PLAYED沿本人原生。[A专题](content-ownership-a-20261105.md)。
 
 ## 整体仍需验收
 
