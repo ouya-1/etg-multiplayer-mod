@@ -41,7 +41,7 @@ def corpse_contract(sources):
 
 def marker_contract(sources):
     source = sources["Minimap"]
-    for needle in ("int localSlot = IsClient ? mySlot : 0", "if (localDowned)",
+    for needle in ("int localSlot = IsClient ? mySlot : 0", "if (localDowned && (!IsClient || mySlot > 0))",
                    "local.transform.position", "ghost.transform.position", "DimMinimapSlotColor",
                    "peer.floor != floor", "gameOverRequested", "settlementPending", "settlementFinalized"):
         assert needle in source, needle
@@ -57,7 +57,7 @@ def main():
         (corpse_contract, "GhostCorpses", "body.transform.position - bodyRootPosition", "body.transform.position"),
         (corpse_contract, "GhostCorpses", "bool visible = view.room.IsVisible;", "bool visible = false;"),
         (corpse_contract, "GhostCorpses", "view.anchor, GhostCorpseMarkerColor", "Vector2.zero, GhostCorpseMarkerColor"),
-        (marker_contract, "Minimap", "if (localDowned)", "if (false)"),
+        (marker_contract, "Minimap", "if (localDowned && (!IsClient || mySlot > 0))", "if (false)"),
         (marker_contract, "Minimap", "peer.floor != floor", "false"),
     )
     for check, name, before, after in mutations:

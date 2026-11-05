@@ -425,6 +425,7 @@ namespace EtgMultiplayer
             if (mode == "down")
             {
                 p.coopLives[p.mySlot].downed = true;
+                p.coopLives[p.mySlot].phase = LifePhaseDowned;
                 p.coopLives[p.mySlot].revivedDeaths = 2;
                 p.coopLives[p.mySlot].ghostSpeed = 12f;
             }

@@ -516,6 +516,7 @@ namespace EtgMultiplayer
             ClearGhostCorpses();
             ReleaseMinimapMarkers();
             ClearGhostExploration();
+            ClearGhosts();
             SuppressTeamWipePresentation();
             try
             {
@@ -541,6 +542,11 @@ namespace EtgMultiplayer
                 player.ToggleGunRenderers(false, CoopResultsInput);
                 player.ToggleHandRenderers(false, CoopResultsInput);
                 if (player.spriteAnimator != null) player.spriteAnimator.Stop();
+                if (player.sprite != null)
+                {
+                    player.sprite.renderer.enabled = false;
+                    SpriteOutlineManager.ToggleOutlineRenderers(player.sprite, false);
+                }
                 if (player.specRigidbody != null) player.specRigidbody.Velocity = Vector2.zero;
                 if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(true, CoopResultsInput);
             }
@@ -562,7 +568,8 @@ namespace EtgMultiplayer
 
         private bool IsCoopDown(int slot)
         {
-            if (slot == (IsClient ? mySlot : 0) && localDowned) return true;
+            if (slot == (IsClient ? mySlot : 0) && (localDowned || GameManager.HasInstance
+                && GameManager.Instance.PrimaryPlayer != null && GameManager.Instance.PrimaryPlayer.IsGhost)) return true;
             CoopLife life;
             if (coopLives.TryGetValue(slot, out life) && life.deaths > 0) return life.downed;
             PlayerVitals vitals;
@@ -914,6 +921,8 @@ namespace EtgMultiplayer
                 ValidateCoopNative(validate);
             }
             ghostFormPlayer = null;
+            localDownAnchor = Vector2.zero;
+            localGhostSpeed = 0f;
             if (heal)
             {
                 HealthHaver health = player.healthHaver;
@@ -1063,16 +1072,19 @@ namespace EtgMultiplayer
                 || life.reviveFloor != (IsClient ? myFloor : hostFloorCounter)) return;
             bool wasDowned = localDowned;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            Vector2 displacement = life.anchor - player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
-            player.transform.position += (Vector3)displacement;
-            player.specRigidbody.Reinitialize();
-            RoomHandler corpseRoom = life.anchor.GetAbsoluteRoom();
-            AccessTools.Field(typeof(PlayerController), "m_currentRoom").SetValue(player, corpseRoom);
-            AccessTools.Field(typeof(PlayerController), "m_roomBeforeExit").SetValue(player, corpseRoom);
-            AccessTools.Field(typeof(PlayerController), "m_previousExitLinkedRoom").SetValue(player, null);
-            AccessTools.Field(typeof(PlayerController), "m_inExitLastFrame").SetValue(player, false);
-            player.InExitCell = false;
-            player.CurrentExitCell = null;
+            if (life.reason != LifeReasonFloorLoad)
+            {
+                Vector2 displacement = life.anchor - player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+                player.transform.position += (Vector3)displacement;
+                player.specRigidbody.Reinitialize();
+                RoomHandler corpseRoom = life.anchor.GetAbsoluteRoom();
+                AccessTools.Field(typeof(PlayerController), "m_currentRoom").SetValue(player, corpseRoom);
+                AccessTools.Field(typeof(PlayerController), "m_roomBeforeExit").SetValue(player, corpseRoom);
+                AccessTools.Field(typeof(PlayerController), "m_previousExitLinkedRoom").SetValue(player, null);
+                AccessTools.Field(typeof(PlayerController), "m_inExitLastFrame").SetValue(player, false);
+                player.InExitCell = false;
+                player.CurrentExitCell = null;
+            }
             RestoreCoopPlayer(true);
             if (localDowned)
             {
@@ -1083,8 +1095,8 @@ namespace EtgMultiplayer
                         + " paused=" + GameManager.Instance.IsPaused + " retries=" + coopReviveRetries);
                 return;
             }
-            localLifePhase = LifePhaseRecovering;
-            localRecoveryStart = Time.unscaledTime;
+            localLifePhase = life.reason == LifeReasonFloorLoad ? LifePhaseAlive : LifePhaseRecovering;
+            localRecoveryStart = life.reason == LifeReasonFloorLoad ? 0f : Time.unscaledTime;
             coopReviveCameraFeedback++;
             BeginRevivalTraversalTrace();
             LogBoth("Player REVIVED slot=" + mySlot + " death=" + localVitals.deaths
@@ -1282,7 +1294,8 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             // 前厅与读盘期间不判：这时候的倒地还没进世界，楼层装载自己会把队伍扶起来
             // （`PrepareCoopFloorLoad`）。
-            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel)
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel
+                || IsClient && (mySlot == 0 || ClientRecoveryBlocked))
             {
                 wipeHoldSeconds = 0f;
                 return;
@@ -1441,7 +1454,7 @@ namespace EtgMultiplayer
         {
             uint revision = BitConverter.ToUInt32(packet, 8);
             int floor = BitConverter.ToInt32(packet, 12);
-            if (floor < 0 || floor > ushort.MaxValue) return;
+            if (floor < myFloor || floor > ushort.MaxValue) return;
             if (hasCoopLifeRevision && unchecked((int)(revision - receivedCoopLifeRevision)) <= 0) return;
             if (packet[7] > 2) return;
             Dictionary<int, CoopLife> incoming = new Dictionary<int, CoopLife>();
@@ -1580,19 +1593,36 @@ namespace EtgMultiplayer
             ghostExploredRooms.Clear();
             ClearRevivalTraversalTrace();
             if (!IsClient)
-                foreach (KeyValuePair<int, CoopLife> pair in new List<KeyValuePair<int, CoopLife>>(coopLives))
-                    if (pair.Value.downed) CommitCoopRevival(pair.Key, pair.Value.deaths, -1, floor);
+                foreach (CoopLife life in coopLives.Values)
+                    if (life.phase != LifePhaseAlive)
+                    {
+                        life.revivedDeaths = life.deaths;
+                        life.reviveFloor = floor;
+                        life.anchor = Vector2.zero;
+                        life.anchorFloor = floor;
+                        life.ghostSpeed = 0f;
+                        life.progress = 0f;
+                        life.rescuer = -1;
+                        life.episodeTicks = 0f;
+                        life.recoveryStart = 0f;
+                        life.committedPublished = false;
+                        SetLifePhase(life, LifePhaseAlive, LifeReasonFloorLoad);
+                    }
             if (localDowned) RestoreCoopPlayer(true);
+            else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                && GameManager.Instance.PrimaryPlayer.IsGhost)
+            {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
+            }
+            localDownAnchor = Vector2.zero;
+            localGhostSpeed = 0f;
             // R10.1: a floor load carries the player; the episode ends in Alive, with the reason the
             // record carries so a receiving end can tell it apart from a completed rescue.
-            if (localLifePhase != LifePhaseAlive)
-            {
-                localLifePhase = LifePhaseAlive;
-                CoopLife mine;
-                if (!IsClient && coopLives.TryGetValue(mySlot, out mine)
-                    && mine.identity == participantId && mine.phase != LifePhaseAlive)
-                    SetLifePhase(mine, LifePhaseAlive, LifeReasonFloorLoad);
-            }
+            if (!localDowned) localLifePhase = LifePhaseAlive;
+            localRecoveryStart = 0f;
+            wipeHoldSeconds = 0f;
+            coopLifeSendTimer = 0f;
             rescueChannels.Clear();
             localRescueTarget = -1;
         }
@@ -1607,6 +1637,12 @@ namespace EtgMultiplayer
             ghostExploredRooms.Clear();
             ClearRevivalTraversalTrace();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
+            else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                && GameManager.Instance.PrimaryPlayer.IsGhost)
+            {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
+            }
             coopProtectedPlayerId = 0;
             localDowned = false;
             localDownAnchor = Vector2.zero;
