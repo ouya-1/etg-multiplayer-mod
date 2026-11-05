@@ -125,6 +125,13 @@ namespace EtgMultiplayer
                 bossDeathSavedZoom = bossDeathCamera.OverrideZoomScale;
                 bossDeathSavedCurrentZoom = bossDeathCamera.CurrentZoomScale;
                 bossDeathSavedFade = bossDeathPixelator.fade; bossDeathSavedColor = bossDeathPixelator.FadeColor;
+                // #91 独立核验：若 `#91` 的镜头租约正持有这把锁，这里的 `savedManual` 会是 true，
+                // 而退出时 `SetManualControl(true)` 会把 manual 留在别人已经放手的镜头上。
+                // 这一行的作用是把「租约是不是在死亡演出之前拿到了锁」变成可读事实，
+                // 否则该路径的可达性只能靠猜（`EtgMultiplayerBosses.cs` 的 `TickBossSync` 在
+                // `EtgMultiplayerMod.cs:1816`，`TickBossDeathView` 在 `:1823`，死亡演出后写）。
+                LogBoth("BOSS-DEATH-VIEW acquire savedManual=" + (bossDeathSavedManual ? 1 : 0)
+                    + " manual=" + (bossDeathCamera.ManualControl ? 1 : 0));
             }
             if (bossDeathCamera != gm.MainCameraController || bossDeathPixelator != Pixelator.Instance
                 || bossDeathPlayer != player) { ClearBossDeathView(); return; }
@@ -157,6 +164,9 @@ namespace EtgMultiplayer
                     bossDeathCamera.OverrideZoomScale = bossDeathSavedZoom;
                 if (bossDeathCamera.CurrentZoomScale == bossDeathAppliedCurrentZoom)
                     bossDeathCamera.CurrentZoomScale = bossDeathSavedCurrentZoom;
+                // 与上面的 acquire 行配对：退出后 manual 仍是 true 就说明这把锁没人接手了。
+                LogBoth("BOSS-DEATH-VIEW release restored=" + (bossDeathSavedManual ? 1 : 0)
+                    + " manual=" + (bossDeathCamera.ManualControl ? 1 : 0));
             }
             if (bossDeathPixelator != null && bossDeathPixelator.fade == bossDeathAppliedFade
                 && bossDeathPixelator.FadeColor == bossDeathAppliedColor)

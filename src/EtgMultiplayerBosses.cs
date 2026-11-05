@@ -1773,9 +1773,11 @@ namespace EtgMultiplayer
             {
                 CameraController camera = GameManager.Instance.MainCameraController;
                 bossCameraLeaseApplied = false;
-                // 与 `TickBossCameraLease` 的释放同一条规矩：入场期间锁归 `BeginClientBossIntro`，
-                // 它自己的 `EndClientBossIntro` 会还；这里不能替它还。
-                if (!clientBossIntro && camera.OverridePosition == bossCameraLeaseAppliedPosition)
+                // 入场已经在上一行 `EndClientBossIntro()` 里还过锁，走到这里 `clientBossIntro`
+                // 必然是 false —— 所以这里**不需要** `TickBossCameraLease` 那条 `clientBossIntro` 守卫，
+                // 加了也是恒真。保留位置判据：锁若已被死亡演出之类改过就不动它
+                // （与 `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
                 {
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)
