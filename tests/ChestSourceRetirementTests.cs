@@ -119,11 +119,16 @@ namespace Dungeonator
         public int Selections;
         public bool CanPlace = true;
         public IntVector2 Placement = new IntVector2(30, 40);
+        public readonly Queue<bool> PlacementOutcomes = new Queue<bool>();
         public object GetNearestInteractable(Vector2 position, float range, PlayerController player) { Selections++; return Selected; }
         public void DeregisterInteractable(Chest chest) { Deregistered.Add(chest); }
         public bool IsRegistered(Chest chest) { return !Deregistered.Contains(chest); }
         public IntVector2? GetRandomAvailableCell(IntVector2 size, Pathfinding.CellTypes types,
-            bool canPassOccupied, CellValidator cellValidator) { return CanPlace ? new IntVector2?(Placement) : null; }
+            bool canPassOccupied, CellValidator cellValidator)
+        {
+            bool available = PlacementOutcomes.Count > 0 ? PlacementOutcomes.Dequeue() : CanPlace;
+            return available ? new IntVector2?(Placement) : null;
+        }
     }
     public class DungeonData
     {
@@ -627,22 +632,47 @@ namespace EtgMultiplayer
         {
             CachedChestData.Spawned.Clear(); Time.unscaledTime = 0;
             EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
-            client.myFloor = 6;
             CachedChestData first = new CachedChestData("C|False|False|False|False");
             CachedChestData second = new CachedChestData("B|False|False|False|False");
             client.item.Cache.Add(first); client.item.Cache.Add(second);
             client.AnnounceChestCarry(client.item, new List<CachedChestData> { first, second }, false);
             uint token = client.pendingChestCarryOrder[0];
+            byte[] announce = client.LastPacket(ChestCarryWire.MsgChestCarry);
             EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
-            host.RememberHostCarryResolve(token, ChestCarryWire.BuildRemove(token, new List<ChestCarryWire.RemoveRecord> {
-                new ChestCarryWire.RemoveRecord { ordinal = 0, floor = 5, x = 31, y = 41, quality = 2 } }, 1));
-            host.RememberHostCarryResolve(token, ChestCarryWire.BuildRemove(token, new List<ChestCarryWire.RemoveRecord> {
-                new ChestCarryWire.RemoveRecord { ordinal = 1, floor = 6, x = 71, y = 81, quality = 3 } }, 1));
-            host.ResendHostCarryResolve(new PeerHandle(1), token, 1);
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1), loadedFloor = 5 };
+            host.peers.Add(peer.handle, peer);
+            host.room.PlacementOutcomes.Enqueue(true);
+            host.room.PlacementOutcomes.Enqueue(false);
+            host.room.CanPlace = false;
+            host.HandleChestCarry(announce, peer);
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            host.UseScene();
+            host.TickChestCarryPlan(); Time.unscaledTime = 2; host.TickChestCarryPlan();
+            host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 1 && host.hostChestCarries.Count == 1,
+                "real plan publishes one successful ordinal and retains the failed ordinal");
+            uint resultToken; List<ChestCarryWire.RemoveRecord> partial;
+            Check(ChestCarryWire.ReadRemove(host.LastPacket(ChestCarryWire.MsgChestCarryRemove), out resultToken, out partial)
+                && partial.Count == 1 && partial[0].ordinal == 0 && partial[0].floor == 5,
+                "first real placement records its own floor without deciding the failed ordinal");
+            client.UseScene(); client.myFloor = 6; client.ClearChestCarrySources(); client.environmentStates.Clear();
+            host.UseScene(); host.hostFloorCounter = 6; peer.loadedFloor = 6;
+            host.ClearChestCarrySources(); host.environmentStates.Clear();
+            host.room.Placement = new IntVector2(70, 80); host.room.CanPlace = true;
+            host.TickChestCarryPlan(); Time.unscaledTime = 4; host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 2 && host.hostChestCarries.Count == 0,
+                "next real plan places only the previously failed ordinal");
+            host.ResendHostCarryResolve(peer.handle, token, 1);
             byte[] combined = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
+            List<ChestCarryWire.RemoveRecord> merged;
+            Check(ChestCarryWire.ReadRemove(combined, out resultToken, out merged) && merged.Count == 2
+                && merged[0].floor == 5 && merged[1].floor == 6 && merged[1].ordinal == 1,
+                "actual host result merge preserves each ordinal's placement floor");
+            int beforeClient = CachedChestData.Spawned.Count;
             client.Receive(combined);
             client.Receive(combined);
-            Check(CachedChestData.Spawned.Count == 1 && CachedChestData.Spawned[0].Position.x == 71,
+            Check(CachedChestData.Spawned.Count == beforeClient + 1
+                && CachedChestData.Spawned[beforeClient].Position.x == 71,
                 "mixed-floor ordinal results spawn only the current-floor chest once");
             Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
                 "old and current ordinal completions both settle their original cache references");

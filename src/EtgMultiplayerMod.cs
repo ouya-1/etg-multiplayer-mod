@@ -54,8 +54,8 @@ namespace EtgMultiplayer
         // 0.148.0 = **未部署**：#318/dragun-spawnbones-debris 给 0xD3 加第三类 kind（骨屑），协议 147 → 148。
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
-        // 0.170.0 = **未部署**：#474 源箱退休及携带结果的逐条放置楼层。
-        public const string PluginVersion = "0.170.0";
+        // 0.172.0 = **未部署**：#474 源箱退休及携带结果的逐条放置楼层。
+        public const string PluginVersion = "0.172.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
