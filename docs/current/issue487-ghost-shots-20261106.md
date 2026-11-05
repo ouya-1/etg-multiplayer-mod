@@ -36,7 +36,7 @@
 
 ## 未验与交付边界
 
-当前进度只计C1–C6静态/构建；运行期全部unverified：实际Harmony安装、动态mod委托、5发/秒与碰撞大小、gray shader/alpha/描边、双端出生/终点相位与延迟、量化/倍率边缘、普通武器回归、连带受害者回调/间接击杀、恢复/断开/加载。没有WINDOW判定，不倒填N/T。
+开放PR **#499**，base为S1分支；产品提交`8f8b1a25`，仅S4增量、9产品文件增613/删3行，已做待推安全检查并正常推自有branch，远端tip一致。**当前进度：已勾6/6（本轮+6）**，只计C1–C6静态/构建；运行期全部unverified：实际Harmony安装、动态mod委托、5发/秒与碰撞大小、gray shader/alpha/描边、双端出生/终点相位与延迟、量化/倍率边缘、普通武器回归、连带受害者回调/间接击杀、恢复/断开/加载。没有WINDOW判定，不倒填N/T；票与PR保持open。
 
 未启动或停止游戏/Steam，未探针/联机/部署，不读写复制迁移删除存档，不写共享build/local/product-compile.rsp，不改AGENTS/README/decompiled/游戏资源，不改他人票/分支/进程。只提交/推自有分支，PR保持open、不合并、不关票、不Release；外部设计稿已同步且不进Git。
 
