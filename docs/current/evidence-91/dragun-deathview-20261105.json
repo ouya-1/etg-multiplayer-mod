@@ -1,0 +1,21 @@
+{
+ "window": "dragun92-dv-20261105b",
+ "status": "FAIL_NATIVE",
+ "cases": {
+  "intro": "A=PASS B=FAIL_NATIVE (particleMax>0)",
+  "combat": "A=PASS B=PASS",
+  "near-death": "A=PASS B=PASS",
+  "death": "A=PASS B=PASS"
+ },
+ "deathViewDiagnostics": {
+  "A": "absent",
+  "B": "absent"
+ },
+ "reason": "BeginBossDeathView never called: fixture declares UNCOVERED(fixture:dragun-death-bridge-not-simulated) - no MovingPlatform child, so bossChildrenRetirements never forms and DeathFlagsStreamedBoss is never set",
+ "A": {
+  "clientDeathApplied": false
+ },
+ "B": {
+  "clientDeathApplied": true
+ }
+}
