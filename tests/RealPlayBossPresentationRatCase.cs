@@ -232,6 +232,17 @@ public sealed partial class RealPlayProbe
     private bool ratMechSkipRequested, ratMechDarkEnded;
     private int ratMechSkipFrame = -1, ratMechDarkEndFrame = -1;
     private float ratMechAmbientAfterEnd = -1f;
+    // #95 N3：机甲死亡 → Punchout 接管。`MetalGearRatDeathController.OnDeathCR` 在 :113
+    // `Instantiate(PunchoutMinigamePrefab)` + :114 `punchoutController.Init()`。
+    // PunchoutMinigame 的 prefab 层级（UnityPy 直读）：
+    //   player(PunchoutPlayerController) / coop player / rat(PunchoutAIActor) / arena / ui root(dfGUIManager) / timer
+    // 这一格要证的是「那六个场景对象真的出现了、且 punchout 接管了镜头与输入」，不是只看一个布尔。
+    private PunchoutController ratPunchout;
+    private bool ratPunchoutSpawned, ratPunchoutInited, ratPunchoutCamera, ratPunchoutInput, ratPunchoutTeardown;
+    private int ratPunchoutFrame = -1, ratPunchoutInitFrame = -1;
+    private string ratPunchoutParts = "-", ratPunchoutState = "-";
+    private float ratPunchoutZoom = -1f;
+    private int ratPunchoutSamples;
 
     // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
     private RatReplicaRow ratClientRat, ratClientMech;
@@ -523,9 +534,39 @@ public sealed partial class RealPlayProbe
         return true;
     }
 
-    // ---------------------------------------------------------------- per-frame observation
-    private void ObserveBossPresentationRatFrame()
+    // #95 N3：`MetalGearRatDeathController.OnDeathCR` 的 `:105` 用
+    // `Object.FindObjectOfType<MetalGearRatRoomController>()` 且**不判空**，紧跟着 `:107`
+    // 就调它的 `TransformToDestroyedRoom()`。原生里这具组件属于机甲房实例；arena 里没有，
+    // 所以这里补一具裸组件复现「机甲房里死」的前置条件——与 `ratRoomController` 的既有挂法同源。
+    private MetalGearRatRoomController ratMechRoomController;
+
+    private bool RatAttachMechRoomController(out string problem)
     {
+        problem = null;
+        if (ratMechRoomController != null) return true;
+        if (ratMechActor == null || ratMechActor.ParentRoom == null)
+        { problem = "the mech actor and its room are required before the room controller."; return false; }
+        try
+        {
+            GameObject go = new GameObject("EtgmMetalGearRatRoomController");
+            go.transform.position = ratMechActor.ParentRoom.area.UnitCenter;
+            ratMechRoomController = go.AddComponent<MetalGearRatRoomController>();
+            // 两个序列化槽位在原生里是房间实例上的预制体对象；裸组件时为 null，
+            // `Start` 的协程一调 `EnablePitfalls(false)` 就 `floorCover.SetActive` 空引用
+            // （窗口 rat-n3-punchout 实测：MetalGearRatRoomController.EnablePitfalls NRE）。
+            // 这里补两个空壳，只为让原生那条协程跑得下去；不是伪造房间内容。
+            ratMechRoomController.floorCover = new GameObject("EtgmMechFloorCover");
+            ratMechRoomController.brokenMetalGear = new GameObject("EtgmMechBroken");
+            ratMechRoomController.floorCover.SetActive(true);
+            ratMechRoomController.brokenMetalGear.SetActive(false);
+            return true;
+        }
+        catch (Exception error)
+        { problem = "attaching MetalGearRatRoomController threw: " + error; return false; }
+    }
+
+    // ---------------------------------------------------------------- per-frame observation
+    private void ObserveBossPresentationRatFrame()    {
         if (!ratRunning) return;
         if (ratFrameDeltas.Count < RatFrameDeltaCap) ratFrameDeltas.Add(Time.unscaledDeltaTime);
         else ratFrameDeltasDropped++;
@@ -661,6 +702,10 @@ public sealed partial class RealPlayProbe
                 ratMechPartDiffer = true;
             RatSampleMechIntroDummies();
         }
+        // 必须在 `ratMechActor != null` 块**之外**：机甲一死 `ratMechActor` 就变 null，
+        // 而 Punchout 正是它死之后才出现的（窗口 rat-n3-punchout-b/-c 两次实测 `samples=1`，
+        // 都只采到它出生的那一帧）。
+        RatSamplePunchout();
     }
 
     // `m_handlingQueuedAnimation` 是 protected（PlayerController.cs:386），反射只读。
@@ -752,6 +797,83 @@ public sealed partial class RealPlayProbe
             ratMechDarkEndFrame = Time.frameCount;
             ratMechAmbientAfterEnd = RenderSettings.ambientIntensity;
         }
+    }
+
+    // #95 N3：机甲死亡后由 `MetalGearRatDeathController.OnDeathCR`（`:113-114`）实例化并 Init 的
+    // PunchoutMinigame。判据读的是**那六个场景对象各自的活跃状态**，不是「有 PunchoutController」：
+    // 只报类型存在的话，任何残留/prefab 引用都能让它为真。
+    private void RatSamplePunchout()
+    {
+        if (ratPunchout == null)
+        {
+            try { ratPunchout = UnityEngine.Object.FindObjectOfType<PunchoutController>(); }
+            catch (Exception) { return; }
+            if (ratPunchout == null) return;
+            ratPunchoutSpawned = true;
+            ratPunchoutFrame = Time.frameCount;
+        }
+        if (ratPunchout == null) { ratPunchoutTeardown = true; return; }
+        ratPunchoutSamples++;
+        Transform root = ratPunchout.transform;
+        bool player = ActiveChild(root, "player");
+        bool coop = ActiveChild(root, "coop player");
+        bool rat = ActiveChild(root, "rat");
+        bool arena = ActiveChild(root, "arena");
+        bool ui = ActiveChild(root, "ui root");
+        bool timer = ActiveChild(root, "timer");
+        ratPunchoutParts = "player=" + (player ? 1 : 0) + " coop=" + (coop ? 1 : 0)
+            + " rat=" + (rat ? 1 : 0) + " arena=" + (arena ? 1 : 0)
+            + " ui=" + (ui ? 1 : 0) + " timer=" + (timer ? 1 : 0);
+        try
+        {
+            if (ratPunchout.Opponent != null && ratPunchout.Opponent.state != null)
+                ratPunchoutState = ratPunchout.Opponent.state.GetType().Name;
+        }
+        catch (Exception) { }
+        try
+        {
+            CameraController camera = GameManager.Instance != null ? GameManager.Instance.MainCameraController : null;
+            if (camera != null)
+            {
+                if (camera.CurrentZoomScale > ratPunchoutZoom) ratPunchoutZoom = camera.CurrentZoomScale;
+                if (camera.LockToRoom) ratPunchoutCamera = true;
+            }
+        }
+        catch (Exception) { }
+        // `Init()` 把 `m_isInitialized` 置 true（:209）；输入覆盖是 "punchout" 这个 key（:495）。
+        try
+        {
+            if (Member<bool>(ratPunchout, "m_isInitialized"))
+            {
+                if (!ratPunchoutInited) ratPunchoutInitFrame = Time.frameCount;
+                ratPunchoutInited = true;
+            }
+        }
+        catch (Exception) { }
+        if (ratPlayer != null)
+        {
+            if (PlayerHasOverride("punchout")) ratPunchoutInput = true;
+        }
+    }
+
+    private static bool ActiveChild(Transform root, string name)
+    {
+        Transform child = root.Find(name);
+        return child != null && child.gameObject.activeInHierarchy;
+    }
+
+    private bool PlayerHasOverride(string key)
+    {
+        try
+        {
+            object overridable = Member<object>(ratPlayer, "m_disableInput");
+            if (overridable == null) return false;
+            MethodInfo method = overridable.GetType().GetMethod("HasOverride",
+                BindingFlags.Public | BindingFlags.Instance);
+            return method != null && Convert.ToBoolean(method.Invoke(overridable, new object[] { key }),
+                CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return false; }
     }
 
     private void RatObserveClient()

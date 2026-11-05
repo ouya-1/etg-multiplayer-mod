@@ -819,6 +819,66 @@ public sealed partial class RealPlayProbe
         RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
             "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
             + " same room and no real cross-room pit fall happens");
+        // #95 N3：真正打死机甲，看 Punchout 接管。`OnDeathCR` 需要 `MetalGearRatRoomController`
+        // （`:105` 的 `FindObjectOfType`）不判空，所以先把那具组件挂上；这不是绕过产品，
+        // 是复现「机甲房里死」的前置条件，与 `ratRoomController` 的既有挂法同源。
+        if (ratMechActor != null && ratMechActor.healthHaver != null)
+        {
+            if (!RatAttachMechRoomController(out problem))
+                RatUnobserved("screenVisible", "mech-transition", "mech-punchout",
+                    "the MetalGearRatRoomController could not be staged: " + problem);
+            else
+            {
+                HealthHaver mechHealth = ratMechActor.healthHaver;
+                if (!mechHealth.IsDead)
+                {
+                    try
+                    {
+                        mechHealth.ApplyDamage(mechHealth.GetCurrentHealth() + mechHealth.Armor + 100000f,
+                            Vector2.right, "etgm-mech-punchout", CoreDamageTypes.None,
+                            DamageCategory.Unstoppable, true, null, true);
+                    }
+                    catch (Exception error)
+                    {
+                        RatUnobserved("screenVisible", "mech-transition", "mech-punchout",
+                            "the mech death threw: " + error.Message);
+                    }
+                }
+                yield return RatWaitUntil("mech-punchout", delegate { return ratPunchoutSpawned; }, 25f);
+            }
+        }
+        else
+        {
+            RatUnobserved("screenVisible", "mech-transition", "mech-punchout",
+                "no live mech actor to kill, so OnDeathCR's PunchoutMinigame half is not observable");
+        }
+        if (ratPunchoutSpawned)
+        {
+            yield return RatObserveWindow(6f);
+            // `coop player` **不**算判据：`PunchoutController.Init`（:207）按
+            // `CurrentGameType == COOP_2_PLAYER` 显式把它关掉，而本 mod 全程 SINGLE_PLAYER 拓扑，
+            // 所以它在原生里本来就该是关的。把它写成判据会得到一条恒假的红。
+            RatCheck("screenVisible", "mech-transition", ratPunchoutParts.Contains("player=1")
+                && ratPunchoutParts.Contains("rat=1")
+                && ratPunchoutParts.Contains("arena=1") && ratPunchoutParts.Contains("ui=1")
+                && ratPunchoutParts.Contains("timer=1"),
+                "MetalGearRatDeathController.OnDeathCR instantiated the PunchoutMinigame scene objects",
+                "frame=" + ratPunchoutFrame + " parts=" + ratPunchoutParts
+                + " samples=" + ratPunchoutSamples + " state=" + ratPunchoutState);
+            RatCheck("screenVisible", "mech-transition", ratPunchoutCamera && ratPunchoutZoom > 1.0f,
+                "Punchout took the camera (InitPunchout sets 1.6x + LockToRoom)",
+                "locked=" + ratPunchoutCamera + " zoomMax=" + ratPunchoutZoom);
+            RatCheck("peersSync", "mech-transition", ratPunchoutInput,
+                "Punchout took player input (SetInputOverride(\"punchout\"))",
+                "input=" + ratPunchoutInput + " inited=" + ratPunchoutInited
+                + " initFrame=" + ratPunchoutInitFrame);
+        }
+        else
+        {
+            RatUnobserved("screenVisible", "mech-transition", "mech-punchout",
+                "no PunchoutController appeared after the mech death; the mech room controller may be"
+                + " missing or OnDeathCR took a path that never reached :113");
+        }
         RatAddUncovered("UNCOVERED(fixture:staged-same-room): arena 单房间，鼠王与机甲同房 staged；TargetPitfallRoom 指向同房，"
             + "只触发原生 OnTargetPitfallRoom 回调后的导演链（镜头/输入覆盖/spinfall/机甲 intro），不冒充跨房衔接。");
         RatAddUncovered("UNCOVERED(fixture:pitfall-physics): 玩家没有真的坠入 PIT 格（arena 无坑洞几何），"
