@@ -5272,6 +5272,7 @@ namespace EtgMultiplayer
             // R11（用户要求：队友需要在小地图显示）：原生只给本地玩家画地图标记，这里在同一个
             // Minimap 下为每个远端队友补一个。放在呈现之后，标记的可见性直接取同一帧的身体结论。
             TickMinimapMarkers(dt);
+            TickGhostCorpses();
             // 孤儿清理（用户 2026-09-23 现场读数：`ghosts` 字典一度到 **471** 条）：队友从
             // `remotePlayers` 消失时不一定经过上面的 `dead` 分支，剩下的键原本只会在 `!localInGame`
             // 时被整体清掉 ⇒ 泄漏。这里每帧只做一次"字典比队友多"的便宜判断，多了才扫。
@@ -5661,6 +5662,7 @@ namespace EtgMultiplayer
             ghostCostumes.Clear();
             DisposeAllRemoteGunVisuals("ghosts cleared");
             ReleaseMinimapMarkers();
+            ClearGhostCorpses();
             remotePresentations.Clear();
             lastFlashDamage.Clear();
         }
@@ -6612,7 +6614,7 @@ namespace EtgMultiplayer
                 case MsgLobbyKick:
                     return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
                 case MsgVitalsReport:
-                    return data.Length >= 8 + VitalsRecordSize;
+                    return data.Length == 16 + VitalsRecordSize;
                 case MsgVitalsSnapshot:
                     return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
                 case MsgEnemyHit:

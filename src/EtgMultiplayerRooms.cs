@@ -403,6 +403,11 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             GameManager gm = GameManager.Instance;
+            if (plugin != null && plugin.sessionStarted && !plugin.IsClient && plugin.hosting
+                && plugin.IsLivingLocalRoomOccupant(p)
+                && plugin.ResolveFootprintRoom(SampleRoomFootprint(p), null) == __instance
+                && !IsPermanentSecretRoom(__instance) && plugin.ghostExploredRooms.Add(__instance))
+                plugin.PublishNetworkRoom(__instance);
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
                 || plugin.applyingNetworkRoom || p == null || gm == null || gm.PrimaryPlayer != p) return;
             NetworkRoom state;
@@ -466,7 +471,8 @@ namespace EtgMultiplayer
             occupiedNetworkRooms.Clear();
             awakeNetworkRooms.Clear();
             RoomHandler visibleLocal = gm.PrimaryPlayer.CurrentRoom;
-            RoomHandler local = IsLivingLocalRoomOccupant(gm.PrimaryPlayer) ? visibleLocal : null;
+            RoomHandler local = IsLivingLocalRoomOccupant(gm.PrimaryPlayer)
+                ? ResolveFootprintRoom(SampleRoomFootprint(gm.PrimaryPlayer), visibleLocal) : null;
             if (local != null) occupiedNetworkRooms.Add(local);
             Dictionary<int, RoomHandler> current = scratchCurrentRooms;
             current.Clear();
@@ -479,6 +485,7 @@ namespace EtgMultiplayer
             }
             foreach (RoomHandler room in occupiedNetworkRooms)
             {
+                if (!IsPermanentSecretRoom(room) && ghostExploredRooms.Add(room)) PublishNetworkRoom(room);
                 awakeNetworkRooms.Add(room);
                 foreach (RoomHandler neighbor in room.connectedRooms) awakeNetworkRooms.Add(neighbor);
             }
@@ -629,7 +636,8 @@ namespace EtgMultiplayer
                 packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
                     | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
                     | (room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) ? 4 : 0)
-                    | BossWallRoomFlag(room));
+                    | BossWallRoomFlag(room)
+                    | (ghostExploredRooms.Contains(room) ? 16 : 0));
                 // Publish live enemies, not the raw list length: a room unseals
                 // natively while its dead-but-not-yet-deregistered actors are still
                 // listed, and a client gates its own doors on this number.  With the
@@ -669,7 +677,7 @@ namespace EtgMultiplayer
                 room.enemies = BitConverter.ToUInt16(packet, offset + 6);
                 room.sequence = sequence;
                 int key = NetworkRoomKey(room.origin);
-                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~15) != 0 || incoming.ContainsKey(key)) return;
+                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~31) != 0 || incoming.ContainsKey(key)) return;
                 incoming[key] = room;
             }
             foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
@@ -770,6 +778,7 @@ namespace EtgMultiplayer
                 {
                     NetworkRoom state;
                     if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) continue;
+                    if ((state.flags & 16) != 0 && !IsPermanentSecretRoom(room)) ghostExploredRooms.Add(room);
                     // Room sealing is a local-player interaction.  The host's
                     // sealed bit is useful as a remote combat summary, but it
                     // must never lock this process's player out of the room.
@@ -863,6 +872,8 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearGhostExploration();
+            ghostExploredRooms.Clear();
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();

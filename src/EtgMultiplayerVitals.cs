@@ -297,7 +297,7 @@ namespace EtgMultiplayer
                     vitalsSendTimer = 0.2f;
                     byte[] packet = BuildVitalsReportPacket(mySlot);
                     if (IsClient) SendWorldPacket(packet, manualPeer);
-                    else AcceptPlayerVitals(0, ReadVitalsRecord(packet, 8));
+                    else AcceptVitalsReport(0, packet);
                 }
             }
             if (!IsClient && hosting)
@@ -318,14 +318,24 @@ namespace EtgMultiplayer
         //       `8..` 一条定长记录（`WriteVitalsRecord`，Curse 在记录内偏移 2 的线格式空洞里）。
         private byte[] BuildVitalsReportPacket(int slot)
         {
-            byte[] packet = new byte[8 + VitalsRecordSize];
+            byte[] packet = new byte[16 + VitalsRecordSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgVitalsReport;
             packet[5] = (byte)slot;
             // 本机自己那一槽：发送前把装备读成当下的真实值（只有本机读得到自己的背包）。
             localVitals.equipText = SelfEquipText();
             WriteVitalsRecord(packet, 8, slot, localVitals);
+            Array.Copy(BitConverter.GetBytes(localDownAnchor.x), 0, packet, 8 + VitalsRecordSize, 4);
+            Array.Copy(BitConverter.GetBytes(localDownAnchor.y), 0, packet, 12 + VitalsRecordSize, 4);
             return packet;
+        }
+
+        private void AcceptVitalsReport(int slot, byte[] packet)
+        {
+            Vector2 anchor = new Vector2(BitConverter.ToSingle(packet, 8 + VitalsRecordSize),
+                BitConverter.ToSingle(packet, 12 + VitalsRecordSize));
+            if (!IsFinite(anchor.x) || !IsFinite(anchor.y) || anchor.sqrMagnitude > 10000000f) return;
+            AcceptPlayerVitals(slot, ReadVitalsRecord(packet, 8), anchor);
         }
 
         // P5-1 离线自检入口（`build/probe-curse-*` 反射驱动；**产品行为零改动**）：
@@ -573,7 +583,7 @@ namespace EtgMultiplayer
             return sb.ToString();
         }
 
-        private void AcceptPlayerVitals(int slot, PlayerVitals incoming)
+        private void AcceptPlayerVitals(int slot, PlayerVitals incoming, Vector2? downAnchor = null)
         {
             if (incoming == null || slot < 0 || slot > MaxPeers || settlementFinalized) return;
             // P5-1：先记 Curse（它不参与下面的严格序/累计校验——一个只改了 Curse 的上报必须能被采纳，
@@ -595,7 +605,11 @@ namespace EtgMultiplayer
                         && incoming.deaths == previous.deaths
                         && incoming.hitboxOffset.Equals(previous.hitboxOffset) && incoming.hitboxSize.Equals(previous.hitboxSize)
                         && incoming.lastPacket >= previous.lastPacket && incoming.lastPacket <= Time.unscaledTime)
+                    {
                         previous.lastPacket = incoming.lastPacket;
+                        if (downAnchor.HasValue)
+                            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor);
+                    }
                     return;
                 }
                 if (unchecked((int)(incoming.sequence - previous.sequence)) <= 0) return;
@@ -612,7 +626,7 @@ namespace EtgMultiplayer
             stats.revision++;
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
             playerVitals[slot] = incoming;
-            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0);
+            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor);
             statsRevision++;
             statsTimer = 0f;
             vitalsRevision++;

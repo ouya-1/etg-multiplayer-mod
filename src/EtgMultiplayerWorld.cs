@@ -714,7 +714,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);
-            else if (packet[4] == MsgVitalsReport) AcceptPlayerVitals(connection.assignedSlot, ReadVitalsRecord(packet, 8));
+            else if (packet[4] == MsgVitalsReport) AcceptVitalsReport(connection.assignedSlot, packet);
             // P5-10：客户端上报"我（本机这名玩家）累计拾取了多少 A/S"。槽位取这一条连接的分配结果，
             // 不信包内自称；累计量上报因此在主机侧是幂等的（重复到达 delta = 0）。
             else if (packet[4] == MsgMagnificencePickup) HandleMagnificencePickupPacket(connection.assignedSlot, packet);

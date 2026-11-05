@@ -47,7 +47,8 @@ namespace EtgMultiplayer
         // as the body it stands for, and the body's visibility is decided there.
         private void TickMinimapMarkers(float dt)
         {
-            if (!sessionStarted || remotePlayers.Count == 0)
+            if (!sessionStarted || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
+                || GameManager.Instance.IsFoyer || gameOverRequested || settlementPending || settlementFinalized)
             {
                 ReleaseMinimapMarkers();
                 return;
@@ -61,23 +62,39 @@ namespace EtgMultiplayer
                 return;
             }
             scratchMinimapLive.Clear();
+            int localSlot = IsClient ? mySlot : 0;
+            if (localDowned)
+            {
+                PlayerController local = GameManager.Instance.PrimaryPlayer;
+                if (local != null)
+                {
+                    GameObject localMarker = EnsureMinimapMarker(localSlot, minimap);
+                    if (localMarker != null)
+                    {
+                        bool localVisible = local.sprite != null && local.sprite.renderer != null
+                            && local.sprite.renderer.enabled && local.CurrentRoom != null
+                            && !local.CurrentRoom.PreventMinimapUpdates;
+                        ApplyMinimapMarker(localMarker, minimap, local.transform.position,
+                            DimMinimapSlotColor(localSlot), localVisible);
+                        scratchMinimapLive.Add(localSlot);
+                    }
+                }
+            }
+            int floor = IsClient ? myFloor : hostFloorCounter;
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
                 Peer peer = kv.Value;
                 GameObject ghost;
                 if (!ghosts.TryGetValue(kv.Key, out ghost) || ghost == null) continue;
+                if (peer.floor != floor) continue;
                 RemotePresentation presentation = PresentationFor(peer.assignedSlot);
                 bool visible = presentation != null && presentation.visible;
+                CoopLife life;
+                bool downed = coopLives.TryGetValue(peer.assignedSlot, out life) && LifeIsDown(life.phase);
                 GameObject marker = EnsureMinimapMarker(peer.assignedSlot, minimap);
                 if (marker == null) continue;
-                if (marker.transform.parent != minimap.transform) marker.transform.parent = minimap.transform;
-                Vector3 world = ghost.transform.position;
-                marker.transform.position = minimap.transform.position
-                    + QuantiseMinimapOffset(new Vector3(world.x * MinimapWorldScale,
-                        world.y * MinimapWorldScale, -1f));
-                tk2dBaseSprite sprite = MarkerSprite(marker);
-                if (sprite != null && sprite.renderer != null && sprite.renderer.enabled != visible)
-                    sprite.renderer.enabled = visible;
+                ApplyMinimapMarker(marker, minimap, ghost.transform.position,
+                    downed ? DimMinimapSlotColor(peer.assignedSlot) : SlotColor(peer.assignedSlot), visible);
                 if (visible) minimapMarkerFrames++;
                 else minimapMarkerHiddenFrames++;
                 scratchMinimapLive.Add(peer.assignedSlot);
@@ -98,6 +115,26 @@ namespace EtgMultiplayer
         {
             if (marker == null) return null;
             return marker.GetComponent<tk2dBaseSprite>();
+        }
+
+        private static void ApplyMinimapMarker(GameObject marker, Minimap minimap, Vector2 world,
+            Color color, bool visible)
+        {
+            if (marker.transform.parent != minimap.transform) marker.transform.parent = minimap.transform;
+            marker.transform.position = minimap.transform.position
+                + QuantiseMinimapOffset(new Vector3(world.x * MinimapWorldScale,
+                    world.y * MinimapWorldScale, -1f));
+            tk2dBaseSprite sprite = MarkerSprite(marker);
+            if (sprite == null) return;
+            if (sprite.renderer != null && sprite.renderer.enabled != visible)
+                sprite.renderer.enabled = visible;
+            if (sprite.color != color) sprite.color = color;
+        }
+
+        private static Color DimMinimapSlotColor(int slot)
+        {
+            Color color = SlotColor(slot);
+            return new Color(color.r * 0.55f, color.g * 0.55f, color.b * 0.55f, color.a);
         }
 
         private GameObject MinimapIconPrefabFor(int slot)

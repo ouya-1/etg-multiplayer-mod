@@ -100,7 +100,7 @@ namespace EtgMultiplayer
         private void NotePlayerMeters(int slot, byte value) { meters = value; }
         private PlayerRunStats GetRunStats(int slot) { return stats; }
         private void ApplyCardItemsText(PlayerRunStats value, string text) { value.cardItemsText = text; }
-        private void ObserveCoopVitals(int slot, int deaths, bool down) { observations++; }
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? anchor) { observations++; }
         public void Accept(int slot, PlayerVitals value) { AcceptPlayerVitals(slot, value); }
         private bool LocalVitalsReady() { return ready; }
         private Guid ParticipantForSlot(int slot) { return identity; }

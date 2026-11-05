@@ -119,7 +119,7 @@ namespace Dungeonator
         public RoomArea area = new RoomArea();
         public string name;
         public int entries, exits, wakes, seals, unseals, nativeEvents;
-        public bool IsSealed, sealOnEnter;
+        public bool IsSealed, sealOnEnter, WasEverSecretRoom;
         public object OverrideTilemap;
         public Action onEntered;
         public readonly List<RoomHandler> connectedRooms = new List<RoomHandler>();
@@ -204,6 +204,10 @@ namespace EtgMultiplayer
         private void TickBossWalls() { }
         private void ClearBossWalls() { }
         private void ClearRoomLightingObservation() { }
+        private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
+        private static bool IsPermanentSecretRoom(RoomHandler room) { return room.WasEverSecretRoom; }
+        private void ClearGhostExploration() { }
+        private void PublishNetworkRoom(RoomHandler room) { }
         private static void ReconcileClearedRoomDarkness(RoomHandler room, byte flags, int enemies) { }
         private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence)
         { throw new InvalidOperationException("Host publishing is outside this fixture"); }
