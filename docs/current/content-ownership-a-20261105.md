@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`，#505仅快进自有[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)父`6974367c`，child [draft PR532](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/532)182离线已收待安全同步，不合并PR。#492/512/506/494主题draft/open已同步，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`，#505仅快进自有[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)父`6974367c`，child [draft PR532](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/532)182已同步，不合并PR。#492/512/506/494主题draft/open已同步，不从V47重做。
 
 ## 边界
 
@@ -90,10 +90,12 @@ S2仅按原票离线条件勾，2/4（本轮+1），N1/N2未勾；八明确路�
 
 首次181主题`73eab179`安全推送后开放PR532，实时列表发现并行PR531/#529 Spice也用181（此前为避让PR530改181/EB）；本票不改他人候选，自行改182/plugin0.182.0。181 r1通过保留为旧候选，不代182。06:15:51同次main0/EtG0只改版本/测试断言与当前摘要，三角色业务/E9形状不变。新r2事前独占TEMP `etgm-505-p182-20261106-0615-tests-r2/plan-r2/compile-r2/il-r2`，每段fresh门。
 
-182新r2 CLR73/0/csc-test0、PlanOnly0与full0/390源63PNG18引用/0错误73既有警告、自然EXITED/drained已收；06:19:29 IL门EtG运行，未跑/未建输出，前三段不重跑。06:25:28.11独立fresh main0/EtG0后首次182 IL完成20/0、csc-checker0，只读当前原模块/182候选，不执行writer。最新182离线齐备，修正待安全提交/主题同步，PR532保持draft/open；原生/持久化未验，旧结果不改写。
+182新r2 CLR73/0/csc-test0、PlanOnly0与full0/390源63PNG18引用/0错误73既有警告、自然EXITED/drained已收；06:19:29 IL门EtG运行，未跑/未建输出，前三段不重跑。06:25:28.11独立fresh main0/EtG0后首次182 IL完成20/0、csc-checker0，只读当前原模块/182候选，不执行writer。最新182离线齐备，修正安全提交/主题同步已收，PR532保持draft/open；原生/持久化未验，旧结果不改写。
 
 ## 交付与清理
 
-#504已交PR530/2/4，产品fade8d80/tip6974367c安全只推主题，旧52/17/full离线保留不重跑。#505子增量八路径`73eab179`安全主题推送后开放PR532；182修正两产品版本/两测试断言/两当前摘要六路径待安全提交同步，不main/合并/关票/Release或部署，主树HEAD/origin/main仍cb449b38，不给后台同步保证；总A–D未完成。
+#504已交PR530/2/4，产品fade8d80/tip6974367c安全只推主题，旧52/17/full离线保留。#505八路径`73eab179`于06:13:40暂存、06:13:56提交、06:14:11推送各fresh main0/EtG0并安全检查；06:14:42开放child PR532。182六路径修正于06:31:12暂存/06:31:26提交`df834d5e`安全通过，push前busy的UNSYNCED保留；06:36:27 fresh空闲只推主题、远端tip一致并解除。PR532回读draft/open/未合并与八路径，base为PR530主题。两当前文档最终更新另作安全主题提交。不main/合并/关票/Release或部署，主树HEAD/origin/main仍cb449b38；总A–D未完成。
 
 Plan/full scratch由现役工具清，保唯一私有候选与最小结果。06:03:29只读核新四根全部绝对路径/祖先/子项reparse0、同用户owner、活跃消费者0。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役残留，但旧TEMP保护拒绝不换法续删；worktree历史tracked local已materialize，旧ApprovePlanSha256门BLOCKED，不remove绕过。不统计回收量/hash，不碰正式插件/资源/存档配置/.codegraph，清理不改变判定。
+
+#505的181 r1四根06:13:40、182 r2四根06:26:41分别只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0。保最新182唯一候选和最小结果；旧181候选/两轮CLR EXE与Harmony/Cecil副本可退役，但已有TEMP保护拒绝不換法續刪，worktree旧local哈希门不remove绕过。未新增hash/回收量记录，未触正式资源/存档配置；已结束窗口不重跑。
