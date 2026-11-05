@@ -56,6 +56,10 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 
 本轮父依赖更新后重新执行：
 
+- 当前父合入 `90b59396` 后候选 `4f2ea138`：实际 `test_adrenaline_offline.ps1` 仍92检查/0失败、exit0，独占TEMP `etgm-adrenaline-offline-6469bbef2d294fc78f825e6aaed0eea3` 已由runner自清。版本角标42项＋5接线检查通过，0.174.0与174一致，结果 `etgm458-p174-version-18767f3257604c6bafa90b34dceb95da/result.json`，副本/EXE自清，不是像素验收。
+- 唯一PR417入口先PlanOnly后协议174完整405源/63PNG/18引用编译，0错误/74警告、exit0，无RetainCandidate，scratch/DLL自清。结果 `%TEMP%/etgm458-p174-plan-8b6004a06f8346a485aa74e9a12aa3d1/result.json` 与 `%TEMP%/etgm458-p174-build-f27e5919ff234810ac49b2bf571609e4/result.json`。只使用该合法新结果，不跑本树旧同名工具。
+- 本轮仅短状态和两版本常量发生merge冲突，正常解决后保Adrenaline两产品文件和Identity原接线；独立静审实际核安装/tick/0xE2上下行/shape/Policy及clear均保留，父FF完整源无丢失。父本轮115项真实源fake和17项快照、实际资产范围与原normal-death只按父专题声明，不当本钟新验收。下面171结果是上轮实际记录，不代174。
+
 - `tests/test_adrenaline_offline.ps1`：真实产品源/identity提取与真实Harmony fake引擎92检查、0失败、exit0。输出`%TEMP%/etgm-adrenaline-offline-240b5819519f41adb9d22f949cf54902`已由runner核路径/所有权/消费者后自清，不重启旧测试。
 - PR417纯TEMP入口先PlanOnly、再协议171完整编译：405源/63PNG/18引用、0错误/74警告、exit0。`%TEMP%/etgm458-p171-plan-568e35e8bd9a4fe1a355b07eedc636a3/result.json`及`%TEMP%/etgm458-p171-build-aa7c6018bf6f4fd1b412aaa89a24625d/result.json`；scratch/DLL自清，无RetainCandidate。
 - 六处正常merge冲突保两侧安装/tick/上下行/单次shape/清理，Identity两处原恢复修正保留。父候选实际新增动态Flame/Curse/Web/前三层锤、真实Circle出生/链/tell、基础PVP/穿透/Blank及DemonWall静默收尾，详见父专题；这些不是本票新增验收项。

@@ -5,7 +5,7 @@
 ## 本分支候选
 
 - refs #458 / PR462：保真实OnPreDodgeRoll、按房gain/cap、未Clamp乘积及单专属镜像源。本轮正常合入#457真实受击/快照父候选，保公共接线，协议174、插件0.174.0；open/unmerged、不推main。
-- 原C1/C2保2/3（本轮+0）；前次协议171的真实源/identity/Harmony fake92项及405源编译结果保留，新174需重新回归后登记，不用旧绿代新版本。[本票证据](issue458-adrenaline-semantics-20261105.md)。C3未实机。
+- 原C1/C2保2/3（本轮+0）；协议174重新执行真实源/identity/Harmony fake92项、角标42项＋5接线以及PR417纯TEMP405源全编译0错74警告。独立静审确认两侧安装/tick/传输/Identity/清理保留，runner及编译scratch/DLL自清；旧失败不改写。[本票证据](issue458-adrenaline-semantics-20261105.md)。C3未实机。
 - 父#457本轮补原弹击退/实际玩家效果/原概率、全端命中与deathAny及normal-death子路径，C2快照/NPC静态＋fake收口1/3。父完整FF20场景115、真实9方法snapshot6场景17、协议173全编译403源0错74警告；原native时序/几何/C3仍未验。[父候选](issue457-challenge-room-semantics-20261105.md)。
 
 ## 主线与已有边界
