@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "testId": "boss-presentation-lich-room",
+  "issue": 97,
+  "bossType": "Lich",
+  "bossGuid": "cd88c3ce60c442e9aa5b3904d31652bc",
+  "targetFloor": 6,
+  "seed": 0,
+  "pinBossRoom": false,
+  "expectedRoom": {
+    "name": "LichRoom01",
+    "guid": null
+  },
+  "observationSeconds": 150,
+  "mode": "native-elevator-direct-boss-room",
+  "fixtureHealthMaximum": 100,
+  "damageEnabled": true,
+  "collisionEnabled": true,
+  "driverFiles": [
+    "tests/fixtures/boss-presentation-lich-room/RealPlayBossPresentationLich.cs"
+  ],
+  "route": {
+    "schema": 1,
+    "id": "boss-presentation-lich-room",
+    "kind": "elevator-direct",
+    "steps": [
+      {
+        "index": 0,
+        "kind": "elevator",
+        "expect": {
+          "floor": 6
+        },
+        "allowRoomClears": false
+      },
+      {
+        "index": 1,
+        "kind": "boss-door",
+        "expect": {
+          "floor": 6,
+          "bossGuid": "cd88c3ce60c442e9aa5b3904d31652bc"
+        },
+        "allowRoomClears": false
+      }
+    ],
+    "bossDoorStep": 1,
+    "gatherRequired": true,
+    "budgetSeconds": 900,
+    "saveAdvance": false,
+    "multiActor": false
+  }
+}
