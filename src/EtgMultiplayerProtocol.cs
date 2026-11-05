@@ -596,7 +596,7 @@ namespace EtgMultiplayer
         // KindAmbient/KindFade）一起拒掉。旧 148 端在 +6 处要求全零，所以必须升版本，不静默混跑。
         // 150: #318 新增独立 0xD5 Treadnaught 原生排气与飞舱盖/pop 事实，不改已有通道。
         // 151: #318 蛇王死亡材质描述新增幻影类型及其渐变、对比度和淡出参数。
-        public const byte Revision = 151;
+        public const byte Revision = 180;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -657,6 +657,8 @@ namespace EtgMultiplayer
             // 而且地板作用域的包在 `sessionStarted` 之前会被会话闸门整包丢掉。
             0x9E, // MsgCompanionState（持有端 → 主机 → 全体）
             0x9F, // MsgCompanionEnds（持有端 → 主机 → 全体）
+            0xE9,
+            0xEA,
         };
         // Control messages are the ones a peer may send before the session is
         // Ready: hello/version, slot assignment, roster, rejection, recovery.
