@@ -1,38 +1,21 @@
 # 当前项目状态
 
-更新：2026-11-05（挑战族开放候选分支，未合入main）。此页只保当前摘要；开场读取实时Gitea、fetch origin并核本地差异，不把快照当永久接续点。整体目标是**全部玩家可见机制与效果同步**，尚未完成。
+更新：2026-11-05。本页是未合入候选分支摘要，不把候选当主线或发行。整体目标仍是全部玩家可见同步，未完成。
 
-## 当前检查点与发行
+## 本分支候选
 
-- 最新有限量具源 `4420746d`：#369只补默认关闭逐seq/实际应用边界，新Spectre窗两FAIL/max12保留，不是功能验收。#370此前`90adf1de`迟发同具归属及D3 2→2有限证据保留，可见归属仍未验；`c657728c`合法零号修复不回退。最新可下载测试版仍为 **v0.151.0 / 协议151**，产品tag `a6b41111`（PR410），双包/累计说明纠正`32bbe9e3`；本轮未发行、未替换正式插件。
-- [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
-- 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
-- 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
-- 普通个人装备按同类约25%降档、60%同档、15%升档抽取，边界合并，按token/席位缓存；仍可能重复或回退，使用主机物品库/解锁状态，不是各客机独立解锁池。Master Round等另行处理。
-- 救援持续3秒、范围2.5；死亡状态重连不免费复活。经济采用共享收入与个人支出的设计，普通商店/钱包有本地边界，不能把所有不同步都当作缺陷。
+- refs #457 / PR461：原“仅文档”已补真实分房ChallengeManager、Start/协程/事件/收尾绑定、房组0xE1传输及具名消费者。候选协议165、插件0.165.0，依赖#459个人揭示；open/unmerged，不推main。
+- 仍为partial：动态FlameTrap/CursePot/HammerTime重建、FriendlyFire跨端反弹伤害及CircleBurst附属特效未闭环，不能报26类全部完成。C1/C2/C3继续0/3；[实现与证据](issue457-challenge-room-semantics-20261105.md)。#458共享钟由独立堆叠PR提供。
+- 真实driver/Wire离线98检查，Cecil只读2选择点/3迭代器；曾全编译0错误/73警告。最终修订的构建/独立审查按专题更新，不把stub或编译当原生验收。
 
-## 当前优先项
+## 主线与已有边界
 
-| Issue | 已合入与当前边界 | 下一步/按需证据 |
-|---|---|---|
-| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | **23/23 已收口（关闭）**。两轮原生双端窗（full 29具 / dense 11具），按产品自己的`(实体id,slot,seq)`三元组**严格同 seq**配对、不用时间窗口，客机侧读收到的记录帧号：合计 16,470 对，clip 名与 frame 差≤2 **全部达标、零超出**。v1 曾误把客机本地播放头当收到值而假报 4 处超差，已用同一条记录 `rxframe frame=0/aframe=3` 证伪并更正 | 原v7两FAIL/max12与新rootpose死后位移缺口原样保留，未被本次收口洗绿；[配对方法](issue369-child-anim-strict-20261102.md)、[死亡边界](issue369-raw-tick-evidence-20261101.md) |
-| [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
-| [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，已关闭（用户确认）**。`native-371n` 按票面逐子项点名：9 项形态迁移全在门限内（15–109ms）、0xD4 配对 39/39 max 78ms。末项 **#213** 判据1成立——`EnemyForm` 适配器表只登记六个有状态字段的控制器，`ReadEnemyForm` 末尾 `return false` 无通配无默认；两具原生本就无形态控制器；`Transmogrify` 产出全新普通 AIActor、只置 `IsTransmogrified` 作二次变形保护 | **关闭只表示本票清单内判据逐项判定**，不代表各族战斗表现整体验收；头盔碎片属 #370，公共身体/房间/状态/黑化/动画音频仍按 #13/#14。[记录](issue213-no-form-controller-20261102.md)、[点名覆盖](issue371-named-coverage-20261102.md) |
-| [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面 **3/6（本轮 +1）**。第2项 `dragun-spawnbones-debris`：`native-318-audit-20261030-155849` 主机 `bones totalSent=15`、客机 `recv=15 replay=15 bonesMissing=0`。第1项 `g2-direct-audio`：`src/EtgMultiplayerDragunThunderAudio.cs` 复用 site 3，原生窗两端 `TickCount` 相差 31 ms、客机恰好 1 次。第3项 `room-customAmbient`：`Angle` 写回客机本端 `runtimePrototypeData`，原生窗 `roomAmbient=191` | 剩余第4项 `boss-healthbar-jammed` 原生无对应物、第5项 `jammed-replica-body-parts` 覆盖有限、第6项 treadnaught exhaust BLOCKED。不能再加 site：`ValidEvent` 把 `Site>4` 当枪 tenure。[六项盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 0/32，合票不算验收。#91材质克隆令`MaterialKey=0`、0xBE沉默，6行修复后eyes/oil/body/terminal转PASS；碰撞判据改原生翻转，`110000→001111`。墙位按共享TickCount严格配对457对（≤50ms），median0.48/max0.5（预算2.0），两周期FAIL8→4 | 仍FAIL：`replay-ended`、`advance-travel`、cycle2 `wall-formula`/`camera-follows-wall`；[详情](issue91-wallmonger-0xbe-silent-20261103.md)。#77截图A58/58、B14/14、独立42/42，B实际17PNG；`client.retirement`不适用并记uncovered，G5门已修，44个wrapper旧哈希断言已移除。不改变旧失败 |
-| #457 / #458 / #459 挑战语义 | [32项矩阵](challenge-modifier-semantics-20261105.md)：深判3项，A/A/B。#457/#458均BLOCKED草稿、0/3；#459仅揭示自身慢速51行＋接线，独立静态/IL、6项checker及私有编译通过，3/4 | PR461/462草稿、PR463开放；不合并/实机/部署/发行，协议151。原生未验，未用WINDOW；收尾BLOCKED，见专题 |
+- 最近只读核对主线 `b197ad67`，另一会话仍在推进；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
+- #369/#370/#371已关闭只代表原票清单内有限判据；原失败、死亡边界和残余缺口不洗绿。#318余项、#332及各Boss专题、#14全量机制与#15终验仍开放；#21/#389暂缓，具体用户任务优先。
+- 既有大厅/传输、独立探索、奖励、交互、倒地救援、重连/楼层检查点及HUD实现保留；已有代码或局部测试不是全量终验。四人真实Steam、正常难度连续全流程与全Boss像素/死亡生命周期未由本候选重新验收。
 
-上轮发行纠正+0，精简不增验收；#369/#370/#371已关闭，Boss未收口。小怪/Boss优先，#21/#389暂缓。#368不含重开#182/#194：#194补DynaM80 0xC6，窗194d sent40/rx24，1/2；父票仅移交不声明覆盖。#182 **2/2关闭**：复制体缺PowderSkullParticleController豁免已修，两端同一LateUpdate独立核实；残差80.6%未归因，客机粒子散布约主机2.7倍、传递函数解释19.4%，未见画错。
+## 接续与清理
 
-## 整体仍需验收
+开场按[NEXT_GOAL](NEXT_GOAL.md)及实时Gitea，不按旧版本或勾选数量排期。当前任务只离线实现/静态审查/私有TEMP构建，未执行游戏/Unity/Wwise，未用WINDOW，N/T不适用。
 
-- #5–#13的权威、恢复、时钟/预算、Goop、事务、展示租约、换层和独立拥有者；同伴/orbital、音频、复合特效、特殊路线、统计/结局等不能因当前优先项缩出目标。
-- #14全量机制分母与#15终验，#372音频、#373弹幕、#374枪械、#375拾取提示、#376夹具、#377性能继续按实时票面。#375三子项未验收，长局剩余增长归属#377/#274；五层对照不等于≥30分钟四人通关。
-- 历史真实Steam使用/传输证据有效；App480只证明对应路由，不代本版四人验收。旧BossRush协议115客机倒地整跑失败，不是当前复现/通过。本版公网Steam、异地四人、正常难度全流程及全Boss像素/死亡生命周期**未重新验收**。
-- 测试授权、编译/启动、静态核验、局部读数和原生产品验收分开。存档豁免不证明隔离，不恢复隔离研究；旧失败、未知和清理BLOCKED不改成功、不换方式绕过。
-
-## 后续维护
-
-文档精简见[#411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/411)，不新增产品验收。当前摘要≤8 KiB、更新既有表格；详情入Issue/专题，累计变化入发行说明。不追加接续流水账、哈希/回收量。开场按[NEXT_GOAL](NEXT_GOAL.md)，操作按根AGENTS。
-
-历史流水账保存在`32bbe9e3`，见[检索说明](../README.md#历史)。旧结论/兼容fixture保留；退役输入新验须重生成，不补记重放。
+只提交明确源码、测试和短文档；不改主树他人工作/AGENTS/README规则，不合并PR、不推main、不发行。旧TEMP删除拒绝不重试；本树tracked local/assets受现役prune旧SHA门阻塞，不以worktree remove绕过。冻结证据与历史通过Git原提交查阅，不恢复旧计划或复制另一套历史。

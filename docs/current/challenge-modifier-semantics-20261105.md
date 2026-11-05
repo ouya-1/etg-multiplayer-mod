@@ -1,6 +1,6 @@
 # 挑战与修改器族：多人语义审计
 
-日期：2026-11-05。源码基线 `5c6e46be`，协议151；本轮不实机、不部署、不合并、不推main。主树后来由另一会话推进到 `c7a7f26b`，只涉及 #93 夹具及其证据，本轮未改动那些路径。候选是独立 `fix/457-*`、`fix/458-*`、`fix/459-*` 分支，不是已接受产品。
+日期：2026-11-05。审计原基线 `5c6e46be` / 协议151；下表原版事实保留，候选实现在交付表及专题更新。#457已补房组源码、候选协议165，#458实际共享钟源码在依赖分支待集成166；不实机、不部署、不合并PR、不推main。主树另一会话已推进到 `b197ad67`，未接管其路径。候选不是已接受产品。
 
 ## 分母与事实源
 
@@ -53,8 +53,8 @@
 
 | Issue | 判定 | 子范围/候选 | 证据与台账 | 协议 |
 |---|---|---|---|---|
-| #457 | A 房内共享、主机裁决 | BLOCKED，文档WIP；需房组状态及逐类消费者归属，不写通用Primary替换 | [八段](issue457-challenge-room-semantics-20261105.md)；[草稿PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 不改151，不预占opcode |
-| #458 | A 主机共享世界加速 | BLOCKED，文档WIP；依赖 #457 及真实OnPreDodgeRoll事件/结束状态 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[草稿PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 不改151；实际实现须升版 |
+| #457 | A 房内共享、主机裁决 | 已有真实房组/生命周期/传输/具名消费者；动态放置物、反弹PVP等实际缺口仍partial | [实现与边界](issue457-challenge-room-semantics-20261105.md)；[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 165 / 0xE1 |
+| #458 | A 主机共享世界加速 | 已写真实OnPreDodgeRoll、按房累计及单镜像源；依赖#457集成，原生未验 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 候选166 / 0xE2 |
 | #459 | B 保个人揭示、去自身慢速 | 仅MoveNext中两种clock调用operand，同签名网络no-op/离线原生；不跳UI | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/459-personal-challenge-reveal/docs/current/issue459-personal-challenge-reveal-20261105.md)；[开放PR463](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/463) | 不改151 |
 
 判定分布：**A=2、B=1、C=0、D=0**。不需要用户再选技术方向。32项中本轮深判3项、新票3张；0项新增原生适配完成。其余条目是有证据的覆盖/移交，不是29个新产品缺陷。
@@ -68,13 +68,13 @@
 ## 验证及边界
 
 - #459定向静态checker已跑6项通过；PlanOnly输入资格与全产品私有编译通过：390源码、63PNG资源、18引用，编译exit0/0错误/73警告。调用的是未合入 **PR417 / #414** 工具候选 `c9be5d38`，`-SourceDirectory`明确指向 #459 工作树；没有运行main旧哈希/共享build入口。警告不据此修无关代码。
-- #457/#458无产品改动，所以没有对其声称编译/启动/事件/协议通过。独立只读反驳确认逐类房消费者依赖、Adrenaline原生尝试事件与最终1.5 Clamp、揭示源不混用。#459候选独立源码/真实IL复核确认MoveNext有2处Register＋2处Clear、Dispose无钟调用；同签名operand透传、网络两调用no-op/离线实参、无状态与全局钩子。测试多行flag漏检已修、重跑6项并独立回读确认。#459仅勾3/4非原生资格，C4未验；静态不代原生。
+- #457/#458初轮确实没有产品实现，旧结果不改写；现在原PR中补实际代码，不再以文档代表实现。#457真实driver/Wire离线98检查，最新私有全构建395源、0错误/73警告；#458真实产品源与fake引擎的83检查通过，公共集成后另做全构建。26类原生消费者不是这些数字的验收分母。#459仍仅3/4非原生资格，C4未验。
 - 第二名只读审者确认矩阵实际32行、22普通＋4Boss与Reader目录一致，无基类/Script混计、死亡数量与ZoneControl/BooRoom边界误判；仅对文档计数/映射与已有上下文负责，不给所有未深判机制背书。
-- 八段复核指出房组结束和客机钟层级含糊，已明确：本房最后合格成员离战结束（Primary亦同），全员撤离后重新进战新抽组、不强清房；Adrenaline只同步未Clamp的房因子乘积，以单专属权威镜像Set进原栈，不送最终全钟、不重复乘、不提前Clamp。协议/逐类实现仍BLOCKED，不因写定规则勾产品。
+- 八段复核写定的最后成员离战/重新进战新抽组已进入真实driver；Adrenaline未Clamp房乘积、单专属镜像Set入原栈已进入产品源。#457剩余动态生成物/PVP/附属特效未闭环，不因协议存在就勾完整逐类验收。
 - 独立执行核验者另跑 #459 checker6/6和`git diff --check`均exit0；只读回核既有私有构建报告的工具/SourceDirectory、ran/exit/drained/EXITED及cleanup。未再编译、未执行原生；实现、命令执行检查、静态反驳职责分开。
 - 未启动游戏/Steam/Unity/Wwise、未结束他人进程，未写 `local/`、共享build、正式插件、资源、存档或配置。**未用WINDOW**，没有采样间隔或N/T数据，不给旧窗口倒填口径。
 - 收尾拟仅删本轮独占TEMP/三个自有worktree，不涉及历史清理拒绝、主树untracked、他人树或`.codegraph`。**本轮两个新TEMP结果目录的删除命令被策略拒绝，未执行，保留BLOCKED_BY_POLICY，不换方法重试。** 完整worktree checkout还带tracked `local/`/`assets/`；local只能走prune，现役入口仍要求已取消的SHA门，不能直接git worktree remove绕过，三个树均保留并记BLOCKED。不是承诺永久保留，不将清理失败当产品失败，也不因收尾阻断取消已核静态/编译资格。
 - 残留用途：两个TEMP轻量result留作此次构建最小记录；`%TEMP%/etgm-challenge-audit-20261105-1f764669682e40118e350ecf90592383`为本轮Gitea payload/回读，不含凭据，与本轮策略拒绝同类收尾保留，未换方法续删；三个`etgm-457/458/459-audit`为本轮开放候选checkout。旧清理拒绝未重试，未运行新的local清理，也不统计回收量。
-- 交付回读：PR461/462均draft=true、PR463非草稿，全部open/unmerged；三topic正常push且各自远端tip与本票HEAD一致，每待推commit均安全检查。主树HEAD由其他会话推进，仅观察fetch并核与origin/main一致，不切主树分支、不把其在办差异纳入本轮。**无UNSYNCED；没有合并main或关闭票。** 已回读三Issue正文、实际checkbox与全部评论：#457/#458 0/3（+0）、#459 3/4（+3），各结论评论≤300字；#9/#373同步范围建议已贴并回读，未改其正文/旧验收。
+- 初轮文档PR的推送回读保存在Git历史；本轮产品交付须重新核topic/PR head和票面，不能借初轮“已同步”代证新源码已上传。#9/#373移交建议与#459原3/4保留，不改其正文或旧验收。
 
-最值得下一轮真实联机验证的是 **#459**：独立房战斗中另端揭示UI不写自身时钟、同时保离线选项与无关慢镜源。#457/#458先补房实例与事件设计/逐类实现，不能直接拿半成品跑通过。
+后续先收口#457实际动态产物与跨端PVP，再做#457/#458的真实联机；本轮不把静态候选当原生通过，也不再只提没有源码的PR。
