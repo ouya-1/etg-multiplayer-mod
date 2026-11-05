@@ -71,14 +71,86 @@ r7  跑通，APPLY/HIDE 都在、visible 1→0，但 slots 仍为 0、rage 仍�
 **这是输入条件缺失，不是产品缺陷，也不该靠更多窗口去碰运气。** 本票 R1 的
 「隐藏后无新增黑烟」需要一条能稳定让玩家受伤的输入，本轮没有做出来。
 
-## 四、下一步（留给下一次）
+## 四、`r11`：Rage 触发链打通，客机侧真的在发黑烟
 
-要验「隐藏后停止新增黑烟」，必须先让客机玩家**真实受伤**触发 Rage。可选的干净路径：
-让客机玩家站到 GunNut 的射击线上等它命中（不关伤害、不强杀、不传送），
-或者用 216 `CardboardBoxItem` 那条附着路径做对照。这两条本轮都没做。
+`r7`/`r9` 两窗的 `mt=[-----,-----,-,-]` 全是空位。根因是**夹具端选错了物品入口**，
+不是产品缺陷：
 
-## 五、边界
+- `PlayerController.AcquirePassiveItem`（`decompiled/PlayerController.cs:5207-5224`）
+  只把物品塞进 `passiveItems`、刷 UI、重算属性，**从不调用 `item.Pickup(this)`**。
+- 而 `RagePassiveItem.Pickup`（`decompiled/RagePassiveItem.cs:17-22`）才是订阅
+  `player.OnReceivedDamage` 的地方。
+- 所以前几窗 Rage 挂进了背包却永远收不到受伤事件，`m_isRaged` 恒 false。
+
+`r9` 已经能证明玩家**真的挨打了**（新加的 `hp` 量具读到 `100.0 → 99.5 → 98.0`，
+`KeepPlayersAlive` 只在 <50% 才回血，不吞伤害）——缺的只是贴订阅。
+
+改走原生 `AcquirePassiveItemPrefabDirectly`（`decompiled/PlayerController.cs:5194-5205`，
+它自己 `Instantiate` 一份副本 → 关拾取 VFX → `Pickup(this)`）之后，`r11` 两端读数：
+
+| 端 | 读数 |
+|---|---|
+| A（主机，Rage 持有者） | `bag=3 rageItems=1`、`raged=1`、`mt=[----R,-----,-,-]`、`hp` 100→97.5 |
+| B（客机，观察方） | `mt=[----R,-----,-,-]`（镜像位也到了）、`rage=s0=…`、`bursts=450`、`sparksSlots=1` |
+
+客机侧的 `bursts` 从 41 一路涨到 450，`presentSlots` 从 125 涨到 1746，
+`rage=s0` 的余数在 0.32–0.99 之间循环——**这正是 R1 要的「Rage 新粒子」在观察端真实生成**。
+
+## 四·补、`r11` 还不是 R1 的通过：烟在隐藏**之前**就停了
+
+时间线（客机 B 侧）：
+
+```
+60.25  mt=----R  bursts=41    rage=s0=0.69
+73.18  mt=----R  bursts=450   rage=s0=0.67      ← 最后一次增长
+74.78  mt=-----  bursts=450   rage=-            ← Rage 位清零、余数消失
+80.63                                            ← 主机 ROSTER-RAGE-HIDE
+```
+
+烟停（`73.18`）比主机隐藏（`80.63`）**早 7.5 秒**。原因是原生
+`RagePassiveItem.Duration` 只有 3 秒（`decompiled/RagePassiveItem.cs:6`），
+而夹具按驻留 55% 才隐藏（30 秒驻留 → 约 16.5 秒），等到那时 Rage 早就自己结束了。
+
+所以 `r11` 证明的是「Rage 自然到期 → 烟停」，**不是** R1 要的「身体隐藏 → 烟停」。
+判据没有被洗绿：这一窗只把 Rage 触发链打通，隐藏那半仍然缺证。
+
+## 五、`r12`：隐藏确实落在 Rage 生效期内，但还差一个正确的可见性量具
+
+夹具改成「第一次读到 `m_isRaged=1` 之后 0.6 秒隐藏」。`r12` 按**同一 tick 时钟**对齐两端：
+
+```
+tc=370492093  Rage 位到（两端同一 tc，逐位一致）    bursts=0
+tc=370492687  主机 ROSTER-RAGE-HIDE（visible=0）
+tc=370493718  bursts=60，此后不再增长               ← 隐藏后约 1.03s
+tc=370497171  主机 raged=0（Rage 自然到期）
+tc=370497187  客机 mt 位清零
+```
+
+两端 tc 完全对得上（`ab-screenshots-pair-by-time-not-index` 那条口径），所以这次不是时钟错位。
+
+**隐藏后烟还涨了约 1.03 秒**，超过产品 `HideGraceSeconds = 0.35f`
+（`src/EtgMultiplayerPlayerPresentation.cs:63`）。这有两种可能，`r12` 分不开：
+
+1. 产品的 `PresentationFor(slot).visible` 因为别的原因一直在 true（隐藏理由被抖动盖住）；
+2. 烟本来该在那 0.35 秒里停，只是没有正确的量具能证明。
+
+`r12` 的 `visible=` 读的是 `combatPlayer.IsVisible`——**本端自己的角色**，
+不是产品为队友那具 ghost 判定的可见性。这是量具读错对象，不是产品行为。
+
+## 五·补、`r13` 换量具：直接读 `remotePresentations[slot].visible`
+
+新量具用反射读 `EtgMultiplayerPlugin.remotePresentations`（`Dictionary<int, RemotePresentation>`）
+里每个槽的 `visible` 字段，输出 `present=s0=1,s1=0`。这才是
+`TickMeterPresentation` 门控 `EmitRageSparks` 时用的那一个值
+（`src/EtgMultiplayerMeters.cs:174`）。
+
+`r12` 里还看到一个现象：客机 `visible`（旧量具）在 `63.34`–`64.52` 之间
+**每 ~0.11 秒翻一次**，正好是包速率。说明有别的隐藏理由在逐包抖动；
+`r13` 的 `present=` 会同时回答「抖动的是不是产品那个值」。
+
+## 六、边界
 
 - 只跑了同机双进程。
-- 「隐藏后无新增黑烟」「恢复不补隐藏时间」「火粒子不受影响」「各槽互不串」全部**未验**。
+- 「隐藏后无新增黑烟」「恢复不补隐藏时间」「火粒子不受影响」「各槽互不串」——
+  在 `r12` 之前全部**未验**。
 - 画面未截。

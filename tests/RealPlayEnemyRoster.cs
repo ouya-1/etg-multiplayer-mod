@@ -169,16 +169,8 @@ public sealed partial class RealPlayProbe
             // 客机这一侧就得对产品表里每一具都采样（采样函数自己按 guid 记账）。
             // #495 R1 客机那一半：产品自己的 Rage 余数在身体隐藏后还累不累。
             bool rageWatch = false;
-            float rageDwell = 0f;
             for (int i = 0; i < options.Count; i++)
-                if (EnemyRosterOptionFlag(options[i], "rage"))
-                {
-                    rageWatch = true;
-                    rageDwell = EnemyRosterOptionFloat(options[i], "dwell", dwell, 2f, 120f);
-                }
-            float rageStarted = Time.realtimeSinceStartup;
-            // 客机分支自己的进度位（主机循环里那两个同名变量在别的作用域）。
-            bool rageApplied = false, rageHidden = false;
+                if (EnemyRosterOptionFlag(options[i], "rage")) rageWatch = true;
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
@@ -199,31 +191,14 @@ public sealed partial class RealPlayProbe
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
                 if (rageWatch)
                 {
-                    // 客机这一端才是 Rage 物品的持有者：自己受伤 → 原生 `RagePassiveItem` 起效，
-                    // 产品把 Rage 位报给主机，主机据此为这一具 ghost 发黑烟。
-                    // 走到主机玩家身边：roster 的敌人生成在**主机**玩家 4 格内，
-                    // 客机站远处不会被它打到，Rage 也就永远不触发。
-                    // 走到最近的敌人副本旁边：客机的 Rage 由**本端受伤**触发，站远处永远等不到。
-                    // 敌人位置从产品 `enemyStates` 表读（只读），玩家用原生 `ForceMoveToPoint` 走过去。
-                    PlayerController me = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-                    if (me != null && !rageApplied)
-                    {
-                        Vector2 target;
-                        bool haveTarget = EnemyRosterNearestEnemy(me, out target);
-                        if (haveTarget && (target - me.CenterPosition).sqrMagnitude > 9f)
-                            me.ForceMoveToPoint(target, 0f, 2.5f);
-                    }
-                    if (!rageApplied && Time.realtimeSinceStartup >= rageStarted + rageDwell * 0.15f)
-                    {
-                        EnemyRosterRageApply(GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer);
-                        rageApplied = true;
-                    }
-                    if (rageApplied && !rageHidden && Time.realtimeSinceStartup >= rageStarted + rageDwell * 0.55f)
-                    {
-                        EnemyRosterRageHide(GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer);
-                        rageHidden = true;
-                    }
-                    EnemyRosterRageSample(rageHidden ? "client-hidden" : "client-visible");
+                    // **客机是观察方，不是使用者**：产品里 `TickMeterPresentation` 只给**别人的 ghost**
+                    // 发烟（`src/EtgMultiplayerMeters.cs:158-176`），`LocalRageActive` 读的是本端玩家
+                    // 自己背包里的 `RagePassiveItem`（`:110-126`）。所以 Rage 物品必须由**主机玩家**
+                    // 持有（roster 的 `EnemyRosterWake` 已把敌人 AI 目标设成主机玩家，主机玩家才真挨打），
+                    // 客机只读自己这边给 A 的 ghost 发了多少烟。
+                    // 前四窗把 353 给了客机，方向反了：客机那具 GunNut 是**无 AI 副本**，永远不会开枪
+                    //（`src/EtgMultiplayerMod.cs:3062-3064`「replicas do not run the wake-up AI」）。
+                    EnemyRosterRageSample("client");
                 }
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 if (shootMode)
@@ -425,10 +400,14 @@ public sealed partial class RealPlayProbe
             // #495 R1：`rage` 给主玩家真实 Rage 物品（353），中途用 662 奶酪变身把身体隐藏，
             // 看客机侧的 Rage 黑烟有没有停止新增。可见性走原生 `PlayerController.IsVisible`
             //（`:856/:866/:867` → `:7532/:7554` 关身体 renderer、保留 root），夹具不写 renderer。
-            // 注意：Rage 黑烟是**主机为远端 ghost** 发的（`TickMeterPresentation` 只在有 ghost 的端跑），
-            // 所以 `rage` 必须给**客机玩家**，主机才会为它发烟、并受客机上报的可见性门控。
+            // 方向：**主机玩家持 353、客机是观察方**。`TickMeterPresentation` 只给**别人的 ghost**
+            // 发烟（`src/EtgMultiplayerMeters.cs:158-176`），`LocalRageActive` 读的是本端玩家自己背包里
+            // 那个 `RagePassiveItem`（`:110-126`）；而 roster 的 `EnemyRosterWake` 把敌人 AI 目标设成
+            // 本端 PrimaryPlayer，客机那具是**无 AI 副本**（`src/EtgMultiplayerMod.cs:3062-3064`），
+            // 永远不会开枪。所以挨打的只能是主机玩家，客机只负责读自己这边的烟。
             bool rageMode = EnemyRosterOptionFlag(options[i], "rage");
             bool rageApplied = false, rageHidden = false;
+            float? rageFirstSeen = null;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -475,14 +454,39 @@ public sealed partial class RealPlayProbe
                 if (rageMode)
                 {
                     float elapsed = Time.realtimeSinceStartup - started;
+                    // 让**使用者本人**（主机玩家）站到敌人 3~4 格内：`EnemyRosterWake` 已把
+                    // `PlayerTarget` 设成本端 PrimaryPlayer，但玩家若还在房间另一头，
+                    // GunNut 的远程行为没有视线/射程，Rage 就永远不触发。
+                    // 用原生 `ForceMoveToPoint`（`decompiled/PlayerController.cs:7920`）走过去，
+                    // 不传送、不关伤害。
+                    if (!rageHidden && actor != null && combatPlayer != null)
+                    {
+                        Vector2 gap = actor.CenterPosition - combatPlayer.CenterPosition;
+                        if (gap.sqrMagnitude > 16f)
+                            combatPlayer.ForceMoveToPoint(actor.CenterPosition, 0f, 2.5f);
+                    }
                     if (!rageApplied && elapsed >= entryDwell * 0.15f)
                     {
                         EnemyRosterRageApply(combatPlayer);
                         rageApplied = true;
                     }
-                    // 驻留过半时变身隐藏身体，之后不再恢复（R2 才要"恢复"，本窗不混）。
-                    if (rageApplied && !rageHidden && elapsed >= entryDwell * 0.55f)
+                    // 隐藏**必须落在 Rage 生效期内**，否则验的是「Rage 自然到期→烟停」
+                    // 而不是 R1 要的「身体隐藏→烟停」。原生 `RagePassiveItem.Duration`
+                    // 只有 3 秒（`decompiled/RagePassiveItem.cs:6`；物品实例上是资源值），
+                    // 固定按驻留百分比隐藏（上一版 55%）会等到 Rage 自己结束之后。
+                    // 这里改成：**第一次读到 `m_isRaged=1`** 之后 0.6 秒隐藏。
+                    bool rageNow = EnemyRosterRageFlag(combatPlayer);
+                    if (rageNow && !rageFirstSeen.HasValue)
+                        rageFirstSeen = Time.realtimeSinceStartup;
+                    if (rageFirstSeen.HasValue && !rageHidden
+                        && Time.realtimeSinceStartup >= rageFirstSeen.Value + 0.6f)
                     {
+                        EnemyRosterRageHide(combatPlayer);
+                        rageHidden = true;
+                    }
+                    if (rageApplied && !rageHidden && elapsed >= entryDwell * 0.90f)
+                    {
+                        // 兜底：整段没触发 Rage 时也要收尾，否则后面的清理拿不到隐藏后的读数。
                         EnemyRosterRageHide(combatPlayer);
                         rageHidden = true;
                     }
@@ -2719,28 +2723,21 @@ public sealed partial class RealPlayProbe
     // DamageMultiplier/Duration 维护（`decompiled/RagePassiveItem.cs:14,50,97`），
     // 夹具只把物品放进背包，不写 `m_isRaged`。
     // 最近的敌人副本位置（只读产品 `enemyStates` 的 actor 坐标）。
-    private bool EnemyRosterNearestEnemy(PlayerController me, out Vector2 target)
+    // 本端玩家背包里那个 `RagePassiveItem` 的私有 `m_isRaged`。产品 `LocalRageActive`
+    //（`src/EtgMultiplayerMeters.cs:110-126`）读的就是这一个字段，夹具只是把中间量露出来，
+    // 好让「隐藏要落在 Rage 生效期内」这件事有个可判的真值，而不是靠固定等待。
+    private static bool EnemyRosterRageFlag(PlayerController player)
     {
-        target = Vector2.zero;
-        IDictionary states = null;
-        try { states = Field<IDictionary>("enemyStates"); }
-        catch (Exception) { return false; }
-        if (states == null || states.Count == 0) return false;
-        float best = float.MaxValue;
-        bool found = false;
-        foreach (DictionaryEntry entry in states)
+        if (player == null || player.passiveItems == null) return false;
+        FieldInfo flag = typeof(RagePassiveItem).GetField("m_isRaged",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        if (flag == null) return false;
+        for (int i = 0; i < player.passiveItems.Count; i++)
         {
-            AIActor actor = CrystalText(entry.Value, "actor") == "-" ? null
-                : (AIActor)entry.Value.GetType().GetField("actor",
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(entry.Value);
-            if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
-            float d = (actor.CenterPosition - me.CenterPosition).sqrMagnitude;
-            if (d >= best) continue;
-            best = d;
-            target = actor.CenterPosition;
-            found = true;
+            RagePassiveItem held = player.passiveItems[i] as RagePassiveItem;
+            if (held != null && (bool)flag.GetValue(held)) return true;
         }
-        return found;
+        return false;
     }
 
     private void EnemyRosterRageApply(PlayerController player)
@@ -2750,9 +2747,47 @@ public sealed partial class RealPlayProbe
         if (item == null) { Log("ROSTER-RAGE skipped=item353-missing"); return; }
         try
         {
-            player.AcquirePassiveItem(item.GetComponent<PassiveItem>());
+            // **必须走 `PassiveItem.Pickup`，不能直接调 `AcquirePassiveItem`**：
+            // 后者（`decompiled/PlayerController.cs:5207-5224`）只把物品塞进 `passiveItems`、
+            // 刷 UI、重算属性，**从不调用 `item.Pickup(this)`**；而
+            // `RagePassiveItem.Pickup`（`decompiled/RagePassiveItem.cs:17-22`）才是订阅
+            // `player.OnReceivedDamage` 的地方。前几窗直接调了 `AcquirePassiveItem`，
+            // 于是 Rage 挂上了却永远收不到受伤事件 —— `m_isRaged` 恒 false，
+            // `meterTable` 的 Rage 位也就一次都没进过（`r9` 实测 `mt=[-----,-----,-,-]`，
+            // 而同一窗 `hp` 从 100 掉到 98，证明玩家**真的**挨打了）。
+            // 用原生 `AcquirePassiveItemPrefabDirectly`（`decompiled/PlayerController.cs:5194-5205`）：
+            // 它自己 `Instantiate` 一份副本、关掉拾取 VFX、再 `Pickup(this)`；
+            // 直接对 `PickupObjectDatabase.GetById` 那个 prefab 调 `Pickup` 会去动
+            // `unassignedInteractableObjects` / `DeregisterInteractable`，那不是场景实例。
+            PassiveItem passive = item.GetComponent<PassiveItem>();
+            if (passive == null) { Log("ROSTER-RAGE skipped=not-passive"); return; }
+            player.AcquirePassiveItemPrefabDirectly(passive);
+            // 直接读玩家背包里那一具的真实类型与私有 `m_isRaged`：产品 `LocalRageActive`
+            // （`src/EtgMultiplayerMeters.cs:110-126`）走的也是这条路，夹具只是把它的中间量
+            // 打出来，好区分「物品没进背包」与「进了但没订阅/没置位」。
+            string bag = "-";
+            int rageCount = 0;
+            if (player.passiveItems != null)
+                for (int i = 0; i < player.passiveItems.Count; i++)
+                {
+                    PassiveItem held = player.passiveItems[i];
+                    if (held == null) continue;
+                    if (held is RagePassiveItem) rageCount++;
+                }
+            System.Reflection.FieldInfo flag = typeof(RagePassiveItem).GetField("m_isRaged",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            bool raged = false;
+            if (flag != null && player.passiveItems != null)
+                for (int i = 0; i < player.passiveItems.Count; i++)
+                {
+                    RagePassiveItem held = player.passiveItems[i] as RagePassiveItem;
+                    if (held != null && (bool)flag.GetValue(held)) { raged = true; break; }
+                }
+            bag = "bag=" + (player.passiveItems == null ? -1 : player.passiveItems.Count)
+                + " rageItems=" + rageCount + " mIsRaged=" + (raged ? 1 : 0)
+                + " flagField=" + (flag != null ? 1 : 0);
             Log("ROSTER-RAGE-APPLY item=" + item.name + " id=" + item.PickupObjectId
-                + " tc=" + EnemyRosterClock());
+                + " " + bag + " tc=" + EnemyRosterClock());
         }
         catch (Exception error)
         {
@@ -2811,8 +2846,70 @@ public sealed partial class RealPlayProbe
         string rage = parts.Count == 0 ? "-" : string.Join("|", parts.ToArray());
         string bursts = "-";
         try { bursts = Field<object>("meterBursts").ToString(); } catch (Exception) { bursts = "-"; }
+        // **产品门控用的值**：`PresentationFor(slot).visible`（`src/EtgMultiplayerPlayerPresentation.cs:83`），
+        // 由 `TickPresentation` 按理由集合 + 0.35s 迟滞每帧写。读本端自己的 `combatPlayer.IsVisible`
+        // 是错的对象——那是「我自己的角色」，不是「我为队友那具 ghost 判定的可见性」。
+        // 这里按 `remotePresentations` 的每个槽读真实布尔值，字符串形如 `s0=1,s1=0`。
+        string present = "-";
+        try
+        {
+            System.Reflection.FieldInfo table = mod == null ? null : mod.GetType().GetField(
+                "remotePresentations", BindingFlags.Instance | BindingFlags.NonPublic);
+            System.Collections.IDictionary map = table == null ? null
+                : table.GetValue(mod) as System.Collections.IDictionary;
+            if (map != null)
+            {
+                List<string> bits = new List<string>();
+                foreach (System.Collections.DictionaryEntry entry in map)
+                {
+                    object state = entry.Value;
+                    if (state == null) continue;
+                    FieldInfo vis = state.GetType().GetField("visible");
+                    if (vis == null) continue;
+                    bits.Add("s" + entry.Key + "=" + ((bool)vis.GetValue(state) ? 1 : 0));
+                }
+                present = bits.Count == 0 ? "none" : string.Join(",", bits.ToArray());
+            }
+            else present = "no-map";
+        }
+        catch (Exception error) { present = "err:" + error.GetType().Name; }
         bool visible = combatPlayer != null && combatPlayer.IsVisible;
-        string row = "phase=" + phase + " visible=" + (visible ? 1 : 0)
+        // 四窗都在猜「玩家到底有没有挨打」，没人量过。两条都必须有：
+        //   hp=本端玩家当前/最大血（低于满血就说明真被打了，`EnemyRosterKeepPlayersAlive`
+        //      只在 <50% 时回满，所以中途掉血看得到）；
+        //   mt=产品自己的权威位表（`meterTable.Describe()`，主机侧是权威表、客机侧是镜像表）——
+        //      `rage=-` 只能说明**没发烟**，`mt` 才能区分「位没到」与「位到了但没发」。
+        string hp = "-";
+        PlayerController self = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (self != null && self.healthHaver != null)
+            hp = self.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+                + "/" + self.healthHaver.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture);
+        // `DescribeMeterAuthority` 是**产品实例上的私有方法**（`src/EtgMultiplayerMeters.cs:281`），
+        // 反射调它而不是自己重建位表 —— 同一份 `meterTable.Describe()`，不会两边各读一半。
+        string meters = "-";
+        try
+        {
+            System.Reflection.MethodInfo describe = mod == null ? null : mod.GetType().GetMethod(
+                "DescribeMeterAuthority", BindingFlags.Instance | BindingFlags.NonPublic);
+            meters = describe == null ? "no-method" : (string)describe.Invoke(mod, null);
+        }
+        catch (Exception error) { meters = "err:" + error.GetType().Name; }
+        // 本端玩家自己背包里的 `m_isRaged`（产品采集读的就是它）。
+        bool selfRaged = false;
+        try
+        {
+            System.Reflection.FieldInfo flag = typeof(RagePassiveItem).GetField("m_isRaged",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (flag != null && self != null && self.passiveItems != null)
+                for (int i = 0; i < self.passiveItems.Count; i++)
+                {
+                    RagePassiveItem held = self.passiveItems[i] as RagePassiveItem;
+                    if (held != null && (bool)flag.GetValue(held)) { selfRaged = true; break; }
+                }
+        }
+        catch (Exception) { }
+        string row = "phase=" + phase + " visible=" + (visible ? 1 : 0) + " present=" + present
+            + " hp=" + hp + " raged=" + (selfRaged ? 1 : 0) + " mt=" + meters
             + " rage=" + rage + " bursts=" + bursts + " slots=" + sparks.Count;
         string seen;
         if (rageLogged.TryGetValue(role, out seen) && seen == row) return;
