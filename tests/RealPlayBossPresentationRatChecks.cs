@@ -791,6 +791,31 @@ public sealed partial class RealPlayProbe
             "the mech intro dummies were lit (intro dummy / intro dummy lights)",
             "dummy=" + ratMechIntroDummySeen + " lights=" + ratMechIntroLightsSeen
             + " samples=" + ratMechDummySamples + " row=" + ratMechDummyRow);
+        // #95 N1 退场半格：按一次原生跳过（`MenuSelectAction`，`BraveInput.cs:261` 是
+        // `MenuInteractPressed` 的来源之一），`GenericIntroDoer.cs:222-258` 的跳过分支会调
+        // `EndIntro()`，后者执行 `EndTerrifyingDarkRoom`（`MetalGearRatIntroDoer.cs:142`）。
+        // 只在确实变暗过之后请求；没变暗就不按，免得把默认亮度读成退场。
+        if (ratMechDarkSeen && !ratMechSkipRequested)
+        {
+            ratMechSkipRequested = true;
+            ratMechSkipFrame = Time.frameCount;
+            RatRequestAdvance();
+        }
+        yield return RatObserveWindow(6f);
+        if (!ratMechDarkSeen)
+            RatUnobserved("screenVisible", "mech-transition", "mech-dark-teardown",
+                "the room never became dark, so EndIntro's EndTerrifyingDarkRoom half has nothing to undo");
+        else if (!ratMechDarkEnded)
+            RatUnobserved("screenVisible", "mech-transition", "mech-dark-teardown",
+                "the skip was requested at frame " + ratMechSkipFrame + " but the room stayed dark;"
+                + " the intro may still be in a phase that ignores MenuInteractPressed"
+                + " (SuppressSkipping or a non-BossCard phase)");
+        RatCheck("screenVisible", "mech-transition", !ratMechDarkSeen
+            || (ratMechSkipRequested && ratMechDarkEnded),
+            "the intro skip ran EndIntro and lifted the dark room (EndTerrifyingDarkRoom)",
+            "darkSeen=" + ratMechDarkSeen + " skipFrame=" + ratMechSkipFrame
+            + " ended=" + ratMechDarkEnded + " endFrame=" + ratMechDarkEndFrame
+            + " ambientAfterEnd=" + ratMechAmbientAfterEnd);
         RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
             "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
             + " same room and no real cross-room pit fall happens");
@@ -847,6 +872,10 @@ public sealed partial class RealPlayProbe
             "pointLightMin", ratMechLightMultiplierMin, "introDummy", ratMechIntroDummySeen,
             "introDummyLights", ratMechIntroLightsSeen, "introDummyRow", ratMechDummyRow,
             "introDummySamples", ratMechDummySamples,
+            // #95 N1 退场半格：跳过 → EndIntro → EndTerrifyingDarkRoom。
+            "skipRequested", ratMechSkipRequested, "skipFrame", ratMechSkipFrame,
+            "darkEnded", ratMechDarkEnded, "darkEndFrame", ratMechDarkEndFrame,
+            "ambientAfterEnd", ratMechAmbientAfterEnd,
             "rows", ratTransitionRows.ToArray(), "rowsDropped", ratTransitionRowsDropped);
         Dictionary<string, object> client = ChancebulonObject(
             "textboxMax", ratClientTextboxMax, "textboxSamples", ratClientTextBoxSamples,

@@ -225,6 +225,13 @@ public sealed partial class RealPlayProbe
     private string ratMechDummyRow = "-";
     private float ratMechAmbientLit = -1f, ratMechAmbientDark = -1f, ratMechLightMultiplierMin = -1f;
     private int ratMechDummySamples;
+    // #95 N1 退场半格：`GenericIntroDoer.InvariantUpdate` 的跳过分支（`:222-258`）在
+    // `MenuInteractPressed` 的下一帧调 `m_specificIntroDoer.EndIntro()`，后者执行
+    // `EndTerrifyingDarkRoom`（`MetalGearRatIntroDoer.cs:142`）。判据是「变暗过之后又变亮」，
+    // 不是「按了键」——按了键没退场等于没过。
+    private bool ratMechSkipRequested, ratMechDarkEnded;
+    private int ratMechSkipFrame = -1, ratMechDarkEndFrame = -1;
+    private float ratMechAmbientAfterEnd = -1f;
 
     // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
     private RatReplicaRow ratClientRat, ratClientMech;
@@ -736,6 +743,14 @@ public sealed partial class RealPlayProbe
             string clip = animator != null && animator.CurrentClip != null ? animator.CurrentClip.name : "-";
             string row = "dummy=" + (dummyOn ? 1 : 0) + " lights=" + (lightsOn ? 1 : 0) + " clip=" + clip;
             if (!String.Equals(row, ratMechDummyRow, StringComparison.Ordinal)) ratMechDummyRow = row;
+        }
+        // #95 N1 退场半格：变暗之后又变亮 ⇒ `EndIntro` 的 `EndTerrifyingDarkRoom` 跑过。
+        // 只在「已经变暗过」之后才认，避免把从未变暗时的默认亮度读成退场。
+        if (ratMechDarkSeen && !ratMechDarkEnded && room != null && !room.IsDarkAndTerrifying)
+        {
+            ratMechDarkEnded = true;
+            ratMechDarkEndFrame = Time.frameCount;
+            ratMechAmbientAfterEnd = RenderSettings.ambientIntensity;
         }
     }
 
