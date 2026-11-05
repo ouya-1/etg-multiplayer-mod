@@ -38,9 +38,10 @@ namespace EtgMultiplayer
         // Protocol 94 also changes raw checkpoint-player payloads; no old payload is inferred.
         // Host 10 stores the native Boss Rush destination mode; client journals are unchanged.
         private const ushort RecoveryFormat = 10;
+        private const ushort HostCheckpointFormat = 11;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
-        private const ushort ClientJournalFormat = 11;
+        private const ushort ClientJournalFormat = 12;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool applyingRecovery;
@@ -518,7 +519,7 @@ namespace EtgMultiplayer
             using (SHA256 digest = SHA256.Create())
             {
                 writer.Write(RecoveryMagic); writer.Write(kind == RecoveryKindNpcHost ? NpcHostJournalFormat
-                    : kind == 2 ? ClientJournalFormat : RecoveryFormat);
+                    : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat);
                 writer.Write(kind); writer.Write((byte)0);
                 writer.Write(payload.Length); writer.Write(digest.ComputeHash(payload)); writer.Write(payload);
                 return stream.ToArray();
@@ -530,7 +531,7 @@ namespace EtgMultiplayer
             if (encoded == null || encoded.Length < 44 || encoded.Length > MaxRecoveryBytes + 44
                 || BitConverter.ToUInt32(encoded, 0) != RecoveryMagic
                 || BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
-                    : kind == 2 ? ClientJournalFormat : RecoveryFormat)
+                    : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat)
                 || encoded[6] != kind || encoded[7] != 0 || BitConverter.ToInt32(encoded, 8) != encoded.Length - 44)
                 return null;
             byte[] payload = new byte[encoded.Length - 44];

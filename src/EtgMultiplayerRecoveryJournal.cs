@@ -20,6 +20,7 @@ namespace EtgMultiplayer
         {
             public Guid identity, host;
             public byte slot;
+            public SaveManager.SaveSlot nativeSaveSlot;
             public bool ended;
             public uint epoch, hitSequence;
             public int floor, nextDrop;
@@ -45,6 +46,7 @@ namespace EtgMultiplayer
         {
             RequireRecovery(journal != null && journal.identity != Guid.Empty && journal.host != Guid.Empty
                 && journal.identity != journal.host && journal.slot > 0 && journal.slot <= MaxPeers
+                && journal.nativeSaveSlot >= SaveManager.SaveSlot.A && journal.nativeSaveSlot <= SaveManager.SaveSlot.D
                 && journal.epoch != 0 && journal.floor > 0 && journal.floor <= ushort.MaxValue
                 && journal.nextDrop > 0 && journal.nextDrop < int.MaxValue
                 && IsFinite(journal.position.x) && IsFinite(journal.position.y)
@@ -102,7 +104,7 @@ namespace EtgMultiplayer
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
                 writer.Write(journal.identity.ToByteArray()); writer.Write(journal.host.ToByteArray());
-                writer.Write(journal.slot); writer.Write(journal.ended);
+                writer.Write(journal.slot); writer.Write((byte)journal.nativeSaveSlot); writer.Write(journal.ended);
                 writer.Write(journal.epoch); writer.Write(journal.floor);
                 writer.Write(journal.position.x); writer.Write(journal.position.y);
                 writer.Write(journal.hitSequence); writer.Write(journal.nextDrop);
@@ -141,6 +143,7 @@ namespace EtgMultiplayer
                     ClientRecoveryJournal journal = new ClientRecoveryJournal();
                     journal.identity = new Guid(reader.ReadBytes(16)); journal.host = new Guid(reader.ReadBytes(16));
                     journal.slot = reader.ReadByte();
+                    journal.nativeSaveSlot = (SaveManager.SaveSlot)reader.ReadByte();
                     byte ended = reader.ReadByte();
                     RequireRecovery(ended <= 1, "Invalid ended flag.");
                     journal.ended = ended == 1;
@@ -208,6 +211,7 @@ namespace EtgMultiplayer
             uint revision = wallet.WalletRevision;
             ClientRecoveryJournal journal = new ClientRecoveryJournal();
             journal.identity = participantId; journal.host = ParticipantForSlot(0); journal.slot = mySlot;
+            journal.nativeSaveSlot = SaveManager.CurrentSaveSlot;
             journal.epoch = sessionEpoch; journal.floor = myFloor; journal.address = ConnectionText(manualPeer);
             journal.position = player.transform.position;
             journal.inventory = CaptureRecoveryInventory(player);
