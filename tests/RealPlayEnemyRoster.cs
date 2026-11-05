@@ -167,6 +167,10 @@ public sealed partial class RealPlayProbe
             }
             // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
             // 客机这一侧就得对产品表里每一具都采样（采样函数自己按 guid 记账）。
+            // #446 R1 客机那一半：产品代理上的真实 clip/frame/FlipX。
+            bool knightWatch = false;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFlag(options[i], "knight")) knightWatch = true;
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
@@ -185,6 +189,7 @@ public sealed partial class RealPlayProbe
             yield return Wait("enemy roster host done", delegate
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
+                if (knightWatch) EnemyRosterKnightSample(-1);
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 if (shootMode)
                     foreach (EnemyRosterRootLife life in enemyRosterRootLives.Values)
@@ -382,6 +387,11 @@ public sealed partial class RealPlayProbe
             float started = Time.realtimeSinceStartup;
             float until = started + entryDwell;
             int landed = 0;
+            // #446 R1：`knight` 生成真实君坎（580 SackKnightBoon 的同伴 guid）并让主玩家左右来回走，
+            // 两端逐帧读同一具同伴的真实 clip/frame/FlipX。位置推进与朝向全由原生
+            // `CompanionFollowPlayerBehavior` / `AIAnimator` 决定，夹具不写 FlipX、不选 clip。
+            bool knightMode = EnemyRosterOptionFlag(options[i], "knight");
+            bool knightSpawned = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -424,6 +434,17 @@ public sealed partial class RealPlayProbe
                 {
                     landed++;
                     EnemyRosterStep(actor, i, landed);
+                }
+                if (knightMode && !knightSpawned
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.15f)
+                {
+                    EnemyRosterKnightSpawn(combatPlayer);
+                    knightSpawned = true;
+                }
+                if (knightMode && knightSpawned)
+                {
+                    EnemyRosterKnightWalk(combatPlayer, started, entryDwell);
+                    EnemyRosterKnightSample(i);
                 }
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
@@ -2650,6 +2671,131 @@ public sealed partial class RealPlayProbe
         try { cell = room.GetNearestAvailableCell(wanted, prefab.Clearance, CellTypes.FLOOR); }
         catch (Exception) { cell = null; }
         return cell.HasValue ? cell.Value.ToCenterVector2() : wanted;
+    }
+
+    // #446 R1：真实君坎同伴 + 主玩家左右来回走。
+    // 同伴按原生 `CompanionItem.CreateCompanion`（`decompiled/CompanionItem.cs:75-88`）的同一串生成；
+    // 左右朝向与 clip 由原生 `AIAnimator`（`:1013` 选朝向、`:1121` 选 clip）自己决定。
+    private const string KnightCompanionGuid = "c6c8e59d0f5d41969c74e802c9d67d07";
+    private CompanionController knightCompanion;
+    private float knightNextTurnAt;
+    private int knightDirection = 1;
+
+    private void EnemyRosterKnightSpawn(PlayerController player)
+    {
+        if (player == null) { Log("ROSTER-KNIGHT skipped=no-player"); return; }
+        AIActor prefab = EnemyDatabase.GetOrLoadByGuid(KnightCompanionGuid);
+        if (prefab == null) { Log("ROSTER-KNIGHT skipped=prefab-missing"); return; }
+        GameObject obj = UnityEngine.Object.Instantiate(prefab.gameObject,
+            player.transform.position + new Vector3(1.125f, -0.3125f, 0f), Quaternion.identity);
+        knightCompanion = obj.GetOrAddComponent<CompanionController>();
+        knightCompanion.Initialize(player);
+        if (knightCompanion.specRigidbody != null)
+            PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(knightCompanion.specRigidbody);
+        Log("ROSTER-KNIGHT-SPAWN name=" + obj.name
+            + " owner=" + (EnemyRosterCompanionOwner(knightCompanion) == player ? 1 : 0)
+            + " tc=" + EnemyRosterClock());
+    }
+
+    // 让主玩家左右来回走：同伴的跟随行为会比 `CombatTrigger` 更自然地触发左右 clip 交替。
+    private void EnemyRosterKnightWalk(PlayerController player, float started, float dwell)
+    {
+        if (player == null || knightCompanion == null) return;
+        // 原生 `PlayerController.ForceMoveToPoint`（`:7920`）：真的走过去（不是传送），
+        // 这样同伴的跟随行为才会切左右 clip。左右交替给目标点。
+        float now = Time.realtimeSinceStartup;
+        if (now < knightNextTurnAt) return;
+        knightNextTurnAt = now + 2.5f;
+        knightDirection = -knightDirection;
+        Vector2 target = player.CenterPosition + new Vector2(knightDirection * 4f, 0f);
+        try { player.ForceMoveToPoint(target, 0f, 2.2f); }
+        catch (Exception error)
+        {
+            Log("ROSTER-KNIGHT move-failed=" + error.GetType().Name);
+        }
+    }
+
+    // 两端同一具：主机读它自己的 CompanionController 那具 AIActor，
+    // 客机读产品 `companionProxies` 里的代理。
+    private readonly Dictionary<string, string> knightLogged = new Dictionary<string, string>();
+
+    private void EnemyRosterKnightSample(int index)
+    {
+        string row;
+        if (role == "A")
+        {
+            if (knightCompanion == null) return;
+            AIActor actor = knightCompanion.aiActor;
+            if (actor == null) return;
+            // `CurrentFrame` 在还没有 clip 时会 NRE（`tk2dSpriteAnimator.get_CurrentFrame`），
+            // 所以帧号只在 clip 存在时读。
+            bool hasClip = actor.spriteAnimator != null && actor.spriteAnimator.CurrentClip != null;
+            row = "clip=" + (hasClip ? actor.spriteAnimator.CurrentClip.name : "-")
+                + " frame=" + (hasClip ? actor.spriteAnimator.CurrentFrame : -1)
+                + " flip=" + (actor.sprite != null && actor.sprite.FlipX ? 1 : 0)
+                + " at=" + EnemyRosterVec(actor.CenterPosition);
+        }
+        else
+        {
+            // 客机：产品代理上的 sprite。
+            IDictionary outer = null;
+            try { outer = Field<IDictionary>("companionProxies"); }
+            catch (Exception) { return; }
+            if (outer == null) return;
+            string best = null;
+            foreach (DictionaryEntry slot in outer)
+            {
+                IDictionary inner = slot.Value as IDictionary;
+                if (inner == null) continue;
+                foreach (DictionaryEntry entry in inner)
+                {
+                    // 只认 580（SackKnightBoon）：同伴表里可能还有别的代理（召唤物/其他同伴），
+                    // 取第一个会读到不相干的 clip（上一窗读到 `training_droid_idle`）。
+                    if (CrystalText(entry.Value, "itemId") != "580") continue;
+                    // 产品的代理动画器是**故意禁用**的（`EtgMultiplayerCompanions.cs:2027-2029`：原生帧上
+                    // 挂着动画事件，不能让本地动画器自己跑），所以 `CurrentClip` 永远是 null。
+                    // 读产品自己那对 `proxy.clip` / `proxy.frame`——它们才是驱动 sprite 的真值。
+                    GameObject go = CrystalField(entry.Value, "go") as GameObject;
+                    tk2dBaseSprite baseSprite = CrystalField(entry.Value, "sprite") as tk2dBaseSprite;
+                    if (go == null || baseSprite == null) continue;
+                    object clipObj = CrystalField(entry.Value, "clip");
+                    tk2dSpriteAnimationClip clip = clipObj as tk2dSpriteAnimationClip;
+                    best = "clip=" + (clip != null ? clip.name : "-")
+                        + " frame=" + CrystalField(entry.Value, "frame")
+                        + " flip=" + (baseSprite.FlipX ? 1 : 0)
+                        + " at=" + EnemyRosterVec(baseSprite.transform.position);
+                    break;
+                }
+                if (best != null) break;
+            }
+            if (best == null) return;
+            row = best;
+        }
+        string seen;
+        if (knightLogged.TryGetValue(role, out seen) && seen == row) return;
+        knightLogged[role] = row;
+        Log("ROSTER-KNIGHT who=" + role + " idx=" + index + " " + row + " tc=" + EnemyRosterClock());
+    }
+
+    private static PlayerController EnemyRosterCompanionOwner(CompanionController companion)
+    {
+        FieldInfo field = typeof(CompanionController).GetField("m_owner",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        return field == null ? null : field.GetValue(companion) as PlayerController;
+    }
+
+    private static string CrystalText(object owner, string name)
+    {
+        object value = CrystalField(owner, name);
+        return value == null ? "-" : value.ToString();
+    }
+
+    private static object CrystalField(object owner, string name)
+    {
+        if (owner == null) return null;
+        FieldInfo field = owner.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return field == null ? null : field.GetValue(owner);
     }
 
     // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。
