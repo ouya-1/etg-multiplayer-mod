@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using Dungeonator;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte EnvironmentChestCarried = 7;
+        private uint chestCarryRequestCounter;
+        private readonly Dictionary<int, TransactionLedger> chestCarryLedgers = new Dictionary<int, TransactionLedger>();
+
+        private void SubmitChestCarrySource(ChestTeleporterItem item, PlayerController player)
+        {
+            if (player == null || player.CurrentRoom == null) return;
+            Chest source = player.CurrentRoom.GetNearestInteractable(player.CenterPosition, 1f, player) as Chest;
+            if (source == null || source.IsOpen || source.GetAbsoluteParentRoom() != player.CurrentRoom) return;
+            int sourceId = EnvironmentId(EnvironmentChest, source);
+            if (sourceId <= 0 || IsChestCarrySourceTerminal(sourceId)) return;
+            foreach (PendingChestCarry pending in pendingChestCarries.Values)
+                if (pending.sourceId == sourceId && !pending.sourceAccepted) return;
+            chestCarryScratch.Clear();
+            chestCarryScratch.Add(new CachedChestData(source));
+            bool doubleTeleporters = LocalHasDoubleTeleporters(player);
+            if (IsClient) AnnounceChestCarry(item, chestCarryScratch, doubleTeleporters, source);
+            else RegisterHostLocalCarry(item, chestCarryScratch, doubleTeleporters, source);
+        }
+
+        private bool IsChestCarrySourceTerminal(int id)
+        {
+            EnvironmentState state;
+            if (environmentStates.TryGetValue(id, out state)
+                && state.kind == EnvironmentChest && state.lastStatus == EnvironmentChestCarried) return true;
+            foreach (PendingChestCarry pending in pendingChestCarries.Values)
+                if (pending.sourceId == id && pending.sourceAccepted) return true;
+            return false;
+        }
+
+        private Chest FindChestCarrySource(int id, Vector2 position)
+        {
+            Chest found = null;
+            foreach (Chest candidate in StaticReferenceManager.AllChests)
+            {
+                if (candidate == null || EnvironmentId(EnvironmentChest, candidate) != id) continue;
+                Vector2 actual = candidate.transform.position;
+                if (Math.Abs(actual.x - position.x) > 1f / 32f
+                    || Math.Abs(actual.y - position.y) > 1f / 32f) continue;
+                if (found != null) return null;
+                found = candidate;
+            }
+            return found;
+        }
+
+        private static void RetireChestCarrySource(Chest source, ChestTeleporterItem item)
+        {
+            AkSoundEngine.PostEvent("Play_OBJ_chestwarp_use_01", source.gameObject);
+            SpawnManager.SpawnVFX(item.TeleportVFX, source.sprite.WorldCenter, Quaternion.identity, true);
+            source.GetAbsoluteParentRoom().DeregisterInteractable(source);
+            source.DeregisterChestOnMinimap();
+            if (source.majorBreakable != null) source.majorBreakable.TemporarilyInvulnerable = true;
+            UnityEngine.Object.Destroy(source.gameObject, 0.8f);
+        }
+
+        private void PublishChestCarrySource(Chest source, ChestCarryWire.Record record, int slot, uint token,
+            ChestTeleporterItem item)
+        {
+            EnvironmentState state;
+            environmentStates.TryGetValue(record.sourceId, out state);
+            uint revision = state == null ? 1u : state.revision + 1u;
+            if (revision == 0u) revision = 1u;
+            state = new EnvironmentState {
+                id = record.sourceId, kind = EnvironmentChest, revision = revision,
+                position = new Vector2(record.x, record.y), lastStatus = EnvironmentChestCarried,
+                chestCarrySlot = (byte)slot, chestCarryToken = token
+            };
+            environmentStates[state.id] = state;
+            RetireChestCarrySource(source, item);
+            PublishEnvironmentState(state, EnvironmentChestCarried);
+        }
+
+        private void AcceptChestCarrySource(PendingChestCarry pending)
+        {
+            if (pending.sourceId == 0 || pending.sourceAccepted) return;
+            List<CachedChestData> cached = ChestCarryChestos(pending.item);
+            if (cached == null) return;
+            pending.sourceAccepted = true;
+            cached.Add(pending.chests[0]);
+            if (pending.source != null)
+                RetireChestCarrySource(pending.source, pending.item);
+        }
+
+        private bool TryReplayChestCarrySource(int id, Vector2 position)
+        {
+            EnvironmentState state = environmentStates[id];
+            if (state.chestCarryApplied) return true;
+            PendingChestCarry pending;
+            if (state.chestCarrySlot == mySlot && pendingChestCarries.TryGetValue(state.chestCarryToken, out pending)
+                && pending.sourceId == id)
+            {
+                AcceptChestCarrySource(pending);
+                state.chestCarryApplied = pending.sourceAccepted;
+                return state.chestCarryApplied;
+            }
+            Chest source = FindChestCarrySource(id, position);
+            if (source == null) return false;
+            ChestTeleporterItem item = (ChestTeleporterItem)PickupObjectDatabase.GetById(573);
+            RetireChestCarrySource(source, item);
+            state.chestCarryApplied = true;
+            return true;
+        }
+
+        private void RepeatChestCarrySources(List<ChestCarryWire.Record> records)
+        {
+            foreach (ChestCarryWire.Record record in records)
+            {
+                if (record.sourceId == 0 || record.sourceFloor != hostFloorCounter) continue;
+                EnvironmentState state;
+                if (environmentStates.TryGetValue(record.sourceId, out state)
+                    && state.lastStatus == EnvironmentChestCarried)
+                    PublishEnvironmentState(state, EnvironmentChestCarried);
+            }
+        }
+
+        private void ClearChestCarrySources()
+        {
+            chestCarryLedgers.Clear();
+            hostCarryResolvedTokens.Clear();
+            hostCarryResolvedOrder.Clear();
+            hostCarryResolvePackets.Clear();
+            hostCarryResolvePacketOrder.Clear();
+            chestCarryResolvedKeys.Clear();
+            chestCarryResolvedOrder.Clear();
+            foreach (uint token in new List<uint>(pendingChestCarryOrder))
+            {
+                PendingChestCarry pending;
+                if (!pendingChestCarries.TryGetValue(token, out pending)) continue;
+                if (pending.sourceId != 0 && !pending.sourceAccepted)
+                {
+                    pendingChestCarries.Remove(token);
+                    pendingChestCarryOrder.Remove(token);
+                    continue;
+                }
+                if (pending.sourceId != 0)
+                {
+                    for (int index = 0; index < pending.records.Count; index++)
+                    {
+                        ChestCarryWire.Record record = pending.records[index];
+                        record.sourceId = record.sourceFloor = 0;
+                        record.x = record.y = 0f;
+                        pending.records[index] = record;
+                    }
+                    pending.packet = ChestCarryWire.BuildCarry(token, mySlot, pending.records);
+                    pending.source = null;
+                    pending.sourceId = 0;
+                }
+                pending.firstSentAt = Time.unscaledTime;
+                pending.nextRetryAt = Time.unscaledTime + ChestCarryReannounceDelay;
+                pending.resolveGiveUpLogged = false;
+            }
+        }
+    }
+}

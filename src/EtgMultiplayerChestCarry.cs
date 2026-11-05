@@ -33,14 +33,14 @@ namespace EtgMultiplayer
     //     `ChestOpenPrefix/Postfix` 与 `TryReplayChestOpen`：客户端只演开箱动画，奖励由主机按个人份额给）。
     //
     // 分工：
-    //   * 客户端：使用道具时宣告"我缓存了哪几口箱"（0x9B，事务式重发）；换层时**不本地重放**；
+    //   * 客户端：使用道具时宣告同一源箱（0x9B，事务式重发），主机确认退休后加入缓存；换层时不本地重放；
     //     收到 0x9D 就按主机给的格坐标/档位/标志在本地长出同一口箱子，并把对应条目从 `m_chestos` 摘掉；
     //   * 主机：登记表 `token -> 缓存列表`，换层时**自己掷点**（含 `DOUBLE_TELEPORTERS`）、自己找格、
     //     自己 `SpawnChest`，然后发 0x9D（每条带 `chestOrdinal + 格坐标 + 档位 + 标志`）；
     //     生成失败的那条留在登记表里，下次换层再试（与原生 `failedList` 同语义）。
     //
     // 与设计包 §6.2/§6.3 的偏差（已核实，见 `ChestCarryWire.cs` 的文件头）：
-    //   1) 记录 11 字节（`pad` 是 u8，不是 u16）；
+    //   1) 记录 19 字节（五字段缓存、源位置、源身份与楼层；`pad` 是 u8）；
     //   2) 0x9D 每条带主机的落点与外观（因为宝箱不是 `PickupObject`，`RegisterHostPickup` 走不通）。
     //
     // 顺序上的唯一硬约束（设计包 §6.6 的最坏情况）：**先**让客户端跳过本地重放，**再**开主机生成 ——
@@ -79,6 +79,10 @@ namespace EtgMultiplayer
             public uint token;
             public byte[] packet;
             public ChestTeleporterItem item;
+            public Chest source;
+            public int sourceId;
+            public bool sourceAccepted;
+            public readonly List<ChestCarryWire.Record> records = new List<ChestCarryWire.Record>();
             public readonly List<CachedChestData> chests = new List<CachedChestData>();
             public readonly List<bool> resolved = new List<bool>();
             public bool acknowledged;
@@ -110,19 +114,18 @@ namespace EtgMultiplayer
         private readonly Dictionary<long, HostChestCarry> hostChestCarries =
             new Dictionary<long, HostChestCarry>();
         private readonly List<long> hostChestCarryOrder = new List<long>();
-        private readonly HashSet<uint> hostCarryResolvedTokens = new HashSet<uint>();
-        private readonly List<uint> hostCarryResolvedOrder = new List<uint>();
+        private readonly HashSet<long> hostCarryResolvedTokens = new HashSet<long>();
+        private readonly List<long> hostCarryResolvedOrder = new List<long>();
         // V04（0x9D）：最近广播过的移除包（有界，与 `hostCarryResolvedTokens` 同一上限）。客户端在同一个
         // token 上重发宣告（`TickChestCarryAnnounces` 的窗口重发）时，主机**只给那一端**重发这一份——
-        // 不广播：token 空间按客户端划分，广播会撞上别的客户端的同名 token。
-        private readonly Dictionary<uint, byte[]> hostCarryResolvePackets = new Dictionary<uint, byte[]>();
-        private readonly List<uint> hostCarryResolvePacketOrder = new List<uint>();
+        // 每份结果同时携带 owner slot，其他端只生成，不摘自己的缓存。
+        private readonly Dictionary<long, byte[]> hostCarryResolvePackets = new Dictionary<long, byte[]>();
+        private readonly List<long> hostCarryResolvePacketOrder = new List<long>();
         private readonly List<CachedChestData> chestCarryScratch = new List<CachedChestData>();
         private readonly List<ChestCarryWire.Record> chestCarryRecordScratch = new List<ChestCarryWire.Record>();
         private readonly HashSet<long> chestCarryResolvedKeys = new HashSet<long>();
         private readonly List<long> chestCarryResolvedOrder = new List<long>();
         private readonly List<string> chestCarryTestLog = new List<string>();
-        private int chestCarryEffectCountBefore = -1;
         private uint hostChestCarryToken;
         private int chestCarryFloor = -1;
         private float chestCarryPlanAt;
@@ -146,8 +149,7 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (effect != null)
             {
-                harmony.Patch(effect, prefix: new HarmonyMethod(hooks.GetMethod("ChestCarryEffectPrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("ChestCarryEffectPostfix")));
+                harmony.Patch(effect, prefix: new HarmonyMethod(hooks.GetMethod("ChestCarryEffectPrefix")));
                 applied++;
             }
             MethodInfo floorLoaded = AccessTools.Method(typeof(ChestTeleporterItem), "HandleNewFloorLoaded",
@@ -197,29 +199,12 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 钩子
         // ------------------------------------------------------------------
-        public static void ChestCarryEffectPrefix(ChestTeleporterItem __instance)
+        public static bool ChestCarryEffectPrefix(ChestTeleporterItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return;
-            List<CachedChestData> chestos = ChestCarryChestos(__instance);
-            plugin.chestCarryEffectCountBefore = chestos != null ? chestos.Count : -1;
-        }
-
-        public static void ChestCarryEffectPostfix(ChestTeleporterItem __instance, PlayerController __0)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return;
-            List<CachedChestData> chestos = ChestCarryChestos(__instance);
-            if (chestos == null || chestos.Count == 0) return;
-            int before = plugin.chestCarryEffectCountBefore;
-            plugin.chestCarryEffectCountBefore = -1;
-            int first = before >= 0 && before <= chestos.Count ? before : chestos.Count - 1;
-            if (first >= chestos.Count) return;
-            plugin.chestCarryScratch.Clear();
-            for (int i = first; i < chestos.Count; i++) plugin.chestCarryScratch.Add(chestos[i]);
-            bool doubleTeleporters = plugin.LocalHasDoubleTeleporters(__0);
-            if (plugin.IsClient) plugin.AnnounceChestCarry(__instance, plugin.chestCarryScratch, doubleTeleporters);
-            else plugin.RegisterHostLocalCarry(__instance, plugin.chestCarryScratch, doubleTeleporters);
+            if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return true;
+            plugin.SubmitChestCarrySource(__instance, __0);
+            return false;
         }
 
         // 换层：原生那条协程（`LaunchChestSpawns`）一律不再跑 —— 客户端等主机的落点，主机走自己的生成计划。
@@ -304,7 +289,8 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 客户端：宣告 / 重发 / 落地
         // ------------------------------------------------------------------
-        private void AnnounceChestCarry(ChestTeleporterItem item, List<CachedChestData> chests, bool doubleTeleporters)
+        private void AnnounceChestCarry(ChestTeleporterItem item, List<CachedChestData> chests, bool doubleTeleporters,
+            Chest source = null)
         {
             if (!IsClient || !HasManualPeer || chests == null || chests.Count == 0) return;
             int count = Math.Min(chests.Count, ChestCarryRecordLimit);
@@ -321,18 +307,28 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (doubleTeleporters) record.pad = ChestCarryWire.PadDoubleTeleporters;
+                if (source != null)
+                {
+                    record.sourceId = EnvironmentId(EnvironmentChest, source);
+                    record.sourceFloor = myFloor;
+                    record.x = source.transform.position.x;
+                    record.y = source.transform.position.y;
+                }
                 chestCarryRecordScratch.Add(record);
             }
-            uint token = ++environmentRequestCounter;
-            if (token == 0u) token = ++environmentRequestCounter;
+            uint token = ++chestCarryRequestCounter;
+            if (token == 0u) token = ++chestCarryRequestCounter;
             byte[] packet = ChestCarryWire.BuildCarry(token, mySlot, chestCarryRecordScratch);
             if (packet == null) { chestCarryAnnounceFailures++; return; }
             PendingChestCarry pending = new PendingChestCarry();
             pending.token = token;
             pending.packet = packet;
             pending.item = item;
+            pending.source = source;
+            pending.sourceId = chestCarryRecordScratch[0].sourceId;
             for (int i = 0; i < count; i++)
             {
+                pending.records.Add(chestCarryRecordScratch[i]);
                 pending.chests.Add(chests[i]);
                 pending.resolved.Add(false);
             }
@@ -429,6 +425,8 @@ namespace EtgMultiplayer
         private bool ChestCarryPendingStillHeld(PendingChestCarry pending)
         {
             if (pending.item == null) return false;   // UnityEngine.Object 的 null 判定：道具已销毁
+            if (pending.sourceId != 0 && !pending.sourceAccepted)
+                return pending.source != null && !pending.source.IsOpen;
             List<CachedChestData> chestos = ChestCarryChestos(pending.item);
             if (chestos == null) return false;
             for (int i = 0; i < pending.chests.Count; i++)
@@ -496,6 +494,12 @@ namespace EtgMultiplayer
             if (status == ChestCarryWire.AckRejected)
             {
                 chestCarryRejected++;
+                if (reason == ChestCarryWire.ReasonSource)
+                {
+                    pendingChestCarries.Remove(token);
+                    pendingChestCarryOrder.Remove(token);
+                    return;
+                }
                 if (reason == ChestCarryWire.ReasonStale)
                 {
                     // 主机这台台账/登记表里已经没有这个 token：说明它**已经登记并落地过**（resolve 丢了）。
@@ -513,7 +517,9 @@ namespace EtgMultiplayer
                     + " (will retry slowly with the same token)");
                 return;
             }
+            AcceptChestCarrySource(pending);
             pending.acknowledged = true;
+            pending.slow = false;
             ChestCarryLog("ack", "CHESTCARRY: announce " + (status == ChestCarryWire.AckDuplicate ? "duplicate" : "registered")
                 + " token=" + token);
         }
@@ -524,14 +530,14 @@ namespace EtgMultiplayer
             uint token;
             List<ChestCarryWire.RemoveRecord> entries;
             if (!ChestCarryWire.ReadRemove(packet, out token, out entries)) return;
-            PendingChestCarry pending;
-            pendingChestCarries.TryGetValue(token, out pending);
+            byte ownerSlot = packet[ChestCarryWire.SlotOffset];
+            PendingChestCarry pending = null;
+            if (ownerSlot == mySlot) pendingChestCarries.TryGetValue(token, out pending);
             for (int i = 0; i < entries.Count; i++)
             {
                 ChestCarryWire.RemoveRecord entry = entries[i];
-                long key = ((long)token << 32) | (uint)entry.ordinal;
+                long key = (ChestCarryKey(ownerSlot, token) << 16) | entry.ordinal;
                 if (chestCarryResolvedKeys.Contains(key)) { chestCarryIgnored++; continue; }  // 幂等：重复移除不重播
-                RememberResolvedCarry(key);
                 string serialized = ChestCarryWire.Serialize(entry.quality, entry.flags);
                 bool spawned = false;
                 try
@@ -547,6 +553,8 @@ namespace EtgMultiplayer
                     }
                 }
                 catch (Exception error) { LogBoth("Chest carry spawn failed: " + error.Message); }
+                if (!spawned) continue;
+                RememberResolvedCarry(key);
                 // 摘掉本端缓存里的同一口箱（按宣告时的对象引用；主机裁决过的条目不再参与下一次重放）。
                 if (pending != null && entry.ordinal < pending.chests.Count)
                 {
@@ -633,9 +641,14 @@ namespace EtgMultiplayer
             long key = ChestCarryKey(slot, token);
             HostChestCarry existing;
             bool stillRegistered = hostChestCarries.TryGetValue(key, out existing);
-            bool resolvedAlready = hostCarryResolvedTokens.Contains(token);
-            TransactionLedger ledger = connection.environmentLedger;
-            bool admittedBefore = ledger != null && !ledger.IsNew(token);
+            bool resolvedAlready = hostCarryResolvedTokens.Contains(key);
+            TransactionLedger ledger;
+            if (!chestCarryLedgers.TryGetValue(slot, out ledger))
+            {
+                ledger = new TransactionLedger();
+                chestCarryLedgers.Add(slot, ledger);
+            }
+            bool admittedBefore = !ledger.IsNew(token);
             // 判重的真源是**登记表 + 已落地 token 记忆**（`(slot, token)` 复合键）：同一个 token 的重发
             // 一律回答"重复"且不重复登记；台账只作旁证（它的窗口只有 64 条，晚到的重发会被它忘掉）。
             if (stillRegistered || resolvedAlready)
@@ -644,7 +657,8 @@ namespace EtgMultiplayer
                 SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone);
                 // V04（0x9D）：这条重发的宣告说明对端还没收到移除包（否则它的 pending 已经摘表，
                 // 不会再来问）。已经落地过的 token 就再把保留的移除包定向补一次，不广播。
-                ResendHostCarryResolve(connection.handle, token);
+                RepeatChestCarrySources(stillRegistered ? existing.records : records);
+                ResendHostCarryResolve(connection.handle, token, slot);
                 return;
             }
             if (admittedBefore)
@@ -663,13 +677,27 @@ namespace EtgMultiplayer
                     + " slot=" + slot);
                 return;
             }
-            if (ledger != null) ledger.Admit(token, TransactionLedger.Accepted);
+            Chest source = null;
+            ChestCarryWire.Record sourceRecord = records[0];
+            if (sourceRecord.sourceId != 0)
+            {
+                if (sourceRecord.sourceFloor == hostFloorCounter && !IsChestCarrySourceTerminal(sourceRecord.sourceId))
+                    source = FindChestCarrySource(sourceRecord.sourceId, new Vector2(sourceRecord.x, sourceRecord.y));
+                if (source == null || source.IsOpen
+                    || (source.majorBreakable != null && source.majorBreakable.IsDestroyed))
+                {
+                    chestCarryRejected++;
+                    SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRejected, ChestCarryWire.ReasonSource);
+                    return;
+                }
+            }
+            ledger.Admit(token, TransactionLedger.Accepted);
             HostChestCarry entry = new HostChestCarry();
             entry.key = key;
             entry.token = token;
             entry.slot = slot;
             entry.doubleTeleporters = false;
-            entry.floorReceived = hostFloorCounter;
+            entry.floorReceived = source != null ? hostFloorCounter : hostFloorCounter - 1;
             for (int i = 0; i < records.Count; i++)
             {
                 entry.records.Add(records[i]);
@@ -680,6 +708,11 @@ namespace EtgMultiplayer
             hostChestCarries[key] = entry;
             hostChestCarryOrder.Add(key);
             chestCarryRegistered++;
+            if (source != null)
+                PublishChestCarrySource(source, sourceRecord, slot, token,
+                    (ChestTeleporterItem)PickupObjectDatabase.GetById(573));
+            else if (chestCarryPlanAt <= 0f)
+                chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
             SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRegistered, ChestCarryWire.ReasonNone);
             ChestCarryLog("register", "CHESTCARRY: announce token=" + token + " slot=" + slot + " count="
                 + records.Count + " syn=" + (entry.doubleTeleporters ? 1 : 0) + " chests=["
@@ -689,11 +722,15 @@ namespace EtgMultiplayer
 
         // 主机自己那件道具缓存下来的箱子：直接进登记表（不进线上，因为没有别的端需要"登记"这件事）。
         private void RegisterHostLocalCarry(ChestTeleporterItem item, List<CachedChestData> chests,
-            bool doubleTeleporters)
+            bool doubleTeleporters, Chest source = null)
         {
             if (chests == null || chests.Count == 0) return;
             for (int i = 0; i < chests.Count; i++)
             {
+                bool registered = false;
+                foreach (HostChestCarry known in hostChestCarries.Values)
+                    if (known.localData.Contains(chests[i])) { registered = true; break; }
+                if (registered) continue;
                 ChestCarryWire.Record record;
                 string serialized = chests[i] != null ? chests[i].Serialize() : null;
                 if (!ChestCarryWire.TryParseSerialized(serialized, out record))
@@ -702,9 +739,14 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (doubleTeleporters) record.pad = ChestCarryWire.PadDoubleTeleporters;
-                // 主机自己那条用**高半区** token（bit31）：客户端的 token 取自它们各自的
-                // `environmentRequestCounter`（低半区），两个命名空间因此不可能撞车 ——
-                // 撞车会让客户端把主机的"落地"消息错当成自己那条宣告的答案。
+                if (source != null)
+                {
+                    record.sourceId = EnvironmentId(EnvironmentChest, source);
+                    record.sourceFloor = hostFloorCounter;
+                    record.x = source.transform.position.x;
+                    record.y = source.transform.position.y;
+                }
+                // 主机仍沿用高半区 token；结果归属现在由显式 slot 区分，不依赖客户端计数器的高位。
                 hostChestCarryToken++;
                 if (hostChestCarryToken == 0u || hostChestCarryToken > 0x7FFFFFFFu) hostChestCarryToken = 1u;
                 HostChestCarry entry = new HostChestCarry();
@@ -712,18 +754,19 @@ namespace EtgMultiplayer
                 entry.key = ChestCarryKey(0, entry.token);
                 entry.slot = 0;
                 entry.doubleTeleporters = doubleTeleporters;
-                entry.floorReceived = hostFloorCounter;
+                entry.floorReceived = source != null ? hostFloorCounter : hostFloorCounter - 1;
                 entry.localItem = item;
                 entry.records.Add(record);
                 entry.resolved.Add(false);
                 entry.localData.Add(chests[i]);
                 hostChestCarries[entry.key] = entry;
                 hostChestCarryOrder.Add(entry.key);
+                if (source != null)
+                {
+                    ChestCarryChestos(item).Add(chests[i]);
+                    PublishChestCarrySource(source, record, 0, entry.token, item);
+                }
             }
-            // 原生在这一步会 `m_chestos.Clear()` 再把失败项放回去（`:144-146`）；这里由登记表接管，
-            // 所以清单先清空，失败的条目在 `ProcessHostCarry` 里被放回（下一层重新捕获 = 原生 failedList 语义）。
-            List<CachedChestData> chestos = ChestCarryChestos(item);
-            if (chestos != null) chestos.Clear();
         }
 
         private void TickChestCarryPlan()
@@ -741,6 +784,8 @@ namespace EtgMultiplayer
                 chestCarryPlanAt = now + 0.25f;
                 return;
             }
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.loadedFloor != hostFloorCounter) return;
             int budget = ChestCarrySpawnsPerFrame;
             bool passComplete = true;
             for (int i = 0; i < hostChestCarryOrder.Count; )
@@ -752,13 +797,14 @@ namespace EtgMultiplayer
                     hostChestCarryOrder.RemoveAt(i);
                     continue;
                 }
+                if (hostFloorCounter <= entry.floorReceived) { i++; continue; }
                 int used = ProcessHostCarry(entry);
                 budget -= used;
                 if (CarryFullyDecided(entry))
                 {
                     hostChestCarries.Remove(key);
                     hostChestCarryOrder.RemoveAt(i);
-                    RememberResolvedCarryToken(entry.token);
+                    RememberResolvedCarryToken(entry.token, entry.slot);
                     continue;
                 }
                 if (budget <= 0)
@@ -777,10 +823,11 @@ namespace EtgMultiplayer
         }
 
         // "这个 token 已经落地过"的有界记忆（128 条 FIFO）：晚到的重发据此回答"重复"，绝不重复登记。
-        private void RememberResolvedCarryToken(uint token)
+        private void RememberResolvedCarryToken(uint token, int slot = 0)
         {
-            if (token == 0u || !hostCarryResolvedTokens.Add(token)) return;
-            hostCarryResolvedOrder.Add(token);
+            long key = ChestCarryKey(slot, token);
+            if (token == 0u || !hostCarryResolvedTokens.Add(key)) return;
+            hostCarryResolvedOrder.Add(key);
             while (hostCarryResolvedOrder.Count > ChestCarryResolvedTokenLimit)
             {
                 hostCarryResolvedTokens.Remove(hostCarryResolvedOrder[0]);
@@ -792,8 +839,10 @@ namespace EtgMultiplayer
         private void RememberHostCarryResolve(uint token, byte[] packet)
         {
             if (token == 0u || packet == null) return;
+            byte slot = packet[ChestCarryWire.SlotOffset];
+            long key = ChestCarryKey(slot, token);
             byte[] previous;
-            if (hostCarryResolvePackets.TryGetValue(token, out previous))
+            if (hostCarryResolvePackets.TryGetValue(key, out previous))
             {
                 uint previousToken, incomingToken;
                 List<ChestCarryWire.RemoveRecord> merged, incoming;
@@ -807,12 +856,12 @@ namespace EtgMultiplayer
                         if (merged[j].ordinal == incoming[i].ordinal) { known = true; break; }
                     if (!known) merged.Add(incoming[i]);
                 }
-                byte[] combined = ChestCarryWire.BuildRemove(token, merged);
-                if (combined != null) hostCarryResolvePackets[token] = combined;
+                byte[] combined = ChestCarryWire.BuildRemove(token, merged, slot);
+                if (combined != null) hostCarryResolvePackets[key] = combined;
                 return;
             }
-            hostCarryResolvePackets[token] = packet;
-            hostCarryResolvePacketOrder.Add(token);
+            hostCarryResolvePackets[key] = packet;
+            hostCarryResolvePacketOrder.Add(key);
             while (hostCarryResolvePacketOrder.Count > ChestCarryResolvedTokenLimit)
             {
                 hostCarryResolvePackets.Remove(hostCarryResolvePacketOrder[0]);
@@ -820,11 +869,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ResendHostCarryResolve(PeerHandle target, uint token)
+        private void ResendHostCarryResolve(PeerHandle target, uint token, int slot = 0)
         {
             byte[] packet;
-            if (!hostCarryResolvePackets.TryGetValue(token, out packet) || packet == null) return;
-            // 幂等：接收端按 (token, ordinal) 去重，重复的移除只算 `ignored`，不会重播一口箱子。
+            if (!hostCarryResolvePackets.TryGetValue(ChestCarryKey(slot, token), out packet) || packet == null) return;
+            // 幂等：接收端按 (slot, token, ordinal) 去重，重复的移除只算 ignored，不会重播一口箱子。
             chestCarryResolveResent++;
             ChestCarryLog("resolve", "CHESTCARRY: resolve re-sent token=" + token + " (announce retried)");
             SendWorldPacket(packet, target);
@@ -853,6 +902,7 @@ namespace EtgMultiplayer
                 if (SpawnCarriedChest(entry.records[i], entry.doubleTeleporters, out decision, out cell, out toBossFoyer))
                 {
                     entry.resolved[i] = true;
+                    if (entry.localItem != null) RemoveCachedChest(entry.localItem, entry.localData[i]);
                     ChestCarryWire.RemoveRecord placedEntry = new ChestCarryWire.RemoveRecord();
                     placedEntry.ordinal = (ushort)i;
                     placedEntry.x = cell.x;
@@ -885,7 +935,7 @@ namespace EtgMultiplayer
             }
             if (placed.Count > 0)
             {
-                byte[] packet = ChestCarryWire.BuildRemove(entry.token, placed);
+                byte[] packet = ChestCarryWire.BuildRemove(entry.token, placed, (byte)entry.slot);
                 if (packet != null)
                 {
                     int ends = 1 + (peers != null ? peers.Count : 0);

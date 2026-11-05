@@ -1,0 +1,635 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Reflection;
+using Dungeonator;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        public string name;
+        public static readonly List<Object> Objects = new List<Object>();
+        public static T[] FindObjectsOfType<T>() where T : Object
+        {
+            List<T> found = new List<T>();
+            foreach (Object item in Objects) if (item is T) found.Add((T)item);
+            return found.ToArray();
+        }
+        public static void Destroy(Object value, float delay)
+        {
+            GameObject target = (GameObject)value;
+            target.DestroyCalls++;
+            target.DestroyDelay = delay;
+        }
+    }
+    public class Component : Object
+    {
+        public GameObject gameObject;
+        public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+    }
+    public class GameObject : Object
+    {
+        public readonly Transform transform = new Transform();
+        public readonly List<Component> Components = new List<Component>();
+        public int DestroyCalls;
+        public float DestroyDelay;
+        public T GetComponent<T>() where T : class
+        {
+            foreach (Component component in Components) if (component is T) return component as T;
+            return null;
+        }
+    }
+    public class Transform { public Vector3 position; }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
+    }
+    public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
+    public static class Time { public static float unscaledTime; }
+    public static class Random { public static float value = 0.75f; }
+    public static class Mathf
+    {
+        public static float Min(float left, float right) { return Math.Min(left, right); }
+        public static float Max(float left, float right) { return Math.Max(left, right); }
+        public static float Pow(float value, float power) { return (float)Math.Pow(value, power); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
+    }
+}
+
+namespace HarmonyLib
+{
+    public class Harmony
+    {
+        public readonly List<MethodInfo> Prefixes = new List<MethodInfo>();
+        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
+        {
+            if (prefix != null) Prefixes.Add(prefix.Method);
+        }
+    }
+    public class HarmonyMethod
+    {
+        public MethodInfo Method;
+        public HarmonyMethod(MethodInfo method) { Method = method; }
+    }
+    public static class AccessTools
+    {
+        public static FieldInfo Field(Type type, string name) { return type.GetField(name, (BindingFlags)60); }
+        public static MethodInfo Method(Type type, string name) { return type.GetMethod(name, (BindingFlags)60); }
+        public static MethodInfo Method(Type type, string name, Type[] arguments)
+        { return type.GetMethod(name, (BindingFlags)60, null, arguments, null); }
+    }
+}
+
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
+    public static IntVector2 Zero { get { return new IntVector2(); } }
+    public static IntVector2 One { get { return new IntVector2(1, 1); } }
+    public static IntVector2 operator +(IntVector2 left, IntVector2 right) { return new IntVector2(left.x + right.x, left.y + right.y); }
+    public static IntVector2 operator *(IntVector2 value, int scale) { return new IntVector2(value.x * scale, value.y * scale); }
+}
+namespace Pathfinding { public enum CellTypes { FLOOR } }
+public delegate bool CellValidator(IntVector2 cell);
+namespace Dungeonator
+{
+    public enum CellType { FLOOR, PIT }
+    public class Cell { public CellType type; public bool isOccupied; }
+    public class RoomArea { public IntVector2 basePosition; }
+    public class RoomHandler
+    {
+        public static RoomHandler Current;
+        public readonly RoomArea area = new RoomArea();
+        public readonly List<Chest> Deregistered = new List<Chest>();
+        public Chest Selected;
+        public int Selections;
+        public bool CanPlace = true;
+        public IntVector2 Placement = new IntVector2(30, 40);
+        public object GetNearestInteractable(Vector2 position, float range, PlayerController player) { Selections++; return Selected; }
+        public void DeregisterInteractable(Chest chest) { Deregistered.Add(chest); }
+        public bool IsRegistered(Chest chest) { return !Deregistered.Contains(chest); }
+        public IntVector2? GetRandomAvailableCell(IntVector2 size, Pathfinding.CellTypes types,
+            bool canPassOccupied, CellValidator cellValidator) { return CanPlace ? new IntVector2?(Placement) : null; }
+    }
+    public class DungeonData
+    {
+        public RoomHandler Entrance;
+        private readonly Cell cell = new Cell();
+        public Cell this[IntVector2 position] { get { return cell; } }
+        public bool CheckInBoundsAndValid(IntVector2 position) { return true; }
+    }
+    public class Dungeon { public static bool IsGenerating; public DungeonData data = new DungeonData(); }
+    public static class RoomExtensions
+    {
+        public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return RoomHandler.Current; }
+    }
+}
+public enum CustomSynergyType { DOUBLE_TELEPORTERS }
+public class PlayerController
+{
+    public RoomHandler CurrentRoom;
+    public Vector2 CenterPosition;
+    public bool DoubleTeleporters;
+    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return DoubleTeleporters; }
+}
+public class GameManager
+{
+    public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
+    public PlayerController PrimaryPlayer;
+    public Dungeon Dungeon;
+    public enum LevelOverrideState { NONE, CHARACTER_PAST }
+    public LevelOverrideState CurrentLevelOverrideState;
+}
+public class Sprite { public Vector2 WorldCenter; }
+public class Animator { public void Play(string animation) {} }
+public class Chest : Component
+{
+    public bool IsOpen, pickedUp, IsLocked, IsLockBroken, m_isGlitchChest;
+    public string overrideOpenAnimName, openAnimName = "open";
+    public int Quality = 2, IconRemovals, OpenCalls;
+    public byte Flags;
+    public RoomHandler Room;
+    public Sprite sprite = new Sprite();
+    public Animator spriteAnimator = new Animator();
+    public MajorBreakable majorBreakable;
+    public Chest(RoomHandler room, float horizontal, float vertical)
+    {
+        Room = room;
+        gameObject = new GameObject();
+        gameObject.transform.position = new Vector3(horizontal, vertical, 0);
+        gameObject.Components.Add(this);
+        majorBreakable = new MajorBreakable { gameObject = gameObject };
+        gameObject.Components.Add(majorBreakable);
+        sprite.WorldCenter = gameObject.transform.position;
+    }
+    public RoomHandler GetAbsoluteParentRoom() { return Room; }
+    public void DeregisterChestOnMinimap() { IconRemovals++; }
+    public void Unlock() { IsLocked = false; }
+    public void Open(PlayerController player) { OpenCalls++; IsOpen = true; }
+}
+public class ChestTeleporterItem : Component
+{
+    private readonly List<CachedChestData> m_chestos = new List<CachedChestData>();
+    private bool m_isSpawning;
+    public PlayerController LastOwner;
+    public GameObject TeleportVFX = new GameObject();
+    public List<CachedChestData> Cache { get { return m_chestos; } }
+    public ChestTeleporterItem() { gameObject = new GameObject(); }
+    protected void DoEffect(PlayerController player) { throw new InvalidOperationException("Native DoEffect is not executed by CLR tests"); }
+    private void HandleNewFloorLoaded(PlayerController player) {}
+    public void MidGameDeserialize(List<object> data) {}
+    public static RoomHandler FindBossFoyer() { return GameManager.Instance.Dungeon.data.Entrance; }
+}
+public class CachedChestData
+{
+    public static readonly List<CachedChestData> Spawned = new List<CachedChestData>();
+    public static bool FailNextSpawn;
+    public readonly int Quality;
+    public readonly byte Flags;
+    public IntVector2 Position;
+    public CachedChestData(Chest chest) { Quality = chest.Quality; Flags = chest.Flags; }
+    public CachedChestData(string text)
+    {
+        EtgMultiplayer.ChestCarryWire.Record record;
+        if (!EtgMultiplayer.ChestCarryWire.TryParseSerialized(text, out record)) throw new FormatException(text);
+        Quality = record.quality; Flags = record.flags;
+    }
+    public string Serialize() { return EtgMultiplayer.ChestCarryWire.Serialize(Quality, Flags); }
+    public void SpawnChest(IntVector2 position)
+    {
+        if (FailNextSpawn) { FailNextSpawn = false; throw new InvalidOperationException("World spawn port unavailable"); }
+        Position = position; Spawned.Add(this);
+    }
+}
+public static class StaticReferenceManager { public static List<Chest> AllChests = new List<Chest>(); }
+public static class PickupObjectDatabase
+{
+    public static readonly ChestTeleporterItem Teleporter = new ChestTeleporterItem();
+    public static object GetById(int id) { if (id != 573) throw new ArgumentOutOfRangeException("id"); return Teleporter; }
+}
+public static class AkSoundEngine
+{
+    public static readonly List<string> Events = new List<string>();
+    public static void PostEvent(string name, GameObject target) { Events.Add(name); }
+}
+public static class SpawnManager
+{
+    public static readonly List<Vector2> VfxPositions = new List<Vector2>();
+    public static void SpawnVFX(GameObject prefab, Vector2 position, Quaternion rotation, bool ignoresPools) { VfxPositions.Add(position); }
+}
+public class MajorBreakable : Component
+{
+    public bool TemporarilyInvulnerable, IsDestroyed, usesTemporaryZeroHitPointsState;
+    public float HitPoints = 10;
+    public int BreakCalls;
+    public void ApplyDamage(float damage, Vector2 direction, bool enemy, bool explosion, bool force)
+    { if (!TemporarilyInvulnerable) HitPoints -= damage; }
+    public void Break(Vector2 direction) { BreakCalls++; IsDestroyed = true; }
+}
+public class MinorBreakable : Component
+{
+    public bool goopsOnBreak, canSpawnFairy, IsBroken;
+    public void Break() { IsBroken = true; }
+}
+public class BreakableObject : Component { public void Break() {} }
+public class BasicTrapController { public void Trigger() {} }
+public class HangingObjectController {}
+public class BreakableColumn {}
+
+namespace EtgMultiplayer
+{
+    public struct PeerHandle
+    {
+        public int Value;
+        public PeerHandle(int value) { Value = value; }
+        public bool IsValid { get { return Value >= 0; } }
+    }
+    public class Peer
+    {
+        public int assignedSlot;
+        public int loadedFloor;
+        public PeerHandle handle;
+        public TransactionLedger environmentLedger = new TransactionLedger();
+    }
+    public static class PressureDoorWire { public const byte EnvironmentKind = 8; }
+    public static class FireplaceWire { public const byte EnvironmentKind = 9; }
+    public static class KickableWire { public const byte EnvironmentKind = 10; }
+    public static class CrestDoorWire { public const byte EnvironmentKind = 11; }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int MaxPeers = 3, EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
+        private const int EnvironmentIndexCapacity = 4096, EnvironmentReplaysPerFrame = 1;
+        private const int EnvironmentReplayMaxAttempts = 8, EnvironmentReplayGiveUpLogCap = 8;
+        private const float EnvironmentReplayRetrySeconds = 0.25f, EnvironmentReplayAttemptWindowSeconds = 2f;
+        private const float EnvironmentTerminalReplayRetrySeconds = 5f;
+        private const byte MsgEnvironmentState = 0x7D, EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3;
+        private const byte EnvironmentTableSpawn = 4, EnvironmentChest = 5, EnvironmentTrap = 6, EnvironmentDragunBridge = 7;
+        private const byte EnvironmentColumn = 12, EnvironmentColumnCracked = 6, EnvironmentAlive = 0, EnvironmentBroken = 1;
+        private const byte EnvironmentSpawned = 2, EnvironmentOpened = 3, EnvironmentDamaged = 4, EnvironmentTriggered = 5;
+        private const byte EnvironmentFlipRequest = 5, EnvironmentTrapRequest = 6, EnvironmentSourceState = 1, EnvironmentSourceHostRequest = 2;
+        private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3, EnvironmentAckBusy = 4;
+        private const uint Magic = WireProtocol.Magic;
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private static EtgMultiplayerPlugin Instance;
+        private bool IsClient, hosting, sessionStarted = true, HasManualPeer = true, replayingEnvironment, replayingTrap;
+        private int hostFloorCounter = 5, myFloor = 5, environmentActorSlot;
+        private byte mySlot;
+        private uint sessionEpoch = 1;
+        private float environmentActorExpiresAt;
+        private int environmentReplaysThisFrame, environmentReplaysDeferred, environmentReplaysPendingMax;
+        private int environmentReplaysStale, environmentReplaysGaveUp, environmentReplaysGiveUpLogged, environmentColumnRegressions;
+        private int environmentRequestsApplied, environmentUnknownReplies, environmentTerminalReplies, environmentResolveBusyReplies, environmentNoWorkMissingCache;
+        private readonly Stopwatch profileClock = Stopwatch.StartNew();
+        private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
+        private readonly Dictionary<int, Component> environmentIndex = new Dictionary<int, Component>();
+        private readonly Dictionary<int, float> environmentIndexMissingUntil = new Dictionary<int, float>();
+        private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, float> pendingEnvironmentReplayAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> pendingEnvironmentReplayDeferredAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> pendingEnvironmentReplayFirstAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, int> pendingEnvironmentReplayAttempts = new Dictionary<int, int>();
+        private readonly Dictionary<int, uint> pendingEnvironmentReplayEpoch = new Dictionary<int, uint>();
+        private readonly Dictionary<int, int> pendingEnvironmentReplayFloor = new Dictionary<int, int>();
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly PeerHandle manualPeer = new PeerHandle(0);
+        private sealed class Sent { public byte[] Packet; public PeerHandle Target; }
+        private readonly List<Sent> sent = new List<Sent>();
+        private readonly RoomHandler room = new RoomHandler();
+        private readonly List<Chest> scene = new List<Chest>();
+        private readonly ChestTeleporterItem item = new ChestTeleporterItem();
+        private readonly PlayerController player;
+        private readonly GameManager manager;
+
+        private EtgMultiplayerPlugin(byte slot)
+        {
+            mySlot = slot; IsClient = slot != 0; hosting = !IsClient;
+            player = new PlayerController { CurrentRoom = room };
+            item.LastOwner = player;
+            manager = new GameManager { PrimaryPlayer = player, Dungeon = new Dungeon() };
+            manager.Dungeon.data.Entrance = room;
+            UseScene();
+        }
+        private void UseScene()
+        {
+            Instance = this; GameManager.Instance = manager; RoomHandler.Current = room;
+            StaticReferenceManager.AllChests = scene; environmentReplaysThisFrame = 0;
+            UnityEngine.Object.Objects.Clear(); UnityEngine.Object.Objects.Add(item);
+        }
+        private Chest AddChest(float horizontal, float vertical)
+        {
+            Chest chest = new Chest(room, horizontal, vertical);
+            scene.Add(chest);
+            return chest;
+        }
+        private byte[] LastPacket(byte type)
+        {
+            for (int index = sent.Count - 1; index >= 0; index--) if (sent[index].Packet[4] == type) return sent[index].Packet;
+            return null;
+        }
+        private void Receive(byte[] packet)
+        {
+            UseScene();
+            if (packet[4] == MsgEnvironmentState) HandleEnvironmentState(packet);
+            else if (packet[4] == ChestCarryWire.MsgChestCarryAck) HandleChestCarryAck(packet);
+            else if (packet[4] == ChestCarryWire.MsgChestCarryRemove) HandleChestCarryRemove(packet);
+            else throw new InvalidOperationException("Unexpected client packet");
+        }
+        private void SendWorldPacket(byte[] packet, PeerHandle target) { sent.Add(new Sent { Packet = packet, Target = target }); }
+        private void BroadcastWorldPacket(byte[] packet) { SendWorldPacket(packet, new PeerHandle(-1)); }
+        private static int EnvironmentId(byte kind, Component component) { return ComputeEnvironmentId(kind, component); }
+        private bool EnvironmentSceneReady() { return true; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private static bool IsColumnTerminalStatus(byte kind, byte status)
+        { return kind == EnvironmentColumn ? status == EnvironmentColumnCracked || status == EnvironmentBroken : status == EnvironmentBroken && kind <= EnvironmentObject; }
+        private void LogBoth(string value) {}
+        private void EnvironmentLogThrottled(string key, string value) {}
+        private static double ProfileSeconds(long ticks) { return 0; }
+        private void PerfDeferredWork(double milliseconds, string name) {}
+        private void ClearPendingEnvironmentRequestsForObject(int id) {}
+        private void HandleCrestDoorState(byte[] packet) {}
+        private void HandleKickableState(byte[] packet) {}
+        private void HandleFireplaceState(byte[] packet) {}
+        private void HandlePressureDoorState(byte[] packet) {}
+        private void TryReplayDragunBridge(EnvironmentState state) {}
+        private bool TrySpawnFoldingTable(Vector2 position) { return false; }
+        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { return false; }
+        private BasicTrapController FindTrap(int id, Vector2 position) { return null; }
+        private HangingObjectController FindHanging(int id, Vector2 position) { return null; }
+        private void CallHangingFall(HangingObjectController hanging) {}
+        private BreakableColumn FindColumn(int id, Vector2 position) { return null; }
+        private bool ReplayColumnState(BreakableColumn column, byte status) { return false; }
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte origin) { return null; }
+        private void PrepareKickableBreak(MinorBreakable minor, Vector2 position) {}
+        private void SendEnvironmentRequest(Component component, byte kind, float damage) {}
+        private void PublishBreakable(Component component, byte kind, bool destroyed, float hp)
+        { throw new InvalidOperationException("Carried chest must not publish Break"); }
+        private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint token, PeerHandle source) {}
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint token, PeerHandle source, Vector2 position) {}
+        private bool EnvironmentIndexedTerminal(Component component) { return false; }
+        private void SendEnvironmentAck(PeerHandle source, byte status, uint token, int id, float applied) {}
+
+        private static int checks, failures;
+        private static void Check(bool actual, string name)
+        {
+            checks++;
+            if (actual) return;
+            failures++;
+            Console.WriteLine("FAIL " + name);
+        }
+        private static void RetiredOnce(Chest source, string name)
+        {
+            Check(source.gameObject.DestroyCalls == 1 && source.gameObject.DestroyDelay == 0.8f, name + " schedules one native-delay retirement");
+            Check(source.IconRemovals == 1 && source.Room.Deregistered.Contains(source), name + " removes interaction and map icon");
+            Check(source.majorBreakable.TemporarilyInvulnerable, name + " retains native temporary invulnerability");
+            Check(source.OpenCalls == 0 && source.majorBreakable.BreakCalls == 0, name + " does not Open or Break");
+        }
+        private static void TestClientSource(bool ackFirst)
+        {
+            Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            Chest source = client.AddChest(10.125f, 12.1875f);
+            Chest neighbor = client.AddChest(11f, 12f);
+            client.room.Selected = source;
+            Check(!ChestCarryEffectPrefix(client.item, client.player), "network DoEffect waits for host");
+            Check(client.room.Selections == 1 && client.item.Cache.Count == 0 && source.gameObject.DestroyCalls == 0,
+                "one original selection; no cache or retirement before approval");
+            byte[] announce = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            byte slot; uint token; List<ChestCarryWire.Record> records;
+            Check(ChestCarryWire.ReadCarry(announce, out slot, out token, out records) && records[0].sourceId == EnvironmentId(EnvironmentChest, source)
+                && records[0].sourceFloor == 5 && records[0].x == 10.125f && records[0].y == 12.1875f, "source identity and fractional position stay bound to the cache token");
+            client.TickChestCarryAnnounces();
+            Check(client.pendingChestCarries.Count == 1, "pending survives before approval");
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Chest hostSource = host.AddChest(10.125f, 12.1875f);
+            host.AddChest(11, 12);
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1) };
+            peer.environmentLedger.Admit(900, TransactionLedger.Accepted);
+            host.HandleChestCarry(announce, peer);
+            Check(host.hostChestCarries.Count == 1, "unrelated environment sequence does not reject source carry");
+            RetiredOnce(hostSource, "host remote source");
+            byte[] state = host.LastPacket(MsgEnvironmentState);
+            byte[] ack = host.LastPacket(ChestCarryWire.MsgChestCarryAck);
+            Check(state != null && state[24] == EnvironmentChestCarried && state[26] == 1
+                && BitConverter.ToUInt32(state, 32) == token, "host source result carries owner and token");
+            client.Receive(ackFirst ? ack : state);
+            client.Receive(ackFirst ? state : ack);
+            RetiredOnce(source, "actor source");
+            Check(client.item.Cache.Count == 1 && client.pendingChestCarries.ContainsKey(token), "approval materializes one held cache");
+            Check(neighbor.gameObject.DestroyCalls == 0, "actor neighbor remains");
+            Check(!ChestOpenPrefix(source) && !MajorBreakPrefix(source.majorBreakable), "actor cannot reopen or break carried source");
+            EtgMultiplayerPlugin observer = new EtgMultiplayerPlugin(2);
+            Chest observerSource = observer.AddChest(10.125f, 12.1875f);
+            Chest observerNeighbor = observer.AddChest(11, 12);
+            observer.Receive(state);
+            observer.Receive(state);
+            RetiredOnce(observerSource, "observer source");
+            Check(observer.item.Cache.Count == 0 && observerNeighbor.gameObject.DestroyCalls == 0, "observer gains no owner cache or neighbor retirement");
+            host.UseScene();
+            host.HandleChestCarry(announce, peer);
+            Check(host.hostChestCarries.Count == 1 && hostSource.gameObject.DestroyCalls == 1, "duplicate source transaction neither registers nor retires twice");
+            Check(!ChestOpenPrefix(hostSource) && !MajorBreakPrefix(hostSource.majorBreakable), "host cannot reopen or break carried source");
+            MajorBreakPostfix(hostSource.majorBreakable);
+            Check(host.EnvironmentRequestAnswersWithoutWork(EnvironmentId(EnvironmentChest, hostSource), EnvironmentChest), "admission classifies carried source as terminal");
+            byte[] lateOpen = (byte[])state.Clone();
+            lateOpen[24] = EnvironmentDamaged;
+            host.scene.Remove(hostSource);
+            host.ApplyEnvironmentRequest(lateOpen, 1, 55, peer.handle);
+            Check(host.scene[0].OpenCalls == 0, "queued source open cannot substitute neighbor after removal");
+            byte[] reopened = (byte[])state.Clone();
+            reopened[24] = EnvironmentOpened;
+            Array.Copy(BitConverter.GetBytes(100u), 0, reopened, 12, 4);
+            observer.Receive(reopened);
+            Check(observer.environmentStates[EnvironmentId(EnvironmentChest, observerSource)].lastStatus == EnvironmentChestCarried,
+                "source terminal cannot regress to an opened state");
+            client.UseScene();
+            client.ClearChestCarrySources();
+            PendingChestCarry held;
+            if (client.pendingChestCarries.TryGetValue(token, out held))
+            {
+                Check(held.source == null && held.sourceId == 0 && held.records[0].sourceId == 0 && held.records[0].sourceFloor == 0,
+                    "floor clear detaches accepted source identity");
+                Check(held.chests.Count == 1 && client.item.Cache.Count == 1, "floor clear retains approved cache and token");
+            }
+            else Check(false, "approved pending remains across floor");
+        }
+        private static void TestRejectionAndNeighbor()
+        {
+            Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            Chest source = client.AddChest(10.125f, 12.1875f);
+            client.room.Selected = source;
+            ChestCarryEffectPrefix(client.item, client.player);
+            byte[] packet = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Chest neighbor = host.AddChest(10.2f, 12.1875f);
+            host.HandleChestCarry(packet, new Peer { assignedSlot = 1, handle = new PeerHandle(1) });
+            byte[] ack = host.LastPacket(ChestCarryWire.MsgChestCarryAck);
+            Check(ack[12] == ChestCarryWire.AckRejected && ack[13] == ChestCarryWire.ReasonSource, "missing exact source is rejected, including same half-cell neighbor");
+            Check(host.hostChestCarries.Count == 0 && neighbor.gameObject.DestroyCalls == 0, "source rejection does not register or retire neighbor");
+            client.Receive(ack);
+            Check(client.item.Cache.Count == 0 && source.gameObject.DestroyCalls == 0 && client.pendingChestCarries.Count == 0,
+                "rejection leaves actor source and cache unchanged");
+            client.UseScene(); ChestCarryEffectPrefix(client.item, client.player);
+            client.ClearChestCarrySources();
+            Check(client.pendingChestCarries.Count == 0 && client.item.Cache.Count == 0, "floor clear drops only unapproved source transactions");
+        }
+        private static void TestHostAndFloor()
+        {
+            Time.unscaledTime = 0; CachedChestData.Spawned.Clear();
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Chest source = host.AddChest(10.125f, 12.1875f);
+            host.room.Selected = source;
+            ChestCarryEffectPrefix(host.item, host.player);
+            RetiredOnce(source, "host local source");
+            Check(host.item.Cache.Count == 1 && host.LastPacket(MsgEnvironmentState)[26] == 0, "host local cache is held and published through source result");
+            host.TickChestCarryPlan(); Time.unscaledTime = 2; host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 0 && host.LastPacket(ChestCarryWire.MsgChestCarryRemove) == null,
+                "new carry is not placed in same-floor plan window");
+            host.hostFloorCounter = 6;
+            Peer waiting = new Peer { assignedSlot = 1, loadedFloor = 5, handle = new PeerHandle(1) };
+            host.peers.Add(waiting.handle, waiting);
+            host.ClearChestCarrySources(); host.environmentStates.Clear();
+            ChestCarryFloorPrefix(host.item);
+            Check(host.hostChestCarries.Count == 1, "floor hook does not register host held cache twice");
+            Time.unscaledTime = 4; host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 0, "placement waits for the receiving peer floor-ready signal");
+            waiting.loadedFloor = 6;
+            host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 1 && host.item.Cache.Count == 0 && host.hostChestCarries.Count == 0,
+                "next-floor placement consumes one approved host cache");
+            byte[] placed = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
+            Check(placed != null && placed[ChestCarryWire.SlotOffset] == 0, "next-floor result retains explicit owner slot");
+            EtgMultiplayerPlugin solo = new EtgMultiplayerPlugin(0);
+            solo.sessionStarted = false;
+            Check(ChestCarryEffectPrefix(solo.item, solo.player), "offline use still runs native DoEffect");
+        }
+        private static void TestDeferredSource()
+        {
+            Time.unscaledTime = 0;
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            host.room.Selected = host.AddChest(10.125f, 12.1875f);
+            ChestCarryEffectPrefix(host.item, host.player);
+            byte[] packet = host.LastPacket(MsgEnvironmentState);
+            int id = BitConverter.ToInt32(packet, 8);
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(2);
+            Chest neighbor = client.AddChest(11, 12);
+            client.Receive(packet);
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                Time.unscaledTime += 0.25f;
+                client.DrainEnvironmentReplays(2);
+            }
+            Check(client.pendingEnvironmentReplays.ContainsKey(id) && neighbor.gameObject.DestroyCalls == 0,
+                "missing terminal stays deferred beyond ordinary retry budget, never substituting neighbor");
+            Chest appeared = client.AddChest(10.125f, 12.1875f);
+            Time.unscaledTime = 30;
+            client.DrainEnvironmentReplays(2);
+            RetiredOnce(appeared, "deferred source");
+            Check(client.pendingEnvironmentReplays.Count == 0 && client.environmentStates[id].chestCarryApplied,
+                "same source appearing later completes retained terminal");
+            client.Receive(packet);
+            Check(appeared.gameObject.DestroyCalls == 1, "same revision after deferred completion does not replay effects");
+        }
+        private static void TestOwnerSlotsAndWire()
+        {
+            CachedChestData.Spawned.Clear(); Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            CachedChestData held = new CachedChestData("C|False|False|True|False");
+            client.item.Cache.Add(held);
+            client.AnnounceChestCarry(client.item, new List<CachedChestData> { held }, false);
+            uint token = client.pendingChestCarryOrder[0];
+            List<ChestCarryWire.RemoveRecord> records = new List<ChestCarryWire.RemoveRecord> {
+                new ChestCarryWire.RemoveRecord { ordinal = 0, x = 40, y = 50, quality = 2 } };
+            byte[] other = ChestCarryWire.BuildRemove(token, records, 2);
+            client.Receive(other);
+            Check(client.item.Cache.Count == 1 && client.pendingChestCarries.Count == 1, "same token from other slot does not remove owner cache");
+            byte[] own = ChestCarryWire.BuildRemove(token, records, 1);
+            CachedChestData.FailNextSpawn = true;
+            client.Receive(own);
+            Check(client.item.Cache.Count == 1 && client.pendingChestCarries.Count == 1, "failed placement retains owned cache and retry eligibility");
+            client.Receive(own);
+            client.Receive(other);
+            Check(client.item.Cache.Count == 0 && CachedChestData.Spawned.Count == 2, "slot-token-ordinal dedup keeps both owners, ignores actual duplicate");
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            host.RememberHostCarryResolve(token, other);
+            host.RememberHostCarryResolve(token, ChestCarryWire.BuildRemove(token, records, 1));
+            host.ResendHostCarryResolve(new PeerHandle(2), token, 2);
+            Check(host.LastPacket(ChestCarryWire.MsgChestCarryRemove)[5] == 2 && host.hostCarryResolvePackets.Count == 2,
+                "host resolve history also separates same token from different slots");
+            ChestCarryWire.Record sourceRecord = new ChestCarryWire.Record { quality = 2, sourceId = 100, sourceFloor = 5, x = 10.125f, y = 12.1875f };
+            byte[] wire = ChestCarryWire.BuildCarry(1, 1, new List<ChestCarryWire.Record> { sourceRecord });
+            Check(wire.Length == 31 && ChestCarryWire.ValidateCarry(wire), "19-byte source record is valid");
+            sourceRecord.sourceFloor = -1;
+            Check(!ChestCarryWire.ValidateCarry(ChestCarryWire.BuildCarry(1, 1, new List<ChestCarryWire.Record> { sourceRecord })), "negative source floor rejected at wire boundary");
+            sourceRecord.sourceFloor = 5;
+            Check(!ChestCarryWire.ValidateCarry(ChestCarryWire.BuildCarry(1, 1, new List<ChestCarryWire.Record> { sourceRecord, sourceRecord })), "one effect cannot announce multiple source entities");
+            other[5] = 4;
+            Check(!ChestCarryWire.ValidateCarryRemove(other), "invalid resolve owner rejected at wire boundary");
+        }
+        private static void TestMissedPlacementAcrossFloors()
+        {
+            Time.unscaledTime = 0; CachedChestData.Spawned.Clear();
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            CachedChestData cached = new CachedChestData("C|False|False|True|False");
+            client.item.Cache.Add(cached);
+            client.AnnounceChestCarry(client.item, new List<CachedChestData> { cached }, false);
+            uint token = client.pendingChestCarryOrder[0];
+            byte[] announce = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1), loadedFloor = 5 };
+            host.peers.Add(peer.handle, peer);
+            host.HandleChestCarry(announce, peer);
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            host.UseScene(); host.TickChestCarryPlan(); Time.unscaledTime = 2; host.TickChestCarryPlan();
+            Check(host.hostCarryResolvePackets.Count == 1 && CachedChestData.Spawned.Count == 1,
+                "cache-only restoration produces a result on its current floor");
+            client.myFloor = 6; client.ClearChestCarrySources(); client.environmentStates.Clear();
+            host.hostFloorCounter = 6; peer.loadedFloor = 6;
+            host.ClearChestCarrySources(); host.environmentStates.Clear();
+            int before = host.sent.Count;
+            host.ResendHostCarryResolve(peer.handle, token, 1);
+            Check(host.sent.Count == before && host.hostCarryResolvePackets.Count == 0 && host.hostCarryResolvedTokens.Count == 0,
+                "floor clear prevents rewrapping an old placement cell as a new-floor result");
+            client.UseScene(); Time.unscaledTime = 3; client.TickChestCarryAnnounces();
+            host.UseScene(); host.room.Placement = new IntVector2(70, 80);
+            host.HandleChestCarry(client.LastPacket(ChestCarryWire.MsgChestCarry), peer);
+            host.TickChestCarryPlan(); Time.unscaledTime = 5; host.TickChestCarryPlan();
+            byte[] replacement = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
+            uint resolvedToken; List<ChestCarryWire.RemoveRecord> placed;
+            Check(ChestCarryWire.ReadRemove(replacement, out resolvedToken, out placed) && resolvedToken == token
+                && placed[0].x == 71 && placed[0].y == 81, "missed old placement is replanned rather than replaying its old cell");
+            client.Receive(replacement);
+            Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0, "replanned placement completes the retained owner cache");
+        }
+        public static int Main()
+        {
+            TestClientSource(false);
+            TestClientSource(true);
+            TestRejectionAndNeighbor();
+            TestHostAndFloor();
+            TestDeferredSource();
+            TestOwnerSlotsAndWire();
+            TestMissedPlacementAcrossFloors();
+            Check(AkSoundEngine.Events.Count > 0 && SpawnManager.VfxPositions.Count > 0, "native event and teleport VFX ports are actually called");
+            Console.WriteLine("CHEST_SOURCE checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}
