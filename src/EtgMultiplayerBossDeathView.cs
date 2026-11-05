@@ -155,8 +155,9 @@ namespace EtgMultiplayer
         {
             SetBossDeathViewLocked(false);
             // A loading fade or a newer local camera owner must not be overwritten on cleanup.
-            if (bossDeathCamera != null && bossDeathCamera.ManualControl
-                && bossDeathCamera.OverridePosition == bossDeathAppliedPosition)
+            bool owned = bossDeathCamera != null && bossDeathCamera.ManualControl
+                && bossDeathCamera.OverridePosition == bossDeathAppliedPosition;
+            if (owned)
             {
                 bossDeathCamera.SetManualControl(bossDeathSavedManual, false);
                 bossDeathCamera.OverridePosition = bossDeathSavedPosition;
@@ -164,10 +165,18 @@ namespace EtgMultiplayer
                     bossDeathCamera.OverrideZoomScale = bossDeathSavedZoom;
                 if (bossDeathCamera.CurrentZoomScale == bossDeathAppliedCurrentZoom)
                     bossDeathCamera.CurrentZoomScale = bossDeathSavedCurrentZoom;
-                // 与上面的 acquire 行配对：退出后 manual 仍是 true 就说明这把锁没人接手了。
-                LogBoth("BOSS-DEATH-VIEW release restored=" + (bossDeathSavedManual ? 1 : 0)
-                    + " manual=" + (bossDeathCamera.ManualControl ? 1 : 0));
             }
+            // #91 独立核验指出的两件事，都靠这一行区分：
+            // ① 守卫不成立时（位置被别的持有者抢写）根本没进还原块，若把日志写在块内，
+            //    「没打印」既可能是「没走这条路径」也可能是「被抢写」，两者无法分辨；
+            // ② `acquire savedManual=1` 单独不算缺陷——最常见的情况就是 `#91` 租约自己拿着锁，
+            //    而租约释放时会正常还回去。真正要问的是**释放后 manual 是否仍为真且没人接手**。
+            // 所以这里无条件打，并带上 `owned` 与当前 `manual`：
+            //   owned=1 manual=1 → 还回了 savedManual=true，锁可能真散着（需配对看 acquire 行）
+            //   owned=0           → 守卫没进，锁归别人，`savedManual` 被丢弃（需看是谁接的手）
+            LogBoth("BOSS-DEATH-VIEW release owned=" + (owned ? 1 : 0)
+                + " restored=" + (bossDeathSavedManual ? 1 : 0)
+                + " manual=" + (bossDeathCamera != null && bossDeathCamera.ManualControl ? 1 : 0));
             if (bossDeathPixelator != null && bossDeathPixelator.fade == bossDeathAppliedFade
                 && bossDeathPixelator.FadeColor == bossDeathAppliedColor)
             {
