@@ -331,6 +331,9 @@ namespace EtgMultiplayer
             Row(0xD4, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyForm"), // #371 enemy form state
             Row(0xE1, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeRoom"),
             Row(0xE2, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAdrenaline"),
+            Row(0xE3, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeCircle"),
+            Row(0xE4, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeFriendlyFire"),
+            Row(0xDD, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgForgeHammer"),
             Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation"), // #318 完整原生排气/飞舱盖/pop 表现快照
             Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser"),   // MsgEnemyLaser
             Row(0xB1, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDaggerReticle"),   // DaggerReticleWire.Message

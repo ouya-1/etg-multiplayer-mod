@@ -4,13 +4,13 @@
 
 ## 本分支候选
 
-- refs #458 / PR462：原文档PR已补真实OnPreDodgeRoll上行、按房gain/cap、未Clamp乘积及单专属镜像源。公共安装/收发/tick/清理已接，协议166、插件0.166.0；叠加#457与#459源码，open/unmerged，不推main。
-- C1/C2已收2/3（本轮+2）：实际产品源与identity边界离线92检查、独立静态复核、最终397源全编译0错误/73警告。修正常同句柄/换句柄重连重复累计，旧92/4红例保留；[本票证据](issue458-adrenaline-semantics-20261105.md)。C3原生未验。
-- 依赖#457仍partial/0/3：动态FlameTrap/CursePot/HammerTime重建、跨端反弹PVP及CircleBurst附属特效未闭环，不宣称26类全部完成；[父候选范围](issue457-challenge-room-semantics-20261105.md)。本分支包含其104项driver/连接/Wire与独立41项Boss收尾回归。
+- refs #458 / PR462：已有真实OnPreDodgeRoll上行、按房gain/cap、未Clamp乘积及单专属镜像源。本轮正常合入#457新候选父分支，保全部公共接线，协议171、插件0.171.0；open/unmerged、不推main。
+- 原C1/C2为2/3，本轮暂无新增原生验收；92项真实源/identity回归及最终全编译将按当前171重新执行，旧92/4红例保留。[本票证据](issue458-adrenaline-semantics-20261105.md)。C3未实机。
+- 父#457新增动态Flame/Curse/Web/前三层挑战锤、Circle真实出生及链电/tell、基础反弹PVP/穿透/Blank、DemonWall静默收尾；仍partial0/3，附加命中效果及完整恢复证据不足。[父候选](issue457-challenge-room-semantics-20261105.md)记录80/67＋5mutation/190/69/46/104等有限离线结果，不当26类原生验收。
 
 ## 主线与已有边界
 
-- 最近只读核对主线 `d4f43e55`，Bosses有他人在办差异，未触碰；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
+- 最近只读核对主线 `78e6e910`，#93由他会话继续，未触碰；工作区与origin/main以实时fetch为准。最新可下载测试版仍为v0.151.0/协议151，[累计说明](RELEASE-v0.151.0.md)，本分支未部署或发行。
 - #369/#370/#371已关闭只代表原票清单内有限判据；原失败、死亡边界和残余缺口不洗绿。#318余项、#332及各Boss专题、#14全量机制与#15终验仍开放；#21/#389暂缓，具体用户任务优先。
 - 既有大厅/传输、独立探索、奖励、交互、倒地救援、重连/楼层检查点及HUD实现保留；已有代码或局部测试不是全量终验。四人真实Steam、正常难度连续全流程与全Boss像素/死亡生命周期未由本候选重新验收。
 
@@ -19,3 +19,5 @@
 开场按[NEXT_GOAL](NEXT_GOAL.md)及实时Gitea，不按旧版本或勾选数量排期。当前任务只离线实现/静态审查/私有TEMP构建，未执行游戏/Unity/Wwise，未用WINDOW，N/T不适用。
 
 只提交明确源码、测试和短文档；不改主树他人工作/AGENTS/README规则，不合并PR、不推main、不发行。旧TEMP删除拒绝不重试；本树tracked local/assets受现役prune旧SHA门阻塞，不以worktree remove绕过。冻结证据与历史通过Git原提交查阅，不恢复旧计划或复制另一套历史。
+
+本轮工作者误用458旧构建入口写一份local报告，已停用并核无部署/共享build写入记录；该结果不计合法验收，报告不入Git、不绕prune。新编译scratch/DLL由PR417自清；若TEMP源码/EXE删除被策略拒绝则原样记BLOCKED，不换方法。当前测试、失败与偏差详见专题。

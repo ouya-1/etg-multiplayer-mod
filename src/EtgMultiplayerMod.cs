@@ -44,7 +44,7 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 151），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 161），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.166.0";
+        public const string PluginVersion = "0.171.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1862,6 +1862,9 @@ namespace EtgMultiplayer
             TickNetworkRooms(dt);
             TickNetworkChallengeRooms(dt);
             TickNetworkAdrenaline(dt);
+            TickRoomChallengePlaceables();
+            TickForgeHammers();
+            TickCircleBurstChallenge();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -6488,6 +6491,9 @@ namespace EtgMultiplayer
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
             else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
+            else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
+            else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
+            else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6796,9 +6802,17 @@ namespace EtgMultiplayer
                 case EnemyFormWire.Message:
                     return EnemyFormWire.Valid(data, ProtocolRevision);
                 case ChallengeRoomWire.Message:
-                    return ChallengeRoomWire.IsValid(data);
+                    return data[5] == ChallengePlaceableWire.Kind ? ChallengePlaceableWire.Valid(data, ProtocolRevision)
+                        : ChallengeRoomWire.IsValid(data);
                 case AdrenalineWire.Message:
                     return AdrenalineWire.Valid(data, ProtocolRevision);
+                case ChallengeCircleWire.Message:
+                    return ChallengeCircleWire.IsShapeValid(data, ProtocolRevision);
+                case ChallengeFriendlyFireWire.Message:
+                    return ChallengeFriendlyFireWire.IsComplete(data, Magic, ProtocolRevision);
+                case ForgeHammerWire.Message:
+                    return data.Length >= ForgeHammerWire.Size && data[37] <= ForgeHammerWire.MaxImpactProjectiles
+                        && data.Length == ForgeHammerWire.Size + data[37] * 4;
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

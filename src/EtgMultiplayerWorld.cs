@@ -394,6 +394,9 @@ namespace EtgMultiplayer
                 || type == EnemyFormWire.Message
                 || type == ChallengeRoomWire.Message
                 || type == AdrenalineWire.Message
+                || type == ChallengeCircleWire.Message
+                || type == ChallengeFriendlyFireWire.Message
+                || type == ForgeHammerWire.Message
                 // P5-10：Magnificence 的两个包都是楼层作用域的（状态整份 / 累计量上报）。
                 // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == MsgMagnificenceState || type == MsgMagnificencePickup
@@ -715,6 +718,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgEnemyHit) HandleEnemyHit(packet, source, connection);
             else if (packet[4] == ChallengeRoomWire.Message) HandleClientRoomChallengePacket(packet, connection);
             else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
+            else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);

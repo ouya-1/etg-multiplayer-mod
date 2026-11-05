@@ -979,6 +979,7 @@ namespace EtgMultiplayer
             if (!PrepareLocalPlayerShotOwner() || !ReferenceEquals(shot.ownerLease, localPlayerShotOwner)) return;
             EndPlayerShotProduction(shot, captureFinalPosition);
             localPlayerShots.Remove(projectile);
+            ChallengeFriendlyFireVisualEnded(PlayerShotKey(shot.ownerLease.slot, shot.frame.id));
             playerShotTimer = 0f;
         }
 
@@ -1019,6 +1020,7 @@ namespace EtgMultiplayer
             if (!teammateShots.TryGetValue(key, out shot)
                 || (expected != null && !ReferenceEquals(expected, shot))) return;
             teammateShots.Remove(key);
+            ChallengeFriendlyFireVisualEnded(key);
             teammateShotsEnded++;
             DestroyPlayerShotVisual(shot);
         }
@@ -1031,6 +1033,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             TickPlayerShotProduction(dt);
             TickTeammateShots(dt);
+            TickChallengeFriendlyFire(dt);
             PlayerShotModelDiagLog();
         }
 
@@ -1570,6 +1573,7 @@ namespace EtgMultiplayer
             playerShotLifetime = new object();
             ClearPlayerShotProduction();
             teammateShots.Clear();
+            ClearChallengeFriendlyFire();
             playerShotOwners.Clear();
             // #246：会话/owner 变更后源时钟 offset 必须重新播种（前 8 包）。
             for (int i = 0; i < playerShotSourceOffset.Length; i++) playerShotSourceOffset[i].Reset();

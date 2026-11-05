@@ -14,8 +14,7 @@ namespace EtgMultiplayer
 
         private void ObserveRoomChallengeBank(ChallengeBinding binding)
         {
-            if (IsClient || (!(binding.Modifier is CircleBurstChallengeModifier)
-                && !(binding.Modifier is BreakableProjectileChallengeModifier))) return;
+            if (IsClient || !(binding.Modifier is BreakableProjectileChallengeModifier)) return;
             AIBulletBank bank = binding.Modifier.GetComponent<AIBulletBank>();
             if (bank == null) return;
             binding.Bank = bank;
@@ -95,6 +94,16 @@ namespace EtgMultiplayer
                     boss.LocalTimeScale = binding.BossTimeScale;
                 }
             }
+            if (binding.Modifier is DemonWallChallengeModifier)
+                foreach (string field in new[] { "m_sniper1", "m_sniper2" })
+                {
+                    AIActor sniper = (AIActor)AccessTools.Field(typeof(DemonWallChallengeModifier), field)
+                        .GetValue(binding.Modifier);
+                    if (sniper == null) continue;
+                    foreach (KeyValuePair<int, EnemyState> enemy in enemyStates)
+                        if (enemy.Value.actor == sniper) silentRetiredEnemyIds.Add(enemy.Key);
+                    UnityEngine.Object.Destroy(sniper.gameObject);
+                }
             foreach (KeyValuePair<AttackBehaviorGroup.AttackGroupItem, float> original in binding.AttackWeights)
                 original.Key.Probability = original.Value;
             foreach (KeyValuePair<HighPriestMergoBehavior, float> original in binding.AttackCooldowns)
