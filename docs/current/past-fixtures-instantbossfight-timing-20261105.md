@@ -90,17 +90,33 @@ decompiled/PastCameraUtility.cs:8-17
 ⇒ 「驱动玩家开枪打死 Boss」这个夹具模型对 `fs_pilot` **不成立**，
 不是参数不对、不是补几行能解决。
 
-## 六、结论
+## 六、`fs_robot` 同病（实测）
+
+`RobotPastController` 源码里没有显式的 `SetInputOverride("past")`，
+但它同样调用 `PastCameraUtility.LockConversation`（`:176` / `:203` / `:285`），
+而那个函数会设 `"past"`。实测窗口 `robot112-20261105a`：
+
+```
+gun combat hp=1200.0 distance=29.1 shots=0 hits=0 input=NoInput bodyCollide=0 vulnerable=1
+```
+
+与 `fs_pilot` 完全同形：`input=NoInput`、`shots=0`（血量更小是 1200 而不是 5200，
+但打不出去一样没用）。
+
+## 七、结论
 
 - 两套夹具**编译通过、身份正确、开场能过**（`InstantBossFight` + tick 钩子），
-  这部分是真实进展，`ROBOT` 侧同形改动也已落地。
-- 但 `fs_pilot` 的战斗模型与「输入驱动击杀」不符，**原生窗仍未通过**，
-  #108 不勾。
-- `fs_robot` 未验证是否同病（`RobotPastController` 的输入处理没读到底）。
-- 若要继续，需要换一种击杀驱动（例如原生 `HandleBossCutscene` 的推进路径），
-  那是夹具模型的重新设计，不是补几行。
+  这部分是真实进展。
+- 但**两个 Past 场景的玩家输入都被原版的过场锁禁掉**，
+  「驱动玩家开枪击杀」这个模型对它们不成立。**#108 / #112 都不勾。**
+- 这不是参数问题，也不是补几行能解决的：要判这两个 Boss 的死亡演出，
+  必须走**过场驱动的推进路径**（像 Convict 驱动泵对白那样泵整条原生协程），
+  而不是玩家战斗。那是夹具模型的重新设计。
+- 反过来说：`fs_pilot` / `fs_robot` 的「战斗期」本来就短或不存在，
+  它们的表现重心在入场与结局，这两段本轮已经能观测到。
 
-## 七、边界
+## 八、边界
 
 - 产品源码**本轮未因此改动**（同期另有一个相机租约修复 `9af68f93`，与本条无关）。
-- 本窗口由我启动，结束时已停止（`Get-Process EtG | Stop-Process`，只停自己这两个）。
+- 两个窗口都由我启动，结束时已停止（`Get-Process EtG | Stop-Process`，只停自己这两个）。
+- 夹具文件保留（编译通过、身份正确、开场可过），但**原生窗未通过**，不构成任何验收。
