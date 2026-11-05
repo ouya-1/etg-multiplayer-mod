@@ -1590,7 +1590,8 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
                 // #246：bit7 (0x80)=SOURCE_RELOCATED（仅 0x30）；其余保留位仍拒绝。单条 continue，不影响同包。
-                if (id == 0 || kind > 3 || (flags & ~(15 | 0x80)) != 0 || damage < 0f
+                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind))
+                    || (flags & ~(15 | 0x80)) != 0 || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y)) continue;
@@ -1707,6 +1708,8 @@ namespace EtgMultiplayer
 
         private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
         {
+            if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)
+            { key = default(ProjectileResourceKey); return false; }
             string guid = null;
             if (state.kind == 0) guid = ResourceGuidFor(state.owner);
             ProjectileResourceKey candidate = new ProjectileResourceKey(guid, state.template, state.kind,
@@ -1743,6 +1746,8 @@ namespace EtgMultiplayer
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
         {
+            if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)
+                return ResolveRoomChallengeProjectile(state);
             ProjectileResourceKey cacheKey;
             bool named = ResolveResourceKey(state, out cacheKey);
             Projectile cached;
@@ -1974,7 +1979,7 @@ namespace EtgMultiplayer
                     remoteProjectileIds[projectile] = state.id;
                     RememberClientReflectionProjection(projectile, state.id);
                 }
-                if (IsTrapOwner(state.owner))
+                if (IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind)
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：

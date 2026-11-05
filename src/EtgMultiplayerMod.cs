@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.165.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1860,6 +1860,7 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
             TickNetworkRooms(dt);
+            TickNetworkChallengeRooms(dt);
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -6484,6 +6485,7 @@ namespace EtgMultiplayer
             else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
+            else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -6791,6 +6793,8 @@ namespace EtgMultiplayer
                 // + 严格长度 + adapter/flags/seq 白名单。
                 case EnemyFormWire.Message:
                     return EnemyFormWire.Valid(data, ProtocolRevision);
+                case ChallengeRoomWire.Message:
+                    return ChallengeRoomWire.IsValid(data);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
