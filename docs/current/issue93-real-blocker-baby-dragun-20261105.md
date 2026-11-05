@@ -494,4 +494,25 @@ variant，其余是「相关实现/证据分层/独立验收」等公共段）�
 
 **结论**：`baby-dragun-associated` **不勾**。
 
+## 八、GO-93-P 性能判据首次逐条测量（2026-11-05）
+
+窗 `adv93-perf-20261105a`，DLL `6f4a8d0a…`（与上一窗同一候选）。量具是新增的
+`tests/measure_go93p.py`，只读日志，四条判据逐条给结论：
+
+| # | PREREG 判据 | 结果 |
+| --- | --- | --- |
+| ① | 帧率跌幅 > 20% 即不过 | **PASS**：客机 p95 19.96→21.14（+5.91%）、主机 17.64→18.93（+7.31%），方向是变慢但未超阈值 |
+| ② | `enemyStates`/`companionProxies` 退役后回落 | **UNVERIFIED**：`enemy tick` 每 300 tick 才打一行，死亡结算后剩余 tick 不足，一行都没出 |
+| ③ | 无重复 NRE / `BP93-` 刷屏（每类 ≤ 3） | **PASS**：两端 NRE=0；主机 BP93=2（`BP93-BABY` + `BP93-GOLD` 各一条，本就该各打一次）、客机 0 |
+| ④ | 弹幕数量与原生一致 | **MISSING**：`ETGM_PERF_AB` 只测 P2 弹体扫描补丁，不是 boss 弹幕计数，需另造量具 |
+
+判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
+
+顺带：本窗第三次独立复现完整生命周期
+（`advancedIntroEnded=1`、`deathClip=death`、`deathView=1`、
+客机 `clientChildrenParts=26` × `14543` 帧、`clientRetired=1`），
+两端 `problem=-`、`elapsed≈281s`。
+
+证据：`docs/current/evidence-93/go93p-perf-20261105.json`。
+
 当前进度：已勾 0/2（本轮 +0）
