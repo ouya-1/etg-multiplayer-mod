@@ -98,6 +98,7 @@ namespace EtgMultiplayer
         private bool settlementPending;
         private bool settlementFinalized;
         private bool settlementVisible;
+        private bool settlementDeathRecorded;
         // 用户 2026-09-18：**全灭之后看的是游戏自己那本结算页**，不是这张自绘面板。
         // 交棒发生在 `RequestNativeGameOver`（全灭时我们主动走 `DoGameOver`），从那一刻起这一局
         // 就不再显示自绘面板——只关显示，**结算协议本身照旧跑**（身份、校验和、逐端确认都还是
@@ -1033,6 +1034,7 @@ namespace EtgMultiplayer
             settlementPending = false;
             settlementFinalized = true;
             settlementVisible = !nativeDeathPageOwnsSettlement;
+            RecordLocalSettlementDeath();
             finalSettlementPacket = BuildSettlementPacket();
             settlementChecksum = SettlementChecksum(finalSettlementPacket);
             EndHostCheckpoint();
@@ -1182,12 +1184,24 @@ namespace EtgMultiplayer
             settlementFinalized = true;
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
+            RecordLocalSettlementDeath();
             FreezeLocalRunControls();
             SendSettlementAck();
             LogBoth("Final settlement received id=" + settlementId.ToString("N") + " revision="
                 + revision + " freezeTick=" + settlementFreezeTick + " commitCut="
                 + settlementCommitCut + " membership=" + settlementMembershipRevision
                 + " integrity=" + settlementIntegrity);
+        }
+
+        private void RecordLocalSettlementDeath()
+        {
+            if (settlementDeathRecorded || settlementReason != 1) return;
+            if (GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverrideState.NONE) return;
+            int slot = IsClient ? mySlot : 0;
+            if ((settlementConnectedMask & (1 << slot)) == 0
+                || settlementStats[slot].participantId != participantId) return;
+            GameStatsManager.Instance.RegisterStatChange(TrackedStats.NUMBER_DEATHS, 1f);
+            settlementDeathRecorded = true;
         }
 
         private void SendSettlementAck()
@@ -1478,6 +1492,7 @@ namespace EtgMultiplayer
         {
             ClearSettlementIconCache();
             settlementPending = settlementFinalized = settlementVisible = false;
+            settlementDeathRecorded = false;
             // 新一局重新允许显示（这一局是否交棒给原生页由全灭那一刻决定）。
             nativeDeathPageOwnsSettlement = false;
             settlementPortraits.Clear();
