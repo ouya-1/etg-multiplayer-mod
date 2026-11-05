@@ -1,11 +1,11 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。#492基线`cb449b38`，协议176独立候选已交[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522)；A当前38项，不从V47重做。C45项已有draft PR472/479，B/D未完成。所有主题PR保持open，不合并、关票、发行、部署或推main。
+更新：2026-11-06。#492基线`cb449b38`，协议176已交[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522)；#512仅快进自有父候选`ce33b14d`，协议178子候选待交draft。A当前38项，不从V47重做。C45项已有draft PR472/479，B/D未完成。主题PR保持open，不合并、关票、发行、部署或推main。
 
 ## 边界与事实源
 
 - 原任务禁止游戏/Steam启停、真实存档读写/复制/迁移/删除和真实Save/SetFlag/SetCharacterSpecificFlag/RegisterStatChange执行。普通CLR替身和只读程序集引用/Cecil允许，不执行游戏方法体。
-- 主树tracked dirty或EtG运行只读/Issue；每段编辑/验证/提交/推送同次重核空闲。#492独立worktree，主树不切分支、不reset/rebase/覆盖他人工作。
+- 主树tracked dirty或EtG运行只读/Issue；每段编辑/验证/提交/推送同次重核空闲。#492/#512各独立worktree，主树不切分支、不reset/rebase/覆盖他人工作。
 - 主树CodeGraph优先，独立树无索引；相关Issue正文/全部唯一评论核count，全状态Issue/PR/里程碑分页。反编译是原行为事实源，实际资源UnityPy只读；wiki raw403用Jina正文，不混续作或无正文名称。
 - 持久化统一**未验证，需实机并先备份存档**。静态/替身/编译/IL不代正常双端或磁盘验收；未用WINDOW，N/T不适用。
 
@@ -25,7 +25,7 @@
 | A10 倒地次数 | 个人 / 仅会话内临时 | PlayerController4458；Lifecycle525；#413 | 既定：救起倒地不永久+1 |
 | A11 普通最终死亡 | 个人 / 回写各自存档 | PlayerController5096；#486 PR496 | 已定待实现：2/4，22/0替身/IL10/full仅离线，Pig/Clone/Past与持久化未验 |
 | A12 Frifle普通猎杀 | 个人 / 回写各自存档 | AIActor2970/2974；MonsterHuntProgress108；#492 | 已定待实现：2/4，41/0替身、19/0只读IL、PlanOnly/full及独立静态已收；原生/持久化未验 |
-| A13 石柱/领奖 | 个人 / 回写各自存档 | StatueDeath135/139真Kali；实际35114/原3/GUID空；#512/#10 | 已定待实现：1/4，组资格各本人一次；36014/5枚世界币只原NPC领奖 |
+| A13 石柱/领奖 | 个人 / 回写各自存档 | StatueDeath135/139真Kali；实际35114/原3/GUID空；#512/#10 | 已定待实现：2/4，组资格本人原任务一次，84/0替身/29/0只读IL/full仅离线；36014/5币只原NPC领奖 |
 | A14 铁匠四材料 | 个人 / 回写各自存档 | base_forge实际FSM；348/351/349/350→50105..08；Take34/49/70；#10 | 沿原生：先取后写，四true→Spawn303→50120；世界领取/路线未验 |
 | A15 机器人电视 | 个人 / 回写各自存档 | 同FSM TestPickup409→Set51101→Take409；#10 | 沿原生：本人解锁，原先Set后Take非原子，不代实际消费/可选 |
 | A16 Ox跨局层数 | 个人 / 回写各自存档 | Dungeon458→RobotArmQuest19/107；MetaShopkeeper末写40502/01；#10/#14 | 缺证/移交：保本人5→0/Forge前置，不复制host层数；未绑Dumbwaiter不当活跃根因 |
@@ -65,11 +65,23 @@
 - r1 CLR编译失败exit1（三条缺ReliableTransactionReceiver），测试未执行；PlanOnly首次冲突参数被拒无产物，随后正确PlanOnly exit0。旧失败保留。新r2纳真实ReliableStream依赖/石柱负控：完整产品文件、Protocol/Policy在普通CLR执行41/0、compile/test exit0；native completion/transport/clock/peer owners显式替身。PlanOnly r2 exit0/390源63PNG18引用，仅输入资格。
 - 独立静态五源未发现其它实际root缺陷；full r2 exit0、390源63PNG18引用、0错误/73既有警告，编译器真实退出/drained，独占TEMP DLL保留未部署。首次只读Cecil19/0、csc/checker exit0；真实native资格/Contains→Force/原回调及候选安装/分发/清理接线已核，未执行游戏writer。先前未运行的auto-property假设修正为get_IsTransmogrified，实际IL确认，未制造假失败。S2只按这些离线条件勾选，N1/N2保持未勾；真实Harmony/任务/恢复/落盘仍未验证。
 
+## #512当前最小候选
+
+选择个人 / 回写各自存档 / 主机裁决后广播。只在真实`MonsterHuntProgress.ProcessStatuesKill` postfix观察权威调用，主机原方法保持，不再给主机写一次；客户端kind1直接调用本人原`ProcessStatuesKill`。原35114、数量3、上限、Complete/通知由原方法保持。不同/空/满host任务仍发资格，不复制任务、flags或历史进度，不重放Boss死亡/修改控制器m_level。领奖36014与5枚世界币继续#10，普通累计/清层/解锁不纳本票。
+
+- 独立树从origin/main创建，再仅快进自有已审PR522父候选`ce33b14d`；child draft以`fix/492-personal-hunt-progress`为base，父PR继续draft/open未合并。三产品源HuntProgress/Mod/Protocol共34增13删；普通和组两个真实来源共用`PublishHuntProgress`，不是通用meta engine/ledger。协议178/plugin0.178.0，避让#521在途177；不新opcode。
+- E5 `[6]`：kind0保48B/原GUID，kind1为16B/eventId/recipientBinding/无GUID。接收边界按kind精确长度分派，组不读GUID；E6仍12B、复制头后明确`[6]=0`。两kind共用同run事件号、固定事件时连接观众、已有ACK/0.35s重发，nonmatch/null任务也消费ID；同run换层保留，换wire/epoch清delivery。只消费本人的原任务，不拿ACK代原进度或落盘。
+- 04:30–04:42 EtG活动仅只读/Issue；04:46:15同次main0/EtG0后写首稿，04:48:02同次空闲只修未执行runner计数84。独立静态主路径无已证root缺陷，源码检查数不是执行。首次执行入口前遇游戏活动，四输出未创建、未运行；04:49:58再核空闲通知按每段独立fresh门执行新r1，不重跑父票已结束窗口。
+- 本票新CLR r1：完整Hunt产品文件/Protocol/Policy/ReliableStream，实际84/0、csc/test exit0；原任务完成、transport、clock和peer/session owners显式替身。覆盖四空GUID不产事件、真实group source、本人不同/空/满/3组原限、普通/组共用事件号、ACK归零、重传/晚加入/换绑定、新run与kind/长度/旧revision负控。不执行游戏writer，不把手算模型当产品行为。
+- PlanOnly r1 exit0：390源/63PNG/18引用，仅输入资格；full r1 exit0、0错误/73既有警告，compiler真实EXITED/drained，唯一私有候选保留未部署。首次只读Cecil r1实际29/0、csc/checker exit0；原35114/上限/Complete、真实Kali/m_level/单次源调用及候选两postfix、本人ProcessStatuesKill/普通Contains→Force/安装/分发/清理已核，只读安装模块和候选，不执行任何游戏方法体。
+
+S2仅按上述离线条件勾为2/4（本轮+1），N1/N2保持未勾；真实Unity/Harmony、正常组完成、双端任务、落盘与恢复均未验证，需实机并先备份存档。未用WINDOW，N/T不适用。
+
 ## 其它A候选与专项缺证
 
 #494产品`a14cd630`、文档tip`0a4d180b`、[draft PR514](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/514)已同步open，2/4。本人续局免再5/7选角费，两源13增/5删；原unlock/新费用保持。替身21/0、只读IL14/full及独立已收不重跑；IL包装读缺compile.log返回1仍保留。主机成功快照覆盖临时fee，不能称所有旧恢复都永久双扣；普通client落盘未验。
 
-#480 draft PR482/2/4（协议173）保43/0替身/IL21/full，结构/持久化BLOCKED；#486 draft PR496/2/4保22/0替身/IL10/full，Pig/Clone/Past及旧补正失败不改写。#504/#505/#506/#508/#512/#515均1/4只静态，无产品/测试/PR。A14–17/24/34真实NPC服务已落#10，纯同步不另票、不复制host任务。
+#480 draft PR482/2/4（协议173）保43/0替身/IL21/full，结构/持久化BLOCKED；#486 draft PR496/2/4保22/0替身/IL10/full，Pig/Clone/Past及旧补正失败不改写。#504/#505/#506/#508/#515均1/4只静态，无产品/测试/PR。A14–17/24/34真实NPC服务已落#10，纯同步不另票、不复制host任务。
 
 Master三账分开：1376无伤flags有NONE门；1439 Master资格无该门，但1397排Past/Hell/Rat，还依非Chest且RewardPedestal/未给Master。1486永久stat与1487 run在生成时写；PlayerDamaged4263只本端置房级受伤，src未维护该字段。产品个人拾取1087只增run，setter982到5授Lead God；恢复赋值/Robot护甲/passive flag不代永久stat。wiki明确不必拾取，跨端无伤与账号资格保缺证，不私授或删已有补记。
 
@@ -77,6 +89,8 @@ Key实际67/Chance-1，Springheel原>14与wiki15一致；Cheese127先Force、130
 
 ## 交付与清理
 
-#492当前2/4（本轮+1），S2为最小候选/离线审查；十明确路径提交`0ab868cd`经index/提交安全检查，只推主题，远端tip一致，draft PR522已回读open/未合并与十路径。41/0、19/0、PlanOnly/full与独立静态不代实机；禁止main/合并/关票/Release。#494主题亦已同步，无待推产品，不提供main同步保证；总A–D未完成。
+#512当前2/4（本轮+1），S2仅离线，八明确路径待安全提交、只推主题、以PR522主题为base开放child draft；不向main推送，不合并/关票/Release。#492/#494主题已同步，旧验收/失败不重跑或改写，不提供main同步保证；总A–D未完成。
 
 本票输出事前限定TEMP `etgm-492-p176-20261106-0145-*r1` 与 `0400-*r2`；旧失败轻量结果、当前候选/最小证据保留，编译scratch由现役#414工具清。收尾六个实际输出根核绝对路径/祖先、重解析点0、本用户owner/活跃消费者0；test EXE/Cecil副本可退役但既有TEMP删除保护拒绝不换法重试，历史local现役ApprovePlanSha256门BLOCKED，不用worktree remove递归旁路。不统计回收量/hash，不碰正式插件、资源、存档配置或.codegraph。
+
+#512新四输出根事前限定TEMP `etgm-512-p178-20261106-0448-tests-r1/plan-r1/compile-r1/il-r1`（各独立目录）；保最小结果和唯一私有候选，Plan/full compile scratch由现役工具清。本票新输入/消费者与祖先/重解析点/所有权收尾只读核；既有TEMP保护拒绝不换法续删，worktree历史tracked local仍受已取消hash门阻断，不用worktree remove绕过。清理不改变离线/原生判定。
