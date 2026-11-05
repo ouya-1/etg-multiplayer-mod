@@ -30,7 +30,7 @@
 - #494 draft PR514/2/4本人续局免再5/7费；#480 draft PR482/173/2/4原槽、#486 draft PR496/2/4本人终局。旧证据/失败保留，持久化未验。
 - #506 [draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)已同步/179/2/4，真实session IncrementStat后观察，E7/E8专用run事件不混猎杀/历史AddStats；48/0替身、18/0只读IL/PlanOnly/full及独立静态仅离线。
 - #504 draft PR530/180/2/4原22Boss旗、#505 child PR532/182/2/4本人枪龙三位已同步；52/17与73/20替身/只读IL/full仅离线，181撞号已避让不改旧结果。
-- #508基于PR528自有父的183子候选：E7明确20B追加stat，只ENEMIES+14清层原1；97/0替身、22/0只读IL/full及独立静态仅离线，2/4（+1），待交draft，不重放FloorCleared。
+- #508 [draft PR535](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/535)已同步/183/2/4，base为PR528主题：E7明确20B/有限stat，不重放FloorCleared；97/0替身、22/0只读IL/full与独立静态仅离线。
 - #515仅1/4静态；Master三账/COMPLETION_TIME缺证，TIME_PLAYED沿本人原生。全部未验证，需实机并先备份存档；未用WINDOW，清理BLOCKED不绕过。
 
 ## 整体仍需验收
