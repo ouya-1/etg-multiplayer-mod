@@ -34,7 +34,8 @@ refs #457；原文档候选 `6c0a4a0a`，已叠加#459个人揭示实现。当�
 - 独立测试工作者补并执行 `tests/test_challenge_boss_lifecycle.ps1`：5场景/41检查通过，实际提取Start/Stop/Crown/清理四个产品方法，原生生命周期为stub。结果 `%TEMP%/etgm-457-challenge-boss-lifecycle-781e7d50d14044f6a8c2c7d13218a892/result.json`；首次夹具静态调用实例方法的编译失败保留。
 - 独立静态审查指出槽位复用会继承旧owner水位；在现役RemoveRemotePlayer边界清该槽profile/OwnerEvents。另移除“任一房Suppress就抑制全场”的OR，保根级原抑制；新离线两轮红例退出1，修后104全绿，不为此增加新身份/epoch或全房ForceStop。
 - Cecil只读当前游戏IL：原生普通/Boss Instantiate位置2个、3种Start迭代器owner字段匹配；不调用游戏方法体。
-- mode/收尾修订后已重新先PlanOnly、再PR417私有全构建：395源、0错误/73警告，结果 `%TEMP%/etgm457-lifecycle-build-fd5c6cf6f6474eb19236140615a66d71/result.json`。工具自清scratch/DLL；首轮Infinilich大小写编译失败保留。
+- 最终作用域/连接清理修订后重新先PlanOnly、再PR417私有全构建：395源、0错误/73警告，结果 `%TEMP%/etgm457-review-final-build-077fb6792844468cb4d300dd5999acd5/result.json`。工具自清scratch/DLL；首轮Infinilich大小写编译失败保留。
+- 静态审查中“Lich仍调用根ForceStop/保留组永不重建”的两点已被真实controller/iterator绑定链反驳，审查者撤回：Lich三个控制器会取本房manager，后续EnteredCombat移除旧组。没有因此增加错误的全房销毁或新防护。
 - opcode可达性已通过；旧checker另有既存0xD6 BossDialogue未登记的policy失败，未顺手修改无关条款。
 
 ## 6. 协议与恢复边界
