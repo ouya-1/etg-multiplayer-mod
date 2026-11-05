@@ -28,7 +28,7 @@
 - A38项（既定9/沿原生10/待实现10/缺证8/NO_SAMPLE1），不是全部成就/stat穷举；C45项已有draft PR472/479，B/D未完成。[A专题](content-ownership-a-20261105.md)。
 - #492 draft PR522/176/2/4、#512 draft PR525/178/2/4已同步，普通/组资格按本人任务，41/0与84/0替身、19/0与29/0只读IL/full仅离线；不重跑旧窗口。
 - #494 draft PR514/2/4本人续局免再5/7费；#480 draft PR482/173/2/4原槽、#486 draft PR496/2/4本人终局。旧证据/失败保留，持久化未验。
-- #506独立179候选，真实session IncrementStat后才观察，E7/E8专用run事件，不混猎杀/历史AddStats；48/0替身、18/0只读IL、PlanOnly/full与独立静态已收，2/4（+1），待安全交draft。
+- #506 [draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)已同步/179/2/4，真实session IncrementStat后观察，E7/E8专用run事件不混猎杀/历史AddStats；48/0替身、18/0只读IL/PlanOnly/full及独立静态仅离线。
 - #504/#505/#508/#515均1/4仅静态，Master三账/COMPLETION_TIME缺证，TIME_PLAYED沿本人原生。全部未验证，需实机并先备份存档；未用WINDOW，清理BLOCKED不绕过。
 
 ## 整体仍需验收

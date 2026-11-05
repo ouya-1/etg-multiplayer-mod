@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线/本票基线`cb449b38`；#506从origin/main建独立`etgm-506-audit`，不合并自有或他人PR。#492 draft PR522、#512 draft PR525、#494 draft PR514仍open未合并，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线/本票基线`cb449b38`；#506独立`etgm-506-audit`已交[draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)，不合并自有或他人PR。#492 draft PR522、#512 draft PR525、#494 draft PR514仍open未合并，不从V47重做。
 
 ## 边界
 
@@ -66,7 +66,7 @@
 - 新源绑定CLR r1使用完整产品/Protocol/Policy/ReliableStream、真实工具Harmony仅Patch显式GSM/GameStats/FakeEnemy替身，不引用或执行游戏程序集。实际48/0、csc/test exit0；原session/finite、Increment后观察/后续回调顺序、AddStats负控、本人不同旧累计原+1、dedup/audience/ACK均按替身执行。FakeEnemy资格只是模型，真实资格另用Cecil，不当正常击杀/存档证据。
 - 独立执行05:19:48 CLR、05:19:55 PlanOnly、05:21:10 full、05:22:28 IL各段fresh main0/EtG0。PlanOnly exit0、390源63PNG18引用仅输入资格；full exit0、0错误73既有警告，compiler自然EXITED/drained，唯一TEMP候选保留未部署。首次只读Cecil r1实际18/0、csc/checker exit0，原source/session门/AddStats/真实奖励链与候选observer/本人原+1/安装/分发/清理/179版本已核，不执行游戏方法体。独立静态与命令执行职责分开，不以通过数量代原生。
 
-本票事前输出限定TEMP `etgm-506-p179-20261106-0519-tests-r1`、`plan-r1`、`compile-r1`、`il-r1`（四实际独立根），旧猎杀窗口不重跑。S2只按离线判据勾，当前2/4（本轮+1），N1/N2未勾；十明确路径待安全提交/主题推送/draft。真实session、Unity/Harmony/平台、正常双端/退出/恢复/落盘均未验证，需实机并先备份存档；未用WINDOW，N/T不适用。
+本票事前输出限定TEMP `etgm-506-p179-20261106-0519-tests-r1`、`plan-r1`、`compile-r1`、`il-r1`（四实际独立根），旧猎杀窗口不重跑。S2只按离线判据勾，当前2/4（本轮+1），N1/N2未勾；十明确路径已安全提交并只推主题、draft PR528开放。真实session、Unity/Harmony/平台、正常双端/退出/恢复/落盘均未验证，需实机并先备份存档；未用WINDOW，N/T不适用。
 
 ## 已交A候选与剩余缺证
 
@@ -80,6 +80,6 @@
 
 ## 交付与清理
 
-五产品源/三测试/两当前文档为本票十明确路径集，离线证据已收，待安全检查后只推主题、开放draft。主树HEAD/origin/main仍cb449b38，不提供main/后台同步保证，不合并/关票/发行；总A–D未完成。
+五产品源共167增5删，三测试/两当前文档为十明确路径集。05:30:20暂存、05:30:37提交、05:30:52推送均同次fresh main0/EtG0；index/待推提交安全通过，产品`890085ff`只推主题且远端tip一致。05:31:23再核空闲开放draft PR528，以main为base，回读draft/open/未合并与十路径；两文档补链接另作安全主题提交。主树HEAD/origin/main仍cb449b38，不提供main/后台同步保证，不合并/关票/发行；总A–D未完成。
 
-Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果。旧TEMP删除保护拒绝不换法续删；自有worktree历史tracked local会materialize，现役旧ApprovePlanSha256门BLOCKED，不用worktree remove绕过。新输出收尾核绝对路径/祖先/重解析点/owner/真实消费者，保当前输入，不统计回收量/hash，不碰正式插件/资源/存档配置/.codegraph，清理不改变功能判定。
+Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果。05:25:04新四根只读核全部绝对路径/祖先/子项reparse0、同用户owner、活跃消费者0。CLR EXE/Harmony四工具DLL/IL EXE/Cecil副本可退役，但旧TEMP保护拒绝不换法续删；自有worktree历史tracked local已materialize，旧ApprovePlanSha256门BLOCKED，不用remove绕过。不统计回收量/hash，不碰正式插件/资源/存档配置/.codegraph，清理不改变功能判定。
