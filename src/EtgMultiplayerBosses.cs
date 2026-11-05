@@ -1667,10 +1667,20 @@ namespace EtgMultiplayer
             }
             if (!bossCameraLeaseApplied) return;
             bossCameraLeaseApplied = false;
-            // 只在值仍是自己写的那一份时才还——与 `EtgMultiplayerBossDeathView.ClearBossDeathView`
-            // 对同一把锁的既有做法同形（它比对 `OverridePosition == bossDeathAppliedPosition`）。
-            // `TickBossDeathView` 排在本函数之后，Boss 死亡演出会在我们写完之后接管同一把锁；
-            // 无条件还就会把别人的机位覆盖掉、并让它的清理判据认不出自己，把镜头永久留成手动。
+            // 入场接管期间不还锁。
+            //
+            // `want` 里有 `!clientBossIntro`，但那是「我该不该持有」的判据，不是「这把锁现在归谁」。
+            // `BeginClientBossIntro`（本文件 `:1546`）会自己 `SetManualControl(true)` 并把机位写到
+            // `:832`——与租约在 `:1663` 写的是**同一个表达式、同一份主机读数**
+            // （`running.camera.ToVector3ZUp(-10f)`）。所以入场拿到锁的下一帧，`want` 因
+            // `!clientBossIntro` 变假走到这里，而位置恰好相等 ⇒ 旧代码会把入场刚拿到的锁还回去
+            // （`SetManualControl(false)` + `StartTrackingPlayer()`）；`Begin` 开头的
+            // `if (clientBossIntro) return;` 让它无法重取，整段入场演出镜头都在跟玩家。
+            //
+            // 入场自己的 `EndClientBossIntro`（`:1612-1617`）负责还锁，所以这里只需清掉本端状态。
+            // 位置判据保留：锁已被死亡演出之类改过时同样不该动（与
+            // `EtgMultiplayerBossDeathView.ClearBossDeathView` 的 `OverridePosition == applied` 同形）。
+            if (clientBossIntro) return;
             if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
             {
                 camera.OverridePosition = bossCameraLeaseSavedPosition;
@@ -1763,7 +1773,9 @@ namespace EtgMultiplayer
             {
                 CameraController camera = GameManager.Instance.MainCameraController;
                 bossCameraLeaseApplied = false;
-                if (camera.OverridePosition == bossCameraLeaseAppliedPosition)
+                // 与 `TickBossCameraLease` 的释放同一条规矩：入场期间锁归 `BeginClientBossIntro`，
+                // 它自己的 `EndClientBossIntro` 会还；这里不能替它还。
+                if (!clientBossIntro && camera.OverridePosition == bossCameraLeaseAppliedPosition)
                 {
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)
