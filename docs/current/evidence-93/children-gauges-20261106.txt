@@ -1,0 +1,50 @@
+##### go93-armsteps-native-b role=A
+ADVDRAGUN-HOST phase=fight advanced=0 convertedBaby=0
+ADVDRAGUN-HOST phase=fight advanced=0 convertedBaby=1
+ADVDRAGUN-HOST phase=fight advanced=1 clip= alive=1 crack=1.00
+ADVDRAGUN-HOST phase=fight advanced=1 clip=body_idle alive=1 crack=1.00
+ADVDRAGUN-ARMSTEP LeftHand:lefthand_idle>RightHand:righthand_idle>head:head_idle
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right>head:death_head_left
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_right
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_left
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_right
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_left
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_right
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_left
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_right
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_left
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_right
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_left
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head
+ADVDRAGUN-ARMSTEP LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_explode
+ADVDRAGUN-N1 normalBodySeen=1 convertedBaby=1 advancedClip=body_idle samples=22117
+ADVDRAGUN-N2 advancedSeen=1 oldBodyGone=1 crackChar=1.00 crackAmount=1.00 advancedIntroEnded=1
+ADVDRAGUN-N3 advancedDeathPresent=1 advancedAlive=0 deathClip=death_body_head_explode deathView=1
+ADVDRAGUN-N4 advancedRetired=1 clientSeen=0 clientBodyOnFrames=0 clientChildrenParts=0
+ADVDRAGUN-N5 clientBodySeen=0 clientRetired=0 hostSeen=1
+ADVDRAGUN-CHILDREN introDummy=3/3 oldBodyParts=30 clientIntroDummy=0/0 clientNormalParts=0 clientAdvancedSeen=0 clientNormalDropped=0 armClips=LeftHand:death_hand_left_explode>RightHand:death_hand_right_explode>head:death_head_explode armSteps=14
+ADVDRAGUN-RESULT samples=22117 hostSeen=1 clientSeen=0 projectiles=0 projectilesMax=378 introSeen=1 introStart=7510 introEnd=9988 clientPhases=0
+[product] BOSS-INTRO-MATERIAL id=35 sprite=9 phase=0 flags=89 height=0.3 visible=1 boss=枪龙
+[product] BOSS-INTRO-MATERIAL id=85 sprite=129 phase=2 flags=91 height=0 visible=1 boss=枪龙
+[product] final introMat:290/2/introMatMiss:0/0/introNoMat:0/0/introBad:0  introOn=1 x0
+
+##### go93-armsteps-native-b role=B
+ADVDRAGUN-CLIENT phase=fight body=0 parts=0 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=2 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=26 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=1 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=26 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=3 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=26 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=1 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=26 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=1 intros=1
+ADVDRAGUN-CLIENT phase=fight body=1 parts=26 intros=1
+ADVDRAGUN-N1 normalBodySeen=0 convertedBaby=0 advancedClip=MISSING(field-absent) samples=21870
+ADVDRAGUN-N2 advancedSeen=0 oldBodyGone=0 crackChar=MISSING(field-absent) crackAmount=MISSING(field-absent) advancedIntroEnded=0
+ADVDRAGUN-N3 advancedDeathPresent=0 advancedAlive=0 deathClip=MISSING(field-absent) deathView=0
+ADVDRAGUN-N4 advancedRetired=0 clientSeen=1 clientBodyOnFrames=15378 clientChildrenParts=26
+ADVDRAGUN-N5 clientBodySeen=1 clientRetired=1 hostSeen=0
+ADVDRAGUN-CHILDREN introDummy=0/0 oldBodyParts=0 clientIntroDummy=3/3 clientNormalParts=29 clientAdvancedSeen=1 clientNormalDropped=1 armClips=MISSING(field-absent) armSteps=0
+ADVDRAGUN-RESULT samples=21870 hostSeen=0 clientSeen=1 projectiles=0 projectilesMax=377 introSeen=1 introStart=6543 introEnd=8202 clientPhases=4
+[product] final introMat:0/0/introMatMiss:0/0/introNoMat:0/0/introBad:0  introOn=1 x29
