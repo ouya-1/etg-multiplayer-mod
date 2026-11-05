@@ -2012,6 +2012,7 @@ namespace EtgMultiplayer
                 projectile.baseData.range = 10000f;
                 projectile.baseData.speed = state.velocity.magnitude;
                 projectile.collidesWithPlayer = (state.flags & 2) != 0;
+                ApplyBelloProjectileOwner(state);
                 projectile.collidesWithEnemies = false;
                 projectile.collidesWithProjectiles = false;
                 WatchProjectile(projectile);
