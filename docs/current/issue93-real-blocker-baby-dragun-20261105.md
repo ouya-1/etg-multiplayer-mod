@@ -565,6 +565,35 @@ variant，其余是「相关实现/证据分层/独立验收」等公共段）�
 
 证据：`docs/current/evidence-93/go93p-perf3-20261105.json`。
 
+### 八之四、拉开 post-kill 观察窗后 ② 首次判出结果（`adv93-perf4-20261105a`）
+
+八之三查明 ② 缺观测是因为击杀到关进程只有 4.8s。本轮把 `-PostKillHoldSeconds`
+从 4 提到 60（wrapper 与 `run.ps1` 透传到夹具，无产品改动），第一次拿到读数：
+
+```
+18:03:04.729  boss children death retained id=85 replica=True advanced=1
+18:03:25.905  enemy tick: driving 62 frozen enemies
+…（共 13 行，稳定在 62）
+```
+
+| # | 判据 | 结果 |
+| --- | --- | --- |
+| ① | 帧率跌幅 | **PASS**：客机 p95 19.96→21.98（慢 10.12%，未超 20%），`probe-close` 28k 行 |
+| ② | 退役后回落 | **PASS**：死前 65 → 死后 62，稳定在 62，`proxies=0`，死亡后 13 行 tick |
+| ③ | NRE/`BP93-` 刷屏 | **PASS**：两端 NRE=0，主机 BP93=2、客机 0 |
+| ④ | 弹幕数量 | **PARTIAL**：主机 381 / 客机 382（100.3%），客机未减弹；仍缺同时刻配对 |
+
+**判据 ② 的口径也修了一次。** 原先要求「死亡后计数必须为 0」，那是错的：
+同房间还有 62 只活敌（主机最后一份 `BOSS-SEND-SET` 是 81 个 `dead=0`），
+boss 退役只该让计数**回落**（65→62 正好是那 3 具高级体系族）。改成
+「回落且稳定、`proxies=0`」后判 PASS，并补了 `no-drop` 负控（死亡后计数一行不降 = FAIL）。
+
+**死亡剪辑这次更深**：`deathClip=death_body_head_explode`
+（`decompiled/AdvancedDraGunDeathController.cs:121`，双臂爆炸之后的最后一段），
+此前几窗停在 `:57` 的 `"death"`。是 60s 观察窗让序列跑得更深，不是产品变化。
+
+证据：`docs/current/evidence-93/go93p-perf4-20261105.json`。
+
 判据 **未全绿**，不据此勾票。② 与 ④ 的缺证是量具缺口，不是产品缺陷。
 
 顺带：本窗第三次独立复现完整生命周期

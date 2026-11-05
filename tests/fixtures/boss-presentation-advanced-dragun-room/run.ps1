@@ -5,6 +5,9 @@ param(
     [ValidateRange(30,1800)][int]$Seconds = 600,
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
+    # #93 GO-93-P ②：击杀后的观察窗必须 ≥300 tick 才能让 `enemy tick` 打出下一个点，
+    # 否则「计数降到 0」这个待判状态永远没有观测（4.8s 窗口实测两个计数器都没到打印点）。
+    [ValidateRange(1,900)][int]$PostKillHoldSeconds = 4,
     # Declared to keep the -Argv flag and param set consistent; route.json auto-discovery remains authoritative.
     [string]$RoutePlan = '',
     [switch]$LaunchGame, [switch]$ObserveOnly
@@ -43,6 +46,7 @@ $arguments = [ordered]@{
     # Never bind this to targetFloor; floor-1 bosses would fail ValidateRange(2,5).
     FloorCount = 2
     TimeoutSeconds = $TimeoutSeconds
+    BossPresentationFixturePostKillHoldSeconds = $PostKillHoldSeconds
 }
 if ($null -ne $config.PSObject.Properties['seed'] -and [int]$config.seed -gt 0) { $arguments.Seed = [int]$config.seed }
 $env:ETGM_BOSS_PRESENTATION_OBSERVE_ONLY = if ($ObserveOnly) { "1" } else { "0" }

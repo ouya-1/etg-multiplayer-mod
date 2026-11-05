@@ -20,6 +20,11 @@ param(
     [ValidateRange(1,5)][int]$Repeats = 2,
     [ValidateRange(120,1800)][int]$TimeoutSeconds = 1200,
     [ValidateRange(60,1800)][int]$BudgetSeconds = 1200,
+    # #93 GO-93-P ②：击杀后观察窗。默认 4s 太短——`enemy tick` 每 300 tick 才打一行、
+    # `snap rx` 每 50 包才打一行，4s 内两个都到不了下一个打印点，于是「计数降到 0」
+    # 这个待判状态没有任何观测（实测 adv93-perf3 死到关进程只有 4.8s）。
+    # 判 GO-93-P ② 时传 60。
+    [ValidateRange(1,900)][int]$PostKillHoldSeconds = 4,
     [switch]$CompileOnly,
     [switch]$ValidateOnly,
     [switch]$LaunchGame
@@ -146,7 +151,8 @@ try {
             $perTimeout = [math]::Min($TimeoutSeconds, $remaining - 60)
             if ($perTimeout -lt 60) { $result.status = 'PARTIAL(budget-truncated)'; break }
             $cycleOut = Join-Path $outRoot ('native-r' + $cycle)
-            $runArgs = @{ ProductPath = $productPath; Out = $cycleOut; Seconds = $Seconds; TimeoutSeconds = $perTimeout; CameraView = 'room'; LaunchGame = $true }
+            $runArgs = @{ ProductPath = $productPath; Out = $cycleOut; Seconds = $Seconds; TimeoutSeconds = $perTimeout; CameraView = 'room'; LaunchGame = $true
+                PostKillHoldSeconds = $PostKillHoldSeconds }
             $fixtureExit = Invoke-Child -ScriptPath $fixtureRun -Arguments $runArgs -Label ('native-r' + $cycle) -GuardSeconds ($perTimeout + 120)
             $result.repeatsRun = $cycle
             $cycleResult = [ordered]@{ cycle = $cycle; out = $cycleOut; fixtureExit = $fixtureExit; roles = @() }

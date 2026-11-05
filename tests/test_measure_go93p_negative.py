@@ -91,6 +91,25 @@ def case_reaped_only(root):
     return root
 
 
+def case_no_drop(root):
+    """死亡后计数一行都没回落 —— 这是真泄漏，必须判 FAIL 而不是 PASS。"""
+    for role in ("A", "B"):
+        d = os.path.join(root, role)
+        os.makedirs(os.path.join(d, "BepInEx", "plugins", "etgm_logs"), exist_ok=True)
+        write(os.path.join(d, "player.log"), "no exceptions here\n")
+        write(os.path.join(d, "frame-times.tsv"),
+              "seconds\tdeltaMs\tframe\tloading\n1.0\t8.0\t1\tFalse\n")
+        write(os.path.join(d, "frame-times-status.json"),
+              json.dumps({"enabled": True, "rows": 1, "closeReason": "probe-close"}))
+        write(os.path.join(d, "BepInEx", "plugins", "etgm_logs", "etgm_pid1.log"),
+              "enemy tick: driving 65 frozen enemies\n"
+              "boss children death retained id=87 replica=True advanced=1\n"
+              "COMPANION: local=0 proxies=0 sent=0\n"
+              "enemy tick: driving 65 frozen enemies\n"
+              "enemy tick: driving 65 frozen enemies\n")
+    return root
+
+
 def case_clean(root):
     """正控：两端日志齐全、死亡后两个计数器都读到 0。这一例应当允许 PASS。"""
     for role in ("A", "B"):
@@ -102,8 +121,10 @@ def case_clean(root):
         write(os.path.join(d, "frame-times-status.json"),
               json.dumps({"enabled": True, "rows": 2, "closeReason": "probe-close"}))
         write(os.path.join(d, "BepInEx", "plugins", "etgm_logs", "etgm_pid1.log"),
+              "enemy tick: driving 65 frozen enemies\n"
               "boss children death retained id=87 replica=True advanced=1\n"
-              "enemy tick: driving 0 frozen enemies\n"
+              "enemy tick: driving 62 frozen enemies\n"
+              "enemy tick: driving 62 frozen enemies\n"
               "COMPANION: local=0 proxies=0 sent=0\n")
     return root
 
@@ -117,6 +138,8 @@ def main():
             ("no-client", case_no_client, {"criterion3_logFlood": ["UNVERIFIED"]}),
             ("truncated-frames", case_truncated_frames, {"criterion1_frameDrop": ["UNVERIFIED"]}),
             ("reaped-only", case_reaped_only, {"criterion2_leaks": ["UNVERIFIED"]}),
+            # 死亡后计数一行都没回落 = 真泄漏，必须 FAIL。判 PASS 就是假通过。
+            ("no-drop", case_no_drop, {"criterion2_leaks": ["FAIL"]}),
             ("clean", case_clean, {"criterion2_leaks": ["PASS"], "criterion3_logFlood": ["PASS"]}),
         ]
         for name, build, checks in scenarios:
@@ -130,16 +153,19 @@ def main():
             for key, allowed in checks.items():
                 if not expect(name, result, key, allowed):
                     ok = False
-        # 正控反向：clean 窗口的 ② 必须真的读到 0，而不是靠"读不到"蒙混
+        # 正控反向：clean 窗口的 ② 必须真的读出「回落 + proxies=0」，
+        # 而不是靠"读不到"蒙混。
         clean_result, _ = run(SCRIPT, os.path.join(base, "clean"))
         after = (clean_result or {}).get("criterion2_leaks") or {}
-        if after.get("enemyStatesAfterDeath") != 0 or after.get("companionProxiesAfterDeath") != 0:
-            print("FAIL clean: ② 应读到两个 0，实际 "
-                  + repr(after.get("enemyStatesAfterDeath")) + "/"
-                  + repr(after.get("companionProxiesAfterDeath")))
+        before = after.get("enemyStatesBeforeDeath")
+        dropped = after.get("enemyStatesAfterDeath")
+        proxies = after.get("companionProxiesAfterDeath")
+        if before is None or dropped is None or dropped >= before or proxies != 0:
+            print("FAIL clean: ② 应读到 65→62 且 proxies=0，实际 "
+                  + repr(before) + "→" + repr(dropped) + " proxies=" + repr(proxies))
             ok = False
         else:
-            print("PASS clean: ② 读到 enemyStates=0 proxies=0")
+            print("PASS clean: ② 读到 enemyStates " + str(before) + "→" + str(dropped) + " proxies=0")
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print("NEGATIVE-CONTROLS " + ("PASS" if ok else "FAIL"))

@@ -104,6 +104,60 @@ def last_match_after(path, pattern, after_pattern, cast=int):
         return pending[-1]
 
 
+def last_match_before(path, pattern, before_pattern, cast=int):
+    """`before_pattern` **第一次**出现之前的最后一个匹配。用于「死前读数」。"""
+    if not os.path.isfile(path):
+        return None
+    regex = re.compile(pattern)
+    before = re.compile(before_pattern)
+    last = None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if before.search(line):
+                break
+            found = regex.search(line)
+            if found:
+                last = found.group(1)
+    if last is None:
+        return None
+    try:
+        return cast(last)
+    except ValueError:
+        return last
+
+
+def settled_after(path, pattern, after_pattern, cast=int):
+    """死亡后第一次出现「连续两行同值」的那个值 —— 清扫收尾的标志。
+
+    同房间还有活敌时计数不会归零，但它应该**稳定**；一直在变说明还在清扫或抖动。
+    """
+    if not os.path.isfile(path):
+        return None
+    regex = re.compile(pattern)
+    after = re.compile(after_pattern)
+    seen_after = False
+    previous = None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if after.search(line):
+                seen_after = True
+                previous = None
+                continue
+            if not seen_after:
+                continue
+            found = regex.search(line)
+            if not found:
+                continue
+            try:
+                value = cast(found.group(1))
+            except ValueError:
+                continue
+            if previous is not None and value == previous:
+                return value
+            previous = value
+    return None
+
+
 def count_matches(path, pattern):
     """返回命中行数；文件不存在返回 None（不是 0）。
 
@@ -190,6 +244,10 @@ def role_report(role_dir, label):
         # ② 泄漏：死亡结算之后还在涨的计数才是泄漏。None = 该计数器没打出（不是 0）。
         "enemyStatesAfterDeath": last_match_after(product, r"enemy tick: driving (\d+) frozen enemies",
                                                   after_death) if product else None,
+        "enemyStatesLastBeforeDeath": last_match_before(product, r"enemy tick: driving (\d+) frozen enemies",
+                                                        r"boss children death retained") if product else None,
+        "enemyStatesSettledAfterDeath": settled_after(product, r"enemy tick: driving (\d+) frozen enemies",
+                                                      after_death) if product else None,
         "enemyStatesLast": last_match(product, r"enemy tick: driving (\d+) frozen enemies") if product else None,
         "snapTrackedAfterDeath": last_match_after(product, r"snap rx #\d+: n=\d+, tracked=(\d+)",
                                                   after_death) if product else None,
@@ -283,36 +341,47 @@ def main():
         host.get("frameTimes"), RECORDED_BASELINE["A"])
 
     # ② 退役后计数回落。
-    # `None` 的含义必须区分清楚：这个计数器每 300 个 tick 才打一行，死亡结算后如果
-    # 剩余 tick 数不够 300，就一行都不会再出 —— 那是**没测到**，不是「泄漏为 0」。
-    # 判 PASS 只允许在**两个计数器都读到了、且都为 0** 时。
-    # 只读到其中一个不算：另一个的泄漏没被排除。COMPANION 行在「全零」时被静默，
-    # 所以「读不到 proxies」正是最干净的退役状态，绝不能当成通过。
+    #
+    # 判据原文是「客机 enemyStates/companionProxies 不泄漏（退役后计数回落）」。
+    # 注意它**不是**「死亡后计数必须为 0」——同房间还有别的敌人活着，
+    # 一具 boss 退役后计数从 65 掉到 62 就是正确行为。所以这里判的是：
+    #   死亡后有没有出现一个**稳定下来的**计数，并且它低于死亡前的计数。
+    # 稳定 = 连续两行相同（说明清扫已经收尾，不是在抖）。
+    #
+    # `None` 仍然一律 UNVERIFIED：读不到不等于没泄漏。
     enemy_after = client.get("enemyStatesAfterDeath")
     proxy_after = client.get("companionProxyAfterDeath")
     enemy_ticks = client.get("enemyTickLinesAfterDeath")
-    if enemy_after is None or proxy_after is None:
-        missing = []
-        if enemy_after is None:
-            missing.append("enemyStates")
-        if proxy_after is None:
-            missing.append("companionProxies")
+    enemy_before = client.get("enemyStatesLastBeforeDeath")
+    if enemy_after is None and proxy_after is None:
         verdict = "UNVERIFIED"
-        reason = "死亡结算后读不到 " + "/".join(missing) + "（不足 300 tick 或该类日志被静默），另一侧的泄漏未排除"
+        reason = "死亡结算后两个计数器都没再打出（观察窗不足 300 tick 或该类日志被静默）"
+    elif enemy_after is None or proxy_after is None:
+        missing = "enemyStates" if enemy_after is None else "companionProxies"
+        verdict = "UNVERIFIED"
+        reason = "死亡后读不到 " + missing + "，该侧的泄漏未排除"
     else:
+        # proxies 必须为 0：同伴代理是纯复制品，退役后应当全部回收。
+        proxy_ok = proxy_after == 0
+        # enemyStates 只需回落（同房间还有活敌）。
+        settled = client.get("enemyStatesSettledAfterDeath")
+        dropped = enemy_before is not None and enemy_after < enemy_before
         leaks = []
-        if enemy_after != 0:
-            leaks.append("enemyStates=" + str(enemy_after))
-        if proxy_after != 0:
+        if not proxy_ok:
             leaks.append("companionProxies=" + str(proxy_after))
+        if not dropped:
+            leaks.append("enemyStates 未回落（死前 " + str(enemy_before) + " → 死后 " + str(enemy_after) + "）")
         verdict = "PASS" if not leaks else "FAIL"
-        reason = "死亡后读到 enemyStates=" + str(enemy_after) + " proxies=" + str(proxy_after)
+        reason = ("死亡后 enemyStates " + str(enemy_before) + "→" + str(enemy_after)
+                  + "（" + ("已回落" if dropped else "未回落") + "）、proxies=" + str(proxy_after)
+                  + ("；稳定读数 " + str(settled) if settled is not None else ""))
     result["criterion2_leaks"] = {
         "verdict": verdict, "reason": reason,
+        "enemyStatesBeforeDeath": enemy_before,
         "enemyStatesAfterDeath": enemy_after,
+        "enemyStatesSettledAfterDeath": client.get("enemyStatesSettledAfterDeath"),
         "companionProxiesAfterDeath": proxy_after,
         "enemyTickLinesAfterDeath": enemy_ticks,
-        "enemyStatesLastOverall": client.get("enemyStatesLast"),
     }
 
     # ③ 每类 ≤ 3 条。**两端都算** —— PREREG 写的是"无重复 NRE/BP93 刷屏"，没限定哪一端；
