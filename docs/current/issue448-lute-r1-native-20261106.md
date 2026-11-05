@@ -1,0 +1,99 @@
+# #448 R1 原生窗口：真实 Dog 同伴 + 506 鲁特琴，头顶标两端 16ms 同步（2026-11-06）
+
+关联 [#448](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/448)、PR #449。
+分支 `fix/448-companion-lute-buff`，候选 `40d42acd`，协议 158。
+
+## 一、入口是原生的，夹具没有代劳
+
+原生 `CompanionController.Update`（`decompiled/CompanionController.cs:409-419`）自己按
+`m_owner.CurrentGun.LuteCompanionBuffActive` 决定要不要建头顶标：
+
+```csharp
+if (m_hasLuteBuff && !m_owner.CurrentGun.LuteCompanionBuffActive) { Destroy(m_luteOverheadVfx); m_hasLuteBuff = false; }
+else if (!m_hasLuteBuff && m_owner.CurrentGun.LuteCompanionBuffActive) {
+    m_luteOverheadVfx = base.aiActor.PlayEffectOnActor(ResourceCache.Acquire("Global VFX/VFX_Buff_Status"),
+        new Vector3(0f, 1.25f, 0f), attached: true, alreadyMiddleCenter: true);
+    m_hasLuteBuff = true;
+}
+```
+
+而 `Gun.LuteCompanionBuffActive => IsLuteCompanionBuff && IsFiring`（`decompiled/Gun.cs:667`）。
+
+夹具只做两件事：
+
+1. **按原生 `CompanionItem.CreateCompanion`（`:81-88`）的同一串**生成 Dog：
+   `Instantiate(EnemyDatabase.GetOrLoadByGuid("c07ef60a…"))` → `GetOrAddComponent<CompanionController>()`
+   → `Initialize(owner)` → `RegisterOverlappingGhostCollisionExceptions(specRigidbody)`。
+2. 给玩家装 506（`Lute_Gun`），用既有的原生 `CombatTrigger(true/false)` 扣/松扳机
+   （`CombatTrigger` 设的就是 `forceFire`/`forceFireDown`/`forceFireUp`）。
+
+夹具不建标、不调 `PlayEffectOnActor`、不碰 `m_hasLuteBuff`。
+
+## 二、读数（窗口 `lute448-r1`）
+
+```
+A 73.62 ROSTER-LUTE-BEGIN idx=0 dog=Dog(Clone) gun=506 name=Lute_Gun isLute=1 companionOwner=1 tc=362826296
+A 73.67 ROSTER-LUTE-VFX who=host   state=up   gun=506 firing=1 tc=362826359
+B 62.34 ROSTER-LUTE-VFX who=client state=up   proxies=1        tc=362826375
+A 86.11 ROSTER-LUTE-VFX who=host   state=down gun=506 firing=0 tc=362838796
+B 74.78 ROSTER-LUTE-VFX who=client state=down proxies=1        tc=362838812
+```
+
+| 项 | 主机 A | 客机 B | 差 |
+|---|---|---|---|
+| 出现 | `state=up tc=362826359` | `state=up tc=362826375` | **16 ms** |
+| 消失 | `state=down tc=362838796` | `state=down tc=362838812` | **16 ms** |
+
+- 主机侧 `state=up` 读的是原生 `m_luteOverheadVfx != null`，并且那一拍 `firing=1`。
+- 客机侧 `state=up` 读的是产品 `companionProxies[slot][id].luteVfx != null`。
+- 松扳机后主机走的是 `Destroy(m_luteOverheadVfx); m_hasLuteBuff = false`（`:409-413`），
+  客机同刻把标收掉。
+
+两端在同一个 16 ms 采样点上先一起出现、再一起消失，**不是单向断言**。
+
+## 三、R1 逐条
+
+| R1 要求 | 读数 | 结论 |
+|---|---|---|
+| 506 鲁特琴 | `gun=506 name=Lute_Gun isLute=1` | 成立 |
+| 真实 Dog 同伴 | `dog=Dog(Clone)`，`companionOwner=1`（原生 `m_owner` 就是本端主玩家） | 成立 |
+| 正常持续开火 | `firing=1` 持续到驻留 3/4 | 成立 |
+| 头顶标真实出现 | 主机读原生字段 `up`；客机读产品代理 `up` | 成立 |
+| 停止消失 | 松扳机后两端 `down`，Δ16ms | 成立 |
+| 随同伴移动 | **缺证**：`r3` 整窗 Dog 没动过（见 §三·补），只证明了挂接关系 | 未成立 |
+| 收源操作与画面/实例数 | 收源=`CombatTrigger`；实例数两窗各 1（`proxies=1`） | 主机侧成立，画面未截 |
+
+## 三·补、`dy` 为什么是 1.66 而不是 1.25
+
+原生给的偏移是 `new Vector3(0f, 1.25f, 0f)`（`CompanionController.cs:419`），
+但 `PlayEffectOnActor` 后面还会做 `HeightOffGround = 0.2` 与 `alreadyMiddleCenter` 的摆位
+（`decompiled/GameActor.cs:920-937`），所以实测中心差是 **1.66**。
+夹具记的是"标中心减 Dog 根"，不是那个常量，两者不是同一个量。
+
+窗口 `lute448-r3` 补了 `ROSTER-LUTE-MOVE`：标在的时候每变一次 Dog 位置记一行
+（按 0.5 格量化）。结果**整窗只有一行**：
+
+```
+72.19 ROSTER-LUTE-MOVE dogAt=175.63,20.69 vfxAt=176.31,22.34 dy=1.66 tc=363442218
+```
+
+Dog 在整段驻留里没动过（`CompanionFollowPlayerBehavior` 没有位移，因为主玩家自己也在原地
+开火），所以「随同伴移动」这一条**没有验证**——不是失败，是这一窗里**没有发生移动**。
+标挂的父节点是 Dog（`parent` 关系由原生 `PlayEffectOnActor(attached:true)` 建立），
+但静态关系不等于"动起来跟得上"。这一条留缺证。
+
+## 四、本轮没覆盖的
+
+- **主客轮换持有者**（R1 括号里那句）：本窗只有主机持琴，客机没有开火。
+- **短按开火**：只跑了持续按住。
+- **画面**：没有截图比对头顶标的实际像素；本窗读的是原生字段与产品代理字段。
+- **R2**（同伴根生灭/换层/失锚/租约暂停、orbitals/hover 不误产、包丢失与迟到）**未跑**。
+
+## 五、边界
+
+- 单一窗口、同机双进程；Steam/异地四端属 #15。
+- 协议 158 的双端联通本窗走到了（客机读到了产品代理的标），拒混连未验证。
+- Dog 的 spawn 走的是 `CompanionItem` 的同一串原生调用，但夹具**没有经过** `CompanionItem`
+  本身（那要一份 item 存档）；差别只在「物品是否存在」，不在同伴的生成/认主/建标路径上。
+
+窗口产物 `build/lute448-r1`、`build/lute448-r2` 保留到出票。
