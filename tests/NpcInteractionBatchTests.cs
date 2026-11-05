@@ -21,6 +21,7 @@ namespace UnityEngine
     public class Transform : Object { public Vector3 position; }
     public class GameObject : Object
     {
+        public string name;
         public bool activeInHierarchy = true;
         public object component;
         public object extra;
@@ -34,7 +35,27 @@ namespace UnityEngine
     }
 }
 #if !NPC_RESPONSES
-namespace HutongGames.PlayMaker { public class FsmBool { public bool Value { get; set; } } }
+namespace HutongGames.PlayMaker
+{
+    public class FsmBool { public bool Value { get; set; } }
+    public class FsmEvent { public string Name; }
+    public class FsmState { public string Name; }
+    public class Fsm
+    {
+        public string Name;
+        public List<FsmEvent> events = new List<FsmEvent>();
+        public void Event(FsmEvent value) { events.Add(value); }
+    }
+    public class FsmStateAction
+    {
+        public UnityEngine.GameObject Owner;
+        public Fsm Fsm;
+        public FsmState State;
+        public int finishes;
+        public void Finish() { finishes++; }
+        public virtual void OnEnter() { }
+    }
+}
 namespace HarmonyLib
 {
     public class HarmonyMethod { public HarmonyMethod(Type type, string name) { } }
@@ -51,6 +72,14 @@ namespace HarmonyLib
     }
 }
 #endif
+namespace HutongGames.PlayMaker.Actions
+{
+    public class TestCoopMode : FsmStateAction
+    {
+        public FsmEvent isTrue, isFalse;
+        public override void OnEnter() { }
+    }
+}
 namespace Dungeonator
 {
     public class Dungeon : UnityEngine.Object
@@ -110,6 +139,8 @@ public class PlayerController : Component
 }
 public class GameManager
 {
+    public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
+    public GameType CurrentGameType;
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public Dungeonator.Dungeon Dungeon = new Dungeonator.Dungeon();
@@ -462,6 +493,9 @@ public static class NpcInteractionBatchTests
             "epoch change during native grant cannot commit into later session or repeat grant");
         TransitionCases();
         EncounterCases();
+#if !NPC_RESPONSES
+        OldManCases();
+#endif
         Console.WriteLine("NPC-BATCH checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
@@ -534,4 +568,58 @@ public static class NpcInteractionBatchTests
                 "known pre-insertion rejection remains retryable " + i);
         }
     }
+#if !NPC_RESPONSES
+    private static void OldManCases()
+    {
+        foreach (bool client in new bool[] { false, true })
+        {
+            foreach (string owner in new string[] { "NPC_Old_Man", "NPC_Old_Man(Clone)" })
+            {
+                Reset(); plugin.IsClient = client;
+                HutongGames.PlayMaker.Actions.TestCoopMode action = OldManAction(owner);
+                Check(!EtgMultiplayerPlugin.NpcOldManCoopPrefix(action)
+                    && action.Fsm.events.Count == 1 && action.Fsm.events[0] == action.isTrue
+                    && action.finishes == 1, "network Old Man enters native refusal " + client + " " + owner);
+                Check(GameManager.Instance.CurrentGameType == GameManager.GameType.SINGLE_PLAYER
+                    && player.inventory.AllGuns.Count == 0 && player.passiveItems.Count == 0
+                    && GameStatsManager.Instance.flags == 0, "Old Man decision changes no topology, inventory or flags");
+            }
+        }
+        foreach (GameManager.GameType gameType in new GameManager.GameType[] {
+            GameManager.GameType.SINGLE_PLAYER, GameManager.GameType.COOP_2_PLAYER })
+        {
+            Reset(); plugin.sessionStarted = false; GameManager.Instance.CurrentGameType = gameType;
+            HutongGames.PlayMaker.Actions.TestCoopMode action = OldManAction("NPC_Old_Man(Clone)");
+            Check(EtgMultiplayerPlugin.NpcOldManCoopPrefix(action)
+                && action.Fsm.events.Count == 0 && action.finishes == 0,
+                "offline game type retains native decision " + gameType);
+        }
+        Reset(); EtgMultiplayerPlugin.Instance = null;
+        Check(EtgMultiplayerPlugin.NpcOldManCoopPrefix(null), "no plugin retains original action");
+        foreach (string owner in new string[] { "NPC_Truth_Knower", "NPC_Old_Man_Other" })
+        {
+            Reset(); HutongGames.PlayMaker.Actions.TestCoopMode action = OldManAction(owner);
+            Check(EtgMultiplayerPlugin.NpcOldManCoopPrefix(action) && action.Fsm.events.Count == 0,
+                "other NPC keeps its native coop decision " + owner);
+        }
+        Reset(); HutongGames.PlayMaker.Actions.TestCoopMode unrelated = OldManAction("NPC_Old_Man");
+        unrelated.Fsm.Name = "Other";
+        Check(EtgMultiplayerPlugin.NpcOldManCoopPrefix(unrelated) && unrelated.finishes == 0,
+            "other Old Man FSM unchanged");
+        unrelated.Fsm.Name = "Main"; unrelated.State.Name = "Other";
+        Check(EtgMultiplayerPlugin.NpcOldManCoopPrefix(unrelated) && unrelated.finishes == 0,
+            "other Old Man state unchanged");
+    }
+
+    private static HutongGames.PlayMaker.Actions.TestCoopMode OldManAction(string owner)
+    {
+        return new HutongGames.PlayMaker.Actions.TestCoopMode {
+            Owner = new GameObject { name = owner },
+            Fsm = new HutongGames.PlayMaker.Fsm { Name = "Main" },
+            State = new HutongGames.PlayMaker.FsmState { Name = "Check if Coop Mode" },
+            isTrue = new HutongGames.PlayMaker.FsmEvent { Name = "isCoop" },
+            isFalse = new HutongGames.PlayMaker.FsmEvent { Name = "SinglePlayer" }
+        };
+    }
+#endif
 }
