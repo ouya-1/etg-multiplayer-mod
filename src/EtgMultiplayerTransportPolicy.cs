@@ -330,6 +330,8 @@ namespace EtgMultiplayer
             Row(0xD3, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyDeathDrop"), // #370 death attachment facts
             Row(0xD4, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyForm"), // #371 enemy form state
             Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation"), // #318 完整原生排气/飞舱盖/pop 表现快照
+            Row(0xE7, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyKillProgress"),
+            Row(0xE8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyKillProgressAck"),
             Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser"),   // MsgEnemyLaser
             Row(0xB1, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDaggerReticle"),   // DaggerReticleWire.Message
             Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBeholsterCharge"),   // BeholsterChargeWire.Message

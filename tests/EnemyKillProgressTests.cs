@@ -1,0 +1,343 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using EtgMultiplayer;
+using HarmonyLib;
+
+namespace UnityEngine
+{
+    public static class Time { public static float unscaledTime; }
+}
+
+public enum TrackedStats { BULLETS_FIRED = 0, NUMBER_DEATHS = 3, ENEMIES_KILLED = 22 }
+
+public class GameStats
+{
+    public readonly Dictionary<TrackedStats, float> values = new Dictionary<TrackedStats, float>();
+    public int increments;
+    public void IncrementStat(TrackedStats stat, float value)
+    {
+        float current;
+        values.TryGetValue(stat, out current);
+        values[stat] = current + value;
+        increments++;
+    }
+    public float GetStatValue(TrackedStats stat)
+    {
+        float value;
+        values.TryGetValue(stat, out value);
+        return value;
+    }
+    public void AddStats(GameStats other)
+    {
+        foreach (KeyValuePair<TrackedStats, float> stat in other.values) IncrementStat(stat.Key, stat.Value);
+    }
+}
+
+public class GameStatsManager
+{
+    public static GameStatsManager Instance;
+    public GameStats session = new GameStats();
+    public int subsequentCalls;
+    public readonly List<float> sourceValues = new List<float>();
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void RegisterStatChange(TrackedStats stat, float value)
+    {
+        if (session != null && !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= 10000f)
+        {
+            session.IncrementStat(stat, value);
+            sourceValues.Add(session.GetStatValue(stat));
+            subsequentCalls++;
+        }
+    }
+}
+
+public class FakeEnemy
+{
+    public bool alreadyRewarded, transformed;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Rewards(GameStatsManager manager)
+    {
+        if (alreadyRewarded || transformed) return;
+        manager.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        alreadyRewarded = true;
+    }
+    public void ForceDeath(GameStatsManager manager) { Rewards(manager); }
+    public void EraseWithRewards(GameStatsManager manager) { Rewards(manager); }
+}
+
+namespace EtgMultiplayer
+{
+    public struct PeerHandle : IEquatable<PeerHandle>
+    {
+        public int id;
+        public PeerHandle(int value) { id = value; }
+        public bool Equals(PeerHandle other) { return id == other.id; }
+        public override bool Equals(object value) { return value is PeerHandle && Equals((PeerHandle)value); }
+        public override int GetHashCode() { return id; }
+    }
+    public enum ChannelId { Control, State, Event, Bulk }
+    public enum DeliveryKind { Unreliable, UnreliableNoDelay, Reliable, ReliableNoNagle }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const uint Magic = WireProtocol.Magic;
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private const float PeerTimeout = 8f;
+        private sealed class Peer
+        {
+            public PeerHandle handle;
+            public int assignedSlot;
+            public float lastRx;
+            public uint originBinding;
+            public bool connected = true;
+        }
+        public static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted = true;
+        private bool IsClient;
+        private Guid wireSessionId = new Guid("01000000000000000000000000000000");
+        private uint sessionEpoch = 11u;
+        private uint localOriginBinding, currentEnvelopeBinding;
+        private int hostFloorCounter = 1;
+        private PeerHandle manualPeer = new PeerHandle(0);
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        public readonly List<byte[]> sent = new List<byte[]>();
+        public readonly List<PeerHandle> destinations = new List<PeerHandle>();
+        public readonly List<float> valuesAtSend = new List<float>();
+        public readonly List<int> callbacksAtSend = new List<int>();
+        private bool PeerSendable(PeerHandle target) { return peers[target].connected; }
+        private void SendWorldPacket(byte[] packet, PeerHandle target)
+        {
+            sent.Add(packet);
+            destinations.Add(target);
+            valuesAtSend.Add(GameStatsManager.Instance.session.GetStatValue(TrackedStats.ENEMIES_KILLED));
+            callbacksAtSend.Add(GameStatsManager.Instance.subsequentCalls);
+        }
+        public void Activate(GameStatsManager manager) { Instance = this; GameStatsManager.Instance = manager; }
+        public void Client(uint binding) { IsClient = true; localOriginBinding = binding; }
+        public void Started(bool started) { sessionStarted = started; }
+        public void AddPeer(int handle, int slot, uint binding, float silence, bool connected)
+        {
+            PeerHandle target = new PeerHandle(handle);
+            peers[target] = new Peer { handle = target, assignedSlot = slot, originBinding = binding,
+                lastRx = silence, connected = connected };
+        }
+        public void Rebind(int handle, uint binding) { peers[new PeerHandle(handle)].originBinding = binding; }
+        public void RemovePeer(int handle) { peers.Remove(new PeerHandle(handle)); }
+        public void Receive(byte[] packet) { HandleEnemyKillProgress(packet); }
+        public void Ack(byte[] packet, int handle, uint binding)
+        {
+            currentEnvelopeBinding = binding;
+            HandleEnemyKillProgressAck(packet, peers[new PeerHandle(handle)]);
+        }
+        public void Tick() { TickEnemyKillProgress(); }
+        public void Floor(int floor) { hostFloorCounter = floor; }
+        public void Epoch(uint epoch) { sessionEpoch = epoch; }
+        public void Wire(Guid wire) { wireSessionId = wire; }
+        public void Leave() { sessionEpoch = 0u; RefreshEnemyKillProgressRun(); }
+        public int Pending() { return pendingEnemyKillProgress.Count; }
+        public int Applied() { return appliedEnemyKillProgress.Count; }
+        public void ClearSent() { sent.Clear(); destinations.Clear(); valuesAtSend.Clear(); callbacksAtSend.Clear(); }
+        public static bool Valid(byte[] packet)
+        {
+            return packet != null && packet.Length >= 8 && BitConverter.ToUInt32(packet, 0) == Magic
+                && (packet[4] == MsgEnemyKillProgress || packet[4] == MsgEnemyKillProgressAck)
+                && EnemyKillProgressPacketValid(packet);
+        }
+        public static byte[] Event(uint eventId, uint binding)
+        {
+            byte[] packet = new byte[16];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgEnemyKillProgress;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(binding), 0, packet, 12, 4);
+            return packet;
+        }
+        public static byte[] AckPacket(uint eventId)
+        {
+            byte[] packet = new byte[12];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgEnemyKillProgressAck;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+            return packet;
+        }
+    }
+}
+
+internal static class EnemyKillProgressTests
+{
+    private static int checks, failures;
+    private static void Check(bool condition, string name)
+    {
+        checks++;
+        if (!condition) failures++;
+        Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
+    }
+    public static int Main()
+    {
+        MethodInfo increment = typeof(GameStats).GetMethod("IncrementStat");
+        MethodInfo recorded = typeof(EtgMultiplayerPlugin).GetMethod("EnemyKillStatRecorded");
+        CodeInstruction[] input = { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Callvirt, increment),
+            new CodeInstruction(OpCodes.Ret) };
+        CodeInstruction[] output = EtgMultiplayerPlugin.EnemyKillStatTranspiler(input).ToArray();
+        Check(output.Length == 5 && object.ReferenceEquals(output[1], input[1])
+            && output[2].opcode == OpCodes.Ldarg_1 && output[3].Calls(recorded),
+            "transpiler-preserves-native-increment-and-inserts-stat-observer-immediately-after");
+        CodeInstruction[] unrelated = { new CodeInstruction(OpCodes.Ret) };
+        Check(EtgMultiplayerPlugin.EnemyKillStatTranspiler(unrelated).Single() == unrelated[0],
+            "transpiler-does-not-replace-unrelated-instructions");
+
+        Harmony harmony = new Harmony("etgm.506.clr.standins");
+        harmony.Patch(typeof(GameStatsManager).GetMethod("RegisterStatChange"),
+            transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler"));
+        UnityEngine.Time.unscaledTime = 0f;
+        EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+        GameStatsManager hostStats = new GameStatsManager();
+        hostStats.session.values[TrackedStats.ENEMIES_KILLED] = 40f;
+        host.Activate(hostStats);
+        host.AddPeer(1, 1, 101u, 0f, true); host.AddPeer(2, 2, 102u, 0f, true);
+        host.AddPeer(3, 0, 103u, 0f, true); host.AddPeer(4, 3, 104u, 8f, true);
+        host.AddPeer(5, 3, 105u, 0f, false);
+        FakeEnemy ordinary = new FakeEnemy(); ordinary.Rewards(hostStats);
+        Check(hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 41f && hostStats.session.increments == 1,
+            "source-keeps-original-host-increment-once");
+        Check(host.sent.Count == 2 && host.destinations[0].id == 1 && host.destinations[1].id == 2,
+            "source-fixes-eligible-event-time-audience");
+        Check(host.valuesAtSend.All(value => value == 41f) && host.callbacksAtSend.All(value => value == 0)
+            && hostStats.subsequentCalls == 1, "observer-runs-after-counter-write-before-subsequent-native-callbacks");
+        byte[] first = host.sent[0];
+        Check(EtgMultiplayerPlugin.Valid(first) && first.Length == 16 && first[4] == 0xE7
+            && BitConverter.ToUInt32(first, 8) == 1u && BitConverter.ToUInt32(first, 12) == 101u,
+            "source-packet-is-dedicated-event-and-recipient-not-historical-total");
+        host.ClearSent(); ordinary.Rewards(hostStats);
+        Check(host.sent.Count == 0 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 41f,
+            "already-rewarded-model-does-not-reach-native-writer-or-publish");
+        new FakeEnemy { transformed = true }.Rewards(hostStats);
+        Check(host.sent.Count == 0 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 41f,
+            "new-transformed-model-does-not-reach-native-writer");
+        new FakeEnemy().ForceDeath(hostStats);
+        Check(host.sent.Count == 2 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 42f,
+            "qualified-force-model-keeps-native-increment-and-event");
+        host.ClearSent(); new FakeEnemy().EraseWithRewards(hostStats);
+        Check(host.sent.Count == 2 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 43f,
+            "qualified-erase-model-keeps-native-increment-and-event");
+        host.ClearSent(); new FakeEnemy().Rewards(hostStats);
+        Check(host.sent.Count == 2 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 44f,
+            "qualified-original-transformation-model-is-not-filtered-by-guid");
+        host.ClearSent(); hostStats.RegisterStatChange(TrackedStats.BULLETS_FIRED, 1f);
+        Check(host.sent.Count == 0 && hostStats.session.GetStatValue(TrackedStats.BULLETS_FIRED) == 1f,
+            "other-native-stats-keep-original-write-without-enemy-event");
+        GameStats saved = new GameStats(); saved.values[TrackedStats.ENEMIES_KILLED] = 7f;
+        hostStats.session.AddStats(saved);
+        Check(host.sent.Count == 0 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 51f,
+            "historical-addstats-merge-does-not-enter-live-gsm-observer");
+        GameStats previous = hostStats.session; hostStats.session = null;
+        hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        Check(host.sent.Count == 0, "native-no-session-branch-never-reaches-observer");
+        hostStats.session = previous;
+        hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, float.NaN);
+        hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, float.PositiveInfinity);
+        hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 10001f);
+        Check(host.sent.Count == 0 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 51f,
+            "native-invalid-value-branches-never-reach-observer");
+
+        EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+        GameStatsManager clientStats = new GameStatsManager();
+        clientStats.session.values[TrackedStats.ENEMIES_KILLED] = 200f;
+        client.Client(101u); client.Activate(clientStats); client.Receive(first);
+        Check(clientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 201f && clientStats.session.increments == 1
+            && client.Applied() == 1, "client-increments-own-old-stat-by-original-one");
+        Check(client.sent.Count == 1 && EtgMultiplayerPlugin.Valid(client.sent[0]) && client.sent[0][4] == 0xE8
+            && client.sent[0].Length == 12 && BitConverter.ToUInt32(client.sent[0], 8) == 1u,
+            "client-emits-only-dedicated-ack-not-source-loop");
+        client.Receive(first);
+        Check(clientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 201f && clientStats.session.increments == 1
+            && client.sent.Count == 2, "duplicate-event-only-reacknowledges");
+        client.Floor(2); client.Receive(first);
+        Check(client.Applied() == 1 && clientStats.session.increments == 1,
+            "same-run-floor-change-keeps-applied-event");
+        client.Receive(EtgMultiplayerPlugin.Event(2u, 101u));
+        Check(clientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 202f && client.Applied() == 2,
+            "separate-live-event-increments-own-stat-again");
+        client.Client(999u); client.ClearSent(); client.Receive(first);
+        Check(client.sent.Count == 0 && clientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 202f,
+            "old-recipient-binding-does-not-award-rebound-client");
+        client.Client(101u); client.Epoch(12u); client.Receive(first);
+        Check(client.Applied() == 1 && clientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 203f,
+            "new-epoch-resets-event-namespace-not-personal-stat");
+        client.Wire(new Guid("02000000000000000000000000000000")); client.Receive(first);
+        Check(client.Applied() == 1 && clientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 204f,
+            "new-wire-resets-event-namespace-not-personal-stat");
+        client.Leave(); Check(client.Applied() == 0, "explicit-leave-clears-old-applied-events");
+
+        host.Activate(hostStats); host.ClearSent(); host.AddPeer(6, 3, 106u, 0f, true);
+        UnityEngine.Time.unscaledTime = 0.2f; host.Tick();
+        Check(host.sent.Count == 0, "retry-respects-existing-cadence");
+        UnityEngine.Time.unscaledTime = 0.36f; host.Tick();
+        Check(host.sent.Count == 8 && host.destinations.All(target => target.id == 1 || target.id == 2)
+            && object.ReferenceEquals(first, host.sent[0]), "retry-keeps-original-four-event-audiences-not-late-joiner");
+        host.Ack(EtgMultiplayerPlugin.AckPacket(1u), 1, 999u); host.ClearSent();
+        UnityEngine.Time.unscaledTime = 0.8f; host.Tick();
+        Check(host.sent.Count == 8, "wrong-envelope-binding-does-not-retire-recipient");
+        host.Ack(EtgMultiplayerPlugin.AckPacket(1u), 1, 101u);
+        host.Ack(EtgMultiplayerPlugin.AckPacket(1u), 1, 101u);
+        host.ClearSent(); UnityEngine.Time.unscaledTime = 1.2f; host.Tick();
+        Check(host.sent.Count == 7 && host.Pending() == 4, "ack-retires-only-own-event-recipient-and-duplicate-is-idempotent");
+        host.Ack(EtgMultiplayerPlugin.AckPacket(1u), 2, 102u);
+        Check(host.Pending() == 3, "both-recipient-acks-retire-only-matching-event");
+        host.Rebind(1, 201u); host.RemovePeer(2); host.ClearSent();
+        UnityEngine.Time.unscaledTime = 1.6f; host.Tick();
+        Check(host.Pending() == 0 && host.sent.Count == 0, "rebound-and-departed-connections-drop-old-pending-events");
+        hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        Check(host.sent.Count == 2 && BitConverter.ToUInt32(host.sent[0], 8) == 5u,
+            "next-live-qualification-uses-fresh-current-audience-and-event");
+        host.Epoch(12u); host.Tick();
+        Check(host.Pending() == 0, "new-run-clears-old-pending-delivery");
+        host.ClearSent(); hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        Check(BitConverter.ToUInt32(host.sent[0], 8) == 1u, "new-run-source-event-counter-starts-fresh");
+        host.Leave(); Check(host.Pending() == 0, "explicit-leave-clears-pending-events");
+        host.ClearSent(); host.Started(false); hostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        Check(host.sent.Count == 0 && hostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 54f,
+            "non-network-run-keeps-native-only-stat-write");
+
+        byte[] valid = EtgMultiplayerPlugin.Event(9u, 101u);
+        bool truncatedRejected = true;
+        for (int length = 0; length < valid.Length; length++)
+        {
+            byte[] truncated = new byte[length]; Array.Copy(valid, truncated, length);
+            truncatedRejected &= !EtgMultiplayerPlugin.Valid(truncated);
+        }
+        Check(truncatedRejected, "all-truncated-event-lengths-rejected-at-boundary");
+        byte[] extra = new byte[17]; Array.Copy(valid, extra, valid.Length);
+        Check(!EtgMultiplayerPlugin.Valid(extra), "trailing-event-bytes-rejected");
+        byte[] bad = (byte[])valid.Clone(); bad[7] = 178;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "prior-revision-event-rejected");
+        bad = (byte[])valid.Clone(); bad[5] = 1;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "nonzero-header-slot-rejected");
+        bad = (byte[])valid.Clone(); bad[6] = 1;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "nonzero-header-kind-rejected");
+        bad = (byte[])valid.Clone(); Array.Clear(bad, 8, 4);
+        Check(!EtgMultiplayerPlugin.Valid(bad), "zero-event-id-rejected");
+        bad = (byte[])valid.Clone(); Array.Clear(bad, 12, 4);
+        Check(!EtgMultiplayerPlugin.Valid(bad), "zero-recipient-binding-rejected");
+        bad = (byte[])valid.Clone(); bad[4] = 0xE5;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "hunt-opcode-is-not-accepted-by-enemy-stat-contract");
+        Check(EtgMultiplayerPlugin.Valid(valid) && EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(9u)),
+            "valid-event-and-ack-accepted");
+        Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
+            "dedicated-event-and-ack-are-run-scoped");
+        Check(WireProtocol.Revision == 179, "candidate-protocol-is-179");
+        TransportOpcodePolicy policy;
+        Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
+            && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
+        Check(EtgMultiplayerTransportPolicy.TryGet(0xE8, out policy) && policy.Channel == ChannelId.Event
+            && policy.Delivery == DeliveryKind.ReliableNoNagle, "ack-policy-is-reliable-no-nagle");
+        Console.WriteLine("ENEMY_KILL_PROGRESS checks=" + checks + " failures=" + failures);
+        return failures == 0 ? 0 : 1;
+    }
+}
