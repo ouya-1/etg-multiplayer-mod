@@ -23,6 +23,9 @@ namespace EtgMultiplayer
             harmony.Patch(typeof(AIActor).GetMethod("HasLineOfSightToRigidbody"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteTargetSightPostfix")));
             InstallEnemyViewportHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(RemoteShootBehavior), "ChooseSpawnLocation"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyViewportPrefix")),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyViewportFinalizer")));
         }
 
         public static void RemoteTargetSightPostfix(AIActor __instance, SpeculativeRigidbody targetRigidbody,
