@@ -2748,6 +2748,9 @@ public sealed partial class RealPlayProbe
     // 两端同一具：主机读它自己的 CompanionController 那具 AIActor，
     // 客机读产品 `companionProxies` 里的代理。
     private readonly Dictionary<string, string> knightLogged = new Dictionary<string, string>();
+    // R1 的「及画面」：每种 clip **第一次**出现时各拍一张，两端都拍，
+    // 好让「字段一致」与「看起来一致」是两份独立证据。同一 clip 只拍一次（不刷屏）。
+    private readonly Dictionary<string, string> knightShot = new Dictionary<string, string>();
 
     private void EnemyRosterKnightSample(int index)
     {
@@ -2829,6 +2832,16 @@ public sealed partial class RealPlayProbe
         if (knightLogged.TryGetValue(role, out seen) && seen == row) return;
         knightLogged[role] = row;
         Log("ROSTER-KNIGHT who=" + role + " idx=" + index + " " + row + " tc=" + EnemyRosterClock());
+        string clipName = row.Substring(row.IndexOf("clip=", StringComparison.Ordinal) + 5);
+        clipName = clipName.Substring(0, clipName.IndexOf(' '));
+        if (clipName != "-" && !knightShot.ContainsKey(clipName))
+        {
+            knightShot[clipName] = "1";
+            string file = Path.Combine(Path.Combine(output, "roster-knight"),
+                clipName + "-" + role + "-tc" + EnemyRosterClock() + ".png");
+            CaptureProbeScreenshot(file);
+            Log("ROSTER-KNIGHT-SHOT role=" + role + " clip=" + clipName + " file=" + file);
+        }
     }
 
     private static PlayerController EnemyRosterCompanionOwner(CompanionController companion)
