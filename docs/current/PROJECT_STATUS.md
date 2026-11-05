@@ -5,7 +5,7 @@
 ## 本分支候选
 
 - refs #458 / PR462：已有真实OnPreDodgeRoll上行、按房gain/cap、未Clamp乘积及单专属镜像源。本轮正常合入#457新候选父分支，保全部公共接线，协议171、插件0.171.0；open/unmerged、不推main。
-- 原C1/C2为2/3，本轮暂无新增原生验收；92项真实源/identity回归及最终全编译将按当前171重新执行，旧92/4红例保留。[本票证据](issue458-adrenaline-semantics-20261105.md)。C3未实机。
+- 原C1/C2保2/3（本轮+0）；协议171已重新完成真实源/identity与Harmony fake92/0，以及PR417纯TEMP405源全编译0错误/74警告。runner与编译scratch/DLL自清，旧92/4红例保留。[本票证据](issue458-adrenaline-semantics-20261105.md)。C3未实机。
 - 父#457新增动态Flame/Curse/Web/前三层挑战锤、Circle真实出生及链电/tell、基础反弹PVP/穿透/Blank、DemonWall静默收尾；仍partial0/3，附加命中效果及完整恢复证据不足。[父候选](issue457-challenge-room-semantics-20261105.md)记录80/67＋5mutation/190/69/46/104等有限离线结果，不当26类原生验收。
 
 ## 主线与已有边界

@@ -1,6 +1,6 @@
 # #458 Adrenaline：A，实际产品候选
 
-原审计基线 `5c6e46be`、协议151只作为历史输入保留。refs #458；关联 #8/#14/#7，依赖 #457；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)原文档交付不算产品实现。本轮已叠加#457实际房组源码，新增 `EtgMultiplayerAdrenaline.cs`、`EtgMultiplayerAdrenalineWire.cs`、产品源离线测试及公共接线，候选协议166、插件0.166.0、0xE2。PR保持open/unmerged，不推main、不实机、部署或发行。
+原审计基线 `5c6e46be`、协议151只作为历史输入保留。refs #458；关联 #8/#14/#7，依赖 #457；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)原文档交付不算产品实现，上轮已经补真实Adrenaline产品/线格式/测试及全部公共接线。本轮从原交付`16b59770`正常合入父#457实际候选`f2b820c7`，保共享钟，候选协议171、插件0.171.0、0xE2（避开其他开放候选168/169及父170）。PR保持open/unmerged，不推main、不实机、部署或发行。
 
 ## 1. 原版行为
 
@@ -40,7 +40,7 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 - 每frame在 `TickNetworkChallengeRooms(dt)`之后调用 `TickNetworkAdrenaline(dt)`；`ClearNetworkChallengeRooms()`入口先清本模块，覆盖session/楼层及根manager结束。
 - `IsCompletePacket`的0xE2分支调用 `AdrenalineWire.Valid(data, ProtocolRevision)`，只在此做外部wire校验；handler用Read读取已验证对象，不重复Valid。
 - 0xE2注册为Floor/world消息。客机既有host来源路由调用 `HandleAdrenalinePacket(packet)`；主机既有PeerHandle认证、recovery/readiness通过后调用 `HandleClientAdrenalinePacket(packet, source)`。该handler直接使用已认证 `peers[source]`，再在事件边界核当前ResolveRemoteRoom、活group/generation及Dodge归属，不另造身份。
-- ProtocolRevision已为166。0xE2承载累计尝试与host完整聚合快照；累计尝试每0.35s重发，host变化即时下发并每0.35s重播完整结果。使用Event/可靠投递，不给多房累计上行做opcode级单样本合并。
+- ProtocolRevision当前为171。0xE2承载累计尝试与host完整聚合快照；累计尝试每0.35s重发，host变化即时下发并每0.35s重播完整结果。使用Event/可靠投递，不给多房累计上行做opcode级单样本合并。
 
 0xE2固定20字节：0–3沿Magic，4消息号，5发送slot（上行1–3、下行0），6种类（0尝试、1快照），7协议。尝试8–11 roomKey、12–15 generation、16–19累计attempt ordinal；快照8–11 host sequence、12–15活Adrenaline房数、16–19未Clamp乘积。roomKey=0合法；零房快照倍率=1，负责清source。主机以已认证Peer的现役 `originBinding` 而非payload slot或裸传输句柄分记水位；丢中间包由下一累计恢复，重复/乱序不重复加。#120的Boss局部Rage仍归 #332，不改旧条款。
 
@@ -54,6 +54,12 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 
 身份边界修订和#457依赖同步后已先PlanOnly、再PR417私有全编译：397源、0错误/73警告，结果 `%TEMP%/etgm458-review-final-build-550b60261f3940aa85b44a0aa4e7a90a/result.json`。独立静态复核三处originBinding/本端轮换/旧源释放改动通过；不借fixture编译代整插件编译。
 
+本轮父依赖更新后重新执行：
+
+- `tests/test_adrenaline_offline.ps1`：真实产品源/identity提取与真实Harmony fake引擎92检查、0失败、exit0。输出`%TEMP%/etgm-adrenaline-offline-240b5819519f41adb9d22f949cf54902`已由runner核路径/所有权/消费者后自清，不重启旧测试。
+- PR417纯TEMP入口先PlanOnly、再协议171完整编译：405源/63PNG/18引用、0错误/74警告、exit0。`%TEMP%/etgm458-p171-plan-568e35e8bd9a4fe1a355b07eedc636a3/result.json`及`%TEMP%/etgm458-p171-build-aa7c6018bf6f4fd1b412aaa89a24625d/result.json`；scratch/DLL自清，无RetainCandidate。
+- 六处正常merge冲突保两侧安装/tick/上下行/单次shape/清理，Identity两处原恢复修正保留。父候选实际新增动态Flame/Curse/Web/前三层锤、真实Circle出生/链/tell、基础PVP/穿透/Blank及DemonWall静默收尾，详见父专题；这些不是本票新增验收项。
+
 ## 8. 待实机与进度
 
 四人同房交替/同帧尝试翻滚、普通/Boss累计；两房source组合与最终Clamp；房组终止/断线/换层无残留；叠手表/Boss慢镜不清其他源。命中/冷却/发收顺序/超时门限验证只限本加速机制影响，不扩整套网络终验；时间敏感项严格时序，不窗口替代。未用WINDOW。
@@ -62,8 +68,10 @@ AllPlayers包括所有真实参与者；Primary房类型可代表每次翻滚；
 - [x] C2 主机钟保原gain/cap/最终Clamp，房组启动/终止/恢复完整。
 - [ ] C3 四人同房/两房原生累计、生命周期与命中/冷却/超时验证。
 
-当前进度：已勾 2/3（本轮 +2）。C1/C2依据实际源路径、公共接线、原IL事实、离线回归及最终全编译与独立静态复核；C3本轮未运行。只收本Adrenaline子范围，不宣称#457动态产物/PVP等实际缺口已经完成或依赖全量验收。
+当前进度：已勾 2/3（本轮 +0）。C1/C2原验收保留，本轮只是父候选集成和171回归，不重新累计旧勾；C3未运行。#457仍有PVP附加命中效果链与完整消费/恢复证据缺口，不把父候选基础实现称为26类全量验收。
 
 旧文档轮的TEMP策略拒绝与local旧SHA门仍保留其历史结论，本轮没有恢复旧清理、没有删树。本次专属离线生成物已按本轮独占路径清理，仅留源码、测试和本专题摘要。未用WINDOW。
 
 统一收尾补记：本票Adrenaline runner与私有构建已自清；其他五票指定CLR/生成源码副本在路径、重解析点、所有者及无活跃消费者核验后，删除命令被策略在CreateProcess前拒绝，未删、不重试。交付请求目录保作回读与待续父票输入；父票两处Boss夹具旧拒绝/local同样不绕过，不改变本票2/3与C3未验结论。
+
+本轮执行偏差：借用此树的FF工作者误用本树旧构建入口，生成`local/issue4-20261105-212414544-02ccb2ba/result.json`。已停止并核仅私有编译、临时DLL已删、无共享build/插件/存档配置写入记录；该旧398源结果不计验收，报告不入Git、不绕local prune。实际FF源码和测试已迁入父#457，本树通过正常merge取得，不残留借用差异。正式本轮编译只采用上述PR417纯TEMP171结果。
