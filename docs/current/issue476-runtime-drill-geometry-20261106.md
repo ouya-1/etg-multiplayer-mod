@@ -62,9 +62,9 @@ wiki仅索引：Remote Bullets、Cog of Battle、C4、Drill、Knife Shield、Shi
 
 事实锚：PaydayDrillItem.cs:275/:369临时无敌，:276/:370注销source，:280/:384搬箱，:326/:417波次后解锁，:347–363/:453–459最后false步返还/注册；:375–383/:454–457两原布景。Chest.cs:716灭引信、:1051仅解锁不Open。RoomHandler.cs:1808/:1821真实注册/注销，后者走PlayerController.cs:8544本人OnExitRange；DungeonPlaceableBehaviour.cs:69按坐标取房，不按parent。独立Godel先按原源码反驳，实际diff复核和命令执行分开。
 
-## 当前未完成的根因
+## 当前剩余边界
 
-空间/扩缩、原箱/布景、同房成员入场/各自返程和客机请求已有实际源码；原品质波次只由主机原方法沿既有敌人通道生产。晚加入/恢复本层创建历史仍未接，原Harmony安装、真实cell/箱身份/物理/波次与双方body完整闭环缺原生证据。按本端顺序先创建有效房再处理warp，不拿主机发送证明客机到达；事件抵达前本地原Chest.Interact扣钥匙/Unlock竞态未解决。完整S1/S2/R1/R2不缩小，0/4；当前profile12公共路径只有字符串判据和全编译，不冒称它已CLR运行。
+空间/扩缩、原箱/布景、同房成员入场/各自返程和客机请求已有实际源码；原品质波次只由主机原方法沿既有敌人通道生产。本片继续本层晚加入/同层重连的世界创建历史，原Harmony安装、真实cell/箱身份/物理/波次与双方body完整闭环缺原生证据。按本端顺序先创建有效房再处理warp，不拿主机发送证明客机到达；事件抵达前本地原Chest.Interact扣钥匙/Unlock竞态未解决。完整S1/S2/R1/R2不缩小，0/4；当前profile12公共路径只有字符串判据和全编译，不冒称它已CLR运行。本层世界重建不能代参与者中途重启后的原返程位置/输入状态恢复，也不能变成任意崩溃房间checkpoint恢复。
 
 ## 验证与独立职责
 
@@ -168,4 +168,34 @@ Wegener独立新209定向8段串行，主线程回读每段原JSON/真实日志�
 
 清理补记249cd87c已独立安全检查并正常推topic。最后产品sparse树`etgm-476-members`与七份本片非秘密API-only JSON的同一删除命令在CreateProcess前被策略拒绝，**整条未执行**；只读复核产品树clean仍在、七文件全在，记CLEANUP BLOCKED_BY_POLICY，不拆项/换入口/重试。七文件直接TEMP：`etgm476-p209-reservation-21fed61031334b48ba291f67e7208f1c.json`、`etgm476-members-final-issue-e04bcb7c161f48dc846d28276a45e5f1.json`、`etgm476-members-final-pr-c3c32bce35264f8a8ad7d746cf985ae5.json`、`etgm476-members-final-comment-5c01a04691ef48e8ad9c5ad98fd41df4.json`、`etgm476-members-issue-response-1445cf83476a472693e6a1a6bb936146.json`、`etgm476-members-pr-response-34e18622b23e4be2b520776a43fd66e1.json`、`etgm476-members-comment-response-7cf6ed82cfd64bd6aa3b552a717edc64.json`。均非产品后续必需输入，只因拒绝留存；未把cleanup当功能失败或降低0/4、未统计回收量。
 
-下一片沿旧#476/PR477补实证剩余缺口/恢复，不另建无实现票，不把局部离线当整票完成。
+## 本层晚加入世界历史第四片（2026-11-07）
+
+本片新隔离sparse树`etgm-476-history`，基线aeec9f48是原c45cf310正常纳入main90eb1f90的#119文档更正；旧成员树/API清理政策拒绝不重试、不复用，不动主树他人工作。首产品0767d3c8三src40增2删；0348b85c修真实ready切点后累计五src44增2删，无新文件/catch/协议号：保209/F8 80B，只将已有typed事件留在本层history，沿现transport-neutral Peer与TrySendWorldPacketToPeer实际结果推进。唯一新BeginDrillRoomReplay有两个真实ready入口使用，不拆单次helper。
+
+关键实际接线：原BroadcastPacket只看slot/lastRx/PeerSendable，不等loadedFloor（Mod.cs:7722），会提前给加载中的端塞旧个人事件。因此不把history当另一条并发补包链，Publish只记本层history；host TickDrillRooms统一逐端顺序发送。每端最多4包/本tick，WouldBlock等不推进，Sent或BufferConsumed才cursor++，慢端不拦其它端。真实HandleFloorReady/HandleRecoveryHandshake首次正赋loadedFloor时固定cut，周期回执不刷新cut；不是拖到下一次Tick才定，避免ready后先产生的newEnter错归历史。cut前op6–13变为ChestState保同seq/原箱属性，房创建/形变原样，避免晚加入重播过去的warp/followers/输入/fade/镜头；cut后真正个人事件照常发。
+
+ClearDrillRooms清本层history及全部peer游标/cut/start；DiscardConnectionWork三字段随原连接清，不新身份/代际回执。client仍按next-seq每tick一件先造真room/箱/形变再消费；已有世界未清的同层断线会用已应用sequence跳过旧包。本片不复制native wave、不给晚加入补参加资格、不重放旧屏幕，不伪造成员起点/终点或原生ready。主机恢复仍正常楼层边界checkpoint，非同层任意崩溃还原。
+
+Hooke独立首0767 PlanOnly→full各一次，主线程回读原JSON：392src/63PNG/18refs、0error/73warning、exit0，PID67356 EXITED/waited/drained、noRetain/scratch DELETED；根`etgm476-history-plan-0c96e03440414f3db4ea2643218326f1`/`etgm476-history-full-120f88e9a30142899a950f51fe1b7933`。此首编译绿不代修后0348源码。修后真实Plan根`history-cut-plan-90c764f374134d84b54bb395a76834e7`（sourceHead0348），full根`history-cut-full-033097f556cd42468c2d78c8352c4ef5`（sourceHead6ed，只合文档src未改）；同392/63/18、0error/73warning、exit0，PID69848 EXITED/waited/drained/noRetain/scratch DELETED，原JSON已主线程回读。主线程一度按指定前缀查错目录、误以未起；实际两个cut根前缀是history-cut，工具原session均已结束，不重启或重复该源。旧6a209的270/0与七负控只属于上一片。本轮没有实机/合PR/main/部署，未用WINDOW、N/T不适用。完整S1/S2/R1/R2保持0/4（本轮+0）。
+
+Confucius独立只读修后0348产品STATIC ACCEPT，未运行命令。真实PumpReceive在Mod:1728、TickNetworkRooms:1865；同一泵中FloorReady正回执后ActiveEffects:1992/:2363即可同步StartCoroutine到首yield并产Enter，因此在ready入口切cut是真相位修复，不是罕见假设guard。两入口同一Begin只首次定cut、Tick不初始化；逐端结果游标无等待环，同seq重包不二次造房，创建/ExpandShrink/实箱次序保留。明确host每tick4/client每tick1只证明顺序，不证明同帧追平；CheckpointLocalBlocked仍会暂存包，旧个人队列/中途重启原点未重基，本片不得把这些缺口改成恢复成功。
+
+收尾6ed91359在自有topic正常纳入main9c03a039的新#332 8/33/PR641摘要；冲突只在当前文档，保最新数和本票短段、旧#91/#77 FAIL/有限证据，src不变，不推main/合PR或重跑同源编译。PROJECT_STATUS仍≤8KiB，不回退别人已更新状态。
+
+Russell隔离test tree仅三tests路径a6e4cab5/fea40870集成8ddb9b1c/ec53ebec；旧host断言改为实际history观察，不fake自动broadcast来满足旧计数。新增真实host Tick/多个fakePeerResult、cut前转换/以后真live、反复Begin不重切、四包/不同peer回压与BufferConsumed、原箱回source＋fallback/Expand/Shrink历史次序；Session reset与两个ready入口仅source-text。fake PeerTimeout修为原8f，不冒30f。新增三精确product负控为缺record/重播旧个人/错误接受WouldBlock；旧七控保留，所有危险索引/nullable缺值让对应断言false不崩，不把替身异常认kill。
+
+Hooke实际新11段串行，主线程逐件回读原JSON/真实日志：native/runtime compile均0、Cecil94/0；正向304/0/runtime0，十负控普通FAIL5/70/2/7/15/2/1/33/3/2、runtime1、unexpectedException0、mutationKilled=true。缺history负控只有298checks，因为没有6个捕获包所以不执行6次client逐包推进断言，其余捕获/房/箱/无副作用明确红33项，不是304原分母也不靠异常杀变异；顺序70含级联不是70独立缺陷。仍三newsrc完整直编，真实ActiveEffects/Floors/Reconnect/Session主要字符串与全编译；不冒网络/Unity原生。全部11段scratch removed/activeProcesses0，无重跑none或同源full。
+
+| 第四片检查 | 直接TEMP根（共同前缀`etgm476-geometry-20261107-`） | CLR实测 | 限定结论 |
+|---|---|---|---|
+| none | `025208-978-6c79970e` | 304/0 | history、按端Tick和client消费有限替身，非原生 |
+| drop-origin | `025241-851-fd1aac7b` | 304/5 | 目标原点/房表限定回归 |
+| drop-step-order | `025243-764-84ead72d` | 304/70 | next-seq与依赖对象级联，无异常 |
+| drop-chest-return | `025244-952-2e88bf6f` | 304/2 | 仅布景返搬边沿 |
+| drop-chest-id | `025247-289-6f563761` | 304/7 | 原箱假作者ID绑定 |
+| drop-participant-slot | `025248-516-0c5e198d` | 304/15 | 原members slot与原点 |
+| skip-participant-return | `025249-792-4fd22c29` | 304/2 | 原成员返程 |
+| skip-distance-gate | `025250-797-10482069` | 304/1 | 缺pose不通过原靠箱门 |
+| skip-history-record | `025251-951-64984526` | 298/33 | 真host记录/逐端补发依赖，缺包断言false不崩 |
+| replay-personal-history | `025253-307-52779d12` | 304/3 | 旧成员/屏幕控制不重播，真实client fake副作用红 |
+| skip-history-send-result | `025254-286-914324ae` | 304/2 | WouldBlock不推进，BufferConsumed恰好推进 |
