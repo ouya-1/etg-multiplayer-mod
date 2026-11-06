@@ -1559,6 +1559,7 @@ namespace EtgMultiplayer
                 return;
             }
             peer.loadedFloor = hostFloorCounter;
+            BeginDrillRoomReplay(peer);
             // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
             if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);
             // #12-D3/D4：把这份回执绑定到产出它的身份、连接与连接命名空间。

@@ -271,6 +271,13 @@ namespace EtgMultiplayer
             if (value.Sequence > drillRoomAppliedSequence) pendingDrillRoomEvents[value.Sequence] = value;
         }
 
+        private void BeginDrillRoomReplay(Peer peer)
+        {
+            if (peer.drillRoomReplayStarted) return;
+            peer.drillRoomReplayCut = drillRoomSentSequence;
+            peer.drillRoomReplayStarted = true;
+        }
+
         private void TickDrillRooms()
         {
             if (!sessionStarted || CheckpointLocalBlocked) return;
@@ -281,12 +288,7 @@ namespace EtgMultiplayer
                 foreach (Peer peer in peers.Values)
                 {
                     if (peer.assignedSlot <= 0 || peer.loadedFloor != hostFloorCounter
-                        || peer.recoveryRequired || peer.lastRx >= PeerTimeout) continue;
-                    if (!peer.drillRoomReplayStarted)
-                    {
-                        peer.drillRoomReplayCut = drillRoomSentSequence;
-                        peer.drillRoomReplayStarted = true;
-                    }
+                        || !peer.drillRoomReplayStarted || peer.recoveryRequired || peer.lastRx >= PeerTimeout) continue;
                     for (int sent = 0; sent < 4 && peer.drillRoomReplayCursor < drillRoomHistory.Count; sent++)
                     {
                         DrillRoomEvent replay = drillRoomHistory[peer.drillRoomReplayCursor];

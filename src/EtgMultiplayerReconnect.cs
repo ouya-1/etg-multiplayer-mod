@@ -760,6 +760,7 @@ namespace EtgMultiplayer
             ReplayRecentDeathDescriptors();
             bool wasResuming = peer.hostResumeRequired;
             peer.loadedFloor = hostFloorCounter;
+            BeginDrillRoomReplay(peer);
             peer.hostResumeRequired = false;
             peer.hostResumeSender = null;
             peer.lastRx = 0f;
