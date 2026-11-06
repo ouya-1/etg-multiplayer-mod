@@ -215,7 +215,7 @@ namespace EtgMultiplayer
             }
             value.Sequence = ++drillRoomSentSequence;
             context.LastChestState = value;
-            if (value.Operation == DrillRoomOperation.ChestState && !inTarget
+            if (value.Operation == DrillRoomOperation.ChestState && (flags & DrillChestFlags.InTarget) == 0
                 && (flags & DrillChestFlags.SourceRegistered) != 0) context.Completed = true;
             BroadcastWorldPacket(DrillRoomWire.Build(value, ProtocolRevision));
         }
