@@ -104,6 +104,7 @@ namespace EtgMultiplayer
             new Dictionary<int, DrillTransitionContext>();
         private readonly SortedDictionary<uint, DrillRoomEvent> pendingDrillRoomEvents =
             new SortedDictionary<uint, DrillRoomEvent>();
+        private readonly List<DrillRoomEvent> drillRoomHistory = new List<DrillRoomEvent>();
         private DrillRoomEvent? drillReplayCreation;
         private uint drillRoomSentSequence, drillRoomAppliedSequence;
 
@@ -217,7 +218,7 @@ namespace EtgMultiplayer
             context.LastChestState = value;
             if (value.Operation == DrillRoomOperation.ChestState && (flags & DrillChestFlags.InTarget) == 0
                 && (flags & DrillChestFlags.SourceRegistered) != 0) context.Completed = true;
-            BroadcastWorldPacket(DrillRoomWire.Build(value, ProtocolRevision));
+            drillRoomHistory.Add(value);
         }
 
         public static IEnumerable<CodeInstruction> DrillRuntimeRoomTranspiler(
@@ -272,9 +273,33 @@ namespace EtgMultiplayer
 
         private void TickDrillRooms()
         {
-            if (!IsClient || !sessionStarted || CheckpointLocalBlocked) return;
+            if (!sessionStarted || CheckpointLocalBlocked) return;
             GameManager manager = GameManager.Instance;
             if (manager == null || manager.Dungeon == null || manager.IsLoadingLevel) return;
+            if (!IsClient)
+            {
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer.assignedSlot <= 0 || peer.loadedFloor != hostFloorCounter
+                        || peer.recoveryRequired || peer.lastRx >= PeerTimeout) continue;
+                    if (!peer.drillRoomReplayStarted)
+                    {
+                        peer.drillRoomReplayCut = drillRoomSentSequence;
+                        peer.drillRoomReplayStarted = true;
+                    }
+                    for (int sent = 0; sent < 4 && peer.drillRoomReplayCursor < drillRoomHistory.Count; sent++)
+                    {
+                        DrillRoomEvent replay = drillRoomHistory[peer.drillRoomReplayCursor];
+                        if (replay.Sequence <= peer.drillRoomReplayCut
+                            && replay.Operation >= DrillRoomOperation.ParticipantEnter)
+                            replay.Operation = DrillRoomOperation.ChestState;
+                        SendResult result = TrySendWorldPacketToPeer(DrillRoomWire.Build(replay, ProtocolRevision), peer.handle);
+                        if (result != SendResult.Sent && result != SendResult.BufferConsumed) break;
+                        peer.drillRoomReplayCursor++;
+                    }
+                }
+                return;
+            }
             DrillRoomEvent value;
             if (!pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)) return;
             Dungeon dungeon = manager.Dungeon;
@@ -449,6 +474,13 @@ namespace EtgMultiplayer
             drillTransitions.Clear();
             pendingRemoteDrillItem = null;
             pendingDrillRequestChest = null;
+            foreach (Peer peer in peers.Values)
+            {
+                peer.drillRoomReplayCursor = 0;
+                peer.drillRoomReplayCut = 0;
+                peer.drillRoomReplayStarted = false;
+            }
+            drillRoomHistory.Clear();
             pendingDrillRoomEvents.Clear();
             drillHostRooms.Clear();
             drillClientRooms.Clear();
