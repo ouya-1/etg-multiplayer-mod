@@ -679,10 +679,13 @@ public sealed partial class RealPlayProbe
             // 所以本窗的客机读数不能当成产品缺口证据。
             RatUnobserved("screenVisible", "mech-transition", "fixture:client-dark-same-room",
                 "client darkSeen=" + ratClientDarkSeen + " pointLightMin=" + ratClientLightMultiplierMin
+                + " darkEndFrame=" + ratClientDarkEndFrame + " ambientMin=" + ratClientAmbientMin
+                + " ambientAfterEnd=" + ratClientAmbientAfterEnd
                 + "; the arena is one room, so this reading cannot separate product lighting delivery"
                 + " from the fixture's own staged spawn");
-            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机没有跨房执行器（src/EtgMultiplayerRooms.cs:13 只有 0x74 房间状态；"
-                + "src/EtgMultiplayerDungeonLayout.cs:332/:506 只静态带 TargetPitfallRoom/DarkSouls 依赖），客机实测 zoomMax="
+            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机读到的 boss 帧与"
+                + "enemyStates 的 id 在单房间 staged 下对不上（0x70 的 zoomTarget/zoomCurrent 通道本身完整，"
+                + "src/EtgMultiplayerBosses.cs:928-929 逐帧写回），客机实测 zoomMax="
                 + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
                 + "；不把 0x70 入场帧或合成入场当作房间接管。");
             yield break;
@@ -1026,6 +1029,8 @@ public sealed partial class RealPlayProbe
             "mechGoneFrame", ratClientMech == null ? -1 : ratClientMech.goneFrame,
             // #95 N1 客机侧：0xB8 灯光流有没有把这次变暗带过来（只读本端，同房夹具下不判红）。
             "clientDarkSeen", ratClientDarkSeen, "clientPointLightMin", ratClientLightMultiplierMin,
+            "clientDarkEndFrame", ratClientDarkEndFrame, "clientAmbientMin", ratClientAmbientMin,
+            "clientAmbientAfterEnd", ratClientAmbientAfterEnd,
             // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。
             "retiringClips", ratClientRetiringClips.ToArray(),
             "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,

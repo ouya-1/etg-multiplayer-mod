@@ -288,6 +288,9 @@ public sealed partial class RealPlayProbe
     // #95 N1 客机侧：产品 0xB8 灯光流是否把这次变暗带过来（只读本端状态）。
     private bool ratClientDarkSeen;
     private float ratClientLightMultiplierMin = -1f;
+    // #95 N5 客机侧退场：与主机三个字段对称。暗房态由玩家所在房间读（机甲死后那具已没了）。
+    private int ratClientDarkEndFrame = -1;
+    private float ratClientAmbientMin = -1f, ratClientAmbientAfterEnd = -1f;
 
     // input commit (native API, same shape as tests/FourPlayerFoyerInteractionScenario.cs:57-117)
     private static OneAxisInputControl ratAdvanceControl;
@@ -1138,6 +1141,25 @@ public sealed partial class RealPlayProbe
             }
             catch (Exception) { }
         }
+        // #95 N5 客机侧退场：机甲一死，上面那个块就采不到了（`ratClientMech.actor` 变 null），
+        // 而「暗房有没有解除、环境光有没有回亮」恰好发生在**那之后**。所以这里按
+        // **玩家所在房间**独立采一遍全周期，与主机 `ratMechDarkSeen/ratMechDarkEnded/
+        // ratMechAmbientSettled` 三个字段对称。
+        try
+        {
+            RoomHandler here = GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                ? GameManager.Instance.PrimaryPlayer.CurrentRoom : null;
+            if (here != null)
+            {
+                if (here.IsDarkAndTerrifying) ratClientDarkSeen = true;
+                else if (ratClientDarkSeen && ratClientDarkEndFrame < 0) ratClientDarkEndFrame = Time.frameCount;
+                float ambient = RenderSettings.ambientIntensity;
+                if (ratClientAmbientMin < 0f || ambient < ratClientAmbientMin) ratClientAmbientMin = ambient;
+                if (ratClientDarkEndFrame >= 0 && (ratClientAmbientAfterEnd < 0f || ambient > ratClientAmbientAfterEnd))
+                    ratClientAmbientAfterEnd = ambient;
+            }
+        }
+        catch (Exception) { }
         // #94：死亡重放发生在这一具被移出 `enemyStates` **之后**（`HandleEnemyRemove` 先
         // `enemyStates.Remove(id)` 再 `ReplayBossDeathShow`），上面那个循环只看表内存活项，
         // 拍不到 miss/dodge/pitfall。这里对已经离开表的那具身体继续采样：`actor` 引用是
