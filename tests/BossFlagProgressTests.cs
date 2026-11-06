@@ -17,6 +17,7 @@ public class PlayerController
 {
     public PlayableCharacters characterIdentity;
     public bool downed;
+    public bool CharacterUsesRandomGuns;
 }
 public class GameManager
 {
@@ -38,7 +39,7 @@ public enum GungeonFlags
     BOSSKILLED_HELICOPTER = 10505, BOSSKILLED_MINEFLAYER = 10600,
     BOSSKILLED_MINI_PHANTOM_BLOCKNER = 10601, BOSSKILLED_MINI_FUSELIER = 10602,
     BOSSKILLED_ROGUE_PAST = 18001, BOSSKILLED_LICH = 19000, BOSSKILLED_HIGHDRAGUN = 19001,
-    BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 25000
+    BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 55515
 }
 
 public class GameStatsManager
@@ -67,7 +68,13 @@ public class FakeActor
     public void Rewards(GameStatsManager manager)
     {
         if (alreadyRewarded || transformed) return;
-        if (setsFlag) manager.SetFlag(flag, true);
+        if (setsFlag)
+        {
+            manager.SetFlag(flag, true);
+            if ((flag == GungeonFlags.BOSSKILLED_DRAGUN || flag == GungeonFlags.BOSSKILLED_HIGHDRAGUN)
+                && GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
+                manager.SetFlag(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE, true);
+        }
         alreadyRewarded = true;
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -205,7 +212,7 @@ internal static class BossFlagProgressTests
         CodeInstruction untouched = new CodeInstruction(OpCodes.Ret);
         Check(EtgMultiplayerPlugin.BossFlagProgressTranspiler(new[] { untouched }).Single() == untouched,
             "unrelated-instructions-remain-unchanged");
-        Harmony harmony = new Harmony("etgm.504.clr.standins");
+        Harmony harmony = new Harmony("etgm.634.clr.standins");
         foreach (MethodInfo method in new[] { typeof(FakeActor).GetMethod("Rewards"), typeof(FakeBro).GetMethod("Death"),
             typeof(FakeStatues).GetMethod("Death") })
             harmony.Patch(method, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
@@ -345,7 +352,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 182, "candidate-protocol-is-182");
+        Check(WireProtocol.Revision == 217, "candidate-protocol-is-217");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -392,6 +399,74 @@ internal static class BossFlagProgressTests
         ordinaryCharacter.Receive(EtgMultiplayerPlugin.Event(3u, 601u, GungeonFlags.BOSSKILLED_DRAGUN));
         Check(ordinaryCharacterStats.writes.Count == 2 && ownFlags.All(flag => !ordinaryCharacterStats.flags.Contains(flag)),
             "rebound-character-does-not-earn-old-recipient-dragun-event");
+        foreach (GungeonFlags dragun in new[] { GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HIGHDRAGUN })
+        {
+            foreach (bool hostBlessed in new[] { false, true })
+            {
+                foreach (bool clientBlessed in new[] { false, true })
+                {
+                    EtgMultiplayerPlugin blessingHost = new EtgMultiplayerPlugin();
+                    GameStatsManager blessingHostStats = new GameStatsManager();
+                    blessingHost.AddPeer(1, 1, 701u, 0f, true); blessingHost.Activate(blessingHostStats);
+                    GameManager.Instance.PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Pilot,
+                        CharacterUsesRandomGuns = hostBlessed };
+                    new FakeActor { flag = dragun }.Rewards(blessingHostStats);
+                    string scenario = dragun + "-host-" + hostBlessed + "-client-" + clientBlessed;
+                    Check(blessingHostStats.flags.Contains(dragun)
+                        && blessingHostStats.flags.Contains(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE) == hostBlessed
+                        && blessingHostStats.writes.Count == (hostBlessed ? 2 : 1), "host-own-native-blessing-write-" + scenario);
+                    Check(blessingHost.sent.Count == 1 && EtgMultiplayerPlugin.Valid(blessingHost.sent[0])
+                        && BitConverter.ToInt32(blessingHost.sent[0], 16) == (int)dragun
+                        && blessingHost.writesAtSend.Single() == 1, "only-world-qualification-published-before-personal-write-" + scenario);
+                    EtgMultiplayerPlugin blessingClient = new EtgMultiplayerPlugin();
+                    GameStatsManager blessingClientStats = new GameStatsManager();
+                    blessingClient.Client(701u); blessingClient.Activate(blessingClientStats);
+                    GameManager.Instance.PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Pilot,
+                        CharacterUsesRandomGuns = clientBlessed, downed = true };
+                    byte[] blessingEvent = blessingHost.sent[0];
+                    blessingClient.Receive(blessingEvent);
+                    Check(blessingClientStats.flags.Contains(dragun)
+                        && blessingClientStats.flags.Contains(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE) == clientBlessed
+                        && blessingClientStats.writes.Count == (clientBlessed ? 2 : 1), "client-own-blessing-not-host-condition-" + scenario);
+                    GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = !clientBlessed;
+                    blessingClient.Receive(blessingEvent);
+                    Check(blessingClientStats.writes.Count == (clientBlessed ? 2 : 1)
+                        && blessingClientStats.achievements == (clientBlessed ? 2 : 1)
+                        && blessingClient.sent.Count == 2 && blessingClient.Applied() == 1,
+                        "duplicate-does-not-recheck-new-blessing-or-repeat-writer-" + scenario);
+                }
+            }
+        }
+        EtgMultiplayerPlugin retainedBlessing = new EtgMultiplayerPlugin();
+        GameStatsManager retainedBlessingStats = new GameStatsManager();
+        retainedBlessingStats.flags.Add(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE);
+        retainedBlessing.Client(801u); retainedBlessing.Activate(retainedBlessingStats);
+        GameManager.Instance.PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Pilot };
+        retainedBlessing.Receive(EtgMultiplayerPlugin.Event(1u, 801u, GungeonFlags.BOSSKILLED_DRAGUN));
+        Check(retainedBlessingStats.flags.Contains(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE)
+            && retainedBlessingStats.writes.Count == 1, "unblessed-client-keeps-old-personal-flag-without-regrant");
+        EtgMultiplayerPlugin otherBossBlessing = new EtgMultiplayerPlugin();
+        GameStatsManager otherBossBlessingStats = new GameStatsManager();
+        otherBossBlessing.Client(802u); otherBossBlessing.Activate(otherBossBlessingStats);
+        GameManager.Instance.PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Pilot,
+            CharacterUsesRandomGuns = true };
+        otherBossBlessing.Receive(EtgMultiplayerPlugin.Event(1u, 802u, GungeonFlags.BOSSKILLED_BULLET_KING));
+        Check(otherBossBlessingStats.writes.Count == 1
+            && !otherBossBlessingStats.flags.Contains(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE),
+            "blessed-client-other-boss-does-not-grant-completion");
+        EtgMultiplayerPlugin unqualifiedBlessing = new EtgMultiplayerPlugin();
+        GameStatsManager unqualifiedBlessingStats = new GameStatsManager();
+        unqualifiedBlessing.AddPeer(1, 1, 803u, 0f, true); unqualifiedBlessing.Activate(unqualifiedBlessingStats);
+        new FakeActor { flag = GungeonFlags.BOSSKILLED_DRAGUN, setsFlag = false }.Rewards(unqualifiedBlessingStats);
+        Check(unqualifiedBlessingStats.writes.Count == 0 && unqualifiedBlessing.sent.Count == 0,
+            "blessing-does-not-bypass-original-bound-world-qualification");
+        EtgMultiplayerPlugin offlineBlessing = new EtgMultiplayerPlugin();
+        GameStatsManager offlineBlessingStats = new GameStatsManager();
+        offlineBlessing.Started(false); offlineBlessing.Activate(offlineBlessingStats);
+        new FakeActor { flag = GungeonFlags.BOSSKILLED_DRAGUN }.Rewards(offlineBlessingStats);
+        Check(offlineBlessingStats.writes.Count == 2 && offlineBlessing.sent.Count == 0
+            && offlineBlessingStats.flags.Contains(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE),
+            "offline-original-personal-blessing-writer-remains-local");
         Console.WriteLine("BOSS_FLAG_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

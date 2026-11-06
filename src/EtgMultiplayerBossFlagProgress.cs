@@ -124,6 +124,8 @@ namespace EtgMultiplayer
                         GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_WITH_BULLET, true);
                     if (character == PlayableCharacters.Eevee)
                         GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_PARADOX, true);
+                    if (GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE, true);
                 }
                 appliedBossFlagProgress.Add(eventId);
             }
