@@ -101,8 +101,8 @@ internal static class EnemyKillProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 183
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.183.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 184
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.184.0",
                 "candidate-revision-and-version-match");
             MethodDefinition floorClear = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared");
             Instruction[] floor = floorClear.Body.Instructions.ToArray();
@@ -118,6 +118,39 @@ internal static class EnemyKillProgressNativeIlTests
                 "native-last-boss-reward-source-reaches-original-floor-clear");
             Check(!receive.Any(instruction => Calls(instruction, "Dungeonator.Dungeon", "FloorCleared")),
                 "candidate-client-does-not-replay-floor-challenge-beetle-side-effects");
+            TypeDefinition key = native.MainModule.GetType("KeyBulletManController");
+            Instruction[] keyWriter = Method(key, "OnHandleRewards").Body.Instructions.ToArray();
+            int keyWrite = Array.FindIndex(keyWriter, instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange"));
+            Check(keyWrite >= 2 && keyWriter[keyWrite - 1].OpCode == OpCodes.Ldc_R4
+                && Convert.ToSingle(keyWriter[keyWrite - 1].Operand) == 1f
+                && Convert.ToInt32(keyWriter[keyWrite - 2].Operand) == 80,
+                "native-key-writer-preserves-original-stat-eighty-one-increment");
+            Check(keyWriter.Take(keyWrite).Any(instruction => {
+                FieldReference field = instruction.Operand as FieldReference;
+                return field != null && field.Name == "lookPickupId";
+            }) && keyWriter.Take(keyWrite).Any(instruction => {
+                FieldReference field = instruction.Operand as FieldReference;
+                return field != null && field.DeclaringType.FullName == "GlobalItemIds" && field.Name == "Key";
+            }) && Method(native.MainModule.GetType("GlobalItemIds"), ".cctor").Body.Instructions.Any(instruction => {
+                FieldReference field = instruction.Operand as FieldReference;
+                return instruction.OpCode == OpCodes.Stsfld && field != null && field.Name == "Key"
+                    && instruction.Previous.OpCode == OpCodes.Ldc_I4_S && Convert.ToInt32(instruction.Previous.Operand) == 67;
+            }), "native-key-writer-keeps-original-key-field-sixty-seven-condition");
+            Check(Method(key, "ForceHandleRewards").Body.Instructions.Any(instruction => Calls(instruction, "KeyBulletManController", "OnHandleRewards"))
+                && !Method(key, "ForceHandleRewards").Body.Instructions.Any(instruction => Calls(instruction, "AIActor", "HandleRewards")),
+                "native-key-force-directly-calls-own-writer-not-actor-reward-gate");
+            Instruction[] cheese = Method(native.MainModule.GetType("CheeseWheelItem"), "HandleRigidbodyCollision").Body.Instructions.ToArray();
+            int keyForce = Array.FindIndex(cheese, instruction => Calls(instruction, "KeyBulletManController", "ForceHandleRewards"));
+            int erase = Array.FindIndex(cheese, instruction => Calls(instruction, "AIActor", "EraseFromExistenceWithRewards"));
+            Check(keyForce >= 0 && erase > keyForce, "native-cheese-keeps-force-before-ordinary-erase-reward-source");
+            Check(Method(key, "Start").Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldftn
+                && Calls(instruction, "KeyBulletManController", "OnHandleRewards"))
+                && Method(key, "Start").Body.Instructions.Any(instruction => Calls(instruction, "System.Delegate", "Combine"))
+                && Method(key, "Start").Body.Instructions.Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return instruction.OpCode == OpCodes.Stfld && field != null && field.DeclaringType.FullName == "AIActor"
+                        && field.Name == "OnHandleRewards";
+                }), "native-start-binds-original-key-reward-callback");
         }
         Console.WriteLine("ENEMY_KILL_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

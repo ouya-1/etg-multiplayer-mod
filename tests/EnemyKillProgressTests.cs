@@ -91,6 +91,24 @@ public class FakeFloor
     }
 }
 
+public class FakeKeyController
+{
+    public int lookPickupId;
+    public bool alreadyRewarded;
+    public void ForceHandleRewards(GameStatsManager manager) { OnHandleRewards(manager); }
+    public void OnHandleRewards(GameStatsManager manager)
+    {
+        if (lookPickupId == 67) manager.RegisterStatChange(TrackedStats.KEYBULLETMEN_KILLED, 1f);
+    }
+    public void OrdinaryRewards(GameStatsManager manager)
+    {
+        if (alreadyRewarded) return;
+        manager.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        OnHandleRewards(manager);
+        alreadyRewarded = true;
+    }
+}
+
 namespace EtgMultiplayer
 {
     public struct PeerHandle : IEquatable<PeerHandle>
@@ -354,7 +372,7 @@ internal static class EnemyKillProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
             "dedicated-event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 183, "candidate-protocol-is-183");
+        Check(WireProtocol.Revision == 184, "candidate-protocol-is-184");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -393,9 +411,9 @@ internal static class EnemyKillProgressTests
         floorHostStats.session.AddStats(historicalFloor);
         Check(floorHost.sent.Count == 0 && floorHostStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_CASTLE) == 8f,
             "historical-floor-merge-does-not-publish-live-event");
-        floorHostStats.RegisterStatChange(TrackedStats.KEYBULLETMEN_KILLED, 1f);
-        Check(floorHost.sent.Count == 0 && floorHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 1f,
-            "key-special-stat-remains-outside-floor-and-enemy-contract");
+        floorHostStats.RegisterStatChange(TrackedStats.NUMBER_DEATHS, 1f);
+        Check(floorHost.sent.Count == 0 && floorHostStats.session.GetStatValue(TrackedStats.NUMBER_DEATHS) == 1f,
+            "death-stat-remains-outside-shared-kill-contract");
         floorHostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
         Check(floorHost.sent.Count == 1 && BitConverter.ToUInt32(floorHost.sent[0], 8) == 15u
             && BitConverter.ToInt32(floorHost.sent[0], 16) == 22, "enemy-and-floor-facts-share-one-event-number-space");
@@ -405,6 +423,49 @@ internal static class EnemyKillProgressTests
         Check(!EtgMultiplayerPlugin.Valid(oldSize), "parent-sixteen-byte-layout-is-rejected");
         Check(floorHostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 1f,
             "floor-events-do-not-increment-native-enemy-stat");
+
+        EtgMultiplayerPlugin keyHost = new EtgMultiplayerPlugin(); GameStatsManager keyHostStats = new GameStatsManager();
+        keyHost.AddPeer(1, 1, 701u, 0f, true); keyHost.Activate(keyHostStats);
+        FakeKeyController key = new FakeKeyController { lookPickupId = 67 };
+        key.ForceHandleRewards(keyHostStats);
+        Check(keyHost.sent.Count == 1 && BitConverter.ToInt32(keyHost.sent[0], 16) == 80
+            && keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 1f && !key.alreadyRewarded,
+            "forced-key-writer-publishes-original-one-without-marking-actor-rewarded");
+        byte[] keyFirst = keyHost.sent[0];
+        key.OrdinaryRewards(keyHostStats);
+        Check(keyHost.sent.Count == 3 && keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 2f
+            && keyHostStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 1f,
+            "force-then-ordinary-model-keeps-two-key-writes-and-separate-enemy-write");
+        Check(BitConverter.ToUInt32(keyHost.sent[0], 8) == 1u && BitConverter.ToUInt32(keyHost.sent[1], 8) == 2u
+            && BitConverter.ToUInt32(keyHost.sent[2], 8) == 3u && BitConverter.ToInt32(keyHost.sent[2], 16) == 80,
+            "two-key-writers-get-distinct-event-ids-not-actor-dedup");
+        keyHost.ClearSent(); key.OrdinaryRewards(keyHostStats);
+        Check(keyHost.sent.Count == 0 && keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 2f,
+            "original-already-rewarded-model-does-not-invent-another-key-writer");
+        FakeKeyController chance = new FakeKeyController { lookPickupId = -1 };
+        chance.ForceHandleRewards(keyHostStats); chance.OrdinaryRewards(keyHostStats);
+        Check(keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 2f
+            && keyHost.sent.Count == 1 && BitConverter.ToInt32(keyHost.sent[0], 16) == 22,
+            "chance-negative-pickup-id-keeps-enemy-only-not-key-stat");
+        EtgMultiplayerPlugin keyClient = new EtgMultiplayerPlugin(); GameStatsManager keyClientStats = new GameStatsManager();
+        keyClientStats.session.values[TrackedStats.KEYBULLETMEN_KILLED] = 13f;
+        keyClient.Client(701u); keyClient.Activate(keyClientStats); keyClient.Receive(keyFirst);
+        Check(keyClientStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 14f
+            && keyClientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 0f,
+            "client-key-event-keeps-own-old-total-and-separate-enemy-stat");
+        keyClient.Receive(keyFirst);
+        Check(keyClientStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 14f
+            && keyClientStats.session.increments == 1, "same-key-event-retransmission-does-not-increment-again");
+        keyClient.Receive(EtgMultiplayerPlugin.Event(3u, 701u, TrackedStats.KEYBULLETMEN_KILLED));
+        Check(keyClientStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 15f
+            && keyClientStats.session.increments == 2, "second-real-key-event-keeps-original-increment-without-changing-threshold");
+        Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 701u, TrackedStats.KEYBULLETMEN_KILLED)),
+            "key-stat-is-in-finite-receive-boundary");
+        keyHost.Activate(keyHostStats); keyHost.ClearSent();
+        GameStats savedKey = new GameStats(); savedKey.values[TrackedStats.KEYBULLETMEN_KILLED] = 8f;
+        keyHostStats.session.AddStats(savedKey);
+        Check(keyHost.sent.Count == 0 && keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 10f,
+            "historical-key-stat-merge-is-not-new-reward-event");
         Console.WriteLine("ENEMY_KILL_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
