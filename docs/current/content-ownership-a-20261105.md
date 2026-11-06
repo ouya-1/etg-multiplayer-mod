@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`，#505仅快进自有[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)父`6974367c`，child [draft PR532](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/532)182已同步，不合并PR。#492/512/506/494主题draft/open已同步，不从V47重做。
+更新：2026-11-06。A38继续，C45已裁；B44先行矩阵与#554候选见[B专题](content-ownership-b-20261106.md)，D未完成。主线`cb449b38`；本树只快进自有已审PR532父`e62f7a86`，不合并PR。A已同步候选与验收保留，本轮不重跑A旧窗口；#543/#547后续结果已从实时票面及自有专题核读，不从V47重做。
 
 ## 边界
 
@@ -44,15 +44,15 @@
 | A29 原槽续局 | 个人 / 回写各自存档 | SaveManager28/213/313；#480 PR482 | 已定待实现：2/4，173/43/0/IL21；持久化BLOCKED |
 | A30 楼层继续/永久档 | 主机权威 / 仅会话内临时 | SaveButton；Manager1561/1574；checkpoint275 | 既定：楼层边界，不回滚永久flags |
 | A31 EncounterCount | 未裁 / 未裁 | Stats1036/1048原GUID+1；AIActor3027 | 缺证：CatThrone/Ticket阈值冲突 |
-| A32 永久清层次数 | 全队共享 / 回写各自存档 | Dungeon1410–1458；AIActor3187；#508 | 已定待实现：1/4，只真实FloorCleared+1 |
+| A32 永久清层次数 | 全队共享 / 回写各自存档 | Dungeon1410–1458；AIActor3187；#508 PR535 | 已定待实现：2/4，183/97替身/IL22/full仅离线，不重放后段副作用 |
 | A33 到达层/开局次数 | 个人 / 回写各自存档 | Dungeon483/826–884；Generation30/531 | 沿原生：本人装配原writer，RAT两条件 |
 | A34 Ruby重铸 | 个人 / 回写各自存档 | FSM Take440→Set51501→Give440；#10 | 沿原生：本人位/重给/拾取缓存分开 |
-| A35 Master记账 | 未裁 / 未裁 | Room1376/1439/1486/1487；Pickup1087 | 缺证：生成永久账≠拾取run账 |
-| A36 Key专累计 | 全队共享 / 回写各自存档 | KeyBullet65/67；Key67/Chance-1；#515 | 已定待实现：1/4，每次原writer+1，Cheese可两次 |
+| A35 Master三账 | 生成事实全队共享 / 永久各自档、run仅会话内 | Room1376/1439/1486/1487；Pickup1087；#543/#547 | 部分：两票均2/4离线，生成记本人run/领取不双计；房级无伤来源consumer移交#6/#10/#14 |
+| A36 Key专累计 | 全队共享 / 回写各自存档 | KeyBullet65/67；Key67/Chance-1；#515 PR542 | 已定待实现：2/4，184/107替身/IL27/full仅离线；Cheese原两writer各记 |
 | A37 TIME_PLAYED | 个人 / 回写各自存档 | Player2040/2042；Stats123；#440 | 沿原生：本人unscaled，不复制host秒 |
 | A38 COMPLETION_TIME | 未裁 / 未裁 | TrackedStats21，无producer/consumer绑定 | 缺证：不拿其它用时代入 |
 
-分类：既定9、沿原生10、已定待实现10、缺证8、NO_SAMPLE1，共38；不是全成就/stat穷举或完成率。
+分类：既定9、沿原生10、已定待实现10、部分1、缺证7、NO_SAMPLE1，共38；不是全成就/stat穷举或完成率。
 
 ## #504最小候选与真实资格
 
@@ -74,7 +74,7 @@
 
 #506 PR528/2/4、产品890085ff/tip1d161b2d，真实GSM IncrementStat返回后观察、AddStats历史不纳；48/0/IL18/full，E7/E8独立179，不混猎杀。#494 PR514/2/4、tip0a4d180b本人继续免再5/7，21/0/IL14/full；包装缺compile.log返回1保留，host成功快照覆盖临时fee，不称所有恢复永久双扣。#480 PR482/2/4保43/0/IL21/full原槽、#486 PR496/2/4保22/0/IL10/full本人終局；全部native/持久化未验。
 
-#508/#515均1/4静态；Master房旗/资格/生成永久stat/run账与个人Pickup分开，不能拿拾取授永久/删已有补记。Key真实67/Chance-1、Springheel>14，Cheese原Force+通用两次各记，不按actor压一次。铁匠/TV/Ledge/Ox/Ruby继续#10。六Past/Clockhair参与者待B，既有屏障保留，不批量新guard；Hector/CatThrone/Ticket/COMPLETION_TIME缺证不猜。
+#508/PR535、#515/PR542均2/4已同步，183的97/22与184的107/27离线证据保留。#543/PR546和#547/PR550均2/4，185的125/33、186的136/39及full仅离线；原1486永久+1/1487 run++按生成分享，领取仅诊断不再双计。房级无伤consumer/恢复先后仍缺证，不新guard。Key真实67/Chance-1、Springheel>14，Cheese两writer各记，不按actor压一次。铁匠/TV/Ledge/Ox/Ruby继续#10；B44六Past/Clockhair参与者与临时Paradox纹理缺证，保已有屏障，不授全队六Past。Hector/CatThrone/Ticket/COMPLETION_TIME缺证不猜。
 
 ## #505当前子候选
 
