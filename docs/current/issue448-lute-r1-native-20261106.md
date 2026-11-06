@@ -164,6 +164,25 @@ oster-lutefx-B-tc377675250.png
 **画面**：两张截图里都能看到 Dog 头顶那一枚绿色 `VFX_Buff_Status` 标，位置都在角色正上方
 ——一侧是客机本地那一具，另一侧是主机上的产品代理，看起来是同一个东西。
 
+## 三·补·6、`lute448-r9`：orbital 与 Dog 同时挂着，只有 actor 带标
+
+R2 还有一条「orbitals/hover 不误产」。夹具在同一个玩家身上再挂一个**真实**
+`PlayerOrbitalItem`（扫数据库取到 `IounStone_PinkItem` id=260，不硬编码），然后照常开琴：
+
+```
+72.49  主机 ROSTER-LUTE-ORBITAL item=IounStone_PinkItem id=260 orbitals=1
+62.18  客机 ROSTER-LUTE-VFX who=observer proxies=2 withVfx=1 tagged=actor:c07ef60ae32b404f99e294a6f9acba75
+62.15  客机 ROSTER-LUTE-VFX who=observer proxies=2 withVfx=0 tagged=-
+```
+
+**客机有 2 具代理（Dog + 轨道石），`withVfx=1`，带标的那一具身份是 `actor:<Dog guid>`。**
+轨道石代理上没有标。没开火时两具都不带标。
+
+静态侧也一致：`ReadLocalCompanionState` 里 `luteBuff` 只在
+`kind == CompanionKindActor` 分支计算（`src/EtgMultiplayerCompanions.cs:766-777`），
+orbital 走 `else` 不碰它；hover 那条更直接——`ReadLocalCompanionHoverState` 里
+`entry.flags = 0`（`:834`），而且 hover 在 `:757-761` 就提前 return 了。
+
 ## 四、本轮没覆盖的
 
 - **主客轮换持有者**（R1 括号里那句）：本窗只有主机持琴，客机没有开火。

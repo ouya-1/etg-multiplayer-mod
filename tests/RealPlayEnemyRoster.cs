@@ -429,6 +429,7 @@ public sealed partial class RealPlayProbe
             if (EnemyRosterOptionFlag(options[i], "lutepulse")) lutePulse = true;
             if (EnemyRosterOptionFlag(options[i], "luteclient")) luteClientMode = true;
             if (EnemyRosterOptionFlag(options[i], "luteretire")) luteRetire = true;
+            if (EnemyRosterOptionFlag(options[i], "luteorbital")) luteOrbital = true;
             bool luteShotDone = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
@@ -2766,6 +2767,9 @@ public sealed partial class RealPlayProbe
     // R2 的「根生灭不残留标」：驻留 85% 时把 Dog 销毁，之后继续读标。
     private bool luteRetire;
     private bool luteRetired;
+    // R2 的「orbitals/hover 不误产」：同一端再挂一个**真实**轨道道具，
+    // 看产品会不会在 orbital 代理上也点出鲁特增益标。
+    private bool luteOrbital;
     private float luteNextPulseAt;
     private bool lutePulseHeld;
     private int luteWalkDir = 1;
@@ -2826,6 +2830,26 @@ public sealed partial class RealPlayProbe
             + " isLute=" + (luteOwner.CurrentGun != null && luteOwner.CurrentGun.IsLuteCompanionBuff ? 1 : 0)
             + " companionOwner=" + (EnemyRosterCompanionOwner(companion) == luteOwner ? 1 : 0)
             + " tc=" + EnemyRosterClock());
+        if (luteOrbital)
+        {
+            // 扫数据库找一个**真实**的 `PlayerOrbitalItem`（不硬编码 id），
+            // 用原生 `PlayerController.AcquirePassiveItemPrefabDirectly` 挂上——
+            // 它会走 `PlayerOrbitalItem` 自己的 `Pickup`，把 orbital 加进 `owner.orbitals`。
+            PassiveItem orbitalItem = null;
+            foreach (PickupObject candidate in PickupObjectDatabase.Instance.Objects)
+            {
+                PlayerOrbitalItem orbital = candidate as PlayerOrbitalItem;
+                if (orbital != null && orbital.OrbitalPrefab != null) { orbitalItem = orbital; break; }
+            }
+            if (orbitalItem != null)
+            {
+                luteOwner.AcquirePassiveItemPrefabDirectly(orbitalItem);
+                Log("ROSTER-LUTE-ORBITAL item=" + orbitalItem.name + " id=" + orbitalItem.PickupObjectId
+                    + " orbitals=" + (luteOwner.orbitals == null ? -1 : luteOwner.orbitals.Count)
+                    + " tc=" + EnemyRosterClock());
+            }
+            else Log("ROSTER-LUTE-ORBITAL skipped=no-orbital-item");
+        }
         // 原生扳机：`Gun.IsFiring` 就是 `m_isCurrentlyFiring`，只有真的按住才会置位。
         CombatTrigger(true);
     }
@@ -2836,6 +2860,16 @@ public sealed partial class RealPlayProbe
         FieldInfo field = typeof(CompanionController).GetField("m_owner",
             BindingFlags.Instance | BindingFlags.NonPublic);
         return field == null ? null : field.GetValue(companion) as PlayerController;
+    }
+
+    // 产品 `CompanionProxy.kind` 的数值 → 可读名字（与 `CompanionsWire` 的常量同义）。
+    private static string CompanionKindTag(string kind)
+    {
+        if (kind == "1") return "actor";
+        if (kind == "2") return "orbital";
+        if (kind == "3") return "orbitalUpgrade";
+        if (kind == "4") return "hover";
+        return "kind" + kind;
     }
 
     private static string CrystalText(object owner, string name)
@@ -2926,16 +2960,28 @@ public sealed partial class RealPlayProbe
         try { outer = Field<IDictionary>("companionProxies"); }
         catch (Exception) { return; }
         if (outer == null || outer.Count == 0) return;
-        bool any = false;
+        // 逐具记录：哪一具（kind + guid/itemId）带了 `luteVfx`。
+        // R2 的「orbitals/hover 不误产」要看的是**只有 actor 同伴**带标，
+        // 所以不能只回一个 true/false，得把带标的那几具的身份打出来。
         int count = 0;
+        int withVfx = 0;
+        List<string> tagged = new List<string>();
         foreach (DictionaryEntry slot in outer)
         {
             IDictionary inner = slot.Value as IDictionary;
             if (inner == null) continue;
             count += inner.Count;
             foreach (DictionaryEntry entry in inner)
-                if (CrystalText(entry.Value, "luteVfx") != "-") any = true;
+            {
+                if (CrystalText(entry.Value, "luteVfx") == "-") continue;
+                withVfx++;
+                tagged.Add(CompanionKindTag(CrystalText(entry.Value, "kind"))
+                    + ":" + (CrystalText(entry.Value, "guid") != "-"
+                        ? CrystalText(entry.Value, "guid") : "item" + CrystalText(entry.Value, "itemId")));
+            }
         }
+        bool any = withVfx > 0;
+        string tagText = tagged.Count == 0 ? "-" : string.Join("+", tagged.ToArray());
         string cstate = any ? "up" : "down";
         if (any && !luteShot.ContainsKey(role))
         {
@@ -2950,7 +2996,8 @@ public sealed partial class RealPlayProbe
         luteLogged["client"] = cstate;
         // 走代理这一侧既可能是客机、也可能是轮换窗口里的主机，按 role 打标签。
         Log("ROSTER-LUTE-VFX who=observer role=" + role + " state=" + cstate
-            + " proxies=" + count + " tc=" + EnemyRosterClock());
+            + " proxies=" + count + " withVfx=" + withVfx + " tagged=" + tagText
+            + " tc=" + EnemyRosterClock());
     }
 
     // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。
