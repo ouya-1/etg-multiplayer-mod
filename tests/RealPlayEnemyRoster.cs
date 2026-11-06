@@ -2807,7 +2807,8 @@ public sealed partial class RealPlayProbe
                 }
             bag = "bag=" + (player.passiveItems == null ? -1 : player.passiveItems.Count)
                 + " rageItems=" + rageCount + " mIsRaged=" + (raged ? 1 : 0)
-                + " flagField=" + (flag != null ? 1 : 0);
+                + " flagField=" + (flag != null ? 1 : 0)
+                + " overhead=" + EnemyRosterRageOverheadVfx(player);
             Log("ROSTER-RAGE-APPLY item=" + item.name + " id=" + item.PickupObjectId
                 + " " + bag + " tc=" + EnemyRosterClock());
         }
@@ -2815,6 +2816,24 @@ public sealed partial class RealPlayProbe
         {
             Log("ROSTER-RAGE-APPLY failed=" + error.GetType().Name + ":" + error.Message);
         }
+    }
+
+    // #519 S1：`RagePassiveItem.OverheadVFX`（`decompiled/RagePassiveItem.cs:12`）是**物品 prefab
+    // 上**的引用，`HandleReceivedDamage`（`:36-38`）用它 `PlayEffectOnActor` 造头顶脸谱。
+    // 产品注释（`src/EtgMultiplayerMeters.cs:50`）说「接收端解析不到」，但那指的是协议没发 itemId；
+    // 353 只有这一件物品，`GetById(353)` 在夹具里实测可取（`ROSTER-RAGE-APPLY item=Rage id=353`）。
+    // 这一行回答的是：**那份 prefab 上到底有没有非空的 OverheadVFX**。资源绑定在 bundle 里，
+    // 读源码断不了，只能实测。
+    private static string EnemyRosterRageOverheadVfx(PlayerController player)
+    {
+        if (player == null || player.passiveItems == null) return "-";
+        for (int i = 0; i < player.passiveItems.Count; i++)
+        {
+            RagePassiveItem held = player.passiveItems[i] as RagePassiveItem;
+            if (held == null) continue;
+            return held.OverheadVFX == null ? "null" : held.OverheadVFX.name;
+        }
+        return "-";
     }
 
     // R2「stealth-only 仍发 Rage」：原生隐身入口 `GameActor.SetIsStealthed`
