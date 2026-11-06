@@ -232,6 +232,10 @@ public sealed partial class RealPlayProbe
     private bool ratMechSkipRequested, ratMechDarkEnded;
     private int ratMechSkipFrame = -1, ratMechDarkEndFrame = -1;
     private float ratMechAmbientAfterEnd = -1f;
+    // 渐变完成后的环境光：`ratMechAmbientPeak` 是 1.2 秒窗口内的最大值，
+    // `ratMechAmbientSettled` 在窗口结束时定稿（<0 表示还没跑完）。
+    private float ratMechAmbientPeak = -1f, ratMechAmbientSettled = -1f;
+    private float ratMechDarkEndAt = -1f;
     // #95 N3：机甲死亡 → Punchout 接管。`MetalGearRatDeathController.OnDeathCR` 在 :113
     // `Instantiate(PunchoutMinigamePrefab)` + :114 `punchoutController.Init()`。
     // PunchoutMinigame 的 prefab 层级（UnityPy 直读）：
@@ -804,6 +808,18 @@ public sealed partial class RealPlayProbe
             ratMechDarkEnded = true;
             ratMechDarkEndFrame = Time.frameCount;
             ratMechAmbientAfterEnd = RenderSettings.ambientIntensity;
+        }
+        // `EndTerrifyingDarkRoom(1f, …)`（`RoomHandler.cs`）是**1 秒渐变**，不是瞬间复位：
+        // 上面那一行只读到渐变起点。这里继续跟到它稳定，回答「环境光是否完全恢复」。
+        // 用 `Time.realtimeSinceStartup` 而不是帧数——探针的帧率不保证 60。
+        if (ratMechDarkEnded && ratMechAmbientSettled < 0f)
+        {
+            if (RenderSettings.ambientIntensity > ratMechAmbientPeak)
+                ratMechAmbientPeak = RenderSettings.ambientIntensity;
+            if (ratMechAmbientPeak >= 0f && ratMechDarkEndAt < 0f)
+                ratMechDarkEndAt = Time.realtimeSinceStartup;
+            if (ratMechDarkEndAt >= 0f && Time.realtimeSinceStartup - ratMechDarkEndAt >= 1.2f)
+                ratMechAmbientSettled = ratMechAmbientPeak;
         }
     }
 
