@@ -349,10 +349,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         EtgMultiplayerPlugin plugin = NewClient();
         Dungeon dungeon = GameManager.Instance.Dungeon;
         AddRoom(dungeon.data, 100, 80, 10, 8);
+        RoomHandler source = dungeon.data.rooms[dungeon.data.rooms.Count - 1];
         PaydayDrillItem drill = PickupObjectDatabase.Drill;
         Pathfinder pathfinder = Pathfinder.Instance;
 
-        DrillRoomEvent duplicate = Event(DrillRoomOperation.Duplicate, 1, 100, 80, 130, 90, 10, 8);
+        DrillRoomEvent duplicate = Event(DrillRoomOperation.Duplicate, 1, 100, 80, 130, 90, 12, 9);
         Send(plugin, duplicate);
         Tick(plugin);
         RoomHandler duplicateRoom = dungeon.LastRoom;
@@ -361,6 +362,13 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "duplicate native call receives host origin, not target origin");
         Check(duplicateRoom.area.basePosition.x == 130 && duplicateRoom.area.basePosition.y == 90,
             "duplicate fake native room is built at the target origin");
+        Check(dungeon.LastDuplicateDimensions.x == 12 && dungeon.LastDuplicateDimensions.y == 9,
+            "duplicate passes host event dimensions to native creation");
+        Check(duplicateRoom.area.dimensions.x == 12 && duplicateRoom.area.dimensions.y == 9,
+            "duplicate created room uses host event dimensions");
+        Check(source.area.dimensions.x == 10 && source.area.dimensions.y == 8
+            && source.area.basePosition.x == 100 && source.area.basePosition.y == 80,
+            "duplicate preserves source dimensions and origin");
         Check(duplicateRoom.CompletelyPreventLeaving && pathfinder.InitializeCalls == 1
             && ReferenceEquals(pathfinder.LastData, dungeon.data),
             "duplicate creation closes the room and rebuilds Pathfinder");
