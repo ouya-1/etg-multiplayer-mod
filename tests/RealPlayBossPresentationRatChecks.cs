@@ -815,7 +815,9 @@ public sealed partial class RealPlayProbe
             "the intro skip ran EndIntro and lifted the dark room (EndTerrifyingDarkRoom)",
             "darkSeen=" + ratMechDarkSeen + " skipFrame=" + ratMechSkipFrame
             + " ended=" + ratMechDarkEnded + " endFrame=" + ratMechDarkEndFrame
-            + " ambientAfterEnd=" + ratMechAmbientAfterEnd);
+            + " ambientAfterEnd=" + ratMechAmbientAfterEnd
+            + " ambientPeak=" + ratMechAmbientPeak
+            + " ambientSettled=" + ratMechAmbientSettled);
         RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
             "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
             + " same room and no real cross-room pit fall happens");
@@ -959,6 +961,7 @@ public sealed partial class RealPlayProbe
             "skipRequested", ratMechSkipRequested, "skipFrame", ratMechSkipFrame,
             "darkEnded", ratMechDarkEnded, "darkEndFrame", ratMechDarkEndFrame,
             "ambientAfterEnd", ratMechAmbientAfterEnd,
+            "ambientPeak", ratMechAmbientPeak, "ambientSettled", ratMechAmbientSettled,
             // #96 N5：Punchout 退场把镜头/输入还回去。
             "punchoutLoseFrame", ratPunchoutLoseFrame, "punchoutCameraReleased", ratPunchoutCameraReleased,
             "punchoutInputReleased", ratPunchoutInputReleased, "punchoutZoomAfter", ratPunchoutZoomAfter,
