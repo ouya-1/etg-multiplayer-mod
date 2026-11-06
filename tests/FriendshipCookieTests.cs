@@ -418,7 +418,7 @@ namespace EtgMultiplayer
 
             client = Endpoint(true, 1); client.Down(1);
             byte[] invalid = (byte[])packets[2].Clone();
-            invalid[16 + CoopLifeRecordSize + 51] = 5;
+            invalid[16 + CoopLifeRecordSize + 51] = 6;
             client.HandleCoopLife(invalid);
             Check(!client.hasCoopLifeRevision && client.started.Count == 0, "illegal full flag rejected at wire boundary");
             client.HandleCoopLife(packets[2]);
