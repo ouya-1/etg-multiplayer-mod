@@ -360,19 +360,20 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(dungeon.RuntimeDuplicateCalls == 1
             && dungeon.LastDuplicateSourceOrigin.x == 100 && dungeon.LastDuplicateSourceOrigin.y == 80,
             "duplicate native call receives host origin, not target origin");
-        Check(duplicateRoom.area.basePosition.x == 130 && duplicateRoom.area.basePosition.y == 90,
+        Check(duplicateRoom != null && duplicateRoom.area.basePosition.x == 130 && duplicateRoom.area.basePosition.y == 90,
             "duplicate fake native room is built at the target origin");
         Check(dungeon.LastDuplicateDimensions.x == 12 && dungeon.LastDuplicateDimensions.y == 9,
             "duplicate passes host event dimensions to native creation");
-        Check(duplicateRoom.area.dimensions.x == 12 && duplicateRoom.area.dimensions.y == 9,
+        Check(duplicateRoom != null && duplicateRoom.area.dimensions.x == 12 && duplicateRoom.area.dimensions.y == 9,
             "duplicate created room uses host event dimensions");
         Check(source.area.dimensions.x == 10 && source.area.dimensions.y == 8
             && source.area.basePosition.x == 100 && source.area.basePosition.y == 80,
             "duplicate preserves source dimensions and origin");
-        Check(duplicateRoom.CompletelyPreventLeaving && pathfinder.InitializeCalls == 1
+        Check(duplicateRoom != null && duplicateRoom.CompletelyPreventLeaving && pathfinder.InitializeCalls == 1
             && ReferenceEquals(pathfinder.LastData, dungeon.data),
             "duplicate creation closes the room and rebuilds Pathfinder");
-        Check(dungeon.data.rooms.Contains(duplicateRoom) && dungeon.TilemapChanges >= 1
+        Check(duplicateRoom != null && dungeon.data.rooms.Contains(duplicateRoom) && dungeon.TilemapChanges >= 1
+            && dungeon.data.cellData.Length > 130 && dungeon.data.cellData[130].Length > 90
             && dungeon.data.cellData[130][90] != null,
             "duplicate updates native room table, cells and tilemap stand-in");
 
@@ -380,10 +381,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Send(plugin, fallback);
         Tick(plugin);
         RoomHandler fallbackRoom = dungeon.LastRoom;
-        Check(dungeon.AddRuntimeRoomCalls == 1
+        Check(dungeon.AddRuntimeRoomCalls == 1 && fallbackRoom != null
             && fallbackRoom.area.basePosition.x == 160 && fallbackRoom.area.basePosition.y == 110,
             "fallback fake native room is built at the target origin");
-        Check(fallbackRoom.area.dimensions.x == 24 && fallbackRoom.area.dimensions.y == 18
+        Check(fallbackRoom != null && fallbackRoom.area.dimensions.x == 24 && fallbackRoom.area.dimensions.y == 18
             && fallbackRoom.CompletelyPreventLeaving && pathfinder.InitializeCalls == 2,
             "fallback retains native dimensions and initializes Pathfinder");
 

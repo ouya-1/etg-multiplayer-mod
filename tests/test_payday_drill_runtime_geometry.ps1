@@ -246,7 +246,10 @@ try {
             if ($Mutation -eq 'none') {
                 if ($result.runtimeExit -ne 0) { throw "Runtime test failed: $($result.runtimeExit)" }
             } else {
-                $result.mutationKilled = $result.runtimeExit -ne 0
+                $assertionFailures = @($runtimeOutput | Where-Object { $_ -match '^FAIL ' -and $_ -notmatch '^FAIL unexpected exception:' })
+                $unexpectedFailures = @($runtimeOutput | Where-Object { $_ -match '^FAIL unexpected exception:' })
+                $result.mutationKilled = $result.runtimeExit -eq 1 -and $assertionFailures.Count -gt 0 -and $unexpectedFailures.Count -eq 0
+                $result.mutationFailures = $assertionFailures
                 if (!$result.mutationKilled) { throw "Mutation survived: $Mutation" }
             }
         }
