@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.207.0";
+        public const string PluginVersion = "0.202.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1769,6 +1769,7 @@ namespace EtgMultiplayer
             TickGhosts(dt);
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
             TickCompanions(dt);
+            TickBabyDragun();
             TickEnemySync(dt);
             TickEnemyStatus(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
@@ -5061,6 +5062,7 @@ namespace EtgMultiplayer
             ClearDaggerReticles();
             ClearTreadnaughtPresentation();
             ClearBeholsterCharge();
+            ClearBabyDragun();
             ClearEnemyVfx();
             ClearEnemyChildAnimator();
             ClearEnemyDeathDrop();
@@ -5936,6 +5938,7 @@ namespace EtgMultiplayer
                 || type == DaggerReticleWire.Message
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message
+                || type == BabyDragunWire.Message
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
@@ -6446,6 +6449,7 @@ namespace EtgMultiplayer
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
+            else if (type == BabyDragunWire.Message) { if (IsClient) HandleBabyDragun(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
@@ -6719,6 +6723,8 @@ namespace EtgMultiplayer
                     return TreadnaughtPresentationWire.Valid(data, ProtocolRevision);
                 case BeholsterChargeWire.Message:
                     return BeholsterChargeWire.Valid(data, ProtocolRevision);
+                case BabyDragunWire.Message:
+                    return BabyDragunWire.Valid(data, ProtocolRevision);
                 case MsgRocketState:
                 case MsgRocketEnd:
                     return IsCompleteRocketPacket(data);

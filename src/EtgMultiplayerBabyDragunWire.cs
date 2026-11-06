@@ -1,0 +1,200 @@
+using System;
+
+namespace EtgMultiplayer
+{
+    public static class BabyDragunWire
+    {
+        public const byte Message = 0xF4;
+        public const int HeaderSize = 24;
+        public const int BirthSize = 36;
+        public const int PartSize = 32;
+        public const int MaxSegments = 20;
+        public const int MaxParts = MaxSegments + 1;
+        public const byte Revision = 202;
+        public const int OwnerSlotOffset = 20;
+        public const int BirthItemOffset = 24;
+        public const int BirthRoomXOffset = 28;
+        public const int BirthRoomYOffset = 32;
+
+        public const byte KindBirth = 1;
+        public const byte KindPose = 2;
+        public const byte KindTerminal = 3;
+
+        public const byte PartHead = 0;
+        public const byte FlagVisible = 1;
+        public const byte FlagFlipX = 2;
+        public const byte FlagFlipY = 4;
+        private const byte FlagKnown = FlagVisible | FlagFlipX | FlagFlipY;
+
+        public const int InstanceKeyOffset = 12;
+        public const int CompanionKeyOffset = 16;
+        public const int SequenceOffset = 8;
+        public const int PartIndexOffset = 0;
+        public const int PartFlagsOffset = 1;
+        public const int PartSpriteOffset = 2;
+        public const int PartXOffset = 4;
+        public const int PartYOffset = 8;
+        public const int PartZOffset = 12;
+        public const int PartAngleOffset = 16;
+        public const int PartScaleXOffset = 20;
+        public const int PartScaleYOffset = 24;
+        public const int PartHeightOffset = 28;
+
+        public static byte[] BuildBirth(uint sequence, uint instanceKey, uint companionKey, int itemId,
+            int segmentCount, int roomX, int roomY, byte ownerSlot, byte revision)
+        {
+            if (sequence == 0 || instanceKey == 0 || companionKey == 0 || itemId <= 0
+                || segmentCount < 1 || segmentCount > MaxSegments || ownerSlot > 3) return null;
+            byte[] packet = new byte[BirthSize];
+            WriteHeader(packet, KindBirth, (byte)segmentCount, revision, sequence, instanceKey, companionKey,
+                ownerSlot);
+            BitConverter.GetBytes(itemId).CopyTo(packet, BirthItemOffset);
+            BitConverter.GetBytes(roomX).CopyTo(packet, BirthRoomXOffset);
+            BitConverter.GetBytes(roomY).CopyTo(packet, BirthRoomYOffset);
+            return packet;
+        }
+
+        public static byte[] BuildTerminal(uint sequence, uint instanceKey, uint companionKey, byte ownerSlot,
+            byte revision)
+        {
+            if (sequence == 0 || instanceKey == 0 || companionKey == 0 || ownerSlot > 3) return null;
+            byte[] packet = new byte[HeaderSize];
+            WriteHeader(packet, KindTerminal, 0, revision, sequence, instanceKey, companionKey, ownerSlot);
+            return packet;
+        }
+
+        public static byte[] BuildPose(uint sequence, uint instanceKey, uint companionKey,
+            BabyDragunPart[] parts, int count, byte ownerSlot, byte revision)
+        {
+            if (sequence == 0 || instanceKey == 0 || companionKey == 0 || parts == null
+                || count < 1 || count > MaxParts || count > parts.Length || ownerSlot > 3) return null;
+            byte[] packet = new byte[HeaderSize + count * PartSize];
+            WriteHeader(packet, KindPose, (byte)count, revision, sequence, instanceKey, companionKey, ownerSlot);
+            for (int partIndex = 0; partIndex < count; partIndex++)
+            {
+                BabyDragunPart part = parts[partIndex];
+                int at = HeaderSize + partIndex * PartSize;
+                packet[at + PartIndexOffset] = part.Index;
+                packet[at + PartFlagsOffset] = part.Flags;
+                BitConverter.GetBytes(part.SpriteId).CopyTo(packet, at + PartSpriteOffset);
+                BitConverter.GetBytes(part.X).CopyTo(packet, at + PartXOffset);
+                BitConverter.GetBytes(part.Y).CopyTo(packet, at + PartYOffset);
+                BitConverter.GetBytes(part.Z).CopyTo(packet, at + PartZOffset);
+                BitConverter.GetBytes(part.Angle).CopyTo(packet, at + PartAngleOffset);
+                BitConverter.GetBytes(part.ScaleX).CopyTo(packet, at + PartScaleXOffset);
+                BitConverter.GetBytes(part.ScaleY).CopyTo(packet, at + PartScaleYOffset);
+                BitConverter.GetBytes(part.HeightOffGround).CopyTo(packet, at + PartHeightOffset);
+            }
+            return packet;
+        }
+
+        private static void WriteHeader(byte[] packet, byte kind, byte count, byte revision, uint sequence,
+            uint instanceKey, uint companionKey, byte ownerSlot)
+        {
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            packet[4] = Message;
+            packet[5] = kind;
+            packet[6] = count;
+            packet[7] = revision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(instanceKey), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(companionKey), 0, packet, 16, 4);
+            packet[20] = ownerSlot;
+        }
+
+        public static bool Valid(byte[] data, byte revision)
+        {
+            if (data == null || data.Length < HeaderSize
+                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
+                || data[4] != Message || data[7] != revision
+                || BitConverter.ToUInt32(data, 8) == 0
+                || BitConverter.ToUInt32(data, 12) == 0
+                || BitConverter.ToUInt32(data, 16) == 0
+                || data[20] > 3 || data[21] != 0 || data[22] != 0 || data[23] != 0) return false;
+            switch (data[5])
+            {
+                case KindBirth:
+                    return data.Length == BirthSize && data[6] >= 1 && data[6] <= MaxSegments
+                        && BitConverter.ToInt32(data, BirthItemOffset) > 0;
+                case KindTerminal:
+                    return data.Length == HeaderSize && data[6] == 0;
+                case KindPose:
+                {
+                    int count = data[6];
+                    if (count < 1 || count > MaxParts || data.Length != HeaderSize + count * PartSize)
+                        return false;
+                    bool[] seen = new bool[MaxParts];
+                    for (int partIndex = 0; partIndex < count; partIndex++)
+                    {
+                        int at = HeaderSize + partIndex * PartSize;
+                        int index = data[at + PartIndexOffset];
+                        if (index < 0 || index >= count || seen[index] || (data[at + PartFlagsOffset] & ~FlagKnown) != 0)
+                            return false;
+                        seen[index] = true;
+                        for (int offset = PartXOffset; offset <= PartHeightOffset; offset += 4)
+                            if (!Finite(BitConverter.ToSingle(data, at + offset)))
+                                return false;
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static int ReadSegmentCount(byte[] data)
+        {
+            if (data == null || data.Length < HeaderSize || data[5] != KindBirth) return 0;
+            return data[6];
+        }
+
+        public static int ReadItemId(byte[] data)
+        {
+            if (data == null || data.Length != BirthSize || data[5] != KindBirth) return 0;
+            return BitConverter.ToInt32(data, BirthItemOffset);
+        }
+
+        public static int ReadPartCount(byte[] data)
+        {
+            if (data == null || data.Length < HeaderSize || data[5] != KindPose) return 0;
+            return data[6];
+        }
+
+        public static BabyDragunPart ReadPart(byte[] data, int partIndex)
+        {
+            if (data == null || partIndex < 0 || data.Length < HeaderSize || data[5] != KindPose
+                || partIndex >= data[6]) return new BabyDragunPart();
+            int at = HeaderSize + partIndex * PartSize;
+            BabyDragunPart part = new BabyDragunPart();
+            part.Index = data[at + PartIndexOffset];
+            part.Flags = data[at + PartFlagsOffset];
+            part.SpriteId = BitConverter.ToUInt16(data, at + PartSpriteOffset);
+            part.X = BitConverter.ToSingle(data, at + PartXOffset);
+            part.Y = BitConverter.ToSingle(data, at + PartYOffset);
+            part.Z = BitConverter.ToSingle(data, at + PartZOffset);
+            part.Angle = BitConverter.ToSingle(data, at + PartAngleOffset);
+            part.ScaleX = BitConverter.ToSingle(data, at + PartScaleXOffset);
+            part.ScaleY = BitConverter.ToSingle(data, at + PartScaleYOffset);
+            part.HeightOffGround = BitConverter.ToSingle(data, at + PartHeightOffset);
+            return part;
+        }
+
+        public static bool Finite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+    }
+
+    public struct BabyDragunPart
+    {
+        public byte Index;
+        public byte Flags;
+        public ushort SpriteId;
+        public float X;
+        public float Y;
+        public float Z;
+        public float Angle;
+        public float ScaleX;
+        public float ScaleY;
+        public float HeightOffGround;
+    }
+}
