@@ -28,6 +28,12 @@ class SpawnReticleStaticAuditTests(unittest.TestCase):
         cls.transport = (ROOT / "src/EtgMultiplayerAuthoredAudioTransport.cs").read_text(
             encoding="utf-8-sig"
         )
+        cls.vfx = (ROOT / "src/EtgMultiplayerReinforcementVfx.cs").read_text(
+            encoding="utf-8-sig"
+        )
+        cls.wire = (ROOT / "src/EtgMultiplayerReinforcementVfxWire.cs").read_text(
+            encoding="utf-8-sig"
+        )
 
     def test_complete_ordinary_prefab_census(self):
         self.assertEqual(len(self.rows), 189)
@@ -99,11 +105,21 @@ class SpawnReticleStaticAuditTests(unittest.TestCase):
         self.assertIn("if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;", self.playback)
         self.assertIn("AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject)", self.playback)
 
-    def test_audio_event_playback_does_not_use_created_time_to_skip_late_events(self):
+    def test_spawn_audio_waits_for_actual_phase_and_skips_expired_events(self):
         playback = self.playback.split("private bool ApplyAuthoredAudioPlaybackFrame(", 1)[1].split(
             "private void TickAuthoredAudioPlayback(", 1
         )[0]
-        self.assertNotRegex(playback, r"\bCreatedMs\b")
+        self.assertIn("int reinforcement = ReinforcementAudioDisposition(frame);", playback)
+        self.assertIn("if (reinforcement == 2) return ConsumeAuthoredAudioPlayback(stream, frame, held);", playback)
+        self.assertIn("if (!held) return HoldAuthoredAudioPlayback(stream, frame, packet);", playback)
+        self.assertIn("ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);", playback)
+        decision = self.vfx.split("private int ReinforcementAudioDisposition(", 1)[1].split(
+            "private void ClearReinforcementVfx(", 1
+        )[0]
+        self.assertIn("frame.Site != 3", decision)
+        self.assertIn("record.AudioSequence != frame.CaptureSequence", decision)
+        self.assertIn("phase >= record.Frames / record.Fps", decision)
+        self.assertIn("snapshot.HostMs - frame.CreatedMs", decision)
         self.assertIn("new Vector3(frame.X, frame.Y, frame.Z)", playback)
         self.assertIn("if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;", playback)
         self.assertIn("AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject)", playback)
@@ -128,7 +144,70 @@ class SpawnReticleStaticAuditTests(unittest.TestCase):
         self.assertEqual(normal_remaining, 0.0)
         self.assertGreater(paused_remaining, normal_remaining)
 
+    def test_actual_instance_observer_preserves_original_birth_flow(self):
+        observer = self.vfx.split("public static IEnumerable<CodeInstruction> ObserveReinforcementVfxTranspiler(", 1)[1].split(
+            "private static bool ReinforcementAudioName(", 1
+        )[0]
+        self.assertIn('typeof(AIActor).GetNestedType("<HandleReinforcementFall_CR>c__Iterator1"', self.vfx)
+        self.assertIn("yield return instruction;", observer)
+        self.assertIn("if (!instruction.Calls(depth)) continue;", observer)
+        self.assertIn("new CodeInstruction(OpCodes.Call, observe)", observer)
+        self.assertIn("RememberReinforcementAudio(actor, eventName, sequence);", self.audio)
+        self.assertIn("actor.reinforceType == AIActor.ReinforceType.FullVfx && actor.IsInReinforcementLayer", self.vfx)
+        self.assertNotRegex(self.vfx, r"\.reinforceType\s*=(?!=)|StartCoroutine|HandleReinforcementFallIntoRoom\(")
+        self.assertNotIn("PostEvent", self.vfx)
+        self.assertEqual(self.vfx.count("UnityEngine.Object.Instantiate("), 1)
+
+    def test_replay_uses_observed_phase_and_original_assets(self):
+        self.assertIn("record.Phase = source.animator.clipTime;", self.vfx)
+        self.assertIn("record.Fps = source.animator.ClipFps > 0", self.vfx)
+        self.assertIn("record.Frames = clip.frames.Length;", self.vfx)
+        self.assertIn("record.Paused = source.animator.Paused || tk2dSpriteAnimator.g_Paused", self.vfx)
+        self.assertIn("record.Phase / record.Fps + (record.Paused ? 0 : ageSeconds * timeScale)", self.wire)
+        self.assertIn("phase >= record.Frames / record.Fps", self.vfx)
+        self.assertIn('"Global VFX/VFX_SpawnEnemy_Reticle" : "Global VFX/VFX_Bullet_Spawn"', self.vfx)
+        self.assertIn("view.animator.SetFrame((int)(phase * record.Fps), false);", self.vfx)
+        self.assertIn("view.animator.clipTime = phase * record.Fps;", self.vfx)
+        self.assertIn("view.animator.Paused = rate == 0;", self.vfx)
+        self.assertNotIn("PlayFrom(", self.vfx)
+
+    def test_clock_does_not_zero_unknown_first_delivery_age(self):
+        self.assertIn("peer.rttMs < 0) return;", self.vfx)
+        self.assertIn("- peer.rttMs * 0.5;", self.vfx)
+        self.assertIn("reinforcementSnapshotAge + Time.unscaledTime - reinforcementSnapshotArrived", self.vfx)
+        self.assertIn("if (snapshot == null || !reinforcementClockSeeded) return -1;", self.vfx)
+
+    def test_room_parent_and_instance_lifetime_are_independent_of_replica(self):
+        self.assertIn("effect.transform.parent = room.hierarchyParent;", self.vfx)
+        self.assertNotIn("onlyDisable =", self.vfx)
+        self.assertNotIn("SpriteAnimatorKiller>().enabled =", self.vfx)
+        self.assertIn("sprite.transform.position = new Vector3(record.X, record.Y, record.Z);", self.vfx)
+        self.assertIn("sprite.HeightOffGround = record.Height;", self.vfx)
+        self.assertIn("sprite.transform.localScale = new Vector3(record.ScaleX, record.ScaleY, record.ScaleZ);", self.vfx)
+        self.assertIn("if (!view.created)", self.vfx)
+        self.assertIn("view.created = true;", self.vfx)
+        self.assertIn("if (live.Contains(sequence)) continue;", self.vfx)
+        self.assertIn("UnityEngine.Object.Destroy(view.animator.gameObject);", self.vfx)
+        self.assertNotIn("enemyStates", self.vfx)
+
+    def test_additive_world_packet_routes_through_existing_floor_scope(self):
+        self.assertIn("public const byte Message = 0xD7;", self.wire)
+        self.assertIn("reinforcementReceiver.Accept(chunk, start", self.vfx)
+        self.assertIn("BroadcastWorldPacket(ReinforcementVfxWire.Encode(", self.vfx)
+        self.assertIn("|| type == ReinforcementVfxWire.Message", self.world)
+        self.assertIn("if (IsClient) HandleReinforcementVfx(data);", self.plugin)
+        self.assertIn("return ReinforcementVfxWire.Valid(data, ProtocolRevision);", self.plugin)
+        self.assertIn("ClearReinforcementVfx();", self.plugin)
+        self.assertLess(self.plugin.index("TickReinforcementVfx();"), self.plugin.index("TickAuthoredAudioTransport();"))
+        policy = (ROOT / "src/EtgMultiplayerTransportPolicy.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('Row(0xD7, ChannelId.State, DeliveryKind.UnreliableNoDelay', policy)
+
+    def test_candidate_revision_and_badge_agree_without_mixed_baseline(self):
+        protocol = (ROOT / "src/EtgMultiplayerProtocol.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("public const byte Revision = 193;", protocol)
+        self.assertIn('public const string PluginVersion = "0.193.0";', self.plugin)
+
 
 if __name__ == "__main__":
-    print("STATIC_AUDIT: prefab/source checks and explicit clock model only; native/runtime unverified")
+    print("STATIC_REPAIR_CONTRACT: source/roster checks and clock model only; native/runtime unverified")
     unittest.main(verbosity=2)

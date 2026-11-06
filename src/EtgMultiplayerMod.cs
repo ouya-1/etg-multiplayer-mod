@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.193.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1419,6 +1419,8 @@ namespace EtgMultiplayer
                 // #368：通用敌人具名 VFX（帧事件转译器 + PlayVfx/StopVfx/OnPreDeath 捕获）。形状不符时整条通道不启用。
                 try { InstallEnemyVfxHooks(h); }
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
+                try { InstallReinforcementVfx(h); }
+                catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
                 // #370：通用死亡附属物（头盔脱落 + 死亡 debris launcher）的主机捕获事实通道。
@@ -1846,6 +1848,7 @@ namespace EtgMultiplayer
             TickTreadnaughtPresentation(dt);
             TickBeholsterCharge(dt);
             TickEnemyExplosionVisuals();
+            TickReinforcementVfx();
             TickAuthoredAudioTransport();
             TickStatueEyeGlow();
             TickGullOutro();
@@ -5048,6 +5051,7 @@ namespace EtgMultiplayer
             ClearTreadnaughtPresentation();
             ClearBeholsterCharge();
             ClearEnemyVfx();
+            ClearReinforcementVfx();
             ClearEnemyChildAnimator();
             ClearEnemyDeathDrop();
             ClearEnemyForm();
@@ -5922,6 +5926,7 @@ namespace EtgMultiplayer
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
+                || type == ReinforcementVfxWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
                 || type == RoomLightingWire.Message
@@ -6424,6 +6429,7 @@ namespace EtgMultiplayer
             else if (type == CannonbalrogSmokeWire.Message) { if (IsClient) HandleCannonbalrogSmoke(data); }
             else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
+            else if (type == ReinforcementVfxWire.Message) { if (IsClient) HandleReinforcementVfx(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -6663,6 +6669,8 @@ namespace EtgMultiplayer
                     return BossActorVisualWire.Valid(data, ProtocolRevision);
                 case EnemyVfxWire.Message:
                     return EnemyVfxWire.Valid(data, ProtocolRevision);
+                case ReinforcementVfxWire.Message:
+                    return ReinforcementVfxWire.Valid(data, ProtocolRevision);
                 case EnemyChildAnimatorWire.Message:
                     return EnemyChildAnimatorWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:

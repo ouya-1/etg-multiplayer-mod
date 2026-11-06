@@ -317,6 +317,14 @@ namespace EtgMultiplayer
         private bool ApplyAuthoredAudioPlaybackFrame(object lease, ulong stream,
             AuthoredAudioDeliveryWire.Frame frame, byte[] packet, bool held)
         {
+            int reinforcement = ReinforcementAudioDisposition(frame);
+            if (reinforcement == 2) return ConsumeAuthoredAudioPlayback(stream, frame, held);
+            if (reinforcement < 0)
+            {
+                if (!held) return HoldAuthoredAudioPlayback(stream, frame, packet);
+                ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);
+                return false;
+            }
             // The source machine never dials its own frame back in; on a client only a frame
             // stamped with the local slot could do that, and the relay excludes the source peer.
             if (frame.Site >= 5 && IsClient && frame.OwnerSlot == AuthoredAudioPluginLocalSlot())
