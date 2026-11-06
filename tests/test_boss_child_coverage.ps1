@@ -17,7 +17,7 @@ $exe = Join-Path $run 'Coverage.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Coverage compilation failed' }
 & $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw 'Coverage regression failed' }
-foreach ($component in @('TankTreaderController','BossStatueController','HighPriestIntroDoer','BossDoorMimicIntroDoer')) {
+foreach ($component in @('TankTreaderController','BossStatueController','HighPriestIntroDoer','BossDoorMimicIntroDoer','MetalGearRatController')) {
     $before = ' || actor.GetComponent<' + $component + '>() != null'
     if (-not $code.Contains($before)) { throw "Mutation target missing: $component" }
     $mutant = Join-Path $run ($component + '.cs')

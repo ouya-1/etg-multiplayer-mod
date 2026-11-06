@@ -4,6 +4,9 @@ public sealed class BulletKingIntroDoer { }
 public sealed class DraGunIntroDoer { }
 // #116 pre-existing harness gap: HasMirroredBossChildren refers to the #93 type, which is on main.
 public sealed class AdvancedDraGunIntroDoer { }
+// #95 N2: the mech's two parts are mirrored through this controller (same shape as the
+// Meduzi crawl / MineFlayer countdown entries, which are matched by GUID instead).
+public sealed class MetalGearRatController { }
 public sealed class HighPriestIntroDoer { }
 public sealed class TankTreaderController { }
 public sealed class BossStatueController { }
@@ -30,7 +33,8 @@ public partial class EtgMultiplayerPlugin
         Check(!HasMirroredBossChildren(new AIActor()), "ordinary enemy unchanged");
         foreach (Type component in new[] { typeof(BulletKingIntroDoer), typeof(DraGunIntroDoer),
             typeof(TankTreaderController), typeof(BossStatueController), typeof(HighPriestIntroDoer),
-            typeof(BossDoorMimicIntroDoer) })
+            typeof(BossDoorMimicIntroDoer), typeof(AdvancedDraGunIntroDoer),
+            typeof(MetalGearRatController) })
         {
             AIActor actor = new AIActor(); actor.Components.Add(component);
             Check(HasMirroredBossChildren(actor), "child pose included " + component.Name);
