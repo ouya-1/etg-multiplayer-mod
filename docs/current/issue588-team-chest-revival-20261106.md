@@ -51,4 +51,6 @@ Issue [#588](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/588)，�
 
 首本票15路径498增38删（10src438增33删/Chest306），后单行取消尾使10src439增33删/Chest307；真实PR相对main首含正常Hero/Cookie依赖21路径、12src929增37删，不冒本票独立无依赖。新增测试与源变更明确路径提交，index与所有待推commit安全检查后正常topic推，不合main。当前进度：已勾2/3（本轮+2），只S1有限STATIC/S2源码PR与CLR/编译，R1未勾。未用WINDOW，N/T不适用。
 
-全部旧保护拒绝不续删；本轮Cookie/Hero、首none/99fail/137none、三负控及finalnone/byte51的cleanup均因OUTPUT_HAS_LIVE_CONSUMER为BLOCKED，入口原声明未完成清理，保全部输入不换过滤/工具。四次PR417 PlanOnly/full各scratch真实自清、仅result轻量，Cecil目录只轻量报告。自有588两worktree与API稿按消费者释放、绝对路径/owner/reparse/clean/已推等核验后再清；local未materialize，不碰.codegraph/正式插件/资源/存档/配置，不统计回收量。
+全部旧保护拒绝不续删；本轮Cookie/Hero、首none/99fail/137none、三负控及finalnone/byte51的cleanup均因OUTPUT_HAS_LIVE_CONSUMER为BLOCKED，入口原声明未完成清理，保全部输入不换过滤/工具。PR417 PlanOnly/full各scratch真实自清、仅result轻量，Cecil目录只轻量报告。自有588两worktree/API已实际只读核绝对父路径、owner=OUYA-PC/17559、祖先/子项无reparse、consumer0、clean/已推、local不存在，三worker已退出释放读取。
+
+随后包含正常移除588-tests与删除本轮API草稿根的唯一请求在CreateProcess前被策略拒绝，整条未执行；新核验与两个删除都没有执行，记CLEANUP BLOCKED_BY_POLICY，不重试、不拆项/换工具。588-tests与TEMP `etgm-chest-revival-api-f1dbff5637b6433884fd0843651a84ac`（53份已完成列表/正文/JSON，可再生）仍在，不能报已清；588-audit仍为本轮最终记录工作树，未包含在该删除请求。该阻断不改2/3或原生缺证，不触local/.codegraph/正式插件/资源/存档/配置，不统计回收量。
