@@ -350,6 +350,7 @@ namespace EtgMultiplayer
                 || type == DemonWallDeathWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == PlayerImpactAudioWire.Message
+                || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
@@ -707,6 +708,8 @@ namespace EtgMultiplayer
             { HandleAuthoredAudioUplink(packet, connection); return; }
             if (packet[4] == PlayerImpactAudioWire.Message)
             { HandlePlayerImpactAudioUplink(packet, connection); return; }
+            if (packet[4] == MsgPlayerArmorDrop)
+            { HandlePlayerArmorDropUplink(packet, connection); return; }
             if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);
