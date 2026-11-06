@@ -40,8 +40,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             + " profile12=SubmitActiveProfile-fake-plus-source-text"
             + " active-effects-preflight-execute=not-compiled"
             + " owned-clone=lifecycle-fake unity-completion=not-claimed"
-            + " camera-restoration=not-implemented-not-claimed"
-            + " history=per-peer-cut-and-fake-send-log");
+            + " personal-restore=fake-CLR-not-native"
+            + " camera-restoration=fake-CLR-not-native"
+            + " identity-session-reset=exact-source-text RestoreJournal=not-emulated"
+            + " history=per-peer-cut-and-fake-send-log"
+            + " peer-position=fake-Vector3 AbsoluteRoom-not-full-engine");
 
         try
         {
@@ -63,6 +66,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             Profile12();
             HostParticipants();
             HostHistoryReplay();
+            HostPersonalRestore();
+            ClientPersonalRestore();
             ParticipantDistance();
             ClientParticipantTargeting();
             ClientCanBeUsedCompletion();
@@ -107,8 +112,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "chest id and xyz occupy bytes 36/40/44/48");
         Check(packet[52] == 2 && new Guid(packet.Skip(56).Take(16).ToArray()) == value.Participant
             && BitConverter.ToSingle(packet, 72) == 51.25f
-            && BitConverter.ToSingle(packet, 76) == 52.5f,
-            "slot/guid/player xy occupy bytes 52/56/72/76");
+            && BitConverter.ToSingle(packet, 76) == 52.5f && packet[53] == 0,
+            "slot/zero-state/guid/player xy occupy bytes 52/53/56/72/76");
         Check(DrillRoomWire.Valid(packet, protocolRevision),
             "built packet crosses the single wire validator");
         DrillRoomEvent read = DrillRoomWire.Read(packet);
@@ -119,6 +124,17 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && read.ChestFlags == flags && read.Slot == 2 && read.Participant == value.Participant
             && read.PlayerX == 51.25f && read.PlayerY == 52.5f,
             "wire typed read preserves room, chest, slot, participant and player fields");
+        DrillRoomEvent restoreValue = value;
+        restoreValue.Operation = DrillRoomOperation.ParticipantRestore;
+        restoreValue.ParticipantState = DrillParticipantState.InTarget
+            | DrillParticipantState.Shrink | DrillParticipantState.CameraHeld
+            | DrillParticipantState.Entered;
+        byte[] restorePacket = DrillRoomWire.Build(restoreValue, protocolRevision);
+        DrillRoomEvent restoreRead = DrillRoomWire.Read(restorePacket);
+        Check(restorePacket.Length == 80 && restorePacket[5] == 14 && restorePacket[53] == 15
+            && restoreRead.ParticipantState == restoreValue.ParticipantState
+            && DrillRoomWire.Valid(restorePacket, protocolRevision),
+            "restore uses opcode 14 and byte 53 for the complete participant state");
         Check((byte)DrillRoomOperation.Duplicate == 1 && (byte)DrillRoomOperation.Fallback == 2
             && (byte)DrillRoomOperation.Expand == 3 && (byte)DrillRoomOperation.Shrink == 4
             && (byte)DrillRoomOperation.ChestState == 5
@@ -129,8 +145,15 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && (byte)DrillRoomOperation.ParticipantRelease == 10
             && (byte)DrillRoomOperation.ParticipantCameraRelease == 11
             && (byte)DrillRoomOperation.ParticipantCameraHold == 12
-            && (byte)DrillRoomOperation.ParticipantFade == 13,
-            "operation enum values are 1..13");
+            && (byte)DrillRoomOperation.ParticipantFade == 13
+            && (byte)DrillRoomOperation.ParticipantRestore == 14,
+            "operation enum values are 1..14");
+        Check((byte)DrillParticipantState.None == 0
+            && (byte)DrillParticipantState.InTarget == 1
+            && (byte)DrillParticipantState.Shrink == 2
+            && (byte)DrillParticipantState.CameraHeld == 4
+            && (byte)DrillParticipantState.Entered == 8,
+            "participant state bits are stable");
 
         Check(!DrillRoomWire.Valid(null, protocolRevision), "null rejected");
         Check(!DrillRoomWire.Valid(packet.Take(79).ToArray(), protocolRevision), "short packet rejected");
@@ -139,8 +162,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(!DrillRoomWire.Valid(Mutate(packet, p => p[4] = 0xF7), protocolRevision),
             "wrong opcode rejected");
         Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 0), protocolRevision), "operation 0 rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 14), protocolRevision),
-            "operation 14 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 15), protocolRevision),
+            "operation 15 rejected");
         Check(!DrillRoomWire.Valid(Mutate(packet, p => p[6] |= 3), protocolRevision),
             "conflicting parent bits rejected");
         byte wrongRevision = (byte)(protocolRevision - 1);
@@ -149,7 +172,15 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(!DrillRoomWire.Valid(Mutate(packet, p => p[52] = 4), protocolRevision),
             "slot above three rejected");
         Check(!DrillRoomWire.Valid(Mutate(packet, p => p[53] = 1), protocolRevision),
-            "reserved slot padding rejected");
+            "non-restore state byte must stay zero");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[53] = 16), protocolRevision),
+            "undefined participant state bits rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[54] = 1), protocolRevision),
+            "reserved byte 54 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[55] = 1), protocolRevision),
+            "reserved byte 55 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(restorePacket, p => p[53] = 0), protocolRevision),
+            "restore state requires the entered bit");
         Check(!DrillRoomWire.Valid(Mutate(packet, p => {
                 p[5] = 6;
                 Array.Clear(p, 56, 16);
@@ -1444,6 +1475,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
                 & DrillChestFlags.SourceParent) != 0;
         Check(fallbackOrder,
             "late-join Tick replays fallback, real shapes and chest return in original sequence");
+        List<byte[]> fallbackPackets = new List<byte[]>();
+        for (int i = 0; i < 5; i++)
+        {
+            FakePeerSend send = PeerSendAt(fallbackHost, i);
+            if (send != null) fallbackPackets.Add(send.Packet);
+        }
 
         EtgMultiplayerPlugin client = NewClient();
         client.mySlot = 1;
@@ -1476,6 +1513,277 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && !Convert.ToBoolean(Read(clientContext, "LocalShrink"))
             && !Convert.ToBoolean(Read(clientContext, "LocalCameraHeld")),
             "historical member ops rebuild room/chest only: no body, follower, input, fade, camera or audio replay");
+
+        EtgMultiplayerPlugin fallbackClient = NewClient();
+        fallbackClient.mySlot = 1;
+        fallbackClient.participantId = peerId;
+        Dungeon fallbackDungeon = GameManager.Instance.Dungeon;
+        RoomHandler fallbackClientSource = AddRoom(fallbackDungeon.data, 300, 80, 10, 8);
+        Chest fallbackClientChest = NewChest(202, new Vector3(304, 84, 0, fallbackClientSource),
+            fallbackClientSource.hierarchyParent);
+        for (int i = 0; i < fallbackPackets.Count; i++)
+            Invoke(fallbackClient, "HandleDrillRoomEvent", fallbackPackets[i]);
+        for (int i = 0; i < fallbackPackets.Count; i++) Tick(fallbackClient);
+        object fallbackClientContext = ClientContext(fallbackClient, 330, 90);
+        RoomHandler fallbackClientTarget = ContextTarget(fallbackClient, 330, 90);
+        Check(fallbackPackets.Count == 5 && fallbackDungeon.RuntimeDuplicateCalls == 0
+            && fallbackDungeon.AddRuntimeRoomCalls == 1 && fallbackClientContext != null
+            && ReferenceEquals(Read(fallbackClientContext, "Chest"), fallbackClientChest)
+            && PickupObjectDatabase.Drill.ExpandCalls == 1
+            && PickupObjectDatabase.Drill.ShrinkCalls == 1
+            && Convert.ToBoolean(Read(fallbackClientContext, "Completed")),
+            "client replays generated fallback history through AddRuntimeRoom and both shape operations");
+        Check(fallbackClientChest.transform.parent == fallbackClientSource.hierarchyParent
+            && fallbackClientSource.IsRegistered(fallbackClientChest)
+            && fallbackClientTarget != null && !fallbackClientTarget.IsRegistered(fallbackClientChest),
+            "client fallback history returns the authored chest to its source registration");
+    }
+
+    private static void HostPersonalRestore()
+    {
+        Guid hostId = Guid.NewGuid();
+        Guid peerId = Guid.NewGuid();
+        EtgMultiplayerPlugin host = NewPlugin(false);
+        host.participantId = hostId;
+        RoomHandler source = Room(100, 80, 10, 8);
+        RoomHandler target = Room(130, 90, 12, 9);
+        PlayerController primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = null;
+        Chest chest = NewChest(250, new Vector3(104, 84, 0, source), source.hierarchyParent);
+        source.RegisterInteractable(chest);
+        Peer peer = new Peer {
+            assignedSlot = 1, participantId = peerId, hasPos = true,
+            netPos = new Vector3(102, 82, 0, source), Room = source
+        };
+        host.remotePlayers[1] = peer;
+        object context = CreateHostContext(host, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(host, context);
+        IDictionary participants = (IDictionary)Read(context, "Participants");
+        object member = participants.Contains(1) ? participants[1] : null;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        Check(member != null && participants.Count == 1
+            && ((DrillParticipantState)Read(member, "State")
+                & (DrillParticipantState.InTarget | DrillParticipantState.Entered))
+                == (DrillParticipantState.InTarget | DrillParticipantState.Entered)
+            && (Vector2)Read(member, "Position") == new Vector2(132, 92),
+            "host enter records the target position and entered state for the real member");
+
+        peer.netPos = new Vector3(135.25f, 95.5f, 0, target);
+        Invoke(host, "CaptureDrillParticipantPosition", peer);
+        Check(member != null && (Vector2)Read(member, "Position") == new Vector2(135.25f, 95.5f),
+            "discard Capture takes the peer's current target pose instead of its source spawn");
+        peer.netPos = new Vector3(101.5f, 81.5f, 0, source);
+        int historyBeforeBegin = History(host).Count;
+        uint cutBeforeBegin = Sent(host);
+        BeginReplay(host, peer);
+        DrillRoomEvent? restore = FindHistory(host, historyBeforeBegin,
+            DrillRoomOperation.ParticipantRestore, 1);
+        Check(peer.drillRoomReplayStarted && peer.drillRoomReplayCut == cutBeforeBegin
+            && History(host).Count == historyBeforeBegin + 1
+            && restore.HasValue && restore.Value.Sequence > cutBeforeBegin
+            && restore.Value.Participant == peerId
+            && (restore.Value.ParticipantState & DrillParticipantState.Entered) != 0
+            && (restore.Value.ParticipantState & DrillParticipantState.InTarget) != 0
+            && restore.Value.PlayerX == 135.25f && restore.Value.PlayerY == 95.5f,
+            "Begin restores the captured target pose with entered/in-target state after a fresh source pose");
+        int historyAfterBegin = History(host).Count;
+        uint sentAfterBegin = Sent(host);
+        BeginReplay(host, peer);
+        Check(History(host).Count == historyAfterBegin && Sent(host) == sentAfterBegin,
+            "repeated Begin does not append a second restore record");
+
+        uint restoreSequence = restore.HasValue ? restore.Value.Sequence : 0u;
+        PeerHandle lateHandle = new PeerHandle(701);
+        Peer late = NewReplayPeer(2, Guid.NewGuid(), lateHandle, host.hostFloorCounter, source);
+        host.peers[lateHandle] = late;
+        BeginReplay(host, late);
+        Tick(host);
+        DrillRoomEvent? lateRestore = null;
+        for (int i = 0; i < host.PeerSends.Count; i++)
+        {
+            FakePeerSend send = PeerSendFor(host, lateHandle, i);
+            if (send == null) break;
+            DrillRoomEvent sent = DrillRoomWire.Read(send.Packet);
+            if (sent.Sequence != restoreSequence) continue;
+            lateRestore = sent;
+            break;
+        }
+        Check(restoreSequence != 0 && lateRestore.HasValue
+            && lateRestore.Value.Operation == DrillRoomOperation.ChestState
+            && lateRestore.Value.ParticipantState == DrillParticipantState.None,
+            "a restore before a later peer cut is sanitized to chest state with no participant state");
+
+        EtgMultiplayerPlugin returning = NewPlugin(false);
+        returning.participantId = hostId;
+        source = Room(200, 80, 10, 8);
+        target = Room(230, 90, 12, 9);
+        primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = null;
+        chest = NewChest(251, new Vector3(204, 84, 0, source), source.hierarchyParent);
+        source.RegisterInteractable(chest);
+        peer = new Peer {
+            assignedSlot = 1, participantId = peerId, hasPos = true,
+            netPos = new Vector3(202, 82, 0, source), Room = source
+        };
+        returning.remotePlayers[1] = peer;
+        context = CreateHostContext(returning, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(returning, context);
+        participants = (IDictionary)Read(context, "Participants");
+        member = participants.Contains(1) ? participants[1] : null;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        peer.netPos = new Vector3(235, 95, 0, target);
+        Invoke(returning, "CaptureDrillParticipantPosition", peer);
+        returning.DisconnectedSlots.Add(1);
+        int historyBeforeReturn = History(returning).Count;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        Check(member != null
+            && (DrillParticipantState)Read(member, "State") == DrillParticipantState.Entered
+            && Convert.ToBoolean(Read(member, "ReturnPending"))
+            && (Vector2)Read(member, "Position") == new Vector2(202, 82)
+            && !FindHistory(returning, historyBeforeReturn,
+                DrillRoomOperation.ParticipantReturn, 1).HasValue,
+            "offline return updates OriginalPosition/pending without a live return event");
+        peer.netPos = new Vector3(201.25f, 80.25f, 0, source);
+        historyBeforeBegin = History(returning).Count;
+        BeginReplay(returning, peer);
+        restore = FindHistory(returning, historyBeforeBegin,
+            DrillRoomOperation.ParticipantRestore, 1);
+        Check(member != null && restore.HasValue
+            && (restore.Value.ParticipantState & DrillParticipantState.Entered) != 0
+            && (restore.Value.ParticipantState & DrillParticipantState.InTarget) == 0
+            && restore.Value.PlayerX == 202 && restore.Value.PlayerY == 82
+            && Convert.ToBoolean(Read(member, "ReturnPending")),
+            "Begin keeps the pending offline return and its original position, not the fresh source pose");
+
+        EtgMultiplayerPlugin departed = NewPlugin(false);
+        departed.participantId = hostId;
+        source = Room(300, 80, 10, 8);
+        target = Room(330, 90, 12, 9);
+        primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = null;
+        chest = NewChest(252, new Vector3(304, 84, 0, source), source.hierarchyParent);
+        source.RegisterInteractable(chest);
+        peer = new Peer {
+            assignedSlot = 1, participantId = peerId, hasPos = true,
+            netPos = new Vector3(302, 82, 0, source), Room = source
+        };
+        departed.remotePlayers[1] = peer;
+        context = CreateHostContext(departed, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(departed, context);
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        int historyBeforeNoRestore = History(departed).Count;
+        BeginReplay(departed, peer);
+        Peer stranger = new Peer {
+            assignedSlot = 2, participantId = Guid.NewGuid(), hasPos = true,
+            netPos = new Vector3(305, 85, 0, source), Room = source
+        };
+        BeginReplay(departed, stranger);
+        Check(History(departed).Count == historyBeforeNoRestore
+            && !FindHistory(departed, 0, DrillRoomOperation.ParticipantRestore, 1).HasValue
+            && !FindHistory(departed, 0, DrillRoomOperation.ParticipantRestore, 2).HasValue,
+            "a normally departed member and a nonparticipant slot produce no restore");
+    }
+
+    private static void ClientPersonalRestore()
+    {
+        Guid localId = Guid.NewGuid();
+        Guid otherId = Guid.NewGuid();
+        EtgMultiplayerPlugin client = NewClient();
+        client.mySlot = 2;
+        client.participantId = localId;
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        RoomHandler source = AddRoom(dungeon.data, 100, 80, 10, 8);
+        NewChest(260, new Vector3(103, 83, 0, source), source.hierarchyParent);
+        PlayerController local = GameManager.Instance.PrimaryPlayer;
+        local.Health = 5;
+        local.MaxHealth = 6;
+        Send(client, Event(DrillRoomOperation.Duplicate, 1, 100, 80, 130, 90, 10, 8,
+            260, 103, 83, 0, DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered));
+        Tick(client);
+
+        DrillRoomEvent restore = ParticipantEvent(DrillRoomOperation.ParticipantRestore, 2,
+            100, 80, 130, 90, 260, 2, localId, 166, 167);
+        restore.ParticipantState = DrillParticipantState.InTarget | DrillParticipantState.Shrink
+            | DrillParticipantState.CameraHeld | DrillParticipantState.Entered;
+        restore.ChestFlags = DrillChestFlags.TargetParent | DrillChestFlags.TargetRegistered
+            | DrillChestFlags.Locked | DrillChestFlags.InTarget;
+        Send(client, restore);
+        Tick(client);
+        object context = ClientContext(client, 130, 90);
+        Check(context != null && local.WarpCalls == 1
+            && local.WarpPositions[0] == new Vector2(166, 167)
+            && local.WarpFollowersCalls == 1 && local.WarpCompanionsCalls == 1
+            && Convert.ToBoolean(Read(context, "LocalParticipating"))
+            && Convert.ToBoolean(Read(context, "LocalEntered"))
+            && Convert.ToBoolean(Read(context, "LocalShrink"))
+            && Convert.ToBoolean(Read(context, "LocalCameraHeld"))
+            && local.InputOverrides.Count == 1 && local.InputOverrides[0] == "shrinkage"
+            && GameManager.Instance.MainCameraController.ManualControl
+            && GameManager.Instance.MainCameraController.OverridePosition == (Vector3)local.CenterPosition
+            && Pixelator.Instance.FadeCalls == 0
+            && !AkSoundEngine.Events.Contains("Play_OBJ_paydaydrill_start_01")
+            && !AkSoundEngine.Events.Contains("Play_OBJ_paydaydrill_end_01"),
+            "client restore applies body/followers/input/camera without replaying start, end or fade");
+        Check(context != null && local.Health == 5 && local.MaxHealth == 6,
+            "client restore does not touch health");
+
+        restore.Sequence = 3;
+        restore.ParticipantState = DrillParticipantState.InTarget | DrillParticipantState.Entered;
+        restore.PlayerX = 167;
+        restore.PlayerY = 168;
+        Send(client, restore);
+        Tick(client);
+        Check(context != null && local.WarpCalls == 2
+            && local.WarpPositions[1] == new Vector2(167, 168)
+            && !Convert.ToBoolean(Read(context, "LocalShrink"))
+            && !Convert.ToBoolean(Read(context, "LocalCameraHeld"))
+            && local.ClearedInputOverrides.Count == 1
+            && local.ClearedInputOverrides[0] == "shrinkage"
+            && !GameManager.Instance.MainCameraController.ManualControl
+            && GameManager.Instance.MainCameraController.SetManualControlCalls == 2
+            && !GameManager.Instance.MainCameraController.LastLerp,
+            "restore clears stale shrink input and camera hold from the same client context");
+
+        int warps = local.WarpCalls;
+        restore.Sequence = 4;
+        restore.Slot = 1;
+        restore.ParticipantState = DrillParticipantState.InTarget | DrillParticipantState.Shrink
+            | DrillParticipantState.CameraHeld | DrillParticipantState.Entered;
+        restore.PlayerX = 170;
+        restore.PlayerY = 170;
+        Send(client, restore);
+        Tick(client);
+        restore.Sequence = 5;
+        restore.Slot = 2;
+        restore.Participant = otherId;
+        restore.PlayerX = 171;
+        restore.PlayerY = 171;
+        Send(client, restore);
+        Tick(client);
+        Check(local.WarpCalls == warps && local.InputOverrides.Count == 1
+            && local.ClearedInputOverrides.Count == 1
+            && GameManager.Instance.MainCameraController.SetManualControlCalls == 2
+            && context != null && !Convert.ToBoolean(Read(context, "LocalShrink"))
+            && !Convert.ToBoolean(Read(context, "LocalCameraHeld")),
+            "restore on the wrong slot or participant identity changes nothing");
+
+        client.localDowned = true;
+        local.Health = 1;
+        restore.Sequence = 6;
+        restore.Participant = localId;
+        restore.ParticipantState = DrillParticipantState.InTarget | DrillParticipantState.Entered;
+        restore.PlayerX = 172;
+        restore.PlayerY = 173;
+        Send(client, restore);
+        Tick(client);
+        Check(local.WarpCalls == warps + 1
+            && local.WarpPositions[local.WarpPositions.Count - 1] == new Vector2(172, 173)
+            && client.localDowned && local.Health == 1 && local.MaxHealth == 6,
+            "a downed local body can be restored without reviving it or adding health");
     }
 
     private static void ParticipantDistance()
@@ -1491,7 +1799,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Chest chest = NewChest(140, new Vector3(103, 83, 0, source), source.hierarchyParent);
         chest.specRigidbody.UnitCenter = new Vector2(100, 80);
         Peer peer = new Peer {
-            assignedSlot = 1, participantId = peerId, netPos = new Vector2(103, 84), Room = source
+            assignedSlot = 1, participantId = peerId, hasPos = true,
+            netPos = new Vector2(103, 84), Room = source
         };
         plugin.remotePlayers[1] = peer;
         object context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
@@ -1939,6 +2248,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string floors = ReadSource("EtgMultiplayerFloors.cs");
         string reconnect = ReadSource("EtgMultiplayerReconnect.cs");
         string session = ReadSource("EtgMultiplayerSession.cs");
+        string identity = ReadSource("EtgMultiplayerIdentity.cs");
 
         Check(protocolRevision != 0
             && Count(protocol, "public const byte Revision = " + protocolRevision + ";") == 1,
@@ -1963,12 +2273,29 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && Count(wire, "ParticipantCameraRelease = 11") == 1
             && Count(wire, "ParticipantCameraHold = 12") == 1
             && Count(wire, "ParticipantFade = 13") == 1
+            && Count(wire, "ParticipantRestore = 14") == 1
             && Count(wire, "packet[52] = value.Slot;") == 1
+            && Count(wire, "packet[53] = (byte)value.ParticipantState;") == 1
             && Count(wire, "Array.Copy(value.Participant.ToByteArray(), 0, packet, 56, 16);") == 1,
-            "wire source binds participant/camera/fade operations and slot/guid offsets");
+            "wire source binds participant/camera/fade/restore operations and slot/state/guid offsets");
+        Check(Count(wire, "value.Operation <= DrillRoomOperation.ParticipantRestore") == 1
+            && Count(wire, "(value.ParticipantState & DrillParticipantState.Entered) != 0") == 1
+            && Count(wire, "value.ParticipantState == DrillParticipantState.None") == 1
+            && Count(wire, "packet[54] != 0 || packet[55] != 0") == 1,
+            "[source-text] restore requires Entered while every non-restore state and reserved bytes stay zero");
         Check(Count(participants, "public static IEnumerable<CodeInstruction> DrillParticipantTranspiler(") == 1
+            && Count(participants, "private sealed class DrillParticipant") == 1
+            && Count(participants, "private struct DrillParticipant") == 0
             && Count(drill, "context.Participants[peer.assignedSlot] = new DrillParticipant") == 1,
-            "participant source binds the MoveNext transpiler while the host factory captures each real slot");
+            "participant source uses reference members and the host factory captures each real slot");
+        Check(Count(participants, "if (!remotePlayers.TryGetValue(peer.assignedSlot, out remote) || !remote.hasPos) return;") == 1
+            && Count(participants, "Vector3 position = remote.netPos;") == 1
+            && Count(participants, "RoomHandler room = position.GetAbsoluteRoom();") == 1
+            && Count(participants, "if (room == context.Target) member.Position = remote.netPos;") == 1
+            && Count(participants, "member.ReturnPending = !connected;") == 1
+            && Count(participants, "member.Position = position;") == 1
+            && Count(participants, "if (!connected) continue;") == 1,
+            "[source-text] Capture binds absolute pose and offline return keeps local state without live publication");
         Check(Count(participants, "public static void DrillWarpFollowers(PlayerController player, bool excludeCompanions)") == 1
             && Count(participants, "public static void DrillWarpCompanions(PlayerController player, bool roomSealWarp)") == 1
             && Count(participants, "public static Coroutine DrillStartCoroutine(MonoBehaviour owner, IEnumerator routine)") == 1,
@@ -2024,8 +2351,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string begin = MethodBody(drill, "private void BeginDrillRoomReplay(Peer peer)");
         Check(begin != null && Count(begin, "if (peer.drillRoomReplayStarted) return;") == 1
             && Count(begin, "peer.drillRoomReplayCut = drillRoomSentSequence;") == 1
-            && Count(begin, "peer.drillRoomReplayStarted = true;") == 1,
-            "[source-text] BeginDrillRoomReplay fixes one cut and ignores repeated starts");
+            && Count(begin, "peer.drillRoomReplayStarted = true;") == 1
+            && Count(begin, "CaptureDrillParticipantPosition(") == 0
+            && Count(begin, "restore.ParticipantState = member.State;") == 1
+            && Count(begin, "restore.PlayerX = member.Position.x;") == 1,
+            "[source-text] Begin fixes one cut from member state without capturing a fresh source pose");
         Check(Count(floors, "BeginDrillRoomReplay(peer);") == 1
             && Count(reconnect, "BeginDrillRoomReplay(peer);") == 1,
             "[source-text] FloorReady and recovery handshake are the two real replay-start consumers");
@@ -2043,8 +2373,45 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string discard = MethodBody(session, "private void DiscardConnectionWork(Peer connection)");
         Check(discard != null && Count(discard, "connection.drillRoomReplayCursor = 0;") == 1
             && Count(discard, "connection.drillRoomReplayCut = 0;") == 1
-            && Count(discard, "connection.drillRoomReplayStarted = false;") == 1,
-            "[source-text] DiscardConnectionWork resets all three replay fields for reconnect");
+            && Count(discard, "connection.drillRoomReplayStarted = false;") == 1
+            && discard.IndexOf("connection.drillRoomReplayStarted = false;", StringComparison.Ordinal)
+                < discard.IndexOf("if (!IsClient) CaptureDrillParticipantPosition(connection);",
+                    StringComparison.Ordinal)
+            && discard.IndexOf("if (!IsClient) CaptureDrillParticipantPosition(connection);",
+                    StringComparison.Ordinal)
+                < discard.IndexOf("connection.layoutFloor = 0;", StringComparison.Ordinal),
+            "[source-text] DiscardConnectionWork resets replay fields then captures the real old pose");
+        string reset = MethodBody(reconnect, "private void ResetCurrentClientForReconnect()");
+        Check(reset != null
+            && Count(reset, "admissionAttemptId = Guid.NewGuid();") == 1
+            && Count(reset, "pendingDrillRoomEvents.Clear();") == 1
+            && Count(reset, "ClearDrillRooms(") == 0
+            && Count(reset, "drillRoomAppliedSequence =") == 0
+            && Count(reset, "drillRoomSentSequence =") == 0
+            && Count(reset, "drillClientRooms.Clear()") == 0,
+            "[source-text-only] client reconnect clears pending and advances admission without clearing built drill state");
+        string drop = MethodBody(session, "private void DropConnection(PeerHandle handle, Peer old, string reason)");
+        Check(drop != null && Count(drop, "pendingDrillRoomEvents.Clear();") == 1
+            && Count(drop, "ClearDrillRooms(") == 0
+            && Count(drop, "drillRoomAppliedSequence =") == 0
+            && Count(drop, "drillRoomSentSequence =") == 0
+            && Count(drop, "drillClientRooms.Clear()") == 0,
+            "[source-text-only] client disconnect clears the old pending queue and preserves built drill state");
+        string hello = MethodBody(identity, "private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)");
+        int attemptStart = hello == null ? -1
+            : hello.IndexOf("if (peer.admissionAttempt != attempt)", StringComparison.Ordinal);
+        int attemptEnd = attemptStart < 0 ? -1
+            : hello.IndexOf("peer.assignedSlot = assignedSlot;", attemptStart, StringComparison.Ordinal);
+        string attemptReset = attemptStart >= 0 && attemptEnd > attemptStart
+            ? hello.Substring(attemptStart, attemptEnd - attemptStart) : null;
+        Check(attemptReset != null
+            && Count(attemptReset, "CaptureDrillParticipantPosition(peer);") == 1
+            && Count(attemptReset, "peer.drillRoomReplayCursor = 0;") == 1
+            && Count(attemptReset, "peer.drillRoomReplayCut = 0;") == 1
+            && Count(attemptReset, "peer.drillRoomReplayStarted = false;") == 1
+            && Count(attemptReset, "peer.loadedFloor = 0;") == 1
+            && Count(hello, "peer.admissionAttempt = attempt;") == 1,
+            "[source-text-only] a new Hello attempt captures the old pose and resets replay once; repeated attempt does not");
         Check(Count(active, "private const byte ActiveProfileDrill = 12;") == 1
             && Count(active, "if (profile == ActiveProfileDrill) return item is PaydayDrillItem;") == 1,
             "[source-text] ActiveEffects owns the profile-12 constant and drill item management");

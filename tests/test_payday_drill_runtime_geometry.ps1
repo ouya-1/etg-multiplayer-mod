@@ -4,7 +4,8 @@ param(
     [string]$CecilAssembly = '',
     [ValidateSet('none', 'drop-origin', 'drop-step-order', 'drop-chest-return', 'drop-chest-id',
         'drop-participant-slot', 'skip-participant-return', 'skip-distance-gate',
-        'skip-history-record', 'replay-personal-history', 'skip-history-send-result')]
+        'skip-history-record', 'replay-personal-history', 'skip-history-send-result',
+        'skip-offline-return-state', 'skip-restore-screen', 'skip-personal-restore')]
     [string]$Mutation = 'none',
     [switch]$CompileOnly,
     [switch]$MetadataOnly
@@ -128,9 +129,20 @@ function Apply-SourceMutation([string]$sourceRoot) {
     } elseif ($Mutation -eq 'replay-personal-history') {
         $old = '&& replay.Operation >= DrillRoomOperation.ParticipantEnter)'
         $new = '&& false)'
-    } else {
+    } elseif ($Mutation -eq 'skip-history-send-result') {
         $old = 'if (result != SendResult.Sent && result != SendResult.BufferConsumed) break;'
         $new = 'if (result != SendResult.Sent && result != SendResult.BufferConsumed && result != SendResult.WouldBlock) break;'
+    } elseif ($Mutation -eq 'skip-personal-restore') {
+        $old = 'restore.Operation = DrillRoomOperation.ParticipantRestore;'
+        $new = 'restore.Operation = DrillRoomOperation.ChestState;'
+    } elseif ($Mutation -eq 'skip-restore-screen') {
+        $fileName = 'EtgMultiplayerDrillParticipants.cs'
+        $old = '|| restoring && (value.ParticipantState & DrillParticipantState.CameraHeld) != 0)'
+        $new = '|| false)'
+    } else {
+        $fileName = 'EtgMultiplayerDrillParticipants.cs'
+        $old = 'member.ReturnPending = !connected;'
+        $new = 'member.ReturnPending = false;'
     }
     $sourcePath = Join-Path $sourceRoot $fileName
     $text = [IO.File]::ReadAllText($sourcePath)

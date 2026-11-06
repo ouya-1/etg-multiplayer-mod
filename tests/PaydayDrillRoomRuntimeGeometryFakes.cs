@@ -819,6 +819,8 @@ namespace Dungeonator
     {
         public RoomHandler CurrentRoom;
         public UnityEngine.Vector2 CenterPosition;
+        public int Health = 3;
+        public int MaxHealth = 3;
         public int WarpCalls;
         public int WarpFollowersCalls;
         public int WarpCompanionsCalls;
@@ -1035,10 +1037,11 @@ namespace EtgMultiplayer
     {
         public int assignedSlot;
         public Guid participantId;
-        public UnityEngine.Vector2 netPos;
+        public UnityEngine.Vector3 netPos;
         public Dungeonator.RoomHandler Room;
         public PeerHandle handle;
         public int loadedFloor;
+        public bool hasPos;
         public bool recoveryRequired;
         public float lastRx;
         public int drillRoomReplayCursor;
@@ -1138,7 +1141,7 @@ namespace EtgMultiplayer
                 return true;
             }
             Peer peer;
-            if (remotePlayers.TryGetValue(slot, out peer))
+            if (CoopSlotConnected(slot) && remotePlayers.TryGetValue(slot, out peer) && peer.hasPos)
             {
                 position = peer.netPos;
                 return true;
