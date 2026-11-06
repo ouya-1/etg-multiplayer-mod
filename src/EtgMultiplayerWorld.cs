@@ -340,6 +340,7 @@ namespace EtgMultiplayer
                 || type == DaggerReticleWire.Message
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message
+                || type == FuselierTrapWire.Message
                 || type == GullOutroWire.Message
                 || type == RoomLightingWire.Message
                 || type == BashelliskDeathWire.Message

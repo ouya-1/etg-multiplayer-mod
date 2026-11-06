@@ -44,7 +44,7 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 151），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 201），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.201.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1384,6 +1384,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Dagger reticle hooks failed: " + e); }
                 try { InstallNativeExplosionHooks(h); }
                 catch (Exception e) { LogBoth("Native explosion hooks failed: " + e); }
+                InstallFuselierTrapHooks(h);
                 try { InstallBashelliskDeathCapture(h); }
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
                 try { InstallDemonWallDeathCapture(h); }
@@ -1846,6 +1847,7 @@ namespace EtgMultiplayer
             TickTreadnaughtPresentation(dt);
             TickBeholsterCharge(dt);
             TickEnemyExplosionVisuals();
+            TickFuselierTraps();
             TickAuthoredAudioTransport();
             TickStatueEyeGlow();
             TickGullOutro();
@@ -5053,6 +5055,7 @@ namespace EtgMultiplayer
             ClearEnemyForm();
             ClearKeybulletFades();
             ClearEnemyExplosionVisuals();
+            ClearFuselierTraps();
             ClearBashelliskDeathCaptures();
             ClearDemonWallDeathCaptures();
             ClearDemonWallDeathStreams();
@@ -6424,6 +6427,7 @@ namespace EtgMultiplayer
             else if (type == CannonbalrogSmokeWire.Message) { if (IsClient) HandleCannonbalrogSmoke(data); }
             else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
+            else if (type == FuselierTrapWire.Message) { if (IsClient) HandleFuselierTraps(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -6663,6 +6667,8 @@ namespace EtgMultiplayer
                     return BossActorVisualWire.Valid(data, ProtocolRevision);
                 case EnemyVfxWire.Message:
                     return EnemyVfxWire.Valid(data, ProtocolRevision);
+                case FuselierTrapWire.Message:
+                    return FuselierTrapWire.Valid(data, ProtocolRevision);
                 case EnemyChildAnimatorWire.Message:
                     return EnemyChildAnimatorWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:
