@@ -182,4 +182,6 @@ SkipVfx 的资产锚点：GameObject `8533748145009161175` / AIActor `8105028235
 
 没有使用WINDOW，无N/T样本，不倒填旧窗口。首个原生验证仍建议正常非instant单房波次至少5只FullVfx，STRICT比较同一实际事件的开始、LowerCenter/UnitCenter、余时长、两声及appear，再测暂停与迟到/重连。当前静态实现不能代原生时间门限或听感验收，也不为取证强开门、传送、强杀或取消伤害。
 
-上轮worktree/API清理整条在进程创建前被策略拒绝，未删除；现在该worktree作为实际实现输入继续使用，不声称已移除。上轮和更早TEMP拒绝仍保留、不重试/拆命令/换方式绕过。新生成PlanOnly结果为本候选最小证据；新编译scratch依review builder现役清理，剩余本票输入/结果按实际用途收尾，不触碰local/他人产物/正式文件。
+上轮worktree/API清理整条在进程创建前被策略拒绝，未删除；本轮该worktree用于真实实现并已正常提交/主题推送。上轮和更早TEMP拒绝仍保留、不重试/拆命令/换方式绕过。新生成PlanOnly/完整编译/CLR结果为最小证据，编译scratch经review builder实际清理成功；本轮结束删除可再生CLR测试DLL的命令又在进程创建前被策略拒绝，整条未执行，记 `BLOCKED_BY_POLICY`，没有重试/改方式。
+
+因此仍保留本票worktree、独立测试worker tree、TEMP API输入和CLR源/DLL；这些是受阻残留，不声明已删或永久pin。193产品retained DLL是PR516当前活跃候选，PlanOnly/compile/test JSON是必要轻量证据；后续清理需重新核真实依赖与现役边界。未动local/他人产物/正式文件，未使用force或替代删法。最终主题候选与远端一致，PR516 open且非draft、未合并，Issue静态7/9（+6）；不宣称本票HEAD应等于未被推送的main。

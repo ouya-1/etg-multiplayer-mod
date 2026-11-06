@@ -59,6 +59,12 @@
     "apiAndLifecycle": "clipTime帧、Play起点秒、SetFrame(false)无事件、Start不重启、raw实例原生Killer自退",
     "buildAndWireResults": "两个独立代理分别只读核实际JSON及retained DLL metadata；未代跑"
   },
+  "cleanup": {
+    "compileScratch": "DELETED：工具实际结果",
+    "disposableClrDll": "BLOCKED_BY_POLICY：删除命令在创建进程前拒绝，未执行或重试",
+    "retainedProductDll": "PR516当前活跃193候选",
+    "remaining": "自有worktree、worker测试tree、TEMP API及CLR源/DLL仍在；旧拒绝不重试，不称清理完成"
+  },
   "acceptance": {
     "staticChecked": ["C1", "C2", "C3", "C5", "C6", "C7", "C9"],
     "checked": 7,
