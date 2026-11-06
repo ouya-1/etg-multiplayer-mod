@@ -121,4 +121,6 @@ writer早期runner bug/中断的四个TEMP compile副本：`etgm476-geometry-202
 
 独立执行者首red根`etgm476-origin-red-84aae2823182430b836915f95418d3d9`的origin-red.exe及两份旧测试源码复制也已政策拒绝清理，保BLOCKED、不重试；最小stdout/result/meta仍保。race根只编译失败日志，不能编造成测试失败。三个worker已结束/关闭，全部最终build/CLR scratch由现役入口自清，没停止游戏或他人进程。
 
+最终docs sparse树与六份API请求JSON的同一清理命令在CreateProcess前被政策拒绝，**整条未执行**；只读复核docs树仍clean、六文件仍存在，实现/test树先前独立清理已完成。docs树`etgm-476-final-docs`保BLOCKED，不拆项移除或换shell/入口；没有local及活跃worker。六文件只含非秘密票面请求、服务端已回读，均直接TEMP：`etgm476-chest-start-2b8aa66a312d44019dc6a82c75e953df.json`、`etgm476-chest-final-issue-dc49548f42be4bc89b95b1665a4e858e.json`、`etgm476-chest-final-pr-12035827b0f94fed8e423a9d64d01e3b.json`、`etgm476-chest-final-comment-12c6823aad4846b18fe38187301b7fc3.json`、`etgm476-cleanup-issue-ea83218500cc42329823183a3875ec16.json`、`etgm476-cleanup-pr-d3a25d8ab0164189bebf8fb85f49493a.json`。不续删旧拒绝路径，清理阻断不改变0/4或有限离线结果。
+
 下一片沿旧#476/PR477补实际参与者/客机发起及恢复闭环，不另建“已经提过但没实现”的票，不把房/箱源码作为整票完成。原生以后按原R1/R2分别正常REWARD/fallback、主客操作、波次/箱/返程；本轮不执行。
