@@ -1,6 +1,6 @@
 # #558 枪魂：本人尸包不进入公共F掉落
 
-基线cb449b38 / 协议151，独立分支fix/558-personal-gunsoul-pile。Issue558当前2/3（本轮+2），产品两src仅41增0删：新GunSoulPile37行、Pickups接线4行。STATIC有限接受；源码绑定CLR46/0与合法完整编译成立，R1未原生。真实PR待本次提交后创建，不把实现计划称已交。保持open、不合并、不推main、不实机/部署/发行。
+基线cb449b38 / 协议151，独立分支fix/558-personal-gunsoul-pile。[实际PR561](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/561)已open，初实现dfd775e0六路径、远端文件/head实核。Issue558当前2/3（本轮+2），产品两src仅41增0删：新GunSoulPile37行、Pickups接线4行。STATIC有限接受；源码绑定CLR46/0与合法完整编译成立，R1未原生。保持open、不合并、不推main、不实机/部署/发行。
 
 ## 八项判定
 
@@ -61,4 +61,6 @@ Arendt独立执行，主线及Pascal均实读四JSON/test.log与final full，46/
 
 本轮最新main仍cb449b38，allIssue436（9页末36/10空）、openPR68（50+18/3空）、milestone3（2空）已全读，#559等其它会话在办不触。#558正文/评论0，相关#6/#7/#413/#521/#548正文与34/12/8/3/2唯一评论前轮已核。#457/PR461和#458/PR462现均真实src，1/3与2/3，不再称只有提案；#541/PR544亦真实现不重做。
 
-本票仅自有audit工作树；明确六路径提交、每待推commit安全检查、正常topic push与PR head回读。API请求草稿仍为交付输入，结束按本轮路径/owner/reparse/consumer核验一次清理；所有旧BLOCKED不续删。local/正式插件/游戏资源/存档配置/.codegraph不触，测试证据不进Git，不统计回收量。
+本票仅自有audit工作树；明确六路径提交、每待推commit安全检查、正常topic push与PR head回读。Issue正文已更新2/3（本轮+2），167字结论评论已回读，未关闭。首次普通git add因稀疏定义未含新专题拒绝该路径，未提交/推送；实核部分index全为本票后使用同六明确路径add --sparse，正常提交，不清他人index。
+
+API根`%TEMP%/etgm-gunsoul-api-65746921cdd94bd5b96c6e680ab33723`一次清理在CreateProcess前被策略拒绝，命令内绝对路径/owner/祖先/consumer检查也未执行。保持BLOCKED，不重试/拆项/换入口，不能称已清；四JSON无凭据，最后正文payload仍为本次收尾修订输入。测试scratch自清成功与本API阻断分列，不统计回收量。所有旧BLOCKED不续删，local/正式插件/游戏资源/存档配置/.codegraph不触，原始测试证据不进Git。
