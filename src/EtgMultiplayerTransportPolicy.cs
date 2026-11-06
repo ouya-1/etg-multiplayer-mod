@@ -171,6 +171,9 @@ namespace EtgMultiplayer
         // 不许出现幽灵值、不许重复、不许给信封 `MsgWorldEnvelope` 建行。
         private static readonly TransportOpcodePolicy[] Table = new TransportOpcodePolicy[]
         {
+            Row(0xF0, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulReset"),
+            Row(0xF1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulResetAck"),
+            Row(0xF2, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulBonfire"),
             // State / UnreliableNoDelay（§9.3 第 6、7 行）。
             Row(0x01, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerState"),   // MsgPlayerState
             // Control / UnreliableNoDelay（§9.3 第 5 行）：下次新心跳覆盖旧的。

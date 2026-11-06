@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.187.0";
+        public const string PluginVersion = "0.192.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1726,6 +1726,19 @@ namespace EtgMultiplayer
             ProcessTransportRecovery();
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("net");
+            TickGunSoulReset();
+            if (gunSoulReset != null && gunSoulReset.frame.phase < 3)
+            {
+                TickNativeSessionExit();
+                TickNativeSessionExitTeardown();
+                TickPeerMaintenance(dt);
+                TickSend(dt);
+                if (udpTransport != null) udpTransport.TickNetworkEmulation();
+                workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
+                ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
+                AllocFrameEnd();
+                return;
+            }
             workGovernor.Enter(FrameWorkGovernor.PhaseControl, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             // ---- 逐 tick 耗时归因（纯观测；机制与自身开销见 src/EtgMultiplayerTickSections.cs）----
             // 形态固定：tickMark = TickSectionBegin(); TickX(...); TickSectionEnd(TickSlotX, tickMark);
@@ -6404,6 +6417,8 @@ namespace EtgMultiplayer
             else if (type == MsgPickupReject) { if (IsClient) HandlePickupReject(data); }
             else if (type == MsgSettlement) { HandleSettlement(data); }
             else if (type == MsgCoopLife) { if (IsClient) HandleCoopLife(data); }
+            else if (type == GunSoulResetWire.Message) { if (IsClient) HandleGunSoulReset(data); }
+            else if (type == GunSoulResetWire.AckMessage) { if (IsClient) HandleGunSoulAck(data, mySlot); }
             else if (type == MsgBossState) { if (IsClient) HandleBossState(data); }
             else if (type == BossDialogueWire.Message) { if (IsClient) HandleBossDialogue(data); }
             else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); }
@@ -6922,6 +6937,12 @@ namespace EtgMultiplayer
                         && data[SettlementProtocolOffset] == ProtocolRevision;
                 case MsgCoopLife:
                     return data[6] == 4 && data.Length == 16 + 4 * CoopLifeRecordSize;
+                case GunSoulResetWire.Message:
+                    return true;
+                case GunSoulResetWire.AckMessage:
+                    return data.Length == 12 && data[7] == ProtocolRevision && data[5] >= 1 && data[5] <= 4;
+                case GunSoulResetWire.BonfireMessage:
+                    return data.Length == 16 && data[7] == ProtocolRevision;
                 case MsgRescuePulse:
                 case MsgFinalStatsReady:
                     return data.Length == PacketSize;

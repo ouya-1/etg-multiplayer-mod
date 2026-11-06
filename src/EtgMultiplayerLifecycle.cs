@@ -139,6 +139,7 @@ namespace EtgMultiplayer
 
         private void InstallLifecycleHooks(Harmony harmony)
         {
+            InstallGunSoulResetHooks(harmony);
             BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
             MethodInfo death = typeof(PlayerController).GetMethod("Die", all, null,
                 new Type[] { typeof(Vector2) }, null);
@@ -443,6 +444,8 @@ namespace EtgMultiplayer
             if (gameOverRequested) return;
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
+            if (IsClient && !settlementPending) return;
+            if (!IsClient && TryBeginGunSoulReset()) return;
             gameOverRequested = true;
             gameOverRequests++;
             // 全灭后的正式画面只由本插件的多人结算页负责。不要调用 GameManager.DoGameOver：
@@ -769,6 +772,7 @@ namespace EtgMultiplayer
 
         private void RestoreCoopPlayer(bool heal)
         {
+            localGunSoulWaiting = false;
             if (cookieRevival != null)
             {
                 System.Collections.IEnumerator revival = cookieRevival;
@@ -936,6 +940,7 @@ namespace EtgMultiplayer
 
         private void ApplyLocalCoopRevival()
         {
+            if (gunSoulReset != null) return;
             if (!localDowned || settlementFinalized || !LocalVitalsReady()) return;
             CoopLife life;
             // The commit receipt survives phase advancement and packet reordering. Only the
@@ -1451,6 +1456,7 @@ namespace EtgMultiplayer
 
         private void PrepareCoopFloorLoad(int floor)
         {
+            ClearGunSoulReset();
             ClearRevivalTraversalTrace();
             foreach (CoopLife life in coopLives.Values) life.fullRevive = false;
             if (!IsClient)
@@ -1473,6 +1479,7 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            ClearGunSoulReset();
             ClearRevivalTraversalTrace();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
             coopProtectedPlayerId = 0;

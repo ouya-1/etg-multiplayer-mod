@@ -1,0 +1,378 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo GunSoulRoomReward = AccessTools.Field(typeof(RoomHandler), "m_hasGivenReward");
+        private bool localGunSoulWaiting;
+        private int localGunSoulCursedMaximum;
+        private uint gunSoulSequence, gunSoulCompletedSequence, localBonfireSequence;
+        private GameObject observedGunSoulBonfire;
+        private RoomHandler networkGunSoulBonfire;
+        private byte[] pendingGunSoulBonfire;
+        private float gunSoulSendAt, gunSoulBonfireSendAt;
+        private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();
+        private readonly Dictionary<int, uint> gunSoulBonfireReceipts = new Dictionary<int, uint>();
+        private GunSoulResetPlan gunSoulReset;
+        private IEnumerator gunSoulRoutine;
+
+        private sealed class GunSoulResetPlan
+        {
+            public GunSoulResetWire.Frame frame;
+            public readonly List<GunSoulResetWire.Step> steps = new List<GunSoulResetWire.Step>();
+            public readonly Dictionary<int, byte> receipts = new Dictionary<int, byte>();
+            public readonly List<byte[]> worldPackets = new List<byte[]>();
+            public readonly Dictionary<GameObject, GunSoulResetWire.Step> capturedObjects = new Dictionary<GameObject, GunSoulResetWire.Step>();
+            public RoomHandler target;
+            public List<GunSoulResetWire.Step>[] parts;
+            public int receivedParts;
+            public bool running, worldStarted, localReady, localDone, roomsApplied, released;
+            public float fadeDuration, fadeHold;
+            public int stepCursor;
+        }
+
+        private void InstallGunSoulResetHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "TriggerDarkSoulsReset"),
+                prefix: new HarmonyMethod(hooks, "NetworkGunSoulDeathPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(Dungeon), "DarkSoulsReset"),
+                prefix: new HarmonyMethod(hooks, "GunSoulDungeonResetPrefix"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(Dungeon), "HandleDarkSoulsReset_CR")),
+                transpiler: new HarmonyMethod(hooks, "GunSoulWorldTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "ResetPredefinedRoomLikeDarkSouls"),
+                transpiler: new HarmonyMethod(hooks, "GunSoulRoomTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(ExtraLifeItem), "Update"),
+                postfix: new HarmonyMethod(hooks, "GunSoulBonfirePostfix"));
+        }
+
+        public static bool NetworkGunSoulDeathPrefix(PlayerController __instance, bool dropItems, int cursedHealthMaximum)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || GameManager.Instance.PrimaryPlayer != __instance) return true;
+            if (plugin.localGunSoulWaiting) return false;
+            plugin.localGunSoulWaiting = true;
+            plugin.localGunSoulCursedMaximum = cursedHealthMaximum;
+            __instance.IsOnFire = false;
+            __instance.CurrentFireMeterValue = __instance.CurrentPoisonMeterValue = 0f;
+            __instance.CurrentCurseMeterValue = __instance.CurrentDrainMeterValue = 0f;
+            AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
+            if (dropItems) { __instance.DropPileOfSouls(); __instance.HandleDarkSoulsHollowTransition(); }
+            return false;
+        }
+
+        private bool TryBeginGunSoulReset()
+        {
+            if (gunSoulReset != null) return true;
+            int selected = -1;
+            byte members = 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (!CoopSlotConnected(slot)) continue;
+                members |= (byte)(1 << slot);
+                if (!IsCoopDown(slot)) return false;
+                PlayerVitals vitals;
+                bool waiting = slot == 0 ? localGunSoulWaiting
+                    : playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 4) != 0;
+                if (waiting && selected < 0) selected = slot;
+            }
+            if (selected < 0) return false;
+            gunSoulReset = new GunSoulResetPlan { frame = new GunSoulResetWire.Frame {
+                sequence = ++gunSoulSequence, phase = 1, selected = (byte)selected, members = members } };
+            GameManager.Instance.PauseRaw(true);
+            PrepareGunSoulPlayer();
+            if (pendingGunSoulBonfire == null) gunSoulReset.localReady = true;
+            gunSoulSendAt = 0f;
+            return true;
+        }
+
+        private void PrepareGunSoulPlayer()
+        {
+            GunSoulResetPlan plan = gunSoulReset;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (plan.frame.selected == (IsClient ? mySlot : 0))
+            {
+                RecoverCoopPitFall(player);
+                RestoreCoopStatusLayer(player);
+                cookieRevivingPlayer = player;
+                try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
+                finally { cookieRevivingPlayer = null; }
+                player.CurrentInputState = PlayerInputState.NoInput;
+            }
+            plan.localReady = pendingGunSoulBonfire == null;
+            plan.receipts[IsClient ? mySlot : 0] = 1;
+            gunSoulRoutine = null;
+        }
+
+        private IEnumerator RunGunSoulWorld()
+        {
+            GunSoulResetPlan plan = gunSoulReset;
+            plan.worldStarted = true;
+            plan.running = true;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            bool selected = plan.frame.selected == (IsClient ? mySlot : 0);
+            IEnumerator native = (IEnumerator)AccessTools.Method(typeof(Dungeon), "HandleDarkSoulsReset_CR")
+                .Invoke(GameManager.Instance.Dungeon, new object[] { player, false, selected ? localGunSoulCursedMaximum : 0 });
+            try { while (native.MoveNext()) yield return native.Current; }
+            finally { ((IDisposable)native).Dispose(); plan.running = false; }
+            GameManager.Instance.PreventPausing = true;
+            plan.localDone = true;
+            if (!IsClient) plan.frame.phase = 2;
+            plan.receipts[IsClient ? mySlot : 0] = 2;
+            gunSoulRoutine = null;
+            gunSoulSendAt = 0f;
+        }
+
+        private void TickGunSoulReset()
+        {
+            if (pendingGunSoulBonfire != null && Time.unscaledTime >= gunSoulBonfireSendAt)
+            {
+                SendWorldPacket(pendingGunSoulBonfire, manualPeer);
+                gunSoulBonfireSendAt = Time.unscaledTime + 0.15f;
+            }
+            GunSoulResetPlan plan = gunSoulReset;
+            if (plan == null) return;
+            if (IsClient && pendingGunSoulBonfire == null) plan.localReady = true;
+            if (!IsClient)
+            {
+                if (plan.frame.phase == 3 && !plan.released)
+                {
+                    plan.released = FinishGunSoulReset();
+                    if (plan.released) plan.receipts[0] = 3;
+                }
+                bool complete = true;
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                {
+                    if ((plan.frame.members & (1 << slot)) == 0 || !CoopSlotConnected(slot)) continue;
+                    byte reached;
+                    if (!plan.receipts.TryGetValue(slot, out reached) || reached < plan.frame.phase) complete = false;
+                }
+                if (complete && plan.frame.phase == 1 && !plan.running)
+                {
+                    gunSoulRoutine = RunGunSoulWorld();
+                    StartCoroutine(gunSoulRoutine);
+                }
+                else if (complete && plan.frame.phase == 2)
+                {
+                    plan.frame.phase = 3;
+                    if (plan.frame.selected != 0) playerVitals[plan.frame.selected].flags &= 1;
+                    CommitCoopRevival(plan.frame.selected, GetCoopLife(plan.frame.selected).deaths, -1, hostFloorCounter);
+                    plan.released = FinishGunSoulReset();
+                    if (plan.released) plan.receipts[0] = 3;
+                    foreach (byte[] packet in plan.worldPackets) BroadcastWorldPacket(packet);
+                    plan.worldPackets.Clear();
+                    gunSoulSendAt = 0f;
+                }
+                else if (complete && plan.frame.phase == 3)
+                {
+                    gunSoulCompletedSequence = plan.frame.sequence;
+                    gunSoulReset = null;
+                    GameManager.Instance.ForceUnpause();
+                    GameManager.Instance.PreventPausing = false;
+                    BroadcastCoopLife();
+                    return;
+                }
+            }
+            if (Time.unscaledTime < gunSoulSendAt) return;
+            gunSoulSendAt = Time.unscaledTime + 0.15f;
+            if (IsClient)
+            {
+                byte reached = plan.released ? (byte)3 : plan.localDone ? (byte)2 : plan.localReady ? (byte)1 : (byte)0;
+                if (reached != 0 && pendingGunSoulBonfire == null) SendGunSoulAck(plan.frame.sequence, reached);
+                return;
+            }
+            int parts = plan.frame.phase == 2 ? Math.Max(1, (plan.steps.Count + GunSoulResetWire.StepsPerPart - 1) / GunSoulResetWire.StepsPerPart) : 1;
+            for (int part = 0; part < parts; part++)
+            {
+                GunSoulResetWire.Frame frame = new GunSoulResetWire.Frame {
+                    sequence = plan.frame.sequence, phase = plan.frame.phase, selected = plan.frame.selected,
+                    members = plan.frame.members, targetX = plan.frame.targetX, targetY = plan.frame.targetY,
+                    cellX = plan.frame.cellX, cellY = plan.frame.cellY, part = (ushort)part, parts = (ushort)parts };
+                if (frame.phase == 2) frame.steps.AddRange(plan.steps.GetRange(part * GunSoulResetWire.StepsPerPart,
+                    Math.Min(GunSoulResetWire.StepsPerPart, plan.steps.Count - part * GunSoulResetWire.StepsPerPart)));
+                BroadcastWorldPacket(GunSoulResetWire.Encode(frame, ProtocolRevision));
+            }
+        }
+
+        private void HandleGunSoulReset(byte[] packet)
+        {
+            GunSoulResetWire.Frame frame;
+            if (!GunSoulResetWire.TryRead(packet, ProtocolRevision, out frame) || (frame.members & (1 << mySlot)) == 0) return;
+            if (frame.sequence == gunSoulCompletedSequence) { SendGunSoulAck(frame.sequence, 3); return; }
+            if (unchecked((int)(frame.sequence - gunSoulCompletedSequence)) < 0) return;
+            if (gunSoulReset == null)
+            {
+                if (frame.phase != 1) return;
+                gunSoulReset = new GunSoulResetPlan { frame = frame };
+                GameManager.Instance.PauseRaw(true);
+                PrepareGunSoulPlayer();
+            }
+            GunSoulResetPlan plan = gunSoulReset;
+            if (frame.sequence != plan.frame.sequence || frame.phase < plan.frame.phase) return;
+            if (frame.selected != plan.frame.selected || frame.members != plan.frame.members) return;
+            if (frame.phase == 2 && !plan.worldStarted)
+            {
+                DungeonData data = GameManager.Instance.Dungeon.data;
+                RoomHandler target = data.GetAbsoluteRoomFromPosition(new IntVector2(frame.targetX, frame.targetY));
+                if (target == null || target.area.basePosition != new IntVector2(frame.targetX, frame.targetY)
+                    || data[new IntVector2(frame.cellX, frame.cellY)] == null) return;
+                foreach (GunSoulResetWire.Step step in frame.steps)
+                {
+                    RoomHandler room = data.GetAbsoluteRoomFromPosition(new IntVector2(step.x, step.y));
+                    if (room == null || room.area.basePosition != new IntVector2(step.x, step.y)) return;
+                    if (step.kind == 3)
+                    {
+                        RuntimePrototypeRoomData prototype = room.area.runtimePrototypeData;
+                        if (step.layer >= prototype.additionalObjectLayers.Count) return;
+                        List<PrototypePlacedObjectData> objects = step.layer < 0 ? prototype.placedObjects : prototype.additionalObjectLayers[step.layer].placedObjects;
+                        if (step.objectIndex >= objects.Count) return;
+                        PrototypePlacedObjectData placed = objects[step.objectIndex];
+                        if ((step.spawnKind == 1 && (placed.placeableContents == null || step.variant < 0
+                            || step.variant >= placed.placeableContents.variantTiers.Count))
+                            || (step.spawnKind != 1 && placed.nonenemyBehaviour == null)) return;
+                    }
+                }
+                if (plan.parts == null) plan.parts = new List<GunSoulResetWire.Step>[frame.parts];
+                if (frame.parts != plan.parts.Length || plan.parts[frame.part] != null) return;
+                plan.parts[frame.part] = frame.steps;
+                plan.receivedParts++;
+                if (plan.receivedParts != plan.parts.Length) return;
+                foreach (List<GunSoulResetWire.Step> steps in plan.parts) plan.steps.AddRange(steps);
+                plan.frame = frame;
+                plan.target = target;
+                gunSoulRoutine = RunGunSoulWorld();
+                StartCoroutine(gunSoulRoutine);
+            }
+            else if (frame.phase == 3 && plan.localDone)
+            {
+                plan.frame.phase = 3;
+                if (!plan.released && !FinishGunSoulReset()) return;
+                plan.released = true;
+                gunSoulCompletedSequence = frame.sequence;
+                GameManager.Instance.ForceUnpause();
+                GameManager.Instance.PreventPausing = false;
+                gunSoulReset = null;
+                SendGunSoulAck(frame.sequence, 3);
+            }
+        }
+
+        private void SendGunSoulAck(uint sequence, byte phase)
+        {
+            byte[] packet = new byte[12];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = GunSoulResetWire.AckMessage;
+            packet[5] = phase;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            SendWorldPacket(packet, manualPeer);
+        }
+
+        private void HandleGunSoulAck(byte[] packet, int slot)
+        {
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            if (packet[5] == 4)
+            {
+                if (sequence == localBonfireSequence) pendingGunSoulBonfire = null;
+                return;
+            }
+            if (IsClient || gunSoulReset == null || sequence != gunSoulReset.frame.sequence
+                || packet[5] > gunSoulReset.frame.phase || (gunSoulReset.frame.members & (1 << slot)) == 0) return;
+            byte reached;
+            gunSoulReset.receipts.TryGetValue(slot, out reached);
+            gunSoulReset.receipts[slot] = Math.Max(reached, packet[5]);
+        }
+
+        private bool FinishGunSoulReset()
+        {
+            if (gunSoulReset.frame.selected == (IsClient ? mySlot : 0))
+            {
+                localGunSoulWaiting = false;
+                RestoreCoopPlayer(false);
+                if (localDowned) return false;
+                localLifePhase = LifePhaseRecovering;
+                localRecoveryStart = Time.unscaledTime;
+            }
+            else ApplyCoopDowningNative(GameManager.Instance.PrimaryPlayer, null);
+            Pixelator.Instance.FadeToBlack(gunSoulReset.fadeDuration, true, gunSoulReset.fadeHold);
+            return true;
+        }
+
+        public static void GunSoulBonfirePostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || ExtraLifeItem.LastActivatedBonfire == null
+                || plugin.observedGunSoulBonfire == ExtraLifeItem.LastActivatedBonfire) return;
+            plugin.observedGunSoulBonfire = ExtraLifeItem.LastActivatedBonfire;
+            RoomHandler room = plugin.observedGunSoulBonfire.transform.position.GetAbsoluteRoom();
+            if (!plugin.IsClient) { plugin.networkGunSoulBonfire = room; return; }
+            byte[] packet = new byte[16];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = GunSoulResetWire.BonfireMessage;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(++plugin.localBonfireSequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.x), 0, packet, 12, 2);
+            Array.Copy(BitConverter.GetBytes((short)room.area.basePosition.y), 0, packet, 14, 2);
+            plugin.pendingGunSoulBonfire = packet;
+            plugin.gunSoulBonfireSendAt = 0f;
+        }
+
+        private void HandleGunSoulBonfire(byte[] packet, int slot, PeerHandle peer)
+        {
+            uint sequence = BitConverter.ToUInt32(packet, 8), previous;
+            IntVector2 origin = new IntVector2(BitConverter.ToInt16(packet, 12), BitConverter.ToInt16(packet, 14));
+            RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(origin);
+            if (sequence == 0 || room == null || room.area.basePosition != origin) return;
+            gunSoulBonfireReceipts.TryGetValue(slot, out previous);
+            if (unchecked((int)(sequence - previous)) > 0)
+            {
+                gunSoulBonfireReceipts[slot] = sequence;
+                networkGunSoulBonfire = room;
+            }
+            byte[] ack = new byte[12];
+            Array.Copy(BitConverter.GetBytes(Magic), ack, 4);
+            ack[4] = GunSoulResetWire.AckMessage;
+            ack[5] = 4;
+            ack[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, ack, 8, 4);
+            SendWorldPacket(ack, peer);
+        }
+
+        private void ClearGunSoulReset()
+        {
+            if (gunSoulRoutine != null)
+            {
+                IEnumerator routine = gunSoulRoutine;
+                gunSoulRoutine = null;
+                StopCoroutine(routine);
+                ((IDisposable)routine).Dispose();
+            }
+            if (gunSoulReset != null && GameManager.HasInstance)
+            {
+                GameManager.Instance.ForceUnpause();
+                GameManager.Instance.PreventPausing = false;
+                Pixelator.Instance.FadeToBlack(0.5f, true);
+            }
+            gunSoulReset = null;
+            localGunSoulWaiting = false;
+            observedGunSoulBonfire = null;
+            networkGunSoulBonfire = null;
+            pendingGunSoulBonfire = null;
+            gunSoulBonfireReceipts.Clear();
+            gunSoulVisitedRooms.Clear();
+            gunSoulCompletedSequence = gunSoulSequence = localBonfireSequence = 0;
+        }
+
+        public static bool GunSoulDungeonResetPrefix()
+        {
+            return Instance == null || Instance.gunSoulReset == null || Instance.cookieRevivingPlayer == null;
+        }
+    }
+}

@@ -329,6 +329,7 @@ namespace EtgMultiplayer
                 || type == MsgNpcTradeRequest || type == MsgNpcTradeReply
                 || type == MsgPickupRetract
                 || type == MsgCoopLife || type == MsgRescuePulse
+                || type == GunSoulResetWire.Message || type == GunSoulResetWire.AckMessage || type == GunSoulResetWire.BonfireMessage
                 || type == MsgSettlementAck || type == MsgFinalStatsReady
                 || type == MsgBossState || type == BossDialogueWire.Message || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
                 || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
@@ -528,6 +529,12 @@ namespace EtgMultiplayer
         // 重播路径把被丢掉的包也算作已发送，重播预算被无效消耗，客户端因此一条都收不到。
         private bool BroadcastWorldPacket(byte[] packet)
         {
+            if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
+                && packet[4] != GunSoulResetWire.Message && packet[4] != GunSoulResetWire.AckMessage)
+            {
+                gunSoulReset.worldPackets.Add(packet);
+                return true;
+            }
             // 会话没开时 `WrapWorldPacket` 返回 null（裸发一定会被对端的会话闸门拒掉），
             // 这些发送点一个都不能把 null 丢进 socket。
             byte[] wrapped = WrapWorldPacket(packet);
@@ -687,6 +694,7 @@ namespace EtgMultiplayer
             // Receiver storage ACKs do not authorize gameplay or complete recovery.
             if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
             { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
+            if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return; }
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);
@@ -735,6 +743,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgPickupAck) HandlePickupAck(packet, source);
             else if (packet[4] == MsgNpcTradeRequest) HandleNpcTradeRequest(packet, source);
             else if (packet[4] == MsgRescuePulse) AcceptRescuePulse(connection.assignedSlot, packet);
+            else if (packet[4] == GunSoulResetWire.BonfireMessage) HandleGunSoulBonfire(packet, connection.assignedSlot, source);
             else if (packet[4] == MsgFinalStatsReady) HandleFinalStatsReady(packet, source);
             else if (packet[4] == MsgSettlementAck) HandleSettlementAck(packet, source);
             else if (packet[4] == MsgRocketAck) HandleRocketAck(packet, source);

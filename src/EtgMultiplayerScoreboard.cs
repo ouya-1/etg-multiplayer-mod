@@ -1420,7 +1420,7 @@ namespace EtgMultiplayer
             }
             // gameOverRequested：本端已判定全灭并进入多人结算（按状态或死亡边沿），即使花名册里
             // 某一位的倒地记账还没落地，也必须开始结算，否则客户端永远等不到结算表。
-            if (!settlementPending && (RosterAllDead() || gameOverRequested)) BeginSettlement(1);
+            if (!settlementPending && (RosterAllDead() || gameOverRequested) && !TryBeginGunSoulReset()) BeginSettlement(1);
             if (!settlementPending) return;
             // R12（计划 14.3.4）：冻结前先给**已接纳**的因果事件一个有限期限落地（命中请求的
             // 延后队列、还没收到确认的那些）。期限之内要等；期限到了就冻结，并把"这份表关于
