@@ -16,10 +16,17 @@ namespace EtgMultiplayer
         {
             public PaydayDrillItem Item;
             public RoomHandler Source, Target;
+            public Dungeon Dungeon;
             public Chest Chest;
             public int ChestId;
             public Transform OriginalChestParent;
             public readonly List<Transform> MovedObjects = new List<Transform>();
+            public readonly Dictionary<int, DrillParticipant> Participants = new Dictionary<int, DrillParticipant>();
+            public bool ParticipantsInTarget;
+            public bool LocalParticipating;
+            public bool LocalShrink;
+            public bool RemoteRequested;
+            public GameObject DrillVfx;
             public DrillRoomEvent? LastChestState;
             public DrillRoomOperation Operation;
         }
@@ -29,6 +36,8 @@ namespace EtgMultiplayer
             private readonly EtgMultiplayerPlugin plugin;
             private readonly DrillTransitionContext context;
             private readonly IEnumerator inner;
+            public bool OwnsItem;
+            private bool disposed;
 
             public DrillTransitionIterator(EtgMultiplayerPlugin plugin, DrillTransitionContext context, IEnumerator inner)
             {
@@ -47,6 +56,7 @@ namespace EtgMultiplayer
                 {
                     bool moved = inner.MoveNext();
                     if (context.Target != null) plugin.PublishDrillRoomEvent(DrillRoomOperation.ChestState, context);
+                    if (!moved) Dispose();
                     return moved;
                 }
                 finally { plugin.activeDrillTransition = previous; }
@@ -55,8 +65,13 @@ namespace EtgMultiplayer
             public void Reset() { inner.Reset(); }
             public void Dispose()
             {
+                if (disposed) return;
+                disposed = true;
                 IDisposable disposable = inner as IDisposable;
                 if (disposable != null) disposable.Dispose();
+                plugin.drillTransitions.Remove(this);
+                if (context.Target != null) plugin.drillHostRooms.Remove(context.Target);
+                if (OwnsItem) UnityEngine.Object.Destroy(context.Item.gameObject);
             }
         }
 
@@ -64,6 +79,7 @@ namespace EtgMultiplayer
         private static readonly MethodInfo DrillShrinkRoom = AccessTools.Method(typeof(PaydayDrillItem), "ShrinkRoom");
         private static readonly MethodInfo DrillMoveObject = AccessTools.Method(typeof(PaydayDrillItem), "MoveObjectBetweenRooms");
         private DrillTransitionContext activeDrillTransition;
+        private readonly HashSet<DrillTransitionIterator> drillTransitions = new HashSet<DrillTransitionIterator>();
         private readonly Dictionary<RoomHandler, DrillTransitionContext> drillHostRooms =
             new Dictionary<RoomHandler, DrillTransitionContext>();
         private readonly Dictionary<int, DrillTransitionContext> drillClientRooms =
@@ -75,9 +91,18 @@ namespace EtgMultiplayer
 
         private void InstallDrillRoomHooks(Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(PaydayDrillItem), "DoEffect"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillDoEffectPrefix"));
             foreach (string name in new string[] { "HandleSeamlessTransitionToCombatRoom", "HandleTransitionToFallbackCombatRoom" })
+            {
                 harmony.Patch(AccessTools.Method(typeof(PaydayDrillItem), name),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillTransitionPostfix"));
+                Type iterator = null;
+                foreach (Type nested in typeof(PaydayDrillItem).GetNestedTypes(BindingFlags.NonPublic))
+                    if (nested.Name.StartsWith("<" + name + ">", StringComparison.Ordinal)) iterator = nested;
+                harmony.Patch(AccessTools.Method(iterator, "MoveNext"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillParticipantTranspiler"));
+            }
             foreach (MethodInfo method in new MethodInfo[] {
                 AccessTools.Method(typeof(Dungeon), "RuntimeDuplicateChunk", new Type[] {
                     typeof(IntVector2), typeof(IntVector2), typeof(int), typeof(RoomHandler), typeof(bool) }),
@@ -96,12 +121,26 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             DrillTransitionContext context = new DrillTransitionContext {
-                Item = __instance, Source = __0, Chest = __1,
+                Item = __instance, Source = __0, Chest = __1, Dungeon = GameManager.Instance.Dungeon,
+                RemoteRequested = __instance == plugin.pendingRemoteDrillItem,
                 ChestId = EnvironmentId(EnvironmentChest, __1), OriginalChestParent = __1.transform.parent,
                 Operation = __originalMethod.Name == "HandleSeamlessTransitionToCombatRoom"
                     ? DrillRoomOperation.Duplicate : DrillRoomOperation.Fallback
             };
-            __result = new DrillTransitionIterator(plugin, context, __result);
+            GameManager manager = GameManager.Instance;
+            if (plugin.IsLivingLocalRoomOccupant(manager.PrimaryPlayer) && manager.PrimaryPlayer.CurrentRoom == __0)
+                context.Participants[0] = new DrillParticipant {
+                    Identity = plugin.participantId, OriginalPosition = manager.PrimaryPlayer.transform.position
+                };
+            foreach (Peer peer in plugin.remotePlayers.Values)
+                if (plugin.CoopSlotConnected(peer.assignedSlot) && plugin.ResolveRemoteRoom(peer) == __0)
+                    context.Participants[peer.assignedSlot] = new DrillParticipant {
+                        Identity = peer.participantId, OriginalPosition = peer.netPos
+                    };
+            DrillTransitionIterator wrapped = new DrillTransitionIterator(plugin, context, __result);
+            wrapped.OwnsItem = __instance == plugin.pendingRemoteDrillItem;
+            plugin.drillTransitions.Add(wrapped);
+            __result = wrapped;
         }
 
         public static void DrillRuntimeRoomCreatedPostfix(RoomHandler __result)
@@ -124,7 +163,8 @@ namespace EtgMultiplayer
                 ? DrillRoomOperation.Expand : DrillRoomOperation.Shrink, context);
         }
 
-        private void PublishDrillRoomEvent(DrillRoomOperation operation, DrillTransitionContext context)
+        private void PublishDrillRoomEvent(DrillRoomOperation operation, DrillTransitionContext context,
+            byte slot = 0, Guid participant = default(Guid), Vector2 playerPosition = default(Vector2))
         {
             RoomHandler source = context.Source, target = context.Target;
             Chest chest = context.Chest;
@@ -143,7 +183,8 @@ namespace EtgMultiplayer
                 TargetX = target.area.basePosition.x, TargetY = target.area.basePosition.y,
                 Width = target.area.dimensions.x, Height = target.area.dimensions.y,
                 ChestId = context.ChestId, ChestX = position.x, ChestY = position.y, ChestZ = position.z,
-                ChestFlags = flags
+                ChestFlags = flags, Slot = slot, Participant = participant,
+                PlayerX = playerPosition.x, PlayerY = playerPosition.y
             };
             if (operation == DrillRoomOperation.ChestState && context.LastChestState.HasValue)
             {
@@ -273,9 +314,22 @@ namespace EtgMultiplayer
             bool wasInTarget = context.LastChestState.HasValue
                 && (context.LastChestState.Value.ChestFlags & DrillChestFlags.InTarget) != 0;
             if (inTarget != wasInTarget)
+            {
                 foreach (Transform movedObject in context.MovedObjects)
                     DrillMoveObject.Invoke(drill, new object[] { movedObject,
                         inTarget ? context.Source : target, inTarget ? target : context.Source });
+                if (inTarget)
+                {
+                    Vector3 offset = (Vector3)AccessTools.Field(typeof(PaydayDrillItem), "m_baseChestOffset").GetValue(drill);
+                    if (sourceChest.name.Contains("_Red") || sourceChest.name.Contains("_Black"))
+                        offset += (Vector3)AccessTools.Field(typeof(PaydayDrillItem), "m_largeChestOffset").GetValue(drill);
+                    context.DrillVfx = SpawnManager.SpawnVFX(drill.DrillVFXPrefab,
+                        new Vector3(value.ChestX, value.ChestY, value.ChestZ) + offset, Quaternion.identity);
+                    tk2dBaseSprite sprite = context.DrillVfx.GetComponent<tk2dBaseSprite>();
+                    sprite.HeightOffGround = 1f;
+                    sprite.UpdateZDepth();
+                }
+            }
             Transform parent = (flags & DrillChestFlags.SourceParent) != 0 ? context.Source.hierarchyParent
                 : (flags & DrillChestFlags.TargetParent) != 0 ? target.hierarchyParent : context.OriginalChestParent;
             Vector3 position = new Vector3(value.ChestX, value.ChestY, value.ChestZ);
@@ -302,7 +356,23 @@ namespace EtgMultiplayer
             if (sourceChest.IsLocked != locked)
             {
                 if (locked) sourceChest.IsLocked = true;
-                else sourceChest.ForceUnlock();
+                else
+                {
+                    sourceChest.ForceUnlock();
+                    if (context.DrillVfx != null)
+                    {
+                        tk2dBaseSprite sprite = context.DrillVfx.GetComponent<tk2dBaseSprite>();
+                        drill.DisappearDrillPoof.SpawnAtPosition(sprite.WorldBottomLeft + new Vector2(-0.0625f, 0.25f),
+                            0f, null, null, null, 3f);
+                        UnityEngine.Object.Destroy(context.DrillVfx);
+                        context.DrillVfx = null;
+                    }
+                    if (context.LocalParticipating)
+                    {
+                        AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", manager.gameObject);
+                        AkSoundEngine.PostEvent("Play_OBJ_item_spawn_01", manager.gameObject);
+                    }
+                }
             }
             if (moved)
             {
@@ -315,12 +385,31 @@ namespace EtgMultiplayer
                 if (sourceChest.sprite != null) sourceChest.sprite.UpdateZDepth();
             }
             context.LastChestState = value;
+            if (value.Operation >= DrillRoomOperation.ParticipantEnter) ApplyDrillParticipant(value, context);
             pendingDrillRoomEvents.Remove(value.Sequence);
             drillRoomAppliedSequence = value.Sequence;
         }
 
         private void ClearDrillRooms()
         {
+            IEnumerable<DrillTransitionContext> contexts = IsClient ? drillClientRooms.Values : drillHostRooms.Values;
+            foreach (DrillTransitionContext context in contexts)
+            {
+                if (context.LocalShrink) ApplyDrillParticipant(new DrillRoomEvent {
+                    Operation = DrillRoomOperation.ParticipantRelease, Slot = IsClient ? mySlot : (byte)0,
+                    Participant = participantId
+                }, context);
+                if (context.DrillVfx != null) UnityEngine.Object.Destroy(context.DrillVfx);
+                if (context.LocalParticipating)
+                    AkSoundEngine.PostEvent("Stop_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
+            }
+            foreach (DrillTransitionIterator transition in new List<DrillTransitionIterator>(drillTransitions))
+            {
+                transition.context.Dungeon.StopCoroutine(transition);
+                transition.Dispose();
+            }
+            pendingRemoteDrillItem = null;
+            pendingDrillRequestChest = null;
             pendingDrillRoomEvents.Clear();
             drillHostRooms.Clear();
             drillClientRooms.Clear();

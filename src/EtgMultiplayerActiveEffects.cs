@@ -112,6 +112,7 @@ namespace EtgMultiplayer
         // 客户端按下它之后，那一具只在按键那一端消失（`corpseNear=0`），A/B/D 仍然持有，
         // 而 mod 的主动道具闸门 `useAccepted=useRejected=0`（完全没看到这次使用）。
         private const byte ActiveProfileCorpseBlast = 11;
+        private const byte ActiveProfileDrill = 12;
         // 反例（`r1-20260917-213806-417`）：主机执行了那次爆炸（fx=2），三个客户端 fx=0——
         // 尸体是没了，但**表现**没有跨端。这条消息把"炸了哪几具"带过去，接收端只重放表现
         // （那件道具自己的特效预制体 + 它自己的震屏设置），不带任何伤害。
@@ -1140,6 +1141,7 @@ namespace EtgMultiplayer
         // The managed profile set of this slice, resolved from the live item itself (never a name).
         private bool IsManagedActiveProfile(PlayerItem item, byte profile)
         {
+            if (profile == ActiveProfileDrill) return item is PaydayDrillItem;
             if (profile == ActiveProfileStrike || profile == ActiveProfileGoopCircle)
             {
                 TargetedAttackPlayerItem targeted = item as TargetedAttackPlayerItem;
@@ -1825,6 +1827,30 @@ namespace EtgMultiplayer
                     "distance=" + distance + " reach=" + reach);
                 return;
             }
+            if (profile == ActiveProfileDrill)
+            {
+                pendingDrillRequestChest = null;
+                Peer remote;
+                RoomHandler room = remotePlayers.TryGetValue(connection.assignedSlot, out remote)
+                    ? ResolveRemoteRoom(remote) : null;
+                if (room != null && !room.CompletelyPreventLeaving && !room.area.PrototypeLostWoodsRoom)
+                    foreach (IPlayerInteractable interactable in room.GetRoomInteractables())
+                    {
+                        Chest chest = interactable as Chest;
+                        if (chest == null || chest.transform.position.XY() != point || !chest.IsLocked
+                            || chest.IsLockBroken || chest.IsMimic) continue;
+                        float maximum = chest.GetOverrideMaxDistance();
+                        if (chest.GetDistanceToPoint(origin) < (maximum > 0f ? maximum : 1f))
+                            pendingDrillRequestChest = chest;
+                        break;
+                    }
+                if (pendingDrillRequestChest == null)
+                {
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                        ActiveItemReasonProfile, "the original drill chest/range/room rule refused the request");
+                    return;
+                }
+            }
             // Profile 7 needs its destination resolved *before* the use is accepted: picking it
             // consumes randomness, so it happens once, and an unresolvable destination is a rejection
             // (never an accepted use that does nothing).
@@ -2029,7 +2055,7 @@ namespace EtgMultiplayer
             // else here is a body-centred report and only the slack of the replicated pose is allowed.
             if (profile == ActiveProfileShield || profile == ActiveProfileHeal
                 || profile == ActiveProfileEscape || profile == ActiveProfileSummon
-                || profile == ActiveProfileCorpseBlast)
+                || profile == ActiveProfileCorpseBlast || profile == ActiveProfileDrill)
                 return ActiveItemNoReachCheck;
             return 2f;
         }
@@ -2325,6 +2351,11 @@ namespace EtgMultiplayer
             effectCauseUntil = Time.unscaledTime + EffectCauseSeconds;
             try
             {
+                if (profile == ActiveProfileDrill)
+                {
+                    StartRequestedDrill((PaydayDrillItem)item, pendingDrillRequestChest);
+                    return point;
+                }
                 if (profile == ActiveProfileStrike)
                 {
                     TargetedAttackPlayerItem targeted = (TargetedAttackPlayerItem)item;

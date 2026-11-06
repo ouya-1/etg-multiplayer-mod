@@ -8,7 +8,12 @@ namespace EtgMultiplayer
         Fallback = 2,
         Expand = 3,
         Shrink = 4,
-        ChestState = 5
+        ChestState = 5,
+        ParticipantEnter = 6,
+        ParticipantReturn = 7,
+        ParticipantFollowers = 8,
+        ParticipantShrink = 9,
+        ParticipantRelease = 10
     }
 
     [Flags]
@@ -32,12 +37,15 @@ namespace EtgMultiplayer
         public int ChestId;
         public float ChestX, ChestY, ChestZ;
         public DrillChestFlags ChestFlags;
+        public byte Slot;
+        public Guid Participant;
+        public float PlayerX, PlayerY;
     }
 
     public static class DrillRoomWire
     {
         public const byte Message = 0xF8;
-        public const int Size = 52;
+        public const int Size = 80;
 
         public static byte[] Build(DrillRoomEvent value, byte revision)
         {
@@ -58,6 +66,10 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(value.ChestX), 0, packet, 40, 4);
             Array.Copy(BitConverter.GetBytes(value.ChestY), 0, packet, 44, 4);
             Array.Copy(BitConverter.GetBytes(value.ChestZ), 0, packet, 48, 4);
+            packet[52] = value.Slot;
+            Array.Copy(value.Participant.ToByteArray(), 0, packet, 56, 16);
+            Array.Copy(BitConverter.GetBytes(value.PlayerX), 0, packet, 72, 4);
+            Array.Copy(BitConverter.GetBytes(value.PlayerY), 0, packet, 76, 4);
             return packet;
         }
 
@@ -65,9 +77,10 @@ namespace EtgMultiplayer
         {
             if (packet == null || packet.Length != Size || packet[4] != Message
                 || (packet[6] & 3) == 3 || packet[7] != revision
+                || packet[53] != 0 || packet[54] != 0 || packet[55] != 0
                 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic) return false;
             DrillRoomEvent value = Read(packet);
-            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ChestState
+            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ParticipantRelease
                 && value.Sequence != 0 && value.SourceX >= 0 && value.SourceY >= 0
                 && value.TargetX >= 0 && value.TargetY >= 0
                 && value.SourceX <= short.MaxValue && value.SourceY <= short.MaxValue
@@ -76,11 +89,16 @@ namespace EtgMultiplayer
                 && value.ChestId > 0
                 && !float.IsNaN(value.ChestX) && !float.IsInfinity(value.ChestX)
                 && !float.IsNaN(value.ChestY) && !float.IsInfinity(value.ChestY)
-                && !float.IsNaN(value.ChestZ) && !float.IsInfinity(value.ChestZ);
+                && !float.IsNaN(value.ChestZ) && !float.IsInfinity(value.ChestZ)
+                && value.Slot <= 3 && (value.Operation < DrillRoomOperation.ParticipantEnter || value.Participant != Guid.Empty)
+                && !float.IsNaN(value.PlayerX) && !float.IsInfinity(value.PlayerX)
+                && !float.IsNaN(value.PlayerY) && !float.IsInfinity(value.PlayerY);
         }
 
         public static DrillRoomEvent Read(byte[] packet)
         {
+            byte[] participant = new byte[16];
+            Array.Copy(packet, 56, participant, 0, 16);
             return new DrillRoomEvent {
                 Operation = (DrillRoomOperation)packet[5], Sequence = BitConverter.ToUInt32(packet, 8),
                 SourceX = BitConverter.ToInt32(packet, 12), SourceY = BitConverter.ToInt32(packet, 16),
@@ -88,7 +106,8 @@ namespace EtgMultiplayer
                 Width = BitConverter.ToInt32(packet, 28), Height = BitConverter.ToInt32(packet, 32),
                 ChestId = BitConverter.ToInt32(packet, 36), ChestFlags = (DrillChestFlags)packet[6],
                 ChestX = BitConverter.ToSingle(packet, 40), ChestY = BitConverter.ToSingle(packet, 44),
-                ChestZ = BitConverter.ToSingle(packet, 48)
+                ChestZ = BitConverter.ToSingle(packet, 48), Slot = packet[52], Participant = new Guid(participant),
+                PlayerX = BitConverter.ToSingle(packet, 72), PlayerY = BitConverter.ToSingle(packet, 76)
             };
         }
     }
