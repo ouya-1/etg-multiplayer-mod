@@ -458,7 +458,7 @@ namespace EtgMultiplayer
                 local.isFreezeExplosion = false;
                 // Only local player health is simulated here. Enemy damage,
                 // spawned actors and projectile removal remain host-owned.
-                Exploder.Explode(frame.target, local, Vector2.zero, null, true);
+                Exploder.Explode(frame.target, local, Vector2.zero, null, template.IgnoreExplosionQueues);
             }
             if (template.SpawnVfx != null) template.SpawnVfx.SpawnAtPosition(frame.target);
         }
