@@ -25,12 +25,12 @@
 
 ## 内容归属候选
 
-- A至少40项，原38保留，新增Exorcist/Day Ruiner；不是全成就/stat穷举。C45项已裁；B/D有限草稿不代全量。[A专题](content-ownership-a-20261105.md)。
+- A至少43项，原38及Exorcist/Day Ruiner保留，新增个人Lion Leap/Time Paradox/Demolition Man；不是全成就/stat穷举。C45项已裁，B/D有限草稿不代全量。[A专题](content-ownership-a-20261105.md)。
 - #492 PR522/176/2/4、#512 PR525/178/2/4、#506 PR528/179/2/4均draft已同步：本人普通/组猎杀与团队原累计分开，旧替身/只读IL/full仅离线，不重跑或混算。
 - #494 PR514/2/4本人续局免再5/7费；#480 PR482/173/2/4原槽、#486 PR496/2/4本人终局，旧失败/缺证保留，持久化未验。
 - #504 [draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)已同步/180/2/4：三处真实SetFlag奖励来源、22原旗给在场本人，E9/EA专用；52/0替身、17/0只读IL/PlanOnly/full和独立静态仅离线。
 - #505/#508/#515、#543/#547均2/4仅离线；Master房级无伤来源、EncounterCount阈值与COMPLETION_TIME仍缺证，TIME_PLAYED沿本人原生。
-- #595/198/1/4：三源40增5删，原Jammed成就→在场本人API；旧CLR44/0、父52/0、三负控与full/IL17+23仅离线，独立只读审已收，实际draft待交。前轮越界探测/绕删除拒绝、续轮取消自有GET均保停手记录，不洗绿；本轮未重跑或改产品。#599 Day Ruiner1/4只静态；#583 PR590/196/2/4只本层地图。原生/持久化未验证，需实机并先备份存档；未用WINDOW，旧清理BLOCKED不绕过。
+- #595 [draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/198/2/4已交：三源40增5删，原Jammed成就→在场本人API；旧CLR44/0、父52/0、三负控/full/IL17+23及独立只读审只离线，本轮仅新勾S2。前两轮违规停手保留，不洗绿/重跑/改产品。#599为1/4只静态；#583 PR590/196/2/4只本层地图。原生/持久化未验证，需实机并先备份存档；未用WINDOW，旧清理BLOCKED不绕过。
 
 ## 整体仍需验收
 
