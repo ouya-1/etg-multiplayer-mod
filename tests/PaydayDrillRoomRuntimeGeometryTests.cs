@@ -441,7 +441,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
 
         Send(plugin, first);
         Send(plugin, first);
-        Check(Pending(plugin).Count == 1, "exact duplicate collapses to one queued sequence");
+        Check(Pending(plugin).Count == 2 && PendingContains(plugin, 1) && PendingContains(plugin, 2),
+            "exact duplicate keeps one seq1 while the previously queued seq2 remains");
         Tick(plugin);
         Check(dungeon.RuntimeDuplicateCalls == 1 && dungeon.AddRuntimeRoomCalls == 0
             && Applied(plugin) == 1, "one tick applies exactly one next sequence");
