@@ -1,13 +1,13 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-06。本轮仅B，refs #629/#554/#559/#566/#570/#575/#457/#6/#7。A至少46与C45已裁记录保留，D有限候选不代全部；B原44项先行矩阵在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)，当次付款拆为B45，不当功能完成率。最新main`54c65059`，本票独立候选不带入其它未合产品，下载仍151。
+更新：2026-11-07。本轮仅B，refs #629/#554/#559/#566/#570/#575/#457/#6/#7。A至少46与C45已裁记录保留，D有限候选不代全部；B原44项先行矩阵在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)，当次付款拆为B45，不当功能完成率。最新main`54c65059`，本票独立候选不带入其它未合产品，下载仍151。
 
 ## 当前裁定
 
 | 子项 | 归属 / 进度 / 模式 / 对象 | 当前证据与剩余 |
 |---|---|---|
 | B02 普通永久入口/首次费用 | 个人 / 回写各自存档 / 支持 / 不适用 | 真实normalrequired30400、30020首次free；本人解锁不复制host，原退出/普通电梯消费首次bug不并修 |
-| B45 普通Boss Rush当次付款发起 | 主机权威 / 仅会话内临时 / 支持 / 不适用 | #629/1/4，仅S1 STATIC：host本人原3/首次free，clientannounce前拒绝并人话；单src14新增，不跨账号付款/新writer，draft未交 |
+| B45 普通Boss Rush当次付款发起 | 主机权威 / 仅会话内临时 / 支持 / 不适用 | #629/2/4，仅S1/S2离线；[draft PR631](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/631) open/unmerged/base main。host本人原3/首次free，clientannounce前拒绝并人话；单src14新增，不跨账号付款/新writer |
 | B21 Challenge尝试/30解锁 | 个人 / 回写各自存档 / 支持 / 不适用 | 原根Start+1非失败，现有writer不补；mode握手/恢复重建计数时机纯同步移交#6/#7/#457 |
 | B41 Paradox临时裂隙与解锁 | 个人 / 回写各自存档 / 支持 / 不适用 | 原portal个人临时位/两unlock writer存在，不新增API；恢复缺portalEeveeTex纯状态同步移交#6/#7 |
 | B08 Super完成两旗/10meta | 全队共享 / 回写各自存档 / 支持 / 不适用 | 原source存在，六旗10210正常writer与客机Clockhair终点缺证；不套枪龙streamed不跑、不改门或新增writer |
@@ -31,7 +31,7 @@
 
 原事前`etgm-629-p151-20261106-2318-{plan,full,il}-r1`三阶段已首终态：唯一合法PR417/c9be5d38工具实际`OutputDirectory`/`SourceDirectory`，旧briefOutDir未调用保纠错。Plan389src/63PNG/18refs/oktrue/ranfalse、scratch清；full同输入、compiler70884自然EXITED/exit0/drainedtrue/diag0/73旧警告，唯一私有DLL保留未部署，不再跑已结束阶段。首次精简IL compile/test0、22/0，原JSON/log回读一致；只Cecil ReadAssembly/Dispose核原native字段、两hook及局部调用先后。两UNVERIFIABLE保留：FSM资源与完整CFG另源审、真实付款与UI像素未执行；S1资源另独审不抹掉IL边界。作者旧形状草稿未运行，不用它造假FAIL。
 
-完整FoyerBossRush产品文件与真实Harmony只patch显式CLR假elevator，原资格/NPCFSM/个人meta/notice/peer/clock仍模型；新r3实际54/0、compile/test0，去实际新hook单mutation1/compile0/test1、54中26FAIL，runner0只预期失败检测，不当正向。Dalton独立原JSON/log已核，同normal未paid8组40断言确有，误报漏覆盖/IL访问为产品defect已真实反驳撤回，不膨胀实现。当前1/4（本轮+1），S2仍缺最终独审与实际draft，N1/N2不执行，不把模型当原生。
+完整FoyerBossRush产品文件与真实Harmony只patch显式CLR假elevator，原资格/NPCFSM/个人meta/notice/peer/clock仍模型；新r3实际54/0、compile/test0，去实际新hook单mutation1/compile0/test1、54中26FAIL，runner0只预期失败检测，不当正向。Dalton最终独立原JSON/log逐核正负/Plan/full/IL有限条件成立；normal未paid8组40断言确有，两误报撤回，不膨胀实现。主线程actualPR631七路径/head/body回读齐，当前2/4（本轮+2），只S1/S2；N1/N2不执行，不把模型当原生。
 
 ## 已有B候选不重做
 
@@ -49,6 +49,8 @@ B21独审同时区分main与PR461`764e6413`：main无房组源码；候选只跳
 
 ## 交付与清理边界
 
-当前本票尚未提交/推送/PR，结束按实际diff/明确路径/每待推commit安全检查与主题同步记账，不声称已清。测试输出事前独占；只保最小原result/log、当前候选/必要输入，作者草稿/执行器/复制DLL待原消费者终态后核绝对路径/owner/reparse/真实依赖清。旧被拒范围、local、正式插件/游戏资源/存档配置/.codegraph和他人树不触碰、不换法续删，不统计回收量。
+产品`d90530b5`已明确七路径提交、index/待推commit安全检查并正常主题push，远端tip一致；actual draft PR631 open/draft/unmerged/base main，七路径/head/body回读。产品/四tests自有效执行后不变，后续仅两摘要收口，不main/合并/关票。
+
+00:06执行者/作者/独审全部停止消费，七本轮TEMP根绝对路径/本人owner/祖先子项reparse0/进程消费者0/依赖核后，删除EXE及复制Harmony/Cecil/MonoMod工具；保原result/log、负控输入、唯一full候选DLL，不重跑旧结束检查。Curie两个未运行形状草稿已apply_patch删、clean且无ignored/local/codegraph后正常worker remove。audit树待最终纯文档安全同步后正常remove，不先记已清；旧被拒范围、local、正式插件/资源/档配置/.codegraph和他人树不碰、不换法续删，不统计回收量。
 
 未实机/联机、未启动游戏Steam或结束任何进程、未操作或复制玩家档/真实Save/GSM/平台writer、未部署/合并/关票/main/Release。未验证，需实机并先备份存档；未用WINDOW，N/T/采样间隔不适用。完整A–D Goal继续active。
