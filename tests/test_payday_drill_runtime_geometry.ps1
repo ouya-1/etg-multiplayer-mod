@@ -2,19 +2,23 @@ param(
     [string]$SourceDirectory = '',
     [string]$NativeAssembly = '',
     [string]$CecilAssembly = '',
-    [string]$OutputDirectory = '',
-    [string]$ResultPath = '',
-    [switch]$CompileOnly
+    [ValidateSet('none', 'drop-origin', 'drop-step-order')]
+    [string]$Mutation = 'none',
+    [switch]$CompileOnly,
+    [switch]$MetadataOnly
 )
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7 -or $PSEdition -ne 'Core') {
     throw 'PowerShell 7 Core is required.'
 }
+if ($MetadataOnly -and $Mutation -ne 'none') {
+    throw 'MetadataOnly does not execute a product mutation.'
+}
 
-$project = Split-Path -Parent $PSScriptRoot
-$game = Split-Path -Parent $project
-if (!$SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+$testRoot = Split-Path -Parent $PSScriptRoot
+$game = Split-Path -Parent $testRoot
+if (!$SourceDirectory) { $SourceDirectory = Join-Path $testRoot 'src' }
 $SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
 if (!$NativeAssembly) { $NativeAssembly = Join-Path $game 'EtG_Data\Managed\Assembly-CSharp.dll' }
 if (!$CecilAssembly) { $CecilAssembly = Join-Path $game 'BepInEx\core\Mono.Cecil.dll' }
@@ -31,97 +35,223 @@ $nativeTest = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryNativeIlTes
 $runtimeTest = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryTests.cs'
 $fakes = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryFakes.cs'
 $productNames = @('EtgMultiplayerDrillRooms.cs', 'EtgMultiplayerDrillRoomWire.cs')
-$product = @($productNames | ForEach-Object { Join-Path $SourceDirectory $_ })
-foreach ($path in @($nativeTest, $runtimeTest, $fakes) + $product) {
-    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing test or product input: $path" }
+foreach ($name in $productNames) {
+    if (!(Test-Path -LiteralPath (Join-Path $SourceDirectory $name) -PathType Leaf)) {
+        throw "Missing product source: $(Join-Path $SourceDirectory $name)"
+    }
+}
+foreach ($path in @($nativeTest, $runtimeTest, $fakes)) {
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing test input: $path" }
 }
 
-$scratchRoot = [IO.Path]::GetFullPath((Join-Path $project 'build'))
-if (!$OutputDirectory) {
-    $OutputDirectory = Join-Path $scratchRoot ('probe-476-drill-geometry-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-}
-$output = [IO.Path]::GetFullPath($OutputDirectory)
-$allowed = $scratchRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-if (!$output.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) {
-    throw "Output must be a fresh child of $scratchRoot"
-}
-if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
+$sourceHead = (& git -C $SourceDirectory rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0) { throw 'SourceDirectory is not a Git worktree' }
+$testHead = (& git -C $testRoot rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0) { throw 'Test tree is not a Git worktree' }
+$sourceHead = $sourceHead.Trim()
+$testHead = $testHead.Trim()
 
-function Assert-NoReparse([string]$path, [string]$stop) {
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
+$tempPrefix = $tempRoot + [IO.Path]::DirectorySeparatorChar
+$runName = 'etgm476-geometry-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$evidenceRoot = [IO.Path]::GetFullPath((Join-Path $tempRoot $runName))
+if (![IO.Path]::GetDirectoryName($evidenceRoot).Equals($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Evidence root must be a direct child of TEMP: $evidenceRoot"
+}
+if (!$evidenceRoot.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Resolved evidence root is outside TEMP: $evidenceRoot"
+}
+if (Test-Path -LiteralPath $evidenceRoot) { throw "Evidence root already exists: $evidenceRoot" }
+
+function Assert-PathNoReparse([string]$path) {
     $current = [IO.Path]::GetFullPath($path)
-    $stop = [IO.Path]::GetFullPath($stop)
-    while ($current.StartsWith($stop, [StringComparison]::OrdinalIgnoreCase)) {
+    while ($current) {
         if (Test-Path -LiteralPath $current) {
             $item = Get-Item -LiteralPath $current -Force
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Reparse point in scratch path: $current"
+                throw "Reparse point in evidence path: $current"
             }
         }
-        if ($current.Equals($stop, [StringComparison]::OrdinalIgnoreCase)) { break }
-        $current = Split-Path -Parent $current
+        $parent = [IO.Path]::GetDirectoryName($current)
+        if (!$parent -or $parent -eq $current) { break }
+        $current = $parent
     }
 }
 
+function Assert-TreeNoReparse([string]$path) {
+    Assert-PathNoReparse $path
+    foreach ($item in Get-ChildItem -LiteralPath $path -Force -Recurse) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Reparse point below evidence root: $($item.FullName)"
+        }
+    }
+}
+
+function Get-ActiveScratchProcesses([string]$prefix) {
+    $found = @()
+    foreach ($process in @(Get-Process -Name 'PaydayDrillRoomRuntimeGeometryNativeIlTests',
+            'PaydayDrillRoomRuntimeGeometryTests' -ErrorAction SilentlyContinue)) {
+        $processPath = $null
+        try { $processPath = $process.Path } catch {}
+        if ($processPath -and $processPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $found += [pscustomobject]@{ Id = $process.Id; Path = $processPath }
+        }
+    }
+    return $found
+}
+
+function Apply-SourceMutation([string]$sourcePath) {
+    if ($Mutation -eq 'none') { return $null }
+    if ($Mutation -eq 'drop-origin') {
+        $old = 'creation.HasValue ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
+        $new = 'false ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
+    } else {
+        $old = 'pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)'
+        $new = 'pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 2, out value)'
+    }
+    $text = [IO.File]::ReadAllText($sourcePath)
+    $matches = ([regex]::Matches($text, [regex]::Escape($old))).Count
+    if ($matches -ne 1) { throw "Mutation needle count is $matches, expected 1: $Mutation" }
+    [IO.File]::WriteAllText($sourcePath, $text.Replace($old, $new), [Text.UTF8Encoding]::new($false))
+    return [pscustomobject]@{ Kind = $Mutation; Old = $old; New = $new }
+}
+
+Assert-PathNoReparse $evidenceRoot
+$null = New-Item -ItemType Directory -Path $evidenceRoot
+$currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$owner = (Get-Acl -LiteralPath $evidenceRoot).Owner
+if (!$owner.Equals($currentUser, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Evidence root owner mismatch: owner=$owner current=$currentUser"
+}
+
+$scratch = [IO.Path]::GetFullPath((Join-Path $evidenceRoot 'compile'))
+if (![IO.Path]::GetDirectoryName($scratch).Equals($evidenceRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Compile scratch is not directly below the evidence root: $scratch"
+}
+$logs = [ordered]@{
+    nativeCompile = Join-Path $evidenceRoot 'native-compile.log'
+    runtimeCompile = Join-Path $evidenceRoot 'runtime-compile.log'
+    native = Join-Path $evidenceRoot 'native.log'
+    runtime = Join-Path $evidenceRoot 'runtime.log'
+    mutation = Join-Path $evidenceRoot 'mutation.log'
+}
 $result = [ordered]@{
     issue = 476
-    scope = 'CLR_FAKE_RUNTIME_AND_READ_ONLY_NATIVE_METADATA'
+    scope = if ($CompileOnly) { 'COMPILE_ONLY_NOT_FINAL' } elseif ($MetadataOnly) {
+        'READ_ONLY_NATIVE_METADATA'
+    } else {
+        'CLR_FAKE_RUNTIME_AND_READ_ONLY_NATIVE_METADATA_NOT_PRODUCT_ACCEPTANCE'
+    }
+    final = $false
+    productAcceptance = $false
+    directProductSources = $productNames
+    integrationChecks = 'exact-source-text-not-full-compile'
+    wireMagic = 'fake-literal-not-real-WireProtocol'
+    fakeDungeon = 'inline-DrillInitializeDestination-not-Harmony'
+    fakeSideEffects = 'stand-in-not-real-RuntimeTileMap'
+    compileOnly = [bool]$CompileOnly
+    metadataOnly = [bool]$MetadataOnly
+    mutation = $Mutation
+    mutationKilled = $null
+    sourceHead = $sourceHead
+    testHead = $testHead
     sourceDirectory = $SourceDirectory
-    sourceFiles = $product
+    sourceFiles = @($productNames | ForEach-Object { Join-Path $SourceDirectory $_ })
     nativeAssembly = $NativeAssembly
     cecilAssembly = $CecilAssembly
-    scratch = $output
-    owner = $null
-    compileOnly = [bool]$CompileOnly
+    evidenceRoot = $evidenceRoot
+    compileScratch = $scratch
+    owner = $owner
+    currentUser = $currentUser
+    startedAt = (Get-Date).ToUniversalTime().ToString('o')
+    finishedAt = $null
+    phase = 'prepared'
+    logs = $logs
     nativeCompileExit = $null
     runtimeCompileExit = $null
     nativeExit = $null
     runtimeExit = $null
     cleanup = 'not-started'
+    activeProcesses = @()
     nativeUnityExecution = $false
     gameAssemblyLoad = $false
 }
 
 $exit = 1
+$phase = 'prepared'
 try {
-    if (!(Test-Path -LiteralPath $scratchRoot)) { $null = New-Item -ItemType Directory -Path $scratchRoot }
-    Assert-NoReparse $scratchRoot $project
-    $null = New-Item -ItemType Directory -Path $output
-    Assert-NoReparse $output $scratchRoot
-    $result.owner = (Get-Acl -LiteralPath $output).Owner
+    $null = New-Item -ItemType Directory -Path $scratch
+    $sourceCopy = Join-Path $scratch 'src'
+    $null = New-Item -ItemType Directory -Path $sourceCopy
+    foreach ($name in $productNames) {
+        Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $sourceCopy
+    }
+    $mutationRecord = Apply-SourceMutation (Join-Path $sourceCopy 'EtgMultiplayerDrillRooms.cs')
+    if ($mutationRecord) {
+        "mutation=$($mutationRecord.Kind)`nold=$($mutationRecord.Old)`nnew=$($mutationRecord.New)" |
+            Set-Content -LiteralPath $logs.mutation -Encoding utf8
+    } else {
+        'mutation=none' | Set-Content -LiteralPath $logs.mutation -Encoding utf8
+    }
+    Copy-Item -LiteralPath $CecilAssembly -Destination (Join-Path $scratch 'Mono.Cecil.dll')
+    $cecilCopy = Join-Path $scratch 'Mono.Cecil.dll'
 
-    $nativeExe = Join-Path $output 'PaydayDrillRoomRuntimeGeometryNativeIlTests.exe'
-    $nativeArgs = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
-        '-target:exe', "-out:$nativeExe", "-r:$system", "-r:$systemCore",
-        "-r:$($CecilAssembly)", $nativeTest)
-    $nativeCompile = @(& $compiler @nativeArgs 2>&1 | ForEach-Object { "$_" })
+    $phase = 'native-compile'
+    $nativeExe = Join-Path $scratch 'PaydayDrillRoomRuntimeGeometryNativeIlTests.exe'
+    $nativeArguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
+        '-target:exe', "-out:$nativeExe", "-r:$system", "-r:$systemCore", "-r:$cecilCopy", $nativeTest)
+    $nativeCompileOutput = @(& $compiler @nativeArguments 2>&1 | ForEach-Object { "$_" })
     $result.nativeCompileExit = $LASTEXITCODE
-    $nativeCompile | Set-Content -LiteralPath (Join-Path $output 'native-compile.log') -Encoding utf8
-    if ($nativeCompile.Count -gt 0) { $nativeCompile | Write-Output }
-    if ($result.nativeCompileExit -ne 0) { throw "Native metadata test compile failed: $($result.nativeCompileExit)" }
+    [IO.File]::WriteAllText($logs.nativeCompile,
+        (($nativeCompileOutput -join [Environment]::NewLine) + [Environment]::NewLine),
+        [Text.UTF8Encoding]::new($false))
+    if ($nativeCompileOutput.Count -gt 0) { $nativeCompileOutput | Write-Output }
+    if ($result.nativeCompileExit -ne 0) { throw "Native metadata compile failed: $($result.nativeCompileExit)" }
 
-    $runtimeExe = Join-Path $output 'PaydayDrillRoomRuntimeGeometryTests.exe'
-    $runtimeSources = $product + @($fakes, $runtimeTest)
-    $runtimeArgs = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
-        '-target:exe', "-out:$runtimeExe", "-r:$system", "-r:$systemCore") + $runtimeSources
-    $runtimeCompile = @(& $compiler @runtimeArgs 2>&1 | ForEach-Object { "$_" })
-    $result.runtimeCompileExit = $LASTEXITCODE
-    $runtimeCompile | Set-Content -LiteralPath (Join-Path $output 'runtime-compile.log') -Encoding utf8
-    if ($runtimeCompile.Count -gt 0) { $runtimeCompile | Write-Output }
-    if ($result.runtimeCompileExit -ne 0) { throw "Runtime geometry test compile failed: $($result.runtimeCompileExit)" }
+    $runtimeExe = $null
+    if (!$MetadataOnly) {
+        $phase = 'runtime-compile'
+        $runtimeExe = Join-Path $scratch 'PaydayDrillRoomRuntimeGeometryTests.exe'
+        $runtimeSources = @(
+            (Join-Path $sourceCopy 'EtgMultiplayerDrillRooms.cs'),
+            (Join-Path $sourceCopy 'EtgMultiplayerDrillRoomWire.cs'),
+            $fakes,
+            $runtimeTest
+        )
+        $runtimeArguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
+            '-target:exe', "-out:$runtimeExe", "-r:$system", "-r:$systemCore") + $runtimeSources
+        $runtimeCompileOutput = @(& $compiler @runtimeArguments 2>&1 | ForEach-Object { "$_" })
+        $result.runtimeCompileExit = $LASTEXITCODE
+        [IO.File]::WriteAllText($logs.runtimeCompile,
+            (($runtimeCompileOutput -join [Environment]::NewLine) + [Environment]::NewLine),
+            [Text.UTF8Encoding]::new($false))
+        if ($runtimeCompileOutput.Count -gt 0) { $runtimeCompileOutput | Write-Output }
+        if ($result.runtimeCompileExit -ne 0) { throw "Runtime compile failed: $($result.runtimeCompileExit)" }
+    }
 
     if (!$CompileOnly) {
-        $nativeRun = @(& $nativeExe $NativeAssembly 2>&1 | ForEach-Object { "$_" })
+        $phase = 'native'
+        $nativeOutput = @(& $nativeExe $NativeAssembly 2>&1 | ForEach-Object { "$_" })
         $result.nativeExit = $LASTEXITCODE
-        $nativeRun | Set-Content -LiteralPath (Join-Path $output 'native.log') -Encoding utf8
-        $nativeRun | Write-Output
+        $nativeOutput | Set-Content -LiteralPath $logs.native -Encoding utf8
+        $nativeOutput | Write-Output
         if ($result.nativeExit -ne 0) { throw "Native metadata test failed: $($result.nativeExit)" }
 
-        $runtimeRun = @(& $runtimeExe $SourceDirectory 2>&1 | ForEach-Object { "$_" })
-        $result.runtimeExit = $LASTEXITCODE
-        $runtimeRun | Set-Content -LiteralPath (Join-Path $output 'runtime.log') -Encoding utf8
-        $runtimeRun | Write-Output
-        if ($result.runtimeExit -ne 0) { throw "Runtime geometry test failed: $($result.runtimeExit)" }
+        if (!$MetadataOnly) {
+            $phase = 'runtime'
+            $runtimeOutput = @(& $runtimeExe $SourceDirectory 2>&1 | ForEach-Object { "$_" })
+            $result.runtimeExit = $LASTEXITCODE
+            $runtimeOutput | Set-Content -LiteralPath $logs.runtime -Encoding utf8
+            $runtimeOutput | Write-Output
+            if ($Mutation -eq 'none') {
+                if ($result.runtimeExit -ne 0) { throw "Runtime test failed: $($result.runtimeExit)" }
+            } else {
+                $result.mutationKilled = $result.runtimeExit -ne 0
+                if (!$result.mutationKilled) { throw "Mutation survived: $Mutation" }
+            }
+        }
     }
+    $phase = 'complete'
     $exit = 0
 }
 catch {
@@ -129,38 +259,37 @@ catch {
     Write-Output ("ERROR " + $_.Exception.Message)
 }
 finally {
-    if ($ResultPath) {
-        $ResultPath = [IO.Path]::GetFullPath($ResultPath)
-        if ($ResultPath.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'ResultPath must be outside the runner scratch root'
+    $result.finishedAt = (Get-Date).ToUniversalTime().ToString('o')
+    $result.phase = $phase
+    $scratchPrefix = $scratch.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    try {
+        $active = @(Get-ActiveScratchProcesses $scratchPrefix)
+        $result.activeProcesses = $active
+        if ($active.Count -gt 0) {
+            $result.cleanup = 'blocked-active-process'
+            $exit = 1
+        } elseif (Test-Path -LiteralPath $scratch) {
+            Assert-TreeNoReparse $evidenceRoot
+            if (![IO.Path]::GetDirectoryName($scratch).Equals($evidenceRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Refusing cleanup outside the evidence root: $scratch"
+            }
+            Remove-Item -LiteralPath $scratch -Recurse -Force
+            $result.cleanup = 'removed'
+        } else {
+            $result.cleanup = 'absent'
         }
-        if (Test-Path -LiteralPath $ResultPath) { throw "Result already exists: $ResultPath" }
-        $parent = Split-Path -Parent $ResultPath
-        if ($parent -and !(Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent }
-        $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ResultPath -Encoding utf8
     }
-
-    if (Test-Path -LiteralPath $output) {
-        $current = [IO.Path]::GetFullPath($output)
-        if (!$current.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Refusing cleanup outside scratch root: $current"
-        }
-        Assert-NoReparse $current $scratchRoot
-        foreach ($file in Get-ChildItem -LiteralPath $current -File -Recurse) {
-            $handle = [IO.File]::Open($file.FullName, [IO.FileMode]::Open,
-                [IO.FileAccess]::Read, [IO.FileShare]::None)
-            $handle.Dispose()
-        }
-        Remove-Item -LiteralPath $current -Recurse -Force
-        $result.cleanup = 'removed'
+    catch {
+        $result.cleanup = 'blocked-safety'
+        $result.cleanupError = $_.Exception.Message
+        $exit = 1
     }
+    $result.logs = [ordered]@{}
+    foreach ($entry in $logs.GetEnumerator()) {
+        if (Test-Path -LiteralPath $entry.Value) { $result.logs[$entry.Key] = $entry.Value }
+    }
+    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidenceRoot 'result.json') -Encoding utf8
 }
 
-if ($ResultPath -and (Test-Path -LiteralPath $ResultPath)) {
-    $persisted = Get-Content -LiteralPath $ResultPath -Raw | ConvertFrom-Json
-    $persisted.cleanup = $result.cleanup
-    $persisted | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ResultPath -Encoding utf8
-}
-
-"DRILL-RUNTIME-GEOMETRY exit=$exit compileOnly=$([bool]$CompileOnly) scratch=$output cleanup=$($result.cleanup)"
+"DRILL-RUNTIME-GEOMETRY exit=$exit scope=$($result.scope) mutation=$Mutation evidence=$evidenceRoot cleanup=$($result.cleanup)"
 exit $exit

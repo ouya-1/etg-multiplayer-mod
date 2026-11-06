@@ -21,7 +21,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         if (args.Length != 1) throw new ArgumentException("Expected product source directory");
         sourceDirectory = Path.GetFullPath(args[0]);
         Console.WriteLine("SCOPE direct-clr=EtgMultiplayerDrillRooms.cs,EtgMultiplayerDrillRoomWire.cs"
-            + " integration=exact-source-text fakes=Unity,Drill,Dungeon,Harmony");
+            + " integration=exact-source-text fakes=Unity,Drill,Dungeon,Harmony"
+            + " fake-dungeon=inline DrillInitializeDestination Harmony=not-applied"
+            + " fake-side-effects=stand-in-not-RuntimeTileMap"
+            + " fake-wire-magic=literal-not-real-WireProtocol"
+            + " integration-checks=source-text-not-full-compile");
 
         try
         {
@@ -88,11 +92,17 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     {
         MethodInfo duplicate = typeof(Dungeon).GetMethod("RuntimeDuplicateChunk");
         MethodInfo fallback = typeof(Dungeon).GetMethod("AddRuntimeRoom");
-        MethodInfo destination = typeof(EtgMultiplayerPlugin).GetMethod("DrillDestinationOrigin");
+        MethodInfo destination = typeof(EtgMultiplayerPlugin).GetMethod("DrillInitializeDestination");
         MethodInfo resize = typeof(EtgMultiplayerPlugin).GetMethod("DrillResizeCells");
         ConstructorInfo vector = typeof(IntVector2).GetConstructor(new Type[] { typeof(int), typeof(int) });
         MethodInfo resizeCell = CloseResize(typeof(CellData));
         MethodInfo resizeString = CloseResize(typeof(string));
+        ParameterInfo[] destinationParameters = destination.GetParameters();
+        Check(destination.ReturnType == typeof(void) && destinationParameters.Length == 3
+            && destinationParameters[0].ParameterType == typeof(IntVector2).MakeByRefType()
+            && destinationParameters[1].ParameterType == typeof(int)
+            && destinationParameters[2].ParameterType == typeof(int),
+            "destination replacement has the native ref IntVector2 + two-int stack shape");
 
         List<CodeInstruction> duplicateInput = Instructions(
             new OpCode[] { OpCodes.Call, OpCodes.Newobj, OpCodes.Newobj },
@@ -132,11 +142,13 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     private static void DestinationAndResize()
     {
         EtgMultiplayerPlugin plugin = NewPlugin(false);
-        IntVector2 original = EtgMultiplayerPlugin.DrillDestinationOrigin(11, 12);
+        IntVector2 original = new IntVector2(0, 0);
+        EtgMultiplayerPlugin.DrillInitializeDestination(ref original, 11, 12);
         Check(original.x == 11 && original.y == 12, "no replay scope preserves native destination");
 
         SetReplay(plugin, Event(DrillRoomOperation.Duplicate, 1, 1, 2, 40, 50, 5, 6));
-        IntVector2 replaced = EtgMultiplayerPlugin.DrillDestinationOrigin(11, 12);
+        IntVector2 replaced = new IntVector2(0, 0);
+        EtgMultiplayerPlugin.DrillInitializeDestination(ref replaced, 11, 12);
         Check(replaced.x == 40 && replaced.y == 50, "replay scope replaces destination with target origin");
         ClearReplay(plugin);
 
@@ -147,7 +159,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(duplicate.Length == 29 && duplicate[0].Length == 27,
             "duplicate resize adds 16-cell padding around the target window");
         Check(ReferenceEquals(duplicate[3][7], kept), "duplicate resize preserves existing cell references");
-        Check(duplicate[28][26] != null, "duplicate resize materializes the new tail");
+        Check(duplicate[28][26] == null, "duplicate resize leaves new tail slots null");
 
         SetReplay(plugin, Event(DrillRoomOperation.Fallback, 2, 0, 0, 8, 7, 5, 4));
         CellData[][] fallback = EtgMultiplayerPlugin.DrillResizeCells(originalGrid, 10, 8, 1, 1);
@@ -296,7 +308,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Send(plugin, second);
         Tick(plugin);
         Check(dungeon.RuntimeDuplicateCalls == 0 && dungeon.AddRuntimeRoomCalls == 0,
-            "NEGATIVE drop-step-order: seq 2 cannot create before seq 1");
+            "CONTROL ordering: seq 2 cannot create before seq 1");
         Check(Applied(plugin) == 0 && Pending(plugin).Count == 1,
             "out-of-order event remains queued without advancing");
 
@@ -322,7 +334,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Send(plugin, dropped);
         Tick(plugin);
         Check(dungeon.RuntimeDuplicateCalls == 0,
-            "NEGATIVE drop-origin: target-room decoy cannot replace the missing host source");
+            "CONTROL origin: target-room decoy cannot replace the missing host source");
         Check(Applied(plugin) == 0 && PendingContains(plugin, 1),
             "missing source does not advance the client stream");
 
@@ -419,7 +431,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(Count(mod, "else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }") == 1,
             "packet dispatch routes only clients to typed handling");
         Check(Count(mod, "case DrillRoomWire.Message:\n                    return DrillRoomWire.Valid(data, ProtocolRevision);") == 1,
-            "IsCompletePacket delegates drill packets to DrillRoomWire.Valid");
+            "[source-text] IsCompletePacket delegates drill packets to DrillRoomWire.Valid");
+        Check(Count(drill, "DrillInitializeDestination(") >= 1
+            && Count(drill, "DrillDestinationOrigin(") == 0,
+            "the ref-vector destination injector replaced the obsolete value-return helper");
 
         int validCalls = new string[] { protocol, mod, rooms, active, world, transport, drill }
             .Sum(text => Count(text, "DrillRoomWire.Valid("));
@@ -440,10 +455,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "active-item installation installs the drill hooks");
         string payload = MethodBody(world, "static bool IsWorldPayload(byte type)");
         Check(payload != null && Count(payload, "DrillRoomWire.Message") == 1,
-            "world payload accepts the drill event opcode");
+            "[source-text] world payload accepts the drill event opcode");
         Check(Count(transport,
                 "Row(0xF8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, \"DrillRoomWire\")") == 1,
-            "transport policy routes 0xF8 as a reliable event");
+            "[source-text] transport policy routes 0xF8 as a reliable event");
         string tick = MethodBody(drill, "private void TickDrillRooms()");
         Check(tick != null && Count(tick, "HandleCombatWaves(") == 0
             && Count(tick, "HandleSeamlessTransitionToCombatRoom(") == 0

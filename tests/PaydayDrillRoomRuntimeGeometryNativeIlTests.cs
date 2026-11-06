@@ -202,8 +202,8 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
                     "System.Int32,System.Int32,Dungeonator.CellType,Dungeonator.DiagonalWallType"),
                 "RuntimeDuplicateChunk stamps runtime cell geometry");
         }
-        Check(HasCall(method, "System.Collections.Generic.List`1<Dungeonator.RoomHandler>", "Add",
-                "Dungeonator.RoomHandler"),
+        Check(method.Body.Instructions.Any(i => i.Operand is MethodReference
+                && IsRoomListAdd((MethodReference)i.Operand)),
             label + " appends the runtime room to data.rooms");
         Check(HasCall(method, "Dungeonator.RoomHandler", "PostGenerationCleanup", ""),
             label + " finishes the native room lifecycle");
@@ -232,6 +232,14 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
         return method.DeclaringType.FullName == "AIActor"
             || name == "AddSpecificEnemyToRoomProcedurally"
             || name == "HandleCombatWaves";
+    }
+
+    private static bool IsRoomListAdd(MethodReference method)
+    {
+        return method.DeclaringType.FullName == "System.Collections.Generic.List`1<Dungeonator.RoomHandler>"
+            && method.Name == "Add" && method.Parameters.Count == 1
+            && (method.Parameters[0].ParameterType.FullName == "!0"
+                || method.Parameters[0].ParameterType.FullName == "Dungeonator.RoomHandler");
     }
 
     private static int CallCount(MethodDefinition method, string declaringType, string name, string parameters)

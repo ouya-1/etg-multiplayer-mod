@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -51,18 +52,22 @@ namespace HarmonyLib
     {
         public static MethodInfo Method(Type type, string name, Type[] parameters = null)
         {
-            MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
-                | BindingFlags.Instance | BindingFlags.Static);
-            MethodInfo found = null;
-            foreach (MethodInfo method in methods)
+            for (Type current = type; current != null; current = current.BaseType)
             {
-                if (method.Name != name) continue;
-                if (parameters != null && !Same(method.GetParameters(), parameters)) continue;
-                if (found != null) throw new MissingMethodException(type.FullName, name);
-                found = method;
+                MethodInfo found = null;
+                MethodInfo[] methods = current.GetMethods(BindingFlags.DeclaredOnly
+                    | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+                    | BindingFlags.Static);
+                foreach (MethodInfo method in methods)
+                {
+                    if (method.Name != name) continue;
+                    if (parameters != null && !Same(method.GetParameters(), parameters)) continue;
+                    if (found != null) throw new MissingMethodException(type.FullName, name);
+                    found = method;
+                }
+                if (found != null) return found;
             }
-            if (found == null) throw new MissingMethodException(type.FullName, name);
-            return found;
+            throw new MissingMethodException(type.FullName, name);
         }
 
         public static ConstructorInfo Constructor(Type type, Type[] parameters)
@@ -139,7 +144,6 @@ public static class BraveUtility
                 if (cells != null && x < oldWidth && x < cells.Length
                     && cells[x] != null && y < oldHeight && y < cells[x].Length)
                     result[x][y] = cells[x][y];
-                if (result[x][y] == null) result[x][y] = Activator.CreateInstance<T>();
             }
         }
         return result;
@@ -214,7 +218,7 @@ namespace Dungeonator
             RuntimeDuplicateCalls++;
             LastDuplicateSourceOrigin = sourceOrigin;
             LastDuplicateDimensions = dimensions;
-            Tuple<int, int> target = Target(sourceOrigin.x, sourceOrigin.y);
+            Tuple<int, int> target = Target(data.Width + 3, 3);
             return CreateRoom(target.Item1, target.Item2, dimensions.x, dimensions.y);
         }
 
@@ -233,8 +237,8 @@ namespace Dungeonator
 
         private static Tuple<int, int> Target(int x, int y)
         {
-            IntVector2 target = EtgMultiplayer.EtgMultiplayerPlugin.FakeDrillDestination(
-                new IntVector2(x, y));
+            IntVector2 target = new IntVector2(x, y);
+            EtgMultiplayer.EtgMultiplayerPlugin.DrillInitializeDestination(ref target, x, y);
             return Tuple.Create(target.x, target.y);
         }
 
@@ -277,39 +281,56 @@ namespace Dungeonator
         public Dungeon Dungeon = new Dungeon();
         public bool IsLoadingLevel;
     }
+}
 
-    public sealed class PaydayDrillItem
+public sealed class Chest
+{
+}
+
+public class PaydayDrillItem
+{
+    public int ExpandCalls;
+    public int ShrinkCalls;
+    public int PresentationRandomCalls;
+    public int EnemyWaveCalls;
+
+    public PrototypeDungeonRoom GenericFallbackCombatRoom
     {
-        public int ExpandCalls;
-        public int ShrinkCalls;
-        public int PresentationRandomCalls;
-        public int EnemyWaveCalls;
-
-        public PrototypeDungeonRoom GenericFallbackCombatRoom
-        {
-            get { return new PrototypeDungeonRoom { Width = 24, Height = 18 }; }
-        }
-
-        private void ExpandRoom(RoomHandler room)
-        {
-            ExpandCalls++;
-            PresentationRandomCalls += new Random(17).Next(1, 4);
-            room.RawCells.Add(new IntVector2(room.area.dimensions.x, 0));
-        }
-
-        private void ShrinkRoom(RoomHandler room)
-        {
-            ShrinkCalls++;
-            PresentationRandomCalls += new Random(23).Next(1, 4);
-            if (room.RawCells.Count > 0)
-            {
-                IntVector2 last = default(IntVector2);
-                foreach (IntVector2 cell in room.RawCells) last = cell;
-                room.RawCells.Remove(last);
-            }
-        }
+        get { return new PrototypeDungeonRoom { Width = 24, Height = 18 }; }
     }
 
+    protected IEnumerator HandleTransitionToFallbackCombatRoom(RoomHandler sourceRoom, Chest sourceChest)
+    {
+        yield break;
+    }
+
+    protected IEnumerator HandleSeamlessTransitionToCombatRoom(RoomHandler sourceRoom, Chest sourceChest)
+    {
+        yield break;
+    }
+
+    private void ExpandRoom(RoomHandler room)
+    {
+        ExpandCalls++;
+        PresentationRandomCalls += new Random(17).Next(1, 4);
+        room.RawCells.Add(new IntVector2(room.area.dimensions.x, 0));
+    }
+
+    private void ShrinkRoom(RoomHandler room)
+    {
+        ShrinkCalls++;
+        PresentationRandomCalls += new Random(23).Next(1, 4);
+        if (room.RawCells.Count > 0)
+        {
+            IntVector2 last = default(IntVector2);
+            foreach (IntVector2 cell in room.RawCells) last = cell;
+            room.RawCells.Remove(last);
+        }
+    }
+}
+
+namespace Dungeonator
+{
     public static class PickupObjectDatabase
     {
         public static PaydayDrillItem Drill = new PaydayDrillItem();
@@ -340,9 +361,5 @@ namespace EtgMultiplayer
             return (origin.x << 16) ^ (origin.y & 0xffff);
         }
 
-        internal static IntVector2 FakeDrillDestination(IntVector2 original)
-        {
-            return DrillDestinationOrigin(original.x, original.y);
-        }
     }
 }
