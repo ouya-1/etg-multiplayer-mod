@@ -51,32 +51,95 @@ Rage 状态，客机侧拿到后只做两件事：
 
 ## 三、这句「解析不到」需要重新核
 
-「物品实例上的引用」不等于「接收端取不到」：产品里已有成熟的
-`PickupObjectDatabase.GetById(id)` 取模板再读 prefab 引用的模式，例如
-`src/EtgMultiplayerCompanions.cs:320`（`GetById(itemId) as PlayerOrbitalItem`）、
-`:331`（`GetById(itemId) as PickupObject` 后比对 `OrbitalPrefab` 引用）。
+票面「真实资源」一节已经给出更硬的证据：UnityPy 1.25.4 从当前
+`PickupObjectDatabase` 的 824 项里读出
 
-而且 `id=353` 在本仓库里**实测可取**：`tests/RealPlayEnemyRoster.cs` 的
+> `Objects[353] PickupObjectId 353`、脚本 `RagePassiveItem`、`Duration 5`、
+> `DamageMultiplier 2`、**`OverheadVFX` 是非空 prefab 引用**
+> （GameObject，pathID `2851210042008772492`）
+
+也就是说「接收端解析不到」不成立——prefab 就在数据库里，且引用非空。
+产品里也早有同型做法：`src/EtgMultiplayerCompanions.cs:320`
+（`GetById(itemId) as PlayerOrbitalItem` 后读 `OrbitalPrefab`）、
+`:331`（`GetById(itemId) as PickupObject` 后比对 prefab 引用）。
+
+而 `id=353` 在本仓库里**实测可取**：`tests/RealPlayEnemyRoster.cs` 的
 `EnemyRosterRageApply` 用 `PickupObjectDatabase.GetById(353)`，原生窗口
-`rage495-r17`/`r18` 都打出 `ROSTER-RAGE-APPLY item=Rage id=353`，
-说明返回非 null 且 `as PassiveItem` 成功。
+`rage495-r17`/`r18` 都打出 `ROSTER-RAGE-APPLY item=Rage id=353`。
 
 所以真正的缺口是：**协议只发了一个 bit4，没有发「是 353」**；但由于 Rage 只有 353
-这一件物品，bit4 本身已经足以定位 prefab。剩下要确认的是
-`GetById(353) as RagePassiveItem` 的 `OverheadVFX` 是否非空——这需要探针实测，
-不能靠读源码断言（资源绑定在 bundle 里）。
+这一件物品，bit4 本身已经足以定位 prefab。
 
-## 四、本轮结论与边界
+## 三·补、票面另外几条关键事实（已写在 #519 正文里）
 
-- S1 未勾：还差「`OverheadVFX` 非空」这一条实测读数。
-- 已确认的静态事实：入口是 `PlayEffectOnActor(prefab, (0,1.375,0), attached:true,
-  alreadyMiddleCenter:true)`；偏移与 `SetIsStealthed` 的头顶挂点一致；
-  客机侧目前完全不建这个对象。
-- 不声称已实机复现原现象；不涉及愤怒伤害/强制装填的重做。
+- `RagePassiveItem` 的 `Duration` 是 **5**（不是 `RagePassiveItem.cs:6` 那个默认 3f
+  被资源覆盖后的值），`m_isRaged` 也是 5 秒；
+- 愤怒结束时游戏会调 `rage_face_vfx_out`（`decompiled/RagePassiveItem.cs:70-77`），
+  所以客机侧除了「建」还要「退休」；
+- `GameActor.PlayEffectOnActor` 建的实例带 `SmartOverheadVFXController`，
+  后者在 reload UI/换层/despawn 时会自己收——客机侧建的对象要跟同一套生命周期。
 
-## 五、下一步
+## 四、本轮结论
 
-1. 探针加一行：`(PickupObjectDatabase.GetById(353) as RagePassiveItem).OverheadVFX != null`；
-2. 非空则在 `TickMeterPresentation` 的 Rage 分支里，按 `PresentationFor(slot).visible`
-   门控建/收同一 prefab（与 `EmitRageSparks` 同门）；
-3. R1 原生双端核「客机出现头顶对象、资源/偏移/可见性与主机一致、随 Rage 结束退休」。
+S1 的资源事实与入口**成立**：
+
+- `OverheadVFX` 非空（UnityPy 直读 bundle：GameObject pathID `2851210042008772492`）；
+- 运行时也取得到：夹具窗口 `rage519-r1` 打出
+  `ROSTER-RAGE-APPLY item=Rage id=353 ... overhead=VFX_Rage`；
+- 入口与偏移：`PlayEffectOnActor(OverheadVFX, (0,1.375,0), attached:true, alreadyMiddleCenter:true)`。
+
+## 五、阻塞状态（已解除）
+
+票面原记 `BLOCKED_SHARED_PROTOCOL_OWNERSHIP`。2026-11-06 复核：**主检出 `src/` 完全干净**
+（`git status --short src/` 无输出，HEAD `cb449b38`），`etgm-508-audit` 工作树也已提交干净。
+
+## 六、实现（提交 `a3cf855f`，只改 `src/EtgMultiplayerMeters.cs`）
+
+不能直接调 `PlayEffectOnActor`：ghost 是剥了逻辑的视觉体（`MakeGhost` 销毁所有
+`MonoBehaviour`），没有 `GameActor`。所以照 `decompiled/GameActor.cs:920-944` 的
+`attached:true` 分支做同样三件事：
+
+```csharp
+GameObject face = SpawnManager.SpawnVFX(rage.OverheadVFX);
+tk2dBaseSprite sprite = face.GetComponent<tk2dBaseSprite>();
+sprite.transform.position = body.WorldCenter.ToVector3ZUp() + new Vector3(0f, 1.375f, 0f);
+face.transform.parent = ghost.transform;
+sprite.HeightOffGround = 0.2f;
+body.AttachRenderer(sprite);
+```
+
+- 身体 sprite 用产品自己的 `BodySpriteFor(slot, ghost)`（`EtgMultiplayerPlayerPresentation.cs:325`），
+  不是 `GetComponentInChildren`——ghost 上还有别的 tk2d 对象；
+- 生命周期跟着 `meterTable` 的 Rage 位：位在则建一次（`state.rageVfx == null` 去重），
+  位消失则 `Destroy`；`ResetMeterSession` 一并收掉，避免换局残留。
+
+## 七、原生验证
+
+### 窗口 `rage519-r2`（`status=PASS`、`launched=2`、`executionError=null`）
+
+夹具 `roster-495-rage.tsv`（`rage;dwell=30`），主机持 353 被 GunNut 打，
+客机读产品 `meterSparks[slot].rageVfx`。
+
+客机侧脸谱生命周期与 Rage 位**严格一一对应**：
+
+```
+53.62  mt=-----,-----,-,-  face=-                       ← 位关，无脸谱
+59.26  mt=----R,-----,-,-  face=VFX_Rage(Clone)001      ← 位开，客机建出脸谱
+64.35  mt=-----,-----,-,-  face=-                       ← 位关，脸谱退休
+```
+
+- 出现到退休 **5.09 秒**，与原生 `Duration = 5` 一致；
+- 建的是同一 prefab（`VFX_Rage(Clone)001`），不是替代物；
+- 位与对象之间没有滞后、没有残留；`ResetMeterSession` 另有一道收尾。
+
+### 待补：主机侧原生脸谱
+
+r2 的夹具还没有 `selfFace` 读数（主机侧脸谱是**原生自己造的**，不走产品的
+`meterSparks`）。已加 `EnemyRosterSelfFace`：扫本机玩家根节点下名字以 `VFX_Rage`
+开头的子对象（原生 `PlayEffectOnActor(attached:true)` 就是把对象 parent 到角色根）。
+`rage519-r3` 正在补这一条。
+
+## 八、下一步
+
+R1 还差「两端资源/偏移/可见性一致」的画面级核对，以及 R2 的「再次受伤刷新」。
+本轮先拿 `r3` 的 `selfFace` 对齐两端。

@@ -2907,9 +2907,28 @@ public sealed partial class RealPlayProbe
     // 好让恢复落在 Rage 3 秒到期之前（R1 的「恢复不补隐藏时间」需要这段）。
     private float rageHideSeconds;
 
+    // #519 R1：**本机玩家身上**的原生脸谱（主机持 353 时由原生自己造的那一份）。
+    // 原生 `PlayEffectOnActor(..., attached:true)` 会把对象 parent 到角色根，
+    // 所以扫子节点里名字带 `VFX_Rage` 的即可。只读，不建不删。
+    private static string EnemyRosterSelfFace(PlayerController player)
+    {
+        if (player == null) return "-";
+        // 递归扫：`PlayEffectOnActor(attached:true)` 把对象 parent 到 `GameActor.transform`，
+        // 但 `SpawnManager.SpawnVFX` 是池化的，实测直接子节点里找不到（`r3` 全是 `?`）。
+        Transform[] all = player.GetComponentsInChildren<Transform>(true);
+        for (int i = 0; i < all.Length; i++)
+            if (all[i] != null && all[i].name.StartsWith("VFX_Rage", StringComparison.Ordinal))
+                return all[i].name;
+        return "?";
+    }
+
     private static void MeterRage(List<string> parts, int slot, object state)
     {
-        parts.Add("s" + slot + "=" + CrystalText(state, "rage"));
+        // #519：`rageVfx` 是产品新建的头顶脸谱字段（`MeterSparkState.rageVfx`）。
+        // `CrystalText` 对 `GameObject` 走 `ToString()` 就是对象名，null 时返回 `-`，
+        // 所以客机侧能直接回答「脸谱建没建、建的是不是 VFX_Rage」。
+        parts.Add("s" + slot + "=" + CrystalText(state, "rage")
+            + "/face:" + CrystalText(state, "rageVfx"));
     }
 
     private void EnemyRosterRageSample(string phase)
@@ -2990,6 +3009,7 @@ public sealed partial class RealPlayProbe
         }
         catch (Exception) { }
         string row = "phase=" + phase + " visible=" + (visible ? 1 : 0) + " present=" + present
+            + " selfFace=" + EnemyRosterSelfFace(combatPlayer)
             + " stealth=" + (combatPlayer != null && combatPlayer.IsStealthed ? 1 : 0)
             + " hp=" + hp + " raged=" + (selfRaged ? 1 : 0) + " mt=" + meters
             + " rage=" + rage + " bursts=" + bursts + " slots=" + sparks.Count;
