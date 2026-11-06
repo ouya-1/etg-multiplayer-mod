@@ -691,6 +691,10 @@ public sealed partial class RealPlayProbe
                 "the client followed the host's camera zoom-in (MGR ModifyCamera sets 0.66)",
                 "zoomMin=" + ratClientZoomMin + " zoomMax=" + ratClientZoomMax
                 + " clientBossIntro=" + ratClientBossIntroSeen);
+            // #95「战斗」：0xAD 只传 spriteId，跨端比对只能比 id 序列。
+            // 判据**不在这一端算**——主机与客机各写自己的 `projectile-instance.json`，
+            // 单端看不到对方。配对在 `tests/analyze_rat_receipts.py` 的 `check_mech_part_ids`
+            // 里做（它两端都读）。这里只把序列换出去。
             RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机不做跨房接管"
                 + "（WarpToPoint/TransformToDestroyedRoom/Punchout 都是权威写，客机不跑），"
                 + "但 0x70 的镜头通道（机位 + zoomTarget/zoomCurrent）逐帧写回、实测成立；"
@@ -1201,7 +1205,9 @@ public sealed partial class RealPlayProbe
                 "spinfallSeen", ratMechSpinfallSeen, "mechIntroTriggered", ratMechIntroTriggered,
                 "mechIntroPhaseSeen", ratMechIntroPhaseSeen, "mechInitSeen", ratMechInitSeen,
                 "mechMusicSeen", ratMechMusicSeen, "clientZoomMax", ratClientZoomMax,
-                "clientBossIntro", ratClientBossIntroSeen);
+                "clientBossIntro", ratClientBossIntroSeen,
+                // #95「战斗」：主机两具部件的 spriteId 去重序列，供 analyzer 跨端配对。
+                "hostMechPartIds", ratMechPartIds.ToArray());
             Dictionary<string, object> replica = ChancebulonObject("rows", ratReplicaRows.ToArray(),
                 "ratId", ratClientRat == null ? -1 : ratClientRat.id,
                 "ratGoneFrame", ratClientRat == null ? -1 : ratClientRat.goneFrame,
@@ -1212,7 +1218,9 @@ public sealed partial class RealPlayProbe
                 "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
                 "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
                 "retiringClips", ratClientRetiringClips.ToArray(),
-                "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame);
+                "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,
+                // #95「战斗」：客机镜像件的 spriteId 去重序列，供 analyzer 跨端配对。
+                "clientMechPartIds", ratClientMechIds.ToArray());
             Dictionary<string, object> performance = ChancebulonObject("axis", Arg("-etgm-projectile-observation"),
                 "frames", ratPerfFrames, "p50", ratPerfP50, "p95", ratPerfP95, "p99", ratPerfP99,
                 "max", ratPerfMax, "over50", ratPerfOver50, "over100", ratPerfOver100,

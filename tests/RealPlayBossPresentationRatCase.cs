@@ -280,6 +280,11 @@ public sealed partial class RealPlayProbe
     // `mirrorFirst=none`、`mirrorLast=150>141`、`changed=True`，产品其实一直是对的）。
     private bool ratClientMechMirrorSeen;
     private readonly List<string> ratClientMechMirrorSteps = new List<string>();
+    // #95「战斗」：两端部件 spriteId 去重序列（0xAD 只传 spriteId，剪辑名不跨端）。
+    private readonly List<string> ratMechPartIds = new List<string>();
+    private string ratMechPartLastIds = "-";
+    private readonly List<string> ratClientMechIds = new List<string>();
+    private string ratClientMechIdsLast = "-";
     // #95 N4 客机侧死亡重放：产品在复制体上播 `death` 剪辑，播完由退休台账收尾。
     // 读 `aiAnimator`（重放走的就是它），不是 `spriteAnimator`（复制体上被产品关掉）。
     private string ratClientMechDeathClip = "-";
@@ -733,6 +738,17 @@ public sealed partial class RealPlayProbe
             int split = parts.IndexOf('>');
             if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
                 ratMechPartDiffer = true;
+            // #95「战斗」：主机两具部件的 spriteId 去重序列，供与客机镜像件跨端比对。
+            // 0xAD 每帧发原件 spriteId，客机 SetSprite 画同一对值 ⇒ 两端的 id 序列应当逐项相同。
+            // 只记 spriteId（`RatMechPartSpriteIds`），不记剪辑名——0xAD 不传剪辑。
+            string ids = RatMechPartSpriteIds(ratMechActor);
+            if (!String.Equals(ids, ratMechPartLastIds, StringComparison.Ordinal)
+                && ratMechPartIds.Count < 32)
+            {
+                ratMechPartIds.Add(ids);
+                ratMechPartLastIds = ids;
+                BossFixtureLogBoth("MECH-PARTIDS host " + ids);
+            }
             RatSampleMechIntroDummies();
         }
         // 必须在 `ratMechActor != null` 块**之外**：机甲一死 `ratMechActor` 就变 null，
@@ -773,6 +789,22 @@ public sealed partial class RealPlayProbe
             : RatComponent<MetalGearRatController>(actor.gameObject);
         if (controller == null) return "no-controller";
         return RatMechPartClip(controller.Tailgun) + ">" + RatMechPartClip(controller.Radome);
+    }
+
+    // #95「战斗」：两具部件的 spriteId（不含剪辑名/朝向位）。0xAD 只传 spriteId，
+    // 所以跨端比对只能用这个。`-` 表示该部件不可用。
+    private static string RatMechPartSpriteIds(AIActor actor)
+    {
+        MetalGearRatController controller = actor == null ? null
+            : RatComponent<MetalGearRatController>(actor.gameObject);
+        if (controller == null) return "-";
+        return RatMechPartSpriteId(controller.Tailgun) + ">" + RatMechPartSpriteId(controller.Radome);
+    }
+
+    private static string RatMechPartSpriteId(MetalGearRatController.MetalGearPart part)
+    {
+        if (part == null || part.AIAnimator == null || part.AIAnimator.sprite == null) return "-";
+        return part.AIAnimator.sprite.spriteId.ToString(CultureInfo.InvariantCulture);
     }
 
     private static string RatMechPartClip(MetalGearRatController.MetalGearPart part)
@@ -1119,6 +1151,16 @@ public sealed partial class RealPlayProbe
             // 与上面 `parts` 分开记：`parts` 读的是复制体 prefab 上的原件，产品不驱动它，
             // 两具在客机上恒为初始帧；镜像件才是「客机实际画出来的那一帧」。
             string mirror = RatMechMirrorRow(ratClientMech.actor);
+            // #95「战斗」：客机镜像件的 spriteId 序列，与主机原件的序列跨端比对。
+            // 用 `part.sprite`（产品自建并逐帧 SetSprite 的那具），不是 `part.source`。
+            string mirrorIds = RatMechMirrorSpriteIds(ratClientMech.actor);
+            if (!String.Equals(mirrorIds, ratClientMechIdsLast, StringComparison.Ordinal)
+                && ratClientMechIds.Count < 32)
+            {
+                ratClientMechIds.Add(mirrorIds);
+                ratClientMechIdsLast = mirrorIds;
+                BossFixtureLogBoth("MECH-PARTIDS client " + mirrorIds);
+            }
             if (ratClientMechMirrorFirst == "-") ratClientMechMirrorFirst = mirror;
             else if (!String.Equals(mirror, ratClientMechMirrorLast, StringComparison.Ordinal))
                 ratClientMechMirrorChanged = true;
@@ -1218,6 +1260,27 @@ public sealed partial class RealPlayProbe
         }
         catch (Exception) { }
         return "-";
+    }
+
+    // 客机镜像件的 spriteId 那一对。与 `RatMechMirrorRow` 分开：那个返回 `spriteId`
+    // 已够用，这里复用同一张表，只是明确语义（跨端比对用）。
+    private string RatMechMirrorSpriteIds(AIActor actor)
+    {
+        if (actor == null) return "-";
+        System.Collections.IDictionary table = RatMirrorParts(actor);
+        if (table == null) return "-";
+        string tailgun = "-", radome = "-";
+        foreach (System.Collections.DictionaryEntry entry in table)
+        {
+            object value = entry.Value;
+            if (value == null) continue;
+            string path = Member<string>(value, "path");
+            tk2dBaseSprite drawn = Member<tk2dBaseSprite>(value, "sprite");
+            if (path == null || drawn == null) continue;
+            if (path == "$etgm-metal-gear-rat/tailgun/") tailgun = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+            else if (path == "$etgm-metal-gear-rat/radome/") radome = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+        }
+        return tailgun + ">" + radome;
     }
 
     // 产品的退休重放走 `aiAnimator.PlayUntilCancelled`（`PlayRetiringBossClip`），
