@@ -23,7 +23,7 @@
 
 状态以实时票面为准，文档精简不新增验收。小怪/Boss优先；#21/#389暂缓。#368有限收口不含重开#182/#194。#194补DynaM80 0xC6，194d sent40/rx24，1/2；父票“已重开单独跟踪”是移交非覆盖声明。#182 **2/2 已关闭**：PowderSkullParticleController豁免已修，两端同LateUpdate。UNCOVERED(particle-offset-residual-80.6%)保留：客机散布约2.7倍，传递函数解释19.4%，其余未归因，未见可见画错。
 
-本会话续旧[#476/PR477](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/477)：218/F8 80B新增op14/byte53当前个人恢复，原点/最后target pose、离线返程/输入/镜头状态，现Hello新attempt重开游标、旧队列清；非参与/已离开不拉回。全编译392源0错73警告，CLR330/0/Cecil94/0，13负控均普通红无异常；原209/304与旧FAIL保。**0/4（+0）**，真实恢复/网络/原生未验，公共入口仍主要字符串。#457/#458已有src，#598无收益44行撤。[专题](issue476-runtime-drill-geometry-20261106.md)。不绕旧清理拒绝、不合PR/实机/推main。
+本会话续旧[#476/PR477](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/477)：218/F8 80B保个人恢复；新增本人pending/未完成context拦Chest.Interact抢开原箱，真实回执方法等LocalEntered才摘pending。全编译392源0错73警告，新CLR354/0/Cecil94/0，两新负控1/4普通红无异常；旧330/13针及209/304/FAIL保。**0/4（+0）**，实际网络/原生未验，主机preflight仍主要字符串。#457/#458已有src；另欠产品#539已开始真源码，#598无收益44行撤。[专题](issue476-runtime-drill-geometry-20261106.md)。不绕清理拒绝、不合PR/实机/main。
 
 ## 整体仍需验收
 

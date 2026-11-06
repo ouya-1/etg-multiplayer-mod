@@ -64,7 +64,7 @@ wiki仅索引：Remote Bullets、Cog of Battle、C4、Drill、Knife Shield、Shi
 
 ## 当前剩余边界
 
-空间/扩缩、原箱/布景、同房成员入返、客机请求和本层世界历史已有源码；本片继续已参加成员同层重连的当前落点/输入/镜头与离线返程，不重播过去个人动作。原Harmony安装、真实cell/作者箱身份/品质波次与双方body完整闭环缺原生证据。按本端顺序先有效room再warp，不拿发送证明到达；事件抵达前原Chest.Interact扣钥匙/Unlock竞态未解决。完整S1/S2/R1/R2仍0/4；公共profile12主要字符串与全编译，未当实际入口CLR运行。成员个人恢复也不能扩大成任意崩溃房间checkpoint恢复。
+空间/扩缩、原箱/布景、成员入返、客机请求、世界历史与个人当前恢复已有源码。第六片仅处理本人pending/未完成context期间Chest.Interact抢开原箱，完整网络/原生与其它peer直接Open仍缺证。按本端顺序先有效room再warp，不拿发送证明到达；原Harmony安装、cell/作者箱身份/品质波次及双方body完整链未原生。完整S1/S2/R1/R2仍0/4；公共preflight/执行主要字符串与全编译，新回执方法另真提取CLR。个人恢复不扩大成任意崩溃房间checkpoint。
 
 ## 验证与独立职责
 
@@ -252,3 +252,27 @@ Faraday最终066三tests对f0 delta STATIC LIMITED ACCEPT，未复跑命令；�
 三个工作者已完成并关闭。`etgm-476-personal-tests`06656917与产品a671945a的src/三tests无差异，核直接sibling绝对路径、所有祖先/子项reparse0、owner、无local/index、clean、消费者0和产品远端匹配后，两树正常worktree remove，目录实际不存在。新Plan/full与14段CLR scratch由入口自清，保轻量原JSON/log；只新docs sparse补实际收尾，未加载local/.codegraph，不复用旧拒绝树。
 
 九份本片非秘密API-only叶文件的清理命令在CreateProcess前政策拒绝，整条未执行，记CLEANUP BLOCKED_BY_POLICY，不拆项/重试/改入口。均直接TEMP，前缀`etgm476-personal-`：start-7f0b/start-response-4c9f、final-summary-886e/final-comment-2a41/final-comment-response-4250、final-patch-476-44bd及response、final-patch-477-bf8f及response。票面/响应已服务端回读，这九份不再是产品、测试或证据必需输入，仅因拒绝留存；旧members/final-docs/API/local拒绝均未动。此阻断不改变330/0、13有限负控或0/4（本轮+0）。未用WINDOW，N/T不适用。
+
+## 抢开原箱窗口第六片（2026-11-07）
+
+原PR477基线b262c2fa，产品19811ec1三个src23增9删，无新产品文件/字段/消息，仍218/F8 80B。先结束第五片再创建新sparse `etgm-476-interaction-window`，不复用旧拒删。真实缺口：原Chest.Interact:1766–1774先扣钥匙/统计/Unlock，再走已被拦的Open；client钻头DoEffect只提交profile12，因此F8未到前本人可抢开同一口箱。原PlayerController:8265–8269先UseItem、:8331–8341再Interact，同帧也能进入这个窗口。
+
+`DrillChestInteractPrefix`仅client/session：现activeItemPending中的profile12/原箱位置或未Completed的同一箱context期间，阻止原Interact；其它箱、profile、主机/离线沿原生，不新增pending字段/通用锁。HandleActiveItemUsed把原Drill Executed的LocalEntered/OriginalChestPosition检查移到摘pending前，未入场不摘/不ACK，入场后现context继续阻断到箱返source/重新注册Completed。Rejected/Deferred沿原合同；不重复内部gate，不新增校验/catch。
+
+Archimedes独立产品STATIC接受此窄片，明确不覆盖直Open/ForceOpen、其它peer环境请求或host OpenChestForClient；Completed放行后仍原ChestOpenPrefix转主机请求，不是client自由本地Open。不因这些外部未验另造理论锁。原四项0/4（本轮+0），未用WINDOW。
+
+Dewey独立唯一#414/c9be工具，显式本票src/fresh直接TEMP，19811ec1 Plan→full各一次：392src/63PNG/18refs、0error73warning、exit0，PID91360 EXITED/waited/drained/noRetain/scratchDELETED。两根分别`etgm476-interaction-plan-90102de2af394818ad52ba17187ead9b`和`etgm476-interaction-full-430b4f52b81d42f18619185a872531ca`，原JSON主线程回读；后续tests/docs不改src，不重复full。
+
+Kant隔离四tests8e1/7b86集成2b6/4ecd，补prefix直编用例及从mutationcopy提取完整真实HandleActiveItemUsed/Pending类型；fakeACKLookup/SendReceipt只是边界，不冒真实SDK/去重，fakeSubmit不代主机preflight/真实Use消费。初不必要native源fallback未执行前已撤，原trackedNativeIlTests实际加载；新scanner单字变量已纠正。writer只AST/diff，未运行。
+
+首次none预检因新tracked DrillActiveResultFakes未sparse加载失败，无TEMP根/result/编译或运行，不当产品FAIL。主线程补真实tracked输入后独立Dewey新三段串行：两compile0/Cecil94/0；none354/0/runtime0，skip-drill-interact354/1，retire-drill-before-enter354/4，负控runtime1/普通Check红/unexpected0/mutationKilled=true。后者三真实pending/ACK期待和一source-text红，不称四独立产品缺陷；前者只缺pending保护，context分支仍在，不冒整prefix全拆。三根原JSON/log主线程回读，scratchremoved/activeProcesses0。旧13针不重复单跑；旧第五片330/0不代新候选绿。
+
+| 第六片检查 | 直接TEMP根（共同前缀`etgm476-geometry-20261107-`） | CLR实测 | 有限结论 |
+|---|---|---|---|
+| none | `043555-270-2b44048f` | 354/0 | 原330回归加24新检查；三完整src与真实回执方法fake CLR，非网络/原生 |
+| skip-drill-interact | `043616-943-f139f4e5` | 354/1 | 同箱pending不能漏拦，context支未删除 |
+| retire-drill-before-enter | `043635-470-985758e8` | 354/4 | 早Executed不能摘pending/ACK；含级联与一source-text判据 |
+
+不同slot用例实际GoopCircle只证generic owner过滤，不冒另一Drill入场门全覆盖；typed28B直接调用handler，不是真Mod envelope/SDK接包。真实ACKLookup去重/发送、HealthHaver/Unity房箱/物理/正常战斗/四端与其它直接Open路径仍缺证，S1/S2/R1/R2维持0/4（本轮+0），未用WINDOW，N/T不适用。
+
+Carson独立四tests STATIC LIMITED ACCEPT，核完整回执方法/Pending类从mutationcopy提取、SourceIntegration同copy、旧13针保留、新两针普通FAIL条件和真实输入，无需新框架。其未编译/运行，354/94不是独立产品完成量，fakeACKLookup恒null/SendReceipt只记录；不以旧13未重跑宣称15针全kill。主线程回读与Dewey命令结果分开；原票仍0/4。
