@@ -434,7 +434,9 @@ namespace EtgMultiplayer
             if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
             if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;
             emitter.postAttempted = true;
-            AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
+            AuthoredAudioPlaybackPostEvent(frame.Name,
+                frame.Site == 3 && frame.Name == "Play_OBJ_crystal_shatter_01"
+                    ? GameManager.Instance.PrimaryPlayer.gameObject : emitter.gameObject);
             return AuthoredAudioPlaybackCurrent(lease, stream);
         }
 

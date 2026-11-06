@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -41,7 +42,32 @@ namespace EtgMultiplayer
             // `BeginState(FireState.Charging)`，发射器是 `PrimaryPlayer.gameObject`，按发射器解析
             // 宿主时会被放行，所以在实例上按 `BehaviorBase.m_aiActor` 捕获。
             PatchBehaviorAudio(harmony, typeof(ZeldaChargeBehavior), "EnemyScriptAudioZeldaPrefix");
+            Type freezeClosure = typeof(GameActorFreezeEffect).GetNestedType("<OnEffectApplied>c__AnonStorey0",
+                BindingFlags.NonPublic);
+            harmony.Patch(AccessTools.Method(freezeClosure, "<>m__1"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeDeathAudioTranspiler"));
             enemyScriptAudioHookInstalled = true;
+        }
+
+        public static IEnumerable<CodeInstruction> FreezeDeathAudioTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod)
+        {
+            FieldInfo actor = AccessTools.Field(__originalMethod.DeclaringType, "actor");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.opcode == OpCodes.Call && Equals(instruction.operand, AuthoredAudioNativePost))
+                {
+                    CodeInstruction closure = new CodeInstruction(OpCodes.Ldarg_0);
+                    closure.labels.AddRange(instruction.labels);
+                    closure.blocks.AddRange(instruction.blocks);
+                    yield return closure;
+                    yield return new CodeInstruction(OpCodes.Ldfld, actor);
+                    yield return new CodeInstruction(OpCodes.Ldc_I4_3);
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "PostAuthoredAudio"));
+                }
+                else yield return instruction;
+            }
         }
 
         private static void PatchBehaviorAudio(Harmony harmony, Type behavior, string prefix)

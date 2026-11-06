@@ -29,6 +29,7 @@ namespace EtgMultiplayer
             public uint createdMs;
             public float x, y, z;
             public bool positionKnown;
+            public bool terminalAtCapture;
             public int floor;
             public Guid wire;
             public string eventName;
@@ -746,7 +747,10 @@ namespace EtgMultiplayer
         private bool AuthoredAudioObservationCurrent(AuthoredAudioObservation observation)
         {
             if (observation.sourceKind == AuthoredAudioSourceEnemy)
-                return AuthoredAudioEnemyOwnerCurrent(observation.owner, observation.source, observation.site)
+                return (observation.terminalAtCapture
+                    ? observation.owner.floor == hostFloorCounter
+                        && object.ReferenceEquals(observation.owner.state.authoredAudioLease, observation.owner.lease)
+                    : AuthoredAudioEnemyOwnerCurrent(observation.owner, observation.source, observation.site))
                     && AuthoredAudioEmitterOwnerCurrent(observation.emitterOwner, observation.emitter);
             if (observation.sourceKind != AuthoredAudioSourceGun && observation.sourceKind != AuthoredAudioSourceDuck)
                 return false;
@@ -1030,7 +1034,9 @@ namespace EtgMultiplayer
                 site = (byte)site, playingId = playingId, epoch = origin.epoch, floor = origin.floor,
                 wire = origin.wire, eventName = eventName, source = source, emitter = emitter, owner = owner,
                 emitterOwner = emitterOwner, frameKind = frameKind, createdMs = origin.createdMs,
-                x = origin.x, y = origin.y, z = origin.z, positionKnown = origin.positionKnown };
+                x = origin.x, y = origin.y, z = origin.z, positionKnown = origin.positionKnown,
+                terminalAtCapture = site == 3 && eventName == "Play_OBJ_crystal_shatter_01"
+                    && owner.actor != null && owner.actor.healthHaver.IsDead };
             if (AuthoredAudioObservationAdmitted(observation))
                 authoredAudioJournal.Complete(sequence, observation);
             PublishAuthoredAudioObservation(observation);
@@ -1058,8 +1064,7 @@ namespace EtgMultiplayer
             int count = 0;
             for (int i = 0; i < copy.Length; i++)
                 if (copy[i].sourceKind == AuthoredAudioSourceEnemy && copy[i].owner.state != null
-                    && AuthoredAudioEmitterOwnerCurrent(copy[i].emitterOwner, copy[i].emitter)
-                    && AuthoredAudioEnemyOwnerCurrent(copy[i].owner, copy[i].source, copy[i].site))
+                    && AuthoredAudioObservationCurrent(copy[i]))
                     copy[count++] = copy[i];
             Array.Resize(ref copy, count);
             return copy;
