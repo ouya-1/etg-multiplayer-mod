@@ -1143,6 +1143,26 @@ namespace EtgMultiplayer
         //   frames=0            -> 根本没收到 boss 帧（或已过期 3s）
         //   actorNull=frames    -> 帧到了但本地没有对应复制体（enemyStates 缺项）
         //   roomBad>0 roomOk=0  -> 就是那条 room 判据恒假
+        // #95 N3：`CanCreateEnemyDummies()` 关着时，把它的四个否条件分别读出来。
+        // 只读，不改变闸门本身（闸门语义与调用点一律不动）。
+        private string BossGateWhy(PlayerController player)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return "no-gm";
+            if (gm.IsLoadingLevel) return "loading";
+            if (Dungeonator.Dungeon.IsGenerating) return "generating";
+            if (!sessionStarted) return "open-no-session";
+            if (pendingStartSeen) return "pendingStart";
+            if (followLoadTimer >= 0f) return "followLoad";
+            if (gm.IsFoyer) return "foyer";
+            if (gm.Dungeon == null) return "no-dungeon";
+            if (gm.Dungeon.data == null) return "no-data";
+            if (player == null) return "no-player";
+            if (player.IsFalling) return "falling";
+            if (player.CurrentRoom == null) return "no-room";
+            return gm.Dungeon.data.rooms.Contains(player.CurrentRoom) ? "open" : "room-not-in-dungeon";
+        }
+
         private void ReportBossLoop(PlayerController player, BossFrame running, int extantCount)
         {
             float now = Time.unscaledTime;
@@ -1160,6 +1180,13 @@ namespace EtgMultiplayer
                 + " extant=" + extantCount + " running=" + (running != null ? 1 : 0)
                 + " intro=" + (clientBossIntro ? 1 : 0)
                 + " player.Room=" + playerRoom
+                // #95 N3：`extant=0` 有两种成因——帧表当次是空的（没收到/被规则挡掉），
+                // 或者帧到了但 id 在 `enemyStates` 里找不到。只看 extant 分不清，读这两个计数才分得清。
+                + " bossFramesNow=" + bossFrames.Count + " enemyStatesNow=" + enemyStates.Count
+                // #95 N3：闸门恒假时还要分清是哪一条挡的。`CanCreateEnemyDummies` 有四个否条件，
+                // 只看 gateFrames 不知道是哪一个（窗口 `rat95-bossloop-20261106` 就是 gateFrames=1147
+                // 而无法归因）。
+                + " gateWhy=" + BossGateWhy(player)
                 + " framesAge=" + (Time.unscaledTime - bossReceivedAt).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         }
 
