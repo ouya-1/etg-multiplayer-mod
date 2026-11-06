@@ -1,6 +1,6 @@
 # #579 猪／圣骑士君坎：最后倒地者原生豁免
 
-基线origin/main 82c8d328（建票前646808fe；创建自有树期间另会话正常推进#95），正常本地merge开放#548/PR553作为原生个人恢复依赖。自有`fix/579-last-player-hero-sacrifice`，不合并Gitea PR、不推main、不实机/部署。本票候选195/0.195.0，193已由#513占、194已由#575/PR580占。S1/S2尚未收口，0/3；没有把编译或fake当原生。
+基线origin/main 82c8d328（建票前646808fe；创建自有树期间另会话正常推进#95），正常本地merge开放#548/PR553作为原生个人恢复依赖。自有`fix/579-last-player-hero-sacrifice`，实际[PR584](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/584)open/non-draft/unmerged，不推main、不实机/部署。本票候选195/0.195.0，193已由#513占、194已由#575/PR580占。S1/S2有限STATIC/CLR/完整编译已收口2/3（本轮+2），R1缺原生；没有把编译或fake当原生。
 
 ## 八项判定
 
@@ -58,3 +58,5 @@ Herschel未执行草稿有手写12B HeroWire/SharedPause/旧枪魂metadata、只
 开场445allIssue/78openPR/3milestone全分页，相关#413/#446/#548/#521/#564/#466/#6/#13/本票正文与全部唯一评论已读。主树Boss/Rat在办变动全部绕开；origin/main继续随他会话正常推进，不reset覆盖/rebase，不整体暂存untracked。所有旧清理BLOCKED不续删，local/正式插件/资源/存档配置/.codegraph不触，不统计字节或哈希。
 
 收尾刷新448allIssue（9末48/10空）、80openPR（50+30/3空）；最后main c9b6bc1e只有#93/#95在途推进，不纳入为本票验收。自有etgm-579-tests未接受草稿撤回后clean，绝对路径/祖先无reparse/owner/消费者0/local不存在核完，正常worktree remove、实不存在；未借拒绝后换法，不碰他人树。
+
+最终15明确路径产品提交4bce3675；本票9src339增18删（新Hero251行），PR相对main含正常#548依赖共17路径/10src498增11删，实际files/head已回读，不把父饼结果重计。安全检查覆盖index及所有待推提交后正常topic push，本地HEAD=远端主题，不合Gitea PR。收尾main61ef437a只另会话BossDeath产品推进，主树HEAD=origin/main、其在办文件不动；本票编译证据只绑定自己的候选，不宣称最新main已编译或接受。
