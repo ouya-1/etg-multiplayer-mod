@@ -214,12 +214,24 @@ namespace EtgMultiplayer
         {
             AIActor prefabActor = EnemyDatabase.GetOrLoadByGuid(frame.Enemy.ToString("N"));
             if (prefabActor == null) throw new InvalidOperationException("missing enemy " + frame.Enemy);
-            ExplodeOnDeath[] sources = prefabActor.GetComponentsInChildren<ExplodeOnDeath>(true);
-            if (frame.Component >= sources.Length) throw new InvalidOperationException("missing explosion component " + frame.Enemy);
-            ExplodeOnDeath source = sources[frame.Component];
-            ExplosionData data = frame.Kind == EnemyExplosionWire.ChainBlast ? source.LinearChainExplosionData : source.explosionData;
-            if (frame.DefaultEffect) data = GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData;
-            GameObject prefab = frame.Kind == EnemyExplosionWire.Warning ? source.ChainTargetSprite : data == null ? null : data.effect;
+            ExplosionData data = null;
+            GameObject prefab;
+            if (frame.Kind == EnemyExplosionWire.MechDeath)
+            {
+                MetalGearRatDeathController mech = prefabActor.GetComponent<MetalGearRatDeathController>();
+                if (mech == null || frame.Component >= mech.explosionVfx.Count)
+                    throw new InvalidOperationException("missing mech death effect " + frame.Enemy);
+                prefab = mech.explosionVfx[frame.Component];
+            }
+            else
+            {
+                ExplodeOnDeath[] sources = prefabActor.GetComponentsInChildren<ExplodeOnDeath>(true);
+                if (frame.Component >= sources.Length) throw new InvalidOperationException("missing explosion component " + frame.Enemy);
+                ExplodeOnDeath source = sources[frame.Component];
+                data = frame.Kind == EnemyExplosionWire.ChainBlast ? source.LinearChainExplosionData : source.explosionData;
+                if (frame.DefaultEffect) data = GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData;
+                prefab = frame.Kind == EnemyExplosionWire.Warning ? source.ChainTargetSprite : data == null ? null : data.effect;
+            }
             if (!ExplosionVisualPrefabSafe(prefab, 0))
             {
                 List<string> types = new List<string>();
@@ -248,7 +260,18 @@ namespace EtgMultiplayer
             foreach (Collider2D collider in go.GetComponentsInChildren<Collider2D>(true)) collider.enabled = false;
             staging.SetActive(true);
             tk2dBaseSprite sprite = go.GetComponentInChildren<tk2dBaseSprite>();
-            if (sprite != null) { sprite.HeightOffGround = frame.Height; sprite.UpdateZDepth(); }
+            if (sprite != null)
+            {
+                sprite.HeightOffGround = frame.Height;
+                if (frame.Kind == EnemyExplosionWire.MechDeath)
+                {
+                    sprite.automaticallyManagesDepth = false;
+                    Vector3 position = sprite.transform.position;
+                    position.z = frame.Z;
+                    sprite.transform.position = position;
+                }
+                else sprite.UpdateZDepth();
+            }
             tk2dSpriteAnimator animator = go.GetComponentInChildren<tk2dSpriteAnimator>();
             if (animator != null && animator.DefaultClip != null)
             {
@@ -258,7 +281,7 @@ namespace EtgMultiplayer
                 if (frame.Kind == EnemyExplosionWire.Warning)
                     view.expires = Time.unscaledTime + Mathf.Clamp(remaining + 0.15f, 0.05f, 6f);
             }
-            if (frame.Kind != EnemyExplosionWire.Warning)
+            if (frame.Kind != EnemyExplosionWire.Warning && frame.Kind != EnemyExplosionWire.MechDeath)
             {
                 Vector2 normal = new Vector2(frame.NormalX, frame.NormalY);
                 foreach (ExplosionDebrisLauncher launcher in go.GetComponentsInChildren<ExplosionDebrisLauncher>())
@@ -299,7 +322,7 @@ namespace EtgMultiplayer
         {
             explosionGeneration++;
             foreach (uint id in new List<uint>(explosionViews.Keys)) DestroyExplosionView(id);
-            explosionReplay.Clear(); explosionSends.Clear(); nativeExplosionWarnings.Clear();
+            explosionReplay.Clear(); explosionSends.Clear(); nativeExplosionWarnings.Clear(); nativeMechDeathEffects.Clear();
             // Keep event identity monotonic even across asymmetric recovery clears.
             explosionPulseAt = 0;
         }

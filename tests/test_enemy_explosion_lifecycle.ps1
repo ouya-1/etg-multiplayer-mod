@@ -129,9 +129,13 @@ try {
     $visualsText = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerEnemyExplosionVisuals.cs') -Raw
 
     $parts = New-Object System.Collections.ArrayList
-    [void]$parts.Add((Span $captureText '[ThreadStatic] private static NativeExplosionScope nativeExplosionScope;' 'new Dictionary<int, EnemyExplosionWire.Frame>();'))
+    $captureFieldsStart = $captureText.IndexOf('[ThreadStatic] private static NativeExplosionScope nativeExplosionScope;')
+    $captureFieldsEnd = $captureText.IndexOf('private void InstallNativeExplosionHooks(')
+    [void]$parts.Add($captureText.Substring($captureFieldsStart, $captureFieldsEnd - $captureFieldsStart))
     [void]$parts.Add((Member $captureText 'private void NativeExplosionObservationFailed(' $false))
     [void]$parts.Add((Member $captureText 'private bool NativeExplosionScopeCurrent(' $false))
+    [void]$parts.Add((Member $captureText 'private static IEnumerator ScopeNativeExplosion(' $false))
+    [void]$parts.Add((Member $captureText 'private static void NativeMechDeathExplosionsPostfix(' $false))
     [void]$parts.Add((Member $captureText 'private static void NativeExplosionSpawnPostfix(' $false))
     [void]$parts.Add((Member $captureText 'private EnemyExplosionWire.Frame NativeExplosionFrame(' $false))
     [void]$parts.Add((Member $captureText 'private void FlushNativeExplosionSpawns(' $false))
@@ -149,7 +153,7 @@ try {
     # A case may only run (and a mutant may only be judged killed) after this is true.
     $state.sourceBound = $true
 
-    $extracted = "using System;`r`nusing System.Collections.Generic;`r`nusing UnityEngine;`r`nnamespace EtgMultiplayer`r`n{`r`n    public partial class EtgMultiplayerPlugin`r`n    {`r`n" + ($parts -join "`r`n") + "`r`n    }`r`n}`r`n"
+    $extracted = "using System;`r`nusing System.Collections;`r`nusing System.Collections.Generic;`r`nusing UnityEngine;`r`nnamespace EtgMultiplayer`r`n{`r`n    public partial class EtgMultiplayerPlugin`r`n    {`r`n" + ($parts -join "`r`n") + "`r`n    }`r`n}`r`n"
 
     $wireCopy = Join-Path $fixture 'wire.cs'
     Copy-Item -LiteralPath (Join-Path $project 'src/EtgMultiplayerEnemyExplosionWire.cs') -Destination $wireCopy
@@ -163,7 +167,8 @@ try {
         Set-Content -LiteralPath $source -Value $text -NoNewline
         $exe = Join-Path $dir 'run.exe'
         $compileOut = Join-Path $dir 'compile.out'; $compileErr = Join-Path $dir 'compile.err'
-        $compile = Start-Bound $csc ('-nologo -langversion:5 -target:exe -optimize+ -out:"' + $exe + '" "' + $source + '" "' + $wireCopy + '" "' + $testCopy + '"') $compileOut $compileErr $dir
+        $iterator = Join-Path $project 'src/EtgMultiplayerScopedNativeIterator.cs'
+        $compile = Start-Bound $csc ('-nologo -langversion:5 -target:exe -optimize+ -out:"' + $exe + '" "' + $source + '" "' + $wireCopy + '" "' + $testCopy + '" "' + $iterator + '"') $compileOut $compileErr $dir
         if ($compile.ExitCode -ne 0) {
             $context = ''
             foreach ($match in [regex]::Matches((Read-Log $compileOut) + (Read-Log $compileErr), 'extracted\.cs\((\d+),')) {
@@ -269,7 +274,7 @@ $report = [ordered]@{
         visuals = 'src/EtgMultiplayerEnemyExplosionVisuals.cs'
         wire = 'src/EtgMultiplayerEnemyExplosionWire.cs (compiled whole, pure CLR)'
         members = $parts.Count
-        skipped = @('InstallNativeExplosionHooks', 'MakeNativeExplosionScope', 'trigger/chain/iterator postfixes', 'ScopeNativeExplosion', 'TickEnemyExplosionVisuals', 'SweepNativeExplosionWarnings (removed with the frozen F6 candidate)')
+        skipped = @('InstallNativeExplosionHooks', 'MakeNativeExplosionScope', 'trigger/chain/exploder iterator postfixes', 'TickEnemyExplosionVisuals', 'SweepNativeExplosionWarnings (removed with the frozen F6 candidate)')
     }
     cases = $cases
     mutants = $mutants

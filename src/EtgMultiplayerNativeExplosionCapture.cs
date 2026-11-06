@@ -14,11 +14,13 @@ namespace EtgMultiplayer
             public ushort component;
             public int floor, generation, roomX, roomY;
             public ExplodeOnDeath source;
+            public MetalGearRatDeathController mech;
             public GameObject effect, warningEffect;
             public byte kind;
             public bool defaultEffect, chainScope;
             public Vector2 normal;
             public readonly List<GameObject> spawned = new List<GameObject>();
+            public readonly Dictionary<GameObject, ushort> mechEffects = new Dictionary<GameObject, ushort>();
         }
         [ThreadStatic] private static NativeExplosionScope nativeExplosionScope;
         private int explosionGeneration;
@@ -26,6 +28,8 @@ namespace EtgMultiplayer
         private long explosionObserved, explosionWarningsObserved, explosionObservationErrors;
         private long explosionTriggers, explosionChains;
         private readonly Dictionary<int, EnemyExplosionWire.Frame> nativeExplosionWarnings =
+            new Dictionary<int, EnemyExplosionWire.Frame>();
+        private readonly Dictionary<int, EnemyExplosionWire.Frame> nativeMechDeathEffects =
             new Dictionary<int, EnemyExplosionWire.Frame>();
 
         private void InstallNativeExplosionHooks(Harmony harmony)
@@ -38,6 +42,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(p, "NativeExplosionChainPostfix"));
             harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"),
                 postfix: new HarmonyMethod(p, "NativeExplosionIteratorPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(MetalGearRatDeathController), "OnDeathExplosionsCR"),
+                postfix: new HarmonyMethod(p, "NativeMechDeathExplosionsPostfix"));
             harmony.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnVFX",
                 new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }),
                 postfix: new HarmonyMethod(p, "NativeExplosionSpawnPostfix"));
@@ -103,6 +109,20 @@ namespace EtgMultiplayer
                     catch (Exception error) { plugin.NativeExplosionObservationFailed(error); }
                 });
         }
+        private static void NativeMechDeathExplosionsPostfix(MetalGearRatDeathController __instance,
+            ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __result == null)
+                return;
+            AIActor actor = __instance.aiActor;
+            if (actor == null || actor.ParentRoom == null) return;
+            IntVector2 room = actor.ParentRoom.area.basePosition;
+            NativeExplosionScope scope = new NativeExplosionScope { guid = new Guid(actor.EnemyGuid),
+                mech = __instance, kind = EnemyExplosionWire.MechDeath, floor = plugin.hostFloorCounter,
+                generation = plugin.explosionGeneration, roomX = room.x, roomY = room.y };
+            __result = ScopeNativeExplosion(__result, scope);
+        }
         private static void NativeExplosionChainPostfix(ExplodeOnDeath __instance, ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -161,7 +181,16 @@ namespace EtgMultiplayer
             {
                 NativeExplosionScope scope = nativeExplosionScope;
                 if (!plugin.NativeExplosionScopeCurrent(scope) || __result == null) return;
-                if (scope.kind == EnemyExplosionWire.Blast || scope.kind == EnemyExplosionWire.ChainBlast)
+                if (scope.kind == EnemyExplosionWire.MechDeath)
+                {
+                    int effect = scope.mech.explosionVfx.IndexOf(prefab);
+                    if (effect >= 0)
+                    {
+                        scope.spawned.Add(__result);
+                        scope.mechEffects[__result] = (ushort)effect;
+                    }
+                }
+                else if (scope.kind == EnemyExplosionWire.Blast || scope.kind == EnemyExplosionWire.ChainBlast)
                 {
                     if (prefab == scope.effect) scope.spawned.Add(__result);
                 }
@@ -199,6 +228,11 @@ namespace EtgMultiplayer
             {
                 if (go == null) continue;
                 EnemyExplosionWire.Frame frame = NativeExplosionFrame(scope, go);
+                if (scope.kind == EnemyExplosionWire.MechDeath)
+                {
+                    frame.Component = scope.mechEffects[go];
+                    scope.mechEffects.Remove(go);
+                }
                 if (!EnemyExplosionWire.ValidFrame(frame))
                 {
                     NativeExplosionObservationFailed(new InvalidOperationException("native explosion frame invalid"));
@@ -208,6 +242,11 @@ namespace EtgMultiplayer
                 {
                     nativeExplosionWarnings[go.GetInstanceID()] = frame;
                     explosionWarningsObserved++;
+                }
+                else if (scope.kind == EnemyExplosionWire.MechDeath)
+                {
+                    nativeMechDeathEffects[go.GetInstanceID()] = frame;
+                    explosionObserved++;
                 }
                 else explosionObserved++;
                 QueueEnemyExplosionVisual(frame);
@@ -220,8 +259,12 @@ namespace EtgMultiplayer
             try
             {
                 EnemyExplosionWire.Frame start;
-                if (!plugin.nativeExplosionWarnings.TryGetValue(instance.GetInstanceID(), out start)) return;
-                plugin.nativeExplosionWarnings.Remove(instance.GetInstanceID());
+                int instanceId = instance.GetInstanceID();
+                if (plugin.nativeExplosionWarnings.TryGetValue(instanceId, out start))
+                    plugin.nativeExplosionWarnings.Remove(instanceId);
+                else if (plugin.nativeMechDeathEffects.TryGetValue(instanceId, out start))
+                    plugin.nativeMechDeathEffects.Remove(instanceId);
+                else return;
                 if (++plugin.explosionSequence == 0) ++plugin.explosionSequence;
                 uint now = unchecked((uint)Environment.TickCount);
                 plugin.QueueEnemyExplosionVisual(new EnemyExplosionWire.Frame {
