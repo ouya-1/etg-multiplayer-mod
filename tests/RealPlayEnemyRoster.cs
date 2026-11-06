@@ -406,6 +406,7 @@ public sealed partial class RealPlayProbe
             // 本端 PrimaryPlayer，客机那具是**无 AI 副本**（`src/EtgMultiplayerMod.cs:3062-3064`），
             // 永远不会开枪。所以挨打的只能是主机玩家，客机只负责读自己这边的烟。
             bool rageMode = EnemyRosterOptionFlag(options[i], "rage");
+            rageHideSeconds = EnemyRosterOptionFloat(options[i], "ragehide", 0f, 0f, 60f);
             bool rageApplied = false, rageHidden = false;
             float? rageFirstSeen = null;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
@@ -490,7 +491,14 @@ public sealed partial class RealPlayProbe
                         EnemyRosterRageHide(combatPlayer);
                         rageHidden = true;
                     }
-                    if (rageApplied) EnemyRosterRageSample(rageHidden ? "hidden" : "visible");
+                    // 相位标签：`ragehide` 让 662 短于 Rage 时，662 自己会在 `HandleDuration` 末尾
+                    // 把 `IsVisible` 设回 true（`decompiled/CheeseWheelItem.cs:83`）——恢复是原生做的，
+                    // 夹具只按**玩家真实 IsVisible** 打标签，不自己写。
+                    string ragePhase = !rageApplied ? "pre"
+                        : !rageHidden ? "visible"
+                        : (combatPlayer != null && combatPlayer.IsVisible) ? "restored"
+                        : "hidden";
+                    if (rageApplied) EnemyRosterRageSample(ragePhase);
                 }
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
@@ -2807,11 +2815,36 @@ public sealed partial class RealPlayProbe
             // 原生入口就是 `PlayerItem.Pickup(player)`（`decompiled/PlayerController.cs:2449` 的同一调用）。
             PlayerItem active = item as PlayerItem;
             if (active == null) { Log("ROSTER-RAGE-HIDE skipped=not-playeritem"); return; }
+            // R1 还有一条「**恢复不补隐藏时间**」：662 原生 `duration` 是 10 秒
+            //（`decompiled/CheeseWheelItem.cs:7`），而 Rage 只有 3 秒
+            //（`decompiled/RagePassiveItem.cs:6`）——按原值跑的话，等恢复时 Rage 早结束了，
+            // 看不到"恢复后还该发"的那一段。这里把**这一份**的 `duration` 调短，
+            // 让恢复落在 Rage 到期之前；`HandleDuration` 的 `while (m_activeElapsed < m_activeDuration)`
+            // 用的就是这个字段，夹具不写 `IsVisible`。
             active.Pickup(player);
+            // **`Pickup` 会换对象**：prefab 上没有 `DebrisObject` 时它走
+            // `Instantiate(base.gameObject)` 那条（`decompiled/PlayerItem.cs:566-574`），
+            // 真正装上的是**副本**。所以 `duration` 必须在 `Pickup` 之后改在**手上那一份**上，
+            // 改 prefab 是白改（2026-11-06 `rage495-r14` 就是这么没生效的：隐藏跑满 10 秒）。
+            CheeseWheelItem wheel = null;
+            if (player.activeItems != null)
+                for (int a = 0; a < player.activeItems.Count; a++)
+                {
+                    PlayerItem held = player.activeItems[a];
+                    if (held == null || held.PickupObjectId != 662) continue;
+                    wheel = held as CheeseWheelItem;
+                    if (wheel != null) break;
+                }
+            if (wheel != null && rageHideSeconds > 0f) wheel.duration = rageHideSeconds;
+            Log("ROSTER-RAGE-HIDE-CFG wheel=" + (wheel != null ? 1 : 0)
+                + " want=" + rageHideSeconds.ToString("0.00", CultureInfo.InvariantCulture)
+                + " duration=" + (wheel != null
+                    ? wheel.duration.ToString("0.00", CultureInfo.InvariantCulture) : "-"));
             // 放进背包还不算用；`PlayerItem.Use`（`:292`）才是玩家按键走的那条，
             // 它内部 `DoEffect`（`:329`）→ `CheeseWheelItem.DoEffect` → `user.IsVisible = false`。
+            PlayerItem useTarget = wheel != null ? (PlayerItem)wheel : active;
             float destroyTime;
-            active.Use(player, out destroyTime);
+            useTarget.Use(player, out destroyTime);
             Log("ROSTER-RAGE-HIDE item=" + item.name + " id=" + item.PickupObjectId
                 + " visible=" + (player.IsVisible ? 1 : 0) + " tc=" + EnemyRosterClock());
         }
@@ -2825,6 +2858,9 @@ public sealed partial class RealPlayProbe
     // `meterBursts` 混了红火与黑烟，所以真正的判据是**隐藏前后黑烟余数还累不累**：
     // visible 期间 `state.rage` 会持续被扣到 <1，隐藏后不再增长。
     private readonly Dictionary<string, string> rageLogged = new Dictionary<string, string>();
+    // `ragehide=秒`：把这一窗 662 的 `CheeseWheelItem.duration` 调成该值，
+    // 好让恢复落在 Rage 3 秒到期之前（R1 的「恢复不补隐藏时间」需要这段）。
+    private float rageHideSeconds;
 
     private static void MeterRage(List<string> parts, int slot, object state)
     {

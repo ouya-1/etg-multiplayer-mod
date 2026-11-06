@@ -186,6 +186,45 @@ tc=370938703  present=0  bursts=40   ← 相隔 16ms，之后不再增长
 烟停在产品把 `visible` 压到 0 的**同一个采样边界**上，之后整段 Rage 剩余时间零新增。
 这就是本票要保护的「最终可见性门」，不是靠 Rage 自己到期。
 
+## 六、`rage495-r16`：R1 的另一半「恢复不补隐藏时间」
+
+`r13` 只验了「隐藏→停」，**没有恢复**。R1 还有一条「恢复不补隐藏时间」——
+这是补的那一次。
+
+夹具加了 `ragehide=秒`：把 **662 那一份的** `CheeseWheelItem.duration`
+（`decompiled/CheeseWheelItem.cs:7`，默认 10 秒）调成 1.6 秒，让原生
+`HandleDuration` 末尾的 `user.IsVisible = true`（`:83`）落在 Rage 3 秒到期之前。
+夹具不写 `IsVisible`，恢复完全由原生做。
+
+**第一版改错了对象**：`GetById(662)` 拿的是 prefab，而 `PlayerItem.Pickup` 在没有
+`DebrisObject` 时走 `Instantiate(base.gameObject)`（`decompiled/PlayerItem.cs:566-574`），
+真正装上的是**副本**。`rage495-r14`/`r15` 里 `duration=1.60` 设上了却没生效，
+隐藏跑满 10 秒、`phase=restored` 一次没出现。改成 `Pickup` 之后从
+`player.activeItems` 里取 662 那一份再设，`r16` 才恢复出来。
+
+两端读数（同一 `Environment.TickCount`）：
+
+```
+主机 A  tc=375288468  raged=1                      ← Rage 触发
+        tc=375289078  ROSTER-RAGE-HIDE visible=0    ← 真实 662（duration=1.6s）
+        tc=375290687  phase=restored visible=1      ← 原生自己恢复
+        tc=375293562  raged=0 mt=-----              ← Rage 自然到期
+客机 B  tc=375288468  present=s0=1  bursts=0    rage=0.2901
+        tc=375289484  present=s0=0  bursts=40   rage=0.1648   ← 隐藏，烟停
+        tc=375290703  present=s0=1  bursts=40   rage=0.5425   ← 恢复
+        tc=375293562  present=s0=1  bursts=154  rage=-        ← 到期
+```
+
+**「不补」的判据是余数**：
+
+- 隐藏持续 **1219 ms**（`375289484`→`375290703`）。
+- 如果隐藏期间还在累加，`rage` 余数应涨 `1.219 × 40 ≈ 48.8`；
+  实测只从 `0.1648` 涨到 `0.5425`，**涨了 0.378**（约 9 ms 的量）——说明隐藏期间
+  `EmitRageSparks` 一次没被调用，余数没有累积。
+- 恢复后 `bursts` 从 40 正常涨到 154，114 次 / 2.86 秒 ≈ **40/秒**，正是原生速率。
+
+隐藏期间 `bursts` 冻在 40 一条没多发，恢复后也没出现补偿性爆发。
+
 ## 六·补、窗口结论
 
 `rage495-r13`，`result.json`：`status=PASS`、`failure=""`、`launched=2`、`executionError=null`。
