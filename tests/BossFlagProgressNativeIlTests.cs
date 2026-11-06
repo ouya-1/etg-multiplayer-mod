@@ -62,7 +62,7 @@ internal static class BossFlagProgressNativeIlTests
             TypeDefinition plugin = candidate.MainModule.GetType("EtgMultiplayer.EtgMultiplayerPlugin");
             Instruction[] wrapper = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             int originalWrite = Array.FindIndex(wrapper, instruction => Calls(instruction, "GameStatsManager", "SetFlag"));
-            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "SendWorldPacket"));
+            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "PublishBossFlagProgress"));
             Check(originalWrite >= 0 && send > originalWrite
                 && wrapper.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 1,
                 "candidate-wrapper-keeps-one-original-flag-write-before-publishing");
@@ -96,8 +96,8 @@ internal static class BossFlagProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 180
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.180.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 219
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.219.0",
                 "candidate-revision-and-version-match");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);

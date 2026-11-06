@@ -22,10 +22,11 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $Out 'BossFlagProgressTests.exe'
     $arguments = @('/nologo', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
+        '/main:BossFlagProgressTests',
         "/reference:$(Join-Path $Out '0Harmony.dll')", "/out:$executable",
         (Join-Path $Source 'EtgMultiplayerBossFlagProgress.cs'), (Join-Path $Source 'EtgMultiplayerProtocol.cs'),
         (Join-Path $Source 'EtgMultiplayerTransportPolicy.cs'), (Join-Path $Source 'EtgMultiplayerReliableStream.cs'),
-        (Join-Path $PSScriptRoot 'BossFlagProgressTests.cs'))
+        (Join-Path $PSScriptRoot 'BossFlagProgressTests.cs'), (Join-Path $PSScriptRoot 'HellClearProgressTests.cs'))
     $result.compileCommand = @($compiler) + $arguments
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE

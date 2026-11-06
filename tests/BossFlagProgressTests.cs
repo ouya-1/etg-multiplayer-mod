@@ -320,7 +320,7 @@ internal static class BossFlagProgressTests
         byte[] bad = (byte[])valid.Clone(); bad[7] = 179;
         Check(!EtgMultiplayerPlugin.Valid(bad), "prior-revision-event-rejected");
         bad = (byte[])valid.Clone(); bad[5] = 1;
-        Check(!EtgMultiplayerPlugin.Valid(bad), "nonzero-header-slot-rejected");
+        Check(!EtgMultiplayerPlugin.Valid(bad), "world-flag-under-personal-kind-rejected");
         bad = (byte[])valid.Clone(); bad[6] = 1;
         Check(!EtgMultiplayerPlugin.Valid(bad), "nonzero-header-kind-rejected");
         bad = (byte[])valid.Clone(); Array.Clear(bad, 8, 4);
@@ -333,7 +333,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 180, "candidate-protocol-is-180");
+        Check(WireProtocol.Revision == 219, "candidate-protocol-is-219");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");

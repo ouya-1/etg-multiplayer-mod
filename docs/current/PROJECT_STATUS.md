@@ -28,7 +28,7 @@
 - A至少46/C45裁定及D有限候选保，非全成就/stat穷举；[A专题](content-ownership-a-20261105.md)。B01–B47实际47行/词汇无空白不代功能率，完整矩阵#554，过去/Clockhair与恢复纯机制不猜授。
 - #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
 - #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
-- #661当前1/4：必要父#504/PR644拒client原终体writer，原Clockhair后1100给本人sessionCharacter，不盲叠main旧链。三源E9 kind0原22世界旗/1仅1100、共用观众/ACK/dedup、219避PR477218。新r1 CLR64/0、六普通FAIL负控、IL24/0/full393源仅离线，draft未建；Super两旗/+10/Past另票，[范围](issue661-personal-hell-clear-20261107.md)。
+- #661/PR663实际draft2/4（+2）仅STATIC/OFFLINE：父#504/PR644拒client原终体writer，原Clockhair后1100给本人session角色，不盲叠main旧链。E9原22world/1仅1100、共用观众/ACK/dedup、219；新CLR64/0、六普通FAIL负控、IL24/0/full393源仅离线。Super/Past另票，新副本清理策略拒绝未删不重试；[范围](issue661-personal-hell-clear-20261107.md)。
 - 所读30bundle55515直接零匹配不免本人原账，动态缺证；Super六旗门不改，Blockner10601不替10210。全部持久化未验证，需实机先备份存档；未WINDOW，旧违规/失败/拒删不洗绿或续删。655含tracked local/哈希清理入口BLOCKED，661稀疏树无local/.codegraph。
 
 ## 整体仍需验收

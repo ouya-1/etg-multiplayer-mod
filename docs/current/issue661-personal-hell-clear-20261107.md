@@ -1,6 +1,6 @@
 # #661：本人角色 Bullet Hell 终清
 
-更新：2026-11-07。关联 [#661](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/661)、#554 B30、#615；本轮仅B内容归属。当前 **1/4（本轮 +1）** 仅独立STATIC，实际draft尚未创建。
+更新：2026-11-07。关联 [#661](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/661)、#554 B30、#615；本轮仅B内容归属。当前 **2/4（本轮 +2）** 仅STATIC/OFFLINE；[实际draft PR663](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/663)保持open未合。
 
 ## 裁定与事实
 
@@ -38,11 +38,16 @@ Dirac严格无工具、只给定原来源及当前三源差异：栈/重载、�
 - Plan开始04:18:06、full开始04:19:44，各freshmain0/EtG0/csc0。Plan exit0/ok、393源/63PNG/18引用只输入；full exit0/ok、0错误73既有warning、compiler自然EXITED/drained，唯一DLL未部署。
 - CLR开始04:21:22，正控实际64/0、compile0/test0。六负控均64项、compile0/test1且普通FAIL：去hook11、去本人消费11、抄host角色5、重复副作用7、错kind14、去binding4；缺消费负控没有被预造模型洗绿。
 - CLR脚本原outerexit1来自最后指定负控遗留LASTEXITCODE，原result状态PASS不改；只在runner末尾补成功`exit 0`，不重跑已结束窗口，新增退出行尚未运行。产品/测试判据未改。
+- 父测试在本候选仅做直接兼容：旧runner显式选BossFlagProgressTests.Main并编入新角色stubs，版本期望219、kind1/world错配命名和原写后共用publisher调用改为当前合同；原#504冻结提交/52及17结果不改。当前父suite未重新执行，不声称通过；新64/24原结果不重跑。
 - 只读IL开始04:21:41，实际24/0、compile/checker exit0；唯一原012e/原栈/重载、PR644来源、两producer/本人消费/dispatch/reset/219已核。不据指令存在冒Clockhair时序或Unity运行通过。
 - 新Cecil仅读真实原Module/0Harmony及新候选，不执行原iterator/GSM/Save/平台writer，不复制玩家档。静审与独立命令执行分离；每段freshmain0/EtG0/csc0，busy只读。
 
-S2还包括实际开放draft回读，尚未勾。真实Unity/Harmony、双端/四人、账号binding/Clockhair时序、原保存与退出恢复均**未验证，需实机并先备份存档**；本会话不执行。未用WINDOW，N/T与采样依据不适用。
+S2包括实际draft回读已齐：04:25:56暂存、04:25:58提交、04:26:32正常topic push各freshmain0/EtG0；十本票明确路径及两父待推commits逐个安全检查，主题tip一致。04:27:18创建PR663并回读open/draft/unmerged/base main、27依赖路径、三源219与必要644前置。主线未推改，父PR仍open。S1/S2有限勾2/4，N1/N2未执行。
+
+真实Unity/Harmony、双端/四人、账号binding/Clockhair时序、原保存与退出恢复均**未验证，需实机并先备份存档**；本会话不执行。未用WINDOW，N/T与采样依据不适用。
 
 ## 清理与旧边界
 
-本轮结束只在核绝对路径/祖先reparse/owner/消费者后清本轮副本，最小结果与唯一候选保留；当前尚未清。旧TEMP拒删/未知tmp与655含local的哈希入口BLOCKED不触碰或续删。旧失败/违规不重写，不重跑#504/634/655及五模式已结束窗口；A–D整体未完成，B47矩阵规模不是功能率。
+四新TEMP根已只读核绝对路径/owner本人/reparse后代0/活跃消费者0，拟退役CLR七case的EXE/四工具DLL/generated source副本与IL EXE/Cecil，仅保原JSON/log和唯一full候选。实际删除命令在CreateProcess前被工具策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**：未执行、未删除、不换shell/脚本、不搬移或重试，未清副本与证据保留待合法入口。清理阻断不改产品判定，不写清理通过。
+
+旧TEMP拒删/未知tmp与655含local的哈希入口BLOCKED完全未触碰或续删。本人661稀疏树不含local，待短文档主题同步后可正常移除clean worktree；不能用该操作绕TEMP拒删。旧失败/违规不重写，不重跑#504/634/655及五模式已结束窗口；A–D整体未完成，B47矩阵规模不是功能率。
