@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -77,6 +78,12 @@ namespace UnityEngine
             foreach (Transform t in transform.children) t.gameObject.Collect<T>(found);
         }
         public T GetComponentInChildren<T>() where T : class { return GetComponentInChildren<T>(false); }
+        public T GetComponent<T>() where T : class
+        {
+            foreach (Component component in components)
+                if (component is T) return component as T;
+            return null;
+        }
         public T GetComponentInChildren<T>(bool includeInactive) where T : class
         {
             List<T> found = new List<T>();
@@ -121,6 +128,7 @@ namespace UnityEngine
     {
         public GameObject gameObject;
         public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
         public virtual Component CloneFor(GameObject owner) { Component c = (Component)MemberwiseClone(); c.gameObject = owner; return c; }
         public T GetComponentInChildren<T>() where T : class { return GetComponentInChildren<T>(false); }
         public T GetComponentInChildren<T>(bool includeInactive) where T : class
@@ -198,7 +206,16 @@ public class ExplosionDebrisLauncher : UnityEngine.MonoBehaviour
     public void Launch(Vector2 normal) { launches++; lastNormal = normal; lastHadNormal = true; }
 }
 public class SpeculativeRigidbody : UnityEngine.MonoBehaviour { }
-public class AIActor : UnityEngine.MonoBehaviour { }
+public class AIActor : UnityEngine.MonoBehaviour
+{
+    public string EnemyGuid;
+    public Dungeonator.RoomHandler ParentRoom;
+}
+public class MetalGearRatDeathController : UnityEngine.MonoBehaviour
+{
+    public List<GameObject> explosionVfx = new List<GameObject>();
+    public AIActor aiActor;
+}
 public static class EnemyDatabase
 {
     public static readonly Dictionary<string, AIActor> Loaded = new Dictionary<string, AIActor>();
@@ -231,7 +248,13 @@ namespace Dungeonator
 }
 
 public class tk2dSpriteAnimationClip { public object[] frames = new object[0]; public float fps = 30f; }
-public class tk2dBaseSprite : UnityEngine.MonoBehaviour { public float HeightOffGround; public int depthUpdates; public void UpdateZDepth() { depthUpdates++; } }
+public class tk2dBaseSprite : UnityEngine.MonoBehaviour
+{
+    public float HeightOffGround;
+    public bool automaticallyManagesDepth = true;
+    public int depthUpdates;
+    public void UpdateZDepth() { depthUpdates++; }
+}
 public class tk2dSpriteAnimator : UnityEngine.MonoBehaviour
 {
     public tk2dSpriteAnimationClip DefaultClip;
@@ -293,6 +316,21 @@ namespace EtgMultiplayer
         private static tk2dSpriteAnimator AnimatorOf(GameObject go) { return go.GetComponentInChildren<tk2dSpriteAnimator>(); }
         private static tk2dBaseSprite SpriteOf(GameObject go) { return go.GetComponentInChildren<tk2dBaseSprite>(); }
         private static ExplosionDebrisLauncher LauncherOf(GameObject go) { return go.GetComponentInChildren<ExplosionDebrisLauncher>(); }
+
+        private static IEnumerator MechExplosions(MetalGearRatDeathController mech, int count)
+        {
+            for (int index = 0; index < count; index++)
+            {
+                GameObject prefab = mech.explosionVfx[index % mech.explosionVfx.Count];
+                GameObject instance = UnityEngine.Object.Instantiate(prefab,
+                    new Vector3(10f + index, 15f, 14.2f), Quaternion.Euler(0f, 0f, 0f), null);
+                NativeExplosionSpawnPostfix(prefab, instance);
+                SpriteOf(instance).HeightOffGround = 0.8f;
+                mechInstances.Add(instance);
+                yield return null;
+            }
+        }
+        private static readonly List<GameObject> mechInstances = new List<GameObject>();
 
         private static void Main()
         {
@@ -450,6 +488,62 @@ namespace EtgMultiplayer
             Check(client.explosionViews.Count == 2, "end destroyed exactly the retired view");
             ExplosionView survivor;
             Check(client.explosionViews.TryGetValue(blastFrame.Sequence, out survivor), "the other live view is untouched");
+
+            Guid mechGuid = new Guid("4d164ba3f62648809a4a82c90fc22cae");
+            AIActor mechActor = actorObject.Add(new AIActor { EnemyGuid = mechGuid.ToString("N"),
+                ParentRoom = new Dungeonator.RoomHandler { area = new RoomArea { basePosition = new IntVector2(4, 5) } } });
+            MetalGearRatDeathController mech = actorObject.Add(new MetalGearRatDeathController { aiActor = mechActor });
+            mech.explosionVfx.Add(blastPrefab);
+            mech.explosionVfx.Add(defaultPrefab);
+            EnemyDatabase.Loaded[mechGuid.ToString("N")] = mechActor;
+            Switch(host);
+            IEnumerator explosions = MechExplosions(mech, 30);
+            NativeExplosionScope previousScope = nativeExplosionScope;
+            NativeMechDeathExplosionsPostfix(mech, ref explosions);
+            int firstMechPacket = host.broadcast.Count;
+            while (explosions.MoveNext())
+                Check(nativeExplosionScope == previousScope, "mech coroutine restores outer scope after each native resume");
+            Check(host.broadcast.Count - firstMechPacket == 30, "all thirty actual mech spawns emitted individually");
+            Check(host.nativeMechDeathEffects.Count == 30 && host.nativeExplosionWarnings.Count == 0,
+                "finite mech effects tracked separately from warning fuses");
+            for (int index = 0; index < 30; index++)
+            {
+                EnemyExplosionWire.Frame observed;
+                Check(EnemyExplosionWire.TryRead(host.broadcast[firstMechPacket + index], host.ProtocolRevision, out observed),
+                    "mech death record roundtrip");
+                Check(observed.Kind == EnemyExplosionWire.MechDeath && observed.Component == index % 2
+                    && Near(observed.X, 10f + index) && Near(observed.Height, 0.8f) && Near(observed.Z, 14.2f),
+                    "mech actual resource index position and post-spawn height preserved");
+            }
+            Switch(client);
+            EnemyExplosionWire.Frame mechFrame;
+            Check(EnemyExplosionWire.TryRead(host.broadcast[firstMechPacket], host.ProtocolRevision, out mechFrame),
+                "mech first record decoded");
+            client.HandleEnemyExplosionVisual(host.broadcast[firstMechPacket]);
+            ExplosionView mechView = client.explosionViews[mechFrame.Sequence];
+            tk2dBaseSprite mechSprite = SpriteOf(mechView.owned[0]);
+            Check(!mechView.soundPending && LauncherOf(mechView.owned[0]).launches == 0,
+                "direct mech VFX does not invent Exploder sound or debris-launch side effects");
+            Check(!mechSprite.automaticallyManagesDepth && Near(mechSprite.transform.position.z, mechFrame.Z)
+                && Near(mechSprite.HeightOffGround, 0.8f), "mech attachment depth survives early actor retirement");
+            int views = client.explosionViews.Count;
+            client.HandleEnemyExplosionVisual(host.broadcast[firstMechPacket]);
+            Check(client.explosionViews.Count == views, "duplicate mech death observation does not replay");
+            Switch(host);
+            NativeExplosionDespawnPrefix(mechInstances[0]);
+            Check(host.nativeMechDeathEffects.Count == 29, "actual mech despawn releases its own identity");
+            EnemyExplosionWire.Frame mechEnd;
+            Check(EnemyExplosionWire.TryRead(host.broadcast[host.broadcast.Count - 1], host.ProtocolRevision, out mechEnd)
+                && mechEnd.Kind == EnemyExplosionWire.End && mechEnd.Target == mechFrame.Sequence,
+                "actual mech despawn targets the observed finite effect");
+            Switch(client);
+            client.HandleEnemyExplosionVisual(host.broadcast[host.broadcast.Count - 1]);
+            Check(!client.explosionViews.ContainsKey(mechFrame.Sequence) && client.explosionViews.Count == views - 1,
+                "mech end removes only its own view before fallback expiry");
+            IEnumerator clientExplosions = MechExplosions(mech, 1);
+            IEnumerator clientOriginal = clientExplosions;
+            NativeMechDeathExplosionsPostfix(mech, ref clientExplosions);
+            Check(object.ReferenceEquals(clientExplosions, clientOriginal), "client coroutine is not observed as authority");
 
             Console.WriteLine("PASS checks=" + checks);
         }

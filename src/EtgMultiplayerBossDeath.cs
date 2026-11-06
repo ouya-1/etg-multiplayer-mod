@@ -168,11 +168,10 @@ namespace EtgMultiplayer
                 }
 
                 // #95 N4 鼠王机甲：原生 `OnBossDeath`（`decompiled/MetalGearRatDeathController.cs:34-40`）
-                // 只有三件事——播 `death` 剪辑、`PlayVfx("death")`、起 10 次爆炸；
+                // 播 `death`、`PlayVfx("death")` 并并行启动爆炸与后继导演。
                 // 真正会毁掉客机的是随后的 `OnDeathCR`（`:60-126`）：`WarpToPoint` 传送全部玩家、
                 // `TransformToDestroyedRoom` 改房间、`Instantiate(PunchoutMinigamePrefab)` 起拳击。
-                // 所以客机只重放前三件，权威写一律不执行。`PlayVfx("death")` 走既有具名 VFX 通道
-                // （MGR 不在 `EnemyVfxExcluded` 里），不在本端重复造一份。
+                // 客机只重放身体；具名震屏走 0xD1，直接生成的爆炸走 0xB5，不重复造。
                 if (controller.GetType().Name == "MetalGearRatDeathController")
                 {
                     StartCoroutine(ReplayMechDeathShowRoutine(actor, token));
@@ -502,11 +501,11 @@ namespace EtgMultiplayer
         }
 
         // #95 N4：鼠王机甲死亡演出。
-        // 原版 `OnBossDeath`（`decompiled/MetalGearRatDeathController.cs:34-40`）只有三件事：
-        //   `PlayUntilCancelled("death")`、`PlayVfx("death")`、起 10 次爆炸（`:42-58`）。
+        // 原版 `OnBossDeath`（`decompiled/MetalGearRatDeathController.cs:34-40`）启动身体与两条协程：
+        //   `PlayUntilCancelled("death")`、`PlayVfx("death")`、并行起爆炸与后继导演。
         // 客机只重放第一件——`PlayVfx("death")` 已经由既有具名 VFX 通道（0xD1）带过来，
-        // 爆炸粒子同理（`death` 这个名字在 MGR prefab 的 `AIAnimator.OtherVFX` 里，
-        // 不在 `EnemyVfxExcluded` 排除表），这里再造一份就是双播。
+        // 实际 prefab 的 OtherVFX 为空；30 次直接爆炸由原生协程观察后走 0xB5，
+        // 不在这里重新随机生成。
         // 死亡剪辑长度由资源决定，按 `CurrentClipLength` 等它播完再交还退休台账，
         // 与鼠王/Meduzi 同一条「播完再退休」的形状。
         private IEnumerator ReplayMechDeathShowRoutine(AIActor actor, int token)
@@ -536,10 +535,8 @@ namespace EtgMultiplayer
             catch (Exception) { }
             LogBoth("mech client death show: token=" + token + " deathStarted=" + (started ? 1 : 0)
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
-            // 原版播完 `death` 之后还要走 `OnDeathCR` 的 2s + 3s + 0.75s 才销毁本体
-            // （`:68`/`:73`/`:76`），那段里的传送/房间/拳击是权威写，客机不执行；
-            // 但这段时间主角仍在原地看着尸体，提前一秒收掉会看得见。所以按剪辑长度等满，
-            // 上限用既有 `BossShowDeadlineSeconds` 兜底。
+            // OnDeathCR 与剪辑并行，完整尾段仍未重放；这里仅保持既有剪辑退休，
+            // 直接爆炸已独立承载，不依赖这具客机身体的生命周期。
             float holdUntil = Time.unscaledTime + Mathf.Clamp(clipLength, 0f, BossShowDeadlineSeconds);
             while (actor != null && actor.gameObject != null && Time.unscaledTime < holdUntil) yield return null;
             LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)

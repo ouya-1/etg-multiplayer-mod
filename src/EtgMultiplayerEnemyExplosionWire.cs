@@ -8,7 +8,7 @@ namespace EtgMultiplayer
     public static class EnemyExplosionWire
     {
         public const byte Message = 0xB5;
-        public const byte Pulse = 0, Blast = 1, ChainBlast = 2, Warning = 3, End = 4;
+        public const byte Pulse = 0, Blast = 1, ChainBlast = 2, Warning = 3, End = 4, MechDeath = 5;
         public const int Size = 96, Window = 2048;
         public const uint MaxAgeMs = 800;
         public sealed class Frame
@@ -26,7 +26,7 @@ namespace EtgMultiplayer
         { return !float.IsNaN(x) && !float.IsInfinity(x) && Math.Abs(x) <= bound; }
         public static bool ValidFrame(Frame f)
         {
-            return f != null && f.Kind <= End && (f.Kind == Pulse ? f.Sequence == 0 : f.Sequence != 0)
+            return f != null && f.Kind <= MechDeath && (f.Kind == Pulse ? f.Sequence == 0 : f.Sequence != 0)
                 && (f.Kind == Pulse || f.Enemy != Guid.Empty) && f.Component < 256
                 && (f.Kind == End ? f.Target != 0 : f.Target == 0)
                 && (!f.DefaultEffect || f.Kind == Blast || f.Kind == ChainBlast)
