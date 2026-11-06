@@ -169,3 +169,5 @@ SkipVfx 的资产锚点：GameObject `8533748145009161175` / AIActor `8105028235
 现役 RealPlay runner 仍在 `tests/run_real_play_probe.ps1:1214` / `:1232` 现场编译 probe/patcher，不提供预编译输入；房间/恢复旧入口要求 retained manifest/旧身份校验，不能作为本票受限构建的替代。此项是启动入口适配缺口，不是启动授权缺失。所用 #414 修正 review builder 可 `RetainCandidate` 到 TEMP；不能把 main 的旧 local-retain 行为当成该工具的实际行为。没有编写替代启动器、修改他人夹具或运行旧入口。
 
 本次只完成许可、协调与启动脚本静态预检，没有新编译/checker/原生结果，不增加勾选。正确 scaled 剩余相位与事件时刻几何仍缺来源，允许启动不使0x13/0xBF自动携带它们；S2 BLOCKED保留。没有 WINDOW 判定或样本，不填N/T、不把旧FAIL/BLOCKED改PASS。取得无干扰空档和合规入口后，最先原生建议非 instant 单房波次≥5只 FullVfx，比较STRICT同事件的开始、LowerCenter、余时长、两声和appear，再测暂停与迟到/重连；不把启动成功当修复完成。
+
+本次自有工作树和API载荷已做只读清理预检，结束命令在创建进程前被策略拒绝，整条未执行；`etgm-513-reticle` 与本轮 TEMP API JSON 仍在。记 `BLOCKED_BY_POLICY`，不重试、不拆命令或换删除方式绕过，不声称已移除或只留最小证据。此前 TEMP 清理拒绝也未重试；残留不作为永久保留理由或验收证据。
