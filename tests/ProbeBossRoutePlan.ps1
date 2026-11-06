@@ -170,6 +170,10 @@ $script:BossSeedRoomBaselines = @{
     '2:3:fresh' = [pscustomobject]@{ room='BeholsterRoom_AG&D_04'; dungeonSha='52C6F13C'; saveMode='fresh'; source='build/generation-probe-20261025-101217-389-f9ca07/seed-room.tsv' }
     '1:892756900:unlocked' = [pscustomobject]@{ room='GatlingGullRoom05'; dungeonSha='F0596608'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
     '2:892748981:unlocked' = [pscustomobject]@{ room='MeduziRoom01'; dungeonSha='27659FC7'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
+    # 正式存档口径（unlocked）：窗口用的就是这份 SlotA.save，fresh 探针的映射不能用。
+    '4:7:unlocked' = [pscustomobject]@{ room='DemonWallRoom01'; dungeonSha='7F5CA19F'; saveMode='unlocked'; source='build/generation-probe-20261107-024604-875-4ba6a2/seed-room.tsv' }
+    '4:17:unlocked' = [pscustomobject]@{ room='DemonWallRoom01'; dungeonSha='AD2840A2'; saveMode='unlocked'; source='build/generation-probe-20261107-024604-875-4ba6a2/seed-room.tsv' }
+    '4:23:unlocked' = [pscustomobject]@{ room='DemonWallRoom01'; dungeonSha='8B1EC5E0'; saveMode='unlocked'; source='build/generation-probe-20261107-024604-875-4ba6a2/seed-room.tsv' }
     '4:10:fresh' = [pscustomobject]@{ room='HighPriestRoom01'; dungeonSha='6BFBF703'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
     '4:10:unlocked' = [pscustomobject]@{ room='HighPriestRoom01'; dungeonSha='9C8F5B5E'; saveMode='unlocked'; source='build/generation-probe-20261025-090711-467-2ae506/seed-room.tsv' }
     '5:861003981:fresh' = [pscustomobject]@{ room='DraGunRoom01'; dungeonSha='848BD13E'; saveMode='fresh'; source='build/generation-probe-20261025-090606-810-3a02ed/seed-room.tsv' }
