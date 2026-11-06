@@ -516,7 +516,9 @@ public sealed partial class RealPlayProbe
                     if (luteCompanion != null && luteCompanion.gameObject != null)
                         UnityEngine.Object.Destroy(luteCompanion.gameObject);
                 }
-                if (luteMode) EnemyRosterLuteSample(actor, i);
+                // 轮换窗口（`luteclient`）主机不持琴，但**要读产品建出来的客机代理**，
+                // 所以采样条件不能只看 `luteMode`。
+                if (luteMode || luteClientMode) EnemyRosterLuteSample(actor, i);
                 // 驻留结束时松开扳机，让原生自己把头顶标拆掉（`m_hasLuteBuff` 那条 else-if）。
                 // `luteretire` 窗口**不松扳机**：R2 要的是「标还亮着的时候同伴根没了」，
                 // 若按常规在 75% 松手，等到 85% 销毁时标早被原生那条 else-if 收掉了，
@@ -2819,7 +2821,7 @@ public sealed partial class RealPlayProbe
         }
         Gun held = luteOwner.inventory.AddGunToInventory(lute, true);
         Log("ROSTER-LUTE-BEGIN idx=" + index + " guid=" + guid
-            + " dog=" + actor.name
+            + " dog=" + (actor != null ? actor.name : dogObject.name)
             + " gun=" + (held == null ? -1 : held.PickupObjectId) + " name=" + (held == null ? "-" : held.name)
             + " isLute=" + (luteOwner.CurrentGun != null && luteOwner.CurrentGun.IsLuteCompanionBuff ? 1 : 0)
             + " companionOwner=" + (EnemyRosterCompanionOwner(companion) == luteOwner ? 1 : 0)
@@ -2904,9 +2906,11 @@ public sealed partial class RealPlayProbe
                 Log("ROSTER-LUTE-SHOT role=" + role + " file=" + file + " tc=" + EnemyRosterClock());
             }
             string seen;
-            if (luteLogged.TryGetValue("host", out seen) && seen == state) return;
-            luteLogged["host"] = state;
-            Log("ROSTER-LUTE-VFX who=host idx=" + index + " state=" + state
+            if (luteLogged.TryGetValue(side, out seen) && seen == state) return;
+            luteLogged[side] = state;
+            // 标签按**本端角色**打，不写死：轮换窗口里这一端是观察端，写 `host` 会误导。
+            string side = (luteClientMode && role != "B") ? "host-observer" : "host";
+            Log("ROSTER-LUTE-VFX who=" + side + " idx=" + index + " state=" + state
                 + " dogAt=" + dogAt.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
                 + dogAt.y.ToString("0.00", CultureInfo.InvariantCulture)
                 + " gun=" + (combatPlayer == null || combatPlayer.CurrentGun == null
