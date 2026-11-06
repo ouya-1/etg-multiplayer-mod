@@ -189,35 +189,23 @@
     },
     "goopClearReachesClient": {
       "verdict": "CONFIRMED",
-      "evidence": "5786→1111；清理前多数对齐采样点差 18–21 格，双方平台在 3728"
+      "evidence": "窗 7 5786→1111；窗 8 同一 UTC 时刻（差 79 ms）5291→1375"
     },
     "goopClearsToZeroOnClient": {
       "verdict": "NOT_ESTABLISHED",
-      "evidence": "稳定残留 1111 达 36 秒；来源未定，见 residualGoopBelow"
+      "evidence": "窗 8 残留 1375 格，全部是蜡烛定义（candle=1375），此后 36 s 不变"
+    },
+    "residualGoopComposition": {
+      "verdict": "PARTIAL",
+      "evidence": "两端每拍 room==candle（0 行不等）；客机 goopLocalAuthorRejects=7838 证明其确实在本地改 Goop；产品注释（src/EtgMultiplayerGoop.cs:880-885）明写该变更只在下次快照清扫时移除。仍未分开两条路径：客机本地生成 vs 客机漏收清理"
     }
-  },
-  "residualGoopBelow": {
-    "value": 1111,
-    "candidateExplanations": [
-      {
-        "idea": "客机本地也生成 Goop，产品只抑制发布不抑制本地变更",
-        "support": "src/EtgMultiplayerGoop.cs:872-889 的 GoopPublishAllowed 只挡广播，注释明写 that mutation still happened locally；客机峰值 5786 高于主机 3728 与这一条相容",
-        "status": "unverified"
-      },
-      {
-        "idea": "清理半径差",
-        "support": "原生 DelayedClearGoopsInRadius(PrimaryPlayer.CenterPosition, 100f) 以玩家为圆心，两端玩家各自绕圈位置不同 ⇒ 各有 100 单位圈外的格子不被清",
-        "status": "unverified"
-      }
-    ],
-    "whyNotAProuncedDefect": "两条都需要本轮没取到的读数（客机本地 Goop 生成计数、按格集合求差）才能判定；按规则不写成产品缺陷"
   },
   "notEstablished": [
     "没有像素验收：未证明客机屏幕上画出的蜡烛与主机逐像素一致",
-    "客机 Goop 未清到 0；残留 1111 的来源未定",
+    "客机 Goop 未清到 0：窗 8 残留 1375 格（全为蜡烛定义）",
+    "未读到「下一次快照清扫有没有把 1375 格扫掉」，因此不能定论是本地生成还是漏收清理",
     "只跑了 Motion 档，负载档未跑",
-    "票面矩阵其余格子（N1/N2/N4 的粒子、材质、镜头、音频分格）未覆盖",
-    "客机本地是否另有 Goop 来源（A4 的独占前提）本轮只证到「客机不装 HighPriestChallengeModifier」"
+    "票面矩阵其余格子（N1/N2/N4 的粒子、材质、镜头、音频分格）未覆盖"
   ],
   "verification": {
     "kind": "independent-static",
@@ -308,11 +296,184 @@
       "status": "INCOMPLETE(native-presentation-not-implemented)",
       "transportPassed": true,
       "note": "主证据窗口；客机活到 189 s"
+    },
+    {
+      "id": "chp-native-8",
+      "status": "INCOMPLETE(native-presentation-not-implemented)",
+      "transportPassed": true,
+      "note": "按 Goop 定义分计 + 本地改 Goop 计数器；残留 1375 全为蜡烛定义"
+    },
+    {
+      "id": "chp-native-9",
+      "status": "INCOMPLETE(native-presentation-not-implemented)",
+      "transportPassed": true,
+      "note": "补快照清扫读数：msk=6624/msr=6624 而 cells=1262，产品记 dropped=1；残留成因推进到「清扫未达成终端状态」，同时更正此前基于本地秒的 11 s 误判"
     }
   ],
   "cleanup": {
-    "kept": "docs/current/issue119-challenge-highpriest-20261106.md 与本文",
-    "deleted": "chp-native-1..6 的完整运行目录（含 chp-native-6 的越界拒绝），只保留本文读数；chp-native-7 的日志目录同样在收尾时删除",
-    "followUp": "下一轮若要判定 4.4 的 1111 格残留，需补两条读数：客机本地 Goop 生成计数、按格集合求差"
+    "kept": "docs/current/issue119-challenge-highpriest-20261106.md、本 JSON、evidence-119/window7-*.txt、window8-*.txt、window9-B-goop.txt",
+    "deleted": "chp-native-1..9 的完整运行目录；只保留本文读数与最小行摘录",
+    "followUp": "若要把「遍历期间被改写」与「扫完后本地重生成」分开，需在 GoopNativeCollectCells 取键时刻打点，或读 1262 格的首次写入帧"
+  },
+  "primaryWindow2": {
+    "id": "chp-native-8",
+    "status": "INCOMPLETE(native-presentation-not-implemented)",
+    "transportPassed": true,
+    "purpose": "按 Goop 定义分别计数 + 读产品本地改 Goop 计数器，判定残留来源",
+    "gaugesAdded": [
+      "ChallengeHighPriestGoopInRoom(room, perDefinition:true, out candleCells) —— 逐 manager 按 goopDefinition.name 累加",
+      "ChallengeHighPriestLocalGoopRejects() —— 反射读 src 的私有 long goopLocalAuthorRejects"
+    ],
+    "authority": {
+      "modifierGoneFrame": 14895,
+      "mergoWeight": 1000.0,
+      "mergoCooldown": 25.0,
+      "mergoWeightFrame": 8167,
+      "candleSpawned": 12,
+      "candleMaxAlive": 10,
+      "candleVisibleFrames": 16964,
+      "darkEdges": 4,
+      "goopMax": 5881,
+      "goopAtGone": 0,
+      "goopAfterClear": 0,
+      "goopCandleCellsNow": 0,
+      "localRejects": 0,
+      "goopNow": 0
+    },
+    "client": {
+      "candleReplicas": 12,
+      "candleMaxAlive": 10,
+      "candleVisibleFrames": 15412,
+      "darkEdges": 4,
+      "goopMax": 5291,
+      "goopCandleCellsNow": 1375,
+      "localRejects": 7838,
+      "goopNow": 1375,
+      "clientBossGoneFrame": 11506
+    },
+    "roomEqualsCandleEverySample": {
+      "host": true,
+      "client": true,
+      "mismatchedRows": 0
+    },
+    "utcAnchor": {
+      "host": {
+        "localSeconds": 154.9,
+        "utc": "2026-11-06T16:30:31.2471480+00:00",
+        "method": "NotifyCurrentRoomEnemiesCleared",
+        "goopBefore": 3745,
+        "goopAfter": 0
+      },
+      "client": {
+        "localSeconds": 143.16,
+        "utc": "2026-11-06T16:30:31.3264194+00:00",
+        "method": "NotifyCurrentRoomEnemiesCleared",
+        "goopBefore": 5291,
+        "goopAfter": 1375
+      },
+      "deltaMs": 79
+    },
+    "frameAlignmentRejected": "按第一轮/最后一轮蜡烛与按时钟差三种折算给出互相矛盾的先后，故改用日志自带 UTC 时间戳对齐"
+  },
+  "primaryWindow3": {
+    "id": "chp-native-9",
+    "status": "INCOMPLETE(native-presentation-not-implemented)",
+    "transportPassed": true,
+    "purpose": "补快照清扫前后的 Goop 差值，定论客机残留成因",
+    "gaugesAdded": [
+      "ChallengeHighPriestGoopSweepRemoved() -> goopBaselineManifestSweepRemoved",
+      "ChallengeHighPriestGoopRemovedAccepted() -> goopBaselineAcceptedRemovedTotal",
+      "summary goop line: sweepRemoved= / removedAccepted="
+    ],
+    "authority": {
+      "modifierSeen": 1,
+      "modifierBoundBoss": true,
+      "modifierGoneFrame": 14464,
+      "mergoWeight": 1000.0,
+      "mergoCooldown": 25.0,
+      "mergoWeightFrame": 8142,
+      "candleSpawned": 12,
+      "candleMaxAlive": 6,
+      "candleVisibleFrames": 5382,
+      "darkEdges": 4,
+      "darkOnFrame": 10456,
+      "darkOffFrame": 11293,
+      "darkReenterFrame": 13374,
+      "goopMax": 7327,
+      "goopAtGone": 0,
+      "goopAfterClear": 0,
+      "goopCandleCellsNow": 0,
+      "localRejects": 0,
+      "sweepRemoved": 0,
+      "removedAccepted": 0,
+      "goopNow": 0
+    },
+    "client": {
+      "candleReplicas": 12,
+      "candleMaxAlive": 6,
+      "candleVisibleFrames": 4953,
+      "darkEdges": 4,
+      "darkOnFrame": 7493,
+      "darkOffFrame": 8212,
+      "darkReenterFrame": 10090,
+      "goopMax": 6624,
+      "goopCandleCellsNow": 1262,
+      "localRejects": 9655,
+      "sweepRemoved": 6624,
+      "removedAccepted": 0,
+      "goopNow": 1262
+    },
+    "clientGoopTimeline": [
+      {
+        "localSeconds": 139.88,
+        "frame": 11088,
+        "cells": 6624,
+        "note": "清扫前峰值"
+      },
+      {
+        "localSeconds": 140.91,
+        "frame": 11154,
+        "cells": 3918,
+        "note": "下降第 1 步"
+      },
+      {
+        "localSeconds": 141.95,
+        "frame": 11234,
+        "cells": 1262,
+        "note": "此后常量"
+      }
+    ],
+    "productDiagnostics": {
+      "source": "build/chp-native-9/B/player.log",
+      "keptAs": "docs/current/evidence-119/window9-B-goop.txt",
+      "sequence": [
+        "Goop baseline 5 applied: cells=4069",
+        "diag cells=4587 raw=4587 (eqm=5)",
+        "Goop baseline 7 announced: 0 chunks  <-- 主机这一拍快照无任何 Goop",
+        "Goop baseline 7 not installed: ... dropped=1 ...",
+        "diag msk=6624 msr=6624 eqm=52 | cells=1262 raw=1262"
+      ]
+    },
+    "findings": {
+      "sweepRanOnWholeMap": true,
+      "sweepCountUnit": "msk/msr 等于清扫开始时该 manager 的键数(6624)，不是扫掉的新增量",
+      "mapNotEmptyAfterSweep": true,
+      "terminalVerifyDropped": true,
+      "terminalVerifySource": "src/EtgMultiplayerGoopBaseline.cs:2636-2637  if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;",
+      "residualDefinition": "EternalBlackFire(=蜡烛) 1262 格，cells=1262/A8580B54 全为该定义",
+      "noNewClaimAfterSweep": "eqm 停在 52，msr 停在 6624，此后不再增长"
+    },
+    "utcAlignment": {
+      "method": "逐端用 MUSIC-TRACE utc= 与本地秒求 t0，两端口径不同须先归一再比较",
+      "hostT0": "2026-11-06T16:47:46.132+00:00",
+      "clientT0": "2026-11-06T16:47:57.590+00:00",
+      "skewSeconds": 11.458,
+      "correction": "先前用本地秒直接比较得出「客机下降早于主机清理约 11 s」，该结论已作废；对齐后客机的两次下降发生在主机 modifierGone(UTC≈16:50:19.7) 之后约 1–2 s，属于对主机清理的响应"
+    },
+    "notEstablished": [
+      "不能区分「清扫遍历键期间 map 被改写」与「扫完之后本地重新生成了 1262」——缺 GoopNativeCollectCells 取键时刻与 1262 格写入时刻的先后读数",
+      "没有像素验收",
+      "只跑 Motion 档"
+    ]
   }
 }
