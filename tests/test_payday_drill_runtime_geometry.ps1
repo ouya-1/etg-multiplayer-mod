@@ -111,7 +111,6 @@ function Apply-SourceMutation([string]$sourceRoot) {
         $old = 'if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == value.ChestId)'
         $new = 'if (candidate != null)'
     } elseif ($Mutation -eq 'drop-participant-slot') {
-        $fileName = 'EtgMultiplayerDrillParticipants.cs'
         $old = 'context.Participants[peer.assignedSlot] = new DrillParticipant {'
         $new = 'context.Participants[(byte)0] = new DrillParticipant {'
     } elseif ($Mutation -eq 'skip-participant-return') {

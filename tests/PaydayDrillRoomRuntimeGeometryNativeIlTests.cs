@@ -50,8 +50,8 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             CheckRewardObjectBindings(drill);
             CheckMoveObjectMethod(drill);
             CheckTransitionLifecycle(seamlessState, fallbackState);
-            CheckParticipantAnchors(seamlessState, "seamless");
-            CheckParticipantAnchors(fallbackState, "fallback");
+            CheckParticipantAnchors(seamlessState, "seamless", true);
+            CheckParticipantAnchors(fallbackState, "fallback", false);
 
             MethodDefinition addRoom = NativeMethod("Dungeonator.Dungeon", "AddRuntimeRoom",
                 "PrototypeDungeonRoom,System.Action`1<Dungeonator.RoomHandler>,Dungeonator.DungeonData/LightGenerationStyle");
@@ -183,7 +183,7 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             "fallback native source registration is part of completion");
     }
 
-    private static void CheckParticipantAnchors(TypeDefinition state, string label)
+    private static void CheckParticipantAnchors(TypeDefinition state, string label, bool seamless)
     {
         MethodDefinition move = MoveNext(state);
         if (move == null) return;
@@ -193,8 +193,6 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             label + " native MoveNext reads GameManager.BestActivePlayer");
         Check(HasCall(move, "GameManager", "get_CurrentGameType", ""),
             label + " native MoveNext reads GameManager.CurrentGameType");
-        Check(HasCall(move, "GameManager", "get_MainCameraController", ""),
-            label + " native MoveNext reads the main camera controller");
         Check(HasCall(move, "UnityEngine.Vector2", "Distance",
                 "UnityEngine.Vector2,UnityEngine.Vector2"),
             label + " native MoveNext calls the real Vector2.Distance gate");
@@ -205,24 +203,39 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             label + " native followers call keeps its bool stack input");
         Check(HasCall(move, "PlayerController", "WarpCompanionsToPlayer", "System.Boolean"),
             label + " native companions call keeps its bool stack input");
-        Check(HasCall(move, "PlayerController", "SetInputOverride", "System.String"),
-            label + " native MoveNext sets the authored input override");
-        Check(HasCall(move, "PlayerController", "ClearInputOverride", "System.String"),
-            label + " native MoveNext clears the authored input override");
         Check(HasCall(move, "Pixelator", "FadeToColor",
                 "System.Single,UnityEngine.Color,System.Boolean,System.Single"),
             label + " native MoveNext fades through the original Pixelator");
-        Check(HasCall(move, "CameraController", "SetManualControl", "System.Boolean,System.Boolean"),
-            label + " native MoveNext toggles native camera manual control");
-        Check(move.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld
-                && i.Operand is FieldReference
-                && ((FieldReference)i.Operand).DeclaringType.FullName == "CameraController"
-                && ((FieldReference)i.Operand).Name == "OverridePosition"
-                && ((FieldReference)i.Operand).FieldType.FullName == "UnityEngine.Vector3"),
-            label + " native MoveNext stores CameraController.OverridePosition as a Vector3 field");
         Check(HasCall(move, "AkSoundEngine", "PostEvent",
                 "System.String,UnityEngine.GameObject"),
             label + " native MoveNext calls AkSoundEngine.PostEvent(string,GameObject)");
+
+        bool hasCameraController = HasCall(move, "GameManager", "get_MainCameraController", "");
+        bool hasInputSet = HasCall(move, "PlayerController", "SetInputOverride", "System.String");
+        bool hasInputClear = HasCall(move, "PlayerController", "ClearInputOverride", "System.String");
+        bool hasManualControl = HasCall(move, "CameraController", "SetManualControl",
+            "System.Boolean,System.Boolean");
+        bool hasCameraStore = move.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld
+            && i.Operand is FieldReference
+            && ((FieldReference)i.Operand).DeclaringType.FullName == "CameraController"
+            && ((FieldReference)i.Operand).Name == "OverridePosition"
+            && ((FieldReference)i.Operand).FieldType.FullName == "UnityEngine.Vector3");
+        if (seamless)
+        {
+            Check(hasCameraController,
+                label + " native MoveNext reads the main camera controller");
+            Check(hasInputSet, label + " native MoveNext sets the authored input override");
+            Check(hasInputClear, label + " native MoveNext clears the authored input override");
+            Check(hasManualControl, label + " native MoveNext toggles native camera manual control");
+            Check(hasCameraStore,
+                label + " native MoveNext stores CameraController.OverridePosition as a Vector3 field");
+        }
+        else
+        {
+            Check(!hasCameraController && !hasInputSet && !hasInputClear
+                && !hasManualControl && !hasCameraStore,
+                label + " native MoveNext has no input/camera anchors (N/A by native body)");
+        }
 
         MethodReference allPlayers = FirstCall(move, "GameManager", "get_AllPlayers");
         MethodReference best = FirstCall(move, "GameManager", "get_BestActivePlayer");
