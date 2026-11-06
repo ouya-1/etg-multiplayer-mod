@@ -174,8 +174,18 @@ namespace EtgMultiplayer
             // This is deliberately SpawnVFX, not Exploder.Explode. The latter repeats damage,
             // breakables, goop ignition, projectile deletion and screen/mixer side effects.
             if (source.effect != null)
-                SpawnManager.SpawnVFX(source.effect, center, source.rotateEffectToNormal
+            {
+                GameObject visual = SpawnManager.SpawnVFX(source.effect, center, source.rotateEffectToNormal
                     ? Quaternion.Euler(0f, 0f, Vector2.zero.ToAngle()) : Quaternion.identity);
+                if (visual != null)
+                {
+                    Vector2 sourceNormal = state != null && state.terminalCollision != null
+                        ? new Vector2(state.terminalCollision.normalX, state.terminalCollision.normalY) : Vector2.zero;
+                    foreach (ExplosionDebrisLauncher launcher in visual.GetComponentsInChildren<ExplosionDebrisLauncher>())
+                        if (sourceNormal == Vector2.zero) launcher.Launch();
+                        else launcher.Launch(sourceNormal);
+                }
+            }
         }
 
         private void ReplayRemoteProjectileMidair(Projectile projectile)
