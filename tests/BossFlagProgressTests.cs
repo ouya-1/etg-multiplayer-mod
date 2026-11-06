@@ -26,7 +26,35 @@ public enum GungeonFlags
     BOSSKILLED_HELICOPTER = 10505, BOSSKILLED_MINEFLAYER = 10600,
     BOSSKILLED_MINI_PHANTOM_BLOCKNER = 10601, BOSSKILLED_MINI_FUSELIER = 10602,
     BOSSKILLED_ROGUE_PAST = 18001, BOSSKILLED_LICH = 19000, BOSSKILLED_HIGHDRAGUN = 19001,
-    BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 25000
+    BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 25000,
+    ACHIEVEMENT_KILL_JAMMED_BOSS = 300024
+}
+
+public enum Achievement { KILL_BOSS_WITH_GLITTER = 48, BEAT_A_JAMMED_BOSS = 54 }
+
+public class PlatformInterface
+{
+    public readonly List<Achievement> unlocks = new List<Achievement>();
+    public readonly List<int> playerIndices = new List<int>();
+    public readonly List<string> order = new List<string>();
+    public bool throwUnlock;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void AchievementUnlock(Achievement achievement, int playerIndex = 0)
+    {
+        if (throwUnlock) throw new InvalidOperationException("platform-standin-failure");
+        if (achievement == Achievement.BEAT_A_JAMMED_BOSS)
+            GameStatsManager.Instance.SetFlag(GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS, true);
+        order.Add("mapped");
+        unlocks.Add(achievement);
+        playerIndices.Add(playerIndex);
+        order.Add("platform");
+    }
+}
+
+public class GameManager
+{
+    public static GameManager Instance;
+    public PlatformInterface platformInterface;
 }
 
 public class GameStatsManager
@@ -117,12 +145,19 @@ namespace EtgMultiplayer
         public readonly List<byte[]> sent = new List<byte[]>();
         public readonly List<PeerHandle> destinations = new List<PeerHandle>();
         public readonly List<int> writesAtSend = new List<int>();
+        public readonly List<int> unlocksAtSend = new List<int>();
         private bool PeerSendable(PeerHandle target) { return peers[target].connected; }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
             sent.Add(packet); destinations.Add(target); writesAtSend.Add(GameStatsManager.Instance.writes.Count);
+            unlocksAtSend.Add(GameManager.Instance.platformInterface.unlocks.Count);
         }
-        public void Activate(GameStatsManager manager) { Instance = this; GameStatsManager.Instance = manager; }
+        public void Activate(GameStatsManager manager)
+        {
+            Instance = this;
+            GameStatsManager.Instance = manager;
+            GameManager.Instance = new GameManager { platformInterface = new PlatformInterface() };
+        }
         public void Client(uint binding) { IsClient = true; localOriginBinding = binding; }
         public void Started(bool started) { sessionStarted = started; }
         public void AddPeer(int handle, int slot, uint binding, float silence, bool connected)
@@ -146,7 +181,7 @@ namespace EtgMultiplayer
         public void Leave() { sessionEpoch = 0u; RefreshBossFlagProgressRun(); }
         public int Pending() { return pendingBossFlagProgress.Count; }
         public int Applied() { return appliedBossFlagProgress.Count; }
-        public void ClearSent() { sent.Clear(); destinations.Clear(); writesAtSend.Clear(); }
+        public void ClearSent() { sent.Clear(); destinations.Clear(); writesAtSend.Clear(); unlocksAtSend.Clear(); }
         public static bool Valid(byte[] packet)
         {
             return packet != null && packet.Length >= 8 && BitConverter.ToUInt32(packet, 0) == Magic
@@ -333,7 +368,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 180, "candidate-protocol-is-180");
+        Check(WireProtocol.Revision == 198, "candidate-protocol-is-198");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
