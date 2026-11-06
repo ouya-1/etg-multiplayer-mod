@@ -374,6 +374,7 @@ public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractab
     public int OnExitRangeCalls;
     public int LockVisualChanges;
     public bool IsMimic;
+    public Dungeonator.RoomHandler AbsoluteParentRoom;
     public MajorBreakable majorBreakable = new MajorBreakable();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
@@ -402,7 +403,7 @@ public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractab
 
     public Dungeonator.RoomHandler GetAbsoluteParentRoom()
     {
-        return transform.position.GetAbsoluteRoom();
+        return AbsoluteParentRoom ?? transform.position.GetAbsoluteRoom();
     }
 }
 

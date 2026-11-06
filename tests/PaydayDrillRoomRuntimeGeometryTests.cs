@@ -1474,6 +1474,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         RoomHandler source = Room(100, 80, 10, 8);
         source.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.REWARD;
         Chest chest = NewChest(170, new Vector3(104, 84, 0, source), source.hierarchyParent);
+        RoomHandler differentParent = Room(200, 200, 3, 3);
+        differentParent.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.NORMAL;
+        chest.AbsoluteParentRoom = differentParent;
         PaydayDrillItem template = new PaydayDrillItem();
         template.name = "requested-drill";
         template.renderers.Add(new Renderer());
@@ -1493,7 +1496,18 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && ReferenceEquals(Read(plugin, "pendingDrillRequestChest"), null)
             && GameManager.Instance.Dungeon.Coroutines.Count == 1
             && GameManager.Instance.Dungeon.Coroutines[0].GetType().Name.Contains("HandleSeamlessTransitionToCombatRoom"),
-            "REWARD request selects the seamless routine and clears pending ownership after factory return");
+            "transform position absolute room selects seamless even when the parent helper returns NORMAL");
+
+        RoomHandler fallbackPosition = Room(300, 300, 4, 4);
+        fallbackPosition.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.NORMAL;
+        RoomHandler rewardParent = Room(320, 320, 4, 4);
+        rewardParent.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.REWARD;
+        Chest fallbackChest = NewChest(173, new Vector3(302, 302, 0, fallbackPosition), null);
+        fallbackChest.AbsoluteParentRoom = rewardParent;
+        Invoke(plugin, "StartRequestedDrill", template, fallbackChest);
+        Check(GameManager.Instance.Dungeon.Coroutines.Count == 2
+            && GameManager.Instance.Dungeon.Coroutines[1].GetType().Name.Contains("HandleTransitionToFallbackCombatRoom"),
+            "transform position absolute room selects fallback even when the parent helper returns REWARD");
 
         plugin = NewPlugin(false);
         source = Room(20, 20, 5, 5);
@@ -1663,6 +1677,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && Count(participants, "public static void DrillWarpCompanions(PlayerController player, bool roomSealWarp)") == 1
             && Count(participants, "public static Coroutine DrillStartCoroutine(MonoBehaviour owner, IEnumerator routine)") == 1,
             "[source-text] true bool wrapper stacks and the scoped StartCoroutine wrapper are present");
+        Check(Count(participants, "RoomHandler room = chest.transform.position.GetAbsoluteRoom();") == 1
+            && Count(participants, "chest.GetAbsoluteParentRoom()") == 0,
+            "[source-text] requested-drill factory uses Vector3 absolute room, not the parent helper");
         Check(Count(participants, "DrillCanBeUsedPostfix") == 1
             && Count(participants, "if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;") == 1
             && Count(drill, "OriginalChestPosition = __1.transform.position,") == 1
