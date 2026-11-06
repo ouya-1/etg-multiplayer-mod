@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-07（#476开放候选）。新会话读取实时Gitea、fetch origin并核未提交工作，不把摘要当永久检查点。整体目标是**全部玩家可见机制与效果同步**，尚未完成。
+更新：2026-11-07。此页只保当前摘要；新会话须读取实时Gitea、fetch origin并核本地未提交工作，不能把下面的版本/勾选当永久接续点。整体目标是**全部玩家可见机制与效果同步**，尚未完成。
 
 ## 当前检查点与发行
 
@@ -19,7 +19,7 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10 已关闭（用户确认）**。native-371n九项15–109ms，0xD4 39/39、max78ms。#213六个已登记有状态控制器、末尾false无通配；两具原生无形态控制器，Transmogrify产全新AIActor | 仅本票清单，不代各族战斗整验；碎片#370，公共身体/状态/音频仍#13/#14。[#213](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面 **3/6（本轮 +1）**。第2项 `dragun-spawnbones-debris`：`native-318-audit-20261030-155849` 主机 `bones totalSent=15`、客机 `recv=15 replay=15 bonesMissing=0`。第1项 `g2-direct-audio`：`src/EtgMultiplayerDragunThunderAudio.cs` 复用 site 3，原生窗两端 `TickCount` 相差 31 ms、客机恰好 1 次。第3项 `room-customAmbient`：`Angle` 写回客机本端 `runtimePrototypeData`，原生窗 `roomAmbient=191` | 剩余第4项 `boss-healthbar-jammed` 原生无对应物、第5项 `jammed-replica-body-parts` 覆盖有限、第6项 treadnaught exhaust BLOCKED。不能再加 site：`ValidEvent` 把 `Site>4` 当枪 tenure。[六项盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 0/32，并子票非验收。#91首次受击克隆材质导致MaterialKey0/0xBE沉默，6行修后eyes/oil/body/terminal转PASS；collider原生逐体Enabled取反；共享TickCount严格≤50ms的457对median0.48/max0.5（预算2.0） | i91k两周期失败8→4，collider均PASS；replay-ended、advance-travel与cycle2 wall-formula/camera-follows-wall仍未过。[#91](issue91-wallmonger-0xbe-silent-20261103.md)。#77截图门已修，A58/58、B14/14、独立42/42，B0→17张PNG；client.retirement显式不适用并记uncovered；G5与44 wrapper恒假哈希断言已修 |
+| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 最新票面**8/33**。五候选#627/#636/#633/#632/#635在PR641整合为未部署协议208，World即时派发两行均保留；compile-only、五套144/33+32/74+96/28/30、角标42/42、爆炸144、EnemyVisual25/25及变异22/25预期红 | 本次整合不新增勾选，原生/负载未跑；缺sync_audit/bin两BLOCKED，companion_admission/s2_integration沿main既有FAIL。[整合](issue332-five-candidate-integration-20261107.md)。旧#91 i91k仍四类FAIL，collider两PASS、457对≤50ms median0.48/max0.5；#77截图A58/B14/独立42及17PNG有限证据，retirement N/A/G5/哈希修正保留，均不外推终验 |
 
 状态以实时票面为准，文档精简不新增验收。小怪/Boss优先；#21/#389暂缓。#368有限收口不含重开#182/#194。#194补DynaM80 0xC6，194d sent40/rx24，1/2；父票“已重开单独跟踪”是移交非覆盖声明。#182 **2/2 已关闭**：PowderSkullParticleController豁免已修，两端同LateUpdate。UNCOVERED(particle-offset-residual-80.6%)保留：客机散布约2.7倍，传递函数解释19.4%，其余未归因，未见可见画错。
 
