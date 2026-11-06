@@ -128,10 +128,9 @@ namespace EtgMultiplayer
             foreach (CodeInstruction instruction in original)
             {
                 CodeInstruction copy = new CodeInstruction(instruction);
-                if (copy.opcode == OpCodes.Newobj && Equals(copy.operand, vector) && ++vectorIndex == originIndex)
+                if (copy.opcode == OpCodes.Call && Equals(copy.operand, vector) && ++vectorIndex == originIndex)
                 {
-                    copy.opcode = OpCodes.Call;
-                    copy.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "DrillDestinationOrigin");
+                    copy.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "DrillInitializeDestination");
                 }
                 MethodInfo method = copy.operand as MethodInfo;
                 if (copy.opcode == OpCodes.Call && method != null && method.DeclaringType == typeof(BraveUtility)
@@ -142,11 +141,11 @@ namespace EtgMultiplayer
             }
         }
 
-        public static IntVector2 DrillDestinationOrigin(int originalX, int originalY)
+        public static void DrillInitializeDestination(ref IntVector2 target, int originalX, int originalY)
         {
             EtgMultiplayerPlugin plugin = Instance;
             DrillRoomEvent? creation = plugin == null ? null : plugin.drillReplayCreation;
-            return creation.HasValue ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)
+            target = creation.HasValue ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)
                 : new IntVector2(originalX, originalY);
         }
 
