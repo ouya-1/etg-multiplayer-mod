@@ -407,6 +407,12 @@ public sealed partial class RealPlayProbe
             // 永远不会开枪。所以挨打的只能是主机玩家，客机只负责读自己这边的烟。
             bool rageMode = EnemyRosterOptionFlag(options[i], "rage");
             rageHideSeconds = EnemyRosterOptionFloat(options[i], "ragehide", 0f, 0f, 60f);
+            // `ragestealth`：R2 的「stealth-only 仍发 Rage」。原生隐身走
+            // `GameActor.SetIsStealthed(true, reason)`（`decompiled/GameActor.cs:278`，
+            // `CardboardBoxItem` 用的同一个入口），它**不进** `PresHiddenMask`
+            //（`src/EtgMultiplayerPlayerPresentation.cs:45` 只有 Link/BodyResource/ShooterHidden），
+            // 所以产品这一侧的 `visible` 应当仍为 1、黑烟照发。
+            bool rageStealth = EnemyRosterOptionFlag(options[i], "ragestealth");
             bool rageApplied = false, rageHidden = false;
             float? rageFirstSeen = null;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
@@ -479,7 +485,13 @@ public sealed partial class RealPlayProbe
                     bool rageNow = EnemyRosterRageFlag(combatPlayer);
                     if (rageNow && !rageFirstSeen.HasValue)
                         rageFirstSeen = Time.realtimeSinceStartup;
-                    if (rageFirstSeen.HasValue && !rageHidden
+                    if (rageStealth && rageFirstSeen.HasValue && !rageHidden
+                        && Time.realtimeSinceStartup >= rageFirstSeen.Value + 0.6f)
+                    {
+                        EnemyRosterRageStealth(combatPlayer);
+                        rageHidden = true;
+                    }
+                    else if (!rageStealth && rageFirstSeen.HasValue && !rageHidden
                         && Time.realtimeSinceStartup >= rageFirstSeen.Value + 0.6f)
                     {
                         EnemyRosterRageHide(combatPlayer);
@@ -488,7 +500,8 @@ public sealed partial class RealPlayProbe
                     if (rageApplied && !rageHidden && elapsed >= entryDwell * 0.90f)
                     {
                         // 兜底：整段没触发 Rage 时也要收尾，否则后面的清理拿不到隐藏后的读数。
-                        EnemyRosterRageHide(combatPlayer);
+                        if (rageStealth) EnemyRosterRageStealth(combatPlayer);
+                        else EnemyRosterRageHide(combatPlayer);
                         rageHidden = true;
                     }
                     // 相位标签：`ragehide` 让 662 短于 Rage 时，662 自己会在 `HandleDuration` 末尾
@@ -496,6 +509,7 @@ public sealed partial class RealPlayProbe
                     // 夹具只按**玩家真实 IsVisible** 打标签，不自己写。
                     string ragePhase = !rageApplied ? "pre"
                         : !rageHidden ? "visible"
+                        : rageStealth ? (combatPlayer != null && combatPlayer.IsStealthed ? "stealthed" : "stealth-lost")
                         : (combatPlayer != null && combatPlayer.IsVisible) ? "restored"
                         : "hidden";
                     if (rageApplied) EnemyRosterRageSample(ragePhase);
@@ -2803,6 +2817,18 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // R2「stealth-only 仍发 Rage」：原生隐身入口 `GameActor.SetIsStealthed`
+    //（`decompiled/GameActor.cs:278`，`CardboardBoxItem.cs:41` 用的同一条）。
+    // 只翻原生开关，不动 renderer / root / `IsVisible`——`PresStealth` 在产品里
+    // 只是信息位（`src/EtgMultiplayerPlayerPresentation.cs:37/45`）。
+    private void EnemyRosterRageStealth(PlayerController player)
+    {
+        if (player == null) { Log("ROSTER-RAGE-STEALTH skipped=no-player"); return; }
+        player.SetIsStealthed(true, "stealth");
+        Log("ROSTER-RAGE-STEALTH stealthed=" + (player.IsStealthed ? 1 : 0)
+            + " visible=" + (player.IsVisible ? 1 : 0) + " tc=" + EnemyRosterClock());
+    }
+
     // 用 662 奶酪变身隐藏身体：原生 `CheeseWheelItem`（`decompiled/CheeseWheelItem.cs:30/40/45/47`）
     // 变身期间 `IsVisible=false`，退出恢复。夹具只走它自己的入口把物品给玩家。
     private void EnemyRosterRageHide(PlayerController player)
@@ -2945,6 +2971,7 @@ public sealed partial class RealPlayProbe
         }
         catch (Exception) { }
         string row = "phase=" + phase + " visible=" + (visible ? 1 : 0) + " present=" + present
+            + " stealth=" + (combatPlayer != null && combatPlayer.IsStealthed ? 1 : 0)
             + " hp=" + hp + " raged=" + (selfRaged ? 1 : 0) + " mt=" + meters
             + " rage=" + rage + " bursts=" + bursts + " slots=" + sparks.Count;
         string seen;
