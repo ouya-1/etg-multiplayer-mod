@@ -60,13 +60,14 @@ public static partial class AudioCaptureTests
                 IsFrozen = true,
                 FreezeAmount = 1f
             };
+            var ownedActorGameObject = actor.gameObject;
             p.FixtureEnemy(17, actor, 2);
             Set(p, "enemyScriptAudioHookInstalled", true);
             var closure = new FreezeDeathClosure { actor = actor, effect = effect };
             bool postedBeforeDeath = false, postedBeforeDestroy = false, crystalsBeforePost = false;
             AkSoundEngine.during = delegate {
                 postedBeforeDeath = actor.forceDeathCalls == 0;
-                postedBeforeDestroy = actor.gameObject != null && !actor.gameObject.destroyed;
+                postedBeforeDestroy = ownedActorGameObject != null && !ownedActorGameObject.destroyed;
                 crystalsBeforePost = effect.destroyedCrystals == 1 && actor.FreezeAmount == 1f;
             };
             closure.Invoke(default(UnityEngine.Vector2));
@@ -75,7 +76,7 @@ public static partial class AudioCaptureTests
             Require(ReferenceEquals(AkSoundEngine.lastEmitter, player.gameObject));
             Require(postedBeforeDeath && postedBeforeDestroy && crystalsBeforePost);
             Require(effect.destroyedCrystals == 1 && actor.forceDeathCalls == 1
-                && !actor.forceDeathAllowCorpse && actor.gameObject.destroyed);
+                && !actor.forceDeathAllowCorpse && ownedActorGameObject.destroyed);
             Require(EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioCaptured == 0L);
 
             Array history = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
