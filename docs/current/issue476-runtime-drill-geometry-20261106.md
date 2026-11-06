@@ -1,6 +1,6 @@
-# #476：旧草稿补运行期空间、原箱与布景实际产品
+# #476：旧草稿补空间、原箱、同房成员与客机发起
 
-日期：2026-11-06/07；[Issue476](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/476) / [PR477](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/477)。原PR第一片空间已交，第二片继续原箱/布景产品，不另开重复同步票。**当前进度：已勾0/4（本轮+0）**；S1/S2要求房块、源箱、实际参与者、波次和返还完整链路，不能因房/箱源码存在就勾完成。
+日期：2026-11-06/07；[Issue476](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/476) / [PR477](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/477)。原PR空间、原箱/布景已交，本片补同房真实成员与客机发起，不另开重复票。**当前进度：已勾0/4（本轮+0）**；S1/S2要求房块、源箱、实际参与者、波次和返还完整链路，源码/替身不能代原生生产消费。
 
 ## 先纠正“有PR即有实现”
 
@@ -64,7 +64,7 @@ wiki仅索引：Remote Bullets、Cog of Battle、C4、Drill、Knife Shield、Shi
 
 ## 当前未完成的根因
 
-空间容器/扩缩及原箱/布景事实已有实际源码；原品质敌人波次仍只由主机原方法沿既有敌人通道生产。实际参与者入场/各自返程、客机发起主机执行、晚加入/恢复本层创建历史，以及完整原生视觉/物理/副作用双端证据仍缺。首次构造后网络延迟仍存在，不能把“before host warp发了包”当“客机已在warp前创建”，事件抵达前本地原Chest.Interact扣钥匙/Unlock竞态未解决，不新增理论身份保护伪装解决。完整S1/S2/R1/R2原判据不缩小，保持0/4；源码不代实机，第一片绿不代第二片204验证。
+空间/扩缩、原箱/布景、同房成员入场/各自返程和客机请求已有实际源码；原品质波次只由主机原方法沿既有敌人通道生产。晚加入/恢复本层创建历史仍未接，原Harmony安装、真实cell/箱身份/物理/波次与双方body完整闭环缺原生证据。按本端顺序先创建有效房再处理warp，不拿主机发送证明客机到达；事件抵达前本地原Chest.Interact扣钥匙/Unlock竞态未解决。完整S1/S2/R1/R2不缩小，0/4；当前profile12公共路径只有字符串判据和全编译，不冒称它已CLR运行。
 
 ## 验证与独立职责
 
@@ -123,4 +123,45 @@ writer早期runner bug/中断的四个TEMP compile副本：`etgm476-geometry-202
 
 最终docs sparse树与六份API请求JSON的同一清理命令在CreateProcess前被政策拒绝，**整条未执行**；只读复核docs树仍clean、六文件仍存在，实现/test树先前独立清理已完成。docs树`etgm-476-final-docs`保BLOCKED，不拆项移除或换shell/入口；没有local及活跃worker。六文件只含非秘密票面请求、服务端已回读，均直接TEMP：`etgm476-chest-start-2b8aa66a312d44019dc6a82c75e953df.json`、`etgm476-chest-final-issue-dc49548f42be4bc89b95b1665a4e858e.json`、`etgm476-chest-final-pr-12035827b0f94fed8e423a9d64d01e3b.json`、`etgm476-chest-final-comment-12c6823aad4846b18fe38187301b7fc3.json`、`etgm476-cleanup-issue-ea83218500cc42329823183a3875ec16.json`、`etgm476-cleanup-pr-d3a25d8ab0164189bebf8fb85f49493a.json`。不续删旧拒绝路径，清理阻断不改变0/4或有限离线结果。
 
-下一片沿旧#476/PR477补实际参与者/客机发起及恢复闭环，不另建“已经提过但没实现”的票，不把房/箱源码作为整票完成。原生以后按原R1/R2分别正常REWARD/fallback、主客操作、波次/箱/返程；本轮不执行。
+## 同房成员与客机发起第三片（2026-11-07）
+
+基线7eb312db为旧2a55d2d9正常本地纳入maine2552826，仅#119测试/文档变化，非Gitea合PR。自有`etgm-476-members` sparse，不动主树他人HighPriest fixture修改、不重试旧docs树或TEMP清理拒绝。旧204与新PR633、开工208与新整合PR641均占号碰撞，旧结果保留；实时485票/102开放PR/3里程碑已分页核，本片6a3346b2改为**209/0.209.0、F8 80B**并在#476/PR641通知，不改他人分支。开工暂记88B已纠正，未加无用途padding：原52＋slot/pad4＋Guid16＋xy8。profile12沿既有0x5B/0x5E 28B，单边界preflight与原重发/记录，不另造ACK/identity框架。
+
+规则沿同房共享A：只带触发时同房的已连接活成员，别房不拉；REWARD每人保原source偏移，fallback沿原epicenter-3，返程各自原点。入场前倒地不加入；期间倒地的已参与body返程随原箱回source，不复活/补健康，原3f靠箱门跳倒地/断线，只等仍连接活成员的实时位置。原主机单套品质波次/原敌人通道、原PlayerItem.Use资格/本人冷却保；普通门/mimic不接管。同source第二箱在已有共享battle时拒绝，不抽另一套房拉同一批人。
+
+`DrillTransitionPostfix`捕真实members/原点与原箱point；两原iterator MoveNext的get_AllPlayers/get_Best/get_CurrentGameType局部同栈替换，不改全局GameType；Primary只是一个原循环载体，真正warp/距离/followers/input/camera均按成员作用，不移动ghost或影响别房。真正WarpToPoint替同栈wrapper、发入返前先实箱态；不拿发送证明到达。Vector2.Distance替参与活成员实时max，仍原>3f门限，缺实时位置继续原等待不造ACK。元数据/编译不代原生相位。
+
+F8 op6Enter/7Return/8Followers/9InputShrink/10InputRelease/11CameraRelease/12CameraHold/13Fade，只本slot/现participant实际Primary消费，native warp/跟随物/输入/本机fade/camera；原clear→fade→camera→warp各callsite分传，不能提前释放镜头。`OriginalChestPosition/LocalEntered`让现active回执只在F8本人实际warp后goto原applied，收到请求结果不冒入房完成。箱VFX按原两offset/原DrillVFXPrefab生灭与DisappearPoof，本人参与才start/stop loop；不广播另一端镜头。
+
+客机DoEffect在原音效前只普通箱提交profile12，保原Use真实消费；主机preflight同source原Chest.GetDistanceToPoint（原边缘距离<1f，不猜中心2f）、锁/坏锁/拟态/room资格，再scene Instantiate原Payday字段/禁Update与item刚体/隐藏renderer、GO active保持nestedCoroutine；原灭引信/PreventFuse/m_inEffect后调用真实两transition工厂。自有clone最终false/Dispose清理；实际MonoBehaviour.StartCoroutine同栈wrapper记录自有owner/coroutine，直接yield IEnumerator也scope包裹，root=false不误dispose；清层只停毁OwnedItem的root/child，普通host原item仅Detach回原native，不停止他人正常道具。
+
+旧1abfbf59 full实际失败两C#5诊断（条件ValueCollection不同类型、外层访问private context），PID46644 EXITED/waited/drained、scratch DELETED；Plan392/63/18成功。957仅cast/字段访问修正，实际全编译0/73（root `etgm476-members-full-38f0291e377343ef955e2ebdf7d1d4fc`），只旧源。独立Popper随后确证两WarpFollowers/Companions原参数带默认bool（PlayerController.cs:3216/:3234），初稿同栈少一bool虽可编译仍非法IL，f33916c3已补真签名并修owned清层、箱/成员序列及输入/镜头原顺序。
+
+f339首full又CS0103：Publish里误用另一函数局部inTarget，PID90660 EXITED/waited/drained、1diagnostic/8warning、scratch DELETED，root`etgm476-members-full-ce023b390ece4d88810b1933eba46265`；bf450一行改当前flags。458f另补client真实返箱后Completed，防本房下一箱永久拒；其full0/73（root`etgm476-members-full-a75f6574ec4947c0b8f43a9a736d982c`、PID22944）。独立最后发现GetAbsoluteParentRoom默认Round，而原DoEffect取transform.GetAbsoluteRoom明确Floor（Vector3Extensions.cs:51/:91、DungeonPlaceableBehaviour.cs:69），de205一行改原入口，不加helper。最新de205全编译392src/63PNG/18refs、0error/73warning、exit0，PID94580 EXITED/waited/drained/noRetain/scratch DELETED，root`etgm476-members-full-14c120a1e5ee46dc98514c5740524d56`。原1ab/f339两FAIL不洗绿，不拿旧204或957代新源；源码变更需新full，已经同源不重复计验收。
+
+三newsrc离线tests先集成f00/9e442/d176/f677/d9db，只有预静态未编译。主线程快审修了mutation文件错选（host slot捕获实际在DrillRooms，不在DrillParticipants）、fallback原无input/camera应N/A而非虚构call、OriginalChestPosition原initializer逗号误写分号、clientCompleted/原Floor选源小回归。首实none根`etgm476-geometry-20261107-014117-030-8b424175`，runtimeCompile1，fake静List与实例bool同名Destroyed及缺UnityEngine namespace五诊断；另`014143-418-e34fb95b`同失败，重复不计新证据。native只compile0、Cecil和CLR都未run，不能当产品运行FAIL/负控成功。951fix集成b808，只改fakeDestroyRecords/using与reset，原期待保。
+
+修后none根`etgm476-geometry-20261107-014610-035-2053e9c9`仍runtimeCompile1：fake Vector3缺+、MonoBehaviour缺StopCoroutine(Coroutine)重载，以及tests重复audio局部、IEnumerator错误直调Dispose。七诊断未运行Cecil/CLR；全部scratch removed、原日志/JSON保。writer定向修fake/test，不动产品，不以编译错认kill。最新成员产品已独立STATIC接受，Harmony/Unity、实际双方body/生命周期仍unverifiable，不凭源码数量勾原四项。
+
+旧208首编译可执行正向根`014916-958-2d0282c9`：compile均0、Cecil94/0、CLR269/4。四红是fixture仍查已退休host mapping、fake sprite未回绑同GO、wrong slot/Id沿旧fade期待两项；f3dffa2只修这些期待/替身，保存context核最终seq且另核mapping摘除，不删真实断言。修后`015314-184-d9d82db8`正向270/0、Cecil94/0；`015332-961-2766a5bf`原点负控270/5、compile0/runtime1且无unexpected，kill有效；`015345-071-984c7d40`顺序负控220/61含一条NullReference（Read空ClientContext），mutationKilled=false、INCOMPLETE，不能只按退出1或61红算成功。writer只把缺context作为false继续断言，不改真实顺序/房箱/成员期待，旧失败保留；新209验证另登记。
+
+独立Pasteur只读tests确认真实三newsrc直编核原点/偏移、slot＋Guid、实时距离与缺pose、返程/CanBeUsed完成、乱序/重复/逐Tick、自有根收尾。Cecil94仅原IL元数据；profile12真正ActiveEffects preflight/execute/receipt是字符串检查，fake Submit不代真实接线运行。child StopCoroutine(Coroutine)是no-op，未核真实child停止。fallback原无camera/input的锚点N/A、fake房/锁/物理/音画明确不是原生。此STATIC不代独立命令或S1/S2验收。
+
+209唯一新全编译在6a3346b2：Plan `etgm476-members-plan-99faeab6af6044d98a5e57529ea13d87`，full `etgm476-members-full-c477edf1e6d4416abd1f775adc42a72b`；392src/63PNG/18refs、0error/73warning、exit0，PID81624 EXITED/waited/drained、noRetain/scratch DELETED。主线程回读原JSON，de205旧208的全编译不外推也不重跑。后续e98b0619仅tests，产品仍6a3346不变；四tests提交核空context断言false不崩、协议从本票源码Main就近内联读、fake静态revision赋值、PluginVersion同比期待，不删门限/身份/几何断言。收尾fetch时main已到703202d4，cbc39cbd在自有topic正常纳入最新#119量具/证据（无产品src变化），不覆盖他人fixture、不合Gitea PR/推main，也不重复本片全编译。
+
+Wegener独立新209定向8段串行，主线程回读每段原JSON/真实日志：全部native/runtime compile0、Cecil94/0，正向CLR270/0；七负控实际runtimeExit1，普通FAIL数5/62/2/7/15/2/1，unexpectedException0、mutationKilled=true。新顺序62含级联，不是62独立产品缺陷；旧220/61异常不改写。全部scratch入口removed、activeProcesses0，无原生Unity/游戏程序集加载。
+
+| 209检查 | 直接TEMP根（共同前缀`etgm476-geometry-20261107-`） | CLR实测 | 限定结论 |
+|---|---|---|---|
+| none | `020604-072-da0709f1` | 270/0 | 三newsrc CLR/fake与字符串接线，非原生 |
+| drop-origin | `020622-012-a1dfe3a8` | 270/5 | 真目标原点/房表替身断言抓红 |
+| drop-step-order | `020631-749-a17451d1` | 270/62 | 逐Tick next-seq、依赖箱/成员的级联抓红，无异常 |
+| drop-chest-return | `020648-013-0b797a73` | 270/2 | 仅Dais/GodRay布景入返边沿，不冒箱体返程 |
+| drop-chest-id | `020649-424-78173e1b` | 270/7 | 假作者ID绑定与近邻不被换绑 |
+| drop-participant-slot | `020650-664-37933fc4` | 270/15 | 真host工厂slot/原点、参与warp与live距离 |
+| skip-participant-return | `020651-713-f268b63f` | 270/2 | 第二次warp必须return，host本体回原点 |
+| skip-distance-gate | `020653-758-2c302f27` | 270/1 | 缺live pose保原等待，不是整个距离算法验收 |
+
+当前整票仍0/4（本轮+0）；晚加入/恢复本层创建历史、完整原生双端仍缺，本轮不实机/合PR/推main/部署。源箱/成员入返实代码不是传送测试作弊；原R1/R2以后分别主客正常两支路验合法空间/正常战斗/箱/返程，本轮不执行。
+
+下一片沿旧#476/PR477补实证剩余缺口/恢复，不另建无实现票，不把局部离线当整票完成。
