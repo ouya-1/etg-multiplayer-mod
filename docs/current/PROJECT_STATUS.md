@@ -31,7 +31,7 @@
 - #504 [draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)已同步/180/2/4：三处真实SetFlag奖励来源、22原旗给在场本人，E9/EA专用；52/0替身、17/0只读IL/PlanOnly/full和独立静态仅离线。
 - #505/#508/#515、#543/#547均2/4仅离线；Master房级无伤来源、EncounterCount阈值与COMPLETION_TIME仍缺证，TIME_PLAYED沿本人原生。
 - #595 [draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/198/2/4主题已同步、自有树已remove；旧测试和两轮违规停手保留，不重跑或洗绿。#583 PR590/196/2/4仅本层地图。
-- #599/200/1/4：三源24增13删，原Day Ruiner事件→在场本人平台。替身48/54已纠为原47/53，旧83结果仅模型保留；新CLR84/0、负控15/4/10真实FAIL，IL40/0+1不可验证、Plan/full仅离线，draft未交/S2未勾。原生/持久化未验证，需实机并先备份存档；未用WINDOW，旧清理BLOCKED不绕过。
+- #599 [draft PR626](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/626)/200/2/4：三源24增13删，原Day Ruiner→在场本人平台。替身纠为47/53，旧83仅模型保留；新CLR84/0、负控15/4/10、IL40/0+1不可验证及Plan/full仅离线。主题已同步；本轮复制DLL/EXE和worker树已清，留最小证据/唯一候选。原生/持久化未验证，需先备份存档；未用WINDOW，旧清理BLOCKED不绕过。
 
 ## 整体仍需验收
 

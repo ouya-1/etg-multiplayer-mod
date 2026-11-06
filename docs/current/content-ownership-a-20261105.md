@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A至少46项，新增吊灯/矿车/坑三专门统计；C45项已裁，B/D有限草稿不代全部。#595产品`8484913c`已交[draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/2/4且自有树已移除。#599独立树从main`54c65059`正常带入自有#504/595前置，产品仅三源24增13删；修正替身后CLR84/0、IL40/0仅离线，尚无本票draft，S2未勾。父PR530/607不修改或合并，旧失败和两轮违规停手保留，详细矩阵见#480。
+更新：2026-11-06。A至少46项，新增吊灯/矿车/坑三专统计；C45已裁，B/D有限草稿不代全部。#595产品`8484913c`/draft PR607/2/4保持，自有树已移除。#599产品`06be7130`从main`54c65059`带入自有#504/595前置，三源24增13删已交[draft PR626](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/626)，修正CLR84/0、IL40/0仅离线，本轮S2至2/4。父PR530/607不修改或合并，旧失败和两轮违规停手保留，详细矩阵见#480。
 
 ## 边界
 
@@ -52,7 +52,7 @@
 | A37 TIME_PLAYED | 个人 / 回写各自存档 | Player2040/2042；Stats123；#440 | 沿原生：本人unscaled，不复制host秒 |
 | A38 COMPLETION_TIME | 未裁 / 未裁 | TrackedStats21，无producer/consumer绑定 | 缺证：不拿其它用时代入 |
 | A39 Exorcist/Sixth Chamber | 全队共享 / 回写各自存档 | AIActor2858/2864/2866；Platform393/394→300024；item407 | #595/2/4、draft PR607/198；旧44/父52/负控/full/IL只离线，不重跑；本轮+0 |
-| A40 Day Ruiner | 全队共享 / 回写各自存档（平台） | AIActor2858/2860/2862；原Achievement47；Mailbox28末发 | #599/1/4，typed候选200：CLR84/0、IL40/0及Plan/full仅离线，draft待交；无flag/catchup，glitter上行另移交 |
+| A40 Day Ruiner | 全队共享 / 回写各自存档（平台） | AIActor2858/2860/2862；原Achievement47；Mailbox28末发 | #599/2/4、draft PR626/200：CLR84/0、IL40/0及Plan/full仅离线；无flag/catchup，glitter上行另移交 |
 | A41 Lion Leap | 个人 / 回写各自存档（平台） | Player5620/5631/5633本人Fall且END_TIMES；Steam158/Galaxy174 | 沿原生：Fall未被hook，不加第二API；末日场景跨端属B/#12，缺证不造新票 |
 | A42 Time Paradox | 个人 / 回写各自存档（平台） | Player4458/4461/4463；Spaceship114/116/118/120独立原Die；Steam162 | 缺证：普通调用先于COOP终局判定，Pilot override有原SINGLE/无活人门，两source不混；倒地/Past映射留#6/#486/B |
 | A43 Demolition Man | 个人 / 回写各自存档（平台） | Player3776/3812/3816/3818/3819原滚冻；Steam154 | 沿原生：OnPreRigidbodyCollision未被hook，原API仍本端；冻结/碰撞纯同步另移交，不凭无Mod caller补第二次 |
@@ -82,7 +82,7 @@
 - 首次四r1真实83/0及负控83/15、83/4、83/10保留。后来原`Achievement.cs:50/:56`和Cecil核glitter47/Jammed53，旧替身48/54与新硬48只模型自洽；此前设计数字48撤回，旧结果不改native或accepted。产品按枚举名写入/校验无硬48，未改src；仅`BossFlagProgressTests.cs:33`替身改47/53、新测试加对齐/拒相邻48。旧两个父Main不执行、旧595窗口不重跑，原198期待保历史范围。
 - 首次修正输入四`etgm-599-p200-20261106-2234-{clr,source-suppressed,flag-payload,flag-only-client}-r2`：84/0，负控84/15、84/4、84/10，各compile0、真实testExit1、mutation1；runner0只预期失败检测，不当正向通过。完整产品BossFlagProgress/Protocol/Policy/ReliableStream参与，Harmony只patchCLR替身。source-suppressed无发送时接收端显式模型包只测独立consumer，不冒充source送包。
 - 唯一合法PR417/c9be5d38工具原Plan/full不重跑：390src/63PNG/18refs，Plan ranfalse；full自然EXITED/exit0/diag0/73旧警告、scratch自清，唯一私有DLL。首次Cecil读该DLL与原模块40/0、compile/test0；实际常量47/53、原source/API先后、typed与旧分支及接线仅metadata结构，不执行游戏方法体。
-- IL显式一项`UNVERIFIABLE`：glitter无flag/catchup不能由缺常量或有限switch探测证明；原`PlatformInterface.cs:144/:335`完整源码的S1有限审另外成立，不把它写成40通过之一。静态Ampere未见产品真实新缺陷，Boole原日志独核指出并确认替身错误；最终审/实际draft齐前S2仍未勾，当前1/4（本轮+0）。真实Unity/Harmony/正常双端/平台与持久化未验证，需实机并先备份存档；未用WINDOW。
+- IL显式一项`UNVERIFIABLE`：glitter无flag/catchup不能由缺常量或有限switch探测证明；原`PlatformInterface.cs:144/:335`完整源码的S1有限审另外成立，不把它写成40通过之一。Ampere有限src静审未见真实新缺陷，Boole独立原JSON/log终核确认旧Fake错误、修正四组及40结构边界；draft PR626实际open/未合并回读后，仅S2新勾至2/4（本轮+1）。真实Unity/Harmony/正常双端/平台与持久化未验证，需实机并先备份存档；未用WINDOW。
 
 A31六正常房直接enemy仅反驳生成双计猜测，Cat/Ticket原>20与wiki10/20冲突仍UNRESOLVED。
 
@@ -129,6 +129,10 @@ Planck独立静态源审：三项原producer都无玩家/致命者credit，故�
 
 #595三产品源40增5删、六测试/两已有当前文档十一明确路径，父#504合法前置不合Gitea PR。21:24:25暂存、21:25:03提交、21:25:55push、21:27:01建draft各自freshmain0/EtG0；index/五待推commit安全检查、正常主题与远端head一致。PR607实际open/draft/unmerged/base main，14路径含三额外父前置，正文回读。仅本轮S2新勾2/4，旧阶段不重跑/停手不改写；不main/合并/关票/Release或部署，总A–D未完成。
 
-上轮文档`d2d4b84c`曾因Highpriest在办未推；22:00释放后正常纳main`54c65059`（只#89量具/文档，无src），四待推commit安全检查后主题同步至`f0b5ae53`并回读PR607。22:04实际核clean/owner/绝对路径/祖先子项reparse/consumer后正常remove自有595树，精确目录不存在；旧八输出/DLL不续删，旧测试不重跑，S1/S2仍2/4（本轮+0）。599随后另建隔离树和新输入，不复用一次性部署许可；本票draft未齐前不声称新同步或清理完成。
+上轮文档`d2d4b84c`曾因Highpriest在办未推；22:00释放后正常纳main`54c65059`（只#89量具/文档，无src），四待推commit安全检查后主题同步至`f0b5ae53`并回读PR607。22:04实际核clean/owner/绝对路径/祖先子项reparse/consumer后正常remove自有595树，精确目录不存在；旧八输出/DLL不续删，旧测试不重跑，S1/S2仍2/4（本轮+0）。
+
+599另建隔离树、新输入与独立实现/执行/终核，22:45暂存、22:46提交/push、22:47建draft分别freshmain0/EtG0；10明确本票路径，index及六待推commit安全检查后正常主题同步。PR626 open/draft/unmerged/base main，产品`06be7130`/18路径含必要未合前置回读，S2新勾2/4，N1/N2未验。未main/合并/关票/Release或部署，整体A–D未完成。
+
+十一新TEMP根实际核绝对路径/owner/祖先子项reparse0/consumer0。22:50只清本轮CLR/IL执行器和复制工具DLL，保原JSON/log、单源mutated输入和唯一full候选；Plan/full scratch工具已清，清理后未重跑检查，不新记通过。已关闭的IL写作者两文件由已提交精简候选替代，按实际依赖/clean核后正常remove自有worker树且路径不存在。旧595/504拒绝根、local、正式插件/资源/存档配置/.codegraph及他人树不触碰，不统计回收量；599audit主题文档收尾同步后再按fresh状态正常remove，不提前声称已移除。
 
 Plan/full scratch现役工具已清，保唯一私有DLL与最小原JSON/log。八TEMP根已只读核绝对路径/owner/祖先子项无reparse/消费者0，但旧拒绝与违规删除范围一律不重试/拆项/换工具；CLR工具副本和IL执行器因此仍为BLOCKED残留，不当永久输入。595稀疏树未materialize local/.codegraph，不动正式插件/资源/存档配置或别人产物；清理不改变判定。
