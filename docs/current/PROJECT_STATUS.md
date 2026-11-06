@@ -4,7 +4,7 @@
 
 ## 当前检查点与发行
 
-- 主线`22245891`仅既有同伴测试stub（产品未变）；#119两个清扫计数同claim成立，但绑定baseline7/终端残留缺证，40ac4c6d补事实/90eb1f90撤错误归因。旧369两FAIL/max12、370零号修复保。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
+- 主线`5e83d57c`仅#413文档，同伴stub已22245891修（产品未变）；#119计数同claim成立，但绑定baseline7/终端残留缺证，40ac4c6d补事实/90eb1f90撤错误归因。旧369两FAIL/max12、370零号修复保。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
 - [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
 - 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
 - 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
@@ -19,7 +19,7 @@
 | [#370](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11收口**。#135两通过条款仅根clip/帧差与碎片簇，0x10是报文；“独立子对象”属共用抬头不增第三条 | 四色78/62/16/63ms、帧差0；tx==rx8/8/6/10、cardRange4–10；[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
 | [#371](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10关闭（用户确认）**。九项迁移15–109ms、0xD4配39/39 max78ms。#213仅六具名控制器、末尾false，变形新actor有保护位 | 只本票清单不代全战斗；碎片#370/其余#13/#14；[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 实时**6/6、closed**；骨屑/原声/ambient/黑化部件有限接受保留，排气两端都渲染口径复算0失配不新勾 | 旧FAIL/BLOCKED与未验像素不洗绿；[六项](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641五候选统一208、World两行均保，compile-only/离线144、33+32、74+96、28、30及角标42/42、生命周期144、变异22/25预期红，仅有限+0；PR644场景214/PR645材质212独立未合 | 缺sync_audit/bin两项BLOCKED，companion_admission/S2在main同样FAIL；[整合](issue332-five-candidate-integration-20261107.md)。#91材质读克隆/四组PASS与#77截图门修复保，旧i91k失败不代全族 |
+| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641五候选统一208、World两行均保，compile-only/离线144、33+32、74+96、28、30及角标42/42、生命周期144、变异22/25预期红，仅有限+0；PR644场景214/PR645材质212独立未合 | 缺sync_audit/bin两项BLOCKED；同伴stub现310/0、S2切片缺#256依赖仍FAIL，原失败不改写；[#413](issue413-offline-suites-broken-20261105.md)、[整合](issue332-five-candidate-integration-20261107.md)。#91/#77有限接受与旧i91k失败保，不代全族 |
 
 上表按实时各票自身状态，精简不新增验收；#21/#389暂缓。#368有限收口不含#182/#194；194为1/2、sent40/rx24，父移交不是覆盖。182为2/2关闭，两端LateUpdate独核；粒子约2.7倍、80.6%残差未归因，未见可见画错，保UNCOVERED。
 
