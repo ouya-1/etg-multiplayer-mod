@@ -48,7 +48,12 @@ public class GoopDefinition
     public string name = "Green";
     public bool usesLifespan = true;
     public float lifespan = 5f, fadePeriod = 1f;
+    public float lifespanRadialReduction = 3f;
     public bool CanBeIgnited = true;
+    public float GetLifespan(float radialFraction)
+    {
+        return usesLifespan ? lifespan - lifespanRadialReduction * radialFraction : float.MaxValue;
+    }
 }
 
 public class GoopCell
@@ -223,7 +228,7 @@ public class DeadlyDeadlyGoopManager
             GoopCell cell = new GoopCell();
             cell.frameGooped = sourceFrameCount < 0 ? Time.frameCount : sourceFrameCount;
             cell.lastSourceID = sourceId;
-            cell.remainingLifespan = (goopDefinition.lifespan + goopDefinition.fadePeriod) * radiusFraction;
+            cell.remainingLifespan = goopDefinition.GetLifespan(radiusFraction);
             cells[pos] = cell;
         }
         finally
@@ -650,7 +655,9 @@ namespace EtgMultiplayer
             Check(ValidateError(139, 8, WireOp(GoopWire.OpAddCell, 3f, 4f, 0.5f, eternal, 0))
                 == GoopWireError.None, "wire-fraction-in-range");
             Check(ValidateError(139, 8, WireOp(GoopWire.OpAddCell, 3f, 4f, 0f, eternal, 0))
-                == GoopWireError.RadiusOutOfRange, "wire-rejects-zero-add-fraction");
+                == GoopWireError.None, "wire-accepts-zero-add-fraction");
+            Check(ValidateError(139, 8, WireOp(GoopWire.OpAddCell, 3f, 4f, -0.5f, eternal, 0))
+                == GoopWireError.RadiusOutOfRange, "wire-rejects-negative-add-fraction");
             Check(ValidateError(139, 8, WireOp(GoopWire.OpAddCell, 3f, 4f, 1.5f, eternal, 0))
                 == GoopWireError.RadiusOutOfRange, "wire-rejects-add-fraction-above-one");
             Check(ValidateError(139, 8, WireOp(GoopWire.OpRemoveCell, 3f, 4f, 0.5f, eternal, 0))
@@ -757,6 +764,14 @@ namespace EtgMultiplayer
             GoopAddPointsPostfix();
             Check(plugin.goopCellAddArgs == 1 && CountKind(GoopWire.OpAddCell) == 1,
                 "capture-add-cell-refuses-unexpected-arguments");
+            plugin.goopBatch.Clear();
+            plugin.goopCellAddFrame.Clear();
+            GoopAddPointsPrefix(m);
+            m.AddGoopedPosition(new IntVector2(11, 9), 0f, false, -1, -1);
+            GoopAddPointsPostfix();
+            Check(plugin.goopCellAddArgs == 1 && CountKind(GoopWire.OpAddCell) == 1
+                && plugin.goopBatch[0].bx == 0f,
+                "capture-add-cell-accepts-zero-fraction");
             plugin.hosting = false;
             long rejects = plugin.goopLocalAuthorRejects;
             long igniteOpsBefore = CountKind(GoopWire.OpIgniteCell);

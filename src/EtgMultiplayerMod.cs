@@ -44,7 +44,7 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 201），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 204），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.201.0";
+        public const string PluginVersion = "0.204.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
