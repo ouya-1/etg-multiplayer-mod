@@ -161,6 +161,8 @@ namespace EtgMultiplayer
                 bossNativeRevival = null;
                 bossRevivingPlayer = null;
                 bossRevival = null;
+                player.ClearInputOverride("revivepause");
+                player.IsCurrentlyCoopReviving = false;
                 player.ClearDeadFlags();
                 player.healthHaver.IsVulnerable = true;
             }

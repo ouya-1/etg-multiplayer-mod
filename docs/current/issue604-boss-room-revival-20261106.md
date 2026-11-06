@@ -2,7 +2,7 @@
 
 ## 基线与子范围
 
-Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，候选`fix/604-boss-room-revival`，main `c06c8a0c`。正常本地合开放#588/PR593 `1913f3b9`（含#579/#548）到`ea0ff0a8`，不是Gitea合PR或推main。协议199/0.199.0，避#588的197及#595在途198；无新opcode/包长，原0x60 byte51 type5=Boss。主树他人小怪/Boss量具不碰，不把其新main结果算本票。
+Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，实际[PR605](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/605) open/unmerged，候选`fix/604-boss-room-revival`，main `c06c8a0c`。正常本地合开放#588/PR593 `1913f3b9`（含#579/#548）到`ea0ff0a8`，不是Gitea合PR或推main。协议199/0.199.0，避#588的197及#595在途198；无新opcode/包长，原0x60 byte51 type5=Boss。主树他人小怪/Boss量具不碰，不把其新main结果算本票。
 
 ## 八项判定
 
@@ -29,6 +29,10 @@ Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，�
 ## 验证与交付
 
 当前进度：已勾0/3（本轮+0）。产品已写，独立STATIC、合法PR417 PlanOnly/full、完整新产品/真实AST CLR与原Cecil/有效负控待实际完成，真实源码PR随后填；不以写代码或建票当验收。候选不包含已证伪#598的44行，#598已撤并保0/3纠错，不算新产品。
+
+首产品`fb3aa982`已安全检查并正常推PR605，12本票路径、11src215增9删/新Boss179行（PR还含合法父依赖）。Planck独立唯一合法PR417工具c9be5d38：Plan `%TEMP%/etgm604-plan-37893a544fd14cdc929be5c2b1305fb7`、full `%TEMP%/etgm604-full-5273da26daac41339b9b0272a381dfa2`，393src/63PNG/18refs，Plan exit0未compiler/full0error73warning exit0、PID73504 waited/drained/EXITED、noRetain、scratch实际DELETED，只result。这仅编译资格，不是最终CLR/原生验收。
+
+后续主线实际核取消原CR：PlayerController:2502/:2503设IsCurrentlyCoopReviving和revivepause，:2511/:2512尾撤；ClearDeadFlags:5106只AllInput/queuedAnimation，不清上述两项。故在本票finally新增两原tail写入，取消原0.75秒期间也不留输入锁/flag。这是实际可达取消来源而非理论guard；首full不冒已验证这两行，最终源另fresh编译与CLR。原失败/首成功结果均保留。
 
 开票前458全Issue、89openPR、3里程碑全分页；#6/#10/#548/#588正文和全部唯一评论34/18/2/2已读，没有具名GiveCoopPartnerBack/ReturnCoopPlayerOnLand重复票。实现、独立静态、测试编写与命令执行分工；所有待推安全检查、明确路径commit正常topic push，不合main。
 
