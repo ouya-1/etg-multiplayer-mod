@@ -2,7 +2,7 @@
 
 ## 基线与范围
 
-Issue [#588](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/588)，候选`fix/588-team-chest-revival`，协议197/0.197.0；首稿196，发PR前实时核#583/PR590已占196，主动顺延。建票时main为fe515614；创建独立树时另会话正常推进到9d86991f，正常本地纳入开放#579/PR584（含#548/PR553）作为个人原生恢复依赖。没有合并Gitea PR、推main、改他会话Boss文件或正式插件。源码与检查正在交付，R1原生未执行，不能以本文件存在代替实现/验收。
+Issue [#588](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/588)，实际[PR593](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/593) open/unmerged，候选`fix/588-team-chest-revival`，协议197/0.197.0；首稿196，发PR前实时核#583/PR590已占196，主动顺延。建票时main为fe515614；创建独立树时另会话正常推进到9d86991f，正常本地纳入开放#579/PR584（含#548/PR553）作为个人原生恢复依赖。S1有限STATIC与S2真实源码PR/CLR/编译已交2/3（本轮+2），R1未原生；没有合Gitea PR、推main或改他人Boss文件/正式插件。
 
 只裁决公共箱复活资格、唯一倒地目标和完整本人原生恢复；普通开箱付款前预约继续属于#10评论C-R1，不另造事务。#585/PR586出生无敌期HP回放、#576/PR578失败回放重排、#474/PR475传送器源箱退休各归原票，不借本票冒称修完。
 
@@ -34,8 +34,21 @@ Issue [#588](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/588)，�
 - 第一full：Euler独立执行同合法入口，TEMP `etgm588-p417-full-118879a16d3a42d690466f605ca865ff`，392src/63PNG/18refs、exit0/0error73warning、child waited/drained/EXITED、scratch已清/no Retain；此时未含后续ChestImmediate与IsGhost字段修正，不冒最后候选编译。最终编译、CLR/负控、独立STATIC与PR结果待实际执行回填。父Hero/Cookie fixture只增加Chest空fake兼容及非法kind改5，不能当本机制验证；环境旧fixture更新真实新签名，旧含哈希/共享build入口不执行。
 - 独立Cecil只读发现`IsGhost`实际为字段（Open index38 ldfld），已把错误属性匹配修为FieldInfo/Ldfld；完整编译不会发现漏挂点。原外壳CoopResurrectInternal116/StartCoroutine117，声明MonoBehaviour(IEnumerator)，source adapter栈型相符。报告 `etgm588-cecil-d234d464cd534445ae1ffca67d1d40bb/cecil-facts.json`；早期摘要把Major非空/wood检查误列资格已指出撤回，不改变原范围。
 - Pascal独立有限STATIC确认上述两挂点与接纳/floor/wipe主链，指出“停止主机”只停协程残留down层；已单点改清环境时仅本票活跃复活调用现役RestoreCoopPlayer(本人IsDead)，停自有routine并撤保护，已经满血保数值。未以STATIC冒Harmony安装/原动画时序或实机。
+- 停止主机末核另发现原death链已设不可伤：HealthHaver:820→Die:876 `IsVulnerable=false`→FinalizeDeath:1314 OnDeath→PlayerController:3570注册Die→本prefix。因此本票取消时原FullHeal已完、clip尚未完仍不可伤。主线先质疑writer来源、实核后接受，在本票finally加原尾同值`IsVulnerable=true`，不改普通恢复数值，Pascal有限复核接受。没有为了理论可能加guard。
+- 最后产品编译绑定73a17e8b（含9bb58e62单行取消尾）：Plan `etgm588-p417-plan-d69321435f6d44008d41c97f25368ea3`、full `etgm588-p417-full-79d640a98d9d46edad579d7e56d14744`，392/63/18、0error73warning/exit0，PID74772 waited/drained/EXITED，不Retain/scratch自清。中间1aa源full `etgm588-p417-full-6b60396222e14b5abd7caf1e0410e589`亦0/73但不代最后单行源。
+- 新CLR首跑 `etgm588-chest-revival-cc29ae6254844b40a4017ad7a8a2e9e3` compile1，wholeProtocol引用ReliableTransactionReceiver而runner漏实际ReliableStream；未执行tests，不能算负控或产品失败。只补纯CLR原依赖，fresh重跑待结果，旧`OUTPUT_HAS_LIVE_CONSUMER`清理BLOCKED保留不续删。旧Cookie `etgm588-cookie-ea01b5df19074d0781eae5cd3116128e`/Hero `etgm588-hero-f95b2bcdac24416084699793f8ba4086`首兼容编译漏新Chest stub，0checks非产品验收，原脚本fixture归属待执行者核；同样清理BLOCKED不重试。
+- 补依赖后none `etgm588-chest-revival-623878130ca84266853d080c3983640c` compile0/test1，99checks/4fail，未到Cecil（0sites）；full-down case只倒1/2/3漏主机0，邻箱10.01与10.0同原半格ID且fake registry留前段箱，导致精确回放误拿旧已开箱/后续空列表。只修fixture为全四槽倒地、每组清fake registry、邻箱10.5仍在旧2.5邻近半径但ID不同；不以此给产品增加理论guard。旧结果保留，cleanup BLOCKED不续删。独立STATIC关于9点只能描述源码路径，不能抢报已运行Cecil。
+- 本票集成兼容回归（不当#588功能验收）：Cookie `etgm588-cookie-92eb406cf74d40fb8bfc86e642427d67` compile0/test0/80checks0fail；Hero `etgm588-hero-9f109d9a852541c68f63faadb52fec25` compile0/test0/1418checks0fail，真实原IL1276/六牺牲接点；均audit绝对runner、wrapper exit1仅cleanup `OUTPUT_HAS_LIVE_CONSUMER`，不续删旧输出，不把异常退出藏作全面成功。
+- 修夹具fresh none `etgm588-chest-revival-7474823a7ec146c0b803d4db5f916cb7` 实际compile0/test0/137checks0fail，99真实Lifecycle/Environment/Vitals等成员AST投影＋完整ChestRevival直接编译＋完整Protocol/ReliableStream；真实CLR检查选人/接纳/生命包/原外壳调度/取消/环境两位/精确箱与冻结/Vitals完成。原Chest Initialize/Open/OnBroken及ResurrectFromChest的IL映射实际送产品transpiler，`NATIVE_BINDINGS coop=8 startCoroutine=1 total=9`，只metadata资格、不安装Harmony或执行原体。ClearEnvironmentState只是2项源码绑定；FullHeal/Robot6/彩纸/clip/碰撞/native变身/调度/transport均模型，不当原生。wrapper exit1仅cleanup BLOCKED，不续删；三单源负控待实际结果。
+- 三单源负控已实际命中（各mutation1、compile0/test1、wrapper cleanup BLOCKED）：target-tie `etgm588-chest-neg-target-tie-162648738fab45e9bb5fd36a97143c04` 137/2，nearest与tie；byte51-drop `etgm588-chest-neg-byte51-drop-bdf72606322d47cdba1e05c4f1a5c59e` 35/5，编码/owner/重复四真实FAIL＋harness NullReference后未到Cecil；restore-true `etgm588-chest-neg-restore-true-82e779abc7f74468a33f6e713e73aebb` 137/6，原满血/6甲被普通tail覆盖。前后两组metadata9点亦到达，byte51不冒已到达。为了让故意丢kind后空routine不终止后续检查，只在已报告FAIL后continue，最后none/byte51另fresh补跑，旧35/5保留。
+- 最终fixture none `etgm588-chest-final-none-14b547f8de2c4881a8bb193731c76a39` compile0/test0/137checks0fail；byte51 `etgm588-chest-final-byte51-drop-5b34f6e246c742398afd5cb35a3253fe` mutation1/compile0/test1/115checks13fail，不再harness异常，编码与四组owner/重复真正失败；两组都实际Cecil9点。另两负控不重跑，continue只在byte51失败后跳过空routine，独立STATIC确认没有隐藏已计FAIL。产品未变，不冒最终fixture又做了full或原生；所有wrapper仍cleanup BLOCKED。
+- 正向137项中2项ClearEnvironment是字符串源码顺序，135项是产品CLR/metadata条件而非135项原生功能；真实外壳/彩纸/FullHeal/Robot6/clip/碰撞/native变身/场景/调度/transport仍fake，复活外壳fake直接调用adapter与Cecil挂点是两条独立路径，没有执行被Harmony改写的原方法。Pascal独立回读源/137结果可勾S1 LIMITED STATIC，R1不能勾。
 - 主线选择/时序修正来自实际代码路径：接纳时commit避免延迟后资格变化吞复活；已commit的host owner仍localDowned等待原动画，不再被全灭判定当新死人；普通恢复数值不替代原body。错误草稿修正不记原生失败或通过。
 
 ## 同步与清理
 
-开场450全Issue（9页50/第10空）、82开放PR（50+32/第3空）、3里程碑全部页已读；#6/#10/#548/#579正文与全部唯一评论接续已核，#585补读正文/唯一评论，未发现重复四人箱选人票。所有旧BLOCKED目录不续删、不换入口；本轮仅新独占TEMP与588两自有树，local未materialize，不碰.codegraph/资源/存档/配置。待推提交安全检查、PR回读、票面进度与本轮自有清理按真实结果补记。
+开场450全Issue（9页50/第10空）、82开放PR（50+32/第3空）、3里程碑全部页已读；#6/#10/#548/#579正文与全部唯一评论接续已核，#585补读正文/唯一评论。收尾455全Issue（9页50/第10页5/第11空）、86开放PR（50+36/第3空），未发现重复四人箱选人票。主树main正常推进ce9c45f6仅他会话#116实机量具，本地HEAD=origin/main，不把其结果算本票。
+
+首本票15路径498增38删（10src438增33删/Chest306），后单行取消尾使10src439增33删/Chest307；真实PR相对main首含正常Hero/Cookie依赖21路径、12src929增37删，不冒本票独立无依赖。新增测试与源变更明确路径提交，index与所有待推commit安全检查后正常topic推，不合main。当前进度：已勾2/3（本轮+2），只S1有限STATIC/S2源码PR与CLR/编译，R1未勾。未用WINDOW，N/T不适用。
+
+全部旧保护拒绝不续删；本轮Cookie/Hero、首none/99fail/137none、三负控及finalnone/byte51的cleanup均因OUTPUT_HAS_LIVE_CONSUMER为BLOCKED，入口原声明未完成清理，保全部输入不换过滤/工具。四次PR417 PlanOnly/full各scratch真实自清、仅result轻量，Cecil目录只轻量报告。自有588两worktree与API稿按消费者释放、绝对路径/owner/reparse/clean/已推等核验后再清；local未materialize，不碰.codegraph/正式插件/资源/存档/配置，不统计回收量。

@@ -20,6 +20,7 @@ $lifePath = Join-Path $source 'EtgMultiplayerLifecycle.cs'
 $vitalsPath = Join-Path $source 'EtgMultiplayerVitals.cs'
 $environmentPath = Join-Path $source 'EtgMultiplayerEnvironment.cs'
 $protocolPath = Join-Path $source 'EtgMultiplayerProtocol.cs'
+$reliablePath = Join-Path $source 'EtgMultiplayerReliableStream.cs'
 $heroPath = Join-Path $source 'EtgMultiplayerHeroSacrifice.cs'
 $identityPath = Join-Path $source 'EtgMultiplayerIdentity.cs'
 $sessionPath = Join-Path $source 'EtgMultiplayerSession.cs'
@@ -27,7 +28,7 @@ $modPath = Join-Path $source 'EtgMultiplayerMod.cs'
 $dragunPath = Join-Path $source 'EtgMultiplayerDragunBridge.cs'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
 foreach ($path in @($fixture, $compiler, $chestPath, $lifePath, $vitalsPath, $environmentPath,
-    $protocolPath, $heroPath, $identityPath, $sessionPath, $modPath, $dragunPath, $GameAssembly)) {
+    $protocolPath, $reliablePath, $heroPath, $identityPath, $sessionPath, $modPath, $dragunPath, $GameAssembly)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "INPUT_MISSING: $path" }
 }
 foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
@@ -203,7 +204,7 @@ try {
                 ('-r:' + (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.Core.dll')),
                 ('-r:' + (Join-Path $output '0Harmony.dll')),
                 ('-r:' + (Join-Path $output 'Mono.Cecil.dll')),
-                "-out:$executable", $fixture, $chestInput, $protocolPath, $membersPath)) {
+                "-out:$executable", $fixture, $chestInput, $protocolPath, $reliablePath, $membersPath)) {
                 $start.ArgumentList.Add($argument)
             }
         } else {

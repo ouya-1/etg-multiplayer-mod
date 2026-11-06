@@ -1048,10 +1048,11 @@ namespace EtgMultiplayer
 
         private static void FxNearbyChests(out Chest target, out Chest other)
         {
+            UnityEngine.Object.ResetRegistry();
             target = new Chest();
             other = new Chest();
             target.transform.position = new Vector3(10f, 3f, 0f);
-            other.transform.position = new Vector3(10.01f, 3f, 0f);
+            other.transform.position = new Vector3(10.5f, 3f, 0f);
         }
 
         private static void RunTargetRules()
@@ -1092,7 +1093,7 @@ namespace EtgMultiplayer
             Check(host.FxFindTarget(Vector2.zero) == 1, "actual disconnected peer excluded");
 
             host = FxHost();
-            FxDown(host, 1, 1); FxDown(host, 2, 1); FxDown(host, 3, 1);
+            FxDown(host, 0, 1); FxDown(host, 1, 1); FxDown(host, 2, 1); FxDown(host, 3, 1);
             Check(host.FxFindTarget(Vector2.zero) == -1, "actual full down party has no chest target");
 
             host = FxHost();
@@ -1268,6 +1269,7 @@ namespace EtgMultiplayer
                 owner.FxApplyLocal();
                 Check(owner.started.Count == 1 && owner.FxChestRevivingPlayer == player,
                     "actual duplicate owner receipt does not restart " + kind);
+                if (routine == null) continue;
                 if (kind == CoopRevivalKind.Chest)
                 {
                     Check(routine.Current is WaitForSeconds
