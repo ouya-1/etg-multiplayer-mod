@@ -630,8 +630,17 @@ public sealed partial class RealPlayProbe
         ratStage = "mech-transition";
         if (role != "A")
         {
-            float until = Time.realtimeSinceStartup + 14f;
-            while (Time.realtimeSinceStartup < until) yield return null;
+            // 主人在这条 case 里要跑完整套致死驱动（`RatCaseMechTransition` 的 A 分支：
+            // 挂房间控制器 → ApplyDamage → 等 Punchout 最多 25 s），客机侧的死亡重放
+            // 发生在那之后。原先是固定 14 s，判据在死亡剪辑出现之前就定格了
+            //（窗口 `rat95-death5`/`death6`：probe 在 frame 3485 读到 `clip=death`，
+            // 而客机检查早已求值）。改为：等到读到死亡剪辑并退休，或 45 s 兜底。
+            float until = Time.realtimeSinceStartup + 45f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                if (ratClientMechDeathClips.Contains("death") && ratClientMech.goneFrame >= 0) break;
+                yield return null;
+            }
             RatCheck("harness", "mech-transition", ratFrameDeltas.Count > 0,
                 "client sampled frames during the mech-transition case", "id=" + (ratClientMech == null ? -1 : ratClientMech.id)
                 + " firstClip=" + (ratClientMech == null ? "-" : ratClientMech.firstClip)
@@ -657,6 +666,14 @@ public sealed partial class RealPlayProbe
                 + " mirrorFirst=" + ratClientMechMirrorFirst + " mirrorLast=" + ratClientMechMirrorLast
                 + " mirrorChanged=" + ratClientMechMirrorChanged
                 + " steps=" + String.Join(">", ratClientMechMirrorSteps.ToArray()));
+            // #95 N4 客机侧：机甲死亡重放。产品的专用重放播 `death` 剪辑、播完由退休台账收尾。
+            // 这两个字段一起判：只播不收 = 尸体永久留着；只收不播 = 客机看不到死亡演出。
+            RatCheck("body", "mech-transition",
+                ratClientMechDeathClips.Contains("death") && ratClientMech.goneFrame >= 0,
+                "the client replays the mech death clip and then retires the replica",
+                "deathClips=[" + String.Join(",", ratClientMechDeathClips.ToArray()) + "]"
+                + " deathFrame=" + ratClientMechDeathFrame
+                + " goneFrame=" + (ratClientMech == null ? -1 : ratClientMech.goneFrame));
             // #95 N1：产品的 0xB8 灯光流在客机上有没有把这次变暗落下来。只记录，不判红——
             // 客机这一具是**夹具在同房 spawn 出来的**，原生路径上它属于另一个房间，
             // 所以本窗的客机读数不能当成产品缺口证据。
@@ -1003,6 +1020,10 @@ public sealed partial class RealPlayProbe
             "mechMirrorFirst", ratClientMechMirrorFirst, "mechMirrorLast", ratClientMechMirrorLast,
             "mechMirrorChanged", ratClientMechMirrorChanged, "mechMirrorSeen", ratClientMechMirrorSeen,
             "mechMirrorSteps", ratClientMechMirrorSteps.ToArray(),
+            // #95 N4 客机侧死亡重放（读 aiAnimator，不是被产品关掉的 spriteAnimator）。
+            "mechDeathClip", ratClientMechDeathClip, "mechDeathFrame", ratClientMechDeathFrame,
+            "mechDeathClips", ratClientMechDeathClips.ToArray(),
+            "mechGoneFrame", ratClientMech == null ? -1 : ratClientMech.goneFrame,
             // #95 N1 客机侧：0xB8 灯光流有没有把这次变暗带过来（只读本端，同房夹具下不判红）。
             "clientDarkSeen", ratClientDarkSeen, "clientPointLightMin", ratClientLightMultiplierMin,
             // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。

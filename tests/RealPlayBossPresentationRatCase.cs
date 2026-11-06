@@ -278,6 +278,13 @@ public sealed partial class RealPlayProbe
     // `mirrorFirst=none`、`mirrorLast=150>141`、`changed=True`，产品其实一直是对的）。
     private bool ratClientMechMirrorSeen;
     private readonly List<string> ratClientMechMirrorSteps = new List<string>();
+    // #95 N4 客机侧死亡重放：产品在复制体上播 `death` 剪辑，播完由退休台账收尾。
+    // 读 `aiAnimator`（重放走的就是它），不是 `spriteAnimator`（复制体上被产品关掉）。
+    private string ratClientMechDeathClip = "-";
+    private int ratClientMechDeathFrame = -1;
+    private readonly List<string> ratClientMechDeathClips = new List<string>();
+    private string ratClientMechDeathProbe = "-";
+    private int ratClientMechDeathProbes;
     // #95 N1 客机侧：产品 0xB8 灯光流是否把这次变暗带过来（只读本端状态）。
     private bool ratClientDarkSeen;
     private float ratClientLightMultiplierMin = -1f;
@@ -1052,8 +1059,44 @@ public sealed partial class RealPlayProbe
             if (ratClientRat.goneFrame < 0 && (tombstoned || ratClientRat.actor == null))
                 ratClientRat.goneFrame = Time.frameCount;
         }
-        if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
-            ratClientMech.goneFrame = Time.frameCount;
+        // #95 N4 客机侧死亡重放：产品在复制体上播 `death` 剪辑（`ReplayMechDeathShowRoutine`），
+        // 播完由退休台账收尾。读 `aiAnimator`（重放走的就是它），不是 `spriteAnimator`
+        // （复制体上被产品关掉，`CurrentClip` 恒停在初始帧）。
+        // 采样对象用 `ratClientMech.actor`：它在 `HandleEnemyRemove` 之后**保留**最后一次赋过的引用
+        //（那个循环只更新仍在 `enemyStates` 里的项，不会把它置 null），对象本身也还在，
+        // 所以重放期间读得到。产品那张 `bossChildrenRetirements` 在这里不适用——它只由
+        // `RetainBossChildrenForDeath` 填，而那条要求 `HasStreamedBossDeath`（Dragun 族专用），
+        // 机甲走的是 `DeathFlagsBoss` + `ReplayBossDeathShow` 这条。
+        if (ratClientMech != null && ratClientMech.id >= 0)
+        {
+            AIActor retiring = ratClientMech.actor;
+            string deathClip = RatAiClipName(retiring);
+            // 有界诊断：只在**剪辑名**变化时记一条（不是每帧），否则 40 条会在前 40 帧用光，
+            // 死亡段（约 46 秒）永远打不到。窗口 `rat95-death5` 就是这么被自己的上限挡住的。
+            if (!String.Equals(deathClip, ratClientMechDeathProbe, StringComparison.Ordinal))
+            {
+                ratClientMechDeathProbe = deathClip;
+                if (ratClientMechDeathProbes < 40)
+                {
+                    ratClientMechDeathProbes++;
+                    BossFixtureLogBoth("MECH-DEATHPROBE clip=" + deathClip
+                        + " live=" + (retiring == null ? 0 : 1)
+                        + " ai=" + (retiring != null && retiring.aiAnimator != null ? 1 : 0)
+                        + " frame=" + Time.frameCount);
+                }
+            }
+            if (!String.Equals(deathClip, "-", StringComparison.Ordinal)
+                && !String.Equals(deathClip, ratClientMechDeathClip, StringComparison.Ordinal))
+            {
+                ratClientMechDeathClips.Add(deathClip);
+                ratClientMechDeathClip = deathClip;
+                ratClientMechDeathFrame = Time.frameCount;
+            }
+            // 「已退休」= 产品把那一具销毁了（`RetireBossBody` 里 `Destroy(actor.gameObject)`）。
+            // Unity 的假 null 语义在这里正好可用，不需要读产品内部台账。
+            if (ratClientMech.goneFrame < 0 && retiring == null && ratClientMechDeathClips.Count > 0)
+                ratClientMech.goneFrame = Time.frameCount;
+        }
         // #95 N1：客机上同一件事的读数——产品的 0xB8 灯光流到底有没有把这一次变暗带过来。
         // 只读本端 RenderSettings / Pixelator / 房状态，不看主机。
         if (ratClientMech != null && ratClientMech.actor != null)
@@ -1138,6 +1181,21 @@ public sealed partial class RealPlayProbe
         try
         {
             tk2dSpriteAnimator animator = actor.spriteAnimator;
+            if (animator != null && animator.CurrentClip != null) return animator.CurrentClip.name;
+        }
+        catch (Exception) { }
+        return "-";
+    }
+
+    // 产品的退休重放走 `aiAnimator.PlayUntilCancelled`（`PlayRetiringBossClip`），
+    // 而复制体的 `spriteAnimator` 是产品关掉的、`CurrentClip` 恒停在初始帧。
+    // 读 `aiAnimator` 才是「产品这次让它播了什么」。
+    private static string RatAiClipName(AIActor actor)
+    {
+        if (actor == null) return "-";
+        try
+        {
+            tk2dSpriteAnimator animator = actor.aiAnimator != null ? actor.aiAnimator.spriteAnimator : null;
             if (animator != null && animator.CurrentClip != null) return animator.CurrentClip.name;
         }
         catch (Exception) { }
