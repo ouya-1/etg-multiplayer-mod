@@ -115,7 +115,7 @@ Hubble隔离tests29b4正常集成12d08540；首正向根`etgm476-geometry-202611
 
 未启停游戏/Steam/他人进程、不实机、未部署正式插件/发行/合PR/关票/推main，没动资源、存档/配置、规则文件、local或.codegraph。本轮**未用WINDOW**，N/T/采样间隔不适用。
 
-旧etgm-476-audit带materialized local，旧prune哈希门及以前所有cleanup政策拒绝保留BLOCKED，不移除/拆项/换方式续删。本轮新etgm-476-runtime/test tree采用sparse且不materialize local；第一片测试writer已关闭，test tree实际head b2dd三提交已cherry-pick，核绝对sibling路径/全部祖先及descendant reparse0、owner、消费者0、clean后正常worktree remove，路径已不存在。第二片etgm-476-chest-tests也sparse，无local；Hubble关闭、29b4/06c两提交全部集成，核sibling绝对路径/owner/祖先及descendant reparse0/消费者0/clean后正常worktree remove，目录实际不存在。第二片三个worker全部关闭，最终build/5段CLR scratch由入口自清；实现树待本轮topic交付收尾，不先声称已清。
+旧etgm-476-audit带materialized local，旧prune哈希门及以前所有cleanup政策拒绝保留BLOCKED，不移除/拆项/换方式续删。本轮新etgm-476-runtime/test tree采用sparse且不materialize local；第一片测试writer已关闭，test tree实际head b2dd三提交已cherry-pick，核绝对sibling路径/全部祖先及descendant reparse0、owner、消费者0、clean后正常worktree remove，路径已不存在。第二片etgm-476-chest-tests也sparse，无local；Hubble关闭、29b4/06c两提交全部集成，核sibling绝对路径/owner/祖先及descendant reparse0/消费者0/clean后正常worktree remove，目录实际不存在。第二片三个worker全部关闭，最终build/5段CLR scratch由入口自清；实现树也在b3b629b9正常topic push、Issue/PR/评论回读后核绝对路径/owner/reparse0/消费者0/clean/远端tip一致，正常worktree remove，目录实际不存在。仅docs sparse树补此收尾记录，不materialize local或恢复已拒产物。
 
 writer早期runner bug/中断的四个TEMP compile副本：`etgm476-geometry-20261106-223934-825-83138845`、`224157-060-ab5fc3be`、`224312-410-a7649164`、`224454-497-2431698c`。主线程已提出一次限定各自compile子目录的清理请求，但**CreateProcess前被政策拒绝，整条未执行**；保BLOCKED，不再拆项/改filter/换入口重试。轻量原日志/result在compile外；副本不是后续产品输入，只因拒绝未清。清理阻断不改变旧失败或0/4。
 
