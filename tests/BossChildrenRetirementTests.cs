@@ -31,6 +31,7 @@ public sealed class SpeculativeRigidbody
     public Vector2 Velocity;
     public bool CollideWithOthers = true, CollideWithTileMap = true, enabled = true;
 }
+public sealed class Renderer { public Material sharedMaterial; }
 public sealed class AIActor
 {
     public Room ParentRoom;
@@ -40,12 +41,23 @@ public sealed class AIActor
     public T GetComponent<T>() where T : class, new() { return eligible ? new T() : null; }
     public T[] GetComponentsInChildren<T>(bool includeInactive) { return (T[])(object)bodies; }
 }
-public sealed class tk2dSprite { public readonly GameObject gameObject = new GameObject(); }
+public sealed class tk2dSprite
+{
+    public readonly GameObject gameObject = new GameObject();
+    public readonly Renderer renderer = new Renderer();
+}
 
 public partial class EtgMultiplayerPlugin
 {
     private sealed class EnemyState { public AIActor actor; }
-    private sealed class BossChildView { public tk2dSprite sprite; public Material material; public Material phantomMaterial; }
+    private sealed class BossChildView
+    {
+        public tk2dSprite sprite;
+        public Material material;
+        public Material phantomMaterial;
+        public Material overrideColorMaterial;
+        public Material overrideColorBaseline;
+    }
     private sealed class BossChildren
     {
         public AIActor actor;
@@ -100,7 +112,10 @@ public partial class EtgMultiplayerPlugin
     {
         byte[] frame = new byte[BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize];
         Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), frame, 4);
-        frame[4] = BossChildrenWire.MsgBossChildren; frame[6] = (byte)count; frame[7] = ProtocolRevision;
+        frame[4] = BossChildrenWire.MsgBossChildren; frame[5] = (byte)count; frame[6] = (byte)count;
+        frame[7] = ProtocolRevision;
+        frame[15] = (byte)Math.Max(1, (count + BossChildrenWire.PartsPerPacket - 1)
+            / BossChildrenWire.PartsPerPacket);
         Array.Copy(BitConverter.GetBytes(sequence), 0, frame, 8, 4);
         Array.Copy(BitConverter.GetBytes((ushort)id), 0, frame, 12, 2);
         for (int i = 0; i < count; i++)

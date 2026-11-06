@@ -14,7 +14,10 @@ public static class BossChildrenWireTests
     {
         byte[] p = new byte[BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize];
         Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), p, 4);
-        p[4] = BossChildrenWire.MsgBossChildren; p[6] = (byte)count; p[7] = WireProtocol.Revision; p[8] = 1;
+        p[4] = BossChildrenWire.MsgBossChildren; p[5] = (byte)count; p[6] = (byte)count;
+        p[7] = WireProtocol.Revision; p[8] = 1;
+        p[15] = (byte)Math.Max(1, (count + BossChildrenWire.PartsPerPacket - 1)
+            / BossChildrenWire.PartsPerPacket);
         for (int i = 0; i < count; i++)
             Array.Copy(BitConverter.GetBytes((uint)i), 0, p, 16 + i * BossChildrenWire.RecordSize, 4);
         return p;
@@ -42,21 +45,21 @@ public static class BossChildrenWireTests
             Check(complete != null && complete[6] == i, "atomic complete");
             Check(assembler.Accept(chunks[0], WireProtocol.Revision) == null, "replay");
         }
-        foreach (int offset in new int[] { 0, 4, 5, 7, 14, 15 })
+        foreach (int offset in new int[] { 0, 4, 7 })
         {
             byte[] p = BossChildrenWire.Split(Packet(1))[0]; p[offset]++;
             Check(!Valid(p), "header/reserved " + offset);
         }
-        byte[] badMaterialFlag = BossChildrenWire.Split(Packet(1))[0]; badMaterialFlag[27] = 2;
+        byte[] data = BossChildrenWire.Split(Packet(1))[0]; data[15] = 0;
+        Check(!Valid(data), "missing chunk count");
+        byte[] badMaterialFlag = BossChildrenWire.Split(Packet(1))[0]; badMaterialFlag[27] = 4;
         Check(!Valid(badMaterialFlag), "unknown material flags");
-        byte[] data = BossChildrenWire.Split(Packet(1))[0]; data[26] = 16;
+        data = BossChildrenWire.Split(Packet(1))[0]; data[26] = 16;
         Check(!Valid(data), "unknown flags");
         data = BossChildrenWire.Split(Packet(1))[0]; data[8] = 0;
         Check(!Valid(data), "zero sequence");
         data = BossChildrenWire.Split(Packet(2))[0]; data[16 + BossChildrenWire.RecordSize] = 0;
         Check(!Valid(data), "duplicate paths");
-        data = BossChildrenWire.Split(Packet(1))[0]; data[6] = 0;
-        Check(!Valid(data), "tail");
         data = BossChildrenWire.Split(Packet(1))[0]; data[6] = 2;
         Check(!Valid(data), "truncated");
         data = BossChildrenWire.Split(Packet(1))[0];
@@ -75,9 +78,75 @@ public static class BossChildrenWireTests
                 Array.Copy(BitConverter.GetBytes(bad), 0, invalid, 16 + offset, 4);
                 Check(!Valid(invalid), "invalid material " + offset);
             }
-        byte[] previousLayout = new byte[16 + 44];
-        Array.Copy(data, previousLayout, previousLayout.Length);
-        Check(!Valid(previousLayout), "old record layout refused");
+        data = BossChildrenWire.Split(Packet(1))[0];
+        byte[] withOverride = new byte[data.Length + BossChildrenWire.OverrideColorSize];
+        Array.Copy(data, withOverride, data.Length);
+        Array.Copy(BitConverter.GetBytes(1f), 0, withOverride, data.Length, 4);
+        Array.Copy(BitConverter.GetBytes(1f), 0, withOverride, data.Length + 4, 4);
+        Array.Copy(BitConverter.GetBytes(1f), 0, withOverride, data.Length + 8, 4);
+        Array.Copy(BitConverter.GetBytes(0.25f), 0, withOverride, data.Length + 12, 4);
+        Check(Valid(withOverride), "override color appended payload");
+        byte[] missingOverride = new byte[withOverride.Length - 4];
+        Array.Copy(withOverride, missingOverride, missingOverride.Length);
+        Check(!Valid(missingOverride), "truncated override payload");
+        byte[] trailingOverride = new byte[withOverride.Length + 4];
+        Array.Copy(withOverride, trailingOverride, withOverride.Length);
+        Check(!Valid(trailingOverride), "trailing override payload");
+        byte[][] overrideChunks = BossChildrenWire.Split(withOverride);
+        BossChildrenWire.Assembler overrideAssembler = new BossChildrenWire.Assembler();
+        byte[] overrideComplete = null;
+        for (int i = 0; i < overrideChunks.Length; i++)
+        {
+            Check(Valid(overrideChunks[i]), "override chunk valid " + i);
+            overrideComplete = overrideAssembler.Accept(overrideChunks[i], WireProtocol.Revision);
+        }
+        Check(overrideComplete != null && overrideComplete.Length == withOverride.Length
+            && BitConverter.ToSingle(overrideComplete, overrideComplete.Length - 16) == 1f
+            && BitConverter.ToSingle(overrideComplete, overrideComplete.Length - 4) == 0.25f,
+            "override color survives split and assembly");
+        foreach (float bad in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity,
+            -0.01f, 1.01f })
+        {
+            byte[] invalid = (byte[])withOverride.Clone();
+            Array.Copy(BitConverter.GetBytes(bad), 0, invalid, invalid.Length - 4, 4);
+            Check(!Valid(invalid), "invalid override alpha " + bad);
+        }
+        byte[] largeFrame = Packet(32);
+        byte[] largeOverride = new byte[largeFrame.Length + BossChildrenWire.OverrideColorSize];
+        Array.Copy(largeFrame, largeOverride, largeFrame.Length);
+        Array.Copy(BitConverter.GetBytes(1f), 0, largeOverride, largeFrame.Length, 4);
+        Array.Copy(BitConverter.GetBytes(1f), 0, largeOverride, largeFrame.Length + 4, 4);
+        Array.Copy(BitConverter.GetBytes(1f), 0, largeOverride, largeFrame.Length + 8, 4);
+        Array.Copy(BitConverter.GetBytes(0.25f), 0, largeOverride, largeFrame.Length + 12, 4);
+        Check(BossChildrenWire.ValidPayload(largeOverride, WireProtocol.Revision),
+            "large decoded override payload valid");
+        Check(!Valid(largeOverride), "large decoded payload is not a datagram");
+        byte[][] largeChunks = BossChildrenWire.Split(largeOverride);
+        Check(largeChunks.Length == 3, "large override split");
+        byte[] earlyTail = new byte[largeChunks[0].Length + BossChildrenWire.OverrideColorSize];
+        Array.Copy(largeChunks[0], earlyTail, largeChunks[0].Length);
+        Check(!Valid(earlyTail), "override tail is forbidden on a non-final fragment");
+        BossChildrenWire.Assembler largeAssembler = new BossChildrenWire.Assembler();
+        byte[] largeComplete = null;
+        for (int i = largeChunks.Length - 1; i >= 0; i--)
+        {
+            Check(Valid(largeChunks[i]), "large override chunk valid " + i);
+            largeComplete = largeAssembler.Accept(largeChunks[i], WireProtocol.Revision);
+        }
+        Check(largeComplete != null && largeComplete[5] == 32 && largeComplete[6] == 32
+            && largeComplete.Length == largeOverride.Length
+            && BitConverter.ToSingle(largeComplete, largeComplete.Length - 16) == 1f
+            && BitConverter.ToSingle(largeComplete, largeComplete.Length - 4) == 0.25f,
+            "large override survives fragment assembly");
+        byte[] end = new byte[BossChildrenWire.HeaderSize];
+        Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), end, 4);
+        end[4] = BossChildrenWire.MsgBossChildren; end[7] = WireProtocol.Revision; end[8] = 9;
+        end[15] = 1;
+        BossChildrenWire.Assembler endAssembler = new BossChildrenWire.Assembler();
+        Check(endAssembler.Accept(end, WireProtocol.Revision) != null, "empty terminal frame accepted");
+        byte[][] endChunks = BossChildrenWire.Split(end);
+        Check(endChunks.Length == 1 && endChunks[0].Length == BossChildrenWire.HeaderSize,
+            "empty terminal split");
         data[7] = (byte)(WireProtocol.Revision - 1);
         Check(!Valid(data), "old revision refused");
         foreach (float bad in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, 10001f })

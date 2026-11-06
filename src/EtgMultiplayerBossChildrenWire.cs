@@ -10,6 +10,7 @@ namespace EtgMultiplayer
         public const int RecordSize = 72;
         public const int PartsPerPacket = 15;
         public const int MaxParts = 64;
+        public const int OverrideColorSize = 16;
         public const byte CrackMaterial = 1;
 
         public static uint Key(string value)
@@ -28,19 +29,42 @@ namespace EtgMultiplayer
             return incoming != 0 && (previous == 0 || unchecked((int)(incoming - previous)) > 0);
         }
 
-        // Header: magic/type/total/count/revision/sequence/enemyId/chunk/chunks.
-        // Part: pathKey/collectionKey/spriteId/flags/materialFlags/offsetXYZ/angle/scaleXY/height/RGBA,
-        // crackTextureKey/charAmount/crackAmount/crackBaseColor (float RGBA).
         public static bool Valid(byte[] data, byte revision)
         {
-            if (data == null || data.Length < HeaderSize || data.Length > WireProtocol.MaxInnerPayload
+            return data != null && data.Length <= WireProtocol.MaxInnerPayload
+                && ValidPayload(data, revision, false);
+        }
+
+        public static bool ValidPayload(byte[] data, byte revision)
+        {
+            return ValidPayload(data, revision, true);
+        }
+
+        private static bool ValidPayload(byte[] data, byte revision, bool complete)
+        {
+            if (data == null || data.Length < HeaderSize
                 || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic || data[4] != MsgBossChildren
-                || data[5] > MaxParts || data[6] > PartsPerPacket || data[7] != revision
-                || data.Length != HeaderSize + data[6] * RecordSize
-                || BitConverter.ToUInt32(data, 8) == 0
-                || data[15] != Math.Max(1, (data[5] + PartsPerPacket - 1) / PartsPerPacket)
+                || data[5] > MaxParts || data[6] > (complete ? MaxParts : PartsPerPacket)
+                || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0) return false;
+            if (complete)
+            {
+                if (data[5] != data[6]) return false;
+            }
+            else if (data[15] != Math.Max(1, (data[5] + PartsPerPacket - 1) / PartsPerPacket)
                 || data[14] >= data[15]
                 || data[6] != Math.Min(PartsPerPacket, data[5] - data[14] * PartsPerPacket)) return false;
+            int expected = HeaderSize + data[6] * RecordSize;
+            if (data.Length == expected + OverrideColorSize)
+            {
+                if (!complete && data[14] != data[15] - 1) return false;
+                for (int n = expected; n < data.Length; n += 4)
+                {
+                    float value = BitConverter.ToSingle(data, n);
+                    if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f || value > 1f)
+                        return false;
+                }
+            }
+            else if (data.Length != expected) return false;
             HashSet<uint> keys = new HashSet<uint>();
             for (int i = 0; i < data[6]; i++)
             {
@@ -76,16 +100,23 @@ namespace EtgMultiplayer
         {
             int count = frame[6];
             if (count > MaxParts) throw new ArgumentException("too many children");
+            if (count == 0 && frame.Length != HeaderSize) throw new ArgumentException("empty child frame");
             int chunks = Math.Max(1, (count + PartsPerPacket - 1) / PartsPerPacket);
+            bool overrideColor = count > 0
+                && frame.Length == HeaderSize + count * RecordSize + OverrideColorSize;
             byte[][] result = new byte[chunks][];
             for (int i = 0; i < chunks; i++)
             {
                 int records = Math.Min(PartsPerPacket, count - i * PartsPerPacket);
-                byte[] packet = new byte[HeaderSize + records * RecordSize];
+                byte[] packet = new byte[HeaderSize + records * RecordSize
+                    + (overrideColor && i == chunks - 1 ? OverrideColorSize : 0)];
                 Array.Copy(frame, packet, HeaderSize);
                 packet[5] = (byte)count; packet[6] = (byte)records;
                 packet[14] = (byte)i; packet[15] = (byte)chunks;
                 Array.Copy(frame, HeaderSize + i * PartsPerPacket * RecordSize, packet, HeaderSize, records * RecordSize);
+                if (overrideColor && i == chunks - 1)
+                    Array.Copy(frame, HeaderSize + count * RecordSize, packet,
+                        HeaderSize + records * RecordSize, OverrideColorSize);
                 result[i] = packet;
             }
             return result;
@@ -114,7 +145,9 @@ namespace EtgMultiplayer
                 if (chunks[index] != null) return null;
                 chunks[index] = packet;
                 foreach (byte[] chunk in chunks) if (chunk == null) return null;
-                byte[] frame = new byte[HeaderSize + total * RecordSize];
+                bool overrideColor = total > 0 && (chunks[chunks.Length - 1].Length
+                    - (HeaderSize + chunks[chunks.Length - 1][6] * RecordSize)) == OverrideColorSize;
+                byte[] frame = new byte[HeaderSize + total * RecordSize + (overrideColor ? OverrideColorSize : 0)];
                 Array.Copy(packet, frame, HeaderSize);
                 frame[6] = (byte)total;
                 HashSet<uint> keys = new HashSet<uint>();
@@ -123,8 +156,12 @@ namespace EtgMultiplayer
                     for (int i = 0; i < chunk[6]; i++)
                         if (!keys.Add(BitConverter.ToUInt32(chunk, HeaderSize + i * RecordSize))) return null;
                     Array.Copy(chunk, HeaderSize, frame,
-                        HeaderSize + chunk[14] * PartsPerPacket * RecordSize, chunk.Length - HeaderSize);
+                        HeaderSize + chunk[14] * PartsPerPacket * RecordSize, chunk[6] * RecordSize);
                 }
+                if (overrideColor)
+                    Array.Copy(chunks[chunks.Length - 1], HeaderSize + chunks[chunks.Length - 1][6] * RecordSize,
+                        frame, HeaderSize + total * RecordSize, OverrideColorSize);
+                if (!ValidPayload(frame, revision)) return null;
                 applied = incoming;
                 return frame;
             }

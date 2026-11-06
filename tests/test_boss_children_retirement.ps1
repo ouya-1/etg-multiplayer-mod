@@ -84,7 +84,5 @@ foreach ($mutation in $mutations) {
     if ($code -eq 0 -or -not $text.Contains($mutation.Expected)) { throw "Mutation not detected: $($mutation.Name)" }
     Write-Output "MUTATION-REJECTED $($mutation.Name)"
 }
-@($source, $world, $fixture, $lifetime, $lifetimeTest, $PSCommandPath, $extracted, $admission) + $dependencies |
-    ForEach-Object { Get-FileHash -LiteralPath $_ } |
-    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 Write-Output "BOSS-CHILDREN-RETIREMENT-EVIDENCE $run"
+exit 0
