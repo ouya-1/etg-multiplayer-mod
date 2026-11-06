@@ -1665,7 +1665,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "[source-text] true bool wrapper stacks and the scoped StartCoroutine wrapper are present");
         Check(Count(participants, "DrillCanBeUsedPostfix") == 1
             && Count(participants, "if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;") == 1
-            && Count(drill, "OriginalChestPosition = __1.transform.position;") == 1
+            && Count(drill, "OriginalChestPosition = __1.transform.position,") == 1
             && Count(drill, "context.Completed = true;") == 2,
             "[source-text] same-source/enter-downed/original-chest completion guards bind the real context");
         Check(Count(drill, "transition.context.Detached = true;") == 1
