@@ -50,6 +50,8 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             CheckRewardObjectBindings(drill);
             CheckMoveObjectMethod(drill);
             CheckTransitionLifecycle(seamlessState, fallbackState);
+            CheckParticipantAnchors(seamlessState, "seamless");
+            CheckParticipantAnchors(fallbackState, "fallback");
 
             MethodDefinition addRoom = NativeMethod("Dungeonator.Dungeon", "AddRuntimeRoom",
                 "PrototypeDungeonRoom,System.Action`1<Dungeonator.RoomHandler>,Dungeonator.DungeonData/LightGenerationStyle");
@@ -181,6 +183,64 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             "fallback native source registration is part of completion");
     }
 
+    private static void CheckParticipantAnchors(TypeDefinition state, string label)
+    {
+        MethodDefinition move = MoveNext(state);
+        if (move == null) return;
+        Check(HasCall(move, "GameManager", "get_AllPlayers", ""),
+            label + " native MoveNext reads GameManager.AllPlayers");
+        Check(HasCall(move, "GameManager", "get_BestActivePlayer", ""),
+            label + " native MoveNext reads GameManager.BestActivePlayer");
+        Check(HasCall(move, "GameManager", "get_CurrentGameType", ""),
+            label + " native MoveNext reads GameManager.CurrentGameType");
+        Check(HasCall(move, "GameManager", "get_MainCameraController", ""),
+            label + " native MoveNext reads the main camera controller");
+        Check(HasCall(move, "UnityEngine.Vector2", "Distance",
+                "UnityEngine.Vector2,UnityEngine.Vector2"),
+            label + " native MoveNext calls the real Vector2.Distance gate");
+        Check(HasCall(move, "PlayerController", "WarpToPoint",
+                "UnityEngine.Vector2,System.Boolean,System.Boolean"),
+            label + " native MoveNext calls the real three-part WarpToPoint");
+        Check(HasCall(move, "PlayerController", "WarpFollowersToPlayer", "System.Boolean"),
+            label + " native followers call keeps its bool stack input");
+        Check(HasCall(move, "PlayerController", "WarpCompanionsToPlayer", "System.Boolean"),
+            label + " native companions call keeps its bool stack input");
+        Check(HasCall(move, "PlayerController", "SetInputOverride", "System.String"),
+            label + " native MoveNext sets the authored input override");
+        Check(HasCall(move, "PlayerController", "ClearInputOverride", "System.String"),
+            label + " native MoveNext clears the authored input override");
+        Check(HasCall(move, "Pixelator", "FadeToColor",
+                "System.Single,UnityEngine.Color,System.Boolean,System.Single"),
+            label + " native MoveNext fades through the original Pixelator");
+        Check(HasCall(move, "CameraController", "SetManualControl", "System.Boolean,System.Boolean"),
+            label + " native MoveNext toggles native camera manual control");
+        Check(move.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld
+                && i.Operand is FieldReference
+                && ((FieldReference)i.Operand).DeclaringType.FullName == "CameraController"
+                && ((FieldReference)i.Operand).Name == "OverridePosition"
+                && ((FieldReference)i.Operand).FieldType.FullName == "UnityEngine.Vector3"),
+            label + " native MoveNext stores CameraController.OverridePosition as a Vector3 field");
+        Check(HasCall(move, "AkSoundEngine", "PostEvent",
+                "System.String,UnityEngine.GameObject"),
+            label + " native MoveNext calls AkSoundEngine.PostEvent(string,GameObject)");
+
+        MethodReference allPlayers = FirstCall(move, "GameManager", "get_AllPlayers");
+        MethodReference best = FirstCall(move, "GameManager", "get_BestActivePlayer");
+        MethodReference gameType = FirstCall(move, "GameManager", "get_CurrentGameType");
+        MethodReference warp = FirstCall(move, "PlayerController", "WarpToPoint");
+        Check(allPlayers != null && allPlayers.ReturnType.FullName == "PlayerController[]",
+            label + " AllPlayers metadata returns PlayerController[]");
+        Check(best != null && best.ReturnType.FullName == "PlayerController",
+            label + " BestActivePlayer metadata returns PlayerController");
+        Check(gameType != null && gameType.ReturnType.FullName == "GameManager/GameType",
+            label + " CurrentGameType metadata returns GameManager/GameType");
+        Check(warp != null && warp.Parameters.Count == 3
+            && warp.Parameters[0].ParameterType.FullName == "UnityEngine.Vector2"
+            && warp.Parameters[1].ParameterType.FullName == "System.Boolean"
+            && warp.Parameters[2].ParameterType.FullName == "System.Boolean",
+            label + " WarpToPoint metadata is Vector2,bool,bool (not an invented GameActor shape)");
+    }
+
     private static MethodDefinition MoveNext(TypeDefinition state)
     {
         if (state == null) return null;
@@ -195,6 +255,18 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
         return method.Body.Instructions.Count(i => i.Operand is MethodReference
             && ((MethodReference)i.Operand).DeclaringType.FullName == declaringType
             && ((MethodReference)i.Operand).Name == name);
+    }
+
+    private static MethodReference FirstCall(MethodDefinition method, string declaringType, string name)
+    {
+        if (method == null) return null;
+        foreach (Instruction instruction in method.Body.Instructions)
+        {
+            MethodReference call = instruction.Operand as MethodReference;
+            if (call != null && call.DeclaringType.FullName == declaringType && call.Name == name)
+                return call;
+        }
+        return null;
     }
 
     private static int FindNamedCall(MethodDefinition method, string declaringType, string name)

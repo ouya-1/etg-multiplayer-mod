@@ -21,17 +21,23 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     {
         if (args.Length != 1) throw new ArgumentException("Expected product source directory");
         sourceDirectory = Path.GetFullPath(args[0]);
-        Console.WriteLine("SCOPE direct-clr=EtgMultiplayerDrillRooms.cs,EtgMultiplayerDrillRoomWire.cs"
-            + " integration=exact-source-text fakes=Unity,Chest,Drill,Dungeon,Harmony"
+        Console.WriteLine("SCOPE direct-clr=EtgMultiplayerDrillRooms.cs,EtgMultiplayerDrillRoomWire.cs,"
+            + "EtgMultiplayerDrillParticipants.cs"
+            + " integration=exact-source-text fakes=Unity,Chest,Drill,Dungeon,Player,Camera,Audio,Harmony"
             + " fake-dungeon=inline DrillInitializeDestination Harmony=not-applied"
             + " fake-side-effects=stand-in-not-RuntimeTileMap"
             + " fake-wire-magic=literal-not-real-WireProtocol"
-            + " integration-checks=source-text-not-full-compile");
+            + " participant-body=local-fake-warp-not-packet-arrival"
+            + " profile12=SubmitActiveProfile-fake-plus-source-text"
+            + " active-effects-preflight-execute=not-compiled"
+            + " owned-clone=lifecycle-fake unity-completion=not-claimed"
+            + " camera-restoration=not-implemented-not-claimed");
 
         try
         {
             Wire();
             Transpiler();
+            ParticipantTranspiler();
             DestinationAndResize();
             InstalledHooks();
             HostTransition();
@@ -43,6 +49,14 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             ClientParents();
             ClientDaisRoundTrip();
             ClientGeometryAndShapes();
+            ClientDrillVfx();
+            Profile12();
+            HostParticipants();
+            ParticipantDistance();
+            ClientParticipantTargeting();
+            ParticipantWrappers();
+            OwnedRequestedDrill();
+            ParticipantCoroutineScope();
             ClientCleanup();
             SourceIntegration();
         }
@@ -64,52 +78,78 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             Operation = DrillRoomOperation.Duplicate, Sequence = 7,
             SourceX = 100, SourceY = 80, TargetX = 130, TargetY = 90,
             Width = 11, Height = 9, ChestId = 41,
-            ChestX = 12.5f, ChestY = -3.25f, ChestZ = 1.75f, ChestFlags = flags
+            ChestX = 12.5f, ChestY = -3.25f, ChestZ = 1.75f, ChestFlags = flags,
+            Slot = 2, Participant = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
+            PlayerX = 51.25f, PlayerY = 52.5f
         };
         byte[] packet = DrillRoomWire.Build(value, EtgMultiplayerPlugin.ProtocolRevision);
-        Check(DrillRoomWire.Size == 52 && packet.Length == 52, "wire is exactly 52 bytes");
+        Check(DrillRoomWire.Size == 80 && packet.Length == 80, "wire is exactly 80 bytes");
         Check(BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic, "wire magic");
-        Check(packet[4] == 0xF8 && packet[5] == 1 && packet[6] == (byte)flags && packet[7] == 204,
+        Check(packet[4] == 0xF8 && packet[5] == 1 && packet[6] == (byte)flags && packet[7] == 208,
             "wire opcode/operation/flags/revision layout");
         Check(BitConverter.ToInt32(packet, 36) == 41
             && BitConverter.ToSingle(packet, 40) == 12.5f
             && BitConverter.ToSingle(packet, 44) == -3.25f
             && BitConverter.ToSingle(packet, 48) == 1.75f,
             "chest id and xyz occupy bytes 36/40/44/48");
-        Check(DrillRoomWire.Valid(packet, 204), "built packet crosses the single wire validator");
+        Check(packet[52] == 2 && new Guid(packet.Skip(56).Take(16).ToArray()) == value.Participant
+            && BitConverter.ToSingle(packet, 72) == 51.25f
+            && BitConverter.ToSingle(packet, 76) == 52.5f,
+            "slot/guid/player xy occupy bytes 52/56/72/76");
+        Check(DrillRoomWire.Valid(packet, 208), "built packet crosses the single wire validator");
         DrillRoomEvent read = DrillRoomWire.Read(packet);
         Check(read.Operation == DrillRoomOperation.Duplicate && read.Sequence == 7
             && read.SourceX == 100 && read.SourceY == 80 && read.TargetX == 130 && read.TargetY == 90
             && read.Width == 11 && read.Height == 9 && read.ChestId == 41
             && read.ChestX == 12.5f && read.ChestY == -3.25f && read.ChestZ == 1.75f
-            && read.ChestFlags == flags,
-            "wire typed read preserves every room and chest field");
+            && read.ChestFlags == flags && read.Slot == 2 && read.Participant == value.Participant
+            && read.PlayerX == 51.25f && read.PlayerY == 52.5f,
+            "wire typed read preserves room, chest, slot, participant and player fields");
         Check((byte)DrillRoomOperation.Duplicate == 1 && (byte)DrillRoomOperation.Fallback == 2
             && (byte)DrillRoomOperation.Expand == 3 && (byte)DrillRoomOperation.Shrink == 4
-            && (byte)DrillRoomOperation.ChestState == 5,
-            "operation enum values are 1..5");
+            && (byte)DrillRoomOperation.ChestState == 5
+            && (byte)DrillRoomOperation.ParticipantEnter == 6
+            && (byte)DrillRoomOperation.ParticipantReturn == 7
+            && (byte)DrillRoomOperation.ParticipantFollowers == 8
+            && (byte)DrillRoomOperation.ParticipantShrink == 9
+            && (byte)DrillRoomOperation.ParticipantRelease == 10
+            && (byte)DrillRoomOperation.ParticipantCameraRelease == 11
+            && (byte)DrillRoomOperation.ParticipantCameraHold == 12
+            && (byte)DrillRoomOperation.ParticipantFade == 13,
+            "operation enum values are 1..13");
 
-        Check(!DrillRoomWire.Valid(null, 204), "null rejected");
-        Check(!DrillRoomWire.Valid(packet.Take(51).ToArray(), 204), "short packet rejected");
-        Check(!DrillRoomWire.Valid(packet.Concat(new byte[] { 0 }).ToArray(), 204), "long packet rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[4] = 0xF7), 204), "wrong opcode rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 0), 204), "operation 0 rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 6), 204), "operation 6 rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[6] |= 3), 204),
+        Check(!DrillRoomWire.Valid(null, 208), "null rejected");
+        Check(!DrillRoomWire.Valid(packet.Take(79).ToArray(), 208), "short packet rejected");
+        Check(!DrillRoomWire.Valid(packet.Concat(new byte[] { 0 }).ToArray(), 208), "long packet rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[4] = 0xF7), 208), "wrong opcode rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 0), 208), "operation 0 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 14), 208), "operation 14 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[6] |= 3), 208),
             "conflicting parent bits rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[7] = 203), 204), "revision mismatch rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 8, 0u)), 204), "zero sequence rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, -1)), 204), "negative source X rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 28, 0)), 204), "zero width rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 32, 1025)), 204), "oversize height rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 36, 0)), 204), "zero chest id rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 40, float.NaN)), 204),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[7] = 207), 208), "revision mismatch rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[52] = 4), 208), "slot above three rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[53] = 1), 208), "reserved slot padding rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => {
+                p[5] = 6;
+                Array.Clear(p, 56, 16);
+            }), 208),
+            "participant operation requires a participant guid");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 8, 0u)), 208), "zero sequence rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, -1)), 208), "negative source X rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 28, 0)), 208), "zero width rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 32, 1025)), 208), "oversize height rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 36, 0)), 208), "zero chest id rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 40, float.NaN)), 208),
             "NaN chest X rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 44, float.PositiveInfinity)), 204),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 44, float.PositiveInfinity)), 208),
             "infinite chest Y rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 48, float.NegativeInfinity)), 204),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 48, float.NegativeInfinity)), 208),
             "infinite chest Z rejected");
-        Check(DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, 0)), 204),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 72, float.NaN)), 208),
+            "NaN participant X rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 76, float.PositiveInfinity)), 208),
+            "infinite participant Y rejected");
+        Check(DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, 0)), 208),
             "zero origin is a valid coordinate");
     }
 
@@ -164,6 +204,88 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "unrelated generic resize remains native");
     }
 
+    private static void ParticipantTranspiler()
+    {
+        MethodInfo allPlayers = typeof(GameManager).GetProperty("AllPlayers").GetGetMethod();
+        MethodInfo bestPlayer = typeof(GameManager).GetProperty("BestActivePlayer").GetGetMethod();
+        MethodInfo gameType = typeof(GameManager).GetProperty("CurrentGameType").GetGetMethod();
+        MethodInfo warp = typeof(PlayerController).GetMethod("WarpToPoint");
+        MethodInfo followers = typeof(PlayerController).GetMethod("WarpFollowersToPlayer");
+        MethodInfo companions = typeof(PlayerController).GetMethod("WarpCompanionsToPlayer");
+        MethodInfo setInput = typeof(PlayerController).GetMethod("SetInputOverride");
+        MethodInfo clearInput = typeof(PlayerController).GetMethod("ClearInputOverride");
+        MethodInfo distance = typeof(Vector2).GetMethod("Distance");
+        MethodInfo fade = typeof(Pixelator).GetMethod("FadeToColor");
+        MethodInfo manual = typeof(CameraController).GetMethod("SetManualControl");
+        MethodInfo audio = typeof(AkSoundEngine).GetMethod("PostEvent",
+            new Type[] { typeof(string), typeof(GameObject) });
+        MethodInfo startCoroutine = typeof(MonoBehaviour).GetMethod("StartCoroutine",
+            new Type[] { typeof(IEnumerator) });
+        FieldInfo cameraPosition = typeof(CameraController).GetField("OverridePosition");
+
+        List<CodeInstruction> input = new List<CodeInstruction> {
+            new CodeInstruction(OpCodes.Call, allPlayers),
+            new CodeInstruction(OpCodes.Callvirt, bestPlayer),
+            new CodeInstruction(OpCodes.Callvirt, gameType),
+            new CodeInstruction(OpCodes.Callvirt, warp),
+            new CodeInstruction(OpCodes.Callvirt, followers),
+            new CodeInstruction(OpCodes.Callvirt, companions),
+            new CodeInstruction(OpCodes.Callvirt, setInput),
+            new CodeInstruction(OpCodes.Callvirt, clearInput),
+            new CodeInstruction(OpCodes.Call, distance),
+            new CodeInstruction(OpCodes.Callvirt, fade),
+            new CodeInstruction(OpCodes.Callvirt, manual),
+            new CodeInstruction(OpCodes.Call, audio),
+            new CodeInstruction(OpCodes.Callvirt, startCoroutine),
+            new CodeInstruction(OpCodes.Stfld, cameraPosition),
+            new CodeInstruction(OpCodes.Ret)
+        };
+        List<CodeInstruction> output =
+            EtgMultiplayerPlugin.DrillParticipantTranspiler(input).ToList();
+        MethodInfo[] replacements = new MethodInfo[] {
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillRepresentativePlayers"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillRepresentativePlayer"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillTransitionGameType"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillWarpParticipants"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillWarpFollowers"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillWarpCompanions"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillSetInputOverride"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillClearInputOverride"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillParticipantsDistance"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillFadeToColor"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillSetManualControl"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillPostAudio"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillStartCoroutine"),
+            typeof(EtgMultiplayerPlugin).GetMethod("DrillSetCameraPosition"),
+            null
+        };
+        MethodInfo[] originals = new MethodInfo[] {
+            allPlayers, bestPlayer, gameType, warp, followers, companions, setInput, clearInput,
+            distance, fade, manual, audio, startCoroutine, null, null
+        };
+        for (int i = 0; i < output.Count; i++)
+        {
+            if (replacements[i] != null)
+                Check(output[i].opcode == OpCodes.Call && Equals(output[i].operand, replacements[i]),
+                    "participant transpiler replaces anchor " + i);
+        }
+        Check(Equals(output[13].operand,
+                typeof(EtgMultiplayerPlugin).GetMethod("DrillSetCameraPosition"))
+            && output[14].opcode == OpCodes.Ret,
+            "participant transpiler turns the camera field store into a call and keeps the tail");
+        for (int i = 0; i < originals.Length; i++)
+        {
+            if (originals[i] == null) continue;
+            Check(SameCallStack(originals[i], replacements[i]),
+                "participant wrapper " + replacements[i].Name + " preserves the real call stack");
+        }
+        Check(SameFieldStack(cameraPosition,
+                typeof(EtgMultiplayerPlugin).GetMethod("DrillSetCameraPosition")),
+            "camera field wrapper preserves CameraController + Vector3 store stack");
+        Check(input[0].opcode == OpCodes.Call && Equals(input[0].operand, allPlayers),
+            "participant transpiler does not mutate its input instructions");
+    }
+
     private static void DestinationAndResize()
     {
         EtgMultiplayerPlugin plugin = NewPlugin(false);
@@ -209,10 +331,15 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         EtgMultiplayerPlugin plugin = NewPlugin(false);
         Harmony harmony = new Harmony();
         Invoke(plugin, "InstallDrillRoomHooks", harmony);
-        Check(harmony.PatchCalls == 6, "six native drill methods are patched");
+        Check(harmony.PatchCalls == 10,
+            "ten drill patches cover use/effect, both iterators and room/shape hooks");
+        Check(harmony.Patched.Count(name => name == "PaydayDrillItem.DoEffect") == 1
+            && harmony.Patched.Count(name => name == "PaydayDrillItem.CanBeUsed") == 1,
+            "the real DoEffect/CanBeUsed pair receives the client request and same-source guards");
         Check(harmony.Patched.Count(name => name == "PaydayDrillItem.HandleSeamlessTransitionToCombatRoom") == 1
-            && harmony.Patched.Count(name => name == "PaydayDrillItem.HandleTransitionToFallbackCombatRoom") == 1,
-            "both real transition factories receive postfixes");
+            && harmony.Patched.Count(name => name == "PaydayDrillItem.HandleTransitionToFallbackCombatRoom") == 1
+            && harmony.Patched.Count(name => name.EndsWith(".MoveNext", StringComparison.Ordinal)) == 2,
+            "both real transition factories receive postfixes and both iterator MoveNexts receive transpilers");
         Check(harmony.Patched.Count(name => name == "Dungeon.RuntimeDuplicateChunk") == 1
             && harmony.Patched.Count(name => name == "Dungeon.AddRuntimeRoom") == 1,
             "both real runtime-room creation methods receive postfix/transpiler hooks");
@@ -815,6 +942,618 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "shape events advance only through their scoped client room");
     }
 
+    private static void ClientDrillVfx()
+    {
+        EtgMultiplayerPlugin plugin = NewClient();
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        RoomHandler source = AddRoom(dungeon.data, 100, 80, 10, 8);
+        Chest chest = NewChest(99, new Vector3(103, 83, 0.5f, source), source.hierarchyParent);
+        chest.name = "Gungeon_Treasure_Chest_Red";
+        chest.specRigidbody.UnitCenter = new Vector2(103, 83);
+        PaydayDrillItem drill = PickupObjectDatabase.Drill;
+        drill.DrillVFXPrefab = new GameObject();
+        drill.DrillVFXPrefab.name = "drill-vfx";
+        Field(drill.GetType(), "m_baseChestOffset").SetValue(drill, new Vector3(0.25f, -0.5f, 0f));
+        Field(drill.GetType(), "m_largeChestOffset").SetValue(drill, new Vector3(1f, 2f, 0f));
+
+        Send(plugin, Event(DrillRoomOperation.Duplicate, 1, 100, 80, 130, 90, 10, 8,
+            99, 103, 83, 0.5f, DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered));
+        Tick(plugin);
+        Send(plugin, Event(DrillRoomOperation.ChestState, 2, 100, 80, 130, 90, 10, 8,
+            99, 103, 83, 0.5f, DrillChestFlags.TargetParent | DrillChestFlags.TargetRegistered
+                | DrillChestFlags.Locked | DrillChestFlags.InTarget));
+        Tick(plugin);
+        Vector3 expected = new Vector3(104.25f, 84.5f, 0.5f);
+        Check(SpawnManager.SpawnVfxCalls == 1 && ReferenceEquals(SpawnManager.LastPrefab, drill.DrillVFXPrefab)
+            && SpawnManager.LastPosition == expected,
+            "client DrillVfx uses the authored prefab plus base and large-chest offsets from the source name");
+        Check(SpawnManager.LastSprite != null && SpawnManager.LastSprite.HeightOffGround == 1f
+            && SpawnManager.LastSprite.UpdateZDepthCalls == 1,
+            "spawned DrillVfx receives HeightOffGround and one native-shaped Z update");
+        object context = ClientContext(plugin, 130, 90);
+        Check(context != null && ReferenceEquals(Read(context, "DrillVfx"), SpawnManager.LastSprite.gameObject),
+            "client context retains the one spawned DrillVfx");
+
+        Send(plugin, Event(DrillRoomOperation.ChestState, 3, 100, 80, 130, 90, 10, 8,
+            99, 103, 83, 0.5f, DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered));
+        Tick(plugin);
+        Check(drill.DisappearDrillPoof.SpawnCalls == 1
+            && drill.DisappearDrillPoof.LastPosition
+                == SpawnManager.LastSprite.WorldBottomLeft + new Vector2(-0.0625f, 0.25f)
+            && drill.DisappearDrillPoof.LastScale == 3f,
+            "unlock spawns the authored disappear poof at the spawned sprite bottom-left");
+        Check(UnityEngine.Object.DestroyCalls == 1 && Read(context, "DrillVfx") == null
+            && drill.EnemyWaveCalls == 0 && drill.DoEffectCalls == 0,
+            "unlock destroys only the tracked DrillVfx and runs no wave or DoEffect");
+    }
+
+    private static void Profile12()
+    {
+        EtgMultiplayerPlugin plugin = NewClient();
+        PlayerController user = GameManager.Instance.PrimaryPlayer;
+        RoomHandler room = Room(20, 30, 10, 8);
+        Chest chest = NewChest(120, new Vector3(24.5f, 35.25f, 0f, room), null);
+        user.CurrentRoom = room;
+        user.CenterPosition = new Vector2(24f, 34f);
+        room.NearestInteractable = chest;
+        PaydayDrillItem drill = new PaydayDrillItem();
+
+        Check(!EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
+            && plugin.ActiveProfileSubmissions.Count == 1,
+            "client DoEffect prefix submits one active-profile request and stops native effect");
+        Check(plugin.ActiveProfileSubmissions.Count == 1
+            && ReferenceEquals(plugin.ActiveProfileSubmissions[0].Item, drill)
+            && plugin.ActiveProfileSubmissions[0].Profile == 12
+            && plugin.ActiveProfileSubmissions[0].Point == new Vector2(24.5f, 35.25f),
+            "drill prefix carries active profile 12, the real item and original chest point");
+        Check(Convert.ToByte(Read(plugin, "ActiveProfileDrill")) == 12,
+            "fake profile constant mirrors ActiveEffects profile 12");
+
+        chest.IsMimic = true;
+        Check(EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
+            && plugin.ActiveProfileSubmissions.Count == 1,
+            "mimic chest keeps native DoEffect and submits nothing");
+        chest.IsMimic = false;
+        room.NearestInteractable = null;
+        Check(EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
+            && plugin.ActiveProfileSubmissions.Count == 1,
+            "missing drill chest keeps native DoEffect and submits nothing");
+
+        plugin = NewPlugin(false);
+        Check(EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
+            && plugin.ActiveProfileSubmissions.Count == 0,
+            "host/offline DoEffect is untouched by the client request prefix");
+    }
+
+    private static void HostParticipants()
+    {
+        Guid hostId = Guid.NewGuid();
+        Guid peerId = Guid.NewGuid();
+        EtgMultiplayerPlugin plugin = NewPlugin(false);
+        plugin.participantId = hostId;
+        RoomHandler source = Room(100, 80, 10, 8);
+        source.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.REWARD;
+        RoomHandler other = Room(200, 200, 10, 8);
+        RoomHandler target = Room(130, 90, 12, 9);
+        target.Epicenter = new IntVector2(137, 96);
+        PlayerController primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = source;
+        primary.CenterPosition = new Vector2(101, 81);
+        primary.transform.position = new Vector3(101, 81, 0, source);
+        Chest chest = NewChest(130, new Vector3(104, 84, 0, source), source.hierarchyParent);
+        Peer peer = new Peer {
+            assignedSlot = 1, participantId = peerId, netPos = new Vector2(102, 82), Room = source
+        };
+        Peer otherRoom = new Peer {
+            assignedSlot = 2, participantId = Guid.NewGuid(), netPos = new Vector2(7, 8), Room = other
+        };
+        Peer disconnected = new Peer {
+            assignedSlot = 3, participantId = Guid.NewGuid(), netPos = new Vector2(9, 10), Room = source
+        };
+        plugin.remotePlayers[1] = peer;
+        plugin.remotePlayers[2] = otherRoom;
+        plugin.remotePlayers[3] = disconnected;
+        plugin.DisconnectedSlots.Add(3);
+        PaydayDrillItem item = new PaydayDrillItem();
+        object context = CreateHostContext(plugin, item, source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(plugin, context);
+        IDictionary participants = (IDictionary)Read(context, "Participants");
+        Check(participants.Count == 2 && participants.Contains(0) && participants.Contains(1),
+            "host factory captures host plus the one connected, living peer in the source room");
+        Check((Guid)Read(participants[0], "Identity") == hostId
+            && (Guid)Read(participants[1], "Identity") == peerId
+            && (Vector2)Read(participants[0], "OriginalPosition") == new Vector2(101, 81)
+            && (Vector2)Read(participants[1], "OriginalPosition") == new Vector2(102, 82)
+            && (Vector2)Read(context, "OriginalChestPosition") == new Vector2(104, 84),
+            "captured participants keep their real slot identities and pre-transition source positions");
+        bool canUse = true;
+        primary.CurrentRoom = source;
+        source.NearestInteractable = chest;
+        EtgMultiplayerPlugin.DrillCanBeUsedPostfix(primary, ref canUse);
+        Check(!canUse, "a normal drill chest cannot open a second transition from the same source");
+        chest.IsMimic = true;
+        canUse = true;
+        EtgMultiplayerPlugin.DrillCanBeUsedPostfix(primary, ref canUse);
+        Check(canUse, "a mimic chest is not treated as the normal drill target");
+        chest.IsMimic = false;
+        Field(context.GetType(), "Completed").SetValue(context, true);
+        canUse = true;
+        EtgMultiplayerPlugin.DrillCanBeUsedPostfix(primary, ref canUse);
+        Check(canUse, "a completed same-source transition no longer refuses the next chest");
+        Field(context.GetType(), "Completed").SetValue(context, false);
+
+        int start = EtgMultiplayerPlugin.Broadcasts.Count;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        Check(EtgMultiplayerPlugin.Broadcasts.Count == start + 2,
+            "host enter publishes one F8 participant packet per captured slot");
+        DrillRoomEvent? hostEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 0);
+        DrillRoomEvent? peerEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 1);
+        Check(hostEnter.HasValue && hostEnter.Value.Participant == hostId
+            && hostEnter.Value.PlayerX == 131f && hostEnter.Value.PlayerY == 91f
+            && peerEnter.HasValue && peerEnter.Value.Participant == peerId
+            && peerEnter.Value.PlayerX == 132f && peerEnter.Value.PlayerY == 92f,
+            "REWARD duplicate enter applies each original source offset to the target origin");
+        Check(primary.WarpCalls == 1 && primary.WarpPositions[0] == new Vector2(131, 91)
+            && GameManager.Instance.AllPlayers.Length == 1,
+            "host applies the enter body only to its slot-0 PrimaryPlayer, not a remote ghost");
+
+        start = EtgMultiplayerPlugin.Broadcasts.Count;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        Check(EtgMultiplayerPlugin.Broadcasts.Count == start + 2
+            && FindBroadcast(start, DrillRoomOperation.ParticipantReturn, 0).HasValue
+            && FindBroadcast(start, DrillRoomOperation.ParticipantReturn, 1).HasValue,
+            "host second participant warp publishes return for both captured slots");
+        Check(primary.WarpCalls == 2 && primary.WarpPositions[1] == new Vector2(101, 81)
+            && Convert.ToBoolean(Read(context, "ParticipantsInTarget")) == false,
+            "host return warps the local body to its captured original position");
+
+        plugin = NewPlugin(false);
+        plugin.participantId = hostId;
+        source = Room(300, 80, 10, 8);
+        target = Room(330, 90, 24, 18);
+        target.Epicenter = new IntVector2(342, 99);
+        primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = source;
+        primary.CenterPosition = new Vector2(301, 81);
+        chest = NewChest(131, new Vector3(304, 84, 0, source), source.hierarchyParent);
+        peer = new Peer {
+            assignedSlot = 1, participantId = peerId, netPos = new Vector2(302, 82), Room = source
+        };
+        plugin.remotePlayers[1] = peer;
+        context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleTransitionToFallbackCombatRoom");
+        ActivateContext(plugin, context);
+        start = EtgMultiplayerPlugin.Broadcasts.Count;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        hostEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 0);
+        peerEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 1);
+        Check(hostEnter.HasValue && hostEnter.Value.PlayerX == 342f && hostEnter.Value.PlayerY == 96f
+            && peerEnter.HasValue && peerEnter.Value.PlayerX == 342f && peerEnter.Value.PlayerY == 96f,
+            "fallback enter ignores per-peer offsets and uses target epicenter minus three");
+
+        plugin = NewPlugin(false);
+        source = Room(10, 10, 5, 5);
+        target = Room(30, 30, 5, 5);
+        primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = source;
+        primary.CenterPosition = new Vector2(11, 11);
+        chest = NewChest(132, new Vector3(12, 12, 0, source), null);
+        peer = new Peer {
+            assignedSlot = 1, participantId = peerId, netPos = new Vector2(12, 12), Room = source
+        };
+        plugin.remotePlayers[1] = peer;
+        plugin.DownedSlots.Add(1);
+        context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(plugin, context);
+        start = EtgMultiplayerPlugin.Broadcasts.Count;
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
+        Check(((IDictionary)Read(context, "Participants")).Count == 2
+            && EtgMultiplayerPlugin.Broadcasts.Count == start + 1
+            && FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 0).HasValue
+            && !FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 1).HasValue,
+            "host captures the connected peer but excludes a downed peer from the enter body event");
+
+        plugin = NewPlugin(false);
+        source = Room(10, 10, 5, 5);
+        primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = source;
+        primary.CenterPosition = new Vector2(11, 11);
+        chest = NewChest(133, new Vector3(12, 12, 0, source), null);
+        peer = new Peer {
+            assignedSlot = 1, participantId = peerId, netPos = new Vector2(12, 12), Room = source
+        };
+        plugin.remotePlayers[1] = peer;
+        plugin.DisconnectedSlots.Add(1);
+        context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        Check(((IDictionary)Read(context, "Participants")).Count == 1,
+            "host factory excludes a disconnected same-room peer");
+
+        plugin = NewPlugin(false);
+        source = Room(10, 10, 5, 5);
+        target = Room(30, 30, 5, 5);
+        primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = source;
+        primary.CenterPosition = new Vector2(11, 11);
+        chest = NewChest(134, new Vector3(12, 12, 0, source), null);
+        peer = new Peer {
+            assignedSlot = 1, participantId = peerId, netPos = new Vector2(12, 12), Room = Room(90, 90, 3, 3)
+        };
+        plugin.remotePlayers[1] = peer;
+        context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        Check(((IDictionary)Read(context, "Participants")).Count == 1,
+            "host factory excludes a connected living peer in another room");
+    }
+
+    private static void ParticipantDistance()
+    {
+        EtgMultiplayerPlugin plugin = NewPlugin(false);
+        plugin.participantId = Guid.NewGuid();
+        Guid peerId = Guid.NewGuid();
+        RoomHandler source = Room(100, 80, 10, 8);
+        RoomHandler target = Room(130, 90, 12, 9);
+        PlayerController primary = GameManager.Instance.PrimaryPlayer;
+        primary.CurrentRoom = source;
+        primary.CenterPosition = new Vector2(101, 81);
+        Chest chest = NewChest(140, new Vector3(103, 83, 0, source), source.hierarchyParent);
+        chest.specRigidbody.UnitCenter = new Vector2(100, 80);
+        Peer peer = new Peer {
+            assignedSlot = 1, participantId = peerId, netPos = new Vector2(103, 84), Room = source
+        };
+        plugin.remotePlayers[1] = peer;
+        object context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(plugin, context);
+
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero) - 5f) < 0.001f,
+            "participant distance takes the maximum live slot distance from the chest");
+        peer.netPos = new Vector2(106, 88);
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero) - 10f) < 0.001f
+            && plugin.TryCoopPositionCalls.Contains(1),
+            "distance reads the peer's live TryCoopPosition, not the original captured position");
+
+        plugin.DownedSlots.Add(1);
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero)
+                - (float)Math.Sqrt(2f)) < 0.001f,
+            "distance drops a downed captured peer");
+        plugin.DownedSlots.Clear();
+        plugin.DisconnectedSlots.Add(1);
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero)
+                - (float)Math.Sqrt(2f)) < 0.001f,
+            "distance drops a disconnected captured peer");
+        plugin.DisconnectedSlots.Clear();
+        plugin.SlotIdentities[1] = Guid.NewGuid();
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero)
+                - (float)Math.Sqrt(2f)) < 0.001f,
+            "distance drops a slot whose current identity no longer matches the captured participant");
+        plugin.SlotIdentities.Remove(1);
+        plugin.PositionUnavailableSlots.Add(1);
+        Check(EtgMultiplayerPlugin.DrillParticipantsDistance(Vector2.zero, Vector2.zero) == float.MaxValue,
+            "missing live peer position fails the original three-unit gate with float.MaxValue");
+    }
+
+    private static void ClientParticipantTargeting()
+    {
+        Guid localId = Guid.NewGuid();
+        Guid otherId = Guid.NewGuid();
+        EtgMultiplayerPlugin plugin = NewClient();
+        plugin.mySlot = 2;
+        plugin.participantId = localId;
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        RoomHandler source = AddRoom(dungeon.data, 100, 80, 10, 8);
+        Chest chest = NewChest(150, new Vector3(103, 83, 0, source), source.hierarchyParent);
+        PlayerController local = GameManager.Instance.PrimaryPlayer;
+        local.CenterPosition = new Vector2(101, 81);
+
+        Send(plugin, Event(DrillRoomOperation.Duplicate, 1, 100, 80, 130, 90, 10, 8,
+            150, 103, 83, 0, DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered));
+        Tick(plugin);
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantEnter, 2,
+            100, 80, 130, 90, 150, 2, localId, 166, 167));
+        Tick(plugin);
+        object context = ClientContext(plugin, 130, 90);
+        Check(local.WarpCalls == 1 && local.WarpPositions[0] == new Vector2(166, 167)
+            && context != null && Convert.ToBoolean(Read(context, "LocalEntered"))
+            && Pixelator.Instance.FadeCalls == 0,
+            "client applies F8 enter only to its matching slot/identity and warps the real PrimaryPlayer");
+        Check(AkSoundEngine.Events.Count == 2 && AkSoundEngine.Events[0] == "Play_OBJ_paydaydrill_start_01"
+            && AkSoundEngine.Events[1] == "Play_OBJ_paydaydrill_loop_01",
+            "matching client participant starts the authored drill start and loop events once");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantEnter, 3,
+            100, 80, 130, 90, 150, 1, localId, 170, 171));
+        Tick(plugin);
+        Check(local.WarpCalls == 1 && Pixelator.Instance.FadeCalls == 1,
+            "same identity on another slot does not steer this client's body or screen");
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantEnter, 4,
+            100, 80, 130, 90, 150, 2, otherId, 172, 173));
+        Tick(plugin);
+        Check(local.WarpCalls == 1 && Pixelator.Instance.FadeCalls == 1,
+            "same slot with another participant identity does not steer this client's body or screen");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantFollowers, 5,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(local.WarpFollowersCalls == 1 && local.WarpCompanionsCalls == 1,
+            "matching client followers event invokes both real follower wrapper fallbacks");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantShrink, 6,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(context != null && Convert.ToBoolean(Read(context, "LocalShrink"))
+            && local.InputOverrides.Count == 1 && local.InputOverrides[0] == "shrinkage",
+            "matching shrink keeps only the authored input half");
+        Check(!GameManager.Instance.MainCameraController.ManualControl,
+            "ParticipantShrink does not borrow camera state from the separate hold operation");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantRelease, 7,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(context != null && !Convert.ToBoolean(Read(context, "LocalShrink"))
+            && local.ClearedInputOverrides.Count == 1
+            && local.ClearedInputOverrides[0] == "shrinkage",
+            "matching release clears only the authored shrink input");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantCameraHold, 8,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(context != null && Convert.ToBoolean(Read(context, "LocalCameraHeld"))
+            && GameManager.Instance.MainCameraController.ManualControl
+            && GameManager.Instance.MainCameraController.OverridePosition == (Vector3)local.CenterPosition,
+            "matching camera-hold enables manual camera at this local player's current center");
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantCameraRelease, 9,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(context != null && !Convert.ToBoolean(Read(context, "LocalCameraHeld"))
+            && !GameManager.Instance.MainCameraController.ManualControl,
+            "matching camera-release clears only the held camera state");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantFade, 10,
+            100, 80, 130, 90, 150, 1, localId, 0, 0));
+        Tick(plugin);
+        Check(Pixelator.Instance.FadeCalls == 0,
+            "camera/fade/screen operations still require the exact local slot identity");
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantFade, 11,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(Pixelator.Instance.FadeCalls == 1,
+            "matching fade operation applies the authored screen fade without a packet-arrival claim");
+
+        plugin.localDowned = true;
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantReturn, 12,
+            100, 80, 130, 90, 150, 2, localId, 101, 81));
+        Tick(plugin);
+        Check(local.WarpCalls == 2 && local.WarpPositions[1] == new Vector2(101, 81)
+            && plugin.localDowned
+            && AkSoundEngine.Events.Contains("Play_OBJ_paydaydrill_end_01"),
+            "return warps an already-entered body to its original F8 position without reviving it");
+        plugin.localDowned = false;
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantShrink, 13,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantCameraHold, 14,
+            100, 80, 130, 90, 150, 2, localId, 0, 0));
+        Tick(plugin);
+        Check(GameManager.Instance.MainCameraController.ManualControl
+            && local.InputOverrides.Count == 2 && local.ClearedInputOverrides.Count == 1,
+            "second shrink is active before a floor clear");
+        Clear(plugin);
+        Check(!GameManager.Instance.MainCameraController.ManualControl
+            && local.ClearedInputOverrides.Count == 2
+            && local.ClearedInputOverrides[1] == "shrinkage",
+            "floor clear releases LocalShrink and LocalCameraHeld through separate paths");
+        Check(PickupObjectDatabase.Drill.DoEffectCalls == 0
+            && PickupObjectDatabase.Drill.EnemyWaveCalls == 0,
+            "client participant/floor-clear paths never run native DoEffect or combat waves");
+    }
+
+    private static void ParticipantWrappers()
+    {
+        EtgMultiplayerPlugin plugin = NewPlugin(false);
+        GameManager manager = GameManager.Instance;
+        PlayerController primary = manager.PrimaryPlayer;
+        PlayerController second = new PlayerController();
+        manager.AllPlayers = new PlayerController[] { second, primary };
+        manager.BestActivePlayer = second;
+        manager.CurrentGameType = GameManager.GameType.COOP_2_PLAYER;
+        Check(ReferenceEquals(EtgMultiplayerPlugin.DrillRepresentativePlayer(manager), second)
+            && ReferenceEquals(EtgMultiplayerPlugin.DrillRepresentativePlayers(manager), manager.AllPlayers)
+            && EtgMultiplayerPlugin.DrillTransitionGameType(manager) == GameManager.GameType.COOP_2_PLAYER,
+            "representative wrappers keep native player/game-type fallback with no active transition");
+
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, new Vector2(7, 8), true, false);
+        EtgMultiplayerPlugin.DrillWarpFollowers(primary, true);
+        EtgMultiplayerPlugin.DrillWarpCompanions(primary, true);
+        EtgMultiplayerPlugin.DrillSetInputOverride(primary, "shrinkage");
+        EtgMultiplayerPlugin.DrillClearInputOverride(primary, "shrinkage");
+        EtgMultiplayerPlugin.DrillFadeToColor(Pixelator.Instance, 0.25f, Color.white, true, 0.125f);
+        EtgMultiplayerPlugin.DrillSetManualControl(manager.MainCameraController, true, false);
+        EtgMultiplayerPlugin.DrillSetCameraPosition(manager.MainCameraController, new Vector3(4, 5, 6));
+        uint audio = EtgMultiplayerPlugin.DrillPostAudio("fallback_audio", manager.gameObject);
+        Check(primary.WarpCalls == 1 && primary.LastWarpPoof && !primary.LastWarpFollowers
+            && primary.WarpFollowersCalls == 1 && primary.WarpCompanionsCalls == 1,
+            "warp/follower/companion wrappers fall back to the real player calls with no context");
+        Check(primary.InputOverrides.Count == 1 && primary.ClearedInputOverrides.Count == 1
+            && Pixelator.Instance.FadeCalls == 1 && manager.MainCameraController.ManualControl
+            && manager.MainCameraController.OverridePosition == new Vector3(4, 5, 6)
+            && audio == 1u && AkSoundEngine.Events.Contains("fallback_audio"),
+            "input/screen/camera/audio wrappers all preserve native fallback calls");
+        Check(Math.Abs(EtgMultiplayerPlugin.DrillParticipantsDistance(
+                new Vector2(1, 2), new Vector2(4, 6)) - 5f) < 0.001f,
+            "distance wrapper falls back to the original Vector2.Distance with no context");
+
+        plugin = NewPlugin(false);
+        manager = GameManager.Instance;
+        primary = manager.PrimaryPlayer;
+        manager.AllPlayers = new PlayerController[] { primary, new PlayerController() };
+        manager.BestActivePlayer = manager.AllPlayers[1];
+        RoomHandler source = Room(10, 10, 5, 5);
+        RoomHandler target = Room(30, 30, 5, 5);
+        primary.CurrentRoom = null;
+        Chest chest = NewChest(160, new Vector3(12, 12, 0, source), null);
+        object context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(plugin, context);
+        EtgMultiplayerPlugin.Broadcasts.Clear();
+        primary.WarpCalls = 0;
+        primary.WarpFollowersCalls = 0;
+        primary.WarpCompanionsCalls = 0;
+        primary.InputOverrides.Clear();
+        primary.ClearedInputOverrides.Clear();
+        Pixelator.Instance = new Pixelator();
+        Check(ReferenceEquals(EtgMultiplayerPlugin.DrillRepresentativePlayer(manager), primary)
+            && EtgMultiplayerPlugin.DrillRepresentativePlayers(manager).Length == 1
+            && ReferenceEquals(EtgMultiplayerPlugin.DrillRepresentativePlayers(manager)[0], primary)
+            && EtgMultiplayerPlugin.DrillTransitionGameType(manager) == GameManager.GameType.SINGLE_PLAYER,
+            "active participant transition narrows the native single-player representative calls");
+        EtgMultiplayerPlugin.DrillWarpParticipants(primary, new Vector2(7, 8), true, false);
+        EtgMultiplayerPlugin.DrillWarpFollowers(primary, true);
+        EtgMultiplayerPlugin.DrillWarpCompanions(primary, true);
+        EtgMultiplayerPlugin.DrillSetInputOverride(primary, "shrinkage");
+        EtgMultiplayerPlugin.DrillClearInputOverride(primary, "shrinkage");
+        EtgMultiplayerPlugin.DrillFadeToColor(Pixelator.Instance, 0.25f, Color.white, true, 0.125f);
+        EtgMultiplayerPlugin.DrillSetManualControl(manager.MainCameraController, true, false);
+        EtgMultiplayerPlugin.DrillSetCameraPosition(manager.MainCameraController, new Vector3(9, 9, 9));
+        uint audio = EtgMultiplayerPlugin.DrillPostAudio("suppressed_audio", manager.gameObject);
+        Check(primary.WarpCalls == 0 && primary.WarpFollowersCalls == 0 && primary.WarpCompanionsCalls == 0
+            && primary.InputOverrides.Count == 0 && primary.ClearedInputOverrides.Count == 0
+            && Pixelator.Instance.FadeCalls == 0 && !manager.MainCameraController.ManualControl
+            && manager.MainCameraController.OverridePosition == default(Vector3)
+            && audio == 0u && EtgMultiplayerPlugin.Broadcasts.Count == 0,
+            "nonparticipant active scope suppresses body/follower/input/screen/camera/audio wrappers");
+    }
+
+    private static void OwnedRequestedDrill()
+    {
+        EtgMultiplayerPlugin plugin = NewPlugin(false);
+        RoomHandler source = Room(100, 80, 10, 8);
+        source.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.REWARD;
+        Chest chest = NewChest(170, new Vector3(104, 84, 0, source), source.hierarchyParent);
+        PaydayDrillItem template = new PaydayDrillItem();
+        template.name = "requested-drill";
+        template.renderers.Add(new Renderer());
+        template.specRigidbody.enabled = true;
+        Invoke(plugin, "StartRequestedDrill", template, chest);
+        PaydayDrillItem clone = UnityEngine.Object.LastInstantiated as PaydayDrillItem;
+        Check(clone != null && !ReferenceEquals(clone, template) && UnityEngine.Object.InstantiateCalls == 1,
+            "requested drill clones the real template exactly once");
+        Check(!clone.enabled && !clone.specRigidbody.enabled && clone.renderers.Count == 1
+            && !clone.renderers[0].enabled && clone.gameObject.SetActiveCalls == 1 && clone.gameObject.active,
+            "owned clone starts update/spec/renderer disabled, then activates its scene object");
+        Check(chest.ForceKillFuseCalls == 1 && chest.PreventFuse
+            && Convert.ToBoolean(Read(clone, "m_inEffect"))
+            && GameManager.Instance.Dungeon.StartCoroutineCalls == 1,
+            "requested clone kills the source fuse, enters effect state and starts the nested coroutine");
+        Check(ReferenceEquals(Read(plugin, "pendingRemoteDrillItem"), null)
+            && ReferenceEquals(Read(plugin, "pendingDrillRequestChest"), null)
+            && GameManager.Instance.Dungeon.Coroutines.Count == 1
+            && GameManager.Instance.Dungeon.Coroutines[0].GetType().Name.Contains("HandleSeamlessTransitionToCombatRoom"),
+            "REWARD request selects the seamless routine and clears pending ownership after factory return");
+
+        plugin = NewPlugin(false);
+        source = Room(20, 20, 5, 5);
+        chest = NewChest(171, new Vector3(22, 22, 0, source), null);
+        PaydayDrillItem first = new PaydayDrillItem();
+        Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, first);
+        IEnumerator inner = new StepEnumerator(new Action[] { null, null, null }, new bool[] { true, true, false });
+        IEnumerator wrapped = inner;
+        EtgMultiplayerPlugin.DrillTransitionPostfix(first, source, chest,
+            DrillMethod("HandleSeamlessTransitionToCombatRoom"), ref wrapped);
+        Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, null);
+        wrapped.MoveNext();
+        wrapped.MoveNext();
+        Check(UnityEngine.Object.DestroyCalls == 0,
+            "owned clone is not destroyed before the native iterator ends");
+        wrapped.MoveNext();
+        Check(UnityEngine.Object.DestroyCalls == 1 && first.gameObject.Destroyed,
+            "owned clone final false disposes once through the real transition iterator");
+        wrapped.Dispose();
+        Check(UnityEngine.Object.DestroyCalls == 1,
+            "owned clone Dispose is idempotent after final false");
+
+        PaydayDrillItem second = new PaydayDrillItem();
+        Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, second);
+        wrapped = new StepEnumerator(new Action[] { null }, new bool[] { true });
+        EtgMultiplayerPlugin.DrillTransitionPostfix(second, source, chest,
+            DrillMethod("HandleSeamlessTransitionToCombatRoom"), ref wrapped);
+        Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, null);
+        wrapped.Dispose();
+        Check(UnityEngine.Object.DestroyCalls == 2 && second.gameObject.Destroyed,
+            "explicit owned clone Dispose releases the item before final false");
+
+        PaydayDrillItem third = new PaydayDrillItem();
+        Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, third);
+        wrapped = new StepEnumerator(new Action[] { null }, new bool[] { true });
+        EtgMultiplayerPlugin.DrillTransitionPostfix(third, source, chest,
+            DrillMethod("HandleTransitionToFallbackCombatRoom"), ref wrapped);
+        Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, null);
+        int stops = GameManager.Instance.Dungeon.StopCoroutineCalls;
+        Clear(plugin);
+        Check(UnityEngine.Object.DestroyCalls == 3 && third.gameObject.Destroyed
+            && GameManager.Instance.Dungeon.StopCoroutineCalls == stops + 1
+            && ((IDictionary)Read(plugin, "drillHostRooms")).Count == 0,
+            "floor clear stops and disposes owned clones using the captured dungeon");
+
+        plugin = NewPlugin(false);
+        source = Room(40, 40, 5, 5);
+        chest = NewChest(172, new Vector3(42, 42, 0, source), null);
+        bool normalRan = false;
+        IEnumerator normal = new StepEnumerator(new Action[] {
+            delegate {
+                normalRan = true;
+                Check(Read(plugin, "activeDrillTransition") == null,
+                    "detached normal host iterator no longer enters the drill scope");
+            }
+        }, new bool[] { false });
+        IEnumerator normalWrapped = normal;
+        EtgMultiplayerPlugin.DrillTransitionPostfix(new PaydayDrillItem(), source, chest,
+            DrillMethod("HandleSeamlessTransitionToCombatRoom"), ref normalWrapped);
+        int normalStops = GameManager.Instance.Dungeon.StopCoroutineCalls;
+        Clear(plugin);
+        Check(!normalRan && UnityEngine.Object.DestroyCalls == 0
+            && GameManager.Instance.Dungeon.StopCoroutineCalls == normalStops,
+            "floor clear detaches a normal host iterator without stopping or destroying its item");
+        normalWrapped.MoveNext();
+        Check(normalRan, "a detached normal host iterator returns to its original native continuation");
+    }
+
+    private static void ParticipantCoroutineScope()
+    {
+        EtgMultiplayerPlugin plugin = NewPlugin(false);
+        RoomHandler source = Room(20, 20, 5, 5);
+        RoomHandler target = Room(30, 30, 5, 5);
+        Chest chest = NewChest(180, new Vector3(22, 22, 0, source), null);
+        object context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        ActivateContext(plugin, context);
+        IEnumerator child = new StepEnumerator(new Action[] { null }, new bool[] { false });
+        Coroutine coroutine = EtgMultiplayerPlugin.DrillStartCoroutine(
+            GameManager.Instance.Dungeon, child);
+        Check(coroutine != null && coroutine.Routine != null
+            && !Convert.ToBoolean(Field(coroutine.Routine.GetType(), "root").GetValue(coroutine.Routine))
+            && ((IList)Read(context, "ChildCoroutines")).Count == 1,
+            "scoped StartCoroutine starts a non-root iterator and records its child owner");
+
+        bool scopeSeen = false;
+        IEnumerator yielded = new StepEnumerator(new Action[] {
+            delegate { scopeSeen = Read(plugin, "activeDrillTransition") != null; }
+        }, new bool[] { false });
+        IEnumerator inner = new StepEnumerator(new Action[] { null }, new bool[] { true }, yielded);
+        IEnumerator wrapped = inner;
+        EtgMultiplayerPlugin.DrillTransitionPostfix(new PaydayDrillItem(), source, chest,
+            DrillMethod("HandleSeamlessTransitionToCombatRoom"), ref wrapped);
+        wrapped.MoveNext();
+        IEnumerator current = wrapped.Current as IEnumerator;
+        Check(current != null && !ReferenceEquals(current, yielded),
+            "yielded IEnumerator Current is wrapped instead of escaping the drill scope");
+        current.MoveNext();
+        Check(scopeSeen, "the wrapped yielded enumerator observes the active drill transition scope");
+    }
+
     private static void ClientCleanup()
     {
         EtgMultiplayerPlugin plugin = NewClient();
@@ -850,13 +1589,14 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string transport = ReadSource("EtgMultiplayerTransportPolicy.cs");
         string drill = ReadSource("EtgMultiplayerDrillRooms.cs");
         string wire = ReadSource("EtgMultiplayerDrillRoomWire.cs");
+        string participants = ReadSource("EtgMultiplayerDrillParticipants.cs");
 
-        Check(Count(protocol, "public const byte Revision = 204;") == 1,
-            "wire revision is exactly 204");
+        Check(Count(protocol, "public const byte Revision = 208;") == 1,
+            "wire revision is exactly 208");
         Check(Count(mod, "private const uint Magic = 0x4D475445;") == 1,
             "fake wire magic matches the product's exact constant");
-        Check(Count(mod, "public const string PluginVersion = \"0.204.0\";") == 1,
-            "plugin version is exactly 0.204.0");
+        Check(Count(mod, "public const string PluginVersion = \"0.208.0\";") == 1,
+            "plugin version is exactly 0.208.0");
         Check(Count(mod, "else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }") == 1,
             "packet dispatch routes only clients to typed handling");
         Check(Count(mod, "case DrillRoomWire.Message:\n                    return DrillRoomWire.Valid(data, ProtocolRevision);") == 1,
@@ -864,9 +1604,32 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(Count(drill, "DrillInitializeDestination(") >= 1
             && Count(drill, "DrillDestinationOrigin(") == 0,
             "the ref-vector destination injector replaced the obsolete value-return helper");
-        Check(Count(wire, "public const int Size = 52;") == 1
+        Check(Count(wire, "public const int Size = 80;") == 1
             && Count(wire, "ChestState = 5") == 1,
-            "product wire size source is 52 bytes");
+            "product wire size source is 80 bytes and keeps chest state operation 5");
+        Check(Count(wire, "ParticipantEnter = 6") == 1
+            && Count(wire, "ParticipantRelease = 10") == 1
+            && Count(wire, "ParticipantCameraRelease = 11") == 1
+            && Count(wire, "ParticipantCameraHold = 12") == 1
+            && Count(wire, "ParticipantFade = 13") == 1
+            && Count(wire, "packet[52] = value.Slot;") == 1
+            && Count(wire, "Array.Copy(value.Participant.ToByteArray(), 0, packet, 56, 16);") == 1,
+            "wire source binds participant/camera/fade operations and slot/guid offsets");
+        Check(Count(participants, "public static IEnumerable<CodeInstruction> DrillParticipantTranspiler(") == 1
+            && Count(drill, "context.Participants[peer.assignedSlot] = new DrillParticipant") == 1,
+            "participant source binds the MoveNext transpiler while the host factory captures each real slot");
+        Check(Count(participants, "public static void DrillWarpFollowers(PlayerController player, bool excludeCompanions)") == 1
+            && Count(participants, "public static void DrillWarpCompanions(PlayerController player, bool roomSealWarp)") == 1
+            && Count(participants, "public static Coroutine DrillStartCoroutine(MonoBehaviour owner, IEnumerator routine)") == 1,
+            "[source-text] true bool wrapper stacks and the scoped StartCoroutine wrapper are present");
+        Check(Count(participants, "DrillCanBeUsedPostfix") == 1
+            && Count(participants, "if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;") == 1
+            && Count(drill, "OriginalChestPosition = __1.transform.position;") == 1
+            && Count(drill, "context.Completed = true;") == 1,
+            "[source-text] same-source/enter-downed/original-chest completion guards bind the real context");
+        Check(Count(drill, "transition.context.Detached = true;") == 1
+            && Count(drill, "if (!transition.OwnsItem) continue;") == 1,
+            "[source-text] clear detaches normal host iterators and stops/disposes only owned roots");
 
         int validCalls = new string[] { protocol, mod, rooms, active, world, transport, drill }
             .Sum(text => Count(text, "DrillRoomWire.Valid("));
@@ -894,11 +1657,26 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string tick = MethodBody(drill, "private void TickDrillRooms()");
         Check(tick != null && Count(tick, "HandleCombatWaves(") == 0
             && Count(tick, "HandleSeamlessTransitionToCombatRoom(") == 0
-            && Count(tick, "HandleTransitionToFallbackCombatRoom(") == 0,
-            "client replay does not invoke the original drill transition or waves");
+            && Count(tick, "HandleTransitionToFallbackCombatRoom(") == 0
+            && Count(tick, "DoEffect(") == 0,
+            "client replay does not invoke the original drill transition, DoEffect or waves");
         Check(tick != null && Count(tick, "StaticReferenceManager.AllChests") == 1
             && Count(tick, "EnvironmentId(EnvironmentChest, candidate) == value.ChestId") == 1,
             "client resolves exactly one authored chest from the original environment id");
+        Check(Count(active, "private const byte ActiveProfileDrill = 12;") == 1
+            && Count(active, "if (profile == ActiveProfileDrill) return item is PaydayDrillItem;") == 1,
+            "[source-text] ActiveEffects owns the profile-12 constant and drill item management");
+        string preflight = MethodBody(active,
+            "private void HandleActiveItemUse(byte[] packet, PeerHandle source)");
+        Check(preflight != null && Count(preflight, "if (profile == ActiveProfileDrill)") == 1
+            && Count(preflight, "pendingDrillRequestChest = chest;") == 1
+            && Count(preflight, "\"the original drill chest/range/room rule refused the request\"") == 1,
+            "[source-text] profile-12 preflight shares the original drill chest/range/room refusal");
+        string execute = MethodBody(active,
+            "private Vector2 ExecuteAuthoritativeActiveProfile(");
+        Check(execute != null
+            && Count(execute, "StartRequestedDrill((PaydayDrillItem)item, pendingDrillRequestChest);") == 1,
+            "[source-text] profile-12 execute delegates to the actual requested-drill factory");
     }
 
     private static EtgMultiplayerPlugin NewPlugin(bool client)
@@ -906,10 +1684,21 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
         EtgMultiplayerPlugin.Instance = plugin;
         EtgMultiplayerPlugin.Broadcasts.Clear();
+        AkSoundEngine.Events.Clear();
+        AkSoundEngine.Targets.Clear();
+        UnityEngine.Object.InstantiateCalls = 0;
+        UnityEngine.Object.DestroyCalls = 0;
+        UnityEngine.Object.LastInstantiated = null;
+        UnityEngine.Object.Destroyed.Clear();
+        SpawnManager.SpawnVfxCalls = 0;
+        SpawnManager.LastPrefab = null;
+        SpawnManager.LastSprite = null;
+        Pixelator.Instance = new Pixelator();
         StaticReferenceManager.AllChests.Clear();
         PathBlocker.Reset();
         plugin.sessionStarted = true;
         plugin.IsClient = client;
+        plugin.localDowned = false;
         plugin.CheckpointLocalBlocked = false;
         GameManager.Instance = new GameManager();
         PickupObjectDatabase.Drill = new PaydayDrillItem();
@@ -936,6 +1725,52 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         };
     }
 
+    private static DrillRoomEvent ParticipantEvent(DrillRoomOperation operation, uint sequence,
+        int sourceX, int sourceY, int targetX, int targetY, int chestId,
+        byte slot, Guid participant, float playerX, float playerY)
+    {
+        return new DrillRoomEvent {
+            Operation = operation, Sequence = sequence,
+            SourceX = sourceX, SourceY = sourceY, TargetX = targetX, TargetY = targetY,
+            Width = 10, Height = 8, ChestId = chestId,
+            ChestFlags = DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered,
+            Slot = slot, Participant = participant, PlayerX = playerX, PlayerY = playerY
+        };
+    }
+
+    private static object CreateHostContext(EtgMultiplayerPlugin plugin, PaydayDrillItem item,
+        RoomHandler source, Chest chest, RoomHandler target, string factory)
+    {
+        object captured = null;
+        IEnumerator inner = new StepEnumerator(new Action[] {
+            delegate {
+                EtgMultiplayerPlugin.DrillRuntimeRoomCreatedPostfix(target);
+                captured = Read(plugin, "activeDrillTransition");
+            }
+        }, new bool[] { true });
+        IEnumerator wrapped = inner;
+        EtgMultiplayerPlugin.DrillTransitionPostfix(item, source, chest, DrillMethod(factory), ref wrapped);
+        wrapped.MoveNext();
+        if (captured == null) throw new InvalidOperationException("host transition context was not captured");
+        return captured;
+    }
+
+    private static void ActivateContext(EtgMultiplayerPlugin plugin, object context)
+    {
+        Field(plugin.GetType(), "activeDrillTransition").SetValue(plugin, context);
+    }
+
+    private static DrillRoomEvent? FindBroadcast(int start, DrillRoomOperation operation, byte slot)
+    {
+        for (int i = Math.Max(0, start); i < EtgMultiplayerPlugin.Broadcasts.Count; i++)
+        {
+            DrillRoomEvent? value = Broadcast(i);
+            if (value.HasValue && value.Value.Operation == operation && value.Value.Slot == slot)
+                return value;
+        }
+        return null;
+    }
+
     private static RoomHandler Room(int x, int y, int width, int height)
     {
         RoomHandler room = new RoomHandler();
@@ -955,6 +1790,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     {
         Chest chest = new Chest();
         chest.Identity = id;
+        chest.name = "chest-" + id;
         chest.transform.position = position;
         chest.transform.parent = parent;
         StaticReferenceManager.AllChests.Add(chest);
@@ -963,8 +1799,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
 
     private static void Send(EtgMultiplayerPlugin plugin, DrillRoomEvent value)
     {
-        byte[] packet = DrillRoomWire.Build(value, 204);
-        if (!DrillRoomWire.Valid(packet, 204)) throw new InvalidOperationException("invalid fixture packet");
+        byte[] packet = DrillRoomWire.Build(value, EtgMultiplayerPlugin.ProtocolRevision);
+        if (!DrillRoomWire.Valid(packet, EtgMultiplayerPlugin.ProtocolRevision))
+            throw new InvalidOperationException("invalid fixture packet");
         Invoke(plugin, "HandleDrillRoomEvent", packet);
     }
 
@@ -1028,7 +1865,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     private static FieldInfo Field(Type type, string name)
     {
         FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic
-            | BindingFlags.Public);
+            | BindingFlags.Public | BindingFlags.Static);
         if (field == null) throw new MissingFieldException(type.FullName, name);
         return field;
     }
@@ -1123,6 +1960,30 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         return body.TrimStart().StartsWith(statement, StringComparison.Ordinal);
     }
 
+    private static bool SameCallStack(MethodInfo original, MethodInfo replacement)
+    {
+        if (original == null || replacement == null || original.ReturnType != replacement.ReturnType)
+            return false;
+        ParameterInfo[] expected = replacement.GetParameters();
+        ParameterInfo[] actual = original.GetParameters();
+        int offset = original.IsStatic ? 0 : 1;
+        if (expected.Length != actual.Length + offset) return false;
+        if (offset == 1 && expected[0].ParameterType != original.DeclaringType) return false;
+        for (int i = 0; i < actual.Length; i++)
+            if (expected[i + offset].ParameterType != actual[i].ParameterType) return false;
+        return true;
+    }
+
+    private static bool SameFieldStack(FieldInfo original, MethodInfo replacement)
+    {
+        if (original == null || replacement == null || replacement.ReturnType != typeof(void))
+            return false;
+        ParameterInfo[] parameters = replacement.GetParameters();
+        return parameters.Length == 2
+            && parameters[0].ParameterType == original.DeclaringType
+            && parameters[1].ParameterType == original.FieldType;
+    }
+
     private static string MethodBody(string source, string signature)
     {
         int signatureAt = source.IndexOf(signature, StringComparison.Ordinal);
@@ -1149,15 +2010,22 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     {
         private readonly Action[] actions;
         private readonly bool[] results;
+        private readonly object current;
         private int next;
 
         public StepEnumerator(Action[] actions, bool[] results)
+            : this(actions, results, null)
+        {
+        }
+
+        public StepEnumerator(Action[] actions, bool[] results, object current)
         {
             this.actions = actions;
             this.results = results;
+            this.current = current;
         }
 
-        public object Current { get { return null; } }
+        public object Current { get { return current; } }
 
         public bool MoveNext()
         {

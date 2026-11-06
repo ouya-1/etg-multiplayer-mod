@@ -2,7 +2,8 @@ param(
     [string]$SourceDirectory = '',
     [string]$NativeAssembly = '',
     [string]$CecilAssembly = '',
-    [ValidateSet('none', 'drop-origin', 'drop-step-order', 'drop-chest-return', 'drop-chest-id')]
+    [ValidateSet('none', 'drop-origin', 'drop-step-order', 'drop-chest-return', 'drop-chest-id',
+        'drop-participant-slot', 'skip-participant-return', 'skip-distance-gate')]
     [string]$Mutation = 'none',
     [switch]$CompileOnly,
     [switch]$MetadataOnly
@@ -34,7 +35,8 @@ $systemCore = Join-Path $framework 'System.Core.dll'
 $nativeTest = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryNativeIlTests.cs'
 $runtimeTest = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryTests.cs'
 $fakes = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryFakes.cs'
-$productNames = @('EtgMultiplayerDrillRooms.cs', 'EtgMultiplayerDrillRoomWire.cs')
+$productNames = @('EtgMultiplayerDrillRooms.cs', 'EtgMultiplayerDrillRoomWire.cs',
+    'EtgMultiplayerDrillParticipants.cs')
 foreach ($name in $productNames) {
     if (!(Test-Path -LiteralPath (Join-Path $SourceDirectory $name) -PathType Leaf)) {
         throw "Missing product source: $(Join-Path $SourceDirectory $name)"
@@ -43,13 +45,6 @@ foreach ($name in $productNames) {
 foreach ($path in @($nativeTest, $runtimeTest, $fakes)) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing test input: $path" }
 }
-
-$sourceHead = (& git -C $SourceDirectory rev-parse HEAD 2>$null)
-if ($LASTEXITCODE -ne 0) { throw 'SourceDirectory is not a Git worktree' }
-$testHead = (& git -C $testRoot rev-parse HEAD 2>$null)
-if ($LASTEXITCODE -ne 0) { throw 'Test tree is not a Git worktree' }
-$sourceHead = $sourceHead.Trim()
-$testHead = $testHead.Trim()
 
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
 $tempPrefix = $tempRoot + [IO.Path]::DirectorySeparatorChar
@@ -100,8 +95,9 @@ function Get-ActiveScratchProcesses([string]$prefix) {
     return $found
 }
 
-function Apply-SourceMutation([string]$sourcePath) {
+function Apply-SourceMutation([string]$sourceRoot) {
     if ($Mutation -eq 'none') { return $null }
+    $fileName = 'EtgMultiplayerDrillRooms.cs'
     if ($Mutation -eq 'drop-origin') {
         $old = 'creation.HasValue ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
         $new = 'false ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
@@ -111,15 +107,28 @@ function Apply-SourceMutation([string]$sourcePath) {
     } elseif ($Mutation -eq 'drop-chest-return') {
         $old = 'if (inTarget != wasInTarget)'
         $new = 'if (inTarget)'
-    } else {
+    } elseif ($Mutation -eq 'drop-chest-id') {
         $old = 'if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == value.ChestId)'
         $new = 'if (candidate != null)'
+    } elseif ($Mutation -eq 'drop-participant-slot') {
+        $fileName = 'EtgMultiplayerDrillParticipants.cs'
+        $old = 'context.Participants[peer.assignedSlot] = new DrillParticipant {'
+        $new = 'context.Participants[(byte)0] = new DrillParticipant {'
+    } elseif ($Mutation -eq 'skip-participant-return') {
+        $fileName = 'EtgMultiplayerDrillParticipants.cs'
+        $old = 'DrillRoomOperation.ParticipantReturn : DrillRoomOperation.ParticipantEnter'
+        $new = 'DrillRoomOperation.ParticipantEnter : DrillRoomOperation.ParticipantEnter'
+    } else {
+        $fileName = 'EtgMultiplayerDrillParticipants.cs'
+        $old = 'if (!plugin.TryCoopPosition(pair.Key, out position)) return float.MaxValue;'
+        $new = 'if (!plugin.TryCoopPosition(pair.Key, out position)) return 0f;'
     }
+    $sourcePath = Join-Path $sourceRoot $fileName
     $text = [IO.File]::ReadAllText($sourcePath)
     $matches = ([regex]::Matches($text, [regex]::Escape($old))).Count
     if ($matches -ne 1) { throw "Mutation needle count is $matches, expected 1: $Mutation" }
     [IO.File]::WriteAllText($sourcePath, $text.Replace($old, $new), [Text.UTF8Encoding]::new($false))
-    return [pscustomobject]@{ Kind = $Mutation; Old = $old; New = $new }
+    return [pscustomobject]@{ Kind = $Mutation; File = $fileName; Old = $old; New = $new }
 }
 
 Assert-PathNoReparse $evidenceRoot
@@ -151,16 +160,15 @@ $result = [ordered]@{
     final = $false
     productAcceptance = $false
     directProductSources = $productNames
-    integrationChecks = 'exact-source-text-not-full-compile'
+    integrationChecks = 'three-sources-full-clr-compile-and-exact-source-text'
     wireMagic = 'fake-literal-not-real-WireProtocol'
     fakeDungeon = 'inline-DrillInitializeDestination-not-Harmony'
     fakeSideEffects = 'stand-in-not-real-RuntimeTileMap'
     compileOnly = [bool]$CompileOnly
     metadataOnly = [bool]$MetadataOnly
     mutation = $Mutation
+    mutationFile = $null
     mutationKilled = $null
-    sourceHead = $sourceHead
-    testHead = $testHead
     sourceDirectory = $SourceDirectory
     sourceFiles = @($productNames | ForEach-Object { Join-Path $SourceDirectory $_ })
     nativeAssembly = $NativeAssembly
@@ -192,9 +200,10 @@ try {
     foreach ($name in $productNames) {
         Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $sourceCopy
     }
-    $mutationRecord = Apply-SourceMutation (Join-Path $sourceCopy 'EtgMultiplayerDrillRooms.cs')
+    $mutationRecord = Apply-SourceMutation $sourceCopy
     if ($mutationRecord) {
-        "mutation=$($mutationRecord.Kind)`nold=$($mutationRecord.Old)`nnew=$($mutationRecord.New)" |
+        $result.mutationFile = $mutationRecord.File
+        "mutation=$($mutationRecord.Kind)`nfile=$($mutationRecord.File)`nold=$($mutationRecord.Old)`nnew=$($mutationRecord.New)" |
             Set-Content -LiteralPath $logs.mutation -Encoding utf8
     } else {
         'mutation=none' | Set-Content -LiteralPath $logs.mutation -Encoding utf8
@@ -221,6 +230,7 @@ try {
         $runtimeSources = @(
             (Join-Path $sourceCopy 'EtgMultiplayerDrillRooms.cs'),
             (Join-Path $sourceCopy 'EtgMultiplayerDrillRoomWire.cs'),
+            (Join-Path $sourceCopy 'EtgMultiplayerDrillParticipants.cs'),
             $fakes,
             $runtimeTest
         )
@@ -282,6 +292,10 @@ finally {
             Assert-TreeNoReparse $evidenceRoot
             if (![IO.Path]::GetDirectoryName($scratch).Equals($evidenceRoot, [StringComparison]::OrdinalIgnoreCase)) {
                 throw "Refusing cleanup outside the evidence root: $scratch"
+            }
+            $scratchOwner = (Get-Acl -LiteralPath $scratch).Owner
+            if (!$scratchOwner.Equals($currentUser, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Compile scratch owner mismatch: owner=$scratchOwner current=$currentUser"
             }
             Remove-Item -LiteralPath $scratch -Recurse -Force
             $result.cleanup = 'removed'

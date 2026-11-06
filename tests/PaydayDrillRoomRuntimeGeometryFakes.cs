@@ -7,6 +7,56 @@ using Dungeonator;
 
 namespace UnityEngine
 {
+    public struct Vector2
+    {
+        public float x;
+        public float y;
+
+        public Vector2(float x, float y)
+        {
+            this.x = x;
+            this.y = y;
+        }
+
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public static Vector2 up { get { return new Vector2(0f, 1f); } }
+        public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
+
+        public static float Distance(Vector2 first, Vector2 second)
+        {
+            float dx = first.x - second.x;
+            float dy = first.y - second.y;
+            return (float)Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        public static Vector2 operator +(Vector2 left, Vector2 right)
+        {
+            return new Vector2(left.x + right.x, left.y + right.y);
+        }
+
+        public static Vector2 operator -(Vector2 left, Vector2 right)
+        {
+            return new Vector2(left.x - right.x, left.y - right.y);
+        }
+
+        public static bool operator ==(Vector2 left, Vector2 right)
+        {
+            return left.x == right.x && left.y == right.y;
+        }
+
+        public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
+
+        public override bool Equals(object value)
+        {
+            return value is Vector2 && this == (Vector2)value;
+        }
+
+        public override int GetHashCode()
+        {
+            return x.GetHashCode() ^ y.GetHashCode();
+        }
+    }
+
     public struct Vector3
     {
         public float x;
@@ -39,6 +89,16 @@ namespace UnityEngine
 
         public static bool operator !=(Vector3 left, Vector3 right) { return !(left == right); }
 
+        public static implicit operator Vector2(Vector3 value)
+        {
+            return new Vector2(value.x, value.y);
+        }
+
+        public static implicit operator Vector3(Vector2 value)
+        {
+            return new Vector3(value.x, value.y, 0f);
+        }
+
         public override bool Equals(object value)
         {
             return value is Vector3 && this == (Vector3)value;
@@ -47,6 +107,110 @@ namespace UnityEngine
         public override int GetHashCode()
         {
             return x.GetHashCode() ^ y.GetHashCode() ^ z.GetHashCode();
+        }
+    }
+
+    public struct Quaternion
+    {
+        public static Quaternion identity { get { return new Quaternion(); } }
+    }
+
+    public struct Color
+    {
+        public float r;
+        public float g;
+        public float b;
+        public float a;
+
+        public static Color white { get { return new Color { r = 1f, g = 1f, b = 1f, a = 1f }; } }
+    }
+
+    public static class Mathf
+    {
+        public static float Max(float first, float second)
+        {
+            return first > second ? first : second;
+        }
+    }
+
+    public class Object
+    {
+        public static int InstantiateCalls;
+        public static int DestroyCalls;
+        public static Object LastInstantiated;
+        public static readonly List<Object> Destroyed = new List<Object>();
+
+        public string name;
+        public bool Destroyed;
+
+        public static T Instantiate<T>(T original) where T : Object
+        {
+            InstantiateCalls++;
+            T clone = (T)Activator.CreateInstance(typeof(T));
+            clone.name = original == null ? null : original.name + "(Clone)";
+            PaydayDrillItem sourceDrill = original as PaydayDrillItem;
+            PaydayDrillItem cloneDrill = clone as PaydayDrillItem;
+            if (sourceDrill != null && cloneDrill != null) cloneDrill.CopyForInstantiate(sourceDrill);
+            LastInstantiated = clone;
+            return clone;
+        }
+
+        public static void Destroy(Object value)
+        {
+            DestroyCalls++;
+            if (value == null) return;
+            value.Destroyed = true;
+            Destroyed.Add(value);
+        }
+    }
+
+    public sealed class Renderer : Object
+    {
+        public bool enabled = true;
+    }
+
+    public sealed class GameObject : Object
+    {
+        private readonly List<object> components = new List<object>();
+
+        public bool active;
+        public int SetActiveCalls;
+
+        public void SetActive(bool value)
+        {
+            SetActiveCalls++;
+            active = value;
+        }
+
+        public void AddComponent(object component)
+        {
+            components.Add(component);
+        }
+
+        public T GetComponent<T>() where T : class
+        {
+            foreach (object component in components)
+                if (component is T) return (T)component;
+            return null;
+        }
+    }
+
+    public sealed class Coroutine : Object
+    {
+        public IEnumerator Routine;
+        public bool Root;
+        public readonly List<IEnumerator> ChildCoroutines = new List<IEnumerator>();
+    }
+
+    public class MonoBehaviour : Component
+    {
+        public virtual Coroutine StartCoroutine(IEnumerator routine)
+        {
+            return new Coroutine { Routine = routine };
+        }
+
+        public virtual void StopCoroutine(IEnumerator routine)
+        {
         }
     }
 
@@ -78,10 +242,73 @@ namespace UnityEngine
         }
     }
 
-    public class Component
+    public class Component : Object
     {
         public Transform transform = new Transform();
+        public GameObject gameObject;
         public int Identity;
+        public bool enabled = true;
+        public readonly List<Renderer> renderers = new List<Renderer>();
+
+        public Component()
+        {
+            gameObject = new GameObject();
+            gameObject.AddComponent(this);
+        }
+
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
+        {
+            if (typeof(T) == typeof(Renderer) && !typeof(T).IsValueType)
+                return (T[])(object)renderers.ToArray();
+            return new T[0];
+        }
+    }
+
+    public sealed class Pixelator
+    {
+        public static Pixelator Instance = new Pixelator();
+        public int FadeCalls;
+        public float LastDuration;
+        public Color LastColor;
+        public bool LastReverse;
+        public float LastHold;
+
+        public void FadeToColor(float duration, Color color, bool reverse, float hold)
+        {
+            FadeCalls++;
+            LastDuration = duration;
+            LastColor = color;
+            LastReverse = reverse;
+            LastHold = hold;
+        }
+    }
+
+    public sealed class CameraController
+    {
+        public Vector3 OverridePosition;
+        public bool ManualControl;
+        public int SetManualControlCalls;
+        public bool LastLerp;
+
+        public void SetManualControl(bool manual, bool lerp = true)
+        {
+            SetManualControlCalls++;
+            ManualControl = manual;
+            LastLerp = lerp;
+        }
+    }
+
+    public static class AkSoundEngine
+    {
+        public static readonly List<string> Events = new List<string>();
+        public static readonly List<GameObject> Targets = new List<GameObject>();
+
+        public static uint PostEvent(string name, GameObject target)
+        {
+            Events.Add(name);
+            Targets.Add(target);
+            return (uint)Events.Count;
+        }
     }
 }
 
@@ -121,12 +348,16 @@ public sealed class MajorBreakable
 
 public sealed class SpeculativeRigidbody
 {
+    public bool enabled = true;
+    public UnityEngine.Vector2 UnitCenter;
     public int ReinitializeCalls;
     public void Reinitialize() { ReinitializeCalls++; }
 }
 
-public sealed class tk2dBaseSprite
+public sealed class tk2dBaseSprite : UnityEngine.Component
 {
+    public float HeightOffGround;
+    public UnityEngine.Vector2 WorldBottomLeft;
     public int UpdateZDepthCalls;
     public void UpdateZDepth() { UpdateZDepthCalls++; }
 }
@@ -142,6 +373,7 @@ public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractab
     public int DoEffectCalls;
     public int OnExitRangeCalls;
     public int LockVisualChanges;
+    public bool IsMimic;
     public MajorBreakable majorBreakable = new MajorBreakable();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
@@ -167,6 +399,11 @@ public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractab
     public void Open() { OpenCalls++; }
     public void DoEffect() { DoEffectCalls++; }
     public void OnExitRange() { OnExitRangeCalls++; }
+
+    public Dungeonator.RoomHandler GetAbsoluteParentRoom()
+    {
+        return transform.position.GetAbsoluteRoom();
+    }
 }
 
 public static class StaticReferenceManager
@@ -304,6 +541,16 @@ public struct IntVector2
         this.x = x;
         this.y = y;
     }
+
+    public UnityEngine.Vector2 ToVector2()
+    {
+        return new UnityEngine.Vector2(x, y);
+    }
+
+    public UnityEngine.Vector3 ToVector3()
+    {
+        return new UnityEngine.Vector3(x, y, 0f);
+    }
 }
 
 public sealed class CellData
@@ -331,10 +578,56 @@ public static class BraveUtility
     }
 }
 
+public sealed class DrillPoofPool
+{
+    public int SpawnCalls;
+    public UnityEngine.Vector2 LastPosition;
+    public float LastElapsed;
+    public float LastScale;
+
+    public void SpawnAtPosition(UnityEngine.Vector2 position, float elapsed, object first,
+        object second, object third, float scale)
+    {
+        SpawnCalls++;
+        LastPosition = position;
+        LastElapsed = elapsed;
+        LastScale = scale;
+    }
+}
+
+public static class SpawnManager
+{
+    public static int SpawnVfxCalls;
+    public static UnityEngine.GameObject LastPrefab;
+    public static UnityEngine.Vector3 LastPosition;
+    public static Quaternion LastRotation;
+    public static tk2dBaseSprite LastSprite;
+
+    public static UnityEngine.GameObject SpawnVFX(UnityEngine.GameObject prefab,
+        UnityEngine.Vector3 position, UnityEngine.Quaternion rotation)
+    {
+        SpawnVfxCalls++;
+        LastPrefab = prefab;
+        LastPosition = position;
+        LastRotation = rotation;
+        UnityEngine.GameObject result = new UnityEngine.GameObject();
+        LastSprite = new tk2dBaseSprite();
+        result.AddComponent(LastSprite);
+        return result;
+    }
+}
+
 namespace Dungeonator
 {
     public sealed class PrototypeDungeonRoom
     {
+        public enum RoomCategory
+        {
+            NORMAL,
+            REWARD,
+            BOSS
+        }
+
         public int Width;
         public int Height;
     }
@@ -344,6 +637,7 @@ namespace Dungeonator
         public IntVector2 basePosition;
         public IntVector2 dimensions;
         public PrototypeDungeonRoom prototypeRoom;
+        public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;
     }
 
     public sealed class RoomHandler
@@ -354,12 +648,20 @@ namespace Dungeonator
         public CellArea area = new CellArea();
         public bool CompletelyPreventLeaving;
         public UnityEngine.Transform hierarchyParent = new UnityEngine.Transform();
+        public IntVector2 Epicenter;
         public readonly List<IntVector2> Cells = new List<IntVector2>();
         public readonly List<IntVector2> CellsWithoutExits = new List<IntVector2>();
         public readonly HashSet<IntVector2> RawCells = new HashSet<IntVector2>();
+        public IPlayerInteractable NearestInteractable;
         public int RegisterCalls;
         public int DeregisterCalls;
         public int OnExitRangeCalls;
+
+        public IPlayerInteractable GetNearestInteractable(UnityEngine.Vector2 point, float maximumDistance,
+            PlayerController player)
+        {
+            return NearestInteractable;
+        }
 
         public void RegisterInteractable(IPlayerInteractable value)
         {
@@ -404,16 +706,21 @@ namespace Dungeonator
         }
     }
 
-    public sealed class Dungeon
+    public sealed class Dungeon : UnityEngine.MonoBehaviour
     {
         public DungeonData data;
         public int RuntimeDuplicateCalls;
         public int AddRuntimeRoomCalls;
+        public int StartCoroutineCalls;
+        public int StopCoroutineCalls;
         public int TilemapChanges;
         public IntVector2 LastDuplicateSourceOrigin;
         public IntVector2 LastDuplicateDimensions;
         public IntVector2 LastFallbackTargetOrigin;
         public RoomHandler LastRoom;
+        public readonly List<IEnumerator> Coroutines = new List<IEnumerator>();
+        public readonly List<IEnumerator> StoppedCoroutines = new List<IEnumerator>();
+        public readonly List<Coroutine> StartedCoroutines = new List<Coroutine>();
 
         public Dungeon() { data = new DungeonData(); }
         public Dungeon(DungeonData data) { this.data = data; }
@@ -439,6 +746,21 @@ namespace Dungeonator
             RoomHandler room = CreateRoom(target.Item1, target.Item2, prototype.Width, prototype.Height);
             if (callback != null) callback(room);
             return room;
+        }
+
+        public override Coroutine StartCoroutine(IEnumerator routine)
+        {
+            StartCoroutineCalls++;
+            Coroutines.Add(routine);
+            Coroutine started = new Coroutine { Routine = routine, Root = false };
+            StartedCoroutines.Add(started);
+            return started;
+        }
+
+        public override void StopCoroutine(IEnumerator routine)
+        {
+            StopCoroutineCalls++;
+            StoppedCoroutines.Add(routine);
         }
 
         private static Tuple<int, int> Target(int x, int y)
@@ -481,11 +803,75 @@ namespace Dungeonator
         }
     }
 
-    public sealed class GameManager
+    public sealed class PlayerController : UnityEngine.Component
     {
+        public RoomHandler CurrentRoom;
+        public UnityEngine.Vector2 CenterPosition;
+        public int WarpCalls;
+        public int WarpFollowersCalls;
+        public int WarpCompanionsCalls;
+        public bool LastWarpPoof;
+        public bool LastWarpFollowers;
+        public readonly List<UnityEngine.Vector2> WarpPositions = new List<UnityEngine.Vector2>();
+        public readonly List<string> InputOverrides = new List<string>();
+        public readonly List<string> ClearedInputOverrides = new List<string>();
+
+        public void WarpToPoint(UnityEngine.Vector2 point, bool unused = false, bool unused2 = true)
+        {
+            WarpCalls++;
+            LastWarpPoof = unused;
+            LastWarpFollowers = unused2;
+            WarpPositions.Add(point);
+            CenterPosition = point;
+            transform.position = new UnityEngine.Vector3(point.x, point.y, 0f);
+        }
+
+        public void WarpFollowersToPlayer(bool unused = true)
+        {
+            WarpFollowersCalls++;
+        }
+
+        public void WarpCompanionsToPlayer(bool unused = true)
+        {
+            WarpCompanionsCalls++;
+        }
+
+        public void SetInputOverride(string reason)
+        {
+            InputOverrides.Add(reason);
+        }
+
+        public void ClearInputOverride(string reason)
+        {
+            ClearedInputOverrides.Add(reason);
+        }
+    }
+
+    public sealed class GameManager : UnityEngine.Component
+    {
+        public enum GameType
+        {
+            SINGLE_PLAYER,
+            COOP_2_PLAYER
+        }
+
         public static GameManager Instance = new GameManager();
         public Dungeon Dungeon = new Dungeon();
+        public PlayerController PrimaryPlayer { get; set; }
+        public PlayerController BestActivePlayer { get; set; }
+        public PlayerController[] AllPlayers { get; set; }
+        public CameraController MainCameraController { get; set; }
+        public GameType CurrentGameType { get; set; }
         public bool IsLoadingLevel;
+
+        public GameManager()
+        {
+            gameObject = new UnityEngine.GameObject();
+            PrimaryPlayer = new PlayerController();
+            BestActivePlayer = PrimaryPlayer;
+            AllPlayers = new PlayerController[] { PrimaryPlayer };
+            MainCameraController = new CameraController();
+        }
     }
 }
 
@@ -496,17 +882,39 @@ public sealed class MoveObjectCall
     public Dungeonator.RoomHandler To;
 }
 
-public class PaydayDrillItem
+public class PlayerItem : UnityEngine.Component
+{
+}
+
+public class PaydayDrillItem : PlayerItem
 {
     private readonly string[] c_rewardRoomObjects = new string[] {
         "Gungeon_Treasure_Dais(Clone)", "GodRay_Placeable(Clone)"
     };
 
+    private bool m_inEffect;
+    private UnityEngine.Vector3 m_baseChestOffset;
+    private UnityEngine.Vector3 m_largeChestOffset;
+
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public UnityEngine.GameObject DrillVFXPrefab;
+    public DrillPoofPool DisappearDrillPoof = new DrillPoofPool();
     public int ExpandCalls;
     public int ShrinkCalls;
     public int PresentationRandomCalls;
     public int EnemyWaveCalls;
+    public int DoEffectCalls;
     public readonly List<MoveObjectCall> MoveObjectCalls = new List<MoveObjectCall>();
+
+    public void CopyForInstantiate(PaydayDrillItem source)
+    {
+        m_baseChestOffset = source.m_baseChestOffset;
+        m_largeChestOffset = source.m_largeChestOffset;
+        DrillVFXPrefab = source.DrillVFXPrefab;
+        DisappearDrillPoof = source.DisappearDrillPoof;
+        renderers.AddRange(source.renderers);
+        enabled = source.enabled;
+    }
 
     public PrototypeDungeonRoom GenericFallbackCombatRoom
     {
@@ -521,6 +929,16 @@ public class PaydayDrillItem
     protected IEnumerator HandleSeamlessTransitionToCombatRoom(RoomHandler sourceRoom, Chest sourceChest)
     {
         yield break;
+    }
+
+    public void DoEffect()
+    {
+        DoEffectCalls++;
+    }
+
+    public bool CanBeUsed(Dungeonator.PlayerController user)
+    {
+        return true;
     }
 
     private void MoveObjectBetweenRooms(UnityEngine.Transform foundObject,
@@ -560,6 +978,21 @@ namespace Dungeonator
 
 namespace EtgMultiplayer
 {
+    public sealed class Peer
+    {
+        public int assignedSlot;
+        public Guid participantId;
+        public UnityEngine.Vector2 netPos;
+        public Dungeonator.RoomHandler Room;
+    }
+
+    public sealed class ActiveProfileSubmission
+    {
+        public PlayerItem Item;
+        public byte Profile;
+        public UnityEngine.Vector2 Point;
+    }
+
     public static class WireProtocol
     {
         public const uint Magic = 0x4D475445;
@@ -568,15 +1001,89 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        public const byte ProtocolRevision = 204;
+        public const byte ProtocolRevision = 208;
         public static readonly List<byte[]> Broadcasts = new List<byte[]>();
         public bool sessionStarted;
         public bool IsClient;
+        public bool localDowned;
         public bool CheckpointLocalBlocked;
+        public byte mySlot;
+        public Guid participantId;
+        public bool LocalDowned;
+        public readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        public readonly HashSet<int> DisconnectedSlots = new HashSet<int>();
+        public readonly HashSet<int> DownedSlots = new HashSet<int>();
+        public readonly HashSet<int> PositionUnavailableSlots = new HashSet<int>();
+        public readonly Dictionary<int, Guid> SlotIdentities = new Dictionary<int, Guid>();
+        public readonly List<int> TryCoopPositionCalls = new List<int>();
+        public readonly List<ActiveProfileSubmission> ActiveProfileSubmissions =
+            new List<ActiveProfileSubmission>();
 
         private const byte EnvironmentChest = 5;
+        private const byte ActiveProfileDrill = 12;
 
         private void BroadcastWorldPacket(byte[] packet) { Broadcasts.Add(packet); }
+
+        public bool CoopSlotConnected(int slot)
+        {
+            return !DisconnectedSlots.Contains(slot)
+                && (slot == (IsClient ? mySlot : 0) || remotePlayers.ContainsKey(slot));
+        }
+
+        public bool IsCoopDown(int slot)
+        {
+            return DownedSlots.Contains(slot);
+        }
+
+        public Guid ParticipantForSlot(int slot)
+        {
+            Guid identity;
+            if (SlotIdentities.TryGetValue(slot, out identity)) return identity;
+            Peer peer;
+            if (remotePlayers.TryGetValue(slot, out peer)) return peer.participantId;
+            return slot == (IsClient ? mySlot : 0) ? participantId : Guid.Empty;
+        }
+
+        public bool TryCoopPosition(int slot, out UnityEngine.Vector2 position)
+        {
+            TryCoopPositionCalls.Add(slot);
+            if (PositionUnavailableSlots.Contains(slot))
+            {
+                position = default(UnityEngine.Vector2);
+                return false;
+            }
+            if (slot == (IsClient ? mySlot : 0))
+            {
+                position = GameManager.Instance.PrimaryPlayer.CenterPosition;
+                return true;
+            }
+            Peer peer;
+            if (remotePlayers.TryGetValue(slot, out peer))
+            {
+                position = peer.netPos;
+                return true;
+            }
+            position = default(UnityEngine.Vector2);
+            return false;
+        }
+
+        public Dungeonator.RoomHandler ResolveRemoteRoom(Peer peer)
+        {
+            return peer == null ? null : peer.Room;
+        }
+
+        public bool IsLivingLocalRoomOccupant(Dungeonator.PlayerController player)
+        {
+            return player != null && !LocalDowned;
+        }
+
+        private uint SubmitActiveProfile(PlayerItem item, byte profile, UnityEngine.Vector2 point)
+        {
+            ActiveProfileSubmissions.Add(new ActiveProfileSubmission {
+                Item = item, Profile = profile, Point = point
+            });
+            return 0u;
+        }
 
         private static int NetworkRoomKey(IntVector2 origin)
         {
