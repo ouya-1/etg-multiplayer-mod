@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A至少43项继续，C45项已裁定，B/D有限草稿不代全部完成。#595产品`8484913c`已交[draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/2/4，正常纳main`bf9c438e`与自有#504前置；父[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)不修改/合并。已有候选、旧失败与两轮违规停手保留，实时详细矩阵见#480。
+更新：2026-11-06。A至少43项继续，C45项已裁定，B/D有限草稿不代全部完成。#595产品`8484913c`已交[draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/2/4，当前正常纳main`54c65059`与自有#504前置，产品不变；父[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)不修改/合并。已有候选、旧失败与两轮违规停手保留，实时详细矩阵见#480。
 
 ## 边界
 
@@ -54,7 +54,7 @@
 | A39 Exorcist/Sixth Chamber | 全队共享 / 回写各自存档 | AIActor2858/2864/2866；Platform393/394→300024；item407 | #595/2/4、draft PR607/198；旧CLR44/父52/三负控/full/IL及独审仅离线，本轮新勾S2 |
 | A40 Day Ruiner | 全队共享 / 回写各自存档（平台） | AIActor2858/2860/2862；Mailbox28末发；Steam157 | #599/1/4只STATIC，原平台无flag/catchup，先涂后杀；上行缺口另移交 |
 | A41 Lion Leap | 个人 / 回写各自存档（平台） | Player5620/5631/5633本人Fall且END_TIMES；Steam158/Galaxy174 | 沿原生：Fall未被hook，不加第二API；末日场景跨端属B/#12，缺证不造新票 |
-| A42 Time Paradox | 个人 / 回写各自存档（平台） | Player4458/4461/4463原Die且CHARACTER_PAST；Steam162 | 缺证：原调用在COOP终局判断之前，不能新增“全灭才有”门；mod倒地映射与Past参与者留#6/#486/B |
+| A42 Time Paradox | 个人 / 回写各自存档（平台） | Player4458/4461/4463；Spaceship114/116/118/120独立原Die；Steam162 | 缺证：普通调用先于COOP终局判定，Pilot override有原SINGLE/无活人门，两source不混；倒地/Past映射留#6/#486/B |
 | A43 Demolition Man | 个人 / 回写各自存档（平台） | Player3776/3812/3816/3818/3819原滚冻；Steam154 | 沿原生：OnPreRigidbodyCollision未被hook，原API仍本端；冻结/碰撞纯同步另移交，不凭无Mod caller补第二次 |
 
 原38项分类沿#480最新有限记录；A39/A40及三项个人成就逐源追加，不提供功能完成率或全部成就/stat穷举声明。A25/A31/A38仍未裁，A42只个人归属清楚、事件映射未闭环，不把缺证当实现授权。
@@ -71,7 +71,7 @@
 - Hume原授权之后20:49:40越界main根写探测，两Remove-Item被拒后20:50:14换.NET删除，前轮即停手。原JSONL已直接核实际调用/输出，探测当前不存在只证明当前；八结果时间均早于偏离，不代系统级无影响。续轮主线程取消自有重复GET读取进程仍触原任务进程边界，再次停手；两轮违规、S2未交与旧清理拒绝保留，不洗绿。
 - 新Gauss已独立只读核原source、最小产品/客户端view及八原JSON-log；407唯一FLAG前提本轮主线程实际只读UnityPy复核824槽/ChamberOfEvil/Trackable原300024，不冒独审者重读。两旧执行者不恢复。新一轮交实际draft PR607，仅新增S2至2/4（本轮+1），N1/N2未验；旧停手不改accepted。
 
-#599另1/4，只Day Ruiner源码/平台/真实Mailbox末发及原时序静态，无候选或carrier；首glitter致命原PreDeath可能先见false（Projectile1843/1861/2429→Health820/866→Shader224），不提前置位/事后补判或借300024。A31六正常房直接enemy仅反驳生成双计猜测，Cat/Ticket原>20与wiki10/20冲突仍UNRESOLVED。
+#599另1/4，无实现/测试/PR。Goodall独立只读核下一设计：E9仍20B，header5=0旧原flag，=1时at16为原Achievement.KILL_BOSS_WITH_GLITTER(48)，EA12B复制kind；旧198 validator不兼容新kind，实施需实时查重升版。只原API返回事实、共用一个publisher/原eventId和固定观众，不伪flag或借300024，不加状态/ledger。首glitter致命原PreDeath可能先见false（Projectile1843/1861/2429→Health820/866→Shader224），不提前置位/事后补判；同步上行不并修。200暂拟未占用，不声称设计已实现。A31六正常房直接enemy仅反驳生成双计猜测，Cat/Ticket原>20与wiki10/20冲突仍UNRESOLVED。
 
 ## 三项个人平台成就的有限裁定
 
@@ -79,7 +79,7 @@
 
 - Lion Leap原`PlayerController.cs:5620/:5622/:5626/:5631/:5633`通过原fall早退后、原OnPitfall返回、END_TIMES时本人平台调用；`GameManager.cs:503/:519/:521`由Dungeon.IsEndTimes给原状态。当前Lifecycle只恢复坑状态，不hook该Fall；方案个人原API采用，全队分享不取。B场景存在/跟载不由原成就调用冒充已验。
 - Rawls独立只读两项source/平台/main：Demolition原`OnPreRigidbodyCollision`中滚动、非blink、排FreezeOnDeath、原freeze effect的UnfreezeDamagePercent×maxHealth≥current且可杀，3818原damage后3819本人API，不要求冻结者也是滚动者。当前未hook该源；“缺Mod caller就补本机consumer”建议已反驳并撤回，不能重复原API。纯冻结/碰撞同步留原同步组。
-- Time Paradox原`PlayerController.cs:4458/:4460/:4461/:4463`在HealthHaver.FinalizeDeath→OnDeath进入Die且CHARACTER_PAST时调用；**调用先于4466–4475判断另一人存活/终局，不能宣称只原全灭才有**。当前CoopPlayerDeathPrefix会阻断原Die并转mod可救倒地，尚缺原死亡事件与该倒地的合法映射，Past被射者/参与者另B；本轮不加writer，也不把倒地/全灭直接当原source。采用死者本人账号，全队受益不取；主线程纠正“原API需不可救终局”过强措辞。
+- Time Paradox有两原source：普通`PlayerController.cs:4458/:4460/:4461/:4463`在OnDeath进入Die且CHARACTER_PAST时调用，**先于4466–4475另一人存活/终局选择**；`PlayerSpaceshipController.cs:114`独立override不调base.Die，116先原SINGLE或NumberOfLivingPlayers==0，118场景条件后120调用。两源原门不互套，不擅加全灭条件或取消Pilot原门。当前普通前缀转mod倒地，原事件映射/Past被射者与参与者未闭环，留#6/#486/B；不新增writer或用倒地/全灭制造资格。Rawls已接受撤回普通需不可救终局的过强措辞，第二飞船源由主线程继续补核，个人死者账号归属不变。
 
 这三项本轮只补先行A矩阵/事实，不给#595或#480加验收，不为制造修复PR开猜票。A42待#6/#486/B接入事件语义后再按真实缺口实施。
 
@@ -105,5 +105,7 @@
 ## 交付与清理
 
 #595三产品源40增5删、六测试/两已有当前文档十一明确路径，父#504合法前置不合Gitea PR。21:24:25暂存、21:25:03提交、21:25:55push、21:27:01建draft各自freshmain0/EtG0；index/五待推commit安全检查、正常主题与远端head一致。PR607实际open/draft/unmerged/base main，14路径含三额外父前置，正文回读。仅本轮S2新勾2/4，旧阶段不重跑/停手不改写；不main/合并/关票/Release或部署，总A–D未完成。
+
+上轮文档`d2d4b84c`因Highpriest主树在办未推，本轮22:00实际释放后normal merge其main`54c65059`，只#89夹具/两文档，无src变化；只补已有A摘要与短状态，不重跑595测试。当前S1/S2仍2/4（本轮+0），原生/持久化未验证；结束前逐待推commit安全检查、正常主题同步/PR回读与自有树移除按实际状态记账，不提前声称已清。
 
 Plan/full scratch现役工具已清，保唯一私有DLL与最小原JSON/log。八TEMP根已只读核绝对路径/owner/祖先子项无reparse/消费者0，但旧拒绝与违规删除范围一律不重试/拆项/换工具；CLR工具副本和IL执行器因此仍为BLOCKED残留，不当永久输入。595稀疏树未materialize local/.codegraph，不动正式插件/资源/存档配置或别人产物；清理不改变判定。
