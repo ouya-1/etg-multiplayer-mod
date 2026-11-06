@@ -1,6 +1,6 @@
 # D 房间与秘密：归属裁定与地图知识候选
 
-更新：2026-11-06。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)。完整D32先行矩阵在Issue正文，本文只保当前实施与证据边界；A38/C45/B44候选及缺证不退役，不称整体完成。
+更新：2026-11-06。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；[draft PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590)保持open/未合并。完整D32先行矩阵在Issue正文，本文只保当前实施与证据边界；A38/C45/B44候选及缺证不退役，不称整体完成。
 
 ## 矩阵与裁定
 
@@ -20,7 +20,7 @@ D32有原源码/现消费者/已有票及四组词汇，分流23沿现或已有�
 
 ## 最小实现
 
-源基线`61ef437a`，分支`fix/583-team-map-knowledge`，四产品源27增5删，无前置cherry-pick。195被#579/PR584占用后仅升候选`0.196.0`/协议196，原195结果不改写。
+源基线`61ef437a`，分支`fix/583-team-map-knowledge`，产品提交`f7522776`已安全推送并核远端/PRhead一致；四产品源27增5删，无前置cherry-pick，PRbase为main。195被#579/PR584占用后仅升候选`0.196.0`/协议196，原195结果不改写。
 
 - `src/EtgMultiplayerRooms.cs:632`在现8B记录加bit32，取真实RevealedOnMap，现一次读边界mask63保bit16。
 - `src/EtgMultiplayerRooms.cs:676`host只匹配实际本层房origin/bit32，调原RevealMinimapRoom，不采纳上行combat/visibility/enemies、不写networkRooms。
@@ -57,7 +57,7 @@ CLR只切实际BuildRoomStatePacket/HandleRoomState/NetworkRoomKey/完整Tick，
 
 ## 当前进度与收尾
 
-当前进度：已勾1/4（本轮+0）。限定编译/CLR/IL与独立终核已完成，S2等实际open draft PR，当前未交。N1/N2不实机、未勾：正常轮换三物品/中签/秘密范围、未持者见图、不开墙/不激活敌人/不扩幽灵访问；另验重复/晚加入/恢复/换层/Dave本人领奖，相邻个人存档先备份各自档，未验证。
+当前进度：已勾2/4（本轮+1）。S1保留，S2限定编译/CLR/IL、独立终核与实际draft PR590已交；Issue正文及≤300字结论评论已更新回读，仅主题同步，无本票UNSYNCED。N1/N2不实机、未勾：正常轮换三物品/中签/秘密范围、未持者见图、不开墙/不激活敌人/不扩幽灵访问；另验重复/晚加入/恢复/换层/Dave本人领奖，相邻个人存档先备份各自档，未验证。
 
 不启停游戏/Steam/他人进程、不实机/联机/部署、不写或复制玩家档、不合并/关票/推main/Release；规则与README不改。每段freshmain tracked0/EtG0，忙只读/Issue；未用WINDOW，N/T/采样间隔不适用。
 

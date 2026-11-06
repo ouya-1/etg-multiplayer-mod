@@ -30,7 +30,7 @@
 - #504/PR530、#505/PR532、#506/PR528、#508/PR535、#515/PR542、#543/PR546、#547/PR550均2/4；Boss旗、角色条件与真实生成/奖励writer按个人账，父子PR基线保持，不借替身代原生。
 - #554/PR557、#559/PR563、#566/PR569、#570/PR574各2/4 draft；Rainbow/BossRush/挑战/Turbo只有限离线候选。B08 Super入口/客机终点、COMPLETION_TIME/Past仍缺证，不虚称漏写两旗或+10。
 - #575 [draft PR580](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/580)/194/2/4已同步；Forge真实stat69后按本人Blessing授原Gun Game/Gunther。Plan/full0、CLR147/0、IL33/0仅离线；六stat前置保留，正常双端/平台/落盘未验，需先备份各自存档。
-- #583 [地图知识专题](content-ownership-d-20261106.md)：D32沿现/已有候选23、缺证/NO_SAMPLE6、本票三物品候选3。Map/Ring/Blueprint个人资格保持，只共享本层知识；四产品源27增5删、候选196。Plan/full0、最终CLR34/0、基线34/18预期回归、只读IL14/0，独立有限终核已收；旧195时点失败与196参数拆分失败保留。当前1/4，实际draft交付在途，N1/N2未验。
+- #583 [draft PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590)/196/2/4已同步；[D32专题](content-ownership-d-20261106.md)分流23沿现/候选、6缺证、3本票。Map/Ring/Blueprint个人资格保持，只共享本层知识；四产品源27增5删。Plan/full0、最终CLR34/0、基线34/18预期回归、只读IL14/0与独立有限终核已收；旧195时点失败/196参数拆分失败保留。N1/N2未验，不代原生。
 
 ## 整体仍需验收
 
