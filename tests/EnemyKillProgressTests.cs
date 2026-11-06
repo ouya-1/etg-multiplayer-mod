@@ -19,7 +19,8 @@ public enum TrackedStats
     TIMES_CLEARED_CATACOMBS = 68, TIMES_CLEARED_FORGE = 69, TIMES_CLEARED_BULLET_HELL = 70,
     TIMES_CLEARED_SEWERS = 71, TIMES_CLEARED_CATHEDRAL = 72, TIMES_CLEARED_WEST = 73,
     TIMES_CLEARED_FUTURE = 74, TIMES_CLEARED_NAKATOMI = 75, TIMES_CLEARED_JUNGLE = 76,
-    TIMES_CLEARED_BELLY = 77, TIMES_CLEARED_PHOBOS = 78, KEYBULLETMEN_KILLED = 80
+    TIMES_CLEARED_BELLY = 77, TIMES_CLEARED_PHOBOS = 78, KEYBULLETMEN_KILLED = 80,
+    MASTERY_TOKENS_RECEIVED = 94
 }
 
 public class GameStats
@@ -107,6 +108,24 @@ public class FakeKeyController
         OnHandleRewards(manager);
         alreadyRewarded = true;
     }
+}
+
+public class FakeMasterReward
+{
+    public bool excludedRoute, hasChest, roomDamaged, hasGiven;
+    public bool hasPedestal = true;
+    public int tokenId, runCount, spawned, pickedUp;
+    public float valueBeforeRun;
+    public void Generate(GameStatsManager manager)
+    {
+        if (excludedRoute || hasChest || !hasPedestal || roomDamaged || tokenId < 0 || hasGiven) return;
+        manager.RegisterStatChange(TrackedStats.MASTERY_TOKENS_RECEIVED, 1f);
+        valueBeforeRun = manager.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED);
+        runCount++;
+        spawned++;
+        hasGiven = true;
+    }
+    public void Pickup() { pickedUp++; }
 }
 
 namespace EtgMultiplayer
@@ -372,7 +391,7 @@ internal static class EnemyKillProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
             "dedicated-event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 184, "candidate-protocol-is-184");
+        Check(WireProtocol.Revision == 185, "candidate-protocol-is-185");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -466,6 +485,66 @@ internal static class EnemyKillProgressTests
         keyHostStats.session.AddStats(savedKey);
         Check(keyHost.sent.Count == 0 && keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 10f,
             "historical-key-stat-merge-is-not-new-reward-event");
+
+        EtgMultiplayerPlugin masteryHost = new EtgMultiplayerPlugin(); GameStatsManager masteryHostStats = new GameStatsManager();
+        masteryHostStats.session.values[TrackedStats.MASTERY_TOKENS_RECEIVED] = 40f;
+        masteryHost.AddPeer(1, 1, 901u, 0f, true); masteryHost.Activate(masteryHostStats);
+        FakeMasterReward mastery = new FakeMasterReward(); mastery.Generate(masteryHostStats);
+        Check(masteryHost.sent.Count == 1 && BitConverter.ToInt32(masteryHost.sent[0], 16) == 94
+            && masteryHostStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 41f,
+            "master-generation-model-publishes-original-stat-ninety-four-one");
+        Check(mastery.valueBeforeRun == 41f && mastery.runCount == 1 && mastery.spawned == 1 && mastery.hasGiven,
+            "master-generation-model-keeps-stat-before-run-and-pedestal");
+        byte[] masteryFirst = masteryHost.sent[0]; masteryHost.ClearSent(); mastery.Pickup();
+        Check(masteryHost.sent.Count == 0 && mastery.pickedUp == 1
+            && masteryHostStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 41f,
+            "master-pickup-model-is-not-another-permanent-stat-writer");
+        mastery.Generate(masteryHostStats);
+        Check(masteryHost.sent.Count == 0 && mastery.runCount == 1, "already-given-master-model-does-not-reach-writer");
+        FakeMasterReward[] masteryNegative = new FakeMasterReward[] {
+            new FakeMasterReward { excludedRoute = true }, new FakeMasterReward { hasChest = true },
+            new FakeMasterReward { hasPedestal = false }, new FakeMasterReward { roomDamaged = true },
+            new FakeMasterReward { tokenId = -1 }, new FakeMasterReward { hasGiven = true }
+        };
+        foreach (FakeMasterReward negative in masteryNegative)
+        {
+            negative.Generate(masteryHostStats);
+            Check(masteryHost.sent.Count == 0 && negative.spawned == 0 && negative.runCount == 0
+                && masteryHostStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 41f,
+                "original-master-negative-model-does-not-reach-stat-writer");
+        }
+        FakeMasterReward secondMastery = new FakeMasterReward(); secondMastery.Generate(masteryHostStats);
+        Check(masteryHost.sent.Count == 1 && BitConverter.ToUInt32(masteryHost.sent[0], 8) == 2u
+            && BitConverter.ToInt32(masteryHost.sent[0], 16) == 94
+            && masteryHostStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 42f,
+            "two-real-master-generation-writers-have-distinct-events");
+        EtgMultiplayerPlugin masteryClient = new EtgMultiplayerPlugin(); GameStatsManager masteryClientStats = new GameStatsManager();
+        masteryClientStats.session.values[TrackedStats.MASTERY_TOKENS_RECEIVED] = 3f;
+        masteryClient.Client(901u); masteryClient.Activate(masteryClientStats); masteryClient.Receive(masteryFirst);
+        Check(masteryClientStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 4f,
+            "master-client-keeps-own-old-total-not-host-total");
+        masteryClient.Receive(masteryFirst);
+        Check(masteryClientStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 4f
+            && masteryClientStats.session.increments == 1, "same-master-event-retransmission-does-not-increment-again");
+        masteryClient.Receive(masteryHost.sent[0]);
+        Check(masteryClientStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 5f
+            && masteryClientStats.session.increments == 2, "second-real-master-event-preserves-original-one");
+        Check(masteryClientStats.session.GetStatValue(TrackedStats.ENEMIES_KILLED) == 0f
+            && masteryClientStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 0f,
+            "master-permanent-stat-does-not-increment-enemy-or-key");
+        Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 901u, TrackedStats.MASTERY_TOKENS_RECEIVED)),
+            "master-stat-is-in-finite-receive-boundary");
+        masteryHost.Activate(masteryHostStats); masteryHost.ClearSent();
+        GameStats savedMastery = new GameStats(); savedMastery.values[TrackedStats.MASTERY_TOKENS_RECEIVED] = 7f;
+        masteryHostStats.session.AddStats(savedMastery);
+        Check(masteryHost.sent.Count == 0 && masteryHostStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 49f,
+            "historical-master-stat-merge-is-not-new-generation-event");
+        masteryHostStats.RegisterStatChange(TrackedStats.KEYBULLETMEN_KILLED, 1f);
+        masteryHostStats.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+        Check(masteryHost.sent.Count == 2 && BitConverter.ToInt32(masteryHost.sent[0], 16) == 80
+            && BitConverter.ToInt32(masteryHost.sent[1], 16) == 22
+            && BitConverter.ToUInt32(masteryHost.sent[0], 8) == 3u && BitConverter.ToUInt32(masteryHost.sent[1], 8) == 4u,
+            "master-key-and-enemy-stats-keep-one-independent-event-number-space");
         Console.WriteLine("ENEMY_KILL_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

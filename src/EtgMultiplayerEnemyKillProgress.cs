@@ -18,7 +18,7 @@ namespace EtgMultiplayer
             TrackedStats.TIMES_CLEARED_BULLET_HELL, TrackedStats.TIMES_CLEARED_SEWERS, TrackedStats.TIMES_CLEARED_CATHEDRAL,
             TrackedStats.TIMES_CLEARED_WEST, TrackedStats.TIMES_CLEARED_FUTURE, TrackedStats.TIMES_CLEARED_NAKATOMI,
             TrackedStats.TIMES_CLEARED_JUNGLE, TrackedStats.TIMES_CLEARED_BELLY, TrackedStats.TIMES_CLEARED_PHOBOS,
-            TrackedStats.KEYBULLETMEN_KILLED
+            TrackedStats.KEYBULLETMEN_KILLED, TrackedStats.MASTERY_TOKENS_RECEIVED
         };
 
         private sealed class EnemyKillProgressRecipient

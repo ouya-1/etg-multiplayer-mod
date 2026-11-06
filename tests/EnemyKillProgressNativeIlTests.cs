@@ -101,8 +101,8 @@ internal static class EnemyKillProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 184
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.184.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 185
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.185.0",
                 "candidate-revision-and-version-match");
             MethodDefinition floorClear = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared");
             Instruction[] floor = floorClear.Body.Instructions.ToArray();
@@ -151,6 +151,40 @@ internal static class EnemyKillProgressNativeIlTests
                     return instruction.OpCode == OpCodes.Stfld && field != null && field.DeclaringType.FullName == "AIActor"
                         && field.Name == "OnHandleRewards";
                 }), "native-start-binds-original-key-reward-callback");
+            TypeDefinition tracked = native.MainModule.GetType("TrackedStats");
+            Check(Convert.ToInt32(tracked.Fields.Single(field => field.Name == "MASTERY_TOKENS_RECEIVED").Constant) == 94,
+                "native-master-permanent-stat-is-ninety-four");
+            Instruction[] masterReward = Method(native.MainModule.GetType("Dungeonator.RoomHandler"), "HandleBossClearReward").Body.Instructions.ToArray();
+            int masterWrite = Array.FindIndex(masterReward, instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange"));
+            Check(masterReward.Count(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")) == 1
+                && masterWrite >= 2 && masterReward[masterWrite - 1].OpCode == OpCodes.Ldc_R4
+                && Convert.ToSingle(masterReward[masterWrite - 1].Operand) == 1f
+                && Convert.ToInt32(masterReward[masterWrite - 2].Operand) == 94,
+                "native-master-generation-writes-original-stat-and-one");
+            Check(masterReward.Take(masterWrite).Any(instruction => Calls(instruction, "GameManager", "get_CurrentLevelOverrideState"))
+                && new string[] { "Chest", "RewardPedestal" }.All(name => masterReward.Take(masterWrite).Any(instruction => {
+                    GenericInstanceMethod method = instruction.Operand as GenericInstanceMethod;
+                    return method != null && method.DeclaringType.FullName == "UnityEngine.GameObject"
+                        && method.Name == "GetComponent" && method.GenericArguments.Any(argument => argument.FullName == name);
+                })),
+                "native-master-generation-keeps-route-and-reward-component-paths");
+            Check(new string[] { "PlayerHasTakenDamageInThisRoom", "BossMasteryTokenItemId", "HasGivenMasteryToken" }.All(name =>
+                masterReward.Take(masterWrite).Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return field != null && field.Name == name;
+                })), "native-master-original-three-field-qualification-precedes-writer");
+            int masterRun = Array.FindIndex(masterReward, instruction => Calls(instruction, "PlayerController", "set_MasteryTokensCollectedThisRun"));
+            int masterSpawn = Array.FindIndex(masterReward, masterWrite + 1, instruction => Calls(instruction, "RewardPedestal", "Spawn"));
+            int masterGiven = Array.FindIndex(masterReward, instruction => {
+                FieldReference field = instruction.Operand as FieldReference;
+                return instruction.OpCode == OpCodes.Stfld && field != null && field.Name == "HasGivenMasteryToken";
+            });
+            Check(masterRun > masterWrite && masterSpawn > masterRun && masterGiven > masterSpawn,
+                "native-master-stat-precedes-run-pedestal-and-given-marker");
+            Check(!receive.Any(instruction => Calls(instruction, "Dungeonator.RoomHandler", "HandleBossClearReward")
+                || Calls(instruction, "RewardPedestal", "DoPickup")
+                || Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "CountMasteryTokenPickup")),
+                "candidate-master-client-does-not-replay-room-run-or-pickup");
         }
         Console.WriteLine("ENEMY_KILL_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
