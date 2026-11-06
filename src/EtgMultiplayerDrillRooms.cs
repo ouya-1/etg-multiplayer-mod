@@ -409,6 +409,8 @@ namespace EtgMultiplayer
                 if (sourceChest.sprite != null) sourceChest.sprite.UpdateZDepth();
             }
             context.LastChestState = value;
+            if (value.Operation == DrillRoomOperation.ChestState && !inTarget
+                && (flags & DrillChestFlags.SourceRegistered) != 0) context.Completed = true;
             if (value.Operation >= DrillRoomOperation.ParticipantEnter) ApplyDrillParticipant(value, context);
             pendingDrillRoomEvents.Remove(value.Sequence);
             drillRoomAppliedSequence = value.Sequence;
