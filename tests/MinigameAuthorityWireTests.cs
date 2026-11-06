@@ -60,6 +60,8 @@ public static class MinigameAuthorityWireTests
     {
         Check(WireProtocol.Revision == 216 && MinigameAuthorityWire.Message == 0xF9,
             "punchout revision and opcode");
+        Check(WireProtocol.ScopeOf(MinigameAuthorityWire.Message) == WireProtocol.ScopeFloor,
+            "punchout uses the actual same-floor envelope scope");
         Check(MinigameAuthorityWire.PayloadSize((byte)MinigameFrame.State) == 144,
             "state payload is state plus snapshot");
         Check(MinigameAuthorityWire.StateSize + MinigameAuthorityWire.SnapshotSize == 144

@@ -4,7 +4,7 @@
 
 独立分支 `ouya_1/625-minigame-authority`，基线 `ddffe8a4`；最新核 `origin/main=5e83d57c`，后续增量只有文档与既有 companion fixture 修复，不修改本票产品源。Codex 交实际修复代码、离线验证与 PR，Claude Code 最终审查、正常原生验证和合并。本轮不编辑主树、不操控会话 `7ce0d51c-08e6-417f-9a71-7b478333f34a`，不部署、不发行、Codex 不合并。
 
-本候选为 `216/0.216.0`、`0xF9`（State / ReliableNoNagle，run scope），只处理 Punchout。邪教徒 Past 决斗另为 PR657（215/FB）；整合必须统一协议重验，不能混装独立候选。
+本候选为 `216/0.216.0`、`0xF9`（State / ReliableNoNagle，floor scope），只处理本层 Punchout。`RunScopedTypes` 没有 F9，正常换层按现役 floor envelope 隔离旧小游戏包；不声称 run-wide 已实现。邪教徒 Past 决斗另为 PR657（215/FB）；整合必须统一协议重验，不能混装独立候选。
 
 ## 实际组织与代码
 
@@ -22,13 +22,14 @@
 - 第三轮 `build/216-punchout-fixture3-20261107-033249-538`：wire 30 / runtime 4 trivial 检查、exit 0，不宣称产品全验；全产品 `build/216-compile-first-20261107-033256-847` 因产品缺 `using Dungeonator` 的 RoomHandler 报 CS0246，exit 1。
 - 完整实际产品回归 `build/216-punchout-product4-20261107-034356-993`：wire 30 / runtime 29、exit 0，覆盖真正 Tick 观察 phase、assignedSlot、一次输入消费、旧 phase 不泄漏、pending 到 teardown、纯视图/终态/结果 label、源引用与自有清理；`build/216-compile-final1-20261107-034403-616` 全392源 / 63资源 / 18真实游戏引用，0 error、exit 0。最后又修 actual disconnect mask，提交前以最新 fresh 结果为准。
 - 最终 mask 修复后 `build/216-punchout-product5-20261107-034606-360`：wire 30 / 实际 runtime 32、exit 0；`build/216-compile-final2-20261107-034613-325` 全392源 / 63资源 / 18引用，0 error、exit 0。fixture 仅 `Renderer.enabled` 隐藏与 `manualPeer` 未赋值警告；不等于 native/pixel 通过。
+- 最后只补真实 `ScopeOf(F9)==ScopeFloor` 断言，`build/216-punchout-scope6-20261107-035101-156` wire 31 / runtime 32、exit 0。产品源码未变，最后全编译仍为 `final2`，没有重跑或改写旧结果。
 - 独立静态曾误把反编译 MGR 每进程代码当正常 client 可达，提出“本地拳击与副本并行”和“必须恢复原生副作用”；交叉核现役 `BossDeath` 与 replica lifecycle 后已撤销。这两条不是产品修复或原生通过。真实输入、phase commit、teardown API 已按反编译源核，静态不代 CLR/native。
 
 ## 原生未验与交接
 
 未运行游戏、Unity、原生双端、Steam、异地四人或像素。HUD 的 timer/phase 采用自有 dfLabel，health/portrait 引用路径、字体/布局、星级与独立 VFX、相机/世界过渡、fade GPU/音效、严格同序收发与真实奖励到达仍须正常原生验证；不是完整原生 HUD 像素重建验收。现役 MGR room transform/warp 边界仍按已有票追踪，不因本模块把所有死亡导演判已同步。
 
-#625 第二条可在两源码候选的离线与全编译都完成后勾，第三条真实多端保持未勾。未用 WINDOW。最终由 Claude 整合 PR641 与第二批所有候选，统一协议保留原能力，再按票面验证与合并；Codex 不合并。
+两源码候选的离线与全编译均已完成，#625 第1/2条勾选，当前进度：已勾 2/3（本轮 +2）；第三条真实多端保持未勾。未用 WINDOW。最终由 Claude 整合 PR641 与第二批所有候选，统一协议保留原能力，再按票面验证与合并；Codex 不合并。
 
 ## 已有代码交接索引
 
@@ -41,9 +42,9 @@
 | #623 RoarDummy | PR649 | 213/0xAD扩展 | 原生override=false时alpha是否影响像素，不强开flag |
 | #618 Helicopter | PR652 | 211/F7 | 正常尾VFX/粒子、真实下沉/坑洞后继；one-shot非连续粒子 |
 | #625 CoopPast | PR657 | 215/FB | 正常实际伤害/额外生命、冠军/无冠军终态与结算顺序 |
-| #625 Punchout | 本分支PR | 216/F9 | 正常三阶段/四席观战与输入、原生胜败/逃走/退出和奖励 |
+| #625 Punchout | PR659 | 216/F9 | 正常三阶段/四席观战与输入、原生胜败/逃走/退出和奖励 |
 
-以上均为实际代码候选，不是“只建票”；Codex不合并。每个候选的CLR/编译与原生缺证分开，不能把单PR通过顺延到合并树。PR641共享文件冲突合并时保留各消息派发/清理，并主动读最新main/全部相关评论；其已修既有companion fixture不回退。合并前再次核协议号，当前217已被PR653占用。
+以上均为实际代码候选，不是“只建票”；Codex不合并。每个候选的CLR/编译与原生缺证分开，不能把单PR通过顺延到合并树。PR641共享文件冲突合并时保留各消息派发/清理，并主动读最新main/全部相关评论；其已修既有companion fixture不回退。合并前再次核协议号与消息码：当前217已被PR653占用；PR645和PR477独立候选都使用F8，若再整合#476必须分配不同消息码，不能只升版本后混装。
 
 ## 清理
 
