@@ -170,8 +170,8 @@ $modRoot = Parse-Source (Read-Product 'EtgMultiplayerMod.cs')
 $versionNode = @($modRoot.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and $_.Identifier.ValueText -ceq 'PluginVersion'
 })
-Check 'new-flag-negotiates-revision-two-hundred-one' ($revision -ceq '201' -and $versionNode.Count -eq 1 -and
-    $versionNode[0].Initializer.Value.ToString() -ceq '"0.201.0"')
+Check 'new-flag-negotiates-revision-two-hundred-five' ($revision -ceq '205' -and $versionNode.Count -eq 1 -and
+    $versionNode[0].Initializer.Value.ToString() -ceq '"0.205.0"')
 $preparedPath = $null
 $fixtureChecks = $null
 if ($PrepareOnly) {
