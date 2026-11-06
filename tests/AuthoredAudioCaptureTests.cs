@@ -12,6 +12,11 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
     }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+    }
     public class Object
     {
         public bool destroyed;
@@ -110,7 +115,12 @@ namespace UnityEngine
         }
     }
 }
-public class tk2dSpriteAnimationFrame { public string eventInfo = "tag"; }
+public class tk2dSpriteAnimationFrame
+{
+    public string eventInfo = "tag";
+    public string eventAudio;
+    public int triggerEvent;
+}
 public class tk2dSpriteAnimationClip
 {
     public tk2dSpriteAnimationFrame[] frames = { new tk2dSpriteAnimationFrame() };
@@ -143,12 +153,28 @@ public class AIActor : UnityEngine.Component
     public UnityEngine.GameObject emitter = new UnityEngine.GameObject();
     public int callbacks;
     public HealthHaver healthHaver;
+    public bool IsFrozen;
+    public float FreezeAmount;
+    public int forceDeathCalls;
+    public bool forceDeathAllowCorpse;
+    public void ForceDeath(UnityEngine.Vector2 direction, bool allowCorpse)
+    {
+        forceDeathCalls++;
+        forceDeathAllowCorpse = allowCorpse;
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void HandleAnimationEvent(tk2dSpriteAnimator animator, tk2dSpriteAnimationClip clip, int frameNo)
     {
         callbacks++;
         AkSoundEngine.PostEvent(audio, emitter);
     }
+}
+public class GameActorFreezeEffect
+{
+    public int destroyedCrystals;
+    public bool vanishOnDeath = true;
+    public void DestroyCrystals() { destroyedCrystals++; }
+    public bool ShouldVanishOnDeath(AIActor actor) { return vanishOnDeath; }
 }
 // #318/g2-direct-audio: the Dragun death controller reaches PostEvent directly, from a
 // BraveBehaviour rather than from an anim-event site. Only the members the capture path reads
@@ -199,7 +225,7 @@ public class PlayerController : UnityEngine.MonoBehaviour
 public class GameManager : UnityEngine.MonoBehaviour
 {
     public static GameManager Instance;
-    public object PrimaryPlayer;
+    public PlayerController PrimaryPlayer;
 }
 public static partial class AkSoundEngine
 {
@@ -234,6 +260,7 @@ namespace EtgMultiplayer
         // product source does not compile (observed as CS1061 on current main).
         internal void OnOldKingEnemyEnabled(AIActor actor) { }
         internal void OnEnemyEnabled(AIActor actor) { enableCalls++; if (duringEnable != null) duringEnable(); }
+        private void LogBoth(string message) { }
         private sealed class EnemyState
         {
             public AIActor actor;
@@ -767,6 +794,9 @@ public static partial class AudioCaptureTests
             catch (Exception e) { Console.WriteLine("GUN_HOOK_ERROR " + e.GetType().Name + ": " + e.Message); }
         }
         RegisterResidualTests();
+#endif
+#if AUTHORED_AUDIO_FREEZE_DEATH
+        RunFreezeDeathAudioCases();
 #endif
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
             + " skipped=" + residualSkipped + " blocked=" + residualBlocked
