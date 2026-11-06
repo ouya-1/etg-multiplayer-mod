@@ -202,6 +202,7 @@ namespace EtgMultiplayer
             Vector3 position = binding.item.transform.position;
             byte flags = binding.minor.IsBroken ? KickableWire.Broken
                 : binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f ? KickableWire.Rolling : (byte)0;
+            if (binding.item.timerVFX != null && binding.item.timerVFX.activeSelf) flags |= KickableWire.Fusing;
             int sprite = binding.item.sprite.spriteId;
             KickableSnapshot snapshot;
             if (!kickableSnapshots.TryGetValue(binding.id, out snapshot))
@@ -219,7 +220,7 @@ namespace EtgMultiplayer
                 Id = binding.id, Sequence = sequence, X = position.x, Y = position.y, Z = position.z,
                 Flags = flags, Sprite = sprite
             };
-            snapshot.publishAt = kickableClock + (flags == KickableWire.Rolling ? 0.05f : 0.75f);
+            snapshot.publishAt = kickableClock + ((flags & KickableWire.Rolling) != 0 ? 0.05f : 0.75f);
             BroadcastWorldPacket(KickableWire.Build(Magic, ProtocolRevision, false, snapshot.value));
         }
 
@@ -266,10 +267,12 @@ namespace EtgMultiplayer
 
         private void ReplayKickable(KickableSnapshot snapshot, KickableBinding binding)
         {
-            if (binding.minor.IsBroken) { snapshot.applied = snapshot.value.Sequence; return; }
             KickableEvent value = snapshot.value;
             if (binding.item.sprite.Collection == null
                 || value.Sprite >= binding.item.sprite.Collection.spriteDefinitions.Length) return;
+            if (binding.item.timerVFX != null && (!binding.minor.IsBroken || (value.Flags & KickableWire.Broken) != 0))
+                binding.item.timerVFX.SetActive((value.Flags & KickableWire.Fusing) != 0);
+            if (binding.minor.IsBroken) { snapshot.applied = snapshot.value.Sequence; return; }
             PositionKickable(binding, new Vector3(value.X, value.Y, value.Z));
             if ((value.Flags & KickableWire.Broken) != 0)
             {

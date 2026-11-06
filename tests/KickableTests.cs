@@ -21,7 +21,12 @@ namespace UnityEngine
         public float x,y,z;
         public Vector3(float a,float b,float c) { x=a;y=b;z=c; }
     }
-    public class GameObject { public bool activeInHierarchy=true; }
+    public class GameObject
+    {
+        public bool activeInHierarchy=true,activeSelf=true;
+        public int ActiveWrites;
+        public void SetActive(bool active) { activeSelf=active;ActiveWrites++; }
+    }
     public class Transform { public Vector3 position; }
     public class Component
     {
@@ -119,6 +124,7 @@ public class KickableObject:Component
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     public Sprite sprite=new Sprite();
     public Animator spriteAnimator=new Animator();
+    public GameObject timerVFX;
     public KickableObject() { minor=new MinorBreakable();minor.transform=transform; }
     public float GetDistanceToPoint(Vector2 p) { return (float)Math.Sqrt((p.x-transform.position.x)*(p.x-transform.position.x)+(p.y-transform.position.y)*(p.y-transform.position.y)); }
     public void ForceDeregister() { Deregistrations++;NativeRoomLookup.Room.registered.Remove(this);RoomHandler.unassignedInteractableObjects.Remove(this); }
@@ -382,9 +388,82 @@ namespace EtgMultiplayer
             p.pendingHostEnvironmentCount=0;p.HandleEnvironmentRequest(Request(1),peer);p.TickHostEnvironmentRequests();
             Check(item.Kicks==1,"capacity retry executes");
         }
+        private static void FuseTests()
+        {
+            const byte fuseFlag=4;
+            KickableEvent value;
+            foreach(byte flags in new byte[]{0,1,2,4,5,6})
+                Check(KickableWire.TryRead(State(1,5,flags),Magic,ProtocolRevision,false,out value)&&value.Flags==flags,
+                    "fuse flags round trip "+flags);
+            foreach(byte flags in new byte[]{3,7,8})
+                Check(!KickableWire.TryRead(State(1,5,flags),Magic,ProtocolRevision,false,out value),"invalid fuse combination "+flags);
+            byte[] request=Request(1);request[26]=fuseFlag;
+            Check(!KickableWire.TryRead(request,Magic,ProtocolRevision,true,out value),"request cannot supply a fuse state");
+            KickableObject item;
+            var host=Setup(false,out item);
+            item.specRigidbody.Velocity=new Vector2(3,0);
+            host.CaptureKickable(FindKickable(item),true);
+            byte[] packet=host.broadcasts[host.broadcasts.Count-1];
+            Check(KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value)&&value.Flags==KickableWire.Rolling,
+                "ordinary rolling does not invent a fuse");
+            item.timerVFX=new GameObject { activeSelf=false };
+            host.CaptureKickable(FindKickable(item),true);packet=host.broadcasts[host.broadcasts.Count-1];
+            Check(KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value)&&value.Flags==KickableWire.Rolling,
+                "inactive spark stays absent despite rolling");
+            item.timerVFX.SetActive(true);
+            host.CaptureKickable(FindKickable(item),true);packet=host.broadcasts[host.broadcasts.Count-1];
+            Check(KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value)&&value.Flags==(KickableWire.Rolling|fuseFlag),
+                "capture reads the actual active spark");
+            Check(Math.Abs(host.kickableSnapshots[123].publishAt-host.kickableClock-.05f)<.00001f,
+                "fusing rolling retains fifty millisecond cadence");
+            var client=Setup(true,out item);item.timerVFX=new GameObject { activeSelf=false };
+            client.HandleKickableState(packet);client.TickKickables(.1f);
+            Check(item.timerVFX.activeSelf&&item.Kicks==0&&item.minor.BreakCalls==0,
+                "real captured packet activates existing spark without kick or break");
+            int activeWrites=item.timerVFX.ActiveWrites;
+            client.HandleKickableState(packet);client.TickKickables(.1f);
+            Check(item.timerVFX.ActiveWrites==activeWrites,"duplicate snapshot does not restart spark");
+            client.HandleKickableState(State(4,5,fuseFlag));client.TickKickables(.1f);
+            Check(item.timerVFX.activeSelf&&item.minor.BreakCalls==0,"stopped fusing spark stays active");
+            client.HandleKickableState(State(5,5,0));client.TickKickables(.1f);
+            Check(!item.timerVFX.activeSelf,"actual cleared spark bit deactivates existing child");
+            host=Setup(false,out item);item.timerVFX=new GameObject { activeSelf=true };
+            host.CaptureKickable(FindKickable(item),true);packet=host.broadcasts[host.broadcasts.Count-1];
+            Check(KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value)&&value.Flags==fuseFlag,
+                "capture retains spark after rolling stops");
+            item.minor.IsBroken=true;item.specRigidbody.Velocity=new Vector2(3,0);
+            host.CaptureKickableBreak(item.minor);packet=host.broadcasts[host.broadcasts.Count-1];
+            Check(KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value)&&value.Flags==(KickableWire.Broken|fuseFlag),
+                "broken capture retains actual spark and excludes rolling");
+            client=Setup(true,out item);item.timerVFX=new GameObject { activeSelf=false };
+            Check(client.ReplayMinorForTest(item.minor,new Vector2(31,2)),"generic first break reaches real minor replay body");
+            item.timerVFX.SetActive(true);
+            client.HandleKickableState(State(1,5,KickableWire.Rolling));client.TickKickables(.1f);
+            Check(item.timerVFX.activeSelf,"late alive snapshot does not regress a generic broken spark");
+            client=Setup(true,out item);item.timerVFX=new GameObject { activeSelf=false };
+            client.ReplayMinorForTest(item.minor,new Vector2(31,2));
+            client.HandleKickableState(packet);client.TickKickables(.1f);
+            Check(item.timerVFX.activeSelf&&item.minor.BreakCalls==1&&item.transform.position.x==31,
+                "generic first broken snapshot still applies spark without moving or breaking twice");
+            client.HandleKickableState(State(3,5,KickableWire.Broken));client.TickKickables(.1f);
+            Check(!item.timerVFX.activeSelf&&item.minor.BreakCalls==1,"new terminal spark clear does not break twice");
+            client=Setup(true,out item);item.timerVFX=new GameObject { activeSelf=false };
+            client.HandleKickableState(State(1,9,(byte)(KickableWire.Broken|fuseFlag)));client.TickKickables(.1f);
+            Check(item.timerVFX.activeSelf&&item.minor.BreakCalls==1,"special first applies spark before normal break");
+            client=Setup(true,out item);item.timerVFX=new GameObject { activeSelf=false };kickableBindings.Clear();
+            client.HandleKickableState(State(1,5,(byte)(KickableWire.Rolling|fuseFlag)));client.TickKickables(.1f);
+            Check(!item.timerVFX.activeSelf&&client.kickableSnapshots[123].applied==0,"missing binding does not fabricate spark");
+            KickableStartPostfix(item);client.TickKickables(.1f);
+            Check(item.timerVFX.activeSelf,"late binding consumes retained actual spark state");
+            client.ClearKickables();activeWrites=item.timerVFX.ActiveWrites;client.TickKickables(.1f);
+            Check(item.timerVFX.ActiveWrites==activeWrites&&client.kickableSnapshots.Count==0,"cleared state does not replay old spark");
+            client=Setup(true,out item);
+            client.HandleKickableState(State(1,5,(byte)(KickableWire.Rolling|fuseFlag)));client.TickKickables(.1f);
+            Check(item.timerVFX==null&&item.Kicks==0,"no authored spark means no new object");
+        }
         public static int Main()
         {
-            try { WireTests();RuntimeTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
+            try { FuseTests();WireTests();RuntimeTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
             catch(Exception e) { Console.WriteLine(e.Message);return 1; }
         }
     }
