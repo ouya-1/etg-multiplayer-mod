@@ -292,9 +292,15 @@ namespace EtgMultiplayer
             LogBoth("Currency drop hooks applied: " + currencyHooks + " LootEngine entry points, debris="
                 + (spawnDebris != null) + ", pinata=" + (pinata != null) + ", pickupPrefix="
                 + (currencyPickup != null) + ".");
-            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward"),
+            MethodInfo bossClear = AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward");
+            harmony.Patch(bossClear,
                 prefix: new HarmonyMethod(hooks.GetMethod("BossRewardPrefix")),
                 transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")));
+            harmony.Patch(bossClear, transpiler: new HarmonyMethod(hooks, "BossRoomRewardTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RewardPedestal), "SpawnBehavior_CR")),
+                transpiler: new HarmonyMethod(hooks, "BossPedestalRevivalTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "ResurrectFromBossKill"),
+                transpiler: new HarmonyMethod(hooks, "BossResurrectionTranspiler"));
             harmony.Patch(typeof(RoomHandler).GetMethod("HandleRoomClearReward"),
                 prefix: new HarmonyMethod(hooks.GetMethod("ClientWorldRewardGuard")));
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),

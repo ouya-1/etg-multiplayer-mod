@@ -626,7 +626,8 @@ namespace EtgMultiplayer
                 BroadcastCoopLife();
             }
             if ((incoming.flags & 1) == 0 && (life.revival == CoopRevivalKind.HeroSacrifice
-                || life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate))
+                || life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate
+                || life.revival == CoopRevivalKind.Boss))
             {
                 life.revival = CoopRevivalKind.Ordinary;
                 if (!LifeIsDown(life.phase)) SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);

@@ -396,7 +396,8 @@ namespace EtgMultiplayer
                 if (slot == fallingSlot) continue;   // -1 = 没有例外，所有人都要算
                 CoopLife life;
                 if (coopLives.TryGetValue(slot, out life) && !life.downed
-                    && (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate)) return false;
+                    && (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate
+                        || life.revival == CoopRevivalKind.Boss)) return false;
                 if (!IsCoopDown(slot)) return false;
             }
             return connected > 0;
@@ -797,6 +798,7 @@ namespace EtgMultiplayer
 
         private void RestoreCoopPlayer(bool heal)
         {
+            ClearBossRevival();
             ClearChestRevival();
             localHeroEligible = false;
             if (heroSacrificeRoutine != null)
@@ -1008,6 +1010,14 @@ namespace EtgMultiplayer
                 chestRevivingPlayer = GameManager.Instance.PrimaryPlayer;
                 chestRevival = RunChestRevival(chestRevivingPlayer, life.anchor, life.revival == CoopRevivalKind.Chest);
                 StartCoroutine(chestRevival);
+                return;
+            }
+            if (life.revival == CoopRevivalKind.Boss)
+            {
+                if (bossRevivingPlayer != null) return;
+                bossRevivingPlayer = GameManager.Instance.PrimaryPlayer;
+                bossRevival = RunBossRevival(bossRevivingPlayer);
+                StartCoroutine(bossRevival);
                 return;
             }
             bool wasDowned = localDowned;
@@ -1413,7 +1423,7 @@ namespace EtgMultiplayer
                     || !IsFinite(life.anchor.x) || !IsFinite(life.anchor.y)
                     || life.anchor.sqrMagnitude > 10000000f
                     || life.profile > LifeProfileRecovering || life.reason > LifeReasonFloorLoad
-                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 4
+                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 5
                     || life.reviveFloor < 0 || life.reviveFloor > ushort.MaxValue
                     || LifeIsDown(life.phase) != life.downed
                     || (life.downed && life.deaths <= life.revivedDeaths)) return;
@@ -1498,6 +1508,7 @@ namespace EtgMultiplayer
                     && life.revival != CoopRevivalKind.HeroSacrifice
                     && life.revival != CoopRevivalKind.Chest
                     && life.revival != CoopRevivalKind.ChestImmediate
+                    && life.revival != CoopRevivalKind.Boss
                     && Time.unscaledTime - life.recoveryStart >= RecoverySeconds)
                 {
                     // (visualEnd, invulnerableEnd): the owner's own end runs the same window on the
@@ -1518,6 +1529,7 @@ namespace EtgMultiplayer
 
         private void PrepareCoopFloorLoad(int floor)
         {
+            ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
@@ -1543,6 +1555,7 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
