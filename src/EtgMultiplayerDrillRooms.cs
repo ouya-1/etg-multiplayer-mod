@@ -279,7 +279,6 @@ namespace EtgMultiplayer
             if (peer.drillRoomReplayStarted) return;
             peer.drillRoomReplayCut = drillRoomSentSequence;
             peer.drillRoomReplayStarted = true;
-            CaptureDrillParticipantPosition(peer);
             for (int index = drillRoomStates.Count - 1; index >= 0; index--)
             {
                 DrillTransitionContext context = drillRoomStates[index];
