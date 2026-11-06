@@ -28,11 +28,28 @@ Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，�
 
 ## 验证与交付
 
-当前进度：已勾0/3（本轮+0）。产品已写，独立STATIC、合法PR417 PlanOnly/full、完整新产品/真实AST CLR与原Cecil/有效负控待实际完成，真实源码PR随后填；不以写代码或建票当验收。候选不包含已证伪#598的44行，#598已撤并保0/3纠错，不算新产品。
+当前进度：已勾2/3（本轮+2）。S1 LIMITED STATIC经独立Copernicus接受真实来源/同房集合/完整恢复，S2 BUILD/CLR/PR最终产品与有效负控成立；R1原生四端未做，不以源码/编译/fake/统计代验收。候选不包含已证伪#598的44行，#598已撤并保0/3纠错，不算新产品。
 
 首产品`fb3aa982`已安全检查并正常推PR605，12本票路径、11src215增9删/新Boss179行（PR还含合法父依赖）。Planck独立唯一合法PR417工具c9be5d38：Plan `%TEMP%/etgm604-plan-37893a544fd14cdc929be5c2b1305fb7`、full `%TEMP%/etgm604-full-5273da26daac41339b9b0272a381dfa2`，393src/63PNG/18refs，Plan exit0未compiler/full0error73warning exit0、PID73504 waited/drained/EXITED、noRetain、scratch实际DELETED，只result。这仅编译资格，不是最终CLR/原生验收。
 
 后续主线实际核取消原CR：PlayerController:2502/:2503设IsCurrentlyCoopReviving和revivepause，:2511/:2512尾撤；ClearDeadFlags:5106只AllInput/queuedAnimation，不清上述两项。故在本票finally新增两原tail写入，取消原0.75秒期间也不留输入锁/flag。这是实际可达取消来源而非理论guard；首full不冒已验证这两行，最终源另fresh编译与CLR。原失败/首成功结果均保留。
+
+- 最后产品`718c547c`：Plan `%TEMP%/etgm604-final-plan-772113fa729d4f60ad322310411948dd`、full `%TEMP%/etgm604-final-full-959993bf608e4ac4a8f562a916ca7a8c`，合法同tool/393src/63PNG/18refs、Plan exit0未compiler/full0error73warning exit0、PID72708 waited/drained/EXITED/noRetain/DELETED确认，只result；其后仅test/doc，不重跑产品构建。
+- Poincare测试writer两路径正常cherry-pick`7c0a38aa`，主线执行前静态纠正三夹具错误到`12005bf8`：sealed类不能声明virtual、lastRx累计超时不是timestamp、fake原routine只有两个yield不多推进。没有编造这三项运行失败，产品不改。
+- 独立Planck newnone `%TEMP%/etgm604-boss-none-51f1fcd73dda4ee0b6abebe2f01d21db`：compile0/test0/59checks0fail，完整新Boss直接编译、真实Lifecycle等48+5 AST成员/原kind/Revision投影，原Cecil三方法五接点实际送产品transpiler。59中4项Floors/Reconnect/Environment/Cookie仅源码字符串判据，其他CLR/metadata；外壳fake直接调callback与原Cecil是分开的路径，无Harmony原游戏端到端。Unity/健康/碰撞/clip/输入/原FullHeal6/位置/调度/transport/scene/restore仍fake。wrapperexit0、scratch实际DELETED，轻量result/log留。
+- 三单源负控实际mutation1/compile0/test1、Cecil5、wrapperexit0（成功识别负控、不当正向或原生）：drop-room-filter `%TEMP%/etgm604-boss-drop-room-filter-ac16a83e434f432189860024500163c3` 59/1，实际异房误救FAIL；drop-kind `%TEMP%/etgm604-boss-drop-kind-c5f2e86cbd8646e3bc143a72f7bfc230` 59/24，typed byte51/owner/取消真实FAIL；restore-true `%TEMP%/etgm604-boss-restore-true-fef31ed0aa634bbd9b78477e54e33256` 59/3，原尾数值被普通恢复覆盖。全部scratch实际DELETED，非编译错/异常伪负控，详细FAIL原日志保；不重跑。
+- 首父兼容Cookie `%TEMP%/etgm604-cookie-compat-75c874191b1045d4bc5fd76515b146ac`、Hero `%TEMP%/etgm604-hero-compat-8e13fb65bcf44cea852a850ef82c97f4`、Chest `%TEMP%/etgm604-chest-compat-9e0e93bd9d1b403eb4024721fe09a0cd`皆compile1/test未执行0checks：新增ApplyLocal分支引用bossRevival，而旧三fixture漏该字段，非产品或负控失败。仅各fixture补1字段到`2eeeafa9`，旧三失败保、scratch已自清、不旧目录重跑；fresh父兼容另记，不计#604功能。
+- fresh父兼容Hero `%TEMP%/etgm604-hero-final-compat-db6783e81aeb4c23aa5e18ef214b1c6e` compile0/test0/1418checks0fail，原父兼容独列不计本票。Cookie `%TEMP%/etgm604-cookie-final-compat-a594ac1c92fa4315a9b7d9784d88e137` compile0/test1/80-1、Chest `%TEMP%/etgm604-chest-final-compat-aa2eb31994704c4bb030aaf9bfbad00a` compile0/test1/137-2：旧fixture仍把新增合法kind5当非法、Chest仍期望197。只把非法样本升6、期望199到`426f4202`，真实旧FAIL保，不改产品；后两fresh结果另记、Hero不重跑。全部scratch已自清，无清理BLOCKED。
+- 最终fresh父兼容Cookie `%TEMP%/etgm604-cookie-final2-compat-7520fb3524504b16bc015a333e32a451` compile0/test0/80checks0fail；Chest `%TEMP%/etgm604-chest-final2-compat-92e9e84d033649e3ba25392e4d3d9bc9` compile0/test0/137checks0fail、原Cecil9点。两wrapperexit0/scratchDELETED，父Hero1418/0不重跑、不计本票功能；旧失败照实保。
+- Copernicus独立LIMITED STATIC接受精准第一主台/Forge原分支、唯一Return消费、anchor/floor/connected同房集合、owner完整外壳/取消尾与kind5实际消费者。缺真实Harmony实装、landing时序和原生四人是R1缺证，不因缺证加guard。主线回读全部轻量JSON/log与真实源，源码无后续变化，最终构建718c之后仅test/doc。
+
+## 原清单
+
+- [x] S1 LIMITED STATIC：原精确来源、四人同房规则、完整本人原恢复及离线保留经独立反驳接受。
+- [x] S2 BUILD/CLR/PR：最终产品合法编译、直接新源码/真实AST CLR、原IL五接点、三有效单源负控、真实开放源码PR605。
+- [ ] R1 原生四端：真实免费目标、落地/Forge时序、原数值/表现/输入碰撞与取消，未执行。
+
+当前进度：已勾2/3（本轮+2）。保持partial/open，不合并、部署或发行；未用WINDOW，N/T不适用。
 
 开票前458全Issue、89openPR、3里程碑全分页；#6/#10/#548/#588正文和全部唯一评论34/18/2/2已读，没有具名GiveCoopPartnerBack/ReturnCoopPlayerOnLand重复票。实现、独立静态、测试编写与命令执行分工；所有待推安全检查、明确路径commit正常topic push，不合main。
 
