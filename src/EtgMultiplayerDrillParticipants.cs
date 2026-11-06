@@ -52,7 +52,7 @@ namespace EtgMultiplayer
             chest.ForceKillFuse();
             chest.PreventFuse = true;
             AccessTools.Field(typeof(PaydayDrillItem), "m_inEffect").SetValue(item, true);
-            RoomHandler room = chest.GetAbsoluteParentRoom();
+            RoomHandler room = chest.transform.position.GetAbsoluteRoom();
             MethodInfo transition = AccessTools.Method(typeof(PaydayDrillItem),
                 room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.REWARD
                     ? "HandleSeamlessTransitionToCombatRoom" : "HandleTransitionToFallbackCombatRoom");
