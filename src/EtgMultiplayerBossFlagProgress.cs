@@ -72,7 +72,7 @@ namespace EtgMultiplayer
         public static void SetSharedBossFlag(GameStatsManager manager, GungeonFlags flag, bool value)
         {
             manager.SetFlag(flag, value);
-            if (value) PublishSharedBossFlag(flag);
+            if (value) PublishSharedBossProgress(flag);
         }
 
         public static IEnumerable<CodeInstruction> JammedBossAchievementTranspiler(IEnumerable<CodeInstruction> original)
@@ -96,13 +96,16 @@ namespace EtgMultiplayer
         {
             platform.AchievementUnlock(achievement, playerIndex);
             if (achievement == Achievement.BEAT_A_JAMMED_BOSS)
-                PublishSharedBossFlag(GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS);
+                PublishSharedBossProgress(GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS);
+            else if (achievement == Achievement.KILL_BOSS_WITH_GLITTER)
+                PublishSharedBossProgress(GungeonFlags.NONE, achievement);
         }
 
-        private static void PublishSharedBossFlag(GungeonFlags flag)
+        private static void PublishSharedBossProgress(GungeonFlags flag, Achievement? achievement = null)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (!sharedBossFlags.Contains(flag) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            if ((!achievement.HasValue && !sharedBossFlags.Contains(flag))
+                || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             plugin.RefreshBossFlagProgressRun();
             uint eventId = ++plugin.bossFlagProgressEvent;
             Dictionary<PeerHandle, BossFlagProgressRecipient> recipients =
@@ -114,10 +117,11 @@ namespace EtgMultiplayer
                 byte[] packet = new byte[20];
                 Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
                 packet[4] = MsgBossFlagProgress;
+                packet[5] = achievement.HasValue ? (byte)1 : (byte)0;
                 packet[7] = ProtocolRevision;
                 Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
                 Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
-                Array.Copy(BitConverter.GetBytes((int)flag), 0, packet, 16, 4);
+                Array.Copy(BitConverter.GetBytes(achievement.HasValue ? (int)achievement.Value : (int)flag), 0, packet, 16, 4);
                 recipients.Add(connection.Key, new BossFlagProgressRecipient {
                     binding = peer.originBinding,
                     packet = packet,
@@ -130,10 +134,12 @@ namespace EtgMultiplayer
 
         private static bool BossFlagProgressPacketValid(byte[] data)
         {
-            if (data[7] != ProtocolRevision || data[5] != 0 || data[6] != 0) return false;
+            if (data[7] != ProtocolRevision || data[5] > 1 || data[6] != 0) return false;
             if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
             return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
-                && sharedBossFlags.Contains((GungeonFlags)BitConverter.ToInt32(data, 16));
+                && (data[5] == 1
+                    ? (Achievement)BitConverter.ToInt32(data, 16) == Achievement.KILL_BOSS_WITH_GLITTER
+                    : sharedBossFlags.Contains((GungeonFlags)BitConverter.ToInt32(data, 16)));
         }
 
         private void HandleBossFlagProgress(byte[] packet)
@@ -143,10 +149,15 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             if (!appliedBossFlagProgress.Contains(eventId))
             {
-                GungeonFlags flag = (GungeonFlags)BitConverter.ToInt32(packet, 16);
-                if (flag == GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS)
-                    GameManager.Instance.platformInterface.AchievementUnlock(Achievement.BEAT_A_JAMMED_BOSS);
-                else GameStatsManager.Instance.SetFlag(flag, true);
+                if (packet[5] == 1)
+                    GameManager.Instance.platformInterface.AchievementUnlock((Achievement)BitConverter.ToInt32(packet, 16));
+                else
+                {
+                    GungeonFlags flag = (GungeonFlags)BitConverter.ToInt32(packet, 16);
+                    if (flag == GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS)
+                        GameManager.Instance.platformInterface.AchievementUnlock(Achievement.BEAT_A_JAMMED_BOSS);
+                    else GameStatsManager.Instance.SetFlag(flag, true);
+                }
                 appliedBossFlagProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];

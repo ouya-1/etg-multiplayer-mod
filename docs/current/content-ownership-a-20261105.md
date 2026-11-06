@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A至少43项继续，C45项已裁定，B/D有限草稿不代全部完成。#595产品`8484913c`已交[draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/2/4，当前正常纳main`54c65059`与自有#504前置，产品不变；父[draft PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530)不修改/合并。已有候选、旧失败与两轮违规停手保留，实时详细矩阵见#480。
+更新：2026-11-06。A至少46项，新增吊灯/矿车/坑三专门统计；C45项已裁，B/D有限草稿不代全部。#595产品`8484913c`已交[draft PR607](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/607)/2/4且自有树已移除。#599独立树从main`54c65059`正常带入自有#504/595前置，产品仅三源24增13删；修正替身后CLR84/0、IL40/0仅离线，尚无本票draft，S2未勾。父PR530/607不修改或合并，旧失败和两轮违规停手保留，详细矩阵见#480。
 
 ## 边界
 
@@ -9,7 +9,7 @@
 - 主树CodeGraph优先，独立树无索引；反编译/真实资源是事实源，wiki只索引。列表全分页，相关正文/全部唯一评论核；持久化统一**未验证，需实机并先备份存档**。
 - 静态/替身/构建/IL不代正常Unity/Harmony/双端/存档；未用WINDOW，N/T不适用。只主题推送+draft PR，不main/合并/关票/Release或部署。
 
-## 当前矩阵（至少43项）
+## 当前矩阵（至少46项）
 
 | ID / 子项 | 归属 / 进度 | 原生与当前合同 | 结论/剩余 |
 |---|---|---|---|
@@ -51,13 +51,16 @@
 | A36 Key专累计 | 全队共享 / 回写各自存档 | KeyBullet65/67；Key67/Chance-1；#515 PR542 | 已定待实现：2/4，每次原writer+1，Cheese可两次 |
 | A37 TIME_PLAYED | 个人 / 回写各自存档 | Player2040/2042；Stats123；#440 | 沿原生：本人unscaled，不复制host秒 |
 | A38 COMPLETION_TIME | 未裁 / 未裁 | TrackedStats21，无producer/consumer绑定 | 缺证：不拿其它用时代入 |
-| A39 Exorcist/Sixth Chamber | 全队共享 / 回写各自存档 | AIActor2858/2864/2866；Platform393/394→300024；item407 | #595/2/4、draft PR607/198；旧CLR44/父52/三负控/full/IL及独审仅离线，本轮新勾S2 |
-| A40 Day Ruiner | 全队共享 / 回写各自存档（平台） | AIActor2858/2860/2862；Mailbox28末发；Steam157 | #599/1/4只STATIC，原平台无flag/catchup，先涂后杀；上行缺口另移交 |
+| A39 Exorcist/Sixth Chamber | 全队共享 / 回写各自存档 | AIActor2858/2864/2866；Platform393/394→300024；item407 | #595/2/4、draft PR607/198；旧44/父52/负控/full/IL只离线，不重跑；本轮+0 |
+| A40 Day Ruiner | 全队共享 / 回写各自存档（平台） | AIActor2858/2860/2862；原Achievement47；Mailbox28末发 | #599/1/4，typed候选200：CLR84/0、IL40/0及Plan/full仅离线，draft待交；无flag/catchup，glitter上行另移交 |
 | A41 Lion Leap | 个人 / 回写各自存档（平台） | Player5620/5631/5633本人Fall且END_TIMES；Steam158/Galaxy174 | 沿原生：Fall未被hook，不加第二API；末日场景跨端属B/#12，缺证不造新票 |
 | A42 Time Paradox | 个人 / 回写各自存档（平台） | Player4458/4461/4463；Spaceship114/116/118/120独立原Die；Steam162 | 缺证：普通调用先于COOP终局判定，Pilot override有原SINGLE/无活人门，两source不混；倒地/Past映射留#6/#486/B |
 | A43 Demolition Man | 个人 / 回写各自存档（平台） | Player3776/3812/3816/3818/3819原滚冻；Steam154 | 沿原生：OnPreRigidbodyCollision未被hook，原API仍本端；冻结/碰撞纯同步另移交，不凭无Mod caller补第二次 |
+| A44 吊灯专统计 | 全队共享 / 回写各自存档 | Exploder616–619原IsChandelierExplosion/死后+1；Stats1156/1158原≥100 | STATIC已裁；无个人credit，不混#506普通累计；纯事件同步缺口移交#6/#7/#14，无新票/PR |
+| A45 矿车专统计 | 全队共享 / 回写各自存档 | AIActor2825/2876–2886普通敌人PreDeath、本端任一活人在原车中+1；Stats1162/1164原≥100 | STATIC已裁；不是撞死/驾驶者credit；主机原AllPlayers看不到远端rider，权威桥UNRESOLVED，移交#6 |
+| A46 坑专统计 | 全队共享 / 回写各自存档 | AIActor3396/3479–3482敌人FallDownCR原+1；Stats1168/1170原≥100 | STATIC已裁；无推坑者credit，不用普通死亡猜；纯事件同步移交#6/#7/#14，平台/落盘未验 |
 
-原38项分类沿#480最新有限记录；A39/A40及三项个人成就逐源追加，不提供功能完成率或全部成就/stat穷举声明。A25/A31/A38仍未裁，A42只个人归属清楚、事件映射未闭环，不把缺证当实现授权。
+原38项分类沿#480有限记录；后八项逐源追加，不提供功能完成率或全部成就/stat穷举声明。A25/A31/A38仍未裁，A42个人归属清楚而事件映射未闭环，A45权威桥缺证，不把缺证当实现授权。
 
 ## #595当前最小候选
 
@@ -71,7 +74,17 @@
 - Hume原授权之后20:49:40越界main根写探测，两Remove-Item被拒后20:50:14换.NET删除，前轮即停手。原JSONL已直接核实际调用/输出，探测当前不存在只证明当前；八结果时间均早于偏离，不代系统级无影响。续轮主线程取消自有重复GET读取进程仍触原任务进程边界，再次停手；两轮违规、S2未交与旧清理拒绝保留，不洗绿。
 - 新Gauss已独立只读核原source、最小产品/客户端view及八原JSON-log；407唯一FLAG前提本轮主线程实际只读UnityPy复核824槽/ChamberOfEvil/Trackable原300024，不冒独审者重读。两旧执行者不恢复。新一轮交实际draft PR607，仅新增S2至2/4（本轮+1），N1/N2未验；旧停手不改accepted。
 
-#599另1/4，无实现/测试/PR。Goodall独立只读核下一设计：E9仍20B，header5=0旧原flag，=1时at16为原Achievement.KILL_BOSS_WITH_GLITTER(48)，EA12B复制kind；旧198 validator不兼容新kind，实施需实时查重升版。只原API返回事实、共用一个publisher/原eventId和固定观众，不伪flag或借300024，不加状态/ledger。首glitter致命原PreDeath可能先见false（Projectile1843/1861/2429→Health820/866→Shader224），不提前置位/事后补判；同步上行不并修。200暂拟未占用，不声称设计已实现。A31六正常房直接enemy仅反驳生成双计猜测，Cat/Ticket原>20与wiki10/20冲突仍UNRESOLVED。
+## #599当前typed候选与离线纠错
+
+推荐 **全队共享 / 回写各自存档（本人平台账号） / 支持 / 不适用**。仅原PreDeath中原API正常返回的本次成就事实给当时在场各账号；不复制旧平台状态、不补历史或重演死亡。原3参wrapper/transpiler保名，共用`PublishSharedBossProgress`；普通22及Jammed仍kind0，glitter为E9 kind1/原Achievement47，EA12B复制kind。200/0.200.0旧198不可混跑；20B/eventId/run/binding/观众/0.35重发/applied表不变，不新opcode/guard/ledger/存档位。
+
+- 三产品源24增13删，主机先原API正常返回，客机typed只本人原API，原Jammed300024和普通SetFlag不改。原条件含Subboss、一具Twin独立调用，双成就原glitter先/Jammed后各独立事件，不附加alive/最后Boss/致命者门。首glitter致命原PreDeath可能先见false（Projectile1843/1861/2429→Health820/866→Shader224），不提前置位或事后补授；glitter上行同步不并修。
+- 首次四r1真实83/0及负控83/15、83/4、83/10保留。后来原`Achievement.cs:50/:56`和Cecil核glitter47/Jammed53，旧替身48/54与新硬48只模型自洽；此前设计数字48撤回，旧结果不改native或accepted。产品按枚举名写入/校验无硬48，未改src；仅`BossFlagProgressTests.cs:33`替身改47/53、新测试加对齐/拒相邻48。旧两个父Main不执行、旧595窗口不重跑，原198期待保历史范围。
+- 首次修正输入四`etgm-599-p200-20261106-2234-{clr,source-suppressed,flag-payload,flag-only-client}-r2`：84/0，负控84/15、84/4、84/10，各compile0、真实testExit1、mutation1；runner0只预期失败检测，不当正向通过。完整产品BossFlagProgress/Protocol/Policy/ReliableStream参与，Harmony只patchCLR替身。source-suppressed无发送时接收端显式模型包只测独立consumer，不冒充source送包。
+- 唯一合法PR417/c9be5d38工具原Plan/full不重跑：390src/63PNG/18refs，Plan ranfalse；full自然EXITED/exit0/diag0/73旧警告、scratch自清，唯一私有DLL。首次Cecil读该DLL与原模块40/0、compile/test0；实际常量47/53、原source/API先后、typed与旧分支及接线仅metadata结构，不执行游戏方法体。
+- IL显式一项`UNVERIFIABLE`：glitter无flag/catchup不能由缺常量或有限switch探测证明；原`PlatformInterface.cs:144/:335`完整源码的S1有限审另外成立，不把它写成40通过之一。静态Ampere未见产品真实新缺陷，Boole原日志独核指出并确认替身错误；最终审/实际draft齐前S2仍未勾，当前1/4（本轮+0）。真实Unity/Harmony/正常双端/平台与持久化未验证，需实机并先备份存档；未用WINDOW。
+
+A31六正常房直接enemy仅反驳生成双计猜测，Cat/Ticket原>20与wiki10/20冲突仍UNRESOLVED。
 
 ## 三项个人平台成就的有限裁定
 
@@ -82,6 +95,16 @@
 - Time Paradox有两原source：普通`PlayerController.cs:4458/:4460/:4461/:4463`在OnDeath进入Die且CHARACTER_PAST时调用，**先于4466–4475另一人存活/终局选择**；`PlayerSpaceshipController.cs:114`独立override不调base.Die，116先原SINGLE或NumberOfLivingPlayers==0，118场景条件后120调用。两源原门不互套，不擅加全灭条件或取消Pilot原门。当前普通前缀转mod倒地，原事件映射/Past被射者与参与者未闭环，留#6/#486/B；不新增writer或用倒地/全灭制造资格。Rawls已接受撤回普通需不可救终局的过强措辞，第二飞船源由主线程继续补核，个人死者账号归属不变。
 
 这三项本轮只补先行A矩阵/事实，不给#595或#480加验收，不为制造修复PR开猜票。A42待#6/#486/B接入事件语义后再按真实缺口实施。
+
+## 三项原世界专统计（只读裁定与同步移交）
+
+Planck独立静态源审：三项原producer都无玩家/致命者credit，故采用 **全队共享 / 回写各自存档 / 支持 / 不适用**；只分享权威端实际原writer成功的独立事件、各在场账号原同stat `1f`，不复制主机总数、历史补记、按actor合并或改变原`≥100`。乙只记主机不采用。现在缺的是事件同步，不另开内容票或混入599实施；refs #6/#7/#14，#506/#515明确不覆盖三专stat。
+
+- 吊灯`Exploder.cs:616/:619`原非玩家爆炸伤害后、IsChandelierExplosion且目标无HealthHaver或已死才+1；`HangingObjectController.cs:298/:380`触发。Environment665/1375客机1415/2596只触坠落，ExplosionVisuals138/213仅视觉、不重演伤害，不能靠客机爆炸外观证明本地stat已写。
+- 矿车`AIActor.cs:2825/:2876/:2880`原普通敌人PreDeath遍历本机AllPlayers，只要任一存活玩家IsInMinecart便+1并break，不是“被车撞死”。`PlayerController.cs:405/:836`getter只看currentMineCart；原写入在MineCartController899/915/974/1073。本机AllPlayers589–625不含网络ghost，MineCart222/227排ghost、1373–1411只是mod钉座而非原rider，主机看不到远端原资格。桥保持UNRESOLVED，不伪造原字段或资格。
+- 坑`AIActor.cs:3396/:3479/:3482`敌人自身FallDownCR结束，原伤害之后stat无条件+1，不以伤害是否致命重造条件。客机复制体冻结/伤害转发不能证明该协程实际跑到stat；仅主机原writer可达不代全队覆盖。
+
+`GameStatsManager.cs:422/:589`本人session与各角色历史之和；1156–1172三项原≥100，1199–1201原平台stat。只有坑在335–405映射ACHIEVEMENT_PIT_LORD；Steam159–161目标100、190–192注册、346–391写stat/store/catchup静态存在，但Steam后端最终授予UNRESOLVED，不冒称直接SetAchievement。正常退出、跨局和实际平台未验证，需实机并先备份存档；未用WINDOW，本轮不勾产品验收。
 
 ## #504前置与已收有限证据
 
@@ -106,6 +129,6 @@
 
 #595三产品源40增5删、六测试/两已有当前文档十一明确路径，父#504合法前置不合Gitea PR。21:24:25暂存、21:25:03提交、21:25:55push、21:27:01建draft各自freshmain0/EtG0；index/五待推commit安全检查、正常主题与远端head一致。PR607实际open/draft/unmerged/base main，14路径含三额外父前置，正文回读。仅本轮S2新勾2/4，旧阶段不重跑/停手不改写；不main/合并/关票/Release或部署，总A–D未完成。
 
-上轮文档`d2d4b84c`因Highpriest主树在办未推，本轮22:00实际释放后normal merge其main`54c65059`，只#89夹具/两文档，无src变化；只补已有A摘要与短状态，不重跑595测试。当前S1/S2仍2/4（本轮+0），原生/持久化未验证；结束前逐待推commit安全检查、正常主题同步/PR回读与自有树移除按实际状态记账，不提前声称已清。
+上轮文档`d2d4b84c`曾因Highpriest在办未推；22:00释放后正常纳main`54c65059`（只#89量具/文档，无src），四待推commit安全检查后主题同步至`f0b5ae53`并回读PR607。22:04实际核clean/owner/绝对路径/祖先子项reparse/consumer后正常remove自有595树，精确目录不存在；旧八输出/DLL不续删，旧测试不重跑，S1/S2仍2/4（本轮+0）。599随后另建隔离树和新输入，不复用一次性部署许可；本票draft未齐前不声称新同步或清理完成。
 
 Plan/full scratch现役工具已清，保唯一私有DLL与最小原JSON/log。八TEMP根已只读核绝对路径/owner/祖先子项无reparse/消费者0，但旧拒绝与违规删除范围一律不重试/拆项/换工具；CLR工具副本和IL执行器因此仍为BLOCKED残留，不当永久输入。595稀疏树未materialize local/.codegraph，不动正式插件/资源/存档配置或别人产物；清理不改变判定。

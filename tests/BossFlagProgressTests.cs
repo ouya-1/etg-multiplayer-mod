@@ -30,7 +30,7 @@ public enum GungeonFlags
     ACHIEVEMENT_KILL_JAMMED_BOSS = 300024
 }
 
-public enum Achievement { KILL_BOSS_WITH_GLITTER = 48, BEAT_A_JAMMED_BOSS = 54 }
+public enum Achievement { KILL_BOSS_WITH_GLITTER = 47, BEAT_A_JAMMED_BOSS = 53 }
 
 public class PlatformInterface
 {
