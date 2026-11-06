@@ -17,18 +17,26 @@ $ManagedDirectory = (Resolve-Path -LiteralPath $ManagedDirectory).Path
 $BepInExCore = (Resolve-Path -LiteralPath $BepInExCore).Path
 $Compiler = (Resolve-Path -LiteralPath $Compiler).Path
 $framework = Split-Path -Parent $Compiler
-$harmony = Join-Path $BepInExCore '0Harmony.dll'
-$cecil = Join-Path $BepInExCore 'Mono.Cecil.dll'
+$harmonyDependencies = @(
+    (Join-Path $BepInExCore '0Harmony.dll'),
+    (Join-Path $BepInExCore 'MonoMod.Utils.dll'),
+    (Join-Path $BepInExCore 'MonoMod.RuntimeDetour.dll'),
+    (Join-Path $BepInExCore 'Mono.Cecil.dll')
+)
+$harmony = $harmonyDependencies[0]
+$cecil = $harmonyDependencies[3]
 $system = Join-Path $framework 'System.dll'
 $managed = @((Join-Path $ManagedDirectory 'Assembly-CSharp.dll'),
     (Join-Path $ManagedDirectory 'Assembly-CSharp-firstpass.dll'))
-foreach ($path in @($harmony, $cecil, $system) + $managed) {
+foreach ($path in $harmonyDependencies + @($system) + $managed) {
     if (!(Test-Path -LiteralPath $path)) { throw "Missing input: $path" }
 }
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 $root = Join-Path $tempRoot ('etgm-539-freeze-' + [guid]::NewGuid().ToString('N'))
+$scratch = Join-Path $root 'compile'
 if (Test-Path -LiteralPath $root) { throw 'FRESH_TEMP_OUTPUT_REQUIRED' }
 New-Item -ItemType Directory -Path $root | Out-Null
+New-Item -ItemType Directory -Path $scratch | Out-Null
 
 function Replace-Once([string]$Text, [string]$Old, [string]$New) {
     $count = [regex]::Matches($Text, [regex]::Escape($Old)).Count
@@ -48,12 +56,21 @@ function Invoke-TestProcess([string]$Exe, [string[]]$Arguments, [string]$LogPath
         }
     }
     $hookErrors = @($output | Where-Object { $_ -match '^(HOOK_ERROR|GUN_HOOK_ERROR)' }).Count
-    $unexpected = if ($summaryLine.Count -eq 0 -or ($exit -ne 0 -and $exit -ne 1) -or $hookErrors -gt 0) { 1 } else { 0 }
+    $assertionFailures = @($output | Where-Object {
+        $_ -match '^FAIL .+ Exception: assertion failed @'
+    }).Count
+    $nonAssertionFailures = @($output | Where-Object {
+        $_ -match '^FAIL ' -and $_ -notmatch '^FAIL .+ Exception: assertion failed @'
+    }).Count
+    $unexpected = if ($summaryLine.Count -eq 0 -or ($exit -ne 0 -and $exit -ne 1) -or `
+        $hookErrors -gt 0 -or $nonAssertionFailures -gt 0) { 1 } else { 0 }
     return [ordered]@{
         exit = $exit
         output = $output
         summary = $summary
         summaryLine = if ($summaryLine.Count -eq 0) { $null } else { $summaryLine[0] }
+        assertionFailures = $assertionFailures
+        nonAssertionFailures = $nonAssertionFailures
         unexpected = $unexpected
     }
 }
@@ -62,6 +79,80 @@ function Show-Failure([string]$Name, [object]$Result, [string]$CompileLog, [stri
     Write-Output "FAILED_VARIANT $Name"
     if (Test-Path -LiteralPath $CompileLog) { Get-Content -LiteralPath $CompileLog | Select-Object -Last 40 | ForEach-Object { "COMPILE $_" } }
     if (Test-Path -LiteralPath $RunLog) { Get-Content -LiteralPath $RunLog | Select-Object -Last 60 | ForEach-Object { "RUNTIME $_" } }
+}
+
+function Remove-OwnedScratch([string]$EvidenceRoot, [string]$ScratchPath,
+    [string[]]$EvidencePaths) {
+    $cleanup = [ordered]@{
+        evidenceRoot = $EvidenceRoot
+        scratchPath = $ScratchPath
+        removed = $false
+        reason = ''
+    }
+    try {
+        $evidenceFull = [IO.Path]::GetFullPath($EvidenceRoot).TrimEnd('\')
+        $scratchFull = [IO.Path]::GetFullPath($ScratchPath).TrimEnd('\')
+        if ([IO.Path]::GetDirectoryName($evidenceFull) -ne $tempRoot -or `
+            [IO.Path]::GetFileName($evidenceFull) -notlike 'etgm-539-freeze-*') {
+            $cleanup['reason'] = 'evidence-root-outside-temp'
+            return $cleanup
+        }
+        if ([IO.Path]::GetDirectoryName($scratchFull) -ne $evidenceFull) {
+            $cleanup['reason'] = 'scratch-not-direct-child'
+            return $cleanup
+        }
+        $currentOwner = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $scratchOwner = (Get-Acl -LiteralPath $scratchFull).Owner
+        if ($scratchOwner -ne $currentOwner) {
+            $cleanup['reason'] = 'scratch-owner-mismatch'
+            return $cleanup
+        }
+        $cursor = $scratchFull
+        while ($cursor) {
+            $attributes = (Get-Item -LiteralPath $cursor -Force).Attributes
+            if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+                $cleanup['reason'] = 'scratch-ancestor-reparse'
+                return $cleanup
+            }
+            if ($cursor -eq $tempRoot) { break }
+            $cursor = [IO.Path]::GetDirectoryName($cursor)
+        }
+        $items = @(Get-ChildItem -LiteralPath $scratchFull -Recurse -Force)
+        if (@($items | Where-Object {
+            $_.Attributes -band [IO.FileAttributes]::ReparsePoint
+        }).Count -gt 0) {
+            $cleanup['reason'] = 'scratch-descendant-reparse'
+            return $cleanup
+        }
+        if (@($items | Where-Object {
+            !$_.PSIsContainer -and ($_.Name -eq 'result.json' -or $_.Extension -eq '.log')
+        }).Count -gt 0) {
+            $cleanup['reason'] = 'evidence-inside-scratch'
+            return $cleanup
+        }
+        foreach ($evidencePath in $EvidencePaths) {
+            if (!(Test-Path -LiteralPath $evidencePath)) { continue }
+            $evidencePathFull = [IO.Path]::GetFullPath($evidencePath)
+            if (!$evidencePathFull.StartsWith($evidenceFull + '\', [StringComparison]::OrdinalIgnoreCase) -or `
+                $evidencePathFull.StartsWith($scratchFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                $cleanup['reason'] = 'evidence-dependency-outside-root'
+                return $cleanup
+            }
+        }
+        $liveProcesses = @(Get-Process | Where-Object {
+            $_.Path -and $_.Path.StartsWith($scratchFull + '\', [StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($liveProcesses.Count -gt 0) {
+            $cleanup['reason'] = 'live-owned-process'
+            return $cleanup
+        }
+        Remove-Item -LiteralPath $scratchFull -Recurse -Force
+        $cleanup['removed'] = !(Test-Path -LiteralPath $scratchFull)
+        if (!$cleanup['removed']) { $cleanup['reason'] = 'scratch-still-present' }
+    } catch {
+        $cleanup['reason'] = 'cleanup-error: ' + $_.Exception.Message
+    }
+    return $cleanup
 }
 
 $productNames = @(
@@ -96,11 +187,18 @@ $variants = @(
     @{ name = 'drop-persistent-emitter'; mutation = 'playback'; expected = 'freeze-death-site3-playback-' }
 )
 $results = @{}
+$nativeResults = @{}
 $failed = $false
+$fatalError = $null
+$baseline = $null
+$baselineRun = $null
+$baselineGreen = $false
+$nativeGreen = $false
+$mutationsKilled = 0
 
 try {
     foreach ($variant in $variants) {
-        $directory = Join-Path $root $variant.name
+        $directory = Join-Path $scratch $variant.name
         $source = Join-Path $directory 'src'
         $tests = Join-Path $directory 'tests'
         $bin = Join-Path $directory 'bin'
@@ -120,7 +218,10 @@ try {
         if ($variant.mutation -eq 'source') {
             $path = Join-Path $source 'EtgMultiplayerEnemyScriptAudio.cs'
             $text = [IO.File]::ReadAllText($path)
-            $text = Replace-Once $text 'yield return new CodeInstruction(OpCodes.Ldfld, actor);' 'yield return new CodeInstruction(OpCodes.Ldnull);'
+            $text = Replace-Once $text 'yield return new CodeInstruction(OpCodes.Ldfld, actor);' @'
+yield return new CodeInstruction(OpCodes.Pop);
+                    yield return new CodeInstruction(OpCodes.Ldnull);
+'@
             [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
         }
         if ($variant.mutation -eq 'terminal') {
@@ -169,7 +270,9 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
             "public const byte Revision = " + $revision.Groups[1].Value + "; } }`n",
             [Text.UTF8Encoding]::new($false))
 
-        Copy-Item -LiteralPath $harmony -Destination $bin
+        foreach ($dependency in $harmonyDependencies) {
+            Copy-Item -LiteralPath $dependency -Destination $bin
+        }
         $exe = Join-Path $bin 'FreezeDeathAudioRuntime.exe'
         $sources = @()
         foreach ($name in @($productNames) + @('ProductHook.cs', 'AudioFixtureProtocol.cs')) {
@@ -177,10 +280,11 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
         }
         foreach ($name in $testNames) { $sources += Join-Path $tests $name }
         $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
-            '-optimize-', "-out:$exe", "-r:$bin\0Harmony.dll", "-r:$system",
+            '-optimize-', "-out:$exe", "-r:$(Join-Path $bin '0Harmony.dll')", "-r:$system",
             '-define:AUTHORED_AUDIO_JOURNAL', '-define:AUTHORED_AUDIO_TRANSPORT',
             '-define:AUTHORED_AUDIO_PLAYBACK', '-define:AUTHORED_AUDIO_FREEZE_DEATH') + $sources
-        $compileLog = Join-Path $directory 'compile.log'
+        $compileLog = Join-Path $root ($variant.name + '.compile.log')
+        $runLog = Join-Path $root ($variant.name + '.run.log')
         $compileOutput = @(& $Compiler @arguments 2>&1 | ForEach-Object { "$_" })
         $compileExit = $LASTEXITCODE
         [IO.File]::WriteAllLines($compileLog, [string[]]$compileOutput, [Text.UTF8Encoding]::new($false))
@@ -188,6 +292,7 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
             directory = $directory
             exe = $exe
             compileLog = $compileLog
+            runLog = $runLog
             compileExit = $compileExit
             compileOutput = $compileOutput
             runtime = $null
@@ -197,11 +302,10 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
 
     $baseline = $results['none']
     if ($baseline.compileExit -eq 0) {
-        $baseline['runtime'] = Invoke-TestProcess $baseline.exe @() (Join-Path $baseline.directory 'run.log')
+        $baseline['runtime'] = Invoke-TestProcess $baseline.exe @() $baseline.runLog
     }
 
     $baselineBin = Join-Path $baseline.directory 'bin'
-    Copy-Item -LiteralPath $cecil -Destination $baselineBin
     $nativeSources = @(
         @{ name = 'AuthoredAudioNativeIlTests'; source = 'AuthoredAudioNativeIlTests.cs';
             exe = 'AuthoredAudioNativeIlTests.exe'; candidate = $false },
@@ -214,17 +318,17 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
         $nativeArguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
             "-out:$nativeExe", "-r:$baselineBin\Mono.Cecil.dll", "-r:$system",
             (Join-Path $baseline.directory ('tests\' + $native.source)))
-        $nativeCompileLog = Join-Path $baseline.directory ($native.name + '-compile.log')
+        $nativeCompileLog = Join-Path $root ($native.name + '.compile.log')
+        $nativeRunLog = Join-Path $root ($native.name + '.run.log')
         $nativeCompileOutput = @(& $Compiler @nativeArguments 2>&1 | ForEach-Object { "$_" })
         $nativeCompileExit = $LASTEXITCODE
         [IO.File]::WriteAllLines($nativeCompileLog, [string[]]$nativeCompileOutput, [Text.UTF8Encoding]::new($false))
         $nativeResult = [ordered]@{ compileExit = $nativeCompileExit; compileLog = $nativeCompileLog;
-            run = $null; exe = $nativeExe }
+            runLog = $nativeRunLog; run = $null; exe = $nativeExe }
         if ($nativeCompileExit -eq 0) {
             $nativeInputs = @($managed)
             if ($native.candidate) { $nativeInputs += $baseline.exe }
-            $nativeResult['run'] = Invoke-TestProcess $nativeExe $nativeInputs (
-                Join-Path $baseline.directory ($native.name + '.log'))
+            $nativeResult['run'] = Invoke-TestProcess $nativeExe $nativeInputs $nativeRunLog
         }
         $nativeResults[$native.name] = $nativeResult
     }
@@ -233,14 +337,18 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
         $result = $results[$variant.name]
         if ($variant.name -ne 'none') {
             if ($result.compileExit -eq 0) {
-                $result['runtime'] = Invoke-TestProcess $result.exe @('-only:freeze-death-') (
-                    Join-Path $result.directory 'run.log')
+                $result['runtime'] = Invoke-TestProcess $result.exe @('-only:freeze-death-') $result.runLog
                 $run = $result.runtime
-                $normalFail = @($run.output | Where-Object {
-                    $_ -match ('^FAIL ' + [regex]::Escape($variant.expected))
-                }).Count -gt 0
-                $result['killed'] = $result.compileExit -eq 0 -and $run.exit -eq 1 -and $normalFail
-                    -and $run.unexpected -eq 0 -and [int]$run.summary['failures'] -gt 0
+                $result['checkFailures'] = @($run.output | Where-Object { $_ -match '^FAIL ' }).Count
+                $normalFailurePattern = '^FAIL ' + [regex]::Escape($variant.expected) + `
+                    '.* Exception: assertion failed @'
+                $normalFailureLines = @($run.output | Where-Object {
+                    $_ -match $normalFailurePattern
+                }).Count
+                $result['normalFailures'] = $normalFailureLines
+                $result['killed'] = $result.compileExit -eq 0 -and $run.exit -eq 1 -and `
+                    $normalFailureLines -gt 0 -and `
+                    $run.unexpected -eq 0 -and [int]$run.summary['failures'] -gt 0
             }
         }
     }
@@ -258,12 +366,15 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
     }
     $oldNativeGreen = $false
     if ($oldNative.compileExit -eq 0 -and $oldNative.run -ne $null) {
-        $oldNativeGreen = $oldNative.run.exit -eq 0 -and [int]$oldNative.run.summary['failures'] -eq 0
+        $oldNativeGreen = $oldNative.run.exit -eq 0 -and `
+            [int]$oldNative.run.summary['failures'] -eq 0 -and `
+            [int]$oldNative.run.summary['unexpected'] -eq 0
     }
     $newNativeGreen = $false
     if ($newNative.compileExit -eq 0 -and $newNative.run -ne $null) {
         $newNativeGreen = $newNative.run.exit -eq 0 -and `
             [int]$newNative.run.summary['failures'] -eq 0 -and `
+            [int]$newNative.run.summary['unexpected'] -eq 0 -and `
             [int]$newNative.run.summary['closureIl'] -eq 45
     }
     $nativeGreen = $oldNativeGreen -and $newNativeGreen
@@ -273,29 +384,32 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
     $allGreen = $baselineGreen -and $nativeGreen -and $mutationsKilled -eq 3
     $closureIl = if ($newNative.run -eq $null) { 'NA' } else { $newNative.run.summary['closureIl'] }
 
-    if ($baselineGreen) {
-        Write-Output ("ORIGINAL compile=0 runtime=0 nativeil=0 old_nativeil=0 checks={0} failures={1} blocked={2} uncovered={3}" -f `
-            $baselineRun.summary['checks'], $baselineRun.summary['failures'],
-            $baselineRun.summary['blocked'], $baselineRun.summary['uncovered'])
-    } else {
+    $originalRuntimeExit = if ($baselineRun -eq $null) { 'NA' } else { $baselineRun.exit }
+    $originalNativeExit = if ($newNative.run -eq $null) { 'NA' } else { $newNative.run.exit }
+    $originalOldNativeExit = if ($oldNative.run -eq $null) { 'NA' } else { $oldNative.run.exit }
+    Write-Output ("ORIGINAL compile={0} runtime={1} nativeil=compile:{2}/run:{3} old_nativeil=compile:{4}/run:{5} checks={6} failures={7} blocked={8} uncovered={9}" -f `
+        $baseline.compileExit, $originalRuntimeExit, $newNative.compileExit, $originalNativeExit,
+        $oldNative.compileExit, $originalOldNativeExit,
+        $(if ($baselineRun -eq $null) { 'NA' } else { $baselineRun.summary['checks'] }),
+        $(if ($baselineRun -eq $null) { 'NA' } else { $baselineRun.summary['failures'] }),
+        $(if ($baselineRun -eq $null) { 'NA' } else { $baselineRun.summary['blocked'] }),
+        $(if ($baselineRun -eq $null) { 'NA' } else { $baselineRun.summary['uncovered'] }))
+    if (!$baselineGreen) {
         $failed = $true
-        Write-Output ("ORIGINAL compile={0} runtime={1} nativeil={2} old_nativeil={3}" -f `
-            $baseline.compileExit, $(if ($baselineRun -eq $null) { 'NA' } else { $baselineRun.exit }),
-            $(if ($newNative.run -eq $null) { 'NA' } else { $newNative.run.exit }),
-            $(if ($oldNative.run -eq $null) { 'NA' } else { $oldNative.run.exit }))
-        Show-Failure 'none' $baseline $baseline.compileLog (Join-Path $baseline.directory 'run.log')
+        Show-Failure 'none' $baseline $baseline.compileLog $baseline.runLog
     }
     foreach ($variant in @($variants | Where-Object { $_.name -ne 'none' })) {
         $result = $results[$variant.name]
         $run = $result.runtime
-        Write-Output ("MUTATION {0} compile={1} runtime={2} checkfail={3} unexpected={4} killed={5}" -f `
+        Write-Output ("MUTATION {0} compile={1} runtime={2} checkfail={3} normalfail={4} unexpected={5} killed={6}" -f `
             $variant.name, $result.compileExit, $(if ($run -eq $null) { 'NA' } else { $run.exit }),
-            $(if ($run -eq $null) { 'NA' } else { @($run.output | Where-Object { $_ -match '^FAIL freeze-death-' }).Count }),
+            $(if ($run -eq $null) { 'NA' } else { $result.checkFailures }),
+            $(if ($run -eq $null) { 'NA' } else { $result.normalFailures }),
             $(if ($run -eq $null) { 'NA' } else { $run.unexpected }),
             $(if ($result.killed) { 'yes' } else { 'no' }))
         if (!$result.killed) {
             $failed = $true
-            Show-Failure $variant.name $result $result.compileLog (Join-Path $result.directory 'run.log')
+            Show-Failure $variant.name $result $result.compileLog $result.runLog
         }
     }
     Write-Output ("SUMMARY issue=539 variants=4 original={0} mutations={1}/3 nativeil={2} closureIl={3} nativeUnityExecution=false" -f `
@@ -314,13 +428,100 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
         }
     }
     if (!$allGreen) { $failed = $true }
-} finally {
-    $resolved = [IO.Path]::GetFullPath($root)
-    if ([IO.Path]::GetDirectoryName($resolved) -ne $tempRoot -or `
-        [IO.Path]::GetFileName($resolved) -notlike 'etgm-539-freeze-*') {
-        throw "Refusing cleanup outside fresh TEMP root: $resolved"
-    }
-    if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+} catch {
+    $failed = $true
+    $fatalError = $_.Exception.ToString()
+    Write-Output ("FATAL " + $_.Exception.Message)
 }
+
+$evidencePaths = @()
+foreach ($result in $results.Values) {
+    $evidencePaths += $result['compileLog']
+    $evidencePaths += $result['runLog']
+}
+foreach ($native in $nativeResults.Values) {
+    $evidencePaths += $native['compileLog']
+    $evidencePaths += $native['runLog']
+}
+$cleanup = Remove-OwnedScratch $root $scratch $evidencePaths
+if (!$cleanup['removed']) { $failed = $true }
+
+$variantEvidence = @()
+foreach ($variant in $variants) {
+    $entry = $results[$variant.name]
+    if ($entry -eq $null) {
+        $variantEvidence += [ordered]@{
+            name = $variant.name; mutation = $variant.mutation; expected = $variant.expected
+            compileExit = 'NA'; runtimeExit = 'NA'; runtimeSummary = @{}; runtimeUnexpected = 'NA'
+            checkFailures = 'NA'; normalFailures = 'NA'; killed = $false
+            compileLog = 'NA'; runLog = 'NA'
+        }
+        continue
+    }
+    $run = $entry.runtime
+    $variantEvidence += [ordered]@{
+        name = $variant.name
+        mutation = $variant.mutation
+        expected = $variant.expected
+        compileExit = $entry.compileExit
+        runtimeExit = if ($run -eq $null) { 'NA' } else { $run.exit }
+        runtimeSummary = if ($run -eq $null) { @{} } else { $run.summary }
+        runtimeUnexpected = if ($run -eq $null) { 'NA' } else { $run.unexpected }
+        checkFailures = if ($entry.Contains('checkFailures')) { $entry.checkFailures } else { 'NA' }
+        normalFailures = if ($entry.Contains('normalFailures')) { $entry.normalFailures } else { 'NA' }
+        killed = $entry.killed
+        compileLog = $entry.compileLog
+        runLog = $entry.runLog
+    }
+}
+
+$originalEntry = $results['none']
+$originalRuntime = if ($originalEntry -eq $null) { $null } else { $originalEntry.runtime }
+$oldNativeEntry = $nativeResults['AuthoredAudioNativeIlTests']
+$newNativeEntry = $nativeResults['FreezeDeathAudioNativeIlTests']
+$nativeEvidence = [ordered]@{
+    old = if ($oldNativeEntry -eq $null) { $null } else { [ordered]@{
+        compileExit = $oldNativeEntry.compileExit
+        compileLog = $oldNativeEntry.compileLog
+        runtimeExit = if ($oldNativeEntry.run -eq $null) { 'NA' } else { $oldNativeEntry.run.exit }
+        runtimeSummary = if ($oldNativeEntry.run -eq $null) { @{} } else { $oldNativeEntry.run.summary }
+        runtimeUnexpected = if ($oldNativeEntry.run -eq $null) { 'NA' } else { $oldNativeEntry.run.unexpected }
+        runLog = $oldNativeEntry.runLog
+    } }
+    new = if ($newNativeEntry -eq $null) { $null } else { [ordered]@{
+        compileExit = $newNativeEntry.compileExit
+        compileLog = $newNativeEntry.compileLog
+        runtimeExit = if ($newNativeEntry.run -eq $null) { 'NA' } else { $newNativeEntry.run.exit }
+        runtimeSummary = if ($newNativeEntry.run -eq $null) { @{} } else { $newNativeEntry.run.summary }
+        runtimeUnexpected = if ($newNativeEntry.run -eq $null) { 'NA' } else { $newNativeEntry.run.unexpected }
+        runLog = $newNativeEntry.runLog
+    } }
+}
+
+$resultObject = [ordered]@{
+    issue = 539
+    status = if ($failed) { 'failed' } else { 'passed' }
+    sourceDirectory = $SourceDirectory
+    managedDirectory = $ManagedDirectory
+    compiler = $Compiler
+    evidenceRoot = $root
+    fatalError = if ($fatalError -eq $null) { $null } else { $fatalError }
+    original = [ordered]@{
+        compileExit = if ($originalEntry -eq $null) { 'NA' } else { $originalEntry.compileExit }
+        runtimeExit = if ($originalRuntime -eq $null) { 'NA' } else { $originalRuntime.exit }
+        runtimeSummary = if ($originalRuntime -eq $null) { @{} } else { $originalRuntime.summary }
+        runtimeUnexpected = if ($originalRuntime -eq $null) { 'NA' } else { $originalRuntime.unexpected }
+        compileLog = if ($originalEntry -eq $null) { 'NA' } else { $originalEntry.compileLog }
+        runLog = if ($originalEntry -eq $null) { 'NA' } else { $originalEntry.runLog }
+    }
+    variants = $variantEvidence
+    native = $nativeEvidence
+    cleanup = $cleanup
+}
+$resultPath = Join-Path $root 'result.json'
+[IO.File]::WriteAllText($resultPath,
+    ($resultObject | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+Write-Output "EVIDENCE $root"
+Write-Output "RESULT $resultPath"
 if ($failed) { exit 1 }
 exit 0

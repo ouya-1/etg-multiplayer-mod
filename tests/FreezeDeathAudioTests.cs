@@ -90,6 +90,49 @@ public static partial class AudioCaptureTests
             Require(ReferenceEquals(owner.GetType().GetField("actor").GetValue(owner), actor));
         });
 
+        Test("freeze-death-not-frozen-does-not-post-or-capture", delegate {
+            var p = New();
+            var manager = new GameManager();
+            var player = new PlayerController();
+            manager.PrimaryPlayer = player;
+            GameManager.Instance = manager;
+            var effect = new GameActorFreezeEffect();
+            var actor = new AIActor {
+                healthHaver = new HealthHaver { currentDead = true },
+                IsFrozen = false
+            };
+            p.FixtureEnemy(17, actor, 2);
+            Set(p, "enemyScriptAudioHookInstalled", true);
+            var closure = new FreezeDeathClosure { actor = actor, effect = effect };
+            closure.Invoke(default(UnityEngine.Vector2));
+            Require(AkSoundEngine.calls == 0 && effect.destroyedCrystals == 0
+                && actor.forceDeathCalls == 0 && !actor.gameObject.destroyed);
+            Require(Copy(p).Length == 0
+                && ((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+        });
+
+        Test("freeze-death-signature-keeps-actor-without-force-death-or-destroy", delegate {
+            var p = New();
+            var manager = new GameManager();
+            var player = new PlayerController();
+            manager.PrimaryPlayer = player;
+            GameManager.Instance = manager;
+            var effect = new GameActorFreezeEffect { vanishOnDeath = false };
+            var actor = new AIActor {
+                healthHaver = new HealthHaver { currentDead = true },
+                IsFrozen = true,
+                FreezeAmount = 1f
+            };
+            p.FixtureEnemy(17, actor, 2);
+            Set(p, "enemyScriptAudioHookInstalled", true);
+            var closure = new FreezeDeathClosure { actor = actor, effect = effect };
+            closure.Invoke(default(UnityEngine.Vector2));
+            Require(AkSoundEngine.calls == 1 && actor.forceDeathCalls == 0
+                && !actor.gameObject.destroyed);
+            Array history = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(history.Length == 1 && (bool)Value(history, 0, "terminalAtCapture"));
+        });
+
         Test("freeze-death-terminal-survives-actor-and-reaches-frame", delegate {
             var h = New();
             h.FixturePeer(1, false);
@@ -181,6 +224,41 @@ public static partial class AudioCaptureTests
                 emitterLease));
             Require((string)Value(after, 0, "eventName") == FreezeShatterEvent);
         });
+
+        foreach (string terminalFence in new[] { "lease", "floor" })
+        {
+            string fence = terminalFence;
+            Test("freeze-death-terminal-" + fence + "-fence", delegate {
+                var p = New();
+                var manager = new GameManager();
+                var player = new PlayerController();
+                manager.PrimaryPlayer = player;
+                GameManager.Instance = manager;
+                var actor = new AIActor {
+                    healthHaver = new HealthHaver { currentDead = true },
+                    IsFrozen = true,
+                    FreezeAmount = 1f
+                };
+                p.FixtureEnemy(17, actor, 2);
+                Set(p, "enemyScriptAudioHookInstalled", true);
+                var closure = new FreezeDeathClosure {
+                    actor = actor,
+                    effect = new GameActorFreezeEffect()
+                };
+                closure.Invoke(default(UnityEngine.Vector2));
+                p.FixtureRemoveEnemy(17);
+                actor.destroyed = true;
+                Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 1);
+                if (fence == "lease")
+                {
+                    object owner = Value(Copy(p), 0, "owner");
+                    object state = owner.GetType().GetField("state").GetValue(owner);
+                    state.GetType().GetField("authoredAudioLease").SetValue(state, new object());
+                }
+                else Set(p, "hostFloorCounter", 3);
+                Require(((Array)Invoke(p, "CopyAuthoredAudioEnemyObservations")).Length == 0);
+            });
+        }
 
         Test("freeze-death-site3-playback-uses-primary-player-and-owns-proxy-end", delegate {
             var h = New();

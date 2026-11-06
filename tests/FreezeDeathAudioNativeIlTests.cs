@@ -6,7 +6,7 @@ using Mono.Cecil.Cil;
 public static class FreezeDeathAudioNativeIlTests
 {
     private static readonly List<AssemblyDefinition> assemblies = new List<AssemblyDefinition>();
-    private static int checks, failures, closureIl;
+    private static int checks, failures, unexpected, closureIl;
     private static TypeDefinition freezeType, closureType, candidatePlugin;
     private static MethodDefinition closureMethod;
 
@@ -19,7 +19,19 @@ public static class FreezeDeathAudioNativeIlTests
     {
         checks++;
         try { body(); Console.WriteLine("PASS " + name); }
-        catch (Exception e) { failures++; Console.WriteLine("FAIL " + name + " " + e.Message); }
+        catch (Exception error)
+        {
+            if (error.GetType() == typeof(Exception))
+            {
+                failures++;
+                Console.WriteLine("FAIL " + name + " " + error.Message);
+            }
+            else
+            {
+                unexpected++;
+                Console.WriteLine("UNEXPECTED " + name + " " + error.GetType().Name + ": " + error.Message);
+            }
+        }
     }
 
     private static MethodReference Method(MethodDefinition body, string type, string name,
@@ -41,14 +53,14 @@ public static class FreezeDeathAudioNativeIlTests
     private static int Position(MethodDefinition body, string type, string name, int parameters)
     {
         int found = -1;
-        for (int i = 0; i < body.Body.Instructions.Count; i++)
+        for (int instructionIndex = 0; instructionIndex < body.Body.Instructions.Count; instructionIndex++)
         {
-            Instruction instruction = body.Body.Instructions[i];
+            Instruction instruction = body.Body.Instructions[instructionIndex];
             var target = instruction.Operand as MethodReference;
             if (target == null || target.DeclaringType.FullName != type || target.Name != name
                 || target.Parameters.Count != parameters) continue;
             Require(found < 0, "duplicate call " + name);
-            found = i;
+            found = instructionIndex;
         }
         return found;
     }
@@ -80,11 +92,23 @@ public static class FreezeDeathAudioNativeIlTests
     public static int Main(string[] paths)
     {
         try { Load(paths); }
-        catch (Exception e)
+        catch (Exception error)
         {
             checks++;
-            failures++;
-            Console.WriteLine("FAIL setup " + e.Message);
+            if (error.GetType() == typeof(Exception))
+            {
+                failures++;
+                Console.WriteLine("FAIL setup " + error.Message);
+            }
+            else
+            {
+                unexpected++;
+                Console.WriteLine("UNEXPECTED setup " + error.GetType().Name + ": " + error.Message);
+            }
+            foreach (AssemblyDefinition assembly in assemblies) assembly.Dispose();
+            Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " unexpected="
+                + unexpected + " closureIl=" + closureIl + " nativeUnityExecution=false");
+            return 2;
         }
 
         Test("native-freeze-closure-exact-name-and-45-il", delegate {
@@ -107,22 +131,26 @@ public static class FreezeDeathAudioNativeIlTests
                 "PostEvent signature drift");
             int postAt = Position(closureMethod, "AkSoundEngine", "PostEvent", 2);
             int textAt = -1;
-            for (int i = 0; i < closureMethod.Body.Instructions.Count; i++)
+            for (int instructionIndex = 0; instructionIndex < closureMethod.Body.Instructions.Count;
+                instructionIndex++)
             {
-                Instruction instruction = closureMethod.Body.Instructions[i];
+                Instruction instruction = closureMethod.Body.Instructions[instructionIndex];
                 if (instruction.OpCode == OpCodes.Ldstr
-                    && (string)instruction.Operand == "Play_OBJ_crystal_shatter_01") textAt = i;
+                    && (string)instruction.Operand == "Play_OBJ_crystal_shatter_01")
+                    textAt = instructionIndex;
             }
             Require(textAt >= 0 && textAt < postAt, "event string missing before PostEvent");
             int instance = Position(closureMethod, "GameManager", "get_Instance", 0);
             int player = Position(closureMethod, "GameManager", "get_PrimaryPlayer", 0);
             int gameObject = -1;
-            for (int i = player + 1; i < postAt; i++)
+            for (int instructionIndex = player + 1; instructionIndex < postAt; instructionIndex++)
             {
-                var call = closureMethod.Body.Instructions[i].Operand as MethodReference;
-                if (call != null && call.DeclaringType.FullName == "UnityEngine.Component"
-                    && call.Name == "get_gameObject" && call.Parameters.Count == 0)
-                { gameObject = i; break; }
+                var callReference = closureMethod.Body.Instructions[instructionIndex].Operand
+                    as MethodReference;
+                if (callReference != null
+                    && callReference.DeclaringType.FullName == "UnityEngine.Component"
+                    && callReference.Name == "get_gameObject" && callReference.Parameters.Count == 0)
+                { gameObject = instructionIndex; break; }
             }
             Require(instance >= 0 && instance < player && player < gameObject && gameObject < postAt,
                 "PrimaryPlayer emitter order drift");
@@ -160,15 +188,15 @@ public static class FreezeDeathAudioNativeIlTests
                     if (text == "<>m__1") closureText++;
                     if (text == "FreezeDeathAudioTranspiler") transpilerText++;
                 }
-                var type = instruction.Operand as TypeReference;
-                if (type != null && type.FullName == "GameActorFreezeEffect") typeToken++;
-                var call = instruction.Operand as MethodReference;
-                if (call != null && call.DeclaringType.FullName == "System.Type"
-                    && call.Name == "GetNestedType") nestedCall++;
-                if (call != null && call.DeclaringType.FullName == "HarmonyLib.AccessTools"
-                    && call.Name == "Method") accessCall++;
-                if (call != null && call.DeclaringType.FullName == "HarmonyLib.Harmony"
-                    && call.Name == "Patch") patchCall++;
+                var typeReference = instruction.Operand as TypeReference;
+                if (typeReference != null && typeReference.FullName == "GameActorFreezeEffect") typeToken++;
+                var callReference = instruction.Operand as MethodReference;
+                if (callReference != null && callReference.DeclaringType.FullName == "System.Type"
+                    && callReference.Name == "GetNestedType") nestedCall++;
+                if (callReference != null && callReference.DeclaringType.FullName == "HarmonyLib.AccessTools"
+                    && callReference.Name == "Method") accessCall++;
+                if (callReference != null && callReference.DeclaringType.FullName == "HarmonyLib.Harmony"
+                    && callReference.Name == "Patch") patchCall++;
             }
             Require(nestedText == 1 && closureText == 1 && transpilerText == 1,
                 "candidate installer binding text drift");
@@ -194,8 +222,8 @@ public static class FreezeDeathAudioNativeIlTests
         });
 
         foreach (AssemblyDefinition assembly in assemblies) assembly.Dispose();
-        Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " closureIl="
-            + closureIl + " nativeUnityExecution=false");
-        return failures == 0 ? 0 : 1;
+        Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " unexpected="
+            + unexpected + " closureIl=" + closureIl + " nativeUnityExecution=false");
+        return failures == 0 && unexpected == 0 ? 0 : 1;
     }
 }
