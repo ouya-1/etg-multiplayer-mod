@@ -1,6 +1,6 @@
-# #476：旧草稿补空间、原箱、同房成员与客机发起
+# #476：钻头共享战斗房与成员当前状态恢复
 
-日期：2026-11-06/07；[Issue476](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/476) / [PR477](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/477)。原PR空间、原箱/布景已交，本片补同房真实成员与客机发起，不另开重复票。**当前进度：已勾0/4（本轮+0）**；S1/S2要求房块、源箱、实际参与者、波次和返还完整链路，源码/替身不能代原生生产消费。
+日期：2026-11-06/07；[Issue476](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/476) / [PR477](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/477)。空间、原箱/布景、同房成员、客机发起与世界历史已交，本片补已参加成员同层重连的当前状态和离线返程，不另开重复票。**当前进度：已勾0/4（本轮+0）**；S1/S2要求房块、源箱、实际参与者、波次和返还完整链路，源码/替身不能代原生生产消费。
 
 ## 先纠正“有PR即有实现”
 
@@ -64,7 +64,7 @@ wiki仅索引：Remote Bullets、Cog of Battle、C4、Drill、Knife Shield、Shi
 
 ## 当前剩余边界
 
-空间/扩缩、原箱/布景、同房成员入场/各自返程和客机请求已有实际源码；原品质波次只由主机原方法沿既有敌人通道生产。本片继续本层晚加入/同层重连的世界创建历史，原Harmony安装、真实cell/箱身份/物理/波次与双方body完整闭环缺原生证据。按本端顺序先创建有效房再处理warp，不拿主机发送证明客机到达；事件抵达前本地原Chest.Interact扣钥匙/Unlock竞态未解决。完整S1/S2/R1/R2不缩小，0/4；当前profile12公共路径只有字符串判据和全编译，不冒称它已CLR运行。本层世界重建不能代参与者中途重启后的原返程位置/输入状态恢复，也不能变成任意崩溃房间checkpoint恢复。
+空间/扩缩、原箱/布景、同房成员入返、客机请求和本层世界历史已有源码；本片继续已参加成员同层重连的当前落点/输入/镜头与离线返程，不重播过去个人动作。原Harmony安装、真实cell/作者箱身份/品质波次与双方body完整闭环缺原生证据。按本端顺序先有效room再warp，不拿发送证明到达；事件抵达前原Chest.Interact扣钥匙/Unlock竞态未解决。完整S1/S2/R1/R2仍0/4；公共profile12主要字符串与全编译，未当实际入口CLR运行。成员个人恢复也不能扩大成任意崩溃房间checkpoint恢复。
 
 ## 验证与独立职责
 
@@ -205,3 +205,42 @@ Confucius最终三tests delta STATIC LIMITED ACCEPT，未跑编译/tests；真�
 第四片正常原topic推0ae6abb6并核远端，10个待推commit逐件现役仓库安全检查（含两main docs接续），Issue正文/PR标题与第四片有限结论回读、原四项未勾；结论评论201字。三个worker原session自然终态后已关闭。`etgm-476-history-tests` HEADfea40870两test提交已全部集成ec53，核直接sibling绝对路径、所有祖先/子项reparse0、当前owner、无local/index、clean/消费者0后正常worktree remove，目录实际不存在。四full/plan与11CLR scratch由工具自清，轻量result/log保留；产品sparse也在3b5eae7b明确路径文档安全检查/正常topic push后，核同一绝对路径/owner/reparse0/无local/index/clean/消费者0/远端相符，正常worktree remove，目录实际不存在。Issue/PR第四片清理另已回读，0/4不变；只新docs sparse补此实际收尾，旧members/final-docs/TEMP/local所有拒绝路径均未动。
 
 本片最后九份API-only leaf请求/响应/文字稿的清理整条在CreateProcess前政策拒绝，**未执行**；只读复核九份均存在，记CLEANUP BLOCKED_BY_POLICY，不拆项/改入口/重试。均直接TEMP、前缀etgm476-history：start-e0c5/start-response-3613/final-summary-7313/final-comment-eb65、final-patch-476/477-97e4、cleanup-note-481b、cleanup-476/477-5f3b；完整当前正文及响应已服务端回读，不是后续产品必需输入，只因拒绝留存。不是整套编译副本留存，编译scratch/两产品测试树先前已实际清；此拒绝不改变304/0、10有效负控和0/4（+0）。
+
+## 成员同层重连个人状态第五片（2026-11-07）
+
+实时490Issue/108开放PR/3里程碑已分页读完，#476/PR477全文与15评论核完；main9c03a039与本地一致，原topiccc66a33e，仍open/unmerged。新自有sparse`etgm-476-personal-recovery`从此接续，不复用旧members/final-docs/所有清理拒绝。69e587c2首产品七src121增19删；f0d80b6e根因小修后八src129增19删（无新产品文件），保原箱/房/成员/波次；协议**218/0.218.0**，F8仍80B、新op14/byte53当前个人状态位，旧209不能混跑，不加padding/ACK/身份框架。
+
+真实玩法边界：已参加者触发时原点保持，断线只保存最后认可的target位置，不用新进程source出生点覆盖；状态typed位为InTarget/Shrink/CameraHeld/Entered。Return在成员离线时也把目标更新为其OriginalPosition、保待返，不补健康/复活。已正常返且离开target的人不靠重连回旧箱，非参与人不补参加。Begin在ready切点之后将一次ParticipantRestore加进同一geo sequence，后面的真实新事件排在它后，不直接异步写body；客户端先创建有效room，再按本slot＋Guid原Warp/Followers以及必要原输入/镜头当前状态消费，不重播原fade/start/end。旧restore在别人历史cut前转ChestState时清状态byte，不把它当非法F8或旧个人操作。
+
+主机本层drillRoomStates保已退休的有限context与最后箱态，清层一起清；真正DiscardConnectionWork在删远端前捕target pose，同一进程新Hello入场亦先捕旧认可位置。`ResetCurrentClientForReconnect`给已有admissionAttemptId新值（原Hello已携带），host只新attempt重开游标/cut/start/loadedFloor，重复Hello不重开，不FullDiscard其它业务。这是Menu同handle手动重连的现役路径修复，不另造身份工程。Begin不再捕fresh source pose，避免把离线已待返的原点抹掉。client真实断线与Reset入口清未应用旧个人队列，已建世界与applied seq保。
+
+Mencius独立首69e Plan/full各一次，392src/63PNG/18refs、0error/73warning、exit0，PID91948 EXITED/waited/drained/noRetain/scratch DELETED；根`etgm476-personal-plan-8af982ca44884e959f1b906008b04c68`/`etgm476-personal-full-897754e4d5f847ea86d5c37b23858048`。f0是新源码，另新Plan/full各一次，同392/63/18、0error/73warning/exit0、PID21808 EXITED/waited/drained/noRetain/scratch DELETED；根`etgm476-personal-reopen-plan-82b6e12a3c514ef3b5660315bbbb51ad`/`etgm476-personal-reopen-full-4d59b271e86d4492a11a160db5e483ae`。四根原JSON已主线程回读，不把旧绿代新full，也不重复同源full。新tests/STATIC均已收；旧209的304/0与十负控保原证，不冒本片通过。未用WINDOW，N/T不适用，不实机/合PR/推main/部署，当前0/4（本轮+0）。
+
+Faraday独立f0产品STATIC LIMITED ACCEPT，无具名新阻断；原Menu同handle→Reset轮换现attempt→host Hello只新attempt capture/reset→真实ready Begin闭链，周期Hello不重复。确认同层LocalLayoutHash按floor/epoch原首算缓存、重连不清，运行期钻房不会本身卡死ready；不需新增哈希/身份门。已参加downed不因vitals排除返body，Restore不写health、不重播fade/start/end；可靠lane、旧包/新pose相位仍未验，静态不代命令/原生。
+
+Cicero隔离三tests06656917集成6f4195a4，只types/wire更新及个人当前恢复、Capture最后target pose、offline Original/pending、反复Begin、别slot/Id、downed不补health、旧输入/镜头清理、fallback client历史链；fake netPos对齐Vector3/hasPos，预填AbsoluteRoom仍替身。旧10mutations保留，新增skip-offline-return-state/skip-restore-screen/skip-personal-restore，writer只AST/Roslyn语法与diff，不声称运行。
+
+Mencius独立新14段串行，主线程逐件回读原JSON/日志：两compile0、Cecil94/0，正向330/0/runtime0；13负控普通红5/77/2/7/21/5/1/35/4/2/2/3/3，runtime1、unexpectedException0、mutationKilled=true。缺history负控只有324checks/35fail，因为没6个捕获包、6次逐client应用没跑，不冒330原分母；级联失败数不是独立缺陷数。全部scratch removed/activeProcesses0，不重跑旧none或同源full。仍完整三newsrc fake直编，其余真实Identity/Session/Reconnect等只有source-text与全编译，不冒四端真实入口。
+
+| 第五片检查 | 直接TEMP根（共同前缀`etgm476-geometry-20261107-`） | CLR实测 | 有限结论 |
+|---|---|---|---|
+| none | `033750-198-26e16636` | 330/0 | 个人当前状态与原有限历史/body副作用，非原生 |
+| drop-origin | `033905-150-e2addf67` | 330/5 | 原目标空间回归 |
+| drop-step-order | `033906-422-2e0bceba` | 330/77 | next-seq及依赖对象级联，无异常 |
+| drop-chest-return | `033907-609-1ed6a20c` | 330/2 | 仅布景返搬边沿 |
+| drop-chest-id | `033908-808-5443413c` | 330/7 | 假作者箱ID绑定 |
+| drop-participant-slot | `033909-887-24306623` | 330/21 | 原members slot/恢复身份限定 |
+| skip-participant-return | `033912-524-c941eadd` | 330/5 | 原返程与新离线待返状态 |
+| skip-distance-gate | `033914-063-9874de49` | 330/1 | 缺pose不通过原门 |
+| skip-history-record | `033915-366-db271e1a` | 324/35 | 缺record/捕获包断言红，不靠异常 |
+| replay-personal-history | `033916-348-5ed25703` | 330/4 | cut前个人restore也清state转箱态 |
+| skip-history-send-result | `033917-328-2f476863` | 330/2 | WouldBlock/BufferConsumed结果推进 |
+| skip-offline-return-state | `033918-486-66dd1a1b` | 330/2 | 不能丢Original待返，fresh source pose不抹掉 |
+| skip-restore-screen | `033920-080-d5c91d84` | 330/3 | 真实client fake当前镜头恢复/清理与级联 |
+| skip-personal-restore | `033921-197-c05a0c21` | 330/3 | host需生成op14，不以host结构红外推网络接包 |
+
+最后一针把op14改ChestState但保state，属于不合法wire输出；负控只证明host生成/历史净化断言能抓此变异，不声称其通过真实准入。runner SourceIntegration读未mutation产品源，不拿字符串断言替变异执行。原可靠lane/发收到达、真实recovery角色/库存/HealthHaver、shader/像素与完整原生两支路仍未验；当前0/4（本轮+0），没有WINDOW，N/T不适用。
+
+收尾fetch main已到5e83d57c；d869122e在自有topic正常纳入#119计数器文档与#413 companion切片stub/失效说明，仅tests/docs，无src变更。保留他人修复，不推main、不合Gitea PR或回写他人票面，也不重复f0全编译。main当前摘要8/33/PR641及旧有限FAIL照原保存，本票候选摘要另保≤8KiB。
+
+Faraday最终066三tests对f0 delta STATIC LIMITED ACCEPT，未复跑命令；健康仅fake整数Health/MaxHealth未改，不代真实HealthHaver；Vector3.AbsoluteRoom显式字段仅核产品按target过滤，不代Unity实际取房。13mutations是变异探针而非13独立缺陷/完成量，新3针普通Check路径成立。fallback这次把host真实生成的5个fake wire包喂client，补上上一片缺的client replay，但仍非native/network。Mencius全14原session均自然终态、wrapper0、compile0/Cecil94/0、unexpected0、scratch removed；writer没有实际运行，职责分开。0/4未改。
