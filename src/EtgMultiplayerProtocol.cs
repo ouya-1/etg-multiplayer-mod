@@ -596,7 +596,14 @@ namespace EtgMultiplayer
         // KindAmbient/KindFade）一起拒掉。旧 148 端在 +6 处要求全零，所以必须升版本，不静默混跑。
         // 150: #318 新增独立 0xD5 Treadnaught 原生排气与飞舱盖/pop 事实，不改已有通道。
         // 151: #318 蛇王死亡材质描述新增幻影类型及其渐变、对比度和淡出参数。
-        public const byte Revision = 203;
+        // 208: #332 五个独立候选的整合点（此前各候选各自占用 201–204/207，互不兼容）：
+        //   0x10 普通敌人记录 16→20B（+14 承载 bodyHeight，末 2B 保留）——#612；
+        //   0xB5 EnemyExplosion kind=5 MechDeath——#609；
+        //   0xF3 FuselierTraps（Event/ReliableNoNagle）——#610；
+        //   0xF4 BabyDragun（State/ReliableNoNagle）——#613；
+        //   AddCell 半径分数允许原生 0（#611）。旧 151 端在 0x10 长度、kind 白名单和
+        //   0xF3/0xF4 未注册处各自拒收，不静默混跑。
+        public const byte Revision = 208;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
