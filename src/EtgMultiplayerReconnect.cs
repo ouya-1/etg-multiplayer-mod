@@ -225,6 +225,7 @@ namespace EtgMultiplayer
 
         private void PrepareClientRecovery(PeerHandle target)
         {
+            ClearHeroSacrifice();
             ResetClientHostContinuation();
             ReleaseRecoveryProtection();
             pendingClientJournal = null;
@@ -795,6 +796,7 @@ namespace EtgMultiplayer
         // **同一份**代码——否则"换绑后哪些状态被清、哪些被保留"会在两条路径上悄悄分叉。
         private void ResetCurrentClientForReconnect()
         {
+            ClearHeroSacrifice();
             clientRecoveryHandshake = null;
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);

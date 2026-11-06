@@ -1,0 +1,129 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte ActiveProfileRevive = 12;
+        private PlayerController cookieRevivingPlayer;
+        private IEnumerator cookieRevival;
+
+        public static bool FriendshipCookieCanBeUsed(HealPlayerItem __instance, PlayerController user,
+            ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance.PickupObjectId != 412) return true;
+            __result = plugin.LocalVitalsReady() && user == GameManager.Instance.PrimaryPlayer
+                && !plugin.IsCoopDown(plugin.IsClient ? plugin.mySlot : 0)
+                && plugin.FindCookieTarget(user.CenterPosition, plugin.IsClient ? plugin.mySlot : 0) >= 0;
+            return false;
+        }
+
+        private int FindCookieTarget(Vector2 origin, int initiator)
+        {
+            int selected = -1;
+            float nearest = float.MaxValue;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                Vector2 position;
+                if (slot == initiator || !IsCoopDown(slot) || !TryCoopPosition(slot, out position)) continue;
+                float distance = (position - origin).sqrMagnitude;
+                if (distance >= nearest) continue;
+                nearest = distance;
+                selected = slot;
+            }
+            return selected;
+        }
+
+        private bool ExecuteCookieRevival(Vector2 origin, int initiator)
+        {
+            if (IsCoopDown(initiator)) return false;
+            int target = FindCookieTarget(origin, initiator);
+            if (target < 0) return false;
+            CoopLife life = GetCoopLife(target);
+            return CommitCoopRevival(target, life.deaths, initiator, hostFloorCounter, CoopRevivalKind.FriendshipCookie);
+        }
+
+        public static IEnumerable<CodeInstruction> CookieRevivalTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo otherPlayer = AccessTools.Method(typeof(GameManager), "GetOtherPlayer");
+            MethodInfo playerUI = AccessTools.Method(typeof(GameUIRoot), "ReenableCoopPlayerUI");
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                if (instruction.Calls(otherPlayer))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CookieRevivalOtherPlayer");
+                }
+                else if (instruction.Calls(playerUI))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "CookieRevivalPlayerUI");
+                }
+                yield return instruction;
+            }
+        }
+
+        public static PlayerController CookieRevivalOtherPlayer(GameManager game, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.cookieRevivingPlayer == player ? player : game.GetOtherPlayer(player);
+        }
+
+        public static void CookieRevivalPlayerUI(GameUIRoot ui, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.cookieRevivingPlayer != player)
+            {
+                ui.ReenableCoopPlayerUI(player);
+                return;
+            }
+            ui.ammoControllers[0].GetComponent<dfPanel>().IsVisible = true;
+            ui.ammoControllers[0].ToggleRenderers(true);
+            ui.itemControllers[0].GetComponent<dfPanel>().IsVisible = true;
+            ui.itemControllers[0].ToggleRenderers(true);
+            ui.itemControllers[0].temporarilyPreventVisible = false;
+        }
+
+        private IEnumerator RunCookieRevival(PlayerController player)
+        {
+            IEnumerator native = null;
+            try
+            {
+                RecoverCoopPitFall(player);
+                RestoreCoopStatusLayer(player);
+                player.healthHaver.IsVulnerable = false;
+                Chest.ToggleCoopChests(false);
+                tk2dSpriteAnimationClip clip = player.spriteAnimator.GetClipByName("chest_recover") == null
+                    ? player.spriteAnimator.GetClipByName(player.UseArmorlessAnim ? "pitfall_return_armorless" : "pitfall_return")
+                    : player.spriteAnimator.GetClipByName(player.UseArmorlessAnim ? "chest_recover_armorless" : "chest_recover");
+                native = (IEnumerator)AccessTools.Method(typeof(PlayerController), "CoopResurrectInternal")
+                    .Invoke(player, new object[] { player.transform.position, clip, false });
+                while (native.MoveNext()) yield return native.Current;
+                cookieRevival = null;
+                RestoreCoopPlayer(false);
+                localLifePhase = LifePhaseRecovering;
+                localRecoveryStart = Time.unscaledTime;
+                BeginRevivalTraversalTrace();
+                LogBoth("Friendship Cookie native revival completed for slot " + mySlot);
+            }
+            finally
+            {
+                cookieRevivingPlayer = null;
+                cookieRevival = null;
+                IDisposable disposable = native as IDisposable;
+                if (disposable != null) disposable.Dispose();
+                player.ClearInputOverride("revivepause");
+                player.IsCurrentlyCoopReviving = false;
+                player.ClearDeadFlags();
+            }
+        }
+    }
+}
