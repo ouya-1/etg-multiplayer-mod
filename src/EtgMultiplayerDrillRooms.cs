@@ -194,7 +194,8 @@ namespace EtgMultiplayer
                 try
                 {
                     target = value.Operation == DrillRoomOperation.Duplicate
-                        ? dungeon.RuntimeDuplicateChunk(source.area.basePosition, source.area.dimensions, 13, source, true)
+                        ? dungeon.RuntimeDuplicateChunk(source.area.basePosition,
+                            new IntVector2(value.Width, value.Height), 13, source, true)
                         : dungeon.AddRuntimeRoom(drill.GenericFallbackCombatRoom);
                 }
                 finally { drillReplayCreation = null; }
