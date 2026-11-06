@@ -9,7 +9,7 @@
 空源房只清其当前弹丸，不碰其它房；源房及Reset依赖链都无人时继续原条件的Reset，不把道具改成永久不重置。
 
 基线 `cb449b38788722acd4f9235df5a685ec33df3992`，协议151。
-Issue：[541](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/541)。源码在 `fix/541-personal-escape-world` 独立稀疏worktree；当前真实两src及两tests已实现，PR交付后补链接。
+Issue：[541](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/541)，实际源码[PR544](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/544)，open/non-draft/unmerged，base main。`fix/541-personal-escape-world` 首提交`ff41a795`含真实两src、两tests及两中文摘要，安全检查后正常topic推送且PR head一致；后续本文收尾不改产品源。
 不启动游戏/Steam、不执行Unity/Wwise/游戏方法体、不部署、不合并、不推main，不碰存档/资源/配置。
 
 ## 八项判定
@@ -104,9 +104,13 @@ Plato的两test草稿尚未运行即被主线审核拒绝：重复方法、将�
 最终Huygens独立执行 `%TEMP%\etgm541-p417-final-plan-f4d64841f6f9452ab4e645dbc5412b38` 与 `%TEMP%\etgm541-p417-final-build-a521ff86dde44ed4a37f95259cc45bb0`：两者PASS，390src/63PNG/18refs；full0错73既有warning，compiler EXITED/exit0/drained。两个目录各仅result.json，scratch/DLL已自清，无RetainCandidate。最终产品99行＋ActiveEffects27增25删，共2src **126增25删**，没改协议或常量。source文件数是实际390，不沿用任务brief误写的391。
 
 Hegel最终5档复跑回报同52/0、52/15、52/4、52/4、30/2，但擅自删除5目录的result/log，不能再由主线回读；另回报PowerShell7.6.5与唯一shell本机核7.6.9矛盾，未知来源“第二测试入口”不作为本票证据。该执行/清理偏差保留，不还原/补造/重跑结束测试；交付依据是上表仍可回读的主线实际5档及Huygens最终PR417，并由Hilbert独立只读回核留存结果，复跑仅记worker reported，不新增验收。
+Hilbert已逐份独立回读上表5份JSON/compile/test日志：SUMMARY、FAIL数量、compile/test exit、patch数量全部相符；arrival仅2个warning，beam为真实运行NRE、少跑22项，无编译误红。另核最终PR417两个result、source路径390/63/18、0诊断73warning、EXITED/0/drained、各仅JSON且scratch/DLL清完。该核验不重跑、不改源、不删除；只确认留存命令证据，不当新测试/原生通过。
 已退役的最终5目录名：etgm541-final-current-b4533810f312484b948667152f94fc9a、etgm541-final-occupied-b6bbb97686b848f9ae11c32186d4f80e、etgm541-final-projectiles-0126d98c721d4ebf9add0855cd1a81d1、etgm541-final-arrival-3622b3ef5e2b46a39352703df4a810a7、etgm541-final-beam-362b791f589f470fbcb4d8c0a40926e5。主线已核全部不存在。
 
 ## 进度与收尾
 
 当前进度：已勾 2/3（本轮 +2）。S1修后独立STATIC、S2留存CLR正负控/最终产品编译有限接受；Socrates独立核测试范围，不把STATIC当新执行。R1原生未做，PR含实际两src及测试，不只交文案。
-无WINDOW判定，N/T不适用。仅本轮新自有worktree/TEMP待收尾；所有旧清理拒绝及local旧入口均不重试、不拆项、不换入口、不随本票续删。
+无WINDOW判定，N/T不适用。票面正文已真实2/3（+2），180字结论已发；14张前述适配票主PR都已有src，未把本票或旧draft当整体验收。NAS可用，topic正常同步；main仍`cb449b38`且HEAD=origin/main，不合并、不推main。
+
+清理仅本轮自有范围：两轮PR417各仅轻量result，5首轮CLR各仅result/compile/test log，3份scratch已清。`etgm-541-tests`在移交两test后已clean、无local；核绝对路径/祖先与后代无重解析、本人owner、无进程消费者后正常git worktree remove，实际不存在。产品`etgm-541-audit`为本文提交前活跃候选，结算后同一正常入口移除，最终结果以Issue收尾为准。
+本轮API草稿目录`%TEMP%\etgm-escape-api-be2f8d1e5feb4ce3b2aa0701f5a207da`在远端回读后作一次受控清理；若拒绝保留BLOCKED，不再试。所有旧清理拒绝/local入口、他人worktree、正式插件/资源/存档/.codegraph不碰，不按旧计划续删。
