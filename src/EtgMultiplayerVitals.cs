@@ -257,6 +257,8 @@ namespace EtgMultiplayer
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 HealthHaver health = player.healthHaver;
                 byte flags = (byte)(health.IsDead || player.IsGhost || localDowned ? 1 : 0);
+                if (flags != 0 && localHeroEligible) flags |= 8;
+                if (flags != 0 && localHeroFinished) flags |= 16;
                 PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
                 Vector2 offset = hitbox.UnitCenter - (Vector2)player.transform.position;
                 Vector2 size = hitbox.UnitDimensions;
@@ -507,7 +509,8 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, offset + 44));
             vitals.hitboxSize = new Vector2(BitConverter.ToSingle(packet, offset + 48),
                 BitConverter.ToSingle(packet, offset + 52));
-            if (vitals.sequence == 0 || (vitals.flags & ~1) != 0 || !IsFinite(vitals.health) || vitals.health < 0f
+            if (vitals.sequence == 0 || (vitals.flags != 0 && vitals.flags != 1 && vitals.flags != 9 && vitals.flags != 17)
+                || !IsFinite(vitals.health) || vitals.health < 0f
                 || !IsFinite(vitals.maximum) || vitals.maximum < vitals.health || vitals.maximum > 1000f
                 || !IsFinite(vitals.armor) || vitals.armor < 0f || vitals.armor > 1000f
                 || double.IsNaN(vitals.damageTaken) || vitals.damageTaken < 0d || vitals.damageTaken > 1e9d
@@ -613,6 +616,22 @@ namespace EtgMultiplayer
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
             playerVitals[slot] = incoming;
             ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0);
+            CoopLife life = GetCoopLife(slot);
+            if (slot == heroSacrificeSlot && incoming.deaths == life.deaths && (incoming.flags & 16) != 0)
+            {
+                Vector2 position;
+                if (TryCoopPosition(slot, out position)) Exploder.DoRadialKnockback(position, 50f, 5f);
+                CommitCoopRevival(slot, incoming.deaths, -1, hostFloorCounter, CoopRevivalKind.HeroSacrifice);
+                ApplyHeroSacrificePause();
+                BroadcastCoopLife();
+            }
+            if ((incoming.flags & 1) == 0 && (life.revival == CoopRevivalKind.HeroSacrifice
+                || life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate))
+            {
+                life.revival = CoopRevivalKind.Ordinary;
+                if (!LifeIsDown(life.phase)) SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
+                coopLifeSendTimer = 0f;
+            }
             statsRevision++;
             statsTimer = 0f;
             vitalsRevision++;
