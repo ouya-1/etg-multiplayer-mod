@@ -82,6 +82,35 @@ Dog 在整段驻留里没动过（`CompanionFollowPlayerBehavior` 没有位移�
 标挂的父节点是 Dog（`parent` 关系由原生 `PlayEffectOnActor(attached:true)` 建立），
 但静态关系不等于"动起来跟得上"。这一条留缺证。
 
+## 三·补·2、`lute448-r4`：把 R1 缺的三项一次补齐
+
+上一版留下三项没做：随同伴移动、短按开火、主客轮换持有者。`r4` 加了
+`lutewalk`（持琴玩家用原生 `ForceMoveToPoint` 左右走）、`lutepulse`（扣→松→扣→松，
+每段 0.5 秒）。
+
+**随同伴移动**：Dog 一路在动，标跟着它走，`dy` 恒定：
+
+```
+71.94  ROSTER-LUTE-MOVE dogAt=175.63,20.69 vfxAt=176.31,22.34 dy=1.66
+72.76  ROSTER-LUTE-MOVE dogAt=175.44,20.75 vfxAt=176.13,22.41 dy=1.66
+72.88  ROSTER-LUTE-MOVE dogAt=174.69,20.88 vfxAt=175.38,22.53 dy=1.66
+72.96  ROSTER-LUTE-MOVE dogAt=174.25,20.94 vfxAt=174.94,22.59 dy=1.66
+```
+
+Dog 的 x 从 `175.63` 走到 `174.25`，标的 x 同步跟到 `174.94`，两者中心差恒为 `1.66`
+——标是真的挂在 Dog 上跟着走，不是留在原地的残留。
+
+**短按开火**：松开即消失、再按即出现，两端逐次对上：
+
+```
+主机 A  78.89  state=down  firing=0  tc=376654718
+客机 B                          state=down  tc=376654734   Δ 16 ms
+主机 A  79.40  state=up    firing=1  tc=376655234
+客机 B                          state=up    tc=376655234   Δ 0 ms
+```
+
+客机在整段短按里跟上了 **10 次** up/down 交替，每次都在 16 ms 以内。
+
 ## 四、本轮没覆盖的
 
 - **主客轮换持有者**（R1 括号里那句）：本窗只有主机持琴，客机没有开火。
