@@ -194,43 +194,49 @@ UTC 时间戳：
 
 **窗口 9 补上了这条**（见 4.8），残留成因已经读到，不再停在「来源未定」。
 
-### 4.8 窗口 9：快照清扫读了 6624 格却只清到 1262，产品自己记了 `dropped=1`
+### 4.8 窗口 9：读到清扫计数与终端 drop，但「同一次 claim」未被证实
 
 窗口 `chp-native-9` 加了两个产品计数器量具（`ChallengeHighPriestGoopSweepRemoved`、
-`ChallengeHighPriestGoopRemovedAccepted`），并在客机 `player.log` 里找到了产品自己的
-逐帧诊断行。按日志原顺序：
+`ChallengeHighPriestGoopRemovedAccepted`）。读数来自客机 **`B/player.log`**（BepInEx 日志），
+**不是** `B/realplay.log`（夹具日志）——两者内容不同，本节的 `Goop baseline` 与
+`:msk/:msr` 行只在 `player.log` 里。摘录见 `docs/current/evidence-119/window9-B-goop.txt`。
 
-| 时刻 | 读数 | 含义 |
-|---|---|---|
-| — | `Goop baseline 5 applied: cells=4069` | 第 5 次快照装完 |
-| — | `diag … cells=4587 raw=4587` | 装完后客机本地又长到 4587（`eqm=5`，仍属第 5 次 claim） |
-| — | `Goop baseline 7 announced: **0 chunks**` | 主机这一拍快照**没有任何 Goop** |
-| — | `Goop baseline 7 not installed: … **dropped=1** …` | 该快照**没有装成**，产品自己记了 1 次 drop |
-| — | `diag … :msk**6624** :msr**6624** :eqm52` / `cells=**1262** raw=1262` | 清单清扫扫了 6624 个键、移除 6624 格，**同一行**里 map 仍剩 1262 |
+`player.log` 按原顺序（该文件**无时间戳、无帧号**）：
 
-三条判定：
+```
+Goop baseline 5 applied: cells=4069
+diag  cells=4587 raw=4587                          (eqm=5)
+Goop baseline 7 announced: 0 chunks
+Goop baseline 7 verified: 0 chunks, 0/0 cells queued for install (queued=0)
+Goop baseline 7 not installed: ... dropped=1 ... wanted=0 covered=0 ... (not reporting it)
+diag  :msk6624 :msr6624 :eqm52 | cells=1262 raw=1262
+```
 
-1. **清扫确实跑了，而且扫的是整张表**：`msk=6624`（扫描键数）= `msr=6624`（移除数），
-   与清扫前的 `cells=4587`（以及此前峰值 6624）都不同——它等于**清扫开始时**该 manager
-   的键数，不是「扫掉的新增」。
-2. **扫完之后表不是空的**：同一行里 `cells=1262`。这与 `GoopBaselineManifestSweepStep`
-   末尾的终端校验一致（`src/EtgMultiplayerGoopBaseline.cs:2636-2637`：
-   `if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;`），
-   而 `baseline 7 … dropped=1` 就是这次校验失败留下的记录。
-3. **1262 格全是蜡烛定义**：`cells=1262/A8580B54[raw1262/A8580B54 … m1 EternalBlackFire=1262/…]`。
+**能确证的（S3，独立核验 confirmed）**：清扫之后 1262 格再没有被扫过。`realplay.log`
+里客机 141.95 s 起 36 秒恒为 `room=1262;candle=1262;max=6624`；
+`goopBaselineManifestSweepRemoved` 全文件只有一处清零点
+（`src/EtgMultiplayerGoopBaseline.cs:2366`，`GoopBaselineBeginCommit` 内）、
+一处累加（`:2627`）、一处打印（`:3301`）。值停在 6624 而 `eqm` 停在 52，
+说明此后**没有新的 `BeginCommit`**，即没有新 claim。
 
-**这意味着什么（也是本轮唯一一次「指向产品」的结论）**：
-主机在 `baseline 7` 这一拍宣告「本房没有 Goop」，客机据此做了全表清扫并确实移除了
-6624 格，**却没有清干净**——清扫遍历的键集合与 `cells=` 读到的 map 不是同一时刻的同一份
-内容，或者这 1262 格是在清扫过程中/之后由本端重新写回的。产品自己把这次不一致记成了
-`dropped=1`，说明它知道「清扫没达成终端状态」，但没有重试，`eqm` 也没有再增长
-（`eqm=52` 之后不再出现新的 claim，`msr` 停在 6624 不动）。
+**不能确证的（S1、S2，独立核验判 unverifiable）**：
 
-**本轮不下结论的部分**：上面的日志只能证明「清扫后仍有 1262」，不能区分
-「键集合遍历期间被改写」与「扫完之后本地重新生成」。要分开这两条，需要读
-`GoopNativeCollectCells` 取键时刻与 1262 格写入时刻的先后——本轮没有这个读数，
-如实留作未定。
+- `msk=6624` 与「同一次清扫」之间只是同一行相邻，**没有直接绑定**。计数器的生命周期是
+  「每 claim 清零、跨多次 tick 累加」，所以 `msk=msr=6624` 只说明**某次 claim 的清扫
+  累计扫了 6624 个键、移除 6624 格**，不能反推它在时间上就是 `baseline 7` 那一次。
+- 清扫遍历的是**该 definition 的 manager 全集**（`GoopBaselineManifestSweepNextManager`
+  按 `goopDefinitions` 逐个取，`src/EtgMultiplayerGoopBaseline.cs:2652-2672`），
+  而 `cells=1262` 是**本房间半径内**的读数（`ChallengeHighPriestGoopInRoom`）。
+  两者范围不同，`6624` 与房间内峰值恰好相同不能当作同一集合的证据。
+- `baseline 7` 的 `dropped=1` 是**安装期**的 drop（同一行里 `expected=0 seen=0 written=0`，
+  本来就没东西可装），它不是清扫终端校验那条 `map.Count != 0` 的失败记录。
+  我之前把两者当成同一条，是错的。
 
+**所以本轮的正确结论是**：拿到了「清扫累计扫/移了 6624 个键」与「之后表里仍有 1262 格
+（全为 `EternalBlackFire`）」两个读数，但**没有证成二者是同一时刻、同一范围、同一次 claim**
+的关系。这比窗口 8 的「来源未定」前进了一步（第一次读到清扫计数与终端残留并存的读数），
+但**不足以判产品缺陷**。下一步要么在清扫结束时直接读一次 `CountGoopCircle`（与 `cells=`
+同一量具、同一半径）并与 `msk/msr` 同帧记录，要么给 `player.log` 打上帧号。
 
 ### 4.7 「不是自然衰减」这条排除的依据
 
@@ -256,8 +262,8 @@ UTC 时间戳：
 | 修饰器销毁时清 Goop（主机） | **成立** | `modifierGone` 同帧 `room=` 3728→0（累计 `max` 5214）；`usesLifespan=0` 排除自然衰减 |
 | 客机也收到清理 | **成立** | 窗 7 5786→1111；窗 8 UTC 同一时刻 5291→1375 |
 | 客机清到 0 | **未成立** | 窗 9 残留 1262，**全部是蜡烛定义**，此后不再变化 |
-| 快照清扫有没有移除残留 | **成立（但没清干净）** | 窗 9：`msk=6624 msr=6624`，同一行 `cells=1262`；产品自己记 `baseline 7 … dropped=1`（见 4.8） |
-| 残留的成因 | **部分确定** | 清扫扫了整张表却留 1262；「遍历期间被改写」与「扫完后本地重生成」仍未分开（见 4.8 末段） |
+| 残余清扫计数 | **有读数，未绑定** | 窗 9 读到 `msk=6624 msr=6624` 与 `cells=1262` 并存，但两者不是同一量具、同一范围，也没有帧号绑定（见 4.8） |
+| 残留的成因 | **未定** | 「清扫遍历期间被改写」与「扫完之后本地重生成」仍未分开 |
 
 ## 六、边界
 
@@ -299,11 +305,10 @@ UTC 时间戳：
 ## 八、这一轮对 #119 的意义
 
 票面的三个副作用（改权重、黑房退出生蜡烛、清 Goop）都拿到了真实双端读数，
-**其中两个半在客机侧成立**。九个窗口之后，「客机清到 0」这一条有了产品侧读数：
-主机宣告「本房无 Goop」后，客机的清单清扫扫了 6624 个键、移除 6624 格，
-**同一行里 map 仍剩 1262**，产品自己把这次终端校验失败记成 `dropped=1` 且不再重试（4.8）。
-这已经是一条可以指向产品的读数，但它证明的是「清扫没达成终端状态」，
-**还没有分开「遍历中被改写」与「扫完后本地重生成」**——本轮不据此关闭本票。
+**其中两个半在客机侧成立**。九个窗口之后，「客机清到 0」这一条仍然未成立：
+窗口 9 第一次读到清扫计数（`msk=6624 msr=6624`）与终端残留（`cells=1262`）并存，
+但两者不是同一量具、同一范围，也没有时间绑定，**不能据此判产品缺陷**（4.8）。
+残留成因仍停在「未定」——本轮不据此关闭本票。
 
 ### 7.2 本文读数核验（写完文档之后，抓出我五处写错）
 

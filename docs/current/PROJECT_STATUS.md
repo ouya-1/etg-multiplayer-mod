@@ -19,7 +19,7 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10关闭（用户确认）**。九项迁移15–109ms，0xD4配39/39、max78ms。#213无形态控制器，EnemyForm仅六具名控制器、末尾false无通配；新变形actor有保护位 | 仅本票清单，不代全战斗；碎片#370，其余#13/#14。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 实时票面**6/6、closed**；骨屑、原声、ambient与黑化部件有限验收保留，排气可见性复算不新增勾选 | 旧FAIL/BLOCKED及未做像素边界不洗绿；[六项](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 实时票面**8/33、open**，并入子票不算验收；PR641五候选整合/208仅离线，PR644场景/214与PR645宇宙材质/212各独立未合，不混装 | #119的快照清扫与终端残留未绑定同一次claim，90eb1f90已更正；#93/#95及Past/Lich仍按实时票面。旧`i91k`失败不代新整族通过 |
+| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**；PR641五候选统一208、World派发链两行均保；compile-only/五离线套件/角标42/42/生命周期144/变异22/25预期红仅有限，均+0。PR644场景214、PR645材质212独立未合 | 缺sync_audit/bin两项BLOCKED，companion_admission/S2在main同样FAIL，不混装；[整合记录](issue332-five-candidate-integration-20261107.md)。#119计数归因已更正；旧i91k/#91/#77有限边界保留，不代全族 |
 
 上表按各票自身状态，精简不新增验收。#21/#389暂缓；#368有限收口不含#182/#194。#194为1/2，0xC6原生窗sent40/rx24，父票移交不是覆盖声明。#182为2/2关闭，两端LateUpdate独立确认；粒子散布约2.7倍、80.6%残差未归因，未见可见画错，保UNCOVERED。
 

@@ -455,13 +455,25 @@
       ]
     },
     "findings": {
-      "sweepRanOnWholeMap": true,
-      "sweepCountUnit": "msk/msr 等于清扫开始时该 manager 的键数(6624)，不是扫掉的新增量",
-      "mapNotEmptyAfterSweep": true,
-      "terminalVerifyDropped": true,
-      "terminalVerifySource": "src/EtgMultiplayerGoopBaseline.cs:2636-2637  if (map == null || map.Count != 0) clientGoopBaselineInstallDropped++;",
-      "residualDefinition": "EternalBlackFire(=蜡烛) 1262 格，cells=1262/A8580B54 全为该定义",
-      "noNewClaimAfterSweep": "eqm 停在 52，msr 停在 6624，此后不再增长"
+      "sweepCountersObserved": {
+        "msk": 6624,
+        "msr": 6624,
+        "eqm": 52,
+        "cellsSameRow": 1262
+      },
+      "sweepCountersSource": "B/player.log（BepInEx 日志），非 realplay.log；该文件无时间戳无帧号",
+      "s3_residualNeverRescanned": {
+        "verdict": "CONFIRMED",
+        "evidence": "realplay.log 客机 141.95s 起 36 秒恒 room=1262;candle=1262;max=6624；goopBaselineManifestSweepRemoved 全文件只在 :2366 清零、:2627 累加、:3301 打印，值停在 6624 且 eqm 停在 52 ⇒ 此后无新 BeginCommit"
+      },
+      "s1_sameClaimBinding": {
+        "verdict": "UNVERIFIABLE",
+        "why": "msk/msr 与 baseline 7 只是同一行相邻；计数器每 claim 清零、跨 tick 累加，不能反推是同一次。且清扫遍历 definition 的 manager 全集（GoopBaselineManifestSweepNextManager :2652-2672），cells=1262 是本房间半径内读数，范围不同"
+      },
+      "s2_baseline7DropIsInstallDrop": {
+        "verdict": "REFUTED(my earlier claim)",
+        "why": "baseline 7 not installed 的 dropped=1 是安装期 drop（同行 expected=0 seen=0 written=0，本来无内容可装），不是清扫终端校验 map.Count!=0 那条失败记录"
+      }
     },
     "utcAlignment": {
       "method": "逐端用 MUSIC-TRACE utc= 与本地秒求 t0，两端口径不同须先归一再比较",
@@ -471,9 +483,35 @@
       "correction": "先前用本地秒直接比较得出「客机下降早于主机清理约 11 s」，该结论已作废；对齐后客机的两次下降发生在主机 modifierGone(UTC≈16:50:19.7) 之后约 1–2 s，属于对主机清理的响应"
     },
     "notEstablished": [
-      "不能区分「清扫遍历键期间 map 被改写」与「扫完之后本地重新生成了 1262」——缺 GoopNativeCollectCells 取键时刻与 1262 格写入时刻的先后读数",
+      "msk/msr 与 cells= 不是同一量具、同一范围（manager 全集 vs 房间半径），且 player.log 无帧号，不能绑定成『同一次清扫内扫了 6624 仍剩 1262』",
+      "不能区分「清扫遍历键期间 map 被改写」与「扫完之后本地重新生成 1262」",
       "没有像素验收",
       "只跑 Motion 档"
-    ]
+    ],
+    "verification": {
+      "kind": "independent-static",
+      "agent": "wf-verifier (Opus 5.5, read-only)",
+      "date": "2026-11-07",
+      "assertions": [
+        {
+          "id": "S1",
+          "claim": "msk=6624/msr=6624 与 baseline 7 是同一次清扫",
+          "verdict": "unverifiable",
+          "note": "核验员只读 realplay.log（未读 player.log），但其『计数器口径不足以绑定 claim』的静态理由成立"
+        },
+        {
+          "id": "S2",
+          "claim": "清扫发生在 baseline 7 之后",
+          "verdict": "unverifiable",
+          "note": "核验员称 player.log 无 baseline 7 痕迹——它查的是 realplay.log；该行确在 player.log。但无时间戳，先后仍不可证"
+        },
+        {
+          "id": "S3",
+          "claim": "1262 格清扫后未被再扫",
+          "verdict": "confirmed",
+          "note": "计数器只有一个清零点，值停在 6624；realplay.log 36 秒恒定"
+        }
+      ]
+    }
   }
 }
