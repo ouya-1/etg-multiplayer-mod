@@ -49,14 +49,26 @@ namespace TableTests
     {
         public int instance, authoredId, flips;
         public bool IsFlipped;
+        public bool DelayMoveable;
+        public float MoveableDelay = 1f, moveableAt;
         public DungeonData.Direction DirectionFlipped;
         public Transform transform = new Transform();
         public Body specRigidbody = new Body();
         public int GetInstanceID() { return instance; }
         public void ForceSetFlipper(PlayerController player) { }
-        public void Flip(DungeonData.Direction direction) { flips++; IsFlipped = true; DirectionFlipped = direction; }
+        public void Flip(DungeonData.Direction direction)
+        {
+            flips++; IsFlipped = true; DirectionFlipped = direction;
+            if (DelayMoveable) moveableAt = Time.time + MoveableDelay;
+            else specRigidbody.CanBePushed = true;
+        }
+        public void CompleteMoveabilityModel()
+        {
+            if (DelayMoveable && IsFlipped && Time.time >= moveableAt)
+                specRigidbody.CanBePushed = true;
+        }
     }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime, time; }
     public class Peer { public int assignedSlot; public bool hasPos; public Vector3 netPos; }
     public partial class Product
     {
@@ -123,6 +135,48 @@ namespace TableTests
             Array.Copy(BitConverter.GetBytes(x), 0, data, 16, 4);
             Array.Copy(BitConverter.GetBytes(1f), 0, data, 20, 4);
             return data;
+        }
+        private static void MoveabilityTests()
+        {
+            Time.time = Time.unscaledTime = 0f;
+            FlippableCover immediate = Table(601);
+            Product immediateClient = New(true, immediate);
+            immediateClient.HandleTableFlip(Pose(601, 1, 5, 0));
+            Check(immediate.specRigidbody.CanBePushed, "normal native flip model remains immediately pushable");
+            FlippableCover delayed = Table(602);
+            delayed.DelayMoveable = true;
+            Product delayedClient = New(true, delayed);
+            delayedClient.HandleTableFlip(Pose(602, 1, 5, 0));
+            Check(delayed.flips == 1 && !delayed.specRigidbody.CanBePushed && delayed.moveableAt == 1f,
+                "coffin native delay model is not overridden by initial replay");
+            delayedClient.HandleTableFlip(Pose(602, 1, 8, 0));
+            Check(delayed.flips == 1 && delayed.transform.position.x == 5,
+                "duplicate pose does not replay flip or restart native wait");
+            Time.time = Time.unscaledTime = .5f;
+            delayedClient.HandleTableFlip(Pose(602, 2, 6, 0));
+            Check(delayed.transform.position.x == 6 && delayed.flips == 1 && delayed.moveableAt == 1f
+                && !delayed.specRigidbody.CanBePushed, "newer pose preserves in-progress native wait");
+            Time.time = Time.unscaledTime = .999f;
+            delayed.CompleteMoveabilityModel();
+            Check(!delayed.specRigidbody.CanBePushed, "native coroutine model waits until authored delay");
+            Time.time = Time.unscaledTime = 1f;
+            delayed.CompleteMoveabilityModel();
+            Check(delayed.specRigidbody.CanBePushed, "native coroutine model releases push at authored delay");
+            GameManager.Instance.PrimaryPlayer.CenterPosition = new Vector2(6.5f, 1);
+            delayed.transform.position = new Vector3(6.5f, 1, 0);
+            delayedClient.TickClientTablePush(1);
+            Check(delayedClient.sent.Count == 1 && BitConverter.ToSingle(delayedClient.sent[0], 16) == 6.5f,
+                "completed native wait retains ordinary push reporting");
+            Time.time = Time.unscaledTime = 5f;
+            FlippableCover late = Table(603);
+            late.DelayMoveable = true;
+            Product lateClient = New(true, late);
+            lateClient.HandleTableFlip(Pose(603, 9, 7, 0));
+            Check(late.flips == 1 && late.moveableAt == 6f && !late.specRigidbody.CanBePushed,
+                "late first pose still runs native flip model rather than inventing host time");
+            Time.time = Time.unscaledTime = 6f;
+            late.CompleteMoveabilityModel();
+            Check(late.specRigidbody.CanBePushed, "late first pose native model completes its one wait");
         }
         public static void Main()
         {
@@ -283,6 +337,7 @@ namespace TableTests
             GameManager.Instance.PrimaryPlayer.CenterPosition = new Vector2(90, 90);
             largeClient.TickClientTablePush(1);
             Check(largeClient.sent.Count == 1, "distant player still cannot report a large table");
+            MoveabilityTests();
             Console.WriteLine("TABLE_SYNC checks=" + checks + " failures=0 runtime=stubbed-not-real-play");
         }
     }
