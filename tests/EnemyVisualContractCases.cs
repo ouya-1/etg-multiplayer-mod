@@ -25,7 +25,7 @@ using System.Text;
 //                                      `sprite.renderer.enabled = state.visible;` (ApplyEnemyVisibility)
 //
 // The record addressing asserted here is the fixture's own decode helper
-// (EnemyVisualRuntimeTests.cs `EnemySnapshotFlags`: opcode 0x10, id at 8 + 16*i, flags at 14 + 16*i).
+// (EnemyVisualRuntimeTests.cs `EnemySnapshotFlags`: opcode 0x10, id at 8 + 20*i, flags at 14 + 20*i).
 //
 // The three bits are a WIRE layout: a receiver on the other build decodes them, so a swap is a
 // compatibility break and must red here rather than silently reshape what a teammate sees.
@@ -125,7 +125,7 @@ public static class EnemyVisualContractCases
             "flip, hittable and visible occupy three distinct bits");
         Check(ReservedMask == (FlipBit | HittableBit | VisibleBit | GunHiddenBit | HandHiddenBit),
             "the receiver's defined mask is exactly the five defined bits, so bits 0-4 inclusive (guard `(flags & ~mask) != 0`)");
-        Check(RecordSize == 16, "a snapshot record is 16 bytes (the fixture addresses 16-byte records)");
+        Check(RecordSize == 20, "a snapshot record is 20 bytes (the fixture addresses 20-byte records)");
         Check(FlagsOffset >= 0 && FlagsOffset + 1 <= RecordSize,
             "the flag byte sits inside the record");
         Check(SeqOffset >= 0 && SeqOffset + 4 <= RecordSize,
@@ -240,7 +240,7 @@ public static class EnemyVisualContractCases
     }
 
     // The fixture's own decode helper (EnemyVisualRuntimeTests.cs `EnemySnapshotFlags`) walks a
-    // batch packet as 16-byte records and reads the flag byte at record offset 6.  If the product
+    // batch packet as 20-byte records and reads the flag byte at record offset 6.  If the product
     // ever moves either offset, that helper would silently stop finding enemies - so the layout
     // the product writes is compared with the addressing the fixture uses.
     private static void FixtureRecordAddressing()
@@ -253,6 +253,7 @@ public static class EnemyVisualContractCases
         byte[] packet = new byte[headerLength + RecordSize * count];
         packet[4] = opcode;
         packet[6] = (byte)count;
+        packet[7] = 1;
         for (int i = 0; i < count; i++)
         {
             int record = headerLength + RecordSize * i;
@@ -266,7 +267,7 @@ public static class EnemyVisualContractCases
         bool ok = true;
         for (int i = 0; i < count; i++)
             if (FixtureSnapshotFlags(single, ids[i]) != flagValues[i]) ok = false;
-        Check(ok, "the fixture's 16-byte record addressing reads back exactly the flags the product writes");
+        Check(ok, "the fixture's 20-byte record addressing reads back exactly the flags the product writes");
         Check(FixtureSnapshotFlags(single, 4242) == -1,
             "an id that is not in the batch reads back as absent (the helper's -1 sentinel)");
     }
@@ -278,7 +279,7 @@ public static class EnemyVisualContractCases
         foreach (byte[] packet in packets)
             if (packet[4] == 0x10)
                 for (int i = 0; i < packet[6]; i++)
-                    if (BitConverter.ToUInt16(packet, 8 + 16 * i) == id) return packet[14 + 16 * i];
+                    if (BitConverter.ToUInt16(packet, 8 + 20 * i) == id) return packet[14 + 20 * i];
         return -1;
     }
 

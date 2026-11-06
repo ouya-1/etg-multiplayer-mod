@@ -44,7 +44,7 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 204），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 207），DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.204.0";
+        public const string PluginVersion = "0.207.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -65,9 +65,9 @@ namespace EtgMultiplayer
         private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
         private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
         private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
-        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 16B/enemy
+        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 20B/enemy
         //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
-        //   **shadowSprite u8（revision 68 起；255=无影子对象）** | seq u32 | pad u16
+        //   **shadowSprite u8（revision 68 起；255=无影子对象）** | seq u32 | height f32 | pad u16
         // Enemy-pose flags byte (one per record, at record offset 6).  Bits 0-2 were the
         // original three; bits 3-4 are the weapon-visibility pair and ride the same byte,
         // so this is not a layout change: an older sender never sets them, and an older
@@ -247,8 +247,8 @@ namespace EtgMultiplayer
         }
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
         // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
-        // payload target: 8 + 74*16 = 1192 bytes before the world envelope.
-        private const int EnemySnapshotRecordSize = 16;
+        // payload target: 8 + 57*20 = 1148 bytes before the world envelope.
+        private const int EnemySnapshotRecordSize = 20;
         // Derived from the wire budget, never hand-typed: 74 records were chosen when the
         // envelope was smaller, and 74 * 16 + 8 = 1192 had been over MaxInnerPayload (1164)
         // ever since - EnvelopeCodec.Write threw on every full chunk, which aborted the whole
@@ -837,6 +837,7 @@ namespace EtgMultiplayer
             public byte shadowSprite = 255;
             public bool hittable = true;
             public bool visible = true;
+            public float bodyHeight;
             public bool gone;
             public bool inactive;
             // Authority-side weapon visibility (enemy-pose flag bits 3-4, negative
@@ -898,6 +899,7 @@ namespace EtgMultiplayer
             // 影子的精灵（`MsgEnemySnap` 记录里原来那个"保留字节"，revision 67→68 起是
             // `ShadowObject.spriteId`）。255 = 权威端这一刻没有影子对象 ⇒ 接收端不动。
             public byte shadowSprite = 255;
+            public float height;
         }
 
         // Grow-only pool: the decode phase runs at 10Hz per entity and must not
@@ -2807,6 +2809,7 @@ namespace EtgMultiplayer
             EnemyState st = new EnemyState();
             st.actor = go.GetComponent<AIActor>();
             if (st.actor == null) st.actor = go.GetComponentInChildren<AIActor>(true);
+            st.bodyHeight = st.actor.sprite != null ? st.actor.sprite.HeightOffGround : 0f;
             st.guid = guid;
             st.floor = myFloor;
             st.hittable = !sessionStarted;
@@ -2836,6 +2839,7 @@ namespace EtgMultiplayer
                 st.clipIndex = pose.clip;
                 st.frameIndex = pose.frame;
                 st.shadowSprite = pose.shadowSprite;
+                st.bodyHeight = pose.height;
                 st.hittable = pose.hittable;
                 st.visible = pose.visible;
                 st.gone = pose.gone;
@@ -3065,6 +3069,7 @@ namespace EtgMultiplayer
             // Native OnEnable can hide unawakened prefabs; replicas do not run the wake-up AI.
             sprite.enabled = true;
             sprite.renderer.enabled = state.visible;
+            sprite.HeightOffGround = state.bodyHeight;
             sprite.UpdateZDepth();
         }
 
@@ -3877,6 +3882,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
             pkt[4] = MsgEnemySnap;
             pkt[6] = (byte)n;
+            pkt[7] = ProtocolRevision;
             snapChunksSent++;
             int off = 8;
             for (int i = 0; i < n; i++)
@@ -3946,6 +3952,7 @@ namespace EtgMultiplayer
                 }
                 catch { }
                 pkt[off + 9] = shadowSprite;
+                Array.Copy(BitConverter.GetBytes(a.sprite != null ? a.sprite.HeightOffGround : 0f), 0, pkt, off + 14, 4);
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;
                 Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, pkt, off + 10, 4);
@@ -4013,6 +4020,9 @@ namespace EtgMultiplayer
                 s.clip = data[off + 7];
                 s.frame = data[off + 8];
                 s.shadowSprite = data[off + 9];
+                float height = BitConverter.ToSingle(data, off + 14);
+                if (float.IsNaN(height) || float.IsInfinity(height)) { invalid++; continue; }
+                s.height = height;
                 decoded++;
             }
             if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
@@ -4056,6 +4066,7 @@ namespace EtgMultiplayer
                         pose.clip = s.clip;
                         pose.frame = s.frame;
                         pose.shadowSprite = s.shadowSprite;
+                        pose.height = s.height;
                         pose.hittable = s.hittable;
                         pose.visible = s.visible;
                         pose.gone = s.gone;
@@ -4093,6 +4104,7 @@ namespace EtgMultiplayer
                 st.clipIndex = s.clip;
                 st.frameIndex = s.frame;
                 st.shadowSprite = s.shadowSprite;
+                st.bodyHeight = s.height;
                 st.hittable = s.hittable;
                 st.visible = s.visible;
                 st.gone = s.gone;
@@ -6534,8 +6546,9 @@ namespace EtgMultiplayer
             switch (data[4])
             {
                 case MsgEnemySnap:
-                    return data.Length >= 8 + EnemySnapshotRecordSize * data[6]
-                        && data[6] <= EnemySnapshotChunkSize;
+                    return data[7] == ProtocolRevision
+                        && data[6] <= EnemySnapshotChunkSize
+                        && data.Length == 8 + EnemySnapshotRecordSize * data[6];
                 case MsgEnemyRemove:
                     // Exact length: a legacy 2B-per-entry reply must be
                     // rejected outright instead of being half-decoded.
