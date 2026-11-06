@@ -47,6 +47,9 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
             CheckCreation(seamlessState, "Dungeonator.Dungeon", "RuntimeDuplicateChunk",
                 "IntVector2,IntVector2,System.Int32,Dungeonator.RoomHandler,System.Boolean",
                 1, "seamless transition invokes one RuntimeDuplicateChunk creation");
+            CheckRewardObjectBindings(drill);
+            CheckMoveObjectMethod(drill);
+            CheckTransitionLifecycle(seamlessState, fallbackState);
 
             MethodDefinition addRoom = NativeMethod("Dungeonator.Dungeon", "AddRuntimeRoom",
                 "PrototypeDungeonRoom,System.Action`1<Dungeonator.RoomHandler>,Dungeonator.DungeonData/LightGenerationStyle");
@@ -112,6 +115,126 @@ public static class PaydayDrillRoomRuntimeGeometryNativeIlTests
         int calls = moveNext.Body.Instructions.Count(i => i.OpCode == OpCodes.Callvirt
             && i.Operand is MethodReference && Matches((MethodReference)i.Operand, declaringType, name, parameters));
         Check(calls == expected, label + " (actual=" + calls + ")");
+    }
+
+    private static void CheckRewardObjectBindings(TypeDefinition drill)
+    {
+        FieldDefinition reward = drill.Fields.FirstOrDefault(f => f.Name == "c_rewardRoomObjects");
+        Check(reward != null && reward.FieldType.FullName == "System.String[]",
+            "native reward-room binding is a string array");
+        MethodDefinition constructor = drill.Methods.FirstOrDefault(m => m.IsConstructor
+            && !m.IsStatic && m.HasBody);
+        int dais = constructor == null ? 0 : constructor.Body.Instructions.Count(i =>
+            i.OpCode == OpCodes.Ldstr && Equals(i.Operand, "Gungeon_Treasure_Dais(Clone)"));
+        int godRay = constructor == null ? 0 : constructor.Body.Instructions.Count(i =>
+            i.OpCode == OpCodes.Ldstr && Equals(i.Operand, "GodRay_Placeable(Clone)"));
+        Check(constructor != null && dais == 1 && godRay == 1,
+            "native reward-room field binds the original Dais and GodRay names");
+    }
+
+    private static void CheckMoveObjectMethod(TypeDefinition drill)
+    {
+        MethodDefinition[] matches = drill.Methods.Where(m => m.Name == "MoveObjectBetweenRooms"
+            && m.HasBody).ToArray();
+        Check(matches.Length == 1 && matches[0].IsPrivate
+            && Parameters(matches[0]) == "UnityEngine.Transform,Dungeonator.RoomHandler,Dungeonator.RoomHandler",
+            "native MoveObjectBetweenRooms is the one private Transform/room/room method");
+    }
+
+    private static void CheckTransitionLifecycle(TypeDefinition seamless, TypeDefinition fallback)
+    {
+        MethodDefinition seamlessMove = MoveNext(seamless);
+        MethodDefinition fallbackMove = MoveNext(fallback);
+        int seamlessMoves = CountNamedCalls(seamlessMove, DrillTypeName, "MoveObjectBetweenRooms");
+        Check(seamlessMoves == 4,
+            "seamless native MoveNext moves Dais/GodRay/chest out and back (actual=" + seamlessMoves + ")");
+
+        int seamlessCreate = FindCall(seamlessMove, "Dungeonator.Dungeon", "RuntimeDuplicateChunk",
+            "IntVector2,IntVector2,System.Int32,Dungeonator.RoomHandler,System.Boolean");
+        int seamlessDeregister = FindNamedCall(seamlessMove, "Dungeonator.RoomHandler",
+            "DeregisterInteractable");
+        int seamlessForceUnlock = FindNamedCall(seamlessMove, "Chest", "ForceUnlock");
+        int seamlessRegister = FindNamedCall(seamlessMove, "Dungeonator.RoomHandler",
+            "RegisterInteractable");
+        int seamlessLastMove = LastNamedCall(seamlessMove, DrillTypeName, "MoveObjectBetweenRooms");
+        Check(seamlessCreate >= 0 && seamlessDeregister >= 0
+            && seamlessDeregister < seamlessCreate,
+            "seamless native source deregistration precedes room creation");
+        Check(seamlessForceUnlock > seamlessCreate,
+            "seamless native ForceUnlock follows room creation");
+        Check(seamlessLastMove >= 0 && seamlessRegister > seamlessLastMove,
+            "seamless native source registration follows the final return move");
+
+        int fallbackCreate = FindCall(fallbackMove, "Dungeonator.Dungeon", "AddRuntimeRoom",
+            "PrototypeDungeonRoom,System.Action`1<Dungeonator.RoomHandler>,Dungeonator.DungeonData/LightGenerationStyle");
+        int fallbackDeregister = FindNamedCall(fallbackMove, "Dungeonator.RoomHandler",
+            "DeregisterInteractable");
+        int fallbackForceUnlock = FindNamedCall(fallbackMove, "Chest", "ForceUnlock");
+        int fallbackRegister = FindNamedCall(fallbackMove, "Dungeonator.RoomHandler",
+            "RegisterInteractable");
+        Check(fallbackCreate >= 0 && fallbackDeregister >= 0
+            && fallbackDeregister < fallbackCreate,
+            "fallback native source deregistration precedes room creation");
+        Check(fallbackForceUnlock > fallbackCreate,
+            "fallback native ForceUnlock follows room creation");
+        Check(fallbackRegister > fallbackCreate,
+            "fallback native source registration is part of completion");
+    }
+
+    private static MethodDefinition MoveNext(TypeDefinition state)
+    {
+        if (state == null) return null;
+        MethodDefinition method = state.Methods.FirstOrDefault(m => m.Name == "MoveNext" && m.HasBody);
+        Check(method != null, state.Name + " native MoveNext exists");
+        return method;
+    }
+
+    private static int CountNamedCalls(MethodDefinition method, string declaringType, string name)
+    {
+        if (method == null) return 0;
+        return method.Body.Instructions.Count(i => i.Operand is MethodReference
+            && ((MethodReference)i.Operand).DeclaringType.FullName == declaringType
+            && ((MethodReference)i.Operand).Name == name);
+    }
+
+    private static int FindNamedCall(MethodDefinition method, string declaringType, string name)
+    {
+        if (method == null) return -1;
+        for (int i = 0; i < method.Body.Instructions.Count; i++)
+        {
+            Instruction instruction = method.Body.Instructions[i];
+            if (instruction.Operand is MethodReference
+                && ((MethodReference)instruction.Operand).DeclaringType.FullName == declaringType
+                && ((MethodReference)instruction.Operand).Name == name) return i;
+        }
+        return -1;
+    }
+
+    private static int LastNamedCall(MethodDefinition method, string declaringType, string name)
+    {
+        if (method == null) return -1;
+        int found = -1;
+        for (int i = 0; i < method.Body.Instructions.Count; i++)
+        {
+            Instruction instruction = method.Body.Instructions[i];
+            if (instruction.Operand is MethodReference
+                && ((MethodReference)instruction.Operand).DeclaringType.FullName == declaringType
+                && ((MethodReference)instruction.Operand).Name == name) found = i;
+        }
+        return found;
+    }
+
+    private static int FindCall(MethodDefinition method, string declaringType, string name, string parameters)
+    {
+        if (method == null) return -1;
+        for (int i = 0; i < method.Body.Instructions.Count; i++)
+        {
+            Instruction instruction = method.Body.Instructions[i];
+            if (instruction.Operand is MethodReference
+                && Matches((MethodReference)instruction.Operand, declaringType, name, parameters))
+                return i;
+        }
+        return -1;
     }
 
     private static MethodDefinition NativeMethod(string declaringType, string name, string parameters)

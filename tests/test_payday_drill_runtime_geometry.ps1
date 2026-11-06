@@ -2,7 +2,7 @@ param(
     [string]$SourceDirectory = '',
     [string]$NativeAssembly = '',
     [string]$CecilAssembly = '',
-    [ValidateSet('none', 'drop-origin', 'drop-step-order')]
+    [ValidateSet('none', 'drop-origin', 'drop-step-order', 'drop-chest-return', 'drop-chest-id')]
     [string]$Mutation = 'none',
     [switch]$CompileOnly,
     [switch]$MetadataOnly
@@ -105,9 +105,15 @@ function Apply-SourceMutation([string]$sourcePath) {
     if ($Mutation -eq 'drop-origin') {
         $old = 'creation.HasValue ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
         $new = 'false ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
-    } else {
+    } elseif ($Mutation -eq 'drop-step-order') {
         $old = 'pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)'
         $new = 'pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 2, out value)'
+    } elseif ($Mutation -eq 'drop-chest-return') {
+        $old = 'if (inTarget != wasInTarget)'
+        $new = 'if (inTarget)'
+    } else {
+        $old = 'if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == value.ChestId)'
+        $new = 'if (candidate != null)'
     }
     $text = [IO.File]::ReadAllText($sourcePath)
     $matches = ([regex]::Matches($text, [regex]::Escape($old))).Count
@@ -248,7 +254,8 @@ try {
             } else {
                 $assertionFailures = @($runtimeOutput | Where-Object { $_ -match '^FAIL ' -and $_ -notmatch '^FAIL unexpected exception:' })
                 $unexpectedFailures = @($runtimeOutput | Where-Object { $_ -match '^FAIL unexpected exception:' })
-                $result.mutationKilled = $result.runtimeExit -eq 1 -and $assertionFailures.Count -gt 0 -and $unexpectedFailures.Count -eq 0
+                $result.mutationKilled = $result.runtimeCompileExit -eq 0 -and $result.runtimeExit -eq 1 `
+                    -and $assertionFailures.Count -gt 0 -and $unexpectedFailures.Count -eq 0
                 $result.mutationFailures = $assertionFailures
                 if (!$result.mutationKilled) { throw "Mutation survived: $Mutation" }
             }

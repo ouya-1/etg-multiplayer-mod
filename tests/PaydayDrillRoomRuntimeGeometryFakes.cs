@@ -5,6 +5,175 @@ using System.Reflection;
 using System.Reflection.Emit;
 using Dungeonator;
 
+namespace UnityEngine
+{
+    public struct Vector3
+    {
+        public float x;
+        public float y;
+        public float z;
+        public Dungeonator.RoomHandler AbsoluteRoom;
+
+        public Vector3(float x, float y, float z)
+        {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            AbsoluteRoom = null;
+        }
+
+        public Vector3(float x, float y, float z, Dungeonator.RoomHandler room)
+        {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            AbsoluteRoom = room;
+        }
+
+        public Dungeonator.RoomHandler GetAbsoluteRoom() { return AbsoluteRoom; }
+
+        public static bool operator ==(Vector3 left, Vector3 right)
+        {
+            return left.x == right.x && left.y == right.y && left.z == right.z;
+        }
+
+        public static bool operator !=(Vector3 left, Vector3 right) { return !(left == right); }
+
+        public override bool Equals(object value)
+        {
+            return value is Vector3 && this == (Vector3)value;
+        }
+
+        public override int GetHashCode()
+        {
+            return x.GetHashCode() ^ y.GetHashCode() ^ z.GetHashCode();
+        }
+    }
+
+    public sealed class Transform
+    {
+        private Vector3 currentPosition;
+        private readonly List<Transform> children = new List<Transform>();
+
+        public string name;
+        public Transform parent;
+
+        public Vector3 position
+        {
+            get { return currentPosition; }
+            set { currentPosition = value; }
+        }
+
+        public Transform Find(string childName)
+        {
+            foreach (Transform child in children)
+                if (child.name == childName) return child;
+            return null;
+        }
+
+        public void AddChild(Transform child)
+        {
+            child.parent = this;
+            children.Add(child);
+        }
+    }
+
+    public class Component
+    {
+        public Transform transform = new Transform();
+        public int Identity;
+    }
+}
+
+namespace Dungeonator
+{
+    public interface IPlayerInteractable
+    {
+        void OnExitRange();
+    }
+
+    public static class PathBlocker
+    {
+        public static int Calls;
+        public static SpeculativeRigidbody LastRigidbody;
+        public static bool LastBlockGoopsToo;
+
+        public static void BlockRigidbody(SpeculativeRigidbody body, bool blockGoopsToo)
+        {
+            Calls++;
+            LastRigidbody = body;
+            LastBlockGoopsToo = blockGoopsToo;
+        }
+
+        public static void Reset()
+        {
+            Calls = 0;
+            LastRigidbody = null;
+            LastBlockGoopsToo = false;
+        }
+    }
+}
+
+public sealed class MajorBreakable
+{
+    public bool TemporarilyInvulnerable;
+}
+
+public sealed class SpeculativeRigidbody
+{
+    public int ReinitializeCalls;
+    public void Reinitialize() { ReinitializeCalls++; }
+}
+
+public sealed class tk2dBaseSprite
+{
+    public int UpdateZDepthCalls;
+    public void UpdateZDepth() { UpdateZDepthCalls++; }
+}
+
+public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractable
+{
+    private bool isLocked;
+
+    public bool PreventFuse;
+    public int ForceUnlockCalls;
+    public int ForceKillFuseCalls;
+    public int OpenCalls;
+    public int DoEffectCalls;
+    public int OnExitRangeCalls;
+    public int LockVisualChanges;
+    public MajorBreakable majorBreakable = new MajorBreakable();
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
+
+    public bool IsLocked
+    {
+        get { return isLocked; }
+        set
+        {
+            if (isLocked == value) return;
+            isLocked = value;
+            LockVisualChanges++;
+        }
+    }
+
+    public void ForceUnlock()
+    {
+        ForceUnlockCalls++;
+        IsLocked = false;
+    }
+
+    public void ForceKillFuse() { ForceKillFuseCalls++; }
+    public void Open() { OpenCalls++; }
+    public void DoEffect() { DoEffectCalls++; }
+    public void OnExitRange() { OnExitRangeCalls++; }
+}
+
+public static class StaticReferenceManager
+{
+    public static readonly List<Chest> AllChests = new List<Chest>();
+}
+
 namespace Pathfinding
 {
     public sealed class Pathfinder
@@ -83,6 +252,18 @@ namespace HarmonyLib
             }
             if (found == null) throw new MissingMethodException(type.FullName, ".ctor");
             return found;
+        }
+
+        public static FieldInfo Field(Type type, string name)
+        {
+            for (Type current = type; current != null; current = current.BaseType)
+            {
+                FieldInfo field = current.GetField(name, BindingFlags.DeclaredOnly
+                    | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+                    | BindingFlags.Static);
+                if (field != null) return field;
+            }
+            throw new MissingFieldException(type.FullName, name);
         }
 
         private static bool Same(ParameterInfo[] actual, Type[] expected)
@@ -167,11 +348,36 @@ namespace Dungeonator
 
     public sealed class RoomHandler
     {
+        private readonly HashSet<IPlayerInteractable> interactableObjects =
+            new HashSet<IPlayerInteractable>();
+
         public CellArea area = new CellArea();
         public bool CompletelyPreventLeaving;
+        public UnityEngine.Transform hierarchyParent = new UnityEngine.Transform();
         public readonly List<IntVector2> Cells = new List<IntVector2>();
         public readonly List<IntVector2> CellsWithoutExits = new List<IntVector2>();
         public readonly HashSet<IntVector2> RawCells = new HashSet<IntVector2>();
+        public int RegisterCalls;
+        public int DeregisterCalls;
+        public int OnExitRangeCalls;
+
+        public void RegisterInteractable(IPlayerInteractable value)
+        {
+            if (interactableObjects.Add(value)) RegisterCalls++;
+        }
+
+        public void DeregisterInteractable(IPlayerInteractable value)
+        {
+            if (!interactableObjects.Remove(value)) return;
+            DeregisterCalls++;
+            OnExitRangeCalls++;
+            value.OnExitRange();
+        }
+
+        public bool IsRegistered(IPlayerInteractable value)
+        {
+            return interactableObjects.Contains(value);
+        }
     }
 
     public sealed class DungeonData
@@ -283,16 +489,24 @@ namespace Dungeonator
     }
 }
 
-public sealed class Chest
+public sealed class MoveObjectCall
 {
+    public UnityEngine.Transform Object;
+    public Dungeonator.RoomHandler From;
+    public Dungeonator.RoomHandler To;
 }
 
 public class PaydayDrillItem
 {
+    private readonly string[] c_rewardRoomObjects = new string[] {
+        "Gungeon_Treasure_Dais(Clone)", "GodRay_Placeable(Clone)"
+    };
+
     public int ExpandCalls;
     public int ShrinkCalls;
     public int PresentationRandomCalls;
     public int EnemyWaveCalls;
+    public readonly List<MoveObjectCall> MoveObjectCalls = new List<MoveObjectCall>();
 
     public PrototypeDungeonRoom GenericFallbackCombatRoom
     {
@@ -307,6 +521,12 @@ public class PaydayDrillItem
     protected IEnumerator HandleSeamlessTransitionToCombatRoom(RoomHandler sourceRoom, Chest sourceChest)
     {
         yield break;
+    }
+
+    private void MoveObjectBetweenRooms(UnityEngine.Transform foundObject,
+        RoomHandler fromRoom, RoomHandler toRoom)
+    {
+        MoveObjectCalls.Add(new MoveObjectCall { Object = foundObject, From = fromRoom, To = toRoom });
     }
 
     private void ExpandRoom(RoomHandler room)
@@ -348,11 +568,13 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        public const byte ProtocolRevision = 200;
+        public const byte ProtocolRevision = 204;
         public static readonly List<byte[]> Broadcasts = new List<byte[]>();
         public bool sessionStarted;
         public bool IsClient;
         public bool CheckpointLocalBlocked;
+
+        private const byte EnvironmentChest = 5;
 
         private void BroadcastWorldPacket(byte[] packet) { Broadcasts.Add(packet); }
 
@@ -361,5 +583,9 @@ namespace EtgMultiplayer
             return (origin.x << 16) ^ (origin.y & 0xffff);
         }
 
+        private static int EnvironmentId(byte environment, UnityEngine.Component component)
+        {
+            return component.Identity;
+        }
     }
 }
