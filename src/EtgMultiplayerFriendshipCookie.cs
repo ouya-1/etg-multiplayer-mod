@@ -47,7 +47,7 @@ namespace EtgMultiplayer
             int target = FindCookieTarget(origin, initiator);
             if (target < 0) return false;
             CoopLife life = GetCoopLife(target);
-            return CommitCoopRevival(target, life.deaths, initiator, hostFloorCounter, true);
+            return CommitCoopRevival(target, life.deaths, initiator, hostFloorCounter, CoopRevivalKind.FriendshipCookie);
         }
 
         public static IEnumerable<CodeInstruction> CookieRevivalTranspiler(IEnumerable<CodeInstruction> instructions)
