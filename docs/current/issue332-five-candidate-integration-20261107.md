@@ -77,6 +77,9 @@ BUILD-OK NOT-DEPLOYED
 | `tests/test_enemy_explosion_lifecycle.ps1` | `checks=144 cases=1 mutants=4` PASS |
 | `tests/EnemyVisualContractCases.cs`（手工等价执行，见下） | 主用例 25/25；变异对照 22/25（3 项按预期红） |
 | `tests/test_goop_cell_capture.ps1` | **BLOCKED**：依赖未入 git 的 `tools/sync_audit/bin/Debug/Microsoft.CodeAnalysis.dll` |
+| `tests/test_opcode_reachability.ps1` | **BLOCKED**：同一缺失 DLL |
+| `tests/test_companion_admission.ps1` | **FAIL（既有，非整合引入）**：见 3.2 |
+| `tests/test_s2_integration.ps1` | **FAIL（未定位）**：无 stdout/stderr、exit=1 |
 
 ### 3.1 `test_enemyvisual_contracts.ps1` 为什么手工跑
 
@@ -96,7 +99,19 @@ flip=1 hittable=2 visible=4 mask=31 recordSize=20 flagsOffset=6 seqOffset=10 gun
 
 **这不算该脚本通过**：脚本本身没跑，我跑的是它的等价步骤。记录在此供复核。
 
-### 3.2 编号之后 `0x10` 的兼容面
+### 3.2 `test_companion_admission.ps1` 的 FAIL 在 main 上同样存在
+
+该脚本自己切片生成 `Wiring.generated.cs` 并编译，报三处 CS1061
+（`EnemyState.lastPacket`、`AIActor.transform`、`EnemyState.net`）。原因是
+`tests/NativeCompanionAdmissionTests.cs:96` 里的 stub
+`private class EnemyState { public AIActor actor; public int floor; public string guid; public ushort wireId; }`
+缺少这三个成员——**该文件在本分支与 main 上逐字节相同**（两侧 `:96` 同文）。
+
+已在**未合并的 main** 上直接跑同一条脚本复现同一个失败
+（`build/companion-admission-20261107-021041-491`）。所以这是**既有缺陷，不是整合引入**，
+本分支不改它。
+
+### 3.3 编号之后 `0x10` 的兼容面
 
 `EnemyVisualContractCases` 明确要求记录长度为 20（#612 的布局），而 `0x10` 的
 `1/2/4` 三个位语义、`flagsOffset=6`、`seqOffset=10` 都未变。也就是说 #612 只加宽了记录，
