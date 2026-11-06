@@ -647,6 +647,7 @@ namespace EtgMultiplayer
 
         private void InstallEnvironmentHooks(Harmony harmony)
         {
+            InstallMirrorShatterHooks(harmony);
             InstallFireplaceHooks(harmony);
             InstallKickableHooks(harmony);
             InstallCrestStateHooks(harmony);
@@ -3515,6 +3516,7 @@ namespace EtgMultiplayer
 
         private void ClearEnvironmentState()
         {
+            mirrorShatters.Clear();
             ClearDoorLockState();
             ClearPressureDoorTerminals();
             ClearFireplaces();
