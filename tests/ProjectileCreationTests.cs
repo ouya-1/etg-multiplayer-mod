@@ -61,18 +61,25 @@ namespace UnityEngine
     {
         public Vector3 position, eulerAngles;
         public object parent;
+        public GameObject gameObject;
+        public readonly Dictionary<string, Transform> children = new Dictionary<string, Transform>();
         public Quaternion rotation { get { return new Quaternion { angles = eulerAngles }; } set { eulerAngles = value.angles; } }
+        public Transform Find(string name)
+        { Transform child; return children.TryGetValue(name, out child) ? child : null; }
     }
     public class MonoBehaviour { public bool enabled = true; }
     public sealed class GameObject
     {
         public bool activeInHierarchy = true;
+        public int layer;
+        public readonly Transform transform = new Transform();
         public Projectile projectile;
         public BraveBehaviour braveBehaviour;
         public readonly MonoBehaviour other = new MonoBehaviour();
         // A component the prefab ships *already disabled*: the mod never switches it on and
         // must leave it off when the object is parked.  Shipping state, not mod state.
         public readonly MonoBehaviour preDisabled = new MonoBehaviour { enabled = false };
+        public GameObject() { transform.gameObject = this; }
         public T GetComponent<T>() where T : class { return (projectile as T) ?? (braveBehaviour as T); }
         public T[] GetComponentsInChildren<T>(bool inactive) where T : class
         {
@@ -84,6 +91,19 @@ namespace UnityEngine
     {
         public static int destroyed;
         public static void Destroy(GameObject value) { if (!value.activeInHierarchy) return; value.activeInHierarchy = false; destroyed++; }
+    }
+    public static class LayerMask
+    {
+        public static int NameToLayer(string name)
+        { return name == "BG_Critical" ? 20 : name == "FG_Critical" ? 22 : 0; }
+    }
+    public static class GameObjectExtensions
+    {
+        public static void SetLayerRecursively(this GameObject value, int layer)
+        {
+            value.layer = layer;
+            foreach (Transform child in value.transform.children.Values) child.gameObject.SetLayerRecursively(layer);
+        }
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
@@ -323,8 +343,14 @@ public static class SpawnManager
     public static readonly List<GameObject> pooledObjects = new List<GameObject>();
     public static bool IsPooled(GameObject instance) { return pooledObjects.Contains(instance); }
     public static readonly List<GameObject> vfx = new List<GameObject>();
+    public static Func<GameObject, GameObject> vfxFactory;
     public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
-    { if (prefab != null) vfx.Add(prefab); return prefab; }
+    {
+        if (prefab == null) return null;
+        GameObject instance = vfxFactory == null ? prefab : vfxFactory(prefab);
+        if (instance != null) vfx.Add(instance);
+        return instance;
+    }
     public static readonly List<Projectile> unpooledCreated = new List<Projectile>();
     // #323: SpawnPool.Spawn broadcasts OnSpawned for every borrow
     // (decompiled/PathologicalGames/SpawnPool.cs:230,246).  Unity swallows a managed
