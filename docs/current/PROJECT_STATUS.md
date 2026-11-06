@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-06（#547候选）。开场读实时Gitea、fetch origin与差异。目标**全部玩家可见机制与效果同步**，尚未完成。
+更新：2026-11-06（#547）。开场读实时Gitea、fetch origin与差异。目标**全部玩家可见机制与效果同步**，尚未完成。
 
 ## 当前检查点与发行
 
@@ -31,7 +31,7 @@
 - #506 [draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)已同步/179/2/4，真实session IncrementStat后观察，E7/E8专用run事件不混猎杀/历史AddStats；48/0替身、18/0只读IL/PlanOnly/full及独立静态仅离线。
 - #504 draft PR530/180/2/4原22Boss旗、#505 child PR532/182/2/4本人枪龙三位已同步；52/17与73/20替身/只读IL/full仅离线，181撞号已避让不改旧结果。
 - #508 [draft PR535](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/535)已同步/183/2/4，base为PR528主题：E7明确20B/有限stat，不重放FloorCleared；97/0替身、22/0只读IL/full与独立静态仅离线。
-- #515 PR542/184/2/4 Key80与#543 PR546/185/2/4 Master永久94已主题同步，107/27与125/33替身/IL/full离线。#547基于PR546的186候选按生成记本人run、领取仅诊断，2/4（+1）、136/0替身/IL39/full离线已收，待安全draft。房级无伤/COMPLETION_TIME缺证；未验证，需实机并先备份存档。未用WINDOW/清理BLOCKED。
+- #515 PR542/184与#543 PR546/185均2/4已同步，107/27与125/33替身/IL/full离线。#547 [draft PR550](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/550)已同步/186/2/4，base PR546主题，生成记本人run/领取仅诊断；136/0替身/IL39/full离线。房级无伤/COMPLETION_TIME缺证；未验证，需实机并先备份存档。未用WINDOW/清理BLOCKED。
 
 ## 整体仍需验收
 

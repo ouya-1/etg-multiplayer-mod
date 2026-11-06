@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#547仅快进自有[draft PR546](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/546)父`6945a473`，186子候选只本人Master生成run，领取不重复，离线已收、待安全draft不合并。#492/512/494/504/505/506/508/515/543主题已同步，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#547仅快进自有[draft PR546](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/546)父`6945a473`，186本人Master生成run/领取不重复已交[draft PR550](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/550)，不合并。#492/512/494/504/505/506/508/515/543主题已同步，不从V47重做。
 
 ## 边界
 
@@ -124,7 +124,7 @@ S2按原票离线条件勾，2/4（本轮+1），八路径安全主题同步、c
 - 实际CLR136/0（父125+11）、csc/test0，完整E7/Protocol/Policy/ReliableStream+实际Count临时产品投影：host原生成一次/领取不二次，client未取即增/重复一次/第二真实event到5、非Master/历史/错binding/new run正负控。生成/player setter/运输/时钟/owner是替身；原Acq链只IL静读不冒CLR执行。只读Cecil39/0、csc/checker0，核stat→run→applied、94/Primary、Count无run写/保诊断/旧Acq收据、DoPickup无run/原>=5，独立静态有限S2接受。
 - 首次09:06:57 EtG2未执行，四TEMP未建，不当FAIL；HEAD误读已澄清。随后各fresh main0/EtG0：09:12:26.230 PlanOnly0/390源63PNG18引用；09:13:46.860 full0/0错误73既有警告、csc自然EXITED/drained；09:15:09.102 CLR136/0；09:15:17.720 Cecil39/0。实际新TEMP `etgm-547-p186-20261106-0906-plan-r1/full-r1/tests-r1/il-r1`，预定compile-r1没建，未搬移；Plan先行、唯一186私有候选，真实writer/Save禁执行。父185/其它已结束窗不重跑。
 
-当前2/4（本轮+1），仅S1/S2离线，九路径待安全主题提交/child draft；N1/N2、原生/真实平台/正常双端/继续/持久化未验证，需实机并先备份存档，尤其恢复快照/event先后缺证。未用WINDOW，N/T不适用。
+当前2/4（本轮+1），仅S1/S2离线，九路径安全主题同步、child draft PR550开放；N1/N2、原生/真实平台/正常双端/继续/持久化未验证，需实机并先备份存档，尤其恢复快照/event先后缺证。未用WINDOW，N/T不适用。
 
 ## 交付与清理
 
@@ -138,4 +138,4 @@ Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果�
 
 #543四新根08:20:17只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一185当前候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但旧保护拒绝不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/档配置/codegraph，判定不放宽。08:24:29更新摘要、08:30:19暂存/08:30:45提交各fresh main0/EtG0，八路径312c1812通过index/commit安全检查。EtG占用时仅只读/Issue，08:42:00空闲才主题推送、远端tip一致；08:42:34开放child draft PR546、base PR542主题、回读八路径/open/draft/未合并。两摘要补链接另作安全主题提交。
 
-#547实际四根09:17:23只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一186候选/最小结果，Plan/full scratch现役已清。CLR EXE/四工具DLL/Count产品投影/IL EXE/Cecil可退役但旧保护不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/档配置/codegraph，判定不放宽。09:17–09:20 EtG2只读/Issue，09:21:47空闲后更新两摘要，未重跑验证。
+#547实际四根09:17:23只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一186候选/最小结果，Plan/full scratch现役已清。CLR EXE/四工具DLL/Count产品投影/IL EXE/Cecil可退役但旧保护不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不動插件/资源/档配置/codegraph，判定不放宽。09:21:47摘要、09:22:32暂存/09:22:57提交/09:23:13主题推送各fresh main0/EtG0，九路径040cddb5通过index/待推安全检查，远端tip一致。EtG占用只读/Issue，09:29:21空闲开放child draft PR550、base PR546主题，回读九路径/open/draft/未合并。两摘要补链接另作安全主题提交，未重跑验证。
