@@ -71,4 +71,8 @@ Cecil复核实际状态机 `<CoopResurrectInternal>c__Iterator2.MoveNext` 366 IL
 
 Pascal先报“缺life/vitals默认down”与实际TryGet&&flag不符，不按误报加guard；后复核真实楼层/退会取消、slot释放删除life、原空TransitionToGhostUI与HUD定向，最小方案在限定类型后S1有限STATIC接受，不新增epoch/fallback。静态不代运行。
 
-本轮新API根 `%TEMP%\etgm-cookie-api-714ea1158b76481e9be9e5c9b7303b86`仍为本轮请求输入，未清。所有旧BLOCKED不重试、不拆项、不换入口；不触local/正式插件/游戏资源/存档/配置/.codegraph。仅保最小轻量证据，不统计回收量。自有etgm-548-tests草稿树已核绝对路径、owner/祖先/子树reparse及实际消费者，删除两自有未采用测试后正常worktree remove，实核不存在。主线未采纳误跑草稿，源码/测试/证据都在正式PR553。自有audit树在最终文档推送及head核对后正常remove，不以主题同步冒称合main；当前main仍cb449b38。
+本轮自有etgm-548-tests与etgm-548-audit已核绝对路径、owner/祖先/子树reparse及实际消费者后正常worktree remove，实核不存在；未采用草稿不作验证，正式源码/测试均在PR553。main仍cb449b38，主题同步不冒称合main。
+
+API根 `%TEMP%\etgm-cookie-api-714ea1158b76481e9be9e5c9b7303b86` 的本轮一次清理在CreateProcess前被策略拒，命令内路径/owner/消费者检查也未运行；保持BLOCKED、不拆项/换入口/续删。六JSON是已交请求草稿、不含凭据；独立final-cleanup JSON仍为最后票面修订输入，不声称已清。新建仅文档的etgm-548-docs稀疏树补记该实际阻断，不运行任何旧测试；推文档并核head后正常remove。
+
+所有旧BLOCKED不重试；不触local/正式插件/游戏资源/存档/配置/.codegraph。仅保最小轻量证据，不统计回收量、没有后台上传/同步保证。
