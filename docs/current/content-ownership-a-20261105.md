@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#543仅快进自有[draft PR542](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/542)父`caf4eb6d`，185子候选只Master永久stat94，离线已收、待安全draft，不合并PR。#492/512/494/504/505/506/508/515主题已同步，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#543仅快进自有[draft PR542](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/542)父`caf4eb6d`，185子候选只Master永久stat94，已交[draft PR546](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/546)，不合并PR。#492/512/494/504/505/506/508/515主题已同步，不从V47重做。
 
 ## 边界
 
@@ -113,7 +113,7 @@ S2按原票离线条件勾，2/4（本轮+1），八路径安全主题同步、c
 - 完整产品/Protocol/Policy/ReliableStream+真实Harmony只patch显式GSM/FakeMaster/FakeKey/FakeEnemy/FakeFloor，125 CLR覆盖六原门/生成与假领取/本人旧数/两writer/重传/历史/相邻Key&Enemy，原世界与运输/时钟/owner均替身。08:14:58空闲只修未执行IL的UnityEngine.GameObject及泛型Chest/Pedestal，不造旧失败。
 - 新TEMP `etgm-543-p185-20261106-0815-tests-r1/plan-r1/compile-r1/il-r1` 各独占；实际各阶段fresh main0/EtG0：08:16:31 CLR125/0、csc/test0；08:16:37 PlanOnly0/390源63PNG18引用；08:17:57 full0/0错误73既有警告/csc自然EXITED/drained；08:19:20只读Cecil33/0、csc/checker0，原enum94/1f/资格三字段/路线与组件/stat→run→Spawn→HasGiven、client不重放Room/run/Pickup已核。IL仅test.log/空compile.log，未补造result.json；独立静态接受有限S2。父184及其它已结束窗不重跑，真实writer/Save禁执行。
 
-当前2/4（本轮+1），只S1/S2离线，八路径待安全主题提交/child draft；N1/N2、原生无伤生成/正常双端/正常退出恢复/持久化未验证，需实机并先备份存档。未用WINDOW，N/T不适用。
+当前2/4（本轮+1），只S1/S2离线，八路径安全主题同步、child draft PR546开放；N1/N2、原生无伤生成/正常双端/正常退出恢复/持久化未验证，需实机并先备份存档。未用WINDOW，N/T不适用。
 
 ## 交付与清理
 
@@ -125,4 +125,4 @@ Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果�
 
 #515新四根07:46:09只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一184私有候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但旧TEMP保护拒绝不换法续删，worktree历史local旧ApprovePlanSha256门BLOCKED不remove绕过。07:46–07:58 EtG2仅只读/Issue；08:03:04新空闲门后只更新两摘要，不重跑已结束验证，不改功能判定。
 
-#543四新根08:20:17只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一185当前候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但旧保护拒绝不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/档配置/codegraph，判定不放宽。08:19–08:23 EtG占用只读/Issue，08:24:29空闲后更新两摘要，待安全主题交付。
+#543四新根08:20:17只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一185当前候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但旧保护拒绝不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/档配置/codegraph，判定不放宽。08:24:29更新摘要、08:30:19暂存/08:30:45提交各fresh main0/EtG0，八路径312c1812通过index/commit安全检查。EtG占用时仅只读/Issue，08:42:00空闲才主题推送、远端tip一致；08:42:34开放child draft PR546、base PR542主题、回读八路径/open/draft/未合并。两摘要补链接另作安全主题提交。
