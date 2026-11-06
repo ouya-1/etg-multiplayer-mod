@@ -535,6 +535,8 @@ public sealed partial class RealPlayProbe
             + " afterClear=" + ChallengeHighPriestInt(challengeHighPriestGoopAfterClear)
             + " candleCells=" + ChallengeHighPriestInt(challengeHighPriestGoopCandleCells)
             + " localRejects=" + ChallengeHighPriestInt(ChallengeHighPriestLocalGoopRejects())
+            + " sweepRemoved=" + ChallengeHighPriestGoopSweepRemoved().ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " removedAccepted=" + ChallengeHighPriestGoopRemovedAccepted().ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " now=" + ChallengeHighPriestInt(ChallengeHighPriestGoopInRoom(challengeHighPriestRoom));
         BossFixtureLogBoth("CHP-SUMMARY role=" + role + " modeBefore=" + ChallengeHighPriestInt(challengeHighPriestModeValueBefore)
             + " modeAfter=" + ChallengeHighPriestInt(challengeHighPriestModeValueAfter)
@@ -610,6 +612,23 @@ public sealed partial class RealPlayProbe
     private int ChallengeHighPriestLocalGoopRejects()
     {
         try { return Convert.ToInt32(Field<long>("goopLocalAuthorRejects"), System.Globalization.CultureInfo.InvariantCulture); }
+        catch (Exception) { return -1; }
+    }
+
+    // 快照（baseline）清扫的读数：产品注释说客机本地改出来的 Goop「只有下一次快照清扫会移除」
+    // （`src/EtgMultiplayerGoop.cs:880-885`）。这两个计数器就是那句话的实测口径：
+    //   goopBaselineManifestSweepRemoved —— 本端地图里多出来、被清扫掉的格子数
+    //   goopBaselineAcceptedRemovedTotal  —— 被接受的「权威已移除」格子总数
+    // 两者都在 `src/EtgMultiplayerGoopBaseline.cs`（`:365` / `:396`），读不到返回 -1。
+    private long ChallengeHighPriestGoopSweepRemoved()
+    {
+        try { return Field<long>("goopBaselineManifestSweepRemoved"); }
+        catch (Exception) { return -1; }
+    }
+
+    private long ChallengeHighPriestGoopRemovedAccepted()
+    {
+        try { return Field<long>("goopBaselineAcceptedRemovedTotal"); }
         catch (Exception) { return -1; }
     }
 
