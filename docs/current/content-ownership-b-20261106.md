@@ -5,7 +5,7 @@
 ## 当前裁定与范围
 
 - #575 Gun Game300006与Gunther：两项均**个人 / 回写各自存档 / 支持 / 对象不适用**。共享的只是本次真Forge清层事实，本人Blessing决定是否调原成就/解锁，不复制主机条件、不给未blessed账号、不加alive门。
-- S1有限独立STATIC 1/4；新替身147/0、只读IL33/0、Plan/full0仅离线，S2还待独立终审/安全提交及实际draft，N1/N2未验。当前源码候选194，正式下载151，不部署/发行/合并/关票/推main。
+- S1有限独立STATIC、S2新离线与实际[draft PR580](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/580)已收，2/4（本轮+1）；替身147/0、只读IL33/0、Plan/full0，独立终审只读原JSON/log确认。N1/N2未验；候选194、正式下载151，不部署/发行/合并/关票/推main。
 - 基线646808fe；12:44:49 fresh主树tracked0/EtG0从origin/main新建`fix/575-personal-gungame-unlock`，12:44:51再fresh0/0正常cherry-pick自有#506/#508/#515六前置→8a464a39。保最新main，不改父主题；计划PR base main，累计前置与本票三源增量分记。
 
 ## 原事实与最小候选
@@ -19,7 +19,7 @@
 
 - 12:46:27/12:47:17各fresh主树0/EtG0写三tests。13:12:23新fresh0/0首次CLR实际147/0、compile/test0；父107+40，四组host/clientBlessing混合/原顺序/本人旧flag/其它stat/重复/换层/绑定/ACK/晚加入/offline/nonordinary。Platform/个人Blessing/原GSMflag显式CLR替身，真实Harmony只patch假GSM，不调用原平台/Unity/保存。
 - 13:12:32另一fresh0/0首次Cecil实际33/0、compile/test0，仅读原Assembly-CSharp/唯一194候选：原FORGE69/玩家门/成就顺序、平台300006映射与本票个人primary/原API而非directflag。两段自然结束，原compile/test.log与JSON已回读；父107/27旧窗不重跑。
-- 四事前独占TEMP根`etgm-575-p194-20261106-1249-{plan,full,tests,il}-r1`，12:48全不存在。实际PlanOnly外层0、ok/ran=false/390源63PNG18引用；full自然EXITED/exit0/drained、0诊断73旧警告，唯一194候选保留。独立静审原JSON确认本票src/PR417工具，不为构建补造compile.log/test.log。各段fresh主树tracked0/EtG0，busy只读/Issue，不重跑Plan/full。独立终审、安全提交/实际draft后才勾S2。
+- 四事前独占TEMP根`etgm-575-p194-20261106-1249-{plan,full,tests,il}-r1`，12:48全不存在。实际PlanOnly外层0、ok/ran=false/390源63PNG18引用；full自然EXITED/exit0/drained、0诊断73旧警告，唯一194候选保留。独立静审确认本票src/PR417工具，不为构建补造compile.log/test.log。各段fresh主树tracked0/EtG0，busy只读/Issue，不重跑Plan/full；13:16:04暂存/19提交/32push均新fresh0/0，八明确路径52285e70与六自有前置逐commit安全检查后主题同步，实际PR580 open/draft/unmerged、base main，累计前置与本票窄增量分记，S2只离线勾。
 
 ## 其它B候选与缺证
 

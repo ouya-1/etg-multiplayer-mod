@@ -33,7 +33,7 @@
 - #508 [draft PR535](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/535)已同步/183/2/4，base为PR528主题：E7明确20B/有限stat，不重放FloorCleared；97/0替身、22/0只读IL/full与独立静态仅离线。
 - #515 PR542已同步/184/2/4，base PR535，只加Key80保原次数；107/0替身、27/0IL/full仅离线。#543/PR546与#547/PR550各2/4个人Master生成候选，不重跑。
 - #554/PR557、#559/PR563、#566/PR569、#570/PR574均2/4 draft；原Rainbow/BossRush/挑战/Turbo归属候选只离线，版本188/189/190/191、CLR/IL112/27、188/32、239/39、288/44，不代全模式。
-- #575 Gun Game/Gunther300006候选194，1/4 STATIC；真FORGE69后本人Blessing调原成就，三源6增3删。Plan/full0、0错73旧警告，CLR147/0、IL33/0仅离线，draft未交；六stat前置保留。B08 Super入口/客机终点与55515消费者仍缺证，不冒漏写。COMPLETION_TIME/Past/持久化未验，需先备份存档；未用WINDOW/清理BLOCKED不绕过。
+- #575 [draft PR580](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/580)/194/2/4已同步；真FORGE69后本人Blessing调原成就，三源6增3删。Plan/full0、CLR147/0、IL33/0仅离线；六stat前置保留。B08 Super入口/客机终点与55515消费者缺证，不冒漏写。COMPLETION_TIME/Past/持久化未验，需先备份存档；未用WINDOW/清理BLOCKED不绕过。
 
 ## 整体仍需验收
 
