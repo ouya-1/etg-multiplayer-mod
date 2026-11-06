@@ -79,7 +79,7 @@ BUILD-OK NOT-DEPLOYED
 | `tests/test_goop_cell_capture.ps1` | **BLOCKED**：依赖未入 git 的 `tools/sync_audit/bin/Debug/Microsoft.CodeAnalysis.dll` |
 | `tests/test_opcode_reachability.ps1` | **BLOCKED**：同一缺失 DLL |
 | `tests/test_companion_admission.ps1` | **FAIL（既有，非整合引入）**：见 3.2 |
-| `tests/test_s2_integration.ps1` | **FAIL（未定位）**：无 stdout/stderr、exit=1 |
+| `tests/test_s2_integration.ps1` | **FAIL（既有，非整合引入）**：无 stdout/stderr、exit=1；在未合并的 main 上同样 exit=1 |
 
 ### 3.1 `test_enemyvisual_contracts.ps1` 为什么手工跑
 
@@ -110,6 +110,9 @@ flip=1 hittable=2 visible=4 mask=31 recordSize=20 flagsOffset=6 seqOffset=10 gun
 已在**未合并的 main** 上直接跑同一条脚本复现同一个失败
 （`build/companion-admission-20261107-021041-491`）。所以这是**既有缺陷，不是整合引入**，
 本分支不改它。
+
+`tests/test_s2_integration.ps1` 同理：在整合树与未合并的 main 上都是 exit=1 且无任何
+stdout/stderr。两侧表现一致，同样判为既有缺陷；它的内部原因本轮未定位，不猜。
 
 ### 3.3 编号之后 `0x10` 的兼容面
 
