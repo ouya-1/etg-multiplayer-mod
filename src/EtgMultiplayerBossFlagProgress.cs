@@ -23,7 +23,8 @@ namespace EtgMultiplayer
             GungeonFlags.BOSSKILLED_BEHOLSTER, GungeonFlags.BOSSKILLED_HIGH_PRIEST,
             GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HELICOPTER,
             GungeonFlags.BOSSKILLED_MINEFLAYER, GungeonFlags.BOSSKILLED_MINI_PHANTOM_BLOCKNER,
-            GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN
+            GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN,
+            GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS
         };
 
         private sealed class BossFlagProgressRecipient
@@ -71,8 +72,37 @@ namespace EtgMultiplayer
         public static void SetSharedBossFlag(GameStatsManager manager, GungeonFlags flag, bool value)
         {
             manager.SetFlag(flag, value);
+            if (value) PublishSharedBossFlag(flag);
+        }
+
+        public static IEnumerable<CodeInstruction> JammedBossAchievementTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo unlock = AccessTools.Method(typeof(PlatformInterface), "AchievementUnlock");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "UnlockSharedJammedBossAchievement");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(unlock))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void UnlockSharedJammedBossAchievement(PlatformInterface platform, Achievement achievement, int playerIndex)
+        {
+            platform.AchievementUnlock(achievement, playerIndex);
+            if (achievement == Achievement.BEAT_A_JAMMED_BOSS)
+                PublishSharedBossFlag(GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS);
+        }
+
+        private static void PublishSharedBossFlag(GungeonFlags flag)
+        {
             EtgMultiplayerPlugin plugin = Instance;
-            if (!value || !sharedBossFlags.Contains(flag) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            if (!sharedBossFlags.Contains(flag) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             plugin.RefreshBossFlagProgressRun();
             uint eventId = ++plugin.bossFlagProgressEvent;
             Dictionary<PeerHandle, BossFlagProgressRecipient> recipients =
@@ -113,7 +143,10 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             if (!appliedBossFlagProgress.Contains(eventId))
             {
-                GameStatsManager.Instance.SetFlag((GungeonFlags)BitConverter.ToInt32(packet, 16), true);
+                GungeonFlags flag = (GungeonFlags)BitConverter.ToInt32(packet, 16);
+                if (flag == GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS)
+                    GameManager.Instance.platformInterface.AchievementUnlock(Achievement.BEAT_A_JAMMED_BOSS);
+                else GameStatsManager.Instance.SetFlag(flag, true);
                 appliedBossFlagProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];
