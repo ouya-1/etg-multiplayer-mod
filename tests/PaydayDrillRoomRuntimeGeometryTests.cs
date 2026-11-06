@@ -1675,8 +1675,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "runtime revision is read from the product protocol source");
         Check(Count(mod, "private const uint Magic = 0x4D475445;") == 1,
             "fake wire magic matches the product's exact constant");
-        Check(Count(mod, "public const string PluginVersion = \"0.208.0\";") == 1,
-            "plugin version is exactly 0.208.0");
+        Check(Count(mod, "public const string PluginVersion = \"0."
+                + protocolRevision + ".0\";") == 1,
+            "plugin version follows the runtime protocol revision");
         Check(Count(mod, "else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }") == 1,
             "packet dispatch routes only clients to typed handling");
         Check(Count(mod, "case DrillRoomWire.Message:\n                    return DrillRoomWire.Valid(data, ProtocolRevision);") == 1,
