@@ -476,6 +476,7 @@ namespace EtgMultiplayer
         private IEnumerator heroSacrificeRoutine;
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
+        private PlayerController bossRevivingPlayer;
         private long coopLifeStaleSlots;
         private long environmentColumnRegressions;
         private int environmentReplaysThisFrame;
@@ -894,6 +895,9 @@ namespace EtgMultiplayer
             cookieStarts++;
             yield return "fake-cookie-native";
         }
+
+        private void ClearBossRevival() { }
+        private IEnumerator RunBossRevival(PlayerController player) { yield break; }
 
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
             bool damage, bool collision, Color color, Action validate)
