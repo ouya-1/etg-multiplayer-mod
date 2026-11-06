@@ -1,15 +1,25 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-06。refs #554、#504、#505、#534、#121、#332。本轮只做B，A38/C45既有候选与缺证保留，D尚未完成。主线`cb449b38`；从origin/main新建自有`fix/554-personal-rainbow-completion`，只快进已审自有PR532主题`e62f7a86`；[draft PR557](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/557)实际open/unmerged，base该父主题，不合并父PR。
+更新：2026-11-06。refs #559、#554、#504、#505、#534、#121、#332。本轮只做B07普通BossRush，A38/C45既有候选与缺证保留，D尚未完成。origin/main基线`cb449b38`；从该基线新建自有`fix/559-personal-bossrush-completion`，只快进已审自有PR557主题`0841cd58`。父[draft PR557](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/557)仍open/unmerged；本票child draft尚未创建，不合并父PR。10:57现场main已由他人推进`a3cf855f`、比origin/main领先一提交，本票不处置或冒称二者一致。
 
 ## 结论与范围
 
 - 完整44行先行矩阵与四组归属词在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)正文。每行先核存在性再裁归属，六Past与Cultist到达/完成分列；矩阵不是功能完成率。
 - 保现有BossRush目的地、Rainbow个人八选一、Challenge房组与Clone候选，不因旧115失败禁整个模式。现役END_TIMES Ark降级团队胜利，不能把可描述fs场景当正常过去已进入；不造新禁用UI。
-- 本票只原`BOWLER_RAINBOW_RUN_COMPLETE=57503`。推荐**全队共享 / 回写各自存档 / 支持 / 对象不适用**：共享的是本次真实原终点，不是主机历史档；不按客机本地模式、角色、存活、领奖重新计算。
-- #534/PR536为入口个人菜单，#504/PR530为22普通Boss旗、#505/PR532为本人三角色条件；它们不包含57503且不重跑。BossRush终点两组旗/10meta、Challenge Forge副作用、Blessing/Turbo完成后续逐项裁定，不冒称已修。
+- 本票只原普通BossRush两旗`SHERPA_BOSSRUSH_COMPLETE=30022`、`BOSSKILLED_BOSSRUSH=19700`。两项均推荐**全队共享 / 回写各自存档 / 支持 / 对象不适用**：共享本次真正终点，不复制主机历史；不按客机模式、角色、存活、领奖重新计算。
+- #534/PR536为入口个人菜单，#504/PR530为22普通Boss旗、#505/PR532为本人三角色条件、#554/PR557为Rainbow57503；原候选与结果不重跑。B07去向#559、S1仅STATIC 1/4；B08 Super两旗/10meta、Challenge Forge副作用、Blessing/Turbo后续逐项裁定。#554原44行分类不倒改为本票通过数。
 
-## 原版事实与单人假设
+## #559当前候选与原事实
+
+- wiki [Boss Rush](https://enterthegungeon.wiki.gg/wiki/Boss_Rush?action=raw)和[Bracket Key](https://enterthegungeon.wiki.gg/wiki/Bracket_Key?action=raw)直连403、Reader正文200；原`DraGunDeathController.cs:163/166/167/175`与`AdvancedDraGunDeathController.cs:187/190/191/199`真正MoveNext仅mode2时按30022→19700→胜利调用，mode3 Super不授本票。
+- 只读原IL门分别`06C4→bne.un077E`、`0E82→bne.un0F3C`，不是更早UI beq。UnityPy1.25.4仅内存读取真实BracketKey资源id439：FLAG类型4、saveFlag30022/requireFlag1；Damage150/cooldown325/PreventsReinforcements1与wiki一致。19700附加消费者未冒称。
+- 10:43:01/03 fresh主树tracked0/EtG0新建WT并只ff自有父；10:44:44同次fresh0/0写三个产品路径4增3删，只集合追加两旗及plugin0.189.0/协议189。原两MoveNext安装、同栈transpiler、20B E9/12B EA、固定观众、本人消费/ACK和父角色条件不改，无新source/helper/guard。
+- 10:46:12同次fresh0/0写三tests；10:56:15同次fresh0/0把未执行runner190改188。计划CLR188=父112+本票76，真实Cecil计划32=父27+两mode门/两顺序/client不重判5，均不是通过。独立计数169/Rainbow污染两误报已按原次序撤回，不加理论guard、不改正确主体。
+- 四新独占TEMP根为`etgm-559-p189-20261106-1048-{plan,full,tests,il}-r1`。Plan10:57:12/full10:58:35、CLR11:03:50/IL11:04:12各fresh主树tracked0/EtG0首次有效执行。Plan外层0、ok/390源63PNG18引用/ran=false仅输入AST；full外层及compiler0、EXITED/drained、0错误73既有警告，唯一189候选保TEMP未部署。CLR原JSON `PASS_OFFLINE_NOT_NATIVE`/compile-test0、**188/0**；Cecil原JSON/test.log/csc-checker0、**32/0**，仅ReadAssembly原模块与唯一候选。独立只读认可原日志，不重跑Plan/full/#554。
+- CLR10:59:59门EtG2在创建前停止；IL一次误选bash在进入PowerShell/根创建/工具启动前失败，随后正确绝对pwsh7按原参数只有效执行一次，不隐去shell失败或冒已结束IL重跑。主线程11:05回读原结果。独立S1 STATIC 1/4，S2还缺真实draft交付、N1/N2未验；此前Meters/EtG忙只读保留。最新437Issue/70开放PR/3里程碑分页至末，#558/561与#560/562属其它会话。原生/持久化**未验证，需实机并先备份存档**；未用WINDOW。
+- 11:04:29独立核四根绝对路径/祖先与子项reparse0、owner本人、消费者0。Plan/full scratch入口自清；tests/il手工清理请求执行前被策略整体拒绝，实际未删，不换法。保唯一189候选/轻证，旧TEMP/local保护不续删；历史tracked local旧ApprovePlanSha256门BLOCKED，不worktree remove绕过。11:09:14再次fresh0/0更新这两处文档，不改测试后产品源。
+
+## #554已交付原事实
 
 wiki [Rainbow Mode](https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw)直连403，[Reader正文](https://r.jina.ai/https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw)实读200描述击败High Dragun后Bowler奖杯，只作覆盖索引。
 
@@ -17,7 +27,7 @@ wiki [Rainbow Mode](https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw
 - `decompiled/GameStatsManager.cs:96`排除Past/Foyer/教程，`:450`在本机旗标集合写入并触发原成就；单进程本地合作共一档不是远端账号共享。
 - 客机死亡显示由表现通道管，不从普通枪龙身体死亡推57503；主机旧true仍保本次合法在场观众，不复制旧`m_flags`。
 
-## 当前真实候选
+## #554已交付父候选
 
 10:06:41.860同次fresh主树tracked0/EtG0后写三个产品路径，7增3删：
 
@@ -27,15 +37,15 @@ wiki [Rainbow Mode](https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw
 
 10:08:53.219同次fresh0/0后写完整父CLR夹具与显式正常/高级假iterator、真实Cecil静读检查；10:10:20.248fresh0/0修未执行计划数字为112。尚无执行通过，不把计划数当验收。
 
-## 验证与移交
+## #554既有验证与移交
 
-- S1独立STATIC与S2离线/实际PR交付已收，当前2/4；两原MoveNext各五SetFlag只有57503入新增集合，不产生额外普通22旗source。枪龙先走`TryRetainStreamedBossTerminal`/`streamedDeath`视图，客机不调用完整iterator；E9消费才记本人位。N1/N2保持未勾，不代真实双端/持久化。
+- #554 S1独立STATIC与S2离线/实际PR交付已收，仍2/4；两原MoveNext各五SetFlag只有57503入该票新增集合，不产生额外普通22旗source。枪龙先走`TryRetainStreamedBossTerminal`/`streamedDeath`视图，客机不调用完整iterator；E9消费才记本人位。#554 N1/N2保持未勾，不代真实双端/持久化。
 - 只读先行矩阵含实际Challenge PR461 mode握手/房组，不说全无同步。Rainbow/Turbo续局context字段和生成覆盖仅各自窗，不证全局会话状态；纯同步移交#6/#7/#10/#14。
 - Guide/Convict replay在同步MoveNext禁止三writer，Gunon直接拒ending，两者分开；Paradox内部Eevee身份与临时纹理不混，恢复纹理仍缺；Rat特殊item/奖励key/727掉落分开，保交互者付款。
 - BossRush首层先后误报已独立撤回：FloorDestinationAvailable不读CurrentGameMode，加载后NativeFloorDestinationMatches才查模式，不改正确产品。原专用计分producer/入口解锁FSM未绑定，保缺证，不猜不存在。
 - S2分支偏移误报已用原IL片段独立撤回：普通get_IsRainbowRun@0783后brfalse@0788，高级@0F41后@0F46，数组索引差1，+2是writer get_Instance。保正确predicate+1，未改断言/重跑；执行者IL短暂暂停解除，不当产品/测试失败。首次busy四输出未创建与后来真实执行分记。
 
-## 本轮新离线结果
+## #554既有离线结果（不重跑）
 
 四个事前独占TEMP根均为`etgm-554-p188-20261106-1012-{plan,full,tests,il}-r1`，不是旧父182重跑：
 
@@ -46,9 +56,9 @@ wiki [Rainbow Mode](https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw
 
 主线程10:24:15/51分别回读原结果与日志，不冒独立再跑。三产品源未变，旧两静态误报撤回、不改正确断言、不追加guard。真实Unity/Harmony、正常双端/四端、前厅奖杯/退出/恢复/落盘均未验证，需实机并先备份存档。未用WINDOW。
 
-## 安全交付
+## #554既有安全交付
 
-10:25:58明确九路径暂存、10:27:00补最终专题暂存、10:27:02提交、10:27:15只推主题各同次fresh主树0/EtG0，index与待推commit安全检查通过。产品/三测试/三当前文档commit`4429d834`已正常同步，远端主题tip一致；PR557回读open/draft/unmerged、base PR532主题与九实际路径。两摘要/专题链接收口另作安全纯文档提交，不推main，不以PR开放当原生通过。主树HEAD/origin/main仍`cb449b38`、tracked clean，无UNSYNCED。
+10:25:58明确九路径暂存、10:27:00补最终专题暂存、10:27:02提交、10:27:15只推主题各同次fresh主树0/EtG0，index与待推commit安全检查通过。产品/三测试/三当前文档commit`4429d834`已正常同步，远端主题tip一致；PR557回读open/draft/unmerged、base PR532主题与九实际路径。两摘要/专题链接收口另作安全纯文档提交，不推main，不以PR开放当原生通过。该交付时主树HEAD/origin/main为`cb449b38`、tracked clean，无UNSYNCED；不替代本轮现场main领先事实。
 
 ## 边界与清理
 
