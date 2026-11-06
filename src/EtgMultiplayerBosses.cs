@@ -1894,6 +1894,7 @@ namespace EtgMultiplayer
             ClearGunonReplays();
             ClearGuideReplays();
             ClearConvictReplays();
+            ClearHelicopterDeaths();
             ClearMeduziVisuals();
             ClearGullIntroPresentation();
             ClearBossMusicState();

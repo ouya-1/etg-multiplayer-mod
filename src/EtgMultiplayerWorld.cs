@@ -348,6 +348,7 @@ namespace EtgMultiplayer
                 || type == MineFlayerTrailWire.Message
                 || type == CannonbalrogSmokeWire.Message
                 || type == DemonWallDeathWire.Message
+                || type == HelicopterDeathWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == PlayerImpactAudioWire.Message
                 || type == ProjectileReflectionTransportWire.Message

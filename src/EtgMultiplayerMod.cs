@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.211.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1388,6 +1388,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Bashellisk death hooks failed: " + e); }
                 try { InstallDemonWallDeathCapture(h); }
                 catch (Exception e) { LogBoth("DemonWall death hooks failed: " + e); }
+                try { InstallHelicopterDeathCapture(h); }
+                catch (Exception e) { LogBoth("Helicopter death hooks failed: " + e); }
                 try { InstallBossDialogueHook(h); }
                 catch (Exception e) { LogBoth("Boss dialogue hook failed: " + e); }
                 try { InstallNativeCorpseHooks(h); }
@@ -1824,6 +1826,7 @@ namespace EtgMultiplayer
             TickReplicaRenderReassert();
             TickBossChildren();
             TickBossDeathView();
+            StepHelicopterDeaths();
             TickRoomLighting();
             TickBashelliskDeathCaptures();
             TickDemonWallDeathCaptures();
@@ -2613,6 +2616,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 int id = wireId;
+                st.wireId = wireId;
                 enemyStates[id] = st;
                 ObserveEnemyShooter(actor);
                 BroadcastWorldPacket(BuildEnemyDefinition(id, st));
@@ -2807,6 +2811,7 @@ namespace EtgMultiplayer
             if (st.actor == null) st.actor = go.GetComponentInChildren<AIActor>(true);
             st.guid = guid;
             st.floor = myFloor;
+            st.wireId = (ushort)id;
             st.hittable = !sessionStarted;
             st.prev = st.net = go.transform.position;
             st.createdAt = Time.unscaledTime;
@@ -5924,6 +5929,7 @@ namespace EtgMultiplayer
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
+                || type == HelicopterDeathWire.Message
                 || type == RoomLightingWire.Message
                 || type == BashelliskDeathWire.Message
                 || type == MimicBeamWire.Message
@@ -6423,6 +6429,7 @@ namespace EtgMultiplayer
             else if (type == MineFlayerTrailWire.Message) { if (IsClient) HandleMineFlayerTrail(data); }
             else if (type == CannonbalrogSmokeWire.Message) { if (IsClient) HandleCannonbalrogSmoke(data); }
             else if (type == DemonWallDeathWire.Message) { if (IsClient) HandleDemonWallDeath(data); }
+            else if (type == HelicopterDeathWire.Message) { if (IsClient) ApplyHelicopterDeath(data); }
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
@@ -6687,6 +6694,8 @@ namespace EtgMultiplayer
                     return CannonbalrogSmokeWire.Validate(data, ProtocolRevision);
                 case DemonWallDeathWire.Message:
                     return DemonWallDeathWire.Validate(data, ProtocolRevision);
+                case HelicopterDeathWire.Message:
+                    return HelicopterDeathWire.Valid(data, ProtocolRevision);
                 case EnemyExplosionWire.Message:
                     return EnemyExplosionWire.Valid(data, ProtocolRevision);
                 case AuthoredAudioDeliveryWire.Message:
@@ -8359,6 +8368,7 @@ namespace EtgMultiplayer
             sb.Append(", " + DescribeEnemyHealth());
             // #207：子相位通道的取证计数（tx / rx / 落写 / 拒收 / 未知路径·clip / 待定 / 日志行数）。
             sb.Append(", " + DescribeEnemyChildAnim());
+            sb.Append(", " + DescribeHelicopterDeath());
             sb.Append(", pkc=" + DescribePickupCounters());
             // #319：销毁路径 parent-room 失效计数。逐次 miss 由 RetirePedestalView 打
             // [diag] pedestal-retire 行；这里进周期收据，值自最近一次 ClearPedestalViews 起算。
