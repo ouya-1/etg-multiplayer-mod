@@ -9,7 +9,7 @@
 | B27 Blessing55515 | 个人 / 回写各自存档 / 支持 / 不适用 | #634/draft PR653真实open/draft/unmerged，217、2/4仅离线；真E9普通/高级枪龙后本人Primary.CharRandom两行，不传host条件，不冒300006 |
 | B45 普通Rush付款 | 主机权威 / 仅会话内临时 / 支持 / 不适用 | #629/PR631实际2/4；host本人原首次free/3，client收费前人话。CLR54/0、负控26FAIL/IL22+2缺证保，旧失败不洗绿 |
 | B46 Gun Game/Gunther | 个人 / 回写各自存档 / 支持 / 不适用 | #575/PR580原300006同链2/4；帽奖杯消费者也300006，不同于55515 |
-| B47 共享Ark说明 | 主机权威 / 不记录 / 降级现END_TIMES团队胜利 / 不适用 | #655仅原范围postfix+UI14行；非ENDclient说明主机发起，hostnative保持，不将九Past账户条件合并或授新完成 |
+| B47 共享Ark说明 | 主机权威 / 不记录 / 降级现END_TIMES团队胜利 / 不适用 | #655/draft PR658已交2/4有限；原范围postfix+UI14行，非ENDclient说明主机发起、hostnative保持，不将九Past账户条件合并或授新完成 |
 | B08 Super终点 | 全队共享 / 回写各自存档 / 支持 / 不适用 | Clockhair后19705/30023/+10，现genericReplay/新#615 PR644机制未原生闭合，不补第二writer |
 | B30 Hell到达/终清 | 个人 / 回写各自存档 / 支持 / 不适用 | 原Dungeon857/1434统计与Clockhair后本人1100分开，时序/落盘仍缺证 |
 | B21 / B41 | 个人 / 回写各自存档 / 支持 / 不适用 | 原rootStart尝试与两Paradox本人writer存在；恢复计数/纹理及live消费者移交#6/#7/#638，不重复授 |
@@ -30,7 +30,9 @@
 
 执行Bacon与主线程实现/无工具Pasteur审查分離，四唯一TEMP根`etgm-655-20261107-0325-{plan,full,clr,il}-r1`各段freshmain0/EtG0/csc0。Plan/full原outer0、389源63PNG18refs/ranfalse与全编译0错73旧warning，compiler17380@03:25:24自然EXITED/waited/drained；CLR gate03:27:01、IL03:27:13，compile/test0。Plan/full门未独立打印时间，不倒填；初误计历史112untracked在工具创建前中止，改tracked-only后四段各一次。主线程原JSON/log回读，原负控普通FAIL保持；不新版本/量具/hash，不local/部署。
 
-S1无工具有限STATIC已接受，#655为1/4（本轮+1仅S1）；actual draft仍缺、S2未勾。原5f不代真实5秒可见/native输入/Past落盘，N1/N2本会话不执行，不重跑已结束655/634/父窗口。03:30:53freshmain0/EtG0/csc0，四根路径/owner/祖先后代reparse0/consumer0核后，只清CLR/IL已结束EXE、依赖工具与抽取重复源，成功；留原result/log、唯一full候选。旧634全部拒删/未知tmp不碰，不冒全清。
+S1无工具有限STATIC及Hilbert原结果逻辑终核已收。03:35:01/04freshmain0/EtG0明确七路径stage/security/产品commit38504154，正常main merge bd247734只接#119文档/同伴旧stub，source和本票tests不变；两待推commit安全通过，03:35:28fresh0/0主题正常push/核远端tip。actual draft PR658回读open/draft/unmerged/base main、七路径与真实两文案源齐，S2才接受，#655为2/4（本轮+2）；#554仍2/4（本轮+0），不合并/关票/main。
+
+原5f不代真实5秒可见/native输入/Past落盘，N1/N2本会话不执行，不重跑已结束655/634/父窗口。03:30:53freshmain0/EtG0/csc0，四根路径/owner/祖先后代reparse0/consumer0核后，只清CLR/IL已结束EXE、依赖工具与抽取重复源，成功；留原result/log、唯一full候选。旧634全部拒删/未知tmp不碰，不冒全清。
 
 ## 既有离线交付与保留边界
 
@@ -40,4 +42,4 @@ S1无工具有限STATIC已接受，#655为1/4（本轮+1仅S1）；actual draft�
 - 所读30bundle55515直接零匹配非全局无consumer，不免原个人账；Super六旗10190/10220/10210/10400/19000/19700不改，普通Blockner真10601不冒10210。Rush newgld默认cap-1不套普通资源30–80/改数值。
 - #332评论API一次返60等于票面comments60且page1/page2相同；两个旧只读helper因错误分页判据未终态，未结束进程/无文件输出，不继续busy轮询/重开同法或声称原循环完成。另有界读取60评论全部内容，旧重复输出不代新验收。
 
-新四根留原日志/JSON/唯一候选，可再生副本已按上述核实清理。当前655普通树含Git materialize的历史tracked local目录，整树移除须守local只现役prune边界，不用worktree remove绕local；保来源/用途与阻断，不擅续删历史输入。正式插件/资源/档配置/.codegraph/他人树不碰。未用WINDOW，N/T与采样间隔不适用；整体A–D仍active。
+新四根留原日志/JSON/唯一候选，可再生副本按上述核实清理。655普通树含Git materialize的385历史tracked local文件；唯一现役prune_local.ps1仍ApprovePlanSha256/Get-FileHash，整树移除CLEANUP_BLOCKED_HASH_ENTRY，不调用/改工具、不worktree remove绕local、不补录旧来源。保当前审查源码与历史local回退/后续合规处置输入，未清不代产品失败或成功。正式插件/资源/档配置/.codegraph/他人树不碰。未用WINDOW，N/T不适用；整体A–D仍active。
