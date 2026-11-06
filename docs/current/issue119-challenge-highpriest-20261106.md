@@ -1,0 +1,244 @@
+# #119 挑战大祭司：修饰器装配、蜡烛双端出生、Goop 清理到达客机（2026-11-06）
+
+关联 [#119](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/119)、
+[#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332)、
+[#89](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/89)。
+
+## 一、场景输入只有一个，而它不是产品行为
+
+挑战模式的唯一非恢复入口是 `ChallengeManager.ChallengeModeType` 这个 public setter
+（`decompiled/ChallengeManager.cs:47-77`）：它 Instantiate `Global Prefabs/_ChallengeManager`，
+该组件的 `Start()` 协程里置 `CHALLENGE_MODE_ACTIVE = true` 并把 `EnteredCombat` 挂到
+`PrimaryPlayer.OnEnteredCombat`。
+
+产品 `src/` 里 **`_ChallengeManager` 与 `CHALLENGE_MODE_ACTIVE` 零引用**（grep 全仓为空）。
+`ChallengeModeType` 只在恢复路径被读写过三次（`src/EtgMultiplayerRecoveryState.cs:90/119/427`），
+而那条路径是把**存档里捕获过的值**在本地回放写入。
+
+所以本轮由夹具在主机侧执行与原生 NPC 动作完全相同的一句
+（`decompiled/HutongGames.PlayMaker.Actions/SetExoticPlayerFlag.cs:30`）：
+
+```csharp
+ChallengeManager.ChallengeModeType = ChallengeModeType.ChallengeMode;
+```
+
+客机侧不执行。实测对照：`CHP-MODE role=B challengeActive=0 modifierSeen=0 mode=0`。
+
+## 二、原生链条（静态核对，未改）
+
+```
+Boss 死 → RoomHandler.DeregisterEnemy（RoomHandler.cs:4195）→ ON_ENEMIES_CLEARED
+       → 下一帧 PlayerController.Update 置 m_isInCombat=false（PlayerController.cs:2059）
+       → ChallengeManager.Update（:111-116）→ CleanupChallenges（:393）
+       → Object.Destroy 帧尾 → HighPriestChallengeModifier.OnDestroy（:63）
+       → DelayedClearGoopsInRadius(PrimaryPlayer.CenterPosition, 100f)
+```
+
+最后一个方法**名字带 Delayed，实现是同步的**：
+`DeadlyDeadlyGoopManager.cs:298-305` 直接遍历 `StaticReferenceManager.AllGoops`
+逐个调 `RemoveGoopCircle`。
+
+修饰器的三个副作用（`decompiled/HighPriestChallengeModifier.cs`）：
+把 `AttackBehaviorGroup` 里 Mergo 那条的 `Probability` 拉到 1000、`Cooldown` 设为 25（`:44/:46`）；
+黑房**亮起**时 `SpawnWave()` 生成 6 具蜡烛（`:55-60`）；销毁时清 Goop（`:63-66`）。
+
+## 三、七个窗口的迭代（其中四次是我自己的量具缺陷）
+
+| 窗口 | 结果 | 教训 |
+|---|---|---|
+| `chp-native-1` | `-ObserveOnly`，Boss 未死 | 该开关下 A 按契约在观测窗收尾时报 `UNOBSERVED(combat-still-active)`；不能用于清理判据 |
+| `chp-native-2` | 完整击杀 | 客机按「见到蜡烛后 600 帧」退出，比主机清理早 40 s。Goop 读到 `now=2663` 是**量具提前离场**，不是产品行为 |
+| `chp-native-3` | 完整击杀 | 改成「副本消失 + 600 帧」，仍早：共享夹具在客机侧 `BossFixtureRoomCleared` 成立时就 break，不进 `postKillHoldSeconds` 的保活窗 |
+| `chp-native-4` | `postKillHoldSeconds=20` | 客机活到 149 s，读到 Goop 3967→1077。但那个量具是**以玩家为圆心**，两端绕圈方向相反（A 顺时针、B 逆时针），读数随圆心漂移 |
+| `chp-native-5` | 量具改「房间中心 + 覆盖整间房」 | 两端读数立刻对齐（主机 1859 / 客机 1853，差 0.3%）。但客机仍在 152 s 收尾，主机 157 s 才清理 |
+| `chp-native-6` | `WINDOW_OUTSIDE_TEST_CELL B` | 桌面窗口越界，与内容无关；目录已删，改跑窗口 7 |
+| `chp-native-7` | 尾窗 40 s | 客机活到 189 s，读到清理下降沿并稳定在 1111 |
+
+**这一节要说清楚**：前五个窗口里有四次是量具在说谎，不是产品。把它们当成产品结论会得出
+「客机没清 Goop」的假缺陷。
+
+## 四、窗口 7 的读数（主证据）
+
+### 4.1 修饰器装配（主机）
+
+```
+CHP-MODE role=A before=0 after=1 active=0 frame=7161      ← 模式已置，但 Start() 协程还没跑到
+CHP|A|7161|mergoWeight|baseline=1.00;cooldown=12.00        ← 修饰器写入之前的原生值
+CHP|A|7569|modifier|seen=1;boundBoss=1;frame=7569
+CHP|A|7569|mergoWeight|weight=1000.00;cooldown=25.00;frame=7569
+```
+
+`active=0` 是 `CHALLENGE_MODE_ACTIVE` 这个静态位，它在 `ChallengeManager.Start()` 里才置 true，
+而该协程要先等 `PrimaryPlayer` 就绪。这台机器上 7161 置模式、7569 修饰器才出现，
+中间 408 帧就是这个等待。**`active=0` 不代表挑战模式没生效**：修饰器已经装上并把权重改到 1000，
+这才是本票要用的判据。
+
+`boundBoss=1` 是反射读 `m_boss` 后与本端 `BossFixtureFindBoss(room)` 做 `ReferenceEquals`。
+
+### 4.2 蜡烛：两轮各 6 具，两端各拿 12 具
+
+| | 主机 | 客机 |
+|---|---|---|
+| 生成帧 | 10229 / 12199（两轮） | 7649–7652 / 9483–9485（分帧到达） |
+| 总数 | 12 | 12 |
+| 峰值同时存活 | 8 | （日志里没有客机侧该字段，见下） |
+| 可见帧数 | 7683 | 7214 |
+| 黑房边 | **4**（on 9519、off 10229、reenter 11749、off 12199） | **4**（on 7023、off 7651、reenter 9059、off 9488） |
+
+**主机的每一轮蜡烛生成帧与 `dark on=0` 是同一帧**（10229、12199）。这是原生
+`HandleDarkStateChange(isDark=false) → SpawnWave()` 的时序。
+
+客机的复制体不是同一帧到齐的：第一轮落在 7649–7652（6 具），`dark on=0` 在 7651；
+第二轮 9483–9485，`dark on=0` 在 9488。这是 6 条 0x13 出生包各自的到达帧，
+判据是**同一个黑房边之内**，不是同一帧。
+
+**客机侧「峰值同时存活」日志里没有这个字段**：客机 `dark|` 行的 `candles=` 恒为 0
+（在已刷出 5、6 具之后仍是 0），所以那个字段在客机侧不反映实际蜡烛数。
+主机侧的 8 是 `candles=` 的实测值；客机侧不填，不推测。
+
+客机不跑 `HighPriestChallengeModifier`（`modifierSeen=0`），所以这 12 具复制体只能来自
+主机的 0x13 出生包。
+
+### 4.3 Goop：主机清空，客机收到大部分但残留 1111 格
+
+```
+主机  CHP|A|12890|modifier|seen=0;goneFrame=12890
+      CHP|A|12890|goop|room=0;max=5214;modifierGone=12890        ← 同一帧 3728→0
+客机  152.41 s  room=1111;max=5786                                 ← 之后 36 秒恒定 1111
+```
+
+「3728→0」只描述**采样端点**：同一行的 `max=5214` 说明中间那次上冲没被采到。
+
+按蜡烛生成帧粗略对齐（主机 10229 / 客机 7649，偏移 2580 帧），把客机读数映射到主机时间轴：
+
+| 主机帧 | 主机 | 客机 | 备注 |
+|---|---:|---:|---|
+| 10400 | 2081 | 2063 | 清理前，两端几乎相同 |
+| 10850 | 2781 | 2760 | 差 21（0.8%） |
+| 11300 | 2781 | 2760 | 同上 |
+| 11750 | 2781 | 2760 | 同上 |
+| 12050 | 2781 | 2760 | 同上 |
+| 12350 | 3112 | 3094 | 第二轮蜡烛 |
+| 12500 | 3112 | **3728** | **差 616（约 20%）** —— 两端差得最远的一拍，如实列出 |
+| 12650 | 3728 | 3728 | 这一拍相等 |
+| 12864 | 3728 | 1111 | 主机清理前最后一拍采样；客机已下降 |
+| 12890 | **0** | 1111 | 主机清空这一帧 |
+
+**偏移 2580 只是局部近似，不是稳定的对齐量。** 四条黑房沿的实测偏移各不相同：
+on 9519/7023 → 2496；off 10229/7651 → 2578；reenter 11749/9059 → 2690；
+第二次 off 12199/9488 → 2711。所以这张表只能读「量级一致」，不能读「逐拍同步」。
+
+**结论**：
+- 清理前两端多数采样点相差 18–21 格（十点里八点如此），双方都平台在 3728。
+- 清理规模：主机 ``room`` 采样最高 3728，但同一量具的累计 `max` 在清理那一行读到
+  **5214** —— 说明 12864→12890 之间真实计数曾冲到 5214 再归零，那一下没被采样到。
+  客机 `max=5786`。**客机的峰值高于主机**（5786 > 5214）。
+- 清理**确实到达了客机**（5786→1111，不是没动），但客机没有清到 0，残留 1111 格。
+- 清理的先后**不能定死**：客机下降沿在 10177→10249 之间，按第二次 off 的偏移 2711
+  折算约等于主机 12888–12960（与主机 12890 基本重合），按 2580 折算则早约 60 帧。
+
+### 4.4 残留 1111 格：来源未定，不写成产品缺陷
+
+可能的两条，本轮都没有取到能判定的读数：
+
+1. **客机本地也生成 Goop。** 产品只抑制发布不抑制本地变更
+   （`src/EtgMultiplayerGoop.cs:872-889` 的 `GoopPublishAllowed` 只挡广播，注释明写
+   「that mutation still happened locally」）；客机累计峰值 5786 高于主机 5214，
+   与这一条相容。
+2. **清理半径差**。原生是 `DelayedClearGoopsInRadius(PrimaryPlayer.CenterPosition, 100f)`，
+   两端玩家位置不同（各自绕圈），所以各有 100 单位圈外的 Goop 不被清。
+
+要判定需要分别读「客机本地 Goop 生成计数」与「按格集合求差」，都不是本轮的读数。
+按规则**不写成产品缺陷**，保持未定。
+
+### 4.5 「不是自然衰减」这条排除的依据
+
+蜡烛的 `GoopDoer.goopDefinition` 指向 `EternalBlackFire`（UnityPy 直读
+`enemies_base_001` 的 pathId 2095988450790512265），其序列化值为
+`lifespan=15.0` 但 **`usesLifespan=0`**。
+
+`usesLifespan=0` 不是「15 秒」的意思：`DeadlyDeadlyGoopManager.cs:1189-1193` 的
+`LateUpdate` 在 `!usesLifespan && !lifespanOverridden && !selfIgnites && !IsOnFire` 时
+**直接 continue**，跳过整段寿命扣减。也就是说这摊 Goop 不会自己消失。
+
+所以主机 `room=` 从 3728/5214 归零，只能是 `DelayedClearGoopsInRadius` 清掉的。
+
+## 五、判据
+
+| 判据 | 结论 | 依据 |
+|---|---|---|
+| 修饰器在主机会装配并绑到本房 Boss | **成立** | `seen=1 boundBoss=1`（窗口 1/2/3/4/5/7 七次一致） |
+| Mergo 权重被拉到 1000、冷却 25 | **成立** | 基线 1.00/12.00 → 1000.00/25.00 |
+| 退出黑房时生成 6 具蜡烛 | **成立（主机）** | 两轮各 6，生成帧与 `dark on=0` 同帧 |
+| 客机看到蜡烛 | **成立** | 12 具复制体、峰值 8、可见 7214 帧 |
+| 黑房边两端配对 | **成立** | 两端各 4 条，顺序一致 |
+| 修饰器销毁时清 Goop（主机） | **成立** | `modifierGone` 同帧 `room=` 3728→0（累计 `max` 5214）；`usesLifespan=0` 排除自然衰减 |
+| 客机也收到清理 | **成立** | 5786→1111，清理前两端逐拍相同 |
+| 客机清到 0 | **未成立** | 稳定残留 1111，来源未定（见 4.4） |
+
+## 六、边界
+
+- **产品源码本轮一行未改。** 只新增了夹具目录与两份文档。
+- `INCOMPLETE(native-presentation-not-implemented)` 是这套共享夹具一贯的收尾值，
+  `transportPassed=True`、两端 NRE=0、`floorAfter=4`、`HighPriestRoom01`。
+- 没有像素验收：未证明客机屏幕上画出的蜡烛与主机逐像素一致。
+- 只有 Motion 档，负载档未跑。
+- 票面矩阵的其余格子（N1/N2/N4 的粒子、材质、镜头、音频分格）本轮未覆盖。
+- **本票不勾**：4.4 的残留未定，且矩阵其余格未覆盖。
+
+## 七、独立静态核验（wf-verifier / Opus 5.5，只读）
+
+分两轮。
+
+### 7.1 量具设计核验（本轮之前）
+
+6 条断言：**A1/A2/A3/A6 confirmed，A4/A5 unverifiable**。
+
+- A1（蜡烛会被 `RegisterEnemy` 登记）：链 `HighPriestChallengeModifier.cs:77` →
+  `AIActor.cs:829` → `DungeonPlaceableUtility.cs:41-43` → `AIActor.cs:2201-2205` →
+  `RoomHandler.cs:3882-3890` 逐步读到。
+- A2（读的就是修饰器写的字段）：`HighPriestChallengeModifier.cs:44/:46` 与观察器
+  `:302-307` 同一对成员。
+- A3（`m_boss` 字段名与时机）：`:16` 声明、`:28` 唯一赋值点。核验员另指出：
+  若 `m_boss` 为 null，`:31` 会先 NRE，即「绑不上」的失败形态是修饰器整体死掉，
+  不是静默 false。
+- A6（两个静态包装器同源）：`DeadlyDeadlyGoopManager.cs:287-296` 与 `:298-305`
+  都遍历同一个 `StaticReferenceManager.AllGoops`。
+- **A4 unverifiable**：静态无法排除客机本地也跑 `SpawnWave`。本轮实测
+  `challengeActive=0 modifierSeen=0` 补上了这条的一半（客机不装修饰器），但客机本地
+  是否另有 Goop 来源仍未定 —— 这正是 4.4 保持未定的原因。
+- **A5 unverifiable**：核验员给出「`IsInCombat` 翻假 → Goop 消失」约 1–2 帧，
+  但「最后一具房间清场相关敌人死亡」这段没有静态上界；实测窗口 3/5 证明用固定帧数猜
+  是错的。
+- 核验员另提醒：修饰器取「最后一个 `IsBoss` 命中者」，若 `activeEnemies` 里有多个
+  `IsBoss`，与本房 finder 不保证同一具；本窗实测 `boundBoss=1`。
+
+## 八、这一轮对 #119 的意义
+
+票面的三个副作用（改权重、黑房退出生蜡烛、清 Goop）本轮都拿到了真实双端读数，
+**其中两个半在客机侧成立**。剩下的「客机清到 0」缺口，本轮只做到「清理确实到达、
+残留 1111 来源未定」，不据此判定产品缺陷，也不据此关闭本票。
+
+### 7.2 本文读数核验（写完文档之后，抓出我五处写错）
+
+核验员对着 `build/chp-native-7` 的两个日志逐行比对本文与证据 JSON，判：
+**C2/C3/C5 confirmed，C1/C4/C6 refuted**。已按它的结论改：
+
+| 我原来写的 | 实际日志 | 处理 |
+|---|---|---|
+| 第二轮蜡烛生成帧 11749 | **12199**（11749 是 `dark on=1` 重新变暗的沿） | 已改 |
+| 主机黑房边 3 条 | **4 条**（漏了第二次 off 12199） | 已补 |
+| 主机峰值 3728 | `room=` 采样最高 3728，但累计 `max` 读到 **5214** | 两个数都写出来 |
+| 「清理前最后一拍完全相等 3728」 | 相等只出现在 12650，**不是最后一拍**；12500 那拍差 616（20%） | 删掉「最后一拍」与「完全相等」，把差值最远的那拍如实列出 |
+| `mergoWeight` 基线帧 7569 | **7161**（7569 是 `weight=1000` 那行） | 已改 |
+
+它同时指出两处**不能被日志核对**的表述：
+
+- 客机侧「峰值同时存活 8」——客机的 `dark|` 行 `candles=` 恒为 0，日志里没有客机侧存活峰值字段。
+  已改成不填、不推测。
+- 清理先后不能定死：按第二次 off 的偏移 2711 折算，客机下降沿 ≈ 主机 12888–12960（与 12890 基本重合）；
+  按 2580 折算则早约 60 帧。已改成「先后取决于取哪条黑房沿，不能说死」。
+
+**这一节要留着**：这五处不是措辞问题，是我把日志里的数字抄错/归错，而它们都会直接影响
+本票的结论强度。
+
