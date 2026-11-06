@@ -16,11 +16,14 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     private static int checks;
     private static int failures;
     private static string sourceDirectory;
+    private static byte protocolRevision;
 
     public static int Main(string[] args)
     {
         if (args.Length != 1) throw new ArgumentException("Expected product source directory");
         sourceDirectory = Path.GetFullPath(args[0]);
+        protocolRevision = ReadProtocolRevision();
+        EtgMultiplayerPlugin.ProtocolRevision = protocolRevision;
         Console.WriteLine("SCOPE direct-clr=EtgMultiplayerDrillRooms.cs,EtgMultiplayerDrillRoomWire.cs,"
             + "EtgMultiplayerDrillParticipants.cs"
             + " integration=exact-source-text fakes=Unity,Chest,Drill,Dungeon,Player,Camera,Audio,Harmony"
@@ -83,10 +86,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             Slot = 2, Participant = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
             PlayerX = 51.25f, PlayerY = 52.5f
         };
-        byte[] packet = DrillRoomWire.Build(value, EtgMultiplayerPlugin.ProtocolRevision);
+        byte[] packet = DrillRoomWire.Build(value, protocolRevision);
         Check(DrillRoomWire.Size == 80 && packet.Length == 80, "wire is exactly 80 bytes");
         Check(BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic, "wire magic");
-        Check(packet[4] == 0xF8 && packet[5] == 1 && packet[6] == (byte)flags && packet[7] == 208,
+        Check(packet[4] == 0xF8 && packet[5] == 1 && packet[6] == (byte)flags
+            && packet[7] == protocolRevision,
             "wire opcode/operation/flags/revision layout");
         Check(BitConverter.ToInt32(packet, 36) == 41
             && BitConverter.ToSingle(packet, 40) == 12.5f
@@ -97,7 +101,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && BitConverter.ToSingle(packet, 72) == 51.25f
             && BitConverter.ToSingle(packet, 76) == 52.5f,
             "slot/guid/player xy occupy bytes 52/56/72/76");
-        Check(DrillRoomWire.Valid(packet, 208), "built packet crosses the single wire validator");
+        Check(DrillRoomWire.Valid(packet, protocolRevision),
+            "built packet crosses the single wire validator");
         DrillRoomEvent read = DrillRoomWire.Read(packet);
         Check(read.Operation == DrillRoomOperation.Duplicate && read.Sequence == 7
             && read.SourceX == 100 && read.SourceY == 80 && read.TargetX == 130 && read.TargetY == 90
@@ -119,38 +124,53 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && (byte)DrillRoomOperation.ParticipantFade == 13,
             "operation enum values are 1..13");
 
-        Check(!DrillRoomWire.Valid(null, 208), "null rejected");
-        Check(!DrillRoomWire.Valid(packet.Take(79).ToArray(), 208), "short packet rejected");
-        Check(!DrillRoomWire.Valid(packet.Concat(new byte[] { 0 }).ToArray(), 208), "long packet rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[4] = 0xF7), 208), "wrong opcode rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 0), 208), "operation 0 rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 14), 208), "operation 14 rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[6] |= 3), 208),
+        Check(!DrillRoomWire.Valid(null, protocolRevision), "null rejected");
+        Check(!DrillRoomWire.Valid(packet.Take(79).ToArray(), protocolRevision), "short packet rejected");
+        Check(!DrillRoomWire.Valid(packet.Concat(new byte[] { 0 }).ToArray(), protocolRevision),
+            "long packet rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[4] = 0xF7), protocolRevision),
+            "wrong opcode rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 0), protocolRevision), "operation 0 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[5] = 14), protocolRevision),
+            "operation 14 rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[6] |= 3), protocolRevision),
             "conflicting parent bits rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[7] = 207), 208), "revision mismatch rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[52] = 4), 208), "slot above three rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[53] = 1), 208), "reserved slot padding rejected");
+        byte wrongRevision = (byte)(protocolRevision - 1);
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[7] = wrongRevision), protocolRevision),
+            "revision mismatch rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[52] = 4), protocolRevision),
+            "slot above three rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => p[53] = 1), protocolRevision),
+            "reserved slot padding rejected");
         Check(!DrillRoomWire.Valid(Mutate(packet, p => {
                 p[5] = 6;
                 Array.Clear(p, 56, 16);
-            }), 208),
+            }), protocolRevision),
             "participant operation requires a participant guid");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 8, 0u)), 208), "zero sequence rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, -1)), 208), "negative source X rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 28, 0)), 208), "zero width rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 32, 1025)), 208), "oversize height rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 36, 0)), 208), "zero chest id rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 40, float.NaN)), 208),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 8, 0u)), protocolRevision),
+            "zero sequence rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, -1)), protocolRevision),
+            "negative source X rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 28, 0)), protocolRevision),
+            "zero width rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 32, 1025)), protocolRevision),
+            "oversize height rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => Put(p, 36, 0)), protocolRevision),
+            "zero chest id rejected");
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 40, float.NaN)), protocolRevision),
             "NaN chest X rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 44, float.PositiveInfinity)), 208),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 44, float.PositiveInfinity)),
+                protocolRevision),
             "infinite chest Y rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 48, float.NegativeInfinity)), 208),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 48, float.NegativeInfinity)),
+                protocolRevision),
             "infinite chest Z rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 72, float.NaN)), 208),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 72, float.NaN)), protocolRevision),
             "NaN participant X rejected");
-        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 76, float.PositiveInfinity)), 208),
+        Check(!DrillRoomWire.Valid(Mutate(packet, p => PutFloat(p, 76, float.PositiveInfinity)),
+                protocolRevision),
             "infinite participant Y rejected");
-        Check(DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, 0)), 208),
+        Check(DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, 0)), protocolRevision),
             "zero origin is a valid coordinate");
     }
 
@@ -1650,8 +1670,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string wire = ReadSource("EtgMultiplayerDrillRoomWire.cs");
         string participants = ReadSource("EtgMultiplayerDrillParticipants.cs");
 
-        Check(Count(protocol, "public const byte Revision = 208;") == 1,
-            "wire revision is exactly 208");
+        Check(protocolRevision != 0
+            && Count(protocol, "public const byte Revision = " + protocolRevision + ";") == 1,
+            "runtime revision is read from the product protocol source");
         Check(Count(mod, "private const uint Magic = 0x4D475445;") == 1,
             "fake wire magic matches the product's exact constant");
         Check(Count(mod, "public const string PluginVersion = \"0.208.0\";") == 1,
@@ -2002,6 +2023,18 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string path = Path.Combine(sourceDirectory, name);
         if (!File.Exists(path)) throw new FileNotFoundException("missing integration source", path);
         return File.ReadAllText(path).Replace("\r\n", "\n").Replace("\r", "\n");
+    }
+
+    private static byte ReadProtocolRevision()
+    {
+        string source = ReadSource("EtgMultiplayerProtocol.cs");
+        string marker = "public const byte Revision = ";
+        int start = source.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) throw new InvalidDataException("protocol revision marker is missing");
+        start += marker.Length;
+        int end = source.IndexOf(';', start);
+        if (end < 0) throw new InvalidDataException("protocol revision terminator is missing");
+        return byte.Parse(source.Substring(start, end - start).Trim());
     }
 
     private static int Count(string text, string value)

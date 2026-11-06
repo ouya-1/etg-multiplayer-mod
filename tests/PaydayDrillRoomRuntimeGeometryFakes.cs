@@ -1013,7 +1013,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        public const byte ProtocolRevision = 208;
+        public static byte ProtocolRevision;
         public static readonly List<byte[]> Broadcasts = new List<byte[]>();
         public bool sessionStarted;
         public bool IsClient;
