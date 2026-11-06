@@ -30,7 +30,7 @@
 - #504 PR530/180、#505 child PR532/182均2/4已同步：普通22旗与本人三原位，52/17和73/20替身/IL/full；旧181撞号结果保留。#543 PR546/185、#547 PR550/186均2/4，125/33和136/39离线；Master按生成记本人run/领取不双计，房级无伤纯同步缺证。
 - #554 PR557已同步/188/2/4：Rainbow57503，父PR532；CLR112/0、IL27/0/full仅离线；Plan工具ok但outerexit不可得/旧busy误报保留。#534/PR536、#521/PR526各2/3不重做。
 - #559 [draft PR563](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/563)已同步/189/2/4，父PR557；BossRush30022/19700，三源4增3删、CLR188/0、IL32/0/Plan/full仅离线；busy/shell/清理拒绝保留。main/origin/main同`a3cf855f`，未代推main。
-- #566 Forge挑战56515/56530/Mega56525候选190，S1 STATIC 1/4；三源5增3删，首次CLR239/0、IL39/0、Plan/full0仅离线，draft未创建。新WT从a3cf855f仅移入已审自有九前置，不改父/main；静态计数/偏移误报及消息先后已纠正，不重跑。B08六旗入口存在但10210写源缺证，不改门。
+- #566 [draft PR569](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/569)已同步/190/2/4；Forge挑战56515/56530/Mega56525，三源5增3删、CLR239/0、IL39/0/Plan/full仅离线。base main含九已审自有前置，保a3cf855f、不改父/main；误报/消息先后已纠正。B08六旗入口存在但10210写源缺证，不改门。
 - COMPLETION_TIME与Past/Paradox/模式状态缺证；未验证，需实机并先备份存档。未用WINDOW，清理BLOCKED不绕过，不合并/推main/部署。
 
 ## 整体仍需验收
