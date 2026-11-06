@@ -23,6 +23,18 @@ namespace EtgMultiplayer
         private PaydayDrillItem pendingRemoteDrillItem;
         private Chest pendingDrillRequestChest;
 
+        public static bool DrillChestInteractPrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            foreach (PendingActiveItemRequest pending in plugin.activeItemPending)
+                if (pending.profile == ActiveProfileDrill && pending.point == (Vector2)__instance.transform.position)
+                    return false;
+            foreach (DrillTransitionContext context in plugin.drillClientRooms.Values)
+                if (context.Chest == __instance && !context.Completed) return false;
+            return true;
+        }
+
         public static void DrillCanBeUsedPostfix(PlayerController user, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;

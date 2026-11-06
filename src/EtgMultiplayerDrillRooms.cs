@@ -111,6 +111,8 @@ namespace EtgMultiplayer
 
         private void InstallDrillRoomHooks(Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillChestInteractPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PaydayDrillItem), "DoEffect"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillDoEffectPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PaydayDrillItem), "CanBeUsed"),

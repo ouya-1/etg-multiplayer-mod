@@ -3165,6 +3165,14 @@ namespace EtgMultiplayer
             int itemId = BitConverter.ToInt32(packet, 8);
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
+            float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
+            if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)
+            {
+                bool entered = false;
+                foreach (DrillTransitionContext context in drillClientRooms.Values)
+                    if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
+                if (!entered) return;
+            }
             // The owner stops retransmitting the moment its own use is answered, whichever way it
             // was answered.
             // The answer is broadcast to every peer, so it may only retire *this* process's pending
@@ -3311,19 +3319,11 @@ namespace EtgMultiplayer
                 }
             }
             if (packet[5] != ActiveItemResultExecuted) return;
-            float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
             if (!IsFinite(x) || !IsFinite(y)) return;
             int initiatorSlot = packet[25];
             activeItemUseLastAccepted = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " slot=" + initiatorSlot + " point=(" + x + ", " + y + ")";
-            if (profile == ActiveProfileDrill)
-            {
-                bool entered = false;
-                foreach (DrillTransitionContext context in drillClientRooms.Values)
-                    if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
-                if (!entered) return;
-                goto applied;
-            }
+            if (profile == ActiveProfileDrill) goto applied;
             // Profile 6 on a receiving peer: the item's own "every player" rule for *this* process's own
             // body.  The initiator's body was healed natively in its own process (and marked there), the
             // host's body in the accept path, so this covers each remaining body exactly once.
