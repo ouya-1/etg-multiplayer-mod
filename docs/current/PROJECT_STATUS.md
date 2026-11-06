@@ -31,7 +31,7 @@
 - #554 PR557已同步/188/2/4：Rainbow57503，父PR532；CLR112/0、IL27/0/full仅离线；Plan工具ok但outerexit不可得/旧busy误报保留。#534/PR536、#521/PR526各2/3不重做。
 - #559 PR563已同步/189/2/4，父PR557；BossRush30022/19700，三源4增3删、CLR188/0、IL32/0/Plan/full仅离线；旧busy/shell/清理拒绝保留。
 - #566 [draft PR569](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/569)已同步/190/2/4；Forge挑战三旗，CLR239/0、IL39/0/full仅离线。base main含九已审自有前置，不改父/main；误报/消息先后纠正。
-- #570 Turbo10503/57003候选191，S1 STATIC1/4；三源4增3删、首次CLR288/0、IL44/0/Plan/full0仅离线，draft未创建。WT基线7f56862d+十一自有前置，当前main646808fe不代本票；B08六旗门10210写源缺证，B27的55515不等于Gunther300006。未改门/倍率。
+- #570 [draft PR574](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/574)已同步/191/2/4；Turbo10503/57003，三源4增3删、CLR288/0、IL44/0/Plan/full仅离线。base main含十一自有前置，基线7f56862d不冒当前646808fe验收；B08六旗门10210缺证，B27的55515不等于Gunther300006。未改门/倍率。
 - COMPLETION_TIME与Past/Paradox/模式状态缺证；未验证，需实机并先备份存档。未用WINDOW，清理BLOCKED不绕过，不合并/推main/部署。
 
 ## 整体仍需验收
