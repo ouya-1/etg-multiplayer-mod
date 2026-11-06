@@ -5,7 +5,8 @@ param(
     [ValidateSet('none', 'drop-origin', 'drop-step-order', 'drop-chest-return', 'drop-chest-id',
         'drop-participant-slot', 'skip-participant-return', 'skip-distance-gate',
         'skip-history-record', 'replay-personal-history', 'skip-history-send-result',
-        'skip-offline-return-state', 'skip-restore-screen', 'skip-personal-restore')]
+        'skip-offline-return-state', 'skip-restore-screen', 'skip-personal-restore',
+        'skip-drill-interact', 'retire-drill-before-enter')]
     [string]$Mutation = 'none',
     [switch]$CompileOnly,
     [switch]$MetadataOnly
@@ -37,6 +38,7 @@ $systemCore = Join-Path $framework 'System.Core.dll'
 $nativeTest = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryNativeIlTests.cs'
 $runtimeTest = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryTests.cs'
 $fakes = Join-Path $PSScriptRoot 'PaydayDrillRoomRuntimeGeometryFakes.cs'
+$activeResultFakes = Join-Path $PSScriptRoot 'DrillActiveResultFakes.cs'
 $productNames = @('EtgMultiplayerDrillRooms.cs', 'EtgMultiplayerDrillRoomWire.cs',
     'EtgMultiplayerDrillParticipants.cs')
 foreach ($name in $productNames) {
@@ -44,7 +46,7 @@ foreach ($name in $productNames) {
         throw "Missing product source: $(Join-Path $SourceDirectory $name)"
     }
 }
-foreach ($path in @($nativeTest, $runtimeTest, $fakes)) {
+foreach ($path in @($runtimeTest, $fakes, $activeResultFakes)) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing test input: $path" }
 }
 
@@ -84,6 +86,70 @@ function Assert-TreeNoReparse([string]$path) {
     }
 }
 
+function Get-CSharpMember([string]$text, [string]$signature) {
+    $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw "Missing product member: $signature" }
+    if ($text.IndexOf($signature, $start + $signature.Length,
+            [StringComparison]::Ordinal) -ge 0) {
+        throw "Product member is not unique: $signature"
+    }
+    $open = $text.IndexOf('{', $start + $signature.Length)
+    if ($open -lt 0) { throw "Product member has no body: $signature" }
+    $depth = 0
+    $quote = [char]0
+    $escaped = $false
+    $lineComment = $false
+    $blockComment = $false
+    for ($i = $open; $i -lt $text.Length; $i++) {
+        $ch = $text[$i]
+        $next = if ($i + 1 -lt $text.Length) { $text[$i + 1] } else { [char]0 }
+        if ($lineComment) {
+            if ($ch -eq "`n") { $lineComment = $false }
+            continue
+        }
+        if ($blockComment) {
+            if ($ch -eq '*' -and $next -eq '/') {
+                $blockComment = $false
+                $i++
+            }
+            continue
+        }
+        if ($quote -ne [char]0) {
+            if ($escaped) {
+                $escaped = $false
+                continue
+            }
+            if ($ch -eq '\') {
+                $escaped = $true
+                continue
+            }
+            if ($ch -eq $quote) { $quote = [char]0 }
+            continue
+        }
+        if ($ch -eq '/' -and $next -eq '/') {
+            $lineComment = $true
+            $i++
+            continue
+        }
+        if ($ch -eq '/' -and $next -eq '*') {
+            $blockComment = $true
+            $i++
+            continue
+        }
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $quote = $ch
+            continue
+        }
+        if ($ch -eq '{') {
+            $depth++
+        } elseif ($ch -eq '}') {
+            $depth--
+            if ($depth -eq 0) { return $text.Substring($start, $i - $start + 1) }
+        }
+    }
+    throw "Unterminated product member: $signature"
+}
+
 function Get-ActiveScratchProcesses([string]$prefix) {
     $found = @()
     foreach ($process in @(Get-Process -Name 'PaydayDrillRoomRuntimeGeometryNativeIlTests',
@@ -103,6 +169,14 @@ function Apply-SourceMutation([string]$sourceRoot) {
     if ($Mutation -eq 'drop-origin') {
         $old = 'creation.HasValue ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
         $new = 'false ? new IntVector2(creation.Value.TargetX, creation.Value.TargetY)'
+    } elseif ($Mutation -eq 'skip-drill-interact') {
+        $fileName = 'EtgMultiplayerDrillParticipants.cs'
+        $old = 'if (pending.profile == ActiveProfileDrill && pending.point == (Vector2)__instance.transform.position)'
+        $new = 'if (false && pending.profile == ActiveProfileDrill && pending.point == (Vector2)__instance.transform.position)'
+    } elseif ($Mutation -eq 'retire-drill-before-enter') {
+        $fileName = 'EtgMultiplayerActiveEffects.cs'
+        $old = 'if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)'
+        $new = 'if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted && false)'
     } elseif ($Mutation -eq 'drop-step-order') {
         $old = 'pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)'
         $new = 'pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 2, out value)'
@@ -176,12 +250,12 @@ $result = [ordered]@{
     scope = if ($CompileOnly) { 'COMPILE_ONLY_NOT_FINAL' } elseif ($MetadataOnly) {
         'READ_ONLY_NATIVE_METADATA'
     } else {
-        'CLR_FAKE_RUNTIME_AND_READ_ONLY_NATIVE_METADATA_NOT_PRODUCT_ACCEPTANCE'
+        'CLR_FAKE_RUNTIME_EXTRACTED_ACTIVE_RESULT_AND_READ_ONLY_NATIVE_METADATA_NOT_PRODUCT_ACCEPTANCE'
     }
     final = $false
     productAcceptance = $false
     directProductSources = $productNames
-    integrationChecks = 'three-sources-full-clr-compile-and-exact-source-text'
+    integrationChecks = 'three-sources-full-clr-compile-active-result-extraction-and-exact-source-text'
     wireMagic = 'fake-literal-not-real-WireProtocol'
     fakeDungeon = 'inline-DrillInitializeDestination-not-Harmony'
     fakeSideEffects = 'stand-in-not-real-RuntimeTileMap'
@@ -206,6 +280,11 @@ $result = [ordered]@{
     runtimeCompileExit = $null
     nativeExit = $null
     runtimeExit = $null
+    runtimeSummary = $null
+    mutationCompileSucceeded = $null
+    mutationSummary = $null
+    mutationAssertionFailureCount = $null
+    mutationUnexpectedFailureCount = $null
     cleanup = 'not-started'
     activeProcesses = @()
     nativeUnityExecution = $false
@@ -216,10 +295,20 @@ $exit = 1
 $phase = 'prepared'
 try {
     $null = New-Item -ItemType Directory -Path $scratch
+    $nativeTestFromHead = !(Test-Path -LiteralPath $nativeTest -PathType Leaf)
+    if ($nativeTestFromHead) {
+        $nativeRelative = 'tests/' + [IO.Path]::GetFileName($nativeTest)
+        $nativeLines = @(& git -C $testRoot show $nativeRelative 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) { throw "Cannot materialize native test input: $nativeRelative" }
+        $nativeTest = Join-Path $scratch 'PaydayDrillRoomRuntimeGeometryNativeIlTests.cs'
+        [IO.File]::WriteAllText($nativeTest,
+            (($nativeLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+    }
+    $result.nativeTestFromHead = $nativeTestFromHead
     $sourceCopy = Join-Path $scratch 'src'
     $null = New-Item -ItemType Directory -Path $sourceCopy
-    foreach ($name in $productNames) {
-        Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $sourceCopy
+    foreach ($sourceFile in Get-ChildItem -LiteralPath $SourceDirectory -Filter '*.cs' -File) {
+        Copy-Item -LiteralPath $sourceFile.FullName -Destination $sourceCopy
     }
     $mutationRecord = Apply-SourceMutation $sourceCopy
     if ($mutationRecord) {
@@ -229,6 +318,18 @@ try {
     } else {
         'mutation=none' | Set-Content -LiteralPath $logs.mutation -Encoding utf8
     }
+    $activeSourcePath = Join-Path $sourceCopy 'EtgMultiplayerActiveEffects.cs'
+    $activeSource = [IO.File]::ReadAllText($activeSourcePath)
+    $pendingMember = Get-CSharpMember $activeSource 'private sealed class PendingActiveItemRequest'
+    $activeResultMember = Get-CSharpMember $activeSource 'private void HandleActiveItemUsed(byte[] packet)'
+    $activeResultGenerated = Join-Path $scratch 'EtgMultiplayerActiveResult.extracted.cs'
+    $activeResultText = ("using System;`nusing Dungeonator;`nusing UnityEngine;`n`n" +
+        "namespace EtgMultiplayer`n{`n    public partial class EtgMultiplayerPlugin`n    {`n" +
+        $pendingMember + "`n`n" + $activeResultMember + "`n    }`n}`n")
+    [IO.File]::WriteAllText($activeResultGenerated, $activeResultText,
+        [Text.UTF8Encoding]::new($false))
+    $result.activeResultSource = $activeSourcePath
+    $result.activeResultGenerated = $activeResultGenerated
     Copy-Item -LiteralPath $CecilAssembly -Destination (Join-Path $scratch 'Mono.Cecil.dll')
     $cecilCopy = Join-Path $scratch 'Mono.Cecil.dll'
 
@@ -252,7 +353,9 @@ try {
             (Join-Path $sourceCopy 'EtgMultiplayerDrillRooms.cs'),
             (Join-Path $sourceCopy 'EtgMultiplayerDrillRoomWire.cs'),
             (Join-Path $sourceCopy 'EtgMultiplayerDrillParticipants.cs'),
+            $activeResultGenerated,
             $fakes,
+            $activeResultFakes,
             $runtimeTest
         )
         $runtimeArguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
@@ -276,8 +379,10 @@ try {
 
         if (!$MetadataOnly) {
             $phase = 'runtime'
-            $runtimeOutput = @(& $runtimeExe $SourceDirectory 2>&1 | ForEach-Object { "$_" })
+            $runtimeOutput = @(& $runtimeExe $sourceCopy 2>&1 | ForEach-Object { "$_" })
             $result.runtimeExit = $LASTEXITCODE
+            $result.runtimeSourceDirectory = $sourceCopy
+            $result.runtimeSummary = @($runtimeOutput | Where-Object { $_ -match '^SUMMARY ' }) -join "`n"
             $runtimeOutput | Set-Content -LiteralPath $logs.runtime -Encoding utf8
             $runtimeOutput | Write-Output
             if ($Mutation -eq 'none') {
@@ -285,6 +390,10 @@ try {
             } else {
                 $assertionFailures = @($runtimeOutput | Where-Object { $_ -match '^FAIL ' -and $_ -notmatch '^FAIL unexpected exception:' })
                 $unexpectedFailures = @($runtimeOutput | Where-Object { $_ -match '^FAIL unexpected exception:' })
+                $result.mutationCompileSucceeded = $result.runtimeCompileExit -eq 0
+                $result.mutationAssertionFailureCount = $assertionFailures.Count
+                $result.mutationUnexpectedFailureCount = $unexpectedFailures.Count
+                $result.mutationSummary = $result.runtimeSummary
                 $result.mutationKilled = $result.runtimeCompileExit -eq 0 -and $result.runtimeExit -eq 1 `
                     -and $assertionFailures.Count -gt 0 -and $unexpectedFailures.Count -eq 0
                 $result.mutationFailures = $assertionFailures
@@ -297,6 +406,14 @@ try {
 }
 catch {
     $result.error = $_.Exception.Message
+    if ($Mutation -ne 'none') {
+        if ($null -eq $result.mutationCompileSucceeded) {
+            $result.mutationCompileSucceeded = $result.runtimeCompileExit -eq 0
+        }
+        if ($null -eq $result.mutationKilled) {
+            $result.mutationKilled = $false
+        }
+    }
     Write-Output ("ERROR " + $_.Exception.Message)
 }
 finally {

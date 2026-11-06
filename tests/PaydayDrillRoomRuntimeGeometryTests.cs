@@ -17,6 +17,17 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     private static int failures;
     private static string sourceDirectory;
     private static byte protocolRevision;
+    private const int ActiveItemUsedSize = 28;
+    private const byte ActiveItemUsedOpcode = 0x5E;
+    private const byte ActiveItemRequestOpcode = 0x5B;
+    private const byte ActiveItemResultRejected = 0;
+    private const byte ActiveItemResultExecuted = 1;
+    private const byte ActiveItemReasonNone = 0;
+    private const byte ActiveItemReasonProfile = 5;
+    private const byte ActiveItemReasonDeferred = 6;
+    private const byte ActiveProfileGoopCircle = 2;
+    private const byte ActiveProfileHeal = 6;
+    private const byte ActiveProfileDrill = 12;
 
     public static int Main(string[] args)
     {
@@ -37,8 +48,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             + " fake-side-effects=stand-in-not-RuntimeTileMap"
             + " fake-wire-magic=literal-not-real-WireProtocol"
             + " participant-body=local-fake-warp-not-packet-arrival"
-            + " profile12=SubmitActiveProfile-fake-plus-source-text"
-            + " active-effects-preflight-execute=not-compiled"
+            + " profile12=SubmitActiveProfile-fake-real-pending"
+            + " active-result=real-HandleActiveItemUsed-extracted fake-pending=real-class-extracted"
+            + " active-effects-full-assembly=not-compiled"
             + " owned-clone=lifecycle-fake unity-completion=not-claimed"
             + " personal-restore=fake-CLR-not-native"
             + " camera-restoration=fake-CLR-not-native"
@@ -64,6 +76,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             ClientGeometryAndShapes();
             ClientDrillVfx();
             Profile12();
+            DrillChestInteractionPrefix();
+            ActiveItemDrillResultGate();
             HostParticipants();
             HostHistoryReplay();
             HostPersonalRestore();
@@ -391,8 +405,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         EtgMultiplayerPlugin plugin = NewPlugin(false);
         Harmony harmony = new Harmony();
         Invoke(plugin, "InstallDrillRoomHooks", harmony);
-        Check(harmony.PatchCalls == 10,
-            "ten drill patches cover use/effect, both iterators and room/shape hooks");
+        Check(harmony.PatchCalls == 11,
+            "eleven drill patches cover chest interaction, use/effect, both iterators and room/shape hooks");
+        Check(harmony.Patched.Count(name => name == "Chest.Interact") == 1
+            && harmony.PatchedPrefixes.Count(name =>
+                name == "Chest.Interact<-EtgMultiplayerPlugin.DrillChestInteractPrefix") == 1,
+            "Chest.Interact(PlayerController) receives the explicit drill interaction prefix");
         Check(harmony.Patched.Count(name => name == "PaydayDrillItem.DoEffect") == 1
             && harmony.Patched.Count(name => name == "PaydayDrillItem.CanBeUsed") == 1,
             "the real DoEffect/CanBeUsed pair receives the client request and same-source guards");
@@ -1085,6 +1103,154 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
             && plugin.ActiveProfileSubmissions.Count == 0,
             "host/offline DoEffect is untouched by the client request prefix");
+    }
+
+    private static void DrillChestInteractionPrefix()
+    {
+        EtgMultiplayerPlugin plugin = NewClient();
+        plugin.mySlot = 2;
+        RoomHandler room = Room(20, 30, 10, 8);
+        Chest chest = NewChest(301, new Vector3(24.5f, 35.25f, 0f, room), null);
+        Chest other = NewChest(302, new Vector3(28.5f, 35.25f, 0f, room), null);
+        PlayerController user = GameManager.Instance.PrimaryPlayer;
+        user.CurrentRoom = room;
+        user.CenterPosition = new Vector2(24f, 34f);
+        room.NearestInteractable = chest;
+        PaydayDrillItem drill = new PaydayDrillItem();
+        drill.Identity = 625;
+
+        Check(!EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
+            && plugin.TestActiveItemPendingCount == 1
+            && plugin.TestActiveItemPendingItemId(0) == 625,
+            "profile-12 submission records a real pending request for the chest point");
+        Check(!EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "same-chest drill pending blocks the original Chest.Interact body");
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(other),
+            "a pending drill on another chest leaves this chest interaction alone");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestQueueActiveItemPending(626, 71, ActiveProfileHeal, chest.transform.position);
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "a different active profile on the same point does not block the chest");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestAddActiveItemDrillContext(chest, chest.transform.position, false, false);
+        Check(!EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "the real unresolved client drill context blocks its original chest");
+        plugin.TestSetActiveItemDrillContextState(true, true);
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "a completed client drill context permits the next original chest interaction");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestClearActiveItemDrillContexts();
+        chest.IsMimic = true;
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "a mimic without a drill pending remains outside the interaction prefix");
+        chest.IsMimic = false;
+
+        EtgMultiplayerPlugin saved = EtgMultiplayerPlugin.Instance;
+        EtgMultiplayerPlugin.Instance = null;
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "no plugin instance leaves Chest.Interact native");
+        EtgMultiplayerPlugin.Instance = saved;
+
+        plugin = NewClient();
+        plugin.sessionStarted = false;
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "an offline plugin leaves Chest.Interact native");
+        plugin = NewPlugin(false);
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "the host leaves Chest.Interact native");
+    }
+
+    private static void ActiveItemDrillResultGate()
+    {
+        EtgMultiplayerPlugin plugin = NewClient();
+        plugin.mySlot = 2;
+        RoomHandler room = Room(20, 30, 10, 8);
+        Chest chest = NewChest(303, new Vector3(24.5f, 35.25f, 0f, room), null);
+        PlayerController user = GameManager.Instance.PrimaryPlayer;
+        user.CurrentRoom = room;
+        user.CenterPosition = new Vector2(24f, 34f);
+        room.NearestInteractable = chest;
+        PaydayDrillItem drill = new PaydayDrillItem();
+        drill.Identity = 625;
+
+        Check(!EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
+            && plugin.TestActiveItemPendingCount == 1,
+            "the active-result fixture starts from the real pending shape");
+        int itemId = plugin.TestActiveItemPendingItemId(0);
+        uint ordinal = plugin.TestActiveItemPendingOrdinal(0);
+        Vector2 point = chest.transform.position;
+        byte[] executed = ActiveItemUsedPacket(ActiveItemResultExecuted, ActiveItemReasonNone,
+            itemId, ordinal, ActiveProfileDrill, point, 2);
+        Check(executed.Length == ActiveItemUsedSize && executed[4] == ActiveItemUsedOpcode
+            && executed[5] == ActiveItemResultExecuted && executed[6] == ActiveItemReasonNone
+            && executed[7] == protocolRevision && BitConverter.ToInt32(executed, 8) == itemId
+            && BitConverter.ToUInt32(executed, 12) == ordinal
+            && executed[24] == ActiveProfileDrill && executed[25] == 2
+            && executed[26] == 0 && executed[27] == 0,
+            "the fixture result is a typed 0x5E datagram with the product revision");
+
+        plugin.TestHandleActiveItemUsed(executed);
+        Check(plugin.TestActiveItemPendingCount == 1
+            && plugin.TestActiveItemReceiptCount == 0,
+            "early drill Executed without a created context keeps pending and sends no ACK");
+
+        plugin.TestAddActiveItemDrillContext(chest, point, false, false);
+        plugin.TestHandleActiveItemUsed(executed);
+        Check(plugin.TestActiveItemPendingCount == 1
+            && plugin.TestActiveItemReceiptCount == 0,
+            "a created but not entered drill context still keeps pending and sends no ACK");
+
+        plugin.TestSetActiveItemDrillContextState(true, false);
+        plugin.TestHandleActiveItemUsed(executed);
+        byte[] receipt = plugin.TestActiveItemReceiptPacket(0);
+        Check(plugin.TestActiveItemPendingCount == 0
+            && plugin.TestActiveItemReceiptCount == 1
+            && plugin.TestActiveItemReceiptKind(0) == 1,
+            "LocalEntered lets the real handler retire pending and send the owner ACK");
+        Check(receipt != null && receipt.Length == ActiveItemUsedSize
+            && receipt[4] == ActiveItemRequestOpcode && receipt[6] == 1 && receipt[25] == 2
+            && (receipt[26] & 0x80) != 0,
+            "the owner ACK is a typed 28-byte receipt for the local slot");
+
+        plugin.TestSetActiveItemDrillContextState(true, true);
+        Check(EtgMultiplayerPlugin.DrillChestInteractPrefix(chest),
+            "pending to entered to completed closes the same-chest interaction chain");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestClearActiveItemDrillContexts();
+        plugin.TestQueueActiveItemPending(626, 91, ActiveProfileDrill, point);
+        plugin.TestHandleActiveItemUsed(ActiveItemUsedPacket(ActiveItemResultRejected,
+            ActiveItemReasonProfile, 626, 91, ActiveProfileDrill, point, 2));
+        Check(plugin.TestActiveItemPendingCount == 0
+            && plugin.TestActiveItemReceiptCount == 0,
+            "a terminal drill rejection retires pending without an executed ACK");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestQueueActiveItemPending(627, 92, ActiveProfileDrill, point);
+        plugin.TestHandleActiveItemUsed(ActiveItemUsedPacket(ActiveItemResultRejected,
+            ActiveItemReasonDeferred, 627, 92, ActiveProfileDrill, point, 2));
+        Check(plugin.TestActiveItemPendingCount == 1
+            && plugin.TestActiveItemPendingDeferred(0)
+            && plugin.TestActiveItemReceiptCount == 0
+            && plugin.TestActiveItemDeferredAnswers == 1,
+            "a Deferred answer keeps the typed pending request and sends no ACK");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestQueueActiveItemPending(628, 93, ActiveProfileDrill, point);
+        plugin.TestHandleActiveItemUsed(ActiveItemUsedPacket(ActiveItemResultExecuted,
+            ActiveItemReasonNone, 628, 93, ActiveProfileGoopCircle, point, 3));
+        Check(plugin.TestActiveItemPendingCount == 1
+            && plugin.TestActiveItemReceiptCount == 0,
+            "a different owner slot cannot retire this process's drill pending");
+
+        plugin.TestClearActiveItemResultState();
+        plugin.TestHandleActiveItemUsed(ActiveItemUsedPacket(ActiveItemResultExecuted,
+            ActiveItemReasonNone, 630, 95, ActiveProfileHeal, point, 3));
+        Check(plugin.TestUnrelatedProfileApplications == 1,
+            "unrelated profiles stay behind an explicit fake application boundary");
     }
 
     private static void HostParticipants()
@@ -2415,6 +2581,26 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(Count(active, "private const byte ActiveProfileDrill = 12;") == 1
             && Count(active, "if (profile == ActiveProfileDrill) return item is PaydayDrillItem;") == 1,
             "[source-text] ActiveEffects owns the profile-12 constant and drill item management");
+        string drillInteraction = MethodBody(participants,
+            "public static bool DrillChestInteractPrefix(Chest __instance)");
+        Check(drillInteraction != null
+            && Count(drillInteraction,
+                "foreach (PendingActiveItemRequest pending in plugin.activeItemPending)") == 1
+            && Count(drillInteraction,
+                "pending.profile == ActiveProfileDrill && pending.point == (Vector2)__instance.transform.position") == 1
+            && Count(drillInteraction,
+                "if (context.Chest == __instance && !context.Completed) return false;") == 1,
+            "[source-text] Chest.Interact prefix checks the pending chest point and unresolved context");
+        string activeResult = MethodBody(active,
+            "private void HandleActiveItemUsed(byte[] packet)");
+        int enteredGate = activeResult == null ? -1 : activeResult.IndexOf(
+            "if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)",
+            StringComparison.Ordinal);
+        int pendingRetire = activeResult == null ? -1 : activeResult.IndexOf(
+            "for (int i = activeItemPending.Count - 1;", StringComparison.Ordinal);
+        Check(activeResult != null && enteredGate >= 0 && pendingRetire > enteredGate
+            && Count(activeResult, "if (!entered) return;") == 1,
+            "[source-text] executed drill waits for LocalEntered before retiring pending");
         string preflight = MethodBody(active,
             "private void HandleActiveItemUse(byte[] packet, PeerHandle source)");
         Check(preflight != null && Count(preflight, "if (profile == ActiveProfileDrill)") == 1
@@ -2751,6 +2937,27 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     private static void PutFloat(byte[] packet, int offset, float value)
     {
         Array.Copy(BitConverter.GetBytes(value), 0, packet, offset, 4);
+    }
+
+    private static byte[] ActiveItemUsedPacket(byte result, byte reason, int itemId, uint ordinal,
+        byte profile, Vector2 point, byte ownerSlot)
+    {
+        byte[] packet = new byte[ActiveItemUsedSize];
+        packet[0] = 0x45;
+        packet[1] = 0x54;
+        packet[2] = 0x47;
+        packet[3] = 0x4D;
+        packet[4] = ActiveItemUsedOpcode;
+        packet[5] = result;
+        packet[6] = reason;
+        packet[7] = protocolRevision;
+        Put(packet, 8, itemId);
+        Put(packet, 12, ordinal);
+        PutFloat(packet, 16, point.x);
+        PutFloat(packet, 20, point.y);
+        packet[24] = profile;
+        packet[25] = ownerSlot;
+        return packet;
     }
 
     private static string ReadSource(string name)

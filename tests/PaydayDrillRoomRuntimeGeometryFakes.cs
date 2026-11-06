@@ -161,6 +161,13 @@ namespace UnityEngine
             return clone;
         }
 
+        public static GameObject Instantiate(GameObject original, Vector3 position, Quaternion rotation)
+        {
+            InstantiateCalls++;
+            LastInstantiated = original;
+            return original;
+        }
+
         public static void Destroy(Object value)
         {
             DestroyCalls++;
@@ -383,6 +390,7 @@ public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractab
     public int OpenCalls;
     public int DoEffectCalls;
     public int OnExitRangeCalls;
+    public int InteractCalls;
     public int LockVisualChanges;
     public bool IsMimic;
     public Dungeonator.RoomHandler AbsoluteParentRoom;
@@ -411,6 +419,7 @@ public sealed class Chest : UnityEngine.Component, Dungeonator.IPlayerInteractab
     public void Open() { OpenCalls++; }
     public void DoEffect() { DoEffectCalls++; }
     public void OnExitRange() { OnExitRangeCalls++; }
+    public void Interact(Dungeonator.PlayerController user) { InteractCalls++; }
 
     public Dungeonator.RoomHandler GetAbsoluteParentRoom()
     {
@@ -456,6 +465,7 @@ namespace HarmonyLib
     {
         public int PatchCalls;
         public readonly List<string> Patched = new List<string>();
+        public readonly List<string> PatchedPrefixes = new List<string>();
         public void Patch(MethodInfo original, HarmonyMethod prefix = null,
             HarmonyMethod postfix = null, HarmonyMethod transpiler = null,
             HarmonyMethod finalizer = null)
@@ -463,6 +473,9 @@ namespace HarmonyLib
             if (original == null) throw new ArgumentNullException("original");
             PatchCalls++;
             Patched.Add(original.DeclaringType.Name + "." + original.Name);
+            if (prefix != null)
+                PatchedPrefixes.Add(original.DeclaringType.Name + "." + original.Name
+                    + "<-" + prefix.Type.Name + "." + prefix.Name);
         }
     }
 
@@ -1165,7 +1178,14 @@ namespace EtgMultiplayer
             ActiveProfileSubmissions.Add(new ActiveProfileSubmission {
                 Item = item, Profile = profile, Point = point
             });
-            return 0u;
+            uint ordinal = ++fakeActiveItemOrdinal;
+            PendingActiveItemRequest pending = new PendingActiveItemRequest();
+            pending.itemId = item.Identity;
+            pending.ordinal = ordinal;
+            pending.profile = profile;
+            pending.point = point;
+            activeItemPending.Add(pending);
+            return ordinal;
         }
 
         private static int NetworkRoomKey(IntVector2 origin)
