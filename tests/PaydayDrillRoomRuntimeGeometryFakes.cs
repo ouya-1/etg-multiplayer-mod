@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using Dungeonator;
+using UnityEngine;
 
 namespace UnityEngine
 {
@@ -138,7 +139,7 @@ namespace UnityEngine
         public static int InstantiateCalls;
         public static int DestroyCalls;
         public static Object LastInstantiated;
-        public static readonly List<Object> Destroyed = new List<Object>();
+        public static readonly List<Object> DestroyRecords = new List<Object>();
 
         public string name;
         public bool Destroyed;
@@ -160,7 +161,7 @@ namespace UnityEngine
             DestroyCalls++;
             if (value == null) return;
             value.Destroyed = true;
-            Destroyed.Add(value);
+            DestroyRecords.Add(value);
         }
     }
 

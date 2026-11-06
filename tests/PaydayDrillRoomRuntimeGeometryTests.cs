@@ -1747,7 +1747,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         UnityEngine.Object.InstantiateCalls = 0;
         UnityEngine.Object.DestroyCalls = 0;
         UnityEngine.Object.LastInstantiated = null;
-        UnityEngine.Object.Destroyed.Clear();
+        UnityEngine.Object.DestroyRecords.Clear();
         SpawnManager.SpawnVfxCalls = 0;
         SpawnManager.LastPrefab = null;
         SpawnManager.LastSprite = null;
