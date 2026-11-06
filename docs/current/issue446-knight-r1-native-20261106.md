@@ -108,11 +108,35 @@ R1 要的是「持有端与观察端记录同对象真实 clip/frame/FlipX，左
 | 观察端同对象真实 clip/frame/FlipX | `r11` 客机侧索引/帧数/`flip` 与主机逐项一致 | 成立 |
 | 左 clip 不被再镜像 | `junk_idle_left`(102) / `junk_move_left`(110) 两端 `flip=0` | 成立 |
 | 主客轮换持有者 | `knight446-r13` 产品 `COMPANION` 行：方向反转（客机 local=1、主机 proxies=1）；两个方向的观察端读数一致 | 成立 |
-| 画面 | **未截** | 缺证 |
+| 画面 | `knight446-r15` 两端各四种 clip 截图，`junk_idle_left` 一对姿态一致 | 成立（非像素比对） |
 
-**除「画面」外全部成立。** 「画面」这一条没有：本窗口只读了字段（clip 名、索引、帧数、
-`FlipX`），没有截图比对君坎在两端屏幕上的样子。票面把「及画面」与字段并列写，
-所以 R1 仍不勾 —— 字段一致不等于像素一致，这一点不拿读数顶替。
+## 三·补·2、`knight446-r15`：每种 clip 两端各截一张
+
+夹具在每种 clip **第一次**出现时各拍一张（`ROSTER-KNIGHT-SHOT`），
+`knight446-r15` 两端共 9 张：
+
+| clip | 主机 A（tc） | 客机 B（tc） | 差 |
+|---|---|---|---|
+| `junk_idle_right` | 373935890 | 373935781 | 109 ms |
+| `junk_move_left` | 373936015 | 373935937 | 78 ms |
+| `junk_idle_left` | 373936515 | 373936437 | 78 ms |
+| `junk_move_right` | 373939968 | 373939859 | 109 ms |
+
+**`junk_idle_left` 这一对能直接看**：两张图里君坎都面朝画面左侧、红色大剑都举在
+身体右侧，动作姿态一致 —— 左 clip 在观察端**没有被再镜像**，这是像素级的旁证，
+不是从字段推的。
+
+**画面不能当逐像素比对的对象**：这一窗是轮换窗口（客机持君坎），两端的君坎各自
+跟随各自的主人，轨迹不同。同一时刻：
+
+```
+主机代理 at=175.75,22.94 → 175.71,23.04 → 175.69,23.08   （y 递增，往上走）
+客机本地 at=176.81,21.38 → 176.69,21.38 → 176.56,21.38   （x 递减，往左走）
+```
+
+所以 `junk_move_left` 那一对看起来朝向不同，那是**走的方向不同**，不是镜像 ——
+两端的 clip 名与 `flip=0` 都是相同的。画面在这条判据里的作用是「观察端真的把这一具
+画出来了、朝向与 clip 一致」，不是「两张图长得一样」。
 
 ## 三·补、主客轮换持有者：`knight446-r13` 同步层成立
 
@@ -179,6 +203,54 @@ junk_move_right 109 frames=8  flip=0   165 条
    而不是 `CurrentClip`。
 4. `knight446-r10` 按 `itemId == 580` 过滤，一条都匹配不上——roster 绕过 `CompanionItem`
    直接 Instantiate，产品登记时 `itemId` 就是 0。
+
+## 四·补、R2 的三条判据
+
+R2 要的是「核停驻、再次行走及源水平翻转变化；观察端只按收到的源值变更，不由追赶方向改回」。
+
+**停驻与再次行走**：`knight446-r14` 主机侧（观察客机持有的君坎）在一窗里发生 **21 次**
+clip 切换，`junk_idle_*` ↔ `junk_move_*` 反复交替，left/right 两个方向都出现：
+
+```
+training_droid_idle | junk_idle_right | junk_move_left | junk_idle_left
+  | junk_move_left | junk_move_right | junk_idle_right | junk_move_right | …
+```
+
+**源水平翻转**：原生 `AIAnimator.SpriteFlipped`（`decompiled/AIAnimator.cs:240-250`）
+**完全由 clip 名推导**（`move_back` / `move_left` / `move_forward_left` / `move_back_left`），
+不读 `sprite.FlipX`。所以对君坎这类同伴，「源水平翻转变化」就是 clip 在
+`_left`/`_right` 之间切换——上表已经覆盖。
+
+**观察端只按源值**：产品里 `proxy.flip` 现在**只有一处写入**：
+
+```
+src/EtgMultiplayerCompanions.cs:1661   proxy.flip = (flags & CompanionsWire.FlagFlip) != 0;
+```
+
+`DriveCompanionFollower` 里那段按 `Mathf.Abs(direction.x) > 0.05f` 覆写的代码已被本票删除
+（S1），全文件再无第二处写它。动态侧证：`r14` 主机侧 237 个移动采样里 `flip` 全程 0，
+而代理位置一直在变——位移没有改写翻转位。
+
+**「不由追赶方向改回」无法直接构造**：代理位置是从源位置插值来的，追赶方向天然与源朝向一致
+（`r14` 里 237 个移动样本中，方向与 clip 相反的有 **0** 个）。这一条靠静态的「唯一写入点」回答，
+不靠造一个不存在的场景。
+
+## 四·补·2、`knight446-r16`：源消失后观察端 16ms 内退役代理
+
+R2 正文明写「真实画面/生命周期证据缺失仍 unverified」，而 `r11`/`r14`/`r15` 里产品的
+`destroyed` 计数全程是 0——没有生灭，谈不上生命周期。
+
+`knightretire` 让夹具在驻留 85% 时用原生 `UnityEngine.Object.Destroy` 销毁那一具同伴
+（等价于它自己死亡/消失），之后继续采样：
+
+```
+主机 A  106.99 ROSTER-KNIGHT-RETIRE name=SackKnight(Clone) tc=375928140
+客机 B  销毁前 1028 条采样，销毁后剩 3 条，跨 16 ms 停止
+主机 A  销毁后 0 条（本地那一具没了，采样自动停）
+```
+
+观察端（客机）在源消失后 **16 ms** 内就不再产出代理读数——产品自己的退役路径
+（`companionRemovedKeys`，`src/EtgMultiplayerCompanions.cs:675`）在跑，不是夹具停的。
 
 ## 五、边界
 

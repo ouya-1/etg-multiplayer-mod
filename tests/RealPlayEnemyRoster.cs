@@ -416,6 +416,7 @@ public sealed partial class RealPlayProbe
             // `CompanionFollowPlayerBehavior` / `AIAnimator` 决定，夹具不写 FlipX、不选 clip。
             bool knightMode = EnemyRosterOptionFlag(options[i], "knight");
             bool knightClientMode = EnemyRosterOptionFlag(options[i], "knightclient");
+            if (EnemyRosterOptionFlag(options[i], "knightretire")) knightRetire = true;
             if (knightClientMode) knightObserveProxy = true;
             bool knightSpawned = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
@@ -470,6 +471,18 @@ public sealed partial class RealPlayProbe
                 if (knightMode && knightSpawned)
                 {
                     EnemyRosterKnightWalk(combatPlayer, started, entryDwell);
+                    // R2 的「生命周期」：驻留走到 85% 时把这一具同伴销毁（原生 `Object.Destroy`，
+                    // 等价于它自己死亡/被丢弃后消失），之后继续采样，看观察端多久把代理退役。
+                    // 夹具不写产品的任何退役状态。
+                    if (knightRetire && !knightRetired
+                        && Time.realtimeSinceStartup >= started + entryDwell * 0.85f)
+                    {
+                        knightRetired = true;
+                        Log("ROSTER-KNIGHT-RETIRE name=" + (knightCompanion != null && knightCompanion.aiActor != null
+                            ? knightCompanion.aiActor.name : "-") + " tc=" + EnemyRosterClock());
+                        if (knightCompanion != null && knightCompanion.gameObject != null)
+                            UnityEngine.Object.Destroy(knightCompanion.gameObject);
+                    }
                     EnemyRosterKnightSample(i);
                 }
                 // 轮换窗口：主机不持君坎，只逐帧读产品为本端建出来的客机代理。
@@ -2708,6 +2721,8 @@ public sealed partial class RealPlayProbe
     private CompanionController knightCompanion;
     // 轮换窗口：主机不持君坎，只观察产品在它这边建出来的客机代理。
     private bool knightObserveProxy;
+    private bool knightRetire;
+    private bool knightRetired;
     private float knightNextTurnAt;
     private int knightDirection = 1;
 
@@ -2760,6 +2775,9 @@ public sealed partial class RealPlayProbe
         //   · 轮换（`knightclient`，客机持）：客机读自己本地那具，主机读产品代理。
         // 判据全是「持有端读本地、观察端读代理」，不会两端都读同一类对象。
         bool readLocal = knightObserveProxy ? role == "B" : role == "A";
+        // 收回（`knightretire`）之后本地那一具已经不在了，之后一律读产品代理——
+        // R2 要看的正是「观察端在源消失后多久把代理退役」。
+        if (readLocal && knightRetired) readLocal = false;
         if (readLocal)
         {
             if (knightCompanion == null) return;
