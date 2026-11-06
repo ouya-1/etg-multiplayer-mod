@@ -70,7 +70,7 @@ internal static class BossFlagProgressNativeIlTests
                 || Calls(instruction, "MonsterHuntProgress", "ProcessKill") || Calls(instruction, "GameStatsManager", "RegisterStatChange")),
                 "candidate-source-does-not-use-old-flag-hunt-or-stat-as-qualification");
             int[] expected = { 10000, 10010, 10100, 10110, 10120, 10130, 10140, 10150, 10160, 10170, 10180,
-                10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001, 57503 };
+                10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001, 57503, 30022, 19700 };
             int[] constants = Method(plugin, ".cctor").Body.Instructions.Where(instruction => instruction.OpCode == OpCodes.Ldc_I4)
                 .Select(instruction => Convert.ToInt32(instruction.Operand)).ToArray();
             Check(expected.All(value => constants.Contains(value)), "candidate-static-collection-keeps-boss-flags-and-original-rainbow-completion");
@@ -96,8 +96,8 @@ internal static class BossFlagProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 188
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.188.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 189
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.189.0",
                 "candidate-revision-and-version-match");
             Check(receive.Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer"))
                 && receive.Any(instruction => {
@@ -138,9 +138,27 @@ internal static class BossFlagProgressNativeIlTests
                     && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
                         && (string)instruction.Operand == "BossFlagProgressTranspiler")),
                     "candidate-installs-real-terminal-movenext-" + controllerName);
+                int firstFlag = Array.FindIndex(ending, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                    && Convert.ToInt32(instruction.Operand) == 30022);
+                int secondFlag = Array.FindIndex(ending, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                    && Convert.ToInt32(instruction.Operand) == 19700);
+                int modeCheck = Array.FindLastIndex(ending, firstFlag, instruction => Calls(instruction, "GameManager", "get_CurrentGameMode"));
+                Instruction modeBranch = ending[modeCheck + 2];
+                Instruction skip = modeBranch.Operand as Instruction;
+                Check(modeCheck >= 0 && ending[modeCheck + 1].OpCode == OpCodes.Ldc_I4_2
+                    && modeBranch.OpCode == OpCodes.Bne_Un && skip != null && skip.Offset > ending[secondFlag + 2].Offset,
+                    "original-bossrush-award-gate-is-mode-two-not-early-ui-" + controllerName);
+                int victory = Array.FindIndex(ending, secondFlag, instruction => Calls(instruction, "AmmonomiconController", "OpenAmmonomicon"));
+                Check(firstFlag >= 0 && secondFlag > firstFlag && victory > secondFlag
+                    && Calls(ending[firstFlag + 2], "GameStatsManager", "SetFlag")
+                    && Calls(ending[secondFlag + 2], "GameStatsManager", "SetFlag")
+                    && ending[firstFlag + 1].OpCode == OpCodes.Ldc_I4_1 && ending[secondFlag + 1].OpCode == OpCodes.Ldc_I4_1,
+                    "original-bossrush-two-flags-keep-true-order-before-victory-" + controllerName);
             }
             Check(!receive.Any(instruction => Calls(instruction, "GameStatsManager", "get_IsRainbowRun")),
                 "client-consumes-original-event-without-recomputing-rainbow-mode");
+            Check(!receive.Any(instruction => Calls(instruction, "GameManager", "get_CurrentGameMode")),
+                "client-consumes-original-bossrush-events-without-local-mode-check");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
