@@ -38,3 +38,7 @@
 这是待原生的 WIP 修复代码，不是正常 Past 全段已验收。尤其需验证 serialized 来源在真实场景中的稳定匹配、native Start/trigger 初始化、客机跨房后原生碰撞/坑洞、粒子材质与 texture 身份、GPU tunnel/diorama 后处理、锁输入期间 PlayerFrame 的实际 cutscene 位置/动画、离房/重连及最终 retirement。实际服务器发送压力与 ≤2 帧相位未测。
 
 本轮未用 WINDOW，也未运行任何原生配对窗口，不提供 N/T 倒填。上述离线测试不勾真实双端、Steam、四人或像素条款。Claude 应在自己的整合树合入候选，核各 controller 具体正常流程，再更新对应票面；Codex 不合并。
+
+## 本轮清理
+
+最终214编译、wire260、visual15与API27目录保留供Claude复核；旧208/214中间编译和CLR共12个本轮自有目录已核绝对路径、工作区祖先、无重解析点及零compiler/test进程，失败最小结论已记本文。执行清理被工具策略拒绝，记 **BLOCKED** 并立即停止，没有换方式/重试同目标；这些目录目前仍保留。未触碰local、历史首轮已被拒目标、.codegraph、正式插件、游戏资源和存档配置；不统计回收量，不把清理阻断当产品失败。
