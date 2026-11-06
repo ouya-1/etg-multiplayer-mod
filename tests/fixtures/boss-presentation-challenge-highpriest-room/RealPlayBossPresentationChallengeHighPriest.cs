@@ -36,6 +36,9 @@ public sealed partial class RealPlayProbe
     // 2026-11-06）。这具实体 maximumHealth=1、无 BehaviorSpeculator 行为、IgnoreForRoomClear=0、
     // GoopDoer.updateOnDeath=1 —— 是纯可见的 1 血道具体，死亡时留一摊 Goop。
     private const string ChallengeHighPriestCandleGuid = "eeb33c3a5a8e4eaaaaf39a743e8767bc";
+    // 蜡烛 GoopDoer 引用的定义名（UnityPy 直读 enemies_base_001，pathId 2095988450790512265）：
+    // `lifespan=15.0` 但 `usesLifespan=0` ⇒ `LateUpdate` 直接跳过寿命扣减，这摊 Goop 不会自然消失。
+    private const string ChallengeHighPriestCandleGoopDefinition = "EternalBlackFire";
     private const float ChallengeHighPriestGoopSampleHz = 4f;
     private const int ChallengeHighPriestRowsCap = 240;
     private const float ChallengeHighPriestBudgetSeconds = 240f;
@@ -80,6 +83,8 @@ public sealed partial class RealPlayProbe
     private int challengeHighPriestDarkReenterFrame = -1;
     private int challengeHighPriestDarkEdges;
     private int challengeHighPriestGoopMax = -1;
+    // 最近一拍里属于蜡烛定义（`EternalBlackFire`）的格子数。-1 = 本拍没读到。
+    private int challengeHighPriestGoopCandleCells = -1;
     private int challengeHighPriestGoopAtModifierGone = -1;
     private int challengeHighPriestGoopAfterClear = -1;
     private float challengeHighPriestNextGoopSample;
@@ -285,12 +290,15 @@ public sealed partial class RealPlayProbe
         if (Time.realtimeSinceStartup >= challengeHighPriestNextGoopSample)
         {
             challengeHighPriestNextGoopSample = Time.realtimeSinceStartup + 1f / ChallengeHighPriestGoopSampleHz;
-            int count = ChallengeHighPriestGoopInRoom(challengeHighPriestRoom);
+            int candle;
+            int count = ChallengeHighPriestGoopInRoom(challengeHighPriestRoom, true, out candle);
             if (count > challengeHighPriestGoopMax) challengeHighPriestGoopMax = count;
+            challengeHighPriestGoopCandleCells = candle;
             if (challengeHighPriestModifierGoneFrame >= 0 && challengeHighPriestGoopAfterClear < 0)
                 challengeHighPriestGoopAfterClear = count;
             if (challengeHighPriestRowSequence < ChallengeHighPriestRowsCap && ChallengeHighPriestHeartbeat())
                 ChallengeHighPriestRow("goop", "room=" + ChallengeHighPriestInt(count)
+                    + ";candle=" + ChallengeHighPriestInt(candle)
                     + ";max=" + ChallengeHighPriestInt(challengeHighPriestGoopMax)
                     + ";modifierGone=" + ChallengeHighPriestInt(challengeHighPriestModifierGoneFrame));
         }
@@ -369,12 +377,40 @@ public sealed partial class RealPlayProbe
     private static int ChallengeHighPriestGoopInRoom(RoomHandler room)
     {
         if (room == null || room.area == null) return -1;
+        int ignored;
+        return ChallengeHighPriestGoopInRoom(room, false, out ignored);
+    }
+
+    // 残留判定需要知道那 1111 格**属于哪种 Goop**：蜡烛的 GoopDefinition 是 `EternalBlackFire`，
+    // 若残留全是别的定义，就说明修饰器的清理其实已经做完，剩下的与本票无关。
+    // `DeadlyDeadlyGoopManager.goopDefinition` 是 public（`decompiled/DeadlyDeadlyGoopManager.cs:163`），
+    // `CountGoopCircle` 也是 public（`:1861`），所以按定义分别计数就能把残留拆开。
+    private static int ChallengeHighPriestGoopInRoom(RoomHandler room, bool perDefinition, out int candleCells)
+    {
+        candleCells = -1;
+        if (room == null || room.area == null) return -1;
         try
         {
             Vector2 center = room.area.UnitCenter;
             Vector2 size = room.area.dimensions.ToVector2();
             float radius = Mathf.Max(size.x, size.y) * 2f;
-            return DeadlyDeadlyGoopManager.CountGoopsInRadius(center, radius);
+            if (!perDefinition) return DeadlyDeadlyGoopManager.CountGoopsInRadius(center, radius);
+            int total = 0;
+            candleCells = 0;
+            List<DeadlyDeadlyGoopManager> all = StaticReferenceManager.AllGoops;
+            for (int i = 0; i < all.Count; i++)
+            {
+                DeadlyDeadlyGoopManager manager = all[i];
+                if (manager == null) continue;
+                int cells = manager.CountGoopCircle(center, radius);
+                if (cells <= 0) continue;
+                total += cells;
+                if (manager.goopDefinition != null
+                    && string.Equals(manager.goopDefinition.name, ChallengeHighPriestCandleGoopDefinition,
+                        StringComparison.Ordinal))
+                    candleCells += cells;
+            }
+            return total;
         }
         catch (Exception) { return -1; }
     }
@@ -450,14 +486,17 @@ public sealed partial class RealPlayProbe
         if (Time.realtimeSinceStartup >= challengeHighPriestNextGoopSample)
         {
             challengeHighPriestNextGoopSample = Time.realtimeSinceStartup + 1f / ChallengeHighPriestGoopSampleHz;
-            int count = ChallengeHighPriestGoopInRoom(challengeHighPriestRoom);
+            int candle;
+            int count = ChallengeHighPriestGoopInRoom(challengeHighPriestRoom, true, out candle);
             if (count > challengeHighPriestGoopMax) challengeHighPriestGoopMax = count;
+            challengeHighPriestGoopCandleCells = candle;
             // 客机侧「清理后的读数」：副本消失之后第一次归零。它与主机侧的 `goopAfterClear`
             // 是同一口径的对照值，不是同一个量具。
             if (challengeHighPriestClientBossGone && count == 0 && challengeHighPriestGoopAfterClear < 0)
                 challengeHighPriestGoopAfterClear = 0;
             if (challengeHighPriestRowSequence < ChallengeHighPriestRowsCap && ChallengeHighPriestHeartbeat())
                 ChallengeHighPriestRow("clientGoop", "room=" + ChallengeHighPriestInt(count)
+                    + ";candle=" + ChallengeHighPriestInt(candle)
                     + ";max=" + ChallengeHighPriestInt(challengeHighPriestGoopMax));
         }
     }
@@ -494,6 +533,8 @@ public sealed partial class RealPlayProbe
         string goop = "max=" + ChallengeHighPriestInt(challengeHighPriestGoopMax)
             + " atGone=" + ChallengeHighPriestInt(challengeHighPriestGoopAtModifierGone)
             + " afterClear=" + ChallengeHighPriestInt(challengeHighPriestGoopAfterClear)
+            + " candleCells=" + ChallengeHighPriestInt(challengeHighPriestGoopCandleCells)
+            + " localRejects=" + ChallengeHighPriestInt(ChallengeHighPriestLocalGoopRejects())
             + " now=" + ChallengeHighPriestInt(ChallengeHighPriestGoopInRoom(challengeHighPriestRoom));
         BossFixtureLogBoth("CHP-SUMMARY role=" + role + " modeBefore=" + ChallengeHighPriestInt(challengeHighPriestModeValueBefore)
             + " modeAfter=" + ChallengeHighPriestInt(challengeHighPriestModeValueAfter)
@@ -563,12 +604,23 @@ public sealed partial class RealPlayProbe
             + " reenter=" + ChallengeHighPriestInt(challengeHighPriestDarkReenterFrame);
     }
 
+    // 产品自己的计数器：`goopLocalAuthorRejects` 在「非主机端本地的游戏要求改 Goop」时加一
+    // （`src/EtgMultiplayerGoop.cs:885` / `:1101`）。它是判定「客机有没有在本地生成 Goop」的
+    // 直接读数，不靠猜。读不到返回 -1，不填 0。
+    private int ChallengeHighPriestLocalGoopRejects()
+    {
+        try { return Convert.ToInt32(Field<long>("goopLocalAuthorRejects"), System.Globalization.CultureInfo.InvariantCulture); }
+        catch (Exception) { return -1; }
+    }
+
     private string ChallengeHighPriestGoopLine()
     {
         if (role != "A")
         {
             if (challengeHighPriestGoopMax <= 0) return ChallengeHighPriestAbsent + "no-goop-observed-on-client)";
             return "observed(sample-only) max=" + ChallengeHighPriestInt(challengeHighPriestGoopMax)
+                + " candleCellsNow=" + ChallengeHighPriestInt(challengeHighPriestGoopCandleCells)
+                + " localRejects=" + ChallengeHighPriestInt(ChallengeHighPriestLocalGoopRejects())
                 + " now=" + ChallengeHighPriestInt(ChallengeHighPriestGoopInRoom(challengeHighPriestRoom));
         }
         if (challengeHighPriestModifierGoneFrame < 0) return ChallengeHighPriestAbsent + "modifier-never-destroyed)";
@@ -576,6 +628,7 @@ public sealed partial class RealPlayProbe
             return ChallengeHighPriestAbsent + "goop-readings-missing)";
         return "observed(sample-only) max=" + ChallengeHighPriestInt(challengeHighPriestGoopMax)
             + " atGone=" + ChallengeHighPriestInt(challengeHighPriestGoopAtModifierGone)
-            + " afterClear=" + ChallengeHighPriestInt(challengeHighPriestGoopAfterClear);
+            + " afterClear=" + ChallengeHighPriestInt(challengeHighPriestGoopAfterClear)
+            + " candleCellsNow=" + ChallengeHighPriestInt(challengeHighPriestGoopCandleCells);
     }
 }

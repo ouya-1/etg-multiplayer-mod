@@ -137,21 +137,67 @@ on 9519/7023 → 2496；off 10229/7651 → 2578；reenter 11749/9059 → 2690；
 - 清理的先后**不能定死**：客机下降沿在 10177→10249 之间，按第二次 off 的偏移 2711
   折算约等于主机 12888–12960（与主机 12890 基本重合），按 2580 折算则早约 60 帧。
 
-### 4.4 残留 1111 格：来源未定，不写成产品缺陷
+### 4.4 Goop 残留：窗口 8 用「按定义计数」把它从「来源未定」推进到有读数
 
-可能的两条，本轮都没有取到能判定的读数：
+窗口 7 只能看总数，残留 1111 的来源未定。窗口 8 补了两条量具：
 
-1. **客机本地也生成 Goop。** 产品只抑制发布不抑制本地变更
-   （`src/EtgMultiplayerGoop.cs:872-889` 的 `GoopPublishAllowed` 只挡广播，注释明写
-   「that mutation still happened locally」）；客机累计峰值 5786 高于主机 5214，
-   与这一条相容。
-2. **清理半径差**。原生是 `DelayedClearGoopsInRadius(PrimaryPlayer.CenterPosition, 100f)`，
-   两端玩家位置不同（各自绕圈），所以各有 100 单位圈外的 Goop 不被清。
+1. **按 Goop 定义分别计数**。`DeadlyDeadlyGoopManager.goopDefinition` 是 public
+   （`decompiled/DeadlyDeadlyGoopManager.cs:163`）、`CountGoopCircle` 是 public（`:1861`），
+   所以可以对 `StaticReferenceManager.AllGoops` 逐个 manager 按定义名累加。
+   蜡烛的定义是 `EternalBlackFire`。
+2. **产品自己的本地改 Goop 计数器** `goopLocalAuthorRejects`
+   （`src/EtgMultiplayerGoop.cs:885` / `:1101`，只在非主机端且不是网络回放时自增）。
 
-要判定需要分别读「客机本地 Goop 生成计数」与「按格集合求差」，都不是本轮的读数。
-按规则**不写成产品缺陷**，保持未定。
+窗口 8 读数（`chp-native-8`）：
 
-### 4.5 「不是自然衰减」这条排除的依据
+```
+主机 CHP-SUMMARY role=A ... goop:[max=5881 atGone=0 afterClear=0
+                                      candleCells=0 localRejects=0 now=0]
+客机 CHP-SUMMARY role=B ... goop:[max=5291 atGone=-1 afterClear=-1
+                                      candleCells=1375 localRejects=7838 now=1375]
+```
+
+两条关键事实：
+
+- **两端每一拍 `room == candle`（0 行不等）**：房里的 Goop 全部是蜡烛定义，
+  没有第二种 Goop 混进来。
+- **客机端 `localRejects=7838`**：客机确实在本地发起过改 Goop 的调用。
+
+### 4.5 用 UTC 对齐，而不是帧对齐
+
+两端时钟原点不同（本地秒差约 11.8 s），按帧折算会得出相反的先后 —— 窗口 8 里
+按第一轮蜡烛、按最后一轮蜡烛、按时钟差折算出三种不同结论。可靠的锚点是日志自带的
+UTC 时间戳：
+
+```
+主机 154.90 s  utc=2026-11-06T16:30:31.2471480+00:00  NotifyCurrentRoomEnemiesCleared
+客机 143.16 s  utc=2026-11-06T16:30:31.3264194+00:00  NotifyCurrentRoomEnemiesCleared
+```
+
+**两端清房通知只差 79 ms，是同一时刻。** 而在这一刻：
+
+| | 清房通知前 | 清房通知后 |
+|---|---:|---:|
+| 主机 | 3745 | **0** |
+| 客机 | 5291 | **1375**（此后 36 s 恒为 1375） |
+
+所以「客机收到清理但没清干净」不是采样错位，是同一时刻的对照。
+
+### 4.6 这一节改了什么
+
+窗口 7 的 4.4 把残留写成「来源未定」，理由是没有能判定来源的读数。窗口 8 补到了
+`candleCells` 与 `localRejects` 两条，残留**全部是蜡烛定义**、客机**确实在本地改 Goop**。
+产品源码里也有对应的明文注释（`src/EtgMultiplayerGoop.cs:880-885`）：
+
+> this postfix only suppresses the publication, so that mutation still happened locally
+> and nothing on this end will ever remove it except the next snapshot's sweep
+
+**仍然不下「产品缺陷」这个定论**：本轮没有读到「下一次快照清扫有没有把 1375 格扫掉」，
+也没有区分「客机本地生成」与「客机没收到那部分清理」。要定论需要再一次窗口，读
+快照清扫前后的差值。这一条如实留在「未成立」。
+
+
+### 4.7 「不是自然衰减」这条排除的依据
 
 蜡烛的 `GoopDoer.goopDefinition` 指向 `EternalBlackFire`（UnityPy 直读
 `enemies_base_001` 的 pathId 2095988450790512265），其序列化值为
@@ -173,8 +219,9 @@ on 9519/7023 → 2496；off 10229/7651 → 2578；reenter 11749/9059 → 2690；
 | 客机看到蜡烛 | **成立** | 12 具复制体、峰值 8、可见 7214 帧 |
 | 黑房边两端配对 | **成立** | 两端各 4 条，顺序一致 |
 | 修饰器销毁时清 Goop（主机） | **成立** | `modifierGone` 同帧 `room=` 3728→0（累计 `max` 5214）；`usesLifespan=0` 排除自然衰减 |
-| 客机也收到清理 | **成立** | 5786→1111，清理前两端逐拍相同 |
-| 客机清到 0 | **未成立** | 稳定残留 1111，来源未定（见 4.4） |
+| 客机也收到清理 | **成立** | 窗 7 5786→1111；窗 8 UTC 同一时刻 5291→1375 |
+| 客机清到 0 | **未成立** | 窗 8 残留 1375，**全部是蜡烛定义**（`candle=1375`），此后 36 s 不变 |
+| 残留的来源 | **部分确定** | 两端每拍 `room==candle`；客机 `localRejects=7838` 证明它确实在本地改 Goop；但「本地生成」与「漏收清理」两个方向仍未分开（见 4.6） |
 
 ## 六、边界
 
@@ -184,7 +231,7 @@ on 9519/7023 → 2496；off 10229/7651 → 2578；reenter 11749/9059 → 2690；
 - 没有像素验收：未证明客机屏幕上画出的蜡烛与主机逐像素一致。
 - 只有 Motion 档，负载档未跑。
 - 票面矩阵的其余格子（N1/N2/N4 的粒子、材质、镜头、音频分格）本轮未覆盖。
-- **本票不勾**：4.4 的残留未定，且矩阵其余格未覆盖。
+- **本票不勾**：「客机清到 0」未成立，矩阵其余格未覆盖。
 
 ## 七、独立静态核验（wf-verifier / Opus 5.5，只读）
 
