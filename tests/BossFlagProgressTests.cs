@@ -29,7 +29,7 @@ public enum GungeonFlags
     BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 25000
 }
 
-public class GameStatsManager
+public partial class GameStatsManager
 {
     public static GameStatsManager Instance;
     public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();

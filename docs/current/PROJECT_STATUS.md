@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-07（#661必要前置接入）。开场核实时Gitea、fetch origin与本地差异；整体目标是**全部玩家可见机制与效果同步**，尚未完成。本轮仅B角色终清归属，不实机/写档/部署/合并/推main。接入#504与PR644必要源码；父场景214的旧wire260/visual15/API只读27/full392仅原候选离线记录，不算#661验收，[父范围](issue614-past-scene-candidate-20261107.md)。
+更新：2026-11-07（#661独立候选219）。开场核实时Gitea、fetch origin与本地差异；整体同步未完成。本轮只B归属，不实机/写档/部署/合并/推main；必要父#504/PR644源码不代本票验收，[父范围](issue614-past-scene-candidate-20261107.md)。
 
 ## 当前检查点与发行
 
@@ -19,7 +19,7 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10关闭（用户确认）**。九项迁移15–109ms，0xD4配39/39、max78ms。#213无形态控制器，EnemyForm仅六具名控制器、末尾false无通配；新变形actor有保护位 | 仅本票清单，不代全战斗；碎片#370，其余#13/#14。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面 **3/6（本轮 +1）**。第2项 `dragun-spawnbones-debris`：`native-318-audit-20261030-155849` 主机 `bones totalSent=15`、客机 `recv=15 replay=15 bonesMissing=0`。第1项 `g2-direct-audio`：`src/EtgMultiplayerDragunThunderAudio.cs` 复用 site 3，原生窗两端 `TickCount` 相差 31 ms、客机恰好 1 次。第3项 `room-customAmbient`：`Angle` 写回客机本端 `runtimePrototypeData`，原生窗 `roomAmbient=191` | 剩余第4项 `boss-healthbar-jammed` 原生无对应物、第5项 `jammed-replica-body-parts` 覆盖有限、第6项 treadnaught exhaust BLOCKED。不能再加 site：`ValidEvent` 把 `Site>4` 当枪 tenure。[六项盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641五候选208，World两行保；compile-only/五离线套件144、33+32、74+96、28、30/角标42/42/生命周期144/变异22/25预期红仅有限+0。PR644场景214、PR645材质212独立未合 | 缺sync_audit/bin两项BLOCKED；同伴stub现310/0、S2切片缺#256仍FAIL，原失败保；[#413](issue413-offline-suites-broken-20261105.md)、[整合](issue332-five-candidate-integration-20261107.md)。#91材质/四组PASS、#77截图修复与旧i91k失败不代全族 |
+| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641整合208，World两行保；compile-only/五套件144、33+32、74+96、28、30/角标42/42/生命周期144/变异22/25预期红仅有限+0。PR644场景214、PR645材质212未合 | 缺sync_audit/bin两项BLOCKED；同伴stub310/0、S2缺#256仍FAIL，旧失败保；[#413](issue413-offline-suites-broken-20261105.md)、[PR641](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/641)。#91材质/四组PASS、#77截图修复与旧i91k失败不代全族 |
 
 上表按各票自身状态，精简不新增验收。#21/#389暂缓；#368有限收口不含#182/#194。#194为1/2，0xC6原生窗sent40/rx24，父票移交不是覆盖声明。#182为2/2关闭，两端LateUpdate独立确认；粒子散布约2.7倍、80.6%残差未归因，未见可见画错，保UNCOVERED。
 
@@ -28,7 +28,7 @@
 - A至少46/C45裁定及D有限候选保，非全成就/stat穷举；[A专题](content-ownership-a-20261105.md)。B01–B47实际47行/词汇无空白不代功能率，完整矩阵#554，过去/Clockhair与恢复纯机制不猜授。
 - #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
 - #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
-- #661当前0/4：原Clockhair后1100给本人sessionCharacter。必要PR644明确拒client原终体writer，不能叠main旧反射链；仅接父#504和644，产品/E9 kind0world/1仅1100及218/离线/draft尚未写，不提前勾。Super两旗/+10与个人Past另票。
+- #661当前1/4：必要父#504/PR644拒client原终体writer，原Clockhair后1100给本人sessionCharacter，不盲叠main旧链。三源E9 kind0原22世界旗/1仅1100、共用观众/ACK/dedup、219避PR477218。新r1 CLR64/0、六普通FAIL负控、IL24/0/full393源仅离线，draft未建；Super两旗/+10/Past另票，[范围](issue661-personal-hell-clear-20261107.md)。
 - 所读30bundle55515直接零匹配不免本人原账，动态缺证；Super六旗门不改，Blockner10601不替10210。全部持久化未验证，需实机先备份存档；未WINDOW，旧违规/失败/拒删不洗绿或续删。655含tracked local/哈希清理入口BLOCKED，661稀疏树无local/.codegraph。
 
 ## 整体仍需验收
