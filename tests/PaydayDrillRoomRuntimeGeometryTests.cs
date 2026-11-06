@@ -40,7 +40,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             + " profile12=SubmitActiveProfile-fake-plus-source-text"
             + " active-effects-preflight-execute=not-compiled"
             + " owned-clone=lifecycle-fake unity-completion=not-claimed"
-            + " camera-restoration=not-implemented-not-claimed");
+            + " camera-restoration=not-implemented-not-claimed"
+            + " history=per-peer-cut-and-fake-send-log");
 
         try
         {
@@ -61,6 +62,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             ClientDrillVfx();
             Profile12();
             HostParticipants();
+            HostHistoryReplay();
             ParticipantDistance();
             ClientParticipantTargeting();
             ClientCanBeUsedCompletion();
@@ -403,8 +405,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
                 Check(chest.transform.position == new Vector3(104.5f, 84.25f, 0.5f)
                     && ReferenceEquals(chest.transform.parent, customParent) && chest.IsLocked,
                     "chest is untouched before the first host creation");
-                Check(EtgMultiplayerPlugin.Broadcasts.Count == 0,
-                    "no host packet exists before native creation");
+                Check(History(plugin).Count == 0 && plugin.PeerSends.Count == 0,
+                    "no host history entry or send exists before native creation");
                 EtgMultiplayerPlugin.DrillRuntimeRoomCreatedPostfix(target);
                 Check(context != null && ReferenceEquals(Read(context, "Target"), target),
                     "host creation postfix records the returned target");
@@ -431,10 +433,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(Read(plugin, "activeDrillTransition") == null, "host scope is restored after MoveNext");
         Check(((IDictionary)Read(plugin, "drillHostRooms")).Count == 1,
             "creation postfix records the host room immediately");
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 1,
-            "first creation sends one packet and an unchanged first MoveNext adds none");
+        Check(History(plugin).Count == 1 && plugin.PeerSends.Count == 0,
+            "first creation records one history entry; unchanged step adds none and does not auto-send");
 
-        DrillRoomEvent? created = Broadcast(0);
+        DrillRoomEvent? created = HistoryAt(plugin, 0);
         Check(created.HasValue && created.Value.Operation == DrillRoomOperation.Duplicate
             && created.Value.Sequence == 1 && created.Value.SourceX == 100 && created.Value.SourceY == 80
             && created.Value.TargetX == 130 && created.Value.TargetY == 90
@@ -448,8 +450,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "creation flags bind source registration, lock, fuse and invulnerability");
 
         Check(wrapped.MoveNext(), "second wrapped MoveNext publishes the moved chest as true");
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 2, "moved true step adds one chest-state packet");
-        DrillRoomEvent? moved = Broadcast(1);
+        Check(History(plugin).Count == 2, "moved true step adds one chest-state history entry");
+        DrillRoomEvent? moved = HistoryAt(plugin, 1);
         Check(moved.HasValue && moved.Value.Operation == DrillRoomOperation.ChestState
             && moved.Value.Sequence == 2 && moved.Value.ChestId == 41
             && moved.Value.ChestX == 132.5f && moved.Value.ChestY == 94.25f && moved.Value.ChestZ == 1.5f
@@ -462,8 +464,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "host observes source exit and target registration without consuming the lock");
 
         Check(!wrapped.MoveNext(), "third wrapped MoveNext publishes the changed state as false");
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 3, "changed false step still publishes one packet");
-        DrillRoomEvent? unlocked = Broadcast(2);
+        Check(History(plugin).Count == 3, "changed false step still records one history entry");
+        DrillRoomEvent? unlocked = HistoryAt(plugin, 2);
         Check(unlocked.HasValue && unlocked.Value.Operation == DrillRoomOperation.ChestState
             && unlocked.Value.Sequence == 3 && (unlocked.Value.ChestFlags & DrillChestFlags.Locked) == 0
             && (unlocked.Value.ChestFlags & DrillChestFlags.InTarget) != 0,
@@ -471,8 +473,8 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(chest.ForceUnlockCalls == 1 && !chest.IsLocked
             && chest.OpenCalls == 0 && chest.DoEffectCalls == 0,
             "host completion unlocks without Open or DoEffect");
-        Check(!wrapped.MoveNext() && EtgMultiplayerPlugin.Broadcasts.Count == 3,
-            "an unchanged false epilogue does not send a duplicate packet");
+        Check(!wrapped.MoveNext() && History(plugin).Count == 3 && plugin.PeerSends.Count == 0,
+            "an unchanged false epilogue adds no duplicate history and no automatic send");
         IDictionary hostRooms = (IDictionary)Read(plugin, "drillHostRooms");
         Check(hostRooms.Count == 0 && !hostRooms.Contains(target),
             "host completion removes the room mapping without leaking it");
@@ -515,11 +517,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(Read(plugin, "activeDrillTransition") == null, "outer scope is cleared after nested completion");
         Check(((IDictionary)Read(plugin, "drillHostRooms")).Count == 2,
             "nested creation records both host rooms");
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 2,
-            "nested scope publishes one creation packet per room");
-        Check(Broadcast(0).HasValue && Broadcast(0).Value.ChestId == 43
-            && Broadcast(1).HasValue && Broadcast(1).Value.ChestId == 42,
-            "nested packets retain each scope's authored chest id");
+        Check(History(plugin).Count == 2 && plugin.PeerSends.Count == 0,
+            "nested scope records one creation history entry per room without automatic sends");
+        Check(HistoryAt(plugin, 0).HasValue && HistoryAt(plugin, 0).Value.ChestId == 43
+            && HistoryAt(plugin, 1).HasValue && HistoryAt(plugin, 1).Value.ChestId == 42,
+            "nested history entries retain each scope's authored chest id");
 
         plugin = NewPlugin(false);
         plugin.sessionStarted = false;
@@ -559,20 +561,20 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         wrapped.MoveNext();
 
         EtgMultiplayerPlugin.DrillRoomShapePostfix(new PaydayDrillItem(), target, expand);
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 1, "shape ignores another drill item");
+        Check(History(plugin).Count == 1, "shape ignores another drill item");
         EtgMultiplayerPlugin.DrillRoomShapePostfix(item, Room(0, 0, 1, 1), expand);
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 1, "shape ignores an unscoped room");
+        Check(History(plugin).Count == 1, "shape ignores an unscoped room");
         EtgMultiplayerPlugin.DrillRoomShapePostfix(item, target, expand);
-        DrillRoomEvent? expanded = Broadcast(1);
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == 2 && expanded.HasValue
+        DrillRoomEvent? expanded = HistoryAt(plugin, 1);
+        Check(History(plugin).Count == 2 && expanded.HasValue
             && expanded.Value.Operation == DrillRoomOperation.Expand
             && expanded.Value.ChestId == 51 && expanded.Value.Width == 12 && expanded.Value.Height == 9,
-            "host expand publishes its chest state and distinct target dimensions");
+            "host expand records its chest state and distinct target dimensions");
         EtgMultiplayerPlugin.DrillRoomShapePostfix(item, target, shrink);
-        DrillRoomEvent? shrunk = Broadcast(2);
+        DrillRoomEvent? shrunk = HistoryAt(plugin, 2);
         Check(shrunk.HasValue && shrunk.Value.Operation == DrillRoomOperation.Shrink
             && shrunk.Value.Sequence == 3 && shrunk.Value.ChestId == 51,
-            "host shrink publishes the next chest sequence");
+            "host shrink records the next chest sequence in history");
     }
 
     private static void ClientOrdering()
@@ -1112,12 +1114,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(canUse, "a completed same-source transition no longer refuses the next chest");
         Field(context.GetType(), "Completed").SetValue(context, false);
 
-        int start = EtgMultiplayerPlugin.Broadcasts.Count;
+        int start = History(plugin).Count;
         EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == start + 2,
-            "host enter publishes one F8 participant packet per captured slot");
-        DrillRoomEvent? hostEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 0);
-        DrillRoomEvent? peerEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 1);
+        Check(History(plugin).Count == start + 2 && plugin.PeerSends.Count == 0,
+            "host enter records one F8 participant history entry per captured slot without auto-send");
+        DrillRoomEvent? hostEnter = FindHistory(plugin, start, DrillRoomOperation.ParticipantEnter, 0);
+        DrillRoomEvent? peerEnter = FindHistory(plugin, start, DrillRoomOperation.ParticipantEnter, 1);
         Check(hostEnter.HasValue && hostEnter.Value.Participant == hostId
             && hostEnter.Value.PlayerX == 131f && hostEnter.Value.PlayerY == 91f
             && peerEnter.HasValue && peerEnter.Value.Participant == peerId
@@ -1127,12 +1129,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && GameManager.Instance.AllPlayers.Length == 1,
             "host applies the enter body only to its slot-0 PrimaryPlayer, not a remote ghost");
 
-        start = EtgMultiplayerPlugin.Broadcasts.Count;
+        start = History(plugin).Count;
         EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
-        Check(EtgMultiplayerPlugin.Broadcasts.Count == start + 2
-            && FindBroadcast(start, DrillRoomOperation.ParticipantReturn, 0).HasValue
-            && FindBroadcast(start, DrillRoomOperation.ParticipantReturn, 1).HasValue,
-            "host second participant warp publishes return for both captured slots");
+        Check(History(plugin).Count == start + 2
+            && FindHistory(plugin, start, DrillRoomOperation.ParticipantReturn, 0).HasValue
+            && FindHistory(plugin, start, DrillRoomOperation.ParticipantReturn, 1).HasValue,
+            "host second participant warp records return for both captured slots");
         Check(primary.WarpCalls == 2 && primary.WarpPositions[1] == new Vector2(101, 81)
             && Convert.ToBoolean(Read(context, "ParticipantsInTarget")) == false,
             "host return warps the local body to its captured original position");
@@ -1153,10 +1155,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
             "HandleTransitionToFallbackCombatRoom");
         ActivateContext(plugin, context);
-        start = EtgMultiplayerPlugin.Broadcasts.Count;
+        start = History(plugin).Count;
         EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
-        hostEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 0);
-        peerEnter = FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 1);
+        hostEnter = FindHistory(plugin, start, DrillRoomOperation.ParticipantEnter, 0);
+        peerEnter = FindHistory(plugin, start, DrillRoomOperation.ParticipantEnter, 1);
         Check(hostEnter.HasValue && hostEnter.Value.PlayerX == 342f && hostEnter.Value.PlayerY == 96f
             && peerEnter.HasValue && peerEnter.Value.PlayerX == 342f && peerEnter.Value.PlayerY == 96f,
             "fallback enter ignores per-peer offsets and uses target epicenter minus three");
@@ -1176,12 +1178,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
             "HandleSeamlessTransitionToCombatRoom");
         ActivateContext(plugin, context);
-        start = EtgMultiplayerPlugin.Broadcasts.Count;
+        start = History(plugin).Count;
         EtgMultiplayerPlugin.DrillWarpParticipants(primary, Vector2.zero, false, true);
         Check(((IDictionary)Read(context, "Participants")).Count == 2
-            && EtgMultiplayerPlugin.Broadcasts.Count == start + 1
-            && FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 0).HasValue
-            && !FindBroadcast(start, DrillRoomOperation.ParticipantEnter, 1).HasValue,
+            && History(plugin).Count == start + 1
+            && FindHistory(plugin, start, DrillRoomOperation.ParticipantEnter, 0).HasValue
+            && !FindHistory(plugin, start, DrillRoomOperation.ParticipantEnter, 1).HasValue,
             "host captures the connected peer but excludes a downed peer from the enter body event");
 
         plugin = NewPlugin(false);
@@ -1215,6 +1217,265 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "HandleSeamlessTransitionToCombatRoom");
         Check(((IDictionary)Read(context, "Participants")).Count == 1,
             "host factory excludes a connected living peer in another room");
+    }
+
+    private static void HostHistoryReplay()
+    {
+        Guid hostId = Guid.NewGuid();
+        Guid peerId = Guid.NewGuid();
+        Guid otherId = Guid.NewGuid();
+        EtgMultiplayerPlugin host = NewPlugin(false);
+        host.participantId = hostId;
+        host.hostFloorCounter = 4;
+        RoomHandler source = Room(100, 80, 10, 8);
+        RoomHandler target = Room(130, 90, 12, 9);
+        Chest chest = NewChest(201, new Vector3(104, 84, 0, source), source.hierarchyParent);
+        source.RegisterInteractable(chest);
+        object context = CreateHostContext(host, new PaydayDrillItem(), source, chest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        PublishHistory(host, context, DrillRoomOperation.ParticipantEnter, 1, peerId, 110, 90);
+        PublishHistory(host, context, DrillRoomOperation.ParticipantFade, 1, peerId, 0, 0);
+        PublishHistory(host, context, DrillRoomOperation.ParticipantShrink, 1, peerId, 0, 0);
+        PublishHistory(host, context, DrillRoomOperation.ParticipantCameraHold, 1, peerId, 0, 0);
+        PublishHistory(host, context, DrillRoomOperation.ParticipantRelease, 1, peerId, 0, 0);
+        Check(History(host).Count == 6 && Sent(host) == 6 && host.PeerSends.Count == 0,
+            "host setup records six history entries and sends none before Tick");
+
+        PeerHandle firstHandle = new PeerHandle(101);
+        Peer first = NewReplayPeer(1, peerId, firstHandle, 3, source);
+        host.peers[firstHandle] = first;
+        host.remotePlayers[1] = first;
+        Tick(host);
+        Check(host.PeerSends.Count == 0 && first.drillRoomReplayCursor == 0
+            && first.drillRoomReplayCut == 0 && !first.drillRoomReplayStarted,
+            "Tick does not infer a cut for a peer whose loaded floor is not ready");
+
+        first.loadedFloor = host.hostFloorCounter;
+        Tick(host);
+        Check(host.PeerSends.Count == 0 && !first.drillRoomReplayStarted,
+            "loaded floor alone does not begin replay; the ready path must call BeginDrillRoomReplay");
+        BeginReplay(host, first);
+        Check(first.drillRoomReplayStarted && first.drillRoomReplayCut == 6
+            && first.drillRoomReplayCut == Sent(host),
+            "BeginDrillRoomReplay fixes the cut at the current host sequence");
+
+        first.recoveryRequired = true;
+        Tick(host);
+        Check(host.PeerSends.Count == 0, "recovery gate blocks an already-started history cursor");
+        first.recoveryRequired = false;
+        first.lastRx = EtgMultiplayerPlugin.PeerTimeout;
+        Tick(host);
+        Check(host.PeerSends.Count == 0, "timeout gate blocks an already-started history cursor");
+        first.lastRx = 0f;
+        Tick(host);
+        Check(host.PeerSends.Count == 4 && first.drillRoomReplayCursor == 4,
+            "one Tick sends at most four history packets for one ready peer");
+
+        DrillRoomEvent? firstCreation = SentEventForPeer(host, firstHandle, 0);
+        DrillRoomEvent? firstMember = SentEventForPeer(host, firstHandle, 1);
+        DrillRoomEvent? firstFade = SentEventForPeer(host, firstHandle, 2);
+        DrillRoomEvent? firstShrink = SentEventForPeer(host, firstHandle, 3);
+        Check(firstCreation.HasValue && firstCreation.Value.Sequence == 1
+            && firstCreation.Value.Operation == DrillRoomOperation.Duplicate
+            && firstMember.HasValue && firstMember.Value.Sequence == 2
+            && firstMember.Value.Operation == DrillRoomOperation.ChestState
+            && firstFade.HasValue && firstFade.Value.Sequence == 3
+            && firstFade.Value.Operation == DrillRoomOperation.ChestState
+            && firstShrink.HasValue && firstShrink.Value.Sequence == 4
+            && firstShrink.Value.Operation == DrillRoomOperation.ChestState,
+            "late-join head sends creation then converts pre-cut member ops to chest state");
+        DrillRoomEvent? firstMemberOriginal = HistoryAt(host, 1);
+        Check(firstMember.HasValue && firstMemberOriginal.HasValue
+            && firstMember.Value.ChestId == firstMemberOriginal.Value.ChestId
+            && firstMember.Value.ChestX == firstMemberOriginal.Value.ChestX
+            && firstMember.Value.ChestY == firstMemberOriginal.Value.ChestY
+            && firstMember.Value.ChestZ == firstMemberOriginal.Value.ChestZ
+            && firstMember.Value.ChestFlags == firstMemberOriginal.Value.ChestFlags
+            && firstMemberOriginal.Value.Operation == DrillRoomOperation.ParticipantEnter,
+            "history keeps its original member op and chest fields; only the replay copy becomes chest state");
+
+        Tick(host);
+        Check(host.PeerSends.Count == 6 && first.drillRoomReplayCursor == 6,
+            "next Tick finishes the historical tail for that peer");
+        DrillRoomEvent? firstCamera = SentEventForPeer(host, firstHandle, 4);
+        DrillRoomEvent? firstRelease = SentEventForPeer(host, firstHandle, 5);
+        Check(firstCamera.HasValue && firstCamera.Value.Operation == DrillRoomOperation.ChestState
+            && firstRelease.HasValue && firstRelease.Value.Operation == DrillRoomOperation.ChestState,
+            "remaining pre-cut member history is also flattened to chest state");
+
+        List<byte[]> historicalPackets = new List<byte[]>();
+        for (int i = 0; i < 6; i++)
+        {
+            FakePeerSend historical = PeerSendFor(host, firstHandle, i);
+            if (historical != null) historicalPackets.Add(historical.Packet);
+        }
+        PublishHistory(host, context, DrillRoomOperation.ParticipantReturn, 1, peerId, 101, 81);
+        Tick(host);
+        DrillRoomEvent? liveReturn = SentEventForPeer(host, firstHandle, 6);
+        Check(liveReturn.HasValue && liveReturn.Value.Sequence == 7
+            && liveReturn.Value.Operation == DrillRoomOperation.ParticipantReturn
+            && first.drillRoomReplayCursor == 7,
+            "member operation published after the cut keeps its real opcode and sequence");
+
+        BeginReplay(host, first);
+        Check(first.drillRoomReplayCut == 6,
+            "repeated BeginDrillRoomReplay does not refresh the fixed cut");
+        PublishHistory(host, context, DrillRoomOperation.ParticipantFade, 1, peerId, 0, 0);
+        Tick(host);
+        DrillRoomEvent? liveFade = SentEventForPeer(host, firstHandle, 7);
+        Check(liveFade.HasValue && liveFade.Value.Sequence == 8
+            && liveFade.Value.Operation == DrillRoomOperation.ParticipantFade
+            && first.drillRoomReplayCursor == 8 && first.drillRoomReplayCut == 6,
+            "new live member traffic after repeated Begin is not reclassified as history");
+
+        PeerHandle secondHandle = new PeerHandle(202);
+        Peer second = NewReplayPeer(2, otherId, secondHandle, host.hostFloorCounter, source);
+        host.peers[secondHandle] = second;
+        host.remotePlayers[2] = second;
+        BeginReplay(host, second);
+        Check(second.drillRoomReplayStarted && second.drillRoomReplayCut == 8,
+            "a second late join fixes its independent cut at the current history tail");
+        PublishHistory(host, context, DrillRoomOperation.ParticipantEnter, 2, otherId, 120, 100);
+        QueueSendResults(host, secondHandle, SendResult.WouldBlock);
+        Tick(host);
+        List<FakePeerSend> secondSends = host.PeerSends
+            .Where(send => send.Peer.Equals(secondHandle)).ToList();
+        DrillRoomEvent? liveAfterCut = SentEventForPeer(host, firstHandle, 8);
+        Check(first.drillRoomReplayCursor == 9
+            && liveAfterCut.HasValue && liveAfterCut.Value.Sequence == 9
+            && liveAfterCut.Value.Operation == DrillRoomOperation.ParticipantEnter
+            && second.drillRoomReplayCursor == 0 && secondSends.Count == 1
+            && secondSends[0].Result == SendResult.WouldBlock
+            && DrillRoomWire.Read(secondSends[0].Packet).Sequence == 1,
+            "WouldBlock keeps that peer's cursor fixed while the other peer sends the live sequence");
+
+        QueueSendResults(host, secondHandle, SendResult.BufferConsumed, SendResult.WouldBlock);
+        Tick(host);
+        secondSends = host.PeerSends.Where(send => send.Peer.Equals(secondHandle)).ToList();
+        Check(second.drillRoomReplayCursor == 1 && secondSends.Count == 3
+            && secondSends[1].Result == SendResult.BufferConsumed
+            && DrillRoomWire.Read(secondSends[1].Packet).Sequence == 1
+            && secondSends[2].Result == SendResult.WouldBlock
+            && DrillRoomWire.Read(secondSends[2].Packet).Sequence == 2,
+            "BufferConsumed advances exactly once before the next WouldBlock holds the cursor");
+
+        Clear(host);
+        Check(History(host).Count == 0 && Sent(host) == 0
+            && first.drillRoomReplayCursor == 0 && first.drillRoomReplayCut == 0
+            && !first.drillRoomReplayStarted && second.drillRoomReplayCursor == 0
+            && second.drillRoomReplayCut == 0 && !second.drillRoomReplayStarted,
+            "floor clear resets history, sequence and every peer replay cursor/cut/started flag");
+
+        EtgMultiplayerPlugin fallbackHost = NewPlugin(false);
+        fallbackHost.participantId = hostId;
+        fallbackHost.hostFloorCounter = 2;
+        source = Room(300, 80, 10, 8);
+        target = Room(330, 90, 24, 18);
+        chest = NewChest(202, new Vector3(304, 84, 0, source), source.hierarchyParent);
+        source.RegisterInteractable(chest);
+        PaydayDrillItem fallbackItem = new PaydayDrillItem();
+        IEnumerator fallbackInner = new StepEnumerator(new Action[] {
+            delegate { EtgMultiplayerPlugin.DrillRuntimeRoomCreatedPostfix(target); },
+            delegate {
+                chest.transform.parent = target.hierarchyParent;
+                chest.transform.position = new Vector3(334, 94, 0, target);
+                source.DeregisterInteractable(chest);
+                target.RegisterInteractable(chest);
+            },
+            delegate {
+                chest.transform.parent = source.hierarchyParent;
+                chest.transform.position = new Vector3(304, 84, 0, source);
+                target.DeregisterInteractable(chest);
+                source.RegisterInteractable(chest);
+            }
+        }, new bool[] { true, true, false });
+        IEnumerator fallbackWrapped = fallbackInner;
+        EtgMultiplayerPlugin.DrillTransitionPostfix(fallbackItem, source, chest,
+            DrillMethod("HandleTransitionToFallbackCombatRoom"), ref fallbackWrapped);
+        fallbackWrapped.MoveNext();
+        Invoke(fallbackItem, "ExpandRoom", target);
+        EtgMultiplayerPlugin.DrillRoomShapePostfix(fallbackItem, target,
+            typeof(PaydayDrillItem).GetMethod("ExpandRoom", BindingFlags.Instance | BindingFlags.NonPublic));
+        Invoke(fallbackItem, "ShrinkRoom", target);
+        EtgMultiplayerPlugin.DrillRoomShapePostfix(fallbackItem, target,
+            typeof(PaydayDrillItem).GetMethod("ShrinkRoom", BindingFlags.Instance | BindingFlags.NonPublic));
+        fallbackWrapped.MoveNext();
+        fallbackWrapped.MoveNext();
+        DrillRoomEvent? fallbackCreation = HistoryAt(fallbackHost, 0);
+        DrillRoomEvent? fallbackExpand = HistoryAt(fallbackHost, 1);
+        DrillRoomEvent? fallbackShrink = HistoryAt(fallbackHost, 2);
+        DrillRoomEvent? fallbackReturn = HistoryAt(fallbackHost, 4);
+        Check(fallbackCreation.HasValue
+            && fallbackCreation.Value.Operation == DrillRoomOperation.Fallback
+            && fallbackExpand.HasValue && fallbackExpand.Value.Operation == DrillRoomOperation.Expand
+            && fallbackShrink.HasValue && fallbackShrink.Value.Operation == DrillRoomOperation.Shrink
+            && fallbackReturn.HasValue && fallbackReturn.Value.Operation == DrillRoomOperation.ChestState
+            && (fallbackReturn.Value.ChestFlags & DrillChestFlags.SourceParent) != 0
+            && (fallbackReturn.Value.ChestFlags & DrillChestFlags.SourceRegistered) != 0
+            && (fallbackReturn.Value.ChestFlags
+                & (DrillChestFlags.TargetParent | DrillChestFlags.TargetRegistered
+                    | DrillChestFlags.InTarget)) == 0,
+            "fallback history keeps real shape ops and the authored chest return to source");
+
+        PeerHandle fallbackHandle = new PeerHandle(303);
+        Peer fallbackPeer = NewReplayPeer(1, peerId, fallbackHandle,
+            fallbackHost.hostFloorCounter, source);
+        fallbackHost.peers[fallbackHandle] = fallbackPeer;
+        fallbackHost.remotePlayers[1] = fallbackPeer;
+        BeginReplay(fallbackHost, fallbackPeer);
+        Tick(fallbackHost);
+        Tick(fallbackHost);
+        bool fallbackOrder = fallbackHost.PeerSends.Count == 5;
+        for (int i = 0; i < 5 && fallbackOrder; i++)
+        {
+            DrillRoomEvent? sent = SentEvent(fallbackHost, i);
+            fallbackOrder = sent.HasValue && sent.Value.Sequence == (uint)(i + 1);
+        }
+        DrillRoomEvent? sentFallback = SentEvent(fallbackHost, 0);
+        DrillRoomEvent? sentExpand = SentEvent(fallbackHost, 1);
+        DrillRoomEvent? sentShrink = SentEvent(fallbackHost, 2);
+        DrillRoomEvent? sentReturn = SentEvent(fallbackHost, 4);
+        fallbackOrder = fallbackOrder
+            && sentFallback.HasValue && sentFallback.Value.Operation == DrillRoomOperation.Fallback
+            && sentExpand.HasValue && sentExpand.Value.Operation == DrillRoomOperation.Expand
+            && sentShrink.HasValue && sentShrink.Value.Operation == DrillRoomOperation.Shrink
+            && sentReturn.HasValue && sentReturn.Value.Operation == DrillRoomOperation.ChestState
+            && (sentReturn.Value.ChestFlags
+                & DrillChestFlags.SourceParent) != 0;
+        Check(fallbackOrder,
+            "late-join Tick replays fallback, real shapes and chest return in original sequence");
+
+        EtgMultiplayerPlugin client = NewClient();
+        client.mySlot = 1;
+        client.participantId = peerId;
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        RoomHandler clientSource = AddRoom(dungeon.data, 100, 80, 10, 8);
+        Chest clientChest = NewChest(201, new Vector3(104, 84, 0, clientSource),
+            clientSource.hierarchyParent);
+        for (int i = 0; i < historicalPackets.Count; i++)
+            Invoke(client, "HandleDrillRoomEvent", historicalPackets[i]);
+        for (int i = 0; i < historicalPackets.Count; i++)
+        {
+            Tick(client);
+            Check(Applied(client) == (uint)(i + 1),
+                "client applies captured host history at the next sequence " + (i + 1));
+        }
+        object clientContext = ClientContext(client, 130, 90);
+        Check(dungeon.RuntimeDuplicateCalls == 1 && dungeon.AddRuntimeRoomCalls == 0
+            && clientContext != null && ReferenceEquals(Read(clientContext, "Chest"), clientChest),
+            "captured history rebuilds the duplicate room and binds the authored chest");
+        PlayerController local = GameManager.Instance.PrimaryPlayer;
+        Check(clientContext != null
+            && local.WarpCalls == 0 && local.WarpFollowersCalls == 0 && local.WarpCompanionsCalls == 0
+            && local.InputOverrides.Count == 0 && local.ClearedInputOverrides.Count == 0
+            && Pixelator.Instance.FadeCalls == 0
+            && !GameManager.Instance.MainCameraController.ManualControl
+            && GameManager.Instance.MainCameraController.SetManualControlCalls == 0
+            && AkSoundEngine.Events.Count == 0
+            && !Convert.ToBoolean(Read(clientContext, "LocalEntered"))
+            && !Convert.ToBoolean(Read(clientContext, "LocalShrink"))
+            && !Convert.ToBoolean(Read(clientContext, "LocalCameraHeld")),
+            "historical member ops rebuild room/chest only: no body, follower, input, fade, camera or audio replay");
     }
 
     private static void ParticipantDistance()
@@ -1469,7 +1730,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         object context = CreateHostContext(plugin, new PaydayDrillItem(), source, chest, target,
             "HandleSeamlessTransitionToCombatRoom");
         ActivateContext(plugin, context);
-        EtgMultiplayerPlugin.Broadcasts.Clear();
+        int historyBeforeWrappers = History(plugin).Count;
         primary.WarpCalls = 0;
         primary.WarpFollowersCalls = 0;
         primary.WarpCompanionsCalls = 0;
@@ -1494,7 +1755,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && primary.InputOverrides.Count == 0 && primary.ClearedInputOverrides.Count == 0
             && Pixelator.Instance.FadeCalls == 0 && !manager.MainCameraController.ManualControl
             && manager.MainCameraController.OverridePosition == default(Vector3)
-            && suppressedAudio == 0u && EtgMultiplayerPlugin.Broadcasts.Count == 0,
+            && suppressedAudio == 0u && History(plugin).Count == historyBeforeWrappers,
             "nonparticipant active scope suppresses body/follower/input/screen/camera/audio wrappers");
     }
 
@@ -1675,6 +1936,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string drill = ReadSource("EtgMultiplayerDrillRooms.cs");
         string wire = ReadSource("EtgMultiplayerDrillRoomWire.cs");
         string participants = ReadSource("EtgMultiplayerDrillParticipants.cs");
+        string floors = ReadSource("EtgMultiplayerFloors.cs");
+        string reconnect = ReadSource("EtgMultiplayerReconnect.cs");
+        string session = ReadSource("EtgMultiplayerSession.cs");
 
         Check(protocolRevision != 0
             && Count(protocol, "public const byte Revision = " + protocolRevision + ";") == 1,
@@ -1753,6 +2017,34 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(tick != null && Count(tick, "StaticReferenceManager.AllChests") == 1
             && Count(tick, "EnvironmentId(EnvironmentChest, candidate) == value.ChestId") == 1,
             "client resolves exactly one authored chest from the original environment id");
+        string publish = MethodBody(drill, "private void PublishDrillRoomEvent(");
+        Check(publish != null && Count(publish, "drillRoomHistory.Add(value);") == 1
+            && Count(publish, "BroadcastWorldPacket(") == 0,
+            "[source-text] host publication records history only and does not broadcast");
+        string begin = MethodBody(drill, "private void BeginDrillRoomReplay(Peer peer)");
+        Check(begin != null && Count(begin, "if (peer.drillRoomReplayStarted) return;") == 1
+            && Count(begin, "peer.drillRoomReplayCut = drillRoomSentSequence;") == 1
+            && Count(begin, "peer.drillRoomReplayStarted = true;") == 1,
+            "[source-text] BeginDrillRoomReplay fixes one cut and ignores repeated starts");
+        Check(Count(floors, "BeginDrillRoomReplay(peer);") == 1
+            && Count(reconnect, "BeginDrillRoomReplay(peer);") == 1,
+            "[source-text] FloorReady and recovery handshake are the two real replay-start consumers");
+        Check(tick != null && Count(tick, "!peer.drillRoomReplayStarted") == 1
+            && Count(tick, "drillRoomReplayCut = drillRoomSentSequence") == 0
+            && Count(tick, "sent < 4") == 1
+            && Count(tick, "result != SendResult.Sent && result != SendResult.BufferConsumed") == 1,
+            "[source-text] Tick waits for an explicit start, caps four sends and advances only on SDK acceptance");
+        string clear = MethodBody(drill, "private void ClearDrillRooms()");
+        Check(clear != null && Count(clear, "peer.drillRoomReplayCursor = 0;") == 1
+            && Count(clear, "peer.drillRoomReplayCut = 0;") == 1
+            && Count(clear, "peer.drillRoomReplayStarted = false;") == 1
+            && Count(clear, "drillRoomHistory.Clear();") == 1,
+            "[source-text] floor clear resets every peer cursor/cut/start and the history");
+        string discard = MethodBody(session, "private void DiscardConnectionWork(Peer connection)");
+        Check(discard != null && Count(discard, "connection.drillRoomReplayCursor = 0;") == 1
+            && Count(discard, "connection.drillRoomReplayCut = 0;") == 1
+            && Count(discard, "connection.drillRoomReplayStarted = false;") == 1,
+            "[source-text] DiscardConnectionWork resets all three replay fields for reconnect");
         Check(Count(active, "private const byte ActiveProfileDrill = 12;") == 1
             && Count(active, "if (profile == ActiveProfileDrill) return item is PaydayDrillItem;") == 1,
             "[source-text] ActiveEffects owns the profile-12 constant and drill item management");
@@ -1773,7 +2065,6 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     {
         EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
         EtgMultiplayerPlugin.Instance = plugin;
-        EtgMultiplayerPlugin.Broadcasts.Clear();
         AkSoundEngine.Events.Clear();
         AkSoundEngine.Targets.Clear();
         UnityEngine.Object.InstantiateCalls = 0;
@@ -1850,15 +2141,91 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Field(plugin.GetType(), "activeDrillTransition").SetValue(plugin, context);
     }
 
-    private static DrillRoomEvent? FindBroadcast(int start, DrillRoomOperation operation, byte slot)
+    private static IList History(EtgMultiplayerPlugin plugin)
     {
-        for (int i = Math.Max(0, start); i < EtgMultiplayerPlugin.Broadcasts.Count; i++)
+        return (IList)Read(plugin, "drillRoomHistory");
+    }
+
+    private static DrillRoomEvent? HistoryAt(EtgMultiplayerPlugin plugin, int index)
+    {
+        IList history = History(plugin);
+        if (index < 0 || index >= history.Count) return null;
+        return (DrillRoomEvent)history[index];
+    }
+
+    private static FakePeerSend PeerSendAt(EtgMultiplayerPlugin plugin, int index)
+    {
+        if (index < 0 || index >= plugin.PeerSends.Count) return null;
+        return plugin.PeerSends[index];
+    }
+
+    private static FakePeerSend PeerSendFor(EtgMultiplayerPlugin plugin, PeerHandle peer, int index)
+    {
+        if (index < 0) return null;
+        for (int i = 0; i < plugin.PeerSends.Count; i++)
         {
-            DrillRoomEvent? value = Broadcast(i);
-            if (value.HasValue && value.Value.Operation == operation && value.Value.Slot == slot)
-                return value;
+            FakePeerSend send = plugin.PeerSends[i];
+            if (!send.Peer.Equals(peer)) continue;
+            if (index-- == 0) return send;
         }
         return null;
+    }
+
+    private static DrillRoomEvent? SentEvent(EtgMultiplayerPlugin plugin, int index)
+    {
+        FakePeerSend send = PeerSendAt(plugin, index);
+        return send == null ? (DrillRoomEvent?)null : DrillRoomWire.Read(send.Packet);
+    }
+
+    private static DrillRoomEvent? SentEventForPeer(EtgMultiplayerPlugin plugin, PeerHandle peer, int index)
+    {
+        FakePeerSend send = PeerSendFor(plugin, peer, index);
+        return send == null ? (DrillRoomEvent?)null : DrillRoomWire.Read(send.Packet);
+    }
+
+    private static DrillRoomEvent? FindHistory(EtgMultiplayerPlugin plugin, int start,
+        DrillRoomOperation operation, byte slot)
+    {
+        IList history = History(plugin);
+        for (int i = Math.Max(0, start); i < history.Count; i++)
+        {
+            DrillRoomEvent value = (DrillRoomEvent)history[i];
+            if (value.Operation == operation && value.Slot == slot) return value;
+        }
+        return null;
+    }
+
+    private static void PublishHistory(EtgMultiplayerPlugin plugin, object context,
+        DrillRoomOperation operation, byte slot, Guid participant, float x, float y)
+    {
+        Invoke(plugin, "PublishDrillRoomEvent", operation, context, slot, participant,
+            new Vector2(x, y));
+    }
+
+    private static Peer NewReplayPeer(int slot, Guid participant, PeerHandle handle, int loadedFloor,
+        RoomHandler room)
+    {
+        return new Peer {
+            assignedSlot = slot, participantId = participant, handle = handle,
+            loadedFloor = loadedFloor, lastRx = 0f, netPos = new Vector2(1, 1), Room = room
+        };
+    }
+
+    private static void BeginReplay(EtgMultiplayerPlugin plugin, Peer peer)
+    {
+        Invoke(plugin, "BeginDrillRoomReplay", peer);
+    }
+
+    private static void QueueSendResults(EtgMultiplayerPlugin plugin, PeerHandle handle,
+        params SendResult[] results)
+    {
+        Queue<SendResult> queued;
+        if (!plugin.PeerSendResults.TryGetValue(handle, out queued))
+        {
+            queued = new Queue<SendResult>();
+            plugin.PeerSendResults[handle] = queued;
+        }
+        foreach (SendResult result in results) queued.Enqueue(result);
     }
 
     private static RoomHandler Room(int x, int y, int width, int height)
@@ -1916,12 +2283,6 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     private static uint Sent(EtgMultiplayerPlugin plugin)
     {
         return (uint)Read(plugin, "drillRoomSentSequence");
-    }
-
-    private static DrillRoomEvent? Broadcast(int index)
-    {
-        if (index < 0 || index >= EtgMultiplayerPlugin.Broadcasts.Count) return null;
-        return DrillRoomWire.Read(EtgMultiplayerPlugin.Broadcasts[index]);
     }
 
     private static object ClientContext(EtgMultiplayerPlugin plugin, int targetX, int targetY)

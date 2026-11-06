@@ -990,12 +990,67 @@ namespace Dungeonator
 
 namespace EtgMultiplayer
 {
+    public enum SendResult
+    {
+        Sent = 0,
+        Dropped = 1,
+        Failed = 2,
+        BufferConsumed = 3,
+        WouldBlock = 4,
+        NotConnected = 5,
+        InvalidPacket = 6
+    }
+
+    public struct PeerHandle : IEquatable<PeerHandle>
+    {
+        public int id;
+
+        public PeerHandle(int id)
+        {
+            this.id = id;
+        }
+
+        public bool Equals(PeerHandle other)
+        {
+            return id == other.id;
+        }
+
+        public override bool Equals(object value)
+        {
+            return value is PeerHandle && Equals((PeerHandle)value);
+        }
+
+        public override int GetHashCode()
+        {
+            return id;
+        }
+
+        public override string ToString()
+        {
+            return "fake-peer-" + id;
+        }
+    }
+
     public sealed class Peer
     {
         public int assignedSlot;
         public Guid participantId;
         public UnityEngine.Vector2 netPos;
         public Dungeonator.RoomHandler Room;
+        public PeerHandle handle;
+        public int loadedFloor;
+        public bool recoveryRequired;
+        public float lastRx;
+        public int drillRoomReplayCursor;
+        public uint drillRoomReplayCut;
+        public bool drillRoomReplayStarted;
+    }
+
+    public sealed class FakePeerSend
+    {
+        public PeerHandle Peer;
+        public byte[] Packet;
+        public SendResult Result;
     }
 
     public sealed class ActiveProfileSubmission
@@ -1014,15 +1069,20 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         public static byte ProtocolRevision;
-        public static readonly List<byte[]> Broadcasts = new List<byte[]>();
         public bool sessionStarted;
         public bool IsClient;
         public bool localDowned;
         public bool CheckpointLocalBlocked;
+        public int hostFloorCounter;
         public byte mySlot;
         public Guid participantId;
         public bool LocalDowned;
+        public const float PeerTimeout = 30f;
         public readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        public readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        public readonly Dictionary<PeerHandle, Queue<SendResult>> PeerSendResults =
+            new Dictionary<PeerHandle, Queue<SendResult>>();
+        public readonly List<FakePeerSend> PeerSends = new List<FakePeerSend>();
         public readonly HashSet<int> DisconnectedSlots = new HashSet<int>();
         public readonly HashSet<int> DownedSlots = new HashSet<int>();
         public readonly HashSet<int> PositionUnavailableSlots = new HashSet<int>();
@@ -1034,7 +1094,15 @@ namespace EtgMultiplayer
         private const byte EnvironmentChest = 5;
         private const byte ActiveProfileDrill = 12;
 
-        private void BroadcastWorldPacket(byte[] packet) { Broadcasts.Add(packet); }
+        private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle peer)
+        {
+            SendResult result = SendResult.Sent;
+            Queue<SendResult> results;
+            if (PeerSendResults.TryGetValue(peer, out results) && results.Count > 0)
+                result = results.Dequeue();
+            PeerSends.Add(new FakePeerSend { Peer = peer, Packet = packet, Result = result });
+            return result;
+        }
 
         public bool CoopSlotConnected(int slot)
         {

@@ -3,7 +3,8 @@ param(
     [string]$NativeAssembly = '',
     [string]$CecilAssembly = '',
     [ValidateSet('none', 'drop-origin', 'drop-step-order', 'drop-chest-return', 'drop-chest-id',
-        'drop-participant-slot', 'skip-participant-return', 'skip-distance-gate')]
+        'drop-participant-slot', 'skip-participant-return', 'skip-distance-gate',
+        'skip-history-record', 'replay-personal-history', 'skip-history-send-result')]
     [string]$Mutation = 'none',
     [switch]$CompileOnly,
     [switch]$MetadataOnly
@@ -117,10 +118,19 @@ function Apply-SourceMutation([string]$sourceRoot) {
         $fileName = 'EtgMultiplayerDrillParticipants.cs'
         $old = 'DrillRoomOperation.ParticipantReturn : DrillRoomOperation.ParticipantEnter'
         $new = 'DrillRoomOperation.ParticipantEnter : DrillRoomOperation.ParticipantEnter'
-    } else {
+    } elseif ($Mutation -eq 'skip-distance-gate') {
         $fileName = 'EtgMultiplayerDrillParticipants.cs'
         $old = 'if (!plugin.TryCoopPosition(pair.Key, out position)) return float.MaxValue;'
         $new = 'if (!plugin.TryCoopPosition(pair.Key, out position)) return 0f;'
+    } elseif ($Mutation -eq 'skip-history-record') {
+        $old = '            drillRoomHistory.Add(value);'
+        $new = ''
+    } elseif ($Mutation -eq 'replay-personal-history') {
+        $old = '&& replay.Operation >= DrillRoomOperation.ParticipantEnter)'
+        $new = '&& false)'
+    } else {
+        $old = 'if (result != SendResult.Sent && result != SendResult.BufferConsumed) break;'
+        $new = 'if (result != SendResult.Sent && result != SendResult.BufferConsumed && result != SendResult.WouldBlock) break;'
     }
     $sourcePath = Join-Path $sourceRoot $fileName
     $text = [IO.File]::ReadAllText($sourcePath)
