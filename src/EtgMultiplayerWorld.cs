@@ -707,7 +707,8 @@ namespace EtgMultiplayer
             { HandleAuthoredAudioUplink(packet, connection); return; }
             if (packet[4] == PlayerImpactAudioWire.Message)
             { HandlePlayerImpactAudioUplink(packet, connection); return; }
-            if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
+            if (packet[4] == MsgRoomState) HandleRoomState(packet);
+            else if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);
             else if (packet[4] == MsgEnemyHit) HandleEnemyHit(packet, source, connection);
