@@ -477,6 +477,7 @@ namespace EtgMultiplayer
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
         private PlayerController bossRevivingPlayer;
+        private IEnumerator bossRevival;
         private long coopLifeStaleSlots;
         private long environmentColumnRegressions;
         private int environmentReplaysThisFrame;

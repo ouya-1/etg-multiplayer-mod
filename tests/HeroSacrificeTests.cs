@@ -256,6 +256,7 @@ namespace EtgMultiplayer
         private IEnumerator chestRevival;
         private void ClearChestRevival() { }
         private PlayerController bossRevivingPlayer;
+        private IEnumerator bossRevival;
         private void ClearBossRevival() { }
         private IEnumerator RunBossRevival(PlayerController player) { yield break; }
         private void SetCoopChestMode(bool enabled) { coopChestMode = enabled; }
