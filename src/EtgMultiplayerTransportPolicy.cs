@@ -369,6 +369,7 @@ namespace EtgMultiplayer
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),
             Row(0xCD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziAnimation"),
+            Row(0xF4, ChannelId.State, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBabyDragun"),
             // #77：子弹王侍从的一次性事件（权杖落地 / 掉帽子）。Event/ReliableNoNagle —— 与 0x1B 死亡碎片簇同例：
             // 这是一次性副作用（权杖 DropScepter / 帽子 LoseHat 只会发生一次），没有周期重发能修丢包，
             // 应用层另有三连重发兜底（BulletKingToadieWire.ResendCount）。少了这一行，发送边界会按

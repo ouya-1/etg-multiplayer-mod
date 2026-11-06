@@ -1,0 +1,414 @@
+using System;
+using System.Collections.Generic;
+using Dungeonator;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const float BabyDragunPoseInterval = 0.075f;
+
+        private sealed class BabyDragunCapture
+        {
+            public PlayerOrbital orbital;
+            public PlayerController owner;
+            public int itemId;
+            public uint companionKey;
+            public byte ownerSlot;
+        }
+
+        private sealed class BabyDragunHost
+        {
+            public BabyDragunController controller;
+            public uint instanceKey;
+            public uint companionKey;
+            public uint sequence;
+            public int itemId;
+            public int floor;
+            public int roomX;
+            public int roomY;
+            public byte ownerSlot;
+            public float nextPoseAt;
+            public readonly BabyDragunPart[] parts = new BabyDragunPart[BabyDragunWire.MaxParts];
+        }
+
+        private sealed class BabyDragunView
+        {
+            public uint instanceKey;
+            public uint companionKey;
+            public uint sequence;
+            public int segmentCount;
+            public int roomX;
+            public int roomY;
+            public byte ownerSlot;
+            public GameObject root;
+            public tk2dSprite[] sprites;
+            public bool hidden;
+        }
+
+        private BabyDragunCapture babyDragunCapture;
+        private BabyDragunHost babyDragunHost;
+        private BabyDragunView babyDragunView;
+        private uint babyDragunNextInstance;
+        private int babyDragunMissingIdentity;
+        private int babyDragunBuildRejected;
+
+        private void CaptureConvertedBabyDragun(BabyDragunController baby)
+        {
+            babyDragunCapture = null;
+            if (IsClient || !hosting || baby == null) return;
+            BabyDragunCapture capture = new BabyDragunCapture();
+            capture.orbital = baby.GetComponent<PlayerOrbital>();
+            if (capture.orbital == null)
+            {
+                if (babyDragunMissingIdentity++ < 3) LogBoth("BABY613 capture skipped: no PlayerOrbital");
+                return;
+            }
+            capture.owner = capture.orbital != null ? capture.orbital.Owner : null;
+            if (capture.orbital != null && capture.orbital.SourceItem != null)
+                capture.itemId = capture.orbital.SourceItem.PickupObjectId;
+            capture.ownerSlot = (byte)CompanionOwnerSlot();
+            capture.companionKey = 0;
+            for (int index = 0; index < companionLocalLive.Count; index++)
+            {
+                LocalCompanion entry = companionLocalLive[index];
+                if (entry.target != capture.orbital) continue;
+                capture.itemId = entry.itemId;
+                capture.companionKey = entry.key;
+                break;
+            }
+            babyDragunCapture = capture;
+        }
+
+        private void RegisterConvertedBabyDragun(BabyDragunController baby)
+        {
+            BabyDragunCapture capture = babyDragunCapture;
+            babyDragunCapture = null;
+            if (IsClient || !hosting || baby == null || capture == null) return;
+            if (!sessionStarted || hostFloorCounter <= 0)
+            {
+                if (babyDragunMissingIdentity++ < 3)
+                    LogBoth("BABY613 capture skipped: session=" + sessionStarted + " floor=" + hostFloorCounter);
+                return;
+            }
+            if (capture.itemId <= 0 || capture.companionKey == 0 || capture.ownerSlot > 3 || baby.Segments == null
+                || baby.Segments.Count < 1 || baby.Segments.Count > BabyDragunWire.MaxSegments)
+            {
+                if (babyDragunMissingIdentity++ < 3)
+                    LogBoth("BABY613 capture skipped: item=" + capture.itemId + " companion="
+                        + capture.companionKey + " owner=" + capture.ownerSlot + " segments="
+                        + (baby.Segments == null ? 0 : baby.Segments.Count));
+                return;
+            }
+            DraGunController parent = baby.Parent;
+            if (parent == null || parent.aiActor == null || parent.aiActor.ParentRoom == null
+                || capture.orbital == null) return;
+            for (int index = companionLocalLive.Count - 1; index >= 0; index--)
+            {
+                LocalCompanion entry = companionLocalLive[index];
+                if (entry.key != capture.companionKey || entry.target != capture.orbital) continue;
+                companionLocalLive.RemoveAt(index);
+                companionLocalPool.Add(entry);
+                if (!companionRemovedKeys.Contains(entry.key)) companionRemovedKeys.Add(entry.key);
+            }
+            RetireBabyDragunHost("replaced");
+            BabyDragunHost host = new BabyDragunHost();
+            host.controller = baby;
+            host.instanceKey = ++babyDragunNextInstance;
+            host.companionKey = capture.companionKey;
+            host.itemId = capture.itemId;
+            host.ownerSlot = capture.ownerSlot;
+            host.floor = hostFloorCounter;
+            host.roomX = parent.aiActor.ParentRoom.area.basePosition.x;
+            host.roomY = parent.aiActor.ParentRoom.area.basePosition.y;
+            babyDragunHost = host;
+            byte[] birth = BabyDragunWire.BuildBirth(++host.sequence, host.instanceKey, host.companionKey,
+                host.itemId, baby.Segments.Count, host.roomX, host.roomY, host.ownerSlot, BabyDragunWire.Revision);
+            if (birth == null || !BroadcastWorldPacket(birth))
+            {
+                babyDragunHost = null;
+                return;
+            }
+            SendBabyDragunPose(host);
+            LogBoth("BABY613 converted host instance=" + host.instanceKey + " companion=" + host.companionKey
+                + " item=" + host.itemId + " segments=" + baby.Segments.Count);
+        }
+
+        private void TickBabyDragun()
+        {
+            if (IsClient)
+            {
+                BabyDragunView view = babyDragunView;
+                if (!sessionStarted || view == null) return;
+                if (view.root == null)
+                {
+                    RetireBabyDragunView("view lost");
+                    return;
+                }
+                UpdateBabyDragunViewRoom(view);
+                return;
+            }
+            BabyDragunHost host = babyDragunHost;
+            if (host == null) return;
+            if (!sessionStarted || !hosting || host.floor != hostFloorCounter)
+            {
+                EndBabyDragunHost(host, "session or floor");
+                return;
+            }
+            if (host.controller == null)
+            {
+                EndBabyDragunHost(host, "destroyed");
+                return;
+            }
+            if (Time.unscaledTime >= host.nextPoseAt) SendBabyDragunPose(host);
+        }
+
+        private void UpdateBabyDragunViewRoom(BabyDragunView view)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null
+                || gm.PrimaryPlayer == null || gm.PrimaryPlayer.CurrentRoom == null || view.root == null) return;
+            IntVector2 viewerRoom = gm.PrimaryPlayer.CurrentRoom.area.basePosition;
+            bool hidden = viewerRoom.x != view.roomX || viewerRoom.y != view.roomY;
+            if (hidden == view.hidden) return;
+            view.hidden = hidden;
+            view.root.SetActive(!hidden);
+        }
+
+        private void SendBabyDragunPose(BabyDragunHost host)
+        {
+            if (host == null || host.controller == null) return;
+            tk2dBaseSprite head = host.controller.HeadAnimator != null ? host.controller.HeadAnimator.sprite : null;
+            int segmentCount = host.controller.Segments != null ? host.controller.Segments.Count : 0;
+            if (head == null || segmentCount < 1 || segmentCount > BabyDragunWire.MaxSegments)
+                return;
+            int count = segmentCount + 1;
+            SampleBabyDragunPart(head, 0, ref host.parts[0]);
+            for (int index = 0; index < segmentCount; index++)
+            {
+                Transform segment = host.controller.Segments[index];
+                tk2dBaseSprite sprite = segment != null ? segment.GetComponent<tk2dBaseSprite>() : null;
+                if (sprite == null) return;
+                SampleBabyDragunPart(sprite, index + 1, ref host.parts[index + 1]);
+            }
+            byte[] pose = BabyDragunWire.BuildPose(++host.sequence, host.instanceKey, host.companionKey,
+                host.parts, count, host.ownerSlot, BabyDragunWire.Revision);
+            if (pose != null) BroadcastWorldPacket(pose);
+            host.nextPoseAt = Time.unscaledTime + BabyDragunPoseInterval;
+        }
+
+        private static void SampleBabyDragunPart(tk2dBaseSprite sprite, int index, ref BabyDragunPart part)
+        {
+            Transform spriteTransform = sprite.transform;
+            Vector3 position = spriteTransform.position;
+            Vector3 scale = spriteTransform.lossyScale;
+            part.Index = (byte)index;
+            part.Flags = 0;
+            if (sprite.renderer != null && sprite.renderer.enabled && sprite.gameObject.activeInHierarchy)
+                part.Flags |= BabyDragunWire.FlagVisible;
+            if (sprite.FlipX) part.Flags |= BabyDragunWire.FlagFlipX;
+            if (sprite.FlipY) part.Flags |= BabyDragunWire.FlagFlipY;
+            part.SpriteId = (ushort)sprite.spriteId;
+            part.X = position.x;
+            part.Y = position.y;
+            part.Z = position.z;
+            part.Angle = spriteTransform.eulerAngles.z;
+            part.ScaleX = scale.x;
+            part.ScaleY = scale.y;
+            part.HeightOffGround = sprite.HeightOffGround;
+        }
+
+        private void HandleBabyDragun(byte[] data)
+        {
+            if (!IsClient || !BabyDragunWire.Valid(data, BabyDragunWire.Revision)) return;
+            uint instanceKey = BitConverter.ToUInt32(data, BabyDragunWire.InstanceKeyOffset);
+            uint companionKey = BitConverter.ToUInt32(data, BabyDragunWire.CompanionKeyOffset);
+            uint sequence = BitConverter.ToUInt32(data, BabyDragunWire.SequenceOffset);
+            if (data[5] == BabyDragunWire.KindTerminal)
+            {
+                if (babyDragunView != null && babyDragunView.instanceKey == instanceKey
+                    && babyDragunView.ownerSlot == data[BabyDragunWire.OwnerSlotOffset]
+                    && babyDragunView.sequence < sequence) RetireBabyDragunView("terminal");
+                RetireBabyDragunProxy(data[BabyDragunWire.OwnerSlotOffset], companionKey);
+                return;
+            }
+            if (data[5] == BabyDragunWire.KindBirth)
+            {
+                RetireBabyDragunProxy(data[BabyDragunWire.OwnerSlotOffset], companionKey);
+                if (babyDragunView != null && babyDragunView.instanceKey != instanceKey)
+                    RetireBabyDragunView("replaced");
+                if (babyDragunView == null) BuildBabyDragunView(data);
+                return;
+            }
+            if (babyDragunView == null || babyDragunView.instanceKey != instanceKey
+                || babyDragunView.companionKey != companionKey
+                || babyDragunView.ownerSlot != data[BabyDragunWire.OwnerSlotOffset]
+                || babyDragunView.sequence >= sequence) return;
+            if (!ApplyBabyDragunPose(babyDragunView, data)) return;
+            babyDragunView.sequence = sequence;
+        }
+
+        private void BuildBabyDragunView(byte[] birth)
+        {
+            int itemId = BabyDragunWire.ReadItemId(birth);
+            int segmentCount = BabyDragunWire.ReadSegmentCount(birth);
+            int roomX = BitConverter.ToInt32(birth, BabyDragunWire.BirthRoomXOffset);
+            int roomY = BitConverter.ToInt32(birth, BabyDragunWire.BirthRoomYOffset);
+            PickupObject pickup = itemId > 0 ? PickupObjectDatabase.GetById(itemId) : null;
+            PlayerOrbitalItem item = pickup as PlayerOrbitalItem;
+            if (item == null || item.OrbitalPrefab == null)
+            {
+                if (++babyDragunBuildRejected <= 8)
+                    LogBoth("BABY613 client source rejected item=" + itemId);
+                return;
+            }
+            PlayerOrbital orbitalPrefab = item.OrbitalPrefab;
+            BabyDragunController source = orbitalPrefab.GetComponent<BabyDragunController>();
+            if (source == null || source.Segments == null || source.HeadAnimator == null
+                || source.HeadAnimator.sprite == null || source.Segments.Count != segmentCount)
+            {
+                if (++babyDragunBuildRejected <= 8)
+                    LogBoth("BABY613 client prefab mismatch item=" + itemId);
+                return;
+            }
+            GameObject root = new GameObject("EtgmBabyDragun_" + BitConverter.ToUInt32(birth, 12));
+            tk2dSprite[] sprites = new tk2dSprite[segmentCount + 1];
+            sprites[0] = CreateBabyDragunSprite(source.HeadAnimator.sprite, "head");
+            if (sprites[0] != null)
+            {
+                sprites[0].transform.SetParent(root.transform, true);
+                sprites[0].automaticallyManagesDepth = false;
+            }
+            for (int index = 0; index < segmentCount; index++)
+            {
+                tk2dBaseSprite segment = source.Segments[index] != null
+                    ? source.Segments[index].GetComponent<tk2dBaseSprite>() : null;
+                if (segment == null)
+                {
+                    UnityEngine.Object.Destroy(root);
+                    if (++babyDragunBuildRejected <= 8) LogBoth("BABY613 client segment source missing");
+                    return;
+                }
+                sprites[index + 1] = CreateBabyDragunSprite(segment, "segment_" + index);
+                if (sprites[index + 1] != null)
+                {
+                    sprites[index + 1].transform.SetParent(root.transform, true);
+                    sprites[index + 1].automaticallyManagesDepth = false;
+                }
+            }
+            BabyDragunView view = new BabyDragunView();
+            view.instanceKey = BitConverter.ToUInt32(birth, BabyDragunWire.InstanceKeyOffset);
+            view.companionKey = BitConverter.ToUInt32(birth, BabyDragunWire.CompanionKeyOffset);
+            view.sequence = BitConverter.ToUInt32(birth, BabyDragunWire.SequenceOffset);
+            view.ownerSlot = birth[BabyDragunWire.OwnerSlotOffset];
+            view.segmentCount = segmentCount;
+            view.roomX = roomX;
+            view.roomY = roomY;
+            view.root = root;
+            view.sprites = sprites;
+            root.SetActive(false);
+            view.hidden = true;
+            babyDragunView = view;
+        }
+
+        private static tk2dSprite CreateBabyDragunSprite(tk2dBaseSprite source, string name)
+        {
+            GameObject go = new GameObject(name);
+            go.layer = source.gameObject.layer;
+            tk2dSprite sprite = tk2dSprite.AddComponent(go, source.Collection, source.spriteId);
+            sprite.IsPerpendicular = source.IsPerpendicular;
+            sprite.independentOrientation = source.independentOrientation;
+            sprite.ignoresTiltworldDepth = source.ignoresTiltworldDepth;
+            sprite.depthUsesTrimmedBounds = source.depthUsesTrimmedBounds;
+            sprite.AdditionalFlatForwardPercentage = source.AdditionalFlatForwardPercentage;
+            sprite.AdditionalPerpForwardPercentage = source.AdditionalPerpForwardPercentage;
+            sprite.HeightOffGround = source.HeightOffGround;
+            sprite.color = source.color;
+            sprite.renderer.sortingLayerID = source.renderer.sortingLayerID;
+            sprite.renderer.sortingOrder = source.renderer.sortingOrder;
+            if (source.usesOverrideMaterial)
+            {
+                sprite.usesOverrideMaterial = true;
+                sprite.renderer.sharedMaterial = source.renderer.sharedMaterial;
+            }
+            return sprite;
+        }
+
+        private bool ApplyBabyDragunPose(BabyDragunView view, byte[] packet)
+        {
+            int count = BabyDragunWire.ReadPartCount(packet);
+            if (view == null || view.sprites == null || count != view.sprites.Length) return false;
+            BabyDragunPart[] parts = new BabyDragunPart[count];
+            for (int partIndex = 0; partIndex < count; partIndex++)
+            {
+                BabyDragunPart part = BabyDragunWire.ReadPart(packet, partIndex);
+                parts[part.Index] = part;
+            }
+            for (int index = 0; index < count; index++)
+            {
+                tk2dSprite sprite = view.sprites[index];
+                BabyDragunPart part = parts[index];
+                if (sprite == null || part.SpriteId >= sprite.Collection.spriteDefinitions.Length) return false;
+            }
+            for (int index = 0; index < count; index++)
+            {
+                tk2dSprite sprite = view.sprites[index];
+                BabyDragunPart part = parts[index];
+                if (sprite.spriteId != part.SpriteId) sprite.SetSprite(part.SpriteId);
+                sprite.transform.position = new Vector3(part.X, part.Y, part.Z);
+                sprite.transform.rotation = Quaternion.Euler(0f, 0f, part.Angle);
+                sprite.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, 1f);
+                sprite.HeightOffGround = part.HeightOffGround;
+                sprite.FlipX = (part.Flags & BabyDragunWire.FlagFlipX) != 0;
+                sprite.FlipY = (part.Flags & BabyDragunWire.FlagFlipY) != 0;
+                sprite.renderer.enabled = (part.Flags & BabyDragunWire.FlagVisible) != 0;
+            }
+            UpdateBabyDragunViewRoom(view);
+            return true;
+        }
+
+        private void RetireBabyDragunProxy(byte slot, uint companionKey)
+        {
+            Dictionary<uint, CompanionProxy> map;
+            if (!companionProxies.TryGetValue(slot, out map)) return;
+            CompanionProxy proxy;
+            if (map.TryGetValue(companionKey, out proxy))
+                DestroyCompanionProxy(map, companionKey, proxy, "baby converted");
+            if (map.Count == 0) companionProxies.Remove(slot);
+        }
+
+        private void EndBabyDragunHost(BabyDragunHost host, string reason)
+        {
+            if (host == null) return;
+            byte[] terminal = BabyDragunWire.BuildTerminal(++host.sequence, host.instanceKey, host.companionKey,
+                host.ownerSlot, BabyDragunWire.Revision);
+            if (terminal != null) BroadcastWorldPacket(terminal);
+            if (babyDragunHost == host) babyDragunHost = null;
+            LogBoth("BABY613 host ended instance=" + host.instanceKey + " reason=" + reason);
+        }
+
+        private void RetireBabyDragunHost(string reason)
+        {
+            BabyDragunHost host = babyDragunHost;
+            if (host == null) return;
+            EndBabyDragunHost(host, reason);
+        }
+
+        private void RetireBabyDragunView(string reason)
+        {
+            BabyDragunView view = babyDragunView;
+            if (view == null) return;
+            babyDragunView = null;
+            if (view.root != null) UnityEngine.Object.Destroy(view.root);
+            LogBoth("BABY613 client view retired instance=" + view.instanceKey + " reason=" + reason);
+        }
+
+        private void ClearBabyDragun()
+        {
+            babyDragunCapture = null;
+            RetireBabyDragunHost("clear");
+            RetireBabyDragunView("clear");
+        }
+    }
+}

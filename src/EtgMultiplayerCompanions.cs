@@ -917,18 +917,12 @@ namespace EtgMultiplayer
         //    `base.OnDestroy()`，被跳过的只有 tier 序号回填与自我摘除，对真路径没有语义。
         // ② 幼龙合体：原生 `DraGunController.Update`（`decompiled/DraGunController.cs:249-263`）在
         //    近死阶段调用 `BabyDragunController.BecomeEnemy`（`decompiled/BabyDragunController.cs:205-234`），
-        //    把玩家的环绕体幼龙变成敌人。幼龙作为 companion 被 `CompanionAdmission` 挡在
-        //    `enemyStates` 之外，转换后没有任何登记点 ⇒ 主机不广播、客机没有它的复制体。这里在
-        //    `BecomeEnemy` 之后补一次主机侧登记，身份优先取 `EnemyGuid`，取不到退到 itemId
-        //    （`etgm-orbital-item:<id>`，两端各自用 `PlayerOrbitalItem.OrbitalPrefab` 解析）。
+        //    把玩家的环绕体幼龙变成脱离 `orbitals` 的附属飞行体；它没有 `AIActor`/`HealthHaver`，
+        //    不能作为 `enemyStates` 条目登记。这里只在转换前后捕获真实幼龙、itemId、companion key、
+        //    owner slot 和 segments，交给独立的 pose/terminal 通道，客机仅重建纯 sprite 表现。
         private bool companionReplicaHooksInstalled;
         private bool companionReplicaHooksFailed;
         private int companionReplicaDestroyGuarded;
-        private int companionBabyConversions;
-        private int companionBabyEnemiesRegistered;
-        private int companionBabyNoActorLogs;
-        private int companionBabyConvertItemId = -1;
-
         private void EnsureCompanionReplicaHooks()
         {
             if (companionReplicaHooksInstalled || companionReplicaHooksFailed) return;
@@ -991,83 +985,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return;
-            plugin.companionBabyConversions++;
-            plugin.companionBabyConvertItemId = -1;
-            try
-            {
-                // 必须在 `DecoupleBabyDragun` 之前读 itemId：那条链会 `RemovePassiveItem` 并
-                // `Destroy(this)`（`BabyDragunController.cs:212` → `PlayerOrbital.cs:180-194`），
-                // 但 Destroy 在帧末执行，本前缀里组件与 `SourceItem` 仍然可读。
-                PlayerOrbital orbital = __instance.GetComponent<PlayerOrbital>();
-                if (orbital != null && orbital.SourceItem != null)
-                    plugin.companionBabyConvertItemId = orbital.SourceItem.PickupObjectId;
-            }
-            catch (Exception) { plugin.companionBabyConvertItemId = -1; }
+            plugin.CaptureConvertedBabyDragun(__instance);
         }
 
         private static void CompanionBabyBecomeEnemyPostfix(BabyDragunController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && __instance != null) plugin.RegisterConvertedBabyEnemy(__instance);
-        }
-
-        // 主机侧：把刚被原生转换成敌人的幼龙登记进 `enemyStates`（字段与 `OnEnemyEnabled` 的注册块
-        // 同一套，见 `EtgMultiplayerMod.cs` 的 `EnemyState` 构造）。客机侧什么都不做 —— 它按主机
-        // 发来的定义自己建冻结复制体。
-        private void RegisterConvertedBabyEnemy(BabyDragunController baby)
-        {
-            if (IsClient || baby == null) return;
-            try
-            {
-                AIActor actor = baby.GetComponent<AIActor>();
-                if (actor == null) actor = baby.GetComponentInParent<AIActor>();
-                if (actor == null)
-                {
-                    if (companionBabyNoActorLogs < 3)
-                    {
-                        companionBabyNoActorLogs++;
-                        LogBoth("BP93-BABY: converted baby carries no AIActor; enemy replica not registered (itemId "
-                            + companionBabyConvertItemId + ")");
-                    }
-                    return;
-                }
-                string identity = EnemyResourceIdentity(actor);
-                if (string.IsNullOrEmpty(identity)) identity = OrbitalItemResourceIdentity(companionBabyConvertItemId);
-                if (string.IsNullOrEmpty(identity))
-                {
-                    if (companionBabyNoActorLogs < 3)
-                    {
-                        companionBabyNoActorLogs++;
-                        LogBoth("BP93-BABY: converted baby has no resolvable identity (guid empty, itemId "
-                            + companionBabyConvertItemId + ")");
-                    }
-                    return;
-                }
-                foreach (KeyValuePair<int, EnemyState> existing in enemyStates)
-                    if (existing.Value.actor == actor) return;
-                EnemyState st = new EnemyState();
-                st.actor = actor;
-                st.guid = identity;
-                st.floor = hostFloorCounter;
-                st.prev = st.net = actor.transform.position;
-                ushort wireId;
-                if (!EntityIdAllocator.TryAllocate(ref nextEnemyId, out wireId))
-                {
-                    LogBoth("BP93-BABY: enemy id space exhausted; converted baby not replicated");
-                    return;
-                }
-                int id = wireId;
-                enemyStates[id] = st;
-                ObserveEnemyShooter(actor);
-                BroadcastWorldPacket(BuildEnemyDefinition(id, st));
-                companionBabyEnemiesRegistered++;
-                LogBoth("BP93-BABY: converted baby registered id=" + id + " identity=" + identity
-                    + " (conversions " + companionBabyConversions + ")");
-            }
-            catch (Exception error)
-            {
-                LogBoth("BP93-BABY: registration failed: " + error.Message);
-            }
+            if (plugin != null && __instance != null) plugin.RegisterConvertedBabyDragun(__instance);
         }
 
         // Harmony 注入的方法一律静态：实例从 `Instance` 取，取不到就什么都不做。
