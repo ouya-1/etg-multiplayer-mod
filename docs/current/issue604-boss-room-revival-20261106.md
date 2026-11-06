@@ -57,4 +57,6 @@ Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，�
 
 独立审者回读none及三负控的真实JSON/log，59/0、59/1、59/24、59/3一致；failure=null仅runner异常字段，负控testExit1和全部FAIL保留，不是洗绿。执行者最后摘要误把4项source-only说成取消行为四项，实际仅Floors/Reconnect/Environment/Cookie字符串判据；本台账按实际fixture判据区分，不以摘要冒执行。两worker已结束释放读取。
 
-收尾自有604两树及#598 API-only根已实际只读核绝对路径/owner/祖先子项无reparse/consumer0/clean及Git记录用途。随后只包含604-tests正常移除与#598 API删除的唯一请求在CreateProcess前被策略拒绝，整条未执行，命令内新核验和两个删除均未执行，记CLEANUP BLOCKED_BY_POLICY；604-tests与#598 API仍在，不重试、不拆项/换工具续删。604-audit未列该拒绝范围，保本轮最终记录后另按真实结果移除。所有本票测试scratch已经入口实际自清，轻量result/log保留，旧#588及其他所有BLOCKED原样不碰；阻断不改2/3与原生缺证，不统计回收量。
+收尾自有604两树及#598 API-only根已实际只读核绝对路径/owner/祖先子项无reparse/consumer0/clean及Git记录用途。随后只包含604-tests正常移除与#598 API删除的唯一请求在CreateProcess前被策略拒绝，整条未执行，命令内新核验和两个删除均未执行，记CLEANUP BLOCKED_BY_POLICY；604-tests与#598 API仍在，不重试、不拆项/换工具续删。未列该拒绝范围的604-audit另核上述安全项/已推/无local输入后正常移除，目录不存在，源码/最小证据保PR605；Issue/PR actual回读open/unmerged/2/3。
+
+本轮604 API-only根`%TEMP%/etgm-boss-room-revival-api-da2e6351be4b4ab4b85e7020c944d4b1`的50份列表/正文/JSON已完成交付/回读，实际只读核绝对路径、owner、无reparse与consumer0后，该根单独删除请求同样CreateProcess前策略拒绝，删除与命令内新核验未执行。根仍在，BLOCKED_BY_POLICY，不重试/换入口。只doc收尾树更新该事实后正常移除的真实结果以最终Issue/PR评论记账。所有本票测试scratch已经入口实际自清，轻量result/log保留，旧#588及其他所有BLOCKED原样不碰；阻断不改2/3与原生缺证，不统计回收量。
