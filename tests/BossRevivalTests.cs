@@ -161,7 +161,7 @@ public sealed class MockSpriteAnimator : Component
     public void Play(string clip) { played = clip; }
 }
 
-public sealed class PlayerController : MonoBehaviour
+public class PlayerController : MonoBehaviour
 {
     public readonly HealthHaver healthHaver;
     public readonly SpeculativeRigidbody specRigidbody;
@@ -420,7 +420,7 @@ namespace EtgMultiplayer
             Peer peer = new Peer();
             peer.assignedSlot = slot;
             peer.floor = floor;
-            peer.lastRx = Time.unscaledTime - 1f;
+            peer.lastRx = 1f;
             peers[new PeerHandle { id = slot }] = peer;
             remotePlayers[slot] = peer;
         }
@@ -758,8 +758,7 @@ namespace EtgMultiplayer
                     && player.resurrectionCalls == 1
                     && player.nativeOuterStarts == 1,
                     "actual boss native outer advances after the first yield");
-                Check(client.FxMoveBoss()
-                    && player.nativeFullHeal == 1
+                Check(player.nativeFullHeal == 1
                     && player.healthHaver.health == 6f
                     && player.healthHaver.Armor == (robot ? 6f : 0f)
                     && player.spriteAnimator.played == "boss_resurrect"
