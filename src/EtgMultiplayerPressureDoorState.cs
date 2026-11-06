@@ -12,6 +12,7 @@ namespace EtgMultiplayer
             public PressureDoorEvent value;
             public bool applied;
             public float retryAt;
+            public PressurePlate plate;
         }
 
         private const int PressureDoorTerminalCapacity = 256;
@@ -190,6 +191,17 @@ namespace EtgMultiplayer
                     AccessTools.Method(typeof(DungeonDoorController), "OnPressurePlateTriggered")
                         .Invoke(door, new object[] { plate });
                     terminal.applied = PressureDoorNativeOpen(door);
+                    if (terminal.applied && !plate.CanUnpress
+                        && door.Mode == DungeonDoorController.DungeonDoorMode.ONE_WAY_DOOR_ONLY_UNSEALS)
+                    {
+                        terminal.plate = plate;
+                        if (((HashSet<GameObject>)PressureDepressors.GetValue(plate)).Count == 0)
+                        {
+                            tk2dSpriteAnimationClip clip = plate.spriteAnimator.GetClipByName(plate.depressAnimationName);
+                            tk2dSpriteAnimationFrame frame = clip.frames[clip.frames.Length - 1];
+                            plate.sprite.SetSprite(frame.spriteCollection, frame.spriteId);
+                        }
+                    }
                 }
                 catch (Exception e)
                 {

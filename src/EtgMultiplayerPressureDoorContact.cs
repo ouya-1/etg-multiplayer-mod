@@ -60,14 +60,18 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PressureContactFinalizer"));
         }
 
-        public static void PressureContactPrefix(PressurePlate __instance, SpeculativeRigidbody __0,
+        public static bool PressureContactPrefix(PressurePlate __instance, SpeculativeRigidbody __0,
             SpeculativeRigidbody __1, CollisionData __2, out object __state)
         {
             __state = null;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return;
+            if (plugin == null) return true;
+            if (plugin.IsClient && plugin.sessionStarted)
+                for (int index = 0; index < plugin.pressureDoorTerminals.Count; index++)
+                    if (plugin.pressureDoorTerminals[index].applied
+                        && plugin.pressureDoorTerminals[index].plate == __instance) return false;
             // Even an ineligible nested call must hide its parent's contact.
-            if (plugin.activePressureContact == null && (!plugin.IsClient || !plugin.sessionStarted)) return;
+            if (plugin.activePressureContact == null && (!plugin.IsClient || !plugin.sessionStarted)) return true;
             var scope = new PressureContactScope { owner = plugin, previous = plugin.activePressureContact,
                 generation = plugin.pressureContactGeneration, plate = __instance };
             plugin.activePressureContact = scope;
@@ -77,6 +81,7 @@ namespace EtgMultiplayer
             {
                 plugin.ReportPressureContactFailure("pressure-contact", "Pressure contact capture failed: " + e.Message);
             }
+            return true;
         }
 
         private void SamplePressureContact(PressureContactScope scope, SpeculativeRigidbody playerBody,
