@@ -101,8 +101,8 @@ internal static class EnemyKillProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 185
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.185.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 186
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.186.0",
                 "candidate-revision-and-version-match");
             MethodDefinition floorClear = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared");
             Instruction[] floor = floorClear.Body.Instructions.ToArray();
@@ -185,6 +185,35 @@ internal static class EnemyKillProgressNativeIlTests
                 || Calls(instruction, "RewardPedestal", "DoPickup")
                 || Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "CountMasteryTokenPickup")),
                 "candidate-master-client-does-not-replay-room-run-or-pickup");
+            int receiveRun = Array.FindIndex(receive, instruction => Calls(instruction, "PlayerController", "set_MasteryTokensCollectedThisRun"));
+            int receiveApplied = Array.FindIndex(receive, instruction => Calls(instruction, "System.Collections.Generic.HashSet`1<System.UInt32>", "Add"));
+            Check(receiveRun > clientWrite && receiveApplied > receiveRun
+                && receive.Count(instruction => Calls(instruction, "PlayerController", "set_MasteryTokensCollectedThisRun")) == 1,
+                "candidate-master-run-is-inside-same-stat-consumption-before-applied-marker");
+            Check(receive.Take(receiveRun).Any(instruction => instruction.OpCode == OpCodes.Ldc_I4_S
+                && Convert.ToInt32(instruction.Operand) == 94)
+                && receive.Take(receiveRun).Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer")),
+                "candidate-master-run-uses-original-stat-and-local-primary");
+            Instruction[] pickupCount = Method(plugin, "CountMasteryTokenPickup").Body.Instructions.ToArray();
+            Check(!pickupCount.Any(instruction => Calls(instruction, "PlayerController", "set_MasteryTokensCollectedThisRun"))
+                && pickupCount.Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return instruction.OpCode == OpCodes.Stfld && field != null && field.Name == "masteryTokensCounted";
+                }), "candidate-pickup-keeps-diagnostic-without-run-write");
+            Instruction[] acquisition = Method(plugin, "TryAcquireSharedEquipment").Body.Instructions.ToArray();
+            Check(acquisition.Any(instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "CountMasteryTokenPickup"))
+                && acquisition.Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return instruction.OpCode == OpCodes.Stfld && field != null && field.Name == "masteryAttempted";
+                }), "candidate-keeps-existing-acquisition-mastery-receipt-guard");
+            Instruction[] nativePickup = Method(native.MainModule.GetType("RewardPedestal"), "DoPickup").Body.Instructions.ToArray();
+            Check(!nativePickup.Any(instruction => Calls(instruction, "PlayerController", "set_MasteryTokensCollectedThisRun"))
+                && nativePickup.Any(instruction => Calls(instruction, "LootEngine", "GivePrefabToPlayer")),
+                "native-master-pickup-gives-item-without-writing-run");
+            Instruction[] runSetter = Method(native.MainModule.GetType("PlayerController"), "set_MasteryTokensCollectedThisRun").Body.Instructions.ToArray();
+            Check(runSetter.Any(instruction => instruction.OpCode == OpCodes.Ldc_I4_5)
+                && runSetter.Any(instruction => Calls(instruction, "PlatformInterface", "AchievementUnlock")),
+                "native-master-run-keeps-original-five-achievement-threshold");
         }
         Console.WriteLine("ENEMY_KILL_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#543仅快进自有[draft PR542](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/542)父`caf4eb6d`，185子候选只Master永久stat94，已交[draft PR546](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/546)，不合并PR。#492/512/494/504/505/506/508/515主题已同步，不从V47重做。
+更新：2026-11-06。A38项继续，C45项已裁定，B/D未完成。主线`cb449b38`；#547仅快进自有[draft PR546](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/546)父`6945a473`，186子候选只本人Master生成run，领取不重复，离线已收、待安全draft不合并。#492/512/494/504/505/506/508/515/543主题已同步，不从V47重做。
 
 ## 边界
 
@@ -47,7 +47,7 @@
 | A32 永久清层次数 | 全队共享 / 回写各自存档 | Dungeon1410–1458；AIActor3187；#508 | 已定待实现：2/4，183有限统计子候选97/0/IL22/full仅离线 |
 | A33 到达层/开局次数 | 个人 / 回写各自存档 | Dungeon483/826–884；Generation30/531 | 沿原生：各端装配原writer；RAT两条件分开 |
 | A34 Ruby重铸 | 个人 / 回写各自存档 | FSM Take440→Set51501→Give440；#10 | 沿原生：本人位与重给/拾取缓存分开 |
-| A35 Master三账 | 生成增量全队共享 / 回写各自存档；run/房旗另行 | Room1376/1439/1486/1487；Pickup1087；#543 | 部分：#543 2/4，永久stat94/125替身/IL33/full仅离线；run双计/房级无伤未闭环 |
+| A35 Master三账 | 生成事实全队共享 / 永久各自档、run仅会话内 | Room1376/1439/1486/1487；Pickup1087；#543/#547 | 部分：#543 2/4永久94、#547 2/4生成run离线；房级无伤未闭环 |
 | A36 Key专门累计 | 全队共享 / 回写各自存档 | KeyBullet65/67；Key67/Chance-1；#515 | 已定待实现：2/4，184子候选只Key80，每次原writer+1，107/0替身/IL27/full仅离线 |
 | A37 TIME_PLAYED | 个人 / 回写各自存档 | Player2040/2042；Stats123；#440 | 沿原生：本人unscaled，不复制host秒 |
 | A38 COMPLETION_TIME | 未裁 / 未裁 | TrackedStats21枚举，无producer/consumer绑定 | 缺证：不拿TIME_PLAYED/mod结算代入 |
@@ -76,7 +76,7 @@
 
 #504 PR530/2/4，产品fade8d80/tip6974367c，原22Boss旗三真实source，52/0/IL17/full；#505 child PR532/182/2/4、tipe62f7a86，仅本人三角色条件73/0/IL20/full。并行PR531占181后本票避让182，旧181结果保留，新182独立r2已验/同步，不重跑旧窗。普通/组任务、累计、奖旗与角色/模式分开，不合并这些draft。
 
-#515最小子候选另记；真实NPC四材料/TV/Ledge/Ox/Ruby服务继续#10，不另造全队任务。Master五房旗有NONE门，资格1439不带该门但1397先排Past/Hell/Rat、依非Chest/有Pedestal；1486永久stat与1487生成run不同。#543只按真实1486原增量，不动个人Pickup1087/run双计或无伤归属；Key67/Chance-1、原>14与Cheese可两次保持。
+#515最小子候选另记；真实NPC四材料/TV/Ledge/Ox/Ruby服务继续#10，不另造全队任务。Master五房旗有NONE门，资格1439不带该门但1397先排Past/Hell/Rat、依非Chest/有Pedestal；1486永久stat与1487生成run不同。#543只1486原增量，#547改本人生成run/领取不重复，不动房级无伤；Key67/Chance-1、原>14与Cheese可两次保持。
 
 六Past参与者与Clockhair/终点链待B，已有replay屏障保持，不批量新增；Hector NO_SAMPLE，CatThrone/Ticket阈值冲突和COMPLETION_TIME缺producer/consumer保缺证。
 
@@ -115,6 +115,17 @@ S2按原票离线条件勾，2/4（本轮+1），八路径安全主题同步、c
 
 当前2/4（本轮+1），只S1/S2离线，八路径安全主题同步、child draft PR546开放；N1/N2、原生无伤生成/正常双端/正常退出恢复/持久化未验证，需实机并先备份存档。未用WINDOW，N/T不适用。
 
+## #547当前Master单局子候选
+
+原Room1487唯一新run++在生成时，RewardPedestal.DoPickup321–356只物品不run；PlayerController982/991/993保原>=5平台链，wiki Master_Round不要求领取。现役slot0原台WorldLoot751→Pedestal291→Acquisition146→Count1087会再+1，客机不取反而漏记；host-only分流不是完整修复。
+
+- 全429Issue/62开放PR与#543/#515正文及全部唯一评论已核，#480仅A35矩阵/#543排run，未见run专票。独立只读F/恢复sidecar无第二generation，恢复89/454只整体赋值；恢复快照与event重传先后留N2，不新增理论guard。
+- 09:00:58/09:01:00 fresh main0/EtG0从origin/main建etgm-547-audit，仅ff自有PR546主题6945a473；09:03:37空闲写四产品/三测试。client E7同一single-consume块typed stat→原GSM→仅Master94本地Primary run++→applied.add；host原1487不改。Count保全部边界guard/Acquisition masteryAttempted/领取诊断，仅取消run++，改生成run日志并删除误导注释。不新source/opcode/marker/helper/registry/存档结构，Protocol186/plugin0.186.0区分新业务，E7/E8/source/观众/集合不变。
+- 实际CLR136/0（父125+11）、csc/test0，完整E7/Protocol/Policy/ReliableStream+实际Count临时产品投影：host原生成一次/领取不二次，client未取即增/重复一次/第二真实event到5、非Master/历史/错binding/new run正负控。生成/player setter/运输/时钟/owner是替身；原Acq链只IL静读不冒CLR执行。只读Cecil39/0、csc/checker0，核stat→run→applied、94/Primary、Count无run写/保诊断/旧Acq收据、DoPickup无run/原>=5，独立静态有限S2接受。
+- 首次09:06:57 EtG2未执行，四TEMP未建，不当FAIL；HEAD误读已澄清。随后各fresh main0/EtG0：09:12:26.230 PlanOnly0/390源63PNG18引用；09:13:46.860 full0/0错误73既有警告、csc自然EXITED/drained；09:15:09.102 CLR136/0；09:15:17.720 Cecil39/0。实际新TEMP `etgm-547-p186-20261106-0906-plan-r1/full-r1/tests-r1/il-r1`，预定compile-r1没建，未搬移；Plan先行、唯一186私有候选，真实writer/Save禁执行。父185/其它已结束窗不重跑。
+
+当前2/4（本轮+1），仅S1/S2离线，九路径待安全主题提交/child draft；N1/N2、原生/真实平台/正常双端/继续/持久化未验证，需实机并先备份存档，尤其恢复快照/event先后缺证。未用WINDOW，N/T不适用。
+
 ## 交付与清理
 
 #506父890085ff/tip1d161b2d和#508子9c464611/tipafc6a940均已安全主题同步，draft PR528/535 open；父48/18与子97/22/full离线保留不重跑。#515八明确路径bfa47221：08:03:44暂存、08:04:07提交、08:04:21推送各fresh main0/EtG0，index/待推安全通过、远端tip一致；08:04:54空闲开放child draft PR542，base为PR535主题，回读open/draft/未合并及八路径。两摘要补链接另作安全主题提交；主树HEAD/origin/main仍cb449b38，不main/后台同步保证、不合并/关票/发行；总A–D未完成。
@@ -126,3 +137,5 @@ Plan/full scratch由现役PR417工具清，保唯一私有候选与最小结果�
 #515新四根07:46:09只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一184私有候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但旧TEMP保护拒绝不换法续删，worktree历史local旧ApprovePlanSha256门BLOCKED不remove绕过。07:46–07:58 EtG2仅只读/Issue；08:03:04新空闲门后只更新两摘要，不重跑已结束验证，不改功能判定。
 
 #543四新根08:20:17只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一185当前候选/最小结果，Plan/full scratch现役已清。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役但旧保护拒绝不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/档配置/codegraph，判定不放宽。08:24:29更新摘要、08:30:19暂存/08:30:45提交各fresh main0/EtG0，八路径312c1812通过index/commit安全检查。EtG占用时仅只读/Issue，08:42:00空闲才主题推送、远端tip一致；08:42:34开放child draft PR546、base PR542主题、回读八路径/open/draft/未合并。两摘要补链接另作安全主题提交。
+
+#547实际四根09:17:23只读核全部绝对路径/祖先/子项reparse0、同用户owner、消费者0；保唯一186候选/最小结果，Plan/full scratch现役已清。CLR EXE/四工具DLL/Count产品投影/IL EXE/Cecil可退役但旧保护不换法续删，worktree历史local旧hash门BLOCKED不remove绕过；不统计回收量，不动插件/资源/档配置/codegraph，判定不放宽。09:17–09:20 EtG2只读/Issue，09:21:47空闲后更新两摘要，未重跑验证。

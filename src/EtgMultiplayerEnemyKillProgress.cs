@@ -105,7 +105,10 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             if (!appliedEnemyKillProgress.Contains(eventId))
             {
-                GameStatsManager.Instance.RegisterStatChange((TrackedStats)BitConverter.ToInt32(packet, 16), 1f);
+                TrackedStats stat = (TrackedStats)BitConverter.ToInt32(packet, 16);
+                GameStatsManager.Instance.RegisterStatChange(stat, 1f);
+                if (stat == TrackedStats.MASTERY_TOKENS_RECEIVED)
+                    GameManager.Instance.PrimaryPlayer.MasteryTokensCollectedThisRun++;
                 appliedEnemyKillProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];

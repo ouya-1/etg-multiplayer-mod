@@ -12,6 +12,28 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; }
 }
 
+public class PlayerController
+{
+    private int mastery;
+    public int leadGodChecks;
+    public int MasteryTokensCollectedThisRun
+    {
+        get { return mastery; }
+        set { mastery = value; if (mastery >= 5) leadGodChecks++; }
+    }
+}
+public class Dungeon
+{
+    public int BossMasteryTokenItemId = 123;
+}
+public class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
+    public PlayerController PrimaryPlayer = new PlayerController();
+    public Dungeon Dungeon = new Dungeon();
+}
+
 public enum TrackedStats
 {
     BULLETS_FIRED = 0, NUMBER_DEATHS = 3, ENEMIES_KILLED = 22,
@@ -175,7 +197,11 @@ namespace EtgMultiplayer
             valuesAtSend.Add(GameStatsManager.Instance.session.GetStatValue(TrackedStats.ENEMIES_KILLED));
             callbacksAtSend.Add(GameStatsManager.Instance.subsequentCalls);
         }
-        public void Activate(GameStatsManager manager) { Instance = this; GameStatsManager.Instance = manager; }
+        private long masteryTokensCounted;
+        private void LogBoth(string message) { }
+        public void PickupMaster(PlayerController player) { CountMasteryTokenPickup(player, new PickupState { pickupId = 123, kind = 2 }); }
+        public long MasterPickupCount { get { return masteryTokensCounted; } }
+        public void Activate(GameStatsManager manager) { Instance = this; GameStatsManager.Instance = manager; GameManager.Instance = new GameManager(); }
         public void Client(uint binding) { IsClient = true; localOriginBinding = binding; }
         public void Started(bool started) { sessionStarted = started; }
         public void AddPeer(int handle, int slot, uint binding, float silence, bool connected)
@@ -391,7 +417,7 @@ internal static class EnemyKillProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
             "dedicated-event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 185, "candidate-protocol-is-185");
+        Check(WireProtocol.Revision == 186, "candidate-protocol-is-186");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -545,6 +571,56 @@ internal static class EnemyKillProgressTests
             && BitConverter.ToInt32(masteryHost.sent[1], 16) == 22
             && BitConverter.ToUInt32(masteryHost.sent[0], 8) == 3u && BitConverter.ToUInt32(masteryHost.sent[1], 8) == 4u,
             "master-key-and-enemy-stats-keep-one-independent-event-number-space");
+
+        EtgMultiplayerPlugin runHost = new EtgMultiplayerPlugin(); GameStatsManager runHostStats = new GameStatsManager();
+        runHost.AddPeer(1, 1, 1001u, 0f, true); runHost.Activate(runHostStats);
+        PlayerController hostPlayer = GameManager.Instance.PrimaryPlayer;
+        hostPlayer.MasteryTokensCollectedThisRun = 2;
+        FakeMasterReward runMaster = new FakeMasterReward(); runMaster.Generate(runHostStats);
+        hostPlayer.MasteryTokensCollectedThisRun++;
+        Check(hostPlayer.MasteryTokensCollectedThisRun == 3 && runHost.sent.Count == 1,
+            "host-source-keeps-native-generation-run-write-only");
+        runHost.PickupMaster(hostPlayer);
+        Check(hostPlayer.MasteryTokensCollectedThisRun == 3 && runHost.MasterPickupCount == 1,
+            "host-master-pickup-keeps-diagnostic-without-second-run-write");
+        byte[] runFirst = runHost.sent[0];
+        EtgMultiplayerPlugin runClient = new EtgMultiplayerPlugin(); GameStatsManager runClientStats = new GameStatsManager();
+        runClient.Client(1001u); runClient.Activate(runClientStats);
+        PlayerController clientPlayer = GameManager.Instance.PrimaryPlayer;
+        clientPlayer.MasteryTokensCollectedThisRun = 3;
+        runClient.Receive(runFirst);
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 4 && runClient.MasterPickupCount == 0,
+            "client-generation-run-increments-before-any-pickup");
+        runClient.Receive(runFirst);
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 4 && runClientStats.session.increments == 1,
+            "same-generation-event-keeps-run-and-permanent-stat-once");
+        runClient.PickupMaster(clientPlayer);
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 4 && runClient.MasterPickupCount == 1,
+            "client-master-pickup-does-not-recount-generated-run");
+        runClient.Receive(EtgMultiplayerPlugin.Event(2u, 1001u, TrackedStats.MASTERY_TOKENS_RECEIVED));
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 5 && clientPlayer.leadGodChecks == 1
+            && runClientStats.session.GetStatValue(TrackedStats.MASTERY_TOKENS_RECEIVED) == 2f,
+            "second-real-generation-keeps-original-five-run-setter-semantics");
+        runClient.PickupMaster(clientPlayer);
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 5 && clientPlayer.leadGodChecks == 1
+            && runClient.MasterPickupCount == 2, "another-master-pickup-does-not-retrigger-run-achievement-setter");
+        runClient.Receive(EtgMultiplayerPlugin.Event(3u, 1001u, TrackedStats.ENEMIES_KILLED));
+        runClient.Receive(EtgMultiplayerPlugin.Event(4u, 1001u, TrackedStats.KEYBULLETMEN_KILLED));
+        runClient.Receive(EtgMultiplayerPlugin.Event(5u, 1001u, TrackedStats.TIMES_CLEARED_CASTLE));
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 5 && clientPlayer.leadGodChecks == 1,
+            "enemy-key-floor-events-do-not-write-master-run");
+        GameStats savedRunStat = new GameStats(); savedRunStat.values[TrackedStats.MASTERY_TOKENS_RECEIVED] = 9f;
+        runClientStats.session.AddStats(savedRunStat);
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 5,
+            "historical-permanent-stat-merge-is-not-a-new-run-generation");
+        runClient.Receive(EtgMultiplayerPlugin.Event(6u, 2001u, TrackedStats.MASTERY_TOKENS_RECEIVED));
+        Check(clientPlayer.MasteryTokensCollectedThisRun == 5 && clientPlayer.leadGodChecks == 1,
+            "wrong-origin-generation-event-does-not-write-run");
+        runClient.Epoch(12u); runClient.Activate(runClientStats);
+        PlayerController nextRunPlayer = GameManager.Instance.PrimaryPlayer;
+        runClient.Receive(EtgMultiplayerPlugin.Event(1u, 1001u, TrackedStats.MASTERY_TOKENS_RECEIVED));
+        Check(nextRunPlayer.MasteryTokensCollectedThisRun == 1 && clientPlayer.MasteryTokensCollectedThisRun == 5,
+            "new-run-event-space-writes-new-local-player-not-previous-run");
         Console.WriteLine("ENEMY_KILL_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
