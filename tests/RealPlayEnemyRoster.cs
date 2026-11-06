@@ -428,6 +428,7 @@ public sealed partial class RealPlayProbe
             if (EnemyRosterOptionFlag(options[i], "lutewalk")) luteWalk = true;
             if (EnemyRosterOptionFlag(options[i], "lutepulse")) lutePulse = true;
             if (EnemyRosterOptionFlag(options[i], "luteclient")) luteClientMode = true;
+            if (EnemyRosterOptionFlag(options[i], "luteretire")) luteRetire = true;
             bool luteShotDone = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
@@ -506,9 +507,22 @@ public sealed partial class RealPlayProbe
                         Log("ROSTER-LUTE-PULSE held=" + (lutePulseHeld ? 1 : 0) + " tc=" + EnemyRosterClock());
                     }
                 }
+                if (luteMode && luteRetire && !luteRetired
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.85f)
+                {
+                    luteRetired = true;
+                    Log("ROSTER-LUTE-RETIRE dog=" + (luteCompanion != null ? luteCompanion.name : "-")
+                        + " tc=" + EnemyRosterClock());
+                    if (luteCompanion != null && luteCompanion.gameObject != null)
+                        UnityEngine.Object.Destroy(luteCompanion.gameObject);
+                }
                 if (luteMode) EnemyRosterLuteSample(actor, i);
                 // 驻留结束时松开扳机，让原生自己把头顶标拆掉（`m_hasLuteBuff` 那条 else-if）。
-                if (luteMode && !lutePulse && Time.realtimeSinceStartup >= started + entryDwell * 0.75f)
+                // `luteretire` 窗口**不松扳机**：R2 要的是「标还亮着的时候同伴根没了」，
+                // 若按常规在 75% 松手，等到 85% 销毁时标早被原生那条 else-if 收掉了，
+                // 验的就变成「松手后消失」而不是「生灭后不残留」。
+                if (luteMode && !lutePulse && !luteRetire
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.75f)
                     CombatTrigger(false);
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
@@ -2747,6 +2761,9 @@ public sealed partial class RealPlayProbe
     // `lutepulse` 把按住改成两段短按（扣→松→扣→松），验的是「停止开火即消失、再开又出现」；
     // `luteclient` 让**客机**持琴持 Dog，主机侧改读产品代理——覆盖「主客轮换持有者」。
     private bool luteWalk, lutePulse, luteClientMode;
+    // R2 的「根生灭不残留标」：驻留 85% 时把 Dog 销毁，之后继续读标。
+    private bool luteRetire;
+    private bool luteRetired;
     private float luteNextPulseAt;
     private bool lutePulseHeld;
     private int luteWalkDir = 1;
@@ -2830,6 +2847,8 @@ public sealed partial class RealPlayProbe
     }
 
     private readonly Dictionary<string, string> luteLogged = new Dictionary<string, string>();
+    // R1 的「画面」：标第一次出现时拍一张（两端各一张），给字段读数配一份独立证据。
+    private readonly Dictionary<string, string> luteShot = new Dictionary<string, string>();
 
     private void EnemyRosterLuteSample(AIActor actor, int index)
     {
@@ -2876,6 +2895,14 @@ public sealed partial class RealPlayProbe
                         + " tc=" + EnemyRosterClock());
                 }
             }
+            if (on && !luteShot.ContainsKey(role))
+            {
+                luteShot[role] = "1";
+                string file = Path.Combine(Path.Combine(output, "roster-lute"),
+                    "vfx-" + role + "-tc" + EnemyRosterClock() + ".png");
+                CaptureProbeScreenshot(file);
+                Log("ROSTER-LUTE-SHOT role=" + role + " file=" + file + " tc=" + EnemyRosterClock());
+            }
             string seen;
             if (luteLogged.TryGetValue("host", out seen) && seen == state) return;
             luteLogged["host"] = state;
@@ -2906,6 +2933,14 @@ public sealed partial class RealPlayProbe
                 if (CrystalText(entry.Value, "luteVfx") != "-") any = true;
         }
         string cstate = any ? "up" : "down";
+        if (any && !luteShot.ContainsKey(role))
+        {
+            luteShot[role] = "1";
+            string cshot = Path.Combine(Path.Combine(output, "roster-lute"),
+                "vfx-" + role + "-tc" + EnemyRosterClock() + ".png");
+            CaptureProbeScreenshot(cshot);
+            Log("ROSTER-LUTE-SHOT role=" + role + " file=" + cshot + " tc=" + EnemyRosterClock());
+        }
         string cseen;
         if (luteLogged.TryGetValue("client", out cseen) && cseen == cstate) return;
         luteLogged["client"] = cstate;
