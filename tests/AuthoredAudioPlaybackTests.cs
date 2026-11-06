@@ -11,8 +11,120 @@ public static partial class AudioCaptureTests
         AkSoundEngine.ResetPlaybackFixture();
         return packet;
     }
+    private static byte[] EnemySwitchPacket(string eventName, string state, byte site, byte kind,
+        out EtgMultiplayer.EtgMultiplayerPlugin host, out EtgMultiplayer.EtgMultiplayerPlugin client)
+    {
+        byte[] packet = PlaybackPacket(out host, out client);
+        EnemyDatabase.Prefabs.Clear();
+        EnemyDatabase.lookupCalls = 0;
+        if (state != null) EnemyDatabase.Prefabs.Add("resource_10", new AIActor { EnemySwitchState = state });
+        EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame;
+        Require(EtgMultiplayer.AuthoredAudioDeliveryWire.TryRead(packet, packet[7], out frame));
+        frame.Name = eventName;
+        frame.Site = site;
+        frame.Kind = kind;
+        if (site >= 5)
+        {
+            frame.OwnerSlot = 2;
+            frame.OwnerId = 15;
+            frame.Guid = "s2:g15:t1";
+        }
+        return EtgMultiplayer.AuthoredAudioDeliveryWire.Encode(frame, packet[7]);
+    }
     private static void RunPlaybackCases()
     {
+        foreach (string eventName in new[] { "Play_ENM_hurt", "Play_ENM_death", "Play_ENM_Hurt", "Play_ENM_Death" })
+        {
+            string namedEvent = eventName;
+            Test("playback-enemy-switch-before-" + namedEvent, delegate {
+                EtgMultiplayer.EtgMultiplayerPlugin host, client;
+                byte[] packet = EnemySwitchPacket(namedEvent, "Powder_Skull", 3, 1, out host, out client);
+                AkSoundEngine.during = delegate {
+                    Require(AkSoundEngine.lastSwitchGroup == "CHR_Enemy"
+                        && AkSoundEngine.lastSwitchState == "Powder_Skull"
+                        && object.ReferenceEquals(AkSoundEngine.switches[0], AkSoundEngine.lastEmitter));
+                };
+                Feed(client, packet); Pump(client, 2); AkSoundEngine.during = null;
+                Require(AkSoundEngine.calls == 1 && Inbox(client) == 0 && EnemyDatabase.lookupCalls == 1);
+                Require(AkSoundEngine.switches.Count == 1 && AkSoundEngine.lastName == namedEvent);
+                Require(object.ReferenceEquals(AkSoundEngine.registered[0], AkSoundEngine.lastEmitter));
+            });
+        }
+        foreach (byte site in new byte[] { 1, 2, 4 })
+        {
+            byte enemySite = site;
+            Test("playback-enemy-switch-site-" + enemySite, delegate {
+                EtgMultiplayer.EtgMultiplayerPlugin host, client;
+                byte[] packet = EnemySwitchPacket("Play_ENM_death", "BulletGal", enemySite, 1, out host, out client);
+                Feed(client, packet); Pump(client, 2);
+                Require(AkSoundEngine.calls == 1 && AkSoundEngine.lastSwitchState == "BulletGal"
+                    && EnemyDatabase.lookupCalls == 1 && Inbox(client) == 0);
+            });
+        }
+        foreach (string state in new[] { null, "" })
+        {
+            string missingState = state;
+            Test("playback-enemy-switch-missing-" + (missingState == null ? "prefab" : "state"), delegate {
+                EtgMultiplayer.EtgMultiplayerPlugin host, client;
+                byte[] packet = EnemySwitchPacket("Play_ENM_death", missingState, 3, 1, out host, out client);
+                Feed(client, packet); Pump(client, 2);
+                Require(AkSoundEngine.calls == 1 && AkSoundEngine.switches.Count == 0
+                    && EnemyDatabase.lookupCalls == 1 && Inbox(client) == 0);
+            });
+        }
+        Test("playback-enemy-switch-other-event-keeps-native-path", delegate {
+            EtgMultiplayer.EtgMultiplayerPlugin host, client;
+            byte[] packet = EnemySwitchPacket("Play_ENM_deathray_shot_01", "BulletGal", 3, 1, out host, out client);
+            Feed(client, packet); Pump(client, 2);
+            Require(AkSoundEngine.calls == 1 && AkSoundEngine.switches.Count == 0
+                && EnemyDatabase.lookupCalls == 0 && Inbox(client) == 0);
+        });
+        foreach (byte kind in new byte[] { 3, 4 })
+        {
+            byte lifecycleKind = kind;
+            Test("playback-enemy-switch-lifecycle-" + lifecycleKind + "-does-not-lookup", delegate {
+                EtgMultiplayer.EtgMultiplayerPlugin host, client;
+                byte[] packet = EnemySwitchPacket("Play_ENM_death", "BulletGal", 3, lifecycleKind, out host, out client);
+                Feed(client, packet); Pump(client, 2);
+                Require(AkSoundEngine.calls == 0 && AkSoundEngine.switches.Count == 0
+                    && EnemyDatabase.lookupCalls == 0 && Inbox(client) == 0);
+            });
+        }
+        foreach (byte site in new byte[] { 5, 6 })
+        {
+            byte playerSite = site;
+            Test("playback-enemy-switch-player-site-" + playerSite + "-does-not-lookup", delegate {
+                EtgMultiplayer.EtgMultiplayerPlugin host, client;
+                byte[] packet = EnemySwitchPacket("Play_ENM_death", "BulletGal", playerSite, 1, out host, out client);
+                Feed(client, packet); Pump(client, 2);
+                Require(AkSoundEngine.switches.Count == 0 && EnemyDatabase.lookupCalls == 0);
+            });
+        }
+        Test("playback-enemy-switch-refusal-keeps-head-unposted", delegate {
+            EtgMultiplayer.EtgMultiplayerPlugin host, client;
+            byte[] packet = EnemySwitchPacket("Play_ENM_death", "Powder_Skull", 3, 1, out host, out client);
+            AkSoundEngine.switchResult = AKRESULT.AK_Fail;
+            Feed(client, packet); Pump(client, 2);
+            Require(AkSoundEngine.calls == 0 && Inbox(client) == 1 && AkSoundEngine.switches.Count == 1);
+            AkSoundEngine.switchResult = AKRESULT.AK_Success; Pump(client, 3);
+            Require(AkSoundEngine.calls == 1 && Inbox(client) == 0 && AkSoundEngine.switches.Count == 2);
+        });
+        Test("playback-enemy-switch-duplicate-does-not-repeat", delegate {
+            EtgMultiplayer.EtgMultiplayerPlugin host, client;
+            byte[] packet = EnemySwitchPacket("Play_ENM_death", "Powder_Skull", 3, 1, out host, out client);
+            Feed(client, packet); Pump(client, 2); Feed(client, packet); Pump(client, 3);
+            Require(AkSoundEngine.calls == 1 && AkSoundEngine.switches.Count == 1
+                && EnemyDatabase.lookupCalls == 1 && Inbox(client) == 0);
+        });
+        Test("playback-enemy-switch-next-event-reuses-emitter", delegate {
+            EtgMultiplayer.EtgMultiplayerPlugin host, client;
+            byte[] packet = EnemySwitchPacket("Play_ENM_death", "Powder_Skull", 3, 1, out host, out client);
+            Feed(client, packet); Pump(client, 2); var emitter = AkSoundEngine.lastEmitter;
+            Feed(client, Changed(packet, 24, BitConverter.GetBytes(2UL))); Pump(client, 3);
+            Require(AkSoundEngine.calls == 2 && AkSoundEngine.switches.Count == 2
+                && object.ReferenceEquals(emitter, AkSoundEngine.switches[1])
+                && object.ReferenceEquals(emitter, AkSoundEngine.lastEmitter) && Inbox(client) == 0);
+        });
         Test("playback-live-client-tick-consumes-without-replaying-ai", delegate {
             EtgMultiplayer.EtgMultiplayerPlugin h, c; var packet = PlaybackPacket(out h, out c);
             Feed(c, packet); Require(AkSoundEngine.calls == 0 && Inbox(c) == 1);

@@ -139,6 +139,7 @@ public class tk2dSpriteAnimator : UnityEngine.Component
 public class AIActor : UnityEngine.Component
 {
     public object CompanionOwner;
+    public string EnemySwitchState;
     public string audio = "tag_audio";
     public UnityEngine.GameObject emitter = new UnityEngine.GameObject();
     public int callbacks;
@@ -148,6 +149,17 @@ public class AIActor : UnityEngine.Component
     {
         callbacks++;
         AkSoundEngine.PostEvent(audio, emitter);
+    }
+}
+public static class EnemyDatabase
+{
+    public static readonly Dictionary<string, AIActor> Prefabs = new Dictionary<string, AIActor>();
+    public static int lookupCalls;
+    public static AIActor GetOrLoadByGuid(string guid)
+    {
+        lookupCalls++;
+        AIActor prefab;
+        return Prefabs.TryGetValue(guid, out prefab) ? prefab : null;
     }
 }
 // #318/g2-direct-audio: the Dragun death controller reaches PostEvent directly, from a
