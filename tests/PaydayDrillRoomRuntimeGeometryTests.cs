@@ -1390,7 +1390,9 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Tick(plugin);
         canUse = true;
         EtgMultiplayerPlugin.DrillCanBeUsedPostfix(local, ref canUse);
-        Check(canUse && Convert.ToBoolean(Read(ClientContext(plugin, 130, 90), "Completed")),
+        object completedContext = ClientContext(plugin, 130, 90);
+        Check(canUse && completedContext != null
+            && Convert.ToBoolean(Read(completedContext, "Completed")),
             "client returned source chest marks the drill completed and releases the normal chest");
     }
 
