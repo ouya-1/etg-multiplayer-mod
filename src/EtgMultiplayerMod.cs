@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
-        public const string PluginVersion = "0.151.0";
+        public const string PluginVersion = "0.200.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -6438,6 +6438,7 @@ namespace EtgMultiplayer
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
+            else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }
             else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); }
             else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
             else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
@@ -6708,6 +6709,8 @@ namespace EtgMultiplayer
                 case MsgRoomState:
                     return data.Length >= 12 && data[6] <= 128 && data[7] == ProtocolRevision
                         && data.Length == 12 + data[6] * RoomRecordSize;
+                case DrillRoomWire.Message:
+                    return DrillRoomWire.Valid(data, ProtocolRevision);
                 case MsgCoinSpawn:
                     return IsCompleteCoinPacket(data, CoinSpawnPacketSize);
                 case MsgCoinClaim:

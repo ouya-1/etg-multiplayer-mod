@@ -695,6 +695,7 @@ namespace EtgMultiplayer
 
         private void InstallActiveItemHooks(Harmony harmony)
         {
+            InstallDrillRoomHooks(harmony);
             // Every hook below is the single world-affecting call of its family.  A method the game
             // does not have is not silently ignored: the missing hook is logged, because without it a
             // client's use would run locally instead of being submitted to the host.

@@ -730,6 +730,7 @@ namespace EtgMultiplayer
 
         private void TickNetworkRooms(float dt)
         {
+            TickDrillRooms();
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             if (!IsClient)
             {
@@ -863,6 +864,7 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearDrillRooms();
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();
