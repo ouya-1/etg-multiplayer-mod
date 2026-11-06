@@ -16,7 +16,7 @@ namespace UnityEngine
         public static void Destroy(Object value) { ((GameObject)value).destroyed = true; }
     }
     public class GameObject : Object { public bool destroyed; }
-    public struct Vector3 { }
+    public struct Vector3 { public float x, y, z; }
     public struct Quaternion { }
     public static class Time { public static float unscaledTime, realtimeSinceStartup; }
 }
@@ -52,8 +52,12 @@ public class AIActor
     public PlayerController CompanionOwner;
     public CompanionController controller;
     public HealthHaver healthHaver = new HealthHaver();
+    // #412/#94（283c65e0）让 HandleEnemyRemove 在交出身体前把最后一个权威位置
+    // 写回 `st.actor.transform.position`；切片编译需要这两个成员。
+    public Transform transform = new Transform();
     public T GetComponent<T>() where T : class { return controller as T; }
 }
+public class Transform { public Vector3 position; }
 public class PlayerController { public List<AIActor> companions = new List<AIActor>(); }
 public class GameManager
 {
@@ -93,7 +97,7 @@ namespace EtgMultiplayer
         private long companionAdmissionSuppressed, companionReplicaRetired, companionReplicaRetiredClient;
         private const uint Magic = 1;
         private const byte MsgEnemyRemove = 0x11, ProtocolRevision = 108, DeathFlagsBoss = 1, DeathFlagsStreamedBoss = 2;
-        private class EnemyState { public AIActor actor; public int floor = 2; public string guid = "test"; public ushort wireId; }
+        private class EnemyState { public AIActor actor; public int floor = 2; public string guid = "test"; public ushort wireId; public float lastPacket = -99f; public Vector3 net; }
         private struct EnemyDeathDescriptor { }
         private class Lifetime { public bool IsReplica; public bool Finished(float t) { return false; } }
         private class BossChildrenRetirement { public Lifetime lifetime = new Lifetime(); }

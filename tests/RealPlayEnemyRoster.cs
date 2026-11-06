@@ -175,7 +175,8 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < options.Count; i++)
             {
                 if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach")
-                    || EnemyRosterOptionFlag(options[i], "form") || EnemyRosterOptionFlag(options[i], "rootpose"))
+                    || EnemyRosterOptionFlag(options[i], "form") || EnemyRosterOptionFlag(options[i], "rootpose")
+                    || EnemyRosterOptionFlag(options[i], "parts"))
                     rootWatch = true;
             }
             // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
@@ -408,6 +409,13 @@ public sealed partial class RealPlayProbe
             // 只在驻留期间**读**这一具的 `m_extantStunVFX` 是否非空。
             float stunDuration = EnemyRosterOptionFloat(options[i], "stun", 0f, 0f, 60f);
             bool stunLanded = false;
+            // #116 T-unjam：`unjam=秒` 到点调**原生** `AIActor.UnbecomeBlackPhantom()`
+            // （`decompiled/AIActor.cs:1940`）——正是原生 Boo 房 / `BuffEnemiesBehavior.EndContinuousUpdate`
+            // 用来解除的那同一个入口（`decompiled/BooRoomChallengeModifier.cs:103`、
+            // `decompiled/BuffEnemiesBehavior.cs:209`）。夹具不写 `m_championType`、不碰材质。
+            // 0 = 不解除，旧名单输出不变。
+            float unjamAfter = EnemyRosterOptionFloat(options[i], "unjam", 0f, 0f, 120f);
+            bool unjamLanded = false;
             // #456 R1：`stungun=539`（Boxing Glove Gun）走真实枪击，不用上面那条直调。
             int stunGunId = (int)EnemyRosterOptionFloat(options[i], "stungun", 0f, 0f, 10000f);
             if (stunGunId > 0) stunGunPickupId = stunGunId;
@@ -454,6 +462,25 @@ public sealed partial class RealPlayProbe
                 {
                     landed++;
                     EnemyRosterStep(actor, i, landed);
+                }
+                // #116 T-unjam：`unjam=<秒>` 到点用原生入口解除黑化，之后的产品镜像应当在一个
+                // 0.5s tick 内把 shader 还原（`MirrorJammedShader` 的既有语义）。
+                if (unjamAfter > 0f && !unjamLanded && Time.realtimeSinceStartup >= started + unjamAfter)
+                {
+                    unjamLanded = true;
+                    try
+                    {
+                        string before = actor.IsBlackPhantom ? "1" : "0";
+                        actor.UnbecomeBlackPhantom();
+                        Log("ROSTER-UNJAM idx=" + i + " guid=" + guids[i] + " gate=ACCEPTED"
+                            + " before=" + before + " after=" + (actor.IsBlackPhantom ? "1" : "0")
+                            + " tc=" + EnemyRosterClock());
+                    }
+                    catch (Exception error)
+                    {
+                        Log("ROSTER-UNJAM idx=" + i + " guid=" + guids[i]
+                            + " gate=INVALID:" + error.GetType().Name);
+                    }
                 }
                 // #456：驻留走过 1/4 时施加一次原生 Stun，之后每帧读星环。
                 if (stunDuration > 0f && !stunLanded && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
