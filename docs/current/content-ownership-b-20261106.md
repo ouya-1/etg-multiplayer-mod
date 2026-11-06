@@ -1,15 +1,26 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-06。refs #559、#554、#504、#505、#534、#121、#332。本轮只做B07普通BossRush，A38/C45既有候选与缺证保留，D尚未完成。origin/main基线`cb449b38`；从该基线新建自有`fix/559-personal-bossrush-completion`，只快进已审自有PR557主题`0841cd58`。[child draft PR563](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/563)与父PR557均open/unmerged，不合并父PR。10:57main他人`a3cf855f`曾领先origin/main一条；11:10:36主题push后fetch核两者已同该提交，本票未代推main。
+更新：2026-11-06。refs #566、#559、#554、#504、#505、#534、#121、#332。本轮只做B23 Forge挑战三旗，A38/C45既有候选与缺证保留，D尚未完成。11:29:18 fresh主树tracked0/EtG0从origin/main `a3cf855f`新建`fix/566-personal-challenge-completion`，11:29:20再次fresh0/0只正常cherry-pick自有已审#504/#505/#554/#559九前置，保他人Meters、不改父主题。#559[draft PR563](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/563)及其父仍open/unmerged；本票PR尚未创建、计划base main，累计前置与本票三源增量分开记，不合并/推main。
 
 ## 结论与范围
 
 - 完整44行先行矩阵与四组归属词在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)正文。每行先核存在性再裁归属，六Past与Cultist到达/完成分列；矩阵不是功能完成率。
 - 保现有BossRush目的地、Rainbow个人八选一、Challenge房组与Clone候选，不因旧115失败禁整个模式。现役END_TIMES Ark降级团队胜利，不能把可描述fs场景当正常过去已进入；不造新禁用UI。
-- 本票只原普通BossRush两旗`SHERPA_BOSSRUSH_COMPLETE=30022`、`BOSSKILLED_BOSSRUSH=19700`。两项均推荐**全队共享 / 回写各自存档 / 支持 / 对象不适用**：共享本次真正终点，不复制主机历史；不按客机模式、角色、存活、领奖重新计算。
-- #534/PR536为入口个人菜单，#504/PR530为22普通Boss旗、#505/PR532为本人三角色条件、#554/PR557为Rainbow57503；原候选与结果不重跑。B07去向#559/PR563、S1/S2有限STATIC/离线/draft 2/4；B08 Super两旗/10meta、Challenge Forge副作用、Blessing/Turbo后续逐项裁定。#554原44行分类不倒改为本票通过数。
+- 本票只原Forge挑战`DAISUKE_CHALLENGE_COMPLETE=56515`、`DAISUKE_CHALLENGE_ITEM_UNLOCK=56530`、Mega另`DAISUKE_MEGA_CHALLENGE_COMPLETE=56525`。三项均**全队共享 / 回写各自存档 / 支持 / 对象不适用**：只分享本次真实原终点，不复制失败/旧档，不按客机模式/角色/存活/领奖重判。
+- B07去向#559/PR563、2/4；B23去向#566、S1有限STATIC 1/4，S2新离线/draft在途。#534/PR536个人菜单、#504/PR530普通22旗、#505/PR532三角色、#554/PR557 Rainbow父候选不重跑。B08正常六旗入口尚缺10210写源，Blessing/Turbo后续；#554原44分类不倒改为新模式通过。
 
-## #559当前候选与原事实
+## #566当前候选与边界
+
+- wiki Challenge Mode直连403/Reader200：挑战通关开Double/Chaos，30失败也是Chaos另一入口。原`Dungeonator/Dungeon.cs:1410/1412/1461/1463/1464/1465/1467`仅普通override/Forge/ACTIVE时56515→56530，Mega再56525；`AIActor.cs:3187/3200/3207/3212`合格最后Boss才调用，不是每房/descriptor。ForceStop只清modifier、OnDestroy才清ACTIVE，原条件不改。
+- UnityPy1.25.4仅内存核真实ChaosBullets EncounterTrackable id7147796108926445025单prerequisite type4/56530/requireFlag1。原56515 SetFlag→HandleFlagAchievements1282/1283同名挑战成就；不冒直接foreach调用次数/平台或逐字节等价。独立补核该原数据后S1有限STATIC可勾，1/4；真实消费/落盘仍未验。
+- 11:29:47同次fresh0/0三产品源5增3删：集合只+三旗、原FloorCleared就近两行安装已有transpiler、候选190/0.190.0。20B E9/12B EA、原host写后固定观众/本人消费/ACK不改，无Start/GSM全writer钩子/source/helper/guard。原统计/Beetle等后段不重放。
+- 11:41:06/11:42:29各fresh0/0写三tests，完整父188回归+51。实际CLR11:48:06→07 `PASS_OFFLINE_NOT_NATIVE`、compile/test/outer0、**239/0**；原Cecil11:48:14 compile/test/outer0、**39/0**，仅读原模块/唯一190候选。显式FakeFloor普通/Mega门/顺序、三本人历史/不同本地mode、重复/换层/ACK/晚加入、4负控/offline/未patch30attempt只为替身；真实Unity/source资格/运输/成就/落盘未验。
+- 四新根为`etgm-566-p190-20261106-1144-{plan,full,tests,il}-r1`，首次Plan11:45:19→46:36 outer0/ok/390源63PNG18引用/ran=false；full11:46:42 compiler54376自然EXITED/0/drained、0错误73旧警告，唯一190TEMP候选保留未部署。只绝对PR417现役工具、本票src；Plan/full scratch自清，不重跑#559或已结束阶段。
+- 静态332/41及item+5三意见已独立按真正括号/指令索引撤回：新CLR51、新IL7在foreach闭158后，item126/021C的+4字段130/022C、+5ldc2/+6bne正确。不改正确产品/测试/guard。消息到达前CLR/IL已结束，早先只读未见新根/尚未执行说法已纠正，未再启动“首次”或重跑。主线程11:50:35回读原证据，S2还缺安全提交/实际draft，N1/N2未验；未用WINDOW。
+- 执行器原fresh门为Plan11:45:19.245/full11:46:42.277/CLR11:48:06.586/IL11:48:14.039，各main tracked0/EtG0；独立只读原JSON/log239/39零失败与唯一190候选已认可。11:50:51核四根绝对TEMP/全部祖先与子项reparse0/本人owner/消费者0；11:51:03无本轮helper。Plan/full scratch自清，tests/il明确文件清理一次请求被执行策略整体拒绝、实际未删，不换法。保候选/轻证及拒绝残留，不碰旧TEMP/local/正式资源。独立核验额外计算身份hash偏差不用于断言/验收/报告，已要求停止，不新增身份回执。
+- B08资源补证：shared_auto_002真实电梯六条含superbossrush/30021；shared_auto_001 Sherpa FSM原30021false→六旗10190/10220/10210/10400/19000/19700全true→30021true。但10210未找到当前C#/11bundle正常writer，BlocknerMiniboss实为10601；不当完整不可达证明、不改原门/开模式/新票。Infinilich终点两旗+10存在，client generic反射可达，不能沿普通枪龙不跑iterator说法。
+
+## #559既有候选与原事实（不重跑）
 
 - wiki [Boss Rush](https://enterthegungeon.wiki.gg/wiki/Boss_Rush?action=raw)和[Bracket Key](https://enterthegungeon.wiki.gg/wiki/Bracket_Key?action=raw)直连403、Reader正文200；原`DraGunDeathController.cs:163/166/167/175`与`AdvancedDraGunDeathController.cs:187/190/191/199`真正MoveNext仅mode2时按30022→19700→胜利调用，mode3 Super不授本票。
 - 只读原IL门分别`06C4→bne.un077E`、`0E82→bne.un0F3C`，不是更早UI beq。UnityPy1.25.4仅内存读取真实BracketKey资源id439：FLAG类型4、saveFlag30022/requireFlag1；Damage150/cooldown325/PreventsReinforcements1与wiki一致。19700附加消费者未冒称。

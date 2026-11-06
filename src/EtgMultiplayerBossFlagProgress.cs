@@ -25,7 +25,8 @@ namespace EtgMultiplayer
             GungeonFlags.BOSSKILLED_MINEFLAYER, GungeonFlags.BOSSKILLED_MINI_PHANTOM_BLOCKNER,
             GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN,
             GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE, GungeonFlags.SHERPA_BOSSRUSH_COMPLETE,
-            GungeonFlags.BOSSKILLED_BOSSRUSH
+            GungeonFlags.BOSSKILLED_BOSSRUSH, GungeonFlags.DAISUKE_CHALLENGE_COMPLETE,
+            GungeonFlags.DAISUKE_CHALLENGE_ITEM_UNLOCK, GungeonFlags.DAISUKE_MEGA_CHALLENGE_COMPLETE
         };
 
         private sealed class BossFlagProgressRecipient
