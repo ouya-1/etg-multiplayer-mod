@@ -105,6 +105,7 @@ namespace EtgMultiplayer
         private readonly SortedDictionary<uint, DrillRoomEvent> pendingDrillRoomEvents =
             new SortedDictionary<uint, DrillRoomEvent>();
         private readonly List<DrillRoomEvent> drillRoomHistory = new List<DrillRoomEvent>();
+        private readonly List<DrillTransitionContext> drillRoomStates = new List<DrillTransitionContext>();
         private DrillRoomEvent? drillReplayCreation;
         private uint drillRoomSentSequence, drillRoomAppliedSequence;
 
@@ -152,12 +153,13 @@ namespace EtgMultiplayer
             GameManager manager = GameManager.Instance;
             if (plugin.IsLivingLocalRoomOccupant(manager.PrimaryPlayer) && manager.PrimaryPlayer.CurrentRoom == __0)
                 context.Participants[0] = new DrillParticipant {
-                    Identity = plugin.participantId, OriginalPosition = manager.PrimaryPlayer.transform.position
+                    Identity = plugin.participantId, OriginalPosition = manager.PrimaryPlayer.transform.position,
+                    Position = manager.PrimaryPlayer.transform.position
                 };
             foreach (Peer peer in plugin.remotePlayers.Values)
                 if (plugin.CoopSlotConnected(peer.assignedSlot) && plugin.ResolveRemoteRoom(peer) == __0)
                     context.Participants[peer.assignedSlot] = new DrillParticipant {
-                        Identity = peer.participantId, OriginalPosition = peer.netPos
+                        Identity = peer.participantId, OriginalPosition = peer.netPos, Position = peer.netPos
                     };
             DrillTransitionIterator wrapped = new DrillTransitionIterator(plugin, context, __result);
             wrapped.OwnsItem = __instance == plugin.pendingRemoteDrillItem;
@@ -172,6 +174,7 @@ namespace EtgMultiplayer
             if (context == null) return;
             context.Target = __result;
             plugin.drillHostRooms[__result] = context;
+            plugin.drillRoomStates.Add(context);
             plugin.PublishDrillRoomEvent(context.Operation, context);
         }
 
@@ -276,6 +279,25 @@ namespace EtgMultiplayer
             if (peer.drillRoomReplayStarted) return;
             peer.drillRoomReplayCut = drillRoomSentSequence;
             peer.drillRoomReplayStarted = true;
+            CaptureDrillParticipantPosition(peer);
+            for (int index = drillRoomStates.Count - 1; index >= 0; index--)
+            {
+                DrillTransitionContext context = drillRoomStates[index];
+                DrillParticipant member;
+                if (!context.Participants.TryGetValue(peer.assignedSlot, out member) || member.Identity != peer.participantId
+                    || (member.State & DrillParticipantState.Entered) == 0
+                    || (member.State & DrillParticipantState.InTarget) == 0 && !member.ReturnPending) continue;
+                DrillRoomEvent restore = context.LastChestState.Value;
+                restore.Operation = DrillRoomOperation.ParticipantRestore;
+                restore.Sequence = ++drillRoomSentSequence;
+                restore.Slot = (byte)peer.assignedSlot;
+                restore.Participant = member.Identity;
+                restore.ParticipantState = member.State;
+                restore.PlayerX = member.Position.x;
+                restore.PlayerY = member.Position.y;
+                drillRoomHistory.Add(restore);
+                break;
+            }
         }
 
         private void TickDrillRooms()
@@ -294,7 +316,10 @@ namespace EtgMultiplayer
                         DrillRoomEvent replay = drillRoomHistory[peer.drillRoomReplayCursor];
                         if (replay.Sequence <= peer.drillRoomReplayCut
                             && replay.Operation >= DrillRoomOperation.ParticipantEnter)
+                        {
                             replay.Operation = DrillRoomOperation.ChestState;
+                            replay.ParticipantState = DrillParticipantState.None;
+                        }
                         SendResult result = TrySendWorldPacketToPeer(DrillRoomWire.Build(replay, ProtocolRevision), peer.handle);
                         if (result != SendResult.Sent && result != SendResult.BufferConsumed) break;
                         peer.drillRoomReplayCursor++;
@@ -483,6 +508,7 @@ namespace EtgMultiplayer
                 peer.drillRoomReplayStarted = false;
             }
             drillRoomHistory.Clear();
+            drillRoomStates.Clear();
             pendingDrillRoomEvents.Clear();
             drillHostRooms.Clear();
             drillClientRooms.Clear();

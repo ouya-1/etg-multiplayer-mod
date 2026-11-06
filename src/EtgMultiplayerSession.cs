@@ -838,6 +838,7 @@ namespace EtgMultiplayer
             connection.drillRoomReplayCursor = 0;
             connection.drillRoomReplayCut = 0;
             connection.drillRoomReplayStarted = false;
+            if (!IsClient) CaptureDrillParticipantPosition(connection);
             connection.layoutFloor = 0;
             connection.layoutHash = 0;
             connection.layoutJudgedFloor = 0;
@@ -919,6 +920,7 @@ namespace EtgMultiplayer
             DiscardConnectionWork(old);
             if (IsClient)
             {
+                pendingDrillRoomEvents.Clear();
                 ClearPlayerShotState();
                 remotePlayers.Clear();
                 ClearGhosts();

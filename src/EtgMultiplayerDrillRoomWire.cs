@@ -16,7 +16,18 @@ namespace EtgMultiplayer
         ParticipantRelease = 10,
         ParticipantCameraRelease = 11,
         ParticipantCameraHold = 12,
-        ParticipantFade = 13
+        ParticipantFade = 13,
+        ParticipantRestore = 14
+    }
+
+    [Flags]
+    public enum DrillParticipantState : byte
+    {
+        None = 0,
+        InTarget = 1,
+        Shrink = 2,
+        CameraHeld = 4,
+        Entered = 8
     }
 
     [Flags]
@@ -41,6 +52,7 @@ namespace EtgMultiplayer
         public float ChestX, ChestY, ChestZ;
         public DrillChestFlags ChestFlags;
         public byte Slot;
+        public DrillParticipantState ParticipantState;
         public Guid Participant;
         public float PlayerX, PlayerY;
     }
@@ -70,6 +82,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(value.ChestY), 0, packet, 44, 4);
             Array.Copy(BitConverter.GetBytes(value.ChestZ), 0, packet, 48, 4);
             packet[52] = value.Slot;
+            packet[53] = (byte)value.ParticipantState;
             Array.Copy(value.Participant.ToByteArray(), 0, packet, 56, 16);
             Array.Copy(BitConverter.GetBytes(value.PlayerX), 0, packet, 72, 4);
             Array.Copy(BitConverter.GetBytes(value.PlayerY), 0, packet, 76, 4);
@@ -80,10 +93,13 @@ namespace EtgMultiplayer
         {
             if (packet == null || packet.Length != Size || packet[4] != Message
                 || (packet[6] & 3) == 3 || packet[7] != revision
-                || packet[53] != 0 || packet[54] != 0 || packet[55] != 0
+                || (packet[53] & ~15) != 0 || packet[54] != 0 || packet[55] != 0
                 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic) return false;
             DrillRoomEvent value = Read(packet);
-            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ParticipantFade
+            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ParticipantRestore
+                && (value.Operation == DrillRoomOperation.ParticipantRestore
+                    ? (value.ParticipantState & DrillParticipantState.Entered) != 0
+                    : value.ParticipantState == DrillParticipantState.None)
                 && value.Sequence != 0 && value.SourceX >= 0 && value.SourceY >= 0
                 && value.TargetX >= 0 && value.TargetY >= 0
                 && value.SourceX <= short.MaxValue && value.SourceY <= short.MaxValue
@@ -109,7 +125,8 @@ namespace EtgMultiplayer
                 Width = BitConverter.ToInt32(packet, 28), Height = BitConverter.ToInt32(packet, 32),
                 ChestId = BitConverter.ToInt32(packet, 36), ChestFlags = (DrillChestFlags)packet[6],
                 ChestX = BitConverter.ToSingle(packet, 40), ChestY = BitConverter.ToSingle(packet, 44),
-                ChestZ = BitConverter.ToSingle(packet, 48), Slot = packet[52], Participant = new Guid(participant),
+                ChestZ = BitConverter.ToSingle(packet, 48), Slot = packet[52],
+                ParticipantState = (DrillParticipantState)packet[53], Participant = new Guid(participant),
                 PlayerX = BitConverter.ToSingle(packet, 72), PlayerY = BitConverter.ToSingle(packet, 76)
             };
         }

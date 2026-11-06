@@ -11,10 +11,13 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private struct DrillParticipant
+        private sealed class DrillParticipant
         {
             public Guid Identity;
             public Vector2 OriginalPosition;
+            public Vector2 Position;
+            public DrillParticipantState State;
+            public bool ReturnPending;
         }
 
         private PaydayDrillItem pendingRemoteDrillItem;
@@ -139,18 +142,54 @@ namespace EtgMultiplayer
         {
             foreach (KeyValuePair<int, DrillParticipant> pair in context.Participants)
             {
-                if (!CoopSlotConnected(pair.Key) || ParticipantForSlot(pair.Key) != pair.Value.Identity) continue;
-                if (operation == DrillRoomOperation.ParticipantEnter && IsCoopDown(pair.Key)) continue;
-                Vector2 position = pair.Value.OriginalPosition;
+                DrillParticipant member = pair.Value;
+                bool connected = CoopSlotConnected(pair.Key) && ParticipantForSlot(pair.Key) == member.Identity;
+                if (operation == DrillRoomOperation.ParticipantEnter && (!connected || IsCoopDown(pair.Key))) continue;
+                if (operation == DrillRoomOperation.ParticipantReturn && (member.State & DrillParticipantState.Entered) == 0) continue;
+                Vector2 position = member.Position;
                 if (operation == DrillRoomOperation.ParticipantEnter)
+                {
                     position = context.Operation == DrillRoomOperation.Duplicate
-                        ? context.Target.area.basePosition.ToVector2() + position - context.Source.area.basePosition.ToVector2()
+                        ? context.Target.area.basePosition.ToVector2() + member.OriginalPosition - context.Source.area.basePosition.ToVector2()
                         : context.Target.Epicenter.ToVector2() + new Vector2(0f, -3f);
-                PublishDrillRoomEvent(operation, context, (byte)pair.Key, pair.Value.Identity, position);
+                    member.State |= DrillParticipantState.InTarget | DrillParticipantState.Entered;
+                }
+                if (operation == DrillRoomOperation.ParticipantReturn)
+                {
+                    position = member.OriginalPosition;
+                    member.State &= ~DrillParticipantState.InTarget;
+                    member.ReturnPending = !connected;
+                }
+                if (operation == DrillRoomOperation.ParticipantShrink) member.State |= DrillParticipantState.Shrink;
+                if (operation == DrillRoomOperation.ParticipantRelease) member.State &= ~DrillParticipantState.Shrink;
+                if (operation == DrillRoomOperation.ParticipantCameraHold) member.State |= DrillParticipantState.CameraHeld;
+                if (operation == DrillRoomOperation.ParticipantCameraRelease) member.State &= ~DrillParticipantState.CameraHeld;
+                member.Position = position;
+                if (!connected) continue;
+                PublishDrillRoomEvent(operation, context, (byte)pair.Key, member.Identity, position);
                 ApplyDrillParticipant(new DrillRoomEvent {
-                    Operation = operation, Slot = (byte)pair.Key, Participant = pair.Value.Identity,
+                    Operation = operation, Slot = (byte)pair.Key, Participant = member.Identity,
                     PlayerX = position.x, PlayerY = position.y
                 }, context);
+            }
+        }
+
+        private void CaptureDrillParticipantPosition(Peer peer)
+        {
+            Peer remote;
+            if (!remotePlayers.TryGetValue(peer.assignedSlot, out remote) || !remote.hasPos) return;
+            Vector3 position = remote.netPos;
+            RoomHandler room = position.GetAbsoluteRoom();
+            foreach (DrillTransitionContext context in drillRoomStates)
+            {
+                DrillParticipant member;
+                if (!context.Participants.TryGetValue(peer.assignedSlot, out member) || member.Identity != peer.participantId
+                    || (member.State & DrillParticipantState.Entered) == 0) continue;
+                if ((member.State & DrillParticipantState.InTarget) != 0)
+                {
+                    if (room == context.Target) member.Position = remote.netPos;
+                }
+                else member.ReturnPending = room == context.Target;
             }
         }
 
@@ -158,6 +197,19 @@ namespace EtgMultiplayer
         {
             if (value.Slot != (IsClient ? mySlot : 0) || value.Participant != participantId) return;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
+            bool restoring = value.Operation == DrillRoomOperation.ParticipantRestore;
+            if (restoring)
+            {
+                bool participating = (value.ParticipantState & DrillParticipantState.InTarget) != 0;
+                bool drilling = participating && (value.ChestFlags & DrillChestFlags.Locked) != 0;
+                if (!context.LocalParticipating && drilling)
+                    AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_loop_01", GameManager.Instance.gameObject);
+                player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
+                player.WarpFollowersToPlayer();
+                player.WarpCompanionsToPlayer();
+                context.LocalParticipating = participating;
+                context.LocalEntered = true;
+            }
             if (value.Operation == DrillRoomOperation.ParticipantEnter || value.Operation == DrillRoomOperation.ParticipantReturn)
             {
                 if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;
@@ -178,23 +230,27 @@ namespace EtgMultiplayer
                 player.WarpFollowersToPlayer();
                 player.WarpCompanionsToPlayer();
             }
-            if (value.Operation == DrillRoomOperation.ParticipantShrink)
+            if (value.Operation == DrillRoomOperation.ParticipantShrink
+                || restoring && (value.ParticipantState & DrillParticipantState.Shrink) != 0)
             {
                 context.LocalShrink = true;
                 player.SetInputOverride("shrinkage");
             }
-            if (value.Operation == DrillRoomOperation.ParticipantRelease)
+            if (value.Operation == DrillRoomOperation.ParticipantRelease
+                || restoring && (value.ParticipantState & DrillParticipantState.Shrink) == 0 && context.LocalShrink)
             {
                 context.LocalShrink = false;
                 player.ClearInputOverride("shrinkage");
             }
-            if (value.Operation == DrillRoomOperation.ParticipantCameraHold)
+            if (value.Operation == DrillRoomOperation.ParticipantCameraHold
+                || restoring && (value.ParticipantState & DrillParticipantState.CameraHeld) != 0)
             {
                 context.LocalCameraHeld = true;
                 GameManager.Instance.MainCameraController.SetManualControl(true);
                 GameManager.Instance.MainCameraController.OverridePosition = player.CenterPosition;
             }
-            if (value.Operation == DrillRoomOperation.ParticipantCameraRelease)
+            if (value.Operation == DrillRoomOperation.ParticipantCameraRelease
+                || restoring && (value.ParticipantState & DrillParticipantState.CameraHeld) == 0 && context.LocalCameraHeld)
             {
                 context.LocalCameraHeld = false;
                 GameManager.Instance.MainCameraController.SetManualControl(false, false);
