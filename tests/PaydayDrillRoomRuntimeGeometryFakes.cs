@@ -191,6 +191,7 @@ namespace UnityEngine
         public void AddComponent(object component)
         {
             components.Add(component);
+            ((Component)component).gameObject = this;
         }
 
         public T GetComponent<T>() where T : class

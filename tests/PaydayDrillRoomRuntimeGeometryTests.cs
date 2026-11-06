@@ -399,6 +399,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         }, new bool[] { true, true, false });
         IEnumerator wrapped = original;
         EtgMultiplayerPlugin.DrillTransitionPostfix(item, source, chest, seamless, ref wrapped);
+        object transitionContext = Read(wrapped, "context");
         Check(!ReferenceEquals(wrapped, original), "host transition factory result is wrapped");
         Check(wrapped.MoveNext(), "first wrapped MoveNext steps the original enumerator");
         Check(Read(plugin, "activeDrillTransition") == null, "host scope is restored after MoveNext");
@@ -447,10 +448,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(!wrapped.MoveNext() && EtgMultiplayerPlugin.Broadcasts.Count == 3,
             "an unchanged false epilogue does not send a duplicate packet");
         IDictionary hostRooms = (IDictionary)Read(plugin, "drillHostRooms");
-        object hostContext = hostRooms.Contains(target) ? hostRooms[target] : null;
-        object latest = hostContext == null ? null : Read(hostContext, "LastChestState");
+        Check(hostRooms.Count == 0 && !hostRooms.Contains(target),
+            "host completion removes the room mapping without leaking it");
+        object latest = Read(transitionContext, "LastChestState");
         Check(latest is DrillRoomEvent && ((DrillRoomEvent)latest).Sequence == 3,
-            "host context retains the last observed chest packet");
+            "saved host context retains the last observed chest packet");
 
         plugin = NewPlugin(false);
         PaydayDrillItem outerItem = new PaydayDrillItem();
@@ -1267,12 +1269,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantEnter, 3,
             100, 80, 130, 90, 150, 1, localId, 170, 171));
         Tick(plugin);
-        Check(local.WarpCalls == 1 && Pixelator.Instance.FadeCalls == 1,
+        Check(local.WarpCalls == 1 && Pixelator.Instance.FadeCalls == 0,
             "same identity on another slot does not steer this client's body or screen");
         Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantEnter, 4,
             100, 80, 130, 90, 150, 2, otherId, 172, 173));
         Tick(plugin);
-        Check(local.WarpCalls == 1 && Pixelator.Instance.FadeCalls == 1,
+        Check(local.WarpCalls == 1 && Pixelator.Instance.FadeCalls == 0,
             "same slot with another participant identity does not steer this client's body or screen");
 
         Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantFollowers, 5,
