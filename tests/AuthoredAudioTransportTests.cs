@@ -5,7 +5,11 @@ using System.Reflection;
 
 namespace UnityEngine
 {
-    public static class Time { public static float realtimeSinceStartup; }
+    public static class Time
+    {
+        public static float realtimeSinceStartup;
+        public static float unscaledTime;
+    }
 }
 namespace EtgMultiplayer
 {
@@ -62,6 +66,7 @@ public static partial class AudioCaptureTests
     {
         EtgMultiplayer.EtgMultiplayerPlugin.Instance = p;
         UnityEngine.Time.realtimeSinceStartup = now;
+        UnityEngine.Time.unscaledTime = now;
         Invoke(p, "TickAuthoredAudioTransport");
     }
     private static AIActor AudioOwner(EtgMultiplayer.EtgMultiplayerPlugin p)

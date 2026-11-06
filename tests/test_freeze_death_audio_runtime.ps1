@@ -314,6 +314,19 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
     )
     $nativeResults = @{}
     foreach ($native in $nativeSources) {
+        if ($native.candidate -and $baseline.compileExit -ne 0) {
+            $nativeResults[$native.name] = [ordered]@{
+                status = 'not-run'
+                reason = 'baseline-compile-failed'
+                compileExit = 'NA'
+                compileLog = 'NA'
+                runLog = 'NA'
+                run = $null
+                exe = 'NA'
+            }
+            Write-Output ("NATIVEIL {0}=not-run reason=baseline-compile-failed" -f $native.name)
+            continue
+        }
         $nativeExe = Join-Path $baselineBin $native.exe
         $nativeArguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
             "-out:$nativeExe", "-r:$baselineBin\Mono.Cecil.dll", "-r:$system",
@@ -323,8 +336,8 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
         $nativeCompileOutput = @(& $Compiler @nativeArguments 2>&1 | ForEach-Object { "$_" })
         $nativeCompileExit = $LASTEXITCODE
         [IO.File]::WriteAllLines($nativeCompileLog, [string[]]$nativeCompileOutput, [Text.UTF8Encoding]::new($false))
-        $nativeResult = [ordered]@{ compileExit = $nativeCompileExit; compileLog = $nativeCompileLog;
-            runLog = $nativeRunLog; run = $null; exe = $nativeExe }
+        $nativeResult = [ordered]@{ status = 'ran'; reason = ''; compileExit = $nativeCompileExit;
+            compileLog = $nativeCompileLog; runLog = $nativeRunLog; run = $null; exe = $nativeExe }
         if ($nativeCompileExit -eq 0) {
             $nativeInputs = @($managed)
             if ($native.candidate) { $nativeInputs += $baseline.exe }
@@ -418,7 +431,11 @@ AuthoredAudioPlaybackPostEvent(frame.Name, emitter.gameObject);
     if (!$nativeGreen) {
         $failed = $true
         foreach ($native in @($oldNative, $newNative)) {
-            if ($native.compileExit -ne 0) {
+            if ($native.status -eq 'not-run') {
+                Write-Output ("NATIVEIL not-run reason={0}" -f $native.reason)
+            }
+            if ($native.compileLog -ne 'NA' -and (Test-Path -LiteralPath $native.compileLog) -and `
+                $native.compileExit -ne 0) {
                 Get-Content -LiteralPath $native.compileLog | Select-Object -Last 40 |
                     ForEach-Object { "NATIVE_COMPILE $_" }
             }
@@ -481,6 +498,8 @@ $oldNativeEntry = $nativeResults['AuthoredAudioNativeIlTests']
 $newNativeEntry = $nativeResults['FreezeDeathAudioNativeIlTests']
 $nativeEvidence = [ordered]@{
     old = if ($oldNativeEntry -eq $null) { $null } else { [ordered]@{
+        status = $oldNativeEntry.status
+        reason = $oldNativeEntry.reason
         compileExit = $oldNativeEntry.compileExit
         compileLog = $oldNativeEntry.compileLog
         runtimeExit = if ($oldNativeEntry.run -eq $null) { 'NA' } else { $oldNativeEntry.run.exit }
@@ -489,6 +508,8 @@ $nativeEvidence = [ordered]@{
         runLog = $oldNativeEntry.runLog
     } }
     new = if ($newNativeEntry -eq $null) { $null } else { [ordered]@{
+        status = $newNativeEntry.status
+        reason = $newNativeEntry.reason
         compileExit = $newNativeEntry.compileExit
         compileLog = $newNativeEntry.compileLog
         runtimeExit = if ($newNativeEntry.run -eq $null) { 'NA' } else { $newNativeEntry.run.exit }
