@@ -34,7 +34,7 @@ namespace EtgMultiplayer
         private sealed class DrillTransitionIterator : IEnumerator, IDisposable
         {
             private readonly EtgMultiplayerPlugin plugin;
-            private readonly DrillTransitionContext context;
+            public readonly DrillTransitionContext context;
             private readonly IEnumerator inner;
             public bool OwnsItem;
             private bool disposed;
@@ -392,7 +392,8 @@ namespace EtgMultiplayer
 
         private void ClearDrillRooms()
         {
-            IEnumerable<DrillTransitionContext> contexts = IsClient ? drillClientRooms.Values : drillHostRooms.Values;
+            IEnumerable<DrillTransitionContext> contexts = IsClient
+                ? (IEnumerable<DrillTransitionContext>)drillClientRooms.Values : drillHostRooms.Values;
             foreach (DrillTransitionContext context in contexts)
             {
                 if (context.LocalShrink) ApplyDrillParticipant(new DrillRoomEvent {
