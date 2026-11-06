@@ -577,6 +577,18 @@ namespace EtgMultiplayer
                         instructions.Add(converted);
                     }
                     CodeInstruction[] patched = (method == roomMethod ? GunSoulRoomTranspiler(instructions) : GunSoulWorldTranspiler(instructions)).ToArray();
+                    if (method == roomMethod)
+                        foreach (Mono.Cecil.Cil.Instruction instruction in method.Body.Instructions)
+                        {
+                            Mono.Cecil.MethodReference call = instruction.Operand as Mono.Cecil.MethodReference;
+                            if (call == null || (call.Name != "InstantiateObject" && call.Name != "InstantiateObjectOnlyActors")) continue;
+                            string adapter = call.DeclaringType.FullName == "Dungeonator.DungeonPlaceable" ? "GunSoulResetPlaceable"
+                                : call.Name == "InstantiateObjectOnlyActors" ? "GunSoulResetActors" : "GunSoulResetObjects";
+                            Check(AccessTools.Method(typeof(EtgMultiplayerPlugin), adapter).GetParameters().Length
+                                == call.Parameters.Count + (call.HasThis ? 1 : 0)
+                                && instruction.Previous.OpCode.Code == Mono.Cecil.Cil.Code.Ldc_I4_0,
+                                "actual native optional default and adapter stack match " + instruction.Offset);
+                        }
                     Check(method.Body.ExceptionHandlers.Count == 0, "actual native metadata has no displaced exception block " + method.Name);
                     if (method == roomMethod)
                     {

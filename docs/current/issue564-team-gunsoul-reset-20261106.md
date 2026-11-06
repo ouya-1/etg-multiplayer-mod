@@ -1,6 +1,6 @@
 # #564 枪魂：全灭唯一持有者与共享世界倒转
 
-基线origin/main a3cf855f，过程中正常merge最新646808fe与开放#548/PR553、#558/PR561候选；不合并Gitea PR、不推main。父候选两项2/3不重计，本票协议192/0.192.0（初190被另会话#566占用、#570占191，已避开）。11个产品路径新增/接线，三新文件378+341+109行，不交空PR。当前S1/S2有限STATIC/CLR/完整编译2/3，R1未实机，整体Goal仍active。
+基线origin/main a3cf855f，过程中正常merge最新646808fe与开放#548/PR553、#558/PR561候选；不合并Gitea PR、不推main。[实际PR577](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/577)已open，初产品d80d86d4十五路径，PR相对main含两父依赖共25路径，远端files/head实核。父候选两项2/3不重计，本票协议192/0.192.0（初190被另会话#566占用、#570占191，已避开）。11个产品路径876增4删，三新文件378+341+109行。当前S1/S2有限STATIC/CLR/完整编译2/3，R1未实机，整体Goal仍active。
 
 ## 八项判定
 
@@ -28,6 +28,8 @@
 
 Pascal原生审计反驳“全holder满血”：原只单Continue、双持后死者OnPreDeath会FullHeal绕Die、最终cursed1/Robot2；本票采用全灭唯一holder新量词。早期STATIC栈/标签/dispatch/拓扑与reward混用意见被实际源码/IL反驳撤回，未据误报增加guard/第二字段。当前LIMITED STATIC ACCEPT，未发现新的已证实source阻断；不当native/full acceptance。
 
+收尾审者再次误称“可选defer参数在原IL省略”导致栈错，主线只读Cecil实核四点052E/0578/058A/05B6均ldc0，原方法参数4/3加receiver正好adapter5/4，无须删参数或补第二次0。Pascal已撤回该阻断，当前LIMITED STATIC接受。新增四原metadata参数/前条ldc0断言，独立fresh结果496/0，不按C#反编译省写可选参数推断IL缺栈，不改产品；该结果仍非原生安装。
+
 ArendtCecil只读ReadAssembly/Dispose：原RoomReset 658IL/0EH，0037 brfalse0087/003c首dependency；current Primary/OBSCURED/BOSS&&given才skip，非BOSS正常。02bc ldarg0/area→02c2 IsProceduralRoom字段，02e1 br080e；080e Pixelator.Instance→081f ProcessOcclusionChange返回Single/pop，后依赖递归仍在。原Dungeon状态机214IL/0EH；Continue39IL，Coop366IL真零yield分支，原Robot enum2/甲最终2。没有Assembly.Load或执行游戏方法。
 
 主线测试完整三src直接csc＋十真实成员AST投影；native Continue/world/Room dispatch、CLR coroutine、Unity/physics/health/input与transport都是明示fake。四node复制datagram，真实drop begin/part、dup/reverse顺序；不是实际UDP/Steam。六合成IL加八原Cecil完整IL→opcode/label/命中MemberInfo映射→真实transpiler，未安装Harmony/Patch或执行原方法体；证明实际指令接点，非运行安装。
@@ -50,6 +52,7 @@ ArendtCecil只读ReadAssembly/Dispose：原RoomReset 658IL/0EH，0037 brfalse008
 | full对应 | etgm564-p417-final2-2ab59a598bf747c7a58e97a5c31e369e | 0/未运行 | 394/0error/73warning |
 | metadata-final | etgm564-clr-metadata-8b1b6c49bf374b51a8b9bb9ec2cba5f7 | 0/0 | 492/0，八完整原Cecil接点 |
 | 最终full | etgm564-p417-metadata-3f3ef296eb774b5ebf7f55778ef2a26b | 0/未运行 | 394/0error/73warning |
+| 原callstack补证 | etgm564-clr-callstack-65ca6fe310eb41b1ade432d5d3a7cc41 | 0/0 | 496/0，四可选默认参数/receiver实核 |
 
 唯一合法PR417入口来自etgm-414-audit工具c9be5d38/tracked clean，全部源指定本票src/freshTEMP、不RetainCandidate，child EXITED/waited/drained，scratch/DLL工具自清，仅result.json。r2三类型错误只改显式RuntimePrototypeRoomData后新fresh通过，旧失败不重跑/不改写。
 
@@ -70,4 +73,6 @@ ArendtCecil只读ReadAssembly/Dispose：原RoomReset 658IL/0EH，0037 brfalse008
 
 开场437allIssue/70openPR/3milestone全分页；后刷新443allIssue（9页末43/10空）、76openPR（50+26/3空）与3milestone（2空）全读。#564正文/评论0、父#6/#7/#521/#558全唯一评论34/12/3/1核。main最新646808fe同步；#566190/#570191不碰，本票192。原本猜563被外部先占，API实际Issue564，没建563树/没按猜号改他票。
 
-真实PR待提交后创建，明确源码/测试/短状态/专题15路径，每待推提交安全检查，正常topic push核head；不整库暂存或Gitea merge/main push。必要API根`%TEMP%/etgm-gunsoul-reset-api-95748be9961c49a8be1f8ba528de2482`仍交付输入，结束只核本轮自有范围一次清理；所有旧BLOCKED不续删，local/资产/资源/存档配置/.codegraph不触。
+实际PR577保持open，明确源码/测试/短状态/专题15路径，每待推提交（含本地合依赖的提交）安全检查，正常topic push核head；不整库暂存或Gitea merge/main push。Issue2/3（本轮+2）与201字评论已实写/回读，未关闭。
+
+API根`%TEMP%/etgm-gunsoul-reset-api-95748be9961c49a8be1f8ba528de2482`一次清理在CreateProcess前被策略拒绝，命令内路径/owner/祖先/consumer核验及删除均未执行；保持BLOCKED、不续删/拆项/换入口。四JSON无凭据、最后payload仍为收尾修订输入，不称已清；与CLR consumer阻断及完整编译自清分列。所有旧BLOCKED不续删，local/资产/资源/存档配置/.codegraph不触，不统计回收量。
