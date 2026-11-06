@@ -262,6 +262,8 @@ public sealed partial class RealPlayProbe
     private int ratClientBossFrameMax;
     private bool ratClientBossIntroSeen;
     private float ratClientZoomMax = -1f;
+    // #95 N3：原生的「推近」是把 `OverrideZoomScale` 调小（MGR 0.66），取最大值永远读不到。
+    private float ratClientZoomMin = -1f;
     private int ratClientRoomEntries;
     // #95 N2：机甲两具部件的独立装配读数。B 端此前永远 `mechReplicaId=-1`，因为
     // `ratMechGuid` 只在 `RatSpawnMech`（A 端）里赋值，B 端从没发现过那具预制体——
@@ -1186,7 +1188,16 @@ public sealed partial class RealPlayProbe
             ratClientReplicaInstrumentMoved = true;
         // client camera / boss frame counts
         CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
-        if (camera != null && camera.OverrideZoomScale > ratClientZoomMax) ratClientZoomMax = camera.OverrideZoomScale;
+        // #95 N3：原生推近镜头是把 `OverrideZoomScale` 往**小**调（MGR 的 `ModifyCamera(true)`
+        // 设 0.66，拉远才回 1.0）。原来这里取最大值 `>`，于是 0.66 永远输不过初始的 1.0，
+        // 读数恒为 1 —— 那是量具写反了，不是产品没推。这里同时记最小与最大：
+        // `zoomMin` 才是「推得最近」，`zoomMax` 保留给「有没有被拉远过」。
+        if (camera != null)
+        {
+            if (ratClientZoomMin < 0f || camera.OverrideZoomScale < ratClientZoomMin)
+                ratClientZoomMin = camera.OverrideZoomScale;
+            if (camera.OverrideZoomScale > ratClientZoomMax) ratClientZoomMax = camera.OverrideZoomScale;
+        }
         int frames = 0;
         try
         {

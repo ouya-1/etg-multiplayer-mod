@@ -927,6 +927,10 @@ namespace EtgMultiplayer
                 // 主机的读数就够，像素质感随原生路径自动跟上）。
                 gm.MainCameraController.OverrideZoomScale = running.zoomTarget;
                 gm.MainCameraController.CurrentZoomScale = running.zoomCurrent;
+                // #95 N3：`BOSS-LOOP` 是 1 秒节流，覆盖不了入场那几百毫秒的窗口，于是
+                // 「客机 zoomMax=1 而主机 zoomAtCallback=0.66」分不清是采样粒度还是写回缺口。
+                // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
+                ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
                 int portraitPhase = runningGull ? 12 : 3;
                 if (running.phase == portraitPhase && runningPortrait != null
                     && shownBossPortraits.Add(NetworkRoomKey(running.room)))
@@ -947,6 +951,21 @@ namespace EtgMultiplayer
                 PumpGullIntroVoices();
             }
         }
+
+        // #95 N3：只在写回值变化时记一条（有界 32 条）。不逐帧打——入场期每帧都在写，
+        // 逐帧打会刷屏，而这一条要回答的只是「客机到底把什么值写进了镜头」。
+        private void ReportBossZoomWrite(int id, float target, float current)
+        {
+            if (bossZoomWritten == target && bossZoomWrittenCurrent == current) return;
+            if (bossZoomWrites >= 32) return;
+            bossZoomWritten = target; bossZoomWrittenCurrent = current;
+            bossZoomWrites++;
+            LogBoth("BOSS-ZOOM-WRITE id=" + id + " target=" + target.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " current=" + current.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " now=" + (Time.unscaledTime - bossReceivedAt).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        private float bossZoomWritten = -1f, bossZoomWrittenCurrent = -1f;
+        private int bossZoomWrites;
 
         private void DrawBossIntroActors(BossFrame frame, AIActor actor)
         {

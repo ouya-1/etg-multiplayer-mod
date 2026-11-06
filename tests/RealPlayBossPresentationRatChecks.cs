@@ -683,10 +683,18 @@ public sealed partial class RealPlayProbe
                 + " ambientAfterEnd=" + ratClientAmbientAfterEnd
                 + "; the arena is one room, so this reading cannot separate product lighting delivery"
                 + " from the fixture's own staged spawn");
-            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机读到的 boss 帧与"
-                + "enemyStates 的 id 在单房间 staged 下对不上（0x70 的 zoomTarget/zoomCurrent 通道本身完整，"
-                + "src/EtgMultiplayerBosses.cs:928-929 逐帧写回），客机实测 zoomMax="
-                + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
+            // #95 N3：客机镜头跟随。原生推近是把 `OverrideZoomScale` 调**小**（MGR 的
+            // `ModifyCamera(true)` 设 0.66），所以判据读 `zoomMin` 而不是 `zoomMax` ——
+            // 原来用最大值，0.66 永远输不过初始 1.0，读数恒为 1，那是量具写反了。
+            // 产品日志 `BOSS-ZOOM-WRITE target=0.660 current=0.660` 是同一件事的另一条证据。
+            RatCheck("screenVisible", "mech-transition", ratClientZoomMin > 0f && ratClientZoomMin < 0.9f,
+                "the client followed the host's camera zoom-in (MGR ModifyCamera sets 0.66)",
+                "zoomMin=" + ratClientZoomMin + " zoomMax=" + ratClientZoomMax
+                + " clientBossIntro=" + ratClientBossIntroSeen);
+            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机不做跨房接管"
+                + "（WarpToPoint/TransformToDestroyedRoom/Punchout 都是权威写，客机不跑），"
+                + "但 0x70 的镜头通道（机位 + zoomTarget/zoomCurrent）逐帧写回、实测成立；"
+                + "本窗 zoomMin=" + ratClientZoomMin + " clientBossIntro=" + ratClientBossIntroSeen
                 + "；不把 0x70 入场帧或合成入场当作房间接管。");
             yield break;
         }
@@ -1009,7 +1017,7 @@ public sealed partial class RealPlayProbe
             "mechReplicaId", ratClientMech == null ? -1 : ratClientMech.id,
             "mechFirstClip", ratClientMech == null ? "-" : ratClientMech.firstClip,
             "clientBossIntro", ratClientBossIntroSeen, "bossFrameMax", ratClientBossFrameMax,
-            "cameraZoomMax", ratClientZoomMax,
+            "cameraZoomMax", ratClientZoomMax, "cameraZoomMin", ratClientZoomMin,
             "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
             "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
             "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
