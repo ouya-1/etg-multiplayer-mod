@@ -199,3 +199,5 @@ Hooke实际新11段串行，主线程逐件回读原JSON/真实日志：native/r
 | skip-history-record | `025251-951-64984526` | 298/33 | 真host记录/逐端补发依赖，缺包断言false不崩 |
 | replay-personal-history | `025253-307-52779d12` | 304/3 | 旧成员/屏幕控制不重播，真实client fake副作用红 |
 | skip-history-send-result | `025254-286-914324ae` | 304/2 | WouldBlock不推进，BufferConsumed恰好推进 |
+
+Confucius最终三tests delta STATIC LIMITED ACCEPT，未跑编译/tests；真实history观察、逐peer packet/result、cut/live/四包、WouldBlock/BufferConsumed及三mutation断言未削弱。两个ready入口仅源码各一处调用不是运行入口；client捕获只喂duplicate历史，fallback只核host五条history/send，不外推完整fallback client AddRuntimeRoom→Expand/Shrink→箱返程链。真实TrySendWorldPacketToPeer/envelope/Harmony/瓦片不在fake执行中，个人中途恢复/身体原点仍缺证。此独立结论和Hooke11段实际执行分开。
