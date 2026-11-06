@@ -517,7 +517,7 @@ namespace EtgMultiplayer
                     float fraction = ReadSingle(data, at + 31);
                     if (kind == OpAddCell)
                     {
-                        if (!(fraction > 0f && fraction <= 1f)) { error = GoopWireError.RadiusOutOfRange; return false; }
+                        if (!(fraction >= 0f && fraction <= 1f)) { error = GoopWireError.RadiusOutOfRange; return false; }
                     }
                     else if (fraction != 0f) { error = GoopWireError.RadiusOutOfRange; return false; }
                     if (ReadSingle(data, at + 35) != 0f || ReadSingle(data, at + 39) != 0f)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -176,6 +177,7 @@ namespace EtgMultiplayer
         // inner per-cell calls, so whatever they reach is excluded instead of re-recorded.
         private int goopPrimitiveDepth, goopTransformDepth, goopAddPointsDepth, goopAddPositionDepth,
             goopForceClearDepth;
+        private static DeadlyDeadlyGoopManager goopTimedRectScope;
         // Adapter-initiated native writes (a baseline sweep removing a stale cell) are replays, not the
         // client authoring goop: the capture gate skips them instead of counting them as :glc.
         private int goopCellReplayGuard;
@@ -619,12 +621,16 @@ namespace EtgMultiplayer
             MethodInfo line = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "AddGoopLine");
             MethodInfo rect = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "AddGoopRect");
             MethodInfo remove = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "RemoveGoopCircle");
+            MethodInfo timedRect = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "TimedAddGoopRect_CR",
+                new Type[] { typeof(Vector2), typeof(Vector2), typeof(float) });
             int installed = 0;
             if (circle != null) { harmony.Patch(circle, postfix: new HarmonyMethod(GetType().GetMethod("GoopCirclePostfix"))); installed++; }
             if (ring != null) { harmony.Patch(ring, postfix: new HarmonyMethod(GetType().GetMethod("GoopRingPostfix"))); installed++; }
             if (line != null) { harmony.Patch(line, postfix: new HarmonyMethod(GetType().GetMethod("GoopLinePostfix"))); installed++; }
             if (rect != null) { harmony.Patch(rect, postfix: new HarmonyMethod(GetType().GetMethod("GoopRectPostfix"))); installed++; }
             if (remove != null) { harmony.Patch(remove, postfix: new HarmonyMethod(GetType().GetMethod("GoopRemoveCirclePostfix"))); installed++; }
+            if (timedRect != null)
+                harmony.Patch(timedRect, postfix: new HarmonyMethod(GetType().GetMethod("GoopTimedRectIteratorPostfix")));
             // Transformations are separate native entries: a real run showed
             // creation replicating while every client's cells stayed un-ignited,
             // because ignite/freeze/electrify never entered the five primitives.
@@ -1118,6 +1124,15 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.goopPrimitiveDepth > 0) plugin.goopPrimitiveDepth--;
         }
 
+        public static void GoopTimedRectIteratorPostfix(DeadlyDeadlyGoopManager __instance,
+            ref IEnumerator __result)
+        {
+            if (__instance == null || __result == null) return;
+            __result = new ScopedNativeIterator<DeadlyDeadlyGoopManager>(__result, __instance,
+                delegate { return goopTimedRectScope; },
+                delegate(DeadlyDeadlyGoopManager value) { goopTimedRectScope = value; }, null);
+        }
+
         public static void GoopTransformPrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -1163,7 +1178,9 @@ namespace EtgMultiplayer
             if (plugin == null) return;
             try
             {
-                if (plugin.goopAddPointsDepth <= 0)
+                bool fromAddPoints = plugin.goopAddPointsDepth > 0;
+                bool fromTimedRect = !fromAddPoints && ReferenceEquals(goopTimedRectScope, __instance);
+                if (!fromAddPoints && !fromTimedRect)
                 {
                     // An add reached from one of the five primitives: the area op that made the call
                     // already carries this cell, so it is excluded.  Counted only for the host's own
@@ -1171,7 +1188,11 @@ namespace EtgMultiplayer
                     if (GoopCellAuthorityHost(plugin)) plugin.goopCellNestedAddPos++;
                     return;
                 }
-                if (!plugin.goopAddPointsAuthority) return;
+                if (fromAddPoints)
+                {
+                    if (!plugin.goopAddPointsAuthority) return;
+                }
+                else if (!GoopCellCaptureGate(plugin)) return;
                 plugin.goopNativeCellAdds++;
                 // The module's only AddGoopPoints caller (BasicBeamController::HandleGoopFrame) hands
                 // the native entry the literal (fraction, false, -1, -1).  Anything else is not the
@@ -1186,7 +1207,7 @@ namespace EtgMultiplayer
                             + " (n=" + plugin.goopCellAddArgs + ")");
                     return;
                 }
-                if (!(__1 > 0f && __1 <= 1f))
+                if (fromAddPoints && !(__1 >= 0f && __1 <= 1f))
                 {
                     plugin.goopCellAddArgs++;
                     return;
