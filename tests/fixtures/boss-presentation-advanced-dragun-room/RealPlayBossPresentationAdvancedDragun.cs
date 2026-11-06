@@ -21,6 +21,22 @@ public struct AdvPureFacts
     // #93：GO-93-P 判据④「弹幕数量与原生一致」。`StaticReferenceManager.AllProjectiles.Count`
     // 是原生自己的全表，两端各读各的；不另建计数机制，也不改产品。
     public int liveProjectiles, liveProjectilesMax;
+    // #93 N1/N3/N4 附属对象：2026-11-06 静态普查把这三格判成「缺量具(K)」——原生有产出，
+    // 但夹具没有对应读数，所以先补读数再开窗。三格各要什么见下面 SampleAdvanced* 的注释。
+    //   N1：`AdvancedDraGunIntroDoer` 的三个替身（IntroDummy / IntroDummy/baby / IntroDummy/vfx）
+    //       —— `decompiled/AdvancedDraGunIntroDoer.cs:41-43` 建，`:55` 关本体 renderer。
+    //   N3：换体前旧体的子精灵数，以及客机上旧体那张 0xAD 镜像表是否随换体退役。
+    //   N4：死亡演出里三具独立动画器（LeftHand / RightHand / head）各自实播的剪辑
+    //       —— `decompiled/AdvancedDraGunDeathController.cs:66-75/:110-119`。
+    public int introDummyParts, introDummyLit, oldBodyParts;
+    public int clientIntroDummyParts, clientIntroDummyLit, clientNormalParts;
+    public bool clientAdvancedSeen, clientNormalChildrenDropped;
+    public string armClips;
+    // 三具动画器的**变化序列**。单帧快照只能证明它们各自播的是不同剪辑，
+    // 而这一格要问的是「拆分」——左臂先炸、右臂晚 2 秒、头部最后。只记去重后的变化点。
+    // 同一条里带 spriteId：0xAD 只传 spriteId + collection，不传剪辑名，
+    // 所以跨端只能比帧号，不能比 clip 名。
+    public System.Collections.Generic.List<string> armSteps, clientArmSteps;
     public string advancedClip, deathClip, crackChar, crackAmount;
 }
 
@@ -47,6 +63,21 @@ public static class AdvPureObserver
             + " projectiles=" + f.liveProjectiles + " projectilesMax=" + f.liveProjectilesMax;
         return r;
     }
+
+    // #93 N1/N3/N4 附属对象三行。单独一行发布，不改上面 r[0..6] 的既有语义
+    // （observation-gate 与既有窗口读数都按那七行解析）。
+    public static string ChildrenSummary(AdvPureFacts f)
+    {
+        return "introDummy=" + f.introDummyParts + "/" + f.introDummyLit
+            + " oldBodyParts=" + f.oldBodyParts
+            + " clientIntroDummy=" + f.clientIntroDummyParts + "/" + f.clientIntroDummyLit
+            + " clientNormalParts=" + f.clientNormalParts
+            + " clientAdvancedSeen=" + F(f.clientAdvancedSeen)
+            + " clientNormalDropped=" + F(f.clientNormalChildrenDropped)
+            + " armClips=" + T(f.armClips)
+            + " armSteps=" + (f.armSteps == null ? 0 : f.armSteps.Count)
+            + " clientArmSteps=" + (f.clientArmSteps == null ? 0 : f.clientArmSteps.Count);
+    }
 }
 // ================= pure-observer:end
 
@@ -56,6 +87,7 @@ public sealed partial class RealPlayProbe
     private AdvPureFacts AdvFacts;
     private string AdvLastHost = "", AdvLastClient = "";
     private float AdvProjectileSampleAt;
+    private float AdvClientArmSampleAt;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -179,6 +211,67 @@ public sealed partial class RealPlayProbe
 
     private static bool AdvAlive(HealthHaver health) { return health != null && health.IsAlive; }
 
+    // #93 N1：入场替身的计数。原生 `AdvancedDraGunIntroDoer.PlayerWalkedIn` 把
+    // `IntroDummy` / `IntroDummy/baby` / `IntroDummy/vfx` 三个子物件 SetActive(true)、
+    // 并把本体 renderer 关掉（`decompiled/AdvancedDraGunIntroDoer.cs:41-43/:55`）。
+    // 夹具只回答「这三具在不在、亮不亮」，不替产品判 PASS。
+    private static void AdvCountIntroDummies(AIActor actor, out int parts, out int lit)
+    {
+        parts = 0; lit = 0;
+        if (actor == null) return;
+        string[] names = { "IntroDummy", "IntroDummy/baby", "IntroDummy/vfx" };
+        for (int i = 0; i < names.Length; i++)
+        {
+            Transform node = actor.transform.Find(names[i]);
+            if (node == null || !node.gameObject.activeInHierarchy) continue;
+            parts++;
+            tk2dBaseSprite sprite = node.GetComponent<tk2dBaseSprite>();
+            if (sprite != null && sprite.renderer != null && sprite.renderer.enabled) lit++;
+        }
+    }
+
+    // #93 N4：死亡演出里三具独立动画器各自的实播剪辑（`AdvancedDraGunDeathController.cs:66-75`
+    // 给 LeftHand/RightHand 播 `predeath`、`:110` 给 head 播 `predeath`、`:113` 再播 `death`）。
+    // 手臂上的 `Animation`（Unity 内置）不是 tk2d，夹具读不到它的剪辑名，只读 tk2d 侧。
+    // 同时带 spriteId：0xAD 只传 spriteId + collection，跨端比对只能靠帧号。
+    private static string AdvArmClips(AIActor actor)
+    {
+        if (actor == null) return "MISSING(field-absent)";
+        DraGunController controller = actor.GetComponent<DraGunController>();
+        if (controller == null || controller.leftArm == null || controller.rightArm == null) return "no-controller";
+        return AdvClipOf(controller.leftArm.transform.Find("LeftHand"))
+            + ">" + AdvClipOf(controller.rightArm.transform.Find("RightHand"))
+            + ">" + (controller.head != null && controller.head.aiAnimator != null
+                ? AdvClipOf(controller.head.aiAnimator.transform) : "head:none");
+    }
+
+    private static string AdvClipOf(Transform node)
+    {
+        if (node == null) return "none";
+        tk2dSpriteAnimator animator = node.GetComponent<tk2dSpriteAnimator>();
+        if (animator == null || animator.CurrentClip == null) return node.name + ":-";
+        tk2dBaseSprite sprite = animator.Sprite;
+        return node.name + ":" + animator.CurrentClip.name
+            + "#" + (sprite != null ? sprite.spriteId : -1);
+    }
+
+    // 去重只看**剪辑名**。帧号每帧都在变，拿整行去重会让缓冲区在 idle 段就填满
+    // （窗口 `go93-clientarm-native-c` 实测：24 条全落在 305–308 秒，头还没到 explode）。
+    private static string AdvClipKey(string row)
+    {
+        if (row == null) return null;
+        System.Text.StringBuilder text = new System.Text.StringBuilder(row.Length);
+        bool skipping = false;
+        for (int i = 0; i < row.Length; i++)
+        {
+            char c = row[i];
+            if (c == '#') { skipping = true; continue; }
+            if (c == '>') { skipping = false; text.Append(c); continue; }
+            if (!skipping) text.Append(c);
+        }
+        return text.ToString();
+    }
+
     // #93：把「已死但还没销毁」的高级体捞回来。`BossFixtureFindBoss` 只认 IsAlive，
     // 死亡那一帧它立刻返回 null，deathClip/deathView 永远采不到。
     private AIActor AdvFindDyingAdvancedBoss(RoomHandler room)
@@ -239,6 +332,20 @@ public sealed partial class RealPlayProbe
                 if (own != null && own.CurrentClip != null && !String.IsNullOrEmpty(own.CurrentClip.name))
                     AdvFacts.deathClip = own.CurrentClip.name;
             }
+            // #93 N4：死亡演出里三具独立动画器（leftHand / rightHand / head）。死亡前它们
+            // 各播各的（`AdvancedDraGunDeathController.cs:66-75/:110-119`），只看本体 clip
+            // 会把整段当成「一个动画」。仍只有一次性的峰值日志，逐帧比对留给后续窗口。
+            AdvFacts.armClips = AdvArmClips(dying);
+            // 逐帧采样只保留**变化点**：同一具动画器换剪辑才记一条。
+            // 30 具子精灵 × 每帧采样会把日志撑爆，而去重后这一段实际只有个位数条。
+            if (AdvFacts.armSteps == null) AdvFacts.armSteps = new System.Collections.Generic.List<string>();
+            if (AdvFacts.armSteps.Count < 24)
+            {
+                string step = AdvFacts.armClips;
+                if (AdvFacts.armSteps.Count == 0
+                    || AdvClipKey(AdvFacts.armSteps[AdvFacts.armSteps.Count - 1]) != AdvClipKey(step))
+                { AdvFacts.armSteps.Add(step); BossFixtureLogBoth("ADVDRAGUN-ARMSTEP " + step); }
+            }
             // 本体 renderer 被关掉就是 `ToggleRenderers(false)` 生效的证据。
             if (dying.sprite != null && dying.sprite.renderer != null && !dying.sprite.renderer.enabled)
                 AdvFacts.advancedDeathView = true;
@@ -263,6 +370,12 @@ public sealed partial class RealPlayProbe
         {
             AdvFacts.normalBodySeen = true;
             if (controller.HasConvertedBaby) AdvFacts.convertedBaby = true;
+            // #93 N3：旧体的子精灵数。换体后这具被 `Object.Destroy`（`DraGunController.cs:505`），
+            // 所以只能在其存活期间累计最大值；换体后夹具再看客机的镜像表还在不在。
+            int normalParts = 0;
+            foreach (tk2dBaseSprite part in boss.GetComponentsInChildren<tk2dBaseSprite>(true))
+                if (part != null && part.renderer != null && part.renderer.enabled) normalParts++;
+            if (normalParts > AdvFacts.oldBodyParts) AdvFacts.oldBodyParts = normalParts;
             string normalLine = "ADVDRAGUN-HOST phase=" + phase + " advanced=0 convertedBaby=" + (AdvFacts.convertedBaby ? "1" : "0");
             if (normalLine != AdvLastHost) { AdvLastHost = normalLine; BossFixtureLogBoth(normalLine); }
             return;
@@ -274,6 +387,12 @@ public sealed partial class RealPlayProbe
             return;
         }
         AdvFacts.advancedSeen = true;
+        // #93 N1：入场替身三具（只在入场段存在，见 `AdvancedDraGunIntroDoer.DoIntro` 末尾
+        // `SetActive(false)`）。记最大值，摘要读峰值。
+        int dummyParts, dummyLit;
+        AdvCountIntroDummies(boss, out dummyParts, out dummyLit);
+        if (dummyParts > AdvFacts.introDummyParts) AdvFacts.introDummyParts = dummyParts;
+        if (dummyLit > AdvFacts.introDummyLit) AdvFacts.introDummyLit = dummyLit;
         // #93：`advancedIntroEnded` 以前是个**死字段**——只出现在结构体和格式串里，
         // 从没有一处赋值，于是每一轮都印 0，被当成「入场没走完」的产品缺口。
         // 真正的产品信号是 `DraGunController.HasDoneIntro`：只有
@@ -310,6 +429,11 @@ public sealed partial class RealPlayProbe
     private void SampleAdvancedClient(RoomHandler room, string phase)
     {
         AIActor replica = BossFixtureFindReplicaBoss();
+        // #93 N4 客机侧：死亡后复制体已离开 `enemyStates`（产品把它交给
+        // `bossChildrenRetirements` 保留），`BossFixtureFindReplicaBoss` 因此返回 null。
+        // 之前这里直接 return ⇒ 客机的死亡演出整段没被采样（窗口 `go93-retain-native-e`：
+        // 主机 14 条 ARMSTEP、客机 0 条）。保留期里仍要从保留表里拿同一具复制体继续采。
+        if (replica == null) replica = AdvRetainedReplica();
         if (replica == null) { if (AdvFacts.clientSeen) AdvFacts.clientRetired = true; return; }
         AdvFacts.clientSeen = true;
         // #93：客机画的是产品的 0xAD 镜像件，不是复制体自己的 renderer。产品在
@@ -321,9 +445,148 @@ public sealed partial class RealPlayProbe
         if (AdvFacts.clientBodySeen) AdvFacts.clientBodyOnFrames++;
         int visible = AdvMirrorVisibleParts(replica);
         AdvFacts.clientChildrenParts = visible;
+        // #93 N1 客机侧：产品按 0xAD 给替身也建了镜像件（`BossChildSources` 走
+        // `GetComponentsInChildren<tk2dBaseSprite>(true)` 全子树），所以替身节点在客机上
+        // 应当有自己的 part。这里只数**替身路径**的 part 与其中被点亮几个。
+        int dummyParts, dummyLit;
+        AdvCountMirrorParts(replica, out dummyParts, out dummyLit);
+        if (dummyParts > AdvFacts.clientIntroDummyParts) AdvFacts.clientIntroDummyParts = dummyParts;
+        if (dummyLit > AdvFacts.clientIntroDummyLit) AdvFacts.clientIntroDummyLit = dummyLit;
+        // #93 N3 客机侧：换体后旧体那张镜像表必须退役。镜像表按敌人 id 分表
+        // （`bossChildren[id]`），所以不能只看高级体那张表——要扫全表挑「actor 仍是普通体」的那些。
+        // 产品在换体时把旧体摘出 `enemyStates` 并 `DropBossChildren`。
+        // 「曾见过 29 → 现在 0」才是退役；从没见过就记 0/0，不当成已退役。
+        int normalParts = AdvMirrorNormalParts();
+        if (normalParts > AdvFacts.clientNormalParts) AdvFacts.clientNormalParts = normalParts;
+        if (AdvFacts.clientAdvancedSeen && AdvFacts.clientNormalParts > 0 && normalParts == 0)
+            AdvFacts.clientNormalChildrenDropped = true;
         string line = "ADVDRAGUN-CLIENT phase=" + phase + " body=" + (AdvFacts.clientBodySeen ? "1" : "0")
             + " parts=" + visible + " intros=" + BossFixtureClientIntroSprites.Count;
         if (line != AdvLastClient) { AdvLastClient = line; BossFixtureLogBoth(line); }
+        // #93 N4 客机侧：0xAD 不传剪辑名，所以「客机也按同一时序播」只能比帧号。
+        // 读产品镜像表里三个部件的 spriteId 序列，与主机那条 `armSteps` 逐项对照。
+        // 三道限制都是实测逼出来的：
+        //   * **不能**用 `!replica.healthHaver.IsAlive` 当死亡门：客机血量只由带 health 位的
+        //     0x70 帧写入（`src/EtgMultiplayerBosses.cs:902`），主机的死亡帧不带血量，
+        //     于是客机复制的 `GetCurrentHealth()` 永远停在最后一次 >0 的值
+        //     （窗口 `go93-abrsplit-native-d` 实测：`clientArmSteps=0`、`advancedRetired=0`）。
+        //     客机的死亡信号是「移除包 + 产品保留退休」，所以门改读产品自己的
+        //     `bossChildrenRetirements` 里有没有这具复制体。
+        //   * 空闲时左右手本来就在循环换帧，从入场起记会在几秒内把缓冲填满。
+        //   * 按 0.25 秒节流——死亡演出约 11 秒，逐帧记同样会填满。
+        if (!AdvReplicaDeathRetained(replica)) return;
+        if (Time.realtimeSinceStartup - AdvClientArmSampleAt < 0.25f) return;
+        AdvClientArmSampleAt = Time.realtimeSinceStartup;
+        string armRow = AdvClientArmSprites(replica);
+        if (AdvFacts.clientArmSteps == null)
+            AdvFacts.clientArmSteps = new System.Collections.Generic.List<string>();
+        if (AdvFacts.clientArmSteps.Count < 60)
+        {
+            AdvFacts.clientArmSteps.Add(armRow);
+            BossFixtureLogBoth("ADVDRAGUN-CLIENTARM " + armRow);
+        }
+    }
+
+    // 产品在死亡终端把复制体登记进 `bossChildrenRetirements`（`RetainBossChildrenForDeath`），
+    // 客机的死亡演出是在那之后由 `DropBossChildren` 的 `lifetime.Finished` 收尾的。
+    // 这里只读那张表，用来当「死亡演出正在进行」的门，不用血量推断。
+    private bool AdvReplicaDeathRetained(AIActor replica)
+    {
+        return replica != null && AdvRetainedReplica() == replica;
+    }
+
+    // 保留表里的那具复制体；没有就返回 null。
+    private AIActor AdvRetainedReplica()
+    {
+        try
+        {
+            System.Collections.IDictionary retirements =
+                Field<System.Collections.IDictionary>("bossChildrenRetirements");
+            if (retirements == null) return null;
+            foreach (System.Collections.DictionaryEntry entry in retirements)
+            {
+                object value = entry.Value;
+                if (value == null) continue;
+                AIActor actor = Member<AIActor>(value, "actor");
+                if (actor != null) return actor;
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    // 产品镜像表里三个关键部件的 spriteId。两条都按**身份**，不按路径名：
+    //   * 用 `source` 的**变换**去认「这是哪一具」——主机侧 `AdvArmClips` 读的就是
+    //     `leftArm/LeftHand`、`rightArm/RightHand`、`head.aiAnimator` 这三个变换；
+    //   * 读出来的帧号必须取 `sprite`（产品自建的镜像件），**不能取 `source`**：
+    //     `source` 是复制体 prefab 上那具被产品关掉的原件，它的 animator 是冻结的，
+    //     帧号永远停在初始值（窗口 `go93-id-native-g` 实测 60 条全是 `46>87>43`，
+    //     而那三个数正是 prefab 的初始 spriteId）。
+    private string AdvClientArmSprites(AIActor replica)
+    {
+        DraGunController controller = replica == null ? null : replica.GetComponent<DraGunController>();
+        if (controller == null || controller.leftArm == null || controller.rightArm == null) return "no-controller";
+        Transform leftHand = controller.leftArm.transform.Find("LeftHand");
+        Transform rightHand = controller.rightArm.transform.Find("RightHand");
+        Transform head = controller.head != null && controller.head.aiAnimator != null
+            ? controller.head.aiAnimator.transform : null;
+        System.Collections.IDictionary table = AdvMirrorParts(replica);
+        if (table == null) return "none";
+        int left = -1, right = -1, headId = -1;
+        foreach (System.Collections.DictionaryEntry part in table)
+        {
+            tk2dBaseSprite source = Member<tk2dBaseSprite>(part.Value, "source");
+            tk2dBaseSprite drawn = Member<tk2dBaseSprite>(part.Value, "sprite");
+            if (source == null || drawn == null) continue;
+            if (left < 0 && source.transform == leftHand) left = drawn.spriteId;
+            else if (right < 0 && source.transform == rightHand) right = drawn.spriteId;
+            else if (headId < 0 && source.transform == head) headId = drawn.spriteId;
+        }
+        return left.ToString(CultureInfo.InvariantCulture) + ">"
+            + right.ToString(CultureInfo.InvariantCulture) + ">"
+            + headId.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // 产品镜像表里，路径以 `IntroDummy` 开头的 part 属于入场替身。
+    // 只读 `bossChildren[key].parts`，与 `AdvMirrorBodyDrawn` 同一张表。
+    private void AdvCountMirrorParts(AIActor replica, out int dummyParts, out int dummyLit)
+    {
+        dummyParts = 0; dummyLit = 0;
+        System.Collections.IDictionary table = AdvMirrorParts(replica);
+        if (table == null) return;
+        foreach (System.Collections.DictionaryEntry part in table)
+        {
+            string path = Member<string>(part.Value, "path");
+            if (path == null || path.IndexOf("IntroDummy", StringComparison.Ordinal) < 0) continue;
+            dummyParts++;
+            tk2dBaseSprite sprite = Member<tk2dBaseSprite>(part.Value, "sprite");
+            if (sprite != null && sprite.renderer != null && sprite.renderer.enabled) dummyLit++;
+        }
+    }
+
+    // 镜像表按敌人 id 分表（`bossChildren[id]`）。换体后普通体是**另一个 id**，
+    // 所以要扫全表、挑「actor 不是高级体」的那些，数它们还剩多少 part。
+    private int AdvMirrorNormalParts()
+    {
+        int parts = 0;
+        try
+        {
+            System.Collections.IDictionary children = Field<System.Collections.IDictionary>("bossChildren");
+            if (children == null) return 0;
+            foreach (System.Collections.DictionaryEntry entry in children)
+            {
+                object value = entry.Value;
+                if (value == null) continue;
+                AIActor actor = Member<AIActor>(value, "actor");
+                if (actor == null) continue;
+                DraGunController controller = actor.GetComponent<DraGunController>();
+                if (controller != null && controller.isAdvanced) { AdvFacts.clientAdvancedSeen = true; continue; }
+                System.Collections.IDictionary table = Member<System.Collections.IDictionary>(value, "parts");
+                if (table != null) parts += table.Count;
+            }
+        }
+        catch (Exception) { }
+        return parts;
     }
 
     // 产品镜像表：`bossChildren[key].parts`，每个 part 有 `sprite` 与 `path`。
@@ -402,6 +665,7 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("ADVDRAGUN-N3 " + AdvancedDragunObservation.N3);
         BossFixtureLogBoth("ADVDRAGUN-N4 " + AdvancedDragunObservation.N4);
         BossFixtureLogBoth("ADVDRAGUN-N5 " + AdvancedDragunObservation.N5);
+        BossFixtureLogBoth("ADVDRAGUN-CHILDREN " + AdvPureObserver.ChildrenSummary(AdvFacts));
         BossFixtureLogBoth("ADVDRAGUN-RESULT " + AdvancedDragunObservation.notes);
     }
 }

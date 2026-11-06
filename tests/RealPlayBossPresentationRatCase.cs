@@ -82,6 +82,8 @@ public sealed partial class RealPlayProbe
     private static readonly FieldInfo RatTextBoxMeshField = AccessTools.Field(typeof(TextBoxManager), "textMesh");
     private static readonly FieldInfo RatGenericRunningField = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
     private static readonly FieldInfo RatGenericPhaseField = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
+    // spinfall 的判据，见 RatObserveAuthority 里那段注释。
+    private static readonly FieldInfo RatQueuedAnimationField = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
 
     private bool BossPresentationRatMode
     {
@@ -210,6 +212,49 @@ public sealed partial class RealPlayProbe
     private bool ratMechCameraLocked, ratMechInputOverrideSeen, ratMechSpinfallSeen;
     private bool ratMechInitSeen, ratMechMusicSeen;
     private string ratMechProblem = "-";
+    // #95 N2：主机侧同一对部件读数（判「两具独立、各自活着」，不是只看根身 clip）。
+    private string ratMechPartFirst = "-", ratMechPartLast = "-";
+    private int ratMechPartSamples;
+    private bool ratMechPartDiffer, ratMechPartChanged;
+    // #95 N1：入场替身与环境灯。`MetalGearRatIntroDoer.Init()`（`:35-36` 取 `intro dummy` /
+    // `intro dummy lights`，`:51` 调 ParentRoom.BecomeTerrifyingDarkRoom）**不受房间原型事件表驱动**
+    // ——普查把「灯光/屏幕」18 格统一判 N 时只查了 SEAL/UNSEAL，漏了脚本直调这条路径。
+    // 这里读的就是那次调用的结果：房的 IsDarkAndTerrifying、ambientIntensity、
+    // pointLightMultiplier、PlayerLight*，以及两具替身的 active + 灯光替身的剪辑。
+    private bool ratMechDarkSeen, ratMechIntroDummySeen, ratMechIntroLightsSeen;
+    private string ratMechDummyRow = "-";
+    private float ratMechAmbientLit = -1f, ratMechAmbientDark = -1f, ratMechLightMultiplierMin = -1f;
+    private int ratMechDummySamples;
+    // #95 N1 退场半格：`GenericIntroDoer.InvariantUpdate` 的跳过分支（`:222-258`）在
+    // `MenuInteractPressed` 的下一帧调 `m_specificIntroDoer.EndIntro()`，后者执行
+    // `EndTerrifyingDarkRoom`（`MetalGearRatIntroDoer.cs:142`）。判据是「变暗过之后又变亮」，
+    // 不是「按了键」——按了键没退场等于没过。
+    private bool ratMechSkipRequested, ratMechDarkEnded;
+    private int ratMechSkipFrame = -1, ratMechDarkEndFrame = -1;
+    private float ratMechAmbientAfterEnd = -1f;
+    // 渐变完成后的环境光：`ratMechAmbientPeak` 是 1.2 秒窗口内的最大值，
+    // `ratMechAmbientSettled` 在窗口结束时定稿（<0 表示还没跑完）。
+    private float ratMechAmbientPeak = -1f, ratMechAmbientSettled = -1f;
+    private float ratMechDarkEndAt = -1f;
+    // #95 N3：机甲死亡 → Punchout 接管。`MetalGearRatDeathController.OnDeathCR` 在 :113
+    // `Instantiate(PunchoutMinigamePrefab)` + :114 `punchoutController.Init()`。
+    // PunchoutMinigame 的 prefab 层级（UnityPy 直读）：
+    //   player(PunchoutPlayerController) / coop player / rat(PunchoutAIActor) / arena / ui root(dfGUIManager) / timer
+    // 这一格要证的是「那六个场景对象真的出现了、且 punchout 接管了镜头与输入」，不是只看一个布尔。
+    private PunchoutController ratPunchout;
+    private bool ratPunchoutSpawned, ratPunchoutInited, ratPunchoutCamera, ratPunchoutInput, ratPunchoutTeardown;
+    private int ratPunchoutFrame = -1, ratPunchoutInitFrame = -1;
+    private string ratPunchoutParts = "-", ratPunchoutState = "-";
+    private float ratPunchoutZoom = -1f;
+    private int ratPunchoutSamples;
+    // #96 N5 退场：原生超时分支（`Timer <= 0f`，`:149-163`）会让对手进 `EscapeState`；
+    // 胜负两条收尾都是 public（`DoWinFade` `:296` / `DoLoseFade` `:332`），最终都调
+    // `TeardownPunchout`（`:537`）把镜头/输入/UI 还回去。本窗用 `DoLoseFade` 这条
+    // ——它是游戏在计时耗尽时自己走的路，不是自造演出。
+    private bool ratPunchoutLoseRequested;
+    private int ratPunchoutLoseFrame = -1;
+    private bool ratPunchoutCameraReleased, ratPunchoutInputReleased;
+    private float ratPunchoutZoomAfter = -1f;
 
     // client observations (B 端只读产品副本表；期望 0/空是 gap 证据，不是 PASS)
     private RatReplicaRow ratClientRat, ratClientMech;
@@ -217,7 +262,42 @@ public sealed partial class RealPlayProbe
     private int ratClientBossFrameMax;
     private bool ratClientBossIntroSeen;
     private float ratClientZoomMax = -1f;
+    // #95 N3：原生的「推近」是把 `OverrideZoomScale` 调小（MGR 0.66），取最大值永远读不到。
+    private float ratClientZoomMin = -1f;
     private int ratClientRoomEntries;
+    // #95 N2：机甲两具部件的独立装配读数。B 端此前永远 `mechReplicaId=-1`，因为
+    // `ratMechGuid` 只在 `RatSpawnMech`（A 端）里赋值，B 端从没发现过那具预制体——
+    // 那是我的量具缺口，不是产品缺口。这里在两端都先跑一次 `RatDiscoverMech` 绑 guid。
+    private string ratClientMechPartFirst = "-", ratClientMechPartLast = "-";
+    private int ratClientMechPartSamples;
+    private bool ratClientMechPartDiffer, ratClientMechPartChanged;
+    // #95 N2 客机侧：产品 0xAD 镜像件的那一对（`part.sprite`，不是 `part.source`）。
+    // 与原件的读数分开记，否则「原件恒定」会被误读成「客机没动」。
+    private string ratClientMechMirrorFirst = "-", ratClientMechMirrorLast = "-";
+    private bool ratClientMechMirrorChanged;
+    // 「曾经读到过两具都有帧号」——首帧采样时产品那张表还没建，读到 `none` 是常态，
+    // 不能拿首帧判红（窗口 `rat95-mirror-20261106` 就是这么被自己的量具判错的：
+    // `mirrorFirst=none`、`mirrorLast=150>141`、`changed=True`，产品其实一直是对的）。
+    private bool ratClientMechMirrorSeen;
+    private readonly List<string> ratClientMechMirrorSteps = new List<string>();
+    // #95「战斗」：两端部件 spriteId 去重序列（0xAD 只传 spriteId，剪辑名不跨端）。
+    private readonly List<string> ratMechPartIds = new List<string>();
+    private string ratMechPartLastIds = "-";
+    private readonly List<string> ratClientMechIds = new List<string>();
+    private string ratClientMechIdsLast = "-";
+    // #95 N4 客机侧死亡重放：产品在复制体上播 `death` 剪辑，播完由退休台账收尾。
+    // 读 `aiAnimator`（重放走的就是它），不是 `spriteAnimator`（复制体上被产品关掉）。
+    private string ratClientMechDeathClip = "-";
+    private int ratClientMechDeathFrame = -1;
+    private readonly List<string> ratClientMechDeathClips = new List<string>();
+    private string ratClientMechDeathProbe = "-";
+    private int ratClientMechDeathProbes;
+    // #95 N1 客机侧：产品 0xB8 灯光流是否把这次变暗带过来（只读本端状态）。
+    private bool ratClientDarkSeen;
+    private float ratClientLightMultiplierMin = -1f;
+    // #95 N5 客机侧退场：与主机三个字段对称。暗房态由玩家所在房间读（机甲死后那具已没了）。
+    private int ratClientDarkEndFrame = -1;
+    private float ratClientAmbientMin = -1f, ratClientAmbientAfterEnd = -1f;
 
     // input commit (native API, same shape as tests/FourPlayerFoyerInteractionScenario.cs:57-117)
     private static OneAxisInputControl ratAdvanceControl;
@@ -492,9 +572,39 @@ public sealed partial class RealPlayProbe
         return true;
     }
 
-    // ---------------------------------------------------------------- per-frame observation
-    private void ObserveBossPresentationRatFrame()
+    // #95 N3：`MetalGearRatDeathController.OnDeathCR` 的 `:105` 用
+    // `Object.FindObjectOfType<MetalGearRatRoomController>()` 且**不判空**，紧跟着 `:107`
+    // 就调它的 `TransformToDestroyedRoom()`。原生里这具组件属于机甲房实例；arena 里没有，
+    // 所以这里补一具裸组件复现「机甲房里死」的前置条件——与 `ratRoomController` 的既有挂法同源。
+    private MetalGearRatRoomController ratMechRoomController;
+
+    private bool RatAttachMechRoomController(out string problem)
     {
+        problem = null;
+        if (ratMechRoomController != null) return true;
+        if (ratMechActor == null || ratMechActor.ParentRoom == null)
+        { problem = "the mech actor and its room are required before the room controller."; return false; }
+        try
+        {
+            GameObject go = new GameObject("EtgmMetalGearRatRoomController");
+            go.transform.position = ratMechActor.ParentRoom.area.UnitCenter;
+            ratMechRoomController = go.AddComponent<MetalGearRatRoomController>();
+            // 两个序列化槽位在原生里是房间实例上的预制体对象；裸组件时为 null，
+            // `Start` 的协程一调 `EnablePitfalls(false)` 就 `floorCover.SetActive` 空引用
+            // （窗口 rat-n3-punchout 实测：MetalGearRatRoomController.EnablePitfalls NRE）。
+            // 这里补两个空壳，只为让原生那条协程跑得下去；不是伪造房间内容。
+            ratMechRoomController.floorCover = new GameObject("EtgmMechFloorCover");
+            ratMechRoomController.brokenMetalGear = new GameObject("EtgmMechBroken");
+            ratMechRoomController.floorCover.SetActive(true);
+            ratMechRoomController.brokenMetalGear.SetActive(false);
+            return true;
+        }
+        catch (Exception error)
+        { problem = "attaching MetalGearRatRoomController threw: " + error; return false; }
+    }
+
+    // ---------------------------------------------------------------- per-frame observation
+    private void ObserveBossPresentationRatFrame()    {
         if (!ratRunning) return;
         if (ratFrameDeltas.Count < RatFrameDeltaCap) ratFrameDeltas.Add(Time.unscaledDeltaTime);
         else ratFrameDeltasDropped++;
@@ -607,8 +717,299 @@ public sealed partial class RealPlayProbe
             }
             if (ratPlayer != null && ratPlayer.IsInputOverridden && ratMechCallbackCalled)
                 ratMechInputOverrideSeen = true;
-            if (ratPlayer != null && ratPlayer.IsFalling) ratMechSpinfallSeen = true;
+            // spinfall 的判据**不是** `IsFalling`：`DoMetalGearPitfall` 调的是
+            // `PlayerController.DoSpinfallSpawn(3f)`（decompiled/ResourcefulRatBossRoomController.cs:149），
+            // 而 `HandleSpinfallSpawn`（PlayerController.cs:5743-5788）全程不碰 `m_isFalling`
+            // ——它设的是 `m_handlingQueuedAnimation`（:5758 置真、:5784 置假）并播
+            // `spinfall`/`spinfall_armorless`。用 `IsFalling` 当判据永远是 false，
+            // 会把一次**已经播了 spinfall** 的链报成 FAIL_NATIVE（窗口 `rat-mech-native-a` 实测：
+            // cameraLocked/zoom/Init/intro 四项全 True，唯独 `inputOverride && spinfall` 判红）。
+            if (ratPlayer != null && ratMechCallbackCalled
+                && (RatSpinfallRunning(ratPlayer) || RatPlayerClip(ratPlayer) == "spinfall"
+                    || RatPlayerClip(ratPlayer) == "spinfall_armorless"))
+                ratMechSpinfallSeen = true;
+            // #95 N2：两具部件各自的动画器（与客机同一对读数）。
+            string parts = RatMechPartRow(ratMechActor);
+            ratMechPartSamples++;
+            if (ratMechPartFirst == "-") ratMechPartFirst = parts;
+            else if (!String.Equals(parts, ratMechPartLast, StringComparison.Ordinal))
+                ratMechPartChanged = true;
+            ratMechPartLast = parts;
+            int split = parts.IndexOf('>');
+            if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
+                ratMechPartDiffer = true;
+            // #95「战斗」：主机两具部件的 spriteId 去重序列，供与客机镜像件跨端比对。
+            // 0xAD 每帧发原件 spriteId，客机 SetSprite 画同一对值 ⇒ 两端的 id 序列应当逐项相同。
+            // 只记 spriteId（`RatMechPartSpriteIds`），不记剪辑名——0xAD 不传剪辑。
+            string ids = RatMechPartSpriteIds(ratMechActor);
+            if (!String.Equals(ids, ratMechPartLastIds, StringComparison.Ordinal)
+                && ratMechPartIds.Count < 32)
+            {
+                ratMechPartIds.Add(ids);
+                ratMechPartLastIds = ids;
+                BossFixtureLogBoth("MECH-PARTIDS host " + ids);
+            }
+            RatSampleMechIntroDummies();
         }
+        // 必须在 `ratMechActor != null` 块**之外**：机甲一死 `ratMechActor` 就变 null，
+        // 而 Punchout 正是它死之后才出现的（窗口 rat-n3-punchout-b/-c 两次实测 `samples=1`，
+        // 都只采到它出生的那一帧）。
+        RatSamplePunchout();
+    }
+
+    // `m_handlingQueuedAnimation` 是 protected（PlayerController.cs:386），反射只读。
+    private static bool RatSpinfallRunning(PlayerController player)
+    {
+        try
+        {
+            return Convert.ToBoolean(RatQueuedAnimationField.GetValue(player), CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static string RatPlayerClip(PlayerController player)
+    {
+        try
+        {
+            return player.spriteAnimator != null && player.spriteAnimator.CurrentClip != null
+                ? player.spriteAnimator.CurrentClip.name : "-";
+        }
+        catch (Exception) { return "-"; }
+    }
+
+    // #95 N2 量具：机甲臂/炮口是**独立装配**的 AIActor 子树，不是根身精灵的一部分
+    // （`MetalGearRatController.cs:8-28` 的 `MetalGearPart { AIAnimator, PixelCollider, AutoAimer }`）：
+    //   TailGun — 自己的 `idle_tailgun` / `tailgun_fire` 等剪辑；
+    //   Radome  — 挂在 TailGun 下的第二具，`idle_radome` / `missile_in` 等剪辑；
+    //   两者 `BodyPartController` 各自 RegisterBodySprite，受击闪白独立。
+    // 判装配身份要读**部件自己**的动画器与它序列化的炮口/死亡碰撞体号，根身的 clip 相同不代表部件在动。
+    private string RatMechPartRow(AIActor actor)
+    {
+        MetalGearRatController controller = actor == null ? null
+            : RatComponent<MetalGearRatController>(actor.gameObject);
+        if (controller == null) return "no-controller";
+        return RatMechPartClip(controller.Tailgun) + ">" + RatMechPartClip(controller.Radome);
+    }
+
+    // #95「战斗」：两具部件的 spriteId（不含剪辑名/朝向位）。0xAD 只传 spriteId，
+    // 所以跨端比对只能用这个。`-` 表示该部件不可用。
+    private static string RatMechPartSpriteIds(AIActor actor)
+    {
+        MetalGearRatController controller = actor == null ? null
+            : RatComponent<MetalGearRatController>(actor.gameObject);
+        if (controller == null) return "-";
+        return RatMechPartSpriteId(controller.Tailgun) + ">" + RatMechPartSpriteId(controller.Radome);
+    }
+
+    private static string RatMechPartSpriteId(MetalGearRatController.MetalGearPart part)
+    {
+        if (part == null || part.AIAnimator == null || part.AIAnimator.sprite == null) return "-";
+        return part.AIAnimator.sprite.spriteId.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string RatMechPartClip(MetalGearRatController.MetalGearPart part)
+    {
+        if (part == null || part.AIAnimator == null || part.AIAnimator.spriteAnimator == null) return "-";
+        tk2dSpriteAnimator animator = part.AIAnimator.spriteAnimator;
+        tk2dBaseSprite sprite = part.AIAnimator.sprite;
+        return (animator.CurrentClip != null ? animator.CurrentClip.name : "-")
+            + "#" + (sprite != null ? sprite.spriteId : -1)
+            + "#" + (part.AutoAimer != null && part.AutoAimer.enabled ? 1 : 0);
+    }
+
+    // #95 N2 客机侧：0xAD 不传剪辑名，客机上那两具由产品镜像件驱动，所以要读
+    // `part.sprite`（产品自建的镜像件），**不能读 `part.AIAnimator.sprite`**——那是复制体
+    // prefab 上被产品关掉的原件，帧号永远停在初始值（#93 N4 在同一处栽过：
+    // `issue93-children-gauges-20261106.md` §二 第 4 条）。产品把镜像件按
+    // `$etgm-metal-gear-rat/tailgun/`、`$etgm-metal-gear-rat/radome/` 两个路径登记。
+    private string RatMechMirrorRow(AIActor actor)
+    {
+        if (actor == null) return "no-actor";
+        System.Collections.IDictionary table = RatMirrorParts(actor);
+        if (table == null) return "none";
+        string tailgun = "-", radome = "-";
+        foreach (System.Collections.DictionaryEntry entry in table)
+        {
+            object value = entry.Value;
+            if (value == null) continue;
+            string path = Member<string>(value, "path");
+            tk2dBaseSprite drawn = Member<tk2dBaseSprite>(value, "sprite");
+            if (path == null || drawn == null) continue;
+            if (path == "$etgm-metal-gear-rat/tailgun/") tailgun = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+            else if (path == "$etgm-metal-gear-rat/radome/") radome = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+        }
+        return tailgun + ">" + radome;
+    }
+
+    // 产品的 0xAD 镜像表：`Dictionary<int, BossChildren>`，每个 `BossChildren.parts` 是
+    // `Dictionary<uint, BossChildView>`。这里只读，不建表、不驱动。
+    private System.Collections.IDictionary RatMirrorParts(AIActor actor)
+    {
+        try
+        {
+            System.Collections.IDictionary children = Field<System.Collections.IDictionary>("bossChildren");
+            if (children == null) return null;
+            foreach (System.Collections.DictionaryEntry entry in children)
+            {
+                object value = entry.Value;
+                if (value == null || !ReferenceEquals(Member<AIActor>(value, "actor"), actor)) continue;
+                return Member<System.Collections.IDictionary>(value, "parts");
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    // #95 N1 量具：`Init()` 直接调 `ParentRoom.BecomeTerrifyingDarkRoom(0f, 0.1f, 1f, "Play_Empty_Event_01")`
+    // （`MetalGearRatIntroDoer.cs:51`），**不经过房间原型事件表** —— 普查按「事件表只有 SEAL/UNSEAL」
+    // 把灯光/屏幕 18 格统一判 N 时漏了脚本直调这条路径。这里读那次调用的结果，以及 `:58` 点亮、
+    // `:109-110` 关闭的两具入场替身。只读，不驱动任何东西。
+    private void RatSampleMechIntroDummies()
+    {
+        if (ratMechActor == null) return;
+        ratMechDummySamples++;
+        RoomHandler room = ratMechActor.ParentRoom;
+        if (room != null)
+        {
+            if (room.IsDarkAndTerrifying) ratMechDarkSeen = true;
+            float ambient = RenderSettings.ambientIntensity;
+            float min = float.MaxValue;
+            try { if (Pixelator.HasInstance) min = Pixelator.Instance.pointLightMultiplier; }
+            catch (Exception) { min = float.MaxValue; }
+            if (ratMechAmbientLit < 0f) ratMechAmbientLit = ambient;
+            if (room.IsDarkAndTerrifying)
+            {
+                ratMechAmbientDark = ambient;
+                if (min != float.MaxValue && (ratMechLightMultiplierMin < 0f || min < ratMechLightMultiplierMin))
+                    ratMechLightMultiplierMin = min;
+            }
+        }
+        Transform dummy = ratMechActor.transform.Find("intro dummy");
+        Transform lights = ratMechActor.transform.Find("intro dummy lights");
+        bool dummyOn = dummy != null && dummy.gameObject.activeInHierarchy;
+        bool lightsOn = lights != null && lights.gameObject.activeInHierarchy;
+        if (dummyOn) ratMechIntroDummySeen = true;
+        if (lightsOn) ratMechIntroLightsSeen = true;
+        if (dummyOn || lightsOn)
+        {
+            tk2dSpriteAnimator animator = lights != null ? lights.GetComponent<tk2dSpriteAnimator>() : null;
+            string clip = animator != null && animator.CurrentClip != null ? animator.CurrentClip.name : "-";
+            string row = "dummy=" + (dummyOn ? 1 : 0) + " lights=" + (lightsOn ? 1 : 0) + " clip=" + clip;
+            if (!String.Equals(row, ratMechDummyRow, StringComparison.Ordinal)) ratMechDummyRow = row;
+        }
+        // #95 N1 退场半格：变暗之后又变亮 ⇒ `EndIntro` 的 `EndTerrifyingDarkRoom` 跑过。
+        // 只在「已经变暗过」之后才认，避免把从未变暗时的默认亮度读成退场。
+        if (ratMechDarkSeen && !ratMechDarkEnded && room != null && !room.IsDarkAndTerrifying)
+        {
+            ratMechDarkEnded = true;
+            ratMechDarkEndFrame = Time.frameCount;
+            ratMechAmbientAfterEnd = RenderSettings.ambientIntensity;
+        }
+        // `EndTerrifyingDarkRoom(1f, …)`（`RoomHandler.cs`）是**1 秒渐变**，不是瞬间复位：
+        // 上面那一行只读到渐变起点。这里继续跟到它稳定，回答「环境光是否完全恢复」。
+        // 用 `Time.realtimeSinceStartup` 而不是帧数——探针的帧率不保证 60。
+        if (ratMechDarkEnded && ratMechAmbientSettled < 0f)
+        {
+            if (RenderSettings.ambientIntensity > ratMechAmbientPeak)
+                ratMechAmbientPeak = RenderSettings.ambientIntensity;
+            if (ratMechAmbientPeak >= 0f && ratMechDarkEndAt < 0f)
+                ratMechDarkEndAt = Time.realtimeSinceStartup;
+            if (ratMechDarkEndAt >= 0f && Time.realtimeSinceStartup - ratMechDarkEndAt >= 1.2f)
+                ratMechAmbientSettled = ratMechAmbientPeak;
+        }
+    }
+
+    // #95 N3：机甲死亡后由 `MetalGearRatDeathController.OnDeathCR`（`:113-114`）实例化并 Init 的
+    // PunchoutMinigame。判据读的是**那六个场景对象各自的活跃状态**，不是「有 PunchoutController」：
+    // 只报类型存在的话，任何残留/prefab 引用都能让它为真。
+    private void RatSamplePunchout()
+    {
+        if (ratPunchout == null)
+        {
+            try { ratPunchout = UnityEngine.Object.FindObjectOfType<PunchoutController>(); }
+            catch (Exception) { return; }
+            if (ratPunchout == null) return;
+            ratPunchoutSpawned = true;
+            ratPunchoutFrame = Time.frameCount;
+        }
+        if (ratPunchout == null) { ratPunchoutTeardown = true; return; }
+        ratPunchoutSamples++;
+        Transform root = ratPunchout.transform;
+        bool player = ActiveChild(root, "player");
+        bool coop = ActiveChild(root, "coop player");
+        bool rat = ActiveChild(root, "rat");
+        bool arena = ActiveChild(root, "arena");
+        bool ui = ActiveChild(root, "ui root");
+        bool timer = ActiveChild(root, "timer");
+        ratPunchoutParts = "player=" + (player ? 1 : 0) + " coop=" + (coop ? 1 : 0)
+            + " rat=" + (rat ? 1 : 0) + " arena=" + (arena ? 1 : 0)
+            + " ui=" + (ui ? 1 : 0) + " timer=" + (timer ? 1 : 0);
+        try
+        {
+            if (ratPunchout.Opponent != null && ratPunchout.Opponent.state != null)
+                ratPunchoutState = ratPunchout.Opponent.state.GetType().Name;
+        }
+        catch (Exception) { }
+        try
+        {
+            CameraController camera = GameManager.Instance != null ? GameManager.Instance.MainCameraController : null;
+            if (camera != null)
+            {
+                if (camera.CurrentZoomScale > ratPunchoutZoom) ratPunchoutZoom = camera.CurrentZoomScale;
+                if (camera.LockToRoom) ratPunchoutCamera = true;
+            }
+        }
+        catch (Exception) { }
+        // `Init()` 把 `m_isInitialized` 置 true（:209）；输入覆盖是 "punchout" 这个 key（:495）。
+        try
+        {
+            if (Member<bool>(ratPunchout, "m_isInitialized"))
+            {
+                if (!ratPunchoutInited) ratPunchoutInitFrame = Time.frameCount;
+                ratPunchoutInited = true;
+            }
+        }
+        catch (Exception) { }
+        if (ratPlayer != null)
+        {
+            if (PlayerHasOverride("punchout")) ratPunchoutInput = true;
+            if (ratPunchoutLoseRequested && !PlayerHasOverride("punchout")) ratPunchoutInputReleased = true;
+        }
+        // #96 N5：`TeardownPunchout` 把 `LockToRoom` 关掉并 `SetZoomScaleImmediate(1f)`
+        // （`PunchoutController.cs:545-548`）。只有在曾经锁过之后才认，避免把从未接管时的默认值读成归还。
+        if (ratPunchoutCamera && !ratPunchoutCameraReleased)
+        {
+            try
+            {
+                CameraController camera = GameManager.Instance != null ? GameManager.Instance.MainCameraController : null;
+                if (camera != null && !camera.LockToRoom)
+                {
+                    ratPunchoutCameraReleased = true;
+                    ratPunchoutZoomAfter = camera.CurrentZoomScale;
+                }
+            }
+            catch (Exception) { }
+        }
+    }
+
+    private static bool ActiveChild(Transform root, string name)
+    {
+        Transform child = root.Find(name);
+        return child != null && child.gameObject.activeInHierarchy;
+    }
+
+    private bool PlayerHasOverride(string key)
+    {
+        try
+        {
+            object overridable = Member<object>(ratPlayer, "m_disableInput");
+            if (overridable == null) return false;
+            MethodInfo method = overridable.GetType().GetMethod("HasOverride",
+                BindingFlags.Public | BindingFlags.Instance);
+            return method != null && Convert.ToBoolean(method.Invoke(overridable, new object[] { key }),
+                CultureInfo.InvariantCulture);
+        }
+        catch (Exception) { return false; }
     }
 
     private void RatObserveClient()
@@ -695,8 +1096,114 @@ public sealed partial class RealPlayProbe
             if (ratClientRat.goneFrame < 0 && (tombstoned || ratClientRat.actor == null))
                 ratClientRat.goneFrame = Time.frameCount;
         }
-        if (ratClientMech != null && ratClientMech.id >= 0 && ratClientMech.goneFrame < 0 && ratClientMech.actor == null)
-            ratClientMech.goneFrame = Time.frameCount;
+        // #95 N4 客机侧死亡重放：产品在复制体上播 `death` 剪辑（`ReplayMechDeathShowRoutine`），
+        // 播完由退休台账收尾。读 `aiAnimator`（重放走的就是它），不是 `spriteAnimator`
+        // （复制体上被产品关掉，`CurrentClip` 恒停在初始帧）。
+        // 采样对象用 `ratClientMech.actor`：它在 `HandleEnemyRemove` 之后**保留**最后一次赋过的引用
+        //（那个循环只更新仍在 `enemyStates` 里的项，不会把它置 null），对象本身也还在，
+        // 所以重放期间读得到。产品那张 `bossChildrenRetirements` 在这里不适用——它只由
+        // `RetainBossChildrenForDeath` 填，而那条要求 `HasStreamedBossDeath`（Dragun 族专用），
+        // 机甲走的是 `DeathFlagsBoss` + `ReplayBossDeathShow` 这条。
+        if (ratClientMech != null && ratClientMech.id >= 0)
+        {
+            AIActor retiring = ratClientMech.actor;
+            string deathClip = RatAiClipName(retiring);
+            // 有界诊断：只在**剪辑名**变化时记一条（不是每帧），否则 40 条会在前 40 帧用光，
+            // 死亡段（约 46 秒）永远打不到。窗口 `rat95-death5` 就是这么被自己的上限挡住的。
+            if (!String.Equals(deathClip, ratClientMechDeathProbe, StringComparison.Ordinal))
+            {
+                ratClientMechDeathProbe = deathClip;
+                if (ratClientMechDeathProbes < 40)
+                {
+                    ratClientMechDeathProbes++;
+                    BossFixtureLogBoth("MECH-DEATHPROBE clip=" + deathClip
+                        + " live=" + (retiring == null ? 0 : 1)
+                        + " ai=" + (retiring != null && retiring.aiAnimator != null ? 1 : 0)
+                        + " frame=" + Time.frameCount);
+                }
+            }
+            if (!String.Equals(deathClip, "-", StringComparison.Ordinal)
+                && !String.Equals(deathClip, ratClientMechDeathClip, StringComparison.Ordinal))
+            {
+                ratClientMechDeathClips.Add(deathClip);
+                ratClientMechDeathClip = deathClip;
+                ratClientMechDeathFrame = Time.frameCount;
+            }
+            // 「已退休」= 产品把那一具销毁了（`RetireBossBody` 里 `Destroy(actor.gameObject)`）。
+            // Unity 的假 null 语义在这里正好可用，不需要读产品内部台账。
+            if (ratClientMech.goneFrame < 0 && retiring == null && ratClientMechDeathClips.Count > 0)
+                ratClientMech.goneFrame = Time.frameCount;
+        }
+        // #95 N1：客机上同一件事的读数——产品的 0xB8 灯光流到底有没有把这一次变暗带过来。
+        // 只读本端 RenderSettings / Pixelator / 房状态，不看主机。
+        if (ratClientMech != null && ratClientMech.actor != null)
+        {
+            ratClientMechPartSamples++;
+            string parts = RatMechPartRow(ratClientMech.actor);
+            if (ratClientMechPartFirst == "-") ratClientMechPartFirst = parts;
+            else if (!String.Equals(parts, ratClientMechPartLast, StringComparison.Ordinal))
+                ratClientMechPartChanged = true;
+            ratClientMechPartLast = parts;
+            int split = parts.IndexOf('>');
+            if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
+                ratClientMechPartDiffer = true;
+            // #95 N2：镜像件那一对（产品按 `$etgm-metal-gear-rat/tailgun|radome/` 登记）。
+            // 与上面 `parts` 分开记：`parts` 读的是复制体 prefab 上的原件，产品不驱动它，
+            // 两具在客机上恒为初始帧；镜像件才是「客机实际画出来的那一帧」。
+            string mirror = RatMechMirrorRow(ratClientMech.actor);
+            // #95「战斗」：客机镜像件的 spriteId 序列，与主机原件的序列跨端比对。
+            // 用 `part.sprite`（产品自建并逐帧 SetSprite 的那具），不是 `part.source`。
+            string mirrorIds = RatMechMirrorSpriteIds(ratClientMech.actor);
+            if (!String.Equals(mirrorIds, ratClientMechIdsLast, StringComparison.Ordinal)
+                && ratClientMechIds.Count < 32)
+            {
+                ratClientMechIds.Add(mirrorIds);
+                ratClientMechIdsLast = mirrorIds;
+                BossFixtureLogBoth("MECH-PARTIDS client " + mirrorIds);
+            }
+            if (ratClientMechMirrorFirst == "-") ratClientMechMirrorFirst = mirror;
+            else if (!String.Equals(mirror, ratClientMechMirrorLast, StringComparison.Ordinal))
+                ratClientMechMirrorChanged = true;
+            ratClientMechMirrorLast = mirror;
+            // 「两具都读到帧号」才算见过。`none`（表未建）与 `->`（只建成一具）都不算。
+            if (mirror.IndexOf('>') > 0 && mirror[0] != '-' && mirror[mirror.IndexOf('>') + 1] != '-')
+            {
+                ratClientMechMirrorSeen = true;
+                if (ratClientMechMirrorSteps.Count < 16
+                    && (ratClientMechMirrorSteps.Count == 0
+                        || !String.Equals(ratClientMechMirrorSteps[ratClientMechMirrorSteps.Count - 1], mirror,
+                            StringComparison.Ordinal)))
+                    ratClientMechMirrorSteps.Add(mirror);
+            }
+            RoomHandler room = ratClientMech.actor.ParentRoom;
+            if (room != null && room.IsDarkAndTerrifying) ratClientDarkSeen = true;
+            try
+            {
+                float min = Pixelator.HasInstance ? Pixelator.Instance.pointLightMultiplier : 1f;
+                if (ratClientLightMultiplierMin < 0f || min < ratClientLightMultiplierMin)
+                    ratClientLightMultiplierMin = min;
+            }
+            catch (Exception) { }
+        }
+        // #95 N5 客机侧退场：机甲一死，上面那个块就采不到了（`ratClientMech.actor` 变 null），
+        // 而「暗房有没有解除、环境光有没有回亮」恰好发生在**那之后**。所以这里按
+        // **玩家所在房间**独立采一遍全周期，与主机 `ratMechDarkSeen/ratMechDarkEnded/
+        // ratMechAmbientSettled` 三个字段对称。
+        try
+        {
+            RoomHandler here = GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null
+                ? GameManager.Instance.PrimaryPlayer.CurrentRoom : null;
+            if (here != null)
+            {
+                if (here.IsDarkAndTerrifying) ratClientDarkSeen = true;
+                else if (ratClientDarkSeen && ratClientDarkEndFrame < 0) ratClientDarkEndFrame = Time.frameCount;
+                float ambient = RenderSettings.ambientIntensity;
+                if (ratClientAmbientMin < 0f || ambient < ratClientAmbientMin) ratClientAmbientMin = ambient;
+                if (ratClientDarkEndFrame >= 0 && (ratClientAmbientAfterEnd < 0f || ambient > ratClientAmbientAfterEnd))
+                    ratClientAmbientAfterEnd = ambient;
+            }
+        }
+        catch (Exception) { }
         // #94：死亡重放发生在这一具被移出 `enemyStates` **之后**（`HandleEnemyRemove` 先
         // `enemyStates.Remove(id)` 再 `ReplayBossDeathShow`），上面那个循环只看表内存活项，
         // 拍不到 miss/dodge/pitfall。这里对已经离开表的那具身体继续采样：`actor` 引用是
@@ -723,7 +1230,16 @@ public sealed partial class RealPlayProbe
             ratClientReplicaInstrumentMoved = true;
         // client camera / boss frame counts
         CameraController camera = GameManager.Instance == null ? null : GameManager.Instance.MainCameraController;
-        if (camera != null && camera.OverrideZoomScale > ratClientZoomMax) ratClientZoomMax = camera.OverrideZoomScale;
+        // #95 N3：原生推近镜头是把 `OverrideZoomScale` 往**小**调（MGR 的 `ModifyCamera(true)`
+        // 设 0.66，拉远才回 1.0）。原来这里取最大值 `>`，于是 0.66 永远输不过初始的 1.0，
+        // 读数恒为 1 —— 那是量具写反了，不是产品没推。这里同时记最小与最大：
+        // `zoomMin` 才是「推得最近」，`zoomMax` 保留给「有没有被拉远过」。
+        if (camera != null)
+        {
+            if (ratClientZoomMin < 0f || camera.OverrideZoomScale < ratClientZoomMin)
+                ratClientZoomMin = camera.OverrideZoomScale;
+            if (camera.OverrideZoomScale > ratClientZoomMax) ratClientZoomMax = camera.OverrideZoomScale;
+        }
         int frames = 0;
         try
         {
@@ -740,6 +1256,42 @@ public sealed partial class RealPlayProbe
         try
         {
             tk2dSpriteAnimator animator = actor.spriteAnimator;
+            if (animator != null && animator.CurrentClip != null) return animator.CurrentClip.name;
+        }
+        catch (Exception) { }
+        return "-";
+    }
+
+    // 客机镜像件的 spriteId 那一对。与 `RatMechMirrorRow` 分开：那个返回 `spriteId`
+    // 已够用，这里复用同一张表，只是明确语义（跨端比对用）。
+    private string RatMechMirrorSpriteIds(AIActor actor)
+    {
+        if (actor == null) return "-";
+        System.Collections.IDictionary table = RatMirrorParts(actor);
+        if (table == null) return "-";
+        string tailgun = "-", radome = "-";
+        foreach (System.Collections.DictionaryEntry entry in table)
+        {
+            object value = entry.Value;
+            if (value == null) continue;
+            string path = Member<string>(value, "path");
+            tk2dBaseSprite drawn = Member<tk2dBaseSprite>(value, "sprite");
+            if (path == null || drawn == null) continue;
+            if (path == "$etgm-metal-gear-rat/tailgun/") tailgun = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+            else if (path == "$etgm-metal-gear-rat/radome/") radome = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+        }
+        return tailgun + ">" + radome;
+    }
+
+    // 产品的退休重放走 `aiAnimator.PlayUntilCancelled`（`PlayRetiringBossClip`），
+    // 而复制体的 `spriteAnimator` 是产品关掉的、`CurrentClip` 恒停在初始帧。
+    // 读 `aiAnimator` 才是「产品这次让它播了什么」。
+    private static string RatAiClipName(AIActor actor)
+    {
+        if (actor == null) return "-";
+        try
+        {
+            tk2dSpriteAnimator animator = actor.aiAnimator != null ? actor.aiAnimator.spriteAnimator : null;
             if (animator != null && animator.CurrentClip != null) return animator.CurrentClip.name;
         }
         catch (Exception) { }

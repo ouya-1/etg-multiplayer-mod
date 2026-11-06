@@ -83,6 +83,16 @@ public sealed partial class RealPlayProbe
 
     private bool EnemyRosterRequested { get { return !string.IsNullOrEmpty(EnemyRosterPath); } }
 
+    // 调用点专用：无论 requested 与否都打一行，回答「进程里到底读没读到那个环境变量」。
+    // 没有这一行时，「roster 没跑」分不清是环境变量没传到、还是调用点没被走到。
+    private void EnemyRosterGateLog()
+    {
+        string path = EnemyRosterPath;
+        Log("ROSTER-GATE requested=" + (EnemyRosterRequested ? 1 : 0)
+            + " path=" + (path == null ? "<null>" : path)
+            + " role=" + role);
+    }
+
     private static uint EnemyRosterClock() { return unchecked((uint)Environment.TickCount); }
 
     // 客机采样循环（`EnemyRosterRootSample`）与主机循环共用的一种开关：名单里有任何一具要 `form` 就打开。
@@ -103,6 +113,9 @@ public sealed partial class RealPlayProbe
     private IEnumerator RunEnemyRoster()
     {
         string path = EnemyRosterPath;
+        // 无条件回显：`RunEnemyRoster` 只在调用点被判为 requested 时才会进到这里，
+        // 所以这一行回答的是「进了以后读到什么」，而调用点那行回答「进没进」。
+        Log("ROSTER-GATE inside=1 path=" + (path == null ? "<null>" : path));
         List<string> guids = new List<string>();
         List<string> labels = new List<string>();
         List<string> buddies = new List<string>();
@@ -162,7 +175,8 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < options.Count; i++)
             {
                 if (EnemyRosterOptionFlag(options[i], "root") || EnemyRosterOptionFlag(options[i], "attach")
-                    || EnemyRosterOptionFlag(options[i], "form") || EnemyRosterOptionFlag(options[i], "rootpose"))
+                    || EnemyRosterOptionFlag(options[i], "form") || EnemyRosterOptionFlag(options[i], "rootpose")
+                    || EnemyRosterOptionFlag(options[i], "parts"))
                     rootWatch = true;
             }
             // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
@@ -170,6 +184,12 @@ public sealed partial class RealPlayProbe
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
+            // stun（#456 R1 的客机那一半）：主机施加星环后，只有这一端能回答「产品副本有没有把环带过来」。
+            // 第一版把它只挂在主机分支里，客机一行都不写，`who=client` 读的其实是主机进程内的副本表。
+            bool stunWatch = false;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFloat(options[i], "stun", 0f, 0f, 60f) > 0f
+                    || EnemyRosterOptionFloat(options[i], "stungun", 0f, 0f, 10000f) > 0f) stunWatch = true;
             // parts（#318）：开关已在角色分流之前定好（两端共用），这里不再重设。
             // root（#370 判据第 1 条）：客机自己对**副本根动画器**的逐帧只读采样。票面要的是
             // 「客机在主机进入该相位后 30 帧/500 ms 内对应 clip 名一致，frame 差不超过 2」，
@@ -186,6 +206,7 @@ public sealed partial class RealPlayProbe
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
+                if (stunWatch) EnemyRosterStunSampleProduct();
                 if (shootMode)
                     foreach (EnemyRosterRootLife life in enemyRosterRootLives.Values)
                     {
@@ -382,6 +403,23 @@ public sealed partial class RealPlayProbe
             float started = Time.realtimeSinceStartup;
             float until = started + entryDwell;
             int landed = 0;
+            // #456 R1/R2：`stun=秒` 走原生 `BehaviorSpeculator.Stun(duration, false)`，
+            // 它内部 `PlayEffectOnActor("Global VFX/VFX_Stun")` 并把结果记进私有
+            // `m_extantStunVFX`（`decompiled/BehaviorSpeculator.cs:414-443`）。夹具不自己建环，
+            // 只在驻留期间**读**这一具的 `m_extantStunVFX` 是否非空。
+            float stunDuration = EnemyRosterOptionFloat(options[i], "stun", 0f, 0f, 60f);
+            bool stunLanded = false;
+            // #116 T-unjam：`unjam=秒` 到点调**原生** `AIActor.UnbecomeBlackPhantom()`
+            // （`decompiled/AIActor.cs:1940`）——正是原生 Boo 房 / `BuffEnemiesBehavior.EndContinuousUpdate`
+            // 用来解除的那同一个入口（`decompiled/BooRoomChallengeModifier.cs:103`、
+            // `decompiled/BuffEnemiesBehavior.cs:209`）。夹具不写 `m_championType`、不碰材质。
+            // 0 = 不解除，旧名单输出不变。
+            float unjamAfter = EnemyRosterOptionFloat(options[i], "unjam", 0f, 0f, 120f);
+            bool unjamLanded = false;
+            // #456 R1：`stungun=539`（Boxing Glove Gun）走真实枪击，不用上面那条直调。
+            int stunGunId = (int)EnemyRosterOptionFloat(options[i], "stungun", 0f, 0f, 10000f);
+            if (stunGunId > 0) stunGunPickupId = stunGunId;
+            bool stunShotDone = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -425,6 +463,43 @@ public sealed partial class RealPlayProbe
                     landed++;
                     EnemyRosterStep(actor, i, landed);
                 }
+                // #116 T-unjam：`unjam=<秒>` 到点用原生入口解除黑化，之后的产品镜像应当在一个
+                // 0.5s tick 内把 shader 还原（`MirrorJammedShader` 的既有语义）。
+                if (unjamAfter > 0f && !unjamLanded && Time.realtimeSinceStartup >= started + unjamAfter)
+                {
+                    unjamLanded = true;
+                    try
+                    {
+                        string before = actor.IsBlackPhantom ? "1" : "0";
+                        actor.UnbecomeBlackPhantom();
+                        Log("ROSTER-UNJAM idx=" + i + " guid=" + guids[i] + " gate=ACCEPTED"
+                            + " before=" + before + " after=" + (actor.IsBlackPhantom ? "1" : "0")
+                            + " tc=" + EnemyRosterClock());
+                    }
+                    catch (Exception error)
+                    {
+                        Log("ROSTER-UNJAM idx=" + i + " guid=" + guids[i]
+                            + " gate=INVALID:" + error.GetType().Name);
+                    }
+                }
+                // #456：驻留走过 1/4 时施加一次原生 Stun，之后每帧读星环。
+                if (stunDuration > 0f && !stunLanded && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
+                {
+                    stunLanded = true;
+                    EnemyRosterStun(actor, i, stunDuration);
+                }
+                // #456 R1 的「真实命中」那一条：`stungun=<id>` 时改用玩家真的开枪打它，
+                // 让原生 `Projectile.AppliesStun`（`decompiled/Projectile.cs:2474`）自己掷骰、
+                // 自己调 `Stun`，夹具不碰概率也不碰计时器。环出现就停火，不追求打死。
+                if (stunGunId > 0 && !stunShotDone && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
+                {
+                    yield return EnemyRosterStunShoot(actor, i, guids[i]);
+                    stunShotDone = true;
+                }
+                if (stunDuration > 0f || stunLanded || stunGunId > 0)
+                    EnemyRosterStunSample(actor, guids[i], i, "host");
+                // 主机内那具副本本身：它和客机进程的副本是两张不同的表，加 `replica` 前缀避免混读。
+                if (stunDuration > 0f || stunGunId > 0) EnemyRosterStunSampleReplica();
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
                     EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
@@ -2642,8 +2717,225 @@ public sealed partial class RealPlayProbe
             + "->" + health.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
     }
 
-    private static Vector2 EnemyRosterSidePoint(RoomHandler room, PlayerController player, string side, AIActor prefab)
+    // #456：走原生 `BehaviorSpeculator.Stun(duration, true)`。上面两行早退条件
+    //（Boss / 非脆弱 / ImmuneToStun）是原生自己的门，夹具不绕过——被它们挡掉就记 `skipped`。
+    // #456 R1「真实命中」：装备指定枪、用原生 `CombatTick` 走过去开火，直到这一具身上真的
+    // 出现 `m_extantStunVFX` 或把它打死。概率、伤害、眩晕时长全部由原生
+    // `Projectile.AppliesStun` / `StunApplyChance` / `AppliedStunDuration` 决定，夹具不掷骰。
+    private IEnumerator EnemyRosterStunShoot(AIActor actor, int index, string guid)
     {
+        if (actor == null || combatPlayer == null || combatPlayer.CurrentGun == null)
+        {
+            Log("ROSTER-STUNSHOT idx=" + index + " skipped=no-player");
+            yield break;
+        }
+        Gun want = null;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate != null && candidate.PickupObjectId == stunGunPickupId) { want = candidate; break; }
+        }
+        if (want == null)
+        {
+            Log("ROSTER-STUNSHOT idx=" + index + " skipped=gun-missing id=" + stunGunPickupId);
+            yield break;
+        }
+        Gun held = combatPlayer.inventory.AddGunToInventory(want, true);
+        Log("ROSTER-STUNSHOT-BEGIN idx=" + index + " guid=" + guid + " gun="
+            + (held == null ? -1 : held.PickupObjectId) + " name=" + (held == null ? "-" : held.name)
+            + " current=" + (combatPlayer.CurrentGun == null ? -1 : combatPlayer.CurrentGun.PickupObjectId)
+            + " actorHp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " tc=" + EnemyRosterClock());
+        float until = Time.realtimeSinceStartup + 20f;
+        bool sawVfx = false;
+        while (Time.realtimeSinceStartup < until)
+        {
+            CombatTick("roster-stunshot", actor.CenterPosition);
+            Vector3 at;
+            if (EnemyRosterStunAlive(actor, out at)) { sawVfx = true; break; }
+            if (actor.healthHaver == null || actor.healthHaver.IsDead) break;
+            yield return null;
+        }
+        Log("ROSTER-STUNSHOT-END idx=" + index + " sawVfx=" + (sawVfx ? 1 : 0)
+            + " dead=" + (actor.healthHaver == null || actor.healthHaver.IsDead ? 1 : 0)
+            + " hp=" + (actor.healthHaver == null ? "-"
+                : actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture))
+            + " shots=" + combatShots + " tc=" + EnemyRosterClock());
+    }
+
+    private int stunGunPickupId;
+
+    private void EnemyRosterStun(AIActor actor, int index, float duration)
+    {
+        if (actor == null || actor.behaviorSpeculator == null)
+        {
+            Log("ROSTER-STUN idx=" + index + " result=no-speculator");
+            return;
+        }
+        string gate = "-";
+        try
+        {
+            if (actor.healthHaver != null && actor.healthHaver.IsBoss) gate = "boss";
+            else if (actor.healthHaver != null && !actor.healthHaver.IsVulnerable) gate = "not-vulnerable";
+            else if (actor.behaviorSpeculator.ImmuneToStun) gate = "immune";
+        }
+        catch (Exception) { }
+        if (gate != "-")
+        {
+            Log("ROSTER-STUN idx=" + index + " result=skipped gate=" + gate);
+            return;
+        }
+        try
+        {
+            actor.behaviorSpeculator.Stun(duration, true);
+            Log("ROSTER-STUN idx=" + index + " result=applied duration="
+                + duration.ToString("0.00", CultureInfo.InvariantCulture) + " tc=" + EnemyRosterClock());
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-STUN idx=" + index + " result=threw " + error.GetType().Name + ": " + error.Message);
+        }
+    }
+
+    // 星环读数：原生把它记在私有 `m_extantStunVFX`（`decompiled/BehaviorSpeculator.cs:58`），
+    // 由 `UpdateStunVFX`（`:361-372`）在计时结束时 Despawn 并清空。夹具只读这个字段的存在性
+    // 与位置，不自己建环、不碰计时器。
+    private static FieldInfo EnemyStunVfxField;
+
+    private bool EnemyRosterStunAlive(AIActor actor, out Vector3 at)
+    {
+        at = Vector3.zero;
+        if (actor == null || actor.behaviorSpeculator == null) return false;
+        if (EnemyStunVfxField == null)
+            EnemyStunVfxField = AccessTools.Field(typeof(BehaviorSpeculator), "m_extantStunVFX");
+        if (EnemyStunVfxField == null) return false;
+        try
+        {
+            tk2dSpriteAnimator vfx = EnemyStunVfxField.GetValue(actor.behaviorSpeculator) as tk2dSpriteAnimator;
+            if (vfx == null) return false;
+            at = vfx.transform.position;
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void EnemyRosterStunSample(AIActor actor, string guid, int index, string who)
+    {
+        Vector3 at;
+        bool alive = EnemyRosterStunAlive(actor, out at);
+        string key = who + ":" + index;
+        if (alive && !enemyRosterStunSeen.Contains(key))
+        {
+            enemyRosterStunSeen.Add(key);
+            // R1 要「同归属、附着/高度及顶部位置」：一起记环的名字、父节点、以及它相对这具实体的
+            // 垂直偏移。父节点名能回答「挂在哪」，偏移能回答「是不是头顶」。
+            string vfxName = "-", parentName = "-";
+            float dy = 0f;
+            try
+            {
+                tk2dSpriteAnimator vfx = EnemyStunVfxField.GetValue(actor.behaviorSpeculator) as tk2dSpriteAnimator;
+                if (vfx != null)
+                {
+                    vfxName = vfx.gameObject.name;
+                    parentName = vfx.transform.parent == null ? "<none>" : vfx.transform.parent.name;
+                    dy = at.y - actor.transform.position.y;
+                }
+            }
+            catch (Exception) { }
+            Log("ROSTER-STUN-VFX who=" + who + " idx=" + index + " guid=" + guid + " state=up"
+                + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                + at.y.ToString("0.00", CultureInfo.InvariantCulture)
+                + " name=" + vfxName + " parent=" + parentName
+                + " dy=" + dy.ToString("0.00", CultureInfo.InvariantCulture)
+                + " tc=" + EnemyRosterClock());
+        }
+        else if (!alive && enemyRosterStunSeen.Contains(key) && !enemyRosterStunGone.Contains(key))
+        {
+            enemyRosterStunGone.Add(key);
+            Log("ROSTER-STUN-VFX who=" + who + " idx=" + index + " guid=" + guid + " state=down"
+                + " tc=" + EnemyRosterClock());
+        }
+    }
+
+    private readonly HashSet<string> enemyRosterStunSeen = new HashSet<string>();
+    private readonly HashSet<string> enemyRosterStunGone = new HashSet<string>();
+
+    // #456：产品副本表里每一具的 `m_extantStunVFX`。主机侧调它读的是**主机进程内**的副本，
+    // 客机侧调它读的是客机自己的副本；`who=` 前缀区分二者，否则「主机进程里那份副本有环」
+    // 会被读成「客机看到了」。客机这一侧回答的是「产品的状态/星环通道有没有把环带过来」，
+    // 不是「客机会不会自己造环」。
+    // #456 客机侧：产品的星环**不是**原生 `m_extantStunVFX`（那个字段只在权威端有值），
+    // 而是接收端自己建的 `enemyStatusVfxByEntity[id].stunVfx`（`EtgMultiplayerEnemyStatus.cs:578`
+    // 的 `PlayEffectOnActor("Global VFX/VFX_Stun")`）。所以客机这一侧必须读产品自己的表，
+    // 读原生字段永远读到 null——第一版就是这么错位的。
+    private void EnemyRosterStunSampleProduct()
+    {
+        IDictionary table = null;
+        try { table = Field<IDictionary>("enemyStatusVfxByEntity"); }
+        catch (Exception) { return; }
+        if (table == null) return;
+        foreach (DictionaryEntry entry in table)
+        {
+            GameObject vfx = null;
+            try { vfx = Member<GameObject>(entry.Value, "stunVfx"); }
+            catch (Exception) { vfx = null; }
+            bool alive = vfx != null;
+            Vector3 at = alive ? vfx.transform.position : Vector3.zero;
+            string key = "product:" + entry.Key;
+            if (alive && !enemyRosterStunSeen.Contains(key))
+            {
+                enemyRosterStunSeen.Add(key);
+                Log("ROSTER-STUN-VFX who=product role=" + role + " id=" + entry.Key + " state=up"
+                    + " at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                    + at.y.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " name=" + vfx.name
+                    + " parent=" + (vfx.transform.parent == null ? "<none>" : vfx.transform.parent.name)
+                    + " tc=" + EnemyRosterClock());
+            }
+            else if (!alive && enemyRosterStunSeen.Contains(key) && !enemyRosterStunGone.Contains(key))
+            {
+                enemyRosterStunGone.Add(key);
+                Log("ROSTER-STUN-VFX who=product role=" + role + " id=" + entry.Key + " state=down"
+                    + " tc=" + EnemyRosterClock());
+            }
+        }
+    }
+
+    private void EnemyRosterStunSampleReplica()
+    {
+        IDictionary states = null;
+        try { states = Field<IDictionary>("enemyStates"); }
+        catch (Exception) { return; }
+        if (states == null) return;
+        foreach (DictionaryEntry entry in states)
+        {
+            AIActor actor = null;
+            try { actor = Member<AIActor>(entry.Value, "actor"); }
+            catch (Exception) { actor = null; }
+            if (actor == null) continue;
+            string guid = null;
+            try { guid = Member<string>(entry.Value, "guid"); }
+            catch (Exception) { guid = null; }
+            Vector3 at;
+            bool alive = EnemyRosterStunAlive(actor, out at);
+            string key = "replica:" + entry.Key;
+            if (alive && !enemyRosterStunSeen.Contains(key))
+            {
+                enemyRosterStunSeen.Add(key);
+                Log("ROSTER-STUN-VFX who=replica role=" + role + " id=" + entry.Key + " guid=" + (guid ?? "-")
+                    + " state=up at=" + at.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                    + at.y.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+            else if (!alive && enemyRosterStunSeen.Contains(key) && !enemyRosterStunGone.Contains(key))
+            {
+                enemyRosterStunGone.Add(key);
+                Log("ROSTER-STUN-VFX who=replica role=" + role + " id=" + entry.Key + " guid=" + (guid ?? "-")
+                    + " state=down");
+            }
+        }
+    }
+
+    private static Vector2 EnemyRosterSidePoint(RoomHandler room, PlayerController player, string side, AIActor prefab)    {
         Vector2 offset = side == "N" ? Vector2.up : side == "S" ? -Vector2.up : side == "E" ? Vector2.right : -Vector2.right;
         Vector2 wanted = player.CenterPosition + offset * EnemyRosterSideDistance;
         IntVector2? cell = null;

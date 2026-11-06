@@ -14,6 +14,9 @@ param(
     [switch]$JammedPartsTrace,
     # #318 boss health bar meter. Default off and independent: -ForceBlackPhantom never implies it.
     [switch]$BossHealthBarTrace,
+    # #116 ticket close requires "actual load performance" next to the correctness reading. Same
+    # shape as the Bullet King wrapper: the light frame table and PERF CPU counters, same real fight.
+    [switch]$MeasurePerformance,
     [string]$RoutePlan = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -58,6 +61,8 @@ $arguments = [ordered]@{
     FloorCount = 2
     FreshHost = $false   # host save isolation is explicit; no silent switch
     TimeoutSeconds = $TimeoutSeconds
+    ProbeProfile = $(if ($MeasurePerformance) { 'Performance' } else { 'Full' })
+    PerfCounters = [bool]$MeasurePerformance
 }
 if ($Seed -gt 0 -and [int]$config.seed -ne $Seed) { throw 'Seed argument contradicts fixture.json.' }
 if ($BossPresentationFixturePinBossRoom -and -not [bool]$config.pinBossRoom) { throw 'Pin switch contradicts fixture.json.' }
@@ -93,7 +98,7 @@ if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
 # #318: the wrapper-level preview names its own switches so the reviewed argv is literally what ran.
 $preview += [Environment]::NewLine + "forceBlackPhantom=" + ($ForceBlackPhantom.IsPresent ? '1' : '0') + " jammedPartsTrace=" + ($JammedPartsTrace.IsPresent ? '1' : '0') + " jamScope=" + $jamScope
-$preview += [Environment]::NewLine + "bossHealthBarTrace=" + ($BossHealthBarTrace.IsPresent ? '1' : '0')
+$preview += [Environment]::NewLine + "bossHealthBarTrace=" + ($BossHealthBarTrace.IsPresent ? '1' : '0') + " measurePerformance=" + ($MeasurePerformance.IsPresent ? '1' : '0')
 $previewFile = [IO.Path]::GetTempFileName()
 $traceFile = [IO.Path]::GetTempFileName()
 $runnerError = $null
@@ -112,6 +117,7 @@ try {
         if ($ForceBlackPhantom) { $precheckArgv += '-ForceBlackPhantom' }
         if ($JammedPartsTrace) { $precheckArgv += '-JammedPartsTrace' }
         if ($BossHealthBarTrace) { $precheckArgv += '-BossHealthBarTrace' }
+        if ($MeasurePerformance) { $precheckArgv += '-MeasurePerformance' }
         $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -RepoRoot $root -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
@@ -186,6 +192,9 @@ try {
             # #318 boss health bar meter: the switch, the env it produced and the trace line it owns.
             bossHealthBarTrace = [bool]$BossHealthBarTrace; bossHealthBarTraceEnv = $env:ETGM_BOSS_HEALTHBAR_TRACE
             bossHealthBarTracePrefix = 'BASHELLISK-BAR-TRACE '
+            # #116: the load arm and the profile it actually selected (default Full keeps frameTiming off).
+            measurePerformance = [bool]$MeasurePerformance; probeProfile = $arguments.ProbeProfile
+            perfCounters = [bool]$MeasurePerformance
             runnerError = $runnerError; productAcceptance = $false; issueClosureEligible = $false
             precheckStatus = if ($precheckText) { ($precheckText | ConvertFrom-Json).status } else { $null }
             screenshotBoundary = 'fixture screenshots outside owned runtime are not presentation acceptance'

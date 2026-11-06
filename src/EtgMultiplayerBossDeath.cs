@@ -65,6 +65,16 @@ namespace EtgMultiplayer
                 // `OpenGrate`/`EnablePitfalls` 是权威写、副本 `ParentRoom` 为 null），
                 // 所以走下面的专用重放，与 Meduzi/Convict 同一条路径。
                 || actor.GetComponent("ResourcefulRatDeathController") != null
+                // #95 N4：`MetalGearRatDeathController.Start()` 也是
+                // `ManualDeathHandling = true` + 订阅 `OnPreDeath`
+                // （decompiled/MetalGearRatDeathController.cs:19-20），与鼠王同形。
+                // 缺这一条时它的移除包不带 `DeathFlagsBoss`，客机 `ReplayBossDeathShow`
+                // 根本不触发。客机**不能**走通用反射入口：`OnDeathCR` 里
+                // `WarpToPoint` 传送全部玩家、`TransformToDestroyedRoom` 改房间状态、
+                // `Instantiate(PunchoutMinigamePrefab)` 起拳击小游戏
+                // （`:107`/`:106`/`:113-115`），全是权威写。所以走专用重放，
+                // 与 Meduzi/鼠王同一条路径。
+                || actor.GetComponent("MetalGearRatDeathController") != null
                 || actor.GetComponent("InfinilichDeathController") != null;
         }
 
@@ -154,6 +164,18 @@ namespace EtgMultiplayer
                 if (controller.GetType().Name == "ResourcefulRatDeathController")
                 {
                     StartCoroutine(ReplayRatBurrowDeathShowRoutine(actor, token));
+                    return;
+                }
+
+                // #95 N4 鼠王机甲：原生 `OnBossDeath`（`decompiled/MetalGearRatDeathController.cs:34-40`）
+                // 只有三件事——播 `death` 剪辑、`PlayVfx("death")`、起 10 次爆炸；
+                // 真正会毁掉客机的是随后的 `OnDeathCR`（`:60-126`）：`WarpToPoint` 传送全部玩家、
+                // `TransformToDestroyedRoom` 改房间、`Instantiate(PunchoutMinigamePrefab)` 起拳击。
+                // 所以客机只重放前三件，权威写一律不执行。`PlayVfx("death")` 走既有具名 VFX 通道
+                // （MGR 不在 `EnemyVfxExcluded` 里），不在本端重复造一份。
+                if (controller.GetType().Name == "MetalGearRatDeathController")
+                {
+                    StartCoroutine(ReplayMechDeathShowRoutine(actor, token));
                     return;
                 }
 
@@ -369,7 +391,7 @@ namespace EtgMultiplayer
                     actor.aiAnimator.LockFacingDirection = true;
                     actor.aiAnimator.FacingDirection = (target - from).ToAngle();
                 }
-                started = PlayRatBurrowClip(actor, "move");
+                started = PlayRetiringBossClip(actor, "move");
             }
             catch (Exception error)
             {
@@ -398,15 +420,15 @@ namespace EtgMultiplayer
                 try { actor.transform.position = origin + step * here; } catch (Exception) { }
                 if (!dodgeStarted && distance - here < 2.5f)
                 {
-                    dodgeStarted = PlayRatBurrowClip(actor, "dodge");
+                    dodgeStarted = PlayRetiringBossClip(actor, "dodge");
                 }
                 yield return null;
             }
-            if (!dodgeStarted) { dodgeStarted = PlayRatBurrowClip(actor, "dodge"); }
+            if (!dodgeStarted) { dodgeStarted = PlayRetiringBossClip(actor, "dodge"); }
             // 原版 dodge 是 `PlayUntilCancelled` 后立刻切 pitfall（:46-52），中间没有等待；
             // 这里让它至少渲染一帧，否则客机会跳过这唯一的 dove 帧。
             yield return null;
-            pitfallStarted = PlayRatBurrowClip(actor, "pitfall");
+            pitfallStarted = PlayRetiringBossClip(actor, "pitfall");
             float pitfallLength = 0f;
             try
             {
@@ -455,7 +477,7 @@ namespace EtgMultiplayer
         // 原版那三个剪辑名在真实动画库里分别是 move/dodge/pitfall
         // （`decompiled/ResourcefulRatDeathController.cs:40/:46/:52`）。走 `PlayUntilCancelled`
         // 与原生同一条路径，让它按方向选帧；失败时退回精灵动画器。
-        private bool PlayRatBurrowClip(AIActor actor, string clip)
+        private bool PlayRetiringBossClip(AIActor actor, string clip)
         {
             if (actor == null || actor.gameObject == null) return false;
             bool played = false;
@@ -478,6 +500,54 @@ namespace EtgMultiplayer
             catch (Exception) { }
             return false;
         }
+
+        // #95 N4：鼠王机甲死亡演出。
+        // 原版 `OnBossDeath`（`decompiled/MetalGearRatDeathController.cs:34-40`）只有三件事：
+        //   `PlayUntilCancelled("death")`、`PlayVfx("death")`、起 10 次爆炸（`:42-58`）。
+        // 客机只重放第一件——`PlayVfx("death")` 已经由既有具名 VFX 通道（0xD1）带过来，
+        // 爆炸粒子同理（`death` 这个名字在 MGR prefab 的 `AIAnimator.OtherVFX` 里，
+        // 不在 `EnemyVfxExcluded` 排除表），这里再造一份就是双播。
+        // 死亡剪辑长度由资源决定，按 `CurrentClipLength` 等它播完再交还退休台账，
+        // 与鼠王/Meduzi 同一条「播完再退休」的形状。
+        private IEnumerator ReplayMechDeathShowRoutine(AIActor actor, int token)
+        {
+            long shows = ++mechDeathShows;
+            bool started = false;
+            float clipLength = 0f;
+            try
+            {
+                if (actor != null && actor.aiAnimator != null)
+                {
+                    actor.aiAnimator.enabled = true;
+                    if (actor.spriteAnimator != null) actor.spriteAnimator.enabled = true;
+                }
+                started = PlayRetiringBossClip(actor, "death");
+            }
+            catch (Exception error)
+            {
+                LogBoth("mech client death show: could not start death: " + error.Message);
+            }
+            // `tk2dSpriteAnimator.CurrentClip` 要等播放头推一帧才更新。
+            yield return null;
+            try
+            {
+                if (actor != null && actor.aiAnimator != null) clipLength = actor.aiAnimator.CurrentClipLength;
+            }
+            catch (Exception) { }
+            LogBoth("mech client death show: token=" + token + " deathStarted=" + (started ? 1 : 0)
+                + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
+            // 原版播完 `death` 之后还要走 `OnDeathCR` 的 2s + 3s + 0.75s 才销毁本体
+            // （`:68`/`:73`/`:76`），那段里的传送/房间/拳击是权威写，客机不执行；
+            // 但这段时间主角仍在原地看着尸体，提前一秒收掉会看得见。所以按剪辑长度等满，
+            // 上限用既有 `BossShowDeadlineSeconds` 兜底。
+            float holdUntil = Time.unscaledTime + Mathf.Clamp(clipLength, 0f, BossShowDeadlineSeconds);
+            while (actor != null && actor.gameObject != null && Time.unscaledTime < holdUntil) yield return null;
+            LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)
+                + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
+            RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+        }
+
+        private long mechDeathShows;
 
         private IEnumerator WatchBossDeathShow(AIActor actor, int token)
         {
