@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -38,7 +39,10 @@ public enum GungeonFlags
     BOSSKILLED_HELICOPTER = 10505, BOSSKILLED_MINEFLAYER = 10600,
     BOSSKILLED_MINI_PHANTOM_BLOCKNER = 10601, BOSSKILLED_MINI_FUSELIER = 10602,
     BOSSKILLED_ROGUE_PAST = 18001, BOSSKILLED_LICH = 19000, BOSSKILLED_HIGHDRAGUN = 19001,
-    BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 25000
+    BOSSKILLED_BOSSRUSH = 19700, BOSSKILLED_SUPERBOSSRUSH = 19705,
+    SHERPA_BOSSRUSH_COMPLETE = 30022, SHERPA_SUPERBOSSRUSH_COMPLETE = 30023,
+    SORCERESS_BLESSED_MODE_COMPLETE = 55515, DAISUKE_CHALLENGE_COMPLETE = 56515,
+    BOWLER_RAINBOW_RUN_COMPLETE = 57503
 }
 
 public class GameStatsManager
@@ -47,6 +51,8 @@ public class GameStatsManager
     public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
     public readonly List<GungeonFlags> writes = new List<GungeonFlags>();
     public bool beastmode;
+    public bool rainbowRunToggled;
+    public bool IsRainbowRun { get { return rainbowRunToggled; } }
     public int achievements, beastAchievements;
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void SetFlag(GungeonFlags flag, bool value)
@@ -92,6 +98,30 @@ public class FakeStatues
         living--;
         if (living == 0) manager.SetFlag(GungeonFlags.BOSSKILLED_STATUES, true);
     }
+}
+
+public class DraGunDeathController
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IEnumerator OnDeathExplosionsCR()
+    {
+        yield return null;
+        if (GameStatsManager.Instance.IsRainbowRun)
+            GameStatsManager.Instance.SetFlag(GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE, true);
+    }
+    public IEnumerator Begin() { return OnDeathExplosionsCR(); }
+}
+
+public class AdvancedDraGunDeathController
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IEnumerator OnDeathExplosionsCR()
+    {
+        yield return null;
+        if (GameStatsManager.Instance.IsRainbowRun)
+            GameStatsManager.Instance.SetFlag(GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE, true);
+    }
+    public IEnumerator Begin() { return OnDeathExplosionsCR(); }
 }
 
 namespace EtgMultiplayer
@@ -345,7 +375,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 182, "candidate-protocol-is-182");
+        Check(WireProtocol.Revision == 188, "candidate-protocol-is-188");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -392,6 +422,96 @@ internal static class BossFlagProgressTests
         ordinaryCharacter.Receive(EtgMultiplayerPlugin.Event(3u, 601u, GungeonFlags.BOSSKILLED_DRAGUN));
         Check(ordinaryCharacterStats.writes.Count == 2 && ownFlags.All(flag => !ordinaryCharacterStats.flags.Contains(flag)),
             "rebound-character-does-not-earn-old-recipient-dragun-event");
+
+        foreach (Type controller in new[] { typeof(DraGunDeathController), typeof(AdvancedDraGunDeathController) })
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(controller, "OnDeathExplosionsCR")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+        Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(1u, 701u, GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE)),
+            "rainbow-completion-is-in-receive-boundary");
+        GungeonFlags[] unrelatedModeFlags = { GungeonFlags.BOSSKILLED_BOSSRUSH, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH,
+            GungeonFlags.SHERPA_BOSSRUSH_COMPLETE, GungeonFlags.SHERPA_SUPERBOSSRUSH_COMPLETE,
+            GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE, GungeonFlags.DAISUKE_CHALLENGE_COMPLETE };
+        Check(unrelatedModeFlags.All(flag => !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(2u, 701u, flag))),
+            "other-mode-completions-remain-outside-scope");
+        byte[] rejectedRainbow = EtgMultiplayerPlugin.Event(1u, 701u, GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE);
+        rejectedRainbow[7] = 182;
+        Check(!EtgMultiplayerPlugin.Valid(rejectedRainbow), "parent-revision-cannot-silently-drop-rainbow-award");
+
+        foreach (bool advanced in new[] { false, true })
+        {
+            foreach (bool rainbow in new[] { false, true })
+            {
+                string context = (advanced ? "advanced" : "normal") + (rainbow ? "-rainbow" : "-ordinary");
+                UnityEngine.Time.unscaledTime = 0f;
+                EtgMultiplayerPlugin endingHost = new EtgMultiplayerPlugin();
+                GameStatsManager endingStats = new GameStatsManager { rainbowRunToggled = rainbow };
+                endingStats.flags.Add(GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE);
+                endingHost.Activate(endingStats);
+                endingHost.AddPeer(1, 1, 701u, 0f, true);
+                endingHost.AddPeer(2, 2, 702u, 0f, true);
+                endingHost.AddPeer(3, 0, 703u, 0f, true);
+                endingHost.AddPeer(4, 3, 704u, 8f, true);
+                IEnumerator ending = advanced ? new AdvancedDraGunDeathController().Begin() : new DraGunDeathController().Begin();
+                Check(ending.MoveNext() && endingStats.writes.Count == 0 && endingHost.sent.Count == 0,
+                    "iterator-does-not-award-before-native-terminal-" + context);
+                Check(!ending.MoveNext() && endingStats.writes.Count == (rainbow ? 1 : 0)
+                    && endingHost.sent.Count == (rainbow ? 2 : 0), "original-mode-predicate-decides-terminal-award-" + context);
+                Check(endingHost.sent.All(packet => BitConverter.ToInt32(packet, 16) == 57503)
+                    && endingHost.writesAtSend.All(count => count == 1), "only-original-completion-published-after-write-" + context);
+                Check(!ending.MoveNext() && endingStats.writes.Count == (rainbow ? 1 : 0)
+                    && endingHost.sent.Count == (rainbow ? 2 : 0), "ended-iterator-does-not-repeat-award-" + context);
+                if (!rainbow) continue;
+
+                byte[] rainbowEvent = endingHost.sent[0];
+                Check(endingHost.destinations.All(target => target.id == 1 || target.id == 2),
+                    "rainbow-award-audience-uses-original-assigned-connections-" + context);
+                EtgMultiplayerPlugin endingClient = new EtgMultiplayerPlugin();
+                GameStatsManager ownStats = new GameStatsManager { rainbowRunToggled = false };
+                ownStats.flags.Add(GungeonFlags.BOSSKILLED_OLDKING);
+                endingClient.Client(701u); endingClient.Activate(ownStats);
+                GameManager.Instance.PrimaryPlayer.characterIdentity = PlayableCharacters.Robot;
+                GameManager.Instance.PrimaryPlayer.downed = true;
+                endingClient.Receive(rainbowEvent);
+                Check(ownStats.writes.SequenceEqual(new[] { GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE })
+                    && ownStats.flags.Contains(GungeonFlags.BOSSKILLED_OLDKING)
+                    && ownFlags.All(flag => !ownStats.flags.Contains(flag)), "client-keeps-own-history-and-does-not-recompute-mode-" + context);
+                Check(endingClient.sent.Count == 1 && EtgMultiplayerPlugin.Valid(endingClient.sent[0])
+                    && endingClient.sent[0][4] == 0xEA, "rainbow-client-acks-original-event-" + context);
+                endingClient.Receive(rainbowEvent);
+                Check(ownStats.writes.Count == 1 && ownStats.achievements == 1 && endingClient.sent.Count == 2,
+                    "rainbow-retransmission-does-not-repeat-own-side-effects-" + context);
+                endingClient.Floor(2); endingClient.Receive(rainbowEvent);
+                Check(ownStats.writes.Count == 1, "same-run-floor-change-keeps-rainbow-consumed-" + context);
+                endingClient.Client(999u); endingClient.ClearSent(); endingClient.Receive(rainbowEvent);
+                Check(ownStats.writes.Count == 1 && endingClient.sent.Count == 0,
+                    "rebound-client-cannot-receive-old-rainbow-award-" + context);
+                endingHost.Activate(endingStats); endingHost.AddPeer(5, 3, 705u, 0f, true); endingHost.ClearSent();
+                UnityEngine.Time.unscaledTime = 0.36f; endingHost.Tick();
+                Check(endingHost.sent.Count == 2 && endingHost.destinations.All(target => target.id == 1 || target.id == 2),
+                    "late-joiner-is-not-backfilled-rainbow-history-" + context);
+                endingHost.Ack(EtgMultiplayerPlugin.AckPacket(1u), 1, 701u);
+                endingHost.Ack(EtgMultiplayerPlugin.AckPacket(1u), 2, 702u);
+                Check(endingHost.Pending() == 0 && endingStats.writes.Count == 1,
+                    "rainbow-acks-retire-delivery-not-repeat-host-write-" + context);
+            }
+        }
+        foreach (bool advanced in new[] { false, true })
+        {
+            EtgMultiplayerPlugin offlineHost = new EtgMultiplayerPlugin();
+            GameStatsManager offlineStats = new GameStatsManager { rainbowRunToggled = true };
+            offlineHost.Activate(offlineStats); offlineHost.Started(false);
+            IEnumerator offlineEnding = advanced ? new AdvancedDraGunDeathController().Begin() : new DraGunDeathController().Begin();
+            offlineEnding.MoveNext(); offlineEnding.MoveNext();
+            Check(offlineStats.writes.Count == 1 && offlineHost.sent.Count == 0,
+                "offline-original-rainbow-completion-remains-local-" + advanced);
+            EtgMultiplayerPlugin localReplica = new EtgMultiplayerPlugin();
+            GameStatsManager replicaStats = new GameStatsManager { rainbowRunToggled = true };
+            localReplica.Client(701u); localReplica.Activate(replicaStats);
+            IEnumerator replicaEnding = advanced ? new AdvancedDraGunDeathController().Begin() : new DraGunDeathController().Begin();
+            replicaEnding.MoveNext(); replicaEnding.MoveNext();
+            Check(replicaStats.writes.Count == 1 && localReplica.sent.Count == 0,
+                "wrapper-keeps-client-original-call-without-publishing-authority-" + advanced);
+        }
         Console.WriteLine("BOSS_FLAG_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

@@ -70,10 +70,10 @@ internal static class BossFlagProgressNativeIlTests
                 || Calls(instruction, "MonsterHuntProgress", "ProcessKill") || Calls(instruction, "GameStatsManager", "RegisterStatChange")),
                 "candidate-source-does-not-use-old-flag-hunt-or-stat-as-qualification");
             int[] expected = { 10000, 10010, 10100, 10110, 10120, 10130, 10140, 10150, 10160, 10170, 10180,
-                10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001 };
+                10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001, 57503 };
             int[] constants = Method(plugin, ".cctor").Body.Instructions.Where(instruction => instruction.OpCode == OpCodes.Ldc_I4)
                 .Select(instruction => Convert.ToInt32(instruction.Operand)).ToArray();
-            Check(expected.All(value => constants.Contains(value)), "candidate-static-collection-includes-all-twenty-two-bound-flags");
+            Check(expected.All(value => constants.Contains(value)), "candidate-static-collection-keeps-boss-flags-and-original-rainbow-completion");
             foreach (string source in new[] { "HandleRewards", "OnDeath", "OnStatueDeath" })
                 Check(plugin.Methods.Any(method => method.HasBody && method.Body.Instructions.Any(instruction =>
                     instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == source)
@@ -96,8 +96,8 @@ internal static class BossFlagProgressNativeIlTests
                 && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
-            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 182
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.182.0",
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 188
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.188.0",
                 "candidate-revision-and-version-match");
             Check(receive.Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer"))
                 && receive.Any(instruction => {
@@ -112,6 +112,35 @@ internal static class BossFlagProgressNativeIlTests
                 MethodReference method = instruction.Operand as MethodReference;
                 return method != null && (method.Name == "get_IsAlive" || method.Name == "get_IsDead" || method.Name == "GetOtherPlayer");
             }), "candidate-does-not-add-alive-or-other-player-condition");
+            foreach (string controllerName in new[] { "DraGunDeathController", "AdvancedDraGunDeathController" })
+            {
+                MethodDefinition factory = Method(native.MainModule.GetType(controllerName), "OnDeathExplosionsCR");
+                MethodReference constructor = (MethodReference)factory.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Newobj).Operand;
+                TypeDefinition iterator = constructor.DeclaringType.Resolve();
+                Instruction[] ending = Method(iterator, "MoveNext").Body.Instructions.ToArray();
+                int predicate = Array.FindIndex(ending, instruction => Calls(instruction, "GameStatsManager", "get_IsRainbowRun"));
+                int rainbowFlag = Array.FindIndex(ending, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                    && Convert.ToInt32(instruction.Operand) == 57503);
+                Check(!factory.Body.Instructions.Any(instruction => Calls(instruction, "GameStatsManager", "SetFlag"))
+                    && predicate >= 0 && rainbowFlag > predicate && Calls(ending[rainbowFlag + 2], "GameStatsManager", "SetFlag"),
+                    "original-rainbow-terminal-writer-is-in-real-iterator-" + controllerName);
+                Instruction branch = ending[predicate + 1];
+                Instruction destination = branch.Operand as Instruction;
+                Check(branch.OpCode.FlowControl == FlowControl.Cond_Branch && destination != null
+                    && destination.Offset > ending[rainbowFlag + 2].Offset,
+                    "original-rainbow-predicate-can-skip-terminal-award-" + controllerName);
+                Check(plugin.Methods.Any(method => method.HasBody
+                    && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldtoken
+                        && instruction.Operand is TypeReference && ((TypeReference)instruction.Operand).FullName == controllerName)
+                    && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
+                        && (string)instruction.Operand == "OnDeathExplosionsCR")
+                    && method.Body.Instructions.Any(instruction => Calls(instruction, "HarmonyLib.AccessTools", "EnumeratorMoveNext"))
+                    && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
+                        && (string)instruction.Operand == "BossFlagProgressTranspiler")),
+                    "candidate-installs-real-terminal-movenext-" + controllerName);
+            }
+            Check(!receive.Any(instruction => Calls(instruction, "GameStatsManager", "get_IsRainbowRun")),
+                "client-consumes-original-event-without-recomputing-rainbow-mode");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
