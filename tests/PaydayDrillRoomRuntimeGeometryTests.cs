@@ -22,7 +22,13 @@ public static class PaydayDrillRoomRuntimeGeometryTests
     {
         if (args.Length != 1) throw new ArgumentException("Expected product source directory");
         sourceDirectory = Path.GetFullPath(args[0]);
-        protocolRevision = ReadProtocolRevision();
+        string protocolSource = File.ReadAllText(Path.Combine(sourceDirectory, "EtgMultiplayerProtocol.cs"));
+        const string revisionMarker = "public const byte Revision = ";
+        int revisionStart = protocolSource.IndexOf(revisionMarker, StringComparison.Ordinal)
+            + revisionMarker.Length;
+        int revisionEnd = protocolSource.IndexOf(';', revisionStart);
+        protocolRevision = byte.Parse(protocolSource.Substring(
+            revisionStart, revisionEnd - revisionStart).Trim());
         EtgMultiplayerPlugin.ProtocolRevision = protocolRevision;
         Console.WriteLine("SCOPE direct-clr=EtgMultiplayerDrillRooms.cs,EtgMultiplayerDrillRoomWire.cs,"
             + "EtgMultiplayerDrillParticipants.cs"
@@ -2024,18 +2030,6 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string path = Path.Combine(sourceDirectory, name);
         if (!File.Exists(path)) throw new FileNotFoundException("missing integration source", path);
         return File.ReadAllText(path).Replace("\r\n", "\n").Replace("\r", "\n");
-    }
-
-    private static byte ReadProtocolRevision()
-    {
-        string source = ReadSource("EtgMultiplayerProtocol.cs");
-        string marker = "public const byte Revision = ";
-        int start = source.IndexOf(marker, StringComparison.Ordinal);
-        if (start < 0) throw new InvalidDataException("protocol revision marker is missing");
-        start += marker.Length;
-        int end = source.IndexOf(';', start);
-        if (end < 0) throw new InvalidDataException("protocol revision terminator is missing");
-        return byte.Parse(source.Substring(start, end - start).Trim());
     }
 
     private static int Count(string text, string value)
