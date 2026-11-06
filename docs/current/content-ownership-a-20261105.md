@@ -47,7 +47,7 @@
 | A32 永久清层次数 | 全队共享 / 回写各自存档 | Dungeon1410–1458；AIActor3187；#508 | 已定待实现：2/4，183有限统计子候选97/0/IL22/full仅离线 |
 | A33 到达层/开局次数 | 个人 / 回写各自存档 | Dungeon483/826–884；Generation30/531 | 沿原生：各端装配原writer；RAT两条件分开 |
 | A34 Ruby重铸 | 个人 / 回写各自存档 | FSM Take440→Set51501→Give440；#10 | 沿原生：本人位与重给/拾取缓存分开 |
-| A35 Master三账 | 生成事实全队共享 / 永久各自档、run仅会话内 | Room1376/1439/1486/1487；Pickup1087；#543/#547 | 部分：#543 2/4永久94、#547 2/4生成run离线；房级无伤未闭环 |
+| A35 Master三账 | 生成事实全队共享 / 永久各自档、run仅会话内 | Room1376/1439/1486/1487；Pickup1087；#543/#547 | 部分：#543/#547均2/4离线；房级无伤来源consumer缺证移交#6/#10/#14 |
 | A36 Key专门累计 | 全队共享 / 回写各自存档 | KeyBullet65/67；Key67/Chance-1；#515 | 已定待实现：2/4，184子候选只Key80，每次原writer+1，107/0替身/IL27/full仅离线 |
 | A37 TIME_PLAYED | 个人 / 回写各自存档 | Player2040/2042；Stats123；#440 | 沿原生：本人unscaled，不复制host秒 |
 | A38 COMPLETION_TIME | 未裁 / 未裁 | TrackedStats21枚举，无producer/consumer绑定 | 缺证：不拿TIME_PLAYED/mod结算代入 |
@@ -125,6 +125,8 @@ S2按原票离线条件勾，2/4（本轮+1），八路径安全主题同步、c
 - 首次09:06:57 EtG2未执行，四TEMP未建，不当FAIL；HEAD误读已澄清。随后各fresh main0/EtG0：09:12:26.230 PlanOnly0/390源63PNG18引用；09:13:46.860 full0/0错误73既有警告、csc自然EXITED/drained；09:15:09.102 CLR136/0；09:15:17.720 Cecil39/0。实际新TEMP `etgm-547-p186-20261106-0906-plan-r1/full-r1/tests-r1/il-r1`，预定compile-r1没建，未搬移；Plan先行、唯一186私有候选，真实writer/Save禁执行。父185/其它已结束窗不重跑。
 
 当前2/4（本轮+1），仅S1/S2离线，九路径安全主题同步、child draft PR550开放；N1/N2、原生/真实平台/正常双端/继续/持久化未验证，需实机并先备份存档，尤其恢复快照/event先后缺证。未用WINDOW，N/T不适用。
+
+A35最后房级边界独立静态：Vitals576 AcceptPlayerVitals只记受伤/死亡累计与Curse/meter，Lifecycle709 ObserveCoopVitals只倒地/救援，Rooms60 NetworkRoom不承载PlayerHasTakenDamageInThisRoom；无远端受伤→来源房旗consumer，接收累计不证房绑定。这是纯同步缺口移交#6/#10/#14，不在内容票新造资格/活着门/guard。#480当前A矩阵已回读更新#543/#547候选与部分1/缺证7，旧2/4（本轮+0）保持，旧验证不重跑。
 
 ## 交付与清理
 
