@@ -551,7 +551,7 @@ namespace EtgMultiplayer
                 else done = TryReplayEnvironmentState(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
-                if (!done && status != EnvironmentAlive)
+                if (!done)
                 {
                     int attempts;
                     if (IsColumnTerminalStatus(kind, status)
@@ -1738,7 +1738,7 @@ namespace EtgMultiplayer
             {
                 replayingEnvironment = true;
                 major.ApplyDamage(delta, Vector2.zero, false, false, true);
-                return true;
+                return major.IsDestroyed || major.HitPoints <= hitPoints;
             }
             catch (Exception e) { LogBoth("Major HP replay failed: " + e.Message); return false; }
             finally { replayingEnvironment = false; }
