@@ -90,6 +90,11 @@ namespace UnityEngine
 
         public static bool operator !=(Vector3 left, Vector3 right) { return !(left == right); }
 
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        {
+            return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z);
+        }
+
         public static implicit operator Vector2(Vector3 value)
         {
             return new Vector2(value.x, value.y);
@@ -211,6 +216,10 @@ namespace UnityEngine
         }
 
         public virtual void StopCoroutine(IEnumerator routine)
+        {
+        }
+
+        public virtual void StopCoroutine(Coroutine routine)
         {
         }
     }

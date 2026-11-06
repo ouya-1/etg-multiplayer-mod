@@ -1459,12 +1459,12 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         EtgMultiplayerPlugin.DrillFadeToColor(Pixelator.Instance, 0.25f, Color.white, true, 0.125f);
         EtgMultiplayerPlugin.DrillSetManualControl(manager.MainCameraController, true, false);
         EtgMultiplayerPlugin.DrillSetCameraPosition(manager.MainCameraController, new Vector3(9, 9, 9));
-        uint audio = EtgMultiplayerPlugin.DrillPostAudio("suppressed_audio", manager.gameObject);
+        uint suppressedAudio = EtgMultiplayerPlugin.DrillPostAudio("suppressed_audio", manager.gameObject);
         Check(primary.WarpCalls == 0 && primary.WarpFollowersCalls == 0 && primary.WarpCompanionsCalls == 0
             && primary.InputOverrides.Count == 0 && primary.ClearedInputOverrides.Count == 0
             && Pixelator.Instance.FadeCalls == 0 && !manager.MainCameraController.ManualControl
             && manager.MainCameraController.OverridePosition == default(Vector3)
-            && audio == 0u && EtgMultiplayerPlugin.Broadcasts.Count == 0,
+            && suppressedAudio == 0u && EtgMultiplayerPlugin.Broadcasts.Count == 0,
             "nonparticipant active scope suppresses body/follower/input/screen/camera/audio wrappers");
     }
 
@@ -1526,7 +1526,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         wrapped.MoveNext();
         Check(UnityEngine.Object.DestroyCalls == 1 && first.gameObject.Destroyed,
             "owned clone final false disposes once through the real transition iterator");
-        wrapped.Dispose();
+        ((IDisposable)wrapped).Dispose();
         Check(UnityEngine.Object.DestroyCalls == 1,
             "owned clone Dispose is idempotent after final false");
 
@@ -1536,7 +1536,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         EtgMultiplayerPlugin.DrillTransitionPostfix(second, source, chest,
             DrillMethod("HandleSeamlessTransitionToCombatRoom"), ref wrapped);
         Field(plugin.GetType(), "pendingRemoteDrillItem").SetValue(plugin, null);
-        wrapped.Dispose();
+        ((IDisposable)wrapped).Dispose();
         Check(UnityEngine.Object.DestroyCalls == 2 && second.gameObject.Destroyed,
             "explicit owned clone Dispose releases the item before final false");
 
