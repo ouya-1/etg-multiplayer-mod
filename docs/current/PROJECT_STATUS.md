@@ -13,7 +13,7 @@
 
 ## 当前优先项
 
-- **#513 1/9（本轮+0）：C1静态，S2 BLOCKED，未修复。** 按原Goal在自有工作树调查。普通189=Full179/Skip1/Instant9，另1具custom；两声已接但未判迟到，音频End非VFX终点。缺scaled相位；PR516 open/WIP，未实机/合并；[审计](issue513-spawn-reticle-audit.md)。
+- **#513 1/9（本轮+0），S2 BLOCKED未修复。** 普通189=Full179/Skip1/Instant9，另1具custom；两声已接但缺scaled相位，End非VFX终点。已允许启动、不干扰他人；#448占用未交接，本票未启动。协议/VFX广播限制保留，PR516 open/WIP；[审计](issue513-spawn-reticle-audit.md)。
 
 | Issue | 已合入与当前边界 | 下一步/按需证据 |
 |---|---|---|

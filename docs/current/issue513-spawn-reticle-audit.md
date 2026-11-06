@@ -4,7 +4,7 @@
 
 **PARTIAL / S2 BLOCKED：查清默认增援缺圈，未实施修复。** 本轮原生、双端、听感、像素、同时性、预警剩余时长均 `unverified`；开放 WIP PR 不合并、不关闭票。
 
-产品候选基线仍为 `2150b17d`；本次重新 fetch 并核实主树 HEAD / `origin/main` 为 `cb449b38`，两者产品 `src/` 无差异，新增主线工作属于 #456 的夹具与证据，不混入本票。用户已明确按原 Goal 的限制继续：可以查 Mod、在自有工作树修改和交付，不是只能查看 `decompiled/`；仍不实机、不部署、不合并、不新增协议或主机 VFX 广播。主树 `multiplayer_mod` 不切换、不提交、不 stash/restore；所有交付在 `fix/513-spawn-reticle` / `../etgm-513-reticle`。产品源码、协议、原生协程、预警数值、资源、两份 AGENTS 和 README 均未改。
+产品候选基线仍为 `2150b17d`；本次重新 fetch 并核实主树 HEAD / `origin/main` 为 `cb449b38`，两者产品 `src/` 无差异，新增主线工作属于 #456 的夹具与证据，不混入本票。用户最新原话为“允许启动，但是不能影响别的agent启动的”：启动权限已经具备，仅在协调到串行空档后使用本票候选与独占输出；不停止、重用或注入他人实例，不替换正式插件或改共享配置/存档。其余原 Goal 限制保留，包括不合并、不新增协议字段或主机 VFX 广播；不是只能查看 `decompiled/`。主树 `multiplayer_mod` 不切换、不提交、不 stash/restore；所有交付在 `fix/513-spawn-reticle` / `../etgm-513-reticle`。产品源码、协议、原生协程、预警数值、资源、两份 AGENTS 和 README 均未改。此前未实机的历史记录不改写。
 
 停止原因不是“网络必须零延迟”，也不是 H2 失败：**仅按复制体创建 / 现有音频的墙钟时刻，不能恢复主机已经播放的 scaled 动画相位。** 最低限度还需要允许主机观察实际 VFX 相位并传递；观察本身不等于改协程，但传递这条新事实触及用户“主机不额外广播 VFX”的边界。能否复用现役通道须另审，不擅自增字段、改现役字段语义或改原生出生协程。正常网络估时误差可留 `unverified`，但不能把缺失的游戏时轴用到达时轴替代。这按用户停止条款留待拍板，不提交违反 S2 的占位圈。
 
@@ -160,4 +160,12 @@ SkipVfx 的资产锚点：GameObject `8533748145009161175` / AIActor `8105028235
 
 原始交付时他人的 tracked 改动是 RealPlayEnemyRoster / RealPlayFloorProgressionInstance 与 `tests/fixtures/enemy-roster/roster-456-stun.tsv`，均未触碰；本次主树 tracked 无待提交，历史 untracked 未暂存。产品源和本票摘要没有目标冲突；幽灵模式开放分支/票面只读。没有部署、共享 build、local 写入、游戏/Steam/Unity/Wwise/探针启动；没有停止任何游戏或他人进程。评论接口忽略 page 反复返回同一 comment，取消了本轮自己的重复 GET 命令，随后改为按返回条数及实际 ID 终止，3条本票评论、0条PR评论/审查均已读全；不是测试或其它会话。
 
-没有 WINDOW 判定或样本，不填N/T、不把旧FAIL/BLOCKED改PASS。仍需要用户决定上述真实相位观测范围；批准后最先实机建议非 instant 单房波次≥5只 FullVfx，比较STRICT同事件/同采样的开始、LowerCenter、余时长、两声和appear，再测暂停与迟到/重连。**本轮不执行该实机。**
+### 启动授权与无干扰预检
+
+2026-11-06 的新授权取消本票原先“不实机”的许可限制，但不授权新增协议/VFX事实广播或正式部署。已通过 Orca 信箱向 #448 运行者及其它活动会话协调，没有终端按键注入，也不读取或消费他人的信箱。08:43 的 `lute448-r8` 两具 EtG 为 PID61024/68372、父16784；随后 #448 继续 `lute448-r9`，08:55:40/51 的 PID74012/65640、父64620占用 UDP18177/18178。这些实例及既有 Steam PID19248均非本轮所有，不触碰。中间 EtG 短暂为空不等于已交接原生时段；未收到空档确认，未启动并行票。
+
+独立只读启动审查确认 `tests/run_real_play_probe.ps1:414` 拒绝既有 EtG，`:799` / `:1088` 使用 `Local\EtgmGenerationProbe`，`:1422` 固定端口18177/18178，`:1443` 再次拒绝非自有实例；`tests/ProbeRunRules.ps1:463` / `:528` 的清理只处理核实 PID/启动时刻/可执行路径的 Owners，不按名字全局杀进程。正式 plugins/config 不被该链路覆盖，但 native Analytics 的持久目录隔离未证明，`SaveProtectionWaived` 不能当隔离证明。没有修改这些门、锁或端口来强行与他人并行。
+
+现役 RealPlay runner 仍在 `tests/run_real_play_probe.ps1:1214` / `:1232` 现场编译 probe/patcher，不提供预编译输入；房间/恢复旧入口要求 retained manifest/旧身份校验，不能作为本票受限构建的替代。此项是启动入口适配缺口，不是启动授权缺失。所用 #414 修正 review builder 可 `RetainCandidate` 到 TEMP；不能把 main 的旧 local-retain 行为当成该工具的实际行为。没有编写替代启动器、修改他人夹具或运行旧入口。
+
+本次只完成许可、协调与启动脚本静态预检，没有新编译/checker/原生结果，不增加勾选。正确 scaled 剩余相位与事件时刻几何仍缺来源，允许启动不使0x13/0xBF自动携带它们；S2 BLOCKED保留。没有 WINDOW 判定或样本，不填N/T、不把旧FAIL/BLOCKED改PASS。取得无干扰空档和合规入口后，最先原生建议非 instant 单房波次≥5只 FullVfx，比较STRICT同事件的开始、LowerCenter、余时长、两声和appear，再测暂停与迟到/重连；不把启动成功当修复完成。
