@@ -394,6 +394,9 @@ namespace EtgMultiplayer
                 if (!CoopSlotConnected(slot)) continue;
                 connected++;
                 if (slot == fallingSlot) continue;   // -1 = 没有例外，所有人都要算
+                CoopLife life;
+                if (coopLives.TryGetValue(slot, out life) && !life.downed
+                    && (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate)) return false;
                 if (!IsCoopDown(slot)) return false;
             }
             return connected > 0;
@@ -794,6 +797,7 @@ namespace EtgMultiplayer
 
         private void RestoreCoopPlayer(bool heal)
         {
+            ClearChestRevival();
             localHeroEligible = false;
             if (heroSacrificeRoutine != null)
             {
@@ -996,6 +1000,14 @@ namespace EtgMultiplayer
                 cookieRevivingPlayer = GameManager.Instance.PrimaryPlayer;
                 cookieRevival = RunCookieRevival(cookieRevivingPlayer);
                 StartCoroutine(cookieRevival);
+                return;
+            }
+            if (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate)
+            {
+                if (chestRevivingPlayer != null) return;
+                chestRevivingPlayer = GameManager.Instance.PrimaryPlayer;
+                chestRevival = RunChestRevival(chestRevivingPlayer, life.anchor, life.revival == CoopRevivalKind.Chest);
+                StartCoroutine(chestRevival);
                 return;
             }
             bool wasDowned = localDowned;
@@ -1314,12 +1326,15 @@ namespace EtgMultiplayer
 
         private byte[] BuildCoopLifePacket()
         {
+            UpdateCoopChestMode();
             byte[] packet = new byte[16 + 4 * CoopLifeRecordSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgCoopLife;
+            packet[5] = coopChestMode ? (byte)1 : (byte)0;
             packet[6] = 4;
             packet[7] = settlementFinalized ? (byte)2 : settlementPending ? (byte)1 : (byte)0;
             Array.Copy(BitConverter.GetBytes(++coopLifeRevision), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(hostFloorCounter), 0, packet, 12, 4);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 CoopLife life = GetCoopLife(slot);
@@ -1367,7 +1382,8 @@ namespace EtgMultiplayer
         {
             uint revision = BitConverter.ToUInt32(packet, 8);
             if (hasCoopLifeRevision && unchecked((int)(revision - receivedCoopLifeRevision)) <= 0) return;
-            if (packet[7] > 2) return;
+            int chestFloor = BitConverter.ToInt32(packet, 12);
+            if (packet[7] > 2 || packet[5] > 1 || chestFloor < 0 || chestFloor > ushort.MaxValue) return;
             Dictionary<int, CoopLife> incoming = new Dictionary<int, CoopLife>();
             for (int i = 0; i < packet[6]; i++)
             {
@@ -1397,7 +1413,7 @@ namespace EtgMultiplayer
                     || !IsFinite(life.anchor.x) || !IsFinite(life.anchor.y)
                     || life.anchor.sqrMagnitude > 10000000f
                     || life.profile > LifeProfileRecovering || life.reason > LifeReasonFloorLoad
-                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 2
+                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 4
                     || life.reviveFloor < 0 || life.reviveFloor > ushort.MaxValue
                     || LifeIsDown(life.phase) != life.downed
                     || (life.downed && life.deaths <= life.revivedDeaths)) return;
@@ -1417,6 +1433,7 @@ namespace EtgMultiplayer
             receivedCoopLifeRevision = revision;
             hasCoopLifeRevision = true;
             foreach (KeyValuePair<int, CoopLife> pair in incoming) coopLives[pair.Key] = pair.Value;
+            SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor);
             if (packet[7] != 0 && !settlementFinalized && !settlementPending)
             {
                 settlementPending = true;
@@ -1469,6 +1486,7 @@ namespace EtgMultiplayer
             TickTeamWipeRelease(dt);
             GameManager gm = GameManager.Instance;
             if (IsClient || !hosting || gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
+            UpdateCoopChestMode();
             foreach (CoopLife life in coopLives.Values)
             {
                 if (life.phase == LifePhaseReviveCommitted && life.committedPublished)
@@ -1478,6 +1496,8 @@ namespace EtgMultiplayer
                 }
                 else if (life.phase == LifePhaseRecovering
                     && life.revival != CoopRevivalKind.HeroSacrifice
+                    && life.revival != CoopRevivalKind.Chest
+                    && life.revival != CoopRevivalKind.ChestImmediate
                     && Time.unscaledTime - life.recoveryStart >= RecoverySeconds)
                 {
                     // (visualEnd, invulnerableEnd): the owner's own end runs the same window on the
@@ -1498,6 +1518,8 @@ namespace EtgMultiplayer
 
         private void PrepareCoopFloorLoad(int floor)
         {
+            ClearChestRevival();
+            SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearRevivalTraversalTrace();
             foreach (CoopLife life in coopLives.Values) life.revival = CoopRevivalKind.Ordinary;
@@ -1521,6 +1543,8 @@ namespace EtgMultiplayer
 
         private void ResetCoopSession()
         {
+            ClearChestRevival();
+            SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearRevivalTraversalTrace();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);

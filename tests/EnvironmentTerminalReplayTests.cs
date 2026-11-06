@@ -33,7 +33,7 @@ class EnvironmentTerminalReplayTests
         public uint revision;
         public Vector2 position;
         public float hitPoints;
-        public bool destroyed, terminalTrigger;
+        public bool destroyed, terminalTrigger, coopChest, chestRevival;
     }
     Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
     Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
@@ -56,7 +56,7 @@ class EnvironmentTerminalReplayTests
     bool EnvironmentSceneReady() { return true; }
     bool TryReplayEnvironmentState(byte[] packet) { calls++; appliedStatus = packet[24]; return targetReady; }
     bool TrySpawnFoldingTable(Vector2 position) { calls++; return targetReady; }
-    bool TryReplayChestOpen(Vector2 position) { calls++; return targetReady; }
+    bool TryReplayChestOpen(int id) { calls++; return targetReady; }
     bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { calls++; appliedHp = hp; return targetReady; }
     bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     void HandlePressureDoorState(byte[] packet) {}

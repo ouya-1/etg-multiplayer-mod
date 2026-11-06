@@ -867,6 +867,8 @@ namespace EtgMultiplayer
 
         private void BeginClientFloorWait(FloorDescriptor floor)
         {
+            ClearChestRevival();
+            SetCoopChestMode(false);
             ClearHeroSacrifice();
             clientFloorWait = floor;
             clientFloorWaitWire = wireSessionId;

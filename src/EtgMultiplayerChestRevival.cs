@@ -1,0 +1,306 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo NativeCoopChestMode = AccessTools.Field(typeof(Chest), "m_IsCoopMode");
+        private static readonly MethodInfo NativeChestResurrection = AccessTools.Method(typeof(PlayerController), "ResurrectFromChest");
+        private static readonly MethodInfo NativeChestTransform = AccessTools.Method(typeof(Chest), "HandleCoopChestTransform");
+        private sealed class CoopChestTransform
+        {
+            public bool coop;
+            public IEnumerator routine;
+            public MonoBehaviour owner;
+        }
+        private readonly Dictionary<Chest, CoopChestTransform> coopChestTransforms = new Dictionary<Chest, CoopChestTransform>();
+        private bool coopChestMode;
+        private bool replayingCoopChestBreak;
+        private PlayerController chestRevivingPlayer;
+        private IEnumerator chestRevival;
+        private IEnumerator chestNativeRevival;
+
+        private int FindChestRevivalTarget(Vector2 origin)
+        {
+            int living = 0;
+            int selected = -1;
+            float nearest = float.MaxValue;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (!CoopSlotConnected(slot)) continue;
+                Peer remote;
+                if (slot != 0 && (!remotePlayers.TryGetValue(slot, out remote) || remote.floor != hostFloorCounter)) continue;
+                if (!GetCoopLife(slot).downed)
+                {
+                    living++;
+                    continue;
+                }
+                Vector2 position;
+                if (!TryCoopPosition(slot, out position)) continue;
+                float distance = (position - origin).sqrMagnitude;
+                if (distance >= nearest) continue;
+                nearest = distance;
+                selected = slot;
+            }
+            return living == 1 ? selected : -1;
+        }
+
+        private void UpdateCoopChestMode()
+        {
+            if (IsClient) return;
+            bool enabled = LocalVitalsReady() && !settlementPending && !settlementFinalized
+                && FindChestRevivalTarget(Vector2.zero) >= 0;
+            if (enabled == coopChestMode) return;
+            SetCoopChestMode(enabled);
+            coopLifeSendTimer = 0f;
+        }
+
+        private void SetCoopChestMode(bool enabled)
+        {
+            if (enabled == coopChestMode) return;
+            coopChestMode = enabled;
+            Chest.ToggleCoopChests(enabled);
+        }
+
+        public static bool CoopChestTogglePrefix(bool __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            return __0 == plugin.coopChestMode;
+        }
+
+        public static void CoopChestBrokenPrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.UpdateCoopChestMode();
+            if (__instance.pickedUp) return;
+            int id = EnvironmentId(EnvironmentMajor, __instance.majorBreakable);
+            EnvironmentState state;
+            if (!plugin.environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentMajor, position = __instance.transform.position };
+                plugin.environmentStates[id] = state;
+            }
+            state.chestRevival = plugin.coopChestMode;
+        }
+
+        public static void CoopChestInitializePrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.FreezeEnvironmentId(EnvironmentChest, __instance);
+            plugin.FreezeEnvironmentId(EnvironmentMajor, __instance.majorBreakable);
+            NativeCoopChestMode.SetValue(null, plugin.coopChestMode);
+        }
+
+        public static void CoopChestPlacementPostfix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.coopChestMode) return;
+            AccessTools.Method(typeof(Chest), "BecomeCoopChest").Invoke(__instance, null);
+        }
+
+        public static bool CoopChestTransformPrefix(Chest __instance, MethodBase __originalMethod)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            plugin.FreezeEnvironmentId(EnvironmentChest, __instance);
+            plugin.FreezeEnvironmentId(EnvironmentMajor, __instance.majorBreakable);
+            plugin.ChangeCoopChest(__instance, __originalMethod.Name == "BecomeCoopChest");
+            return false;
+        }
+
+        private CoopChestTransform ChangeCoopChest(Chest chest, bool coop)
+        {
+            CoopChestTransform transform;
+            bool applied = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest) == "coop_chest_open";
+            if (!coopChestTransforms.TryGetValue(chest, out transform))
+            {
+                transform = new CoopChestTransform { coop = applied, owner = GameManager.Instance.Dungeon };
+                coopChestTransforms[chest] = transform;
+            }
+            if (transform.coop == coop) return transform;
+            if (transform.routine != null)
+            {
+                transform.owner.StopCoroutine(transform.routine);
+                ((IDisposable)transform.routine).Dispose();
+            }
+            transform.coop = coop;
+            if (applied == coop) return transform;
+            IEnumerator native = (IEnumerator)NativeChestTransform.Invoke(chest, new object[] { !coop });
+            transform.routine = RunCoopChestTransform(transform, native);
+            transform.owner = GameManager.Instance.Dungeon;
+            transform.owner.StartCoroutine(transform.routine);
+            return transform;
+        }
+
+        private IEnumerator RunCoopChestTransform(CoopChestTransform transform, IEnumerator native)
+        {
+            try
+            {
+                while (native.MoveNext()) yield return native.Current;
+            }
+            finally
+            {
+                transform.routine = null;
+                IDisposable disposable = native as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
+        }
+
+        public static IEnumerable<CodeInstruction> CoopChestTranspiler(IEnumerable<CodeInstruction> instructions,
+            MethodBase __originalMethod)
+        {
+            MethodInfo gameType = AccessTools.PropertyGetter(typeof(GameManager), "CurrentGameType");
+            MethodInfo living = AccessTools.PropertyGetter(typeof(GameManager), "NumberOfLivingPlayers");
+            MethodInfo other = AccessTools.Method(typeof(GameManager), "GetOtherPlayer");
+            FieldInfo ghost = AccessTools.Field(typeof(PlayerController), "IsGhost");
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                string replacement = null;
+                if (instruction.Calls(gameType))
+                    replacement = __originalMethod.Name == "Initialize" ? "CoopChestInitializationGameType" : "CoopChestGameType";
+                else if (instruction.Calls(living)) replacement = "CoopChestLivingPlayers";
+                else if (instruction.Calls(other)) replacement = "CoopChestGlitchPartner";
+                else if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, ghost)) replacement = "CoopChestGlitchGhost";
+                if (replacement != null)
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), replacement);
+                }
+                yield return instruction;
+            }
+        }
+
+        public static GameManager.GameType CoopChestInitializationGameType(GameManager game)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted ? GameManager.GameType.COOP_2_PLAYER : game.CurrentGameType;
+        }
+
+        public static GameManager.GameType CoopChestGameType(GameManager game)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted
+                ? (plugin.IsClient ? plugin.replayingCoopChestBreak : plugin.coopChestMode)
+                    ? GameManager.GameType.COOP_2_PLAYER : GameManager.GameType.SINGLE_PLAYER
+                : game.CurrentGameType;
+        }
+
+        public static int CoopChestLivingPlayers(GameManager game)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted ? 1 : game.NumberOfLivingPlayers;
+        }
+
+        public static PlayerController CoopChestGlitchPartner(GameManager game, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted ? player : game.GetOtherPlayer(player);
+        }
+
+        public static bool CoopChestGlitchGhost(PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted ? plugin.coopChestMode : player.IsGhost;
+        }
+
+        public static bool CoopChestGivePrefix(Chest __instance, bool __0, ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            __result = plugin.RunChestExchange(__instance, __0);
+            return false;
+        }
+
+        private IEnumerator RunChestExchange(Chest chest, bool delay)
+        {
+            if (!IsClient)
+            {
+                Vector2 position = chest.sprite.WorldBottomCenter;
+                int target = FindChestRevivalTarget(position);
+                if (target >= 0)
+                {
+                    CoopLife life = GetCoopLife(target);
+                    life.anchor = position;
+                    CommitCoopRevival(target, life.deaths, -1, hostFloorCounter,
+                        delay ? CoopRevivalKind.Chest : CoopRevivalKind.ChestImmediate);
+                }
+            }
+            if (delay) yield return new WaitForSeconds(0.7f);
+            AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+            AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", chest.gameObject);
+        }
+
+        public static IEnumerable<CodeInstruction> ChestResurrectionTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo start = AccessTools.Method(typeof(MonoBehaviour), "StartCoroutine", new Type[] { typeof(IEnumerator) });
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                if (instruction.Calls(start))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "StartChestNativeRevival");
+                }
+                yield return instruction;
+            }
+        }
+
+        public static Coroutine StartChestNativeRevival(MonoBehaviour owner, IEnumerator routine)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.chestRevivingPlayer != owner) return owner.StartCoroutine(routine);
+            plugin.chestNativeRevival = routine;
+            return null;
+        }
+
+        private IEnumerator RunChestRevival(PlayerController player, Vector2 position, bool delay)
+        {
+            try
+            {
+                if (delay) yield return new WaitForSeconds(0.7f);
+                RecoverCoopPitFall(player);
+                RestoreCoopStatusLayer(player);
+                player.specRigidbody.enabled = true;
+                player.gameObject.SetActive(true);
+                player.sprite.renderer.enabled = true;
+                NativeChestResurrection.Invoke(player, new object[] { position });
+                while (chestNativeRevival.MoveNext()) yield return chestNativeRevival.Current;
+                chestRevival = null;
+                RestoreCoopPlayer(false);
+                localLifePhase = LifePhaseRecovering;
+                localRecoveryStart = Time.unscaledTime;
+                BeginRevivalTraversalTrace();
+                LogBoth("Chest native revival completed for slot " + mySlot);
+            }
+            finally
+            {
+                IDisposable native = chestNativeRevival as IDisposable;
+                if (native != null) native.Dispose();
+                chestNativeRevival = null;
+                chestRevivingPlayer = null;
+                chestRevival = null;
+                player.ClearDeadFlags();
+            }
+        }
+
+        private void ClearChestRevival()
+        {
+            if (chestRevival != null)
+            {
+                IEnumerator routine = chestRevival;
+                StopCoroutine(routine);
+                ((IDisposable)routine).Dispose();
+            }
+        }
+    }
+}

@@ -74,13 +74,14 @@ namespace EtgMultiplayer
         public static PlayerController CookieRevivalOtherPlayer(GameManager game, PlayerController player)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin != null && plugin.cookieRevivingPlayer == player ? player : game.GetOtherPlayer(player);
+            return plugin != null && (plugin.cookieRevivingPlayer == player || plugin.chestRevivingPlayer == player)
+                ? player : game.GetOtherPlayer(player);
         }
 
         public static void CookieRevivalPlayerUI(GameUIRoot ui, PlayerController player)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.cookieRevivingPlayer != player)
+            if (plugin == null || (plugin.cookieRevivingPlayer != player && plugin.chestRevivingPlayer != player))
             {
                 ui.ReenableCoopPlayerUI(player);
                 return;
