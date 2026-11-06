@@ -52,7 +52,7 @@ class Harness
     UnityEngine.Component FindEnvironmentObject(int id, byte kind, UnityEngine.Vector2 p, byte source) { return target; }
     void EnvironmentLogThrottled(string key, string text) { }
     void LogBoth(string text) { }
-    void PrepareKickableBreak(UnityEngine.Component component, UnityEngine.Vector2 position) { }
+    bool PrepareKickableBreak(UnityEngine.Component component, UnityEngine.Vector2 position) { return true; }
     // SOURCE_METHODS
     static int checks;
     static void Check(bool value, string name)
