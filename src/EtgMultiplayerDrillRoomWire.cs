@@ -7,7 +7,21 @@ namespace EtgMultiplayer
         Duplicate = 1,
         Fallback = 2,
         Expand = 3,
-        Shrink = 4
+        Shrink = 4,
+        ChestState = 5
+    }
+
+    [Flags]
+    public enum DrillChestFlags : byte
+    {
+        SourceParent = 1,
+        TargetParent = 2,
+        SourceRegistered = 4,
+        TargetRegistered = 8,
+        Locked = 16,
+        PreventFuse = 32,
+        Invulnerable = 64,
+        InTarget = 128
     }
 
     public struct DrillRoomEvent
@@ -15,12 +29,15 @@ namespace EtgMultiplayer
         public DrillRoomOperation Operation;
         public uint Sequence;
         public int SourceX, SourceY, TargetX, TargetY, Width, Height;
+        public int ChestId;
+        public float ChestX, ChestY, ChestZ;
+        public DrillChestFlags ChestFlags;
     }
 
     public static class DrillRoomWire
     {
         public const byte Message = 0xF8;
-        public const int Size = 36;
+        public const int Size = 52;
 
         public static byte[] Build(DrillRoomEvent value, byte revision)
         {
@@ -28,6 +45,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
             packet[4] = Message;
             packet[5] = (byte)value.Operation;
+            packet[6] = (byte)value.ChestFlags;
             packet[7] = revision;
             Array.Copy(BitConverter.GetBytes(value.Sequence), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(value.SourceX), 0, packet, 12, 4);
@@ -36,21 +54,29 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(value.TargetY), 0, packet, 24, 4);
             Array.Copy(BitConverter.GetBytes(value.Width), 0, packet, 28, 4);
             Array.Copy(BitConverter.GetBytes(value.Height), 0, packet, 32, 4);
+            Array.Copy(BitConverter.GetBytes(value.ChestId), 0, packet, 36, 4);
+            Array.Copy(BitConverter.GetBytes(value.ChestX), 0, packet, 40, 4);
+            Array.Copy(BitConverter.GetBytes(value.ChestY), 0, packet, 44, 4);
+            Array.Copy(BitConverter.GetBytes(value.ChestZ), 0, packet, 48, 4);
             return packet;
         }
 
         public static bool Valid(byte[] packet, byte revision)
         {
             if (packet == null || packet.Length != Size || packet[4] != Message
-                || packet[6] != 0 || packet[7] != revision
+                || (packet[6] & 3) == 3 || packet[7] != revision
                 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic) return false;
             DrillRoomEvent value = Read(packet);
-            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.Shrink
+            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ChestState
                 && value.Sequence != 0 && value.SourceX >= 0 && value.SourceY >= 0
                 && value.TargetX >= 0 && value.TargetY >= 0
                 && value.SourceX <= short.MaxValue && value.SourceY <= short.MaxValue
                 && value.TargetX <= short.MaxValue && value.TargetY <= short.MaxValue
-                && value.Width > 0 && value.Width <= 1024 && value.Height > 0 && value.Height <= 1024;
+                && value.Width > 0 && value.Width <= 1024 && value.Height > 0 && value.Height <= 1024
+                && value.ChestId > 0
+                && !float.IsNaN(value.ChestX) && !float.IsInfinity(value.ChestX)
+                && !float.IsNaN(value.ChestY) && !float.IsInfinity(value.ChestY)
+                && !float.IsNaN(value.ChestZ) && !float.IsInfinity(value.ChestZ);
         }
 
         public static DrillRoomEvent Read(byte[] packet)
@@ -59,7 +85,10 @@ namespace EtgMultiplayer
                 Operation = (DrillRoomOperation)packet[5], Sequence = BitConverter.ToUInt32(packet, 8),
                 SourceX = BitConverter.ToInt32(packet, 12), SourceY = BitConverter.ToInt32(packet, 16),
                 TargetX = BitConverter.ToInt32(packet, 20), TargetY = BitConverter.ToInt32(packet, 24),
-                Width = BitConverter.ToInt32(packet, 28), Height = BitConverter.ToInt32(packet, 32)
+                Width = BitConverter.ToInt32(packet, 28), Height = BitConverter.ToInt32(packet, 32),
+                ChestId = BitConverter.ToInt32(packet, 36), ChestFlags = (DrillChestFlags)packet[6],
+                ChestX = BitConverter.ToSingle(packet, 40), ChestY = BitConverter.ToSingle(packet, 44),
+                ChestZ = BitConverter.ToSingle(packet, 48)
             };
         }
     }

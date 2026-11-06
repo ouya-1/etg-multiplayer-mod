@@ -6,6 +6,7 @@ using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using Pathfinding;
+using UnityEngine;
 
 namespace EtgMultiplayer
 {
@@ -14,7 +15,12 @@ namespace EtgMultiplayer
         private sealed class DrillTransitionContext
         {
             public PaydayDrillItem Item;
-            public RoomHandler Source;
+            public RoomHandler Source, Target;
+            public Chest Chest;
+            public int ChestId;
+            public Transform OriginalChestParent;
+            public readonly List<Transform> MovedObjects = new List<Transform>();
+            public DrillRoomEvent? LastChestState;
             public DrillRoomOperation Operation;
         }
 
@@ -37,7 +43,12 @@ namespace EtgMultiplayer
             {
                 DrillTransitionContext previous = plugin.activeDrillTransition;
                 plugin.activeDrillTransition = context;
-                try { return inner.MoveNext(); }
+                try
+                {
+                    bool moved = inner.MoveNext();
+                    if (context.Target != null) plugin.PublishDrillRoomEvent(DrillRoomOperation.ChestState, context);
+                    return moved;
+                }
                 finally { plugin.activeDrillTransition = previous; }
             }
 
@@ -51,10 +62,12 @@ namespace EtgMultiplayer
 
         private static readonly MethodInfo DrillExpandRoom = AccessTools.Method(typeof(PaydayDrillItem), "ExpandRoom");
         private static readonly MethodInfo DrillShrinkRoom = AccessTools.Method(typeof(PaydayDrillItem), "ShrinkRoom");
+        private static readonly MethodInfo DrillMoveObject = AccessTools.Method(typeof(PaydayDrillItem), "MoveObjectBetweenRooms");
         private DrillTransitionContext activeDrillTransition;
         private readonly Dictionary<RoomHandler, DrillTransitionContext> drillHostRooms =
             new Dictionary<RoomHandler, DrillTransitionContext>();
-        private readonly Dictionary<int, RoomHandler> drillClientRooms = new Dictionary<int, RoomHandler>();
+        private readonly Dictionary<int, DrillTransitionContext> drillClientRooms =
+            new Dictionary<int, DrillTransitionContext>();
         private readonly SortedDictionary<uint, DrillRoomEvent> pendingDrillRoomEvents =
             new SortedDictionary<uint, DrillRoomEvent>();
         private DrillRoomEvent? drillReplayCreation;
@@ -77,13 +90,14 @@ namespace EtgMultiplayer
             harmony.Patch(DrillShrinkRoom, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillRoomShapePostfix"));
         }
 
-        public static void DrillTransitionPostfix(PaydayDrillItem __instance, RoomHandler __0,
+        public static void DrillTransitionPostfix(PaydayDrillItem __instance, RoomHandler __0, Chest __1,
             MethodBase __originalMethod, ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             DrillTransitionContext context = new DrillTransitionContext {
-                Item = __instance, Source = __0,
+                Item = __instance, Source = __0, Chest = __1,
+                ChestId = EnvironmentId(EnvironmentChest, __1), OriginalChestParent = __1.transform.parent,
                 Operation = __originalMethod.Name == "HandleSeamlessTransitionToCombatRoom"
                     ? DrillRoomOperation.Duplicate : DrillRoomOperation.Fallback
             };
@@ -95,8 +109,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             DrillTransitionContext context = plugin == null ? null : plugin.activeDrillTransition;
             if (context == null) return;
+            context.Target = __result;
             plugin.drillHostRooms[__result] = context;
-            plugin.PublishDrillRoomEvent(context.Operation, context.Source, __result);
+            plugin.PublishDrillRoomEvent(context.Operation, context);
         }
 
         public static void DrillRoomShapePostfix(PaydayDrillItem __instance, RoomHandler __0, MethodBase __originalMethod)
@@ -106,17 +121,39 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient
                 || !plugin.drillHostRooms.TryGetValue(__0, out context) || context.Item != __instance) return;
             plugin.PublishDrillRoomEvent(__originalMethod.Name == "ExpandRoom"
-                ? DrillRoomOperation.Expand : DrillRoomOperation.Shrink, context.Source, __0);
+                ? DrillRoomOperation.Expand : DrillRoomOperation.Shrink, context);
         }
 
-        private void PublishDrillRoomEvent(DrillRoomOperation operation, RoomHandler source, RoomHandler target)
+        private void PublishDrillRoomEvent(DrillRoomOperation operation, DrillTransitionContext context)
         {
-            BroadcastWorldPacket(DrillRoomWire.Build(new DrillRoomEvent {
-                Operation = operation, Sequence = ++drillRoomSentSequence,
+            RoomHandler source = context.Source, target = context.Target;
+            Chest chest = context.Chest;
+            Vector3 position = chest.transform.position;
+            DrillChestFlags flags = chest.transform.parent == source.hierarchyParent ? DrillChestFlags.SourceParent
+                : chest.transform.parent == target.hierarchyParent ? DrillChestFlags.TargetParent : 0;
+            if (source.IsRegistered(chest)) flags |= DrillChestFlags.SourceRegistered;
+            if (target.IsRegistered(chest)) flags |= DrillChestFlags.TargetRegistered;
+            if (chest.IsLocked) flags |= DrillChestFlags.Locked;
+            if (chest.PreventFuse) flags |= DrillChestFlags.PreventFuse;
+            if (chest.majorBreakable.TemporarilyInvulnerable) flags |= DrillChestFlags.Invulnerable;
+            if (position.GetAbsoluteRoom() == target) flags |= DrillChestFlags.InTarget;
+            DrillRoomEvent value = new DrillRoomEvent {
+                Operation = operation,
                 SourceX = source.area.basePosition.x, SourceY = source.area.basePosition.y,
                 TargetX = target.area.basePosition.x, TargetY = target.area.basePosition.y,
-                Width = target.area.dimensions.x, Height = target.area.dimensions.y
-            }, ProtocolRevision));
+                Width = target.area.dimensions.x, Height = target.area.dimensions.y,
+                ChestId = context.ChestId, ChestX = position.x, ChestY = position.y, ChestZ = position.z,
+                ChestFlags = flags
+            };
+            if (operation == DrillRoomOperation.ChestState && context.LastChestState.HasValue)
+            {
+                DrillRoomEvent previous = context.LastChestState.Value;
+                if (previous.ChestX == value.ChestX && previous.ChestY == value.ChestY
+                    && previous.ChestZ == value.ChestZ && previous.ChestFlags == value.ChestFlags) return;
+            }
+            value.Sequence = ++drillRoomSentSequence;
+            context.LastChestState = value;
+            BroadcastWorldPacket(DrillRoomWire.Build(value, ProtocolRevision));
         }
 
         public static IEnumerable<CodeInstruction> DrillRuntimeRoomTranspiler(
@@ -180,6 +217,7 @@ namespace EtgMultiplayer
             PaydayDrillItem drill = (PaydayDrillItem)PickupObjectDatabase.GetById(625);
             int key = NetworkRoomKey(new IntVector2(value.TargetX, value.TargetY));
             RoomHandler target;
+            DrillTransitionContext context;
             if (value.Operation == DrillRoomOperation.Duplicate || value.Operation == DrillRoomOperation.Fallback)
             {
                 RoomHandler source = null;
@@ -190,6 +228,14 @@ namespace EtgMultiplayer
                         break;
                     }
                 if (source == null) return;
+                Chest chest = null;
+                foreach (Chest candidate in StaticReferenceManager.AllChests)
+                    if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == value.ChestId)
+                    {
+                        chest = candidate;
+                        break;
+                    }
+                if (chest == null) return;
                 drillReplayCreation = value;
                 try
                 {
@@ -201,14 +247,74 @@ namespace EtgMultiplayer
                 finally { drillReplayCreation = null; }
                 target.CompletelyPreventLeaving = true;
                 Pathfinder.Instance.InitializeRegion(dungeon.data, target.area.basePosition, target.area.dimensions);
-                drillClientRooms[key] = target;
+                context = new DrillTransitionContext {
+                    Item = drill, Source = source, Target = target, Chest = chest, ChestId = value.ChestId,
+                    OriginalChestParent = chest.transform.parent, Operation = value.Operation
+                };
+                if (value.Operation == DrillRoomOperation.Duplicate)
+                    foreach (string name in (string[])AccessTools.Field(typeof(PaydayDrillItem), "c_rewardRoomObjects").GetValue(drill))
+                    {
+                        Transform movedObject = source.hierarchyParent.Find(name);
+                        if (movedObject != null) context.MovedObjects.Add(movedObject);
+                    }
+                drillClientRooms[key] = context;
             }
             else
             {
-                if (!drillClientRooms.TryGetValue(key, out target)) return;
-                (value.Operation == DrillRoomOperation.Expand ? DrillExpandRoom : DrillShrinkRoom)
-                    .Invoke(drill, new object[] { target });
+                if (!drillClientRooms.TryGetValue(key, out context)) return;
+                target = context.Target;
+                if (value.Operation == DrillRoomOperation.Expand || value.Operation == DrillRoomOperation.Shrink)
+                    (value.Operation == DrillRoomOperation.Expand ? DrillExpandRoom : DrillShrinkRoom)
+                        .Invoke(drill, new object[] { target });
             }
+            Chest sourceChest = context.Chest;
+            DrillChestFlags flags = value.ChestFlags;
+            bool inTarget = (flags & DrillChestFlags.InTarget) != 0;
+            bool wasInTarget = context.LastChestState.HasValue
+                && (context.LastChestState.Value.ChestFlags & DrillChestFlags.InTarget) != 0;
+            if (inTarget != wasInTarget)
+                foreach (Transform movedObject in context.MovedObjects)
+                    DrillMoveObject.Invoke(drill, new object[] { movedObject,
+                        inTarget ? context.Source : target, inTarget ? target : context.Source });
+            Transform parent = (flags & DrillChestFlags.SourceParent) != 0 ? context.Source.hierarchyParent
+                : (flags & DrillChestFlags.TargetParent) != 0 ? target.hierarchyParent : context.OriginalChestParent;
+            Vector3 position = new Vector3(value.ChestX, value.ChestY, value.ChestZ);
+            bool moved = sourceChest.transform.position != position || sourceChest.transform.parent != parent;
+            sourceChest.transform.position = position;
+            sourceChest.transform.parent = parent;
+            bool sourceRegistered = (flags & DrillChestFlags.SourceRegistered) != 0;
+            if (context.Source.IsRegistered(sourceChest) != sourceRegistered)
+            {
+                if (sourceRegistered) context.Source.RegisterInteractable(sourceChest);
+                else context.Source.DeregisterInteractable(sourceChest);
+            }
+            bool targetRegistered = (flags & DrillChestFlags.TargetRegistered) != 0;
+            if (target.IsRegistered(sourceChest) != targetRegistered)
+            {
+                if (targetRegistered) target.RegisterInteractable(sourceChest);
+                else target.DeregisterInteractable(sourceChest);
+            }
+            bool preventFuse = (flags & DrillChestFlags.PreventFuse) != 0;
+            if (preventFuse && !sourceChest.PreventFuse) sourceChest.ForceKillFuse();
+            sourceChest.PreventFuse = preventFuse;
+            sourceChest.majorBreakable.TemporarilyInvulnerable = (flags & DrillChestFlags.Invulnerable) != 0;
+            bool locked = (flags & DrillChestFlags.Locked) != 0;
+            if (sourceChest.IsLocked != locked)
+            {
+                if (locked) sourceChest.IsLocked = true;
+                else sourceChest.ForceUnlock();
+            }
+            if (moved)
+            {
+                if (sourceChest.specRigidbody != null)
+                {
+                    sourceChest.specRigidbody.Reinitialize();
+                    if (inTarget && !wasInTarget)
+                        PathBlocker.BlockRigidbody(sourceChest.specRigidbody, false);
+                }
+                if (sourceChest.sprite != null) sourceChest.sprite.UpdateZDepth();
+            }
+            context.LastChestState = value;
             pendingDrillRoomEvents.Remove(value.Sequence);
             drillRoomAppliedSequence = value.Sequence;
         }
