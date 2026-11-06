@@ -761,6 +761,10 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(heal, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemHealPrefix")));
+                harmony.Patch(AccessTools.Method(typeof(HealPlayerItem), "CanBeUsed"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FriendshipCookieCanBeUsed"));
+                harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), "CoopResurrectInternal")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CookieRevivalTranspiler"));
                 installed++;
             }
             // Profile 7 (teleport/escape).  This one *replaces* the local call on a client: the native
@@ -975,6 +979,13 @@ namespace EtgMultiplayer
         public static bool ActiveItemHealPrefix(HealPlayerItem __instance, PlayerController user)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && __instance.PickupObjectId == 412
+                && user == GameManager.Instance.PrimaryPlayer)
+            {
+                if (plugin.IsClient) plugin.SubmitActiveProfile(__instance, ActiveProfileRevive, user.CenterPosition);
+                else plugin.ExecuteCookieRevival(user.CenterPosition, 0);
+                return false;
+            }
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner != null && owner == user && plugin.IsManagedActiveProfile(__instance, ActiveProfileHeal))
             {
@@ -1139,6 +1150,7 @@ namespace EtgMultiplayer
         // The managed profile set of this slice, resolved from the live item itself (never a name).
         private bool IsManagedActiveProfile(PlayerItem item, byte profile)
         {
+            if (profile == ActiveProfileRevive) return item is HealPlayerItem && item.PickupObjectId == 412;
             if (profile == ActiveProfileStrike || profile == ActiveProfileGoopCircle)
             {
                 TargetedAttackPlayerItem targeted = item as TargetedAttackPlayerItem;
@@ -2028,7 +2040,7 @@ namespace EtgMultiplayer
             // else here is a body-centred report and only the slack of the replicated pose is allowed.
             if (profile == ActiveProfileShield || profile == ActiveProfileHeal
                 || profile == ActiveProfileEscape || profile == ActiveProfileSummon
-                || profile == ActiveProfileCorpseBlast)
+                || profile == ActiveProfileCorpseBlast || profile == ActiveProfileRevive)
                 return ActiveItemNoReachCheck;
             return 2f;
         }
@@ -2311,6 +2323,11 @@ namespace EtgMultiplayer
             Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, out bool applied)
         {
             applied = true;
+            if (profile == ActiveProfileRevive)
+            {
+                applied = ExecuteCookieRevival(origin, slot);
+                return origin;
+            }
             // R11（计划 14.1）：这一整段就是"权威端替 slot 跑了一次激活"。同步产生的原生伤害
             // （爆炸、打击、护盾/补射……）因此有**显式因果**：`BeforeEnemyDamage` 先看这里，
             // 再退回那条"最近 4 秒谁按过 Blank"的窗口启发式。try/finally 保证异常路径也复位，
