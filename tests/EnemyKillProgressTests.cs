@@ -22,6 +22,30 @@ public enum TrackedStats
     TIMES_CLEARED_BELLY = 77, TIMES_CLEARED_PHOBOS = 78, KEYBULLETMEN_KILLED = 80
 }
 
+public enum GungeonFlags { ACHIEVEMENT_GUNGAME_COMPLETE = 300006, BOSSKILLED_OLDKING = 10180 }
+public enum Achievement { COMPLETE_GAME_WITH_ENCHANTED_GUN = 10 }
+public class PlayerController
+{
+    public bool CharacterUsesRandomGuns, downed;
+}
+public class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public PlayerController PrimaryPlayer = new PlayerController();
+    public PlatformInterface platformInterface = new PlatformInterface();
+}
+public class PlatformInterface
+{
+    public readonly List<Achievement> achievements = new List<Achievement>();
+    public readonly List<float> forgeCountsAtUnlock = new List<float>();
+    public void AchievementUnlock(Achievement achievement, int playerIndex = 0)
+    {
+        GameStatsManager.Instance.flags.Add(GungeonFlags.ACHIEVEMENT_GUNGAME_COMPLETE);
+        achievements.Add(achievement);
+        forgeCountsAtUnlock.Add(GameStatsManager.Instance.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE));
+    }
+}
+
 public class GameStats
 {
     public readonly Dictionary<TrackedStats, float> values = new Dictionary<TrackedStats, float>();
@@ -51,6 +75,7 @@ public class GameStatsManager
     public GameStats session = new GameStats();
     public int subsequentCalls;
     public readonly List<float> sourceValues = new List<float>();
+    public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void RegisterStatChange(TrackedStats stat, float value)
     {
@@ -88,6 +113,8 @@ public class FakeFloor
         manager.RegisterStatChange(stat, 1f);
         clears++;
         subsequentEffects++;
+        if (stat == TrackedStats.TIMES_CLEARED_FORGE && GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
+            GameManager.Instance.platformInterface.AchievementUnlock(Achievement.COMPLETE_GAME_WITH_ENCHANTED_GUN);
     }
 }
 
@@ -156,7 +183,11 @@ namespace EtgMultiplayer
             valuesAtSend.Add(GameStatsManager.Instance.session.GetStatValue(TrackedStats.ENEMIES_KILLED));
             callbacksAtSend.Add(GameStatsManager.Instance.subsequentCalls);
         }
-        public void Activate(GameStatsManager manager) { Instance = this; GameStatsManager.Instance = manager; }
+        public void Activate(GameStatsManager manager)
+        {
+            Instance = this; GameStatsManager.Instance = manager;
+            GameManager.Instance.platformInterface = new PlatformInterface();
+        }
         public void Client(uint binding) { IsClient = true; localOriginBinding = binding; }
         public void Started(bool started) { sessionStarted = started; }
         public void AddPeer(int handle, int slot, uint binding, float silence, bool connected)
@@ -372,7 +403,7 @@ internal static class EnemyKillProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
             "dedicated-event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 184, "candidate-protocol-is-184");
+        Check(WireProtocol.Revision == 194, "candidate-protocol-is-194");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -466,6 +497,86 @@ internal static class EnemyKillProgressTests
         keyHostStats.session.AddStats(savedKey);
         Check(keyHost.sent.Count == 0 && keyHostStats.session.GetStatValue(TrackedStats.KEYBULLETMEN_KILLED) == 10f,
             "historical-key-stat-merge-is-not-new-reward-event");
+        byte[] oldGunGame = EtgMultiplayerPlugin.Event(1u, 801u, TrackedStats.TIMES_CLEARED_FORGE);
+        oldGunGame[7] = 184;
+        Check(!EtgMultiplayerPlugin.Valid(oldGunGame), "parent-revision-cannot-silently-drop-personal-gungame-consumer");
+        foreach (bool hostBlessed in new[] { false, true })
+        {
+            foreach (bool clientBlessed in new[] { false, true })
+            {
+                UnityEngine.Time.unscaledTime = 0f;
+                GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = hostBlessed;
+                GameManager.Instance.PrimaryPlayer.downed = false;
+                EtgMultiplayerPlugin gunHost = new EtgMultiplayerPlugin(); GameStatsManager gunHostStats = new GameStatsManager();
+                gunHost.Activate(gunHostStats); gunHost.AddPeer(1, 1, 801u, 0f, true);
+                FakeFloor forge = new FakeFloor { stat = TrackedStats.TIMES_CLEARED_FORGE }; forge.Clear(gunHostStats);
+                string context = hostBlessed + "-" + clientBlessed;
+                Check(gunHost.sent.Count == 1 && gunHostStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE) == 1f
+                    && GameManager.Instance.platformInterface.achievements.Count == (hostBlessed ? 1 : 0),
+                    "real-forge-stat-event-is-independent-of-host-blessing-" + context);
+                byte[] completion = gunHost.sent[0];
+                EtgMultiplayerPlugin gunClient = new EtgMultiplayerPlugin(); GameStatsManager ownStats = new GameStatsManager();
+                ownStats.session.values[TrackedStats.TIMES_CLEARED_FORGE] = 37f;
+                ownStats.flags.Add(GungeonFlags.BOSSKILLED_OLDKING);
+                gunClient.Client(801u); gunClient.Activate(ownStats);
+                GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = clientBlessed;
+                GameManager.Instance.PrimaryPlayer.downed = true;
+                gunClient.Receive(completion);
+                Check(ownStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE) == 38f
+                    && ownStats.flags.Contains(GungeonFlags.BOSSKILLED_OLDKING)
+                    && ownStats.flags.Contains(GungeonFlags.ACHIEVEMENT_GUNGAME_COMPLETE) == clientBlessed,
+                    "personal-gungame-uses-own-blessing-not-host-and-keeps-own-history-" + context);
+                Check(GameManager.Instance.platformInterface.achievements.SequenceEqual(clientBlessed
+                        ? new[] { Achievement.COMPLETE_GAME_WITH_ENCHANTED_GUN } : new Achievement[0])
+                    && GameManager.Instance.platformInterface.forgeCountsAtUnlock.SequenceEqual(clientBlessed ? new[] { 38f } : new float[0]),
+                    "personal-forge-stat-write-precedes-original-achievement-api-" + context);
+                Check(gunClient.sent.Count == 1 && EtgMultiplayerPlugin.Valid(gunClient.sent[0]) && gunClient.sent[0][4] == 0xE8,
+                    "personal-gungame-keeps-original-event-ack-" + context);
+                gunClient.Receive(completion); gunClient.Floor(2); gunClient.Receive(completion);
+                Check(ownStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE) == 38f
+                    && GameManager.Instance.platformInterface.achievements.Count == (clientBlessed ? 1 : 0) && gunClient.sent.Count == 3,
+                    "duplicate-and-floor-change-do-not-repeat-gungame-platform-side-effect-" + context);
+                gunClient.Client(999u); gunClient.ClearSent(); gunClient.Receive(completion);
+                Check(ownStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE) == 38f && gunClient.sent.Count == 0,
+                    "rebound-account-does-not-consume-old-personal-forge-event-" + context);
+                gunHost.Activate(gunHostStats); gunHost.AddPeer(2, 2, 802u, 0f, true); gunHost.ClearSent();
+                UnityEngine.Time.unscaledTime = 0.36f; gunHost.Tick();
+                Check(gunHost.sent.Count == 1 && gunHost.destinations.All(target => target.id == 1),
+                    "late-joiner-does-not-receive-old-personal-gungame-eligibility-" + context);
+                gunHost.Ack(EtgMultiplayerPlugin.AckPacket(1u), 1, 801u);
+                Check(gunHost.Pending() == 0 && gunHostStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE) == 1f,
+                    "personal-gungame-ack-retires-original-stat-delivery-" + context);
+            }
+        }
+        foreach (TrackedStats stat in new[] { TrackedStats.ENEMIES_KILLED, TrackedStats.TIMES_CLEARED_CASTLE, TrackedStats.KEYBULLETMEN_KILLED })
+        {
+            EtgMultiplayerPlugin otherClient = new EtgMultiplayerPlugin(); GameStatsManager otherStats = new GameStatsManager();
+            otherClient.Client(901u); otherClient.Activate(otherStats); GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = true;
+            otherClient.Receive(EtgMultiplayerPlugin.Event(1u, 901u, stat));
+            Check(otherStats.session.GetStatValue(stat) == 1f && GameManager.Instance.platformInterface.achievements.Count == 0,
+                "other-valid-stat-does-not-invent-gungame-completion-" + stat);
+        }
+        EtgMultiplayerPlugin oldClient = new EtgMultiplayerPlugin(); GameStatsManager oldStats = new GameStatsManager();
+        oldStats.flags.Add(GungeonFlags.ACHIEVEMENT_GUNGAME_COMPLETE);
+        oldClient.Client(1001u); oldClient.Activate(oldStats); GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = true;
+        oldClient.Receive(EtgMultiplayerPlugin.Event(1u, 1001u, TrackedStats.TIMES_CLEARED_FORGE));
+        Check(oldStats.flags.Contains(GungeonFlags.ACHIEVEMENT_GUNGAME_COMPLETE) && GameManager.Instance.platformInterface.achievements.Count == 1,
+            "own-old-gungame-flag-does-not-suppress-new-original-achievement-call");
+        foreach (bool blessed in new[] { false, true })
+        {
+            EtgMultiplayerPlugin offline = new EtgMultiplayerPlugin(); GameStatsManager offlineStats = new GameStatsManager();
+            offline.Activate(offlineStats); offline.Started(false); GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = blessed;
+            new FakeFloor { stat = TrackedStats.TIMES_CLEARED_FORGE }.Clear(offlineStats);
+            Check(offlineStats.session.GetStatValue(TrackedStats.TIMES_CLEARED_FORGE) == 1f && offline.sent.Count == 0
+                && GameManager.Instance.platformInterface.achievements.Count == (blessed ? 1 : 0),
+                "offline-forge-keeps-original-personal-gungame-path-" + blessed);
+        }
+        EtgMultiplayerPlugin nonordinaryHost = new EtgMultiplayerPlugin(); GameStatsManager nonordinaryStats = new GameStatsManager();
+        nonordinaryHost.Activate(nonordinaryStats); GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns = true;
+        new FakeFloor { stat = TrackedStats.TIMES_CLEARED_FORGE, ordinary = false }.Clear(nonordinaryStats);
+        Check(nonordinaryHost.sent.Count == 0 && nonordinaryStats.session.increments == 0
+            && GameManager.Instance.platformInterface.achievements.Count == 0,
+            "nonordinary-forge-model-keeps-original-no-stat-and-no-gungame");
         Console.WriteLine("ENEMY_KILL_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

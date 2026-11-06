@@ -105,7 +105,10 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             if (!appliedEnemyKillProgress.Contains(eventId))
             {
-                GameStatsManager.Instance.RegisterStatChange((TrackedStats)BitConverter.ToInt32(packet, 16), 1f);
+                TrackedStats stat = (TrackedStats)BitConverter.ToInt32(packet, 16);
+                GameStatsManager.Instance.RegisterStatChange(stat, 1f);
+                if (stat == TrackedStats.TIMES_CLEARED_FORGE && GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
+                    GameManager.Instance.platformInterface.AchievementUnlock(Achievement.COMPLETE_GAME_WITH_ENCHANTED_GUN);
                 appliedEnemyKillProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];
