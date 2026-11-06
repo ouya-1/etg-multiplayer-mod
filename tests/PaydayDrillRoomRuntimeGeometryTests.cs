@@ -54,6 +54,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             HostParticipants();
             ParticipantDistance();
             ClientParticipantTargeting();
+            ClientCanBeUsedCompletion();
             ParticipantWrappers();
             OwnedRequestedDrill();
             ParticipantCoroutineScope();
@@ -1351,6 +1352,46 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "client participant/floor-clear paths never run native DoEffect or combat waves");
     }
 
+    private static void ClientCanBeUsedCompletion()
+    {
+        Guid localId = Guid.NewGuid();
+        EtgMultiplayerPlugin plugin = NewClient();
+        plugin.mySlot = 2;
+        plugin.participantId = localId;
+        Dungeon dungeon = GameManager.Instance.Dungeon;
+        RoomHandler source = AddRoom(dungeon.data, 100, 80, 10, 8);
+        Chest chest = NewChest(181, new Vector3(103, 83, 0, source), source.hierarchyParent);
+        PlayerController local = GameManager.Instance.PrimaryPlayer;
+        local.CurrentRoom = source;
+        source.NearestInteractable = chest;
+
+        Send(plugin, Event(DrillRoomOperation.Duplicate, 1, 100, 80, 130, 90, 10, 8,
+            181, 103, 83, 0, DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered));
+        Tick(plugin);
+        bool canUse = true;
+        EtgMultiplayerPlugin.DrillCanBeUsedPostfix(local, ref canUse);
+        Check(!canUse, "client initial creation without a return keeps the same source busy");
+
+        Send(plugin, ParticipantEvent(DrillRoomOperation.ParticipantEnter, 2,
+            100, 80, 130, 90, 181, 2, localId, 133, 93));
+        Tick(plugin);
+        Send(plugin, Event(DrillRoomOperation.ChestState, 3, 100, 80, 130, 90, 10, 8,
+            181, 133, 93, 0, DrillChestFlags.TargetParent | DrillChestFlags.TargetRegistered
+                | DrillChestFlags.InTarget));
+        Tick(plugin);
+        canUse = true;
+        EtgMultiplayerPlugin.DrillCanBeUsedPostfix(local, ref canUse);
+        Check(!canUse, "client real enter without a return still refuses the same source");
+
+        Send(plugin, Event(DrillRoomOperation.ChestState, 4, 100, 80, 130, 90, 10, 8,
+            181, 103, 83, 0, DrillChestFlags.SourceParent | DrillChestFlags.SourceRegistered));
+        Tick(plugin);
+        canUse = true;
+        EtgMultiplayerPlugin.DrillCanBeUsedPostfix(local, ref canUse);
+        Check(canUse && Convert.ToBoolean(Read(ClientContext(plugin, 130, 90), "Completed")),
+            "client returned source chest marks the drill completed and releases the normal chest");
+    }
+
     private static void ParticipantWrappers()
     {
         EtgMultiplayerPlugin plugin = NewPlugin(false);
@@ -1625,7 +1666,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         Check(Count(participants, "DrillCanBeUsedPostfix") == 1
             && Count(participants, "if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;") == 1
             && Count(drill, "OriginalChestPosition = __1.transform.position;") == 1
-            && Count(drill, "context.Completed = true;") == 1,
+            && Count(drill, "context.Completed = true;") == 2,
             "[source-text] same-source/enter-downed/original-chest completion guards bind the real context");
         Check(Count(drill, "transition.context.Detached = true;") == 1
             && Count(drill, "if (!transition.OwnsItem) continue;") == 1,
