@@ -2905,11 +2905,11 @@ public sealed partial class RealPlayProbe
                 CaptureProbeScreenshot(file);
                 Log("ROSTER-LUTE-SHOT role=" + role + " file=" + file + " tc=" + EnemyRosterClock());
             }
+            // 标签按**本端角色**打，不写死：轮换窗口里这一端是观察端，写 `host` 会误导。
+            string side = (luteClientMode && role != "B") ? "host-observer" : "host";
             string seen;
             if (luteLogged.TryGetValue(side, out seen) && seen == state) return;
             luteLogged[side] = state;
-            // 标签按**本端角色**打，不写死：轮换窗口里这一端是观察端，写 `host` 会误导。
-            string side = (luteClientMode && role != "B") ? "host-observer" : "host";
             Log("ROSTER-LUTE-VFX who=" + side + " idx=" + index + " state=" + state
                 + " dogAt=" + dogAt.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
                 + dogAt.y.ToString("0.00", CultureInfo.InvariantCulture)
@@ -2948,7 +2948,8 @@ public sealed partial class RealPlayProbe
         string cseen;
         if (luteLogged.TryGetValue("client", out cseen) && cseen == cstate) return;
         luteLogged["client"] = cstate;
-        Log("ROSTER-LUTE-VFX who=client role=" + role + " state=" + cstate
+        // 走代理这一侧既可能是客机、也可能是轮换窗口里的主机，按 role 打标签。
+        Log("ROSTER-LUTE-VFX who=observer role=" + role + " state=" + cstate
             + " proxies=" + count + " tc=" + EnemyRosterClock());
     }
 

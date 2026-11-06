@@ -130,6 +130,40 @@ R2 要的是「同伴根生灭…不残留标」。前两窗把扳机在 75% 松
 产品在源消失后把代理整个退役了（`companionProxies` 空了，采样函数直接返回，
 连 `down` 都不再打）。两端都没有残留。
 
+## 三·补·4、`lute448-r7`：主客轮换的第一半（客机持琴）
+
+`luteclient` 让客机持 506 + Dog，主机读产品代理。客机自身读数：
+
+```
+53.22  ROSTER-LUTE-BEGIN idx=-1 guid=client dog=Dog(Clone) gun=506 name=Lute_Gun
+       isLute=1 companionOwner=1
+53.30  ROSTER-LUTE-MOVE dogAt=175.63,20.69 vfxAt=176.31,22.34 dy=1.66
+53.31  ROSTER-LUTE-SHOT role=B file=...\B
+oster-lutefx-B-tc377675250.png
+53.31  ROSTER-LUTE-VFX state=up firing=1
+```
+
+客机真的持了 Dog 与 506，`companionOwner=1`（原生 `m_owner` 就是本端主玩家），
+标如实出现，并截到了图。截图里能看到 Dog 身边那一团绿色增益标。
+
+主机侧这一窗没有读数：采样条件写的是 `if (luteMode)`，而轮换窗口只开 `luteclient`。
+已改成 `luteMode || luteClientMode`，`r8` 补这一半。
+
+## 三·补·5、`lute448-r8`：轮换的另一半（主机观察）+ 两端各一张画面
+
+补上 `luteMode || luteClientMode` 之后，主机这一端也读到了产品为客机那具 Dog 建的代理：
+
+```
+主机 A  64.73  state=down  proxies=1  tc=378100765
+        64.79  state=up    proxies=1  tc=378100828  + ROSTER-LUTE-SHOT vfx-A-tc378100812.png
+客机 B         state=up              tc=378100765  + ROSTER-LUTE-SHOT vfx-B-tc378100765.png
+```
+
+两端的 `state=up` 落在**同一个 tc**（`378100765`），各自都截到了图。
+
+**画面**：两张截图里都能看到 Dog 头顶那一枚绿色 `VFX_Buff_Status` 标，位置都在角色正上方
+——一侧是客机本地那一具，另一侧是主机上的产品代理，看起来是同一个东西。
+
 ## 四、本轮没覆盖的
 
 - **主客轮换持有者**（R1 括号里那句）：本窗只有主机持琴，客机没有开火。
