@@ -1,13 +1,13 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-06。refs #559、#554、#504、#505、#534、#121、#332。本轮只做B07普通BossRush，A38/C45既有候选与缺证保留，D尚未完成。origin/main基线`cb449b38`；从该基线新建自有`fix/559-personal-bossrush-completion`，只快进已审自有PR557主题`0841cd58`。父[draft PR557](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/557)仍open/unmerged；本票child draft尚未创建，不合并父PR。10:57现场main已由他人推进`a3cf855f`、比origin/main领先一提交，本票不处置或冒称二者一致。
+更新：2026-11-06。refs #559、#554、#504、#505、#534、#121、#332。本轮只做B07普通BossRush，A38/C45既有候选与缺证保留，D尚未完成。origin/main基线`cb449b38`；从该基线新建自有`fix/559-personal-bossrush-completion`，只快进已审自有PR557主题`0841cd58`。[child draft PR563](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/563)与父PR557均open/unmerged，不合并父PR。10:57main他人`a3cf855f`曾领先origin/main一条；11:10:36主题push后fetch核两者已同该提交，本票未代推main。
 
 ## 结论与范围
 
 - 完整44行先行矩阵与四组归属词在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)正文。每行先核存在性再裁归属，六Past与Cultist到达/完成分列；矩阵不是功能完成率。
 - 保现有BossRush目的地、Rainbow个人八选一、Challenge房组与Clone候选，不因旧115失败禁整个模式。现役END_TIMES Ark降级团队胜利，不能把可描述fs场景当正常过去已进入；不造新禁用UI。
 - 本票只原普通BossRush两旗`SHERPA_BOSSRUSH_COMPLETE=30022`、`BOSSKILLED_BOSSRUSH=19700`。两项均推荐**全队共享 / 回写各自存档 / 支持 / 对象不适用**：共享本次真正终点，不复制主机历史；不按客机模式、角色、存活、领奖重新计算。
-- #534/PR536为入口个人菜单，#504/PR530为22普通Boss旗、#505/PR532为本人三角色条件、#554/PR557为Rainbow57503；原候选与结果不重跑。B07去向#559、S1仅STATIC 1/4；B08 Super两旗/10meta、Challenge Forge副作用、Blessing/Turbo后续逐项裁定。#554原44行分类不倒改为本票通过数。
+- #534/PR536为入口个人菜单，#504/PR530为22普通Boss旗、#505/PR532为本人三角色条件、#554/PR557为Rainbow57503；原候选与结果不重跑。B07去向#559/PR563、S1/S2有限STATIC/离线/draft 2/4；B08 Super两旗/10meta、Challenge Forge副作用、Blessing/Turbo后续逐项裁定。#554原44行分类不倒改为本票通过数。
 
 ## #559当前候选与原事实
 
@@ -16,8 +16,9 @@
 - 10:43:01/03 fresh主树tracked0/EtG0新建WT并只ff自有父；10:44:44同次fresh0/0写三个产品路径4增3删，只集合追加两旗及plugin0.189.0/协议189。原两MoveNext安装、同栈transpiler、20B E9/12B EA、固定观众、本人消费/ACK和父角色条件不改，无新source/helper/guard。
 - 10:46:12同次fresh0/0写三tests；10:56:15同次fresh0/0把未执行runner190改188。计划CLR188=父112+本票76，真实Cecil计划32=父27+两mode门/两顺序/client不重判5，均不是通过。独立计数169/Rainbow污染两误报已按原次序撤回，不加理论guard、不改正确主体。
 - 四新独占TEMP根为`etgm-559-p189-20261106-1048-{plan,full,tests,il}-r1`。Plan10:57:12/full10:58:35、CLR11:03:50/IL11:04:12各fresh主树tracked0/EtG0首次有效执行。Plan外层0、ok/390源63PNG18引用/ran=false仅输入AST；full外层及compiler0、EXITED/drained、0错误73既有警告，唯一189候选保TEMP未部署。CLR原JSON `PASS_OFFLINE_NOT_NATIVE`/compile-test0、**188/0**；Cecil原JSON/test.log/csc-checker0、**32/0**，仅ReadAssembly原模块与唯一候选。独立只读认可原日志，不重跑Plan/full/#554。
-- CLR10:59:59门EtG2在创建前停止；IL一次误选bash在进入PowerShell/根创建/工具启动前失败，随后正确绝对pwsh7按原参数只有效执行一次，不隐去shell失败或冒已结束IL重跑。主线程11:05回读原结果。独立S1 STATIC 1/4，S2还缺真实draft交付、N1/N2未验；此前Meters/EtG忙只读保留。最新437Issue/70开放PR/3里程碑分页至末，#558/561与#560/562属其它会话。原生/持久化**未验证，需实机并先备份存档**；未用WINDOW。
+- CLR10:59:59门EtG2在创建前停止；IL一次误选bash在进入PowerShell/根创建/工具启动前失败，随后正确绝对pwsh7按原参数只有效执行一次，不隐去shell失败或冒已结束IL重跑。主线程11:05回读原结果，独立只读核日志188/32零失败。S1/S2仅STATIC/离线/draft 2/4，N1/N2未验；此前Meters/EtG忙只读保留。交付前437Issue/70开放PR/3里程碑已分页至末，#558/561与#560/562属其它会话。原生/持久化**未验证，需实机并先备份存档**；未用WINDOW。
 - 11:04:29独立核四根绝对路径/祖先与子项reparse0、owner本人、消费者0。Plan/full scratch入口自清；tests/il手工清理请求执行前被策略整体拒绝，实际未删，不换法。保唯一189候选/轻证，旧TEMP/local保护不续删；历史tracked local旧ApprovePlanSha256门BLOCKED，不worktree remove绕过。11:09:14再次fresh0/0更新这两处文档，不改测试后产品源。
+- 11:10:07八路径明确暂存、11:10:22提交`6f747938`、11:10:36只推主题，各同次fresh主树tracked0/EtG0，index与待推commit安全检查通过。PR563实际回读open/draft/unmerged、base PR557主题及八路径；#559正文2/4（本轮+1）与180字结论评论已更新回读。主题远端一致，无本票UNSYNCED，不推main/合并/关票/Release。11:11:47再次fresh0/0仅收口两现有文档，不新增产品验收。
 
 ## #554已交付原事实
 
