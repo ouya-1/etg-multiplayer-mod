@@ -1,15 +1,25 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-06。refs #566、#559、#554、#504、#505、#534、#121、#332。本轮只做B23 Forge挑战三旗，A38/C45既有候选与缺证保留，D尚未完成。11:29:18 fresh主树tracked0/EtG0从origin/main `a3cf855f`新建`fix/566-personal-challenge-completion`，11:29:20再次fresh0/0只正常cherry-pick自有已审#504/#505/#554/#559九前置，保他人Meters、不改父主题。[draft PR569](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/569)实际open/unmerged/base main，十一累计路径含前置；本票三源5增3删/八路径另记。#559/PR563及父仍open，不合并/推main。
+更新：2026-11-06。refs #570、#566、#559、#554、#504、#505、#534、#121、#332。本轮只B28 Turbo两旗，A38/C45候选与缺证、D尚未完成保留。12:11:14 fresh主树tracked0/EtG0从origin/main `7f56862d`新建`fix/570-personal-turbo-completion`，12:11:16再fresh0/0正常cherry-pick自有已审十一前置，保他人最新main、不改父主题。12:21当前main/origin/main已同他人`646808fe`，本票基线不冒该新产品验收。计划draft base main、累计前置与本票三源增量分记；父PR569/563/557仍open/unmerged，不合并/推main。
 
 ## 结论与范围
 
 - 完整44行先行矩阵与四组归属词在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)正文。每行先核存在性再裁归属，六Past与Cultist到达/完成分列；矩阵不是功能完成率。
 - 保现有BossRush目的地、Rainbow个人八选一、Challenge房组与Clone候选，不因旧115失败禁整个模式。现役END_TIMES Ark降级团队胜利，不能把可描述fs场景当正常过去已进入；不造新禁用UI。
-- 本票只原Forge挑战`DAISUKE_CHALLENGE_COMPLETE=56515`、`DAISUKE_CHALLENGE_ITEM_UNLOCK=56530`、Mega另`DAISUKE_MEGA_CHALLENGE_COMPLETE=56525`。三项均**全队共享 / 回写各自存档 / 支持 / 对象不适用**：只分享本次真实原终点，不复制失败/旧档，不按客机模式/角色/存活/领奖重判。
-- B07去向#559/PR563、2/4；B23去向#566/PR569、S1/S2有限STATIC/离线/draft 2/4。#534/PR536个人菜单、#504/PR530普通22旗、#505/PR532三角色、#554/PR557 Rainbow父候选不重跑。B08正常六旗入口尚缺10210写源，Blessing/Turbo后续；#554原44分类不倒改为新模式通过。
+- 本票仅`BOSSKILLED_DRAGUN_TURBO_MODE=10503`、`TONIC_TURBO_MODE_COMPLETE=57003`，两项均**全队共享 / 回写各自存档 / 支持 / 对象不适用**。只分享本次真正原授旗，不复制旧toggle/历史、不按客机mode/角色/存活重判，不改倍率。
+- B07#559/PR563、B23#566/PR569各2/4；B28#570 S1有限STATIC1/4，S2未交。#534/PR536个人菜单、#504/PR530普通22旗、#505/PR532三角色、#554/PR557 Rainbow父不重跑。B08六旗门10210写源缺证，B27个人Blessing55515与Gun Game300006分开；原44分类不倒改为通过数。
 
-## #566当前候选与边界
+## #570当前候选与边界
+
+- 原`AIActor.cs:2968/2970/2983/2984/3002/3004/3005`真奖励仅bound10500/19001且Turbo时10503→57003。原`GameManager.cs:455/459/461`读本机GSM.isTurboMode，不证全mode同步。wiki Turbo Mode raw403/Reader200，原免费Tonic入口实物FSM1704034995991902809的ToggleTurboMode=true，其它modefalse；不执行该方法。
+- 真CrisisStone EncounterTrackable id-1979530789884255966单prereq type4/10503/true，原10503→成就63已独立只读核。57003没有直接原成就case；fixture achievements只是通用SetFlag副作用替身，不冒每旗有平台成就。
+- 12:11:17同次fresh0/0三产品源4增3删：有限集合只+两旗与191/0.191.0，原source/hook/transpiler/consumer、20B E9/12B EA、固定观众/ACK、三角色与父模式位保持。无新if/guard/helper/trycatch/engine/存档结构。
+- 12:13:06/12:14:04各fresh0/0三tests首稿；完整父239+49，实际CLR12:26:31 `PASS_OFFLINE_NOT_NATIVE`、compile/test0、**288/0**；真实Cecil12:26:40 compile/test0、**44/0**。FakeActor原门/两枪龙三写、本人不同toggle/旧旗、重复/换层/ACK/晚加入/offline/五负控均替身；IL只ReadAssembly原模块/唯一191候选。独立首稿父回归/计数/+4/+6索引核过，不加理论guard、不重跑旧父。
+- 四新根`etgm-570-p191-20261106-1216-{plan,full,tests,il}-r1`，Plan12:23:41/full12:25:06/CLR12:26:31/IL12:26:40各fresh主树tracked0/EtG0首次结束；Plan tool0/ok/390源63PNG18引用/ran=false仅输入AST，full tool/compiler0、73224自然EXITED/drained、0诊断73旧警告，唯一191TEMP候选未部署。只绝对PR417現役工具/本票src；主树Rat/Meters在办及EtG忙曾只读，未改他人文件。S2还缺安全交付/实际draft，N1/N2未验；未用WINDOW。
+- 主线程12:27:20回读原JSON/log，源/测试不改。12:26:56核四新根绝对TEMP/全部祖先与子项reparse0/本人owner/消费者0；Plan/full scratch入口自清，tests/il明确文件清理请求启动前被策略整体拒绝、实际未删，不换法。保唯一191候选/轻证及拒绝残留，不碰旧TEMP/local/正式资源，不统计身份/hash/回收量。
+- B27补事实：55515只有原BestActivePlayer.CharacterUsesRandomGuns门，当前11bundle直接字段/prereq/packedFSM未找到消费者，不作完整不存在证明；Gunther实物Mask_Gun的前置是300006，原Dungeon.FloorCleared1504/1506按本地各玩家Blessing调平台成就→PlatformInterface73/335/340写300006。不能把同步55515冒Gunther/成就已修，也不能复制主机个人Blessing给全队。
+
+## #566已交候选与边界（不重跑）
 
 - wiki Challenge Mode直连403/Reader200：挑战通关开Double/Chaos，30失败也是Chaos另一入口。原`Dungeonator/Dungeon.cs:1410/1412/1461/1463/1464/1465/1467`仅普通override/Forge/ACTIVE时56515→56530，Mega再56525；`AIActor.cs:3187/3200/3207/3212`合格最后Boss才调用，不是每房/descriptor。ForceStop只清modifier、OnDestroy才清ACTIVE，原条件不改。
 - UnityPy1.25.4仅内存核真实ChaosBullets EncounterTrackable id7147796108926445025单prerequisite type4/56530/requireFlag1。原56515 SetFlag→HandleFlagAchievements1282/1283同名挑战成就；不冒直接foreach调用次数/平台或逐字节等价。独立补核该原数据后S1有限STATIC接受；S2真实离线/draft已交，2/4，N1/N2真实消费/落盘仍未验。

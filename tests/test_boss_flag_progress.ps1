@@ -36,7 +36,7 @@ try {
     [IO.File]::WriteAllLines((Join-Path $Out 'test.log'), [string[]]$output, [Text.UTF8Encoding]::new($false))
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
-    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or $result.checks -ne 239) { throw 'Fixture failed; see test.log.' }
+    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or $result.checks -ne 288) { throw 'Fixture failed; see test.log.' }
     $result.status = 'PASS_OFFLINE_NOT_NATIVE'
     Write-Output ("BOSS_FLAG_PROGRESS checks={0} failures={1} out={2}" -f $result.checks, $result.failures.Count, $Out)
 }
