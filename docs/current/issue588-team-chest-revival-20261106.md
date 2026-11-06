@@ -53,4 +53,4 @@ Issue [#588](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/588)，�
 
 全部旧保护拒绝不续删；本轮Cookie/Hero、首none/99fail/137none、三负控及finalnone/byte51的cleanup均因OUTPUT_HAS_LIVE_CONSUMER为BLOCKED，入口原声明未完成清理，保全部输入不换过滤/工具。PR417 PlanOnly/full各scratch真实自清、仅result轻量，Cecil目录只轻量报告。自有588两worktree/API已实际只读核绝对父路径、owner=OUYA-PC/17559、祖先/子项无reparse、consumer0、clean/已推、local不存在，三worker已退出释放读取。
 
-随后包含正常移除588-tests与删除本轮API草稿根的唯一请求在CreateProcess前被策略拒绝，整条未执行；新核验与两个删除都没有执行，记CLEANUP BLOCKED_BY_POLICY，不重试、不拆项/换工具。588-tests与TEMP `etgm-chest-revival-api-f1dbff5637b6433884fd0843651a84ac`（53份已完成列表/正文/JSON，可再生）仍在，不能报已清；588-audit仍为本轮最终记录工作树，未包含在该删除请求。该阻断不改2/3或原生缺证，不触local/.codegraph/正式插件/资源/存档/配置，不统计回收量。
+随后包含正常移除588-tests与删除本轮API草稿根的唯一请求在CreateProcess前被策略拒绝，整条未执行；新核验与两个删除都没有执行，记CLEANUP BLOCKED_BY_POLICY，不重试、不拆项/换工具。588-tests与TEMP `etgm-chest-revival-api-f1dbff5637b6433884fd0843651a84ac`（已完成列表/正文/JSON，可再生）仍在，不能报已清。未包含在该拒绝范围的588-audit另核绝对路径、owner、祖先/子项无reparse、consumer0、clean/已推、无local输入后正常`git worktree remove`，路径已不存在，源码和最小证据保留在开放PR593。Issue/PR实际回读open/unmerged、2/3（本轮+2）。该阻断不改2/3或原生缺证，不触local/.codegraph/正式插件/资源/存档/配置，不统计回收量。
