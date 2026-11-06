@@ -164,6 +164,8 @@ Wegener独立新209定向8段串行，主线程回读每段原JSON/真实日志�
 
 当前整票仍0/4（本轮+0）；晚加入/恢复本层创建历史、完整原生双端仍缺，本轮不实机/合PR/推main/部署。源箱/成员入返实代码不是传送测试作弊；原R1/R2以后分别主客正常两支路验合法空间/正常战斗/箱/返程，本轮不执行。
 
-本片已正常原topic推39e83a8f、回读PR477 head/open/unmerged与Issue0/4，结论评论209字；25个待推commit全部通过现役仓库安全检查（含已在main的119接续），没有游戏/凭据/二进制加入后再删除。三个worker原handle自然终态后已关闭，Pasteur最终delta STATIC未见期待削弱。`etgm-476-member-tests` HEAD3fcbfd29四补丁已全部集成，核直接sibling绝对路径、祖先及子项reparse0、当前owner、无local/index、clean/消费者0后正常worktree remove，目录实际不存在。新build和8段CLR compile副本入口自清，JSON/真实日志留作最小证据；产品sparse树仍用于本片票面收尾，旧docs/TEMP/local政策拒绝全部未重试，未动main他人当前issue119文档修改。
+本片已正常原topic推39e83a8f、回读PR477 head/open/unmerged与Issue0/4，结论评论209字；25个待推commit全部通过现役仓库安全检查（含已在main的119接续），没有游戏/凭据/二进制加入后再删除。三个worker原handle自然终态后已关闭，Pasteur最终delta STATIC未见期待削弱。`etgm-476-member-tests` HEAD3fcbfd29四补丁已全部集成，核直接sibling绝对路径、祖先及子项reparse0、当前owner、无local/index、clean/消费者0后正常worktree remove，目录实际不存在。新build和8段CLR compile副本入口自清，JSON/真实日志留作最小证据；旧docs/TEMP/local政策拒绝全部未重试，未动main他人当前issue119文档修改。
+
+清理补记249cd87c已独立安全检查并正常推topic。最后产品sparse树`etgm-476-members`与七份本片非秘密API-only JSON的同一删除命令在CreateProcess前被策略拒绝，**整条未执行**；只读复核产品树clean仍在、七文件全在，记CLEANUP BLOCKED_BY_POLICY，不拆项/换入口/重试。七文件直接TEMP：`etgm476-p209-reservation-21fed61031334b48ba291f67e7208f1c.json`、`etgm476-members-final-issue-e04bcb7c161f48dc846d28276a45e5f1.json`、`etgm476-members-final-pr-c3c32bce35264f8a8ad7d746cf985ae5.json`、`etgm476-members-final-comment-5c01a04691ef48e8ad9c5ad98fd41df4.json`、`etgm476-members-issue-response-1445cf83476a472693e6a1a6bb936146.json`、`etgm476-members-pr-response-34e18622b23e4be2b520776a43fd66e1.json`、`etgm476-members-comment-response-7cf6ed82cfd64bd6aa3b552a717edc64.json`。均非产品后续必需输入，只因拒绝留存；未把cleanup当功能失败或降低0/4、未统计回收量。
 
 下一片沿旧#476/PR477补实证剩余缺口/恢复，不另建无实现票，不把局部离线当整票完成。
