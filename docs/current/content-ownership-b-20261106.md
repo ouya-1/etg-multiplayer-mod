@@ -1,6 +1,6 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-06。refs #554、#504、#505、#534、#121、#332。本轮只做B，A38/C45既有候选与缺证保留，D尚未完成。主线`cb449b38`；从origin/main新建自有`fix/554-personal-rainbow-completion`，只快进已审自有PR532主题`e62f7a86`，未合并父PR。
+更新：2026-11-06。refs #554、#504、#505、#534、#121、#332。本轮只做B，A38/C45既有候选与缺证保留，D尚未完成。主线`cb449b38`；从origin/main新建自有`fix/554-personal-rainbow-completion`，只快进已审自有PR532主题`e62f7a86`；[draft PR557](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/557)实际open/unmerged，base该父主题，不合并父PR。
 
 ## 结论与范围
 
@@ -29,7 +29,7 @@ wiki [Rainbow Mode](https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw
 
 ## 验证与移交
 
-- S1独立STATIC已收，当前1/4；两原MoveNext各五SetFlag只有57503入新增集合，不产生额外普通22旗source。枪龙先走`TryRetainStreamedBossTerminal`/`streamedDeath`视图，客机不调用完整iterator；E9消费才记本人位。S2新离线已执行，安全提交/实际draft PR与终末核验在途，不先勾交付。
+- S1独立STATIC与S2离线/实际PR交付已收，当前2/4；两原MoveNext各五SetFlag只有57503入新增集合，不产生额外普通22旗source。枪龙先走`TryRetainStreamedBossTerminal`/`streamedDeath`视图，客机不调用完整iterator；E9消费才记本人位。N1/N2保持未勾，不代真实双端/持久化。
 - 只读先行矩阵含实际Challenge PR461 mode握手/房组，不说全无同步。Rainbow/Turbo续局context字段和生成覆盖仅各自窗，不证全局会话状态；纯同步移交#6/#7/#10/#14。
 - Guide/Convict replay在同步MoveNext禁止三writer，Gunon直接拒ending，两者分开；Paradox内部Eevee身份与临时纹理不混，恢复纹理仍缺；Rat特殊item/奖励key/727掉落分开，保交互者付款。
 - BossRush首层先后误报已独立撤回：FloorDestinationAvailable不读CurrentGameMode，加载后NativeFloorDestinationMatches才查模式，不改正确产品。原专用计分producer/入口解锁FSM未绑定，保缺证，不猜不存在。
@@ -46,8 +46,12 @@ wiki [Rainbow Mode](https://enterthegungeon.wiki.gg/wiki/Rainbow_Mode?action=raw
 
 主线程10:24:15/51分别回读原结果与日志，不冒独立再跑。三产品源未变，旧两静态误报撤回、不改正确断言、不追加guard。真实Unity/Harmony、正常双端/四端、前厅奖杯/退出/恢复/落盘均未验证，需实机并先备份存档。未用WINDOW。
 
+## 安全交付
+
+10:25:58明确九路径暂存、10:27:00补最终专题暂存、10:27:02提交、10:27:15只推主题各同次fresh主树0/EtG0，index与待推commit安全检查通过。产品/三测试/三当前文档commit`4429d834`已正常同步，远端主题tip一致；PR557回读open/draft/unmerged、base PR532主题与九实际路径。两摘要/专题链接收口另作安全纯文档提交，不推main，不以PR开放当原生通过。主树HEAD/origin/main仍`cb449b38`、tracked clean，无UNSYNCED。
+
 ## 边界与清理
 
 每段编辑、验证、暂存、提交、推送都同次fresh核主树tracked0/EtG0，busy只读与Issue。不启停游戏/Steam/他人进程，不部署，不操作或复制存档，不执行真实Save/SetFlag/SetCharacterSpecificFlag/RegisterStatChange；**未验证，需实机并先备份存档**。PR仅open draft，不推main、不合并/关票/Release。未用WINDOW，N/T及采样间隔不适用。
 
-四新根10:24:08独立只读核绝对路径/祖先与子项reparse0、owner本人、活跃消费者0。Plan/full scratch已由入口自清，保唯一188候选与最小结果。CLR/IL EXE、Harmony/Cecil工具副本删除请求被执行策略拒绝、未删，不换法重试；它们非功能输入但保BLOCKED。旧TEMP保护拒绝不换法；自有checkout materialize历史tracked local，现役prune仍旧ApprovePlanSha256门BLOCKED，不worktree remove绕过。不统计回收量/hash回执，不碰正式插件、资源、存档配置或.codegraph。
+四新根10:24:08独立只读核绝对路径/祖先与子项reparse0、owner本人、活跃消费者0；10:28:41终核本轮helper/exec均已自然退出。Plan/full scratch已由入口自清，保唯一188候选与最小结果。CLR/IL EXE、Harmony/Cecil工具副本删除请求被执行策略拒绝、未删，不换法重试；它们非功能输入但保BLOCKED。旧TEMP保护拒绝不换法；自有checkout materialize历史tracked local，现役prune仍旧ApprovePlanSha256门BLOCKED，不worktree remove绕过。不统计回收量/hash回执，不碰正式插件、资源、存档配置或.codegraph。
