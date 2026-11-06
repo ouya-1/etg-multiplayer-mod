@@ -46,7 +46,7 @@ foreach ($name in $productNames) {
         throw "Missing product source: $(Join-Path $SourceDirectory $name)"
     }
 }
-foreach ($path in @($runtimeTest, $fakes, $activeResultFakes)) {
+foreach ($path in @($nativeTest, $runtimeTest, $fakes, $activeResultFakes)) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing test input: $path" }
 }
 
@@ -100,17 +100,17 @@ function Get-CSharpMember([string]$text, [string]$signature) {
     $escaped = $false
     $lineComment = $false
     $blockComment = $false
-    for ($i = $open; $i -lt $text.Length; $i++) {
-        $ch = $text[$i]
-        $next = if ($i + 1 -lt $text.Length) { $text[$i + 1] } else { [char]0 }
+    for ($index = $open; $index -lt $text.Length; $index++) {
+        $character = $text[$index]
+        $next = if ($index + 1 -lt $text.Length) { $text[$index + 1] } else { [char]0 }
         if ($lineComment) {
-            if ($ch -eq "`n") { $lineComment = $false }
+            if ($character -eq "`n") { $lineComment = $false }
             continue
         }
         if ($blockComment) {
-            if ($ch -eq '*' -and $next -eq '/') {
+            if ($character -eq '*' -and $next -eq '/') {
                 $blockComment = $false
-                $i++
+                $index++
             }
             continue
         }
@@ -119,32 +119,32 @@ function Get-CSharpMember([string]$text, [string]$signature) {
                 $escaped = $false
                 continue
             }
-            if ($ch -eq '\') {
+            if ($character -eq '\') {
                 $escaped = $true
                 continue
             }
-            if ($ch -eq $quote) { $quote = [char]0 }
+            if ($character -eq $quote) { $quote = [char]0 }
             continue
         }
-        if ($ch -eq '/' -and $next -eq '/') {
+        if ($character -eq '/' -and $next -eq '/') {
             $lineComment = $true
-            $i++
+            $index++
             continue
         }
-        if ($ch -eq '/' -and $next -eq '*') {
+        if ($character -eq '/' -and $next -eq '*') {
             $blockComment = $true
-            $i++
+            $index++
             continue
         }
-        if ($ch -eq '"' -or $ch -eq "'") {
-            $quote = $ch
+        if ($character -eq '"' -or $character -eq "'") {
+            $quote = $character
             continue
         }
-        if ($ch -eq '{') {
+        if ($character -eq '{') {
             $depth++
-        } elseif ($ch -eq '}') {
+        } elseif ($character -eq '}') {
             $depth--
-            if ($depth -eq 0) { return $text.Substring($start, $i - $start + 1) }
+            if ($depth -eq 0) { return $text.Substring($start, $index - $start + 1) }
         }
     }
     throw "Unterminated product member: $signature"
@@ -295,16 +295,6 @@ $exit = 1
 $phase = 'prepared'
 try {
     $null = New-Item -ItemType Directory -Path $scratch
-    $nativeTestFromHead = !(Test-Path -LiteralPath $nativeTest -PathType Leaf)
-    if ($nativeTestFromHead) {
-        $nativeRelative = 'tests/' + [IO.Path]::GetFileName($nativeTest)
-        $nativeLines = @(& git -C $testRoot show $nativeRelative 2>&1 | ForEach-Object { "$_" })
-        if ($LASTEXITCODE -ne 0) { throw "Cannot materialize native test input: $nativeRelative" }
-        $nativeTest = Join-Path $scratch 'PaydayDrillRoomRuntimeGeometryNativeIlTests.cs'
-        [IO.File]::WriteAllText($nativeTest,
-            (($nativeLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
-    }
-    $result.nativeTestFromHead = $nativeTestFromHead
     $sourceCopy = Join-Path $scratch 'src'
     $null = New-Item -ItemType Directory -Path $sourceCopy
     foreach ($sourceFile in Get-ChildItem -LiteralPath $SourceDirectory -Filter '*.cs' -File) {
