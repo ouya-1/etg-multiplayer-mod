@@ -74,6 +74,13 @@ namespace EtgMultiplayer
                 // 头、IntroDummy(baby/vfx) 都是这些预制体上的子精灵，不纳入镜像的话客机从入场
                 // 起就缺这些子件，死亡演出也无精灵可放。
                 || actor.GetComponent<AdvancedDraGunIntroDoer>() != null
+                // #95 N2：机甲的两具部件（`MetalGearRatController.Tailgun/Radome`）是独立
+                // `AIAnimator` + 独立 sprite 的子对象（UnityPy 直读 prefab：
+                // `MetalGearRat/TailGun` 与 `TailGun/Radome` 各带一套），原生由
+                // `MetalGearRatController.Update` 按部件血量播 `destroy_tailgun`/`destroy_radome`
+                // （`decompiled/MetalGearRatController.cs:64/:81`）。客机副本的 MonoBehaviour 全关，
+                // 这两具不靠 0xAD 就没有任何驱动源——实测两具全程无剪辑、`AutoAim=0`。
+                || actor.GetComponent<MetalGearRatController>() != null
                 || actor.GetComponent<HighPriestIntroDoer>() != null
                 || actor.GetComponent<TankTreaderController>() != null
                 || actor.GetComponent<BossStatueController>() != null);
@@ -229,6 +236,20 @@ namespace EtgMultiplayer
                 tk2dBaseSprite crawl = FindMeduziCrawl(actor);
                 return crawl == null ? new List<tk2dBaseSprite>() : new List<tk2dBaseSprite> { crawl };
             }
+            MetalGearRatController mech = actor.GetComponent<MetalGearRatController>();
+            if (mech != null)
+            {
+                // #95 N2：只有 `MetalGearRatController` 自己引用的这两具。它们各有独立
+                // `AIAnimator` + 独立 sprite（UnityPy 直读：`MetalGearRat/TailGun`、
+                // `TailGun/Radome`），原生由 `Update` 按部件血量播 destroy 剪辑。
+                // 本体、`intro dummy`、`VFX` 各有自己的通道，不能靠全量枚举顺带镜像。
+                List<tk2dBaseSprite> mechParts = new List<tk2dBaseSprite>();
+                if (mech.Tailgun != null && mech.Tailgun.AIAnimator != null
+                    && mech.Tailgun.AIAnimator.sprite != null) mechParts.Add(mech.Tailgun.AIAnimator.sprite);
+                if (mech.Radome != null && mech.Radome.AIAnimator != null
+                    && mech.Radome.AIAnimator.sprite != null) mechParts.Add(mech.Radome.AIAnimator.sprite);
+                return mechParts;
+            }
             List<tk2dBaseSprite> sources = new List<tk2dBaseSprite>(
                 actor.GetComponentsInChildren<tk2dBaseSprite>(true));
             BossStatueController statue = actor.GetComponent<BossStatueController>();
@@ -275,6 +296,16 @@ namespace EtgMultiplayer
             }
             if (actor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833" && source == FindMeduziCrawl(actor))
                 return "$etgm-meduzi/crawl/";
+            MetalGearRatController mech = actor.GetComponent<MetalGearRatController>();
+            if (mech != null)
+            {
+                // #95 N2：按控制器引用认这两具，不用 GameObject 名（`TailGun`/`Radome` 是
+                // 预制体里的名字，改名或换 prefab 就会静默失效）。
+                if (mech.Tailgun != null && mech.Tailgun.AIAnimator != null
+                    && source == mech.Tailgun.AIAnimator.sprite) return "$etgm-metal-gear-rat/tailgun/";
+                if (mech.Radome != null && mech.Radome.AIAnimator != null
+                    && source == mech.Radome.AIAnimator.sprite) return "$etgm-metal-gear-rat/radome/";
+            }
             BossStatueController statue = actor.GetComponent<BossStatueController>();
             if (statue != null)
             {

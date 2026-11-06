@@ -646,6 +646,17 @@ public sealed partial class RealPlayProbe
                 + " samples=" + ratClientMechPartSamples + " differ=" + ratClientMechPartDiffer
                 + " changed=" + ratClientMechPartChanged
                 + " mechReplicaId=" + (ratClientMech == null ? -1 : ratClientMech.id));
+            // #95 N2 镜像件：产品 0xAD 那一对在客机上到底有没有被画出来、帧号会不会变。
+            // 这是「客机也驱动这两具」的唯一直接读数——原件的 clip 恒为初始值，不能代证。
+            // 判据是「曾经**两具都**读到帧号」，不是首帧：首帧采样时产品那张表通常还没建，
+            // 读到 `none` 是常态（窗口 `rat95-mirror-20261106` 的 `mirrorFirst=none` 就是它，
+            // 而同一窗 `mirrorLast=150>141`、`mirrorChanged=True`）。
+            RatCheck("children", "mech-transition", ratClientMechMirrorSeen,
+                "the client draws the mech TailGun/Radome through the product 0xAD mirror table",
+                "mirrorSeen=" + ratClientMechMirrorSeen
+                + " mirrorFirst=" + ratClientMechMirrorFirst + " mirrorLast=" + ratClientMechMirrorLast
+                + " mirrorChanged=" + ratClientMechMirrorChanged
+                + " steps=" + String.Join(">", ratClientMechMirrorSteps.ToArray()));
             // #95 N1：产品的 0xB8 灯光流在客机上有没有把这次变暗落下来。只记录，不判红——
             // 客机这一具是**夹具在同房 spawn 出来的**，原生路径上它属于另一个房间，
             // 所以本窗的客机读数不能当成产品缺口证据。
@@ -987,6 +998,11 @@ public sealed partial class RealPlayProbe
             "mechPartFirst", ratClientMechPartFirst, "mechPartLast", ratClientMechPartLast,
             "mechPartSamples", ratClientMechPartSamples,
             "mechPartDiffer", ratClientMechPartDiffer, "mechPartChanged", ratClientMechPartChanged,
+            // #95 N2：0xAD 镜像件的那一对（`part.sprite`）。与上面原件读数分开——
+            // 原件由 prefab 关掉且产品不驱动，恒为初始帧。
+            "mechMirrorFirst", ratClientMechMirrorFirst, "mechMirrorLast", ratClientMechMirrorLast,
+            "mechMirrorChanged", ratClientMechMirrorChanged, "mechMirrorSeen", ratClientMechMirrorSeen,
+            "mechMirrorSteps", ratClientMechMirrorSteps.ToArray(),
             // #95 N1 客机侧：0xB8 灯光流有没有把这次变暗带过来（只读本端，同房夹具下不判红）。
             "clientDarkSeen", ratClientDarkSeen, "clientPointLightMin", ratClientLightMultiplierMin,
             // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。

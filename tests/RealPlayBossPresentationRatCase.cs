@@ -269,6 +269,15 @@ public sealed partial class RealPlayProbe
     private string ratClientMechPartFirst = "-", ratClientMechPartLast = "-";
     private int ratClientMechPartSamples;
     private bool ratClientMechPartDiffer, ratClientMechPartChanged;
+    // #95 N2 客机侧：产品 0xAD 镜像件的那一对（`part.sprite`，不是 `part.source`）。
+    // 与原件的读数分开记，否则「原件恒定」会被误读成「客机没动」。
+    private string ratClientMechMirrorFirst = "-", ratClientMechMirrorLast = "-";
+    private bool ratClientMechMirrorChanged;
+    // 「曾经读到过两具都有帧号」——首帧采样时产品那张表还没建，读到 `none` 是常态，
+    // 不能拿首帧判红（窗口 `rat95-mirror-20261106` 就是这么被自己的量具判错的：
+    // `mirrorFirst=none`、`mirrorLast=150>141`、`changed=True`，产品其实一直是对的）。
+    private bool ratClientMechMirrorSeen;
+    private readonly List<string> ratClientMechMirrorSteps = new List<string>();
     // #95 N1 客机侧：产品 0xB8 灯光流是否把这次变暗带过来（只读本端状态）。
     private bool ratClientDarkSeen;
     private float ratClientLightMultiplierMin = -1f;
@@ -764,6 +773,49 @@ public sealed partial class RealPlayProbe
             + "#" + (part.AutoAimer != null && part.AutoAimer.enabled ? 1 : 0);
     }
 
+    // #95 N2 客机侧：0xAD 不传剪辑名，客机上那两具由产品镜像件驱动，所以要读
+    // `part.sprite`（产品自建的镜像件），**不能读 `part.AIAnimator.sprite`**——那是复制体
+    // prefab 上被产品关掉的原件，帧号永远停在初始值（#93 N4 在同一处栽过：
+    // `issue93-children-gauges-20261106.md` §二 第 4 条）。产品把镜像件按
+    // `$etgm-metal-gear-rat/tailgun/`、`$etgm-metal-gear-rat/radome/` 两个路径登记。
+    private string RatMechMirrorRow(AIActor actor)
+    {
+        if (actor == null) return "no-actor";
+        System.Collections.IDictionary table = RatMirrorParts(actor);
+        if (table == null) return "none";
+        string tailgun = "-", radome = "-";
+        foreach (System.Collections.DictionaryEntry entry in table)
+        {
+            object value = entry.Value;
+            if (value == null) continue;
+            string path = Member<string>(value, "path");
+            tk2dBaseSprite drawn = Member<tk2dBaseSprite>(value, "sprite");
+            if (path == null || drawn == null) continue;
+            if (path == "$etgm-metal-gear-rat/tailgun/") tailgun = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+            else if (path == "$etgm-metal-gear-rat/radome/") radome = drawn.spriteId.ToString(CultureInfo.InvariantCulture);
+        }
+        return tailgun + ">" + radome;
+    }
+
+    // 产品的 0xAD 镜像表：`Dictionary<int, BossChildren>`，每个 `BossChildren.parts` 是
+    // `Dictionary<uint, BossChildView>`。这里只读，不建表、不驱动。
+    private System.Collections.IDictionary RatMirrorParts(AIActor actor)
+    {
+        try
+        {
+            System.Collections.IDictionary children = Field<System.Collections.IDictionary>("bossChildren");
+            if (children == null) return null;
+            foreach (System.Collections.DictionaryEntry entry in children)
+            {
+                object value = entry.Value;
+                if (value == null || !ReferenceEquals(Member<AIActor>(value, "actor"), actor)) continue;
+                return Member<System.Collections.IDictionary>(value, "parts");
+            }
+        }
+        catch (Exception) { }
+        return null;
+    }
+
     // #95 N1 量具：`Init()` 直接调 `ParentRoom.BecomeTerrifyingDarkRoom(0f, 0.1f, 1f, "Play_Empty_Event_01")`
     // （`MetalGearRatIntroDoer.cs:51`），**不经过房间原型事件表** —— 普查按「事件表只有 SEAL/UNSEAL」
     // 把灯光/屏幕 18 格统一判 N 时漏了脚本直调这条路径。这里读那次调用的结果，以及 `:58` 点亮、
@@ -1015,6 +1067,24 @@ public sealed partial class RealPlayProbe
             int split = parts.IndexOf('>');
             if (split > 0 && parts.Substring(0, split) != parts.Substring(split + 1))
                 ratClientMechPartDiffer = true;
+            // #95 N2：镜像件那一对（产品按 `$etgm-metal-gear-rat/tailgun|radome/` 登记）。
+            // 与上面 `parts` 分开记：`parts` 读的是复制体 prefab 上的原件，产品不驱动它，
+            // 两具在客机上恒为初始帧；镜像件才是「客机实际画出来的那一帧」。
+            string mirror = RatMechMirrorRow(ratClientMech.actor);
+            if (ratClientMechMirrorFirst == "-") ratClientMechMirrorFirst = mirror;
+            else if (!String.Equals(mirror, ratClientMechMirrorLast, StringComparison.Ordinal))
+                ratClientMechMirrorChanged = true;
+            ratClientMechMirrorLast = mirror;
+            // 「两具都读到帧号」才算见过。`none`（表未建）与 `->`（只建成一具）都不算。
+            if (mirror.IndexOf('>') > 0 && mirror[0] != '-' && mirror[mirror.IndexOf('>') + 1] != '-')
+            {
+                ratClientMechMirrorSeen = true;
+                if (ratClientMechMirrorSteps.Count < 16
+                    && (ratClientMechMirrorSteps.Count == 0
+                        || !String.Equals(ratClientMechMirrorSteps[ratClientMechMirrorSteps.Count - 1], mirror,
+                            StringComparison.Ordinal)))
+                    ratClientMechMirrorSteps.Add(mirror);
+            }
             RoomHandler room = ratClientMech.actor.ParentRoom;
             if (room != null && room.IsDarkAndTerrifying) ratClientDarkSeen = true;
             try
