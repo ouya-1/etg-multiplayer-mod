@@ -13,7 +13,10 @@ namespace EtgMultiplayer
         ParticipantReturn = 7,
         ParticipantFollowers = 8,
         ParticipantShrink = 9,
-        ParticipantRelease = 10
+        ParticipantRelease = 10,
+        ParticipantCameraRelease = 11,
+        ParticipantCameraHold = 12,
+        ParticipantFade = 13
     }
 
     [Flags]
@@ -80,7 +83,7 @@ namespace EtgMultiplayer
                 || packet[53] != 0 || packet[54] != 0 || packet[55] != 0
                 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic) return false;
             DrillRoomEvent value = Read(packet);
-            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ParticipantRelease
+            return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ParticipantFade
                 && value.Sequence != 0 && value.SourceX >= 0 && value.SourceY >= 0
                 && value.TargetX >= 0 && value.TargetY >= 0
                 && value.SourceX <= short.MaxValue && value.SourceY <= short.MaxValue

@@ -1833,6 +1833,13 @@ namespace EtgMultiplayer
                 Peer remote;
                 RoomHandler room = remotePlayers.TryGetValue(connection.assignedSlot, out remote)
                     ? ResolveRemoteRoom(remote) : null;
+                foreach (DrillTransitionContext running in drillHostRooms.Values)
+                    if (running.Source == room)
+                    {
+                        RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                            ActiveItemReasonBusy, "the source room already has its shared drill battle");
+                        return;
+                    }
                 if (room != null && !room.CompletelyPreventLeaving && !room.area.PrototypeLostWoodsRoom)
                     foreach (IPlayerInteractable interactable in room.GetRoomInteractables())
                     {
@@ -3309,6 +3316,14 @@ namespace EtgMultiplayer
             int initiatorSlot = packet[25];
             activeItemUseLastAccepted = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " slot=" + initiatorSlot + " point=(" + x + ", " + y + ")";
+            if (profile == ActiveProfileDrill)
+            {
+                bool entered = false;
+                foreach (DrillTransitionContext context in drillClientRooms.Values)
+                    if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
+                if (!entered) return;
+                goto applied;
+            }
             // Profile 6 on a receiving peer: the item's own "every player" rule for *this* process's own
             // body.  The initiator's body was healed natively in its own process (and marked there), the
             // host's body in the accept path, so this covers each remaining body exactly once.

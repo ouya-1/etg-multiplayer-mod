@@ -20,6 +20,18 @@ namespace EtgMultiplayer
         private PaydayDrillItem pendingRemoteDrillItem;
         private Chest pendingDrillRequestChest;
 
+        public static void DrillCanBeUsedPostfix(PlayerController user, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__result || plugin == null || !plugin.sessionStarted) return;
+            Chest target = user.CurrentRoom.GetNearestInteractable(user.CenterPosition, 1f, user) as Chest;
+            if (target == null || target.IsMimic) return;
+            IEnumerable<DrillTransitionContext> contexts = plugin.IsClient
+                ? (IEnumerable<DrillTransitionContext>)plugin.drillClientRooms.Values : plugin.drillHostRooms.Values;
+            foreach (DrillTransitionContext context in contexts)
+                if (context.Source == user.CurrentRoom && !context.Completed) { __result = false; return; }
+        }
+
         public static bool DrillDoEffectPrefix(PaydayDrillItem __instance, PlayerController user)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -80,6 +92,9 @@ namespace EtgMultiplayer
                     if (method.DeclaringType == typeof(CameraController) && method.Name == "SetManualControl") replacement = "DrillSetManualControl";
                     if (method.DeclaringType == typeof(AkSoundEngine) && method.Name == "PostEvent"
                         && method.GetParameters().Length == 2) replacement = "DrillPostAudio";
+                    if (method.DeclaringType == typeof(MonoBehaviour) && method.Name == "StartCoroutine"
+                        && method.GetParameters().Length == 1 && method.GetParameters()[0].ParameterType == typeof(IEnumerator))
+                        replacement = "DrillStartCoroutine";
                 }
                 FieldInfo field = copy.operand as FieldInfo;
                 if (copy.opcode == OpCodes.Stfld && field != null && field.DeclaringType == typeof(CameraController)
@@ -115,6 +130,7 @@ namespace EtgMultiplayer
             if (context == null) { player.WarpToPoint(position, poof, followers); return; }
             DrillRoomOperation operation = context.ParticipantsInTarget
                 ? DrillRoomOperation.ParticipantReturn : DrillRoomOperation.ParticipantEnter;
+            plugin.PublishDrillRoomEvent(DrillRoomOperation.ChestState, context);
             plugin.PublishDrillParticipants(operation, context);
             context.ParticipantsInTarget = !context.ParticipantsInTarget;
         }
@@ -124,6 +140,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, DrillParticipant> pair in context.Participants)
             {
                 if (!CoopSlotConnected(pair.Key) || ParticipantForSlot(pair.Key) != pair.Value.Identity) continue;
+                if (operation == DrillRoomOperation.ParticipantEnter && IsCoopDown(pair.Key)) continue;
                 Vector2 position = pair.Value.OriginalPosition;
                 if (operation == DrillRoomOperation.ParticipantEnter)
                     position = context.Operation == DrillRoomOperation.Duplicate
@@ -143,8 +160,7 @@ namespace EtgMultiplayer
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (value.Operation == DrillRoomOperation.ParticipantEnter || value.Operation == DrillRoomOperation.ParticipantReturn)
             {
-                context.LocalParticipating = value.Operation == DrillRoomOperation.ParticipantEnter;
-                if (IsClient) Pixelator.Instance.FadeToColor(0.25f, Color.white, true, 0.125f);
+                if (value.Operation == DrillRoomOperation.ParticipantEnter && localDowned) return;
                 if (value.Operation == DrillRoomOperation.ParticipantEnter && (IsClient || context.RemoteRequested))
                 {
                     AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_start_01", GameManager.Instance.gameObject);
@@ -154,6 +170,8 @@ namespace EtgMultiplayer
                     && context.Operation == DrillRoomOperation.Duplicate)
                     AkSoundEngine.PostEvent("Play_OBJ_paydaydrill_end_01", GameManager.Instance.gameObject);
                 player.WarpToPoint(new Vector2(value.PlayerX, value.PlayerY));
+                context.LocalParticipating = value.Operation == DrillRoomOperation.ParticipantEnter;
+                if (context.LocalParticipating) context.LocalEntered = true;
             }
             if (value.Operation == DrillRoomOperation.ParticipantFollowers)
             {
@@ -164,15 +182,25 @@ namespace EtgMultiplayer
             {
                 context.LocalShrink = true;
                 player.SetInputOverride("shrinkage");
-                GameManager.Instance.MainCameraController.SetManualControl(true);
-                GameManager.Instance.MainCameraController.OverridePosition = player.CenterPosition;
             }
             if (value.Operation == DrillRoomOperation.ParticipantRelease)
             {
                 context.LocalShrink = false;
                 player.ClearInputOverride("shrinkage");
+            }
+            if (value.Operation == DrillRoomOperation.ParticipantCameraHold)
+            {
+                context.LocalCameraHeld = true;
+                GameManager.Instance.MainCameraController.SetManualControl(true);
+                GameManager.Instance.MainCameraController.OverridePosition = player.CenterPosition;
+            }
+            if (value.Operation == DrillRoomOperation.ParticipantCameraRelease)
+            {
+                context.LocalCameraHeld = false;
                 GameManager.Instance.MainCameraController.SetManualControl(false, false);
             }
+            if (value.Operation == DrillRoomOperation.ParticipantFade)
+                Pixelator.Instance.FadeToColor(0.25f, Color.white, true, 0.125f);
         }
 
         public static float DrillParticipantsDistance(Vector2 first, Vector2 second)
@@ -192,16 +220,16 @@ namespace EtgMultiplayer
             return maximum;
         }
 
-        public static void DrillWarpFollowers(PlayerController player)
+        public static void DrillWarpFollowers(PlayerController player, bool excludeCompanions)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin.activeDrillTransition == null) player.WarpFollowersToPlayer();
+            if (plugin.activeDrillTransition == null) player.WarpFollowersToPlayer(excludeCompanions);
             else plugin.PublishDrillParticipants(DrillRoomOperation.ParticipantFollowers, plugin.activeDrillTransition);
         }
 
-        public static void DrillWarpCompanions(PlayerController player)
+        public static void DrillWarpCompanions(PlayerController player, bool roomSealWarp)
         {
-            if (Instance.activeDrillTransition == null) player.WarpCompanionsToPlayer();
+            if (Instance.activeDrillTransition == null) player.WarpCompanionsToPlayer(roomSealWarp);
         }
 
         public static void DrillSetInputOverride(PlayerController player, string reason)
@@ -221,13 +249,16 @@ namespace EtgMultiplayer
         public static void DrillFadeToColor(Pixelator pixelator, float duration, Color color, bool reverse, float hold)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin.activeDrillTransition == null || plugin.activeDrillTransition.Participants.ContainsKey(0))
-                pixelator.FadeToColor(duration, color, reverse, hold);
+            if (plugin.activeDrillTransition == null) pixelator.FadeToColor(duration, color, reverse, hold);
+            else plugin.PublishDrillParticipants(DrillRoomOperation.ParticipantFade, plugin.activeDrillTransition);
         }
 
         public static void DrillSetManualControl(CameraController camera, bool manual, bool lerp)
         {
-            if (Instance.activeDrillTransition == null) camera.SetManualControl(manual, lerp);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin.activeDrillTransition == null) camera.SetManualControl(manual, lerp);
+            else plugin.PublishDrillParticipants(manual ? DrillRoomOperation.ParticipantCameraHold
+                : DrillRoomOperation.ParticipantCameraRelease, plugin.activeDrillTransition);
         }
 
         public static void DrillSetCameraPosition(CameraController camera, Vector3 position)
@@ -240,6 +271,16 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             return plugin.activeDrillTransition == null || plugin.activeDrillTransition.Participants.ContainsKey(0)
                 ? AkSoundEngine.PostEvent(name, target) : 0u;
+        }
+
+        public static Coroutine DrillStartCoroutine(MonoBehaviour owner, IEnumerator routine)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            DrillTransitionContext context = plugin.activeDrillTransition;
+            if (context == null) return owner.StartCoroutine(routine);
+            Coroutine child = owner.StartCoroutine(new DrillTransitionIterator(plugin, context, routine, false));
+            context.ChildCoroutines.Add(new KeyValuePair<MonoBehaviour, Coroutine>(owner, child));
+            return child;
         }
     }
 }
