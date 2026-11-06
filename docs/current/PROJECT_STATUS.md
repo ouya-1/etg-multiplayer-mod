@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-06（#508内容候选）。开场读实时Gitea、fetch origin与本地差异。整体目标是**全部玩家可见机制与效果同步**，尚未完成。
+更新：2026-11-06（#515内容候选）。开场读实时Gitea、fetch origin与本地差异。整体目标是**全部玩家可见机制与效果同步**，尚未完成。
 
 ## 当前检查点与发行
 
@@ -31,7 +31,7 @@
 - #506 [draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528)已同步/179/2/4，真实session IncrementStat后观察，E7/E8专用run事件不混猎杀/历史AddStats；48/0替身、18/0只读IL/PlanOnly/full及独立静态仅离线。
 - #504 draft PR530/180/2/4原22Boss旗、#505 child PR532/182/2/4本人枪龙三位已同步；52/17与73/20替身/只读IL/full仅离线，181撞号已避让不改旧结果。
 - #508 [draft PR535](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/535)已同步/183/2/4，base为PR528主题：E7明确20B/有限stat，不重放FloorCleared；97/0替身、22/0只读IL/full与独立静态仅离线。
-- #515仅1/4静态；Master三账/COMPLETION_TIME缺证，TIME_PLAYED沿本人原生。全部未验证，需实机并先备份存档；未用WINDOW，清理BLOCKED不绕过。
+- #515基于PR535的184子候选只加Key80，原次数不变；107/0替身、27/0只读IL/full与独立静态已收，2/4（+1），待安全主题提交/draft。Master/COMPLETION_TIME缺证；持久化未验证，需实机并先备份存档，未用WINDOW/清理BLOCKED。
 
 ## 整体仍需验收
 
