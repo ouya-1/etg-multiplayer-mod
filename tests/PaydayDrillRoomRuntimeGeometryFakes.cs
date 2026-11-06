@@ -1077,7 +1077,7 @@ namespace EtgMultiplayer
         public byte mySlot;
         public Guid participantId;
         public bool LocalDowned;
-        public const float PeerTimeout = 30f;
+        public const float PeerTimeout = 8f;
         public readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         public readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         public readonly Dictionary<PeerHandle, Queue<SendResult>> PeerSendResults =
