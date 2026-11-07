@@ -26,6 +26,15 @@ public static class RealPlayNativeGc
         public int camera;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MethodSpan
+    {
+        public long sampleStartTicks, startTicks, endTicks, sampleEndTicks, usedStart, usedEnd;
+        public int scope, frame;
+        public uint thread;
+        public int fault;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryW(string path);
     [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
@@ -46,6 +55,10 @@ public static class RealPlayNativeGc
     private delegate void ScopeCall(int slot);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate long ReadScopeCount(int slot);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void MethodCall(int slot, int value);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int ReadMethod(int index, out MethodSpan sample);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private delegate int HeapInventoryCall([MarshalAs(UnmanagedType.LPWStr)] string path, uint sentinelHandle);
     private static ReadCount etgm_gc_install, etgm_gc_event_count, etgm_gc_mark_count;
@@ -56,6 +69,11 @@ public static class RealPlayNativeGc
     private static ReadMark etgm_gc_mark_at;
     private static ScopeCall scopeBegin, scopeEnd;
     private static ReadScopeCount scopeCalls;
+    private static ScopeCall methodTrace;
+    private static MethodCall methodBegin, methodEnd;
+    private static ReadCount methodCount;
+    private static ReadMethod methodAt;
+    private static bool methodNet;
     private static HeapSentinel heapSentinel;
 
     private sealed class HeapSentinel
@@ -94,6 +112,16 @@ public static class RealPlayNativeGc
             scopeBegin = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_begin"), typeof(ScopeCall));
             scopeEnd = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_end"), typeof(ScopeCall));
             scopeCalls = (ReadScopeCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_calls"), typeof(ReadScopeCount));
+            methodNet = Environment.GetEnvironmentVariable("ETGM_NATIVE_METHOD_NET") == "1";
+            if (methodNet)
+            {
+                methodTrace = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_trace"), typeof(ScopeCall));
+                methodBegin = (MethodCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_begin"), typeof(MethodCall));
+                methodEnd = (MethodCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_end"), typeof(MethodCall));
+                methodCount = (ReadCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_count"), typeof(ReadCount));
+                methodAt = (ReadMethod)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_at"), typeof(ReadMethod));
+                methodTrace(1);
+            }
             if (etgm_gc_install() != 1)
             {
                 File.WriteAllText(Path.Combine(output, "native-gc-status.json"), "{\"status\":\"UNCOVERED(mono-profiler-api)\"}");
@@ -107,10 +135,10 @@ public static class RealPlayNativeGc
                 hooks.Patch(target, prefix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "Begin"),
                     postfix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "End"));
             }
-            string[] methods = { "PumpReceive", "Receive", "TickSession", "Suppress" };
+            string[] methods = { "PumpReceive", "Receive", "TickSession", "Suppress", "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts" };
             Type[] owners = { pluginType, pluginType.GetNestedType("UdpTransport", BindingFlags.NonPublic), pluginType,
-                pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine") };
-            for (int slot = 0; slot < methods.Length; slot++)
+                pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine"), pluginType, pluginType };
+            for (int slot = 0; slot < (methodNet ? methods.Length : 4); slot++)
                 hooks.Patch(AccessTools.Method(owners[slot], methods[slot]),
                     prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "Begin"),
                     finalizer: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "End"));
@@ -132,14 +160,35 @@ public static class RealPlayNativeGc
     private static void BeforeRender() { Mark(6, 0L, 0); }
     private static void PreRender(Camera camera) { Mark(7, 0L, camera.GetInstanceID()); }
     private static void PostRender(Camera camera) { Mark(8, 0L, camera.GetInstanceID()); }
-    private static void Scope0Begin() { if (recording) scopeBegin(0); }
-    private static void Scope0End() { if (recording) scopeEnd(0); }
-    private static void Scope1Begin() { if (recording) scopeBegin(1); }
-    private static void Scope1End() { if (recording) scopeEnd(1); }
-    private static void Scope2Begin() { if (recording) scopeBegin(2); }
-    private static void Scope2End() { if (recording) scopeEnd(2); }
-    private static void Scope3Begin() { if (recording) scopeBegin(3); }
-    private static void Scope3End() { if (recording) scopeEnd(3); }
+    private static void ScopeBegin(int slot)
+    {
+        if (!recording) return;
+        scopeBegin(slot);
+        if (methodNet) methodBegin(slot, Time.frameCount);
+    }
+
+    private static Exception ScopeEnd(int slot, Exception failure)
+    {
+        if (recording)
+        {
+            if (methodNet) methodEnd(slot, failure == null ? 0 : 1);
+            scopeEnd(slot);
+        }
+        return failure;
+    }
+
+    private static void Scope0Begin() { ScopeBegin(0); }
+    private static Exception Scope0End(Exception __exception) { return ScopeEnd(0, __exception); }
+    private static void Scope1Begin() { ScopeBegin(1); }
+    private static Exception Scope1End(Exception __exception) { return ScopeEnd(1, __exception); }
+    private static void Scope2Begin() { ScopeBegin(2); }
+    private static Exception Scope2End(Exception __exception) { return ScopeEnd(2, __exception); }
+    private static void Scope3Begin() { ScopeBegin(3); }
+    private static Exception Scope3End(Exception __exception) { return ScopeEnd(3, __exception); }
+    private static void Scope4Begin() { ScopeBegin(4); }
+    private static Exception Scope4End(Exception __exception) { return ScopeEnd(4, __exception); }
+    private static void Scope5Begin() { ScopeBegin(5); }
+    private static Exception Scope5End(Exception __exception) { return ScopeEnd(5, __exception); }
 
     private static void Mark(int scope, long sourceTicks, int camera)
     {
@@ -186,6 +235,23 @@ public static class RealPlayNativeGc
         }
         int gcCount = etgm_gc_event_count(), markCount = etgm_gc_mark_count();
         int gcWritten = 0, marksWritten = 0;
+        int methodsCount = methodNet ? methodCount() : 0, methodsWritten = 0;
+        if (methodNet)
+        {
+            using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "native-method-net.tsv")))
+            {
+                writer.WriteLine("sampleStartTicks\tstartTicks\tendTicks\tsampleEndTicks\tusedStart\tusedEnd\tscope\tframe\tthread\tfault");
+                MethodSpan sample;
+                for (int index = 0; index < methodsCount && index < 65536; index++)
+                    if (methodAt(index, out sample) != 0)
+                    {
+                        writer.WriteLine(sample.sampleStartTicks + "\t" + sample.startTicks + "\t" + sample.endTicks
+                            + "\t" + sample.sampleEndTicks + "\t" + sample.usedStart + "\t" + sample.usedEnd + "\t" + sample.scope
+                            + "\t" + sample.frame + "\t" + sample.thread + "\t" + sample.fault);
+                        methodsWritten++;
+                    }
+            }
+        }
         using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "native-gc-events.tsv")))
         {
             writer.WriteLine("index\tticks\tkind\tgeneration\tthread\tactiveScopes");
@@ -215,6 +281,8 @@ public static class RealPlayNativeGc
             + etgm_gc_clock_frequency().ToString(CultureInfo.InvariantCulture) + ",\"gcEvents\":" + gcCount
             + ",\"gcWritten\":" + gcWritten + ",\"marks\":" + markCount + ",\"marksWritten\":" + marksWritten
             + ",\"activeScopeCalls\":[" + scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3) + "]"
+            + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount
+            + ",\"methodSpansWritten\":" + methodsWritten
             + ",\"counterScope\":\"GC-callback-active-method-not-allocation\"}");
     }
 }

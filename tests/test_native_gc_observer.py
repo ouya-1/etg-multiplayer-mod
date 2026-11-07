@@ -19,12 +19,19 @@ class FrameMark(ctypes.Structure):
                ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("camera", ctypes.c_int)]
 
 
+class MethodSpan(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_int64) for name in ("sample_start", "start", "end", "sample_end", "used_start", "used_end")] \
+        + [("scope", ctypes.c_int), ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("fault", ctypes.c_int)]
+
+
 class NativeGcObserverTests(unittest.TestCase):
     def test_interop_layout_is_fixed_width_x64(self):
         self.assertEqual(ctypes.sizeof(GcEvent), 24)
         self.assertEqual(ctypes.sizeof(FrameMark), 56)
         self.assertEqual(GcEvent.thread.offset, 16)
         self.assertEqual(FrameMark.scope.offset, 40)
+        self.assertEqual(ctypes.sizeof(MethodSpan), 64)
+        self.assertEqual(MethodSpan.scope.offset, 48)
 
     def test_gc_callback_has_no_managed_or_heap_sampling_calls(self):
         text = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
@@ -73,6 +80,18 @@ class NativeGcObserverTests(unittest.TestCase):
         close = managed.split("public static void Close", 1)[1]
         self.assertLess(close.index("etgm_gc_end()"), close.index('"ETGM_NATIVE_HEAP_INVENTORY"'))
         self.assertIn("static-root-reachable-subset-not-whole-heap", managed)
+
+    def test_method_net_trace_is_opt_in_and_uses_preallocated_native_spans(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("__declspec(thread) MethodSpan method_starts[ScopeCount]", native)
+        self.assertIn("static MethodSpan method_spans[MethodSpanCapacity]", native)
+        self.assertIn('"ETGM_NATIVE_METHOD_NET"', managed)
+        self.assertIn("methodNet ? methods.Length : 4", managed)
+        self.assertIn("return failure;", managed)
+        callback = native.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
+        self.assertNotIn("method_starts", callback)
+        self.assertNotIn("read_used", callback)
 
 
 if __name__ == "__main__":

@@ -31,9 +31,23 @@ typedef struct {
     int camera_id;
 } FrameMark;
 
-enum { EventCapacity = 8192, MarkCapacity = 131072, ScopeCount = 4 };
+typedef struct {
+    int64_t sample_start_ticks;
+    int64_t start_ticks;
+    int64_t end_ticks;
+    int64_t sample_end_ticks;
+    int64_t used_start;
+    int64_t used_end;
+    int scope;
+    int frame;
+    DWORD thread_id;
+    int fault;
+} MethodSpan;
+
+enum { EventCapacity = 8192, MarkCapacity = 131072, ScopeCount = 6, MethodSpanCapacity = 65536 };
 static GcEvent events[EventCapacity];
 static FrameMark marks[MarkCapacity];
+static MethodSpan method_spans[MethodSpanCapacity];
 static volatile LONG event_count;
 static volatile LONG mark_count;
 static volatile LONG capturing;
@@ -42,6 +56,9 @@ static ReadHeap read_used, read_capacity;
 static int profiler_token;
 static int64_t scope_calls[ScopeCount];
 static __declspec(thread) int active_scopes;
+static __declspec(thread) MethodSpan method_starts[ScopeCount];
+static volatile LONG method_span_count;
+static int method_trace_enabled;
 
 static void __cdecl record_gc(void *profiler, int event_kind, int generation)
 {
@@ -82,6 +99,8 @@ __declspec(dllexport) void __cdecl etgm_gc_begin(void)
     int slot;
     event_count = 0;
     mark_count = 0;
+    method_span_count = 0;
+    memset(method_starts, 0, sizeof(method_starts));
     active_scopes = 0;
     for (slot = 0; slot < ScopeCount; slot++) scope_calls[slot] = 0;
     capturing = 1;
@@ -131,6 +150,53 @@ __declspec(dllexport) void __cdecl etgm_gc_scope_end(int slot)
 __declspec(dllexport) int64_t __cdecl etgm_gc_scope_calls(int slot)
 {
     return scope_calls[slot];
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_method_trace(int enabled)
+{
+    method_trace_enabled = enabled;
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_method_begin(int slot, int frame)
+{
+    LARGE_INTEGER clock;
+    MethodSpan *span;
+    if (!capturing || !method_trace_enabled) return;
+    span = &method_starts[slot];
+    QueryPerformanceCounter(&clock);
+    span->sample_start_ticks = clock.QuadPart;
+    span->used_start = read_used();
+    span->scope = slot;
+    span->frame = frame;
+    span->thread_id = GetCurrentThreadId();
+    QueryPerformanceCounter(&clock);
+    span->start_ticks = clock.QuadPart;
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_method_end(int slot, int fault)
+{
+    LARGE_INTEGER clock;
+    MethodSpan span;
+    LONG index;
+    if (!capturing || !method_trace_enabled) return;
+    span = method_starts[slot];
+    QueryPerformanceCounter(&clock);
+    span.end_ticks = clock.QuadPart;
+    span.used_end = read_used();
+    span.fault = fault;
+    QueryPerformanceCounter(&clock);
+    span.sample_end_ticks = clock.QuadPart;
+    index = InterlockedIncrement(&method_span_count) - 1;
+    if (index < MethodSpanCapacity) method_spans[index] = span;
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_method_count(void) { return method_span_count; }
+
+__declspec(dllexport) int __cdecl etgm_gc_method_at(int index, MethodSpan *span)
+{
+    if (index < 0 || index >= method_span_count || index >= MethodSpanCapacity) return 0;
+    *span = method_spans[index];
+    return 1;
 }
 
 __declspec(dllexport) int __cdecl etgm_gc_event_count(void) { return event_count; }

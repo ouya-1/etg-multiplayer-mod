@@ -4,7 +4,7 @@
 
 2026-11-07，用户已明确允许空闲后本机双开；只改变本会话“不双开”限制，其余不干扰、存档保护、唯一私有编译入口、不合并/部署/发布边界不变。
 
-**当前进度：已勾 3/4（本轮 +0）**。此前M2仅净used段账有据，非完整engine/allocated/live/STW。后续帧表缓冲对照r54/r55安静各端12120剔120保12000完成：客机GC仍3→3、频率基本不变、max83.789→86.213；正净used略降不是全部日志或主因证据。r52自然Boss走房FAIL、固定窗未起，r53未启动，不重跑或修无关导航；151代表性战斗、独立暂停与M4仍缺证。没有新产品或GC策略修改，未用WINDOW/N/T不适用；详见[原生GC/heap与量具对照](issue695-native-gc-20261108.md)、[framewriter轻量结果](issue695-framewriter-summary-20261108.json)。
+**当前进度：已勾 3/4（本轮 +0）**。最新六方法r56安静/r57天然战斗各端3120剔1203000完整，native span与逐帧净used/时间闭合。客机隔离扫描mean约0.005ms、复制体TickEnemyGhosts约0.28ms/max0.63ms，不能解释80ms暂停；战斗Pump净used份额上升不是实际申请归因。r57两端倒地保分母，持续负载缺证；>100均0不证伪151。既有帧表缓冲GC3→3及r52Boss失败保留，不重跑洗绿。未新改产品/GC策略，M4未验、未用WINDOW/N/T不适用；详见[原生GC/heap与定向量](issue695-native-gc-20261108.md)、[methodnet轻量结果](issue695-methodnet-summary-20261108.json)。
 
 用户新增堆内容问题已窗后实跑：目标DLL不导出GC_dump/mono_gc_walk_heap，改用现有Unity liveness静态根子集。r50截断/中途世界重启保UNCOVERED；另r51最终无截断，主/客约113万对象、逻辑shallow141.01/142.47MiB，字符串/向量数组/CellData等排行有据；used差额178.75/174.38MiB只是未归因，不叫碎片。全部typed仅静态根覆盖，不能据此选堆策略；没有新产品修改或强制GC。
 

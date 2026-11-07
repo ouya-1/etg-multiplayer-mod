@@ -124,3 +124,28 @@ r55缓冲Idle也完整12120并正常close，A14245/B13703条实际表和writtenR
 客机逐帧**正部net-used增量均值**32.012→29.242KiB/f（约−8.65%）：定义为每个相邻used差先截负为0、累加再除12000/1024，负帧另计各3；不是整窗堆增长、allocated或writer自身申请率。整窗signed差分别40144896/7806976B；capacity431284224→431370240B、used起点346091520→345837568B、终点386236416→353644544B，端点/回收不同，不称堆增长改善。phase/残差未开启，不作完整heap账。GC次数仍3→3，有限率差约0.0015%；两个完整间隔稍长不足稳定因果，客机max83.789→86.213没有暂停改善。**证伪本窗“移后基础帧表会使GC次数减半”读法；UNCOVERED(全部日志贡献、151主因、稳定GC间隔和独立暂停)**，没有预设或据此改产品。轻量完整值和四块计数见[framewriter-summary](issue695-framewriter-summary-20261108.json)。
 
 r55终结后已同样只读核绝对路径/重解析/归属/no消费者/四owned终结无failure、保product/source证据；仅新r55运行复制删除及本轮新TEMP测试copied-inputs删除也在CreateProcess前被拒，命令内检查/删除未执行、BLOCKED且不重试，不触碰旧拒绝目标。active Product/私有Probe bundle留继续输入，原始表/所见图/失败证据本地保留，没有完整清理或正常難度/Steam/四端结论。下一步仍需当前负载客机独有归因，不能再把量具闭合/子集排行当整体Goal完成。
+
+## 当前六方法定向量（r56/r57）
+
+基线自有HEAD `55870f62`、main `2a1e923e`，协议155布局候选仍不变；仅tests原nativeGC增加`ETGM_NATIVE_METHOD_NET=1`时的64-byte span。六方法为PumpReceive、UDP.Receive、TickSession、NativeEnemyQuarantine.Suppress、ReleaseNativeQuarantineObstacles、TickEnemyGhosts。native逐线程/逐槽保存QPC及首尾used，预分配65536条，窗后导出；GC callback仍无heap读/分配/IO。旧4槽activeScopeCalls保原合同，新增两槽calls在完整span表与分析显式列。异常finalizer原样返回，目标源码没有同方法递归，不新增理论guard。
+
+候选来自当前源码而非旧日志：客机隔离组件每0.5s及预热时重新查询blocker/renderer数组；cells非null时才反射清注册。客机TickEnemyGhosts逐帧驱动已经有快照的实体，包含姿态/刚体对齐/动画/visibility/统计；ApplyEnemyVisibility每具都调用UpdateZDepth。收包adapter为每包独立byte[count]及ReceivedPacket，不能无依据复用，因为deferred消费者持有包。本轮先量这些，不改缓存/保存/线程/内容或频率。
+
+各端独立3120剔120取3000、60fps/vSync0/native相机/960×540/UDP/Pilot/原seed，缓冲基础帧表，其它重量臂关，原伤害/不开火。r56安静、r57正常走到天然三敌房；没有在客机spawn原生AI。四端span分别12836/20223/19144/27790均无截断/无fault，native邻段时间/net各3000闭合，source-Late偏差如实保留。父子Pump/Receive、Suppress/Release是inclusive，**不能相加或把减差当完整exclusive申请账**；每调用与每3000帧均摊分母分开。
+
+|客机方法|r56 calls / 正部净KiB每帧 / mean,max ms|r57 calls / 正部净KiB每帧 / mean,max ms|
+|---|---|---|
+|PumpReceive|3000 / 1.887 / 0.0385,0.2354|3000 / 6.723 / 0.1057,1.4772|
+|UDP.Receive（含空返回）|9655 / 0.921 / 0.0039,0.1657|17210 / 2.005 / 0.0034,0.1653|
+|TickSession|3000 / 6.884 / 0.0708,70.4089|3000 / 6.337 / 0.0459,0.2388|
+|Suppress|388 / 0.0107 / 0.0050,0.0171|485 / 0.0107 / 0.0045,0.0170|
+|Release obstacles|388 / 0.0027 / 0.0032,0.0134|485 / 0.0067 / 0.0029,0.0114|
+|TickEnemyGhosts|3000 / 0.0480 / 0.2814,0.6254|2477 / 0.0347 / 0.2849,0.6265|
+
+**OBSERVED**：隔离查询在此规模的时间/净used都很小、无GC overlap，不足解释这两个窗的约80ms暂停；不因源码看到数组就优化。TickEnemyGhosts是真客机成本，但mean约0.28ms/max0.63ms，不能当80ms主因。r57客机Pump正部净增更大，仍非实际申请来源/唯一原因。r56 B TickSession唯一负调用signed总−98443264B、GC overlap1，collector70.3372ms实际mask是TickSession；这只定位回收执行处，不能把累计分配全归Session。r56 A/r57 A/B collector71.1883/72.5466/69.6109ms，mask空、STW均null；各窗只有1周期，无完整相邻间隔。
+
+四端frame mean/p50/p95/p99/max：r56 A16.591429/16.586/19.725/22.113/81.099、B16.590597/16.576/18.119/24.463/87.115；r57 A16.589754/16.590/18.787/21.017/95.992、B16.608259/16.583/17.852/27.585/86.235，>100均0。但r57 A4667/B4532倒地，保留3000分母的invalid968/524；TickEnemyGhosts客机少于3000正与死后状态有关。故r57整体`UNCOVERED(combat-load-or-life)`，不能称稳定有效战斗窗或证伪151投诉，不重跑洗绿。完整轻量值见[methodnet-summary](issue695-methodnet-summary-20261108.json)。
+
+MonoGc私有编译0错0警告、Probe142源/19refs/0资源0错160既有警告，指定scratch DELETED；method分析7、native ABI/source7、GC分析10、heap6、frame20、bundle9通过。真实dll Marshal.SizeOf=64、field偏移0/8/16/24/32/40/48/52/56/60；独立最初48字节算术/旧四槽误报已证伪撤回，不为误报加新delegate或guard。r56/r57结束已只读核绝对路径/重解析/归属/no消费者/owned终结，保actual native/managed source和product-logs；仅各新run复制删除及本轮新TEMP bundle-test copied-inputs删除再次CreateProcess前拒绝，命令内检查/删除未执行、BLOCKED且不重试，旧拒绝目标不碰。active helper/Product/Probe bundle保继续输入，不把编译scratch清完替其它清理完成。
+
+本轮3/4（+0），M4与客机独有长暂停主因、完整allocated/live/碎片、151代表性仍缺证。下一步应定向收包处理/复制体更新细分或代表负载，而不是据此减少可见内容或任意改GC策略。

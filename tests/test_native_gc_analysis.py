@@ -96,6 +96,11 @@ class NativeGcAnalysisTests(unittest.TestCase):
         self.assertTrue(result["gcFrames"][0]["gc"][0]["sameThreadAsLateAnchor"])
         self.assertEqual(result["activeScopeCalls"][1], 4000)
 
+    def test_extended_method_bits_are_kept_separate_from_old_scope_count(self):
+        self.assertEqual(ANALYSIS.scope_names({"activeScopes": 24}),
+                         ["NativeEnemyQuarantine.Suppress", "ReleaseNativeQuarantineObstacles"])
+        self.assertEqual(ANALYSIS.scope_names({"activeScopes": 32}), ["TickEnemyGhosts"])
+
     def test_camera_identity_is_required_for_render_category(self):
         rows = [[index, frame * 16000 + 10, frame * 16000 + 20, frame * 16000, frame * 4096, 20000000,
                   4, frame, 1, 0] for index, frame in enumerate(range(101, 3221))]
