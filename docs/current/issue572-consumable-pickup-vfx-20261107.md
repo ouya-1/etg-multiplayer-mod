@@ -48,6 +48,8 @@ Russell首独立实际执行：PS7 AST0，runner exit0，fresh TEMP `etgm572-vfx
 
 三针都命中各自具名断言且没有依赖异常，未用假计数红。fake收益/选择、五物品host/client捕获、Peer水位、统一下行/owner略过、原资源挂点/量化与不加收益都实际执行；fake ready不是原LocalVitalsReady原生验证，接收状态reset在CLR只改managed字段，其生产ClearEnemies接线另作STATIC。没有执行真实transport/原native Pickup/killer；nativeLifecycleExecuted=false，池分配/像素/四端仍未验。fatalError=null，compile scratch已入口自清且目录不存在，仅原result+10个轻量log留根，没有重启/重复full。
 
+Mill独立test-STATIC最终LIMITED_ACCEPT上述有限声明，无必改项。其首意见要求负控新增失败只能落目标前缀，后核整体必须none零失败才PASS，确认依赖断言同红合法，撤回新增集合比较要求；其“mixed仅覆盖full”也按实际四组合撤回。未为理论测试漂移加框架，不改已结束运行结果；fake仍仅selected-source模型，不扩大为完整原生。
+
 独立首轮设计反驳把“receiver加五参数”误读为原函数六参数、将Peer水位误读成slot静态表，并提出同一effect引用应再读混合收益条件。主审要求按实际源码重核，Anscombe最终明确撤回三处误报：实际同栈receiver+五参数、current PickupObject；相同资源字段无论kind仍同prefab且原收益不变；上行水位在Peer，下行只有主机seq且reset已接。结论LIMITED_ACCEPT，无具名必改缺陷；没有据误报添加guard。只读审不独立证明真实资源像素/原生终点/分配性能，其三资源onlyDisable0依据原票被动结果，R1/R2继续未验。
 
 ## 写集与收尾
