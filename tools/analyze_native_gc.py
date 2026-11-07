@@ -10,7 +10,8 @@ from pathlib import Path
 SCOPES = {0: "productUpdateBegin", 1: "productUpdateEnd", 2: "productLateBegin", 3: "productLateEnd",
           4: "probeLateBegin", 5: "probeLateEnd", 6: "beforeRender", 7: "cameraPreRender", 8: "cameraPostRender"}
 ACTIVE_SCOPES = {1: "PumpReceive", 2: "UdpTransport.Receive", 4: "TickSession", 8: "NativeEnemyQuarantine.Suppress",
-                 16: "ReleaseNativeQuarantineObstacles", 32: "TickEnemyGhosts"}
+                 16: "ReleaseNativeQuarantineObstacles", 32: "TickEnemyGhosts", 64: "HandlePacket",
+                 128: "HandleWorldEnvelope", 256: "HandleEnemySnap", 512: "HandleProjectileSnapshot"}
 
 
 def scope_names(event):

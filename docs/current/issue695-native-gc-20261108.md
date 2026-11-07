@@ -149,3 +149,21 @@ r55终结后已同样只读核绝对路径/重解析/归属/no消费者/四owned
 MonoGc私有编译0错0警告、Probe142源/19refs/0资源0错160既有警告，指定scratch DELETED；method分析7、native ABI/source7、GC分析10、heap6、frame20、bundle9通过。真实dll Marshal.SizeOf=64、field偏移0/8/16/24/32/40/48/52/56/60；独立最初48字节算术/旧四槽误报已证伪撤回，不为误报加新delegate或guard。r56/r57结束已只读核绝对路径/重解析/归属/no消费者/owned终结，保actual native/managed source和product-logs；仅各新run复制删除及本轮新TEMP bundle-test copied-inputs删除再次CreateProcess前拒绝，命令内检查/删除未执行、BLOCKED且不重试，旧拒绝目标不碰。active helper/Product/Probe bundle保继续输入，不把编译scratch清完替其它清理完成。
 
 本轮3/4（+0），M4与客机独有长暂停主因、完整allocated/live/碎片、151代表性仍缺证。下一步应定向收包处理/复制体更新细分或代表负载，而不是据此减少可见内容或任意改GC策略。
+
+## 当前收包细分准备（r58，未实机）
+
+本轮基线自有HEAD `9862fd49`、main `2a1e923e`；产品155布局候选不变，#695已先登记只做离线子范围。即时扫描到他会话两个EtG，且之后换成另一组他票双端，均未调用runner、不读其游戏日志、不控制窗口/进程。本轮没有新固定窗、帧时或GC改善结论，旧r52/r57失败与缺证不重跑洗绿。
+
+当前收包链已定位到`EtgMultiplayerSession.cs:43`的HandlePacket：Pump的即时和deferred两路调用它，世界包经`EtgMultiplayerWorld.cs:579`的HandleWorldEnvelope后分流到EnemySnap/ProjectileSnapshot等处理。`EtgMultiplayerUdpTransport.cs:194`已使用预分配ReceiveFrom，不能重修旧64KiB UdpClient申请；`:210`的每包数组/ReceivedPacket和world`:651`的inner复制仍存在，但deferred持有数据，未经定量与兼容核验不能复用buffer。EnemySnap已有sample池，ProjectileSnapshot只对首见id建state；不能把每record当新对象或把r57 Pump份额直接叫包申请量。
+
+仅tests现有native span增加默认关闭`ETGM_NATIVE_PACKET_NET=1`，还必须METHOD_NET=1才生效。旧四GC活动槽和六方法编号不变，新增6..9分别HandlePacket、HandleWorldEnvelope、HandleEnemySnap、HandleProjectileSnapshot；status记录实际有效开关，runner记录请求开关。TLS槽扩至10，表从65536扩131072条，ABI仍64B，无新delegate/对象记录格式。按r57完整客机27790span/17941Receive calls给每次Receive最多三个新增嵌套方法的数量级估算为81613，旧65536不足；这是预分配容量依据，不是新实跑计数或绝对上界。GC callback仍只QPC/event/thread/TLS，不读heap/分配/锁/IO；普通方法首尾读used、窗后导出，异常finalizer原样返回。当前目标源码没有同方法递归，不加理论guard。
+
+所有span仍inclusive，Pump→HandlePacket→Envelope→快照的净used不能相加或减成完整exclusive账。每方法正部/signed/negative/calls、每调用均值及每3000帧均摊保留；heap量化、回收、其它线程与nested observer成本仍混杂，不是actualallocated。旧r56/r57原六方法表用新分析器复算仍OBSERVED，未给它们补造新四槽；新packet模式及嵌套bit只经合成/静态验证，不能当运行覆盖。
+
+r51堆内容另经独立raw复核：两端对象/类指针/浅bytes均与receipt闭合，dropped0/worldRestart0/sentinel1；客机149395533B浅对象只解释used332242944B的44.97%，未归因182847411B（174.377MiB）不是碎片。真实DLL806导出仍无GC_dump/mono_gc_walk_heap/GC_get_free_bytes，现有liveness只静态根子集；corlib/specialstatics/栈/native/handle-only根及allocator block/free-list缺口仍`UNCOVERED(root-and-allocator-coverage)`。有DLL/头文件不能推出这两条一行动态接入可用；全heap snapshot也不是marked-live/空槽表，不据差额或78ms改堆策略。
+
+专项分析/ABI-source55项（method10、observer8、GC11、heap6、frame20）通过，pair实际分支18/静态20与预编译copy9通过；r56/r57旧格式CLI复算成功。只走指定builder PlanOnly→私有MonoGc0错0警告、最终Probe142源/19refs/0资源0错160既有警告，scratch真实DELETED。一次pair检查未传必需OutputDirectory的命令错误已纠正再执行；补充PowerShell Reflection.GetType返回null、后续调用错误，不作“缺方法”结论或ABI通过。独立静态复核确认slot/owner/bit、实际source无同方法递归、有效/请求开关及旧合同一致、未见阻断；其额外重复29项Python测试不新增验收，原缩进错位已修并最终重编。静态、编译、原生与产品验收分账；新四槽真实native覆盖仍未验。
+
+新离线目录`build/issue695-packetnet-offline-20261108-r58-84ae775d`保登记及旧格式复算。最终TEMP Product/native/Probe保下一窗输入；初版重复Probe与本轮bundle测试copied-inputs已实际只读核绝对路径/祖先/树无重解析、成功receipt归属、无活跃消费者和真实依赖。仅这两个新目标的删除命令再次在CreateProcess前拒绝，命令内检查/删除未执行，**BLOCKED(cleanup-policy)**且不重试/换工具/移走；旧拒绝目标/正式插件/资源/个人档config/local/.codegraph不动。编译scratch清完不替其它清理完成。
+
+当前进度：已勾3/4（本轮+0），M4与整体Goal仍未完成，未用WINDOW/N/T不适用。下一步空闲时先另登记安静/代表Boss固定窗与新唯一目录，沿3120剔120取3000、60fps/native相机/独立连续窗，只核收包子方法calls/时间/正净used与GC执行处；没有代表性或定量单点依据，不改产品/保存/线程/缓存/内容/频率/GC策略。

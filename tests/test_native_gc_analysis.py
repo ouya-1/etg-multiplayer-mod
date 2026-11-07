@@ -101,6 +101,11 @@ class NativeGcAnalysisTests(unittest.TestCase):
                          ["NativeEnemyQuarantine.Suppress", "ReleaseNativeQuarantineObstacles"])
         self.assertEqual(ANALYSIS.scope_names({"activeScopes": 32}), ["TickEnemyGhosts"])
 
+    def test_packet_method_bits_identify_nested_receive_chain_without_losing_parent(self):
+        self.assertEqual(ANALYSIS.scope_names({"activeScopes": 449}),
+                         ["PumpReceive", "HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap"])
+        self.assertEqual(ANALYSIS.scope_names({"activeScopes": 512}), ["HandleProjectileSnapshot"])
+
     def test_camera_identity_is_required_for_render_category(self):
         rows = [[index, frame * 16000 + 10, frame * 16000 + 20, frame * 16000, frame * 4096, 20000000,
                   4, frame, 1, 0] for index, frame in enumerate(range(101, 3221))]

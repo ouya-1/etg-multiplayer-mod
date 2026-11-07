@@ -8,6 +8,7 @@ from pathlib import Path
 
 METHODS = ["PumpReceive", "UdpTransport.Receive", "TickSession", "NativeEnemyQuarantine.Suppress",
            "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts"]
+PACKET_METHODS = ["HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot"]
 
 
 def analyze_role(source, role):
@@ -16,6 +17,7 @@ def analyze_role(source, role):
         return {"status": "UNCOVERED(native-method-net-not-recorded)"}
     if status["methodSpans"] != status["methodSpansWritten"]:
         raise ValueError("UNCOVERED(native-method-span-truncation)")
+    names = METHODS + PACKET_METHODS if status.get("packetNetRequested") else METHODS
     with (source / "native-method-net.tsv").open(encoding="utf-8-sig", newline="") as stream:
         spans = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream, delimiter="\t")]
     if len(spans) != status["methodSpansWritten"]:
@@ -25,7 +27,7 @@ def analyze_role(source, role):
         raise ValueError("UNCOVERED(native-method-window)")
     frequency = status["clockFrequency"]
     if frequency <= 0 or any(not span["sampleStartTicks"] <= span["startTicks"] <= span["endTicks"] <= span["sampleEndTicks"]
-                             or not 0 <= span["scope"] < len(METHODS) for span in spans):
+                             or not 0 <= span["scope"] < len(names) for span in spans):
         raise ValueError("INVALID(native-method-span-clock-or-scope)")
     first = receipt["firstFrame"] + 120
     selected = [span for span in spans if first <= span["frame"] <= receipt["lastFrame"]]
@@ -49,7 +51,7 @@ def analyze_role(source, role):
         raise ValueError("UNCOVERED(native-method-gc-cycle)")
     milliseconds = lambda ticks: ticks * 1000 / frequency
     methods = []
-    for slot, name in enumerate(METHODS):
+    for slot, name in enumerate(names):
         rows = [span for span in selected if span["scope"] == slot]
         deltas = [span["usedEnd"] - span["usedStart"] for span in rows]
         widths = [milliseconds(span["endTicks"] - span["startTicks"]) for span in rows]
@@ -67,7 +69,8 @@ def analyze_role(source, role):
     return {"status": "OBSERVED(method-net-used-spans)", "role": role, "firstFrame": first,
         "lastFrame": receipt["lastFrame"], "retainedFrames": 3000, "recordedSpans": len(spans),
         "retainedSpans": len(selected), "methods": methods,
-        "limits": ["Each method span is inclusive; PumpReceive/Receive and Suppress/obstacle-release must not be summed.",
+        "packetNetRequested": status.get("packetNetRequested", False),
+        "limits": ["Each method span is inclusive; parent/child spans including packet dispatch must not be summed or subtracted as an exclusive allocation ledger.",
             "Used endpoints include collector quantization, reclaim and other threads; positive parts are not actual allocated bytes.",
             "Elapsed span excludes only native heap-read bracketing, not Harmony/interop or nested observer overhead.",
             "Collector overlap indicates where a collection occurred, not which method accumulated the triggering allocation.",

@@ -84,6 +84,40 @@ class NativeMethodNetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "native-method-gc-events"):
             ANALYSIS.analyze_role(self.source, "B")
 
+    def test_packet_mode_exposes_four_nested_methods_without_summing_parent_child(self):
+        self.status["packetNetRequested"] = True
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[2200, 2210, 4210, 4220, 10000, 14096, 0, 221, 1, 0],
+                          [2300, 2310, 4110, 4120, 10000, 14096, 6, 221, 1, 0],
+                          [2400, 2410, 4010, 4020, 10000, 14096, 7, 221, 1, 0]])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(len(result["methods"]), 10)
+        self.assertTrue(result["packetNetRequested"])
+        for slot in (0, 6, 7):
+            self.assertEqual(result["methods"][slot]["positiveNetUsedBytes"], 4096)
+            self.assertEqual(result["methods"][slot]["calls"], 1)
+            self.assertEqual(result["methods"][slot]["collectorOverlapCalls"], 1)
+        self.assertNotIn("totalPositiveNetUsedBytes", result)
+        self.assertEqual([row["name"] for row in result["methods"][6:]], ANALYSIS.PACKET_METHODS)
+
+    def test_packet_scope_requires_recorded_packet_mode(self):
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 6, 221, 1, 0]] * 3)
+        with self.assertRaisesRegex(ValueError, "span-clock-or-scope"):
+            ANALYSIS.analyze_role(self.source, "B")
+
+    def test_packet_snapshot_calls_are_independent_from_frames_and_other_handlers(self):
+        self.status["packetNetRequested"] = True
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 8, 221, 1, 0],
+                          [1100, 1110, 2110, 2120, 14096, 18192, 9, 221, 1, 0],
+                          [2200, 2210, 4210, 4220, 18192, 8192, 9, 222, 1, 0]])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["methods"][8]["calls"], 1)
+        self.assertEqual(result["methods"][9]["calls"], 2)
+        self.assertEqual(result["methods"][9]["negativeCalls"], 1)
+        self.assertEqual(result["methods"][9]["positiveNetKiBPerCall"], 2)
+        self.assertAlmostEqual(result["methods"][9]["positiveNetKiBPerFrame"], 4 / 3000)
+
 
 if __name__ == "__main__":
     unittest.main()

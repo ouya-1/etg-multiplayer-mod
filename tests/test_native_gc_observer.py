@@ -87,11 +87,23 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn("__declspec(thread) MethodSpan method_starts[ScopeCount]", native)
         self.assertIn("static MethodSpan method_spans[MethodSpanCapacity]", native)
         self.assertIn('"ETGM_NATIVE_METHOD_NET"', managed)
-        self.assertIn("methodNet ? methods.Length : 4", managed)
+        self.assertIn("packetNet ? methods.Length : methodNet ? 6 : 4", managed)
         self.assertIn("return failure;", managed)
         callback = native.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
         self.assertNotIn("method_starts", callback)
         self.assertNotIn("read_used", callback)
+
+    def test_packet_spans_require_method_trace_and_preserve_existing_scope_slots(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1"', managed)
+        self.assertIn("ScopeCount = 10, MethodSpanCapacity = 131072", native)
+        self.assertIn("index < 131072", managed)
+        self.assertIn('scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3)', managed)
+        for slot, name in enumerate(("HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot"), 6):
+            self.assertIn('"' + name + '"', managed)
+            self.assertIn("Scope" + str(slot) + "Begin() { ScopeBegin(" + str(slot) + "); }", managed)
+            self.assertIn("ScopeEnd(" + str(slot) + ", __exception)", managed)
 
 
 if __name__ == "__main__":

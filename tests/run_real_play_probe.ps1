@@ -2153,6 +2153,7 @@ try {
                 nativeGcTraceRequested=($env:ETGM_NATIVE_GC_TRACE -eq '1'); nativeGcHelperPath=$env:ETGM_NATIVE_GC_HELPER;
                 nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
                 nativeMethodNetRequested=($env:ETGM_NATIVE_METHOD_NET -eq '1');
+                nativePacketNetRequested=($env:ETGM_NATIVE_PACKET_NET -eq '1');
                 pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
                 fullRunFrameRate=$(if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $FullRunFrameRate } else { $null });

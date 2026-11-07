@@ -73,7 +73,7 @@ public static class RealPlayNativeGc
     private static MethodCall methodBegin, methodEnd;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet;
+    private static bool methodNet, packetNet;
     private static HeapSentinel heapSentinel;
 
     private sealed class HeapSentinel
@@ -113,6 +113,7 @@ public static class RealPlayNativeGc
             scopeEnd = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_end"), typeof(ScopeCall));
             scopeCalls = (ReadScopeCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_calls"), typeof(ReadScopeCount));
             methodNet = Environment.GetEnvironmentVariable("ETGM_NATIVE_METHOD_NET") == "1";
+            packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1";
             if (methodNet)
             {
                 methodTrace = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_trace"), typeof(ScopeCall));
@@ -135,10 +136,12 @@ public static class RealPlayNativeGc
                 hooks.Patch(target, prefix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "Begin"),
                     postfix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "End"));
             }
-            string[] methods = { "PumpReceive", "Receive", "TickSession", "Suppress", "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts" };
+            string[] methods = { "PumpReceive", "Receive", "TickSession", "Suppress", "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts",
+                "HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot" };
             Type[] owners = { pluginType, pluginType.GetNestedType("UdpTransport", BindingFlags.NonPublic), pluginType,
-                pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine"), pluginType, pluginType };
-            for (int slot = 0; slot < (methodNet ? methods.Length : 4); slot++)
+                pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine"), pluginType, pluginType,
+                pluginType, pluginType, pluginType, pluginType };
+            for (int slot = 0; slot < (packetNet ? methods.Length : methodNet ? 6 : 4); slot++)
                 hooks.Patch(AccessTools.Method(owners[slot], methods[slot]),
                     prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "Begin"),
                     finalizer: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "End"));
@@ -189,6 +192,14 @@ public static class RealPlayNativeGc
     private static Exception Scope4End(Exception __exception) { return ScopeEnd(4, __exception); }
     private static void Scope5Begin() { ScopeBegin(5); }
     private static Exception Scope5End(Exception __exception) { return ScopeEnd(5, __exception); }
+    private static void Scope6Begin() { ScopeBegin(6); }
+    private static Exception Scope6End(Exception __exception) { return ScopeEnd(6, __exception); }
+    private static void Scope7Begin() { ScopeBegin(7); }
+    private static Exception Scope7End(Exception __exception) { return ScopeEnd(7, __exception); }
+    private static void Scope8Begin() { ScopeBegin(8); }
+    private static Exception Scope8End(Exception __exception) { return ScopeEnd(8, __exception); }
+    private static void Scope9Begin() { ScopeBegin(9); }
+    private static Exception Scope9End(Exception __exception) { return ScopeEnd(9, __exception); }
 
     private static void Mark(int scope, long sourceTicks, int camera)
     {
@@ -242,7 +253,7 @@ public static class RealPlayNativeGc
             {
                 writer.WriteLine("sampleStartTicks\tstartTicks\tendTicks\tsampleEndTicks\tusedStart\tusedEnd\tscope\tframe\tthread\tfault");
                 MethodSpan sample;
-                for (int index = 0; index < methodsCount && index < 65536; index++)
+                for (int index = 0; index < methodsCount && index < 131072; index++)
                     if (methodAt(index, out sample) != 0)
                     {
                         writer.WriteLine(sample.sampleStartTicks + "\t" + sample.startTicks + "\t" + sample.endTicks
@@ -282,6 +293,7 @@ public static class RealPlayNativeGc
             + ",\"gcWritten\":" + gcWritten + ",\"marks\":" + markCount + ",\"marksWritten\":" + marksWritten
             + ",\"activeScopeCalls\":[" + scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3) + "]"
             + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount
+            + ",\"packetNetRequested\":" + (packetNet ? "true" : "false")
             + ",\"methodSpansWritten\":" + methodsWritten
             + ",\"counterScope\":\"GC-callback-active-method-not-allocation\"}");
     }
