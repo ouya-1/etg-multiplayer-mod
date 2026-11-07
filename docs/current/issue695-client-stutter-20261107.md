@@ -4,7 +4,7 @@
 
 2026-11-07，用户已明确允许空闲后本机双开；只改变本会话“不双开”限制，其余不干扰、存档保护、唯一私有编译入口、不合并/部署/发布边界不变。
 
-**当前进度：已勾 2/4（本轮 +0）**。先核151堆规模/TICKS，再跑自然轻载；客机r27/r28存活3000帧均无>100，主机死亡缺证。随后按用户新请求**只尝试一次`-FullRun`五层**：两端完成首层并进第二层，A因夹具无步行/原生roll路线失败，三至五层未到；非加载native-ready段已出现>100且多数GC伴随，但增强夹具/帧率/观察成本不代表151稳定重载复现或产品根因。不改产品、不自动重跑。M2/M4未验；未用WINDOW，N/T不适用。
+**当前进度：已勾 2/4（本轮 +0）**。用户新要求锁60再跑一次FullRun，r30实际cap生效。客机首层等elapsed前缀GC频率5.1818→3.0000次/分钟（降42.11%），事件wall均值96.3723→95.407ms；但完整间隔均值19.2571/p50 20.018秒，不是稳定25秒，逐帧产品分配仍`UNCOVERED`。本轮过了上轮失败trap，到第二层Boss后因截图窗口遮挡终止；两端close缺证、三至五层未到。旧轻载/r29失败保留；不改产品、不自动重跑，不把增强夹具/不同负载当151复现、GC独立暂停或根因。M2/M4未验；未用WINDOW，N/T不适用。
 
 - [x] M1 当前构建同场景主/客固定窗口帧表已采样、可复算。依据r20真实role/场景/相机/帧范围、完整3120行与独立复核；预热120后取3000。
 - [ ] M2 每帧heap、gc0/1/2与Update/LateUpdate/render段账有据，残差按实标注。仍缺完整段级heap锚点，现有量具只能报告净used heap及局部残差。
@@ -19,6 +19,7 @@
 - r20原生bundle为 `%TEMP%/etgm695-pair-bundle-20261107-r20-84ae775d`；r21/r22均用r21同一bundle。最终r23只消除单行碰撞wrapper并重新私有编译；原生r20–r22对应带wrapper版本，不声称最终r23已原生复跑。
 - 本轮r24/r25分别用新的私有Probe bundle；r26/r27/r28共用`%TEMP%/etgm695-combat-bundle-20261107-r26-84ae775d`。每次仍只走指定builder，不调用`build_and_run.ps1`，产品155原输入和src未改。`a6b41111`发行151到本票HEAD的AllocRecorder/Attribution/TickSections源无diff，字段语义可核，帧性能不可跨版当因果对照。
 - FullRun r29同r26 bundle和私有155；origin/main在跑前为`fc65c586`，只新增他票文档/src无diff。runner只统一预编译WindowLayout加载，避免普通FullRun额外源Add-Type编译，不改FullRun/产品行为。
+- r30继续只读main `fc65c586`/HEAD `423f5fd6`，产品155不变；显式`-FullRunFrameRate 60`测试侧cap新私有Probe141源/19refs/0资源编译0错。仅bound参数才发argv，未传仍旧行为；Awake及非light每Late设target60/vSync0，原status记录纠正数，原帧表复核真实节奏。新bundle `%TEMP%/etgm695-fullrun60-bundle-20261107-r30-84ae775d`，辅助输入复用r26，本轮不改导航/敌人/弹幕/产品。
 - 最终源码候选通过本次Git提交/PR辨认，不新增SHA256、逐字节或patch身份回执。安全检查/分支推送与main同步分开；本票不推main、不合并、不发Release、不关票。
 
 ## 本轮三条线索的判定
@@ -65,7 +66,7 @@
 
 **OBSERVED：这两条客机自然轻载窗没出现>100ms。UNCOVERED：A均死亡，整pair仍不是持续正常战斗窗；151长局/更大堆/密集复制体抱怨尚未被代表性复现。**不能写“稳定不可复现”“玩家反馈被证伪”“产品改善”。有限复核到此结束，不为了攒有效窗继续盲重复。完整轻量结果见[战斗复现JSON](issue695-combat-reproduction-20261107.json)，原始帧/load/图像仅本地。
 
-## 用户指定的一次FullRun五层尝试
+## FullRun独立诊断与60帧对照
 
 用户随后明确“跑一轮`-FullRun`五层实机试试？”。仅一次新r29，正常现役入口`-FullRun -FloorCount5 -FullRunRoute Mainline -RoleCount2 -ProbeProfile Performance -TeammateCapture off -ClockSource product -CameraView native -ScreenshotCapture desktop -Seed892748981 -TimeoutSeconds1800`，私有155/预编译r26/现役存档豁免；跑前实查空闲，未控制他人。Performance自动帧表，恢复/phase关。详情见[五层尝试JSON](issue695-fullrun-fivefloor-20261107.json)。
 
@@ -87,6 +88,32 @@
 每层看阈值前取第一个连续3120、剔120取3000：A首层7262..10381（>1001/max146.040）、B首层5052..8171（0/max91.652）；A第二层41322..44441（2/max107.822）完整，**只有B第二层2343不足**，不能跨层补窗。日志F2/表F3舍入用同端0.011s边界余量，不是跨端WINDOW，N/T不适用。
 
 native-ready段A8个>100全GC增量，B8个中7个GC增量；例如B16656/t106.509/wall105.363，三代各1、净used−108,310,528B、容量427.402MiB；B39114/t282.169/wall169.607却三代均0，邻近截图请求/room barrier，时间邻近不证明截图成因。B容量首层约411–443MiB、第二层443MiB；仍未达到151那组557MiB。**OBSERVED(受控窗出现>100及GC伴随)，UNCOVERED(主要成因、稳定151重载复现、M2闭合段账与修复)**，不把无>100轻载结论倒改为假或把环境/夹具当产品。
+
+### 用户新要求锁60：只跑r30一次，频率下降不等逐帧分配证明
+
+沿r29同seed/路线/私有155/Performance观察器，仅新增显式cap；新目录`build/issue695-fullrun60-fivefloor-20261107-r30-84ae775d`。两端首层PASS进第二层并过原trap，约A525.58/B515.47s因`DESKTOP_CAPTURE_FAILED A: Owned capture window obscured`（sequence75）终止，第二层PENDING、三至五层UNCOVERED；A/B capture close及帧表close均缺证，旧coverage错误保留。不猜遮挡来源、不绕保护、不重跑。owned终结failures=[]，末后实查无游戏/helper。详情见[锁60GC结果](issue695-fullrun60-gc-20261107.json)。
+
+末刷盘A30,614行/B29,901行，cap每Late执行数各rows+1，原生纠正各3次，末态target60/vSync0。首层实际观测fps A60.041/B59.854、p50 16.574/16.577ms，第二层A59.375/B58.801（含长帧），支持上限生效但不宣称每帧精确60。两端原始startup/loading/max不能当游戏暂停。既有100血/MaskGun/A一次room Warp保留；首层A置1血倒地后救援回血、B短shield；第二层双方各置1血/原伤害倒地/救援1→100及短rescuer shield均实记，非正常难度验收。
+
+跑前登记的首层同端等elapsed对照：各role取两run实际首层较短跨度，A220.23/B220.03s；只相邻两端nonloading，时间余量仍0.011。A r29时间前缀排196个loading端点行，保33,525帧/219.013565观测秒；其余前缀排0，各仅一个连续段。实际秒数按deltaMs之和，频率按事件/分钟，不比较整跑总数。GC事件取所有gc0正增量，不只>100，完整同层连续事件间隔保留，p50采用ceil分位而非偶数median。
+
+|首层共同前缀|观测fps|GC事件/观测秒|次/分钟|完整间隔数/mean秒/p50秒|事件wall mean/p50 ms|
+|---|---:|---|---:|---|---|
+|A r29|153.073|19/219.013565|5.2052|18/11.4446/11.677|98.0129/96.273|
+|A r30|60.055|9/220.198573|2.4523|8/23.5965/23.329|93.4372/92.889|
+|B r29|138.958|19/220.001329|5.1818|18/11.9435/11.582|96.3723/96.096|
+|B r30|59.836|11/220.002102|3.0000|10/19.2571/20.018|95.4070/95.821|
+
+主机频率降52.89%、客机降42.11%，支持下降方向，不能写客机恰好减半。客机间隔范围2.381–25.478s；2.381s那条同端点容量411.402→427.402MiB、净used仅−3,907,584B，未为25秒假说剔除。客机首个固定3000窗确有一个25.404s间隔，但不能替代所有10个间隔。相隔帧数均值1652.94→1151.7/p50 1577→1200不是恒定，净used增长每帧均值也不同；同seed仍heap、战斗、救援/采集负载不同，frame writer本身逐帧，`UNCOVERED(产品分配主要逐帧)`。首层事件wall均值近似不变只属观察，非GC独立暂停；第二层客机GC事件均值121.736/p50 118.529ms，不能泛化“每次仍96ms”。
+
+|r30首个3120剔120|3000帧秒数|p50/p95/p99 ms|max ms|>50/>100|gc0/1/2|
+|---|---:|---|---:|---|---|
+|A首层2191..5310|49.921921|16.581/20.409/22.953|92.889|3/0|2/2/2|
+|B首层1595..4714|49.949929|16.581/20.604/24.837|89.179|3/0|2/2/2|
+|A第二层16268..19387|50.515223|16.568/21.361/27.291|162.499|3/3|2/2/2|
+|B第二层15952..19071|52.001165|16.576/23.256/31.036|936.444|7/4|2/2/2|
+
+四窗完整，不缩分母；整native-ready段第二层A14/B17个>100，其中各12个GCpositive。A851.583/B936.444ms两条均gc0/1/2=0，邻近现役trap导航，只报时间邻近、不归产品/截图成因。频率下降不等长帧消失。`OBSERVED(锁60首层GC频率下降、事件wall近似不变)`；稳定151重载复现、live set/GC暂停主因、M2/M4仍缺证，无WINDOW/same-tick配对。
 
 ## 首层固定测量合同
 
@@ -140,6 +167,8 @@ r10/r11单B烟测FAIL、r12全nonclient启动黑屏RECORDED，以及前轮151/S0
 
 - 本轮：pair实际AST17/静态18、passive24/20、预编译输入9、builder23静态/10PlanOnly及输入控制；Python pair12、15112、recovery17通过。私有Probe r24/r25/r26均141源/19引用/0资源、exit0/0错误/160警告，r26源码原生跑r26–r28；编译不是产品PASS。
 - FullRun r29：预编译WindowLayout统一接线/回归9用例和pair17/18通过，指定builder PlanOnly141/19/0；新FullRun分析4合成用例及真实`python -I -B -X utf8 tools/analyze_fullrun_frame_timing.py`复算成功。旧CLI import失败已就地去掉跨脚本import并重验，独立审查的过期CLI/A2短窗/粗首窗误报已按现源与落盘结果纠正。
+- r30：cap实际AST7/静态6，pair17/18、passive24/20、precompiled9、builder23/10、Python pair12/FullRun8通过；旧passive静态断言未跟上上一轮WindowLayout统一分支，修测试断言后重验，不改runner行为。指定builder私有Probe完整141/19/0、0错/160警告，scratch实际清；真实r29 all-GC及r30 `--reference` CLI通过。独立cap审查核默认/显式分流和Late时序；设置执行不代实际帧率，统计/原生执行分开。
+- r30独立复算核首层前缀/全部GC/相邻间隔/四个3000窗/fixture/截图失败与轻量JSON一致；本地抄值中A2三代总计和A非GC长帧frame/t已按实际表纠正后重验，未把已纠正误抄当产品缺陷。数值自洽不证明逐帧分配或产品PASS。
 - 独立复算151角色分母/堆字段、r25–r28完整帧/load/死亡与分位，确认仅B两窗负载OBSERVED，整pair缺证。无WINDOW，N/T不适用；未控制他人进程，全部新窗owned finalization failures=[]。
 
 - 最终r23：pair16项实际AST+13源码契约、passive24+20、预编译输入9、builder23静态+10 PlanOnly/输入控制；8个新固定窗合成测试、17个恢复分析与9个151分析用例通过。缺产品输入负例的FAIL是被测拒绝，不是成功编译。
@@ -154,6 +183,6 @@ python -I -B -X utf8 tools/analyze_recovery_trace.py '<实际B目录>' --client-
 
 ## 清理与下一步
 
-旧r15–r22等拒绝对象没有重试或换方式。本轮新r24–r28及FullRun r29先只读核绝对路径/祖先/重解析点/ownership/活跃消费者/依赖/终结，并在本地留下最小测试源和产品负载摘录。随后仅针对各自新runtime inputs/BepInEx/测试save/helper/顶层重复图的删除命令均在进程创建前被策略拒绝；各命令内检查和删除均未执行，**BLOCKED(cleanup-policy)**，没有换工具。r24/r25被替代bundle、测试复制副本也暂留；保155产品/r26 active bundle及最小帧/load/边界/捕获/失败/FullRun记录。指定builder已实际清自己的compile scratch，不声称其它删除完成。未触碰正式插件/资源/个人存档配置/local/.codegraph。
+旧r15–r29等拒绝对象没有重试或换方式。r30先只读核新目录绝对路径/祖先/重解析/owned标记/活跃消费者/依赖/终结，实际每端保5份测试源及最小负载摘录；仅新runtime inputs/BepInEx/test-save/Player.log/helper删除命令仍在CreateProcess前被拒，其内检查/删除均未执行，**BLOCKED(cleanup-policy)**，无重试/换工具。新测试产物与运行副本暂留，保155/r30 active/r26对照输入和r29/r30原帧/边界/捕获/失败/终结/分析。指定builder已实际清自己的compile scratch，不声称其它删除完成。未触碰正式插件/资源/个人存档配置/local/.codegraph。
 
-下一步仍优先补代表性：3具自然轻载没出现>100，增强FullRun已在一至二层出现但未到三至五层/151长局557MiB。保持这次真实路线失败，不自动重跑或修无关导航；若继续，应先明确自然/增强负载的适用范围与heap锚点/独立GC计时，不为补账强扩M2或制造正常难度通过。未得成因证据前不改保存/缓存/线程/同步。原卡顿定位与修复未完成，#695 2/4（本轮+0），PR开放。
+下一步不因频率变化推产品修复：只取得锁60首层下降方向，仍缺恒定负载/逐帧产品申请与独立GC暂停证据；第二层更大堆/GC0导航长帧及三至五层缺证保留。r29真实路线失败/r30真实截图遮挡失败不改成功，不自动重跑或修无关导航/采集。若继续先明确代表性负载与便宜heap/独立GC证据，不强扩M2、保存/缓存/线程/同步或制造正常难度通过。原卡顿定位与修复未完成，#695 2/4（本轮+0），PR开放。

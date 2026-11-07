@@ -74,6 +74,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # #270: probe-side capture profile. Full (default) keeps the legacy argv/collection; Performance
     # refuses heavy capture requests and auto-requests the light frame table; Motion is diagnostic.
     [ValidateSet('Full','Performance','Motion')][string]$ProbeProfile = 'Full',
+    [ValidateRange(30,240)][int]$FullRunFrameRate = 60,
     # P1 live-like chain-gunner entry (issue 238): two staggered actors and a moving client.
     # Every value is admitted only for the chaingunner-chain-spin-live record; defaults keep the
     # old single-enemy entry byte-for-byte unchanged (no new argv on any old instance launch).
@@ -147,6 +148,7 @@ function Test-CompileOnlyTouchedAcceptable([string]$Value) {
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+if ($PSBoundParameters.ContainsKey('FullRunFrameRate') -and -not $FullRun) { throw 'FULLRUN_FRAME_RATE_REQUIRES_FULLRUN' }
 if ($FrameTimingPair) {
     $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
         'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds')
@@ -1695,6 +1697,7 @@ try {
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
+        if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $argsList += @('-etgm-fullrun-fps',$FullRunFrameRate.ToString()) }
         if ($UiCapture) { $argsList += @('-etgm-real-ui-capture','true') }
         if ($UiCapture -and $UiSettlement -eq 'Victory') { $argsList += @('-etgm-real-ui-settlement','victory') }
         if ($FloorProgression) {
@@ -2146,6 +2149,7 @@ try {
                 frameTimingPair=[bool]$FrameTimingPair; pairFrames=$(if ($FrameTimingPair) { $PairFrames } else { $null });
                 pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
+                fullRunFrameRate=$(if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $FullRunFrameRate } else { $null });
                 recoveryTraceRequested=($env:ETGM_RECOVERY_TRACE -eq '1');
                 productAcceptance=$(if ($PassiveClient -or $FrameTimingPair) { $false } else { $null });
                 freshHost=([bool]$FreshHost -and -not $HostSaveDirectory); seed=$Seed; roles=$roles; hostSaveDirectory=$HostSaveDirectory;

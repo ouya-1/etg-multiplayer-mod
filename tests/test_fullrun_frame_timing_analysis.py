@@ -4,6 +4,7 @@ import csv
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -66,6 +67,60 @@ class FullrunTimingTests(unittest.TestCase):
         self.assertEqual(role["loadingAtRowEndpoint"]["frames"], 1)
         self.assertEqual(role["nonloadingAtRowEndpointIncludingStartup"]["frames"], 3399)
         self.assertLess(role["floors"]["1"]["readySpanNonloading"]["frames"], 3400)
+
+    def test_gc_below_threshold_is_counted_and_rate_uses_observed_seconds(self):
+        samples = []
+        for frame in range(1, 8):
+            counter = int(frame >= 3) + int(frame >= 6)
+            row = {"frame": str(frame), "seconds": str(frame * .02), "deltaMs": "20", "loading": "False",
+                "gc0": str(counter), "gc1": str(counter), "gc2": str(counter),
+                "heapBytes": str(1000 + frame * 10), "heapSizeBytes": "8192"}
+            samples.append((samples[-1][1] if samples else None, row))
+        result = ANALYSIS.summarize(samples)
+        self.assertEqual(result["over100"], 0)
+        events = result["gc0Events"]
+        self.assertEqual(events["eventRows"], 2)
+        self.assertAlmostEqual(events["eventsPerMinute"], 2 * 60 / .14)
+        self.assertEqual(events["intervalFrames"]["p50"], 3)
+        self.assertAlmostEqual(events["intervalSeconds"]["p50"], .06)
+        self.assertEqual(events["netUsedGrowthBytesPerFrame"]["p50"], 10)
+
+    def test_gc_intervals_do_not_bridge_missing_or_loading_frames(self):
+        rows = []
+        for frame in range(1, 8):
+            row = {"frame": str(frame), "seconds": str(frame * .02), "deltaMs": "20", "loading": str(frame == 4),
+                "gc0": str(int(frame >= 3) + int(frame >= 6)), "gc1": "0", "gc2": "0", "heapBytes": "1000", "heapSizeBytes": "8192"}
+            rows.append(row)
+        samples = list(zip(rows[:-1], rows[1:]))
+        for selected in (samples, [sample for sample in samples if int(sample[1]["frame"]) != 4],
+                [sample for sample in samples if sample[0]["loading"] == sample[1]["loading"] == "False"]):
+            events = ANALYSIS.summarize(selected)["gc0Events"]
+            self.assertEqual(events["eventRows"], 2)
+            self.assertEqual(events["intervalFrames"]["count"], 0)
+
+    def test_multiple_collections_in_one_row_are_not_fabricated_as_events(self):
+        previous = {"frame": "1", "seconds": "0", "deltaMs": "20", "loading": "False",
+            "gc0": "0", "gc1": "0", "gc2": "0", "heapBytes": "2000", "heapSizeBytes": "8192"}
+        current = {**previous, "frame": "2", "seconds": ".02", "gc0": "2", "heapBytes": "1000"}
+        events = ANALYSIS.summarize([(previous, current)])["gc0Events"]
+        self.assertEqual((events["eventRows"], events["counterIncrements"]), (1, 2))
+        self.assertEqual(events["intervalSeconds"]["count"], 0)
+
+    def test_reference_common_prefix_uses_shortest_floor_boundary(self):
+        with tempfile.TemporaryDirectory(prefix="etgm695-fullrun-reference-") as temporary:
+            reference = Path(temporary)
+            shutil.copytree(self.directory, reference, dirs_exist_ok=True)
+            for role in ("A", "B"):
+                path = reference / role / "realplay.log"
+                path.write_text(path.read_text(encoding="utf-8").replace("33.00 WAIT", "32.00 WAIT"), encoding="utf-8")
+            result = ANALYSIS.analyze(self.directory, reference)
+            for role in result["referenceComparison"]["firstFloorCommonPrefixes"].values():
+                self.assertEqual(role["commonElapsedSeconds"], 32)
+                self.assertEqual(role["current"]["frames"], role["reference"]["frames"])
+                self.assertEqual(role["current"]["gc0Events"]["eventRows"], 1)
+                self.assertEqual(role["current"]["excludedRowsWithLoadingEndpoint"], 0)
+                self.assertEqual(role["current"]["selectedNonloadingSegments"], 1)
+                self.assertLess(role["current"]["lastFrame"], 3200)
 
 
 if __name__ == "__main__":

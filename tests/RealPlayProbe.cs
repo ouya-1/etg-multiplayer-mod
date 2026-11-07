@@ -27,6 +27,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private int frameTimingFirstFrame = -1;
     private int frameTimingLastFrame = -1;
     private long previousFrameTick;
+    private int fullRunFrameRate, fullRunFrameRateFrames, fullRunFrameRateCorrections;
     // #270: probe-side capture profile (Full = legacy; Performance = light; Motion = diagnostic).
     private string captureProfile;
     private bool captureProfileExplicit;
@@ -196,6 +197,12 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         // #293 b1: the three LateUpdate observers, the PlayerController.Update prefix and the combat
         // tick read these flags every frame; the process command line is immutable, so resolve them once.
         fullRunMode = Arg("-etgm-real-full-run") == "true";
+        string frameRateArgument = Arg("-etgm-fullrun-fps");
+        if (frameRateArgument != null)
+        {
+            fullRunFrameRate = int.Parse(frameRateArgument, CultureInfo.InvariantCulture);
+            Application.targetFrameRate = fullRunFrameRate;
+        }
         combatResponseMode = Arg("-etgm-combat-response") == "true";
         trace = new StreamWriter(Path.Combine(output, "realplay.log"));
         trace.AutoFlush = true;
@@ -407,6 +414,14 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         {
             LatePassiveClient();
             return;
+        }
+        if (fullRunFrameRate != 0)
+        {
+            if (Application.targetFrameRate != fullRunFrameRate || QualitySettings.vSyncCount != 0)
+                fullRunFrameRateCorrections++;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = fullRunFrameRate;
+            fullRunFrameRateFrames++;
         }
         ChunkStamp(0);
         if (probeLedger) { ledgerInAt = System.Diagnostics.Stopwatch.GetTimestamp(); ledgerInUsed = GC.GetTotalMemory(false); ledgerInCap = ProbeHeapSize(); }
@@ -999,6 +1014,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 + ",\"projectileCase\":" + (ProjectileCaseMode ? "true" : "false")
                 + ",\"rows\":" + frameTimingRows.ToString(CultureInfo.InvariantCulture)
                 + ",\"writtenAtSeconds\":" + Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture)
+                + ",\"fullRunFrameRate\":" + fullRunFrameRate.ToString(CultureInfo.InvariantCulture)
+                + ",\"frameRateEnforcedFrames\":" + fullRunFrameRateFrames.ToString(CultureInfo.InvariantCulture)
+                + ",\"frameRateCorrections\":" + fullRunFrameRateCorrections.ToString(CultureInfo.InvariantCulture)
+                + ",\"targetFrameRate\":" + Application.targetFrameRate.ToString(CultureInfo.InvariantCulture)
+                + ",\"vSyncCount\":" + QualitySettings.vSyncCount.ToString(CultureInfo.InvariantCulture)
                 + ",\"closeReason\":\"" + closeReason + "\""
                 + ",\"captureProfile\":\"" + (captureProfile ?? CaptureProfilePlan.Full) + "\""
                 + ",\"captureProfileAllowsMotion\":" + (CaptureProfilePlan.AllowsMotion(captureProfile) ? "true" : "false")

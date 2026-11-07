@@ -110,7 +110,7 @@ $staticChecks = [ordered]@{
     'runner uses recording completion at both gates' = ([regex]::Matches($runnerText, '\.Trim\(\) -ne \$expectedDone').Count -eq 2)
     'runner finalization retained' = ($runnerText.Contains('Invoke-ProbeRunSafetyFinalization -Owners $owners'))
     'runner does not analyze recording as full run' = ($runnerText.Contains('if (-not $PassiveClient -and -not $FrameTimingPair) { try {') -and $runnerText.Contains("'RECORDED'"))
-    'passive window helper is precompiled input' = ($runnerText.Contains("'WindowLayout\ProbeWindowNative.dll'") -and $runnerText.Contains('-PrecompiledAssemblyPath $(if ($PassiveClient -or $FrameTimingPair)'))
+    'passive window helper is precompiled input' = ($runnerText.Contains("'WindowLayout\ProbeWindowNative.dll'") -and $runnerText.Contains('-PrecompiledAssemblyPath $(if ($PrecompiledProbeDirectory)'))
     'passive capture requires actual image' = ($runnerText.Contains('RECORDING_CAPTURE_IMAGE_MISSING') -and $runnerText.Contains('$captureReceipt.image'))
 }
 foreach ($name in $staticChecks.Keys) { if (-not $staticChecks[$name]) { throw ('Static contract failed: ' + $name) } }
