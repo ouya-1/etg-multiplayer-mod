@@ -1,11 +1,12 @@
 # 当前项目状态
 
-更新：2026-11-06。本页为未合入候选分支摘要，不把候选当主线或发行。整体全部玩家可见同步目标未完成。
+更新：2026-11-07。本页为未合入候选分支摘要，不把候选当主线或发行。整体全部玩家可见同步目标未完成。
 
 ## 本分支候选
 
-- refs #500 / [PR503](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/503)：从真实origin/main `2150b17d` 独立修Winchester射击房镜头归属，产品 `d732311f` 已正常topic推送。队友在另一房占区，不再触发本端Artful镜头；同area其它世界事件仍按原顺序/区域序号派发。产品只4加1删、净增3行，协议151/0.151.0不变，付款/临时枪/目标/箱/成绩仍#10/#464 M22。[专题与8项去重矩阵](issue500-artful-dodger-camera-20261106.md)。
-- 实际资产核到WinchesterRoom_Joe_003、area0的40格(5..8,7..16)、camera zoom0.75，独立反驳确认合法离房延迟reward窗中的旧派发静态可达。票面2/3（本轮+2，仅S1/S2 STATIC＋fake）：完整真实Tick/IsLiving方法同夹具38项旧7失败→新0、独立静审接受；PR417先PlanOnly后389源全编译0错误/73警告，scratch/DLL和fake源/EXE自清。R1原生未验，资产/编译不是原生复现。未用WINDOW，N/T不适用。
+- refs #500 / [PR503](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/503)：从真实origin/main `2150b17d` 独立修Winchester射击房镜头归属，产品 `d732311f` 已正常topic推送。队友在另一房占区，不再触发本端Artful镜头；同area其它世界事件仍按原顺序/区域序号派发。产品只4加1删、净增3行，协议151/0.151.0不变，付款/临时枪/目标/箱/成绩仍#10/#464 M22。[专题与20项镜头族矩阵](issue500-artful-dodger-camera-20261106.md)。
+- 实际资产核到WinchesterRoom_Joe_003、area0的40格(5..8,7..16)、camera zoom0.75，独立反驳确认合法离房延迟reward窗中的旧派发静态可达。票面 **2/3（本轮+0，仅S1/S2旧STATIC＋fake）**：既有完整真实Tick/IsLiving方法同夹具38项旧7失败→新0、独立静审接受；既有PR417先PlanOnly后389源全编译0错误/73警告，scratch/DLL和fake源/EXE自清。本轮没改src/测试、没重跑；R1原生未验。未用WINDOW，N/T不适用。
+- 本轮现役源只读核到 `8437eb87`，扩展跟随/瞄准/区域/缩放/Boss/震屏/传送/特殊场景矩阵，不将main合入旧候选。Scarf blink不置manual、Subboss不入0x70、Boss全员集结三点排除伪反例；非Boss manual来源交叉未证成，不加guard。仅Exploder末尾震屏调用未在EnemyExplosionVisuals回放的缺口归同步会话，PlayVfx/OtherScreenShake已有重放；#91/#95旧验收与#332票面不动。
 
 ## 已有实现与边界
 

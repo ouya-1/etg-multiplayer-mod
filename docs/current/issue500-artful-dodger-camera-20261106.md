@@ -1,6 +1,6 @@
 # Winchester射击房：独立镜头归属
 
-更新：2026-11-06。refs #500 / #10 / #464 M22 / #14。基线 `2150b17d`，候选分支 `fix/500-artful-dodger-camera`，实际产品 `d732311f` 已正常topic推送并交 [PR503](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/503)（open/未合并、base=main）；本专题不代表主线合入、原生验收或发行。
+更新：2026-11-07。refs #500 / #10 / #464 M22 / #14。产品基线 `2150b17d`，候选分支 `fix/500-artful-dodger-camera`，实际产品 `d732311f` 已正常topic推送并交 [PR503](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/503)（open/未合并、base=main）。本轮仅补镜头族只读矩阵，现役源另核 `origin/main=8437eb87`，未将新main合入本候选、未改产品或重跑旧测试；本专题不代表主线合入、原生验收或发行。
 
 ## 大白话与本轮范围
 
@@ -8,20 +8,45 @@
 
 选择 **C 各自独立**：每端本地角色决定自己的射击镜头；远端占区仍触发共享世界事件，但不触发本端的 `ArtfulDodgerCameraManipulator`。本票不改付款、临时枪、目标、奖励箱、成绩或存档，这些继续归 #10 / #464 M22。普通技术选择已经定好，不再询问方向。
 
-## 镜头/独占输入族矩阵（8项）
+## 镜头与视角族矩阵（20项）
 
-下表是去重与范围索引，不是全族终验或完成率。现役源指本轮 main 基线；未合入候选单列，不能借候选替 main 背书。
+本轮扩展原8格去重索引，反编译为事实，现役src锚点均指 `8437eb87`；未合入PR单列。C表示各端独立计算视图，A表示已有主机裁决的共同演出，不表示所有镜头都应逐帧相同。每进程的本地玩家/屏幕和远端展示体不能混为原版本地双人；出现 `PrimaryPlayer` 本身不是缺陷证据。此表不是全族终验或20项产品通过。
 
-| 机制 | 原版行为/假设证据 | 现状与处置 |
+| ID | 机制／原版行为与单屏假设 | 现役src、具名票与判定 |
 | --- | --- | --- |
-| 射击房区域镜头 | `decompiled/ArtfulDodgerCameraManipulator.cs:28` / `:36`，同进程唯一镜头/minimap | 本票 #500，C；现役 remote area 整体派发造成归属混淆，实际最小改动见下节 |
-| 射击房本地进入/退出 | `decompiled/Dungeonator/RoomHandler.cs:863`；Artful `:42` / `:48` | 不改原生 PlayerInCell/Trigger/LateUpdate；网络完整射击入口仍未验，不能由保留源码推成产品通过 |
-| Winchester付款/目标/成绩/箱 | `decompiled/ArtfulDodgerGunController.cs:35`；`ArtfulDodgerRoomController.cs:95` / `:145` | 纯同步与账号归属缺证沿 #10 / #464 M22；不新开第二张小游戏结果票 |
-| Boss镜头租约 | `src/EtgMultiplayerBosses.cs:1739`，按同房 BossFrame 持有与归还 | 已有独立实现及原票证据，不泛化为本射击房镜头，不接管他会话 |
-| NPC对话镜头/input租约 | `decompiled/HutongGames.PlayMaker.Actions/BeginConversation.cs:95`；`src/EtgMultiplayerNpcConversationLocks.cs:145` / `:243` | 只覆盖本端合法 conversation，不是全局小游戏锁；沿 #10，不重做 |
-| 失焦输入/瞄准偏移 | `src/EtgMultiplayerBackgroundInputGuard.cs:41` / `:110` | 已有输入适配；不是区域相机事件分流，不为失焦重开票 |
-| 个人Pause/图鉴 | #419候选 `src/EtgMultiplayerPersonalPause.cs:17` / `:196` | 实际 PR427 已覆盖 Pause hook、图鉴与失焦入口，未合入；不把旧缺实现说法再次当事实 |
-| 选枪/挑战揭示 | #420 / PR428；#459 / PR463；原挑战 `decompiled/ChallengeManager.cs:178` | 已有个人UI保留、去自身慢钟候选；#457 / #458 / #488 / #493也都有实际源码，不在本票重做 |
+| V01 | 普通跟随：不足两名本地玩家取本机，否则取活体均值；`decompiled/CameraController.cs:344` | C，`src/EtgMultiplayerMod.cs:5353`的MakeGhost剥除非tk2d逻辑，远端是展示体；原生单玩家路径自然作用于各端，不能把远端塞入 `AllPlayers` 或同步host常规机位。V10–12的演出接管不是普通跟随 |
+| V02 | 鼠标偏移只在allowAimOffset且SINGLE_PLAYER时读本机鼠标，手柄偏移另有原条件；`decompiled/CameraController.cs:394` / `:439` | C，`src/EtgMultiplayerBackgroundInputGuard.cs:98` / `:110`已有失焦瞄准/偏移处理；按实际CurrentGameType走原条件，不把网络席位数当原生GameType、不重做或新增总镜头guard |
+| V03 | 手柄封房时RoomLock、开房后FollowPlayer；`decompiled/CameraController.cs:502` / `:434`读本机CurrentRoom | C，`src/EtgMultiplayerRoomAdmission.cs:89`有本地入房封门路径；房间状态缺证沿#6/#21，不能把 `AssignBoundingPolygon:725` 空方法当已生效的几何约束 |
+| V04 | zoom目标/当前值驱动本端Pixelator宏像素；`decompiled/CameraController.cs:267` / `:488` | C为普通视图，A演出另列；`src/EtgMultiplayerBosses.cs:928`明确只在入场分支写host两值，不是全程同步所有人的zoom |
+| V05 | Bloodied Scarf长按落点受本人可视范围限制，blink用玩家位置override；`decompiled/PlayerController.cs:6983` / `:7246` / `:7484` | C，原生本机瞄准/镜头；#640/#647的poof实现不代镜头验收。该路径不置ManualControl，不能用来证明V11误接管 |
+| V06 | NPC正常对话锁TalkingPlayer并平移本端镜头，结束归还；`decompiled/HutongGames.PlayMaker.Actions/BeginConversation.cs:71` / `:95`，`EndConversation.cs:49` | C，`src/EtgMultiplayerNpcConversationLocks.cs:72` / `:145`已有本端合法conversation接线；镜头/UI完整边界仍沿#10，不凭全局静态单例另造四人冲突 |
+| V07 | 地图/任意点传送保存本人镜头相对位移，传送期取manual再还回；`decompiled/PlayerController.cs:3112` / `:3358` | C，`src/EtgMultiplayerMapTeleport.cs:193`只移动本进程玩家，ActiveEffects`:2691` / `:2851`只应用发起者位移；地图结果沿#6，非Boss manual与V11交叉仍缺正常可达证据 |
+| V08 | Winchester区域Trigger不带玩家，LateUpdate改唯一镜头/zoom/minimap；`decompiled/ArtfulDodgerCameraManipulator.cs:28` / `:36` | C，#500/[PR503](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/503)已有4加1删实码，远端派发只排除Artful事件；本地进入/退出保持。2/3，R1未验；支付/枪/目标/成绩沿#10/#464 |
+| V09 | Dragun入厅按本端PrimaryPlayer的y位置1→0.75缩放；`decompiled/DraGunRoomPlaceable.cs:60` | C，主机/客机各按本端PrimaryPlayer同房条件计算，不是遍历全部网络/本地玩家；`src/EtgMultiplayerBossAssembly.cs:82`有客机房初始化接线，#93/#95沿原票。离厅未还zoom是wiki也记载的原版问题，不冒称联机新增缺陷 |
+| V10 | Boss入场停止跟随、manual平移、收尾恢复；`decompiled/GenericIntroDoer.cs:604` / `:800` | A共同演出、各端实际镜头独立应用；`src/EtgMultiplayerBossAssembly.cs:241` / `:481`全员集结，Bosses`:890` / `:921`只同房选running。已有#332，不以“镜头独立”为由删入场同步 |
+| V11 | 墙魔战斗manual随墙推进；`decompiled/DemonWallController.cs:43` / `:224` | A同场演出，`src/EtgMultiplayerBosses.cs:597` / `:1785`实际包级manual与客机租约。#91已验有限墙魔范围；不把它外推成NPC、任意房间、所有manual来源均已验 |
+| V12 | Boss击杀镜头锁本进程AllPlayers、追终弹/死亡身体；`decompiled/BossKillCam.cs:61` / `:216` | A沿已有有限死亡表现/镜头范围；`src/EtgMultiplayerBossDeathView.cs:103`按本机所在死亡房应用/清理，#84/#332保留，不让客机重新跑权威killcam；不将原生整段输入/免伤等副作用外推为已验 |
+| V13 | GenericIntro战斗cameraFocus/roomPositionCameraFocus、LockToRoom、fusebomb瞄准限制；`decompiled/GenericIntroDoer.cs:370` / `:918` | C本机玩家与具名focus共同构图；现役Bosses机位/zoom接线不证明客机已有这些原生focus对象或限制。列#332既有表现范围待核，不新开“所有Boss镜头未实现”泛票 |
+| V14 | 世界一次震屏按origin到本端屏幕中心距离衰减，波形随机；`decompiled/CameraController.cs:909`，AIAnimator`:957`，Exploder`:711` | C，各端震幅/随机轨迹不要求逐帧相同。`src/EtgMultiplayerEnemyVfx.cs:760`已有PlayVfx/OtherScreenShake重放；仅原Exploder末尾doScreenShake调用未在EnemyExplosionVisuals`:213`整方法回放。此具名爆炸路径缺口不等于所有VFX缺震屏，不是新规则 |
+| V15 | 枪与持续震屏按原source配对停止，玩家枪×0.75、本地双人选项×0.3；`decompiled/Gun.cs:3540` / `:4795`，CameraController`:770` / `:809` / `:841` | C，本人武器反馈、每端原设置；不能把网络session硬当共屏COOP_2_PLAYER以改变数值。`src/EtgMultiplayerGunonDeathReplay.cs:381`已有一条具名持续震屏清理，不代#374全部枪/beam覆盖 |
+| V16 | Rat迷宫跳接前后保存cp与镜头相对偏移；`decompiled/ResourcefulRatMazeSystemController.cs:192` / `:204` | C为视图；路线、同行玩家和房间选择是特殊路线族。只读源未证明新镜头冲突，沿#14路线覆盖，不据PrimaryPlayer关键词开票 |
+| V17 | InfiniteMinecartZone按本机矿车循环并保持camera-cart偏移；`decompiled/InfiniteMinecartZone.cs:20` / `:37` | C为本端视图；`src/EtgMultiplayerMineCart.cs`已有四座/驾驶者规则，不证明这处资源绑定及循环全链。该组合保持缺证，不凭类名改共享矿车玩法 |
+| V18 | Past对话/拳击/决斗等占唯一屏幕；`decompiled/PastCameraUtility.cs:5` / `:19`，PunchoutController`:116` | A共同场景由既有专项判定，#625/PR657、PR659、PR644等已有实码；不抢他会话场景/协议，不把本地锁存在当新空实现 |
+| V19 | Gameplay视口参与敌人采点，而非控制玩家镜头；`decompiled/CameraController.cs:798`及原Viewport消费者 | C取目标玩家视口；`src/EtgMultiplayerEnemyViews.cs:69`上报、`:297`本端矩形、`:415`消费，#415/#421/#485等已有范围。它与V11的manual租约不是一件事 |
+| V20 | Portal的FacewallCamera只画洞口；黑洞以本端WorldToViewportPoint算屏幕效果；`decompiled/PortalGunPortalController.cs:116`，BlackHoleDoer`:139` | C为本端渲染；前者不是MainCamera，后者不是权威世界坐标。当前矩阵未确认各特效通道完整性，留#14相关具名表现范围，不全局同步视口坐标 |
+
+重点复核的是V08的实际归属修复、V10–12既有共同演出边界、V14–15本端震屏语义；V06–07与V11的交叉仍待证。主判定索引为A四项、C十六项（V04只把演出指向A项，不重复计数），B/D本族未新增；不是验收数量。复用已具名Issue/实码，不为凑3–6张新票把原本成立的机制改一遍。原8格中的个人Pause/图鉴、选枪、挑战揭示分别已有#419/PR427、#420/PR428、#459/PR463；时间/UI族继续持有，不在镜头族重复计数。
+
+### 覆盖索引与未成证线索
+
+- 本轮wiki.gg raw与API均403；改用Jina Reader实际200读取 [Co-op](https://enterthegungeon.wiki.gg/wiki/Co-op)、[Winchester_(NPC)](https://enterthegungeon.wiki.gg/wiki/Winchester_(NPC))、[Bosses](https://enterthegungeon.wiki.gg/wiki/Bosses)、[High_Dragun](https://enterthegungeon.wiki.gg/wiki/High_Dragun)、[Wallmonger](https://enterthegungeon.wiki.gg/wiki/Wallmonger)、[Bloodied_Scarf](https://enterthegungeon.wiki.gg/wiki/Bloodied_Scarf)。索引覆盖双人、射击场、Boss、走廊缩放、墙魔推进和blink；不把wiki当运行事实。
+- 最初的 `Winchester` 页面是枪而非NPC，已换正确页面；`Rooms` 返回200但正文说页面不存在，不算已读到房间机制。BreezeWiki只回到加载壳，也不算正文证据。
+- `BroadcastBossState:476`给各BossFrame写host同一机位，`:597`读取host非暂停manual；客机`:1795`只选本地房的frame。这证明来源未分类，不单独证明错误。主机普通NPC/地图传送确实置manual，但还需同一正常流程证明客机能同时保有合格BossFrame，不用测试强置状态凑反例。
+- 已排除Scarf blink作manual例子；`HealthHaver.cs:304`的HasHealthBar明确排除SubbossBar，不能用未开场miniboss构造0x70接管；BossAssembly全员集结又排除“任意两人分房开Boss”的假设。没有证明所有逃脱/重入路径都安全，这部分保持未定，未新增来源guard、超时或协议字段。
+- #91的墙魔已验与#95的0.66 zoom已验只沿原范围保留；不修改#332票面、不把未验证交叉写成FAIL，也不将一次关键字零命中说成“没有代码”。本轮#500仍 **2/3（本轮 +0）**，产品和S1/S2旧离线结果未变化，R1未执行；未用WINDOW，N/T不适用。
+- V14爆炸路径缺调用已在#249追加静态发现并移交同步会话。#249原关闭范围只有默认爆炸声，不改其closed和旧验收；#368也未新判失败。同步会话后续选择具名子票与实际实现，本会话没有提交一张仅方案的震屏PR。
+- 只读API侧车核对末次509张Issue、178张PR、3个里程碑，列表按id/number去重；镜头直接相关票读正文与全部评论，非全库评论穷举。主线程读#500评论时，超末页仍返回同两条，已停止自有只读循环；确认两条独立评论，不把重复响应计为新证据。无新运行副本/缓存或原始API落盘，旧清理拒绝不再处理。
+- 独立STATIC文档复核有限接受；按意见明确V02原GameType条件、V09本端PrimaryPlayer、V12仅有限镜头/表现、V14仅Exploder末尾调用缺口。未采纳“网络通常不走SINGLE_PLAYER”这一无源码支持的推断，网络席位不等于本地GameType。此文档审查不是重新测试或新增产品验收。
 
 ## 八项判定依据
 
