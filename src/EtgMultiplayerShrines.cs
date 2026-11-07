@@ -489,9 +489,10 @@ namespace EtgMultiplayer
                         case ShrineBenefit.BenefitType.ARMOR: markers.benefitIsArmor = true; break;
                         case ShrineBenefit.BenefitType.STATS:
                             markers.benefitIsStats = true;
-                            if (benefit.statMods != null && benefit.statMods.Length > 0
-                                && benefit.statMods[0].statToBoost == PlayerStats.StatType.Curse)
-                                markers.benefitIsCurse = true;
+                            if (benefit.statMods != null)
+                                foreach (StatModifier modifier in benefit.statMods)
+                                    if (modifier.statToBoost == PlayerStats.StatType.Curse)
+                                        markers.benefitIsCurse = true;
                             break;
                     }
                 }
@@ -879,7 +880,7 @@ namespace EtgMultiplayer
             {
                 int count = repeat ? repeatedShrineStates.Count : acceptedShrineStates.Count;
                 if (count >= ShrineUseLedger.MaxVerdicts) { shrineReplaysDropped++; return; }
-                accepted = NewShrineAcceptedState(key, fields.flags, lease);
+                accepted = NewShrineAcceptedState(key, fields.flags, lease, fields.verdict);
                 if (repeat) repeatedShrineStates.Add(key.shrineId, accepted);
                 else acceptedShrineStates.Add(key, accepted);
             }
