@@ -1167,6 +1167,7 @@ try {
         'RealPlayFrameLedger.cs','RealPlayMethodAllocSweep.cs','RealPlayCoroAllocSweep.cs',
         'RealPlayModInstrumentation.cs',
         'RealPlayFramePhase.cs',
+        'RealPlayRecoveryTrace.cs',
         'RealPlayHitTrace.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs','RealPlayProjectileApproach.cs',
         'RealPlayStutterCapture.cs',
@@ -1243,6 +1244,7 @@ try {
         (Join-Path $inputs 'RealPlayCoroAllocSweep.cs') `
         (Join-Path $inputs 'RealPlayModInstrumentation.cs') `
         (Join-Path $inputs 'RealPlayFramePhase.cs') `
+        (Join-Path $inputs 'RealPlayRecoveryTrace.cs') `
         (Join-Path $inputs 'RealPlayHitTrace.cs') `
         (Join-Path $inputs 'RealPlayProjectileApproach.cs') `
         (Join-Path $inputs 'RealPlayPlayerShotModelTrace.cs') `

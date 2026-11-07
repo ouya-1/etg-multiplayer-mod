@@ -1,5 +1,52 @@
 # #695 当前构建客机卡顿诊断
 
+## 当前候选：恢复保存同帧量具（tests-only，未编译）
+
+2026-11-07续轮，main仍 `fb92a9be` / 协议155，自有 `fix/695-client-stutter` 从151分析提交 `769e9901` 继续。上一轮是**进展**：实际日志改变了测量优先级；本轮补量具，不把151数字当155改前基线，也不把量具完工当修复完成。
+
+### 修改与采样合同
+
+- `tests/RealPlayRecoveryTrace.cs:12`：`ETGM_RECOVERY_TRACE=1`才安装，默认关闭；只在tests侧观察六个产品方法，不改 `src/`、调用顺序、保存节拍/内容、弹幕/特效或同步频率。解析精确签名/返回类型，目标缺失或安装异常真实暴露；没有改用别人的编译入口。
+- 六方法为 `TickClientRecovery`、`PersistClientRecovery`、`CaptureClientJournal`、`EncodeClientJournal`、`WriteRecoveryFile`、`PackRecoveryFile`。prefix只记录数值，finalizer结束同一个调用实例并返回原 `__exception`；Persist另记原bool返回值，不改返回。重试产生多个span，不按方法名合并调用，子span带直接parent id。
+- 每span保存方法序号、唯一调用id、parent、进入时Unity frame/IsClient、start/end Stopwatch ticks、三代GC原始计数、used heap原始值、fault和Persist结果。**没有路径、存档内容、地址或玩家身份。** Tick inclusive含其它恢复相关工作；写入inclusive含Pack。最终采样点读数不是多计数器的原子快照，不能用极窄边界差认定引擎顺序。
+- 主线程id在安装时获取；非主线程在读取Unity/缓存前仅计数，输出 `offThreadCalls` 并由分析器标UNCOVERED。固定1024个待写span、200000帧/1000000span行上限；达到上限明确计dropped，不扩容。缓冲关闭前drain；关闭时还有activeSpan则收据原值和分析缺证保留，不新增异步补写/备用路径。
+- `tests/RealPlayProbe.cs`安装、Late采样、关闭共三处接线，runner仅加入新源的复制/编译清单。新Late标记位于**既有frame-times采样之后**，避免新writer插在既有wall-clock读数与GC/heap之间；新表用自己真实ticks，不能按相同Unity frame直接拼接其它表。旧帧表仍可能受整体诊断开销影响。
+- 输出 `recovery-frames.tsv`、`recovery-spans.tsv`、`recovery-methods.tsv`、`recovery-trace-status.json`，只进入既有夹具独占角色输出目录。前者逐相邻Late标记保留两端frame/ticks、loading/IsClient、三代GC和heap。上一个标记后的新writer耗时/净堆/GC单列为observer，它只量writer本身，**不等于全部Harmony成本或随后由探针诱发的GC**。
+
+### 离线复算与不能声称的结果
+
+`tools/analyze_recovery_trace.py`按真实 `[startTicks,endTicks)` 归帧，不按span入口Unity frame或日志打印时刻。跨帧span及缺parent保持UNCOVERED；仅因位于首尾区间外而无法包围的span单列，不抹掉已经完整的中段；缺parent、dropped、activeSpan仍是整份采集缺口。parent-inclusive扣直接children只得到自耗时，不能把六方法inclusive求和。帧内只加不重叠的根span，并命名 `instrumentedRoot` 而非“客机保存总耗时”。
+
+CLI必须指定实际 `--client-state client|nonclient`，只选两端IsClient均符合的帧；角色切换或span与帧角色不一明确缺证。共享Write只有自己及Persist祖先都在client时才记 `client-persist`，其它记 `other-or-unobserved-caller`；主机/前厅绝不靠退出role标签当客机。Persist `returnTrue`包含no-op/未变化；只有本次实际Write子span证明进入写入helper，**不证明文件持久化/恢复正确**。内部异常被Persist捕获后，子span仍fault，外层bool仍按原返回，二者分列。
+
+显式选场景起止frame，先剔除任一边界loading、再跳120帧、按顺序取3000；不足不缩分母。输出mean/p50/p95/p99/max、严格>50/>100计数、三代GC分别累计（不相加）、逐方法包围/自耗时、带span id的长帧。净堆允许负值，余量 `frameNetHeap-rootNetHeap-observerNetHeap` 原样输出；不是累计分配字节，也**不是完整Update/Late/render闭合账**。span的GC计数跑到父帧计数外时标UNCOVERED，不能伪造成同帧归因。
+
+```powershell
+# 在未来合法夹具运行中设置，不部署到正式插件，不单独启动第二实例：
+$env:ETGM_RECOVERY_TRACE = '1'
+# 实际夹具入口、场景/相机/帧率、存档保护与唯一输出目录另登记，当前未执行。
+python -I -B -X utf8 tools/analyze_recovery_trace.py '<独占角色输出目录>' --client-state client --start-frame <场景起点> --end-frame <场景终点> --warmup 120 --frames 3000 --output '<轻量结果.json>'
+python -I -B -X utf8 tests/test_recovery_trace_analysis.py
+```
+
+只用于单独诊断臂，不把 `ProbeProfile=Performance` 的名字当零诊断开销证明；本量具不是旧capture-profile十项明细之一，单独状态文件/环境请求必须随报告附上。干净性能基线/复测保持它关闭；需要实测探针开/关自身开销，不能从人工扣除observer后宣称产品帧率改善。真实分配调用栈、文件I/O子段、其它引擎/渲染段仍不足，不能单凭 `WriteRecoveryFile` 自耗时宣布磁盘是根因。
+
+### 验证、阻塞与接续
+
+- 17个合成Python用例及独立复跑通过，覆盖归帧、父子不重算、负净堆/三代GC、loading两端/120预热、严格阈值、跨区间、缺parent、状态丢样、schema、原异常位、共享helper来源、角色切换、成功no-op、GC边界及首尾缺样；接线检查只是字符串/表头一致性，不是C#编译或真实Harmony验证。此前151分析的9个用例仍通过。
+- 独立合同审查指出并落实：必须用finalizer/调用实例父链、精确时钟区间、非主线程计缺证、共享helper来源。独立代码审查的角色混入/祖先角色不够/成功不等写盘已补合成反例修正；关闭期间不新增理论补救，`activeSpan`缺证保留。新代码尚未取得实际游戏安装/卸载证据。
+- 再次现场核对：现役 `tools/build_review_candidate.ps1`仍有旧身份门与local输出，#414和PR417仍open/未接受；因此PlanOnly、完整私有编译、C#测试和原生仍 **BLOCKED(build-entry)**。没有运行其它编译器、未使用PR417绕过、未把Python/PowerShell AST通过当C#通过。
+- 本轮不启动、停止、暂停或控制游戏/Unity/Wwise；不写游戏资源、正式插件或存档配置。此前清理拒绝不重试/不换路径，自有worktree和已存在API草稿暂留并沿用BLOCKED(cleanup-policy)。本轮验证不新建运行副本、原生日志或编译缓存。
+- 上轮Git差异检查真实报过内存不足并中断，未把它写成通过；本轮重查环境后同项通过，没有停止他人进程、修改系统内存设置或回退别人的工作。
+- **当前进度：已勾 1/4（本轮 +1，仅M3的“工具缺口已明确”分支）**；按原条款不额外要求先跑原生才可确认缺口。未用WINDOW，N/T不适用。缺155同场景定量基线、闭合堆账、真实分配归因、单点产品修复和可见行为复测，原目标仍未完成。下一步先取得合法构建/游戏窗口再执行此定向诊断，而不是继续猜测优化或削减保存/表现能力。
+
+本轮按原票四项逐项审计，历史0/4仍留在下面对应轮次，不倒改旧结论：
+
+- [ ] M1 当前构建同场景主/客固定窗口帧表已采样、可复算。151非受控日志不能代155。
+- [ ] M2 每帧heap、gc0/1/2与Update/LateUpdate/render段账有据，残差按实标注。完整原生账仍缺。
+- [x] M3 至少一条长帧→段→调用点证据链成立，或明确无法归因的工具缺口。本轮只满足后者：逐帧时钟/分配栈/量具编译安装缺证已经明确；未认定具体根因。
+- [ ] M4 证据指向的单点修复完成同法复测与可见行为回归；若只能诊断则保持未勾。
+
 ## 新证据：2026-11-07 协议151群友实际对局
 
 **OBSERVED：客机确有间歇长帧，但不是持续低帧率；主机同样存在长帧。优先继续量客机恢复存档通道，不把它直接宣布为根因。** 本节只读用户本轮指定的 `真实联机日志输出/20261107-1` 中两份今日文件，不使用目录中的旧日志，也不沿用旧性能结论。先前155未运行结论保留在下一节。

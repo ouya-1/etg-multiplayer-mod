@@ -241,6 +241,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         RealPlayModInstrumentation.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
         // #302 phase-trace：tests-only 阶段归因臂（默认关闭，ETGM_PHASE_TRACE=1 才安装）。
         RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);
+        RealPlayRecoveryTrace.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
         // #307 命中插桩（默认关闭，ETGM_HIT_TRACE=1 才装任何 patch）。安装结果一行 receipt 进日志：
         // patch 数/失败数与首个失败原因都写在这里，探针不因插桩失败退出，也不静默失败。
         try { Log(RealPlayHitTrace.Install(LogPublic)); }
@@ -431,6 +432,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
             ObserveHeapSpike(heapBytes, frameMs);
         }
+        if (RealPlayRecoveryTrace.On)
+            RealPlayRecoveryTrace.MarkLate(Time.frameCount, GameManager.HasInstance && GameManager.Instance.IsLoadingLevel);
         OnScreenAbTick(Time.frameCount, Time.realtimeSinceStartup);
         PerfAbTick(Time.frameCount, Time.realtimeSinceStartup);
         StallProbeObserveFrame();
@@ -948,6 +951,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     }
     private void CloseProbeLogs()
     {
+        RealPlayRecoveryTrace.Close();
         CloseProjectileMotionTrace();
         // #259 (D3): the explicit close is the main path; the ProcessExit handler stays as a fallback only.
         CloseHybridTrace("probe-close");
