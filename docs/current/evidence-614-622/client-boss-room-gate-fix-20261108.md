@@ -1,0 +1,87 @@
+# 客机 boss 房间判据：修复与判据选择的实测依据（2026-11-08）
+
+## 缺陷
+
+客机在 Past 场景里拿得到 boss 身体帧，但 boss 的**入场呈现整段被跳过**
+（入场动画、肖像、Boss 音乐相位、`BeginClientBossIntro()`）。
+
+`src/EtgMultiplayerBosses.cs` 的 `TickBossSync` 里，这是唯一的闸门：
+
+```csharp
+// :890-894（修复前）
+bool roomMatch = player != null && player.CurrentRoom != null
+    && player.CurrentRoom.area.basePosition == frame.room;
+if (roomMatch) bossLoopRoomOk++; else bossLoopRoomBad++;
+ReportBossRoomMatch(frame, player, roomMatch, actor);
+if (!roomMatch) continue;
+```
+
+源码注释自述「不满足就 continue ⇒ 永不设 running ⇒ 永不调 `BeginClientBossIntro()`」。
+
+客机在 Past 场景不会 warp 玩家（`EtgMultiplayerPastScene.cs:985-1046` 的
+`ApplyPastSceneView()` 只同步相机/像素/材质/可见性/输入锁），
+所以 `player.CurrentRoom` 与 `frame.room` 结构上对不上。
+
+## 实测时序（w19 客机，这是选判据的关键）
+
+```
+07:22:03.272  BOSS-LOOP frames=1  player.Room=(165,11)  enemyStatesNow=2  roomBad=0
+07:22:03.520  BOSS-ROOM-MATCH id=39 frame.room=(116,152) player.Room=(165,11) match=0
+07:22:05.409  PAST-SCENE rx=1        ← 客机开始收 Past 场景帧
+07:22:24.920  HUD scope -> CHARACTER_PAST 生效；roomBad 已冻结在 26
+              BOSS-LOOP frames=46 player.Room=(11,11)  enemyStatesNow=0  actorNull=20
+07:22:28.393  BOSS-LOOP frames=48 enemyStatesNow=0 actorNull=22 roomBad=26
+```
+
+三个要点：
+
+1. **`roomBad=26` 全部发生在 `07:22:03`–`07:22:24` 这 21 秒内。**
+2. **这 21 秒里 `CurrentLevelOverrideState` 还是 `NONE`**，`CHARACTER_PAST`
+   要到 `07:22:24` 才生效。若用 `CHARACTER_PAST` 作判据，**这段时间仍然全灭**。
+3. 之后 `enemyStatesNow` 变成 **0**（boss 副本被销毁），`actorNull` 持续增长，
+   于是走的是更靠前的 `:803-808` 早退，与房间判据无关。
+
+## 判据选择
+
+用 `pastSceneActive`（`src/EtgMultiplayerPastScene.cs:66` 声明，
+`:255` 在 `PastSceneControllerPrefix` 里置 true——客机也走这条）。
+它在 `07:22:05` 前后就成立，比 `CHARACTER_PAST` 早约 19 秒，正好覆盖
+`roomBad` 累计的那个窗口。
+
+两个类都是 `public partial class EtgMultiplayerPlugin`，`private` 字段可直接访问。
+
+**不从 `GameManager` 取单例**：本方法 `:784` 已声明并在 `:785` 判空的局部 `gm` 就够，
+但既然判据不是它，也就不再需要 `GameManager.LevelOverrideState`。
+
+## 改动
+
+`src/EtgMultiplayerBosses.cs` +13/-3，单文件：
+
+```csharp
+bool pastScene = player != null && pastSceneActive;
+bool roomMatch = pastScene
+    || (player != null && player.CurrentRoom != null
+        && player.CurrentRoom.area.basePosition == frame.room);
+```
+
+- 保留 `player != null`：`continue` 之后 `:904` 会解引用 `player.CurrentRoom`
+  （`GetBossAssembly` 在 `room == null` 时返回 null，不会抛）。
+- 不动 `bossLoopRoomOk/Bad` 计数、不动 `ReportBossRoomMatch`、不动 `continue` 之后任何逻辑。
+- 无 try/catch、无 helper、无新字段、无额外守卫。
+- `tests/BossBarTests.cs` **未改**（判据不再依赖 `GameManager` 的新成员，
+  前一轮为 `CHARACTER_PAST` 方案加的 stub 已回退）。
+
+## 验证
+
+- 全产品编译：`PASS stage=compiled sources=416 ... drift=false cleanup=DELETED`。
+  编译通过两次（`CHARACTER_PAST` 方案一次、`pastSceneActive` 方案一次）。
+
+## 边界
+
+- **这是编译通过，不是原生验收。** 尚未跑窗口验证 `roomOk` 是否真的从 0 变正数、
+  入场动画/肖像/音乐相位是否真的出现。
+- 已知残余缺口（不在本次修复范围）：`enemyStatesNow` 归 0 后
+  `:803-808` 的 `actorNull` 早退仍会把后续帧全部丢弃。本次修复只解决
+  「actor 还在、但房间不匹配」那 26 帧。
+- `pastSceneActive` 置 true 后只由 `ClearPastScene()` 清除，需确认它不会在
+  非 Past 场景误留——本轮未验证该字段的生命周期。
