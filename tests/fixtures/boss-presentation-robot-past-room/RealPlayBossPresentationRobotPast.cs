@@ -114,6 +114,29 @@ public sealed partial class RealPlayProbe
 
     private float RobotIntroProbeAt;
     private float RobotSkipAt;
+    private float RobotWalkAt;
+
+    // w1 决定性读数：`heldBy` 由 `[past]`（5 次）直接变 `[none]`（55 次），
+    // **全程没有 `BossIntro`** ⇒ `TriggerSequence` 从未被调用、boss 从未激活
+    // （`state=Inactive gone=1 bodyCollide=0`，`ammo` 80→0 但血量恒 1200）。
+    // 原因是 `HandlePastIntro` 在 `:177` 的 `UnlockConversation()` 之后，
+    // `:178` 还有一道**原生走位门**：
+    //     while (m_robot.CenterPosition.y < EmperorBot.transform.position.y - 12f) yield return null;
+    // 玩家必须自己向上走 12 格，`EmperorBot.Interact` 才会发生、`StartBossFight` 才会起。
+    // 这道门不是缺陷，是原版设计；夹具此前只推对话、不推走位，所以永远停在这里。
+    // 这里复用原版自己在 `:192` 用的同一个移动 API（`ForceMoveInDirectionUntilThreshold`），
+    // 不传送、不动输入覆盖。
+    private void PumpRobotWalkIn(PlayerController player)
+    {
+        if (Time.unscaledTime < RobotWalkAt) return;
+        RobotWalkAt = Time.unscaledTime + 0.5f;
+        RobotPastController controller = UnityEngine.Object.FindObjectOfType<RobotPastController>();
+        if (controller == null || controller.EmperorBot == null) return;
+        float target = controller.EmperorBot.transform.position.y - 12f;
+        if (player.CenterPosition.y >= target) return;
+        player.ForceMoveInDirectionUntilThreshold(Vector2.up,
+            player.CenterPosition.y + 2f, 0.1f, 1f);
+    }
 
     private void PumpRobotIntroSkip()
     {
@@ -134,7 +157,11 @@ public sealed partial class RealPlayProbe
                 + " accepting=" + (player.AcceptingNonMotionInput ? 1 : 0)
                 + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
         }
-        if (!player.IsInputOverridden && !GameManager.Instance.PreventPausing) return;
+        if (!player.IsInputOverridden && !GameManager.Instance.PreventPausing)
+        {
+            PumpRobotWalkIn(player);
+            return;
+        }
         if (Time.unscaledTime < RobotSkipAt) return;
         // 选项 UI（`GameUIRoot.cs:2913`）要求「按下 → 等 timer > 0.4s → 再按」，
         // 1 秒一次的脉冲正好满足。
