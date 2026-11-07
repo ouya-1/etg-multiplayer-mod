@@ -157,20 +157,17 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 两把钥匙必须指向同一件物品：`PickupObjectId` 是编辑器写进 prefab 的序列化字段，
-        // `PickupObjectDatabase.GetId` 是它在 `Objects` 里的下标。两者不一致时说明这件物品的
-        // 身份不可信（运行期实例、被改过 id 的副本……），宁可丢弃也不发一个会解析成别的东西的 id。
+        // `PickupObjectId` 是序列化在 prefab 上的稳定键，克隆时一并复制，接收端
+        // `PickupObjectDatabase.GetById(id)` 取得同一份模板。
+        //
+        // 这里**不能**再用 `PickupObjectDatabase.GetId(item)` 做交叉校验：那条实现是
+        // `Objects.IndexOf(obj)`（`decompiled/ObjectDatabase.cs:9-12`），而玩家背包里放的是
+        // `Instantiate` 出来的**克隆**（`PassiveItem.cs:301` → `PickupObject.Pickup` →
+        // `PlayerController.AcquirePassiveItem(this)`，`PlayerController.cs:5207`），
+        // 克隆不在 `Objects` 里 ⇒ IndexOf 恒 -1 ⇒ 校验恒失败 ⇒ 整条通道静默丢弃。
         private static int PlayerItemPoofId(PickupObject item)
         {
-            int declared = item.PickupObjectId;
-            if (declared <= 0) return 0;
-            try
-            {
-                int indexed = PickupObjectDatabase.GetId(item);
-                if (indexed != declared) return 0;
-            }
-            catch (Exception) { return 0; }
-            return declared;
+            return item.PickupObjectId > 0 ? item.PickupObjectId : 0;
         }
 
         // 本票授权的两处原生来源。`StealthOnReloadPressed.poofVfx` 字段同名但属 #228
@@ -229,7 +226,11 @@ namespace EtgMultiplayer
             try
             {
                 PickupObject template = PickupObjectDatabase.GetById(itemId);
-                if (template != null)
+                // 接收端也要过同一张白名单：包是从对端来的，`itemId` + 任意公开 GameObject
+                // 字段名不能被执行端当成"随便取一个 prefab 来生成"的通用入口。
+                string[] allowed;
+                if (template != null && playerItemPoofSources.TryGetValue(template.GetType(), out allowed)
+                    && Array.IndexOf(allowed, field) >= 0)
                 {
                     FieldInfo info = template.GetType().GetField(field,
                         BindingFlags.Public | BindingFlags.Instance);

@@ -99,10 +99,17 @@ Assert-True ($codeLines.Contains('|| !ReferenceEquals(gm.PrimaryPlayer, __instan
     'capture is restricted to the local primary player'
 Assert-True ($codeLines.Contains('playerItemPoofDuplicate++;')) 'duplicate events are dropped'
 
-# 身份两把钥匙必须一致（PickupObjectId vs 数据库下标），且不一致时**必须返回 0**。
-Assert-True ($codeLines.Contains('int indexed = PickupObjectDatabase.GetId(item);')) `
-    'item id cross-checked against database index'
-Assert-True ($codeLines.Contains('if (indexed != declared) return 0;')) 'mismatched id is refused'
+# 身份只用 PickupObjectId。**不能**用 PickupObjectDatabase.GetId 交叉校验：
+# 那条实现是 Objects.IndexOf(obj)，而背包里放的是 Instantiate 出来的克隆，
+# IndexOf 恒 -1，校验会恒失败、整条通道静默丢弃（独立核验 Q7 指出的正是这一点）。
+Assert-True (-not $codeLines.Contains('PickupObjectDatabase.GetId(item)')) `
+    'no IndexOf-based cross-check (it is always -1 for instantiated items)'
+Assert-True ($codeLines.Contains('return item.PickupObjectId > 0 ? item.PickupObjectId : 0;')) `
+    'identity is the serialized PickupObjectId'
+
+# 接收端也过同一张白名单（包来自对端，不能当通用 prefab 入口）。
+Assert-True ($codeLines.Contains('playerItemPoofSources.TryGetValue(template.GetType(), out allowed)') -and
+    $codeLines.Contains('&& Array.IndexOf(allowed, field) >= 0')) 'receiver re-applies the source whitelist'
 
 $passed = $failures.Count -eq 0
 $result = [ordered]@{
