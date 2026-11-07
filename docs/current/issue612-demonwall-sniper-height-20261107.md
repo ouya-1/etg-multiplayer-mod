@@ -195,7 +195,13 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
 - **没有像素层序证据**：两端 `SortingLayerID`/`SortingOrder`/`renderer.enabled` 与 z 公式都一致，
   但没有做同刻像素比对，「屏幕上画出的前后关系一致」仍未证。
 - 客机长瞄准线仍未同步（`laserH=0.250 / laserD=30.000` 全程不变，主机 `7.000 / 90.000`）——
-  属 #118，不是 #612 范围。这一格本轮仍未证明「没退化」的代码路径，只是值未变。
+  属 #118，不是 #612 范围。
+
+  **「长瞄准线不退化」本身已可静态判定，不必再等原生窗**：`grep -rn "CustomLaserSight" src/ | wc -l` 为 **0**，
+  产品代码对 `CustomLaserSightHeight` / `CustomLaserSightDistance` 没有任何读或写；本票两处改动一个在复制体创建处
+  写 `sprite.depthUsesTrimmedBounds`、一个给 `DemonWallController.OnDestroy` 加复制体前缀，都碰不到这两个字段，
+  也碰不到 `Gun`/`AIShooter`。所以「#612 使长瞄准线退化」在这条链上不可达。
+  这不等于「客机长瞄准线正确」——那一格仍是 #118 的未覆盖项。
 - 第三项（普通敌人/影子/Boss 既有身体呈现回归）本轮仍未跑。
 - 两个窗口各跑一次，没有重复性检验；只跑 Motion 档。
 - 未用 WINDOW（跨端数值不按时间配对，按「同一公式、同一组输入」逐端核对）。
