@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
         // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
-        public const string PluginVersion = "0.154.0";
+        public const string PluginVersion = "0.224.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1489,12 +1489,33 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Boss assembly hooks failed: " + e); }
                 try { InstallPickupHooks(h); }
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
+                h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HellClearProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PilotPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PilotPastProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallGuideReplayHooks(h); }
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallConvictReplayHooks(h); }
                 catch (Exception e) { LogBoth("Convict replay hooks failed: " + e); }
+                InstallPastSceneHooks(h);
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -1910,6 +1931,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickShrines(dt); WorldTickSectionEnd(WorldTickSlotShrines, worldTickMark);
             // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
             worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
+            TickBossFlagProgress();
             // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
             // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
             worldTickMark = WorldTickSectionBegin(); TickMineCart(dt); WorldTickSectionEnd(WorldTickSlotMineCart, worldTickMark);
@@ -1999,6 +2021,7 @@ namespace EtgMultiplayer
         // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
         private void LateUpdate()
         {
+            TickPastScene();
             AllocLateProbe();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。
             FlushBirthGroupBatch(false);
@@ -4208,7 +4231,7 @@ namespace EtgMultiplayer
                 }
                 bool wallDeath = hadState && TryRetainDemonWallDeath(id, st);
                 if (wallDeath) DropBossChildren(id, true);
-                bool streamedDeath = wallDeath || (hadState && (TryBeginBashelliskDeathView(id, st.actor)
+                bool streamedDeath = wallDeath || (hadState && (TryRetainPastSceneTerminal(id, st.actor) || TryBeginBashelliskDeathView(id, st.actor)
                     || TryRetainStreamedBossTerminal(id, st.actor, flags)));
                 if (!streamedDeath && !bossChildrenRetirements.ContainsKey(id)) DropBossChildren(id, true);
                 RemoveSpectreView(id);
@@ -6339,7 +6362,11 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (type == MsgEnemySnap)
+            if (type == MsgBossFlagProgress)
+            {
+                if (IsClient) HandleBossFlagProgress(data);
+            }
+            else if (type == MsgEnemySnap)
             {
                 if (IsClient) HandleEnemySnap(data);
             }
@@ -6472,6 +6499,7 @@ namespace EtgMultiplayer
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
+            else if (type == PastSceneWire.Message || type == PastSceneWire.ControlMessage) { if (IsClient) HandlePastScene(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
             else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
@@ -6570,6 +6598,9 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case MsgBossFlagProgress:
+                case MsgBossFlagProgressAck:
+                    return BossFlagProgressPacketValid(data);
                 case MsgEnemySnap:
                     return data.Length >= 8 + EnemySnapshotRecordSize * data[6]
                         && data[6] <= EnemySnapshotChunkSize;
@@ -6698,6 +6729,9 @@ namespace EtgMultiplayer
                     return MeduziPresentationWire.ValidEvent(data, ProtocolRevision);
                 case BossDeathViewWire.MsgBossDeathView:
                     return BossDeathViewWire.Valid(data, ProtocolRevision);
+                case PastSceneWire.Message:
+                case PastSceneWire.ControlMessage:
+                    return PastSceneWire.ValidPacket(data, ProtocolRevision);
                 case BossMusicWire.Message:
                     return BossMusicWire.Valid(data, ProtocolRevision);
                 case BossActorVisualWire.Message:
@@ -7437,6 +7471,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            RefreshBossFlagProgressRun();
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;

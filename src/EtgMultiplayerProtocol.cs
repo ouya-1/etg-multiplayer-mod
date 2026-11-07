@@ -599,7 +599,7 @@ namespace EtgMultiplayer
         // 152: #639 新增独立 0xD7 玩家着火跨阈值红径向爆点事件，不改已有通道。
         // 153: #640/#647 新增独立 0xD8 玩家道具一次性 poof（翻滚起止 / 潜入与解除）。
         // 154: #642 新增独立 0xDA 可踢物 Interact 的那一声 table_flip。
-        public const byte Revision = 154;
+        public const byte Revision = 224;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -627,6 +627,8 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         private static readonly byte[] RunScopedTypes = new byte[]
         {
+            0xF5,
+            0xFA,
             0x42, // MsgCoinGrant
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger
@@ -660,6 +662,8 @@ namespace EtgMultiplayer
             // 而且地板作用域的包在 `sessionStarted` 之前会被会话闸门整包丢掉。
             0x9E, // MsgCompanionState（持有端 → 主机 → 全体）
             0x9F, // MsgCompanionEnds（持有端 → 主机 → 全体）
+            0xE9,
+            0xEA,
         };
         // Control messages are the ones a peer may send before the session is
         // Ready: hello/version, slot assignment, roster, rejection, recovery.

@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using EtgMultiplayer;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        public bool Destroyed;
+        public static void Destroy(Object value) { if (value != null) value.Destroyed = true; }
+        public static void DestroyImmediate(Object value) { Destroy(value); }
+        public static GameObject Instantiate(GameObject value, Transform parent)
+        {
+            GameObject root = new GameObject(value.name);
+            ParticleSystem original = value.GetComponent<ParticleSystem>();
+            if (original != null) root.AddComponent<ParticleSystem>();
+            root.transform.parent = parent;
+            return root;
+        }
+    }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+    }
+    public struct Vector4
+    {
+        public float x, y, z, w;
+        public Vector4(float horizontal, float vertical, float depth, float alpha) { x = horizontal; y = vertical; z = depth; w = alpha; }
+    }
+    public struct Quaternion
+    {
+        public Vector3 EulerAngles;
+        public static Quaternion Euler(float horizontal, float vertical, float depth)
+        { return new Quaternion { EulerAngles = new Vector3(horizontal, vertical, depth) }; }
+        public static Quaternion Euler(Vector3 value) { return new Quaternion { EulerAngles = value }; }
+    }
+    public struct Color32
+    {
+        public byte r, g, b, a;
+        public Color32(byte red, byte green, byte blue, byte alpha) { r = red; g = green; b = blue; a = alpha; }
+    }
+    public class Component : Object
+    {
+        public GameObject gameObject;
+        public Transform transform { get { return gameObject.transform; } }
+        public T GetComponent<T>() where T : Component { return gameObject.GetComponent<T>(); }
+    }
+    public class Transform : Component
+    {
+        public Vector3 position;
+        public Vector3 localScale = new Vector3(1f, 1f, 1f);
+        public Transform parent;
+        public Quaternion rotation;
+        public Vector3 eulerAngles { get { return rotation.EulerAngles; } }
+        public Vector3 lossyScale { get { return localScale; } }
+        public int childCount { get { return 0; } }
+        public Transform GetChild(int index) { throw new InvalidOperationException(); }
+        public Vector3 TransformPoint(Vector3 value) { return new Vector3(value.x + position.x, value.y + position.y, value.z + position.z); }
+    }
+    public class GameObject : Object
+    {
+        public static readonly List<GameObject> Created = new List<GameObject>();
+        public string name;
+        public int layer;
+        public bool activeInHierarchy = true;
+        public readonly Transform transform;
+        private readonly List<Component> components = new List<Component>();
+        public GameObject(string identity)
+        {
+            name = identity;
+            transform = new Transform { gameObject = this };
+            components.Add(transform);
+            Created.Add(this);
+        }
+        public void SetActive(bool active) { activeInHierarchy = active; }
+        public T AddComponent<T>() where T : Component, new()
+        {
+            T value = new T { gameObject = this };
+            components.Add(value);
+            if (value is ParticleSystem) AddComponent<ParticleSystemRenderer>();
+            return value;
+        }
+        public T GetComponent<T>() where T : Component
+        {
+            foreach (Component value in components) if (value is T) return value as T;
+            return null;
+        }
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component
+        {
+            List<T> values = new List<T>();
+            foreach (Component component in components) if (component is T) values.Add(component as T);
+            return values.ToArray();
+        }
+    }
+    public class MonoBehaviour : Component { }
+    public class Texture : Object { public string name; }
+    public class Shader : Object { public string name; }
+    public class Material : Object
+    {
+        private readonly Dictionary<string, object> properties = new Dictionary<string, object>();
+        public Shader shader;
+        public Texture mainTexture;
+        public string[] shaderKeywords = new string[0];
+        public Material(Shader value) { shader = value; }
+        public bool HasProperty(string name) { return properties.ContainsKey(name); }
+        public float GetFloat(string name) { return (float)properties[name]; }
+        public void SetFloat(string name, float value) { properties[name] = value; }
+        public Vector4 GetVector(string name) { return (Vector4)properties[name]; }
+        public void SetVector(string name, Vector4 value) { properties[name] = value; }
+        public Texture GetTexture(string name) { return (Texture)properties[name]; }
+        public void SetTexture(string name, Texture value) { properties[name] = value; }
+    }
+    public class Renderer : Component
+    {
+        public bool enabled = true;
+        public int sortingLayerID, sortingOrder;
+        public Material[] sharedMaterials = new Material[0];
+        public Material sharedMaterial { get { return sharedMaterials.Length == 0 ? null : sharedMaterials[0]; } set { sharedMaterials = new[] { value }; } }
+    }
+    public class MeshRenderer : Renderer { }
+    public class ParticleSystemRenderer : Renderer { }
+    public class MeshFilter : Component { public Mesh sharedMesh; }
+    public class Mesh : Object
+    {
+        public Vector3[] vertices = new Vector3[0];
+        public Vector2[] uv = new Vector2[0];
+        public Vector2[] uv2 = new Vector2[0];
+        public Vector3[] normals = new Vector3[0];
+        public Color32[] colors32 = new Color32[0];
+        public int subMeshCount;
+        private readonly Dictionary<int, int[]> triangles = new Dictionary<int, int[]>();
+        public void Clear() { triangles.Clear(); }
+        public void SetTriangles(int[] values, int submesh) { triangles[submesh] = values; }
+        public int[] GetTriangles(int submesh) { return triangles[submesh]; }
+        public void RecalculateBounds() { }
+    }
+    public enum ParticleSystemSimulationSpace { Local, World, Custom }
+    public enum ParticleSystemScalingMode { Hierarchy, Local, Shape }
+    public class ParticleSystem : Component
+    {
+        public class MainModule
+        {
+            public bool playOnAwake;
+            public ParticleSystemSimulationSpace simulationSpace;
+            public Transform customSimulationSpace;
+            public ParticleSystemScalingMode scalingMode;
+            public int maxParticles;
+        }
+        public class Module { public bool enabled; }
+        public readonly MainModule main = new MainModule();
+        public readonly Module emission = new Module(), shape = new Module(), colorOverLifetime = new Module(),
+            colorBySpeed = new Module(), sizeOverLifetime = new Module(), sizeBySpeed = new Module(),
+            rotationOverLifetime = new Module(), rotationBySpeed = new Module(), velocityOverLifetime = new Module(),
+            forceOverLifetime = new Module(), collision = new Module(), subEmitters = new Module(), noise = new Module();
+        public struct Particle
+        {
+            public Vector3 position;
+            public float startSize, rotation, startLifetime, remainingLifetime;
+            public uint randomSeed;
+            public Color32 startColor;
+            public float GetCurrentSize(ParticleSystem system) { return startSize; }
+            public Color32 GetCurrentColor(ParticleSystem system) { return startColor; }
+        }
+        public Particle[] Snapshot = new Particle[0];
+        public int particleCount { get { return Snapshot.Length; } }
+        public int GetParticles(Particle[] particles) { Array.Copy(Snapshot, particles, Snapshot.Length); return Snapshot.Length; }
+        public void SetParticles(Particle[] particles, int count) { Snapshot = particles; }
+        public void Stop(bool children) { }
+        public void Clear(bool children) { Snapshot = new Particle[0]; }
+        public void Pause(bool children) { }
+    }
+}
+
+public static class ShaderCache
+{
+    public static Shader Acquire(string name) { return new Shader { name = name }; }
+}
+
+public static class PastSceneVisualTests
+{
+    private static int checks;
+    private static void Check(bool condition, string name)
+    {
+        checks++;
+        if (!condition) throw new Exception(name);
+    }
+    public static int Main()
+    {
+        try { Run(); return 0; }
+        catch (Exception error) { Console.Error.WriteLine("PastSceneVisualTests FAIL " + checks + ": " + error.Message); return 1; }
+    }
+    private static void Run()
+    {
+        GameObject native = new GameObject("Clockhair/hour-hand");
+        Mesh sourceMesh = new Mesh { vertices = new[] { new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(0f, 2f, 0f) },
+            uv = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f) },
+            uv2 = new[] { new Vector2(0.5f, 0f), new Vector2(1f, 0.5f), new Vector2(0.5f, 1f) },
+            normals = new[] { new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -1f) },
+            colors32 = new[] { new Color32(11, 23, 37, 53), new Color32(61, 71, 89, 97), new Color32(101, 127, 139, 149) }, subMeshCount = 1 };
+        sourceMesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+        native.AddComponent<MeshFilter>().sharedMesh = sourceMesh;
+        MeshRenderer source = native.AddComponent<MeshRenderer>();
+        Material original = new Material(ShaderCache.Acquire("Brave/LitTk2dCustomFalloff"));
+        original.mainTexture = new Texture { name = "native-clockhair" };
+        original.shaderKeywords = new[] { "BRIGHTNESS_CLAMP_OFF" };
+        original.SetVector("_LocalTime", new Vector4(1f, 2f, 3f, 4f));
+        original.SetFloat("_PositionX", 13.25f);
+        source.sharedMaterial = original;
+        source.sortingLayerID = 73; source.sortingOrder = -31; native.layer = 17;
+        native.transform.position = new Vector3(12f, 17f, -3f);
+        native.transform.rotation = Quaternion.Euler(0f, 0f, 270f);
+        native.transform.localScale = new Vector3(2f, 3f, 1f);
+        PastSceneWire.Frame frame = PastSceneCapture.ReadRenderer(source, 73, "Clockhair/hour/");
+        Check(frame.Id == 73 && frame.Source == "Clockhair/hour/" && frame.Visible, "actual source identity");
+        Check(frame.Values[0] == 12f && frame.Values[1] == 17f && frame.Values[5] == 270f && frame.Values[7] == 3f, "hand world pose");
+        Check(frame.Vertices[7] == 2f && frame.Uv2[3] == 0.5f && frame.Normals[8] == -1f && frame.Colors[11] == 149, "geometry UV2 normals RGBA");
+        PastSceneVisual visual = new PastSceneVisual(frame, null, name => new Texture { name = name });
+        visual.Apply(frame);
+        GameObject replay = GameObject.Created[GameObject.Created.Count - 1];
+        Mesh applied = replay.GetComponent<MeshFilter>().sharedMesh;
+        MeshRenderer renderer = replay.GetComponent<MeshRenderer>();
+        Check(replay.layer == 17 && renderer.sortingLayerID == 73 && renderer.sortingOrder == -31, "render layer replay");
+        Check(replay.transform.position.y == 17f && replay.transform.eulerAngles.z == 270f, "actual hand replay");
+        Check(applied.vertices[2].y == 2f && applied.uv2[1].y == 0.5f && applied.colors32[2].a == 149, "render geometry replay");
+        Check(!ReferenceEquals(renderer.sharedMaterial, original) && renderer.sharedMaterial.GetFloat("_PositionX") == 13.25f, "owned material value");
+        Check(renderer.sharedMaterial.GetVector("_LocalTime").w == 4f && renderer.sharedMaterial.shaderKeywords[0] == "BRIGHTNESS_CLAMP_OFF", "material vector keyword");
+        source.enabled = false;
+        frame = PastSceneCapture.ReadRenderer(source, 73, "Clockhair/hour/");
+        visual.Apply(frame);
+        Check(!renderer.enabled, "visibility terminal");
+        Material owned = renderer.sharedMaterial;
+        visual.Dispose();
+        Check(replay.Destroyed && owned.Destroyed && applied.Destroyed && !original.Destroyed && !native.Destroyed, "owned cleanup");
+        GameObject fog = new GameObject("marine-fog");
+        fog.transform.position = new Vector3(10f, 20f, 30f);
+        ParticleSystem system = fog.AddComponent<ParticleSystem>();
+        system.main.simulationSpace = ParticleSystemSimulationSpace.Local;
+        system.Snapshot = new[] { new ParticleSystem.Particle { position = new Vector3(1f, 2f, 3f), startSize = 1.5f,
+            startLifetime = 5f, remainingLifetime = 2f, rotation = 37f, randomSeed = 0x12ab89cd,
+            startColor = new Color32(17, 33, 65, 129) } };
+        ParticleSystemRenderer fogRenderer = fog.GetComponent<ParticleSystemRenderer>();
+        fogRenderer.sharedMaterial = new Material(ShaderCache.Acquire("Brave/ParticleLit"));
+        frame = PastSceneCapture.ReadRenderer(fogRenderer, 93, "marine-fog/bits/");
+        Check(frame.Kind == PastSceneWire.Particles && frame.Vertices[0] == 11f && frame.Vertices[1] == 22f && frame.Vertices[2] == 33f, "world particle positions");
+        Check(frame.Vertices[7] == 0x89cd && frame.Vertices[8] == 0x12ab && frame.Colors[3] == 129, "particle exact seed color");
+        visual = new PastSceneVisual(frame, null, name => null);
+        visual.Apply(frame);
+        replay = GameObject.Created[GameObject.Created.Count - 1];
+        ParticleSystem appliedSystem = replay.GetComponent<ParticleSystem>();
+        Check(appliedSystem.Snapshot[0].position.z == 33f && appliedSystem.Snapshot[0].remainingLifetime == 2f
+            && appliedSystem.Snapshot[0].randomSeed == 0x12ab89cd, "particle replay fact");
+        Check(!appliedSystem.emission.enabled && !appliedSystem.collision.enabled
+            && appliedSystem.main.simulationSpace == ParticleSystemSimulationSpace.World, "no autonomous particle authority");
+        visual.Dispose();
+        Check(replay.Destroyed && !fog.Destroyed, "particle owned cleanup");
+        Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
+    }
+}
