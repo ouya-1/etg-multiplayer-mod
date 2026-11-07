@@ -19,6 +19,43 @@ public sealed partial class RealPlayProbe
     private AIActor RobotReplica;
     private float RobotReplicaDiagAt;
 
+    // 客机 Past-scene 视图量具：读产品自己的 pastSceneViews 有多少 Mesh 视图在画、多少可见，
+    // 以及已结束的视图数。只读，不改产品状态。
+    //
+    // 注意：`PastSceneVisual` 上没有 `sourceId`，`pastSceneViews` 的 key 是 `frame.Id`
+    // （NonePastScene.cs:806-812），所以「哪一个视图是 boss 身体」在客机侧没有直接可读标识；
+    // 这里如实只报总数/可见数，不猜身份。
+    private int RobotPastViews;
+    private int RobotPastViewsVisible;
+    private int RobotPastViewsEnded;
+    private bool RobotPastViewEverSeen;
+
+    private void RobotSamplePastSceneBodies()
+    {
+        IDictionary views = Field<IDictionary>("pastSceneViews");
+        if (views == null) return;
+        int total = 0, visible = 0;
+        foreach (DictionaryEntry entry in views)
+        {
+            object visual = entry.Value;
+            if (visual == null) continue;
+            total++;
+            FieldInfo rootField = visual.GetType().GetField("root",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            GameObject root = rootField == null ? null : rootField.GetValue(visual) as GameObject;
+            if (root != null && root.activeInHierarchy) visible++;
+        }
+        RobotPastViews = total;
+        RobotPastViewsVisible = visible;
+        try
+        {
+            ICollection ended = Field<ICollection>("pastSceneEndedViews");
+            RobotPastViewsEnded = ended == null ? 0 : ended.Count;
+        }
+        catch (Exception) { RobotPastViewsEnded = -1; }
+        if (total > 0) RobotPastViewEverSeen = true;
+    }
+
     // N1 body / N4 death
     private int RobotDeathClipFrames;
     private readonly HashSet<string> RobotClips = new HashSet<string>();
@@ -256,7 +293,11 @@ public sealed partial class RealPlayProbe
                 BossFixtureLogBoth("PILOT-OBSERVE heartbeat death=" + RobotDeathClipFrames
                     + " gone=" + (RobotBodyGone ? 1 : 0) + " clips=[" + RobotJoin(RobotClips) + "]"
                     + " freeze=" + (RobotFreezeSeen ? 1 : 0) + " credits=" + (RobotTimeTubeSeen ? 1 : 0)
-                    + " settlement=" + (RobotVictorySettlement ? 1 : 0));
+                    + " settlement=" + (RobotVictorySettlement ? 1 : 0)
+                    // 客机的 boss 呈现走 Past-scene Mesh 视图，不读 animator。
+                    + " pastViews=" + RobotPastViews + "/" + RobotPastViewsVisible + "on"
+                    + " pastEnded=" + RobotPastViewsEnded
+                    + " pastSeen=" + (RobotPastViewEverSeen ? 1 : 0));
             }
             if (RobotVictorySettlement) break;
             yield return null;
@@ -314,6 +355,14 @@ public sealed partial class RealPlayProbe
             }
         }
         catch (Exception error) { RobotLastError = "body:" + error.GetType().Name; }
+
+        // 客机的 boss 呈现不走 `AIActor.spriteAnimator`：`PastSceneDeathPrefix`
+        // （src/EtgMultiplayerPastScene.cs:159-163）在客机直接 return false，
+        // `pastSceneBodies`/`RegisterPastSceneObject` 只在主机侧跑；
+        // 客机收到的是 `PastSceneWire.Mesh` 帧（Source 形如 "body/<id>"），
+        // 由 `PastSceneVisual`（Mesh+Renderer，没有 tk2dSpriteAnimator）呈现。
+        // 所以「客机有没有把 boss 画出来」必须读这里，不能读 animator。
+        if (role != "A") RobotSamplePastSceneBodies();
 
         try
         {
