@@ -362,6 +362,7 @@ namespace EtgMultiplayer
                 || type == DoorLordSceneWire.Message
                 || type == MsgPickupShare || type == MsgPickupShareResult
                 || type == MsgPlayerShots || type == MsgPlayerShotEnds || type == MsgPlayerMesh || type == MsgPlayerMeshEnds
+                || type == CoopPastDuelWire.Message
                 || type == MsgPlayerViewport || type == MsgTableFlip || type == MsgEnvironmentState
                 || type == MsgGenAuthority
                 // R10（计划 13.5 交互尸体，§13 属 R10）：尸体运动是**楼层状态**（作者在这一层建的尸体），

@@ -917,6 +917,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 ClearPlayerShotState();
+                ClearCoopPastDuel();
                 remotePlayers.Clear();
                 ClearGhosts();
                 mySlot = 0;

@@ -1470,6 +1470,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
+                try { InstallCoopPastDuelHooks(h); }
+                catch (Exception e) { LogBoth("CoopPast duel hooks failed: " + e); }
                 try { InstallGuideReplayHooks(h); }
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallConvictReplayHooks(h); }
@@ -1872,6 +1874,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickCoopPastDuel();
             TickRemoteTargets(dt);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
@@ -5062,6 +5065,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            ClearCoopPastDuel();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
@@ -6500,6 +6504,7 @@ namespace EtgMultiplayer
             else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); }
             else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
             else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
+            else if (type == CoopPastDuelWire.Message) HandleCoopPastDuel(data);
             else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); }
             else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); }
             else if (type == MsgCorpseKick) { if (hosting) HandleCorpseKick(data); }
@@ -6676,6 +6681,8 @@ namespace EtgMultiplayer
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:
                     return IsCompletePlayerShotPacket(data, true);
+                case CoopPastDuelWire.Message:
+                    return CoopPastDuelWire.IsComplete(data, ProtocolRevision);
                 case MsgPlayerMeshEnds:
                     return data.Length >= 8 && data[6] > 0 && data[6] <= 240 && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * 4;

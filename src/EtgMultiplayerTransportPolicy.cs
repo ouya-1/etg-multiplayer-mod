@@ -327,6 +327,7 @@ namespace EtgMultiplayer
             Row(0xAE, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGenAuthority"),   // MsgGenAuthority
             Row(0xAF, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossDeathView"),   // MsgBossDeathView
             Row(0xCF, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossMusic"),   // #332 shared boss music state
+            Row(0xFB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoopPastDuel"),
             Row(0xD0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossActorVisual"), // #79 authored actor VFX state
             Row(0xD1, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyVfx"),        // #368 enemy named VFX play/stop events
             Row(0xD2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildAnimator"), // #369 enemy child animator slots
