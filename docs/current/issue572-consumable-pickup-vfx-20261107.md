@@ -28,16 +28,16 @@
 
 ## 验证状态
 
-当前进度：已勾 0/4（本轮 +0）。实际产品已经写入本地提交；构建、真实源fake CLR/负控和独立源审在途，未拿诊断或设计文字勾S1/S2。原R1/R2双端五物品、实际挂点/画面/自退与历史恢复均未执行。未用WINDOW，N/T不适用。
+当前进度：已勾 1/4（本轮 +1，仅S1 STATIC）。真实产品与完整构建已交原PR573；Anscombe独立真实源审有限接受S1，S2真实源fake CLR/负控在途，不把编译或旧诊断勾S2。原R1/R2双端五物品、实际挂点/画面/自退与历史恢复均未执行。未用WINDOW，N/T不适用。
 
 实现由主线程负责，测试writer在独立`etgm-572-consumable-tests`，命令executor与source-STATIC分开。唯一完整构建仍为`etgm-414-audit/tools/build_review_candidate.ps1`的PlanOnly→full，显式本票已提交src、fresh直接TEMP、不Retain、不读主树dirty。原生owner明确信箱允许纯TEMP完整编译、自己不独占；不据瞬时EtG0自行认释放。
 
 Russell独立实际执行唯一#414/c9be工具，source `e6b477ac`，PlanOnly→full各一次：395src/63PNG/18refs；Plan exit0，full exit0/0错73既有警告。full PID17952自然EXITED/waited/drained，retained=null（未RetainCandidate）、scratch/DLL自清DELETED，两个根仅result.json，主线程已回读原JSON。根为TEMP `etgm572-vfx-plan-e06951a5-ceb9-4bb4-b7df-0b8499d32d35`、`etgm572-vfx-full-a1a4c877-da9b-4aa1-8fd5-9934b49be520`。只证明完整编译，不代CLR/实际资源方法执行/原生验收；同源不重复full。
 
-独立首轮设计反驳把“receiver加五参数”误读为原函数六参数、将Peer水位误读成slot静态表，并提出同一effect引用应再读混合收益条件。主审已要求按实际源码重核：返回原对象/原五参数、Peer字段和同资源引用都是当前代码事实；不因这份误读添加理论guard。最终只读结论待回收，不称已经接受。
+独立首轮设计反驳把“receiver加五参数”误读为原函数六参数、将Peer水位误读成slot静态表，并提出同一effect引用应再读混合收益条件。主审要求按实际源码重核，Anscombe最终明确撤回三处误报：实际同栈receiver+五参数、current PickupObject；相同资源字段无论kind仍同prefab且原收益不变；上行水位在Peer，下行只有主机seq且reset已接。结论LIMITED_ACCEPT，无具名必改缺陷；没有据误报添加guard。只读审不独立证明真实资源像素/原生终点/分配性能，其三资源onlyDisable0依据原票被动结果，R1/R2继续未验。
 
 ## 写集与收尾
 
-原同步缺口owner明确释放#572/555/560/565且不会并行改本分支；本轮只做#572，其余三张仍诊断，不能声称欠账清零。main/u23/u32、integ/332候选均未修改。公共四文件在本轮较早main0时已写入自有候选，随后owner声明其新片仍忙，本会话已披露已有接线并暂停后续公共修改，等待该片结束；不是绕busy写main。
+原同步缺口owner明确释放#572/555/560/565且不会并行改本分支；本轮只做#572，其余三张仍诊断，不能声称欠账清零。main/u23/u32、integ/332候选均未修改。公共四文件在本轮较早main0时已写入自有候选，随后owner声明其新片仍忙，本会话已披露已有接线并暂停后续公共修改；待其#642提交且main tracked/index0时正常推原topic，head1979cc2b已回读open/draft/unmerged。没有写main或将最新main误绑定为本轮已编译源。
 
 PR只开放草稿，不合并、不推main、不关票、不实机/启停游戏Steam/部署/发行，不写正式资源/存档配置/local/.codegraph。新输出保最小原JSON/log，结束核绝对路径/owner/reparse/消费者后清编译副本；既有拒删不重试。12族全量矩阵尚未完成，文件数/检查数不当产品完成率。
