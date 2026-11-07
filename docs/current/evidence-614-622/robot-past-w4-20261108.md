@@ -72,3 +72,22 @@
 ## 对票面的影响
 
 **#621 第 3 项不勾。** 本轮新增的是「主机端完整读数 + 客机端观测缺口的明确位置」。
+
+## 补充：`clips=[]` 的来源已由静态代码定位（同一轮稍后）
+
+`PastSceneDeathPrefix`（`src/EtgMultiplayerPastScene.cs:159-163`）在**客机上直接 `return false`**，
+即原生死亡控制器不执行；同函数里 `plugin.pastSceneBodies[id] = …` 与
+`RegisterPastSceneObject(actor.gameObject, …)` 都只在主机侧跑。
+客机的 boss 呈现走的是 `pastSceneViews` 那套 `PastSceneVisual`
+（`src/EtgMultiplayerPastSceneVisual.cs:139-157`），它是 **Mesh + Renderer** 对象，
+**没有 `tk2dSpriteAnimator`**。
+
+而 `RobotSampleBody` 读的是
+`actor.sprite.GetComponent<tk2dSpriteAnimator>()`
+（`tests/fixtures/boss-presentation-robot-past-room/RealPlayBossPresentationRobotPast.cs:289-291`）。
+所以在客机上 `clips=[]` 是**夹具读错了对象层级**，不是「产品没呈现」。
+两种可能里第 1 种成立。
+
+**仍未判定的**：客机那套 Mesh 呈现是否与实际死亡演出逐帧一致——那需要读
+`PastSceneVisual` 的材质/网格状态，而不是 animator。本轮没做。
+因此 #621 第 3 项仍不勾：主机端已完整，客机端还没有对应量具。
