@@ -356,6 +356,8 @@ namespace EtgMultiplayer
                 // #640/#647：玩家道具一次性 poof（楼层作用域的表现事件）。少了这一行，
                 // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
                 || type == PlayerItemPoofWire.Message
+                // #642：可踢物 Interact 音效（楼层作用域的一次性事件）。
+                || type == KickableKickAudioWire.Message
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck

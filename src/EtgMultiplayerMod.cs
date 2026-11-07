@@ -57,7 +57,8 @@ namespace EtgMultiplayer
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
-        public const string PluginVersion = "0.153.0";
+        // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
+        public const string PluginVersion = "0.154.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1813,6 +1814,7 @@ namespace EtgMultiplayer
             TickPlayerImpactAudio(dt);
             TickPlayerBurnBurst();
             TickPlayerItemPoof();
+            TickKickableKickAudio();
             TickCatalogRequests(dt);
             ProfileCombatMark(CombatProfilePart.PlayerShots);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -6440,6 +6442,8 @@ namespace EtgMultiplayer
             else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
+            // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
+            else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
@@ -6712,6 +6716,8 @@ namespace EtgMultiplayer
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
                 case PlayerItemPoofWire.Message:
                     return PlayerItemPoofWire.Validate(data, ProtocolRevision);
+                case KickableKickAudioWire.Message:
+                    return KickableKickAudioWire.Validate(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
                     return ProjectileReflectionTransportWire.Validate(data);
                 case TreadnaughtPresentationWire.Message:
