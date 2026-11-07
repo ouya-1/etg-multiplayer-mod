@@ -373,6 +373,7 @@ namespace EtgMultiplayer
             Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message"),
             // #642：可踢物 Interact 的那一声。Event/ReliableNoNagle —— 一次性表现事件，无法靠重发修复。
             Row(0xDA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "KickableKickAudioWire.Message"),
+            Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
             Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),

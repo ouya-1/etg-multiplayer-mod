@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
         // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
-        public const string PluginVersion = "0.154.0";
+        public const string PluginVersion = "0.227.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -309,6 +309,8 @@ namespace EtgMultiplayer
 
         private sealed class Peer
         {
+            public uint playerDustSequence;
+            public bool hasPlayerDustSequence;
             public GenAuthoritySendState genAuthoritySend;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
             // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
@@ -1460,6 +1462,7 @@ namespace EtgMultiplayer
                 // #640/#647：玩家道具的一次性 poof（Blink 翻滚起止、SmokeBomb 潜入/解除）。
                 try { InstallPlayerItemPoofHooks(h); }
                 catch (Exception e) { LogBoth("Player item poof hooks failed: " + e); }
+                InstallPlayerDustHooks(h);
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
                 try { InstallMagnificenceHooks(h); }
                 catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
@@ -5065,6 +5068,9 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            playerDustCaptures.Clear();
+            playerDustOwner = null;
+            hasPlayerDustSeen = false;
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
@@ -6465,6 +6471,7 @@ namespace EtgMultiplayer
             else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
+            else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); }
             // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
             else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -6739,6 +6746,8 @@ namespace EtgMultiplayer
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
                 case PlayerItemPoofWire.Message:
                     return PlayerItemPoofWire.Validate(data, ProtocolRevision);
+                case PlayerDustWire.Message:
+                    return PlayerDustWire.Valid(data, ProtocolRevision);
                 case KickableKickAudioWire.Message:
                     return KickableKickAudioWire.Validate(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
