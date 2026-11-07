@@ -64,6 +64,9 @@ gun combat ... hp=5200.0 ... bodyEnabled=1 bodyCollide=1 vulnerable=1
 `shots` 是 `combatShots`（`tests/RealPlayBossPresentationFixture.cs:1615`，
 由 `PostProcessProjectile` 回调计数），`ammo=80` 全程未变 ⇒ 武器一发未发。
 B 侧独立读数同形：`held=1 forceFire=1` 而血量恒 `5200.0`。
+（对照：同一修法用到 `fs_robot` 后 `ammo` 确实从 80 打到 0，
+说明解锁本身是有效的；pilot 这边还差在别处，见
+`robot-past-combat-w1-20261108.md`。）
 
 即：夹具**发出**了 `forceFire`（B 侧读数直接证实），玩家 `AllInput`，
 boss `state=Normal`/`vulnerable=1`/`bodyCollide=1`，但 `PlayerController.HandleGunFiringInternal`

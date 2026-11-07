@@ -143,10 +143,17 @@ w11（Pilot `fs_pilot`）与 w1（Robot `fs_robot`）两个原生窗口实测：
 # fs_robot, build/native-621-robot-w1/A
 37.56 ROBOT-PROBE overridden=1 state=NoInput accepting=0 heldBy=[past]
 52.60 ROBOT-PROBE overridden=0 state=AllInput accepting=1 heldBy=[none]
-213.57 gun combat hp=1200.0 ammo=0 state=Inactive gone=1 input=AllInput
+122.66 gun combat hp=1200.0 ammo=80 bodyCollide=0 state=Inactive gone=1
+201.52 gun combat hp=1200.0 ammo=7  bodyCollide=0 state=Inactive gone=1
 ```
 
-`ammo` 由 80 打到 **0**、boss 血量由 5200 打到 **1200**：**枪打出去了，战斗真的发生**。
+**输入锁确实被解开了**（`heldBy` 由 `[past]` 变 `[none]`、`accepting` 0→1），
+`ammo` 由 80 打到 0，证明**扳机扣得下去、枪真的在开火**。
+但**这不是「打中了」**：`fs_robot` 的 boss 从头到尾是
+`hp=1200 bodyCollide=0 state=Inactive gone=1`——**从来没被激活、碰撞体没打开**，
+血量一帧没掉。（早前一版本文档把这里写成「血量由 5200 打到 1200」，
+那是把 pilot 的 5200 张冠李戴了；pilot w11 才是 5200 且 `state=Normal gone=0`，
+但 pilot 窗口同样没打死。）
 
 本文第五到七节当时把「打不动」归因为原版过场锁不可解，实际原因是夹具自己的两处缺陷：
 
