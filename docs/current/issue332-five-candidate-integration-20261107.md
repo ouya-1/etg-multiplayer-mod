@@ -159,7 +159,7 @@ TickCount 是观察时刻，不是该 seq 的原始发送时刻；不能从差�
 - compile-only 首次在 TOUCHED 前置审计被挡；随后新输出编译通过，不覆盖原结果。
 - 分析补充首次循环封装因数组拍平未执行，之后三条字面命令各真实执行一次；前者不是通过。
 - 208/220阶段的离线结果不冒充本轮重跑；Treadnaught变异全套本轮未执行。旧 companion-admission、s2-integration 失败及缺依赖 BLOCKED 保留在 `1228640d` 的本专题历史版本，不改写。
-- #613第3项 remote-owned/BabyGoodMimic、合体前同伴、离房换层/四人回归未验；本轮不扩成高级巨龙整段演出、真实 Steam、异地四人、正常难度或全流程验收。
+- #613第3项 remote-owned、合体前同伴已验（g 窗）；**BabyGoodMimic 对幼龙不可达**——UnityPy 直读 `brave_resources_001` 证实 735 的 `CanBeMimicked=0`，Baby Good Mimic 选模仿目标时（`CompanionController.cs:453-468`）根本不会挑到它，可模仿的环绕体是 232 与 491，产品对那条链已按 `BabyGoodMimicOrbitalOverridden`+`ExtantCompanion` 正确处理。离房换层/四人回归仍未验；本轮不扩成高级巨龙整段演出、真实 Steam、异地四人、正常难度或全流程验收。[适用性证据](evidence-baby613-20261107/baby-mimic-applicability.json)
 - 三个已结束原生窗口均已核所有权、绝对路径/重解析点、进程终态与依赖；保留原生/产品日志、退出结果、当前候选 DLL 和每端最小截图，删除运行输入副本、临时 BepInEx/存档配置副本、重复可视捕获和窗口 DLL。清理不改变验收结果。
 - 四个已结束 compile-only 目录的输入/探针DLL/生成 guard 源，以及三套合成控制组子目录已清理；编译结果/日志、控制汇总及源码仍保留。后续重复这些检查须重新生成输入。
 - 未触 `local/`、正式插件、游戏资源、真实存档配置或 `.codegraph`；不统计回收字节，不承诺旧完整回放永久可用。
