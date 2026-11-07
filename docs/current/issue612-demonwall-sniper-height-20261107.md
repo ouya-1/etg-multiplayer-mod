@@ -213,3 +213,22 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
   数值只保留在本节，不再可回放；这不使任何未重新运行的检查变成通过。
 - 复现入口：`build/b612dw-tools/run-window.ps1 -Mode Native -Out <新目录>`（夹具
   `boss-presentation-challenge-demonwall-room`，floor 4 / seed 7 / `FloorCount=2` / `RoleCount=2`）。
+
+### 独立核验与执行检查（2026-11-08）
+
+- **静态核验（只读，`cae8fd7f` 工作树）**：三处改动全部 CONFIRMED。
+  `forceUsesTrimmedBounds` 默认 true（`decompiled/AIActor.cs:220`）、置位在 `Start()` 内（`:932` 声明、`:977-981`）；
+  trimmed 分支在垂直时 `y + 2·bounds.min.y − height`、非垂直时坍缩回 `y`（`decompiled/tk2dBaseSprite.cs:1012-1022`），
+  挂接渲染器完全不读这一位（`:960-966`）；`DemonWallController.OnDestroy` 里三处委托移除对应的正是
+  `Start()` 的三处订阅，`base.OnDestroy()` 只清缓存（`decompiled/BraveBehaviour.cs:460-463`），故复制体跳过它是空操作；
+  `GameManager.Instance` 的制造点在 `:359-368`、`HasInstance` 在 `:373`。
+- **核验员保留的一处**：「`depthUsesTrimmedBounds` 是唯一差异」这一子句不可证——`AIActor.Start()` 同时还做了
+  `transform.position.z = -1`（`:982`）与 `DepthLookupManager.ProcessRenderer`（`:983`），复制体同样不做。
+  本轮只针对被实测到的那一位下修；另两位若也造成可见差，本窗的两端 `y-z` 对齐不能替它们兜底。
+- **执行检查（独立 checker，`cae8fd7f`）**：`build_and_run.ps1 -BuildOnly` exit 0 / `error CS` 0；
+  `test_enemy_height_snapshot.ps1` PASS checks=30；`test_minigame_authority.ps1` wire 31 + runtime 32 全 PASS。
+- **`test_enemyvisual_contracts.ps1` 在 5.1 下 exit 1**：契约用例本体 `RESULT: 25/25 passed`、变异对照 `22/25`
+  （3 项按预期红）都正常；红的是 15 条 `ENEMYVISUAL-AI-ENABLED`，全部落在本轮**未触碰**的文件里
+  （BossDeath/Bosses/BulletKingPresentation/ConvictDeathReplay/GuideDeathReplay/GunonDeathReplay/HelicopterDeath/
+  MeduziAnimation/MeduziBodyAnimation），且 `cae8fd7f~1` 计数相同、`origin/main` 上同样存在这些行——
+  这是该门在本分支上早已为红，不是本轮引入。本轮**没有**把它改成绿，也没据此声称该门通过。
