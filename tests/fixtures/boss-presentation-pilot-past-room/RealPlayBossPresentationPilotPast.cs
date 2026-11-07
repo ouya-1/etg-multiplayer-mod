@@ -162,18 +162,33 @@ public sealed partial class RealPlayProbe
     }
 
     // 只在「Boss 已起、但输入仍被覆盖」时按一下，且限次；不刷屏、不无限按。
+    private float PilotIntroProbeAt;
+
     private void PumpPilotIntroSkip()
     {
         if (role != "A") return;
         if (!PilotInstantFightForced) return;
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        if (player == null || !player.IsInputOverridden) return;
+        if (player == null) return;
+        // 每 3 秒留一条可核对的读数：先说清「到底是不是真的被覆盖 / 补丁有没有被读到」，
+        // 不再靠猜 guard 为什么没进。
+        if (Time.unscaledTime >= PilotIntroProbeAt)
+        {
+            PilotIntroProbeAt = Time.unscaledTime + 3f;
+            BossFixtureLogBoth("PILOT-PROBE overridden=" + (player.IsInputOverridden ? 1 : 0)
+                + " state=" + player.CurrentInputState
+                + " hooked=" + (PilotSkipHarmony != null ? 1 : 0)
+                + " pressFrames=" + PilotSkipPressFrames
+                + " commits=" + PilotSkipCommits
+                + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+        }
+        if (!player.IsInputOverridden) return;
         if (Time.unscaledTime < PilotSkipAt) return;
         PilotSkipAt = Time.unscaledTime + 1f;
         PilotSkipPressFrames = 2;
-        if (++PilotSkipCommits <= 3 || PilotSkipCommits % 10 == 0)
-            BossFixtureLogBoth("PILOT-SKIP press=" + PilotSkipCommits
-                + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+        PilotSkipCommits++;
+        BossFixtureLogBoth("PILOT-SKIP press=" + PilotSkipCommits
+            + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
     }
 
     private float PilotSkipAt;
