@@ -1,0 +1,13 @@
+{
+ "date": "2026-11-08",
+ "candidate": "integ/332-five-candidates @ 38b11520 (+ this round)",
+ "suites": {
+  "tests/test_lich_cosmic.ps1": "PASS checks=23; nativeUnityExecution=false",
+  "tests/test_past_scene_wire.ps1": "PastSceneWireTests PASS 260",
+  "tests/test_past_scene_visual.ps1": "PastSceneVisualTests PASS 15 nativeUnityExecution=false",
+  "tests/test_past_scene_native_api.ps1": "PastSceneNativeApiTests PASS 27 nativeExecution=false",
+  "build_and_run.ps1 -BuildOnly": "BUILD-OK NOT-DEPLOYED (error CS = 0)"
+ },
+ "scope": "offline/compile sub-item only; not native acceptance",
+ "note": "suite output dirs deleted after recording; results above are the retained evidence"
+}
