@@ -879,6 +879,20 @@ namespace EtgMultiplayer
             accepted.stateAttempted = entry.attempted = true;
             accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine, entry.lease);
             accepted.stateFailed = !accepted.stateDone;
+            if (accepted.stateDone && (entry.stateFlags & ShrineRules.StateFlagSpent) != 0)
+            {
+                AdvancedShrineController advanced = accepted.shrine as AdvancedShrineController;
+                if (advanced != null && advanced.IsGlassShrine && advanced.ShattersOnUse
+                    && advanced.ShatterSpriteDisable.renderer.enabled)
+                {
+                    advanced.ShatterSpriteDisable.renderer.enabled = false;
+                    if (entry.key.txn != ShrineRepeatTxn)
+                    {
+                        advanced.ShatterSystem.SetActive(true);
+                        advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();
+                    }
+                }
+            }
             return accepted.stateDone;
         }
     }
