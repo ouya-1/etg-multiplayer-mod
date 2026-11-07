@@ -145,6 +145,7 @@ public sealed partial class RealPlayProbe
             MethodInfo getter = AccessTools.PropertyGetter(typeof(OneAxisInputControl), "WasPressed");
             if (getter == null) throw new MissingMethodException("OneAxisInputControl.WasPressed");
             PilotSkipHarmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotIntroSkip"));
+            BossFixtureLogBoth("PILOT-SKIP hooked control=" + (PilotSkipControl == null ? "null" : "ok"));
         }
         catch (Exception error) { PilotLastError = "intro-skip:" + error.GetType().Name; }
     }
@@ -159,7 +160,8 @@ public sealed partial class RealPlayProbe
     // 只在「Boss 已起、但输入仍被覆盖」时按一下，且限次；不刷屏、不无限按。
     private void PumpPilotIntroSkip()
     {
-        if (role != "A" || PilotBoss == null) return;
+        if (role != "A") return;
+        if (!PilotInstantFightForced) return;
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player == null || !player.IsInputOverridden) return;
         if (Time.unscaledTime < PilotSkipAt) return;
@@ -347,7 +349,7 @@ public sealed partial class RealPlayProbe
             ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(pilot-native-observation)";
         PilotObservation.notes = "lastClip=" + PilotLastClip + " clips=[" + PilotJoin(PilotClips) + "]"
             + " replica=" + PilotReplicaState + " instantForced=" + (PilotInstantFightForced ? 1 : 0)
-            + " error=" + PilotLastError;
+            + " skipPresses=" + PilotSkipCommits + " error=" + PilotLastError;
         BossFixtureLogBoth("PILOT-OBSERVE status=" + PilotObservation.status
             + " deathFrames=" + PilotDeathClipFrames + " credits=" + (PilotTimeTubeSeen ? 1 : 0));
         BossFixtureObserverFinalized++;
