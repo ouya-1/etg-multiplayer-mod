@@ -69,7 +69,31 @@ public sealed partial class RealPlayProbe
         null,
         null,
         delegate(RealPlayProbe probe) { probe.TickBulletNativeEntry(); },
-        delegate(RealPlayProbe probe) { return probe.BulletNativeEntryDone(); });
+        delegate(RealPlayProbe probe) { return probe.BulletNativeEntryDone(); },
+        delegate(RealPlayProbe probe) { return probe.BulletArenaEntryPoint(); });
+    }
+
+    // w6 实测：不提供落点时harness退到 `BossFixturePastRoomCenter()`，
+    // 而它依赖 `BossFixturePastBoss.ParentRoom`（此时 boss 还没出现），
+    // 结果落到 `Bullet_End_Room_01`，与目标 `Bullet_End_Room_03` 不同房，
+    // 40 秒后 `past-room-membership` 超时。
+    // Bullet Past 是 ROOM_A→B→C→D 四房串联（decompiled/BulletPastRoomController.cs:72-131），
+    // 所以落点必须由驱动按 RoomIdentifier 指定：Agunim 在 ROOM_A。
+    private Vector2? BulletArenaEntryPoint()
+    {
+        BulletPastRoomController roomA = BulletFindRoom(BulletPastRoomController.BulletRoomCategory.ROOM_A);
+        if (roomA == null) return null;
+        Vector3 position = roomA.transform.position;
+        return new Vector2(position.x, position.y);
+    }
+
+    private BulletPastRoomController BulletFindRoom(BulletPastRoomController.BulletRoomCategory category)
+    {
+        BulletPastRoomController[] all =
+            UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
+        for (int i = 0; i < all.Length; i++)
+            if (all[i] != null && all[i].RoomIdentifier == category) return all[i];
+        return null;
     }
 
     private static float BulletObservationBudgetSeconds()
