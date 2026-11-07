@@ -4,7 +4,7 @@
 
 本票只B38两个世界旗：`COOP_PAST_REACHED=100000`、`ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK=177000`。逐项裁定均为**全队共享 / 回写各自存档 / 降级现普通Ark团队胜利 / 对象不适用**。不新增fs_coop入口，不将到达当Cultist完成或冠军。
 
-主树/远端基线`fb92a9be`（main产品707/155）；独立分支`fix/699-cultist-arrival-progress`先正常承接PR697内容链，再正常合入PR657决斗`fe9aaaf8`，保全部父功能。候选233/0.233.0，最终PR应stack在PR697；PR657为额外必要前置，不能单装main或据此自动合并父PR。
+主树/远端基线`fb92a9be`（main产品707/155）；独立分支`fix/699-cultist-arrival-progress`先正常承接PR697内容链，再正常合入PR657决斗`fe9aaaf8`，保全部父功能。候选233/0.233.0已交[实际draft PR703](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/703)，base PR697，24路径；PR657为额外必要前置，不能单装main或据此自动合并父PR。四源本票增量18增5删，不把父决斗实现算成新功能。
 
 ## 原版事实
 
@@ -22,7 +22,7 @@
 
 ## 验证与边界
 
-当前 **1/4**：S1独立`STATIC_LIMITED_CONFIRMED`；新离线已完成，但S2还需actual draft，原生N1/N2未勾。独审先前`STATIC_PARTIAL`保留，新轮只补未读原GSM及六父接线；静态不代真实发收或保存。
+当前 **2/4**：S1独立`STATIC_LIMITED_CONFIRMED`；S2新离线及actual draft703已回读open/draft/unmerged，原生N1/N2未勾。独审先前`STATIC_PARTIAL`保留，新轮只补未读原GSM及六父接线；静态不代真实发收或保存。
 
 新输出事前登记：`%TEMP%/etgm-699-20261107-1545-p233-{plan,full,clr,il}-r1`。独立执行结果：Plan/full均404源、63资源、18引用；full exit0、0诊断/73warning，候选私有保留；CLR双安装序各32/0，11负控双序均compile0/test1且具名FAIL；Cecil只读19/0。旧窗不重跑，新窗结果不代原生。
 
@@ -34,4 +34,6 @@ CLR编入完整E9/protocol/policy/reliable-stream和原决斗生命周期安装�
 
 上一轮15:27编辑前门main0/EtG0；EtG于15:31启动，两个未运行测试初稿及摘要实际15:34写入，仅本人独立树但与游戏重叠。首次检测后已停手并记票，不隐去或改成全程合规；四产品写入在15:22，早于游戏。未影响共享产物/主树/存档/部署，也未编译运行。15:40新Goal轮实核EtG0后才继续，修摘要8221B超限29B，不改写旧事实。
 
-本人源码树当前是活跃未交付输入，不能先删。旧及新拒删TEMP不续删、不换入口；本轮新测试产物结束后另按绝对路径/owner/reparse/活跃消费者与证据需求核清，结果待登记。未推的父承接提交目前UNSYNCED，不声称已交实际PR。
+产品提交`4c89c6dd`与父承接提交均已逐个安全检查、正常topic push并核远端一致；main仍`fb92a9be`未由本会话推送。早先UNSYNCED已解除，旧停点保留。源码树待本轮中文摘要同步、clean/依赖核后正常移除。
+
+本轮新四TEMP根独立只读核绝对路径、owner、祖先与后代reparse0、外部消费者0。仅CLR/IL再生源码、复制DLL及EXE的一次删除命令在CreateProcess前被工具拒绝，**CLEANUP_BLOCKED_TOOL_POLICY，未执行/未删除**，不换shell/入口/拆项/搬移/重试。plan/full私有候选及JSON/log保必要证据；残留执行副本不是都必需，不能称全部清完。builder scratch已正常清，旧拒删范围不续删。未WINDOW。

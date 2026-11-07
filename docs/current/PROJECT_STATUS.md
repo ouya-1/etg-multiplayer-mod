@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-07（#699到达两旗，233、1/4，离线已过待PR）。整体未完；只B归属，不实机/写档/部署/合并/推main。必要PR697内容链与PR657决斗候选不代验收。
+更新：2026-11-07（#699/PR703，233、2/4）。整体未完；只B归属，不实机/写档/部署/合并/推main。必要PR697内容链与PR657决斗候选不代验收。
 
 ## 当前检查点与发行
 
@@ -32,7 +32,7 @@
 - #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
 - #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
 - #661/PR663本人1100原2/4保。#665/PR670两旗2/4、221双43/0/五负控/IL18/0保，[范围](issue665-super-rush-flags-20261107.md)。#671/PR674直接10meta实际stacked draft2/4：223双61/0、七负控/full397；原IL28/1误认Br保留，新Ret补证1/0只读，不代原生，[范围](issue671-super-rush-meta-20261107.md)。
-- 六Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)、[Bullet#690/PR697](issue690-bullet-past-progress-20261107.md)。Bullet232新双38/0、旧r1scene38/1保。[#699两旗](issue699-cultist-arrival-progress-20261107.md)1/4，双32/0、IL19/full404，待PR；旧编辑重叠保，不推完成。保存须备份验证；未WINDOW，拒删不绕。
+- 六Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)、[Bullet#690/PR697](issue690-bullet-past-progress-20261107.md)。Bullet232新双38/0、旧r1scene38/1保。[#699/PR703两旗](issue699-cultist-arrival-progress-20261107.md)2/4，双32/0、IL19/full404；旧编辑重叠保，不推完成。保存须备份验证；未WINDOW，拒删不绕。
 
 ## 整体仍需验收
 
