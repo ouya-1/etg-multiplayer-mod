@@ -202,3 +202,14 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
 
 证据：`docs/current/evidence-612/window5-A-dwrow.txt`、`window5-B-dwrow.txt`、
 `window5-A-laser-f4-enemy74.png`、`window5-B-laser-f4-enemy74.png`。
+
+### 证据出处与已退役的输入
+
+- `window5` 的逐行读数、结果与两端激光截图保留在 `docs/current/evidence-612/`；
+  `result.json` 记的运行期 HEAD 是 `ca0c7bb3`（跑时三处 src 改动尚未提交），
+  那三处改动此后原样提交为 `cae8fd7f`，其间没有其它编辑。
+- 「修前」读数（B 端 `trimmed=0`、`y-z=7.000`）与两处 teardown 异常的复现来自窗口
+  `b612dw-native-1/3/4`。这三套完整产物已按逐轮清理删除（各约 320 MB 的运行副本），
+  数值只保留在本节，不再可回放；这不使任何未重新运行的检查变成通过。
+- 复现入口：`build/b612dw-tools/run-window.ps1 -Mode Native -Out <新目录>`（夹具
+  `boss-presentation-challenge-demonwall-room`，floor 4 / seed 7 / `FloorCount=2` / `RoleCount=2`）。
