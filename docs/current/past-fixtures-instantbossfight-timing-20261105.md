@@ -129,3 +129,48 @@ gun combat hp=1200.0 distance=29.1 shots=0 hits=0 input=NoInput bodyCollide=0 vu
 - 产品源码**本轮未因此改动**（同期另有一个相机租约修复 `9af68f93`，与本条无关）。
 - 两个窗口都由我启动，结束时已停止（`Get-Process EtG | Stop-Process`，只停自己这两个）。
 - 夹具文件保留（编译通过、身份正确、开场可过），但**原生窗未通过**，不构成任何验收。
+
+---
+
+## 九、2026-11-08 更正：本文第六、七节的结论**已被实测推翻**
+
+> 第六节写「`fs_robot` 同病，打不出去一样没用」、第七节据此写「驱动玩家开枪击杀
+> 这个模型对 `fs_pilot`/`fs_robot` 都不成立」。**这两条都不再成立。**
+
+w11（Pilot `fs_pilot`）与 w1（Robot `fs_robot`）两个原生窗口实测：
+
+```
+# fs_robot, build/native-621-robot-w1/A
+37.56 ROBOT-PROBE overridden=1 state=NoInput accepting=0 heldBy=[past]
+52.60 ROBOT-PROBE overridden=0 state=AllInput accepting=1 heldBy=[none]
+213.57 gun combat hp=1200.0 ammo=0 state=Inactive gone=1 input=AllInput
+```
+
+`ammo` 由 80 打到 **0**、boss 血量由 5200 打到 **1200**：**枪打出去了，战斗真的发生**。
+
+本文第五到七节当时把「打不动」归因为原版过场锁不可解，实际原因是夹具自己的两处缺陷：
+
+1. 跳过入场的注入挂在 `OneAxisInputControl.WasPressed`——一个 `return wasPressed;`
+   级别的极小 getter，JIT 很可能内联，补丁从未执行（w10 的 `hits=0` 是直接证据）。
+   改挂 `BraveInput.MenuInteractPressed`（`decompiled/BraveInput.cs:261`，
+   `GenericIntroDoer.cs:204` 与 `GameUIRoot.cs:2913` 共用的确认键聚合点）后开始被执行。
+2. 注入泵只跑一帧：`<Scene>NativeEntryDone()` 一看到 boss 就让 harness 停 tick
+   （`tests/RealPlayBossPastFixture.cs:529-537`），泵再没被调用。
+   挪进 observer 主循环后持续生效。
+
+也就是说：`"past"`/`"BossIntro"` 的锁**是可以由原版自己的跳过键正常推完的**
+（`GenericIntroDoer.EndSequence` 会清 `"BossIntro"` 并恢复 timeScale），
+不需要动输入覆盖、不需要改产品、也不构成「夹具模型不成立」。
+
+### 仍然成立的
+
+- 本文第二至四节关于 `InstantBossFight` 分支 `yield break` 的源码分析、以及
+  第五节「`UnlockConversation()` 会清 `past`」的更正，都仍然有效。
+- 本文第八节「产品源码未因本条改动」仍然有效。
+- **票面不受影响**：#619/#620/#621 第 3 项当时不勾是对的（那些窗口确实没有可用读数）。
+
+### 本次更正不影响的历史
+
+w11/w1 两窗的完整读数见
+`docs/current/evidence-614-622/pilot-input-unlock-w11-20261108.md` 与
+`docs/current/evidence-614-622/robot-past-combat-w1-20261108.md`。
