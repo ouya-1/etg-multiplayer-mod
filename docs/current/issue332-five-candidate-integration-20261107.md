@@ -11,26 +11,28 @@
 - **#613：2/3（本轮 +0）**。此前 A 持有三窗已验第2项：同身份、同版本原生采样快照对齐，不是同 TickCount 或当前画面位置零差。本轮 B 单独持有基线未补齐第3项，不关闭整票。
 - #332 仍为 **8/33（本轮 +0）**，不因子票局部证据勾整族。未永久部署、未替换正式插件、未发行。正式下载仍 v0.151.0。
 
-## 当前远程持有基线（e窗）
+## 当前远程持有调用（f窗）
 
-候选夹具 `198cd402`，产品仍 `70b6d291`；只切换为 **B 真实 Pickup 735、A 不授予**，并加默认关闭的实际本地/远端身份记录。两次探针编译均139源/cscExit0；首版两处 `Field<int>(mySlot)` 错误拆箱 byte，独立静态发现后改为 `Field<byte>`。错误版本未进实机，不补造一次原生失败。
+产品仍 `70b6d291`，B 单独真实 Pickup 735、A 不授予。e窗只有身份变化量具，B后续调用仍为unknown；f窗夹具 `d1e615fc` 新增真实 `BecomeEnemy(DraGunController)` 前后钩子及teardown计数，默认关闭，不调用转换、不写原生状态。独立编译139源/cscExit0/errors0/warnings160；源集中的命名生成输入与旧arena通用源共编，不是替代版本。独立静态核验确认新增量具只读，原有Pickup布场未变。
 
-`b613e-native-remote-baseline` 实际执行一次：runner exit0、launched2，A/B 均 disposed，finalization failures=[]。这是机械运行通过，**不是第3项产品验收**。仍为同机 loopback-udp，100血上限、原生走位/枪火与正常伤害；电梯仅布场。
+`b613f-native-calls` 实际执行一次，runner exit0/launched2，A34292/B36476均disposed、完整finalization failures=[]；仍是同机loopback-udp、100血上限但保留正常伤害。**机械PASS不是第3项产品通过。**
 
-| 实际观测 | 原始位置与含义 |
-|---|---|
-| B 真持有 | `B/realplay.log:260` 原生 Pickup 成功；L268，tick9369296/frame8059：slot1/key1、renderItem735/sourcePickup735、非Mimic、Owner为本机PrimaryPlayer、当刻IsEnemy0、20段 |
-| A 纯表现副本 | `A/realplay.log:285`，tick9369328/frame10037：ownerSlot1/key1/item735，有定义/有根，没有BabyDragunController或PlayerOrbital |
-| 主机转换与F4 | A L257 `phase=fight advanced=0 convertedBaby=0`；两端F4 SAMPLE行均0，SAMPLE-FAILED行均0。本窗未观测主机转换/F4载体 |
-| B 后续真实调用 | **unknown**。未装BecomeEnemy实际prefix/postfix计数；B的convertedBaby汇总是host专属默认值，OWNERS仅变化时写，都不能证明B未调用 |
+| 端 | 实际安装→teardown计数 | 真实计数 / 最后身份采样 |
+|---|---|---|
+| A | `A/realplay.log:251` tick14629093/frame9182 → L1182 tick14893093/frame33229；264.000s | bound1，prefix/postfix/conversions均0；4633次owner采样，末次tick14893046/frame33226，早END47ms/3帧 |
+| B | `B/realplay.log:257` tick14635093/frame7859 → L1164 tick14893125/frame26515；258.032s | bound1，三计数均0；4422次owner采样，末次tick14893062/frame26511，早END63ms/4帧 |
 
-`verify-baby613-remote` 独立静态核验确认上述有限基线（4次调查），不接受第3项。初始 instance0 的 ABSENT 不当退休证据。下一步只补实际调用与终态计数，另开新窗后才选产品接管路径；目前没有 remote-handoff 实现。
+B L258原生授予成功，L266 `local=1,735,735,0,1,0,20`；L272命中DraGun为disabled、active、未engaged/未converted/非advanced。A L284/L366只有ownerSlot1/key1的纯表现proxy，根上无BabyDragunController/PlayerOrbital；L366命中的主机DraGun已enabled/active/engaged但未converted。两端PRE/POST、F4 SAMPLE与`ADVDRAGUN-SAMPLE-FAILED`行均0。
 
-预登记 **N=2/T=100ms，未用WINDOW，也未做same-tick验收**。本窗身份变化行没有成对seq，不用32ms观察间隔冒充严格配对或固定采样周期。四张战斗/收尾截图已实际查看，但不作同刻像素等价判断。Mimic、离房换层、四人和真实Steam均不在本窗。
+`verify-baby613-f-native` 独立确认这个有限命题：**f窗真实零调用是有效观测，调用盲区已解除**；不是缺日志，也不等于转换成功。旧e窗unknown保持。不能从B组件禁用推唯一因果，不能外推其它窗口/永久不调用；未采到F4状态不等于抓取过每个发包尝试。初始instance0 ABSENT不是退休，末次身份时刻不是END时刻，实际计数区间不足300秒。
 
-输出 `R3=build/baby613-remaining-20261107e`。实际命令为 `P -NoProfile -File R3/tools/run-remote-baseline.ps1 -Mode Native`，工具600000ms/runner540s；原始日志 `R3/native.log`。编译两份结果、原生/产品日志与进程终态保留；核所有权、祖先/重解析点、进程和依赖后，已清理两份编译输入/探针DLL以及原生运行副本和重复图像。四张图在 `R3/minimum-screenshots`，清理记录 `R3/cleanup.json`；当前产品DLL仍保留，不触local或正式游戏内容，不统计字节。
+下一步实现主机根据既有远端同伴slot/key接管的单一路径，再验实际持有端脱离/道具副作用；本轮尚无接管实现，Mimic、离房换层、四人和真实Steam未验，#613仍2/3、#332仍8/33（均+0）。
 
-[本窗轻量证据](evidence-baby613-20261107/remote-baseline-e.json)。以下 A 持有三窗结果与旧失败保持原义，不由本窗改写。
+预登记N=2/T=100ms，**未用WINDOW、未做same-tick验收**；本次不从变化行推固定采样周期。四张战斗/收尾截图已实际查看，不作同刻像素等价判断。输出 `R4=build/baby613-calls-20261107f`；命令 `P -NoProfile -File R4/tools/run-call-window.ps1 -Mode Native`，工具600000ms/runner540s，原始日志 `R4/native.log`。
+
+按路径、所有权、进程终态和依赖检查后，f编译/原生运行副本及重复捕获已清理；保留源码、当前产品DLL、原生/产品日志、完整结果、编译记录和 `R4/minimum-screenshots` 四图。另退役e根目录残留的两份可再生DLL，不改e旧清理记录。详见 `R4/cleanup.json`；不触local或正式游戏内容，不统计回收字节，旧完整回放需重新生成。
+
+[本窗轻量证据](evidence-baby613-20261107/remote-calls-f.json)；[e窗有限基线](evidence-baby613-20261107/remote-baseline-e.json)。以下 A 持有三窗验收与旧失败保持原义。
 
 ## 整合与真实修复
 
