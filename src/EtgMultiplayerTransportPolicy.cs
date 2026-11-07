@@ -371,6 +371,7 @@ namespace EtgMultiplayer
             // #640/#647：玩家道具的一次性 poof。Event/ReliableNoNagle —— 与 0xD1 同例：一次性表现事件，
             // 没有周期重发能修丢包，也不是可替换状态。
             Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message"),
+            Row(0xD9, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ConsumablePickupVfxWire.Message"),
             Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),

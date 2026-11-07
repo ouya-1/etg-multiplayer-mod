@@ -57,7 +57,7 @@ namespace EtgMultiplayer
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
-        public const string PluginVersion = "0.153.0";
+        public const string PluginVersion = "0.222.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -305,6 +305,8 @@ namespace EtgMultiplayer
             public CheckpointSender hostResumeSender;
             public int lastDropOperation;
             public uint highestPlayerShotId, highestPlayerMeshId;
+            public uint consumablePickupVfxSequence;
+            public bool hasConsumablePickupVfxSequence;
             public PlayerViewport viewport;
             public byte claimedSlot;     // what the peer sends in its packets
             public int assignedSlot;     // host view: slot granted to this peer
@@ -1430,6 +1432,7 @@ namespace EtgMultiplayer
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
                 PlayerImpactAudioInstall(LogBoth);
+                InstallConsumablePickupVfxHooks(h);
                 // #639：玩家火烧满时原生那一次 12 粒红径向爆点（本机 PlayerController.LateUpdate 作用域）。
                 try { InstallPlayerBurnBurstHooks(h); }
                 catch (Exception e) { LogBoth("Player burn burst hooks failed: " + e); }
@@ -5040,6 +5043,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            hasConsumablePickupVfxSeen = false;
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
@@ -6436,6 +6440,7 @@ namespace EtgMultiplayer
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
+            else if (type == ConsumablePickupVfxWire.Message) { if (IsClient) HandleConsumablePickupVfx(data); }
             // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
             else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
@@ -6708,6 +6713,8 @@ namespace EtgMultiplayer
                     return AuthoredAudioDeliveryWire.Validate(data, ProtocolRevision);
                 case PlayerImpactAudioWire.Message:
                     return PlayerImpactAudioWire.Validate(data, ProtocolRevision);
+                case ConsumablePickupVfxWire.Message:
+                    return ConsumablePickupVfxWire.Valid(data, ProtocolRevision);
                 case PlayerBurnBurstWire.Message:
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
                 case PlayerItemPoofWire.Message:
