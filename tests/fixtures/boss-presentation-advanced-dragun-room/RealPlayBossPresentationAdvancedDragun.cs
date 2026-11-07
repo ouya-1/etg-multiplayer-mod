@@ -89,6 +89,8 @@ public sealed partial class RealPlayProbe
     private float AdvProjectileSampleAt;
     private float AdvClientArmSampleAt;
     private readonly bool AdvBaby613Observe = Environment.GetEnvironmentVariable("ETGM_BABY613_OBSERVE") == "1";
+    private readonly string AdvBaby613GrantRole = Environment.GetEnvironmentVariable("ETGM_BABY613_OWNER") ?? "A";
+    private string AdvBaby613OwnersLast = "";
     private float AdvBaby613SampleAt;
     private uint AdvBaby613Instance, AdvBaby613Sequence;
     private bool AdvBaby613AbsentLogged, AdvBaby613RootAlive;
@@ -131,8 +133,8 @@ public sealed partial class RealPlayProbe
         // （`decompiled/DraGunController.cs:249-261`、`:407-415`）。场上有幼龙才可能换体，
         // 没有则换体永不发生、高级体的一切表现无从判定。本观察在 gather/入场之前启动
         // （`tests/RealPlayBossPresentationFixture.cs`），所以在这里交付幼龙来得及。
-        // 只在 A 端交付：客机交付会多出一具它自己的幼龙，破坏双端对照。
-        if (role == "A") AdvGrantBabyDragun(room);
+        // 默认只交付给 A；#613 可指定另一端真实领取，不能两端各造一具。
+        if (role == AdvBaby613GrantRole) AdvGrantBabyDragun(room);
         float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
         while (Time.realtimeSinceStartup < limit)
         {
@@ -170,6 +172,7 @@ public sealed partial class RealPlayProbe
             }
             item.Pickup(GameManager.Instance.PrimaryPlayer);
             BossFixtureLogBoth("ADVDRAGUN-BABY grant=ok id=" + AdvBabyDragunItemId
+                + " role=" + role + " slot=" + Field<byte>("mySlot")
                 + " prefab=" + item.name + " type=" + item.GetType().Name);
         }
         catch (Exception error)
@@ -206,6 +209,53 @@ public sealed partial class RealPlayProbe
             if (AdvBaby613Observe && Time.realtimeSinceStartup >= AdvBaby613SampleAt)
             {
                 AdvBaby613SampleAt = Time.realtimeSinceStartup + 0.05f;
+                PlayerController sourcePlayer = GameManager.Instance.PrimaryPlayer;
+                System.Text.StringBuilder owners = new System.Text.StringBuilder(256);
+                owners.Append("slot=").Append(Field<byte>("mySlot"))
+                    .Append(" hosting=").Append(Field<bool>("hosting") ? 1 : 0);
+                System.Collections.IEnumerable locals = Field<System.Collections.IEnumerable>("companionLocalLive");
+                foreach (object entry in locals)
+                {
+                    PlayerOrbital orbital = Member<UnityEngine.Object>(entry, "target") as PlayerOrbital;
+                    if (orbital == null) continue;
+                    BabyDragunController localBaby = orbital.GetComponent<BabyDragunController>();
+                    if (localBaby == null) continue;
+                    int pickupId = orbital.SourceItem != null ? orbital.SourceItem.PickupObjectId : -1;
+                    bool mimic = false;
+                    if (orbital.SourceItem == null)
+                        foreach (PassiveItem passive in sourcePlayer.passiveItems)
+                        {
+                            CompanionItem companion = passive as CompanionItem;
+                            if (companion == null || companion.ExtantCompanion != orbital.gameObject) continue;
+                            pickupId = companion.PickupObjectId;
+                            mimic = companion.BabyGoodMimicOrbitalOverridden;
+                            break;
+                        }
+                    owners.Append(" local=").Append(Member<uint>(entry, "key"))
+                        .Append(',').Append(Member<int>(entry, "itemId")).Append(',').Append(pickupId)
+                        .Append(',').Append(mimic ? 1 : 0).Append(',').Append(orbital.Owner == sourcePlayer ? 1 : 0)
+                        .Append(',').Append(localBaby.IsEnemy ? 1 : 0).Append(',').Append(localBaby.Segments.Count);
+                }
+                System.Collections.IDictionary allProxies = Field<System.Collections.IDictionary>("companionProxies");
+                foreach (System.Collections.IDictionary slotProxies in allProxies.Values)
+                    foreach (object proxy in slotProxies.Values)
+                    {
+                        if (Member<int>(proxy, "itemId") != AdvBabyDragunItemId) continue;
+                        GameObject proxyRoot = Member<GameObject>(proxy, "go");
+                        owners.Append(" proxy=").Append(Member<int>(proxy, "slot"))
+                            .Append(',').Append(Member<uint>(proxy, "key")).Append(',').Append(Member<int>(proxy, "itemId"))
+                            .Append(',').Append(Member<bool>(proxy, "hasDefinition") ? 1 : 0)
+                            .Append(',').Append(proxyRoot != null ? 1 : 0)
+                            .Append(',').Append(proxyRoot != null && proxyRoot.GetComponent<BabyDragunController>() != null ? 1 : 0)
+                            .Append(',').Append(proxyRoot != null && proxyRoot.GetComponent<PlayerOrbital>() != null ? 1 : 0);
+                    }
+                string ownerState = owners.ToString();
+                if (ownerState != AdvBaby613OwnersLast)
+                {
+                    AdvBaby613OwnersLast = ownerState;
+                    BossFixtureLogBoth("BABY613-OWNERS tick=" + Environment.TickCount + " frame=" + Time.frameCount
+                        + " role=" + role + " " + ownerState);
+                }
                 object state = Field<object>(role == "A" ? "babyDragunHost" : "babyDragunView");
                 if (state == null)
                 {
