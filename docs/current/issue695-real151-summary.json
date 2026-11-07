@@ -8,6 +8,8 @@
     "ALLOC-ATTR是各段正净堆差而非实际申请字节，各段截零和时间错位不构成闭合账。",
     "SPIKE用正常报告锚点包围[t-wallMs/1000,t]完整区间；两端各留0.101秒容纳t及锚点最粗0.1秒打印舍入，不是跨端WINDOW配对。跨楼层/前厅边界者不进楼层样本数。",
     "ALLOC-SPIKE的wall/gc0/heapDelta同为Update起点到下个起点；engineMs来自前一引擎帧，不相减。",
+    "TICKS全文件分布与完整楼层内段分开；worst名称只标聚合最槽，不给长帧因果。",
+    "SPIKE的usedMB是帧末GC.GetTotalMemory(false)估计，heapSizeMB是mono_gc_get_heap_size容量；MB字段实际除1048576。不是可达live set、独立GC计时或完整暂停分布；role是退出dump时状态。",
     "同机单端源时间用于样本分段；不做跨机器same-tick/WINDOW配对，不推导单向网络时延。",
     "LINK是周期轮询：rtt是0.3指数平滑的心跳回显，含两端调度；rxMs/txMs是距最近收发的年龄，不是包延迟。",
     "SLOW PACKET是>20ms且约1秒限频的handler样本；Exception打印行数不是总异常数，Goop看gx累计计数。",
@@ -386,6 +388,124 @@
         "tail:TickGoopBaselineOutbox": 43,
         "sess:TickSend": 1,
         "sess:TickPeerMaintenance": 1
+      }
+    },
+    "all_file_ticks_not_interior": {
+      "windows": 409,
+      "session_tail_winner_windows": {
+        "sess:TickSteamBridge": 16,
+        "sess:TickHostCheckpoints": 4,
+        "sess:TickGroundLootSweep": 198,
+        "tail:TickCurrency": 87,
+        "sess:TickSession": 31,
+        "tail:TickGoop": 26,
+        "tail:TickGoopBaselineOutbox": 44,
+        "tail:TickPickupHighlight": 1,
+        "sess:TickSend": 1,
+        "sess:TickPeerMaintenance": 1
+      },
+      "by_report_role": {
+        "host": {
+          "windows": 409,
+          "session_tail_winner_windows": {
+            "sess:TickSteamBridge": 16,
+            "sess:TickHostCheckpoints": 4,
+            "sess:TickGroundLootSweep": 198,
+            "tail:TickCurrency": 87,
+            "sess:TickSession": 31,
+            "tail:TickGoop": 26,
+            "tail:TickGoopBaselineOutbox": 44,
+            "tail:TickPickupHighlight": 1,
+            "sess:TickSend": 1,
+            "sess:TickPeerMaintenance": 1
+          }
+        }
+      }
+    },
+    "absolute_heap_top_samples_not_live_set": {
+      "ALLOC-SPIKE": {
+        "count": 20,
+        "gc0_positive": 18,
+        "wallMs": {
+          "count": 20,
+          "min": 223.4,
+          "median": 236.7,
+          "max": 916.9
+        },
+        "usedMB": {
+          "count": 20,
+          "min": 146.2,
+          "median": 450.45,
+          "max": 491.0
+        },
+        "heapSizeMB": {
+          "count": 20,
+          "min": 348.5,
+          "median": 588.5,
+          "max": 620.5
+        },
+        "heapDelta": {
+          "count": 20,
+          "min": -128745472.0,
+          "median": -110274560.0,
+          "max": 53600256.0
+        }
+      },
+      "ALLOC-SPIKE-HEAPMAX": {
+        "count": 1,
+        "gc0_positive": 0,
+        "wallMs": {
+          "count": 1,
+          "min": 743.8,
+          "median": 743.8,
+          "max": 743.8
+        },
+        "usedMB": {
+          "count": 1,
+          "min": 203.4,
+          "median": 203.4,
+          "max": 203.4
+        },
+        "heapSizeMB": {
+          "count": 1,
+          "min": 348.5,
+          "median": 348.5,
+          "max": 348.5
+        },
+        "heapDelta": {
+          "count": 1,
+          "min": 53600256.0,
+          "median": 53600256.0,
+          "max": 53600256.0
+        }
+      },
+      "ALLOC-SPIKE-LOADING": {
+        "count": 1,
+        "gc0_positive": 1,
+        "wallMs": {
+          "count": 1,
+          "min": 3326.3,
+          "median": 3326.3,
+          "max": 3326.3
+        },
+        "usedMB": {
+          "count": 1,
+          "min": 141.7,
+          "median": 141.7,
+          "max": 141.7
+        },
+        "heapSizeMB": {
+          "count": 1,
+          "min": 348.5,
+          "median": 348.5,
+          "max": 348.5
+        },
+        "heapDelta": {
+          "count": 1,
+          "min": 22183936.0,
+          "median": 22183936.0,
+          "max": 22183936.0
+        }
       }
     },
     "positive_net_heap_windows_not_allocation_bytes": {
@@ -2199,6 +2319,120 @@
         "sess:TickClientRecovery": 326,
         "sess:TickSteamBridge": 21,
         "sess:TickSession": 15
+      }
+    },
+    "all_file_ticks_not_interior": {
+      "windows": 437,
+      "session_tail_winner_windows": {
+        "sess:TickSteamBridge": 69,
+        "sess:TickClientRecovery": 347,
+        "sess:TickSession": 19,
+        "tail:TickFoyerRestart": 1,
+        "tail:TickReopenNetworkMenu": 1
+      },
+      "by_report_role": {
+        "client": {
+          "windows": 407,
+          "session_tail_winner_windows": {
+            "sess:TickSteamBridge": 40,
+            "sess:TickClientRecovery": 347,
+            "sess:TickSession": 19,
+            "tail:TickFoyerRestart": 1
+          }
+        },
+        "host": {
+          "windows": 30,
+          "session_tail_winner_windows": {
+            "sess:TickSteamBridge": 29,
+            "tail:TickReopenNetworkMenu": 1
+          }
+        }
+      }
+    },
+    "absolute_heap_top_samples_not_live_set": {
+      "ALLOC-SPIKE": {
+        "count": 20,
+        "gc0_positive": 17,
+        "wallMs": {
+          "count": 20,
+          "min": 162.6,
+          "median": 170.15,
+          "max": 1283.2
+        },
+        "usedMB": {
+          "count": 20,
+          "min": 376.4,
+          "median": 448.35,
+          "max": 461.4
+        },
+        "heapSizeMB": {
+          "count": 20,
+          "min": 557.2,
+          "median": 557.2,
+          "max": 573.2
+        },
+        "heapDelta": {
+          "count": 20,
+          "min": -115843072.0,
+          "median": -101519360.0,
+          "max": 2392064.0
+        }
+      },
+      "ALLOC-SPIKE-HEAPMAX": {
+        "count": 1,
+        "gc0_positive": 0,
+        "wallMs": {
+          "count": 1,
+          "min": 482.9,
+          "median": 482.9,
+          "max": 482.9
+        },
+        "usedMB": {
+          "count": 1,
+          "min": 379.3,
+          "median": 379.3,
+          "max": 379.3
+        },
+        "heapSizeMB": {
+          "count": 1,
+          "min": 573.2,
+          "median": 573.2,
+          "max": 573.2
+        },
+        "heapDelta": {
+          "count": 1,
+          "min": 2392064.0,
+          "median": 2392064.0,
+          "max": 2392064.0
+        }
+      },
+      "ALLOC-SPIKE-LOADING": {
+        "count": 1,
+        "gc0_positive": 0,
+        "wallMs": {
+          "count": 1,
+          "min": 3081.5,
+          "median": 3081.5,
+          "max": 3081.5
+        },
+        "usedMB": {
+          "count": 1,
+          "min": 367.6,
+          "median": 367.6,
+          "max": 367.6
+        },
+        "heapSizeMB": {
+          "count": 1,
+          "min": 429.2,
+          "median": 429.2,
+          "max": 429.2
+        },
+        "heapDelta": {
+          "count": 1,
+          "min": 70701056.0,
+          "median": 70701056.0,
+          "max": 70701056.0
+        }
       }
     },
     "positive_net_heap_windows_not_allocation_bytes": {

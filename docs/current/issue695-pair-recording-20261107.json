@@ -1,7 +1,7 @@
 {
   "issue": 695,
   "date": "2026-11-07",
-  "progress": "当前进度：已勾 2/4（本轮 +1，仅M1）",
+  "progress": "当前进度：已勾 2/4（本轮 +0）",
   "productAcceptance": false,
   "baseline": {
     "worktreeHeadAtRun": "005efe091e4ce4842c27313c0a93b9cc60a57837",
@@ -60,6 +60,20 @@
       "comparison": "与r21同一bundle/product，已记录配置只关recovery；不同时间独立进程运行，不是产品改善或配对因果证明"
     }
   ],
+  "absoluteHeapAnchors": {
+    "source": "本会话原frame-times.tsv相邻Late入口端点；只补分析汇总，没有新增heap探针或修改旧帧结果",
+    "unit": "bytes, MiB=bytes/1048576",
+    "limits": "used不是可达live set；相邻帧端点不是GC精确起止；容量不是存活对象量，不能用跨151/155差异证明GC主因",
+    "measurements": [
+      {"run": "r20", "role": "A", "usedMin": 305442816, "usedMax": 431345664, "capacity": 431370240, "longFrames": [{"frame": 8378, "wallMs": 91.607, "usedStart": 431345664, "usedEnd": 305442816}]},
+      {"run": "r20", "role": "B", "usedMin": 310403072, "usedMax": 431071232, "capacity": 431124480, "longFrames": [{"frame": 6869, "wallMs": 90.332, "usedStart": 431071232, "usedEnd": 310403072}]},
+      {"run": "r21", "role": "A", "usedMin": 305938432, "usedMax": 447995904, "capacity": 448016384, "longFrames": [{"frame": 8214, "wallMs": 90.191, "usedStart": 447995904, "usedEnd": 305938432}]},
+      {"run": "r21", "role": "B", "usedMin": 310882304, "usedMax": 431570944, "capacity": 431575040, "longFrames": [{"frame": 6498, "wallMs": 80.910, "usedStart": 431570944, "usedEnd": 310882304}]},
+      {"run": "r22", "role": "A", "usedMin": 304201728, "usedMax": 431112192, "capacity": 431124480, "longFrames": [{"frame": 8223, "wallMs": 75.278, "usedStart": 431112192, "usedEnd": 304201728}, {"frame": 10303, "wallMs": 77.338, "usedStart": 424570880, "usedEnd": 305897472}]},
+      {"run": "r22", "role": "B", "usedMin": 309534720, "usedMax": 431226880, "capacity": 431239168, "longFrames": [{"frame": 6723, "wallMs": 90.063, "usedStart": 431226880, "usedEnd": 309534720}]}
+    ]
+  },
+  "combatFollowup": "issue695-combat-reproduction-20261107.json；轻载客机两窗未出现>100，双端稳定性仍缺证，未改产品",
   "oldFailures": [
     {"run": "r15", "status": "FAIL", "reason": "foyer entrance timeout, collision not observed", "fixedWindow": false},
     {"run": "r16", "status": "FAIL", "reason": "foyer entrance timeout, broad wall AABB blocks open area", "fixedWindow": false},

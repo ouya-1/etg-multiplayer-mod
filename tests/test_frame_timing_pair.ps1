@@ -34,6 +34,7 @@ function Test-PairAdmission {
 }
 Test-PairAdmission 'default 3120 frames 60 fps' @{}
 Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;TimeoutSeconds=360}
+Test-PairAdmission 'natural combat scenario' @{PairScenario='Combat'}
 foreach ($name in @('PassiveClient','RoleCount','Combat','FloorProgression','HostRestart','ReplicaNoProjectileClient','ProbeProfile','ClockSource')) {
     $value = if ($name -eq 'RoleCount') {2} elseif ($name -eq 'ProbeProfile') {'Performance'} elseif ($name -eq 'ClockSource') {'product'} else {$true}
     Test-PairAdmission ('conflict '+$name) @{$name=$value} 'FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED'
@@ -68,6 +69,11 @@ $checks = [ordered]@{
     'pair uses existing opt-in phase recorder boundaries' = ($passive.Contains('RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);') -and $passive.Contains('PhaseTraceLateStart(tick);') -and $passive.Contains('RealPlayFramePhase.MarkLateEnd(') -and $passive.Contains('RealPlayFramePhase.Close("recording-close");'))
     'no product PASS' = ($source.Contains('productAcceptance = false') -and -not $source.Contains('PASS real play'))
     'source copy compile both registered' = ([regex]::Matches($runner,"'RealPlayFrameTimingPair.cs'").Count -eq 2)
+    'combat uses natural graph and product actor table' = ($source.Contains('candidate.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)') -and $source.Contains('CombatRoute(combatPlayer.CurrentRoom, pairCombatRoom)') -and $source.Contains('Field<IDictionary>("enemyStates")'))
+    'combat avoids existing clear and warp driver' = ($source -notmatch 'WalkCombatRoom\(|CombatWalkStuckEscape\(|RunCombatFloor\(')
+    'combat load buffered until end' = ($source.Contains('pairCombatSamples[index] = sample;') -and $source.IndexOf('"pair-combat-load.tsv"') -gt $source.IndexOf('recording.status = "RECORDED";'))
+    'combat scope registered in runtime result and argv' = ($runner.Contains('pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });') -and $runner.Contains("'-etgm-pair-scenario',`$PairScenario"))
+    'combat not firing or overriding health' = ($source -notmatch 'CombatTrigger\(|forceFire\s*=|SetCurrentHealth|SetHealthMaximum|MaskGun')
 }
 foreach ($name in $checks.Keys) {if(-not $checks[$name]){throw ('Pair static contract failed: '+$name)}}
 [ordered]@{ok=$true;executedBranchCases=$cases.Count;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |

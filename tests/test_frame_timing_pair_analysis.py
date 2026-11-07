@@ -63,6 +63,9 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
             self.assertEqual(role["gcDeltas"], [1, 1, 1])
             self.assertEqual(role["netHeapBytes"], -1000)
             self.assertEqual(role["longFrames"][0]["gcDelta"], [1, 1, 1])
+            self.assertEqual(role["longFrames"][0]["usedHeapStartBytes"], 2000)
+            self.assertEqual(role["longFrames"][0]["usedHeapEndBytes"], 1000)
+            self.assertEqual(role["absoluteHeapBytes"]["capacityMin"], 8192)
 
     def test_missing_boundary_is_not_reconstructed(self):
         (self.directory / "B/frame-timing-pair-start.json").unlink()
@@ -100,6 +103,47 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
     def test_failed_recording(self):
         self.change_json("result.json", status="FAIL")
         with self.assertRaisesRegex(ValueError, "pair-recording-status"):
+            ANALYSIS.analyze(self.directory)
+
+    def add_combat_load(self, dead_from=None, no_actors=False):
+        self.change_json("result.json", pairScenario="Combat")
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", scenario="Combat")
+            self.change_json(f"{role}/frame-timing-pair-end.json", playerX=5, cameraX=5, health=2)
+            with (self.directory / role / "pair-combat-load.tsv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream, delimiter="\t")
+                writer.writerow(ANALYSIS.COMBAT_COLUMNS)
+                for frame in range(101, 3221):
+                    dead = dead_from is not None and frame >= dead_from
+                    writer.writerow([frame, role == "B", True, False, True, False, dead, dead, 0 if dead else 2,
+                        0 if no_actors else 2, 2 if role == "A" else 0, frame % 10])
+
+    def test_natural_combat_camera_moves_and_absolute_heap_is_not_live_set(self):
+        self.add_combat_load()
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertEqual(result["pairScenario"], "Combat")
+        self.assertEqual(result["roles"]["B"]["combatLoad"]["nativeAiEnabledMax"], 0)
+        self.assertEqual(result["roles"]["A"]["combatLoad"]["initialActorsAliveMin"], 2)
+        self.assertEqual(result["roles"]["B"]["over100"], 1)
+
+    def test_combat_death_keeps_fixed_denominator_but_not_valid_nonreproduction(self):
+        self.add_combat_load(dead_from=222)
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["status"], "UNCOVERED(combat-load-or-life)")
+        self.assertEqual(result["roles"]["B"]["analyzedFrames"], 3000)
+        self.assertEqual(result["roles"]["B"]["combatLoad"]["firstDeathOrGhostFrame"], 222)
+
+    def test_empty_combat_cannot_be_idle_baseline(self):
+        self.add_combat_load(no_actors=True)
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["status"], "UNCOVERED(combat-load-or-life)")
+        self.assertEqual(result["roles"]["A"]["combatLoad"]["invalidFrames"], 3000)
+
+    def test_missing_combat_load_is_not_synthesized(self):
+        self.add_combat_load()
+        (self.directory / "B/pair-combat-load.tsv").unlink()
+        with self.assertRaises(FileNotFoundError):
             ANALYSIS.analyze(self.directory)
 
 

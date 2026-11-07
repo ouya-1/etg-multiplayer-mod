@@ -105,6 +105,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$PassiveClient,
     [ValidateRange(5,1770)][int]$PassiveSeconds = 300,
     [switch]$FrameTimingPair,
+    [ValidateSet('Idle','Combat')][string]$PairScenario = 'Idle',
     [ValidateRange(3120,60000)][int]$PairFrames = 3120,
     [ValidateRange(30,240)][int]$PairFrameRate = 60,
     # #355：隔离 worktree 可显式绑定只读游戏安装目录；空值保留旧父目录行为。
@@ -147,7 +148,7 @@ function Test-CompileOnlyTouchedAcceptable([string]$Value) {
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($FrameTimingPair) {
-    $pairParameters = @('FrameTimingPair','PairFrames','PairFrameRate','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
+    $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
         'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds')
     foreach ($name in $PSBoundParameters.Keys) {
         if ($name -notin $pairParameters) { throw ('FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: ' + $name) }
@@ -192,7 +193,7 @@ if ($PrecompiledProbeDirectory) {
     foreach ($relative in @('Probe\RealPlayProbe.dll', 'FailureDump\ProbeFailureDump.exe', 'DesktopCapture\ProbeDesktopCapture.exe', 'EarlyIsolation\ProbeEarlyIsolation.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory $relative) -PathType Leaf)) { throw ('PRECOMPILED_PROBE_INPUT_MISSING: ' + $relative) }
     }
-    if (($PassiveClient -or $FrameTimingPair) -and -not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll') -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll') -PathType Leaf)) {
         throw 'PRECOMPILED_PROBE_INPUT_MISSING: WindowLayout\ProbeWindowNative.dll'
     }
 }
@@ -875,7 +876,7 @@ if ($ClientSaveDirectory) {
 }
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
-. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1') -PrecompiledAssemblyPath $(if ($PassiveClient -or $FrameTimingPair) { Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll' } else { '' })
+. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1') -PrecompiledAssemblyPath $(if ($PrecompiledProbeDirectory) { Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll' } else { '' })
 . (Join-Path $PSScriptRoot 'ProbeNetworkFaults.ps1')
 . (Join-Path $PSScriptRoot 'ProbeRecoveryRestart.ps1')
 . (Join-Path $PSScriptRoot 'ProbeRecoveryFault.ps1')
@@ -1690,7 +1691,7 @@ try {
         else { $argsList += @('-etgm-connect', $(if ($RelayRoot) { '127.0.0.1:19178' }
             elseif ($networkLinks.Contains($role)) { '127.0.0.1:' + $networkPorts[$role].front }
             else { '127.0.0.1:18177' })) }
-        if ($FrameTimingPair) { $argsList += @('-etgm-frame-timing-pair','true','-etgm-pair-frames',$PairFrames.ToString(),'-etgm-pair-fps',$PairFrameRate.ToString()) }
+        if ($FrameTimingPair) { $argsList += @('-etgm-frame-timing-pair','true','-etgm-pair-scenario',$PairScenario,'-etgm-pair-frames',$PairFrames.ToString(),'-etgm-pair-fps',$PairFrameRate.ToString()) }
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
@@ -2143,6 +2144,7 @@ try {
                 failure=$failure; launched=$owners.Count; installedHash=$null; freshClient=(-not $FreshHost -and -not $ClientSaveDirectory);
                 passiveClient=[bool]$PassiveClient; passiveSeconds=$(if ($PassiveClient) { $PassiveSeconds } else { $null });
                 frameTimingPair=[bool]$FrameTimingPair; pairFrames=$(if ($FrameTimingPair) { $PairFrames } else { $null });
+                pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
                 recoveryTraceRequested=($env:ETGM_RECOVERY_TRACE -eq '1');
                 productAcceptance=$(if ($PassiveClient -or $FrameTimingPair) { $false } else { $null });

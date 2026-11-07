@@ -13,7 +13,8 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($runner, [ref]$
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 $branches = @($ast.FindAll({ param($node)
     $node -is [System.Management.Automation.Language.IfStatementAst] -and
-    $node.Clauses[0].Item1.Extent.Text -eq '$PrecompiledProbeDirectory'
+    $node.Clauses[0].Item1.Extent.Text -eq '$PrecompiledProbeDirectory' -and
+    $node.Extent.Text.Contains('Probe\RealPlayProbe.dll')
 }, $true))
 if ($branches.Count -ne 2) { throw 'Expected preflight and copy branches' }
 $preflight = $branches | Where-Object { $null -eq $_.ElseClause }
@@ -75,7 +76,7 @@ if (Test-Path -LiteralPath (Join-Path $bundle 'WindowLayout\ProbeWindowNative.dl
     . $preflightCode
     $windowInputBranch = $preflight.Find({ param($node)
         $node -is [System.Management.Automation.Language.IfStatementAst] -and
-        $node.Clauses[0].Item1.Extent.Text.Contains('$PassiveClient') -and $node.Extent.Text.Contains('WindowLayout\ProbeWindowNative.dll')
+        $node.Clauses[0].Item1.Extent.Text.Contains("'WindowLayout\ProbeWindowNative.dll'")
     }, $true)
     $PrecompiledProbeDirectory = $run
     $failure = ''

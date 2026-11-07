@@ -1,0 +1,130 @@
+"""只复算明确指定的一次FullRun；路线失败、加载、固定窗与已刷盘尾端分别记录。"""
+
+import argparse
+import csv
+import json
+from math import ceil
+from pathlib import Path
+import re
+
+FRAME_COLUMNS = "seconds deltaMs frame loading wallClock clockText gc0 gc1 gc2 heapBytes heapSizeBytes".split()
+LOG_MARGIN_SECONDS = .011
+
+
+def summarize(samples):
+    if not samples:
+        return {"status": "UNCOVERED(no-observed-frames)", "frames": 0}
+    intervals = sorted(float(row["deltaMs"]) for previous, row in samples)
+    long_frames = []
+    for previous, row in samples:
+        if float(row["deltaMs"]) > 100:
+            long_frames.append({"frame": int(row["frame"]), "seconds": float(row["seconds"]), "wallMs": float(row["deltaMs"]),
+                "loading": row["loading"], "previousLoading": previous["loading"] if previous else None,
+                "gcDelta": [int(row[key]) - int(previous[key]) for key in ("gc0", "gc1", "gc2")] if previous else None,
+                "netUsedBytes": int(row["heapBytes"]) - int(previous["heapBytes"]) if previous else None,
+                "usedStartBytes": int(previous["heapBytes"]) if previous else None, "usedEndBytes": int(row["heapBytes"]),
+                "capacityBytes": int(row["heapSizeBytes"])})
+    return {"status": "OBSERVED", "frames": len(samples), "firstFrame": int(samples[0][1]["frame"]),
+        "lastFrame": int(samples[-1][1]["frame"]),
+        "frameMs": {"mean": sum(intervals) / len(intervals),
+            **{name: intervals[ceil(len(intervals) * fraction) - 1] for name, fraction in (("p50", .5), ("p95", .95), ("p99", .99))},
+            "max": intervals[-1]},
+        "over50": sum(value > 50 for value in intervals), "over100": sum(value > 100 for value in intervals),
+        "gcDeltasWithObservedPrevious": [sum(int(row[key]) - int(previous[key]) for previous, row in samples if previous)
+            for key in ("gc0", "gc1", "gc2")],
+        "usedMinBytes": min(int(row["heapBytes"]) for previous, row in samples),
+        "usedMaxBytes": max(int(row["heapBytes"]) for previous, row in samples),
+        "capacityMinBytes": min(int(row["heapSizeBytes"]) for previous, row in samples),
+        "capacityMaxBytes": max(int(row["heapSizeBytes"]) for previous, row in samples), "over100Samples": long_frames}
+
+
+def analyze(directory):
+    runtime = json.loads((directory / "result.json").read_text(encoding="utf-8-sig"))
+    if runtime["fullRun"] is not True or runtime["floorCount"] != 5:
+        raise ValueError("INVALID(not-five-floor-fullrun)")
+    finalization = json.loads((directory / "process-finalization.json").read_text(encoding="utf-8-sig"))
+    roles = {}
+    for role in runtime["roles"]:
+        source = directory / role
+        with (source / "frame-times.tsv").open(encoding="utf-8-sig", newline="") as stream:
+            table = csv.DictReader(stream, delimiter="\t")
+            if table.fieldnames != FRAME_COLUMNS:
+                raise ValueError(f"INVALID(frame-schema): {role}")
+            rows = list(table)
+        if not rows or [int(row["frame"]) for row in rows] != list(range(int(rows[0]["frame"]), int(rows[-1]["frame"]) + 1)):
+            raise ValueError(f"UNCOVERED(nonconsecutive-or-empty-table): {role}")
+        samples = [(None, rows[0])] + list(zip(rows[:-1], rows[1:]))
+        status = json.loads((source / "frame-times-status.json").read_text(encoding="utf-8-sig"))
+        lines = (source / "realplay.log").read_text(encoding="utf-8-sig").splitlines()
+        floors = {}
+        waits = {}
+        for line_number, line in enumerate(lines, 1):
+            floor = re.match(r"^(\d+\.\d+) FLOOR (\d+) \S+\t\d+\t([^\t]+)\t", line)
+            wait = re.match(r"^(\d+\.\d+) WAIT native floor (\d+)$", line)
+            if floor:
+                floors[int(floor[2])] = {"seconds": float(floor[1]), "scene": floor[3], "line": line_number}
+            if wait:
+                waits[int(wait[2])] = float(wait[1])
+        floor_results = {}
+        for floor_number in range(1, 6):
+            if floor_number not in floors:
+                floor_results[str(floor_number)] = {"status": "UNCOVERED(no-native-floor-ready)"}
+                continue
+            anchor = floors[floor_number]
+            end_seconds = waits.get(floor_number + 1, float(rows[-1]["seconds"]))
+            interior = [(previous, row) for previous, row in samples if previous
+                and float(previous["seconds"]) > anchor["seconds"] + LOG_MARGIN_SECONDS
+                and float(row["seconds"]) < end_seconds - LOG_MARGIN_SECONDS
+                and previous["loading"] == "False" and row["loading"] == "False"]
+            floor_results[str(floor_number)] = {"readyAnchor": anchor, "endSeconds": end_seconds,
+                "endSource": "next-floor-wait" if floor_number + 1 in waits else "last-flushed-table-row",
+                "readySpanNonloading": summarize(interior)}
+            first_window = []
+            for sample in interior:
+                if first_window and int(sample[1]["frame"]) != int(first_window[-1][1]["frame"]) + 1:
+                    first_window = []
+                first_window.append(sample)
+                if len(first_window) == 3120:
+                    break
+            floor_results[str(floor_number)]["firstFixedWindow"] = {"status": "UNCOVERED(short-consecutive-window)",
+                "requiredFrames": 3120, "observedLastSegmentFrames": len(first_window)} if len(first_window) < 3120 else {
+                    "windowFirstFrame": int(first_window[0][1]["frame"]), "windowLastFrame": int(first_window[-1][1]["frame"]),
+                    "windowFrames": 3120, "warmupFrames": 120, "analysis": summarize(first_window[120:])}
+        with (source / "route-stages.tsv").open(encoding="utf-8-sig", newline="") as stream:
+            stages = list(csv.DictReader(stream, delimiter="\t"))
+        roles[role] = {"tableStatus": status, "closure": "OBSERVED(closed)" if status["closeReason"] == "probe-close"
+                else "UNCOVERED(unclosed-tail-only-flushed-prefix)",
+            "observedRows": len(rows), "rowCountMatchesStatus": status["rows"] == len(rows), "routeStages": stages,
+            "rawRuntimeIncludingStartup": summarize(samples),
+            "loadingAtRowEndpoint": summarize([sample for sample in samples if sample[1]["loading"] == "True"]),
+            "nonloadingAtRowEndpointIncludingStartup": summarize([sample for sample in samples if sample[1]["loading"] == "False"]),
+            "floors": floor_results,
+            "fixtureEvents": {"foyerWarp": sum("COMBAT-FOYER-WALK-RECOVERY step=warp" in line for line in lines),
+                "roomWarp": sum("COMBAT-WALK-WARP " in line for line in lines),
+                "downingPreparation": sum("FULLRUN-COOP preparation" in line for line in lines),
+                "rescueShieldEnabled": sum("FULLRUN-COOP rescue-shield enabled" in line for line in lines),
+                "rescueHealthRestored": sum("FULLRUN-COOP restored-health" in line for line in lines)}}
+    return {"status": "OBSERVED(partial-fullrun)", "runtimeStatus": runtime["status"], "runtimeFailure": runtime["failure"],
+        "productAcceptance": False, "ownedFinalizationFailures": finalization["failures"], "roles": roles,
+        "method": ["One explicit run; raw startup/loading flags and floor-ready interior statistics are separate denominators.",
+            "FLOOR lines are native-ready anchors in this peer's own realtime clock; margin0.011s covers F2 log/F3 table rounding, not cross-peer WINDOW pairing.",
+            "Floor interior requires both adjacent endpoints nonloading and inside anchors; setup, walking, fights, boss intro, scripted rescue and screenshots remain included.",
+            "The first consecutive3120 rows in each floor interior are chosen before inspecting thresholds; discard120, analyze3000; short windows are not extended across floors.",
+            "Strict >50/>100 and ceil quantiles; gc0/1/2 are separate counters, not summed; used endpoints/capacity are not allocated bytes, reachable live set or independent GC timers.",
+            "B's unclosed flushed prefix is usable locally but does not prove final capture completeness or full-run completion.",
+            "Native follow camera and actual varying frame cadence are not pair's fixed60fps idle/combat contract; FullRun100health/MaskGun/warp/scripted1health-downing/rescuer-shield/rescue-refill effects are fixture conditions, not normal difficulty or product improvements.",
+            "No same-tick or WINDOW pairing, five-floor PASS, stable151 reproduction, full heap ledger or product root cause is claimed."]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    arguments = parser.parse_args()
+    result = analyze(arguments.directory)
+    arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(result["status"], arguments.output)
+
+
+if __name__ == "__main__":
+    main()

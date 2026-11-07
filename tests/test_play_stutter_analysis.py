@@ -115,6 +115,35 @@ class PlayStutterTests(unittest.TestCase):
         result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
         self.assertIsNone(result["spikes"][-1]["floor_by_bracketing_anchors"])
 
+    def test_all_file_tick_denominator_does_not_replace_complete_interior(self):
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(fixture()))
+        self.assertEqual(result["all_file_ticks_not_interior"]["windows"], 2)
+        self.assertEqual(result["profile_coverage"]["tick_windows"], 1)
+        self.assertEqual(result["all_file_ticks_not_interior"]["session_tail_winner_windows"]["sess:TickSession"], 1)
+
+    def test_absolute_heap_samples_keep_variants_and_post_collection_estimates(self):
+        lines = fixture() + [
+            "12:00:16.000 [ALLOC-SPIKE] role=host t=9 wallMs=179.2 gc0=1 heapDelta=-106450944 usedMB=441.3 heapSizeMB=557.2",
+            "12:00:17.000 [ALLOC-SPIKE-LOADING] role=host t=9 wallMs=3000 gc0=0 heapDelta=500 usedMB=100 heapSizeMB=200",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        ordinary = result["absolute_heap_top_samples_not_live_set"]["ALLOC-SPIKE"]
+        self.assertEqual(ordinary["count"], 3)
+        self.assertEqual(ordinary["usedMB"]["count"], 1)
+        self.assertEqual(ordinary["usedMB"]["max"], 441.3)
+        self.assertEqual(result["absolute_heap_top_samples_not_live_set"]["ALLOC-SPIKE-LOADING"]["count"], 1)
+
+    def test_tick_report_role_is_separate_from_spike_dump_role(self):
+        lines = fixture() + [
+            "12:00:16.000 TICKS window=10s role=client frames=200 worst=sess:TickClientRecovery avg=0.3ms",
+            "12:00:17.000 TICKS window=10s role=host frames=200 worst=sess:TickSteamBridge avg=0.1ms",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        roles = result["all_file_ticks_not_interior"]["by_report_role"]
+        self.assertEqual(roles["client"]["windows"], 1)
+        self.assertEqual(roles["host"]["windows"], 1)
+        self.assertEqual(result["all_file_ticks_not_interior"]["windows"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,8 @@ def parse_log(lines):
             row["previous_line"] = previous_tick
             row["profile"] = profile
             row["worst_tick"] = re.search(r" worst=(\S+)", text)[1]
+            role_match = re.search(r" role=(\w+)", text)
+            row["report_role"] = role_match[1] if role_match else None
             result["ticks"].append(row)
             previous_tick = line_number
             profile = None
@@ -183,6 +185,16 @@ def summarize(data):
                        "following_anchor": {key: following[key] for key in ("line", "stamp", "t")} if following else None})
     gameplay_spikes = [row for row in spikes if row["kind"] == "ALLOC-SPIKE" and row["floor_by_bracketing_anchors"] is not None]
     worst_ticks = Counter(row["worst_tick"] for row in ticks)
+    all_ticks = Counter(row["worst_tick"] for row in data["ticks"])
+    ticks_by_role = {}
+    for report_role in sorted({row["report_role"] for row in data["ticks"] if row["report_role"] is not None}):
+        samples = [row for row in data["ticks"] if row["report_role"] == report_role]
+        ticks_by_role[report_role] = {"windows": len(samples), "session_tail_winner_windows": Counter(row["worst_tick"] for row in samples)}
+    spike_heaps = {}
+    for kind in sorted({row["kind"] for row in spikes}):
+        samples = [row for row in spikes if row["kind"] == kind]
+        spike_heaps[kind] = {"count": len(samples), "gc0_positive": sum(row["gc0"] > 0 for row in samples),
+            **{key: spread([row[key] for row in samples if key in row]) for key in ("wallMs", "usedMB", "heapSizeMB", "heapDelta")}}
     heap_keys = ("modKB/f", "otherKB/f", "preKB/f", "midKB/f", "tailKB/f", "postUpdKB/f", "renderKB/f")
     links = interior_rows(data["links"], intervals)
     link_samples = {}
@@ -208,6 +220,9 @@ def summarize(data):
                                  "reported_frames": int(frames_profile), "tick_frames": int(frames_tick),
                                  "plugin_ms_per_reported_frame": round(sum(row["plugin"] for row in profiles) / frames_profile, 4) if frames_profile else None,
                                  "phase_ms_reported_top8_only": phase_totals, "session_tail_winner_windows": worst_ticks},
+            "all_file_ticks_not_interior": {"windows": len(data["ticks"]), "session_tail_winner_windows": all_ticks,
+                "by_report_role": ticks_by_role},
+            "absolute_heap_top_samples_not_live_set": spike_heaps,
             "positive_net_heap_windows_not_allocation_bytes": {"windows": len(allocations), "frames": int(frames_alloc),
                 "gc0_delta_sum": int(sum(row["gc"] for row in allocations)),
                 "weighted_kib_per_frame": {key: round(sum(row[key] * row["frames"] for row in allocations) / frames_alloc, 4) if frames_alloc else None for key in heap_keys},
@@ -243,6 +258,8 @@ def main():
         "ALLOC-ATTR是各段正净堆差而非实际申请字节，各段截零和时间错位不构成闭合账。",
         "SPIKE用正常报告锚点包围[t-wallMs/1000,t]完整区间；两端各留0.101秒容纳t及锚点最粗0.1秒打印舍入，不是跨端WINDOW配对。跨楼层/前厅边界者不进楼层样本数。",
         "ALLOC-SPIKE的wall/gc0/heapDelta同为Update起点到下个起点；engineMs来自前一引擎帧，不相减。",
+        "TICKS全文件分布与完整楼层内段分开；worst名称只标聚合最槽，不给长帧因果。",
+        "SPIKE的usedMB是帧末GC.GetTotalMemory(false)估计，heapSizeMB是mono_gc_get_heap_size容量；MB字段实际除1048576。不是可达live set、独立GC计时或完整暂停分布；role是退出dump时状态。",
         "同机单端源时间用于样本分段；不做跨机器same-tick/WINDOW配对，不推导单向网络时延。",
         "LINK是周期轮询：rtt是0.3指数平滑的心跳回显，含两端调度；rxMs/txMs是距最近收发的年龄，不是包延迟。",
         "SLOW PACKET是>20ms且约1秒限频的handler样本；Exception打印行数不是总异常数，Goop看gx累计计数。",

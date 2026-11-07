@@ -64,6 +64,7 @@ public sealed partial class RealPlayProbe
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
         if (RealPlayFramePhase.On) PhaseTraceLateStart(tick);
         double frameMs = RecordFrameTiming(tick, GC.CollectionCount(0));
+        if (pairCombat) RecordPairCombatSample();
         if (previousFrameTick != 0)
         {
             if (passiveClientState()) passiveClientFrames++;
