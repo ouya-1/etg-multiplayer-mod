@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$SourceDirectory = '',
-    [ValidateSet('none', 'drop-room-filter', 'drop-kind', 'restore-true')][string]$NegativeControl = 'none',
+    [ValidateSet('none', 'drop-room-filter', 'drop-kind', 'restore-true', 'drop-installation')][string]$NegativeControl = 'none',
     [string]$GameAssembly = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\EtG_Data\Managed\Assembly-CSharp.dll',
     [string]$ParserDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tools\sync_audit\bin\Debug\net8.0',
     [string]$HarmonyDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\core'
@@ -27,9 +27,10 @@ $cookiePath = Join-Path $source 'EtgMultiplayerFriendshipCookie.cs'
 $floorsPath = Join-Path $source 'EtgMultiplayerFloors.cs'
 $reconnectPath = Join-Path $source 'EtgMultiplayerReconnect.cs'
 $environmentPath = Join-Path $source 'EtgMultiplayerEnvironment.cs'
+$worldLootPath = Join-Path $source 'EtgMultiplayerWorldLoot.cs'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
 foreach ($path in @($fixture, $compiler, $bossPath, $lifePath, $heroPath, $identityPath, $combatPath,
-    $protocolPath, $cookiePath, $floorsPath, $reconnectPath, $environmentPath, $GameAssembly)) {
+    $protocolPath, $cookiePath, $floorsPath, $reconnectPath, $environmentPath, $worldLootPath, $GameAssembly)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "INPUT_MISSING: $path" }
 }
 foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
@@ -85,6 +86,7 @@ $result = [ordered]@{
     checks = 0
     failures = 0
     nativeBindings = $null
+    harmonyTargets = $null
     nativeUnityExecution = $false
     gameAssemblyLoaded = $false
     cancellationSourceOnly = $true
@@ -172,11 +174,38 @@ try {
     foreach ($member in $heroMembers) { [void]$product.AppendLine($member) }
     foreach ($member in $identityMembers) { [void]$product.AppendLine($member) }
     foreach ($member in $combatMembers) { [void]$product.AppendLine($member) }
+    $worldLootText = [IO.File]::ReadAllText($worldLootPath)
+    $worldLootRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($worldLootText).GetRoot()
+    $installer = @($worldLootRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -eq 'InstallWorldLootHooks'
+    })
+    if ($installer.Count -ne 1) { throw 'WORLD_LOOT_INSTALLER_SHAPE' }
+    $installStatements = @($installer[0].Body.Statements | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax]) {
+            @($_.Declaration.Variables | Where-Object {
+                $_.Identifier.ValueText -in @('hooks', 'bossClear')
+            }).Count -gt 0
+        } else {
+            $_.ToString() -match '"(BossRoomRewardTranspiler|BossPedestalRevivalTranspiler|BossResurrectionTranspiler)"'
+        }
+    })
+    if ($NegativeControl -eq 'drop-installation') {
+        $omitted = @($installStatements | Where-Object { $_.ToString().Contains('"BossRoomRewardTranspiler"') })
+        $result.mutationCount = $omitted.Count
+        if ($result.mutationCount -ne 1) { throw 'INSTALLATION_MUTATION_SHAPE' }
+        $installStatements = @($installStatements | Where-Object {
+            -not $_.ToString().Contains('"BossRoomRewardTranspiler"')
+        })
+    }
+    [void]$product.AppendLine('internal static void FxInstallBossHooks(Harmony harmony) {')
+    foreach ($statement in $installStatements) { [void]$product.AppendLine($statement.ToFullString()) }
+    [void]$product.AppendLine('}')
     [void]$product.AppendLine('} }')
     [IO.File]::WriteAllText($membersPath, $product.ToString(), [Text.UTF8Encoding]::new($false))
 
     $compileSource = $bossPath
-    if ($NegativeControl -ne 'none') {
+    if ($NegativeControl -ne 'none' -and $NegativeControl -ne 'drop-installation') {
         $needle = switch ($NegativeControl) {
             'drop-room-filter' { 'if (!life.downed || life.anchor.GetAbsoluteRoom() != room) continue;' }
             'drop-kind' { 'if (commit) CommitCoopRevival(slot, life.deaths, -1, hostFloorCounter, CoopRevivalKind.Boss);' }
@@ -250,16 +279,22 @@ try {
             $bindings = [regex]::Match($text,
                 'NATIVE_BINDINGS bossRoom=(\d+) pedestal=(\d+) resurrection=(\d+) total=(\d+)')
             if ($bindings.Success) { $result.nativeBindings = $bindings.Value }
+            $harmonyTargets = [regex]::Match($text, 'HARMONY_TARGETS patched=(\d+) expected=3 targets=fake gameAssemblyLoaded=false')
+            if ($harmonyTargets.Success) { $result.harmonyTargets = $harmonyTargets.Value }
             if ($NegativeControl -eq 'none') {
                 if ($child.ExitCode -ne 0 -or $result.failures -ne 0) { throw 'CLR_BEHAVIOR_FAILED' }
                 if (-not $bindings.Success -or $bindings.Groups[4].Value -ne '5') {
                     throw 'CLR_NATIVE_BINDINGS_FAILED'
+                }
+                if (-not $harmonyTargets.Success -or $harmonyTargets.Groups[1].Value -ne '3') {
+                    throw 'CLR_HARMONY_INSTALLATION_FAILED'
                 }
             } else {
                 $expected = switch ($NegativeControl) {
                     'drop-room-filter' { 'FAIL actual boss room filter leaves other room downed' }
                     'drop-kind' { 'FAIL actual 0x60 byte51 encodes Boss five' }
                     'restore-true' { 'FAIL actual boss tail keeps six health and robot armor' }
+                    'drop-installation' { 'FAIL Harmony first reward pedestal is armed by product installer' }
                 }
                 if ($child.ExitCode -ne 1 -or $result.failures -eq 0 -or -not $text.Contains($expected)) {
                     throw 'NEGATIVE_CONTROL_NOT_BEHAVIOR_FAILURE'

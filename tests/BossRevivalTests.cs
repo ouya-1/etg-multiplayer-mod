@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using Dungeonator;
 using HarmonyLib;
 using Mono.Cecil;
@@ -175,6 +176,7 @@ public class PlayerController : MonoBehaviour
     public int nativeFullHeal;
     public int nativeDisposals;
     public int deadFlagClears;
+    public PlayerController nativeOther;
     public PlayerInputState CurrentInputState = PlayerInputState.AllInput;
 
     public PlayerController()
@@ -199,10 +201,13 @@ public class PlayerController : MonoBehaviour
         deadFlagClears++;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual void ResurrectFromBossKill()
     {
         resurrectionCalls++;
-        EtgMultiplayer.EtgMultiplayerPlugin.StartBossNativeRevival(this, NativeBossOuter());
+        nativeOther = GameManager.Instance.PrimaryPlayer == this
+            ? GameManager.Instance.SecondaryPlayer : GameManager.Instance.PrimaryPlayer;
+        StartCoroutine(NativeBossOuter());
     }
 
     private IEnumerator NativeBossOuter()
@@ -232,6 +237,8 @@ public sealed class RewardPedestal : MonoBehaviour
 {
     public bool ReturnCoopPlayerOnLand;
     public RoomHandler parentRoom;
+    public int landed;
+    public int nativeGiveBack;
 
     public RewardPedestal()
     {
@@ -245,6 +252,14 @@ public sealed class RewardPedestal : MonoBehaviour
         result.parentRoom = room;
         return result;
     }
+
+    private IEnumerator SpawnBehavior_CR()
+    {
+        yield return "fake-pedestal-air";
+        landed++;
+        if (ReturnCoopPlayerOnLand) nativeGiveBack++;
+        yield return "fake-pedestal-landed";
+    }
 }
 
 public sealed class GameManager : Component
@@ -255,6 +270,7 @@ public sealed class GameManager : Component
     public PlayerController PrimaryPlayer { get; set; }
     public PlayerController SecondaryPlayer { get; set; }
     public GameType CurrentGameType { get; set; }
+    public int NumberOfLivingPlayers { get; set; }
     public bool IsPaused { get; set; }
 }
 
@@ -263,7 +279,40 @@ namespace Dungeonator
     public sealed class RoomHandler
     {
         public readonly string label;
+        public bool excluded;
+        public bool chestReward;
+        public bool forge;
+        public bool extraPedestals;
+        public bool mastery;
+        public int nativeForgeRestores;
+        public readonly List<RewardPedestal> spawned = new List<RewardPedestal>();
         public RoomHandler(string value) { label = value; }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void HandleBossClearReward()
+        {
+            if (excluded || chestReward) return;
+            RewardPedestal prefab = new RewardPedestal();
+            if (!forge)
+            {
+                RewardPedestal first = RewardPedestal.Spawn(prefab, new IntVector2(0, 0), this);
+                spawned.Add(first);
+                if (GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER
+                    && GameManager.Instance.NumberOfLivingPlayers == 1)
+                    first.ReturnCoopPlayerOnLand = true;
+                if (extraPedestals)
+                    for (int index = 0; index < 8; index++)
+                        spawned.Add(RewardPedestal.Spawn(prefab, new IntVector2(index, 0), this));
+            }
+            else if (forge && GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER
+                && GameManager.Instance.NumberOfLivingPlayers == 1)
+            {
+                nativeForgeRestores++;
+                GameManager.Instance.SecondaryPlayer.ResurrectFromBossKill();
+            }
+            if (mastery)
+                spawned.Add(RewardPedestal.Spawn(prefab, new IntVector2(2, 0), this));
+        }
     }
 
     public static class RoomExtensions
@@ -377,6 +426,7 @@ namespace EtgMultiplayer
             GameManager.Instance.PrimaryPlayer = new PlayerController();
             GameManager.Instance.SecondaryPlayer = new PlayerController();
             GameManager.Instance.CurrentGameType = GameManager.GameType.SINGLE_PLAYER;
+            GameManager.Instance.NumberOfLivingPlayers = 1;
         }
 
         private static Guid FxSlotId(int slot)
@@ -652,6 +702,105 @@ namespace EtgMultiplayer
                 "actual boss process is host only");
         }
 
+        private static void RunHarmonyHooks(Harmony harmony)
+        {
+            MethodInfo reward = AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward");
+            MethodInfo landing = AccessTools.EnumeratorMoveNext(
+                AccessTools.Method(typeof(RewardPedestal), "SpawnBehavior_CR"));
+            MethodInfo resurrection = AccessTools.Method(typeof(PlayerController), "ResurrectFromBossKill");
+            int installed = 0;
+            foreach (MethodInfo method in new MethodInfo[] { reward, landing, resurrection })
+            {
+                Patches patches = Harmony.GetPatchInfo(method);
+                if (patches != null)
+                    foreach (Patch patch in patches.Transpilers)
+                        if (patch.owner == harmony.Id) installed++;
+            }
+            Check(installed == 3, "actual WorldLoot installation attaches three Harmony transpilers");
+            Console.WriteLine("HARMONY_TARGETS patched=" + installed
+                + " expected=3 targets=fake gameAssemblyLoaded=false");
+
+            EtgMultiplayerPlugin.FxResetWorld();
+            EtgMultiplayerPlugin host = EtgMultiplayerPlugin.FxHost(false);
+            RoomHandler room = new RoomHandler("hook-normal") { extraPedestals = true, mastery = true };
+            RoomHandler otherRoom = new RoomHandler("hook-other");
+            host.FxSeedPeer(1, 2);
+            host.FxSeedPeer(2, 2);
+            host.FxSeedPeer(3, 2);
+            host.FxDown(1, room, 1);
+            host.FxDown(2, room, 1);
+            host.FxDown(3, otherRoom, 1);
+            room.HandleBossClearReward();
+            Check(room.spawned.Count == 10, "Harmony reward keeps first extra and mastery pedestal counts");
+            RewardPedestal first = room.spawned[0];
+            Check(first.ReturnCoopPlayerOnLand, "Harmony first reward pedestal is armed by product installer");
+            bool onlyFirst = true;
+            for (int index = 1; index < room.spawned.Count; index++)
+                onlyFirst &= !room.spawned[index].ReturnCoopPlayerOnLand;
+            Check(onlyFirst, "Harmony extra and mastery pedestals remain unarmed");
+            Check(host.FxLifeDowned(1) && host.FxLifeDowned(2), "Harmony spawn marker never revives before landing");
+            IEnumerator falling = (IEnumerator)AccessTools.Method(typeof(RewardPedestal), "SpawnBehavior_CR")
+                .Invoke(first, null);
+            Check(falling.MoveNext() && first.landed == 0 && host.FxLifeDowned(1),
+                "Harmony iterator retains pre-landing yield");
+            Check(falling.MoveNext() && first.landed == 1 && !host.FxLifeDowned(1) && !host.FxLifeDowned(2),
+                "Harmony iterator landing revives all downed room occupants");
+            Check(host.FxLifeDowned(3) && first.nativeGiveBack == 0 && !first.ReturnCoopPlayerOnLand,
+                "Harmony landing leaves other room and bypasses native secondary body");
+            uint revision = host.FxLifeRevision(1);
+            Check(!falling.MoveNext() && host.FxLifeRevision(1) == revision,
+                "Harmony landing iterator tail does not recommit");
+
+            foreach (bool chest in new bool[] { false, true })
+            {
+                EtgMultiplayerPlugin.FxResetWorld();
+                host = EtgMultiplayerPlugin.FxHost(false);
+                room = new RoomHandler("hook-early-return") { excluded = !chest, chestReward = chest };
+                host.FxSeedPeer(1, 2);
+                host.FxDown(1, room, 1);
+                room.HandleBossClearReward();
+                Check(room.spawned.Count == 0 && host.FxLifeDowned(1),
+                    "Harmony original early return never grants boss revival chest=" + chest);
+            }
+
+            EtgMultiplayerPlugin.FxResetWorld();
+            host = EtgMultiplayerPlugin.FxHost(false);
+            room = new RoomHandler("hook-forge") { forge = true, mastery = true };
+            host.FxSeedPeer(1, 2);
+            host.FxDown(1, room, 1);
+            room.HandleBossClearReward();
+            Check(!host.FxLifeDowned(1) && host.FxLifeRevival(1) == CoopRevivalKind.Boss,
+                "Harmony Forge original branch commits typed revival without a landing");
+            Check(room.nativeForgeRestores == 0 && room.spawned.Count == 1
+                && !room.spawned[0].ReturnCoopPlayerOnLand,
+                "Harmony Forge preserves mastery and skips native secondary revival");
+
+            EtgMultiplayerPlugin.FxResetWorld();
+            EtgMultiplayerPlugin client = EtgMultiplayerPlugin.FxClient(1, false);
+            room = new RoomHandler("hook-client");
+            client.FxDown(1, room, 1);
+            room.HandleBossClearReward();
+            Check(!room.spawned[0].ReturnCoopPlayerOnLand && client.FxLifeDowned(1),
+                "Harmony client reward cannot authorize a revival");
+
+            EtgMultiplayerPlugin.FxResetWorld();
+            GameManager.Instance.CurrentGameType = GameManager.GameType.COOP_2_PLAYER;
+            room = new RoomHandler("hook-native");
+            room.HandleBossClearReward();
+            first = room.spawned[0];
+            Check(first.ReturnCoopPlayerOnLand, "Harmony offline reward keeps native cooperative flag");
+            falling = (IEnumerator)AccessTools.Method(typeof(RewardPedestal), "SpawnBehavior_CR")
+                .Invoke(first, null);
+            falling.MoveNext();
+            falling.MoveNext();
+            Check(first.nativeGiveBack == 1, "Harmony offline landing keeps native secondary branch");
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            player.ResurrectFromBossKill();
+            Check(ReferenceEquals(player.nativeOther, GameManager.Instance.SecondaryPlayer)
+                && player.started.Count == 1 && player.nativeOuterStarts == 1,
+                "Harmony offline resurrection retains native other player and scheduler");
+        }
+
         private static void RunPedestalLanding()
         {
             EtgMultiplayerPlugin.FxResetWorld();
@@ -745,6 +894,8 @@ namespace EtgMultiplayer
                     && ReferenceEquals(client.FxBossPlayer, player)
                     && client.FxStartCount == 1,
                     "actual owner starts one boss native shell");
+                Check(ReferenceEquals(player.nativeOther, player) && player.started.Count == 0,
+                    "Harmony owner shell captures the coroutine and substitutes only its own secondary");
                 Check(player.HasInputOverride("revivepause")
                     && player.IsCurrentlyCoopReviving,
                     "actual fake native first stage owns revivepause and reviving flag");
@@ -1163,6 +1314,9 @@ namespace EtgMultiplayer
 
         private static void RunTests(string assemblyPath, string sourceDirectory)
         {
+            Harmony harmony = new Harmony("etgm.tests.boss-revival-hooks");
+            EtgMultiplayerPlugin.FxInstallBossHooks(harmony);
+            RunHarmonyHooks(harmony);
             EtgMultiplayerPlugin.FxResetWorld();
             RunSelection();
             EtgMultiplayerPlugin.FxResetWorld();

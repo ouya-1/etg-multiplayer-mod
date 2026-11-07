@@ -4,6 +4,23 @@
 
 Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，实际[PR605](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/605) open/unmerged，候选`fix/604-boss-room-revival`，main `c06c8a0c`。正常本地合开放#588/PR593 `1913f3b9`（含#579/#548）到`ea0ff0a8`，不是Gitea合PR或推main。协议199/0.199.0，避#588的197及#595在途198；无新opcode/包长，原0x60 byte51 type5=Boss。主树他人小怪/Boss量具不碰，不把其新main结果算本票。
 
+## 当前收尾（2026-11-07）
+
+本轮从原PR605 `c1494748`接续，只补两份测试和本专题/短状态，**产品源码与协议199未改**；main只读对照`fb92a9be`，产品`707be705`协议155未部署，不把其它开放PR算作已合入。用户要求“手上的搞完可以停了”，本轮交付后停止，不再开新项。当前进度：已勾 2/3（本轮 +0）；S1/S2保留，R1原生四端未验。
+
+- `tests/test_boss_revival.ps1`从真实`InstallWorldLootHooks`抽取`hooks/bossClear`声明及三条安装语句；`tests/BossRevivalTests.cs`使用真实Harmony安装到三个替身目标。原fake外壳不再直接调用产品callback，而是执行原形状的Secondary读取和StartCoroutine，由产品transpiler接管。完整BossRevival与原Lifecycle成员继续直接编译/提取，不复制实现冒产品。
+- 独立执行者Hooke：正向`compileExit=0/testExit=0`，**78项/0失败**，`HARMONY_TARGETS patched=3`；Cecil仅读游戏程序集的三方法五接点仍另列。编译/测试子进程均EXITED、waited/drained。正向runner因清理检查`OUTPUT_HAS_LIVE_CONSUMER`返回1，**不能把整个runner写成通过**。
+- 单一`drop-installation`负控仅省略房奖励安装语句，`mutationCount=1/compileExit=0/testExit=1`，**78项/4失败**：安装数量、首台标记、落地复活、Forge提交；Harmony为2，原Cecil仍5。没有harness异常，说明仅查原IL存在不足以发现漏安装。负控wrapper未单独取得退出码，不补造；负控scratch实际自清。
+- 独立Lagrange仅LIMITED STATIC及结果回读，未执行测试。其“正断言会遮蔽负控”意见已撤回：Check只累计失败并打印，目标FAIL确实出现在日志。没有发现新的产品缺陷，不因审查猜测加guard或改产品。
+- **证据边界**：安装是WorldLoot三语句AST投影，不是完整安装方法运行；RoomHandler、PlayerController、RewardPedestal及其iterator、健康/位置/输入/调度仍是替身。没有运行Dungeon的原StartCoroutine、原落地动画/物理/完整副作用。Cecil是另一条metadata→产品transpiler路径，不是游戏Harmony实装。旧最终产品构建与父兼容已结束，本轮未重跑；未实机/部署/改存档，未用WINDOW，N/T不适用。
+
+本轮轻量结果各为下列目录的`result.json`、`compile.log`、`test.log`：
+
+- 正向：`%TEMP%/etgm604-harmony-none-20261107-161755-34c94737bf38425ab14420b3dd7f2658`。清理BLOCKED，生成源/EXE/依赖留原地，不重试或换入口；这不改变78/0，也不证明清理通过。
+- 负控：`%TEMP%/etgm604-harmony-drop-installation-20261107-161755-39180f55460547d69749fe3864a22571`。使用首次登记的新目录，独立执行一次；scratch自清，只留轻量结果。不是重跑或绕过正向目录的拒绝。
+
+只推原topic、回核原PR605 head；保持open/unmerged，不建新的文档PR冒产品。所有旧清理拒绝原样保留，本轮新工作树收尾结果写入Issue/PR，不触原604-tests或其它旧目录。
+
 ## 八项判定
 
 1. wiki [Co-op](https://enterthegungeon.wiki.gg/wiki/Co-op)经Reader实际200，只作三种复活/满血索引。wiki说“击败任意Boss立即复活”，源码不是全Boss即时：`decompiled/Dungeonator/RoomHandler.cs:1397` Past/Hell/Rat提前return，`:1428`实际Chest奖励早return，`:1436`奖励台prefab存在才进入；普通`:1446/:1458`仅第一主台标ReturnCoopPlayerOnLand，`RewardPedestal.cs:206`完整原动画/落地/重叠尾才`:208`复活。Forge`:1477/:1482`在独立原分支直接恢复，不等台。保原差异，不按wiki扩大范围。
@@ -15,18 +32,40 @@ Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，�
 7. 原Cecil只读核RoomHandler两个gameType、RewardPedestal唯一Return字段、ResurrectFromBossKill唯一Secondary与StartCoroutine，共本票五接点；真实caller及原reward顺序应独立复核。楼层、recovery、rebind、clear/session只停自有routine并现役Restore，原终于清DeadFlags/IsVulnerable=true，不StopAll、不增加新guard/catch/哈希/身份回执。方法复用都是真多点调用，不拆单次helper。
 8. R1未做：自然同房1/2/3倒地/主客轮换、异房/掉线/currentfloor；第一主台vs额外/Master、Forge原点、Chest早return/Past/Hell/Rat；真实动画/clip/位置/满血/Robot6/清弹/输入碰撞、重复、新death、取消换层。时间STRICT，未用WINDOW，N/T不适用。编译/Cecil/fake不代原生。
 
-## 族矩阵
+## 死亡族矩阵（2026-11-07复核）
 
-| 死亡族机制 | 原事实 / 现役归属 | 本轮 |
+以下18项的主判定为**A10/B8/C0/D0**，不是验收分母或完成率；共享事件中的个人恢复仍按本人执行。未标PR的产品锚点指main `fb92a9be`，标PR的指对应开放分支，不能混称main已支持。API初次列表182开放Issue/132开放PR，收尾重新全分页为183/133、3里程碑；指定复活票正文/评论及对应PR评论已核。没有新建产品票。
+
+本轮wiki [Co-op](https://enterthegungeon.wiki.gg/wiki/Co-op)直接raw为403、Reader为200，只作幽灵和三种复活索引。页面“任意Boss立即复活”与原RoomHandler/奖励台时点不符，以原源码为准；原版掉装备/ghost blank也不能覆盖用户P1–P8定制。
+
+| 机制 | 原版行为与假设（decompiled只读） | 判定、实际实现与缺证 |
 | --- | --- | --- |
-| 普通救援与坑复位 | Lifecycle/#6/#413 | 保持 |
-| 友情饼单目标原满血 | HealPlayerItem/#548/PR553 | 原CR适配依赖 |
-| Clone/GunSoul | #521/#558/#564真实源码PR | 不重做 |
-| 猪/圣君坎原豁免 | #579/PR584 | 保父实现 |
-| 宝箱单箱最近一人 | #588/PR593 | 保父实现 |
-| Boss原免费同房恢复 | RoomHandler:1458/:1477、RewardPedestal:206 | 本票，不扩其他原Boss/幕布 |
+| 普通倒地/全灭 | `PlayerController.cs:4458`只用唯一other是否活着决定结束 | **A**：`EtgMultiplayerLifecycle.cs:206`接普通死亡，CoopTeamWiped按联网成员；已有#6，不重写整条死亡 |
+| 普通救援/坑复位 | `PlayerController.cs:2495`原复活满血，`:5929`原坑恢复；不能混成所有救援满血 | **A**：Lifecycle既有3秒/2.5范围、1HP或至少2甲；`EtgMultiplayerLifecycle.cs:856`/#413保安全落点，不拿Boss恢复替换普通救援 |
+| 幽灵同体/免伤/灰色 | `PlayerController.cs:4664`原ghost字段与模型选择不等于用户同体方案 | **B**：#481/PR484，`EtgMultiplayerGhostForm.cs:24`等实际形态/速度冻结；原生像素未验 |
+| 幽灵输入 | `PlayerController.cs:8086`原射击/道具键会转ghost blank | **B**：#469/PR471，`EtgMultiplayerGhostInput.cs:9`真实入口阻断；不恢复用户禁止的blank/主动 |
+| 幽灵探索/尸体救援地图 | `PlayerController.cs:4672`原碰撞、`Minimap.cs:469`本地两人列表 | **A**：#473/PR478，活人探索并集、固定尸体救援锚；`EtgMultiplayerGhostExploration.cs:30`及`EtgMultiplayerGhostCorpses.cs:29`，本地/远端双标不等于仅一张地图点 |
+| 幽灵非致死灰弹 | `PlayerController.cs:8086`原版不是该射击能力 | **B**：用户P4，#487/PR499，`EtgMultiplayerGhostShots.cs:48`与最终伤害门实码；无击杀归属，不据此给普通玩家复仇信用 |
+| 幽灵换层/重连/全灭 | `PlayerController.cs:4664`只本地ghost，无联网恢复状态 | **A**：#501/PR507，`EtgMultiplayerLifecycle.cs:1587`结束旧episode，重连仍按hostDown，timeout不免费救起；S1–S5都有实码，S0/PR468明确只设计 |
+| Number 2孤军增益 | `PlayerStats.cs:416`单人或Primary死被当作“只剩本人” | **B**：#517/PR518，`EtgMultiplayerNumberTwo.cs:13`按其余连接成员全down/原synergy；保原stat循环与数值，2/3非实机 |
+| Clone回起始路线 | `PlayerController.cs:3872`等待唯一other死 | **A**：#521/PR526，`EtgMultiplayerClone.cs:24`全灭选一个waiting，`:121`只该owner消费；2/3，协议177候选 |
+| 枪魂私人尸包 | `PlayerController.cs:5226`本人掉落/回取，不是共享奖励 | **B**：#558/PR561，`EtgMultiplayerGunSoulPile.cs:28`不进公共托管；2/3，只此包，不冒完整世界reset |
+| 枪魂世界倒转/篝火 | `PlayerController.cs:4413`唯一ghost伙伴决定重置 | **A**：#564/PR577，`EtgMultiplayerGunSoulReset.cs:72`与真实World/Bonfire消费者；2/3，协议192候选，不重复立项 |
+| Pig/圣君坎豁免 | `PlayerController.cs:4843`本人真实伙伴，原死亡演出共享暂停 | **A**：#579/PR584，`EtgMultiplayerHeroSacrifice.cs:34`主机最后接纳倒地者本人资格，原恢复演出；2/3，协议195候选 |
+| 友情饼 | `HealPlayerItem.cs:84`唯一other复活 | **A**：#548/PR553，`EtgMultiplayerFriendshipCookie.cs:28`同层已连接最近一位、等距小slot，原满血恢复；2/3，不全队免费救 |
+| 单箱复活 | `Chest.cs:973`一箱只返回唯一死者 | **A**：#588/PR593，`EtgMultiplayerChestRevival.cs:29`一箱最近一人、保普通0.7秒/破箱差异；2/3，协议197候选 |
+| Boss免费复活 | `RoomHandler.cs:1458`首台、`:1477`Forge，`RewardPedestal.cs:206`落地尾 | **A**：#604/PR605，`EtgMultiplayerBossRevival.cs:18`同房集合；本轮加强三处真实Harmony替身入口，仍2/3 |
+| 普通永久死亡统计 | `PlayerController.cs:5096`最终死亡写本人档 | **B**：#486/PR496，`EtgMultiplayerScoreboard.cs:1196`只本人普通最终失败一次；2/4，不拿普通倒地/Past成就替代 |
+| Ration致命救命 | `PlayerController.cs:4278`当前主动是Ration才UseItem；`RationItem.cs:9`本人治疗 | **B**：本人原机制，不因四个进程就新增全队消耗/共享治疗规则；本轮未证明完整网络使用链 |
+| PoweredByRevenge延死 | `PlayerController.cs:4272`先补0.5，`:4340`本人3秒/本人OnKilledEnemy，`:4369`失败致命，`:4374`成功满血 | **B**：原样本人归属，不能改成队友杀敌也救我。没有独立票/PR；远端真实击杀信用是否抵达该原事件仍未证，归既有#6同步范围，不造新的全队规则 |
 
-## 验证与交付
+交叉未覆盖项单列，不纳上面18项为已适配：
+
+- **BulletVeil帷幕**：`BulletVeilController.cs:40`原唯一other复活/清火毒，`:134`EndTimes世界输入，`WarpPointHandler.cs:108`原回调/等待/目的地及唯一活other合流。main与#614/PR644、内容PR703没有专门接点，两个owner已定向确认。需要把队伍参与/合流与整段终局一起实现，不能只塞一个复活callback就声称完成；本轮没有新票/空PR/产品改动，用户要求收尾停下后不继续探索。
+- **Pilot飞船与Past死亡**：`PlayerSpaceshipController.cs:114`不调普通Die、`:154`恢复也不同；`PilotPastController.cs:269`有两名原角色复活。#619/PR644有场景实码但不因此声称四席死亡/复活已验。普通Die的Past成就`:4463`在原终局判断前，飞船`:120`却在原无人存活门内；保#6既有移交，不能套#486统一处理。
+- **逃房与钻头交叉**：#541/PR544已有`EtgMultiplayerEscapeWorld.cs`保护留守世界；#476/PR477已有共享钻头房/原箱往返实码，0/4未验。wiki提钻头死亡软锁是覆盖提示，不是本轮实测复现，不凭提示重开重复票。
+
+## 原验证与交付（2026-11-06，历史结果保留）
 
 当前进度：已勾2/3（本轮+2）。S1 LIMITED STATIC经独立Copernicus接受真实来源/同房集合/完整恢复，S2 BUILD/CLR/PR最终产品与有效负控成立；R1原生四端未做，不以源码/编译/fake/统计代验收。候选不包含已证伪#598的44行，#598已撤并保0/3纠错，不算新产品。
 
