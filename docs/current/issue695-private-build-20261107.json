@@ -1,0 +1,70 @@
+{
+  "issue": 695,
+  "date": "2026-11-07",
+  "scope": "用户允许在自有worktree临时采用PR417工具做私有编译；不合并、不部署、不启动游戏",
+  "sourceCommit": "0383e4a9030ac6f5d00998ed6fc7356d25974a20",
+  "mainCommit": "fb92a9be868e1c2d102d5d908ecaf6713d86ff0c",
+  "protocol": 155,
+  "temporaryBuildTool": {
+    "pr": 417,
+    "commit": "c9be5d386b62857df876b9f94b5888cdabdbc291",
+    "paths": ["tools/build_review_candidate.ps1", "tests/test_build_review_candidate.ps1"],
+    "disposition": "仅自有worktree临时修改，不纳入PR698提交；PR417保持open",
+    "toolHeadLimit": "原result的baseline.toolHead为工作区HEAD 0383e4a9，不是本地未提交工具内容的版本；PR417 c9be5d38是本轮临时采用的来源依赖。",
+    "staticChecks": 21
+  },
+  "builds": [
+    {
+      "scope": "完整产品src，不含tests探针",
+      "sourceDirectory": "etgm-695-stutter/src",
+      "sources": 397,
+      "resources": 63,
+      "references": 18,
+      "planOnly": {"ok": true, "compilerInvoked": false, "output": "%TEMP%/etgm695-plan-20261107-84ae775d-c9be5d38/result.json"},
+      "compile": {"ok": true, "exit": 0, "errors": 0, "warnings": 73, "terminal": "EXITED", "drained": true, "output": "%TEMP%/etgm695-build-20261107-84ae775d-c9be5d38/result.json"},
+      "compileScratch": "DELETED",
+      "candidate": "保留于同一私有TEMP目录，供后续探针编译引用；未加载/部署"
+    },
+    {
+      "scope": "仅tests/RealPlayRecoveryTrace.cs；不是完整RealPlayProbe.dll",
+      "sourceDirectory": "%TEMP%/etgm695-trace-src-20261107-84ae775d-c9be5d38",
+      "sources": 1,
+      "resources": 63,
+      "references": 18,
+      "planOnly": {"ok": true, "compilerInvoked": false, "output": "%TEMP%/etgm695-trace-plan-20261107-84ae775d-c9be5d38/result.json"},
+      "compile": {"ok": true, "exit": 0, "errors": 0, "warnings": 0, "terminal": "EXITED", "drained": true, "output": "%TEMP%/etgm695-trace-build-20261107-84ae775d-c9be5d38/result.json"},
+      "compileScratch": "DELETED",
+      "candidate": "未保留，入口已删除",
+      "sourceHead": null,
+      "sourceHeadLimit": "TEMP源副本不是Git目录；结果sourceHead为null，不能当源码身份核验通过。源由本轮明确复制该提交的单个测试文件。",
+      "consoleObservation": "PlanOnly和编译命令各打印一次not a git repository；这来自命令输出，不是result字段。",
+      "caseLabelLimit": "工具固定case名full-product-compile不代表此次编译了完整产品；实际仅1源。"
+    }
+  ],
+  "metadataReview": {
+    "mode": "Mono.Cecil只读本轮产品DLL元数据，没有执行产品或Unity代码",
+    "matched": [
+      "instance void TickClientRecovery(float)",
+      "instance bool PersistClientRecovery()",
+      "instance ClientRecoveryJournal CaptureClientJournal()",
+      "static byte[] EncodeClientJournal(ClientRecoveryJournal)",
+      "static void WriteRecoveryFile(string, byte, byte[])",
+      "static byte[] PackRecoveryFile(byte, byte[])",
+      "instance bool get_IsClient()",
+      "static EtgMultiplayerPlugin Instance"
+    ]
+  },
+  "offlineTests": {"recoveryTrace": 17, "playStutter": 9, "failed": 0},
+  "cleanup": {
+    "retained": "四份轻量result.json与完整产品候选；自有worktree保留未完成诊断及临时工具输入",
+    "deletedByBuildEntry": "两次compile临时子目录及单类编译DLL",
+    "blocked": "%TEMP%/etgm695-trace-src-20261107-84ae775d-c9be5d38 的单文件副本已核绝对路径、祖先/后代无重解析点、归属及无活动消费者；删除命令被执行策略拒绝，未执行、未重试或换方式。此前两处清理拒绝同样保留。"
+  },
+  "remaining": [
+    "完整独立probe需runner的138个固定源+截断guard，以及19引用；含ScreenCapture和产品DLL，PR417模式不具备该编译合同",
+    "实际Harmony安装/卸载、回调和观察成本未验证",
+    "当前155同场景主客固定帧表、完整段堆账与长帧调用点归因未取得",
+    "未修改产品，无改后帧表或实测改善；未用WINDOW"
+  ],
+  "progress": "当前进度：已勾 1/4（本轮 +0）"
+}
