@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-07（#676 Pilot候选224，1/4、待draft）。整体同步未完；本轮只B归属，不实机/写档/部署/合并/推main。必要父PR674→670→663→644不代本票验收，[父范围](issue614-past-scene-candidate-20261107.md)。
+更新：2026-11-07（#676/draft PR683，224、2/4）。整体同步未完；本轮只B归属，不实机/写档/部署/合并/推main。必要父PR674→670→663→644不代本票验收，[父范围](issue614-past-scene-candidate-20261107.md)。
 
 ## 当前检查点与发行
 
@@ -31,7 +31,7 @@
 - #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
 - #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
 - #661/PR663本人1100原2/4保。#665/PR670两旗2/4、221双43/0/五负控/IL18/0保，[范围](issue665-super-rush-flags-20261107.md)。#671/PR674直接10meta实际stacked draft2/4：223双61/0、七负控/full397；原IL28/1误认Br保留，新Ret补证1/0只读，不代原生，[范围](issue671-super-rush-meta-20261107.md)。
-- #676 Pilot1/4仅STATIC：固定Pilot1000/world18001/stat50+1本人账，End仅角色；Actor与Handle原world都保。224新CLR双54/0、九负控、只读IL25/0、full399有限通过，旧夹具编译失败保，actual draft待交，[范围](issue676-pilot-past-progress-20261107.md)。#679/680/681仅Convict/Marine/Hunter裁定0/4，无代码/PR。持久化须实机先备份，未WINDOW；旧local/TEMP拒删不绕，665/671树已移除；222/225/226/227归适配方。
+- #676/PR683 Pilot2/4仅STATIC/OFFLINE：固定Pilot1000/world18001/stat50+1本人账，End仅角色；Actor与Handle原world都保。224双54/0、九负控、只读IL25/0/full399有限通过，旧夹具编译失败保，actual stacked draft已回读，[范围](issue676-pilot-past-progress-20261107.md)。#679/680/681仅Convict/Marine/Hunter裁定0/4，无代码/PR。持久化须实机先备份，未WINDOW；676新TEMP拒删，旧local/TEMP不绕；222/225/226/227归适配方。
 
 ## 整体仍需验收
 

@@ -1,6 +1,6 @@
 # Pilot Past三原账归属候选（#676）
 
-日期：2026-11-07。本票仅B32，#554矩阵仍B01–B47实际47行；三种账各自裁定，不代全Past/A–D完成。当前1/4，只勾STATIC；新离线完成，实际draft待交，S2不提前勾。
+日期：2026-11-07。本票仅B32，#554矩阵仍B01–B47实际47行；三种账各自裁定，不代全Past/A–D完成。当前2/4，[实际draft PR683](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/683)，本轮只S2 +1；原生/持久化未验。
 
 ## 裁定与原来源
 
@@ -54,8 +54,12 @@ Volta独立实际入口CLR12:09:09.602、IL12:09:25.400各main0/EtG0/csc0，新�
 
 12:11–12:46主会话持有main摘要/玩家反馈专题，仅read/Issue。期间新登记#679 Convict、#680 Marine、#681 Hunter原账，均0/4、无产品/测试/PR，不扩入本补丁。12:46:11其正常提交8437eb87仅两文档；12:46:42实际fetch确认maintracked0/EtG0且与origin一致。12:47:57/12:48:11分别fresh门、明确43路径/index安全与本产品merge commit98e33ac0；12:48:44正常merge最新main，只短状态冲突，保两方现边界/PR641220和642/646更正。仅文档接齐，不改已编译产品或重跑窗口，实际draft仍待创建。
 
+12:49:44/59 freshmain0/EtG0明确三文档stage/index安全及正常merge commit，12:50:13 fresh门仅topic正常push，两个待推commit逐个现役安全检查，远端tip一致。再次119开放PR实源224无占后实际建PR683，open/draft/unmerged，base必要PR674，32相对父路径与远端三产品source/224已回读。S2此时才勾，#676为2/4（本轮+1），#554仍2/4(+0)；父644/663/670/674全open，未推main或合并。
+
 ## 未验证与清理
 
 **未验证，需实机并先备份存档**：正常双端/四人Pilot真实终点、各账号本人角色/两world原调用/原stat一次及衣装/tempEevee、正常退出持久化、非Pilot/失败/晚入/换run或binding负控。N1/N2本会话不执行，既不游戏Steam启停/结束进程，也不操作复制玩家档/真实writer/部署/合并/关票/main/Release。未用WINDOW，N/T不适用。
 
-新输出结束后核绝对路径、祖先/后代重解析点、owner、活跃进程与依赖，仅保私有候选及原轻量结果，清可再生执行副本。旧634/661/665/671拒删及655local哈希阻断不续删、不拆项/换入口绕过；本树无local/.codegraph，交付同步后正常移除。当前尚未执行清理，不冒已回收或已同步。
+新五根12:13仅读核绝对路径/本人owner/祖先和后代reparse0/外部consumer0，保私有399候选及原轻量JSON/log。12:51仅针对本676 CLR r1/r2和IL可再生EXE、复制工具DLL/source的删除在CreateProcess前被策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**；未执行/未删，不换shell/拆项/搬移/重试。残留执行副本不全冒必要证据，清理拒绝不降低验证结论。
+
+旧634/661/665/671拒删及655local哈希阻断完全排除，不续删。本人676树在磁盘无local/.codegraph，历史tracked local全skip-worktree而未物化，正常remove不触其内容；源码由已同步主题/PR承载，后续需从新合法候选重生输入。最终文档正常同步后核clean/owner/依赖再移除，不冒已清或原生通过。
