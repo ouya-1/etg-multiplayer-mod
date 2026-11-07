@@ -142,9 +142,9 @@ internal static class HellClearProgressNativeIlTests
                 "EtgMultiplayer.EtgMultiplayerPlugin", "TickBossFlagProgress"))
                 && plugin.Methods.Single(method => method.Name == "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-existing-retry-and-explicit-session-reset-remain-connected");
-            Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "Revision").Constant) == 219
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.219.0",
-                "candidate-protocol-and-plugin-use-unoccupied-219");
+            Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "Revision").Constant) == 221
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.221.0",
+                "candidate-protocol-and-plugin-use-unoccupied-221");
             Check(!plugin.Methods.Where(method => method.Name == "SetPersonalHellClearFlag" || method.Name == "HandleBossFlagProgress")
                 .Any(method => method.Body.Instructions.Any(instruction => Calls(instruction, "SaveManager", "Save"))),
                 "candidate-hell-path-does-not-add-explicit-save-or-migration");

@@ -23,7 +23,8 @@ namespace EtgMultiplayer
             GungeonFlags.BOSSKILLED_BEHOLSTER, GungeonFlags.BOSSKILLED_HIGH_PRIEST,
             GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HELICOPTER,
             GungeonFlags.BOSSKILLED_MINEFLAYER, GungeonFlags.BOSSKILLED_MINI_PHANTOM_BLOCKNER,
-            GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN
+            GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN,
+            GungeonFlags.SHERPA_SUPERBOSSRUSH_COMPLETE, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH
         };
 
         private sealed class BossFlagProgressRecipient

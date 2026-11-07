@@ -170,7 +170,7 @@ internal static class HellClearProgressTests
         byte[] first = host.sent.FirstOrDefault();
         byte[] second = host.sent.Skip(1).FirstOrDefault();
         Check(first != null && EtgMultiplayerPlugin.Valid(first) && first.Length == 20 && first[4] == 0xE9
-            && first[5] == 1 && first[6] == 0 && first[7] == 219 && BitConverter.ToInt32(first, 16) == 1100,
+            && first[5] == 1 && first[6] == 0 && first[7] == 221 && BitConverter.ToInt32(first, 16) == 1100,
             "hell-event-is-existing-e9-twenty-bytes-kind-one-original-1100");
         Check(first != null && second != null && BitConverter.ToUInt32(first, 8) == 1u
             && BitConverter.ToUInt32(second, 8) == 1u && BitConverter.ToUInt32(first, 12) == 101u
@@ -385,8 +385,8 @@ internal static class HellClearProgressTests
         Check(!EtgMultiplayerPlugin.Valid(bad), "stat-message-cannot-be-a-personal-hell-flag-event");
         Check(EtgMultiplayerPlugin.Valid(valid) && EtgMultiplayerPlugin.Valid(validAck)
             && EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(20u, 0)), "existing-event-and-both-union-ack-kinds-are-valid");
-        Check(WireProtocol.Revision == 219 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
-            && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-219-keeps-both-existing-messages-run-scoped");
+        Check(WireProtocol.Revision == 221 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+            && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-221-keeps-both-existing-messages-run-scoped");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "e9-union-keeps-existing-event-reliable-policy");

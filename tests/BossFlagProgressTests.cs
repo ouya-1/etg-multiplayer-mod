@@ -26,7 +26,8 @@ public enum GungeonFlags
     BOSSKILLED_HELICOPTER = 10505, BOSSKILLED_MINEFLAYER = 10600,
     BOSSKILLED_MINI_PHANTOM_BLOCKNER = 10601, BOSSKILLED_MINI_FUSELIER = 10602,
     BOSSKILLED_ROGUE_PAST = 18001, BOSSKILLED_LICH = 19000, BOSSKILLED_HIGHDRAGUN = 19001,
-    BOSSKILLED_BOSSRUSH = 19700, SORCERESS_BLESSED_MODE_COMPLETE = 25000
+    BOSSKILLED_BOSSRUSH = 19700, BOSSKILLED_SUPERBOSSRUSH = 19705, SORCERESS_BLESSED_MODE_COMPLETE = 25000,
+    SHERPA_SUPERBOSSRUSH_COMPLETE = 30023, FLAG_EEVEE_UNLOCKED = 130001
 }
 
 public partial class GameStatsManager
@@ -333,7 +334,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 219, "candidate-protocol-is-219");
+        Check(WireProtocol.Revision == 221, "candidate-protocol-is-221");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
