@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgBossFlagProgress = 0xE9;
+        private const byte MsgBossFlagProgressAck = 0xEA;
+        private const float BossFlagProgressRetryInterval = 0.35f;
+        private static readonly HashSet<GungeonFlags> sharedBossFlags = new HashSet<GungeonFlags> {
+            GungeonFlags.BOSSKILLED_BULLET_KING, GungeonFlags.BOSSKILLED_BULLET_BROS,
+            GungeonFlags.BOSSKILLED_GATLING_GULL, GungeonFlags.BOSSKILLED_MEDUZI,
+            GungeonFlags.BOSSKILLED_BASHELLISK, GungeonFlags.BOSSKILLED_TANK,
+            GungeonFlags.BOSSKILLED_POWDERSKULL, GungeonFlags.BOSSKILLED_DOORMIMIC,
+            GungeonFlags.BOSSKILLED_STATUES, GungeonFlags.BOSSKILLED_DEMONWALL,
+            GungeonFlags.BOSSKILLED_OLDKING, GungeonFlags.BOSSKILLED_BLOBULORD,
+            GungeonFlags.BOSSKILLED_BUNKER_BOSS, GungeonFlags.BOSSKILLED_RESOURCEFULRAT,
+            GungeonFlags.BOSSKILLED_BEHOLSTER, GungeonFlags.BOSSKILLED_HIGH_PRIEST,
+            GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HELICOPTER,
+            GungeonFlags.BOSSKILLED_MINEFLAYER, GungeonFlags.BOSSKILLED_MINI_PHANTOM_BLOCKNER,
+            GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN,
+            GungeonFlags.SHERPA_SUPERBOSSRUSH_COMPLETE, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH,
+            GungeonFlags.BOSSKILLED_ROGUE_PAST, GungeonFlags.BOSSKILLED_CONVICT_PAST,
+            GungeonFlags.BOSSKILLED_SOLDIER_PAST, GungeonFlags.BOSSKILLED_GUIDE_PAST,
+            GungeonFlags.BOSSKILLED_ROBOT_PAST
+        };
+
+        private sealed class BossFlagProgressRecipient
+        {
+            public uint binding;
+            public byte[] packet;
+            public float nextSend;
+        }
+
+        private readonly Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>> pendingBossFlagProgress =
+            new Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>>();
+        private readonly HashSet<uint> appliedBossFlagProgress = new HashSet<uint>();
+        private readonly List<uint> finishedBossFlagProgress = new List<uint>();
+        private readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
+        private WireSessionKey bossFlagProgressRun;
+        private uint bossFlagProgressEvent;
+
+        private void RefreshBossFlagProgressRun()
+        {
+            WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (bossFlagProgressRun.Equals(current)) return;
+            pendingBossFlagProgress.Clear();
+            appliedBossFlagProgress.Clear();
+            bossFlagProgressEvent = 0u;
+            bossFlagProgressRun = current;
+        }
+
+        public static IEnumerable<CodeInstruction> BossFlagProgressTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo setFlag = AccessTools.Method(typeof(GameStatsManager), "SetFlag");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SetSharedBossFlag");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(setFlag))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void SetSharedBossFlag(GameStatsManager manager, GungeonFlags flag, bool value)
+        {
+            manager.SetFlag(flag, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!value || !sharedBossFlags.Contains(flag) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.PublishBossFlagProgress((int)flag, 0);
+        }
+
+        public static IEnumerable<CodeInstruction> HellClearProgressTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo setFlag = AccessTools.Method(typeof(GameStatsManager), "SetCharacterSpecificFlag",
+                new[] { typeof(CharacterSpecificGungeonFlags), typeof(bool) });
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SetPersonalHellClearFlag");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(setFlag))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void SetPersonalHellClearFlag(GameStatsManager manager, CharacterSpecificGungeonFlags flag, bool value)
+        {
+            manager.SetCharacterSpecificFlag(flag, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.PublishBossFlagProgress((int)flag, 1);
+        }
+
+        public static IEnumerable<CodeInstruction> SuperRushMetaProgressTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo register = AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange",
+                new[] { typeof(TrackedStats), typeof(float) });
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RegisterSuperRushMeta");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(register))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void RegisterSuperRushMeta(GameStatsManager manager, TrackedStats stat, float value)
+        {
+            bool hasSession = manager.IsInSession;
+            manager.RegisterStatChange(stat, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!hasSession || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.PublishBossFlagProgress((int)TrackedStats.META_CURRENCY, 2);
+        }
+
+        public static IEnumerable<CodeInstruction> StoryPastProgressTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo setFlag = AccessTools.Method(typeof(GameStatsManager), "SetCharacterSpecificFlag",
+                new[] { typeof(PlayableCharacters), typeof(CharacterSpecificGungeonFlags), typeof(bool) });
+            MethodInfo register = AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange",
+                new[] { typeof(TrackedStats), typeof(float) });
+            MethodInfo flagReplacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SetStoryPastFlag");
+            MethodInfo statReplacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RegisterStoryPastStat");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(setFlag) || instruction.Calls(register))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = instruction.Calls(setFlag) ? flagReplacement : statReplacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void SetStoryPastFlag(GameStatsManager manager, PlayableCharacters character, CharacterSpecificGungeonFlags flag, bool value)
+        {
+            manager.SetCharacterSpecificFlag(character, flag, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.PublishBossFlagProgress((int)flag, character == PlayableCharacters.Pilot ? (byte)3
+                : character == PlayableCharacters.Convict ? (byte)5
+                : character == PlayableCharacters.Soldier ? (byte)6
+                : character == PlayableCharacters.Guide ? (byte)7 : (byte)8);
+        }
+
+        public static void RegisterStoryPastStat(GameStatsManager manager, TrackedStats stat, float value)
+        {
+            bool hasSession = manager.IsInSession;
+            manager.RegisterStatChange(stat, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!hasSession || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.PublishBossFlagProgress((int)TrackedStats.TIMES_KILLED_PAST, 4);
+        }
+
+        private void PublishBossFlagProgress(int flag, byte kind)
+        {
+            RefreshBossFlagProgressRun();
+            uint eventId = ++bossFlagProgressEvent;
+            Dictionary<PeerHandle, BossFlagProgressRecipient> recipients =
+                new Dictionary<PeerHandle, BossFlagProgressRecipient>();
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+            {
+                Peer peer = connection.Value;
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !PeerSendable(connection.Key)) continue;
+                byte[] packet = new byte[20];
+                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                packet[4] = MsgBossFlagProgress;
+                packet[5] = kind;
+                packet[7] = ProtocolRevision;
+                Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
+                Array.Copy(BitConverter.GetBytes(flag), 0, packet, 16, 4);
+                recipients.Add(connection.Key, new BossFlagProgressRecipient {
+                    binding = peer.originBinding,
+                    packet = packet,
+                    nextSend = Time.unscaledTime + BossFlagProgressRetryInterval
+                });
+                SendWorldPacket(packet, connection.Key);
+            }
+            if (recipients.Count != 0) pendingBossFlagProgress.Add(eventId, recipients);
+        }
+
+        private static bool BossFlagProgressPacketValid(byte[] data)
+        {
+            if (data[7] != ProtocolRevision || data[5] > 8 || data[6] != 0) return false;
+            if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
+            return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
+                && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)BitConverter.ToInt32(data, 16))
+                    : data[5] == 1 ? BitConverter.ToInt32(data, 16) == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
+                    : data[5] == 2 ? BitConverter.ToInt32(data, 16) == (int)TrackedStats.META_CURRENCY
+                    : data[5] == 4 ? BitConverter.ToInt32(data, 16) == (int)TrackedStats.TIMES_KILLED_PAST
+                    : BitConverter.ToInt32(data, 16) == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
+        }
+
+        private void HandleBossFlagProgress(byte[] packet)
+        {
+            RefreshBossFlagProgressRun();
+            if (BitConverter.ToUInt32(packet, 12) != localOriginBinding) return;
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            if (!appliedBossFlagProgress.Contains(eventId))
+            {
+                if (packet[5] == 0) GameStatsManager.Instance.SetFlag((GungeonFlags)BitConverter.ToInt32(packet, 16), true);
+                else if (packet[5] == 1) GameStatsManager.Instance.SetCharacterSpecificFlag(CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL, true);
+                else if (packet[5] == 3) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Pilot, CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                else if (packet[5] == 5) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Convict, CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                else if (packet[5] == 6) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Soldier, CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                else if (packet[5] == 7) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Guide, CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                else if (packet[5] == 8) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Robot, CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                else
+                {
+                    GameStatsManager manager = GameStatsManager.Instance;
+                    if (!manager.IsInSession) return;
+                    if (packet[5] == 2) manager.RegisterStatChange(TrackedStats.META_CURRENCY, 10f);
+                    else manager.RegisterStatChange(TrackedStats.TIMES_KILLED_PAST, 1f);
+                }
+                appliedBossFlagProgress.Add(eventId);
+            }
+            byte[] acknowledgment = new byte[12];
+            Array.Copy(packet, 0, acknowledgment, 0, 12);
+            acknowledgment[4] = MsgBossFlagProgressAck;
+            SendWorldPacket(acknowledgment, manualPeer);
+        }
+
+        private void HandleBossFlagProgressAck(byte[] packet, Peer connection)
+        {
+            RefreshBossFlagProgressRun();
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            Dictionary<PeerHandle, BossFlagProgressRecipient> recipients;
+            BossFlagProgressRecipient recipient;
+            if (!pendingBossFlagProgress.TryGetValue(eventId, out recipients)
+                || !recipients.TryGetValue(connection.handle, out recipient)
+                || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding) return;
+            recipients.Remove(connection.handle);
+            if (recipients.Count == 0) pendingBossFlagProgress.Remove(eventId);
+        }
+
+        private void TickBossFlagProgress()
+        {
+            RefreshBossFlagProgressRun();
+            finishedBossFlagProgress.Clear();
+            foreach (KeyValuePair<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>> pending in pendingBossFlagProgress)
+            {
+                departedBossFlagRecipients.Clear();
+                foreach (KeyValuePair<PeerHandle, BossFlagProgressRecipient> target in pending.Value)
+                {
+                    Peer current;
+                    if (!peers.TryGetValue(target.Key, out current) || current.originBinding != target.Value.binding)
+                    {
+                        departedBossFlagRecipients.Add(target.Key);
+                        continue;
+                    }
+                    if (Time.unscaledTime < target.Value.nextSend) continue;
+                    SendWorldPacket(target.Value.packet, target.Key);
+                    target.Value.nextSend = Time.unscaledTime + BossFlagProgressRetryInterval;
+                }
+                foreach (PeerHandle target in departedBossFlagRecipients) pending.Value.Remove(target);
+                if (pending.Value.Count == 0) finishedBossFlagProgress.Add(pending.Key);
+            }
+            foreach (uint eventId in finishedBossFlagProgress) pendingBossFlagProgress.Remove(eventId);
+        }
+    }
+}
