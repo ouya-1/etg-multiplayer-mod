@@ -222,6 +222,10 @@ public sealed partial class RealPlayProbe
                 + " preventShooting=" + (SuperReaperController.PreventShooting ? 1 : 0)
                 + " shouldFire=" + (BossFixtureShouldContinueFiring(player) ? 1 : 0)
                 + " forceFire=" + (player.forceFire ? 1 : 0)
+                + " forceFireDown=" + (player.forceFireDown ? 1 : 0)
+                + " forceFireUp=" + (player.forceFireUp ? 1 : 0)
+                + " combatHolding=" + (combatHolding ? 1 : 0)
+                + " gunShots=" + BossFixtureGunShots
                 // `m_CanAttack`（`PlayerController.cs:828`）=
                 //   (!IsDodgeRolling || IsSlidingOverSurface) && !IsGunLocked && CurrentStoneGunTimer <= 0f
                 // 它是 `forceFireDown` 那条分支（:8456 `m_CanAttack && flag`）的硬前提；
