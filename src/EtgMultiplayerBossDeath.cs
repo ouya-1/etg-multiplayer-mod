@@ -40,6 +40,7 @@ namespace EtgMultiplayer
             // client "this end stages the ending", and the dedicated branch below replays it; the
             // actor's own health chain is unaffected because this flag is only a dispatch decision.
             if (actor.GetComponent("BossFinalConvictDeathController") != null) return true;
+            if (actor.GetComponent("BossFinalRobotDeathController") != null) return true;
             if (!actor.healthHaver.ManualDeathHandling) return false;
             // Companion/self-destruct enemies also use the flag but their
             // handlers are behavioral, not shows; only dedicated death
@@ -75,7 +76,12 @@ namespace EtgMultiplayer
                 // （`:107`/`:106`/`:113-115`），全是权威写。所以走专用重放，
                 // 与 Meduzi/鼠王同一条路径。
                 || actor.GetComponent("MetalGearRatDeathController") != null
-                || actor.GetComponent("InfinilichDeathController") != null;
+                || actor.GetComponent("InfinilichDeathController") != null
+                || actor.GetComponent("LichDeathController") != null
+                || actor.GetComponent("MegalichDeathController") != null
+                || actor.GetComponent("BossFinalRogueDeathController") != null
+                || actor.GetComponent("BossFinalMarineDeathController") != null
+                || actor.GetComponent("AgunimDeathController") != null;
         }
 
         // R5 (plan 8.5.4, E02): a boss presentation is a retiring visual like any
