@@ -85,3 +85,23 @@ bool roomMatch = pastScene
   「actor 还在、但房间不匹配」那 26 帧。
 - `pastSceneActive` 置 true 后只由 `ClearPastScene()` 清除，需确认它不会在
   非 Past 场景误留——本轮未验证该字段的生命周期。
+
+### 生命周期补核（本轮自查）
+
+已核，**顺序安全**：
+
+- `pastSceneActive = false` 在 `src/EtgMultiplayerPastScene.cs:1214`
+  （`ClearPastScene()` 末尾）。
+- `ClearPastScene()` 由 `ClearBossState()`（`EtgMultiplayerBosses.cs:1901`）调用，
+  后者由 `ClearEnemies()`（`EtgMultiplayerMod.cs:5150`）调用。
+- `ClearEnemies()` 的调用点：`EtgMultiplayerFloors.cs:647`（`BeginHostFloor`）、
+  `:758`（客机收到楼层描述符）、`EtgMultiplayerMod.cs:7526`（会话重置）、
+  `:8239`（主机停会话）。**都在换层开始时**。
+- `pastSceneActive = true` 在 `:255`（`PastSceneControllerPrefix`），
+  是 Past 场景控制器 Start 时，**在换层之后**。
+
+所以顺序是「换层 → 清零 → 加载 fs_* → 置 true」，不会在非 Past 场景误留 true。
+离开 Past 时下一次换层会清掉。
+
+仍未证的一点：如果客机在 Past 场景里**直接结束会话**（不经换层），
+`ClearEnemies()` 走 `:7526` 或 `:8239`，同样会清。这条路径未实机验证。
