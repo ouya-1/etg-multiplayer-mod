@@ -95,6 +95,22 @@
     "perFrameAllocation": "UNCOVERED：相隔帧数均值1652.94→1151.7/p50 1577→1200并非不变；净used增长每帧均值也不同，同seed仍战斗/heap/协作/观察器负载不同，frame writer本身逐帧。不证明所有分配或主要产品分配逐帧",
     "productRootCauseOrFix": "UNCOVERED：不修改产品，不把帧率降低、自然负载或夹具停顿当根因/修复；M2/M4仍未勾"
   },
+  "loggingFollowupReadOnly": {
+    "question": "用户问日志是否可能导致卡顿；本轮只读，不新跑、不改产品/测试行为",
+    "testPaths": "Probe基础frame-times每Late格式化数值/拼接并WriteLine，缓冲writer每秒Flush；realplay另为AutoFlush=true。Check成功亦打印，pedestal/sharing稳定循环逐帧重复。低频落盘不等零格式化垃圾",
+    "clientCommonElapsedTextCounts": {
+      "elapsedSeconds": 220.03,
+      "method": "各run客机自身FLOOR1 ready+0.011至ready+共同elapsed−0.011，realplay.log有时间前缀行，不筛loading、不配frame因果",
+      "r29": {"lines": 9626, "linesPerSecond": 43.74857973912648, "checkLines": 8362, "nonloadingFrameTableRows": 30571},
+      "r30": {"lines": 4417, "linesPerSecond": 20.07453529064218, "checkLines": 3229, "nonloadingFrameTableRows": 13164},
+      "limits": "文字计数非CPU/申请字节测量；锁60同时减少测试量具/成功日志，不单独证明产品帧相关负载"
+    },
+    "existingEvidence": "r21 B recovery writer区间74.4454ms且三代GC各1，不证明全是I/O或writer触发GC；r22只关recovery仍有90.063ms，基础frame writer/其它日志未关，不能否定全部日志假说",
+    "productPaths": "LogBoth先LogInfo再直接自开AutoFlush WriteLine；统计/事件格式化与同步sink均可能贡献，未測独立writer/flush或BepInEx其它sink。AutoFlush不等每行强制物理磁盘持久化",
+    "dumpCounterexample": "151 ALLOC-SPIKE文字退出/卸载统一dump，不能造成所描述更早暂停；Probe当前FRAME-SPIKE文本在既有frameMs采样后打印，不能倒果为本区间起因。累计分配与前一帧日志仍可能贡献",
+    "verdict": "OBSERVED(logging-observer-confound); UNCOVERED(logging-contribution/whether-main-cause/allocated-share/io-duration)。r29/r30没有无日志对照，151没有本会话Probe；不改产品，不把格式化触发GC和同步写盘阻塞混为同一结论",
+    "proposedNotExecuted": "同60fps/同负载保检查条件和异常，仅关闭测试文字格式化/写入，frame/GC数值预分配内存窗后导出；只吞末端sink仍可能保留调用方分配。该对照未实施，M2/M4及2/4+0不变"
+  },
   "validation": {
     "fullRunCapAstCases": 7,
     "fullRunCapStaticChecks": 6,
