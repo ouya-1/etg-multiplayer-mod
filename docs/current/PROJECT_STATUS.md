@@ -4,7 +4,7 @@
 
 ## 当前检查点与发行
 
-- 主树/远端`2764a75e`（154）；本候选从该main正常merge自有PR674，保#642/646与父产品，仅版本冲突解224。旧失败保留。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
+- 主树/远端`8437eb87`仅更正摘要；本候选保`2764a75e`/154产品并正常merge自有PR674，版本224，再接最新main文档。旧失败保留。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
 - [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
 - 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
 - 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
@@ -19,9 +19,11 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10关闭（用户确认）**。九项迁移15–109ms，0xD4配39/39、max78ms。#213无形态控制器，EnemyForm仅六具名控制器、末尾false无通配；新变形actor有保护位 | 仅本票清单，不代全战斗；碎片#370，其余#13/#14。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面 **3/6（本轮 +1）**。第2项 `dragun-spawnbones-debris`：`native-318-audit-20261030-155849` 主机 `bones totalSent=15`、客机 `recv=15 replay=15 bonesMissing=0`。第1项 `g2-direct-audio`：`src/EtgMultiplayerDragunThunderAudio.cs` 复用 site 3，原生窗两端 `TickCount` 相差 31 ms、客机恰好 1 次。第3项 `room-customAmbient`：`Angle` 写回客机本端 `runtimePrototypeData`，原生窗 `roomAmbient=191` | 剩余第4项 `boss-healthbar-jammed` 原生无对应物、第5项 `jammed-replica-body-parts` 覆盖有限、第6项 treadnaught exhaust BLOCKED。不能再加 site：`ValidEvent` 把 `Site>4` 当枪 tenure。[六项盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641整合208，World两行保；compile-only/五套件144、33+32、74+96、28、30/角标42/42/生命周期144/变异22/25预期红仅有限+0。PR644场景214、PR645材质212未合 | 缺sync_audit/bin两项BLOCKED；同伴stub310/0、S2缺#256仍FAIL，旧失败保；[#413](issue413-offline-suites-broken-20261105.md)、[PR641](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/641)。#91材质/四组PASS、#77截图修复与旧i91k失败不代全族 |
+| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641两批12候选整合为220/0.220.0，未合并/部署，不据离线新增验收；原五PR和644/645保持open | 本轮未重跑整合树，原生/像素/四人负载未验；[首批记录](issue332-five-candidate-integration-20261107.md)。旧sync_audit缺依赖、#256 FAIL与[#413](issue413-offline-suites-broken-20261105.md)边界保留 |
 
 上表按各票自身状态，精简不新增验收。#21/#389暂缓；#368有限收口不含#182/#194。#194为1/2，0xC6原生窗sent40/rx24，父票移交不是覆盖声明。#182为2/2关闭，两端LateUpdate独立确认；粒子散布约2.7倍、80.6%残差未归因，未见可见画错，保UNCOVERED。
+
+#643围巾仍独立候选；#642漏主机踢声STATIC确认、#646同槽身体重建漏shader模型4过/1失败，各真实0/4(+0)，不把旧“实现落地1/4”当验收。[玩家反馈候选](player-feedback-candidates-20261107.md)。
 
 ## 内容归属候选
 
@@ -40,6 +42,6 @@
 
 ## 后续维护
 
-开场按[NEXT_GOAL](NEXT_GOAL.md)与根AGENTS，专题按需展开。当前摘要≤8 KiB，只更新现有章节；每票细节放Issue及专题，不堆接续流水账。文档精简不新增产品验收，规则修订见[#411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/411)。
+按[NEXT_GOAL](NEXT_GOAL.md)及根AGENTS接续；入口整理见[#411](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/411)。本页≤8 KiB，专题/发行细节仅链接，不追加逐轮流水。
 
-旧流水账见Git提交`32bbe9e3`及[历史检索](../README.md#历史)；旧结论/专题/兼容fixture保留，退役输入重新生成，不补记重放通过。
+旧长记录在Git `32bbe9e3`，见[历史检索](../README.md#历史)。产物退役后须重新生成输入，不将未运行检查记作通过。
