@@ -59,7 +59,7 @@ namespace EtgMultiplayer
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
         // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
         // 0.155.0 = **未部署**：#643 玩家围巾（ID 436）持续网格独立 0xDB 通道。
-        public const string PluginVersion = "0.233.0";
+        public const string PluginVersion = "0.234.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1527,6 +1527,8 @@ namespace EtgMultiplayer
                 h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
                 h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
