@@ -171,6 +171,8 @@ namespace EtgMultiplayer
         // 不许出现幽灵值、不许重复、不许给信封 `MsgWorldEnvelope` 建行。
         private static readonly TransportOpcodePolicy[] Table = new TransportOpcodePolicy[]
         {
+            Row(0xF5, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgPastSceneState"),
+            Row(0xFA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPastSceneControl"),
             // State / UnreliableNoDelay（§9.3 第 6、7 行）。
             Row(0x01, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerState"),   // MsgPlayerState
             // Control / UnreliableNoDelay（§9.3 第 5 行）：下次新心跳覆盖旧的。
@@ -324,12 +326,15 @@ namespace EtgMultiplayer
             Row(0xAE, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGenAuthority"),   // MsgGenAuthority
             Row(0xAF, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossDeathView"),   // MsgBossDeathView
             Row(0xCF, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossMusic"),   // #332 shared boss music state
+            Row(0xFB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCoopPastDuel"),
             Row(0xD0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossActorVisual"), // #79 authored actor VFX state
             Row(0xD1, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyVfx"),        // #368 enemy named VFX play/stop events
             Row(0xD2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildAnimator"), // #369 enemy child animator slots
             Row(0xD3, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyDeathDrop"), // #370 death attachment facts
             Row(0xD4, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyForm"), // #371 enemy form state
             Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation"), // #318 完整原生排气/飞舱盖/pop 表现快照
+            Row(0xE9, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossFlagProgress"),
+            Row(0xEA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossFlagProgressAck"),
             Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser"),   // MsgEnemyLaser
             Row(0xB1, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDaggerReticle"),   // DaggerReticleWire.Message
             Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBeholsterCharge"),   // BeholsterChargeWire.Message

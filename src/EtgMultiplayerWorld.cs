@@ -312,7 +312,8 @@ namespace EtgMultiplayer
         }
         private static bool IsWorldPayload(byte type)
         {
-            return type == MsgEnemySnap || type == MsgEnemySpawn || type == MsgEnemyRemove
+            return type == MsgBossFlagProgress || type == MsgBossFlagProgressAck
+                || type == MsgEnemySnap || type == MsgEnemySpawn || type == MsgEnemyRemove
                 || type == MsgEnemyDeath
                 // W-1：死亡流水位回报（client→host，floor；加法型，Revision 65 批次）。
                 || type == DeathStreamWire.MsgDeathAck
@@ -333,7 +334,8 @@ namespace EtgMultiplayer
                 || type == MsgBossState || type == BossDialogueWire.Message || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
                 || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
                 || type == MeduziPresentationWire.ProjectileMessage || type == MeduziPresentationWire.AnimationMessage
-                || type == BossDeathViewWire.MsgBossDeathView || type == BossMusicWire.Message || type == EnemyLaserWire.MsgEnemyLaser
+                || type == BossDeathViewWire.MsgBossDeathView || type == PastSceneWire.Message || type == PastSceneWire.ControlMessage
+                || type == BossMusicWire.Message || type == EnemyLaserWire.MsgEnemyLaser
                 || type == BossActorVisualWire.Message
                 || type == EnemyVfxWire.Message
                 || type == EnemyChildAnimatorWire.Message
@@ -365,6 +367,7 @@ namespace EtgMultiplayer
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
                 || type == MsgPickupShare || type == MsgPickupShareResult
                 || type == MsgPlayerShots || type == MsgPlayerShotEnds || type == MsgPlayerMesh || type == MsgPlayerMeshEnds
+                || type == CoopPastDuelWire.Message
                 || type == MsgPlayerViewport || type == MsgTableFlip || type == MsgEnvironmentState
                 || type == MsgGenAuthority
                 // R10（计划 13.5 交互尸体，§13 属 R10）：尸体运动是**楼层状态**（作者在这一层建的尸体），
@@ -697,6 +700,8 @@ namespace EtgMultiplayer
             // Receiver storage ACKs do not authorize gameplay or complete recovery.
             if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
             { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
+            if (packet[4] == MsgBossFlagProgressAck)
+            { HandleBossFlagProgressAck(packet, connection); return; }
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);

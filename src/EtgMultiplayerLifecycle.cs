@@ -208,6 +208,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.LocalVitalsReady() || GameManager.Instance.PrimaryPlayer != __instance)
                 return true;
+            if (plugin.CoopPastDuelClaimsDeath(__instance)) return false;
             // **全灭放行**：四个连上的槽位全都倒着的时候，合作倒地已经没法继续了（没有人能来救），
             // 这一刻不再拦截，交还给游戏自己那条全灭流程 —— 原版结算页就是在那条流程里出现的
             // （`DoGameOver` → `AmmonomiconDeathPageController`）。日常只要有一个人站着，
@@ -404,7 +405,7 @@ namespace EtgMultiplayer
         // 那是游戏自己的入口，`OpenAmmonomicon(isDeath: true, isVictory: false)` 那一步由它负责，
         // 我们不复制它的内部顺序。任何异常都必须吞掉并记数——这条路径挂在玩家的死亡链上，
         // 让异常冒出去会把游戏自己的死亡流程打断。
-        private void RequestVictorySettlement()
+        private void RequestVictorySettlement(byte reason = 2)
         {
             if (victorySettlementRequested || settlementPending || settlementFinalized) return;
             victorySettlementRequested = true;
@@ -412,7 +413,7 @@ namespace EtgMultiplayer
             settlementPanelRetired = false;
             settlementVisible = true;
             panelOpen = false;
-            deathSummaryOpenReport = "custom-victory";
+            deathSummaryOpenReport = reason == 3 ? "custom-coop-past-duel" : "custom-victory";
             CaptureSettlementPortraits();
             CaptureRuntimeWeaponIcons();
             try
@@ -420,7 +421,7 @@ namespace EtgMultiplayer
                 FreezeLocalRunControls();
                 GameManager gm = GameManager.Instance;
                 if (gm != null) gm.PauseRaw(true);
-                if (!IsClient) BeginSettlement(2);
+                if (!IsClient) BeginSettlement(reason);
                 else
                 {
                     // 客户端先抑制原生胜利页，等待主机广播同一份通关结算表；期间仍发送
@@ -428,7 +429,9 @@ namespace EtgMultiplayer
                     settlementPending = true;
                     LogBoth("Victory page intercepted on client; waiting for host settlement.");
                 }
-                LogBoth("Normal victory entered custom multiplayer settlement.");
+                LogBoth(reason == 3
+                    ? "CoopPast duel entered custom multiplayer settlement (reason=3)."
+                    : "Normal victory entered custom multiplayer settlement.");
             }
             catch (Exception e)
             {
