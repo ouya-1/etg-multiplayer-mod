@@ -201,7 +201,7 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
 | `renderer.enabled` | 1 | 1 |
 | `SortingOrder` | 0 | 0 |
 | `SortingLayerID` | -1981987969 | -1981987969 |
-| 两端异常 | 无 | 无（前一窗的 `markInaccessible` NRE 与 SteamAPI 二次初始化都不再出现） |
+| 两端异常 | 无 | 未逐条核。这个格子当时被我当成「两处 teardown 修复都生效」的证据，后来 DemonWall 那处被证伪（见撤回一节）；SteamAPI 那一处也**没有**在本窗或其他窗里专门核过，不能算已证 |
 
 `y-z` 的少数非众数值（A 2×6.250 + 2×6.500，B 5×6.375）与同行的 `bminY` 一起对得上同一条
 `z = y + 2·min.y − height` 公式（A 66/66、B 51/58 逐行成立；B 的 7 行是采样跨了精灵换帧，
