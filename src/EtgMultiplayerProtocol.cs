@@ -597,7 +597,8 @@ namespace EtgMultiplayer
         // 150: #318 新增独立 0xD5 Treadnaught 原生排气与飞舱盖/pop 事实，不改已有通道。
         // 151: #318 蛇王死亡材质描述新增幻影类型及其渐变、对比度和淡出参数。
         // 152: #639 新增独立 0xD7 玩家着火跨阈值红径向爆点事件，不改已有通道。
-        public const byte Revision = 152;
+        // 153: #640/#647 新增独立 0xD8 玩家道具一次性 poof（翻滚起止 / 潜入与解除）。
+        public const byte Revision = 153;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

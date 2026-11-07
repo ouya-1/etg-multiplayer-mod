@@ -56,7 +56,8 @@ namespace EtgMultiplayer
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
-        public const string PluginVersion = "0.152.0";
+        // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
+        public const string PluginVersion = "0.153.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1432,6 +1433,9 @@ namespace EtgMultiplayer
                 // #639：玩家火烧满时原生那一次 12 粒红径向爆点（本机 PlayerController.LateUpdate 作用域）。
                 try { InstallPlayerBurnBurstHooks(h); }
                 catch (Exception e) { LogBoth("Player burn burst hooks failed: " + e); }
+                // #640/#647：玩家道具的一次性 poof（Blink 翻滚起止、SmokeBomb 潜入/解除）。
+                try { InstallPlayerItemPoofHooks(h); }
+                catch (Exception e) { LogBoth("Player item poof hooks failed: " + e); }
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
                 try { InstallMagnificenceHooks(h); }
                 catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
@@ -1808,6 +1812,7 @@ namespace EtgMultiplayer
             TickPlayerShots(dt);
             TickPlayerImpactAudio(dt);
             TickPlayerBurnBurst();
+            TickPlayerItemPoof();
             TickCatalogRequests(dt);
             ProfileCombatMark(CombatProfilePart.PlayerShots);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -6433,6 +6438,8 @@ namespace EtgMultiplayer
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
             // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
             else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
+            // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
+            else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
@@ -6703,6 +6710,8 @@ namespace EtgMultiplayer
                     return PlayerImpactAudioWire.Validate(data, ProtocolRevision);
                 case PlayerBurnBurstWire.Message:
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
+                case PlayerItemPoofWire.Message:
+                    return PlayerItemPoofWire.Validate(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
                     return ProjectileReflectionTransportWire.Validate(data);
                 case TreadnaughtPresentationWire.Message:

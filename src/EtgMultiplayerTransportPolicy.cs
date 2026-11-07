@@ -368,6 +368,9 @@ namespace EtgMultiplayer
             // #639：玩家着火跨阈值的一次性红径向爆点。State/UnreliableNoDelay —— 与 0xC9 同例：
             // 它是玩家自己拥有的画面事件，没有周期重发能修丢包，也不是可重放的事务。
             Row(0xD7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerBurnBurstWire.Message"),
+            // #640/#647：玩家道具的一次性 poof。Event/ReliableNoNagle —— 与 0xD1 同例：一次性表现事件，
+            // 没有周期重发能修丢包，也不是可替换状态。
+            Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message"),
             Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),
