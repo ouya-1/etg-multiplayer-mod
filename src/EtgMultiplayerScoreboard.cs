@@ -1111,7 +1111,7 @@ namespace EtgMultiplayer
 
         private void HandleSettlement(byte[] packet)
         {
-            if (!IsClient || packet[7] < 1 || packet[7] > 2 || (packet[12] & ~15) != 0) return;
+            if (!IsClient || packet[7] < 1 || packet[7] > 3 || (packet[12] & ~15) != 0) return;
             if (packet[SettlementProtocolOffset] != ProtocolRevision)
             {
                 settlementProtocolRejected++;

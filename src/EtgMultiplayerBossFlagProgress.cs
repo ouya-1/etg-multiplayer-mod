@@ -27,7 +27,8 @@ namespace EtgMultiplayer
             GungeonFlags.SHERPA_SUPERBOSSRUSH_COMPLETE, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH,
             GungeonFlags.BOSSKILLED_ROGUE_PAST, GungeonFlags.BOSSKILLED_CONVICT_PAST,
             GungeonFlags.BOSSKILLED_SOLDIER_PAST, GungeonFlags.BOSSKILLED_GUIDE_PAST,
-            GungeonFlags.BOSSKILLED_ROBOT_PAST, GungeonFlags.BOSSKILLED_BULLET_PAST
+            GungeonFlags.BOSSKILLED_ROBOT_PAST, GungeonFlags.BOSSKILLED_BULLET_PAST,
+            GungeonFlags.COOP_PAST_REACHED, GungeonFlags.ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK
         };
 
         private sealed class BossFlagProgressRecipient

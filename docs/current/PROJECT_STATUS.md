@@ -1,15 +1,15 @@
 # 当前项目状态
 
-更新：2026-11-07（#690/PR697，232、2/4）。整体未完；只B归属，不实机/写档/部署/合并/推main。父PR694→692→689→686→683→674→670→663→644不代验收，[父范围](issue614-past-scene-candidate-20261107.md)。
+更新：2026-11-07（#699到达两旗，233、1/4，离线已过待PR）。整体未完；只B归属，不实机/写档/部署/合并/推main。必要PR697内容链与PR657决斗候选不代验收。
 
 ## 当前检查点与发行
 
-- 主树/远端`fb92a9be`；候选正常merge自有PR694，保707围巾/踢声/身体缓存，Bullet232已交。旧失败保留。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
+- 主树/远端`fb92a9be`；候选正常承接PR697与PR657，保main707围巾/踢声/身体缓存。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
 - [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
-- 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
-- 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
+- 会话/传输、大厅/角色、探索、战斗奖励、交互、救援、重连/楼层检查点及HUD/结算已有实现，不等全量终验。
+- 默认`LegacyP2P`，Sockets显式选择。主机仅楼层边界续局，非任意崩溃还原；Boss身体快照不代附属特效/材质/镜头/换体/特殊路线验收。
 - 普通个人装备按同类约25%降档、60%同档、15%升档抽取，边界合并，按token/席位缓存；仍可能重复或回退，使用主机物品库/解锁状态，不是各客机独立解锁池。Master Round等另行处理。
-- 救援持续3秒、范围2.5；死亡状态重连不免费复活。经济采用共享收入与个人支出的设计，普通商店/钱包有本地边界，不能把所有不同步都当作缺陷。
+- 救援3秒/2.5范围，重连不免费复活；共享收入、个人支出，普通商店/钱包有本地边界。
 
 ## 当前优先项
 
@@ -20,6 +20,7 @@
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10关闭（用户确认）**。九项迁移15–109ms，0xD4配39/39、max78ms。#213无形态控制器，EnemyForm仅六具名控制器、末尾false无通配；新变形actor有保护位 | 仅本票清单，不代全战斗；碎片#370，其余#13/#14。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面 **3/6（本轮 +1）**。第2项 `dragun-spawnbones-debris`：`native-318-audit-20261030-155849` 主机 `bones totalSent=15`、客机 `recv=15 replay=15 bonesMissing=0`。第1项 `g2-direct-audio`：`src/EtgMultiplayerDragunThunderAudio.cs` 复用 site 3，原生窗两端 `TickCount` 相差 31 ms、客机恰好 1 次。第3项 `room-customAmbient`：`Angle` 写回客机本端 `runtimePrototypeData`，原生窗 `roomAmbient=191` | 剩余第4项 `boss-healthbar-jammed` 原生无对应物、第5项 `jammed-replica-body-parts` 覆盖有限、第6项 treadnaught exhaust BLOCKED。不能再加 site：`ValidEvent` 把 `Site>4` 当枪 tenure。[六项盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
 | [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641两批12候选整合为220/0.220.0，未合并/部署，不据离线新增验收；原五PR和644/645保持open | 本轮未重跑整合树，原生/像素/四人负载未验；[首批记录](issue332-five-candidate-integration-20261107.md)。旧sync_audit缺依赖、#256 FAIL与[#413](issue413-offline-suites-broken-20261105.md)边界保留 |
+| [#625](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/625) | **2/3**；PR657决斗215/FB与PR659拳击216/F9各有离线和392源编译，均open | 原生未验，[决斗](issue625-cooppast-duel.md)，整合另行 |
 
 上表按各票自身状态，精简不新增验收。#21/#389暂缓；#368有限收口不含#182/#194。#194为1/2，0xC6原生窗sent40/rx24，父票移交不是覆盖声明。#182为2/2关闭，两端LateUpdate独立确认；粒子散布约2.7倍、80.6%残差未归因，未见可见画错，保UNCOVERED。
 
@@ -31,7 +32,7 @@
 - #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
 - #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
 - #661/PR663本人1100原2/4保。#665/PR670两旗2/4、221双43/0/五负控/IL18/0保，[范围](issue665-super-rush-flags-20261107.md)。#671/PR674直接10meta实际stacked draft2/4：223双61/0、七负控/full397；原IL28/1误认Br保留，新Ret补证1/0只读，不代原生，[范围](issue671-super-rush-meta-20261107.md)。
-- 前五Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)。#690/PR697 Bullet232两账2/4，新双38/0/九负控/IL21，旧r1scene38/1保，[范围](issue690-bullet-past-progress-20261107.md)，原两参本人session/无50。原生/保存须备份验证，未WINDOW；TEMP拒删不绕。
+- 六Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)、[Bullet#690/PR697](issue690-bullet-past-progress-20261107.md)。Bullet232新双38/0、旧r1scene38/1保。[#699两旗](issue699-cultist-arrival-progress-20261107.md)1/4，双32/0、IL19/full404，待PR；旧编辑重叠保，不推完成。保存须备份验证；未WINDOW，拒删不绕。
 
 ## 整体仍需验收
 

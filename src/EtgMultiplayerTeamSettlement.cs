@@ -38,7 +38,8 @@ namespace EtgMultiplayer
             if (view == null) return;
             float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
             Vector2 o = new Vector2((Screen.width - 1280f * s) / 2f, (Screen.height - 720f * s) / 2f);
-            bool victory = settlementReason == 2 || victorySettlementRequested;
+            bool coopPastDuel = settlementReason == 3;
+            bool victory = !coopPastDuel && (settlementReason == 2 || victorySettlementRequested);
             Color before = GUI.color;
 
             // 整屏底：暗紫竖向渐变；顶栏与底栏各压一道黄铜线。
@@ -54,9 +55,14 @@ namespace EtgMultiplayer
 
             // 标题：胜利亮黄铜、其余奶白；左侧语义色竖条（胜利黄铜 / 结束红）。
             UiTheme.Fill(SettlementRect(o, s, 36, 30, 6, 58), victory ? UiTheme.BrassBright : UiTheme.Crimson);
-            UiTheme.ShadowedLabel(SettlementRect(o, s, 56, 24, 620, 46), victory ? "地牢已破" : "本局结束",
+            UiTheme.ShadowedLabel(SettlementRect(o, s, 56, 24, 620, 46),
+                coopPastDuel ? "邪教徒决斗结束" : victory ? "地牢已破" : "本局结束",
                 SettlementPx(34, s), victory ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleLeft, true, s);
-            UiTheme.Label(SettlementRect(o, s, 58, 70, 620, 22), "ENTER THE GUNGEON  ·  四人联机结算",
+            string subtitle = coopPastDuel
+                ? (coopPastDuelWinner >= 0
+                    ? "冠军 P" + (coopPastDuelWinner + 1) : "无冠军")
+                : "ENTER THE GUNGEON  ·  四人联机结算";
+            UiTheme.Label(SettlementRect(o, s, 58, 70, 620, 22), subtitle,
                 SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleLeft, false);
 
             DrawSettlementSummary(SettlementRect(o, s, 790, 26, 140, 62), "团队伤害", view.summaryDamage, s);

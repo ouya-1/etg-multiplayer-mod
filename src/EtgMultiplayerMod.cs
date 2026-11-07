@@ -59,7 +59,7 @@ namespace EtgMultiplayer
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
         // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
         // 0.155.0 = **未部署**：#643 玩家围巾（ID 436）持续网格独立 0xDB 通道。
-        public const string PluginVersion = "0.232.0";
+        public const string PluginVersion = "0.233.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1526,8 +1526,12 @@ namespace EtgMultiplayer
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
                 h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
+                try { InstallCoopPastDuelHooks(h); }
+                catch (Exception e) { LogBoth("CoopPast duel hooks failed: " + e); }
                 try { InstallGuideReplayHooks(h); }
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallConvictReplayHooks(h); }
@@ -1931,6 +1935,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickCoopPastDuel();
             TickRemoteTargets(dt);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
@@ -5107,6 +5112,7 @@ namespace EtgMultiplayer
         }
         private void ClearEnemies()
         {
+            ClearCoopPastDuel();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
@@ -6550,6 +6556,7 @@ namespace EtgMultiplayer
             else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); }
             else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
             else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
+            else if (type == CoopPastDuelWire.Message) HandleCoopPastDuel(data);
             else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); }
             else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); }
             else if (type == MsgCorpseKick) { if (hosting) HandleCorpseKick(data); }
@@ -6728,6 +6735,8 @@ namespace EtgMultiplayer
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:
                     return IsCompletePlayerShotPacket(data, true);
+                case CoopPastDuelWire.Message:
+                    return CoopPastDuelWire.IsComplete(data, ProtocolRevision);
                 case MsgPlayerMeshEnds:
                     return data.Length >= 8 && data[6] > 0 && data[6] <= 240 && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * 4;
