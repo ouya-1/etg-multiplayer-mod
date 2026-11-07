@@ -40,11 +40,21 @@ public sealed partial class RealPlayProbe
     private int demonWallStateDumpFrame = -1000;
     private struct DemonWallSnapshot
     {
-        public int index; public string name; public float height; public float posY;
+        public int index; public string name; public float height; public float posY; public float z;
         public int order; public bool rendererOn; public float laserH; public float laserD; public bool height7;
+        // 「可见层序正确」不能只看 SortingOrder：原生深度是 `transform.position.z = y(+trimmed) - HeightOffGround`
+        // （`decompiled/tk2dBaseSprite.cs:992-1024`），客机复制的 `z` 由网络插值写 transform 后再由
+        // `ApplyEnemyVisibility → UpdateZDepth()` 重算。两端 `y-z` 若不等，说明输入不同。
+        public bool trimmed; public int sortingLayer; public float scaleY; public int spriteId;
+        public bool perp; public float boundsMinY; public string parentName;
     }
     private readonly Dictionary<int, DemonWallSnapshot> demonWallSniperSeen = new Dictionary<int, DemonWallSnapshot>();
     private const int DemonWallStateDumpFrames = 300;
+    // 「持续保持」这条判据不能用只印变化的行来证：读数一旦稳定就只剩首行。
+    // 每 120 帧无条件印一行持续读数（两端各约 2 秒一条），窗口内密度足够、也不至于刷屏。
+    private const int DemonWallSustainFrames = 120;
+    private int demonWallSustainFrame = -1000;
+    private int demonWallSustainRows;
     private string demonWallBossRow = "-";
     private string demonWallReplicaRow = "-";
 
@@ -65,6 +75,7 @@ public sealed partial class RealPlayProbe
 
     private void DemonWallRow(string kind, string payload)
     {
+        if (kind == "sustain") demonWallSustainRows++;
         demonWallSniperRows++;
         BossFixtureLogBoth("DWROW|" + role + "|" + Time.frameCount + "|" + kind + "|" + payload);
     }
@@ -208,18 +219,20 @@ public sealed partial class RealPlayProbe
         }
         if (snipers.Count == 0) return;
 
+        bool sustain = Time.frameCount - demonWallSustainFrame >= DemonWallSustainFrames;
+        if (sustain) demonWallSustainFrame = Time.frameCount;
         string summary = "";
         for (int i = 0; i < snipers.Count; i++)
         {
             AIActor sniper = snipers[i];
             if (sniper == null) continue;
             string name = sniper.transform == null ? "-" : sniper.transform.name;
-            float height = -1f, posY = 0f;
+            float height = -1f, posY = 0f, z = 0f;
             int sortOrder = -99999;
             bool rendererOn = false;
             try { if (sniper.sprite != null) { height = sniper.sprite.HeightOffGround; rendererOn = sniper.sprite.renderer != null && sniper.sprite.renderer.enabled; } }
             catch (Exception) { }
-            try { if (sniper.transform != null) posY = sniper.transform.position.y; } catch (Exception) { }
+            try { if (sniper.transform != null) { posY = sniper.transform.position.y; z = sniper.transform.position.z; } } catch (Exception) { }
             try { if (sniper.sprite != null) sortOrder = sniper.sprite.SortingOrder; } catch (Exception) { }
 
             float laserHeight = -1f, laserDistance = -1f;
@@ -243,20 +256,52 @@ public sealed partial class RealPlayProbe
             }
             // 只在变化时打印：主机 1250+ 行同样的读数对判读没帮助（窗口 dw-native-2 就是这样）。
             bool height7 = Mathf.Abs(height - 7f) <= 0.01f;
+            bool trimmed = false; int sortingLayer = -99999; float scaleY = 0f; int spriteId = -1;
+            bool perp = false; float boundsMinY = 0f; string parentName = "-";
+            try
+            {
+                if (sniper.sprite != null)
+                {
+                    trimmed = sniper.sprite.depthUsesTrimmedBounds;
+                    sortingLayer = sniper.sprite.renderer != null ? sniper.sprite.renderer.sortingLayerID : -99999;
+                    scaleY = sniper.sprite.transform.lossyScale.y;
+                    spriteId = sniper.sprite.spriteId;
+                    perp = sniper.sprite.IsPerpendicular;
+                    // `UpdateZDepth` 的 trimmed 分支在垂直方向时把 bounds.min.y 加两次（`tk2dBaseSprite.cs:1012-1020`），
+                    // 只有记下 min.y 才能把两端的 z 差值拆成「高度差」还是「trimmed/垂直标志差」。
+                    boundsMinY = sniper.sprite.GetBounds().min.y;
+                    parentName = sniper.transform != null && sniper.transform.parent != null
+                        ? sniper.transform.parent.name : "-";
+                }
+            }
+            catch (Exception) { }
             DemonWallSnapshot snap = new DemonWallSnapshot();
-            snap.index = i; snap.name = name; snap.height = height; snap.posY = posY;
+            snap.index = i; snap.name = name; snap.height = height; snap.posY = posY; snap.z = z;
             snap.order = sortOrder; snap.rendererOn = rendererOn;
             snap.laserH = laserHeight; snap.laserD = laserDistance; snap.height7 = height7;
+            snap.trimmed = trimmed; snap.sortingLayer = sortingLayer; snap.scaleY = scaleY; snap.spriteId = spriteId;
+            snap.perp = perp; snap.boundsMinY = boundsMinY; snap.parentName = parentName;
             DemonWallSnapshot previous;
             bool changed = !demonWallSniperSeen.TryGetValue(i, out previous) || previous.height7 != height7
                 || Mathf.Abs(previous.height - height) > 0.001f || previous.order != sortOrder
                 || previous.rendererOn != rendererOn || Mathf.Abs(previous.laserH - laserHeight) > 0.001f;
             demonWallSniperSeen[i] = snap;
-            if (changed)
-                DemonWallRow("sniper", "role=" + role + " i=" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            if (changed || sustain)
+                DemonWallRow(sustain && !changed ? "sustain" : "sniper",
+                    "role=" + role + " i=" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     + " name=" + name
+                    + " frame=" + Time.frameCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     + " height=" + DemonWallNum(height)
                     + " y=" + DemonWallNum(posY)
+                    + " z=" + DemonWallNum(z)
+                    + " yz=" + DemonWallNum(posY - z)
+                    + " trimmed=" + (trimmed ? "1" : "0")
+                    + " perp=" + (perp ? "1" : "0")
+                    + " bminY=" + DemonWallNum(boundsMinY)
+                    + " parent=" + parentName
+                    + " layer=" + sortingLayer.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + " scaleY=" + DemonWallNum(scaleY)
+                    + " sid=" + spriteId.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     + " order=" + sortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     + " renderer=" + (rendererOn ? "1" : "0")
                     + " laserH=" + DemonWallNum(laserHeight)
@@ -310,6 +355,7 @@ public sealed partial class RealPlayProbe
             + " heightRows=" + demonWallHeightRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " layerRows=" + demonWallLayerRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " laserRows=" + demonWallLaserRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " sustainRows=" + demonWallSustainRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " bossRow=" + demonWallBossRow);
         DemonWallSniperObservation.N1 = "observed(room=" + (room == null ? "-" : room.GetRoomName()) + ")";
         DemonWallSniperObservation.N2 = demonWallModifierSeen

@@ -2869,6 +2869,14 @@ namespace EtgMultiplayer
             EnemyState st = new EnemyState();
             st.actor = go.GetComponent<AIActor>();
             if (st.actor == null) st.actor = go.GetComponentInChildren<AIActor>(true);
+            // #612：`AIActor.Start()` 在 `forceUsesTrimmedBounds`（默认 true，`AIActor.cs:220`）下把
+            // `sprite.depthUsesTrimmedBounds` 置 true（`:976-980`）。复制体关掉了 AIActor，这个副作用不会发生，
+            // 于是 `UpdateZDepth` 走非 trimmed 分支：实测挑战墙狙击手两端 `HeightOffGround` 都是 7.000、
+            // `IsPerpendicular` 都是 1，但 A 端 `y-z=6.750`（=7−2×0.125 的 bounds.min.y）、B 端 `y-z=7.000`。
+            // 补这一位不改任何其它字段：非 trimmed 的 prefab 拿到 true 也只是把 `GetBounds().min.y` 计入，
+            // 而这正是主机那一具的算法。
+            if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != null)
+                st.actor.sprite.depthUsesTrimmedBounds = true;
             st.bodyHeight = st.actor.sprite != null ? st.actor.sprite.HeightOffGround : 0f;
             st.guid = guid;
             st.floor = myFloor;

@@ -25,9 +25,20 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaStatueDestroyTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(DraGunController), "BlockPitTiles"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDragunPitPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(DemonWallController), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDemonWallDestroyPrefix"));
             foreach (string method in new string[] { "ForceDeath", "HandleRewards" })
                 harmony.Patch(AccessTools.Method(typeof(AIActor), method),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDeathAuthorityPrefix"));
+        }
+
+        public static bool ReplicaDemonWallDestroyPrefix(DemonWallController __instance)
+        {
+            // `DemonWallController.OnDestroy` 会先 `RestrictMotion`/`ModifyCamera` 再 `MarkInaccessible`，
+            // 而后者解引用 `m_room`（`decompiled/DemonWallController.cs:246`）——`m_room` 只在 `Start()` 里赋值
+            // （`:47`）。挑战墙里那两具狙击手是复制体的子对象，复制体不跑 `Start`，所以 teardown 时必抛 NRE
+            // （窗口 b612dw-native-3/4 的 B 端实测）。原生那一具由原生生成路径跑过 `Start`，不受影响。
+            return !IsNetworkEnemyReplica(__instance);
         }
 
         public static bool ReplicaDeathAuthorityPrefix(AIActor __instance)

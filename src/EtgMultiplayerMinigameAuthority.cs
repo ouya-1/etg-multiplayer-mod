@@ -789,21 +789,24 @@ namespace EtgMultiplayer
 
         private void LockMinigameLocalPlayer()
         {
-            GameManager gameManager = GameManager.Instance;
+            // `GameManager.Instance` 在 manager 已被销毁时会**新建**一个临时 GameManager（`GameManager.cs:359-368`），
+            // 其 Awake 会二次初始化 Steam 平台接口 —— 实测 teardown 时 `ClearMinigameAuthority` 走到这里，
+            // 两端各抛 `Tried to Initialize the SteamAPI twice in one session!`。用全仓既有的 HasInstance 口径。
+            GameManager gameManager = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gameManager == null ? null : gameManager.PrimaryPlayer;
             if (player != null) player.SetInputOverride(MinigameInput);
         }
 
         private void UnlockMinigameLocalPlayer()
         {
-            GameManager gameManager = GameManager.Instance;
+            GameManager gameManager = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gameManager == null ? null : gameManager.PrimaryPlayer;
             if (player != null) player.ClearInputOverride(MinigameInput);
         }
 
         private void UnlockMinigamePlayers()
         {
-            GameManager gameManager = GameManager.Instance;
+            GameManager gameManager = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController[] players = gameManager == null ? null : gameManager.AllPlayers;
             if (players == null) return;
             for (int index = 0; index < players.Length; index++)

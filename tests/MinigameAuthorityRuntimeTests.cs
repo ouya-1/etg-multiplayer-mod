@@ -319,6 +319,8 @@ public class ActionState
 public class GameManager : Component
 {
     public static GameManager Instance = new GameManager();
+    // 与原生 `GameManager.cs:373` 同名同语义：实例存在才算有 manager。
+    public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
     public PlayerController[] AllPlayers = new PlayerController[0];
 }

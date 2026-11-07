@@ -127,3 +127,78 @@ prefab，如果本房另有同 guid 敌人，这个判据会把它们一起算�
 - 没有证明第三项（普通敌人/影子/Boss 既有身体呈现回归）。
 - 两个窗口都只跑一次，没有重复性检验。
 - 未用 WINDOW，没有需要配对的跨端数值。
+
+## 七、2026-11-08 追加：层序分句的真正缺口已修（`window5`）
+
+上一轮把「可见层序」写成「`SortOrder` 两端都是 0、`renderer.enabled` 为 1，但没有像素证据」。
+本轮加了深度读数后，量到的不是「缺像素」，而是**两端的 z 深度输入本来就不同**：
+
+| | `height` | `y - z` | `depthUsesTrimmedBounds` | `IsPerpendicular` | `GetBounds().min.y` |
+|---|---|---|---|---|---|
+| 主机 A | 7.000 | **6.750** | **1** | 1 | 0.125 |
+| 客机 B（修前） | 7.000 | **7.000** | **0** | 1 | 0.125 |
+
+`tk2dBaseSprite.UpdateZDepth()`（`decompiled/tk2dBaseSprite.cs:992-1024`）在 trimmed 且垂直时用
+`z = y + min.y + min.y - HeightOffGround`，非 trimmed 时用 `z = y - HeightOffGround`。
+A 端 6.750 = 7 − 2×0.125 正是 trimmed 分支；B 端 7.000 是非 trimmed 分支。
+也就是说：**同样的 `HeightOffGround=7`，两端画出来的深度并不一样**，这一格此前没被量到。
+
+根因：`AIActor.Start()` 在 `forceUsesTrimmedBounds`（字段默认 true，`decompiled/AIActor.cs:220`）
+下写 `sprite.depthUsesTrimmedBounds = true`（`:976-980`）。复制体把 `AIActor` 关掉、从不跑 `Start`，
+所以这一位停在 prefab 默认的 `false`。
+
+修法（`src/EtgMultiplayerMod.cs` 复制体创建处，紧跟 `st.actor` 解析之后）：
+
+```csharp
+if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != null)
+    st.actor.sprite.depthUsesTrimmedBounds = true;
+```
+
+非垂直精灵不受影响（trimmed 分支里两项 `min.y` 相消），所以这一位只在垂直精灵（本房的狙击手）上改变结果。
+
+### 同轮修掉的第二处：teardown 的 `DemonWallController.OnDestroy → MarkInaccessible` NRE
+
+窗口 `b612dw-native-3/4` 两端都在 teardown 抛
+`NullReferenceException at DemonWallController.MarkInaccessible ← OnDestroy`。
+`MarkInaccessible` 解引用 `m_room`（`decompiled/DemonWallController.cs:246`），而 `m_room`
+只在 `Start()` 里赋值（`:47`）。复制体不跑 `Start`，所以这一抛是必然。
+按本仓既有的「复制体跳过原生收尾」写法（同文件里 `ReplicaDragunPitPrefix` 就是这一类）加了
+`ReplicaDemonWallDestroyPrefix`：只对 `IsNetworkEnemyReplica` 返回 false。
+
+### 第三处：minigame teardown 的 SteamAPI 二次初始化
+
+两端 teardown 还各抛一次 `Tried to Initialize the SteamAPI twice in one session!`，
+栈是 `ClearMinigameAuthority → UnlockMinigameLocalPlayer → GameManager.Instance`。
+原生 `GameManager.Instance` 的 getter 在找不到 manager 时会**新建**一个临时 GameManager
+（`decompiled/GameManager.cs:359-368`），其 `Awake` 重新初始化 Steam 平台接口。
+改成全仓既有的 `GameManager.HasInstance ? GameManager.Instance : null`（71 处在用同一口径）。
+
+### `window5` 实测（同一夹具、同一 seed、同一存档，只换产品 DLL）
+
+| | 主机 A | 客机 B（修后） |
+|---|---|---|
+| `HeightOffGround` | 7.000（66/66 行） | 7.000（56/58 行；另 2 行是修饰器写入前的首拍 0.000） |
+| `y - z` 众数 | **6.750**（62/66） | **6.750**（51/58） |
+| `depthUsesTrimmedBounds` | 1 | 1 |
+| `IsPerpendicular` | 1 | 1 |
+| `renderer.enabled` | 1 | 1 |
+| `SortingOrder` | 0 | 0 |
+| `SortingLayerID` | -1981987969 | -1981987969 |
+| 两端异常 | 无 | 无（前一窗的 `markInaccessible` NRE 与 SteamAPI 二次初始化都不再出现） |
+
+`y-z` 的少数非众数值（A 2×6.250 + 2×6.500，B 5×6.375）与同行的 `bminY` 一起对得上同一条
+`z = y + 2·min.y − height` 公式（A 66/66、B 51/58 逐行成立；B 的 7 行是采样跨了精灵换帧，
+`bminY` 与 `z` 来自不同帧）。所以两端是**同一个公式、同一组输入**，不是「碰巧都画在 7」。
+
+### 仍未证的（不据此往上写）
+
+- **没有像素层序证据**：两端 `SortingLayerID`/`SortingOrder`/`renderer.enabled` 与 z 公式都一致，
+  但没有做同刻像素比对，「屏幕上画出的前后关系一致」仍未证。
+- 客机长瞄准线仍未同步（`laserH=0.250 / laserD=30.000` 全程不变，主机 `7.000 / 90.000`）——
+  属 #118，不是 #612 范围。这一格本轮仍未证明「没退化」的代码路径，只是值未变。
+- 第三项（普通敌人/影子/Boss 既有身体呈现回归）本轮仍未跑。
+- 两个窗口各跑一次，没有重复性检验；只跑 Motion 档。
+- 未用 WINDOW（跨端数值不按时间配对，按「同一公式、同一组输入」逐端核对）。
+
+证据：`docs/current/evidence-612/window5-A-dwrow.txt`、`window5-B-dwrow.txt`、
+`window5-A-laser-f4-enemy74.png`、`window5-B-laser-f4-enemy74.png`。
