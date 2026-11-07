@@ -138,7 +138,11 @@ public sealed partial class RealPlayProbe
         if (PilotSkipHarmony != null) return;
         try
         {
-            BraveInput input = BraveInput.GetInstanceForPlayer(0);
+            // 必须取和 `GenericIntroDoer.cs:204` 同一个实例：
+            // 它读 `BraveInput.PrimaryPlayerInstance.MenuInteractPressed`，
+            // 而那个 getter（BraveInput.cs:163-178）按 `PrimaryPlayer.PlayerIDX` 取，
+            // 不一定是 0。取错对象的话补丁打上了也不会被读到，w4 就是这样没生效。
+            BraveInput input = BraveInput.PrimaryPlayerInstance;
             if (input == null || input.ActiveActions == null) return;
             PilotSkipControl = input.ActiveActions.InteractAction;
             PilotSkipHarmony = new Harmony("com.local.etg.multiplayer.pilot108.introskip");
