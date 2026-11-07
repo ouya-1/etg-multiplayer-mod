@@ -67,3 +67,45 @@ Harness.cs(129,13): error CS0103: 名称"ClearCoopGunHideKey"不存在
 
 - 诊断目录 `build/revdiag1` 与两套测试产生的空目录已在确认无活跃进程后删除。
 - 本轮**产品源码一行未改**。
+
+---
+
+## 六、2026-11-07 补记：另外两套切片套件的同类失效
+
+跑 #332 五候选整合的离线回归时又碰到两套，原因同族（产品演进后切片缺依赖）。
+
+### 6.1 `test_companion_admission.ps1` —— **已修好**
+
+2026-11-03 的 `283c65e0`（refs #412 #94）往 `HandleEnemyRemove` 里加了
+`st.lastPacket` / `st.net` / `st.actor.transform.position`（让客机拿到尸体最后一帧位置），
+但没同步 `tests/NativeCompanionAdmissionTests.cs` 的 stub。脚本自那以后编译失败：
+
+```
+inputs\Wiring.generated.cs(23,27): error CS1061: 'EnemyState' does not contain 'lastPacket'
+inputs\Wiring.generated.cs(25,36): error CS1061: 'AIActor' does not contain 'transform'
+inputs\Wiring.generated.cs(25,60): error CS1061: 'EnemyState' does not contain 'net'
+```
+
+这次补了 stub（`EnemyState.lastPacket` / `Vector3 net`、`AIActor.transform`、`Vector3.x/y/z`），
+复跑 **310 checks / 0 failures**，与 2026-10-13 的历史记录一致。**这一套已恢复。**
+
+### 6.2 `test_s2_integration.ps1` —— **仍失效，无输出**
+
+它的表现是 **exit=1 且零 stdout/零 stderr**。原因不是「没抛异常」，而是脚本的
+`trap` 里最后一行是 `exit 1`（`tests/test_s2_integration.ps1:895`），
+`exit` 直接终止整个 pwsh 进程，`Write-Host` 打的诊断全被吞掉。
+本轮临时插了一行写盘才拿到真实原因：
+
+```
+inputs\src-ProductMethods.cs(245,13): error CS0103: 名称"TickGoopBaselineCut"不存在
+inputs\src-ProductMethods.cs(273,64): error CS0103: 名称"GoopTransferFloor"不存在
+inputs\src-ProductMethods.cs(415,17): error CS0103: 名称"goopCutStage"不存在
+inputs\src-ProductMethods.cs(415,51): error CS0103: 名称"AbandonGoopBaselineCut"不存在
+```
+
+`TickGoopBaselineCut` 由 `8cb9e742`（2026-10-21，refs #256）引入，
+而 `test_s2_integration.ps1` 最后一次改动是 2026-10-14（`a22fceab`）——
+**这套脚本自 10-21 起就没再编过**。按 §三 的同族结论，同样不在本轮打补丁。
+
+**注意**：它「零输出」这件事本身会误导人把它当成 flaky 或环境问题；
+真正原因是 `exit 1` 吃掉了诊断。以后判断这套脚本时不要以「没有输出」为据。

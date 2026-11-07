@@ -808,9 +808,15 @@ public sealed partial class RealPlayProbe
         RoomHandler room = bossPresentationHighpriestRoom;
         if (room != null)
         {
-            int enemies = room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.All);
+            // 原生清房判据是 `GetActiveEnemiesCount(RoomClear)`——它过滤 `IgnoreForRoomClear`
+            // （`decompiled/Dungeonator/RoomHandler.cs:3967-3977`），而 `All` 把已死但仍在列表里的
+            // Boss 也数进去。窗口 `j89-native-20261106` 三周期全是 `activeEnemiesAfterDeath=1 /
+            // roomClearedFrame=-1`，而 `clearObservedFrame` 正常：那是判据读了未过滤的列表，
+            // 不是房间真没清。共享夹具里早就有同一个修法（`BossFixtureRoomCleared`，
+            // `tests/RealPlayBossPresentationFixture.cs:1295`，注释写明 `All` 会误判），这里直接复用。
+            int enemies = room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear);
             bossPresentationHighpriestActiveEnemiesAfterDeath = enemies;
-            if (bossPresentationHighpriestRoomClearedFrame < 0 && enemies == 0)
+            if (bossPresentationHighpriestRoomClearedFrame < 0 && BossFixtureRoomCleared(room))
             {
                 bossPresentationHighpriestRoomClearedFrame = Time.frameCount;
                 Log("HIGHPRIEST-CLEAR room enemies=0 frame=" + Time.frameCount);
@@ -1742,13 +1748,14 @@ public sealed partial class RealPlayProbe
                 && bossPresentationHighpriestDarkCallRows.Count > 0 && bossPresentationHighpriestHookInstalled,
                 "native darkness calls and lighting values were sampled on the authority",
                 "rows=" + bossPresentationHighpriestDarkRows.Count + " calls=" + bossPresentationHighpriestDarkCallRows.Count);
-            if (bossPresentationHighpriestMergoHealthThresholds.Length == 0)
-            {
-                BossPresentationHighpriestUnobserved("screenVisible",
-                    "Mergo readiness gate advanced across the authored health threshold",
-                    "product:mergo-has-no-health-thresholds");
-            }
-            else
+            // 原生 `BasicAttackBehavior.HealthThresholds` 的默认值就是空数组
+            // （`decompiled/BasicAttackBehavior.cs:84-91`，由 `ShowHealthThresholds` 决定是否在
+            // Inspector 露出），`HighPriestMergoBehavior` 本身没有这个字段。所以「空」是**原生
+            // 不适用**，不是「我们没观测到」。原先这里发 `unobserved` 让整窗变成
+            // `INVALID(incomplete-unobserved)`（窗口 `j89-native2-20261106` 三周期都是这一条），
+            // 而 `tests/analyze_highpriest.py:check_health_gate` 对空阈值是**直接跳过**——
+            // 两处口径互相矛盾。按分析器口径统一：空阈值不发 unobserved，也不发 check。
+            if (bossPresentationHighpriestMergoHealthThresholds.Length > 0)
             {
                 BossPresentationHighpriestCheckOrGate("screenVisible",
                     bossPresentationHighpriestHealthGateDamageCount >= 1

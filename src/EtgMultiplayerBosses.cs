@@ -927,6 +927,10 @@ namespace EtgMultiplayer
                 // 主机的读数就够，像素质感随原生路径自动跟上）。
                 gm.MainCameraController.OverrideZoomScale = running.zoomTarget;
                 gm.MainCameraController.CurrentZoomScale = running.zoomCurrent;
+                // #95 N3：`BOSS-LOOP` 是 1 秒节流，覆盖不了入场那几百毫秒的窗口，于是
+                // 「客机 zoomMax=1 而主机 zoomAtCallback=0.66」分不清是采样粒度还是写回缺口。
+                // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
+                ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
                 int portraitPhase = runningGull ? 12 : 3;
                 if (running.phase == portraitPhase && runningPortrait != null
                     && shownBossPortraits.Add(NetworkRoomKey(running.room)))
@@ -947,6 +951,21 @@ namespace EtgMultiplayer
                 PumpGullIntroVoices();
             }
         }
+
+        // #95 N3：只在写回值变化时记一条（有界 32 条）。不逐帧打——入场期每帧都在写，
+        // 逐帧打会刷屏，而这一条要回答的只是「客机到底把什么值写进了镜头」。
+        private void ReportBossZoomWrite(int id, float target, float current)
+        {
+            if (bossZoomWritten == target && bossZoomWrittenCurrent == current) return;
+            if (bossZoomWrites >= 32) return;
+            bossZoomWritten = target; bossZoomWrittenCurrent = current;
+            bossZoomWrites++;
+            LogBoth("BOSS-ZOOM-WRITE id=" + id + " target=" + target.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " current=" + current.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " now=" + (Time.unscaledTime - bossReceivedAt).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        private float bossZoomWritten = -1f, bossZoomWrittenCurrent = -1f;
+        private int bossZoomWrites;
 
         private void DrawBossIntroActors(BossFrame frame, AIActor actor)
         {
@@ -1143,6 +1162,26 @@ namespace EtgMultiplayer
         //   frames=0            -> 根本没收到 boss 帧（或已过期 3s）
         //   actorNull=frames    -> 帧到了但本地没有对应复制体（enemyStates 缺项）
         //   roomBad>0 roomOk=0  -> 就是那条 room 判据恒假
+        // #95 N3：`CanCreateEnemyDummies()` 关着时，把它的四个否条件分别读出来。
+        // 只读，不改变闸门本身（闸门语义与调用点一律不动）。
+        private string BossGateWhy(PlayerController player)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return "no-gm";
+            if (gm.IsLoadingLevel) return "loading";
+            if (Dungeonator.Dungeon.IsGenerating) return "generating";
+            if (!sessionStarted) return "open-no-session";
+            if (pendingStartSeen) return "pendingStart";
+            if (followLoadTimer >= 0f) return "followLoad";
+            if (gm.IsFoyer) return "foyer";
+            if (gm.Dungeon == null) return "no-dungeon";
+            if (gm.Dungeon.data == null) return "no-data";
+            if (player == null) return "no-player";
+            if (player.IsFalling) return "falling";
+            if (player.CurrentRoom == null) return "no-room";
+            return gm.Dungeon.data.rooms.Contains(player.CurrentRoom) ? "open" : "room-not-in-dungeon";
+        }
+
         private void ReportBossLoop(PlayerController player, BossFrame running, int extantCount)
         {
             float now = Time.unscaledTime;
@@ -1160,6 +1199,13 @@ namespace EtgMultiplayer
                 + " extant=" + extantCount + " running=" + (running != null ? 1 : 0)
                 + " intro=" + (clientBossIntro ? 1 : 0)
                 + " player.Room=" + playerRoom
+                // #95 N3：`extant=0` 有两种成因——帧表当次是空的（没收到/被规则挡掉），
+                // 或者帧到了但 id 在 `enemyStates` 里找不到。只看 extant 分不清，读这两个计数才分得清。
+                + " bossFramesNow=" + bossFrames.Count + " enemyStatesNow=" + enemyStates.Count
+                // #95 N3：闸门恒假时还要分清是哪一条挡的。`CanCreateEnemyDummies` 有四个否条件，
+                // 只看 gateFrames 不知道是哪一个（窗口 `rat95-bossloop-20261106` 就是 gateFrames=1147
+                // 而无法归因）。
+                + " gateWhy=" + BossGateWhy(player)
                 + " framesAge=" + (Time.unscaledTime - bossReceivedAt).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         }
 

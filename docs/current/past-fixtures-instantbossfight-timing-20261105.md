@@ -63,9 +63,9 @@ gun combat gun=… hp=5200.0 distance=14.5 ammo=80
   vulnerable=1 state=Inactive gone=1 shots=0 hits=0 liveShots=0 input=NoInput
 ```
 
-`input=NoInput`、`shots=0`：玩家的输入被 `"past"` 覆盖锁着，夹具的枪根本开不出去。
+`input=NoInput`、`shots=0`：玩家的输入被某个 override 锁着，夹具的枪根本开不出去。
 
-`"past"` 锁的来龙去脉（**这是原版行为，不是夹具或产品的缺陷**）：
+`"past"` 锁的来龙去脉：
 
 ```csharp
 decompiled/PastCameraUtility.cs:19-26
@@ -75,9 +75,18 @@ decompiled/PastCameraUtility.cs:19-26
       ...
       mainCameraController.SetManualControl(true);
   }
-decompiled/PastCameraUtility.cs:8-17
-  UnlockConversation()  → SetManualControl(false)，**不清 `past` 覆盖**
+decompiled/PastCameraUtility.cs:5-17
+  UnlockConversation() → ClearInputOverride("past")（:7）→ SetManualControl(false)
 ```
+
+> **2026-11-06 更正（本条原文写错了）**：本文原先写「`UnlockConversation()` 不清 `past` 覆盖」。
+> 源码 `decompiled/PastCameraUtility.cs:7` 明确是 `ClearInputOverride("past")`，**它会清**。
+> 原文据此推出「整个场景期间都在」，那个推论不成立。
+>
+> 而且 `InstantBossFight` 分支在 `PilotPastController.Start()` 的 `:48` 直接 `yield break`，
+> 走不到 `:80` 的 `SetInputOverride("past")`。所以这一窗里 `input=NoInput` 的**来源未被归因**：
+> 可能在 `GenericIntroDoer` 的 `"BossIntro"` 覆盖（`:572` 设、`:858` 清），也可能另有路径。
+> 「原版过场锁导致打不动」这个结论保留为**未确认的假设**，不是已验证事实。
 
 `PlayerController.SetInputOverride` 是 `m_disableInput.AddOverride(reason)`
 （`decompiled/PlayerController.cs:1154-1157`），即**真的禁用玩家输入**，

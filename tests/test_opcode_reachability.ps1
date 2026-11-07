@@ -715,6 +715,13 @@ function Invoke-TransportPolicyCheck {
         # #193: audited table puts 0xC6 (DynamiteGuy vfx/spark child pose) on the State lane.
         0xC6 = 'State'
         0xD5 = 'State'
+        # #94 (3e40d62c, 2026-11-05) added the 0xD6 BossDialogueWire row but never registered its
+        # delta here, so this gate was red at HEAD before #639. Recorded now as the deliberate
+        # State-lane classification it already was; the row itself is unchanged.
+        0xD6 = 'State'
+        # #639: the player's own one-shot burn-threshold burst is a State-lane visual event
+        # (unreliable, no ACK - same class as 0xC9), not a legacy Event fallback.
+        0xD7 = 'State'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'
