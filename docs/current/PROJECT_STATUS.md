@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-06。当前摘要不代实时Gitea、fetch及本地差异核验。整体目标是**全部玩家可见机制与效果同步**，尚未完成。#564/PR577枪魂全灭单目标与原房重置候选192已交2/3（STATIC/496fake及元数据/编译），未原生/合main/部署；[专题](issue564-team-gunsoul-reset-20261106.md)。
+更新：2026-11-07。本页是#564/PR577候选摘要，不代main或实时票面。整体目标尚未完成。枪魂全灭单目标与原房重置候选192保留2/3（STATIC/496fake及元数据/编译），本轮只补单例族24项矩阵（A9/B11/C4）及两待查，+0验收、未重跑。7个复活相关PR均有实际源码，未原生/合main/部署；[专题](issue564-team-gunsoul-reset-20261106.md)。
 
 ## 当前检查点与发行
 
@@ -19,13 +19,14 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，用户确认关闭**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；#213两具原无形态控制器，适配表仅六类、尾部false，Transmogrify产全新普通AIActor | 仅清单验收，不代全战斗；碎片归#370，公共通道归#13/#14。[#213](issue213-no-form-controller-20261102.md)、[点名](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | **3/6**。第2项bones主发15/客收重放15、missing0；第1项g2音效复用site3，两端TickCount差31ms、客恰好1次；第3项ambient写客本端runtimePrototypeData，原生roomAmbient=191 | 第4项jammed血条原生无物、第5项jammed部件覆盖有限、第6项treadnaught exhaust BLOCKED。Site>4已属枪tenure，不再加site。[盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 票面0/32，子票不代总验收。#91材质实例导致0xBE沉默已修，四类replay转PASS；死亡碰撞判据改为原逐体反转。墙位置457对严格TickCount配对，median0.48/max0.5（预算2.0） | `i91k`仍FAIL：replay-ended、advance-travel及cycle2的wall-formula/camera-follows-wall；[详情](issue91-wallmonger-0xbe-silent-20261103.md)。#77截图门已修：A58/58、B14/14，独立receipts42/42，B真实PNG0→17；client.retirement显式不适用/uncovered。G5门与44个wrapper旧哈希断言已修 |
+| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 当前origin/main摘要已列12候选汇入开放PR641，协议220；不代表合入main或原生验收，本轮不碰整合树 | 旧`i91k`的replay-ended、advance-travel、cycle2 wall-formula/camera-follows-wall失败保留；[详情](issue91-wallmonger-0xbe-silent-20261103.md)。不以旧0/32快照代当前票面 |
 
 状态以票面为准，小怪/Boss优先；#21/#389暂缓。#368有限收口不含#182/#194。#194补DynaM80 0xC6，sent40/rx24，1/2，父票只移交不声明覆盖。#182已2/2关闭，PowderSkullParticleController豁免修后两端同一LateUpdate独立核实；客机粒子散布仍约2.7倍，80.6%偏移残差未归因，未见可见画错。精简不新增验收。
 
 ## 整体仍需验收
 
-- 适配审计候选仅topic/open，不合main：#457/PR461真实挑战房源码1/3，#458/PR462真实共享翻滚钟2/3；#541/PR544逃房与#548/PR553友情饼各2/3，未实机。#558/PR561枪魂私人尸包2/3（STATIC/fake/编译），整层Reset未适配；[本票记录](issue558-personal-gunsoul-pile-20261106.md)。不重跑旧窗或把编译/fake当原生。
+- 适配候选仅topic/open：#457/PR461真实挑战房1/3，#458/PR462共享翻滚钟2/3；#521/PR526 Clone、#548/PR553友情饼、#558/PR561私包、#564/PR577世界Reset、#579/PR584 Pig、#588/PR593箱、#604/PR605 Boss复活均有实码且2/3，未原生。本轮不改产品、不重跑旧窗；不是“Reset尚无实现”。
+- 单例族：普通宠物、Mimic模仿、轨道与盾已有本人owner路径，不另造全局规则。#524掉币OR/#533掉箱OR/#527战旗挂件仍0/4、无PR代码，纯同步已移交但不代承诺；LotJ吓店、幼龙世界产物归属仍待证。不用注释或静态量统计冒验收，未用WINDOW。
 - #5–#13的权威、恢复、时钟/预算、Goop、事务、展示租约、换层和独立拥有者；同伴/orbital、音频、复合特效、特殊路线、统计/结局等不能因当前优先项缩出目标。
 - #14全量机制分母与#15终验，#372音频、#373弹幕、#374枪械、#375拾取提示、#376夹具、#377性能继续按实时票面。#375三子项未验收，长局剩余增长归属#377/#274；五层对照不等于≥30分钟四人通关。
 - 本项目已有历史真实Steam使用/传输证据，不能写“从未测过Steam”；App480双账号实验只证明对应路由，不是后续S4改动或本版四人游戏验收。旧BossRush协议115因客机倒地整跑失败，既不是当前版本复现，也不是通关通过。本版真实公网Steam、异地四人、正常难度连续全流程及全Boss像素/死亡生命周期**未重新验收**。

@@ -2,6 +2,58 @@
 
 基线origin/main a3cf855f，过程中正常merge最新646808fe与开放#548/PR553、#558/PR561候选；不合并Gitea PR、不推main。[实际PR577](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/577)已open，初产品d80d86d4十五路径，PR相对main含两父依赖共25路径，远端files/head实核。父候选两项2/3不重计，本票协议192/0.192.0（初190被另会话#566占用、#570占191，已避开）。11个产品路径876增4删，三新文件378+341+109行。当前S1/S2有限STATIC/CLR/完整编译2/3，R1未实机，整体Goal仍active。
 
+## 当前单例族复核（2026-11-07）
+
+本次不是新实现：在原开放PR577补本族覆盖矩阵，不重跑已经结束的496项替身/元数据检查或完整编译，不改产品源码、协议及原验收。**当前进度：已勾 2/3（本轮 +0）**。只编辑本专题和短状态；原八项判定、真实失败与清理阻断保留。
+
+事实源分开：本轮读取`origin/main`的8437eb87；主工作树另有owner已提交但尚未推送的707be705，不替其推main。下列Companions/ActiveEffects/Lifecycle/LordOfTheJammed在这两个检查点没有差异。PR577仍是原aeac8460产品/测试候选上补文档，不把主树新功能或其它开放PR算作已经合入。本轮代码引用均指`origin/main`，明确标PR的除外；`decompiled/`仅只读引用、不进Git。
+
+wiki仅作索引，本轮经Jina读取200的[Companions](https://enterthegungeon.wiki.gg/wiki/Companions)、[Baby Good Mimic](https://enterthegungeon.wiki.gg/wiki/Baby_Good_Mimic)、[Shield of the Maiden](https://enterthegungeon.wiki.gg/wiki/Shield_of_the_Maiden)、[Battle Standard](https://enterthegungeon.wiki.gg/wiki/Battle_Standard)、[Lord of the Jammed](https://enterthegungeon.wiki.gg/wiki/Lord_of_the_Jammed)、[Clone](https://enterthegungeon.wiki.gg/wiki/Clone)、[Pig](https://enterthegungeon.wiki.gg/wiki/Pig)、[Gun Soul](https://enterthegungeon.wiki.gg/wiki/Gun_Soul)。这次读到页面不改写下文前轮403的事实。Battle Standard页面的80%与C#字段默认2不构成数值冲突：Pickup读实例字段；#527已有被动资源结论CharmDurationMultiplier=1.5、CompanionDamageMultiplier约1.8。本轮只回读该证据、未重新读资产，不改倍率。
+
+### 机制矩阵
+
+24项明确归属：**A9 / B11 / C4 / D0**；另有两项交叉待证列在后面，不硬凑判定。字母指该行主问题：共享事件中的个人恢复仍按本人执行，不抹掉原票的复合规则。矩阵覆盖数不是验收分母。
+
+| # | 机制与原版事实 | 单人/本地双人假设 | 多人归属与现有实现边界 |
+| --- | --- | --- | --- |
+| 1 | `GameManager.cs:589/:716/:945/:1149`：AllPlayers、BestActive、GetOther、随机活人只识别原生PC | 本进程只有一/两具玩家 | **C**：每端Primary就是本人；`EtgMultiplayerMod.cs:5353/:5405`的MakeGhost剥除非tk2d逻辑，网络队友不是原生PC。不能全仓把Primary机械改为四人循环；团队量词按下列具名票处理 |
+| 2 | `CompanionItem.cs:42/:46/:84`：每物品ExtantCompanion并Initialize(owner) | 物品实例拥有一具，不是全局唯一宠物 | **B**：`EtgMultiplayerCompanions.cs:592/:652`枚举本人列表，`:486`按slot/key存副本；已有#13，翻转/鲁特琴表现另有#446/PR447、#448/PR449，不重做 |
+| 3 | `MulticompanionItem.cs:26/:30/:65`：每物品列表/上限、owner清房或击杀事件 | 上限属于持有物，不属于整队 | **B**：仍属本人同伴列表与#13；同步漏事件不构成新全队上限规则 |
+| 4 | `CompanionController.cs:424/:444/:456`：Baby Mimic找owner首个非Gull/非Mimic同伴，否则可模仿owner orbital | “第一只”是持有者的第一只 | **B**：不抢队友宠物；`EtgMultiplayerCompanions.cs:202/:220`已识别本人Mimic orbital创建者，变形表现剩余沿#13 |
+| 5 | `PlayerOrbital.cs:93/:106/:127`：tier、数量与Initialize都用owner.orbitals | 围绕本人的环，不是全队唯一轨道 | **B**：`EtgMultiplayerCompanions.cs:600/:616/:649`本人轨道与来源登记；不新加全局轨道池 |
+| 6 | `ActiveShieldItem.cs:13/:17/:30/:127`：实例盾、user碰撞/BlockBeams/锁移动及解除 | 盾保护使用者本人 | **B**：`EtgMultiplayerActiveEffects.cs:963`保原本地盾并上报，`:2403/:3490`按slot存窗口/拦主机弹；有实现不代表全部镜盾/结束时机已验 |
+| 7 | `PassiveItem.cs:8/:41/:81`：static字典以PlayerController为key | static容器不等于效果全局 | **B**：本人flag原路径已可区分；远端世界消费者另列，不重复层层检查 |
+| 8 | `CompanionController.cs:189`、`PlayerOrbital.cs:462`：战旗伤害查owner flag | 同伴/环绕弹属于其主人 | **B**：维持本人原后处理，不因模板倍率static而改为每名队友叠乘；#13仍负责复制链 |
+| 9 | `GameActor.cs:385`、`Projectile.cs:809`：战旗魅惑时长/友方AI弹走IsFlagSetAtAll | 原本地玩家“任一持有” | **A**：原OR只生效一次，数据缺口属于同步；不拿#527头后旗挂件冒充这条玩法已实现 |
+| 10 | `SecretHandshakeItem.cs:3/:9/:18`、`BaseShopController.cs:865`：NumActive>0改变商品权重 | 主机世界看本进程持有状态 | **A**：保原有/无，不按人数重复乘权重；未证远端持有来源到主机消费者的完整链，不建泛化修复票 |
+| 11 | `Chest.cs:1939/:1947/:1951`：Mimic Tooth的鼠箱例外/解锁与Mimic Ring抑制 | 世界箱子不能各端有不同身份 | **A**：保原任一持有OR及分支次序；仍需具名来源绑定反证，不能只见AllPlayers就宣布全漏或已验 |
+| 12 | `Gun.cs:3224/:3228/:3232`：Cog active-reload原两槽静态开关再按m_owner选择 | 两个输入席位在同一进程 | **B**：网络四人各自原Primary武器，不新造四槽全局开关；完整枪同步仍沿既有枪械票 |
+| 13 | `ExtraLifeItem.cs:109`、`PlayerController.cs:3872/:3897`：Clone等另一玩家，回原路线保装备 | 唯一另一玩家/唯一重开者 | **A**：#521/PR526已有9个src文件改动，全灭只选一个waiting且只消费一件；2/3，未原生 |
+| 14 | `PlayerController.cs:5226`：枪魂掉原目标ID物与钱包 | 尸包属于死者本人 | **B**：#558/PR561已有2个src文件改动，本人原包一次回收；2/3，不等于世界Reset已在main |
+| 15 | `PlayerController.cs:4413`、`Dungeonator/Dungeon.cs:1652/:1669/:1694`：枪魂Continue、最后篝火与全房Reset | 唯一伙伴、一次世界倒转 | **A**：本票/PR577已有11个产品文件改动，全灭选最低waiting一人；host接纳最后真实篝火/无则入口，客机保原尾但不重掷；2/3 |
+| 16 | `HealPlayerItem.cs:31`：友情饼原唯一伙伴复活 | GetOtherPlayer只能返回一人 | **B**：#548/PR553已有5个src文件改动，一次只救同层已连接down且有位置的最近队友，等距小slot；2/3 |
+| 17 | `PlayerController.cs:4846/:5052`：Pig/圣骑士君坎特殊最后死亡链 | 谁是最后死者、谁拥有牺牲物 | **B**（暂停A）：#579/PR584已有10个src文件改动，只有host接纳的最后倒地者本人真实Pig/Holy可救，其余不顶替；2/3 |
+| 18 | `Chest.cs:1145/:839/:1111`普通/破/故障箱原复活分支，`:965`只有普通箱等0.7秒 | 唯一活者面对唯一幽灵 | **A**（目标B）：#588/PR593已有12个src文件改动，恰一名同层连接活者时一箱救一人，按箱底最近/等距小slot，保普通箱0.7秒与破/故障箱原差异；2/3 |
+| 19 | `Dungeonator/RoomHandler.cs:1397/:1428/:1446/:1477`与`RewardPedestal.cs:206/:208`：原奖励路径/首台落地或Forge恢复，非所有Boss即时恢复 | 同屏两人天然一起打Boss | **A**（恢复B）：#604/PR605已有14个src文件改动，同层同房当前连接down成员全救，不扩为整层免费，也不删原路径限制；2/3 |
+| 20 | `SuperReaperController.cs:55/:162`：进程static一只、追原活人 | 一具追踪对象由本地玩家列表决定 | **C**（存在A）：`EtgMultiplayerLordOfTheJammed.cs:307/:376/:598/:616`已有host均值存在裁决＋每端原生追击；这里只确认现有实现，不以注释认证商店一致或出现时序 |
+| 21 | `CameraController.cs:344`普通跟随与`ArtfulDodgerRoomController.cs:41/:86`手动机位，详见#500矩阵 | 原本地双人共一镜头 | **C**：#500/PR503已有Rooms净3行修复与20项镜头矩阵；本人区域才拿Artful机位，2/3，不重做镜头族 |
+| 22 | `BankBagItem.cs:86`对应605，`AIActor.cs:2636/:2676`的HandleLootPinata持有OR | 世界掉币只看到本地持有者 | **A**：#524仍0/4、无PR实码；原一次×2，纯同步移交，不拿截断equipText/恢复库存当实时flag |
+| 23 | `Dungeonator/RoomHandler.cs:1685`：Ring of Chest Friendship254原OR一次×2，再Mathf.Max令下限为0.5 | 世界掉箱只看到原生两人 | **A**：#533仍0/4、无PR实码；移交同步。Dungeon.InformRoomCleared的积累/1.5/协同1.25是另消费者，不把#520/PR523 Coolness当本票 |
+| 24 | `BattleStandardItem.cs:15/:102`：头后旗实例挂在user | 挂件跟本人而非唯一全局旗 | **C**：#527仍0/4、无PR实码，仅视觉同步移交；和第8/9项玩法严格分开 |
+
+第13–19项都是**已经有实际产品代码的开放PR**，不是只写计划。第15项的11个src是本票原d80d86d4自身876增4删；PR577相对main含父依赖为15个src/25个总文件，其余行src数按对应PR范围，不是新增功能数。本轮两文档不算产品实现。最痛的Clone全灭、GunSoul原包/世界、友情饼单目标、Pig最后持有者、箱/Boss复活均已有具名八项判定和实码，本轮沿用，不复制建票；R1全部未执行。
+
+### 两项交叉待证与移交
+
+1. **LotJ进入商店**：`BaseShopController.cs:301`用本端Reaper中心所在房，置PreventTeleportingPlayerAway与TeleportAway。每端追本人意味着这不是同一位置；现`EtgMultiplayerLordOfTheJammed.cs:148`注释“各自被锁，天然一致”不能当跨端一致证据。#598正文/两评论只撤回被证伪的个人诅咒guard，#14/#10相关全部评论也没有“每端一只、商店各自关”的明确用户规则。PR443的`EtgMultiplayerBelloReaction.cs:122/:333`仍放行客户Default Update且hits==0不发布，所以也不能代未开枪Reaper吓店实现。**当前不认定新语义缺陷，不加guard、不勾验收**；需先按共享货位/个人准入口径核实际交易消费者，再决定是否需要独立规则。
+2. **笼中幼龙/世界饲养转为个人orbital**：`BabyDragunJailController.cs:40/:52`按本地AllPlayers presence吃世界debris；#93在`EtgMultiplayerCompanions.cs:548/:915`已有转敌登记。此事实不回答四人谁获得唯一饲养产物、也不证明世界饲养已完整覆盖；沿现有幼龙/Boss与owned-presentation票核查，不抢内容/实机写集、不拿#413复活票当同伴父票。
+
+#524/#533/#527三个旧票的“未实现”明确保留，已消息移交同步会话自行选片，不等于对方承诺本轮实现；旧BLOCKED_SHARED_WIRING不是今天永久阻塞证据。战旗世界OR、Secret Handshake、两Mimic旗仅列消费者待绑定，不另开没有实码的泛票。
+
+镜头族爆炸shake移交补正：#249评论13925的`Exploder.cs:711`缺口仍是真静态发现；同步owner已独立核Dynamite/DynaM80原explosionDelay=0.1，B5在VFX时刻，不能即时补shake冒充正确相位。该会话范围排除纯本机镜头抖动，当前只留附录、未建票/未实现，**不声称对方已经承接实现**；#249原默认声音验收不变，PR353是#82不是默认声音修复。
+
+本轮API刷新全状态Issue510项（50×10+10）、开放PR124项（50+50+24）、里程碑3项，无重复，短页停止；#564正文及1条评论、PR577正文/0评论/25文件均已核。Zeno独立只读核本轮两文档为LIMITED STATIC：24行/字母、原普通箱等待与Boss路径限制、11/15src范围、下限0.5及战旗资源引用成立；不代编译或产品验收。新建无local/资产/编译输出的文档sparse树只用于这两路径，正常topic提交/安全检查/推送及清理结果在本轮票面记录。未实机、未编译、未WINDOW，N/T不适用；旧TEMP/API/CLR清理拒绝不再触碰，不改写下文失败或BLOCKED。
+
 ## 八项判定
 
 1. 原版以`decompiled/ExtraLifeItem.cs:45/:73/:132`与`HealthHaver.cs:864/:872`为准。wiki [Gun Soul](https://enterthegungeon.wiki.gg/wiki/Gun_Soul)仅覆盖索引，前轮raw/fandom403，不造已读行为。原co-op `PlayerController.cs:4421/:4423/:4425`遇未ghost伙伴时先私人尸包/hollow/co-op死亡；既有hollow ghost只在`:4485/:4487`取得Continue复活。`:4444/:4446/:4455`原Continue先协程/FullHeal再DungeonReset，最后1血/Robot2甲，不是满血六甲。
