@@ -100,3 +100,20 @@ if (!roomMatch) continue;
 结论：**Past 场景下客机拿得到 boss 身体，但拿不到 boss 入场**。
 这是一条可以静态定案、也有运行时读数支撑的产品缺口，
 与已修的 `NativePlayerInputReady` 缺陷是两条不同的问题。
+
+## 核验状态：未独立核验
+
+本条主张已派 `verify-past-room-gate`（Opus，只读静态）核验，两轮催问后**未返回结论**。
+按项目规则，**未核验的主张不记为已确认**。
+
+因此本条的记账口径是：
+
+- **已由我方直接核实**：`src/EtgMultiplayerBosses.cs:884/885/890-894` 的代码原文
+  与行号（逐行读取，已修正过一次行号错误）；
+  `src/EtgMultiplayerPastScene.cs:985-1046` 的客机分支不含 warp/CurrentRoom 写入；
+  `grep PastScene src/EtgMultiplayerBosses.cs` 只命中 `:1891` 的 `ClearPastScene()`。
+- **属运行时读数（非静态推理）**：`roomBad=27 roomOk=0 animSamples=1`
+  与 `BOSS-ROOM-MATCH` 那一行。
+- **仍属未证**：「这是产品缺口而非夹具或设计意图」这一步。需要有人确认
+  客机在 Past 场景下是否**本就该**跳过 boss 入场（若产品有意如此，
+  那就该在票面登记 N/A 而不是缺陷）。
