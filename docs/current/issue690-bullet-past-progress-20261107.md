@@ -1,6 +1,6 @@
 # Bullet原两参角色账与原世界旗（#690）
 
-日期：2026-11-07。B37逐项：角色1000**个人 / 回写各自存档**，world18006**全队共享 / 回写各自存档**；两项均**降级为现正常Ark团队胜利 / 对象不适用**。当前1/4（本轮+1，S1），draft待建；不因Cannon像素或胜利UI猜授固定Bullet。
+日期：2026-11-07。B37逐项：角色1000**个人 / 回写各自存档**，world18006**全队共享 / 回写各自存档**；两项均**降级为现正常Ark团队胜利 / 对象不适用**。当前2/4（本轮+2），[actual draft PR697](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/697)；不因Cannon像素或胜利UI猜授固定Bullet。
 
 ## 原版确实是两参，不套其它Past
 
@@ -44,6 +44,8 @@ Lorentz已独立只读实际source/三源/原Gunon资源，确认ROOM_D两参/�
 
 14:52:47 freshmain0/EtG0/csc0确认新`etgm-690-20261107-1455-p232-{clr,il}-r2`不存在，登记新测试。14:53只改两测试文件：两序visualSteps/handoffs都1并打印实际值，移除错误UNOBSERVED例外。产品和full候选不变，Plan/full及r1不重跑，不把测试修复冒产品验收。
 
-Goodall新r2每段freshmain0/EtG0/csc0、输出新根不存在后独立执行。CLR两序各**38/0**，实际各visualSteps=1/handoffs=1；九负控双序compile0/test1普通FAIL：漏个人源5、错kind2、漏world5、固定Bullet误授1、造+1为3、重复1、漏binding1、禁场景门6、禁Gunon门1。漏源/漏world各11项、错kind/consumer各18项、其余38项，不拿异常作红。Cecil只读 **21/0**使用未改r1私有候选；full401源/63PNG/18引用、0错73warning、EXITED/drained。原r1scene38/1依旧FAIL，r1负控/IL未执行；实际draft待，不提前勾S2。
+Goodall新r2每段freshmain0/EtG0/csc0、输出新根不存在后独立执行。CLR两序各**38/0**，实际各visualSteps=1/handoffs=1；九负控双序compile0/test1普通FAIL：漏个人源5、错kind2、漏world5、固定Bullet误授1、造+1为3、重复1、漏binding1、禁场景门6、禁Gunon门1。漏源/漏world各11项、错kind/consumer各18项、其余38项，不拿异常作红。Cecil只读 **21/0**使用未改r1私有候选；full401源/63PNG/18引用、0错73warning、EXITED/drained。原r1scene38/1依旧FAIL，r1负控/IL未执行。
+
+15:00 fresh门明确68路径stage/index安全、正常merge commit81dc2d10及唯一待推commit安全；15:01 fresh门仅topic正常push/远端一致，128开放PR实源重核无232占后创建actual draft697。已回读open/draft/unmerged/base父694、28路径/三产品远端源232，S2仅此后勾，#6902/4（本轮+2），#5542/4(+0)；原生N1/N2不勾，父全open，六主角草稿不等全流程验收。
 
 14:56核本票五新根绝对路径/本人owner/祖先与后代reparse0/外部consumer0，保私有候选/原r1失败与r2通过JSON/log。仅本690两个CLR/r2IL副本删除命令在CreateProcess前策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**，未执行/未删、不重试/拆项/换法/搬移。旧688/681及更早TEMP拒删、655local哈希阻断排除。14:48信箱CLI报告Orca runtime_unavailable，14:50按现役open返回新runtime ready并重列handles；不是持续在线，适配旧handle已换，新handle归属待回信。

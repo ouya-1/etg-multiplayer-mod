@@ -1,10 +1,10 @@
 # 当前项目状态
 
-更新：2026-11-07（#690 Bullet232，1/4，draft待建）。整体未完；只B归属，不实机/写档/部署/合并/推main。父PR694→692→689→686→683→674→670→663→644不代验收，[父范围](issue614-past-scene-candidate-20261107.md)。
+更新：2026-11-07（#690/PR697，232、2/4）。整体未完；只B归属，不实机/写档/部署/合并/推main。父PR694→692→689→686→683→674→670→663→644不代验收，[父范围](issue614-past-scene-candidate-20261107.md)。
 
 ## 当前检查点与发行
 
-- 主树/远端`fb92a9be`；候选正常merge自有PR694，保707围巾/踢声/身体缓存，Bullet232在途。旧失败保留。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
+- 主树/远端`fb92a9be`；候选正常merge自有PR694，保707围巾/踢声/身体缓存，Bullet232已交。旧失败保留。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
 - [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
 - 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
 - 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
@@ -31,7 +31,7 @@
 - #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
 - #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
 - #661/PR663本人1100原2/4保。#665/PR670两旗2/4、221双43/0/五负控/IL18/0保，[范围](issue665-super-rush-flags-20261107.md)。#671/PR674直接10meta实际stacked draft2/4：223双61/0、七负控/full397；原IL28/1误认Br保留，新Ret补证1/0只读，不代原生，[范围](issue671-super-rush-meta-20261107.md)。
-- 前五Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)。#690 Bullet232两账1/4，新双38/0/九负控/IL21，旧r1scene38/1保，[范围](issue690-bullet-past-progress-20261107.md)，原两参本人session/无50。原生/保存须备份验证，未WINDOW；TEMP拒删不绕。
+- 前五Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)。#690/PR697 Bullet232两账2/4，新双38/0/九负控/IL21，旧r1scene38/1保，[范围](issue690-bullet-past-progress-20261107.md)，原两参本人session/无50。原生/保存须备份验证，未WINDOW；TEMP拒删不绕。
 
 ## 整体仍需验收
 
