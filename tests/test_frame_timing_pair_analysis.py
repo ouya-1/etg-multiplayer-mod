@@ -72,6 +72,38 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             ANALYSIS.analyze(self.directory)
 
+    def add_buffer_receipts(self, buffered):
+        self.change_json("result.json", pairFrameBufferedRequested=buffered)
+        for role in ("A", "B"):
+            self.write_json(f"{role}/frame-times-status.json", {"closeReason": "probe-close", "rows": 3122,
+                "writtenRows": 3122, "pairFrameBuffered": buffered, "pairSampleRows": 3120,
+                "pairFlushedRows": 3120 if buffered else 0})
+
+    def test_buffered_frame_output_is_complete_without_changing_statistics(self):
+        self.add_buffer_receipts(True)
+        result = ANALYSIS.analyze(self.directory)
+        self.assertTrue(result["observer"]["pairFrameBuffered"])
+        self.assertEqual(result["roles"]["B"]["frameTableOutput"]["pairFlushedRows"], 3120)
+        self.assertEqual(result["roles"]["B"]["gcDeltas"], [1, 1, 1])
+
+    def test_immediate_output_uses_same_sample_count_without_buffer_flush(self):
+        self.add_buffer_receipts(False)
+        result = ANALYSIS.analyze(self.directory)
+        self.assertFalse(result["observer"]["pairFrameBuffered"])
+        self.assertEqual(result["roles"]["A"]["frameTableOutput"]["pairSampleRows"], 3120)
+
+    def test_buffered_partial_flush_is_uncovered(self):
+        self.add_buffer_receipts(True)
+        self.change_json("B/frame-times-status.json", pairFlushedRows=3119)
+        with self.assertRaisesRegex(ValueError, "pair-buffer-flush-count"):
+            ANALYSIS.analyze(self.directory)
+
+    def test_buffered_rows_are_not_reconstructed_from_status(self):
+        self.add_buffer_receipts(True)
+        self.change_json("B/frame-times-status.json", rows=9999)
+        with self.assertRaisesRegex(ValueError, "pair-frame-table-close"):
+            ANALYSIS.analyze(self.directory)
+
     def test_four_continuous_frequency_windows_preserve_exact_frame_contract(self):
         self.change_json("result.json", pairFrames=12120)
         for role in ("A", "B"):

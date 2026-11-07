@@ -24,6 +24,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     // B1/B2 (#259): opt-in per-frame table for projectile-case launches + its status receipt.
     private bool frameTimingEnabled;
     private int frameTimingRows;
+    private int frameTimingWrittenRows;
     private int frameTimingFirstFrame = -1;
     private int frameTimingLastFrame = -1;
     private long previousFrameTick;
@@ -615,7 +616,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
 
     private double RecordFrameTiming(long tick, int gc0)
     {
-        SampleProbeClock(DateTimeOffset.Now);
+        DateTimeOffset wallClock = DateTimeOffset.Now;
+        bool pairWindow = pairFrameTimingSamples != null && Time.frameCount >= pairFrameTimingFirstFrame
+            && Time.frameCount < pairFrameTimingFirstFrame + pairFrameTimingSamples.Length;
+        if (!pairWindow || !pairFrameTimingBuffered) SampleProbeClock(wallClock);
         double frameMs = previousFrameTick == 0 ? 0.0
             : 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
         if (frameTiming != null && previousFrameTick != 0 && (frameTimingEnabled || !ProjectileCaseMode))
@@ -623,12 +627,26 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             int gc1 = GC.CollectionCount(1);
             int gc2 = GC.CollectionCount(2);
             long heapBytes = GC.GetTotalMemory(false);
-            frameTiming.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "\t"
-                + frameMs.ToString("F3", CultureInfo.InvariantCulture)
-                + "\t" + Time.frameCount + "\t" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
-                + "\t" + probeClockIso + "\t" + probeClockText + "\t" + gc0
-                + "\t" + gc1 + "\t" + gc2 + "\t" + heapBytes
-                + "\t" + ProbeHeapSize());
+            if (pairWindow)
+            {
+                FrameTimingSample sample = new FrameTimingSample {
+                    seconds = Time.realtimeSinceStartup, deltaMs = frameMs, wallClock = wallClock,
+                    frame = Time.frameCount, loading = GameManager.HasInstance && GameManager.Instance.IsLoadingLevel,
+                    gc0 = gc0, gc1 = gc1, gc2 = gc2, heapBytes = heapBytes, heapSizeBytes = ProbeHeapSize()
+                };
+                pairFrameTimingSamples[pairFrameTimingCount++] = sample;
+                if (!pairFrameTimingBuffered) WriteFrameTimingSample(sample, probeClockIso, probeClockText);
+            }
+            else
+            {
+                frameTiming.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "\t"
+                    + frameMs.ToString("F3", CultureInfo.InvariantCulture)
+                    + "\t" + Time.frameCount + "\t" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
+                    + "\t" + probeClockIso + "\t" + probeClockText + "\t" + gc0
+                    + "\t" + gc1 + "\t" + gc2 + "\t" + heapBytes
+                    + "\t" + ProbeHeapSize());
+                frameTimingWrittenRows++;
+            }
             if (frameTimingRows == 0) frameTimingFirstFrame = Time.frameCount;
             frameTimingLastFrame = Time.frameCount;
             frameTimingRows++;
@@ -641,6 +659,27 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (RealPlayRecoveryTrace.On)
             RealPlayRecoveryTrace.MarkLate(Time.frameCount, GameManager.HasInstance && GameManager.Instance.IsLoadingLevel);
         return frameMs;
+    }
+
+    private void WriteFrameTimingSample(FrameTimingSample sample, string clockIso, string clockText)
+    {
+        frameTiming.WriteLine(sample.seconds.ToString("F3", CultureInfo.InvariantCulture) + "\t"
+            + sample.deltaMs.ToString("F3", CultureInfo.InvariantCulture) + "\t" + sample.frame + "\t" + sample.loading
+            + "\t" + clockIso + "\t" + clockText + "\t" + sample.gc0 + "\t" + sample.gc1 + "\t" + sample.gc2
+            + "\t" + sample.heapBytes + "\t" + sample.heapSizeBytes);
+        frameTimingWrittenRows++;
+    }
+
+    private void FlushFrameTimingBuffer()
+    {
+        if (!pairFrameTimingBuffered) return;
+        while (pairFrameTimingFlushedCount < pairFrameTimingCount)
+        {
+            FrameTimingSample sample = pairFrameTimingSamples[pairFrameTimingFlushedCount];
+            WriteFrameTimingSample(sample, sample.wallClock.ToString("o", CultureInfo.InvariantCulture),
+                sample.wallClock.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            pairFrameTimingFlushedCount++;
+        }
     }
 
     // #308：产品 EtgMultiplayer.PerfArms.Current（internal static 字段）的缓存反射句柄；
@@ -993,6 +1032,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             CloseBirthGroupTrace("probe-close");
             WriteBirthGroupCloseCounters("probe-close");
         }
+        FlushFrameTimingBuffer();
         StopProbeClock();
         if (!lightRecording) ClearFullRunBarrelObservation();
         StreamWriter log = trace, frames = frameTiming;
@@ -1013,6 +1053,10 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
                 "{\"enabled\":" + (frameTimingEnabled ? "true" : "false")
                 + ",\"projectileCase\":" + (ProjectileCaseMode ? "true" : "false")
                 + ",\"rows\":" + frameTimingRows.ToString(CultureInfo.InvariantCulture)
+                + ",\"writtenRows\":" + frameTimingWrittenRows.ToString(CultureInfo.InvariantCulture)
+                + ",\"pairFrameBuffered\":" + (pairFrameTimingBuffered ? "true" : "false")
+                + ",\"pairSampleRows\":" + pairFrameTimingCount.ToString(CultureInfo.InvariantCulture)
+                + ",\"pairFlushedRows\":" + pairFrameTimingFlushedCount.ToString(CultureInfo.InvariantCulture)
                 + ",\"writtenAtSeconds\":" + Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture)
                 + ",\"fullRunFrameRate\":" + fullRunFrameRate.ToString(CultureInfo.InvariantCulture)
                 + ",\"frameRateEnforcedFrames\":" + fullRunFrameRateFrames.ToString(CultureInfo.InvariantCulture)

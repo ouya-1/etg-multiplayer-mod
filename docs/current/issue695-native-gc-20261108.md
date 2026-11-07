@@ -93,3 +93,34 @@ r50/r51也已核同样路径/重解析/marker/活跃消费者/终结与依赖，
 本轮新TEMP bundle/plan测试的可再生copied-inputs及收尾票面JSON临时目录删除也在CreateProcess前拒绝，命令内检查/删除未执行，BLOCKED保留且不重试，不声称已清。票面JSON不含凭据，暂留交付输入；指定builder自身编译scratch已实际清完，不把它或API回读/分支推送替其它删除完成。
 
 本轮M2只收“净used逐帧段账有据、残差显式”子项，#695进度3/4（+1）；完整engine细分、实际申请/可达live/碎片比例、独立STW、客机独有原因和M4均缺证。#711仍2/3（+0），没有新产品优化。下一步优先核堆内容覆盖/观察器保留与正常GC，不凭class排行或78ms选堆策略，不改保存/线程/缓存/同步/可见内容。
+
+## 后续：覆盖边界与帧表量具对照
+
+当前自有HEAD `e9c75212`、fetch main `2a1e923e`，产品155布局候选不变。再核真实DLL的806项导出：没有GC_dump、GC_get_free_bytes、mono_gc_walk_heap或mono_gc_strong_handle_foreach；有Unity snapshot/free与liveness from_root/from_statics。只解析PE导出，不加载DLL或调用snapshot。
+
+独立公开源核验以Unity `unity-2017.4`分支为能力背景，不代精确补丁级ABI：`unity/unity_memory_info.c`的snapshot外层停止世界、复制heap sections/types/statics/strong-handle目标，没有强制GC。它不是marked-live对象表，缺allocator block/free-list与完整栈根。snapshot返回时已恢复世界，不能将目标地址列表再传liveness冒称同一epoch；from_root的根自身也不保证进入回调。因此仍无法用这些公开导出拆出r51的未归因部分，没有新增全堆dump或产品/堆策略修改。
+
+新的量具污染对照只动tests帧表：`ETGM_PAIR_FRAME_BUFFERED=1`在固定窗内将原时间、GC、used/capacity和loading值存本次预分配结构，窗后才格式化和写出；0臂同样分配/填充这张表但即时写出。两臂heap-size读取都在结构采样时，较旧逐帧串末尾前移，非pair原路径/格式/读取顺序保留。实际product-clock不依赖省去的probe时钟字符串；心跳、检查/异常、focus、安全保护和产品日志均保留，**不是关闭所有日志，也不是零扰动量具**。
+
+跑前#695登记r52即时/r53缓冲天然Boss各12120连续帧，剔120后四个3000窗，各端独立、不做same-tick/WINDOW，N/T不适用；同60fps/vSync0/native相机/960×540/seed892748981/同DLL，phase/recovery/nativeGC/heap/tickAlloc关闭。只核数值表无漏/重复、GC次数/分钟与全部间隔、分位和容量/负载；旧FullRun/失败不重跑，不预设GC下降或暂停改善。先实查空闲与现役锁，遇他票新游戏即不调用runner，不控制/读取他票游戏日志。
+
+实际函数抽取19项检查、frame分析20项、FullRun分析8项、pair18/20、passive24/20、bundle9及native三套9/6/6通过；私有Probe142源/19refs/0资源编译0错、160既有警告，指定编译scratch实际DELETED。被动测试本身JSON ok=true；外层一度把残留LASTEXITCODE误当失败，按真实结果纠正，不把参数/环境命令错误藏成测试成功。独立静态复核无阻断，数值与运行验收仍分开；本轮进度3/4（+0），不勾M4。
+
+r52即时Boss组真实FAIL：A自然走房`Castle_Whirlydoos`超时，两端固定窗收据不存在、sampleRows0；A正常close，B只heartbeat且captureProfile close缺证，owned终结failures空。不修无关导航、不重跑旧窗，r53缓冲Boss未启动，不能报Boss GC率。另在#695预登记r54即时/r55缓冲**安静首层**，同12120/剔120/四3000窗/60fps及输入，仅场景改为明确Idle，不冒充原Boss对照。r54/r55运行结果待真实读取。
+
+r52结束后已只读核绝对路径/祖先/树无重解析、run归属、终结无failure与无活跃消费者；产品log和本轮实际managed源已保。仅新r52的inputs/runtime/save/helper复制清理命令在CreateProcess前被策略拒绝，命令内检查/删除未执行，**BLOCKED(cleanup-policy)**；不重试/换工具/移走绕过，也未触碰之前拒绝对象。
+
+r54即时Idle两端12120完整并正常close，实际表/写出数A14241/B13706、sampleRows各12120/flush0；预热120保12000。A/B三代GC各3，次数/分钟0.904597/0.904623；客机完整间隔59.984/60.373s、max83.789ms、>100=0。容量A448090112/B431284224B。这是本轮即时臂，不与旧开启tick/native量具窗作产品因果对照。r54也已只读核路径/重解析/归属/no消费者与终结，product/source证据保；仅这个后来新run清理命令再次在CreateProcess前拒绝，未执行且不重试，没有碰r52或历史拒绝目标。
+
+r55缓冲Idle也完整12120并正常close，A14245/B13703条实际表和writtenRows一致，sample/flush各12120；窗内心跳连续显示writtenRows停在窗前A2125/B1583、sample增长、flush0，确认未删数值采样。窗后dump不进入保留12000的帧时/GC分母。两臂start/end均同静止3血/Pilot/tt_castle/Gungeon Entrance/native相机及60fps/vSync0，真实显示均一屏横排，没有same-tick或WINDOW；capacity/used起止不同，不伪造相同堆。
+
+|臂/端|mean / p50 / p95 / p99 / max ms|>50 / >100|三代GC / 次每分钟|完整相邻间隔s|
+|---|---|---|---|---|
+|r54即时A|16.581962 / 16.581 / 19.456 / 20.999 / 94.069|3 / 0|3/3/3 / 0.904597|52.026,55.334|
+|r55缓冲A|16.581096 / 16.591 / 19.023 / 20.867 / 87.222|3 / 0|3/3/3 / 0.904645|55.274,60.084|
+|r54即时B|16.581486 / 16.569 / 18.026 / 23.888 / 83.789|3 / 0|3/3/3 / 0.904623|59.984,60.373|
+|r55缓冲B|16.581731 / 16.560 / 18.113 / 24.050 / 86.213|3 / 0|3/3/3 / 0.904610|63.775,65.695|
+
+客机逐帧**正部net-used增量均值**32.012→29.242KiB/f（约−8.65%）：定义为每个相邻used差先截负为0、累加再除12000/1024，负帧另计各3；不是整窗堆增长、allocated或writer自身申请率。整窗signed差分别40144896/7806976B；capacity431284224→431370240B、used起点346091520→345837568B、终点386236416→353644544B，端点/回收不同，不称堆增长改善。phase/残差未开启，不作完整heap账。GC次数仍3→3，有限率差约0.0015%；两个完整间隔稍长不足稳定因果，客机max83.789→86.213没有暂停改善。**证伪本窗“移后基础帧表会使GC次数减半”读法；UNCOVERED(全部日志贡献、151主因、稳定GC间隔和独立暂停)**，没有预设或据此改产品。轻量完整值和四块计数见[framewriter-summary](issue695-framewriter-summary-20261108.json)。
+
+r55终结后已同样只读核绝对路径/重解析/归属/no消费者/四owned终结无failure、保product/source证据；仅新r55运行复制删除及本轮新TEMP测试copied-inputs删除也在CreateProcess前被拒，命令内检查/删除未执行、BLOCKED且不重试，不触碰旧拒绝目标。active Product/私有Probe bundle留继续输入，原始表/所见图/失败证据本地保留，没有完整清理或正常難度/Steam/四端结论。下一步仍需当前负载客机独有归因，不能再把量具闭合/子集排行当整体Goal完成。

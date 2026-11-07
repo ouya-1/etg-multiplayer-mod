@@ -139,7 +139,19 @@ def analyze(directory, frequency_windows=1):
             table = csv.DictReader(stream, delimiter="\t")
             if table.fieldnames != FRAME_COLUMNS:
                 raise ValueError(f"INVALID(frame-schema): {role}")
-            window = [row for row in table if receipt["firstFrame"] <= int(row["frame"]) <= receipt["lastFrame"]]
+            all_rows = list(table)
+            window = [row for row in all_rows if receipt["firstFrame"] <= int(row["frame"]) <= receipt["lastFrame"]]
+        buffer_receipt = None
+        if "pairFrameBufferedRequested" in runtime:
+            buffer_receipt = json.loads((source / "frame-times-status.json").read_text(encoding="utf-8-sig"))
+            buffered = runtime["pairFrameBufferedRequested"]
+            if buffer_receipt["pairFrameBuffered"] != buffered or buffer_receipt["pairSampleRows"] != expected_frames:
+                raise ValueError(f"UNCOVERED(pair-buffer-sample-count): {role}")
+            if buffer_receipt["pairFlushedRows"] != (expected_frames if buffered else 0):
+                raise ValueError(f"UNCOVERED(pair-buffer-flush-count): {role}")
+            if buffer_receipt["closeReason"] != "probe-close" or buffer_receipt["rows"] != len(all_rows) \
+                    or buffer_receipt["writtenRows"] != len(all_rows):
+                raise ValueError(f"UNCOVERED(pair-frame-table-close): {role}")
         if [int(row["frame"]) for row in window] != list(range(receipt["firstFrame"], receipt["lastFrame"] + 1)) or len(window) != expected_frames:
             raise ValueError(f"UNCOVERED(nonconsecutive-or-short-window): {role}")
         if any(row["loading"] != "False" for row in window):
@@ -167,6 +179,7 @@ def analyze(directory, frequency_windows=1):
             "warmupFrames": 120, "analyzedFrames": len(selected), "loadingFrames": 0,
             "scenario": {field: start[field] for field in state_fields},
             "boundaryStates": {"start": start, "end": end},
+            "frameTableOutput": buffer_receipt,
             "startUtc": start["observedUtc"], "endUtc": end["observedUtc"],
             "frameMs": {"mean": sum(intervals) / len(intervals),
                 **{name: intervals[ceil(len(intervals) * fraction) - 1] for name, fraction in (("p50", .5), ("p95", .95), ("p99", .99))},
@@ -248,6 +261,7 @@ def analyze(directory, frequency_windows=1):
             else "Current product first-floor natural enemy/replica load reproduction; not Steam or an optimization result" if scenario == "Combat"
             else "Current product first-floor idle host/client frame baseline; not combat, Steam or an optimization result",
         "observer": {"recoveryTrace": runtime["recoveryTraceRequested"],
+            "pairFrameBuffered": runtime.get("pairFrameBufferedRequested"),
             "phaseTrace": runtime["captureEnv"]["ETGM_PHASE_TRACE"] == "1"},
         "roles": roles,
         "limits": ["Each peer uses its own exact consecutive frame window; no same-tick or WINDOW pairing is claimed.",

@@ -16,6 +16,19 @@ public sealed partial class RealPlayProbe
     private IDictionary pairCombatProjectiles;
     private PairCombatSample[] pairCombatSamples;
     private int pairCombatFirstFrame;
+    private bool pairFrameTimingBuffered;
+    private FrameTimingSample[] pairFrameTimingSamples;
+    private int pairFrameTimingFirstFrame, pairFrameTimingCount, pairFrameTimingFlushedCount;
+
+    private struct FrameTimingSample
+    {
+        public float seconds;
+        public double deltaMs;
+        public DateTimeOffset wallClock;
+        public int frame, gc0, gc1, gc2;
+        public bool loading;
+        public long heapBytes, heapSizeBytes;
+    }
 
     private void ConfigureFrameTimingPair()
     {
@@ -306,6 +319,9 @@ public sealed partial class RealPlayProbe
             productAcceptance = false, startTicks = System.Diagnostics.Stopwatch.GetTimestamp()
         };
         recording.lastFrame = recording.firstFrame + frames - 1;
+        pairFrameTimingBuffered = Environment.GetEnvironmentVariable("ETGM_PAIR_FRAME_BUFFERED") == "1";
+        pairFrameTimingSamples = new FrameTimingSample[frames];
+        pairFrameTimingFirstFrame = recording.firstFrame;
         Vector2[] combatGoals = new Vector2[8];
         if (pairCombat)
         {
@@ -346,6 +362,7 @@ public sealed partial class RealPlayProbe
         recording.endTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         recording.status = "RECORDED";
         File.WriteAllText(Path.Combine(output, "frame-timing-pair.json"), JsonUtility.ToJson(recording, true));
+        FlushFrameTimingBuffer();
         if (pairCombat)
         {
             using (StreamWriter writer = new StreamWriter(Path.Combine(output, "pair-combat-load.tsv")))
