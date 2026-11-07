@@ -202,7 +202,7 @@ public sealed partial class RealPlayProbe
         catch (Exception) { AdvFacts.liveProjectiles = -1; }
         try
         {
-            // #613 opt-in：原生 sprite / 客机实际绘制件，加主机最后一次发送的 pose；不写产品或原生状态。
+            // #613 opt-in：原生 sprite / 客机实际绘制件，加主机最近一次采样的 pose 缓存；不写产品或原生状态。
             if (AdvBaby613Observe && Time.realtimeSinceStartup >= AdvBaby613SampleAt)
             {
                 AdvBaby613SampleAt = Time.realtimeSinceStartup + 0.05f;
