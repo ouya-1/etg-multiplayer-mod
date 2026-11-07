@@ -332,6 +332,7 @@ namespace EtgMultiplayer
                 || type == MsgCoopLife || type == MsgRescuePulse
                 || type == MsgSettlementAck || type == MsgFinalStatsReady
                 || type == MsgBossState || type == BossDialogueWire.Message || type == BossPartsWire.MsgBossParts || type == BossChildrenWire.MsgBossChildren
+                || type == MinigameAuthorityWire.Message
                 || type == MeduziPresentationWire.StateMessage || type == MeduziPresentationWire.EventMessage
                 || type == MeduziPresentationWire.ProjectileMessage || type == MeduziPresentationWire.AnimationMessage
                 || type == BossDeathViewWire.MsgBossDeathView || type == PastSceneWire.Message || type == PastSceneWire.ControlMessage
@@ -747,6 +748,8 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgSettlementAck) HandleSettlementAck(packet, source);
             else if (packet[4] == MsgRocketAck) HandleRocketAck(packet, source);
             else if (packet[4] == MsgBossAssemblyAck) HandleBossAssemblyAck(packet, source);
+            else if (packet[4] == MinigameAuthorityWire.Message)
+                HandleMinigameAction(packet, connection.assignedSlot);
             else if (packet[4] == MsgBlankUsed) HandleBlankUsed(packet, source);
             // R9.2: a client's active-item strike is submitted here and answered by
             // MsgActiveItemUsed; the host is the only process allowed to run it.

@@ -63,6 +63,7 @@ namespace EtgMultiplayer
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
+        private const byte MsgMinigameAuthority = 0xF9;
         private const byte MsgHeartbeat = 0x02;
         private const byte MsgSlotAssign = 0x03;
         private const byte MsgSessionStart = 0x04; // [8..11] int seed for floor 1
@@ -1894,6 +1895,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickShrines(dt); WorldTickSectionEnd(WorldTickSlotShrines, worldTickMark);
             // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
             worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
+            worldTickMark = WorldTickSectionBegin(); TickMinigameAuthority(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
             // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
             // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
             worldTickMark = WorldTickSectionBegin(); TickMineCart(dt); WorldTickSectionEnd(WorldTickSlotMineCart, worldTickMark);
@@ -5096,6 +5098,7 @@ namespace EtgMultiplayer
             ClearDemonWallDeathStreams();
             ClearStatueEyeGlow();
             ClearRocketState();
+            ClearMinigameAuthority(true);
             ClearBossState();
             ClearBossAssemblies();
             ClearDoorLordScene();
@@ -6450,6 +6453,7 @@ namespace EtgMultiplayer
             else if (type == BossDialogueWire.Message) { if (IsClient) HandleBossDialogue(data); }
             else if (type == BossPartsWire.MsgBossParts) { if (IsClient) HandleBossParts(data); }
             else if (type == BossChildrenWire.MsgBossChildren) { if (IsClient) HandleBossChildren(data); }
+            else if (type == MsgMinigameAuthority) { if (IsClient) HandleMinigameAuthority(data); }
             else if (type == MsgMeduziVisual) { if (IsClient) HandleMeduziVisual(data); }
             else if (type == MsgMeduziProjectileVisual) { if (IsClient) HandleMeduziProjectileVisual(data); }
             else if (type == MsgMeduziAnimation) { if (IsClient) HandleMeduziAnimation(data); }
@@ -6699,6 +6703,8 @@ namespace EtgMultiplayer
                     return BossPartsWire.Valid(data, ProtocolRevision);
                 case BossChildrenWire.MsgBossChildren:
                     return BossChildrenWire.Valid(data, ProtocolRevision);
+                case MsgMinigameAuthority:
+                    return MinigameAuthorityWire.Valid(data, ProtocolRevision);
                 case MeduziPresentationWire.StateMessage:
                     return MeduziPresentationWire.ValidState(data, ProtocolRevision);
                 case MeduziPresentationWire.ProjectileMessage:

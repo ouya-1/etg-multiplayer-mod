@@ -1,0 +1,143 @@
+using System;
+using EtgMultiplayer;
+
+public static class MinigameAuthorityWireTests
+{
+    private static int checks;
+
+    private static void Check(bool condition, string name)
+    {
+        checks++;
+        if (!condition) throw new Exception(name);
+    }
+
+    private static MinigamePunchoutSnapshot Snapshot()
+    {
+        MinigamePunchoutSnapshot snapshot = new MinigamePunchoutSnapshot();
+        snapshot.Player = new MinigamePunchoutPart
+        {
+            Collection = BossChildrenWire.Key("punch-player"),
+            Sprite = 0,
+            Flags = 1,
+            X = 1.5f, Y = -2.5f, Z = 3.5f, Angle = 15f,
+            ScaleX = 1.25f, ScaleY = 0.75f, Height = 0.5f, ClipTime = 0.125f,
+        };
+        snapshot.Opponent = new MinigamePunchoutPart
+        {
+            Collection = BossChildrenWire.Key("punch-rat"),
+            Sprite = 0,
+            Flags = 5,
+            X = -4.5f, Y = 5.5f, Z = 6.5f, Angle = 270f,
+            ScaleX = 2.25f, ScaleY = 1.75f, Height = -0.5f, ClipTime = 0.375f,
+        };
+        snapshot.PlayerId = 3;
+        snapshot.PlayerStars = 2;
+        snapshot.PlayerVisible = 1;
+        snapshot.OpponentPhase = 2;
+        snapshot.OpponentVisible = 1;
+        snapshot.HudVisible = 1;
+        snapshot.PlayerHealth = 72.5f;
+        snapshot.OpponentHealth = 41.5f;
+        snapshot.Timer = 83.25f;
+        snapshot.TimerMinuteTens = 1;
+        snapshot.TimerMinuteOnes = 2;
+        snapshot.TimerSecondTens = 3;
+        snapshot.TimerSecondOnes = 4;
+        snapshot.HideUi = 0.25f;
+        snapshot.HideControls = 0.75f;
+        return snapshot;
+    }
+
+    private static byte[] State(byte connectedMask, byte controllerSlot)
+    {
+        byte spectator = (byte)((connectedMask & ~(1 << controllerSlot)) & MinigameAuthorityWire.MaxSpectatorMask);
+        return MinigameAuthorityWire.BuildState(7, WireProtocol.Revision, MinigameKind.Punchout,
+            1, controllerSlot, spectator, 1, connectedMask, 10, 20, 30, 40,
+            100f, 90f, 80f, Snapshot());
+    }
+
+    public static void Main()
+    {
+        Check(WireProtocol.Revision == 216 && MinigameAuthorityWire.Message == 0xF9,
+            "punchout revision and opcode");
+        Check(WireProtocol.ScopeOf(MinigameAuthorityWire.Message) == WireProtocol.ScopeFloor,
+            "punchout uses the actual same-floor envelope scope");
+        Check(MinigameAuthorityWire.PayloadSize((byte)MinigameFrame.State) == 144,
+            "state payload is state plus snapshot");
+        Check(MinigameAuthorityWire.StateSize + MinigameAuthorityWire.SnapshotSize == 144
+            && MinigameAuthorityWire.HeaderSize + MinigameAuthorityWire.StateSize
+                + MinigameAuthorityWire.SnapshotSize == 160, "state packet size");
+
+        byte[] state = State(15, 0);
+        Check(state.Length == 160 && state[6] == 15, "connected mask is not slot count");
+        Check(MinigameAuthorityWire.Valid(state, WireProtocol.Revision), "four-player mask accepted");
+        MinigamePunchoutSnapshot read = MinigameAuthorityWire.ReadSnapshot(state);
+        Check(read.Player.Sprite == 0 && read.Opponent.Sprite == 0, "sprite id zero is legal");
+        Check(read.Player.Collection == Snapshot().Player.Collection
+            && read.Opponent.Collection == Snapshot().Opponent.Collection, "collection roundtrip");
+        Check(read.Player.Flags == 1 && read.Opponent.Flags == 5
+            && read.Player.X == 1.5f && read.Opponent.Angle == 270f, "pose flags roundtrip");
+        Check(read.PlayerId == 3 && read.PlayerStars == 2 && read.OpponentPhase == 2,
+            "hud identity roundtrip");
+        Check(read.TimerMinuteTens == 1 && read.TimerMinuteOnes == 2
+            && read.TimerSecondTens == 3 && read.TimerSecondOnes == 4, "timer digits roundtrip");
+
+        Check(MinigameAuthorityWire.Valid(State(15, 3), WireProtocol.Revision), "slot 3 accepted");
+        byte[] missingController = State(15, 3);
+        missingController[6] = 7;
+        Check(!MinigameAuthorityWire.Valid(missingController, WireProtocol.Revision), "missing controller bit rejected");
+        Check(!MinigameAuthorityWire.Valid(State(15, 4), WireProtocol.Revision), "slot 4 rejected");
+        byte[] invalidMask = (byte[])state.Clone();
+        invalidMask[6] = 16;
+        Check(!MinigameAuthorityWire.Valid(invalidMask, WireProtocol.Revision), "mask above four slots rejected");
+        byte[] shortState = new byte[MinigameAuthorityWire.HeaderSize + MinigameAuthorityWire.StateSize];
+        Check(!MinigameAuthorityWire.Valid(shortState, WireProtocol.Revision), "short state boundary");
+
+        MinigamePunchoutSnapshot large = Snapshot();
+        large.Player.X = 100000f;
+        byte[] largeState = MinigameAuthorityWire.BuildState(8, WireProtocol.Revision,
+            MinigameKind.Punchout, 1, 0, 14, 1, 15, 0, 0, 1, 1, 100f, 100f, 100f, large);
+        Check(MinigameAuthorityWire.Valid(largeState, WireProtocol.Revision), "finite large transform accepted");
+        large.Player.X = float.NaN;
+        byte[] nanState = MinigameAuthorityWire.BuildState(9, WireProtocol.Revision,
+            MinigameKind.Punchout, 1, 0, 14, 1, 15, 0, 0, 1, 1, 100f, 100f, 100f, large);
+        Check(!MinigameAuthorityWire.Valid(nanState, WireProtocol.Revision), "NaN pose rejected");
+
+        byte[] action = MinigameAuthorityWire.BuildAction(10, WireProtocol.Revision,
+            MinigameKind.Punchout, 3, 0x7F, 1);
+        Check(MinigameAuthorityWire.Valid(action, WireProtocol.Revision), "slot 3 action accepted");
+        byte[] actionSlot4 = MinigameAuthorityWire.BuildAction(11, WireProtocol.Revision,
+            MinigameKind.Punchout, 4, 0x01, 1);
+        Check(!MinigameAuthorityWire.Valid(actionSlot4, WireProtocol.Revision), "slot 4 action rejected");
+        byte[] actionMask = MinigameAuthorityWire.BuildAction(12, WireProtocol.Revision,
+            MinigameKind.Punchout, 1, 0x80, 1);
+        Check(!MinigameAuthorityWire.Valid(actionMask, WireProtocol.Revision), "unknown action bit rejected");
+        byte[] shortAction = new byte[MinigameAuthorityWire.HeaderSize];
+        Array.Copy(action, shortAction, shortAction.Length);
+        Check(!MinigameAuthorityWire.Valid(shortAction, WireProtocol.Revision), "short action refused at boundary");
+
+        byte[] terminal = MinigameAuthorityWire.BuildTerminal(13, WireProtocol.Revision,
+            MinigameKind.Punchout, MinigameOutcome.PunchoutWin, 3, 3, 12, 3, new[] { 17, 18 });
+        Check(MinigameAuthorityWire.Valid(terminal, WireProtocol.Revision)
+            && terminal[16] == (byte)MinigameOutcome.PunchoutWin && terminal[17] == 3
+            && terminal[18] == 3 && terminal[20] == 3 && terminal[21] == 2, "terminal payload");
+        byte[] shortTerminal = new byte[MinigameAuthorityWire.HeaderSize];
+        Array.Copy(terminal, shortTerminal, shortTerminal.Length);
+        Check(!MinigameAuthorityWire.Valid(shortTerminal, WireProtocol.Revision), "short terminal refused at boundary");
+
+        MinigameAuthorityState authority = new MinigameAuthorityState();
+        byte[] slots = { 0, 1, 2, 3 };
+        Check(authority.BeginPunchout(slots, slots.Length, 0), "punchout starts");
+        Check(authority.ControllerSlot == 0 && authority.ConnectedMask == 15
+            && authority.SpectatorMask == 14, "initial controller and roster");
+        authority.ApplyPhase(1);
+        Check(authority.Phase == 1 && authority.ControllerSlot == 0, "raw phase zero keeps first controller");
+        Check(authority.AdvanceController(slots, slots.Length, 2), "raw phase one advances controller");
+        Check(authority.ControllerSlot == 1 && authority.Phase == 2 && authority.ConnectedMask == 15,
+            "raw phase one maps to wire phase two");
+        Check(authority.AdvanceController(slots, slots.Length, 3), "raw phase two advances controller");
+        Check(authority.ControllerSlot == 2 && authority.Phase == 3 && authority.ConnectedMask == 15,
+            "raw phase two maps to wire phase three");
+        Console.WriteLine("MINIGAME_AUTHORITY_WIRE PASS checks=" + checks);
+    }
+}
