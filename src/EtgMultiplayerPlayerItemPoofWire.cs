@@ -1,20 +1,17 @@
-// #640/#647 玩家被动/主动道具的一次性 poof：`BlinkPassiveItem` 的翻滚起止两次、
-// `ConsumableStealthItem` 的潜入与 `BreakStealth` 两次。
+// #640/#647/#660 玩家道具的一次性世界特效：Blink 翻滚起止、潜入/解除和 Macho 首发尘爆。
 //
-// 原生这四处是**同一个调用形状**（`decompiled/GameActor.cs:920-952`）：
-//   player.PlayEffectOnActor(<item>.<poofField>, Vector3.zero, attached: false, alreadyMiddleCenter: true)
-// `attached: false` ⇒ 不挂身体；`alreadyMiddleCenter: true` ⇒ 落点就是 `sprite.WorldCenter`，
-// 跳过锚点重摆。所以接收端只需要在同一世界坐标 SpawnVFX 同一份 prefab 一次。
+// 原生均经 `GameActor.PlayEffectOnActor` 非 attached/非 hitbox 路径；
+// 接收端在已完成摆位的世界坐标 SpawnVFX 同一份 prefab，不重算锚点、偏移或量化。
 //
 // 身份 = **物品 id + 字段名**，不传 prefab 引用（跨进程没有身份）：
-//   主机侧在 `PlayEffectOnActor` 的 prefix 里按引用相等扫玩家身上的道具，
+//   所属端在 `PlayEffectOnActor` 的 postfix 里按引用相等扫玩家身上的道具，
 //   找到"哪件物品的哪个 GameObject 字段就是这个 effect"；
 //   客机按同一个 itemId 取 `PickupObjectDatabase.GetById`，再反射同名字段拿 prefab。
-// 这样不需要为每张票硬编码字段表，也不靠"看起来像 poof"猜。
+// 来源类型/字段沿具名表；位置来自原返回实例，不靠"看起来像 poof"或角色状态猜。
 //
 // 布局（真源就是本文件，tests/PlayerItemPoofWireTests.cs 离线复算）：
 //   头 8B：[0..3] magic | [4] 0xD8 | [5] count（1..MaxRecords）| [6] ownerSlot | [7] revision
-//   记录 44B：itemId u32@0（非 0）| eventSeq u32@4（发送端单调，接收端去重）
+//   记录 48B：itemId u32@0（非 0）| eventSeq u32@4（发送端单调，接收端去重）
 //             | nameLen u8@8（1..NameMax）| reserved[3]@9 必须全 0
 //             | x f32@12 | y f32@16 | z f32@20
 //             | field[24]@24（ASCII 标识符，尾部 NUL 填充）
