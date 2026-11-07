@@ -83,10 +83,9 @@ bool roomMatch = pastScene
 - 已知残余缺口（不在本次修复范围）：`enemyStatesNow` 归 0 后
   `:803-808` 的 `actorNull` 早退仍会把后续帧全部丢弃。本次修复只解决
   「actor 还在、但房间不匹配」那 26 帧。
-- `pastSceneActive` 置 true 后只由 `ClearPastScene()` 清除，需确认它不会在
-  非 Past 场景误留——本轮未验证该字段的生命周期。
+- `pastSceneActive` 的生命周期见下节（源码层面已核，实机路径未全验）。
 
-### 生命周期补核（本轮自查）
+### 生命周期核对
 
 已核，**顺序安全**：
 
