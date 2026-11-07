@@ -18,11 +18,13 @@ errors = []
 
 for role in ('A', 'B'):
     path = root / role / 'realplay.log'
-    rows, absent = [], []
+    rows, absent, stages = [], [], []
     if not path.is_file():
         errors.append(f'{role}: missing {path.name}')
     else:
         for line_number, line in enumerate(path.open(encoding='utf-8-sig', errors='replace'), 1):
+            if 'BOSS-FIXTURE ADVDRAGUN-HOST ' in line:
+                stages.append({'line': line_number, 'text': line.strip()})
             if 'BABY613-SAMPLE ' not in line and 'BABY613-ABSENT ' not in line:
                 continue
             tokens = re.findall(r'(\w+)=([^\s]+)', line)
@@ -64,20 +66,34 @@ for role in ('A', 'B'):
         grouped[(row['instance'], row['companion'], row['owner'], row['seq'])].append(row)
     intervals = [b['tick'] - a['tick'] for a, b in zip(rows, rows[1:])
                  if b['tick'] > a['tick']]
-    roles[role] = {'rows': rows, 'grouped': grouped, 'absent': absent,
-                   'intervals': intervals, 'path': str(path)}
+    missing_material = collections.Counter()
+    for row in rows:
+        for part in row['parts'].values():
+            for field, value in zip(('shader', 'texture', 'materialName'), part[15:18]):
+                if value == 'MISSING':
+                    missing_material[field] += 1
+    if missing_material:
+        errors.append(f'{role}: MISSING material fields {dict(missing_material)}')
+    roles[role] = {'rows': rows, 'grouped': grouped, 'absent': absent, 'stages': stages,
+                   'missing_material': dict(missing_material), 'intervals': intervals, 'path': str(path)}
 
 pairs = []
 fields = ('x', 'y', 'z', 'angle', 'scaleX', 'scaleY', 'height')
 max_delta = dict.fromkeys(fields, 0.0)
+max_native_delta = dict.fromkeys(fields, 0.0)
 exact_differences = collections.Counter()
+native_exact_differences = collections.Counter()
 material_differences = []
+native_examples = []
 common = sorted(set(roles['A']['grouped']) & set(roles['B']['grouped']))
 for identity in common:
     a, b = min(((a, b) for a in roles['A']['grouped'][identity]
                for b in roles['B']['grouped'][identity]),
               key=lambda pair: abs(pair[1]['tick'] - pair[0]['tick']))
     deltas = dict.fromkeys(fields, 0.0)
+    native_deltas = dict.fromkeys(fields, 0.0)
+    if a['rootActive'] != b['rootActive']:
+        native_exact_differences['rootActive'] += 1
     if set(a['tx']) != set(b['parts']):
         errors.append(f'{identity}: part set differs')
         continue
@@ -87,12 +103,23 @@ for identity in common:
             exact_differences['spriteId'] += 1
         if sent[9] != drawn[9]:
             exact_differences['visibleFlipFlags'] += 1
+        for field, offset in (('spriteId', 1), ('visibleFlipFlags', 9)):
+            if native[offset] != drawn[offset]:
+                native_exact_differences[field] += 1
         for field, offset in zip(fields, range(2, 9)):
             delta = abs(sent[offset] - drawn[offset])
+            native_delta = abs(native[offset] - drawn[offset])
             if field == 'angle':
                 delta = abs((sent[offset] - drawn[offset] + 180.0) % 360.0 - 180.0)
+                native_delta = abs((native[offset] - drawn[offset] + 180.0) % 360.0 - 180.0)
             deltas[field] = max(deltas[field], delta)
             max_delta[field] = max(max_delta[field], delta)
+            native_deltas[field] = max(native_deltas[field], native_delta)
+            max_native_delta[field] = max(max_native_delta[field], native_delta)
+        if native[2:9] != drawn[2:9] and len(native_examples) < 5:
+            native_examples.append({'identity': identity, 'part': index, 'lineA': a['line'], 'lineB': b['line'],
+                                    'deltaTick_ms': b['tick'] - a['tick'], 'source': native[2:9],
+                                    'cached': sent[2:9], 'client': drawn[2:9]})
         # Actual source material/RGBA vs actual client, not the transmitted pose.
         for field, offset in (('layer', 10), ('r', 11), ('g', 12), ('b', 13), ('a', 14),
                               ('shader', 15), ('texture', 16), ('materialName', 17)):
@@ -106,17 +133,23 @@ for identity in common:
                   'tickA': a['tick'], 'tickB': b['tick'], 'deltaTick_ms': b['tick'] - a['tick'],
                   'frameA': a['frame'], 'frameB': b['frame'], 'lineA': a['line'], 'lineB': b['line'],
                   'count': a['count'], 'rootActiveA': a['rootActive'], 'rootActiveB': b['rootActive'],
-                  'oldProxyB': b['oldProxy'], 'maxPoseDelta': deltas})
+                  'oldProxyB': b['oldProxy'], 'maxPoseDelta': deltas,
+                  'maxNativeObservationDelta': native_deltas})
 
 summary = {
     'scope': 'raw observations only; no automatic product/issue acceptance; no WINDOW used',
+    'poseSemantics': 'maxPoseDelta: A cached native snapshot vs B drawn; maxNativeObservationDelta: A actual vs B actual at their observation times, not same tick',
     'roles': {role: {'log': value['path'], 'samples': len(value['rows']),
                      'sequences': len(value['grouped']), 'absent': value['absent'],
+                     'stages': value['stages'], 'missingMaterialFields': value['missing_material'],
                      'interval_ms': {'median': statistics.median(value['intervals']) if value['intervals'] else None,
                                      'min': min(value['intervals'], default=None),
                                      'max': max(value['intervals'], default=None)}}
               for role, value in roles.items()},
     'strictPairs': len(pairs), 'maxPoseDelta': max_delta if pairs else None,
+    'maxNativeObservationDelta': max_native_delta if pairs else None,
+    'nativeObservationExactDifferences': dict(native_exact_differences),
+    'nativeObservationExamples': native_examples,
     'exactDifferences': dict(exact_differences), 'materialDifferenceExamples': material_differences,
     'errors': errors, 'pairs': pairs,
 }

@@ -12,6 +12,8 @@ b = 'BABY613-SAMPLE tick=1010 frame=40 role=B instance=1 companion=2 owner=0 seq
 cases = [('paired', a, b, 0), ('missing-client', a, None, 2),
          ('wrong-sequence', a, b.replace('seq=12', 'seq=13'), 2),
          ('missing-part', a, b.split(' part=')[0] + '\n', 2),
+         ('missing-material', a.replace('Brave%2FLit,atlas,material', 'MISSING,MISSING,MISSING'),
+          b.replace('Brave%2FLit,atlas,material', 'MISSING,MISSING,MISSING'), 2),
          ('pose-difference', a, b.replace('part=0,4,1,2,3,', 'part=0,4,2,2,3,'), 0)]
 results = []
 for name, host, client, expected in cases:
@@ -30,7 +32,12 @@ for name, host, client, expected in cases:
     passed = run.returncode == expected and data is not None
     if passed and name == 'paired':
         passed = (data['strictPairs'] == 1 and data['maxPoseDelta']['x'] == 0
-                  and data['pairs'][0]['deltaTick_ms'] == 10 and not data['exactDifferences'])
+                  and data['pairs'][0]['deltaTick_ms'] == 10 and not data['exactDifferences']
+                  and data['maxNativeObservationDelta']['x'] == 0.5)
+    if passed and name == 'missing-material':
+        passed = (data['strictPairs'] == 1 and bool(data['errors'])
+                  and all(data['roles'][role]['missingMaterialFields'] ==
+                          {'shader': 1, 'texture': 1, 'materialName': 1} for role in ('A', 'B')))
     if passed and name in ('missing-client', 'wrong-sequence', 'missing-part'):
         passed = data['strictPairs'] == 0
     if passed and name == 'pose-difference':
