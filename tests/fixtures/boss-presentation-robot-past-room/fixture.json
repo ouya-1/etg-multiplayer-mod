@@ -13,7 +13,7 @@
     "name": "fs_robot",
     "guid": null
   },
-  "observationSeconds": 180,
+  "observationSeconds": 600,
   "mode": "native-past-scene-boss-room",
   "fixtureHealthMaximum": 100,
   "damageEnabled": true,
