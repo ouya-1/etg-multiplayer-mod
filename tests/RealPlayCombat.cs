@@ -730,7 +730,7 @@ public sealed partial class RealPlayProbe
     private bool CombatCellAllowed(IntVector2 cell)
     {
         if (cell == combatPathStart) return true;
-        if (FullRunMode) return FullRunCellAllowed(cell);
+        if (FullRunMode || frameTimingPair) return FullRunCellAllowed(cell);
         Vector2 centre = cell.ToVector2() + new Vector2(0.5f, 0.5f);
         foreach (KeyValuePair<SpeculativeRigidbody, PixelCollider> obstacle in combatObstacles)
         {

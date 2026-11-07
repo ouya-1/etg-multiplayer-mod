@@ -105,16 +105,18 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (!File.Exists(Path.Combine(output, "generation-probe-owned.txt")))
             throw new InvalidOperationException("Missing isolated probe ownership marker.");
         passiveClient = Arg("-etgm-passive-client") == "true";
-        if (probeLedger && !passiveClient)
+        frameTimingPair = Arg("-etgm-frame-timing-pair") == "true";
+        lightRecording = passiveClient || frameTimingPair;
+        if (probeLedger && !lightRecording)
         {
             RealPlayFrameLedger.Install(output);
             gameObject.AddComponent<FrameLedgerFirst>();
             gameObject.AddComponent<FrameLedgerLast>();
             StartCoroutine(RealPlayCoroAllocSweep.Track(LedgerCoroBoundary()));
         }
-        if (!passiveClient && (Environment.GetEnvironmentVariable("ETGM_PROBE_METHOD_ALLOC") == "1"
+        if (!lightRecording && (Environment.GetEnvironmentVariable("ETGM_PROBE_METHOD_ALLOC") == "1"
             || Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1")) RealPlayMethodAllocSweep.Install();
-        if (!passiveClient && Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayCoroAllocSweep.Install();
+        if (!lightRecording && Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayCoroAllocSweep.Install();
         root = Path.GetFullPath(Arg("-etgm-real-root"));
         role = Arg("-etgm-tag");
         projectileCaseName = Arg(ProjectileInstanceArenaPlan.CaseArgument);
@@ -163,7 +165,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ProbeIsolationEvidence.EnsureIsolatedSavePath(output);
         ProbeIsolationEvidence.Record(output);
         SaveManager.PreventMidgameSaveDeletionOnExit = true;
-        if (passiveClient)
+        if (lightRecording)
         {
             AwakePassiveClient();
             return;
@@ -401,7 +403,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private T Field<T>(string name) { return (T)AccessTools.Field(typeof(EtgMultiplayerPlugin), name).GetValue(mod); }
     private void LateUpdate()
     {
-        if (passiveClient)
+        if (lightRecording)
         {
             LatePassiveClient();
             return;
@@ -615,7 +617,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             if (frameTimingRows == 0) frameTimingFirstFrame = Time.frameCount;
             frameTimingLastFrame = Time.frameCount;
             frameTimingRows++;
-            if (!passiveClient)
+            if (!lightRecording)
             {
                 ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
                 ObserveHeapSpike(heapBytes, frameMs);
@@ -966,7 +968,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void CloseProbeLogs()
     {
         RealPlayRecoveryTrace.Close();
-        if (!passiveClient)
+        if (!lightRecording)
         {
             CloseProjectileMotionTrace();
             // #259 (D3): the explicit close is the main path; the ProcessExit handler stays as a fallback only.
@@ -977,7 +979,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             WriteBirthGroupCloseCounters("probe-close");
         }
         StopProbeClock();
-        if (!passiveClient) ClearFullRunBarrelObservation();
+        if (!lightRecording) ClearFullRunBarrelObservation();
         StreamWriter log = trace, frames = frameTiming;
         // Native callbacks can still run between Finish and Application.Quit.
         trace = null; frameTiming = null;
@@ -1464,7 +1466,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private IEnumerator Start()
     {
         mod = EtgMultiplayerPlugin.Instance;
-        if (!passiveClient)
+        if (!lightRecording)
         {
             OnScreenAbInstall();
             PerfAbInstall();
@@ -1498,7 +1500,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             Log("TEAMMATE-CAPTURE disabled profile=" + captureProfile);
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         if (!passiveClient) stack.Push(DrainProbeCaptures());
-        stack.Push(passiveClient ? RunPassiveClient() : Run());
+        stack.Push(frameTimingPair ? RunFrameTimingPair() : passiveClient ? RunPassiveClient() : Run());
         while (stack.Count > 0)
         {
             object next = null;
@@ -1514,7 +1516,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             catch (Exception e) { failure = e; }
             if (failure != null)
             {
-                if (passiveClient)
+                if (lightRecording)
                 {
                     FinishPassiveClient("failure", "FAIL " + failure);
                     Application.Quit();
@@ -1524,7 +1526,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             }
             yield return next;
         }
-        if (passiveClient)
+        if (lightRecording)
         {
             FinishPassiveClient(passiveStopRequested ? "stop-request" : "duration");
             Application.Quit();

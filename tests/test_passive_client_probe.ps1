@@ -95,7 +95,7 @@ $staticChecks = [ordered]@{
     'source copy and compile registration' = ([regex]::Matches($runnerText, "'RealPlayPassiveClient.cs'").Count -eq 2)
     'passive awake skips fixture installation' = ($probe.IndexOf('AwakePassiveClient();') -lt $probe.IndexOf('TestDesktopGuard.Install();'))
     'passive late skips fixture dispatch' = ($probe.IndexOf('LatePassiveClient();') -lt $probe.IndexOf('ChunkStamp(0);'))
-    'passive start uses shared exception dispatch' = ($probe.Contains('stack.Push(passiveClient ? RunPassiveClient() : Run());') -and $probe.Contains('FinishPassiveClient("failure", "FAIL " + failure);'))
+    'passive start uses shared exception dispatch' = ($probe.Contains('stack.Push(frameTimingPair ? RunFrameTimingPair() : passiveClient ? RunPassiveClient() : Run());') -and $probe.Contains('FinishPassiveClient("failure", "FAIL " + failure);'))
     'shared frame sample after table before trace' = ($probe.IndexOf('frameTimingRows++;', $probe.IndexOf('private double RecordFrameTiming')) -lt $probe.IndexOf('RealPlayRecoveryTrace.MarkLate('))
     'no scenario or gameplay driver in passive source' = ($passive -notmatch 'NewGameInternal|LoadCustomLevel|InitializeForRunWithSeed|Run\(\)|InstanceApplyFixtureHealth|TriggerInvulnerability|OnScreenAb|PerfAb|InstallProbeRoomCamera|TestDesktopGuard')
     'no frame rate or input assignment in passive source' = ($passive -notmatch 'Application\.(targetFrameRate|runInBackground)\s*=|QualitySettings\.vSyncCount\s*=|Foyer\.DoIntroSequence\s*=')
@@ -104,14 +104,14 @@ $staticChecks = [ordered]@{
     'menu-ready marker is not selection' = ($passive.Contains('"-passive-ready.ok"') -and -not $passive.Contains('"-selected.ok"'))
     'recorder readiness does not invent menu readiness' = ($passive.Contains('passiveRecorderReady = true;') -and -not $passive.Contains('Wait("passive native main menu"') -and $runnerText.Contains('$recording.recorderReady -ne $true'))
     'ready marker follows product window placement' = ($passive.IndexOf('Wait("passive native window placement"') -lt $passive.IndexOf('role + "-passive-ready.ok"'))
-    'capture skips gameplay collectors' = ($capture.Contains('if (!passiveClient)') -and $capture.IndexOf('if (!passiveClient)') -lt $capture.IndexOf('CaptureProjectileVisuals(path);'))
+    'capture skips gameplay collectors' = ($capture.Contains('if (!lightRecording)') -and $capture.IndexOf('if (!lightRecording)') -lt $capture.IndexOf('CaptureProjectileVisuals(path);'))
     'close trace on duration and user quit' = ($passive.Contains('yield return DrainProbeCaptures();') -and $passive.Contains('private void OnApplicationQuit()') -and $passive.Contains('CloseProbeLogs();'))
-    'recorded result never gameplay pass' = ($passive.Contains('"RECORDED"') -and $passive.Contains('status + " passive-client"') -and -not $passive.Contains('PASS real play'))
+    'recorded result never gameplay pass' = ($passive.Contains('"RECORDED"') -and $passive.Contains('" passive-client"') -and -not $passive.Contains('PASS real play'))
     'runner uses recording completion at both gates' = ([regex]::Matches($runnerText, '\.Trim\(\) -ne \$expectedDone').Count -eq 2)
     'runner finalization retained' = ($runnerText.Contains('Invoke-ProbeRunSafetyFinalization -Owners $owners'))
-    'runner does not analyze recording as full run' = ($runnerText.Contains('if (-not $PassiveClient) { try {') -and $runnerText.Contains("'RECORDED'"))
-    'passive window helper is precompiled input' = ($runnerText.Contains("'WindowLayout\ProbeWindowNative.dll'") -and $runnerText.Contains('-PrecompiledAssemblyPath $(if ($PassiveClient)'))
-    'passive capture requires actual image' = ($runnerText.Contains('PASSIVE_CLIENT_CAPTURE_IMAGE_MISSING') -and $runnerText.Contains('$captureReceipt.image'))
+    'runner does not analyze recording as full run' = ($runnerText.Contains('if (-not $PassiveClient -and -not $FrameTimingPair) { try {') -and $runnerText.Contains("'RECORDED'"))
+    'passive window helper is precompiled input' = ($runnerText.Contains("'WindowLayout\ProbeWindowNative.dll'") -and $runnerText.Contains('-PrecompiledAssemblyPath $(if ($PassiveClient -or $FrameTimingPair)'))
+    'passive capture requires actual image' = ($runnerText.Contains('RECORDING_CAPTURE_IMAGE_MISSING') -and $runnerText.Contains('$captureReceipt.image'))
 }
 foreach ($name in $staticChecks.Keys) { if (-not $staticChecks[$name]) { throw ('Static contract failed: ' + $name) } }
 $summary = [ordered]@{

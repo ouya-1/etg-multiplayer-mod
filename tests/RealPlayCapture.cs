@@ -31,7 +31,7 @@ public sealed partial class RealPlayProbe
             throw new InvalidOperationException("Screenshot outside owned runtime");
         string parent = Path.GetDirectoryName(full);
         if (!String.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-        if (!passiveClient)
+        if (!lightRecording)
         {
             CaptureProjectileVisuals(path);
             CaptureEnemyVisuals(path);

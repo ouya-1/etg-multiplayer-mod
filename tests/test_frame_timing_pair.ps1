@@ -1,0 +1,75 @@
+param([Parameter(Mandatory=$true)][string]$OutputDirectory)
+
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
+$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if (-not $output.StartsWith([IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
+if (Test-Path -LiteralPath $output) { throw 'Output already exists' }
+$null = New-Item -ItemType Directory -Path $output
+$tokens = $null; $errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run_real_play_probe.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+$admission = @($ast.EndBlock.Statements | Where-Object {
+    $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Clauses[0].Item1.Extent.Text -eq '$FrameTimingPair'
+})
+if ($admission.Count -ne 1) { throw 'One pair boundary branch expected' }
+$code = [scriptblock]::Create($ast.ParamBlock.Extent.Text + "`n" + $admission[0].Extent.Text + @'
+
+[pscustomobject]@{ frames=$PairFrames; fps=$PairFrameRate; profile=$ProbeProfile; camera=$CameraView; clock=$ClockSource; capture=$ScreenshotCapture }
+'@)
+$cases = [Collections.Generic.List[string]]::new()
+function Test-PairAdmission {
+    param([string]$Name, [hashtable]$Changes, [string]$Expected='')
+    $parameters = @{ FrameTimingPair=$true; LaunchGame=$true; UserAuthorizedLive=$true; SaveProtectionWaived=$true; PrecompiledProbeDirectory='bundle' }
+    foreach ($key in $Changes.Keys) { $parameters[$key] = $Changes[$key] }
+    $failure = ''; $result = $null
+    try { $result = & $code @parameters } catch { $failure = $_.Exception.Message }
+    if ($Expected) {
+        if (-not $failure.Contains($Expected)) { throw ('Wrong pair rejection: ' + $Name + ': ' + $failure) }
+    } else {
+        if ($failure -or $result.profile -ne 'Performance' -or $result.camera -ne 'native' -or
+            $result.clock -ne 'product' -or $result.capture -ne 'desktop') { throw ('Pair settings mismatch: ' + $Name + ': ' + $failure) }
+    }
+    $cases.Add($Name)
+}
+Test-PairAdmission 'default 3120 frames 60 fps' @{}
+Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;TimeoutSeconds=360}
+foreach ($name in @('PassiveClient','RoleCount','Combat','FloorProgression','HostRestart','ReplicaNoProjectileClient','ProbeProfile','ClockSource')) {
+    $value = if ($name -eq 'RoleCount') {2} elseif ($name -eq 'ProbeProfile') {'Performance'} elseif ($name -eq 'ClockSource') {'product'} else {$true}
+    Test-PairAdmission ('conflict '+$name) @{$name=$value} 'FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED'
+}
+foreach ($name in @('LaunchGame','UserAuthorizedLive','SaveProtectionWaived','PrecompiledProbeDirectory')) {
+    $value = if ($name -eq 'PrecompiledProbeDirectory') {''} else {$false}
+    Test-PairAdmission ('required '+$name) @{$name=$value} 'FRAME_TIMING_PAIR_REQUIRES'
+}
+Test-PairAdmission 'bounded timeout' @{TimeoutSeconds=180} 'FRAME_TIMING_PAIR_TIMEOUT_TOO_SHORT'
+$roleNode = $ast.Find({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$roles'},$true)
+$doneNode = $ast.Find({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$expectedDone'},$true)
+$PassiveClient=$false; $FrameTimingPair=$true; $RoleCount=2
+. ([scriptblock]::Create($roleNode.Extent.Text)); . ([scriptblock]::Create($doneNode.Extent.Text))
+if (($roles -join ',') -cne 'A,B' -or $expectedDone -cne 'RECORDED frame-timing-pair') { throw 'Pair roles/completion differ' }
+$cases.Add('actual A B and non-product completion')
+$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayFrameTimingPair.cs'))
+$probe = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayProbe.cs'))
+$combat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayCombat.cs'))
+$passive = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayPassiveClient.cs'))
+$runner = $ast.Extent.Text
+$checks = [ordered]@{
+    'no spawn teleport damage health shortcut' = ($source -notmatch 'WarpToPoint|LoadCustomLevel|AIActor\.Spawn|ApplyDamage|ForceKill|TriggerInvulnerability|RequestFixtureHealth|InstanceApplyFixtureHealth|SetHealthMaximum')
+    'normal native entrance forced walk' = ($source.Contains('CombatMoveTo(entrance);') -and $source.Contains('ReleaseCombatInput();'))
+    'native collision informs existing pixel navigation' = ($source.Contains('combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;') -and $source.Contains('combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;') -and $combat.Contains('if (FullRunMode || frameTimingPair) return FullRunCellAllowed(cell);'))
+    'actual product role read' = ($source.Contains('passiveClientState() == (role == "B")'))
+    'both native floors ready before measurement' = ($source.Contains('NativeFloorReady') -and $source.Contains('Barrier("pair-floor-one")'))
+    'screenshot drained before window' = ($source.IndexOf('DrainProbeCaptures();') -lt $source.IndexOf('firstFrame = Time.frameCount + 1'))
+    'frame settings restored after native loading' = ($source.LastIndexOf('QualitySettings.vSyncCount = 0;') -gt $source.IndexOf('Barrier("pair-capture-complete")'))
+    'exact consecutive frame window' = ($source.Contains('recording.lastFrame = recording.firstFrame + frames - 1;') -and $source.Contains('while (Time.frameCount <= recording.lastFrame)'))
+    'real clock and scenario at both ends' = ($source.Contains('startTicks = System.Diagnostics.Stopwatch.GetTimestamp()') -and $source.Contains('"frame-timing-pair-start.json"') -and $source.Contains('"frame-timing-pair-end.json"') -and $source.Contains('JsonUtility.ToJson(ReadFrameTimingPairState(), true)'))
+    'light observer skips regular drivers' = ($probe.Contains('lightRecording = passiveClient || frameTimingPair;') -and $probe.Contains('if (lightRecording)'))
+    'pair uses existing opt-in phase recorder boundaries' = ($passive.Contains('RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);') -and $passive.Contains('PhaseTraceLateStart(tick);') -and $passive.Contains('RealPlayFramePhase.MarkLateEnd(') -and $passive.Contains('RealPlayFramePhase.Close("recording-close");'))
+    'no product PASS' = ($source.Contains('productAcceptance = false') -and -not $source.Contains('PASS real play'))
+    'source copy compile both registered' = ([regex]::Matches($runner,"'RealPlayFrameTimingPair.cs'").Count -eq 2)
+}
+foreach ($name in $checks.Keys) {if(-not $checks[$name]){throw ('Pair static contract failed: '+$name)}}
+[ordered]@{ok=$true;executedBranchCases=$cases.Count;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8NoBOM
+Write-Output ('PASS pair branch cases='+$cases.Count+' static='+$checks.Count+'; no native execution; '+(Join-Path $output 'result.json'))

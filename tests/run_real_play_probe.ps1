@@ -104,6 +104,9 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string]$PrecompiledProbeDirectory,
     [switch]$PassiveClient,
     [ValidateRange(5,1770)][int]$PassiveSeconds = 300,
+    [switch]$FrameTimingPair,
+    [ValidateRange(3120,60000)][int]$PairFrames = 3120,
+    [ValidateRange(30,240)][int]$PairFrameRate = 60,
     # #355：隔离 worktree 可显式绑定只读游戏安装目录；空值保留旧父目录行为。
     [string]$GameDirectory = '',
     [ValidateSet('Currency','Meta')][string]$PickupSweepKind = 'Currency',
@@ -143,6 +146,21 @@ function Test-CompileOnlyTouchedAcceptable([string]$Value) {
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+if ($FrameTimingPair) {
+    $pairParameters = @('FrameTimingPair','PairFrames','PairFrameRate','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
+        'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds')
+    foreach ($name in $PSBoundParameters.Keys) {
+        if ($name -notin $pairParameters) { throw ('FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: ' + $name) }
+    }
+    if (-not $PrecompiledProbeDirectory -or -not $LaunchGame -or -not $UserAuthorizedLive -or -not $SaveProtectionWaived) {
+        throw 'FRAME_TIMING_PAIR_REQUIRES: precompiled inputs and existing authorized-live save waiver'
+    }
+    if ($TimeoutSeconds -lt ([Math]::Ceiling($PairFrames / $PairFrameRate) + 180)) { throw 'FRAME_TIMING_PAIR_TIMEOUT_TOO_SHORT' }
+    $ProbeProfile = 'Performance'
+    $ScreenshotCapture = 'desktop'
+    $CameraView = 'native'
+    $ClockSource = 'product'
+}
 if ($PassiveClient) {
     $passiveParameters = @('PassiveClient','PassiveSeconds','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
         'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','ClientSaveDirectory',
@@ -174,7 +192,7 @@ if ($PrecompiledProbeDirectory) {
     foreach ($relative in @('Probe\RealPlayProbe.dll', 'FailureDump\ProbeFailureDump.exe', 'DesktopCapture\ProbeDesktopCapture.exe', 'EarlyIsolation\ProbeEarlyIsolation.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory $relative) -PathType Leaf)) { throw ('PRECOMPILED_PROBE_INPUT_MISSING: ' + $relative) }
     }
-    if ($PassiveClient -and -not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll') -PathType Leaf)) {
+    if (($PassiveClient -or $FrameTimingPair) -and -not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll') -PathType Leaf)) {
         throw 'PRECOMPILED_PROBE_INPUT_MISSING: WindowLayout\ProbeWindowNative.dll'
     }
 }
@@ -829,7 +847,7 @@ $networkPorts = [ordered]@{}
 $networkCleanup = $null
 $networkPlan = $null
 $roles = @(if ($PassiveClient) { 'B' } else { @('A','B','C','D')[0..($RoleCount - 1)] })
-$expectedDone = if ($PassiveClient) { 'RECORDED passive-client' } else { 'PASS real play' }
+$expectedDone = if ($PassiveClient) { 'RECORDED passive-client' } elseif ($FrameTimingPair) { 'RECORDED frame-timing-pair' } else { 'PASS real play' }
 $failure = ''
 $fixtureHash = $null
 $faultCheckCompleted = $false
@@ -857,7 +875,7 @@ if ($ClientSaveDirectory) {
 }
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
-. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1') -PrecompiledAssemblyPath $(if ($PassiveClient) { Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll' } else { '' })
+. (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1') -PrecompiledAssemblyPath $(if ($PassiveClient -or $FrameTimingPair) { Join-Path $PrecompiledProbeDirectory 'WindowLayout\ProbeWindowNative.dll' } else { '' })
 . (Join-Path $PSScriptRoot 'ProbeNetworkFaults.ps1')
 . (Join-Path $PSScriptRoot 'ProbeRecoveryRestart.ps1')
 . (Join-Path $PSScriptRoot 'ProbeRecoveryFault.ps1')
@@ -1208,6 +1226,7 @@ try {
         'RealPlayFramePhase.cs',
         'RealPlayRecoveryTrace.cs',
         'RealPlayPassiveClient.cs',
+        'RealPlayFrameTimingPair.cs',
         'RealPlayHitTrace.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs','RealPlayProjectileApproach.cs',
         'RealPlayStutterCapture.cs',
@@ -1297,6 +1316,7 @@ try {
         (Join-Path $inputs 'RealPlayFramePhase.cs') `
         (Join-Path $inputs 'RealPlayRecoveryTrace.cs') `
         (Join-Path $inputs 'RealPlayPassiveClient.cs') `
+        (Join-Path $inputs 'RealPlayFrameTimingPair.cs') `
         (Join-Path $inputs 'RealPlayHitTrace.cs') `
         (Join-Path $inputs 'RealPlayProjectileApproach.cs') `
         (Join-Path $inputs 'RealPlayPlayerShotModelTrace.cs') `
@@ -1670,6 +1690,7 @@ try {
         else { $argsList += @('-etgm-connect', $(if ($RelayRoot) { '127.0.0.1:19178' }
             elseif ($networkLinks.Contains($role)) { '127.0.0.1:' + $networkPorts[$role].front }
             else { '127.0.0.1:18177' })) }
+        if ($FrameTimingPair) { $argsList += @('-etgm-frame-timing-pair','true','-etgm-pair-frames',$PairFrames.ToString(),'-etgm-pair-fps',$PairFrameRate.ToString()) }
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
@@ -1839,6 +1860,15 @@ try {
             if ($recording.status -ne 'RECORDED' -or $recording.role -ne 'B' -or $recording.recorderReady -ne $true -or
                 $recording.productAcceptance -ne $false -or $recording.frames -le 0) { throw 'PASSIVE_CLIENT_RECORDING_INCOMPLETE' }
         }
+        if ($FrameTimingPair) {
+            $recording = Get-Content -LiteralPath (Join-Path $owner.Runtime 'frame-timing-pair.json') -Raw | ConvertFrom-Json
+            $pairStart = Get-Content -LiteralPath (Join-Path $owner.Runtime 'frame-timing-pair-start.json') -Raw | ConvertFrom-Json
+            $pairEnd = Get-Content -LiteralPath (Join-Path $owner.Runtime 'frame-timing-pair-end.json') -Raw | ConvertFrom-Json
+            if ($recording.status -ne 'RECORDED' -or $recording.frames -ne $PairFrames -or $recording.productAcceptance -ne $false -or
+                $pairStart.isClient -ne ($owner.Role -eq 'B') -or $pairEnd.isClient -ne ($owner.Role -eq 'B')) {
+                throw ('FRAME_TIMING_PAIR_RECORDING_INCOMPLETE: ' + $owner.Role)
+            }
+        }
         if ($RecoveryCompletion) {
             $receipt = Get-Content -LiteralPath (Join-Path $owner.Runtime 'recovery-completion.json') -Raw | ConvertFrom-Json
             Assert-ProbeRecoveryCompletionEvidence -Evidence $receipt -Role $owner.Role
@@ -1861,10 +1891,10 @@ try {
                 if (-not (Test-Path -LiteralPath (Join-Path $owner.Runtime "captures\$($request.Name)"))) {
                     throw "DESKTOP_CAPTURE_INCOMPLETE $($owner.Role)"
                 }
-                if ($PassiveClient) {
+                if ($PassiveClient -or $FrameTimingPair) {
                     $captureReceipt = Get-Content -LiteralPath (Join-Path $owner.Runtime "captures\$($request.Name)") -Raw | ConvertFrom-Json
                     if (-not (Test-Path -LiteralPath (Join-Path $owner.Runtime ("captures\" + $captureReceipt.image)) -PathType Leaf)) {
-                        throw 'PASSIVE_CLIENT_CAPTURE_IMAGE_MISSING'
+                        throw 'RECORDING_CAPTURE_IMAGE_MISSING'
                     }
                 }
             }
@@ -2109,10 +2139,13 @@ try {
             [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; ports=$networkPorts;
                 cleanup=$networkCleanup; scope=$(if ($networkPlan) {'datagram'} else {'none'}) } |
                 ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'network-result.json') -Encoding utf8NoBOM
-            [ordered]@{status=$(if ($failure) {'FAIL'} elseif ($PassiveClient -and $owners.Count) {'RECORDED'} elseif ($owners.Count) {'PASS'} else {'COMPILE_ONLY'});
+            [ordered]@{status=$(if ($failure) {'FAIL'} elseif (($PassiveClient -or $FrameTimingPair) -and $owners.Count) {'RECORDED'} elseif ($owners.Count) {'PASS'} else {'COMPILE_ONLY'});
                 failure=$failure; launched=$owners.Count; installedHash=$null; freshClient=(-not $FreshHost -and -not $ClientSaveDirectory);
                 passiveClient=[bool]$PassiveClient; passiveSeconds=$(if ($PassiveClient) { $PassiveSeconds } else { $null });
-                productAcceptance=$(if ($PassiveClient) { $false } else { $null });
+                frameTimingPair=[bool]$FrameTimingPair; pairFrames=$(if ($FrameTimingPair) { $PairFrames } else { $null });
+                pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
+                recoveryTraceRequested=($env:ETGM_RECOVERY_TRACE -eq '1');
+                productAcceptance=$(if ($PassiveClient -or $FrameTimingPair) { $false } else { $null });
                 freshHost=([bool]$FreshHost -and -not $HostSaveDirectory); seed=$Seed; roles=$roles; hostSaveDirectory=$HostSaveDirectory;
                 clientSaveDirectory=$ClientSaveDirectory;
                 generationScheduler=$GenerationScheduler;
@@ -2132,7 +2165,7 @@ try {
                 frameTiming=$requestedFrameTiming;
                 probeProfile=$ProbeProfile; captureProfile=$ProbeProfile;
                 teammateCapture=$teammateCaptureEffective; requestedFrameTiming=$requestedFrameTiming;
-                diagnosticOnly=($PassiveClient -or $ProbeProfile -eq 'Motion');
+                diagnosticOnly=($PassiveClient -or $FrameTimingPair -or $ProbeProfile -eq 'Motion');
                 captureEnv=[ordered]@{ ETGM_SOURCE_CLOCK_TRACE=$env:ETGM_SOURCE_CLOCK_TRACE; ETGM_SOURCE_CLOCK_DIAG=$env:ETGM_SOURCE_CLOCK_DIAG; ETGM_SOURCE_CLOCK_LEGACY=$env:ETGM_SOURCE_CLOCK_LEGACY; ETGM_BIRTH_GROUP_TRACE=$env:ETGM_BIRTH_GROUP_TRACE; ETGM_BIRTH_GROUP_DIAG=$env:ETGM_BIRTH_GROUP_DIAG; ETGM_BIRTH_GROUP_OFF=$env:ETGM_BIRTH_GROUP_OFF; ETGM_BIRTH_GROUP_FAULT=$env:ETGM_BIRTH_GROUP_FAULT; ETGM_BIRTH_GROUP_FAULT_ROLE=$env:ETGM_BIRTH_GROUP_FAULT_ROLE; ETGM_STALL_PROBE_STRIDE=$env:ETGM_STALL_PROBE_STRIDE; ETGM_STALL_PROBE_RENDER=$env:ETGM_STALL_PROBE_RENDER; ETGM_PLAYER_SHOT_MODEL_TRACE=$env:ETGM_PLAYER_SHOT_MODEL_TRACE; ETGM_PLAYER_SHOT_MODEL_DIAG=$env:ETGM_PLAYER_SHOT_MODEL_DIAG; ETGM_STALL_PROBE=$env:ETGM_STALL_PROBE; ETGM_GUN_VIS_PROBE=$env:ETGM_GUN_VIS_PROBE; ETGM_PROBE_CHUNKS=$env:ETGM_PROBE_CHUNKS; ETGM_HEAP_SPIKE_MB=$env:ETGM_HEAP_SPIKE_MB; ETGM_MOD_INSTR=$env:ETGM_MOD_INSTR; ETGM_MOD_INSTR_ROLE=$env:ETGM_MOD_INSTR_ROLE; ETGM_MOD_INSTR_SEGMENT_SECONDS=$env:ETGM_MOD_INSTR_SEGMENT_SECONDS; ETGM_MOD_INSTR_STRIDE=$env:ETGM_MOD_INSTR_STRIDE; ETGM_ONSCREEN_AB=$env:ETGM_ONSCREEN_AB; ETGM_PERF_AB=$env:ETGM_PERF_AB; ETGM_PERF_ITEM=$env:ETGM_PERF_ITEM; ETGM_PERF_P2=$env:ETGM_PERF_P2; ETGM_PERF_P2_EQUIV=$env:ETGM_PERF_P2_EQUIV; ETGM_PHASE_TRACE=$env:ETGM_PHASE_TRACE; ETGM_PHASE_STRIDE=$env:ETGM_PHASE_STRIDE; ETGM_PHASE_ROW_LIMIT=$env:ETGM_PHASE_ROW_LIMIT; ETGM_PERF_ARMS=$env:ETGM_PERF_ARMS; ETGM_PERF_ARM_SECONDS=$env:ETGM_PERF_ARM_SECONDS; ETGM_PERF_ARM_ITEM=$env:ETGM_PERF_ARM_ITEM; ETGM_HIT_TRACE=$env:ETGM_HIT_TRACE; ETGM_PROJECTILE_APPROACH_BULLETS=$env:ETGM_PROJECTILE_APPROACH_BULLETS; ETGM_PROJECTILE_APPROACH_RADIUS_PX=$env:ETGM_PROJECTILE_APPROACH_RADIUS_PX; ETGM_PROJECTILE_APPROACH_SPAWN_SECONDS=$env:ETGM_PROJECTILE_APPROACH_SPAWN_SECONDS; ETGM_PROJECTILE_APPROACH_ALT_SECONDS=$env:ETGM_PROJECTILE_APPROACH_ALT_SECONDS; ETGM_PROJECTILE_APPROACH_SECONDS=$env:ETGM_PROJECTILE_APPROACH_SECONDS };
                 captureProfileReceipt=[ordered]@{ A=$null; B=$null };
                 projectilePatternScenario=$ProjectilePatternScenario;
@@ -2189,7 +2222,7 @@ try {
                 faultCheckCompleted=$faultCheckCompleted; faultCheckError=$faultCheckError; windowGrid=$windowGrid;
                 windowLayoutSummary=$windowLayoutSummary} |
                 ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding UTF8
-            if (-not $PassiveClient) { try {
+            if (-not $PassiveClient -and -not $FrameTimingPair) { try {
                 $analysis = Join-Path $run 'inputs/analyze_probe_experience.ps1'
                 if (-not (Test-Path -LiteralPath $analysis)) { throw 'Frozen experience analyzer missing' }
                 & $analysis -Run $run

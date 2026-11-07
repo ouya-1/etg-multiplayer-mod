@@ -26,7 +26,8 @@ public sealed partial class RealPlayProbe
 
     private void AwakePassiveClient()
     {
-        passiveDuration = float.Parse(Arg("-etgm-passive-seconds"), CultureInfo.InvariantCulture);
+        if (frameTimingPair) ConfigureFrameTimingPair();
+        else passiveDuration = float.Parse(Arg("-etgm-passive-seconds"), CultureInfo.InvariantCulture);
         frameTimingEnabled = true;
         captureProfile = CaptureProfilePlan.Performance;
         captureProfileExplicit = true;
@@ -40,15 +41,28 @@ public sealed partial class RealPlayProbe
         frameTiming.WriteLine("seconds\tdeltaMs\tframe\tloading\twallClock\tclockText\tgc0\tgc1\tgc2\theapBytes\theapSizeBytes");
         WriteFrameTimingStatus("open");
         RealPlayRecoveryTrace.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
+        if (frameTimingPair)
+        {
+            RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);
+            if (RealPlayFramePhase.On)
+            {
+                Camera.onPreRender += PhaseCameraPreRender;
+                Camera.onPostRender += PhaseCameraPostRender;
+                Application.onBeforeRender += PhaseApplicationBeforeRender;
+                StartCoroutine(PhaseTraceEndOfFrameLoop());
+            }
+        }
         WriteCaptureProfile("start");
         WritePassiveClientStatus("STARTING", "");
-        Log("PASSIVE-CLIENT recording only; manual character selection and connection; no fixture driver or frame-rate override");
+        Log(frameTimingPair ? "FRAME-TIMING-PAIR native first-floor recording; no spawn, teleport or health override"
+            : "PASSIVE-CLIENT recording only; manual character selection and connection; no fixture driver or frame-rate override");
     }
 
     private void LatePassiveClient()
     {
         if (passiveClientFinished) return;
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (RealPlayFramePhase.On) PhaseTraceLateStart(tick);
         double frameMs = RecordFrameTiming(tick, GC.CollectionCount(0));
         if (previousFrameTick != 0)
         {
@@ -70,6 +84,7 @@ public sealed partial class RealPlayProbe
             passiveStopRequested = File.Exists(Path.Combine(output, "passive-stop.txt"));
             nextHeartbeat = Time.realtimeSinceStartup + 1f;
         }
+        if (RealPlayFramePhase.On) RealPlayFramePhase.MarkLateEnd(System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
     private IEnumerator RunPassiveClient()
@@ -115,7 +130,20 @@ public sealed partial class RealPlayProbe
         if (passiveClientFinished) return;
         passiveClientFinished = true;
         string status = failure != null ? "FAIL" : passiveRecorderReady ? "RECORDED" : "INCOMPLETE";
-        string result = failure ?? (status + " passive-client");
+        string result = failure ?? (status + (frameTimingPair ? " frame-timing-pair" : " passive-client"));
+        if (frameTimingPair)
+        {
+            if (combatPlayer != null && combatPlayer.specRigidbody != null)
+                combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;
+            ReleaseCombatInput();
+        }
+        if (RealPlayFramePhase.On)
+        {
+            Camera.onPreRender -= PhaseCameraPreRender;
+            Camera.onPostRender -= PhaseCameraPostRender;
+            Application.onBeforeRender -= PhaseApplicationBeforeRender;
+            RealPlayFramePhase.Close("recording-close");
+        }
         WriteCaptureProfile("close");
         ProbePlatformIsolation.Record(output);
         Log(result + " stopReason=" + stopReason);
@@ -126,6 +154,6 @@ public sealed partial class RealPlayProbe
 
     private void OnApplicationQuit()
     {
-        if (passiveClient && !passiveClientFinished) FinishPassiveClient("application-quit");
+        if (lightRecording && !passiveClientFinished) FinishPassiveClient("application-quit");
     }
 }
