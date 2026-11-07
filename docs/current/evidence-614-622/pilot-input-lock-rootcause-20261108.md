@@ -1,47 +1,52 @@
-# pilot/robot Past：`input=NoInput` 的根因链（2026-11-08 静态追查）
+# pilot/robot Past：`input=NoInput` 的根因追查（2026-11-08）
 
-2026-11-05 的 `past-fixtures-instantbossfight-timing-20261105.md` 把 `input=NoInput` 记为
-**未归因**（它当时自己更正过「过场锁导致」是未确认假设）。本轮把链路查清了。
+> **本文早先有一处推论被实测推翻，先看这段。**
+> 我原先据源码推出「`InstantBossFight` 分支在 `SetInputOverride("past")` 之前 `yield break`，
+> 所以 `"past"` 覆盖不是来源」。**w4 实测否掉了它**：
+> `PILOT-INSTANT set=1 seq=1 controller=EndingRoom_Pilot(Clone) overrides=[past]` ——
+> `"past"` 覆盖当时确实挂着，说明 `Start()` 走的是**完整原生开场**分支，
+> `InstantBossFight` 那条分支根本没被走到。
 
-## 链路
+## 实测读数（w4 / w5）
 
-1. 夹具把 `PilotPastController.InstantBossFight` 置 1，跳过原生开场。
-2. `InstantBossFight` 分支（`decompiled/PilotPastController.cs:48-70`）对每个 boss
-   `HealthHaver` 调 `GenericIntroDoer.TriggerSequence(primaryPlayer)`（`:58`），然后 `yield break`。
-   **注意**：这条分支在 `SetInputOverride("past")`（`:80`）之前就退出了，
-   所以 2026-11-05 文里怀疑的 `"past"` 覆盖**不是**这里的来源。
-3. `TriggerSequence` → `GenericIntroDoer` 的入场序列在 `:567` 起把
-   `GameManager.IsBossIntro = true`，并在 `:572` 对每个玩家
-   `SetInputOverride("BossIntro")`。
-4. 该覆盖只在 `EndSequence()`（`:784`，清除点 `:858`）里被 `ClearInputOverride("BossIntro")` 移除，
-   同时 `:872` 复位 `IsBossIntro`、`:875` 清 `m_isRunning`。
-5. `CurrentInputState` 的 getter（`decompiled/PlayerController.cs:908-930`）只要
-   `m_disableInput.Value` 为真就返回 `NoInput`，而 `OverridableBool.Value`
-   （`decompiled/OverridableBool.cs:17`）是「有任何 override 就翻转」。
-   所以只要 `"BossIntro"` 那条还在，`CurrentInputState` 就一直是 `NoInput`。
+```
+PILOT-INSTANT set=1 seq=1 controller=EndingRoom_Pilot(Clone) overrides=[past]
+PILOT-SKIP hooked control=ok
+PILOT-OBSERVE boss=BossFinalRogue(Clone) instantForced=1 role=A
+PILOT-OBSERVE heartbeat death=0 gone=0 clips=[core_idle] freeze=0 credits=0 settlement=0
+（全程没有一行 gun combat，shots=0）
+```
 
-## 结论
+## 直接成因
 
-`shots=0 / input=NoInput` 的直接原因是 **`"BossIntro"` 覆盖仍在**，
-而它只有在 `EndSequence()` 跑完才会被清。`InstantBossFight` 分支只把入场「推起来」，
-并没有把这条序列推到 `EndSequence`。
+`PilotPastController.Start()` 的**完整开场**分支在 `decompiled/PilotPastController.cs:142`
+卡在 `while (FriendTalker.IsTalking)`；`:146` 的
+`PastCameraUtility.UnlockConversation()`（内含 `ClearInputOverride("past")`，
+`decompiled/PastCameraUtility.cs:7`）因此永远到不了。
+`PlayerController.CurrentInputState`（`decompiled/PlayerController.cs:908-930`）在
+`m_disableInput.Value` 为真时一律返回 `NoInput`，而 `OverridableBool.Value`
+（`decompiled/OverridableBool.cs:17`）是「有任何 override 就翻转」。
+所以只要 `"past"` 挂着，玩家就一直是 `NoInput`，共享战斗夹具的
+`!player.IsInputOverridden` 开火门（`RealPlayBossPresentationFixture.cs:1553`）永远不放行。
 
-**未验的部分**：具体卡在哪个 phase（`PreIntroAnim` 还是等待 boss card）需要运行时读
-`GenericIntroDoer.m_currentPhase` / `m_waitingForBossCard` 才能定。
-本轮没有为此再跑窗口，所以只把「`BossIntro` 覆盖未被清除」记为已核实的直接原因，
-不把 phase 归因写成事实。
+## 为什么 `InstantBossFight` 没抢在 `Start()` 之前
 
-## 对夹具模型的意义
+夹具通过 `BossFixturePastIntroTick`（`RealPlayBossPastFixture.cs:529-537`）置位，
+设计上在 `Start()` 之前跑。w4 的 `overrides=[past]` 说明时机仍然晚了。
+**这一步的确切成因我没有证据，不写成结论**；w6 已加 `PILOT-PROBE`
+每 3 秒打印 `overridden/state/hooked/pressFrames/commits/heldBy`，用它来判。
 
-这与 2026-11-05 的结论方向一致但更具体：不是「Past 场景本来就不给玩家自由战斗」，
-而是**夹具没有把入场序列推进到 `EndSequence`**。
-要让 `fs_pilot` / `fs_robot` 打起来，正确做法是让夹具推进入场（或在序列结束后再开火），
-而不是去 `ClearInputOverride("past")`——那条覆盖在这一路径里根本不存在。
+## 试过但尚未证明有效的修法（留档，避免重犯）
 
-修法方向（未实现、未验证）：夹具在 `InstantBossFight` 之后等 `GameManager.IsBossIntro == false`
-（或驱动 `GenericIntroDoer` 的 phase 走到 `EndSequence`）再开始开火判定。
+1. **注入 `MenuInteractPressed` 推完入场**（已提交两个 commit）。
+   钩子挂上了（`hooked control=ok`），但没有 `press` 行。
+   已修两处可能原因：守卫原先要求 `PilotBoss != null`（太晚，已去掉）；
+   控件实例原用 `GetInstanceForPlayer(0)`，与 `GenericIntroDoer.cs:204` 读的
+   `BraveInput.PrimaryPlayerInstance`（按 `PrimaryPlayer.PlayerIDX` 取）可能不是同一个，已改。
+2. **未试**：直接按对话推进（Convict 那条路，`GameUIRoot.cs:2913` 的
+   `MenuInteractPressed` 路径）。与修法 1 同源，但目标是 `FriendTalker` 的对话而非入场跳过。
 
-需要注意：`tests/fixtures/boss-presentation-pilot-past-room/RealPlayBossPresentationPilotPast.cs:130-137`
-的注释**已经把这条链路写对了**（`BossIntro` 覆盖，`:572` 设 / `:858` 清），
-但它把结论留在「未归因」，且观察循环看到 Boss 就开始采样、不等入场结束。
-本轮把「覆盖未清」这一步补成已核实；phase 卡点仍未验。
+## 对票面的影响
+
+**#619 / #620 / #621 第 3 项仍不勾。** 本轮新增的只是「确认成因方向 + 两处夹具改动」，
+其中夹具改动**尚未证明有效**，不构成任何验收。
