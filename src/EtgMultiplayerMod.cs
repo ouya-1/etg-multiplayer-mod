@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
         // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
-        public const string PluginVersion = "0.154.0";
+        public const string PluginVersion = "0.225.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -6914,7 +6914,8 @@ namespace EtgMultiplayer
                 case MsgTableFlip:
                     return data.Length == 32 && data[7] == ProtocolRevision;
                 case MsgEnvironmentState:
-                    return data.Length == 40 && data[7] == ProtocolRevision;
+                    return data.Length == 40 && data[7] == ProtocolRevision
+                        && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision));
                 case MsgGenAuthority:
                     return IsCompleteGenAuthorityPacket(data);
                 case MsgLeaveSession:
