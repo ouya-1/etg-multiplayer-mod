@@ -146,6 +146,50 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             ANALYSIS.analyze(self.directory)
 
+    def test_boss_requires_actual_boss_load_not_plain_combat(self):
+        self.add_combat_load()
+        self.change_json("result.json", pairScenario="Boss")
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", scenario="Boss")
+        with self.assertRaisesRegex(ValueError, "combat-load-schema"):
+            ANALYSIS.analyze(self.directory)
+        for role in ("A", "B"):
+            path = self.directory / role / "pair-combat-load.tsv"
+            rows = path.read_text().splitlines()
+            rows = [rows[0] + "\tbossActorsAlive\tnativeBossAiEnabled"] + [
+                row + ("\t1\t1" if role == "A" else "\t1\t0") for row in rows[1:]]
+            path.write_text("\n".join(rows) + "\n")
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertEqual(result["roles"]["B"]["combatLoad"]["bossActorsAliveMin"], 1)
+        self.assertEqual(len(result["roles"]["B"]["gcEvents"]), 1)
+        self.assertEqual(result["roles"]["B"]["gc0IntervalsSeconds"], [])
+        path = self.directory / "B/pair-combat-load.tsv"
+        path.write_text(path.read_text().replace("\t1\t0\n", "\t0\t0\n"))
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["status"], "UNCOVERED(combat-load-or-life)")
+
+    def test_tick_heap_complete_windows_use_frames_and_calls_separately(self):
+        for role in ("A", "B"):
+            folder = self.directory / role / "BepInEx/plugins/etgm_logs"
+            folder.mkdir(parents=True)
+            lines = [f"12:00:00.000 TICKS window=10.0s role={'client' if role == 'B' else 'host'} frames=600 detail=on heap=net-used firstFrame=221 frame=820 heapFrames=600 heapProbeMs=1.200 heapReads=50400 negCalls=1 netWorst=pre:PumpReceive"]
+            for index in range(42):
+                name = "pre:PumpReceive" if index == 40 else f"sess:Slot{index}"
+                value = "4.000" if index == 40 else "0.000"
+                signed = "-2.000" if index == 40 else "0.000"
+                lines.append(f"12:00:00.000 TICKS   {name} n=10 netPosKB/call=240.000 netPosKB/f={value} netKB/f={signed} negCalls={int(index == 40)}")
+            (folder / "etgm_pid1.log").write_text("\n".join(lines), encoding="utf-8")
+        result = ANALYSIS.analyze(self.directory)
+        heap = result["roles"]["B"]["tickHeap"]
+        self.assertEqual(heap["status"], "OBSERVED")
+        self.assertEqual(heap["frames"], 600)
+        self.assertEqual(heap["heapProbeMsPerFrame"], .002)
+        self.assertEqual(heap["slots"][0]["positiveNetKiBPerCall"], 240)
+        self.assertEqual(heap["slots"][0]["positiveNetKiBPerFrame"], 4)
+        self.assertEqual(heap["slots"][0]["signedNetKiBPerFrame"], -2)
+        self.assertEqual(heap["negativeCalls"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

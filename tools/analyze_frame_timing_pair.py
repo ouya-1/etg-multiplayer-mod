@@ -5,12 +5,86 @@ import csv
 import json
 from math import ceil
 from pathlib import Path
+import re
 
 
 FRAME_COLUMNS = "seconds deltaMs frame loading wallClock clockText gc0 gc1 gc2 heapBytes heapSizeBytes".split()
 STATE_FIELDS = "floor scene room character playerX playerY playerZ cameraX cameraY cameraZ cameraSize health targetFrameRate vSyncCount".split()
 COMBAT_STATE_FIELDS = "floor scene room character cameraSize targetFrameRate vSyncCount".split()
 COMBAT_COLUMNS = "frame isClient sessionStarted loading sameRoom inputOverridden dead ghost health initialActorsAlive nativeAiEnabled projectileStates".split()
+BOSS_COLUMNS = COMBAT_COLUMNS + ["bossActorsAlive", "nativeBossAiEnabled"]
+
+
+def tick_heap_windows(source, selected, role):
+    paths = sorted((source / "product-logs").glob("etgm_pid*.log"))
+    if not paths:
+        paths = sorted((source / "BepInEx/plugins/etgm_logs").glob("etgm_pid*.log"))
+    if not paths:
+        return {"status": "UNCOVERED(tick-heap-log)", "windows": []}
+    groups = []
+    for path in paths:
+        current = None
+        for line_number, text in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+            if " TICKS window=" in text and " heap=net-used " in text:
+                fields = dict(re.findall(r"(\S+)=([^ ]+)", text.split(" TICKS ", 1)[1]))
+                current = {"source": path.name, "line": line_number, "fields": fields, "slots": []}
+                groups.append(current)
+            elif current is not None and " TICKS   " in text:
+                detail = text.split(" TICKS   ", 1)[1]
+                fields = dict(re.findall(r"(\S+)=([^ ]+)", detail))
+                if "netPosKB/f" in fields:
+                    current["slots"].append({"name": detail.split()[0], **fields})
+    first_frame = int(selected[0]["frame"])
+    last_frame = int(selected[-1]["frame"])
+    windows = []
+    for group in groups:
+        fields = group["fields"]
+        first = int(fields["firstFrame"])
+        last = int(fields["frame"])
+        if not first_frame <= first <= last <= last_frame:
+            continue
+        frames = int(fields.get("heapFrames", fields["frames"]))
+        slots = group["slots"]
+        if fields["role"] != ("client" if role == "B" else "host"):
+            raise ValueError(f"INVALID(tick-heap-role): {role}")
+        if frames != last - first + 1 or len(slots) != 42 or len({slot["name"] for slot in slots}) != 42:
+            raise ValueError(f"UNCOVERED(tick-heap-window-or-detail): {role} line {group['line']}")
+        windows.append({"source": group["source"], "line": group["line"], "firstFrame": first,
+            "lastFrame": last, "frames": frames, "windowSeconds": float(fields["window"].removesuffix("s")),
+            "heapProbeMs": float(fields["heapProbeMs"]), "heapReads": int(fields["heapReads"]),
+            "negativeCalls": int(fields["negCalls"]), "netWorst": fields["netWorst"],
+            "slots": [{"name": slot["name"], "calls": int(slot["n"]),
+                "positiveNetKiBPerFrame": float(slot["netPosKB/f"]),
+                "positiveNetKiBPerCall": float(slot["netPosKB/call"]),
+                "signedNetKiBPerFrame": float(slot["netKB/f"]), "negativeCalls": int(slot["negCalls"])}
+                for slot in slots]})
+    if not windows:
+        return {"status": "UNCOVERED(full-tick-heap-window)", "windows": []}
+    frames = sum(window["frames"] for window in windows)
+    names = [slot["name"] for slot in windows[0]["slots"]]
+    totals = []
+    for name in names:
+        rows = [(window, next(slot for slot in window["slots"] if slot["name"] == name)) for window in windows]
+        calls = sum(slot["calls"] for window, slot in rows)
+        positive = sum(slot["positiveNetKiBPerFrame"] * window["frames"] for window, slot in rows)
+        signed = sum(slot["signedNetKiBPerFrame"] * window["frames"] for window, slot in rows)
+        totals.append({"name": name, "calls": calls, "positiveNetKiBPerFrame": positive / frames,
+            "positiveNetKiBPerCall": positive / calls if calls else 0,
+            "signedNetKiBPerFrame": signed / frames, "negativeCalls": sum(slot["negativeCalls"] for window, slot in rows)})
+    totals.sort(key=lambda row: row["positiveNetKiBPerFrame"], reverse=True)
+    return {"status": "OBSERVED", "windows": windows, "frames": frames, "slots": totals,
+        "heapProbeMsPerFrame": sum(window["heapProbeMs"] for window in windows) / frames,
+        "positiveNetPre21SlotsKiBPerFrame": sum(row["positiveNetKiBPerFrame"] for row in totals
+            if row["name"].startswith(("pre:", "sess:"))),
+        "positiveNetFront7SlotsKiBPerFrame": sum(row["positiveNetKiBPerFrame"] for row in totals
+            if row["name"].startswith("pre:")),
+        "negativeCalls": sum(window["negativeCalls"] for window in windows),
+        "limits": ["Only complete 10s windows entirely inside the retained 3000-frame interval are used.",
+            "Values are rounded net-used observations, not allocated bytes; positive parts do not close against ALLOC-ATTR.",
+            "heapFrames counts frames with measured Begin calls, including loading; the legacy profiler frames field excludes loading and uses a different endpoint.",
+            "First candidate without heapFrames is usable here only when its complete no-loading range has frames == last-first+1.",
+            "netWorst ranks positive net sum per common measured frame, not the most expensive individual call.",
+            "Heap probe time measures the bracketing clock interval, not all observer or logging cost."]}
 
 
 def analyze(directory):
@@ -23,9 +97,9 @@ def analyze(directory):
     if finalization["failures"]:
         raise ValueError("UNCOVERED(owned-process-finalization)")
     scenario = runtime.get("pairScenario", "Idle")
-    if scenario not in ("Idle", "Combat"):
+    if scenario not in ("Idle", "Combat", "Boss"):
         raise ValueError("INVALID(unknown-pair-scenario)")
-    state_fields = COMBAT_STATE_FIELDS if scenario == "Combat" else STATE_FIELDS
+    state_fields = COMBAT_STATE_FIELDS if scenario in ("Combat", "Boss") else STATE_FIELDS
     roles = {}
     for role in runtime["roles"]:
         source = directory / role
@@ -60,7 +134,13 @@ def analyze(directory):
         intervals = sorted(float(row["deltaMs"]) for row in selected)
         before = window[119]
         long_frames = []
+        gc_events = []
         for row in selected:
+            gc_delta = [int(row[key]) - int(before[key]) for key in ("gc0", "gc1", "gc2")]
+            if gc_delta[0] > 0:
+                gc_events.append({"frame": int(row["frame"]), "seconds": float(row["seconds"]),
+                    "wallMs": float(row["deltaMs"]), "gcDelta": gc_delta,
+                    "netHeapBytes": int(row["heapBytes"]) - int(before["heapBytes"])})
             if float(row["deltaMs"]) > 50:
                 long_frames.append({"frame": int(row["frame"]), "wallMs": float(row["deltaMs"]),
                     "gcDelta": [int(row[key]) - int(before[key]) for key in ("gc0", "gc1", "gc2")],
@@ -86,11 +166,17 @@ def analyze(directory):
                 "usedStart": int(window[119]["heapBytes"]), "usedEnd": int(selected[-1]["heapBytes"]),
                 "capacityMin": min(int(row["heapSizeBytes"]) for row in selected),
                 "capacityMax": max(int(row["heapSizeBytes"]) for row in selected)},
-            "longFrames": long_frames}
-        if scenario == "Combat":
+            "longFrames": long_frames,
+            "gcEvents": gc_events,
+            "observedSeconds": sum(float(row["deltaMs"]) for row in selected) / 1000,
+            "gc0EventsPerMinute": len(gc_events) * 60000 / sum(float(row["deltaMs"]) for row in selected),
+            "gc0IntervalsSeconds": [following["seconds"] - previous["seconds"]
+                for previous, following in zip(gc_events, gc_events[1:])]}
+        roles[role]["tickHeap"] = tick_heap_windows(source, selected, role)
+        if scenario in ("Combat", "Boss"):
             with (source / "pair-combat-load.tsv").open(encoding="utf-8-sig", newline="") as stream:
                 table = csv.DictReader(stream, delimiter="\t")
-                if table.fieldnames != COMBAT_COLUMNS:
+                if table.fieldnames != (BOSS_COLUMNS if scenario == "Boss" else COMBAT_COLUMNS):
                     raise ValueError(f"INVALID(combat-load-schema): {role}")
                 load = list(table)
             if [int(row["frame"]) for row in load] != list(range(receipt["firstFrame"], receipt["lastFrame"] + 1)):
@@ -100,7 +186,10 @@ def analyze(directory):
                 row["isClient"] != str(role == "B") or row["sessionStarted"] != "True" or row["loading"] != "False"
                 or row["sameRoom"] != "True" or row["dead"] != "False" or row["ghost"] != "False"
                 or row["inputOverridden"] != "False" or float(row["health"]) <= 0 or int(row["initialActorsAlive"]) <= 0
-                or (role == "A" and int(row["nativeAiEnabled"]) <= 0) or (role == "B" and int(row["nativeAiEnabled"]) != 0)]
+                or (role == "A" and int(row["nativeAiEnabled"]) <= 0) or (role == "B" and int(row["nativeAiEnabled"]) != 0)
+                or (scenario == "Boss" and (int(row["bossActorsAlive"]) <= 0
+                    or (role == "A" and int(row["nativeBossAiEnabled"]) <= 0)
+                    or (role == "B" and int(row["nativeBossAiEnabled"]) != 0)))]
             roles[role]["combatLoad"] = {"status": "UNCOVERED(combat-load-or-life)" if invalid_load else "OBSERVED",
                 "invalidFrames": len(invalid_load), "firstInvalidFrame": invalid_load[0] if invalid_load else None,
                 "firstDeathOrGhostFrame": next((int(row["frame"]) for row in load if row["dead"] == "True" or row["ghost"] == "True"), None),
@@ -111,6 +200,12 @@ def analyze(directory):
                 "projectileStatesMin": min(int(row["projectileStates"]) for row in measured_load),
                 "projectileStatesMax": max(int(row["projectileStates"]) for row in measured_load),
                 "projectileStateNonzeroFrames": sum(int(row["projectileStates"]) > 0 for row in measured_load)}
+            if scenario == "Boss":
+                roles[role]["combatLoad"].update(
+                    bossActorsAliveMin=min(int(row["bossActorsAlive"]) for row in measured_load),
+                    bossActorsAliveMax=max(int(row["bossActorsAlive"]) for row in measured_load),
+                    nativeBossAiEnabledMin=min(int(row["nativeBossAiEnabled"]) for row in measured_load),
+                    nativeBossAiEnabledMax=max(int(row["nativeBossAiEnabled"]) for row in measured_load))
             by_frame = {int(row["frame"]): row for row in measured_load}
             for sample in long_frames:
                 sample["combatLoad"] = by_frame[sample["frame"]]
@@ -119,7 +214,8 @@ def analyze(directory):
     valid_load = scenario == "Idle" or all(role["combatLoad"]["status"] == "OBSERVED" for role in roles.values())
     return {"status": "OBSERVED" if valid_load else "UNCOVERED(combat-load-or-life)", "directory": str(directory), "productAcceptance": False,
         "pairScenario": scenario,
-        "scope": "Current product first-floor natural enemy/replica load reproduction; not Steam or an optimization result" if scenario == "Combat"
+        "scope": "Current product first-floor natural boss/replica observation with diagnostic health100; not normal difficulty or an optimization result" if scenario == "Boss"
+            else "Current product first-floor natural enemy/replica load reproduction; not Steam or an optimization result" if scenario == "Combat"
             else "Current product first-floor idle host/client frame baseline; not combat, Steam or an optimization result",
         "observer": {"recoveryTrace": runtime["recoveryTraceRequested"],
             "phaseTrace": runtime["captureEnv"]["ETGM_PHASE_TRACE"] == "1"},

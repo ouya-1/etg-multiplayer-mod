@@ -98,7 +98,7 @@ $staticChecks = [ordered]@{
     'passive start uses shared exception dispatch' = ($probe.Contains('stack.Push(frameTimingPair ? RunFrameTimingPair() : passiveClient ? RunPassiveClient() : Run());') -and $probe.Contains('FinishPassiveClient("failure", "FAIL " + failure);'))
     'shared frame sample after table before trace' = ($probe.IndexOf('frameTimingRows++;', $probe.IndexOf('private double RecordFrameTiming')) -lt $probe.IndexOf('RealPlayRecoveryTrace.MarkLate('))
     'no scenario or gameplay driver in passive source' = ($passive -notmatch 'NewGameInternal|LoadCustomLevel|InitializeForRunWithSeed|Run\(\)|InstanceApplyFixtureHealth|TriggerInvulnerability|OnScreenAb|PerfAb|InstallProbeRoomCamera|TestDesktopGuard')
-    'no frame rate or input assignment in passive source' = ($passive -notmatch 'Application\.(targetFrameRate|runInBackground)\s*=|QualitySettings\.vSyncCount\s*=|Foyer\.DoIntroSequence\s*=')
+    'no frame rate or input assignment outside pair branch' = (($passive -replace '(?s)if \(frameTimingPair\)\s*\{\s*QualitySettings.vSyncCount = 0;\s*Application.targetFrameRate = pairFrameRate;\s*\}', '') -notmatch 'Application\.(targetFrameRate|runInBackground)\s*=|QualitySettings\.vSyncCount\s*=|Foyer\.DoIntroSequence\s*=')
     'actual IsClient read without role inference' = ($passive.Contains('GetProperty("IsClient", Hidden)') -and $passive.Contains('if (passiveClientState()) passiveClientFrames++;'))
     'own heartbeat and optional stop request' = ($passive.Contains('"frame-heartbeat.txt"') -and $passive.Contains('"passive-stop.txt"'))
     'menu-ready marker is not selection' = ($passive.Contains('"-passive-ready.ok"') -and -not $passive.Contains('"-selected.ok"'))

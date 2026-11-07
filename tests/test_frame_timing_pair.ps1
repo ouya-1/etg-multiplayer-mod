@@ -35,6 +35,7 @@ function Test-PairAdmission {
 Test-PairAdmission 'default 3120 frames 60 fps' @{}
 Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;TimeoutSeconds=360}
 Test-PairAdmission 'natural combat scenario' @{PairScenario='Combat'}
+Test-PairAdmission 'natural boss scenario' @{PairScenario='Boss';TimeoutSeconds=900}
 foreach ($name in @('PassiveClient','RoleCount','Combat','FloorProgression','HostRestart','ReplicaNoProjectileClient','ProbeProfile','ClockSource')) {
     $value = if ($name -eq 'RoleCount') {2} elseif ($name -eq 'ProbeProfile') {'Performance'} elseif ($name -eq 'ClockSource') {'product'} else {$true}
     Test-PairAdmission ('conflict '+$name) @{$name=$value} 'FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED'
@@ -56,7 +57,7 @@ $combat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayCombat.cs'))
 $passive = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayPassiveClient.cs'))
 $runner = $ast.Extent.Text
 $checks = [ordered]@{
-    'no spawn teleport damage health shortcut' = ($source -notmatch 'WarpToPoint|LoadCustomLevel|AIActor\.Spawn|ApplyDamage|ForceKill|TriggerInvulnerability|RequestFixtureHealth|InstanceApplyFixtureHealth|SetHealthMaximum')
+    'no spawn teleport damage shortcut' = ($source -notmatch 'WarpToPoint|LoadCustomLevel|AIActor\.Spawn|ApplyDamage|ForceKill|TriggerInvulnerability|RequestFixtureHealth|InstanceApplyFixtureHealth|SetHealthMaximum|SetCurrentHealth|PreventAllDamage\s*=')
     'normal native entrance forced walk' = ($source.Contains('CombatMoveTo(entrance);') -and $source.Contains('ReleaseCombatInput();'))
     'native collision informs existing pixel navigation' = ($source.Contains('combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;') -and $source.Contains('combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;') -and $combat.Contains('if (FullRunMode || frameTimingPair) return FullRunCellAllowed(cell);'))
     'actual product role read' = ($source.Contains('passiveClientState() == (role == "B")'))
@@ -73,7 +74,9 @@ $checks = [ordered]@{
     'combat avoids existing clear and warp driver' = ($source -notmatch 'WalkCombatRoom\(|CombatWalkStuckEscape\(|RunCombatFloor\(')
     'combat load buffered until end' = ($source.Contains('pairCombatSamples[index] = sample;') -and $source.IndexOf('"pair-combat-load.tsv"') -gt $source.IndexOf('recording.status = "RECORDED";'))
     'combat scope registered in runtime result and argv' = ($runner.Contains('pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });') -and $runner.Contains("'-etgm-pair-scenario',`$PairScenario"))
-    'combat not firing or overriding health' = ($source -notmatch 'CombatTrigger\(|forceFire\s*=|SetCurrentHealth|SetHealthMaximum|MaskGun')
+    'ordinary combat keeps no-fire and native health' = ($source.Contains('if (pairBoss)') -and $source.Contains('amount = 97f') -and $source.Contains('ApplyHealing(100f);') -and $source -notmatch 'MaskGun|AIActor\.Spawn|PreventAllDamage\s*=')
+    'boss route uses native clear and product meeting' = ($source.Contains('CombatTick("pair-boss-route-fight", goal);') -and $source.Contains('FullRunBossWalkGoal(room, goal)') -and $source.Contains('"pair native boss attacking"') -and $source -notmatch 'RealPlayBossRoomEntry\.Gather\(')
+    'boss no-fire observation uses original fixed boundary' = ($source.Contains('scenario = pairBoss ? "Boss"') -and $source.IndexOf('ReleaseCombatInput();', $source.IndexOf('foreach (RoomHandler room in CombatRoute')) -lt $source.IndexOf('"pair native boss attacking"'))
 }
 foreach ($name in $checks.Keys) {if(-not $checks[$name]){throw ('Pair static contract failed: '+$name)}}
 [ordered]@{ok=$true;executedBranchCases=$cases.Count;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |

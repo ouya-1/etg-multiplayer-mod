@@ -106,7 +106,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$PassiveClient,
     [ValidateRange(5,1770)][int]$PassiveSeconds = 300,
     [switch]$FrameTimingPair,
-    [ValidateSet('Idle','Combat')][string]$PairScenario = 'Idle',
+    [ValidateSet('Idle','Combat','Boss')][string]$PairScenario = 'Idle',
     [ValidateRange(3120,60000)][int]$PairFrames = 3120,
     [ValidateRange(30,240)][int]$PairFrameRate = 60,
     # #355：隔离 worktree 可显式绑定只读游戏安装目录；空值保留旧父目录行为。

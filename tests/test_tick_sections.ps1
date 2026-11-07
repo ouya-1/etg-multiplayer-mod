@@ -1,37 +1,64 @@
+param([string]$OutputDirectory)
+
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\tick-sections-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $env:TEMP ('tick-sections-' + [guid]::NewGuid().ToString('N')) }
+if (-not $run.StartsWith([IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
+if (Test-Path -LiteralPath $run) { throw 'Output already exists' }
 $null = New-Item -ItemType Directory -Path $run
 $files = @('src/EtgMultiplayerTickSections.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProfiler.cs',
     'tests/TickSectionsProfilerTests.cs', 'tests/test_tick_sections.ps1')
-$manifest = foreach ($file in $files) {
+foreach ($file in $files) {
     $path = Join-Path $project $file
     $target = Join-Path $run $file
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force
     Copy-Item -LiteralPath $path -Destination $target
-    [pscustomobject]@{path=$file; sha256=(Get-FileHash -LiteralPath $target).Hash}
 }
-$manifest | Export-Csv -LiteralPath (Join-Path $run 'inputs.csv') -NoTypeInformation -Encoding utf8
 $source = Join-Path $run 'src/EtgMultiplayerTickSections.cs'
 $fixture = Join-Path $run 'tests/TickSectionsProfilerTests.cs'
 $baseline = [IO.File]::ReadAllText($source)
-$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-function Compile-Run([string]$Name, [string]$Text) {
-    $cs = Join-Path $run "$Name.cs"
-    $exe = Join-Path $run "$Name.exe"
-    [IO.File]::WriteAllText($cs, $Text)
-    & $csc -nologo -langversion:5 -utf8output "-out:$exe" $cs $fixture
-    if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $Name" }
-    $output = @(& $exe)
-    $exit = $LASTEXITCODE
+function Invoke-Test([string]$Name, [string]$AssemblyPath, [bool]$Heap) {
+    $priorHeap = $env:ETGM_TICK_ALLOC
+    $priorBudget = $env:ETGM_TICK_DETAIL_LINES
+    $priorConsole = [Console]::Out
+    $writer = [IO.StringWriter]::new()
+    try {
+        $env:ETGM_TICK_ALLOC = if ($Heap) { '1' } else { '0' }
+        $env:ETGM_TICK_DETAIL_LINES = ''
+        [Console]::SetOut($writer)
+        $assembly = [Reflection.Assembly]::LoadFile($AssemblyPath)
+        $exit = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('Main').Invoke($null, @())
+    } finally {
+        [Console]::SetOut($priorConsole)
+        $env:ETGM_TICK_ALLOC = $priorHeap
+        $env:ETGM_TICK_DETAIL_LINES = $priorBudget
+    }
+    $output = $writer.ToString()
+    $writer.Dispose()
     $output | Set-Content -LiteralPath (Join-Path $run "$Name.log") -Encoding utf8
-    if (-not ($output -match '^TICK-SECTIONS checks=')) { throw "Test did not finish: $Name" }
-    return [pscustomobject]@{exit=$exit; output=($output -join ([char]10))}
+    if ($output -notmatch 'TICK-SECTIONS checks=') { throw "Test did not finish: $Name" }
+    return [pscustomobject]@{exit=$exit; output=$output}
+}
+function Compile-Run([string]$Name, [string]$Text) {
+    $inputDirectory = Join-Path $run ("$Name-input")
+    $null = New-Item -ItemType Directory -Path $inputDirectory
+    [IO.File]::WriteAllText((Join-Path $inputDirectory 'TickSections.cs'), $Text, [Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath $fixture -Destination (Join-Path $inputDirectory 'TickSectionsProfilerTests.cs')
+    $buildDirectory = Join-Path $run ("$Name-build")
+    & (Join-Path $project 'tools\build_review_candidate.ps1') -SourceDirectory $inputDirectory -RetainCandidate -OutputDirectory $buildDirectory | Out-Host
+    $build = Get-Content -LiteralPath (Join-Path $buildDirectory 'result.json') -Raw | ConvertFrom-Json
+    if (-not $build.ok) { throw "Compilation failed: $Name" }
+    return Invoke-Test $Name $build.retained.path $false
 }
 $result = Compile-Run 'baseline' $baseline
 if ($result.exit -ne 0) { throw $result.output }
 Write-Host $result.output
+$heapAssembly = Join-Path $run 'heap-tests.dll'
+Copy-Item -LiteralPath (Join-Path $run 'baseline-build\EtgMultiplayerMod.dll') -Destination $heapAssembly
+$heapResult = Invoke-Test 'heap-enabled' $heapAssembly $true
+if ($heapResult.exit -ne 0) { throw $heapResult.output }
+Write-Host $heapResult.output
 
 # 变异体：每个都必须在离线用例里被点名拒绝（不许放宽判据来"修好"）。
 $mutations = @(
@@ -114,6 +141,7 @@ foreach ($call in @('ReportTickSections(window);', 'ResetTickSectionWindow();'))
 if (-not [regex]::IsMatch($profiler, 'ReportTickSections\(window\);\s*\r?\n\s*Reset\(\);')) {
     throw 'Tick sections must be reported before the window is reset'
 }
-[ordered]@{passed=$true; nativeUnityExecution=$false; mutations=$mutations.Count; wiringChecks=8} |
+[ordered]@{passed=$true; nativeUnityExecution=$false; mutations=$mutations.Count; wiringChecks=8; heapEnabledTests=$true; builder='tools/build_review_candidate.ps1'} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Host "TICK-SECTIONS $run"
+$global:LASTEXITCODE = 0

@@ -9,7 +9,8 @@ using UnityEngine;
 public sealed partial class RealPlayProbe
 {
     private bool frameTimingPair, lightRecording;
-    private bool pairCombat;
+    private bool pairCombat, pairBoss;
+    private int pairFrameRate;
     private RoomHandler pairCombatRoom;
     private readonly List<AIActor> pairCombatActors = new List<AIActor>();
     private IDictionary pairCombatProjectiles;
@@ -19,10 +20,13 @@ public sealed partial class RealPlayProbe
     private void ConfigureFrameTimingPair()
     {
         pairCombat = Arg("-etgm-pair-scenario") == "Combat";
+        pairBoss = Arg("-etgm-pair-scenario") == "Boss";
+        pairCombat |= pairBoss;
         Foyer.DoIntroSequence = false;
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
-        Application.targetFrameRate = int.Parse(Arg("-etgm-pair-fps"), CultureInfo.InvariantCulture);
+        pairFrameRate = int.Parse(Arg("-etgm-pair-fps"), CultureInfo.InvariantCulture);
+        Application.targetFrameRate = pairFrameRate;
     }
 
     [Serializable]
@@ -52,7 +56,7 @@ public sealed partial class RealPlayProbe
 
     private struct PairCombatSample
     {
-        public int frame, actors, nativeAi, projectileStates;
+        public int frame, actors, nativeAi, projectileStates, bosses, nativeBossAi;
         public bool isClient, sessionStarted, loading, sameRoom, inputOverridden, dead, ghost;
         public float health;
     }
@@ -78,6 +82,11 @@ public sealed partial class RealPlayProbe
             {
                 sample.actors++;
                 if (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled) sample.nativeAi++;
+                if (actor.healthHaver.IsBoss)
+                {
+                    sample.bosses++;
+                    if (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled) sample.nativeBossAi++;
+                }
             }
         pairCombatSamples[index] = sample;
     }
@@ -95,7 +104,9 @@ public sealed partial class RealPlayProbe
             while (pending.Count > 0 && pairCombatRoom == null)
             {
                 RoomHandler candidate = pending.Dequeue();
-                if (candidate.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
+                if (pairBoss ? candidate.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                    && candidate.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS
+                    : candidate.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
                     && candidate.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) pairCombatRoom = candidate;
                 foreach (RoomHandler next in candidate.connectedRooms)
                     if (next != null && !next.IsSecretRoom && visited.Add(next)) pending.Enqueue(next);
@@ -115,6 +126,24 @@ public sealed partial class RealPlayProbe
         }
         combatPlayer = GameManager.Instance.PrimaryPlayer;
         combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;
+        if (pairBoss)
+        {
+            combatPlayer.ownerlessStatModifiers.Add(new StatModifier {
+                statToBoost = PlayerStats.StatType.Health, modifyType = StatModifier.ModifyMethod.ADDITIVE, amount = 97f });
+            combatPlayer.stats.RecalculateStats(combatPlayer, false, false);
+            combatPlayer.healthHaver.ApplyHealing(100f);
+            Log("PAIR-BOSS health=" + combatPlayer.healthHaver.GetCurrentHealth()
+                + " max=" + combatPlayer.healthHaver.GetMaxHealth() + " gun=" + combatPlayer.CurrentGun.PickupObjectId
+                + " damageEnabled=" + !combatPlayer.healthHaver.PreventAllDamage);
+            HarmonyLib.Harmony inputHooks = new HarmonyLib.Harmony("com.local.etg.pair.boss-input");
+            inputHooks.Patch(HarmonyLib.AccessTools.Method(typeof(PlayerController), "Update"),
+                postfix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "ConsumeCombatPulse"));
+            combatTrace = new StreamWriter(Path.Combine(output, "pair-boss-route.tsv"));
+            combatTrace.WriteLine("seconds\tfloor\tphase\troom\tx\ty\thp\tenemies\tshots\thits\tenemyShots\tdeaths\tmoved");
+            combatActive = true;
+            combatLastPosition = combatPlayer.CenterPosition;
+            combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
+        }
         foreach (RoomHandler room in CombatRoute(combatPlayer.CurrentRoom, pairCombatRoom))
         {
             combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
@@ -125,12 +154,38 @@ public sealed partial class RealPlayProbe
             while (combatPlayer.CurrentRoom != room || Vector2.Distance(combatPlayer.CenterPosition, goal) > 1f)
             {
                 if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair natural combat room walk " + room.GetRoomName());
-                Check(!combatPlayer.healthHaver.IsDead && !combatPlayer.IsGhost, "pair alive during native combat walk");
-                CombatMoveTo(goal);
+                if (combatPlayer.healthHaver.IsDead || combatPlayer.IsGhost)
+                    throw new InvalidOperationException("pair downed during native combat walk");
+                if (pairBoss && room != pairCombatRoom) CombatTick("pair-boss-route", goal);
+                else
+                {
+                    Vector2 walkGoal = pairBoss ? FullRunBossWalkGoal(room, goal) : goal;
+                    if (pairBoss && (combatPlayer.IsInputOverridden || Vector2.Distance(walkGoal, combatPlayer.CenterPosition) < .05f))
+                    {
+                        combatPlayer.usingForcedInput = false;
+                        combatPlayer.forcedInput = Vector2.zero;
+                        combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+                    }
+                    else CombatMoveTo(walkGoal);
+                }
                 yield return null;
+            }
+            if (pairBoss && room != pairCombatRoom)
+            {
+                float fightDeadline = Time.realtimeSinceStartup + 180f;
+                while (room.IsSealed || CombatEnemies(room).Count > 0)
+                {
+                    if (Time.realtimeSinceStartup >= fightDeadline)
+                        throw new TimeoutException("pair natural route room clear " + room.GetRoomName());
+                    CombatTick("pair-boss-route-fight", goal);
+                    yield return null;
+                }
+                CombatTrigger(false);
+                combatPlayer.forceAimPoint = null;
             }
         }
         ReleaseCombatInput();
+        if (pairBoss) { combatTrace.Dispose(); combatTrace = null; }
         combatWalkArmed = false;
         yield return Barrier("pair-combat-room");
         yield return Wait("pair materialized product combat actors", delegate {
@@ -146,6 +201,20 @@ public sealed partial class RealPlayProbe
             return pairCombatActors.Count > 0;
         }, 15f);
         pairCombatProjectiles = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+        if (pairBoss)
+        {
+            yield return Wait("pair native boss attacking", delegate {
+                bool liveBoss = false;
+                foreach (AIActor actor in pairCombatActors)
+                    if (actor != null && actor.healthHaver.IsBoss && !actor.healthHaver.IsDead
+                        && !actor.IsGone && actor.gameObject.activeInHierarchy) liveBoss = true;
+                return liveBoss && !GameManager.IsBossIntro && !combatPlayer.IsInputOverridden && pairCombatProjectiles.Count > 0;
+            }, 60f);
+            foreach (AIActor actor in pairCombatActors)
+                Log("PAIR-BOSS actor=" + actor.EnemyGuid + " name=" + actor.name + " boss=" + actor.healthHaver.IsBoss
+                    + " nativeAi=" + (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled)
+                    + " room=" + pairCombatRoom.GetRoomName());
+        }
         yield return Barrier("pair-combat-load-ready");
         CaptureProbeScreenshot(Path.Combine(output, "pair-combat-start.png"));
         yield return DrainProbeCaptures();
@@ -233,7 +302,7 @@ public sealed partial class RealPlayProbe
         Application.targetFrameRate = int.Parse(Arg("-etgm-pair-fps"), CultureInfo.InvariantCulture);
         int frames = int.Parse(Arg("-etgm-pair-frames"), CultureInfo.InvariantCulture);
         FrameTimingPairRecording recording = new FrameTimingPairRecording {
-            status = "RECORDING", role = role, scenario = pairCombat ? "Combat" : "Idle", firstFrame = Time.frameCount + 1, frames = frames,
+            status = "RECORDING", role = role, scenario = pairBoss ? "Boss" : pairCombat ? "Combat" : "Idle", firstFrame = Time.frameCount + 1, frames = frames,
             productAcceptance = false, startTicks = System.Diagnostics.Stopwatch.GetTimestamp()
         };
         recording.lastFrame = recording.firstFrame + frames - 1;
@@ -279,12 +348,14 @@ public sealed partial class RealPlayProbe
         {
             using (StreamWriter writer = new StreamWriter(Path.Combine(output, "pair-combat-load.tsv")))
             {
-                writer.WriteLine("frame\tisClient\tsessionStarted\tloading\tsameRoom\tinputOverridden\tdead\tghost\thealth\tinitialActorsAlive\tnativeAiEnabled\tprojectileStates");
+                writer.WriteLine("frame\tisClient\tsessionStarted\tloading\tsameRoom\tinputOverridden\tdead\tghost\thealth\tinitialActorsAlive\tnativeAiEnabled\tprojectileStates"
+                    + (pairBoss ? "\tbossActorsAlive\tnativeBossAiEnabled" : ""));
                 foreach (PairCombatSample sample in pairCombatSamples)
                     writer.WriteLine(sample.frame + "\t" + sample.isClient + "\t" + sample.sessionStarted + "\t" + sample.loading
                         + "\t" + sample.sameRoom + "\t" + sample.inputOverridden + "\t" + sample.dead + "\t" + sample.ghost
                         + "\t" + sample.health.ToString("R", CultureInfo.InvariantCulture) + "\t" + sample.actors
-                        + "\t" + sample.nativeAi + "\t" + sample.projectileStates);
+                        + "\t" + sample.nativeAi + "\t" + sample.projectileStates
+                        + (pairBoss ? "\t" + sample.bosses + "\t" + sample.nativeBossAi : ""));
             }
             CaptureProbeScreenshot(Path.Combine(output, "pair-combat-end.png"));
             yield return DrainProbeCaptures();
