@@ -3,10 +3,10 @@
   "testId": "boss-presentation-bullet-past-room",
   "issue": 622,
   "bossType": "BossFinalBullet_Agunim",
-  "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7",
+  "bossGuid": "2ccaa1b7ae10457396a1796decda9cf6",
   "bossGuids": [
-    "1ffc5cf829894f0dbb7f7c0ec9785af7",
-    "d60cb515fd584a789f37642c28f0c8d5"
+    "2ccaa1b7ae10457396a1796decda9cf6",
+    "39dca963ae2b4688b016089d926308ab"
   ],
   "targetFloor": 0,
   "routeKind": "past-scene",
@@ -37,7 +37,7 @@
         "kind": "past-scene",
         "expect": {
           "scene": "fs_bullet",
-          "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7"
+          "bossGuid": "2ccaa1b7ae10457396a1796decda9cf6"
         },
         "allowRoomClears": false
       },
@@ -46,7 +46,7 @@
         "kind": "boss-door",
         "expect": {
           "scene": "fs_bullet",
-          "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7"
+          "bossGuid": "2ccaa1b7ae10457396a1796decda9cf6"
         },
         "allowRoomClears": false
       }

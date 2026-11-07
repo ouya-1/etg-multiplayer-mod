@@ -4,8 +4,12 @@
 `AIActor.EnemyGuid`。`docs/current/boss-asset-table-20261025.md` 的 #100/#113/#114 一直标
 「UNVERIFIED（缺 guid）」，本工具直接从资源里把它读出来，不猜、不用注释里的值。
 
-判据：GUID 只认 `EncounterTrackable.m_EncounterGuid`（`AIActor.EnemyGuid`
-在运行时就是它）。找不到就如实报 missing，不填占位值。
+**判据只认 `AIActor.EnemyGuid`。** 夹具在运行时按 `actor.EnemyGuid` 精确匹配
+（`tests/RealPlayBossPastFixture.cs:24`），两者必须是同一个字段。
+`EncounterTrackable.m_encounterGuid` 是**图鉴 GUID，与它不同值**——
+本工具初版就误用了那个，产出的值在原生窗口里被
+`INVALID(fixture:past-boss-not-found)` 直接证伪（见
+`docs/current/evidence-614-622/bullet-past-w1-20261108.md`）。别再混用。
 """
 
 import argparse
@@ -18,6 +22,9 @@ TARGETS = {
     "BossFinalBullet_Agunim": "Agunim",
     "BossFinalBullet_Gunon": "Gunon",
 }
+# 对照组：Pilot Past 的 boss，其 EnemyGuid 已由现役夹具验证过。
+CONTROL = "BossFinalRogue"
+CONTROL_GUID = "b98b10fca77d469e80fb45f3c5badec5"
 
 
 def script_name(reader):
@@ -27,21 +34,15 @@ def script_name(reader):
     return pointer.read().m_ClassName if pointer.path_id else "MissingScript"
 
 
-def read_guid(reader):
-    """Return (guid, field) for a MonoBehaviour reader, or None.
-
-    `EncounterTrackable` serializes the value as `m_encounterGuid` (lower-case `e`;
-    `ProxyEncounterGuid` is the separate proxy field). Verified against the shipped
-    typetree — guessing `m_EncounterGuid` yields a silent miss.
-    """
+def read_enemy_guid(reader):
+    """Return (enemyGuid, field) for an AIActor reader, or None."""
     try:
         tree = reader.read_typetree()
     except Exception:
         return None
-    for key in ("m_encounterGuid", "ProxyEncounterGuid"):
-        value = tree.get(key)
-        if isinstance(value, str) and len(value) == 32:
-            return value, key
+    value = tree.get("EnemyGuid")
+    if isinstance(value, str) and len(value) == 32:
+        return value, "EnemyGuid"
     return None
 
 
@@ -59,7 +60,7 @@ def scan(bundle_path, wanted):
         if name not in wanted:
             continue
         entry = {"asset": bundle_path.name, "pathId": obj.path_id, "name": name,
-                 "encounterGuid": None, "guidSource": None, "scripts": []}
+                 "enemyGuid": None, "guidSource": None, "scripts": []}
         for component in go.m_Component:
             try:
                 target = component.component
@@ -67,11 +68,11 @@ def scan(bundle_path, wanted):
             except Exception:
                 continue
             entry["scripts"].append(kind)
-            if entry["encounterGuid"] is not None:
+            if entry["enemyGuid"] is not None:
                 continue
-            found = read_guid(target)
+            found = read_enemy_guid(target)
             if found:
-                entry["encounterGuid"], entry["guidSource"] = found
+                entry["enemyGuid"], entry["guidSource"] = found
         results[name] = entry
     return results
 
@@ -86,8 +87,15 @@ def main():
     for bundle in sorted(assets.iterdir()):
         if not bundle.is_file():
             continue
-        found.update(scan(bundle, TARGETS))
+        found.update(scan(bundle, dict(TARGETS, **{CONTROL: "control"})))
     report = {"targets": TARGETS, "resolved": found}
+    control = found.get(CONTROL)
+    report["control"] = {
+        "name": CONTROL,
+        "expected": CONTROL_GUID,
+        "actual": control["enemyGuid"] if control else None,
+        "matches": bool(control) and control["enemyGuid"] == CONTROL_GUID,
+    }
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if options.out:
         options.out.write_text(text, encoding="utf-8")

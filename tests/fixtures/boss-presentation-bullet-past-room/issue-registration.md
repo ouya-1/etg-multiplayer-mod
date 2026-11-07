@@ -5,10 +5,16 @@
 | 项 | 值 | 来源 |
 |---|---|---|
 | 场景 | `fs_bullet` | `tests/FourPlayerParitySweepScenario.cs:797-798`（`BossFinalBullet*` → `fs_bullet`） |
-| Boss 1 | `BossFinalBullet_Agunim` = `1ffc5cf829894f0dbb7f7c0ec9785af7` | 实读 `EncounterTrackable.m_encounterGuid`（`tools/inspect_bullet_past_boss_guids.py`） |
-| Boss 2 | `BossFinalBullet_Gunon` = `d60cb515fd584a789f37642c28f0c8d5` | 同上 |
+| Boss 1 | `BossFinalBullet_Agunim` = `2ccaa1b7ae10457396a1796decda9cf6` | 实读 `AIActor.EnemyGuid`（`tools/inspect_bullet_past_boss_guids.py`） |
+| Boss 2 | `BossFinalBullet_Gunon` = `39dca963ae2b4688b016089d926308ab` | 同上 |
 
-产物：`docs/current/evidence-614-622/bullet-past-boss-guids-20261108.json`。
+产物：`docs/current/evidence-614-622/bullet-past-boss-guids-20261108.json`，
+内含 `BossFinalRogue` 对照组（读得 `b98b10fca77d469e80fb45f3c5badec5`，与现役 Pilot 夹具一致）。
+
+**字段口径**：夹具运行时按 `actor.EnemyGuid` 精确匹配（`tests/RealPlayBossPastFixture.cs:24`），
+所以必须读 `AIActor.EnemyGuid`。`EncounterTrackable.m_encounterGuid` 是**图鉴 GUID，值不同**——
+本夹具初版误用了它，在第一个原生窗口就被 `INVALID(fixture:past-boss-not-found)` 证伪
+（`docs/current/evidence-614-622/bullet-past-w1-20261108.md`）。
 
 `docs/current/boss-asset-table-20261025.md` 长期把这两行标为「UNVERIFIED（缺 guid）」，
 本轮由资源直读补上。**房名仍 UNVERIFIED**，夹具用场景名 `fs_bullet` 作 `expectedRoom`，
