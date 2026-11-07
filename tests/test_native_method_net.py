@@ -35,10 +35,11 @@ class NativeMethodNetTests(unittest.TestCase):
     def write_json(self, name, data):
         (self.source / name).write_text(json.dumps(data), encoding="utf-8")
 
-    def write_spans(self, rows):
+    def write_spans(self, rows, packet_types=False):
         with (self.source / "native-method-net.tsv").open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter="\t")
-            writer.writerow("sampleStartTicks startTicks endTicks sampleEndTicks usedStart usedEnd scope frame thread fault".split())
+            writer.writerow(("sampleStartTicks startTicks endTicks sampleEndTicks usedStart usedEnd scope frame thread fault"
+                             + (" messageType packetBytes" if packet_types else "")).split())
             writer.writerows(rows)
 
     def test_retained_signed_positive_and_calls_have_distinct_denominators(self):
@@ -138,6 +139,51 @@ class NativeMethodNetTests(unittest.TestCase):
         self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 10, 221, 1, 0]] * 3)
         with self.assertRaisesRegex(ValueError, "span-clock-or-scope"):
             ANALYSIS.analyze_role(self.source, "B")
+
+    def test_packet_type_groups_close_signed_positive_calls_and_time_per_slot(self):
+        self.status.update(packetNetRequested=True, packetTypesRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 6, 221, 1, 0, 16, 100],
+                          [1100, 1110, 2110, 2120, 14096, 18192, 6, 221, 1, 0, 49, 200],
+                          [2200, 2210, 4210, 4220, 18192, 8192, 6, 222, 1, 1, 49, 300]], packet_types=True)
+        result = ANALYSIS.analyze_role(self.source, "B")
+        method = result["methods"][6]
+        self.assertTrue(result["packetTypesRequested"])
+        self.assertEqual([group["messageType"] for group in method["packetTypes"]], [16, 49])
+        for key in ("calls", "signedNetUsedBytes", "positiveNetUsedBytes", "negativeCalls", "faultCalls",
+                    "collectorOverlapCalls", "totalMs"):
+            self.assertEqual(sum(group[key] for group in method["packetTypes"]), method[key])
+        self.assertEqual(method["packetTypes"][1]["inputPacketBytes"], 500)
+        self.assertEqual(method["packetTypes"][1]["positiveNetKiBPerCall"], 2)
+        self.assertAlmostEqual(method["packetTypes"][1]["positiveNetKiBPerFrame"], 4 / 3000)
+
+    def test_legacy_spans_do_not_invent_packet_types(self):
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertFalse(result["packetTypesRequested"])
+        self.assertTrue(all("packetTypes" not in method for method in result["methods"]))
+
+    def test_requested_packet_types_require_recorded_columns(self):
+        self.status.update(packetNetRequested=True, packetTypesRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        with self.assertRaisesRegex(ValueError, "native-packet-type-columns"):
+            ANALYSIS.analyze_role(self.source, "B")
+
+    def test_missing_header_partition_is_uncovered_not_a_valid_type(self):
+        self.status.update(packetNetRequested=True, packetTypesRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 7, 221, 1, 0, -1, 0]] * 3, packet_types=True)
+        method = ANALYSIS.analyze_role(self.source, "B")["methods"][7]
+        self.assertEqual(method["packetTypes"][0]["status"], "UNCOVERED(packet-header)")
+        self.assertEqual(method["packetTypes"][0]["calls"], 3)
+
+    def test_invalid_packet_labels_are_rejected(self):
+        self.status.update(packetNetRequested=True, packetTypesRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        for message_type, packet_bytes in ((256, 50), (-2, 50), (16, -1)):
+            self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 7, 221, 1, 0,
+                               message_type, packet_bytes]] * 3, packet_types=True)
+            with self.assertRaisesRegex(ValueError, "native-packet-type-label"):
+                ANALYSIS.analyze_role(self.source, "B")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ public static class RealPlayNativeGc
         public int scope, frame;
         public uint thread;
         public int fault;
+        public int messageType, packetBytes;
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -58,6 +59,8 @@ public static class RealPlayNativeGc
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void MethodCall(int slot, int value);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void PacketCall(int slot, int messageType, int packetBytes);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int ReadMethod(int index, out MethodSpan sample);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private delegate int HeapInventoryCall([MarshalAs(UnmanagedType.LPWStr)] string path, uint sentinelHandle);
@@ -71,9 +74,12 @@ public static class RealPlayNativeGc
     private static ReadScopeCount scopeCalls;
     private static ScopeCall methodTrace;
     private static MethodCall methodBegin, methodEnd;
+    private static PacketCall methodPacket;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet, packetNet, projectileNet, updatePhases;
+    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes;
+    private static int envelopeSize;
+    private static byte envelopeType;
     [ThreadStatic]
     private static int reflectionMethodDepth;
     private static HeapSentinel heapSentinel;
@@ -117,6 +123,7 @@ public static class RealPlayNativeGc
             methodNet = Environment.GetEnvironmentVariable("ETGM_NATIVE_METHOD_NET") == "1";
             packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1";
             projectileNet = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PROJECTILE_NET") == "1";
+            packetTypes = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_TYPES") == "1";
             updatePhases = Environment.GetEnvironmentVariable("ETGM_NATIVE_UPDATE_PHASES") == "1";
             if (methodNet)
             {
@@ -126,6 +133,12 @@ public static class RealPlayNativeGc
                 methodCount = (ReadCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_count"), typeof(ReadCount));
                 methodAt = (ReadMethod)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_at"), typeof(ReadMethod));
                 methodTrace(1);
+            }
+            if (packetTypes)
+            {
+                methodPacket = (PacketCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_packet"), typeof(PacketCall));
+                envelopeSize = (int)AccessTools.Field(pluginType, "WorldEnvelopeSize").GetRawConstantValue();
+                envelopeType = (byte)AccessTools.Field(pluginType, "MsgWorldEnvelope").GetRawConstantValue();
             }
             if (etgm_gc_install() != 1)
             {
@@ -209,9 +222,18 @@ public static class RealPlayNativeGc
     private static Exception Scope4End(Exception __exception) { return ScopeEnd(4, __exception); }
     private static void Scope5Begin() { ScopeBegin(5); }
     private static Exception Scope5End(Exception __exception) { return ScopeEnd(5, __exception); }
-    private static void Scope6Begin() { ScopeBegin(6); }
+    private static void PacketScopeBegin(int slot, byte[] packet)
+    {
+        ScopeBegin(slot);
+        if (!recording || !packetTypes) return;
+        int messageType = packet != null && packet.Length > 4 ? packet[4] : -1;
+        if (messageType == envelopeType)
+            messageType = packet.Length > envelopeSize + 4 ? packet[envelopeSize + 4] : -1;
+        methodPacket(slot, messageType, packet == null ? 0 : packet.Length);
+    }
+    private static void Scope6Begin(byte[] __0) { PacketScopeBegin(6, __0); }
     private static Exception Scope6End(Exception __exception) { return ScopeEnd(6, __exception); }
-    private static void Scope7Begin() { ScopeBegin(7); }
+    private static void Scope7Begin(byte[] __0) { PacketScopeBegin(7, __0); }
     private static Exception Scope7End(Exception __exception) { return ScopeEnd(7, __exception); }
     private static void Scope8Begin() { ScopeBegin(8); }
     private static Exception Scope8End(Exception __exception) { return ScopeEnd(8, __exception); }
@@ -323,14 +345,16 @@ public static class RealPlayNativeGc
         {
             using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "native-method-net.tsv")))
             {
-                writer.WriteLine("sampleStartTicks\tstartTicks\tendTicks\tsampleEndTicks\tusedStart\tusedEnd\tscope\tframe\tthread\tfault");
+                writer.WriteLine("sampleStartTicks\tstartTicks\tendTicks\tsampleEndTicks\tusedStart\tusedEnd\tscope\tframe\tthread\tfault"
+                    + (packetTypes ? "\tmessageType\tpacketBytes" : ""));
                 MethodSpan sample;
                 for (int index = 0; index < methodsCount && index < 131072; index++)
                     if (methodAt(index, out sample) != 0)
                     {
                         writer.WriteLine(sample.sampleStartTicks + "\t" + sample.startTicks + "\t" + sample.endTicks
                             + "\t" + sample.sampleEndTicks + "\t" + sample.usedStart + "\t" + sample.usedEnd + "\t" + sample.scope
-                            + "\t" + sample.frame + "\t" + sample.thread + "\t" + sample.fault);
+                            + "\t" + sample.frame + "\t" + sample.thread + "\t" + sample.fault
+                            + (packetTypes ? "\t" + sample.messageType + "\t" + sample.packetBytes : ""));
                         methodsWritten++;
                     }
             }
@@ -366,6 +390,7 @@ public static class RealPlayNativeGc
             + ",\"activeScopeCalls\":[" + scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3) + "]"
             + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount
             + ",\"packetNetRequested\":" + (packetNet ? "true" : "false")
+            + ",\"packetTypesRequested\":" + (packetTypes ? "true" : "false")
             + ",\"projectileNetRequested\":" + (projectileNet ? "true" : "false")
             + ",\"updatePhasesRequested\":" + (updatePhases ? "true" : "false")
             + ",\"methodSpansWritten\":" + methodsWritten

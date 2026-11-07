@@ -42,6 +42,8 @@ typedef struct {
     int frame;
     DWORD thread_id;
     int fault;
+    int message_type;
+    int packet_bytes;
 } MethodSpan;
 
 enum { EventCapacity = 8192, MarkCapacity = 262144, ScopeCount = 13, MethodSpanCapacity = 131072 };
@@ -169,8 +171,17 @@ __declspec(dllexport) void __cdecl etgm_gc_method_begin(int slot, int frame)
     span->scope = slot;
     span->frame = frame;
     span->thread_id = GetCurrentThreadId();
+    span->message_type = -1;
+    span->packet_bytes = 0;
     QueryPerformanceCounter(&clock);
     span->start_ticks = clock.QuadPart;
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_method_packet(int slot, int message_type, int packet_bytes)
+{
+    if (!capturing || !method_trace_enabled) return;
+    method_starts[slot].message_type = message_type;
+    method_starts[slot].packet_bytes = packet_bytes;
 }
 
 __declspec(dllexport) void __cdecl etgm_gc_method_end(int slot, int fault)

@@ -21,7 +21,8 @@ class FrameMark(ctypes.Structure):
 
 class MethodSpan(ctypes.Structure):
     _fields_ = [(name, ctypes.c_int64) for name in ("sample_start", "start", "end", "sample_end", "used_start", "used_end")] \
-        + [("scope", ctypes.c_int), ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("fault", ctypes.c_int)]
+        + [("scope", ctypes.c_int), ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("fault", ctypes.c_int),
+           ("message_type", ctypes.c_int), ("packet_bytes", ctypes.c_int)]
 
 
 class NativeGcObserverTests(unittest.TestCase):
@@ -30,8 +31,10 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(FrameMark), 56)
         self.assertEqual(GcEvent.thread.offset, 16)
         self.assertEqual(FrameMark.scope.offset, 40)
-        self.assertEqual(ctypes.sizeof(MethodSpan), 64)
+        self.assertEqual(ctypes.sizeof(MethodSpan), 72)
         self.assertEqual(MethodSpan.scope.offset, 48)
+        self.assertEqual(MethodSpan.message_type.offset, 64)
+        self.assertEqual(MethodSpan.packet_bytes.offset, 68)
 
     def test_gc_callback_has_no_managed_or_heap_sampling_calls(self):
         text = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
@@ -102,7 +105,10 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn('scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3)', managed)
         for slot, name in enumerate(("HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot"), 6):
             self.assertIn('"' + name + '"', managed)
-            self.assertIn("Scope" + str(slot) + "Begin() { ScopeBegin(" + str(slot) + "); }", managed)
+            if slot in (6, 7):
+                self.assertIn("Scope" + str(slot) + "Begin(byte[] __0) { PacketScopeBegin(" + str(slot) + ", __0); }", managed)
+            else:
+                self.assertIn("Scope" + str(slot) + "Begin() { ScopeBegin(" + str(slot) + "); }", managed)
             self.assertIn("ScopeEnd(" + str(slot) + ", __exception)", managed)
 
     def test_update_phase_hooks_are_opt_in_and_keep_gc_callback_unchanged(self):
@@ -139,6 +145,19 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn("return __exception;", managed)
         for name in ("TickProjectileSync", "TickProjectileReflectionTransport", "RefreshResourceTelemetry"):
             self.assertIn('"' + name + '"', managed)
+
+    def test_packet_type_labels_use_existing_slots_and_do_not_copy_payload(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('packetTypes = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_TYPES") == "1"', managed)
+        self.assertIn('AccessTools.Field(pluginType, "WorldEnvelopeSize").GetRawConstantValue()', managed)
+        self.assertIn('AccessTools.Field(pluginType, "MsgWorldEnvelope").GetRawConstantValue()', managed)
+        self.assertIn("span->message_type = -1;", native)
+        body = managed.split("private static void PacketScopeBegin", 1)[1].split("private static void Scope6Begin", 1)[0]
+        for forbidden in ("Array.Copy", "new byte", "BitConverter", "Log(", "File."):
+            self.assertNotIn(forbidden, body)
+        self.assertIn("packet.Length > envelopeSize + 4", body)
+        self.assertIn("methodPacket(slot, messageType", body)
 
 
 if __name__ == "__main__":

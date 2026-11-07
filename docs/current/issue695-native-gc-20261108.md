@@ -278,3 +278,31 @@ r67天然GatlingGullRoom05，Bossalive1恒、A原生AI1/B0、invalid0，state峰
 本轮新run actualsource/productlogs/raw最小图已保，四owned终结disposed/noFailure且原PID不存在。只读绝对路径/祖先/树无重解析/归属/依赖/no消费者核完；仅新r66/r67运行inputs/BepInEx/save/save-legacy复制及本轮新TEMP copy-test copied-inputs删除在CreateProcess前拒绝，内检查/删除未执行、BLOCKED且不重试/换工具。final Product/native/Probe/bundle保继续输入，旧拒绝目标与正式插件/资源/个人档/config/local/.codegraph不碰。
 
 完整轻量值见[projectilemethods-summary](issue695-projectilemethods-summary-20261108.json)。当前进度：已勾3/4（本轮+0），M4与完整Goal未完成；下一步应依据剩余申请/负载选择，不继续把小成本/GC执行处当客机独有主因，不能用局部减分配代暂停修好。
+
+## 当前收包消息族实跑（r69/r70/r71）
+
+基线自有`2dcc4d5c`/main`2a1e923e`，155布局Product不变。先复算r66/r67阶段：Boss客机net正部8.568KiB/f、主4.489，但父Update27.029/27.732KiB/f近似，不能以收包差額叫客机总申请更大。仅tests给旧slot6/7附消息标签：默认关`ETGM_NATIVE_PACKET_TYPES`且依赖methodNet/packetNet，保十三slot/131072容量；MethodSpan末尾增两int为72B（messageType64/packetBytes68），native begin每次−1/0，随后setter就地写标签。两scope都按包头取envelope内type/bare外type；短头−1缺证，不另decode/copy。GC callback仍不读heap/分配/锁/IO，产品调用点不改。关新开关仍原十列TSV，新分析无标签不补造分型。
+
+原group函数复用于同slot/类型，正净先每call截负、signed/negative/fault/calls保留；每call用calls、每帧用3000。inputPacketBytes是入参数组长、不是物理收包或allocated；slot6/7 inclusive不相加/相减叫exclusive账。17分析/12ABI-source/29GC通过，r66/r67四端旧十三方法指标精确不变。指定builder PlanOnly→MonoGc0错0警告、Probe142源/19refs/0资源0错160既有警告，scratch实际DELETED；pair分支18/静态20、bundle复制9通过。独立静态确认72B与__0参数绑定；其“slot6一直outer”误报已按共同函数源码撤回，不为误报改实现。
+
+先登记r70安静/r71天然Boss独占目录与原3120剔120保3000、60fps/vSync0/960×540/native相机/Pilot/UDP/原seed/同DLL，buffered/nativeGC/method/packet/projectile/updatePhase/packetTypes开、其余重臂关。首次调用前发现他票23092活跃，runner未调用、r70目录未生成；同一live handle先等120s超时仍活、后等180s自然结束，再即时无EtG+现役锁才起。没有把观察超时当终结/重启他票。两个run完整RECORDED正常close；四端method28817/43185/53107/97932无截断/fault，marks各181018、native帧/28phase各3000闭合。8个slot类型分组calls/signed/positive/negative/fault/time与原同槽闭合；scope6/7 negative/fault/GC overlap全0，无−1类型缺证。实际仍一屏横排，无same-tick/WINDOW，N/T不适用。
+
+|窗/端|mean / p50 / p95 / p99 / max ms|>50/>100|GC三代|collector / 区间|
+|---|---|---|---|---|
+|r70 A|16.587671 / 16.568 / 19.718 / 21.989 / 79.011|1/0|1/1/1|73.4922 / cameraPost→nextUpdate residual|
+|r70 B|16.594388 / 16.571 / 18.152 / 24.470 / 77.657|1/0|1/1/1|72.0361 / 同残差|
+|r71 A|16.593205 / 16.580 / 19.354 / 21.632 / 85.638|1/0|1/1/1|71.9563 / 同残差|
+|r71 B|16.592165 / 16.583 / 20.922 / 24.399 / 92.850|1/0|1/1/1|75.1277 / session中TickSession|
+
+|0xBF authored-audio族|A calls / 正部KiB/f / 槽内份额|B同口径|
+|---|---|---|
+|r71 HandlePacket|2620 / 1.3400 / 43.696%|4654 / 2.5267 / 51.037%|
+|r71 HandleWorldEnvelope|2620 / 1.1427 / 46.051%|4654 / 2.0387 / 53.312%|
+
+**OBSERVED(packet-family-net)**：Boss客机最大正净族是0xBF而非先前静态建议的EnemySnap；后者433calls/slot6 .0280、slot7 .0147KiB/f，ProjectileSnapshot711/.0480/.0480很小。0xBF客机两slot mean/max .03213/.2129、.02943/.2111ms；主.03871/.3653、.03482/.1898ms，不是客机单call特别慢。包族主客都有，只是频次/输入量不同；它是更强后续累计净used候选，不当客机独有长停主因或actualallocated。安静最大族改为不同state/pose消息，0xBF未执行，不能拿Boss百分比套静止。各端仅一GC/无相邻间隔，>100全0只说明这些有限窗没出现，旧r61/151结论不反改。native/source Late最大偏差.0004/.0005/.0039/.0004ms保留。
+
+当前源码链有可解释候选：非ProjectileSnapshot先在`World.cs:501`复制inner做完整校验，0xBF的`Mod.cs:6745`又`Validate→TryRead`，`Delivery.cs:136`两Text.GetString；分发在`World.cs:651`再copy，client Inbox.Receive再TryRead/保raw clone，playback TryPeek clone后再TryRead；host uplink也有inbox/tick重复decode。`EnvelopeCodec.ReadGuid`当前数值构造不申请byte[16]，nested envelope被scope拒绝，不追不存在的递归。当前先量的是整个0xBF族，未细量哪次decode/copy，**不因此改缓存/池/Frame保留/保存/线程/频率/GC策略**。raw用于Equal/retry/hold/retired仍被依赖，不能删raw换内存。下一步应定向此族重复校验/解析成本，优先量具体可就地改点，而不是扩所有handler或再追EnemySnap。
+
+r71真实GatlingGull/产品复制体、Bossalive恒1、AI1/0、invalid0；状态峰32、非零1847/1836帧，边界health89→87.5/91.5→88.5（retained B91→88.5），窗内真伤害无增加。初血100受控、不当正常难度/完整像素；所见start两图有真实Boss/血条/原生与复制体，非逐帧等价验收。独立raw与静态/编译分账，所见截图不代四端或151长局。详细槽值见[packetnet-summary](issue695-packetnet-summary-20261108.json)新增packetTypeWindows，旧r60/r61值保留。当前进度：已勾3/4（本轮+0），M4/整体Goal未完成，无产品改动，PR开放无合并部署。
+
+独立raw最初把r71GC误写为slot6/7覆盖、把r71两表数套给四端，已重读tiny events/线性method并撤回：A mask0/所有method未含，B mask4且仅slot2 TickSession；两收包slot overlap确0，表数28817/43185/53107/97932。分型份额/帧/负载结果核准，不据误报改量具。四owned GAME/CAPTURE均disposed/noFailure、原PID已不存在，新他票游戏仅只读归属未控/未读日志。r70/r71原表/source-evidence/产品logs/边界与图已保；绝对路径/祖先/树无重解析/所有权/依赖/no消费者只读核完。仅新r70/r71执行复制inputs/BepInEx/save/save-legacy清理再次CreateProcess前被策略拒绝，内部检查/删除未执行，BLOCKED且不重试/换工具，旧拒绝对象不碰。当前Product/native/Probe/bundle保后续复现；r69 bundle-copy测试copied-inputs与API输入保交付证据，本轮未重复删除。编译scratch实际DELETED不替执行副本清完，正式插件/资源/档/config/local/.codegraph不动。
