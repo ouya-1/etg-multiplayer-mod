@@ -252,10 +252,10 @@ public sealed partial class RealPlayProbe
     {
         AIActor boss = BossFixtureFindPastBossStrict();
         bool bossSeen = PilotBoss != null || boss != null;
-        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        // 仍被覆盖就继续泵（skip 才有机会推完入场）；输入交还且 Boss 已起才算完成。
-        // 用 tick 自己的 `PilotInstantSeq`，不用 observer 协程才置位的 `PilotInstantFightForced`。
-        if (PilotInstantSeq > 0 && player != null && player.IsInputOverridden) return false;
+        // 「看到 Boss」就收尾：observer 必须尽早开始采样（N1..N5 全靠它），
+        // 而输入锁的解除由 tick 里的 PumpPilotIntroSkip 独立负责，
+        // 不要求这里也一起等。（早先让它等输入交还，结果 observer 一直没启动，
+        //  w9 整个窗口一条 PILOT-OBSERVE heartbeat 都没有。）
         return bossSeen;
     }
 
