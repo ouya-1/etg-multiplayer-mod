@@ -9,7 +9,7 @@
 //   `HandleAgumimDeath` / `TriggerBulletmanEnding` / `EnteredThroneDoorTrigger` 由产品侧补丁接管客机
 //   （src/EtgMultiplayerPastScene.cs:119-121 的 PastSceneClientDirectorPrefix）；
 //   地板断裂 `TriggerAgumimFloorBreak` 有 postfix（`:122-123`）。
-// boss 序列：Agunim 先（guid 1ffc5cf8…），死亡后 Gunon（d60cb515…）。
+// boss 序列：Agunim 先（guid 2ccaa1b7…），死亡后 Gunon（39dca963…）。
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -23,8 +23,8 @@ public sealed partial class RealPlayProbe
     private static readonly BossPresentationFixtureObservation BulletObservation =
         new BossPresentationFixtureObservation();
 
-    private const string BulletAgunimGuid = "1ffc5cf829894f0dbb7f7c0ec9785af7";
-    private const string BulletGunonGuid = "d60cb515fd584a789f37642c28f0c8d5";
+    private const string BulletAgunimGuid = "2ccaa1b7ae10457396a1796decda9cf6";
+    private const string BulletGunonGuid = "39dca963ae2b4688b016089d926308ab";
 
     private string BulletLastError = "-";
     private AIActor BulletAgunim;
@@ -61,7 +61,6 @@ public sealed partial class RealPlayProbe
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
             testId = "boss-presentation-bullet-past-room", issue = 622,
             bossGuid = BulletAgunimGuid, targetFloor = 0,
-            bossGuids = new[] { BulletAgunimGuid, BulletGunonGuid },
             routeKind = "past-scene", scene = "fs_bullet", expectedRoom = "fs_bullet",
             observationSeconds = BulletObservationBudgetSeconds()
         },

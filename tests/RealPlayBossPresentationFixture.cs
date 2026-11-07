@@ -144,7 +144,17 @@ public sealed partial class RealPlayProbe
             || BossFixtureRegistrationIdentity.targetFloor != BossFixtureTargetFloor
             || BossFixtureRegistrationIdentity.bossGuid != BossFixtureBossGuid
             || BossFixtureRegistrationIdentity.expectedRoom != BossFixtureRoomName)
-            throw new InvalidOperationException("Named fixture identity does not match Issue/config arguments");
+            throw new InvalidOperationException("Named fixture identity does not match Issue/config arguments"
+                + " registered=[testId=" + BossFixtureRegistrationIdentity.testId
+                + " issue=" + BossFixtureRegistrationIdentity.issue
+                + " floor=" + BossFixtureRegistrationIdentity.targetFloor
+                + " guid=" + BossFixtureRegistrationIdentity.bossGuid
+                + " room=" + BossFixtureRegistrationIdentity.expectedRoom + "]"
+                + " argv=[testId=" + BossFixtureInstance
+                + " issue=" + BossFixtureIssue
+                + " floor=" + BossFixtureTargetFloor
+                + " guid=" + BossFixtureBossGuid
+                + " room=" + BossFixtureRoomName + "]");
         BossRoutePlan.Load(Arg("-etgm-route-plan"), Arg("-etgm-route-plan-sha256"),
             BossFixtureTargetFloor, BossFixtureBossGuid);
     }

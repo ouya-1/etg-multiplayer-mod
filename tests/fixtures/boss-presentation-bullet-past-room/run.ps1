@@ -13,9 +13,6 @@ if ($config.mode -ne 'native-past-scene-boss-room' -or $config.routeKind -ne 'pa
     throw 'Bullet Past scene identity required.'
 }
 if ($config.bossGuid -cne '2ccaa1b7ae10457396a1796decda9cf6') { throw 'Exact BossFinalBullet_Agunim GUID required.' }
-if ($config.bossGuids.Count -ne 2 -or $config.bossGuids[1] -cne '39dca963ae2b4688b016089d926308ab') {
-    throw 'Exact BossFinalBullet_Gunon GUID required as the second target.'
-}
 $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) {

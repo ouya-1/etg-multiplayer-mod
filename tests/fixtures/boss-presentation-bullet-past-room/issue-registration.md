@@ -5,8 +5,13 @@
 | 项 | 值 | 来源 |
 |---|---|---|
 | 场景 | `fs_bullet` | `tests/FourPlayerParitySweepScenario.cs:797-798`（`BossFinalBullet*` → `fs_bullet`） |
-| Boss 1 | `BossFinalBullet_Agunim` = `2ccaa1b7ae10457396a1796decda9cf6` | 实读 `AIActor.EnemyGuid`（`tools/inspect_bullet_past_boss_guids.py`） |
-| Boss 2 | `BossFinalBullet_Gunon` = `39dca963ae2b4688b016089d926308ab` | 同上 |
+| Boss 1（主目标） | `BossFinalBullet_Agunim` = `2ccaa1b7ae10457396a1796decda9cf6` | 实读 `AIActor.EnemyGuid`（`tools/inspect_bullet_past_boss_guids.py`） |
+| Boss 2（只观测） | `BossFinalBullet_Gunon` = `39dca963ae2b4688b016089d926308ab` | 同上 |
+
+**只有 Agunim 是战斗目标。** `BossFixtureCombatTargetsPrimaryOnly` 对 Past 场景返回 true
+（`tests/RealPlayBossPresentationFixture.cs:179-186`），所以即便 `bossGuids` 列了两具，
+夹具也只会打主 GUID。本夹具因此**不设 `bossGuids`**：Gunon 只用于只读观测（各自的剪辑族与死亡帧），
+不是击杀目标。
 
 产物：`docs/current/evidence-614-622/bullet-past-boss-guids-20261108.json`，
 内含 `BossFinalRogue` 对照组（读得 `b98b10fca77d469e80fb45f3c5badec5`，与现役 Pilot 夹具一致）。

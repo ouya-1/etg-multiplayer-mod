@@ -4,10 +4,6 @@
   "issue": 622,
   "bossType": "BossFinalBullet_Agunim",
   "bossGuid": "2ccaa1b7ae10457396a1796decda9cf6",
-  "bossGuids": [
-    "2ccaa1b7ae10457396a1796decda9cf6",
-    "39dca963ae2b4688b016089d926308ab"
-  ],
   "targetFloor": 0,
   "routeKind": "past-scene",
   "scene": "fs_bullet",
