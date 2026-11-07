@@ -226,6 +226,11 @@ public sealed partial class RealPlayProbe
                 + " forceFireUp=" + (player.forceFireUp ? 1 : 0)
                 + " combatHolding=" + (combatHolding ? 1 : 0)
                 + " gunShots=" + BossFixtureGunShots
+                // `HandleGunFiringInternal` 的第一个分支就是 `if (SuppressThisClick)`，
+                // 它会 ConsumeButtonDown(Shoot) 并跳过 `m_CanAttack && flag`
+                // （decompiled/PlayerController.cs:8439-8455）。若它为真，
+                // 无论 forceFireDown 是不是 1 都开不出枪。
+                + " suppressClick=" + (player.SuppressThisClick ? 1 : 0)
                 // `m_CanAttack`（`PlayerController.cs:828`）=
                 //   (!IsDodgeRolling || IsSlidingOverSurface) && !IsGunLocked && CurrentStoneGunTimer <= 0f
                 // 它是 `forceFireDown` 那条分支（:8456 `m_CanAttack && flag`）的硬前提；
