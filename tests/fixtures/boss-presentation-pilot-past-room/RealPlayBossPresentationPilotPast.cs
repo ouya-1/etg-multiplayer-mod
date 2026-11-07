@@ -126,9 +126,13 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    // 开场走完的判据不是「输入交还」——`fs_pilot` 的 `"past"` 输入覆盖由
-    // `PilotPastController` 在 `:80` 设置、`:146` 的 `UnlockConversation` 并不清它，
-    // 整个场景期间都在（这也是本夹具不能照抄 Convict「等 inputOverride=False」的原因）。
+    // 开场走完的判据不是「输入交还」。2026-11-06 更正：本注释原先写 `UnlockConversation`
+    // 不清 `"past"` 覆盖，但源码 `decompiled/PastCameraUtility.cs:7` 就是
+    // `ClearInputOverride("past")`——**它会清**。而且 `InstantBossFight` 分支在 `:48` 就
+    // `yield break`，根本走不到 `:80` 的 `SetInputOverride("past")`。
+    // 所以这一窗 `input=NoInput` 的真实来源仍未归因（可能在 `GenericIntroDoer` 的
+    // `"BossIntro"` 覆盖，`:572` 设 / `:858` 清）。判据仍用「Boss 已被 TriggerSequence
+    // 推起来」——它不依赖对输入锁来源的猜测。
     // 真正的开场终点是 Boss 已经被 `TriggerSequence` 推起来。
     private bool PilotNativeEntryDone()
     {

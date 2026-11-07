@@ -765,11 +765,18 @@ namespace EtgMultiplayer
             jammedAssignReceived++;
             int id = BitConverter.ToUInt16(data, 8);
             byte flags = data[6];
+            uint revision = BitConverter.ToUInt32(data, 10);
             JammedMirror mirror = EnsureJammedMirror(id);
+            // 0x90 每条要重发 3 次（`JammedResendCount`），重发的是**原始包**。一次解除（`jammed=0`，
+            // 新 revision）发出后，先前那条 `jammed=1` 的旧包还会在 0.5s 间隔上再投递几次；客机原本
+            // 无条件采用，于是刚还原的复制体又闪回幻影约两帧。窗口 `j116-unjam2-20261106` 实测：
+            // 客机 20:04:03.353 还原、.819 被旧包盖回 `jammed=1`、.846 才回到还原。
+            // 判定序号本来就是单调的，这里只是让客机真的去比——比它旧的 assign 一律丢弃。
+            if (mirror.revision != 0 && revision != 0 && revision < mirror.revision) return;
             mirror.jammed = (flags & JammedFlagJammed) != 0;
             mirror.boss = (flags & JammedFlagBoss) != 0;
             mirror.forced = (flags & JammedFlagForced) != 0;
-            mirror.revision = BitConverter.ToUInt32(data, 10);
+            mirror.revision = revision;
             mirror.curseMean = BitConverter.ToSingle(data, 16);
             mirror.roll = BitConverter.ToSingle(data, 20);
             mirror.healthAfter = BitConverter.ToSingle(data, 24);
