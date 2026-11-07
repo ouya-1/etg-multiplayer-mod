@@ -358,6 +358,7 @@ namespace EtgMultiplayer
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
+                || type == DoorLordSceneWire.Message
                 || type == MsgPickupShare || type == MsgPickupShareResult
                 || type == MsgPlayerShots || type == MsgPlayerShotEnds || type == MsgPlayerMesh || type == MsgPlayerMeshEnds
                 || type == MsgPlayerViewport || type == MsgTableFlip || type == MsgEnvironmentState

@@ -1448,6 +1448,8 @@ namespace EtgMultiplayer
                 // 门锁（本批判定④）：`DungeonDoorController`/`InteractableLock` 的解锁入口。
                 try { InstallDoorLockHooks(h); }
                 catch (Exception e) { LogBoth("Door lock hooks failed: " + e); }
+                try { InstallDoorLordSceneHooks(h); }
+                catch (Exception e) { LogBoth("Door Lord scene hooks failed: " + e); }
                 // P5-19：宝箱传送器（`ChestTeleporterItem.DoEffect` 缓存 + `LaunchChestSpawns` 换层重放）。
                 try { InstallChestCarryHooks(h); }
                 catch (Exception e) { LogBoth("Chest carry hooks failed: " + e); }
@@ -1891,6 +1893,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickMineCart(dt); WorldTickSectionEnd(WorldTickSlotMineCart, worldTickMark);
             // 门锁（本批判定④）：主机侧请求队列按帧排空 + 权威广播；客户端侧重发与兜底。
             worldTickMark = WorldTickSectionBegin(); TickDoorLock(dt); WorldTickSectionEnd(WorldTickSlotDoorLock, worldTickMark);
+            worldTickMark = WorldTickSectionBegin(); TickDoorLordScene(); WorldTickSectionEnd(WorldTickSlotDoorLock, worldTickMark);
             // P5-19：宝箱传送的登记重发与主机侧换层生成计划（与门锁同一 PhaseIndex 槽）。
             worldTickMark = WorldTickSectionBegin(); TickChestCarry(dt); WorldTickSectionEnd(WorldTickSlotChestCarry, worldTickMark);
             // P5-19①（Revision 65）：地图点选传送的在途请求重发与超时放弃。
@@ -5086,6 +5089,7 @@ namespace EtgMultiplayer
             ClearRocketState();
             ClearBossState();
             ClearBossAssemblies();
+            ClearDoorLordScene();
             ClearNetworkRooms();
             ClearEnvironmentState();
             ClearMineCartState();
@@ -6485,6 +6489,7 @@ namespace EtgMultiplayer
             else if (type == MsgPlayerName) HandlePlayerNamePacket(data);
             else if (type == MsgLeaveSession) { if (IsClient) HandleRemoteLeave(); }
             else if (type == MsgBossAssembly) { if (IsClient) HandleBossAssembly(data); }
+            else if (type == DoorLordSceneWire.Message) { if (IsClient) HandleDoorLordScene(data); }
             else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); }
             else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
             else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
@@ -6948,6 +6953,9 @@ namespace EtgMultiplayer
                 case MsgPickupShare:
                 case MsgPickupShareResult:
                     return data.Length == PacketSize;
+                case DoorLordSceneWire.Message:
+                    DoorLordSceneWire.Frame doorLordFrame;
+                    return DoorLordSceneWire.TryRead(data, ProtocolRevision, out doorLordFrame);
                 case MsgWorldEnvelope:
                     return IsCompleteWorldEnvelope(data);
                 case MsgFloorDescriptor:
