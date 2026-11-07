@@ -1,0 +1,276 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public static class PastSceneCapture
+    {
+        public static readonly string[] FloatProperties = { "_PositionX", "_PositionY", "_SkyBoost", "_CurvePower",
+            "_DitherCohesionFactor", "_StepValue", "_Displacement", "_Gain", "_Brightness", "_DistortProgress",
+            "_Saturation", "_LetterboxFrac", "_VignettePower", "_Tubiness", "_FreezeFramePower" };
+        public static readonly string[] VectorProperties = { "_Color", "_OverrideColor", "_LocalTime", "_WaveCenter",
+            "_SaturationColor", "_MainTex_ST", "_FadeColor" };
+        public static readonly string[] TextureProperties = { "_EeveeTex", "_NoiseTex", "_AddlTex" };
+
+        public static PastSceneWire.MaterialState ReadMaterial(Material material)
+        {
+            if (material == null) return new PastSceneWire.MaterialState();
+            List<PastSceneWire.Property> properties = new List<PastSceneWire.Property>();
+            foreach (string name in FloatProperties)
+                if (material.HasProperty(name)) properties.Add(new PastSceneWire.Property { Name = name, Type = 0,
+                    Values = new[] { material.GetFloat(name) } });
+            foreach (string name in VectorProperties)
+                if (material.HasProperty(name))
+                {
+                    Vector4 value = material.GetVector(name);
+                    properties.Add(new PastSceneWire.Property { Name = name, Type = 1,
+                        Values = new[] { value.x, value.y, value.z, value.w } });
+                }
+            foreach (string name in TextureProperties)
+                if (material.HasProperty(name))
+                {
+                    Texture value = material.GetTexture(name);
+                    properties.Add(new PastSceneWire.Property { Name = name, Type = 2, Texture = value != null ? value.name : "" });
+                }
+            return new PastSceneWire.MaterialState { Shader = material.shader != null ? material.shader.name : "",
+                Texture = material.mainTexture != null ? material.mainTexture.name : "",
+                Keywords = material.shaderKeywords, Properties = properties.ToArray() };
+        }
+
+        public static PastSceneWire.Frame ReadRenderer(Renderer renderer, uint id, string source)
+        {
+            Vector3 position = renderer.transform.position;
+            Vector3 rotation = renderer.transform.eulerAngles;
+            Vector3 scale = renderer.transform.lossyScale;
+            PastSceneWire.Frame frame = new PastSceneWire.Frame { Kind = PastSceneWire.Mesh, Id = id, Source = source,
+                Visible = renderer.enabled && renderer.gameObject.activeInHierarchy, Layer = renderer.gameObject.layer,
+                SortingLayer = renderer.sortingLayerID, SortingOrder = renderer.sortingOrder,
+                Values = new[] { position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, scale.x, scale.y, scale.z } };
+            ParticleSystem system = renderer.GetComponent<ParticleSystem>();
+            if (system != null)
+            {
+                frame.Kind = PastSceneWire.Particles;
+                ParticleSystem.Particle[] particles = new ParticleSystem.Particle[system.particleCount];
+                int count = system.GetParticles(particles);
+                frame.Vertices = new float[count * 10];
+                frame.Colors = new byte[count * 4];
+                for (int index = 0; index < count; index++)
+                {
+                    ParticleSystem.Particle particle = particles[index];
+                    Vector3 point = particle.position;
+                    ParticleSystem.MainModule main = system.main;
+                    if (main.simulationSpace == ParticleSystemSimulationSpace.Local) point = system.transform.TransformPoint(point);
+                    else if (main.simulationSpace == ParticleSystemSimulationSpace.Custom && main.customSimulationSpace != null)
+                        point = main.customSimulationSpace.TransformPoint(point);
+                    int offset = index * 10;
+                    frame.Vertices[offset] = point.x; frame.Vertices[offset + 1] = point.y; frame.Vertices[offset + 2] = point.z;
+                    frame.Vertices[offset + 3] = particle.GetCurrentSize(system);
+                    frame.Vertices[offset + 4] = particle.rotation;
+                    frame.Vertices[offset + 5] = particle.startLifetime;
+                    frame.Vertices[offset + 6] = particle.remainingLifetime;
+                    frame.Vertices[offset + 7] = particle.randomSeed & 65535;
+                    frame.Vertices[offset + 8] = particle.randomSeed >> 16;
+                    frame.Vertices[offset + 9] = (int)main.scalingMode;
+                    Color32 color = particle.GetCurrentColor(system);
+                    frame.Colors[index * 4] = color.r; frame.Colors[index * 4 + 1] = color.g;
+                    frame.Colors[index * 4 + 2] = color.b; frame.Colors[index * 4 + 3] = color.a;
+                }
+                frame.Materials = new[] { ReadMaterial(renderer.sharedMaterial) };
+                return frame;
+            }
+            MeshFilter filter = renderer.GetComponent<MeshFilter>();
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+            if (mesh == null) return null;
+            Vector3[] vertices = mesh.vertices;
+            Vector2[] uv = mesh.uv;
+            Vector2[] uv2 = mesh.uv2;
+            Vector3[] normals = mesh.normals;
+            Color32[] colors = mesh.colors32;
+            frame.Vertices = new float[vertices.Length * 3];
+            frame.Uv = new float[vertices.Length * 2];
+            frame.Uv2 = new float[uv2.Length * 2];
+            frame.Normals = new float[normals.Length * 3];
+            frame.Colors = new byte[colors.Length * 4];
+            for (int index = 0; index < vertices.Length; index++)
+            {
+                frame.Vertices[index * 3] = vertices[index].x;
+                frame.Vertices[index * 3 + 1] = vertices[index].y;
+                frame.Vertices[index * 3 + 2] = vertices[index].z;
+                if (index < uv.Length) { frame.Uv[index * 2] = uv[index].x; frame.Uv[index * 2 + 1] = uv[index].y; }
+            }
+            for (int index = 0; index < uv2.Length; index++) { frame.Uv2[index * 2] = uv2[index].x; frame.Uv2[index * 2 + 1] = uv2[index].y; }
+            for (int index = 0; index < normals.Length; index++)
+            {
+                frame.Normals[index * 3] = normals[index].x;
+                frame.Normals[index * 3 + 1] = normals[index].y;
+                frame.Normals[index * 3 + 2] = normals[index].z;
+            }
+            for (int index = 0; index < colors.Length; index++)
+            {
+                frame.Colors[index * 4] = colors[index].r; frame.Colors[index * 4 + 1] = colors[index].g;
+                frame.Colors[index * 4 + 2] = colors[index].b; frame.Colors[index * 4 + 3] = colors[index].a;
+            }
+            Material[] materials = renderer.sharedMaterials;
+            frame.Triangles = new int[mesh.subMeshCount][];
+            frame.Materials = new PastSceneWire.MaterialState[mesh.subMeshCount];
+            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+            {
+                frame.Triangles[submesh] = mesh.GetTriangles(submesh);
+                frame.Materials[submesh] = ReadMaterial(materials[Math.Min(submesh, materials.Length - 1)]);
+            }
+            return frame;
+        }
+
+        public static void ApplyMaterial(Material target, PastSceneWire.MaterialState state, Func<string, Texture> resolve)
+        {
+            target.shaderKeywords = state.Keywords;
+            if (state.Texture != "") target.mainTexture = resolve(state.Texture);
+            foreach (PastSceneWire.Property property in state.Properties)
+            {
+                if (property.Type == 0) target.SetFloat(property.Name, property.Values[0]);
+                else if (property.Type == 1) target.SetVector(property.Name,
+                    new Vector4(property.Values[0], property.Values[1], property.Values[2], property.Values[3]));
+                else target.SetTexture(property.Name, property.Texture != "" ? resolve(property.Texture) : null);
+            }
+        }
+    }
+
+    public sealed class PastSceneVisual : IDisposable
+    {
+        private readonly GameObject root;
+        private readonly Mesh mesh;
+        private readonly Renderer renderer;
+        private readonly ParticleSystem system;
+        private readonly GameObject container;
+        private readonly Func<string, Texture> resolve;
+        private Material[] materials = new Material[0];
+        private string[] shaders = new string[0];
+
+        public PastSceneVisual(PastSceneWire.Frame frame, ParticleSystem template, Func<string, Texture> resolve)
+        {
+            this.resolve = resolve;
+            if (frame.Kind == PastSceneWire.Particles && template != null)
+            {
+                container = new GameObject("EtgmPastParticleContainer_" + frame.Id);
+                container.SetActive(false);
+                root = UnityEngine.Object.Instantiate(template.gameObject, container.transform);
+                root.name = "EtgmPastParticles_" + frame.Id;
+                foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
+                    UnityEngine.Object.DestroyImmediate(behaviour);
+                while (root.transform.childCount > 0) UnityEngine.Object.DestroyImmediate(root.transform.GetChild(0).gameObject);
+                system = root.GetComponent<ParticleSystem>();
+            }
+            else
+            {
+                root = new GameObject("EtgmPastScene_" + frame.Id);
+                if (frame.Kind == PastSceneWire.Particles) system = root.AddComponent<ParticleSystem>();
+            }
+            if (system != null)
+            {
+                var main = system.main;
+                main.playOnAwake = false;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
+                var emission = system.emission; emission.enabled = false;
+                var shape = system.shape; shape.enabled = false;
+                var color = system.colorOverLifetime; color.enabled = false;
+                var colorSpeed = system.colorBySpeed; colorSpeed.enabled = false;
+                var size = system.sizeOverLifetime; size.enabled = false;
+                var sizeSpeed = system.sizeBySpeed; sizeSpeed.enabled = false;
+                var rotation = system.rotationOverLifetime; rotation.enabled = false;
+                var rotationSpeed = system.rotationBySpeed; rotationSpeed.enabled = false;
+                var velocity = system.velocityOverLifetime; velocity.enabled = false;
+                var force = system.forceOverLifetime; force.enabled = false;
+                var collision = system.collision; collision.enabled = false;
+                var subEmitters = system.subEmitters; subEmitters.enabled = false;
+                var noise = system.noise; noise.enabled = false;
+                system.Stop(false); system.Clear(false); system.Pause(false);
+                renderer = system.GetComponent<ParticleSystemRenderer>();
+                if (container != null) container.SetActive(true);
+            }
+            else
+            {
+                mesh = new Mesh();
+                root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                renderer = root.AddComponent<MeshRenderer>();
+            }
+        }
+
+        public void Apply(PastSceneWire.Frame frame)
+        {
+            root.layer = frame.Layer;
+            root.transform.position = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
+            root.transform.rotation = Quaternion.Euler(frame.Values[3], frame.Values[4], frame.Values[5]);
+            root.transform.localScale = new Vector3(frame.Values[6], frame.Values[7], frame.Values[8]);
+            renderer.sortingLayerID = frame.SortingLayer;
+            renderer.sortingOrder = frame.SortingOrder;
+            bool replace = materials.Length != frame.Materials.Length;
+            if (!replace)
+                for (int index = 0; index < shaders.Length; index++) if (shaders[index] != frame.Materials[index].Shader) replace = true;
+            if (replace)
+            {
+                foreach (Material material in materials) UnityEngine.Object.Destroy(material);
+                materials = new Material[frame.Materials.Length];
+                shaders = new string[materials.Length];
+                for (int index = 0; index < materials.Length; index++)
+                {
+                    shaders[index] = frame.Materials[index].Shader;
+                    materials[index] = new Material(ShaderCache.Acquire(shaders[index]));
+                }
+                renderer.sharedMaterials = materials;
+            }
+            for (int index = 0; index < materials.Length; index++) PastSceneCapture.ApplyMaterial(materials[index], frame.Materials[index], resolve);
+            if (system != null)
+            {
+                int count = frame.Vertices.Length / 10;
+                var main = system.main; main.maxParticles = Math.Max(1, count);
+                main.scalingMode = ParticleSystemScalingMode.Shape;
+                ParticleSystem.Particle[] particles = new ParticleSystem.Particle[count];
+                for (int index = 0; index < count; index++)
+                {
+                    int offset = index * 10;
+                    particles[index] = new ParticleSystem.Particle { position = new Vector3(frame.Vertices[offset],
+                        frame.Vertices[offset + 1], frame.Vertices[offset + 2]), startSize = frame.Vertices[offset + 3],
+                        rotation = frame.Vertices[offset + 4], startLifetime = frame.Vertices[offset + 5],
+                        remainingLifetime = frame.Vertices[offset + 6], randomSeed = (uint)frame.Vertices[offset + 7]
+                            | ((uint)frame.Vertices[offset + 8] << 16), startColor = new Color32(frame.Colors[index * 4],
+                            frame.Colors[index * 4 + 1], frame.Colors[index * 4 + 2], frame.Colors[index * 4 + 3]) };
+                }
+                system.SetParticles(particles, count);
+                system.Pause(false);
+            }
+            else
+            {
+                int count = frame.Vertices.Length / 3;
+                Vector3[] vertices = new Vector3[count];
+                Vector2[] uv = new Vector2[count];
+                Vector2[] uv2 = new Vector2[frame.Uv2.Length / 2];
+                Color32[] colors = new Color32[frame.Colors.Length / 4];
+                Vector3[] normals = new Vector3[frame.Normals.Length / 3];
+                for (int index = 0; index < count; index++)
+                {
+                    vertices[index] = new Vector3(frame.Vertices[index * 3], frame.Vertices[index * 3 + 1], frame.Vertices[index * 3 + 2]);
+                    uv[index] = new Vector2(frame.Uv[index * 2], frame.Uv[index * 2 + 1]);
+                }
+                for (int index = 0; index < colors.Length; index++) colors[index] = new Color32(frame.Colors[index * 4],
+                    frame.Colors[index * 4 + 1], frame.Colors[index * 4 + 2], frame.Colors[index * 4 + 3]);
+                for (int index = 0; index < normals.Length; index++) normals[index] = new Vector3(frame.Normals[index * 3],
+                    frame.Normals[index * 3 + 1], frame.Normals[index * 3 + 2]);
+                for (int index = 0; index < uv2.Length; index++) uv2[index] = new Vector2(frame.Uv2[index * 2], frame.Uv2[index * 2 + 1]);
+                mesh.Clear(); mesh.vertices = vertices; mesh.uv = uv; mesh.uv2 = uv2; mesh.colors32 = colors; mesh.normals = normals;
+                mesh.subMeshCount = frame.Triangles.Length;
+                for (int submesh = 0; submesh < frame.Triangles.Length; submesh++) mesh.SetTriangles(frame.Triangles[submesh], submesh);
+                mesh.RecalculateBounds();
+            }
+            renderer.enabled = frame.Visible;
+        }
+
+        public void Dispose()
+        {
+            foreach (Material material in materials) UnityEngine.Object.Destroy(material);
+            if (mesh != null) UnityEngine.Object.Destroy(mesh);
+            UnityEngine.Object.Destroy(root);
+            if (container != null) UnityEngine.Object.Destroy(container);
+        }
+    }
+}

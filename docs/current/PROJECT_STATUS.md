@@ -1,10 +1,10 @@
 # 当前项目状态
 
-更新：2026-11-07。此页只保当前摘要；新会话须读取实时Gitea、fetch origin并核本地未提交工作，不能把下面的版本/勾选当永久接续点。整体目标是**全部玩家可见机制与效果同步**，尚未完成。
+更新：2026-11-07（#690/PR697，232、2/4）。整体未完；只B归属，不实机/写档/部署/合并/推main。父PR694→692→689→686→683→674→670→663→644不代验收，[父范围](issue614-past-scene-candidate-20261107.md)。
 
 ## 当前检查点与发行
 
-- 最新有限量具源 `4420746d`：#369只补默认关闭逐seq/实际应用边界，新Spectre窗两FAIL/max12保留，不是功能验收。#370此前`90adf1de`迟发同具归属及D3 2→2有限证据保留，可见归属仍未验；`c657728c`合法零号修复不回退。最新可下载测试版仍为 **v0.151.0 / 协议151**，产品tag `a6b41111`（PR410），双包/累计说明纠正`32bbe9e3`；本轮未发行、未替换正式插件。
+- 主树/远端`fb92a9be`；候选正常merge自有PR694，保707围巾/踢声/身体缓存，Bullet232已交。旧失败保留。下载仍 **v0.151.0 / 协议151**、tag `a6b41111`（PR410），累计说明`32bbe9e3`；未发行/部署。
 - [下载与累计变化](RELEASE-v0.151.0.md)；[历史部署/发行台账](RELEASES-LEDGER.md)。V47只是历史接管增量，不是最新下载或重新开发的起点。
 - 已有会话/传输、大厅/角色、独立探索、战斗奖励、世界交互、倒地救援、重连与楼层检查点、HUD/结算实现；有代码或局部实测不等于全量终验，不提供失真的统一完成百分比。
 - 传输默认仍为`LegacyP2P`，Sockets需显式选择。主机恢复是楼层边界续局，不是任意崩溃房间还原；Boss身体快照通过不能代替附属特效、粒子、材质、镜头、阶段换体和特殊路线验收。
@@ -15,15 +15,23 @@
 
 | Issue | 已合入与当前边界 | 下一步/按需证据 |
 |---|---|---|
-| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | **23/23 已收口（关闭）**。两轮原生双端窗（full 29具 / dense 11具），按产品自己的`(实体id,slot,seq)`三元组**严格同 seq**配对、不用时间窗口，客机侧读收到的记录帧号：合计 16,470 对，clip 名与 frame 差≤2 **全部达标、零超出**。v1 曾误把客机本地播放头当收到值而假报 4 处超差，已用同一条记录 `rxframe frame=0/aframe=3` 证伪并更正 | 原v7两FAIL/max12与新rootpose死后位移缺口原样保留，未被本次收口洗绿；[配对方法](issue369-child-anim-strict-20261102.md)、[死亡边界](issue369-raw-tick-evidence-20261101.md) |
+| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | **23/23关闭**。两窗40具、16,470对，按产品`(id,slot,seq)`严格同seq，收到clip/frame差≤2全部达标；v1错读本地播放头的4处已证伪，不用WINDOW | 原v7两FAIL/max12和rootpose死后位移缺口保留；[配对](issue369-child-anim-strict-20261102.md)、[死亡边界](issue369-raw-tick-evidence-20261101.md) |
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。本轮勾 #135：票面通过条款只有两条（根 clip+帧差、碎片簇），无子对象条款，「只验收独立子对象」是该族共用抬头行。失败条款的 `0x10` 指 `MsgEnemySnap` 报文，判据 1 读的是两端 animator 实时读数 | 四色：判据 1 78/62/16/63 ms、帧差 0；判据 2 tx==rx 8/8/6/10、`cardRange=[4,10]`。[窗口](issue135-clean-window-20261102.md)、[三族](issue370-mimics-three-20261102.md) |
-| [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，已关闭（用户确认）**。`native-371n` 按票面逐子项点名：9 项形态迁移全在门限内（15–109ms）、0xD4 配对 39/39 max 78ms。末项 **#213** 判据1成立——`EnemyForm` 适配器表只登记六个有状态字段的控制器，`ReadEnemyForm` 末尾 `return false` 无通配无默认；两具原生本就无形态控制器；`Transmogrify` 产出全新普通 AIActor、只置 `IsTransmogrified` 作二次变形保护 | **关闭只表示本票清单内判据逐项判定**，不代表各族战斗表现整体验收；头盔碎片属 #370，公共身体/房间/状态/黑化/动画音频仍按 #13/#14。[记录](issue213-no-form-controller-20261102.md)、[点名覆盖](issue371-named-coverage-20261102.md) |
+| [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10关闭（用户确认）**。九项迁移15–109ms，0xD4配39/39、max78ms。#213无形态控制器，EnemyForm仅六具名控制器、末尾false无通配；新变形actor有保护位 | 仅本票清单，不代全战斗；碎片#370，其余#13/#14。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | 票面 **3/6（本轮 +1）**。第2项 `dragun-spawnbones-debris`：`native-318-audit-20261030-155849` 主机 `bones totalSent=15`、客机 `recv=15 replay=15 bonesMissing=0`。第1项 `g2-direct-audio`：`src/EtgMultiplayerDragunThunderAudio.cs` 复用 site 3，原生窗两端 `TickCount` 相差 31 ms、客机恰好 1 次。第3项 `room-customAmbient`：`Angle` 写回客机本端 `runtimePrototypeData`，原生窗 `roomAmbient=191` | 剩余第4项 `boss-healthbar-jammed` 原生无对应物、第5项 `jammed-replica-body-parts` 覆盖有限、第6项 treadnaught exhaust BLOCKED。不能再加 site：`ValidEvent` 把 `Site>4` 当枪 tenure。[六项盘点](issue318-status-20261102.md)、[SFX](issue318-dragun-thunder-native-20261103.md)、[ambient](issue318-room-customambient-20261103.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | 两批共12个候选已汇入 **PR #641**（`integ/332-five-candidates`，`1228640d`），统一协议 **220 / 0.220.0**。PR仍open、未合并，未部署；不据合并或离线结果新增验收 | 编译与离线结果见PR正文及[首批记录](issue332-five-candidate-integration-20261107.md)。本轮未重跑整合树；原生双端、像素及四人负载均未验 |
+| [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33、open**。PR641两批12候选整合为220/0.220.0，未合并/部署，不据离线新增验收；原五PR和644/645保持open | 本轮未重跑整合树，原生/像素/四人负载未验；[首批记录](issue332-five-candidate-integration-20261107.md)。旧sync_audit缺依赖、#256 FAIL与[#413](issue413-offline-suites-broken-20261105.md)边界保留 |
 
-本轮未新增原生验收；未重核条目以实时票面为准。小怪/Boss优先；#21/#389暂缓。具名VFX #368已收口的有限范围不含另票重开的#182/#194。#194 补 DynaM80 的 0xC6 登记，原生窗 194d 主机 sent=40/客机 rx=24，票面 1/2（关闭条件 2 是父票点名口径问题，已复核：父票那行是「已重开…单独跟踪」的移交，不是覆盖声明）。#182 **2/2 已收口（关闭）**：复制体缺 `PowderSkullParticleController` 豁免已修，独立核验 confirmed 两端同一条 `LateUpdate`。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布仍约主机 2.7 倍，传递函数只解释 19.4%，其余未归因；未见可见画错。
+上表按各票自身状态，精简不新增验收。#21/#389暂缓；#368有限收口不含#182/#194。#194为1/2，0xC6原生窗sent40/rx24，父票移交不是覆盖声明。#182为2/2关闭，两端LateUpdate独立确认；粒子散布约2.7倍、80.6%残差未归因，未见可见画错，保UNCOVERED。
 
-当前源码 `707be705`（协议155/0.155.0，未部署）：#643持续围巾 **2/4（+2，S1/S2）**，原生R1/R2未跑。#642本地踢击漏采集与#646身体重建缓存已窄修并独立复核，两票仍 **0/4（+0）**；不把局部修复当整条视听验收。见[玩家反馈候选](player-feedback-candidates-20261107.md)。
+#643持续围巾在main707/155为2/4（S1/S2），原生未跑；#642踢击漏采集/#646身体重建缓存窄修并独审，仍各0/4，不代整条视听验收。[玩家反馈](player-feedback-candidates-20261107.md)。
+
+## 内容归属候选
+
+- A至少46/C45裁定及D有限候选保，非全成就/stat穷举；[A专题](content-ownership-a-20261105.md)。B01–B47实际47行/词汇无空白不代功能率，完整矩阵#554，过去/Clockhair与恢复纯机制不猜授。
+- #504/PR530、#505/PR532、#508/PR535各2/4仅离线：22世界旗/本人角色/原TIMES_CLEARED分开；原52/73/97窗口不重跑。#492/#512/#506、#494/#480/#486等个人账草稿保。
+- #554/#559/#566/#570/#575五模式原draft各2/4；#629/PR631本人原付款/客机人话2/4不重跑。#634/PR653本人55515两行/217、109/0/IL24/0/负控8/30有限2/4；#655/PR658 Ark UI14行、22/0/IL12/0及七负控有限2/4，均open未合。
+- #661/PR663本人1100原2/4保。#665/PR670两旗2/4、221双43/0/五负控/IL18/0保，[范围](issue665-super-rush-flags-20261107.md)。#671/PR674直接10meta实际stacked draft2/4：223双61/0、七负控/full397；原IL28/1误认Br保留，新Ret补证1/0只读，不代原生，[范围](issue671-super-rush-meta-20261107.md)。
+- 前五Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)。#690/PR697 Bullet232两账2/4，新双38/0/九负控/IL21，旧r1scene38/1保，[范围](issue690-bullet-past-progress-20261107.md)，原两参本人session/无50。原生/保存须备份验证，未WINDOW；TEMP拒删不绕。
 
 ## 整体仍需验收
 

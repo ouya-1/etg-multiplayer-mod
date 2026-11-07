@@ -601,7 +601,7 @@ namespace EtgMultiplayer
         // 154: #642 新增独立 0xDA 可踢物 Interact 的那一声 table_flip。
         // 155: #643 新增独立 0xDB 玩家围巾（ID 436）的持续网格；旧 154 端在 IsCompletePacket/IsWorldPayload/
         //      策略表三处静默丢弃（加法型的正常表现），但它读到的是完全不同的报文形状，故随版本号走。
-        public const byte Revision = 155;
+        public const byte Revision = 232;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -629,6 +629,8 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         private static readonly byte[] RunScopedTypes = new byte[]
         {
+            0xF5,
+            0xFA,
             0x42, // MsgCoinGrant
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger
@@ -662,6 +664,8 @@ namespace EtgMultiplayer
             // 而且地板作用域的包在 `sessionStarted` 之前会被会话闸门整包丢掉。
             0x9E, // MsgCompanionState（持有端 → 主机 → 全体）
             0x9F, // MsgCompanionEnds（持有端 → 主机 → 全体）
+            0xE9,
+            0xEA,
         };
         // Control messages are the ones a peer may send before the session is
         // Ready: hello/version, slot assignment, roster, rejection, recovery.
