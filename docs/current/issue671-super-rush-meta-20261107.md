@@ -1,6 +1,6 @@
 # #671：Super BossRush 原直接10霸权币
 
-更新：2026-11-07。关联 [#671](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/671)、#554 B08、#665、#661、#615、#508、#355。当前 **1/4（本轮 +1）**，只S1有限STATIC；新离线与实际draft在途，N1/N2本会话不执行。
+更新：2026-11-07。关联 [#671](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/671)、#554 B08、#665、#661、#615、#508、#355。当前 **2/4（本轮 +2）**，S1有限STATIC、S2离线及实际[draft PR674](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/674)回读已收，N1/N2本会话不执行。
 
 ## 原来源与裁定
 
@@ -43,7 +43,7 @@ Newton严格无工具设计审接受固定25/10+原active+正常返回的有限�
 
 独占`etgm-671-20261107-1122-session-return-r1`新单项只读补证独立执行exit0、**1/0**，首跑前PS7/main0/EtG0/csc0/新根不存在，原result已回读。Hooke独立无工具确认旧谓词与真实分支不符，补证使用明确邻接和target==Ret.Next，不靠松Any放水；不是原生或重新运行原28项。
 
-S2仍未勾，须补证与actual draft回读；source/CLR/原IL存在不代真实网络/账号/时序/落盘。
+S2仅在补证和actual draft回读后才勾。11:25:17/20/36各freshmain0/EtG0，明确38路径（必要父导入及本票）stage/index安全/commit、唯一待推merge commit安全检查及正常topic push，远端tip一致。PR674以`fix/665-shared-super-completion`为base，open/draft/unmerged，相对父31路径全部回读；三产品本票净41增5删之外为正常main整合与测试/文档，远端223/第三hook/kind2与session门确认。父670/663/644保持open，不推main；source/CLR/原IL存在不代真实网络/账号/时序/落盘。
 
 ## 未验证与清理
 
@@ -51,4 +51,4 @@ S2仍未勾，须补证与actual draft回读；source/CLR/原IL存在不代真�
 
 新四输出11:23仅读核绝对路径/本人owner/祖先和后代reparse0/外部消费者0，保397源候选与原JSON/log、单项补证结果。仅新CLR/IL可再生EXE、工具DLL与source副本的删除在CreateProcess前被策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**，未执行未删、不换入口/拆项/搬移/重试；这些残留与最小结果用途分开，不冒全部保留必要。
 
-旧665两轮/661/634拒删及655local哈希阻断全排除，不续删。源码稀疏树无local/.codegraph，结束按clean/同步/依赖条件正常移除。A–D整体未完，B47矩阵不是功能率。
+旧665两轮/661/634拒删及655local哈希阻断全排除，不续删。源码/测试由主题/PR承载，不依赖无local/.codegraph的稀疏树，最终正常同步后按clean/归属/依赖核查移除。A–D整体未完，B47矩阵不是功能率；下一项为Past各角色个人原账与当前降级入口，机制导演仍另会话，不重复本两Super票。
