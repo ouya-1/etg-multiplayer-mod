@@ -22,12 +22,12 @@
 
 ## 验证
 
-S1独立`STATIC_LIMITED_CONFIRMED`，当前 **1/4**。先前独审误把docs tip/PR号当缺产品，已用精确分支完整tip树和父产品证伪撤回，不为误报加guard。实际S1不代Harmony/网络/持久化。
+S1独立`STATIC_LIMITED_CONFIRMED`，S2实际[draft PR707](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/707)及新离线已回读，当前 **2/4**，原生N1/N2不勾。PR707 base为PR703，十个路径、open/draft/unmerged。先前独审ref误认已证伪撤回，不为误报加guard。静态/离线不代真实网络或持久化。
 
 - r1输出：`%TEMP%/etgm-705-20261107-1625-p234-{plan,full}-r1`。PlanOnly404源/63资源/18引用exit0；full16:24:31自然exit1，CS1504内存不足、5重复定义、CS0010页面文件不足，7诊断，候选未保留。CLR/IL未启动，原FAIL不改绿。
 - 当时一次工作门返回git异常/EtG=464，不能当可信0；随即停后续。另一次PS7初始化OutOfMemory使票面/通知未执行，后已补记。独立再核FreeVirtualMemory仅316996KiB，未杀进程/改页面文件或系统配置。
 - 16:33新门git exit0/main0/EtG0/csc0，FreeVirtualMemory46858040KiB，环境实质恢复；404源路径唯一、5个重复诊断名各只一处，不改对应产品。新r2独占`%TEMP%/etgm-705-20261107-1635-p234-{full,clr,il}-r2`，仅新编译与此前未启动的CLR/IL，沿用输入未变的Plan r1，不重跑旧FAIL。
-- 新r2独立执行并回读：full404源/63资源/18引用、exit0/0诊断/73warning；CLR双序各25/0，8类负控双序均compile0/test1普通FAIL；Cecil只读17/0。源未改，旧r1失败仍FAIL，不以新通过覆盖。actual draft前S2暂不勾。
+- 新r2独立执行并回读：full404源/63资源/18引用、exit0/0诊断/73warning；CLR双序各25/0，8类负控双序均compile0/test1普通FAIL；Cecil只读17/0。源未改，旧r1失败仍FAIL，不以新通过覆盖；actual draft707回读后才勾S2。
 - CLR编入完整E9/protocol/policy/reliable-stream与实际PastSceneDeathPrefix，selector/账号/调度/平台评估为假类型；完整原活Boss枚举仅源码/IL。原平台成就没有这两旗分支，假评估计数不当成就。
 
 **未验证，需实机并先备份存档**：正常双/四端真正双体终点各账号两旗、退出保存、第一体/普通Lich/Paradox临时重启/晚入负控；不传送、强开门、强杀或改档制造通过。本会话不运行真实游戏/GSM/Save/platform、不操作或复制玩家档、未部署/合并/推main。未用WINDOW，N/T不适用。
@@ -36,4 +36,6 @@ S1独立`STATIC_LIMITED_CONFIRMED`，当前 **1/4**。先前独审误把docs tip
 
 B39 Cultist完成原死亡→outro对白后固定1000，而PR657 CompleteFinal/RequestSettlement混纯断线、ResolveWinner每match过早；只记账无法保原完成条件，`NO_FAITHFUL_HOOK`已在#554附录移交#625，不按冠军或到达推授，不新伪完成票。#699/PR7032/4仍仅两到达旗。
 
-本人705树目前保未交付输入，父承接提交尚UNSYNCED；实际draft/中文摘要同步待收口。r1/r2 builder scratch已清。五个实际输出根已只读核绝对路径/owner/祖先与后代reparse0/外部consumer0；只申请本次CLR/IL再生源码与执行副本删除，一次命令在CreateProcess前工具策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY，未执行/未删除**，不换shell/入口/拆项/搬移/重试。保私有候选与原JSON/log最小证据，残留执行副本不是都必需；既有拒删TEMP未碰，不能称全部清完。旧#699编辑重叠、各历史测试FAIL原样保留。
+16:42合法stage后提交门遇EtG2即停，等待同两进程正常消失；16:49/50新合法门完成产品`2d1c8ad6`与父承接提交逐个安全检查、正常topic push并核tip一致，UNSYNCED解除，未推main。本人705源码树待本页同步及clean/依赖核后正常移除；此票收尾后按用户要求停止，不再扩范围。
+
+r1/r2 builder scratch已清。五个实际输出根已只读核绝对路径/owner/祖先与后代reparse0/外部consumer0；只申请本次CLR/IL再生源码与执行副本删除，一次命令在CreateProcess前工具策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY，未执行/未删除**，不换shell/入口/拆项/搬移/重试。保私有候选与原JSON/log最小证据，残留执行副本不是都必需；既有拒删TEMP未碰，不能称全部清完。旧#699编辑重叠、各历史测试FAIL原样保留。

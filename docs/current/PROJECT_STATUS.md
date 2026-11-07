@@ -1,6 +1,6 @@
 # 当前项目状态
 
-更新：2026-11-07（#705，234、1/4）。用户要求此票收尾后停，不再扩范围。整体未完；只B归属，不实机/写档/部署/合并/推main。必要PR703内容链不代验收。
+更新：2026-11-07（#705/PR707，234、2/4）。按用户要求本会话收尾停止，不再扩范围。整体未完；只B归属，不实机/写档/部署/合并/推main。必要PR703不代验收。
 
 ## 当前检查点与发行
 
@@ -33,7 +33,7 @@
 - 五模式#554/#559/#566/#570/#575、付款#629/PR631均2/4；#634/PR653本人55515、#655/PR658 Ark说明各2/4仅离线，均open未合、不重跑。
 - #661/PR663本人1100原2/4保。#665/PR670两旗2/4、221双43/0/五负控/IL18/0保，[范围](issue665-super-rush-flags-20261107.md)。#671/PR674直接10meta实际stacked draft2/4：223双61/0、七负控/full397；原IL28/1误认Br保留，新Ret补证1/0只读，不代原生，[范围](issue671-super-rush-meta-20261107.md)。
 - 六Past草稿各2/4，仅离线、树已移除：[Pilot#676/PR683](issue676-pilot-past-progress-20261107.md)、[Convict#679/PR686](issue679-convict-past-progress-20261107.md)、[Marine#680/PR689](issue680-marine-past-progress-20261107.md)、[Hunter#681/PR692](issue681-hunter-past-progress-20261107.md)、[Robot#688/PR694](issue688-robot-past-progress-20261107.md)、[Bullet#690/PR697](issue690-bullet-past-progress-20261107.md)。Bullet232新双38/0、旧r1scene38/1保。[#699/PR703两旗](issue699-cultist-arrival-progress-20261107.md)2/4，双32/0、IL19/full404；旧编辑重叠保，不推完成。保存须备份验证；未WINDOW，拒删不绕。
-- [#705双Lich两旗](issue705-gunslinger-past-flags-20261107.md)1/4待PR；旧内存FAIL保，新r2双25/0/八负控/IL17/full404。B39完成source混断线移交#625，不伪授。
+- [#705/PR707双Lich两旗](issue705-gunslinger-past-flags-20261107.md)2/4；旧内存FAIL保，新r2双25/0/八负控/IL17/full404。B39完成source混断线移交#625，不伪授。
 
 ## 整体仍需验收
 
