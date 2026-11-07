@@ -716,8 +716,7 @@ namespace EtgMultiplayer
             // #639：客机自己着火时的那一次爆点上行为主机；主机本地播 + 广播给其余客机。
             if (packet[4] == PlayerBurnBurstWire.Message)
             { HandlePlayerBurnBurstUplink(packet, connection); return; }
-            // #640/#647：目前只有主机侧玩家会触发（被动道具在本机背包），但上行分支照例接上，
-            // 免得将来客机也有本机玩家时静默丢包。
+            // #640/#647：客机操作者的翻滚/烟幕弹 poof 上行；主机本地播 + 转发给其余客机。
             if (packet[4] == PlayerItemPoofWire.Message)
             { HandlePlayerItemPoofUplink(packet, connection); return; }
             if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);

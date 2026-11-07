@@ -84,6 +84,16 @@ foreach ($forbidden in @('DoEffect(', 'BreakStealth(', 'SetIsStealthed(', 'OnDid
 Assert-True ($codeLines.Contains('if (!attached && alreadyMiddleCenter && !useHitbox && offset == Vector3.zero)')) `
     'capture gate matches the poof call shape'
 
+# 捕获端必须主机与客机都接（R1 判据是"主客互换"，不是只有主机操作者）。
+Assert-True ($codeLines.Contains('if (!plugin.hosting && !plugin.IsClient) return;')) `
+    'capture runs on both roles'
+Assert-True ($codeLines.Contains('if (plugin.IsClient && plugin.mySlot <= 0) return;')) `
+    'client capture requires an assigned slot'
+Assert-True ($codeLines.Contains('SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);')) `
+    'client sends the event to the host'
+Assert-True ($codeLines.Contains('if (!BroadcastWorldPacket(data)) playerItemPoofSendNotConnected += records.Length;')) `
+    'host relays a client event to the other clients'
+
 # 身份两把钥匙必须一致（PickupObjectId vs 数据库下标），且不一致时**必须返回 0**。
 Assert-True ($codeLines.Contains('int indexed = PickupObjectDatabase.GetId(item);')) `
     'item id cross-checked against database index'

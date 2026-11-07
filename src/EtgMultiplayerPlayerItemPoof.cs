@@ -73,8 +73,11 @@ namespace EtgMultiplayer
             if (!attached && alreadyMiddleCenter && !useHitbox && offset == Vector3.zero)
             {
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin == null || !playerItemPoofHooksReady) return;
-                if (!plugin.hosting || plugin.IsClient || !plugin.sessionStarted) return;
+                if (plugin == null || !playerItemPoofHooksReady || !plugin.sessionStarted) return;
+                // 主机与客机都要捕获：R1 判据是"主客互换"——客机操作者翻滚/用烟幕弹时，
+                // 主机和其余客机也要看到这两次 poof。客机走上行，主机收下后转发。
+                if (!plugin.hosting && !plugin.IsClient) return;
+                if (plugin.IsClient && plugin.mySlot <= 0) return;
                 try { plugin.CapturePlayerItemPoof(__instance, effect); }
                 catch (Exception e) { plugin.PlayerItemPoofLog("capture failed: " + e.Message); }
             }
@@ -251,7 +254,8 @@ namespace EtgMultiplayer
         private void TickPlayerItemPoof()
         {
             if (playerItemPoofQueue.Count == 0) return;
-            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty || IsClient)
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
+                || (IsClient && (mySlot <= 0 || !HasManualPeer)))
             {
                 playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
                 playerItemPoofQueue.Clear();
@@ -268,7 +272,16 @@ namespace EtgMultiplayer
                 playerItemPoofSendFailed += count;
                 return;
             }
-            if (!BroadcastWorldPacket(packet))
+            if (IsClient)
+            {
+                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                if (result != SendResult.Sent && result != SendResult.BufferConsumed)
+                {
+                    playerItemPoofSendFailed += count;
+                    return;
+                }
+            }
+            else if (!BroadcastWorldPacket(packet))
             {
                 playerItemPoofSendNotConnected += count;
                 return;
