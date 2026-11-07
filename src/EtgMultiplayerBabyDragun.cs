@@ -256,20 +256,6 @@ namespace EtgMultiplayer
                 }
         }
 
-        // 换层/会话结束清空同伴表时调用：提升出来的原生体既不在 babyDragunHost 里，
-        // 也不会再被原生 DraGun 认领，必须在这里销毁并归还借用的 owner。
-        private void RetirePromotedBabyDragun(CompanionProxy proxy)
-        {
-            GameObject root = proxy.go;
-            // 从这里起对象由本函数负责销毁，表项层不能再按"已提升"跳过它。
-            proxy.go = null;
-            if (root == null) return;
-            PlayerOrbital orbital = root.GetComponent<PlayerOrbital>();
-            if (orbital != null) babyDragunOrbitalOwnerField.SetValue(orbital, null);
-            UnityEngine.Object.Destroy(root);
-            LogBoth("BABY613 promoted body retired with companion table");
-        }
-
         private void UpdateBabyDragunViewRoom(BabyDragunView view)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
