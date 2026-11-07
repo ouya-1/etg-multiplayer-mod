@@ -167,3 +167,37 @@ r51堆内容另经独立raw复核：两端对象/类指针/浅bytes均与receipt
 新离线目录`build/issue695-packetnet-offline-20261108-r58-84ae775d`保登记及旧格式复算。最终TEMP Product/native/Probe保下一窗输入；初版重复Probe与本轮bundle测试copied-inputs已实际只读核绝对路径/祖先/树无重解析、成功receipt归属、无活跃消费者和真实依赖。仅这两个新目标的删除命令再次在CreateProcess前拒绝，命令内检查/删除未执行，**BLOCKED(cleanup-policy)**且不重试/换工具/移走；旧拒绝目标/正式插件/资源/个人档config/local/.codegraph不动。编译scratch清完不替其它清理完成。
 
 当前进度：已勾3/4（本轮+0），M4与整体Goal仍未完成，未用WINDOW/N/T不适用。下一步空闲时先另登记安静/代表Boss固定窗与新唯一目录，沿3120剔120取3000、60fps/native相机/独立连续窗，只核收包子方法calls/时间/正净used与GC执行处；没有代表性或定量单点依据，不改产品/保存/线程/缓存/内容/频率/GC策略。
+
+## 当前十方法实跑（r60/r61）
+
+基线自有HEAD `34839182`、main `2a1e923e`，155布局产品不变。r59先准备独占TEMP bundle、实查r58最终编译结果/输入；实际PE元数据只读核四方法存在（EtgMultiplayer.EtgMultiplayerPlugin），不执行游戏程序集，撤掉上一轮Reflection空值作为存在性证据的可能误读。Probe MethodSpan元数据为SequentialLayout/六Int64及四32-bit字段，仍不冒充运行期Marshal验收。预编译copy9再通过。对他票同一live PID分次Wait-Process，A先自然结束、B后结束；最终实查无EtG才启动，现役锁各等1ms，没有绕锁或结束他票进程。
+
+已先在#695登记r60安静/r61天然Boss唯一目录与合同：各端独立3120剔120取3000，60fps/vSync0/960×540/native跟随相机/Pilot/UDP/seed892748981/同DLL，buffered帧表/nativeGC/methodNet/packetNet开，heap/tickalloc/tickworld/phase/recovery/modinstr/chunks关。两个窗均完整RECORDED、正常close/rows/sample/flush闭合，四端native各6events/96751marks，span19552/33915/42542/88237无截断/fault；native时间/net3000/3000闭合。实际仅1屏两窗横排，ENV显示布局如实保留；没有same-tick/WINDOW配对，N/T不适用。
+
+|窗/端|mean / p50 / p95 / p99 / max ms|>50 / >100|三代GC|collector ms / 实际执行区间|
+|---|---|---|---|---|
+|r60 A|16.585928 / 16.598 / 18.858 / 20.922 / 77.322|1 / 0|1/1/1|71.0498 / cameraPost→next Update残差|
+|r60 B|16.592868 / 16.569 / 18.034 / 23.976 / 85.941|1 / 0|1/1/1|69.2986 / TickSession|
+|r61 A|16.596261 / 16.580 / 19.702 / 21.188 / 92.626|1 / 0|1/1/1|76.2372 / PumpReceive→HandlePacket|
+|r61 B|16.596423 / 16.586 / 20.577 / 23.957 / 100.420|1 / 1|1/1/1|82.8970 / productUpdate，十方法mask空|
+
+r61双方自然到GatlingGullRoom05，初血100受控设置，窗前A92/B96.5→窗后88.5/93.5；窗内无回血/开火、保真伤害。Boss alive恒1、A原生AI1/B0、loading/dead/ghost/inputOverride/sameRoom等invalid均0，state max38、非零1259/1253帧。窗前/后所见图有真实Gull/产品复制体与Boss血条；state数不是完整像素弹幕密度，角色初血100不是正常难度/全流程验收。路线曾正常绕障碍，最终到房，没有修改旧r52失败或复制其窗口。
+
+|客机方法|r60 calls / 正部净KiB每帧 / mean,max ms|r61同口径|
+|---|---|---|
+|PumpReceive|3000 / 1.932 / 0.0413,0.4598|3000 / 7.564 / 0.1376,1.3579|
+|UDP.Receive（含空返回）|9714 / 0.931 / 0.0038,0.0922|26498 / 2.964 / 0.0029,0.1979|
+|HandlePacket|6714 / 1.001 / 0.0078,0.2593|23498 / 4.600 / 0.0119,0.9009|
+|HandleWorldEnvelope|5942 / 0.752 / 0.0053,0.0772|22729 / 3.540 / 0.0105,0.8994|
+|HandleEnemySnap|433 / 0.0067 / 0.0104,0.0749|433 / 0.0027 / 0.0052,0.0659|
+|HandleProjectileSnapshot|0 / 未执行，不测每调用成本|500 / 0.0213 / 0.0066,0.0365|
+
+**OBSERVED**：Boss收包频次和净used份额变重；EnemySnap/ProjectileSnapshot在此窗很小且无GC overlap，不支持这两方法执行本身解释长暂停。不把parent−child变成完整exclusive实际申请或把world copy判主因；不同场景/堆状态不是单变量产品优化A/B。r61 B唯一长frame13711 wall100.4195、GC82.897全在productUpdate83.9191ms，nearest used445165568→338124800B、帧边界net−107032576B。回调和QPC十目标span均未包含此周期，mask空不是无GC，而是未定位到这十方法执行区间。r61 A的回收在Pump/HandlePacket，但未落Envelope；主端的执行位置不能移给客端或当累计申请来源。
+
+**UNCOVERED**：单条>100只证明本窗出现过，不是稳定复现151长局557MiB/80–170ms、客机独有主因或修复。各窗仅一GC、无完整相邻间隔，0..5仍非独立STW。r61 A/B容量427.137/426.715MiB；native/source Late最大偏差0.0074/0.0004ms保留。插件Update均值A0.9365/B1.2152ms（含回收/嵌套观察器），不是引擎全部耗时或纯插件可优化账。
+
+独立r60 raw复核确认帧与GC/终结；其报告中“所有span正值”、A Session均值和“只有四events”已按原表证伪：B Session唯一负调用、A mean0.0418426/max0.373ms，events确六条0..5。零span表示该方法在该工况未执行，不是采到零成本调用；主机client-only槽本就不调用。heap差额使用warmup最后Late→保留最后Late，是3000相邻区间；改成首保留endpoint→末endpoint会丢首间隔，故独立所谓“一帧偏移”不改分析器。pair start/end QPC与Late表不同读取点/收尾不直接相减冒充同区间误差；native/source偏差按实际同锚另报。r61另独立raw确认十槽/QPC/帧/负载/终结：B六GC events全mask0，GC之前末Envelope距START0.6759ms，不能据时间接近称包触发；A六events mask65且未落Envelope。retained span40854/84598、无fault，保留窗健康91.5→88.5/96→93.5与窗前边界92/96.5分开，不混时点。完整数值见[packetnet-summary](issue695-packetnet-summary-20261108.json)。
+
+本轮未改产品或量具源码，没有新增编译；仅使用r58已完整私有编译的实际输入。四owned终结均disposed/failures空；新run实际source-evidence与product-logs已保。绝对目录/祖先/树无重解析/launch归属/no消费者/依赖实际只读核完；仅新r60/r61运行inputs/BepInEx/save/save-legacy复制及后来新r59copy-test copied-inputs删除在CreateProcess前拒绝，内检查/删除未执行、BLOCKED且不重试/换工具/移走。旧拒绝目标不碰，final Product/native/Probe/bundle和raw最小证据保继续输入，正式插件/资源/个人档/config/local/.codegraph不动。
+
+当前进度：已勾3/4（本轮+0），M4与完整Goal仍未完成。下一步应核此次客机productUpdate内未覆盖方法及GC前累计净used来源，保收包数据为已测候选，不继续凭小快照/碎片猜测优化，也不把量具闭合当卡顿修好。
