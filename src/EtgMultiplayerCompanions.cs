@@ -2033,7 +2033,7 @@ namespace EtgMultiplayer
             string reason)
         {
             if (proxy == null) return;
-            // 已提升成原生幼龙：对象归 Boss 生命周期，这里只退表项，不从同伴通道销毁它。
+            // 已提升成原生幼龙：本层这场枪龙战里归 Boss 生命周期，这里只退表项。
             if (proxy.go != null && proxy.babyAnimations == null)
             {
                 UnityEngine.Object.Destroy(proxy.go);
@@ -2067,8 +2067,11 @@ namespace EtgMultiplayer
                 for (int i = 0; i < companionScratchKeys.Count; i++)
                 {
                     CompanionProxy proxy;
-                    if (map.TryGetValue(companionScratchKeys[i], out proxy))
-                        DestroyCompanionProxy(map, companionScratchKeys[i], proxy, reason);
+                    if (!map.TryGetValue(companionScratchKeys[i], out proxy)) continue;
+                    // 整表清空只发生在换层或会话结束：这场枪龙战已经结束，提升出来的原生体
+                    // 不能跟着"归 Boss 生命周期"留下——它的 m_owner 还是借用玩家，也不在任何表里。
+                    if (proxy.babyAnimations != null) RetirePromotedBabyDragun(proxy);
+                    DestroyCompanionProxy(map, companionScratchKeys[i], proxy, reason);
                 }
             }
             companionProxies.Clear();

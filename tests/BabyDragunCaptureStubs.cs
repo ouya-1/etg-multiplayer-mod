@@ -362,6 +362,7 @@ namespace EtgMultiplayer
         private void DestroyCompanionProxy(Dictionary<uint, CompanionProxy> map, uint key, CompanionProxy proxy,
             string reason)
         {
+            // 与真实实现同语义：已提升成原生幼龙的对象归 Boss 生命周期，这里只退表项。
             if (proxy.go != null && proxy.babyAnimations == null) UnityEngine.Object.Destroy(proxy.go);
             proxy.go = null;
             proxy.babyAnimations = null;
@@ -377,6 +378,24 @@ namespace EtgMultiplayer
         public void TestHandle(byte[] data) { HandleBabyDragun(data); }
         public void TestClear() { ClearBabyDragun(); }
         public void TestRetireProxy(byte slot, uint key) { RetireBabyDragunProxy(slot, key); }
+        // 等价于真实 ClearCompanionProxies：先按"已提升"退役，再走表项销毁。
+        public void TestClearProxies(string reason)
+        {
+            List<int> slots = new List<int>(companionProxies.Keys);
+            for (int s = 0; s < slots.Count; s++)
+            {
+                Dictionary<uint, CompanionProxy> map = companionProxies[slots[s]];
+                List<uint> keys = new List<uint>(map.Keys);
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    CompanionProxy proxy;
+                    if (!map.TryGetValue(keys[i], out proxy)) continue;
+                    if (proxy.babyAnimations != null) RetirePromotedBabyDragun(proxy);
+                    DestroyCompanionProxy(map, keys[i], proxy, reason);
+                }
+            }
+            companionProxies.Clear();
+        }
         public void MoveBabyHead(float valueX, float valueY)
         {
             babyDragunView.sprites[0].transform.position = new Vector3(valueX, valueY, 0f);

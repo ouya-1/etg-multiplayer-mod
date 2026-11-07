@@ -337,6 +337,37 @@ internal static class BabyDragunCaptureTests
         Check(!plain.HasProxy(1, 17) && UnityEngine.Object.Destroyed == beforePlain + 1,
             "a presentation-only proxy is still destroyed when retired");
 
+        // 换层/会话结束清空整表：这一秒里那场战斗已经结束，提升体必须被销毁并归还借用 owner，
+        // 不能作为"归 Boss 生命周期"的孤儿留在换层后的世界里。
+        EtgMultiplayerPlugin changingFloor = new EtgMultiplayerPlugin();
+        BabyDragunController floorBaby = Baby(735, 20);
+        PlayerOrbital floorOrbital = floorBaby.GetComponent<PlayerOrbital>();
+        // 提升出来的副本没有本地库存，Owner 原本就是 null（原生 Initialize 从未跑过）。
+        floorOrbital.Owner = null;
+        changingFloor.AddNativeProxy(1, 17, 735, floorBaby);
+        changingFloor.TestCapture(floorBaby);
+        Check(floorOrbital.Owner == GameManager.Instance.PrimaryPlayer, "promotion borrows the owner for the sync call");
+        changingFloor.TestRegister(floorBaby);
+        Check(floorOrbital.Owner == null, "owner restored after the handoff");
+        // 重新借一次，模拟"已提升、原生尚未轮询转换"就被换层清表的瞬间。
+        changingFloor.AddNativeProxy(2, 91, 735, floorBaby);
+        PlayerOrbital borrowed = floorBaby.GetComponent<PlayerOrbital>();
+        Check(ReferenceEquals(borrowed, floorOrbital), "same orbital component is reused");
+        borrowed.Owner = GameManager.Instance.PrimaryPlayer;
+        int beforeFloor = UnityEngine.Object.Destroyed;
+        changingFloor.TestClearProxies("floor 1->2");
+        Check(!changingFloor.HasProxy(2, 91) && !changingFloor.HasProxy(1, 17),
+            "floor change clears every promoted entry");
+        // 表里当时有两具提升体（slot1/key17 与 slot2/key91），各销毁一次。
+        Check(UnityEngine.Object.Destroyed == beforeFloor + 2, "floor change destroys both promoted bodies");
+        Check(borrowed.Owner == null, "floor change returns the borrowed owner before destroy");
+        EtgMultiplayerPlugin sessionEnd = new EtgMultiplayerPlugin();
+        BabyDragunController sessionBaby = Baby(735, 20);
+        sessionBaby.GetComponent<PlayerOrbital>().Owner = GameManager.Instance.PrimaryPlayer;
+        sessionEnd.AddNativeProxy(1, 17, 735, sessionBaby);
+        sessionEnd.TestClearProxies("session closed");
+        Check(!sessionEnd.HasProxy(1, 17), "session close clears promoted entries");
+
         host.TestClear();
         Check(host.HostInstance == 0, "clear host");
         client.TestClear();
