@@ -1,0 +1,74 @@
+# Robot Past 窗口 w4：主机端完整跑到死亡演出与胜利页，客机端零观测（2026-11-08）
+
+## 一句话结论
+
+把观察窗口从 180 秒改到 600 秒后，**主机端第一次采到完整的死亡演出**：
+`deathFrames=194`、`credits=1`、`status=NATIVE_OBSERVED_REVIEW_REQUIRED`（不再是 INCOMPLETE）、
+`line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1`、`problem=-`。
+
+**但客机端 `clips=[]`、`death=0`、`credits=0`**——两端读数不对称。
+所以这**不是** #621 第 3 项需要的「双端」证据，第 3 项仍不勾。
+
+## 主机端（A）读数
+
+```
+212.15 combat begin vulnerable=1 bossIntro=0
+...     hp 835 → 758 → ... → 0
+248.57 post-kill hold role=A seconds=420
+638.59 PILOT-OBSERVE status=NATIVE_OBSERVED_REVIEW_REQUIRED deathFrames=194 credits=1
+668.60 evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1
+       observerFinalized=1 teardown=ran problem=- elapsed=647.5
+668.64 PASS real play
+```
+
+剪辑族（21 项，末尾是死亡剪辑）：
+
+```
+[idle, teleport_in, teleport_out, uzi_in, uzi_attack, uzi_out, move_right,
+ m16_attack, poison_attack, grenade_attack, torch_in, torch_out, move_left, die]
+```
+
+机器人这个 boss 的死亡剪辑名是 **`die`**（不是 `death`），
+与既有记录「死亡剪辑名逐 Boss 不同」一致。
+
+## 客机端（B）读数
+
+```
+29.03 past scene controller resolved scene-controller:RobotPastController
+      activeInHierarchy=True name=EndingRoom_Robot(Clone) inputOverride=True
+29.03 ROBOT-INSTANT set=1 controller=EndingRoom_Robot(Clone) overrides=[etgm-host-past-scene]
+...
+809.22 PILOT-OBSERVE heartbeat death=0 gone=0 clips=[] freeze=0 credits=0 settlement=0
+（全程只有一种取值：clips=[]）
+```
+
+客机的 `RobotPastController` 存在且 `activeInHierarchy=True`，
+输入锁 `etgm-host-past-scene` 也在——**场景与产品接线都在位**，
+但夹具读的 `spriteAnimator.CurrentClip` 一直是空，`deathFrames` 全程 0。
+
+## 这意味着什么（以及不意味着什么）
+
+- **能说的**：主机端的死亡演出、时间管/胜利页确实跑到了，且能被夹具采到。
+- **不能说的**：不能说「客机也呈现了」。客机 `clips=[]` 有至少两种可能，
+  本轮**没有判定**是哪一种：
+  1. 客机的 boss 呈现走产品 Past-scene Mesh 通道，代理对象没有
+     `tk2dSpriteAnimator`——那么 `clips=[]` 只是**夹具读错了地方**，不是产品缺陷；
+  2. 客机确实没有呈现死亡演出——那才是产品缺陷。
+- 区分这两者需要读产品自己的 Past-scene 视图对象
+  （如同类票里读 `RemotePresentation.visible` 的做法），而**不是**读
+  `AIActor.spriteAnimator`。本轮没做。
+
+## 为什么这窗重要
+
+它把 #621 第 3 项从「两端都没读数」推进到「**一端完整、一端缺观测能力**」。
+前者只能靠运气，后者是可以直接补的夹具/量具工作。
+
+## 边界
+
+- 只改过夹具观察窗口（180→600，`ab050c5c`）与走位泵（`94bdb61e`），产品源码未动。
+- 未据此改任何判据，也未把主机端结果当成双端结果。
+- 只停自己 `OWNED` 的 PID。
+
+## 对票面的影响
+
+**#621 第 3 项不勾。** 本轮新增的是「主机端完整读数 + 客机端观测缺口的明确位置」。
