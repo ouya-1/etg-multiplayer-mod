@@ -1826,6 +1826,7 @@ namespace EtgMultiplayer
             TickBossDialogue();
             TickBossMusic();
             TickBossActorVisuals(dt);
+            TickLichCosmic(dt);
             // 顺序契约：`TickBossSync` 的 bit2 分支会对整个 actor 子树 `ToggleOutlineRenderers`
             // （`EtgMultiplayerBosses.cs:233`），把副本武器栈刚关掉的**描边子节点**又点亮 —— 所以镜像的
             // 收尾修复必须排在它**之后**（第 21 轮：combat 姿 4 条 divergence 里剩下的 2 条就是这个）。
@@ -2837,6 +2838,7 @@ namespace EtgMultiplayer
             ApplyPendingEnemyChildAnim(id, st.actor);
             // #196：eyes 子相位读数可能比定义先到——建出镜像的这一刻落上去。
             ApplyPendingEnemyChildAnimation(id, st.actor);
+            ApplyPendingLichCosmics();
             PendingEnemyPose pose;
             if (pendingEnemyPoses.TryGetValue(id, out pose))
             {
@@ -4183,6 +4185,7 @@ namespace EtgMultiplayer
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);
                 DropBossActorVisual(id);
+                RestoreLichCosmic(id);
                 DropMimicBeam(id);
                 DropDaggerReticles(id);
                 DropTreadnaughtPresentation(id);
@@ -5963,7 +5966,8 @@ namespace EtgMultiplayer
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
                 || type == MsgGoopOps || type == MsgGoopRequest || type == MsgGoopBaselineApplied
-                || type == EnemyChildPoseWire.Message;
+                || type == EnemyChildPoseWire.Message
+                || type == LichCosmicWire.Message;
         }
 
         // R08（细则 §9.5）：入站授权是**时序**判据——入队时成立不代表排出时仍成立。
@@ -6460,6 +6464,7 @@ namespace EtgMultiplayer
             else if (type == PastSceneWire.Message || type == PastSceneWire.ControlMessage) { if (IsClient) HandlePastScene(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
+            else if (type == LichCosmicWire.Message) { if (IsClient) HandleLichCosmic(data); }
             else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
             else if (type == EnemyChildAnimatorWire.Message) { if (IsClient) HandleEnemyChildAnimator(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
@@ -6692,6 +6697,8 @@ namespace EtgMultiplayer
                     return BossMusicWire.Valid(data, ProtocolRevision);
                 case BossActorVisualWire.Message:
                     return BossActorVisualWire.Valid(data, ProtocolRevision);
+                case LichCosmicWire.Message:
+                    return LichCosmicWire.Valid(data, ProtocolRevision);
                 case EnemyVfxWire.Message:
                     return EnemyVfxWire.Valid(data, ProtocolRevision);
                 case FuselierTrapWire.Message:

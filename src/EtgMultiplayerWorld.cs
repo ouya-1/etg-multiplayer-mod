@@ -337,6 +337,7 @@ namespace EtgMultiplayer
                 || type == BossDeathViewWire.MsgBossDeathView || type == PastSceneWire.Message || type == PastSceneWire.ControlMessage
                 || type == BossMusicWire.Message || type == EnemyLaserWire.MsgEnemyLaser
                 || type == BossActorVisualWire.Message
+                || type == LichCosmicWire.Message
                 || type == EnemyVfxWire.Message
                 || type == EnemyChildAnimatorWire.Message
                 || type == DaggerReticleWire.Message

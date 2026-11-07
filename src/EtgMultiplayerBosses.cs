@@ -1900,6 +1900,7 @@ namespace EtgMultiplayer
             ClearBossMusicState();
             ClearBossDialogues();
             ClearBossActorVisuals();
+            ClearLichCosmic();
             foreach (int id in new List<int>(bossIntroSprites.Keys)) DestroyBossIntroActors(id);
             bossIntroMaterialLogged.Clear();
             bossSendNoBarLogged.Clear();
