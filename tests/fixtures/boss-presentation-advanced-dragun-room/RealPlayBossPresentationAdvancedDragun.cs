@@ -91,7 +91,8 @@ public sealed partial class RealPlayProbe
     private readonly bool AdvBaby613Observe = Environment.GetEnvironmentVariable("ETGM_BABY613_OBSERVE") == "1";
     private float AdvBaby613SampleAt;
     private uint AdvBaby613Instance, AdvBaby613Sequence;
-    private bool AdvBaby613AbsentLogged;
+    private bool AdvBaby613AbsentLogged, AdvBaby613RootAlive;
+    private GameObject AdvBaby613LastRoot;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -208,12 +209,15 @@ public sealed partial class RealPlayProbe
                 object state = Field<object>(role == "A" ? "babyDragunHost" : "babyDragunView");
                 if (state == null)
                 {
-                    if (!AdvBaby613AbsentLogged)
+                    bool rootAlive = AdvBaby613LastRoot != null;
+                    if (!AdvBaby613AbsentLogged || rootAlive != AdvBaby613RootAlive)
                     {
                         BossFixtureLogBoth("BABY613-ABSENT tick=" + Environment.TickCount + " frame=" + Time.frameCount
-                            + " role=" + role + " lastInstance=" + AdvBaby613Instance + " lastSeq=" + AdvBaby613Sequence);
+                            + " role=" + role + " lastInstance=" + AdvBaby613Instance + " lastSeq=" + AdvBaby613Sequence
+                            + " rootAlive=" + (rootAlive ? 1 : 0));
                         AdvBaby613AbsentLogged = true;
                     }
+                    AdvBaby613RootAlive = rootAlive;
                 }
                 else
                 {
@@ -243,6 +247,8 @@ public sealed partial class RealPlayProbe
                         sprites = Member<tk2dSprite[]>(state, "sprites");
                         root = Member<GameObject>(state, "root");
                     }
+                    AdvBaby613LastRoot = root;
+                    AdvBaby613RootAlive = root != null;
                     System.Collections.IDictionary proxies = Field<System.Collections.IDictionary>("companionProxies");
                     System.Collections.IDictionary ownerProxies = proxies[slot] as System.Collections.IDictionary;
                     bool oldProxy = ownerProxies != null && ownerProxies.Contains(key);
