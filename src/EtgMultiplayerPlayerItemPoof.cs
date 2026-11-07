@@ -1,0 +1,387 @@
+// #640/#647 捕获端 + 运行端：玩家道具的一次性 poof。
+//
+// 生产者身份用**引用相等 + 来源白名单**钉住，不靠名字形状猜：
+//   `PlayEffectOnActor` 的 prefix 拿到 (effect, offset, attached, alreadyMiddleCenter)，
+//   只接受 `attached:false && alreadyMiddleCenter:true && offset == zero` 这一种调用形状；
+//   再从**当前玩家身上**的道具实例里找"哪个公开 GameObject 字段的引用正好等于 effect"。
+//   命中还必须落在本票的原生来源里（`BlinkPassiveItem.BlinkpoofVfx` /
+//   `ConsumableStealthItem.poofVfx`），否则丢弃并计数。
+//
+//   为什么要有白名单：同一个调用形状在原生里有 13 处，其中 `BankBagItem.DropVFX`
+//   也会打在**玩家**身上。只按引用相等识别会把硬币包洒币的 VFX 一并同步出去 ——
+//   那既超出 #640/#647 的授权范围，也让票面判据变成一个"所有玩家 VFX"通道。
+//   白名单使本通道只能承担这三处具名来源。
+//
+// 客机侧按同一个 itemId 从 `PickupObjectDatabase.GetById` 取同一件物品，反射同名字段，
+// 拿到的 prefab 是同一份资源，然后 `SpawnManager.SpawnVFX(prefab, pos)` 一次。
+// 不跑 DoEffect、不改潜行位/碰撞/无敌、不碰 `OnDidUnstealthyAction` 之类的原生事件。
+//
+// 落点取 `player.sprite.WorldCenter`（`alreadyMiddleCenter:true` 分支的原生本意），
+// 与 `GameActor.PlayEffectOnActor:923-933` 一致。
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int PlayerItemPoofQueueLimit = 32;
+        private const int PlayerItemPoofLogLimit = 40;
+        // 反射扫字段的缓存：per itemId → (字段名, FieldInfo)。物品类型是固定的，扫一次就够。
+        private static readonly Dictionary<int, KeyValuePair<string, FieldInfo>[]> playerItemPoofFields
+            = new Dictionary<int, KeyValuePair<string, FieldInfo>[]>();
+        private static readonly Dictionary<int, GameObject> playerItemPoofPrefabs
+            = new Dictionary<int, GameObject>();
+        private static readonly Dictionary<int, string> playerItemPoofLookupFailure
+            = new Dictionary<int, string>();
+
+        private readonly Queue<PlayerItemPoofWire.Record> playerItemPoofQueue
+            = new Queue<PlayerItemPoofWire.Record>();
+        private uint playerItemPoofNextSeq;
+        private long playerItemPoofCaptured, playerItemPoofUnidentified, playerItemPoofQueueFull;
+        private long playerItemPoofSent, playerItemPoofSendFailed, playerItemPoofSendNotConnected;
+        private long playerItemPoofReceived, playerItemPoofReplayed, playerItemPoofRejected;
+        private long playerItemPoofOwnSlot, playerItemPoofReplayFailures, playerItemPoofPrefabMissing;
+        private long playerItemPoofLogLines, playerItemPoofDuplicate;
+        private static bool playerItemPoofHooksReady;
+        private static MethodInfo playerItemPoofEffectMethod;
+
+        private void InstallPlayerItemPoofHooks(Harmony harmony)
+        {
+            playerItemPoofHooksReady = false;
+            playerItemPoofFields.Clear();
+            playerItemPoofPrefabs.Clear();
+            playerItemPoofLookupFailure.Clear();
+            MethodInfo effect = AccessTools.Method(typeof(GameActor), "PlayEffectOnActor",
+                new[] { typeof(GameObject), typeof(Vector3), typeof(bool), typeof(bool), typeof(bool) });
+            if (effect == null)
+                throw new MissingMemberException("GameActor.PlayEffectOnActor(GameObject,Vector3,bool,bool,bool)");
+            playerItemPoofEffectMethod = effect;
+            harmony.Patch(effect,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerItemPoofPrefix"));
+            playerItemPoofHooksReady = true;
+            LogBoth("[item-poof] hooks ready target=" + effect.Name);
+        }
+
+        // 绝不抛异常穿透到原生这一帧。
+        public static void PlayerItemPoofPrefix(GameActor __instance, GameObject effect, Vector3 offset,
+            bool attached, bool alreadyMiddleCenter, bool useHitbox)
+        {
+            if (!attached && alreadyMiddleCenter && !useHitbox && offset == Vector3.zero)
+            {
+                EtgMultiplayerPlugin plugin = Instance;
+                if (plugin == null || !playerItemPoofHooksReady || !plugin.sessionStarted) return;
+                // 主机与客机都要捕获：R1 判据是"主客互换"——客机操作者翻滚/用烟幕弹时，
+                // 主机和其余客机也要看到这两次 poof。客机走上行，主机收下后转发。
+                if (!plugin.hosting && !plugin.IsClient) return;
+                if (plugin.IsClient && plugin.mySlot <= 0) return;
+                // 只捕获**本机自己那名玩家**。ghost 是剥了逻辑的视觉体、没有 PlayerController，
+                // 所以本来也不会走到这里；这一句是为了挡住同进程里其它 PlayerController
+                // （未来合作模式、原生 SecondaryPlayer）把自己的事件算到本槽位上。
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.PrimaryPlayer == null
+                    || !ReferenceEquals(gm.PrimaryPlayer, __instance)) return;
+                try { plugin.CapturePlayerItemPoof(__instance, effect); }
+                catch (Exception e) { plugin.PlayerItemPoofLog("capture failed: " + e.Message); }
+            }
+        }
+
+        private void CapturePlayerItemPoof(GameActor actor, GameObject effect)
+        {
+            PlayerController player = actor as PlayerController;
+            if (player == null || effect == null) return;
+            int itemId;
+            string field;
+            if (!PlayerItemPoofIdentify(player, effect, out itemId, out field))
+            {
+                playerItemPoofUnidentified++;
+                return;
+            }
+            if (playerItemPoofQueue.Count >= PlayerItemPoofQueueLimit)
+            {
+                playerItemPoofQueue.Dequeue();
+                playerItemPoofQueueFull++;
+            }
+            PlayerItemPoofWire.Record record;
+            record.itemId = (uint)itemId;
+            record.eventSeq = ++playerItemPoofNextSeq;
+            record.field = field;
+            Vector3 center = player.sprite == null ? player.transform.position : (Vector3)player.sprite.WorldCenter;
+            record.x = center.x;
+            record.y = center.y;
+            record.z = center.z;
+            if (!PlayerItemPoofWire.ValidRecord(record))
+            {
+                playerItemPoofUnidentified++;
+                return;
+            }
+            playerItemPoofQueue.Enqueue(record);
+            playerItemPoofCaptured++;
+            PlayerItemPoofLog("capture item=" + itemId + " field=" + field + " seq=" + record.eventSeq
+                + " at=" + record.x.ToString("0.000") + "," + record.y.ToString("0.000"));
+        }
+
+        // 在**当前玩家自己**的被动道具与主动道具里找引用相等的那个 GameObject 字段。
+        // 只认公开实例 GameObject 字段；值必须非空且引用相等。
+        private static bool PlayerItemPoofIdentify(PlayerController player, GameObject effect,
+            out int itemId, out string field)
+        {
+            itemId = 0;
+            field = null;
+            if (player.passiveItems != null)
+                for (int i = 0; i < player.passiveItems.Count; i++)
+                {
+                    PassiveItem item = player.passiveItems[i];
+                    if (item == null) continue;
+                    if (PlayerItemPoofMatch(item, effect, out field))
+                    {
+                        itemId = PlayerItemPoofId(item);
+                        return itemId > 0;
+                    }
+                }
+            if (player.activeItems != null)
+                for (int i = 0; i < player.activeItems.Count; i++)
+                {
+                    PlayerItem item = player.activeItems[i];
+                    if (item == null) continue;
+                    if (PlayerItemPoofMatch(item, effect, out field))
+                    {
+                        itemId = PlayerItemPoofId(item);
+                        return itemId > 0;
+                    }
+                }
+            field = null;
+            return false;
+        }
+
+        // `PickupObjectId` 是序列化在 prefab 上的稳定键，克隆时一并复制，接收端
+        // `PickupObjectDatabase.GetById(id)` 取得同一份模板。
+        //
+        // 这里**不能**再用 `PickupObjectDatabase.GetId(item)` 做交叉校验：那条实现是
+        // `Objects.IndexOf(obj)`（`decompiled/ObjectDatabase.cs:9-12`），而玩家背包里放的是
+        // `Instantiate` 出来的**克隆**（`PassiveItem.cs:301` → `PickupObject.Pickup` →
+        // `PlayerController.AcquirePassiveItem(this)`，`PlayerController.cs:5207`），
+        // 克隆不在 `Objects` 里 ⇒ IndexOf 恒 -1 ⇒ 校验恒失败 ⇒ 整条通道静默丢弃。
+        private static int PlayerItemPoofId(PickupObject item)
+        {
+            return item.PickupObjectId > 0 ? item.PickupObjectId : 0;
+        }
+
+        // 本票授权的两处原生来源。`StealthOnReloadPressed.poofVfx` 字段同名但属 #228
+        //（装填潜行），不在本票范围，故意不列。判据是"类型 + 字段"，不是字段名单独。
+        private static readonly Dictionary<Type, string[]> playerItemPoofSources
+            = new Dictionary<Type, string[]>
+        {
+            { typeof(BlinkPassiveItem), new[] { "BlinkpoofVfx" } },          // #640
+            { typeof(ConsumableStealthItem), new[] { "poofVfx" } },          // #647
+        };
+
+        private static bool PlayerItemPoofMatch(PickupObject item, GameObject effect, out string field)
+        {
+            field = null;
+            string[] allowed;
+            if (!playerItemPoofSources.TryGetValue(item.GetType(), out allowed)) return false;
+            int itemId = PlayerItemPoofId(item);
+            if (itemId <= 0) return false;
+            KeyValuePair<string, FieldInfo>[] fields;
+            if (!playerItemPoofFields.TryGetValue(itemId, out fields))
+            {
+                List<KeyValuePair<string, FieldInfo>> found = new List<KeyValuePair<string, FieldInfo>>();
+                Type type = item.GetType();
+                FieldInfo[] all = type.GetFields(BindingFlags.Public | BindingFlags.Instance);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    FieldInfo candidate = all[i];
+                    if (candidate.FieldType != typeof(GameObject)) continue;
+                    if (Array.IndexOf(allowed, candidate.Name) < 0) continue;
+                    found.Add(new KeyValuePair<string, FieldInfo>(candidate.Name, candidate));
+                }
+                fields = found.ToArray();
+                playerItemPoofFields[itemId] = fields;
+            }
+            for (int i = 0; i < fields.Length; i++)
+            {
+                GameObject value;
+                try { value = fields[i].Value.GetValue(item) as GameObject; }
+                catch (Exception) { continue; }
+                if (value == null || !ReferenceEquals(value, effect)) continue;
+                field = fields[i].Key;
+                return true;
+            }
+            return false;
+        }
+
+        // 客机：按 itemId 取同一件物品的同名字段。先看实例（如果本端也有这件物品），
+        // 没有实例就用数据库模板——四个 poof 字段都是序列化在 prefab 上的常数。
+        private static GameObject PlayerItemPoofPrefab(int itemId, string field)
+        {
+            GameObject cached;
+            if (playerItemPoofPrefabs.TryGetValue(itemId, out cached)) return cached;
+            string failure;
+            if (playerItemPoofLookupFailure.TryGetValue(itemId, out failure)) return null;
+            GameObject resolved = null;
+            try
+            {
+                PickupObject template = PickupObjectDatabase.GetById(itemId);
+                // 接收端也要过同一张白名单：包是从对端来的，`itemId` + 任意公开 GameObject
+                // 字段名不能被执行端当成"随便取一个 prefab 来生成"的通用入口。
+                string[] allowed;
+                if (template != null && playerItemPoofSources.TryGetValue(template.GetType(), out allowed)
+                    && Array.IndexOf(allowed, field) >= 0)
+                {
+                    FieldInfo info = template.GetType().GetField(field,
+                        BindingFlags.Public | BindingFlags.Instance);
+                    if (info != null && info.FieldType == typeof(GameObject))
+                        resolved = info.GetValue(template) as GameObject;
+                }
+            }
+            catch (Exception e)
+            {
+                playerItemPoofLookupFailure[itemId] = e.GetType().Name;
+                return null;
+            }
+            if (resolved == null)
+            {
+                playerItemPoofLookupFailure[itemId] = "field " + field + " empty";
+                return null;
+            }
+            playerItemPoofPrefabs[itemId] = resolved;
+            return resolved;
+        }
+
+        private int LocalPlayerItemPoofSlot()
+        {
+            return IsClient ? mySlot : 0;
+        }
+
+        // 每帧：有队列就发一包（≤MaxRecords 条）。无 ACK、不重传，失败如实计数。
+        private void TickPlayerItemPoof()
+        {
+            if (playerItemPoofQueue.Count == 0) return;
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
+                || (IsClient && (mySlot <= 0 || !HasManualPeer)))
+            {
+                playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
+                playerItemPoofQueue.Clear();
+                return;
+            }
+            int count = playerItemPoofQueue.Count < PlayerItemPoofWire.MaxRecords
+                ? playerItemPoofQueue.Count : PlayerItemPoofWire.MaxRecords;
+            PlayerItemPoofWire.Record[] records = new PlayerItemPoofWire.Record[count];
+            for (int i = 0; i < count; i++) records[i] = playerItemPoofQueue.Dequeue();
+            byte[] packet = PlayerItemPoofWire.Build((byte)LocalPlayerItemPoofSlot(), records, 0, count,
+                ProtocolRevision);
+            if (packet == null)
+            {
+                playerItemPoofSendFailed += count;
+                return;
+            }
+            if (IsClient)
+            {
+                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                if (result != SendResult.Sent && result != SendResult.BufferConsumed)
+                {
+                    playerItemPoofSendFailed += count;
+                    return;
+                }
+            }
+            else if (!BroadcastWorldPacket(packet))
+            {
+                playerItemPoofSendNotConnected += count;
+                return;
+            }
+            playerItemPoofSent += count;
+        }
+
+        private void HandlePlayerItemPoof(byte[] data)
+        {
+            if (!IsClient) return;
+            byte ownerSlot;
+            PlayerItemPoofWire.Record[] records;
+            if (!PlayerItemPoofWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
+            {
+                playerItemPoofRejected++;
+                return;
+            }
+            if (ownerSlot == mySlot)
+            {
+                playerItemPoofOwnSlot += records.Length;
+                return;
+            }
+            PlayerItemPoofReplay(records, ownerSlot);
+        }
+
+        // 主机收客机上行：本地先播，再广播给其余客机（保留源槽位）。
+        private void HandlePlayerItemPoofUplink(byte[] data, Peer connection)
+        {
+            if (!hosting || IsClient || connection == null) return;
+            byte ownerSlot;
+            PlayerItemPoofWire.Record[] records;
+            if (!PlayerItemPoofWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
+            {
+                playerItemPoofRejected++;
+                return;
+            }
+            if (ownerSlot != connection.assignedSlot)
+            {
+                playerItemPoofRejected++;
+                return;
+            }
+            PlayerItemPoofReplay(records, ownerSlot);
+            if (!BroadcastWorldPacket(data)) playerItemPoofSendNotConnected += records.Length;
+        }
+
+        // 收到过的最高 eventSeq。上行被重发、或主机把同一包转发两次时，只播一次。
+        private readonly Dictionary<int, uint> playerItemPoofSeen = new Dictionary<int, uint>();
+
+        private void PlayerItemPoofReplay(PlayerItemPoofWire.Record[] records, byte ownerSlot)
+        {
+            if (records == null) return;
+            for (int i = 0; i < records.Length; i++)
+            {
+                PlayerItemPoofWire.Record record = records[i];
+                playerItemPoofReceived++;
+                uint highest;
+                if (playerItemPoofSeen.TryGetValue(ownerSlot, out highest)
+                    && unchecked((int)(record.eventSeq - highest)) <= 0)
+                {
+                    playerItemPoofDuplicate++;
+                    continue;
+                }
+                playerItemPoofSeen[ownerSlot] = record.eventSeq;
+                GameObject prefab = PlayerItemPoofPrefab((int)record.itemId, record.field);
+                if (prefab == null)
+                {
+                    playerItemPoofPrefabMissing++;
+                    PlayerItemPoofLog("prefab missing item=" + record.itemId + " field=" + record.field
+                        + " reason=" + (playerItemPoofLookupFailure.ContainsKey((int)record.itemId)
+                            ? playerItemPoofLookupFailure[(int)record.itemId] : "unknown"));
+                    continue;
+                }
+                try
+                {
+                    SpawnManager.SpawnVFX(prefab, new Vector3(record.x, record.y, record.z), Quaternion.identity);
+                    playerItemPoofReplayed++;
+                    PlayerItemPoofLog("replay item=" + record.itemId + " field=" + record.field
+                        + " seq=" + record.eventSeq + " at=" + record.x.ToString("0.000") + ","
+                        + record.y.ToString("0.000"));
+                }
+                catch (Exception e)
+                {
+                    playerItemPoofReplayFailures++;
+                    PlayerItemPoofLog("replay failed: " + e.Message);
+                }
+            }
+        }
+
+        private void PlayerItemPoofLog(string line)
+        {
+            if (playerItemPoofLogLines >= PlayerItemPoofLogLimit) return;
+            playerItemPoofLogLines++;
+            LogBoth("[item-poof] " + line);
+        }
+    }
+}

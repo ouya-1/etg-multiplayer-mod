@@ -221,6 +221,23 @@ def check_transition(summary, failures):
         failures.append("mech-transition: MetalGearRatIntroDoer.Init was not observed")
 
 
+# #95「战斗」：0xAD 只传 spriteId（不传剪辑名），所以战斗期的跨端同步只能比 id 序列。
+# 判据是**交集非空**：主机发出去的那几对 id，客机至少画出来过一对。
+# 不要求逐项相等——两端采样时机不同、客机按 0.25 秒节流，条数本来就不该相等。
+# 空交集才是真缺口（客机一帧都没跟上）。任一端缺数据记 UNVERIFIED，不当通过。
+def check_mech_part_ids(summary_a, summary_b, failures, problems):
+    host = ((summary_a.get("transition") or {}).get("hostMechPartIds")) or []
+    client = ((summary_b.get("replica") or {}).get("clientMechPartIds")) or []
+    if not host or not client:
+        problems.append("mech-transition: mech part id pairing UNVERIFIED (host=" + str(len(host))
+                        + " client=" + str(len(client)) + " samples)")
+        return
+    shared = [value for value in host if value in client]
+    if not shared:
+        failures.append("mech-transition: the client drew none of the mech part sprite ids the host sent"
+                        " (host=" + str(len(host)) + " client=" + str(len(client)) + " shared=0)")
+
+
 def check_client(summary_b, case_receipts, selected, failures, problems, uncovered, observed):
     status = str(summary_b.get("status") or "")
     if status != PASS_STATUS:
@@ -325,6 +342,7 @@ def analyze_receipts(summary_a, summary_b, case_receipts):
         check_burrow(summary_a, failures, problems)
     if "mech-transition" in selected:
         check_transition(summary_a, failures)
+        check_mech_part_ids(summary_a, summary_b, failures, problems)
     check_performance(summary_a, summary_b, failures, problems)
     if problems:
         report["verdict"] = "INVALID"

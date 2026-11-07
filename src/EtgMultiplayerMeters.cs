@@ -72,6 +72,9 @@ namespace EtgMultiplayer
             // 头顶愤怒脸谱（#519）。原生只有持有 353 的那台机器会造它
             //（`decompiled/RagePassiveItem.cs:36-38`），所以镜像端要自己建一份同 prefab 的。
             public GameObject rageVfx;
+            // 脸谱剩余存活秒数：原生 `m_elapsed > 1f` 就播退场（`:79-84`），
+            // 不是跟满 `Duration = 5`。
+            public float rageFaceIdle;
         }
 
         private static FieldInfo rageFlagField;
@@ -177,12 +180,24 @@ namespace EtgMultiplayer
                 if ((bits & MeterWire.Rage) != 0)
                 {
                     EmitRageSparks(state, ghost.transform.position, vitals, dt, shaderAboveVeryLow);
-                    if (state.rageVfx == null) state.rageVfx = SpawnRageFace(ghost, BodySpriteFor(slot, ghost));
+                    // 脸谱不跟满整个 Rage。原生 `HandleRage` 的循环里 `m_elapsed > 1f` 就
+                    // `PlayAndDestroyObject("rage_face_vfx_out")` 并把引用置空
+                    //（`decompiled/RagePassiveItem.cs:79-84`），而 Rage 本身持续 `Duration = 5`。
+                    // 原生另有「再次受伤时 `m_elapsed = 0` 并把已置空的实例重建」（`:34-41`）——
+                    // 镜像端只收到 bit4、收不到逐个受伤事件，所以只能做到「出现 1 秒后退场」。
+                    if (state.rageVfx == null && state.rageFaceIdle <= 0f)
+                    {
+                        state.rageVfx = SpawnRageFace(ghost, BodySpriteFor(slot, ghost));
+                        if (state.rageVfx != null) state.rageFaceIdle = 1f;
+                    }
+                    else if (state.rageVfx != null && (state.rageFaceIdle -= dt) <= 0f)
+                    {
+                        DespawnRageFace(state);
+                    }
                 }
                 else if (state.rageVfx != null)
                 {
-                    UnityEngine.Object.Destroy(state.rageVfx);
-                    state.rageVfx = null;
+                    DespawnRageFace(state);
                 }
             }
         }
@@ -255,6 +270,19 @@ namespace EtgMultiplayer
             catch (Exception) { meterVfxMissing++; }
         }
 
+        // 原生退场不是直接销毁：`instanceVFX.GetComponent<tk2dSpriteAnimator>()
+        // .PlayAndDestroyObject("rage_face_vfx_out")`（`decompiled/RagePassiveItem.cs:81-83`）。
+        // 客机上那份是纯绘图对象（`SpawnVFX` + `HeightOffGround`），照同一条退场剪辑播完即销毁。
+        private static void DespawnRageFace(MeterSparkState state)
+        {
+            if (state.rageVfx == null) { state.rageFaceIdle = 0f; return; }
+            tk2dSpriteAnimator animator = state.rageVfx.GetComponent<tk2dSpriteAnimator>();
+            if (animator != null) animator.PlayAndDestroyObject("rage_face_vfx_out");
+            else UnityEngine.Object.Destroy(state.rageVfx);
+            state.rageVfx = null;
+            state.rageFaceIdle = 0f;
+        }
+
         // 原生 `RagePassiveItem.HandleReceivedDamage`（`decompiled/RagePassiveItem.cs:36-38`）
         // 用 `m_player.PlayEffectOnActor(OverheadVFX, (0,1.375,0), attached:true, alreadyMiddleCenter:true)`
         // 造头顶脸谱。那份 prefab 在数据库里可取（`GetById(353) as RagePassiveItem`，
@@ -309,7 +337,7 @@ namespace EtgMultiplayer
         private void ResetMeterSession()
         {
             foreach (MeterSparkState state in meterSparks.Values)
-                if (state.rageVfx != null) UnityEngine.Object.Destroy(state.rageVfx);
+                if (state.rageVfx != null) DespawnRageFace(state);
             meterTable.Clear();
             meterSparks.Clear();
             meterLastBits = 0;

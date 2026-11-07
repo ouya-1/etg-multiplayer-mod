@@ -630,8 +630,17 @@ public sealed partial class RealPlayProbe
         ratStage = "mech-transition";
         if (role != "A")
         {
-            float until = Time.realtimeSinceStartup + 14f;
-            while (Time.realtimeSinceStartup < until) yield return null;
+            // 主人在这条 case 里要跑完整套致死驱动（`RatCaseMechTransition` 的 A 分支：
+            // 挂房间控制器 → ApplyDamage → 等 Punchout 最多 25 s），客机侧的死亡重放
+            // 发生在那之后。原先是固定 14 s，判据在死亡剪辑出现之前就定格了
+            //（窗口 `rat95-death5`/`death6`：probe 在 frame 3485 读到 `clip=death`，
+            // 而客机检查早已求值）。改为：等到读到死亡剪辑并退休，或 45 s 兜底。
+            float until = Time.realtimeSinceStartup + 45f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                if (ratClientMechDeathClips.Contains("death") && ratClientMech.goneFrame >= 0) break;
+                yield return null;
+            }
             RatCheck("harness", "mech-transition", ratFrameDeltas.Count > 0,
                 "client sampled frames during the mech-transition case", "id=" + (ratClientMech == null ? -1 : ratClientMech.id)
                 + " firstClip=" + (ratClientMech == null ? "-" : ratClientMech.firstClip)
@@ -646,16 +655,50 @@ public sealed partial class RealPlayProbe
                 + " samples=" + ratClientMechPartSamples + " differ=" + ratClientMechPartDiffer
                 + " changed=" + ratClientMechPartChanged
                 + " mechReplicaId=" + (ratClientMech == null ? -1 : ratClientMech.id));
+            // #95 N2 镜像件：产品 0xAD 那一对在客机上到底有没有被画出来、帧号会不会变。
+            // 这是「客机也驱动这两具」的唯一直接读数——原件的 clip 恒为初始值，不能代证。
+            // 判据是「曾经**两具都**读到帧号」，不是首帧：首帧采样时产品那张表通常还没建，
+            // 读到 `none` 是常态（窗口 `rat95-mirror-20261106` 的 `mirrorFirst=none` 就是它，
+            // 而同一窗 `mirrorLast=150>141`、`mirrorChanged=True`）。
+            RatCheck("children", "mech-transition", ratClientMechMirrorSeen,
+                "the client draws the mech TailGun/Radome through the product 0xAD mirror table",
+                "mirrorSeen=" + ratClientMechMirrorSeen
+                + " mirrorFirst=" + ratClientMechMirrorFirst + " mirrorLast=" + ratClientMechMirrorLast
+                + " mirrorChanged=" + ratClientMechMirrorChanged
+                + " steps=" + String.Join(">", ratClientMechMirrorSteps.ToArray()));
+            // #95 N4 客机侧：机甲死亡重放。产品的专用重放播 `death` 剪辑、播完由退休台账收尾。
+            // 这两个字段一起判：只播不收 = 尸体永久留着；只收不播 = 客机看不到死亡演出。
+            RatCheck("body", "mech-transition",
+                ratClientMechDeathClips.Contains("death") && ratClientMech.goneFrame >= 0,
+                "the client replays the mech death clip and then retires the replica",
+                "deathClips=[" + String.Join(",", ratClientMechDeathClips.ToArray()) + "]"
+                + " deathFrame=" + ratClientMechDeathFrame
+                + " goneFrame=" + (ratClientMech == null ? -1 : ratClientMech.goneFrame));
             // #95 N1：产品的 0xB8 灯光流在客机上有没有把这次变暗落下来。只记录，不判红——
             // 客机这一具是**夹具在同房 spawn 出来的**，原生路径上它属于另一个房间，
             // 所以本窗的客机读数不能当成产品缺口证据。
             RatUnobserved("screenVisible", "mech-transition", "fixture:client-dark-same-room",
                 "client darkSeen=" + ratClientDarkSeen + " pointLightMin=" + ratClientLightMultiplierMin
+                + " darkEndFrame=" + ratClientDarkEndFrame + " ambientMin=" + ratClientAmbientMin
+                + " ambientAfterEnd=" + ratClientAmbientAfterEnd
                 + "; the arena is one room, so this reading cannot separate product lighting delivery"
                 + " from the fixture's own staged spawn");
-            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机没有跨房执行器（src/EtgMultiplayerRooms.cs:13 只有 0x74 房间状态；"
-                + "src/EtgMultiplayerDungeonLayout.cs:332/:506 只静态带 TargetPitfallRoom/DarkSouls 依赖），客机实测 zoomMax="
-                + ratClientZoomMax + " clientBossIntro=" + ratClientBossIntroSeen
+            // #95 N3：客机镜头跟随。原生推近是把 `OverrideZoomScale` 调**小**（MGR 的
+            // `ModifyCamera(true)` 设 0.66），所以判据读 `zoomMin` 而不是 `zoomMax` ——
+            // 原来用最大值，0.66 永远输不过初始 1.0，读数恒为 1，那是量具写反了。
+            // 产品日志 `BOSS-ZOOM-WRITE target=0.660 current=0.660` 是同一件事的另一条证据。
+            RatCheck("screenVisible", "mech-transition", ratClientZoomMin > 0f && ratClientZoomMin < 0.9f,
+                "the client followed the host's camera zoom-in (MGR ModifyCamera sets 0.66)",
+                "zoomMin=" + ratClientZoomMin + " zoomMax=" + ratClientZoomMax
+                + " clientBossIntro=" + ratClientBossIntroSeen);
+            // #95「战斗」：0xAD 只传 spriteId，跨端比对只能比 id 序列。
+            // 判据**不在这一端算**——主机与客机各写自己的 `projectile-instance.json`，
+            // 单端看不到对方。配对在 `tests/analyze_rat_receipts.py` 的 `check_mech_part_ids`
+            // 里做（它两端都读）。这里只把序列换出去。
+            RatAddUncovered("UNCOVERED(product-gap:rat-mech-room-transition): 客机不做跨房接管"
+                + "（WarpToPoint/TransformToDestroyedRoom/Punchout 都是权威写，客机不跑），"
+                + "但 0x70 的镜头通道（机位 + zoomTarget/zoomCurrent）逐帧写回、实测成立；"
+                + "本窗 zoomMin=" + ratClientZoomMin + " clientBossIntro=" + ratClientBossIntroSeen
                 + "；不把 0x70 入场帧或合成入场当作房间接管。");
             yield break;
         }
@@ -815,7 +858,9 @@ public sealed partial class RealPlayProbe
             "the intro skip ran EndIntro and lifted the dark room (EndTerrifyingDarkRoom)",
             "darkSeen=" + ratMechDarkSeen + " skipFrame=" + ratMechSkipFrame
             + " ended=" + ratMechDarkEnded + " endFrame=" + ratMechDarkEndFrame
-            + " ambientAfterEnd=" + ratMechAmbientAfterEnd);
+            + " ambientAfterEnd=" + ratMechAmbientAfterEnd
+            + " ambientPeak=" + ratMechAmbientPeak
+            + " ambientSettled=" + ratMechAmbientSettled);
         RatUnobserved("screenVisible", "mech-transition", "fixture:staged-same-room",
             "the arena has one room; the rat and metal gear rat share it, so TargetPitfallRoom points at the"
             + " same room and no real cross-room pit fall happens");
@@ -959,6 +1004,7 @@ public sealed partial class RealPlayProbe
             "skipRequested", ratMechSkipRequested, "skipFrame", ratMechSkipFrame,
             "darkEnded", ratMechDarkEnded, "darkEndFrame", ratMechDarkEndFrame,
             "ambientAfterEnd", ratMechAmbientAfterEnd,
+            "ambientPeak", ratMechAmbientPeak, "ambientSettled", ratMechAmbientSettled,
             // #96 N5：Punchout 退场把镜头/输入还回去。
             "punchoutLoseFrame", ratPunchoutLoseFrame, "punchoutCameraReleased", ratPunchoutCameraReleased,
             "punchoutInputReleased", ratPunchoutInputReleased, "punchoutZoomAfter", ratPunchoutZoomAfter,
@@ -975,7 +1021,7 @@ public sealed partial class RealPlayProbe
             "mechReplicaId", ratClientMech == null ? -1 : ratClientMech.id,
             "mechFirstClip", ratClientMech == null ? "-" : ratClientMech.firstClip,
             "clientBossIntro", ratClientBossIntroSeen, "bossFrameMax", ratClientBossFrameMax,
-            "cameraZoomMax", ratClientZoomMax,
+            "cameraZoomMax", ratClientZoomMax, "cameraZoomMin", ratClientZoomMin,
             "textboxPositiveControlSeen", ratClientTextboxPositiveControlSeen,
             "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
             "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
@@ -984,8 +1030,19 @@ public sealed partial class RealPlayProbe
             "mechPartFirst", ratClientMechPartFirst, "mechPartLast", ratClientMechPartLast,
             "mechPartSamples", ratClientMechPartSamples,
             "mechPartDiffer", ratClientMechPartDiffer, "mechPartChanged", ratClientMechPartChanged,
+            // #95 N2：0xAD 镜像件的那一对（`part.sprite`）。与上面原件读数分开——
+            // 原件由 prefab 关掉且产品不驱动，恒为初始帧。
+            "mechMirrorFirst", ratClientMechMirrorFirst, "mechMirrorLast", ratClientMechMirrorLast,
+            "mechMirrorChanged", ratClientMechMirrorChanged, "mechMirrorSeen", ratClientMechMirrorSeen,
+            "mechMirrorSteps", ratClientMechMirrorSteps.ToArray(),
+            // #95 N4 客机侧死亡重放（读 aiAnimator，不是被产品关掉的 spriteAnimator）。
+            "mechDeathClip", ratClientMechDeathClip, "mechDeathFrame", ratClientMechDeathFrame,
+            "mechDeathClips", ratClientMechDeathClips.ToArray(),
+            "mechGoneFrame", ratClientMech == null ? -1 : ratClientMech.goneFrame,
             // #95 N1 客机侧：0xB8 灯光流有没有把这次变暗带过来（只读本端，同房夹具下不判红）。
             "clientDarkSeen", ratClientDarkSeen, "clientPointLightMin", ratClientLightMultiplierMin,
+            "clientDarkEndFrame", ratClientDarkEndFrame, "clientAmbientMin", ratClientAmbientMin,
+            "clientAmbientAfterEnd", ratClientAmbientAfterEnd,
             // #94：重放期间的剪辑序列（见 `RatObserveClient` 的退休采样）。
             "retiringClips", ratClientRetiringClips.ToArray(),
             "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,
@@ -1148,7 +1205,9 @@ public sealed partial class RealPlayProbe
                 "spinfallSeen", ratMechSpinfallSeen, "mechIntroTriggered", ratMechIntroTriggered,
                 "mechIntroPhaseSeen", ratMechIntroPhaseSeen, "mechInitSeen", ratMechInitSeen,
                 "mechMusicSeen", ratMechMusicSeen, "clientZoomMax", ratClientZoomMax,
-                "clientBossIntro", ratClientBossIntroSeen);
+                "clientBossIntro", ratClientBossIntroSeen,
+                // #95「战斗」：主机两具部件的 spriteId 去重序列，供 analyzer 跨端配对。
+                "hostMechPartIds", ratMechPartIds.ToArray());
             Dictionary<string, object> replica = ChancebulonObject("rows", ratReplicaRows.ToArray(),
                 "ratId", ratClientRat == null ? -1 : ratClientRat.id,
                 "ratGoneFrame", ratClientRat == null ? -1 : ratClientRat.goneFrame,
@@ -1159,7 +1218,9 @@ public sealed partial class RealPlayProbe
                 "textboxPositiveControlMax", ratClientTextboxPositiveControlMax,
                 "replicaInstrumentMoved", ratClientReplicaInstrumentMoved,
                 "retiringClips", ratClientRetiringClips.ToArray(),
-                "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame);
+                "retiringFrame", ratClientRetiringFrame, "retiringGoneFrame", ratClientRetiringGoneFrame,
+                // #95「战斗」：客机镜像件的 spriteId 去重序列，供 analyzer 跨端配对。
+                "clientMechPartIds", ratClientMechIds.ToArray());
             Dictionary<string, object> performance = ChancebulonObject("axis", Arg("-etgm-projectile-observation"),
                 "frames", ratPerfFrames, "p50", ratPerfP50, "p95", ratPerfP95, "p99", ratPerfP99,
                 "max", ratPerfMax, "over50", ratPerfOver50, "over100", ratPerfOver100,
