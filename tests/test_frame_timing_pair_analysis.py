@@ -72,6 +72,31 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             ANALYSIS.analyze(self.directory)
 
+    def test_four_continuous_frequency_windows_preserve_exact_frame_contract(self):
+        self.change_json("result.json", pairFrames=12120)
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", frames=12120, lastFrame=12220)
+            self.change_json(f"{role}/frame-timing-pair-end.json", frame=12221)
+            with (self.directory / role / "frame-times.tsv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream, delimiter="\t")
+                writer.writerow(ANALYSIS.FRAME_COLUMNS)
+                for frame in range(100, 12222):
+                    collected = max(0, (frame - 220) // 1000)
+                    writer.writerow([frame / 60, 100 if frame == 5221 else 16, frame, False, "utc", "clock",
+                        collected, collected, collected, 10000, 20000])
+        with self.assertRaisesRegex(ValueError, "pair-window-contract"):
+            ANALYSIS.analyze(self.directory)
+        result = ANALYSIS.analyze(self.directory, frequency_windows=4)
+        role = result["roles"]["B"]
+        self.assertEqual(role["analyzedFrames"], 12000)
+        self.assertEqual(len(role["frequencyWindows"]), 4)
+        self.assertEqual(role["frequencyWindows"][0]["firstFrame"], 221)
+        self.assertEqual(role["frequencyWindows"][-1]["lastFrame"], 12220)
+        self.assertEqual([block["gcDeltas"] for block in role["frequencyWindows"]], [[3, 3, 3]] * 4)
+        self.assertEqual(role["frequencyWindows"][1]["over50"], 1)
+        self.assertEqual(role["gcDeltas"], [12, 12, 12])
+        self.assertGreater(role["gc0EventsPerMinute"], 3)
+
     def test_wrong_client_state(self):
         self.change_json("B/frame-timing-pair-start.json", isClient=False)
         with self.assertRaisesRegex(ValueError, "product-role-or-floor"):

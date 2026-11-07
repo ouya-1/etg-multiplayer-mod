@@ -91,7 +91,7 @@ def tick_heap_windows(source, selected, role):
         "positiveNetFront7SlotsKiBPerFrame": sum(row["positiveNetKiBPerFrame"] for row in totals
             if row["name"].startswith("pre:")),
         "negativeCalls": sum(window["negativeCalls"] for window in windows),
-        "limits": ["Only complete 10s windows entirely inside the retained 3000-frame interval are used.",
+        "limits": ["Only complete 10s windows entirely inside the registered retained-frame interval are used.",
             "Values are rounded net-used observations, not allocated bytes; positive parts do not close against ALLOC-ATTR.",
             "heapFrames counts frames with measured Begin calls, including loading; the legacy profiler frames field excludes loading and uses a different endpoint.",
             "First candidate without heapFrames is usable here only when its complete no-loading range has frames == last-first+1.",
@@ -100,13 +100,14 @@ def tick_heap_windows(source, selected, role):
             "Heap probe time measures the bracketing clock interval, not all observer or logging cost."]}
 
 
-def analyze(directory):
+def analyze(directory, frequency_windows=1):
     runtime = json.loads((directory / "result.json").read_text(encoding="utf-8-sig"))
     finalization = json.loads((directory / "process-finalization.json").read_text(encoding="utf-8-sig"))
     if runtime["status"] != "RECORDED" or runtime["frameTimingPair"] is not True or runtime["productAcceptance"] is not False:
         raise ValueError("INVALID(pair-recording-status)")
-    if runtime["roles"] != ["A", "B"] or runtime["pairFrames"] != 3120:
-        raise ValueError("INVALID(pair-window-contract): requires A/B and 120+3000 frames")
+    expected_frames = 120 + 3000 * frequency_windows
+    if runtime["roles"] != ["A", "B"] or runtime["pairFrames"] != expected_frames:
+        raise ValueError("INVALID(pair-window-contract): requires A/B and the registered 120+3000*n frames")
     if finalization["failures"]:
         raise ValueError("UNCOVERED(owned-process-finalization)")
     scenario = runtime.get("pairScenario", "Idle")
@@ -123,7 +124,7 @@ def analyze(directory):
             raise ValueError(f"INVALID(role-recording-status): {role}")
         if receipt.get("scenario", "Idle") != scenario:
             raise ValueError(f"INVALID(different-recording-scenario): {role}")
-        if receipt["frames"] != 3120 or receipt["firstFrame"] != start["frame"] + 1 or receipt["lastFrame"] != end["frame"] - 1:
+        if receipt["frames"] != expected_frames or receipt["firstFrame"] != start["frame"] + 1 or receipt["lastFrame"] != end["frame"] - 1:
             raise ValueError(f"INVALID(recording-boundaries): {role}")
         for state in (start, end):
             if state["isClient"] != (role == "B") or not state["sessionStarted"] or state["floor"] != 1:
@@ -139,7 +140,7 @@ def analyze(directory):
             if table.fieldnames != FRAME_COLUMNS:
                 raise ValueError(f"INVALID(frame-schema): {role}")
             window = [row for row in table if receipt["firstFrame"] <= int(row["frame"]) <= receipt["lastFrame"]]
-        if [int(row["frame"]) for row in window] != list(range(receipt["firstFrame"], receipt["lastFrame"] + 1)) or len(window) != 3120:
+        if [int(row["frame"]) for row in window] != list(range(receipt["firstFrame"], receipt["lastFrame"] + 1)) or len(window) != expected_frames:
             raise ValueError(f"UNCOVERED(nonconsecutive-or-short-window): {role}")
         if any(row["loading"] != "False" for row in window):
             raise ValueError(f"INVALID(loading-inside-fixed-window): {role}")
@@ -186,6 +187,22 @@ def analyze(directory):
             "gc0IntervalsSeconds": [following["seconds"] - previous["seconds"]
                 for previous, following in zip(gc_events, gc_events[1:])]}
         roles[role]["tickHeap"] = tick_heap_windows(source, selected, role)
+        if frequency_windows > 1:
+            blocks = []
+            for block_index in range(frequency_windows):
+                block = selected[block_index * 3000:(block_index + 1) * 3000]
+                previous = window[119 + block_index * 3000]
+                frame_ms = sorted(float(row["deltaMs"]) for row in block)
+                blocks.append({"firstFrame": int(block[0]["frame"]), "lastFrame": int(block[-1]["frame"]),
+                    "frames": 3000, "meanMs": sum(frame_ms) / 3000,
+                    **{name + "Ms": frame_ms[ceil(3000 * fraction) - 1]
+                        for name, fraction in (("p50", .5), ("p95", .95), ("p99", .99))},
+                    "maxMs": frame_ms[-1], "over50": sum(value > 50 for value in frame_ms),
+                    "over100": sum(value > 100 for value in frame_ms),
+                    "gcDeltas": [int(block[-1][key]) - int(previous[key]) for key in ("gc0", "gc1", "gc2")]})
+            roles[role]["frequencyWindows"] = blocks
+            roles[role]["gc0EventsPerMinute"] = roles[role]["gcDeltas"][0] * 60000 / sum(
+                float(row["deltaMs"]) for row in selected)
         if scenario in ("Combat", "Boss"):
             with (source / "pair-combat-load.tsv").open(encoding="utf-8-sig", newline="") as stream:
                 table = csv.DictReader(stream, delimiter="\t")
@@ -248,8 +265,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--frequency-windows", type=int, choices=(1, 4), default=1)
     arguments = parser.parse_args()
-    result = analyze(arguments.directory)
+    result = analyze(arguments.directory, arguments.frequency_windows)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(result["status"], arguments.output)
 

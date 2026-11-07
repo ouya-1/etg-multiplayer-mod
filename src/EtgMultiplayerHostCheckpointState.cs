@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -489,15 +490,46 @@ namespace EtgMultiplayer
         private static uint CheckpointLayoutHash()
         {
             DungeonData data = GameManager.Instance.Dungeon.data;
-            List<string> rooms = new List<string>();
+            List<string> rooms = new List<string>(data.rooms.Count);
+            StringBuilder roomText = new StringBuilder();
+            char[] coordinateDigits = new char[10];
+            string negativeSign = CultureInfo.CurrentCulture.NumberFormat.NegativeSign;
+            int longestRoom = 0;
             foreach (RoomHandler room in data.rooms)
-                rooms.Add(room.area.basePosition.x + "," + room.area.basePosition.y + ","
-                    + room.area.dimensions.x + "," + room.area.dimensions.y + ","
-                    + room.area.PrototypeRoomCategory + "," + room.GetRoomName());
+            {
+                roomText.Length = 0;
+                for (int coordinateIndex = 0; coordinateIndex < 4; coordinateIndex++)
+                {
+                    int coordinate = coordinateIndex == 0 ? room.area.basePosition.x
+                        : coordinateIndex == 1 ? room.area.basePosition.y
+                        : coordinateIndex == 2 ? room.area.dimensions.x : room.area.dimensions.y;
+                    if (coordinate < 0) roomText.Append(negativeSign);
+                    uint magnitude = coordinate < 0 ? (uint)-(long)coordinate : (uint)coordinate;
+                    int digitStart = coordinateDigits.Length;
+                    do
+                    {
+                        coordinateDigits[--digitStart] = (char)('0' + magnitude % 10);
+                        magnitude /= 10;
+                    } while (magnitude > 0);
+                    roomText.Append(coordinateDigits, digitStart, coordinateDigits.Length - digitStart).Append(',');
+                }
+                roomText.Append(room.area.PrototypeRoomCategory).Append(',').Append(room.GetRoomName());
+                string text = roomText.ToString();
+                rooms.Add(text);
+                int byteCount = Encoding.UTF8.GetByteCount(text);
+                if (byteCount > longestRoom) longestRoom = byteCount;
+            }
             rooms.Sort(StringComparer.Ordinal);
+            byte[] roomBytes = new byte[longestRoom];
             uint hash = 2166136261;
-            foreach (byte value in Encoding.UTF8.GetBytes(string.Join("|", rooms.ToArray())))
-                hash = unchecked((hash ^ value) * 16777619);
+            for (int roomIndex = 0; roomIndex < rooms.Count; roomIndex++)
+            {
+                if (roomIndex > 0) hash = unchecked((hash ^ (byte)'|') * 16777619);
+                string text = rooms[roomIndex];
+                int byteCount = Encoding.UTF8.GetBytes(text, 0, text.Length, roomBytes, 0);
+                for (int byteIndex = 0; byteIndex < byteCount; byteIndex++)
+                    hash = unchecked((hash ^ roomBytes[byteIndex]) * 16777619);
+            }
             return hash == 0 ? 1u : hash;
         }
     }
