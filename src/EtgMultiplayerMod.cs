@@ -270,6 +270,27 @@ namespace EtgMultiplayer
         private const byte FlagBodyHidden = 0x02;  // the shooter's own game is hiding its body
         private const byte FlagStealthed = 0x04;   // ability visibility (SetIsStealthed)
         private const byte FlagAltCostume = 0x08;  // the shooter is on its alternate costume
+        // #646: 金属皮药水（ID 64 ReflectShieldPlayerItem）在原生里是
+        // `user.sprite.usesOverrideMaterial = true; user.SetOverrideShader(
+        //   ShaderCache.Acquire("Brave/ItemSpecific/MetalSkinShader"))`
+        // （`decompiled/ReflectShieldPlayerItem.cs:26-27`），结束时 `ClearOverrideShader` +
+        // 恢复 `usesOverrideMaterial`（`:42-45`）。身体与双手同时换，不只是身体。
+        // 这个位只说明"此刻正处在那个 shader 下"，接收端按同一 shader 名自己取一份。
+        private const byte FlagMetalSkin = 0x10;
+
+        // 原生那件物品用的 shader 名（`ReflectShieldPlayerItem.cs:26`）。
+        private const string MetalSkinShaderName = "Brave/ItemSpecific/MetalSkinShader";
+
+        // 主机侧判定：身体 sprite 此刻确实处在那份 shader 下。
+        // 判据是**实际比较 shader 名**，不是看背包里有没有 64 号物品 ——
+        // 拿在手上没生效、或别的来源用了同一份 shader，都要按当前真实状态算。
+        private static bool LocalMetalSkinActive(PlayerController player)
+        {
+            if (player == null || player.sprite == null || player.sprite.renderer == null) return false;
+            Material material = player.sprite.renderer.sharedMaterial;
+            if (material == null || material.shader == null) return false;
+            return string.Equals(material.shader.name, MetalSkinShaderName, StringComparison.Ordinal);
+        }
 
         private enum LinkState { Idle, Listening, Connecting, Connected }
 
@@ -458,6 +479,8 @@ namespace EtgMultiplayer
             public bool remoteBodyHidden;
             public bool remoteStealthed;
             public bool remoteAltCostume;
+            // #646：对端身体此刻处在金属皮 shader 下。
+            public bool remoteMetalSkin;
         }
 
         private ManualLogSource Log;
@@ -7086,6 +7109,8 @@ namespace EtgMultiplayer
                         // R8.6: an alternate costume is a different animation library (and often a
                         // different atlas), so the receiver cannot infer it from the character id.
                         if (pc.IsUsingAlternateCostume) flags |= FlagAltCostume;
+                        // #646：身体此刻是否处在金属皮 shader 下。
+                        if (LocalMetalSkinActive(pc)) flags |= FlagMetalSkin;
                         tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
