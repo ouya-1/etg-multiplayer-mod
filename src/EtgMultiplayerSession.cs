@@ -559,6 +559,7 @@ namespace EtgMultiplayer
                 player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
                 player.remoteStealthed = (data[6] & FlagStealthed) != 0;
                 player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
+                player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
                 player.clipIndex = data[7];
                 player.clipFrame = data[20];
                 player.sprLocalX = (data[21] - 128) / 8f;
@@ -595,6 +596,7 @@ namespace EtgMultiplayer
             player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
             player.remoteStealthed = (data[6] & FlagStealthed) != 0;
             player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
+            player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
             player.clipIndex = data[7];
             player.clipFrame = data[20];
             player.sprLocalX = (data[21] - 128) / 8f;
@@ -745,6 +747,7 @@ namespace EtgMultiplayer
             player.remoteBodyHidden = (data[6] & FlagBodyHidden) != 0;
             player.remoteStealthed = (data[6] & FlagStealthed) != 0;
             player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
+            player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
             player.clipIndex = data[7];
             player.clipFrame = data[20];
             player.sprLocalX = (data[21] - 128) / 8f;

@@ -67,6 +67,8 @@ namespace EtgMultiplayer
         // really turned a remote gun's renderer off.  Counters of applied presentation, never of
         // intent, so the fixture can compare them with the native colours it reads itself.
         private long presentationDownedGreyFrames, presentationDownedGunHidden;
+        // #646：金属皮 shader 的应用/还原/取不到次数。
+        private long metalSkinApplied, metalSkinRestored, metalSkinMissing;
         // Which reason was holding a body hidden, so a large hidden-frame count can be attributed
         // instead of guessed at.
         private readonly long[] presentationHiddenByReason = new long[PresReasonCount];
@@ -261,12 +263,55 @@ namespace EtgMultiplayer
                         : flash ? new Color(1f, 0.55f, 0.55f, 1f) : Color.white;
                     if (body.color != tint) body.color = tint;
                     if (downed && visible) presentationDownedGreyFrames++;
+                    // 只在状态变化时动材质：`.material` 会克隆、`.shader.name` 是字符串比较，
+                    // 每帧无条件跑一遍是白花的热路径开销。
+                    if (metalSkinLast.ContainsKey(key) ? metalSkinLast[key] != peer.remoteMetalSkin
+                        : peer.remoteMetalSkin)
+                        ApplyRemoteMetalSkin(key, body, peer.remoteMetalSkin);
                 }
                 SetRemoteOutlineVisible(peer.assignedSlot, visible);
                 if (SetRemoteGunVisible(peer, ghost, visible && !downed) && downed)
                     presentationDownedGunHidden++;
             }
             catch (Exception) { }
+        }
+
+        // #646：对端身体此刻是否处在金属皮 shader 下。原生那次是
+        // `usesOverrideMaterial = true` + `SetOverrideShader("Brave/ItemSpecific/MetalSkinShader")`
+        // （`decompiled/ReflectShieldPlayerItem.cs:26-27`），收尾 `ClearOverrideShader` +
+        // 恢复 `usesOverrideMaterial`（`:42-45`）。这里只切 ghost 自己那份 renderer 的 shader，
+        // 不碰共享 collection 材质。
+        //
+        // 原 shader 按槽位记住一次：解除时还原成**它自己原来那份**，
+        // 不写死成某个默认名（角色/皮肤不同，默认 shader 也可能不同）。
+        private readonly Dictionary<int, Shader> metalSkinOriginalShader = new Dictionary<int, Shader>();
+        // 上一次已应用的状态；缺项 = 还没应用过（默认 false）。
+        private readonly Dictionary<int, bool> metalSkinLast = new Dictionary<int, bool>();
+
+        private void ApplyRemoteMetalSkin(int slot, tk2dBaseSprite body, bool active)
+        {
+            if (body == null || body.renderer == null) return;
+            Material material = body.renderer.material;
+            if (material == null || material.shader == null) return;
+            Shader original;
+            bool known = metalSkinOriginalShader.TryGetValue(slot, out original);
+            if (active)
+            {
+                if (material.shader.name == MetalSkinShaderName) return;
+                Shader shader = ShaderCache.Acquire(MetalSkinShaderName);
+                if (shader == null) { metalSkinMissing++; return; }
+                if (!known) metalSkinOriginalShader[slot] = material.shader;
+                material.shader = shader;
+                metalSkinLast[slot] = true;
+                metalSkinApplied++;
+                return;
+            }
+            metalSkinLast[slot] = false;
+            // 不生效：只有确实被我们换过才还原。
+            if (!known || material.shader.name != MetalSkinShaderName) return;
+            material.shader = original;
+            metalSkinOriginalShader.Remove(slot);
+            metalSkinRestored++;
         }
 
         // The body sprite and its animator, resolved once per ghost.  GetComponentsInChildren
@@ -343,6 +388,7 @@ namespace EtgMultiplayer
             if (slot < 0) return;
             remotePresentations.Remove(slot);
             lastFlashDamage.Remove(slot);
+            metalSkinOriginalShader.Remove(slot);
             hideSince.Remove(slot);
             ReleaseRemoteOutline(slot, "peer-gone", true);
         }
