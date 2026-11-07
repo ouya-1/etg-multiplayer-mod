@@ -587,6 +587,40 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return null; }
     }
 
+    // #623：记录 RoarDummy 的 `material._OverrideColor` 实际值。
+    //   - `AdvancedDraGunDeathController.cs:277` 写的就是 `renderer.material`（per-renderer 克隆）；
+    //   - 所以这里必须读 `renderer.material`，读 `sharedMaterial` 会永远看到预制体原值，
+    //     从而把这个写入整个漏掉（该票 2026-11-08 的「不影响像素」误判就是这么来的）。
+    // 只记变化点，避免每帧刷屏。
+    private string AdvRoarOverrideLast = "-";
+    private void AdvSampleRoarDummyOverride(AIActor actor)
+    {
+        try
+        {
+            if (actor == null) return;
+            Transform roar = actor.transform.Find("RoarDummy");
+            if (roar == null) return;
+            Renderer renderer = roar.GetComponent<Renderer>();
+            if (renderer == null) return;
+            Material material = renderer.material;
+            string text;
+            if (material == null) text = "material=none";
+            else if (!material.HasProperty("_OverrideColor")) text = "no-OverrideColor shader=" + material.shader.name;
+            else
+            {
+                Color value = material.GetColor("_OverrideColor");
+                text = "override=" + value.r.ToString("F3") + "," + value.g.ToString("F3")
+                    + "," + value.b.ToString("F3") + "," + value.a.ToString("F3")
+                    + " shader=" + material.shader.name
+                    + " rendererOn=" + (renderer.enabled ? 1 : 0);
+            }
+            if (text == AdvRoarOverrideLast) return;
+            AdvRoarOverrideLast = text;
+            BossFixtureLogBoth("ADVDRAGUN-ROAR-OVERRIDE " + text);
+        }
+        catch (Exception error) { BossFixtureLogBoth("ADVDRAGUN-ROAR-OVERRIDE err=" + error.GetType().Name); }
+    }
+
     private void SampleAdvancedHost(RoomHandler room, string phase)
     {
         // #93：`BossFixtureFindBoss` 只返回 IsAlive 的 boss，一旦高级体血量归零就立刻返回 null，
@@ -628,6 +662,13 @@ public sealed partial class RealPlayProbe
             // 本体 renderer 被关掉就是 `ToggleRenderers(false)` 生效的证据。
             if (dying.sprite != null && dying.sprite.renderer != null && !dying.sprite.renderer.enabled)
                 AdvFacts.advancedDeathView = true;
+
+            // #623：`AdvancedDraGunDeathController.cs:277` 写 RoarDummy 的
+            // `material._OverrideColor`（fade alpha）。这里读**renderer.material**，
+            // 不是 sharedMaterial——`Renderer.material` 会为 renderer 实例化克隆，
+            // 原生写的就是这份克隆；读 sharedMaterial 得到的是预制体原值，
+            // 正好会把这个写入整个漏掉（本票 2026-11-08 的「不影响像素」误判就是这个原因）。
+            AdvSampleRoarDummyOverride(dying);
         }
         AIActor boss = BossFixtureFindBoss(room);
         // #93：高级体被打死后 GameObject 会被销毁，FindBoss 返回 null。原实现只置
