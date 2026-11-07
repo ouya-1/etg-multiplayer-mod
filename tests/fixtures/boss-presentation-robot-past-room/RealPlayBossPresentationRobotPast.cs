@@ -17,6 +17,7 @@ public sealed partial class RealPlayProbe
     private string RobotLastError = "-";
     private AIActor RobotBoss;
     private AIActor RobotReplica;
+    private float RobotReplicaDiagAt;
 
     // N1 body / N4 death
     private int RobotDeathClipFrames;
@@ -288,6 +289,19 @@ public sealed partial class RealPlayProbe
         {
             tk2dSpriteAnimator animator = actor.sprite == null ? null
                 : actor.sprite.GetComponent<tk2dSpriteAnimator>();
+            // w4 客机侧全程 clips=[]，需要分清是「拿不到 actor」「拿不到 sprite」
+            // 还是「拿不到 animator」。只在客机、每 10 秒最多一行。
+            if (role != "A" && Time.unscaledTime >= RobotReplicaDiagAt)
+            {
+                RobotReplicaDiagAt = Time.unscaledTime + 10f;
+                BossFixtureLogBoth("ROBOT-REPLICA-DIAG actor=" + actor.name
+                    + " guid=" + actor.EnemyGuid
+                    + " alive=" + (actor.healthHaver != null && actor.healthHaver.IsAlive ? 1 : 0)
+                    + " sprite=" + (actor.sprite == null ? "none" : actor.sprite.name)
+                    + " animator=" + (animator == null ? "none" : "ok")
+                    + " clip=" + (animator == null || animator.CurrentClip == null ? "none" : animator.CurrentClip.name)
+                    + " spriteAnimatorField=" + (actor.spriteAnimator == null ? "none" : "ok"));
+            }
             if (animator != null && animator.CurrentClip != null && !String.IsNullOrEmpty(animator.CurrentClip.name))
             {
                 RobotLastClip = animator.CurrentClip.name;
