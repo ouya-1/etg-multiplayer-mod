@@ -90,6 +90,6 @@ r44/r46/r47/r48/r49已实际核绝对路径/祖先/树无重解析、所有权/�
 
 r50/r51也已核同样路径/重解析/marker/活跃消费者/终结与依赖，product日志和实际managed源已保，r51最终native源码留本地source-evidence；r50不冒充最终扩容源码。仅这两个后来新run的runtime/save/helper/inputs删除再次在CreateProcess前被拒，未执行，BLOCKED且不重试；没有触碰前一批拒绝对象。最终扩容helper与Probe保当前可重现输入。
 
-本轮新TEMP bundle/plan测试的可再生copied-inputs删除也在CreateProcess前拒绝，检查/删除未执行，BLOCKED保留且不重试，不声称已清。指定builder自身编译scratch已实际清完，不把它替其它删除完成。
+本轮新TEMP bundle/plan测试的可再生copied-inputs及收尾票面JSON临时目录删除也在CreateProcess前拒绝，命令内检查/删除未执行，BLOCKED保留且不重试，不声称已清。票面JSON不含凭据，暂留交付输入；指定builder自身编译scratch已实际清完，不把它或API回读/分支推送替其它删除完成。
 
 本轮M2只收“净used逐帧段账有据、残差显式”子项，#695进度3/4（+1）；完整engine细分、实际申请/可达live/碎片比例、独立STW、客机独有原因和M4均缺证。#711仍2/3（+0），没有新产品优化。下一步优先核堆内容覆盖/观察器保留与正常GC，不凭class排行或78ms选堆策略，不改保存/线程/缓存/同步/可见内容。
