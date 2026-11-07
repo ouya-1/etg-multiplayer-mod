@@ -220,7 +220,7 @@ public sealed partial class RealPlayProbe
                 + " accepting=" + (player.AcceptingNonMotionInput ? 1 : 0)
                 + " bossIntro=" + (GameManager.IsBossIntro ? 1 : 0)
                 + " preventShooting=" + (SuperReaperController.PreventShooting ? 1 : 0)
-                + " shouldFire=" + (PilotShouldContinueFiring(player) ? 1 : 0)
+                + " shouldFire=" + (BossFixtureShouldContinueFiring(player) ? 1 : 0)
                 + " forceFire=" + (player.forceFire ? 1 : 0)
                 // `m_CanAttack`（`PlayerController.cs:828`）=
                 //   (!IsDodgeRolling || IsSlidingOverSurface) && !IsGunLocked && CurrentStoneGunTimer <= 0f
@@ -240,12 +240,6 @@ public sealed partial class RealPlayProbe
         PilotSkipCommits++;
         BossFixtureLogBoth("PILOT-SKIP press=" + PilotSkipCommits
             + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
-    }
-
-    private static bool PilotShouldContinueFiring(PlayerController player)
-    {
-        FieldInfo field = AccessTools.Field(typeof(PlayerController), "m_shouldContinueFiring");
-        return field != null && (bool)field.GetValue(player);
     }
 
     private string PilotLastWhy = "-";

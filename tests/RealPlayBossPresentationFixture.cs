@@ -254,6 +254,15 @@ public sealed partial class RealPlayProbe
     }
     private const float BossFixtureOverallBudget = 600f;
     private const float BossFixturePostKillHoldDefault = 4f;
+    // 原生 `m_shouldContinueFiring`：`forceFire` 只有在它为真时才被消费
+    // （decompiled/PlayerController.cs:8491）。战斗循环用它判断「扳机是否已起振」。
+    private static bool BossFixtureShouldContinueFiring(PlayerController player)
+    {
+        FieldInfo field = typeof(PlayerController).GetField("m_shouldContinueFiring",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        return field != null && (bool)field.GetValue(player);
+    }
+
     private float BossFixturePostKillHoldSeconds
     {
         get
@@ -1561,10 +1570,22 @@ public sealed partial class RealPlayProbe
             if (activeGun != null) activeGun.HandleAimRotation(aim);
             // Hold the native trigger: the gun's own cooldown controls the rate, exactly as a held
             // five-floor trigger. No pulse gap and no direct Gun.Attack call.
+            //
+            // 但「一直按住」在原生里是有前提的：`PlayerController.HandleGunFiringInternal`
+            // 只在 `m_CanAttack && (GetButtonDown(Shoot) || forceFireDown)` 分支里把
+            // `m_shouldContinueFiring` 置真（decompiled/PlayerController.cs:8456-8471），
+            // 之后 `else if (GetButton(Shoot) || forceFire || …) && m_shouldContinueFiring`
+            // （:8491）才会消费 `forceFire`。而 `forceFireDown` 只在 `combatHolding`
+            // false→true 的那一帧为真，`ConsumeCombatPulse`（tests/RealPlayCombat.cs:217-222）
+            // 又在 `Update` 的 postfix 把它清掉。若那一帧没进到该分支，
+            // `m_shouldContinueFiring` 就永远是假、`forceFire` 永远不被消费——
+            // 实测 #108 w12：forceFire=1 而 shouldFire=0、ammo 80 全程不变。
+            // 这里在仍未起振时再补一次脉冲（不是每帧重发，仍由枪自己的冷却限速）。
             if (activeGun != null && !player.IsInputOverridden && !BossPresentationFixtureObservationMode)
             {
-                if (!combatHolding)
+                if (!combatHolding || !BossFixtureShouldContinueFiring(player))
                 {
+                    CombatTrigger(false);
                     CombatTrigger(true);
                     BossFixtureGunShots++;
                 }
