@@ -596,6 +596,11 @@ namespace EtgMultiplayer
         // KindAmbient/KindFade）一起拒掉。旧 148 端在 +6 处要求全零，所以必须升版本，不静默混跑。
         // 150: #318 新增独立 0xD5 Treadnaught 原生排气与飞舱盖/pop 事实，不改已有通道。
         // 151: #318 蛇王死亡材质描述新增幻影类型及其渐变、对比度和淡出参数。
+        // 152: #639 新增独立 0xD7 玩家着火跨阈值红径向爆点事件，不改已有通道。
+        // 153: #640/#647 新增独立 0xD8 玩家道具一次性 poof（翻滚起止 / 潜入与解除）。
+        // 154: #642 新增独立 0xDA 可踢物 Interact 的那一声 table_flip。
+        // 155: #643 新增独立 0xDB 玩家围巾（ID 436）的持续网格；旧 154 端在 IsCompletePacket/IsWorldPayload/
+        //      策略表三处静默丢弃（加法型的正常表现），但它读到的是完全不同的报文形状，故随版本号走。
         // 208: #332 五个独立候选的整合点（此前各候选各自占用 201–204/207，互不兼容）：
         //   0x10 普通敌人记录 16→20B（+14 承载 bodyHeight，末 2B 保留）——#612；
         //   0xB5 EnemyExplosion kind=5 MechDeath——#609；
@@ -612,7 +617,8 @@ namespace EtgMultiplayer
         // 213: #623 RoarDummy 材质 alpha（复用 0xAD 末片，无新消息号）。
         //   220 是这一批七分支的统一整合点：它们原本各自占用 210–216，互不兼容；合并后旧端
         //   在 0xF5–0xFB 未注册处与 Revision 门各自拒收，不静默混跑。
-        public const byte Revision = 220;
+        // 231: #332 合入155主线的玩家表现通道；LichCosmic由0xF8移到0xFC，避免与钻头候选重号。
+        public const byte Revision = 231;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

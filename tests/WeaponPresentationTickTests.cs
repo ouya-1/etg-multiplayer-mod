@@ -15,6 +15,12 @@ namespace EtgMultiplayer
         private int outlineCpuCalls, meterTickCalls;
         private void SetRemoteOutlineVisible(int slot, bool visible) { outlineVisibility[slot] = visible; }
         private void ReleaseRemoteOutline(int slot, string reason, bool destroy) { outlineVisibility.Remove(slot); }
+        // Other body effects are exercised by the scarf and metal-skin suites, not this gun fixture.
+        private readonly Dictionary<int, bool> metalSkinLast = new Dictionary<int, bool>();
+        private readonly Dictionary<int, object> metalSkinOriginalShader = new Dictionary<int, object>();
+        private void ApplyRemoteMetalSkin(int slot, tk2dBaseSprite body, bool active) { }
+        private void ApplyScarfVisibility(int slot, bool visible) { }
+        private void ReleaseScarfMesh(int slot) { }
         private void RecordOutlineCpu(float ms, bool warm) { outlineCpuCalls++; }
         private void TickMeterPresentation(float dt) { meterTickCalls++; }
 

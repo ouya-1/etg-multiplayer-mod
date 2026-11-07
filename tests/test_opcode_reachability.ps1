@@ -715,13 +715,16 @@ function Invoke-TransportPolicyCheck {
         # #193: audited table puts 0xC6 (DynamiteGuy vfx/spark child pose) on the State lane.
         0xC6 = 'State'
         0xD5 = 'State'
-        # #94 (3e40d62c, 2026-11-05) changed 0xD6 to the State lane without registering the delta.
+        # #94: BossDialogue's existing State-lane row needs its deliberate legacy delta.
         0xD6 = 'State'
-        # #614/#615/#616/#619-#622: PastScene state rides Bulk (reliable fragments), its control
-        # frames stay Event.
+        # #639: the player's one-shot burn-threshold burst uses the State lane.
+        0xD7 = 'State'
+        # #643: periodic scarf meshes repair a lost state sample.
+        0xDB = 'State'
+        # #614/#615/#616/#619-#622: PastScene state uses reliable Bulk fragments.
         0xF5 = 'Bulk'
-        # #616: the second Lich body's cosmic material is replaceable state.
-        0xF8 = 'State'
+        # #616: cosmic material state moved off the drill candidate's 0xF8.
+        0xFC = 'State'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'

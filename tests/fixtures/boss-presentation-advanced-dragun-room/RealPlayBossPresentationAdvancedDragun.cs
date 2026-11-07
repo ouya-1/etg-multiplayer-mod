@@ -88,6 +88,10 @@ public sealed partial class RealPlayProbe
     private string AdvLastHost = "", AdvLastClient = "";
     private float AdvProjectileSampleAt;
     private float AdvClientArmSampleAt;
+    private readonly bool AdvBaby613Observe = Environment.GetEnvironmentVariable("ETGM_BABY613_OBSERVE") == "1";
+    private float AdvBaby613SampleAt;
+    private uint AdvBaby613Instance, AdvBaby613Sequence;
+    private bool AdvBaby613AbsentLogged;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -197,6 +201,88 @@ public sealed partial class RealPlayProbe
         catch (Exception) { AdvFacts.liveProjectiles = -1; }
         try
         {
+            // #613 opt-in：原生 sprite / 客机实际绘制件，加主机最后一次发送的 pose；不写产品或原生状态。
+            if (AdvBaby613Observe && Time.realtimeSinceStartup >= AdvBaby613SampleAt)
+            {
+                AdvBaby613SampleAt = Time.realtimeSinceStartup + 0.05f;
+                object state = Field<object>(role == "A" ? "babyDragunHost" : "babyDragunView");
+                if (state == null)
+                {
+                    if (!AdvBaby613AbsentLogged)
+                    {
+                        BossFixtureLogBoth("BABY613-ABSENT tick=" + Environment.TickCount + " frame=" + Time.frameCount
+                            + " role=" + role + " lastInstance=" + AdvBaby613Instance + " lastSeq=" + AdvBaby613Sequence);
+                        AdvBaby613AbsentLogged = true;
+                    }
+                }
+                else
+                {
+                    AdvBaby613AbsentLogged = false;
+                    AdvBaby613Instance = Member<uint>(state, "instanceKey");
+                    AdvBaby613Sequence = Member<uint>(state, "sequence");
+                    uint key = Member<uint>(state, "companionKey");
+                    int slot = Member<byte>(state, "ownerSlot");
+                    BabyDragunController baby = role == "A" ? Member<BabyDragunController>(state, "controller") : null;
+                    tk2dBaseSprite[] sprites;
+                    Array sent = null;
+                    GameObject root;
+                    if (role == "A")
+                    {
+                        sprites = new tk2dBaseSprite[baby == null || baby.Segments == null ? 0 : baby.Segments.Count + 1];
+                        if (sprites.Length > 0)
+                        {
+                            sprites[0] = baby.HeadAnimator == null ? null : baby.HeadAnimator.sprite;
+                            for (int i = 1; i < sprites.Length; i++)
+                                sprites[i] = baby.Segments[i - 1] == null ? null : baby.Segments[i - 1].GetComponent<tk2dBaseSprite>();
+                        }
+                        sent = Member<Array>(state, "parts");
+                        root = baby == null ? null : baby.gameObject;
+                    }
+                    else
+                    {
+                        sprites = Member<tk2dSprite[]>(state, "sprites");
+                        root = Member<GameObject>(state, "root");
+                    }
+                    System.Collections.IDictionary proxies = Field<System.Collections.IDictionary>("companionProxies");
+                    System.Collections.IDictionary ownerProxies = proxies[slot] as System.Collections.IDictionary;
+                    bool oldProxy = ownerProxies != null && ownerProxies.Contains(key);
+                    System.Text.StringBuilder row = new System.Text.StringBuilder(2048);
+                    row.Append("BABY613-SAMPLE tick=").Append(Environment.TickCount).Append(" frame=").Append(Time.frameCount)
+                        .Append(" role=").Append(role).Append(" instance=").Append(AdvBaby613Instance)
+                        .Append(" companion=").Append(key).Append(" owner=").Append(slot).Append(" seq=").Append(AdvBaby613Sequence)
+                        .Append(" count=").Append(sprites.Length).Append(" rootActive=").Append(root != null && root.activeInHierarchy ? 1 : 0)
+                        .Append(" oldProxy=").Append(oldProxy ? 1 : 0);
+                    for (int i = 0; i < sprites.Length; i++)
+                    {
+                        tk2dBaseSprite sprite = sprites[i];
+                        if (sprite == null || sprite.renderer == null) { row.Append(" missingPart=").Append(i); continue; }
+                        Vector3 position = sprite.transform.position, scale = sprite.transform.lossyScale;
+                        Color color = sprite.color;
+                        Material material = sprite.renderer.sharedMaterial;
+                        string shader = material == null || material.shader == null ? "MISSING" : material.shader.name;
+                        string texture = material == null || material.mainTexture == null ? "MISSING" : material.mainTexture.name;
+                        int flags = (sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
+                            | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0);
+                        row.AppendFormat(CultureInfo.InvariantCulture,
+                            " part={0},{1},{2:R},{3:R},{4:R},{5:R},{6:R},{7:R},{8:R},{9},{10},{11:R},{12:R},{13:R},{14:R},{15},{16},{17}",
+                            i, sprite.spriteId, position.x, position.y, position.z, sprite.transform.eulerAngles.z,
+                            scale.x, scale.y, sprite.HeightOffGround, flags, sprite.gameObject.layer,
+                            color.r, color.g, color.b, color.a, Uri.EscapeDataString(shader), Uri.EscapeDataString(texture),
+                            Uri.EscapeDataString(material == null ? "MISSING" : material.name));
+                        if (sent != null)
+                        {
+                            object part = sent.GetValue(i);
+                            row.AppendFormat(CultureInfo.InvariantCulture,
+                                " tx={0},{1},{2:R},{3:R},{4:R},{5:R},{6:R},{7:R},{8:R},{9}",
+                                Member<byte>(part, "Index"), Member<ushort>(part, "SpriteId"), Member<float>(part, "X"),
+                                Member<float>(part, "Y"), Member<float>(part, "Z"), Member<float>(part, "Angle"),
+                                Member<float>(part, "ScaleX"), Member<float>(part, "ScaleY"), Member<float>(part, "HeightOffGround"),
+                                Member<byte>(part, "Flags"));
+                        }
+                    }
+                    BossFixtureLogBoth(row.ToString());
+                }
+            }
             if (role == "A") SampleAdvancedHost(room, phase); else SampleAdvancedClient(room, phase);
         }
         catch (Exception error) { BossFixtureLogBoth("ADVDRAGUN-SAMPLE-FAILED role=" + role + " " + error.Message); }

@@ -55,11 +55,16 @@ namespace EtgMultiplayer
         // 0.149.0 = **未部署**：#318/room-customAmbient 让 0xBB 记录 +6 承载源 layer，协议 148 → 149。
         // 0.150.0 = **未部署**：#318 Treadnaught 排气与飞舱盖/pop 独立 0xD5 完整表现帧。
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
+        // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
+        // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
+        // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
+        // 0.155.0 = **未部署**：#643 玩家围巾（ID 436）持续网格独立 0xDB 通道。
         // 0.208.0 = **未部署**：#332 五个候选整合（0x10 20B 身体高度 / 0xB5 MechDeath /
         // 0xF3 Fuselier 地刺 / 0xF4 幼龙附属体 / AddCell 允许分数 0）。
         // 0.220.0 = **未部署**：#332 第二批七候选整合（PastScene 214 / Duel 215 / Punchout 216 /
         //   DoorLord 210 / Helicopter 211 / LichCosmic 212 / RoarDummy 213）。
-        public const string PluginVersion = "0.220.0";
+        // 0.231.0 = **未部署**：#332 与协议155主线整合，LichCosmic改用0xFC，保留钻头候选0xF8。
+        public const string PluginVersion = "0.231.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -272,6 +277,27 @@ namespace EtgMultiplayer
         private const byte FlagBodyHidden = 0x02;  // the shooter's own game is hiding its body
         private const byte FlagStealthed = 0x04;   // ability visibility (SetIsStealthed)
         private const byte FlagAltCostume = 0x08;  // the shooter is on its alternate costume
+        // #646: 金属皮药水（ID 64 ReflectShieldPlayerItem）在原生里是
+        // `user.sprite.usesOverrideMaterial = true; user.SetOverrideShader(
+        //   ShaderCache.Acquire("Brave/ItemSpecific/MetalSkinShader"))`
+        // （`decompiled/ReflectShieldPlayerItem.cs:26-27`），结束时 `ClearOverrideShader` +
+        // 恢复 `usesOverrideMaterial`（`:42-45`）。身体与双手同时换，不只是身体。
+        // 这个位只说明"此刻正处在那个 shader 下"，接收端按同一 shader 名自己取一份。
+        private const byte FlagMetalSkin = 0x10;
+
+        // 原生那件物品用的 shader 名（`ReflectShieldPlayerItem.cs:26`）。
+        private const string MetalSkinShaderName = "Brave/ItemSpecific/MetalSkinShader";
+
+        // 主机侧判定：身体 sprite 此刻确实处在那份 shader 下。
+        // 判据是**实际比较 shader 名**，不是看背包里有没有 64 号物品 ——
+        // 拿在手上没生效、或别的来源用了同一份 shader，都要按当前真实状态算。
+        private static bool LocalMetalSkinActive(PlayerController player)
+        {
+            if (player == null || player.sprite == null || player.sprite.renderer == null) return false;
+            Material material = player.sprite.renderer.sharedMaterial;
+            if (material == null || material.shader == null) return false;
+            return string.Equals(material.shader.name, MetalSkinShaderName, StringComparison.Ordinal);
+        }
 
         private enum LinkState { Idle, Listening, Connecting, Connected }
 
@@ -460,6 +486,8 @@ namespace EtgMultiplayer
             public bool remoteBodyHidden;
             public bool remoteStealthed;
             public bool remoteAltCostume;
+            // #646：对端身体此刻处在金属皮 shader 下。
+            public bool remoteMetalSkin;
         }
 
         private ManualLogSource Log;
@@ -1438,6 +1466,12 @@ namespace EtgMultiplayer
                 try { InstallAuthoredAudioGunCaptureHooks(h); }
                 catch (Exception e) { LogBoth("Authored audio gun capture hooks failed: " + e); }
                 PlayerImpactAudioInstall(LogBoth);
+                // #639：玩家火烧满时原生那一次 12 粒红径向爆点（本机 PlayerController.LateUpdate 作用域）。
+                try { InstallPlayerBurnBurstHooks(h); }
+                catch (Exception e) { LogBoth("Player burn burst hooks failed: " + e); }
+                // #640/#647：玩家道具的一次性 poof（Blink 翻滚起止、SmokeBomb 潜入/解除）。
+                try { InstallPlayerItemPoofHooks(h); }
+                catch (Exception e) { LogBoth("Player item poof hooks failed: " + e); }
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
                 try { InstallMagnificenceHooks(h); }
                 catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
@@ -1819,11 +1853,16 @@ namespace EtgMultiplayer
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerShots(dt);
             TickPlayerImpactAudio(dt);
+            TickPlayerBurnBurst();
+            TickPlayerItemPoof();
+            TickKickableKickAudio();
             TickCatalogRequests(dt);
             ProfileCombatMark(CombatProfilePart.PlayerShots);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerMeshes(dt);
+            // #643：玩家围巾的持续飘动网格（与玩家网格同拍；采集本机原生那一份并上行/广播）。
+            TickScarfMesh();
             ProfileCombatMark(CombatProfilePart.PlayerMeshes);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -5705,6 +5744,10 @@ namespace EtgMultiplayer
             ReleaseMinimapMarkers();
             remotePresentations.Clear();
             lastFlashDamage.Clear();
+            metalSkinOriginalShader.Clear();
+            metalSkinLast.Clear();
+            // #643：围巾的表现副本与逐槽位 seq 记忆随身体一起退役。
+            ReleaseAllScarfMesh();
         }
 
         private void EnforceWindowArrangement()
@@ -6474,6 +6517,14 @@ namespace EtgMultiplayer
             else if (type == FuselierTrapWire.Message) { if (IsClient) HandleFuselierTraps(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
+            // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
+            else if (type == PlayerBurnBurstWire.Message) { if (IsClient) HandlePlayerBurnBurst(data); }
+            // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
+            else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
+            // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
+            else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
+            // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
+            else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
@@ -6761,6 +6812,14 @@ namespace EtgMultiplayer
                     return AuthoredAudioDeliveryWire.Validate(data, ProtocolRevision);
                 case PlayerImpactAudioWire.Message:
                     return PlayerImpactAudioWire.Validate(data, ProtocolRevision);
+                case PlayerBurnBurstWire.Message:
+                    return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
+                case PlayerItemPoofWire.Message:
+                    return PlayerItemPoofWire.Validate(data, ProtocolRevision);
+                case KickableKickAudioWire.Message:
+                    return KickableKickAudioWire.Validate(data, ProtocolRevision);
+                case ScarfMeshWire.Message:
+                    return ScarfMeshWire.Validate(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
                     return ProjectileReflectionTransportWire.Validate(data);
                 case TreadnaughtPresentationWire.Message:
@@ -7134,6 +7193,8 @@ namespace EtgMultiplayer
                         // R8.6: an alternate costume is a different animation library (and often a
                         // different atlas), so the receiver cannot infer it from the character id.
                         if (pc.IsUsingAlternateCostume) flags |= FlagAltCostume;
+                        // #646：身体此刻是否处在金属皮 shader 下。
+                        if (LocalMetalSkinActive(pc)) flags |= FlagMetalSkin;
                         tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {

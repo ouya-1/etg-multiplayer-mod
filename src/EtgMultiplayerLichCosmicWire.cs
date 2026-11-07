@@ -4,7 +4,7 @@ namespace EtgMultiplayer
 {
     public static class LichCosmicWire
     {
-        public const byte MsgLichCosmic = 0xF8;
+        public const byte MsgLichCosmic = 0xFC;
         public const byte Message = MsgLichCosmic;
         public const int HeaderSize = 8;
         public const int MaxTextBytes = 96;

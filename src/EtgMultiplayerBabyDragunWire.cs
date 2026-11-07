@@ -10,7 +10,7 @@ namespace EtgMultiplayer
         public const int PartSize = 32;
         public const int MaxSegments = 20;
         public const int MaxParts = MaxSegments + 1;
-        public const byte Revision = 202;
+        public const byte Revision = WireProtocol.Revision;
         public const int OwnerSlotOffset = 20;
         public const int BirthItemOffset = 24;
         public const int BirthRoomXOffset = 28;

@@ -22,6 +22,7 @@ namespace EtgMultiplayer
         // Native ghost/shot cleanup and raw transport are outside this identity/shrine projection.
         private void RemoveRemoteTarget(int slot) { }
         private void RetirePlayerShotPeer(Peer peer) { }
+        private void ReleasePresentation(int slot) { }
         private void ResetLobbyReadiness() { throw new InvalidOperationException("Outside active shrine session."); }
         private void SendTo(byte[] packet, PeerHandle target) { SendWorldPacket(packet, target); }
         private void BroadcastPacket(byte[] packet) { BroadcastWorldPacket(packet); }

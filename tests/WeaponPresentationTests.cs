@@ -322,7 +322,7 @@ namespace EtgMultiplayer
             public int assignedSlot = 1;
             public uint originBinding = 77;
             public float lastRx;
-            public bool hasPoseSeq = true, hasPos = true, hasIdentity = true, remoteBodyHidden, remoteStealthed;
+            public bool hasPoseSeq = true, hasPos = true, hasIdentity = true, remoteBodyHidden, remoteStealthed, remoteMetalSkin;
             public uint poseSeq = 1;
             public int floor = 1;
             public float lastPacketTime = 10;

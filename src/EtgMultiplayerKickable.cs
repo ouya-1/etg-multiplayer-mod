@@ -33,6 +33,9 @@ namespace EtgMultiplayer
         private uint kickableSequence;
         private KickableObject requestedKickable;
         private Vector2 requestedKickerPosition;
+        // #642：这次请求来自哪个槽位（0 = 主机自己踢）。与 requestedKickable 同生共死，
+        // 只在 `ApplyKickableRequest` 调用原生 Interact 的那一小段里有效。
+        private int requestedKickSlot;
 
         private void InstallKickableHooks(Harmony harmony)
         {
@@ -126,7 +129,20 @@ namespace EtgMultiplayer
                 || __instance.GetComponent<MinorBreakable>() == null) return true;
             if (binding == null) return false;
             if (!plugin.EnvironmentSceneReady()) return false;
-            if (!plugin.IsClient) return true;
+            if (!plugin.IsClient)
+            {
+                // #642：主机上只有这里会走到真正的 `KickableObject.Interact`，两种真实来源都捕获 ——
+                // 主机自己踢（`requestedKickable` 未置位）与代远端踢（`ApplyKickableRequest` 在调用
+                // `binding.item.Interact(...)` 前把 `requestedKickable` 置成这一具、退出时恢复）。
+                // 主机本地这一声由下面 `return true` 后原生的 `PostEvent` 照常播一次；网络只补观测端
+                // 漏掉的那一声。主机不会因此重复播：0xDA 的收端处理只对 `IsClient` 生效
+                // （`EtgMultiplayerMod.cs` 的 dispatch），主机不消费自己发出的这条包。
+                // `requesterSlot` 只在代远端踢时是请求者的 slot；主机自己踢记 0（两种来源的原生
+                // emitter 都是 host primary，即 slot 0）。
+                plugin.CaptureKickableKickAudio(binding,
+                    plugin.requestedKickable == __instance ? plugin.requestedKickSlot : 0);
+                return true;
+            }
             GameManager gm = GameManager.Instance;
             if (gm != null && __0 == gm.PrimaryPlayer && __0 != null && !plugin.localDowned
                 && __0.healthHaver != null && !__0.healthHaver.IsDead && !__0.IsGhost
@@ -178,8 +194,10 @@ namespace EtgMultiplayer
                 || binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f) return EnvironmentAckUnknown;
             KickableObject previous = requestedKickable;
             Vector2 previousPosition = requestedKickerPosition;
+            int previousSlot = requestedKickSlot;
             requestedKickable = binding.item;
             requestedKickerPosition = position;
+            requestedKickSlot = slot;
             try
             {
                 // Native Interact/Kick keeps occupancy, collisions, timer and goop on the host.
@@ -194,7 +212,12 @@ namespace EtgMultiplayer
                 EnvironmentLogThrottled("kickable-request", "Kickable native request failed: " + e.Message);
                 return EnvironmentAckUnknown;
             }
-            finally { requestedKickable = previous; requestedKickerPosition = previousPosition; }
+            finally
+            {
+                requestedKickable = previous;
+                requestedKickerPosition = previousPosition;
+                requestedKickSlot = previousSlot;
+            }
         }
 
         private void CaptureKickable(KickableBinding binding, bool force)
@@ -340,6 +363,7 @@ namespace EtgMultiplayer
             kickableSequence = 0;
             requestedKickable = null;
             requestedKickerPosition = Vector2.zero;
+            requestedKickSlot = 0;
         }
     }
 }

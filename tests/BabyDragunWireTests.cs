@@ -43,7 +43,8 @@ internal static class BabyDragunWireTests
     {
         byte revision = WireProtocol.Revision;
         int itemId = 450;
-        byte[] birth = BabyDragunWire.BuildBirth(1, 2, 3, itemId, 20, 4, 5, 0, revision);
+        // Match the producer's argument; the outer packet gate uses the product revision.
+        byte[] birth = BabyDragunWire.BuildBirth(1, 2, 3, itemId, 20, 4, 5, 0, BabyDragunWire.Revision);
         Check(birth != null && birth.Length == BabyDragunWire.BirthSize, "birth length");
         Check(BabyDragunWire.Valid(birth, revision), "birth valid");
         Check(!BabyDragunWire.Valid(birth, (byte)(revision + 1)), "birth revision rejected");
@@ -56,7 +57,7 @@ internal static class BabyDragunWireTests
         Check(BabyDragunWire.BuildBirth(1, 2, 3, itemId, 21, 4, 5, 0, revision) == null, "birth segment cap");
         Check(BabyDragunWire.BuildBirth(1, 2, 3, itemId, 20, 4, 5, 4, revision) == null, "birth owner slot cap");
 
-        byte[] terminal = BabyDragunWire.BuildTerminal(4, 2, 3, 0, revision);
+        byte[] terminal = BabyDragunWire.BuildTerminal(4, 2, 3, 0, BabyDragunWire.Revision);
         Check(terminal != null && terminal.Length == BabyDragunWire.HeaderSize, "terminal length");
         Check(BabyDragunWire.Valid(terminal, revision), "terminal valid");
         Check(!BabyDragunWire.Valid(terminal, (byte)(revision + 1)), "terminal revision rejected");
@@ -67,7 +68,7 @@ internal static class BabyDragunWireTests
         Array.Copy(terminal, terminalTrailing, terminal.Length);
         Check(!BabyDragunWire.Valid(terminalTrailing, revision), "terminal trailing rejected");
 
-        byte[] pose = Pose(5, 2, 3, 21, 0, revision);
+        byte[] pose = Pose(5, 2, 3, 21, 0, BabyDragunWire.Revision);
         Check(pose != null && pose.Length == BabyDragunWire.HeaderSize + 21 * BabyDragunWire.PartSize, "pose length");
         Check(BabyDragunWire.Valid(pose, revision), "pose valid");
         Check(!BabyDragunWire.Valid(pose, (byte)(revision + 1)), "pose revision rejected");

@@ -75,6 +75,8 @@ function Execute-Suite([string]$label, [string]$exe) {
 }
 function Wiring([hashtable]$texts) {
     $main = $texts.Mod; $world = $texts.World; $policy = $texts.Policy
+    $wireVersion = [regex]::Match($texts.Protocol, 'public const byte Revision = (\d+);')
+    $pluginVersion = [regex]::Match($main, 'public const string PluginVersion = "0\.(\d+)\.\d+";')
     $rules = @(
         $main.Contains('InstallTreadnaughtPresentationHooks(h);'),
         $main.Contains('TickTreadnaughtPresentation(dt);'),
@@ -85,8 +87,8 @@ function Wiring([hashtable]$texts) {
         [regex]::IsMatch($main, 'return type == MsgPlayerState \|\| type == MsgEnemySnap \|\| type == MsgProjectileSnapshot[\s\S]{0,700}\|\| type == TreadnaughtPresentationWire.Message'),
         $world.Contains('|| type == TreadnaughtPresentationWire.Message'),
         $policy.Contains('Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation")'),
-        $texts.Protocol.Contains('public const byte Revision = 220;'),
-        $main.Contains('public const string PluginVersion = "0.220.0";'),
+        ($wireVersion.Success -and $pluginVersion.Success -and
+            $wireVersion.Groups[1].Value -eq $pluginVersion.Groups[1].Value),
         $texts.Reach.Contains("0xD5 = 'State'")
     )
     return @($rules | Where-Object { -not $_ }).Count -eq 0
@@ -152,17 +154,19 @@ try {
         }
         if (-not (Wiring $texts)) { throw 'Treadnaught wiring disconnected' }
         $wiringPassed = $true
+        $versionDeclaration = [regex]::Match($texts.Mod, 'public const string PluginVersion = "0\.\d+\.\d+";').Value
+        $protocolDeclaration = [regex]::Match($texts.Protocol, 'public const byte Revision = \d+;').Value
         # 每个接线入口的删除都是独立负控；只在内存/OutputDirectory 副本修改。
         foreach ($target in @('InstallTreadnaughtPresentationHooks(h);', 'TickTreadnaughtPresentation(dt);',
             'DropTreadnaughtPresentation(id);', 'ClearTreadnaughtPresentation();',
             'else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }',
             'case TreadnaughtPresentationWire.Message:', '|| type == TreadnaughtPresentationWire.Message',
-            'public const string PluginVersion = "0.220.0";')) {
+            $versionDeclaration)) {
             $changed = $texts.Clone(); $changed.Mod = $changed.Mod.Replace($target, '')
             if (Wiring $changed) { throw "Wiring mutation survived: $target" }
         }
         foreach ($pair in @(@('World','|| type == TreadnaughtPresentationWire.Message'), @('Policy','Row(0xD5,'),
-            @('Protocol','public const byte Revision = 220;'), @('Reach',"0xD5 = 'State'"))) {
+            @('Protocol',$protocolDeclaration), @('Reach',"0xD5 = 'State'"))) {
             $changed = $texts.Clone(); $changed[$pair[0]] = $changed[$pair[0]].Replace($pair[1], '')
             if (Wiring $changed) { throw "Wiring mutation survived: $($pair[0])" }
         }

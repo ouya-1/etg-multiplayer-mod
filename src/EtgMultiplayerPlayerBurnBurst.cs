@@ -1,0 +1,253 @@
+// #639 捕获端 + 运行端：玩家 fire meter 跨 1 时原生那一次 12 粒红色径向爆点。
+//
+// 生产者的身份用**结构**钉住，不用 Fire 位/掉血/身体色猜：
+//   1. `PlayerController.LateUpdate` 的 prefix/postfix 记录"当前正处在哪一名玩家的 LateUpdate 里"；
+//   2. `GlobalSparksDoer.DoRadialParticleBurst` 的 prefix 只在这段作用域内接受调用。
+// 参数本身再做一次契约校验（12 粒 / 15° / 2.25±1 / startSize=null / startLifetime=null /
+// Color.red / SPARKS_ADDITIVE_DEFAULT）。任何一项不符都记 `burnBurstMismatch` 后丢弃，不按"差不多"
+// 重放——原生改了形状就该在这里看得见，而不是让客机继续播一份猜出来的东西。
+//
+// 客机侧**只调** `DoRadialParticleBurst`，不碰 ApplyDamage/IncreaseFire，也不改免疫/翻滚/falling 分支。
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int PlayerBurnBurstQueueLimit = 32;
+        private const int PlayerBurnBurstLogLimit = 40;
+
+        // 原生那一次调用的常量契约（`decompiled/PlayerController.cs:2170-2180`）。
+        private const int PlayerBurnBurstNum = 12;
+        private const float PlayerBurnBurstAngleVariance = 15f;
+        private const float PlayerBurnBurstBaseMagnitude = 2.25f;
+        private const float PlayerBurnBurstMagnitudeVariance = 1f;
+
+        private readonly Queue<PlayerBurnBurstWire.Record> playerBurnBurstQueue
+            = new Queue<PlayerBurnBurstWire.Record>();
+        private uint playerBurnBurstNextEventId;
+        private long playerBurnBurstCaptured, playerBurnBurstMismatch, playerBurnBurstQueueFull;
+        private long playerBurnBurstSent, playerBurnBurstSendFailed, playerBurnBurstSendNotConnected;
+        private long playerBurnBurstReceived, playerBurnBurstReplayed, playerBurnBurstRejected;
+        private long playerBurnBurstOwnSlot, playerBurnBurstReplayFailures, playerBurnBurstLogLines;
+        private static bool playerBurnBurstHooksReady;
+        // `LateUpdate` 的 prefix 写入、`DoRadialParticleBurst` 的 prefix 读走后立刻清空。
+        [ThreadStatic] private static PlayerController playerBurnBurstScope;
+        // 客机重放时置位，避免自己重放的调用又被捕获回传。
+        [ThreadStatic] private static int playerBurnBurstReplayDepth;
+
+        private void InstallPlayerBurnBurstHooks(Harmony harmony)
+        {
+            playerBurnBurstHooksReady = false;
+            MethodInfo lateUpdate = AccessTools.Method(typeof(PlayerController), "LateUpdate", Type.EmptyTypes);
+            MethodInfo radial = AccessTools.Method(typeof(GlobalSparksDoer), "DoRadialParticleBurst",
+                new[] {
+                    typeof(int), typeof(Vector3), typeof(Vector3), typeof(float), typeof(float),
+                    typeof(float), typeof(float?), typeof(float?), typeof(Color?),
+                    typeof(GlobalSparksDoer.SparksType)
+                });
+            if (lateUpdate == null || radial == null)
+                throw new MissingMemberException("PlayerController.LateUpdate / GlobalSparksDoer.DoRadialParticleBurst");
+            harmony.Patch(lateUpdate,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBurnBurstScopePrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBurnBurstScopePostfix"));
+            harmony.Patch(radial,
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBurnBurstRadialPrefix"));
+            playerBurnBurstHooksReady = true;
+            LogBoth("[burn-burst] hooks ready radial=" + radial.Name + " scope=" + lateUpdate.Name);
+        }
+
+        // 绝不抛异常穿透到原生这一帧。
+        public static void PlayerBurnBurstScopePrefix(PlayerController __instance)
+        {
+            playerBurnBurstScope = __instance;
+        }
+
+        public static void PlayerBurnBurstScopePostfix()
+        {
+            playerBurnBurstScope = null;
+        }
+
+        public static void PlayerBurnBurstRadialPrefix(object[] __args)
+        {
+            if (playerBurnBurstReplayDepth != 0) return;
+            PlayerController player = playerBurnBurstScope;
+            // 一次性消费：`PlayerController.LateUpdate` 里只有这一个 radial 调用点，读走即清。
+            playerBurnBurstScope = null;
+            if (player == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !playerBurnBurstHooksReady) return;
+            if (!plugin.sessionStarted || (!plugin.hosting && !plugin.IsClient)) return;
+            try { plugin.CapturePlayerBurnBurst(__args); }
+            catch (Exception e) { plugin.PlayerBurnBurstLog("capture failed: " + e.Message); }
+        }
+
+        private void CapturePlayerBurnBurst(object[] args)
+        {
+            if (args == null || args.Length < 10) { playerBurnBurstMismatch++; return; }
+            int num = (int)args[0];
+            Vector3 min = (Vector3)args[1];
+            Vector3 max = (Vector3)args[2];
+            float angleVariance = (float)args[3];
+            float baseMagnitude = (float)args[4];
+            float magnitudeVariance = (float)args[5];
+            float? startSize = (float?)args[6];
+            float? startLifetime = (float?)args[7];
+            Color? startColor = (Color?)args[8];
+            GlobalSparksDoer.SparksType systemType = (GlobalSparksDoer.SparksType)args[9];
+            if (num != PlayerBurnBurstNum || angleVariance != PlayerBurnBurstAngleVariance
+                || baseMagnitude != PlayerBurnBurstBaseMagnitude
+                || magnitudeVariance != PlayerBurnBurstMagnitudeVariance
+                || startSize.HasValue || startLifetime.HasValue
+                || !startColor.HasValue || startColor.Value != Color.red
+                || systemType != GlobalSparksDoer.SparksType.SPARKS_ADDITIVE_DEFAULT)
+            {
+                playerBurnBurstMismatch++;
+                return;
+            }
+            PlayerBurnBurstWire.Record record;
+            record.eventId = ++playerBurnBurstNextEventId;
+            record.minX = min.x; record.minY = min.y; record.minZ = min.z;
+            record.maxX = max.x; record.maxY = max.y; record.maxZ = max.z;
+            if (!PlayerBurnBurstWire.ValidRecord(record)) { playerBurnBurstMismatch++; return; }
+            if (playerBurnBurstQueue.Count >= PlayerBurnBurstQueueLimit)
+            {
+                playerBurnBurstQueue.Dequeue();
+                playerBurnBurstQueueFull++;
+            }
+            playerBurnBurstQueue.Enqueue(record);
+            playerBurnBurstCaptured++;
+            PlayerBurnBurstLog("capture slot=" + LocalPlayerBurnBurstSlot() + " id=" + record.eventId
+                + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
+                + " max=" + record.maxX.ToString("0.000") + "," + record.maxY.ToString("0.000"));
+        }
+
+        private int LocalPlayerBurnBurstSlot()
+        {
+            return IsClient ? mySlot : 0;
+        }
+
+        // 每帧：有队列就发一包（≤MaxRecords 条）。无 ACK、不重传，失败如实计数。
+        private void TickPlayerBurnBurst()
+        {
+            if (playerBurnBurstQueue.Count == 0) return;
+            if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
+                || (IsClient && (mySlot <= 0 || !HasManualPeer)))
+            {
+                int dropped = playerBurnBurstQueue.Count;
+                playerBurnBurstQueue.Clear();
+                playerBurnBurstSendNotConnected += dropped;
+                return;
+            }
+            int count = playerBurnBurstQueue.Count < PlayerBurnBurstWire.MaxRecords
+                ? playerBurnBurstQueue.Count : PlayerBurnBurstWire.MaxRecords;
+            PlayerBurnBurstWire.Record[] records = new PlayerBurnBurstWire.Record[count];
+            for (int i = 0; i < count; i++) records[i] = playerBurnBurstQueue.Dequeue();
+            byte[] packet = PlayerBurnBurstWire.Build((byte)LocalPlayerBurnBurstSlot(), records, 0, count,
+                ProtocolRevision);
+            if (packet == null)
+            {
+                playerBurnBurstSendFailed += count;
+                return;
+            }
+            if (IsClient)
+            {
+                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
+                if (result != SendResult.Sent && result != SendResult.BufferConsumed)
+                {
+                    playerBurnBurstSendFailed += count;
+                    return;
+                }
+            }
+            else if (!BroadcastWorldPacket(packet))
+            {
+                playerBurnBurstSendNotConnected += count;
+                return;
+            }
+            playerBurnBurstSent += count;
+        }
+
+        // 客机收主机广播。
+        private void HandlePlayerBurnBurst(byte[] data)
+        {
+            if (!IsClient) return;
+            byte ownerSlot;
+            PlayerBurnBurstWire.Record[] records;
+            if (!PlayerBurnBurstWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
+            {
+                playerBurnBurstRejected++;
+                return;
+            }
+            if (ownerSlot == mySlot)
+            {
+                playerBurnBurstOwnSlot += records.Length;
+                return;
+            }
+            PlayerBurnBurstReplay(records);
+        }
+
+        // 主机收客机上行：本机先播，再广播给其余客机（保留源槽位）。
+        private void HandlePlayerBurnBurstUplink(byte[] data, Peer connection)
+        {
+            if (!hosting || IsClient || connection == null) return;
+            byte ownerSlot;
+            PlayerBurnBurstWire.Record[] records;
+            if (!PlayerBurnBurstWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
+            {
+                playerBurnBurstRejected++;
+                return;
+            }
+            if (ownerSlot != connection.assignedSlot)
+            {
+                playerBurnBurstRejected++;
+                return;
+            }
+            PlayerBurnBurstReplay(records);
+            if (!BroadcastWorldPacket(data)) playerBurnBurstSendNotConnected += records.Length;
+        }
+
+        private void PlayerBurnBurstReplay(PlayerBurnBurstWire.Record[] records)
+        {
+            if (records == null) return;
+            for (int i = 0; i < records.Length; i++)
+            {
+                PlayerBurnBurstWire.Record record = records[i];
+                playerBurnBurstReceived++;
+                try
+                {
+                    playerBurnBurstReplayDepth++;
+                    try
+                    {
+                        GlobalSparksDoer.DoRadialParticleBurst(PlayerBurnBurstNum,
+                            new Vector3(record.minX, record.minY, record.minZ),
+                            new Vector3(record.maxX, record.maxY, record.maxZ),
+                            PlayerBurnBurstAngleVariance, PlayerBurnBurstBaseMagnitude,
+                            PlayerBurnBurstMagnitudeVariance, null, null, Color.red);
+                    }
+                    finally { playerBurnBurstReplayDepth--; }
+                    playerBurnBurstReplayed++;
+                    PlayerBurnBurstLog("replay id=" + record.eventId
+                        + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
+                        + " max=" + record.maxX.ToString("0.000") + "," + record.maxY.ToString("0.000"));
+                }
+                catch (Exception e)
+                {
+                    playerBurnBurstReplayFailures++;
+                    PlayerBurnBurstLog("replay failed: " + e.Message);
+                }
+            }
+        }
+
+        // 有界诊断：只印前若干行，避免把 receive pump 刷爆。
+        private void PlayerBurnBurstLog(string line)
+        {
+            if (playerBurnBurstLogLines >= PlayerBurnBurstLogLimit) return;
+            playerBurnBurstLogLines++;
+            LogBoth("[burn-burst] " + line);
+        }
+    }
+}
