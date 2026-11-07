@@ -35,6 +35,7 @@
     FailureDump, DesktopCapture and EarlyIsolation build the runner's respective support
     artifacts without executing them. WindowLayout compiles the existing PowerShell
     TypeDefinition as a private Framework helper library; it never loads that library.
+    MonoGc compiles the tests-only native collector observer with MSVC x64 and Windows SDK.
 
 .PARAMETER ProductPath
     Existing private product DLL referenced by Target Probe; never overwritten or deployed.
@@ -47,7 +48,7 @@ param(
     [switch]$RetainCandidate,
     [string]$OutputDirectory,
     [string]$SourceDirectory,
-    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout')][string]$Target = 'Product',
+    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout', 'MonoGc')][string]$Target = 'Product',
     [string]$ProductPath,
     [int]$CompileTimeoutSeconds = 600
 )
@@ -71,6 +72,7 @@ $outputName = switch ($Target) {
     'DesktopCapture' { 'ProbeDesktopCapture.exe' }
     'EarlyIsolation' { 'ProbeEarlyIsolation.dll' }
     'WindowLayout' { 'ProbeWindowNative.dll' }
+    'MonoGc' { 'etgm_gc_observer.dll' }
 }
 $privateOut = Join-Path $fixture $outputName
 $roots = [ordered]@{
@@ -264,7 +266,21 @@ $guardPath = Join-Path $compileDir 'TestDesktopGuard.cs'
 $windowSourceText = $null
 $windowSourcePath = Join-Path $compileDir 'ProbeWindowNative.cs'
 $windowSourceWritten = $false
-if ($Target -ne 'Product') {
+if ($Target -eq 'MonoGc') {
+    $msvc = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207'
+    $sdk = 'C:\Program Files (x86)\Windows Kits\10'
+    $sdkVersion = '10.0.26100.0'
+    $nativeArguments = @('/nologo', '/LD', '/O2', '/W4', '/GS-', '/TC', '/DWIN32', '/D_WIN64',
+        ('/I"' + $msvc + '\include"'), ('/I"' + $sdk + '\Include\' + $sdkVersion + '\ucrt"'),
+        ('/I"' + $sdk + '\Include\' + $sdkVersion + '\shared"'), ('/I"' + $sdk + '\Include\' + $sdkVersion + '\um"'))
+    $rules = [ordered]@{ csc = (Join-Path $msvc 'bin\Hostx64\x64\cl.exe'); flags = $nativeArguments;
+        out = '/Fe:"$out"'; referenceKeys = @(); spriteFolders = @(); invocation = 'cl /LD tests/NativeGcObserver.c /link kernel32.lib' }
+    $nativeLinkArguments = @('/link', '/MACHINE:X64', ('/LIBPATH:"' + $msvc + '\lib\x64"'),
+        ('/LIBPATH:"' + $sdk + '\Lib\' + $sdkVersion + '\ucrt\x64"'),
+        ('/LIBPATH:"' + $sdk + '\Lib\' + $sdkVersion + '\um\x64"'), 'kernel32.lib')
+    $commandLineFlags = @()
+    $resolvedBy = 'MSVC x64 compiler and Windows SDK; tests-only Mono collector observer; private TEMP output'
+} elseif ($Target -ne 'Product') {
     if ($Target -eq 'Probe') { $ProductPath = [IO.Path]::GetFullPath($ProductPath) }
     $outputArgument = switch ($Target) {
         'Probe' { '"-out:$fixture"' }
@@ -375,7 +391,9 @@ $null = Assert-Under $privateOut $fixture 'candidate'
 try {
     $state.stage = 'inputs'
     New-Item -ItemType Directory -Path $fixture | Out-Null
-    if ($Target -ne 'Product') {
+    if ($Target -eq 'MonoGc') {
+        $sourceFiles = @((Get-Item -LiteralPath (Join-Path $roots.src 'NativeGcObserver.c')).FullName)
+    } elseif ($Target -ne 'Product') {
         $sourceFiles = @($probeSourceNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $roots.src $_)).FullName })
         if ($Target -eq 'Probe') { $sourceFiles += $guardPath }
         if ($Target -eq 'WindowLayout') { $sourceFiles = @($windowSourcePath) }
@@ -415,12 +433,18 @@ try {
         }
         $response = Join-Path $compileDir 'product-compile.rsp'
         $compileArgs = @($rules.flags) + @($rules.out.Replace('$out', $privateOut))
-        foreach ($file in $sourceFiles) { $compileArgs += $file }
+        foreach ($file in $sourceFiles) { $compileArgs += $(if ($Target -eq 'MonoGc') { '"' + $file + '"' } else { $file }) }
         foreach ($reference in $references) { $compileArgs += '-r:' + $reference }
         foreach ($resource in $resources) { $compileArgs += '-resource:' + $resource.path + ',' + $resource.logical }
-        [IO.File]::WriteAllLines($response, @($compileArgs | ForEach-Object { '"' + $_ + '"' }), [Text.UTF8Encoding]::new($true))
+        if ($Target -eq 'MonoGc') {
+            [IO.File]::WriteAllLines($response, $compileArgs, [Text.UTF8Encoding]::new($false))
+        } else {
+            [IO.File]::WriteAllLines($response, @($compileArgs | ForEach-Object { '"' + $_ + '"' }), [Text.UTF8Encoding]::new($true))
+        }
         $compileOut = Join-Path $compileDir 'compile.out'; $compileErr = Join-Path $compileDir 'compile.err'
-        $compileChild = Start-Process -FilePath $rules.csc -ArgumentList (($commandLineFlags -join ' ') + ' "@' + $response + '"') -WindowStyle Hidden -PassThru `
+        $launchArguments = ($commandLineFlags -join ' ') + ' "@' + $response + '"'
+        if ($Target -eq 'MonoGc') { $launchArguments += ' ' + ($nativeLinkArguments -join ' ') + ' /IMPLIB:"' + (Join-Path $compileDir 'etgm_gc_observer.lib') + '"' }
+        $compileChild = Start-Process -FilePath $rules.csc -ArgumentList $launchArguments -WindowStyle Hidden -PassThru `
             -WorkingDirectory $compileDir -RedirectStandardOutput $compileOut -RedirectStandardError $compileErr
         # The live child is registered immediately, so every later path -- including a throw from
         # the log readers -- still knows exactly which process this round started.
@@ -442,12 +466,16 @@ try {
         try {
             # A real read of both redirected streams: an unreadable log is UNKNOWN, not drained.
             $compileLog = [IO.File]::ReadAllText($compileOut) + [IO.File]::ReadAllText($compileErr)
+            if ($Target -eq 'MonoGc') { [IO.File]::WriteAllText((Join-Path $fixture 'native-compile.txt'), $compileLog) }
         } catch {
             $drained = $false
             $state.childReadError = $_.Exception.Message
         }
         foreach ($match in [regex]::Matches($compileLog, '([^\r\n]*error CS\d+:[^\r\n]+)')) { $diagnostics += $match.Groups[1].Value.Trim() }
-        $warningCount = [regex]::Matches($compileLog, 'warning CS\d+:').Count
+        if ($Target -eq 'MonoGc') {
+            foreach ($match in [regex]::Matches($compileLog, '([^\r\n]*(?:error C\d+|error LNK\d+|fatal error)[^\r\n]+)')) { $diagnostics += $match.Value.Trim() }
+            $warningCount = [regex]::Matches($compileLog, 'warning C\d+:').Count
+        } else { $warningCount = [regex]::Matches($compileLog, 'warning CS\d+:').Count }
         $exitCode = -1
         if ($terminal -eq 'EXITED') { try { $exitCode = $compileChild.ExitCode } catch { $exitCode = -1 } }
         [void]$cases.Add([ordered]@{ name = ('full-' + $Target.ToLowerInvariant() + '-compile'); ran = $true; pid = $compileChild.Id; started = $childIdentity

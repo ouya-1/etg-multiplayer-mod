@@ -321,6 +321,7 @@ public sealed partial class RealPlayProbe
         File.WriteAllText(Path.Combine(output, "frame-timing-pair-start.json"), JsonUtility.ToJson(ReadFrameTimingPairState(), true));
         File.WriteAllText(Path.Combine(output, "frame-timing-pair.json"), JsonUtility.ToJson(recording, true));
         passiveRecorderReady = true;
+        RealPlayNativeGc.Begin();
         while (Time.frameCount <= recording.lastFrame)
         {
             if (pairCombat && !combatPlayer.healthHaver.IsDead && !combatPlayer.IsGhost && !combatPlayer.IsInputOverridden)
@@ -340,6 +341,7 @@ public sealed partial class RealPlayProbe
             yield return null;
         }
         if (pairCombat) ReleaseCombatInput();
+        RealPlayNativeGc.Close();
         File.WriteAllText(Path.Combine(output, "frame-timing-pair-end.json"), JsonUtility.ToJson(ReadFrameTimingPairState(), true));
         recording.endTicks = System.Diagnostics.Stopwatch.GetTimestamp();
         recording.status = "RECORDED";

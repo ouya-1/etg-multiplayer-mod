@@ -1,0 +1,100 @@
+{
+  "protocol": 155,
+  "productAcceptance": false,
+  "status": "OBSERVED(static-root-subset)",
+  "wholeHeapComposition": "UNCOVERED(root-and-allocator-coverage)",
+  "rawDirectory": "build/issue695-nativeheap-idle-20261108-r51-84ae775d",
+  "timingScope": "one liveness inventory after the fixed 3120-frame window",
+  "roles": {
+    "A": {
+      "objects": 1134530,
+      "typePointers": 3959,
+      "logicalObjectBytes": 147857569,
+      "usedBeforeBytes": 335290368,
+      "usedAfterBytes": 335290368,
+      "capacityBeforeBytes": 448090112,
+      "capacityAfterBytes": 448090112,
+      "collectorFreeBeforeBytes": 112799744,
+      "unattributedDifferenceBytes": 187432799,
+      "captureMs": 114.6287,
+      "droppedObjects": 0,
+      "droppedClasses": 0,
+      "worldRestartsDuringTraversal": 0,
+      "sentinelObjects": 1,
+      "topClassNames": [
+        {"name": "System.String", "objects": 163789, "bytes": 12998788, "variants": 1},
+        {"name": "UnityEngine.Vector3[]", "objects": 34410, "bytes": 11043648, "variants": 1},
+        {"name": "Dungeonator.CellData", "objects": 25567, "bytes": 9204120, "variants": 1},
+        {"name": "System.Byte[]", "objects": 4571, "bytes": 6966558, "variants": 1},
+        {"name": "System.Boolean[]", "objects": 2683, "bytes": 6921646, "variants": 1},
+        {"name": "UnityEngine.Vector4[]", "objects": 3581, "bytes": 6317000, "variants": 1},
+        {"name": "System.Int32[]", "objects": 17020, "bytes": 5242236, "variants": 1},
+        {"name": "System.Collections.Generic.List`1", "objects": 154730, "bytes": 4951360, "variants": 550},
+        {"name": "UnityEngine.Vector2[]", "objects": 25760, "bytes": 4868152, "variants": 1},
+        {"name": "tk2dSpriteDefinition", "objects": 19012, "bytes": 4106592, "variants": 1},
+        {"name": "dfControl[]", "objects": 3710, "bytes": 3984472, "variants": 1},
+        {"name": "Mono.Cecil.Cil.Instruction", "objects": 60816, "bytes": 3405696, "variants": 1},
+        {"name": "Mono.Cecil.TypeReference", "objects": 35413, "bytes": 3399648, "variants": 1},
+        {"name": "PrototypeDungeonRoomCellData", "objects": 29920, "bytes": 3111680, "variants": 1}
+      ]
+    },
+    "B": {
+      "objects": 1136684,
+      "typePointers": 3920,
+      "logicalObjectBytes": 149395533,
+      "usedBeforeBytes": 332242944,
+      "usedAfterBytes": 332242944,
+      "capacityBeforeBytes": 431345664,
+      "capacityAfterBytes": 431345664,
+      "collectorFreeBeforeBytes": 99102720,
+      "unattributedDifferenceBytes": 182847411,
+      "captureMs": 114.7670,
+      "droppedObjects": 0,
+      "droppedClasses": 0,
+      "worldRestartsDuringTraversal": 0,
+      "sentinelObjects": 1,
+      "topClassNames": [
+        {"name": "System.String", "objects": 163502, "bytes": 13016976, "variants": 1},
+        {"name": "UnityEngine.Vector3[]", "objects": 34218, "bytes": 12211224, "variants": 1},
+        {"name": "Dungeonator.CellData", "objects": 25567, "bytes": 9204120, "variants": 1},
+        {"name": "UnityEngine.Vector4[]", "objects": 3960, "bytes": 7108352, "variants": 1},
+        {"name": "System.Byte[]", "objects": 4497, "bytes": 6941050, "variants": 1},
+        {"name": "System.Boolean[]", "objects": 2134, "bytes": 6166540, "variants": 1},
+        {"name": "System.Int32[]", "objects": 17183, "bytes": 5342520, "variants": 1},
+        {"name": "UnityEngine.Vector2[]", "objects": 24747, "bytes": 5176128, "variants": 1},
+        {"name": "System.Collections.Generic.List`1", "objects": 156500, "bytes": 5008000, "variants": 549},
+        {"name": "dfControl[]", "objects": 3710, "bytes": 3987544, "variants": 1},
+        {"name": "tk2dSpriteDefinition", "objects": 17622, "bytes": 3806352, "variants": 1},
+        {"name": "Mono.Cecil.Cil.Instruction", "objects": 60816, "bytes": 3405696, "variants": 1},
+        {"name": "Mono.Cecil.TypeReference", "objects": 35413, "bytes": 3399648, "variants": 1},
+        {"name": "PrototypeDungeonRoomCellData", "objects": 29920, "bytes": 3111680, "variants": 1}
+      ]
+    }
+  },
+  "precedingFailedInventory": {
+    "directory": "build/issue695-nativeheap-idle-20261108-r50-84ae775d",
+    "status": "UNCOVERED(inventory-truncated,inventory-world-restarted-during-walk)",
+    "recordedObjects": [1048576, 1048576],
+    "droppedObjects": [85953, 88107],
+    "worldRestarts": [1, 1],
+    "sentinelObjects": [1, 1]
+  },
+  "runtimeExports": {
+    "GC_dump": false,
+    "mono_gc_walk_heap": false,
+    "mono_unity_capture_memory_snapshot": true,
+    "mono_unity_liveness_calculation_begin": true,
+    "mono_object_get_class": true,
+    "mono_object_get_size": true
+  },
+  "limits": [
+    "Inventory only traverses non-corlib ordinary static roots in the current domain; native/stack/handle-only roots are not complete",
+    "Logical shallow Mono object sizes differ from allocator slot/block or retained bytes",
+    "Namespace/class-name aggregation merges generic instantiations; variants counts preserve the distinction",
+    "Used minus inventoried bytes is unattributed, not fragmentation, garbage or leak",
+    "Collector-free counter is a lower bound on free bytes, not every hole in occupied size-class blocks",
+    "Snapshot intentionally stops the world after the timing window; captureMs is not gameplay GC duration",
+    "No object payloads or object addresses are exported; raw class rows remain local",
+    "Whole-heap composition and main pause cause remain uncovered; no heap-policy change"
+  ]
+}

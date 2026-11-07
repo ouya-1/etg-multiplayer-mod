@@ -1228,6 +1228,7 @@ try {
         'RealPlayModInstrumentation.cs',
         'RealPlayFramePhase.cs',
         'RealPlayRecoveryTrace.cs',
+        'RealPlayNativeGc.cs',
         'RealPlayPassiveClient.cs',
         'RealPlayFrameTimingPair.cs',
         'RealPlayHitTrace.cs',
@@ -1318,6 +1319,7 @@ try {
         (Join-Path $inputs 'RealPlayModInstrumentation.cs') `
         (Join-Path $inputs 'RealPlayFramePhase.cs') `
         (Join-Path $inputs 'RealPlayRecoveryTrace.cs') `
+        (Join-Path $inputs 'RealPlayNativeGc.cs') `
         (Join-Path $inputs 'RealPlayPassiveClient.cs') `
         (Join-Path $inputs 'RealPlayFrameTimingPair.cs') `
         (Join-Path $inputs 'RealPlayHitTrace.cs') `
@@ -2147,6 +2149,8 @@ try {
                 failure=$failure; launched=$owners.Count; installedHash=$null; freshClient=(-not $FreshHost -and -not $ClientSaveDirectory);
                 passiveClient=[bool]$PassiveClient; passiveSeconds=$(if ($PassiveClient) { $PassiveSeconds } else { $null });
                 frameTimingPair=[bool]$FrameTimingPair; pairFrames=$(if ($FrameTimingPair) { $PairFrames } else { $null });
+                nativeGcTraceRequested=($env:ETGM_NATIVE_GC_TRACE -eq '1'); nativeGcHelperPath=$env:ETGM_NATIVE_GC_HELPER;
+                nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
                 pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
                 fullRunFrameRate=$(if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $FullRunFrameRate } else { $null });

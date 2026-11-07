@@ -1,0 +1,281 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef void (__cdecl *GcCallback)(void *, int, int);
+typedef void (__cdecl *InstallProfiler)(void *, void *);
+typedef void (__cdecl *InstallGc)(GcCallback, void *);
+typedef void (__cdecl *SetEvents)(void *, int);
+typedef int64_t (__cdecl *ReadHeap)(void);
+
+typedef struct {
+    int64_t ticks;
+    int event_kind;
+    int generation;
+    DWORD thread_id;
+    int active_scopes;
+} GcEvent;
+
+typedef struct {
+    int64_t ticks;
+    int64_t sample_end_ticks;
+    int64_t source_ticks;
+    int64_t used_bytes;
+    int64_t capacity_bytes;
+    int scope;
+    int frame;
+    DWORD thread_id;
+    int camera_id;
+} FrameMark;
+
+enum { EventCapacity = 8192, MarkCapacity = 131072, ScopeCount = 4 };
+static GcEvent events[EventCapacity];
+static FrameMark marks[MarkCapacity];
+static volatile LONG event_count;
+static volatile LONG mark_count;
+static volatile LONG capturing;
+static SetEvents set_events;
+static ReadHeap read_used, read_capacity;
+static int profiler_token;
+static int64_t scope_calls[ScopeCount];
+static __declspec(thread) int active_scopes;
+
+static void __cdecl record_gc(void *profiler, int event_kind, int generation)
+{
+    LARGE_INTEGER clock;
+    LONG index;
+    (void)profiler;
+    if (!capturing) return;
+    QueryPerformanceCounter(&clock);
+    index = InterlockedIncrement(&event_count) - 1;
+    if (index >= EventCapacity) return;
+    events[index].event_kind = event_kind;
+    events[index].generation = generation;
+    events[index].thread_id = GetCurrentThreadId();
+    events[index].active_scopes = active_scopes;
+    InterlockedExchange64(&events[index].ticks, clock.QuadPart);
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_install(void)
+{
+    HMODULE mono = GetModuleHandleW(L"mono.dll");
+    InstallProfiler install_profiler;
+    InstallGc install_gc;
+    if (!mono) return 0;
+    install_profiler = (InstallProfiler)GetProcAddress(mono, "mono_profiler_install");
+    install_gc = (InstallGc)GetProcAddress(mono, "mono_profiler_install_gc");
+    set_events = (SetEvents)GetProcAddress(mono, "mono_profiler_set_profiler_events");
+    read_used = (ReadHeap)GetProcAddress(mono, "mono_gc_get_used_size");
+    read_capacity = (ReadHeap)GetProcAddress(mono, "mono_gc_get_heap_size");
+    if (!install_profiler || !install_gc || !set_events || !read_used || !read_capacity) return 0;
+    install_profiler(&profiler_token, NULL);
+    install_gc(record_gc, NULL);
+    set_events(&profiler_token, 0);
+    return 1;
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_begin(void)
+{
+    int slot;
+    event_count = 0;
+    mark_count = 0;
+    active_scopes = 0;
+    for (slot = 0; slot < ScopeCount; slot++) scope_calls[slot] = 0;
+    capturing = 1;
+    set_events(&profiler_token, 1 << 8);
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_end(void)
+{
+    set_events(&profiler_token, 0);
+    capturing = 0;
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_mark(int scope, int frame, int64_t source_ticks, int camera_id)
+{
+    LARGE_INTEGER clock;
+    LONG index;
+    FrameMark *mark;
+    if (!capturing) return;
+    index = InterlockedIncrement(&mark_count) - 1;
+    if (index >= MarkCapacity) return;
+    mark = &marks[index];
+    QueryPerformanceCounter(&clock);
+    mark->ticks = clock.QuadPart;
+    mark->source_ticks = source_ticks;
+    mark->used_bytes = read_used();
+    mark->capacity_bytes = read_capacity();
+    mark->scope = scope;
+    mark->frame = frame;
+    mark->thread_id = GetCurrentThreadId();
+    mark->camera_id = camera_id;
+    QueryPerformanceCounter(&clock);
+    InterlockedExchange64(&mark->sample_end_ticks, clock.QuadPart);
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_scope_begin(int slot)
+{
+    if (!capturing) return;
+    active_scopes |= 1 << slot;
+    InterlockedIncrement64(&scope_calls[slot]);
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_scope_end(int slot)
+{
+    active_scopes &= ~(1 << slot);
+}
+
+__declspec(dllexport) int64_t __cdecl etgm_gc_scope_calls(int slot)
+{
+    return scope_calls[slot];
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_event_count(void) { return event_count; }
+__declspec(dllexport) int __cdecl etgm_gc_mark_count(void) { return mark_count; }
+__declspec(dllexport) int64_t __cdecl etgm_gc_clock_frequency(void)
+{
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    return frequency.QuadPart;
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_event_at(int index, GcEvent *event)
+{
+    if (index < 0 || index >= event_count || index >= EventCapacity || !events[index].ticks) return 0;
+    *event = events[index];
+    return 1;
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_mark_at(int index, FrameMark *mark)
+{
+    if (index < 0 || index >= mark_count || index >= MarkCapacity || !marks[index].sample_end_ticks) return 0;
+    *mark = marks[index];
+    return 1;
+}
+
+typedef void (__cdecl *ObjectCallback)(void **, int, void *);
+typedef void (__cdecl *WorldCallback)(void);
+typedef void *(__cdecl *LivenessBegin)(void *, unsigned int, ObjectCallback, void *, WorldCallback, WorldCallback);
+typedef void (__cdecl *LivenessAction)(void *);
+typedef void *(__cdecl *ObjectClass)(void *);
+typedef unsigned int (__cdecl *ObjectSize)(void *);
+typedef const char *(__cdecl *ClassText)(void *);
+typedef void *(__cdecl *HandleTarget)(unsigned int);
+
+typedef struct {
+    void *klass;
+    int64_t objects;
+    int64_t bytes;
+} ClassInventory;
+
+enum { HeapObjectCapacity = 2097152, HeapClassCapacity = 32768 };
+static void **heap_objects;
+static ClassInventory *heap_classes;
+static int heap_object_count, heap_dropped_objects, heap_dropped_classes, heap_world_restarts;
+
+static void __cdecl heap_world_started(void) { heap_world_restarts++; }
+static void __cdecl heap_world_stopped(void) {}
+
+static void __cdecl record_heap_objects(void **objects, int count, void *user_data)
+{
+    int index;
+    (void)user_data;
+    for (index = 0; index < count; index++) {
+        if (heap_object_count < HeapObjectCapacity) heap_objects[heap_object_count++] = objects[index];
+        else heap_dropped_objects++;
+    }
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_heap_inventory(const wchar_t *path, unsigned int sentinel_handle)
+{
+    HMODULE mono = GetModuleHandleW(L"mono.dll");
+    LivenessBegin begin = (LivenessBegin)GetProcAddress(mono, "mono_unity_liveness_calculation_begin");
+    LivenessAction from_statics = (LivenessAction)GetProcAddress(mono, "mono_unity_liveness_calculation_from_statics");
+    LivenessAction finalize = (LivenessAction)GetProcAddress(mono, "mono_unity_liveness_finalize");
+    LivenessAction start_world = (LivenessAction)GetProcAddress(mono, "mono_unity_liveness_start_gc_world");
+    LivenessAction free_state = (LivenessAction)GetProcAddress(mono, "mono_unity_liveness_free_struct");
+    ObjectClass object_class = (ObjectClass)GetProcAddress(mono, "mono_object_get_class");
+    ObjectSize object_size = (ObjectSize)GetProcAddress(mono, "mono_object_get_size");
+    ClassText class_name = (ClassText)GetProcAddress(mono, "mono_class_get_name");
+    ClassText class_namespace = (ClassText)GetProcAddress(mono, "mono_class_get_namespace");
+    HandleTarget handle_target = (HandleTarget)GetProcAddress(mono, "mono_gchandle_get_target");
+    LARGE_INTEGER clock;
+    int64_t begin_ticks, end_ticks, used_before, used_after, capacity_before, capacity_after;
+    int64_t typed_bytes = 0, sentinel_objects = 0;
+    void *state, *sentinel_class;
+    void *storage;
+    int index, world_restarts;
+    FILE *writer;
+    if (!begin || !from_statics || !finalize || !start_world || !free_state || !object_class || !object_size
+        || !class_name || !class_namespace || !handle_target) return 0;
+    sentinel_class = object_class(handle_target(sentinel_handle));
+    heap_object_count = heap_dropped_objects = heap_dropped_classes = heap_world_restarts = 0;
+    storage = VirtualAlloc(NULL, HeapObjectCapacity * sizeof(void *) + HeapClassCapacity * sizeof(ClassInventory),
+        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!storage) return -1;
+    heap_objects = (void **)storage;
+    heap_classes = (ClassInventory *)(heap_objects + HeapObjectCapacity);
+    used_before = read_used();
+    capacity_before = read_capacity();
+    QueryPerformanceCounter(&clock);
+    begin_ticks = clock.QuadPart;
+    state = begin(NULL, HeapObjectCapacity / 4, record_heap_objects, NULL, heap_world_started, heap_world_stopped);
+    from_statics(state);
+    finalize(state);
+    for (index = 0; index < heap_object_count; index++) {
+        void *klass = object_class(heap_objects[index]);
+        unsigned int slot = (unsigned int)(((uintptr_t)klass >> 4) & (HeapClassCapacity - 1));
+        unsigned int attempts = 0;
+        while (heap_classes[slot].klass && heap_classes[slot].klass != klass && attempts < HeapClassCapacity) {
+            slot = (slot + 1) & (HeapClassCapacity - 1);
+            attempts++;
+        }
+        if (attempts == HeapClassCapacity) heap_dropped_classes++;
+        else {
+            int64_t bytes = object_size(heap_objects[index]);
+            heap_classes[slot].klass = klass;
+            heap_classes[slot].objects++;
+            heap_classes[slot].bytes += bytes;
+            typed_bytes += bytes;
+            if (klass == sentinel_class) sentinel_objects++;
+        }
+    }
+    world_restarts = heap_world_restarts;
+    start_world(state);
+    free_state(state);
+    QueryPerformanceCounter(&clock);
+    end_ticks = clock.QuadPart;
+    used_after = read_used();
+    capacity_after = read_capacity();
+    memset(heap_objects, 0, HeapObjectCapacity * sizeof(void *));
+    _wfopen_s(&writer, path, L"wb");
+    if (writer) {
+        fprintf(writer, "namespace\tclass\tclassAddress\tobjects\tobjectBytes\n");
+        for (index = 0; index < HeapClassCapacity; index++)
+            if (heap_classes[index].klass)
+                fprintf(writer, "%s\t%s\t%llu\t%lld\t%lld\n", class_namespace(heap_classes[index].klass),
+                    class_name(heap_classes[index].klass), (unsigned long long)(uintptr_t)heap_classes[index].klass,
+                    (long long)heap_classes[index].objects, (long long)heap_classes[index].bytes);
+        if (fclose(writer) != 0) writer = NULL;
+    }
+    VirtualFree(storage, 0, MEM_RELEASE);
+    heap_objects = NULL;
+    heap_classes = NULL;
+    if (!writer) return -1;
+    {
+        wchar_t status_path[32768];
+        if (swprintf(status_path, 32768, L"%ls.status.tsv", path) < 0) return -1;
+        _wfopen_s(&writer, status_path, L"wb");
+        if (!writer) return -1;
+        fprintf(writer, "beginTicks\tendTicks\tusedBefore\tusedAfter\tcapacityBefore\tcapacityAfter\tobjects\tobjectBytes\tdroppedObjects\tdroppedClasses\tworldRestarts\tsentinelObjects\n");
+        fprintf(writer, "%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%lld\t%d\t%d\t%d\t%lld\n",
+            (long long)begin_ticks, (long long)end_ticks, (long long)used_before, (long long)used_after,
+            (long long)capacity_before, (long long)capacity_after, heap_object_count, (long long)typed_bytes,
+            heap_dropped_objects, heap_dropped_classes, world_restarts, (long long)sentinel_objects);
+        if (fclose(writer) != 0) return -1;
+    }
+    return 1;
+}

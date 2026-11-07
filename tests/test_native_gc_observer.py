@@ -1,0 +1,79 @@
+"""Offline ABI and callback-source checks; no Unity or live Mono initialization."""
+
+import ctypes
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class GcEvent(ctypes.Structure):
+    _fields_ = [("ticks", ctypes.c_int64), ("kind", ctypes.c_int), ("generation", ctypes.c_int),
+               ("thread", ctypes.c_uint32), ("active_scopes", ctypes.c_int)]
+
+
+class FrameMark(ctypes.Structure):
+    _fields_ = [("ticks", ctypes.c_int64), ("sample_end", ctypes.c_int64), ("source", ctypes.c_int64),
+               ("used", ctypes.c_int64), ("capacity", ctypes.c_int64), ("scope", ctypes.c_int),
+               ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("camera", ctypes.c_int)]
+
+
+class NativeGcObserverTests(unittest.TestCase):
+    def test_interop_layout_is_fixed_width_x64(self):
+        self.assertEqual(ctypes.sizeof(GcEvent), 24)
+        self.assertEqual(ctypes.sizeof(FrameMark), 56)
+        self.assertEqual(GcEvent.thread.offset, 16)
+        self.assertEqual(FrameMark.scope.offset, 40)
+
+    def test_gc_callback_has_no_managed_or_heap_sampling_calls(self):
+        text = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        body = text.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
+        for forbidden in ("malloc", "read_used(", "read_capacity(", "WriteFile", "fopen", "EnterCriticalSection",
+                          "mono_object_get_size", "LoadLibrary", "printf"):
+            self.assertNotIn(forbidden, body)
+        self.assertIn("QueryPerformanceCounter", body)
+        self.assertIn("InterlockedIncrement", body)
+        self.assertIn("GetCurrentThreadId", body)
+
+    def test_only_owned_profiler_flags_are_changed(self):
+        text = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        self.assertIn('"mono_profiler_set_profiler_events"', text)
+        self.assertNotIn('"mono_profiler_set_events"', text)
+        self.assertNotIn('"mono_profiler_install_allocation"', text)
+        self.assertNotIn("1 << 7", text)
+        self.assertIn("set_events(&profiler_token, 1 << 8)", text)
+        self.assertNotIn("mono_gc_collect", text)
+
+    def test_active_scope_is_thread_local_and_cleared_by_finalizer(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("__declspec(thread) int active_scopes", native)
+        self.assertIn("events[index].active_scopes = active_scopes", native)
+        self.assertIn("finalizer: new HarmonyMethod", managed)
+        self.assertNotIn("ETGM_NATIVE_ALLOC_TRACE", managed)
+        self.assertNotIn("AllocateSelfTest", managed)
+
+    def test_managed_probe_is_disabled_before_loading_native_library(self):
+        text = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        method = text.split("public static void Install", 1)[1].split("private static void UpdateBegin", 1)[0]
+        self.assertLess(method.index('"ETGM_NATIVE_GC_TRACE"'), method.index("LoadLibraryW(helper)"))
+        self.assertNotIn("GC.Collect", text)
+        self.assertNotIn("FreeLibrary", text)
+
+    def test_inventory_finalizes_tags_before_getters_and_runs_after_gc_capture(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        body = native.split("etgm_gc_heap_inventory", 1)[1]
+        self.assertLess(body.index("finalize(state)"), body.index("object_class(heap_objects[index])"))
+        self.assertLess(body.index("start_world(state)"), body.index("_wfopen_s"))
+        callback = native.split("static void __cdecl record_heap_objects", 1)[1].split("__declspec(dllexport)", 1)[0]
+        for forbidden in ("object_class(", "object_size(", "malloc", "fprintf", "mono_object_get_class"):
+            self.assertNotIn(forbidden, callback)
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        close = managed.split("public static void Close", 1)[1]
+        self.assertLess(close.index("etgm_gc_end()"), close.index('"ETGM_NATIVE_HEAP_INVENTORY"'))
+        self.assertIn("static-root-reachable-subset-not-whole-heap", managed)
+
+
+if __name__ == "__main__":
+    unittest.main()

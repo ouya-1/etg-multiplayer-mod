@@ -41,6 +41,7 @@ public sealed partial class RealPlayProbe
         frameTiming.WriteLine("seconds\tdeltaMs\tframe\tloading\twallClock\tclockText\tgc0\tgc1\tgc2\theapBytes\theapSizeBytes");
         WriteFrameTimingStatus("open");
         RealPlayRecoveryTrace.Install(typeof(EtgMultiplayerPlugin), output, role, LogPublic);
+        RealPlayNativeGc.Install(typeof(EtgMultiplayerPlugin), output, LogPublic);
         if (frameTimingPair)
         {
             RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);
@@ -67,6 +68,7 @@ public sealed partial class RealPlayProbe
             Application.targetFrameRate = pairFrameRate;
         }
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
+        RealPlayNativeGc.LateStart(tick);
         if (RealPlayFramePhase.On) PhaseTraceLateStart(tick);
         double frameMs = RecordFrameTiming(tick, GC.CollectionCount(0));
         if (pairCombat) RecordPairCombatSample();
@@ -91,6 +93,7 @@ public sealed partial class RealPlayProbe
             nextHeartbeat = Time.realtimeSinceStartup + 1f;
         }
         if (RealPlayFramePhase.On) RealPlayFramePhase.MarkLateEnd(System.Diagnostics.Stopwatch.GetTimestamp());
+        RealPlayNativeGc.LateEnd();
     }
 
     private IEnumerator RunPassiveClient()
@@ -143,6 +146,7 @@ public sealed partial class RealPlayProbe
                 combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;
             ReleaseCombatInput();
         }
+        RealPlayNativeGc.Close();
         if (RealPlayFramePhase.On)
         {
             Camera.onPreRender -= PhaseCameraPreRender;

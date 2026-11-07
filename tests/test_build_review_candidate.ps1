@@ -119,7 +119,17 @@ foreach ($case in $helperCases) {
     if ($case.target -eq 'WindowLayout' -and ($helper.inputs.extractedSource.parsed -ne $true -or
         $helper.inputs.extractedSource.scratchWritten -ne $false -or (Test-Path -LiteralPath (Join-Path $helperOutput 'compile')))) { throw 'Window plan misreports extracted source/scratch creation' }
 }
-$summary = [ordered]@{ staticChecks = $checks; planCases = 2 + $helperCases.Count; negativeCases = $negativeCases.Count
+$nativeOutput = Join-Path $output 'MonoGc-plan'
+& $tool -Target MonoGc -PlanOnly -OutputDirectory $nativeOutput
+$native = Get-Content -LiteralPath (Join-Path $nativeOutput 'result.json') -Raw | ConvertFrom-Json
+if (-not $native.ok -or $native.cases[0].ran -or $native.inputs.sources -ne 1 -or
+    @($native.inputs.probeSources)[0] -ne 'NativeGcObserver.c' -or $native.inputs.references -ne 0 -or
+    $native.inputs.resources -ne 0 -or $native.authority.flags -notcontains '/LD' -or
+    $native.authority.flags -notcontains '/TC' -or $native.authority.commandLineFlags.Count -ne 0) {
+    throw 'Mono collector helper plan differs from private native compile scope'
+}
+if (@($native.authority.flags | Where-Object { $_ -eq '/I"' }).Count -gt 0) { throw 'Native include arguments were flattened' }
+$summary = [ordered]@{ staticChecks = $checks; planCases = 3 + $helperCases.Count; negativeCases = $negativeCases.Count
     probeSources = $probe.inputs.sources; probeReferences = $probe.inputs.references; probeResources = $probe.inputs.resources
     compilerInvoked = $false; ok = $true }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'test-summary.json') -Encoding utf8NoBOM

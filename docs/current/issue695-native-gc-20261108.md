@@ -1,0 +1,95 @@
+# #695 原生 GC 与堆内容补证
+
+本轮自有 HEAD `34ba18ae`，开场 fetch 的 main `2a1e923e`，产品仍协议155、最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+
+## 跑前口径与量具
+
+沿用每端独立连续3120帧、剔120取3000、60fps/vSync0、960×540、UDP/Pilot/原生跟随相机。没有跨端same-tick或WINDOW配对，N/T不适用。实际QPC关联GC事件与阶段，不拿帧标签硬配调用。`ETGM_NATIVE_GC_TRACE=1`才加载私有原生helper；常态只写预分配GC事件与mark，窗后导出。
+
+- Mono回调只取QPC、event、generation、thread及TLS活动方法位，不回托管、不读heap、不分配/锁/IO。只改本量具profiler flags，不强制GC。
+- mark在普通线程上读native used/capacity，并保sample起止、原Late ticks、frame、thread和cameraID。相邻mark的ticks和净used完整闭合；未标记的引擎区间明确为residual。
+- 四方法位为PumpReceive/UDP.Receive/TickSession/NativeEnemyQuarantine.Suppress，异常finalizer清位；只说明GC回调时正在执行的方法，不能当累计申请来源。calls是整个记录期含warmup、边界额外调用和无包Receive返回的计数，不是物理数据报。
+- 只有真实0..5事件：START、MARK_START/END、RECLAIM_START/END、END；没有6..9停/启世界事件，所有STW字段null，不能把collector envelope叫独立STW暂停。
+
+## 旧失败原样保留
+
+|新窗|实际结果|不能声称|
+|---|---|---|
+|r44|普通3120窗RECORDED，native安装DllNotFound；两端UNCOVERED|不是零GC或量具成功|
+|r45|跑前空闲扫描后他票取得原生锁，runner等待30秒拒绝；本地result/终结文件及目录未找到|不補造launched/收据；未运行dllmap方案已撤|
+|r46|direct LoadLibrary句柄/GetProcAddress方式真实录GC和marks|非STW、actualallocated或修复|
+|r47|晚启allocation callback的byte[]/object/string自检失败，两端InvalidOperationException|flag已启的整窗不能作纯GC性能对照；无可信allocated|
+
+r47扩展已从最终源码撤掉，不patch Mono内部变量或快allocator。公开Unity `unity-2017.4/mono/metadata/object.c` 中快分配器选择的profile_allocs可先变FALSE，后启flag不恢复，预JIT分配也未必回调；此源码解释属于能力背景，目标runtime实测失败才是拒用依据。
+
+## 新固定窗实测
+
+r46安静（各端2280..5399、1592..4711）；r48安静（2212..5331、1588..4707）；r49自然GatlingGullRoom05/产品复制体（11121..14240、10512..13631）。各端完整3120、剔120保3000、无loading，native各6events/96,751marks且无截断，time/net段账3000/3000闭合。
+
+|窗/端|mean / p50 / p95 / p99 / max ms|>50 / >100|gc0/1/2|collector ms / 执行阶段|
+|---|---|---|---|---|
+|r46 A|16.585962 / 16.558 / 19.927 / 22.613 / 75.729|1 / 0|1/1/1|69.8195 / probeLate|
+|r46 B|16.598184 / 16.578 / 18.152 / 24.654 / 86.522|1 / 0|1/1/1|70.1799 / productUpdate|
+|r48 A|16.589731 / 16.593 / 19.242 / 21.399 / 86.065|1 / 0|1/1/1|75.2744 / probeLate|
+|r48 B|16.589069 / 16.565 / 17.992 / 24.005 / 89.151|1 / 0|1/1/1|72.1888 / UpdateEnd→LateBegin residual|
+|r49 A|16.589995 / 16.592 / 20.395 / 21.784 / 95.570|1 / 0|1/1/1|78.4642 / productUpdate|
+|r49 B|16.609913 / 16.582 / 21.221 / 25.019 / 88.062|2 / 0|1/1/1|78.1975 / cameraPost→next UpdateBegin residual|
+
+GC callback与mark均在本端主线程。r46 A实际mark frame4668中的GC记为相邻Late长frame4669；r48 A实际4613、长4614；不改标签或把它们写成Update内GC。r48/r49四方法mask全部0，只能说这4次GC未落其活动区间，不能否定它们之前的累计分配。
+
+r49 B另有frame12826/wall64.1112ms，三代增量0、没有native GC overlap，最大区间beforeRender→cameraPreRender53.0974ms留residual；不能把两长帧都归GC。GC帧12824确为三代各+1，独立核验初次误抄已撤回。
+
+## 绝对heap与残差
+
+|窗/端|最近GC前→后used B|capacity B|前gap / 后gap ms|
+|---|---|---|---|
+|r46 A|447901696→305381376|447901696|0.0144 / 0.0237|
+|r46 B|431112192→310235136|431124480|0.5821 / 0.2793|
+|r48 A|447959040→305692672|448090112|0.9750 / 3.6795|
+|r48 B|431312896→310562816|431312896|0.1692 / 0.4840|
+|r49 A|440680448→341991424|448090112|0.4839 / 0.3470|
+|r49 B|431312896→337887232|431312896|0.1183 / 1.7803|
+
+这些是相邻mark heap读数，不是可达live set。r49 A/B净used段和+12591104/+11800576B；frame表端点+12566528/+11796480B，读时点不同，不混算。r49残差41,302.9876/40,672.6130ms（约50秒窗），没有把大残差归零或叫完整engine账。
+
+各端3000个productUpdate、productLate、probeLate区间和36,000组带cameraID的回调区间，其余48,000段为residual。渲染回调并非仅主相机/pureGPU；product Update/Late不是引擎全部Update/Late。r49 heap mark读总耗时13.5712/12.3530ms，最大单mark0.0532/0.0549ms；不是全部观察器/Harmony/日志成本。native/sourceLate偏差最大0.0005/0.0004ms，均保留。
+
+r49 Bossalive1恒、nativeAI1/0、无死亡/ghost/invalid，state max36/35、非零1665/1663帧，真伤害90.5→89/95.5→93.5、窗内不回血不开火。测试侧初始health100不是正常难度，state表不是像素密度。所见窗前/后截图显示真实Boss和角色，非逐帧/全Boss/异地四端验收。
+
+**ENV偏离**：r48/r49按现役默认布局跑，但实际枚举仅1屏，主屏两窗横排，并非计划/早期r46的副屏纵排；截图保护通过、没有移动他人窗口。保真实偏离，不与r46作跨屏因果比较，不重跑旧窗洗绿。两新窗>100均0只说明有限场景没有该现象，不证伪151长局557MiB投诉。
+
+## 340–450MB里住了什么
+
+目标UnityPlayer为2017.4.27。真实mono.dll导出表：`GC_dump`、`mono_gc_walk_heap`、`GC_get_free_bytes`无导出；object/class/size和Unity liveness、`mono_unity_capture_memory_snapshot/free`有导出。有native helper/头文件不等于可动态链接内部libgc函数；没有加载另一份libgc冒充当前堆。
+
+实际DLL的used-size汇编为两个native计数读取相减，heap-size读前者；对应公开Unity源码是`GC_get_heap_size()-GC_get_free_bytes()`。libgc的free接口只返回`GC_large_free_bytes`下界。因此used包括尚未回收对象、保守保留、部分size-class空槽/对齐等，不能叫live；capacity-used不代表全部碎片。r49 A/B GC后collector-free约101.18/89.10MiB（23.68%/21.66%），不能据<50%否掉“大半碎片”。
+
+已采用窗后一次的静态根liveness类直方图而非原始堆dump：native只存对象指针，遍历后清vtable tag、仍停世界时聚合class/逻辑shallow size，然后恢复世界写类名/count/bytes，不输出对象地址或内容。静态sentinel在实际结果恰好1；不是局部根。corlib/specialstatics、栈/native/handle-only根仍缺；typed与used差额只叫unattributed，不能叫碎片/垃圾/泄漏。全heap快照虽可用但会复制heap和元数据并人为停世界，不是一行低扰动直方图，暂未调用。
+
+r50第一张1048576对象上限实际截断：A丢85953/B88107，各一次runtime内部世界重启，status窗成功不覆盖`UNCOVERED(inventory-truncated,inventory-world-restarted-during-walk)`；约141/142MB是已收录逻辑bytes，不作完整总量。仅按实测约113万对象将helper上限升2097152，另登记r51，原r50不改。r51两次跑前遇其它票owned EtG而未调用runner/目录不存在；后自然空闲且现役锁允许才启动。
+
+**r51最终静态根子集 OBSERVED**：两端完整3120窗结束后一次inventory，droppedObjects/classes0、内部worldRestarts0、sentinelObjects1；used/capacity前后相等，没有强制GC。A 1,134,530对象/3,959类指针、逻辑147,857,569B（141.008MiB），B 1,136,684/3,920、149,395,533B（142.475MiB）。A/B当时used319.758/316.852MiB、capacity427.332/411.363MiB，collector-free107.574/94.512MiB；**未归因差额178.750/174.377MiB，不是碎片估计**。typed只解释约44.10%/44.97% used，不能把另外55%叫空洞。这个结果属于安静首层，不代表151长局大堆。
+
+|类名合并排行|A MiB / 对象|B MiB / 对象|
+|---|---|---|
+|System.String|12.397 / 163789|12.414 / 163502|
+|UnityEngine.Vector3[]|10.532 / 34410|11.646 / 34218|
+|Dungeonator.CellData|8.778 / 25567|8.778 / 25567|
+|System.Byte[]|6.644 / 4571|6.620 / 4497|
+|UnityEngine.Vector4[]|6.024 / 3581|6.779 / 3960|
+|System.Boolean[]|6.601 / 2683|5.881 / 2134|
+|System.Collections.Generic.List`1|4.722 / 154730（550变体）|4.776 / 156500（549变体）|
+
+还有tk2d sprite定义、UI数组、房间原型、Mono.Cecil的Instruction/TypeReference等实际保留对象；不是凭类名把对象归给产品或量具。类名合并把泛型实例合计，原类指针行仍分别保留，仅逻辑shallow大小。r51遍历+汇总耗时114.6287/114.7670ms是人为窗后暂停，不进入固定窗p99/GC率；没有用新量具暂停制造卡顿复现。完整类TSV/原始对象计数仅本地，轻量结果见`issue695-native-heap-summary-20261108.json`。
+
+## 验证、清理与下一步
+
+私有MSVC MonoGc及142源/19refs Probe完整编译0错，最终C警告0、Probe160条既有警告；指定builder scratch实际DELETED。GC分析9、native ABI/source6、heap合成6、帧分析16、恢复17通过；builder23静态/7plan+4negative、pair18/20、passive24/20、预编译bundle9。实现、命令检查、独立静态和raw复算分账；独立误报static sentinel/GC帧计数已按raw撤回，不为误报膨胀代码。
+
+r44/r46/r47/r48/r49已实际核绝对路径/祖先/树无重解析、所有权/终结/no消费者，product日志复制到product-logs，实际managed输入留source-evidence。仅这批新run的runtime/save/helper/inputs清理命令在CreateProcess前被策略拒绝，未删除；**BLOCKED(cleanup-policy)**，不重试/換工具/移走绕删。旧拒绝目标不碰，正式插件/资源/个人档/config/local/.codegraph不动。active产品/helper保继续输入；其余未清理由如实保留，不统计回收量。
+
+r50/r51也已核同样路径/重解析/marker/活跃消费者/终结与依赖，product日志和实际managed源已保，r51最终native源码留本地source-evidence；r50不冒充最终扩容源码。仅这两个后来新run的runtime/save/helper/inputs删除再次在CreateProcess前被拒，未执行，BLOCKED且不重试；没有触碰前一批拒绝对象。最终扩容helper与Probe保当前可重现输入。
+
+本轮新TEMP bundle/plan测试的可再生copied-inputs删除也在CreateProcess前拒绝，检查/删除未执行，BLOCKED保留且不重试，不声称已清。指定builder自身编译scratch已实际清完，不把它替其它删除完成。
+
+本轮M2只收“净used逐帧段账有据、残差显式”子项，#695进度3/4（+1）；完整engine细分、实际申请/可达live/碎片比例、独立STW、客机独有原因和M4均缺证。#711仍2/3（+0），没有新产品优化。下一步优先核堆内容覆盖/观察器保留与正常GC，不凭class排行或78ms选堆策略，不改保存/线程/缓存/同步/可见内容。
