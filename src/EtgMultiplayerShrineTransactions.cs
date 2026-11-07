@@ -56,8 +56,10 @@ namespace EtgMultiplayer
             public ShrineTransactionKey key;
             public ShrineLease lease;
             public byte flags;
+            public ShrineVerdict verdict;
             public Component shrine;
             public bool targetBound, stateAttempted, stateDone, stateFailed;
+            public bool reusableShrineAcceptAttempted;
             public ShrineReplayEntry stateReplay, outcomeReplay;
         }
 
@@ -746,7 +748,7 @@ namespace EtgMultiplayer
             if (!acceptedShrineStates.TryGetValue(key, out accepted))
             {
                 if (acceptedShrineStates.Count >= ShrineUseLedger.MaxVerdicts) return;
-                accepted = NewShrineAcceptedState(key, decision.stateFlags, lease);
+                accepted = NewShrineAcceptedState(key, decision.stateFlags, lease, decision.verdict);
                 acceptedShrineStates.Add(key, accepted);
             }
             if (accepted.flags != decision.stateFlags) return;
@@ -787,7 +789,7 @@ namespace EtgMultiplayer
                 : acceptedShrineStates.TryGetValue(key, out accepted);
         }
 
-        private ShrineAcceptedState NewShrineAcceptedState(ShrineTransactionKey key, byte flags, ShrineLease lease)
+        private ShrineAcceptedState NewShrineAcceptedState(ShrineTransactionKey key, byte flags, ShrineLease lease, ShrineVerdict verdict)
         {
             Component shrine = null;
             PendingShrineInteraction pending;
@@ -798,7 +800,7 @@ namespace EtgMultiplayer
             else if (shrineTransactions.TryGetValue(key, out transaction)) shrine = transaction.shrine;
             else shrine = FindShrine(key.shrineId);
             ShrineAcceptedState accepted = new ShrineAcceptedState { key = key, flags = flags, shrine = shrine,
-                lease = lease, targetBound = !ReferenceEquals(shrine, null) };
+                lease = lease, verdict = verdict, targetBound = !ReferenceEquals(shrine, null) };
             retainedShrineReplayStates.Add(accepted);
             return accepted;
         }
@@ -851,14 +853,13 @@ namespace EtgMultiplayer
         {
             ShrineAcceptedState accepted = entry.accepted;
             if (!ShrineReplayTargetCurrent(entry) || shrineNativeInvocation != null) return false;
-            entry.attempted = accepted.stateAttempted;
-            if (accepted.stateAttempted) return accepted.stateDone;
+            if (entry.attempted) return entry.done;
             PendingShrineInteraction pending;
             if (pendingShrineUses.TryGetValue(entry.key.txn, out pending) && pending.shrineId == entry.key.shrineId
                 && pending.lease.localSlot == entry.key.slot && pending.lease.localBinding == entry.key.binding
                 && !pending.effectDone && !pending.cancelled && !pending.failed) return false;
             if (ShrineRules.StateDonationSlotOf(entry.stateFlags) != 0 && !GameStatsManager.HasInstance) return false;
-            if ((entry.stateFlags & ShrineRules.StateFlagSpent) != 0)
+            if (!accepted.stateAttempted && (entry.stateFlags & ShrineRules.StateFlagSpent) != 0)
             {
                 ShrineAcceptedState previous;
                 if (appliedSpentShrineStates.TryGetValue(entry.shrineId, out previous))
@@ -869,17 +870,53 @@ namespace EtgMultiplayer
                         accepted.stateFailed = entry.failed = true;
                         return false;
                     }
-                    accepted.stateAttempted = entry.attempted = true;
+                    accepted.stateAttempted = true;
                     accepted.stateDone = previous.stateDone;
                     accepted.stateFailed = !accepted.stateDone;
-                    return accepted.stateDone;
                 }
-                appliedSpentShrineStates.Add(entry.shrineId, accepted);
+                else appliedSpentShrineStates.Add(entry.shrineId, accepted);
             }
-            accepted.stateAttempted = entry.attempted = true;
-            accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine, entry.lease);
-            accepted.stateFailed = !accepted.stateDone;
-            return accepted.stateDone;
+            if (!accepted.stateAttempted)
+            {
+                accepted.stateAttempted = true;
+                accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine, entry.lease);
+                accepted.stateFailed = !accepted.stateDone;
+            }
+            if (!accepted.stateDone)
+            {
+                entry.attempted = true;
+                return false;
+            }
+            AdvancedShrineController advanced = accepted.shrine as AdvancedShrineController;
+            ShrineKind kind = ShrineRules.Classify(ShrineMarkersOf(accepted.shrine));
+            if (advanced != null && (kind == ShrineKind.Peace || kind == ShrineKind.YV)
+                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot != entry.lease.localSlot)
+            {
+                if (!accepted.reusableShrineAcceptAttempted)
+                {
+                    entry.attempted = accepted.reusableShrineAcceptAttempted = true;
+                    AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);
+                    entry.attempted = false;
+                }
+                if (advanced.onPlayerVFX != null)
+                {
+                    GameObject ghost;
+                    if (!ghosts.TryGetValue(entry.key.slot, out ghost) || ghost == null) return false;
+                    tk2dBaseSprite body = BodySpriteFor(entry.key.slot, ghost);
+                    if (body == null) return false;
+                    entry.attempted = true;
+                    GameObject effect = SpawnManager.SpawnVFX(advanced.onPlayerVFX);
+                    tk2dBaseSprite sprite = effect.GetComponent<tk2dBaseSprite>();
+                    sprite.PlaceAtPositionByAnchor(body.WorldCenter.ToVector3ZUp() + advanced.playerVFXOffset,
+                        tk2dBaseSprite.Anchor.MiddleCenter);
+                    effect.transform.parent = ghost.transform;
+                    sprite.HeightOffGround = 0.2f;
+                    body.AttachRenderer(sprite);
+                    sprite.transform.localPosition = sprite.transform.localPosition.QuantizeFloor(0.0625f);
+                }
+            }
+            entry.attempted = true;
+            return true;
         }
     }
 }
