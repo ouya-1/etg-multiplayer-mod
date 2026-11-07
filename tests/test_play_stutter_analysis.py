@@ -1,0 +1,120 @@
+"""只用合成日志，验证计数口径，不启动游戏或读玩家存档。"""
+
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+SPEC = importlib.util.spec_from_file_location("analyze_play_stutter", Path(__file__).resolve().parents[1] / "tools" / "analyze_play_stutter.py")
+ANALYSIS = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ANALYSIS)
+
+
+def frame(stamp, elapsed, count, over100, average=10, p99=20):
+    return f"12:00:{stamp} FRAME-STATS t={elapsed} frames={count} window=4096 over100Total={over100} avgMs={average} p95Ms=15 p99Ms={p99} over50=100 over100=10 maxMs=150"
+
+
+def fixture():
+    return [
+        "12:00:00.000 EtG Multiplayer v0.151.0 protocol 151 initialized (host)",
+        "12:00:01.000 FLOOR-TRANSITION floor=1 stage=descriptor-accepted ",
+        "12:00:02.000 PROFILE load end frame=10 phases=1 spanMs=1000",
+        "12:00:03.000 FLOOR-TRANSITION floor=1 stage=native-ready ",
+        frame("04.000", 4, 10000, 50),
+        frame("05.000", 5, 10100, 51),
+        frame("06.000", 6, 10200, 52),
+        "12:00:07.000 PROFILE window=10s frames=100 plugin=100ms worst=100ms",
+        "12:00:07.000 PROFILE   phases: session=80ms combat=20ms",
+        "12:00:07.001 TICKS window=10s frames=100 worst=sess:TickSession avg=0.8ms",
+        "12:00:08.000 ALLOC-ATTR role=client t=8 win=10s frames=100 modKB/f=10 otherKB/f=2 preKB/f=8 midKB/f=1 tailKB/f=1 postUpdKB/f=1 renderKB/f=1 gc=2",
+        "12:00:09.000 TICKS window=10s frames=200 worst=sess:TickClientRecovery avg=0.4ms",
+        "12:00:10.000 ALLOC-ATTR role=client t=10 win=10s frames=200 modKB/f=20 otherKB/f=4 preKB/f=16 midKB/f=2 tailKB/f=2 postUpdKB/f=2 renderKB/f=2 gc=3",
+        frame("11.000", 11, 15000, 56, p99=30),
+        frame("12.000", 12, 15500, 57, p99=40),
+        "12:00:13.000 Returned to the foyer after the run; the session stays connected.",
+        frame("14.000", 14, 16000, 58),
+        "12:00:15.000 [ALLOC-SPIKE] role=host t=9 wallMs=150 engineMs=5 gc0=1 heapDelta=-100",
+        "12:00:15.000 [ALLOC-SPIKE] role=host t=13 wallMs=900 engineMs=5 gc0=1 heapDelta=-200",
+        "12:00:15.000 [ALLOC-SPIKE-HEAPMAX] role=host t=9 wallMs=150 gc0=1 heapDelta=-100",
+    ]
+
+
+class PlayStutterTests(unittest.TestCase):
+    def test_cumulative_differences_not_overlapping_ring_counts(self):
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(fixture()))
+        self.assertEqual(result["interior_counts"]["frames"], 5300)
+        self.assertEqual(result["interior_counts"]["over100"], 5)
+        self.assertIsNone(result["interior_counts"]["over50"])
+        self.assertIsNone(result["interior_counts"]["p99_ms"])
+        self.assertEqual(result["rolling_report_values_not_global_frame_percentiles"]["p99Ms"]["count"], 2)
+        self.assertEqual(result["worst_p99_ring"]["p99Ms"], 40)
+
+    def test_missing_profile_not_zero_and_previous_window_required(self):
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(fixture()))
+        self.assertEqual(result["profile_coverage"]["reported_windows"], 0)
+        self.assertEqual(result["profile_coverage"]["tick_windows"], 1)
+        self.assertEqual(result["profile_coverage"]["tick_frames"], 200)
+        self.assertIsNone(result["profile_coverage"]["plugin_ms_per_reported_frame"])
+        self.assertEqual(result["positive_net_heap_windows_not_allocation_bytes"]["gc0_delta_sum"], 3)
+
+    def test_exit_role_and_flush_stamp_do_not_reassign_event(self):
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(fixture()))
+        self.assertEqual(result["spikes"][0]["floor_by_bracketing_anchors"], 1)
+        self.assertIsNone(result["spikes"][1]["floor_by_bracketing_anchors"])
+        self.assertEqual(result["bracketed_floor_top_samples"]["count"], 1)
+        self.assertEqual(result["bracketed_floor_top_samples"]["gc0_positive"], 1)
+
+    def test_native_load_within_descriptor_does_not_add_floor(self):
+        lines = fixture()
+        lines.insert(2, "12:00:01.500 FLOOR-NATIVE-STAGE floor=1 stage=GameManager.LoadNextLevelAsync_CR status=created ")
+        result = ANALYSIS.parse_log(lines)
+        self.assertEqual(len(result["floors"]), 1)
+        self.assertEqual(result["floors"][0]["ready_stamp"], "12:00:03.000")
+
+    def test_old_ring_and_insufficient_warmup_remain_uncovered(self):
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(fixture()[:6]))
+        self.assertEqual(result["interior_counts"]["frames"], 0)
+        self.assertIsNone(result["worst_p99_ring"])
+        self.assertIsNone(ANALYSIS.spread([]))
+
+    def test_sensitive_unselected_text_is_not_preserved(self):
+        lines = fixture()
+        lines.insert(0, "11:59:00.000 Player display name: private_name")
+        lines.insert(1, "11:59:01.000 LINK peer=192.0.2.1:7777 id=12345678901234567")
+        result = str(ANALYSIS.summarize(ANALYSIS.parse_log(lines)))
+        self.assertNotIn("private_name", result)
+        self.assertNotIn("192.0.2.1", result)
+        self.assertNotIn("12345678901234567", result)
+
+    def test_focus_installation_is_not_focus_observation(self):
+        result = ANALYSIS.parse_log([
+            "12:00:00.000 BACKGROUND-INPUT-GUARD installed enabled=1",
+            "12:00:01.000 BACKGROUND-INPUT-GUARD active focused=0",
+            "12:00:02.000 BACKGROUND-INPUT-GUARD inactive focused=1",
+        ])
+        self.assertEqual([row["focused"] for row in result["focus"]], [0, 1])
+
+    def test_rate_limited_errors_and_network_fields_keep_their_scope(self):
+        lines = fixture() + [
+            "12:00:16.000 Goop op apply fault: kind=13 (TargetInvocationException)",
+            "12:00:17.000 [diag] link=Connected, listen=7777, hosting=False, mySlot=1, peers=1, g=gp=0:gx613:gl0",
+            "12:00:18.000 SLOW PACKET outer=0x0F inner=0xAD len=100 ms=150.25",
+            "12:00:19.000 LINK peer=192.0.2.1:7777 slot=0 rxMs=2 rtt=150 txMs=0",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        self.assertEqual(result["goop_fault_counter_maximum"]["count"], 613)
+        self.assertEqual(result["exception_log_lines_not_event_totals"]["categories"]["goop-op-apply"], 1)
+        self.assertEqual(result["slow_packet_logged_samples_all_file"]["maximum"]["ms"], 150.25)
+        self.assertIsNone(result["link_poll_values_not_packet_latencies"]["rtt"])
+        self.assertNotIn("192.0.2.1", str(result))
+
+    def test_spike_anchors_cover_start_not_only_settlement(self):
+        lines = fixture()
+        lines.insert(2, frame("01.500", 1.5, 8000, 40))
+        lines.append("12:00:20.000 [ALLOC-SPIKE] role=host t=6.5 wallMs=5000 engineMs=4 gc0=1 heapDelta=-100")
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        self.assertIsNone(result["spikes"][-1]["floor_by_bracketing_anchors"])
+
+
+if __name__ == "__main__":
+    unittest.main()
