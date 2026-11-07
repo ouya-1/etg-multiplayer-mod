@@ -102,6 +102,8 @@ namespace EtgMultiplayer
                 return;
             }
             AIActor actor = st.actor;
+            foreach (HelicopterDeathLease helicopter in helicopterDeaths.Values)
+                if (ReferenceEquals(helicopter.Actor, actor)) return;
             int token = actor.gameObject != null ? actor.gameObject.GetInstanceID() : 0;
             if (!retiringVisuals.Begin(token, Time.unscaledTime))
             {
@@ -207,6 +209,11 @@ namespace EtgMultiplayer
                     ReplayConvictDeathShow(actor, controller, token);
                     return;
                 }
+                if (controller.GetType().Name == "HelicopterDeathController")
+                {
+                    ReplayHelicopterDeathShow(actor, controller, token);
+                    return;
+                }
                 if (DeathDirectorUnsafeOnReplica(controller.GetType().Name))
                 {
                     RefuseBossDeathDirector(actor, controller, token);
@@ -285,8 +292,7 @@ namespace EtgMultiplayer
         // produce a frozen corpse instead).
         private static bool DeathDirectorUnsafeOnReplica(string controllerName)
         {
-            return controllerName == "HelicopterDeathController"
-                || controllerName == "MegalichDeathController";
+            return controllerName == "MegalichDeathController";
         }
 
         private void RefuseBossDeathDirector(AIActor actor, Component controller, int token)

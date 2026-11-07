@@ -380,6 +380,7 @@ namespace EtgMultiplayer
             // 应用层另有三连重发兜底（BulletKingToadieWire.ResendCount）。少了这一行，发送边界会按
             // "unknownOpcodes" 显式拒发，修复等于没接上。opcode 0xCE 是 2026-10-24 统一裁定给 #77 的号段。
             Row(0xCE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBulletKingToadie"),
+            Row(0xF7, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgHelicopterDeath"),
         };
 
         // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的

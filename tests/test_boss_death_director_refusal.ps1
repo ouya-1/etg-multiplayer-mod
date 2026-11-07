@@ -1,7 +1,7 @@
 # M4 (#98/#102): the generic reflection entry in ReplayBossDeathShow must NOT enter a death
 # controller whose OnBossDeath also runs the next-stage director. On a replica that director
-# would mutate the LOCAL player (Helicopter -> LevelToLoadOnPitfall / ForceFall; Megalich ->
-# lich transition input override + BlockPitTiles).
+# would mutate the LOCAL player (Megalich -> lich transition input override + BlockPitTiles).
+# Helicopter is now a dedicated replay that never enters its OnBossDeath/HandleBigExplosionsCR.
 #
 # This is a source-shape gate: it proves the refusal exists, is wired BEFORE the reflection loop,
 # and is ordered ahead of the whitelist additions that would otherwise arm it (M1). It is not a
@@ -17,7 +17,6 @@ function Check([bool]$ok, [string]$name) {
 }
 Check ($source.Contains('private static bool DeathDirectorUnsafeOnReplica(')) 'refusal predicate missing'
 Check ($source.Contains('private void RefuseBossDeathDirector(')) 'refusal entry missing'
-Check ($source.Contains('controllerName == "HelicopterDeathController"')) 'Helicopter not refused'
 Check ($source.Contains('controllerName == "MegalichDeathController"')) 'Megalich not refused'
 $entry = $source.IndexOf('private void ReplayBossDeathShow(EnemyState st)', [StringComparison]::Ordinal)
 Check ($entry -ge 0) 'ReplayBossDeathShow missing'
@@ -27,6 +26,9 @@ $reflectionAt = $body.IndexOf('controller.GetType().GetMethods(', [StringCompari
 Check ($guardAt -ge 0) 'refusal not wired into ReplayBossDeathShow'
 Check ($reflectionAt -ge 0) 'reflection loop not found'
 Check ($guardAt -lt $reflectionAt) 'refusal happens AFTER the reflection entry'
+$helicopter = $body.IndexOf('ReplayHelicopterDeathShow(actor, controller, token)', [StringComparison]::Ordinal)
+Check ($helicopter -ge 0) 'Helicopter dedicated replay not wired'
+Check ($helicopter -lt $reflectionAt) 'Helicopter dedicated replay happens AFTER the reflection entry'
 $refusal = $source.Substring($source.IndexOf('private void RefuseBossDeathDirector(', [StringComparison]::Ordinal))
 Check ($refusal.Contains('RetireBossBody(actor, token, RetiringVisualReason.MissingEntry)')) 'refusal does not reclaim the body'
 Check ($refusal.Contains('bossDeathDirectorRefusals++')) 'refusal is not counted'
@@ -47,7 +49,7 @@ $loopEnd = $body.IndexOf('LogBoth("boss death show: no death entry on "', [Strin
 Check ($loopEnd -gt $reflectionAt) 'reflection loop end not found'
 $loop = $body.Substring($reflectionAt, $loopEnd - $reflectionAt)
 Check (-not $loop.Contains('MegalichDeathController')) 'Megalich special-cased inside the reflection loop'
-Check (-not $loop.Contains('HelicopterDeathController')) 'Helicopter special-cased inside the reflection loop'
+Check (-not $loop.Contains('ReplayHelicopterDeathShow')) 'Helicopter special-cased inside the reflection loop'
 Check (-not $loop.Contains('ReplayMeduziDeathShow')) 'Meduzi branch inside the reflection loop'
 Check (-not $loop.Contains('ReplayGunonDeathShow')) 'Gunon branch inside the reflection loop'
 [pscustomobject]@{ status = 'PASS'; checks = $checks; nativeUnityExecution = $false
