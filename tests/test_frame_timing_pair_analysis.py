@@ -190,6 +190,25 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         self.assertEqual(heap["slots"][0]["signedNetKiBPerFrame"], -2)
         self.assertEqual(heap["negativeCalls"], 1)
 
+    def test_nested_hash_is_separate_and_must_match_its_header(self):
+        self.test_tick_heap_complete_windows_use_frames_and_calls_separately()
+        for role in ("A", "B"):
+            path = self.directory / role / "BepInEx/plugins/etgm_logs/etgm_pid1.log"
+            text = path.read_text().replace("netWorst=pre:PumpReceive", "nestedCalls=600 netWorst=pre:PumpReceive")
+            text += "\n12:00:00.000 TICKS   nested:CheckpointLayoutHash n=600 scope=nested parent=sess:TickSession netPosKB/call=2.000 netPosKB/f=2.000 netKB/f=-3.000 negCalls=1\n"
+            path.write_text(text, encoding="utf-8")
+        result = ANALYSIS.analyze(self.directory)
+        heap = result["roles"]["B"]["tickHeap"]
+        self.assertEqual(len(heap["slots"]), 42)
+        self.assertEqual(len(heap["nestedSlots"]), 1)
+        self.assertEqual(heap["positiveNetPre21SlotsKiBPerFrame"], 4)
+        self.assertEqual(heap["negativeCalls"], 1)
+        self.assertEqual(heap["nestedSlots"][0]["signedNetKiBPerFrame"], -3)
+        path = self.directory / "B/BepInEx/plugins/etgm_logs/etgm_pid1.log"
+        path.write_text(path.read_text().replace("nestedCalls=600", "nestedCalls=601"))
+        with self.assertRaisesRegex(ValueError, "nested-detail"):
+            ANALYSIS.analyze(self.directory)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,7 +28,7 @@ namespace EtgMultiplayer
     //     区间内共 35 个 slot ⇒ 每帧约 70 次读 ≈ 1.4–3.5µs/帧，约等于 33ms 帧预算的 0.01%。
     //   * 记录：只写预分配数组，**零分配**；ETGM_TICK_ALLOC=1 另读净used与探针耗时、
     //     不构造字符串、不进字典；字符串只在每 10s 出窗口时构造。
-    //   * 结构体总量：42 slot × 96 桶及逐槽计数器，新增7个pre槽不参与旧35槽时间份额，
+    //   * 结构体总量：43 slot × 96 桶及逐槽计数器，7个pre槽与1个nested槽不参与旧35槽时间份额，
     //     构造期一次性分配，之后只读写。
     //   * `profileEnabled == false` 时 `TickSectionBegin` 连时钟都不读（一次 bool 判断后返回
     //     0），`TickSectionEnd` 首行即返回 —— 与既有 `ProfileMark` 的关闭语义一致。
@@ -89,7 +89,9 @@ namespace EtgMultiplayer
         private const int TickAllocSlotRecoveryBeforeReceive = 39;
         private const int TickAllocSlotPumpReceive = 40;
         private const int TickAllocSlotRecoveryAfterReceive = 41;
-        private const int TickSectionSlotCount = 42;
+        private const int TickSectionNonNestedSlotCount = 42;
+        private const int TickAllocSlotCheckpointLayoutHash = 42;
+        private const int TickSectionSlotCount = 43;
         private static readonly bool tickSectionAllocEnabled =
             Environment.GetEnvironmentVariable("ETGM_TICK_ALLOC") == "1";
         private static readonly string[] preTickSectionNames = new string[]
@@ -321,10 +323,16 @@ namespace EtgMultiplayer
         // **不被计入任何 slot**：它们落在 residual 里，由汇总行显式给出。
         private long TickSectionBegin()
         {
+            return TickSectionBegin(out tickSectionHeapStart);
+        }
+
+        private long TickSectionBegin(out long heapStart)
+        {
+            heapStart = 0L;
             if (profileEnabled && tickSectionAllocEnabled)
             {
                 long probeStart = profileClock.ElapsedTicks;
-                tickSectionHeapStart = GC.GetTotalMemory(false);
+                heapStart = GC.GetTotalMemory(false);
                 long startTicks = profileClock.ElapsedTicks;
                 tickSectionHeapProbeTicks += startTicks - probeStart;
                 tickSectionHeapReads++;
@@ -342,6 +350,11 @@ namespace EtgMultiplayer
 
         private void TickSectionEnd(int slot, long startTicks)
         {
+            TickSectionEnd(slot, startTicks, tickSectionHeapStart);
+        }
+
+        private void TickSectionEnd(int slot, long startTicks, long heapStart)
+        {
             if (!profileEnabled || (slot >= TickSlotCount && !tickSectionAllocEnabled)) return;
             long now = profileClock.ElapsedTicks;
             if (slot < 0 || slot >= TickSectionSlotCount) return;
@@ -350,7 +363,7 @@ namespace EtgMultiplayer
                 long heapEnd = GC.GetTotalMemory(false);
                 tickSectionHeapProbeTicks += profileClock.ElapsedTicks - now;
                 tickSectionHeapReads++;
-                long heapDelta = heapEnd - tickSectionHeapStart;
+                long heapDelta = heapEnd - heapStart;
                 tickSectionHeapSigned[slot] += heapDelta;
                 if (heapDelta < 0L) tickSectionHeapNegativeCalls[slot]++;
                 else tickSectionHeapPositive[slot] += heapDelta;
@@ -444,7 +457,7 @@ namespace EtgMultiplayer
                 long heapCalls = 0L;
                 int heapWorst = 0;
                 long preTicks = 0L;
-                for (int slotIndex = 0; slotIndex < TickSectionSlotCount; slotIndex++)
+                for (int slotIndex = 0; slotIndex < TickSectionNonNestedSlotCount; slotIndex++)
                 {
                     heapPositive += tickSectionHeapPositive[slotIndex];
                     heapSigned += tickSectionHeapSigned[slotIndex];
@@ -464,6 +477,7 @@ namespace EtgMultiplayer
                     .Append(" negCalls=").Append(heapNegativeCalls)
                     .Append(" heapFrames=").Append(tickSectionHeapFrames)
                     .Append(" heapCalls=").Append(heapCalls)
+                    .Append(" nestedCalls=").Append(tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
                     .Append(" heapReads=").Append(tickSectionHeapReads)
                     .Append(" heapProbeMs=").Append(TickSectionMs(tickSectionHeapProbeTicks).ToString("0.000", CultureInfo.InvariantCulture))
                     .Append(" netWorst=").Append(heapWorst < TickSlotCount ? tickSectionNames[heapWorst]
@@ -493,7 +507,7 @@ namespace EtgMultiplayer
             }
             if (!tickSectionAllocEnabled) return;
             tickSectionDetailLines += TickSectionSlotCount - TickSlotCount;
-            for (int slotIndex = TickSlotCount; slotIndex < TickSectionSlotCount; slotIndex++)
+            for (int slotIndex = TickSlotCount; slotIndex < TickSectionNonNestedSlotCount; slotIndex++)
             {
                 long samples = tickSectionSamples[slotIndex];
                 tickSectionLine.Length = 0;
@@ -507,6 +521,12 @@ namespace EtgMultiplayer
                 AppendTickSectionHeap(slotIndex);
                 LogBoth(tickSectionLine.ToString());
             }
+            tickSectionLine.Length = 0;
+            tickSectionLine.Append("TICKS   nested:CheckpointLayoutHash n=")
+                .Append(tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
+                .Append(" scope=nested parent=sess:TickSession");
+            AppendTickSectionHeap(TickAllocSlotCheckpointLayoutHash);
+            LogBoth(tickSectionLine.ToString());
         }
 
         private void AppendTickSectionHeap(int slot)

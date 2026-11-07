@@ -135,6 +135,10 @@ foreach ($pair in @(@('net', 'session', $sessionSlots), @('world', 'tail', $tail
 foreach ($call in @('ProfileMark("session");', 'ProfileMark("tail");')) {
     if (([regex]::Matches($mod, [regex]::Escape($call))).Count -ne 1) { throw "Aggregate mark changed: $call" }
 }
+$hashBody = [regex]::Match($mod, '(?s)private void LogFloorFingerprint\(\).*?\r?\n        \}\r?\n').Value
+if (-not [regex]::IsMatch($hashBody, 'TickSectionBegin\(out hashHeapStart\).*?CheckpointLayoutHash\(\);\s*if \(tickSectionAllocEnabled\) TickSectionEnd\(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart\);', [Text.RegularExpressions.RegexOptions]::Singleline)) {
+    throw 'Nested heap hash must preserve the parent start and bracket the original call'
+}
 foreach ($call in @('ReportTickSections(window);', 'ResetTickSectionWindow();')) {
     if (-not $profiler.Contains($call)) { throw "Profiler lifecycle not wired: $call" }
 }

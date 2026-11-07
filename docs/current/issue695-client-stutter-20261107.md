@@ -10,11 +10,11 @@
 
 用户补充pre方向后，本轮只读复核：151客机`36.8/33.2KB/f`确为第二层单个10秒窗，约90.22%；完整楼层内段帧加权为`29.9744/25.9918KB/f`、86.71%，支持pre正净堆差主导，不是九成实际申请量。前置7调用没有slot属实，但“全落现有residual”已证伪。方向保留，未新增堆读/slot、未跑安静或Boss窗、未改产品；#695仍2/4（本轮+0）。
 
-**2026-11-08新指令已执行**：默认关闭pre净堆埋点完成私有编译，安静r31与真实GatlingGull/产品复制体r33各端3120剔120取3000完整。客机最大正净差槽两工况均`TickSession`（19.085/17.361KiB/f），`PumpReceive`1.407→7.025，未据此优化。Boss客机>100=0/GC2，只有一个33.388s间隔；仍不能代表151长局557MiB堆。r32主屏窗前截图被遮挡的FAIL保留，r33另登记副屏窗；M2/M4及日志/实际申请归因仍缺证，2/4（本轮+0）。
+**2026-11-08最新布局指纹线索已定向实跑**：安静r35与真实GatlingGull/产品复制体r36各端3120剔120取3000完整。客机`CheckpointLayoutHash`正净堆18.833/17.203KiB/f，占父`TickSession`正部99.763%/99.826%，支持它是当前净堆热点；不是实际申请量或暂停根因。r36客机GC2、唯一间隔33.686s、>100=0，仍不代表151长局557MiB。同floor1先前厅4房、后地牢23房实测反驳简单层号缓存保持当前日志语义；稳定层内所有变化来源仍缺证。仅加默认关闭嵌套观测，未改哈希算法、缓存或产品行为；原r32FAIL与r31/r33证据保留，M2/M4未验，2/4（本轮+0）。
 
 - [x] M1 当前构建同场景主/客固定窗口帧表已采样、可复算。依据r20真实role/场景/相机/帧范围、完整3120行与独立复核；预热120后取3000。
 - [ ] M2 每帧heap、gc0/1/2与Update/LateUpdate/render段账有据，残差按实标注。仍缺完整段级heap锚点，现有量具只能报告净used heap及局部残差。
-- [x] M3 至少一条长帧→段→调用点证据链成立，或明确无法归因的工具缺口。仅后者已满足；恢复六方法未解释本轮长帧，产品具体调用点及真实分配栈仍缺。
+- [x] M3 至少一条长帧→段→调用点证据链成立，或明确无法归因的工具缺口。仅后者已满足；恢复六方法未解释本轮长帧，长帧具体触发点及真实分配栈仍缺。
 - [ ] M4 证据指向的单点修复完成同法复测与可见行为回归。无产品改动，不勾。
 
 ## 基线与候选
@@ -199,11 +199,36 @@ r33 A11096..14215、B10501..13620，各3120剔120取3000，loading0、sameRoom/�
 
 两端四窗netWorst均TickSession。B安静TickSession占pre21正和86.69%，Boss65.90%；PumpReceive Boss26.66%。B两工况各有一次TickSession负调用，signed均摊−30.3938/−21.9189KiB/f，正部与有符号和不同，不把负值删除当零GC。负调用只有10秒窗口归属，不拿slot max硬配单帧GC；A无slot负值不代表GC没发生。**OBSERVED：pre内最大正净差槽是TickSession，不是前置收包泵；Boss收包贡献上升。UNCOVERED：实际申请栈/细子方法份额、暂停主因、频率因果、M2闭合账和产品改善。**
 
-静态待核子点：`src/EtgMultiplayerMod.cs:3483`的TickSession首先`LogFloorFingerprint`，后者每帧在“layout未变/日志上限”早退**之前**调用`CheckpointLayoutHash`。`src/EtgMultiplayerHostCheckpointState.cs:489`每次建room字符串List、排序、ToArray、Join及UTF8字节数组。日志没有逐帧打印不代表这条计算无逐帧申请；但当前17–19KiB/f尚未独立归给该子方法，不先加缓存/节流/线程，不把诊断路径自动改产品。下一步最小定向量一次该子方法才能区分它与TickSession其它调用，不扩整M2。
+该轮静态候选：TickSession首先`LogFloorFingerprint`，后者每帧在“layout未变/日志上限”早退**之前**调用`CheckpointLayoutHash`。`src/EtgMultiplayerHostCheckpointState.cs:489`每次建room字符串List、排序、ToArray、Join及UTF8字节数组。r31/r33当时没有独立子方法份额，不倒填；后续r35/r36定向结果见下一节，仍未改缓存/算法或扩整M2。
 
 明细与可复算结果见[pre轻量JSON](issue695-pre-tick-summary-20261108.json)；完整逐帧表/10秒slot文本/截图仅本地。14个pair分析用例、37默认/12堆桩检查及11个旧变异点名拒绝，pair18/20、passive24/20、precompiled9和私有产品397/18/63及Probe141/19/0均实际通过。独立复算确认两窗全帧/热点/负值与Boss负载；静态审查的range-before-heap、phase1 boarding、heapFrames与非loading差异误报已由实际调用链/所选整窗反证，不扩防护或重跑已结束窗。M2/M4不勾，仍2/4（本轮+0），未用WINDOW，N/T不适用。
 
 收尾fetch`origin/main=13ebb234`，新增仅他票文档，产品src与跑前main无diff；不合并/main推送。最终Product/Probe仍397源/18引用/63资源及141源/19引用/0资源，编译0错，未把窗前writer Dispose的收尾候选当已原生重跑。自有分支正常推送与main检查点区分，PR保持开放。
+
+## 布局指纹定向量（2026-11-08）
+
+用户给出的18KiB候选先量后判，不依据目测选择优化。自有HEAD`f01fafc4`、跑前main`eacbcac3`（最新仅他票文档），协议155私有Product397源/18引用/63PNG和Probe141/19/0资源编译0错。正式151不动，未合并/部署/发行；CheckpointLayoutHash源从151到本票HEAD无diff，但155窗不当151性能因果对照。
+
+`ETGM_TICK_ALLOC=1`复用Begin/End增加`nested:CheckpointLayoutHash`，仅包住LogFloorFingerprint里原有hash调用，不包括checkpoint其它调用者。嵌套Begin把heapStart放局部out变量，父TickSession起点保留；新第43槽不参与42顶槽的正/有符号总账、preTicks、netWorst或原35槽时间份额。汇总`heapCalls`仍是顶槽入口，另报`nestedCalls`；`heapReads`/probe成本包含全部真实堆读。子槽与父槽是包含关系，绝不相加，不按差值声称闭合实际申请账。10秒汇总、按实际heapFrames均摊、calls入口分母、负值不抵正部且保signed/negCalls；无新逐帧文本。分析器仍接受旧42槽证据，新nested另列。
+
+跑前#695评论登记r35/r36，沿现役副屏、60fps/vSync0、960×540、原生相机、Pilot、UDP、各自连续窗，3120剔120取3000；不做same-tick/WINDOW配对，N/T不适用。r35安静入口3血、起止不变；r36自然原枪89清路、产品meeting/boarding后GatlingGullRoom05，仅既有Boss测试加97Health至100延长存活，保伤害/碰撞，窗内不开火/不补血、不强杀/强开门。原生AI与客机产品复制体分别alive1、AI1/0恒，loading/死亡/ghost/invalid均0；弹state最大38/非零1793帧只代表映射计数，不代表逐帧密度或151等价。起止A92→85、B95→93.5。
+
+|新窗/端|完整3120范围|所选整TICKS帧/calls|父TickSession正KiB/f|hash正KiB/f|hash/父正部|hash signed KiB/f / negCalls|
+|---|---|---:|---:|---:|---:|---:|
+|r35 A|2135..5254|2412 / 2412|19.179385|19.106396|99.6194%|19.106396 / 0|
+|r35 B|1584..4703|2412 / 2412|18.877305|18.832558|99.7630%|18.832558 / 0|
+|r36 A|12297..15416|2412 / 2412|16.011365|15.955109|99.6487%|15.955109 / 0|
+|r36 B|11721..14840|2404 / 2404|17.232937|17.202956|99.8260%|−21.688725 / 1|
+
+每端仅四个完整10秒窗完全落入保留3000范围；4KiB台阶读数按整窗再帧加权，不把单次0字节当零申请。r36 B负调用归12437..13036整窗，父signed−21.658744/negative1，hash该窗正14.153、signed−141.673KiB/f；没有独立GC起止，不把槽max或窗口归属硬配单帧暂停。hash占pre21正和B安静86.469%、Boss66.211%，这里pre21仍不是全部pre闭合账。
+
+全3000帧：r35 A/B max95.155/86.330ms、>100均0、三代各1GC，均无可算相邻间隔；r36 A max94.758、>50/>100=1/0、GC1，B max87.869、>50/>100=3/0、GC2、唯一间隔33.686s。客机capacity均411.152MiB，低于151样本557.2MiB；没有改变产品分配，不能称GC频率改善，更不能称暂停长度已解释。堆读bracket A/B约2.18–2.50μs/f，是部分探针成本而非全部观察器/日志成本。
+
+**OBSERVED：这条线索在当前两种负载站得住，当前TickSession正净堆差近乎全部在布局hash里。UNCOVERED：实际申请栈、可达live set、GC独立暂停、151代表性复现及单点修复后的频率/行为回归。** 不改保存/线程/缓存/同步或日志开关，M2/M4不勾。
+
+“哈希一层只变一次”不能作现有函数不变式：r35 B先`floor=1 foyer=1 rooms=4 layout=B3415992`，后仍`floor=1 foyer=0 rooms=23 layout=F0596608`；r36同样发生。它证伪的是**简单按层号缓存能保持当前观测语义**，不是证伪就绪稳定层“通常不变”。旧函数允许同层最多8次变化输出；`LocalLayoutHash`已有generation+epoch/NativeFloorReady缓存用于楼层屏障，与当前动态日志用途不同。hash还用于恢复比较/检查点布局，数字改算法不能未经兼容核验直接替换；层号+房间数能否覆盖同数重布局、运行期原生新增房间等仍缺证。当前稳定窗只看到一个地牢hash，不据此推全局不变或加防御结构。
+
+轻量结果见[布局hash JSON](issue695-layout-hash-summary-20261108.json)。37默认/17净堆桩检查、11变异点名拒绝、15个分析用例、pair18/20、passive24/20、precompiled9均实际通过；编译/离线不代原生性能验收。两run均RECORDED、trace/table正常close、owned终结failure0；原始帧/load/slot/边界与截图仅本地。独立raw复算确认四端hash/parent/正负窗、3000帧p99/max/GC/容量/生命；另行静态核验确认缓存语义不能盲复用。实现、命令执行和独立只读复核分开记录。
 
 ## 首层固定测量合同
 
@@ -274,8 +299,10 @@ python -I -B -X utf8 tools/analyze_recovery_trace.py '<实际B目录>' --client-
 
 ## 清理与下一步
 
+布局hash新r35/r36：绝对路径/祖先及目录树重解析/launch归属/无活跃消费者/RECORDED与owned终结实际只读核完，产品log已实际复制到各端`product-logs/`，原帧/load/边界/截图/分析保留。仅这两个新run的inputs/BepInEx/test-save/helper删除命令在CreateProcess前被策略拒绝，未执行；本轮新TEMP离线桩编译输入/候选副本的另一组删除亦被拒，**BLOCKED(cleanup-policy)**，不重试/换工具/移走绕删。新Product/Probe/bundle保为活跃候选与可重现输入，builder自己的compile scratch实际DELETED；不声称其它运行副本已清。不触碰旧拒绝目标、正式插件/资源/个人档/config/local/.codegraph。
+
 pre实跑新产物：已实际核r31/r32/r33绝对目录、祖先/树无重解析、launch归属、无活跃消费者、owned终结无failure；各端产品log实际复制到本run的`product-logs/`，保帧/load/边界/截图/分析，分析器优先读该证据目录。删除这三run的新inputs/runtime/save副本/Player.log/helper命令在CreateProcess前被策略拒绝，未执行删除；对本轮新TEMP测试/退役bundle的另一组清理同样被拒绝，**BLOCKED(cleanup-policy)**，无重试/换工具。未触碰旧拒绝目标、正式插件/资源/个人档/config/local/.codegraph；r31/r32产品候选及r32c活跃Probe保继续定位输入，builder本轮自己的scratch实际清完。最终源码只补注释与Boss-route writer窗前Dispose，重新编译但未为这一收尾再跑native，实机对应r32c。
 
 旧r15–r29等拒绝对象没有重试或换方式。r30先只读核新目录绝对路径/祖先/重解析/owned标记/活跃消费者/依赖/终结，实际每端保5份测试源及最小负载摘录；仅新runtime inputs/BepInEx/test-save/Player.log/helper删除命令仍在CreateProcess前被拒，其内检查/删除均未执行，**BLOCKED(cleanup-policy)**，无重试/换工具。新测试产物与运行副本暂留，保155/r30 active/r26对照输入和r29/r30原帧/边界/捕获/失败/终结/分析。指定builder已实际清自己的compile scratch，不声称其它删除完成。未触碰正式插件/资源/个人存档配置/local/.codegraph。
 
-下一步不因净堆热点推产品修复：先定向核TickSession内LogFloorFingerprint/CheckpointLayoutHash，日志/量具仍是混杂；当前Boss客机>100=0不能代表151长局557MiB，频率只两个事件不推因果。r29路线FAIL/r30及r32截图FAIL、三至五层缺证不改成功，不自动重跑。不强扩M2、保存/缓存/线程/同步或制造正常难度通过。原卡顿定位与修复未完成，#695 2/4（本轮+0），PR开放。
+下一步已从大槽收敛到布局hash正净堆热点；是否优化须单独明确缓存/算法兼容语义及同法复测，不凭两个窗升级为暂停根因。日志/量具仍是混杂，Boss客机>100=0不能代表151长局557MiB，频率只两个事件不推因果。r29路线FAIL/r30及r32截图FAIL、三至五层缺证不改成功，不自动重跑。不强扩M2、保存/缓存/线程/同步或制造正常难度通过。原卡顿定位与修复未完成，#695 2/4（本轮+0），PR开放。

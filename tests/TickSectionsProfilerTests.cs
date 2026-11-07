@@ -255,10 +255,10 @@ namespace EtgMultiplayer
             plugin.profileTotals["session"] = 0.010;
             plugin.profileTotals["tail"] = 0.020;
             plugin.ReportTickSections(10.0);
-            Check(plugin.lines.Count == TickSectionSlotCount + 1, "enabled detail includes seven pre slots");
+            Check(plugin.lines.Count == TickSectionSlotCount + 1, "enabled detail includes pre slots and separate nested hash");
             Check(plugin.lines[0].Contains("sessTick=0.0ms tailTick=0.0ms sessPhase=10.0ms tailPhase=20.0ms residual=30.0ms")
                 && !plugin.lines[0].Contains(" worst="), "pre timing stays outside legacy residual and worst");
-            Check(plugin.lines[0].Contains("heap=net-used t=10.000 firstFrame=1 frame=1 preTick=12.0ms netPosKB/f=12.000 netKB/f=-4.000 negCalls=1 heapFrames=1 heapCalls=3 heapReads=6")
+            Check(plugin.lines[0].Contains("heap=net-used t=10.000 firstFrame=1 frame=1 preTick=12.0ms netPosKB/f=12.000 netKB/f=-4.000 negCalls=1 heapFrames=1 heapCalls=3 nestedCalls=0 heapReads=6")
                 && plugin.lines[0].Contains("netWorst=pre:PumpReceive"), "heap header separates net, positive, probes and frames");
             string detail = plugin.lines[1 + TickAllocSlotPumpReceive];
             Check(detail.Contains("n=3") && detail.Contains("netPosKB/call=4.000 netPosKB/f=12.000 netKB/f=-4.000 negCalls=1"),
@@ -278,6 +278,39 @@ namespace EtgMultiplayer
                 && plugin.tickSectionHeapReads == 0L && plugin.tickSectionHeapFirstFrame == -1
                 && plugin.tickSectionHeapFrames == 0L && plugin.tickSectionHeapLastFrame == -1,
                 "heap window reset clears all extended counters");
+            plugin.tickSectionDetailLines = 0L;
+            plugin.lines.Clear();
+            GC.used = 100000L;
+            start = plugin.TickSectionBegin();
+            GC.used += 4096L;
+            long hashHeapStart;
+            long hashStart = plugin.TickSectionBegin(out hashHeapStart);
+            GC.used += 8192L;
+            plugin.TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
+            GC.used += 4096L;
+            plugin.TickSectionEnd(TickSlotSession, start);
+            Check(plugin.tickSectionHeapPositive[TickSlotSession] == 16384L
+                && plugin.tickSectionHeapPositive[TickAllocSlotCheckpointLayoutHash] == 8192L,
+                "nested hash keeps the parent heap start intact");
+            plugin.ReportTickSections(10.0);
+            Check(plugin.lines[0].Contains("netPosKB/f=16.000 netKB/f=16.000")
+                && plugin.lines[0].Contains("heapCalls=1 nestedCalls=1 heapReads=4")
+                && plugin.lines[0].Contains("netWorst=sess:TickSession"),
+                "nested hash is excluded from aggregate positive net and calls");
+            Check(plugin.lines[TickSectionSlotCount].Contains("nested:CheckpointLayoutHash n=1 scope=nested parent=sess:TickSession")
+                && plugin.lines[TickSectionSlotCount].Contains("netPosKB/call=8.000 netPosKB/f=8.000 netKB/f=8.000 negCalls=0"),
+                "nested detail preserves its own calls and common frame denominator");
+            hashStart = plugin.TickSectionBegin(out hashHeapStart);
+            GC.used -= 32768L;
+            plugin.TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
+            Check(plugin.tickSectionHeapPositive[TickAllocSlotCheckpointLayoutHash] == 8192L
+                && plugin.tickSectionHeapSigned[TickAllocSlotCheckpointLayoutHash] == -24576L
+                && plugin.tickSectionHeapNegativeCalls[TickAllocSlotCheckpointLayoutHash] == 1L,
+                "nested negative deltas retain signed net without reducing positive sum");
+            plugin.ResetTickSectionWindow();
+            Check(plugin.tickSectionSamples[TickAllocSlotCheckpointLayoutHash] == 0L
+                && plugin.tickSectionHeapSigned[TickAllocSlotCheckpointLayoutHash] == 0L,
+                "nested counters reset with the same window");
             Console.WriteLine("TICK-SECTIONS checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

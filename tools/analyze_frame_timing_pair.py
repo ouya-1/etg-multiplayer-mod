@@ -45,10 +45,19 @@ def tick_heap_windows(source, selected, role):
             continue
         frames = int(fields.get("heapFrames", fields["frames"]))
         slots = group["slots"]
+        nested = [slot for slot in slots if slot["name"].startswith("nested:")]
+        top_slots = [slot for slot in slots if not slot["name"].startswith("nested:")]
         if fields["role"] != ("client" if role == "B" else "host"):
             raise ValueError(f"INVALID(tick-heap-role): {role}")
-        if frames != last - first + 1 or len(slots) != 42 or len({slot["name"] for slot in slots}) != 42:
+        if frames != last - first + 1 or len(top_slots) != 42 or len({slot["name"] for slot in slots}) != len(slots):
             raise ValueError(f"UNCOVERED(tick-heap-window-or-detail): {role} line {group['line']}")
+        if "nestedCalls" in fields and (len(nested) != 1
+                or nested[0]["name"] != "nested:CheckpointLayoutHash"
+                or nested[0].get("scope") != "nested" or nested[0].get("parent") != "sess:TickSession"
+                or int(nested[0]["n"]) != int(fields["nestedCalls"])):
+            raise ValueError(f"UNCOVERED(tick-heap-nested-detail): {role} line {group['line']}")
+        if nested and "nestedCalls" not in fields:
+            raise ValueError(f"UNCOVERED(tick-heap-nested-header): {role} line {group['line']}")
         windows.append({"source": group["source"], "line": group["line"], "firstFrame": first,
             "lastFrame": last, "frames": frames, "windowSeconds": float(fields["window"].removesuffix("s")),
             "heapProbeMs": float(fields["heapProbeMs"]), "heapReads": int(fields["heapReads"]),
@@ -72,7 +81,10 @@ def tick_heap_windows(source, selected, role):
             "positiveNetKiBPerCall": positive / calls if calls else 0,
             "signedNetKiBPerFrame": signed / frames, "negativeCalls": sum(slot["negativeCalls"] for window, slot in rows)})
     totals.sort(key=lambda row: row["positiveNetKiBPerFrame"], reverse=True)
+    nested_totals = [row for row in totals if row["name"].startswith("nested:")]
+    totals = [row for row in totals if not row["name"].startswith("nested:")]
     return {"status": "OBSERVED", "windows": windows, "frames": frames, "slots": totals,
+        "nestedSlots": nested_totals,
         "heapProbeMsPerFrame": sum(window["heapProbeMs"] for window in windows) / frames,
         "positiveNetPre21SlotsKiBPerFrame": sum(row["positiveNetKiBPerFrame"] for row in totals
             if row["name"].startswith(("pre:", "sess:"))),
@@ -84,6 +96,7 @@ def tick_heap_windows(source, selected, role):
             "heapFrames counts frames with measured Begin calls, including loading; the legacy profiler frames field excludes loading and uses a different endpoint.",
             "First candidate without heapFrames is usable here only when its complete no-loading range has frames == last-first+1.",
             "netWorst ranks positive net sum per common measured frame, not the most expensive individual call.",
+            "Nested hash net-used is inclusive within TickSession and is never added to the top-level sums.",
             "Heap probe time measures the bracketing clock interval, not all observer or logging cost."]}
 
 

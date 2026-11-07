@@ -3453,7 +3453,10 @@ namespace EtgMultiplayer
                 || gm.Dungeon.data.rooms.Count == 0) return;
             int floor = IsClient ? myFloor : hostFloorCounter;
             if (floor <= 0) return;
+            long hashHeapStart = 0L;
+            long hashStart = tickSectionAllocEnabled ? TickSectionBegin(out hashHeapStart) : 0L;
             uint hash = CheckpointLayoutHash();
+            if (tickSectionAllocEnabled) TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
             if (floor != floorFingerprintLogged)
             {
                 floorFingerprintLogged = floor;
