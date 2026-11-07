@@ -122,28 +122,37 @@ public sealed partial class RealPlayProbe
     // 正常清掉 "BossIntro"。这里注入的正是那个按键，不碰输入覆盖、不改产品。
     private static Harmony PilotSkipHarmony;
     private static int PilotSkipPressFrames;
+    // 补丁真的被执行过多少次。w9 的 `commits=24` 只证明夹具**发出**了按键，
+    // 不证明原版**读到**了它——补丁挂在内联 getter 上会静默失效。
+    private static int PilotSkipHits;
     private int PilotSkipCommits;
 
-    public static bool InjectPilotIntroSkip(OneAxisInputControl __instance, ref bool __result)
+    // 补丁目标是 `BraveInput.MenuInteractPressed`（decompiled/BraveInput.cs:261），
+    // 也就是原版自己的「确认/交互键」聚合点。三处原生消费者读的都是它：
+    //   - `GenericIntroDoer.InvariantUpdate`（:204）→ 跳过 boss 入场
+    //   - `GameUIRoot.HandlePlayerConversationResponse`（:2913）→ 确认对话选项
+    //   - `BraveInput.WasAdvanceDialoguePressed`（:1116/1132）→ 推进对话文本
+    // 早先补丁挂在 `OneAxisInputControl.WasPressed` 上，但那是个 `return wasPressed;`
+    // 级别的极小 getter，JIT 很可能把它内联，补丁就永远不执行——w9 里
+    // `commits=24` 却一行都没推动，这是比「控件实例失效」更直接的解释。
+    // `MenuInteractPressed` 有真实的短路方法体，且是三处共同入口，一次补丁全覆盖。
+    public static bool InjectPilotIntroSkip(BraveInput __instance, ref bool __result)
     {
         if (PilotSkipPressFrames <= 0) return true;
-        // 不能拿缓存下来的控件引用做比较：`BraveInput.m_activeGungeonActions` 会被
-        // 重建/置空（decompiled/BraveInput.cs:362,369,487,532,582 的
-        // `new GungeonActions()` / `= null`），场景切换后旧引用就失效了——
-        // w9 里 press 打到第 24 次都没推动任何东西，很可能就是这个。
-        // 每次按键都从当前实例现取一次，只按「是谁在读」而非「是哪个对象」来判定。
-        OneAxisInputControl current = PilotCurrentInteractControl();
-        if (current == null || !ReferenceEquals(current, __instance)) return true;
+        // 只按「是谁在读」判定，不缓存控件实例：`BraveInput.m_activeGungeonActions`
+        // 会在场景切换时被重建/置空（decompiled/BraveInput.cs:362,369,487,532,582）。
+        BraveInput primary = BraveInput.PrimaryPlayerInstance;
+        if (primary == null || !ReferenceEquals(primary, __instance)) return true;
         PilotSkipPressFrames--;
+        PilotSkipHits++;
         __result = true;
         return false;
     }
 
-    private static OneAxisInputControl PilotCurrentInteractControl()
+    private static bool PilotInteractControlReady()
     {
         BraveInput input = BraveInput.PrimaryPlayerInstance;
-        if (input == null || input.ActiveActions == null) return null;
-        return input.ActiveActions.InteractAction;
+        return input != null && input.ActiveActions != null;
     }
 
     private void HookPilotIntroSkip()
@@ -151,16 +160,14 @@ public sealed partial class RealPlayProbe
         if (PilotSkipHarmony != null) return;
         try
         {
-            // 补丁挂在 `OneAxisInputControl.WasPressed` 这个**类型级** getter 上，
-            // 不绑定具体控件实例：`BraveInput.m_activeGungeonActions` 会在场景切换时
-            // 被重建（decompiled/BraveInput.cs:362,369,487,532,582），缓存实例会后手失效。
-            // 每次按下时由 `InjectPilotIntroSkip` 现取当前实例再比较。
+            // 补丁挂在 `BraveInput.MenuInteractPressed`（类型级属性，不绑实例）。
+            // 原因见 `InjectPilotIntroSkip` 上方注释：三处原生消费者共用这个聚合点。
             Harmony harmony = new Harmony("com.local.etg.multiplayer.pilot108.introskip");
-            MethodInfo getter = AccessTools.PropertyGetter(typeof(OneAxisInputControl), "WasPressed");
-            if (getter == null) throw new MissingMethodException("OneAxisInputControl.WasPressed");
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(BraveInput), "MenuInteractPressed");
+            if (getter == null) throw new MissingMethodException("BraveInput.MenuInteractPressed");
             harmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotIntroSkip"));
             PilotSkipHarmony = harmony;
-            bool ready = PilotCurrentInteractControl() != null;
+            bool ready = PilotInteractControlReady();
             BossFixtureLogBoth("PILOT-SKIP hooked control=" + (ready ? "ok" : "pending"));
         }
         catch (Exception error) { PilotLastError = "intro-skip:" + error.GetType().Name; }
@@ -194,7 +201,34 @@ public sealed partial class RealPlayProbe
                 + " state=" + player.CurrentInputState
                 + " hooked=" + (PilotSkipHarmony != null ? 1 : 0)
                 + " pressFrames=" + PilotSkipPressFrames
+                + " hits=" + PilotSkipHits
                 + " commits=" + PilotSkipCommits
+                // `GameUIRoot.cs:2895` 的选项循环靠 `timer += BraveTime.DeltaTime` 累加，
+                // 而 `BraveTime.CacheDeltaTimeForFrame`（:29）取 `Mathf.Min(0.1f, Time.deltaTime)`——
+                // 受 timeScale 缩放。`GenericIntroDoer.cs:566` 的
+                // `RegisterTimeScaleMultiplier(0f, …)` 会让 DeltaTime 恒为 0，
+                // 那样 `timer > 0.4f` 永远不成立，按多少次都确认不了。这里直接读出来。
+                + " timeScale=" + Time.timeScale.ToString("F2")
+                + " braveDt=" + BraveTime.DeltaTime.ToString("F4")
+                // 开火门（`RealPlayBossPresentationFixture.cs:1554`）要 `!IsInputOverridden`，
+                // 但真正决定 `HandleGunFiringInternal` 会不会跑的是
+                // `AcceptingNonMotionInput`（`PlayerController.cs:934`）
+                // = `AllInput && !GameManager.Instance.PreventPausing`。
+                // `GenericIntroDoer` 在 `:567` 把 `PreventPausing` 设 true，
+                // 只在 `EndSequence`（:868）清。这两项一起读，才能分清「没按」和「按了但被吞」。
+                + " preventPausing=" + (GameManager.Instance != null && GameManager.Instance.PreventPausing ? 1 : 0)
+                + " accepting=" + (player.AcceptingNonMotionInput ? 1 : 0)
+                + " bossIntro=" + (GameManager.IsBossIntro ? 1 : 0)
+                + " preventShooting=" + (SuperReaperController.PreventShooting ? 1 : 0)
+                + " shouldFire=" + (PilotShouldContinueFiring(player) ? 1 : 0)
+                + " forceFire=" + (player.forceFire ? 1 : 0)
+                // `m_CanAttack`（`PlayerController.cs:828`）=
+                //   (!IsDodgeRolling || IsSlidingOverSurface) && !IsGunLocked && CurrentStoneGunTimer <= 0f
+                // 它是 `forceFireDown` 那条分支（:8456 `m_CanAttack && flag`）的硬前提；
+                // 这一条不成立，`m_shouldContinueFiring` 就永远起不来，`forceFire` 也不会被消费。
+                + " gunLocked=" + (player.IsGunLocked ? 1 : 0)
+                + " rolling=" + (player.IsDodgeRolling ? 1 : 0)
+                + " stoneGun=" + player.CurrentStoneGunTimer.ToString("F2")
                 + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
         }
         if (!player.IsInputOverridden) return;
@@ -206,6 +240,12 @@ public sealed partial class RealPlayProbe
         PilotSkipCommits++;
         BossFixtureLogBoth("PILOT-SKIP press=" + PilotSkipCommits
             + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+    }
+
+    private static bool PilotShouldContinueFiring(PlayerController player)
+    {
+        FieldInfo field = AccessTools.Field(typeof(PlayerController), "m_shouldContinueFiring");
+        return field != null && (bool)field.GetValue(player);
     }
 
     private string PilotLastWhy = "-";
@@ -293,6 +333,13 @@ public sealed partial class RealPlayProbe
             PilotFindBosses();
             PilotSampleBody();
             PilotSampleEffects();
+            // w10 决定性读数：`PILOT-PROBE` 全程只出现**一次**（hits=0、commits=1）。
+            // `PilotNativeEntryDone` 一看到 boss 就返回 true，harness 随即停掉 tick 轮询
+            // （`RealPlayBossPastFixture.cs:529-537`），`PumpPilotIntroSkip` 再没跑过——
+            // 而 `"past"` 覆盖此刻仍然挂着（`PilotPastController.cs:80` 设的，
+            // 要等到 `:146` 的 `PastCameraUtility.UnlockConversation()` 才清）。
+            // 所以泵必须挪到这里，与 boss 是否出现无关。
+            PumpPilotIntroSkip();
             if (Time.realtimeSinceStartup >= nextHeartbeat)
             {
                 nextHeartbeat = Time.realtimeSinceStartup + 10f;
