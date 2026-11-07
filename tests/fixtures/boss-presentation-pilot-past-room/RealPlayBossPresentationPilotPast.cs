@@ -57,7 +57,11 @@ public sealed partial class RealPlayProbe
             testId = "boss-presentation-pilot-past-room", issue = 108,
             bossGuid = "b98b10fca77d469e80fb45f3c5badec5", targetFloor = 0,
             routeKind = "past-scene", scene = "fs_pilot", expectedRoom = "fs_pilot",
-            observationSeconds = PilotObservationBudgetSeconds()
+            observationSeconds = PilotObservationBudgetSeconds(),
+            // BossFinalRogue 满血 5200（w14 的 `gun combat hp=5200.0`）。共享常量 180s 是按普通
+            // 体算的；实测战斗要到窗口第 ~175 秒才真正开始（被 boss 入场与输入锁拖后），
+            // 180s 预算会在开火后几秒就超时，无法区分「打不动」和「没时间打」。
+            killBudgetSeconds = 600f
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObservePilotPresentation(room); },
         PilotObservation,
@@ -126,6 +130,24 @@ public sealed partial class RealPlayProbe
     // 不证明原版**读到**了它——补丁挂在内联 getter 上会静默失效。
     private static int PilotSkipHits;
     private int PilotSkipCommits;
+    // w15 之后的决定性分辨点：`forceFireDown` 为真而 `m_shouldContinueFiring` 恒假，
+    // 只能是「`HandleGunFiringInternal` 没被调用」或「调用时 `targetGun` 为 null」。
+    // 补丁挂在基类私有方法上，两个数一起读就能分开这两种情况。
+    // 若 `firingCalls` 一直为 0，则玩家是走了 override 的子类（`PlayerSpaceshipController`），
+    // 那时夹具的 `forceFire*` 注入对该路径完全无效——这是夹具缺陷，不是产品缺陷。
+    private static int PilotFiringCallCount;
+    private static int PilotFiringNullGunCount;
+    // w16 决定性读数：`playerType=PlayerSpaceshipController`、`firingCalls=0`。
+    // `PlayerSpaceshipController`（:248-338）override 了 `HandlePlayerInput()`，其射击分支
+    // （:315）只读 `BraveInput.GetInstanceForPlayer(PlayerIDX).GetButtonDown(Shoot)`，
+    // **完全不读 `forceFire` / `forceFireDown`**。夹具此前注的就是这两个基类字段，
+    // 所以 `forceFire=1` 而 `m_shouldContinueFiring` 恒为 0 —— 这是**夹具缺陷**，不是产品缺陷。
+    //
+    // 修法走原生自己的输入读取点：对 `BraveInput.GetButton` 挂 prefix，在 Past 战斗期
+    // 对主玩家的 Shoot 返回 true。这让控制器的原分支自然成立，
+    // 既不直调 `FireProjectiles()`、也不改产品。
+    private static int PilotShipHoldFrames;
+    private static int PilotShipHoldHits;
 
     // 补丁目标是 `BraveInput.MenuInteractPressed`（decompiled/BraveInput.cs:261），
     // 也就是原版自己的「确认/交互键」聚合点。三处原生消费者读的都是它：
@@ -166,11 +188,46 @@ public sealed partial class RealPlayProbe
             MethodInfo getter = AccessTools.PropertyGetter(typeof(BraveInput), "MenuInteractPressed");
             if (getter == null) throw new MissingMethodException("BraveInput.MenuInteractPressed");
             harmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotIntroSkip"));
+            // 射击路径分辨：基类 `PlayerController.HandleGunFiringInternal` 是 `forceFireDown`
+            // 唯一被读的地方（:8434/:8456）。挂 prefix 只计数，不改任何行为。
+            MethodInfo firing = AccessTools.Method(typeof(PlayerController), "HandleGunFiringInternal");
+            if (firing != null)
+                harmony.Patch(firing, prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObservePilotGunFiring"));
+            // 飞船路径：`PlayerSpaceshipController.HandlePlayerInput():315` 的射击门是
+            // `GetButtonDown(Shoot)`。挂 `GetButton` 无效（w17：shipHits=0）。
+            MethodInfo getButtonDown = AccessTools.Method(typeof(BraveInput), "GetButtonDown");
+            if (getButtonDown != null)
+                harmony.Patch(getButtonDown, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotShipTrigger"));
             PilotSkipHarmony = harmony;
             bool ready = PilotInteractControlReady();
-            BossFixtureLogBoth("PILOT-SKIP hooked control=" + (ready ? "ok" : "pending"));
+            BossFixtureLogBoth("PILOT-SKIP hooked control=" + (ready ? "ok" : "pending")
+                + " firingHook=" + (firing != null ? "ok" : "missing")
+                + " shipHook=" + (getButtonDown != null ? "ok" : "missing"));
         }
         catch (Exception error) { PilotLastError = "intro-skip:" + error.GetType().Name; }
+    }
+
+    // 只计数，不 return false、不碰参数。
+    public static void ObservePilotGunFiring(Gun targetGun)
+    {
+        PilotFiringCallCount++;
+        if (targetGun == null) PilotFiringNullGunCount++;
+    }
+
+    // `PlayerSpaceshipController.HandlePlayerInput():315` 的唯一射击门是
+    // `GetButtonDown(Shoot)`（**不是** `GetButton`——后者只在 `:300` 的松手检测里用，
+    // 挂错了就会出现「补丁已装、条件满足、hits 恒为 0」，w17 实测如此）。
+    // `GetButtonDown`（`BraveInput.cs:967`）有真实方法体，不会被内联。
+    public static bool InjectPilotShipTrigger(BraveInput __instance,
+        GungeonActions.GungeonActionType controlType, ref bool __result)
+    {
+        if (controlType != GungeonActions.GungeonActionType.Shoot) return true;
+        if (PilotShipHoldFrames <= 0) return true;
+        BraveInput primary = BraveInput.PrimaryPlayerInstance;
+        if (primary == null || !ReferenceEquals(primary, __instance)) return true;
+        PilotShipHoldHits++;
+        __result = true;
+        return false;
     }
 
     private static void UnhookPilotIntroSkip()
@@ -199,6 +256,18 @@ public sealed partial class RealPlayProbe
             PilotIntroProbeAt = Time.unscaledTime + 3f;
             BossFixtureLogBoth("PILOT-PROBE overridden=" + (player.IsInputOverridden ? 1 : 0)
                 + " state=" + player.CurrentInputState
+                // w15 决定性读数：`forceFireDown=1`、`suppressClick=0`、`m_CanAttack` 全绿、
+                // `gunShots=20474`，而 `shouldFire=0`、`ammo` 一发不掉。这说明要么
+                // `HandleGunFiringInternal` 根本没被调用，要么它里面的 `targetGun` 是 null。
+                // 玩家实际类型是最省事的分辨点：`PlayerSpaceshipController`（Past 飞行段）
+                // override 了 `HandlePlayerInput()`（:248-338），其射击分支（:315）只读真实按键，
+                // **完全不读 `forceFire` / `forceFireDown`** —— 夹具注的这两个字段在那条路径里没人看。
+                // 基类路径（`PlayerController.HandleGunFiringInternal` :8434/:8456）才读 `forceFireDown`。
+                + " playerType=" + player.GetType().Name
+                + " gunType=" + (player.CurrentGun == null ? "null" : player.CurrentGun.GetType().Name)
+                + " gunId=" + (player.CurrentGun == null ? -1 : player.CurrentGun.PickupObjectId)
+                + " firingCalls=" + PilotFiringCallCount
+                + " firingNullGun=" + PilotFiringNullGunCount
                 + " hooked=" + (PilotSkipHarmony != null ? 1 : 0)
                 + " pressFrames=" + PilotSkipPressFrames
                 + " hits=" + PilotSkipHits
@@ -238,7 +307,14 @@ public sealed partial class RealPlayProbe
                 + " gunLocked=" + (player.IsGunLocked ? 1 : 0)
                 + " rolling=" + (player.IsDodgeRolling ? 1 : 0)
                 + " stoneGun=" + player.CurrentStoneGunTimer.ToString("F2")
+                + " shipHold=" + PilotShipHoldFrames
+                + " shipHits=" + PilotShipHoldHits
                 + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+            // 飞船路径的扳机由 `InjectPilotShipTrigger` 提供。只在战斗期（输入已交还、
+            // boss 已出现）打开，避免影响开场对白与选项 UI。
+            // 每帧重新置一个较大的余额，`HandlePlayerInput` 一帧读一次，按住不放即持续开火。
+            if (player is PlayerSpaceshipController && !player.IsInputOverridden && combatActive)
+                PilotShipHoldFrames = 2;
         }
         if (!player.IsInputOverridden) return;
         if (Time.unscaledTime < PilotSkipAt) return;
