@@ -192,6 +192,21 @@ runner `status=PASS`。**这仍然不能当修复证据** —— 同一窗里 `D
 这正是上面撤回那一节记的同一种错误：**「没有异常」只有在该路径确实被执行过时才算证据。**
 DemonWall teardown 的 NRE 既没有修好，也还没有一次「确实销毁了控制器且不抛」的窗口。
 
+### 这处 NRE 的定性：teardown 期的原生收尾，不是本票范围
+
+对照本仓已有记录，`DemonWallController.OnDestroy → MarkInaccessible` 与
+`docs/current/GOAL-332-boss-presentation-closure.md:82` 记的
+「`RUNTIME_EXCEPTION B` 仍是原生 `AgunimIntroDoer.OnDestroy → ModifyCamera`」是同一类：
+**原生控制器在编辑器销毁序列里先被销毁，收尾代码再去解引用已经没了的成员。**
+两处都发生在 runner 判完 `PASS real play` **之后**的退出阶段，不影响窗口内的任何读数。
+
+它也不是「复制体不跑 `Start()` 才有的」：`m_room` 只在 `Start()` 赋值（`:40`）是真的，
+但原生那一具在同样时机销毁时走的也是同一条 `OnDestroy`，而 `m_room` 指向的房间对象可能已经先被销毁。
+本轮没有把这条链走完（既没有在主机侧复现，也没有证据说明只发生在客机）。
+
+**结论**：#612 不管这处 NRE；它既不是本票引入的，也没有一次「控制器确实被销毁」的窗口能说明它与客机有关。
+先前把它写成「同轮修掉」是错的，已撤回。
+
 ### 第三处：minigame teardown 的 SteamAPI 二次初始化
 
 两端 teardown 还各抛一次 `Tried to Initialize the SteamAPI twice in one session!`，
