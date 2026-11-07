@@ -365,6 +365,9 @@ namespace EtgMultiplayer
             // 发送边界会按 "unknownOpcodes" 显式拒发，修复等于没接上。opcode 0xC6 是 2026-10-20 统一裁定给本票的号段。
             Row(0xC6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildPose"),
             Row(0xC9, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerImpactAudio"),   // PlayerImpactAudioWire.Message
+            // #639：玩家着火跨阈值的一次性红径向爆点。State/UnreliableNoDelay —— 与 0xC9 同例：
+            // 它是玩家自己拥有的画面事件，没有周期重发能修丢包，也不是可重放的事务。
+            Row(0xD7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerBurnBurstWire.Message"),
             Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),
