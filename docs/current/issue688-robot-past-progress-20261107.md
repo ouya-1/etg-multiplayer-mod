@@ -1,6 +1,6 @@
 # Robot两原账，不补造Past计数（#688）
 
-日期：2026-11-07。B36两项各自**全队共享 / 回写各自存档 / 降级为现正常Ark团队胜利 / 对象不适用**。当前1/4（本轮+1，S1）、actual draft未建；父Hunter#681/PR692230已2/4仅离线，不代本票。
+日期：2026-11-07。B36两项各自**全队共享 / 回写各自存档 / 降级为现正常Ark团队胜利 / 对象不适用**。当前2/4（本轮+2），[actual draft PR694](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/694)；父Hunter#681/PR692230已2/4仅离线，不代本票。
 
 ## 原来源与明确不写的账
 
@@ -45,5 +45,7 @@ Lorentz已独立只读确认实际三源10增5删、原Robot角色/无50/必要c
 独立Goodall四段均freshmain0/EtG0/csc0且新根不存在，exit全0，14:32:26自然退出。Plan401源/63PNG/18引用、ran=false；full401源0错73既有warning、EXITED/drained，私有候选保。sourceHead仍fb92a9be，源含已合父与当时未提交231，不冒已提交产品。
 
 新CLR单正控**40/0**；八负控compile0/test1普通FAIL，漏角色源5、错Robotkind2、漏world6、错consumer1、造+1为4、重复2、漏binding1、禁client门2。漏source/world各11项、错kind/consumer各16项、其余40项，普通返回不拿异常作红。Cecil **19/0**、编译/运行exit0，原全类仅角色无50得到只读IL确认；真实原生/保存/2秒仍缺证。
+
+14:35 fresh门明确63路径stage/index安全、正常merge产品commit58ec6efc；摘要当时8206B超18B，推送前独立文档commit1e4cb85a缩至8188B，不改旧提交。两个待推commit各安全检查，14:36 fresh门仅topic正常push/远端tip一致；126开放PR实源重核无231占后创建draft694，回读open/draft/unmerged/base父692、26路径/远端三源231，S2仅此后勾。#6882/4（本轮+2），#5542/4(+0)，N1/N2不勾，父全open。
 
 14:32核四新根绝对路径/owner本人/祖先与后代reparse0/外部consumer0，保401私有候选和原JSON/log。仅新688 CLR/IL可再生副本删除命令在CreateProcess前策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**，未执行/未删、不重试/拆项/换法/搬移。旧681及更早TEMP拒删、655local哈希阻断均排除。源码树结束正常移除；清理不代功能验收。
