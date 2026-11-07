@@ -165,6 +165,23 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
 按本仓既有的「复制体跳过原生收尾」写法（同文件里 `ReplicaDragunPitPrefix` 就是这一类）加了
 `ReplicaDemonWallDestroyPrefix`：只对 `IsNetworkEnemyReplica` 返回 false。
 
+### 撤回：同轮的 DemonWall 收尾跳过前缀不成立（`5ec3cbcf`）
+
+上面写的「同轮修掉两端 teardown 的 `DemonWallController.OnDestroy → MarkInaccessible` NRE」**是错的，已撤回**。
+
+当时依据是 `window5` 的日志里没有异常行。但下一个窗口 `b612px-native-1` 里同一条 NRE 又抛了，
+而代码没变 —— 说明 `window5` 只是没走到那条路径，不是修好了。
+
+撤回前先确认了补丁本身有没有装上：`b612px-native-1` 的 B 端栈里是
+`(wrapper dynamic-method) DemonWallController.DMD<DemonWallController..OnDestroy>`，
+即 Harmony 的确装了、也执行了我的前缀。前缀返回 `!IsNetworkEnemyReplica(__instance)`，
+所以真正的情况是**该判定对这具对象返回 false** —— 我按「挑战墙狙击手是带
+`NetworkEnemyReplica` 标记的复制体后代」这个假设写的，而这个假设不成立。
+撤回后的结论：DemonWall teardown 的 NRE 原样存在，**未修**。
+
+教训同上一轮那次空转修复：`window5` 里「没有异常」被我当成了「修好了」，
+但一次没有触发该路径的运行不构成修复证据；而那次的原始日志已按当轮清理删除，无法再核。
+
 ### 第三处：minigame teardown 的 SteamAPI 二次初始化
 
 两端 teardown 还各抛一次 `Tried to Initialize the SteamAPI twice in one session!`，
@@ -222,7 +239,7 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
 
 ### 独立核验与执行检查（2026-11-08）
 
-- **静态核验（只读，`cae8fd7f` 工作树）**：三处改动全部 CONFIRMED。
+- **静态核验（只读，`cae8fd7f` 工作树）**：当时三处改动全部 CONFIRMED；其中 DemonWall 收尾前缀这一处后来被原生窗口证伪并撤回（见上一节的撤回记录），静态核验只核了「改动是否自洽」，没核「前提是否成立」。
   `forceUsesTrimmedBounds` 默认 true（`decompiled/AIActor.cs:220`）、置位在 `Start()` 内（`:932` 声明、`:977-981`）；
   trimmed 分支在垂直时 `y + 2·bounds.min.y − height`、非垂直时坍缩回 `y`（`decompiled/tk2dBaseSprite.cs:1012-1022`），
   挂接渲染器完全不读这一位（`:960-966`）；`DemonWallController.OnDestroy` 里三处委托移除对应的正是
