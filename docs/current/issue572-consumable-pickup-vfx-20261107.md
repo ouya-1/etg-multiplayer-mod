@@ -28,16 +28,32 @@
 
 ## 验证状态
 
-当前进度：已勾 1/4（本轮 +1，仅S1 STATIC）。真实产品与完整构建已交原PR573；Anscombe独立真实源审有限接受S1，S2真实源fake CLR/负控在途，不把编译或旧诊断勾S2。原R1/R2双端五物品、实际挂点/画面/自退与历史恢复均未执行。未用WINDOW，N/T不适用。
+当前进度：已勾 2/4（本轮 +2，仅S1 STATIC、S2构建/有限离线）。真实产品与完整构建已交原PR573；Anscombe独立真实源审有限接受S1，S2见下面实际红绿，旧诊断不代产品通过。原R1/R2双端五物品、实际挂点/画面/自退与历史恢复均未执行。未用WINDOW，N/T不适用。
 
 实现由主线程负责，测试writer在独立`etgm-572-consumable-tests`，命令executor与source-STATIC分开。唯一完整构建仍为`etgm-414-audit/tools/build_review_candidate.ps1`的PlanOnly→full，显式本票已提交src、fresh直接TEMP、不Retain、不读主树dirty。原生owner明确信箱允许纯TEMP完整编译、自己不独占；不据瞬时EtG0自行认释放。
 
 Russell独立实际执行唯一#414/c9be工具，source `e6b477ac`，PlanOnly→full各一次：395src/63PNG/18refs；Plan exit0，full exit0/0错73既有警告。full PID17952自然EXITED/waited/drained，retained=null（未RetainCandidate）、scratch/DLL自清DELETED，两个根仅result.json，主线程已回读原JSON。根为TEMP `etgm572-vfx-plan-e06951a5-ceb9-4bb4-b7df-0b8499d32d35`、`etgm572-vfx-full-a1a4c877-da9b-4aa1-8fd5-9934b49be520`。只证明完整编译，不代CLR/实际资源方法执行/原生验收；同源不重复full。
 
+测试writer初稿未执行：主审发现假计数负控、默认整根删除原证据、runtime依赖缺项、fake错误挂点参数/空补丁、虚构killer计数与Cecil编译错误等，先定向要求修订，后停止writer并接管重写三文件612行。原稿未提交/未执行，不伪造一次测试FAIL；问题和撤回保留。真实test提交`d47ea53e`集成`09902c77`，完整两产品源编入fake CLR，真实产品installer通过Harmony作用于手写Health/Ammo的真实五参数调用；native本体只Cecil读取，未执行Unity。
+
+Russell首独立实际执行：PS7 AST0，runner exit0，fresh TEMP `etgm572-vfx-clr-f5f9bdb1-ff1a-4e61-92ae-a87b68577aaf`原result.json主线程回读：
+
+| 检查 | 实际结果 |
+|---|---|
+| 正向真实源＋fake | compile/run0，126检查/0失败/unexpected0 |
+| 反转ready阻断capture负控 | compile0/run1，106检查/16普通失败/unexpected0；10份未生成packet故少20条只读字段检查，不把少跑写126 |
+| 去owner-echo负控 | compile0/run1，126检查/2普通失败/unexpected0 |
+| 去AttachRenderer负控 | compile0/run1，126检查/5普通失败/unexpected0 |
+| 被动Cecil＋明确源码接线检查 | compile/run0，10/0/unexpected0；真实native五参数/default、Health5处/Ammo1处调用、candidate原调用一次、killer Despawn及actual Mod/World静态接线 |
+
+三针都命中各自具名断言且没有依赖异常，未用假计数红。fake收益/选择、五物品host/client捕获、Peer水位、统一下行/owner略过、原资源挂点/量化与不加收益都实际执行；fake ready不是原LocalVitalsReady原生验证，接收状态reset在CLR只改managed字段，其生产ClearEnemies接线另作STATIC。没有执行真实transport/原native Pickup/killer；nativeLifecycleExecuted=false，池分配/像素/四端仍未验。fatalError=null，compile scratch已入口自清且目录不存在，仅原result+10个轻量log留根，没有重启/重复full。
+
 独立首轮设计反驳把“receiver加五参数”误读为原函数六参数、将Peer水位误读成slot静态表，并提出同一effect引用应再读混合收益条件。主审要求按实际源码重核，Anscombe最终明确撤回三处误报：实际同栈receiver+五参数、current PickupObject；相同资源字段无论kind仍同prefab且原收益不变；上行水位在Peer，下行只有主机seq且reset已接。结论LIMITED_ACCEPT，无具名必改缺陷；没有据误报添加guard。只读审不独立证明真实资源像素/原生终点/分配性能，其三资源onlyDisable0依据原票被动结果，R1/R2继续未验。
 
 ## 写集与收尾
 
-原同步缺口owner明确释放#572/555/560/565且不会并行改本分支；本轮只做#572，其余三张仍诊断，不能声称欠账清零。main/u23/u32、integ/332候选均未修改。公共四文件在本轮较早main0时已写入自有候选，随后owner声明其新片仍忙，本会话已披露已有接线并暂停后续公共修改；待其#642提交且main tracked/index0时正常推原topic，head1979cc2b已回读open/draft/unmerged。没有写main或将最新main误绑定为本轮已编译源。
+原同步缺口owner明确释放#572/555/560/565且不会并行改本分支；本轮只做#572，其余三张仍诊断，不能声称欠账清零。main/u23/u32、integ/332候选均未修改。公共四文件在本轮较早main0时已写入自有候选，随后owner声明其新片仍忙，本会话披露已有接线并暂停后续公共修改；待其#642提交且main tracked/index0时正常推原topic。owner后明确允许公共文件各自隔离、未来合并协调，D9留本票，#642用DA/#643用DB。没有写main或将最新main误绑定为本轮已编译源。
+
+自有test writer树已在接管/明确tests提交集成后，核绝对路径/祖先与后代无reparse/owner/clean/消费者0正常worktree remove，目录不存在。产品树仍为本轮测试与待推文档输入，收尾后按同口径移除；原所有拒绝根不碰。无新API临时文件，本轮Gitea调用仅内存请求；原JSON/log是最小证据继续保留。
 
 PR只开放草稿，不合并、不推main、不关票、不实机/启停游戏Steam/部署/发行，不写正式资源/存档配置/local/.codegraph。新输出保最小原JSON/log，结束核绝对路径/owner/reparse/消费者后清编译副本；既有拒删不重试。12族全量矩阵尚未完成，文件数/检查数不当产品完成率。
