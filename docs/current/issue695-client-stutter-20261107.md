@@ -1,0 +1,223 @@
+# #695 当前构建客机卡顿诊断
+
+## 结论与本轮边界
+
+**BLOCKED(build-entry)，没有本轮原生性能数字，也没有产品优化。** 本文只使用2026-11-07当场读取的源码、Git、Gitea与进程查询；未读历史卡顿专题，源码旧注释中的性能数字也不作依据。诊断成功不等于修复成功。
+
+- [Issue #695](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/695)：当前进度 **已勾 0/4（本轮 +0）**；静态盘点不替代帧表、归因和可见行为验收。
+- 自有分支 `fix/695-client-stutter`；主树不切分支、不提交、不stash、不restore。PR只供审阅，保持open；不推main、不合并、不关闭票、不发Release。
+- 唯一指定构建入口仍有旧身份门：`tools/build_review_candidate.ps1:124` 固定写 `local/issue4-*`，`:466` 获取全输入身份，`:548`/`:552` 比较候选SHA256，`:555`/`:572` 比前后身份，`:672`/`:715` 无论是否保留候选都写local结果。**PlanOnly也不能执行**。本轮只做PowerShell AST检查，没有运行此入口、`build_and_run.ps1`或替代编译命令。
+- [#414](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/414)已有工具整改，[PR417](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/417)实时为open、merged=false。本轮未使用它，不修改他票，不借用未接受入口绕过阻塞。文档交付不依赖该PR，PlanOnly/完整编译/原生仍受阻。
+- 本轮未启动、结束、暂停或控制游戏/Unity/Wwise/录制进程，未部署插件、未修改存档配置。未使用WINDOW；不存在实测采样间隔或N/T依据，不补造。
+
+## S0-1 基线与实时状态
+
+2026-11-07本轮执行：
+
+```text
+git fetch origin                                      exit 0
+git rev-parse --short HEAD                             fb92a9be
+git rev-parse --short origin/main                      fb92a9be
+git status --short --untracked-files=no                空
+src/EtgMultiplayerProtocol.cs:604                       Revision = 155
+PowerShell                                            7.6.9，禁profile
+Get-ChildItem Env: | Where-Object Name -like ETGM_*     空（仅本会话环境）
+2026-11-07T14:41:09.6463258+08:00 进程查询               未见EtG/Unity/Wwise/obs/obs64
+```
+
+进程查询仅证明该时刻未发现这些进程，不证明随后无人游玩或实机窗口已独占；已经给实机会话的信箱发送“本轮不占实机”通知，入队不当作对方确认。运行游戏前仍须协调窗口。用户“不启动第二个游戏实例”的硬边界未被本轮解释成双开许可。
+
+Gitea使用 `tools/gitea_api.py` 与用户安全存储，不回显凭据：开放Issue全4页 `50/50/50/28`，开放PR全3页 `50/50/27`，里程碑全1页3项。当前相关开放票为#377性能总表、#8时钟预算、#15终验与#414构建前置；前三票历史性能正文/评论按本次禁读指令不展开、不取数、不修改。#414正文、全部1条评论和PR417正文已读。最新提交与origin/main当前两入口文档已核对；版本不等于接受的产品候选。
+
+自有worktree从 `origin/main` 创建，使用 `--no-checkout` 后的worktree独立sparse配置不展开 `local/`、`decompiled/`，因此不产生需删除的历史local副本；原生源码仅在主树只读。未改共享sparse配置或原有worktree。
+
+## S0-2 客机独有路径
+
+“每帧”是入口频次，不是测得的执行次数或成本；内部条件见表。主机/客机共有的收包泵、队友化身、HUD不假称客机独有。
+
+|路径与方法|当前源码依据|频次与客机条件|主机对应项|
+|---|---|---|---|
+|敌人复制体运动/动画/刚体 `TickEnemyGhosts`|`src/EtgMultiplayerMod.cs:3244`、`:3285`、`:4327`|非loading客机每Update，遍历enemyStates；移动或碰撞态变化才Reinitialize|`TickEnemySync`的hosting分支采集/发送，原生AI驱动身体|
+|敌弹待建队列、出生组、逐弹姿态 `TickRemoteProjectiles`|`src/EtgMultiplayerProjectiles.cs:1264`、`:1277`|客机每Update；pending排序/资源解析、live逐弹外观/采样/速度写入|原生弹运动+0.05秒快照采集（`:1229`、`:1262`）|
+|敌弹快照解包 `HandleProjectileSnapshot`|`src/EtgMultiplayerProjectiles.cs:1520`|有效0x30包，每条记录；已有state原地更新，新id才建对象（`:1598`、`:1602`）|生产0x30；`PumpReceive`本身两端都有|
+|本端原生敌人隔离 `NativeEnemyQuarantine.LateUpdate/Suppress`|`src/EtgMultiplayerMod.cs:2587`；`src/EtgMultiplayerNativeEnemyQuarantine.cs:15`、`:25`|客机本地生成非复制体；每LateUpdate检查，首4帧/子层级变动/0.5秒重扫|不装该隔离组件；它是产品本地生成处理，不是夹具自spawn证据|
+|子动画/具名VFX/死亡附属物重放|`src/EtgMultiplayerMod.cs:3257`；`src/EtgMultiplayerEnemyChildAnimator.cs:719`；`src/EtgMultiplayerEnemyVfx.cs:789`；`src/EtgMultiplayerEnemyDeathDrop.cs:789`|每Update处理pending及生命周期；子动画收包`:515`，死亡附属物收包`:607`|主机采样与事实发送，不跑这些客户重放循环|
+|状态火星/火苗补偿 `TickEnemyStatus`|`src/EtgMultiplayerEnemyStatus.cs:171`|非hosting每帧走pending、`TickBurningSparks`与flash；只在有状态时有内容|读原生状态后按10/30Hz发送；原生效果自行发粒子|
+|多部件和隐藏武器复述|`src/EtgMultiplayerReplicaParts.cs:163`；`src/EtgMultiplayerBossChildren.cs:634`；`src/EtgMultiplayerEnemyVisuals.cs:874`；`src/EtgMultiplayerEnemySubParts.cs:379`|IsClient每Update；按实际parts/stack/pending数量工作|采样实际主机部件，不跑上述纯复制体消费者|
+|音频主机流重放 `TickAuthoredAudioPlayback`|`src/EtgMultiplayerAuthoredAudioTransport.cs:164`、`:170`；`src/EtgMultiplayerAuthoredAudioPlayback.cs:441`|客机每Update有界消费inbox/held；本端枪声上行另走UplinkSend|主机有另一条客机上行消费路径，不能说主机无音频网络开销|
+|本地原声快速路径 `PostAuthoredAudio`|`src/EtgMultiplayerAuthoredAudioCapture.cs:842`、`:855`|每个被替换的原声事件；客机默认现场读ETGM_AUDIO_FAST再PostEvent|主机做owner/journal捕获；全局Ak钩子仍可能执行|
+|激光保持/尾迹区/锁定补偿|`src/EtgMultiplayerEnemyBeamHold.cs:127`；`src/EtgMultiplayerPlayerShots.cs:1175`；`src/EtgMultiplayerPredatorLockOn.cs:49`|IsClient；具体装备/敌人/激光/尾迹存在才有负载|原生控制器，而非客户补偿|
+
+`TickGhosts`（`src/EtgMultiplayerMod.cs:5196`）、`TickPlayerMeshes`、`TickPlayerShots`与`TickConsumablesHud`是共享入口；需要按分支/角色实测，不能因名字含remote就列成客户端独有。`TickConsumablesHud`在两端每帧都会调用（`:1820`）。
+
+## S0-3 src 中全部 ETGM 环境开关
+
+当场检索 `Environment.GetEnvironmentVariable`，再追 `AllocRecorderMode.EnvName`、`BirthGroupPolicy.OffEnvironmentVariable`、`ReadPerfSwitch`和`PerfArms.ReadEnv`四种间接读取，共52个具名键。下表是**当前消费者**，不是源码注释的历史宣称；只列开关，不启用任何改变内容的诊断臂。
+
+|键|作用/默认/限制|源码|
+|---|---|---|
+|`ETGM_ALLOC_A1_LEGACY`|非负整数mask，bit16选择旧玩家弹序列化；默认0|`src/EtgMultiplayerAllocA1Pilot.cs:24`|
+|`ETGM_ALLOC_SPIKE`|读取为非0开启，但当前allocSpikeEnabled无消费者；不能用来控制记录仪|`src/EtgMultiplayerAllocAttribution.cs:61`、`:76`|
+|`ETGM_ALLOC_FRAME_MB`|读取正数/default8MiB，但当前allocSpikeBytes无消费者|`src/EtgMultiplayerAllocAttribution.cs:62`、`:81`|
+|`ETGM_ALLOC_SPIKE_MS`|读取正数/default100ms，但当前allocSpikeMs无消费者|`src/EtgMultiplayerAllocAttribution.cs:63`、`:92`|
+|`ETGM_ALLOC_INTERVAL`|ALLOC-ATTR/缓存普查报告节拍；0.5–60秒，默认10秒；AUDIO-HOOK仍固定10秒|`src/EtgMultiplayerAllocAttribution.cs:103`、`:266`、`:269`|
+|`ETGM_ALLOC_HOOKS`|1启用Projectile.Update、animator.LateUpdate净堆增量/调用数；默认关，不是累计分配字节|`src/EtgMultiplayerAllocHooks.cs:33`、`:65`|
+|`ETGM_RECORDER_MODE`|仅显式heavy开启方法/相机/GAP重型诊断；默认light，未开字段disabled|`src/EtgMultiplayerAllocRecorderMode.cs:17`、`:52`|
+|`ETGM_CACHE_CENSUS`|1周期反射集合Count；默认关，排除数组，Count不是字节|`src/EtgMultiplayerCacheCensus.cs:18`、`:98`|
+|`ETGM_TICK_DETAIL_LINES`|session/tail明细总行预算0–4000，默认400|`src/EtgMultiplayerTickSections.cs:142`|
+|`ETGM_TICK_WORLD`|1启用world段18个tick计时/残差；默认关，还要求profileEnabled|`src/EtgMultiplayerTickSections.cs:160`、`:200`|
+|`ETGM_AUDIO_FAST`|客机默认快速原声路径，0回旧捕获路径；每次事件读取|`src/EtgMultiplayerAuthoredAudioCapture.cs:856`|
+|`ETGM_AUDIO_TRACE`|1扩展音频重放证据日志，默认关|`src/EtgMultiplayerAuthoredAudioPlayback.cs:55`|
+|`ETGM_BACKGROUND_INPUT_GUARD`|默认开，0关闭后台鼠标/镜头输入抑制；不是模拟开关|`src/EtgMultiplayerBackgroundInputGuard.cs:21`、`:41`|
+|`ETGM_BIRTH_GROUP_OFF`|1关闭出生组协调；默认开。改变呈现时序，不用于性能验收|`src/EtgMultiplayerBirthGroupPolicy.cs:20`、`:23`|
+|`ETGM_BIRTH_GROUP_DIAG`|1出生组汇总诊断；默认关|`src/EtgMultiplayerProjectiles.cs:141`|
+|`ETGM_BIRTH_GROUP_TRACE`|1保留出生组逐记录环形追踪；默认关|`src/EtgMultiplayerProjectiles.cs:139`、`:2553`|
+|`ETGM_DEATH_DROP_TRACE`|1逐条死亡附属物日志，上限4096；默认关不代表调用者不拼字符串|`src/EtgMultiplayerEnemyDeathDrop.cs:63`、`:70`、`:626`|
+|`ETGM_ENEMY_CHILD_TRACE`|1子动画收发/实际应用与现场观测；默认关|`src/EtgMultiplayerEnemyChildAnimator.cs:867`|
+|`ETGM_ENEMY_CHILD_OBSERVE_FRAMES`|trace开时每1–60帧观测，默认6；不能当逐帧帧时间表|`src/EtgMultiplayerEnemyChildAnimator.cs:767`|
+|`ETGM_ENEMY_FORM_TRACE`|1取消默认512条限制，并输出未匹配适配器原因|`src/EtgMultiplayerEnemyForm.cs:43`、`:55`|
+|`ETGM_ENEMY_VFX_TRACE`|1扩展具名VFX及跳过原因日志；默认仍有有界日志|`src/EtgMultiplayerEnemyVfx.cs:364`、`:860`|
+|`ETGM_SHARD_TRACE`|1逐条碎片归属/重放日志，上限4096；默认关|`src/EtgMultiplayerEnemyShardFx.cs:90`、`:102`|
+|`ETGM_JAMMED_PROBE`|1黑化身体/子部件材质证据，周期采样且有上限；默认关|`src/EtgMultiplayerJammed.cs:243`、`:1034`|
+|`ETGM_ROOM_DIAG`|1恢复房间/遮蔽诊断扫描与日志；功能性房间材质复述不受它控制|`src/EtgMultiplayerRoomPresentation.cs:72`|
+|`ETGM_GOOP_CAPTURE_SELFTEST`|1启用Goop捕获自测注入；默认关。不是静默观测|`src/EtgMultiplayerGoop.cs:217`、`:1325`|
+|`ETGM_NET_LATENCY_MS`|出站UDP劣化固定延迟；未设0，不用于干净基线|`src/EtgMultiplayerUdpTransport.cs:282`|
+|`ETGM_NET_JITTER_MS`|出站UDP劣化抖动；未设0|`src/EtgMultiplayerUdpTransport.cs:283`|
+|`ETGM_NET_LOSS_PCT`|出站UDP丢包0–100%；未设0|`src/EtgMultiplayerUdpTransport.cs:284`|
+|`ETGM_NET_SEED`|出站UDP劣化随机种子；四项有非法值则该层关闭并报原因|`src/EtgMultiplayerUdpTransport.cs:285`、`:296`|
+|`ETGM_PERF_ARMS`|1–4臂，默认1；帧首选择，候选只在arm1|`src/EtgMultiplayerPerfArms.cs:29`、`:39`|
+|`ETGM_PERF_ARM_SECONDS`|每臂1–120秒，默认14|`src/EtgMultiplayerPerfArms.cs:30`、`:113`|
+|`ETGM_PERF_ARM_ITEM`|A/B/C/D/E或none；当前src仅A网格扫描、B敌弹序列化有Candidate消费者，不能把C/D/E当已实现|`src/EtgMultiplayerPerfArms.cs:31`；`src/EtgMultiplayerPlayerMeshes.cs:265`；`src/EtgMultiplayerProjectiles.cs:1106`、`:1456`|
+|`ETGM_PERF_P2`|1安装玩家网格发现的复用列表/0.10秒扫描前缀；默认不安装，改变工作方式的实验臂|`src/EtgMultiplayerPerfSwitches.cs:43`、`:164`|
+|`ETGM_PERF_P2_EQUIV`|1等价观测请求；src读取并在回执标注，不单独启用产品替换|`src/EtgMultiplayerPerfSwitches.cs:44`、`:238`|
+|`ETGM_PLAYER_SHOT_MODEL`|legacy恢复全记录/无模型续算；默认模型资格路径|`src/EtgMultiplayerPlayerShots.cs:1330`|
+|`ETGM_PLAYER_SHOT_MODEL_DIAG`|1每5秒模型分类/收发/耗时计数；默认关|`src/EtgMultiplayerPlayerShots.cs:1332`、`:1542`|
+|`ETGM_PLAYER_SHOT_MODEL_TRACE`|1模型详细追踪；默认关|`src/EtgMultiplayerPlayerShots.cs:1334`|
+|`ETGM_SOURCE_CLOCK_LEGACY`|1改用旧到达时间语义；默认源时间，不用于本轮基线|`src/EtgMultiplayerProjectileMotion.cs:171`|
+|`ETGM_SOURCE_CLOCK_DIAG`|1源端停顿/网络缺口等分类诊断；默认关|`src/EtgMultiplayerProjectileMotion.cs:174`|
+|`ETGM_SOURCE_CLOCK_TRACE`|1源钟逐条观测；默认关|`src/EtgMultiplayerProjectileMotion.cs:176`|
+|`ETGM_REPLICA_LEGACY_CLOCK`|1复制弹按墙钟而非游戏Delta推进；默认关|`src/EtgMultiplayerProjectiles.cs:1150`|
+|`ETGM_REPLICA_STARVE_DIAG`|1记录取样超过最新样本的饥饿窗口；默认关|`src/EtgMultiplayerProjectiles.cs:1155`、`:1191`|
+|`ETGM_REPLICA_NO_JUMP_CAP`|1取消单帧回正限速；默认保留，不用于本轮基线|`src/EtgMultiplayerProjectiles.cs:1158`|
+|`ETGM_REPLICA_NO_PROJECTILE`|1关复制弹Projectile组件；改变更新，不能当优化通过|`src/EtgMultiplayerProjectiles.cs:1825`|
+|`ETGM_REPLICA_NO_ANIMATOR`|1关复制弹动画器；削减动画，本轮不使用|`src/EtgMultiplayerProjectiles.cs:1827`|
+|`ETGM_REPLICA_NO_RENDER`|1隐藏复制弹Renderer；削减可见内容，本轮不使用|`src/EtgMultiplayerProjectiles.cs:1831`|
+|`ETGM_REPLICA_NO_RIGIDBODY`|1禁复制弹刚体；失去正常碰撞，本轮不使用|`src/EtgMultiplayerProjectiles.cs:1836`|
+|`ETGM_REPLICA_OFF`|1不创建复制弹；削减内容，本轮不使用|`src/EtgMultiplayerProjectiles.cs:1841`|
+|`ETGM_REPLICA_VISUAL_ONLY`|1用transform代替原生物理步；行为不同，本轮不使用|`src/EtgMultiplayerProjectiles.cs:1848`|
+|`ETGM_REPLICA_STRICT_OFF`|1连敌人副本白名单表现组件一起禁用；削减内容，本轮不使用|`src/EtgMultiplayerMod.cs:1059`、`:2807`|
+|`ETGM_ENEMY_BEAM_HOLD_OFF`|1禁客机持续激光补偿；削减表现，本轮不使用|`src/EtgMultiplayerEnemyBeamHold.cs:55`、`:127`|
+|`ETGM_TRAIL_ZONE_CLIENT_OFF`|1禁客机队友尾迹区重放；削减表现，本轮不使用|`src/EtgMultiplayerPlayerShots.cs:1173`、`:1175`|
+
+注意：当前记录仪资格是 `AllocRecorderPlan.GameplayWallMs=100` 和 `GameplayHeapDelta=8MiB`（`src/EtgMultiplayerAllocRecorderPlan.cs:22`），经 `EtgMultiplayerAllocRecorder.cs:353`调用；不能照三个已无消费者的ALLOC_SPIKE开关名字声称采集覆盖改变。Top20也不能拿来算全帧分位数。
+
+## S0-4 每帧入口与热补丁
+
+### 自有入口
+
+- `EtgMultiplayerPlugin.Update`，`src/EtgMultiplayerMod.cs:1695`：每Unity帧一次。开头PerfArms/HUD/NPC/重放准备后，AllocFrameBegin/ProfileBeginFrame开始计时。顺序为window→net→session→ghosts→combat→vitals→rooms→world→ui/tail；profileStart之前的准备不属于其Update计时，不能把记录值称为整个插件成本。
+- `net`为PumpReceive/transport recovery（`:1755`）；`session`含退出/peer/recovery/hello/send/session/Steam/loot/foyer（`:1770`）；`ghosts`含玩家化身、同伴、敌人复制体、状态/Jam/LotJ/尸体（`:1799`）。
+- `combat`含战斗、子部件、HUD、死亡摘要、敌弹/反射、资源遥测、玩家弹/音频/poof/kick、玩家网格/围巾、火箭、Boss身体/子物体/死亡/烟/拖尾、激光/预警/爆炸/音频（`:1813`、`:1826`、`:1837`、`:1846`、`:1854`、`:1880`）。
+- `vitals`为生命/视口/复活/目标（`:1894`）；`rooms`为网络房间/可见性诊断（`:1900`）；`world`为Boss房/房间表现、环境/NPC交互、神龛、心罐、矿车、门、宝箱、传送、blank/道具/伤害/死亡清理/召唤/慢handler（`:1904`）。`ui/tail`含名字、菜单、拾取/货币、Goop、catalog、信息卡/描边、结算（`:1950`）。
+- `EtgMultiplayerPlugin.LateUpdate`，`:2003`：每帧堆锚点后FlushBirthGroupBatch。`NativeEnemyQuarantine.LateUpdate`见上一节；`EtgmRemoteGunChildFollower.LateUpdate`，`src/EtgMultiplayerGunChildPresentation.cs:832`，每个远端枪附属物每帧跟随翻转/显隐/粒子挂点，**两端都可能有**。
+- `NetworkAddressTextbox.Update`，`src/EtgMultiplayerMenu.cs:16`，继承UI更新/编辑键重复，非战斗客机专有。`TransactionLedger.Update(uint,byte)`，`src/EtgMultiplayerTransactionLedger.cs:85`是普通事务方法，不是Unity回调。src未找到自有`FixedUpdate`声明；原生物理仍在引擎阶段，不能据此说没有物理负载。
+
+### 实际热目标
+
+|目标/插件钩子|安装源码|频次与范围|
+|---|---|---|
+|Projectile.Update→NetworkProjectileUpdate|`src/EtgMultiplayerProjectiles.cs:262`、`:846`|每个启用原生弹每帧；registered remoteProjectileIds返回false，普通复制弹跳过原生Update|
+|AIBulletBank.CreateProjectileFromBank/BulletSpawnedHandler、SpawnManager.SpawnProjectile|`src/EtgMultiplayerProjectiles.cs:256`、`:298`|每次真实出生；含bank/trap归属捕获，不是每帧固定数|
+|BehaviorSpeculator.Update→BossAssembly/Meduzi|`src/EtgMultiplayerBossAssembly.cs:66`、`:197`；`src/EtgMultiplayerMeduziBodyAnimation.cs:53`、`:65`|每启用AI每帧；两者重工作分别被IsClient或!hosting提前挡掉|
+|DungeonDoorController.Update→BossAssemblyDoorPrefix|`src/EtgMultiplayerBossAssembly.cs:76`、`:213`|每启用门每帧；按已绑定Boss门和phase裁决，非客机独有入口|
+|PickupMover.Update→CoinAttractPostfix|`src/EtgMultiplayerCoinAttract.cs:93`、`:142`|每启用拾取物每帧；有效会话、远端成员、已登记币才继续|
+|AIBeamShooter.LateUpdate / BeholsterController.LateUpdate|`src/EtgMultiplayerMimicBeam.cs:128`|每启用实例每帧，另含Start/StopFiring事件；身体采集主要主机，不能统称客机负担|
+|MineCartController.LateUpdate|`src/EtgMultiplayerMineCart.cs:207`、`:917`|每启用矿车每帧；座位/表现接管|
+|PredatorGunController.Update|`src/EtgMultiplayerPredatorLockOn.cs:32`、`:49`|客机持枪控制器每帧找副本靶；没有该装备时不适用|
+|PlayerController.LateUpdate / GlobalSparksDoer.DoRadialParticleBurst|`src/EtgMultiplayerPlayerBurnBurst.cs:46`、`:55`|前后设/清来源scope；实际径向爆点事件才进入捕获，不是每帧强发|
+|SkyRocket.Update|`src/EtgMultiplayerRocketSync.cs:83`、`:114`；`src/EtgMultiplayerRockets.cs:14`|每启用火箭每帧；终态采集在客机提前返回，另有marker转译|
+|MainMenuFoyerController.Update|`src/EtgMultiplayerMenu.cs:150`|启用主菜单每帧，不应解释同场战斗客机独有卡顿|
+|tk2d动画ProcessEvents/WarpClipToLocalTime、AIActor/AudioAnimatorListener动画事件；AkSoundEngine.PostEvent|`src/EtgMultiplayerAuthoredAudioCapture.cs:132`、`:145`、`:383`、`:842`|逐动画事件/原声调用；全局枪声前缀和站点转译不能混成单个计数|
+|观测专用Projectile/Animator/Sprite方法与camera回调|`src/EtgMultiplayerAllocHooks.cs:31`；`src/EtgMultiplayerAllocRecorder.cs:122`；`src/EtgMultiplayerMethodTimers.cs:48`|ALLOC_HOOKS/heavy显式开启才增加诊断钩子；按实例/帧/相机，不把观测开销当产品|
+
+以上为直接逐帧目标与本轮候选相关出生/音频热目标，不声称列完所有事件型Harmony补丁；实际安装成功与调用数需本轮运行回执。
+
+## S1 当前代码提出的候选与静态否证
+
+按**影响面×可验证性**排序，而非估计的毫秒收益。优先级不是已观察热点。所有保留项均未达到“长帧→段→调用点”的实测归因。
+
+|候选|代码依据|频次|能静态否掉吗|所需测量/当前判定|优先级|
+|---|---|---|---|---|---|
+|客机隔离本地敌人的重复全子树扫描|`src/EtgMultiplayerNativeEnemyQuarantine.cs:15`、`:25`；`src/EtgMultiplayerNativeEnemyObstacles.cs:35`|每具首4帧/0.5秒，分别GetComponentsInChildren获取Renderer/Blocker数组|不能；角色独有且分配调用真实，场景里数量与影响未知|长帧同frame的Suppress次数/耗时/净堆增量、隔离体数量，落在Late段；UNCOVERED(未采样)|P1：整层候选，调用点明确|
+|敌弹出生组物化、pending排序及逐弹应用|`src/EtgMultiplayerProjectiles.cs:1277`、`:1288`、`:1335`、`:1354`|每客机帧；pending>1才排序，成功创建才物化；live逐弹应用|不能；不能从循环数量推断CPU/GC成本|同frame birthGroupCreate/commit指标、pending/live数量、TickRemoteProjectiles/CreateRemoteProjectileCore耗时与net/combat段；UNCOVERED|P1：弹幕覆盖广，已有计数可联查|
+|敌人刚体随插值移动Reinitialize|`src/EtgMultiplayerMod.cs:4397`、`:4406`；`decompiled/SpeculativeRigidbody.cs:627`|每客机帧×移动或碰撞变化副本；原生还Register/UpdatePosition|“所有副本每帧无条件重建”已否；移动分支仍需测|replicaBodyResyncs/replicaReinitializes同帧与调用耗时；不能取消命中盒同步换帧率；UNCOVERED|P2：普通移动面广，分支明确|
+|碎片pending每帧构造record；关闭trace仍先拼字符串|`src/EtgMultiplayerEnemyShardFx.cs:513`、`:537`、`:405`；`src/EtgMultiplayerEnemyDeathDrop.cs:626`|每pending每帧new；收包每record字符串先求值再入关闭的trace|没有pending时构造项可否；不能泛化为稳态每帧|pending长度、PendingToRecord次数、GC分配调用栈、death-drop/shard burst与长帧同frame；UNCOVERED|P2：分配点明确，但只在死亡/迟到条件|
+|默认快速音频分支逐事件读环境变量及层级隔离检查|`src/EtgMultiplayerAuthoredAudioCapture.cs:848`、`:856`、`:910`|客机被替换原声事件每次；不是所有Wwise调用|不能；环境未设置时也不能据此断言每次分配字符串|同帧aaHookCalls/aaHookTicks和PostEvent自身耗时、分配调用栈；UNCOVERED|P3：限音频密集场景，现计数包含原声成本|
+|Boss子部件每帧解析旧packet/材质；VFX池每帧修剪|`src/EtgMultiplayerBossChildren.cs:634`、`:647`；`src/EtgMultiplayerEnemyVfx.cs:439`、`:789`|客机每帧×有部件Boss/VFX池|不能；无该Boss/池则不成立|boss-presentation/ghosts段→TickBossChildren/PruneVfxPools计时与部件数；UNCOVERED|P3：内容条件较窄，不为可能更快提前缓存|
+|普通复制弹又执行一遍原生Projectile.Update|`src/EtgMultiplayerProjectiles.cs:846`|理论每弹每帧|**静态否证**：已登记复制弹prefix返回false；具体子类覆写需另读，不能外推到全部组件|不是本轮优化对象；仍有物理/尾迹/Animator及prefix开销|排除该笼统说法|
+|每个0x30快照都new NetworkProjectile|`src/EtgMultiplayerProjectiles.cs:1598`、`:1602`|每包每记录|**静态否证**：live/pending/prepared命中都复用previous，仅新id分配|不改现有state复用；出生分配仍另测|排除该笼统说法|
+|每次给同值scale/Flip都必然重建网格|`src/EtgMultiplayerProjectiles.cs:2216`；`decompiled/tk2dBaseSprite.cs:186`、`:303`|每live弹每帧有setter调用|**静态否证同值部分**：scale在`:194`比较value；Flip转成scale。真实scale/翻转变化仍会更新|不能盲加第二层相等guard；正负scale中间值是否往返需逐样本另证|排除“同值无条件重建”|
+|Boss/Meduzi行为捕获与HUD是客机专有重工作|`src/EtgMultiplayerBossAssembly.cs:200`；`src/EtgMultiplayerMeduziBodyAnimation.cs:70`；`src/EtgMultiplayerConsumablesHud.cs:88`|逐帧入口|**静态否证角色假设**：前两者客机提前返回，HUD两端共有|只排除客机独有解释，不说共享工作绝无性能成本|排除该角色归因|
+
+**优化预登记：没有产品改法。** 当前不知道哪条是热点，不承诺百分比或目标分位数。量到热点后另开一票一个成因，先写改善指标、唯一变量和成功门槛，再做最小就地修改；不得通过减少弹幕、特效、同步频率、复制体更新或新增未经证明的缓存/池取得改善。
+
+## S0-5 夹具与冻结测量合同
+
+|现有工具|可提供内容|参数/局限|
+|---|---|---|
+|`tests/run_real_play_probe.ps1`|实际源码DLL加载、2–4端、场景、存档保护、独占输出|`ProductPath`、`GameDirectory`、`OutputDirectory`、`LaunchGame`、`UserAuthorizedLive`、既有存档保护参数；有多进程副作用，当前不执行|
+|`tests/RealPlayProbe.cs`|逐帧wall/unscaled、gc0/1/2、used heap/capacity、loading|`frame-times.tsv`，仅真实开关生效并有数据才算采集；需要外部固定窗口筛选|
+|`tests/RealPlayFramePhase.cs`|Update/Late/渲染提交/帧间空档时间和堆锚点|`ETGM_PHASE_TRACE=1`；必须核frame归属、stride和row limit；不能凭render+present拆出GPU/驱动责任|
+|`tests/RealPlayFrameLedger.cs`|固定used-heap锚点、分桶残差与capacity旁列|`ETGM_PROBE_FRAME_LEDGER=1`；需核完整有效marks，跨锚点/乱序残差不算闭合，capacity增量不是实际分配字节|
+|`tests/RealPlayMethodAllocSweep.cs` / `tests/RealPlayCoroAllocSweep.cs`|方法/协程净堆增量归因|分别`ETGM_PROBE_METHOD_ALLOC=1`/`ETGM_PROBE_CORO_ALLOC=1`；不是累计分配调用栈，不替代每帧账，也不直接用作验收帧率|
+|`tests/analyze_probe_experience.ps1`|现有mean/p50/p95/p99/max、>50、>100汇总|不能直接把其整场非loading汇总当“跳过120帧、固定帧数”口径|
+|`-ProjectileInstance`具名模式|如`chaingunner-chain-spin-live`主机攻击与客机产品弹观察|`ProjectileActors`、`ProjectilePerActorAttacks`、`ProjectileStaggerSeconds`、`ProjectileClientMove`仅live项有额外合同；逐场检查A生成、B只消费，不能拿本端AI替代|
+|`-ProjectileCase`模式|固定弹类数量/波次/时长、轻帧表|`ProjectileCount`、`ProjectileSeconds`、`ProjectileFrameRate`、`ProjectileWaveMode`；显式`FrameTiming`只允许此模式，普通run/Instance传它在入口`:144`直接throw；Performance自动追加帧表argv（`:168`），不需要该switch|
+|普通`-FloorProgression`/Boss具名夹具|实际房间/整段流程观察|场景更广但相机、内容与帧数控制更复杂；不是具名微场景A/B的可互换输入|
+
+### 现有量具不能直接给出的证据
+
+- **没有现成固定120/3000筛选**：`tests/RealPlayProbe.cs:411`帧时间是相邻Late起点差，`:424`记录当前loading；分析必须剔除跨loading边界并按预登记固定取帧，不能用整场汇总代替。
+- **ledger只拆插件Update后到插件Late的区间**：`tests/RealPlayFrameLedger.cs:145`/`:146`取`allocMarkD`/`allocMarkLate`，`:174`父量是`bh-ah`。这不是整个Update→Late→render→下一帧的总账，渲染与其它阶段还需同frame相位锚点；有ledger文件不代表完整闭合。
+- **负残差有漏判**：`:173`先对每段Clamp0，`:175`计算`residual=(bh-ah)-sumClamped`，`:176`只判断`residual>4096`。例如相邻增量+100/-100时父量0、正项和100、残差-100；负值不是已闭合。这里只是源码代数反例，不是本轮原生FAIL。
+- **capacity列错位**：表头`:89`含`capL1`，但`:214`该位写参数`capLate`；调用`:186`传的是`:181`的`capAtLateFirst`，不是真正的`capL1`。表头与行均52列，不是“字段数量不齐”；不能凭该列证明Late末堆容量。
+- **同帧时钟不够排序**：`:106`、`:110`、`:111`、`:112`、`:113`的U/R/Late时间取`Time.unscaledTime`，不是高分辨计时；`:163`要求严格`ts>prevT`，不能凭同帧相同时间重建内部先后。P0/P1虽用Stopwatch映射，不能补造其它锚点。
+- **分配计数不足**：`GC.GetTotalMemory(false)`净堆变化、capacity台阶、method sweep都不是累计分配；GC回收会掩盖期间申请。定位到调用点后仍需实际分配栈/调用计数，不因三代GC可能是别名就猜总次数。
+
+这些量具缺口记UNCOVERED；没有借机修改量具或产品，也没有新增“每段必须有gc0/1/2”的验收条件。独立核验与主线程复核分开，初审中“字段数量不齐/每段缺gc2”的说法已被本轮源码核对否掉，不纳入产品结论。
+
+### 跑前固定，不在看见结果后挑帧
+
+1. **计划采集场景**：当前155产品，`chaingunner-chain-spin-live`，同seed `892748981`。入口固定要求`ProjectileActors=2`、`ProjectilePerActorAttacks=10`、`ProjectileStaggerSeconds=2.2`、`ProjectileClientMove`、`ProjectileCount=20`（攻击次数，不是减少到20颗弹）、`ProjectileSeconds=90`、`ProjectileObservation=Performance`、`ProjectileInstanceArena`，见`tests/run_real_play_probe.ps1:388`。90秒是夹具固定观测时长，不是可任意变短的上限。计划相机room、两端960×540、目标60fps、正常伤害/特效，客机仅消费产品复制体且不自spawn原生AI仍待运行核实。
+2. **计划分析窗口**：在上述完整采集内，每端按下述规则固定取3000有效帧。固定90秒不保证能取足；取不足3000帧或缺共同攻击/相机范围则标UNCOVERED，不缩帧数、延长旧窗或声称合同已经达成。使用`ProbeProfile=Performance`自动请求帧表，Instance不传显式`FrameTiming`。这些是未执行的配置预登记；构建、正常伤害存活及双端并发边界未解决前不启动。
+3. **基线/候选**：同场景、相机、目标帧率、帧数、网络模式Direct与轻量探针。基线无内容削减或候选臂；诊断重型模式另跑并标ENV，不能把关诊断所得改善算产品修复。尚无候选变量，因此当前没有A/B修复比较。
+4. **取样**：先排除loading及跨loading边界；每端窗口前120个有效帧不计，再按时间顺序取3000。使用全部保留帧，不仅Top20。提前结束、缺相机/内容证据、frame不连续分别标明，不能补帧。
+5. **帧表**：mean为算术平均；p50/p95/p99用升序第`ceil(q*n)`个（1-based），max为最大；严格`>50ms`、`>100ms`计数。同表报告主/客与原始帧数/排除数/最终帧数。引擎墙钟与插件Update测量边界分列；不得把二者简单相减后的全部差额称GPU或ENV。
+6. **堆账**：每frame保留used heap、capacity、gc0/1/2原值及相邻差；三代不相加，先确认当前Mono语义。段级只要求堆增量，不额外要求每段三代GC。所有有符号段增量、父块、子块、未覆盖残差同时出表；缺锚点与无法闭合写UNCOVERED，不能将负值截零后声称闭合。used/capacity/实际分配严格分开。
+7. **归因**：长帧与段/调用点采用同一真实frame；要证明分配消失需当前运行调用计数或实际分配栈。仅堆台阶、集合Count、独立汇总窗口、源码new语句均不够。无原生采样时不写OBSERVED改善。
+8. **行为回归**：弹幕数量/类型、可见VFX、材质/动画、伤害/碰撞、接包与出生/死亡/退休路径一致。测不到的边界照实留待实机；不强杀、不传送、不强开门、不禁正常伤害制造通过。
+
+所选live入口仍只是**待准入的受控微场景**：`tests/RealPlayChainGunnerInstance.cs:3044`只在A生成两具原生演员，`:3067`在B读取产品remoteProjectiles，满足客机产品路径的静态形状；但`:3002`请求夹具血量、`:3013`准备期摆放玩家、`:3165`关闭原生选攻击并由真实脚本驱动。不能说它就是自然AI/正常难度对局，也不能用准备期传送或血量调整制造正常战斗验收。当前没有执行；后续须按用户边界确认微场景仅归因的适用范围，必要时改选正常房间，不凭名字中的live放行。该场景不覆盖隔离本地敌人扫描候选，P1隔离扫描仍需真实生成房间的独立基线。
+
+输出预留 `build/issue695-s0-20261107-84ae775d/`，只归本票；**当前没有启动夹具，没有生成frame-times、heap-ledger或原生收据，目录不冒充已跑结果**。工具阻塞解除与合法实机窗口确认后须登记新的唯一运行目录，并沿既有存档保护参数执行；不得手写存档。
+
+### 本轮帧表与归因等级
+
+|角色|原生有效帧数|mean|p50|p95|p99|max|>50ms|>100ms|gc0/1/2|插件Update|
+|---|---|---|---|---|---|---|---|---|---|---|
+|主机|未采样|N/A|N/A|N/A|N/A|N/A|N/A|N/A|N/A|N/A|
+|客机|未采样|N/A|N/A|N/A|N/A|N/A|N/A|N/A|N/A|N/A|
+
+- `BLOCKED(build-entry)`：现役唯一编译工具与当前边界冲突，阻塞本轮真实源码候选。
+- `UNCOVERED(no-current-run)`：没有当前主/客帧表、堆账、调用栈或可见行为对照，链条尚未从长帧出发。
+- `INVALID(changed-content)`：禁用复制弹/渲染/动画/物理、减频或以本端AI冒充复制体的运行不能做产品优化证据；本轮未执行这些运行。
+- ENV未排除：无OBS进程不等于无overlay、驱动等待、后台录制或焦点差异；没有归咎环境，也没有称环境已排除。
+- 改后帧表与实测改善项：**不存在**。没有将预期改善冒充实测。
+
+## 交付与清理
+
+本票只提交本专题与PROJECT_STATUS的一行导航，不含游戏二进制、原生源码、原始游戏日志、存档或凭据。文档/清单验证与独立静态核验单列；PlanOnly、完整私有编译、原生A/B、修复回归均未运行。共享文件与他人票/分支不操作。
+
+收尾保留Git分支/开放PR及票面这份最小诊断证据，删除自有worktree和TEMP的本票API草稿；不删除任何他人的build目录或local，不触碰正式插件/资源/配置/.codegraph。删除前核绝对路径、祖先/后代重解析点、工作树归属、活动进程与真实依赖；实际清理结果在票面补记，不提前声称已删。
+
+下一步仍是原目标：解除现役构建阻塞，确认合法独占实机窗口，采当前同场景改前数据；按最长帧证据选一条成因建单点修复票，再同法复测。静态疑点不授权结构性重构。
