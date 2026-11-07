@@ -26,6 +26,8 @@ namespace EtgMultiplayer
                 AccessTools.Method(typeof(PauseMenuController), "DoReturnToGame"),
                 AccessTools.Method(typeof(InControlInputAdapter), "Update"),
                 AccessTools.Method(typeof(GameCursorController), "DrawCursor"),
+                AccessTools.Method(typeof(ConversationBarController), "LateUpdate"),
+                AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GameUIRoot), "HandlePlayerConversationResponse")),
                 AccessTools.PropertyGetter(typeof(GameUIRoot), "GameUIScalar") })
                 harmony.Patch(target,
                     transpiler: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputTranspiler")));
@@ -35,7 +37,26 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks.GetMethod("PersonalPauseHiddenPostfix")));
             harmony.Patch(AccessTools.Method(typeof(GameManager), "ClearPerLevelData"),
                 prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseLevelPrefix")));
+            foreach (string target in new string[] { "HandleOptionHover", "HandleOptionClick" })
+                harmony.Patch(AccessTools.Method(typeof(ConversationBarController), target),
+                    prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseConversationInputPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(BraveInput), "WasAdvanceDialoguePressed",
+                new System.Type[] { typeof(bool).MakeByRefType() }),
+                prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseDialogueAdvancePrefix")));
             LogBoth("Personal multiplayer menu hooks installed; manual menus do not pause the world.");
+        }
+
+        public static bool PersonalPauseConversationInputPrefix()
+        {
+            return Instance == null || !Instance.personalPauseActive;
+        }
+
+        public static bool PersonalPauseDialogueAdvancePrefix(ref bool __0, ref bool __result)
+        {
+            if (Instance == null || !Instance.personalPauseActive) return true;
+            __0 = false;
+            __result = false;
+            return false;
         }
 
         public static bool PersonalPausePrefix(GameManager __instance)

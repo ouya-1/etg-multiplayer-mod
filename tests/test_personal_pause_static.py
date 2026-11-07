@@ -28,6 +28,38 @@ def method_body(name, source=SOURCE):
 
 
 class PersonalPauseStaticTests(unittest.TestCase):
+    def test_conversation_mouse_input_uses_personal_pause(self):
+        install = method_body("InstallPersonalPauseHooks")
+        self.assertIn('AccessTools.Method(typeof(ConversationBarController), "LateUpdate"),', install)
+        self.assertIn('transpiler: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputTranspiler"))', install)
+
+    def test_conversation_choice_iterator_uses_personal_pause(self):
+        install = method_body("InstallPersonalPauseHooks")
+        self.assertIn('AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GameUIRoot), '
+                      '"HandlePlayerConversationResponse")),', install)
+        self.assertIn('replacement = "PersonalPauseInputActive";', method_body("PersonalPauseInputTranspiler"))
+
+    def test_hidden_conversation_bar_cannot_consume_menu_mouse_input(self):
+        install = method_body("InstallPersonalPauseHooks")
+        self.assertIn('new string[] { "HandleOptionHover", "HandleOptionClick" }', install)
+        self.assertIn('AccessTools.Method(typeof(ConversationBarController), target)', install)
+        self.assertIn('prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseConversationInputPrefix"))', install)
+        self.assertEqual('return Instance == null || !Instance.personalPauseActive;',
+                         method_body("PersonalPauseConversationInputPrefix").strip())
+
+    def test_dialogue_advance_intercepts_only_the_out_bool_input_boundary(self):
+        install = method_body("InstallPersonalPauseHooks")
+        self.assertIn('AccessTools.Method(typeof(BraveInput), "WasAdvanceDialoguePressed",', install)
+        self.assertIn('new System.Type[] { typeof(bool).MakeByRefType() }', install)
+        self.assertIn('prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseDialogueAdvancePrefix"))', install)
+        self.assertIn('PersonalPauseDialogueAdvancePrefix(ref bool __0, ref bool __result)', SOURCE)
+        prefix = method_body("PersonalPauseDialogueAdvancePrefix")
+        self.assertIn('if (Instance == null || !Instance.personalPauseActive) return true;', prefix)
+        self.assertIn('__0 = false;', prefix)
+        self.assertIn('__result = false;', prefix)
+        self.assertTrue(prefix.rstrip().endswith('return false;'))
+        self.assertNotIn('DialogueBox', install)
+
     def test_readiness_ignores_only_the_active_personal_menu_lock(self):
         readiness = method_body("NativePlayerInputReady", RECONNECT)
         self.assertIn("Instance.personalPauseActive", readiness)
