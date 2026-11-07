@@ -891,11 +891,13 @@ namespace EtgMultiplayer
                     // 主机广播的另一个房间 ⇒ 上面这条判据恒假，continue 之后的整段呈现
                     // （running/入场动画/肖像/Boss 音乐相位）被跳过。故补 Past 分支。
                     //
-                    // 判据用 `pastSceneActive`（PastScene.cs:255，Past 控制器 Start 时置位），
-                    // **不能**用 `CurrentLevelOverrideState == CHARACTER_PAST`：实测客机
-                    // 07:22:03 就开始收 boss 帧（roomBad 从这里起累到 26），而该状态要到
-                    // 07:22:24 才生效，晚 21 秒——那段时间的判定仍然全灭。
-                    bool pastScene = player != null && pastSceneActive;
+                    // 判据用**楼层描述符**的 scene，不用 `pastSceneActive`：后者在
+                    // `TickPastScene`（LateUpdate）里置位，且 `:528` 有 `IsLoadingLevel` 早退，
+                    // 实测比第一条 boss 帧晚 1.9 秒；`currentFloorDescriptor` 在
+                    // `Floors.cs:759` 收到描述符时就赋值（比它早，且之后不再被加载状态挡住）。
+                    bool pastScene = player != null
+                        && currentFloorDescriptor != null
+                        && IsPastScene(currentFloorDescriptor.scene);
                     bool roomMatch = pastScene
                         || (player != null && player.CurrentRoom != null
                             && player.CurrentRoom.area.basePosition == frame.room);
