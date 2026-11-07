@@ -368,6 +368,27 @@ internal static class BabyDragunCaptureTests
         sessionEnd.TestClearProxies("session closed");
         Check(!sessionEnd.HasProxy(1, 17), "session close clears promoted entries");
 
+        // 持有端撤下这具幼龙（ENDS）：转换已无意义，提升体必须真的拆掉，不能只退表留孤儿。
+        EtgMultiplayerPlugin ends = new EtgMultiplayerPlugin();
+        BabyDragunController endsBaby = Baby(735, 20);
+        PlayerOrbital endsOrbital = endsBaby.GetComponent<PlayerOrbital>();
+        endsOrbital.Owner = GameManager.Instance.PrimaryPlayer;
+        ends.AddNativeProxy(1, 17, 735, endsBaby);
+        int beforeEnds = UnityEngine.Object.Destroyed;
+        ends.TestHandleEnds(new uint[] { 17 });
+        Check(!ends.HasProxy(1, 17), "owner ENDS removes the promoted entry");
+        Check(UnityEngine.Object.Destroyed > beforeEnds, "owner ENDS destroys the promoted body");
+        Check(endsOrbital.Owner == null, "owner ENDS returns the borrowed owner");
+
+        // 同一个 key 被复用成别的身份：旧提升体同样不能留。
+        EtgMultiplayerPlugin reused = new EtgMultiplayerPlugin();
+        BabyDragunController reusedBaby = Baby(735, 20);
+        reusedBaby.GetComponent<PlayerOrbital>().Owner = GameManager.Instance.PrimaryPlayer;
+        reused.AddNativeProxy(1, 17, 735, reusedBaby);
+        int beforeReused = UnityEngine.Object.Destroyed;
+        reused.TestApplyRecordKindChanged(1, 17, 1);
+        Check(UnityEngine.Object.Destroyed > beforeReused, "a reused key destroys the stale promoted body");
+
         host.TestClear();
         Check(host.HostInstance == 0, "clear host");
         client.TestClear();

@@ -366,7 +366,7 @@ namespace EtgMultiplayer
             if (proxy.go != null && proxy.babyAnimations == null) UnityEngine.Object.Destroy(proxy.go);
             proxy.go = null;
             proxy.babyAnimations = null;
-            map.Remove(key);
+            if (map != null) map.Remove(key);
         }
         public List<byte[]> Packets { get { return packets; } }
         public bool Session { get { return sessionStarted; } }
@@ -378,6 +378,33 @@ namespace EtgMultiplayer
         public void TestHandle(byte[] data) { HandleBabyDragun(data); }
         public void TestClear() { ClearBabyDragun(); }
         public void TestRetireProxy(byte slot, uint key) { RetireBabyDragunProxy(slot, key); }
+        // 复刻 HandleCompanionEnds 的退休路径（只做 proxy 表这一半，跳过包形状/会话校验）。
+        public void TestHandleEnds(uint[] keys)
+        {
+            List<int> slots = new List<int>(companionProxies.Keys);
+            for (int s = 0; s < slots.Count; s++)
+            {
+                Dictionary<uint, CompanionProxy> map = companionProxies[slots[s]];
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    CompanionProxy proxy;
+                    if (!map.TryGetValue(keys[i], out proxy)) continue;
+                    if (proxy.babyAnimations != null) RetirePromotedBabyDragun(proxy);
+                    DestroyCompanionProxy(map, keys[i], proxy, "owner said gone");
+                }
+                if (map.Count == 0) companionProxies.Remove(slots[s]);
+            }
+        }
+        // 复刻 ApplyCompanionRecord 的"同 key 换身份"分支。
+        public void TestApplyRecordKindChanged(byte slot, uint key, byte kind)
+        {
+            Dictionary<uint, CompanionProxy> map;
+            if (!companionProxies.TryGetValue(slot, out map)) return;
+            CompanionProxy proxy;
+            if (!map.TryGetValue(key, out proxy) || proxy.kind == kind) return;
+            if (proxy.babyAnimations != null) RetirePromotedBabyDragun(proxy);
+            DestroyCompanionProxy(null, key, proxy, "identity changed");
+        }
         // 等价于真实 ClearCompanionProxies：先按"已提升"退役，再走表项销毁。
         public void TestClearProxies(string reason)
         {
@@ -464,6 +491,7 @@ namespace EtgMultiplayer
             CompanionProxy proxy = companionProxies[slot][key];
             proxy.go = baby.gameObject;
             proxy.itemId = itemId;
+            proxy.kind = CompanionKindOrbital;
             proxy.babyAnimations = new List<MonoBehaviour> { baby.HeadAnimator };
             baby.HeadAnimator.enabled = false;
         }

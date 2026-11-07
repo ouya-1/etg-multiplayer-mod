@@ -1443,7 +1443,10 @@ namespace EtgMultiplayer
                 {
                     uint key = unchecked((uint)BitConverter.ToInt32(data, CompanionsWire.EndsHeader + i * 4));
                     CompanionProxy proxy;
-                    if (map.TryGetValue(key, out proxy)) DestroyCompanionProxy(map, key, proxy, "owner said gone");
+                    if (!map.TryGetValue(key, out proxy)) continue;
+                    // 持有端撤下了这具幼龙：这场转换已经没意义，提升出来的原生体必须真的拆掉。
+                    if (proxy.babyAnimations != null) RetirePromotedBabyDragun(proxy);
+                    DestroyCompanionProxy(map, key, proxy, "owner said gone");
                 }
                 if (map.Count == 0) companionProxies.Remove(slot);
             }
@@ -1526,6 +1529,8 @@ namespace EtgMultiplayer
             else if (proxy.kind != kind)
             {
                 // 同一个 key 换了身份：只有持有端的 key 分配重启过才会发生，重建最安全。
+                // 已提升的幼龙在这个 key 下已经失去身份，必须真的拆掉再按新身份重建。
+                if (proxy.babyAnimations != null) RetirePromotedBabyDragun(proxy);
                 DestroyCompanionProxy(null, key, proxy, "identity changed");
                 proxy.kind = kind;
                 proxy.hasDefinition = false;
@@ -2034,6 +2039,8 @@ namespace EtgMultiplayer
         {
             if (proxy == null) return;
             // 已提升成原生幼龙：本层这场枪龙战里归 Boss 生命周期，这里只退表项。
+            // 「这场战斗结束」的路径（换层/会话关闭、持有端 ENDS、key 被复用成别的身份）
+            // 必须先调 RetirePromotedBabyDragun 把对象真正拆掉并清空 go。
             if (proxy.go != null && proxy.babyAnimations == null)
             {
                 UnityEngine.Object.Destroy(proxy.go);
