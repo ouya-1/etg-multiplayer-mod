@@ -603,7 +603,16 @@ namespace EtgMultiplayer
         //   0xF4 BabyDragun（State/ReliableNoNagle）——#613；
         //   AddCell 半径分数允许原生 0（#611）。旧 151 端在 0x10 长度、kind 白名单和
         //   0xF3/0xF4 未注册处各自拒收，不静默混跑。
-        public const byte Revision = 208;
+        // 214: #614/#615/#616/#619–#622 主机驱动 Past 场景、准星与结局（0xF5 Bulk / 0xFA Event）。
+        // 215: #625 主机权威邪教徒决斗（0xFB Event）。
+        // 216: #625 主机唯一 Punchout（0xF9 State）。
+        // 210: #617 Door Lord 真门眼火与 blocker（0xF6 Event）。
+        // 211: #618 Helicopter 死亡下沉/末段 VFX（0xF7 Event）。
+        // 212: #616 双巫妖第二体宇宙材质（0xF8 State）。
+        // 213: #623 RoarDummy 材质 alpha（复用 0xAD 末片，无新消息号）。
+        //   220 是这一批七分支的统一整合点：它们原本各自占用 210–216，互不兼容；合并后旧端
+        //   在 0xF5–0xFB 未注册处与 Revision 门各自拒收，不静默混跑。
+        public const byte Revision = 220;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -631,6 +640,8 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         private static readonly byte[] RunScopedTypes = new byte[]
         {
+            0xF5,
+            0xFA,
             0x42, // MsgCoinGrant
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger

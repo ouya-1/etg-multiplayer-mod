@@ -57,7 +57,9 @@ namespace EtgMultiplayer
         // 0.151.0 = **未部署**：#318 蛇王死亡幻影材质类型与实际参数。
         // 0.208.0 = **未部署**：#332 五个候选整合（0x10 20B 身体高度 / 0xB5 MechDeath /
         // 0xF3 Fuselier 地刺 / 0xF4 幼龙附属体 / AddCell 允许分数 0）。
-        public const string PluginVersion = "0.208.0";
+        // 0.220.0 = **未部署**：#332 第二批七候选整合（PastScene 214 / Duel 215 / Punchout 216 /
+        //   DoorLord 210 / Helicopter 211 / LichCosmic 212 / RoarDummy 213）。
+        public const string PluginVersion = "0.220.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1468,6 +1470,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Guide replay hooks failed: " + e); }
                 try { InstallConvictReplayHooks(h); }
                 catch (Exception e) { LogBoth("Convict replay hooks failed: " + e); }
+                InstallPastSceneHooks(h);
                 try { InstallGunonReplayHooks(h); }
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
@@ -1971,6 +1974,7 @@ namespace EtgMultiplayer
         // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
         private void LateUpdate()
         {
+            TickPastScene();
             AllocLateProbe();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。
             FlushBirthGroupBatch(false);
@@ -4190,7 +4194,7 @@ namespace EtgMultiplayer
                 }
                 bool wallDeath = hadState && TryRetainDemonWallDeath(id, st);
                 if (wallDeath) DropBossChildren(id, true);
-                bool streamedDeath = wallDeath || (hadState && (TryBeginBashelliskDeathView(id, st.actor)
+                bool streamedDeath = wallDeath || (hadState && (TryRetainPastSceneTerminal(id, st.actor) || TryBeginBashelliskDeathView(id, st.actor)
                     || TryRetainStreamedBossTerminal(id, st.actor, flags)));
                 if (!streamedDeath && !bossChildrenRetirements.ContainsKey(id)) DropBossChildren(id, true);
                 RemoveSpectreView(id);
@@ -6453,6 +6457,7 @@ namespace EtgMultiplayer
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BabyDragunWire.Message) { if (IsClient) HandleBabyDragun(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
+            else if (type == PastSceneWire.Message || type == PastSceneWire.ControlMessage) { if (IsClient) HandlePastScene(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
             else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
@@ -6680,6 +6685,9 @@ namespace EtgMultiplayer
                     return MeduziPresentationWire.ValidEvent(data, ProtocolRevision);
                 case BossDeathViewWire.MsgBossDeathView:
                     return BossDeathViewWire.Valid(data, ProtocolRevision);
+                case PastSceneWire.Message:
+                case PastSceneWire.ControlMessage:
+                    return PastSceneWire.ValidPacket(data, ProtocolRevision);
                 case BossMusicWire.Message:
                     return BossMusicWire.Valid(data, ProtocolRevision);
                 case BossActorVisualWire.Message:
