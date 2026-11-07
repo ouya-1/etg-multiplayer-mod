@@ -18,8 +18,11 @@ if (-not $body.Contains('UnityEngine.Object.Destroy(part.material)')) {
 }
 Write-Output 'BOSS_CHILD_MATERIAL_SOURCE_CONTRACTS PASS checks=3'
 $pieces = [Collections.Generic.List[string]]::new()
-$pieces.Add('using System; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
-foreach ($name in @('AddBossCrackTexture', 'WriteBossChildMaterial', 'ResolveBossChildMaterial', 'ApplyBossChildMaterial')) {
+$pieces.Add('using System; using EtgMultiplayer;')
+$pieces.Add('namespace UnityEngine { public static class Object { public static void Destroy(object value) { } } }')
+$pieces.Add('public partial class EtgMultiplayerPlugin {')
+foreach ($name in @('AddBossCrackTexture', 'WriteBossChildMaterial', 'WriteBossChildOverrideColor',
+    'ResolveBossChildMaterial', 'ApplyBossChildMaterial', 'ApplyBossChildOverrideColor')) {
     $matches = [regex]::Matches($body, '(?ms)^        private static [^{;]+\b' + $name + '\([^;{]*\)\s*\{.*?^        \}')
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
     $pieces.Add($matches[0].Value)
@@ -66,6 +69,5 @@ foreach ($mutation in $mutations) {
     if ($code -eq 0 -or -not $text.Contains($mutation.Expected)) { throw "Mutation not detected: $($mutation.Name)" }
     Write-Output "MUTATION-REJECTED $($mutation.Name)"
 }
-@($source, $fixture, $PSCommandPath, $extracted) + $dependencies | ForEach-Object { Get-FileHash -LiteralPath $_ } |
-    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 Write-Output "BOSS-CHILD-MATERIAL-EVIDENCE $run"
+exit 0

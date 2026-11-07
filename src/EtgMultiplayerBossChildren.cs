@@ -18,6 +18,9 @@ namespace EtgMultiplayer
             public tk2dSprite outlineOwner;
             public tk2dBaseSprite[] replicaOutlineChildren;
             public Material material;
+            public Material overrideColorMaterial;
+            public Material overrideColorBaseline;
+            public bool roarDummy;
             // #116: owned phantom copy for this view while the host boss is jammed. Null means the
             // view is showing its baseline material (the pre-#116 path).
             public Material phantomMaterial;
@@ -335,6 +338,8 @@ namespace EtgMultiplayer
             DragunCracktonMap crackMap = actor.GetComponent<DragunCracktonMap>();
             if (crackMap != null && crackMap.crackSprites != null)
                 foreach (Texture texture in crackMap.crackSprites) AddBossCrackTexture(children, texture);
+            Transform roarDummy = actor.GetComponent<AdvancedDraGunDeathController>() != null
+                ? actor.transform.Find("RoarDummy") : null;
             foreach (tk2dBaseSprite source in BossChildSources(actor))
             {
                 // Dragun's body uses the same crack material as its transition/death dummies.
@@ -348,7 +353,8 @@ namespace EtgMultiplayer
                 uint key = BossChildrenWire.Key(path + "#" + ordinal);
                 if (children.parts.ContainsKey(key)) { children.valid = false; continue; }
                 children.parts.Add(key, new BossChildView { path = path, key = key, source = source,
-                    outlines = SpriteOutlineManager.GetOutlineSprites(source) });
+                    outlines = SpriteOutlineManager.GetOutlineSprites(source),
+                    roarDummy = roarDummy != null && source.transform == roarDummy });
                 AddBossChildCollection(children, source.Collection);
                 Material material = source.renderer.sharedMaterial;
                 if (material != null && material.HasProperty("_CracksTex"))
@@ -393,6 +399,17 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 56 + n * 4, 4);
         }
 
+        private static void WriteBossChildOverrideColor(BossChildView part, byte[] packet, int at)
+        {
+            if (!part.roarDummy) return;
+            Material material = part.source.renderer.material;
+            if (material == null || !material.HasProperty("_OverrideColor")) return;
+            Color color = material.GetColor("_OverrideColor");
+            float[] values = { color.r, color.g, color.b, color.a };
+            for (int n = 0; n < values.Length; n++)
+                Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + n * 4, 4);
+        }
+
         private static bool ResolveBossChildMaterial(BossChildren children, BossChildView part,
             byte[] packet, int at, out Texture texture)
         {
@@ -424,6 +441,34 @@ namespace EtgMultiplayer
             part.material.SetColor("_CrackBaseColor", new Color(BitConverter.ToSingle(packet, at + 56),
                 BitConverter.ToSingle(packet, at + 60), BitConverter.ToSingle(packet, at + 64),
                 BitConverter.ToSingle(packet, at + 68)));
+        }
+
+        private static void ApplyBossChildOverrideColor(BossChildView part, byte[] packet, int at)
+        {
+            if (!part.roarDummy) return;
+            if (part.sprite == null || part.sprite.renderer == null) return;
+            bool present = packet.Length == at + BossChildrenWire.OverrideColorSize;
+            if (!present)
+            {
+                if (part.overrideColorMaterial == null) return;
+                if (part.sprite.renderer.sharedMaterial == part.overrideColorMaterial)
+                    part.sprite.renderer.sharedMaterial = part.overrideColorBaseline;
+                UnityEngine.Object.Destroy(part.overrideColorMaterial);
+                part.overrideColorMaterial = null;
+                part.overrideColorBaseline = null;
+                return;
+            }
+            if (part.overrideColorMaterial == null)
+            {
+                part.overrideColorBaseline = part.sprite.renderer.sharedMaterial;
+                if (part.overrideColorBaseline == null || !part.overrideColorBaseline.HasProperty("_OverrideColor"))
+                    return;
+                part.overrideColorMaterial = new Material(part.overrideColorBaseline);
+            }
+            part.overrideColorMaterial.SetColor("_OverrideColor", new Color(
+                BitConverter.ToSingle(packet, at), BitConverter.ToSingle(packet, at + 4),
+                BitConverter.ToSingle(packet, at + 8), BitConverter.ToSingle(packet, at + 12)));
+            part.sprite.renderer.material = part.overrideColorMaterial;
         }
 
         // #116 / #318: the host's phantom shader reaches every sprite in `healthHaver.bodySprites`
@@ -544,54 +589,68 @@ namespace EtgMultiplayer
 
         private void BroadcastBossChildrenFrame(int id, AIActor actor, bool ended)
         {
-                BossChildren children;
-                if (ended)
-                {
-                    if (!bossChildren.TryGetValue(id, out children)) return;
-                }
-                else children = GetBossChildren(id, actor);
-                if (!children.valid) return;
-                int count = ended ? 0 : children.parts.Count;
-                byte[] packet = new byte[BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize];
-                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
-                packet[4] = BossChildrenWire.MsgBossChildren; packet[6] = (byte)count; packet[7] = ProtocolRevision;
-                if (++bossChildrenSequence == 0) bossChildrenSequence++;
-                Array.Copy(BitConverter.GetBytes(bossChildrenSequence), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
-                int at = BossChildrenWire.HeaderSize;
-                if (!ended)
+            BossChildren children;
+            if (ended)
+            {
+                if (!bossChildren.TryGetValue(id, out children)) return;
+            }
+            else children = GetBossChildren(id, actor);
+            if (!children.valid) return;
+            int count = ended ? 0 : children.parts.Count;
+            int length = BossChildrenWire.HeaderSize + count * BossChildrenWire.RecordSize;
+            if (!ended)
                 foreach (BossChildView part in children.parts.Values)
+                    if (part.roarDummy) length += BossChildrenWire.OverrideColorSize;
+            byte[] packet = new byte[length];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = BossChildrenWire.MsgBossChildren; packet[6] = (byte)count; packet[7] = ProtocolRevision;
+            packet[5] = (byte)count;
+            packet[15] = (byte)Math.Max(1, (count + BossChildrenWire.PartsPerPacket - 1)
+                / BossChildrenWire.PartsPerPacket);
+            if (++bossChildrenSequence == 0) bossChildrenSequence++;
+            Array.Copy(BitConverter.GetBytes(bossChildrenSequence), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
+            int at = BossChildrenWire.HeaderSize;
+            if (!ended)
+            foreach (BossChildView part in children.parts.Values)
+            {
+                Array.Copy(BitConverter.GetBytes(part.key), 0, packet, at, 4);
+                tk2dBaseSprite sprite = part.source;
+                if (sprite != null && sprite.Collection != null && sprite.renderer != null)
                 {
-                    Array.Copy(BitConverter.GetBytes(part.key), 0, packet, at, 4);
-                    tk2dBaseSprite sprite = part.source;
-                    if (sprite != null && sprite.Collection != null && sprite.renderer != null)
+                    Array.Copy(BitConverter.GetBytes(BossChildrenWire.Key(sprite.Collection.name)), 0, packet, at + 4, 4);
+                    Array.Copy(BitConverter.GetBytes((ushort)sprite.spriteId), 0, packet, at + 8, 2);
+                    packet[at + 10] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
+                        | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
+                    Vector3 offset = sprite.transform.position - actor.transform.position;
+                    Vector3 scale = sprite.transform.lossyScale;
+                    float[] values = { offset.x, offset.y, offset.z, sprite.transform.eulerAngles.z,
+                        scale.x, scale.y, sprite.HeightOffGround };
+                    for (int n = 0; n < values.Length; n++)
+                        Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 12 + n * 4, 4);
+                    Color32 color = sprite.color;
+                    packet[at + 40] = color.r; packet[at + 41] = color.g;
+                    packet[at + 42] = color.b; packet[at + 43] = color.a;
+                    if (!part.roarDummy) WriteBossChildMaterial(sprite, packet, at);
+                }
+                at += BossChildrenWire.RecordSize;
+            }
+            if (!ended)
+                foreach (BossChildView part in children.parts.Values)
+                    if (part.roarDummy)
                     {
-                        Array.Copy(BitConverter.GetBytes(BossChildrenWire.Key(sprite.Collection.name)), 0, packet, at + 4, 4);
-                        Array.Copy(BitConverter.GetBytes((ushort)sprite.spriteId), 0, packet, at + 8, 2);
-                        packet[at + 10] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
-                            | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
-                        Vector3 offset = sprite.transform.position - actor.transform.position;
-                        Vector3 scale = sprite.transform.lossyScale;
-                        float[] values = { offset.x, offset.y, offset.z, sprite.transform.eulerAngles.z,
-                            scale.x, scale.y, sprite.HeightOffGround };
-                        for (int n = 0; n < values.Length; n++)
-                            Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, at + 12 + n * 4, 4);
-                        Color32 color = sprite.color;
-                        packet[at + 40] = color.r; packet[at + 41] = color.g;
-                        packet[at + 42] = color.b; packet[at + 43] = color.a;
-                        WriteBossChildMaterial(sprite, packet, at);
+                        WriteBossChildOverrideColor(part, packet, at);
+                        break;
                     }
-                    at += BossChildrenWire.RecordSize;
-                }
-                byte[][] chunks = BossChildrenWire.Split(packet);
-                bool valid = true;
-                foreach (byte[] chunk in chunks)
-                    if (!BossChildrenWire.Valid(chunk, ProtocolRevision)) valid = false;
-                if (valid)
-                {
-                    children.packet = packet;
-                    foreach (byte[] chunk in chunks) BroadcastWorldPacket(chunk);
-                }
+            byte[][] chunks = BossChildrenWire.Split(packet);
+            bool valid = true;
+            foreach (byte[] chunk in chunks)
+                if (!BossChildrenWire.Valid(chunk, ProtocolRevision)) valid = false;
+            if (valid)
+            {
+                children.packet = packet;
+                foreach (byte[] chunk in chunks) BroadcastWorldPacket(chunk);
+            }
         }
 
         private void HandleBossChildren(byte[] packet)
@@ -644,9 +703,9 @@ namespace EtgMultiplayer
                 if (!children.valid) continue;
                 bool valid = packet[6] == children.parts.Count;
                 // Resolve the entire pose before changing renderers: no partial frames on a bad map.
+                int at = BossChildrenWire.HeaderSize, overrideAt = at + packet[6] * BossChildrenWire.RecordSize;
                 for (int i = 0; valid && i < packet[6]; i++)
                 {
-                    int at = BossChildrenWire.HeaderSize + i * BossChildrenWire.RecordSize;
                     tk2dSpriteCollectionData collection;
                     valid = children.parts.ContainsKey(BitConverter.ToUInt32(packet, at));
                     if ((packet[at + 10] & 1) != 0)
@@ -655,15 +714,16 @@ namespace EtgMultiplayer
                     Texture texture;
                     if (valid) valid = ResolveBossChildMaterial(children, children.parts[BitConverter.ToUInt32(packet, at)],
                         packet, at, out texture);
+                    at += BossChildrenWire.RecordSize;
                 }
                 if (!valid)
                 {
                     if (bossChildrenRejectedLogs++ < 8) LogBoth("boss children rejected map id=" + entry.Key);
                     continue;
                 }
+                at = BossChildrenWire.HeaderSize;
                 for (int i = 0; i < packet[6]; i++)
                 {
-                    int at = BossChildrenWire.HeaderSize + i * BossChildrenWire.RecordSize;
                     BossChildView part = children.parts[BitConverter.ToUInt32(packet, at)];
                     bool shown = (packet[at + 10] & 1) != 0 && actor.gameObject.activeInHierarchy;
                     // Flatten visibility onto pure sprites. Never activate a native dummy's parents,
@@ -685,15 +745,17 @@ namespace EtgMultiplayer
                                 part.outlines[0].transform.localPosition.z);
                     }
                     tk2dSprite sprite = part.sprite;
-                    if (sprite == null) continue;
+                    int next = at + BossChildrenWire.RecordSize;
+                    if (sprite == null) { at = next; continue; }
                     sprite.renderer.enabled = shown;
                     SetBossChildOutlineVisibility(part, shown);
-                    if (!shown) continue;
+                    if (!shown) { at = next; continue; }
                     Texture crackTexture;
                     ResolveBossChildMaterial(children, part, packet, at, out crackTexture);
                     ApplyBossChildMaterial(part, crackTexture, packet, at);
                     sprite.SetSprite(children.collections[BitConverter.ToUInt32(packet, at + 4)],
                         BitConverter.ToUInt16(packet, at + 8));
+                    ApplyBossChildOverrideColor(part, packet, overrideAt);
                     ApplyMeduziCrawlMaterial(part);
                     ApplyBossChildJammedMaterial(actor, part);
                     Vector3 position = actor.transform.position + new Vector3(
@@ -713,6 +775,7 @@ namespace EtgMultiplayer
                     // propagate that exact depth to the outline using tk2d's attachment path.
                     sprite.UpdateZDepthAttached(position.z + sprite.HeightOffGround,
                         position.y, sprite.IsPerpendicular);
+                    at = next;
                 }
                 children.packet = packet;
             }
@@ -765,9 +828,16 @@ namespace EtgMultiplayer
             if (bossChildren.TryGetValue(id, out children))
                 foreach (BossChildView part in children.parts.Values)
                 {
-                    if (part.sprite != null) UnityEngine.Object.Destroy(part.sprite.gameObject);
+                    if (part.sprite != null)
+                    {
+                        if (part.overrideColorMaterial != null
+                            && part.sprite.renderer.sharedMaterial == part.overrideColorMaterial)
+                            part.sprite.renderer.sharedMaterial = part.overrideColorBaseline;
+                        UnityEngine.Object.Destroy(part.sprite.gameObject);
+                    }
                     if (part.material != null) UnityEngine.Object.Destroy(part.material);
                     if (part.phantomMaterial != null) UnityEngine.Object.Destroy(part.phantomMaterial);
+                    if (part.overrideColorMaterial != null) UnityEngine.Object.Destroy(part.overrideColorMaterial);
                 }
             bossChildren.Remove(id);
             if (dropFrame) bossChildrenFrames.Remove(id);

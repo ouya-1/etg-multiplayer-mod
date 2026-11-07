@@ -85,8 +85,8 @@ function Wiring([hashtable]$texts) {
         [regex]::IsMatch($main, 'return type == MsgPlayerState \|\| type == MsgEnemySnap \|\| type == MsgProjectileSnapshot[\s\S]{0,700}\|\| type == TreadnaughtPresentationWire.Message'),
         $world.Contains('|| type == TreadnaughtPresentationWire.Message'),
         $policy.Contains('Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation")'),
-        $texts.Protocol.Contains('public const byte Revision = 151;'),
-        $main.Contains('public const string PluginVersion = "0.151.0";'),
+        $texts.Protocol.Contains('public const byte Revision = 213;'),
+        $main.Contains('public const string PluginVersion = "0.213.0";'),
         $texts.Reach.Contains("0xD5 = 'State'")
     )
     return @($rules | Where-Object { -not $_ }).Count -eq 0
@@ -157,12 +157,12 @@ try {
             'DropTreadnaughtPresentation(id);', 'ClearTreadnaughtPresentation();',
             'else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }',
             'case TreadnaughtPresentationWire.Message:', '|| type == TreadnaughtPresentationWire.Message',
-            'public const string PluginVersion = "0.151.0";')) {
+            'public const string PluginVersion = "0.213.0";')) {
             $changed = $texts.Clone(); $changed.Mod = $changed.Mod.Replace($target, '')
             if (Wiring $changed) { throw "Wiring mutation survived: $target" }
         }
         foreach ($pair in @(@('World','|| type == TreadnaughtPresentationWire.Message'), @('Policy','Row(0xD5,'),
-            @('Protocol','public const byte Revision = 151;'), @('Reach',"0xD5 = 'State'"))) {
+            @('Protocol','public const byte Revision = 213;'), @('Reach',"0xD5 = 'State'"))) {
             $changed = $texts.Clone(); $changed[$pair[0]] = $changed[$pair[0]].Replace($pair[1], '')
             if (Wiring $changed) { throw "Wiring mutation survived: $($pair[0])" }
         }
@@ -189,3 +189,4 @@ try {
 }
 if ($CompileOnly) { Write-Output 'TREADNAUGHT COMPILE-ONLY PASS tests=NOT-RUN nativeExecution=False' }
 else { Write-Output "TREADNAUGHT OFFLINE PASS $run" }
+exit 0

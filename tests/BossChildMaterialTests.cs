@@ -17,9 +17,11 @@ public struct Color
 public sealed class Material
 {
     private readonly Dictionary<string, object> values = new Dictionary<string, object>();
+    public string materialName;
     public Material() { }
     public Material(Material other)
     {
+        materialName = other.materialName;
         foreach (KeyValuePair<string, object> entry in other.values) values.Add(entry.Key, entry.Value);
     }
     public bool HasProperty(string key) { return values.ContainsKey(key); }
@@ -34,6 +36,7 @@ public sealed class Material
 public sealed class Renderer
 {
     public Material sharedMaterial;
+    public Material material { get { return sharedMaterial; } set { sharedMaterial = value; } }
 }
 
 public class tk2dBaseSprite
@@ -60,6 +63,9 @@ public partial class EtgMultiplayerPlugin
         public tk2dBaseSprite source;
         public tk2dSprite sprite;
         public Material material;
+        public Material overrideColorMaterial;
+        public Material overrideColorBaseline;
+        public bool roarDummy;
     }
 
     private static int checks;
@@ -141,6 +147,45 @@ public partial class EtgMultiplayerPlugin
         WriteBossChildMaterial(missing, packet, 16);
         Check(packet[27] == 0, "unrelated shader untouched");
         Check(ResolveBossChildMaterial(children, part, packet, 16, out resolved), "no shader extension accepted");
+        Material roarNative = new Material();
+        roarNative.SetColor("_OverrideColor", new Color(1f, 1f, 1f, 0.2f));
+        tk2dBaseSprite roarSource = new tk2dBaseSprite();
+        roarSource.renderer.sharedMaterial = roarNative;
+        BossChildView roar = new BossChildView { source = roarSource, roarDummy = true };
+        byte[] roarBase = new byte[16 + BossChildrenWire.RecordSize];
+        WriteBossChildMaterial(roarSource, roarBase, 16);
+        Check(roarBase[27] == 0, "roar dummy skips crack material");
+        byte[] roarWithColor = new byte[16 + BossChildrenWire.RecordSize + BossChildrenWire.OverrideColorSize];
+        WriteBossChildOverrideColor(roar, roarWithColor, 16 + BossChildrenWire.RecordSize);
+        Check(BitConverter.ToSingle(roarWithColor, 16 + BossChildrenWire.RecordSize + 12) == 0.2f,
+            "roar alpha sampled from renderer material");
+        tk2dSprite roarSprite = new tk2dSprite();
+        Material roarBaseline = new Material();
+        roarBaseline.SetColor("_OverrideColor", new Color(1f, 1f, 1f, 0f));
+        roarSprite.renderer.sharedMaterial = roarBaseline;
+        roar.sprite = roarSprite;
+        ApplyBossChildOverrideColor(roar, roarWithColor, 16 + BossChildrenWire.RecordSize);
+        Check(!roar.sprite.usesOverrideMaterial, "override property flag remains false");
+        Check(roar.sprite.renderer.sharedMaterial == roar.overrideColorMaterial
+            && roar.overrideColorMaterial != roarBaseline, "renderer material owned by view");
+        Check(roar.overrideColorMaterial.GetColor("_OverrideColor").a == 0.2f,
+            "wire alpha written to rendered material");
+        Check(roarBaseline.GetColor("_OverrideColor").a == 0f, "baseline material untouched");
+        roarSource.renderer.sharedMaterial = new Material();
+        roarSource.renderer.sharedMaterial.SetColor("_OverrideColor", new Color(1f, 1f, 1f, 0.6f));
+        WriteBossChildOverrideColor(roar, roarWithColor, 16 + BossChildrenWire.RecordSize);
+        ApplyBossChildOverrideColor(roar, roarWithColor, 16 + BossChildrenWire.RecordSize);
+        Check(roar.overrideColorMaterial.GetColor("_OverrideColor").a == 0.6f, "later alpha replaces prior alpha");
+        roarSprite.renderer.sharedMaterial = roarBaseline;
+        ApplyBossChildOverrideColor(roar, roarWithColor, 16 + BossChildrenWire.RecordSize);
+        Check(roarSprite.renderer.material == roar.overrideColorMaterial
+            && roarSprite.renderer.material.GetColor("_OverrideColor").a == 0.6f,
+            "post sprite material refresh applies current alpha without enabling override");
+        roarWithColor = new byte[16 + BossChildrenWire.RecordSize];
+        ApplyBossChildOverrideColor(roar, roarWithColor, 16);
+        Check(roar.sprite.renderer.sharedMaterial == roarBaseline && roar.overrideColorMaterial == null,
+            "baseline restored when override disappears");
+        Check(roar.sprite.renderer.sharedMaterial != roarNative, "prefab material never borrowed");
         AddBossCrackTexture(children, texture);
         AddBossCrackTexture(children, new Texture { name = texture.name });
         Check(!children.valid, "ambiguous texture identity rejected");
