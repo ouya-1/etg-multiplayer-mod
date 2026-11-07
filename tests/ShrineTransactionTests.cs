@@ -31,9 +31,22 @@ namespace UnityEngine
         public override bool Equals(object other) { return ReferenceEquals(this, other); }
         public override int GetHashCode() { return RuntimeHelpers.GetHashCode(this); }
     }
-    public class Transform { public Vector3 position = new Vector3(10, 10, 0); }
-    public class Component : Object { public Transform transform = new Transform(); }
-    public class GameObject : Object { }
+    public class Transform
+    {
+        public Vector3 position = new Vector3(10, 10, 0), localPosition;
+        public Transform parent;
+    }
+    public class Component : Object
+    {
+        public GameObject gameObject = new GameObject();
+        public Transform transform { get { return gameObject.transform; } set { gameObject.transform = value; } }
+    }
+    public class GameObject : Object
+    {
+        public Transform transform = new Transform();
+        public tk2dBaseSprite sprite;
+        public T GetComponent<T>() where T : class { return sprite as T; }
+    }
     public struct Vector2
     {
         public float x, y;
@@ -48,12 +61,61 @@ namespace UnityEngine
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 zero { get { return new Vector3(); } }
         public static implicit operator Vector2(Vector3 p) { return new Vector2(p.x, p.y); }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        {
+            return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z);
+        }
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
     {
         public static int RoundToInt(float x) { return (int)Math.Round(x); }
         public static int Max(int a, int b) { return Math.Max(a, b); }
+    }
+}
+public static class ShrineVisualFixtureExtensions
+{
+    public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+    public static Vector3 QuantizeFloor(this Vector3 value, float step)
+    {
+        return new Vector3((float)Math.Floor(value.x / step) * step,
+            (float)Math.Floor(value.y / step) * step, (float)Math.Floor(value.z / step) * step);
+    }
+}
+public class tk2dBaseSprite : Component
+{
+    public enum Anchor { MiddleCenter }
+    public Vector2 WorldCenter = new Vector2(4f, 5f);
+    public float HeightOffGround;
+    public Vector3 placedAt;
+    public Anchor placedAnchor;
+    public readonly List<tk2dBaseSprite> attached = new List<tk2dBaseSprite>();
+    public tk2dBaseSprite() { gameObject.sprite = this; }
+    public void PlaceAtPositionByAnchor(Vector3 position, Anchor anchor)
+    {
+        placedAt = position; placedAnchor = anchor;
+        transform.position = position;
+    }
+    public void AttachRenderer(tk2dBaseSprite sprite) { attached.Add(sprite); }
+}
+public static class AkSoundEngine
+{
+    public static uint PostEvent(string eventName, GameObject emitter)
+    {
+        NativeFixture.feedbackEvents.Add(eventName);
+        NativeFixture.audioEmitters.Add(emitter);
+        return 1;
+    }
+}
+public static class SpawnManager
+{
+    public static GameObject SpawnVFX(GameObject prefab)
+    {
+        NativeFixture.feedbackEvents.Add("prayer");
+        NativeFixture.visualPrefabs.Add(prefab);
+        GameObject effect = new tk2dBaseSprite().gameObject;
+        NativeFixture.visualEffects.Add(effect);
+        return effect;
     }
 }
 namespace Dungeonator
@@ -119,6 +181,10 @@ public static class NativeFixture
 {
     public static int attempts, completed, spawns, nativeCostChecks;
     public static readonly List<IntVector2> spawnCells = new List<IntVector2>();
+    public static readonly List<string> feedbackEvents = new List<string>();
+    public static readonly List<GameObject> audioEmitters = new List<GameObject>();
+    public static readonly List<GameObject> visualPrefabs = new List<GameObject>();
+    public static readonly List<GameObject> visualEffects = new List<GameObject>();
     public static bool throwEffect, spawnChest, costsAllowed = true, nativeCostsAllowed = true;
     public static Action effectCallback, costCallback, spawnCallback;
     public static void Effect(Component shrine, PlayerController player, bool blank)
@@ -134,6 +200,7 @@ public static class NativeFixture
     {
         attempts = completed = spawns = nativeCostChecks = 0;
         spawnCells.Clear();
+        feedbackEvents.Clear(); audioEmitters.Clear(); visualPrefabs.Clear(); visualEffects.Clear();
         throwEffect = spawnChest = false; costsAllowed = nativeCostsAllowed = true;
         effectCallback = costCallback = spawnCallback = null;
     }
@@ -175,6 +242,8 @@ public class AdvancedShrineController : Component
         IsGlassShrine, IsCleanseShrine, IsLegendaryHeroShrine, IncrementMoneyCostEachUse, CanBeReused;
     public List<ShrineCost> Costs = new List<ShrineCost>();
     public List<ShrineBenefit> Benefits = new List<ShrineBenefit>();
+    public GameObject onPlayerVFX;
+    public Vector3 playerVFXOffset;
     private bool CheckCosts(PlayerController player)
     {
         if (NativeFixture.costCallback != null) NativeFixture.costCallback();
@@ -338,6 +407,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+#if !SHRINE_IDENTITY_PROBE
+        private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
+#endif
+        private tk2dBaseSprite BodySpriteFor(int slot, GameObject ghost) { return ghost.GetComponent<tk2dBaseSprite>(); }
         private sealed partial class Peer
         {
             public int assignedSlot;
@@ -645,6 +718,71 @@ namespace EtgMultiplayer
         }
         private static void RunCases()
         {
+            Case("ammo-feedback-sound-before-body-and-prayer-retry", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                AdvancedShrineController shrine = new AdvancedShrineController {
+                    onPlayerVFX = new GameObject(), playerVFXOffset = new Vector3(0f, -0.5f, 0f) };
+                shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                byte[] packet = State(ShrineIdOf(shrine), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                plugin.HandleShrineStatePacket(packet); plugin.DrainShrineReplays();
+                Check(NativeFixture.audioEmitters.Count == 1 && NativeFixture.audioEmitters[0] == shrine.gameObject
+                    && NativeFixture.visualEffects.Count == 0 && ShrineUseCountOf(shrine) == 100,
+                    "accept waited for ghost or consumption did not complete");
+                plugin.HandleShrineStatePacket(packet); plugin.DrainShrineReplays();
+                plugin.ghosts[0] = new GameObject(); plugin.DrainShrineReplays();
+                Check(NativeFixture.audioEmitters.Count == 1 && NativeFixture.visualEffects.Count == 0,
+                    "missing body consumed prayer or repeated accept");
+                tk2dBaseSprite body = new tk2dBaseSprite();
+                plugin.ghosts[0] = body.gameObject;
+                plugin.DrainShrineReplays(); plugin.HandleShrineStatePacket(packet); plugin.DrainShrineReplays();
+                Check(NativeFixture.audioEmitters.Count == 1 && NativeFixture.visualEffects.Count == 1
+                    && NativeFixture.feedbackEvents[0] == "Play_OBJ_shrine_accept_01"
+                    && NativeFixture.feedbackEvents[1] == "prayer", "feedback repeated or wrong order");
+                tk2dBaseSprite effect = NativeFixture.visualEffects[0].sprite;
+                Check(NativeFixture.visualPrefabs[0] == shrine.onPlayerVFX && effect.transform.parent == body.transform
+                    && effect.HeightOffGround == 0.2f && body.attached.Count == 1 && body.attached[0] == effect
+                    && effect.placedAt.x == 4f && effect.placedAt.y == 4.5f && effect.placedAt.z == 0f
+                    && effect.placedAnchor == tk2dBaseSprite.Anchor.MiddleCenter, "wrong prayer fixture arguments");
+                Check(NativeFixture.attempts == 0, "observer replayed shrine gameplay");
+            });
+            Case("ammo-feedback-spent-and-repeat-before-granted", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                AdvancedShrineController shrine = new AdvancedShrineController { onPlayerVFX = new GameObject() };
+                shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                plugin.ghosts[0] = new tk2dBaseSprite().gameObject;
+                int shrineId = ShrineIdOf(shrine);
+                plugin.HandleShrineStatePacket(State(shrineId, uint.MaxValue, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                plugin.DrainShrineReplays();
+                plugin.HandleShrineStatePacket(State(shrineId, 8, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                plugin.DrainShrineReplays();
+                Check(NativeFixture.feedbackEvents.Count == 0, "spent result manufactured success feedback");
+                byte[] granted = State(shrineId, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                plugin.HandleShrineStatePacket(granted); plugin.DrainShrineReplays();
+                plugin.HandleShrineStatePacket(granted); plugin.DrainShrineReplays();
+                Check(NativeFixture.audioEmitters.Count == 1 && NativeFixture.visualEffects.Count == 1,
+                    "coalesced state swallowed live feedback or repeated it");
+            });
+            Case("ammo-feedback-does-not-repeat-operator-native", delegate {
+                Pair pair = new Pair(delegate {
+                    AdvancedShrineController shrine = new AdvancedShrineController { onPlayerVFX = new GameObject() };
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                    return shrine;
+                });
+                pair.Start(); pair.Finish();
+                Check(NativeFixture.completed == 1 && NativeFixture.audioEmitters.Count == 1
+                    && NativeFixture.audioEmitters[0] == pair.host.shrine.gameObject
+                    && NativeFixture.visualEffects.Count == 0, "operator replayed feedback or host missed it");
+            });
+            Case("ammo-feedback-does-not-expand-to-glass", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                AdvancedShrineController shrine = new AdvancedShrineController {
+                    IsGlassShrine = true, onPlayerVFX = new GameObject() };
+                plugin.ghosts[0] = new tk2dBaseSprite().gameObject;
+                plugin.HandleShrineStatePacket(State(ShrineIdOf(shrine), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
+                plugin.DrainShrineReplays();
+                Check(NativeFixture.feedbackEvents.Count == 0 && ShrineUseCountOf(shrine) == 100,
+                    "ammo feedback expanded to another shrine");
+            });
             Case("disabled-native-control", delegate {
                 Fresh(true); ShrineAuthorityEnabled = false; Accept(new ShrineController());
                 Check(NativeFixture.completed == 1, "disabled authority changed native");

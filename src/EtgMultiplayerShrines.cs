@@ -879,7 +879,7 @@ namespace EtgMultiplayer
             {
                 int count = repeat ? repeatedShrineStates.Count : acceptedShrineStates.Count;
                 if (count >= ShrineUseLedger.MaxVerdicts) { shrineReplaysDropped++; return; }
-                accepted = NewShrineAcceptedState(key, fields.flags, lease);
+                accepted = NewShrineAcceptedState(key, fields.flags, lease, fields.verdict);
                 if (repeat) repeatedShrineStates.Add(key.shrineId, accepted);
                 else acceptedShrineStates.Add(key, accepted);
             }
