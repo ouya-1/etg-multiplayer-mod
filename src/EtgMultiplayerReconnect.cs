@@ -350,8 +350,19 @@ namespace EtgMultiplayer
                 PlayerInputState input = player.CurrentInputState;
                 // The scene's own cutscene lock is neither ours nor a load problem: when it is the only
                 // thing holding input, the floor is as ready as this scene ever reports.
+                //
+                // 客机上压住输入的不是原生 "past"，而是产品自己的 Past 场景锁
+                // `etgm-host-past-scene`（EtgMultiplayerPastScene.cs:13）：客机走
+                // `ApplyPastSceneFrame` 按主机的 lock 位重设该键（`:1011-1014`），而原生
+                // Past `Start` 在客机被整体跳过（`PastSceneStartPrefix`/`PastSceneRobotStartPrefix`
+                // 都 `return false`/`return !IsClient`，`:195-197`/`:205`），所以客机根本
+                // 不会有字面键 "past"。只认 "past" 会让这个谓词在客机恒假：
+                // NativeFloorReady 永不成 ⇒ 不发 FLOOR-NATIVE-READY ⇒ lastFollowedFloor 不推进
+                // ⇒ 客机在整个 Past 场景里永远不就绪。两个键都是「场景自己的过场锁」，
+                // 对就绪判定同样不该算作未就绪。
                 bool onlyCutsceneLock = pastCutsceneLock && input == PlayerInputState.NoInput
-                    && PlayerHasOnlyInputOverride(player, "past");
+                    && (PlayerHasOnlyInputOverride(player, "past")
+                        || PlayerHasOnlyInputOverride(player, PastSceneInput));
                 return onlyCutsceneLock || ReadinessPolicy.InputReady(
                     input == PlayerInputState.AllInput,
                     input == PlayerInputState.FoyerInputOnly,
