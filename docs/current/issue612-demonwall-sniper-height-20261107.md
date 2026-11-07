@@ -182,6 +182,16 @@ if (st.actor != null && st.actor.forceUsesTrimmedBounds && st.actor.sprite != nu
 教训同上一轮那次空转修复：`window5` 里「没有异常」被我当成了「修好了」，
 但一次没有触发该路径的运行不构成修复证据；而那次的原始日志已按当轮清理删除，无法再核。
 
+### 撤回后的一窗（`b612v-native-1`）：不能当证据
+
+撤回后跑了一窗：两端 `Tried to Initialize the SteamAPI twice` = 0、`DemonWallController.MarkInaccessible` = 0，
+runner `status=PASS`。**这仍然不能当修复证据** —— 同一窗里 `DemonWall` 的 `OnDestroy` 痕迹是 **0 次**
+（`grep -a DemonWall B/player.log | grep -c "OnDestroy|Destroy"` = 0），
+也就是说这一窗压根没有销毁过那具控制器，没走到那条路径。
+
+这正是上面撤回那一节记的同一种错误：**「没有异常」只有在该路径确实被执行过时才算证据。**
+DemonWall teardown 的 NRE 既没有修好，也还没有一次「确实销毁了控制器且不抛」的窗口。
+
 ### 第三处：minigame teardown 的 SteamAPI 二次初始化
 
 两端 teardown 还各抛一次 `Tried to Initialize the SteamAPI twice in one session!`，
