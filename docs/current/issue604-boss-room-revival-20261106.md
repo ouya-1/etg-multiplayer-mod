@@ -19,7 +19,7 @@ Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，�
 - 正向：`%TEMP%/etgm604-harmony-none-20261107-161755-34c94737bf38425ab14420b3dd7f2658`。清理BLOCKED，生成源/EXE/依赖留原地，不重试或换入口；这不改变78/0，也不证明清理通过。
 - 负控：`%TEMP%/etgm604-harmony-drop-installation-20261107-161755-39180f55460547d69749fe3864a22571`。使用首次登记的新目录，独立执行一次；scratch自清，只留轻量结果。不是重跑或绕过正向目录的拒绝。
 
-只推原topic、回核原PR605 head；保持open/unmerged，不建新的文档PR冒产品。所有旧清理拒绝原样保留，本轮新工作树收尾结果写入Issue/PR，不触原604-tests或其它旧目录。
+测试/矩阵提交`c2af9f1a`已逐待推安全检查并正常推原topic，PR605回读head一致且open/unmerged，不建新的文档PR冒产品。随后本轮新树`../etgm-604-harmony-audit`清理在绝对路径及重解析检查后，因owner与父目录比较不一致触发`WORKTREE_OWNER_MISMATCH`；后续消费者检查和worktree remove未执行。目录保留，记CLEANUP-BLOCKED，不放宽条件或换方式重试；本补只记录事实。所有旧清理拒绝原样保留，不触原604-tests或其它旧目录。收尾后按用户要求停止，不新增任务。
 
 ## 八项判定
 
