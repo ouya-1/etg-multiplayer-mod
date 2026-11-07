@@ -358,6 +358,8 @@ namespace EtgMultiplayer
                 || type == PlayerItemPoofWire.Message
                 // #642：可踢物 Interact 音效（楼层作用域的一次性事件）。
                 || type == KickableKickAudioWire.Message
+                // #643：玩家围巾的持续网格（楼层作用域的表现状态）。
+                || type == ScarfMeshWire.Message
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
                 || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
@@ -721,6 +723,9 @@ namespace EtgMultiplayer
             // #640/#647：客机操作者的翻滚/烟幕弹 poof 上行；主机本地播 + 转发给其余客机。
             if (packet[4] == PlayerItemPoofWire.Message)
             { HandlePlayerItemPoofUplink(packet, connection); return; }
+            // #643：客机自己那份围巾的网格上行；主机本地应用 + 原样转发给其余客机。
+            if (packet[4] == ScarfMeshWire.Message)
+            { HandleScarfMeshUplink(packet, connection); return; }
             if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);

@@ -1,11 +1,15 @@
 // #642 运行端：`KickableObject.Interact` 那一声音，以及接收端的重放。
 //
 // 采集挂在现役 `KickableInteractPrefix` 里（`src/EtgMultiplayerKickable.cs`）：
-// 那条 prefix 已经拿到 `binding`，而且**恰好知道这次 Interact 是不是主机替远端执行的** ——
-// `ApplyKickableRequest` 在调用 `binding.item.Interact(...)` 前把 `requestedKickable` 置成
-// 这一具、退出时恢复（`EtgMultiplayerKickable.cs:179-197`）。所以：
-//   `requesterSlot = requestedKickable == __instance ? 该次请求的 slot : 0`
-// 是**读现役状态**，不是从滚动速度、快照或音名反推。
+// 那条 prefix 已经拿到 `binding`，而且主机上走到那里的**两种真实来源**都要记 ——
+//   A. 主机自己踢：`requestedKickable` 未置位，requesterSlot = 0；
+//   B. 代远端踢：`ApplyKickableRequest` 在调用 `binding.item.Interact(...)` 前把
+//      `requestedKickable` 置成这一具、退出时恢复（`EtgMultiplayerKickable.cs` 的
+//      `ApplyKickableRequest`），requesterSlot = 该次请求的 slot。
+// 两者都是读现役状态，不是从滚动速度、快照或音名反推。
+//
+// 网络只补观测端：主机的原生 `PostEvent` 在自己身上照常响一次；0xDA 的收端处理只对
+// `IsClient` 生效，主机不消费自己发出的这条包，所以记录不会造成主机重复播。
 //
 // 只在主机侧采集：客机的原生 Interact 被同一条 prefix 挡掉（`return false`），
 // 本来就不会发声，也就不存在"客机自己发过、再补一遍"的重复。
@@ -36,8 +40,9 @@ namespace EtgMultiplayer
         private long kickableKickAudioDuplicate, kickableKickAudioMissingEmitter, kickableKickAudioReplayFailed;
         private long kickableKickAudioLogLines;
 
-        // 主机侧：在 `Interact` 真正执行完之后调用（`KickableInteractPrefix` 在 return true 之前）。
-        // requesterSlot 由调用方从现役 `requestedKickable` 读出来传入。
+        // 主机侧：`KickableInteractPrefix` 在 return true 之前对两种真实来源各调一次
+        // （主机自己踢 = slot 0，代远端踢 = 请求者 slot）。原生 PostEvent 随后在主机本机照响一次，
+        // 这里只补观测端。
         private void CaptureKickableKickAudio(KickableBinding binding, int requesterSlot)
         {
             if (!hosting || IsClient || !sessionStarted) return;

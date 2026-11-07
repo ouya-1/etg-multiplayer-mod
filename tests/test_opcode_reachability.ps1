@@ -722,6 +722,10 @@ function Invoke-TransportPolicyCheck {
         # #639: the player's own one-shot burn-threshold burst is a State-lane visual event
         # (unreliable, no ACK - same class as 0xC9), not a legacy Event fallback.
         0xD7 = 'State'
+# #643: the player scarf's continuous mesh is replaceable state (re-sent every 0.05 s; a lost
+# frame is repaired by the next one and a per-slot seq rejects reordering), the same
+# classification as the 0x79 player-mesh channel.
+        0xDB = 'State'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'

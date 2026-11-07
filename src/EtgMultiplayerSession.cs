@@ -880,6 +880,7 @@ namespace EtgMultiplayer
             ghostIdentity.Remove(slot);
             RemoveRemoteTarget(slot);
             RetirePlayerShotPeer(removed);
+            ReleasePresentation(slot);
             if (ghost != null) UnityEngine.Object.Destroy(ghost);
         }
 

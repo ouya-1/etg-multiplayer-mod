@@ -599,7 +599,9 @@ namespace EtgMultiplayer
         // 152: #639 新增独立 0xD7 玩家着火跨阈值红径向爆点事件，不改已有通道。
         // 153: #640/#647 新增独立 0xD8 玩家道具一次性 poof（翻滚起止 / 潜入与解除）。
         // 154: #642 新增独立 0xDA 可踢物 Interact 的那一声 table_flip。
-        public const byte Revision = 154;
+        // 155: #643 新增独立 0xDB 玩家围巾（ID 436）的持续网格；旧 154 端在 IsCompletePacket/IsWorldPayload/
+        //      策略表三处静默丢弃（加法型的正常表现），但它读到的是完全不同的报文形状，故随版本号走。
+        public const byte Revision = 155;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

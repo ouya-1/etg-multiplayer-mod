@@ -270,6 +270,7 @@ namespace EtgMultiplayer
                         ApplyRemoteMetalSkin(key, body, peer.remoteMetalSkin);
                 }
                 SetRemoteOutlineVisible(peer.assignedSlot, visible);
+                ApplyScarfVisibility(peer.assignedSlot, visible);
                 if (SetRemoteGunVisible(peer, ghost, visible && !downed) && downed)
                     presentationDownedGunHidden++;
             }
@@ -389,7 +390,10 @@ namespace EtgMultiplayer
             remotePresentations.Remove(slot);
             lastFlashDamage.Remove(slot);
             metalSkinOriginalShader.Remove(slot);
+            metalSkinLast.Remove(slot);
             hideSince.Remove(slot);
+            // #643：这一槽位的围巾副本与 seq 记忆跟着身体一起退役（换人/换层/退会/销毁）。
+            ReleaseScarfMesh(slot);
             ReleaseRemoteOutline(slot, "peer-gone", true);
         }
 

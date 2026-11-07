@@ -286,6 +286,8 @@ namespace EtgMultiplayer
         private void ProfileInvalidPacket(byte type) { }
         private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate) { }
         private void ViewportGateRejected(string gate, string detail) { }
+        // Body presentation retirement is outside this shot/identity fixture.
+        private void ReleasePresentation(int slot) { }
 #if !IDENTITY_ANNOUNCEMENT_PROBE
         private void RetireRemoteIdentity(int slot, Peer expected) { }
         private bool RemoteIdentityAdmitted(int slot, uint binding, Peer player)

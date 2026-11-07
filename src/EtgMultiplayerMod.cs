@@ -58,7 +58,8 @@ namespace EtgMultiplayer
         // 0.152.0 = **未部署**：#639 玩家着火跨阈值红径向爆点独立 0xD7 通道。
         // 0.153.0 = **未部署**：#640/#647 道具一次性 poof 独立 0xD8 通道。
         // 0.154.0 = **未部署**：#642 可踢物 Interact 音效独立 0xDA 通道。
-        public const string PluginVersion = "0.154.0";
+        // 0.155.0 = **未部署**：#643 玩家围巾（ID 436）持续网格独立 0xDB 通道。
+        public const string PluginVersion = "0.155.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1843,6 +1844,8 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerMeshes(dt);
+            // #643：玩家围巾的持续飘动网格（与玩家网格同拍；采集本机原生那一份并上行/广播）。
+            TickScarfMesh();
             ProfileCombatMark(CombatProfilePart.PlayerMeshes);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -5698,6 +5701,10 @@ namespace EtgMultiplayer
             ReleaseMinimapMarkers();
             remotePresentations.Clear();
             lastFlashDamage.Clear();
+            metalSkinOriginalShader.Clear();
+            metalSkinLast.Clear();
+            // #643：围巾的表现副本与逐槽位 seq 记忆随身体一起退役。
+            ReleaseAllScarfMesh();
         }
 
         private void EnforceWindowArrangement()
@@ -6467,6 +6474,8 @@ namespace EtgMultiplayer
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
             // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
             else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
+            // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
+            else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
@@ -6741,6 +6750,8 @@ namespace EtgMultiplayer
                     return PlayerItemPoofWire.Validate(data, ProtocolRevision);
                 case KickableKickAudioWire.Message:
                     return KickableKickAudioWire.Validate(data, ProtocolRevision);
+                case ScarfMeshWire.Message:
+                    return ScarfMeshWire.Validate(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
                     return ProjectileReflectionTransportWire.Validate(data);
                 case TreadnaughtPresentationWire.Message:

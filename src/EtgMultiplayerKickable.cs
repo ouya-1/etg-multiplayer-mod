@@ -131,13 +131,16 @@ namespace EtgMultiplayer
             if (!plugin.EnvironmentSceneReady()) return false;
             if (!plugin.IsClient)
             {
-                // #642：这次 Interact 的原生 PostEvent 就在下面这次调用里执行。
-                // remote requester：`ApplyKickableRequest` 在调用 Interact 前把
-                // `requestedKickable` 置成这一具（`:179-197`）。
-                // **只广播替远端踢的那一种**：主机自己踢时它本地已经听见了（原生 PostEvent
-                // 就在这一句之后执行），再发一遍会让所有客机重复播一次。
-                if (plugin.requestedKickable == __instance)
-                    plugin.CaptureKickableKickAudio(binding, plugin.requestedKickSlot);
+                // #642：主机上只有这里会走到真正的 `KickableObject.Interact`，两种真实来源都捕获 ——
+                // 主机自己踢（`requestedKickable` 未置位）与代远端踢（`ApplyKickableRequest` 在调用
+                // `binding.item.Interact(...)` 前把 `requestedKickable` 置成这一具、退出时恢复）。
+                // 主机本地这一声由下面 `return true` 后原生的 `PostEvent` 照常播一次；网络只补观测端
+                // 漏掉的那一声。主机不会因此重复播：0xDA 的收端处理只对 `IsClient` 生效
+                // （`EtgMultiplayerMod.cs` 的 dispatch），主机不消费自己发出的这条包。
+                // `requesterSlot` 只在代远端踢时是请求者的 slot；主机自己踢记 0（两种来源的原生
+                // emitter 都是 host primary，即 slot 0）。
+                plugin.CaptureKickableKickAudio(binding,
+                    plugin.requestedKickable == __instance ? plugin.requestedKickSlot : 0);
                 return true;
             }
             GameManager gm = GameManager.Instance;

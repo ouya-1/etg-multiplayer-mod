@@ -67,8 +67,13 @@ Assert-True (-not $presentationCode.Contains('LocalShaderName')) 'release does n
 # 只在确实被我们换过时才还原，别覆盖别人的 shader。
 Assert-True ($presentationCode.Contains('if (!known || material.shader.name != MetalSkinShaderName) return;')) `
     'release only touches a shader this channel installed'
-# 槽位回收时清掉记忆，避免下一具身体拿到上一具的原 shader。
-Assert-True ($presentationCode.Contains('metalSkinOriginalShader.Remove(slot);')) 'release drops the remembered shader'
+# 槽位回收时两份记忆一起释放；会话清理时即使玩家表先被清空也必须释放。
+$release = [regex]::Match($presentationCode, '(?s)private void ReleasePresentation\(.*?\n        \}').Value
+$clear = [regex]::Match($modCode, '(?s)private void ClearGhosts\(.*?\n        \}').Value
+Assert-True ($release.Contains('metalSkinOriginalShader.Remove(slot);')) 'retirement drops the remembered shader'
+Assert-True ($release.Contains('metalSkinLast.Remove(slot);')) 'retirement drops the last applied state'
+Assert-True ($clear.Contains('metalSkinOriginalShader.Clear();') -and $clear.Contains('metalSkinLast.Clear();')) `
+    'session cleanup drops both caches without depending on the player table'
 
 # ---- 不碰玩法 ----
 foreach ($forbidden in @('IsVulnerable', 'ReflectBullet', 'OnPreRigidbodyCollision', 'StopAllCoroutines')) {

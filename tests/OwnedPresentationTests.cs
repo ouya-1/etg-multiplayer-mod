@@ -175,6 +175,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int,float> hideSince=new Dictionary<int,float>();
         private int outlineReleases;
         private void ReleaseRemoteOutline(int slot,string reason,bool force) { outlineReleases++; }
+        // Body material/scarf state is outside the companion projection.
+        private readonly Dictionary<int,bool> metalSkinLast=new Dictionary<int,bool>();
+        private readonly Dictionary<int,object> metalSkinOriginalShader=new Dictionary<int,object>();
+        private void ReleaseScarfMesh(int slot) { }
         private void SendWorldPacket(byte[] data,PeerHandle h) { sent.Add(data); }
         private void BroadcastWorldPacket(byte[] data) { sent.Add(data); }
         private void LogBoth(string message) { }
