@@ -6,6 +6,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
+using InControl;
+using HarmonyLib;
 using UnityEngine;
 
 public sealed partial class RealPlayProbe
@@ -107,8 +109,72 @@ public sealed partial class RealPlayProbe
     // 这段必须在 Start 之前跑到，所以挂在 tick 上（observer 协程开始得太晚）。
     private int PilotInstantSeq;
 
+    // `InstantBossFight` 分支（PilotPastController.cs:48-70）只把入场「推起来」：
+    // 它对每个 boss HealthHaver 调 `GenericIntroDoer.TriggerSequence`（:58）然后 `yield break`。
+    // TriggerSequence 会设 `SetInputOverride("BossIntro")`（GenericIntroDoer.cs:572），
+    // 而它只在 `EndSequence()`（:784，清除点 :858）里被清掉。
+    // 结果：玩家输入一直是 NoInput（PlayerController.cs:912 的 m_disableInput 门），
+    // 共享战斗夹具的 `!player.IsInputOverridden` 开火门（RealPlayBossPresentationFixture.cs:1553）
+    // 永远不放行 ⇒ 打不动 boss。
+    //
+    // 解法用**原版自己的跳过键**：`GenericIntroDoer.InvariantUpdate` 每帧读
+    // `BraveInput.MenuInteractPressed`（:206），按下就推进 phase 到 CameraOutro→Cleanup→EndSequence，
+    // 正常清掉 "BossIntro"。这里注入的正是那个按键，不碰输入覆盖、不改产品。
+    private static Harmony PilotSkipHarmony;
+    private static OneAxisInputControl PilotSkipControl;
+    private static int PilotSkipPressFrames;
+    private int PilotSkipCommits;
+
+    public static bool InjectPilotIntroSkip(OneAxisInputControl __instance, ref bool __result)
+    {
+        if (PilotSkipPressFrames <= 0 || !ReferenceEquals(PilotSkipControl, __instance)) return true;
+        PilotSkipPressFrames--;
+        __result = true;
+        return false;
+    }
+
+    private void HookPilotIntroSkip()
+    {
+        if (PilotSkipHarmony != null) return;
+        try
+        {
+            BraveInput input = BraveInput.GetInstanceForPlayer(0);
+            if (input == null || input.ActiveActions == null) return;
+            PilotSkipControl = input.ActiveActions.InteractAction;
+            PilotSkipHarmony = new Harmony("com.local.etg.multiplayer.pilot108.introskip");
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(OneAxisInputControl), "WasPressed");
+            if (getter == null) throw new MissingMethodException("OneAxisInputControl.WasPressed");
+            PilotSkipHarmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotIntroSkip"));
+        }
+        catch (Exception error) { PilotLastError = "intro-skip:" + error.GetType().Name; }
+    }
+
+    private static void UnhookPilotIntroSkip()
+    {
+        if (PilotSkipHarmony != null) PilotSkipHarmony.UnpatchSelf();
+        PilotSkipHarmony = null;
+        PilotSkipPressFrames = 0;
+    }
+
+    // 只在「Boss 已起、但输入仍被覆盖」时按一下，且限次；不刷屏、不无限按。
+    private void PumpPilotIntroSkip()
+    {
+        if (role != "A" || PilotBoss == null) return;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null || !player.IsInputOverridden) return;
+        if (Time.unscaledTime < PilotSkipAt) return;
+        PilotSkipAt = Time.unscaledTime + 1f;
+        PilotSkipPressFrames = 2;
+        if (++PilotSkipCommits <= 3 || PilotSkipCommits % 10 == 0)
+            BossFixtureLogBoth("PILOT-SKIP press=" + PilotSkipCommits
+                + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+    }
+
+    private float PilotSkipAt;
+
     private void TickPilotNativeEntry()
     {
+        HookPilotIntroSkip();
         // 每帧都试：控制器可能在 DontDestroyOnLoad 之前就被重建，单次置位会漏。
         PilotPastController controller = UnityEngine.Object.FindObjectOfType<PilotPastController>();
         if (controller == null) return;
@@ -124,16 +190,19 @@ public sealed partial class RealPlayProbe
                     + " overrides=[" + BossFixtureInputOverrideKeys() + "]");
             }
         }
+        PumpPilotIntroSkip();
     }
 
-    // 开场走完的判据不是「输入交还」。2026-11-06 更正：本注释原先写 `UnlockConversation`
-    // 不清 `"past"` 覆盖，但源码 `decompiled/PastCameraUtility.cs:7` 就是
-    // `ClearInputOverride("past")`——**它会清**。而且 `InstantBossFight` 分支在 `:48` 就
-    // `yield break`，根本走不到 `:80` 的 `SetInputOverride("past")`。
-    // 所以这一窗 `input=NoInput` 的真实来源仍未归因（可能在 `GenericIntroDoer` 的
-    // `"BossIntro"` 覆盖，`:572` 设 / `:858` 清）。判据仍用「Boss 已被 TriggerSequence
-    // 推起来」——它不依赖对输入锁来源的猜测。
-    // 真正的开场终点是 Boss 已经被 `TriggerSequence` 推起来。
+    // 开场走完的判据不是「输入交还」。
+    // 2026-11-06 更正：本注释原先写 `UnlockConversation` 不清 `"past"` 覆盖，但源码
+    // `decompiled/PastCameraUtility.cs:7` 就是 `ClearInputOverride("past")`——**它会清**。
+    // 且 `InstantBossFight` 分支在 `:48` 就 `yield break`，走不到 `:80` 的 `SetInputOverride("past")`。
+    // 2026-11-08 归因（见 docs/current/evidence-614-622/pilot-input-lock-rootcause-20261108.md）：
+    // 直接原因是 `GenericIntroDoer:572` 设的 `"BossIntro"` 覆盖没被清——
+    // `InstantBossFight` 分支只 `TriggerSequence` 把入场推起来，没把它推到 `EndSequence`。
+    // 已在 `PumpPilotIntroSkip` 里用原版自己的跳过键（`BraveInput.MenuInteractPressed`，
+    // `GenericIntroDoer.cs:206`）推完入场，从而正常清掉该覆盖。
+    // 判据仍用「Boss 已被 TriggerSequence 推起来」，不依赖对输入锁的猜测。
     private bool PilotNativeEntryDone()
     {
         AIActor boss = BossFixtureFindPastBossStrict();
@@ -258,6 +327,7 @@ public sealed partial class RealPlayProbe
 
     private void PilotWriteVerdict()
     {
+        UnhookPilotIntroSkip();
         bool body = PilotDeathClipFrames > 0;
         bool retired = role == "A" ? PilotBodyGone : (PilotReplica == null || PilotReplica.gameObject == null);
         PilotObservation.N1 = body ? "observed:death-clip-family" : "INCOMPLETE(pilot-death-clip-not-observed)";
