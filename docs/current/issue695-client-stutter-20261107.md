@@ -8,6 +8,8 @@
 
 用户随后问日志是否可能造成卡顿。本轮仅只读源码与本会话既有证据：确认测试逐帧格式化/写表和反复成功日志是实在混杂，产品亦有同步日志sink；但没有关闭日志的受控窗，`UNCOVERED(日志贡献及是否主因)`。不启动新游戏、不改产品或测试行为，勾选仍+0。
 
+用户补充pre方向后，本轮只读复核：151客机`36.8/33.2KB/f`确为第二层单个10秒窗，约90.22%；完整楼层内段帧加权为`29.9744/25.9918KB/f`、86.71%，支持pre正净堆差主导，不是九成实际申请量。前置7调用没有slot属实，但“全落现有residual”已证伪。方向保留，未新增堆读/slot、未跑安静或Boss窗、未改产品；#695仍2/4（本轮+0）。
+
 - [x] M1 当前构建同场景主/客固定窗口帧表已采样、可复算。依据r20真实role/场景/相机/帧范围、完整3120行与独立复核；预热120后取3000。
 - [ ] M2 每帧heap、gc0/1/2与Update/LateUpdate/render段账有据，残差按实标注。仍缺完整段级heap锚点，现有量具只能报告净used heap及局部残差。
 - [x] M3 至少一条长帧→段→调用点证据链成立，或明确无法归因的工具缺口。仅后者已满足；恢复六方法未解释本轮长帧，产品具体调用点及真实分配栈仍缺。
@@ -129,6 +131,39 @@ native-ready段A8个>100全GC增量，B8个中7个GC增量；例如B16656/t106.5
 
 结论只`OBSERVED(存在日志/量具污染路径)`，`UNCOVERED(日志对151/r29/r30卡顿的贡献及是否主因、格式化申请份额、独立writer/flush耗时)`；原保存写盘假说继续不追。更有区分力的后续是**同60fps/同负载，仅改变测试日志格式化/输出；检查条件和异常照常执行，必要frame/GC数值先存预分配内存，窗后导出**。只在末端吞日志仍可能保留调用方字符串分配，不能冒称“日志分配已关”。该对照尚未实施，本轮不改测试/产品、不启动、不新增验收、未用WINDOW/N/T不适用。
 
+### pre方向：单窗九成成立，完整内段主导；不是实际分配闭合账
+
+本次候选基线为自有HEAD`1d8a7a4f`、只读`origin/main=fc65c586`，两树src无diff。仅核用户明确151日志、当日r29/r30产品日志和当前源码；不重新跑已结束的FullRun，不把不同负载/帧率当版本因果对照。
+
+151客机原始行13035：`t=1217.0 win=10.0s frames=1198 modKB/f=36.8 preKB/f=33.2 midKB/f=3.2 tailKB/f=0.4 gc=0 negFrames=0`。它位于第二层，`pre/mod=90.22%`，数值**没有被推翻**，但来源是一个窗口，不是全局均值或Boss密弹幕场景锚点。其`pre+mid+tail`恰好与mod同为36.8，只是这条打印值相等。
+
+复用`tools/analyze_play_stutter.py`的`parse_log/summarize/interior_rows`。完整内段仍沿既有每层ready后剔至少120帧、前后报告边界都落内段的口径；以各ALLOC行的`frames`加权，分母不是FRAME-STATS累计帧，也不平均报告均值。
+
+|客机产品ALLOC-ATTR范围|报告窗/覆盖帧|mod KiB/f|pre KiB/f|mid KiB/f|tail KiB/f|pre/mod|
+|---|---|---:|---:|---:|---:|---:|
+|151全文件，含启动/非客机角色|438/547508|24.6543|20.7339|3.0258|0.8956|84.10%|
+|151仅报告时role=client|407/471014|28.1721|24.0431|3.2033|0.9284|85.34%|
+|151六层完整内段|362/398532|29.9744|25.9918|3.0410|0.9462|86.71%|
+|r29首层完整内段，未锁帧|17/22345|26.4980|20.5300|4.7692|1.2175|77.48%|
+|r30首层完整内段，锁60|19/11372|32.8464|23.6517|6.3593|2.8142|72.01%|
+
+151主机同法为371窗/218471帧，mod50.5988、pre25.6300、mid23.0403、tail1.9448KiB/f，pre/mod50.65%。主机没有`FLOOR-TRANSITION`也不影响既有parser：`FLOOR-NATIVE-STAGE ... status=created`建楼层、`PROFILE load end`补ready，六层均有完整内段；这不是新增或替换旧筛选口径。r29/r30两端都只闭合首层，第二层尾段没有混入此表。
+
+**OBSERVED**：pre在151客机完整内段及r29/r30客机首层仍是最大的正净堆差内段，值得保留为待定位方向。**UNCOVERED(实际申请字节/调用点、版本因果、稳定九成)**：字段不是实际allocation，场景/帧率/堆规模/覆盖不同，不能用72%推翻151单窗90%，也不能外推全程九成。
+
+源码边界核验：
+
+- `src/EtgMultiplayerMod.cs:1717`的`AllocFrameBegin`在内部最后读取A，`:1797`的`AllocMarkSession`读取B；pre是B−A，横跨window、net、session，且Update中还有若干调用在A之前。不能把mod称为全部插件回调或整个Update的申请量。
+- 未包围的7次调用确为`EnforceWindowArrangement`、`TickKeyConflictNotice`、`TickGodMode`、`TickSteamSocketsFlow`、收包前`ProcessTransportRecovery`、`PumpReceive`、收包后`ProcessTransportRecovery`。窗口调用在window相位，其余在net相位；`src/EtgMultiplayerTickSections.cs:379`的residual仅为session+tail聚合时间减这两条链的slot时间。**证伪：这7次调用全落现有residual。**既有tail恢复slot也不是收包前后那两次调用。
+- pre还包含`TickContentPrewarm`、预算/Profiler操作、条件UI/邀请调用、slot之间的语句和标记；补7槽不自动闭合pre。现有14个session槽保留其含义，不能把window/net数据塞入session/tail统计或改旧时间residual分母。
+- `src/EtgMultiplayerAllocAttribution.cs:113`读`GC.GetTotalMemory(false)`，`AllocFrameEnd:203`及`:235`分别对mod/pre/mid/tail负值截零。只有未截零的相邻净差能相加；截零分段之和不保证等于mod，旧`negFrames`也没有分别统计pre/mid/tail负值。它们不是累计申请字节或可达live set。
+
+对最小量具建议的判断：复用Begin/End能够补**调用区间净used信号**，不必新造帧量具，但不按“加两次堆读再标alloc”直接当真实分配账。4KiB粒度沿用现有源码注释/用户线索，本轮未独立核runtime collector或跨槽量化机制；按10秒汇总有助降噪，不保证消除量化、期间GC回收和其它线程影响。逐调用负值截零会改变细分与大段的可加关系，负值次数应单计，若要核算残差还需保留有符号净和。函数平均成本用入口calls分母，帧均摊份额另用frames，方法内部节流后的真实工作次数不能冒充入口calls。现有TICKS明细总预算400行，用完只留汇总；仅在明细接字段会错过后续Boss，不等全局持续热点记录。新增前置槽的分段和日志成本需单列，不借此扩完整M2或增加产品防护。
+
+GC次数/完整相邻间隔适合作为分配候选的后续观察，但安静房与Boss负载不是同条件改前/改后；新增采样/输出也会改变观察器负载。**“改分配只改变频率、每次暂停必然不变”不成立为普遍判据**：保持live set/对象图等不变时才有这个条件性预期，生命周期/堆布局等变化也可能改变单次成本。当前约95–96ms只是r29/r30首层事件wall观察，不是独立GC暂停。帧时仍需记录，以区分非GC长帧和负载变化，不能仅凭GC次数接受产品修复。
+
+本轮选择仅核验/记录，不新增Begin/End堆读、不补slot、不启动安静/Boss窗。方向没有因全局非90%而丢弃；后续若执行，作为默认关闭、无额外逐帧文本的净堆热点定位，保留原槽/相位含义，并先登记同60fps、各自连续3120剔120取3000和可验证的Boss/产品复制体负载。未具备密弹幕锚点就保留`UNCOVERED`，不把已有普通三具轻载冒充Boss。未用WINDOW/same-tick配对，N/T不适用；M2/M4仍未验。
+
 ## 首层固定测量合同
 
 独占目录 `build/issue695-pair-floor1-20261107-r20-84ae775d`，后续r21/r22均另建目录；每轮启动前实查无他人EtG，只管理当轮A/B与采集helper。曾遇他票游戏时只读命令行核归属，等其自然退出，未控制或读取其游戏日志。
@@ -179,6 +214,7 @@ r10/r11单B烟测FAIL、r12全nonclient启动黑屏RECORDED，以及前轮151/S0
 
 ## 验证与复算
 
+- pre补充：复用现有parser只读复算151单窗/全文件/报告角色/完整内段及r29/r30首层ALLOC，12个既有日志分析用例通过；独立复核数值/边界成立，4KiB/runtime身份措辞已收紧为未独立确认。仅更新文档，不运行含旧哈希流程的tick测试、不编译、不启动游戏。数值和边界核验不代分配归因或产品验收。
 - 本轮：pair实际AST17/静态18、passive24/20、预编译输入9、builder23静态/10PlanOnly及输入控制；Python pair12、15112、recovery17通过。私有Probe r24/r25/r26均141源/19引用/0资源、exit0/0错误/160警告，r26源码原生跑r26–r28；编译不是产品PASS。
 - FullRun r29：预编译WindowLayout统一接线/回归9用例和pair17/18通过，指定builder PlanOnly141/19/0；新FullRun分析4合成用例及真实`python -I -B -X utf8 tools/analyze_fullrun_frame_timing.py`复算成功。旧CLI import失败已就地去掉跨脚本import并重验，独立审查的过期CLI/A2短窗/粗首窗误报已按现源与落盘结果纠正。
 - r30：cap实际AST7/静态6，pair17/18、passive24/20、precompiled9、builder23/10、Python pair12/FullRun8通过；旧passive静态断言未跟上上一轮WindowLayout统一分支，修测试断言后重验，不改runner行为。指定builder私有Probe完整141/19/0、0错/160警告，scratch实际清；真实r29 all-GC及r30 `--reference` CLI通过。独立cap审查核默认/显式分流和Late时序；设置执行不代实际帧率，统计/原生执行分开。
@@ -199,4 +235,4 @@ python -I -B -X utf8 tools/analyze_recovery_trace.py '<实际B目录>' --client-
 
 旧r15–r29等拒绝对象没有重试或换方式。r30先只读核新目录绝对路径/祖先/重解析/owned标记/活跃消费者/依赖/终结，实际每端保5份测试源及最小负载摘录；仅新runtime inputs/BepInEx/test-save/Player.log/helper删除命令仍在CreateProcess前被拒，其内检查/删除均未执行，**BLOCKED(cleanup-policy)**，无重试/换工具。新测试产物与运行副本暂留，保155/r30 active/r26对照输入和r29/r30原帧/边界/捕获/失败/终结/分析。指定builder已实际清自己的compile scratch，不声称其它删除完成。未触碰正式插件/资源/个人存档配置/local/.codegraph。
 
-下一步不因频率变化推产品修复：日志/量具是明确待隔离的混杂；若继续先在同60fps/负载区分测试日志格式化/输出与数值采样，不只是关闭末端sink，不自动开新跑。仍缺恒定负载/逐帧产品申请与独立GC暂停证据，r29路线FAIL/r30截图FAIL及三至五层缺证不改成功。不强扩M2、保存/缓存/线程/同步或制造正常难度通过。原卡顿定位与修复未完成，#695 2/4（本轮+0），PR开放。
+下一步不因频率变化推产品修复：日志/量具是待隔离的混杂，pre是仍保留的净堆定位方向；先在同60fps/负载保留数值观察，不能只关闭末端sink或把window/net混入session residual，不自动开新跑。仍缺恒定重载/真实申请量与独立GC暂停证据，r29路线FAIL/r30截图FAIL及三至五层缺证不改成功。不强扩M2、保存/缓存/线程/同步或制造正常难度通过。原卡顿定位与修复未完成，#695 2/4（本轮+0），PR开放。
