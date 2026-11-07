@@ -94,6 +94,11 @@ Assert-True ($codeLines.Contains('SendResult result = TrySendWorldPacketToPeer(p
 Assert-True ($codeLines.Contains('if (!BroadcastWorldPacket(data)) playerItemPoofSendNotConnected += records.Length;')) `
     'host relays a client event to the other clients'
 
+# 只捕获本机自己那名玩家；收到的事件按 ownerSlot 去重。
+Assert-True ($codeLines.Contains('|| !ReferenceEquals(gm.PrimaryPlayer, __instance)) return;')) `
+    'capture is restricted to the local primary player'
+Assert-True ($codeLines.Contains('playerItemPoofDuplicate++;')) 'duplicate events are dropped'
+
 # 身份两把钥匙必须一致（PickupObjectId vs 数据库下标），且不一致时**必须返回 0**。
 Assert-True ($codeLines.Contains('int indexed = PickupObjectDatabase.GetId(item);')) `
     'item id cross-checked against database index'

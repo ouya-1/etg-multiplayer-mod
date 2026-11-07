@@ -45,7 +45,7 @@ namespace EtgMultiplayer
         private long playerItemPoofSent, playerItemPoofSendFailed, playerItemPoofSendNotConnected;
         private long playerItemPoofReceived, playerItemPoofReplayed, playerItemPoofRejected;
         private long playerItemPoofOwnSlot, playerItemPoofReplayFailures, playerItemPoofPrefabMissing;
-        private long playerItemPoofLogLines;
+        private long playerItemPoofLogLines, playerItemPoofDuplicate;
         private static bool playerItemPoofHooksReady;
         private static MethodInfo playerItemPoofEffectMethod;
 
@@ -78,6 +78,12 @@ namespace EtgMultiplayer
                 // 主机和其余客机也要看到这两次 poof。客机走上行，主机收下后转发。
                 if (!plugin.hosting && !plugin.IsClient) return;
                 if (plugin.IsClient && plugin.mySlot <= 0) return;
+                // 只捕获**本机自己那名玩家**。ghost 是剥了逻辑的视觉体、没有 PlayerController，
+                // 所以本来也不会走到这里；这一句是为了挡住同进程里其它 PlayerController
+                // （未来合作模式、原生 SecondaryPlayer）把自己的事件算到本槽位上。
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.PrimaryPlayer == null
+                    || !ReferenceEquals(gm.PrimaryPlayer, __instance)) return;
                 try { plugin.CapturePlayerItemPoof(__instance, effect); }
                 catch (Exception e) { plugin.PlayerItemPoofLog("capture failed: " + e.Message); }
             }
@@ -304,7 +310,7 @@ namespace EtgMultiplayer
                 playerItemPoofOwnSlot += records.Length;
                 return;
             }
-            PlayerItemPoofReplay(records);
+            PlayerItemPoofReplay(records, ownerSlot);
         }
 
         // 主机收客机上行：本地先播，再广播给其余客机（保留源槽位）。
@@ -323,17 +329,28 @@ namespace EtgMultiplayer
                 playerItemPoofRejected++;
                 return;
             }
-            PlayerItemPoofReplay(records);
+            PlayerItemPoofReplay(records, ownerSlot);
             if (!BroadcastWorldPacket(data)) playerItemPoofSendNotConnected += records.Length;
         }
 
-        private void PlayerItemPoofReplay(PlayerItemPoofWire.Record[] records)
+        // 收到过的最高 eventSeq。上行被重发、或主机把同一包转发两次时，只播一次。
+        private readonly Dictionary<int, uint> playerItemPoofSeen = new Dictionary<int, uint>();
+
+        private void PlayerItemPoofReplay(PlayerItemPoofWire.Record[] records, byte ownerSlot)
         {
             if (records == null) return;
             for (int i = 0; i < records.Length; i++)
             {
                 PlayerItemPoofWire.Record record = records[i];
                 playerItemPoofReceived++;
+                uint highest;
+                if (playerItemPoofSeen.TryGetValue(ownerSlot, out highest)
+                    && unchecked((int)(record.eventSeq - highest)) <= 0)
+                {
+                    playerItemPoofDuplicate++;
+                    continue;
+                }
+                playerItemPoofSeen[ownerSlot] = record.eventSeq;
                 GameObject prefab = PlayerItemPoofPrefab((int)record.itemId, record.field);
                 if (prefab == null)
                 {
