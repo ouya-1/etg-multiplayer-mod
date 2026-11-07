@@ -274,6 +274,69 @@ internal static class BabyDragunCaptureTests
         Check(namedOwner.HostOwner == 0 && namedOwner.HostInstance != 0,
             "capture uses the real companion owner slot");
 
+        // 已提升的远端proxy进入真实runtime的capture/register；预制体创建与原生Start由游戏窗验证。
+        GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController { CurrentRoom = room } };
+        EtgMultiplayerPlugin remoteHost = new EtgMultiplayerPlugin();
+        remoteHost.MakeRoom(GameManager.Instance, room);
+        BabyDragunController remoteBaby = Baby(735, 20);
+        remoteBaby.Parent = new DraGunController { aiActor = new AIActor { ParentRoom = room } };
+        PlayerOrbital remoteOrbital = remoteBaby.GetComponent<PlayerOrbital>();
+        remoteOrbital.SourceItem = null;
+        remoteOrbital.Owner = null;
+        remoteHost.AddNativeProxy(1, 17, 735, remoteBaby);
+        remoteHost.TestCapture(remoteBaby);
+        Check(remoteOrbital.Owner == GameManager.Instance.PrimaryPlayer, "remote unlink borrows only the native context");
+        remoteOrbital.DecoupleBabyDragun();
+        int afterUnlink = UnityEngine.Object.Destroyed;
+        remoteHost.TestRegister(remoteBaby);
+        Check(remoteOrbital.Owner == null, "remote owner restored before orbital OnDestroy");
+        Check(remoteHost.HostOwner == 1 && remoteHost.HostCompanion == 17 && remoteHost.HostInstance != 0,
+            "remote capture keeps actual slot and key");
+        Check(!remoteHost.HasProxy(1, 17) && UnityEngine.Object.Destroyed == afterUnlink,
+            "handoff retires proxy entry without destroying the converted root");
+        Check(remoteBaby.HeadAnimator.enabled, "handoff resumes the paused native animator");
+        Check(remoteHost.LocalCount == 0 && !remoteHost.Removed(17), "remote key is not retired as a host-local key");
+
+        EtgMultiplayerPlugin holder = new EtgMultiplayerPlugin();
+        holder.SetClient(true, 1);
+        BabyDragunController heldBaby = Baby(735, 20);
+        PlayerOrbital heldOrbital = heldBaby.GetComponent<PlayerOrbital>();
+        heldOrbital.Owner = GameManager.Instance.PrimaryPlayer;
+        heldOrbital.Owner.orbitals.Add(heldOrbital);
+        heldOrbital.Owner.passiveItems.Add(heldOrbital.SourceItem);
+        holder.AddLocal(17, 735, heldOrbital);
+        holder.TestHandle(remoteHost.Packets[0]);
+        Check(heldOrbital.decoupleCalls == 1, "birth invokes the owner's native Decouple stub");
+        Check(heldOrbital.Owner.orbitals.Count == 0 && heldOrbital.Owner.passiveItems.Count == 0,
+            "native Decouple side effects are not replaced by a presentation-only removal");
+        Check(holder.ClientOwner == 1 && holder.ClientSprites == 21 && holder.ClientPureSpritesOnly,
+            "real holder changes to the existing pure presentation view");
+        holder.TestHandle(remoteHost.Packets[0]);
+        Check(heldOrbital.decoupleCalls == 1, "existing birth view does not repeat owner consumption");
+
+        EtgMultiplayerPlugin unrelatedHolder = new EtgMultiplayerPlugin();
+        unrelatedHolder.SetClient(true, 2);
+        BabyDragunController unrelatedBaby = Baby(735, 20);
+        PlayerOrbital unrelatedOrbital = unrelatedBaby.GetComponent<PlayerOrbital>();
+        unrelatedHolder.AddLocal(17, 735, unrelatedOrbital);
+        unrelatedHolder.TestHandle(remoteHost.Packets[0]);
+        Check(unrelatedOrbital.decoupleCalls == 0, "same local key in another slot is not consumed");
+
+        // 提升后、自然转换前（最长一秒的轮询）同伴通道收到退休信号：只退表项，不能提前拆掉原生体。
+        EtgMultiplayerPlugin pending = new EtgMultiplayerPlugin();
+        BabyDragunController pendingBaby = Baby(735, 20);
+        pending.AddNativeProxy(1, 17, 735, pendingBaby);
+        int beforePending = UnityEngine.Object.Destroyed;
+        pending.TestRetireProxy(1, 17);
+        Check(!pending.HasProxy(1, 17) && UnityEngine.Object.Destroyed == beforePending,
+            "retiring a promoted proxy leaves the native body alive");
+        EtgMultiplayerPlugin plain = new EtgMultiplayerPlugin();
+        plain.AddProxy(1, 17);
+        int beforePlain = UnityEngine.Object.Destroyed;
+        plain.TestRetireProxy(1, 17);
+        Check(!plain.HasProxy(1, 17) && UnityEngine.Object.Destroyed == beforePlain + 1,
+            "a presentation-only proxy is still destroyed when retired");
+
         host.TestClear();
         Check(host.HostInstance == 0, "clear host");
         client.TestClear();

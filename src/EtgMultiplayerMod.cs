@@ -2025,6 +2025,7 @@ namespace EtgMultiplayer
         // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
         private void LateUpdate()
         {
+            PrepareRemoteBabyDragun();
             TickPastScene();
             AllocLateProbe();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。

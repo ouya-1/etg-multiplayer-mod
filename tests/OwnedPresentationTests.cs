@@ -141,6 +141,8 @@ namespace EtgMultiplayer
         private const uint Magic = 1;
         private class Peer { public int assignedSlot; public uint originBinding=77; public PeerHandle handle; public float lastRx; public int floor=1; }
         private bool IsClient = true, sessionStarted = true;
+        private sealed class BabyHandoff { public byte ownerSlot; public uint companionKey; }
+        private BabyHandoff babyDragunHost, babyDragunView;
         private byte mySlot = 1;
         private int myFloor=1, hostFloorCounter=1;
         private uint localOriginBinding=88, sessionEpoch=1;
@@ -274,6 +276,13 @@ namespace EtgMultiplayer
             Case("truncated identity",delegate {
                 byte[] d=State(1,1,1,77);Array.Resize(ref d,d.Length-1);
                 Check(!CompanionsWire.IsStateShape(d,ProtocolRevision),"truncated actor record rejected without exception");
+            });
+            Case("baby handoff ownership",delegate {
+                var p=Client();p.babyDragunView=new BabyHandoff{ownerSlot=0,companionKey=1};
+                p.HandleCompanionState(State(1,1,1,77));Check(!p.Has(),"F4 view does not recreate the transferred companion");
+                p.HandleCompanionState(State(2,1,1,77,2));Check(p.Has(2),"another companion key is unaffected by F4");
+                p=Client();p.babyDragunHost=new BabyHandoff{ownerSlot=0,companionKey=1};
+                p.HandleCompanionState(State(1,1,1,77));Check(!p.Has(),"F4 host identity suppresses the same old companion key");
             });
             Case("first and duplicate",delegate {
                 var p=Client();p.HandleCompanionState(State(2,2,1,77));Check(p.Has(),"first identity applied");

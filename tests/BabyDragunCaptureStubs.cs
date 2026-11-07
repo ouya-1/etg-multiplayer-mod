@@ -84,6 +84,8 @@ namespace UnityEngine
             return null;
         }
         public T GetComponentInParent<T>() where T : Component { return GetComponent<T>(); }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : Component { return GetComponent<T>(); }
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component { return GetComponents<T>(); }
         public T[] GetComponents<T>() where T : Component
         {
             List<T> result = new List<T>();
@@ -105,6 +107,9 @@ namespace UnityEngine
         private static int destroyed;
         public static int Destroyed { get { return destroyed; } }
         public static void Destroy(Object value) { if (value != null) destroyed++; }
+        public static T FindObjectOfType<T>() where T : Object { return null; }
+        public static Object Instantiate(Object value, Vector3 position, Quaternion rotation)
+        { throw new NotSupportedException("Native prefab construction is exercised by the game fixture."); }
         public static bool operator ==(Object left, Object right) { return ReferenceEquals(left, right); }
         public static bool operator !=(Object left, Object right) { return !ReferenceEquals(left, right); }
         public override bool Equals(object value) { return ReferenceEquals(this, value); }
@@ -209,10 +214,20 @@ public class PlayerOrbitalItem : PickupObject { public PlayerOrbital OrbitalPref
 public class PlayerOrbital : BraveBehaviour
 {
     public PlayerOrbitalItem SourceItem;
-    public PlayerController Owner;
+    private PlayerController m_owner;
+    public PlayerController Owner { get { return m_owner; } set { m_owner = value; } }
+    public int decoupleCalls;
+    public void DecoupleBabyDragun()
+    {
+        decoupleCalls++;
+        if (SourceItem != null) m_owner.passiveItems.Remove(SourceItem);
+        m_owner.orbitals.Remove(this);
+        UnityEngine.Object.Destroy(this);
+    }
 }
-public class DraGunController : BraveBehaviour { }
-public class AIActor : UnityEngine.Object { public Dungeonator.RoomHandler ParentRoom; }
+public class SpeculativeRigidbody : BraveBehaviour { public bool CollideWithOthers; }
+public class DraGunController : BraveBehaviour { public bool isAdvanced, HasConvertedBaby; }
+public class AIActor : BraveBehaviour { public Dungeonator.RoomHandler ParentRoom; public bool HasBeenEngaged; }
 public class BabyDragunController : UnityEngine.MonoBehaviour
 {
     public List<Transform> Segments = new List<Transform>();
@@ -221,7 +236,13 @@ public class BabyDragunController : UnityEngine.MonoBehaviour
 }
 namespace Dungeonator
 {
-    public class RoomHandler : UnityEngine.Object { public CellArea area = new CellArea(); }
+    public class RoomHandler : UnityEngine.Object
+    {
+        public enum ActiveEnemyType { All }
+        public CellArea area = new CellArea();
+        public List<AIActor> enemies = new List<AIActor>();
+        public List<AIActor> GetActiveEnemies(ActiveEnemyType kind) { return enemies; }
+    }
     public class CellArea { public IntVector2 basePosition; public IntVector2 dimensions; }
     public class Dungeon { public DungeonData data; }
     public class DungeonData
@@ -265,6 +286,7 @@ public class PlayerController : UnityEngine.Object
     public bool IsPrimaryPlayer;
     public PlayableCharacters characterIdentity;
     public List<PlayerOrbital> orbitals = new List<PlayerOrbital>();
+    public List<PickupObject> passiveItems = new List<PickupObject>();
 }
 public enum PlayableCharacters
 {
@@ -292,6 +314,7 @@ namespace EtgMultiplayer
         private bool IsClient { get { return testClient; } }
         private bool hosting { get { return testHosting; } }
         private bool sessionStarted = true;
+        private bool spawningDummy;
         private int hostFloorCounter = 1;
         private int myFloor = 1;
         private byte mySlot;
@@ -317,10 +340,20 @@ namespace EtgMultiplayer
         }
         private sealed class CompanionProxy
         {
-            public int slot;
+            public int slot, itemId, appliedFrame;
             public uint key;
+            public byte kind;
+            public string guid, variant;
+            public bool sineMotion, visible;
             public GameObject go;
+            public tk2dBaseSprite sprite;
+            public List<MonoBehaviour> babyAnimations;
         }
+        private bool TryCompanionAnchor(int slot, out Vector2 anchor) { anchor = Vector2.zero; return false; }
+        private bool TryResolveCompanionPrefab(byte kind, string guid, int item, string variant, out GameObject prefab)
+        { prefab = null; return false; }
+        private void ApplyCompanionFrame(CompanionProxy proxy) { }
+        private void SetCompanionProxyVisible(CompanionProxy proxy, bool visible) { proxy.visible = visible; }
         private readonly List<byte[]> packets = new List<byte[]>();
         private int logCount;
         private void LogBoth(string message) { logCount++; }
@@ -329,7 +362,9 @@ namespace EtgMultiplayer
         private void DestroyCompanionProxy(Dictionary<uint, CompanionProxy> map, uint key, CompanionProxy proxy,
             string reason)
         {
-            if (proxy.go != null) UnityEngine.Object.Destroy(proxy.go);
+            if (proxy.go != null && proxy.babyAnimations == null) UnityEngine.Object.Destroy(proxy.go);
+            proxy.go = null;
+            proxy.babyAnimations = null;
             map.Remove(key);
         }
         public List<byte[]> Packets { get { return packets; } }
@@ -341,6 +376,7 @@ namespace EtgMultiplayer
         public void TestTick() { TickBabyDragun(); }
         public void TestHandle(byte[] data) { HandleBabyDragun(data); }
         public void TestClear() { ClearBabyDragun(); }
+        public void TestRetireProxy(byte slot, uint key) { RetireBabyDragunProxy(slot, key); }
         public void MoveBabyHead(float valueX, float valueY)
         {
             babyDragunView.sprites[0].transform.position = new Vector3(valueX, valueY, 0f);
@@ -402,6 +438,15 @@ namespace EtgMultiplayer
             if (!companionProxies.TryGetValue(slot, out map))
                 companionProxies[slot] = map = new Dictionary<uint, CompanionProxy>();
             map[key] = new CompanionProxy { slot = slot, key = key, go = new GameObject("proxy") };
+        }
+        public void AddNativeProxy(byte slot, uint key, int itemId, BabyDragunController baby)
+        {
+            AddProxy(slot, key);
+            CompanionProxy proxy = companionProxies[slot][key];
+            proxy.go = baby.gameObject;
+            proxy.itemId = itemId;
+            proxy.babyAnimations = new List<MonoBehaviour> { baby.HeadAnimator };
+            baby.HeadAnimator.enabled = false;
         }
         public bool HasProxy(byte slot, uint key)
         {

@@ -435,6 +435,7 @@ namespace EtgMultiplayer
             public float nextBuildAt;
             public GameObject go;
             public tk2dBaseSprite sprite;
+            public List<MonoBehaviour> babyAnimations;
             public tk2dSpriteAnimationClip[] clips;
             public tk2dSpriteAnimationClip clip;
             public int frame;
@@ -1494,6 +1495,8 @@ namespace EtgMultiplayer
         private void ApplyCompanionRecord(int slot, uint key, byte flags, byte kind, int clip, int frame, int angle,
             byte[] data, int defOffset, int defLength)
         {
+            if ((babyDragunHost != null && babyDragunHost.ownerSlot == slot && babyDragunHost.companionKey == key)
+                || (babyDragunView != null && babyDragunView.ownerSlot == slot && babyDragunView.companionKey == key)) return;
             Dictionary<uint, CompanionProxy> map;
             if (!companionProxies.TryGetValue(slot, out map))
             {
@@ -2030,13 +2033,15 @@ namespace EtgMultiplayer
             string reason)
         {
             if (proxy == null) return;
-            if (proxy.go != null)
+            // 已提升成原生幼龙：对象归 Boss 生命周期，这里只退表项，不从同伴通道销毁它。
+            if (proxy.go != null && proxy.babyAnimations == null)
             {
                 UnityEngine.Object.Destroy(proxy.go);
                 companionDestroyed++;
             }
             proxy.go = null;
             proxy.sprite = null;
+            proxy.babyAnimations = null;
             proxy.clips = null;
             proxy.clip = null;
             proxy.nextBuildAt = 0f;
@@ -2091,6 +2096,9 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<uint, CompanionProxy> pair in map)
                 {
                     CompanionProxy proxy = pair.Value;
+                    // 已提升为原生体：这一帧起由 Boss 生命周期驱动，同伴层不再移动它，
+                    // 也不因这具身份的断流把它退休（转换后表项由 BabyDragun 自己移除）。
+                    if (proxy.babyAnimations != null) continue;
                     if (!current || Time.unscaledTime - proxy.lastStateAt > CompanionIdentityGraceSeconds)
                     {
                         companionScratchKeys.Add(pair.Key);

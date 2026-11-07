@@ -105,6 +105,7 @@ public sealed partial class RealPlayProbe
     {
         public int call, babyId, itemId, pickupId, passiveCount;
         public uint key;
+        public byte sourceSlot;
         public bool wasEnemy;
         public PlayerOrbital orbital;
         public PlayerController owner;
@@ -199,6 +200,7 @@ public sealed partial class RealPlayProbe
         RealPlayProbe probe = AdvBaby613Probe;
         __state = new AdvBaby613Call();
         __state.call = ++probe.AdvBaby613PrefixCalls;
+        __state.sourceSlot = probe.Field<byte>("mySlot");
         __state.babyId = __instance.GetInstanceID();
         __state.wasEnemy = __instance.IsEnemy;
         __state.orbital = __instance.GetComponent<PlayerOrbital>();
@@ -215,6 +217,15 @@ public sealed partial class RealPlayProbe
                 __state.itemId = Member<int>(entry, "itemId");
                 break;
             }
+        if (__state.key == 0)
+            foreach (System.Collections.IDictionary slots in probe.Field<System.Collections.IDictionary>("companionProxies").Values)
+                foreach (object proxy in slots.Values)
+                {
+                    if (Member<GameObject>(proxy, "go") != __instance.gameObject) continue;
+                    __state.key = Member<uint>(proxy, "key");
+                    __state.itemId = Member<int>(proxy, "itemId");
+                    __state.sourceSlot = (byte)Member<int>(proxy, "slot");
+                }
         if (__state.owner != null && __state.pickupId >= 0)
         {
             __state.passiveCount = 0;
@@ -223,7 +234,7 @@ public sealed partial class RealPlayProbe
         }
         probe.BossFixtureLogBoth("BABY613-CONVERT-PRE tick=" + Environment.TickCount + " frame=" + Time.frameCount
             + " role=" + probe.role + " call=" + __state.call + " baby=" + __state.babyId
-            + " slot=" + probe.Field<byte>("mySlot") + " key=" + __state.key
+            + " slot=" + probe.Field<byte>("mySlot") + " sourceSlot=" + __state.sourceSlot + " key=" + __state.key
             + " item=" + __state.itemId + " sourcePickup=" + __state.pickupId
             + " ownerPrimary=" + (__state.owner != null && __state.owner == GameManager.Instance.PrimaryPlayer ? 1 : 0)
             + " isEnemy=" + (__state.wasEnemy ? 1 : 0) + " orbital=" + (__state.orbital != null ? 1 : 0)
@@ -249,7 +260,8 @@ public sealed partial class RealPlayProbe
         }
         probe.BossFixtureLogBoth("BABY613-CONVERT-POST tick=" + Environment.TickCount + " frame=" + Time.frameCount
             + " role=" + probe.role + " call=" + __state.call + " baby=" + __state.babyId
-            + " key=" + __state.key + " sourcePickup=" + __state.pickupId
+            + " key=" + __state.key + " sourceSlot=" + __state.sourceSlot + " sourcePickup=" + __state.pickupId
+            + " ownerPresentAfter=" + (__state.orbital != null && __state.orbital.Owner != null ? 1 : 0)
             + " wasEnemy=" + (__state.wasEnemy ? 1 : 0) + " isEnemy=" + (isEnemy ? 1 : 0)
             + " orbital=" + (__state.orbital != null ? 1 : 0)
             + " listed=" + (__state.owner != null && __state.owner.orbitals.Contains(__state.orbital) ? 1 : 0)
@@ -322,6 +334,10 @@ public sealed partial class RealPlayProbe
                 System.Text.StringBuilder owners = new System.Text.StringBuilder(256);
                 owners.Append("slot=").Append(Field<byte>("mySlot"))
                     .Append(" hosting=").Append(Field<bool>("hosting") ? 1 : 0);
+                int heldBaby = 0;
+                foreach (PassiveItem item in sourcePlayer.passiveItems)
+                    if (item.PickupObjectId == AdvBabyDragunItemId) heldBaby++;
+                owners.Append(" held735=").Append(heldBaby);
                 System.Collections.IEnumerable locals = Field<System.Collections.IEnumerable>("companionLocalLive");
                 foreach (object entry in locals)
                 {
