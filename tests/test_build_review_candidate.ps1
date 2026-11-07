@@ -103,7 +103,8 @@ foreach ($case in $negativeCases) {
 $helperCases = @(
     @{ target = 'FailureDump'; sources = @('ProbeFailureDump.cs'); refs = @('framework:System.Runtime.Serialization.dll'); flags = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe'); commandFlags = @() },
     @{ target = 'DesktopCapture'; sources = @('ProbeDesktopCapture.cs'); refs = @('framework:System.Runtime.Serialization.dll', 'framework:System.Drawing.dll'); flags = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe'); commandFlags = @() },
-    @{ target = 'EarlyIsolation'; sources = @('ProbeSaveIsolationPatcher.cs', 'ProbePlatformIsolationPatcher.cs', 'ProbePlatformPolicy.cs'); refs = @('managed:mscorlib.dll', 'managed:System.dll', 'managed:System.Core.dll', 'bepinex:Mono.Cecil.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') }
+    @{ target = 'EarlyIsolation'; sources = @('ProbeSaveIsolationPatcher.cs', 'ProbePlatformIsolationPatcher.cs', 'ProbePlatformPolicy.cs'); refs = @('managed:mscorlib.dll', 'managed:System.dll', 'managed:System.Core.dll', 'bepinex:Mono.Cecil.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') },
+    @{ target = 'WindowLayout'; sources = @('ProbeWindowNative.cs'); refs = @('framework:mscorlib.dll', 'framework:System.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') }
 )
 foreach ($case in $helperCases) {
     $helperOutput = Join-Path $output ($case.target + '-plan')
@@ -115,9 +116,11 @@ foreach ($case in $helperCases) {
     if (@(Compare-Object $case.flags $helper.authority.flags).Count) { throw ('Wrong helper compiler flags: ' + $case.target) }
     if ($helper.authority.commandLineFlags.Count -ne $case.commandFlags.Count -or
         ($case.commandFlags.Count -gt 0 -and @(Compare-Object $case.commandFlags $helper.authority.commandLineFlags).Count)) { throw ('Wrong helper command-line flags: ' + $case.target) }
+    if ($case.target -eq 'WindowLayout' -and ($helper.inputs.extractedSource.parsed -ne $true -or
+        $helper.inputs.extractedSource.scratchWritten -ne $false -or (Test-Path -LiteralPath (Join-Path $helperOutput 'compile')))) { throw 'Window plan misreports extracted source/scratch creation' }
 }
 $summary = [ordered]@{ staticChecks = $checks; planCases = 2 + $helperCases.Count; negativeCases = $negativeCases.Count
     probeSources = $probe.inputs.sources; probeReferences = $probe.inputs.references; probeResources = $probe.inputs.resources
     compilerInvoked = $false; ok = $true }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'test-summary.json') -Encoding utf8NoBOM
-Write-Output ('PASS candidate-build plan controls=9; compiler not invoked; result=' + (Join-Path $output 'test-summary.json'))
+Write-Output ('PASS candidate-build plan controls=' + (2 + $helperCases.Count + $negativeCases.Count) + '; compiler not invoked; result=' + (Join-Path $output 'test-summary.json'))

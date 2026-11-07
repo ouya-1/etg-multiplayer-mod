@@ -104,16 +104,17 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         output = Path.GetFullPath(Path.Combine(Paths.BepInExRootPath, ".."));
         if (!File.Exists(Path.Combine(output, "generation-probe-owned.txt")))
             throw new InvalidOperationException("Missing isolated probe ownership marker.");
-        if (probeLedger)
+        passiveClient = Arg("-etgm-passive-client") == "true";
+        if (probeLedger && !passiveClient)
         {
             RealPlayFrameLedger.Install(output);
             gameObject.AddComponent<FrameLedgerFirst>();
             gameObject.AddComponent<FrameLedgerLast>();
             StartCoroutine(RealPlayCoroAllocSweep.Track(LedgerCoroBoundary()));
         }
-        if (Environment.GetEnvironmentVariable("ETGM_PROBE_METHOD_ALLOC") == "1"
-            || Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayMethodAllocSweep.Install();
-        if (Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayCoroAllocSweep.Install();
+        if (!passiveClient && (Environment.GetEnvironmentVariable("ETGM_PROBE_METHOD_ALLOC") == "1"
+            || Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1")) RealPlayMethodAllocSweep.Install();
+        if (!passiveClient && Environment.GetEnvironmentVariable("ETGM_PROBE_CORO_ALLOC") == "1") RealPlayCoroAllocSweep.Install();
         root = Path.GetFullPath(Arg("-etgm-real-root"));
         role = Arg("-etgm-tag");
         projectileCaseName = Arg(ProjectileInstanceArenaPlan.CaseArgument);
@@ -162,6 +163,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         ProbeIsolationEvidence.EnsureIsolatedSavePath(output);
         ProbeIsolationEvidence.Record(output);
         SaveManager.PreventMidgameSaveDeletionOnExit = true;
+        if (passiveClient)
+        {
+            AwakePassiveClient();
+            return;
+        }
         TestDesktopGuard.Install();
         Foyer.DoIntroSequence = false;
         Application.runInBackground = true;
@@ -395,6 +401,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private T Field<T>(string name) { return (T)AccessTools.Field(typeof(EtgMultiplayerPlugin), name).GetValue(mod); }
     private void LateUpdate()
     {
+        if (passiveClient)
+        {
+            LatePassiveClient();
+            return;
+        }
         ChunkStamp(0);
         if (probeLedger) { ledgerInAt = System.Diagnostics.Stopwatch.GetTimestamp(); ledgerInUsed = GC.GetTotalMemory(false); ledgerInCap = ProbeHeapSize(); }
         long tick = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -406,34 +417,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             PhaseTraceLateStart(tick);
         }
         int gc0 = GC.CollectionCount(0);
-        SampleProbeClock(DateTimeOffset.Now);
-        // #241: the interval is computed once here and shared with the focus observation below, so the
-        // per-frame cost of the new line stays one Stopwatch subtraction and one division.
-        double frameMs = previousFrameTick == 0 ? 0.0
-            : 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
-        if (frameTiming != null && previousFrameTick != 0 && (frameTimingEnabled || !ProjectileCaseMode))
-        {
-            // #238: the interval, the three collection counters and the managed heap total are read in
-            // the call that already publishes this frame, so no extra per-frame dispatch is added.
-            // GC.CollectionCount and GetTotalMemory(false) neither allocate nor force a collection; the
-            // string is unchanged in shape except for the three appended columns.
-            int gc1 = GC.CollectionCount(1);
-            int gc2 = GC.CollectionCount(2);
-            long heapBytes = GC.GetTotalMemory(false);
-            frameTiming.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "	"
-                + frameMs.ToString("F3", CultureInfo.InvariantCulture)
-                + "	" + Time.frameCount + "	" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
-                + "	" + probeClockIso + "	" + probeClockText + "	" + gc0
-                + "	" + gc1 + "	" + gc2 + "	" + heapBytes
-                + "	" + ProbeHeapSize());
-            if (frameTimingRows == 0) frameTimingFirstFrame = Time.frameCount;
-            frameTimingLastFrame = Time.frameCount;
-            frameTimingRows++;
-            ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
-            ObserveHeapSpike(heapBytes, frameMs);
-        }
-        if (RealPlayRecoveryTrace.On)
-            RealPlayRecoveryTrace.MarkLate(Time.frameCount, GameManager.HasInstance && GameManager.Instance.IsLoadingLevel);
+        double frameMs = RecordFrameTiming(tick, gc0);
         OnScreenAbTick(Time.frameCount, Time.realtimeSinceStartup);
         PerfAbTick(Time.frameCount, Time.realtimeSinceStartup);
         StallProbeObserveFrame();
@@ -610,6 +594,36 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (RealPlayMethodAllocSweep.On) { RealPlayMethodAllocSweep.Tick(); }
         if (RealPlayCoroAllocSweep.On) { RealPlayCoroAllocSweep.Tick(); }
         if (probeChunks) LogProbeChunks();
+    }
+
+    private double RecordFrameTiming(long tick, int gc0)
+    {
+        SampleProbeClock(DateTimeOffset.Now);
+        double frameMs = previousFrameTick == 0 ? 0.0
+            : 1000.0 * (tick - previousFrameTick) / System.Diagnostics.Stopwatch.Frequency;
+        if (frameTiming != null && previousFrameTick != 0 && (frameTimingEnabled || !ProjectileCaseMode))
+        {
+            int gc1 = GC.CollectionCount(1);
+            int gc2 = GC.CollectionCount(2);
+            long heapBytes = GC.GetTotalMemory(false);
+            frameTiming.WriteLine(Time.realtimeSinceStartup.ToString("F3", CultureInfo.InvariantCulture) + "\t"
+                + frameMs.ToString("F3", CultureInfo.InvariantCulture)
+                + "\t" + Time.frameCount + "\t" + (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel)
+                + "\t" + probeClockIso + "\t" + probeClockText + "\t" + gc0
+                + "\t" + gc1 + "\t" + gc2 + "\t" + heapBytes
+                + "\t" + ProbeHeapSize());
+            if (frameTimingRows == 0) frameTimingFirstFrame = Time.frameCount;
+            frameTimingLastFrame = Time.frameCount;
+            frameTimingRows++;
+            if (!passiveClient)
+            {
+                ObserveFrameSpike(frameMs, gc0, gc1, gc2, heapBytes);
+                ObserveHeapSpike(heapBytes, frameMs);
+            }
+        }
+        if (RealPlayRecoveryTrace.On)
+            RealPlayRecoveryTrace.MarkLate(Time.frameCount, GameManager.HasInstance && GameManager.Instance.IsLoadingLevel);
+        return frameMs;
     }
 
     // #308：产品 EtgMultiplayer.PerfArms.Current（internal static 字段）的缓存反射句柄；
@@ -952,15 +966,18 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private void CloseProbeLogs()
     {
         RealPlayRecoveryTrace.Close();
-        CloseProjectileMotionTrace();
-        // #259 (D3): the explicit close is the main path; the ProcessExit handler stays as a fallback only.
-        CloseHybridTrace("probe-close");
-        // #248c T3：先关注入（写终态摘要）→ 再关 trace（run.json 读到终态）→ 最后写独立 close 收据。
-        CloseBirthGroupFault("probe-close");
-        CloseBirthGroupTrace("probe-close");
-        WriteBirthGroupCloseCounters("probe-close");
+        if (!passiveClient)
+        {
+            CloseProjectileMotionTrace();
+            // #259 (D3): the explicit close is the main path; the ProcessExit handler stays as a fallback only.
+            CloseHybridTrace("probe-close");
+            // #248c T3：先关注入（写终态摘要）→ 再关 trace（run.json 读到终态）→ 最后写独立 close 收据。
+            CloseBirthGroupFault("probe-close");
+            CloseBirthGroupTrace("probe-close");
+            WriteBirthGroupCloseCounters("probe-close");
+        }
         StopProbeClock();
-        ClearFullRunBarrelObservation();
+        if (!passiveClient) ClearFullRunBarrelObservation();
         StreamWriter log = trace, frames = frameTiming;
         // Native callbacks can still run between Finish and Application.Quit.
         trace = null; frameTiming = null;
@@ -1447,8 +1464,11 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
     private IEnumerator Start()
     {
         mod = EtgMultiplayerPlugin.Instance;
-        OnScreenAbInstall();
-        PerfAbInstall();
+        if (!passiveClient)
+        {
+            OnScreenAbInstall();
+            PerfAbInstall();
+        }
         // #216/#217/#220/#236: the teammate-presentation recorder is started only for the
         // floor-progression entry. Its window is that entry's own bounded window plus the 30 s its
         // driver's deadline adds, sampled once per second (the recorder's default interval), so
@@ -1477,8 +1497,8 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         else if (FloorProgressionMode)
             Log("TEAMMATE-CAPTURE disabled profile=" + captureProfile);
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
-        stack.Push(DrainProbeCaptures());
-        stack.Push(Run());
+        if (!passiveClient) stack.Push(DrainProbeCaptures());
+        stack.Push(passiveClient ? RunPassiveClient() : Run());
         while (stack.Count > 0)
         {
             object next = null;
@@ -1494,12 +1514,22 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             catch (Exception e) { failure = e; }
             if (failure != null)
             {
-                Finish("FAIL " + failure);
+                if (passiveClient)
+                {
+                    FinishPassiveClient("failure", "FAIL " + failure);
+                    Application.Quit();
+                }
+                else Finish("FAIL " + failure);
                 yield break;
             }
             yield return next;
         }
-        Finish("PASS real play");
+        if (passiveClient)
+        {
+            FinishPassiveClient(passiveStopRequested ? "stop-request" : "duration");
+            Application.Quit();
+        }
+        else Finish("PASS real play");
     }
     private void Finish(string result)
     {

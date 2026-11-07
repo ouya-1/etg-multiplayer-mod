@@ -33,7 +33,8 @@
     Product uses the product entry. Probe builds the base RealPlayProbe.dll from the native
     runner's compile declaration, without named Boss fixtures, helper executables or a launch.
     FailureDump, DesktopCapture and EarlyIsolation build the runner's respective support
-    artifacts without executing them.
+    artifacts without executing them. WindowLayout compiles the existing PowerShell
+    TypeDefinition as a private Framework helper library; it never loads that library.
 
 .PARAMETER ProductPath
     Existing private product DLL referenced by Target Probe; never overwritten or deployed.
@@ -46,7 +47,7 @@ param(
     [switch]$RetainCandidate,
     [string]$OutputDirectory,
     [string]$SourceDirectory,
-    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation')][string]$Target = 'Product',
+    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout')][string]$Target = 'Product',
     [string]$ProductPath,
     [int]$CompileTimeoutSeconds = 600
 )
@@ -69,6 +70,7 @@ $outputName = switch ($Target) {
     'FailureDump' { 'ProbeFailureDump.exe' }
     'DesktopCapture' { 'ProbeDesktopCapture.exe' }
     'EarlyIsolation' { 'ProbeEarlyIsolation.dll' }
+    'WindowLayout' { 'ProbeWindowNative.dll' }
 }
 $privateOut = Join-Path $fixture $outputName
 $roots = [ordered]@{
@@ -259,6 +261,9 @@ function Get-EntryRules([string]$entryPath) {
 $probeSourceNames = @()
 $guardText = $null
 $guardPath = Join-Path $compileDir 'TestDesktopGuard.cs'
+$windowSourceText = $null
+$windowSourcePath = Join-Path $compileDir 'ProbeWindowNative.cs'
+$windowSourceWritten = $false
 if ($Target -ne 'Product') {
     if ($Target -eq 'Probe') { $ProductPath = [IO.Path]::GetFullPath($ProductPath) }
     $outputArgument = switch ($Target) {
@@ -266,6 +271,7 @@ if ($Target -ne 'Product') {
         'FailureDump' { '"-out:$dumpTool"' }
         'DesktopCapture' { '"-out:$captureTool"' }
         'EarlyIsolation' { '"-out:$isolationPatcher"' }
+        'WindowLayout' { '"-out:$dumpTool"' }
     }
     $tokens = $null; $parseErrors = $null
     $probeAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
@@ -323,6 +329,23 @@ if ($Target -ne 'Product') {
         invocation = $probeCommand.Extent.Text
     }
     $resolvedBy = 'PowerShell AST: native runner compile declaration for ' + $Target + '; Probe uses its preceding $refs assignments'
+    if ($Target -eq 'WindowLayout') {
+        $roots.entry = Join-Path $project 'tests\ProbeWindowLayout.ps1'
+        $windowAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) { throw ('WINDOW_LAYOUT_PARSE_ERROR: ' + $parseErrors[0].Message) }
+        $definitions = @($windowAst.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-Type' -and
+            @($node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'TypeDefinition' }).Count -gt 0
+        }, $true))
+        if ($definitions.Count -ne 1) { throw 'WINDOW_LAYOUT_DEFINITION_NOT_UNIQUE' }
+        $windowSourceText = $definitions[0].CommandElements[2].Value
+        $probeSourceNames = @()
+        $commandLineFlags = @('-noconfig')
+        $rules.flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library')
+        $rules.referenceKeys = @('framework:mscorlib.dll', 'framework:System.dll')
+        $rules.invocation = $definitions[0].Extent.Text
+        $resolvedBy = 'PowerShell AST: WindowLayout TypeDefinition source; Framework compiler from native FailureDump declaration, explicit library flags/references; not Roslyn Add-Type flag parity'
+    }
 } else {
     $commandLineFlags = @('-noconfig')
     $rules = Get-EntryRules $roots.entry
@@ -355,6 +378,7 @@ try {
     if ($Target -ne 'Product') {
         $sourceFiles = @($probeSourceNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $roots.src $_)).FullName })
         if ($Target -eq 'Probe') { $sourceFiles += $guardPath }
+        if ($Target -eq 'WindowLayout') { $sourceFiles = @($windowSourcePath) }
     } else {
         $sourceFiles = @(Get-ChildItem -LiteralPath $roots.src -Filter '*.cs' -File | Sort-Object Name | ForEach-Object FullName)
     }
@@ -385,6 +409,10 @@ try {
         $state.stage = 'compile'
         New-Item -ItemType Directory -Path $compileDir | Out-Null
         if ($Target -eq 'Probe') { [IO.File]::WriteAllText($guardPath, $guardText, [Text.UTF8Encoding]::new($false)) }
+        if ($Target -eq 'WindowLayout') {
+            [IO.File]::WriteAllText($windowSourcePath, $windowSourceText, [Text.UTF8Encoding]::new($false))
+            $windowSourceWritten = $true
+        }
         $response = Join-Path $compileDir 'product-compile.rsp'
         $compileArgs = @($rules.flags) + @($rules.out.Replace('$out', $privateOut))
         foreach ($file in $sourceFiles) { $compileArgs += $file }
@@ -502,7 +530,8 @@ $report = [ordered]@{
     target = $Target
     baseline = [ordered]@{ toolHead = (& git -C $project rev-parse HEAD); sourceHead = (& git -C $roots.src rev-parse HEAD) }
     inputs = [ordered]@{ sourceDirectory = $roots.src; sources = $sourceFiles.Count; resources = $resources.Count; references = $references.Count
-        productPath = $ProductPath; probeSources = $(if ($Target -ne 'Product') { @($sourceFiles | ForEach-Object { [IO.Path]::GetFileName($_) }) } else { @() }) }
+        productPath = $ProductPath; probeSources = $(if ($Target -ne 'Product') { @($sourceFiles | ForEach-Object { [IO.Path]::GetFileName($_) }) } else { @() })
+        extractedSource = $(if ($Target -eq 'WindowLayout') { [ordered]@{ origin = $roots.entry; kind = 'PowerShell TypeDefinition AST'; parsed = $true; scratchWritten = $windowSourceWritten } } else { $null }) }
     authority = [ordered]@{
         entry = $roots.entry
         resolvedBy = $resolvedBy

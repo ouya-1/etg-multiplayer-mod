@@ -1,5 +1,60 @@
 # #695 当前构建客机卡顿诊断
 
+## 最新接续：单进程被动记录（启动窗已闭合，非客机对局）
+
+本轮基线自有 `5982008b`，fetch后main为 `35f8c27c` / 协议155，仅较此前main更新其他票文档，产品源码未变。自有分支/开放PR698继续，不合并、不推main、不部署、不关闭#695。本段为当前结果；下面各轮失败与当时未实机的事实保留，不倒改。
+
+### 入口与不操控边界
+
+- `tests/run_real_play_probe.ps1`新增 `-PassiveClient -PassiveSeconds 5..1770`，不放宽普通 `RoleCount=2..4`。固定只启动B、端口18178、正常B槽位；不带autohost、connect、选角、关卡或场景驱动。只接受现有授权/存档豁免、私有ProductPath、预编译bundle、独占输出等记录参数，普通启动/完成口径保留。
+- `tests/RealPlayPassiveClient.cs`只安装现有保存/平台准备及可选恢复trace，逐Late帧表、真实IsClient、心跳和一次启动截图。Awake绕过desktop guard、跳intro、帧率/vsync改写、房间镜头及所有fixture安装；Late绕过血量/弹幕/场景驱动，Start复用原迭代/异常包装但只跑被动协程。没有修改src、保存节拍、特效、弹幕或同步频率。
+- ready仅表示记录器与**产品自己已放置窗口**，不是主菜单、选角、已连接或接包。`menuReady`独立实际读取，完成为 `RECORDED passive-client`，`productAcceptance=false`。`passive-stop.txt`可请求当前记录器停止；计时/该请求/正常退出均写关闭状态，异常仍FAIL，强制终结仍缺closed、不补造。
+- 帧表采样复用 `RecordFrameTiming`，恢复Late点仍在既有帧表之后；关闭先drain trace/关闭writer，再写结果。保持产品clock、不加probe overlay，不强制fps/vsync，启动与关闭记录实际值。默认恢复trace关闭；本轮诊断窗显式 `ETGM_RECOVERY_TRACE=1`，不是无观察器性能基线。
+- 窗口布局既有 `Add-Type -TypeDefinition`会在runner隐式编译，不符合本会话唯一编译入口。本轮builder新增 `WindowLayout`：从该实际AST抽源，按显式Framework DLL规则在TEMP编译；不宣称与Roslyn flags等价。runner只在passive以 `Add-Type -Path`加载已验证的第五DLL，直接引用bundle无需复制给游戏；Direct/预编译单端不执行源编译，普通路径保留。PlanOnly的派生源明确parsed/scratchWritten=false，不声称scratch已经存在。
+- 存档仍沿既有参数：正式Slot目录只读枚举、B默认只复制options种子；测试保存/配置/恢复目录在本轮runtime。SaveProtectionWaived跳过正式全量备份/隔离验收，**不是已经证明隔离或完全没有读正式目录**。未手工写正式存档、游戏资源/配置/插件，不操作他人进程。
+
+### 本轮验证与真实失败
+
+最终24项实际AST参数/roles/network/completion分支、20项C#源码契约检查通过；9项预编译输入/复制分支含第五DLL存在/缺失，23项builder静态＋10项PlanOnly/入参控制，17＋9个Python用例通过。所有新编译仅经指定入口：Probe **140源/19引用/0资源，exit0、0错误/160警告**；WindowLayout **1个抽取源/2显式Framework引用，exit0、0错误/0警告**。默认Product回归397源/18引用/63PNG，exit0、0错误/73警告。编译scratch和回归DLL已由入口清理。
+
+三个新独占窗口各自只运行一名B；每窗前确认无其他EtG，结束只终结/回收本轮拥有者，不复跑或洗绿旧失败：
+
+|窗口|实际结果|发现/结论|
+|---|---|---|
+|`build/issue695-passive-smoke-20261107-r10-84ae775d`|FAIL；8974行已flush帧表、六方法trace installed；无ready/done/closed|不替用户按键时主菜单未就绪；旧菜单ready门在runner60s超时，随后仅本owned B/capture终结|
+|`build/issue695-passive-smoke-20261107-r11-84ae775d`|FAIL；ready已发但窗口证据null、帧表0行、无closed|ready早于产品窗口放置，原健康检查真实拒绝；改ready顺序，不放宽窗口判据|
+|`build/issue695-passive-smoke-20261107-r12-84ae775d`|RECORDED，runner exit0，15秒记录合同；4221帧、4222span|真实clientFrames=0/nonClientFrames=4221；trace closed、所有dropped/offThread/activeSpan=0，窗口fits/960x540、截图实文件、拥有者终结无failure|
+
+r12截图经本轮人工查看为**启动黑屏＋产品时间/155版本标记**，menuReady=false；不是主菜单画面，更不是正常对局。实际targetFrameRate=-1、vSync=1、runInBackground=true；这些是产品/环境事实，探针未覆盖。保存验收/完整隔离保持未验。
+
+同一r12数据显式frame2..4222，剔任一loading、跳120帧、取3000；仅用于验证复算链：
+
+|实际状态|取样|mean/p50/p95/p99/max ms|>50/>100|gc0/1/2|判定|
+|---|---|---|---|---|---|
+|nonclient启动黑屏|3000/3000|3.5948811 / 3.1672 / 6.3478 / 7.8044 / 44.8893|0/0|1/1/1|OBSERVED，**ENV/量具烟测数字，不是主机改前基线**|
+|要求client的同份数据|0/3000，4221帧全被角色过滤|缺证|不作零卡顿解释|不作实际client计数|UNCOVERED(insufficient-frames=0/3000)|
+
+所选nonclient的TickClientRecovery只有3000次入口/no-op，其余Persist/Capture/Encode/Write/Pack均0次；不能说已经测试恢复保存。只是首次得到本候选真实Harmony安装、帧标记/方法记录与关闭的有限证据。完整Update/Late/render堆账、外部同版本真实客机负载、观察成本A/B、长帧归因、单点修复和可见行为复测均仍缺。
+
+独立审查确认原单角色不能冒充客机，要求把被动协程失败纳入原Start包装，已落实。最初“单窗口必拒/尺寸冲突”“第五DLL必须复制”“B默认复制全部正式Slot”的静态判断经实际源/运行反驳撤回，不能列为已修产品缺陷。新r10/r11实际失败独立保留，与这些误判不同。
+
+后续合法真人记录命令（不自动连接，不在他人游戏运行时执行，未提供外部主机时只得nonclient）：
+
+```powershell
+$env:ETGM_RECOVERY_TRACE = '1'
+& .\tests\run_real_play_probe.ps1 -PassiveClient -PassiveSeconds 300 -TimeoutSeconds 360 -LaunchGame -UserAuthorizedLive -SaveProtectionWaived -ProductPath $privateProduct -PrecompiledProbeDirectory $privateBundle -OutputDirectory $freshOwnedBuild -GameDirectory $gameRoot
+```
+
+`$privateBundle`活跃输入为 `%TEMP%/etgm695-passive-bundle-20261107-r12-84ae775d`，含本轮Probe/WindowLayout与前三helper；产品引用沿本轮既有私有155 DLL。实际场景frame范围需真人记录后明确，不能靠role B命名推导IsClient。原始本轮TSV/截图只保本地，不提交Git；轻量证据见 `issue695-passive-recording-20261107.json`。本轮未用WINDOW，N/T不适用。
+
+### 本轮清理实况
+
+私有入口已清各次compile scratch和回归产品DLL。本轮结束拟清r10/r11/r12运行inputs、BepInEx/测试save和helper副本、重复启动截图、被替代r7/r10/r11二进制及新复制控制产物，保r12活跃bundle、私有产品输入和最小帧/span/截图/失败状态。只读盘点/独立依赖核验确认r12运行不依赖r10/r11二进制；拷贝result中的r4/r10 retained路径是历史来源回指，不是消费路径，未来退休可失去重放性但不改原result/FAIL。
+
+实际清理命令**在进程创建前被执行策略拒绝**，命令内核验/删除均未执行，不能记成“已清理/全部安全门已跑”。没有重试或换工具；全部拟删对象暂留并记 `BLOCKED(cleanup-policy)`，不是追加证据。此前被拒路径、local、正式文件及他人目录不碰；自有worktree也因旧拒绝和未完成诊断保留，不重试移除。
+
+**当前进度：已勾 1/4（本轮 +0）**。M3仅保留此前“工具缺口明确”分支，M1/M2/M4未勾；用户原始卡顿诊断/修复目标未完成。
+
 ## 当前候选：恢复保存同帧量具（基础probe私有编译通过）
 
 2026-11-07续轮，main仍 `fb92a9be` / 协议155，自有 `fix/695-client-stutter` 已交付基础入口 `80562ad2` 并继续补运行入口的预编译输入。完整基础probe、三辅助产物与默认产品回归均编译通过。未改产品行为、未启动游戏，不把151数字当155改前基线，也不把编译通过当修复完成。

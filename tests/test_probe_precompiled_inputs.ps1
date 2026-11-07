@@ -33,6 +33,7 @@ $preflightCode = [scriptblock]::Create($preflight.Extent.Text)
 $compileOnly = $false
 $BossPresentationFixtureSource = ''
 $ScreenshotCapture = 'unity'
+$PassiveClient = $false
 $PrecompiledProbeDirectory = [IO.Path]::GetFullPath($BundleDirectory)
 . $preflightCode
 $bundle = $PrecompiledProbeDirectory
@@ -64,10 +65,28 @@ foreach ($case in $negativeCases) {
 }
 $PrecompiledProbeDirectory = ''
 . $preflightCode
+$caseCount = 7
+if (Test-Path -LiteralPath (Join-Path $bundle 'WindowLayout\ProbeWindowNative.dll') -PathType Leaf) {
+    $PassiveClient = $true
+    $CompileOnly = $false
+    $BossPresentationFixtureSource = ''
+    $ScreenshotCapture = 'desktop'
+    $PrecompiledProbeDirectory = $bundle
+    . $preflightCode
+    $windowInputBranch = $preflight.Find({ param($node)
+        $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $node.Clauses[0].Item1.Extent.Text.Contains('$PassiveClient') -and $node.Extent.Text.Contains('WindowLayout\ProbeWindowNative.dll')
+    }, $true)
+    $PrecompiledProbeDirectory = $run
+    $failure = ''
+    try { . ([scriptblock]::Create($windowInputBranch.Extent.Text)) } catch { $failure = $_.Exception.Message }
+    if (-not $failure.Contains('PRECOMPILED_PROBE_INPUT_MISSING: WindowLayout\ProbeWindowNative.dll')) { throw 'Passive window input refusal missing' }
+    $caseCount += 2
+}
 $summary = [ordered]@{
-    ok = $true; cases = 7; copiedArtifacts = $expectedFiles
+    ok = $true; cases = $caseCount; copiedArtifacts = $expectedFiles
     compilerInvoked = $false; helperExecuted = $false; runnerExecuted = $false; gameLaunched = $false
     scope = 'Real runner AST preflight and precompiled-copy branch only; no runtime/save preparation or launch'
 }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8NoBOM
-Write-Output ('PASS precompiled-input cases=7; no compiler, helper or game execution; result=' + (Join-Path $output 'result.json'))
+Write-Output ('PASS precompiled-input cases=' + $caseCount + '; no compiler, helper or game execution; result=' + (Join-Path $output 'result.json'))
