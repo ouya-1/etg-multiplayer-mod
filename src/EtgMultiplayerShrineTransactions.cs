@@ -56,6 +56,7 @@ namespace EtgMultiplayer
             public ShrineTransactionKey key;
             public ShrineLease lease;
             public byte flags;
+            public ShrineVerdict verdict;
             public Component shrine;
             public bool targetBound, stateAttempted, stateDone, stateFailed;
             public ShrineReplayEntry stateReplay, outcomeReplay;
@@ -746,7 +747,7 @@ namespace EtgMultiplayer
             if (!acceptedShrineStates.TryGetValue(key, out accepted))
             {
                 if (acceptedShrineStates.Count >= ShrineUseLedger.MaxVerdicts) return;
-                accepted = NewShrineAcceptedState(key, decision.stateFlags, lease);
+                accepted = NewShrineAcceptedState(key, decision.stateFlags, lease, decision.verdict);
                 acceptedShrineStates.Add(key, accepted);
             }
             if (accepted.flags != decision.stateFlags) return;
@@ -787,7 +788,7 @@ namespace EtgMultiplayer
                 : acceptedShrineStates.TryGetValue(key, out accepted);
         }
 
-        private ShrineAcceptedState NewShrineAcceptedState(ShrineTransactionKey key, byte flags, ShrineLease lease)
+        private ShrineAcceptedState NewShrineAcceptedState(ShrineTransactionKey key, byte flags, ShrineLease lease, ShrineVerdict verdict)
         {
             Component shrine = null;
             PendingShrineInteraction pending;
@@ -798,7 +799,7 @@ namespace EtgMultiplayer
             else if (shrineTransactions.TryGetValue(key, out transaction)) shrine = transaction.shrine;
             else shrine = FindShrine(key.shrineId);
             ShrineAcceptedState accepted = new ShrineAcceptedState { key = key, flags = flags, shrine = shrine,
-                lease = lease, targetBound = !ReferenceEquals(shrine, null) };
+                lease = lease, verdict = verdict, targetBound = !ReferenceEquals(shrine, null) };
             retainedShrineReplayStates.Add(accepted);
             return accepted;
         }
@@ -872,21 +873,22 @@ namespace EtgMultiplayer
                     accepted.stateAttempted = entry.attempted = true;
                     accepted.stateDone = previous.stateDone;
                     accepted.stateFailed = !accepted.stateDone;
-                    return accepted.stateDone;
                 }
-                appliedSpentShrineStates.Add(entry.shrineId, accepted);
+                else appliedSpentShrineStates.Add(entry.shrineId, accepted);
             }
-            accepted.stateAttempted = entry.attempted = true;
-            accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine, entry.lease);
-            accepted.stateFailed = !accepted.stateDone;
+            if (!accepted.stateAttempted)
+            {
+                accepted.stateAttempted = entry.attempted = true;
+                accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine, entry.lease);
+                accepted.stateFailed = !accepted.stateDone;
+            }
             if (accepted.stateDone && (entry.stateFlags & ShrineRules.StateFlagSpent) != 0)
             {
                 AdvancedShrineController advanced = accepted.shrine as AdvancedShrineController;
-                if (advanced != null && advanced.IsGlassShrine && advanced.ShattersOnUse
-                    && advanced.ShatterSpriteDisable.renderer.enabled)
+                if (advanced != null && advanced.IsGlassShrine && advanced.ShattersOnUse)
                 {
                     advanced.ShatterSpriteDisable.renderer.enabled = false;
-                    if (entry.key.txn != ShrineRepeatTxn)
+                    if (accepted.verdict == ShrineVerdict.Granted && !advanced.ShatterSystem.activeSelf)
                     {
                         advanced.ShatterSystem.SetActive(true);
                         advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();
