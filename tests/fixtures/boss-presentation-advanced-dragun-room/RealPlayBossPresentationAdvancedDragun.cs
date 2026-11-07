@@ -8,6 +8,7 @@
 using System;
 using System.Collections;
 using System.Globalization;
+using HarmonyLib;
 using Dungeonator;
 using UnityEngine;
 
@@ -95,6 +96,19 @@ public sealed partial class RealPlayProbe
     private uint AdvBaby613Instance, AdvBaby613Sequence;
     private bool AdvBaby613AbsentLogged, AdvBaby613RootAlive;
     private GameObject AdvBaby613LastRoot;
+    private static RealPlayProbe AdvBaby613Probe;
+    private bool AdvBaby613HooksBound;
+    private int AdvBaby613PrefixCalls, AdvBaby613PostfixCalls, AdvBaby613Conversions;
+    private int AdvBaby613OwnerSamples, AdvBaby613OwnerTick, AdvBaby613OwnerFrame;
+
+    private struct AdvBaby613Call
+    {
+        public int call, babyId, itemId, pickupId, passiveCount;
+        public uint key;
+        public bool wasEnemy;
+        public PlayerOrbital orbital;
+        public PlayerController owner;
+    }
 
     private static void RegisterBossFixtureObserver()
     {
@@ -119,7 +133,17 @@ public sealed partial class RealPlayProbe
         // #93：观察协程的 while 循环要等 observationSeconds 到期才调 SummarizeAdvancedDragun()，
         // 但进程会在 postKillHold 之后 teardown；两者赛跑时摘要会一行不出（本票踩过两次）。
         // 挂 finalize 钩子，保证 teardown 时摘要必定产出。
-        delegate(RealPlayProbe probe) { probe.SummarizeAdvancedDragun(); });
+        delegate(RealPlayProbe probe) {
+            probe.SummarizeAdvancedDragun();
+            // 此行只在 teardown 发，不能沿用可能在300秒先发过的N1摘要。
+            if (probe.AdvBaby613Observe)
+                probe.BossFixtureLogBoth("BABY613-CALLS-END tick=" + Environment.TickCount + " frame=" + Time.frameCount
+                    + " role=" + probe.role + " bound=" + (probe.AdvBaby613HooksBound ? 1 : 0)
+                    + " prefixCalls=" + probe.AdvBaby613PrefixCalls + " postfixCalls=" + probe.AdvBaby613PostfixCalls
+                    + " conversions=" + probe.AdvBaby613Conversions + " ownerSamples=" + probe.AdvBaby613OwnerSamples
+                    + " ownerLastTick=" + probe.AdvBaby613OwnerTick + " ownerLastFrame=" + probe.AdvBaby613OwnerFrame
+                    + " lastOwners=[" + probe.AdvBaby613OwnersLast + "]");
+        });
     }
 
     private IEnumerator ObserveAdvancedDragunPresentation(RoomHandler room)
@@ -133,6 +157,27 @@ public sealed partial class RealPlayProbe
         // （`decompiled/DraGunController.cs:249-261`、`:407-415`）。场上有幼龙才可能换体，
         // 没有则换体永不发生、高级体的一切表现无从判定。本观察在 gather/入场之前启动
         // （`tests/RealPlayBossPresentationFixture.cs`），所以在这里交付幼龙来得及。
+        if (AdvBaby613Observe)
+        {
+            AdvBaby613Probe = this;
+            string owner = "com.local.etg.realplay.baby613";
+            Harmony observation = new Harmony(owner);
+            System.Reflection.MethodInfo method = AccessTools.Method(typeof(BabyDragunController), "BecomeEnemy",
+                new Type[] { typeof(DraGunController) });
+            observation.Patch(method,
+                prefix: new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), "AdvBaby613BecomePrefix")) { priority = Priority.First },
+                postfix: new HarmonyMethod(AccessTools.Method(typeof(RealPlayProbe), "AdvBaby613BecomePostfix")) { priority = Priority.Last });
+            Patches patches = Harmony.GetPatchInfo(method);
+            int prefixes = 0, postfixes = 0;
+            foreach (Patch patch in patches.Prefixes)
+                if (patch.owner == owner && patch.PatchMethod.Name == "AdvBaby613BecomePrefix") prefixes++;
+            foreach (Patch patch in patches.Postfixes)
+                if (patch.owner == owner && patch.PatchMethod.Name == "AdvBaby613BecomePostfix") postfixes++;
+            AdvBaby613HooksBound = prefixes == 1 && postfixes == 1;
+            BossFixtureLogBoth("BABY613-CALLS-INSTALL tick=" + Environment.TickCount + " frame=" + Time.frameCount
+                + " role=" + role + " method=" + method.DeclaringType.FullName + "." + method.Name
+                + " prefixes=" + prefixes + " postfixes=" + postfixes);
+        }
         // 默认只交付给 A；#613 可指定另一端真实领取，不能两端各造一具。
         if (role == AdvBaby613GrantRole) AdvGrantBabyDragun(room);
         float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
@@ -146,6 +191,70 @@ public sealed partial class RealPlayProbe
         }
         SampleAdvancedDragun(room, "final");
         SummarizeAdvancedDragun();
+    }
+
+    private static void AdvBaby613BecomePrefix(BabyDragunController __instance, DraGunController __0,
+        out AdvBaby613Call __state)
+    {
+        RealPlayProbe probe = AdvBaby613Probe;
+        __state = new AdvBaby613Call();
+        __state.call = ++probe.AdvBaby613PrefixCalls;
+        __state.babyId = __instance.GetInstanceID();
+        __state.wasEnemy = __instance.IsEnemy;
+        __state.orbital = __instance.GetComponent<PlayerOrbital>();
+        __state.owner = __state.orbital == null ? null : __state.orbital.Owner;
+        __state.itemId = -1;
+        __state.pickupId = __state.orbital == null || __state.orbital.SourceItem == null
+            ? -1 : __state.orbital.SourceItem.PickupObjectId;
+        __state.passiveCount = -1;
+        if (__state.orbital != null)
+            foreach (object entry in probe.Field<System.Collections.IEnumerable>("companionLocalLive"))
+            {
+                if (Member<UnityEngine.Object>(entry, "target") != __state.orbital) continue;
+                __state.key = Member<uint>(entry, "key");
+                __state.itemId = Member<int>(entry, "itemId");
+                break;
+            }
+        if (__state.owner != null && __state.pickupId >= 0)
+        {
+            __state.passiveCount = 0;
+            foreach (PassiveItem item in __state.owner.passiveItems)
+                if (item.PickupObjectId == __state.pickupId) __state.passiveCount++;
+        }
+        probe.BossFixtureLogBoth("BABY613-CONVERT-PRE tick=" + Environment.TickCount + " frame=" + Time.frameCount
+            + " role=" + probe.role + " call=" + __state.call + " baby=" + __state.babyId
+            + " slot=" + probe.Field<byte>("mySlot") + " key=" + __state.key
+            + " item=" + __state.itemId + " sourcePickup=" + __state.pickupId
+            + " ownerPrimary=" + (__state.owner != null && __state.owner == GameManager.Instance.PrimaryPlayer ? 1 : 0)
+            + " isEnemy=" + (__state.wasEnemy ? 1 : 0) + " orbital=" + (__state.orbital != null ? 1 : 0)
+            + " listed=" + (__state.owner != null && __state.owner.orbitals.Contains(__state.orbital) ? 1 : 0)
+            + " passiveCount=" + __state.passiveCount
+            + " dragun=" + (__0 == null ? 0 : __0.GetInstanceID())
+            + " engaged=" + (__0 == null || __0.aiActor == null ? -1 : (__0.aiActor.HasBeenEngaged ? 1 : 0))
+            + " converted=" + (__0 == null ? -1 : (__0.HasConvertedBaby ? 1 : 0)));
+    }
+
+    private static void AdvBaby613BecomePostfix(BabyDragunController __instance, AdvBaby613Call __state)
+    {
+        RealPlayProbe probe = AdvBaby613Probe;
+        probe.AdvBaby613PostfixCalls++;
+        bool isEnemy = __instance != null && __instance.IsEnemy;
+        if (!__state.wasEnemy && isEnemy) probe.AdvBaby613Conversions++;
+        int passiveCount = -1;
+        if (__state.owner != null && __state.pickupId >= 0)
+        {
+            passiveCount = 0;
+            foreach (PassiveItem item in __state.owner.passiveItems)
+                if (item.PickupObjectId == __state.pickupId) passiveCount++;
+        }
+        probe.BossFixtureLogBoth("BABY613-CONVERT-POST tick=" + Environment.TickCount + " frame=" + Time.frameCount
+            + " role=" + probe.role + " call=" + __state.call + " baby=" + __state.babyId
+            + " key=" + __state.key + " sourcePickup=" + __state.pickupId
+            + " wasEnemy=" + (__state.wasEnemy ? 1 : 0) + " isEnemy=" + (isEnemy ? 1 : 0)
+            + " orbital=" + (__state.orbital != null ? 1 : 0)
+            + " listed=" + (__state.owner != null && __state.owner.orbitals.Contains(__state.orbital) ? 1 : 0)
+            + " passiveBefore=" + __state.passiveCount + " passiveAfter=" + passiveCount
+            + " parent=" + (__instance == null || __instance.Parent == null ? 0 : __instance.Parent.GetInstanceID()));
     }
 
     // #93：幼龙道具（`BabyDragunItem`）的 id。取自真实 prefab 的
@@ -249,7 +358,19 @@ public sealed partial class RealPlayProbe
                             .Append(',').Append(proxyRoot != null && proxyRoot.GetComponent<BabyDragunController>() != null ? 1 : 0)
                             .Append(',').Append(proxyRoot != null && proxyRoot.GetComponent<PlayerOrbital>() != null ? 1 : 0);
                     }
+                AIActor observedBoss = role == "A" ? BossFixtureFindBoss(room) : BossFixtureFindReplicaBoss();
+                DraGunController observedDragun = observedBoss == null ? null : observedBoss.GetComponent<DraGunController>();
+                if (observedDragun == null) owners.Append(" dragun=none");
+                else owners.Append(" dragun=").Append(observedDragun.GetInstanceID())
+                    .Append(',').Append(observedDragun.enabled ? 1 : 0)
+                    .Append(',').Append(observedDragun.gameObject.activeInHierarchy ? 1 : 0)
+                    .Append(',').Append(observedBoss.HasBeenEngaged ? 1 : 0)
+                    .Append(',').Append(observedDragun.HasConvertedBaby ? 1 : 0)
+                    .Append(',').Append(observedDragun.isAdvanced ? 1 : 0);
                 string ownerState = owners.ToString();
+                AdvBaby613OwnerSamples++;
+                AdvBaby613OwnerTick = Environment.TickCount;
+                AdvBaby613OwnerFrame = Time.frameCount;
                 if (ownerState != AdvBaby613OwnersLast)
                 {
                     AdvBaby613OwnersLast = ownerState;
