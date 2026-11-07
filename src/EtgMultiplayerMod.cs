@@ -6480,7 +6480,7 @@ namespace EtgMultiplayer
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
             else if (type == BabyDragunWire.Message) { if (IsClient) HandleBabyDragun(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
-            else if (type == PastSceneWire.Message || type == PastSceneWire.ControlMessage) { if (IsClient) HandlePastScene(data); }
+            else if (type == PastSceneWire.Message || type == PastSceneWire.MsgPastSceneControl) { if (IsClient) HandlePastScene(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
             else if (type == BossActorVisualWire.Message) { if (IsClient) HandleBossActorVisual(data); }
             else if (type == LichCosmicWire.Message) { if (IsClient) HandleLichCosmic(data); }
@@ -6716,7 +6716,7 @@ namespace EtgMultiplayer
                 case BossDeathViewWire.MsgBossDeathView:
                     return BossDeathViewWire.Valid(data, ProtocolRevision);
                 case PastSceneWire.Message:
-                case PastSceneWire.ControlMessage:
+                case PastSceneWire.MsgPastSceneControl:
                     return PastSceneWire.ValidPacket(data, ProtocolRevision);
                 case BossMusicWire.Message:
                     return BossMusicWire.Valid(data, ProtocolRevision);

@@ -51,7 +51,7 @@ public static class PastSceneWireTests
     private static void Run()
     {
         Check(WireProtocol.ScopeOf(PastSceneWire.Message) == WireProtocol.ScopeRun, "scene is run scoped");
-        Check(WireProtocol.ScopeOf(PastSceneWire.ControlMessage) == WireProtocol.ScopeRun, "control is run scoped");
+        Check(WireProtocol.ScopeOf(PastSceneWire.MsgPastSceneControl) == WireProtocol.ScopeRun, "control is run scoped");
         Check(!PastSceneWire.ValidPacket(null, WireProtocol.Revision), "null packet");
         Check(!PastSceneWire.ValidPacket(new byte[27], WireProtocol.Revision), "short packet");
         byte[] kinds = { PastSceneWire.View, PastSceneWire.Label, PastSceneWire.Dialogue, PastSceneWire.Warp,

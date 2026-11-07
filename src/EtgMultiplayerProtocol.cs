@@ -640,8 +640,10 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         private static readonly byte[] RunScopedTypes = new byte[]
         {
-            0xF5,
-            0xFA,
+            // #614/#615/#616/#619-#622: the Gunon Past scene is a different floor from the one the
+            // host is standing on, so both PastScene types are run scoped like 0xCF (boss music).
+            0xF5, // PastSceneWire.Message: Past scene state fragments
+            0xFA, // PastSceneWire.MsgPastSceneControl: Past scene control frames
             0x42, // MsgCoinGrant
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger

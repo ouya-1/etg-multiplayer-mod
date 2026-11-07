@@ -8,7 +8,7 @@ namespace EtgMultiplayer
     public static class PastSceneWire
     {
         public const byte Message = 0xF5;
-        public const byte ControlMessage = 0xFA;
+        public const byte MsgPastSceneControl = 0xFA;
         public const int HeaderSize = 28;
         public const int MaxFrameBytes = 512 * 1024;
         public const byte View = 1;
@@ -122,7 +122,7 @@ namespace EtgMultiplayer
                 int length = Math.Min(capacity, body.Length - offset);
                 byte[] packet = new byte[HeaderSize + length];
                 Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
-                packet[4] = IsControl(frame.Kind) ? ControlMessage : Message;
+                packet[4] = IsControl(frame.Kind) ? MsgPastSceneControl : Message;
                 packet[5] = frame.Kind;
                 packet[7] = revision;
                 Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, packet, 8, 4);
@@ -140,8 +140,8 @@ namespace EtgMultiplayer
         public static bool ValidPacket(byte[] packet, byte revision)
         {
             if (packet == null || packet.Length <= HeaderSize || packet.Length > WireProtocol.MaxInnerPayload
-                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || (packet[4] != Message && packet[4] != ControlMessage)
-                || packet[5] < View || packet[5] > Player || packet[4] != (IsControl(packet[5]) ? ControlMessage : Message)
+                || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic || (packet[4] != Message && packet[4] != MsgPastSceneControl)
+                || packet[5] < View || packet[5] > Player || packet[4] != (IsControl(packet[5]) ? MsgPastSceneControl : Message)
                 || packet[6] != 0 || packet[7] != revision
                 || BitConverter.ToUInt32(packet, 8) == 0 || packet[22] != 0 || packet[23] != 0) return false;
             int length = BitConverter.ToInt32(packet, 24);
