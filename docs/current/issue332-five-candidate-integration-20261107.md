@@ -28,6 +28,20 @@ B 端 `B/realplay.log:259` 真实授予 735，L267 `local=1,735,735,0,1,0,20`、
 
 本轮未勾任何新验收子项：#613 仍 2/3、#332 仍 8/33（均 +0）；Mimic、离房换层、四人与真实 Steam 未验。
 
+### 换层/会话结束的接续修复（`8d30e12f`）
+
+g 窗交付后静态读该轴发现一个真实缺陷，不是理论担忧：提升完成到原生 `DraGunController` 下一次轮询（最长 1 秒）之间，`TickCompanions`（`EtgMultiplayerMod.cs:1817`，早于 `TickBabyDragun` 的 `:1818`）在换层或会话关闭时会走 `ClearCompanionProxies`；而"已提升归 Boss 生命周期"的判据让 `DestroyCompanionProxy` 放过了它，结果留下一具 `m_owner` 仍指向借用玩家、又不在 `babyDragunHost` 也不在同伴表里的原生幼龙，换层后它会去重排新玩家的 `orbitals`。
+
+修法是就地最小改动：`ClearCompanionProxies`（只在换层与会话关闭两处被调用）在走原销毁路径前，对 `babyAnimations != null` 的表项先调 `RetirePromotedBabyDragun`——归还借用的 owner、销毁本体、清 `proxy.go`，因此表项层不会再二次销毁。转换成功的那一具此时已通过 `RetireBabyDragunProxy` 退出同伴表，不在遍历范围内，既有"归 Boss 生命周期"语义不受影响。
+
+离线（独立 checker 在 `8d30e12f` 上执行）：Wire 33 / Capture **52**（新增换层清表、借用 owner 归还、会话关闭清表判据）/ 同伴核心 119 全通过，416 源全量编译 exit0。
+
+独立静态核验 R1–R4 全部 confirmed（`ClearCompanionProxies` 只有换层与会话关闭两个产品调用点；已交接的实例在设 `babyDragunHost` 之前就已退出同伴表，故不会被误删；`proxy.go=null` 阻止二次销毁；桩与真实判据一致）。它另外指出三条 `DestroyCompanionProxy` 调用点——持有端 ENDS、key 被复用成别的身份——同样会"只退表不销毁"而留下孤儿；`TickCompanionProxies` 里三处 "presentation suspended" 经复核被 `babyAnimations != null` 的 `continue` 挡住，不可达。
+
+随后 `b239a858` 补齐这两条真实路径：`HandleCompanionEnds` 与 `ApplyCompanionRecord` 的 key 复用分支都先调 `RetirePromotedBabyDragun` 再走原销毁。Capture 从 52 增到 **56**（新增 ENDS 拆体/归还 owner、key 复用拆体判据），Wire 33 / 同伴核心 119 / 416 源编译仍全过。
+
+**这两个修复都未跑原生换层窗**：换层与 ENDS 的真实时序、以及 `m_owner=null` 后 `CompanionOrbitalDestroyPrefix` 跳过原生 `OnDestroy` 的既有副本语义，仍属未验证。不因离线通过就勾"离房换层"。
+
 预登记 N=2/T=100ms，**本窗未使用 WINDOW、未做 same-tick 验收**：判据是调用是否发生与来源身份/副作用，属时间不敏感项，且两端在 seq 972 上数值对齐，但未据窗口提交任何勾选。两端最小截图（A_0600 / B_0606）已实际查看，是真实战斗画面，不作同刻像素等价判定。输出 `R5=build/baby613-handoff-20261107g`；命令 `P -NoProfile -File R5/tools/run-handoff-window.ps1 -Mode Native`，工具 600000ms / runner 540s，原始控制台 `R5/native-console.log`（有 JSON 深度截断警告，进程终态以完整 `process-finalization.json` 为准）。
 
 [本窗轻量证据](evidence-baby613-20261107/host-handoff-g.json)；[上一窗真实零调用](evidence-baby613-20261107/remote-calls-f.json)；[e窗有限基线](evidence-baby613-20261107/remote-baseline-e.json)。
