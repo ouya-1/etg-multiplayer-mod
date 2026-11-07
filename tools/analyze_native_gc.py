@@ -83,6 +83,26 @@ def analyze_role(source, role):
                 current["endThread"] = event["thread"]
                 current["activeAtEnd"] = scope_names(event)
                 current["collectorMs"] = milliseconds(event["ticks"] - current["startTicks"])
+                phase_events = [item for item in current["events"] if item["kind"] <= 5]
+                phase_missing = []
+                if [item["kind"] for item in phase_events] != list(range(6)):
+                    phase_missing.append("collector-phase-boundaries")
+                if len({item["thread"] for item in phase_events}) != 1:
+                    phase_missing.append("collector-phase-thread")
+                if len({item["generation"] for item in phase_events}) != 1:
+                    phase_missing.append("collector-phase-generation")
+                current["collectorPhaseTiming"] = {"status": "UNCOVERED(" + ",".join(phase_missing) + ")"
+                    if phase_missing else "OBSERVED", "phaseMs": None, "markFraction": None,
+                    "segmentTickSum": None, "collectorTickDelta": event["ticks"] - current["startTicks"]}
+                if not phase_missing:
+                    phase_ticks = [later["ticks"] - earlier["ticks"]
+                                   for earlier, later in zip(phase_events, phase_events[1:])]
+                    timing = current["collectorPhaseTiming"]
+                    timing["phaseMs"] = dict(zip(("preMark", "mark", "markToReclaim", "reclaim", "postReclaim"),
+                                                map(milliseconds, phase_ticks)))
+                    timing["segmentTickSum"] = sum(phase_ticks)
+                    timing["markFraction"] = phase_ticks[1] / timing["collectorTickDelta"] \
+                        if timing["collectorTickDelta"] else None
                 stop = next((item["ticks"] for item in current["events"] if item["kind"] == 6), None)
                 restart = next((item["ticks"] for item in current["events"] if item["kind"] == 9), None)
                 current["stopWorldEnvelopeMs"] = milliseconds(restart - stop) if stop is not None and restart is not None else None
@@ -246,6 +266,8 @@ def analyze_role(source, role):
         "anchorCapacityMin": min(frame["capacityBytes"] for frame in frames),
         "anchorCapacityMax": max(frame["capacityBytes"] for frame in frames),
         "limits": ["Collector START-to-END is a collector envelope, not necessarily an independent main-thread stop-world pause.",
+            "Mark/reclaim timings require complete same-thread/generation event boundaries; missing phases remain uncovered independently of the collector envelope.",
+            "A dominant mark interval does not measure live bytes, allocation origins or fragmentation, and a short reclaim interval does not exclude fragmentation effects on marking.",
             "Stop-world envelope exists only when actual PRE_STOP_WORLD and POST_START_WORLD events are present.",
             "Heap anchors are native net-used endpoints, not allocated bytes or reachable live set.",
             "Active scopes identify the instrumented method executing at the GC callback, not cumulative allocation origins.",

@@ -60,11 +60,11 @@ r49 Bossalive1恒、nativeAI1/0、无死亡/ghost/invalid，state max36/35、非
 
 ## 340–450MB里住了什么
 
-目标UnityPlayer为2017.4.27。真实mono.dll导出表：`GC_dump`、`mono_gc_walk_heap`、`GC_get_free_bytes`无导出；object/class/size和Unity liveness、`mono_unity_capture_memory_snapshot/free`有导出。有native helper/头文件不等于可动态链接内部libgc函数；没有加载另一份libgc冒充当前堆。
+目标UnityPlayer为2017.4.27。真实mono.dll导出表：`GC_dump`、`mono_gc_walk_heap`、`GC_get_free_bytes`无导出；object/class/size和Unity liveness、`mono_unity_capture_memory_snapshot` / `mono_unity_free_captured_memory_snapshot`有导出。有native helper/头文件不等于可动态链接内部libgc函数；没有加载另一份libgc冒充当前堆。
 
 实际DLL的used-size汇编为两个native计数读取相减，heap-size读前者；对应公开Unity源码是`GC_get_heap_size()-GC_get_free_bytes()`。libgc的free接口只返回`GC_large_free_bytes`下界。因此used包括尚未回收对象、保守保留、部分size-class空槽/对齐等，不能叫live；capacity-used不代表全部碎片。r49 A/B GC后collector-free约101.18/89.10MiB（23.68%/21.66%），不能据<50%否掉“大半碎片”。
 
-已采用窗后一次的静态根liveness类直方图而非原始堆dump：native只存对象指针，遍历后清vtable tag、仍停世界时聚合class/逻辑shallow size，然后恢复世界写类名/count/bytes，不输出对象地址或内容。静态sentinel在实际结果恰好1；不是局部根。corlib/specialstatics、栈/native/handle-only根仍缺；typed与used差额只叫unattributed，不能叫碎片/垃圾/泄漏。全heap快照虽可用但会复制heap和元数据并人为停世界，不是一行低扰动直方图，暂未调用。
+已采用窗后一次的静态根liveness类直方图而非原始堆dump：native只存对象指针，遍历后调用runtime `mono_unity_liveness_finalize`，再聚合class/逻辑shallow size，恢复世界后写类名/count/bytes，不输出对象地址或内容。清vtable tag是公开Unity `unity/unity_liveness.c:589`中finalize的实现背景，不是helper手写清标记或精确补丁ABI证明。静态sentinel在实际结果恰好1；不是局部根。corlib/specialstatics、栈/native/handle-only根仍缺；typed与used差额只叫unattributed，不能叫碎片/垃圾/泄漏。全heap快照虽可用但会复制heap和元数据并人为停世界，不是一行低扰动直方图，暂未调用。
 
 r50第一张1048576对象上限实际截断：A丢85953/B88107，各一次runtime内部世界重启，status窗成功不覆盖`UNCOVERED(inventory-truncated,inventory-world-restarted-during-walk)`；约141/142MB是已收录逻辑bytes，不作完整总量。仅按实测约113万对象将helper上限升2097152，另登记r51，原r50不改。r51两次跑前遇其它票owned EtG而未调用runner/目录不存在；后自然空闲且现役锁允许才启动。
 
@@ -81,6 +81,27 @@ r50第一张1048576对象上限实际截断：A丢85953/B88107，各一次runtim
 |System.Collections.Generic.List`1|4.722 / 154730（550变体）|4.776 / 156500（549变体）|
 
 还有tk2d sprite定义、UI数组、房间原型、Mono.Cecil的Instruction/TypeReference等实际保留对象；不是凭类名把对象归给产品或量具。类名合并把泛型实例合计，原类指针行仍分别保留，仅逻辑shallow大小。r51遍历+汇总耗时114.6287/114.7670ms是人为窗后暂停，不进入固定窗p99/GC率；没有用新量具暂停制造卡顿复现。完整类TSV/原始对象计数仅本地，轻量结果见`issue695-native-heap-summary-20261108.json`。
+
+### 本轮离线复核：组成边界与mark/reclaim（r68）
+
+自有基线`20575500`/main`2a1e923e`，产品155不变。重新只读实际`EtG_Data/Mono/EmbedRuntime/mono.dll` PE：x64、806个具名导出；两建议接口和`GC_get_free_bytes`/strong-handle foreach仍无导出。真实used汇编为两计数之差，heap读前者；对应公开Unity `mono/metadata/gc.c:415`的`GetTotalMemory(false)`直接返回used、`boehm-gc.c:172` heap减free、`libgc/misc.c:465`只读large-free。没有加载DLL、调用私有地址、另一libgc或全heap snapshot，头文件不构成运行时可链接证据。
+
+r51原类表按**声明namespace**再聚合：客机无namespace40.175MiB、System34.756、UnityEngine28.577、Mono.Cecil13.946、Dungeonator9.404、泛型容器7.578、Mono.Cecil.Cil4.153，其余3.886；对象/类指针/逻辑bytes与原1136684/3920/149395533B闭合。EtgMultiplayer声明类型仅0.197MiB，**不能读成插件只持有这点内存**：它引用的String/Byte[]/Dictionary/List等按System归类，数组或对象图的retained归属未测。主客Cecil/Cil声明类型合计均18.099MiB，不证明来源只在量具或这些对象可删。used前锚在begin前、后锚在恢复世界后，相等不补造同epoch全GC根/free-list。
+
+更有信息的下一步是复用已有GC事件，而不是再扩方法slot。本轮分析器只加`collectorPhaseTiming`：完整0..5、同thread/generation才报0→1/preMark、1→2/mark、2→3、3→4/reclaim、4→5及整数ticks闭合。旧只有start/end或6/9的collector/STW证据保留，新分段缺/重复/乱序/混thread/gen一律UNCOVERED，不补零、不改native callback。六个本线程已完成窗的两端各一周期，共12周期分段：
+
+|窗|A collector / mark / reclaim ms|B collector / mark / reclaim ms|
+|---|---|---|
+|r51安静|69.0814 / 63.2187 / 4.4865|73.2547 / 67.4969 / 4.4869|
+|r60安静|71.0498 / 64.0399 / 5.6768|69.2986 / 64.2665 / 3.6553|
+|r61Boss|76.2372 / 69.5355 / 4.9577|82.8970 / 75.3586 / 5.6761|
+|r63安静|69.1796 / 63.5587 / 4.1744|73.0728 / 67.6855 / 4.0172|
+|r66安静|76.9097 / 70.4023 / 5.0633|81.7419 / 74.9734 / 5.2672|
+|r67Boss|84.6964 / 78.0710 / 5.0089|79.3057 / 72.2796 / 5.2048|
+
+**OBSERVED(event-intervals)**：12周期mark占90.134–92.739%，preMark1.219–1.796ms、reclaim3.655–5.677ms，其余很小，完整五段ticks闭合。不是每条都78ms，且QPC是回调区间wall，不是CPU样本。当前“慢主要落mark interval”成立，“主要在reclaim interval”读法与数据相反；没有6..9仍非独立STW。**UNCOVERED(live-size/fragmentation-dominance)**：标记要扫描根/对象/指针/页面，不能据mark占比把live规模定为主因，也不能用reclaim小否掉碎片影响扫描与局部性；更不能从174.377MiB差额推出“大半碎片”或“必须改堆策略”。每端每窗仅一GC、观察器/负载/容量不同，不做跨窗GC频率或堆策略因果A/B，不外推151的557MiB长局。
+
+heap合成6、GC分析29（含11新增phase/缺证用例）、ABI/source11、method分析12通过；一次method测试文件名未匹配实际文件，显示0项未计通过，随后正确12项执行。12端原表复算3000帧/collector/原计数和偏差字段不变、phase整数闭合。独立原event复核与静态审查分账：独立初把reclaim也算mark误报98%，已按raw撤回为90–93%；静态初报重复END漏失败也被负例证伪，外层UNCOVERED保留、完整单cycle局部数据不否认，未为误报改parser。本轮实时有他票双开，未启动或控制游戏、不读其日志。只改分析器/测试/轻量摘要，#695仍3/4（本轮+0）、M4未验、未用WINDOW/N/T不适用、PR开放无部署。完整根覆盖可由现役snapshot做低频对象图研究，但它不提供marked-live/allocator free-list，不能承诺一张图能量碎片；本轮不新增该实现。无新run或编译复制；合成测试TEMP由测试自身清理。仅本轮新票面/评论三份TEMP JSON的校验/删除组合命令在CreateProcess前被策略拒绝，内部检查与删除均未执行，BLOCKED保留交付输入、不重试/换工具；旧拒绝对象不碰。
 
 ## 验证、清理与下一步
 

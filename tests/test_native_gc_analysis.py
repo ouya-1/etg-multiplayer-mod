@@ -84,6 +84,120 @@ class NativeGcAnalysisTests(unittest.TestCase):
         result = ANALYSIS.analyze_role(self.source, "B")
         self.assertIsNone(result["gcCycles"][0]["stopWorldEnvelopeMs"])
 
+    def write_collector_phase_events(self, events=None):
+        if events is None:
+            start = 222 * 16000 - 15000
+            events = [[index, start + offset, index, 0, 1]
+                      for index, offset in enumerate((0, 100, 14000, 14050, 14900, 14950))]
+        self.write_table("native-gc-events.tsv", "index ticks kind generation thread".split(), events)
+        self.write_json("native-gc-status.json", {"status": "RECORDED", "clockFrequency": 1000000,
+            "gcEvents": len(events), "gcWritten": len(events), "marks": 3120, "marksWritten": 3120})
+
+    def test_collector_phase_ticks_close_without_inventing_stop_world(self):
+        self.write_collector_phase_events()
+        cycle = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]
+        timing = cycle["collectorPhaseTiming"]
+        self.assertEqual(timing["status"], "OBSERVED")
+        self.assertEqual(timing["phaseMs"], {"preMark": .1, "mark": 13.9, "markToReclaim": .05,
+                                            "reclaim": .85, "postReclaim": .05})
+        self.assertEqual(timing["segmentTickSum"], timing["collectorTickDelta"])
+        self.assertAlmostEqual(sum(timing["phaseMs"].values()), cycle["collectorMs"])
+        self.assertAlmostEqual(timing["markFraction"], 13900 / 14950)
+        self.assertIsNone(cycle["stopWorldEnvelopeMs"])
+
+    def test_legacy_collector_envelope_does_not_invent_phase_timings(self):
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["status"], "OBSERVED")
+        timing = result["gcCycles"][0]["collectorPhaseTiming"]
+        self.assertEqual(timing["status"], "UNCOVERED(collector-phase-boundaries)")
+        self.assertIsNone(timing["phaseMs"])
+        self.assertIsNone(timing["markFraction"])
+
+    def test_missing_or_duplicate_collector_phase_is_not_reported_as_zero(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        for changed in ([item for item in events if item["kind"] != 2], events[:2] + [events[1]] + events[2:]):
+            self.write_collector_phase_events([list(item.values()) for item in changed])
+            timing = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]["collectorPhaseTiming"]
+            self.assertEqual(timing["status"], "UNCOVERED(collector-phase-boundaries)")
+            self.assertIsNone(timing["phaseMs"])
+
+    def test_reordered_collector_phase_remains_uncovered(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        events[1]["kind"], events[2]["kind"] = events[2]["kind"], events[1]["kind"]
+        self.write_collector_phase_events([list(item.values()) for item in events])
+        timing = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]["collectorPhaseTiming"]
+        self.assertEqual(timing["status"], "UNCOVERED(collector-phase-boundaries)")
+        self.assertIsNone(timing["phaseMs"])
+
+    def test_cross_thread_or_generation_phase_has_no_attributed_duration(self):
+        for key, status in (("thread", "collector-phase-thread"), ("generation", "collector-phase-generation")):
+            self.write_collector_phase_events()
+            events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+            events[2][key] = 2
+            self.write_collector_phase_events([list(item.values()) for item in events])
+            timing = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]["collectorPhaseTiming"]
+            self.assertEqual(timing["status"], "UNCOVERED(" + status + ")")
+            self.assertIsNone(timing["phaseMs"])
+
+    def test_zero_width_collector_phase_preserves_integer_closure(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        events[3]["ticks"] = events[2]["ticks"]
+        self.write_collector_phase_events([list(item.values()) for item in events])
+        timing = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]["collectorPhaseTiming"]
+        self.assertEqual(timing["status"], "OBSERVED")
+        self.assertEqual(timing["phaseMs"]["markToReclaim"], 0)
+        self.assertEqual(timing["segmentTickSum"], timing["collectorTickDelta"])
+
+    def test_all_zero_collector_phases_have_no_invented_fraction(self):
+        start = 222 * 16000 - 15000
+        self.write_collector_phase_events([[index, start, index, 0, 1] for index in range(6)])
+        timing = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]["collectorPhaseTiming"]
+        self.assertEqual(timing["status"], "OBSERVED")
+        self.assertEqual(list(timing["phaseMs"].values()), [0] * 5)
+        self.assertIsNone(timing["markFraction"])
+        self.assertEqual(timing["segmentTickSum"], timing["collectorTickDelta"])
+
+    def test_stop_world_and_collector_phases_keep_independent_intervals(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        events += [dict(events[0], index=6, kind=6, ticks=events[0]["ticks"] + 10),
+                   dict(events[-1], index=7, kind=9, ticks=events[-1]["ticks"] - 10)]
+        events.sort(key=lambda item: item["ticks"])
+        self.write_collector_phase_events([list(item.values()) for item in events])
+        cycle = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]
+        self.assertEqual(cycle["collectorPhaseTiming"]["status"], "OBSERVED")
+        self.assertEqual(cycle["stopWorldEnvelopeMs"], 14.93)
+        self.assertEqual(cycle["collectorMs"], 14.95)
+
+    def test_duplicate_end_does_not_make_the_whole_event_stream_observed(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        events.append(dict(events[-1], index=6, ticks=events[-1]["ticks"] + 1))
+        self.write_collector_phase_events([list(item.values()) for item in events])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertIn("collector-start-outside-recording", result["status"])
+        self.assertEqual(result["gcCycles"][0]["collectorPhaseTiming"]["status"], "OBSERVED")
+
+    def test_overlapping_start_preserves_the_whole_stream_failure(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        events.insert(0, dict(events[0], index=6, ticks=events[0]["ticks"] - 1))
+        self.write_collector_phase_events([list(item.values()) for item in events])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertIn("overlapping-collector-start", result["status"])
+        self.assertEqual(result["gcCycles"][0]["collectorPhaseTiming"]["status"], "OBSERVED")
+
+    def test_equal_tick_reordered_phases_keep_input_order_and_stay_uncovered(self):
+        start = 222 * 16000 - 15000
+        self.write_collector_phase_events([[index, start, kind, 0, 1]
+                                          for index, kind in enumerate((0, 2, 1, 3, 4, 5))])
+        timing = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]["collectorPhaseTiming"]
+        self.assertEqual(timing["status"], "UNCOVERED(collector-phase-boundaries)")
+        self.assertIsNone(timing["phaseMs"])
+
     def test_active_nested_scopes_and_thread_are_not_allocation_attribution(self):
         self.write_table("native-gc-events.tsv", "index ticks kind generation thread activeScopes".split(),
                          [[0, 222 * 16000 - 15000, 0, 0, 1, 3], [1, 222 * 16000 - 50, 5, 0, 1, 3]])
