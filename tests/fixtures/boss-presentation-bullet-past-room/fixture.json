@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "testId": "boss-presentation-bullet-past-room",
+  "issue": 622,
+  "bossType": "BossFinalBullet_Agunim",
+  "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7",
+  "bossGuids": [
+    "1ffc5cf829894f0dbb7f7c0ec9785af7",
+    "d60cb515fd584a789f37642c28f0c8d5"
+  ],
+  "targetFloor": 0,
+  "routeKind": "past-scene",
+  "scene": "fs_bullet",
+  "seed": 892748981,
+  "seedScope": "fixed run input only; Past-scene bosses are not selected by a mainline boss seed table",
+  "expectedRoom": {
+    "name": "fs_bullet",
+    "guid": null
+  },
+  "observationSeconds": 600,
+  "mode": "native-past-scene-boss-room",
+  "fixtureHealthMaximum": 100,
+  "damageEnabled": true,
+  "collisionEnabled": true,
+  "driverFiles": [
+    "tests/fixtures/boss-presentation-bullet-past-room/RealPlayBossPresentationBulletPast.cs"
+  ],
+  "route": {
+    "schema": 1,
+    "id": "boss-presentation-bullet-past-room",
+    "kind": "past-scene",
+    "scene": "fs_bullet",
+    "seedBaseline": "not-applicable",
+    "steps": [
+      {
+        "index": 0,
+        "kind": "past-scene",
+        "expect": {
+          "scene": "fs_bullet",
+          "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7"
+        },
+        "allowRoomClears": false
+      },
+      {
+        "index": 1,
+        "kind": "boss-door",
+        "expect": {
+          "scene": "fs_bullet",
+          "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7"
+        },
+        "allowRoomClears": false
+      }
+    ],
+    "bossDoorStep": 1,
+    "gatherRequired": true,
+    "budgetSeconds": 900,
+    "saveAdvance": false,
+    "multiActor": false
+  }
+}

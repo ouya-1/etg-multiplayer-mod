@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "boss-presentation-bullet-past-room",
+  "kind": "past-scene",
+  "scene": "fs_bullet",
+  "seedBaseline": "not-applicable",
+  "steps": [
+    {
+      "index": 0,
+      "kind": "past-scene",
+      "expect": {
+        "scene": "fs_bullet",
+        "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7"
+      },
+      "allowRoomClears": false
+    },
+    {
+      "index": 1,
+      "kind": "boss-door",
+      "expect": {
+        "scene": "fs_bullet",
+        "bossGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7"
+      },
+      "allowRoomClears": false
+    }
+  ],
+  "bossDoorStep": 1,
+  "gatherRequired": true,
+  "budgetSeconds": 900,
+  "saveAdvance": false,
+  "multiActor": false
+}
