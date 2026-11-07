@@ -1,8 +1,8 @@
 # #695 当前构建客机卡顿诊断
 
-## 当前候选：恢复保存同帧量具（追踪类私有编译通过）
+## 当前候选：恢复保存同帧量具（基础probe私有编译通过）
 
-2026-11-07续轮，main仍 `fb92a9be` / 协议155，自有 `fix/695-client-stutter` 从量具提交 `0383e4a9` 继续。用户现已允许临时采用PR417工具做私有编译；本轮完成完整产品与单个追踪类编译，不把151数字当155改前基线，也不把编译通过当修复完成。
+2026-11-07续轮，main仍 `fb92a9be` / 协议155，自有 `fix/695-client-stutter` 从 `d7832449` 继续。用户要求接着补齐私有入口；本轮完整基础probe与默认产品回归均编译通过。未改产品行为、未启动游戏，不把151数字当155改前基线，也不把编译通过当修复完成。
 
 ### 修改与采样合同
 
@@ -33,14 +33,16 @@ python -I -B -X utf8 tests/test_recovery_trace_analysis.py
 
 ### 本轮授权与私有编译
 
-用户回复“允许”后，仅在自有worktree临时采用PR417 `c9be5d38` 的构建工具和相邻测试。两文件只留本地临时修改，不纳入PR698提交，不修改#414、PR417或他人分支。全部编译仍经 `tools/build_review_candidate.ps1`，`build_and_run.ps1` 只作AST输入，未执行；无main推送、合并、部署或游戏启动。
+前轮用户回复“允许”后，仅在自有worktree临时采用PR417 `c9be5d38` 的构建工具和相邻测试，当时两文件未纳入PR698。用户现要求继续补齐完整probe私有入口；本轮在该基础上增加 `-Target Probe -ProductPath <私有产品DLL>`，为使新模式可审查复现，基础工具与本票增量一起进入本票开放候选，不修改#414、PR417或他人分支，也不合并PR417/main。全部编译仍经 `tools/build_review_candidate.ps1`，两个原runner只作AST输入，不执行。
 
-原result的 `baseline.toolHead=0383e4a9` 是工作区HEAD，不是未提交工具内容的版本；`c9be5d38` 记为临时采用的来源依赖，不冒充PR698自身已包含该工具。
+前轮result的 `baseline.toolHead=0383e4a9`、本轮result的 `toolHead=d7832449` 均是运行时工作区HEAD，工具改动当时尚未提交；PR417 `c9be5d38` 是基础依赖，不单独代表Probe扩展。候选以本轮实际提交为准，不将工作区HEAD或计数当字节身份认证。
 
 |实际范围|PlanOnly|真实私有编译|不能代替的证据|
 |---|---|---|---|
 |当前155完整397个src、63PNG、18引用|通过，未调用编译器|exit0，0错误、73警告；EXITED/drained=true|不含tests，不是probe编译或原生验收|
 |仅 `RealPlayRecoveryTrace.cs`、产品18引用/63PNG规则|通过，未调用编译器|exit0，0错误、0警告；EXITED/drained=true|不是完整 `RealPlayProbe.dll`，未实际安装Harmony|
+|本轮基础 `RealPlayProbe.dll`，139源/19引用/0资源|通过，未调用编译器|exit0，0错误、160警告；EXITED/drained=true|不含可选具名Boss夹具、helper程序或早期patcher；不是实机验证|
+|本轮默认产品模式回归，397源/18引用/63PNG|通过，未调用编译器|exit0，0错误、73警告；EXITED/drained=true|未修改产品，无性能改善含义|
 
 轻量结果与准确输出目录见 [本轮编译记录](issue695-private-build-20261107.json)。单文件源明确复制到独占TEMP目录，工具读取Git基线时两次打印 `not a git repository`，`sourceHead=null` 原样保留；不把它称作源码身份检查通过。工具固定case名 `full-product-compile` 在这一行不代表完整产品，实际只有1源。完整产品候选保留作后续引用，单类DLL与两次compile临时目录已由入口删除。
 
@@ -48,15 +50,28 @@ python -I -B -X utf8 tests/test_recovery_trace_analysis.py
 
 独立只读复核确认两份编译result的实际源数、错误/警告和进程终态，确认未将单类通过写成probe/原生通过，并要求补明toolHead语义；已落实。其最初“probe引用17个、可直接组合全部源”的判断经本轮源码复核撤回：实际19引用，ScreenCapture缺口不能靠组合源消除。
 
-完整probe仍未编译：runner固定138个源名（不含可选具名Boss源）加裁剪后的guard，引用为16个managed＋2个BepInEx＋产品DLL，共19个；它需要PR417产品规则没有的 `UnityEngine.ScreenCaptureModule.dll`。PR417的 `SourceDirectory` 只换单层源集，不能提供独立probe的引用/参数/资源合同；本轮没有拼接产品源、塞替代类型或调用另一个入口冒充probe通过。下一步需在指定私有入口明确补齐该模式，再确认不影响他人的实机窗口。
+前轮完整probe缺口现已补齐：`tools/build_review_candidate.ps1:250`直接解析native runner中输出 `RealPlayProbe.dll` 的编译AST及其前置引用赋值，取138个固定源名加裁剪后的guard，16个managed＋2个BepInEx＋产品DLL，共19引用，包含 `UnityEngine.ScreenCaptureModule.dll`。不混入产品src，不嵌产品PNG，不给probe增加产品的optimize/utf8output旗标；`-noconfig`仍由真实csc调用提供。guard仅在实际compile时生成在私有scratch，PlanOnly不生成源码或启动编译器。范围明确为基础probe，不包含可选具名Boss源及extraCompileSources。
+
+`tests/test_build_review_candidate.ps1:44`新增两目标PlanOnly及4个入参错误控制；23项纯静态和6项控制通过。故意缺产品DLL的负例打印 `REFERENCE_MISSING`/FAIL，测试确认未编译、没有误报ok，不是漏记的生产构建失败。另复跑17＋9个离线用例通过。Mono.Cecil只读新probe，确认产品、Harmony2.9、ScreenCapture引用及安装/采样/关闭调用均进入程序集；没有执行这些调用。
+
+```powershell
+# 仅私有编译；fresh-*必须换成本轮未使用的TEMP路径。ProductPath指上轮已编译私有155 DLL。
+& .\tools\build_review_candidate.ps1 -Target Probe -ProductPath $privateProduct -PlanOnly -OutputDirectory (Join-Path $env:TEMP 'fresh-probe-plan')
+& .\tools\build_review_candidate.ps1 -Target Probe -ProductPath $privateProduct -RetainCandidate -OutputDirectory (Join-Path $env:TEMP 'fresh-probe-build')
+```
+
+独立接线静态审查未发现必现缺陷，但明确两个运行边界：`ETGM_RECOVERY_TRACE=1`须由实际runner父进程环境传入，不能以编译包含类代替已启用；异常退出不会补写正常Finish的closed状态，缺终止证据仍UNCOVERED，不增加未经证明的退出补救路径。
+
+另一独立审查确认基础probe源/引用/参数/guard及TEMP边界，未发现阻断缺陷；指出 `authority.flags` 只含响应文件参数，本轮新增 `commandLineFlags=["-noconfig"]`明确其余实际命令行参数，未改变编译命令。已有r2实际编译报告保留原貌，不倒填字段；新PlanOnly控制另核该字段。本次只测默认游戏父目录与基础probe，不覆盖runner的非默认GameDirectory、可选命名夹具或完整运行准备。
 
 ### 验证、剩余缺口与接续
 
 - 17个合成Python用例及独立复跑通过，覆盖归帧、父子不重算、负净堆/三代GC、loading两端/120预热、严格阈值、跨区间、缺parent、状态丢样、schema、原异常位、共享helper来源、角色切换、成功no-op、GC边界及首尾缺样；接线检查只是字符串/表头一致性，不是C#编译或真实Harmony验证。此前151分析的9个用例仍通过。
 - 独立合同审查指出并落实：必须用finalizer/调用实例父链、精确时钟区间、非主线程计缺证、共享helper来源。独立代码审查的角色混入/祖先角色不够/成功不等写盘已补合成反例修正；关闭期间不新增理论补救，`activeSpan`缺证保留。新代码尚未取得实际游戏安装/卸载证据。
-- 上一轮 **BLOCKED(build-entry)** 是当时未获临时采用授权的真实结果，不改写；本轮授权解除该选择阻塞，PlanOnly、完整产品和单个追踪类编译均已实际完成。#414/PR417仍open/未合并；完整probe、真实Harmony与原生依旧缺证。
+- 早先 **BLOCKED(build-entry)** 是当时未获临时采用授权的真实结果，不改写；前轮解除选择阻塞，本轮补齐基础probe编译。#414/PR417仍open/未合并；真实Harmony、运行成本与原生依旧缺证。
 - 本轮不启动、停止、暂停或控制游戏/Unity/Wwise；不写游戏资源、正式插件或存档配置。只创建独占TEMP编译输入/输出，没有游戏运行副本或原生日志。此前两次清理拒绝不重试/不换路径，自有worktree和已存在API草稿暂留并沿用BLOCKED(cleanup-policy)。
 - 本轮新增单文件TEMP源副本已核绝对路径、祖先/后代无重解析点、所有权及无活动消费者，但删除命令也被执行策略拒绝；未执行、未重试、不换方式，保留 `etgm695-trace-src-20261107-84ae775d-c9be5d38` 并记BLOCKED(cleanup-policy)。四份result与产品候选是后续输入/最小证据；两次编译scratch及单类DLL已由获准入口清除，不能与该拒绝混为一谈。
+- 本轮新probe和产品回归的scratch/guard、回归产品DLL已由入口清理；基础probe候选、上轮产品输入与轻量result留作后续使用。没有生成新的游戏副本或人工源复制目录；此前拒绝路径未重试。
 - 上轮Git差异检查真实报过内存不足并中断，未把它写成通过；本轮重查环境后同项通过，没有停止他人进程、修改系统内存设置或回退别人的工作。
 - **当前进度：已勾 1/4（本轮 +0；M3此前仅按“工具缺口已明确”分支勾选）**。本轮17个恢复分析用例与9个日志分析用例复跑均通过，不增加产品验收。未用WINDOW，N/T不适用。缺155同场景定量基线、闭合堆账、真实分配归因、单点产品修复和可见行为复测，原目标仍未完成；不因编译成功猜测优化或削减保存/表现能力。
 
@@ -64,7 +79,7 @@ python -I -B -X utf8 tests/test_recovery_trace_analysis.py
 
 - [ ] M1 当前构建同场景主/客固定窗口帧表已采样、可复算。151非受控日志不能代155。
 - [ ] M2 每帧heap、gc0/1/2与Update/LateUpdate/render段账有据，残差按实标注。完整原生账仍缺。
-- [x] M3 至少一条长帧→段→调用点证据链成立，或明确无法归因的工具缺口。此前只满足后者；当前完整probe/真实安装、分配栈及完整段账仍缺，未认定具体根因。
+- [x] M3 至少一条长帧→段→调用点证据链成立，或明确无法归因的工具缺口。此前只满足后者；当前真实安装、分配栈及完整段账仍缺，未认定具体根因。
 - [ ] M4 证据指向的单点修复完成同法复测与可见行为回归；若只能诊断则保持未勾。
 
 ## 新证据：2026-11-07 协议151群友实际对局
