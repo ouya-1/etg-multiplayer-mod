@@ -167,8 +167,12 @@ public sealed partial class RealPlayProbe
     private void PumpPilotIntroSkip()
     {
         // 先把「为什么没进」本身变成读数：每个 guard 单独标号，避免再靠猜。
+        // 原本这里要求 `PilotInstantFightForced`，但那个字段由 observer 协程里的
+        // `PilotForceInstantBossFight()` 才置位（:102），tick 阶段它一直是 false，
+        // 于是泵从来没跑过（w8: PILOT-PROBE-EXIT not-forced）。
+        // tick 里真正该看的是它自己写的 `PilotInstantSeq`（置过 InstantBossFight 就 >0）。
         if (role != "A") { PilotProbeWhy("role=" + role); return; }
-        if (!PilotInstantFightForced) { PilotProbeWhy("not-forced"); return; }
+        if (PilotInstantSeq <= 0) { PilotProbeWhy("instant-not-set"); return; }
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player == null) { PilotProbeWhy("no-player"); return; }
         if (Time.unscaledTime >= PilotIntroProbeAt)
@@ -248,15 +252,12 @@ public sealed partial class RealPlayProbe
     {
         AIActor boss = BossFixtureFindPastBossStrict();
         bool bossSeen = PilotBoss != null || boss != null;
-        if (PilotForceIntroComplete) return true;
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        if (player != null && player.IsInputOverridden) return false;
-        // 输入已交还：此时 boss 是否已起都能收尾。
-        PilotForceIntroComplete = bossSeen;
+        // 仍被覆盖就继续泵（skip 才有机会推完入场）；输入交还且 Boss 已起才算完成。
+        // 用 tick 自己的 `PilotInstantSeq`，不用 observer 协程才置位的 `PilotInstantFightForced`。
+        if (PilotInstantSeq > 0 && player != null && player.IsInputOverridden) return false;
         return bossSeen;
     }
-
-    private bool PilotForceIntroComplete;
 
     private IEnumerator ObservePilotPresentation(RoomHandler room)
     {
