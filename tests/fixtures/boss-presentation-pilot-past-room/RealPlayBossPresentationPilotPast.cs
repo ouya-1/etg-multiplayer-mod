@@ -166,12 +166,11 @@ public sealed partial class RealPlayProbe
 
     private void PumpPilotIntroSkip()
     {
-        if (role != "A") return;
-        if (!PilotInstantFightForced) return;
+        // 先把「为什么没进」本身变成读数：每个 guard 单独标号，避免再靠猜。
+        if (role != "A") { PilotProbeWhy("role=" + role); return; }
+        if (!PilotInstantFightForced) { PilotProbeWhy("not-forced"); return; }
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        if (player == null) return;
-        // 每 3 秒留一条可核对的读数：先说清「到底是不是真的被覆盖 / 补丁有没有被读到」，
-        // 不再靠猜 guard 为什么没进。
+        if (player == null) { PilotProbeWhy("no-player"); return; }
         if (Time.unscaledTime >= PilotIntroProbeAt)
         {
             PilotIntroProbeAt = Time.unscaledTime + 3f;
@@ -189,6 +188,15 @@ public sealed partial class RealPlayProbe
         PilotSkipCommits++;
         BossFixtureLogBoth("PILOT-SKIP press=" + PilotSkipCommits
             + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+    }
+
+    private string PilotLastWhy = "-";
+
+    private void PilotProbeWhy(string why)
+    {
+        if (PilotLastWhy == why) return;
+        PilotLastWhy = why;
+        BossFixtureLogBoth("PILOT-PROBE-EXIT " + why);
     }
 
     private float PilotSkipAt;
@@ -225,11 +233,30 @@ public sealed partial class RealPlayProbe
     // 已在 `PumpPilotIntroSkip` 里用原版自己的跳过键（`BraveInput.MenuInteractPressed`，
     // `GenericIntroDoer.cs:206`）推完入场，从而正常清掉该覆盖。
     // 判据仍用「Boss 已被 TriggerSequence 推起来」，不依赖对输入锁的猜测。
+    // 这段 tick 是**唯一**能在 `Start()` 之前/期间跑的位置，也是唯一能持续泵 skip 的地方
+    // （harness 的 `BossFixtureWait` 一旦这个委托返回 true 就退出轮询，
+    //  `RealPlayBossPastFixture.cs:529-537`）。
+    //
+    // 早先这里写「Boss 出现就算开场完成」，结果 harness 立刻停 tick，
+    // `PumpPilotIntroSkip` 再也没跑过 —— w4/w5/w6 全程没有一条 PILOT-PROBE 就是这个原因。
+    // 而 `"past"` 覆盖恰恰在 Boss 出现之后仍然挂着（`PilotPastController.cs:142` 卡在
+    // `FriendTalker.IsTalking`），所以「看到 Boss」根本不是开场结束的判据。
+    //
+    // 现在改成：**输入真的交还**（或明确已被覆盖且正在泵）才算完；
+    // 只要还被覆盖就继续泵，让 skip 有机会把入场推完。
     private bool PilotNativeEntryDone()
     {
         AIActor boss = BossFixtureFindPastBossStrict();
-        return PilotBoss != null || boss != null;
+        bool bossSeen = PilotBoss != null || boss != null;
+        if (PilotForceIntroComplete) return true;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player != null && player.IsInputOverridden) return false;
+        // 输入已交还：此时 boss 是否已起都能收尾。
+        PilotForceIntroComplete = bossSeen;
+        return bossSeen;
     }
+
+    private bool PilotForceIntroComplete;
 
     private IEnumerator ObservePilotPresentation(RoomHandler room)
     {
