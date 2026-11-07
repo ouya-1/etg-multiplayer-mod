@@ -223,6 +223,6 @@ r61双方自然到GatlingGullRoom05，初血100受控设置，窗前A92/B96.5→
 
 r64即时扫空闲后，他票先取得现役锁并起两EtG；runner等30012ms后明确`REJECTED Another controlled probe is active`，未launch本轮游戏，实际r64目录/收据不存在。终端附带缺帧表/capture文本不补造本地结果或launched字段；不再启动这个失败窗、不绕锁、不控制/读他票游戏。Boss阶段与r61具体GC执行位置仍缺证，旧r61一次>100不洗绿或反改。
 
-新r63实际source-evidence/product-logs/原帧/marks/最小图与终结保留，四owned GAME/CAPTURE disposed、failures空、原PID已不存在。绝对路径/祖先/树无重解析与launch归属核完，但收尾检测到读取本run的分析消费者，运行inputs/BepInEx/save副本暂留，不能在active消费时清掉；本轮新TEMP copy-test copied-inputs no消费者/成功receipt已核，其删除在CreateProcess前拒绝，内检查/删除未执行，BLOCKED且不重试/换工具。旧拒绝对象、正式插件/资源/个人档config/local/.codegraph不碰，final候选/bundle保后续输入。
+新r63实际source-evidence/product-logs/原帧/marks/最小图与终结保留，四owned GAME/CAPTURE disposed、failures空、原PID已不存在。绝对路径/祖先/树无重解析与launch归属核完；初次收尾检测到本run分析消费者，未删运行副本。独立任务结束后其owned reader12868/29956已自然收束并核不存在、run无消费者，随后只对新r63运行inputs/BepInEx/save/save-legacy复制执行清理，命令在CreateProcess前拒绝，内检查/删除未执行。本轮新TEMP copy-test copied-inputs no消费者/成功receipt已核，其删除也同样拒绝，BLOCKED且两组均不重试/换工具。旧拒绝对象、正式插件/资源/个人档config/local/.codegraph不碰，final候选/bundle保后续输入。
 
 轻量值见[updatephases-summary](issue695-updatephases-summary-20261108.json)。当前进度：已勾3/4（本轮+0），M4与完整Goal未完成；下一步复用已有projectiles子段界标定向三个调用，先量具体申请/执行，不能以阶段量具闭合或小分配优化代卡顿修复。
