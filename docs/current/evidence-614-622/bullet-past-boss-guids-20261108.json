@@ -1,0 +1,64 @@
+{
+  "targets": {
+    "BossFinalBullet_Agunim": "Agunim",
+    "BossFinalBullet_Gunon": "Gunon"
+  },
+  "resolved": {
+    "BossFinalBullet_Agunim": {
+      "asset": "enemies_base_001",
+      "pathId": 2194559795351188486,
+      "name": "BossFinalBullet_Agunim",
+      "encounterGuid": "1ffc5cf829894f0dbb7f7c0ec9785af7",
+      "guidSource": "m_encounterGuid",
+      "scripts": [
+        "Transform",
+        "SpeculativeRigidbody",
+        "AIActor",
+        "AIBulletBank",
+        "HitEffectHandler",
+        "HealthHaver",
+        "KnockbackDoer",
+        "MeshFilter",
+        "MeshRenderer",
+        "tk2dSprite",
+        "tk2dSpriteAnimator",
+        "AIAnimator",
+        "ObjectVisibilityManager",
+        "BehaviorSpeculator",
+        "GenericIntroDoer",
+        "AgunimIntroDoer",
+        "AgunimDeathController",
+        "EncounterTrackable"
+      ]
+    },
+    "BossFinalBullet_Gunon": {
+      "asset": "enemies_base_001",
+      "pathId": 9007909677547743886,
+      "name": "BossFinalBullet_Gunon",
+      "encounterGuid": "d60cb515fd584a789f37642c28f0c8d5",
+      "guidSource": "m_encounterGuid",
+      "scripts": [
+        "Transform",
+        "SpeculativeRigidbody",
+        "AIActor",
+        "AIBulletBank",
+        "HitEffectHandler",
+        "HealthHaver",
+        "KnockbackDoer",
+        "MeshFilter",
+        "MeshRenderer",
+        "tk2dSprite",
+        "tk2dSpriteAnimator",
+        "AIAnimator",
+        "ObjectVisibilityManager",
+        "BehaviorSpeculator",
+        "GenericIntroDoer",
+        "GunonIntroDoer",
+        "EncounterTrackable",
+        "tk2dSpriteAttachPoint",
+        "AfterImageTrailController",
+        "GunonDeathController"
+      ]
+    }
+  }
+}
