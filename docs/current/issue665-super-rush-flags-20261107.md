@@ -1,6 +1,6 @@
 # #665：Super BossRush 两原完成旗
 
-更新：2026-11-07。关联 [#665](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/665)、#554 B08、#615、#661。当前 **1/4（本轮 +0）**，S1独立STATIC已收，S2新离线在途、actual draft尚未创建；N1/N2本会话不执行。
+更新：2026-11-07。关联 [#665](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/665)、#554 B08、#615、#661。当前 **2/4（本轮 +1）**，S1沿原STATIC，S2新221离线及实际[draft PR670](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/670)回读已收；N1/N2本会话不执行。
 
 ## 裁定与范围
 
@@ -33,7 +33,9 @@ PR663含#504 E9与PR644 host-only终体前置；`src/EtgMultiplayerPastScene.cs:
 - `src/EtgMultiplayerMod.cs:1468`对原Infinilich生成MoveNext再装既有BossFlagProgressTranspiler，原HellClearProgressTranspiler保留。
 - Protocol/plugin现 **221 / 0.221.0**；E9仍20B、EA仍12B、kind0世界/kind1仅1100、原观众/run/eventId/dedup/ACK/retry不变。Eevee被同栈包装但本地原写一次/非白名单不发布；META未截。无新helper/guard/writer/ledger/hash/格式。
 
-拟stacked draft以`fix/661-personal-hell-clear`为base，只审本票增量；父与新PR均保持open未合，不推main/Release/部署。
+实际stacked draft PR670以`fix/661-personal-hell-clear`为base，只审本票13路径增量；父PR663/644与本PR均open/draft/unmerged，不推main/Release/部署。10:43:09/12 freshmain0/EtG0明确stage/index安全/commit，10:43:40 fresh门后唯一新提交安全检查与正常topic push，远端tip一致；API逐文件及远端两hook/两enum/221回读，不把父main冲突擅自合并。
+
+交付后主树他人#640/#647新改动期间仅read/Issue，未绕忙门；10:54:25 freshmain0/EtG0后才补本两文档。主线/远端已由他人同步`d88ebf67`/153，本票不含#639/640/647新增源。Orca协调确认#572自行避让已发布221、另核222，彼此不抢树；本票未改World/Policy/dispatch/shape/Peer接线，只有Mod/Protocol版本行未来整合需处理。
 
 ## 验证范围与状态
 
@@ -52,10 +54,12 @@ CLR正控两安装顺序各 **43/0**；五mutation每种双顺序均43项、comp
 
 以上原220/r1结果不代221。全新四根`etgm-665-20261107-1034-p221-{plan,full,clr,il}-r2`事前登记不存在，独立命令者首次核221：Plan10:35:13、full10:35:28、CLR10:35:44、IL10:36:00各fresh0/0/csc0、四自然exit0。新Plan/full393源/63PNG/18引用，full0错误73既有warning、EXITED/drained；两顺序各43/0、五负控各双序17/17/17/7/4普通FAIL、Cecil18/0。原JSON/log已主线程回读，业务/判据不变，未重启/覆盖r1或父窗口；仅221本轮新结果。
 
-S2仍待actual stacked draft回读，未提前勾。真实正常双端/四人、原Clockhair/入口、本人binding/存档持久化均**未验证，需实机并先备份存档**。本会话不实机/进程启停/玩家档操作或复制/真实writer；未用WINDOW，N/T不适用。
+S2在actual stacked draft回读后才勾。真实正常双端/四人、原Clockhair/入口、本人binding/存档持久化均**未验证，需实机并先备份存档**。本会话不实机/进程启停/玩家档操作或复制/真实writer；未用WINDOW，N/T不适用。
 
 ## 清理
 
-r1四根已只读核绝对路径/本人owner/reparse后代0/消费者0；其CLR/IL执行工具与source副本删除在CreateProcess前被策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**，未执行未删、不换法/搬移/重试。旧220DLL先保到221资格确定，原JSON/log和拒删残留不改。r2是独立新输出，结束另核真实依赖。
+r1四根原只读盘点保留；其CLR/IL执行工具与source副本删除在CreateProcess前被策略拒绝，**CLEANUP_BLOCKED_TOOL_POLICY**，未执行未删、不换法/搬移/重试。旧220结果、DLL与拒删残留不改。
+
+r2四新根10:42只读核绝对路径/本人owner/祖先及后代reparse0；consumer1是盘点pwsh自身，10:46排除当前盘点进程后外部消费者0。仅新CLR/IL可再生EXE、工具DLL与source副本的删除命令也在CreateProcess前被策略拒绝，整条未执行，未删除、不重试/拆项/搬移。原JSON/log、221唯一候选及全部未清副本保留，清理不改判定。源码/测试以已同步主题/PR保留，稀疏树无local/.codegraph，不承担后续运行输入。
 
 旧661策略拒删TEMP、未知tmp与655local哈希入口BLOCKED完全不碰、不续删。旧失败/违规和本票实际失败不得洗绿；A–D整体未完成，B47矩阵不是功能率。
