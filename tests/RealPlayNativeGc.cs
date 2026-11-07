@@ -73,7 +73,7 @@ public static class RealPlayNativeGc
     private static MethodCall methodBegin, methodEnd;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet, packetNet;
+    private static bool methodNet, packetNet, updatePhases;
     private static HeapSentinel heapSentinel;
 
     private sealed class HeapSentinel
@@ -114,6 +114,7 @@ public static class RealPlayNativeGc
             scopeCalls = (ReadScopeCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_calls"), typeof(ReadScopeCount));
             methodNet = Environment.GetEnvironmentVariable("ETGM_NATIVE_METHOD_NET") == "1";
             packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1";
+            updatePhases = Environment.GetEnvironmentVariable("ETGM_NATIVE_UPDATE_PHASES") == "1";
             if (methodNet)
             {
                 methodTrace = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_method_trace"), typeof(ScopeCall));
@@ -145,6 +146,18 @@ public static class RealPlayNativeGc
                 hooks.Patch(AccessTools.Method(owners[slot], methods[slot]),
                     prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "Begin"),
                     finalizer: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "End"));
+            if (updatePhases)
+            {
+                hooks.Patch(AccessTools.Method(pluginType, "ProfileBegin"),
+                    postfix: new HarmonyMethod(typeof(RealPlayNativeGc), "ProfileBeginEnd"));
+                hooks.Patch(AccessTools.Method(pluginType, "ProfileMark"),
+                    prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "ProfileMarkBegin"),
+                    postfix: new HarmonyMethod(typeof(RealPlayNativeGc), "ProfileMarkEnd"));
+                foreach (string name in new string[] { "AllocFrameBegin", "ProfileFrame", "AllocFrameEnd" })
+                    hooks.Patch(AccessTools.Method(pluginType, name),
+                        prefix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "Begin"),
+                        postfix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "End"));
+            }
             installed = true;
             log("NATIVE-GC installed callbacks=native-only scope=collector-envelope/active-method-not-allocation");
         }
@@ -200,6 +213,41 @@ public static class RealPlayNativeGc
     private static Exception Scope8End(Exception __exception) { return ScopeEnd(8, __exception); }
     private static void Scope9Begin() { ScopeBegin(9); }
     private static Exception Scope9End(Exception __exception) { return ScopeEnd(9, __exception); }
+
+    private static void AllocFrameBeginBegin() { Mark(9, 0L, 0); }
+    private static void AllocFrameBeginEnd() { Mark(10, 0L, 0); }
+    private static void ProfileBeginEnd() { Mark(11, 0L, 0); }
+    private static void ProfileFrameBegin() { Mark(32, 0L, 0); }
+    private static void ProfileFrameEnd() { Mark(33, 0L, 0); }
+    private static void AllocFrameEndBegin() { Mark(34, 0L, 0); }
+    private static void AllocFrameEndEnd() { Mark(35, 0L, 0); }
+    private static int ProfileMarkScope(string phase)
+    {
+        switch (phase)
+        {
+            case "window": return 12;
+            case "net": return 14;
+            case "session": return 16;
+            case "ghosts": return 18;
+            case "combat": return 20;
+            case "vitals": return 22;
+            case "rooms": return 24;
+            case "world": return 26;
+            case "ui": return 28;
+            case "tail": return 30;
+            default: return -1;
+        }
+    }
+    private static void ProfileMarkBegin(string phase)
+    {
+        int scope = ProfileMarkScope(phase);
+        if (scope >= 0) Mark(scope, 0L, 0);
+    }
+    private static void ProfileMarkEnd(string phase)
+    {
+        int scope = ProfileMarkScope(phase);
+        if (scope >= 0) Mark(scope + 1, 0L, 0);
+    }
 
     private static void Mark(int scope, long sourceTicks, int camera)
     {
@@ -279,7 +327,7 @@ public static class RealPlayNativeGc
         {
             writer.WriteLine("index\tticks\tsampleEndTicks\tsourceTicks\tusedBytes\tcapacityBytes\tscope\tframe\tthread\tcamera");
             FrameMark sample;
-            for (int index = 0; index < markCount && index < 131072; index++)
+            for (int index = 0; index < markCount && index < 262144; index++)
                 if (etgm_gc_mark_at(index, out sample) != 0)
                 {
                     writer.WriteLine(index + "\t" + sample.ticks + "\t" + sample.sampleEndTicks + "\t" + sample.sourceTicks
@@ -294,6 +342,7 @@ public static class RealPlayNativeGc
             + ",\"activeScopeCalls\":[" + scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3) + "]"
             + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount
             + ",\"packetNetRequested\":" + (packetNet ? "true" : "false")
+            + ",\"updatePhasesRequested\":" + (updatePhases ? "true" : "false")
             + ",\"methodSpansWritten\":" + methodsWritten
             + ",\"counterScope\":\"GC-callback-active-method-not-allocation\"}");
     }

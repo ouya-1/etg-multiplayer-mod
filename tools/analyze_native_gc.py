@@ -9,6 +9,18 @@ from pathlib import Path
 
 SCOPES = {0: "productUpdateBegin", 1: "productUpdateEnd", 2: "productLateBegin", 3: "productLateEnd",
           4: "probeLateBegin", 5: "probeLateEnd", 6: "beforeRender", 7: "cameraPreRender", 8: "cameraPostRender"}
+UPDATE_SCOPE_ORDER = [0, *range(9, 36), 1]
+UPDATE_PHASES = ["startup", "allocFrameBegin", "profileSetup", "window", "profileMarkWindow", "net",
+                 "profileMarkNet", "session", "profileMarkSession", "ghosts", "profileMarkGhosts", "combat",
+                 "profileMarkCombat", "vitals", "profileMarkVitals", "rooms", "profileMarkRooms", "world",
+                 "profileMarkWorld", "ui", "profileMarkUi", "tail", "profileMarkTail", "postTail",
+                 "profileFrame", "tickLog", "allocFrameEnd", "afterFrameEnd"]
+UPDATE_SEGMENTS = dict(zip(zip(UPDATE_SCOPE_ORDER, UPDATE_SCOPE_ORDER[1:]), UPDATE_PHASES))
+SCOPES.update({9: "allocFrameBeginBegin", 10: "allocFrameBeginEnd", 11: "profileBeginEnd",
+               32: "profileFrameBegin", 33: "profileFrameEnd", 34: "allocFrameEndBegin", 35: "allocFrameEndEnd"})
+for index, phase in enumerate(("Window", "Net", "Session", "Ghosts", "Combat", "Vitals", "Rooms", "World", "Ui", "Tail")):
+    SCOPES[12 + index * 2] = "profileMark" + phase + "Begin"
+    SCOPES[13 + index * 2] = "profileMark" + phase + "End"
 ACTIVE_SCOPES = {1: "PumpReceive", 2: "UdpTransport.Receive", 4: "TickSession", 8: "NativeEnemyQuarantine.Suppress",
                  16: "ReleaseNativeQuarantineObstacles", 32: "TickEnemyGhosts", 64: "HandlePacket",
                  128: "HandleWorldEnvelope", 256: "HandleEnemySnap", 512: "HandleProjectileSnapshot"}
@@ -99,6 +111,17 @@ def analyze_role(source, role):
                           "negativeSegments": 0, "collectorOverlapMs": 0}
                     for name in ("productUpdate", "productLate", "probeLate", "cameraCallbacks", "betweenBoundaryResidual")}
     by_frame = {mark["frame"]: mark for mark in late}
+    update_marks = {}
+    for mark in marks:
+        if mark["scope"] in UPDATE_SCOPE_ORDER:
+            update_marks.setdefault(mark["frame"], []).append(mark)
+    update_phases = status.get("updatePhasesRequested", False)
+    phase_frames = range(begin_frame, final_frame + 1)
+    if update_phases and any([mark["scope"] for mark in update_marks.get(frame, [])] != UPDATE_SCOPE_ORDER
+                             or len({mark["thread"] for mark in update_marks.get(frame, [])}) != 1 for frame in phase_frames):
+        missing.append("update-phase-boundaries")
+    update_phase_totals = {name: {"segments": 0, "wallMs": 0, "netUsedBytes": 0, "positiveNetUsedBytes": 0,
+                                 "negativeSegments": 0, "collectorOverlapMs": 0} for name in UPDATE_PHASES}
     for endpoint in retained:
         previous = by_frame[endpoint["frame"] - 1]
         if endpoint["sourceTicks"] <= previous["sourceTicks"]:
@@ -109,23 +132,49 @@ def analyze_role(source, role):
         segments = []
         for earlier, later in zip(probes, probes[1:]):
             category = "betweenBoundaryResidual"
+            update_phase = None
             if earlier["frame"] == later["frame"] and earlier["thread"] == later["thread"]:
                 category = {(0, 1): "productUpdate", (2, 3): "productLate", (4, 5): "probeLate"}.get(
                     (earlier["scope"], later["scope"]), category)
                 if earlier["scope"] == 7 and later["scope"] == 8 and earlier["camera"] == later["camera"]:
                     category = "cameraCallbacks"
+                if update_phases:
+                    boundaries = update_marks.get(earlier["frame"], [])
+                    if boundaries and boundaries[0]["scope"] == 0 and boundaries[-1]["scope"] == 1 \
+                            and boundaries[0]["ticks"] <= earlier["ticks"] <= later["ticks"] <= boundaries[-1]["ticks"]:
+                        category = "productUpdate"
+                        update_phase = UPDATE_SEGMENTS.get((earlier["scope"], later["scope"]))
             segments.append({"from": SCOPES[earlier["scope"]], "to": SCOPES[later["scope"]],
                 "fromTicks": earlier["ticks"], "toTicks": later["ticks"],
                 "category": category, "fromThread": earlier["thread"], "toThread": later["thread"],
                 "wallMs": milliseconds(later["ticks"] - earlier["ticks"]),
                 "netUsedBytes": later["usedBytes"] - earlier["usedBytes"],
+                "updatePhase": update_phase,
                 "fromCamera": earlier["camera"], "toCamera": later["camera"]})
-            aggregate = phase_totals[category]
-            aggregate["segments"] += 1
-            aggregate["wallMs"] += segments[-1]["wallMs"]
-            aggregate["netUsedBytes"] += segments[-1]["netUsedBytes"]
-            aggregate["positiveNetUsedBytes"] += max(segments[-1]["netUsedBytes"], 0)
-            aggregate["negativeSegments"] += segments[-1]["netUsedBytes"] < 0
+            if not update_phases or category != "productUpdate":
+                aggregate = phase_totals[category]
+                aggregate["segments"] += 1
+                aggregate["wallMs"] += segments[-1]["wallMs"]
+                aggregate["netUsedBytes"] += segments[-1]["netUsedBytes"]
+                aggregate["positiveNetUsedBytes"] += max(segments[-1]["netUsedBytes"], 0)
+                aggregate["negativeSegments"] += segments[-1]["netUsedBytes"] < 0
+            if update_phase is not None:
+                aggregate = update_phase_totals[update_phase]
+                aggregate["segments"] += 1
+                aggregate["wallMs"] += segments[-1]["wallMs"]
+                aggregate["netUsedBytes"] += segments[-1]["netUsedBytes"]
+                aggregate["positiveNetUsedBytes"] += max(segments[-1]["netUsedBytes"], 0)
+                aggregate["negativeSegments"] += segments[-1]["netUsedBytes"] < 0
+        if update_phases:
+            boundaries = update_marks.get(endpoint["frame"], [])
+            if boundaries and boundaries[0]["scope"] == 0 and boundaries[-1]["scope"] == 1:
+                aggregate = phase_totals["productUpdate"]
+                net_used = boundaries[-1]["usedBytes"] - boundaries[0]["usedBytes"]
+                aggregate["segments"] += 1
+                aggregate["wallMs"] += milliseconds(boundaries[-1]["ticks"] - boundaries[0]["ticks"])
+                aggregate["netUsedBytes"] += net_used
+                aggregate["positiveNetUsedBytes"] += max(net_used, 0)
+                aggregate["negativeSegments"] += net_used < 0
         native_delta = endpoint["ticks"] - previous["ticks"]
         frame_ms = milliseconds(endpoint["sourceTicks"] - previous["sourceTicks"])
         reference = rows[endpoint["frame"]]
@@ -142,6 +191,7 @@ def analyze_role(source, role):
                     "stopWorldEnvelopeMs": cycle["stopWorldEnvelopeMs"],
                     "stageOverlaps": [{"from": segment["from"], "to": segment["to"],
                         "category": segment["category"],
+                         "updatePhase": segment["updatePhase"],
                         "overlapMs": milliseconds(min(segment["toTicks"], cycle["endTicks"])
                             - max(segment["fromTicks"], cycle["startTicks"]))}
                         for segment in segments if min(segment["toTicks"], cycle["endTicks"])
@@ -149,6 +199,8 @@ def analyze_role(source, role):
                 overlapping.append(contribution)
                 for stage in contribution["stageOverlaps"]:
                     phase_totals[stage["category"]]["collectorOverlapMs"] += stage["overlapMs"]
+                    if stage["updatePhase"] is not None:
+                        update_phase_totals[stage["updatePhase"]]["collectorOverlapMs"] += stage["overlapMs"]
         frames.append({"frame": endpoint["frame"], "wallMs": frame_ms,
             "nativeAnchorMs": milliseconds(native_delta), "nativeMinusSourceMs": milliseconds(native_delta) - frame_ms,
             "tableHeapBytes": int(reference["heapBytes"]), "anchorUsedBytes": endpoint["usedBytes"],
@@ -164,6 +216,17 @@ def analyze_role(source, role):
         raise ValueError("INVALID(native-time-ledger-not-closed)")
     marked_cycles = [cycle for cycle in cycles if cycle["endTicks"] > by_frame[begin_frame - 1]["sourceTicks"]
                      and cycle["startTicks"] < retained[-1]["sourceTicks"]]
+    update_closed_frames = 0
+    if update_phases:
+        for frame in frames:
+            boundaries = update_marks.get(frame["frame"], [])
+            parts = [segment for segment in frame["segments"] if segment["updatePhase"] is not None]
+            if [mark["scope"] for mark in boundaries] == UPDATE_SCOPE_ORDER and len(parts) == len(UPDATE_PHASES) \
+                    and sum(part["toTicks"] - part["fromTicks"] for part in parts) == boundaries[-1]["ticks"] - boundaries[0]["ticks"] \
+                    and sum(part["netUsedBytes"] for part in parts) == boundaries[-1]["usedBytes"] - boundaries[0]["usedBytes"]:
+                update_closed_frames += 1
+        if update_closed_frames != len(frames):
+            missing.append("update-phase-ledger-not-closed")
     return {"status": "UNCOVERED(" + ",".join(sorted(set(missing))) + ")" if missing else "OBSERVED", "role": role,
         "firstFrame": begin_frame, "lastFrame": final_frame, "analyzedFrames": len(frames),
         "gcCycles": marked_cycles, "over50": sum(frame["wallMs"] > 50 for frame in frames),
@@ -172,6 +235,8 @@ def analyze_role(source, role):
         "gcFrames": [frame for frame in frames if frame["gc"]],
         "nativeNetLedgerClosedFrames": len(frames),
         "nativeTimeLedgerClosedFrames": len(frames), "phaseTotals": phase_totals,
+        "updatePhasesRequested": update_phases, "updatePhaseClosedFrames": update_closed_frames,
+        "updatePhaseTotals": update_phase_totals if update_phases else None,
         "activeScopeCalls": status.get("activeScopeCalls"),
         "maxAnchorSampleMs": max(frame["anchorSampleMs"] for frame in frames),
         "maxAllMarkSampleMs": max(milliseconds(mark["sampleEndTicks"] - mark["ticks"]) for mark in marks),
@@ -186,6 +251,7 @@ def analyze_role(source, role):
             "Scope calls cover the full recording period, including warmup/boundary-edge calls and empty Receive returns, not physical datagrams.",
             "Adjacent native marks close arithmetically; source-Late timestamps and heap sample instants have measured offsets.",
             "Product Update/Late are plugin methods, not all engine Update/Late work; all unmarked gaps remain explicit residual.",
+            "Update subdivisions are adjacent boundary intervals, including interop and product diagnostic costs, not exclusive allocated bytes.",
             "Camera intervals retain instance IDs and do not imply only the main camera or pure GPU rendering.",
             "No same-tick host/client pairing or product improvement is asserted."]}
 

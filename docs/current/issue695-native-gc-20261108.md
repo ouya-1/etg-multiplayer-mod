@@ -201,3 +201,28 @@ r61双方自然到GatlingGullRoom05，初血100受控设置，窗前A92/B96.5→
 本轮未改产品或量具源码，没有新增编译；仅使用r58已完整私有编译的实际输入。四owned终结均disposed/failures空；新run实际source-evidence与product-logs已保。绝对目录/祖先/树无重解析/launch归属/no消费者/依赖实际只读核完；仅新r60/r61运行inputs/BepInEx/save/save-legacy复制及后来新r59copy-test copied-inputs删除在CreateProcess前拒绝，内检查/删除未执行、BLOCKED且不重试/换工具/移走。旧拒绝目标不碰，final Product/native/Probe/bundle和raw最小证据保继续输入，正式插件/资源/个人档/config/local/.codegraph不动。
 
 当前进度：已勾3/4（本轮+0），M4与完整Goal仍未完成。下一步应核此次客机productUpdate内未覆盖方法及GC前累计净used来源，保收包数据为已测候选，不继续凭小快照/碎片猜测优化，也不把量具闭合当卡顿修好。
+
+## 当前Update阶段定位（r62/r63；r64锁拒）
+
+本轮基线自有HEAD `2aadc28b`、main `2a1e923e`，155布局产品仍不变。r62只在tests复用native marks加默认关`ETGM_NATIVE_UPDATE_PHASES`，hook现有ProfileBegin后、十ProfileMark前后、AllocFrameBegin/ProfileFrame/AllocFrameEnd前后；产品调用点一行不动。0→9..35→1为29边界/28相邻段，包含startup、诊断自身与业务段，不把ProfileMark自己开销藏进业务。marks从131072升262144，按旧实测96751+3121×27=181018容量登记；事件/方法span容量与ABI不变，GC callback不读heap/分配/IO/锁，未强制GC。
+
+分析器保旧格式与父Update整段net正部口径，子段另表；父每帧只用0→1两端截负，不能把子段正部加总当父申请。零时长保段；缺/重复/穿插边界UNCOVERED，实际29顺序+同thread+28相邻段及ticks/net端点闭合才计一帧。旧r61CLI复算原帧/collector/cap/闭合字段不变，新子段null不补造。
+
+独立静态初报的参数名风险与重复/交错假闭合已反证撤回：产品ProfileMark(string phase)与prefix/postfix参数名类型一致；重复序列破坏完整scope顺序，非phase穿插破坏28映射段数；新增负例实际验证，不加理论guard。其firstFrame前Late要求也撤回，真实要求firstFrame+119预热末锚。27项专项（GC17/ABI-source10）、method10/heap6/frame20、pair分支18/静态20、bundle copy9通过。指定builder PlanOnly→MonoGc0错0警告、Probe142源/19refs/0资源0错160既有警告，scratch实际DELETED。
+
+已先登记r63安静/r64天然Boss合同，沿3120剔120取3000、60fps/vSync0/native相机/960×540/UDP/Pilot/原seed/同155产品，nativeGC/methodNet/packetNet/updatePhases/buffered表开，其它重量臂关。对他票同一live客机handle等待自然结束，即时无EtG才调用r63，现役锁允许。r63 A2282..5401/B1601..4720完整RECORDED/正常close，181018marks/6events各端无截断，method19438/33799无fault，28子段各3000、Update及全帧native net/time各3000闭合。实际一屏横排，未用same-tick/WINDOW，N/T不适用。
+
+|r63安静|mean / p50 / p95 / p99 / max ms|>50 / >100|三代GC|collector / 执行阶段|
+|---|---|---|---|---|
+|A|16.591358 / 16.562 / 18.443 / 25.300 / 96.580|1 / 0|1/1/1|69.1796ms / session|
+|B|16.589784 / 16.561 / 18.114 / 24.555 / 83.443|1 / 0|1/1/1|73.0728ms / combat|
+
+**OBSERVED**：B frame4202的collector全在ProfileMarkGhostsEnd→ProfileMarkCombatBegin内，used431345664→312512512B、该frame net−118808576B，十方法mask空。现有产品PROFILE又给`combat-part=projectiles n=600 total=86.043ms max=73.226ms peakFrame=4202`，与本端nativeGC/阶段同frame吻合；该子段在`Mod.cs:1825→1834`包含TickProjectileSync、TickProjectileReflectionTransport、RefreshResourceTelemetry，不是某一个分配函数。B常态session/net/combat正部net分别8.440/2.212/2.449KiB/f，ProfileFrame/TickLog1.740/0.680KiB/f；这些是净used读数，不是日志或业务的实际申请所有权。诊断自身AllocFrameBegin/ProfileMark/ProfileFrame/TickLog等区间本次未包住GC，不证明全部日志无贡献。
+
+**UNCOVERED**：r63仍安静，projectileSnapshot调用0、末端product map rp/pp均0，不能外推Boss复制体规模或151长局。projectiles子段GC执行位置不说明之前累计申请来源，当前源码反射传输每帧列表/预算等只是新待量候选，不直接优化缓存/池。各端一周期、无完整相邻间隔；events0..5非独立STW。A/B native/source Late最大偏差0.0007/0.0119ms保留，mark读取总18.2804/18.5476ms不是全部Harmony成本，不能与旧run帧时相减当产品改善。独立raw报告仅帧数/收据/终结和部分方法数核准，其“Update无负net”、分位数与阶段标签误报已由直接线性原表复算证伪：A frame4816 parent−139853824B/15→16 session，B frame4202 parent−118816768B/19→20 combat；ceil分位保持表中值。6000帧逐29边界/28段各3000的QPC与signed净used完整闭合，不以该独立错误改量具或虚报独立全量通过。
+
+r64即时扫空闲后，他票先取得现役锁并起两EtG；runner等30012ms后明确`REJECTED Another controlled probe is active`，未launch本轮游戏，实际r64目录/收据不存在。终端附带缺帧表/capture文本不补造本地结果或launched字段；不再启动这个失败窗、不绕锁、不控制/读他票游戏。Boss阶段与r61具体GC执行位置仍缺证，旧r61一次>100不洗绿或反改。
+
+新r63实际source-evidence/product-logs/原帧/marks/最小图与终结保留，四owned GAME/CAPTURE disposed、failures空、原PID已不存在。绝对路径/祖先/树无重解析与launch归属核完，但收尾检测到读取本run的分析消费者，运行inputs/BepInEx/save副本暂留，不能在active消费时清掉；本轮新TEMP copy-test copied-inputs no消费者/成功receipt已核，其删除在CreateProcess前拒绝，内检查/删除未执行，BLOCKED且不重试/换工具。旧拒绝对象、正式插件/资源/个人档config/local/.codegraph不碰，final候选/bundle保后续输入。
+
+轻量值见[updatephases-summary](issue695-updatephases-summary-20261108.json)。当前进度：已勾3/4（本轮+0），M4与完整Goal未完成；下一步复用已有projectiles子段界标定向三个调用，先量具体申请/执行，不能以阶段量具闭合或小分配优化代卡顿修复。

@@ -105,6 +105,28 @@ class NativeGcObserverTests(unittest.TestCase):
             self.assertIn("Scope" + str(slot) + "Begin() { ScopeBegin(" + str(slot) + "); }", managed)
             self.assertIn("ScopeEnd(" + str(slot) + ", __exception)", managed)
 
+    def test_update_phase_hooks_are_opt_in_and_keep_gc_callback_unchanged(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('updatePhases = Environment.GetEnvironmentVariable("ETGM_NATIVE_UPDATE_PHASES") == "1"', managed)
+        self.assertIn("if (updatePhases)", managed)
+        self.assertIn("MarkCapacity = 262144", native)
+        self.assertIn("markCount && index < 262144", managed)
+        self.assertIn('"ProfileBegin"', managed)
+        self.assertIn('"ProfileMark"', managed)
+        for name in ("AllocFrameBegin", "ProfileFrame", "AllocFrameEnd"):
+            self.assertIn('"' + name + '"', managed)
+        callback = native.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
+        self.assertNotIn("read_used", callback)
+        self.assertNotIn("Mark(", callback)
+
+    def test_profile_mark_hook_parameter_matches_actual_product_parameter(self):
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        product = (ROOT / "src/EtgMultiplayerProfiler.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("private void ProfileMark(string phase)", product)
+        self.assertIn("private static void ProfileMarkBegin(string phase)", managed)
+        self.assertIn("private static void ProfileMarkEnd(string phase)", managed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2154,6 +2154,7 @@ try {
                 nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
                 nativeMethodNetRequested=($env:ETGM_NATIVE_METHOD_NET -eq '1');
                 nativePacketNetRequested=($env:ETGM_NATIVE_PACKET_NET -eq '1');
+                nativeUpdatePhasesRequested=($env:ETGM_NATIVE_UPDATE_PHASES -eq '1');
                 pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
                 fullRunFrameRate=$(if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $FullRunFrameRate } else { $null });

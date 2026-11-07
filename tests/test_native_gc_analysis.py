@@ -139,6 +139,103 @@ class NativeGcAnalysisTests(unittest.TestCase):
         result = ANALYSIS.analyze_role(self.source, "B")
         self.assertEqual(result["status"], "UNCOVERED(collector-end-outside-recording)")
 
+    def add_update_phases(self, omit_scope=None):
+        marks = ANALYSIS.read_table(self.source / "native-gc-marks.tsv")
+        rows = [[mark[key] for key in ("index", "ticks", "sampleEndTicks", "sourceTicks", "usedBytes", "capacityBytes",
+                                      "scope", "frame", "thread", "camera")] for mark in marks]
+        for frame in range(221, 3221):
+            for offset, scope in enumerate(ANALYSIS.UPDATE_SCOPE_ORDER):
+                if scope == omit_scope:
+                    continue
+                rows.append([len(rows), frame * 16000 - 1000 + offset * 20, frame * 16000 - 999 + offset * 20,
+                             0, frame * 4096 - 1000 + offset * 32, 20000000, scope, frame, 1, 0])
+        rows.sort(key=lambda row: row[1])
+        self.write_table("native-gc-marks.tsv", "index ticks sampleEndTicks sourceTicks usedBytes capacityBytes scope frame thread camera".split(), rows)
+        self.write_json("native-gc-status.json", {"status": "RECORDED", "clockFrequency": 1000000,
+            "gcEvents": 2, "gcWritten": 2, "marks": len(rows), "marksWritten": len(rows), "updatePhasesRequested": True})
+        self.write_table("native-gc-events.tsv", "index ticks kind generation thread".split(),
+                         [[0, 222 * 16000 - 730, 0, 0, 1], [1, 222 * 16000 - 710, 5, 0, 1]])
+
+    def test_update_phases_close_without_losing_parent_update_or_gc_overlap(self):
+        self.add_update_phases()
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertEqual(result["updatePhaseClosedFrames"], 3000)
+        self.assertEqual(result["nativeTimeLedgerClosedFrames"], 3000)
+        self.assertEqual(result["nativeNetLedgerClosedFrames"], 3000)
+        self.assertAlmostEqual(result["phaseTotals"]["productUpdate"]["wallMs"], 1680)
+        self.assertEqual(result["phaseTotals"]["productUpdate"]["segments"], 3000)
+        self.assertEqual(result["phaseTotals"]["productUpdate"]["netUsedBytes"], 2688000)
+        self.assertTrue(all(value["segments"] == 3000 for value in result["updatePhaseTotals"].values()))
+        self.assertAlmostEqual(result["updatePhaseTotals"]["vitals"]["collectorOverlapMs"], .01)
+        self.assertAlmostEqual(result["updatePhaseTotals"]["profileMarkVitals"]["collectorOverlapMs"], .01)
+
+    def test_missing_update_boundary_stays_uncovered_and_does_not_close(self):
+        self.add_update_phases(omit_scope=22)
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertIn("update-phase-boundaries", result["status"])
+        self.assertIn("update-phase-ledger-not-closed", result["status"])
+        self.assertEqual(result["updatePhaseClosedFrames"], 0)
+
+    def test_legacy_table_has_no_invented_update_subdivisions(self):
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertFalse(result["updatePhasesRequested"])
+        self.assertIsNone(result["updatePhaseTotals"])
+        self.assertEqual(result["updatePhaseClosedFrames"], 0)
+
+    def test_zero_width_phase_and_negative_used_delta_preserve_signed_closure(self):
+        self.add_update_phases()
+        path = self.source / "native-gc-marks.tsv"
+        rows = ANALYSIS.read_table(path)
+        previous = next(row for row in rows if row["frame"] == 222 and row["scope"] == 21)
+        target = next(row for row in rows if row["frame"] == 222 and row["scope"] == 22)
+        target["ticks"] = previous["ticks"]
+        target["sampleEndTicks"] = previous["sampleEndTicks"]
+        target["usedBytes"] = previous["usedBytes"] - 4096
+        self.write_table("native-gc-marks.tsv", list(rows[0]), [list(row.values()) for row in rows])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertEqual(result["updatePhaseClosedFrames"], 3000)
+        phase = result["updatePhaseTotals"]["vitals"]
+        self.assertEqual(phase["negativeSegments"], 1)
+        self.assertEqual(phase["positiveNetUsedBytes"], 2999 * 32)
+        self.assertEqual(phase["netUsedBytes"], 2999 * 32 - 4096)
+        self.assertAlmostEqual(phase["wallMs"], 2999 * .02)
+        parent = result["phaseTotals"]["productUpdate"]
+        self.assertEqual(parent["positiveNetUsedBytes"], 2688000)
+        self.assertEqual(parent["negativeSegments"], 0)
+        self.assertEqual(parent["segments"], 3000)
+
+    def test_duplicate_phase_boundary_is_uncovered_even_when_totals_telescope(self):
+        self.add_update_phases()
+        rows = ANALYSIS.read_table(self.source / "native-gc-marks.tsv")
+        target = next(row for row in rows if row["frame"] == 222 and row["scope"] == 22)
+        duplicate = dict(target, index=len(rows), ticks=target["ticks"] + 2, sampleEndTicks=target["ticks"] + 3)
+        rows.append(duplicate)
+        rows.sort(key=lambda row: row["ticks"])
+        self.write_table("native-gc-marks.tsv", list(rows[0]), [list(row.values()) for row in rows])
+        status = json.loads((self.source / "native-gc-status.json").read_text())
+        status.update(marks=len(rows), marksWritten=len(rows))
+        self.write_json("native-gc-status.json", status)
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertIn("update-phase-boundaries", result["status"])
+        self.assertLess(result["updatePhaseClosedFrames"], 3000)
+
+    def test_interleaved_non_phase_mark_cannot_fake_full_phase_closure(self):
+        self.add_update_phases()
+        rows = ANALYSIS.read_table(self.source / "native-gc-marks.tsv")
+        target = next(row for row in rows if row["frame"] == 222 and row["scope"] == 22)
+        extra = dict(target, index=len(rows), scope=6, ticks=target["ticks"] + 2, sampleEndTicks=target["ticks"] + 3)
+        rows.append(extra)
+        rows.sort(key=lambda row: row["ticks"])
+        self.write_table("native-gc-marks.tsv", list(rows[0]), [list(row.values()) for row in rows])
+        status = json.loads((self.source / "native-gc-status.json").read_text())
+        status.update(marks=len(rows), marksWritten=len(rows))
+        self.write_json("native-gc-status.json", status)
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertIn("update-phase-ledger-not-closed", result["status"])
+        self.assertEqual(result["updatePhaseClosedFrames"], 2999)
+
 
 if __name__ == "__main__":
     unittest.main()
