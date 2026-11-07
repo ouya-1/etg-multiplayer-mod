@@ -23,12 +23,12 @@ B  bossRx=acc:5523 animSamples:1   roomOk:0  roomBad:27  actorNull:26 rootSkip:2
 1. `frame.room == actorRoom == (116,152)` —— 副本本身放在主机广播的房间，
    副本位置是对的。
 2. `player.Room=(165,11)` —— **客机玩家不在那个房间**。
-3. `match=0` → `continue`（`src/EtgMultiplayerBosses.cs:891-892`），
+3. `match=0` → `continue`（`src/EtgMultiplayerBosses.cs:890-894`），
    后面所有 boss 呈现逻辑（入场动画、肖像、音乐相位）全部跳过。
 
 ## 产品判据原文
 
-`src/EtgMultiplayerBosses.cs:889-892`：
+`src/EtgMultiplayerBosses.cs:890-894`：
 
 ```csharp
 bool roomMatch = player != null && player.CurrentRoom != null
@@ -62,7 +62,7 @@ if (!roomMatch) continue;
 
 ## 边界
 
-- 静态判据（`EtgMultiplayerBosses.cs:889-892`）与运行时读数（`BOSS-ROOM-MATCH`、
+- 静态判据（`EtgMultiplayerBosses.cs:890-894`）与运行时读数（`BOSS-ROOM-MATCH`、
   `roomBad=27`）互证；**但没有做端到端的修复验证**。
 - **#619 第 3 项仍不勾。** 客机侧 boss 入场呈现被整段跳过，是实打实的缺口，
   虽然结局链（credits）双端都到了。
@@ -89,7 +89,7 @@ if (!roomMatch) continue;
 ## 被跳过的具体内容
 
 `if (!roomMatch) continue;` 之前已完成的：
-`BossAnimSample`（`:882`）、`extant.Add`（`:883`）——所以身体帧同步仍在跑
+`BossAnimSample`（`:884`）、`extant.Add`（`:885`）——所以身体帧同步仍在跑
 （`animSamples=1` 那一次就是它）。
 
 被跳过的：
