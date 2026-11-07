@@ -67,6 +67,10 @@ namespace UnityEngine
     public sealed class GameObject
     {
         public bool activeInHierarchy = true;
+        public string name;
+        public float destroyDelay;
+        public readonly Transform transform = new Transform();
+        public GameObject(string objectName = null) { name = objectName; }
         public Projectile projectile;
         public BraveBehaviour braveBehaviour;
         public readonly MonoBehaviour other = new MonoBehaviour();
@@ -84,6 +88,7 @@ namespace UnityEngine
     {
         public static int destroyed;
         public static void Destroy(GameObject value) { if (!value.activeInHierarchy) return; value.activeInHierarchy = false; destroyed++; }
+        public static void Destroy(GameObject value, float delay) { value.destroyDelay = delay; }
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
@@ -172,7 +177,11 @@ public sealed class ProjectileImpactVFXPool
         Vector2 normal, Vector2 velocity, bool death)
     { enemyCalls++; lastImpact=position; lastNormal=normal; lastDeath=death; }
 }
-public sealed class ExplosionData { public GameObject effect; public bool useDefaultExplosion, rotateEffectToNormal; }
+public sealed class ExplosionData { public GameObject effect; public bool useDefaultExplosion, rotateEffectToNormal, playDefaultSFX; }
+public static class AkSoundEngine
+{
+    public static uint PostEvent(string eventName, GameObject emitter) { return 0; }
+}
 public sealed class ExplosiveModifier : MonoBehaviour
 {
     public bool doExplosion = true;

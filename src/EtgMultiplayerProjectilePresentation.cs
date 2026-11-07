@@ -174,8 +174,18 @@ namespace EtgMultiplayer
             // This is deliberately SpawnVFX, not Exploder.Explode. The latter repeats damage,
             // breakables, goop ignition, projectile deletion and screen/mixer side effects.
             if (source.effect != null)
-                SpawnManager.SpawnVFX(source.effect, center, source.rotateEffectToNormal
+            {
+                GameObject visual = SpawnManager.SpawnVFX(source.effect, center, source.rotateEffectToNormal
                     ? Quaternion.Euler(0f, 0f, Vector2.zero.ToAngle()) : Quaternion.identity);
+                if (visual != null && source.playDefaultSFX)
+                {
+                    GameObject soundSource = new GameObject("EtgmProjectileExplosionSound");
+                    Vector3 position = visual.transform.position;
+                    soundSource.transform.position = new Vector3(position.x, position.y, position.y);
+                    AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
+                    UnityEngine.Object.Destroy(soundSource, 5f);
+                }
+            }
         }
 
         private void ReplayRemoteProjectileMidair(Projectile projectile)
