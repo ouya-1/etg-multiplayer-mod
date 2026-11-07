@@ -198,8 +198,9 @@ public sealed partial class RealPlayProbe
         HookPilotIntroSkip();
         // 每帧都试：控制器可能在 DontDestroyOnLoad 之前就被重建，单次置位会漏。
         PilotPastController controller = UnityEngine.Object.FindObjectOfType<PilotPastController>();
-        if (controller == null) return;
-        if (!controller.InstantBossFight)
+        // 注意：控制器在开场结束后会被销毁/切换，这里**不能** early return，
+        // 否则下面的 skip 泵就再也不会跑（w6 就是这样，一行 PILOT-PROBE 都没有）。
+        if (controller != null && !controller.InstantBossFight)
         {
             controller.InstantBossFight = true;
             PilotInstantSeq++;
