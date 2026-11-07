@@ -101,6 +101,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [string[]]$RequireCompiledSource = @(),
     [ValidateRange(60,1800)][int]$TimeoutSeconds = 360,
     [string]$ProductPath,
+    [string]$PrecompiledProbeDirectory,
     # #355：隔离 worktree 可显式绑定只读游戏安装目录；空值保留旧父目录行为。
     [string]$GameDirectory = '',
     [ValidateSet('Currency','Meta')][string]$PickupSweepKind = 'Currency',
@@ -140,6 +141,15 @@ function Test-CompileOnlyTouchedAcceptable([string]$Value) {
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+if ($PrecompiledProbeDirectory) {
+    if ($CompileOnly -or $BossPresentationFixtureSource -or $ScreenshotCapture -eq 'window') {
+        throw 'PRECOMPILED_PROBE_BASE_ONLY: no CompileOnly, named Boss fixture or native window capture'
+    }
+    $PrecompiledProbeDirectory = (Resolve-Path -LiteralPath $PrecompiledProbeDirectory).Path
+    foreach ($relative in @('Probe\RealPlayProbe.dll', 'FailureDump\ProbeFailureDump.exe', 'DesktopCapture\ProbeDesktopCapture.exe', 'EarlyIsolation\ProbeEarlyIsolation.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory $relative) -PathType Leaf)) { throw ('PRECOMPILED_PROBE_INPUT_MISSING: ' + $relative) }
+    }
+}
 . (Join-Path $PSScriptRoot 'ProbeBossRoutePlan.ps1')
 if ($FrameTiming -and -not $ProjectileCase) { throw 'FrameTiming requires ProjectileCase.' }
 # #270: profile semantics live in two small top-level helpers so the offline gate can execute
@@ -1208,6 +1218,17 @@ try {
         -TaskIds @($auditTasks | ForEach-Object { $_.Groups[2].Value }) `
         -ClosedTaskIds @($auditTasks | Where-Object { $_.Groups[1].Value -ne ' ' } | ForEach-Object { $_.Groups[2].Value })
     # 2026-11-01 用户规则：不再用产品 SHA 与旧审核记录比对；$audit 仍按原样读取供人工核对。
+    if ($PrecompiledProbeDirectory) {
+        $dumpTool = Join-Path $run 'ProbeFailureDump.exe'
+        $captureTool = Join-Path $run 'ProbeDesktopCapture.exe'
+        $isolationPatcher = Join-Path $run 'ProbeEarlyIsolation.dll'
+        $fixture = Join-Path $run 'RealPlayProbe.dll'
+        Copy-Item -LiteralPath (Join-Path $PrecompiledProbeDirectory 'FailureDump\ProbeFailureDump.exe') -Destination $dumpTool
+        Copy-Item -LiteralPath (Join-Path $PrecompiledProbeDirectory 'DesktopCapture\ProbeDesktopCapture.exe') -Destination $captureTool
+        Copy-Item -LiteralPath (Join-Path $PrecompiledProbeDirectory 'EarlyIsolation\ProbeEarlyIsolation.dll') -Destination $isolationPatcher
+        Copy-Item -LiteralPath (Join-Path $PrecompiledProbeDirectory 'Probe\RealPlayProbe.dll') -Destination $fixture
+        Write-Output ('PRECOMPILED_PROBE base-only input=' + $PrecompiledProbeDirectory)
+    } else {
     $guardText = [IO.File]::ReadAllText((Join-Path $inputs 'TestDesktopGuard.cs'))
     $guardText = $guardText.Substring(0, $guardText.IndexOf('public sealed partial class FourPlayerScenario'))
     $guard = Join-Path $run 'TestDesktopGuard.cs'
@@ -1370,6 +1391,7 @@ try {
         (Join-Path $inputs 'RealPlayRound2Environment.cs') `
         (Join-Path $inputs 'DungeonAuthorityCodecChecks.cs') $guard @refs $extraCompileSources
     if ($LASTEXITCODE -ne 0) { throw 'Probe compile failed.' }
+    }
     $runtimeNames = @($roles)
     if ($RecoveryRestart) { $runtimeNames += 'B-restarted' }
     if ($HostRestart) { $runtimeNames += 'A-restarted' }

@@ -2,7 +2,7 @@
 
 ## 当前候选：恢复保存同帧量具（基础probe私有编译通过）
 
-2026-11-07续轮，main仍 `fb92a9be` / 协议155，自有 `fix/695-client-stutter` 从 `d7832449` 继续。用户要求接着补齐私有入口；本轮完整基础probe与默认产品回归均编译通过。未改产品行为、未启动游戏，不把151数字当155改前基线，也不把编译通过当修复完成。
+2026-11-07续轮，main仍 `fb92a9be` / 协议155，自有 `fix/695-client-stutter` 已交付基础入口 `80562ad2` 并继续补运行入口的预编译输入。完整基础probe、三辅助产物与默认产品回归均编译通过。未改产品行为、未启动游戏，不把151数字当155改前基线，也不把编译通过当修复完成。
 
 ### 修改与采样合同
 
@@ -64,6 +64,27 @@ python -I -B -X utf8 tests/test_recovery_trace_analysis.py
 
 另一独立审查确认基础probe源/引用/参数/guard及TEMP边界，未发现阻断缺陷；指出 `authority.flags` 只含响应文件参数，本轮新增 `commandLineFlags=["-noconfig"]`明确其余实际命令行参数，未改变编译命令。已有r2实际编译报告保留原貌，不倒填字段；新PlanOnly控制另核该字段。本次只测默认游戏父目录与基础probe，不覆盖runner的非默认GameDirectory、可选命名夹具或完整运行准备。
 
+### 预编译产物接入（仍未运行游戏）
+
+后续只读核对发现原runner即使已有probe DLL仍会无条件编译三个helper和probe，本轮继续在指定私有入口增加 `FailureDump`、`DesktopCapture`、`EarlyIsolation` 三个Target，取各自原native编译AST，而不是用产品规则编译helper。新bundle固定为 `%TEMP%/etgm695-probe-bundle-20261107-r4-84ae775d`：
+
+|目标|源/显式引用|真实编译|产物相对bundle|
+|---|---|---|---|
+|Probe|139/19|exit0、0错误、160警告|`Probe/RealPlayProbe.dll`|
+|FailureDump|1/1|exit0、0错误、3警告|`FailureDump/ProbeFailureDump.exe`|
+|DesktopCapture|1/2|exit0、0错误、9警告|`DesktopCapture/ProbeDesktopCapture.exe`|
+|EarlyIsolation|3/4|exit0、0错误、0警告|`EarlyIsolation/ProbeEarlyIsolation.dll`|
+
+均先PlanOnly再真实编译，子进程EXITED/drained=true，scratch已清；只编译、不执行helper或patcher。两个Framework exe沿原runner使用默认csc框架配置，1/2是**显式**引用数，不是包含csc默认引用的总数；没有给它们强加 `-noconfig`/`-nostdlib`。默认产品再回归一次，397源/18引用/63PNG、exit0/0错误/73警告，DLL不保留。
+
+`tests/run_real_play_probe.ps1`新增 `PrecompiledProbeDirectory`：入口检查四个实际文件，后续只复制到本轮运行目录，跳过原native四个csc；没改原普通编译路径、角色数量、存档准备或授权条件。只接受基础probe，不接 `CompileOnly`、具名Boss/extra源和C++窗口采集。当前只测试Direct/default game范围；非Direct网络与窗口布局等外围PowerShell Add-Type尚未执行，不能据跳过四个csc宣称完整runner没有其它编译/副作用。
+
+新增 `tests/test_probe_precompiled_inputs.ps1`直接提取真实runner的preflight与copy分支执行7项：既有四编译调用确实留在else、预编译复制/消费者变量、默认不启用及4类拒绝均通过。未执行完整runner，未创建游戏运行树或读取存档；copy测试只在本轮TEMP生成4个副本，未加载它们。最新构建控制为23项静态＋9项PlanOnly（5个target＋4个输入负例），17＋9个分析用例仍通过。
+
+独立增量审查确认三个helper参数/引用、copy后的四消费者路径与原runner一致，未发现阻断缺陷。只核存在/复制，不声称入口验证了四产物跨文件同源；本轮来源由四次明确构建命令及各自result记录。没有新增哈希或跨文件身份门，也没有将分支测试当成插件加载通过。
+
+实机仍有明确边界：runner的 `RoleCount=2..4` 与本会话“不启动第二实例”不兼容，不能直接 `LaunchGame`。本轮没有修改角色/健康检查为伪单端，也没有操控其它会话；后续需要单端采样接入同版本外部主机或明确可用的真实对局窗口。编译齐全不等于原生启动已就绪，M1/M2/M4继续未勾。
+
 ### 验证、剩余缺口与接续
 
 - 17个合成Python用例及独立复跑通过，覆盖归帧、父子不重算、负净堆/三代GC、loading两端/120预热、严格阈值、跨区间、缺parent、状态丢样、schema、原异常位、共享helper来源、角色切换、成功no-op、GC边界及首尾缺样；接线检查只是字符串/表头一致性，不是C#编译或真实Harmony验证。此前151分析的9个用例仍通过。
@@ -72,6 +93,7 @@ python -I -B -X utf8 tests/test_recovery_trace_analysis.py
 - 本轮不启动、停止、暂停或控制游戏/Unity/Wwise；不写游戏资源、正式插件或存档配置。只创建独占TEMP编译输入/输出，没有游戏运行副本或原生日志。此前两次清理拒绝不重试/不换路径，自有worktree和已存在API草稿暂留并沿用BLOCKED(cleanup-policy)。
 - 本轮新增单文件TEMP源副本已核绝对路径、祖先/后代无重解析点、所有权及无活动消费者，但删除命令也被执行策略拒绝；未执行、未重试、不换方式，保留 `etgm695-trace-src-20261107-84ae775d-c9be5d38` 并记BLOCKED(cleanup-policy)。四份result与产品候选是后续输入/最小证据；两次编译scratch及单类DLL已由获准入口清除，不能与该拒绝混为一谈。
 - 本轮新probe和产品回归的scratch/guard、回归产品DLL已由入口清理；基础probe候选、上轮产品输入与轻量result留作后续使用。没有生成新的游戏副本或人工源复制目录；此前拒绝路径未重试。
+- r4 bundle现为活跃候选；复制测试的4产物与被替代r2 probe DLL均核绝对路径、祖先/后代无重解析点、所有权及无活动消费者后，删除命令整体被策略拒绝。未执行、未重试/换方式，暂留 `%TEMP%/etgm695-precompiled-inputs-20261107-r4-84ae775d/copied-inputs` 及 `etgm695-probe-build-20261107-r2-84ae775d/RealPlayProbe.dll`，BLOCKED(cleanup-policy)不能写成已清。
 - 上轮Git差异检查真实报过内存不足并中断，未把它写成通过；本轮重查环境后同项通过，没有停止他人进程、修改系统内存设置或回退别人的工作。
 - **当前进度：已勾 1/4（本轮 +0；M3此前仅按“工具缺口已明确”分支勾选）**。本轮17个恢复分析用例与9个日志分析用例复跑均通过，不增加产品验收。未用WINDOW，N/T不适用。缺155同场景定量基线、闭合堆账、真实分配归因、单点产品修复和可见行为复测，原目标仍未完成；不因编译成功猜测优化或削减保存/表现能力。
 

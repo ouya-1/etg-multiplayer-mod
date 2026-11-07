@@ -32,6 +32,8 @@
 .PARAMETER Target
     Product uses the product entry. Probe builds the base RealPlayProbe.dll from the native
     runner's compile declaration, without named Boss fixtures, helper executables or a launch.
+    FailureDump, DesktopCapture and EarlyIsolation build the runner's respective support
+    artifacts without executing them.
 
 .PARAMETER ProductPath
     Existing private product DLL referenced by Target Probe; never overwritten or deployed.
@@ -44,7 +46,7 @@ param(
     [switch]$RetainCandidate,
     [string]$OutputDirectory,
     [string]$SourceDirectory,
-    [ValidateSet('Product', 'Probe')][string]$Target = 'Product',
+    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation')][string]$Target = 'Product',
     [string]$ProductPath,
     [int]$CompileTimeoutSeconds = 600
 )
@@ -52,22 +54,29 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 if ($PlanOnly -and $RetainCandidate) { throw 'CONFLICTING_MODES: -PlanOnly and -RetainCandidate' }
-if ($Target -eq 'Probe' -and $SourceDirectory) { throw 'PROBE_SOURCE_DIRECTORY_UNSUPPORTED: sources come from the runner' }
+if ($Target -ne 'Product' -and $SourceDirectory) { throw 'PROBE_SOURCE_DIRECTORY_UNSUPPORTED: sources come from the runner' }
 if ($Target -eq 'Probe' -and -not $ProductPath) { throw 'PROBE_PRODUCT_REQUIRED' }
-if ($Target -eq 'Product' -and $ProductPath) { throw 'PRODUCT_PATH_REQUIRES_PROBE' }
+if ($Target -ne 'Probe' -and $ProductPath) { throw 'PRODUCT_PATH_REQUIRES_PROBE' }
 
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 
 $fixture = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\') } else { Join-Path $tempRoot ('issue4-candidate-build-' + [guid]::NewGuid().ToString('N')) }
 $compileDir = Join-Path $fixture 'compile'
-$privateOut = Join-Path $fixture $(if ($Target -eq 'Probe') { 'RealPlayProbe.dll' } else { 'EtgMultiplayerMod.dll' })
+$outputName = switch ($Target) {
+    'Product' { 'EtgMultiplayerMod.dll' }
+    'Probe' { 'RealPlayProbe.dll' }
+    'FailureDump' { 'ProbeFailureDump.exe' }
+    'DesktopCapture' { 'ProbeDesktopCapture.exe' }
+    'EarlyIsolation' { 'ProbeEarlyIsolation.dll' }
+}
+$privateOut = Join-Path $fixture $outputName
 $roots = [ordered]@{
-    src = $(if ($Target -eq 'Probe') { Join-Path $project 'tests' } elseif ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' })
+    src = $(if ($Target -ne 'Product') { Join-Path $project 'tests' } elseif ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' })
     assets = Join-Path $project 'docs\lobby-v1\assets'
     managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
     bepinex = Join-Path (Split-Path -Parent $project) 'BepInEx\core'
-    entry = Join-Path $project $(if ($Target -eq 'Probe') { 'tests\run_real_play_probe.ps1' } else { 'build_and_run.ps1' })
+    entry = Join-Path $project $(if ($Target -ne 'Product') { 'tests\run_real_play_probe.ps1' } else { 'build_and_run.ps1' })
 }
 
 $state = @{ ok = $false; failure = $null; stage = 'init'; cleanup = 'NOT_ATTEMPTED' }
@@ -250,14 +259,20 @@ function Get-EntryRules([string]$entryPath) {
 $probeSourceNames = @()
 $guardText = $null
 $guardPath = Join-Path $compileDir 'TestDesktopGuard.cs'
-if ($Target -eq 'Probe') {
-    $ProductPath = [IO.Path]::GetFullPath($ProductPath)
+if ($Target -ne 'Product') {
+    if ($Target -eq 'Probe') { $ProductPath = [IO.Path]::GetFullPath($ProductPath) }
+    $outputArgument = switch ($Target) {
+        'Probe' { '"-out:$fixture"' }
+        'FailureDump' { '"-out:$dumpTool"' }
+        'DesktopCapture' { '"-out:$captureTool"' }
+        'EarlyIsolation' { '"-out:$isolationPatcher"' }
+    }
     $tokens = $null; $parseErrors = $null
     $probeAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
     if ($parseErrors.Count -gt 0) { throw ('PROBE_ENTRY_PARSE_ERROR: ' + $parseErrors[0].Message) }
     $probeCommands = @($probeAst.FindAll({ param($node)
         $node -is [System.Management.Automation.Language.CommandAst] -and
-        @($node.CommandElements | Where-Object { $_.Extent.Text -eq '"-out:$fixture"' }).Count -gt 0
+        @($node.CommandElements | Where-Object { $_.Extent.Text -eq $outputArgument }).Count -gt 0
     }, $true))
     if ($probeCommands.Count -ne 1) { throw 'PROBE_COMPILE_DECLARATION_NOT_UNIQUE' }
     $probeCommand = $probeCommands[0]
@@ -265,36 +280,51 @@ if ($Target -eq 'Probe') {
         $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Join-Path'
     }, $true) | ForEach-Object { $_.CommandElements[2].Value } | Where-Object { $_ -ne 'RealPlayNamedBossFixture.cs' })
     $flags = @($probeCommand.CommandElements | Where-Object {
-        $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -ne 'noconfig'
+        $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -notin @('noconfig', 'r')
     } | ForEach-Object { $_.Extent.Text })
-    $referenceAssignments = @($probeAst.FindAll({ param($node)
-        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-        $node.Left.Extent.Text -eq '$refs' -and $node.Extent.EndOffset -lt $probeCommand.Extent.StartOffset
-    }, $true))
-    $referenceStart = ($referenceAssignments | Where-Object Operator -eq 'Equals' | Select-Object -Last 1).Extent.StartOffset
+    $commandLineFlags = @($probeCommand.CommandElements | Where-Object {
+        $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'noconfig'
+    } | ForEach-Object { $_.Extent.Text })
     $referenceKeys = @()
-    foreach ($assignment in ($referenceAssignments | Where-Object { $_.Extent.StartOffset -ge $referenceStart })) {
-        foreach ($literal in $assignment.Right.FindAll({ param($node)
-            $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
-            $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]
-        }, $true)) {
-            $value = $literal.Value
-            if ($value -match '^[A-Za-z0-9_.-]+\.dll$') { $referenceKeys += 'managed:' + $value }
-            elseif ($value.StartsWith('-r:$game\BepInEx\core\')) { $referenceKeys += 'bepinex:' + [IO.Path]::GetFileName($value) }
-            elseif ($value -eq '-r:$product') { $referenceKeys += 'product:' }
+    if ($Target -eq 'Probe') {
+        $referenceAssignments = @($probeAst.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -eq '$refs' -and $node.Extent.EndOffset -lt $probeCommand.Extent.StartOffset
+        }, $true))
+        $referenceStart = ($referenceAssignments | Where-Object Operator -eq 'Equals' | Select-Object -Last 1).Extent.StartOffset
+        foreach ($assignment in ($referenceAssignments | Where-Object { $_.Extent.StartOffset -ge $referenceStart })) {
+            foreach ($literal in $assignment.Right.FindAll({ param($node)
+                $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]
+            }, $true)) {
+                $value = $literal.Value
+                if ($value -match '^[A-Za-z0-9_.-]+\.dll$') { $referenceKeys += 'managed:' + $value }
+                elseif ($value.StartsWith('-r:$game\BepInEx\core\')) { $referenceKeys += 'bepinex:' + [IO.Path]::GetFileName($value) }
+                elseif ($value -eq '-r:$product') { $referenceKeys += 'product:' }
+            }
+        }
+        $guardText = [IO.File]::ReadAllText((Join-Path $roots.src 'TestDesktopGuard.cs'))
+        $scenarioMarker = $guardText.IndexOf('public sealed partial class FourPlayerScenario')
+        if ($scenarioMarker -lt 0) { throw 'PROBE_GUARD_SPLIT_MISSING' }
+        $guardText = $guardText.Substring(0, $scenarioMarker)
+    } else {
+        foreach ($element in $probeCommand.CommandElements) {
+            if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -eq 'r') {
+                $referenceKeys += 'framework:' + $element.Argument.Value
+            } elseif ($element -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+                if ($element.Value.StartsWith('-r:$managed\')) { $referenceKeys += 'managed:' + [IO.Path]::GetFileName($element.Value) }
+                elseif ($element.Value.StartsWith('-r:$game\BepInEx\core\')) { $referenceKeys += 'bepinex:' + [IO.Path]::GetFileName($element.Value) }
+            }
         }
     }
-    $guardText = [IO.File]::ReadAllText((Join-Path $roots.src 'TestDesktopGuard.cs'))
-    $scenarioMarker = $guardText.IndexOf('public sealed partial class FourPlayerScenario')
-    if ($scenarioMarker -lt 0) { throw 'PROBE_GUARD_SPLIT_MISSING' }
-    $guardText = $guardText.Substring(0, $scenarioMarker)
     $rules = [ordered]@{
         csc = $probeCommand.CommandElements[0].Value.Replace('$env:WINDIR', $env:WINDIR)
         flags = $flags; out = '-out:$out'; referenceKeys = $referenceKeys; spriteFolders = @()
         invocation = $probeCommand.Extent.Text
     }
-    $resolvedBy = 'PowerShell AST: native RealPlayProbe.dll compile declaration and its preceding $refs assignments; base probe only'
+    $resolvedBy = 'PowerShell AST: native runner compile declaration for ' + $Target + '; Probe uses its preceding $refs assignments'
 } else {
+    $commandLineFlags = @('-noconfig')
     $rules = Get-EntryRules $roots.entry
     $requiredFlags = @('-nologo', '-utf8output', '-codepage:65001', '-nostdlib+', '-target:library', '-langversion:5', '-optimize+')
     foreach ($flag in $requiredFlags) {
@@ -322,9 +352,9 @@ $null = Assert-Under $privateOut $fixture 'candidate'
 try {
     $state.stage = 'inputs'
     New-Item -ItemType Directory -Path $fixture | Out-Null
-    if ($Target -eq 'Probe') {
+    if ($Target -ne 'Product') {
         $sourceFiles = @($probeSourceNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $roots.src $_)).FullName })
-        $sourceFiles += $guardPath
+        if ($Target -eq 'Probe') { $sourceFiles += $guardPath }
     } else {
         $sourceFiles = @(Get-ChildItem -LiteralPath $roots.src -Filter '*.cs' -File | Sort-Object Name | ForEach-Object FullName)
     }
@@ -339,7 +369,7 @@ try {
         if ($key -eq 'product:') { $reference = $ProductPath }
         else {
             $name = $key.Substring($key.IndexOf(':') + 1)
-            $directory = if ($key.StartsWith('managed:')) { $roots.managed } else { $roots.bepinex }
+            $directory = if ($key.StartsWith('managed:')) { $roots.managed } elseif ($key.StartsWith('framework:')) { [IO.Path]::GetDirectoryName($rules.csc) } else { $roots.bepinex }
             $reference = Join-Path $directory $name
         }
         if (-not (Test-Path -LiteralPath $reference -PathType Leaf)) { throw ('REFERENCE_MISSING: ' + $reference) }
@@ -362,7 +392,7 @@ try {
         foreach ($resource in $resources) { $compileArgs += '-resource:' + $resource.path + ',' + $resource.logical }
         [IO.File]::WriteAllLines($response, @($compileArgs | ForEach-Object { '"' + $_ + '"' }), [Text.UTF8Encoding]::new($true))
         $compileOut = Join-Path $compileDir 'compile.out'; $compileErr = Join-Path $compileDir 'compile.err'
-        $compileChild = Start-Process -FilePath $rules.csc -ArgumentList ("-noconfig `"@" + $response + "`"") -WindowStyle Hidden -PassThru `
+        $compileChild = Start-Process -FilePath $rules.csc -ArgumentList (($commandLineFlags -join ' ') + ' "@' + $response + '"') -WindowStyle Hidden -PassThru `
             -WorkingDirectory $compileDir -RedirectStandardOutput $compileOut -RedirectStandardError $compileErr
         # The live child is registered immediately, so every later path -- including a throw from
         # the log readers -- still knows exactly which process this round started.
@@ -392,7 +422,7 @@ try {
         $warningCount = [regex]::Matches($compileLog, 'warning CS\d+:').Count
         $exitCode = -1
         if ($terminal -eq 'EXITED') { try { $exitCode = $compileChild.ExitCode } catch { $exitCode = -1 } }
-        [void]$cases.Add([ordered]@{ name = $(if ($Target -eq 'Probe') { 'full-probe-compile' } else { 'full-product-compile' }); ran = $true; pid = $compileChild.Id; started = $childIdentity
+        [void]$cases.Add([ordered]@{ name = ('full-' + $Target.ToLowerInvariant() + '-compile'); ran = $true; pid = $compileChild.Id; started = $childIdentity
             waited = $waited; terminal = $terminal; exit = $exitCode; drained = $drained; diagnostics = $diagnostics.Count })
         $state.childPid = $compileChild.Id
         $state.childTerminal = $terminal
@@ -402,7 +432,7 @@ try {
         if (-not $waited) { throw ('COMPILE_TIMEOUT: pid=' + $compileChild.Id + ' exceeded ' + $CompileTimeoutSeconds + 's terminal=' + $terminal) }
         if ($terminal -ne 'EXITED' -and $terminal -ne 'TERMINATED_TIMEOUT') { throw ('COMPILE_CHILD_NOT_TERMINAL: ' + $terminal) }
         if ($exitCode -ne 0) {
-            $failurePrefix = if ($Target -eq 'Probe') { 'PROBE_COMPILE_FAILED' } else { 'PRODUCT_COMPILE_FAILED' }
+            $failurePrefix = if ($Target -ne 'Product') { $Target.ToUpperInvariant() + '_COMPILE_FAILED' } else { 'PRODUCT_COMPILE_FAILED' }
             throw ($failurePrefix + ": exit=" + $exitCode + " diagnostics=" + $diagnostics.Count + " first=" + $(if ($diagnostics.Count -gt 0) { $diagnostics[0] } else { 'none' }))
         }
         if (-not (Test-Path -LiteralPath $privateOut)) { throw 'COMPILE_OK_BUT_NO_OUTPUT' }
@@ -466,18 +496,18 @@ try {
 }
 
 $report = [ordered]@{
-    task = $(if ($Target -eq 'Probe') { 'issue695-private-probe-build' } else { 'issue414-private-candidate-build' })
+    task = $(if ($Target -ne 'Product') { 'issue695-private-probe-build' } else { 'issue414-private-candidate-build' })
     command = 'pwsh -NoProfile -File tools/build_review_candidate.ps1'
     mode = $(if ($PlanOnly) { 'PlanOnly' } else { 'PrivateCompile' })
     target = $Target
     baseline = [ordered]@{ toolHead = (& git -C $project rev-parse HEAD); sourceHead = (& git -C $roots.src rev-parse HEAD) }
     inputs = [ordered]@{ sourceDirectory = $roots.src; sources = $sourceFiles.Count; resources = $resources.Count; references = $references.Count
-        productPath = $ProductPath; probeSources = $(if ($Target -eq 'Probe') { @($sourceFiles | ForEach-Object { [IO.Path]::GetFileName($_) }) } else { @() }) }
+        productPath = $ProductPath; probeSources = $(if ($Target -ne 'Product') { @($sourceFiles | ForEach-Object { [IO.Path]::GetFileName($_) }) } else { @() }) }
     authority = [ordered]@{
         entry = $roots.entry
         resolvedBy = $resolvedBy
         flags = $rules.flags
-        commandLineFlags = @('-noconfig')
+        commandLineFlags = $commandLineFlags
         outTemplate = $rules.out
         referenceKeys = $rules.referenceKeys
         spriteFolders = $rules.spriteFolders

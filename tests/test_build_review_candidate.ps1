@@ -66,7 +66,7 @@ if ($product.inputs.resources -le 0 -or $product.inputs.probeSources.Count -ne 0
 if ($product.authority.referenceKeys -notcontains 'managed:UnityEngine.ImageConversionModule.dll') { throw 'Product image conversion reference missing' }
 if ($probe.target -ne 'Probe' -or $probe.inputs.resources -ne 0 -or $probe.inputs.productPath -ne [IO.Path]::GetFullPath($ProductPath)) { throw 'Wrong probe input scope' }
 $runnerText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'run_real_play_probe.ps1'))
-$nativeBlock = [regex]::Match($runnerText, '(?ms)^\s*\$fixture = Join-Path \$run ''RealPlayProbe\.dll''\s*\r?\n(?<compile>.+?)^\s*if \(\$LASTEXITCODE').Groups['compile'].Value
+$nativeBlock = [regex]::Match($runnerText, '(?ms)^\s*\$fixture = Join-Path \$run ''RealPlayProbe\.dll''[ \t]*\r?\n(?<compile>[ \t]*& .+?)^\s*if \(\$LASTEXITCODE').Groups['compile'].Value
 if (-not $nativeBlock) { throw 'Native probe compile declaration missing from test input' }
 $expectedSources = @([regex]::Matches($nativeBlock, '\(Join-Path \$inputs ''([^'']+\.cs)''\)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'RealPlayNamedBossFixture.cs' }) + @('TestDesktopGuard.cs')
 if ($probe.inputs.sources -ne $expectedSources.Count -or @(Compare-Object $expectedSources $probe.inputs.probeSources).Count) { throw 'Probe source list differs from the native runner' }
@@ -100,8 +100,24 @@ foreach ($case in $negativeCases) {
         if ($failedResult.ok -or $failedResult.cases.Count -ne 0 -or $failedResult.failure -notlike '*REFERENCE_MISSING*') { throw 'Missing reference reported as a successful plan or compile' }
     } elseif (Test-Path -LiteralPath $caseOutput) { throw 'Invalid mode wrote an output directory' }
 }
-$summary = [ordered]@{ staticChecks = $checks; planCases = 2; negativeCases = $negativeCases.Count
+$helperCases = @(
+    @{ target = 'FailureDump'; sources = @('ProbeFailureDump.cs'); refs = @('framework:System.Runtime.Serialization.dll'); flags = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe'); commandFlags = @() },
+    @{ target = 'DesktopCapture'; sources = @('ProbeDesktopCapture.cs'); refs = @('framework:System.Runtime.Serialization.dll', 'framework:System.Drawing.dll'); flags = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe'); commandFlags = @() },
+    @{ target = 'EarlyIsolation'; sources = @('ProbeSaveIsolationPatcher.cs', 'ProbePlatformIsolationPatcher.cs', 'ProbePlatformPolicy.cs'); refs = @('managed:mscorlib.dll', 'managed:System.dll', 'managed:System.Core.dll', 'bepinex:Mono.Cecil.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') }
+)
+foreach ($case in $helperCases) {
+    $helperOutput = Join-Path $output ($case.target + '-plan')
+    & $tool -Target $case.target -PlanOnly -OutputDirectory $helperOutput
+    $helper = Get-Content -LiteralPath (Join-Path $helperOutput 'result.json') -Raw | ConvertFrom-Json
+    if (-not $helper.ok -or $helper.cases[0].ran -or $helper.inputs.productPath -or $helper.inputs.resources -ne 0) { throw 'Wrong helper plan scope' }
+    if (@(Compare-Object $case.sources $helper.inputs.probeSources).Count) { throw ('Wrong helper sources: ' + $case.target) }
+    if (@(Compare-Object $case.refs $helper.authority.referenceKeys).Count) { throw ('Wrong helper explicit references: ' + $case.target) }
+    if (@(Compare-Object $case.flags $helper.authority.flags).Count) { throw ('Wrong helper compiler flags: ' + $case.target) }
+    if ($helper.authority.commandLineFlags.Count -ne $case.commandFlags.Count -or
+        ($case.commandFlags.Count -gt 0 -and @(Compare-Object $case.commandFlags $helper.authority.commandLineFlags).Count)) { throw ('Wrong helper command-line flags: ' + $case.target) }
+}
+$summary = [ordered]@{ staticChecks = $checks; planCases = 2 + $helperCases.Count; negativeCases = $negativeCases.Count
     probeSources = $probe.inputs.sources; probeReferences = $probe.inputs.references; probeResources = $probe.inputs.resources
     compilerInvoked = $false; ok = $true }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'test-summary.json') -Encoding utf8NoBOM
-Write-Output ('PASS candidate-build plan controls=6; compiler not invoked; result=' + (Join-Path $output 'test-summary.json'))
+Write-Output ('PASS candidate-build plan controls=9; compiler not invoked; result=' + (Join-Path $output 'test-summary.json'))

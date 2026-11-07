@@ -2,6 +2,25 @@
   "issue": 695,
   "date": "2026-11-07",
   "scope": "用户允许在自有worktree临时采用PR417工具做私有编译；不合并、不部署、不启动游戏",
+  "precompiledHandoff": {
+    "baseline": "80562ad2df25063ee7a3e250fb6bcdb8fa1825ad",
+    "bundle": "%TEMP%/etgm695-probe-bundle-20261107-r4-84ae775d",
+    "targets": [
+      {"target": "Probe", "sources": 139, "explicitReferences": 19, "warnings": 160, "artifact": "Probe/RealPlayProbe.dll"},
+      {"target": "FailureDump", "sources": 1, "explicitReferences": 1, "warnings": 3, "artifact": "FailureDump/ProbeFailureDump.exe"},
+      {"target": "DesktopCapture", "sources": 1, "explicitReferences": 2, "warnings": 9, "artifact": "DesktopCapture/ProbeDesktopCapture.exe"},
+      {"target": "EarlyIsolation", "sources": 3, "explicitReferences": 4, "warnings": 0, "artifact": "EarlyIsolation/ProbeEarlyIsolation.dll"}
+    ],
+    "allTargets": "PlanOnly通过；真实编译均exit0/0错误、EXITED/drained=true，scratch清理DELETED；没有执行任何helper、patcher或game",
+    "frameworkReferenceLimit": "FailureDump/DesktopCapture遵从原runner默认.NET Framework csc配置，1/2为显式引用数，不包含默认框架引用总数；不追加-noconfig或-nostdlib",
+    "runnerInput": "PrecompiledProbeDirectory，复制上述四产物后跳过原native四个csc；不改普通路径、角色数量、存档准备或授权规则",
+    "independentReview": "只读确认helper编译形态、copy/消费者路径与默认Direct边界；未发现阻断缺陷。存在性/复制测试不证明跨文件同源或原生加载。",
+    "copyTests": {"output": "%TEMP%/etgm695-precompiled-inputs-20261107-r4-84ae775d/result.json", "cases": 7, "ok": true, "scope": "仅实际runner AST的preflight与copy分支；没有执行完整runner/运行树/存档准备"},
+    "buildControls": {"output": "%TEMP%/etgm695-build-controls-20261107-r5-84ae775d/test-summary.json", "staticChecks": 23, "planCases": 5, "negativeCases": 4, "ok": true, "compilerInvoked": false},
+    "productRegression": "%TEMP%/etgm695-product-regression-20261107-r4-84ae775d/result.json：397源/18引用/63资源，exit0/0错误/73警告，EXITED/drained=true，未保留DLL",
+    "nativeLimit": "runner仍RoleCount=2..4，未提供单端挂载/外部同版本主机；本会话不双开，未实机。外围PowerShell Add-Type等既有准备未执行，不宣称整个runner绝不编译。",
+    "cleanup": "r4为活跃候选。复制测试四产物与被替代r2 probe DLL均核绝对路径、祖先/后代重解析点、所有权及无活动消费者；删除命令整体被策略拒绝，未执行、未重试/绕过，暂留。此前拒绝路径也未触碰。"
+  },
   "currentRound": {
     "baseline": "d7832449d5e70d6eefe3c6acabf03f7bca297558",
     "change": "在指定私有入口增加Target Probe/ProductPath，使用native runner基础探针的AST源集/参数/引用；不执行runner",
