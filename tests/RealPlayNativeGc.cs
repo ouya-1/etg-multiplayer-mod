@@ -73,7 +73,9 @@ public static class RealPlayNativeGc
     private static MethodCall methodBegin, methodEnd;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet, packetNet, updatePhases;
+    private static bool methodNet, packetNet, projectileNet, updatePhases;
+    [ThreadStatic]
+    private static int reflectionMethodDepth;
     private static HeapSentinel heapSentinel;
 
     private sealed class HeapSentinel
@@ -114,6 +116,7 @@ public static class RealPlayNativeGc
             scopeCalls = (ReadScopeCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_calls"), typeof(ReadScopeCount));
             methodNet = Environment.GetEnvironmentVariable("ETGM_NATIVE_METHOD_NET") == "1";
             packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1";
+            projectileNet = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PROJECTILE_NET") == "1";
             updatePhases = Environment.GetEnvironmentVariable("ETGM_NATIVE_UPDATE_PHASES") == "1";
             if (methodNet)
             {
@@ -138,11 +141,12 @@ public static class RealPlayNativeGc
                     postfix: new HarmonyMethod(typeof(RealPlayNativeGc), name + "End"));
             }
             string[] methods = { "PumpReceive", "Receive", "TickSession", "Suppress", "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts",
-                "HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot" };
+                "HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot",
+                "TickProjectileSync", "TickProjectileReflectionTransport", "RefreshResourceTelemetry" };
             Type[] owners = { pluginType, pluginType.GetNestedType("UdpTransport", BindingFlags.NonPublic), pluginType,
                 pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine"), pluginType, pluginType,
-                pluginType, pluginType, pluginType, pluginType };
-            for (int slot = 0; slot < (packetNet ? methods.Length : methodNet ? 6 : 4); slot++)
+                pluginType, pluginType, pluginType, pluginType, pluginType, pluginType, pluginType };
+            for (int slot = 0; slot < (projectileNet ? methods.Length : packetNet ? 10 : methodNet ? 6 : 4); slot++)
                 hooks.Patch(AccessTools.Method(owners[slot], methods[slot]),
                     prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "Begin"),
                     finalizer: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "End"));
@@ -213,6 +217,26 @@ public static class RealPlayNativeGc
     private static Exception Scope8End(Exception __exception) { return ScopeEnd(8, __exception); }
     private static void Scope9Begin() { ScopeBegin(9); }
     private static Exception Scope9End(Exception __exception) { return ScopeEnd(9, __exception); }
+    private static void Scope10Begin() { ScopeBegin(10); }
+    private static Exception Scope10End(Exception __exception) { return ScopeEnd(10, __exception); }
+    private static void Scope11Begin(out int __state)
+    {
+        __state = -1;
+        if (!recording) return;
+        __state = reflectionMethodDepth++;
+        if (__state == 0) ScopeBegin(11);
+    }
+    private static Exception Scope11End(int __state, Exception __exception)
+    {
+        if (__state >= 0)
+        {
+            reflectionMethodDepth--;
+            if (__state == 0) return ScopeEnd(11, __exception);
+        }
+        return __exception;
+    }
+    private static void Scope12Begin() { ScopeBegin(12); }
+    private static Exception Scope12End(Exception __exception) { return ScopeEnd(12, __exception); }
 
     private static void AllocFrameBeginBegin() { Mark(9, 0L, 0); }
     private static void AllocFrameBeginEnd() { Mark(10, 0L, 0); }
@@ -342,6 +366,7 @@ public static class RealPlayNativeGc
             + ",\"activeScopeCalls\":[" + scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3) + "]"
             + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount
             + ",\"packetNetRequested\":" + (packetNet ? "true" : "false")
+            + ",\"projectileNetRequested\":" + (projectileNet ? "true" : "false")
             + ",\"updatePhasesRequested\":" + (updatePhases ? "true" : "false")
             + ",\"methodSpansWritten\":" + methodsWritten
             + ",\"counterScope\":\"GC-callback-active-method-not-allocation\"}");

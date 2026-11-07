@@ -87,7 +87,7 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn("__declspec(thread) MethodSpan method_starts[ScopeCount]", native)
         self.assertIn("static MethodSpan method_spans[MethodSpanCapacity]", native)
         self.assertIn('"ETGM_NATIVE_METHOD_NET"', managed)
-        self.assertIn("packetNet ? methods.Length : methodNet ? 6 : 4", managed)
+        self.assertIn("projectileNet ? methods.Length : packetNet ? 10 : methodNet ? 6 : 4", managed)
         self.assertIn("return failure;", managed)
         callback = native.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
         self.assertNotIn("method_starts", callback)
@@ -97,7 +97,7 @@ class NativeGcObserverTests(unittest.TestCase):
         native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
         managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
         self.assertIn('packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1"', managed)
-        self.assertIn("ScopeCount = 10, MethodSpanCapacity = 131072", native)
+        self.assertIn("ScopeCount = 13, MethodSpanCapacity = 131072", native)
         self.assertIn("index < 131072", managed)
         self.assertIn('scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3)', managed)
         for slot, name in enumerate(("HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot"), 6):
@@ -126,6 +126,19 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn("private void ProfileMark(string phase)", product)
         self.assertIn("private static void ProfileMarkBegin(string phase)", managed)
         self.assertIn("private static void ProfileMarkEnd(string phase)", managed)
+
+    def test_projectile_methods_require_packet_trace_and_reflection_records_outermost_only(self):
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('projectileNet = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PROJECTILE_NET") == "1"', managed)
+        self.assertIn("[ThreadStatic]\n    private static int reflectionMethodDepth;", managed)
+        self.assertIn("Scope11Begin(out int __state)", managed)
+        self.assertIn("__state = reflectionMethodDepth++;", managed)
+        self.assertIn("if (__state == 0) ScopeBegin(11);", managed)
+        self.assertIn("reflectionMethodDepth--;", managed)
+        self.assertIn("if (__state == 0) return ScopeEnd(11, __exception);", managed)
+        self.assertIn("return __exception;", managed)
+        for name in ("TickProjectileSync", "TickProjectileReflectionTransport", "RefreshResourceTelemetry"):
+            self.assertIn('"' + name + '"', managed)
 
 
 if __name__ == "__main__":

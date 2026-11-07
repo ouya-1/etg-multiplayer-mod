@@ -118,6 +118,27 @@ class NativeMethodNetTests(unittest.TestCase):
         self.assertEqual(result["methods"][9]["positiveNetKiBPerCall"], 2)
         self.assertAlmostEqual(result["methods"][9]["positiveNetKiBPerFrame"], 4 / 3000)
 
+    def test_projectile_mode_has_three_disjoint_calls_and_marks_reflection_outermost(self):
+        self.status.update(packetNetRequested=True, projectileNetRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 10, 221, 1, 0],
+                          [1100, 1110, 2110, 2120, 14096, 18192, 11, 221, 1, 0],
+                          [2200, 2210, 4210, 4220, 18192, 8192, 12, 221, 1, 0]])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(len(result["methods"]), 13)
+        self.assertEqual([row["name"] for row in result["methods"][10:]], ANALYSIS.PROJECTILE_METHODS)
+        self.assertTrue(result["methods"][11]["outermostOnly"])
+        self.assertFalse(result["methods"][10]["outermostOnly"])
+        self.assertEqual(result["methods"][12]["negativeCalls"], 1)
+        self.assertEqual([row["calls"] for row in result["methods"][10:]], [1, 1, 1])
+
+    def test_projectile_scope_requires_recorded_projectile_mode(self):
+        self.status["packetNetRequested"] = True
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 10, 221, 1, 0]] * 3)
+        with self.assertRaisesRegex(ValueError, "span-clock-or-scope"):
+            ANALYSIS.analyze_role(self.source, "B")
+
 
 if __name__ == "__main__":
     unittest.main()

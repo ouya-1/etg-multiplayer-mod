@@ -9,6 +9,7 @@ from pathlib import Path
 METHODS = ["PumpReceive", "UdpTransport.Receive", "TickSession", "NativeEnemyQuarantine.Suppress",
            "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts"]
 PACKET_METHODS = ["HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot"]
+PROJECTILE_METHODS = ["TickProjectileSync", "TickProjectileReflectionTransport", "RefreshResourceTelemetry"]
 
 
 def analyze_role(source, role):
@@ -18,6 +19,8 @@ def analyze_role(source, role):
     if status["methodSpans"] != status["methodSpansWritten"]:
         raise ValueError("UNCOVERED(native-method-span-truncation)")
     names = METHODS + PACKET_METHODS if status.get("packetNetRequested") else METHODS
+    if status.get("projectileNetRequested"):
+        names += PROJECTILE_METHODS
     with (source / "native-method-net.tsv").open(encoding="utf-8-sig", newline="") as stream:
         spans = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream, delimiter="\t")]
     if len(spans) != status["methodSpansWritten"]:
@@ -57,6 +60,7 @@ def analyze_role(source, role):
         widths = [milliseconds(span["endTicks"] - span["startTicks"]) for span in rows]
         overlap = [span for span in rows if any(begin < span["endTicks"] and end > span["startTicks"] for begin, end in cycles)]
         methods.append({"name": name, "calls": len(rows), "recordingCalls": sum(span["scope"] == slot for span in spans),
+            "outermostOnly": name == "TickProjectileReflectionTransport",
             "signedNetUsedBytes": sum(deltas), "positiveNetUsedBytes": sum(max(delta, 0) for delta in deltas),
             "negativeCalls": sum(delta < 0 for delta in deltas), "faultCalls": sum(span["fault"] != 0 for span in rows),
             "positiveNetKiBPerFrame": sum(max(delta, 0) for delta in deltas) / 3000 / 1024,
@@ -70,11 +74,13 @@ def analyze_role(source, role):
         "lastFrame": receipt["lastFrame"], "retainedFrames": 3000, "recordedSpans": len(spans),
         "retainedSpans": len(selected), "methods": methods,
         "packetNetRequested": status.get("packetNetRequested", False),
+        "projectileNetRequested": status.get("projectileNetRequested", False),
         "limits": ["Each method span is inclusive; parent/child spans including packet dispatch must not be summed or subtracted as an exclusive allocation ledger.",
             "Used endpoints include collector quantization, reclaim and other threads; positive parts are not actual allocated bytes.",
             "Elapsed span excludes only native heap-read bracketing, not Harmony/interop or nested observer overhead.",
             "Collector overlap indicates where a collection occurred, not which method accumulated the triggering allocation.",
             "Calls include empty returns and throttled entries; per-call and per-frame denominators are separate.",
+            "Reflection transport counts only outermost calls, whose inclusive span contains actual recursive grant-dispatch work.",
             "Source method frame labels do not imply same-tick host/client pairing or complete engine attribution."]}
 
 

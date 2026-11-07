@@ -226,3 +226,34 @@ r64即时扫空闲后，他票先取得现役锁并起两EtG；runner等30012ms�
 新r63实际source-evidence/product-logs/原帧/marks/最小图与终结保留，四owned GAME/CAPTURE disposed、failures空、原PID已不存在。绝对路径/祖先/树无重解析与launch归属核完；初次收尾检测到本run分析消费者，未删运行副本。独立任务结束后其owned reader12868/29956已自然收束并核不存在、run无消费者，随后只对新r63运行inputs/BepInEx/save/save-legacy复制执行清理，命令在CreateProcess前拒绝，内检查/删除未执行。本轮新TEMP copy-test copied-inputs no消费者/成功receipt已核，其删除也同样拒绝，BLOCKED且两组均不重试/换工具。旧拒绝对象、正式插件/资源/个人档config/local/.codegraph不碰，final候选/bundle保后续输入。
 
 轻量值见[updatephases-summary](issue695-updatephases-summary-20261108.json)。当前进度：已勾3/4（本轮+0），M4与完整Goal未完成；下一步复用已有projectiles子段界标定向三个调用，先量具体申请/执行，不能以阶段量具闭合或小分配优化代卡顿修复。
+
+## 当前弹丸三调用实跑（r65/r66/r67）
+
+基线自有HEAD `74a372c5`、main `2a1e923e`，155产品不变；r65仅tests复用method-net加默认关闭`ETGM_NATIVE_PROJECTILE_NET`，还需methodNet/packetNet才有效，旧4/6/10槽不改。新10 TickProjectileSync、11 TickProjectileReflectionTransport、12 RefreshResourceTelemetry；GC bit1024/2048/4096、native TLS13，表131072/marks262144与ABI不变。反射传输源码支持grant-dispatch nested分支、既有回调测试会驱动重入，但生产调用点只在Update，不宣称当前生产链已实证Tick递归；hook只在ThreadStatic深度0以Harmony __state保存根首尾与活动位，若nested则包含在root耗时/net、calls明确outer-only，不覆盖原起点。异常finalizer原样返回/减depth，不改产品递归或加理论guard。
+
+指定builder PlanOnly→MonoGc0错0警告、Probe142源/19refs/0资源0错160既有警告，scratchDELETED。method12/ABI-source11/GC18通过，pair分支18/静态20与bundle copy9通过；旧r63 method表复算未补新槽。实际compiled Probe metadata六新hook存在/byref __state签名，仅读PE不执行游戏程序集，不代真实递归验收。r66/r67已真实安装与调用，反射三slot每端3000、按frame+slot唯一/10→11→12顺序，无fault/截断；没有在本窗主动制造grant重入，outer-only机制仍只静态合同与实际根span证据。
+
+已先登记新安静/Boss唯一目录，仍每端独立3120剔120取3000、60fps/vSync0/native相机/960×540/UDP/Pilot/seed892748981/同155DLL；nativeGC/methodNet/packetNet/projectileNet/updatePhases/buffered表开，其余重臂关。等待他票同一live handle自然结束并即时无EtG+现役锁才起，没有控制他票。四端完整RECORDED/正常close，181018marks/6events各无截断，method28834/43179/55621/101784无fault，28Update段与全帧net/time各3000闭合。实际一屏横排，未用same-tick/WINDOW，N/T不适用。
+
+|窗/端|mean / p50 / p95 / p99 / max ms|>50 / >100|三代GC|collector / 活动区间|
+|---|---|---|---|---|
+|r66 A|16.589350 / 16.593 / 19.682 / 22.173 / 93.604|1 / 0|1/1/1|76.9097ms / UpdateEnd→LateBegin残差|
+|r66 B|16.590628 / 16.567 / 18.069 / 23.844 / 89.206|1 / 0|1/1/1|81.7419ms / cameraPost→next Update残差|
+|r67 A|16.592699 / 16.589 / 20.129 / 21.818 / 101.414|1 / 1|1/1/1|84.6964ms / PumpReceive+UDP.Receive|
+|r67 B|16.598473 / 16.565 / 20.904 / 24.766 / 88.452|1 / 0|1/1/1|79.3057ms / cameraPost→next Update残差|
+
+|新方法（每窗各3000）|r66客机 正部净KiB/f / mean,max ms|r67客机同口径|主机正部r66/r67 KiB/f|
+|---|---|---|---|
+|TickProjectileSync|0.0560 / 0.0037,0.0759|0.0533 / 0.0223,0.4572|0.0267 / 0.2360|
+|TickProjectileReflectionTransport（outer）|1.3427 / 0.0170,0.2364|1.4107 / 0.0256,0.2148|1.3893 / 1.4000|
+|RefreshResourceTelemetry|0 / 0.0008,0.0157|0 / 0.0028,0.0374|0 / 0|
+
+**OBSERVED**：三个方法在两工况均为小额/亚毫秒实际成本且无GC overlap；反射传输净used稳定较大但主客近似，不是客机独有原因，也不足解释80ms暂停。原源码`:204→206`想复用budget dictionary，`:311`root finally又置null，真实每帧创建分支会反复进入；同时两peer snapshot因真实重入不能共享scratch。此为后续单点净used候选，不据1.4KiB/f直接改缓存/池、归为唯一申请或宣布卡顿修复。原transport测试强制退出后dictionary null且带旧SHA入口，本轮未调用/绕过该测试，不改产品来迁就旧断言。
+
+r67天然GatlingGullRoom05，Bossalive1恒、A原生AI1/B0、invalid0，state峰35/非零2109/2098帧；边界健康A92→90.5/B92.5→87.5，retained91.5→90.5/92→87.5分开。初血100受控/正常伤害不开火，所见窗前/后图有真实Gull/复制体与Boss血条，不当正常难度/完整像素密度。B回收在cameraPost→nextUpdate、三新槽与其它已测槽均不含该周期；A回收在收包，不能据执行位置归之前累计申请。当前各窗只有一GC，无相邻间隔，events0..5非独立STW，151长局557MiB/稳定客机独有长停仍缺证。
+
+本地线性raw按各frame三slot复算与量具一致；另独立raw确认calls/net/time/分位、Boss负载/GC QPC/终结，不虚报独立全28phase重建。独立静态确认slot/owner/ABI和outer __state/异常归还，无阻断；并区分原生ReflectBullet实际重入与Tick仅源码支持的nested分支，不把测试回调重入当生产已发生。原phase已本地主分析逐3000闭合，signed子段和父端点相等，父正部不加总。独立将B说“十槽空”应读本轮十三槽均未活动，不是减少新槽范围；outer-only数据不证明实际发生递归。r66 B native/source Late最大差0.0556ms保留，不归零或把差异叫产品改善。
+
+本轮新run actualsource/productlogs/raw最小图已保，四owned终结disposed/noFailure且原PID不存在。只读绝对路径/祖先/树无重解析/归属/依赖/no消费者核完；仅新r66/r67运行inputs/BepInEx/save/save-legacy复制及本轮新TEMP copy-test copied-inputs删除在CreateProcess前拒绝，内检查/删除未执行、BLOCKED且不重试/换工具。final Product/native/Probe/bundle保继续输入，旧拒绝目标与正式插件/资源/个人档/config/local/.codegraph不碰。
+
+完整轻量值见[projectilemethods-summary](issue695-projectilemethods-summary-20261108.json)。当前进度：已勾3/4（本轮+0），M4与完整Goal未完成；下一步应依据剩余申请/负载选择，不继续把小成本/GC执行处当客机独有主因，不能用局部减分配代暂停修好。

@@ -23,7 +23,8 @@ for index, phase in enumerate(("Window", "Net", "Session", "Ghosts", "Combat", "
     SCOPES[13 + index * 2] = "profileMark" + phase + "End"
 ACTIVE_SCOPES = {1: "PumpReceive", 2: "UdpTransport.Receive", 4: "TickSession", 8: "NativeEnemyQuarantine.Suppress",
                  16: "ReleaseNativeQuarantineObstacles", 32: "TickEnemyGhosts", 64: "HandlePacket",
-                 128: "HandleWorldEnvelope", 256: "HandleEnemySnap", 512: "HandleProjectileSnapshot"}
+                 128: "HandleWorldEnvelope", 256: "HandleEnemySnap", 512: "HandleProjectileSnapshot",
+                 1024: "TickProjectileSync", 2048: "TickProjectileReflectionTransport", 4096: "RefreshResourceTelemetry"}
 
 
 def scope_names(event):
