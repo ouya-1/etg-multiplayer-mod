@@ -91,3 +91,26 @@
 **仍未判定的**：客机那套 Mesh 呈现是否与实际死亡演出逐帧一致——那需要读
 `PastSceneVisual` 的材质/网格状态，而不是 animator。本轮没做。
 因此 #621 第 3 项仍不勾：主机端已完整，客机端还没有对应量具。
+
+## 逐轮清理（2026-11-08 本轮结束前）
+
+**清理范围**（都在 gitignore 的 `build/` 下，不是仓库内容）：
+- `native-619-w10` / `w11`：结论已在 `pilot-input-unlock-w11-20261108.md`。
+- `native-621-robot-w1` / `w2`：结论已在 `robot-past-combat-w1-20261108.md`、
+  `robot-past-walkin-w2-20261108.md`。
+- `native-622-bullet-w1`～`w6`：结论已在 `bullet-past-w1-20261108.md`、
+  `bullet-past-w2-w6-20261108.md`。
+- 全部 `preflight-*` 与 `gate-*`：编译预检的临时产物，重跑会重建。
+- 对应的孤儿 `.trace.log`。
+
+**保留**：
+- `native-619-w12`/`w13`/`w14`：pilot 扳机问题的连续证据（w14 为进行中的活跃窗口）。
+- `native-621-robot-w3`/`w4`：产品缺陷修复前后对照与主机端完整死亡演出。
+- `build/EtgMultiplayerMod.dll`：当前产品基线。
+- 全部 `docs/current/evidence-614-622/*.md`（结论本身，不受清理影响）。
+
+**未清理项与理由**：无。`.codegraph`、正式插件、游戏资源、存档配置均未触碰。
+**阻断**：无。
+
+**不降低功能判定**：删除后未重新跑过的检查不记为通过；
+上面各窗口的结论只由保留在 `docs/` 里的读数支撑，不依赖已删目录。
