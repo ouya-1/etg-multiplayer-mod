@@ -121,16 +121,29 @@ public sealed partial class RealPlayProbe
     // `BraveInput.MenuInteractPressed`（:206），按下就推进 phase 到 CameraOutro→Cleanup→EndSequence，
     // 正常清掉 "BossIntro"。这里注入的正是那个按键，不碰输入覆盖、不改产品。
     private static Harmony PilotSkipHarmony;
-    private static OneAxisInputControl PilotSkipControl;
     private static int PilotSkipPressFrames;
     private int PilotSkipCommits;
 
     public static bool InjectPilotIntroSkip(OneAxisInputControl __instance, ref bool __result)
     {
-        if (PilotSkipPressFrames <= 0 || !ReferenceEquals(PilotSkipControl, __instance)) return true;
+        if (PilotSkipPressFrames <= 0) return true;
+        // 不能拿缓存下来的控件引用做比较：`BraveInput.m_activeGungeonActions` 会被
+        // 重建/置空（decompiled/BraveInput.cs:362,369,487,532,582 的
+        // `new GungeonActions()` / `= null`），场景切换后旧引用就失效了——
+        // w9 里 press 打到第 24 次都没推动任何东西，很可能就是这个。
+        // 每次按键都从当前实例现取一次，只按「是谁在读」而非「是哪个对象」来判定。
+        OneAxisInputControl current = PilotCurrentInteractControl();
+        if (current == null || !ReferenceEquals(current, __instance)) return true;
         PilotSkipPressFrames--;
         __result = true;
         return false;
+    }
+
+    private static OneAxisInputControl PilotCurrentInteractControl()
+    {
+        BraveInput input = BraveInput.PrimaryPlayerInstance;
+        if (input == null || input.ActiveActions == null) return null;
+        return input.ActiveActions.InteractAction;
     }
 
     private void HookPilotIntroSkip()
@@ -138,18 +151,17 @@ public sealed partial class RealPlayProbe
         if (PilotSkipHarmony != null) return;
         try
         {
-            // 必须取和 `GenericIntroDoer.cs:204` 同一个实例：
-            // 它读 `BraveInput.PrimaryPlayerInstance.MenuInteractPressed`，
-            // 而那个 getter（BraveInput.cs:163-178）按 `PrimaryPlayer.PlayerIDX` 取，
-            // 不一定是 0。取错对象的话补丁打上了也不会被读到，w4 就是这样没生效。
-            BraveInput input = BraveInput.PrimaryPlayerInstance;
-            if (input == null || input.ActiveActions == null) return;
-            PilotSkipControl = input.ActiveActions.InteractAction;
-            PilotSkipHarmony = new Harmony("com.local.etg.multiplayer.pilot108.introskip");
+            // 补丁挂在 `OneAxisInputControl.WasPressed` 这个**类型级** getter 上，
+            // 不绑定具体控件实例：`BraveInput.m_activeGungeonActions` 会在场景切换时
+            // 被重建（decompiled/BraveInput.cs:362,369,487,532,582），缓存实例会后手失效。
+            // 每次按下时由 `InjectPilotIntroSkip` 现取当前实例再比较。
+            Harmony harmony = new Harmony("com.local.etg.multiplayer.pilot108.introskip");
             MethodInfo getter = AccessTools.PropertyGetter(typeof(OneAxisInputControl), "WasPressed");
             if (getter == null) throw new MissingMethodException("OneAxisInputControl.WasPressed");
-            PilotSkipHarmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotIntroSkip"));
-            BossFixtureLogBoth("PILOT-SKIP hooked control=" + (PilotSkipControl == null ? "null" : "ok"));
+            harmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectPilotIntroSkip"));
+            PilotSkipHarmony = harmony;
+            bool ready = PilotCurrentInteractControl() != null;
+            BossFixtureLogBoth("PILOT-SKIP hooked control=" + (ready ? "ok" : "pending"));
         }
         catch (Exception error) { PilotLastError = "intro-skip:" + error.GetType().Name; }
     }
