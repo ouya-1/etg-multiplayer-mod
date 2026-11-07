@@ -187,6 +187,8 @@ public sealed partial class RealPlayProbe
         }
         if (!player.IsInputOverridden) return;
         if (Time.unscaledTime < PilotSkipAt) return;
+        // 选项 UI（GameUIRoot.cs:2913）要求「按下 → 等 timer > 0.4s → 再按」；
+        // 1 秒一次的脉冲正好满足，不要调快，否则对话选项永远确认不了（w9 就是这样卡住的）。
         PilotSkipAt = Time.unscaledTime + 1f;
         PilotSkipPressFrames = 2;
         PilotSkipCommits++;
