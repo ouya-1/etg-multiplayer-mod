@@ -122,7 +122,6 @@ public sealed partial class RealPlayProbe
         while (!HunterSawDeathPhase && !BossFixtureHealthZero
                && Time.realtimeSinceStartup < untilForCombat && BossFixtureProblem == null)
         {
-            TickHunterSceneEntry();
             if (!SampleHunterPresentation()) yield break;
             yield return null;
         }
@@ -162,16 +161,13 @@ public sealed partial class RealPlayProbe
     // `BraveInput.WasAdvanceDialoguePressed`（:1116/1132）三处共用的确认键聚合点。
     // 每次按下现取 `BraveInput.PrimaryPlayerInstance` 比较，不缓存实例。
     private static int HunterAdvanceHits;
-    private static int HunterSceneEntryPressFrames;
 
     public static bool InjectHunterInteract(BraveInput __instance, ref bool __result)
     {
-        int pending = HunterPressFrames > 0 ? HunterPressFrames : HunterSceneEntryPressFrames;
-        if (pending <= 0) return true;
+        if (HunterPressFrames <= 0) return true;
         BraveInput primary = BraveInput.PrimaryPlayerInstance;
         if (primary == null || !ReferenceEquals(primary, __instance)) return true;
-        if (HunterPressFrames > 0) { HunterPressFrames--; HunterAdvanceCommits++; HunterAdvanceHits++; }
-        else HunterSceneEntryPressFrames--;
+        HunterPressFrames--; HunterAdvanceCommits++; HunterAdvanceHits++;
         __result = true;
         return false;
     }
@@ -193,12 +189,11 @@ public sealed partial class RealPlayProbe
         if (HunterInputHarmony != null) HunterInputHarmony.UnpatchSelf();
         HunterInputHarmony = null;
         HunterPressFrames = 0;
-        HunterSceneEntryPressFrames = 0;
     }
 
     private void TickHunterDialogueInput(TalkDoerLite talker)
     {
-        if (HunterPressFrames > 0 || HunterSceneEntryPressFrames > 0
+        if (HunterPressFrames > 0
             || talker == null || !talker.IsTalking || talker.NumTimesSpokenTo < 1
             || TimeTubeCreditsController.IsTimeTubing || Time.unscaledTime < HunterAdvanceAt) return;
         HunterAdvanceAt = Time.unscaledTime + 1f;
@@ -210,42 +205,6 @@ public sealed partial class RealPlayProbe
         UnhookHunterDialogueInput();
         SampleHunterPresentation();
         WriteHunterVerdict();
-    }
-
-    // `fs_guide` 不是「走进房间就打 boss」：`GuidePastController.Start()`
-    // （`decompiled/GuidePastController.cs:59-61`）把 `TargetInteractable.OnInteractionBegan`
-    // 接到 `SetupCutscene`、`OnInteractionFinished` 接到 `HandleBossCutscene`，
-    // 而 `HandleBossCutscene` 才是 `BossCutscene_CR()` 开始、狼人对话、
-    // 最后才 `GetBoss().gameObject.SetActive(true)` 的地方。
-    // 那个 `TargetInteractable` 是原生 `PlayerCommentInteractable`，
-    // 它唯一的真入口是 `Interact(PlayerController)`（`PlayerCommentInteractable.cs:144`）——
-    // 由玩家站在交互区内按交互键触发，走的是 `PlayerController` 自己的
-    // `m_activeActions.InteractAction.WasPressed` 路径（`PlayerController.cs:8367`）。
-    // 夹具此前只**观测** `TargetInteractable`、从不触发它，所以整条开场永远不开始。
-    // 这里按原版机制走到位：把人挪进交互区（原生 `WarpToPoint`），再由补丁注入交互键。
-    private float HunterInteractTryAt;
-
-    private void TickHunterSceneEntry()
-    {
-        GuidePastController controller = BossFixturePastSceneController as GuidePastController;
-        if (controller == null) return;
-        PlayerCommentInteractable target = controller.TargetInteractable;
-        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        if (target == null || player == null || target.specRigidbody == null) return;
-        if (Time.unscaledTime < HunterInteractTryAt) return;
-        HunterInteractTryAt = Time.unscaledTime + 1f;
-        Vector2 spot = target.specRigidbody.UnitCenter + new Vector2(-0.5f, -2.5f);
-        if (Vector2.Distance(player.CenterPosition, spot) > 1f)
-        {
-            // 走原生受碰撞约束的移动协程（`PlayerController.cs:7920`），
-            // 不是传送——夹具守卫禁止 `WarpToPoint`，本夹具也不该绕过原生碰撞。
-            player.ForceMoveToPoint(spot, 0f, 3f);
-            return;
-        }
-        // 站在交互区内就不用再挪。之后由 `HunterSceneEntryPressFrames` 让补丁在
-        // `BraveInput.MenuInteractPressed` 上回一帧 true —— 和真人按 E 走的是同一条
-        // `PlayerController` 交互路径，不直调 `Interact`。
-        HunterSceneEntryPressFrames = 2;
     }
 
     private bool ReadPluginBool(string name)
