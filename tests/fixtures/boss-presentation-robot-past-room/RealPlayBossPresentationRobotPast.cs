@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
 
 public sealed partial class RealPlayProbe
@@ -68,11 +69,84 @@ public sealed partial class RealPlayProbe
 
     private bool RobotEntryReported;
 
+    // 与 #108（pilot）完全同源的缺陷，w10/w11 已在 Pilot 上实测定位并修复：
+    // `InstantBossFight` 分支只对每个 boss 调 `GenericIntroDoer.TriggerSequence`
+    // （`decompiled/RobotPastController.cs:96`）就返回，而 `TriggerSequence` 会
+    // `SetInputOverride("BossIntro")`（`GenericIntroDoer.cs:572`）+ 把 timeScale 乘 0
+    // （`:566`），这两样只在 `EndSequence`（`:784`，清点 `:858`/`:868`）里恢复。
+    // 结果：玩家一直是 `NoInput`、`PreventPausing` 一直 true，
+    // 战斗夹具的 `!IsInputOverridden` 与 `AcceptingNonMotionInput` 两道门都不放行。
+    // 解法用原版自己的跳过键（`BraveInput.MenuInteractPressed`，`GenericIntroDoer.cs:204`
+    // 与 `GameUIRoot.cs:2913` 共用），不碰输入覆盖、不改产品。
+    // 注意两点（w10 教训）：补丁不能挂在 `OneAxisInputControl.WasPressed` 这类
+    // 会被内联的极小 getter 上（`hits=0` 就是它从未执行的证据）；泵也不能只跑一帧，
+    // 因为 `RobotNativeEntryDone` 一看到 boss 就让 harness 停 tick。
+    private static Harmony RobotIntroSkipHarmony;
+    private static int RobotSkipPressFrames;
+    private static int RobotSkipHits;
+    private int RobotSkipCommits;
+
+    public static bool InjectRobotIntroSkip(BraveInput __instance, ref bool __result)
+    {
+        if (RobotSkipPressFrames <= 0) return true;
+        BraveInput primary = BraveInput.PrimaryPlayerInstance;
+        if (primary == null || !ReferenceEquals(primary, __instance)) return true;
+        RobotSkipPressFrames--;
+        RobotSkipHits++;
+        __result = true;
+        return false;
+    }
+
+    private void HookRobotIntroSkip()
+    {
+        if (RobotIntroSkipHarmony != null) return;
+        try
+        {
+            Harmony harmony = new Harmony("com.local.etg.multiplayer.robot112.introskip");
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(BraveInput), "MenuInteractPressed");
+            if (getter == null) throw new MissingMethodException("BraveInput.MenuInteractPressed");
+            harmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectRobotIntroSkip"));
+            RobotIntroSkipHarmony = harmony;
+            BossFixtureLogBoth("ROBOT-SKIP hooked");
+        }
+        catch (Exception error) { RobotLastError = "intro-skip:" + error.GetType().Name; }
+    }
+
+    private float RobotIntroProbeAt;
+    private float RobotSkipAt;
+
+    private void PumpRobotIntroSkip()
+    {
+        HookRobotIntroSkip();
+        if (role != "A") return;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null) return;
+        if (Time.unscaledTime >= RobotIntroProbeAt)
+        {
+            RobotIntroProbeAt = Time.unscaledTime + 3f;
+            BossFixtureLogBoth("ROBOT-PROBE overridden=" + (player.IsInputOverridden ? 1 : 0)
+                + " state=" + player.CurrentInputState
+                + " hooked=" + (RobotIntroSkipHarmony != null ? 1 : 0)
+                + " pressFrames=" + RobotSkipPressFrames
+                + " hits=" + RobotSkipHits + " commits=" + RobotSkipCommits
+                + " timeScale=" + Time.timeScale.ToString("F2")
+                + " preventPausing=" + (GameManager.Instance != null && GameManager.Instance.PreventPausing ? 1 : 0)
+                + " accepting=" + (player.AcceptingNonMotionInput ? 1 : 0)
+                + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+        }
+        if (!player.IsInputOverridden && !GameManager.Instance.PreventPausing) return;
+        if (Time.unscaledTime < RobotSkipAt) return;
+        // 选项 UI（`GameUIRoot.cs:2913`）要求「按下 → 等 timer > 0.4s → 再按」，
+        // 1 秒一次的脉冲正好满足。
+        RobotSkipAt = Time.unscaledTime + 1f;
+        RobotSkipPressFrames = 2;
+        RobotSkipCommits++;
+    }
+
     private void TickRobotNativeEntry()
     {
         RobotPastController controller = UnityEngine.Object.FindObjectOfType<RobotPastController>();
-        if (controller == null) return;
-        if (!controller.InstantBossFight)
+        if (controller != null && !controller.InstantBossFight)
         {
             controller.InstantBossFight = true;
             if (!RobotEntryReported)
@@ -82,6 +156,7 @@ public sealed partial class RealPlayProbe
                     + " overrides=[" + BossFixtureInputOverrideKeys() + "]");
             }
         }
+        PumpRobotIntroSkip();
     }
 
     // 与 #108 同理：`fs_robot` 的输入覆盖在场景期间一直挂着，不能用「输入交还」当开场终点。
@@ -130,6 +205,7 @@ public sealed partial class RealPlayProbe
         while (RobotBoss == null && Time.realtimeSinceStartup < untilForCombat && BossFixtureProblem == null)
         {
             RobotForceInstantBossFight();
+            PumpRobotIntroSkip();
             RobotFindBosses();
             yield return null;
         }
@@ -143,6 +219,9 @@ public sealed partial class RealPlayProbe
             RobotFindBosses();
             RobotSampleBody();
             RobotSampleEffects();
+            // 泵必须留在主循环：`RobotNativeEntryDone` 一看到 boss 就让 harness 停 tick，
+            // 而 `"BossIntro"` 覆盖此刻可能仍挂着（`GenericIntroDoer.cs:572` 设、`:858` 清）。
+            PumpRobotIntroSkip();
             if (Time.realtimeSinceStartup >= nextHeartbeat)
             {
                 nextHeartbeat = Time.realtimeSinceStartup + 10f;
