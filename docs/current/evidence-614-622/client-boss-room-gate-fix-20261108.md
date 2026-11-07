@@ -104,3 +104,28 @@ bool roomMatch = pastScene
 
 仍未证的一点：如果客机在 Past 场景里**直接结束会话**（不经换层），
 `ClearEnemies()` 走 `:7526` 或 `:8239`，同样会清。这条路径未实机验证。
+
+## 新判据能覆盖多少？用 w19 时间线反推
+
+`pastSceneActive = true` 由 `RegisterPastSceneController`（`PastScene.cs:255`）设置，
+调用点三处：`PastSceneStartPrefix:194`、`PastSceneRobotStartPrefix:204`、
+以及 `TickPastScene():532` 每 0.5 秒的 `FindObjectsOfType` 兜底扫描。
+
+**可用日志反推它何时为真**：`TickPastScene` 在 `:537` 有 `if (!pastSceneActive) return;`，
+而 `PAST-SCENE` 日志行在它之后才打印。客机最早一条 `PAST-SCENE` 是
+**07:22:05.409**，所以那一刻 `pastSceneActive` 必已为 true。
+
+对照 `roomBad` 的窗口（07:22:03–07:22:24，共 26 次）：
+
+| 时段 | `pastSceneActive` | 新判据 |
+|---|---|---|
+| 07:22:03.0 – 07:22:05.4（约 2 秒） | 假（未注册） | 不生效 |
+| 07:22:05.4 – 07:22:24.9（约 19 秒） | **真** | **生效** |
+| 07:22:24.9 之后 | 真 | 但 `enemyStatesNow=0`，走 `:803` 早退，与房间判据无关 |
+
+所以本次修复预计能覆盖 26 次 `roomBad` 里的绝大多数（07:22:05 之后的那些）。
+07:22:03–05 那 2 秒内的少数帧仍在门外，但那段时间客机的 Past 场景控制器
+还没注册，属于加载前窗口。
+
+**这是反推，不是实测。** 真正的确认需要跑一个窗口看 `roomOk` 是否转正，
+而当前 `#695` 的 EtG 进程（另一会话）占着运行槽。
