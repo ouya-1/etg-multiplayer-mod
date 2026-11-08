@@ -256,12 +256,21 @@ tk2d 明确把 **`renderer.sharedMaterial`** 当作持久载体，
 
 提交 `1117cc34`。
 
-## 索引映射已对上（可复核）
+## 索引映射已对上（推理成立，但缺独立执行回执）
 
 `atlas0_pmap` 的 R 值实测 `>> 4` 得到 **13 / 14 / 15**，
 正好是 `atlas0_palette` 里**仅有的三列有数据**（x=13 有 2 格、x=14/15 各 16 格）；
 `& 15` 得到 0–15 行。即 `x = R>>4, y = R&15`，标准 256 色索引布局。
 → 索引图与调色板是配套的，红球确实是「查表没生效」，不是图本身画错。
+
+> **证据等级（2026-11-08 晚，独立静态核验判定）**：这条推理被核验方认为**原理上决定性**
+> ——222..255 恰好是 34 个连续值，与 `nonEmptyColumns={13:2,14:16,15:16}` 完全重合，
+> 纯红美术图不可能凑巧落在这 34 个槽位上。但核验方**无法给 CONFIRMED**：
+> `tools/inspect_pilot_ship_palette.py` 的 stdout 与提交都是**本文作者自述**，
+> 核验方没有读过脚本、不能执行、也没有独立回执。按规则这属于"editor 自报通过"。
+> 要升级为 CONFIRMED，需要一个独立 checker 在同一候选上跑一次该脚本，
+> 给出 exit code + 原始 stdout 与日志路径。在此之前本条记为
+> **推理成立 / 执行未复核（UNVERIFIABLE）**，不改写成已验证。
 
 ## 边界
 
@@ -286,7 +295,7 @@ tk2d 明确把 **`renderer.sharedMaterial`** 当作持久载体，
 - `_MainTex` 属性一直在（`hasMainProp=1`）；
 - **`_PaletteTex` 属性消失**（`hasPalProp=0`），同时 **shader 变成了 `Brave/PlayerShader`**。
 
-来源在 `decompiled/PlayerController.cs:1408-1411`：
+来源**不是** `decompiled/PlayerController.cs:1408-1411`。那段代码如下：
 
 ```csharp
 if ((GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverrideState.FOYER
@@ -298,12 +307,44 @@ if ((GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverride
 }
 ```
 
-原版飞船带着 `PlayerSpaceshipController` 组件，所以**跳过**这条、保留
-`Brave/PlayerPalettized`。ghost 把该组件剔除了，于是被当成普通玩家
-换成 `Brave/PlayerShader`——那个 shader 没有 `_PaletteTex`，
-`atlas0_pmap` 就按普通贴图渲染，画出来正是那颗红球。
+**本条归因已于 2026-11-08 晚更正。** 原文把它当成 shader 翻转的来源，自相矛盾：
+ghost 上的 `PlayerController` 已被整个 `Destroy`（`src/EtgMultiplayerMod.cs:5594-5600`），
+这个方法不会在 ghost 上执行；而且这条判据本身带 `!(this is PlayerSpaceshipController)`，
+就算是飞船也不会走它。观测（shader 从 `Brave/PlayerPalettized` 变成 `Brave/PlayerShader`）
+是真的，**归因是错的**。
 
-这解释了此前所有"写了没效果"：不是写入方式错，是**那个属性根本不存在**。
+真正的来源是 `decompiled/tk2dBaseSprite.cs:509-515` 的 `ForceUpdateMaterial()`：
+
+```csharp
+public void ForceUpdateMaterial()
+{
+    if (!(base.renderer == null) && !(collectionInst == null)
+        && base.renderer.sharedMaterial != collectionInst.spriteDefinitions[spriteId].materialInst)
+    {
+        base.renderer.material = collectionInst.spriteDefinitions[spriteId].materialInst;
+    }
+}
+```
+
+换帧时它把 `renderer.material` 重赋成 **collection 的共享材质**；
+`Pilot_Ship_Collection.needMaterialInstance == 0`，那份材质只有 `mainTexture`，
+没有 `_PaletteTex`，shader 也就是它自带的 `Brave/PlayerShader`。
+`atlas0_pmap` 于是按普通贴图渲染——画出来正是那颗红球。
+
+这与 `src/EtgMultiplayerMod.cs:5840-5855` 早已写下的机制一致，
+也是修法选「每帧校验 shader 并写 `sharedMaterial`」而不是「改 `PlayerController`」的原因。
+
+原版飞船之所以不受影响，是因为它自带的 `PlayerSpaceshipController.Start()`
+（`decompiled/PlayerSpaceshipController.cs:33-37`）在 `PaletteTex != null` 时
+先 `usesOverrideMaterial = true` 再写 `_PaletteTex`，走的是另一条材质实例路径。
+
+这解释了此前所有"写了没效果"：写入本身是成功的（`hasPalProp=1 / wrote=1`），
+是**下一帧被 tk2d 换掉了材质**，新材质上没有那个属性。
+
+> 更正记录（2026-11-08 晚，独立静态核验指出）：本文早先把翻转归因于
+> `PlayerController.cs:1408-1411`，那与「ghost 已删除 PlayerController」自相矛盾，
+> 且该分支自带 `!(this is PlayerSpaceshipController)`。现存结论以
+> `tk2dBaseSprite.ForceUpdateMaterial()` 为准。原始观测读数不变。
 
 ## 修法（`be818bce`）
 
