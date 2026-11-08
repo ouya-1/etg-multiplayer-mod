@@ -1170,3 +1170,13 @@ r152 没有固定窗收据、`tick-spans.tsv`、component/native 固定窗表；
 下一步仍应先取得真正空闲窗口，在登记合同下跑r151固定窗；若导航再次失败，保留失败而不放宽roll/门/PIT/伤害。真实151日志结果只写入轻量结果与现状，不改产品、保存/线程/缓存/GC策略或可见内容。
 
 收尾清理只拟删本轮新TEMP分析JSON；命令在 `CreateProcess` 前被策略拒绝，内部检查与删除均未执行，记 `BLOCKED(cleanup-policy)`，不重试、不换工具或搬移。仓库工作树保持干净，提交范围仅为上述文档、轻量结果与分析/测试源。
+
+## r153 同合同原生尝试：路线阻塞，量具设置错误，无固定窗
+
+外部 EtG 自然退出后，按 #695 预登记（评论15128）用 r152 冻结输入和 r151 tick-spans 量具启动唯一新目录 `build/issue695-tickspans-native-20261109-r153-84ae775d`：PairScenario=Boss、PairFloor=2、seed=892748981、3120帧、60fps、native相机/960×540/UDP、PrimaryDisplay；现役 mutex 实测1ms取得，A/B为本次自有39736/17252，窗口并排无重叠。未改产品、导航门限、门/PIT/伤害或内容。
+
+r153 真实 `FAIL`（runner exit1）：在 `Gungeon_Joe_Trap_004` 向 `Gungeon_Brent_Hub_02` 的普通战斗路线 fallback 耗尽，goal=(84.5,174.5)、nearest=(59.5,184.5)、path=1/4、stalls=8、stallReason=blocked、door=IronWoodDoor_Horizontal_Gungeon(Clone)@(62.0,185.0,185.0)、sealed=false/locked=false/data=ok。四 owned GAME/CAPTURE 均 disposed、failures空；该失败与 r152 的第二段平台卡死不同：这次是二层普通路线门/路径预算耗尽，均为路线可达性失败，不是产品性能数据。
+
+**设置错误（必须与路线失败分开记）**：r153 的 `result.json` 实际为 `nativeGcTraceRequested=False`、`nativeUpdatePhasesRequested=False`，`captureEnv` 也没有 `ETGM_NATIVE_TICK_SPANS=1`；启动命令未显式设置这三个环境变量。r151 tick-spans 代码虽在冻结输入中，但 `RealPlayTickSpans.Begin` 的首句开关检查直接返回，native GC/Update phase 观察同样未请求。因此 r153 不能证明 tick-spans 量具或固定窗 ABI 运行失败，也不能据此判断这些量具是否工作；它的有效结论只有“该路线在固定窗前 FAIL”。预登记评论15128与实际启动不一致，按设置错误保留，不把“无 tick-spans 表”解释为零调用或量具缺陷。
+
+旧失败保留，不放宽 roll/门/PIT/伤害或盲重跑。下一轮若继续原生测量，必须在启动前显式设置并记录 `ETGM_NATIVE_TICK_SPANS=1`、`ETGM_NATIVE_GC_TRACE`、`ETGM_NATIVE_UPDATE_PHASES` 等实际所需开关，并在 `result.json` 回读为 true 后才讨论量具数据。
