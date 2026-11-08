@@ -741,6 +741,10 @@ namespace EtgMultiplayer
         // （`Dungeon.cs:1590-1601`），进/出 Past 时 `charIdentity` 不变，
         // 只有靠这一位才能触发重建，否则 ghost 会一直停在常规角色形态。
         private readonly HashSet<int> ghostShips = new HashSet<int>();
+        // #619：飞船 ghost 的调色板。tk2d 的 `ForceUpdateMaterial()` 会把材质换回
+        // 共享实例、把 `_PaletteTex` 冲掉（w51 读数：pal 从 atlas0_palette 变成 null），
+        // 所以这里存住引用，由 `DriveGhostAnimation` 每帧重写。
+        private readonly Dictionary<int, Texture> shipPalettes = new Dictionary<int, Texture>();
 
         // ----         // ---- enemy sync (v0.6.11): registration via AIActor.OnEnable ----
         private int nextEnemyId;
@@ -5640,14 +5644,20 @@ namespace EtgMultiplayer
                         Material shipMat = shipSprite.renderer.material;
                         if (shipMat.HasProperty("_Perpendicular"))
                             shipMat.SetFloat("_Perpendicular", shipMat.GetFloat("_Perpendicular"));
-                        // 调色板：**不写**。
-                        // 原版 `PlayerSpaceshipController.Start()` 确实会在
-                        // `PaletteTex != null` 时写 `_PaletteTex`
-                        // （`decompiled/PlayerSpaceshipController.cs:33-37`），
-                        // 但 w50 原生对照读到渲染正确的那架飞船用的是**材质自带**的
-                        // `atlas0_palette`，`PlayerCoopShip.PaletteTex` 指向的
-                        // `atlas0_coop_palette` 是另一套颜色。这具 ghost 的目标是
-                        // 「看起来和本机那架一致」，所以保留材质的默认调色板。
+                        // 调色板：原版 `PlayerSpaceshipController.Start()`
+                        // （`decompiled/PlayerSpaceshipController.cs:33-37`）只在
+                        // `PaletteTex != null` 时写 `_PaletteTex`；`PlayerCoopShip`
+                        // 的该字段指向 `atlas0_coop_palette`（合作位"异色"）。
+                        // w50 原生对照里渲染正确的那架读到的却是材质自带的
+                        // `atlas0_palette`，所以这里优先用材质里已有的那张，
+                        // 没有才退回 prefab 字段。取到的引用存在 `shipPalettes` 里，
+                        // 由 `DriveGhostAnimation` **每帧**重写——因为 tk2d 的
+                        // `ForceUpdateMaterial()` 会把材质换回共享实例，把这一格冲掉
+                        // （w51 读数：pal 从 atlas0_palette 变成 null）。
+                        Texture shipPal = shipMat.HasProperty("_PaletteTex")
+                            ? shipMat.GetTexture("_PaletteTex") : null;
+                        if (shipPal == null && ship != null) shipPal = ship.PaletteTex;
+                        if (shipPal != null) shipPalettes[p.assignedSlot] = shipPal;
                         // `PlayerSpaceshipController.Start()` 还会把 sprite 抬到离地 3，
                         // 再按高度重算 z 深度（`decompiled/PlayerSpaceshipController.cs:38-41`）:
                         //   ToggleHandRenderers(false); IsPerpendicular = false;
@@ -5780,6 +5790,22 @@ namespace EtgMultiplayer
                     if (shipSpr != null)
                     {
                         ApplyRemoteOverrideColor(p, shipSpr);
+                        // #619：`_PaletteTex` 必须在**每帧**重写。
+                        // w51 持续读数（同一材质实例 matId=-119188 不变）显示：
+                        //   第一次采样 pal=atlas0_palette
+                        //   之后每次都是 pal=-
+                        // 即材质上的调色板在建好后被清空了。原因是 tk2d 的
+                        // `ForceUpdateMaterial()`（`decompiled/tk2dBaseSprite.cs:508-514`）
+                        // 会把 `renderer.material` 重新赋成 collection 的共享材质；
+                        // `Pilot_Ship_Collection.needMaterialInstance == 0`，那条路子
+                        // 只会保留 `mainTexture`，`_PaletteTex` 就丢了。
+                        // 而 `atlas0_pmap` 是**索引进图**（R 通道查表），没有调色板
+                        // 就只剩下索引本身的红色——用户截图里那颗红球。
+                        Material sm = shipSpr.renderer != null ? shipSpr.renderer.material : null;
+                        Texture shipPal;
+                        shipPalettes.TryGetValue(p.assignedSlot, out shipPal);
+                        if (sm != null && sm.HasProperty("_PaletteTex") && shipPal != null)
+                            sm.SetTexture("_PaletteTex", shipPal);
                         shipSpr.FlipX = p.presFlip;
                     }
                     if (Time.unscaledTime - ghostShipLogAt >= 5f)
@@ -5978,6 +6004,7 @@ namespace EtgMultiplayer
             ghosts.Clear();
             ghostIdentity.Clear();
             ghostShips.Clear();
+            shipPalettes.Clear();
             ghostBodies.Clear();
             ghostCostumes.Clear();
             DisposeAllRemoteGunVisuals("ghosts cleared");
