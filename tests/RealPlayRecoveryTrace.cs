@@ -49,6 +49,7 @@ public static class RealPlayRecoveryTrace
     private static Dictionary<MethodBase, int> targets;
     private static SpanSample[] pending;
     private static int pendingCount, mainThread, frameRows, spanRows, droppedFrames;
+    private static bool captureDetail;
     private static long nextSpan, activeSpan, droppedSpans, droppedAtLastMark, offThreadCalls;
     private static Point previous, previousOutputEnd;
     private static int previousFrame;
@@ -62,16 +63,22 @@ public static class RealPlayRecoveryTrace
         output = directory;
         roleName = role;
         logSink = log;
+        captureDetail = Environment.GetEnvironmentVariable("ETGM_RECOVERY_CAPTURE_DETAIL") == "1";
         string[] names = { "TickClientRecovery", "PersistClientRecovery", "CaptureClientJournal",
-            "EncodeClientJournal", "WriteRecoveryFile", "PackRecoveryFile" };
+            "EncodeClientJournal", captureDetail ? "CaptureRecoveryInventory" : "WriteRecoveryFile",
+            captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile" };
         targets = new Dictionary<MethodBase, int>();
         MethodInfo[] methods = new MethodInfo[names.Length];
         BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
         Type journalType = productType.GetNestedType("ClientRecoveryJournal", BindingFlags.NonPublic);
         if (journalType == null) throw new MissingMemberException(productType.FullName, "ClientRecoveryJournal");
+        Type inventoryType = captureDetail ? productType.GetNestedType("RecoveryInventory", BindingFlags.NonPublic) : null;
+        Type equipmentType = captureDetail ? productType.GetNestedType("RecoveryEquipment", BindingFlags.NonPublic) : null;
         Type[][] signatures = { new Type[] { typeof(float) }, Type.EmptyTypes, Type.EmptyTypes,
-            new Type[] { journalType }, new Type[] { typeof(string), typeof(byte), typeof(byte[]) }, new Type[] { typeof(byte), typeof(byte[]) } };
-        Type[] returns = { typeof(void), typeof(bool), journalType, typeof(byte[]), typeof(void), typeof(byte[]) };
+            new Type[] { journalType }, captureDetail ? new Type[] { typeof(PlayerController) } : new Type[] { typeof(string), typeof(byte), typeof(byte[]) },
+            captureDetail ? new Type[] { typeof(PickupObject) } : new Type[] { typeof(byte), typeof(byte[]) } };
+        Type[] returns = { typeof(void), typeof(bool), journalType, typeof(byte[]),
+            captureDetail ? inventoryType : typeof(void), captureDetail ? equipmentType : typeof(byte[]) };
         for (int index = 0; index < names.Length; index++)
         {
             methods[index] = productType.GetMethod(names[index], flags, null, signatures[index], null);
@@ -108,10 +115,11 @@ public static class RealPlayRecoveryTrace
         }
         On = true;
         lastFlush = Stopwatch.GetTimestamp();
-        File.WriteAllText(Path.Combine(directory, "recovery-methods.tsv"),
-            "method\tname\n0\tTickClientRecovery\n1\tPersistClientRecovery\n2\tCaptureClientJournal\n3\tEncodeClientJournal\n4\tWriteRecoveryFile\n5\tPackRecoveryFile\n", new UTF8Encoding(false));
+        StringBuilder methodMap = new StringBuilder("method\tname\n");
+        for (int index = 0; index < names.Length; index++) methodMap.Append(index).Append('\t').Append(names[index]).Append('\n');
+        File.WriteAllText(Path.Combine(directory, "recovery-methods.tsv"), methodMap.ToString(), new UTF8Encoding(false));
         WriteStatus("installed");
-        logSink("RECOVERY-TRACE installed methods=6 mode=diagnostic netHeapNotAllocatedBytes=1");
+        logSink("RECOVERY-TRACE installed methods=6 mode=" + (captureDetail ? "capture-detail" : "diagnostic") + " netHeapNotAllocatedBytes=1");
     }
 
     private static Point Capture()
@@ -231,6 +239,7 @@ public static class RealPlayRecoveryTrace
         string text = "{\"state\":\"" + state + "\",\"role\":\"" + roleName
             + "\",\"stopwatchFrequency\":" + Stopwatch.Frequency.ToString(Format)
             + ",\"methods\":" + targets.Count.ToString(Format)
+            + ",\"captureDetailRequested\":" + (captureDetail ? "true" : "false")
             + ",\"frameRows\":" + frameRows.ToString(Format) + ",\"spanRows\":" + spanRows.ToString(Format)
             + ",\"droppedFrames\":" + droppedFrames.ToString(Format) + ",\"droppedSpans\":" + droppedSpans.ToString(Format)
             + ",\"offThreadCalls\":" + offThreadCalls.ToString(Format)

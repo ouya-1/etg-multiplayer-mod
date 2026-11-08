@@ -625,7 +625,7 @@
           {"frame": 13069, "wallMs": 26.028, "productUpdateMs": 8.8052, "sessionMs": 8.0053}
         ]}
     },
-    "nextWindow": "r88 Idle: existing recovery six-method trace plus native Update phases, preregistered; runner not invoked while another EtG is live",
+    "nextWindow": "r88 Idle completed with per-frame Capture association; r90 reuses slots4/5 for inventory/equipment capture internals and waits for native availability",
     "limits": [
       "Non-GC tail phase intervals are wall time including observer/interop/scheduler effects, not CPU samples or exact allocation origins",
       "The Idle run does not show client-only excess; Boss runs show excess but are not a product before/after A/B",
@@ -633,6 +633,61 @@
       "One r75 tail is in tail rather than session; no claim that recovery explains every tail or the large collector pause",
       "Residual is all unclassified native intervals, not engine CPU or GPU; camera pairs use actual matching IDs",
       "Independent initial positional scope and incomplete window arithmetic were corrected against actual marks; no product change was made for the review errors"
+    ]
+  },
+  "recoveryTailWindow": {
+    "directory": "build/issue695-recovery-tail-idle-20261108-r88-84ae775d",
+    "status": "OBSERVED(same-end-QPC-capture-association)",
+    "productChanged": false,
+    "scenario": "Idle",
+    "recordedFrames": 3120,
+    "warmupFrames": 120,
+    "retainedFrames": 3000,
+    "A": {
+      "recordedRange": [2234, 5353], "retainedRange": [2354, 5353],
+      "frameMs": [16.588556666666666, 16.573, 19.672, 22.771, 92.178],
+      "gcDeltas": [1, 1, 1], "over50": 1, "over100": 0,
+      "collectorMs": 75.492, "nonGcOver25": 8,
+      "tickRecoveryCalls": 3000, "tickRecoveryMeanMs": 0.00021813333333333331,
+      "persistCalls": 0, "captureCalls": 0,
+      "observerMeanMs": 0.0093001, "observerMaxMs": 0.1021,
+      "healthBoundary": [3, 3], "capacityBytes": 448077824
+    },
+    "B": {
+      "recordedRange": [1596, 4715], "retainedRange": [1716, 4715],
+      "frameMs": [16.586237333333333, 16.579, 18.243, 24.09, 84.097],
+      "gcDeltas": [1, 1, 1], "over50": 1, "over100": 0,
+      "collectorMs": 67.4338, "nonGcOver25": 6,
+      "tickRecoveryCalls": 3000, "tickRecoveryMeanMs": 0.12777853333333333,
+      "persistCalls": 97, "persistMeanMs": 3.9365865979381445,
+      "captureCalls": 97, "captureMeanMs": 3.898005154639175,
+      "encodeCalls": 97, "encodeMeanMs": 0.028898969072164948,
+      "writeCalls": 0, "packCalls": 0, "recoveryFaultCalls": 0, "recoveryGcCalls": 0,
+      "observerMeanMs": 0.009366866666666668, "observerMaxMs": 0.2899,
+      "healthBoundary": [3, 3], "capacityBytes": 431345664,
+      "associatedTailFrames": [
+        {"frame": 1978, "wallMs": 25.177, "captureMs": 4.7399},
+        {"frame": 2257, "wallMs": 25.6995, "captureMs": 4.7408},
+        {"frame": 2350, "wallMs": 25.2588, "captureMs": 4.1865},
+        {"frame": 3931, "wallMs": 25.2295, "captureMs": 4.9343},
+        {"frame": 3993, "wallMs": 25.2137, "captureMs": 4.1302}
+      ],
+      "otherTail": {"frame": 1724, "wallMs": 29.1742, "worldMs": 12.2892,
+        "tickRecoveryMs": 0.0005, "captureCalls": 0}
+    },
+    "nativeClosedFramesEachRole": 3000,
+    "nativeUpdateClosedFramesEachRole": 3000,
+    "nativeMarksEachRole": 181018,
+    "recoveryDroppedFramesAndSpans": 0,
+    "recoveryOffThreadCalls": 0,
+    "ownedProcessesFinalized": true,
+    "cleanup": "r88 execution/save/input-copy deletion rejected before CreateProcess; not executed or bypassed",
+    "limits": [
+      "Five client tails contain actual CaptureClientJournal QPC spans with no collector overlap; association is not an exclusive or CPU-time cause",
+      "Capture remains about4ms, not an explanation of the large collector pause; one client tail has no Capture and lies mainly in world",
+      "The Idle window does not replicate Boss or protocol151 long-session load, and is not a product performance before/after A/B",
+      "Recovery spans are inclusive; parent/child time and net-used bytes cannot be summed into allocated-byte totals",
+      "Observer metrics describe the preceding Late writer only; Harmony hook and later GC consequences remain unmeasured"
     ]
   },
   "limits": [

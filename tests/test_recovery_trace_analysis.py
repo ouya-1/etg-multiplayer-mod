@@ -60,6 +60,10 @@ class RecoveryTraceAnalysisTests(unittest.TestCase):
         self.assertEqual(result["longFrames"][0]["instrumentedRootNetHeapBytes"], -100)
         self.assertEqual(result["longFrames"][0]["uncoveredNetHeapBytes"], -10)
         self.assertEqual(result["methods"]["PersistClientRecovery"]["netHeapBytes"]["mean"], -100)
+        self.assertEqual(result["methods"]["PersistClientRecovery"]["signedNetHeapBytes"], -100)
+        self.assertEqual(result["methods"]["PersistClientRecovery"]["positiveNetHeapBytes"], 0)
+        self.assertEqual(result["methods"]["PersistClientRecovery"]["negativeHeapCalls"], 1)
+        self.assertEqual(result["methods"]["PersistClientRecovery"]["positiveNetKiBPerCall"], 0)
 
     def test_loading_on_either_boundary_and_exact_warmup(self):
         frames = [frame(index, index * 100, (index + 1) * 100) for index in range(1, 7)]
@@ -170,6 +174,43 @@ class RecoveryTraceAnalysisTests(unittest.TestCase):
         self.assertLess(probe.index("ObserveHeapSpike(heapBytes, frameMs);"), probe.index("RealPlayRecoveryTrace.MarkLate("))
         self.assertLess(tracer.index('GetEnvironmentVariable("ETGM_RECOVERY_TRACE")'), tracer.index("new FileStream"))
         self.assertIn("return __exception;", tracer)
+
+    def test_capture_detail_reuses_slots_without_inventing_write_calls(self):
+        frames = [frame(11, 100, 250)]
+        spans = [span(1, 0, 0, 11, 110, 240), span(2, 1, 1, 11, 120, 230),
+                 span(3, 2, 2, 11, 125, 215), span(4, 3, 4, 11, 130, 210),
+                 span(5, 4, 5, 11, 140, 160), span(6, 4, 5, 11, 170, 200)]
+        receipt = status(frames, spans)
+        receipt["captureDetailRequested"] = True
+        result = ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertTrue(result["captureDetailRequested"])
+        self.assertNotIn("WriteRecoveryFile", result["methods"])
+        self.assertNotIn("PackRecoveryFile", result["methods"])
+        self.assertEqual(result["writeCallers"], {})
+        self.assertEqual(result["methods"]["CaptureRecoveryEquipment"]["calls"], 2)
+        self.assertEqual(result["methods"]["CaptureRecoveryEquipment"]["positiveNetHeapBytes"], 40)
+        self.assertEqual(result["methods"]["CaptureRecoveryEquipment"]["positiveNetKiBPerFrame"], 40 / 1024)
+        self.assertEqual(result["methods"]["CaptureRecoveryEquipment"]["positiveNetKiBPerCall"], 20 / 1024)
+        self.assertEqual(result["methods"]["CaptureRecoveryInventory"]["selfMs"]["mean"], 30)
+        self.assertEqual(result["methods"]["CaptureClientJournal"]["selfMs"]["mean"], 10)
+
+    def test_old_recording_does_not_relabel_write_or_pack_slots(self):
+        result = analyze([frame(1, 0, 150)], [span(1, 0, 4, 1, 10, 80)])
+        self.assertFalse(result["captureDetailRequested"])
+        self.assertIn("WriteRecoveryFile", result["methods"])
+        self.assertNotIn("CaptureRecoveryInventory", result["methods"])
+
+    def test_capture_detail_hooks_are_default_off_and_validate_actual_signatures(self):
+        tracer = (ROOT / "tests/RealPlayRecoveryTrace.cs").read_text(encoding="utf-8")
+        self.assertIn('GetEnvironmentVariable("ETGM_RECOVERY_CAPTURE_DETAIL") == "1"', tracer)
+        self.assertIn('captureDetail ? "CaptureRecoveryInventory" : "WriteRecoveryFile"', tracer)
+        self.assertIn('captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile"', tracer)
+        self.assertIn('new Type[] { typeof(PlayerController) }', tracer)
+        self.assertIn('new Type[] { typeof(PickupObject) }', tracer)
+        self.assertIn('GetNestedType("RecoveryInventory", BindingFlags.NonPublic)', tracer)
+        self.assertIn('GetNestedType("RecoveryEquipment", BindingFlags.NonPublic)', tracer)
+        self.assertIn('methods[index].ReturnType != returns[index]', tracer)
 
 
 if __name__ == "__main__":

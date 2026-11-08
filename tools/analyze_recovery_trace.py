@@ -13,6 +13,7 @@ FRAME_COLUMNS = "frame previousFrame startTicks endTicks loadingStart loadingEnd
 SPAN_COLUMNS = "span parent method frame startTicks endTicks heapStart heapEnd gc0Start gc0End gc1Start gc1End gc2Start gc2End fault isClient result".split()
 METHODS = {0: "TickClientRecovery", 1: "PersistClientRecovery", 2: "CaptureClientJournal",
            3: "EncodeClientJournal", 4: "WriteRecoveryFile", 5: "PackRecoveryFile"}
+CAPTURE_METHODS = {**METHODS, 4: "CaptureRecoveryInventory", 5: "CaptureRecoveryEquipment"}
 
 
 def distribution(values):
@@ -40,6 +41,7 @@ def read_table(path, columns):
 def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000, client_state=1):
     if start_frame > end_frame or warmup < 0 or take <= 0 or client_state not in (0, 1):
         raise ValueError("INVALID(selection)")
+    methods = CAPTURE_METHODS if status.get("captureDetailRequested", False) else METHODS
     frequency = status["stopwatchFrequency"]
     if not isinstance(frequency, int) or frequency <= 0:
         raise ValueError("INVALID(clock-frequency)")
@@ -51,7 +53,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
             reasons.append(f"UNCOVERED({key}={status[key]})")
     if status["frameRows"] != len(frames) or status["spanRows"] != len(spans):
         reasons.append("UNCOVERED(status-row-count)")
-    if status["methods"] != len(METHODS):
+    if status["methods"] != len(methods):
         reasons.append("UNCOVERED(method-coverage)")
     previous = None
     frame_ids = set()
@@ -72,7 +74,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
         previous = frame
     by_span = {}
     for span in spans:
-        if span["span"] in by_span or span["span"] <= 0 or span["endTicks"] < span["startTicks"] or span["method"] not in METHODS:
+        if span["span"] in by_span or span["span"] <= 0 or span["endTicks"] < span["startTicks"] or span["method"] not in methods:
             raise ValueError("INVALID(span-shape)")
         if any(span[f"gc{generation}End"] < span[f"gc{generation}Start"] for generation in range(3)):
             raise ValueError("INVALID(span-gc-counter-decrease)")
@@ -140,7 +142,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
             if span["isClient"] == client_state:
                 method_samples[span["method"]].append(span)
                 method_self_ms[span["method"]].append(self_ticks * 1000 / frequency)
-            if span["method"] == 4:
+            if methods[span["method"]] == "WriteRecoveryFile":
                 ancestor = span
                 while ancestor["parent"] in by_span and ancestor["method"] != 1:
                     ancestor = by_span[ancestor["parent"]]
@@ -162,12 +164,17 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
                "faultedSpans": sum(span["fault"] != 0 for span in frame_spans)}
         detail.append(row)
     method_summary = {}
-    for method, name in METHODS.items():
+    for method, name in methods.items():
         samples = method_samples[method]
+        heap_deltas = [span["heapEnd"] - span["heapStart"] for span in samples]
         method_summary[name] = {"calls": len(samples),
             "inclusiveMs": distribution([(span["endTicks"] - span["startTicks"]) * 1000 / frequency for span in samples]),
             "selfMs": distribution(method_self_ms[method]),
-            "netHeapBytes": distribution([span["heapEnd"] - span["heapStart"] for span in samples]),
+            "netHeapBytes": distribution(heap_deltas),
+            "signedNetHeapBytes": sum(heap_deltas), "positiveNetHeapBytes": sum(max(delta, 0) for delta in heap_deltas),
+            "negativeHeapCalls": sum(delta < 0 for delta in heap_deltas),
+            "positiveNetKiBPerFrame": sum(max(delta, 0) for delta in heap_deltas) / len(selected) / 1024 if selected else None,
+            "positiveNetKiBPerCall": sum(max(delta, 0) for delta in heap_deltas) / len(samples) / 1024 if samples else None,
             "callsWithGc": sum(any(span[f"gc{generation}End"] > span[f"gc{generation}Start"] for generation in range(3)) for span in samples),
             "faultedCalls": sum(span["fault"] != 0 for span in samples)}
         if method == 1:
@@ -181,6 +188,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
             "frameMs": distribution([frame["wallMs"] for frame in detail]),
             "over50": sum(frame["wallMs"] > 50 for frame in detail), "over100": sum(frame["wallMs"] > 100 for frame in detail),
             "gcDeltas": [sum(frame["gcDelta"][generation] for frame in detail) for generation in range(3)],
+            "captureDetailRequested": status.get("captureDetailRequested", False),
             "methods": method_summary, "unmatchedSpanIds": unmatched, "unmatchedSelectedSpanIds": unmatched_selected,
             "writeCallers": {group: {"calls": len(samples),
                 "inclusiveMs": distribution([(span["endTicks"] - span["startTicks"]) * 1000 / frequency for span in samples])}
@@ -190,6 +198,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
                        "Frame label is the ending recovery Late mark, after the existing frame-times sampling; method entry frame can differ. Match absolute ticks, not labels from other tables.",
                        "Unmatched spans outside the selected interval stay listed without invalidating the interior; missing parents, dropped records and unfinished calls remain recording-wide gaps.",
                        "Inclusive nested costs and GC deltas must not be summed across method rows.",
+                       "Per-call positive net-used parts and negative counts preserve collector quantization; they are not actual allocated bytes and must not be summed across parents and children.",
                        "instrumentedRoot includes all observed roots, not only client persistence; shared write helpers require a PersistClientRecovery ancestor and isClient=1.",
                        "Heap is signed process net-used change, not allocated bytes; uncovered residual can be negative.",
                        "observerMs/netHeap cover the preceding Late writer only, not Harmony hook overhead or its later GC consequences.",

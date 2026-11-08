@@ -525,4 +525,32 @@ r75七条尾帧native类别总和182.7046ms：Update68.7934、Late0.0028、probe
 
 已跑前登记新唯一`build/issue695-recovery-tail-idle-20261108-r88-84ae775d`：原seed/Pilot/UDP/首层Idle/3120剔120取3000、60fps/vSync0/native相机/960×540/原生3血，r39Product/r85dProbe/r72native复用，无spawn/加血/给枪/传送；nativeGC/updatePhases/recoveryTrace/base buffer开，其余方法、packet、audio、source-gap、heap、tickalloc重臂关。只问非GC尾帧与实际Persist/Capture是否关联，write/pack另报、不预设结果；不代表151战斗负载，不same-tick/WINDOW，N/T不适用。
 
-34native分析及17恢复分析测试通过；首次新test插入位置错误导致原断言进入新作用域，已原位修正后完整执行，0项匹配的另一命令不计通过。独立初误按行位置/不完整首末区间把Update/camera/residual读错，已按真实scope/QPC撤回；未为误报改产品。原生r88尚待即时空闲与现役mutex；他票34468自然结束后新5928/30604又起，runner未调用、目录不存在，不当FAIL或无法复现。当前进度：已勾3/4（本轮+0），M4/完整Goal未完成、PR开放无部署。
+34native分析及17恢复分析测试通过；首次新test插入位置错误导致原断言进入新作用域，已原位修正后完整执行，0项匹配的另一命令不计通过。独立初误按行位置/不完整首末区间把Update/camera/residual读错，已按真实scope/QPC撤回；未为误报改产品。原生r88先因他票34468及后起5928/30604未执行，后来同handles自然结束、即时无EtG与现役锁允许后实际完成，结果见下；先前NOT_RUN不改成失败或不可复现。当前进度：已勾3/4（本轮+0），M4/完整Goal未完成、PR开放无部署。
+
+### r88同端QPC：五条尾帧包含采集，仍不是全部原因
+
+自有`2166a81b`/main`2a1e923e`、Product155未改。空闲后r88现役锁等待2383ms，owned6016/9680实际起；天然前厅走入首层静止，原生3血/同房/无loading。A记录2234..5353、保2354..5353；B记录1596..4715、保1716..4715，各3120/3000完整。result RECORDED/failure空、四GAME/CAPTURE disposed/failures空。frame/native/recovery分析均OBSERVED，native相邻time/net与28Update各3000闭合，marks各181018，无截断；恢复dropped/offthread/active0。
+
+|指标|A主机|B客机|
+|---|---:|---:|
+|mean/p50/p95/p99/max ms|16.588557/16.573/19.672/22.771/92.178|16.586237/16.579/18.243/24.090/84.097|
+|>50/>100、三代GC增量|1/0、1/1/1|1/0、1/1/1|
+|collector ms、非GC>25|75.492、8|67.4338、6|
+|TickClientRecovery calls/均ms|3000/0.0002181|3000/0.1277785|
+|Persist calls/均ms|0/无样本|97/3.9365866|
+|CaptureClientJournal calls/均ms|0/无样本|97/3.8980052|
+|EncodeClientJournal calls/均ms|0/无样本|97/0.0288990|
+|Write/Pack calls|0/0|0/0|
+|前Late writer均/max ms|0.0093001/0.1021|0.0093669/0.2899|
+
+客机frame1978/2257/2350/3931/3993的native sourceLate绝对QPC区间内，实际Capture span分别4.7399/4.7408/4.1865/4.9343/4.1302ms，parent链Tick→Persist→Capture/Encode完整，所有span无GC/fault；五帧wall25.1770/25.6995/25.2588/25.2295/25.2137ms。**OBSERVED(same-end-QPC-capture-association)**：周期采集确实占这五帧的插件session区间，但不是排他CPU归因。另frame1724 wall29.1742主要world12.2892，恢复tick仅0.0005且无Capture；不能说恢复解释所有尾帧。客机GC4003在session中，但其恢复span无GC，不能把执行段当累计申请源；大暂停仍未解释。
+
+客机GC前锚1715 counters79/79/79→终点4715的80/80/80确为1/1/1，独立初误报0已按raw撤回。used/capacity不是live/碎片：A capacity448077824、B431345664恒定；两端生命3→3。只静止首层，不外推战斗7–9ms/151长局或称产品修复。现有六方法尚未分开Capture内部，下一步复用槽位而不是修改保存策略。
+
+r88已只读核绝对路径/祖先/树无重解析、marker归属、owned终结；actual inputs/source和产品logs保在本run。仅新r88 runtime/save/inputs复制清理CreateProcess前策略拒绝，检查/删除未执行，BLOCKED不重试/换工具。旧拒绝目标、正式插件/资源/个人存档/config/local/.codegraph不动，当前产品/helper继续保输入。
+
+### r89复用槽位细分采集，r90待原生窗口
+
+只tests新增默认关闭`ETGM_RECOVERY_CAPTURE_DETAIL`：原0..3不变，原slot4/5分别改量`CaptureRecoveryInventory(PlayerController)`/`CaptureRecoveryEquipment(PickupObject)`；按真实nested返回类型/静态签名校验，仍六方法/原parent与__state支持嵌套，无新native ABI、容量或产品变化。status和methodmap明确真实方法，旧write/pack表按旧status保原名。分析新增signed/正部net总和、negative calls与每实际选帧/每calls分母，不叫allocated，父子不相加；无调用每call无样本。所有r88已有字段逐值保持。
+
+指定builder PlanOnly→Probe143源/19refs/0错/160既有警告、scratch DELETED，20恢复/34native/预编译bundle9通过；曾按不存在Python测试文件得到0项，未计通过。独立static/append算术无阻断，原生细分尚未执行。新唯一`build/issue695-recovery-capture-detail-idle-20261108-r90-84ae775d`已跑前登记沿r88同Idle/原生3血/3120剔1203000/60fps/seed/Product/helper/native28阶段；只r89Probe换采集细分，非产品性能A/B，write/pack本窗未请求不补零。实时他票8340/27432仍live，等待同handles，不控/读其日志、不重启r88。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成、未用WINDOW/N/T不适用，PR开放无部署。
