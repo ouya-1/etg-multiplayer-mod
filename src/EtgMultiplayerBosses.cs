@@ -1879,9 +1879,34 @@ namespace EtgMultiplayer
                     + (ui.bossController2.IsActive ? 1 : 0) + "/" + (ui.bossControllerSide.IsActive ? 1 : 0))
                 + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
                 + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth
-                + " hp=" + BossBarDiagHealth();            if (now == bossBarDiagLast) return;
+                + " hp=" + BossBarDiagHealth()
+                + " ctrl=" + BossBarDiagController(ui == null ? null : ui.bossController);
+            if (now == bossBarDiagLast) return;
             bossBarDiagLast = now;
             LogBoth("BOSS-BAR " + now);
+        }
+
+        // #621：注册成功、haver 健康、血量在同步，但 `IsActive` 仍恒 0 时，
+        // 唯一还没排除的是「原生那个 controller 组件本身没在跑」——
+        // `LateUpdate` 只有组件 enabled 且 GameObject 活跃才会被 Unity 调用。
+        // 另外把原生内部三张表的大小读出来：`havers` 是 `LateUpdate` 的入口条件，
+        // `bars` 是 `m_barsActive` 的容量（`IsActive => m_barsActive[0]` 需要它非空）。
+        private static string BossBarDiagController(GameUIBossHealthController c)
+        {
+            if (c == null) return "null";
+            try
+            {
+                FieldInfo havers = AccessTools.Field(typeof(GameUIBossHealthController), "m_healthHavers");
+                FieldInfo bars = AccessTools.Field(typeof(GameUIBossHealthController), "m_barsActive");
+                System.Collections.IList h = havers == null ? null : havers.GetValue(c) as System.Collections.IList;
+                System.Collections.IList b = bars == null ? null : bars.GetValue(c) as System.Collections.IList;
+                return (c.enabled ? 1 : 0) + "/" + (c.isActiveAndEnabled ? 1 : 0)
+                    + " go=" + (c.gameObject.activeInHierarchy ? 1 : 0)
+                    + " havers=" + (h == null ? -1 : h.Count)
+                    + " bars=" + (b == null ? -1 : b.Count)
+                    + " sprites=" + (c.barSprites == null ? -1 : c.barSprites.Count);
+            }
+            catch (Exception) { return "err"; }
         }
 
         // #621：原生 `GameUIBossHealthController.UpdateBossHealth` 只在 `percent > 0` 时
