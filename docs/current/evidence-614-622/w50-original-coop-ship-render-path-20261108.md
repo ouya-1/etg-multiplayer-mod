@@ -111,10 +111,41 @@ R 通道在 223–253 之间变化、**G/B 恒为 0**、A 为 0/255。
 
 ## 尚未确证
 
-- 我的 ghost 写入了 `atlas0_coop_palette`，但画面仍是红球（图 12）。
+- 我的 ghost 写入了 `atlas0_coop_palette`，但画面仍是红球（图 12/13/14）。
 - 因此 `_PaletteTex` 不是唯一变量，或写入的材质实例不是渲染器实际使用的那一份。
-- 已加 `ShipCompare` 诊断（`src/EtgMultiplayerMod.cs`），
-  把**本机真实飞船**（`PlayerSpaceshipController`）与 ghost 的
-  `id / OverrideMaterialMode / 材质名 / _MainTex / _PaletteTex / shader /
-  _OverrideColor / _FlatColor / _Perpendicular / enabled / sortingOrder`
-  并排打印。**还没跑到**：另一个会话的 #695 窗口占着游戏进程。
+
+## w50 原生对照读数（2026-11-08 17:56）
+
+`ShipCompare` 在同一帧打印两边：
+
+```
+ghost : id=2,  mode=0, mat=atlas0 material,         matId=11658,
+        main=atlas0, pal=-, shader=tk2d/CutoutVertexColorTintableTilted, en=1, sort=0
+native: id=13, mode=1, mat=lit cutout perp (Instance), matId=-115820,
+        main=atlas0_pmap, pal=atlas0_palette, shader=Brave/PlayerPalettized,
+        ov=0/0/0/0, flat=0/0/0/0, perp=1, en=1, sort=0
+```
+
+读出来的三点：
+
+1. **`native` 那一侧读到的就是正确渲染的飞船**：`id=13`
+   （`ship_e_idle_001`）、`PlayerPalettized`、`main=atlas0_pmap`、
+   `pal=atlas0_palette`、`mode=1`（`OVERRIDE_MATERIAL_SIMPLE`）。
+   → **原版那架用的调色板是材质自带的 `atlas0_palette`，不是 `coop_palette`。**
+2. `ghost` 侧读到 `id=2` / `atlas0 material` / `tk2d/CutoutVertexColorTintableTilted`，
+   这不是机身——它是 `GetComponentInChildren<tk2dBaseSprite>(true)` 在
+   `Destroy` 还没生效时命中的**金币**。
+   → **这张对照表不能用来判定 ghost 机身**，取值方式要改；已改为按名字取
+   `PlayerSprite`。
+3. `native.mode=1` 说明 `usesOverrideMaterial` 在原版**确实是 true**，
+   与 `PlayerController.cs:1387` 一致。
+
+## 本轮已改但未验证
+
+- `MakeGhost` 里补 `PlayerController.Start()` 的两步
+  （`usesOverrideMaterial = true` + `_Perpendicular` 回写），顺序照原版。
+- `ShipCompare` 取值改为 `PrefabBodyAnimator(go).GetComponent<tk2dBaseSprite>()`，
+  并加 `visible=`（`renderer.isVisible`）。
+- 新增 `SHIP-PATCH obj=<对象名> body=<对象名> id=<spriteId> mat=<材质名>`，
+  用来直接回答「到底写到了哪个对象」。
+

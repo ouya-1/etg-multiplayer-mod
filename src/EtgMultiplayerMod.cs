@@ -5302,7 +5302,8 @@ namespace EtgMultiplayer
                             LogBoth("Ghost online for " + kv.Key + " (slot " + p.assignedSlot +
                                     ", character " + p.charIdentity + (wantShip ? ", ship" : "") + ")"
                                     + GhostShape(go)
-                                    + (wantShip ? ShipCompare(go.GetComponentInChildren<tk2dBaseSprite>(true)) : ""));
+                                    + (wantShip ? ShipCompare(PrefabBodyAnimator(go) != null
+                                        ? PrefabBodyAnimator(go).GetComponent<tk2dBaseSprite>() : null) : ""));
                         }
                     }
                     if (go != null)
@@ -5506,6 +5507,7 @@ namespace EtgMultiplayer
                 if (im.HasProperty("_Perpendicular")) sb.Append(",perp=").Append(im.GetFloat("_Perpendicular"));
             }
             sb.Append(",en=").Append(r.enabled ? 1 : 0);
+            sb.Append(",visible=").Append(r.isVisible ? 1 : 0);
             sb.Append(",sort=").Append(r.sortingOrder);
         }
 
@@ -5619,6 +5621,11 @@ namespace EtgMultiplayer
                     // 画面上就是用户截图里那颗红球（2026-11-08）。
                     tk2dSprite shipSprite = body != null ? body.GetComponent<tk2dSprite>() : null;
                     if (shipSprite == null) shipSprite = go.GetComponentInChildren<tk2dSprite>(true);
+                    LogBoth("SHIP-PATCH obj=" + (shipSprite != null ? shipSprite.gameObject.name : "-")
+                        + " body=" + (body != null ? body.name : "-")
+                        + " id=" + (shipSprite != null ? shipSprite.spriteId : -1)
+                        + " mat=" + (shipSprite != null && shipSprite.renderer != null && shipSprite.renderer.sharedMaterial != null
+                            ? shipSprite.renderer.sharedMaterial.name : "-"));
                     if (shipSprite != null && shipSprite.renderer != null)
                     {
                         // `PlayerController.Start()` 对**所有**玩家（含飞船）无条件做这两步
@@ -5633,12 +5640,14 @@ namespace EtgMultiplayer
                         Material shipMat = shipSprite.renderer.material;
                         if (shipMat.HasProperty("_Perpendicular"))
                             shipMat.SetFloat("_Perpendicular", shipMat.GetFloat("_Perpendicular"));
-                        // 原版只在 `PaletteTex != null` 时才写调色板
-                        // （`decompiled/PlayerSpaceshipController.cs:33-37`）。
-                        // `PlayerCoopShip` 的该字段指向 `atlas0_coop_palette`（`异色`），
-                        // 材质自带的是 `atlas0_palette`；两者布局相同、颜色不同。
-                        if (ship != null && ship.PaletteTex != null)
-                            shipMat.SetTexture("_PaletteTex", ship.PaletteTex);
+                        // 调色板：**不写**。
+                        // 原版 `PlayerSpaceshipController.Start()` 确实会在
+                        // `PaletteTex != null` 时写 `_PaletteTex`
+                        // （`decompiled/PlayerSpaceshipController.cs:33-37`），
+                        // 但 w50 原生对照读到渲染正确的那架飞船用的是**材质自带**的
+                        // `atlas0_palette`，`PlayerCoopShip.PaletteTex` 指向的
+                        // `atlas0_coop_palette` 是另一套颜色。这具 ghost 的目标是
+                        // 「看起来和本机那架一致」，所以保留材质的默认调色板。
                         // `PlayerSpaceshipController.Start()` 还会把 sprite 抬到离地 3，
                         // 再按高度重算 z 深度（`decompiled/PlayerSpaceshipController.cs:38-41`）:
                         //   ToggleHandRenderers(false); IsPerpendicular = false;
@@ -5773,6 +5782,25 @@ namespace EtgMultiplayer
                         ApplyRemoteOverrideColor(p, shipSpr);
                         shipSpr.FlipX = p.presFlip;
                     }
+                    if (Time.unscaledTime - ghostShipLogAt >= 5f)
+                    {
+                        ghostShipLogAt = Time.unscaledTime;
+                        tk2dBaseSprite s2 = shipSpr;
+                        Material m2 = s2 != null && s2.renderer != null ? s2.renderer.sharedMaterial : null;
+                        LogBoth("SHIP-ANIM idleLib=" + (idle != null ? "y" : "n")
+                            + " lib=" + (anim.Library != null ? anim.Library.name : "-")
+                            + " clip=" + (anim.CurrentClip != null ? anim.CurrentClip.name : "-")
+                            + " frame=" + anim.CurrentFrame
+                            + " id=" + (s2 != null ? s2.spriteId : -1)
+                            + " obj=" + (s2 != null ? s2.gameObject.name : "-")
+                            + " mat=" + (m2 != null ? m2.name : "-")
+                            + " matId=" + (m2 != null ? m2.GetInstanceID() : 0)
+                            + " pal=" + (m2 != null && m2.HasProperty("_PaletteTex") && m2.GetTexture("_PaletteTex") != null
+                                ? m2.GetTexture("_PaletteTex").name : "-")
+                            + " main=" + (m2 != null && m2.HasProperty("_MainTex") && m2.GetTexture("_MainTex") != null
+                                ? m2.GetTexture("_MainTex").name : "-")
+                            + " vis=" + (s2 != null && s2.renderer != null && s2.renderer.isVisible ? 1 : 0));
+                    }
                     return;
                 }
 
@@ -5837,6 +5865,9 @@ namespace EtgMultiplayer
         // 会把动画打成频闪，改成"只挪播放头 + 0.2s 最多一次"。计数写进 `pres=` 诊断行，用来证明
         // 修复前后纠正次数的量级变化。
         private float ghostFrameNudgeAt = -99f;
+        // #619：飞船形态的持续读数（每 5 秒一次），用来回答「播的是哪一帧、
+        // 材质上实际挂着哪张调色板、这具 sprite 到底可不可见」。
+        private float ghostShipLogAt = -99f;
         private const float GhostFrameNudgeSeconds = 0.2f;
         private long ghostFrameNudges, ghostFrameWouldRestart;
 
