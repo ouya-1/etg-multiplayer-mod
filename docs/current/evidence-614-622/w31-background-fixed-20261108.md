@@ -62,3 +62,20 @@ material.SetFloat(m_scrollPositionYId, m_backgroundOffset.y);
 - w31 尚未跑完整个窗口，death/胜利页的客机呈现仍无读数。
 - 「弹幕颜色恢复正常」是从**单帧截图**读出来的，没有逐帧比对。
 - 激光缺失未归因。
+
+## w31 完整窗口结果
+
+```
+窗口结果              PASS real play（752.03s）
+客机 NRE              0（三处修复持续有效）
+PAST-QUAD-DIAG local=1 disabled=0   全程稳定，Quad 保持可见
+主机 PAST-QUAD-DIAG host=1→2        后期出现第二个 controller 实例
+```
+
+`host=2` 是过场后期才出现的（`11:45` 之后），对应第二个 `PilotPastController`；
+客机 `local` 仍是 1。那一段是 credits/结局阶段，本章节没有它的截图，**未验**。
+
+## 边界（更正）
+
+上面写「w31 尚未跑完整个窗口」已不成立：窗口跑完了（752.03s，PASS）。
+仍成立的是：death/胜利阶段的客机呈现没有截图读数；弹幕颜色是单帧读出。
