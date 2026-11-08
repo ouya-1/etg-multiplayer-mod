@@ -58,10 +58,10 @@ def position_gap(gap, positions, client_frames):
 
 
 def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, playback):
-    partial_packets = [packet for packet in packets["A"] if int(packet["records"]) > 8]
+    partial_packets = [packet for packet in packets["A"] if int(packet["records"]) > (23 if "id22" in packet else 8)]
     arrivals = defaultdict(list)
     for packet in packets["B"]:
-        for index in range(min(int(packet["records"]), 8)):
+        for index in range(min(int(packet["records"]), 23 if "id22" in packet else 8)):
             arrivals[(int(packet["sequence"]), int(packet["sourceMillis"]), int(packet["id" + str(index)]))].append(packet)
     previous = {}
     gaps = []
@@ -72,7 +72,7 @@ def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_g
     for packet in packets["A"]:
         if not first <= int(packet["frame"]) <= last:
             continue
-        for index in range(min(int(packet["records"]), 8)):
+        for index in range(min(int(packet["records"]), 23 if "id22" in packet else 8)):
             identity = int(packet["id" + str(index)])
             prior = previous.get(identity)
             previous[identity] = packet
@@ -142,7 +142,7 @@ def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_g
         "threeInitialActorsEachEndJointMemberGaps": sum(row["hostInitialActorsAliveMin"] == 3
             and row["clientInitialActorsAliveMin"] == 3 for row in joint),
         "gaps": gaps, "limits": ["Threshold is a diagnostic dispatch-gap threshold, not a HOLD/pixel-stall criterion.",
-            "Only first eight packet members are observed; missing intervening members can create apparent member gaps.",
+            "Only the recorded member columns are observed; old first-eight tables can miss intervening members and create apparent member gaps.",
             "Member gaps and unique packet pairs are separate denominators; neither counts independent causal stalls.",
             "Handler-entry matching is not accepted-record or SDK-delivery evidence, and collector overlap is association only."]}
 
@@ -167,6 +167,10 @@ def analyze(directory):
             raise ValueError("INVALID(source-gap-QPC-frequency)")
         frequency = status["clockFrequency"]
         packets[role] = table(source / "source-gap-packets.tsv")
+        member_capacity = status.get("packetMemberCapacity", 8)
+        if member_capacity not in (8, 23) or any("id" + str(index) not in row
+                for row in packets[role] for index in range(member_capacity)):
+            raise ValueError("UNCOVERED(source-gap-member-columns)")
         samples[role] = table(source / "source-gap-playback.tsv")
         if status.get("positionRequested", False):
             position_requested = True
@@ -196,7 +200,7 @@ def analyze(directory):
     members = {role: defaultdict(list) for role in ("A", "B")}
     for role in ("A", "B"):
         for row in packets[role]:
-            for member_index in range(min(int(row["records"]), 8)):
+            for member_index in range(min(int(row["records"]), 23 if "id22" in row else 8)):
                 members[role][(int(row["sourceMillis"]), int(row["id" + str(member_index)]))].append(row)
     by_entity = defaultdict(list)
     modes = Counter()
@@ -278,7 +282,7 @@ def analyze(directory):
                 "observedEpisodeBoundaries": observed_boundaries,
                 "clientLifeAndRoomValid": valid_life, "clientGameClockAdvancing": game_clock_advancing,
                 "followingSampleExists": following is not None,
-                "limits": "State-mode sample, not pixels; exact sequence/member anchors do not exclude network/queue effects or unrecorded members beyond first8"})
+                "limits": "State-mode sample, not pixels; exact sequence/member anchors do not exclude network/queue effects or unrecorded members beyond the recorded columns"})
             index += 1
     gaps = dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, by_entity)
     if position_requested:
@@ -287,6 +291,7 @@ def analyze(directory):
     return {"status": "OBSERVED(sampled-source-gap-state)", "productAcceptance": False,
         "positionRequested": position_requested, "dispatchGaps": gaps,
         "packetRows": {role: len(rows) for role, rows in packets.items()}, "sampledEntityCount": len(by_entity),
+        "packetMemberCapacity": {role: 23 if packets[role] and "id22" in packets[role][0] else 8 for role in ("A", "B")},
         "sampledModeRows": dict(modes), "holdEpisodes": len(episodes),
         "normalClientNoGcHoldEpisodes": sum(row["observedEpisodeBoundaries"]
             and row["clientFramesUnderOrEqual50Ms"] and row["clientGcOverlapCount"] == 0 for row in episodes),
@@ -301,7 +306,7 @@ def analyze(directory):
             and row["clientLifeAndRoomValid"] and row["clientGameClockAdvancing"]
             and bool(row["hostGcOverlapStartTicks"]) for row in episodes),
         "episodes": episodes, "limits": [
-            "Only 0x30 and at most eight contemporaneous selected replicas are sampled; it is not a census",
+            "Only 0x30 dispatch/handler packets are recorded; playback/positions still sample at most eight contemporaneous selected replicas, not a pixel census",
             "QPC intervals are from the same machine; no same-tick or WINDOW frame matching is used",
             "HOLD is the product's returned sample mode, not proof of a visible stall or the cause of that mode",
             "Host dispatch is wrapper acceptance, not SDK send acceptance; client handler entry is not per-record acceptance",

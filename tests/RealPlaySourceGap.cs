@@ -35,6 +35,7 @@ public sealed partial class RealPlayProbe
     }
 
     private SourceGapPacket[] sourceGapPackets;
+    private uint[] sourceGapExtraPacketIds;
     private SourceGapSample[] sourceGapSamples;
     private int sourceGapPacketCount, sourceGapSampleCount, sourceGapPacketDropped, sourceGapSampleDropped;
     private int sourceGapFirstFrame, sourceGapLastFrame, sourceGapFrame;
@@ -56,6 +57,8 @@ public sealed partial class RealPlayProbe
         sourceGapFirstFrame = firstFrame;
         sourceGapLastFrame = firstFrame + frames - 1;
         sourceGapPackets = new SourceGapPacket[frames * 4];
+        if (Environment.GetEnvironmentVariable("ETGM_SOURCE_GAP_ALL_MEMBERS") == "1")
+            sourceGapExtraPacketIds = new uint[frames * 4 * 15];
         sourceGapSamples = new SourceGapSample[frames * 8];
         sourceGapIds = new uint[8];
         sourceGapSeenFrames = new int[8];
@@ -99,6 +102,7 @@ public sealed partial class RealPlayProbe
             || packet[4] != 0x30 || packet[5] != sourceGapRevision || packet[7] != 0
             || packet[6] == 0 || packet[6] > 23 || packet.Length != 16 + packet[6] * 48) return;
         if (sourceGapPacketCount == sourceGapPackets.Length) { sourceGapPacketDropped++; return; }
+        int packetIndex = sourceGapPacketCount;
         sourceGapPackets[sourceGapPacketCount++] = new SourceGapPacket {
             ticks = System.Diagnostics.Stopwatch.GetTimestamp(), frame = frame, stage = stage,
             records = packet[6], source = BitConverter.ToUInt32(packet, 12), sequence = BitConverter.ToUInt32(packet, 8),
@@ -111,6 +115,9 @@ public sealed partial class RealPlayProbe
             id6 = packet[6] > 6 ? BitConverter.ToUInt32(packet, 304) : 0,
             id7 = packet[6] > 7 ? BitConverter.ToUInt32(packet, 352) : 0
         };
+        if (sourceGapExtraPacketIds != null)
+            for (int member = 8; member < packet[6]; member++)
+                sourceGapExtraPacketIds[packetIndex * 15 + member - 8] = BitConverter.ToUInt32(packet, 16 + member * 48);
     }
 
     public static void SourceGapPlayback(byte channel, uint id, uint sourceMillis, float receivedAt,
@@ -150,14 +157,20 @@ public sealed partial class RealPlayProbe
         sourceGapHooks.UnpatchSelf();
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "source-gap-packets.tsv")))
         {
-            writer.WriteLine("ticks\tframe\tstage\tsourceMillis\tsequence\trecords\tid0\tid1\tid2\tid3\tid4\tid5\tid6\tid7");
+            writer.Write("ticks\tframe\tstage\tsourceMillis\tsequence\trecords\tid0\tid1\tid2\tid3\tid4\tid5\tid6\tid7");
+            if (sourceGapExtraPacketIds != null)
+                for (int member = 8; member < 23; member++) writer.Write("\tid" + member);
+            writer.WriteLine();
             for (int index = 0; index < sourceGapPacketCount; index++)
             {
                 SourceGapPacket sample = sourceGapPackets[index];
-                writer.WriteLine(sample.ticks + "\t" + sample.frame + "\t" + sample.stage + "\t" + sample.source
+                writer.Write(sample.ticks + "\t" + sample.frame + "\t" + sample.stage + "\t" + sample.source
                     + "\t" + sample.sequence + "\t" + sample.records + "\t" + sample.id0 + "\t" + sample.id1
                     + "\t" + sample.id2 + "\t" + sample.id3 + "\t" + sample.id4 + "\t" + sample.id5
                     + "\t" + sample.id6 + "\t" + sample.id7);
+                if (sourceGapExtraPacketIds != null)
+                    for (int member = 8; member < 23; member++) writer.Write("\t" + sourceGapExtraPacketIds[index * 15 + member - 8]);
+                writer.WriteLine();
             }
         }
         using (StreamWriter writer = new StreamWriter(Path.Combine(output, "source-gap-playback.tsv")))
@@ -196,10 +209,13 @@ public sealed partial class RealPlayProbe
             + System.Diagnostics.Stopwatch.Frequency + ",\"firstFrame\":" + sourceGapFirstFrame + ",\"lastFrame\":" + sourceGapLastFrame
             + ",\"packetRows\":" + sourceGapPacketCount + ",\"sampleRows\":" + sourceGapSampleCount
             + ",\"packetDropped\":" + sourceGapPacketDropped + ",\"sampleDropped\":" + sourceGapSampleDropped
+            + ",\"packetMemberCapacity\":" + (sourceGapExtraPacketIds == null ? 8 : 23)
             + ",\"positionRequested\":" + (sourceGapPositionEnabled ? "true" : "false")
             + ",\"positionRows\":" + sourceGapPositionCount + ",\"positionDropped\":" + sourceGapPositionDropped
             + ",\"positionStage\":\"probe-Late-sprite-transform-projection-not-raster-or-final-order\""
-            + ",\"scope\":\"0x30-only-dispatch-and-handler-not-SDK-or-validated-acceptance;first8-packet-members;max8-selected-replica-state-mode-not-pixels\"}");
+            + ",\"scope\":\"0x30-only-dispatch-and-handler-not-SDK-or-validated-acceptance;"
+            + (sourceGapExtraPacketIds == null ? "first8" : "all23")
+            + "-packet-members;max8-selected-replica-state-mode-not-pixels\"}");
         sourceGapHooks = null;
     }
 

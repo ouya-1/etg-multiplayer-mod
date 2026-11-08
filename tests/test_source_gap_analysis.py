@@ -133,6 +133,42 @@ class SourceGapAnalysisTests(unittest.TestCase):
         self.assertEqual(result["memberGapsWithUnrecordedInterveningMembers"], 0)
         self.assertEqual(result["gaps"][0]["hostMemberContinuity"], "OBSERVED(recorded-member-continuity)")
 
+    def test_all_member_recording_recovers_ninth_member_continuity(self):
+        for role in ("A", "B"):
+            rows = ANALYSIS.table(self.directory / role / "source-gap-packets.tsv")
+            for row in rows:
+                row["records"] = "9"
+                for index in range(8, 23):
+                    row["id" + str(index)] = "99" if index == 8 else "0"
+            columns = list(rows[0])
+            self.write_table(f"{role}/source-gap-packets.tsv", columns, [list(row.values()) for row in rows])
+            status = json.loads((self.directory / role / "source-gap-status.json").read_text())
+            status["packetMemberCapacity"] = 23
+            self.write_json(f"{role}/source-gap-status.json", status)
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["packetMemberCapacity"], {"A": 23, "B": 23})
+        ninth = next(row for row in result["dispatchGaps"]["gaps"] if row["id"] == 99)
+        self.assertTrue(ninth["exactArrivalSequences"])
+        self.assertEqual(ninth["hostMemberContinuity"], "OBSERVED(recorded-member-continuity)")
+        self.assertEqual(result["dispatchGaps"]["memberGapsWithUnrecordedInterveningMembers"], 0)
+        self.assertEqual(ninth["hostDispatchGapMs"], 230)
+
+    def test_all_member_status_with_old_columns_stays_uncovered(self):
+        status = json.loads((self.directory / "A/source-gap-status.json").read_text())
+        status["packetMemberCapacity"] = 23
+        self.write_json("A/source-gap-status.json", status)
+        with self.assertRaisesRegex(ValueError, "source-gap-member-columns"):
+            ANALYSIS.analyze(self.directory)
+
+    def test_all_member_probe_is_default_off_and_preallocated(self):
+        text = (ROOT / "tests/RealPlaySourceGap.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('Environment.GetEnvironmentVariable("ETGM_SOURCE_GAP_ALL_MEMBERS") == "1"', text)
+        self.assertIn("new uint[frames * 4 * 15]", text)
+        record = text.split("private void RecordSourceGapPacket", 1)[1].split("public static void SourceGapPlayback", 1)[0]
+        self.assertNotIn("new ", record.replace("new SourceGapPacket", ""))
+        self.assertIn("member < packet[6]", record)
+        self.assertIn("16 + member * 48", record)
+
     def test_client_gc_disqualifies_joint_gap_without_erasing_host_association(self):
         self.write_json("native-analysis.json", {"status": "OBSERVED", "roles": {
             "A": {"gcCycles": [{"startTicks": 150, "endTicks": 280}]},
@@ -280,7 +316,7 @@ class SourceGapAnalysisTests(unittest.TestCase):
         text = (ROOT / "tests/RealPlaySourceGap.cs").read_text(encoding="utf-8-sig")
         self.assertLess(text.index('"ETGM_SOURCE_GAP_TRACE"'), text.index("new SourceGapPacket"))
         self.assertIn("sourceGapIds = new uint[8]", text)
-        self.assertIn("first8-packet-members", text)
+        self.assertIn('sourceGapExtraPacketIds == null ? "first8" : "all23"', text)
         for method in ("RecordSourceGapPacket", "SourceGapPlayback"):
             body = text.split(" " + method + "(", 1)[1].split("\n    private void CloseSourceGap", 1)[0]
             self.assertNotIn("writer.WriteLine", body)

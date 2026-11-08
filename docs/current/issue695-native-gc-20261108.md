@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有 HEAD `34ba18ae`，开场 fetch 的 main `2a1e923e`，产品仍协议155、最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `243b9fd6`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -814,7 +814,7 @@ r116 inventory无drop/restart且sentinel1，A1176564对象/4009类、154669706B�
 
 票面4/4和3/3（本轮+0）已回读，评论14931/14932只报真实失败/等待/下一步。仅新r118离线目录四份已用API请求JSON检查删除组合命令CreateProcess前拒绝，内部检查/删除未执行，BLOCKED且不重试换工具/移走；输入无凭据、已用未清理，登记依据和active候选保继续，旧拒绝目标不碰。本轮只读/运行证据无新源码或测试通过主张。
 
-### 密包成员连续性缺口与r118继续等待
+### 密包成员连续性缺口与r118实际结果
 
 本轮起点`9f2555a7`/main`2a1e923e`，r95Product155/r115Probe/r112native不变；先核19460实际仍live，240s观察仍活后再核同handle、自然终结。启动前即时检查已出现新他票38156/38228，runner未调用/r118目录不存在。两新实际live进程同handles分别观察240s和180s，仍活；不是停止或运行失败，不读其日志/控窗口/抢锁，保已登记r118待合法窗口。本轮没有新原生数据/私编或产品修改。
 
@@ -823,3 +823,39 @@ r116 inventory无drop/restart且sentinel1，A1176564对象/4009类、154669706B�
 新增9/8records合成反例后24sourcegap通过；r111原表仍9gap/0partial/HOLD0、r113仍8/0/0，不补造旧表身份或改变旧数量。独立只读静态确认真实边界、无阻断；未重复实机或把测试当卡顿改善。没有产品src/helper/线程/缓存/GC策略/内容/频率改变；#695有限4/4/#7133/3（本轮+0）、PRopen、正式151未部署，完整Goalactive。下一步真正空闲后执行现有r118，密包gap保持缺证而非追求绿结论；未用WINDOW、N/T不适用。
 
 本轮票面4/4与3/3（+0）已回读，评论14939/14940只报工具/等待/下一步；新r119离线目录四份已用API请求JSON检查删除组合命令在CreateProcess前被拒，内部检查/删除未执行，BLOCKED且不重试/换工具/移走；输入无凭据、已用未清理，旧拒绝目标不碰，没有新游戏复制。
+
+r118此前等待是历史状态，现已实际完成：38156自然结束后即时空闲扫描/现役mutex允许才首次启动owned A38668/B38280；同runner最终RECORDED、failure空、四GAME/CAPTURE disposed/failures空，无观察超时重启。原r95Product/r115Probe/r112native、评论14923首层Boss合同不变。真实BulletKingRoom01/BulletKing，A8645..20764/B7968..20087连续12120，剔120保A8765..20764/B8088..20087各12000、四块3000，不same-tick/WINDOW，N/T不适用。路线开始前100血一次、普通伤害，固定窗仅移动/翻滚不开火回血；边界血96.5→71/96→77，不混保留首帧血。
+
+|r118端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期 / 次每分钟|完整GC间隔秒|
+|---|---|---|---|---|
+|A|16.601128 / 16.575 / 19.033 / 21.565 / 96.119|6 / 0|6 / 1.807106|31.973 / 31.399 / 33.572 / 32.002 / 32.757|
+|B|16.610291 / 16.577 / 20.339 / 21.586 / 96.176|8 / 0|8 / 2.408146|25.327 / 22.170 / 22.032 / 24.250 / 24.931 / 22.193 / 22.835|
+
+全部>50均GC关联，collector A70.9503–79.1331/B68.5498–77.1856ms；非GC>25 A2/B4、max25.467/25.9325ms。相邻native time/net各12000闭合，四块GC A[1,2,1,2]/B[2,2,2,2]，>100全0。持续初始actor2/Boss1、missing/gone/inactive/death/loading均0、nativeAI1/0；projectile状态峰175，两端非零10439/10405帧。**OBSERVED(持续首层Boss)，本窗未复现>100**；不是全密弹幕像素验收、正常难度或151后层167帧投诉被证伪。容量A431345664/B397832192B与used起末不同，不归产品/堆策略因果；正净used40.412/38.1387KiB/f非actualallocated。
+
+原前8成员量具在此负载失去完整成员连续性：各7324包/seq886..8209、source/record匹配，实际共124837记录，各5578包records>8、max23。5999诊断成员gap/4416packet pairs中5995内部含未录成员，GC关联200成员/90正常客机unique pairs仍须附缺证，不能叫丢包/完全断样或5999次独立卡顿。仅4个无partial gap是同5237→5238 pair，均可见性缺证/offscreen，无world停步。保留playback71100、mode0=69578/mode1(EXTRAP)=1522/mode2(HOLD)=0、1313所选id；position71096，四处missing保原frame/slot/id。id3410所见screen停步66.6496ms但hostGC overlap0且成员连续性UNCOVERED，不能据此改表现策略。轻量数字更新已有boss-load-summary，原表/实际六managed-runner+native源/productlogs与所见Boss截图本地保。
+
+r118路径/祖先/树无reparse、marker/owned终结/noConsumer只读核准；其唯一新运行复制清理在CreateProcess前被拒，检查删除未执行，**BLOCKED(cleanup-policy)**且不重试/换工具/移走，旧拒绝目标不碰。
+
+### r120全成员观察器与r121登记
+
+仅tests默认关`ETGM_SOURCE_GAP_ALL_MEMBERS=1`，包表预分配`frames*4*15`个uint保存第8..22成员；原wire边界≤23和16+records×48沿用，不新增每包数组/产品内容/频率。关时旧前8表不变，开时TSV加id8..id22及capacity23；位置/模式仍最多8个当时选具，非全像素。分析按实际列容量计算成员到达/连续性，旧表不补第9身份，status23却缺列保持UNCOVERED。新增第9成员合成反例后27sourcegap通过；首旧literal断言失败已改动态scope后重跑，不计首失败。指定PlanOnly/私编Probe143源19refs0错160既有警告、scratch DELETED；独立静态仅确认wire容量/偏移/默认关/预分配无阻断，不代实机或暂停修复。
+
+评论14946预登记r121唯一`build/issue695-allmembers-boss-20261108-r121-84ae775d`：同r118合同/r95Product/r112native，仅r120Probe全成员身份臂开，buffer/nativeLateOnly/sourcegap-position保、其余重臂关，不是产品A/B。先核其它37632/39456确live，同handle自然结束后瞬时无EtG/现役mutex1705ms允许才起owned A4656/B16112。已等同runner真实terminal exit0/RECORDED/failure空，四GAME/CAPTURE disposed/failures空，没有另启或观察超时重启。原r118缺口不倒填，完整Goal仍active，#695有限4/4/#713所列3/3本轮+0。
+
+|r121端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期 / 次每分钟|完整GC间隔秒|
+|---|---|---|---|---|
+|A|16.601732 / 16.579 / 20.077 / 21.901 / 96.477|6 / 0|6 / 1.807040|31.849 / 32.101 / 31.703 / 31.573 / 32.302|
+|B|16.606254 / 16.573 / 20.396 / 21.591 / 96.186|7 / 0|7 / 2.107640|27.403 / 27.074 / 27.550 / 27.328 / 26.287 / 26.854|
+
+各12120剔120保A9694..21693/B9069..21068各12000，native time/net完整闭合；四块GC A[1,2,1,2]/B[2,1,2,2]、>100全0。全部>50有计数和collector同QPC关联，collector A68.4620–78.9278/B73.3039–78.8689ms；非GC>25 A7/B4、max30.5694/29.7128ms未归因。Boss1恒、无missing/gone/inactive/death/loading，projectile峰165/非零10389/10362；初始actor2自然变1，完整分母A5750/6250、B5751/6249，首次下降15444/14820，不称双actor恒载。nativeAI A1..2/B0；边界血94.5→69.5/95.5→76。容量431300608/414240768B、positive净used39.2507/40.5993KiB/f；与r118堆/负载不同，不据B8→7GC称观察器或产品改善。两轮首层持续Boss未复现>100，保当前其它轻载>100及151后层缺证。
+
+**OBSERVED(完整0x30成员身份)**：各7142包/seq922..8063、121108成员记录、5429包>8、max23，TSV全23列/drop0。诊断gap203成员/24unique packet pairs，全部无partial内部包且hostGC关联、exactarrival/正常客机/活同房/no localGC；dispatch100.5259–136.3221ms、arrival98.8382–149.6856ms，不把203叫203次卡顿或排他GC因果。包handler不是SDK/每record接受直证。原r1185999不补造新身份或改绿。
+
+保留playback70625、1306id，mode0=68977/mode1(EXTRAP)=1648/HOLD0；positions70617、8处missing未补理由，具体frame/slot/id见`issue695-boss-allmembers-summary-20261108.json`。203gap中169位置样本不足、13active/inView条件不满足、仅21轨迹OBSERVED，后者所见内部span没有world或screen停步；13缺证轨迹仅各1步最长21.0677/16.3841ms，不当可见停顿。不是203全轨迹或全像素、遮挡、末端证伪。已看客机起点截图确为BulletKing，非全窗口像素验收。
+
+三个分析入口实际成功，27sourcegap再次通过；实际六managed/runner+native源与etgm_pid/LogOutput另保、active r95/r112/r120-bundle保继续输入。r121只读核绝对路径/祖先/树无reparse、markers、owned终结/noConsumer成立；唯一新inputs/BepInEx/save/helpers清理命令CreateProcess前被拒，内部检查/删除均未执行，**BLOCKED(cleanup-policy)**，不重试/換工具/移走，旧拒绝目标不碰。未用WINDOW、N/T不适用；无产品/存档/线程/内容/频率/GC策略改变，下一步仍需代表长局堆与全根/allocator覆盖，不凭未归属字节选策略。
+
+#6954/4与#7133/3（本轮+0）票面已回读、评论14951/14952≤300字；27sourcegap/41nativeGC/27frame最终通过，两个轻量summary核心帧/GC/collector/闭合量同分析输出复算一致。仅本轮r120离线目录八份已用API正文/评论请求和响应JSON检查删除命令CreateProcess前被拒，内部检查/删除未执行；不含凭据，**BLOCKED(cleanup-policy)**且不重试/换工具/移走，预登记输入和旧拒绝目标不碰。PR698仍open，有限票面全勾不替完整Goal。
+
+独立raw仅核r121包列/seq/source/成员对等、drop、负载/窗口/终结与missing：A/B各7142连续包所有23列身份差0，但4026包records=23、3116包不足23，不将“全23列”写成包包满载；8missing均mode0且不在203gap内，原因仍缺。独立文档静态无真实阻断，确认203/24分母、169+13+21轨迹分母/仅内部span、EXTRAP非HOLD与容量/负载混杂均有界；不代全轨迹、像素、分位独立复算或产品因果验收。
