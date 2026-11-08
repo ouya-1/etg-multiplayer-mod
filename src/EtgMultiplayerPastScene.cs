@@ -540,6 +540,22 @@ namespace EtgMultiplayer
                 pastSceneDiagAt = Time.unscaledTime + 5f;
                 LogBoth("PAST-SCENE tx=" + pastSceneSent + " rx=" + pastSceneReceived + " sources=" + hostPastSceneSources.Count
                     + " views=" + pastSceneViews.Count + " controls=" + pastSceneControls.Count + " pending=" + pastSceneSends.Count);
+                // #619：客机 Past 场景画面全黑（w19/w22 两窗截图一致），但 views=25 与主机
+                // sources=26 几乎一一对应，说明 view 建出来了、只是看不见。三种可能
+                // （渲染层/z 序、相机未对准、view 本身没建对）需要读数区分，先打相机与取样 view。
+                if (pastSceneViews.Count > 0)
+                {
+                    CameraController cam = GameManager.HasInstance ? GameManager.Instance.MainCameraController : null;
+                    var cursor = pastSceneViews.GetEnumerator();
+                    cursor.MoveNext();
+                    PastSceneVisual sample = cursor.Current.Value;
+                    LogBoth("PAST-VIEW-DIAG client=" + (IsClient ? 1 : 0) + " views=" + pastSceneViews.Count
+                        + " camManual=" + (cam != null && cam.ManualControl ? 1 : 0)
+                        + " camPos=" + (cam != null ? cam.transform.position.ToString() : "null")
+                        + " camOverride=" + (cam != null ? cam.OverridePosition.ToString() : "null")
+                        + " camZoom=" + (cam != null ? cam.CurrentZoomScale.ToString("F2") : "?")
+                        + " sample=" + (sample != null ? sample.Describe() : "null"));
+                }
             }
             if (IsClient)
             {

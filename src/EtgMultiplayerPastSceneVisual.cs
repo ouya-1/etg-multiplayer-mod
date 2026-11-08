@@ -196,9 +196,25 @@ namespace EtgMultiplayer
             }
         }
 
-        public void Apply(PastSceneWire.Frame frame)
+        // #619：客机 Past 画面全黑时分清成因（渲染层/z 序 / 相机未对准 / view 没建对）。
+        // 只读，不改任何渲染状态。
+        public string Describe()
         {
-            root.layer = frame.Layer;
+            string mats = materials.Length == 0 ? "none"
+                : materials[0] == null ? "null-mat" : (materials[0].shader == null ? "null-shader" : materials[0].shader.name);
+            return "kind=" + (system != null ? "particles" : "mesh")
+                + " pos=" + root.transform.position.ToString()
+                + " scale=" + root.transform.localScale.ToString()
+                + " layer=" + root.layer
+                + " sortLayer=" + renderer.sortingLayerID + " sortOrder=" + renderer.sortingOrder
+                + " enabled=" + (renderer.enabled ? 1 : 0)
+                + " active=" + (root.activeInHierarchy ? 1 : 0)
+                + " mat0=" + mats
+                + " verts=" + (mesh != null ? mesh.vertexCount : -1);
+        }
+
+        public void Apply(PastSceneWire.Frame frame)
+        {            root.layer = frame.Layer;
             root.transform.position = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
             root.transform.rotation = Quaternion.Euler(frame.Values[3], frame.Values[4], frame.Values[5]);
             root.transform.localScale = new Vector3(frame.Values[6], frame.Values[7], frame.Values[8]);
