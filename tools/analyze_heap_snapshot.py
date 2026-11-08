@@ -207,6 +207,12 @@ class Snapshot:
         if sentinel_sizes.get(self.array_sentinel) != self.array_size or sentinel_sizes.get(self.string_sentinel) != self.string_size:
             self.missing["sentinel-object-or-size"] += 1
         total = sum(classes.values())
+        assemblies = {}
+        for index, size in classes.items():
+            assembly = self.types[index]["assembly"]
+            aggregate = assemblies.setdefault(assembly, {"assembly": assembly, "objects": 0, "shallowBytes": 0})
+            aggregate["objects"] += counts[index]
+            aggregate["shallowBytes"] += size
         return {"status": "UNCOVERED(" + ",".join(sorted(self.missing)) + ")" if self.missing else "OBSERVED(copied-root-graph)",
             "productAcceptance": False, "wholeHeapComposition": "UNCOVERED(all-roots-and-allocator)",
             "runtime": self.runtime, "typeCount": len(self.types), "sectionCount": len(self.sections),
@@ -217,10 +223,14 @@ class Snapshot:
             "capacityBeforeBytes": self.capacity_before, "capacityAfterBytes": self.capacity_after,
             "unattributedUsedDifferenceBytes": self.used_before - total, "captureTicks": self.end - self.begin,
             "missing": dict(self.missing), "sentinelSizesMatch": "sentinel-object-or-size" not in self.missing,
+            "assemblyTotals": sorted(assemblies.values(), key=lambda row: row["shallowBytes"], reverse=True),
+            "productClasses": [{"name": self.types[index]["name"], "objects": counts[index], "shallowBytes": size}
+                for index, size in classes.most_common() if self.types[index]["assembly"] == "EtgMultiplayerMod"],
             "topClasses": [{"name": self.types[index]["name"], "assembly": self.types[index]["assembly"],
                 "objects": counts[index], "shallowBytes": size} for index, size in classes.most_common(30)],
             "limits": ["Ordinary static roots and strong handles are copied; stacks, registers, special statics, weak handles and other native roots are not a complete GC root set.",
                 "The snapshot is not a GC marked-live epoch or allocator free-list; reachable shallow bytes and the used difference do not measure fragmentation.",
+                "Assembly/class labels identify declared object types, not allocation sites, retained subgraphs, ownership of arrays or client-specific causality.",
                 "Copied sections include runtime memory pools as well as GC heap; their byte sum is not managed-object or heap-capacity bytes.",
                 "The current snapshot copy path fills GC and current-domain pools but not allocated image-pool sections; class addresses are mapped to separate metadata, not read as copied MonoClass contents.",
                 "Type and vtable references must be present in copied sections; missing references remain uncovered rather than read from live addresses.",

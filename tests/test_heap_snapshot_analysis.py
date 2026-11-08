@@ -118,6 +118,15 @@ class HeapSnapshotAnalysisTests(unittest.TestCase):
         self.assertEqual(result["reachableObjects"], 4)
         self.assertEqual(result["missing"], {})
 
+    def test_assembly_shallow_totals_close_without_claiming_ownership(self):
+        snapshot = ANALYSIS.Snapshot(snapshot_fixture())
+        snapshot.types[4]["assembly"] = "EtgMultiplayerMod"
+        result = snapshot.analyze()
+        self.assertEqual(sum(row["shallowBytes"] for row in result["assemblyTotals"]), result["reachableShallowBytes"])
+        self.assertEqual(sum(row["objects"] for row in result["assemblyTotals"]), result["reachableObjects"])
+        self.assertEqual(result["productClasses"], [{"name": "Fixture.Holder", "objects": 1, "shallowBytes": 24}])
+        self.assertEqual(next(row for row in result["assemblyTotals"] if row["assembly"] == "EtgMultiplayerMod")["shallowBytes"], 24)
+
     def test_truncated_and_wrong_layout_inputs_are_invalid(self):
         with self.assertRaisesRegex(ValueError, "snapshot-truncated"):
             ANALYSIS.Snapshot(snapshot_fixture()[:-1])

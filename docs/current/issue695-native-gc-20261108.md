@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `f0372483`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `053574c9`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -892,3 +892,24 @@ r123保留A2388..5387/B1732..4731各3000、无loading、native time/net闭合；
 独立raw窄核实际binary头/精确长度/runtime/type/handlecounts、sentinel类型及4136/26尺寸、两组byte和差0、1336/1337静态缺失分类、GC0与3000窗/终结均一致；没有重新独立遍历全部图或像素/性能因果验收。下一步在代表战斗/长局补同法快照或分辨额外根来源，不重复全静态子集普查、不据shared房间资源图改产品或堆策略。
 
 实际结果票面4/4、3/3（本轮+0）再次回读，评论14972/14973≤300字；仅本轮另生成的八份actual API正文/评论请求响应清理CreateProcess前拒绝，内部检查删除未执行、不含凭据、BLOCKED且不重试/换工具/搬移，前一批拒绝输入不碰。无需把实跑前等待票面改写为当时已运行；新段落记录随后首次结果，旧失败与缺证保留。
+
+### r124持续Boss快照与类型归类
+
+评论14977跑前登记唯一`build/issue695-snapshot-boss-20261108-r124-84ae775d`：r95Product/r122native-Probe不变，原首层BulletKingRoom01/seed892748982/Pilot/UDP/native960×540/60fps/vSync0，12120剔12012000四块，初100一次真伤害/固定窗移动翻滚不开火回血，buffer/nativeLateOnly及窗后snapshot开、其余关。无产品AB/same-tick/WINDOW，N/T不适用。其它24976/41832同confirmed-live handles观察300秒，前者自然结束、后者当时仍活；随后调用前后者已自然结束，即时empty/mutex1ms首起owned38740/37256。同runner terminal exit0/RECORDED/failure空，四GAME/CAPTURE disposed/failures空，未控制他票或timeout重启。
+
+|r124端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期 / 次每分钟|完整间隔秒|
+|---|---|---|---|---|
+|A|16.600450 / 16.573 / 19.925 / 21.530 / 96.758|6 / 0|6 / 1.807180|32.598 / 31.519 / 32.306 / 32.363 / 31.247|
+|B|16.603926 / 16.567 / 20.190 / 21.420 / 100.076|7 / 1|7 / 2.107935|26.966 / 27.267 / 25.956 / 28.988 / 27.889 / 25.578|
+
+保A9564..21563/B8915..20914各12000，native time/net闭合；四块GC A[1,2,1,2]/B[1,2,2,2]，>100仅B末块1。B18717原wall100.0762ms、collector82.6195ms同线程完整重叠、netUsed−68804608B（397795328→328990720），active mask0，独立STW缺。**OBSERVED(持续Boss窗单个>100)，不称稳定复现或151167次投诉重现**；此前r118/r121都>100为0保原结果。非GC>25 A3/B7、max25.9361/26.1651ms未归因。actor2/Boss1恒、无loading/death/missing/gone/inactive，nativeAI1/0，projectile状态峰176/175、非零10303/10266；状态峰非密度像素，边界血95→70/96.5→77.5，初100非正常难度。
+
+窗后图ordinary浅152124152/154175389B、额外扣重handle90457654/91414748B，合计242581806/245590137B（231.344/234.213MiB），对象2795872/2793900；used351207424/351543296，未归属108625618/105953159B（103.593/101.045MiB），**不是碎片**。GC0准备/调用前/后两端89/89/89、used前后相等，sentinel4136/26匹配；capture5201.5143/4694.0596ms不纳固定窗。stack0、static storage1330/1333（35special+1295/1298无blob）仍缺，其它头/vtable/type/range等missing0。额外图仍房间原型CellData约18.7/18.6MB、List<int>13.1/12.9MB、CellAppearance/IndexOverride等shared资源；不属已证产品泄漏或客机独有live堆原因。
+
+仅offline按declared type assembly新增`assemblyTotals/productClasses`，14合成通过、旧r123原binary重算全部rootGroups/总量不变。Idle产品类型浅A2202220/B2162132B，Boss2280584/2224648；B新增62516B而总图约增6.13MB/used约增27.04MB，但不同工况/路线/GC相位，不能作分配/产品AB。约2MiB仅声明类型浅字节，不包括其持有System数组/Unity资产子图，不可据此排除产品逐帧申请。Boss客机`NetworkEnemyReplica`28/672B、`NativeEnemyQuarantine`44/2464B、`ReplicaStackView`28/4704B；原Idle59/55具只是不同阶段快照，不据下降断言回收/泄漏闭环。组件存在的client-only归属成立，80ms或累计allocated贡献仍UNCOVERED。
+
+独立源码给的BossActorVisuals候选只用于Bro enrage，当前BulletKing快照没有state对象，仅空容量数组；Beholster guns同样不属此Boss工况，不因“Boss路径”自动加埋点/改产品。BossChildren在两端各一state且不足以定位可见合成对象来源；shared collection/material/room class不当client拥有者。下一步需针对真正观测到的client组件逐帧成本或代表后层，不泛派“更像性能”的优化。
+
+独立raw只核binary精确长度/runtime/计数/sentinel、static缺失分类/图和差0、GC序列/12000恒载/终结及B单长帧，同原表一致；assembly只declared-type，不全图独立重遍/像素验收。实际managed/runner/native/parser源和productlogs另保、原binary/frame/native/load与所见BulletKing截图本地。只读绝对路径/祖先/树无reparse、markers、four-owned/noConsumer核完；唯一新inputs/BepInEx/save/helpers清理CreateProcess前拒绝、内部检查删除未执行，BLOCKED且不重试/换工具/移走，旧拒绝目标不碰。产品/保存/线程/频率/内容/GC策略未改，有限4/4与3/3本轮+0，完整Goal仍active。
+
+票面4/4、3/3（本轮+0）回读、评论14978/14979≤300字；仅本轮r124离线目录八份已用API正文/评论请求响应的清理命令CreateProcess前拒绝，内部检查删除未执行、不含凭据、BLOCKED且不重试/换工具/移走，旧拒绝输入不碰。14snapshot/16ABI最终通过，轻量summary核心frame/GC/collector/图与输出逐项复算相同，静态/分析/原生和产品验收仍分账。
