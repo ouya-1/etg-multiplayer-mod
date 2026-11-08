@@ -5478,6 +5478,23 @@ namespace EtgMultiplayer
                 // keep only the body ("PlayerSprite") and a shadow if present:
                 // hands are positioned by destroyed logic (they render as pink
                 // error quads) and CollectedCoin is a prop with a gold icon
+                // #619：`PlayerCoopShip` 的 `PlayerSprite` **不在根的直接子对象里**，
+                // 它挂在 `CoinSpot` 下面（UnityPy 直读 brave_resources_001：
+                // 根→CoinSpot(localPos 0.40,1.4,1.5)→PlayerSprite(localPos -1.06,-1.19,0.5)）。
+                // 原来的裁剪只看直接子对象，`CoinSpot` 不叫 `PlayerSprite` 就被整棵删掉，
+                // 连同里面唯一的可见 sprite——客机因此只看到本地那一架飞船（用户截图 2026-11-08）。
+                // 先把 `PlayerSprite` 提到根下（保持世界位姿），再按名字裁。
+                Transform body = null;
+                foreach (Transform candidate in go.GetComponentsInChildren<Transform>(true))
+                    if (candidate.name == "PlayerSprite") { body = candidate; break; }
+                if (body != null && body.parent != go.transform)
+                {
+                    body.SetParent(go.transform, true);
+                    // 常规角色 prefab 的 `PlayerSprite` 就摆在根下 (0, 0, 0.5)；
+                    // 飞船那个在 `CoinSpot` 下，累计到 (≈-0.66, ≈0.21, 2.0)。
+                    // 提到根下后对齐到常规角色的位姿，避免沿用 `CoinSpot` 的偏移。
+                    body.localPosition = new Vector3(0f, 0f, 0.5f);
+                }
                 for (int i = go.transform.childCount - 1; i >= 0; i--)
                 {
                     Transform c = go.transform.GetChild(i);
@@ -5497,6 +5514,22 @@ namespace EtgMultiplayer
                 for (int i = 0; i < cols.Length; i++) UnityEngine.Object.Destroy(cols[i]);
                 Rigidbody[] rbs = go.GetComponentsInChildren<Rigidbody>(true);
                 for (int i = 0; i < rbs.Length; i++) UnityEngine.Object.Destroy(rbs[i]);
+
+                // #619：前面把 `PlayerSpaceshipController` 剔掉了（它不在保留名单里），
+                // 而「异色」正是它在 `Start()` 里做的：
+                // `sprite.renderer.material.SetTexture("_PaletteTex", PaletteTex)`
+                // （`decompiled/PlayerSpaceshipController.cs:33-36`）。
+                // 组件既然被删，这里就把同一个操作直接做掉。
+                if (GhostWantsShip())
+                {
+                    PlayerSpaceshipController ship = prefab.GetComponent<PlayerSpaceshipController>();
+                    tk2dSprite shipSprite = go.GetComponentInChildren<tk2dSprite>(true);
+                    if (ship != null && ship.PaletteTex != null && shipSprite != null && shipSprite.renderer != null)
+                    {
+                        shipSprite.usesOverrideMaterial = true;
+                        shipSprite.renderer.material.SetTexture("_PaletteTex", ship.PaletteTex);
+                    }
+                }
 
                 // native look: no tint, the ghost renders with the character's
                 // original colors (slot colors kept in GhostColors for future use)
