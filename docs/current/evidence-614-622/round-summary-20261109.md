@@ -53,7 +53,19 @@ hold 之后），`BULLET-OBSERVE agunim=- gunon=-`。`28a7fbf7` 已改客机分�
 | --- | --- | --- |
 | w29 | armed 27 秒，但第一次心跳在 457 秒 | 430 秒全花在等一个不会再出现的副本上，600 秒窗跑不完，`BulletWriteVerdict` 从未执行 |
 | w30 | 立刻启动（`e932290a` 之后），跑满 118 次心跳 | verdict 终于打印，但 `BULLET-VERDICT` 在 106983 行、`client fight observed ... roomCleared=1` 在 108100 行——observer 窗口仍先到期，读数全 0 |
-| w31 | 待跑（`28b3fb3b` 加了 240 秒有界等待） | — |
+| w31 | `28b3fb3b` 加 240 秒固定等待 | 仍相差 584 行；240 秒不够覆盖 420 秒 post-kill hold |
+| w32 | `6e6dadcf` 改成等 `BossFixtureHealthZero`（窗口 = postKillHold + 120 秒） | verdict 落在 **627.25 秒**、正好是 600 秒窗到期；`BossFixtureHealthZero` 其实早在 258 秒就置位了——所以等待循环立刻通过，问题不在等待 |
+| w33 | `76fe5055` 让客机按两个 guid 分别认人 | 待跑 |
+
+**w32 查出的真正缺口**：客机 `gunonClips` 在全部 120 次心跳里都是空的。
+根因是 `BossFixtureFindReplicaBoss()` **只认注册时的主 guid**（Agunim），
+而主机确实把 Gunon 也放进了 `BOSS-SEND-SET`
+（`id=3:bar=MainBar/dead=0/guid=39dca963…/boss=加农`）。
+所以客机侧从来没有 Gunon 的 `AIActor`，`gunonDown` 永远为假。
+
+`76fe5055` 的修法：客机分支直接遍历产品的 `enemyStates`，按两个 guid 分别认人；
+`BossFixtureRoomClearedState` 置位时两具副本各自记退役；采样对两具分别做
+（主机与客机现在共用同一段采样代码）。
 
 顺带查清一个混淆点：`observerFinalized=1` **不能**证明驱动跑完了。
 共享夹具 `BossFixtureSamplePhase("teardown")` 在
