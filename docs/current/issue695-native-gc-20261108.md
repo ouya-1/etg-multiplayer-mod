@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `edc42463`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `a6d49118`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -1003,3 +1003,46 @@ Meduzi产品候选仅静态审，不先改。实际r95四参BodyFrame IL是一�
 本轮有限4/4和3/3均+0、产品r95及正式151不变、PR698open/不合并不推main，完整Goal仍active。只交付具体测量前置工具修正与三真实失败、没有新帧时/GC率或卡顿改善；下一步优先补真实可达负载与具体调用成本，不恢复已否保存周期假设或继续泛堆/静默日志优化。
 
 票面4/4、3/3（本轮+0）回读，评论15029/15030为152/129字，PR当前摘要更新且open/unmerged。原22branch/新增5实际条件/26静态结果最后已补actualConditionBranchCases=5字段并重跑通过，11component/16ABI最终通过；三run终结/seed/owned/缺pair与component/前置空native表轻量值逐项复算一致。仅本轮r133离线目录11份delivery API/正文/comment/note输入响应只读核路径/祖先/归属/noConsumer与远端保留结论后唯一删除CreateProcess前拒绝、检查删除未执行，BLOCKED且不重试/换工具/搬移、不含凭据，旧拒绝目标不碰。新候选/私编bundle仍为继续输入，不统计回收或恢复旧清理。
+
+### r135–r142真实坑格、强枪与中间翻滚观测缺口
+
+用户明确可换更强武器，并指出截图中的房间须从中间翻滚；只用于测量前置路线，不据此改产品。当前自有a6d49118/main2a1e923e、PR698open/unmerged核实；开放Issue189项四页、两关联票全部评论与里程碑已读。comments接口忽略分页并返回全量，按票面的117/23条核对，不称只读50条。r95产品/native122保持，正式151未动，完整Goal继续。
+
+r135（评论15035）仅默认关`ETGM_PAIR_PATH_DIAG_ROOM`，匹配房首个stall后写一次路径/五个原roll候选/格子/实际碰撞器快照并请求所见截图。采样位于`CombatMoveTo`及其原roll步骤之后，不能当历史拒绝或before-roll日志；未写stallHeld/segmentReady等字段，F4坐标保精度边界。指定Probe私编和静态通过不代实际导航。
+
+|窗|真实结果|owned GAME / CAPTURE|目标固定窗|
+|---|---|---|---|
+|r136，评论15036|ENV：capture sequence1在nativeNotEntered前报outside active monitor；预检选负坐标DISPLAY2|26616/22704；36600/39020|两端无；无path snapshot|
+|r137，评论15037|现役PrimaryDisplay捕获有效，单3840×2160两960×540；实际Trap004→Hub02路径budget FAIL|22548/38336；23388/12488|两端无；path snapshot两份有|
+|r140，评论15046|实际221为教程AK47，ammo0后首层Bossclear1超时|17632/40344；26972/16628|两端无；未到中间roll|
+|r141，评论15053|338强枪到二层，A第一笔中间roll实际floorlanding FAIL；B close receipt invalid|25852/36608；24736/3816|两端无；A原terrain/start通过|
+
+四runner均terminal exit1，各四GAME/CAPTURE disposed且finalization failures空。不把前置`frame-times.tsv`存在当固定pair窗、native空表当zeroGC或component无表当零调用。失败均保，未重启/延长旧run。
+
+r137实际两端地形与五候选一致：sample A `(46.5,184.125)`、aim `(60.5,184.5)`，native airborne reach3.48539019。地形三连通块西92格x42..46/y184..202、中**9格x50..52/y191..193**、东91格x56..61/y184..201；原五角度0/±22.5/±45全部落PIT拒绝。用户中间通路与实际格子一致；按west launch `(46.75,192.5)`、middle east launch `(52.75,192.5)`的原probe数值步进firstPit.3/farEdge3.3、airEnd50.235/56.235均floor，只证地形准入，不证实际roll落地。独立曾把launch当landing并报中心距blocker，已明确撤回，不保错误结论。
+
+r138/r139（评论15040/15043）只tests默认关`ETGM_PAIR_ROUTE_GUN_ID`和`ETGM_PAIR_MIDDLE_ROLL`：首层ready后真实GetById/AddGunToInventory并核equipped、保原枪/原属性；只实际Trap004西入口自然走launch、解除forcedInput、等原ready、原probe/ForceStartDodgeRoll、等真实roll结束再核floor，原60sdeadline/门/PIT/伤害/坐标/rollStats不写。普通路径与目标fixedwindow不开火/不回血规则不变，不以强枪前置路线作旧窗性能AB。
+
+r140实际221 `AK-47_tutorial` damage2.5/cooldown.1/range1000/ammo385/infiniteFalse，starter89为5/.25/13；不能宣称选到足够强枪或更快clear。两端ammo0仍正常伤害，未补弹/强杀，真实超时保。r141改实际338 `Mask_Gun`，两端damage6/.1/range50/ammo400/infiniteTrue（枪自身原属性），未改无限弹/伤害。等待他票自然结束后22:56:03empty，现役mutex2237ms才首起。
+
+r141 A t235.66 first start `(46.6875,192.5)`、expectedAirEnd `(50.1729,192.5)`、reach3.48539019/gap3/totalDistance5，原terrain/start CHECK真；t236.33 actualfloorlanding CHECK假。B t224.73 start `(46.75,192.5)`、expected50.2354，同reach/gap/total5，没等到落地记录即runner终结。**UNCOVERED(实际落点/落坑或状态原因)**：`landed/floorCell`原来在失败Check之后，决定性记录丢失；不推越岛/输入/碰撞/击退，也不据此证伪用户中间通路。
+
+r142（评论15066）修量具观测顺序：50ms有界、只pre-window记录center/body/velocity/rolling/state/timer/falling/forced；实际landed/cell/type/standable/falling在原`Check(!IsFalling && standable)`前写。原launch、roll、deadline、谓词不放宽。独立静态纯读/默认关/同谓词成立，既有Member字段与body API用法已读，实际字段可读性待实跑。指定PlanOnly→Probe143源19refs0错160既有警告、scratch DELETED；22runner分支+5实际条件+30static，11component与16ABI执行通过，非产品/像素/性能验收。
+
+另实际Assembly-CSharp IL只读补native语义：vector ForceStart→Start锁定方向，usingForcedInput可优先速度；HandleContinue→roll速度→HandlePitChecks→cachedGrounded。QueryGroundedFrame依据计时/动画groundedFrame，不是物理floor；原ForceStart不保证落地。独立摘要曾漏HandlePitChecks的virtual grounded门而误说没有air豁免，已撤；本地actual IL002B callvirt与PlayerController override0035..005E核普通roll在timer<.555×modifiedTime明确return false，房间maintenance可override。五采样/grounded/OnAboutToFall都满足才Fall，不能省略准入条件讲因果。此为静态控制链，不补r141缺失轨迹或称原因已定，不把反编译/IL提交Git。
+
+四run实际managed/runner/native源均从各自冻结输入另保，productlogs、路径格子/所见截图与最小结果本地保。r136/r137/r140运行复制清理拒绝此前已记；r141终结后只读核绝对路径/祖先无reparse/树0/markers/四owned不活/noConsumer，保run输入源后唯一runtime/save/helpers删除在CreateProcess前拒绝，内部删除未执行、不重试/换工具/搬移，BLOCKED(cleanup-policy)。正式资源/配置存档/local/.codegraph不碰，活跃候选供继续输入。
+
+评论15069登记r143仅r142观测变量，同338/r95/native122/seed892748981/二层Meduzi自然入口/PrimaryDisplay/60fps/12120剔12012000四块，各端独立不same-tick/WINDOW、N/T不适用；buffer/nativeLateOnly+Meduzi6组、其它重臂关。他票37040/12640实际同handle自然结束，但瞬时scan发现新36932/37636，guard拒绝且未建run；继续只等新live自然结束，23:16:18.888empty/现役mutex1676ms才首次启动A4248/B41040、capture40788/15044。runner真实terminal exit1/FAIL A首roll actualfloorlanding，B close receipt invalid；四owned终结空失败，两端固定pair/component窗无。观察器runtime字段可读和轨迹有据，不把配置帧数当已保留数据。
+
+r143 **OBSERVED(向右roll发生额外下移)**：A248.76 start46.6875,192.5→249.44 actual50.3125,189.75/cell50,189/PIT/standableFalse/fallingFalse/stateNone，原Check假。14296..14308 InAir/forcedFalse/fallingFalse，bodyY191.5313→190.7188而所见velocityY均0；不是只sprite动画偏移，body实际下移。B238.25 start46.6875,192.5625，同方向下移，238.62 center50.375,191.25首次所见fallingTrue/OnGround，240.63回西岸46.5625,192.75/floor46,192。B原floor-only Check真**不是到中岛或跨坑成功**，实际回坑恢复暴露该谓词覆盖不足；不洗绿或拿最终floor当完成。用户中间路线未证伪，额外位移来源仍UNCOVERED(position-write/imparted/knockback)，不据VelocityY零直接指产品或carrier。
+
+r143冻结输入源与own日志另保、原轨迹/图/receipt本地；终结后只读核绝对路径/祖先/树无reparse、markers、owned不活/noConsumer，唯一runtime/save/helpers删除CreateProcess前拒绝未执行、不重试/换工具/搬移，BLOCKED。独立raw与静态审分开，不能从周期route表代替realplay轨迹。
+
+r144（评论15076）只默认关`ETGM_PAIR_MIDDLE_PHYSICS`：在两roll生命周期复用已有FullRun bounded90row pre/post、Position setter前6个y写/6carrier stack（一个setter hook+两个事件，6是记录上限）；trace补公开knockback/immutable/ImpartedVelocity及impartedPixels。实际DLL公开字段已只读核，原roll/launch/deadline/floor谓词不改，不写物理/坐标/门/PIT；finally取消订阅/UnpatchSelf在landingCheck前，不把前置观察器带入fixedwindow。独立静态纯读/原谓词/生命周期无当前blocker，低概率Patch异常不私添防御。22runner分支+5实际条件+31static、11component/16ABI通过，指定Probe143源19refs0错160既有警告/scratch DELETED，非runtime结果。r145（评论15077）另登记同合同、唯一开physics：16560/41712同handle自然结束，但scan新38140/38060live阻首起；当前只等其自然结束，未建立run。一次空枚举错误在runner之前失败，非实机重启，不拿没有owned/source/result记测试失败。
+
+r139/r142两份过期Probe与两bundle四自有TEMP目标另只读核绝对路径/祖先/树无reparse、noConsumer，当前r144输入与冻结run源保留后，唯一删除CreateProcess前拒绝、检查删除未执行，不重试/换工具/搬移，BLOCKED。旧被拒目标不重碰，活跃r144/r95/native122仍继续输入。
+
+有限4/4、3/3本轮+0，正式151未动/PRopen、完整Goal继续，没有新固定窗帧时/GC率或卡顿改善；下一步获取额外下移实际写入来源，再恢复代表负载调用归因，不恢复保存周期假设、泛堆census、静默日志或减内容/频率。
+
+本轮票面4/4、3/3（+0）与评论15084/15085（148/127字）已回读，PR698摘要纠正仍open/unmerged。当前r145未首起，23:40:58实际同handle两轮等待末38140/38060仍live，未读控其日志，不能把候选编译或配置12120写成固定窗完成；r143轨迹/四owned终结/缺pair与component主要值独立窄核成立，审阅者误查同JSON名md与运行中未有result推未起的摘要已纠正，不沿用过期状态。13份已用API issue/PR正文/comment请求响应仅本轮r144offline中另核绝对路径/祖先/无reparse/noConsumer，唯一删除CreateProcess前拒绝、内部检查删除未执行、不含凭据、不重试/换工具/移走，BLOCKED；不把旧拒绝对象混入，不称清理完成。

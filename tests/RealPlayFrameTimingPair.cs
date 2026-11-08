@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
 
 public sealed partial class RealPlayProbe
@@ -19,6 +20,171 @@ public sealed partial class RealPlayProbe
     private bool pairFrameTimingBuffered;
     private FrameTimingSample[] pairFrameTimingSamples;
     private int pairFrameTimingFirstFrame, pairFrameTimingCount, pairFrameTimingFlushedCount;
+    private static readonly string pairPathDiagnosticRoom = Environment.GetEnvironmentVariable("ETGM_PAIR_PATH_DIAG_ROOM");
+    private bool pairPathDiagnosticWritten;
+    private static readonly bool pairMiddleRoll = Environment.GetEnvironmentVariable("ETGM_PAIR_MIDDLE_ROLL") == "1";
+    private static readonly bool pairMiddlePhysics = Environment.GetEnvironmentVariable("ETGM_PAIR_MIDDLE_PHYSICS") == "1";
+
+    private IEnumerator WalkPairMiddlePlatforms(float deadline)
+    {
+        RoomHandler room = combatPlayer.CurrentRoom;
+        Vector2 origin = room.area.basePosition.ToVector2();
+        CombatWalkDisarm();
+        CombatTrigger(false);
+        foreach (Vector2 offset in new Vector2[] { new Vector2(4.75f, 9.5f), new Vector2(10.75f, 9.5f) })
+        {
+            Vector2 launch = origin + offset;
+            combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+            while (Vector2.Distance(combatPlayer.CenterPosition, launch) > .12f)
+            {
+                if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform launch walk");
+                CombatMoveTo(launch, .12f);
+                yield return null;
+            }
+            combatPlayer.usingForcedInput = false;
+            combatPlayer.forcedInput = Vector2.zero;
+            while (combatPlayer.IsInputOverridden || combatPlayer.IsDodgeRolling || combatPlayer.IsFalling
+                || !combatPlayer.healthHaver.IsVulnerable)
+            {
+                if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform native roll readiness");
+                yield return null;
+            }
+            Vector2 start = combatPlayer.CenterPosition;
+            string reachSource;
+            float reach = CombatRollCrossReach(out reachSource);
+            Vector2 expected;
+            float gap;
+            Check(CombatRollCrossProbe(start, start + Vector2.right * 8f, Vector2.right, reach, out expected, out gap),
+                "pair middle platform original roll terrain admission");
+            Check(combatPlayer.ForceStartDodgeRoll(Vector2.right), "pair middle platform native roll started");
+            Log("PAIR-MIDDLE-ROLL start=" + start.ToString("F4") + " expectedAirEnd=" + expected.ToString("F4")
+                + " reach=" + reach.ToString("R", CultureInfo.InvariantCulture) + " source=" + reachSource + " gap=" + gap
+                + " totalDistance=" + combatPlayer.rollStats.GetModifiedDistance(combatPlayer));
+            float nextRollTrace = 0f;
+            SpeculativeRigidbody rollBody = combatPlayer.specRigidbody;
+            Harmony physicsHooks = null;
+            if (pairMiddlePhysics)
+            {
+                fullRunRollObservedBody = rollBody;
+                fullRunRollPhysicsRows = 0;
+                fullRunRollPositionWrites = 0;
+                fullRunRollCarrierWrites = 0;
+                fullRunRollPreviousPost = rollBody.Position.UnitPosition;
+                physicsHooks = new Harmony("com.local.etg.realplay.pair.middle.physics");
+                physicsHooks.Patch(AccessTools.PropertySetter(typeof(SpeculativeRigidbody), "Position"),
+                    prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunPositionWrite"));
+                rollBody.OnPreMovement += ObserveFullRunPreMovement;
+                rollBody.OnPostRigidbodyMovement += ObserveFullRunPostMovement;
+            }
+            try
+            {
+                do
+                {
+                    if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform native roll finish");
+                    if (Time.realtimeSinceStartup >= nextRollTrace)
+                    {
+                        nextRollTrace = Time.realtimeSinceStartup + .05f;
+                        Log("PAIR-MIDDLE-ROLL trace frame=" + Time.frameCount + " center=" + combatPlayer.CenterPosition.ToString("F4")
+                            + " body=" + rollBody.Position.UnitPosition.ToString("F4")
+                            + " velocity=" + rollBody.Velocity.ToString("F4")
+                            + " rolling=" + combatPlayer.IsDodgeRolling + " state=" + combatPlayer.CurrentRollState
+                            + " timer=" + Member<float>(combatPlayer, "m_dodgeRollTimer") + " falling=" + combatPlayer.IsFalling
+                            + " forced=" + combatPlayer.usingForcedInput + "/" + combatPlayer.forcedInput.ToString("F4")
+                            + (pairMiddlePhysics ? " knockback=" + combatPlayer.knockbackComponent.ToString("F4")
+                                + " immutable=" + combatPlayer.immutableKnockbackComponent.ToString("F4")
+                                + " impartedVelocity=" + combatPlayer.ImpartedVelocity.ToString("F4")
+                                + " impartedPixels=" + rollBody.ImpartedPixelsToMove : ""));
+                    }
+                    yield return null;
+                } while (combatPlayer.IsDodgeRolling || combatPlayer.CurrentRollState != PlayerController.DodgeRollState.None);
+            }
+            finally
+            {
+                if (pairMiddlePhysics)
+                {
+                    fullRunRollObservedBody = null;
+                    rollBody.OnPreMovement -= ObserveFullRunPreMovement;
+                    rollBody.OnPostRigidbodyMovement -= ObserveFullRunPostMovement;
+                    physicsHooks.UnpatchSelf();
+                }
+            }
+            Vector2 landed = combatPlayer.CenterPosition;
+            IntVector2 cell = landed.ToIntVector2(VectorConversions.Floor);
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            bool standable = CombatWalkStandable(data, cell.x, cell.y);
+            Log("PAIR-MIDDLE-ROLL landed=" + landed.ToString("F4") + " floorCell=" + cell
+                + " cellType=" + (data.CheckInBoundsAndValid(cell) ? data[cell].type.ToString() : "outside")
+                + " standable=" + standable + " falling=" + combatPlayer.IsFalling
+                + " rolling=" + combatPlayer.IsDodgeRolling + " state=" + combatPlayer.CurrentRollState
+                + " timer=" + Member<float>(combatPlayer, "m_dodgeRollTimer")
+                + " velocity=" + combatPlayer.specRigidbody.Velocity.ToString("F4") + " normalDamage=true");
+            Check(!combatPlayer.IsFalling && standable,
+                "pair middle platform actual floor landing");
+        }
+        combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
+    }
+
+    private void RecordPairPathDiagnostic()
+    {
+        if (pairPathDiagnosticWritten || pairPathDiagnosticRoom == null || !combatWalkStallHeld
+            || combatPlayer.CurrentRoom.GetRoomName() != pairPathDiagnosticRoom) return;
+        pairPathDiagnosticWritten = true;
+        Vector2 here = combatPlayer.CenterPosition;
+        Vector2 aim = combatWalkSegmentReady ? combatWalkSegment
+            : combatPathAt < combatPath.Count ? combatPath[combatPathAt] : combatFightGoal;
+        string reachSource;
+        float reach = CombatRollCrossReach(out reachSource);
+        DungeonData data = GameManager.Instance.Dungeon.data;
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "pair-path-diagnostic.tsv")))
+        {
+            writer.WriteLine("kind\tvalues");
+            writer.WriteLine("sample\tframe=" + Time.frameCount + " seconds=" + Time.realtimeSinceStartup.ToString("R", CultureInfo.InvariantCulture)
+                + " room=" + pairPathDiagnosticRoom + " here=" + here.ToString("F4") + " goal=" + combatFightGoal.ToString("F4")
+                + " aim=" + aim.ToString("F4") + " path=" + combatPathAt + "/" + combatPath.Count
+                + " reaches=" + combatPathReachesGoal + " ladder=" + combatWalkLevel + " attempts=" + combatRollCrossAttempts
+                + " pending=" + combatRollCrossPending + " intervalRemaining=" + (combatRollCrossAt - Time.realtimeSinceStartup).ToString("R", CultureInfo.InvariantCulture)
+                + " armed=" + combatWalkArmed + " rolling=" + combatPlayer.IsDodgeRolling + " rollState=" + combatPlayer.CurrentRollState
+                + " overridden=" + combatPlayer.IsInputOverridden + " falling=" + combatPlayer.IsFalling
+                + " dead=" + combatPlayer.healthHaver.IsDead + " vulnerable=" + combatPlayer.healthHaver.IsVulnerable
+                + " reach=" + reach.ToString("R", CultureInfo.InvariantCulture) + " reachSource=" + reachSource);
+            writer.WriteLine("scope\tone pre-window stall sample; candidate probes are read-only and do not prove a roll attempt or historical refusal");
+            for (int index = 0; index < combatPath.Count; index++)
+                writer.WriteLine("path\tindex=" + index + " point=" + combatPath[index].ToString("F4"));
+            float[] angles = { 0f, 22.5f, -22.5f, 45f, -45f };
+            Vector2 direct = (aim - here).normalized;
+            foreach (float angle in angles)
+            {
+                Vector2 direction = CombatWalkRotate(direct, angle);
+                Vector2 landing;
+                float gap;
+                bool accepted = CombatRollCrossProbe(here, aim, direction, reach, out landing, out gap);
+                writer.WriteLine("rollCandidate\tangle=" + angle + " direction=" + direction.ToString("F4")
+                    + " accepted=" + accepted + " landing=" + landing.ToString("F4") + " gap=" + gap.ToString("R", CultureInfo.InvariantCulture));
+            }
+            RoomHandler room = combatPlayer.CurrentRoom;
+            for (int y = room.area.basePosition.y - 1; y <= room.area.basePosition.y + room.area.dimensions.y; y++)
+                for (int x = room.area.basePosition.x - 1; x <= room.area.basePosition.x + room.area.dimensions.x; x++)
+                {
+                    if (!data.CheckInBoundsAndValid(x, y)) continue;
+                    IntVector2 cell = new IntVector2(x, y);
+                    writer.WriteLine("cell\tx=" + x + " y=" + y + " type=" + data[x, y].type + " topWall=" + data.isTopWall(x, y)
+                        + " occupied=" + data[x, y].isOccupied + " parent=" + CombatRoomName(data[x, y].parentRoom)
+                        + " nativeFloor=" + Pathfinding.Pathfinder.Instance.IsPassable(cell, new IntVector2(1, 1), CellTypes.FLOOR, false)
+                        + " nativeFloorOccupied=" + Pathfinding.Pathfinder.Instance.IsPassable(cell, new IntVector2(1, 1), CellTypes.FLOOR, true)
+                        + " fixture=" + FullRunCellAllowed(cell) + " validator=" + CombatCellAllowed(cell));
+                }
+            foreach (FullRunObstacle obstacle in fullRunObstacles.Values)
+            {
+                if (obstacle.body == null || obstacle.collider == null) continue;
+                writer.WriteLine("obstacle\tbody=" + obstacle.body.name + " layer=" + obstacle.collider.CollisionLayer
+                    + " min=" + obstacle.collider.UnitBottomLeft.ToString("F4") + " max=" + obstacle.collider.UnitTopRight.ToString("F4")
+                    + " playerMin=" + obstacle.playerMin.ToString("F4") + " playerMax=" + obstacle.playerMax.ToString("F4")
+                    + " enabled=" + obstacle.body.enabled + "/" + obstacle.collider.Enabled + " active=" + obstacle.body.gameObject.activeInHierarchy
+                    + " collides=" + obstacle.body.CollideWithOthers + " trigger=" + obstacle.collider.IsTrigger);
+            }
+        }
+        CaptureProbeScreenshot(Path.Combine(output, "pair-path-diagnostic.png"));
+    }
 
     private struct FrameTimingSample
     {
@@ -232,6 +398,12 @@ public sealed partial class RealPlayProbe
                 if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair natural combat room walk " + room.GetRoomName());
                 if (combatPlayer.healthHaver.IsDead || combatPlayer.IsGhost)
                     throw new InvalidOperationException("pair downed during native combat walk");
+                if (pairMiddleRoll && combatPlayer.CurrentRoom.GetRoomName() == "Gungeon_Joe_Trap_004"
+                    && combatPlayer.CenterPosition.x < combatPlayer.CurrentRoom.area.basePosition.x + 5f)
+                {
+                    yield return WalkPairMiddlePlatforms(deadline);
+                    CombatWalkArm(room);
+                }
                 if (pairBoss && room != pairCombatRoom) CombatTick("pair-boss-route", goal);
                 else
                 {
@@ -244,6 +416,7 @@ public sealed partial class RealPlayProbe
                     }
                     else CombatMoveTo(walkGoal);
                 }
+                RecordPairPathDiagnostic();
                 yield return null;
             }
             if (pairBoss && room != pairCombatRoom)
@@ -335,6 +508,26 @@ public sealed partial class RealPlayProbe
                 && Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
                 && (role == "A" ? Field<int>("hostGenAuthorityFloor") == 1 : Field<int>("lastFollowedFloor") == 1);
         }, 150f, delegate { return FloorWaitDetail(1); });
+        string routeGunId = Environment.GetEnvironmentVariable("ETGM_PAIR_ROUTE_GUN_ID");
+        if (pairBoss && routeGunId != null)
+        {
+            int id = int.Parse(routeGunId, CultureInfo.InvariantCulture);
+            Gun prefab = PickupObjectDatabase.GetById(id) as Gun;
+            Check(prefab != null, "pair route gun exists id=" + id);
+            combatPlayer = GameManager.Instance.PrimaryPlayer;
+            Gun starter = combatPlayer.CurrentGun;
+            Projectile starterProjectile = starter.DefaultModule.projectiles[0];
+            Log("PAIR-ROUTE-GUN starter=" + starter.PickupObjectId + " damage=" + starterProjectile.baseData.damage
+                + " cooldown=" + starter.DefaultModule.cooldownTime + " range=" + starterProjectile.baseData.range);
+            Gun acquired = combatPlayer.inventory.AddGunToInventory(prefab, true);
+            Check(acquired != null && combatPlayer.CurrentGun == acquired, "pair native route gun equipped");
+            Projectile projectile = acquired.DefaultModule.projectiles[0];
+            Log("PAIR-ROUTE-GUN id=" + acquired.PickupObjectId + " name=" + acquired.name
+                + " style=" + acquired.DefaultModule.shootStyle + " damage=" + projectile.baseData.damage
+                + " cooldown=" + acquired.DefaultModule.cooldownTime + " range=" + projectile.baseData.range
+                + " ammo=" + acquired.CurrentAmmo + " infinite=" + acquired.InfiniteAmmo
+                + " phase=pre-window-native-combat");
+        }
         yield return Barrier("pair-floor-one");
         CaptureProbeScreenshot(Path.Combine(output, "pair-floor-one.png"));
         yield return DrainProbeCaptures();

@@ -1,5 +1,5 @@
 {
-  "sourceBaseline": "edc42463",
+  "sourceBaseline": "a6d49118",
   "originMain": "2a1e923e",
   "protocol": 155,
   "productCandidate": "r95",
@@ -166,14 +166,116 @@
     "independentRawScope": "new path failure not old intermediate center wait, prior native roll and lack of failed-room roll evidence, no fixedwindow",
     "status": "UNCOVERED(no-fixed-window-after-path-failure)", "cleanup": "BLOCKED(before-CreateProcess); no retry"
   },
+  "r135": {
+    "probeChange": "default-off one pre-window stalled-room read-only path/grid/collider snapshot; no movement changes",
+    "preregistrationComment": 15035,
+    "snapshotScope": "after CombatMoveTo including its original roll step; not historical refusal or before-roll evidence"
+  },
+  "r136": {
+    "directory": "build/issue695-pair-path-native-20261108-r136-84ae775d", "preregistrationComment": 15036,
+    "terminal": "FAIL", "runnerExit": 1, "status": "ENV(capture-client-outside-active-monitor)",
+    "ownedPids": [26616, 22704], "ownedCapturePids": [36600, 39020],
+    "captureFailureSequence": 1, "nativeCaptureEntered": false, "selectedDisplay": "DISPLAY2",
+    "selectedDisplayOrigin": [-2160, -672], "fixedWindowPresent": [false, false], "pathSnapshotPresent": [false, false],
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [], "cleanup": "BLOCKED(before-CreateProcess); no retry"
+  },
+  "r137": {
+    "directory": "build/issue695-pair-path-primary-20261108-r137-84ae775d", "preregistrationComment": 15037,
+    "terminal": "FAIL", "runnerExit": 1, "status": "UNCOVERED(no-fixed-window-after-path-failure)",
+    "ownedPids": [22548, 38336], "ownedCapturePids": [23388, 12488], "selectedDisplay": "DISPLAY1", "primaryDisplay": true,
+    "actualDisplayPixels": [3840, 2160], "fixedWindowPresent": [false, false], "componentTablePresent": [false, false],
+    "pathSnapshotPresent": [true, true], "snapshotPositionA": [46.5, 184.125], "aimA": [60.5, 184.5],
+    "nativeAirborneReach": 3.48539019, "originalCandidateAngles": [0, 22.5, -22.5, 45, -45],
+    "originalCandidatesAccepted": [false, false, false, false, false],
+    "terrainComponents": [
+      {"cells": 92, "xMinMax": [42, 46], "yMinMax": [184, 202]},
+      {"cells": 9, "xMinMax": [50, 52], "yMinMax": [191, 193]},
+      {"cells": 91, "xMinMax": [56, 61], "yMinMax": [184, 201]}
+    ],
+    "middleLaunches": [[46.75, 192.5], [52.75, 192.5]], "middleExpectedAirEnds": [[50.23539019, 192.5], [56.23539019, 192.5]],
+    "middleOriginalProbeTerrainAdmission": true, "terrainAdmissionProvesActualRollLanding": false,
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [], "cleanup": "BLOCKED(before-CreateProcess); no retry"
+  },
+  "r138_r139": {
+    "preregistrationComments": [15040, 15043],
+    "probeChanges": "default-off native gun equip before route; default-off west-middle-east two original native rolls in actual Trap004",
+    "gunAttributesChanged": false, "originalGunRetained": true, "nativeTerrainAndDamageRetained": true,
+    "originalRollDeadlineSeconds": 60, "warpOrDoorOverride": false,
+    "independentStaticLaunchLandingConfusion": "explicitly retracted; no center-distance blocker"
+  },
+  "r140": {
+    "directory": "build/issue695-meduzi-strong-middle-20261108-r140-84ae775d", "preregistrationComment": 15046,
+    "terminal": "FAIL", "runnerExit": 1, "failure": "pair prior floor boss clear1 timed out after actual gun ammo reached zero",
+    "ownedPids": [17632, 40344], "ownedCapturePids": [26972, 16628],
+    "actualGun": {"id": 221, "name": "AK-47_tutorial", "damage": 2.5, "cooldownSeconds": 0.1, "range": 1000, "ammoAtEquip": 385, "infinite": false},
+    "starterGun": {"id": 89, "damage": 5, "cooldownSeconds": 0.25, "range": 13},
+    "suitableStrongGunDemonstrated": false, "ammoReplenished": false, "middleRollReached": false,
+    "fixedWindowPresent": [false, false], "componentTablePresent": [false, false],
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [], "cleanup": "BLOCKED(before-CreateProcess); no retry"
+  },
+  "r141": {
+    "directory": "build/issue695-meduzi-mask-middle-20261108-r141-84ae775d", "preregistrationComment": 15053,
+    "terminal": "FAIL", "runnerExit": 1, "failure": "A first middle platform actual floor landing; B capture close receipt invalid",
+    "ownedPids": [25852, 36608], "ownedCapturePids": [24736, 3816], "mutexWaitMs": 2237,
+    "actualGun": {"id": 338, "name": "Mask_Gun", "style": "SemiAutomatic", "damage": 6, "cooldownSeconds": 0.1, "range": 50, "ammoAtEquip": 400, "infinite": true},
+    "firstRollA": {"seconds": 235.66, "start": [46.6875, 192.5], "expectedAirEnd": [50.1729, 192.5], "reach": 3.48539019, "gap": 3, "nativeTotalDistance": 5,
+      "terrainAdmission": true, "nativeRollStarted": true, "landingCheck": false, "landingCheckSeconds": 236.33},
+    "firstRollB": {"seconds": 224.73, "start": [46.75, 192.5], "expectedAirEnd": [50.2354, 192.5], "reach": 3.48539019, "gap": 3, "nativeTotalDistance": 5,
+      "terrainAdmission": true, "nativeRollStarted": true, "landingCheck": null},
+    "actualLandingPosition": null, "landingCause": "UNCOVERED(logging after failing Check lost decisive actual landing/state)",
+    "userMiddleRouteDisproved": false, "fixedWindowPresent": [false, false], "componentTablePresent": [false, false],
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [], "actualSourcesRetainedFromRunInputs": true,
+    "cleanup": "BLOCKED(before-CreateProcess); read-only preflight complete, no retry"
+  },
+  "r142": {
+    "preregistrationComment": 15066, "probeChange": "50ms pre-window roll trajectory and final actual landing log before original unchanged Check",
+    "pairRunnerBranchCases": 22, "pairActualConditionCases": 5, "pairStaticChecks": 30,
+    "componentSyntheticTests": 11, "nativeAbiTests": 16, "privateProbeBuildErrors": 0,
+    "independentStatic": "pure read/default-off/predicate unchanged; not runtime or r141 cause evidence"
+  },
+  "r143": {
+    "directory": "build/issue695-middletrace-native-20261108-r143-84ae775d", "preregistrationComment": 15069,
+    "probeCandidate": "r142", "requestedFrames": 12120, "status": "UNCOVERED(no-fixed-window-after-middle-roll-failure)",
+    "observedOtherPids": [37040, 12640, 36932, 37636], "otherProcessesControlled": false, "currentRunExists": true,
+    "ownedPids": [4248, 41040], "ownedCapturePids": [40788, 15044], "mutexWaitMs": 1676, "emptyInstant": "2026-11-08T23:16:18.8884167+08:00",
+    "terminal": "FAIL", "runnerExit": 1, "failure": "A first middle actual floor landing; B capture close receipt invalid",
+    "firstRollA": {"startSeconds": 248.76, "start": [46.6875, 192.5], "expectedAirEnd": [50.1729, 192.5],
+      "traceFirstLastFrame": [14292, 14329], "traceCount": 11, "nativeTerrainAdmission": true, "nativeStarted": true,
+      "inAirDownwardBodyExample": {"frames": [14296, 14308], "bodyY": [191.5313, 190.7188], "velocityY": [0, 0], "falling": [false, false], "forcedInput": [false, false]},
+      "actualLandingSeconds": 249.44, "actualLanding": [50.3125, 189.75], "cell": [50, 189], "cellType": "PIT", "standable": false,
+      "falling": false, "rollState": "None", "landingCheck": false},
+    "firstRollB": {"startSeconds": 238.25, "start": [46.6875, 192.5625], "expectedAirEnd": [50.1729, 192.5625],
+      "firstObservedFallingSeconds": 238.62, "firstObservedFallingPosition": [50.375, 191.25], "firstObservedFallingState": "OnGround",
+      "returnedSeconds": 240.63, "actualFinalPosition": [46.5625, 192.75], "cell": [46, 192], "cellType": "FLOOR",
+      "standable": true, "falling": false, "landingCheck": true, "middleIslandReached": false},
+    "downwardMotionCause": "UNCOVERED(native roll VelocityY zero does not identify external position writes/imparted pixels/knockback)",
+    "landingPredicateCoverage": "B floor-only Check true after pit return does not prove expected platform or successful crossing",
+    "fixedWindowPresent": [false, false], "componentTablePresent": [false, false], "ownedProcessesDisposed": true,
+    "ownedFinalizationFailures": [], "actualSourcesRetainedFromRunInputs": true, "cleanup": "BLOCKED(before-CreateProcess); read-only preflight complete, no retry"
+  },
+  "r144": {
+    "preregistrationComment": 15076, "probeChange": "default-off middle physics opt-in uses existing bounded FullRun pre/post and y-position/carrier observers only inside native roll lifecycle",
+    "nativeFieldsRead": ["knockbackComponent", "immutableKnockbackComponent", "ImpartedVelocity", "ImpartedPixelsToMove"],
+    "nativeFieldsPublicVerified": true, "positionWritesModified": false, "hooksRemovedBeforeLandingCheck": true,
+    "pairRunnerBranchCases": 22, "pairActualConditionCases": 5, "pairStaticChecks": 31,
+    "componentSyntheticTests": 11, "nativeAbiTests": 16, "privateProbeBuildErrors": 0
+  },
+  "r145": {
+    "directory": "build/issue695-middlephysics-native-20261108-r145-84ae775d", "probeCandidate": "r144", "preregistrationComment": 15077,
+    "requestedFrames": 12120, "status": "NOT_STARTED(waiting-for-other-live-handles)", "singleVariable": "ETGM_PAIR_MIDDLE_PHYSICS=1",
+    "observedOtherPids": [16560, 41712, 38140, 38060], "otherProcessesControlled": false,
+    "lastObservation": "2026-11-08T23:40:58.0283931+08:00", "lastLivePids": [38140, 38060], "currentRunExists": false
+  },
   "validation": {"componentSyntheticTests": 11, "nativeAbiTests": 16, "oldR126R127GroupMetricsAndClassificationUnchanged": true,
     "probePrivateBuildSources": 143, "probePrivateBuildReferences": 19, "probePrivateBuildErrors": 0,
     "probePrivateBuildExistingWarnings": 160, "compileScratch": "DELETED",
     "independentStaticScope": "exact four-argument body log/Harmony/finalizer/six groups/default-off and log/visual boundaries, not runtime acceptance",
-    "reviewerNewPycCleanup": "BLOCKED(before-CreateProcess); no retry"},
-  "delivery": {"issue695Progress": "4/4 (+0)", "issue713Progress": "3/3 (+0)", "commentIds": [15029, 15030],
+    "reviewerNewPycCleanup": "BLOCKED(before-CreateProcess); no retry",
+    "supersededR139R142ProbeBundleCleanup": "BLOCKED(before-CreateProcess); four own TEMP paths preflighted, no retry",
+    "latestPairStaticChecks": 31, "latestPairActualConditionCases": 5},
+  "delivery": {"issue695Progress": "4/4 (+0)", "issue713Progress": "3/3 (+0)", "commentIds": [15084, 15085],
     "pullRequest": 698, "pullRequestState": "open/unmerged", "formal151Changed": false,
-    "newDeliveryApiArtifactsCleanup": "BLOCKED(before-CreateProcess); 11 files separately preflighted, no retry, no credentials"},
+    "newDeliveryApiArtifactsCleanup": "BLOCKED(before-CreateProcess); 13 used request/response drafts separately preflighted, no retry, no credentials"},
   "limits": [
     "Current second-floor reproduction does not reproduce protocol151 density/heap or establish a client-exclusive cause; host has long frames too.",
     "Host IsGone frames remain in the denominator and preserve UNCOVERED(combat-load-or-life); physical boss presence is not full valid attack lifecycle.",
