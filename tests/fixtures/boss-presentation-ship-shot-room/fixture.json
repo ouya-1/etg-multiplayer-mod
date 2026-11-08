@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "testId": "boss-presentation-ship-shot-room",
+  "issue": 619,
+  "bossType": "BossFinalRogue",
+  "bossGuid": "b98b10fca77d469e80fb45f3c5badec5",
+  "targetFloor": 1,
+  "routeKind": "elevator-direct",
+  "seed": 892748981,
+  "seedScope": "seed pin not used for layout; this window only measures the 0x77 uplink",
+  "expectedRoom": {
+    "name": "",
+    "guid": null
+  },
+  "observationSeconds": 40,
+  "mode": "native-past-scene-boss-room",
+  "fixtureHealthMaximum": 100,
+  "damageEnabled": false,
+  "collisionEnabled": true,
+  "driverFiles": [
+    "tests/fixtures/boss-presentation-ship-shot-room/RealPlayShipShotSync.cs"
+  ],
+  "route": {
+    "schema": 1,
+    "id": "boss-presentation-ship-shot-room",
+    "kind": "elevator-direct",
+    "seedBaseline": "unset",
+    "steps": [
+      {
+        "index": 0,
+        "kind": "elevator",
+        "expect": {
+          "floor": 1
+        },
+        "allowRoomClears": false
+      },
+      {
+        "index": 1,
+        "kind": "boss-door",
+        "expect": {
+          "floor": 1,
+          "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
+        },
+        "allowRoomClears": false
+      }
+    ],
+    "bossDoorStep": 1,
+    "gatherRequired": true,
+    "budgetSeconds": 300,
+    "saveAdvance": false,
+    "multiActor": false
+  }
+}
