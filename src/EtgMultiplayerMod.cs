@@ -5300,7 +5300,8 @@ namespace EtgMultiplayer
                             ghostIdentity[kv.Key] = p.charIdentity;
                             if (wantShip) ghostShips.Add(kv.Key); else ghostShips.Remove(kv.Key);
                             LogBoth("Ghost online for " + kv.Key + " (slot " + p.assignedSlot +
-                                    ", character " + p.charIdentity + (wantShip ? ", ship" : "") + ")");
+                                    ", character " + p.charIdentity + (wantShip ? ", ship" : "") + ")"
+                                    + GhostShape(go));
                         }
                     }
                     if (go != null)
@@ -5420,6 +5421,31 @@ namespace EtgMultiplayer
         private bool GhostWantsShip()
         {
             return pastSceneActive && pastSceneIsPilot;
+        }
+
+        // #619 诊断：ghost 建好后它到底长什么样——层级、sprite、动画。
+        // 用户截图里队友显示成一颗红球/或整架消失，日志只看得到「建了」，
+        // 看不出建出来的东西有没有可渲染的 sprite。
+        private static string GhostShape(GameObject go)
+        {
+            if (go == null) return " shape=null";
+            tk2dSpriteAnimator anim = PrefabBodyAnimator(go);
+            tk2dBaseSprite sprite = anim != null ? anim.GetComponent<tk2dBaseSprite>() : null;
+            StringBuilder sb = new StringBuilder(" shape=");
+            sb.Append(go.name).Append("{children=").Append(go.transform.childCount);
+            sb.Append(",anim=").Append(anim == null ? "-" : anim.name);
+            sb.Append(",sprite=").Append(sprite == null ? "-" : sprite.name);
+            if (sprite != null)
+            {
+                sb.Append(",id=").Append(sprite.spriteId);
+                sb.Append(",tex=").Append(sprite.Collection != null ? sprite.Collection.spriteCollectionName : "-");
+                sb.Append(",en=").Append(sprite.renderer != null && sprite.renderer.enabled ? 1 : 0);
+                Vector3 lp = sprite.transform.localPosition;
+                sb.Append(",lp=").Append(lp.x.ToString("F2")).Append(",").Append(lp.y.ToString("F2"))
+                    .Append(",").Append(lp.z.ToString("F2"));
+            }
+            if (anim != null && anim.CurrentClip != null) sb.Append(",clip=").Append(anim.CurrentClip.name);
+            return sb.Append("}").ToString();
         }
 
         private GameObject MakeGhost(Peer p)
