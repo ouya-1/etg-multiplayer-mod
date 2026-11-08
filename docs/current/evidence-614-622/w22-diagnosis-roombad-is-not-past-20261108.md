@@ -73,3 +73,30 @@ boss 副本在客机换层完成之前就被销毁，之后再也没有可显示
   「客机在 Past 场景里房间不匹配」这个前提。
 - 未查：`enemyStatesNow` 归 0 的原因（`EtgMultiplayerEnemyHealth` /
   副本销毁逻辑）。这是下一条要查的方向。
+
+## 深入一步：`enemyStatesNow` 为什么归 0
+
+`enemyStates` 的条目录移除有几处，其中最关键的是死亡终态：
+`src/EtgMultiplayerMod.cs:4281` 起的死亡处理路径，末尾 `:4300` 有
+`enemyStates.Remove(id)`。
+
+也就是说 `enemyStatesNow: 2 → 0` 意味着**客机收到了这两具的死亡终态**。
+可是同一时刻主机那边 boss 还活着——w21/w22 的主机侧战斗都打到很晚。
+
+但这条线索**还不能当作结论**：`enemyStates` 也可能被 `ClearEnemies()`
+（`:5172` 的 `enemyStates.Clear()`）清空，而那个函数在换层时调用。
+两条路径都会让计数归 0，日志里目前没有区分它们。
+
+`bossRx` 的 `sendDead` 在客机恒为 0（客机不发），主机侧 `sendPass:2763`
+说明主机一直在发。要区分两条路径，需要看客机的 death 处理计数
+（`deathDescriptorMisses` / `replicaDiscardFallbacks`）有没有增长——
+本轮没有取这两个计数，**留作下一步**。
+
+## 本轮教训
+
+三轮修复尝试（w20/w21/w22）全部建立在同一个未经验证的前提上：
+「客机收到 boss 帧时已经在 Past 场景里」。w22 的 `descScene=tt_castle`
+一行就证伪了它。
+
+正确顺序应该是：**先加诊断读出判据的输入，再决定改什么**。
+本轮是先改了三版代码再去猜为什么没用。
