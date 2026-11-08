@@ -15,7 +15,7 @@ $admission = @($ast.EndBlock.Statements | Where-Object {
 if ($admission.Count -ne 1) { throw 'One pair boundary branch expected' }
 $code = [scriptblock]::Create($ast.ParamBlock.Extent.Text + "`n" + $admission[0].Extent.Text + @'
 
-[pscustomobject]@{ frames=$PairFrames; fps=$PairFrameRate; profile=$ProbeProfile; camera=$CameraView; clock=$ClockSource; capture=$ScreenshotCapture }
+[pscustomobject]@{ frames=$PairFrames; fps=$PairFrameRate; seed=$Seed; profile=$ProbeProfile; camera=$CameraView; clock=$ClockSource; capture=$ScreenshotCapture }
 '@)
 $cases = [Collections.Generic.List[string]]::new()
 function Test-PairAdmission {
@@ -29,6 +29,8 @@ function Test-PairAdmission {
     } else {
         if ($failure -or $result.profile -ne 'Performance' -or $result.camera -ne 'native' -or
             $result.clock -ne 'product' -or $result.capture -ne 'desktop') { throw ('Pair settings mismatch: ' + $Name + ': ' + $failure) }
+        $expectedSeed = if ($Changes.ContainsKey('Seed')) { $Changes.Seed } else { 892748981 }
+        if ($result.seed -ne $expectedSeed) { throw ('Pair seed mismatch: ' + $Name) }
     }
     $cases.Add($Name)
 }
@@ -37,6 +39,7 @@ Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;
 Test-PairAdmission 'natural combat scenario' @{PairScenario='Combat'}
 Test-PairAdmission 'natural boss scenario' @{PairScenario='Boss';TimeoutSeconds=900}
 Test-PairAdmission 'later natural boss floor' @{PairScenario='Boss';PairFloor=2;TimeoutSeconds=1800}
+Test-PairAdmission 'explicit seed keeps existing boundary' @{PairScenario='Boss';PairFloor=2;Seed=892748982;TimeoutSeconds=1800}
 Test-PairAdmission 'later idle floor rejected' @{PairFloor=2} 'FRAME_TIMING_PAIR_LATER_FLOOR_REQUIRES_BOSS'
 Test-PairAdmission 'later combat floor rejected' @{PairScenario='Combat';PairFloor=2} 'FRAME_TIMING_PAIR_LATER_FLOOR_REQUIRES_BOSS'
 foreach ($name in @('PassiveClient','RoleCount','Combat','FloorProgression','HostRestart','ReplicaNoProjectileClient','ProbeProfile','ClockSource')) {
@@ -84,6 +87,7 @@ $checks = [ordered]@{
     'diagnostic initial health only once and no FullRun driver' = ($source.Contains('pairBoss && combatTrace == null') -and [regex]::Matches($source,'ApplyHealing\(100f\)').Count -eq 1 -and $source -notmatch 'fullRunMode\s*=|PrepareFullRunPlayer\(|RunFullRunCoop|WalkFullRunBossExitRoute\(')
     'later floor output and boundaries declare target' = ($runner.Contains('pairFloor=$(if ($FrameTimingPair) { $PairFloor } else { $null });') -and $runner.Contains("'-etgm-pair-floor',`$PairFloor.ToString()") -and $runner.Contains('$pairStart.floor -ne $PairFloor'))
     'boss raw presence preserves attackable count' = ($source.Contains('sample.bossPresent++;') -and $source.Contains('if (actor.IsGone) sample.bossGone++;') -and $source.Contains('actor.gameObject.activeInHierarchy && !actor.healthHaver.IsDead && !actor.IsGone && inRoom') -and $source.Contains('bossPresent\tbossGone\tbossActive\tbossLiving\tbossInRoom\tbossInstance'))
+    'seed uses existing launch and result path' = ($runner.Contains("'-etgm-real-seed',`$Seed.ToString()") -and $runner.Contains('seed=$Seed; roles=$roles;'))
 }
 foreach ($name in $checks.Keys) {if(-not $checks[$name]){throw ('Pair static contract failed: '+$name)}}
 [ordered]@{ok=$true;executedBranchCases=$cases.Count;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |

@@ -435,3 +435,5 @@ pair-start/receipt与load表两端都不存在、sample/flush均0；A frame表he
 已核绝对run/祖先/树无重解析、ownedPID不存在、no消费者/依赖；仅本新run inputs/BepInEx/save/save-legacy/helper复制清理CreateProcess前策略拒绝，未执行、不重试换工具。r78重复长帧和A负载缺口不改写。下一步若另选新seed/新自然路线，须先另登记，不能伪装r80重跑成功；不给新产品机制、GC策略或导航修复。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR开放无部署。
 
 独立raw核准r80采样0/无pair receipt、B空GC头表、A heartbeat/B close及四owned终结；“combat=false”只是runner模式字段，原正常射击/到第二层事实从日志独立读，不写成无战斗。已先登记新r81唯一`build/issue695-secondfloor-newseed-native-20261108-r81-84ae775d`，只改场景seed为892748982，原Product/Probe/native及3120剔120取3000/第二层/60fps/原镜头等合同不变，实际Boss按结果记，不筛能过地图，不与r80当产品性能A/B。启动前第二次即时检查发现他票4172/4212（parent17284）已活，**runner未调用/r81目录不存在**；按同handles等待，不控/读其日志，不重启r80失败。当前进度仍3/4（本轮+0）。
+
+继续等4172/4212同handles125秒后自然终结，再即时空闲尝试r81时在参数入口报`FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: Seed`，锁/游戏/输出目录都尚未建立。只在白名单放行原已有Seed参数，原ValidateRange/默认892748981/real-seed argv/result完全不改；22参数分支/25静态合同通过，独立静态确认无需Probe/native重编且其它模式默认不变。此为工具参数缺口，不当新seed原生失败。等待间他票24560/25860（parent27920）新启动，继续同handles等；r81尚未运行，已登记seed892748982合同不变。当前进度3/4（本轮+0），M4/Goal未完成。
