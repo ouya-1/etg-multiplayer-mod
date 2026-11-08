@@ -113,7 +113,7 @@ namespace UnityEngine
         }
     }
     public class MonoBehaviour : Component { }
-    public class Texture : Object { public string name; }
+    public class Texture : Object { public string name; public int width, height; }
     public class Shader : Object { public string name; }
     // #619：tk2d 图集纹理没有名字，主机改用 collectionName#spriteId 作为身份。
     public class tk2dSpriteCollectionData : Object

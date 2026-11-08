@@ -382,6 +382,11 @@ namespace EtgMultiplayer
                 + ":o" + (first != null && first.HasProperty("_OverrideColor")
                     ? first.GetVector("_OverrideColor").w.ToString("F2") : "n/a")
                 + ":t" + (first != null && first.mainTexture != null ? first.mainTexture.name : "none")
+                // 303 张纹理都叫 `atlas0`，名字无法区分取到了哪一张。尺寸可以：
+                // `Boss_Final_Pilot_Collection` 的图集是 1024×1024，而 303 张里
+                // 只有 20 张是这个尺寸。两端一致才说明客机真的用了同一张。
+                + ":ts" + (first != null && first.mainTexture != null
+                    ? first.mainTexture.width + "x" + first.mainTexture.height : "0x0")
                 + ":p(" + (int)position.x + "," + (int)position.y + "," + (int)position.z + ")";
         }
 
