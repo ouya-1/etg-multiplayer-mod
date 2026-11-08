@@ -137,3 +137,63 @@ spawn 包（`ehealth spawn0` 支持这个方向），于是副本再也没有被
 
 正确顺序应该是：**先加诊断读出判据的输入，再决定改什么**。
 本轮是先改了三版代码再去猜为什么没用。
+
+## 独立核验推翻了我的一处事实陈述（必须更正）
+
+我对 `pilot-w18-client-room-gate-20261108.md` 与
+`client-boss-room-gate-fix-20261108.md` 里写的「`ApplyPastSceneView()` 只同步相机/像素/
+材质/输入锁，**不 warp 玩家**」这句话是**错的**。
+
+独立核验者（`verify-past-room-gate`，VERDICT: REFUTED）指出：
+`src/EtgMultiplayerPastScene.cs:899-903` 明确有客机位置写入：
+
+```csharp
+if (frame.Kind == PastSceneWire.Warp && GameManager.Instance.PrimaryPlayer != null)
+{
+    PlayerController player = GameManager.Instance.PrimaryPlayer;
+    player.WarpToPoint(new Vector2(frame.Values[0], frame.Values[1]), false, false);
+    if (frame.Values[2] >= 0f) player.DoSpinfallSpawn(frame.Values[2]);
+}
+```
+
+已复核，属实。配套还有 `ApplyPastSceneFrame` 里其它帧类型、以及
+`decompiled/PlayerController.cs` 的 `WarpToPoint` 会直接写 `transform.position`
+并 `specRigidbody.Reinitialize()`，房间归属经 `m_currentRoom = roomHandler` 更新。
+
+**所以「客机在 Past 场景结构上不可能满足房间判据」这个论断是错的。**
+
+### 但本场景下这条通路确实没有生效
+
+条件链：
+
+1. 主机发 Warp 帧：`PastSceneWarpPostfix`（`PastScene.cs:404-412`）要求
+   `plugin.pastSceneActive`。
+2. 客机应用 Warp 帧：`HandlePastScene`（`:788-790`）第一行是
+   `if (!IsClient || BitConverter.ToUInt16(packet, 16) != myFloor) return;` ——
+   **包里的楼层必须等于客机自己的 `myFloor`**。
+
+w22 的 `descScene=tt_castle` 说明客机那时 `myFloor` 还在城堡层，
+所以即使 Warp 帧到达也会被 `:790` 丢弃。**w22 日志里也确实没有 warp 记录。**
+
+### 更正后的准确表述
+
+- ❌ 错：「客机不会 warp 进 Past 场景」（产品有这条通路）
+- ✔ 对：「客机在本次实测的时序下，收到 boss 帧时 `myFloor` 还没切到 Past，
+  因此 warp 帧被 `:790` 的楼层检查丢弃，重定位没有发生」
+
+后者是运行时观测，前者是对产品能力的错误推断。
+
+### 核验者的另外两处指正（同样成立）
+
+1. **Boss 音乐不受该门控。** `src/EtgMultiplayerBossMusic.cs:131-200` 全程无
+   房间判据，走独立封包。我在 `pilot-w18-client-room-gate-20261108.md` 里
+   把「音乐相位」列为被跳过项是错的。
+2. **「整段跳过」过强。** `:878 DrawBossIntroActors` 与 `:882 TrackGullIntroPresentation`
+   在 `continue` **之前**执行，所以入场贴图帧与 Gull 入场语音在门未命中时**仍会播放**。
+
+### 还有一条自我矛盾被核验者抓到
+
+`verify-past-room-gate` 指出：主机读数 `animSamples:280` 同时 `roomOk:0 roomBad:0`
+自相矛盾——按源码 `:884` 之后必达 `:892`，每帧必增其一。这是**对的**，
+那几个 `bossRx` 数字是主机侧的（主机 `TickBossSync` 在 `:776` 直接 return，
+根本不走这个循环），我把主机侧计数与客机侧判据混在一起读了。
