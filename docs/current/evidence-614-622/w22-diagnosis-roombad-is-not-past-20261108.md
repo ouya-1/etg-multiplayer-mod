@@ -93,6 +93,42 @@ boss 副本在客机换层完成之前就被销毁，之后再也没有可显示
 （`deathDescriptorMisses` / `replicaDiscardFallbacks`）有没有增长——
 本轮没有取这两个计数，**留作下一步**。
 
+### 补：w22 已取到这两个计数，排除了一条路径
+
+```
+p32=stale:0/discard:0/rmArr:7/rmSend:0/fb:0/rep:0/recent:0/maxPoses:0/hostPruned:0
+ehealth[tx=0:spawn0:delta0:snap0:rx512:app59:re0:stale0:miss0:fail0:pend0:defer512/59/1:log59]
+```
+
+- **`fb:0`** —— `replicaDiscardFallbacks` 全程为 0，说明**不是**
+  `replicaDiscardDeadlines`（`Mod.cs:4299`）那条「3 秒兜底强杀」路径销毁的副本。
+- `ehealth` 的 `spawn0` —— 客机没有收到任何敌人 spawn 包；`rx512/app59` 只是血量同步。
+- `defer512/59/1` —— 512 条延迟里的 59 条被应用。
+
+所以 `enemyStatesNow: 2 → 0` 走的是 `ClearEnemies()`（`Mod.cs:5172`
+`enemyStates.Clear()`），而不是死亡或兜底销毁。
+
+而 `ClearEnemies()` 同时清掉了重建所需的队列（`:5180-5185`）：
+
+```csharp
+pendingEnemySpawns.Clear();
+pendingEnemySpawnAt.Clear();
+pendingEnemyPoses.Clear();
+missingEnemyIds.Clear();
+removedEnemyIds.Clear();
+replicaDiscardDeadlines.Clear();
+corpseGraces.Clear();
+```
+
+**待验证的假设（未证实）**：客机换到 Past 楼层时 `ClearEnemies()` 清空
+`enemyStates` 与 `pendingEnemySpawns`，而主机不会为已经存在过的 boss 重发
+spawn 包（`ehealth spawn0` 支持这个方向），于是副本再也没有被重建。
+这能同时解释 `enemyStatesNow=0`、`actorNull` 持续增长、以及 `roomOk` 永远不转正
+（判据根本轮不到跑，`:803-808` 先早退了）。
+
+**但这仍是假设**：没有取到主机侧是否重发 spawn、也没有取 `ClearEnemies` 的调用时刻
+与 boss 帧到达时刻的精确先后。
+
 ## 本轮教训
 
 三轮修复尝试（w20/w21/w22）全部建立在同一个未经验证的前提上：
