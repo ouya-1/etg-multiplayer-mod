@@ -316,5 +316,24 @@ if ((GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverride
 
 **尚未跑原生验证**。
 
+## w57：读数确认修复生效
+
+同一具 ghost、同一窗口，修复前后的对照：
+
+| 读数 | w56（修前） | w57（修后） |
+|---|---|---|
+| `SHIP-POKE wrote=1` | 1 次 | **16 次** |
+| `SHIP-POKE wrote=0` | 其余全部 | **0 次** |
+| `shader=Brave/PlayerPalettized` | 首帧后变 `PlayerShader` | **全程** |
+| `hasPalProp` | 1 → 0 | **恒为 1** |
+| `SHIP-ANIM pal=` | `-` | **`atlas0_palette`** |
+
+即：shader 不再被 `PlayerController.Start()` 那条路径换走，
+调色板全程留在材质上。
+
+**但画面是否已从红球变成异色小飞机，仍无视觉证据**——
+夹具截图只覆盖楼层房，拍不到 Past 内。
+按规则不把「读数对」当成「产品验收」，子项 3 保持 2/3。
+
 
 
