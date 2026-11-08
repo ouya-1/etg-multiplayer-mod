@@ -149,3 +149,54 @@ native: id=13, mode=1, mat=lit cutout perp (Instance), matId=-115820,
 - 新增 `SHIP-PATCH obj=<对象名> body=<对象名> id=<spriteId> mat=<材质名>`，
   用来直接回答「到底写到了哪个对象」。
 
+## w51：根因确认——`_PaletteTex` 被 tk2d 冲掉
+
+持续读数 `SHIP-ANIM`（每 5 秒一次，同一具 ghost）：
+
+```
+SHIP-PATCH obj=PlayerSprite body=PlayerSprite id=81 mat=lit cutout perp
+SHIP-ANIM idleLib=y lib=Pilot_Ship_Animation clip=idle_e frame=0 id=13
+          obj=PlayerSprite mat=lit cutout perp (Instance) matId=-119188
+          pal=atlas0_palette main=atlas0_pmap vis=0
+SHIP-ANIM ... frame=1 ... matId=-119188 pal=-        main=atlas0_pmap vis=1
+SHIP-ANIM ... frame=1 ... matId=-119188 pal=-        main=atlas0_pmap vis=1
+```
+
+三点：
+
+1. **写入对象是对的**：`obj=PlayerSprite`、`body=PlayerSprite`、`id=81`。
+2. **材质实例全程是同一份**：`matId=-119188` 没变过。
+3. **`pal` 从 `atlas0_palette` 变成 `null`**，之后一直是 null。
+
+原因在 `decompiled/tk2dBaseSprite.cs:508-514`：
+
+```csharp
+public void ForceUpdateMaterial()
+{
+    if (renderer != null && collectionInst != null
+        && renderer.sharedMaterial != collectionInst.spriteDefinitions[spriteId].materialInst)
+    {
+        base.renderer.material = collectionInst.spriteDefinitions[spriteId].materialInst;
+    }
+}
+```
+
+`tk2dSpriteAnimator.SetFrameInternal` 在帧切换时会走到 `ForceUpdateMaterial`
+（`:975-978`），把 `renderer.material` 重新赋成 collection 的 `materialInst`。
+`Pilot_Ship_Collection.needMaterialInstance == 0`，所以
+`materialInst == materials[0]`（共享材质），`OVERRIDE_MATERIAL_SIMPLE`
+分支只同步 `mainTexture`——`_PaletteTex` 就丢了。
+
+`atlas0_pmap` 是**索引图**（R 通道 = 调色板行号），没有 `_PaletteTex`
+就只剩索引本身的红色 → 用户看到的那颗红球。
+
+## 修法
+
+建 ghost 时把调色板引用存进 `shipPalettes[slot]`，由 `DriveGhostAnimation`
+**每帧**重写到 `renderer.material` 上（与 `ApplyRemoteOverrideColor`
+每帧重写颜色同理）。优先取材质自带的 `atlas0_palette`（w50 对照显示
+渲染正确的那架用的就是它），没有才退回 prefab 的 `PaletteTex`。
+
+提交 `438172c6`。**尚未跑原生验证**。
+
+
