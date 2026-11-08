@@ -199,8 +199,14 @@ namespace EtgMultiplayer
             // 而 setter 的 postfix 手里正好有 `__instance` 与设进去的 `GameActor`。
             harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShipBulletOwnerSet")));
+            LogBoth("ship projectile capture hooked=" + (AccessTools.PropertySetter(typeof(Projectile), "Owner") != null ? 1 : 0));
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
         }
+
+        // #619 诊断：这一条只回答「钩子有没有被调用、命中的是哪一类 owner」，
+        // 有界（前 8 条）。首版没有它时无法区分「patch 没挂上」与「挂了但没命中飞船」。
+        private long shipBulletHookCalls;
+        private long shipBulletHookMatched;
 
         // 只认「owner 是本端玩家、且该玩家是 `PlayerSpaceshipController`」的弹丸，其余第一行返回。
         // 走的是与枪械同一条 `CaptureLocalPlayerShot`，所以 0x77/0x78 的记账、射程解除、
@@ -209,7 +215,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || __0 == null) return;
+            plugin.shipBulletHookCalls++;
             if (!(__0 is PlayerSpaceshipController)) return;
+            plugin.shipBulletHookMatched++;
+            if (plugin.shipBulletHookCalls <= 8 || plugin.shipBulletHookMatched <= 4)
+                plugin.LogBoth("SHIP-SHOT hook calls=" + plugin.shipBulletHookCalls
+                    + " matched=" + plugin.shipBulletHookMatched
+                    + " owner=" + __0.GetType().Name + " name=" + __instance.name);
             plugin.CaptureLocalPlayerShot(__instance);
         }
 

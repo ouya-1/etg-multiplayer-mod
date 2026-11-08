@@ -198,13 +198,36 @@ namespace EtgMultiplayer
             return hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile);
         }
 
+        // #619：客机在 Past 场景里 0x77 上行一条都没有（w63：A send=8 / B recv=8，B send=0 / A recv=0），
+        // 而同一端 `Damage credit ... mySlot=1` 记了 554 次 —— 伤害生效、弹丸不呈现。
+        // 这一组**有界一次性**读数把「卡在哪个早退点」变成可判定的：
+        // 每个原因只打第一次，不进热路径循环、不改任何分支。
+        private bool beginCaptureDiagDone;
+        private void LogBeginCaptureReject(string reason, Projectile projectile)
+        {
+            if (!IsClient || beginCaptureDiagDone) return;
+            beginCaptureDiagDone = true;
+            LogBoth("SHOT-CAPTURE-REJECT reason=" + reason
+                + " owner=" + (projectile == null || projectile.Owner == null ? "-" : projectile.Owner.GetType().Name)
+                + " vitals=" + (LocalVitalsReady() ? 1 : 0)
+                + " production=" + (PlayerShotProductionContextCurrent(playerShotProductionContext) ? 1 : 0)
+                + " slot=" + mySlot + " floor=" + myFloor + " blocked=" + (ClientRecoveryBlocked ? 1 : 0)
+                + " loading=" + (GameManager.Instance != null && GameManager.Instance.IsLoadingLevel ? 1 : 0)
+                + " primary=" + (GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null
+                    ? GameManager.Instance.PrimaryPlayer.GetType().Name : "-"));
+        }
+
         private bool BeginPlayerShotCapture(Projectile projectile, out PlayerShotProductionContext context)
         {
             context = null;
-            if (projectile == null || !sessionStarted || !LocalVitalsReady()
-                || PlayerShotTrackedByWorld(projectile)
-                || !PreparePlayerShotProduction() || localPlayerShots.ContainsKey(projectile)
-                || projectile.Owner != playerShotProductionContext.player) return false;
+            if (projectile == null) return false;
+            if (!sessionStarted) { LogBeginCaptureReject("no-session", projectile); return false; }
+            if (!LocalVitalsReady()) { LogBeginCaptureReject("vitals", projectile); return false; }
+            if (PlayerShotTrackedByWorld(projectile)) { LogBeginCaptureReject("world-tracked", projectile); return false; }
+            if (!PreparePlayerShotProduction()) { LogBeginCaptureReject("production", projectile); return false; }
+            if (localPlayerShots.ContainsKey(projectile)) { LogBeginCaptureReject("already-local", projectile); return false; }
+            if (projectile.Owner != playerShotProductionContext.player)
+            { LogBeginCaptureReject("owner-mismatch", projectile); return false; }
             context = playerShotProductionContext;
             if (nextPlayerShotId == uint.MaxValue) { playerShotIdExhausted++; return false; }
             if (playerShotLocalReserved >= PlayerShotLocalCapacity
