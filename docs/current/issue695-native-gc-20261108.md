@@ -1159,6 +1159,8 @@ r152 没有固定窗收据、`tick-spans.tsv`、component/native 固定窗表；
 - **堆规模关系**：`ALLOC-SPIKE` 是退出时按wall排序的Top20，不是完整暂停分布。客机GC阳性17条wall 162.6–1283.2ms、used 376.4–461.4MiB、capacity 557.2/573.2MiB，used-wall Pearson `r≈−0.80`；主机GC阳性18条wall 223.4–542ms，`r≈0.05`。因此在这批**选择偏差明显**的Top20内没有“存活堆越大、暂停越长”的单调关系；不能外推全局，不能据此改堆策略。`GetTotalMemory(false)` 仍是used估计，不是可达live set。
 - **pre段**：客机 `ALLOC-ATTR` 407个client窗帧加权 `pre=25.9918KB/f`、`mod=29.9744KB/f`，约占86.7%；但4KB页粒度正净堆差（负值截断）不是实际申请量。先前单窗36.8/33.2KB/f和“约九成”只保留为该窗读数。
 - **TickSession/LayoutHash**：静态源确认 `TickSession` 首句 `LogFloorFingerprint` 每帧执行，hash调用在“floor/日志上限”早退之前；但151日志无独立hash子槽，不能把静态路径直接归为停顿来源。已有155 r35/r36证据仍只支持“该窗口正净堆热点”，不支持暂停因果。
+- **PROFILE阶段对照**：客机全文件375个有phase的窗口，`worst>=150ms` 52窗与 `worst<80ms` 211窗的每帧成本非常接近；`session/world/ghosts/combat/net/tail` 的慢/快比值约0.94–1.35，绝对差约0.02–0.11ms/帧。`world` 最大（0.4387 vs 0.3241ms/帧，差约0.1146），但不足以解释100–160ms的单帧暂停。主机同样只有约1.17–1.33倍差值。**UNCOVERED(phase-share)**：这些是top-8聚合而非逐帧覆盖，不能把慢窗任何phase定为长停来源。
+- **同刻窗口弱对照**：按墙钟±3秒把客机与主机 `PROFILE` 配对，得到137对；客机`>=150ms`且主机`<100ms`有7对，反方向（客机`<80ms`且主机`>=150ms`）有21对，双方都`>=150ms`有5对。**WEAK-OBSERVATION，不可当因果或客机独有证明**：两台机器角色、帧率、负载不同，不是same-tick配对。
 - **外部进程**：本轮观察到外部EtG PID仍在响应；未控制、未读其日志、未抢锁。因游戏被占用，未运行登记的3120剔120取3000固定窗，也未跑 `-FullRun`。
 
 ### 判定与下一步

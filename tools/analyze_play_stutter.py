@@ -127,13 +127,79 @@ def heap_wall_relationship(samples):
     }
 
 
+def profile_phase_buckets(rows):
+    eligible = [row for row in rows if row.get("phase_ms") and row.get("frames", 0) > 0]
+    buckets = (
+        ("worst>=150", lambda worst: worst >= 150),
+        ("worst100-149", lambda worst: 100 <= worst < 150),
+        ("worst80-99", lambda worst: 80 <= worst < 100),
+        ("worst<80", lambda worst: worst < 80),
+    )
+    phase_names = ("session", "world", "ghosts", "combat", "net", "tail", "vitals", "ui", "rooms")
+    result = {}
+    for name, predicate in buckets:
+        selected = [row for row in eligible if predicate(int(row["worst"]))]
+        frames = sum(int(row["frames"]) for row in selected)
+        phases = {}
+        for phase in phase_names:
+            total = sum(row["phase_ms"].get(phase, 0.0) for row in selected)
+            phases[phase] = {
+                "total_ms": round(total, 3),
+                "ms_per_frame": round(total / frames, 4) if frames else None,
+            }
+        result[name] = {
+            "windows": len(selected), "frames": frames,
+            "plugin_ms_per_window": round(sum(row["plugin"] for row in selected) / len(selected), 3) if selected else None,
+            "phases": phases,
+        }
+    comparison = {}
+    slow = result["worst>=150"]["phases"]
+    fast = result["worst<80"]["phases"]
+    for phase in phase_names:
+        slow_value = slow[phase]["ms_per_frame"]
+        fast_value = fast[phase]["ms_per_frame"]
+        comparison[phase] = {
+            "slow_ms_per_frame": slow_value,
+            "fast_ms_per_frame": fast_value,
+            "ratio": round(slow_value / fast_value, 4) if slow_value is not None and fast_value else None,
+        }
+    result["slow_vs_fast"] = comparison
+    result["scope"] = "PROFILE phase totals are top-8 reported aggregates; they are not per-frame engine coverage or independent STW/GC."
+    return result
+
+
+def cross_file_profile_pairs(host_rows, client_rows, tolerance=3.0):
+    host_times = [seconds(row["stamp"]) for row in host_rows]
+    pairs = []
+    for client in client_rows:
+        client_time = seconds(client["stamp"])
+        insert = bisect_left(host_times, client_time)
+        candidates = host_times[max(0, insert - 1):min(len(host_times), insert + 2)]
+        if not candidates:
+            continue
+        nearest = min(candidates, key=lambda value: abs(value - client_time))
+        if abs(nearest - client_time) <= tolerance:
+            pairs.append((client, host_rows[host_times.index(nearest)], abs(nearest - client_time)))
+    directions = {
+        "client_ge150_host_lt100": sum(client["worst"] >= 150 and host["worst"] < 100 for client, host, _ in pairs),
+        "client_ge100_host_lt80": sum(client["worst"] >= 100 and host["worst"] < 80 for client, host, _ in pairs),
+        "client_lt80_host_ge150": sum(client["worst"] < 80 and host["worst"] >= 150 for client, host, _ in pairs),
+        "both_ge150": sum(client["worst"] >= 150 and host["worst"] >= 150 for client, host, _ in pairs),
+    }
+    return {
+        "tolerance_seconds": tolerance, "pairs": len(pairs), "directions": directions,
+        "scope": "Weak same-wall-clock association only; different machines, roles, frame rates and workloads are not a causal pair.",
+    }
+
+
 def parse_log(lines):
-    result = {key: [] for key in ("frames", "ticks", "alloc", "spikes", "bursts", "loads", "floors", "focus", "versions", "links", "slow_packets", "error_lines", "goop_faults")}
+    result = {key: [] for key in ("frames", "profiles", "ticks", "alloc", "spikes", "bursts", "loads", "floors", "focus", "versions", "links", "slow_packets", "error_lines", "goop_faults")}
     result["role_observations"] = Counter()
     current_floor = None
     profile = None
     previous_tick = None
     previous_alloc = None
+    previous_profile = None
     for line_number, line in enumerate(lines, 1):
         match = STAMP.match(line.lstrip("\ufeff"))
         if not match:
@@ -150,6 +216,9 @@ def parse_log(lines):
             result["frames"].append(row)
         elif text.startswith("PROFILE window="):
             profile = row
+            result["profiles"].append(profile)
+            profile["previous_line"] = previous_profile
+            previous_profile = line_number
         elif text.startswith("PROFILE   phases:") and profile is not None:
             profile["phase_ms"] = numbers(text)
         elif text.startswith("TICKS window="):
@@ -238,7 +307,8 @@ def parse_log(lines):
 
 def interior_rows(rows, intervals, whole_window=False):
     return [row for row in rows if any(begin < row["line"] <= end
-            and (not whole_window or row["previous_line"] is not None and row["previous_line"] >= begin)
+            and (not whole_window or row.get("previous_line") is not None
+                 and row["previous_line"] >= begin)
             for begin, end in intervals)]
 
 
@@ -265,12 +335,15 @@ def summarize(data):
                        "elapsed_seconds": round(seconds(end["stamp"]) - seconds(begin["stamp"]), 3),
                        "retained_ring_reports": len(rings)})
     ticks = interior_rows(data["ticks"], intervals, whole_window=True)
-    profiles = [row["profile"] for row in ticks if row["profile"] is not None]
+    profiles = interior_rows(data["profiles"], intervals, whole_window=True)
+    all_profiles = data["profiles"]
     allocations = interior_rows(data["alloc"], intervals, whole_window=True)
     bursts = interior_rows(data["bursts"], intervals)
     frames_profile = sum(row["frames"] for row in profiles)
     frames_tick = sum(row["frames"] for row in ticks)
     frames_alloc = sum(row["frames"] for row in allocations)
+    phase_buckets = profile_phase_buckets(profiles)
+    all_file_phase_buckets = profile_phase_buckets(all_profiles)
     phase_totals = Counter()
     for profile in profiles:
         phase_totals.update(profile.get("phase_ms", {}))
@@ -331,6 +404,8 @@ def summarize(data):
             "last_interior_ring": retained_rings[-1] if retained_rings else None,
             "profile_coverage": {"reported_windows": len(profiles), "tick_windows": len(ticks),
                                  "reported_frames": int(frames_profile), "tick_frames": int(frames_tick),
+                                 "phase_buckets": phase_buckets,
+                                 "all_file_phase_buckets": all_file_phase_buckets,
                                  "plugin_ms_per_reported_frame": round(sum(row["plugin"] for row in profiles) / frames_profile, 4) if frames_profile else None,
                                  "phase_ms_reported_top8_only": phase_totals, "session_tail_winner_windows": worst_ticks},
             "all_file_ticks_not_interior": {"windows": len(data["ticks"]), "session_tail_winner_windows": all_ticks,
@@ -384,6 +459,13 @@ def main():
         path = getattr(args, role)
         with path.open(encoding="utf-8-sig") as stream:
             result[role] = {"source": path.name, **summarize(parse_log(stream))}
+    host_profiles = []
+    client_profiles = []
+    with args.host.open(encoding="utf-8-sig") as stream:
+        host_profiles = parse_log(stream)["profiles"]
+    with args.client.open(encoding="utf-8-sig") as stream:
+        client_profiles = parse_log(stream)["profiles"]
+    result["cross_file_profile_pairs"] = cross_file_profile_pairs(host_profiles, client_profiles)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(args.output)

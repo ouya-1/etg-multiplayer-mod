@@ -33,8 +33,19 @@ class Real151FreezeTests(unittest.TestCase):
             self.assertIn("complete pause population", relation["limit"])
             self.assertIn("gc0-positive", relation["limit"])
         self.assertIn("UNREPRODUCED", self.data["findings"]["heapDominance"])
+        self.assertIn("UNCOVERED(phase-share)", self.data["findings"]["phaseShare"])
+        slow = self.data["phaseComparison"]["client"]["worst>=150"]
+        fast = self.data["phaseComparison"]["client"]["worst<80"]
+        self.assertEqual(slow["windows"], 52)
+        self.assertEqual(fast["windows"], 211)
+        self.assertIn("not per-frame engine coverage", self.data["phaseComparison"]["client"]["scope"])
         self.assertIn("UNCOVERED", self.data["findings"]["fixedWindow"])
         self.assertIn("UNCOVERED", self.data["findings"]["clientSpecificCause"])
+        pairs = self.data["sameWallClockProfilePairs"]
+        self.assertEqual(pairs["pairs"], 137)
+        self.assertEqual(pairs["directions"]["client_ge150_host_lt100"], 7)
+        self.assertEqual(pairs["directions"]["client_lt80_host_ge150"], 21)
+        self.assertIn("not a causal pair", pairs["scope"])
         self.assertFalse(self.data["productAcceptance"])
         self.assertFalse(self.data["goalComplete"])
 

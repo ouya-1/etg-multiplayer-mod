@@ -210,6 +210,37 @@ class PlayStutterTests(unittest.TestCase):
         self.assertAlmostEqual(roles["client"]["session_ms_per_frame"], 0.6667, places=4)
         self.assertAlmostEqual(roles["client"]["tail_ms_per_frame"], 0.04, places=4)
 
+    def test_profile_phase_buckets_keep_slow_and_fast_separate(self):
+        lines = [
+            "12:00:01.000 PROFILE window=10s frames=1000 worst=160ms plugin=2000ms",
+            "12:00:01.000 PROFILE   phases: session=500ms world=400ms ghosts=300ms combat=200ms net=100ms",
+            "12:00:02.000 PROFILE window=10s frames=1000 worst=40ms plugin=1000ms",
+            "12:00:02.000 PROFILE   phases: session=500ms world=200ms ghosts=150ms combat=100ms net=50ms",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        buckets = result["profile_coverage"]["all_file_phase_buckets"]
+        self.assertEqual(buckets["worst>=150"]["windows"], 1)
+        self.assertEqual(buckets["worst<80"]["windows"], 1)
+        self.assertEqual(buckets["worst>=150"]["phases"]["session"]["ms_per_frame"], 0.5)
+        self.assertEqual(buckets["worst<80"]["phases"]["session"]["ms_per_frame"], 0.5)
+        self.assertEqual(buckets["slow_vs_fast"]["world"]["ratio"], 2.0)
+        self.assertIn("not per-frame engine coverage", buckets["scope"])
+
+    def test_cross_file_pairs_keep_both_directions(self):
+        host = [
+            {"stamp": "12:00:01.000", "worst": 20.0},
+            {"stamp": "12:00:02.000", "worst": 180.0},
+        ]
+        client = [
+            {"stamp": "12:00:01.500", "worst": 160.0},
+            {"stamp": "12:00:02.400", "worst": 40.0},
+        ]
+        result = ANALYSIS.cross_file_profile_pairs(host, client)
+        self.assertEqual(result["pairs"], 2)
+        self.assertEqual(result["directions"]["client_ge150_host_lt100"], 1)
+        self.assertEqual(result["directions"]["client_lt80_host_ge150"], 1)
+        self.assertIn("not a causal pair", result["scope"])
+
 
 if __name__ == "__main__":
     unittest.main()
