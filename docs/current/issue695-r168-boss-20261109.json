@@ -6,7 +6,7 @@
   "performanceAcceptance": false,
   "goalComplete": false,
   "scenario": "Boss",
-  "verdict": "UNSUPPORTED(heap-size-determines-pause-length) in this window: across four complete GC cycles per peer the pause did not increase monotonically with used heap; one peer had a 16.75 ms full GC at 425.66 MiB used, so a single-heap-size causal account is not established. No stable client-only difference is proven.",
+  "verdict": "UNCOVERED(heap-size-determines-pause-length) in this window: across four complete GC cycles per peer the pause did not increase monotonically with used heap; one peer had a 16.75 ms full GC at 425.66 MiB used, so a single-heap-size causal account is not established. No stable client-only difference is proven.",
   "contract": {
     "candidateCommit": "cf66324d20cc7f4198ed0f8da6ec39357a141a55",
     "productCommit": "f20fbffa77eca96f5ed7333751a2e56f6f707256",
@@ -648,8 +648,8 @@
   "observations": [
     "A had four complete GC cycles of 97.14, 89.86, 92.99 and 91.09 ms with used heap before each cycle of 418.75, 422.31, 423.32 and 424.76 MiB; capacity stayed 427.39 MiB.",
     "B had four complete GC cycles of 84.81, 16.75, 92.30 and 81.28 ms with used heap before each cycle of 422.62, 425.66, 425.86 and 426.23 MiB; capacity stayed 427.39 MiB.",
-    "B frame 17112 is the complete-GC trigger (gc1/gc2 +1, used 446.33 -> 339.69 MiB in the raw table); frame 17113 (75.81 ms) has only gc0 +1 and unchanged used, so it is a separate post-GC long frame with only a gen0 transition, not that collector pause.",
-    "A frame 17486 is a complete-GC trigger; frame 17488 (69.13 ms) also has gc1 unchanged and unchanged used, so it is a separate post-GC long frame.",
+    "B frame 17112 is the complete-GC trigger and its raw row is 16.76 ms (gc1/gc2 +1, used 446.33 -> 339.69 MiB); frame 17113 (75.81 ms) has only gc0 +1 and unchanged used, so it is a separate post-GC long frame, not that collector pause.",
+    "A frames 14917, 17486, 20038 and 22708 are both the complete-GC trigger and the long frame (97.14/89.86/92.99/91.09 ms, gc1/gc2 +1); frame 17488 (69.13 ms) is the only A post-GC long tail and cannot be merged into that collector pause.",
     "The pause-versus-used association is not monotonic in either peer; one full GC was 16.75 ms while heap was near its high end. Therefore this window does not support a simple occupied-heap-size explanation.",
     "All four complete GC cycles in each peer were collected at 1 event per 3000-frame block; the observed intervals were A 42.626/42.400/44.302 s and B 44.768/45.203/46.566 s."
   ],
@@ -659,6 +659,8 @@
     "The complete-GC identification uses the frame-table gen1 counter transition; a gen0-only transition after a full GC is retained as a separate long frame, not merged.",
     "No client-module, native phase, method, recovery, tick-heap or log-frequency observer was enabled; this is not method-level attribution.",
     "No product, save, thread, cache, log-frequency, GC-policy or visible-content change was made.",
-    "Raw frame tables and screenshots remain local; this JSON is the lightweight reproducible summary."
+    "Raw frame tables and screenshots remain local; this JSON is the lightweight reproducible summary.",
+    "Correction: an earlier note said frame 17112 was the long GC row; the raw row is 16.76 ms. The 75.81 ms row is 17113. A's four GC triggers are themselves the long rows; 17488 is the separate tail. The heap-size verdict and GC list do not change.",
+    "The client's three >20 ms receive handlers in this run (0xBF 65.83/67.92 ms, 0x7D 75.26 ms) were logged on ordinary 16.6-16.8 ms frames, not on the four >=50 ms frames above; they remain UNCOVERED(client-receive-handler-to-visible-frame) and are not evidence that the pump caused those frame stalls."
   ]
 }
