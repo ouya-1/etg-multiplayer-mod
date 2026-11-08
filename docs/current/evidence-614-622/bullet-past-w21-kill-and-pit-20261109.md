@@ -215,6 +215,17 @@ Past 场景、玩家由场景自己的 `Start` 放置；事后补一个旧坐标
 
 w26 正在验证这个修复。
 
+### w26 前期读数：NRE 已消除
+
+```
+B  NullReferenceException 计数 = 0
+   PAST-SCENE tx=0 rx=43547 sources=0 views=8 controls=0 pending=0
+A  boss health zero frame=12876 fightSeconds=55.6
+```
+
+客机照常收完 43547 帧、`views=8`，没有再抛 NRE。
+（完整判定等 w26 收尾。）
+
 ### 客机 observer 启动时 boss 已退役（观察项，不影响 fourLines）
 
 客机 `BULLET-OBSERVE agunim=- gunon=-`：`ObserveBulletPresentation` 在

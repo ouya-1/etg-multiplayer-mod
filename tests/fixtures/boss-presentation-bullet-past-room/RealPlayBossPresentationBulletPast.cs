@@ -243,6 +243,20 @@ public sealed partial class RealPlayProbe
             if (BulletVictorySettlement) break;
             yield return null;
         }
+        // #622：结局链比 `observationSeconds` 长一点。w26 实测 `BULLET-VERDICT` 在 42583 行、
+        // 产品的 `settlement visible` 在 42852 行 —— 只差约 20 秒，但 verdict 已经写完了，
+        // 于是 `settlement=0`（w23/w24 读到 1 只是时序刚好）。这里在收尾前给结局一个有界窗口，
+        // 条件是两个 boss 都已下场且 credits 已开始；没有这些前提就立刻返回，不白等。
+        if (BulletTimeTubeSeen && (BulletGunonBodyGone || BulletGunonDeathFrames > 0))
+        {
+            float endingUntil = Time.realtimeSinceStartup + 90f;
+            while (!BulletVictorySettlement && Time.realtimeSinceStartup < endingUntil
+                   && BossFixtureProblem == null)
+            {
+                BulletSampleEffects();
+                yield return null;
+            }
+        }
         BulletSampleBody();
         BulletWriteVerdict();
     }

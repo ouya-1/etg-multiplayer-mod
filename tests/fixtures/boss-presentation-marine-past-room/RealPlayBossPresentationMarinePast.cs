@@ -216,6 +216,19 @@ public sealed partial class RealPlayProbe
             if (MarineVictorySettlement) break;
             yield return null;
         }
+        // 结局链可能比 `observationSeconds` 长一点（#622 的 w26 实测只差约 20 秒，
+        // 但 verdict 已写完导致 settlement=0）。给结局一个有界窗口：credits 已开始且
+        // boss 已下场才等，否则立刻返回。
+        if (MarineTimeTubeSeen && (MarineBodyGone || MarineDeathClipFrames > 0))
+        {
+            float endingUntil = Time.realtimeSinceStartup + 90f;
+            while (!MarineVictorySettlement && Time.realtimeSinceStartup < endingUntil
+                   && BossFixtureProblem == null)
+            {
+                MarineSampleEffects();
+                yield return null;
+            }
+        }
         MarineSampleBody();
         MarineWriteVerdict();
     }
