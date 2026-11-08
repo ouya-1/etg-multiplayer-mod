@@ -1,0 +1,356 @@
+// #620 Marine (Soldier) Past — BossFinalMarine native observer.
+// Read-only. The only native switch it touches is the advance input the authored talk loops already
+// wait for, exactly as a real playthrough would.
+//
+// 场景链（decompiled/PastLabMarineController.cs）：
+//   `Engage()`（:49）起传送门 `HandlePortal()`（:65），`TerrorPortal` 用
+//   `sprite.renderer.material.SetVector("_LocalTime", …)` 逐帧推进（:86）；
+//   实验室演员是 `LeftRedMarine` / `LeftGreenMarine` / `RightRedMarine` / `RightGreenMarine`
+//   四具 tk2dSpriteAnimator（:7-13），`HandleBossKilled()` 里统一关闭（:270-273）；
+//   boss 死亡走 `BossFinalMarineDeathController:81 → PastLabMarineController.OnBossKilled()`（:249），
+//   之后传送玩家 → `VictoryTalkDoer.Interact` 对白 → 冻结帧 → 时间管 credits → 胜利页（:259-300）。
+//
+// 与 Bullet/Pilot 的差别：
+//   - `BossFinalMarine` 的 `SkipBossCard=0`、`bossHealthBar=1`（MainBar）、
+//     `OnlyAllowSpecialBossDamage=0`、`maximumHealth=1150`（UnityPy 直读 prefab），
+//     所以普通枪就能打，不需要反射那套，也不再需要 `BossFixtureIntroCardExpected` 的特例。
+//   - 场景控制器是 `PastLabMarineController`（`fs_soldier`），不是 `BulletPastRoomController`。
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private static readonly BossPresentationFixtureObservation MarineObservation =
+        new BossPresentationFixtureObservation();
+
+    private const string MarineBossGuid = "dc3cd41623d447aeba77c77c99598426";
+
+    private string MarineLastError = "-";
+    private AIActor MarineBoss;
+    private AIActor MarineReplica;
+
+    // N1 body / N4 death：这具 boss 的死亡走 `BossFinalMarineDeathController`，
+    // 与 Pilot 一样可能没有 `die` 剪辑，所以「活着/不活着」单独记，不依赖剪辑名。
+    private readonly HashSet<string> MarineClips = new HashSet<string>();
+    private int MarineDeathClipFrames;
+    private bool MarineBodyGone;
+
+    // N2 传送门 / 实验室演员 / 收尾。
+    private bool MarinePortalSeen;
+    private float MarinePortalRadiusMin = -1f;
+    private int MarineActorsAliveMax;
+    private bool MarineActorsHidden;
+    private bool MarineVictoryTalkSeen;
+    private bool MarineFreezeSeen;
+    private bool MarineTimeTubeSeen;
+    private bool MarineTimeScaleRestored;
+    private bool MarineVictorySettlement;
+
+    // 对话推进（原生 `TalkDoerLite` 循环）
+    private static Harmony MarineInputHarmony;
+    private static int MarinePressFrames;
+    private static int MarinePressHits;
+    private int MarinePressCommits;
+    private float MarineAdvanceAt;
+    private float MarineProbeAt;
+
+    private static void RegisterBossFixtureObserver()
+    {
+        RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
+            testId = "boss-presentation-marine-past-room", issue = 620,
+            bossGuid = MarineBossGuid, targetFloor = 0,
+            routeKind = "past-scene", scene = "fs_soldier", expectedRoom = "fs_soldier",
+            observationSeconds = MarineObservationBudgetSeconds()
+        },
+        delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveMarinePresentation(room); },
+        MarineObservation,
+        null,
+        null,
+        delegate(RealPlayProbe probe) { probe.TickMarineNativeEntry(); },
+        delegate(RealPlayProbe probe) { return probe.MarineNativeEntryDone(); },
+        delegate(RealPlayProbe probe) { return probe.MarineArenaEntryPoint(); });
+    }
+
+    // `fs_soldier` 只有一个竞技场，boss 的 `ParentRoom` 就是落点。w6 的 Bullet Past 教训
+    // 是「别按房间序号猜」——那里是四房串联，这里不是，但同一条原则适用：
+    // 落点由 boss 自己所在的房间决定。
+    private Vector2? MarineArenaEntryPoint()
+    {
+        if (BossFixtureRoom != null) return BossFixtureRoom.area.UnitCenter;
+        return null;
+    }
+
+    private static float MarineObservationBudgetSeconds()
+    {
+        string raw = null;
+        string[] argv = Environment.GetCommandLineArgs();
+        for (int i = 0; i < argv.Length - 1; i++)
+            if (string.Equals(argv[i], "-etgm-boss-presentation-seconds", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = argv[i + 1];
+                break;
+            }
+        int parsed;
+        if (!string.IsNullOrEmpty(raw)
+            && int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out parsed)
+            && parsed > 0)
+            return parsed;
+        return 600f;
+    }
+
+    // 与 #622/#108 同一个挂点：`BraveInput.MenuInteractPressed`（decompiled/BraveInput.cs:261）
+    // 是 `GenericIntroDoer.cs:204` / `GameUIRoot.cs:2913` / `WasAdvanceDialoguePressed`（:1116/1132）
+    // 三处共用的确认键聚合点，有真实方法体、不会被 JIT 内联掉。
+    public static bool InjectMarineAdvance(BraveInput __instance, ref bool __result)
+    {
+        if (MarinePressFrames <= 0) return true;
+        BraveInput primary = BraveInput.PrimaryPlayerInstance;
+        if (primary == null || !ReferenceEquals(primary, __instance)) return true;
+        MarinePressFrames--;
+        MarinePressHits++;
+        __result = true;
+        return false;
+    }
+
+    private void HookMarineAdvance()
+    {
+        if (MarineInputHarmony != null) return;
+        try
+        {
+            Harmony harmony = new Harmony("com.local.etg.multiplayer.marine620.advance");
+            System.Reflection.MethodInfo getter =
+                AccessTools.PropertyGetter(typeof(BraveInput), "MenuInteractPressed");
+            if (getter == null) throw new MissingMethodException("BraveInput.MenuInteractPressed");
+            harmony.Patch(getter, prefix: new HarmonyMethod(typeof(RealPlayProbe), "InjectMarineAdvance"));
+            MarineInputHarmony = harmony;
+            BossFixtureLogBoth("MARINE-SKIP hooked");
+        }
+        catch (Exception error) { MarineLastError = "advance:" + error.GetType().Name; }
+    }
+
+    private static void UnhookMarineAdvance()
+    {
+        if (MarineInputHarmony != null) MarineInputHarmony.UnpatchSelf();
+        MarineInputHarmony = null;
+        MarinePressFrames = 0;
+    }
+
+    private void TickMarineNativeEntry()
+    {
+        HookMarineAdvance();
+        PumpMarineAdvance();
+    }
+
+    private void PumpMarineAdvance()
+    {
+        if (role != "A") return;
+        PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (player == null) return;
+        if (Time.unscaledTime >= MarineProbeAt)
+        {
+            MarineProbeAt = Time.unscaledTime + 3f;
+            BossFixtureLogBoth("MARINE-PROBE overridden=" + (player.IsInputOverridden ? 1 : 0)
+                + " state=" + player.CurrentInputState
+                + " hooked=" + (MarineInputHarmony != null ? 1 : 0)
+                + " pressFrames=" + MarinePressFrames
+                + " hits=" + MarinePressHits + " commits=" + MarinePressCommits
+                + " timeScale=" + Time.timeScale.ToString("F2")
+                + " accepting=" + (player.AcceptingNonMotionInput ? 1 : 0)
+                + " boss=" + (MarineBoss != null ? 1 : 0)
+                + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
+        }
+        // 只在「有东西压着输入」时按：那是原生对白 / 过场在等推进键。
+        if (!player.IsInputOverridden && !GameManager.Instance.PreventPausing) return;
+        if (Time.unscaledTime < MarineAdvanceAt) return;
+        MarineAdvanceAt = Time.unscaledTime + 1f;
+        MarinePressFrames = 2;
+        MarinePressCommits++;
+    }
+
+    private bool MarineNativeEntryDone()
+    {
+        return MarineBoss != null || BossFixtureFindPastBossStrict() != null;
+    }
+
+    private IEnumerator ObserveMarinePresentation(RoomHandler room)
+    {
+        float untilForBoss = Time.realtimeSinceStartup + 420f;
+        while (MarineBoss == null
+               && Time.realtimeSinceStartup < untilForBoss && BossFixtureProblem == null)
+        {
+            MarineFindBoss();
+            yield return null;
+        }
+        BossFixtureLogBoth("MARINE-OBSERVE boss=" + (MarineBoss == null ? "-" : MarineBoss.name)
+            + " role=" + role);
+
+        float until = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
+        float nextHeartbeat = Time.realtimeSinceStartup + 10f;
+        while (Time.realtimeSinceStartup < until && BossFixtureProblem == null)
+        {
+            MarineFindBoss();
+            MarineSampleBody();
+            MarineSampleEffects();
+            PumpMarineAdvance();
+            if (Time.realtimeSinceStartup >= nextHeartbeat)
+            {
+                nextHeartbeat = Time.realtimeSinceStartup + 10f;
+                BossFixtureLogBoth("MARINE-OBSERVE heartbeat"
+                    + " death=" + MarineDeathClipFrames
+                    + " gone=" + (MarineBodyGone ? 1 : 0)
+                    + " clips=[" + MarineJoin(MarineClips) + "]"
+                    + " portal=" + (MarinePortalSeen ? 1 : 0)
+                    + " radiusMin=" + MarinePortalRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " actorsMax=" + MarineActorsAliveMax
+                    + " actorsHidden=" + (MarineActorsHidden ? 1 : 0)
+                    + " victoryTalk=" + (MarineVictoryTalkSeen ? 1 : 0)
+                    + " freeze=" + (MarineFreezeSeen ? 1 : 0)
+                    + " credits=" + (MarineTimeTubeSeen ? 1 : 0)
+                    + " settlement=" + (MarineVictorySettlement ? 1 : 0));
+            }
+            if (MarineVictorySettlement) break;
+            yield return null;
+        }
+        MarineSampleBody();
+        MarineWriteVerdict();
+    }
+
+    private void MarineFindBoss()
+    {
+        if (role != "A")
+        {
+            if (MarineReplica != null && MarineReplica.gameObject != null) return;
+            MarineReplica = BossFixtureFindReplicaBoss();
+            return;
+        }
+        List<HealthHaver> havers = StaticReferenceManager.AllHealthHavers;
+        if (havers == null) return;
+        for (int i = 0; i < havers.Count; i++)
+        {
+            HealthHaver health = havers[i];
+            AIActor actor = health == null ? null : health.aiActor;
+            if (actor == null) continue;
+            if (MarineBoss == null
+                && string.Equals(actor.EnemyGuid, MarineBossGuid, StringComparison.OrdinalIgnoreCase))
+                MarineBoss = actor;
+        }
+    }
+
+    private void MarineSampleBody()
+    {
+        AIActor actor = role == "A" ? MarineBoss : MarineReplica;
+        if (actor == null || actor.gameObject == null) return;
+        if (actor.healthHaver != null && !actor.healthHaver.IsAlive) MarineBodyGone = true;
+        if (actor.spriteAnimator == null) return;
+        tk2dSpriteAnimationClip clip = actor.spriteAnimator.CurrentClip;
+        if (clip == null) return;
+        MarineClips.Add(clip.name);
+        if (clip.name.IndexOf("death", StringComparison.OrdinalIgnoreCase) >= 0) MarineDeathClipFrames++;
+    }
+
+    private void MarineSampleEffects()
+    {
+        if (role != "A") return;
+        PastLabMarineController controller = MarineFindController();
+        if (controller == null) return;
+        // 传送门：`Engage()` 把它 `SetActive(true)`（decompiled/PastLabMarineController.cs:74）。
+        // 半径证据取 `TerrorPortal` 的 localScale——原版 `HandlePortal()` 在 :78-88 逐帧改材质
+        // `_LocalTime` 并推进缩放，这里只读，不改。
+        if (controller.TerrorPortal != null && controller.TerrorPortal.gameObject.activeInHierarchy)
+        {
+            MarinePortalSeen = true;
+            float radius = controller.TerrorPortal.transform.localScale.x;
+            if (MarinePortalRadiusMin < 0f || radius < MarinePortalRadiusMin) MarinePortalRadiusMin = radius;
+        }
+        int alive = 0;
+        if (MarineActive(controller.LeftRedMarine)) alive++;
+        if (MarineActive(controller.LeftGreenMarine)) alive++;
+        if (MarineActive(controller.RightRedMarine)) alive++;
+        if (MarineActive(controller.RightGreenMarine)) alive++;
+        if (alive > MarineActorsAliveMax) MarineActorsAliveMax = alive;
+        if (MarineActorsAliveMax > 0 && alive == 0) MarineActorsHidden = true;
+        // 胜利对白：`HandleBossKilled()` 在 :274 把它 `SetActive(true)`，随后 `Interact`（:288）。
+        if (controller.VictoryTalkDoer != null && controller.VictoryTalkDoer.gameObject.activeInHierarchy)
+            MarineVictoryTalkSeen = true;
+        if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) MarineFreezeSeen = true;
+        // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
+        // :329 置假）。不再并列 `CreditsPanel.activeInHierarchy`——那是 DF GUI 常驻件，
+        // 恒真，w21（#622）已实测它是零证据量的假读数。
+        if (TimeTubeCreditsController.IsTimeTubing) MarineTimeTubeSeen = true;
+        if (Time.timeScale > 0f && (MarineFreezeSeen || MarineTimeTubeSeen)) MarineTimeScaleRestored = true;
+        MarineVictorySettlement = Field<bool>("victorySettlementRequested")
+            || Field<bool>("settlementPending");
+    }
+
+    private static bool MarineActive(tk2dSpriteAnimator animator)
+    {
+        return animator != null && animator.gameObject != null && animator.gameObject.activeInHierarchy;
+    }
+
+    private PastLabMarineController MarineFindController()
+    {
+        PastLabMarineController[] all = UnityEngine.Object.FindObjectsOfType<PastLabMarineController>();
+        for (int i = 0; i < all.Length; i++)
+            if (all[i] != null) return all[i];
+        return null;
+    }
+
+    private string MarineJoin(HashSet<string> clips)
+    {
+        string[] array = new string[clips.Count];
+        clips.CopyTo(array);
+        Array.Sort(array, StringComparer.Ordinal);
+        return string.Join(",", array);
+    }
+
+    private void MarineWriteVerdict()
+    {
+        UnhookMarineAdvance();
+        // `BossFinalMarine` 的 prefab 直读是 `SkipBossCard=0`、`bossHealthBar=1`、
+        // `OnlyAllowSpecialBossDamage=0`、`maximumHealth=1150`，所以它走最规矩的一条路：
+        // 普通枪打死 → `BossFinalMarineDeathController:81` 调 `OnBossKilled()` →
+        // 传送 → `VictoryTalkDoer` 对白 → 冻结帧 → 时间管 credits → 胜利页。
+        bool body = MarineBodyGone || MarineDeathClipFrames > 0;
+        bool ending = MarineTimeTubeSeen && MarineVictorySettlement;
+        MarineObservation.N1 = body
+            ? (MarineDeathClipFrames > 0 ? "observed:death-clip-family" : "observed:body-retired")
+            : "INCOMPLETE(marine-still-alive)";
+        MarineObservation.N2 = MarineTimeTubeSeen
+            ? (MarineVictorySettlement ? "observed:credits-and-settlement" : "observed:credits-start")
+            : "INCOMPLETE(credits-not-reached)";
+        MarineObservation.N3 = "portalSeen=" + MarinePortalSeen
+            + " portalRadiusMin=" + MarinePortalRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+            + " freezeSeen=" + MarineFreezeSeen
+            + " timeScaleRestored=" + MarineTimeScaleRestored;
+        MarineObservation.N4 = MarineActorsAliveMax > 0 && MarineActorsHidden
+            ? "observed:lab-actors-retired(max=" + MarineActorsAliveMax + ")"
+            : "INCOMPLETE(lab-actors-still-visible,max=" + MarineActorsAliveMax + ")";
+        MarineObservation.N5 = "victoryTalk=" + MarineVictoryTalkSeen
+            + " clips=" + MarineClips.Count;
+        MarineObservation.status = body && ending && MarineVictoryTalkSeen
+            ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(marine-past-native-observation)";
+        MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
+            + " actorsMax=" + MarineActorsAliveMax
+            + " error=" + MarineLastError;
+        BossFixtureLogBoth("MARINE-VERDICT deathFrames=" + MarineDeathClipFrames
+            + " gone=" + (MarineBodyGone ? 1 : 0)
+            + " clips=[" + MarineJoin(MarineClips) + "]"
+            + " portal=" + (MarinePortalSeen ? 1 : 0)
+            + " radiusMin=" + MarinePortalRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+            + " actorsMax=" + MarineActorsAliveMax
+            + " actorsHidden=" + (MarineActorsHidden ? 1 : 0)
+            + " victoryTalk=" + (MarineVictoryTalkSeen ? 1 : 0)
+            + " freeze=" + (MarineFreezeSeen ? 1 : 0)
+            + " credits=" + (MarineTimeTubeSeen ? 1 : 0)
+            + " settlement=" + (MarineVictorySettlement ? 1 : 0)
+            + " timeScaleRestored=" + (MarineTimeScaleRestored ? 1 : 0)
+            + " status=" + MarineObservation.status
+            + " error=" + MarineLastError);
+        BossFixtureObserverFinalized++;
+    }
+}

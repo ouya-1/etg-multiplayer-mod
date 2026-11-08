@@ -349,6 +349,33 @@ public sealed partial class RealPlayProbe
     private void BulletWriteVerdict()
     {
         UnhookBulletAdvance();
+        // #622 的 boss 序列是 Agunim → Gunon → 结局。判据按这一段写，不套 Pilot 的单 boss 模板：
+        //  - Agunim 的死亡**采不到 death 剪辑**是原版行为，不是缺口：`AgunimDeathController.OnBossDeath`
+        //    里 `HandlePostDeathExplosionCR` 第一帧就 `Object.Destroy(aiActor)`
+        //    （decompiled/AgunimDeathController.cs:29-60），actor 在 `death` 剪辑起播前就没了。
+        //    它的死亡证据用 `BossFixtureHealthZero`/`line4Kill`（血量归零）+ 下一位 boss 出场。
+        //  - Gunon 的死亡有真实剪辑（w23: gunonDeath=884）。
+        bool agunimDown = BossFixtureHealthZero || BulletAgunimBodyGone || BulletGunon != null || BulletGunonDeathFrames > 0;
+        bool gunonDown = BulletGunonBodyGone || BulletGunonDeathFrames > 0;
+        bool ending = BulletTimeTubeSeen && BulletVictorySettlement;
+        BulletObservation.N1 = agunimDown
+            ? (BulletAgunimDeathFrames > 0 ? "observed:agunim-death-clip" : "observed:agunim-departed-no-clip")
+            : "INCOMPLETE(agunim-alive)";
+        BulletObservation.N2 = BulletTimeTubeSeen
+            ? (BulletVictorySettlement ? "observed:credits-and-settlement" : "observed:credits-start")
+            : "INCOMPLETE(credits-not-reached)";
+        BulletObservation.N3 = "freezeSeen=" + BulletFreezeSeen
+            + " timeScaleRestored=" + BulletTimeScaleRestored;
+        BulletObservation.N4 = gunonDown
+            ? "observed:" + (BulletGunonDeathFrames > 0 ? "gunon-death-clip" : "gunon-departed")
+            : "INCOMPLETE(gunon-still-alive)";
+        BulletObservation.N5 = "throneDoor=" + BulletThroneDoorSeen
+            + " agunimClips=" + BulletAgunimClips.Count + " gunonClips=" + BulletGunonClips.Count;
+        BulletObservation.status = agunimDown && gunonDown && ending
+            ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(bullet-past-native-observation)";
+        BulletObservation.notes = "agunimDeathFrames=" + BulletAgunimDeathFrames
+            + " gunonDeathFrames=" + BulletGunonDeathFrames
+            + " error=" + BulletLastError;
         BossFixtureLogBoth("BULLET-VERDICT agunimDeathFrames=" + BulletAgunimDeathFrames
             + " gunonDeathFrames=" + BulletGunonDeathFrames
             + " agunimClips=[" + BulletJoin(BulletAgunimClips) + "]"
@@ -358,6 +385,8 @@ public sealed partial class RealPlayProbe
             + " credits=" + (BulletTimeTubeSeen ? 1 : 0)
             + " settlement=" + (BulletVictorySettlement ? 1 : 0)
             + " timeScaleRestored=" + (BulletTimeScaleRestored ? 1 : 0)
+            + " status=" + BulletObservation.status
             + " error=" + BulletLastError);
+        BossFixtureObserverFinalized++;
     }
 }
