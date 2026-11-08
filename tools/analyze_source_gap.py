@@ -58,6 +58,7 @@ def position_gap(gap, positions, client_frames):
 
 
 def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, playback):
+    partial_packets = [packet for packet in packets["A"] if int(packet["records"]) > 8]
     arrivals = defaultdict(list)
     for packet in packets["B"]:
         for index in range(min(int(packet["records"]), 8)):
@@ -81,6 +82,8 @@ def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_g
             gap_ms = (end - start) * 1000 / frequency
             if gap_ms <= 100:
                 continue
+            unrecorded_members = [{"sequence": int(partial["sequence"]), "frame": int(partial["frame"]),
+                "records": int(partial["records"])} for partial in partial_packets if start < int(partial["ticks"]) < end]
             before_key = (int(prior["sequence"]), int(prior["sourceMillis"]), identity)
             after_key = (int(packet["sequence"]), int(packet["sourceMillis"]), identity)
             before_arrivals, after_arrivals = arrivals[before_key], arrivals[after_key]
@@ -120,6 +123,8 @@ def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_g
                 "clientBeforeFrame": int(before["frame"]) if exact else None,
                 "clientAfterFrame": int(after["frame"]) if exact else None,
                 "hostDispatchGapMs": gap_ms, "hostGcOverlapCount": len(matching),
+                "hostMemberContinuity": "UNCOVERED(intervening-unrecorded-packet-members)" if unrecorded_members else "OBSERVED(recorded-member-continuity)",
+                "hostInterveningPartialPackets": unrecorded_members,
                 "hostGcOverlapMs": sum((min(end, cycle["endTicks"]) - max(start, cycle["startTicks"])) * 1000 / frequency for cycle in matching),
                 "exactArrivalSequences": exact, "clientArrivalGapMs": arrival_ms,
                 "sampledPlaybackModeRowsDuringArrivalGap": observed_modes,
@@ -130,6 +135,7 @@ def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_g
         and row["clientFramesUnderOrEqual50Ms"] is True and row["clientLifeAndRoomValid"] is True and row["clientGcOverlapCount"] == 0]
     return {"thresholdMs": 100, "memberGapsOverThreshold": len(gaps), "uniquePacketPairsOverThreshold": len(unique),
         "hostGcAssociatedMemberGaps": sum(row["hostGcOverlapCount"] > 0 for row in gaps),
+        "memberGapsWithUnrecordedInterveningMembers": sum(bool(row["hostInterveningPartialPackets"]) for row in gaps),
         "livingNormalClientNoGcExactArrivalHostGcMemberGaps": len(joint),
         "livingNormalClientNoGcExactArrivalHostGcUniquePacketPairs": len({(row["beforeSequence"], row["beforeSourceMillis"],
             row["afterSequence"], row["afterSourceMillis"]) for row in joint}),

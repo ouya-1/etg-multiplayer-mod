@@ -112,6 +112,27 @@ class SourceGapAnalysisTests(unittest.TestCase):
         self.write_table("A/source-gap-packets.tsv", list(rows[0]), [list(row.values()) for row in rows])
         self.assertEqual(ANALYSIS.analyze(self.directory)["dispatchGaps"]["memberGapsOverThreshold"], 0)
 
+    def test_dense_intervening_packet_does_not_prove_member_continuity(self):
+        rows = ANALYSIS.table(self.directory / "A/source-gap-packets.tsv")
+        middle = dict(rows[0], ticks="210", frame="231", sourceMillis="1110", sequence="99", records="9", id0="43")
+        for index in range(1, 8):
+            middle["id" + str(index)] = str(43 + index)
+        rows.insert(1, middle)
+        self.write_table("A/source-gap-packets.tsv", list(rows[0]), [list(row.values()) for row in rows])
+        status = json.loads((self.directory / "A/source-gap-status.json").read_text())
+        status["packetRows"] = 3
+        self.write_json("A/source-gap-status.json", status)
+        result = ANALYSIS.analyze(self.directory)["dispatchGaps"]
+        self.assertEqual(result["memberGapsOverThreshold"], 1)
+        self.assertEqual(result["memberGapsWithUnrecordedInterveningMembers"], 1)
+        self.assertEqual(result["gaps"][0]["hostMemberContinuity"], "UNCOVERED(intervening-unrecorded-packet-members)")
+        self.assertEqual(result["gaps"][0]["hostInterveningPartialPackets"], [{"sequence": 99, "frame": 231, "records": 9}])
+        middle["records"] = "8"
+        self.write_table("A/source-gap-packets.tsv", list(rows[0]), [list(row.values()) for row in rows])
+        result = ANALYSIS.analyze(self.directory)["dispatchGaps"]
+        self.assertEqual(result["memberGapsWithUnrecordedInterveningMembers"], 0)
+        self.assertEqual(result["gaps"][0]["hostMemberContinuity"], "OBSERVED(recorded-member-continuity)")
+
     def test_client_gc_disqualifies_joint_gap_without_erasing_host_association(self):
         self.write_json("native-analysis.json", {"status": "OBSERVED", "roles": {
             "A": {"gcCycles": [{"startTicks": 150, "endTicks": 280}]},

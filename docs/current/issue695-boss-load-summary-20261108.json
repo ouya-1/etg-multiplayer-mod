@@ -38,7 +38,8 @@
     "retainedFrames": 12000,
     "frequencyWindows": 4,
     "frameRate": 60,
-    "blockingProcessIdsObserved": [19460, 27376],
+    "blockingProcessIdsObserved": [38156, 38228],
+    "priorBlockingProcessesNaturallyExited": [19460, 27376],
     "liveHandleWaitObservationsSeconds": [240, 180],
     "bothProcessesStillLiveAtLastObservation": true,
     "limits": [

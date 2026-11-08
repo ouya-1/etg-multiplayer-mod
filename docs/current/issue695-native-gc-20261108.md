@@ -813,3 +813,13 @@ r116 inventory无drop/restart且sentinel1，A1176564对象/4009类、154669706B�
 评论14923另登记r118唯一`build/issue695-firstboss-load-20261108-r118-84ae775d`：首层Boss/seed892748982、原12000独立口径/原产品与观察器，实际Boss按结果不筛；这是不同观测工况、不是产品改善或r117通过。先等他票11080/31240同confirmed-live handles自然结束后，即时再次扫描发现新19460/27376，runner尚未调用、run目录不存在，非原生失败/重启。继续同handles240s、再次确认live后180s，两轮观察均仍活；未把timeout当终结，不读其日志或控制窗口/抢锁。没有新增测试/编译或产品修改，原合法r95/r115/r112与已登记r118保继续输入。完整持续代表负载/客机独有原因未验，#695有限4/4/#7133/3本轮+0、PRopen/正式151未部署、整体Goal仍active；未用WINDOW、N/T不适用。
 
 票面4/4和3/3（本轮+0）已回读，评论14931/14932只报真实失败/等待/下一步。仅新r118离线目录四份已用API请求JSON检查删除组合命令CreateProcess前拒绝，内部检查/删除未执行，BLOCKED且不重试换工具/移走；输入无凭据、已用未清理，登记依据和active候选保继续，旧拒绝目标不碰。本轮只读/运行证据无新源码或测试通过主张。
+
+### 密包成员连续性缺口与r118继续等待
+
+本轮起点`9f2555a7`/main`2a1e923e`，r95Product155/r115Probe/r112native不变；先核19460实际仍live，240s观察仍活后再核同handle、自然终结。启动前即时检查已出现新他票38156/38228，runner未调用/r118目录不存在。两新实际live进程同handles分别观察240s和180s，仍活；不是停止或运行失败，不读其日志/控窗口/抢锁，保已登记r118待合法窗口。本轮没有新原生数据/私编或产品修改。
+
+为密Boss包保缺证，offline分析器新增gap级`hostMemberContinuity`：只要gap实际内部QPC范围出现records>8的host包，标`UNCOVERED(intervening-unrecorded-packet-members)`并列sequence/frame/records，不把该成员可能藏在第9位以后误当完整断样。仍仅前8成员；完全在第9位以后的id不生gap行，status只“可能未录”，不是已定位第9成员或全包census。没有partial时只说明所录成员连续性，不提供payload/SDK接收证明。原diagnostic成员/unique pair/hostGC关联计数与轨迹均保留，不因缺证删样洗绿；密包时这些聚合必须连gap缺证字段一起读。
+
+新增9/8records合成反例后24sourcegap通过；r111原表仍9gap/0partial/HOLD0、r113仍8/0/0，不补造旧表身份或改变旧数量。独立只读静态确认真实边界、无阻断；未重复实机或把测试当卡顿改善。没有产品src/helper/线程/缓存/GC策略/内容/频率改变；#695有限4/4/#7133/3（本轮+0）、PRopen、正式151未部署，完整Goalactive。下一步真正空闲后执行现有r118，密包gap保持缺证而非追求绿结论；未用WINDOW、N/T不适用。
+
+本轮票面4/4与3/3（+0）已回读，评论14939/14940只报工具/等待/下一步；新r119离线目录四份已用API请求JSON检查删除组合命令在CreateProcess前被拒，内部检查/删除未执行，BLOCKED且不重试/换工具/移走；输入无凭据、已用未清理，旧拒绝目标不碰，没有新游戏复制。
