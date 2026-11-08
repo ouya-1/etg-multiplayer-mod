@@ -425,3 +425,11 @@ A十块GC2,2,2,2,2,2,2,3,2,3、>100为2,2,1,0,2,2,2,3,2,1；B GC2,2,3,2,3,2,2,2,
 自有`a8cc7c00`/main`2a1e923e`，155产品不变。tests仅在现有PairCombatSample追加bossPresent/Gone/Active/Living/InRoom/Instance六数值，旧attackable计数条件原样；analyzer兼容旧Boss列、新presence另报，不用presence改combatLoad判词。快照仍是首次actor列表，不当全房集合；单boss记实例，多boss记0不伪造身份。没有新增产品、防御、缓存或GC策略。26合成/21参数24静态合同/precompiled9通过，指定Probe PlanOnly/142源19refs0错160既有警告、scratch DELETED；旧r75/r76/r78全分析精确不变、r78缺证不倒填。
 
 独立静态无实缺陷，确认下潜仍旧attackable缺证、presence只快照内存在；最初“多boss保第一个”误读已按第二以后置0澄清，不据误报改实现。已先在#695登记唯一`build/issue695-secondfloor-native-20261108-r80-84ae775d`：同第二层/Meduzi自然路线/原seed/Pilot/UDP/60fps/native镜头/960×540/Product，3120剔120保3000各端独立，无same-tick/WINDOW/N/T不适用。新增raw字段+nativeGC为不同观察器，不与r78作性能因果A/B；仅启原r72 native0..5/基本marks，method/packet/audio/updatePhases/heapInventory及其它重臂关，短窗不扩262144容量，截断缺证。只问这次IsGone原字段和长帧→collector五段/容量锚，仍非STW/actualallocated/live/碎片。当前他票32520已自然退出、26484同handle仍活，r80未调用/目录不存在；等待即时空闲和mutex，不控制其进程或读日志。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成。
+
+## r80真实导航失败，未开始固定窗
+
+另等他票26484同live handle95秒后自然终结，即时无EtG/mutex1ms才起。自有`18bcd050`/main`2a1e923e`，Product155/r79 Probe/r72 native按登记，owned26872/32920。两端正常击杀首层Boss/原生电梯到第二层，但B在361.88s于Gungeon_Joe_Trap_004→Gungeon_Brent_Hub_02导航fallback exhausted，runner报PROBE_FAILED B；A被本run终结时captureProfile close缺失，CAPTURE_PROFILE_RECEIPT_INVALID保留。**FAIL**不是第二层窗口成功、不重跑此run、不修无关导航或传送/强开门绕路。
+
+pair-start/receipt与load表两端都不存在、sample/flush均0；A frame表heartbeat21675行，B正常close21018行，都是到房前输出，不代3000固定窗。B native status/events/marks是0计数空表，因为Begin未发生，不是“第二层零GC”或原生量具零成本；A原生表缺失，不补造collector结果。四owned GAME/CAPTURE全部disposed/failures空，actual sources/旧r72 native源/owned产品logs/失败与终结已保；错读inputs里不存在的native C源已改保r73实际helper来源，不把后来源码冒充实际源。
+
+已核绝对run/祖先/树无重解析、ownedPID不存在、no消费者/依赖；仅本新run inputs/BepInEx/save/save-legacy/helper复制清理CreateProcess前策略拒绝，未执行、不重试换工具。r78重复长帧和A负载缺口不改写。下一步若另选新seed/新自然路线，须先另登记，不能伪装r80重跑成功；不给新产品机制、GC策略或导航修复。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR开放无部署。
