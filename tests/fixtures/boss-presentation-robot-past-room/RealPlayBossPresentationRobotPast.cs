@@ -267,7 +267,11 @@ public sealed partial class RealPlayProbe
     {
         RobotForceInstantBossFight();
         float untilForCombat = Time.realtimeSinceStartup + 420f;
-        while (RobotBoss == null && Time.realtimeSinceStartup < untilForCombat && BossFixtureProblem == null)
+        // `RobotBoss` 只由 role A 赋值（`RobotFindBosses` :311-315），客机侧恒为 null ⇒
+        // 这里若只看 `RobotBoss`，客机会把 420 秒整个白等掉（w13：observer 从日志 1827 行启动，
+        // 第一条心跳到 7759 行）。客机该等的是它自己那具 replica。
+        while ((role == "A" ? RobotBoss : RobotReplica) == null
+            && Time.realtimeSinceStartup < untilForCombat && BossFixtureProblem == null)
         {
             RobotForceInstantBossFight();
             PumpRobotIntroSkip();
