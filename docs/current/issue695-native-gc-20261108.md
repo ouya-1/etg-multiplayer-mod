@@ -387,4 +387,6 @@ owned游戏30288/372已终结，四owned GAME/CAPTURE均disposed、failures空�
 
 指定builder PlanOnly与最终Probe142源/19refs/0错/160既有警告、scratch DELETED；25分析、21参数分支/23静态合同及precompiled9执行通过，不当到层或产品验收。首次新合成Boss用例缺load表真实报错，补合成输入后25通过；外层一度把旧LASTEXITCODE误报为已通过PowerShell合同失败，按实际结果更正，不改运行逻辑。
 
-已先在#695登记唯一`build/issue695-secondfloor-frequency-20261108-r78-84ae775d`：PairFloor2/天然Boss与产品复制体/原seed/Pilot/UDP/60fps/vSync0/native镜头/960×540，30120剔120保30000、十块3000各端独立，无same-tick/WINDOW/N/T不适用。只buffered基础frame/load与既有日志，其余native/method/audio/packet/phase/heap/tickalloc/recovery/chunks/modinstr关闭；30,000 deltaMs作秒数分母、不补STW/allocated/live/碎片。只查后层长帧/GC/used/capacity，未预设557MiB、客机更差或正常难度/五层通关。当前他票29204/25368同live handles仍存活，一轮180秒等待超时未终结，继续等而不重启，runner尚未调用；独立静态最终无剩余阻断，必须即时空闲及现役mutex才起。当前进度：已勾3/4（本轮+0），M4/整体Goal未验，产品未改/PR开放。
+已先在#695登记唯一`build/issue695-secondfloor-frequency-20261108-r78-84ae775d`：PairFloor2/天然Boss与产品复制体/原seed/Pilot/UDP/60fps/vSync0/native镜头/960×540，30120剔120保30000、十块3000各端独立，无same-tick/WINDOW/N/T不适用。只buffered基础frame/load与既有日志，其余native/method/audio/packet/phase/heap/tickalloc/recovery/chunks/modinstr关闭；30,000 deltaMs作秒数分母、不补STW/allocated/live/碎片。只查后层长帧/GC/used/capacity，未预设557MiB、客机更差或正常难度/五层通关。他票29204/25368同live handles第一轮180秒仍活，第二轮29204自然退出、25368仍活，继续等客机而不重启，runner尚未调用；独立静态最终无剩余阻断，必须即时空闲及现役mutex才起。当前进度：已勾3/4（本轮+0），M4/整体Goal未验，产品未改/PR开放。
+
+r77早期两份Probe DLL及precompiled copied-inputs已只读核绝对TEMP/祖先/树无重解析、归属/no消费者；最终r77c Probe/bundle与Product仍为活跃输入，轻量编译/合同结果保留。仅这些本轮退役副本清理在CreateProcess前策略拒绝，删除未执行，BLOCKED不重试或换工具。原r76及旧拒绝目标不碰；本轮没有新game输出或原生成功可报。
