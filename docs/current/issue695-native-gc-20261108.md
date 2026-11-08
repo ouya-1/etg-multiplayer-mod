@@ -68,7 +68,7 @@ r49 Bossalive1恒、nativeAI1/0、无死亡/ghost/invalid，state max36/35、非
 
 r50第一张1048576对象上限实际截断：A丢85953/B88107，各一次runtime内部世界重启，status窗成功不覆盖`UNCOVERED(inventory-truncated,inventory-world-restarted-during-walk)`；约141/142MB是已收录逻辑bytes，不作完整总量。仅按实测约113万对象将helper上限升2097152，另登记r51，原r50不改。r51两次跑前遇其它票owned EtG而未调用runner/目录不存在；后自然空闲且现役锁允许才启动。
 
-**r51最终静态根子集 OBSERVED，本轮原表复算一致**：两端完整3120窗结束后一次inventory，droppedObjects/classes0、内部worldRestarts0、sentinelObjects1；used/capacity前后相等，没有强制GC。A 1,134,530对象/3,959类指针、逻辑147,857,569B（141.008MiB），B 1,136,684/3,920、149,395,533B（142.475MiB）。A/B当时used319.758/316.852MiB、capacity427.332/411.363MiB，collector-free107.574/94.512MiB；**未归因差额178.750/174.377MiB，不是碎片估计**。typed只解释约44.10%/44.97% used，不能把另外55%叫空洞。这个结果属于安静首层，不代表151长局大堆。现有6项堆分析测试再次通过，仅核统计/缺证口径，本轮没有新游戏或全堆dump。
+**r51最终静态根子集 OBSERVED，本轮原表复算一致**：两端完整3120窗结束后一次inventory，droppedObjects/classes0、内部worldRestarts0、sentinelObjects1；used/capacity前后相等，没有强制GC。A 1,134,530对象/3,959类指针、逻辑147,857,569B（141.008MiB），B 1,136,684/3,920、149,395,533B（142.475MiB）。A/B当时used319.758/316.852MiB、capacity427.332/411.363MiB，collector-free107.574/94.512MiB；**未归因差额178.750/174.377MiB，不是碎片估计**。typed只解释约44.10%/44.97% used，不能把另外55%叫空洞。这个结果属于安静首层，不代表151长局大堆。现有6项堆分析测试再次通过，仅核统计/缺证口径，本轮没有新游戏或全堆dump。仅本轮新TEMP交付目录`etgm695-heap-answer-20261108-20a143daca14437db5fd60e219cc619f`的四份API正文/响应JSON清理在CreateProcess前被策略拒绝，检查和删除均未执行；`BLOCKED(cleanup-policy)`，保交付输入，不重试或换工具，旧拒绝目标不碰。
 
 |类名合并排行|A MiB / 对象|B MiB / 对象|
 |---|---|---|
