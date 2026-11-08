@@ -1183,4 +1183,27 @@ r153 真实 `FAIL`（runner exit1）：在 `Gungeon_Joe_Trap_004` 向 `Gungeon_B
 
 r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的首层天然路线已经实际进入 `Castle_Easy_Bulletman_Dance_002`、`Castle_SDU_Joe_006`、`Castle_Whirlydoos`、`Castle_Monicas_Apartment_001`、`Castle_Hub_003`，loot/elevator路线后到 `GatlingGullRoom05`，并在 t283.21 完成首层Boss清房（`CHECK True COMBAT native room graph reaches target`）。失败发生在 t284.55 以后从首层走向二层的 `pair-boss-route`，不是首层窗口前。也就是说，`PairFloor=1` 在首层清房后会直接进入固定窗（`RunFrameTimingPair` 的 `for (floor=1; floor<pairFloor; ...)` 不执行），可避开本次二层长路线；它仍是有限首层战斗/Boss负载，不是151长局复现。
 
-**r154 预登记（评论15134）**：`build/issue695-tickspans-native-20261109-r154-84ae775d`，复用 r152 冻结输入、r151 预编译 bundle、r122 native helper；`PairScenario=Combat`、`PairFloor=1`、seed892748981、3120帧/60fps/PrimaryDisplay/UDP，显式设 `ETGM_NATIVE_TICK_SPANS=1`、`ETGM_NATIVE_GC_TRACE=1`、`ETGM_NATIVE_UPDATE_PHASES=1`。起跑前须无其他 EtG 并取得现役 mutex；若仍在固定窗前失败，只记 FAIL。该轮尚未启动：2026-11-09 03:20 起外部 EtG 32608/34036 仍在运行，本会话未控制、未读其日志、未抢锁。
+**r154 预登记（评论15134）**：`build/issue695-tickspans-native-20261109-r154-84ae775d`，复用 r152 冻结输入、r151 预编译 bundle、r122 native helper；`PairScenario=Combat`、`PairFloor=1`、seed892748981、3120帧/60fps/PrimaryDisplay/UDP，显式设 `ETGM_NATIVE_TICK_SPANS=1`、`ETGM_NATIVE_GC_TRACE=1`、`ETGM_NATIVE_UPDATE_PHASES=1`。起跑前须无其他 EtG 并取得现役 mutex；若仍在固定窗前失败，只记 FAIL。该轮预登记时外部 EtG 32608/34036 在运行，本会话未控制、未读其日志、未抢锁；其后外部进程自然退出，已按上述合同实际运行，结果见下节。
+
+## r154 首层战斗固定窗：录到一次 GC 长帧，未复现 >100ms（+0）
+
+2026-11-09 03:49–03:51，现役 mutex 以 1ms 取得，运行唯一目录 `build/issue695-tickspans-native-20261109-r154-84ae775d`；A/B 为本次自有 9848/35884，两窗 960×540 并排、overlap=false，四 GAME/CAPTURE 均 disposed、failures 空。`result.json` 回读 `nativeGcTraceRequested=true`、`nativeUpdatePhasesRequested=true`，两 tick-spans 均 `RECORDED`、3120 帧、121680 spans、dropped=0/offThread=0；native 6 events/6 written、181018 marks。首层 `Castle_Easy_Bulletman_Dance_002` 战斗房间成功，A/B 的 invalidFrames=0；主机原生 AI=3，客机原生 AI=0、项目状态计数峰 5。3120 帧剔前 120 取 3000，**不做 same-tick/WINDOW 配对**，N/T 不适用。设计、环境开关与两窗读数见[r154 轻量结果](issue695-r154-window-summary-20261109.json)。
+
+| 端 | n | mean/p50/p95/p99/max ms | >50 / >100 | GC | collector ms（pre/mark/reclaim） |
+|---|---|---|---|---|---|
+| A 主机 | 3000 | 16.5863/16.578/20.177/22.549/85.9105 | 1 / 0 | 1 | 68.8787（1.2285/64.2786/3.3172） |
+| B 客机 | 3000 | 16.5867/16.5806/18.0798/24.1489/74.6 | 1 / 0 | 1 | 67.7076（1.5077/62.2852/3.8471） |
+
+**OBSERVED(repeated-near-80ms-not-over-100)**：本轮确实录到与 GC 同帧的 85.91/74.60ms 长帧，collector 周期 68.88/67.71ms，mark 占 64.28/62.29ms；这支持“本窗长帧在 collector 内、以 mark 为主”。但 3000 帧内 >100ms 为 0，A/B 各仅 1 个 >50ms；该有限首层战斗窗**未能复现 151 客机持续的 >100ms**。不能把“一次 85.91”写成稳定复现，也不能用它证明客机独有；主机这次反而更高。
+
+**OBSERVED(recovery-write-not-this-long-frame)**：B 的 97 次恢复写盘不在 GC 帧：Persist/Write/Pack 各 97，Write 均值/最大 3.4533/4.3169ms，Capture 均值/最大 0.0959/0.2406ms，TickClientRecovery self 最大 0.1015ms。它仍有约 3.4ms 常态成本，但不解释 74.6ms 长帧；六个 `TICKS` client 窗最槽均为 Recovery，每帧约 0.112–0.133ms，只是聚合相对值。**证伪本窗“恢复写盘是长帧主因”的读法**，保留151保存方向未被此窗闭合。
+
+两端 capacity 全程恒定（448077824/431345664B），used 端点分别 392.0/396.4MiB 起、413.5/412.5MiB 终，窗内峰值 427.3/411.4MiB，均低于151客机 557.2MiB；30 个 tick 组均无 GC 变更调用，故“哪个 tick 槽分配导致 GC”在本窗仍为 **UNCOVERED(tick-slot-gc-attribution)**。正净堆端点仍是 4KB 页粒度净差，不是 allocated/live/free/碎片；**UNCOVERED(151-long-session/后层累积/客机独有>100ms主因)**。本轮没有产品改动、没有性能改善结论；#695 仍 4/4、#713 仍 3/3，本轮 +0，整 Goal 未完成。
+
+## 151 全窗复算：GC 频率与正净堆的关系（+0）
+
+对同一两份151日志按全部 `ALLOC-ATTR` 重算（`9.5 <= win <= 10.5` 且 `frames >= 30`；不做楼层内段筛选），客机 `role=client` 407 窗/471014 帧/207 GC，主机 410 窗/238932 帧/194 GC。客机中位 110.39fps，主机 59.05fps；客机 GC 约 2.72 次/分钟，主机约 2.31 次/分钟。若 GC 仅由每帧固定分配驱动，客机锁60应接近把频率减半，但这里并不是这种简单比例——**证伪“只靠锁60即可把GC次数减半”的强版本**；不由此改产品。
+
+客机全窗正净堆中位 83.7KB/f（GC>0 82.5、GC=0 84.45），主机全窗 123.7KB/f（GC>0 126.15、GC=0 121.4）；正净堆与10秒窗GC计数的 Pearson 分别为 0.4541/0.6122。**OBSERVED(weak-positive-association)**：只是描述性相关，不能推出“GC前必须重新长满整个堆”或“堆越大暂停越长”；两端帧率、角色、窗口与负载不同。完整定义、计数和未覆盖项见[分配窗口轻量结果](issue695-alloc-window-rate-20261109.json)。
+
+**UNCOVERED**：`ALLOC-ATTR` 的4KB页粒度正净差不是实际 allocated bytes；负帧截断、采样时点与分配发生点不同，不能和 `ALLOC-SPIKE` Top20 拼成完整分配/暂停台账。heap dump 与按类字节直方图本轮没有读取或新增，不能据此判定 live/free/碎片占比。**没有证据授权改保存、线程、缓存、GC策略、日志频率或可见内容。**

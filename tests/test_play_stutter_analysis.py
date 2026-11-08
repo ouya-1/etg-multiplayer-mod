@@ -241,6 +241,32 @@ class PlayStutterTests(unittest.TestCase):
         self.assertEqual(result["directions"]["client_lt80_host_ge150"], 1)
         self.assertIn("not a causal pair", result["scope"])
 
+    def test_alloc_window_rate_keeps_gc_and_positive_net_separate(self):
+        rows = [
+            {"win": 10.0, "frames": 100, "gc": 2, "modKB/f": 10, "otherKB/f": 5,
+             "preKB/f": 2, "midKB/f": 1, "tailKB/f": 1, "postUpdKB/f": 1,
+             "renderKB/f": 1, "preRenderKB/f": 1, "inRenderKB/f": 0, "postRenderKB/f": 1},
+            {"win": 10.0, "frames": 200, "gc": 4, "modKB/f": 20, "otherKB/f": 8,
+             "preKB/f": 4, "midKB/f": 2, "tailKB/f": 2, "postUpdKB/f": 2,
+             "renderKB/f": 2, "preRenderKB/f": 1, "inRenderKB/f": 0, "postRenderKB/f": 1},
+            {"win": 10.0, "frames": 300, "gc": 0, "modKB/f": 1, "otherKB/f": 1,
+             "preKB/f": 1, "midKB/f": 1, "tailKB/f": 1, "postUpdKB/f": 1,
+             "renderKB/f": 1, "preRenderKB/f": 1, "inRenderKB/f": 0, "postRenderKB/f": 1},
+            {"win": 112.6, "frames": 1, "gc": 0, "modKB/f": 999},
+            {"win": 10.0, "frames": 5, "gc": 0, "modKB/f": 999},
+        ]
+        summary = ANALYSIS.alloc_window_summary(rows)
+        self.assertEqual(summary["windows"], 5)
+        self.assertEqual(summary["validWindows"], 3)
+        self.assertEqual(summary["excludedWindows"], 2)
+        self.assertEqual(summary["frames"], 600)
+        self.assertEqual(summary["gc0DeltaSum"], 6)
+        self.assertEqual(summary["gcPositiveWindows"], 2)
+        self.assertEqual(summary["gcZeroWindows"], 1)
+        self.assertEqual(summary["gcPerMinute"], 12.0)
+        self.assertIn("not actual allocated bytes", summary["scope"])
+        self.assertIn("causal GC attribution", summary["scope"])
+
 
 if __name__ == "__main__":
     unittest.main()

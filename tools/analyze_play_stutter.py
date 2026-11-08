@@ -12,6 +12,8 @@ from statistics import median
 
 STAMP = re.compile(r"^(\d{2}:\d{2}:\d{2}\.\d{3}) (.*)")
 NUMBER = re.compile(r"(?:^|[ ,])([A-Za-z][\w/]*)=(-?\d+(?:\.\d+)?)")
+ALLOC_FIELDS = ("modKB/f", "otherKB/f", "preKB/f", "midKB/f", "tailKB/f",
+                "postUpdKB/f", "renderKB/f", "preRenderKB/f", "inRenderKB/f", "postRenderKB/f")
 
 
 def numbers(text):
@@ -124,6 +126,48 @@ def heap_wall_relationship(samples):
             "wall_ms": spread([row["wallMs"] for row in zero]),
         },
         "limit": "Top wall samples are selected by the recorder, not a random or complete pause population; correlation is only within gc0-positive selected samples.",
+    }
+
+
+def alloc_window_summary(rows):
+    """Positive net-used windows only; never treat this as actual allocated bytes."""
+    valid = [row for row in rows if 9.5 <= row["win"] <= 10.5 and row["frames"] >= 30]
+    gc_positive = [row for row in valid if row["gc"] > 0]
+    gc_zero = [row for row in valid if row["gc"] == 0]
+    frames = sum(row["frames"] for row in valid)
+    gc_total = sum(row["gc"] for row in valid)
+    rates = [row["frames"] / row["win"] for row in valid]
+    positive_net = [sum(max(0.0, row.get(key, 0.0)) for key in ALLOC_FIELDS) for row in valid]
+    positive_gc = [sum(max(0.0, row.get(key, 0.0)) for key in ALLOC_FIELDS) for row in gc_positive]
+    positive_zero = [sum(max(0.0, row.get(key, 0.0)) for key in ALLOC_FIELDS) for row in gc_zero]
+    correlation = None
+    if len(valid) >= 3:
+        xs = positive_net
+        ys = [row["gc"] for row in valid]
+        mean_x = sum(xs) / len(xs)
+        mean_y = sum(ys) / len(ys)
+        covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+        variance_x = sum((x - mean_x) ** 2 for x in xs)
+        variance_y = sum((y - mean_y) ** 2 for y in ys)
+        if variance_x and variance_y:
+            correlation = round(covariance / (variance_x * variance_y) ** 0.5, 4)
+    return {
+        "windows": len(rows),
+        "validWindows": len(valid),
+        "excludedWindows": len(rows) - len(valid),
+        "validWindowSeconds": round(sum(row["win"] for row in valid), 3),
+        "frames": frames,
+        "gc0DeltaSum": gc_total,
+        "gcPositiveWindows": len(gc_positive),
+        "gcZeroWindows": len(gc_zero),
+        "framesPerSecond": spread(rates),
+        "gcPerMinute": round(gc_total * 60.0 / sum(row["win"] for row in valid), 4) if valid else None,
+        "positiveNetKBPerFrame": spread(positive_net),
+        "gcPositivePositiveNetKBPerFrame": spread(positive_gc),
+        "gcZeroPositiveNetKBPerFrame": spread(positive_zero),
+        "positiveNetVsGcPearson": correlation,
+        "gcCountsByWindow": dict(sorted(Counter(row["gc"] for row in valid).items())),
+        "scope": "Positive net used-heap change at 4KB page granularity; truncated negative frames are separate. It is not actual allocated bytes, live-set size, allocator free space or causal GC attribution. GC is a 10s CollectionCount delta, not a pause measurement.",
     }
 
 
@@ -416,7 +460,8 @@ def summarize(data):
             "positive_net_heap_windows_not_allocation_bytes": {"windows": len(allocations), "frames": int(frames_alloc),
                 "gc0_delta_sum": int(sum(row["gc"] for row in allocations)),
                 "weighted_kib_per_frame": {key: round(sum(row[key] * row["frames"] for row in allocations) / frames_alloc, 4) if frames_alloc else None for key in heap_keys},
-                "gc1": None, "gc2": None, "closed_frame_ledger": False},
+                "gc1": None, "gc2": None, "closed_frame_ledger": False,
+                "allocWindowRateGc": alloc_window_summary(allocations)},
             "sampled_plugin_events": {"count": len(bursts), "plugin_ms": spread([row["plugin"] for row in bursts]),
                 "dominant_phase_counts": Counter(max(row["phase_ms"], key=row["phase_ms"].get) for row in bursts if row["phase_ms"]),
                 "largest": sorted(bursts, key=lambda row: row["plugin"], reverse=True)[:8]},
@@ -445,7 +490,7 @@ def main():
         "累计frames/over100Total做差，不累加重叠ring的over50/over100，不平均p95/p99；全帧分位数缺证保留null。",
         "ring仅保留整个4096帧区间落在计数内段者；这是回顾性同局描述，不是固定3000帧/同帧率/同相机A/B。",
         "PROFILE/ALLOC只保留前一报告边界和当前边界都在内段的完整窗口；PROFILE仍可能缺少max<=22ms的窗口。",
-        "ALLOC-ATTR是各段正净堆差而非实际申请字节，各段截零和时间错位不构成闭合账。",
+        "ALLOC-ATTR是各段正净堆差而非实际申请字节，各段截零和时间错位不构成闭合账；allocWindowRateGc只保留9.5-10.5s且frames>=30的完整窗。",
         "SPIKE用正常报告锚点包围[t-wallMs/1000,t]完整区间；两端各留0.101秒容纳t及锚点最粗0.1秒打印舍入，不是跨端WINDOW配对。跨楼层/前厅边界者不进楼层样本数。",
         "ALLOC-SPIKE的wall/gc0/heapDelta同为Update起点到下个起点；engineMs来自前一引擎帧，不相减。",
         "TICKS全文件分布与完整楼层内段分开；worst名称只标聚合最槽，不给长帧因果。",
