@@ -243,6 +243,17 @@ public sealed partial class RealPlayProbe
     }
 
     // 只在「Boss 已起、但输入仍被覆盖」时按一下，且限次；不刷屏、不无限按。
+    // 飞船扳机的唯一设置点：两端共用，避免客机再次被 role 分支挡掉。
+    // `InjectPilotShipTrigger` 只在 `PilotShipHoldFrames > 0` 时才把
+    // `BraveInput.GetButtonDown(Shoot)` 报成按下，所以这里每帧续一次余额。
+    private void PumpPilotShipTrigger()
+    {
+        PlayerController shipPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (shipPlayer == null) { PilotProbeWhy("no-player"); return; }
+        if (shipPlayer is PlayerSpaceshipController && !shipPlayer.IsInputOverridden && combatActive)
+            PilotShipHoldFrames = 2;
+    }
+
     private float PilotIntroProbeAt;
 
     private void PumpPilotIntroSkip()
@@ -252,7 +263,18 @@ public sealed partial class RealPlayProbe
         // `PilotForceInstantBossFight()` 才置位（:102），tick 阶段它一直是 false，
         // 于是泵从来没跑过（w8: PILOT-PROBE-EXIT not-forced）。
         // tick 里真正该看的是它自己写的 `PilotInstantSeq`（置过 InstantBossFight 就 >0）。
-        if (role != "A") { PilotProbeWhy("role=" + role); return; }
+        //
+        // #619 分叉：客机**不**跳过开场、也不置 `PilotInstantSeq`（那两项归主机，
+        // `PlayerSpaceshipController.HandlePlayerInput:315` 的射击分支只读
+        // `GetButtonDown(Shoot)`，与输入锁无关）。但客机的飞船扳机此前被这一行整段挡掉，
+        // 于是 `PilotShipHoldFrames` 在客机恒为 0、`InjectPilotShipTrigger` 从不生效，
+        // w70 客机侧一颗飞船弹都没打出去。扳机必须两端都给。
+        if (role != "A")
+        {
+            if (PilotInstantSeq > 0) PumpPilotShipTrigger();
+            else PilotProbeWhy("role=" + role);
+            return;
+        }
         if (PilotInstantSeq <= 0) { PilotProbeWhy("instant-not-set"); return; }
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player == null) { PilotProbeWhy("no-player"); return; }
@@ -318,8 +340,7 @@ public sealed partial class RealPlayProbe
             // 飞船路径的扳机由 `InjectPilotShipTrigger` 提供。只在战斗期（输入已交还、
             // boss 已出现）打开，避免影响开场对白与选项 UI。
             // 每帧重新置一个较大的余额，`HandlePlayerInput` 一帧读一次，按住不放即持续开火。
-            if (player is PlayerSpaceshipController && !player.IsInputOverridden && combatActive)
-                PilotShipHoldFrames = 2;
+            PumpPilotShipTrigger();
         }
         if (!player.IsInputOverridden) return;
         if (Time.unscaledTime < PilotSkipAt) return;
