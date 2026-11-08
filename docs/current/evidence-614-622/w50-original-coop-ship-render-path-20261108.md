@@ -335,5 +335,49 @@ if ((GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverride
 夹具截图只覆盖楼层房，拍不到 Past 内。
 按规则不把「读数对」当成「产品验收」，子项 3 保持 2/3。
 
+## w58：用户现场确认红球已消失，但两架同色
+
+用户截图（图 17，2026-11-08 18:59）：两架都是**正常飞船**（红球没了），
+但**颜色相同**。用户要求「颜色要和左上角 1234P 颜色相同」。
+
+原因：此前为了对齐 w50 对照里那架本机飞船，优先取了材质自带的
+`atlas0_palette`（蓝白系），于是 ghost 与本地那架同色。
+原版合作位用的是 `PlayerCoopShip.PaletteTex` = `atlas0_coop_palette`（粉紫系），
+**两张调色板不同正是「异色」的来源**。
+
+改法（`bce4a3d2`）：优先取 prefab 的 `PaletteTex`，没有才退回材质自带的。
+同 commit 撤回了上一版加的首帧扇区偏移（它把 ghost 挪到不该在的位置）。
+
+w58 读数（客机，同一具 ghost）：
+
+```
+SHIP-PAL  fromMat=atlas0_palette fromPrefab=atlas0_coop_palette
+          stored=atlas0_coop_palette prop=1 shader=Brave/PlayerPalettized
+SHIP-POKE pal=atlas0_coop_palette wrote=1 readback=atlas0_coop_palette
+          smId=-119118 shader=Brave/PlayerPalettized hasPalProp=1
+```
+
+整窗统计：`coop=16  plain=0  wrote0=0` —— 全程使用异色调色板、零失败。
+
+## 位置：读数一致，未发现同步缺陷
+
+同一窗口两端读到的 ghost 坐标：
+
+| 端 | 读数 |
+|---|---|
+| 客机看到主机 | `[s0 char=0 (56.0, 31.0, 31.5)` |
+| 主机看到客机 | `[s1 char=0 (56.0, 31.0, 31.5)` |
+
+两端一致。截图上看起来「不同步」更可能是**相机跟随对象不同**
+（主机跟 P1、客机跟 P2），同一世界坐标落在屏幕不同位置，属正常行为。
+用户若指的是别的现象（卡住不动/瞬移），需按其描述另行取证。
+
+## 仍未做：与左上角 P1–P4 玩家色对应
+
+`atlas0_pmap` 是索引图，`_PaletteTex` 是**整张颜色表**——
+换表只能改变整艘船的色系，没法把某一架单独染成 P1 青色。
+要做到与 P1–P4 一一对应，需要**按槽位生成一张以玩家色为主色的调色板纹理**，
+这是新增功能，不是修缺陷。
+
 
 
