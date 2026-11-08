@@ -1057,24 +1057,27 @@ namespace EtgMultiplayer
             // 303 张里的任意一张：UV 相同、像素无关 → 巨型激光画成重复菱形，
             // 而主机是连续渐变（用户截图 2026-11-08 第四组）。
             // 现在主机改传 collection 名，这里按名找回同一个 collection 的那张图集。
+            // 找不到就打 `PAST-SCENE texture unavailable: <collection 名>`——
+            // 客机 Past 场景里 boss 由 `PilotPastController.TriggerBoss` 带入，
+            // 它的 collection 是否已在内存由那一窗口的日志直接回答。
+            tk2dSpriteCollectionData found = null;
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+                if (candidate != null && candidate.spriteCollectionName == name) { found = candidate; break; }
+            // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
+            // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
+            // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
+            // 公开入口，必须走它而不是直接读字段。
+            tk2dSpriteCollectionData collection = found != null ? found.inst : null;
+            if (collection != null)
             {
-                if (candidate == null || candidate.spriteCollectionName != name) continue;
-                // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
-                // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
-                // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
-                // 公开入口，必须走它而不是直接读字段。
-                tk2dSpriteCollectionData collection = candidate.inst;
-                if (collection == null || collection.textures == null || collection.textures.Length == 0) continue;
                 // 主机渲染用的是 `materialInsts[materialId].mainTexture`；单图集 collection
-                // 下它与 `textures[0]` 是同一张。
+                // 下它就是 `textures[0]` 同一张。
                 Material template = collection.materialInsts != null && collection.materialInsts.Length > 0
                     ? collection.materialInsts[0] : null;
-                Texture found = template != null && template.mainTexture != null
-                    ? template.mainTexture : collection.textures[0];
-                if (found == null) continue;
-                pastSceneTextures[name] = found;
-                return found;
+                Texture atlas = template != null && template.mainTexture != null
+                    ? template.mainTexture
+                    : collection.textures != null && collection.textures.Length > 0 ? collection.textures[0] : null;
+                if (atlas != null) { pastSceneTextures[name] = atlas; return atlas; }
             }
             BraveResources.Load("Clockhair");
             BraveResources.Load("Global VFX/shatter_mask");
