@@ -81,9 +81,18 @@ public sealed partial class RealPlayProbe
     // 所以落点必须由驱动按 RoomIdentifier 指定：Agunim 在 ROOM_A。
     private Vector2? BulletArenaEntryPoint()
     {
-        BulletPastRoomController roomA = BulletFindRoom(BulletPastRoomController.BulletRoomCategory.ROOM_A);
-        if (roomA == null) return null;
-        Vector3 position = roomA.transform.position;
+        // w17 实测（决定性读数）：
+        //   player=(87.8, 12.6) current=Bullet_End_Room_01@87,12 target=Bullet_End_Room_03@50,12
+        // 即「落到 ROOM_A」这个判据本身就是错的：主流程随后的
+        // `Past native room membership after warp` 要求 `player.CurrentRoom == BossFixtureRoom`，
+        // 而 `BossFixtureRoom = BossFixturePastBoss.ParentRoom`（`RealPlayBossPastFixture.cs:480`）
+        // ＝ boss 所在的 ROOM_D（本例 Bullet_End_Room_03 @ 50,12），不是 ROOM_A。
+        // 所以落点必须取 boss 的房间；ROOM_A 只会让玩家落在隔壁、判定必败。
+        if (BossFixtureRoom != null) return BossFixtureRoom.area.UnitCenter;
+        // boss 尚未出现时退回 ROOM_D 的 transform（四房串联里最后那间）。
+        BulletPastRoomController roomD = BulletFindRoom(BulletPastRoomController.BulletRoomCategory.ROOM_D);
+        if (roomD == null) return null;
+        Vector3 position = roomD.transform.position;
         return new Vector2(position.x, position.y);
     }
 
