@@ -23,6 +23,40 @@
 
 **所以「死亡演出」这一半在双端都没有观测到**，不是客机独有。
 
+## 更强的一条读数：**从头到尾就没变过**
+
+w33 客机三条心跳（首、中、末）：
+
+```
+[首] PILOT-OBSERVE heartbeat death=0 gone=0 clips=[]          freeze=0 credits=1 settlement=0
+[中] PILOT-OBSERVE heartbeat death=0 gone=0 clips=[]          freeze=0 credits=1 settlement=0
+[末] PILOT-OBSERVE heartbeat death=0 gone=0 clips=[]          freeze=0 credits=1 settlement=0
+```
+
+主机三条：
+
+```
+[首] PILOT-OBSERVE heartbeat death=0 gone=0 clips=[core_idle] freeze=0 credits=1 settlement=0
+[中] ...（同上）
+[末] ...（同上）
+```
+
+**两端从第一条心跳起就已经是 `credits=1`。** 观察器启动时结局早已发生，
+所以它**从未观测到死亡演出的任何一个阶段**。这不是「演出了但没采到」，
+是**观察窗口根本没覆盖那一段**。
+
+## 截图时机的旁证
+
+w33 两端 `screenshots/death.png`：
+
+| 端 | 时刻 | 大小 | 内容 |
+|---|---|---|---|
+| 主机 | 12:47 | 477 KB | **战斗中**的巨舰与弹幕 |
+| 客机 | 12:54 | 46 KB | **结算页**「地牢已破」 |
+
+两者相差 7 分钟，内容完全不同。说明两端的 `death` 相位截图触发点
+各自落在流程的不同位置——**主机拍在战斗里，客机拍在结算后**。
+
 ## 为什么是 0
 
 `credits=1` 说明时间隧道结局过场**已经开始**。而 `PilotPastController.HandleBossKilled`
