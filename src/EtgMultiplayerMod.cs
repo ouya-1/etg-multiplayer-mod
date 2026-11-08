@@ -5301,7 +5301,8 @@ namespace EtgMultiplayer
                             if (wantShip) ghostShips.Add(kv.Key); else ghostShips.Remove(kv.Key);
                             LogBoth("Ghost online for " + kv.Key + " (slot " + p.assignedSlot +
                                     ", character " + p.charIdentity + (wantShip ? ", ship" : "") + ")"
-                                    + GhostShape(go));
+                                    + GhostShape(go)
+                                    + (wantShip ? ShipCompare(go.GetComponentInChildren<tk2dBaseSprite>(true)) : ""));
                         }
                     }
                     if (go != null)
@@ -5462,6 +5463,52 @@ namespace EtgMultiplayer
             return sb.Append("}").ToString();
         }
 
+        // #619 诊断：把「原版自己渲染的飞船」与「ghost 飞船」并排打出来。
+        // 原版本机玩家在 Pilot Past 里用的是 `PlayerRogueShip` + `PlayerSpaceshipController`，
+        // 它渲染正确；拿它当基准才能知道 ghost 差在哪一字段，而不是继续猜。
+        private static string ShipCompare(tk2dBaseSprite ghost)
+        {
+            StringBuilder sb = new StringBuilder(" shipcmp{ghost=");
+            DescribeShipSprite(sb, ghost);
+            sb.Append(" | native=");
+            try
+            {
+                PlayerController[] all = GameManager.Instance != null ? GameManager.Instance.AllPlayers : null;
+                tk2dBaseSprite found = null;
+                if (all != null)
+                    for (int i = 0; i < all.Length; i++)
+                        if (all[i] is PlayerSpaceshipController && all[i].sprite != null) { found = all[i].sprite; break; }
+                DescribeShipSprite(sb, found);
+            }
+            catch (Exception e) { sb.Append("err:").Append(e.Message); }
+            return sb.Append("}").ToString();
+        }
+
+        private static void DescribeShipSprite(StringBuilder sb, tk2dBaseSprite s)
+        {
+            if (s == null) { sb.Append("-"); return; }
+            sb.Append("id=").Append(s.spriteId);
+            sb.Append(",mode=").Append((int)s.OverrideMaterialMode);
+            Renderer r = s.renderer;
+            if (r == null) { sb.Append(",noRenderer"); return; }
+            Material im = r.sharedMaterial;
+            sb.Append(",mat=").Append(im != null ? im.name : "-");
+            sb.Append(",matId=").Append(im != null ? im.GetInstanceID() : 0);
+            if (im != null)
+            {
+                Texture main = im.HasProperty("_MainTex") ? im.GetTexture("_MainTex") : null;
+                Texture pal = im.HasProperty("_PaletteTex") ? im.GetTexture("_PaletteTex") : null;
+                sb.Append(",main=").Append(main != null ? main.name : "-");
+                sb.Append(",pal=").Append(pal != null ? pal.name : "-");
+                sb.Append(",shader=").Append(im.shader != null ? im.shader.name : "-");
+                if (im.HasProperty("_OverrideColor")) { Color c = im.GetColor("_OverrideColor"); sb.Append(",ov=").Append(c.r.ToString("F2")).Append("/").Append(c.g.ToString("F2")).Append("/").Append(c.b.ToString("F2")).Append("/").Append(c.a.ToString("F2")); }
+                if (im.HasProperty("_FlatColor")) { Color c = im.GetColor("_FlatColor"); sb.Append(",flat=").Append(c.r.ToString("F2")).Append("/").Append(c.g.ToString("F2")).Append("/").Append(c.b.ToString("F2")).Append("/").Append(c.a.ToString("F2")); }
+                if (im.HasProperty("_Perpendicular")) sb.Append(",perp=").Append(im.GetFloat("_Perpendicular"));
+            }
+            sb.Append(",en=").Append(r.enabled ? 1 : 0);
+            sb.Append(",sort=").Append(r.sortingOrder);
+        }
+
         private GameObject MakeGhost(Peer p)
         {
             try
@@ -5572,13 +5619,26 @@ namespace EtgMultiplayer
                     // 画面上就是用户截图里那颗红球（2026-11-08）。
                     tk2dSprite shipSprite = body != null ? body.GetComponent<tk2dSprite>() : null;
                     if (shipSprite == null) shipSprite = go.GetComponentInChildren<tk2dSprite>(true);
-                    if (ship != null && shipSprite != null && shipSprite.renderer != null)
+                    if (shipSprite != null && shipSprite.renderer != null)
                     {
-                        if (ship.PaletteTex != null)
-                        {
-                            shipSprite.usesOverrideMaterial = true;
-                            shipSprite.renderer.material.SetTexture("_PaletteTex", ship.PaletteTex);
-                        }
+                        // `PlayerController.Start()` 对**所有**玩家（含飞船）无条件做这两步
+                        // （`decompiled/PlayerController.cs:1387-1388`）：
+                        //   sprite.usesOverrideMaterial = true;
+                        //   renderer.material.SetFloat("_Perpendicular", ...GetFloat(...));
+                        // 组件被剔掉后 Start() 不会跑，这里补上——顺序也照原版：
+                        // 先开 override，再写材质属性。`renderer.material` 第一次访问
+                        // 才会创建实例；如果先调 `IsPerpendicular` 的 setter（它会 ForceBuild
+                        // → UpdateMaterial），走到的还是共享材质那条分支。
+                        shipSprite.usesOverrideMaterial = true;
+                        Material shipMat = shipSprite.renderer.material;
+                        if (shipMat.HasProperty("_Perpendicular"))
+                            shipMat.SetFloat("_Perpendicular", shipMat.GetFloat("_Perpendicular"));
+                        // 原版只在 `PaletteTex != null` 时才写调色板
+                        // （`decompiled/PlayerSpaceshipController.cs:33-37`）。
+                        // `PlayerCoopShip` 的该字段指向 `atlas0_coop_palette`（`异色`），
+                        // 材质自带的是 `atlas0_palette`；两者布局相同、颜色不同。
+                        if (ship != null && ship.PaletteTex != null)
+                            shipMat.SetTexture("_PaletteTex", ship.PaletteTex);
                         // `PlayerSpaceshipController.Start()` 还会把 sprite 抬到离地 3，
                         // 再按高度重算 z 深度（`decompiled/PlayerSpaceshipController.cs:38-41`）:
                         //   ToggleHandRenderers(false); IsPerpendicular = false;
