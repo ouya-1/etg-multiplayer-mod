@@ -475,3 +475,11 @@ load两端invalid0/Bossalive1/AI1:0，raw presence/living/inRoom恒1、gone/inac
 31native分析/14ABI-callback/26frame分析、22参数25静态/precompiled9通过；指定Probe PlanOnly/142源19refs0错160既有警告、scratch DELETED；旧r81两端完整native结果精确不变。独立静态无实缺陷，native C/ABI/callback不变，不添guard。已先登记唯一`build/issue695-secondfloor-longgc-20261108-r84-84ae775d`：同seed892748982/自然第二层Boss/Product/native相机/960×540/Pilot/UDP/60fps/vSync0，30120剔120保30000十块各端独立，无same-tick/WINDOW/N/T不适用。只LateOnly/base buffer/native0..5开，其余重臂关，初health100一次、不补血/不开火；只追>100/>150的collector五段/容量变化，不预设166ms或归因堆策略。
 
 等他票16436/34620同handles255秒自然终结后，调用前第二次即时检查又见新他票32536/24008（parent35096）；r84 runner未调用/目录不存在，不当原生失败，继续等待自然窗口，不读/控制其日志进程。当前进度：已勾3/4（本轮+0），M4/Goal未完成，产品未改，PR开放。
+
+## r84长窗到房前失败，转换调查方向
+
+等32536/24008同handles105秒自然终结、即时无EtG/mutex1ms后起已登记r84，自有`a6a6908c`/main`2a1e923e`、Product155/r83Probe/r72native不变。两端正常首层BulletKing/电梯到第二层，拟进入BeholsterRoom_AG&D_03；A334.54s在Gungeon_AG&D_Room_020 walk超时，B被本run终结时close缺失，result **FAIL(PROBE_FAILED A/CAPTURE_PROFILE_RECEIPT_INVALID B)**。没有30120/30000采样，pair receipt/load不存在，两端sample/flush0。A frame表19484行/正常close，B18817/heartbeat只是到房前输出；bufferedRequested=true而未Begin的内部pairFrameBuffered=false不是缓冲臂结果。A native空头表/计数0因为未调用Begin，B无native文件，不是零GC或量具零成本。
+
+owned32000/36676与四GAME/CAPTURE均disposed/failures空。actual source及原native来源、owned productlogs、路径/终结/失败最小证据已保；核绝对run/祖先/树无重解析/no消费者/依赖后，仅新run执行复制清理CreateProcess前策略拒绝，未执行/未重试或换工具。独立raw核准失败/无pair/到层/终结，mode combat=false不当无正常战斗，空native不当全进程未GC。旧r80导航失败/r81短窗成功/r78重复长帧原样保留；不重启r84、不换seed继续碰运气或修无关导航。
+
+下一步转到已经能自然抵达的场景中，按现有逐实体源时刻/到达/表现钟判断复制体是否在**本地无长帧时**受源样本空档影响，或用当前有效长窗的主机/客机实际日志定位其它申请来源；不把r84未捕峰值替解释完成。主机GC→客机样本空档仍仅静态可达，需新的实际证据，禁止累计Frozen或两端GC次数相加当因果。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，产品与正式151未改，PR698开放。
