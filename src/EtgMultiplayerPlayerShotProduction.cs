@@ -200,13 +200,13 @@ namespace EtgMultiplayer
 
         // #619：客机在 Past 场景里 0x77 上行一条都没有（w63：A send=8 / B recv=8，B send=0 / A recv=0），
         // 而同一端 `Damage credit ... mySlot=1` 记了 554 次 —— 伤害生效、弹丸不呈现。
-        // 这一组**有界一次性**读数把「卡在哪个早退点」变成可判定的：
-        // 每个原因只打第一次，不进热路径循环、不改任何分支。
-        private bool beginCaptureDiagDone;
+        // 这一组**按原因各一条**的读数把「卡在哪个早退点」变成可判定的：
+        // 首版用单个布尔，被第一发敌人弹（`world-tracked`，本来就应该走 0x30/0x31）占掉了名额
+        // （w67 实测），玩家弹的拒绝原因一条都没打出来。改成按原因去重。
+        private readonly HashSet<string> beginCaptureDiagReasons = new HashSet<string>();
         private void LogBeginCaptureReject(string reason, Projectile projectile)
         {
-            if (!IsClient || beginCaptureDiagDone) return;
-            beginCaptureDiagDone = true;
+            if (!IsClient || !beginCaptureDiagReasons.Add(reason)) return;
             LogBoth("SHOT-CAPTURE-REJECT reason=" + reason
                 + " owner=" + (projectile == null || projectile.Owner == null ? "-" : projectile.Owner.GetType().Name)
                 + " vitals=" + (LocalVitalsReady() ? 1 : 0)

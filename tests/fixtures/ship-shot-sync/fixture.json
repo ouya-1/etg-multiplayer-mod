@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "testId": "ship-shot-sync",
+  "issue": 619,
+  "bossType": "BossFinalRogue",
+  "bossGuid": "b98b10fca77d469e80fb45f3c5badec5",
+  "targetFloor": 0,
+  "routeKind": "past-scene",
+  "scene": "fs_pilot",
+  "seed": 892748981,
+  "seedScope": "fixed run input only; this window never reaches combat, it only measures the 0x77 uplink",
+  "expectedRoom": {
+    "name": "fs_pilot",
+    "guid": null
+  },
+  "observationSeconds": 40,
+  "mode": "native-past-scene-boss-room",
+  "fixtureHealthMaximum": 100,
+  "damageEnabled": false,
+  "collisionEnabled": true,
+  "driverFiles": [
+    "tests/fixtures/ship-shot-sync/RealPlayShipShotSync.cs"
+  ],
+  "route": {
+    "schema": 1,
+    "id": "ship-shot-sync",
+    "kind": "past-scene",
+    "scene": "fs_pilot",
+    "seedBaseline": "not-applicable",
+    "steps": [
+      {
+        "index": 0,
+        "kind": "past-scene",
+        "expect": {
+          "scene": "fs_pilot",
+          "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
+        },
+        "allowRoomClears": false
+      },
+      {
+        "index": 1,
+        "kind": "boss-door",
+        "expect": {
+          "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
+        },
+        "allowRoomClears": false
+      }
+    ],
+    "bossDoorStep": 1,
+    "gatherRequired": true,
+    "budgetSeconds": 300,
+    "saveAdvance": false,
+    "multiActor": false
+  }
+}
