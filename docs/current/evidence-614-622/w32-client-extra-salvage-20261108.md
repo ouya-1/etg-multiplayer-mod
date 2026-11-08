@@ -1,4 +1,6 @@
-# w32 第二处差异：客机多出 `Salvage` 残骸方块（未归因就定案）
+# w32 第二处差异：客机多出 `Salvage` 残骸方块（**归因未证实**）
+
+> **状态：现象已观察，归因未证实。** 见文末「归因为什么没站住」。
 
 ## 现象
 
@@ -56,7 +58,40 @@ w32 combat 截图（同一时刻两端）：
 
 所以这是 **WINDOW(Δt≈1.5s)** 配对，且该跨度内属性确实不会变。
 
-## 与激光缺失的关系
+## 归因为什么没站住
+
+上面那套「本地原件没被关 + 远端复制品被隐藏」的推理有一个未验证的前提：
+**`Salvage` 的 renderer 真的在客机的 `localPastSceneSources` 里。**
+
+w33 实测客机 `PAST-QUAD-DIAG local=1 disabled=0 tracked=17`，
+而主机同期 `sources=26`。**客机只登记了 17 个本地条目，主机有 26 个 source。**
+两边的登记集合本来就不一样，不能假定 `Salvage` 在客机的表里。
+
+而且 `RegisterPastSceneObject` 有一个过滤条件
+（`src/EtgMultiplayerPastScene.cs:329`）：
+
+```csharp
+if (renderer == null || renderer.GetComponent<ParticleSystem>() == null
+    && renderer.GetComponent<MeshFilter>() == null) continue;
+```
+
+只收带 `ParticleSystem` 或 `MeshFilter` 的 renderer。`Salvage` 是 MeshRenderer，
+理论上该被收进来——但**没有读数证明它确实进了表**。
+
+## 目前能确认的与不能确认的
+
+| 结论 | 状态 |
+|---|---|
+| 客机 combat 截图里左右各有一块深色舱体，主机同一时刻没有 | **已观察**（w32、w33 两窗复现） |
+| 那两块是 bundle 里的 `Salvage`/`Salvage (1..5)` | **推断**（外形、位置、数量吻合，未直接验证） |
+| 主机用 `ToggleFriendAndJunk(false)` 关掉了它们 | **已确认**（静态调用图 + 两处仅有的调用点） |
+| 客机因为跳过 `Start` 协程所以没关 | **推断，未证实**（需要读客机 `localPastSceneSources` 里有没有 `Salvage`） |
+| 客机远端复制品被隐藏 | **推断**（`frame.Visible` 来自主机的 `renderer.enabled=false`） |
+
+**真正的缺口是：没有一条按名字列出客机 `localPastSceneSources` 内容的读数。**
+现有的 `PAST-QUAD-DIAG` 只数了含 `/Quad` 的条目和总数。
+
+## 与激光那条的关系
 
 **两条独立缺陷，同一个根因家族**：客机跳过原生 `Start` 协程后，
 协程里**除渲染状态之外**的副作用没人补。这条是可见性不同步
