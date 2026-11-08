@@ -205,12 +205,23 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ObserveBulletPresentation(RoomHandler room)
     {
-        float untilForBoss = Time.realtimeSinceStartup + 420f;
-        while (BulletAgunim == null && BulletGunon == null
-               && Time.realtimeSinceStartup < untilForBoss && BossFixtureProblem == null)
+        // 客机不等「boss 出现」：它要确认的是**副本已经按主机死亡流退役**，而 observer 循环
+        // 拿到的第一个时间片往往已经在 post-kill hold 之后（w29 实测 armed 于 27 秒、
+        // 第一次心跳在 457 秒——那 430 秒全花在等一个永远不会再出现的副本上）。
+        // 主机才需要等 boss 出场。
+        if (role == "A")
+        {
+            float untilForBoss = Time.realtimeSinceStartup + 420f;
+            while (BulletAgunim == null && BulletGunon == null
+                   && Time.realtimeSinceStartup < untilForBoss && BossFixtureProblem == null)
+            {
+                BulletFindBosses();
+                yield return null;
+            }
+        }
+        else
         {
             BulletFindBosses();
-            yield return null;
         }
         BossFixtureLogBoth("BULLET-OBSERVE agunim=" + (BulletAgunim == null ? "-" : BulletAgunim.name)
             + " gunon=" + (BulletGunon == null ? "-" : BulletGunon.name) + " role=" + role);

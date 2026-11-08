@@ -179,12 +179,22 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator ObserveMarinePresentation(RoomHandler room)
     {
-        float untilForBoss = Time.realtimeSinceStartup + 420f;
-        while (MarineBoss == null
-               && Time.realtimeSinceStartup < untilForBoss && BossFixtureProblem == null)
+        // 客机不等 boss 出现：它要确认的是副本已按主机死亡流退役，而 observer 循环拿到的
+        // 第一个时间片往往已在 post-kill hold 之后（#622 的 w29 实测：armed 27 秒、
+        // 第一次心跳 457 秒，那 430 秒全花在等一个不会再出现的副本上）。
+        if (role == "A")
+        {
+            float untilForBoss = Time.realtimeSinceStartup + 420f;
+            while (MarineBoss == null
+                   && Time.realtimeSinceStartup < untilForBoss && BossFixtureProblem == null)
+            {
+                MarineFindBoss();
+                yield return null;
+            }
+        }
+        else
         {
             MarineFindBoss();
-            yield return null;
         }
         BossFixtureLogBoth("MARINE-OBSERVE boss=" + (MarineBoss == null ? "-" : MarineBoss.name)
             + " role=" + role);
