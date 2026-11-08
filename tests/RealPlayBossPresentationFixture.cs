@@ -1532,6 +1532,13 @@ public sealed partial class RealPlayProbe
         combatActive = true;
         combatLastPosition = player.CenterPosition;
         combatHolding = false;
+        // #622：`combatShots`/`combatHits` 的采样器 `ObserveCombatPlayerShot` 只在
+        // `RealPlayCombat` 的启动协程里订阅（`tests/RealPlayCombat.cs:2434`），
+        // 而 `BossFixtureKillBoss` 不走那条协程 —— w19 的 `COMBAT fixture health` 是 0 条
+        // 即此。于是主机侧 `shots=0 hits=0` 一直是**采样缺失**，不是没开火
+        // （同一窗口 `ammo` 从 80 掉到 59）。这里补订阅，与解除订阅一起成对出现。
+        player.PostProcessProjectile -= ObserveCombatPlayerShot;
+        player.PostProcessProjectile += ObserveCombatPlayerShot;
         Vector2 roomCenter = BossFixtureRoom.area.UnitCenter;
         float orbitDirection = role == "A" ? 1f : -1f;
         player.forceAimPoint = boss.CenterPosition;
@@ -1587,17 +1594,6 @@ public sealed partial class RealPlayProbe
             // 这里在仍未起振时再补一次脉冲（不是每帧重发，仍由枪自己的冷却限速）。
             if (activeGun != null && !player.IsInputOverridden && !BossPresentationFixtureObservationMode)
             {
-                // #622：`combatActive` 此前只在客机分支（`BossFixtureObserveClientFight`）里置 true，
-                // 主机这条路径从头到尾没设过，于是 `ObserveCombatPlayerShot` 的第一行
-                // `if (!combatActive || shot == null) return;`（`RealPlayCombat.cs:269`）
-                // 让主机**从不记录任何一发弹丸** —— w18 读数 `shots=0 hits=0 liveShots=0`
-                // 而 `ammo` 从 80 掉到 0，就是这个采样缺失，不是「没开火」。
-                if (!combatActive)
-                {
-                    combatActive = true;
-                    combatLastPosition = player.CenterPosition;
-                    BossFixtureLogBoth("combat motion armed gun=" + BossFixtureGunId + " role=" + role);
-                }
                 if (!combatHolding || !BossFixtureShouldContinueFiring(player))
                 {
                     CombatTrigger(false);
