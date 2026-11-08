@@ -404,6 +404,56 @@ ghost 没有该组件，而此前写死播 `idle_e`，所以**永远不开火**�
 改用 `presClip` 索引（`9f500c00`）：两端飞船库是同一个
 `Pilot_Ship_Animation`（shared_auto_002 的 `8280630779479504734`），
 主机发的索引在客机指的是同一条 clip，`idle_`/`fire_` 的切换自然同步。
+w61 读数：`firing=1 lib=Pilot_Ship_Animation clip=fire_s frame=2 id=8`。
+
+## 飞机飞到屏幕顶部：`PlayerRotatePoint` 被删掉了
+
+用户图 22：「飞机还是飞到顶部去攻击了」。
+
+w61 量到的偏移（主机端）：
+
+| 读数 | 值 |
+|---|---|
+| `A local`（主机自己） | `(59.8, 53.3)` |
+| `A sees B`（主机看到的客机 ghost） | `(50~54, 56~60)` |
+
+y 差 3~7 个单位，在 960×540 窗口里就是几百像素——正是「飞到顶部」的距离。
+
+根因：早前为「只保留机身」把 `PlayerSprite` 从 `PlayerRotatePoint`
+提到根下，并写死 `localPosition = (0,0,0.5)`。
+`PlayerCoopShip` 的原层级是
+
+```
+root
+└── PlayerRotatePoint  localPos (1.06, 1.19, 0)
+    └── PlayerSprite   localPos (-1.06, -1.19, 0.5)
+```
+
+两者相抵归零，而且 `PlayerRotatePoint` 还承载
+`PlayerSpaceshipController.Update()` 写的朝向旋转
+（`decompiled/PlayerSpaceshipController.cs:59`：
+`sprite.transform.parent.rotation = Quaternion.Euler(0,0,-90+value)`）。
+把 sprite 提走就把这层补偿一起丢了。
+
+修法（`b454bb4d`）：**保持原层级**，只裁兄弟节点——
+裁剪循环里保留 `body.parent`。
+
+w62 验证（同一时刻三处读数）：
+
+```
+A local     = (55.5, 29.1)
+A sees B    = (56.0, 31.0, 31.5)
+B local     = (56.0, 31.0)
+```
+
+`A sees B` 与 `B local` **完全一致**，偏移消失。
+
+## 各角色飞机错开生成
+
+用户提过「各个角色的飞机，应该错开生成」。早前加的首帧扇区偏移
+（`90°-60°*slot`、半径 2.5/1.5）在 `lastPos == Vector3.zero` 时生效，
+实测反而让飞机停在不该在的位置，已撤回。
+位置补偿修正后 ghost 本来就落在正确位置，不需要额外偏移。
 
 
 
