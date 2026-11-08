@@ -5832,6 +5832,9 @@ namespace EtgMultiplayer
                                 + " readback=" + (sm != null && sm.HasProperty("_PaletteTex") && sm.GetTexture("_PaletteTex") != null
                                     ? sm.GetTexture("_PaletteTex").name : "-")
                                 + " smId=" + (sm != null ? sm.GetInstanceID() : 0)
+                                + " shader=" + (sm != null && sm.shader != null ? sm.shader.name : "-")
+                                + " hasPalProp=" + (sm != null && sm.HasProperty("_PaletteTex") ? 1 : 0)
+                                + " hasMainProp=" + (sm != null && sm.HasProperty("_MainTex") ? 1 : 0)
                                 + " sharedIsSame=" + (sm != null && shipSpr.renderer != null && shipSpr.renderer.sharedMaterial == sm ? 1 : 0));
                         }
                         shipSpr.FlipX = p.presFlip;
@@ -6035,6 +6038,8 @@ namespace EtgMultiplayer
             ghosts.Clear();
             ghostIdentity.Clear();
             ghostShips.Clear();
+            if (shipPalettes.Count > 0)
+                LogBoth("SHIP-CLEAR slots=" + shipPalettes.Count + " pastScene=" + (pastSceneActive ? 1 : 0));
             shipPalettes.Clear();
             ghostBodies.Clear();
             ghostCostumes.Clear();
