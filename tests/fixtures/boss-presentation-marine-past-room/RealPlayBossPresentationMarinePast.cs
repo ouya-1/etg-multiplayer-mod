@@ -321,7 +321,9 @@ public sealed partial class RealPlayProbe
         // `PastLabMarineController` 驱动。而 `freeze`/`credits`/`settlement` 是**本端自己的**
         // 状态，客机同样会发生（#622 的 w33 实测客机日志里就有
         // `Normal victory entered custom multiplayer settlement` 与 `settlement visible`）。
-        // 所以这一段只能在主机采样；下面那几个量两端都要采。
+        // 客机侧先探一次控制器实况：m1/m2 两窗的客机读数全空，但还分不清是
+        // 「客机没有这个控制器」还是「有控制器但字段为空」。
+        MarineProbeController(role);
         PastLabMarineController controller = role == "A" ? MarineFindController() : null;
         if (controller != null)
         {
@@ -367,25 +369,31 @@ public sealed partial class RealPlayProbe
     private PastLabMarineController MarineFindController()
     {
         PastLabMarineController[] all = UnityEngine.Object.FindObjectsOfType<PastLabMarineController>();
-        if (all.Length != MarineControllersSeen)
-        {
-            // 客机的场景对象读数全空（m1 实测 clips=[] portal=0 actorsMax=0 victoryTalk=0），
-            // 但要先分清是「客机没有这个控制器」还是「有控制器但字段为空」。
-            MarineControllersSeen = all.Length;
-            BossFixtureLogBoth("MARINE-CONTROLLER role=" + role + " found=" + all.Length
-                + (all.Length > 0 && all[0] != null
-                    ? " name=" + all[0].gameObject.name
-                      + " portal=" + (all[0].TerrorPortal != null ? 1 : 0)
-                      + " actors=" + ((all[0].LeftRedMarine != null ? 1 : 0)
-                        + (all[0].LeftGreenMarine != null ? 1 : 0)
-                        + (all[0].RightRedMarine != null ? 1 : 0)
-                        + (all[0].RightGreenMarine != null ? 1 : 0))
-                      + " victoryTalk=" + (all[0].VictoryTalkDoer != null ? 1 : 0)
-                    : ""));
-        }
         for (int i = 0; i < all.Length; i++)
             if (all[i] != null) return all[i];
         return null;
+    }
+
+    // 一次性诊断：记录本端到底找得到几个 `PastLabMarineController`、字段是否齐。
+    // m1/m2 两窗客机的场景对象读数全空（clips=[] portal=0 actorsMax=0 victoryTalk=0），
+    // 但分不清是「客机没有这个控制器」还是「有控制器但字段为空」。
+    private void MarineProbeController(string who)
+    {
+        if (MarineControllersSeen >= 0) return;
+        PastLabMarineController[] all = UnityEngine.Object.FindObjectsOfType<PastLabMarineController>();
+        MarineControllersSeen = all.Length;
+        string detail = "";
+        if (all.Length > 0 && all[0] != null)
+            detail = " name=" + all[0].gameObject.name
+                + " active=" + (all[0].gameObject.activeInHierarchy ? 1 : 0)
+                + " portal=" + (all[0].TerrorPortal != null ? 1 : 0)
+                + " portalActive=" + (all[0].TerrorPortal != null && all[0].TerrorPortal.gameObject.activeInHierarchy ? 1 : 0)
+                + " actors=" + ((all[0].LeftRedMarine != null ? 1 : 0)
+                    + (all[0].LeftGreenMarine != null ? 1 : 0)
+                    + (all[0].RightRedMarine != null ? 1 : 0)
+                    + (all[0].RightGreenMarine != null ? 1 : 0))
+                + " victoryTalk=" + (all[0].VictoryTalkDoer != null ? 1 : 0);
+        BossFixtureLogBoth("MARINE-CONTROLLER role=" + who + " found=" + all.Length + detail);
     }
 
     private int MarineControllersSeen = -1;
