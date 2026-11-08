@@ -316,8 +316,13 @@ namespace EtgMultiplayer
             if (root == null) return Source + "=dead";
             int slots = 0, missing = 0;
             foreach (Material material in materials) { slots++; if (material == null) missing++; }
-            // w33 实测：客机的 laser view 与主机逐项相同（on/v/m/g 全一致），画面上却没有。
-            // 数据全对、只剩渲染顺序与层，所以把这三项也一并读出来。
+            // w34：几何/可见性/材质槽/位置/layer/sorting 全部与主机逐项相同，画面仍然是空的。
+            // 材质属性是最后一块没读过的：`BasicBeamController.ChangeTintColorShader`
+            // （`decompiled/BasicBeamController.cs:2229-2246`）读写 `_EmissivePower` /
+            // `_EmissiveColorPower`，而 `PastSceneCapture` 的属性名单里**没有这两个**。
+            // 这里把 shader 名与几个关键属性的实际值一起读出来。
+            Material first = materials.Length > 0 ? materials[0] : null;
+            string shader = first != null && first.shader != null ? first.shader.name : "-";
             Vector3 position = root.transform.position;
             return Source + "=on:" + (renderer != null && renderer.enabled ? 1 : 0)
                 + ":v" + (renderer != null && renderer.enabled && root.activeInHierarchy ? 1 : 0)
@@ -326,6 +331,13 @@ namespace EtgMultiplayer
                     ? mesh.vertices.Length + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0")
                 + ":L" + root.layer + ":" + (renderer != null ? renderer.sortingLayerID : 0)
                 + ":" + (renderer != null ? renderer.sortingOrder : 0)
+                + ":s{" + shader + "}"
+                + ":e" + (first != null && first.HasProperty("_EmissivePower") ? first.GetFloat("_EmissivePower").ToString("F1") : "n/a")
+                + ":c" + (first != null && first.HasProperty("_Color")
+                    ? first.GetVector("_Color").w.ToString("F2") : "n/a")
+                + ":o" + (first != null && first.HasProperty("_OverrideColor")
+                    ? first.GetVector("_OverrideColor").w.ToString("F2") : "n/a")
+                + ":t" + (first != null && first.mainTexture != null ? first.mainTexture.name : "none")
                 + ":p(" + (int)position.x + "," + (int)position.y + "," + (int)position.z + ")";
         }
 
