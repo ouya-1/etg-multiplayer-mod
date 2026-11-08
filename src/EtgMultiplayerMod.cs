@@ -5807,7 +5807,14 @@ namespace EtgMultiplayer
                         // 只会保留 `mainTexture`，`_PaletteTex` 就丢了。
                         // 而 `atlas0_pmap` 是**索引进图**（R 通道查表），没有调色板
                         // 就只剩下索引本身的红色——用户截图里那颗红球。
-                        Material sm = shipSpr.renderer != null ? shipSpr.renderer.material : null;
+                        // 写 `sharedMaterial`，不是 `renderer.material`。
+                        // `renderer.material` 在 sharedMaterial 是共享资源时会**复制**一份实例，
+                        // 而 tk2d 的 `tk2dSprite.UpdateMaterial()`（`decompiled/tk2dSprite.cs:305-318`）
+                        // 在 `OVERRIDE_MATERIAL_SIMPLE` 下操作的正是 `renderer.sharedMaterial`：
+                        // 它比较 `sharedMaterial != materialInst` 后直接写 `sharedMaterial.mainTexture`。
+                        // 换句话说 tk2d 承认的持久载体是 sharedMaterial；
+                        // 写实例的那一份会在它下一次处理时被绕开（w52 实测：写了仍读到 null）。
+                        Material sm = shipSpr.renderer != null ? shipSpr.renderer.sharedMaterial : null;
                         Texture shipPal;
                         shipPalettes.TryGetValue(p.assignedSlot, out shipPal);
                         bool wrote = false;
@@ -5835,7 +5842,7 @@ namespace EtgMultiplayer
                         tk2dBaseSprite s2 = shipSpr;
                         // 读 `renderer.material`（实际渲染用的那份），不是 `sharedMaterial`：
                         // 重写调色板写的就是前者，读数必须看同一个对象。
-                        Material m2 = s2 != null && s2.renderer != null ? s2.renderer.material : null;
+                        Material m2 = s2 != null && s2.renderer != null ? s2.renderer.sharedMaterial : null;
                         LogBoth("SHIP-ANIM idleLib=" + (idle != null ? "y" : "n")
                             + " lib=" + (anim.Library != null ? anim.Library.name : "-")
                             + " clip=" + (anim.CurrentClip != null ? anim.CurrentClip.name : "-")
