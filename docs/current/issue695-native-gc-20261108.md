@@ -1214,14 +1214,18 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 
 | 窗/端 | p50 / p95 / p99 / max ms | >50 / >100 | GC | 最长分析帧的阶段 |
 |---|---|---|---|---|
-| r155 A | 16.584 / 19.344 / 21.262 / 89.925 | 1 / 0 | 1 | frame3454 `otherUpdate` 74.161、modHook 73.451、gc0Δ1 |
-| r155 B | 16.566 / 17.994 / 24.575 / 75.113 | 1 / 0 | 1 | frame2633 `probeLate` 68.439、otherUpdate 1.894、gc0Δ1 |
-| r156 A | 16.582 / 19.878 / 22.122 / 88.449 | 1 / 0 | 1 | frame3914 `otherUpdate` 73.058、modHook 72.311、gc0Δ1 |
-| r156 B | 16.584 / 18.207 / 24.731 / 86.121 | 1 / 0 | 1 | frame3101 `otherUpdate` 70.602、modHook 69.852、probeLate 0.294、gc0Δ1 |
-| r157 A（heavy） | 16.575 / 20.022 / 22.683 / 103.42 | 6 / 1 | 6 | frame5011 `otherUpdate` 88.629；frame5543 `probeLate` 90.387/gc0Δ1 |
-| r157 B（heavy） | 16.578 / 18.204 / 24.530 / 106.251 | 6 / 3 | 6 | frame2387 `otherUpdate` 92.200；frame2916 `probeLate` 86.226/gc0Δ1；frame5042 `renderPresent` 88.783、unaccounted 88.744 |
+| r155 A | 16.584 / 19.344 / 21.262 / 89.925 | 1 / 0 | 1 | frame3454 `otherUpdate` 74.161、modHook 73.451、行内gc0Δ0/下一采样1 |
+| r155 B | 16.566 / 17.994 / 24.575 / 75.113 | 1 / 0 | 1 | frame2633 `probeLate` 68.439、otherUpdate 1.894、行内gc0Δ1 |
+| r156 A | 16.582 / 19.878 / 22.122 / 88.449 | 1 / 0 | 1 | frame3914 `otherUpdate` 73.058、modHook 72.311、行内gc0Δ0/下一采样1 |
+| r156 B | 16.584 / 18.207 / 24.731 / 86.121 | 1 / 0 | 1 | frame3101 `otherUpdate` 70.602、modHook 69.852、probeLate 0.294、行内gc0Δ0/下一采样1 |
+| r157 A（heavy） | 16.575 / 20.022 / 22.683 / 103.42 | 6 / 1 | 6 | frame5011 `otherUpdate` 88.629、行内gc0Δ0/下一采样1；frame5543 `probeLate` 90.387、行内gc0Δ1 |
+| r157 B（heavy） | 16.578 / 18.204 / 24.530 / 106.251 | 6 / 3 | 6 | frame2387 `otherUpdate` 92.200、行内gc0Δ0/下一采样1；frame2916 `probeLate` 86.226、行内gc0Δ1；frame5042 `renderPresent` 88.783、unaccounted 88.744、行内gc0Δ0/下一采样1 |
 
-**OBSERVED(variable-long-frame-phase)**：r155 两端 GC 侧长帧分别落在 `otherUpdate`/`probeLate`；r156 两端都落在 `otherUpdate`；r157 的 80–107ms 帧分散在 `otherUpdate`、`probeLate` 和 `renderPresent/unaccounted`。三次运行没有给出一个稳定、客机独有的阶段。**UNREPRODUCED(stable-client-only-phase)**：r155 B 的 68.4ms `probeLate` 在 r156 B 只有 0.294ms；r157 连主机 A 也出现 90.4ms `probeLate`。因此不能把这个单次读数升级成客机独有成因。
+**OBSERVED(variable-long-frame-phase)**：r155 两端长帧分别落在 `otherUpdate`/`probeLate`；r156 两端都落在 `otherUpdate`；r157 的 80–107ms 帧分散在 `otherUpdate`、`probeLate` 和 `renderPresent/unaccounted`。三次运行没有给出一个稳定、客机独有的阶段。**UNREPRODUCED(stable-client-only-phase)**：r155 B 的 68.4ms `probeLate` 在 r156 B 只有 0.294ms；r157 连主机 A 也出现 90.4ms `probeLate`。因此不能把这个单次读数升级成客机独有成因。
+
+**GC采样对齐**：phase 与 frame 表是相邻探针采样，长帧行的 `gc0Delta` 和“到下一帧的计数变化”必须分开。A-r155、A-r156、B-r156 及 heavy 的 A5011/B2387/B5042 都是行内0、下一采样1，不能把那一次 collection 写成发生在这条长帧行内；B-r155 与 A5543/B2916 的 probeLate 长帧行本行为1。该对齐修正不改变帧时或阶段分桶，只收紧 GC 与长帧的关联措辞。
+
+同法重算 r154 的帧表也得到同样的相邻采样边界：A longest frame3644→3645、B longest frame2772→2773 的 `gc0` 都在下一行才 +1；它此前被写成“长帧与GC周期同帧”不够准确。r154 的 collector 区间与相应跨行区间重叠仍成立，长帧 wall 也仍是实测值，但不能据此把 collection 起点落在最长帧行内；collector/长帧的精确归属保持 `UNCOVERED(sample-boundary)`，旧表不改写。
 
 **r156 chunk 缺口**：请求了 `ETGM_PROBE_CHUNKS=1`，但 A/B `player.log` 均没有 `PROBE-CHUNK` 行。长帧本来就在 `otherUpdate`，不在探针 LateUpdate 的 chunk 边界内；这**不能**被读成“探针采样零成本”，只说明该窗口没有生成 chunk 行。
 

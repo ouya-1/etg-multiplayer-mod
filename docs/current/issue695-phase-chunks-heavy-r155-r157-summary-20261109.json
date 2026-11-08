@@ -78,7 +78,8 @@
           "otherUpdateMs": 74.161,
           "modHookMs": 73.451,
           "probeLateMs": 0.374,
-          "gc0Delta": 1
+          "gc0Delta": 0,
+          "gc0DeltaNextSample": 1
         }
       },
       "B": {
@@ -99,7 +100,8 @@
           "totalMs": 75.113,
           "otherUpdateMs": 1.894,
           "probeLateMs": 68.439,
-          "gc0Delta": 1
+          "gc0Delta": 1,
+          "gc0DeltaNextSample": 0
         }
       },
       "worstSlotCounts": {
@@ -141,7 +143,8 @@
           "otherUpdateMs": 73.058,
           "modHookMs": 72.311,
           "probeLateMs": 0.308,
-          "gc0Delta": 1
+          "gc0Delta": 0,
+          "gc0DeltaNextSample": 1
         }
       },
       "B": {
@@ -163,7 +166,8 @@
           "otherUpdateMs": 70.602,
           "modHookMs": 69.852,
           "probeLateMs": 0.294,
-          "gc0Delta": 1
+          "gc0Delta": 0,
+          "gc0DeltaNextSample": 1
         }
       }
     },
@@ -190,14 +194,16 @@
             "totalMs": 103.42,
             "otherUpdateMs": 88.629,
             "probeLateMs": 0.347,
-            "gc0Delta": 0
+            "gc0Delta": 0,
+            "gc0DeltaNextSample": 1
           },
           {
             "frame": 5543,
             "totalMs": 99.139,
             "otherUpdateMs": 2.642,
             "probeLateMs": 90.387,
-            "gc0Delta": 1
+            "gc0Delta": 1,
+            "gc0DeltaNextSample": 0
           }
         ],
         "endSpike": {
@@ -236,14 +242,16 @@
             "totalMs": 106.251,
             "otherUpdateMs": 92.2,
             "probeLateMs": 0.299,
-            "gc0Delta": 0
+            "gc0Delta": 0,
+            "gc0DeltaNextSample": 1
           },
           {
             "frame": 2916,
             "totalMs": 101.782,
             "otherUpdateMs": 9.744,
             "probeLateMs": 86.226,
-            "gc0Delta": 1
+            "gc0Delta": 1,
+            "gc0DeltaNextSample": 0
           },
           {
             "frame": 5042,
@@ -252,7 +260,8 @@
             "probeLateMs": 0.303,
             "renderPresentMs": 88.783,
             "unaccountedMs": 88.744,
-            "gc0Delta": 0
+            "gc0Delta": 0,
+            "gc0DeltaNextSample": 1
           }
         ],
         "endSpike": {
@@ -286,6 +295,7 @@
     }
   },
   "readings": [
+    "GC-counter alignment: the phase and frame tables use adjacent probe samples. For a long frame, 'gc0Delta' is the phase row's own delta and 'gc0DeltaNextSample' is the counter change between this row and the next frame; a zero phase-row delta followed by one next sample does not put the collection inside the long frame.",
     "OBSERVED(variable-long-frame-phase): r155 places the two peers' GC-side long frames in different visible phases (A otherUpdate, B probeLate); r156 puts both in otherUpdate; r157 spreads 80-107ms frames across otherUpdate, probeLate and renderPresent/unaccounted. These runs do not establish one stable client-only phase.",
     "UNREPRODUCED(stable-client-only-phase): r155 B probeLate 68.439ms is not reproduced by r156 B (0.294ms), and r157 also shows A probeLate 90.387ms. A single r155 probeLate reading is therefore insufficient as a client-specific cause.",
     "OBSERVED(phase-trace-not-a-full-engine-ledger): the phase tool itself labels fixed-step boundary, frame gap, render CPU and several scenario/projectile dimensions as UNCOVERED; phase buckets are not a complete engine attribution.",
