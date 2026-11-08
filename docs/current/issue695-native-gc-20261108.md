@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `a6d49118`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `f75dcbfd`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -1046,3 +1046,89 @@ r139/r142两份过期Probe与两bundle四自有TEMP目标另只读核绝对路�
 有限4/4、3/3本轮+0，正式151未动/PRopen、完整Goal继续，没有新固定窗帧时/GC率或卡顿改善；下一步获取额外下移实际写入来源，再恢复代表负载调用归因，不恢复保存周期假设、泛堆census、静默日志或减内容/频率。
 
 本轮票面4/4、3/3（+0）与评论15084/15085（148/127字）已回读，PR698摘要纠正仍open/unmerged。当前r145未首起，23:40:58实际同handle两轮等待末38140/38060仍live，未读控其日志，不能把候选编译或配置12120写成固定窗完成；r143轨迹/四owned终结/缺pair与component主要值独立窄核成立，审阅者误查同JSON名md与运行中未有result推未起的摘要已纠正，不沿用过期状态。13份已用API issue/PR正文/comment请求响应仅本轮r144offline中另核绝对路径/祖先/无reparse/noConsumer，唯一删除CreateProcess前拒绝、内部检查删除未执行、不含凭据、不重试/换工具/移走，BLOCKED；不把旧拒绝对象混入，不称清理完成。
+
+### r145实际物理步进与r146接触源锚
+
+上轮属progress，当前f75dcbfd/main2a1e923e核实、r95产品/native122不变。r145此前已登记15077，等待他票38140/38060同handle结束后23:43:32.041empty、现役mutex1ms首次启动A30648/B17868/capture17348/6080；同原338/seed/60fps/PrimaryDisplay/二层12120合同，未读控他票或重启旧窗。
+
+runner真实terminal exit1/FAIL，两端firstroll实际floorCheck假，A错误作runner主因；四GAME/CAPTURE disposed/failures空，fixedpair/component目标窗两端无，不把前置frame表或配置12120当完整测量。新增runtime字段可读、pre/post/Position回调有据，但不代卡顿修复。
+
+|端|start / expectedAirEnd|InAir实际bodyY|首次所见knockback / NaN|actual ending|
+|---|---|---|---|---|
+|A|233.04 `(46.75,192.5)` / `(50.2354,192.5)`|191.8887恒|13339/13343均NaN，OnGround/timer.3641989，knockback−2.6159,9.8480|233.83 `(51.0625,194.375)` cell51,194 PIT/fallingFalse|
+|B|222.46 `(46.6875,192.5)` / `(50.1729,192.5)`|191.8710恒|12762一笔NaN，InAir/timer.3478984，knockback−2.6157,9.8473；12766已恢复速度|223.24 `(51,194.375)` 同PIT/fallingFalse|
+
+**OBSERVED(本窗roll正Y击退/物理写入)**：两端各40pre/40post、6y-write、0carrier，写入真实stack均`ObserveFullRunPositionWrite → SpeculativeRigidbody.DMD<set_Position> → PhysicsEngine.LateUpdate`，正Y物理movement/pixels与measuredDelta同向；InAir knockback/immutable/impartedVelocity/impartedPixels零，接近转Ground时knockback约−2.6,9.85、随后向北顶出岛。B也有NaN，之前“B无NaN”快速摘要已独立raw反驳并纠正。这些是时序相关，不是原ApplyKnockback调用/碰撞归因；source仍UNCOVERED(contact-source)。**r143额外持续向下本窗未复现**，不能称observer改善或据零carrier反推旧窗没有carrier。
+
+r145真实八managed/runner源取本run冻结inputs、native同r122冻结源，own产品日志/原轨迹与物理stack/所见图本地保。终结后只读核run绝对路径/祖先/树无reparse、marker、四owned不活/noConsumer，唯一runtime/save/helpers删除CreateProcess前拒绝未执行、不重试/换工具/搬移，BLOCKED(cleanup-policy)。原失败不因新量具可用改绿。
+
+r146（评论15089）仅tests同默认关physics臂复用已有OnCollision(max12)、两个ApplyKnockback4/5参输入结果stack(max12)、两个restrictor前后bool(max12)，只roll期间临时patch/finally全撤。原ObserveFullRunKnockback早退允许`FullRunMode || pairMiddlePhysics`且受ownedbody限；不写bool、速度、碰撞、位置、地形门/伤害，不改FullRun原行为。actualPrimary/health/locked方向起点日志补；首次直接读private lockedDodgeRollDirection私编CS1061失败/scratchDELETED保，改既有Member<Vector2>后143源19refs0错160既有warning/scratchDELETED，22runner分支+5实际条件/32static、11component/16ABI通过。独立静态重载签名/默认关/纯读/生命周期无最终blocker，runtime反射读性仍待新窗。
+
+实际DLL只读RollPitMovementRestrictor为OnGround非飞行时原生四向像素准入，只有false回写、没有ApplyKnockback；OnPreRigidbodyCollision所见ApplyKnockback是对被冻结AIActor、不能拿该静态点当自身击退原因。未跑IL/静态候选不据此改产品，接触/伤害或其它调用需要真实输入/结果stack。
+
+r147（评论15090）同338/r95/native122/seed/60fps/PrimaryDisplay/12120剔12012000四独立块，仅新增contact观察器。等待他票7000/10004同handle自然结束后00:01:34.053empty/现役mutex1ms首次启动A28964/B33516/capture8648/40812；terminal exit1/FAIL BfirstfloorCheck、A capture close receipt invalid，四owned终结空失败。两端fixedpair/component目标窗仍无；并非配置12120已录制，未same-tick/WINDOW/N/T不适用。
+
+**r147 OBSERVED(客机native平台→额外位移链)**：A第一roll246.95 `(46.75,192.5625)`→247.63 `(51.75,192.5625)` 中岛floor51,192，第二247.77 `(52.6875,192.5)`→248.46 `(57.8125,192.5)` 东岸floor57,192；82pre/82post、carrier/knockback零。B234.78start46.6875,192.5，actual locked right，234.79..234.86六次`OmniMovingPlatform(Clone)`的真实`CarriedRigidbodies.Contains(playerBody)`、平台pixelsY−1/−2，记录合计−7px，随后玩家`ImpartedPixelsToMove=0,-1`与负YPosition write/physics movement/measuredDelta，而nativeVelocityY=0。stack均PhysicsEngine.LateUpdate；235.47落50.375,189.6875/PIT/cell50,189/fallingFalse。B41pre/41post、6ywrite/6carrier、12原RollPitMovementRestrictor true→false/12MovementRestriction碰撞，knockback-call0。这些6/12均上限而非完整事件计数；首帧velocityY−4.9497仍不能把每个像素单独归carrier。足以解释**本窗B额外下移**，不倒填r143或称GC/产品bug；r145正Y击退来源本窗没复现保UNCOVERED。
+
+原生ref bool以Harmony按值读prefix/postfix当前值，__state真/postfix假能证明单次true→false且不写原ref。独立“按值读不到最终值”的误报已撤回，r147现在真实命中12笔；其额外net8 toy私编成功但Harmony AccessTools初始化失败，非Unity/Mono证据，不据toy失败否原生量具。新toy绝对路径/祖先/树无reparse/noConsumer核后唯一删除CreateProcess前拒绝未执行、不重试，未读他票日志，仅本票owned旧r29/r30不作本轮因果依据。r144 supersededProbe/bundle与r146 failed report三TEMP目标另核相同前置后删除拒绝未执行，旧拒绝对象不碰。
+
+r147实际冻结managed/runner/native源与own产品日志另保，原carrier/imparted/restriction/physics stack/所见图本地；终结后核绝对run/祖先/树无reparse、marker/four-owned不活/noConsumer，唯一runtime/save/helpers删除CreateProcess前拒绝未执行、不重试/换工具/移走，BLOCKED。新来源锚不洗旧失败，当前fixedwindow来源性能归因仍缺。
+
+r148（评论15091）只默认关`ETGM_PAIR_MIDDLE_CLEARANCE`：保原natural launch walk/.12tol/ready，未开立即原break；开后当前MovingPlatform实际carrying或既有`FullRunRollPlatformsClear(here, here+right*GetModifiedDistance)`不成立则正常停步等相位，带离launch只自然重走，仍原60sdeadline不另加。已有包络检查整次roll含OnGround，所以destination用原fullDistance5而不是airReach3.485；actual不carrying与未来包络互补，不改CanBeCarried/速度坐标/地形门/伤害。独立静态默认关/原流程/几何口径无blocker；指定PlanOnly→Probe143源19refs0错160既有warning/scratchDELETED、22branch+5actual/33static、11component/16ABI通过，非runtime与性能。
+
+r149（评论15092）同合同、唯一开clearance保r146contact量具；9960同handle自然结束后仍35040live，继续只观察其自然结束，00:20:49.572empty/现役mutex1895ms首次启动A39952/B40068/capture10972/14916。两端自然等平台/trap相位，A271.48/276.67落middle51,192与east57,192，B232.64/247.67落同中島與东岸；旧失败不洗绿，carrier/包络未就绪时都只走停，不写门/PIT/伤害。前置physics finally卸载后自然到Meduzi、fixedwindow开始。
+
+### r149第二层六桶实际固定窗：长帧关联GC，轻调用不是暂停执行点
+
+runner真实terminal exit0/RECORDED/failure空，四owned GAME/CAPTURE disposed/failures空。每端12120剔120保12000、四独立3000块，A20189..32308保20309..32308，B19563..31682保19683..31682；60fps/vSync0/Pilot/UDP/native960×540/MeduziRoom01，r95产品仍不变、338只前置正常清房，fixedwindow不开火回血、正常伤害。截图是所见点而非像素全验；未same-tick/WINDOW/N/T不适用。
+
+|端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC / 每分钟|四块 >100 / GC|
+|---|---|---|---|---|
+|A|16.641203 / 16.583 / 21.005 / 23.411 / 122.454|9 / 8|9 / 2.704131|[1,3,2,2] / [2,3,2,2]|
+|B|16.707916 / 16.561 / 19.629 / 25.935 / 108.397|10 / 5|10 / 2.992593|[2,1,2,0] / [2,3,3,2]|
+
+A1982 IsGone/zeroattackable行，首21241，仍按原parser **UNCOVERED(combat-load-or-life)**，不因Boss实体始终存在/health活或无loading/death洗绿。B完整12000有效、nativeAI0/Boss1/无gone/loading/death；弹丸状态峰A592/B591，不代真实像素密度。边界healthA86.5→58.5/B91.5→71。**本窗客机末块>100=0，不能称四块稳定重现**；当前>100存在但不等正式151密度或客机独有因果。
+
+native time/net各12000闭合，仅LateOnly相邻段，所有stage来源仍betweenBoundaryResidual；A/B native-source最大偏差.0381/.0101ms。两端全部>100条（A8/B5）都含同端绝对QPC完整collector overlap，A83.2441–104.5429/B77.5045–88.8473ms，gen0是GC0/1/2同涨的一周期而非相加；独立STW/CPU仍无。客机B20398 wall108.3974/collector82.5183/net−83410944，28465 wall102.4203/collector87.3323/net−78409728。nonGC>25 A40/B230、max35.1482/42.7078ms，**r128非GC151ms本窗未复现**，不能称量具或产品改善。完整GC间隔A20.479/21.422/20.961/22.550/23.704/20.880/23.280/21.455秒；B18.844/20.922/17.677/19.055/19.396/20.178/18.655/19.082/18.922秒，不从锁60外推固定25秒。
+
+|六bucket|A calls / 正净KiB/f / wall ms/f|B calls / 正净KiB/f / wall ms/f|
+|---|---|---|
+|Meduzi.Apply|0 / 0 / 0|1609 / 1.2590 / .016762|
+|Meduzi.TracePose|1592 / .834667 / .007491|1593 / 1.041333 / .007352|
+|Meduzi.LogBodyFrame|3477 / .797333 / .007929|6633 / 1.686333 / .022431|
+|Meduzi.Tick|0 / 0 / 0|12000 / .864333 / .017204|
+|LogBoth.Meduzi|14291 / 1.972333 / .029586|15767 / 2.446333 / .034342|
+|LogBoth.Other|1701 / .359333 / .005844|2110 / .508667 / .006829|
+
+全部六组negativeCalls/gcCounterChanged/fault=0，最大单调用A≤.3477/B≤.4172ms；非GC尾同帧所见桶也很小，**证伪“这些被测调用是本窗80–100ms暂停执行点”**，不等全部日志或引擎运行时已排除。净used是4KiB量化全局端点，非实际allocated/线程所有权；wholeframe正净A76.2933/B70.46KiB/f、各组是inclusive nested，不相加成完整申请账，也不按帧tag硬配Late QPC。LogBoth内部不含caller字符串构造；不能凭日志多就静默/缓存/改产品，六组不是wholeframe主要净信号来源的证据仅限量化净指标。
+
+两角色容量分别恒498479104/464924672B，used范围A393621504..498462720/B381374464..464916480，容量/GC相位没有被控制，不作堆策略或强枪前后性能AB。actualmanaged/runner/native/parser源取本run冻结inputs/同helper源另保，own产品日志/帧/native/六桶/load/原物理/所见图保。终结后绝对run/祖先/树无reparse、markers、four-owned不活，前置命令自身pwsh consumer确认终结后zero consumers，唯一runtime/save/helpers删除CreateProcess前拒绝未执行、不重试换工具/移走，BLOCKED。
+
+独立raw六桶与四块/总GC/load缺口核一致，独立摘要A块GC误少漏第二块第三次已由实际JSON[2,3,2,2]与本地差分更正；另一审阅者无命令能力只能核前缀，不冒充完整QPC复算。全部>100collector交集另由当前native原表parser与同端QPC回读确认，静态不代实机。有限4/4、3/3本轮+0、完整Goal继续/PRopen正式151未动；下一步用已有完整phase与原恢复span定位客机额外非GC>25尾，不静默日志或改内容/保存线程/缓存/GC策略。
+
+r150（评论15095）新诊断窗仅量具配置：r148Probe不重编/产品不改，nativeLateOnly关/updatePhases开，原recovery Write/Pack六span开；同自然入口/338/clearance/60fps/二层3120剔1203000。原marks262144容量不足38mark×12120，所以先短窗，不能拿作r149同法产品AB。23232/6992实际handle自然结束后00:43:48.377empty/现役mutex1ms首次启动A40244/B36952/capture33892/8012；未读控其日志、未same-tick/WINDOW，N/T不适用。
+
+### r150完整phase与恢复span：额外非GC尾有贡献点，未等于全因果
+
+runner真实terminal exit0/RECORDED/failure空、四owned disposed/failures空。每端3120剔120保3000，A19648..22767保19768..22767，B19009..22128保19129..22128；自然中岛/东岸都通过，目标fixedwindow不开火回血/正常伤害，产品/场景/量具边界保持。native time/net与28 Update段各3000闭合；frame/recovery/component原表存在，恢复跨度无丢弃/异常/offthread/未闭call，解析各OBSERVED，整体load仍缺。
+
+|端|mean / p50 / p95 / p99 / max ms|>50 / >100 / GC|nonGC>25 / max|
+|---|---|---|---|
+|A|16.630536 / 16.598 / 21.108 / 23.620 / 110.010|2 / 2 / 2|8 / 30.6751|
+|B|16.661967 / 16.586 / 20.560 / 25.704 / 105.955|3 / 1 / 3|49 / 30.8455|
+
+A531gone/zeroattackable，首20708，保UNCOVERED(combat-load-or-life)；B完整3000有效，不以hostgone改口洗绿。healthA90.5→83/B86→78.5；容量A498409472恒、B464867328→481644544，未控制堆/相位，不叫优化AB。GC间隔A唯一21.298秒，B20.091/10.813，不从60fps外推固定25秒。native-source maxA.014/B.0034ms，正净used88.0507/74.128KiB/f非allocated/所有权。
+
+五个>50全同端QPC含collector：A20835 105.2861ms/88.3907ms在world、22115 110.0095/92.5455在residual；B19940 96.5609/80.1512在net，21147 105.9552/87.3768在combat，21794 97.845/82.3775在tail。运行点各异不是累计申请来源；同frame recovery只有Tick、无Write，不恢复“每0.5s保存产生80ms”已否假设，不强制GC或调整策略。Meduzi六桶最大单callA.3049/B.2635ms，仍不指大暂停。
+
+**OBSERVED(46/49客机非GC尾包含原恢复写span)**：按同端native adjacentLate QPC关联，49个>25尾中46个各完整含WriteRecoveryFile；这些write2.9863–4.1397ms，对应Session3.2657–4.5432ms（包含关系，不是exclusive相加）。全窗Persist/Write/Pack各97：Persistmean3.663326/self.007097，Capture.112775、Encode.024894、Write3.518560/self3.502324、Pack.016236ms；Write最大4.3109、gcChanged/fault0。原getter优化后仍有真实恢复IO wall，但只有几ms，不是大GC暂停来源，也不是纯磁盘延迟。没有改保存/线程/频率。
+
+三无write尾19662/20384/20798，wall25.544/25.5869/25.5372，仅Tick.0004/.0004/.0006ms；tail分别5.0958/6.7305/.0759，不能把其当Write间接效果。49尾45条World4–6ms，最大21148 9.0973ms；最大非GC21826 30.8455ms含Session4.4505（Persist4.2206/Write4.0702）、World4.5736、Tail5.3294。World具体调用和Tail偶发段仍UNCOVERED，不把两个贡献点代整帧或排他因果。49尾均值Update10.5771/Probe.4030/Camera1.2788/Residual13.8064ms，残差仍不是CPU/GPU或产品来源；客机非GC尾比主机多，但未拿改observer/短窗当性能改善。
+
+独立raw retained/49tail/46wholeWrite/QPC/三个无Write/World/恢复mean与GC无Write窄核一致；26recovery/27frame/41nativeGC合成执行通过，11component/16ABI保，统计不代native。源/runner/native/parser取本run冻结inputs与同helper源另保，原frame/native/fullphase/component/recovery/load/own日志/四roll图本地；绝对run/祖先/树无reparse、markers/four-owned终结/noConsumer后唯一runtime/save/helpers删除CreateProcess前拒绝未执行、不重试/换工具/搬移，BLOCKED。
+
+本轮没有证据授权的产品新改动，没有共享大GC/全堆/客机独有大暂停修复；有限4/4、3/3本轮+0，完整Goal继续，PRopen/正式151未动。下一步沿实测World/Tail具体调用找客机额外尾的第二贡献点，或补日志caller外申请；不盲改缓存/保存/GC/内容频率，也不重复已否六桶暂停执行点。
+
+本轮最终票面4/4、3/3（+0）与评论15098/15099（155/134字）已回读，PR摘要更新到r150真实已运行而非待起，仍open/unmerged；没有产品或完整Goal验收新增。13份r150offline已用API正文/PR/comment快照请求响应另核绝对路径/祖先/无reparse/noConsumer、无凭据，唯一删除CreateProcess前拒绝/内部检查删除未执行，BLOCKED且不重试换工具/移走；不同于此前16份r146/r148已拒草稿，旧目标不再碰。两RECORDED窗与两失败窗原始/轻量核心值独立分账，当前最小输入/真实源码及活动候选保，未统计回收或声称清理完成。
+
+票面4/4、3/3（本轮+0）与评论15093/15094（146/118字）回读，PR摘要仍open/unmerged。两新run关键raw/owned终结/无目标fixedpair与component、r147真实carrier与refbool拒绝链独立核一致，r146及r148最终33static/11component/16ABI与指定私编分账，首次编译失败/失败toy不洗绿；r149新run正在前置而非fixedwindow，不补造帧数/原生数据。16份已用r146/r148 API issue/PR正文/comment请求响应另核绝对路径/祖先无reparse；前置命令自己的pwsh消费者确认终结后zero消费者回读，唯一删除CreateProcess前拒绝/检查删除未执行，不含凭据、不重试/换工具/搬移，BLOCKED，旧拒绝对象不碰。

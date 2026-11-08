@@ -3615,7 +3615,7 @@ public sealed partial class RealPlayProbe
         float force, float time, bool immutable, ActiveKnockbackData __result)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.FullRunMode || p.fullRunRollObservedBody == null
+        if (p == null || (!p.FullRunMode && !pairMiddlePhysics) || p.fullRunRollObservedBody == null
             || __instance.specRigidbody != p.fullRunRollObservedBody || p.fullRunRollKnockbacks >= 12) return;
         p.fullRunRollKnockbacks++;
         p.Log("FULLRUN knockback-call accepted=" + (__result != null) + " direction=" + direction

@@ -24,6 +24,7 @@ public sealed partial class RealPlayProbe
     private bool pairPathDiagnosticWritten;
     private static readonly bool pairMiddleRoll = Environment.GetEnvironmentVariable("ETGM_PAIR_MIDDLE_ROLL") == "1";
     private static readonly bool pairMiddlePhysics = Environment.GetEnvironmentVariable("ETGM_PAIR_MIDDLE_PHYSICS") == "1";
+    private static readonly bool pairMiddleClearance = Environment.GetEnvironmentVariable("ETGM_PAIR_MIDDLE_CLEARANCE") == "1";
 
     private IEnumerator WalkPairMiddlePlatforms(float deadline)
     {
@@ -35,18 +36,39 @@ public sealed partial class RealPlayProbe
         {
             Vector2 launch = origin + offset;
             combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
-            while (Vector2.Distance(combatPlayer.CenterPosition, launch) > .12f)
+            float nextClearanceLog = 0f;
+            while (true)
             {
-                if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform launch walk");
-                CombatMoveTo(launch, .12f);
-                yield return null;
-            }
-            combatPlayer.usingForcedInput = false;
-            combatPlayer.forcedInput = Vector2.zero;
-            while (combatPlayer.IsInputOverridden || combatPlayer.IsDodgeRolling || combatPlayer.IsFalling
-                || !combatPlayer.healthHaver.IsVulnerable)
-            {
-                if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform native roll readiness");
+                while (Vector2.Distance(combatPlayer.CenterPosition, launch) > .12f)
+                {
+                    if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform launch walk");
+                    CombatMoveTo(launch, .12f);
+                    yield return null;
+                }
+                combatPlayer.usingForcedInput = false;
+                combatPlayer.forcedInput = Vector2.zero;
+                while (combatPlayer.IsInputOverridden || combatPlayer.IsDodgeRolling || combatPlayer.IsFalling
+                    || !combatPlayer.healthHaver.IsVulnerable)
+                {
+                    if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform native roll readiness");
+                    yield return null;
+                }
+                if (!pairMiddleClearance) break;
+                if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair middle platform launch clearance");
+                if (Vector2.Distance(combatPlayer.CenterPosition, launch) > .12f) continue;
+                bool carrying = false;
+                foreach (MovingPlatform platform in UnityEngine.Object.FindObjectsOfType<MovingPlatform>())
+                    if (platform.specRigidbody != null && platform.specRigidbody.CarriedRigidbodies != null
+                        && platform.specRigidbody.CarriedRigidbodies.Contains(combatPlayer.specRigidbody)) carrying = true;
+                Vector2 here = combatPlayer.CenterPosition;
+                Vector2 rollEnd = here + Vector2.right * combatPlayer.rollStats.GetModifiedDistance(combatPlayer);
+                if (!carrying && FullRunRollPlatformsClear(here, rollEnd)) break;
+                if (Time.realtimeSinceStartup >= nextClearanceLog)
+                {
+                    nextClearanceLog = Time.realtimeSinceStartup + 1f;
+                    Log("PAIR-MIDDLE-CLEARANCE here=" + here + " rollEnd=" + rollEnd + " carrying=" + carrying
+                        + " rejection=" + (carrying ? "actual-carrier" : fullRunRollRejection));
+                }
                 yield return null;
             }
             Vector2 start = combatPlayer.CenterPosition;
@@ -69,12 +91,29 @@ public sealed partial class RealPlayProbe
                 fullRunRollPhysicsRows = 0;
                 fullRunRollPositionWrites = 0;
                 fullRunRollCarrierWrites = 0;
+                fullRunRollKnockbacks = 0;
+                fullRunRollRestrictions = 0;
+                fullRunRollCollisions = 0;
                 fullRunRollPreviousPost = rollBody.Position.UnitPosition;
                 physicsHooks = new Harmony("com.local.etg.realplay.pair.middle.physics");
                 physicsHooks.Patch(AccessTools.PropertySetter(typeof(SpeculativeRigidbody), "Position"),
                     prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunPositionWrite"));
+                foreach (string method in new string[] { "RollPitMovementRestrictor", "CameraBoundsMovementRestrictor" })
+                    physicsHooks.Patch(AccessTools.Method(typeof(PlayerController), method),
+                        prefix: new HarmonyMethod(typeof(RealPlayProbe), "BeforeFullRunRestriction"),
+                        postfix: new HarmonyMethod(typeof(RealPlayProbe), "AfterFullRunRestriction"));
+                physicsHooks.Patch(AccessTools.Method(typeof(KnockbackDoer), "ApplyKnockback",
+                    new Type[] { typeof(Vector2), typeof(float), typeof(float), typeof(bool) }),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunKnockback"));
+                physicsHooks.Patch(AccessTools.Method(typeof(KnockbackDoer), "ApplyKnockback",
+                    new Type[] { typeof(Vector2), typeof(float), typeof(AnimationCurve), typeof(float), typeof(bool) }),
+                    postfix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveFullRunKnockback"));
                 rollBody.OnPreMovement += ObserveFullRunPreMovement;
                 rollBody.OnPostRigidbodyMovement += ObserveFullRunPostMovement;
+                rollBody.OnCollision += ObserveFullRunRollCollision;
+                Log("PAIR-MIDDLE-PHYSICS primary=" + rollBody.PrimaryPixelCollider.UnitBottomLeft
+                    + "->" + rollBody.PrimaryPixelCollider.UnitTopRight + " health=" + combatPlayer.healthHaver.GetCurrentHealth()
+                    + " lockedDirection=" + Member<Vector2>(combatPlayer, "lockedDodgeRollDirection"));
             }
             try
             {
@@ -105,6 +144,7 @@ public sealed partial class RealPlayProbe
                     fullRunRollObservedBody = null;
                     rollBody.OnPreMovement -= ObserveFullRunPreMovement;
                     rollBody.OnPostRigidbodyMovement -= ObserveFullRunPostMovement;
+                    rollBody.OnCollision -= ObserveFullRunRollCollision;
                     physicsHooks.UnpatchSelf();
                 }
             }
