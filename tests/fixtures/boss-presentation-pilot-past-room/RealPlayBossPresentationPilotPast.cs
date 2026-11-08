@@ -423,6 +423,7 @@ public sealed partial class RealPlayProbe
         {
             PilotFindBosses();
             PilotSampleBody();
+            PilotSamplePastSceneChannel();
             PilotSampleEffects();
             // w10 决定性读数：`PILOT-PROBE` 全程只出现**一次**（hits=0、commits=1）。
             // `PilotNativeEntryDone` 一看到 boss 就返回 true，harness 随即停掉 tick 轮询
@@ -456,6 +457,62 @@ public sealed partial class RealPlayProbe
         }
         if (PilotReplica != null && PilotReplica.gameObject != null) return;
         PilotReplica = BossFixtureFindReplicaBoss();
+    }
+
+    // #619：客机的 Past boss 死亡表现**不在 replica 上**。`TryRetainPastSceneTerminal`
+    // （`src/EtgMultiplayerPastScene.cs:389-404`）在收到死亡终态时主动把这一具的 renderer 全关、
+    // 刚体全停、GameObject `SetActive(false)`，改由 PAST-SCENE 通道每帧推位置/旋转/缩放/可见来呈现。
+    // 所以客机侧必须读那条通道的 view，读 `PilotReplica` 只会恒得 `clips=[]` / `drifted=0`。
+    // w63 实测：主机 `sources=21→40`（+19），客机 5 秒后 `views=20→39`（+19），逐轮对齐。
+    //
+    // 判据读「boss 退役之后**新登记**的 view」，不依赖 Source 前缀：房间自带的 20 条 view
+    // 在 boss 死之前就在那里，拿总数当判据恒真；而死亡表现的 Source 既有 `body/<id>`
+    // （`PastSceneDeathPrefix` 登记的身体）也有 `death-effect/<n>`（`PastSceneSpawnPostfix`
+    // 登记的爆炸），分不清就先不筛前缀，只认「退役那一刻之后新出现的 id」。
+    private readonly HashSet<uint> PilotPastViewsBeforeDeath = new HashSet<uint>();
+    private bool PilotPastDeathBaselineTaken;
+    private int PilotPastNewViewsPeak;
+    private string PilotPastNewViewSamples = "";
+
+    private void PilotSamplePastSceneChannel()
+    {
+        if (role != "B") return;
+        try
+        {
+            IDictionary map = Field<object>("pastSceneViews") as IDictionary;
+            if (map == null) return;
+            if (!PilotPastDeathBaselineTaken)
+            {
+                AIActor replica = PilotReplica;
+                bool retiredNow = replica == null || replica.gameObject == null
+                    || !replica.gameObject.activeSelf
+                    || (replica.healthHaver != null && !replica.healthHaver.IsAlive);
+                if (!retiredNow) return;
+                // 退役这一拍先记下"已经存在的 view"，此后只数新冒出来的。
+                foreach (DictionaryEntry entry in map) PilotPastViewsBeforeDeath.Add(Convert.ToUInt32(entry.Key, System.Globalization.CultureInfo.InvariantCulture));
+                PilotPastDeathBaselineTaken = true;
+                return;
+            }
+            int fresh = 0;
+            string samples = "";
+            foreach (DictionaryEntry entry in map)
+            {
+                uint key = Convert.ToUInt32(entry.Key, System.Globalization.CultureInfo.InvariantCulture);
+                if (PilotPastViewsBeforeDeath.Contains(key)) continue;
+                fresh++;
+                if (samples.Length < 160)
+                {
+                    string source = MineflayerMember(entry.Value, "Source") as string;
+                    samples += (samples.Length == 0 ? "" : "|") + source;
+                }
+            }
+            if (fresh > PilotPastNewViewsPeak)
+            {
+                PilotPastNewViewsPeak = fresh;
+                PilotPastNewViewSamples = samples;
+            }
+        }
+        catch (Exception error) { PilotLastError = "pastScene:" + error.GetType().Name; }
     }
 
     private void PilotSampleBody()
@@ -537,6 +594,8 @@ public sealed partial class RealPlayProbe
     private void PilotWriteVerdict()
     {
         UnhookPilotIntroSkip();
+        PilotSamplePastSceneChannel();
+
         // #619：`PilotDeathClipFrames` 对 BossFinalRogue **恒为 0**——它动画库的 28 个
         // clip 里没有 `die`/`death`（UnityPy 直读 shared_auto_002 的
         // `-8274894153465655573`），`BossFinalRogueDeathController.OnBossDeath` 那句
@@ -545,10 +604,17 @@ public sealed partial class RealPlayProbe
         // 而 `deathFrames=0` 把 verdict 卡成 INCOMPLETE。
         // 这具 boss 的死亡演出是 `Drift()` 的舰体漂移 + `OnDeathExplosionsCR()` 的爆炸，
         // 所以改用漂移位移作判据。
-        bool body = PilotDeathClipFrames > 0 || PilotBodyDrifted;
+        // 客机没有这条位移可读：产品把 replica 整个停用，改由 PAST-SCENE 通道推渲染器状态
+        // （`TryRetainPastSceneTerminal`，见 `PilotSamplePastSceneChannel` 的注释）。
+        // 客机的等价判据是「死亡特效 view 在通道里被登记过」。
+        bool body = role == "A"
+            ? (PilotDeathClipFrames > 0 || PilotBodyDrifted)
+            : PilotPastNewViewsPeak > 0;
         bool retired = role == "A" ? PilotBodyGone : (PilotReplica == null || PilotReplica.gameObject == null);
         PilotObservation.N1 = body
-            ? (PilotDeathClipFrames > 0 ? "observed:death-clip-family" : "observed:death-drift")
+            ? (role == "A"
+                ? (PilotDeathClipFrames > 0 ? "observed:death-clip-family" : "observed:death-drift")
+                : "observed:past-scene-death-views")
             : "INCOMPLETE(pilot-death-clip-not-observed)";
         PilotObservation.N2 = PilotTimeTubeSeen
             ? (PilotVictorySettlement ? "observed:credits-and-settlement" : "observed:credits-start")
@@ -566,9 +632,11 @@ public sealed partial class RealPlayProbe
             ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(pilot-native-observation)";
         PilotObservation.notes = "lastClip=" + PilotLastClip + " clips=[" + PilotJoin(PilotClips) + "]"
             + " replica=" + PilotReplicaState + " instantForced=" + (PilotInstantFightForced ? 1 : 0)
-            + " skipPresses=" + PilotSkipCommits + " error=" + PilotLastError;
+            + " skipPresses=" + PilotSkipCommits + " error=" + PilotLastError
+            + " pastNewViews=" + PilotPastNewViewsPeak + "[" + PilotPastNewViewSamples + "]";
         BossFixtureLogBoth("PILOT-OBSERVE status=" + PilotObservation.status
             + " deathFrames=" + PilotDeathClipFrames + " drifted=" + (PilotBodyDrifted ? 1 : 0)
+            + " pastNewViews=" + PilotPastNewViewsPeak
             + " credits=" + (PilotTimeTubeSeen ? 1 : 0));
         BossFixtureObserverFinalized++;
     }
