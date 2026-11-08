@@ -1909,11 +1909,23 @@ namespace EtgMultiplayer
                 FieldInfo bars = AccessTools.Field(typeof(GameUIBossHealthController), "m_barsActive");
                 System.Collections.IList h = havers == null ? null : havers.GetValue(c) as System.Collections.IList;
                 System.Collections.IList b = bars == null ? null : bars.GetValue(c) as System.Collections.IList;
+                // #621：原生 `LateUpdate` 用的是 `m_healthHavers` 里的那一具，
+                // 而产品自己的 `bossBarHealth` 字典可能是别的对象。这两者不一致时
+                // "hp 看起来正常但 active 恒 0" 就会出现 —— 所以直接读原生那份的数值。
+                string nativeHp = "-";
+                if (h != null && h.Count > 0)
+                {
+                    HealthHaver hv = h[0] as HealthHaver;
+                    if (hv == null) nativeHp = "null";
+                    else nativeHp = hv.GetCurrentHealth().ToString("F1") + "/" + hv.GetMaxHealth().ToString("F1")
+                        + " alive=" + (hv.IsAlive ? 1 : 0);
+                }
                 return (c.enabled ? 1 : 0) + "/" + (c.isActiveAndEnabled ? 1 : 0)
                     + " go=" + (c.gameObject.activeInHierarchy ? 1 : 0)
                     + " havers=" + (h == null ? -1 : h.Count)
                     + " bars=" + (b == null ? -1 : b.Count)
-                    + " sprites=" + (c.barSprites == null ? -1 : c.barSprites.Count);
+                    + " sprites=" + (c.barSprites == null ? -1 : c.barSprites.Count)
+                    + " nhp=" + nativeHp;
             }
             catch (Exception) { return "err"; }
         }
