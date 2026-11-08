@@ -53,7 +53,16 @@ frame=... fightSeconds=121.0`，进入 `post-kill hold`——**boss 确实死了
 - `Drift()` 在跑（舰体位置每帧 `+ (1,-1) * DeltaTime`）；
 - `OnDeathExplosionsCR()` 的爆炸 VFX 双端都有。
 
-这几条都还没读。**所以「死亡演出」仍是缺证，不是通过。**
+## 夹具已改（`d61a9493`）
+
+`PilotWriteVerdict` 的 `body` 门槛从 `PilotDeathClipFrames > 0` 改为
+`PilotDeathClipFrames > 0 || PilotBodyDrifted`，其中 `PilotBodyDrifted`
+在 **`!healthHaver.IsAlive` 之后**采舰体位移（阈值 `sqrMagnitude > 0.01`）。
+只在死后采，避免把战斗期正常位移误判成漂移；用显式 `PilotBodyPosKnown`
+而非拿 `(0,0)` 当哨兵。
+
+verdict 行加了 `drifted=`，N1 文案区分 `observed:death-clip-family` 与
+`observed:death-drift`。
 
 ## 边界
 
@@ -63,3 +72,4 @@ frame=... fightSeconds=121.0`，进入 `post-kill hold`——**boss 确实死了
   与 `HasDirectionalAnimation` 的源码推断，未在原生里逐帧验证。
 - 未排除「另一个 animator（ChildAnimator）播了 die」——但那也要求 clip 存在于
   某个库；Census 里这具 boss 只挂了这一个库。
+- 漂移判据**尚未跑原生验证**（见下一窗）。
