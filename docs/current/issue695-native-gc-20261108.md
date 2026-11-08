@@ -1131,4 +1131,16 @@ A531gone/zeroattackable，首20708，保UNCOVERED(combat-load-or-life)；B完整
 
 本轮最终票面4/4、3/3（+0）与评论15098/15099（155/134字）已回读，PR摘要更新到r150真实已运行而非待起，仍open/unmerged；没有产品或完整Goal验收新增。13份r150offline已用API正文/PR/comment快照请求响应另核绝对路径/祖先/无reparse/noConsumer、无凭据，唯一删除CreateProcess前拒绝/内部检查删除未执行，BLOCKED且不重试换工具/移走；不同于此前16份r146/r148已拒草稿，旧目标不再碰。两RECORDED窗与两失败窗原始/轻量核心值独立分账，当前最小输入/真实源码及活动候选保，未统计回收或声称清理完成。
 
+### r151 39槽绝对时间量具与 r152 导航失败
+
+r151（评论15103）只加默认关闭的 tests 量具，产品 `src/` 未改：固定窗内复用既有 `WorldTickSectionBegin/End` 与 `TickSectionBegin(out long)/End(int,long,long)` 的 Harmony postfix，记录 18 个 World 与 Tail 14..34（映射到 39 槽的 18..38）的 Begin/End 绝对 QPC、全局 `GC.GetTotalMemory(false)` 端点与 GC0；不新增产品调用点、频率、顺序、节流或 guard，热路径不写 IO。首轮 parser 测试把 `GC.Collect` 子串误命中 `GC.CollectionCount`，随后收紧为 `GC.Collect(`；首轮私有 Probe 编译因 runner 复制/编译清单未含新源 CS0103 失败；补两处清单后指定 144 源/19 refs/0 errors/160 既有 warnings/scratch DELETED。独立静态复核未发现事实 blocker：World 与 Tail 分开、映射与源码一致、phase 段来自真实相邻边界和 `UPDATE_SEGMENTS`、QPC containment 不是 frame label 硬配、env 关闭时在分配和 Patch 前返回。保留的边界：wrapper wall 包含 helper/observers，不是 CPU/独立 STW/actual allocated；`faults=0` 是常量，不是无异常证明；缺失/重复/dropped/off-thread 或同线程 End 缺证都只能是 `UNCOVERED(tick-span-coverage)`；禁用/早退 wrapper 调用仍计 calls，不是有效工作量。本轮重跑 8 项 tick-span 合成测试全部通过，静态和合成不代原生。
+
+r152（评论15104）按原合同唯一新增 `ETGM_NATIVE_TICK_SPANS=1`：`build/issue695-tickspans-native-20261109-r152-84ae775d`，r95 Product155/native122、PairFloor2/Boss、seed 892748981、Pilot/UDP、native 960×540、PrimaryDisplay、60fps/vSync0、3120 帧剔 120 取 3000。启动前瞬时空扫描 `01:17:50.6245857+08:00`、现役 mutex 1ms；owned A33652/B16664，capture 收据另记。运行中出现其他票游戏 handle（37780/22904 → 26792/40512）并自然结束，本会话未读控其日志或窗口。
+
+r152 最终 `FAIL`（runner exit1）：`PROBE_FAILED A: System.TimeoutException: pair middle platform launch walk`，B 为 `CAPTURE_PROFILE_RECEIPT_INVALID`；四 owned GAME/CAPTURE 均 disposed、`failures: []`。A 第一段平台翻滚在 t245.44 正常落地 `landed=(51.7500, 192.4375) floorCell=51,192 cellType=FLOOR standable=True`、`CHECK True`；落地后从 t245.60 起点 `(52.7,192.5)` 只报一次 `rejection=trap-envelope`，随后 `COMBAT-MOVE` 反复把角色拉回 x≈46，`COMBAT-AVOID` 在 x≈46.1–46.4 横移，第二段目标 `(52.8,192.5)` 始终未到，t284.25 超时。对照 r149/r150 同 seed/clearance：r149 落地后 t275.62 已到第二段并 t275.93 第二滚；r150 落地后 t250.94 立即到第二段并 t254.38 第二滚。故这是本轮路线导航的偶发卡死，不是 r151 探针异常，也不是平台从未给出机会；不据此放宽 roll/门/PIT/伤害或改产品。
+
+r152 没有固定窗收据、`tick-spans.tsv`、component/native 固定窗表；A 的 `native-gc-status.json` 只有 `gcEvents=0`、marks0 的空 close，不能读成零 GC；B 仅 heartbeat/start-open。`source-evidence` 已保 r151 五份实际源/parser、r152 result/finalization、A/B realplay.log、A native close 与 B recovery close；本轮不清理 `inputs/A/B` 执行副本。唯一删除命令在 `CreateProcess` 前被策略拒绝，内部检查与删除均未执行，记 `BLOCKED(cleanup-policy)`，不重试或换工具。此后观察到 01:56 起的两个外部 `EtG.exe`（3912/8680），本会话未控制、未读日志、未抢锁；因此不重跑 r152 或起新原生窗。
+
+当前 #695 有限 4/4、#713所列 3/3 本轮 +0；PR698 仍 open/unmerged，正式151未动。r151 量具可提交，r152 仅记导航失败；完整Goal继续，下一步是真正空闲且路线可达后用同一 r151 量具重跑登记合同，不把本次 FAIL 当性能数据。本轮两条结论评论为15105/15106，均≤300字；对应请求正文/响应已留在本轮 delivery 目录。
+
 票面4/4、3/3（本轮+0）与评论15093/15094（146/118字）回读，PR摘要仍open/unmerged。两新run关键raw/owned终结/无目标fixedpair与component、r147真实carrier与refbool拒绝链独立核一致，r146及r148最终33static/11component/16ABI与指定私编分账，首次编译失败/失败toy不洗绿；r149新run正在前置而非fixedwindow，不补造帧数/原生数据。16份已用r146/r148 API issue/PR正文/comment请求响应另核绝对路径/祖先无reparse；前置命令自己的pwsh消费者确认终结后zero消费者回读，唯一删除CreateProcess前拒绝/检查删除未执行，不含凭据、不重试/换工具/搬移，BLOCKED，旧拒绝对象不碰。

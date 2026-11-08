@@ -1231,6 +1231,7 @@ try {
         'RealPlayFramePhase.cs',
         'RealPlayRecoveryTrace.cs',
         'RealPlayNativeGc.cs',
+        'RealPlayTickSpans.cs',
         'RealPlayPassiveClient.cs',
         'RealPlayFrameTimingPair.cs',
         'RealPlaySourceGap.cs',
@@ -1323,6 +1324,7 @@ try {
         (Join-Path $inputs 'RealPlayFramePhase.cs') `
         (Join-Path $inputs 'RealPlayRecoveryTrace.cs') `
         (Join-Path $inputs 'RealPlayNativeGc.cs') `
+        (Join-Path $inputs 'RealPlayTickSpans.cs') `
         (Join-Path $inputs 'RealPlayPassiveClient.cs') `
         (Join-Path $inputs 'RealPlayFrameTimingPair.cs') `
         (Join-Path $inputs 'RealPlaySourceGap.cs') `
