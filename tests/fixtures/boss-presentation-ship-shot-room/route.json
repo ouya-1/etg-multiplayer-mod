@@ -1,14 +1,15 @@
 {
   "schema": 1,
   "id": "boss-presentation-ship-shot-room",
-  "kind": "elevator-direct",
-  "seedBaseline": "unset",
+  "kind": "past-scene",
+  "seedBaseline": "not-applicable",
   "steps": [
     {
       "index": 0,
-      "kind": "elevator",
+      "kind": "past-scene",
       "expect": {
-        "floor": 1
+        "scene": "fs_pilot",
+        "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
       },
       "allowRoomClears": false
     },
@@ -16,7 +17,6 @@
       "index": 1,
       "kind": "boss-door",
       "expect": {
-        "floor": 1,
         "bossGuid": "b98b10fca77d469e80fb45f3c5badec5"
       },
       "allowRoomClears": false
@@ -26,5 +26,6 @@
   "gatherRequired": true,
   "budgetSeconds": 300,
   "saveAdvance": false,
-  "multiActor": false
+  "multiActor": false,
+  "scene": "fs_pilot"
 }

@@ -688,6 +688,24 @@ public sealed partial class RealPlayProbe
         StartCoroutine(BossFixtureShotPump(BossFixtureRoom));
         yield return BossFixtureIntroCardBar();
         if (BossFixtureProblem != null) yield break;
+        // #619 最小通道夹具：observer 自己就写完了判据，不打 boss。
+        // 等它发布读数后直接收尾；没有这一步，40 秒击杀预算必然落成 `stage-timeout:kill`，
+        // 而那会把「夹具不需要击杀」记成产品缺陷。
+        if (!BossFixtureRegistrationIdentity.killRequired)
+        {
+            float observerUntil = Time.realtimeSinceStartup + 180f;
+            while (BossFixtureObserverFinalized <= 0 && BossFixtureProblem == null
+                && Time.realtimeSinceStartup < observerUntil) yield return null;
+            if (BossFixtureProblem != null) yield break;
+            if (BossFixtureObserverFinalized <= 0)
+            {
+                BossFixtureFail("UNOBSERVED(stage-timeout:observer-finalize)",
+                    "the observer never published its readings");
+                yield break;
+            }
+            BossFixtureSamplePhase("done");
+            yield break;
+        }
         if (role == "A") yield return BossFixtureKillBoss();
         else yield return BossFixtureObserveClientFight();
         BossFixtureSamplePhase("done");

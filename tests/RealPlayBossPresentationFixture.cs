@@ -31,6 +31,10 @@ public sealed partial class RealPlayProbe
         // 共享的 BossFixtureKillBudget（180s）按原体算，打不完就会出现「高级体活着但没死」。
         // 0 = 沿用共享常量；>0 时覆盖本票的击杀预算。
         public float killBudgetSeconds;
+        // #619 最小通道夹具：observer 自己就写完了判据，不需要打完 boss。
+        // 默认 true 保持所有既有夹具的原行为；false 时共享流程在 observer 收尾后直接结束，
+        // 不再进 `BossFixtureKillBoss` 的击杀预算（否则 40 秒预算必然 `stage-timeout:kill`）。
+        public bool killRequired = true;
     }
     [Serializable]
     public sealed class BossPresentationFixtureObservation
