@@ -1996,13 +1996,20 @@ public sealed partial class RealPlayProbe
         CombatTrigger(false);
         // The terminal event and its shatter can arrive in the same frame the loop ends.  Hold the
         // screenshot series open briefly so the death pixels are actually captured before cleanup.
-        float clientShotHoldUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
-        while (Time.realtimeSinceStartup < clientShotHoldUntil)
+        // #619：这段和下面 `post-kill hold role=B` 是同一件事的两份，先前的 `clientShotHoldUntil`
+        // 加上后面的 `holdUntil` 让客机连续等 2×420 秒（w63 实测：B 端 844 秒被外层窗口掐断，
+        // 第二个 hold 还差几十秒没走完，receipt 因此从未写出，`result.json` 报 `INCOMPLETE B`）。
+        // 只保留下面那一段——它带 Past settlement 提前退出，是要用的那一份。
+        bool clientPastHold = BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero);
+        if (!clientPastHold)
         {
-            if (BossFixturePastRoute && BossFixturePastSettlementReached()) break;
-            BossShotsTick(BossFixtureRoom,
-                BossFixtureKillBudget + 30f, BossFixtureShotHz);
-            yield return null;
+            float clientShotHoldUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
+            while (Time.realtimeSinceStartup < clientShotHoldUntil)
+            {
+                BossShotsTick(BossFixtureRoom,
+                    BossFixtureKillBudget + 30f, BossFixtureShotHz);
+                yield return null;
+            }
         }
         BossShotsStop();
         if (clientPlayer != null)
@@ -2014,7 +2021,7 @@ public sealed partial class RealPlayProbe
         combatActive = false;
         BossFixtureFightSeconds = Time.realtimeSinceStartup - started;
         BossFixtureSamplePhase("death");
-        if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
+        if (clientPastHold)
         {
             // A already holds the session open after its kill. B must own the same observation
             // window: its replica can retire seconds into a multi-second Past death show, and an
