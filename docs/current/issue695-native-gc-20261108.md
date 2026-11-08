@@ -441,3 +441,29 @@ pair-start/receipt与load表两端都不存在、sample/flush均0；A frame表he
 24560/25860三轮180秒同handles仍活，后实际复查已终结；紧接着调用前即时检查发现他票35812/33448（parent25188）新双端，r81仍未调用/目录不存在。等同handles600秒到观察超时仍活，不当终结，不重启；正式151与他票进程/日志未触碰。
 
 **新静态候选，尚未归因**：客机除本地GC长帧外，也可能看到主机采样空档造成复制体外推/停住。当前`TickProjectileSync`原约50ms发样，`SourceSampleClock`按75ms Delay和末样本后120ms外推上限；达上限才HOLD，不能把任意>100ms主机帧直接叫客机HOLD。源码可达不证明r78的具体GC造成空档，主/客长帧统计也不能相加当主观停顿次数。`SourceClockDiagLog`的hold/extrap与Frozen/Advance聚合混0x30/0x77，Frozen还包含自然目标不动，均不能当主机GC因果指标；线性0x77另有250ms keepalive/0.35s续算，不套120ms规则。当前缺逐实体sourceMillis/arrival/displayTime/mode和主机GC的实际因果链，维持UNCOVERED，不改播放时钟/频率/缓存。独立静态核准这条可达和统计限制；下一步先完成r81原生GC，不盲增trace或把此候选替卡顿修复。
+
+## 新seed第二层原生短窗实测（r81）
+
+他票35812/33448同handles600秒仍活，后另一段85秒实际终结，即时无EtG/mutex1ms才起已登记r81。自有`dc6e8c98`/main`2a1e923e`，Product155/r79Probe/r72native不变，seed892748982实际Boss为BeholsterRoom_AG&D_03/Beholster，不是Meduzi。完整RECORDED/failure空，各3120剔120保3000：A24904..28023保25024..28023，B24183..27302保24303..27302。written28028/27305、sample/flush3120、正常close/dropped0；owned23344/4512四GAME/CAPTURE全部disposed/failures空。无same-tick/WINDOW，N/T不适用；不与不同Boss/容量/窗口/观察器的r78作修复A/B。
+
+|指标|A主机|B客机|
+|---|---:|---:|
+|mean/p50/p95/p99/max ms|16.613592/16.586/20.858/22.337/99.143|16.727232/16.562/19.395/28.764/100.629|
+|>50/>100|2/0|3/1|
+|gc0/1/2各自增量|2/2/2|3/3/3|
+|保留秒 / gc0次每分钟|49.840776 / 2.407667|50.181696 / 3.586965|
+|完整阳性采样间隔s|30.185|20.088,19.106|
+|capacity B恒定|481832960|447934464|
+|正部相邻净used KiB/f|58.229333|76.534667|
+|整窗signed净used B|−29667328|−37912576|
+|plugin Update均ms（含GC/量具）|1.097116|1.521258|
+
+native各96751marks，无截断；A12/B18事件组成2/3完整0..5周期、各同本端主线程/generation0，所有GC落productUpdate。A collector81.2700/76.5013ms，mark73.5946/70.1909、reclaim5.5886/4.5637；B76.7901/75.6554/80.5681，mark71.0050/70.6055/74.5451、reclaim3.9405/3.5545/4.0943。五段整数ticks各完整闭合，mark占90.556–93.325%，仍无独立STW。活动位A为PumpReceive/空，B为PumpReceive/TickSession/空，只是GC执行位置，非累计分配源。
+
+客机frame26812长100.629ms含collector80.5681，位于productUpdate但四instrumented method位全0；before used446287872→after356429824、capacity447934464不变。另一客机24467/25672 wall93.272/93.099分别collector76.7901/75.6554；主机25382/27200 wall99.143/93.678。这个新窗只单条>100，未捕r78约166ms+64KiB容量变化，不能以本窗mark主导解释那个峰值或推出堆策略。
+
+全3000相邻native段net/time闭合，五类productUpdate/Late/probeLate/cameraCallbacks/residual各如实报；updatePhases=false，28细分未请求不说闭合。原生总net A−29667328/B−37912576与frame表净差相等。residual wall41773.4457/41041.6051ms，仍不当完整engine账；Update正部44.178667/69.365333KiB/f是净used而非allocated。native/source Late偏差max0.0004/0.0332ms，全部mark采样max0.0913/0.2133ms、总12.6970/12.6766ms保留，不当全部观察器成本。
+
+load两端invalid0/Bossalive1/AI1:0，raw presence/living/inRoom恒1、gone/inactive0、单instance−196684/−234094；state峰54/54、非零2700/2694。保留health70→66/74→71.5无增加，边界71→66/74.5→71.5；初始100诊断/原伤害，已看end图Boss/复制体/激光与弹幕可见，未当正常难度或像素等价。此Boss没有下潜，**不能补r78的Meduzi IsGone缺口**。OBSERVED只限新窗GC分段/净used/真实负载，客机独有成因/稳定频率/暂停改善保持UNCOVERED。
+
+独立raw核准边界/3000分母/GC/五段/净账/生命/原始presence/终结；其初次错位相邻事件得到mark0.05ms已按0..5定义撤回，未改量具。actual inputs七managed/runner与r72实际native C源、owned产品logs/frame/native/load/边界/end图已保。绝对run/祖先/树无重解析、ownedPID不存在、no消费者/依赖核准；仅本新run执行复制清理CreateProcess前策略拒绝，未执行、不重试/换工具。当前新他票16436/34620仅读PID，不读日志/控制。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR698开放无部署；详细轻量结果见[packetnet-summary](issue695-packetnet-summary-20261108.json)的secondFloorNewSeedNativeWindow。
