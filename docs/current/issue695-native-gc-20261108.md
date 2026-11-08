@@ -60,7 +60,7 @@ r49 Bossalive1恒、nativeAI1/0、无死亡/ghost/invalid，state max36/35、非
 
 ## 340–450MB里住了什么
 
-目标UnityPlayer为2017.4.27。真实mono.dll导出表：`GC_dump`、`mono_gc_walk_heap`、`GC_get_free_bytes`无导出；object/class/size和Unity liveness、`mono_unity_capture_memory_snapshot` / `mono_unity_free_captured_memory_snapshot`有导出。有native helper/头文件不等于可动态链接内部libgc函数；没有加载另一份libgc冒充当前堆。
+目标UnityPlayer为2017.4.27。2026-11-08本轮再次只读解析实际`EtG_Data/Mono/EmbedRuntime/mono.dll`：x64、806个具名导出；`GC_dump`、`mono_gc_walk_heap`、`GC_get_free_bytes`均无，object/class/size和Unity liveness、`mono_unity_capture_memory_snapshot` / `mono_unity_free_captured_memory_snapshot`有导出。**证伪范围是“两条接口可直接一行动态接入当前DLL”**，不是断言内部实现不存在。有native helper/头文件不等于运行时可链接；没有加载DLL、调用私有地址或另一份libgc冒充当前堆。
 
 实际DLL的used-size汇编为两个native计数读取相减，heap-size读前者；对应公开Unity源码是`GC_get_heap_size()-GC_get_free_bytes()`。libgc的free接口只返回`GC_large_free_bytes`下界。因此used包括尚未回收对象、保守保留、部分size-class空槽/对齐等，不能叫live；capacity-used不代表全部碎片。r49 A/B GC后collector-free约101.18/89.10MiB（23.68%/21.66%），不能据<50%否掉“大半碎片”。
 
@@ -68,7 +68,7 @@ r49 Bossalive1恒、nativeAI1/0、无死亡/ghost/invalid，state max36/35、非
 
 r50第一张1048576对象上限实际截断：A丢85953/B88107，各一次runtime内部世界重启，status窗成功不覆盖`UNCOVERED(inventory-truncated,inventory-world-restarted-during-walk)`；约141/142MB是已收录逻辑bytes，不作完整总量。仅按实测约113万对象将helper上限升2097152，另登记r51，原r50不改。r51两次跑前遇其它票owned EtG而未调用runner/目录不存在；后自然空闲且现役锁允许才启动。
 
-**r51最终静态根子集 OBSERVED**：两端完整3120窗结束后一次inventory，droppedObjects/classes0、内部worldRestarts0、sentinelObjects1；used/capacity前后相等，没有强制GC。A 1,134,530对象/3,959类指针、逻辑147,857,569B（141.008MiB），B 1,136,684/3,920、149,395,533B（142.475MiB）。A/B当时used319.758/316.852MiB、capacity427.332/411.363MiB，collector-free107.574/94.512MiB；**未归因差额178.750/174.377MiB，不是碎片估计**。typed只解释约44.10%/44.97% used，不能把另外55%叫空洞。这个结果属于安静首层，不代表151长局大堆。
+**r51最终静态根子集 OBSERVED，本轮原表复算一致**：两端完整3120窗结束后一次inventory，droppedObjects/classes0、内部worldRestarts0、sentinelObjects1；used/capacity前后相等，没有强制GC。A 1,134,530对象/3,959类指针、逻辑147,857,569B（141.008MiB），B 1,136,684/3,920、149,395,533B（142.475MiB）。A/B当时used319.758/316.852MiB、capacity427.332/411.363MiB，collector-free107.574/94.512MiB；**未归因差额178.750/174.377MiB，不是碎片估计**。typed只解释约44.10%/44.97% used，不能把另外55%叫空洞。这个结果属于安静首层，不代表151长局大堆。现有6项堆分析测试再次通过，仅核统计/缺证口径，本轮没有新游戏或全堆dump。
 
 |类名合并排行|A MiB / 对象|B MiB / 对象|
 |---|---|---|
