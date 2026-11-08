@@ -686,3 +686,26 @@ r108保留A2440..5439/B1719..4718，B4228长帧114.951/collector92.2948ms在**�
 重新逐字核#713 S3：只产品变量、getter/Inventory至少−90%、列帧分位/GC/calls/net/负值与“所列可见行为回归”；“所列”是S2的None/三正模式/首读/preStart/同值/replacement/destroy/QuickRestart，不是全游戏像素视听。r94/r96 Idle与r100/r101 Combat单变量分别−97.8365/−97.8489%，getter97→0/98→0、GC如实1→1；r98/r104原列有限原生等价已验。此前因后加“完整视听未齐”阻止S3属于扩大验收，本轮明确纠正：**#713 S3可勾，3/3（本轮+1）**，不关闭票、不将它称共享大GC或整个Goal修完。scene-cachedNone跃迁、自然挑战完整视听/任意外部mod与后层负载边界继续缺证，不额外追加成原票拒收条件。
 
 #695 M4原文只要求证据指向的“单点修复完成同法复测与可见行为回归”，未要求GC率下降/共享大GC全部修复；#713有限修复因此支持 **M4勾选，4/4（本轮+1）**。这是有限诊断清单，不等于用户原始“客机卡顿成因修掉”的完整Goal；大GC暂停/客机独有后层负载/完整性能目标仍未解决，Goal保持active，两票及PR保持open，正式151未动。下一步推进真正剩余大暂停与代表负载问题，不再为已验有限票凭空新增验收门或重复跑小热点。
+
+### r109持续战斗：源间隙与主机GC关联，不是HOLD因果
+
+本轮自有`dadd1b81`、fetch main仍`2a1e923e`，155/r95Product不变。先只读核更早安装：实际Mono导出`mono_profiler_load`与Mono driver的--profile/mono_profiler_startup有实现；嵌入宿主须主动调用，实际UnityPlayer没有该接口/--profile字符串，managed preloader执行时已可能触发sticky profile_allocs。**UNCOVERED(early-allocation-install)**，不冒称Unity支持该启动参数，不试私有钩子/改私有门/堆策略。后转现有源时钟路径，不第三次重跑晚装回调。
+
+只tools在原HOLD分析之外加固定**>100ms观察到的相邻成员dispatch间隙**：host发送与client handler的同host0x30 `(sequence,sourceMillis,id)`匹配，保QPC/本端frame实际锚、client正常帧/生命/GC与hostGC overlap分开。member与unique packet pair、joint去重各有分母；arrival区间另列采到的mode，空样本不是mode0。host/client各自retained边界，缺life或未匹配均null；初始actor计数可缺不能补三敌。first8只观测成员，不默认连续发包或全量。16sourcegap合成、34nativeGC、27frame通过；独立静态最初混B本地id的误报已按host0x30 wire实际域撤回，未为误报加guard。旧本会话r87原表复算零>100成员间隙/零HOLD，未重跑或洗绿死亡缺证。
+
+#695评论14858已预登记唯一`build/issue695-sourcegap-combat-long-20261108-r109-84ae775d`：首层天然`Castle_Easy_Bulletman_Dance_002`/产品复制体、原seed/Pilot/UDP/native960×540/60fps/vSync0，**30120剔120保30000，各端独立十块3000**，不same-tick/WINDOW，N/T不适用。原r107Probe/helper、r95Product复用，只buffered基本frame/load/nativeGC LateOnly/sourcegap开，其它重臂/窗后smoke关；初100诊断血一次、原伤害/移动翻滚、不回血/开火/给枪。不是产品A/B或正常难度。先前他票37332/38120同handles自然终结后，重新扫描空闲+现役mutex1ms才实际启动owned22828/35176，不读控他票日志，不因观测timeout重启。
+
+r109最终RECORDED、四GAME/CAPTURE disposed/failure空，原表/flush/close数闭合；native time/net各30000闭合、sourcegap无丢。**frame整体UNCOVERED(combat-load-or-life)**：初三敌逐步减少，A三/二/一/零各13305/862/8498/7335帧，B13298/866/8493/7343。A首次少于三16146、全无25506；B15380/24739。玩家全程活且同房、HP A100→76/B100→88.5，B nativeAI全0/A随actor0..3；projectile peak6/nonzero21130/21041。原30000分母保留，不把后段抽掉制造固定负载或通关通过。
+
+|端/保留范围|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期 / 次每分钟|
+|---|---|---|---|
+|A2841..32840|16.595666 / 16.577 / 20.064 / 21.981 / 102.586|11 / 4|11 / 1.325647|
+|B2082..32081|16.600173 / 16.567 / 18.371 / 24.953 / 101.858|12 / 2|12 / 1.445768|
+
+所有>50同帧GC0/1/2各1（不是相加三次），Acollector77.8934–91.6827/B76.4828–88.0567ms。A完整间隔41.594/45.650/45.121/45.049/45.208/49.228/48.684/48.714/50.661/62.063s；B40.693/40.542/40.624/40.615/40.535/40.711/43.280/43.336/44.190/46.857/50.346s。A十块GC1,2,1,1,1,1,1,1,1,1，>100为1,0,0,1,1,0,0,0,0,1；B2,1,1,1,1,2,1,1,1,1，>100为1,0,0,1,0,0,0,0,0,0。B非GC>25有273/A21，不能因较高尾数就归因某未量段；本臂LateOnly所有未标记工作仍residual。
+
+**新关联OBSERVED**：A/B0x30 packets各6013行、sequence集合20..6032/source/member同条一致，最大records6，故本窗first8包含所有这些包记录；保留A5979/B5980包。B实际playback40201，剔预热后40057/518实体，mode0=40014、mode1=43、**HOLD0**。15个>100ms成员间隙/9个packet pairs重叠**8个唯一hostGC周期**；均exact arrival、client retained正常≤50ms、活/同房/无本地GC。dispatch116.3108–144.3094ms、arrival115.4883–149.1469ms；区间采样均插值/外推无HOLD，不把source-gap或Extrap改称可见卡顿因果。只有其中10成员/5packet pairs两端仍三初始敌，另外5保actor下降/最后一条host零初始敌边界。hostGC可能影响源样本间隔成立为关联，不排除网络/队列/自然采样，不据此调Delay/120ms/同步频率/内容。
+
+容量A448163840→464941056/B431345664→448122880B；used起点413016064/416444416、终点370749440/366559232B，正部net-used31.6777/33.8835KiB/f、负帧11/12。不是actualallocated/live/碎片或同堆对照。原>100零的短窗现在捕到重复GC长帧，但主机>100更多、轻弹幕/渐降负载与151长局不同，客机独有大暂停主因和稳定重载复现仍缺证。
+
+本run七份实际managed/runner源、native源码与产品logs另保，最小frame/native/source/load/边界/所见图本地留。绝对路径/祖先/树无重解析、marker/owned终结核完；仅新r109运行副本清理CreateProcess前拒绝/BLOCKED未执行、不重试/换工具，旧对象不碰。独立raw按30000确认GC/源包同键/actor下降/终结；其40201/520ids与mode40157/44为含预热，已明确不混保留40057/518/40014/43。#695有限4/4（本轮+0）、#7133/3+0，两票/PR开放无正式部署，完整卡顿Goal仍active。下一步应测同关联中的实际显示轨迹或可持续代表后层负载，不以零HOLD或source间隙关联代修复，不再重复已验库存热点。

@@ -12,6 +12,89 @@ def table(path):
         return list(csv.DictReader(stream, delimiter="\t"))
 
 
+def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, playback):
+    arrivals = defaultdict(list)
+    for packet in packets["B"]:
+        for index in range(min(int(packet["records"]), 8)):
+            arrivals[(int(packet["sequence"]), int(packet["sourceMillis"]), int(packet["id" + str(index)]))].append(packet)
+    previous = {}
+    gaps = []
+    first = frames["roles"]["A"]["firstFrame"] + 120
+    last = frames["roles"]["A"]["lastFrame"]
+    client_first = frames["roles"]["B"]["firstFrame"] + 120
+    client_last = frames["roles"]["B"]["lastFrame"]
+    for packet in packets["A"]:
+        if not first <= int(packet["frame"]) <= last:
+            continue
+        for index in range(min(int(packet["records"]), 8)):
+            identity = int(packet["id" + str(index)])
+            prior = previous.get(identity)
+            previous[identity] = packet
+            if prior is None:
+                continue
+            start, end = int(prior["ticks"]), int(packet["ticks"])
+            gap_ms = (end - start) * 1000 / frequency
+            if gap_ms <= 100:
+                continue
+            before_key = (int(prior["sequence"]), int(prior["sourceMillis"]), identity)
+            after_key = (int(packet["sequence"]), int(packet["sourceMillis"]), identity)
+            before_arrivals, after_arrivals = arrivals[before_key], arrivals[after_key]
+            before = max(before_arrivals, key=lambda row: int(row["ticks"])) if before_arrivals else None
+            after = min(after_arrivals, key=lambda row: int(row["ticks"])) if after_arrivals else None
+            exact = before is not None and after is not None and int(after["ticks"]) > int(before["ticks"])
+            arrival_ms = None
+            normal = None
+            living = None
+            client_overlap = None
+            observed_modes = None
+            if exact:
+                arrival_start, arrival_end = int(before["ticks"]), int(after["ticks"])
+                arrival_ms = (arrival_end - arrival_start) * 1000 / frequency
+                selected = list(range(int(before["frame"]), int(after["frame"]) + 1))
+                if selected and all(client_first <= frame <= client_last and frame in client_frames and frame in client_load for frame in selected):
+                    normal = all(float(client_frames[frame]["deltaMs"]) <= 50 for frame in selected)
+                    living = all(client_load[frame]["dead"] == "False" and client_load[frame]["ghost"] == "False"
+                        and client_load[frame]["loading"] == "False" and client_load[frame]["inputOverridden"] == "False"
+                        and client_load[frame]["sameRoom"] == "True" and float(client_load[frame]["health"]) > 0 for frame in selected)
+                client_overlap = sum(cycle["startTicks"] < arrival_end and cycle["endTicks"] > arrival_start for cycle in client_gc)
+                observed_modes = dict(Counter(int(row["mode"]) for row in playback.get(identity, [])
+                    if arrival_start <= int(row["ticks"]) <= arrival_end))
+            matching = [cycle for cycle in host_gc if cycle["startTicks"] < end and cycle["endTicks"] > start]
+            host_selected = list(range(int(prior["frame"]), int(packet["frame"]) + 1))
+            host_actors = min(int(host_load[frame]["initialActorsAlive"]) for frame in host_selected) \
+                if all(frame in host_load and "initialActorsAlive" in host_load[frame] for frame in host_selected) else None
+            client_actors = min(int(client_load[frame]["initialActorsAlive"]) for frame in selected) \
+                if exact and all(frame in client_load and "initialActorsAlive" in client_load[frame] for frame in selected) else None
+            gaps.append({"id": identity, "beforeSequence": before_key[0], "afterSequence": after_key[0],
+                "beforeSourceMillis": before_key[1], "afterSourceMillis": after_key[1],
+                "hostBeforeTicks": start, "hostAfterTicks": end,
+                "hostBeforeFrame": int(prior["frame"]), "hostAfterFrame": int(packet["frame"]),
+                "clientBeforeTicks": int(before["ticks"]) if exact else None,
+                "clientAfterTicks": int(after["ticks"]) if exact else None,
+                "clientBeforeFrame": int(before["frame"]) if exact else None,
+                "clientAfterFrame": int(after["frame"]) if exact else None,
+                "hostDispatchGapMs": gap_ms, "hostGcOverlapCount": len(matching),
+                "hostGcOverlapMs": sum((min(end, cycle["endTicks"]) - max(start, cycle["startTicks"])) * 1000 / frequency for cycle in matching),
+                "exactArrivalSequences": exact, "clientArrivalGapMs": arrival_ms,
+                "sampledPlaybackModeRowsDuringArrivalGap": observed_modes,
+                "clientFramesUnderOrEqual50Ms": normal, "clientLifeAndRoomValid": living, "clientGcOverlapCount": client_overlap,
+                "hostInitialActorsAliveMin": host_actors, "clientInitialActorsAliveMin": client_actors})
+    unique = {(row["beforeSequence"], row["beforeSourceMillis"], row["afterSequence"], row["afterSourceMillis"]) for row in gaps}
+    joint = [row for row in gaps if row["hostGcOverlapCount"] > 0 and row["exactArrivalSequences"]
+        and row["clientFramesUnderOrEqual50Ms"] is True and row["clientLifeAndRoomValid"] is True and row["clientGcOverlapCount"] == 0]
+    return {"thresholdMs": 100, "memberGapsOverThreshold": len(gaps), "uniquePacketPairsOverThreshold": len(unique),
+        "hostGcAssociatedMemberGaps": sum(row["hostGcOverlapCount"] > 0 for row in gaps),
+        "livingNormalClientNoGcExactArrivalHostGcMemberGaps": len(joint),
+        "livingNormalClientNoGcExactArrivalHostGcUniquePacketPairs": len({(row["beforeSequence"], row["beforeSourceMillis"],
+            row["afterSequence"], row["afterSourceMillis"]) for row in joint}),
+        "threeInitialActorsEachEndJointMemberGaps": sum(row["hostInitialActorsAliveMin"] == 3
+            and row["clientInitialActorsAliveMin"] == 3 for row in joint),
+        "gaps": gaps, "limits": ["Threshold is a diagnostic dispatch-gap threshold, not a HOLD/pixel-stall criterion.",
+            "Only first eight packet members are observed; missing intervening members can create apparent member gaps.",
+            "Member gaps and unique packet pairs are separate denominators; neither counts independent causal stalls.",
+            "Handler-entry matching is not accepted-record or SDK-delivery evidence, and collector overlap is association only."]}
+
+
 def analyze(directory):
     frames = json.loads((directory / "frame-analysis.json").read_text(encoding="utf-8-sig"))
     native = json.loads((directory / "native-analysis.json").read_text(encoding="utf-8-sig"))
@@ -59,6 +142,7 @@ def analyze(directory):
             modes[int(row["mode"])] += 1
     client_frames = {int(row["frame"]): row for row in table(directory / "B/frame-times.tsv")}
     client_load = {int(row["frame"]): row for row in table(directory / "B/pair-combat-load.tsv")}
+    host_load = {int(row["frame"]): row for row in table(directory / "A/pair-combat-load.tsv")}
     host_gc = native["roles"]["A"]["gcCycles"]
     client_gc = native["roles"]["B"]["gcCycles"]
     episodes = []
@@ -132,6 +216,7 @@ def analyze(directory):
                 "limits": "State-mode sample, not pixels; exact sequence/member anchors do not exclude network/queue effects or unrecorded members beyond first8"})
             index += 1
     return {"status": "OBSERVED(sampled-source-gap-state)", "productAcceptance": False,
+        "dispatchGaps": dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, by_entity),
         "packetRows": {role: len(rows) for role, rows in packets.items()}, "sampledEntityCount": len(by_entity),
         "sampledModeRows": dict(modes), "holdEpisodes": len(episodes),
         "normalClientNoGcHoldEpisodes": sum(row["observedEpisodeBoundaries"]
