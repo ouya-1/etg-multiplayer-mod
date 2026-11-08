@@ -5637,6 +5637,24 @@ namespace EtgMultiplayer
                 if (anim == null || anim.Library == null || anim.Library.clips == null) return;
                 ApplyRemoteCostume(p, anim);
 
+                // #619：飞船形态不能按索引映射 clip。主机发的是**常规角色**的 clip 索引，
+                // 而 `PlayerCoopShip` 的库是另一套（shared_auto_002 的
+                // `8280630779479504734`，32 个 clip：`idle_e`/`fire_e`/`dodgeroll_*`）——
+                // 索引指过去是无关帧，画面上就是那颗红球（用户截图 2026-11-08）。
+                // 飞船只需要姿态与朝向，动画按自己库的 `idle_e` 循环即可。
+                if (ghostShips.Contains(key))
+                {
+                    tk2dSpriteAnimationClip idle = anim.GetClipByName("idle_e");
+                    if (idle != null && anim.CurrentClip != idle) anim.Play(idle);
+                    tk2dBaseSprite shipSpr = anim.GetComponent<tk2dBaseSprite>();
+                    if (shipSpr != null)
+                    {
+                        ApplyRemoteOverrideColor(p, shipSpr);
+                        shipSpr.FlipX = p.presFlip;
+                    }
+                    return;
+                }
+
                 // replay the exact clip AND phase the remote player is on (same
                 // character asset => identical clip ordering), plus facing flip.
                 // re-sync whenever the clip changes or drift exceeds 2 frames.
