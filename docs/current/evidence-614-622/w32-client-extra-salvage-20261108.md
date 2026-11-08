@@ -1,0 +1,56 @@
+# w32 第二处差异：客机多出 `Salvage` 残骸方块（未归因就定案）
+
+## 现象
+
+w32 combat 截图（同一时刻两端）：
+
+- **主机**：巨舰下方左右两侧是空的。
+- **客机**：左右两侧各有一块深色方形舱体（约 x=300-400 / x=560-660，y=160-280）。
+
+## 对象是谁
+
+`finalscenario_pilot` bundle 直读（`tools/inspect_finalscenario_renderers.py`），
+32 个 renderer 里有 **6 个 `Salvage` / `Salvage (1..5)`**。
+
+`Salvage` 是 `PilotPastController.FloatingCrap` 的子物体
+（`CollectPastSceneController` 的 `PilotPastController` 字段名单里有 `"FloatingCrap"`，
+`src/EtgMultiplayerPastScene.cs:280`）。
+
+## 主机为什么看不见
+
+`PilotPastController.Start()` 在完整开场分支末尾调用
+`ToggleFriendAndJunk(state: false)`（`decompiled/PilotPastController.cs:157`），
+`HandleFriendAndJunkToggle`（`:181-222`）在 `state == false` 时把
+`crapSprites` 全部 `renderer.enabled = false`（`:218-221`）。
+
+**主机是通过协程把它们关掉的，不是销毁。**
+
+## 客机为什么看得见
+
+客机的 `PilotPastController` 被 `PastSceneStartPrefix` 整体接管、
+`Start` 的完整开场协程被跳过（`RegisterPastSceneController` 里
+`StopAllCoroutines()`，`src/EtgMultiplayerPastScene.cs:261`），
+所以 `ToggleFriendAndJunk(false)` **从未在客机执行**，`Salvage` 保持 prefab 的
+`enabled=true`。
+
+而 `localPastSceneSources` 的「本地原件让位」循环只关掉**登记过**的 renderer，
+`FloatingCrap` 的 `Salvage` 子物体虽然被 `RegisterPastSceneObject` 登记
+（`RegisterPastSceneValue` → `GetComponentsInChildren<Renderer>`），
+但 `PastSceneVisual` 的远端复制品用的是 `frame.Visible`
+（`renderer.enabled && gameObject.activeInHierarchy`）——主机那边 `enabled=false`，
+所以远端复制品也是隐藏的。
+
+**结果：客机本地原件没被关（协程没跑），远端复制品被正确隐藏 ⇒ 客机看得见。**
+两个来源叠加，多出来的就是它。
+
+## 与激光缺失的关系
+
+**两条独立缺陷，同一个根因家族**：客机跳过原生 `Start` 协程后，
+协程里**除渲染状态之外**的副作用没人补。激光是几何为空，这条是可见性不同步。
+
+## 未做
+
+- 没有改产品代码。要不要把客机本地的 `FloatingCrap` 也关掉，
+  需要先确认它在正常流程里是否**该**一直不可见（电影后期 `ToggleFriendAndJunk(true)`
+  会重新打开），本轮没有 w33 之外的读数支撑，不改。
+- 没有逐帧比对，只是单帧截图 + 静态归因。
