@@ -254,6 +254,21 @@ public sealed partial class RealPlayProbe
             if (BulletVictorySettlement) break;
             yield return null;
         }
+        // 客机：`BossFixtureRoomClearedState` 由并行的 `BossFixtureObserveClientFight` 在
+        // 「见过副本又看着它消失」时置位，那发生在客机自己那条协程跑到战斗结束时。
+        // w30 实测：`BULLET-VERDICT` 在 106983 行、`client fight observed ... roomCleared=1`
+        // 在 108100 行 —— observer 的 600 秒窗口先到期，于是客机读到的全是 0。
+        // 这里给客机一个有界窗口等这条判据；主机不需要（它有自己的实时对象）。
+        if (role != "A" && !BulletAgunimBodyGone)
+        {
+            float replicaUntil = Time.realtimeSinceStartup + 240f;
+            while (!BulletAgunimBodyGone && Time.realtimeSinceStartup < replicaUntil
+                   && BossFixtureProblem == null)
+            {
+                BulletFindBosses();
+                yield return null;
+            }
+        }
         // #622：结局链比 `observationSeconds` 长一点。w26 实测 `BULLET-VERDICT` 在 42583 行、
         // 产品的 `settlement visible` 在 42852 行 —— 只差约 20 秒，但 verdict 已经写完了，
         // 于是 `settlement=0`（w23/w24 读到 1 只是时序刚好）。这里在收尾前给结局一个有界窗口，

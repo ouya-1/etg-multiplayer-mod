@@ -226,6 +226,19 @@ public sealed partial class RealPlayProbe
             if (MarineVictorySettlement) break;
             yield return null;
         }
+        // 客机：`BossFixtureRoomClearedState` 由并行的 `BossFixtureObserveClientFight` 置位，
+        // 那发生在客机自己那条协程跑到战斗结束时（#622 的 w30 实测比 observer 窗口晚约
+        // 1100 行日志）。给客机一个有界窗口等这条判据。
+        if (role != "A" && !MarineBodyGone)
+        {
+            float replicaUntil = Time.realtimeSinceStartup + 240f;
+            while (!MarineBodyGone && Time.realtimeSinceStartup < replicaUntil
+                   && BossFixtureProblem == null)
+            {
+                MarineFindBoss();
+                yield return null;
+            }
+        }
         // 结局链可能比 `observationSeconds` 长一点（#622 的 w26 实测只差约 20 秒，
         // 但 verdict 已写完导致 settlement=0）。给结局一个有界窗口：credits 已开始且
         // boss 已下场才等，否则立刻返回。
