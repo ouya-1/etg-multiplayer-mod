@@ -127,6 +127,89 @@ class SourceGapAnalysisTests(unittest.TestCase):
         self.assertIsNone(gaps["gaps"][0]["clientInitialActorsAliveMin"])
         self.assertEqual(gaps["gaps"][0]["hostInitialActorsAliveMin"], 3)
 
+    def test_position_trace_reports_movement_without_claiming_pixels(self):
+        rows = [{"frame": str(frame), "ticks": str(ticks), "objectId": "7", "active": "1",
+                 "spriteEnabled": "1", "inView": "1", "gameDelta": ".016", "worldX": str(index), "worldY": "0",
+                 "screenX": str(index * 10), "screenY": "0"} for index, (frame, ticks) in enumerate([(230, 200), (231, 216), (232, 232)])]
+        gap = {"id": 42, "exactArrivalSequences": True, "clientBeforeTicks": 110, "clientAfterTicks": 340,
+               "clientArrivalGapMs": 230, "clockFrequency": 1000}
+        result = ANALYSIS.position_gap(gap, {42: rows}, {frame: {"deltaMs": "16"} for frame in range(230, 233)})
+        self.assertEqual(result["status"], "OBSERVED(position-trajectory)")
+        self.assertEqual(result["worldStationarySteps"], 0)
+        self.assertEqual(result["screenStepMaxPixels"], 10)
+        self.assertEqual(result["longestWorldStationarySpanMs"], 0)
+        self.assertEqual(result["longestScreenStationarySpanMs"], 0)
+        rows[1]["worldX"] = rows[0]["worldX"]
+        stationary = ANALYSIS.position_gap(gap, {42: rows}, {frame: {"deltaMs": "16"} for frame in range(230, 233)})
+        self.assertEqual(stationary["worldStationarySteps"], 1)
+        self.assertEqual(stationary["longestWorldStationarySpanMs"], 16)
+        self.assertEqual(stationary["longestScreenStationarySpanMs"], 0)
+        rows[1]["worldX"] = "1"
+        rows[1]["gameDelta"] = "0"
+        paused = ANALYSIS.position_gap(gap, {42: rows}, {frame: {"deltaMs": "16"} for frame in range(230, 233)})
+        self.assertFalse(paused["conditions"]["gameClockAdvancing"])
+        self.assertTrue(paused["conditions"]["localFramesUnderOrEqual50Ms"])
+        rows[1]["gameDelta"] = ".016"
+        rows[1]["objectId"] = "8"
+        self.assertEqual(ANALYSIS.position_gap(gap, {42: rows}, {})["status"], "UNCOVERED(position-frame-gap-or-object-change)")
+
+    def test_position_trace_is_opt_in_at_late_not_target_callback(self):
+        source = (ROOT / "tests/RealPlaySourceGap.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('Environment.GetEnvironmentVariable("ETGM_SOURCE_GAP_POSITION") == "1"', source)
+        self.assertIn('sprite.transform.position', source)
+        self.assertIn('camera.WorldToScreenPoint(world)', source)
+        passive = (ROOT / "tests/RealPlayPassiveClient.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('RecordSourceGapPositions();', passive)
+        entry = (ROOT / "tests/RealPlayProbe.cs").read_text(encoding="utf-8-sig")
+        late = entry.split('private void LateUpdate()', 1)[1].split('if (fullRunFrameRate', 1)[0]
+        self.assertIn('if (lightRecording)', late)
+        self.assertIn('LatePassiveClient();', late)
+
+    def test_position_gap_does_not_include_samples_outside_arrival_ticks(self):
+        gap = {"id": 42, "exactArrivalSequences": True, "clientBeforeTicks": 110, "clientAfterTicks": 340,
+               "clientArrivalGapMs": 230, "clockFrequency": 1000}
+        rows = [{"frame": str(frame), "ticks": str(ticks), "objectId": "7", "active": "1",
+            "spriteEnabled": "1", "inView": "1", "gameDelta": ".016", "worldX": str(frame), "worldY": "0",
+            "screenX": str(frame), "screenY": "0"} for frame, ticks in [(229, 100), (230, 200), (231, 216), (232, 350)]]
+        result = ANALYSIS.position_gap(gap, {42: rows}, {frame: {"deltaMs": "16"} for frame in range(230, 232)})
+        self.assertEqual(result["rows"], 2)
+        self.assertEqual(result["firstFrame"], 230)
+        self.assertEqual(result["lastFrame"], 231)
+
+    def test_position_file_row_loss_remains_uncovered(self):
+        receipt = json.loads((self.directory / "B/source-gap-status.json").read_text())
+        receipt.update(positionRequested=True, positionRows=1, positionDropped=0)
+        self.write_json("B/source-gap-status.json", receipt)
+        self.write_table("B/source-gap-positions.tsv", ["ticks", "frame"], [])
+        with self.assertRaisesRegex(ValueError, "position-recording-or-truncation"):
+            ANALYSIS.analyze(self.directory)
+
+    def test_nonfinite_position_cannot_be_reported_as_moving(self):
+        gap = {"id": 42, "exactArrivalSequences": True, "clientBeforeTicks": 110, "clientAfterTicks": 340}
+        rows = [{"frame": str(frame), "ticks": str(ticks), "worldX": "NaN", "worldY": "0",
+            "screenX": "0", "screenY": "0", "gameDelta": ".016"} for frame, ticks in [(230, 200), (231, 216)]]
+        result = ANALYSIS.position_gap(gap, {42: rows}, {})
+        self.assertEqual(result["status"], "UNCOVERED(position-nonfinite)")
+
+    def test_existing_recordings_do_not_receive_invented_positions(self):
+        result = ANALYSIS.analyze(self.directory)
+        self.assertFalse(result["positionRequested"])
+        self.assertNotIn("positionTrajectory", result["dispatchGaps"]["gaps"][0])
+
+    def test_recorded_position_table_reaches_exact_gap_analysis(self):
+        receipt = json.loads((self.directory / "B/source-gap-status.json").read_text())
+        receipt.update(positionRequested=True, positionRows=3, positionDropped=0)
+        self.write_json("B/source-gap-status.json", receipt)
+        columns = "ticks frame id objectId active spriteEnabled inView gameDelta worldX worldY screenX screenY".split()
+        self.write_table("B/source-gap-positions.tsv", columns,
+            [[ticks, frame, 42, 7, 1, 1, 1, .016, index, 0, index * 10, 0]
+             for index, (frame, ticks) in enumerate([(230, 200), (231, 216), (232, 232)])])
+        result = ANALYSIS.analyze(self.directory)
+        trajectory = result["dispatchGaps"]["gaps"][0]["positionTrajectory"]
+        self.assertEqual(trajectory["status"], "OBSERVED(position-trajectory)")
+        self.assertEqual(trajectory["spanMs"], 32)
+        self.assertEqual(trajectory["arrivalGapMs"], 230)
+
     def test_client_gc_does_not_count_as_normal_client_no_gc(self):
         self.write_json("native-analysis.json", {"status": "OBSERVED", "roles": {
             "A": {"gcCycles": [{"startTicks": 150, "endTicks": 280}]},

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -10,6 +11,50 @@ from pathlib import Path
 def table(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         return list(csv.DictReader(stream, delimiter="\t"))
+
+
+def position_gap(gap, positions, client_frames):
+    if not gap["exactArrivalSequences"]:
+        return {"status": "UNCOVERED(position-arrival-boundaries)"}
+    rows = [row for row in positions.get(gap["id"], [])
+        if gap["clientBeforeTicks"] <= int(row["ticks"]) <= gap["clientAfterTicks"]]
+    if len(rows) < 2:
+        return {"status": "UNCOVERED(position-samples)", "rows": len(rows)}
+    if any(not math.isfinite(float(row[key])) for row in rows
+           for key in ("gameDelta", "worldX", "worldY", "screenX", "screenY")):
+        return {"status": "UNCOVERED(position-nonfinite)", "rows": len(rows)}
+    if any(int(later["frame"]) != int(earlier["frame"]) + 1 or int(later["ticks"]) <= int(earlier["ticks"])
+           or later["objectId"] != earlier["objectId"]
+           for earlier, later in zip(rows, rows[1:])):
+        return {"status": "UNCOVERED(position-frame-gap-or-object-change)", "rows": len(rows)}
+    conditions = {"activeRendererInView": all(int(row["active"]) == int(row["spriteEnabled"]) == int(row["inView"]) == 1 for row in rows),
+        "gameClockAdvancing": all(float(row["gameDelta"]) > 0 for row in rows),
+        "localFramesUnderOrEqual50Ms": all(float(client_frames[int(row["frame"])]["deltaMs"]) <= 50 for row in rows)}
+    available = all(conditions.values())
+    world_steps = [math.hypot(float(later["worldX"]) - float(earlier["worldX"]),
+                             float(later["worldY"]) - float(earlier["worldY"])) for earlier, later in zip(rows, rows[1:])]
+    screen_steps = [math.hypot(float(later["screenX"]) - float(earlier["screenX"]),
+                              float(later["screenY"]) - float(earlier["screenY"])) for earlier, later in zip(rows, rows[1:])]
+    stationary_spans = {}
+    for name, steps, threshold in (("world", world_steps, 0.0001), ("screen", screen_steps, 0.5)):
+        current = 0
+        longest = 0
+        for index, value in enumerate(steps):
+            current = current + int(rows[index + 1]["ticks"]) - int(rows[index]["ticks"]) if value <= threshold else 0
+            longest = max(longest, current)
+        stationary_spans[name] = longest * 1000 / gap["clockFrequency"]
+    return {"status": "OBSERVED(position-trajectory)" if available else "UNCOVERED(position-active-projection-or-game-clock)",
+        "rows": len(rows), "firstFrame": int(rows[0]["frame"]), "lastFrame": int(rows[-1]["frame"]),
+        "conditions": conditions,
+        "spanMs": (int(rows[-1]["ticks"]) - int(rows[0]["ticks"])) * 1000 / gap["clockFrequency"],
+        "arrivalGapMs": gap["clientArrivalGapMs"],
+        "worldStepMin": min(world_steps), "worldStepMax": max(world_steps),
+        "screenStepMinPixels": min(screen_steps), "screenStepMaxPixels": max(screen_steps),
+        "worldStationarySteps": sum(value <= 0.0001 for value in world_steps),
+        "screenStationarySteps": sum(value <= 0.5 for value in screen_steps),
+        "longestWorldStationarySpanMs": stationary_spans["world"],
+        "longestScreenStationarySpanMs": stationary_spans["screen"],
+        "limits": "Only the reported interior sample span is observed, not necessarily the whole arrival gap. Late sprite-transform/projection samples are not occlusion, raster pixels or guaranteed final execution order; stationary thresholds are diagnostics and screen motion includes camera motion."}
 
 
 def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, playback):
@@ -66,6 +111,7 @@ def dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_g
             client_actors = min(int(client_load[frame]["initialActorsAlive"]) for frame in selected) \
                 if exact and all(frame in client_load and "initialActorsAlive" in client_load[frame] for frame in selected) else None
             gaps.append({"id": identity, "beforeSequence": before_key[0], "afterSequence": after_key[0],
+                "clockFrequency": frequency,
                 "beforeSourceMillis": before_key[1], "afterSourceMillis": after_key[1],
                 "hostBeforeTicks": start, "hostAfterTicks": end,
                 "hostBeforeFrame": int(prior["frame"]), "hostAfterFrame": int(packet["frame"]),
@@ -103,6 +149,8 @@ def analyze(directory):
         raise ValueError("UNCOVERED(source-gap-run)")
     packets = {}
     samples = {}
+    positions = defaultdict(list)
+    position_requested = False
     frequency = None
     for role in ("A", "B"):
         source = directory / role
@@ -114,6 +162,17 @@ def analyze(directory):
         frequency = status["clockFrequency"]
         packets[role] = table(source / "source-gap-packets.tsv")
         samples[role] = table(source / "source-gap-playback.tsv")
+        if status.get("positionRequested", False):
+            position_requested = True
+            recorded_positions = table(source / "source-gap-positions.tsv")
+            if status["positionDropped"] or len(recorded_positions) != status["positionRows"]:
+                raise ValueError("UNCOVERED(position-recording-or-truncation)")
+            if [int(row["ticks"]) for row in recorded_positions] != sorted(int(row["ticks"]) for row in recorded_positions):
+                raise ValueError("INVALID(position-row-order)")
+            if role == "B":
+                for row in recorded_positions:
+                    if frames["roles"]["B"]["firstFrame"] + 120 <= int(row["frame"]) <= frames["roles"]["B"]["lastFrame"]:
+                        positions[int(row["id"])].append(row)
         if len(packets[role]) != status["packetRows"] or len(samples[role]) != status["sampleRows"]:
             raise ValueError("UNCOVERED(source-gap-row-count)")
         receipt = json.loads((source / "frame-timing-pair.json").read_text(encoding="utf-8-sig"))
@@ -215,8 +274,12 @@ def analyze(directory):
                 "followingSampleExists": following is not None,
                 "limits": "State-mode sample, not pixels; exact sequence/member anchors do not exclude network/queue effects or unrecorded members beyond first8"})
             index += 1
+    gaps = dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, by_entity)
+    if position_requested:
+        for gap in gaps["gaps"]:
+            gap["positionTrajectory"] = position_gap(gap, positions, client_frames)
     return {"status": "OBSERVED(sampled-source-gap-state)", "productAcceptance": False,
-        "dispatchGaps": dispatch_gaps(packets, frames, client_frames, client_load, host_load, host_gc, client_gc, frequency, by_entity),
+        "positionRequested": position_requested, "dispatchGaps": gaps,
         "packetRows": {role: len(rows) for role, rows in packets.items()}, "sampledEntityCount": len(by_entity),
         "sampledModeRows": dict(modes), "holdEpisodes": len(episodes),
         "normalClientNoGcHoldEpisodes": sum(row["observedEpisodeBoundaries"]

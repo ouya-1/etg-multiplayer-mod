@@ -82,6 +82,8 @@ r50第一张1048576对象上限实际截断：A丢85953/B88107，各一次runtim
 
 还有tk2d sprite定义、UI数组、房间原型、Mono.Cecil的Instruction/TypeReference等实际保留对象；不是凭类名把对象归给产品或量具。类名合并把泛型实例合计，原类指针行仍分别保留，仅逻辑shallow大小。r51遍历+汇总耗时114.6287/114.7670ms是人为窗后暂停，不进入固定窗p99/GC率；没有用新量具暂停制造卡顿复现。完整类TSV/原始对象计数仅本地，轻量结果见`issue695-native-heap-summary-20261108.json`。
 
+接续本轮再次用只读PE解析核实际x64/806导出，并由r51两端原TSV复算对象/浅bytes/used/差额，与轻量摘要一致；6项heap分析测试通过，没有新native inventory。首次尝试环境不存在的pefile失败，未作导出证据；随后标准库PE解析实际成功，没有安装依赖或加载runtime。**“大半是碎片”“78ms应改堆策略”均仍UNCOVERED**；接口不可直接动态链接只证伪建议的接法，不否内部实现存在，也不否碎片可能影响mark。后续堆组成研究须先明确根和allocator空槽覆盖，现有snapshot不能承诺量出碎片比例；不新增全堆dump或产品策略修改。
+
 ### 本轮离线复核：组成边界与mark/reclaim（r68）
 
 自有基线`20575500`/main`2a1e923e`，产品155不变。重新只读实际`EtG_Data/Mono/EmbedRuntime/mono.dll` PE：x64、806个具名导出；两建议接口和`GC_get_free_bytes`/strong-handle foreach仍无导出。真实used汇编为两计数之差，heap读前者；对应公开Unity `mono/metadata/gc.c:415`的`GetTotalMemory(false)`直接返回used、`boehm-gc.c:172` heap减free、`libgc/misc.c:465`只读large-free。没有加载DLL、调用私有地址、另一libgc或全heap snapshot，头文件不构成运行时可链接证据。
@@ -709,3 +711,21 @@ r109最终RECORDED、四GAME/CAPTURE disposed/failure空，原表/flush/close数
 容量A448163840→464941056/B431345664→448122880B；used起点413016064/416444416、终点370749440/366559232B，正部net-used31.6777/33.8835KiB/f、负帧11/12。不是actualallocated/live/碎片或同堆对照。原>100零的短窗现在捕到重复GC长帧，但主机>100更多、轻弹幕/渐降负载与151长局不同，客机独有大暂停主因和稳定重载复现仍缺证。
 
 本run七份实际managed/runner源、native源码与产品logs另保，最小frame/native/source/load/边界/所见图本地留。绝对路径/祖先/树无重解析、marker/owned终结核完；仅新r109运行副本清理CreateProcess前拒绝/BLOCKED未执行、不重试/换工具，旧对象不碰。独立raw按30000确认GC/源包同键/actor下降/终结；其40201/520ids与mode40157/44为含预热，已明确不混保留40057/518/40014/43。#695有限4/4（本轮+0）、#7133/3+0，两票/PR开放无正式部署，完整卡顿Goal仍active。下一步应测同关联中的实际显示轨迹或可持续代表后层负载，不以零HOLD或source间隙关联代修复，不再重复已验库存热点。
+
+### r110位置投影量具；r111已登记、尚未启动
+
+本轮自有`849a2862`/main`2a1e923e`、r95Product155保持不变。r109 source mode在`SourceClockTraceRecord`处只读取target查询模式，后面仍有ClampCorrection和刚体Velocity应用，不能用mode0/1或该回调时点替最终显示位置。复用现役lightRecording→LatePassiveClient采样入口，只tests新增默认关`ETGM_SOURCE_GAP_POSITION`：原最多8个当帧selected0x30实体，在Late读取实际sprite.transform位置、主相机WorldToScreenPoint/pixelRect投影、camera位置、objectId/active/rendererEnabled（缺renderer记−1）、BraveTime gameDelta，预分配frames×8值类型缓冲，窗后一次导出。非全像素、非遮挡/整组可见性，Late顺序不保证最终物理/渲染顺序。
+
+反射字段与remoteProjectiles映射只窗前取；boxed uint仅id入槽时存一次，不每Late分配key。产品src/native/helper不改，不减弹幕/更新/频率。常态不开新开关不创建位置缓冲或采样；观察器自身成本仍在下一相邻帧间隔内，是ENV混杂，不能拿r109→新臂当产品改善。
+
+sourcegap分析只在位置明确请求时读取新表，旧录制不补造。每个exactarrival gap按本端绝对QPC取**实际内部样本跨度**，连续frame/递增ticks/同objectId才比较；active/renderer/inView、gameDelta>0、local QPC wall≤50ms分项输出。缺/丢/非有限位置/跨对象保持UNCOVERED。world步≤0.0001、screen步≤0.5px是跑前固定的diagnostic阈值，分别统计次数及连续QPC停步跨度；world/screen分开、screen包括camera运动，不称任何阈值为玩家投诉或HOLD像素判据。采样不足完整arrival gap不外推未采端点。
+
+23sourcegap专项合成（含旧表无位置、file丢行、非有限数、内部ticks筛选、真实表接线、暂停vs正常墙帧/对象变化/停步跨度）、27frame通过。指定builder PlanOnly→最终r110b Probe143源19refs0错160既有警告/scratch DELETED，私有TEMP候选已接r110 bundle；只一行positionStage元数据补清后最终重编，未将前一候选称最终原生。独立静态最初误报IDictionary/boxeduint与lightRecording分流、跨gap/双时钟，已据System.Collections.IDictionary合同和实际入口撤回；没有真实阻断，不为误报新增guard。编译/合成不代native轨迹证据。
+
+#695评论14884跑前登记r111唯一`build/issue695-sourcegap-position-20261108-r111-84ae775d`：原r95Product/r107helper/r110bProbe，首层Combat天然三敌/产品复制体、原seed/Pilot/UDP/native960×540/60fps/vSync0、**12120剔120保12000四个3000独立块**，无same-tick/WINDOW、N/T不适用。初100诊断一次、正常伤害/移动翻滚、不回血/开火/给枪，缩短时长是另一观测窗，不筛r109尾帧或改变原30000失败/缺证。native LateOnly/sourcegap+position/basebuffer开，其余重臂/窗后smoke关。只问源间隙中的Late轨迹是否停步，不预设有HOLD/停顿，不据新工具改外推策略。
+
+实际**r111未启动/目录不存在**：他票11244/38364即时live后，同handle依次等待自然终结；重新扫描发现新他票8028/12320，launch前check拒绝，未调用runner或创建输出目录，非一次实际运行失败。其后再次等同handles180s仍活；接续本轮8028/12320自然结束，重新扫描已有新他票38596/12228，没有读其日志/控窗口/暂停/停止或抢锁。原生结果`UNCOVERED(native-position-window-not-run)`，#695有限4/4（本轮+0）、#7133/3（本轮+0），两票/PR开放、整体Goal继续。r110b私有Probe/bundle保下一合法实机输入，builder scratch实际删除；没有游戏运行副本可清。仅此前新中间候选`%TEMP%/etgm695-position-probe-20261108-r110-84ae775d`删除组合命令在CreateProcess前被拒，内部检查/删除均未执行，**BLOCKED(cleanup-policy)**；未删除、不重试或换工具/移走绕过，最终r110b和active bundle仍为后续输入。旧清理拒绝目标不碰。
+
+接续专项再次通过6heap/23sourcegap/27frame分析用例；一次frame文件名未匹配显示0项，不计通过，随后按实际文件执行27项。r109原表新分析器仍HOLD0/15成员间隙、positionRequested=false，不给旧表补轨迹。静态、合成、原表复算与私编均不代r111原生或像素证据。下一步真正空闲时只执行已登记r111，不因为观测等待结束就重定义成功或补造轨迹；本轮没有新产品/堆策略/保存/线程/频率变更，未用WINDOW、N/T不适用。
+
+#695/#713票面已回读为4/4、3/3（本轮+0），评论14896/14897只报诊断进展。仅本轮新TEMP交付输入`etgm695-position-delivery-20261108-r110c-84ae775d`四份正文/评论JSON的检查和删除组合命令也在CreateProcess前被拒，内部核验/删除未执行，BLOCKED且不重试/换工具；API输入已使用并回读但未清理，不含凭据。拒绝前未声称完成核验或删除；旧拒绝目标不碰。

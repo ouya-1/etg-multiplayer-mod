@@ -979,6 +979,26 @@
       "Header/member matching is wrapper/handler-entry evidence, not SDK or accepted-record delivery",
       "This light floor1 diagnostic run is not representative 151 heavy combat, a product improvement or completion of the original stutter goal"]
   },
+  "sourceGapPositionProbe": {
+    "status": "UNCOVERED(native-position-window-not-run)", "sourceBaseline": "849a2862", "productChanged": false,
+    "newDefaultOffSwitch": "ETGM_SOURCE_GAP_POSITION", "stage": "probe-Late-sprite-transform-projection-not-raster-or-final-order",
+    "maximumSelectedEntitiesPerFrame": 8, "perFrameKeyBoxing": false, "outputBufferedUntilWindowEnd": true,
+    "positionFields": ["world", "screen", "camera", "objectId", "active", "rendererEnabled", "inView", "gameDelta"],
+    "stationaryDiagnosticThresholds": {"worldUnits": 0.0001, "screenPixels": 0.5},
+    "sourceGapSyntheticTests": 23, "frameAnalysisTests": 27,
+    "privateProbeCompile": {"sources": 143, "references": 19, "errors": 0, "existingWarnings": 160, "scratch": "DELETED"},
+    "supersededIntermediateCleanup": {"directory": "%TEMP%/etgm695-position-probe-20261108-r110-84ae775d",
+      "status": "BLOCKED(cleanup-policy)", "commandCreated": false, "removed": false, "retriedOrBypassed": false},
+    "nextWindow": {"directory": "build/issue695-sourcegap-position-20261108-r111-84ae775d", "launched": false,
+      "preregistered": true, "scenario": "Combat", "recordedFrames": 12120, "warmupFrames": 120, "retainedFrames": 12000,
+      "frequencyWindows": 4, "frameRate": 60, "initialDiagnosticHealth": 100, "normalDamagePreserved": true},
+    "limits": ["No native position samples exist for this new probe; compilation and synthetic tests are not trajectory acceptance",
+      "Only interior sampled span of an exact arrival gap is described, not unobserved gap endpoints",
+      "Late sprite/projection is not raster pixels, occlusion, whole-renderer visibility or guaranteed final execution order",
+      "Screen motion includes camera motion; diagnostic stationary thresholds are not player-visible stall gates",
+      "Other confirmed live games prevented launch; no process, window, log or game state belonging to another task was controlled",
+      "Whole stutter goal remains active and incomplete; finite issue checks do not imply large-pause repair"]
+  },
   "limits": [
     "All method arrays follow methodOrder; frameMs is mean/p50/p95/p99/max. All four span tables have no truncation or fault calls.",
     "Methods with zero calls have no span rows in that scene; hook installation is not an observed execution or a measured zero-cost invocation.",

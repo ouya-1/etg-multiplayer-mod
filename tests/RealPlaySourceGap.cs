@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using EtgMultiplayer;
 using HarmonyLib;
 using UnityEngine;
@@ -23,6 +25,15 @@ public sealed partial class RealPlayProbe
         public float arrival, display, gameDelta;
     }
 
+    private struct SourceGapPosition
+    {
+        public long ticks;
+        public int frame, slot, objectId, active, spriteEnabled, inView;
+        public uint id;
+        public float gameDelta;
+        public Vector3 world, screen, camera;
+    }
+
     private SourceGapPacket[] sourceGapPackets;
     private SourceGapSample[] sourceGapSamples;
     private int sourceGapPacketCount, sourceGapSampleCount, sourceGapPacketDropped, sourceGapSampleDropped;
@@ -32,6 +43,12 @@ public sealed partial class RealPlayProbe
     private uint[] sourceGapIds;
     private int[] sourceGapSeenFrames;
     private Harmony sourceGapHooks;
+    private bool sourceGapPositionEnabled;
+    private SourceGapPosition[] sourceGapPositions;
+    private int sourceGapPositionCount, sourceGapPositionDropped;
+    private IDictionary sourceGapRemoteStates;
+    private FieldInfo sourceGapProjectileField;
+    private object[] sourceGapPositionKeys;
 
     private void BeginSourceGap(int firstFrame, int frames)
     {
@@ -42,6 +59,15 @@ public sealed partial class RealPlayProbe
         sourceGapSamples = new SourceGapSample[frames * 8];
         sourceGapIds = new uint[8];
         sourceGapSeenFrames = new int[8];
+        sourceGapPositionEnabled = Environment.GetEnvironmentVariable("ETGM_SOURCE_GAP_POSITION") == "1";
+        if (sourceGapPositionEnabled)
+        {
+            sourceGapPositions = new SourceGapPosition[frames * 8];
+            sourceGapPositionKeys = new object[8];
+            sourceGapRemoteStates = Field<IDictionary>("remoteProjectiles");
+            Type state = typeof(EtgMultiplayerPlugin).GetNestedType("NetworkProjectile", BindingFlags.NonPublic);
+            sourceGapProjectileField = state.GetField("projectile");
+        }
         sourceGapMagic = (uint)AccessTools.Field(typeof(EtgMultiplayerPlugin), "Magic").GetRawConstantValue();
         sourceGapRevision = (byte)AccessTools.Field(typeof(EtgMultiplayerPlugin), "ProtocolRevision").GetRawConstantValue();
         sourceGapHooks = new Harmony("com.local.etg.realplay.sourcegap");
@@ -106,6 +132,7 @@ public sealed partial class RealPlayProbe
             selected = Array.IndexOf(probe.sourceGapIds, 0u);
             if (selected < 0) return;
             probe.sourceGapIds[selected] = id;
+            if (probe.sourceGapPositionEnabled) probe.sourceGapPositionKeys[selected] = id;
         }
         if (probe.sourceGapSeenFrames[selected] == frame) return;
         probe.sourceGapSeenFrames[selected] = frame;
@@ -145,11 +172,64 @@ public sealed partial class RealPlayProbe
                     + "\t" + sample.gameDelta.ToString("R", CultureInfo.InvariantCulture));
             }
         }
+        if (sourceGapPositionEnabled)
+        {
+            using (StreamWriter writer = new StreamWriter(Path.Combine(output, "source-gap-positions.tsv")))
+            {
+                writer.WriteLine("ticks\tframe\tslot\tid\tobjectId\tactive\tspriteEnabled\tinView\tgameDelta\tworldX\tworldY\tworldZ\tscreenX\tscreenY\tscreenZ\tcameraX\tcameraY\tcameraZ");
+                for (int index = 0; index < sourceGapPositionCount; index++)
+                {
+                    SourceGapPosition sample = sourceGapPositions[index];
+                    writer.WriteLine(sample.ticks + "\t" + sample.frame + "\t" + sample.slot + "\t" + sample.id
+                        + "\t" + sample.objectId + "\t" + sample.active + "\t" + sample.spriteEnabled + "\t" + sample.inView
+                        + "\t" + sample.gameDelta.ToString("R", CultureInfo.InvariantCulture)
+                        + "\t" + sample.world.x.ToString("R", CultureInfo.InvariantCulture) + "\t" + sample.world.y.ToString("R", CultureInfo.InvariantCulture)
+                        + "\t" + sample.world.z.ToString("R", CultureInfo.InvariantCulture)
+                        + "\t" + sample.screen.x.ToString("R", CultureInfo.InvariantCulture) + "\t" + sample.screen.y.ToString("R", CultureInfo.InvariantCulture)
+                        + "\t" + sample.screen.z.ToString("R", CultureInfo.InvariantCulture)
+                        + "\t" + sample.camera.x.ToString("R", CultureInfo.InvariantCulture) + "\t" + sample.camera.y.ToString("R", CultureInfo.InvariantCulture)
+                        + "\t" + sample.camera.z.ToString("R", CultureInfo.InvariantCulture));
+                }
+            }
+        }
         File.WriteAllText(Path.Combine(output, "source-gap-status.json"), "{\"status\":\"RECORDED\",\"clockFrequency\":"
             + System.Diagnostics.Stopwatch.Frequency + ",\"firstFrame\":" + sourceGapFirstFrame + ",\"lastFrame\":" + sourceGapLastFrame
             + ",\"packetRows\":" + sourceGapPacketCount + ",\"sampleRows\":" + sourceGapSampleCount
             + ",\"packetDropped\":" + sourceGapPacketDropped + ",\"sampleDropped\":" + sourceGapSampleDropped
+            + ",\"positionRequested\":" + (sourceGapPositionEnabled ? "true" : "false")
+            + ",\"positionRows\":" + sourceGapPositionCount + ",\"positionDropped\":" + sourceGapPositionDropped
+            + ",\"positionStage\":\"probe-Late-sprite-transform-projection-not-raster-or-final-order\""
             + ",\"scope\":\"0x30-only-dispatch-and-handler-not-SDK-or-validated-acceptance;first8-packet-members;max8-selected-replica-state-mode-not-pixels\"}");
         sourceGapHooks = null;
+    }
+
+    private void RecordSourceGapPositions()
+    {
+        if (!sourceGapPositionEnabled || sourceGapHooks == null || role != "B") return;
+        int frame = Time.frameCount;
+        if (frame < sourceGapFirstFrame || frame > sourceGapLastFrame) return;
+        Camera camera = GameManager.Instance.MainCameraController.Camera;
+        for (int slot = 0; slot < sourceGapIds.Length; slot++)
+        {
+            if (sourceGapSeenFrames[slot] != frame) continue;
+            object identity = sourceGapPositionKeys[slot];
+            if (!sourceGapRemoteStates.Contains(identity)) continue;
+            Projectile projectile = (Projectile)sourceGapProjectileField.GetValue(sourceGapRemoteStates[identity]);
+            if (projectile == null || projectile.sprite == null) continue;
+            if (sourceGapPositionCount == sourceGapPositions.Length) { sourceGapPositionDropped++; continue; }
+            tk2dBaseSprite sprite = projectile.sprite;
+            Renderer renderer = sprite.GetComponent<Renderer>();
+            Vector3 world = sprite.transform.position;
+            Vector3 screen = camera.WorldToScreenPoint(world);
+            Rect viewport = camera.pixelRect;
+            sourceGapPositions[sourceGapPositionCount++] = new SourceGapPosition {
+                ticks = System.Diagnostics.Stopwatch.GetTimestamp(), frame = frame, slot = slot,
+                id = sourceGapIds[slot], objectId = projectile.GetInstanceID(),
+                active = projectile.gameObject.activeInHierarchy ? 1 : 0,
+                spriteEnabled = renderer == null ? -1 : renderer.enabled ? 1 : 0,
+                inView = screen.z > 0f && viewport.Contains(new Vector2(screen.x, screen.y)) ? 1 : 0,
+                gameDelta = BraveTime.DeltaTime, world = world, screen = screen, camera = camera.transform.position
+            };
+        }
     }
 }
