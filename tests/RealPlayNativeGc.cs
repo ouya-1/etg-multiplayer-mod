@@ -539,3 +539,128 @@ public static class RealPlayNativeGc
             + ",\"counterScope\":\"GC-callback-active-method-not-allocation\"}");
     }
 }
+
+public static class RealPlayComponentNet
+{
+    private struct FrameBucket
+    {
+        public long calls, signedBytes, positiveBytes, negativeCalls, ticks, maxTicks, gcCalls, faults;
+    }
+
+    private struct ComponentSpan
+    {
+        public int index, gc0;
+        public long used, ticks;
+        public bool recording;
+    }
+
+    private static FrameBucket[] buckets;
+    private static System.Collections.Generic.Dictionary<int, int> animatorGroups;
+    private static int firstFrame, frameCount;
+    private static int[] classified;
+    private static string directory;
+    private static Harmony hooks;
+
+    public static void Begin(int first, int frames, string output, Type pluginType)
+    {
+        if (Environment.GetEnvironmentVariable("ETGM_NATIVE_COMPONENT_NET") != "1") return;
+        firstFrame = first;
+        frameCount = frames;
+        directory = output;
+        buckets = new FrameBucket[frames * 6];
+        classified = new int[4];
+        animatorGroups = new System.Collections.Generic.Dictionary<int, int>();
+        Type replica = pluginType.Assembly.GetType("EtgMultiplayer.NetworkEnemyReplica");
+        Type quarantine = pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine");
+        foreach (tk2dSpriteAnimator animator in UnityEngine.Object.FindObjectsOfType<tk2dSpriteAnimator>())
+        {
+            int group = 0;
+            for (Transform owner = animator.transform; owner != null; owner = owner.parent)
+            {
+                if (owner.GetComponent(replica) != null) { group = 2; break; }
+                if (owner.GetComponent(quarantine) != null) { group = 1; break; }
+            }
+            animatorGroups[animator.GetInstanceID()] = group;
+            classified[group]++;
+        }
+        hooks = new Harmony("com.local.etg.realplay.componentnet");
+        hooks.Patch(AccessTools.Method(typeof(tk2dSpriteAnimator), "LateUpdate"),
+            prefix: new HarmonyMethod(typeof(RealPlayComponentNet), "AnimatorBegin"),
+            finalizer: new HarmonyMethod(typeof(RealPlayComponentNet), "SpanEnd"));
+        hooks.Patch(AccessTools.Method(quarantine, "Suppress"),
+            prefix: new HarmonyMethod(typeof(RealPlayComponentNet), "SuppressBegin"),
+            finalizer: new HarmonyMethod(typeof(RealPlayComponentNet), "SpanEnd"));
+        hooks.Patch(AccessTools.Method(pluginType, "TickEnemyGhosts"),
+            prefix: new HarmonyMethod(typeof(RealPlayComponentNet), "GhostsBegin"),
+            finalizer: new HarmonyMethod(typeof(RealPlayComponentNet), "SpanEnd"));
+    }
+
+    private static void SpanBegin(int group, out ComponentSpan state)
+    {
+        state = new ComponentSpan();
+        int frame = Time.frameCount - firstFrame;
+        if (buckets == null || frame < 0 || frame >= frameCount) return;
+        state.index = frame * 6 + group;
+        state.gc0 = GC.CollectionCount(0);
+        state.used = GC.GetTotalMemory(false);
+        state.ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+        state.recording = true;
+    }
+
+    private static void AnimatorBegin(tk2dSpriteAnimator __instance, out ComponentSpan __state)
+    {
+        int group;
+        if (!animatorGroups.TryGetValue(__instance.GetInstanceID(), out group)) group = 3;
+        SpanBegin(group, out __state);
+    }
+
+    private static void SuppressBegin(out ComponentSpan __state) { SpanBegin(4, out __state); }
+    private static void GhostsBegin(out ComponentSpan __state) { SpanBegin(5, out __state); }
+
+    private static Exception SpanEnd(ComponentSpan __state, Exception __exception)
+    {
+        if (!__state.recording) return __exception;
+        long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - __state.ticks;
+        long delta = GC.GetTotalMemory(false) - __state.used;
+        FrameBucket bucket = buckets[__state.index];
+        bucket.calls++;
+        bucket.signedBytes += delta;
+        if (delta > 0) bucket.positiveBytes += delta;
+        if (delta < 0) bucket.negativeCalls++;
+        bucket.ticks += ticks;
+        if (ticks > bucket.maxTicks) bucket.maxTicks = ticks;
+        if (GC.CollectionCount(0) != __state.gc0) bucket.gcCalls++;
+        if (__exception != null) bucket.faults++;
+        buckets[__state.index] = bucket;
+        return __exception;
+    }
+
+    public static void Close()
+    {
+        if (buckets == null) return;
+        hooks.UnpatchSelf();
+        string[] names = { "Animator.Other", "Animator.Quarantine", "Animator.Replica", "Animator.Unclassified",
+            "NativeEnemyQuarantine.Suppress", "TickEnemyGhosts" };
+        using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "component-net.tsv")))
+        {
+            writer.WriteLine("frame\tgroup\tcalls\tsignedBytes\tpositiveBytes\tnegativeCalls\tticks\tmaxTicks\tgcCalls\tfaults");
+            for (int frame = 0; frame < frameCount; frame++)
+                for (int group = 0; group < names.Length; group++)
+                {
+                    FrameBucket bucket = buckets[frame * 6 + group];
+                    writer.WriteLine((firstFrame + frame) + "\t" + group + "\t" + bucket.calls + "\t" + bucket.signedBytes
+                        + "\t" + bucket.positiveBytes + "\t" + bucket.negativeCalls + "\t" + bucket.ticks
+                        + "\t" + bucket.maxTicks + "\t" + bucket.gcCalls + "\t" + bucket.faults);
+                }
+        }
+        File.WriteAllText(Path.Combine(directory, "component-net-status.json"), "{\"status\":\"RECORDED\",\"firstFrame\":"
+            + firstFrame + ",\"frames\":" + frameCount + ",\"clockFrequency\":" + System.Diagnostics.Stopwatch.Frequency
+            + ",\"classifiedOther\":" + classified[0] + ",\"classifiedQuarantine\":" + classified[1]
+            + ",\"classifiedReplica\":" + classified[2]
+            + ",\"groups\":[\"Animator.Other\",\"Animator.Quarantine\",\"Animator.Replica\",\"Animator.Unclassified\",\"NativeEnemyQuarantine.Suppress\",\"TickEnemyGhosts\"]"
+            + ",\"scope\":\"inclusive-QPC-and-net-used-by-initial-animator-ancestor-not-actualallocated-or-full-engine\"}");
+        buckets = null;
+        animatorGroups = null;
+        hooks = null;
+    }
+}

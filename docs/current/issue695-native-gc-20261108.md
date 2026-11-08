@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `053574c9`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `91033e46`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -913,3 +913,30 @@ r123保留A2388..5387/B1732..4731各3000、无loading、native time/net闭合；
 独立raw只核binary精确长度/runtime/计数/sentinel、static缺失分类/图和差0、GC序列/12000恒载/终结及B单长帧，同原表一致；assembly只declared-type，不全图独立重遍/像素验收。实际managed/runner/native/parser源和productlogs另保、原binary/frame/native/load与所见BulletKing截图本地。只读绝对路径/祖先/树无reparse、markers、four-owned/noConsumer核完；唯一新inputs/BepInEx/save/helpers清理CreateProcess前拒绝、内部检查删除未执行，BLOCKED且不重试/换工具/移走，旧拒绝目标不碰。产品/保存/线程/频率/内容/GC策略未改，有限4/4与3/3本轮+0，完整Goal仍active。
 
 票面4/4、3/3（本轮+0）回读、评论14978/14979≤300字；仅本轮r124离线目录八份已用API正文/评论请求响应的清理命令CreateProcess前拒绝，内部检查删除未执行、不含凭据、BLOCKED且不重试/换工具/移走，旧拒绝输入不碰。14snapshot/16ABI最终通过，轻量summary核心frame/GC/collector/图与输出逐项复算相同，静态/分析/原生和产品验收仍分账。
+
+### r125–r127实际组件净堆与wall：不凭浅图选优化
+
+停止以静态heap类排行推累计申请，评论14983/14984登记默认关`ETGM_NATIVE_COMPONENT_NET`及Idle/Boss两独立窗。实际游戏Assembly-CSharp经Cecil只读确认tk2dSpriteAnimator无Update、逐帧入口LateUpdate；主链LateUpdate/VisibilityCheck/UpdateAnimation/SetFrameInternal无直接引用newobj/newarr，但ProcessEvents条件分支可创建emissive iterator或VFX闭包/实例，不能用静态主链否认所有分配。独立IL核验只背景，不当运行时次数。
+
+仅tests在fixedwindow Begin一次枚举animator按祖先NetworkEnemyReplica/NativeEnemyQuarantine/Other分类，后出现id保Unclassified；每调用首尾GetTotalMemory(false)/GC0/QPC，预分配frames×6桶，Close后才写表。新增Suppress/Ghosts独立组，异常finalizer原样返回，产品/内容/组件开关/频率/保存/线程/GC策略不改。逐次正差截断、负调用另计，signed/positive/calls/wall按600帧约10秒窗汇总；壁时非CPU、不剔全部Harmony/观察器成本，global页粒度净used非actualallocated/独占所有权。9分析/16ABI测试、指定PlanOnly/143源19refsProbe私编0错160既有警告/scratch DELETED；独立静态当前契约无真实阻断，不为理论目标丢失加guard。
+
+r126 Idle原seed892748981/native960×540/Pilot/UDP/60fps/vSync0、3120剔1203000；即时空闲/mutex1ms首起owned12300/38616、同runnerterminal RECORDED/failure空，四GAME/CAPTURE disposed/failures空。保A2319..5318/B1713..4712、native time/net各3000闭合。A mean/p50/p95/p99/max16.591559/16.578/20.123/22.753/100.486ms，B16.586097/16.573/18.162/21.187/83.159；>50各1/>100 A1/B0/GC各1，collector85.061/66.3404ms。容量A481677312/B431300608B不同，不把量具/角色差作GC因果。B wholeframe正净28.0067KiB/f与组件桶独立。
+
+r127 Boss即时无EtG/mutex1ms首起owned2700/31916、同runnerterminal RECORDED/failure空，四终结空失败；原seed892748982/BulletKingRoom01/初100一次正常伤害、固定窗移动翻滚不开火回血/3120剔1203000。保A9251..12250/B8514..11513、time/net闭合。A frame16.588095/16.573/20.072/21.290/91.176ms，B16.608872/16.551/19.413/21.155/89.890；>50 A1/B2/>100全0/GC1/2，collector69.8422与72.5058/72.7804ms，客机唯一完整间隔29.080s。Boss1恒，无death/loading/gone/missing；另初actor2→1，A2334/666帧、B2363/637帧，首下降11585/10877，保全分母不称双actor恒载。弹丸状态峰165/164非像素密度，边界血96→92/96→90.5；wholeframe正净39.2587/40.8093KiB/f。
+
+|客机组|Idle calls / 正净KiB每帧 / wall ms每帧|Boss calls / 正净KiB每帧 / wall ms每帧|
+|---|---|---|
+|Animator.Other|846000 / 0.017333 / 0.103054|1130401 / 0.002667 / 0.124046|
+|Animator.Quarantine|24000 / 0 / 0.003864|27000 / 0 / 0.003964|
+|Animator.Replica|0 / 无实际调用 / 无实际调用|44362 / 0 / 0.010848|
+|Animator.Unclassified|12000 / 0 / 0.002560|24276 / 0.028000 / 0.022755|
+|Suppress|388 / 0.004000 / 0.000547|485 / 0.002667 / 0.000783|
+|TickEnemyGhosts|3000 / 0.062667 / 0.308010|3000 / 0.025333 / 0.116373|
+
+主机Idle Other870000/0.014667KiB/f/0.109922ms/f、其余0calls；Boss Other978607/0.046667/0.108588，Unclassified49108/0.056/0.030300，其余0calls。所有桶负调用/fault/组件内GC0变化均0；原frame/native有GC而无组件变化，不能把这些组当collector执行点。9analysis测试复跑，四表各18720=3120×6行，12组五600块signed/positive/calls/ticks精确回总，独立raw一致。B Idle初分类321/8/24但Replica0calls，Unclassified12000保缺；Boss初514/9/44、两端都有Unclassified，**未补祖先分类**。各组不可相加当全engine exclusive账，raw曾将组和0.058667KiB/f叫全帧已指出：真正frame表B40.809333KiB/f独立。
+
+**证伪范围：本窗“已分类复制体/隔离动画是主要正净used信号来源”不成立**；不是zeroallocated，页粒度/回收/其它线程及埋点外申请仍缺证。未分类动画与更深事件来源UNCOVERED；既有Ghosts wall也只0.12–0.31ms/f，不足解释80ms暂停，不据此改动画/隔离/缓存。两工况是诊断而非产品AB，不把分类少或zero净当完整Goal通过。
+
+实际managed/runner/native/parser源与productlogs另保、原frame/native/组件/load/所见Boss图本地。两run分别只读核绝对路径/祖先/树无reparse、marker、four-owned终结/noConsumer；各唯一新inputs/BepInEx/save/helpers清理CreateProcess前拒绝、内部检查删除未执行，BLOCKED且不重试/換工具/移走，旧拒绝目标不碰。未用same-tick/WINDOW、N/T不适用，有限4/4与3/3本轮+0、PRopen/正式151未动，完整Goalactive；下一步转实测尚未归属的client主路径/engine环节，不重复已否的动画主净源或静态堆census。
+
+票面4/4、3/3（本轮+0）回读，评论14985/14986≤300字；仅本轮r125离线目录八份已用API正文/评论请求响应的清理命令CreateProcess前拒绝，内部检查删除未执行、不含凭据、BLOCKED且不重试/换工具/移走，旧拒绝输入不碰。9component/16ABI最终通过、轻量summary四端frame/GC/group/分类/collector与现有输出逐项一致，不将统计或私编代完整性能修复。
