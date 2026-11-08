@@ -280,6 +280,18 @@ public static class PastSceneVisualTests
         Check(visual.IsAlive(), "fresh visual reports alive");
         UnityEngine.Object.Destroy(GameObject.Created[GameObject.Created.Count - 1]);
         Check(!visual.IsAlive(), "scene-unloaded root reports dead");
+        // 重建不是目的，重建后能正常把帧写进去才是。旧对象已销毁，新建一个同 id 的
+        // visual 必须重新走完整 Apply 路径，且不再抛异常。用 mesh 帧验几何那条分支。
+        PastSceneWire.Frame meshFrame = PastSceneCapture.ReadRenderer(native.GetComponent<MeshRenderer>(), 73, "Clockhair/hour/");
+        Check(meshFrame.Kind == PastSceneWire.Mesh && meshFrame.Vertices.Length == 9, "mesh frame fixture");
+        PastSceneVisual rebuilt = new PastSceneVisual(meshFrame, null, name => null);
+        rebuilt.Apply(meshFrame);
+        GameObject rebuiltRoot = GameObject.Created[GameObject.Created.Count - 1];
+        Mesh rebuiltMesh = rebuiltRoot.GetComponent<MeshFilter>().sharedMesh;
+        Check(rebuiltRoot.layer == meshFrame.Layer && rebuiltRoot.transform.position.y == meshFrame.Values[1], "rebuilt applies layer and pose");
+        Check(rebuiltMesh.vertices.Length == 3 && rebuiltMesh.subMeshCount == meshFrame.Triangles.Length, "rebuilt writes geometry");
+        Check(rebuilt.IsAlive(), "rebuilt stays alive");
+        rebuilt.Dispose();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
 }
