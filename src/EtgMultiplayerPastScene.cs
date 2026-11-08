@@ -611,8 +611,9 @@ namespace EtgMultiplayer
                         if (entry.Value.Identity.IndexOf("rogue-", StringComparison.Ordinal) < 0) continue;
                         MeshFilter filter = entry.Key != null ? entry.Key.GetComponent<MeshFilter>() : null;
                         Mesh mesh = filter != null ? filter.sharedMesh : null;
+                        int points = mesh != null ? mesh.vertices.Length : 0;
                         beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0)
-                            + ":g" + (mesh != null ? mesh.vertexCount + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "none");
+                            + ":g" + (points > 0 ? points + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0");
                     }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
                         + " calls=" + pastBeamCalls + " beamNonNull=" + pastBeamNonNull
