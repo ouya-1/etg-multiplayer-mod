@@ -26,9 +26,29 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-DEFAULT_BUNDLE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "..", "..", "EtG_Data", "StreamingAssets", "Assets", "shared_auto_002")
+def _find_bundle():
+    """从本文件所在目录逐级向上找游戏安装目录下的资源。
+
+    本仓可能在主检出（`multiplayer_mod/`）里，也可能在
+    `multiplayer_mod/.claude/worktrees/<name>/` 下，两者到游戏根
+    的层数不同，所以逐级探测而不是写死相对路径。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    while True:
+        candidate = os.path.join(here, "EtG_Data", "StreamingAssets",
+                                 "Assets", "shared_auto_002")
+        if os.path.exists(candidate):
+            return candidate
+        parent = os.path.dirname(here)
+        if parent == here:
+            break
+        here = parent
+    raise SystemExit(
+        "找不到游戏资源目录（EtG_Data/StreamingAssets/Assets/shared_auto_002）；"
+        "请用 --bundle 显式指定")
+
+
+DEFAULT_BUNDLE = _find_bundle()
 
 COLLECTION = "Pilot_Ship_Collection"
 # 用来抽样的帧：idle_e 的第 0 帧（spriteId 13）。
