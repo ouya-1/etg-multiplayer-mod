@@ -5649,17 +5649,17 @@ namespace EtgMultiplayer
                         Material shipMat = shipSprite.renderer.material;
                         if (shipMat.HasProperty("_Perpendicular"))
                             shipMat.SetFloat("_Perpendicular", shipMat.GetFloat("_Perpendicular"));
-                        // 调色板：**优先用 prefab 的 `PaletteTex`**（用户 2026-11-08
-                        // 现场「两架战机颜色相同」）。原版
-                        // `PlayerSpaceshipController.Start()`（`decompiled/PlayerSpaceshipController.cs:33-37`）
-                        // 就是写这个字段：`PlayerCoopShip.PaletteTex` = `atlas0_coop_palette`
-                        // （粉紫系），而本机 `PlayerRogueShip` 不带该字段、用材质自带的
-                        // `atlas0_palette`（蓝白系）——**两张调色板不同正是「异色合作位」的来源**。
-                        // 之前为对齐 w50 对照里那架本机飞船而优先取材质自带的那张，
-                        // 结果 ghost 与本地那架同色，与用户要的「异色」相反。
-                        Texture shipPal = ship != null ? ship.PaletteTex : null;
-                        if (shipPal == null && shipMat.HasProperty("_PaletteTex"))
-                            shipPal = shipMat.GetTexture("_PaletteTex");
+                        // 调色板：**统一用材质自带的 `atlas0_palette`**（蓝色系）。
+                        // 用户 2026-11-08 决定：所有 ghost 小飞机都保持蓝色，
+                        // 靠**机体周围的描边颜色**区分队友（与普通角色 ghost 同一机制，
+                        // 见 `EnsureRemoteOutline` / `OutlineColorForSlot`）。
+                        // 之前试过改用 `PlayerCoopShip.PaletteTex`（`atlas0_coop_palette`，
+                        // 粉紫系），确实能跟本地那架区分开，但游戏里只有固定几张调色板、
+                        // 没有按 P1–P4 分的版本，做不到「颜色与左上角玩家色一一对应」；
+                        // 描边方案不需要新生成纹理，且与角色 ghost 的表现一致。
+                        Texture shipPal = shipMat.HasProperty("_PaletteTex")
+                            ? shipMat.GetTexture("_PaletteTex") : null;
+                        if (shipPal == null && ship != null) shipPal = ship.PaletteTex;
                         if (shipPal != null) shipPalettes[p.assignedSlot] = shipPal;
                         // #619：shader 也必须存住并每帧拉回。
                         // `PlayerController` 的 `Start()` 里有
