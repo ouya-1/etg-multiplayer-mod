@@ -414,9 +414,17 @@ public sealed partial class RealPlayProbe
 
     private void RobotWriteVerdict()
     {
-        bool body = RobotDeathClipFrames > 0;
+        // 客机的 boss 呈现**不在 replica 的 animator 上**：`PastSceneDeathPrefix`
+        // （`src/EtgMultiplayerPastScene.cs:159-163`）在客机直接 return false，死亡表现由
+        // PAST-SCENE 的 Mesh 帧推（`sourceVelocity` 见 `RobotSamplePastSceneBodies` 的读数）。
+        // 所以 `RobotDeathClipFrames > 0` 这条对客机恒假，用它当 `body` 会让客机永远判
+        // `INCOMPLETE(robot-native-observation)`。主机沿用 animator 判据，客机改用
+        // 「PAST-SCENE 是否出现过 view」（w13 客机 `pastViews=0/0on` 就是这一条缺读数）。
+        bool body = role == "A" ? RobotDeathClipFrames > 0 : RobotPastViewEverSeen;
         bool retired = role == "A" ? RobotBodyGone : (RobotReplica == null || RobotReplica.gameObject == null);
-        RobotObservation.N1 = body ? "observed:death-clip-family" : "INCOMPLETE(robot-death-clip-not-observed)";
+        RobotObservation.N1 = body
+            ? (role == "A" ? "observed:death-clip-family" : "observed:past-scene-mesh")
+            : (role == "A" ? "INCOMPLETE(robot-death-clip-not-observed)" : "INCOMPLETE(past-scene-view-not-observed)");
         RobotObservation.N2 = RobotTimeTubeSeen
             ? (RobotVictorySettlement ? "observed:credits-and-settlement" : "observed:credits-start")
             : "INCOMPLETE(credits-not-reached)";
