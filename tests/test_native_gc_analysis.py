@@ -59,6 +59,51 @@ class NativeGcAnalysisTests(unittest.TestCase):
         self.assertEqual(result["gcCycles"][0]["heapAnchors"]["before"]["frame"], 221)
         self.assertEqual(result["gcCycles"][0]["heapAnchors"]["after"]["frame"], 222)
 
+    def add_counter_tail(self, counter_frame=222):
+        marks = ANALYSIS.read_table(self.source / "native-gc-marks.tsv")
+        for mark in marks:
+            if mark["frame"] >= 224:
+                mark["ticks"] += 10000
+                mark["sampleEndTicks"] += 10000
+                if mark["sourceTicks"]:
+                    mark["sourceTicks"] += 10000
+        columns = "index ticks sampleEndTicks sourceTicks usedBytes capacityBytes scope frame thread camera".split()
+        self.write_table("native-gc-marks.tsv", columns, [[mark[key] for key in columns] for mark in marks])
+        self.write_table("frame-times.tsv", "frame loading deltaMs heapBytes gc0 gc1 gc2".split(),
+            [[frame, "False", 26 if frame == 224 else 16, frame * 4096,
+              int(frame >= counter_frame), int(frame >= counter_frame), int(frame >= counter_frame)]
+             for frame in range(101, 3221)])
+
+    def test_non_gc_timing_requires_counter_columns(self):
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["nonGcTiming"]["status"], "UNCOVERED(frame-counter-columns)")
+        self.assertIsNone(result["nonGcTiming"]["tailFrames"])
+
+    def test_non_gc_tail_uses_previous_late_and_exact_update_scopes(self):
+        self.add_update_phases()
+        self.add_counter_tail()
+        result = ANALYSIS.analyze_role(self.source, "B")["nonGcTiming"]
+        self.assertEqual(result["status"], "OBSERVED(native-and-counter-filter)")
+        self.assertEqual(result["frameMs"]["count"], 2999)
+        self.assertEqual(result["nativeCollectorFrames"], [222])
+        self.assertEqual(result["counterChangedFrames"], [222])
+        self.assertEqual(result["tailCount"], 1)
+        tail = result["tailFrames"][0]
+        self.assertEqual((tail["frame"], tail["wallMs"]), (224, 26))
+        self.assertAlmostEqual(tail["categoryMs"]["productUpdate"], .56)
+        self.assertAlmostEqual(tail["categoryMs"]["betweenBoundaryResidual"], 25.44)
+        self.assertAlmostEqual(sum(tail["categoryMs"].values()), tail["nativeAnchorMs"])
+        self.assertAlmostEqual(sum(tail["updatePhaseMs"].values()), tail["categoryMs"]["productUpdate"])
+        self.assertAlmostEqual(result["tailCategoryMs"]["productUpdate"]["mean"], .56)
+
+    def test_non_gc_filter_excludes_counter_change_even_without_native_overlap(self):
+        self.add_counter_tail(counter_frame=224)
+        result = ANALYSIS.analyze_role(self.source, "B")["nonGcTiming"]
+        self.assertEqual(result["nativeCollectorFrames"], [222])
+        self.assertEqual(result["counterChangedFrames"], [224])
+        self.assertEqual(result["frameMs"]["count"], 2998)
+        self.assertEqual(result["tailCount"], 0)
+
     def test_failed_install_is_not_zero_gc(self):
         self.write_json("native-gc-status.json", {"status": "UNCOVERED(native-install)"})
         result = ANALYSIS.analyze_role(self.source, "B")

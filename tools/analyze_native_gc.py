@@ -4,6 +4,7 @@ import argparse
 from bisect import bisect_left, bisect_right
 import csv
 import json
+from math import ceil
 from pathlib import Path
 
 
@@ -36,6 +37,15 @@ def scope_names(event):
 def read_table(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         return [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream, delimiter="\t")]
+
+
+def distribution(values):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return {"count": len(ordered), "mean": sum(ordered) / len(ordered),
+        **{name: ordered[ceil(len(ordered) * fraction) - 1]
+           for name, fraction in (("p50", .5), ("p95", .95), ("p99", .99))}, "max": ordered[-1]}
 
 
 def analyze_role(source, role, frequency_windows=1):
@@ -255,6 +265,34 @@ def analyze_role(source, role, frequency_windows=1):
                 update_closed_frames += 1
         if update_closed_frames != len(frames):
             missing.append("update-phase-ledger-not-closed")
+    counter_columns = all(key in rows[frame] for frame in range(begin_frame - 1, final_frame + 1)
+                          for key in ("gc0", "gc1", "gc2"))
+    non_gc_timing = {"status": "UNCOVERED(frame-counter-columns)", "thresholdMs": 25,
+                     "frameMs": None, "tailFrames": None}
+    if counter_columns:
+        counter_frames = {frame for frame in range(begin_frame, final_frame + 1)
+            if any(int(rows[frame][key]) != int(rows[frame - 1][key]) for key in ("gc0", "gc1", "gc2"))}
+        non_gc = [frame for frame in frames if not frame["gc"] and frame["frame"] not in counter_frames]
+        tail_frames = []
+        for frame in non_gc:
+            if frame["wallMs"] <= 25:
+                continue
+            categories = {name: sum(segment["wallMs"] for segment in frame["segments"]
+                                   if segment["category"] == name) for name in phase_totals}
+            phases = {name: sum(segment["wallMs"] for segment in frame["segments"]
+                               if segment["updatePhase"] == name) for name in UPDATE_PHASES} if update_phases else None
+            tail_frames.append({"frame": frame["frame"], "wallMs": frame["wallMs"],
+                "nativeAnchorMs": frame["nativeAnchorMs"], "nativeMinusSourceMs": frame["nativeMinusSourceMs"],
+                "categoryMs": categories, "updatePhaseMs": phases})
+        non_gc_timing = {"status": "UNCOVERED(native-recording-coverage)" if missing else "OBSERVED(native-and-counter-filter)",
+            "thresholdMs": 25, "frameMs": distribution([frame["wallMs"] for frame in non_gc]),
+            "counterChangedFrames": sorted(counter_frames),
+            "nativeCollectorFrames": [frame["frame"] for frame in frames if frame["gc"]],
+            "tailCount": len(tail_frames), "tailFrames": tail_frames,
+            "tailCategoryMs": {name: distribution([frame["categoryMs"][name] for frame in tail_frames])
+                               for name in phase_totals},
+            "tailUpdatePhaseMs": {name: distribution([frame["updatePhaseMs"][name] for frame in tail_frames])
+                                  for name in UPDATE_PHASES} if update_phases else None}
     return {"status": "UNCOVERED(" + ",".join(sorted(set(missing))) + ")" if missing else "OBSERVED", "role": role,
         "firstFrame": begin_frame, "lastFrame": final_frame, "analyzedFrames": len(frames),
         "gcCycles": marked_cycles, "over50": sum(frame["wallMs"] > 50 for frame in frames),
@@ -272,6 +310,7 @@ def analyze_role(source, role, frequency_windows=1):
         "maxAbsNativeMinusSourceMs": max(abs(frame["nativeMinusSourceMs"]) for frame in frames),
         "anchorCapacityMin": min(frame["capacityBytes"] for frame in frames),
         "anchorCapacityMax": max(frame["capacityBytes"] for frame in frames),
+        "nonGcTiming": non_gc_timing,
         "limits": ["Collector START-to-END is a collector envelope, not necessarily an independent main-thread stop-world pause.",
             "Mark/reclaim timings require complete same-thread/generation event boundaries; missing phases remain uncovered independently of the collector envelope.",
             "A dominant mark interval does not measure live bytes, allocation origins or fragmentation, and a short reclaim interval does not exclude fragmentation effects on marking.",
@@ -283,6 +322,7 @@ def analyze_role(source, role, frequency_windows=1):
             "Product Update/Late are plugin methods, not all engine Update/Late work; all unmarked gaps remain explicit residual.",
             "Update subdivisions are adjacent boundary intervals, including interop and product diagnostic costs, not exclusive allocated bytes.",
             "Camera intervals retain instance IDs and do not imply only the main camera or pure GPU rendering.",
+            "Non-GC timing excludes both native collector-overlap frames and adjacent counter changes; its categories are wall intervals, not CPU-time or causal attribution.",
             "No same-tick host/client pairing or product improvement is asserted."]}
 
 

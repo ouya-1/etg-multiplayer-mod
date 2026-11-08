@@ -587,6 +587,54 @@
     },
     "cleanup": "New r86/r87 execution-copy cleanup rejected before CreateProcess; not executed, retried or bypassed"
   },
+  "nonGcTailReanalysis": {
+    "status": "OBSERVED(native-and-counter-filter)",
+    "sourceBaseline": "e0a0323e",
+    "productChanged": false,
+    "thresholdMs": 25,
+    "recordedFrames": 3120,
+    "warmupFrames": 120,
+    "retainedFrames": 3000,
+    "nonGcFramesEachRole": 2999,
+    "excluded": "Both native collector-overlap frames and adjacent gc0/1/2 counter changes; one coincident frame per role in these runs",
+    "r63Idle": {
+      "directory": "build/issue695-updatephases-idle-20261108-r63-84ae775d",
+      "A": {"nonGcP99Ms": 25.3003, "tailCount": 35, "tailProductUpdateMeanMs": 9.919782857142858},
+      "B": {"nonGcP99Ms": 24.5552, "tailCount": 14, "tailProductUpdateMeanMs": 9.727957142857141}
+    },
+    "r67Boss": {
+      "directory": "build/issue695-projectilemethods-boss-20261108-r67-84ae775d",
+      "A": {"nonGcP99Ms": 21.8181, "tailCount": 0, "tailProductUpdateMeanMs": null},
+      "B": {"nonGcP99Ms": 24.7661, "tailCount": 21, "tailProductUpdateMeanMs": 9.156861904761904,
+        "tailSessionMeanMs": 7.977328571428571}
+    },
+    "r75Boss": {
+      "directory": "build/issue695-audioinbox-boss-20261108-r75-84ae775d",
+      "A": {"nonGcP99Ms": 21.1345, "tailCount": 0, "tailProductUpdateMeanMs": null},
+      "B": {"nonGcP99Ms": 23.7645, "tailCount": 7, "tailProductUpdateMeanMs": 9.827628571428571,
+        "tailProductLateMeanMs": 0.0004, "tailProbeLateMeanMs": 0.2613857142857143,
+        "tailCameraCallbacksMeanMs": 1.2616, "tailResidualMeanMs": 14.749642857142858,
+        "tailSessionMeanMs": 6.527328571428571,
+        "tailFrames": [
+          {"frame": 10892, "wallMs": 25.5453, "productUpdateMs": 9.3419, "sessionMs": 8.3202},
+          {"frame": 10992, "wallMs": 25.8619, "productUpdateMs": 10.7902, "sessionMs": 0.1395, "tailMs": 9.5942},
+          {"frame": 11674, "wallMs": 25.0752, "productUpdateMs": 8.2687, "sessionMs": 7.2428},
+          {"frame": 11860, "wallMs": 28.0072, "productUpdateMs": 11.0751, "sessionMs": 6.6968, "worldMs": 3.7719},
+          {"frame": 12015, "wallMs": 25.203, "productUpdateMs": 9.1851, "sessionMs": 8.5653},
+          {"frame": 12852, "wallMs": 26.984, "productUpdateMs": 11.3272, "sessionMs": 6.7214, "tailMs": 3.9541},
+          {"frame": 13069, "wallMs": 26.028, "productUpdateMs": 8.8052, "sessionMs": 8.0053}
+        ]}
+    },
+    "nextWindow": "r88 Idle: existing recovery six-method trace plus native Update phases, preregistered; runner not invoked while another EtG is live",
+    "limits": [
+      "Non-GC tail phase intervals are wall time including observer/interop/scheduler effects, not CPU samples or exact allocation origins",
+      "The Idle run does not show client-only excess; Boss runs show excess but are not a product before/after A/B",
+      "Session is an adjacent ProfileMark interval containing many methods; TickClientRecovery is a candidate, not yet a matched per-frame cause",
+      "One r75 tail is in tail rather than session; no claim that recovery explains every tail or the large collector pause",
+      "Residual is all unclassified native intervals, not engine CPU or GPU; camera pairs use actual matching IDs",
+      "Independent initial positional scope and incomplete window arithmetic were corrected against actual marks; no product change was made for the review errors"
+    ]
+  },
   "limits": [
     "All method arrays follow methodOrder; frameMs is mean/p50/p95/p99/max. All four span tables have no truncation or fault calls.",
     "Methods with zero calls have no span rows in that scene; hook installation is not an observed execution or a measured zero-cost invocation.",

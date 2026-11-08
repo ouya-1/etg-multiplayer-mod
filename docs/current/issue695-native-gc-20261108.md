@@ -508,3 +508,21 @@ r86原登记首层Boss/30120长窗，owned24828/3156实际起；B129.04s在Castl
 source hook真实执行：B保留样本5032行、71个累计id，mode0=5024、mode1=8、HOLD=0。仅8条外推是末端id90/91各4帧，没有完整HOLD episode，不当客机样本从未冻结或151投诉否证。主机GC原QPC704165701035..704166415540，两侧同成员45/46/47 source70807→70889、sequence325→326，dispatch gap82.0457ms；GC前包在704165698834、后包704166519291。此一次GC没有达到120ms外推上限的HOLD证据，亦未量可见像素。两端全包distinct-source751，最大header gap约1525ms但可能因无活弹/新实体间断，不拿全体包空档代同实体HOLD。
 
 本轮只证采样可用与有限无HOLD，客机独有主因仍UNCOVERED；不能据普通轻负载短窗改播放上限、缓存或同步频率。下一步在可持续真实负载下取更长同合同，或按已测共有GC与客机更高p99另查受控内容差异，不把零HOLD工具结果代整个Goal。r86/r87已核绝对路径/祖先/树无重解析/owned终结/no消费者，actual sources/产品logs/frame/native/source-gap/load/边界/所见图保最小证据；各新run执行复制清理CreateProcess前策略拒绝，未执行、不重试/换工具，旧拒绝目标不碰。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR698开放无部署。
+
+## 当前非GC长尾：先拆已有原表，再复用恢复量具（r88）
+
+自有`e0a0323e`/main`2a1e923e`，Product155布局候选不变。本轮不继续查旧堆导出或扩native方法slot；现有分析器新增`nonGcTiming`，在每端独立保留3000帧内同时排除native collector区间重叠和三代counter变化，再选`wallMs>25`。分位沿既有nearest-rank，native QPC四位与frame表三位不强行相等。逐帧类别仍上一Late→本Late，Update细分按真实scope，camera按实际ID，residual不叫engine CPU/GPU；缺counter列或native覆盖缺证分别保留。没有运行时探针或产品变化。
+
+|当前构建窗|A/B 非GC帧|A/B 非GC p99 ms|A/B >25帧|客机尾帧Update/session均值ms|
+|---|---|---|---|---|
+|r63 Idle|2999/2999|25.3003/24.5552|35/14|9.7280/4.1141|
+|r67 Boss|2999/2999|21.8181/24.7661|0/21|9.1569/7.9773|
+|r75 Boss|2999/2999|21.1345/23.7645|0/7|9.8276/6.5273|
+
+r75七条尾帧native类别总和182.7046ms：Update68.7934、Late0.0028、probeLate1.8297、camera8.8312、residual103.2475。客机frame11860 wall28.0072，Update11.0751，session(scope15→16)6.6968、world(scope25→26)3.7719；frame10992主要tail9.5942而非session，不能说一个调用解释所有尾帧。Boss额外尾帧实际落插件Update、其中session常7–9ms；安静窗则主机尾帧更多。每端各一GC的排除帧native/counter一致；旧GC/phase/残差等已有字段逐值复算不变，新增分段不倒填旧数据。
+
+候选依据当前源码：session内TickClientRecovery每0.5s驱动PersistClientRecovery→CaptureClientJournal；当前TICKS有7–8ms峰，但聚合不能配到具体尾帧，TickSession自身native span仍小。**待证的是周期快照CPU区间，不是已否的写盘大暂停假说**。仅复用既有`ETGM_RECOVERY_TRACE`六方法(parent/span/QPC/observer)与原native28阶段，不新增slot、不改保存/线程/cache/GC策略。恢复表Late时刻在frame表之后，只用同端绝对ticks/包含关系，不能按标签硬配。逐帧writer污染明确单列，非零扰动或产品因果A/B。
+
+已跑前登记新唯一`build/issue695-recovery-tail-idle-20261108-r88-84ae775d`：原seed/Pilot/UDP/首层Idle/3120剔120取3000、60fps/vSync0/native相机/960×540/原生3血，r39Product/r85dProbe/r72native复用，无spawn/加血/给枪/传送；nativeGC/updatePhases/recoveryTrace/base buffer开，其余方法、packet、audio、source-gap、heap、tickalloc重臂关。只问非GC尾帧与实际Persist/Capture是否关联，write/pack另报、不预设结果；不代表151战斗负载，不same-tick/WINDOW，N/T不适用。
+
+34native分析及17恢复分析测试通过；首次新test插入位置错误导致原断言进入新作用域，已原位修正后完整执行，0项匹配的另一命令不计通过。独立初误按行位置/不完整首末区间把Update/camera/residual读错，已按真实scope/QPC撤回；未为误报改产品。原生r88尚待即时空闲与现役mutex；他票34468自然结束后新5928/30604又起，runner未调用、目录不存在，不当FAIL或无法复现。当前进度：已勾3/4（本轮+0），M4/完整Goal未完成、PR开放无部署。
