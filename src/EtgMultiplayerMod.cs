@@ -5443,6 +5443,20 @@ namespace EtgMultiplayer
                 Vector3 lp = sprite.transform.localPosition;
                 sb.Append(",lp=").Append(lp.x.ToString("F2")).Append(",").Append(lp.y.ToString("F2"))
                     .Append(",").Append(lp.z.ToString("F2"));
+                // 机身实际渲染用的那张图，以及调色板槽有没有被写进去。
+                // `tex=` 读的是 collection 名（`Pilot_Ship_Collection`），那是图集**身份**；
+                // 真正决定像素的是材质上的 `_MainTex`——`PlayerPalettized` 下它是
+                // `atlas0_pmap` 那张红色遮罩，靠 `_PaletteTex` 才映射成真实颜色。
+                // 两者要一起看才知道画出来是飞船还是那颗红球。
+                Material mat = sprite.renderer != null ? sprite.renderer.sharedMaterial : null;
+                if (mat != null)
+                {
+                    Texture main = mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
+                    Texture pal = mat.HasProperty("_PaletteTex") ? mat.GetTexture("_PaletteTex") : null;
+                    sb.Append(",main=").Append(main != null ? main.name : "-");
+                    sb.Append(",pal=").Append(pal != null ? pal.name : "-");
+                    sb.Append(",shader=").Append(mat.shader != null ? mat.shader.name : "-");
+                }
             }
             if (anim != null && anim.CurrentClip != null) sb.Append(",clip=").Append(anim.CurrentClip.name);
             return sb.Append("}").ToString();
@@ -5504,10 +5518,11 @@ namespace EtgMultiplayer
                 // hands are positioned by destroyed logic (they render as pink
                 // error quads) and CollectedCoin is a prop with a gold icon
                 // #619：`PlayerCoopShip` 的 `PlayerSprite` **不在根的直接子对象里**，
-                // 它挂在 `CoinSpot` 下面（UnityPy 直读 brave_resources_001：
-                // 根→CoinSpot(localPos 0.40,1.4,1.5)→PlayerSprite(localPos -1.06,-1.19,0.5)）。
-                // 原来的裁剪只看直接子对象，`CoinSpot` 不叫 `PlayerSprite` 就被整棵删掉，
-                // 连同里面唯一的可见 sprite——客机因此只看到本地那一架飞船（用户截图 2026-11-08）。
+                // 它挂在 `PlayerRotatePoint` 下面（UnityPy 直读 brave_resources_001：
+                // 根→PlayerRotatePoint(localPos 1.06,1.19,0)→PlayerSprite(localPos -1.06,-1.19,0.5)，
+                // 两者相抵正好归零）。原来的裁剪只看直接子对象，`PlayerRotatePoint`
+                // 不叫 `PlayerSprite` 就被整棵删掉，连同里面唯一的可见 sprite——
+                // 客机因此只看到本地那一架飞船（用户截图 2026-11-08）。
                 // 先把 `PlayerSprite` 提到根下（保持世界位姿），再按名字裁。
                 Transform body = null;
                 foreach (Transform candidate in go.GetComponentsInChildren<Transform>(true))
@@ -5516,8 +5531,9 @@ namespace EtgMultiplayer
                 {
                     body.SetParent(go.transform, true);
                     // 常规角色 prefab 的 `PlayerSprite` 就摆在根下 (0, 0, 0.5)；
-                    // 飞船那个在 `CoinSpot` 下，累计到 (≈-0.66, ≈0.21, 2.0)。
-                    // 提到根下后对齐到常规角色的位姿，避免沿用 `CoinSpot` 的偏移。
+                    // 飞船那个挂在 `PlayerRotatePoint` 下（父 (1.06,1.19,0) + 子 (-1.06,-1.19,0.5)
+                    // 累计已是 (0,0,0.5)）。提到根下后显式写成同一个位姿，
+                    // 免得依赖那两个数值恰好相消。
                     body.localPosition = new Vector3(0f, 0f, 0.5f);
                 }
                 for (int i = go.transform.childCount - 1; i >= 0; i--)
@@ -5548,7 +5564,14 @@ namespace EtgMultiplayer
                 if (GhostWantsShip())
                 {
                     PlayerSpaceshipController ship = prefab.GetComponent<PlayerSpaceshipController>();
-                    tk2dSprite shipSprite = go.GetComponentInChildren<tk2dSprite>(true);
+                    // 必须落在**机身**上。`GetComponentInChildren` 返回的是第一个，
+                    // 而 `PlayerCoopShip` 的层级里 `CollectedCoin` 排在 `PlayerSprite` 前面，
+                    // 且 `Destroy` 要到帧末才生效——上面裁剪掉的金币此刻还在，
+                    // 于是调色板/离地高度/Z 深度全部写到那枚即将消失的金币上，
+                    // 机身仍是未经过调色板映射的红色遮罩（`atlas0_pmap` 整片红），
+                    // 画面上就是用户截图里那颗红球（2026-11-08）。
+                    tk2dSprite shipSprite = body != null ? body.GetComponent<tk2dSprite>() : null;
+                    if (shipSprite == null) shipSprite = go.GetComponentInChildren<tk2dSprite>(true);
                     if (ship != null && shipSprite != null && shipSprite.renderer != null)
                     {
                         if (ship.PaletteTex != null)
