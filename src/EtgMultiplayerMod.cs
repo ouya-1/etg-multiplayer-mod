@@ -5649,19 +5649,17 @@ namespace EtgMultiplayer
                         Material shipMat = shipSprite.renderer.material;
                         if (shipMat.HasProperty("_Perpendicular"))
                             shipMat.SetFloat("_Perpendicular", shipMat.GetFloat("_Perpendicular"));
-                        // 调色板：原版 `PlayerSpaceshipController.Start()`
-                        // （`decompiled/PlayerSpaceshipController.cs:33-37`）只在
-                        // `PaletteTex != null` 时写 `_PaletteTex`；`PlayerCoopShip`
-                        // 的该字段指向 `atlas0_coop_palette`（合作位"异色"）。
-                        // w50 原生对照里渲染正确的那架读到的却是材质自带的
-                        // `atlas0_palette`，所以这里优先用材质里已有的那张，
-                        // 没有才退回 prefab 字段。取到的引用存在 `shipPalettes` 里，
-                        // 由 `DriveGhostAnimation` **每帧**重写——因为 tk2d 的
-                        // `ForceUpdateMaterial()` 会把材质换回共享实例，把这一格冲掉
-                        // （w51 读数：pal 从 atlas0_palette 变成 null）。
-                        Texture shipPal = shipMat.HasProperty("_PaletteTex")
-                            ? shipMat.GetTexture("_PaletteTex") : null;
-                        if (shipPal == null && ship != null) shipPal = ship.PaletteTex;
+                        // 调色板：**优先用 prefab 的 `PaletteTex`**（用户 2026-11-08
+                        // 现场「两架战机颜色相同」）。原版
+                        // `PlayerSpaceshipController.Start()`（`decompiled/PlayerSpaceshipController.cs:33-37`）
+                        // 就是写这个字段：`PlayerCoopShip.PaletteTex` = `atlas0_coop_palette`
+                        // （粉紫系），而本机 `PlayerRogueShip` 不带该字段、用材质自带的
+                        // `atlas0_palette`（蓝白系）——**两张调色板不同正是「异色合作位」的来源**。
+                        // 之前为对齐 w50 对照里那架本机飞船而优先取材质自带的那张，
+                        // 结果 ghost 与本地那架同色，与用户要的「异色」相反。
+                        Texture shipPal = ship != null ? ship.PaletteTex : null;
+                        if (shipPal == null && shipMat.HasProperty("_PaletteTex"))
+                            shipPal = shipMat.GetTexture("_PaletteTex");
                         if (shipPal != null) shipPalettes[p.assignedSlot] = shipPal;
                         // #619：shader 也必须存住并每帧拉回。
                         // `PlayerController` 的 `Start()` 里有
@@ -5699,17 +5697,6 @@ namespace EtgMultiplayer
 
                 Vector3 pos = p.lastPos;
                 pos.z -= 0.5f;
-                // 用户 2026-11-08：「各个角色的飞机，应该错开生成」。
-                // `lastPos` 在刚进 Past 时各端都还是同一个原点，几架 ghost 会叠在一起。
-                // 按槽位给一个扇区偏移，只在**首帧落位**时用；之后
-                // `DriveGhostAnimation` 每帧按远端真实位置覆盖，不影响正常跟随。
-                if (p.lastPos == Vector3.zero && GhostWantsShip())
-                {
-                    float angle = 90f - 60f * p.assignedSlot;
-                    float rad = angle * Mathf.Deg2Rad;
-                    pos.x += Mathf.Cos(rad) * 2.5f;
-                    pos.y += Mathf.Sin(rad) * 1.5f;
-                }
                 go.transform.position = pos;
                 LogBoth("Ghost spawned as '" + path + "' for slot " + p.assignedSlot);
 
