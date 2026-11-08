@@ -4,7 +4,7 @@
 
 2026-11-07，用户已明确允许空闲后本机双开；只改变本会话“不双开”限制，其余不干扰、存档保护、唯一私有编译入口、不合并/部署/发布边界不变。
 
-**当前进度：已勾 3/4（本轮 +0）**。产品155未新增修改。r90 Idle六槽细分实际完成：客机Inventory97均3.6800ms，扣四件equipment直接子span后仍3.6184ms；equipment388均0.0154ms，成本在库存本体不是装备序列化。主/客p99 22.184/23.650、GC各1、>100均0，不把换观察器差异当收益。具体原生ChallengeMode getter缺单例时全scene搜索为下一待量候选，active bool替代已静态证伪（临时挑战/preStart不等价），未改产品/缓存/保存。只复用slot5量真实getter，22恢复/指定Probe私编及bundle9通过、旧模式不重标；r92已登记，他票live未起。此前五尾帧Capture关联与另一world尾、r78大帧/r87死亡缺证保留，M4/Goal未完成、未用WINDOW/N/T不适用；详见[采集本体与getter候选](issue695-native-gc-20261108.md)、[轻量结果](issue695-packetnet-summary-20261108.json)。
+**当前进度：已勾 3/4（本轮 +0）**。#713恢复读取点None缓存候选已同法复测：Inventory97均3.9942→0.0864ms（−97.84%）、B p99 24.582→21.180、非GC>25尾15→1，GC仍1→1；A p99反增/堆起点差保留，不称大暂停或整体修复。采集频次不变，非None仍原getter，未按active bool跳过临时挑战。27合成/完整私编与r98实际两端窗后原生mode1/2/3、同值设置和销毁回归成立；scene/QuickRestart/战斗可见回归与实例前锚未齐，#713仍0/3，M4/整个Goal未完。旧r78大帧/r87死亡与未解释world尾保留，未用WINDOW/N/T不适用、PR开放无部署；详见[有限收益与原生边界](issue695-native-gc-20261108.md)、[轻量结果](issue695-packetnet-summary-20261108.json)。
 
 堆内容已查但没有完整答案：2026-11-08再次只读核实际Mono的806个具名导出，GC_dump/mono_gc_walk_heap/GC_get_free_bytes均无，头文件和native helper不使内部函数可动态链接。r51原类表复算主/客1134530/1136684对象、逻辑shallow141.008/142.475MiB；客机used316.852MiB中约44.97%由该静态根子集浅字节解释，差额174.377MiB只是未归属，不叫碎片。字符串/向量数组/CellData等排行有据；r50截断/世界重启缺证保留。全GC根、allocator空槽/块、151大堆代表性仍UNCOVERED，mark占约90–93%也不证明live或碎片主导。6项堆分析测试通过仅核统计口径；没有新dump、强制GC、产品或堆策略修改。
 

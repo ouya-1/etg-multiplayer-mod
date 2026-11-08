@@ -300,6 +300,7 @@ namespace EtgMultiplayer
             else
                 LogBoth("P5-18 Ark interact hook missing: ArkController.Interact not found");
             InstallHostCheckpointHooks(harmony);
+            InstallRecoveryChallengeHooks(harmony);
             LogBoth("Explicit native floor destination hooks applied.");
         }
 

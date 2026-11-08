@@ -237,6 +237,24 @@ class RecoveryTraceAnalysisTests(unittest.TestCase):
         self.assertIn('challengeDetail && index == 5 ? typeof(ChallengeManager) : productType', tracer)
         self.assertIn('challengeDetail ? typeof(ChallengeModeType)', tracer)
 
+    def test_challenge_modes_preserve_unknown_and_all_native_enum_values(self):
+        frames = [frame(11, 100, 250)]
+        spans = [span(index + 1, 0, 5, 11, 110 + index * 20, 120 + index * 20, result=value)
+                 for index, value in enumerate((-1, 0, 1, 2, 3))]
+        receipt = status(frames, spans)
+        receipt.update(captureDetailRequested=True, challengeDetailRequested=True)
+        result = ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        self.assertEqual(result["methods"]["ChallengeManager.get_ChallengeModeType"]["returnModes"],
+                         {"-1": 1, "0": 1, "1": 1, "2": 1, "3": 1})
+        spans[0]["result"] = 4
+        with self.assertRaisesRegex(ValueError, "span-result-or-role"):
+            ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+
+    def test_challenge_result_hook_keeps_exception_and_typed_enum(self):
+        tracer = (ROOT / "tests/RealPlayRecoveryTrace.cs").read_text(encoding="utf-8")
+        self.assertIn('LeaveChallenge(Exception __exception, SpanState __state, ChallengeModeType __result)', tracer)
+        self.assertIn('__exception == null ? (int)__result : -1', tracer)
+
 
 if __name__ == "__main__":
     unittest.main()

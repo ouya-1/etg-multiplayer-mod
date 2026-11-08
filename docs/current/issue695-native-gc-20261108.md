@@ -561,10 +561,44 @@ A记录2255..5374保2375..5374，B记录1595..4714保1715..4714，各3000完整�
 
 r90 actualsource/产品logs/最小原表、绝对路径/祖先/树无重解析、marker/owned终结已核。仅新run runtime/save/inputs删除CreateProcess前策略拒绝，未执行/BLOCKED、不重试或换工具，不触r88或更早拒绝目标。
 
-### r91挑战模式getter候选，r92尚待量
+### r91挑战模式getter候选，r92已直接量到慢调用
 
 当前`RecoveryState`库存采集读取`ChallengeManager.ChallengeModeType`；实际原生getter通过`Instance`，当`m_instance`空时每次`FindObjectOfType<ChallengeManager>`。普通无挑战场景可能每0.5s全场景扫描，是待量具体候选；不能因看见代码就把3.6ms全部归给它。**已静态证伪`CHALLENGE_MODE_ACTIVE ? getter : None`替代**：`GunslingKingTemporary`的Start不置true，preStart也可已有对象，bool不能等价表征实例是否存在。未改产品/保存策略/缓存。
 
 只复用slot5进一步量`ChallengeManager.get_ChallengeModeType`，owner为实际ChallengeManager、无参返回enum；`ETGM_RECOVERY_CHALLENGE_DETAIL`默认关且需captureDetail，status/methodmap真实记录，旧r90仍Equipment不重标，native与总六slot/parent/容量不变。本模式Inventory self包含未标equipment，不能与r90的self直接当收益比较。22恢复合成、指定PlanOnly与143源/19refsProbe私编0错160既有警告、scratch DELETED及bundle9通过，独立静态无阻断。
 
-新唯一`build/issue695-challenge-getter-idle-20261108-r92-84ae775d`已登记，沿r90相同Idle/原生3血/原seed/Pilot/UDP/3120剔1203000/60fps/vSync0/native镜头960×540/Product155/helper，仅r91Probe测getter，不是产品因果A/B。当前他票16572/27536live，等同handles、即时无EtG+mutex后才起；未起不当FAIL或不可复现，不控/读其日志。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，未用WINDOW/N/T不适用，PR开放无部署。
+新唯一`build/issue695-challenge-getter-idle-20261108-r92-84ae775d`在他票16572/27536自然结束、即时空闲后实际执行，锁2236ms、owned1984/16336；原Idle/3血/seed/Pilot/UDP/3120剔1203000/60fps/vSync0/native镜头960×540/Product155/helper，仅r91Probe测getter，不是产品因果A/B。A2367..5486保2487..5486、B1603..4722保1723..4722，两端frame/native/recovery OBSERVED、相邻net/time与28phase各3000闭合、四GAME/CAPTURE disposed/failures空。
+
+主/客mean16.588038/16.595562、p99 22.174/24.487、max91.700/97.606ms，GC各1、>100均0。B getter97mean3.6930010/p95 4.3925/max5.1389ms，无GC/fault；Inventory97mean3.7858330、扣getter子span后0.0928320ms，getter占其inclusive **97.5479%**。客机12条非GC>25尾帧中11条绝对sourceLateQPC包住getter3.4494–5.1389ms，另一1728无getter；仍不是全部尾帧/大GC暂停或排他CPU归因。返回值旧result均-1未采，**不能称已实测None或m_instance空**。独立raw核准统计/范围/mode/关联，实际源与owned产品logs保本run；r92新runtime/save/inputs清理CreateProcess前拒绝，未执行/BLOCKED，不重试/换工具，旧拒绝目标不碰。
+
+已新建单因 **#713（0/3，本轮+0）**：只针对客机库存读取挑战模式的实测热点，预期getter/Inventory周期wall降≥90%，需单变量产品复测和None/Challenge/Mega/临时挑战/首读/创建前Start/替换/销毁QuickRestart等价。没有因测到慢getter就上缓存或改保存频率。当前#695仍3/4+0、M4/大暂停/整个Goal未完成。
+
+### #713 r93读取实际返回，r94待原生
+
+只tests getter采用typed finalizer把真实`ChallengeModeType __result`写既有result字段，异常保-1及原异常；不改getter/新增heap读或slot。分析仅该方法接受-1/0..3并分returnModes，旧r92未知-1不补None，旧Persist布尔合同不变。24恢复合成、指定PlanOnly→Probe143源19refs0错160既有警告/scratch DELETED及bundle9通过；独立typed/provenance静态无阻断。
+
+新唯一`build/issue713-getter-mode-idle-20261108-r94-84ae775d`在31416/33196自然结束后实际执行，现役锁2065ms、owned19296/36160终结正常。A2349..5468、B1597..4716，各3120剔120保3000，原生3血/静止同房；frame/native/recovery均OBSERVED，B getter97次**真实返回0(None)**、均3.8989866ms，Inventory97均3.9941680ms，调用fault/GC0。主/客p99 22.212/24.582、GC各1、>100均0。None返回仍不单独证明不存在实例；原生慢getter机制与实例锚分开。r94actualsource/ownedlogs/终结已保，新runtime/save/inputs删除CreateProcess前拒绝/BLOCKED，未执行/不重试，不碰旧拒绝目标。
+
+### #713 r95单点读取候选与r96同法复测
+
+27源码抽取生命周期测试通过；完整Product397源/18refs/63PNG按指定builder PlanOnly/私编0错73既有警告、scratch DELETED。只`CaptureRecoveryChallengeMode`缓存完整原getter的None，非None每次原getter；原生setter prefix/finalizer维护mutationdepth并失效，创建中的同步capture不缓存；Startprefix/OnDestroypostfix/sceneLoaded失效，plugin卸载解绑。不使用active bool，不改存档内容/频率、线程/同步/可见内容或GC策略。固定版本targets已核、安装沿既有floor try/catch；独立guard误报撤回，没有为未来目标重命名加防御。任意外部mod绕过当前原生通知的直接Instantiate不宣称覆盖。
+
+r96 `build/issue713-challenge-cache-idle-20261108-r96-84ae775d`只Product换r95，同r94的Probe/helper/seed/Idle/3120剔1203000/60fps/vSync0/native镜头960×540/3血，现役锁1933ms、owned15288/8296实际完整并终结。A2284..5403、B1597..4716，frame/native/recoveryOBSERVED/28phase/time/net各3000，所有测得调用fault/GC0。不是换量具臂。
+
+|同法指标|r94改前B|r96改后B|
+|---|---:|---:|
+|Inventory calls / mean ms|97 / 3.9941680|97 / 0.0864144|
+|原生getter calls|97|0|
+|Persist calls / mean ms|97 / 4.0615845|97 / 0.1375959|
+|mean/p50/p95/p99/max ms|16.595633/16.578/18.341/24.582/96.139|16.587998/16.561/17.993/21.180/87.565|
+|非GC>25、GC各代|15、1/1/1|1、1/1/1|
+
+**OBSERVED局部收益**：Inventory均值下降97.8365%、采集频次仍97、getter在保留窗无实际调用；空returnModes不补造返回。GC次数没降、A p99由22.212反增25.108且非GC尾2→31，不能称整体帧率、稳定GC或大暂停修复。B容量431312896→431345664/used起点348684288→348807168分别保留；物理环境不被“只Product变量”消除。已有恢复输出可读None不代挑战全生命周期回归。r96 actualsource/logs/绝对路径与marker/无重解析/owned终结保最小证据，runtime/save/inputs清理CreateProcess前拒绝、未执行/BLOCKED不绕过。
+
+### #713 r97原生生命周期夹具，r98待空闲
+
+仅tests在固定帧窗、native关闭与buffer写出后，默认关`ETGM_RECOVERY_CHALLENGE_LIFECYCLE`才真实设置Challenge/Mega/临时挑战，比较setter即时capture/native、等待实际manager请求mode与m_init，samevalue setter，再直接Destroy或Mega退出走None setter，等待原Unity对象为null后比None。actualHarmony三个patch owner核对；不是强杀敌人、造readiness或性能窗，失败原样保。r97/97b指定Probe143源19refs0错160既有警告/scratch DELETED、26frame分析通过，owner误报已按new Harmony(PluginGuid)撤回。此夹具不代场景/QuickRestart完整验收。
+
+新唯一`build/issue713-challenge-lifecycle-20261108-r98-84ae775d`在16772/17108自然结束、即时空闲后实际执行，锁2054ms、owned23428/24904终结正常。A2241..5360、B1593..4712各3120剔1203000；frame/native/recoveryOBSERVED，B保留窗Inventory97、getter0，不是r96性能A/B。窗后原生生命周期两端三个Harmony patch owner成立；初始两次capture/native0，mode1/2/3的setter即时、真实m_init就绪、samevalue设置、原对象销毁后capture/native一致，Mega经None setter退出，其余直接Destroy。lifecycle.txt每端14行，所列有限原生路径成立，不能代scene/QuickRestart/任意直接Instantiate全部回归。
+
+actualsource/ownedlogs/frame/生命周期原表及绝对路径、marker、无重解析和终结保留；仅新r98 runtime/save/inputs清理CreateProcess前拒绝/BLOCKED未执行、不重试绕过。#713进度0/3（本轮+0），S1实例前锚与S2场景/QuickRestart、S3战斗可见回归仍未齐，#695仍3/4+0/完整Goal未完成，未用WINDOW/N/T不适用，PR开放无部署。下一步保留本单点候选，在同法战斗/真实换层边界补证，不因局部97.84%收益关闭Goal。

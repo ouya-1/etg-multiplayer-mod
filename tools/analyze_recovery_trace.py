@@ -83,7 +83,8 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
             raise ValueError("INVALID(span-shape)")
         if any(span[f"gc{generation}End"] < span[f"gc{generation}Start"] for generation in range(3)):
             raise ValueError("INVALID(span-gc-counter-decrease)")
-        if span["isClient"] not in (0, 1) or span["result"] not in (-1, 0, 1):
+        allowed_results = (-1, 0, 1, 2, 3) if methods[span["method"]] == "ChallengeManager.get_ChallengeModeType" else (-1, 0, 1)
+        if span["isClient"] not in (0, 1) or span["result"] not in allowed_results:
             raise ValueError("INVALID(span-result-or-role)")
         by_span[span["span"]] = span
     children = defaultdict(list)
@@ -185,6 +186,9 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
         if method == 1:
             method_summary[name]["returnTrue"] = sum(span["result"] == 1 for span in samples)
             method_summary[name]["returnFalse"] = sum(span["result"] == 0 for span in samples)
+        if name == "ChallengeManager.get_ChallengeModeType":
+            method_summary[name]["returnModes"] = {str(value): sum(span["result"] == value for span in samples)
+                for value in sorted({span["result"] for span in samples})}
     return {"status": "UNCOVERED" if reasons else "OBSERVED", "reasons": sorted(set(reasons)),
             "role": status["role"], "selection": {"startFrame": start_frame, "endFrame": end_frame,
                 "inputFrames": len(frames), "rangeFrames": len(candidates), "clientState": client_state,

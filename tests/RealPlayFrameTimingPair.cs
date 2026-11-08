@@ -424,6 +424,8 @@ public sealed partial class RealPlayProbe
         File.WriteAllText(Path.Combine(output, "frame-timing-pair.json"), JsonUtility.ToJson(recording, true));
         FlushFrameTimingBuffer();
         CloseSourceGap();
+        if (Environment.GetEnvironmentVariable("ETGM_RECOVERY_CHALLENGE_LIFECYCLE") == "1")
+            yield return RunRecoveryChallengeLifecycle();
         if (pairCombat)
         {
             using (StreamWriter writer = new StreamWriter(Path.Combine(output, "pair-combat-load.tsv")))
@@ -442,5 +444,58 @@ public sealed partial class RealPlayProbe
             CaptureProbeScreenshot(Path.Combine(output, "pair-combat-end.png"));
             yield return DrainProbeCaptures();
         }
+    }
+
+    private IEnumerator RunRecoveryChallengeLifecycle()
+    {
+        List<string> results = new List<string>();
+        foreach (string name in new[] { "set_ChallengeModeType", "Start", "OnDestroy" })
+        {
+            System.Reflection.MethodInfo target = HarmonyLib.AccessTools.Method(typeof(ChallengeManager), name);
+            HarmonyLib.Patches patches = HarmonyLib.Harmony.GetPatchInfo(target);
+            bool installed = patches != null && patches.Owners.Contains(EtgMultiplayer.EtgMultiplayerPlugin.PluginGuid);
+            results.Add("patch=" + name + " installed=" + installed);
+            Check(installed, "recovery challenge native patch " + name);
+        }
+        for (int repeat = 0; repeat < 2; repeat++)
+        {
+            int captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            int native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("initial capture=" + captured + " native=" + native);
+            Check(captured == native, "recovery challenge initial equality");
+        }
+        foreach (ChallengeModeType mode in new[] { ChallengeModeType.ChallengeMode,
+            ChallengeModeType.ChallengeMegaMode, ChallengeModeType.GunslingKingTemporary })
+        {
+            ChallengeManager.ChallengeModeType = mode;
+            int captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            int native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("setterImmediate request=" + (int)mode + " capture=" + captured + " native=" + native);
+            Check(captured == native, "recovery challenge setter immediate equality " + mode);
+            yield return null;
+            yield return null;
+            yield return Wait("recovery challenge native Start " + mode, delegate {
+                ChallengeManager current = ChallengeManager.Instance;
+                return current != null && current.ChallengeMode == mode
+                    && (bool)typeof(ChallengeManager).GetField("m_init", Hidden).GetValue(current);
+            }, 5f);
+            captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("started request=" + (int)mode + " capture=" + captured + " native=" + native);
+            Check(captured == (int)mode && captured == native, "recovery challenge started equality " + mode);
+            ChallengeManager.ChallengeModeType = mode;
+            captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            Check(captured == (int)ChallengeManager.ChallengeModeType, "recovery challenge same mode " + mode);
+            ChallengeManager manager = ChallengeManager.Instance;
+            if (mode == ChallengeModeType.ChallengeMegaMode) ChallengeManager.ChallengeModeType = ChallengeModeType.None;
+            else UnityEngine.Object.Destroy(manager.gameObject);
+            yield return Wait("recovery challenge native destroy " + mode, delegate { return manager == null; }, 5f);
+            captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("destroyed request=" + (int)mode + " capture=" + captured + " native=" + native);
+            Check(captured == (int)ChallengeModeType.None && captured == native, "recovery challenge destroyed equality " + mode);
+        }
+        File.WriteAllLines(Path.Combine(output, "recovery-challenge-lifecycle.txt"), results.ToArray());
+        Log("RECOVERY-CHALLENGE-LIFECYCLE native modes and destroy verified after fixed frame window");
     }
 }

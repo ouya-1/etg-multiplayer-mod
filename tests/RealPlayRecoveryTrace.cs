@@ -103,10 +103,12 @@ public static class RealPlayRecoveryTrace
         MethodInfo prefix = typeof(RealPlayRecoveryTrace).GetMethod("Enter", BindingFlags.NonPublic | BindingFlags.Static);
         MethodInfo finalizer = typeof(RealPlayRecoveryTrace).GetMethod("Leave", BindingFlags.NonPublic | BindingFlags.Static);
         MethodInfo persistFinalizer = typeof(RealPlayRecoveryTrace).GetMethod("LeavePersist", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo challengeFinalizer = typeof(RealPlayRecoveryTrace).GetMethod("LeaveChallenge", BindingFlags.NonPublic | BindingFlags.Static);
         try
         {
             for (int index = 0; index < methods.Length; index++)
-                harmony.Patch(methods[index], prefix: new HarmonyMethod(prefix), finalizer: new HarmonyMethod(index == 1 ? persistFinalizer : finalizer));
+                harmony.Patch(methods[index], prefix: new HarmonyMethod(prefix),
+                    finalizer: new HarmonyMethod(index == 1 ? persistFinalizer : challengeDetail && index == 5 ? challengeFinalizer : finalizer));
         }
         catch
         {
@@ -163,6 +165,12 @@ public static class RealPlayRecoveryTrace
     private static Exception LeavePersist(Exception __exception, SpanState __state, bool __result)
     {
         if (__state.Sampled) Complete(__state, __exception != null, __exception == null ? (__result ? 1 : 0) : -1);
+        return __exception;
+    }
+
+    private static Exception LeaveChallenge(Exception __exception, SpanState __state, ChallengeModeType __result)
+    {
+        if (__state.Sampled) Complete(__state, __exception != null, __exception == null ? (int)__result : -1);
         return __exception;
     }
 

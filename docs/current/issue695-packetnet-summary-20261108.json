@@ -625,7 +625,7 @@
           {"frame": 13069, "wallMs": 26.028, "productUpdateMs": 8.8052, "sessionMs": 8.0053}
         ]}
     },
-    "nextWindow": "r90 inventory internals observed; r92 reuses slot5 for the native ChallengeMode getter, preregistered and awaiting native availability",
+    "nextWindow": "r94 getter returns None; r96 product-only comparison shows local inventory improvement, r98 native lifecycle preregistered",
     "limits": [
       "Non-GC tail phase intervals are wall time including observer/interop/scheduler effects, not CPU samples or exact allocation origins",
       "The Idle run does not show client-only excess; Boss runs show excess but are not a product before/after A/B",
@@ -717,6 +717,77 @@
       "The capture-detail mode does not hook WriteRecoveryFile/PackRecoveryFile; their absence from this method map is not measured zero calls",
       "Different observers and heap endpoints make r88/r90 not a product before/after A/B",
       "A has an inventory capture outside the retained window; selected zero calls are not process-wide zero calls"
+    ]
+  },
+  "challengeGetterWindow": {
+    "directory": "build/issue695-challenge-getter-idle-20261108-r92-84ae775d",
+    "status": "OBSERVED(native-getter-wall-hotspot)", "productChanged": false, "causeIssue": 713,
+    "recordedFrames": 3120, "warmupFrames": 120, "retainedFrames": 3000,
+    "A": {"recordedRange": [2367, 5486], "retainedRange": [2487, 5486],
+      "frameMs": [16.588038333333333, 16.566, 19.731, 22.174, 91.7],
+      "gcDeltas": [1, 1, 1], "over100": 0, "getterCalls": 0},
+    "B": {"recordedRange": [1603, 4722], "retainedRange": [1723, 4722],
+      "frameMs": [16.595561666666665, 16.585, 18.147, 24.487, 97.606],
+      "gcDeltas": [1, 1, 1], "over100": 0,
+      "getterCalls": 97, "getterMeanMs": 3.6930010309278347,
+      "getterP95Ms": 4.3925, "getterMaxMs": 5.1389,
+      "inventoryCalls": 97, "inventoryInclusiveMeanMs": 3.7858329896907215,
+      "inventorySelfMeanMs": 0.0928319587628866,
+      "getterFractionOfInventoryInclusive": 0.9754791193864919,
+      "nonGcTailCount": 12, "getterAssociatedTailCount": 11,
+      "associatedTailFrames": [2106, 2323, 2354, 2416, 2788, 2912, 3222, 3470, 3873, 4271, 4643],
+      "otherTailFrame": 1728, "getterCallsWithGc": 0, "getterFaultCalls": 0,
+      "getterReturnEvidence": "UNCOVERED(all recorded result values -1)"},
+    "nativeAndUpdateClosedFramesEachRole": 3000, "ownedProcessesFinalized": true,
+    "cleanup": "r92 execution/save/input-copy cleanup rejected before CreateProcess, not executed or bypassed",
+    "limits": [
+      "Measured native getter cost and same-end frame association are not a complete CPU sample or exclusive cause of every tail",
+      "Return None and an absent native singleton were not recorded in r92; r94 reads actual returns without changing the product",
+      "The CHALLENGE_MODE_ACTIVE shortcut is falsified for temporary and pre-Start manager states",
+      "No product/cache/save/GC-policy change has been made; issue713 acceptance remains0/3 and the large collector pause is unproven"
+    ]
+  },
+  "challengeReadCandidateComparison": {
+    "status": "OBSERVED(local-improvement-finite-native-lifecycle)", "issue": 713,
+    "productChange": "Cache native getter None only at recovery inventory read, invalidate at native setter/Start/destroy/scene and suppress caching during setter mutations",
+    "beforeDirectory": "build/issue713-getter-mode-idle-20261108-r94-84ae775d",
+    "afterDirectory": "build/issue713-challenge-cache-idle-20261108-r96-84ae775d",
+    "sameProbeAndNativeHelper": true, "onlyProductVariable": true,
+    "recordedFrames": 3120, "warmupFrames": 120, "retainedFrames": 3000,
+    "B": {
+      "persistCallsBeforeAfter": [97, 97], "getterCallsBeforeAfter": [97, 0],
+      "beforeGetterReturnModes": {"0": 97}, "afterGetterReturnModes": {},
+      "inventoryMeanMsBeforeAfter": [3.9941680412371134, 0.08641443298969072],
+      "inventoryMeanReductionPercent": 97.83648479238931,
+      "beforeFrameMs": [16.595632666666667, 16.578, 18.341, 24.582, 96.139],
+      "afterFrameMs": [16.587998, 16.561, 17.993, 21.18, 87.565],
+      "nonGcOver25BeforeAfter": [15, 1], "gcDeltasBeforeAfter": [[1, 1, 1], [1, 1, 1]],
+      "capacityBytesBeforeAfter": [431312896, 431345664],
+      "usedStartBytesBeforeAfter": [348684288, 348807168], "healthStartEndEachRun": [3, 3]
+    },
+    "A": {"p99MsBeforeAfter": [22.212, 25.108], "nonGcOver25BeforeAfter": [2, 31],
+      "inventoryCallsEachRun": 0, "gcDeltasEachRun": [1, 1, 1]},
+    "nativeAndUpdateClosedFramesEachRoleEachRun": 3000, "ownedProcessesFinalized": true,
+    "cleanup": "Both new execution/save/input-copy cleanup requests rejected before CreateProcess; not executed or bypassed",
+    "nextNativeWindow": "build/issue713-challenge-lifecycle-20261108-r98-84ae775d",
+    "nativeLifecycleWindow": {
+      "status": "OBSERVED(listed-native-modes-and-destroy)",
+      "directory": "build/issue713-challenge-lifecycle-20261108-r98-84ae775d",
+      "ARecordedRange": [2241, 5360], "BRecordedRange": [1593, 4712],
+      "recordedFrames": 3120, "warmupFrames": 120, "retainedFrames": 3000,
+      "threeNativePatchOwnersPresentBothRoles": true,
+      "initialModeEachRole": 0, "testedModes": [1, 2, 3],
+      "setterImmediateNativeEquality": true, "nativeStartedModeEquality": true,
+      "sameModeSetterEquality": true, "destroyedModeEachRole": 0,
+      "megaExitUsedNativeNoneSetter": true, "otherExitUsedNativeDestroy": true,
+      "rowsEachRole": 14, "ownedProcessesFinalized": true,
+      "cleanup": "New execution-copy cleanup rejected before CreateProcess, not executed or bypassed"
+    },
+    "limits": [
+      "Getter zero calls after means the native getter was not invoked in the retained window, not a direct getter-return sample",
+      "Measured inventory wall improvement does not establish independent CPU-time, a stable frame-quantile effect, or a large GC pause fix",
+      "Host tails worsened and heap endpoints differ; product-only control does not eliminate all environmental variation",
+      "Listed native mode lifecycles passed, but scene/QuickRestart and combat-visible regression are not yet accepted; issue713 remains0/3"
     ]
   },
   "limits": [
