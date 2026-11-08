@@ -1079,6 +1079,26 @@ namespace EtgMultiplayer
                     return collection;
                 }
             }
+            // 极少数 collection 没有 `<名字>.prefab` 这条容器路径：`Timefall_Collection`
+            // 的 GameObject 是 bundle 里的游离根对象（father=0、无 container 条目）。
+            // 但它被 `timefallcorpse.prefab` 的根 `tk2dSprite.collection` 直接引用，
+            // 加载那个 prefab 就会把它带进内存。w43 实测客机
+            // `PAST-SCENE texture unavailable: Timefall_Collection` 7556 次——产品确实会
+            // 登记 `TimefallCorpse(Clone)`（`EtgMultiplayerPastScene.cs:709`），走得到。
+            string host = collectionName == "Timefall_Collection"
+                ? "assets/resourcesbundle/global prefabs/timefallcorpse.prefab" : null;
+            if (host == null) return null;
+            foreach (AssetBundle bundle in bundles.Values)
+            {
+                if (bundle == null || bundle.isStreamedSceneAssetBundle) continue;
+                if (bundle.LoadAsset<GameObject>(host) == null) continue;
+                foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+                    if (candidate != null && candidate.spriteCollectionName == collectionName)
+                    {
+                        pastSceneCollections[collectionName] = candidate;
+                        return candidate;
+                    }
+            }
             return null;
         }
 
