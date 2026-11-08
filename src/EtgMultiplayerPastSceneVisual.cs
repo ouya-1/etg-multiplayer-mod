@@ -349,6 +349,9 @@ namespace EtgMultiplayer
                 + ":m" + slots + "/" + missing
                 + ":g" + (mesh != null && mesh.vertices.Length > 0
                     ? mesh.vertices.Length + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0")
+                // 顶点数相同不代表铺开得一样远：`tk2dTiledSprite` 的网格按 `dimensions` 现算，
+                // 顶点都塌在原点时数量不变、长度却是 0。这里读实际包围盒。
+                + ":b" + (mesh != null ? mesh.bounds.size.x.ToString("F1") + "x" + mesh.bounds.size.y.ToString("F1") : "0")
                 + ":L" + root.layer + ":" + (renderer != null ? renderer.sortingLayerID : 0)
                 + ":" + (renderer != null ? renderer.sortingOrder : 0)
                 + ":s{" + shader + "}"

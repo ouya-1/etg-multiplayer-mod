@@ -619,6 +619,9 @@ namespace EtgMultiplayer
                         Material beamMat = entry.Key != null ? entry.Key.sharedMaterial : null;
                         beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0)
                             + ":g" + (points > 0 ? points + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0")
+                            // 顶点数相同不代表铺开得一样远。光束的网格由 `tk2dTiledSprite` 按
+                            // `dimensions` 现算，顶点塌在原点时数量不变、长度却是 0。
+                            + ":b" + (mesh != null ? mesh.bounds.size.x.ToString("F1") + "x" + mesh.bounds.size.y.ToString("F1") : "0")
                             + ":L" + (entry.Key != null ? entry.Key.gameObject.layer : -1) + ":"
                             + (entry.Key != null ? entry.Key.sortingLayerID : 0) + ":"
                             + (entry.Key != null ? entry.Key.sortingOrder : 0)

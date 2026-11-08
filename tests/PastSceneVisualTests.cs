@@ -41,6 +41,7 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
     }
+    public struct Bounds { public Vector3 size; }
     public struct Vector4
     {
         public float x, y, z, w;
@@ -154,6 +155,7 @@ namespace UnityEngine
         public Vector3[] normals = new Vector3[0];
         public Color32[] colors32 = new Color32[0];
         public int subMeshCount;
+        public Bounds bounds;
         private readonly Dictionary<int, int[]> triangles = new Dictionary<int, int[]>();
         public void Clear() { triangles.Clear(); }
         public void SetTriangles(int[] values, int submesh) { triangles[submesh] = values; }
