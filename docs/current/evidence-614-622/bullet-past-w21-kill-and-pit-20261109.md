@@ -226,6 +226,58 @@ A  boss health zero frame=12876 fightSeconds=55.6
 客机照常收完 43547 帧、`views=8`，没有再抛 NRE。
 （完整判定等 w26 收尾。）
 
+### w26 完整结果：runner 首次 PASS
+
+```
+runner PASS   failure ''
+A  fourLines 全过 | INCOMPLETE(bullet-past-native-observation)
+B  fourLines 全过 | INCOMPLETE(native-presentation-not-implemented)
+客机 NullReferenceException = 0
+```
+
+与 w25（`FAIL / RUNTIME_EXCEPTION B`）对比，产品修复直接消除了 runner 失败。
+A 端 status 未转正的原因是 `settlement=0` —— 见下。
+
+## 结算被判据抢跑：verdict 比 `settlement visible` 早 269 行
+
+w26 的行号对比：
+
+```
+42583  BULLET-VERDICT   settlement=0
+42852  [Etg Multiplayer] settlement visible on ... frame=26060
+```
+
+`observationSeconds=600` 到点时 observer 就写 verdict，而结局链还差约 20 秒。
+w23/w24 读到 `settlement=1` 只是时序刚好。
+
+修法（`74a21294`）：主观察循环之后、写 verdict 之前，加至多 90 秒的等待，
+条件是 credits 已开始且 boss 已下场；不满足立刻返回。
+
+### w27：A 端 status 转正、runner PASS、NRE 0
+
+```
+runner PASS   failure ''
+A  fourLines 全过 | NATIVE_OBSERVED_REVIEW_REQUIRED
+B  fourLines 全过 | INCOMPLETE(native-presentation-not-implemented)
+A  BULLET-VERDICT gunonDeathFrames=1088 freeze=1 credits=1 settlement=1
+客机 NullReferenceException = 0
+```
+
+至此 #622 的第 3 项在 A 端全部成立：双 boss 全灭、结局链完整、结算可见、
+runner 无异常。B 端 status 仍是默认值，原因见下。
+
+## 客机 observer 启动晚于副本寿命（`28a7fbf7`）
+
+客机 `BULLET-OBSERVE agunim=- gunon=-` 的根因不是分支逻辑写错，而是**启动时机**：
+`ObserveBulletPresentation` 是并行协程，但客机主流程 `BossFixtureObserveClientFight`
+先跑 420 秒 post-kill hold，observer 的循环真正拿到时间片时 boss 副本通常已经退役。
+
+修法：客机分支找不到当前副本时，改读共享夹具的持久判据
+`BossFixtureRoomClearedState` —— 那是 `BossFixtureObserveClientFight` 在
+「见过副本又看着它消失」时置的（`tests/RealPlayBossPresentationFixture.cs:1941`）。
+
+w28 正在验证。
+
 ### 客机 observer 启动时 boss 已退役（观察项，不影响 fourLines）
 
 客机 `BULLET-OBSERVE agunim=- gunon=-`：`ObserveBulletPresentation` 在
