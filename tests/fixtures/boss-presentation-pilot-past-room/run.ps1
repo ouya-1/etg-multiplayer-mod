@@ -24,6 +24,11 @@ $arguments = [ordered]@{
     BossRoomTargetFloor = 1
     BossRoomBudget = $Seconds
     BossRoomMode = 'native'
+    # 不传 GameDirectory 时 `tests/run_real_play_probe.ps1` 会把可执行文件取成
+    # `.claude/worktrees/EtG.exe`（worktree 的父目录），那里没有游戏，进程起不来，
+    # runner 判 `STARTUP_NO_FRAME_HEARTBEAT A`（w71 实测，`launch.json.executable`
+    # 直接写着 `...\.claude\worktrees\EtG.exe`）。
+    GameDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon'
     BossPresentationFixtureSource = $driver
     BossPresentationFixtureId = 'boss-presentation-pilot-past-room'
     BossPresentationFixtureIssue = 108

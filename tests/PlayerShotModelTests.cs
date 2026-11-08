@@ -160,6 +160,9 @@ public class PlayerController : GameActor
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void CustomPostProcessProjectile(Projectile p) { }
 }
+// #619：`PlayerShipBulletOwnerSet` 按 owner 类型分流飞船弹丸（产品里是真的
+// `PlayerSpaceshipController`），切片夹具只需要这个类型能参与 is 判定。
+public class PlayerSpaceshipController : PlayerController { }
 public class PickupObject : Component { public int PickupObjectId; }
 public class ProjectileSpawnedTrailModifier : Component { public GameObject TrailPrefab; public Transform InFlightSpawnTransform; public Vector3 WorldSpaceSpawnOffset; public float SpawnPeriod; }
 public class ProjectileTrailDamageZone : Component { public float delayTime, additionalDestroyTime, damageToDeal; public bool AppliesFire; }
@@ -200,6 +203,8 @@ public class GameManager
     public static readonly GameManager Instance = new GameManager();
     public static bool HasInstance { get { return true; } }
     public PlayerController PrimaryPlayer = new PlayerController();
+    // 产品在 `EtgMultiplayerPlayerShotProduction.cs:215` 读它判断加载帧。
+    public bool IsLoadingLevel;
 }
 public static class StaticReferenceManager { public static readonly List<Projectile> AllProjectiles = new List<Projectile>(); }
 public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static bool Despawn(GameObject o) { return false; } }
