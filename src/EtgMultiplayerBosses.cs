@@ -460,6 +460,19 @@ namespace EtgMultiplayer
                 frame.id = entry.Key;
                 frame.flags = (byte)((running ? 1 : 0) | (ui != null && ui.IsActive && actor.HasBeenEngaged ? 2 : 0)
                     | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
+                // #621：bit1 是三个条件的合取，客机血条只看得到结果。分开记，
+                // 才能回答「主机自己那一条血条到底亮没亮、为什么没亮」。
+                if (Time.unscaledTime - bossBarHostDiagAt >= 5f)
+                {
+                    bossBarHostDiagAt = Time.unscaledTime;
+                    LogBoth("BOSS-BAR-HOST id=" + entry.Key
+                        + " ui=" + (ui != null ? 1 : 0)
+                        + " active=" + (ui != null && ui.IsActive ? 1 : 0)
+                        + " engaged=" + (actor.HasBeenEngaged ? 1 : 0)
+                        + " bar=" + (actor.healthHaver != null ? actor.healthHaver.bossHealthBar.ToString() : "noHH")
+                        + " hp=" + actor.healthHaver.GetCurrentHealth().ToString("F1") + "/"
+                        + actor.healthHaver.GetMaxHealth().ToString("F1"));
+                }
                 frame.phase = intro != null ? (byte)Convert.ToInt32(BossIntroPhase.GetValue(intro))
                     : gull != null ? (byte)(int)GullIntroPhase.GetValue(gull) : (byte)0;
                 frame.room = actor.ParentRoom.area.basePosition;
@@ -1855,6 +1868,7 @@ namespace EtgMultiplayer
         // 以及三个 bossController 的 IsActive —— 后者是原生真正决定画不画血条的量。
         private long bossBarUpdates, bossBarRegisters, bossBarDeregisters, bossBarClears;
         private long bossBarNoFlag, bossBarNoHealth;
+        private float bossBarHostDiagAt = -99f;
         private string bossBarDiagLast = "";
         private void LogBossBarDiag(string why, int visibleCount)
         {
@@ -1865,8 +1879,7 @@ namespace EtgMultiplayer
                     + (ui.bossController2.IsActive ? 1 : 0) + "/" + (ui.bossControllerSide.IsActive ? 1 : 0))
                 + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
                 + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth
-                + " hp=" + BossBarDiagHealth();
-            if (now == bossBarDiagLast) return;
+                + " hp=" + BossBarDiagHealth();            if (now == bossBarDiagLast) return;
             bossBarDiagLast = now;
             LogBoth("BOSS-BAR " + now);
         }
@@ -1912,8 +1925,32 @@ namespace EtgMultiplayer
             }
             else
             {
-                ClearBossBars();
-                bossBarClears++;
+                // #621 修复：这里原来调 `ClearBossBars()`，而它在原生里的最后一句是
+                // `m_healthHavers.Clear()`（`decompiled/GameUIBossHealthController.cs:266-277`）。
+                // 原生 `LateUpdate`（`:101-120`）只有在 `m_healthHavers.Count > 0` 时才调
+                // `UpdateBossHealth`，而**只有 `UpdateBossHealth` 会走 `TriggerBossHealth` 把
+                // `m_barsActive[0]` 置真**（`:297-372`）；`RegisterBossHealthHaver` 只 Add、不点亮。
+                // 于是只要 `ClearBossBars` 在注册之后跑过一次（客机 `visible` 空一阵就会出现，
+                // w9 实测 skipNoFlag=1936），客机血条就**永远亮不起来**，无论怎么重新注册。
+                //
+                // 改成只注销不再可见的那些（走原生 `DeregisterBossHealthHaver`），
+                // 保留仍然可见的 haver 让原生 LateUpdate 继续推进点亮与掉血动画。
+                // 全部不可见时也不清空原生列表：让原生自己按百分之零把血条收掉
+                // （`LateUpdate` 的 else 分支要求 `m_barsActive[0]`，那条路径不受影响）。
+                List<HealthHaver> stale = null;
+                foreach (KeyValuePair<HealthHaver, GameUIBossHealthController> entry in bossBarHealth)
+                    if (!visible.Contains(entry.Key))
+                    {
+                        if (stale == null) stale = new List<HealthHaver>();
+                        stale.Add(entry.Key);
+                    }
+                if (stale != null)
+                    foreach (HealthHaver gone in stale)
+                    {
+                        GameUIBossHealthController previous;
+                        if (bossBarHealth.TryGetValue(gone, out previous) && previous != null)
+                        { previous.DeregisterBossHealthHaver(gone); bossBarDeregisters++; }
+                    }
                 foreach (HealthHaver health in visible)
                 {
                     GameUIBossHealthController ui = BossController(health);
