@@ -237,8 +237,18 @@ public sealed partial class RealPlayProbe
     {
         if (role != "A")
         {
+            // 客机 observer 可能启动得比 boss 副本的寿命晚（#622 的 w26/w27 实测：副本
+            // 早已 `replica boss gone`）。所以找不到当前副本时，用共享夹具自己的持久判据：
+            // `BossFixtureObserveClientFight` 见过副本又看着它消失时会置
+            // `BossFixtureRoomClearedState`（tests/RealPlayBossPresentationFixture.cs:1941）。
             if (MarineReplica != null && MarineReplica.gameObject != null) return;
-            MarineReplica = BossFixtureFindReplicaBoss();
+            AIActor found = BossFixtureFindReplicaBoss();
+            if (found != null)
+            {
+                MarineReplica = found;
+                return;
+            }
+            if (BossFixtureRoomClearedState) MarineBodyGone = true;
             return;
         }
         List<HealthHaver> havers = StaticReferenceManager.AllHealthHavers;

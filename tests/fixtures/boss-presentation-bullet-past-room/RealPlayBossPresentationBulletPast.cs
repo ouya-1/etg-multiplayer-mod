@@ -265,8 +265,22 @@ public sealed partial class RealPlayProbe
     {
         if (role != "A")
         {
+            // 客机的 observer 循环排在 420 秒 post-kill hold 之后启动，那时 boss 副本通常
+            // 已经 `replica boss gone`。所以不能只看「此刻还在不在」：
+            //   - 先试当前副本；
+            //   - 找不到时，用共享夹具自己的判据：`BossFixtureObserveClientFight` 在
+            //     见过副本又看着它消失时会置 `BossFixtureRoomClearedState`
+            //     （tests/RealPlayBossPresentationFixture.cs:1941 的
+            //     `if (clientReplicaSeen) BossFixtureRoomClearedState = true;`）。
+            // 这就是「副本曾经存在且已按主机死亡流退役」的持久证据。
             if (BulletReplica != null && BulletReplica.gameObject != null) return;
-            BulletReplica = BossFixtureFindReplicaBoss();
+            AIActor found = BossFixtureFindReplicaBoss();
+            if (found != null)
+            {
+                BulletReplica = found;
+                return;
+            }
+            if (BossFixtureRoomClearedState) BulletAgunimBodyGone = true;
             return;
         }
         List<HealthHaver> havers = StaticReferenceManager.AllHealthHavers;
