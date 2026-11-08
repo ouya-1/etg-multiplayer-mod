@@ -1997,8 +1997,15 @@ namespace EtgMultiplayer
                 //
                 // 改成只注销不再可见的那些（走原生 `DeregisterBossHealthHaver`），
                 // 保留仍然可见的 haver 让原生 LateUpdate 继续推进点亮与掉血动画。
-                // 全部不可见时也不清空原生列表：让原生自己按百分之零把血条收掉
-                // （`LateUpdate` 的 else 分支要求 `m_barsActive[0]`，那条路径不受影响）。
+                //
+                // #621 收尾：`DeregisterBossHealthHaver`（`:219-236`）只把 haver 置 null 并
+                // `UpdateBossHealth(...,0f)`，**不清 `m_barsActive[0]`**；`UpdateBossHealth` 拿到 0
+                // 时只会 `m_targetPercent=0` 且 `m_cachedPercentHealths[0]=0`，于是 `LateUpdate`
+                // 的两个分支（`havers.Count>0` / `else if m_barsActive[0] && cached>0`）都不再成立 ——
+                // 血条会永久卡在亮着。原版靠 `HealthHaver.EndBossState`（`decompiled/HealthHaver.cs:965-996`）
+                // 在注销后紧接着 `DisableBossHealth()` 收拾。客机副本走 `ForceSetCurrentHealth`，
+                // 永不进 `Damaged()`，也就永不触发 `EndBossState`，所以那条收尾必须在这里代做。
+                // 触发条件与原生一致：本控制器上再无存活 boss（`visible` 空）。
                 List<HealthHaver> stale = null;
                 foreach (KeyValuePair<HealthHaver, GameUIBossHealthController> entry in bossBarHealth)
                     if (!visible.Contains(entry.Key))
@@ -2013,6 +2020,13 @@ namespace EtgMultiplayer
                         if (bossBarHealth.TryGetValue(gone, out previous) && previous != null)
                         { previous.DeregisterBossHealthHaver(gone); bossBarDeregisters++; }
                     }
+                if (visible.Count == 0 && bossBarHealth.Count > 0)
+                {
+                    // 原生 `DisableBossHealth` 把 `m_barsActive`/`m_cachedPercentHealths` 全部清零、
+                    // 收起 tank，血条随之消失（`GameUIBossHealthController.cs:266-277`）。
+                    ClearBossBars();
+                    bossBarClears++;
+                }
                 foreach (HealthHaver health in visible)
                 {
                     GameUIBossHealthController ui = BossController(health);
