@@ -20,6 +20,19 @@ namespace EtgMultiplayer
 
         public static PastSceneWire.MaterialState ReadMaterial(Material material)
         {
+            return ReadMaterial(material, null);
+        }
+
+        // #619：tk2d 的图集纹理是 `tk2dSpriteCollectionData` 在运行时从 png 字节
+        // `LoadImage` 出来的（`decompiled/tk2dSpriteCollectionData.cs:422-437`），
+        // **整个文件里没有一处给它们赋 name**，所以 `material.mainTexture.name` 是空串。
+        // 产品原本就拿这个空串当纹理身份发给客机，客机因此根本不设主纹理，
+        // 光束的 50 单位瓦片阵列全画成无贴图方块（用户截图 2026-11-08）。
+        // 这里在名字为空时改用「所属 tk2d collection 的名字 + materialId」——
+        // collection 名是资源里配好的，客机按它找得到同一个 collection
+        // （`EtgMultiplayerBossChildren.cs:324` 已有同样的按名 key 做法）。
+        public static PastSceneWire.MaterialState ReadMaterial(Material material, Renderer owner)
+        {
             if (material == null) return new PastSceneWire.MaterialState();
             List<PastSceneWire.Property> properties = new List<PastSceneWire.Property>();
             foreach (string name in FloatProperties)
@@ -38,8 +51,15 @@ namespace EtgMultiplayer
                     Texture value = material.GetTexture(name);
                     properties.Add(new PastSceneWire.Property { Name = name, Type = 2, Texture = value != null ? value.name : "" });
                 }
+            string texture = material.mainTexture != null ? material.mainTexture.name : "";
+            if (texture == "" && owner != null)
+            {
+                tk2dBaseSprite sprite = owner.GetComponent<tk2dBaseSprite>();
+                if (sprite != null && sprite.Collection != null)
+                    texture = sprite.Collection.spriteCollectionName + "#" + sprite.spriteId;
+            }
             return new PastSceneWire.MaterialState { Shader = material.shader != null ? material.shader.name : "",
-                Texture = material.mainTexture != null ? material.mainTexture.name : "",
+                Texture = texture,
                 Keywords = material.shaderKeywords, Properties = properties.ToArray() };
         }
 
@@ -81,7 +101,7 @@ namespace EtgMultiplayer
                     frame.Colors[index * 4] = color.r; frame.Colors[index * 4 + 1] = color.g;
                     frame.Colors[index * 4 + 2] = color.b; frame.Colors[index * 4 + 3] = color.a;
                 }
-                frame.Materials = new[] { ReadMaterial(renderer.sharedMaterial) };
+                frame.Materials = new[] { ReadMaterial(renderer.sharedMaterial, renderer) };
                 return frame;
             }
             MeshFilter filter = renderer.GetComponent<MeshFilter>();
@@ -122,7 +142,7 @@ namespace EtgMultiplayer
             for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
             {
                 frame.Triangles[submesh] = mesh.GetTriangles(submesh);
-                frame.Materials[submesh] = ReadMaterial(materials[Math.Min(submesh, materials.Length - 1)]);
+                frame.Materials[submesh] = ReadMaterial(materials[Math.Min(submesh, materials.Length - 1)], renderer);
             }
             return frame;
         }

@@ -115,6 +115,19 @@ namespace UnityEngine
     public class MonoBehaviour : Component { }
     public class Texture : Object { public string name; }
     public class Shader : Object { public string name; }
+    // #619：tk2d 图集纹理没有名字，主机改用 collectionName#spriteId 作为身份。
+    public class tk2dSpriteCollectionData : Object
+    {
+        public string spriteCollectionName = "";
+        public tk2dSpriteDefinition[] spriteDefinitions = new tk2dSpriteDefinition[0];
+        public Material[] materialInsts = new Material[0];
+    }
+    public class tk2dSpriteDefinition { public int materialId; }
+    public class tk2dBaseSprite : Component
+    {
+        public tk2dSpriteCollectionData Collection;
+        public int spriteId;
+    }
     public class Material : Object
     {
         private readonly Dictionary<string, object> properties = new Dictionary<string, object>();
@@ -377,6 +390,21 @@ public static class PastSceneVisualTests
         tunnel.Apply(tunnelFrame);
         Check(PastSceneVisual.TakeMissingShaderNames().Length == 0, "loaded shader found past Shader.Find");
         tunnel.Dispose();
+        // #619：tk2d 图集纹理没有名字（tk2dSpriteCollectionData.cs:422-437 运行时 LoadImage
+        // 出来、全程不赋 name），原先传的空串让客机根本不设主纹理，光束画成无贴图方块。
+        // 现在主机改传 collectionName#spriteId。
+        Material nameless = new Material(new Shader { name = "Brave/LitTk2dCustomFalloffTiltedCutoutEmissive" });
+        nameless.mainTexture = new Texture { name = "" };
+        tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData { spriteCollectionName = "beam_collection" };
+        collection.spriteDefinitions = new[] { new tk2dSpriteDefinition { materialId = 0 } };
+        collection.materialInsts = new[] { nameless };
+        GameObject beamObject = new GameObject("beam");
+        tk2dBaseSprite beamSprite = beamObject.AddComponent<tk2dBaseSprite>();
+        beamSprite.Collection = collection;
+        beamSprite.spriteId = 0;
+        MeshRenderer beamRenderer = beamObject.AddComponent<MeshRenderer>();
+        PastSceneWire.MaterialState identity = PastSceneCapture.ReadMaterial(nameless, beamRenderer);
+        Check(identity.Texture == "beam_collection#0", "nameless tk2d texture falls back to collection identity");
         Resources.Loaded.Clear();
         ShaderCache.Missing.Clear();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");

@@ -1047,6 +1047,34 @@ namespace EtgMultiplayer
         {
             Texture value;
             if (pastSceneTextures.TryGetValue(name, out value) && value != null) return value;
+            // #619：tk2d 的图集纹理没有名字（`tk2dSpriteCollectionData.cs:422-437` 运行时
+            // `LoadImage` 出来，全程不赋 name），所以主机改用 `collectionName#spriteId` 作为
+            // 身份。这里按 collection 名找回同一个 collection，取它自己那份 materialInst
+            // 的主纹理——那正是主机渲染时用的同一张图集。
+            int split = name.LastIndexOf('#');
+            if (split > 0)
+            {
+                string collectionName = name.Substring(0, split);
+                int spriteId;
+                if (int.TryParse(name.Substring(split + 1), out spriteId))
+                    foreach (tk2dSpriteCollectionData collection in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
+                    {
+                        if (collection == null || collection.spriteCollectionName != collectionName) continue;
+                        if (collection.materialInsts == null || collection.materialInsts.Length == 0) continue;
+                        int materialId = 0;
+                        if (collection.spriteDefinitions != null && spriteId >= 0
+                            && spriteId < collection.spriteDefinitions.Length
+                            && collection.spriteDefinitions[spriteId] != null)
+                            materialId = collection.spriteDefinitions[spriteId].materialId;
+                        if (materialId < 0 || materialId >= collection.materialInsts.Length) materialId = 0;
+                        Material template = collection.materialInsts[materialId];
+                        if (template != null && template.mainTexture != null)
+                        {
+                            pastSceneTextures[name] = template.mainTexture;
+                            return template.mainTexture;
+                        }
+                    }
+            }
             BraveResources.Load("Clockhair");
             BraveResources.Load("Global VFX/shatter_mask");
             foreach (Texture texture in Resources.FindObjectsOfTypeAll<Texture>())
