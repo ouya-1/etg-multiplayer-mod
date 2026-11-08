@@ -163,6 +163,18 @@ namespace EtgMultiplayer
             return names;
         }
 
+        // #619：三个 shader 名取不到（Standard / tk2d/LitCutoutVertexColor /
+        // Particles/Alpha Blended Premultiply），但不知道它们属于哪几条 view，
+        // 所以没法判断画面上少了什么。这里把「缺这个 shader 的 view」一并记住。
+        private static readonly List<string> missingShaderOwners = new List<string>();
+
+        public static string[] TakeMissingShaderOwners()
+        {
+            string[] names = missingShaderOwners.ToArray();
+            missingShaderOwners.Clear();
+            return names;
+        }
+
         // #619：客机被主机推进 Past 楼层时会再加载一次自己的场景，Unity 随即销毁这些
         // 未挂 DontDestroyOnLoad 的 root；`pastSceneViews` 仍持有条目，字典查得到就复用，
         // 于是此后每一帧 `root.layer = ...` 都抛 NRE，画面一帧也没写进去（w19/w22/w23/w24
@@ -246,7 +258,7 @@ namespace EtgMultiplayer
                     // 每一帧都用那些 null 槽位调 `ApplyMaterial`（w25 单窗 37,495 次）。
                     // 取不到就留空槽，后面跳过该槽——不是新造防护，是让这条已实测的路径不再崩。
                     Shader shader = ShaderCache.Acquire(shaders[index]);
-                    if (shader == null) missingShaders.Add(shaders[index]);
+                    if (shader == null) { missingShaders.Add(shaders[index]); missingShaderOwners.Add(Source + ":" + shaders[index]); }
                     else materials[index] = new Material(shader);
                 }
                 renderer.sharedMaterials = materials;

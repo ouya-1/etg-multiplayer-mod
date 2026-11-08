@@ -550,7 +550,9 @@ namespace EtgMultiplayer
                 // 这里把取不到的 shader 名一次性打出来，用来区分「换层后被卸载」与「客机根本没有」。
                 string[] missing = PastSceneVisual.TakeMissingShaderNames();
                 if (missing.Length > 0)
-                    LogBoth("PAST-SHADER-MISSING count=" + missing.Length + " names=" + string.Join(" | ", missing));
+                    LogBoth("PAST-SHADER-MISSING count=" + missing.Length + " names=" + string.Join(" | ", missing)
+                        + " owners=" + string.Join(" | ", PastSceneVisual.TakeMissingShaderOwners()));
+                else PastSceneVisual.TakeMissingShaderOwners();
                 // #619：客机背景是浅白雾、主机是深紫星空。已排除「星云系统不同步」
                 // （Pilot Past 不碰 EndTimesNebulaController）。剩下的候选需要读数区分：
                 // 场景里到底有没有那块背景、Pixelator 的背景相关开关两端是否一致。
