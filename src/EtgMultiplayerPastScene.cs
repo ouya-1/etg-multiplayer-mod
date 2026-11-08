@@ -560,6 +560,29 @@ namespace EtgMultiplayer
                     + " cameras=" + cameras.Length + " negDepthCameras=" + bgCameras
                     + " fade=" + (pix != null ? pix.fade.ToString("F2") : "?")
                     + " fadeColor=" + (pix != null ? pix.FadeColor.ToString() : "?"));
+                // #619：`Quad` 是 fs_pilot 的星空背景（bundle 直读：material=`starnest_test`、
+                // shader=`Starnest_Replacement_Cheap`），它被 `PilotPastController.Quad` 字段
+                // 登记进 `localPastSceneSources`，客机每帧把该表里的 renderer 全 `enabled=false`。
+                // 这里把两端各自的身份表打出来，确认 Quad 是否在主机发布名单里、客机是否关掉了它。
+                if (IsClient)
+                {
+                    int quadLocal = 0, quadOff = 0;
+                    foreach (KeyValuePair<string, Renderer> entry in localPastSceneSources)
+                    {
+                        if (entry.Key.IndexOf("/Quad", StringComparison.Ordinal) < 0) continue;
+                        quadLocal++;
+                        if (entry.Value != null && !entry.Value.enabled) quadOff++;
+                    }
+                    LogBoth("PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
+                        + " tracked=" + localPastSceneSources.Count);
+                }
+                else
+                {
+                    int quadHost = 0;
+                    foreach (KeyValuePair<Renderer, PastSceneSource> entry in hostPastSceneSources)
+                        if (entry.Value.Identity.IndexOf("/Quad", StringComparison.Ordinal) >= 0) quadHost++;
+                    LogBoth("PAST-QUAD-DIAG host=" + quadHost + " tracked=" + hostPastSceneSources.Count);
+                }
             }
             if (IsClient)
             {
