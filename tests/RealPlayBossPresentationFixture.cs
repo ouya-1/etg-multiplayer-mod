@@ -2275,12 +2275,16 @@ public sealed partial class RealPlayProbe
         // 而 `BossFinalRogue` 的 prefab 上 `SkipBossCard` 其实是 0 —— 说明那些场景
         // 名片不出现的机制和 `SkipBossCard` 无关，不能拿 prefab 声明去套它们）。
         //
-        // #622/#620 只把**走标准流程的两个场景**改成按 prefab 判：
-        //   `fs_bullet`（Agunim `SkipBossCard=1` / Gunon 0）与
-        //   `fs_soldier`（Marine 0）。其余场景维持历史豁免。
+        // #620 的 Marine 实测与 pilot 同型：prefab 上 `SkipBossCard=0`，
+        // 但窗口里是 `intro seen=1 card=0 bar=1`——`PastLabMarineController.Engage()`
+        // （decompiled/PastLabMarineController.cs:49-64）在 `TriggerSequence` 之后
+        // 紧接着 `HandleDialogue("#PRIMERDYNE_MARINE_ENTRY_01")`，名片阶段被对白盖掉。
+        // 所以它和其余 Past 场景一样走豁免，不按 prefab 判。
+        //
+        // 只有 `fs_bullet` 按 prefab 判——那一场里 Agunim 的名片不出现是 prefab 上
+        // `SkipBossCard=1` 造成的（w21 实测 card=0）。
         string scene = BossFixtureRegistrationIdentity == null ? null : BossFixtureRegistrationIdentity.scene;
-        bool prefabJudged = scene == "fs_bullet" || scene == "fs_soldier";
-        if (!prefabJudged) return BossFixtureIntroSeen;
+        if (scene != "fs_bullet") return BossFixtureIntroSeen;
         if (!BossFixtureIntroSeen) return false;
         if (!BossFixtureIntroCardExpected()) return true;
         return BossFixtureBarSeen && BossFixtureCardSeen;
