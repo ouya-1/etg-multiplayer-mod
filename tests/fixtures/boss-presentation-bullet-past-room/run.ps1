@@ -53,10 +53,14 @@ $arguments = [ordered]@{
     FreshHost = $false
     DifferentCharacters = $true
     TimeoutSeconds = $TimeoutSeconds
-    LaunchGame = -not [bool]$CompileOnly
-    UserAuthorizedLive = $true
-    SaveProtectionWaived = $true
     CompileOnly = [bool]$CompileOnly
+}
+# 授权与 `LaunchGame` 必须同生同灭：`tests/run_real_play_probe.ps1:208` 明确要求
+# `UserAuthorizedLive` 只在真要起游戏时才传，编译预检传了会被它当场 throw。
+if (-not $CompileOnly) {
+    $arguments.LaunchGame = $true
+    $arguments.UserAuthorizedLive = $true
+    $arguments.SaveProtectionWaived = $true
 }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath ($outFull + '.trace.log')
 if ($LASTEXITCODE -ne 0) { throw 'NATIVE_RUNNER_FAILED' }
