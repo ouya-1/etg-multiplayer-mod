@@ -616,11 +616,19 @@ namespace EtgMultiplayer
                         MeshFilter filter = entry.Key != null ? entry.Key.GetComponent<MeshFilter>() : null;
                         Mesh mesh = filter != null ? filter.sharedMesh : null;
                         int points = mesh != null ? mesh.vertices.Length : 0;
+                        Material beamMat = entry.Key != null ? entry.Key.sharedMaterial : null;
                         beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0)
                             + ":g" + (points > 0 ? points + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0")
                             + ":L" + (entry.Key != null ? entry.Key.gameObject.layer : -1) + ":"
                             + (entry.Key != null ? entry.Key.sortingLayerID : 0) + ":"
-                            + (entry.Key != null ? entry.Key.sortingOrder : 0);
+                            + (entry.Key != null ? entry.Key.sortingOrder : 0)
+                            // w35：客机 laser view 的 `_EmissivePower` 读到 0.0，而 shader 是
+                            // `Brave/LitTk2dCustomFalloffTiltedCutoutEmissive`。主机侧同样的读数
+                            // 才能判断这是「客机丢了值」还是「两端本来就 0」。
+                            + ":s{" + (beamMat != null && beamMat.shader != null ? beamMat.shader.name : "-") + "}"
+                            + ":e" + (beamMat != null && beamMat.HasProperty("_EmissivePower")
+                                ? beamMat.GetFloat("_EmissivePower").ToString("F1") : "n/a")
+                            + ":t" + (beamMat != null && beamMat.mainTexture != null ? beamMat.mainTexture.name : "none");
                     }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
                         + " calls=" + pastBeamCalls + " beamNonNull=" + pastBeamNonNull
