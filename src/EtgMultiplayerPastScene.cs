@@ -67,6 +67,9 @@ namespace EtgMultiplayer
         private dfPanel clientPastTerminator;
         private PastSceneWire.Frame pastSceneViewFrame;
         private bool pastSceneActive;
+        // #619：当前 Past 是 Pilot 的（场景里有 `PilotPastController`）。
+        // 原版据此把所有合作玩家换成 `PlayerCoopShip`（`Dungeon.cs:1596-1601`）。
+        private bool pastSceneIsPilot;
         private bool pastSceneApplyingControl;
         private bool pastSceneLocked;
         private bool pastSceneSavedManual;
@@ -258,6 +261,9 @@ namespace EtgMultiplayer
             pastSceneControllers[controller] = identity;
             localPastSceneTargets[identity] = controller;
             pastSceneActive = true;
+            // #619：这段 Past 是谁的 Past，由**场景里的控制器**决定，不看 `PrimaryPlayer`
+            // ——客机上 `PrimaryPlayer` 是本地玩家，他未必就是开场那个角色。
+            if (controller is PilotPastController) pastSceneIsPilot = true;
             CollectPastSceneController(controller, identity);
             if (IsClient)
             {
@@ -1424,7 +1430,7 @@ namespace EtgMultiplayer
             hostPastSceneTexts.Clear(); pastSceneShownTexts.Clear(); pastSceneDeferredTargets.Clear();
             pastSceneCameras.Clear(); pastScenePasses.Clear(); pastSceneAssembler.Clear();
             pastSceneTunnels.Clear(); pastSceneTunnelTemplate = null; pastSceneTunnelContainer = null;
-            pastSceneActive = false; pastSceneApplyingControl = false; pastSceneLocked = false; pastSceneViewAcquired = false;
+            pastSceneActive = false; pastSceneIsPilot = false; pastSceneApplyingControl = false; pastSceneLocked = false; pastSceneViewAcquired = false;
             pastSceneViewFrame = null; pastScenePlayer = null; pastSceneCamera = null; hostPastClockhair = null;
             pastScenePlayerFrame = null;
             hostPastTerminator = null; clientPastTerminator = null; pastClockDistortion = null; pastClockDesaturation = null;

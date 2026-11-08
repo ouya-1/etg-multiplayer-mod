@@ -5412,15 +5412,14 @@ namespace EtgMultiplayer
             return remotePlayers.TryGetValue(key, out peer) ? peer.assignedSlot : -1;
         }
 
-        // #619：原版的条件是**主玩家**是 Pilot（`Dungeon.cs:1596-1599`），不是「队友自己是
-        // Pilot」。也就是说 Pilot 的 Past 一到，**所有队友**都换成 `PlayerCoopShip`。
-        // 两端都读本机的主玩家身份：主机它就是 pilot 玩家本人，客机它是本地主玩家，
-        // 而 Past 场景由主机推进，两端看到的是同一段流程。
+        // #619：原版的条件是**这一局是 Pilot 的 Past**（`Dungeon.cs:1596-1601`：
+        // `LevelOverrideState == CHARACTER_PAST && PrimaryPlayer.characterIdentity == Pilot`），
+        // 不是「队友自己是 Pilot」。Pilot 的 Past 一到，**所有队友**都换成 `PlayerCoopShip`。
+        // 判据读场景里的 `PilotPastController`（`pastSceneIsPilot`），不读本机
+        // `PrimaryPlayer`——客机上那是本地玩家，他未必是开场那个角色。
         private bool GhostWantsShip()
         {
-            if (!pastSceneActive) return false;
-            PlayerController primary = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
-            return primary != null && primary.characterIdentity == PlayableCharacters.Pilot;
+            return pastSceneActive && pastSceneIsPilot;
         }
 
         private GameObject MakeGhost(Peer p)
