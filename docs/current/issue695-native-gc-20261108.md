@@ -1249,3 +1249,19 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 | B 客机 | 16.5869 / 16.565 / 18.01 / 24.466 / 73.81 | 1 / 0 | 1（2753） | 73.81ms，与 collector 同帧 |
 
 **OBSERVED(no-over100-in-r158)**：本轮两端 `>100ms` 均为 0，和 r154 的 0/0、r155 的 0/0、r156 的 0/0 同向；但只覆盖首层三敌、capacity 431345664B 的轻窗，不能写成 151 长局/后层/557.2MiB 的稳定不可复现。A 在 frame4175 后被真实弹幕打死（1504 个 dead/inputOverridden 帧），死亡前 1496 帧 `>100ms` 仍为 0；B 全程有效、无死亡/ghost/loading，三敌与复制体状态稳定，`nativeAiEnabled=0` 与客机产品路径一致。轻量值见[r158 复现结果](issue695-r158-reproduction-summary-20261109.json)。
+
+## r159 当前构建二层实跑：固定窗前的同型门路线失败（+0）
+
+2026-11-09，复用 r95 产品、r151 轻量 Probe 和 r122 native helper，按 #695 评论15168 在唯一目录 `build/issue695-secondfloor-current-20261109-r159-84ae775d` 运行 `Boss`/`PairFloor=2`/seed892748981/12120帧/60fps/PrimaryDisplay/Direct-UDP。现役 mutex 等待1ms，自有 A/B 为23236/21468，两窗口并排无重叠；四 owned GAME/CAPTURE 均 `disposed=true`、`failures=[]`，自有 PID 已退出。`result.json` 为 `FAIL`、runner exit1。
+
+实际路线正常清掉了首层 GatlingGull Boss，经原生电梯进入 `Floor_02_Gungeon_Entrance`，经过 `Gungeon_SDU_Joe_020` 后进入 `Gungeon_Joe_Trap_004`；失败发生在该房间向 `Gungeon_Brent_Hub_02` 的普通路线，`goal=(84.5,174.5)`、`nearest=(59.5,184.5)`、`path=1/4`、`stalls=8`、`stallReason=blocked`、`queries=61`、`emptyQueries=0`，门为 `IronWoodDoor_Horizontal_Gungeon(Clone)@(62.0,185.0,185.0)`，`sealed=false/locked=false/data=ok`。角色约在 `(46.8,186.9)`，与 r153、r134 的同房同门、同 `path=1/4`、同 `stalls=8` 完全同型。
+
+**FAIL(fixed-window-not-reached)**：失败发生在固定窗开始前，因此本轮没有二层固定窗帧时、GC、`>100ms`、tick-spans/component/native 固定窗收据；空 native 表和窗前 `frame-times.tsv` 不能读成零 GC/零调用，也不能把旧 r128（不同产品/Probe）倒填成当前 r95 结果。本轮**没有性能失败、产品 A/B 或性能改善结论**，正式151未动，仍有 `UNCOVERED(current-floor2-performance-window)`。轻量事实见[r159 失败记录](issue695-r159-secondfloor-failure-20261109.json)。
+
+## r160/r161 路径诊断：真实坑带与端侧第二段 launch 失败（+0）
+
+按评论15170在 `build/issue695-route-heavy-20261109-r161-84ae775d` 只开启既有测试变量（route gun 338、middle roll、clearance；产品/门/PIT/伤害阈值不改），并保留 native GC/update phase。实际 r161 `FAIL`：B 在 `Gungeon_Joe_Trap_004` 的第一段中间岛已落地 `(51.75,192.50)`/cell51,192 FLOOR，但第二段 launch `(52.8,192.5)` 连续 60 秒未到，最后约在 `(46.2..46.4,192.6..193.4)`；A 端反而跨过两道坑进入 `Gungeon_Brent_Hub_02`，后来到 Meduzi。四 owned GAME/CAPTURE 均 disposed、failures空；A/CAPTURE 另报 `CAPTURE_PROFILE_RECEIPT_INVALID`，这不是路线失败原因，也不能替代固定窗。
+
+r160 只读诊断（仅开 `ETGM_PAIR_PATH_DIAG_ROOM`，未开路线枪/roll）：A/B 都在同一门前 stall；A `here=(46.8125,185.3750)`、B `here=(46.5000,184.1250)`、aim=(60.5,184.5)，x47..55/y183..185 连续 PIT，x56 才恢复 FLOOR；快照五条直接方向候选全部 rejected。该快照是 stall 后的一次只读采样，不是历史 roll 拒绝记录。
+
+**结论等级**：`FAIL(fixed-window-not-reached-client-route)`；r161 的 A 路线进展不构成客机证据，r160/r161 都没有 pair frame 固定窗或固定窗 native 表，故仍 `UNCOVERED(current-floor2-performance-window)`，不能把旧 r128/r149 窗或主机进展倒填为当前 r95 结果。没有产品性能 A/B、没有改善结论，正式151未动。轻量事实见[r160/r161 路径诊断](issue695-r160-r161-route-diagnostics-20261109.json)。
