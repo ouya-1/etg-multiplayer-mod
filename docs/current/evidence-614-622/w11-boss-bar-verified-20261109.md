@@ -43,6 +43,28 @@ B  post-kill hold role=B seconds=420
 第 4 条 `active=1/0/0` —— 这是 w9、w10 两窗口从未出现过的值。
 客机 `flags=70`（`64+4+2`，bit1=1）共 76 帧，说明带血条位的帧确已到达并被接受。
 
+## 窗口最终判定
+
+```
+result.json  status=PASS   failure=(空)
+A  BOSS-FIXTURE done role=A stage=combat        problem=- elapsed=657.0
+B  BOSS-FIXTURE done role=B stage=combat-client problem=- elapsed=657.0
+A  BOSS-FIXTURE evidence line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1
+B  BOSS-FIXTURE evidence line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1
+```
+
+这是第一个同时含两处血条修复的完整通过窗口，两端四项夹具判据全部成立。
+
+## 两处修复各自的证据
+
+**修复一（`9384e06b`，不再清空 `m_healthHavers`）**：
+第 3 条里 `havers=1`，而 `clear=0` 全程为 0。
+修复前 w9/w10 的 `clear` 会增长、`havers` 反复归零。
+
+**修复二（`60456708`，bit1 去掉 `HasBeenEngaged`）**：
+第 4 条 `active=1/0/0` —— 这是 w9、w10 两窗口从未出现过的值。
+客机 `flags=70`（`64+4+2`，bit1=1）共 76 帧，说明带血条位的帧确已到达并被接受。
+
 ## 一个必须写清楚的边界
 
 `active=1` **只被记录到一次**（第 4 条），而那一刻 `havers` 已归 0。
@@ -50,7 +72,8 @@ B  post-kill hold role=B seconds=420
 只能证明「它曾经被点亮过」。
 
 要证明持续点亮，需要逐帧记录 `active`（或记录 `active` 为真期间的主机血量跨度）。
-本轮没有做，**不据此宣称「客机全程可见 boss 血条」**。
+已加 `lit=<亮着帧>/<该有帧>`（`a6e67c3e`），窗口 w12 判定。
+**本文件不据此宣称「客机全程可见 boss 血条」。**
 
 ## 结论
 
