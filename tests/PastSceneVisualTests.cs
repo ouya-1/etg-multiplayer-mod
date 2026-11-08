@@ -192,7 +192,13 @@ namespace UnityEngine
 
 public static class ShaderCache
 {
-    public static Shader Acquire(string name) { return new Shader { name = name }; }
+    // 真实实现是 `Shader.Find(name)`，找不到返回 null（`decompiled/ShaderCache.cs:13-21`）。
+    // 桩必须能表达「取不到」，否则 `new Material(null)` 这条路径测不出来。
+    public static readonly HashSet<string> Missing = new HashSet<string>();
+    public static Shader Acquire(string name)
+    {
+        return Missing.Contains(name) ? null : new Shader { name = name };
+    }
 }
 
 public static class PastSceneVisualTests
@@ -292,6 +298,19 @@ public static class PastSceneVisualTests
         Check(rebuiltMesh.vertices.Length == 3 && rebuiltMesh.subMeshCount == meshFrame.Triangles.Length, "rebuilt writes geometry");
         Check(rebuilt.IsAlive(), "rebuilt stays alive");
         rebuilt.Dispose();
+        // #619：`ShaderCache.Acquire` 取不到时返回 null，`new Material(null)` 不抛、
+        // 但材质是坏的，此后每帧 ApplyMaterial 都 NRE（w25 实测 22,857 次）。这里验
+        // 「取不到的名字会被记下来」，好让产品在诊断行里报出具体是哪个 shader。
+        PastSceneVisual.TakeMissingShaderNames();
+        ShaderCache.Missing.Add("Brave/AbsentShader");
+        PastSceneWire.Frame absent = PastSceneCapture.ReadRenderer(native.GetComponent<MeshRenderer>(), 91, "Clockhair/hour/");
+        absent.Materials[0].Shader = "Brave/AbsentShader";
+        PastSceneVisual broken = new PastSceneVisual(absent, null, name => null);
+        broken.Apply(absent);
+        string[] missed = PastSceneVisual.TakeMissingShaderNames();
+        Check(missed.Length == 1 && missed[0] == "Brave/AbsentShader", "missing shader name recorded");
+        Check(PastSceneVisual.TakeMissingShaderNames().Length == 0, "missing shader names drain once");
+        ShaderCache.Missing.Clear();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
 }

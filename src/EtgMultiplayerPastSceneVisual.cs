@@ -146,6 +146,19 @@ namespace EtgMultiplayer
         private readonly Func<string, Texture> resolve;
         private Material[] materials = new Material[0];
         private string[] shaders = new string[0];
+        // #619：`ShaderCache.Acquire` 返回 `Shader.Find(name)`，找不到就是 null，
+        // `new Material(null)` 不抛但材质是坏的，此后每帧 `ApplyMaterial` 都 NRE
+        // （w25 实测 22,857 次、间隔恒定 14 行）。这里只记录"哪些 shader 名在客机取不到"，
+        // 由调用方一次性打出来；正常路径不产生任何额外动作。
+        private static readonly HashSet<string> missingShaders = new HashSet<string>();
+
+        public static string[] TakeMissingShaderNames()
+        {
+            string[] names = new string[missingShaders.Count];
+            missingShaders.CopyTo(names);
+            missingShaders.Clear();
+            return names;
+        }
 
         // #619：客机被主机推进 Past 楼层时会再加载一次自己的场景，Unity 随即销毁这些
         // 未挂 DontDestroyOnLoad 的 root；`pastSceneViews` 仍持有条目，字典查得到就复用，
@@ -224,6 +237,7 @@ namespace EtgMultiplayer
                 {
                     shaders[index] = frame.Materials[index].Shader;
                     materials[index] = new Material(ShaderCache.Acquire(shaders[index]));
+                    if (materials[index].shader == null) missingShaders.Add(shaders[index]);
                 }
                 renderer.sharedMaterials = materials;
             }
