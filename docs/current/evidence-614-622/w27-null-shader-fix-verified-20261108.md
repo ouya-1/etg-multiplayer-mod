@@ -55,9 +55,20 @@ shader 加载集合不同**，而产品把「主机能拿到的 shader 名」直
 
 ## 仍未解决
 
-- 那 3 条 `ApplyPastSceneCredits` NRE（`EtgMultiplayerPastScene.cs:1137` 直接解引用
-  `GameUIRoot.Instance`，它可能为 null）。credits 是结局页，不在本轮优先范围。
-- w27 尚未跑到窗口结束，death/胜利页的客机呈现没有读数。
+- 那 3 条 `ApplyPastSceneCredits` NRE 已在 `d09a38c0` 修（`GameUIRoot.Instance`
+  或 `.Manager` 未就绪时先返回），但**没有在后续窗口里复验过**。
+- death 阶段的客机呈现仍无读数（夹具只在客机侧采 intro-start/intro-end/combat 三相位）。
+
+## 完整窗口最终读数（`PASS real play`，752.74s）
+
+| 指标 | w22 | w24 | w25 | w26 | **w27** |
+|---|---|---|---|---|---|
+| `GameObject.set_layer` NRE | 89,177+ | 89,177 | 0 | 0 | **0** |
+| `Material..ctor` NRE | — | — | 5 | 5 | **0** |
+| `PastSceneCapture.ApplyMaterial` NRE | 1,380 | 1,373 | 37,495 | 13,273 | **0** |
+| 总 `NullReferenceException` | — | — | 37,503 | 13,278 | **3** |
+
+客机末值 `rx=356,162 views=25`；`credits=1` 两端都有。
 
 ## 像素（w27 与 w25/w26 对照）
 
