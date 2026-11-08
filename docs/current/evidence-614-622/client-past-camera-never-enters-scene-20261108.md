@@ -1,3 +1,7 @@
+> **本文结论已被更正。** 见 `client-past-view-destroyed-on-floor-load-20261108.md`：
+> 客机玩家**确实在** Past 场景内，黑屏根因是 view 在换场时被销毁且永不重建。
+> 本文依据的 `PAST-VIEW-DIAG` 读数取样于换场**之前**，不能用于判断场景内行为。
+
 # 客机 Past 黑屏的根因读数：相机从未进入 Past 场景（2026-11-08）
 
 ## 决定性读数（w23 客机，第一条 `PAST-VIEW-DIAG`）

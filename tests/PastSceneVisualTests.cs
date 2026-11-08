@@ -10,6 +10,18 @@ namespace UnityEngine
         public bool Destroyed;
         public static void Destroy(Object value) { if (value != null) value.Destroyed = true; }
         public static void DestroyImmediate(Object value) { Destroy(value); }
+        // Unity 的 pseudo-null：销毁后的对象与 null 相等。产品里 `root != null` 靠的就是这条语义，
+        // 桩不实现它，「销毁后能否重建」就测不出来。
+        public static bool operator ==(Object left, Object right)
+        {
+            bool leftDead = ReferenceEquals(left, null) || left.Destroyed;
+            bool rightDead = ReferenceEquals(right, null) || right.Destroyed;
+            if (leftDead || rightDead) return leftDead && rightDead;
+            return ReferenceEquals(left, right);
+        }
+        public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public override bool Equals(object other) { return other is Object && this == (Object)other; }
+        public override int GetHashCode() { return base.GetHashCode(); }
         public static GameObject Instantiate(GameObject value, Transform parent)
         {
             GameObject root = new GameObject(value.name);
@@ -260,6 +272,14 @@ public static class PastSceneVisualTests
             && appliedSystem.main.simulationSpace == ParticleSystemSimulationSpace.World, "no autonomous particle authority");
         visual.Dispose();
         Check(replay.Destroyed && !fog.Destroyed, "particle owned cleanup");
+        // #619：客机换层时 Unity 会销毁这些 root（它们没有 DontDestroyOnLoad），
+        // 而 `pastSceneViews` 仍持有条目。字典查得到就复用 ⇒ 此后每帧 `root.layer=` 抛 NRE，
+        // 九十多帧里一帧也没写进去（w19/w22/w23/w24 各约 9 万次）。
+        Check(!visual.IsAlive(), "disposed visual reports dead");
+        visual = new PastSceneVisual(frame, null, name => null);
+        Check(visual.IsAlive(), "fresh visual reports alive");
+        UnityEngine.Object.Destroy(GameObject.Created[GameObject.Created.Count - 1]);
+        Check(!visual.IsAlive(), "scene-unloaded root reports dead");
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
 }

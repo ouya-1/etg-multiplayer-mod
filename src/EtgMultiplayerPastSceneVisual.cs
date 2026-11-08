@@ -147,6 +147,15 @@ namespace EtgMultiplayer
         private Material[] materials = new Material[0];
         private string[] shaders = new string[0];
 
+        // #619：客机被主机推进 Past 楼层时会再加载一次自己的场景，Unity 随即销毁这些
+        // 未挂 DontDestroyOnLoad 的 root；`pastSceneViews` 仍持有条目，字典查得到就复用，
+        // 于是此后每一帧 `root.layer = ...` 都抛 NRE，画面一帧也没写进去（w19/w22/w23/w24
+        // 各 9 万次）。这里只回答"还活着吗"，重建由调用方决定。
+        public bool IsAlive()
+        {
+            return root != null;
+        }
+
         public PastSceneVisual(PastSceneWire.Frame frame, ParticleSystem template, Func<string, Texture> resolve)
         {
             this.resolve = resolve;
@@ -194,23 +203,6 @@ namespace EtgMultiplayer
                 root.AddComponent<MeshFilter>().sharedMesh = mesh;
                 renderer = root.AddComponent<MeshRenderer>();
             }
-        }
-
-        // #619：客机 Past 画面全黑时分清成因（渲染层/z 序 / 相机未对准 / view 没建对）。
-        // 只读，不改任何渲染状态。
-        public string Describe()
-        {
-            string mats = materials.Length == 0 ? "none"
-                : materials[0] == null ? "null-mat" : (materials[0].shader == null ? "null-shader" : materials[0].shader.name);
-            return "kind=" + (system != null ? "particles" : "mesh")
-                + " pos=" + root.transform.position.ToString()
-                + " scale=" + root.transform.localScale.ToString()
-                + " layer=" + root.layer
-                + " sortLayer=" + renderer.sortingLayerID + " sortOrder=" + renderer.sortingOrder
-                + " enabled=" + (renderer.enabled ? 1 : 0)
-                + " active=" + (root.activeInHierarchy ? 1 : 0)
-                + " mat0=" + mats
-                + " verts=" + (mesh != null ? mesh.vertexCount : -1);
         }
 
         public void Apply(PastSceneWire.Frame frame)
