@@ -737,6 +737,10 @@ namespace EtgMultiplayer
         // remote player ghosts: one visible stand-in per live peer
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, byte> ghostIdentity = new Dictionary<int, byte>();
+        // #619：哪些槽位的 ghost 是按「Past 小飞机」建的。原版只在 Past 里换体
+        // （`Dungeon.cs:1590-1601`），进/出 Past 时 `charIdentity` 不变，
+        // 只有靠这一位才能触发重建，否则 ghost 会一直停在常规角色形态。
+        private readonly HashSet<int> ghostShips = new HashSet<int>();
 
         // ----         // ---- enemy sync (v0.6.11): registration via AIActor.OnEnable ----
         private int nextEnemyId;
@@ -5272,10 +5276,12 @@ namespace EtgMultiplayer
                 if (alive)
                 {
                     ghosts.TryGetValue(kv.Key, out go);
-                    // rebuild when the remote player changed character
+                    // rebuild when the remote player changed character or switched to/from the
+                    // Past spaceship form (`charIdentity` alone doesn't change there).
                     byte knownId;
                     ghostIdentity.TryGetValue(kv.Key, out knownId);
-                    if (go != null && knownId != p.charIdentity)
+                    bool wantShip = GhostWantsShip();
+                    if (go != null && (knownId != p.charIdentity || ghostShips.Contains(kv.Key) != wantShip))
                     {
                         // The body is about to be replaced: its outline (and the material this mod
                         // owns) is released while the body still exists, not after a destroy.
@@ -5292,8 +5298,9 @@ namespace EtgMultiplayer
                         {
                             ghosts[kv.Key] = go;
                             ghostIdentity[kv.Key] = p.charIdentity;
+                            if (wantShip) ghostShips.Add(kv.Key); else ghostShips.Remove(kv.Key);
                             LogBoth("Ghost online for " + kv.Key + " (slot " + p.assignedSlot +
-                                    ", character " + p.charIdentity + ")");
+                                    ", character " + p.charIdentity + (wantShip ? ", ship" : "") + ")");
                         }
                     }
                     if (go != null)
@@ -5405,13 +5412,34 @@ namespace EtgMultiplayer
             return remotePlayers.TryGetValue(key, out peer) ? peer.assignedSlot : -1;
         }
 
+        // #619：原版的条件是**主玩家**是 Pilot（`Dungeon.cs:1596-1599`），不是「队友自己是
+        // Pilot」。也就是说 Pilot 的 Past 一到，**所有队友**都换成 `PlayerCoopShip`。
+        // 两端都读本机的主玩家身份：主机它就是 pilot 玩家本人，客机它是本地主玩家，
+        // 而 Past 场景由主机推进，两端看到的是同一段流程。
+        private bool GhostWantsShip()
+        {
+            if (!pastSceneActive) return false;
+            PlayerController primary = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+            return primary != null && primary.characterIdentity == PlayableCharacters.Pilot;
+        }
+
         private GameObject MakeGhost(Peer p)
         {
             try
             {
                 if (p.charIdentity > 10) return MakeFallbackGhost(p);
 
-                string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.charIdentity);
+                // #619：Pilot 的 Past 场景里，原版把**合作玩家**换成异色小飞机——
+                // `Dungeon.cs:1590-1601`：`LevelOverrideState == CHARACTER_PAST`
+                // && `PrimaryPlayer.characterIdentity == Pilot` && `!IsCoopPast`
+                // → `BraveResources.Load("PlayerCoopShip")`。那个 prefab 的
+                // `PlayerSpaceshipController.PaletteTex` 指向 `atlas0_coop_palette`，
+                // 就是「异色」的来源（`PlayerSpaceshipController.cs:33-36` 把调色板
+                // 塞进 `_PaletteTex`）。
+                // 不换的话，客机看到的是队友**步行常规角色**，不是小飞机。
+                string path = GhostWantsShip()
+                    ? "PlayerCoopShip"
+                    : CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.charIdentity);
                 GameObject prefab = BraveResources.Load(path) as GameObject;
                 if (prefab == null) return MakeFallbackGhost(p);
 
@@ -5747,6 +5775,7 @@ namespace EtgMultiplayer
             }
             ghosts.Clear();
             ghostIdentity.Clear();
+            ghostShips.Clear();
             ghostBodies.Clear();
             ghostCostumes.Clear();
             DisposeAllRemoteGunVisuals("ghosts cleared");
