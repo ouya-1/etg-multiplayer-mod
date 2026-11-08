@@ -691,3 +691,122 @@ public static class RealPlayComponentNet
         hooks = null;
     }
 }
+
+public static class RealPlayClientModules
+{
+    private struct ModuleBucket
+    {
+        public long calls, signedBytes, positiveBytes, negativeCalls, ticks, maxTicks, gcCalls, faults;
+    }
+
+    private struct ModuleSpan
+    {
+        public int index, gc0;
+        public long used, ticks;
+        public bool recording;
+    }
+
+    private static ModuleBucket[] buckets;
+    private static int firstFrame, frameCount;
+    private static string directory;
+    private static string[] names;
+    private static Harmony hooks;
+
+    public static void Begin(int first, int frames, string output, Type pluginType)
+    {
+        if (Environment.GetEnvironmentVariable("ETGM_NATIVE_CLIENT_MODULES") != "1") return;
+        firstFrame = first;
+        frameCount = frames;
+        directory = output;
+        names = new string[] {
+            "PumpReceive", "TickGhosts", "TickEnemySync", "TickEnemyGhosts",
+            "TickCombat", "TickProjectileSync", "TickRemoteTargets", "TickPlayerVitals"
+        };
+        buckets = new ModuleBucket[frames * names.Length];
+        hooks = new Harmony("com.local.etg.realplay.clientmodules");
+        for (int index = 0; index < names.Length; index++)
+        {
+            MethodInfo target = AccessTools.Method(pluginType, names[index], new Type[] { typeof(float) });
+            if (target == null) target = AccessTools.Method(pluginType, names[index], Type.EmptyTypes);
+            if (target == null)
+            {
+                buckets = null;
+                throw new MissingMethodException("client module probe target missing: " + names[index]);
+            }
+            MethodInfo prefix = typeof(RealPlayClientModules).GetMethod(
+                "Begin" + names[index], BindingFlags.Static | BindingFlags.NonPublic);
+            if (prefix == null)
+            {
+                buckets = null;
+                throw new MissingMethodException("client module prefix missing: Begin" + names[index]);
+            }
+            hooks.Patch(target,
+                prefix: new HarmonyMethod(prefix),
+                finalizer: new HarmonyMethod(typeof(RealPlayClientModules), "EndSpan"));
+        }
+    }
+
+    private static void BeginPumpReceive(out ModuleSpan __state) { Begin(0, out __state); }
+    private static void BeginTickGhosts(out ModuleSpan __state) { Begin(1, out __state); }
+    private static void BeginTickEnemySync(out ModuleSpan __state) { Begin(2, out __state); }
+    private static void BeginTickEnemyGhosts(out ModuleSpan __state) { Begin(3, out __state); }
+    private static void BeginTickCombat(out ModuleSpan __state) { Begin(4, out __state); }
+    private static void BeginTickProjectileSync(out ModuleSpan __state) { Begin(5, out __state); }
+    private static void BeginTickRemoteTargets(out ModuleSpan __state) { Begin(6, out __state); }
+    private static void BeginTickPlayerVitals(out ModuleSpan __state) { Begin(7, out __state); }
+
+    private static void Begin(int group, out ModuleSpan state)
+    {
+        state = new ModuleSpan();
+        if (buckets == null) return;
+        int frame = Time.frameCount - firstFrame;
+        if (frame < 0 || frame >= frameCount) return;
+        state.index = frame * names.Length + group;
+        state.gc0 = GC.CollectionCount(0);
+        state.used = GC.GetTotalMemory(false);
+        state.ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+        state.recording = true;
+    }
+
+    private static Exception EndSpan(ModuleSpan __state, Exception __exception)
+    {
+        if (!__state.recording) return __exception;
+        long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - __state.ticks;
+        long delta = GC.GetTotalMemory(false) - __state.used;
+        ModuleBucket bucket = buckets[__state.index];
+        bucket.calls++;
+        bucket.signedBytes += delta;
+        if (delta > 0) bucket.positiveBytes += delta;
+        if (delta < 0) bucket.negativeCalls++;
+        bucket.ticks += ticks;
+        if (ticks > bucket.maxTicks) bucket.maxTicks = ticks;
+        if (GC.CollectionCount(0) != __state.gc0) bucket.gcCalls++;
+        if (__exception != null) bucket.faults++;
+        buckets[__state.index] = bucket;
+        return __exception;
+    }
+
+    public static void Close()
+    {
+        if (buckets == null) return;
+        hooks.UnpatchSelf();
+        using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "client-modules.tsv")))
+        {
+            writer.WriteLine("frame\tmodule\tcalls\tsignedBytes\tpositiveBytes\tnegativeCalls\tticks\tmaxTicks\tgcCalls\tfaults");
+            for (int frame = 0; frame < frameCount; frame++)
+                for (int module = 0; module < names.Length; module++)
+                {
+                    ModuleBucket bucket = buckets[frame * names.Length + module];
+                    writer.WriteLine((firstFrame + frame) + "\t" + names[module] + "\t" + bucket.calls
+                        + "\t" + bucket.signedBytes + "\t" + bucket.positiveBytes + "\t" + bucket.negativeCalls
+                        + "\t" + bucket.ticks + "\t" + bucket.maxTicks + "\t" + bucket.gcCalls + "\t" + bucket.faults);
+                }
+        }
+        File.WriteAllText(Path.Combine(directory, "client-modules-status.json"), "{\"status\":\"RECORDED\",\"firstFrame\":"
+            + firstFrame + ",\"frames\":" + frameCount + ",\"clockFrequency\":" + System.Diagnostics.Stopwatch.Frequency
+            + ",\"modules\":[\"" + string.Join("\",\"", names)
+            + "\"],\"scope\":\"inclusive-QPC-and-net-used-not-actualallocated-or-full-engine\"}");
+        buckets = null;
+        hooks = null;
+    }
+}

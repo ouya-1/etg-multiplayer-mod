@@ -1265,3 +1265,22 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 r160 只读诊断（仅开 `ETGM_PAIR_PATH_DIAG_ROOM`，未开路线枪/roll）：A/B 都在同一门前 stall；A `here=(46.8125,185.3750)`、B `here=(46.5000,184.1250)`、aim=(60.5,184.5)，x47..55/y183..185 连续 PIT，x56 才恢复 FLOOR；快照五条直接方向候选全部 rejected。该快照是 stall 后的一次只读采样，不是历史 roll 拒绝记录。
 
 **结论等级**：`FAIL(fixed-window-not-reached-client-route)`；r161 的 A 路线进展不构成客机证据，r160/r161 都没有 pair frame 固定窗或固定窗 native 表，故仍 `UNCOVERED(current-floor2-performance-window)`，不能把旧 r128/r149 窗或主机进展倒填为当前 r95 结果。没有产品性能 A/B、没有改善结论，正式151未动。轻量事实见[r160/r161 路径诊断](issue695-r160-r161-route-diagnostics-20261109.json)。
+
+## r163 八入口模块观察：收包段含一次 66ms GC，固定窗仍未见 >100ms（+0）
+
+2026-11-09 05:42–05:44，在外部 EtG 8984/36912 自然退出后，现役 mutex 等待 2.3ms 取得允许，按 #695 评论15179 启动唯一目录 `build/issue695-clientmodules-20261109-r163-84ae775d`。自有 A/B 为 17588/41460，两窗 960×540 并排无重叠；四 owned GAME/CAPTURE 均 disposed、failures 空，`result.json` 为 `RECORDED`、exit 0。
+
+本轮只新增 tests 侧默认关闭的八入口观察器，产品/存档/线程/缓存/GC策略/日志频率/内容均未改。固定窗仍是 `Combat`/首层 `Castle_Easy_Bulletman_Dance_002`/seed892748981/3120帧剔120取3000/60fps/vSync0/Direct-UDP/PrimaryDisplay；A 保存 2530..5649、B 保存 1935..5054，`frame-timing-pair.json` 各 `frames=3120`，两端 `client-modules.tsv` 各 24960 数据行、8 模块、faults=0。**不做 same-tick/WINDOW 配对，N/T 不适用**。
+
+| 端 | mean / p50 / p95 / p99 / max ms | >50 / >100 | GC0 增量 | 唯一 >=10ms 模块帧 |
+|---|---|---|---|---|
+| A 主机 | 16.582 / 16.588 / 18.871 / 21.247 / 84.236 | 1 / 0 | 1 | 无 |
+| B 客机 | 16.582 / 16.581 / 18.152 / 24.438 / 73.255 | 1 / 0 | 1 | `PumpReceive` 66.022ms（frame3238） |
+
+**OBSERVED(module-hotspot-not-over100)**：客机最大帧 73.255ms 中 `PumpReceive` 为 66.022ms，且该调用内 GC0 +1；它是 inclusive QPC，包含 GC/排队/其他工作，不能拆成“收包分配”或独立 STW。A 的 84.236ms 长帧没有任何已测模块 >=10ms，故这一帧的剩余时间仍 `UNCOVERED`。两端其余 7 个入口最大单帧均 <1ms；`TickEnemySync` 包含 `TickEnemyGhosts`，不能把各入口时间相加当 exclusive。`positiveBytes` 是 `GC.GetTotalMemory(false)` 正差汇总，不是 actual allocated bytes；B `PumpReceive` 25,448,448B 只能说明本窗净增长，不能称逐帧实际申请。
+
+**UNREPRODUCED(stable-over-100)**：这条锁 60fps 的首层轻战斗窗 A/B `>100ms` 均为 0，和 r154/r155/r156/r158 同向；仍不能外推到 151 长局 557.2MiB、后层或密弹幕。已有 151 全窗记录客机中位约 110fps、主机约 59fps，故本轮**没有检验锁60是否使客机 GC 次数减半**，不能把两端被测试入口锁60的结果当该假说证据。
+
+**启动告警保留**：A/B `player.log` 仍各有一条 `AccessTools.Method: Could not find method ... PumpReceive ... (float)`；当前观察器用无参 `PumpReceive()` 查找，四行表有实际逐帧调用，故不能把该旧警告当作本轮无数据。它也不能证明参数探测完全无副作用，保留为 `UNCOVERED(harmony-legacy-probe-warning)`。r162 的共享 prefix 崩溃仍为 `FAIL(test-instrumentation-startup)`，不因 r163 成功而改写。
+
+**结论等级**：`OBSERVED(client-PumpReceive-66ms-inclusive)`、`UNREPRODUCED(stable-over-100)`、`UNCOVERED(actual-allocated/live/free/fragmentation, complete-engine attribution, lock60-GC-causal)`。不新增验收勾选，#695 仍 **4/4（本轮 +0）**、#713 仍 **3/3（本轮 +0）**，完整 Goal 未完成；PR698 open、正式151未部署。轻量结果见[r163 模块结果](issue695-client-modules-r163-20261109.json)。

@@ -637,6 +637,7 @@ public sealed partial class RealPlayProbe
         BeginSourceGap(recording.firstFrame, frames);
         RealPlayComponentNet.Begin(recording.firstFrame, frames, output, typeof(EtgMultiplayer.EtgMultiplayerPlugin));
         RealPlayTickSpans.Begin(recording.firstFrame, frames, output, typeof(EtgMultiplayer.EtgMultiplayerPlugin));
+        RealPlayClientModules.Begin(recording.firstFrame, frames, output, typeof(EtgMultiplayer.EtgMultiplayerPlugin));
         RealPlayNativeGc.Begin();
         while (Time.frameCount <= recording.lastFrame)
         {
@@ -658,6 +659,7 @@ public sealed partial class RealPlayProbe
         }
         if (pairCombat) ReleaseCombatInput();
         RealPlayNativeGc.Close();
+        RealPlayClientModules.Close();
         RealPlayTickSpans.Close();
         RealPlayComponentNet.Close();
         File.WriteAllText(Path.Combine(output, "frame-timing-pair-end.json"), JsonUtility.ToJson(ReadFrameTimingPairState(), true));
