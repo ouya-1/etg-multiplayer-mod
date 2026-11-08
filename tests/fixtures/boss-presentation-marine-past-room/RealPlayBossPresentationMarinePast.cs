@@ -296,7 +296,11 @@ public sealed partial class RealPlayProbe
         // 恒真，w21（#622）已实测它是零证据量的假读数。
         if (TimeTubeCreditsController.IsTimeTubing) MarineTimeTubeSeen = true;
         if (Time.timeScale > 0f && (MarineFreezeSeen || MarineTimeTubeSeen)) MarineTimeScaleRestored = true;
-        MarineVictorySettlement = Field<bool>("victorySettlementRequested")
+        // 读产品的持久字段 `settlementVisible`（`src/EtgMultiplayerLifecycle.cs:414/454/1362`）；
+        // `victorySettlementRequested`/`settlementPending` 是瞬时请求标志，会在采样间隔之间
+        // 翻转又落下（#622 的 w23 读到、w24 没读到，而两次结算都真实发生过），只作补充。
+        MarineVictorySettlement = Field<bool>("settlementVisible")
+            || Field<bool>("victorySettlementRequested")
             || Field<bool>("settlementPending");
     }
 

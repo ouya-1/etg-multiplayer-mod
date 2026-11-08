@@ -323,8 +323,13 @@ public sealed partial class RealPlayProbe
         // 是恒真判据、零证据量。已删除，只保留原版标志。
         if (TimeTubeCreditsController.IsTimeTubing) BulletTimeTubeSeen = true;
         if (Time.timeScale > 0f && (BulletFreezeSeen || BulletTimeTubeSeen)) BulletTimeScaleRestored = true;
-        // settlement 只有「产品自己请求了结算」这一个真实来源；读插件字段，不从画面猜。
-        BulletVictorySettlement = Field<bool>("victorySettlementRequested")
+        // settlement 的真实来源是产品的 `settlementVisible`（`src/EtgMultiplayerLifecycle.cs:414/454/1362`
+        // 三处置真，是持久状态）。原来只读 `victorySettlementRequested`/`settlementPending` ——
+        // 那两个是**瞬时**请求标志，会在 observer 采样间隔之间翻转又落下：
+        // w23 读到了、w24 没读到，而两次窗口的 `Normal victory entered custom multiplayer settlement`
+        // 与 `settlement visible ... frame=` 都真实发生过（w23 frame=25931、w24 frame=23703）。
+        BulletVictorySettlement = Field<bool>("settlementVisible")
+            || Field<bool>("victorySettlementRequested")
             || Field<bool>("settlementPending");
     }
 
