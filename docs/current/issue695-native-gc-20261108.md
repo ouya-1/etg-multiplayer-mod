@@ -629,3 +629,31 @@ r100/r101均RECORDED，frame/native/recovery各OBSERVED；四端native时间/net
 r100/r101已核绝对run/祖先/树无重解析、归属marker、owned1856/11612/26552/34596终结与四GAME/CAPTURE无failure，actual七份managed/runner源及product-logs另保本run，帧/native/recovery/load/边界/所见图保留。仅这两新run的inputs/runtime/save/helper清理再次CreateProcess前策略拒绝，未执行、不重试/换工具，旧拒绝目标不碰。独立静态确认实际单次health调用与getter首尾锚在计时外，独立raw确认保留98/97调用与98次None/0→0；静态没有独立复算96尾集合，不把它的静态结论替原表QPC核验。#713 S1验收为1/3（本轮+1），S2场景/QuickRestart与S3完整可见回归仍缺；#695仍3/4（本轮+0），M4/整个Goal未完成、PR698开放无部署。下一步补原生场景/重开边界，并分开量剩余Persist子调用，不以局部收益代共享大GC修复。
 
 交付末尾新生成的重复API分页输出`r101/gitea-read.txt`单文件清理也在CreateProcess前被拒，未执行、不重试；不是重新删除上述运行副本。API comments响应实际忽略分页并返回全量，先前按len翻页造成重复输出；已停止该会话，并以no-cache/X-Total-Count核68条评论全读、开放Issue四页读完，不改API工具或把重复页计成新证据。正式清理仍BLOCKED，当前票面/评论回读另执行，不据未执行的组合命令声称通过。
+
+### r102剩余恢复self：只切回原Write/Pack量具
+
+本轮自有`61d2bf8e`，fetch main仍`2a1e923e`。#695评论14843登记唯一`build/issue695-recovery-write-combat-20261108-r102-84ae775d`，原r99Probe/r95Product/r72helper和r101同Combat/房间/seed/角色/相机/帧率/初100诊断血合同，只将恢复量具切回原六槽Write/Pack，关闭capture/getter/instance细分。**是新诊断工况，不拿r101→r102称产品改善**，不改产品/保存内容频率/线程/GC策略。第一次命令误显式传pair禁用的ProbeProfile，被入口拒绝、输出目录不存在/游戏未启动；按现役pair内部固定Performance/native/desktop参数纠正后首次实际启动，不是重跑失败窗。
+
+r102两端RECORDED并终结owned32756/23496无failure。保留A2809..5808/B2074..5073各3000，frame/native/recoveryOBSERVED，native时间/net/28phase闭合。A mean/p50/p95/p99/max16.589623/16.566/20.030/22.694/89.182ms，B16.588114/16.556/18.206/24.334/87.835ms，>50各1/>100各0，GC0/1/2各增1（1周期），非GC>25 A2/B10。
+
+B Persist97均3.900464ms，Capture97均0.099928/Encode0.028316ms；**实际Write97均3.764522/self3.739981ms，Pack97均0.024540ms**。Write归属client-persist97，Persist扣已观测直接子span后self0.007698ms；各槽fault/GCoverlap/负净heapcalls0，正部net-used Write0.709333KiB/f、21.938144KiB/call，Pack0.037333KiB/f、1.154639KiB/call。父子不能相加成allocated或总CPU；Write self含运行时/路径/目录/file写/flush/replace与调度，不是纯disk latency。
+
+客机10非GC>25尾有9条QPC完整含一次Persist/Write/Pack：2425/3320/3506/3630/3878/4312/4436/4622/5056；4171不含三者，保未解释。唯一GC大帧3309无Persist/Write，collector70.112ms实际在net相邻段，Write与GC overlap0；主机collector71.935ms。**仅证明此战斗负载的周期写方法成本约3.7ms，不恢复“每0.5s写盘造成20–90ms暂停”旧假设，不据此改保存策略。**独立raw复算确认97调用、9尾/1无写与GC无写。
+
+四端工况load invalid0/三敌始终活，nativeAI A3/B0、projectile峰5/nonzero2911/2909，初终血A100→96.5/B100→98；容量A448090112/B431312896B，used起点368123904/371716096、终点383909888/381353984B。未用same-tick/WINDOW，N/T不适用。七份实际managed/runner源和product-logs已另保，绝对run/祖先/树无重解析、marker/owned终结核完；只新r102运行副本清理CreateProcess前拒绝/BLOCKED未执行，不重试绕过。原拒绝对象不碰。
+
+### r103/r104真实场景/QuickRestart补证（跑前）
+
+仅tests新增默认关`ETGM_RECOVERY_CHALLENGE_RESTART`：在固定窗/native关闭/buffer写出/所见图之后，两端创建真实ChallengeMode并等m_init，barrier后只A调用`GameManager.QuickRestart()`，走既有CoopQuickRestartPrefix→RestartToFoyer→EnterFoyerRestart与0x83客机路径。postfix实际产品sceneLoaded处理读取失效结果；等待两端foyer/player/旧manager Unity-null/实际callback，再比较None，创建真实GunslingTemporary replacement和原None setter销毁。没有fake场景加载/补造销毁，不代自然挑战完整视听。
+
+27frame/26recovery专项、指定Probe143源19refs PlanOnly→私编0错160既有警告/scratch DELETED。独立静态初把验收等待可能timeout说成阻断、少用mode参数说成绑定风险，已按现役路径与Harmony参数合同撤回；没有源码必不满足前置，不为理论风险增guard。#713评论14844登记唯一`build/issue713-challenge-restart-20261108-r104-84ae775d`，原r95Product/r72helper/r103Probe、Idle/首层原seed/Pilot/UDP/native960×540/60fps/3120剔1203000/原3血，窗后另测重开。实际空闲+现役mutex后已启动owned A8448，等待同一runner，不重启；目前只是测试进行中，不勾S2/S3，#713仍1/3（本轮+0）、#6953/4+0/完整Goal未完成。
+
+### r104原生协调重开最终结果
+
+r104实际RECORDED并自然结束，owned8448/22900及四GAME/CAPTURE终结failure空。frame/native/recovery均OBSERVED，保留A2464..5463/B1720..4719各3000相邻time/net/28phase闭合，无dropped/fault/offthread/跨选中边界。A/B mean16.587591/16.589154、p50 16.560/16.584、p95 20.063/18.031、p99 22.578/21.225、max89.589/91.414ms；>50各1/>100各0/GC各1，非GC>25为2/1。B窗内Persist97、Inventory均0.084871ms、getter0，这不是与旧量具的产品A/B。
+
+窗后两端`recovery-challenge-restart.txt`均四条实际结果：beforeRestart capture/native1/1、原scene tt_castle；afterRestart0/0、oldDestroyedTrue、Foyer、实际callbacks3且callbackInvalidatedTrue；foyerReplacement3/3；foyerReplacementDestroyed0/0。realplay每个Start/重开/销毁Wait都READY、Check全true，两端产品log实际“Host requested a coordinated return”与“Returned to the foyer”成立。A原native入口走现役协调重开，B实际接控制包后走同重开；不是手动LoadScene/fake manager或scene终点补造。
+
+**收紧失效措辞**：before正mode1本来就使NoneKnown=false；posthook false只证真实callback之后状态为false，**不直接证明cachedNone true→false跃迁**。该额外跃迁研究保持`UNCOVERED(scene-cachedNone-transition)`，不把它追加成原S2新条件。按原S2“None/三正模式/首读/preStart/同值setter/replacement/destroy/QuickRestart等价”有限判据，合并已有27实际源码合成、r98三模式与r104真实重开/场景/替换证据，**S2可勾，#713为2/3（本轮+1）**。任意外部mod直接Instantiate、正常挑战完整视听、S3完整可见回归、独立GC主因及整个Goal仍未验；不因这条生命周期PASS勾#695 M4。
+
+r104七份实际managed/runner源和产品logs另保本run，路径/祖先/树无重解析、marker/owned终结核完；仅新r104 inputs/runtime/save/helper清理CreateProcess前拒绝/BLOCKED未执行、不重试/换工具，旧拒绝对象不碰。自有r103活跃Probe/bundle留继续输入，未部署正式151。当前#6953/4（本轮+0）、PR698开放、完整卡顿Goal继续；下一步补S3所列真实可见回归及代表后层非GC/GC负载，不以约3.7ms写方法或一次重开代80–170ms暂停归因。

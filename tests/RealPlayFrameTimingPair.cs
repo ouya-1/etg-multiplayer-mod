@@ -447,6 +447,77 @@ public sealed partial class RealPlayProbe
             CaptureProbeScreenshot(Path.Combine(output, "pair-combat-end.png"));
             yield return DrainProbeCaptures();
         }
+        if (Environment.GetEnvironmentVariable("ETGM_RECOVERY_CHALLENGE_RESTART") == "1")
+            yield return RunRecoveryChallengeRestart();
+    }
+
+    private int recoveryChallengeSceneCallbacks;
+    private bool recoveryChallengeSceneInvalidated = true;
+    private string recoveryChallengeSceneName;
+
+    public static void ObserveRecoveryChallengeScene(UnityEngine.SceneManagement.Scene scene)
+    {
+        RealPlayProbe probe = instance;
+        probe.recoveryChallengeSceneCallbacks++;
+        probe.recoveryChallengeSceneName = scene.name;
+        probe.recoveryChallengeSceneInvalidated &= !(bool)typeof(EtgMultiplayer.EtgMultiplayerPlugin)
+            .GetField("recoveryChallengeNoneKnown", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+    }
+
+    private IEnumerator RunRecoveryChallengeRestart()
+    {
+        List<string> results = new List<string>();
+        ChallengeManager.ChallengeModeType = ChallengeModeType.ChallengeMode;
+        yield return Wait("recovery restart challenge native Start", delegate {
+            ChallengeManager current = ChallengeManager.Instance;
+            return current != null && current.ChallengeMode == ChallengeModeType.ChallengeMode
+                && (bool)typeof(ChallengeManager).GetField("m_init", Hidden).GetValue(current);
+        }, 5f);
+        ChallengeManager oldManager = ChallengeManager.Instance;
+        int captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+        int native = (int)ChallengeManager.ChallengeModeType;
+        results.Add("beforeRestart capture=" + captured + " native=" + native + " scene="
+            + GameManager.Instance.GetLastLoadedLevelDefinition().dungeonSceneName);
+        Check(captured == 1 && captured == native, "recovery restart positive mode before native restart");
+        HarmonyLib.Harmony observation = new HarmonyLib.Harmony("com.local.etg.recovery.challenge-restart");
+        observation.Patch(HarmonyLib.AccessTools.Method(typeof(EtgMultiplayer.EtgMultiplayerPlugin), "RecoveryChallengeSceneLoaded"),
+            postfix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "ObserveRecoveryChallengeScene"));
+        try
+        {
+            yield return Barrier("recovery-challenge-restart-armed");
+            if (role == "A") GameManager.Instance.QuickRestart();
+            yield return Wait("recovery coordinated native foyer restart", delegate {
+                return GameManager.HasInstance && GameManager.Instance.IsFoyer && !GameManager.Instance.IsLoadingLevel
+                    && GameManager.Instance.PrimaryPlayer != null && !GameManager.Instance.PrimaryPlayer.IsInputOverridden
+                    && oldManager == null && recoveryChallengeSceneCallbacks > 0;
+            }, 90f);
+            captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("afterRestart capture=" + captured + " native=" + native + " oldDestroyed=" + (oldManager == null)
+                + " scene=" + recoveryChallengeSceneName + " callbacks=" + recoveryChallengeSceneCallbacks
+                + " callbackInvalidated=" + recoveryChallengeSceneInvalidated);
+            Check(captured == 0 && captured == native && recoveryChallengeSceneInvalidated,
+                "recovery native restart destroys old challenge and scene callback invalidates");
+            ChallengeManager.ChallengeModeType = ChallengeModeType.GunslingKingTemporary;
+            yield return Wait("recovery foyer replacement native Start", delegate {
+                ChallengeManager current = ChallengeManager.Instance;
+                return current != null && current.ChallengeMode == ChallengeModeType.GunslingKingTemporary
+                    && (bool)typeof(ChallengeManager).GetField("m_init", Hidden).GetValue(current);
+            }, 5f);
+            captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("foyerReplacement capture=" + captured + " native=" + native);
+            Check(captured == 3 && captured == native, "recovery replacement after native scene reload");
+            ChallengeManager replacement = ChallengeManager.Instance;
+            ChallengeManager.ChallengeModeType = ChallengeModeType.None;
+            yield return Wait("recovery foyer replacement native destroy", delegate { return replacement == null; }, 5f);
+            captured = Convert.ToInt32(Call("CaptureRecoveryChallengeMode"));
+            native = (int)ChallengeManager.ChallengeModeType;
+            results.Add("foyerReplacementDestroyed capture=" + captured + " native=" + native);
+            Check(captured == 0 && captured == native, "recovery None after replacement native destroy");
+            File.WriteAllLines(Path.Combine(output, "recovery-challenge-restart.txt"), results.ToArray());
+        }
+        finally { observation.UnpatchSelf(); }
     }
 
     private IEnumerator RunRecoveryChallengeLifecycle()

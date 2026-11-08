@@ -15,6 +15,18 @@ SPEC.loader.exec_module(ANALYSIS)
 
 
 class FrameTimingPairAnalysisTests(unittest.TestCase):
+    def test_challenge_restart_is_opt_in_after_recording_and_uses_native_host_entry(self):
+        source = (ROOT / "tests/RealPlayFrameTimingPair.cs").read_text(encoding="utf-8")
+        recording = source.split("private IEnumerator RunFrameTimingPair()", 1)[1].split("private int recoveryChallengeSceneCallbacks", 1)[0]
+        self.assertLess(recording.index("RealPlayNativeGc.Close();"), recording.index('ETGM_RECOVERY_CHALLENGE_RESTART'))
+        self.assertLess(recording.index("FlushFrameTimingBuffer();"), recording.index('ETGM_RECOVERY_CHALLENGE_RESTART'))
+        restart = source.split("private IEnumerator RunRecoveryChallengeRestart()", 1)[1].split("private IEnumerator RunRecoveryChallengeLifecycle()", 1)[0]
+        self.assertIn('if (role == "A") GameManager.Instance.QuickRestart();', restart)
+        self.assertIn('"RecoveryChallengeSceneLoaded"', restart)
+        self.assertIn('oldManager == null && recoveryChallengeSceneCallbacks > 0', restart)
+        self.assertIn('finally { observation.UnpatchSelf(); }', restart)
+        self.assertNotIn('SceneManager.LoadScene', restart)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="etgm695-pair-analysis-")
         self.addCleanup(self.temporary.cleanup)
