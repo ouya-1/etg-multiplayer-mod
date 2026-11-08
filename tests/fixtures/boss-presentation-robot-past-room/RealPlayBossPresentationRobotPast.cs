@@ -409,7 +409,18 @@ public sealed partial class RealPlayProbe
         }
         catch (Exception) { }
         if (Time.timeScale == 0f) RobotZeroScaleSeen = true;
-        if (TimeTubeCreditsController.IsTimeTubing) RobotTimeTubeSeen = true;
+        // 主机的结局走 `TimeTubeCreditsController`；客机**不走**——它收到主机推的
+        // PAST-SCENE `Credits` 帧（`src/EtgMultiplayerPastScene.cs:896-897` 把主机的
+        // `IsTimeTubing` 当 `Values[7]` 发出来），然后由产品自己的结算面接手
+        // （`EtgMultiplayerLifecycle.cs:1378` 的 `settlement visible`）。
+        // 所以客机读本地 `IsTimeTubing` 恒为假：w13/w15 两端 `credits=0` 即此，
+        // 与产品表现无关。客机改读产品的 `settlementVisible`。
+        if (role == "A") { if (TimeTubeCreditsController.IsTimeTubing) RobotTimeTubeSeen = true; }
+        else
+        {
+            try { if (Field<bool>("settlementVisible")) RobotTimeTubeSeen = true; }
+            catch (Exception) { }
+        }
     }
 
     private static string RobotJoin(HashSet<string> set)
