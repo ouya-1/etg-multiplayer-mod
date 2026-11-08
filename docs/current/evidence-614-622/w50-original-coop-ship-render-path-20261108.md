@@ -270,5 +270,51 @@ tk2d 明确把 **`renderer.sharedMaterial`** 当作持久载体，
 - `sharedMaterial` 这条修法**尚未跑原生验证**；在拿到
   `SHIP-POKE readback=` 之前不算成立。
 
+## w56：真正根因——shader 被换掉了
+
+`SHIP-POKE` 加上 `shader=` / `hasPalProp=` / `hasMainProp=` 后，同一具 ghost 的三次采样：
+
+```
+1) pal=atlas0_palette wrote=1 readback=atlas0_palette
+   smId=-119056 shader=Brave/PlayerPalettized hasPalProp=1 hasMainProp=1
+2) pal=atlas0_palette wrote=0 readback=-
+   smId=-119056 shader=Brave/PlayerShader       hasPalProp=0 hasMainProp=1
+3) 同上
+```
+
+- 材质实例自始至终同一份（`smId` 不变）；
+- `_MainTex` 属性一直在（`hasMainProp=1`）；
+- **`_PaletteTex` 属性消失**（`hasPalProp=0`），同时 **shader 变成了 `Brave/PlayerShader`**。
+
+来源在 `decompiled/PlayerController.cs:1408-1411`：
+
+```csharp
+if ((GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverrideState.FOYER
+     || characterIdentity == PlayableCharacters.Eevee)
+    && base.sprite && base.sprite.renderer
+    && !(this is PlayerSpaceshipController))       // ← 飞船靠这个条件豁免
+{
+    base.sprite.renderer.material.shader = ShaderCache.Acquire(LocalShaderName);
+}
+```
+
+原版飞船带着 `PlayerSpaceshipController` 组件，所以**跳过**这条、保留
+`Brave/PlayerPalettized`。ghost 把该组件剔除了，于是被当成普通玩家
+换成 `Brave/PlayerShader`——那个 shader 没有 `_PaletteTex`，
+`atlas0_pmap` 就按普通贴图渲染，画出来正是那颗红球。
+
+这解释了此前所有"写了没效果"：不是写入方式错，是**那个属性根本不存在**。
+
+## 修法（`be818bce`）
+
+- `MakeGhost` 存住 prefab 材质的 shader 引用；
+- `DriveGhostAnimation` 每帧校验 `sm.shader != 存住的`，不等就拉回，
+  然后才写 `_PaletteTex`。
+- 同 commit 按用户要求加了「各角色的飞机错开生成」：首帧落位时
+  按槽位给扇区偏移（`90°-60°*slot`，半径 2.5/1.5），
+  只在 `lastPos` 为零时生效，之后仍跟随远端真实位置。
+
+**尚未跑原生验证**。
+
 
 
