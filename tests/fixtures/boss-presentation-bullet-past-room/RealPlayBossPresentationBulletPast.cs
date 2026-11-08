@@ -254,20 +254,21 @@ public sealed partial class RealPlayProbe
             if (BulletVictorySettlement) break;
             yield return null;
         }
-        // 客机：`BossFixtureRoomClearedState` 由并行的 `BossFixtureObserveClientFight` 在
-        // 「见过副本又看着它消失」时置位，那发生在客机自己那条协程跑到战斗结束时。
-        // w30 实测：`BULLET-VERDICT` 在 106983 行、`client fight observed ... roomCleared=1`
-        // 在 108100 行 —— observer 的 600 秒窗口先到期，于是客机读到的全是 0。
-        // 这里给客机一个有界窗口等这条判据；主机不需要（它有自己的实时对象）。
-        if (role != "A" && !BulletAgunimBodyGone)
+        // 客机：判据要读的 `BossFixtureHealthZero`/`BossFixtureRoomClearedState` 由**并行的**
+        // `BossFixtureObserveClientFight` 置位，而那条协程要跑完 420 秒 post-kill hold 才收尾。
+        // w30/w31 实测：`BULLET-VERDICT` 分别在 106983/106935 行，而
+        // `client fight observed ... roomCleared=1` 在 108100/107519 行 —— 每次都是 observer 先结束。
+        // 所以这里等到共享判据落地为止（有界，覆盖 post-kill hold 的余量）。
+        if (role != "A")
         {
-            float replicaUntil = Time.realtimeSinceStartup + 240f;
-            while (!BulletAgunimBodyGone && Time.realtimeSinceStartup < replicaUntil
+            float shareUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds + 120f;
+            while (!BossFixtureHealthZero && Time.realtimeSinceStartup < shareUntil
                    && BossFixtureProblem == null)
             {
                 BulletFindBosses();
                 yield return null;
             }
+            if (BossFixtureHealthZero) BulletAgunimBodyGone = true;
         }
         // #622：结局链比 `observationSeconds` 长一点。w26 实测 `BULLET-VERDICT` 在 42583 行、
         // 产品的 `settlement visible` 在 42852 行 —— 只差约 20 秒，但 verdict 已经写完了，
