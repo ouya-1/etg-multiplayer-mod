@@ -1,3 +1,9 @@
+> **本文结论已被证伪。** 见 `past-background-not-nebula-correction-20261108.md`：
+> `BecomeActive()` 在全代码库只有两个调用点（`BulletVeilController` 与
+> `InfinilichIntroDoer`），`PilotPastController` / `BossFinalRogueDeathController`
+> 里一处都没有。**Pilot Past 根本不碰 `EndTimesNebulaController`**，
+> 主机看到的深紫星空是 `fs_pilot` 场景自带的美术，不是运行时星云。
+
 # 客机 Past 背景差异的成因：星云背景系统不在 PastScene 通道内
 
 ## 现象
