@@ -458,7 +458,16 @@ namespace EtgMultiplayer
                 frame.introSprite = -1;
                 frame.gunSprite = -1;
                 frame.id = entry.Key;
-                frame.flags = (byte)((running ? 1 : 0) | (ui != null && ui.IsActive && actor.HasBeenEngaged ? 2 : 0)
+                // #621 修复：这里原来还要求 `actor.HasBeenEngaged`。原版**没有**这个条件——
+                // `AIActor.OnEngaged()`（`decompiled/AIActor.cs:2512-2520`）在 boss 入场时
+                // 就按 `healthHaver.IsBoss && healthHaver.HasHealthBar` 注册血条，
+                // 随后原生 `LateUpdate` 立刻把 `m_barsActive[0]` 点亮；
+                // `HasBeenEngaged` 只在 `Damaged()`（`:3227-3231`）里置位，是「挨过打」的标记，
+                // 与「血条该不该显示」无关。
+                // 产品把它当成血条开关的后果：boss 入场到第一次挨打之间，
+                // 客机收到的帧 bit1 恒 0（w9/w10 实测 skipNoFlag≈3093），血条不亮。
+                frame.flags = (byte)((running ? 1 : 0)
+                    | (ui != null && ui.IsActive ? 2 : 0)
                     | (actor.sprite.renderer.enabled ? 4 : 0) | (gull != null ? 8 : 0));
                 // #621：bit1 是三个条件的合取，客机血条只看得到结果。分开记，
                 // 才能回答「主机自己那一条血条到底亮没亮、为什么没亮」。
