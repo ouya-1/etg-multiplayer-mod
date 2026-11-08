@@ -376,8 +376,34 @@ SHIP-POKE pal=atlas0_coop_palette wrote=1 readback=atlas0_coop_palette
 
 `atlas0_pmap` 是索引图，`_PaletteTex` 是**整张颜色表**——
 换表只能改变整艘船的色系，没法把某一架单独染成 P1 青色。
-要做到与 P1–P4 一一对应，需要**按槽位生成一张以玩家色为主色的调色板纹理**，
-这是新增功能，不是修缺陷。
+游戏里只有 5 张固定调色板（`atlas0_palette` / `_evil` / `_pinkngrey` /
+`atlas0_coop_palette`，另加 shared_auto_001 的同名那份），
+**没有按 P1–P4 分的版本**。
+
+用户 2026-11-08 改为要求：「全部蓝色飞机，和角色一样在飞机机体周围显示一圈蓝色描边」。
+这正好复用现有机制：`EnsureRemoteOutline` → `OutlineColorForSlot(slot)`
+→ `SlotColor(slot)`，**与左上角队伍 HUD 是同一套颜色**
+（`src/EtgMultiplayerOutlines.cs:66-75` 注释里写明 P1 绿 / P2 青 / P3 黄 / P4 粉）。
+所以飞船回到材质自带的 `atlas0_palette`（蓝色系），区分交给描边。
+
+## 开火动画：`FlagFireCaptured` 不适用飞船
+
+用户反馈「客机的 boss，身体动画没有开火特效」。
+
+原版的开火表现是 `fire_<octant>` 这组 clip，由
+`PlayerSpaceshipController.GetBaseAnimationName()`
+（`decompiled/PlayerSpaceshipController.cs:164-195`）按 `m_isFiring` 切换；
+ghost 没有该组件，而此前写死播 `idle_e`，所以**永远不开火**。
+
+先试过用协议已有的 `FlagFireCaptured`（`src/EtgMultiplayerWeapons.cs:2935`）
+作信号——**w60 实测 26 次采样全为 `firing=0`**。原因：飞船开火走
+`PlayerSpaceshipController.FireProjectiles()` →
+`bulletBank.CreateProjectileFromBank()`，不经过武器 muzzle pool，
+那个位在飞船形态下不会置起。
+
+改用 `presClip` 索引（`9f500c00`）：两端飞船库是同一个
+`Pilot_Ship_Animation`（shared_auto_002 的 `8280630779479504734`），
+主机发的索引在客机指的是同一条 clip，`idle_`/`fire_` 的切换自然同步。
 
 
 
