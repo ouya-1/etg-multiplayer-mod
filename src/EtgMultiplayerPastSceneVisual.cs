@@ -6,9 +6,14 @@ namespace EtgMultiplayer
 {
     public static class PastSceneCapture
     {
+        // w36：`_EmissivePower` / `_EmissiveColorPower` 之前不在这份名单里，客机新建材质保持
+        // shader 默认值 0。巨型激光用的 `Brave/LitTk2dCustomFalloffTiltedCutoutEmissive`
+        // 输出几乎全靠 emissive 项，主机读到 17.0 时客机是 0.0，于是同一份几何/贴图在客机上
+        // 只剩一块不发光的基础色（用户截图 2026-11-08 直接看到的就是这个）。
         public static readonly string[] FloatProperties = { "_PositionX", "_PositionY", "_SkyBoost", "_CurvePower",
             "_DitherCohesionFactor", "_StepValue", "_Displacement", "_Gain", "_Brightness", "_DistortProgress",
-            "_Saturation", "_LetterboxFrac", "_VignettePower", "_Tubiness", "_FreezeFramePower" };
+            "_Saturation", "_LetterboxFrac", "_VignettePower", "_Tubiness", "_FreezeFramePower",
+            "_EmissivePower", "_EmissiveColorPower" };
         public static readonly string[] VectorProperties = { "_Color", "_OverrideColor", "_LocalTime", "_WaveCenter",
             "_SaturationColor", "_MainTex_ST", "_FadeColor" };
         public static readonly string[] TextureProperties = { "_EeveeTex", "_NoiseTex", "_AddlTex" };

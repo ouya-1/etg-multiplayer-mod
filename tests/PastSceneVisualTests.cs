@@ -334,6 +334,21 @@ public static class PastSceneVisualTests
         blankVisual.Apply(blank);
         Check(blankVisual.IsAlive(), "visual survives repeated frames with a missing shader");
         ShaderCache.Missing.Clear();
+        // #619 w36：巨型激光用的 `Brave/LitTk2dCustomFalloffTiltedCutoutEmissive` 输出几乎
+        // 全靠 emissive 项。主机 `_EmissivePower` 读到 17.0，客机是 0.0，于是同一份几何与贴图
+        // 在客机上只剩一块不发光的基础色（用户截图直接看到的就是这个）。这两个属性必须进名单。
+        Material emissive = new Material(new Shader { name = "Brave/LitTk2dCustomFalloffTiltedCutoutEmissive" });
+        emissive.SetFloat("_EmissivePower", 17f);
+        emissive.SetFloat("_EmissiveColorPower", 4.9f);
+        PastSceneWire.MaterialState emissiveState = PastSceneCapture.ReadMaterial(emissive);
+        bool sawPower = false, sawColorPower = false;
+        foreach (PastSceneWire.Property property in emissiveState.Properties)
+        {
+            if (property.Name == "_EmissivePower" && property.Values[0] == 17f) sawPower = true;
+            if (property.Name == "_EmissiveColorPower" && property.Values[0] == 4.9f) sawColorPower = true;
+        }
+        Check(sawPower, "emissive power captured");
+        Check(sawColorPower, "emissive color power captured");
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
 }
