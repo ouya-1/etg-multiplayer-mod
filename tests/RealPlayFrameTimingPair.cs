@@ -71,6 +71,7 @@ public sealed partial class RealPlayProbe
     private struct PairCombatSample
     {
         public int frame, actors, nativeAi, projectileStates, bosses, nativeBossAi;
+        public int bossPresent, bossGone, bossActive, bossLiving, bossInRoom, bossInstance;
         public bool isClient, sessionStarted, loading, sameRoom, inputOverridden, dead, ghost;
         public float health;
     }
@@ -89,10 +90,20 @@ public sealed partial class RealPlayProbe
             ghost = player.IsGhost, health = player.healthHaver.GetCurrentHealth(), projectileStates = pairCombatProjectiles.Count
         };
         foreach (AIActor actor in pairCombatActors)
-            if (actor != null && actor.gameObject.activeInHierarchy && actor.healthHaver != null
-                && !actor.healthHaver.IsDead && !actor.IsGone
-                && (actor.ParentRoom == pairCombatRoom || manager.Dungeon.data.GetAbsoluteRoomFromPosition(
-                    actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) == pairCombatRoom))
+        {
+            if (actor == null || actor.healthHaver == null) continue;
+            bool inRoom = actor.ParentRoom == pairCombatRoom || manager.Dungeon.data.GetAbsoluteRoomFromPosition(
+                actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) == pairCombatRoom;
+            if (pairBoss && actor.healthHaver.IsBoss)
+            {
+                sample.bossPresent++;
+                sample.bossInstance = sample.bossPresent == 1 ? actor.GetInstanceID() : 0;
+                if (actor.IsGone) sample.bossGone++;
+                if (actor.gameObject.activeInHierarchy) sample.bossActive++;
+                if (!actor.healthHaver.IsDead) sample.bossLiving++;
+                if (inRoom) sample.bossInRoom++;
+            }
+            if (actor.gameObject.activeInHierarchy && !actor.healthHaver.IsDead && !actor.IsGone && inRoom)
             {
                 sample.actors++;
                 if (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled) sample.nativeAi++;
@@ -102,6 +113,7 @@ public sealed partial class RealPlayProbe
                     if (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled) sample.nativeBossAi++;
                 }
             }
+        }
         pairCombatSamples[index] = sample;
     }
 
@@ -415,13 +427,15 @@ public sealed partial class RealPlayProbe
             using (StreamWriter writer = new StreamWriter(Path.Combine(output, "pair-combat-load.tsv")))
             {
                 writer.WriteLine("frame\tisClient\tsessionStarted\tloading\tsameRoom\tinputOverridden\tdead\tghost\thealth\tinitialActorsAlive\tnativeAiEnabled\tprojectileStates"
-                    + (pairBoss ? "\tbossActorsAlive\tnativeBossAiEnabled" : ""));
+                    + (pairBoss ? "\tbossActorsAlive\tnativeBossAiEnabled\tbossPresent\tbossGone\tbossActive\tbossLiving\tbossInRoom\tbossInstance" : ""));
                 foreach (PairCombatSample sample in pairCombatSamples)
                     writer.WriteLine(sample.frame + "\t" + sample.isClient + "\t" + sample.sessionStarted + "\t" + sample.loading
                         + "\t" + sample.sameRoom + "\t" + sample.inputOverridden + "\t" + sample.dead + "\t" + sample.ghost
                         + "\t" + sample.health.ToString("R", CultureInfo.InvariantCulture) + "\t" + sample.actors
                         + "\t" + sample.nativeAi + "\t" + sample.projectileStates
-                        + (pairBoss ? "\t" + sample.bosses + "\t" + sample.nativeBossAi : ""));
+                        + (pairBoss ? "\t" + sample.bosses + "\t" + sample.nativeBossAi + "\t" + sample.bossPresent
+                            + "\t" + sample.bossGone + "\t" + sample.bossActive + "\t" + sample.bossLiving
+                            + "\t" + sample.bossInRoom + "\t" + sample.bossInstance : ""));
             }
             CaptureProbeScreenshot(Path.Combine(output, "pair-combat-end.png"));
             yield return DrainProbeCaptures();

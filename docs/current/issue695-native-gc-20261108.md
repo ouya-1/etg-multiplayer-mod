@@ -419,3 +419,9 @@ A十块GC2,2,2,2,2,2,2,3,2,3、>100为2,2,1,0,2,2,2,3,2,1；B GC2,2,3,2,3,2,2,2,
 独立静态证实`MeduziUnderwaterBehavior`原生下潜把同actor `IsGone=true`，当前采样要求`!IsGone`必然排除这类阶段；StoneEyes不设它。但raw无IsGone/phase/instance，不能把这20段逐一归下潜、不能把A负载缺口改PASS；整窗保持**UNCOVERED(combat-load-or-life)**，客机有效窗的重复长帧事实另报。下一步只在采样旁保原始boss存在/IsGone/active/instance，旧计数不改写，再定向已复现的GC/长帧而非共同小额函数；不改产品、缓存、保存、线程或GC策略。
 
 独立raw核准30000分母/帧/GC/堆块/生命/终结，最初把离散zero首尾写成连续范围、漏B的64KiB capacity变化已按原表撤回。actual inputs六份源码、owned product-logs/raw帧/load/边界/start/end图与分析已保；绝对路径/祖先/树无重解析、ownership/owned终结/no消费者核准。仅本新run inputs/BepInEx/save/save-legacy/helper复制清理被CreateProcess前策略拒绝，未执行、不重试/换工具；新他票32520/26484仅读PID、不读日志/控制。当前进度：已勾3/4（本轮+0），M4和完整Goal未完成；PR698开放，无合并/推main/部署/Release。轻量结果见[packetnet-summary](issue695-packetnet-summary-20261108.json)的secondFloorFrequencyWindow，不改r77 NOT_RUN交付检查点。
+
+## 原始Boss状态短窗接续（r79/r80）
+
+自有`a8cc7c00`/main`2a1e923e`，155产品不变。tests仅在现有PairCombatSample追加bossPresent/Gone/Active/Living/InRoom/Instance六数值，旧attackable计数条件原样；analyzer兼容旧Boss列、新presence另报，不用presence改combatLoad判词。快照仍是首次actor列表，不当全房集合；单boss记实例，多boss记0不伪造身份。没有新增产品、防御、缓存或GC策略。26合成/21参数24静态合同/precompiled9通过，指定Probe PlanOnly/142源19refs0错160既有警告、scratch DELETED；旧r75/r76/r78全分析精确不变、r78缺证不倒填。
+
+独立静态无实缺陷，确认下潜仍旧attackable缺证、presence只快照内存在；最初“多boss保第一个”误读已按第二以后置0澄清，不据误报改实现。已先在#695登记唯一`build/issue695-secondfloor-native-20261108-r80-84ae775d`：同第二层/Meduzi自然路线/原seed/Pilot/UDP/60fps/native镜头/960×540/Product，3120剔120保3000各端独立，无same-tick/WINDOW/N/T不适用。新增raw字段+nativeGC为不同观察器，不与r78作性能因果A/B；仅启原r72 native0..5/基本marks，method/packet/audio/updatePhases/heapInventory及其它重臂关，短窗不扩262144容量，截断缺证。只问这次IsGone原字段和长帧→collector五段/容量锚，仍非STW/actualallocated/live/碎片。当前他票32520已自然退出、26484同handle仍活，r80未调用/目录不存在；等待即时空闲和mutex，不控制其进程或读日志。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成。

@@ -13,6 +13,7 @@ STATE_FIELDS = "floor scene room character playerX playerY playerZ cameraX camer
 COMBAT_STATE_FIELDS = "floor scene room character cameraSize targetFrameRate vSyncCount".split()
 COMBAT_COLUMNS = "frame isClient sessionStarted loading sameRoom inputOverridden dead ghost health initialActorsAlive nativeAiEnabled projectileStates".split()
 BOSS_COLUMNS = COMBAT_COLUMNS + ["bossActorsAlive", "nativeBossAiEnabled"]
+BOSS_RAW_COLUMNS = BOSS_COLUMNS + "bossPresent bossGone bossActive bossLiving bossInRoom bossInstance".split()
 
 
 def tick_heap_windows(source, selected, role):
@@ -241,7 +242,8 @@ def analyze(directory, frequency_windows=1):
         if scenario in ("Combat", "Boss"):
             with (source / "pair-combat-load.tsv").open(encoding="utf-8-sig", newline="") as stream:
                 table = csv.DictReader(stream, delimiter="\t")
-                if table.fieldnames != (BOSS_COLUMNS if scenario == "Boss" else COMBAT_COLUMNS):
+                raw_boss = scenario == "Boss" and table.fieldnames == BOSS_RAW_COLUMNS
+                if table.fieldnames != (BOSS_COLUMNS if scenario == "Boss" else COMBAT_COLUMNS) and not raw_boss:
                     raise ValueError(f"INVALID(combat-load-schema): {role}")
                 load = list(table)
             if [int(row["frame"]) for row in load] != list(range(receipt["firstFrame"], receipt["lastFrame"] + 1)):
@@ -271,6 +273,18 @@ def analyze(directory, frequency_windows=1):
                     bossActorsAliveMax=max(int(row["bossActorsAlive"]) for row in measured_load),
                     nativeBossAiEnabledMin=min(int(row["nativeBossAiEnabled"]) for row in measured_load),
                     nativeBossAiEnabledMax=max(int(row["nativeBossAiEnabled"]) for row in measured_load))
+                if raw_boss:
+                    missing_boss = [int(row["frame"]) for row in measured_load if int(row["bossPresent"]) <= 0
+                        or int(row["bossLiving"]) <= 0 or int(row["bossInRoom"]) <= 0]
+                    roles[role]["bossPresence"] = {
+                        "status": "UNCOVERED(boss-presence)" if missing_boss else "OBSERVED",
+                        "missingFrames": len(missing_boss), "firstMissingFrame": missing_boss[0] if missing_boss else None,
+                        "goneFrames": sum(int(row["bossGone"]) > 0 for row in measured_load),
+                        "inactiveFrames": sum(int(row["bossActive"]) <= 0 for row in measured_load),
+                        "zeroAttackableFrames": sum(int(row["bossActorsAlive"]) <= 0 for row in measured_load),
+                        "zeroAttackableWithoutGoneFrames": sum(int(row["bossActorsAlive"]) <= 0 and int(row["bossGone"]) <= 0 for row in measured_load),
+                        "instanceIds": sorted({int(row["bossInstance"]) for row in measured_load}),
+                        "limits": "Original combatLoad validity is unchanged; presence is not an attackable-phase, full actor-table or visible-pixel proof"}
             by_frame = {int(row["frame"]): row for row in measured_load}
             for sample in long_frames:
                 sample["combatLoad"] = by_frame[sample["frame"]]

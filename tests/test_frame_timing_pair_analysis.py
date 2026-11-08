@@ -307,6 +307,25 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         result = ANALYSIS.analyze(self.directory)
         self.assertEqual(result["status"], "UNCOVERED(combat-load-or-life)")
 
+    def test_raw_boss_presence_keeps_old_attackable_failure(self):
+        self.add_combat_load()
+        self.change_json("result.json", pairScenario="Boss")
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", scenario="Boss")
+            path = self.directory / role / "pair-combat-load.tsv"
+            rows = path.read_text().splitlines()
+            rows[0] += "\tbossActorsAlive\tnativeBossAiEnabled\tbossPresent\tbossGone\tbossActive\tbossLiving\tbossInRoom\tbossInstance"
+            for index in range(1, len(rows)):
+                gone = role == "A" and index > 120
+                rows[index] += f"\t{0 if gone else 1}\t{1 if role == 'A' and not gone else 0}\t1\t{int(gone)}\t1\t1\t1\t123"
+            path.write_text("\n".join(rows) + "\n")
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["status"], "UNCOVERED(combat-load-or-life)")
+        self.assertEqual(result["roles"]["A"]["bossPresence"]["status"], "OBSERVED")
+        self.assertEqual(result["roles"]["A"]["bossPresence"]["goneFrames"], 3000)
+        self.assertEqual(result["roles"]["A"]["bossPresence"]["zeroAttackableWithoutGoneFrames"], 0)
+        self.assertEqual(result["roles"]["B"]["bossPresence"]["instanceIds"], [123])
+
     def test_tick_heap_complete_windows_use_frames_and_calls_separately(self):
         for role in ("A", "B"):
             folder = self.directory / role / "BepInEx/plugins/etgm_logs"
