@@ -155,6 +155,12 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
             self.assertEqual(role["netHeapBytes"], 40000)
             self.assertEqual(len(role["gc0IntervalsSeconds"]), 9)
             self.assertEqual([block["gcDeltas"] for block in role["frequencyWindows"]], [[1, 1, 1]] * 10)
+            self.assertEqual(sum(block["netUsedBytes"] for block in role["frequencyWindows"]), role["netHeapBytes"])
+            self.assertEqual(sum(block["positiveNetUsedBytes"] for block in role["frequencyWindows"]), role["positiveNetUsedBytes"])
+            self.assertEqual(sum(block["negativeUsedFrames"] for block in role["frequencyWindows"]), role["negativeUsedFrames"])
+            for previous, current in zip(role["frequencyWindows"], role["frequencyWindows"][1:]):
+                self.assertEqual(previous["usedEndBytes"], current["usedStartBytes"])
+            self.assertTrue(all(block["observedSeconds"] == 48 for block in role["frequencyWindows"]))
 
     def test_unregistered_frequency_window_count_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "pair-frequency-window-count"):

@@ -346,3 +346,35 @@ r75天然GatlingGull/产品复制体、各3120剔120保3000/60fps/vSync0/native�
 分析器仅opt-in增加frequency_windows10（旧1/4合同保留）、每相邻used差逐帧截正与负帧单计，23合成用例通过，r73/r75所有原帧结果键不变，pair分支18/静态20通过。十块rate用gc0末减首前驱的counter差/真实观测秒，阳性采样帧间隔不能还原同一帧多次GC；专门delta=2负例确认rate按20而阳性样本10，仍无独立STW。独立最初漏读rate覆盖而报事件帧分母，已按源码撤回，未为误报改产品。r76尚待即时空闲/现役锁，不预设稳定151复现或客机更差，整Goal与M4保持未验。
 
 新r75仅inputs/BepInEx/save/save-legacy运行复制清理在CreateProcess前策略拒绝，内部检查/删除均未执行、BLOCKED不重试/换工具；此前只读核不当删除完成。raw/实际源码/产品logs保最小继续输入；旧拒绝对象与正式插件/资源/档config/local/.codegraph不碰。
+
+## 持续Boss十块实测（r76）
+
+自有基线`c0cf5668`/main`2a1e923e`，仍155布局Product/r74既有Probe，无新产品或native编译。跑前已登记的30120连续帧剔120保30000、十块3000、60fps/vSync0/native镜头/960×540/Pilot/UDP/seed892748981不变。只buffered基础帧表和现有load/心跳/产品日志，nativeGC/method/packet/audio/phase/heap/tickalloc/recovery/chunks/modinstr关闭；不是全部日志关闭或零开销量具，不与r75做观察器因果A/B。无same-tick/WINDOW，N/T不适用。
+
+先等他票26844/36452原live handles自然终结，超时未当终结；即时无EtG和现役锁允许（等待1ms）才起。`build/issue695-boss-frequency-20261108-r76-84ae775d`真实RECORDED/failure空、launched2；A记录11885..42004、保留12005..42004，B记录11310..41429、保留11430..41429。sample/flush各30120，原表实际written行42007/41431一致且正常close，无丢行。秒数是全部30000行deltaMs之和，含首保留行自身的前驱区间，不是seconds末减首的29999区间。
+
+|指标|A主机|B客机|
+|---|---:|---:|
+|观测秒|497.783884|497.826526|
+|mean/p50/p95/p99/max ms|16.592796/16.582/20.031/21.699/97.406|16.594218/16.580/20.799/24.255/96.474|
+|>50/>100|11/0|11/0|
+|gc0/1/2各自增量|11/11/11|10/10/10|
+|gc0次/分钟|1.325877|1.205239|
+|正部相邻净used B / KiB/f|971452416 / 31.622800|1112182784 / 36.203867|
+|负used帧 / signed整窗B|11 / +30150656|10 / +71233536|
+|capacity B（全窗恒定）|448368640|448016384|
+|used前驱起点→末B|390717440→420868096|339337216→410570752|
+
+十块的signed/positive/negative/GC/秒数与30000整窗闭合，used前驱/末端连续；capacity范围取本块3000采样行，不含前驱。A各块gc0为1,1,1,2,1,1,1,1,1,1，B各块1；完整阳性采样间隔A10个min/mean/max41.850/44.6174/45.828s，B9个44.115/46.733/47.955s，全部阳性帧counter增量1。间隔不是collector独立起止；本窗native events不存在，阶段闭合/STW/actualallocated均未补造。
+
+A11条>50都同帧GC阳性，wall83.037–97.406ms；B10条GC阳性wall83.143–96.474ms，另有frame36616/wall72.149ms、gc0/1/2相邻增量均0（累计计数各88），此帧原因UNCOVERED，不凭相邻GC猜原因。GC阳性帧wall不是GC独立暂停。
+
+客机正部相邻净used高14.4866%，但GC率低9.0987%；正部不等于actualallocated，起点/回收不同，signed正差不是泄漏证据。GC后used首→末A329.386719→352.093750MiB（+22.707031），B325.476563→329.269531（+3.792969）；它们不是live锚点，不支持客机保留规模增长更多，完整对象根/allocator组成缺口不变。
+
+天然GatlingGullRoom05/真实Boss与产品复制体持续，30000帧invalid0/Bossalive1/AI1:0，state峰两端38、非零18286/18250；保留health92.5→60/94.5→70且无任何增加，窗内不开火不回血、正常伤害碰撞。初血100仅受控诊断，state不是完整像素密度；已看两端end图有Boss/血条/弹幕/复制体，不代逐帧、正常难度、全流程或异地四端。
+
+**OBSERVED(finite-Boss-host-client-frequency)**：本约498秒窗客机GC不更频繁，GC阳性帧wall范围未更高，>100两端均0；但客机p95/p99仍高，不能说整个帧时尾部无差异，也未量独立GC暂停。**UNCOVERED(151-long-session/client-specific-cause)**：capacity约427MiB，未达到151长局557MiB或跨层积累；不能把未见>100写成稳定不可复现、否掉真实投诉或卡顿修复。小额共同音频方法路线停止，下一步选择更代表长局/较大堆与复制体累积的场景，而非盲扩slot或改GC策略。日志开销因果未测，不据本窗关闭部分臂就否掉日志方向。
+
+分析器只给十块补used端点/正负signed/capacity/秒数，23专项测试通过、旧r75原帧字段不变。独立静态确认块级闭合；独立raw复核帧/GC/负载/终结，首次误用29999个interval作rate分母及净KiB/f倍率已撤回，按实际30000条deltaMs之和确认，未为误报加guard或改产品。
+
+owned游戏30288/372已终结，四owned GAME/CAPTURE均disposed、failures空。已保actual inputs四份源码、product-logs、raw帧/load/边界/最小图与分析；绝对路径/祖先/树无重解析/归属/依赖/no消费者已只读核准。仅本新run的inputs/BepInEx/save/save-legacy/helper执行复制清理在CreateProcess前策略拒绝，内部删除未执行，**BLOCKED(cleanup-policy)**，不重试/换工具，旧拒绝目标不碰。当前进度：已勾3/4（本轮+0），M4和整个Goal未完成；PR698开放，无合并/main推送/部署/Release。详情见[轻量结果](issue695-packetnet-summary-20261108.json)的bossFrequencyWindow，旧NOT_RUN交付检查点保留不改写。

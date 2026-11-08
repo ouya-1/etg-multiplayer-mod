@@ -216,13 +216,22 @@ def analyze(directory, frequency_windows=1):
                 block = selected[block_index * 3000:(block_index + 1) * 3000]
                 previous = window[119 + block_index * 3000]
                 frame_ms = sorted(float(row["deltaMs"]) for row in block)
+                used_deltas = [int(current["heapBytes"]) - int(earlier["heapBytes"])
+                    for earlier, current in zip([previous, *block[:-1]], block)]
                 blocks.append({"firstFrame": int(block[0]["frame"]), "lastFrame": int(block[-1]["frame"]),
                     "frames": 3000, "meanMs": sum(frame_ms) / 3000,
                     **{name + "Ms": frame_ms[ceil(3000 * fraction) - 1]
                         for name, fraction in (("p50", .5), ("p95", .95), ("p99", .99))},
                     "maxMs": frame_ms[-1], "over50": sum(value > 50 for value in frame_ms),
                     "over100": sum(value > 100 for value in frame_ms),
-                    "gcDeltas": [int(block[-1][key]) - int(previous[key]) for key in ("gc0", "gc1", "gc2")]})
+                    "gcDeltas": [int(block[-1][key]) - int(previous[key]) for key in ("gc0", "gc1", "gc2")],
+                    "observedSeconds": sum(frame_ms) / 1000,
+                    "usedStartBytes": int(previous["heapBytes"]), "usedEndBytes": int(block[-1]["heapBytes"]),
+                    "netUsedBytes": sum(used_deltas),
+                    "positiveNetUsedBytes": sum(max(value, 0) for value in used_deltas),
+                    "negativeUsedFrames": sum(value < 0 for value in used_deltas),
+                    "capacityMinBytes": min(int(row["heapSizeBytes"]) for row in block),
+                    "capacityMaxBytes": max(int(row["heapSizeBytes"]) for row in block)})
             roles[role]["frequencyWindows"] = blocks
             roles[role]["gc0EventsPerMinute"] = roles[role]["gcDeltas"][0] * 60000 / sum(
                 float(row["deltaMs"]) for row in selected)
