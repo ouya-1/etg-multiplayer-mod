@@ -638,7 +638,11 @@ namespace EtgMultiplayer
                             // 说明 beam 材质本来就不带它；若有，就是客机少建了属性。
                             + ":o" + (beamMat != null && beamMat.HasProperty("_OverrideColor")
                                 ? beamMat.GetVector("_OverrideColor").w.ToString("F2") : "n/a")
-                            + ":t" + (beamMat != null && beamMat.mainTexture != null ? beamMat.mainTexture.name : "none");
+                            + ":t" + (beamMat != null && beamMat.mainTexture != null ? beamMat.mainTexture.name : "none")
+                            // 303 张纹理都叫 `atlas0`，名字分不出客机取到的是哪一张。
+                            // 尺寸可以，两端一致才证明用的是同一张图集。
+                            + ":ts" + (beamMat != null && beamMat.mainTexture != null
+                                ? beamMat.mainTexture.width + "x" + beamMat.mainTexture.height : "0x0");
                     }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
                         + " calls=" + pastBeamCalls + " beamNonNull=" + pastBeamNonNull
