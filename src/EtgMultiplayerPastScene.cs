@@ -590,9 +590,10 @@ namespace EtgMultiplayer
                     LogBoth("PAST-QUAD-DIAG host=" + quadHost + " tracked=" + hostPastSceneSources.Count);
                 }
                 // #619：主机那两道巨型激光（`BossFinalRogueLaserGun`，`FireBeam` 里
-                // `Instantiate(projectile.gameObject)` 出的 `BasicBeamController`）在客机上没有。
-                // w31 的 `sources`/`views` 只差 1（Quad），说明 beam 那侧压根没进通道，
-                // 但差值本身也可能是别的东西在抖，所以按名字直接列 rogue-* 条目。
+                // `Instantiate(projectile.gameObject)` 出的 `BasicBeamController`）。
+                // w32 实测：两端的 rogue-beam 条目**都在**，客机侧 renderer 开着、层级激活、
+                // 材质槽满、位置正确，画面上却没有。所以「没发/没建/不可见」都已排除，
+                // 现在两端各读一次网格的顶点数与三角形数，看几何本身是不是空的。
                 if (IsClient)
                 {
                     string beams = "";
