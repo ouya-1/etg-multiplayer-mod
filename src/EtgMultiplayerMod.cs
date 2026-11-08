@@ -5810,8 +5810,23 @@ namespace EtgMultiplayer
                         Material sm = shipSpr.renderer != null ? shipSpr.renderer.material : null;
                         Texture shipPal;
                         shipPalettes.TryGetValue(p.assignedSlot, out shipPal);
+                        bool wrote = false;
                         if (sm != null && sm.HasProperty("_PaletteTex") && shipPal != null)
+                        {
                             sm.SetTexture("_PaletteTex", shipPal);
+                            wrote = true;
+                        }
+                        // 读完立刻读回，确认 SetTexture 有没有真的落在这份材质上。
+                        if (Time.unscaledTime - ghostPokeLogAt >= 5f)
+                        {
+                            ghostPokeLogAt = Time.unscaledTime;
+                            LogBoth("SHIP-POKE pal=" + (shipPal != null ? shipPal.name : "-")
+                                + " wrote=" + (wrote ? 1 : 0)
+                                + " readback=" + (sm != null && sm.HasProperty("_PaletteTex") && sm.GetTexture("_PaletteTex") != null
+                                    ? sm.GetTexture("_PaletteTex").name : "-")
+                                + " smId=" + (sm != null ? sm.GetInstanceID() : 0)
+                                + " sharedIsSame=" + (sm != null && shipSpr.renderer != null && shipSpr.renderer.sharedMaterial == sm ? 1 : 0));
+                        }
                         shipSpr.FlipX = p.presFlip;
                     }
                     if (Time.unscaledTime - ghostShipLogAt >= 5f)
@@ -5902,6 +5917,7 @@ namespace EtgMultiplayer
         // #619：飞船形态的持续读数（每 5 秒一次），用来回答「播的是哪一帧、
         // 材质上实际挂着哪张调色板、这具 sprite 到底可不可见」。
         private float ghostShipLogAt = -99f;
+        private float ghostPokeLogAt = -99f;
         private const float GhostFrameNudgeSeconds = 0.2f;
         private long ghostFrameNudges, ghostFrameWouldRestart;
 
