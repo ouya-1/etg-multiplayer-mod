@@ -67,6 +67,40 @@ hold 之后），`BULLET-OBSERVE agunim=- gunon=-`。`28a7fbf7` 已改客机分�
 `BossFixtureRoomClearedState` 置位时两具副本各自记退役；采样对两具分别做
 （主机与客机现在共用同一段采样代码）。
 
+### w33/w34：客机终于看到 Gunon，还差 credits
+
+`76fe5055` 之后，客机第一次采到 Gunon：
+
+```
+w33  B  gunonDeathFrames=3406  gunonClips=[death_win,die]     ← 客机首次
+     B  freeze=0 credits=0 settlement=0   status INCOMPLETE
+w34  B  gunonDeathFrames=3418  gunonClips=[death_win,die]
+     B  freeze=1 credits=0 settlement=1 timeScaleRestored=1   status INCOMPLETE
+```
+
+`37fe654b` 修掉「客机不采样 freeze/credits/settlement」之后，w34 读到了
+`freeze=1 settlement=1`，只剩 `credits=0`。
+
+**credits 是瞬时标志 + 时序错位**：`IsTimeTubing` 覆盖整个 credits 协程
+（`decompiled/TimeTubeCreditsController.cs:94` 置真、`:329` 置假），但客机的
+credits 序列在 settlement **之后**才开始——w34 实测 `bulletman_ending_party`
+首次出现在 70362 行、`BULLET-VERDICT` 在 70615 行，只差 253 行。
+而原来的结局等待循环用 `BulletTimeTubeSeen` 当前置条件，credits 还没开始就跳过，
+自相矛盾。
+
+`b42a06f3` 按角色分条件：主机等 `settlement` 即止（90 秒），
+客机等 `settlement` 且 `credits`（240 秒）。
+
+## w35：客机 status 首次转正
+
+```
+B  BULLET-VERDICT gunonDeathFrames=3398 gunonClips=[death_win,die]
+   freeze=1 credits=1 settlement=1 timeScaleRestored=1
+   status NATIVE_OBSERVED_REVIEW_REQUIRED
+```
+
+这是 #622 第一次两端都写出 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
+
 顺带查清一个混淆点：`observerFinalized=1` **不能**证明驱动跑完了。
 共享夹具 `BossFixtureSamplePhase("teardown")` 在
 `tests/RealPlayBossPresentationFixture.cs:2160` 直接设 `= 1`，
