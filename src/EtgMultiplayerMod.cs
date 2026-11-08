@@ -5549,10 +5549,22 @@ namespace EtgMultiplayer
                 {
                     PlayerSpaceshipController ship = prefab.GetComponent<PlayerSpaceshipController>();
                     tk2dSprite shipSprite = go.GetComponentInChildren<tk2dSprite>(true);
-                    if (ship != null && ship.PaletteTex != null && shipSprite != null && shipSprite.renderer != null)
+                    if (ship != null && shipSprite != null && shipSprite.renderer != null)
                     {
-                        shipSprite.usesOverrideMaterial = true;
-                        shipSprite.renderer.material.SetTexture("_PaletteTex", ship.PaletteTex);
+                        if (ship.PaletteTex != null)
+                        {
+                            shipSprite.usesOverrideMaterial = true;
+                            shipSprite.renderer.material.SetTexture("_PaletteTex", ship.PaletteTex);
+                        }
+                        // `PlayerSpaceshipController.Start()` 还会把 sprite 抬到离地 3，
+                        // 再按高度重算 z 深度（`decompiled/PlayerSpaceshipController.cs:38-41`）:
+                        //   ToggleHandRenderers(false); IsPerpendicular = false;
+                        //   HeightOffGround = 3f; UpdateZDepth();
+                        // 那个组件被剔掉了、`Start()` 不会跑，于是 ghost 停在默认 ZDepth 上，
+                        // 被飞船舰体/背景挡住——用户截图里就是「本地那架不见了」(2026-11-08)。
+                        shipSprite.IsPerpendicular = false;
+                        shipSprite.HeightOffGround = 3f;
+                        shipSprite.UpdateZDepth();
                     }
                 }
 
