@@ -26,6 +26,11 @@ public sealed partial class RealPlayProbe
     private string PilotLastClip = "-";
     private bool PilotBodyGone;
     private int PilotBodyGoneFrames;
+    // #619：BossFinalRogue 的死亡演出是舰体 `Drift()`（每帧 `+(1,-1)*DeltaTime`），
+    // 不是动画剪辑；这具 boss 的库里没有 `die`。见 `PilotWriteVerdict` 的说明。
+    private bool PilotBodyDrifted;
+    private bool PilotBodyPosKnown;
+    private Vector2 PilotLastBodyPos;
 
     // N2 ending chain
     private bool PilotFreezeSeen;
@@ -465,14 +470,21 @@ public sealed partial class RealPlayProbe
         {
             tk2dSpriteAnimator animator = actor.sprite == null ? null
                 : actor.sprite.GetComponent<tk2dSpriteAnimator>();
+            // #619：死亡后按 `BossFinalRogueDeathController.Drift()` 的位移判死亡演出。
+            // 只在 `!IsAlive` 之后采，避免把战斗期的正常位移当成漂移。
+            bool deadNow = actor.healthHaver != null && !actor.healthHaver.IsAlive;
+            Vector2 bodyPos = actor.transform.position.XY();
+            if (deadNow && PilotBodyPosKnown
+                && (bodyPos - PilotLastBodyPos).sqrMagnitude > 0.01f) PilotBodyDrifted = true;
+            PilotLastBodyPos = bodyPos;
+            PilotBodyPosKnown = true;
             if (animator != null && animator.CurrentClip != null && !String.IsNullOrEmpty(animator.CurrentClip.name))
             {
                 PilotLastClip = animator.CurrentClip.name;
                 if (PilotClips.Count < 64) PilotClips.Add(PilotLastClip);
-                bool dead = actor.healthHaver != null && !actor.healthHaver.IsAlive;
-                if (dead && PilotLastClip.IndexOf("death", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (deadNow && PilotLastClip.IndexOf("death", StringComparison.OrdinalIgnoreCase) >= 0)
                     PilotDeathClipFrames++;
-                else if (dead && PilotLastClip.IndexOf("die", StringComparison.OrdinalIgnoreCase) >= 0)
+                else if (deadNow && PilotLastClip.IndexOf("die", StringComparison.OrdinalIgnoreCase) >= 0)
                     PilotDeathClipFrames++;
             }
         }
@@ -525,9 +537,19 @@ public sealed partial class RealPlayProbe
     private void PilotWriteVerdict()
     {
         UnhookPilotIntroSkip();
-        bool body = PilotDeathClipFrames > 0;
+        // #619：`PilotDeathClipFrames` 对 BossFinalRogue **恒为 0**——它动画库的 28 个
+        // clip 里没有 `die`/`death`（UnityPy 直读 shared_auto_002 的
+        // `-8274894153465655573`），`BossFinalRogueDeathController.OnBossDeath` 那句
+        // `aiAnimator.PlayUntilCancelled("die")` 找不到 clip，`CurrentClip` 一直是
+        // `core_idle`。w44 实测：boss 已 `health zero`、两端都进 credits，
+        // 而 `deathFrames=0` 把 verdict 卡成 INCOMPLETE。
+        // 这具 boss 的死亡演出是 `Drift()` 的舰体漂移 + `OnDeathExplosionsCR()` 的爆炸，
+        // 所以改用漂移位移作判据。
+        bool body = PilotDeathClipFrames > 0 || PilotBodyDrifted;
         bool retired = role == "A" ? PilotBodyGone : (PilotReplica == null || PilotReplica.gameObject == null);
-        PilotObservation.N1 = body ? "observed:death-clip-family" : "INCOMPLETE(pilot-death-clip-not-observed)";
+        PilotObservation.N1 = body
+            ? (PilotDeathClipFrames > 0 ? "observed:death-clip-family" : "observed:death-drift")
+            : "INCOMPLETE(pilot-death-clip-not-observed)";
         PilotObservation.N2 = PilotTimeTubeSeen
             ? (PilotVictorySettlement ? "observed:credits-and-settlement" : "observed:credits-start")
             : "INCOMPLETE(credits-not-reached)";
@@ -546,7 +568,8 @@ public sealed partial class RealPlayProbe
             + " replica=" + PilotReplicaState + " instantForced=" + (PilotInstantFightForced ? 1 : 0)
             + " skipPresses=" + PilotSkipCommits + " error=" + PilotLastError;
         BossFixtureLogBoth("PILOT-OBSERVE status=" + PilotObservation.status
-            + " deathFrames=" + PilotDeathClipFrames + " credits=" + (PilotTimeTubeSeen ? 1 : 0));
+            + " deathFrames=" + PilotDeathClipFrames + " drifted=" + (PilotBodyDrifted ? 1 : 0)
+            + " credits=" + (PilotTimeTubeSeen ? 1 : 0));
         BossFixtureObserverFinalized++;
     }
 }
