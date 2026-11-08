@@ -45,6 +45,9 @@ namespace EtgMultiplayer
         private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
         private readonly HashSet<GameObject> pastSceneVfxPrefabs = new HashSet<GameObject>();
         private readonly Dictionary<string, Texture> pastSceneTextures = new Dictionary<string, Texture>();
+        // #619：按 collection 名缓存补加载结果（null 也缓存，避免每帧重扫 bundle）。
+        private static readonly Dictionary<string, tk2dSpriteCollectionData> pastSceneCollections =
+            new Dictionary<string, tk2dSpriteCollectionData>();
         private readonly Dictionary<uint, Transform> pastSceneTextAnchors = new Dictionary<uint, Transform>();
         private readonly Dictionary<Transform, uint> hostPastSceneTextIds = new Dictionary<Transform, uint>();
         private readonly Dictionary<Transform, PastSceneWire.Frame> hostPastSceneTexts = new Dictionary<Transform, PastSceneWire.Frame>();
@@ -1043,6 +1046,38 @@ namespace EtgMultiplayer
             pastSceneApplyingControl = false;
         }
 
+        // #619：`FindObjectsOfTypeAll` 只看已加载对象。客机不跑本地导演，boss / 结局
+        // 那些 collection 要到演出时才进内存——实测 w40 它们根本没进来。这里按
+        // tk2d 的容器约定 `<...>/<collectionName> data/<collectionName>.prefab`
+        // 在所有已加载 bundle 里精确找 prefab，取它身上的 `tk2dSpriteCollectionData`。
+        // 只做一次（按名缓存），找不到返回 null，由调用方照旧打 unavailable。
+        private static tk2dSpriteCollectionData LoadPastSceneCollection(string collectionName)
+        {
+            if (collectionName == "") return null;
+            tk2dSpriteCollectionData cached;
+            if (pastSceneCollections.TryGetValue(collectionName, out cached)) return cached;
+            pastSceneCollections[collectionName] = null;
+            string suffix = "/" + collectionName.ToLowerInvariant() + ".prefab";
+            Dictionary<string, AssetBundle> bundles = (Dictionary<string, AssetBundle>)typeof(ResourceManager)
+                .GetField("LoadedBundles", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            if (bundles == null) return null;
+            foreach (AssetBundle bundle in bundles.Values)
+            {
+                if (bundle == null || bundle.isStreamedSceneAssetBundle) continue;
+                foreach (string path in bundle.GetAllAssetNames())
+                {
+                    if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+                    GameObject prefab = bundle.LoadAsset<GameObject>(path);
+                    if (prefab == null) continue;
+                    tk2dSpriteCollectionData collection = prefab.GetComponent<tk2dSpriteCollectionData>();
+                    if (collection == null) { UnityEngine.Object.Destroy(prefab); continue; }
+                    pastSceneCollections[collectionName] = collection;
+                    return collection;
+                }
+            }
+            return null;
+        }
+
         private Texture ResolvePastSceneTexture(string name)
         {
             Texture value;
@@ -1057,12 +1092,15 @@ namespace EtgMultiplayer
             // 303 张里的任意一张：UV 相同、像素无关 → 巨型激光画成重复菱形，
             // 而主机是连续渐变（用户截图 2026-11-08 第四组）。
             // 现在主机改传 collection 名，这里按名找回同一个 collection 的那张图集。
-            // 找不到就打 `PAST-SCENE texture unavailable: <collection 名>`——
-            // 客机 Past 场景里 boss 由 `PilotPastController.TriggerBoss` 带入，
-            // 它的 collection 是否已在内存由那一窗口的日志直接回答。
+            // 实测（w40，2026-11-08）客机内存里**没有**这些 collection：
+            //   `Boss_Final_Pilot_Collection` 失败 5 次、`Pilot_Ending_Collection` 16 次。
+            // 它们只在 boss / 结局演出真正实例化时才被带进内存，而客机不跑本地导演。
+            // `FindObjectsOfTypeAll` 只看已加载对象，所以必须在找不到时按容器路径补加载
+            // 一次——否则结局演出与巨型激光永远拿不到正确图集。
             tk2dSpriteCollectionData found = null;
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
                 if (candidate != null && candidate.spriteCollectionName == name) { found = candidate; break; }
+            if (found == null) found = LoadPastSceneCollection(name);
             // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
             // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
             // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
