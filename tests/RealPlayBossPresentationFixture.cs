@@ -1587,6 +1587,17 @@ public sealed partial class RealPlayProbe
             // 这里在仍未起振时再补一次脉冲（不是每帧重发，仍由枪自己的冷却限速）。
             if (activeGun != null && !player.IsInputOverridden && !BossPresentationFixtureObservationMode)
             {
+                // #622：`combatActive` 此前只在客机分支（`BossFixtureObserveClientFight`）里置 true，
+                // 主机这条路径从头到尾没设过，于是 `ObserveCombatPlayerShot` 的第一行
+                // `if (!combatActive || shot == null) return;`（`RealPlayCombat.cs:269`）
+                // 让主机**从不记录任何一发弹丸** —— w18 读数 `shots=0 hits=0 liveShots=0`
+                // 而 `ammo` 从 80 掉到 0，就是这个采样缺失，不是「没开火」。
+                if (!combatActive)
+                {
+                    combatActive = true;
+                    combatLastPosition = player.CenterPosition;
+                    BossFixtureLogBoth("combat motion armed gun=" + BossFixtureGunId + " role=" + role);
+                }
                 if (!combatHolding || !BossFixtureShouldContinueFiring(player))
                 {
                     CombatTrigger(false);
@@ -1629,6 +1640,7 @@ public sealed partial class RealPlayProbe
                 string bossRoom = current.ParentRoom == null ? "null" : current.ParentRoom.area.basePosition.ToString();
                 BossFixtureLogBoth("gun combat gun=" + BossFixtureGunName
                     + " hp=" + hp.ToString("0.0", CultureInfo.InvariantCulture)
+                    + " maxHp=" + (health == null ? "-" : health.GetMaxHealth().ToString("0.0", CultureInfo.InvariantCulture))
                     + " distance=" + dist.ToString("0.0", CultureInfo.InvariantCulture)
                     + " ammo=" + gun.CurrentAmmo
                     + " targetGuid=" + current.EnemyGuid
