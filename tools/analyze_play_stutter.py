@@ -18,6 +18,65 @@ def numbers(text):
     return {key: float(value) for key, value in NUMBER.findall(text)}
 
 
+def tick_fields(text):
+    fields = {}
+    for key, value in re.findall(r"(\w+)=([^\s]+)", text):
+        if key not in fields:
+            fields[key] = value
+    return fields
+
+
+def summarize_tick_windows(rows):
+    result = {}
+    for role in ("host", "client"):
+        selected = [row for row in rows if row["report_role"] == role]
+        frames = sum(int(row["tick_fields"]["frames"]) for row in selected)
+        session_ms = sum(row["sessTick"] for row in selected)
+        tail_ms = sum(row["tailTick"] for row in selected)
+        worst = Counter(row["worst_tick"] for row in selected)
+        result[role] = {
+            "windows": len(selected), "frames": frames,
+            "session_ms": round(session_ms, 1), "tail_ms": round(tail_ms, 1),
+            "session_ms_per_frame": round(session_ms / frames, 4) if frames else None,
+            "tail_ms_per_frame": round(tail_ms / frames, 4) if frames else None,
+            "detail_windows": sum(row["detail"] == "on" for row in selected),
+            "worst_counts": worst,
+        }
+    reconstructed = []
+    for row in rows:
+        if row["report_role"] != "client" or row["detail"] != "off":
+            continue
+        share = row.get("worst_share")
+        frames = int(row["tick_fields"]["frames"])
+        if share is None or frames <= 0:
+            continue
+        total = (row["sessTick"] + row["tailTick"]) * share / 100.0
+        reconstructed.append({
+            "line": row["line"], "stamp": row["stamp"], "worst": row["worst_tick"],
+            "frames": frames, "worst_avg_ms": row["worst_avg"],
+            "worst_total_ms": round(total, 3), "worst_ms_per_frame": round(total / frames, 4),
+        })
+    by_worst = {}
+    for row in reconstructed:
+        bucket = by_worst.setdefault(row["worst"], [])
+        bucket.append(row)
+    reconstructed_summary = {}
+    for name, samples in by_worst.items():
+        reconstructed_summary[name] = {
+            "windows": len(samples),
+            "total_ms": round(sum(row["worst_total_ms"] for row in samples), 3),
+            "total_ms_min": min(row["worst_total_ms"] for row in samples),
+            "total_ms_max": max(row["worst_total_ms"] for row in samples),
+            "ms_per_frame_min": min(row["worst_ms_per_frame"] for row in samples),
+            "ms_per_frame_max": max(row["worst_ms_per_frame"] for row in samples),
+        }
+    result["client_detail_off_worst_reconstruction"] = {
+        "windows": len(reconstructed), "by_worst": reconstructed_summary,
+        "scope": "Only the reported worst slot is reconstructable; all other slots remain UNCOVERED while detail=off.",
+    }
+    return result
+
+
 def seconds(stamp):
     hours, minutes, remaining = stamp.split(":")
     return int(hours) * 3600 + int(minutes) * 60 + float(remaining)
@@ -25,6 +84,47 @@ def seconds(stamp):
 
 def spread(values):
     return {"count": len(values), "min": min(values), "median": median(values), "max": max(values)} if values else None
+
+
+def pearson(rows, x_key, y_key):
+    pairs = [(row[x_key], row[y_key]) for row in rows if x_key in row and y_key in row]
+    if len(pairs) < 3:
+        return None
+    xs = [pair[0] for pair in pairs]
+    ys = [pair[1] for pair in pairs]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    covariance = sum((x - mean_x) * (y - mean_y) for x, y in pairs)
+    variance_x = sum((x - mean_x) ** 2 for x in xs)
+    variance_y = sum((y - mean_y) ** 2 for y in ys)
+    if variance_x == 0 or variance_y == 0:
+        return None
+    return round(covariance / (variance_x * variance_y) ** 0.5, 4)
+
+
+def heap_wall_relationship(samples):
+    samples_with_heap = [row for row in samples if "usedMB" in row and "wallMs" in row]
+    positive = [row for row in samples_with_heap if row.get("gc0", 0) > 0]
+    zero = [row for row in samples_with_heap if row.get("gc0", 0) == 0]
+    return {
+        "selected_samples": len(samples_with_heap),
+        "used_mb": spread([row["usedMB"] for row in samples_with_heap]),
+        "wall_ms": spread([row["wallMs"] for row in samples_with_heap]),
+        "heap_size_mb_distinct": sorted({row["heapSizeMB"] for row in samples_with_heap if "heapSizeMB" in row}),
+        "gc0_positive": {
+            "samples": len(positive),
+            "used_mb": spread([row["usedMB"] for row in positive]),
+            "wall_ms": spread([row["wallMs"] for row in positive]),
+            "used_vs_wall_pearson": pearson(positive, "usedMB", "wallMs"),
+            "heap_delta_vs_wall_pearson": pearson(positive, "heapDelta", "wallMs"),
+        },
+        "gc0_zero": {
+            "samples": len(zero),
+            "used_mb": spread([row["usedMB"] for row in zero]),
+            "wall_ms": spread([row["wallMs"] for row in zero]),
+        },
+        "limit": "Top wall samples are selected by the recorder, not a random or complete pause population; correlation is only within gc0-positive selected samples.",
+    }
 
 
 def parse_log(lines):
@@ -58,6 +158,14 @@ def parse_log(lines):
             row["worst_tick"] = re.search(r" worst=(\S+)", text)[1]
             role_match = re.search(r" role=(\w+)", text)
             row["report_role"] = role_match[1] if role_match else None
+            row["tick_fields"] = tick_fields(text)
+            row["detail"] = row["tick_fields"].get("detail")
+            row["sessTick"] = float(row["tick_fields"].get("sessTick", "0").rstrip("ms"))
+            row["tailTick"] = float(row["tick_fields"].get("tailTick", "0").rstrip("ms"))
+            average = re.search(r" worst=\S+ avg=([\d.]+)ms", text)
+            share = re.search(r" worst=\S+ avg=[\d.]+ms share=([\d.]+)%", text)
+            row["worst_avg"] = float(average[1]) if average else None
+            row["worst_share"] = float(share[1]) if share else None
             result["ticks"].append(row)
             previous_tick = line_number
             profile = None
@@ -186,15 +294,20 @@ def summarize(data):
     gameplay_spikes = [row for row in spikes if row["kind"] == "ALLOC-SPIKE" and row["floor_by_bracketing_anchors"] is not None]
     worst_ticks = Counter(row["worst_tick"] for row in ticks)
     all_ticks = Counter(row["worst_tick"] for row in data["ticks"])
-    ticks_by_role = {}
-    for report_role in sorted({row["report_role"] for row in data["ticks"] if row["report_role"] is not None}):
-        samples = [row for row in data["ticks"] if row["report_role"] == report_role]
-        ticks_by_role[report_role] = {"windows": len(samples), "session_tail_winner_windows": Counter(row["worst_tick"] for row in samples)}
+    ticks_by_role = summarize_tick_windows(data["ticks"])
+    role_changes = []
+    previous_role = None
+    for row in data["ticks"]:
+        if row["report_role"] != previous_role:
+            role_changes.append({"line": row["line"], "stamp": row["stamp"], "role": row["report_role"]})
+            previous_role = row["report_role"]
     spike_heaps = {}
+    spike_wall_heap = {}
     for kind in sorted({row["kind"] for row in spikes}):
         samples = [row for row in spikes if row["kind"] == kind]
         spike_heaps[kind] = {"count": len(samples), "gc0_positive": sum(row["gc0"] > 0 for row in samples),
             **{key: spread([row[key] for row in samples if key in row]) for key in ("wallMs", "usedMB", "heapSizeMB", "heapDelta")}}
+        spike_wall_heap[kind] = heap_wall_relationship(samples)
     heap_keys = ("modKB/f", "otherKB/f", "preKB/f", "midKB/f", "tailKB/f", "postUpdKB/f", "renderKB/f")
     links = interior_rows(data["links"], intervals)
     link_samples = {}
@@ -221,8 +334,10 @@ def summarize(data):
                                  "plugin_ms_per_reported_frame": round(sum(row["plugin"] for row in profiles) / frames_profile, 4) if frames_profile else None,
                                  "phase_ms_reported_top8_only": phase_totals, "session_tail_winner_windows": worst_ticks},
             "all_file_ticks_not_interior": {"windows": len(data["ticks"]), "session_tail_winner_windows": all_ticks,
-                "by_report_role": ticks_by_role},
+                "by_report_role": ticks_by_role, "role_changes_in_file_order": role_changes},
+            "client_detail_off_worst_reconstruction": ticks_by_role["client_detail_off_worst_reconstruction"],
             "absolute_heap_top_samples_not_live_set": spike_heaps,
+            "selected_top_wall_heap_relationship": spike_wall_heap,
             "positive_net_heap_windows_not_allocation_bytes": {"windows": len(allocations), "frames": int(frames_alloc),
                 "gc0_delta_sum": int(sum(row["gc"] for row in allocations)),
                 "weighted_kib_per_frame": {key: round(sum(row[key] * row["frames"] for row in allocations) / frames_alloc, 4) if frames_alloc else None for key in heap_keys},

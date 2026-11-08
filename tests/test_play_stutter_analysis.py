@@ -144,6 +144,72 @@ class PlayStutterTests(unittest.TestCase):
         self.assertEqual(roles["host"]["windows"], 1)
         self.assertEqual(result["all_file_ticks_not_interior"]["windows"], 4)
 
+    def test_client_detail_off_reconstructs_only_reported_worst(self):
+        lines = fixture() + [
+            "12:00:16.000 TICKS window=10.0s role=client frames=1000 detail=off "
+            "sessTick=500.0ms tailTick=100.0ms sessPhase=501.0ms tailPhase=90.0ms residual=-9.0ms "
+            "active=35/35 worst=sess:TickClientRecovery avg=0.180ms share=40.0%",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        client = result["all_file_ticks_not_interior"]["by_report_role"]["client"]
+        self.assertEqual(client["detail_windows"], 0)
+        reconstructed = result["client_detail_off_worst_reconstruction"]
+        self.assertEqual(reconstructed["windows"], 1)
+        recovery = reconstructed["by_worst"]["sess:TickClientRecovery"]
+        self.assertEqual(recovery["total_ms"], 240.0)
+        self.assertEqual(recovery["total_ms_min"], 240.0)
+
+    def test_role_changes_and_detail_off_do_not_mean_zero_cost(self):
+        lines = [
+            "12:00:01.000 TICKS window=10.0s role=host frames=100 detail=on sessTick=10.0ms tailTick=1.0ms "
+            "sessPhase=10.0ms tailPhase=1.0ms residual=0.0ms active=35/35 worst=sess:TickSteamBridge avg=0.010ms share=50.0%",
+            "12:00:11.000 TICKS window=10.0s role=client frames=200 detail=off sessTick=20.0ms tailTick=2.0ms worst=sess:TickClientRecovery avg=0.100ms share=50.0%",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        roles = result["all_file_ticks_not_interior"]["by_report_role"]
+        self.assertEqual(roles["host"]["detail_windows"], 1)
+        self.assertEqual(roles["client"]["detail_windows"], 0)
+        changes = result["all_file_ticks_not_interior"]["role_changes_in_file_order"]
+        self.assertEqual([row["role"] for row in changes], ["host", "client"])
+
+    def test_cumulative_over100_uses_deltas_not_repeated_ring_values(self):
+        lines = [
+            frame("01.000", 1, 4096, 6),
+            frame("02.000", 2, 5000, 6),
+            frame("03.000", 3, 8192, 11),
+            frame("04.000", 4, 8300, 11),
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        self.assertEqual(result["interior_counts"]["over100"], 0)
+        frames = ANALYSIS.parse_log(lines)["frames"]
+        self.assertEqual([row["over100Total"] for row in frames], [6, 6, 11, 11])
+
+    def test_selected_heap_wall_relationship_keeps_zero_gc_separate(self):
+        lines = [
+            "12:00:01.000 [ALLOC-SPIKE] role=host t=10 wallMs=100 gc0=1 heapDelta=-100 usedMB=400 heapSizeMB=500",
+            "12:00:01.000 [ALLOC-SPIKE] role=host t=20 wallMs=200 gc0=1 heapDelta=-200 usedMB=450 heapSizeMB=500",
+            "12:00:01.000 [ALLOC-SPIKE] role=host t=30 wallMs=300 gc0=1 heapDelta=-300 usedMB=500 heapSizeMB=500",
+            "12:00:01.000 [ALLOC-SPIKE] role=host t=40 wallMs=50 gc0=0 heapDelta=0 usedMB=450 heapSizeMB=500",
+        ]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        relation = result["selected_top_wall_heap_relationship"]["ALLOC-SPIKE"]
+        self.assertEqual(relation["selected_samples"], 4)
+        self.assertEqual(relation["gc0_positive"]["samples"], 3)
+        self.assertEqual(relation["gc0_zero"]["samples"], 1)
+        self.assertEqual(relation["heap_size_mb_distinct"], [500.0])
+        self.assertAlmostEqual(relation["gc0_positive"]["used_vs_wall_pearson"], 1.0, places=4)
+
+    def test_tick_role_summary_keeps_frames_and_reconstructed_worst(self):
+        lines = fixture()
+        lines[9] = lines[9].replace("TICKS window=10s", "TICKS window=10s role=client sessTick=80.0ms tailTick=2.0ms")
+        lines[11] = lines[11].replace("TICKS window=10s", "TICKS window=10s role=client sessTick=120.0ms tailTick=10.0ms")
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+        roles = result["all_file_ticks_not_interior"]["by_report_role"]
+        self.assertEqual(roles["client"]["windows"], 2)
+        self.assertEqual(roles["client"]["frames"], 300)
+        self.assertAlmostEqual(roles["client"]["session_ms_per_frame"], 0.6667, places=4)
+        self.assertAlmostEqual(roles["client"]["tail_ms_per_frame"], 0.04, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

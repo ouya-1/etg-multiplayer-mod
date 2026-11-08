@@ -1144,3 +1144,25 @@ r152 没有固定窗收据、`tick-spans.tsv`、component/native 固定窗表；
 当前 #695 有限 4/4、#713所列 3/3 本轮 +0；PR698 仍 open/unmerged，正式151未动。r151 量具可提交，r152 仅记导航失败；完整Goal继续，下一步是真正空闲且路线可达后用同一 r151 量具重跑登记合同，不把本次 FAIL 当性能数据。本轮两条结论评论为15105/15106，均≤300字；对应请求正文/响应已留在本轮 delivery 目录。
 
 票面4/4、3/3（本轮+0）与评论15093/15094（146/118字）回读，PR摘要仍open/unmerged。两新run关键raw/owned终结/无目标fixedpair与component、r147真实carrier与refbool拒绝链独立核一致，r146及r148最终33static/11component/16ABI与指定私编分账，首次编译失败/失败toy不洗绿；r149新run正在前置而非fixedwindow，不补造帧数/原生数据。16份已用r146/r148 API issue/PR正文/comment请求响应另核绝对路径/祖先无reparse；前置命令自己的pwsh消费者确认终结后zero消费者回读，唯一删除CreateProcess前拒绝/检查删除未执行，不含凭据、不重试/换工具/搬移，BLOCKED，旧拒绝对象不碰。
+
+## 151真实日志复算：持续长帧、槽位成本与堆关系（+0）
+
+本轮只读用户指定的两份协议151日志，未启动、控制或读取其他会话的游戏；两个外部EtG进程仍在运行，因此固定窗复现和 `-FullRun` 均未执行。产品r95/协议155与正式151均未修改。分析入口复用 `tools/analyze_play_stutter.py`，新增17项合成用例覆盖角色分离、`detail=off` 最槽重建、累计差分、重复峰值和堆样本筛选。
+
+### 可核实读数
+
+- **TICKS角色与细节**：客机文件437窗，其中 `role=client` 407、较早 `role=host` 30；407客机窗全部 `detail=off`。347/407（85.26%）最槽为 `sess:TickClientRecovery`；`worst=` 只表示相对 `sessTick+tailTick` 的最大槽，不是长帧因果。其他槽无绝对明细。
+- **恢复槽绝对成本**：对347个Recovery最槽窗按 `(sessTick+tailTick)*share/100` 重建，Recovery总量127.661–601.269ms/10秒窗，按各窗真实帧数折合0.1158–0.6552ms/帧，帧加权约0.2805ms/帧。**可证伪“Recovery自身贡献一次80–170ms暂停”**；不能把Recovery每0.5秒采集的持续成本当零，也不能据此改保存/缓存/线程。
+- **主机最槽**：主机409窗为GroundLootSweep 198、Currency 87、GoopBaselineOutbox 44、Session 31，Recovery 0；仅是聚合份额，不证主机不做恢复或客机独有因果。
+- **真实长帧**：客机 `FRAME-STATS` 累计 `over100Total` 差分显示约第5分钟起每分钟持续新增 >100ms 帧，整局约185帧；主机约189帧。两端是不同机器/角色/窗口，不能比较“谁更卡”。客机1475.36ms、主机5367.17ms是加载/退出邻域孤立极端值，不能混入80–170ms群体。
+- **PROFILE混杂**：客机52个 `worst>=150ms` 的10秒窗口帧数约717–3457（折合72–346fps），说明不能按60fps固定采样解释；主机对应窗口145–598帧。本轮无目标帧率/刷新实测元数据，**“锁60帧可让GC频率减半”仍 UNCOVERED**。
+- **堆规模关系**：`ALLOC-SPIKE` 是退出时按wall排序的Top20，不是完整暂停分布。客机GC阳性17条wall 162.6–1283.2ms、used 376.4–461.4MiB、capacity 557.2/573.2MiB，used-wall Pearson `r≈−0.80`；主机GC阳性18条wall 223.4–542ms，`r≈0.05`。因此在这批**选择偏差明显**的Top20内没有“存活堆越大、暂停越长”的单调关系；不能外推全局，不能据此改堆策略。`GetTotalMemory(false)` 仍是used估计，不是可达live set。
+- **pre段**：客机 `ALLOC-ATTR` 407个client窗帧加权 `pre=25.9918KB/f`、`mod=29.9744KB/f`，约占86.7%；但4KB页粒度正净堆差（负值截断）不是实际申请量。先前单窗36.8/33.2KB/f和“约九成”只保留为该窗读数。
+- **TickSession/LayoutHash**：静态源确认 `TickSession` 首句 `LogFloorFingerprint` 每帧执行，hash调用在“floor/日志上限”早退之前；但151日志无独立hash子槽，不能把静态路径直接归为停顿来源。已有155 r35/r36证据仍只支持“该窗口正净堆热点”，不支持暂停因果。
+- **外部进程**：本轮观察到外部EtG PID仍在响应；未控制、未读其日志、未抢锁。因游戏被占用，未运行登记的3120剔120取3000固定窗，也未跑 `-FullRun`。
+
+### 判定与下一步
+
+**OBSERVED(real-play-windows)**：151客机真实游玩中确实持续出现 >100ms 帧，第6层有15条162.6–182.9ms、capacity 557.2MiB、GC阳性样本。**UNCOVERED(fixed-window-reproduction)**：没有同场景、同帧率、各自连续3120剔120取3000的A/B固定窗；“稳定复现”和“不可复现”都还不能下。**UNCOVERED(client-specific-cause)**：槽位、堆规模、日志I/O、网络输入、帧率与引擎残差均不足以排他解释这些暂停。**UNREPRODUCED(heap-dominance)**：当前Top20不支持简单堆规模主导，不足以支持“先补heap锚点再补M2”或“改堆策略”。
+
+下一步仍应先取得真正空闲窗口，在登记合同下跑r151固定窗；若导航再次失败，保留失败而不放宽roll/门/PIT/伤害。真实151日志结果只写入轻量结果与现状，不改产品、保存/线程/缓存/GC策略或可见内容。
