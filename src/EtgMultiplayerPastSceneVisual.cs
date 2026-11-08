@@ -138,6 +138,9 @@ namespace EtgMultiplayer
 
     public sealed class PastSceneVisual : IDisposable
     {
+        // #619：主机那两道巨型激光在客机上没有。要分清「没发」「发了没建」「建了不可见」，
+        // 先把这条 view 对应的 Source 留着，诊断时按前缀筛。
+        public readonly string Source;
         private readonly GameObject root;
         private readonly Mesh mesh;
         private readonly Renderer renderer;
@@ -172,6 +175,7 @@ namespace EtgMultiplayer
         public PastSceneVisual(PastSceneWire.Frame frame, ParticleSystem template, Func<string, Texture> resolve)
         {
             this.resolve = resolve;
+            Source = frame.Source;
             if (frame.Kind == PastSceneWire.Particles && template != null)
             {
                 container = new GameObject("EtgmPastParticleContainer_" + frame.Id);
@@ -292,6 +296,17 @@ namespace EtgMultiplayer
                 mesh.RecalculateBounds();
             }
             renderer.enabled = frame.Visible;
+        }
+
+        // 诊断用：这条 view 当前的名字与可见/材质状态，一行读完。
+        public string Describe()
+        {
+            if (root == null) return Source + "=dead";
+            int slots = 0, missing = 0;
+            foreach (Material material in materials) { slots++; if (material == null) missing++; }
+            return Source + "=on:" + (renderer != null && renderer.enabled ? 1 : 0)
+                + ":v" + (renderer != null && renderer.enabled && root.activeInHierarchy ? 1 : 0)
+                + ":m" + slots + "/" + missing + ":p" + (root != null ? root.transform.position.ToString("F0") : "");
         }
 
         public void Dispose()

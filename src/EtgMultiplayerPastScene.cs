@@ -583,6 +583,28 @@ namespace EtgMultiplayer
                         if (entry.Value.Identity.IndexOf("/Quad", StringComparison.Ordinal) >= 0) quadHost++;
                     LogBoth("PAST-QUAD-DIAG host=" + quadHost + " tracked=" + hostPastSceneSources.Count);
                 }
+                // #619：主机那两道巨型激光（`BossFinalRogueLaserGun`，`FireBeam` 里
+                // `Instantiate(projectile.gameObject)` 出的 `BasicBeamController`）在客机上没有。
+                // w31 的 `sources`/`views` 只差 1（Quad），说明 beam 那侧压根没进通道，
+                // 但差值本身也可能是别的东西在抖，所以按名字直接列 rogue-* 条目。
+                if (IsClient)
+                {
+                    string beams = "";
+                    foreach (KeyValuePair<uint, PastSceneVisual> entry in pastSceneViews)
+                        if (entry.Value.Source.IndexOf("rogue-", StringComparison.Ordinal) >= 0)
+                            beams += " [" + entry.Key + "]" + entry.Value.Describe();
+                    LogBoth("PAST-BEAM-DIAG client views=" + pastSceneViews.Count
+                        + " rogue=" + (beams.Length == 0 ? "none" : beams));
+                }
+                else
+                {
+                    string beams = "";
+                    foreach (KeyValuePair<Renderer, PastSceneSource> entry in hostPastSceneSources)
+                        if (entry.Value.Identity.IndexOf("rogue-", StringComparison.Ordinal) >= 0)
+                            beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0);
+                    LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
+                        + " rogue=" + (beams.Length == 0 ? "none" : beams));
+                }
             }
             if (IsClient)
             {
