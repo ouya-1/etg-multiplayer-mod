@@ -628,6 +628,10 @@ namespace EtgMultiplayer
                             + ":s{" + (beamMat != null && beamMat.shader != null ? beamMat.shader.name : "-") + "}"
                             + ":e" + (beamMat != null && beamMat.HasProperty("_EmissivePower")
                                 ? beamMat.GetFloat("_EmissivePower").ToString("F1") : "n/a")
+                            // 客机侧 `_OverrideColor` 读到 n/a（材质没这个属性）。主机若也是 n/a，
+                            // 说明 beam 材质本来就不带它；若有，就是客机少建了属性。
+                            + ":o" + (beamMat != null && beamMat.HasProperty("_OverrideColor")
+                                ? beamMat.GetVector("_OverrideColor").w.ToString("F2") : "n/a")
                             + ":t" + (beamMat != null && beamMat.mainTexture != null ? beamMat.mainTexture.name : "none");
                     }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
