@@ -1,5 +1,5 @@
 {
-  "sourceBaseline": "88aa13f7",
+  "sourceBaseline": "edc42463",
   "originMain": "2a1e923e",
   "protocol": 155,
   "productCandidate": "r95",
@@ -119,12 +119,59 @@
     "independentRawScope": "failure/missing pair and component tables/four-owned finalization; client native zero content separately read locally",
     "cleanup": "BLOCKED(cleanup-policy-before-CreateProcess); preflight separately confirmed; no retry"
   },
+  "r131": {
+    "directory": "build/issue695-meduzi-net-long-20261108-r131-84ae775d", "preregistrationComment": 15003,
+    "seed": 892748981, "probeCandidate": "r130", "requestedFrames": 12120,
+    "terminal": "FAIL", "runnerExit": 1, "failure": "A natural walk Castle_SDU_Joe_006 timeout; B capture close receipt invalid",
+    "ownedPids": [24952, 41108], "ownedCapturePids": [29988, 35284],
+    "fixedWindowPresent": [false, false], "componentTablePresent": [false, false], "nativeClosePresent": [true, false],
+    "nativeCloseEventsMarks": [0, 0], "ownedProcessesDisposed": true, "ownedFinalizationFailures": [],
+    "status": "UNCOVERED(no-fixed-window-after-navigation-failure)", "cleanup": "BLOCKED(before-CreateProcess); no retry"
+  },
+  "r132": {
+    "directory": "build/issue695-meduzi-net-seed3-20261108-r132-84ae775d", "preregistrationComment": 15004,
+    "seed": 3, "probeCandidate": "r130", "requestedFrames": 12120, "actualSecondFloorBossRoom": "BeholsterRoom01",
+    "terminal": "FAIL", "runnerExit": 1, "failure": "B natural walk Gungeon_Normal_fightshoot_002 timeout; A capture close receipt invalid",
+    "ownedPids": [12628, 40084], "ownedCapturePids": [32292, 32688], "mutexWaitMs": 1667,
+    "fixedWindowPresent": [false, false], "componentTablePresent": [false, false], "nativeClosePresent": [false, true],
+    "nativeCloseEventsMarks": [0, 0], "ownedProcessesDisposed": true, "ownedFinalizationFailures": [],
+    "status": "UNCOVERED(no-fixed-window-after-navigation-failure; non-Meduzi-target)", "cleanup": "BLOCKED(before-CreateProcess); no retry"
+  },
+  "r133PairRouteFix": {
+    "scopePreregistrationComment": 15005,
+    "scope": "tests-only intermediate room traversal termination, not performance or product fix",
+    "source": "tests/RealPlayFrameTimingPair.cs",
+    "observedConflict": "r131/r132 already entered unsealed rooms with zero enemies, yet waited at distances13.45/12.06 to old center while movement/fallback goals differed",
+    "change": "Boss scenario intermediate room only requires actual CurrentRoom entry, then disarms walk ladder before unchanged sealed/enemy normal fight loop; targetBoss and ordinaryCombat center/meeting unchanged",
+    "nativeMovementAndDamageUnchanged": true, "productChanged": false,
+    "pairOriginalBranchCases": 22, "newActualConditionBranches": 5, "pairStaticChecks": 26,
+    "firstSyntheticAttempt": "FAIL(PowerShell multiline translated-expression syntax); not counted as pass",
+    "finalSyntheticAttempt": "PASS(after whitespace normalization)",
+    "probeBuildSources": 143, "probeBuildReferences": 19, "probeBuildErrors": 0, "probeBuildExistingWarnings": 160,
+    "compileScratch": "DELETED", "independentStatic": "no factual blocker; entry is not clear and original normal fight/targetBoss rules retained",
+    "fullNavigationAcceptance": false
+  },
+  "r134": {
+    "directory": "build/issue695-meduzi-routefixed-20261108-r134-84ae775d", "preregistrationComment": 15006,
+    "seed": 892748981, "probeCandidate": "r133", "requestedFrames": 12120, "actualSecondFloorBossRoom": "MeduziRoom01",
+    "terminal": "FAIL", "runnerExit": 1, "failure": "A Combat walk fallback exhausted Gungeon_Joe_Trap_004 -> Gungeon_Brent_Hub_02, level3 budget",
+    "ownedPids": [31888, 41024], "ownedCapturePids": [3060, 9640], "mutexWaitMs": 1635,
+    "fixedWindowPresent": [false, false], "componentTablePresent": [false, false], "nativeClosePresent": [true, true],
+    "nativeCloseEventsMarks": [0, 0], "ownedProcessesDisposed": true, "ownedFinalizationFailures": [],
+    "pathFailure": {"positionApprox": [46.8, 186.9], "nearest": [59.5, 184.5], "pathIndexCount": [1, 4], "queries": 61,
+      "emptyQueries": 0, "stalls": 8, "reason": "blocked", "doorLocked": false, "doorSealed": false},
+    "priorRoomNativeRoll": {"room": "Gungeon_SDU_Joe_020", "gap": 3, "reach": 3.49, "source": "native",
+      "from": [33.7, 211.3], "landed": [38.7, 211.4], "ok": true},
+    "failedRoomRollRefusal": "UNCOVERED(no per-condition/candidate/tile anchors); room name does not prove PIT or trapdoor",
+    "independentRawScope": "new path failure not old intermediate center wait, prior native roll and lack of failed-room roll evidence, no fixedwindow",
+    "status": "UNCOVERED(no-fixed-window-after-path-failure)", "cleanup": "BLOCKED(before-CreateProcess); no retry"
+  },
   "validation": {"componentSyntheticTests": 11, "nativeAbiTests": 16, "oldR126R127GroupMetricsAndClassificationUnchanged": true,
     "probePrivateBuildSources": 143, "probePrivateBuildReferences": 19, "probePrivateBuildErrors": 0,
     "probePrivateBuildExistingWarnings": 160, "compileScratch": "DELETED",
     "independentStaticScope": "exact four-argument body log/Harmony/finalizer/six groups/default-off and log/visual boundaries, not runtime acceptance",
     "reviewerNewPycCleanup": "BLOCKED(before-CreateProcess); no retry"},
-  "delivery": {"issue695Progress": "4/4 (+0)", "issue713Progress": "3/3 (+0)", "commentIds": [14994, 14995],
+  "delivery": {"issue695Progress": "4/4 (+0)", "issue713Progress": "3/3 (+0)", "commentIds": [15029, 15030],
     "pullRequest": 698, "pullRequestState": "open/unmerged", "formal151Changed": false,
     "newDeliveryApiArtifactsCleanup": "BLOCKED(before-CreateProcess); 11 files separately preflighted, no retry, no credentials"},
   "limits": [

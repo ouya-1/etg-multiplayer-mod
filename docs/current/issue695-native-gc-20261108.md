@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `88aa13f7`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `edc42463`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -979,3 +979,27 @@ r130实际managed/runner源取本run冻结inputs、同r122native源与产品日�
 有限#6954/4、#713原3/3本轮+0、PR698open/正式151未动，完整Goal仍active。下一步另登记可自然到达的当前代表负载窗，旧r130失败保留，再按同端实际span定位日志/重放/其它非GC区间；没有完整证据不静默日志、不改动画、缓存、保存、线程、同步频率或GC策略。
 
 本轮票面4/4、3/3（本轮+0）与评论14994/14995（163/138字）回读成立，PR摘要已纠正过期进度且仍open/unmerged；源候选明确六路径检查后提交并正常推自有分支，远端tip核一致，不推main。仅新r130离线目录11份delivery正文/评论/PR输入响应及note经只读路径/祖先/归属/noConsumer与远端保留结论核准后，唯一删除CreateProcess前拒绝，内部检查删除未执行；不含凭据、不重试/换工具/搬移，BLOCKED保留，不碰旧拒绝对象。11component/16ABI最终通过、r128/r129轻量核心值与原分析逐项复算一致，r130失败/缺固定窗另核一致，未用WINDOW/N/T不适用，完整Goal未完成。
+
+### r131/r132导航失败与r133 Pair中途房冲突修正、r134新路径缺口
+
+上轮属progress：当前二层四块长帧/非GC证据与默认关Meduzi量具已交付；完整Goal继续，本轮不是重做S0或重复heap census。实时fetch main2a1e923e、Issue695/713正文/全部评论与开放票分页/里程碑已读，PR698open且head与自有edc42463一致。游戏占用只对当场live handle等待自然结束，未读控他票日志，所有新run先即时empty/现役mutex，不以观察超时重启。
+
+评论15003登记r131原seed892748981、r95Product/r122native/r130Probe保，12120剔12012000四块，仅buffer/nativeLateOnly+Meduzi6组，不开完整phase以免旧marks容量不足；初100一次真伤害、自然首层清房/正常电梯、目标窗不开火回血。真实terminal exit1/FAIL：A `Castle_SDU_Joe_006`自然walk超时、B capture close receipt invalid。Owned24952/41108、captures29988/35284四终结空失败，两端无pair/component窗，A Close native空表、B无Close。不是零GC/调用、量具ABI失败或性能改善，不延长/重启旧窗。
+
+停止同地图重复试跑，评论15004另登记r132仅seed换3，产品/量具/帧数/原生路线合同不变，实际二层生成BeholsterRoom01而非Meduzi，非Meduzi来源不能替证。先对16400/31328同live handle等自然结束、21:43:37empty/mutex1667ms首起12628/40084、captures32292/32688。真实terminal exit1/FAIL：B `Gungeon_Normal_fightshoot_002`自然walk超时、A close receipt invalid。四终结空失败，两端无pair/component，B Close native空表、A缺Close。换seed也未得到固定窗，停止试种子，不把配置12120写成已保留样本。
+
+**具体夹具冲突有据，非产品原因**：r131 A已经在目标中途房`Castle_SDU_Joe_006`、门开/targetable0，仍距旧roomcenter13.45、path1/20/forced0等到超时；r132 B已在`Gungeon_Normal_fightshoot_002`、targetable0、距中心12.06、path1/18/forced0。`WalkPairCombatRoute`每中途房要求center≤1，同时CombatTick会改fightgoal且walk fallback继续覆盖移动。不能据此说客机GC来自导航，但它直接阻止测量。独立只读核当前源码与两失败锚一致，未发现事实blocking。
+
+评论15005限定r133只改`tests/RealPlayFrameTimingPair.cs`：Boss场景的中途房在真实`CurrentRoom==room`后结束walk、先`CombatWalkDisarm()`，随后**仍等待原`room.IsSealed||CombatEnemies(room)>0`正常战斗清房**；下一房重新Arm。目标Boss和普通Combat保持原center≤1/FullRunBossWalkGoal meeting，不改门/坐标/伤害/生成/产品/通用fallback，不用入房代清房。新增五个从实际C#条件转译的分支反例（未入房、中途已入远中心、目标Boss远近、普通Combat），首次PowerShell换行转换语法失败未计通过，合并空白后原22branch/新增5分支/26静态检查通过。11component/16ABI最终重跑通过；指定builder PlanOnly→Probe143源19refs0错160既有警告/scratch DELETED。独立静态当前4行改动无阻断，不代新实机或性能改善。
+
+评论15006登记r134原seed/二层/12120合同，仅Probe改r133，buffer/nativeLateOnly+Meduzi6组，其它关；先对31308/39860同live handles自然结束、21:57:32empty/mutex1635ms首起31888/41024、captures3060/9640。真实terminal exit1/FAIL：两端均在`Gungeon_Joe_Trap_004`向下一房`Gungeon_Brent_Hub_02`停滞，level3 reason=budget/path1/4/queries61/emptyQueries0/stalls8，门sealed=false/locked=false，位置约46.8,186.9、nearest59.5,184.5。实际MeduziRoom01已生成，但尚未进入fixedwindow；两端pair/component缺，native Close空表。四终结空失败，旧r130/r131/r132失败不改绿，不再以试seed或延长失败应付缺口。
+
+独立raw核r134属于向下一房的实际路径停滞，不再是前两例中途房center等待。此前`Gungeon_SDU_Joe_020`实际有一笔原生roll gap3.00/reach3.49/from33.7,211.3→38.7,211.4/ok=true；在失败房没有新roll。**UNCOVERED(具体候选方向/状态/预算拒绝)**：raw没有每条roll早退原因、tile或PIT/陷阱对象，不能只凭Trap房名定性陷阱/坑障碍，更不能据此放宽roll/传送/门/伤害。本轮不再扩改全局导航，下一步需要失败地点真实路径/格子/roll拒绝锚或另一条自然可达代表入口，不重复未产生信息的同法实跑。
+
+Meduzi产品候选仅静态审，不先改。实际r95四参BodyFrame IL是一笔`Concat(object[30])`与11个整数box/两个F4字符串，不是多次Concat链；独立初报“必然多次中间串”已撤回。局部StringBuilder可能移除数组/box但自身/整数格式分配仍须实测，不能先称净收益。Trace GetComponentsInChildren(true)数组为线索；自定义preorder的顺序原生InternalCall静态未证，不据源码加缓存/列表/递归或改日志内容频率。LogBoth caller构造在外内部IO在内的边界保留，桶无绝对QPC起止，不把Time.frameCount硬配native Late span或加nested组当exclusive。新三run都无调用窗，日志/重放与非GC151ms因果仍UNCOVERED。
+
+各run实际managed/runner/native源与产品日志窗后另保，r134还保真实Combat源；只读核各自绝对路径/祖先/树无reparse、markers、四owned终结/noConsumer后，r131/r132/r134唯一inputs/BepInEx/save/helpers删除均CreateProcess前拒绝、内部检查删除未执行，BLOCKED且不重试/换工具/搬移。新候选/bundle为继续输入保，旧拒绝目标/正式资源存档配置/local/.codegraph不碰，失败不作为整套永久保留理由。
+
+本轮有限4/4和3/3均+0、产品r95及正式151不变、PR698open/不合并不推main，完整Goal仍active。只交付具体测量前置工具修正与三真实失败、没有新帧时/GC率或卡顿改善；下一步优先补真实可达负载与具体调用成本，不恢复已否保存周期假设或继续泛堆/静默日志优化。
+
+票面4/4、3/3（本轮+0）回读，评论15029/15030为152/129字，PR当前摘要更新且open/unmerged。原22branch/新增5实际条件/26静态结果最后已补actualConditionBranchCases=5字段并重跑通过，11component/16ABI最终通过；三run终结/seed/owned/缺pair与component/前置空native表轻量值逐项复算一致。仅本轮r133离线目录11份delivery API/正文/comment/note输入响应只读核路径/祖先/归属/noConsumer与远端保留结论后唯一删除CreateProcess前拒绝、检查删除未执行，BLOCKED且不重试/换工具/搬移、不含凭据，旧拒绝目标不碰。新候选/私编bundle仍为继续输入，不统计回收或恢复旧清理。

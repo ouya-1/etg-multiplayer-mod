@@ -62,6 +62,22 @@ $probe = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayProbe.cs'))
 $combat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayCombat.cs'))
 $passive = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RealPlayPassiveClient.cs'))
 $runner = $ast.Extent.Text
+$walkCondition = [regex]::Match($source, 'while \(combatPlayer.CurrentRoom != room \|\| \(\(!pairBoss \|\| room == pairCombatRoom\)\s*&& Vector2.Distance\(combatPlayer.CenterPosition, goal\) > 1f\)\)')
+if (-not $walkCondition.Success) { throw 'Pair room traversal condition missing' }
+$condition = $walkCondition.Value.Replace('while (', '').Substring(0, $walkCondition.Value.Replace('while (', '').Length - 1)
+$condition = $condition.Replace('combatPlayer.CurrentRoom != room', '$sameRoom -eq $false').Replace('!pairBoss', '-not $pairBoss')
+$condition = $condition.Replace('room == pairCombatRoom', '$targetRoom').Replace('Vector2.Distance(combatPlayer.CenterPosition, goal) > 1f', '$distance -gt 1')
+$condition = [regex]::Replace($condition.Replace('||', '-or').Replace('&&', '-and'), '\s+', ' ')
+foreach ($branch in @(
+    @{boss=$true;target=$false;same=$false;distance=12;waiting=$true},
+    @{boss=$true;target=$false;same=$true;distance=12;waiting=$false},
+    @{boss=$true;target=$true;same=$true;distance=12;waiting=$true},
+    @{boss=$true;target=$true;same=$true;distance=.5;waiting=$false},
+    @{boss=$false;target=$false;same=$true;distance=12;waiting=$true}
+)) {
+    $pairBoss=$branch.boss; $targetRoom=$branch.target; $sameRoom=$branch.same; $distance=$branch.distance
+    if ((. ([scriptblock]::Create($condition))) -ne $branch.waiting) { throw 'Pair intermediate-room traversal branch differs' }
+}
 $checks = [ordered]@{
     'no spawn teleport damage shortcut' = ($source -notmatch 'WarpToPoint|LoadCustomLevel|AIActor\.Spawn|ApplyDamage|ForceKill|TriggerInvulnerability|RequestFixtureHealth|InstanceApplyFixtureHealth|SetHealthMaximum|SetCurrentHealth|PreventAllDamage\s*=')
     'normal native entrance forced walk' = ($source.Contains('CombatMoveTo(entrance);') -and $source.Contains('ReleaseCombatInput();'))
@@ -82,6 +98,7 @@ $checks = [ordered]@{
     'combat scope registered in runtime result and argv' = ($runner.Contains('pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });') -and $runner.Contains("'-etgm-pair-scenario',`$PairScenario"))
     'ordinary combat keeps no-fire and native health' = ($source.Contains('if (pairBoss)') -and $source.Contains('amount = 97f') -and $source.Contains('ApplyHealing(100f);') -and $source -notmatch 'MaskGun|AIActor\.Spawn|PreventAllDamage\s*=')
     'boss route uses native clear and product meeting' = ($source.Contains('CombatTick("pair-boss-route-fight", goal);') -and $source.Contains('FullRunBossWalkGoal(room, goal)') -and $source.Contains('"pair native boss attacking"') -and $source -notmatch 'RealPlayBossRoomEntry\.Gather\(')
+    'boss intermediate-room entry hands walk to unchanged native fight' = ($source.Contains('CombatWalkDisarm();') -and $source.IndexOf('CombatWalkDisarm();', $source.IndexOf('private IEnumerator WalkPairCombatRoute')) -lt $source.IndexOf('while (room.IsSealed || CombatEnemies(room).Count > 0)', $source.IndexOf('private IEnumerator WalkPairCombatRoute')))
     'boss no-fire observation uses original fixed boundary' = ($source.Contains('scenario = pairBoss ? "Boss"') -and $source.IndexOf('ReleaseCombatInput();', $source.IndexOf('yield return WalkPairCombatRoute(CombatRoute(combatPlayer.CurrentRoom')) -lt $source.IndexOf('"pair native boss attacking"'))
     'later floors clear native boss and board native exit elevator' = ($source.Contains('floor < pairFloor') -and $source.Contains('CombatTick("pair-prior-floor-boss"') -and $source.Contains('FindFloorProgressionElevator(GameManager.Instance.Dungeon.data)') -and $source.Contains('FullRunBoardElevator(elevator, floor)') -and $source.Contains('Barrier("pair-native-floor-f"'))
     'diagnostic initial health only once and no FullRun driver' = ($source.Contains('pairBoss && combatTrace == null') -and [regex]::Matches($source,'ApplyHealing\(100f\)').Count -eq 1 -and $source -notmatch 'fullRunMode\s*=|PrepareFullRunPlayer\(|RunFullRunCoop|WalkFullRunBossExitRoute\(')
@@ -90,6 +107,6 @@ $checks = [ordered]@{
     'seed uses existing launch and result path' = ($runner.Contains("'-etgm-real-seed',`$Seed.ToString()") -and $runner.Contains('seed=$Seed; roles=$roles;'))
 }
 foreach ($name in $checks.Keys) {if(-not $checks[$name]){throw ('Pair static contract failed: '+$name)}}
-[ordered]@{ok=$true;executedBranchCases=$cases.Count;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |
+[ordered]@{ok=$true;executedBranchCases=$cases.Count;actualConditionBranchCases=5;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8NoBOM
 Write-Output ('PASS pair branch cases='+$cases.Count+' static='+$checks.Count+'; no native execution; '+(Join-Path $output 'result.json'))

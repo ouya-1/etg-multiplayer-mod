@@ -226,7 +226,8 @@ public sealed partial class RealPlayProbe
             CombatWalkArm(room);
             Vector2 goal = CombatRoomGoal(room, room.area.UnitCenter);
             float deadline = Time.realtimeSinceStartup + 60f;
-            while (combatPlayer.CurrentRoom != room || Vector2.Distance(combatPlayer.CenterPosition, goal) > 1f)
+            while (combatPlayer.CurrentRoom != room || ((!pairBoss || room == pairCombatRoom)
+                && Vector2.Distance(combatPlayer.CenterPosition, goal) > 1f))
             {
                 if (Time.realtimeSinceStartup >= deadline) throw new TimeoutException("pair natural combat room walk " + room.GetRoomName());
                 if (combatPlayer.healthHaver.IsDead || combatPlayer.IsGhost)
@@ -247,6 +248,7 @@ public sealed partial class RealPlayProbe
             }
             if (pairBoss && room != pairCombatRoom)
             {
+                CombatWalkDisarm();
                 float fightDeadline = Time.realtimeSinceStartup + 180f;
                 while (room.IsSealed || CombatEnemies(room).Count > 0)
                 {
