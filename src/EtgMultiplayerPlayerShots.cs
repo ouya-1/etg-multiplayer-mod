@@ -189,7 +189,28 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"), prefix: ownerChanging);
             harmony.Patch(AccessTools.Method(typeof(Projectile), "SetOwnerSafe",
                 new Type[] { typeof(GameActor), typeof(string) }), prefix: ownerChanging);
+            // #619 Pilot Past：飞船的舰载激光/导弹**不走**上面那两条 post-process 回调。
+            // `PlayerSpaceshipController.FireBullet`（decompiled:104-111）直接
+            // `base.bulletBank.CreateProjectileFromBank(...)` 然后把 `Owner` 指到自己，
+            // 因此这一族弹丸从来没进过 0x77 玩家射击通道 —— 客机开火时主机屏幕上什么都没有
+            // （用户 2026-11-08：「客机飞机无法攻击」；w64 客机 boss 血量 1892→76 证明伤害是生效的，
+            //  缺的只是弹丸的呈现）。
+            // 捕获点选 `Projectile.Owner` 的 **postfix**：`FireBullet` 只做这一件能被观察到的事，
+            // 而 setter 的 postfix 手里正好有 `__instance` 与设进去的 `GameActor`。
+            harmony.Patch(AccessTools.PropertySetter(typeof(Projectile), "Owner"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerShipBulletOwnerSet")));
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
+        }
+
+        // 只认「owner 是本端玩家、且该玩家是 `PlayerSpaceshipController`」的弹丸，其余第一行返回。
+        // 走的是与枪械同一条 `CaptureLocalPlayerShot`，所以 0x77/0x78 的记账、射程解除、
+        // 结束包全部共用，没有第二条通道。
+        public static void PlayerShipBulletOwnerSet(Projectile __instance, GameActor __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null) return;
+            if (!(__0 is PlayerSpaceshipController)) return;
+            plugin.CaptureLocalPlayerShot(__instance);
         }
 
         public static void PlayerShotOwnerChanging(Projectile __instance, GameActor __0)

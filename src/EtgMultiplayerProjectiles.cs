@@ -407,18 +407,10 @@ namespace EtgMultiplayer
                 // 只认**陷阱/建筑类炮塔**（本票的范围）：`CartTurretController` 与 `SimpleTurretController`。
                 // bank 与炮塔同物件或在子物件上（`decompiled/SimpleTurretController.cs:34-38` 走
                 // `GetComponentInChildren<AIBulletBank>()`），所以按父子链找。
-                // `SpawnManager.SpawnBulletScript` 造的那种 bank 有 AIActor 型 `gameActor`
-                // （`decompiled/SpawnManager.cs:367`），既不属于这里、也不会被误判成无主。
-                // #619 Pilot Past：玩家飞船的 bank 也走这条无主通道
-                // （`PlayerSpaceshipController.FireBullet` 用 `base.bulletBank.CreateProjectileFromBank`，
-                // bank 挂在玩家自己身上；`AIBulletBank.cs:341-343` 把 `gameActor` 设成玩家）。
-                // 不收它的话客机发射的飞船激光/导弹根本发不出包，主机屏幕上客机永远在「不攻击」。
-                // 分型用切片里已有的 `AIActor`：敌人与 `SpawnManager.SpawnBulletScript` 的临时
-                // spawner 都是 AIActor（继续排除），玩家不是。
-                object bankActor = bank.gameActor;
-                if (bankActor is AIActor) return;
-                if (bankActor == null
-                    && bank.GetComponentInParent<CartTurretController>() == null
+                // `SpawnManager.SpawnBulletScript` 造的那种 bank 有 `gameActor`（`decompiled/SpawnManager.cs:367`），
+                // 既不属于这里、也不会被误判成无主（下面那一行直接排除）。
+                if (bank.gameActor != null) return;
+                if (bank.GetComponentInParent<CartTurretController>() == null
                     && bank.GetComponentInParent<SimpleTurretController>() == null) return;
             }
             if (IsClient)
