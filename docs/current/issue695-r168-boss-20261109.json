@@ -651,7 +651,9 @@
     "B frame 17112 is the complete-GC trigger and its raw row is 16.76 ms (gc1/gc2 +1, used 446.33 -> 339.69 MiB); frame 17113 (75.81 ms) has only gc0 +1 and unchanged used, so it is a separate post-GC long frame, not that collector pause.",
     "A frames 14917, 17486, 20038 and 22708 are both the complete-GC trigger and the long frame (97.14/89.86/92.99/91.09 ms, gc1/gc2 +1); frame 17488 (69.13 ms) is the only A post-GC long tail and cannot be merged into that collector pause.",
     "The pause-versus-used association is not monotonic in either peer; one full GC was 16.75 ms while heap was near its high end. Therefore this window does not support a simple occupied-heap-size explanation.",
-    "All four complete GC cycles in each peer were collected at 1 event per 3000-frame block; the observed intervals were A 42.626/42.400/44.302 s and B 44.768/45.203/46.566 s."
+    "All four complete GC cycles in each peer were collected at 1 event per 3000-frame block; the observed intervals were A 42.626/42.400/44.302 s and B 44.768/45.203/46.566 s.",
+    "r168 B 有 3 条 >20ms receive handler：0xBF 65.83/67.92ms、0x7D 75.26ms，伴随 BURST-PLUGIN plugin=66.6/68.7/76.6ms。它们是可复算的插件 Update 自耗时，不是 frame-times 的真实帧间隔；因此记 OBSERVED(plugin-handler-cost)，不记 OBSERVED(visible-frame-stall)。",
+    "同窗口 PROFILE worst=73/79/88ms 来自 ProfileFrame(Time.realtimeSinceStartup - profileFrameStart)，只覆盖插件 Update；frame-times 的 deltaMs 来自相邻 probe LateUpdate 的 Stopwatch 差，是真实帧间隔。两者不可混读。慢 handler 没有显式帧号，事件时刻靠邻近日志/wallClock 关联，仍为 UNCOVERED(exact-frame-of-slow-handler)。"
   ],
   "limits": [
     "This is a first-floor Boss window with test-only diagnostic initial health, not normal difficulty, a 151 long session or a later-floor window.",
@@ -661,6 +663,7 @@
     "No product, save, thread, cache, log-frequency, GC-policy or visible-content change was made.",
     "Raw frame tables and screenshots remain local; this JSON is the lightweight reproducible summary.",
     "Correction: an earlier note said frame 17112 was the long GC row; the raw row is 16.76 ms. The 75.81 ms row is 17113. A's four GC triggers are themselves the long rows; 17488 is the separate tail. The heap-size verdict and GC list do not change.",
-    "The client's three >20 ms receive handlers in this run (0xBF 65.83/67.92 ms, 0x7D 75.26 ms) were logged on ordinary 16.6-16.8 ms frames, not on the four >=50 ms frames above; they remain UNCOVERED(client-receive-handler-to-visible-frame) and are not evidence that the pump caused those frame stalls."
+    "Raw frame-times has no duplicate frame rows and the four >=50ms rows are 14414/17113/19837/22644. The slow-handler lines have no frame id; nearby rows are ordinary, but exact same-frame attachment is not proven.",
+    "The client's three >20 ms receive handlers (0xBF 65.83/67.92 ms, 0x7D 75.26 ms) are plugin-handler costs; their exact frame-times row is not logged, so they cannot be treated as either the four GC-period long frames or a separate visible stall without a new correlation receipt."
   ]
 }
