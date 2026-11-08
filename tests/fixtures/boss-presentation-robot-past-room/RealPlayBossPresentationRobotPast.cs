@@ -328,6 +328,13 @@ public sealed partial class RealPlayProbe
         if (actor == null)
         {
             if (role == "A" && RobotDeathClipFrames > 0) { RobotBodyGone = true; }
+            // 客机的 boss 呈现走 PAST-SCENE 的 Mesh 视图，与 replica 存不存在无关：
+            // `TryRetainPastSceneTerminal`（src/EtgMultiplayerPastScene.cs:389-404）收到死亡终态后
+            // 会把 replica 的 renderer 全关、SetObjectActive(false)，之后全靠通道推。
+            // 这条采样原先放在本函数末尾，被上面这个 `actor == null` 提前 return 挡掉 ——
+            // 客机 `RobotReplica` 恒为 null（`RobotFindBosses` 只对 role A 赋 RobotBoss），
+            // 于是 `pastViews` 永远是 0/0，成了恒假判据（w13/w14 都读到 0/0on）。
+            if (role != "A") RobotSamplePastSceneBodies();
             return;
         }
         try
