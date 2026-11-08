@@ -38,7 +38,9 @@ def read_table(path):
         return [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream, delimiter="\t")]
 
 
-def analyze_role(source, role):
+def analyze_role(source, role, frequency_windows=1):
+    if frequency_windows not in (1, 4, 10):
+        raise ValueError("INVALID(native-frequency-window-count)")
     status = json.loads((source / "native-gc-status.json").read_text(encoding="utf-8-sig"))
     if status["status"] != "RECORDED":
         return {"status": status["status"], "gcCycles": [], "frames": []}
@@ -53,7 +55,7 @@ def analyze_role(source, role):
     if frequency <= 0 or any(mark["sampleEndTicks"] < mark["ticks"] for mark in marks):
         raise ValueError("INVALID(native-clock-or-anchor)")
     receipt = json.loads((source / "frame-timing-pair.json").read_text(encoding="utf-8-sig"))
-    if receipt["status"] != "RECORDED" or receipt["role"] != role or receipt["frames"] != 3120:
+    if receipt["status"] != "RECORDED" or receipt["role"] != role or receipt["frames"] != 120 + 3000 * frequency_windows:
         raise ValueError("UNCOVERED(native-pair-contract)")
     if [mark["ticks"] for mark in marks] != sorted(mark["ticks"] for mark in marks):
         raise ValueError("INVALID(native-mark-order)")
@@ -288,9 +290,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--frequency-windows", type=int, choices=(1, 4, 10), default=1)
     arguments = parser.parse_args()
     result = {"status": "OBSERVED", "productAcceptance": False,
-              "roles": {role: analyze_role(arguments.directory / role, role) for role in ("A", "B")}}
+              "roles": {role: analyze_role(arguments.directory / role, role, arguments.frequency_windows) for role in ("A", "B")}}
     if any(role["status"] != "OBSERVED" for role in result["roles"].values()):
         result["status"] = "UNCOVERED(native-gc-role)"
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

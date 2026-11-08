@@ -64,6 +64,25 @@ class NativeGcAnalysisTests(unittest.TestCase):
         result = ANALYSIS.analyze_role(self.source, "B")
         self.assertEqual(result["status"], "UNCOVERED(native-install)")
 
+    def test_registered_long_late_only_window_keeps_all_work_residual(self):
+        self.write_json("frame-timing-pair.json", {"status": "RECORDED", "role": "B", "frames": 30120,
+            "firstFrame": 101, "lastFrame": 30220})
+        marks = [[index, frame * 16000 + 10, frame * 16000 + 20, frame * 16000, frame * 4096, 200000000,
+                  4, frame, 1, 0] for index, frame in enumerate(range(101, 30221))]
+        self.write_table("native-gc-marks.tsv", "index ticks sampleEndTicks sourceTicks usedBytes capacityBytes scope frame thread camera".split(), marks)
+        self.write_json("native-gc-status.json", {"status": "RECORDED", "clockFrequency": 1000000,
+            "gcEvents": 4, "gcWritten": 4, "marks": len(marks), "marksWritten": len(marks), "lateOnly": True})
+        self.write_table("frame-times.tsv", "frame loading deltaMs heapBytes".split(),
+                         [[frame, "False", 16, frame * 4096] for frame in range(101, 30221)])
+        with self.assertRaisesRegex(ValueError, "native-pair-contract"):
+            ANALYSIS.analyze_role(self.source, "B")
+        result = ANALYSIS.analyze_role(self.source, "B", frequency_windows=10)
+        self.assertEqual(result["analyzedFrames"], 30000)
+        self.assertEqual(result["nativeNetLedgerClosedFrames"], 30000)
+        self.assertEqual(result["nativeTimeLedgerClosedFrames"], 30000)
+        self.assertEqual(result["phaseTotals"]["betweenBoundaryResidual"]["segments"], 30000)
+        self.assertEqual(result["phaseTotals"]["productUpdate"]["segments"], 0)
+
     def test_truncated_buffer_is_missing_evidence(self):
         self.write_json("native-gc-status.json", {"status": "RECORDED", "gcEvents": 9, "gcWritten": 4,
             "marks": 3120, "marksWritten": 3120})

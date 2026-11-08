@@ -77,7 +77,7 @@ public static class RealPlayNativeGc
     private static PacketCall methodPacket;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes, audioValidate, audioInbox;
+    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes, audioValidate, audioInbox, lateOnly;
     private static int envelopeSize;
     private static byte envelopeType;
     [ThreadStatic]
@@ -97,6 +97,7 @@ public static class RealPlayNativeGc
     public static void Install(Type pluginType, string output, Action<string> log)
     {
         if (Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_TRACE") != "1") return;
+        lateOnly = Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_LATE_ONLY") == "1";
         directory = output;
         string helper = Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_HELPER");
         IntPtr module = string.IsNullOrEmpty(helper) ? IntPtr.Zero : LoadLibraryW(helper);
@@ -307,15 +308,18 @@ public static class RealPlayNativeGc
 
     private static void Mark(int scope, long sourceTicks, int camera)
     {
-        if (recording) etgm_gc_mark(scope, Time.frameCount, sourceTicks, camera);
+        if (recording && (!lateOnly || scope == 4)) etgm_gc_mark(scope, Time.frameCount, sourceTicks, camera);
     }
 
     public static void Begin()
     {
         if (!installed) return;
-        Camera.onPreRender += PreRender;
-        Camera.onPostRender += PostRender;
-        Application.onBeforeRender += BeforeRender;
+        if (!lateOnly)
+        {
+            Camera.onPreRender += PreRender;
+            Camera.onPostRender += PostRender;
+            Application.onBeforeRender += BeforeRender;
+        }
         etgm_gc_begin();
         recording = true;
     }
@@ -405,6 +409,7 @@ public static class RealPlayNativeGc
             + ",\"audioInboxRequested\":" + (audioInbox ? "true" : "false")
             + ",\"projectileNetRequested\":" + (projectileNet ? "true" : "false")
             + ",\"updatePhasesRequested\":" + (updatePhases ? "true" : "false")
+            + ",\"lateOnly\":" + (lateOnly ? "true" : "false")
             + ",\"methodSpansWritten\":" + methodsWritten
             + ",\"counterScope\":\"GC-callback-active-method-not-allocation\"}");
     }

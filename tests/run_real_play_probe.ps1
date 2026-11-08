@@ -2155,6 +2155,7 @@ try {
                 frameTimingPair=[bool]$FrameTimingPair; pairFrames=$(if ($FrameTimingPair) { $PairFrames } else { $null });
                 pairFrameBufferedRequested=($env:ETGM_PAIR_FRAME_BUFFERED -eq '1');
                 nativeGcTraceRequested=($env:ETGM_NATIVE_GC_TRACE -eq '1'); nativeGcHelperPath=$env:ETGM_NATIVE_GC_HELPER;
+                nativeGcLateOnlyRequested=($env:ETGM_NATIVE_GC_LATE_ONLY -eq '1');
                 nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
                 nativeMethodNetRequested=($env:ETGM_NATIVE_METHOD_NET -eq '1');
                 nativePacketNetRequested=($env:ETGM_NATIVE_PACKET_NET -eq '1');

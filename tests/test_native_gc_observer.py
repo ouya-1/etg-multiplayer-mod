@@ -71,6 +71,14 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertNotIn("GC.Collect", text)
         self.assertNotIn("FreeLibrary", text)
 
+    def test_late_only_uses_existing_buffer_without_render_sampling(self):
+        text = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_LATE_ONLY") == "1"', text)
+        self.assertIn('recording && (!lateOnly || scope == 4)', text)
+        begin = text.split("public static void Begin()", 1)[1].split("public static void LateStart", 1)[0]
+        self.assertLess(begin.index("if (!lateOnly)"), begin.index("Camera.onPreRender +="))
+        self.assertIn("etgm_gc_begin();", begin)
+
     def test_inventory_finalizes_tags_before_getters_and_runs_after_gc_capture(self):
         native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
         body = native.split("etgm_gc_heap_inventory", 1)[1]

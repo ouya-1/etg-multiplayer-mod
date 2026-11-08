@@ -467,3 +467,11 @@ native各96751marks，无截断；A12/B18事件组成2/3完整0..5周期、各�
 load两端invalid0/Bossalive1/AI1:0，raw presence/living/inRoom恒1、gone/inactive0、单instance−196684/−234094；state峰54/54、非零2700/2694。保留health70→66/74→71.5无增加，边界71→66/74.5→71.5；初始100诊断/原伤害，已看end图Boss/复制体/激光与弹幕可见，未当正常难度或像素等价。此Boss没有下潜，**不能补r78的Meduzi IsGone缺口**。OBSERVED只限新窗GC分段/净used/真实负载，客机独有成因/稳定频率/暂停改善保持UNCOVERED。
 
 独立raw核准边界/3000分母/GC/五段/净账/生命/原始presence/终结；其初次错位相邻事件得到mark0.05ms已按0..5定义撤回，未改量具。actual inputs七managed/runner与r72实际native C源、owned产品logs/frame/native/load/边界/end图已保。绝对run/祖先/树无重解析、ownedPID不存在、no消费者/依赖核准；仅本新run执行复制清理CreateProcess前策略拒绝，未执行、不重试/换工具。当前新他票16436/34620仅读PID，不读日志/控制。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR698开放无部署；详细轻量结果见[packetnet-summary](issue695-packetnet-summary-20261108.json)的secondFloorNewSeedNativeWindow。
+
+## 长窗原生GC轻锚接续（r83/r84）
+
+自有`f7d695ec`/main`2a1e923e`，155产品/r72原native不变。仅tests加默认关`ETGM_NATIVE_GC_LATE_ONLY`：只写scope4 Late heap/QPC，跳render回调注册，保原GC callback/flags/262144容量；其它方法hook的普通边界不写mark。长窗30120只需30120marks，不扩native容量。native分析opt-in频率1/4/10精确120+3000*n，默认3120不变；scope4缺/重复/首前驱缺都仍拒绝。只有scope4时30000段全为residual，不补造Update/render或把关观察器当性能优化。
+
+31native分析/14ABI-callback/26frame分析、22参数25静态/precompiled9通过；指定Probe PlanOnly/142源19refs0错160既有警告、scratch DELETED；旧r81两端完整native结果精确不变。独立静态无实缺陷，native C/ABI/callback不变，不添guard。已先登记唯一`build/issue695-secondfloor-longgc-20261108-r84-84ae775d`：同seed892748982/自然第二层Boss/Product/native相机/960×540/Pilot/UDP/60fps/vSync0，30120剔120保30000十块各端独立，无same-tick/WINDOW/N/T不适用。只LateOnly/base buffer/native0..5开，其余重臂关，初health100一次、不补血/不开火；只追>100/>150的collector五段/容量变化，不预设166ms或归因堆策略。
+
+等他票16436/34620同handles255秒自然终结后，调用前第二次即时检查又见新他票32536/24008（parent35096）；r84 runner未调用/目录不存在，不当原生失败，继续等待自然窗口，不读/控制其日志进程。当前进度：已勾3/4（本轮+0），M4/Goal未完成，产品未改，PR开放。
