@@ -627,3 +627,5 @@ r100/r101均RECORDED，frame/native/recovery各OBSERVED；四端native时间/net
 本轮重新解析实际x64 Mono仍806导出，GC_dump/mono_gc_walk_heap/GC_get_free_bytes不导出；object/class/size、Unity liveness与snapshot有。堆回答仍是r51静态根浅对象142.475MiB/used316.852MiB，差174.377MiB未归属；不能把约55%差额叫碎片。snapshot可研究对象图，不提供marked-live/allocator free-list；不新增dump/强制GC或堆策略改动。
 
 r100/r101已核绝对run/祖先/树无重解析、归属marker、owned1856/11612/26552/34596终结与四GAME/CAPTURE无failure，actual七份managed/runner源及product-logs另保本run，帧/native/recovery/load/边界/所见图保留。仅这两新run的inputs/runtime/save/helper清理再次CreateProcess前策略拒绝，未执行、不重试/换工具，旧拒绝目标不碰。独立静态确认实际单次health调用与getter首尾锚在计时外，独立raw确认保留98/97调用与98次None/0→0；静态没有独立复算96尾集合，不把它的静态结论替原表QPC核验。#713 S1验收为1/3（本轮+1），S2场景/QuickRestart与S3完整可见回归仍缺；#695仍3/4（本轮+0），M4/整个Goal未完成、PR698开放无部署。下一步补原生场景/重开边界，并分开量剩余Persist子调用，不以局部收益代共享大GC修复。
+
+交付末尾新生成的重复API分页输出`r101/gitea-read.txt`单文件清理也在CreateProcess前被拒，未执行、不重试；不是重新删除上述运行副本。API comments响应实际忽略分页并返回全量，先前按len翻页造成重复输出；已停止该会话，并以no-cache/X-Total-Count核68条评论全读、开放Issue四页读完，不改API工具或把重复页计成新证据。正式清理仍BLOCKED，当前票面/评论回读另执行，不据未执行的组合命令声称通过。
