@@ -1,0 +1,155 @@
+using System;
+using System.Globalization;
+using System.IO;
+using EtgMultiplayer;
+using HarmonyLib;
+using UnityEngine;
+
+public sealed partial class RealPlayProbe
+{
+    private struct SourceGapPacket
+    {
+        public long ticks;
+        public int frame, records, stage;
+        public uint source, sequence;
+        public uint id0, id1, id2, id3, id4, id5, id6, id7;
+    }
+
+    private struct SourceGapSample
+    {
+        public long ticks;
+        public int frame, slot, mode;
+        public uint id, source;
+        public float arrival, display, gameDelta;
+    }
+
+    private SourceGapPacket[] sourceGapPackets;
+    private SourceGapSample[] sourceGapSamples;
+    private int sourceGapPacketCount, sourceGapSampleCount, sourceGapPacketDropped, sourceGapSampleDropped;
+    private int sourceGapFirstFrame, sourceGapLastFrame, sourceGapFrame;
+    private uint sourceGapMagic;
+    private byte sourceGapRevision;
+    private uint[] sourceGapIds;
+    private int[] sourceGapSeenFrames;
+    private Harmony sourceGapHooks;
+
+    private void BeginSourceGap(int firstFrame, int frames)
+    {
+        if (Environment.GetEnvironmentVariable("ETGM_SOURCE_GAP_TRACE") != "1") return;
+        sourceGapFirstFrame = firstFrame;
+        sourceGapLastFrame = firstFrame + frames - 1;
+        sourceGapPackets = new SourceGapPacket[frames * 4];
+        sourceGapSamples = new SourceGapSample[frames * 8];
+        sourceGapIds = new uint[8];
+        sourceGapSeenFrames = new int[8];
+        sourceGapMagic = (uint)AccessTools.Field(typeof(EtgMultiplayerPlugin), "Magic").GetRawConstantValue();
+        sourceGapRevision = (byte)AccessTools.Field(typeof(EtgMultiplayerPlugin), "ProtocolRevision").GetRawConstantValue();
+        sourceGapHooks = new Harmony("com.local.etg.realplay.sourcegap");
+        sourceGapHooks.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "BroadcastWorldPacket"),
+            postfix: new HarmonyMethod(typeof(RealPlayProbe), "SourceGapSent"));
+        sourceGapHooks.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "HandleProjectileSnapshot"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "SourceGapReceived"));
+        sourceGapHooks.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "SourceClockTraceRecord"),
+            prefix: new HarmonyMethod(typeof(RealPlayProbe), "SourceGapPlayback"));
+    }
+
+    public static void SourceGapSent(byte[] packet, bool __result)
+    {
+        RealPlayProbe probe = instance;
+        if (probe != null && probe.role == "A" && __result) probe.RecordSourceGapPacket(packet, 0);
+    }
+
+    public static void SourceGapReceived(byte[] packet)
+    {
+        RealPlayProbe probe = instance;
+        if (probe != null && probe.role == "B") probe.RecordSourceGapPacket(packet, 1);
+    }
+
+    private void RecordSourceGapPacket(byte[] packet, int stage)
+    {
+        int frame = Time.frameCount;
+        if (sourceGapPackets == null || frame < sourceGapFirstFrame || frame > sourceGapLastFrame) return;
+        if (packet == null || packet.Length < 16 || BitConverter.ToUInt32(packet, 0) != sourceGapMagic
+            || packet[4] != 0x30 || packet[5] != sourceGapRevision || packet[7] != 0
+            || packet[6] == 0 || packet[6] > 23 || packet.Length != 16 + packet[6] * 48) return;
+        if (sourceGapPacketCount == sourceGapPackets.Length) { sourceGapPacketDropped++; return; }
+        sourceGapPackets[sourceGapPacketCount++] = new SourceGapPacket {
+            ticks = System.Diagnostics.Stopwatch.GetTimestamp(), frame = frame, stage = stage,
+            records = packet[6], source = BitConverter.ToUInt32(packet, 12), sequence = BitConverter.ToUInt32(packet, 8),
+            id0 = BitConverter.ToUInt32(packet, 16),
+            id1 = packet[6] > 1 ? BitConverter.ToUInt32(packet, 64) : 0,
+            id2 = packet[6] > 2 ? BitConverter.ToUInt32(packet, 112) : 0,
+            id3 = packet[6] > 3 ? BitConverter.ToUInt32(packet, 160) : 0,
+            id4 = packet[6] > 4 ? BitConverter.ToUInt32(packet, 208) : 0,
+            id5 = packet[6] > 5 ? BitConverter.ToUInt32(packet, 256) : 0,
+            id6 = packet[6] > 6 ? BitConverter.ToUInt32(packet, 304) : 0,
+            id7 = packet[6] > 7 ? BitConverter.ToUInt32(packet, 352) : 0
+        };
+    }
+
+    public static void SourceGapPlayback(byte channel, uint id, uint sourceMillis, float receivedAt,
+        float displayTime, byte mode)
+    {
+        RealPlayProbe probe = instance;
+        if (probe == null || probe.role != "B" || channel != 0 || probe.sourceGapSamples == null) return;
+        int frame = Time.frameCount;
+        if (frame < probe.sourceGapFirstFrame || frame > probe.sourceGapLastFrame) return;
+        if (probe.sourceGapFrame != frame)
+        {
+            for (int slot = 0; slot < probe.sourceGapIds.Length; slot++)
+                if (probe.sourceGapSeenFrames[slot] < frame - 1) probe.sourceGapIds[slot] = 0;
+            probe.sourceGapFrame = frame;
+        }
+        int selected = Array.IndexOf(probe.sourceGapIds, id);
+        if (selected < 0)
+        {
+            selected = Array.IndexOf(probe.sourceGapIds, 0u);
+            if (selected < 0) return;
+            probe.sourceGapIds[selected] = id;
+        }
+        if (probe.sourceGapSeenFrames[selected] == frame) return;
+        probe.sourceGapSeenFrames[selected] = frame;
+        if (probe.sourceGapSampleCount == probe.sourceGapSamples.Length) { probe.sourceGapSampleDropped++; return; }
+        probe.sourceGapSamples[probe.sourceGapSampleCount++] = new SourceGapSample {
+            ticks = System.Diagnostics.Stopwatch.GetTimestamp(), frame = frame, slot = selected,
+            id = id, source = sourceMillis, arrival = receivedAt, display = displayTime, mode = mode,
+            gameDelta = BraveTime.DeltaTime
+        };
+    }
+
+    private void CloseSourceGap()
+    {
+        if (sourceGapHooks == null) return;
+        sourceGapHooks.UnpatchSelf();
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "source-gap-packets.tsv")))
+        {
+            writer.WriteLine("ticks\tframe\tstage\tsourceMillis\tsequence\trecords\tid0\tid1\tid2\tid3\tid4\tid5\tid6\tid7");
+            for (int index = 0; index < sourceGapPacketCount; index++)
+            {
+                SourceGapPacket sample = sourceGapPackets[index];
+                writer.WriteLine(sample.ticks + "\t" + sample.frame + "\t" + sample.stage + "\t" + sample.source
+                    + "\t" + sample.sequence + "\t" + sample.records + "\t" + sample.id0 + "\t" + sample.id1
+                    + "\t" + sample.id2 + "\t" + sample.id3 + "\t" + sample.id4 + "\t" + sample.id5
+                    + "\t" + sample.id6 + "\t" + sample.id7);
+            }
+        }
+        using (StreamWriter writer = new StreamWriter(Path.Combine(output, "source-gap-playback.tsv")))
+        {
+            writer.WriteLine("ticks\tframe\tslot\tid\tsourceMillis\treceivedAt\tdisplayTime\tmode\tgameDelta");
+            for (int index = 0; index < sourceGapSampleCount; index++)
+            {
+                SourceGapSample sample = sourceGapSamples[index];
+                writer.WriteLine(sample.ticks + "\t" + sample.frame + "\t" + sample.slot + "\t" + sample.id
+                    + "\t" + sample.source + "\t" + sample.arrival.ToString("R", CultureInfo.InvariantCulture)
+                    + "\t" + sample.display.ToString("R", CultureInfo.InvariantCulture) + "\t" + sample.mode
+                    + "\t" + sample.gameDelta.ToString("R", CultureInfo.InvariantCulture));
+            }
+        }
+        File.WriteAllText(Path.Combine(output, "source-gap-status.json"), "{\"status\":\"RECORDED\",\"clockFrequency\":"
+            + System.Diagnostics.Stopwatch.Frequency + ",\"firstFrame\":" + sourceGapFirstFrame + ",\"lastFrame\":" + sourceGapLastFrame
+            + ",\"packetRows\":" + sourceGapPacketCount + ",\"sampleRows\":" + sourceGapSampleCount
+            + ",\"packetDropped\":" + sourceGapPacketDropped + ",\"sampleDropped\":" + sourceGapSampleDropped
+            + ",\"scope\":\"0x30-only-dispatch-and-handler-not-SDK-or-validated-acceptance;first8-packet-members;max8-selected-replica-state-mode-not-pixels\"}");
+        sourceGapHooks = null;
+    }
+}

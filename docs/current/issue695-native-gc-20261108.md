@@ -483,3 +483,28 @@ load两端invalid0/Bossalive1/AI1:0，raw presence/living/inRoom恒1、gone/inac
 owned32000/36676与四GAME/CAPTURE均disposed/failures空。actual source及原native来源、owned productlogs、路径/终结/失败最小证据已保；核绝对run/祖先/树无重解析/no消费者/依赖后，仅新run执行复制清理CreateProcess前策略拒绝，未执行/未重试或换工具。独立raw核准失败/无pair/到层/终结，mode combat=false不当无正常战斗，空native不当全进程未GC。旧r80导航失败/r81短窗成功/r78重复长帧原样保留；不重启r84、不换seed继续碰运气或修无关导航。
 
 下一步转到已经能自然抵达的场景中，按现有逐实体源时刻/到达/表现钟判断复制体是否在**本地无长帧时**受源样本空档影响，或用当前有效长窗的主机/客机实际日志定位其它申请来源；不把r84未捕峰值替解释完成。主机GC→客机样本空档仍仅静态可达，需新的实际证据，禁止累计Frozen或两端GC次数相加当因果。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，产品与正式151未改，PR698开放。
+
+## 源样本空档量具与真实普通战斗窗（r85/r86/r87）
+
+自有`fab50df8`/main`2a1e923e`，Product155未改。tests新默认关ETGM_SOURCE_GAP_TRACE：只0x30非seal包，host BroadcastWorldPacket wrapper接受后与client HandleProjectileSnapshot入口保QPC/frame/source/sequence/count/first8成员，SourceClockTraceRecord入口最多8槽、每id每帧一条产品mode/arrival/display/gameDelta，预分配frames×4包/frames×8样本，窗后写盘。非SDK投递/record验收/像素停顿；满表整体缺证。8槽保上一帧ID，帧N全部换新时N+1可漏一帧，N+2才释放旧槽，不做全体或完整轨迹结论；独立初次误称N+1能全释放已撤回。
+
+分析用同机QPC、精确source/member/sequence的对应端点，HOLD episode要求连续同id/source且前后邻帧非HOLD，客机<=50ms/无GC/存活同房/游戏钟前进分别报告；source前进按uint32半周口径。任何hostGC overlap仅association不排network/queue/自然内容。9合成、26frame、22参数25静态/precompiled9通过，指定Probe PlanOnly/143源19refs/最终编译0错160既有警告、scratch DELETED；首次缺namespace真实编译失败，补using后另编。独立绑定与新life/gameDelta/exact anchors静态无阻断，不添产品防御或新GC策略。
+
+r86原登记首层Boss/30120长窗，owned24828/3156实际起；B129.04s在Castle_Whirlydoos walk超时，A close缺失，**FAIL**、sample0/0、source-gap/pair/load全不存在。A heartbeat7883/B close7218仅到房前帧表，四GAME/CAPTURE终结failures空；不重跑洗绿或用0行作0HOLD。实际r86源已独立保，不把后来gameDelta扩展源码冒充旧run输入。
+
+另先登记r87自然普通Combat首层3120剔120保3000，原seed892748981/Pilot/UDP/60fps/vSync0/native镜头/960×540/Product155，source-gap/nativeGC LateOnly/base buffer开，其余重臂及旧SOURCE_CLOCK_TRACE/DIAG关。保原生3血、不加血/给枪/免伤/回血/传送，不开火；不是Boss/151大堆窗口。owned14984/7960实际完整RECORDED，A2522..5641保2642..5641、B1944..5063保2064..5063，write5645/5066正常close/sampleflush3120，四owned终结failure空。
+
+|指标|A主机|B客机|
+|---|---:|---:|
+|mean/p50/p95/p99/max ms|16.588556/16.581/19.818/22.453/93.033|16.619654/16.591/17.971/27.652/86.722|
+|>50/>100、GC各代增量|1/0、1/1/1|1/0、1/1/1|
+|观测秒|49.765667|49.858961|
+|capacity B恒定|448090112|431345664|
+|source-gap包行/丢行|765/0|765/0|
+|playback sample行/丢行|0/0|5185/0|
+
+实际房Castle_Easy_Bulletman_Dance_002，tracked初始3/3、AI3:0、state峰5/5，非零2583/2571。A原生死亡从frame4554起，保留3000内1088 invalid、health3→0；B活着3→1.5、invalid0。**整窗UNCOVERED(combat-load-or-life)**，不能报完整负载PASS或稳定不可复现。native全Late residual各3000算术闭合，A collector71.4505/B68.9037ms、各一次；不是独立STW或allocated。
+
+source hook真实执行：B保留样本5032行、71个累计id，mode0=5024、mode1=8、HOLD=0。仅8条外推是末端id90/91各4帧，没有完整HOLD episode，不当客机样本从未冻结或151投诉否证。主机GC原QPC704165701035..704166415540，两侧同成员45/46/47 source70807→70889、sequence325→326，dispatch gap82.0457ms；GC前包在704165698834、后包704166519291。此一次GC没有达到120ms外推上限的HOLD证据，亦未量可见像素。两端全包distinct-source751，最大header gap约1525ms但可能因无活弹/新实体间断，不拿全体包空档代同实体HOLD。
+
+本轮只证采样可用与有限无HOLD，客机独有主因仍UNCOVERED；不能据普通轻负载短窗改播放上限、缓存或同步频率。下一步在可持续真实负载下取更长同合同，或按已测共有GC与客机更高p99另查受控内容差异，不把零HOLD工具结果代整个Goal。r86/r87已核绝对路径/祖先/树无重解析/owned终结/no消费者，actual sources/产品logs/frame/native/source-gap/load/边界/所见图保最小证据；各新run执行复制清理CreateProcess前策略拒绝，未执行、不重试/换工具，旧拒绝目标不碰。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR698开放无部署。

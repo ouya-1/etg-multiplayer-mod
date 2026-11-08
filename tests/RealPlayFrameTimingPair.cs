@@ -396,6 +396,7 @@ public sealed partial class RealPlayProbe
         File.WriteAllText(Path.Combine(output, "frame-timing-pair-start.json"), JsonUtility.ToJson(ReadFrameTimingPairState(), true));
         File.WriteAllText(Path.Combine(output, "frame-timing-pair.json"), JsonUtility.ToJson(recording, true));
         passiveRecorderReady = true;
+        BeginSourceGap(recording.firstFrame, frames);
         RealPlayNativeGc.Begin();
         while (Time.frameCount <= recording.lastFrame)
         {
@@ -422,6 +423,7 @@ public sealed partial class RealPlayProbe
         recording.status = "RECORDED";
         File.WriteAllText(Path.Combine(output, "frame-timing-pair.json"), JsonUtility.ToJson(recording, true));
         FlushFrameTimingBuffer();
+        CloseSourceGap();
         if (pairCombat)
         {
             using (StreamWriter writer = new StreamWriter(Path.Combine(output, "pair-combat-load.tsv")))

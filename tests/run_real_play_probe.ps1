@@ -1233,6 +1233,7 @@ try {
         'RealPlayNativeGc.cs',
         'RealPlayPassiveClient.cs',
         'RealPlayFrameTimingPair.cs',
+        'RealPlaySourceGap.cs',
         'RealPlayHitTrace.cs',
         'RealPlayStallProbe.cs','RealPlayGunVisibilityProbe.cs','RealPlayBirthGroupFault.cs','RealPlayProjectileApproach.cs',
         'RealPlayStutterCapture.cs',
@@ -1324,6 +1325,7 @@ try {
         (Join-Path $inputs 'RealPlayNativeGc.cs') `
         (Join-Path $inputs 'RealPlayPassiveClient.cs') `
         (Join-Path $inputs 'RealPlayFrameTimingPair.cs') `
+        (Join-Path $inputs 'RealPlaySourceGap.cs') `
         (Join-Path $inputs 'RealPlayHitTrace.cs') `
         (Join-Path $inputs 'RealPlayProjectileApproach.cs') `
         (Join-Path $inputs 'RealPlayPlayerShotModelTrace.cs') `
@@ -2156,6 +2158,7 @@ try {
                 pairFrameBufferedRequested=($env:ETGM_PAIR_FRAME_BUFFERED -eq '1');
                 nativeGcTraceRequested=($env:ETGM_NATIVE_GC_TRACE -eq '1'); nativeGcHelperPath=$env:ETGM_NATIVE_GC_HELPER;
                 nativeGcLateOnlyRequested=($env:ETGM_NATIVE_GC_LATE_ONLY -eq '1');
+                sourceGapTraceRequested=($env:ETGM_SOURCE_GAP_TRACE -eq '1');
                 nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
                 nativeMethodNetRequested=($env:ETGM_NATIVE_METHOD_NET -eq '1');
                 nativePacketNetRequested=($env:ETGM_NATIVE_PACKET_NET -eq '1');
