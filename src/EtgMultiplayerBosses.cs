@@ -1877,6 +1877,17 @@ namespace EtgMultiplayer
         // 以及三个 bossController 的 IsActive —— 后者是原生真正决定画不画血条的量。
         private long bossBarUpdates, bossBarRegisters, bossBarDeregisters, bossBarClears;
         private long bossBarNoFlag, bossBarNoHealth;
+        // #621：逐帧占比。`bossBarFramesWant` = 该有血条的帧（收到过带 bit1 的 boss 帧），
+        // `bossBarFramesLit` = 那一刻原生 bossController 真的亮着的帧。
+        // 只看「曾经 active=1」会把闪一下就灭也算通过，这两个数才回答「是否持续可见」。
+        private long bossBarFramesWant, bossBarFramesLit;
+        private void BossBarCountFrames(int visibleCount)
+        {
+            GameUIRoot ui = GameUIRoot.Instance;
+            if (ui == null) return;
+            if (visibleCount > 0) { bossBarFramesWant++; if (ui.bossController.IsActive) bossBarFramesLit++; }
+            else if (ui.bossController.IsActive) bossBarFramesLit++;
+        }
         private float bossBarHostDiagAt = -99f;
         private string bossBarDiagLast = "";
         private void LogBossBarDiag(string why, int visibleCount)
@@ -1889,7 +1900,8 @@ namespace EtgMultiplayer
                 + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
                 + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth
                 + " hp=" + BossBarDiagHealth()
-                + " ctrl=" + BossBarDiagController(ui == null ? null : ui.bossController);
+                + " ctrl=" + BossBarDiagController(ui == null ? null : ui.bossController)
+                + " lit=" + bossBarFramesLit + "/" + bossBarFramesWant;
             if (now == bossBarDiagLast) return;
             bossBarDiagLast = now;
             LogBoth("BOSS-BAR " + now);
@@ -1954,6 +1966,10 @@ namespace EtgMultiplayer
         {
             if (GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
             bossBarUpdates++;
+            // #621：`BOSS-BAR` 只在值变化时打印，所以它只能回答「曾经点亮」，
+            // 回答不了「亮着的时间占多少」。这两个计数逐帧累加、放在所有提前返回之前，
+            // 直接给出「血条亮着」与「该有血条」两类帧数。
+            BossBarCountFrames(visible.Count);
             bool removalsOnly = room == bossBarRoom;
             foreach (HealthHaver health in visible)
             {
