@@ -5807,17 +5807,27 @@ namespace EtgMultiplayer
                 if (ghostShips.Contains(key))
                 {
                     // #619：原先写死播 `idle_e`，所以客机上队友的小飞机**永远不开火**。
-                    // 原版的开火表现就是一组 `fire_*` clip，由
+                    // 原版的开火表现就是 `fire_<octant>` 这组 clip，由
                     // `PlayerSpaceshipController.GetBaseAnimationName()`
                     // （`decompiled/PlayerSpaceshipController.cs:164-195`）按
-                    // `m_isFiring` 在 `idle_<octant>` / `fire_<octant>` 之间切换；
-                    // ghost 没有这个组件，得自己在收到主机的开火样本时切过去。
-                    // 开火信号用协议里已有的 `FlagFireCaptured`
-                    // （`src/EtgMultiplayerWeapons.cs:2935`，与武器表现同一个位）。
-                    bool firing = (p.remoteOperationFlags & FlagFireCaptured) != 0;
-                    tk2dSpriteAnimationClip want = anim.GetClipByName(firing ? "fire_e" : "idle_e");
-                    if (want == null) want = anim.GetClipByName("idle_e");
+                    // `m_isFiring` 在 `idle_<octant>` / `fire_<octant>` 之间切换。
+                    // ghost 没有这个组件，但**两端的飞船库是同一个**
+                    // （`Pilot_Ship_Animation`，shared_auto_002 的 8280630779479504734），
+                    // 所以主机发来的 clip 索引在客机这边指的是同一条 clip——
+                    // 直接按索引播放即可，不需要额外的开火位。
+                    // （先用 `FlagFireCaptured` 试过：飞船走的是
+                    // `bulletBank.CreateProjectileFromBank`，不经武器 muzzle pool，
+                    // 那个位在飞船形态下不会置起。）
+                    tk2dSpriteAnimationClip[] shipClips = anim.Library != null ? anim.Library.clips : null;
+                    tk2dSpriteAnimationClip want = null;
+                    if (shipClips != null && p.presClip < shipClips.Length) want = shipClips[p.presClip];
+                    if (want == null && shipClips != null && shipClips.Length > 0)
+                    {
+                        want = anim.GetClipByName("idle_e");
+                        if (want == null) want = shipClips[0];
+                    }
                     if (want != null && anim.CurrentClip != want) anim.Play(want);
+                    bool firing = want != null && want.name != null && want.name.StartsWith("fire");
                     tk2dBaseSprite shipSpr = anim.GetComponent<tk2dBaseSprite>();
                     if (shipSpr != null)
                     {
