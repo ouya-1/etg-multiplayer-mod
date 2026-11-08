@@ -132,6 +132,89 @@ B  evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all
 `BossFixtureObserverFinalized++`（Pilot 等驱动都有）。这不影响 `fourLines`：
 后者由共享 `BossFixtureChecks` 独立计算。已在 `271206af` 补上，待 w24 验证。
 
+### w24 复现 + status 字段生效
+
+第二次完整窗口四条再次全过，且 A 端 `status` 不再是默认值：
+
+```
+A  fourLines {room: True, gather: True, introCardBar: True, kill: True, all: True}
+   status INCOMPLETE(bullet-past-native-observation)     ← 驱动自己写的
+B  fourLines {room: True, gather: True, introCardBar: True, kill: True, all: True}
+A  done role=A problem=- elapsed=638.5
+B  BULLET-VERDICT gunonDeathFrames=784
+```
+
+判据未转正的原因是 `settlement=0`，而**产品日志明确显示结算发生过**：
+`Normal victory entered custom multiplayer settlement`、`settlement visible ... frame=23703`。
+见下面「结算判据的时序」。
+
+## 本轮又修的两处判据
+
+### 死亡剪辑名是 `die` 不是 `death`（`de3f9275`）
+
+w24 的 `gunonClips` 里出现了 `die`，而计数器判的是 `Contains("death")`，
+所以 `gunonDeath` 仍是 0。Gunon 的死亡剪辑就叫 `die`
+（同一个坑在 Convict 上踩过）。改成整词匹配 `die`/`death`，
+不用 `Contains("die")`——那会误命中 `idle`。
+
+### 结算判据的时序（`252ce46e`）
+
+w23 读到 `settlement=1`、w24 读到 0，但两次窗口的产品日志都有
+`Normal victory entered custom multiplayer settlement`
+（w23 `settlement visible frame=25931`、w24 `frame=23703`）。
+`victorySettlementRequested` / `settlementPending` 是**瞬时请求标志**，
+会在 observer 采样间隔之间翻转又落下。
+
+改读产品的持久状态 `settlementVisible`
+（`src/EtgMultiplayerLifecycle.cs:414/454/1362` 三处置真），瞬时标志保留作补充。
+Robot Past 驱动（`RealPlayBossPresentationRobotPast.cs:421`）已经在这么读。
+
+## w25：A 端 status 转正，双端四条第三次全过
+
+```
+A  status NATIVE_OBSERVED_REVIEW_REQUIRED
+   BULLET-VERDICT gunonDeathFrames=1040 freeze=1 credits=1 settlement=1 timeScaleRestored=1
+   gunonClips 含 die 与 death_win
+B  fourLines 全过
+runner status=FAIL failure=RUNTIME_EXCEPTION B
+```
+
+两处修复都生效：`die` 被计入（`gunonDeathFrames=1040`），`settlementVisible`
+让判据读到结算（`settlement=1`），A 端 `status` 从默认值变成
+`NATIVE_OBSERVED_REVIEW_REQUIRED`。
+
+窗口仍判 FAIL 的唯一原因是客机那 1 次 NRE。
+
+## 客机加载期 Warp 的 NRE（`47bab510` 已修）
+
+四个窗口的次数：w21 = 1、w23 = 1、w24 = 0、w25 = 1。**三次/四窗**，
+且每次都让 runner 判 `RUNTIME_EXCEPTION B` —— 这不是「几乎不会发生的边界」，
+是每次窗口约 75% 概率挡住验收。
+
+结构原因（`decompiled/`）：
+
+| 方法 | 对 `PhysicsEngine.Instance` 的处理 |
+| --- | --- |
+| `Initialize()` `:599-626` | `if (PhysicsEngine.Instance != null)` |
+| `ForceRegenerate()` `:553-568` | 无条件 `PhysicsEngine.Instance.Register(this)` |
+| `Reinitialize()` `:627-643` | 无条件 `PhysicsEngine.Instance.Register(this)` |
+
+世界未就绪（客机正在 `Unloading ... Assets` 重建玩家）时 `m_instance` 为空，
+`Reinitialize()` 抛 NRE，整条接收栈被中断。
+
+产品侧修法：`ApplyPastSceneFrame` 的 `Warp` 分支加 `GameManager.Instance.IsLoadingLevel`
+门。这与同文件 `TickPastScene:543` 对整条 tick 的处理一致。
+
+**丢帧而不是排队**：Warp 帧记录的是主机玩家当时的位置，客机此时正在加载自己的
+Past 场景、玩家由场景自己的 `Start` 放置；事后补一个旧坐标会把人拽回错误的地方。
+
+`FloorBreak` 不加门：它只改 `Dungeon.data[...].fallingPrevented`，加载期执行安全。
+
+离线回归：`PastSceneWireTests PASS 260`、`PastSceneVisualTests PASS 30`，
+`build_and_run.ps1 -BuildOnly` → `BUILD-OK NOT-DEPLOYED`。
+
+w26 正在验证这个修复。
+
 ### 客机 observer 启动时 boss 已退役（观察项，不影响 fourLines）
 
 客机 `BULLET-OBSERVE agunim=- gunon=-`：`ObserveBulletPresentation` 在
