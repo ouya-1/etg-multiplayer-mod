@@ -75,8 +75,26 @@ if (... && !(this is PlayerSpaceshipController))     // ← 飞船**跳过**换 
 | `_FlatColor` | (0,0,0,0) |
 
 `atlas0_pmap` 的颜色统计（Python/PIL，57 种颜色）：
-R 通道在 223–253 之间变化、**G/B 恒为 0**、A 为 0/255。
+R 通道在 222–255 之间变化、**G/B 恒为 0**、A 为 0/255。
 → 它是**调色板索引图**，不是「红色遮罩」。R 值就是查 `_PaletteTex` 的行号。
+
+复现命令（只读，不改资源）：
+
+```python
+import UnityPy
+env = UnityPy.load(r".../EtG_Data/StreamingAssets/Assets/shared_auto_002")
+objs = {r.path_id: r for r in env.objects}
+tt = objs[-7628048693425458847].read_typetree()   # Pilot_Ship_Collection
+for i in (13, 81):
+    d = tt["spriteDefinitions"][i]
+    print(d["name"], d["uvs"])                     # 13=idle, 81=fire001
+mat = objs[5403324177885876131].read()            # "lit cutout perp"
+# _MainTex=690264421488318765(atlas0_pmap) / _PaletteTex=6162937126284121971(atlas0_palette)
+```
+
+按 `uvs` 把 `_MainTex` 的对应区域裁出来，得到的是红色圆点——
+那只是**索引的形状**，不是最终外观。
+
 
 帧 UV（`spriteDefinitions`）：
 
