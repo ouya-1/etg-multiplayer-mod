@@ -1547,9 +1547,26 @@ public sealed partial class RealPlayProbe
         float killStarted = Time.realtimeSinceStartup;
         bool aimLogged = false;
         float nextCombatLog = killStarted;
+        // #622：`BossFinalBullet_Agunim` 是 `OnlyAllowSpecialBossDamage=1` + `maximumHealth=3`，
+        // 而全库唯一带 `SpecialBossDamage(0x80)` 的弹丸是它自己发的
+        // （`tools/inspect_special_boss_damage.py` 直读 11 个 bundle 的结果）。
+        // 原版打法是**反射它的弹丸打回去** —— 走原版自己的
+        // `PassiveReflectItem.ReflectBulletsInRange`（`decompiled/Gun.cs:1661` 就是这么用的），
+        // 它保留 `damageTypes`，命中时 `ApplyDamage` 原样传下去（`Projectile.cs:2427/:2494`）。
+        // 这不是伪造伤害：反弹是原版机制，夹具只是触发它一次。
+        bool bossNeedsReflect = boss != null && boss.healthHaver != null
+            && boss.healthHaver.OnlyAllowSpecialBossDamage;
+        int reflectAttempts = 0, reflectHits = 0;
+        if (bossNeedsReflect) BossFixtureLogBoth("combat boss needs reflected bullets: " + boss.name);
         while (BossFixtureHasLivingTarget() && (!BossPresentationFixtureObservationMode || Time.realtimeSinceStartup < BossFixtureObserveUntil))
         {
             if (boss != null && boss.healthHaver != null && !boss.healthHaver.IsAlive) BossFixtureRecordKill(boss);
+            if (bossNeedsReflect && boss != null && boss.healthHaver != null && boss.healthHaver.IsAlive)
+            {
+                reflectAttempts++;
+                reflectHits += PassiveReflectItem.ReflectBulletsInRange(
+                    player.CenterPosition, 12f, true, player, 10f);
+            }
             if (Time.realtimeSinceStartup - killStarted > BossFixtureKillBudgetSeconds)
             {
                 CombatTrigger(false);
@@ -1654,6 +1671,7 @@ public sealed partial class RealPlayProbe
                     + " minHp=" + (health == null ? "none" : health.minimumHealth.ToString("0.0", CultureInfo.InvariantCulture))
                     + " prevent=" + (health != null && health.PreventAllDamage ? 1 : 0)
                     + " specialOnly=" + (health != null && health.OnlyAllowSpecialBossDamage ? 1 : 0)
+                    + " reflectTry=" + reflectAttempts + " reflectHits=" + reflectHits
                     + " state=" + current.State + " gone=" + (current.IsGone ? 1 : 0)
                     + " shots=" + combatShots + " hits=" + combatHits
                     + BossFixtureProjectileSample(player)
