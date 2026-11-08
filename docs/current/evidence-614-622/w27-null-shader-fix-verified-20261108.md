@@ -1,0 +1,60 @@
+# w27：null-shader 修复在真实窗口生效，并拿到了缺失的 shader 名
+
+## 决定性读数（候选 `9adf3678`，基线同 HEAD）
+
+跑过 w25 崩溃点（`rx=130,628`）之后：
+
+```
+rx=133,066  views=18  ← 与 w25 崩溃时同条件
+rx=138,832  views=27
+```
+
+| 指标 | w25 | w26 | **w27** |
+|---|---|---|---|
+| `GameObject.set_layer` NRE | 89,177 | 0 | **0** |
+| `Material..ctor` NRE | 5 | 5 | **0** |
+| `PastSceneCapture.ApplyMaterial` NRE | 37,495 | 13,273 | **0** |
+| 总 `NullReferenceException` | 37,503 | 13,278 | **3** |
+
+## 缺失的 shader 名
+
+`PAST-SHADER-MISSING` 在 `10:42:47.461` 打出（正是 `views=18` 那次重建）：
+
+```
+PAST-SHADER-MISSING count=3
+names=Standard | tk2d/LitCutoutVertexColor | Particles/Alpha Blended Premultiply
+```
+
+**三个都是通用 shader，不是特殊资源**：
+
+- `Standard` —— Unity 内置
+- `tk2d/LitCutoutVertexColor` —— tk2d 常用变体
+- `Particles/Alpha Blended Premultiply` —— Unity 内置粒子
+
+`Shader.Find(name)` 只能找到**已被加载**的 shader（`decompiled/ShaderCache.cs:13-21`
+直接调 `Shader.Find`，不做别的回退）。这三个在客机当前场景里没有被任何材质引用，
+于是取不到。
+
+这解释了为什么 w25/w26 会崩、而 w27 在同一位置只是跳过：**主机与客机的
+shader 加载集合不同**，而产品把「主机能拿到的 shader 名」直接当成了客机也能拿到。
+
+## 修复的实际效果
+
+- **不再崩**：两处 NRE 都归零，总异常从 37,503 降到 3（那 3 条是 `ApplyPastSceneCredits`，
+  另一条独立路径，见下）。
+- **代价**：这 3 个 shader 对应的材质槽位被跳过 —— 那些 view 在客机上**没有材质**。
+  它们能不能看见、看起来什么样，**本次没有像素读数**。
+
+## 这留下一个真实缺口（未修）
+
+跳过空槽只是止血。客机仍然渲染不出那 3 类材质的东西。
+更正确的做法是让客机在取不到 shader 时**回退到已加载的等价 shader**
+（例如从当前场景已有材质里找一个同类），而不是留空槽。
+
+但那需要先知道这 3 个 view 在画面上对应什么，**本轮没有这个读数**，所以不动。
+
+## 仍未解决
+
+- 那 3 条 `ApplyPastSceneCredits` NRE（`EtgMultiplayerPastScene.cs:1137` 直接解引用
+  `GameUIRoot.Instance`，它可能为 null）。credits 是结局页，不在本轮优先范围。
+- w27 尚未跑到窗口结束，death/胜利页的客机呈现没有读数。

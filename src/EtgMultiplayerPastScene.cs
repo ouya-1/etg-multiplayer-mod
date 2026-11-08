@@ -1134,6 +1134,9 @@ namespace EtgMultiplayer
 
         private void ApplyPastSceneCredits(PastSceneWire.Frame frame)
         {
+            // 客机在 credits 帧到达时 UI 根可能还没建好（w27 实测 3 次 NRE，
+            // 栈顶就是这一行）。credits 面板本来就要等它存在才有意义，先等一下即可。
+            if (GameUIRoot.Instance == null || GameUIRoot.Instance.Manager == null) return;
             Transform manager = GameUIRoot.Instance.Manager.transform;
             Transform panelTransform = manager.Find("CreditsPanel");
             if (panelTransform == null) return;
