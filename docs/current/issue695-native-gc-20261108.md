@@ -1166,3 +1166,5 @@ r152 没有固定窗收据、`tick-spans.tsv`、component/native 固定窗表；
 **OBSERVED(real-play-windows)**：151客机真实游玩中确实持续出现 >100ms 帧，第6层有15条162.6–182.9ms、capacity 557.2MiB、GC阳性样本。**UNCOVERED(fixed-window-reproduction)**：没有同场景、同帧率、各自连续3120剔120取3000的A/B固定窗；“稳定复现”和“不可复现”都还不能下。**UNCOVERED(client-specific-cause)**：槽位、堆规模、日志I/O、网络输入、帧率与引擎残差均不足以排他解释这些暂停。**UNREPRODUCED(heap-dominance)**：当前Top20不支持简单堆规模主导，不足以支持“先补heap锚点再补M2”或“改堆策略”。
 
 下一步仍应先取得真正空闲窗口，在登记合同下跑r151固定窗；若导航再次失败，保留失败而不放宽roll/门/PIT/伤害。真实151日志结果只写入轻量结果与现状，不改产品、保存/线程/缓存/GC策略或可见内容。
+
+收尾清理只拟删本轮新TEMP分析JSON；命令在 `CreateProcess` 前被策略拒绝，内部检查与删除均未执行，记 `BLOCKED(cleanup-policy)`，不重试、不换工具或搬移。仓库工作树保持干净，提交范围仅为上述文档、轻量结果与分析/测试源。
