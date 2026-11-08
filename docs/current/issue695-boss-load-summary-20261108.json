@@ -1,0 +1,49 @@
+{
+  "sourceBaseline": "f938594a",
+  "protocol": 155,
+  "productChanged": false,
+  "productAcceptance": false,
+  "secondFloorAttempt": {
+    "directory": "build/issue695-secondfloor-load-20261108-r117-84ae775d",
+    "status": "FAIL",
+    "ownedPids": [38916, 35860],
+    "seed": 892748982,
+    "requestedFrames": 12120,
+    "targetFloor": 2,
+    "failure": "A natural walk Gungeon_AG&D_Room_020 timed out; B capture profile close receipt absent",
+    "fixedWindowStarted": false,
+    "pairSampleRows": [0, 0],
+    "pairReceiptExists": [false, false],
+    "sourceGapReceiptExists": [false, false],
+    "loadTableExists": [false, false],
+    "ownedProcessesDisposed": true,
+    "ownedFinalizationFailures": [],
+    "normalPriorFloorBossAndElevatorObserved": true,
+    "cleanup": "BLOCKED(cleanup-policy-before-CreateProcess)",
+    "limits": [
+      "Route timing and empty GC tables before Begin are not a target-floor frame or allocation baseline",
+      "This failure is preserved; no restart, teleport, forced door or navigation fix makes it pass",
+      "The original target-frame and second-floor load remain uncovered"
+    ]
+  },
+  "firstFloorWindow": {
+    "directory": "build/issue695-firstboss-load-20261108-r118-84ae775d",
+    "status": "UNCOVERED(native-window-not-run)",
+    "preregistered": true,
+    "launched": false,
+    "seed": 892748982,
+    "targetFloor": 1,
+    "recordedFrames": 12120,
+    "warmupFrames": 120,
+    "retainedFrames": 12000,
+    "frequencyWindows": 4,
+    "frameRate": 60,
+    "blockingProcessIdsObserved": [19460, 27376],
+    "liveHandleWaitObservationsSeconds": [240, 180],
+    "bothProcessesStillLiveAtLastObservation": true,
+    "limits": [
+      "First-floor Boss is a different observation contract, not a product improvement or a repair of r117",
+      "No pixel, sustained load or native performance measurement exists before launch"
+    ]
+  }
+}

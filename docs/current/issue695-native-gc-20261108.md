@@ -801,3 +801,15 @@ r116 inventory无drop/restart且sentinel1，A1176564对象/4009类、154669706B�
 独立raw有限核counter/sidecar/window/terminal无反例，分位未独立复算；只读核r116绝对路径/祖先/树无reparse、marker/noConsumer、owned终结后，唯一新r116执行复制检查删除组合命令CreateProcess前拒绝，内部检查/删除未执行，**BLOCKED(cleanup-policy)**；不重试换工具/移走，原拒绝目标不碰。active r95Product/r112native/r115Probe-bundle保继续输入，运行复制未清理。
 
 #695/#713本轮4/4、3/3（+0）票面回读成立，评论14917/14918≤300字只报诊断及缺口。仅新r115离线目录四份已用API正文/评论请求JSON的检查删除组合命令也CreateProcess前拒绝，内部检查/删除未执行，BLOCKED且不重试换工具；不含凭据、已用并回读但未清理，登记输入保本轮依据，旧拒绝目标不碰。11heap/16ABI/41GC/27frame分析测试最终均通过，静态/原表复算/实机分账，不替整体性能目标完成。
+
+### r117持续第二层Boss入口失败；r118独立首层窗登记
+
+本轮起点`f938594a`/main`2a1e923e`，原r95Product155/r115Probe/r112native保持不变。结束同一静态根路线，转持续Boss负载；评论14922登记r117第二层Boss/seed892748982/Pilot/UDP/native960×540/60fps/vSync0、12120剔12012000四独立块，buffer/nativeLateOnly/sourcegap-position开、CPU/heap/方法等重臂关。原生空闲/现役mutex1ms首次启动ownedA38916/B35860，正常首层BulletKing清房和原生电梯到第二层成立，但A319.65s在`Gungeon_AG&D_Room_020`自然走房超时，**FAIL**；B被本run终结时capture-profile close缺证，四GAME/CAPTURE disposed/failures空不覆盖本次失败。没有固定窗receipt/load/sourcegap，sample/flush各0；A普通frame18519正常close/B17962 heartbeat，不作目标Boss性能数字，A native空表因为Begin未发生不是零GC，B原生表缺失。原r117不重启/洗绿，不修无关导航，不传送/强开门。
+
+六实际managed/runner+native源和productlogs另保、失败/路线/terminal最小证据留；只读绝对路径/祖先/树无reparse、marker/owned终结/noConsumer核准。唯一新r117运行复制清理组合命令CreateProcess前拒绝，内部检查/删除未执行，BLOCKED且不重试换工具/移走，旧拒绝对象不碰。
+
+独立静态最初把prior-floor `CombatTick`自动开火误迁到目标固定窗，已根据原源码撤回：`ReleaseCombatInput()`在到房后设置combatActive=false并清fire状态，fixed loop只有移动/翻滚，无CombatTick或CombatTrigger(true)。因此目标固定窗不开火的口径保留，不据误报改产品/夹具。initialActors只是准备时product enemyStates快照，BossPresence非完整阶段/像素攻击密度，B nativeAI0是预期，不当无负载。
+
+评论14923另登记r118唯一`build/issue695-firstboss-load-20261108-r118-84ae775d`：首层Boss/seed892748982、原12000独立口径/原产品与观察器，实际Boss按结果不筛；这是不同观测工况、不是产品改善或r117通过。先等他票11080/31240同confirmed-live handles自然结束后，即时再次扫描发现新19460/27376，runner尚未调用、run目录不存在，非原生失败/重启。继续同handles240s、再次确认live后180s，两轮观察均仍活；未把timeout当终结，不读其日志或控制窗口/抢锁。没有新增测试/编译或产品修改，原合法r95/r115/r112与已登记r118保继续输入。完整持续代表负载/客机独有原因未验，#695有限4/4/#7133/3本轮+0、PRopen/正式151未部署、整体Goal仍active；未用WINDOW、N/T不适用。
+
+票面4/4和3/3（本轮+0）已回读，评论14931/14932只报真实失败/等待/下一步。仅新r118离线目录四份已用API请求JSON检查删除组合命令CreateProcess前拒绝，内部检查/删除未执行，BLOCKED且不重试换工具/移走；输入无凭据、已用未清理，登记依据和active候选保继续，旧拒绝目标不碰。本轮只读/运行证据无新源码或测试通过主张。
