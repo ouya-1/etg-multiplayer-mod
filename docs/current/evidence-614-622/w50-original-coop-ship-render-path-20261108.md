@@ -215,4 +215,24 @@ SHIP-ANIM ... frame=1 ... matId=-119188 pal=-        main=atlas0_pmap vis=1
 
 提交 `438172c6`。**尚未跑原生验证**。
 
+## w52：每帧重写**没有**修好
+
+w52 用 `438172c6` 的 DLL 跑同一窗口，读数仍是：
+
+```
+SHIP-ANIM ... frame=0 ... matId=-119038 pal=atlas0_palette main=atlas0_pmap vis=0
+SHIP-ANIM ... frame=1 ... matId=-119038 pal=-            main=atlas0_pmap vis=1
+```
+
+也就是说「每帧重写」这条路**无效**。最可能的解释：
+`MakeGhost` 里 `shipMat.GetTexture("_PaletteTex")` 抓到的本身就是 null
+（那时材质已被冲掉），`ship != null ? ship.PaletteTex` 又因为 `ship` 是
+**prefab 上的组件**（`prefab.GetComponent<PlayerSpaceshipController>()`）
+——prefab 的该字段读得到，但存进去后每帧 `SetTexture` 仍不见效。
+
+下一窗（w53）加 `SHIP-PAL` 日志直接打印
+`fromMat / fromPrefab / stored / prop`，先确定存进去的是什么，
+再决定修法。**不再基于推测改代码**。
+
+
 

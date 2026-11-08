@@ -5658,6 +5658,12 @@ namespace EtgMultiplayer
                             ? shipMat.GetTexture("_PaletteTex") : null;
                         if (shipPal == null && ship != null) shipPal = ship.PaletteTex;
                         if (shipPal != null) shipPalettes[p.assignedSlot] = shipPal;
+                        LogBoth("SHIP-PAL fromMat="
+                            + (shipMat.HasProperty("_PaletteTex") && shipMat.GetTexture("_PaletteTex") != null
+                                ? shipMat.GetTexture("_PaletteTex").name : "-")
+                            + " fromPrefab=" + (ship != null && ship.PaletteTex != null ? ship.PaletteTex.name : "-")
+                            + " stored=" + (shipPal != null ? shipPal.name : "-")
+                            + " prop=" + (shipMat.HasProperty("_PaletteTex") ? 1 : 0));
                         // `PlayerSpaceshipController.Start()` 还会把 sprite 抬到离地 3，
                         // 再按高度重算 z 深度（`decompiled/PlayerSpaceshipController.cs:38-41`）:
                         //   ToggleHandRenderers(false); IsPerpendicular = false;
