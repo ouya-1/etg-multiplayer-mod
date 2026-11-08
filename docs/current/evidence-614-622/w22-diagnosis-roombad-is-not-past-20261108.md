@@ -68,7 +68,8 @@ boss 副本在客机换层完成之前就被销毁，之后再也没有可显示
 ## 边界
 
 - 这是**失败的归因**记录，不是修复。
-- 本轮三次改动**都没有让 `roomOk` 转正**，全部应撤回。
+- 本轮三次改动**都没有让 `roomOk` 转正**，已在 `b745d820` 全部撤回
+  （`src/EtgMultiplayerBosses.cs` 恢复到 `b6c8c9be` 原样）。
 - 诊断读数本身有一项价值：`descScene=tt_castle` 这一条直接证伪了
   「客机在 Past 场景里房间不匹配」这个前提。
 - 未查：`enemyStatesNow` 归 0 的原因（`EtgMultiplayerEnemyHealth` /
