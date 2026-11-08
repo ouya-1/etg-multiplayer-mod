@@ -64,3 +64,31 @@ collection `Pilot_Ship_Collection`，88 个定义），所以 `MakeGhost` 现有
   **不证明画面上的配色正确**——后者要截图。
 - 本窗口未取到 Past 场景的截图（只有早期楼层 `room-view-f1-165-11.png`）。
 - 异色是否与主机一致，未做像素对照。
+
+## 同一窗口的其他读数
+
+**boss 被打死了**：`336.92 boss health zero frame=36737 gunShots=222 fightSeconds=121.0`，
+随后 `post-kill hold role=A seconds=420`。这是本轮第一次在原生双端里把
+BossFinalRogue 真正打死（w43 卡在 hp=28 未死）。
+
+**两端都进入 credits**（干净进程，早期 `credits=0`，所以不是 `IsTimeTubing`
+残留）：
+
+```
+主机 350.98  PILOT-OBSERVE heartbeat ... credits=1
+客机 340.75  PILOT-OBSERVE heartbeat ... credits=1
+```
+
+主机 boss 死于 336.92s，客机 340.75s 翻 credits（晚 3.8s），
+主机自己 350.98s 才翻（晚 14s）。客机方向合理——被主机推进。
+
+**`death=0` 是原版行为，不是缺陷**：BossFinalRogue 的动画库 28 个 clip 里
+没有 `die`/`death`（见 `rogue-anim-library-has-no-die-clip-20261108.md`），
+所以 `clips=[core_idle]` 全程不变是正常的。这条不能用 `PilotDeathClipFrames` 判。
+
+**客机观察窗已正常**：`clips=[]` 74 次心跳，与主机 74 次对齐——
+修好 `PilotBoss`/`PilotReplica` 等待条件后不再等满 420 秒。
+
+**`Timefall_Collection` 本窗未触发**（`unavailable` 为空）：该 collection
+只在结局暴雨真正出粒子时才解析，本窗观察窗结束时可能还没到那一步。
+`641fe114` 已补加载路径，需下一窗验证。
