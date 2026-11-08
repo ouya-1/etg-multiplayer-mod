@@ -19,6 +19,9 @@ $driver = Join-Path $PSScriptRoot 'RealPlayBossPresentationRobotPast.cs'
 $arguments = [ordered]@{
     ProductPath = [IO.Path]::GetFullPath($ProductPath)
     OutputDirectory = $outFull
+    # 不传 GameDirectory 时 `tests/run_real_play_probe.ps1` 会取 worktree 的父目录，
+    # 那里没有 UnityPlayer.dll / winhttp.dll，游戏起不来（w5 实测 exit=-1073741515 = 0xC0000135）。
+    GameDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon'
     BossRoomEntry = 'boss-presentation-robot-past-room'
     ProgressionStartFloor = 1
     BossRoomTargetFloor = 1
