@@ -2270,24 +2270,20 @@ public sealed partial class RealPlayProbe
     private bool BossFixtureIntroLine()
     {
         // 不是每个 Past 场景都有「标准名片 + 血条」这对流程，所以历史上这一行对
-        // 非 `fs_bullet` 的场景整段豁免（pilot/robot/convict 的真证据在各自驱动的
-        // N1/N2 里，它们在 w71 等窗口里就是 `intro seen=1 card=0 bar=1` 且 `line3=1` 通过的）。
-        // 但那个豁免是按**场景名**判的，于是 `fs_bullet` 里第一个 boss
-        // （Agunim，prefab 上 `SkipBossCard=1`）被迫要求一张它本来就没有的名片。
+        // 非 `fs_bullet` 的场景整段豁免（pilot/robot/convict 的真证据在各自驱动的 N1/N2 里；
+        // pilot 在 w71 实测就是 `intro seen=1 card=0 bar=1` 且 `line3=1` 通过的，
+        // 而 `BossFinalRogue` 的 prefab 上 `SkipBossCard` 其实是 0 —— 说明那些场景
+        // 名片不出现的机制和 `SkipBossCard` 无关，不能拿 prefab 声明去套它们）。
         //
-        // #622 起的判法：prefab 读得到就按 prefab（`SkipBossCard`），读不到才退回场景豁免。
-        //   - `SkipBossCard=1`（Agunim）→ 只判 intro；`SkipBossCard=0`（Gunon / Marine）→ 名片与血条都要。
-        if (!BossFixtureIntroCardKnown()) return BossFixturePastRoute && BossFixtureIntroSeen;
+        // #622/#620 只把**走标准流程的两个场景**改成按 prefab 判：
+        //   `fs_bullet`（Agunim `SkipBossCard=1` / Gunon 0）与
+        //   `fs_soldier`（Marine 0）。其余场景维持历史豁免。
+        string scene = BossFixtureRegistrationIdentity == null ? null : BossFixtureRegistrationIdentity.scene;
+        bool prefabJudged = scene == "fs_bullet" || scene == "fs_soldier";
+        if (!prefabJudged) return BossFixtureIntroSeen;
         if (!BossFixtureIntroSeen) return false;
         if (!BossFixtureIntroCardExpected()) return true;
         return BossFixtureBarSeen && BossFixtureCardSeen;
-    }
-
-    // 三态：知道这具 boss 的 prefab 声明时返回已知值，否则 `Known()` 为假、调用方退回场景豁免。
-    private bool BossFixtureIntroCardKnown()
-    {
-        BossFixtureIntroCardExpected();
-        return BossFixtureIntroCardExpectedKnown;
     }
 
     private bool BossFixtureIntroCardExpected()
@@ -2298,8 +2294,7 @@ public sealed partial class RealPlayProbe
         if (BossFixtureIntroCardExpectedKnown) return BossFixtureIntroCardExpectedValue;
         if (BossFixturePastBoss == null) return true;
         GenericIntroDoer intro = BossFixturePastBoss.GetComponent<GenericIntroDoer>();
-        if (intro == null) return true;
-        BossFixtureIntroCardExpectedValue = !intro.SkipBossCard;
+        BossFixtureIntroCardExpectedValue = intro == null || !intro.SkipBossCard;
         BossFixtureIntroCardExpectedKnown = true;
         return BossFixtureIntroCardExpectedValue;
     }
