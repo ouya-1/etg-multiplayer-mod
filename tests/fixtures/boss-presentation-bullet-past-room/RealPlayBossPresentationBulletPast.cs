@@ -29,7 +29,6 @@ public sealed partial class RealPlayProbe
     private string BulletLastError = "-";
     private AIActor BulletAgunim;
     private AIActor BulletGunon;
-    private AIActor BulletReplica;
 
     // N1 body / N4 death：两具 boss 各自记账，不合并成一个布尔。
     private readonly HashSet<string> BulletAgunimClips = new HashSet<string>();
@@ -292,22 +291,27 @@ public sealed partial class RealPlayProbe
     {
         if (role != "A")
         {
-            // 客机的 observer 循环排在 420 秒 post-kill hold 之后启动，那时 boss 副本通常
-            // 已经 `replica boss gone`。所以不能只看「此刻还在不在」：
-            //   - 先试当前副本；
-            //   - 找不到时，用共享夹具自己的判据：`BossFixtureObserveClientFight` 在
-            //     见过副本又看着它消失时会置 `BossFixtureRoomClearedState`
-            //     （tests/RealPlayBossPresentationFixture.cs:1941 的
-            //     `if (clientReplicaSeen) BossFixtureRoomClearedState = true;`）。
-            // 这就是「副本曾经存在且已按主机死亡流退役」的持久证据。
-            if (BulletReplica != null && BulletReplica.gameObject != null) return;
-            AIActor found = BossFixtureFindReplicaBoss();
-            if (found != null)
+            // 客机的副本按 guid 分辨两具 boss。`BossFixtureFindReplicaBoss()` 只认注册时的
+            // **主** guid（Agunim），而 w32 实测主机确实把 Gunon 也进了 `BOSS-SEND-SET`
+            // （`guid=39dca963…/boss=加农`），所以客机侧要自己按两个 guid 找。
+            foreach (AIActor actor in BulletReplicaActors())
             {
-                BulletReplica = found;
-                return;
+                if (actor == null || actor.healthHaver == null) continue;
+                if (BulletAgunim == null
+                    && string.Equals(actor.EnemyGuid, BulletAgunimGuid, StringComparison.OrdinalIgnoreCase))
+                    BulletAgunim = actor;
+                else if (BulletGunon == null
+                    && string.Equals(actor.EnemyGuid, BulletGunonGuid, StringComparison.OrdinalIgnoreCase))
+                    BulletGunon = actor;
             }
-            if (BossFixtureRoomClearedState) BulletAgunimBodyGone = true;
+            // 「副本曾经存在且已退役」的持久证据：`BossFixtureObserveClientFight` 在
+            // 见过副本又看着它消失时置 `BossFixtureRoomClearedState`
+            // （tests/RealPlayBossPresentationFixture.cs:1941）。
+            if (BossFixtureRoomClearedState)
+            {
+                if (BulletAgunim == null || BulletAgunim.gameObject == null) BulletAgunimBodyGone = true;
+                if (BulletGunon == null || BulletGunon.gameObject == null) BulletGunonBodyGone = true;
+            }
             return;
         }
         List<HealthHaver> havers = StaticReferenceManager.AllHealthHavers;
@@ -326,14 +330,31 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // 客机侧所有活着的副本 actor。`BossFixtureFindReplicaBoss()` 只返回**主** guid 那一个，
+    // 这里需要两具（Agunim / Gunon），所以直接遍历产品的 `enemyStates`。
+    private IEnumerable<AIActor> BulletReplicaActors()
+    {
+        System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+        if (states == null) yield break;
+        foreach (System.Collections.DictionaryEntry entry in states)
+        {
+            object state = entry.Value;
+            if (state == null) continue;
+            System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic);
+            AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+            if (actor != null && actor.gameObject != null) yield return actor;
+        }
+    }
+
     private void BulletSampleBody()
     {
         if (role == "A")
-        {
-            BulletSampleOne(BulletAgunim, BulletAgunimClips, ref BulletAgunimDeathFrames, ref BulletAgunimBodyGone);
-            BulletSampleOne(BulletGunon, BulletGunonClips, ref BulletGunonDeathFrames, ref BulletGunonBodyGone);
-        }
-        else BulletSampleOne(BulletReplica, BulletAgunimClips, ref BulletAgunimDeathFrames, ref BulletAgunimBodyGone);
+        // 两端都按两具 boss 各自的 actor 采样：主机从 `AllHealthHavers` 取，
+        // 客机从 `enemyStates` 取（见 `BulletFindBosses`）。
+        BulletSampleOne(BulletAgunim, BulletAgunimClips, ref BulletAgunimDeathFrames, ref BulletAgunimBodyGone);
+        BulletSampleOne(BulletGunon, BulletGunonClips, ref BulletGunonDeathFrames, ref BulletGunonBodyGone);
     }
 
     private void BulletSampleOne(AIActor actor, HashSet<string> clips, ref int deathFrames, ref bool bodyGone)
