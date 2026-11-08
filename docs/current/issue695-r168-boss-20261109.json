@@ -648,15 +648,15 @@
   "observations": [
     "A had four complete GC cycles of 97.14, 89.86, 92.99 and 91.09 ms with used heap before each cycle of 418.75, 422.31, 423.32 and 424.76 MiB; capacity stayed 427.39 MiB.",
     "B had four complete GC cycles of 84.81, 16.75, 92.30 and 81.28 ms with used heap before each cycle of 422.62, 425.66, 425.86 and 426.23 MiB; capacity stayed 427.39 MiB.",
-    "B frame 17112 is the complete-GC trigger (gc1/gc2 +1, used 446.33 -> 339.69 MiB in the raw table); frame 17113 (75.81 ms) has only gc0 +1 and unchanged used, so it is a separate non-GC tail, not that collector pause.",
-    "A frame 17486 is a complete-GC trigger; frame 17488 (69.13 ms) also has gc1 unchanged and unchanged used, so it is a separate non-GC tail.",
+    "B frame 17112 is the complete-GC trigger (gc1/gc2 +1, used 446.33 -> 339.69 MiB in the raw table); frame 17113 (75.81 ms) has only gc0 +1 and unchanged used, so it is a separate post-GC long frame with only a gen0 transition, not that collector pause.",
+    "A frame 17486 is a complete-GC trigger; frame 17488 (69.13 ms) also has gc1 unchanged and unchanged used, so it is a separate post-GC long frame.",
     "The pause-versus-used association is not monotonic in either peer; one full GC was 16.75 ms while heap was near its high end. Therefore this window does not support a simple occupied-heap-size explanation.",
     "All four complete GC cycles in each peer were collected at 1 event per 3000-frame block; the observed intervals were A 42.626/42.400/44.302 s and B 44.768/45.203/46.566 s."
   ],
   "limits": [
     "This is a first-floor Boss window with test-only diagnostic initial health, not normal difficulty, a 151 long session or a later-floor window.",
     "GC.GetTotalMemory(false) is an estimated used-heap endpoint, not an exact reachable live set, allocated-byte counter or independent stop-the-world timer.",
-    "The complete-GC identification uses the frame-table gen1 counter transition; a gen0-only transition after a full GC is retained as a tail, not merged.",
+    "The complete-GC identification uses the frame-table gen1 counter transition; a gen0-only transition after a full GC is retained as a separate long frame, not merged.",
     "No client-module, native phase, method, recovery, tick-heap or log-frequency observer was enabled; this is not method-level attribution.",
     "No product, save, thread, cache, log-frequency, GC-policy or visible-content change was made.",
     "Raw frame tables and screenshots remain local; this JSON is the lightweight reproducible summary."
