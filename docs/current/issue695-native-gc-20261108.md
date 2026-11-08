@@ -1207,3 +1207,30 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 客机全窗正净堆中位 83.7KB/f（GC>0 82.5、GC=0 84.45），主机全窗 123.7KB/f（GC>0 126.15、GC=0 121.4）；正净堆与10秒窗GC计数的 Pearson 分别为 0.4541/0.6122。**OBSERVED(weak-positive-association)**：只是描述性相关，不能推出“GC前必须重新长满整个堆”或“堆越大暂停越长”；两端帧率、角色、窗口与负载不同。完整定义、计数和未覆盖项见[分配窗口轻量结果](issue695-alloc-window-rate-20261109.json)。
 
 **UNCOVERED**：`ALLOC-ATTR` 的4KB页粒度正净差不是实际 allocated bytes；负帧截断、采样时点与分配发生点不同，不能和 `ALLOC-SPIKE` Top20 拼成完整分配/暂停台账。heap dump 与按类字节直方图本轮没有读取或新增，不能据此判定 live/free/碎片占比。**没有证据授权改保存、线程、缓存、GC策略、日志频率或可见内容。**
+
+## r155–r157 同合同阶段观察：多相位，未稳定客机独有（+0）
+
+三窗都沿用 r154 的 Combat/首层 `Castle_Easy_Bulletman_Dance_002`/seed892748981/3120帧剔120取3000/60fps/vSync0/Direct-UDP/PrimaryDisplay 合同，A/B 各自连续、**不做 same-tick 或 WINDOW 配对**，N/T 不适用；产品仍是同候选 `37b8787e`，没有 `src/` 改动。r155 加 phase trace，r156 加 `ETGM_PROBE_CHUNKS=1`，r157 显式 `ETGM_RECORDER_MODE=heavy`、`ETGM_ALLOC_SPIKE_MS=30`。三窗 `process-finalization.json` 均为四个 owned GAME/CAPTURE `disposed=true`、`failures=[]`。
+
+| 窗/端 | p50 / p95 / p99 / max ms | >50 / >100 | GC | 最长分析帧的阶段 |
+|---|---|---|---|---|
+| r155 A | 16.584 / 19.344 / 21.262 / 89.925 | 1 / 0 | 1 | frame3454 `otherUpdate` 74.161、modHook 73.451、gc0Δ1 |
+| r155 B | 16.566 / 17.994 / 24.575 / 75.113 | 1 / 0 | 1 | frame2633 `probeLate` 68.439、otherUpdate 1.894、gc0Δ1 |
+| r156 A | 16.582 / 19.878 / 22.122 / 88.449 | 1 / 0 | 1 | frame3914 `otherUpdate` 73.058、modHook 72.311、gc0Δ1 |
+| r156 B | 16.584 / 18.207 / 24.731 / 86.121 | 1 / 0 | 1 | frame3101 `otherUpdate` 70.602、modHook 69.852、probeLate 0.294、gc0Δ1 |
+| r157 A（heavy） | 16.575 / 20.022 / 22.683 / 103.42 | 6 / 1 | 6 | frame5011 `otherUpdate` 88.629；frame5543 `probeLate` 90.387/gc0Δ1 |
+| r157 B（heavy） | 16.578 / 18.204 / 24.530 / 106.251 | 6 / 3 | 6 | frame2387 `otherUpdate` 92.200；frame2916 `probeLate` 86.226/gc0Δ1；frame5042 `renderPresent` 88.783、unaccounted 88.744 |
+
+**OBSERVED(variable-long-frame-phase)**：r155 两端 GC 侧长帧分别落在 `otherUpdate`/`probeLate`；r156 两端都落在 `otherUpdate`；r157 的 80–107ms 帧分散在 `otherUpdate`、`probeLate` 和 `renderPresent/unaccounted`。三次运行没有给出一个稳定、客机独有的阶段。**UNREPRODUCED(stable-client-only-phase)**：r155 B 的 68.4ms `probeLate` 在 r156 B 只有 0.294ms；r157 连主机 A 也出现 90.4ms `probeLate`。因此不能把这个单次读数升级成客机独有成因。
+
+**r156 chunk 缺口**：请求了 `ETGM_PROBE_CHUNKS=1`，但 A/B `player.log` 均没有 `PROBE-CHUNK` 行。长帧本来就在 `otherUpdate`，不在探针 LateUpdate 的 chunk 边界内；这**不能**被读成“探针采样零成本”，只说明该窗口没有生成 chunk 行。
+
+**r157 必须按观察器污染保留**：`ALLOC-RECORDER` 回读两端都是 `mode=heavy`、`methodTimers=551`、`methodTimersFailed=2216`、`hookTimers=4`、`gapRing=1`，`METHOD-PATCHES update=445 late=106 failed=2216`。同一轻合同下 r155/r156 各端只有 1 个 GC 周期，heavy 下各端变成 6 个；因此 r157 的 >100ms 计数和六条约 90–106ms GC 帧**不是产品 A/B、也不是改善或回归**，只用于分段观察。方法补丁只覆盖部分类型，top 方法也不能当完整 managed 账。
+
+**重型端尾 spike（分析窗外）**：A 在 t106.7/frame5735、B 在 t94.6/frame5055 各有一条约 355ms 的收尾 spike，均在已分析的 3000 帧之后，只作终点观察：`late` 347.9/348.6ms，`GAP ms=347/348 from=update-end to=beforeRender-in gc=1`，cpu 343.8/359.4ms；`managedMs` 仅 1.7/5.7ms，top 方法 `dfGUIManager.LateUpdate 0.4ms`/`RealPlayProbe.LateUpdate 4.4ms`。可见它不是所列插件 top 方法的 managed CPU，也不能仅凭同帧 `gc0=1` 把完整 355ms 全归 GC。B 另有一条 t40.7/frame1856、wall 100.6ms、`postRender=92.7ms`、`GAP 89ms from=preRender to=preRender-out cam=SlaveCamera gc=0` 的样本，同样只是单条重型观察。
+
+**槽位分布（r155 原表复算，两端口径相同）**：3000 帧里 A 的最槽是 `world:TickEnvironment` 2301、`tail:TickPickupHighlight` 269、`world:TickBossAssemblies` 159、`world:TickMineCart` 95；B 是 `TickEnvironment` 1960、`TickPickupHighlight` 715、`TickMineCart` 99、`TickPauseMenuLabel` 50。两端都不是 Recovery 最槽。该结果**不支持把 151 的 `sess:TickClientRecovery` 85% 聚合份额直接泛化成客机长帧主因**，但槽位份额仍不是因果，151 长局的分化也未被这个首层窗否定。
+
+**状态偏差（必须保留）**：三份 `phase-trace-status.json`/`realplay.log` 实际都是 `state=recording-close`、`reason=recording-close`、`dropped=0`，而 r155 登记要求 `state=closed`。因此帧表可读、dropped 可核，但登记中的“closed”前置没有原样满足，不能写成已按登记 closed。r155 两 tick-spans `RECORDED` 3120 帧/121680 spans/dropped0/offThread0；r156/r157 未开 tick-spans，不能补造槽位表。
+
+**结论等级**：`OBSERVED(variable-long-frame-phase)`、`OBSERVED(probe-chunks-no-line)`、`OBSERVED(heavy-recorder-changes-load)`、`OBSERVED(slot-share-not-causal)`、`OBSERVED(registration-state-mismatch)`；`UNREPRODUCED(stable-client-only-phase)`；`UNCOVERED(client-specific-cause, actual allocated/live/free/fragmentation, complete engine render/GC attribution)`。轻量值见[r155–r157 合并结果](issue695-phase-chunks-heavy-r155-r157-summary-20261109.json)。#695 仍 4/4、#713 仍 3/3，本轮 +0；不据此改产品、保存、线程、缓存、GC 策略、日志频率或可见内容，PR698 仍 open、正式151未动。
