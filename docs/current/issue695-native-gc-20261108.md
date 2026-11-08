@@ -1238,3 +1238,14 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 **状态偏差（必须保留）**：三份 `phase-trace-status.json`/`realplay.log` 实际都是 `state=recording-close`、`reason=recording-close`、`dropped=0`，而 r155 登记要求 `state=closed`。因此帧表可读、dropped 可核，但登记中的“closed”前置没有原样满足，不能写成已按登记 closed。r155 两 tick-spans `RECORDED` 3120 帧/121680 spans/dropped0/offThread0；r156/r157 未开 tick-spans，不能补造槽位表。
 
 **结论等级**：`OBSERVED(variable-long-frame-phase)`、`OBSERVED(probe-chunks-no-line)`、`OBSERVED(heavy-recorder-changes-load)`、`OBSERVED(slot-share-not-causal)`、`OBSERVED(registration-state-mismatch)`；`UNREPRODUCED(stable-client-only-phase)`；`UNCOVERED(client-specific-cause, actual allocated/live/free/fragmentation, complete engine render/GC attribution)`。轻量值见[r155–r157 合并结果](issue695-phase-chunks-heavy-r155-r157-summary-20261109.json)。#695 仍 4/4、#713 仍 3/3，本轮 +0；不据此改产品、保存、线程、缓存、GC 策略、日志频率或可见内容，PR698 仍 open、正式151未动。
+
+## r158 同合同复跑：轻战斗窗仍未复现 >100ms（+0）
+
+2026-11-09 04:52–04:54，在外部 `boss641-main-sync-20261107b/native-622-bullet-w30` 会话的两个 EtG 自然退出后，按评论15162启动唯一目录 `build/issue695-repro-20261109-r158-84ae775d`；现役 mutex 等待1ms，自有 A/B 为 9040/36596，四 GAME/CAPTURE 终结均 disposed、failures 空。复用 r155 同产品 DLL、同预编译 Probe、同 r122 native helper 及同一 `Combat`/首层 `Castle_Easy_Bulletman_Dance_002`/seed892748981/3120帧剔120取3000/60fps/vSync0/Direct-UDP/PrimaryDisplay 合同；只看 `>100ms` 是否复现，**不是产品 A/B、不做 same-tick 或 WINDOW 配对**，N/T 不适用。
+
+| 端 | mean / p50 / p95 / p99 / max ms | >50 / >100 | GC 周期 | 长帧 |
+|---|---|---|---|---|
+| A 主机 | 16.6099 / 16.578 / 20.135 / 22.614 / 95.238 | 2 / 0 | 2（3344/5425） | 89.405、95.238ms，均与 collector 同帧 |
+| B 客机 | 16.5869 / 16.565 / 18.01 / 24.466 / 73.81 | 1 / 0 | 1（2753） | 73.81ms，与 collector 同帧 |
+
+**OBSERVED(no-over100-in-r158)**：本轮两端 `>100ms` 均为 0，和 r154 的 0/0、r155 的 0/0、r156 的 0/0 同向；但只覆盖首层三敌、capacity 431345664B 的轻窗，不能写成 151 长局/后层/557.2MiB 的稳定不可复现。A 在 frame4175 后被真实弹幕打死（1504 个 dead/inputOverridden 帧），死亡前 1496 帧 `>100ms` 仍为 0；B 全程有效、无死亡/ghost/loading，三敌与复制体状态稳定，`nativeAiEnabled=0` 与客机产品路径一致。轻量值见[r158 复现结果](issue695-r158-reproduction-summary-20261109.json)。
