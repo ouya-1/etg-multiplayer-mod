@@ -1155,7 +1155,7 @@ r152 没有固定窗收据、`tick-spans.tsv`、component/native 固定窗表；
 - **恢复槽绝对成本**：对347个Recovery最槽窗按 `(sessTick+tailTick)*share/100` 重建，Recovery总量127.661–601.269ms/10秒窗，按各窗真实帧数折合0.1158–0.6552ms/帧，帧加权约0.2805ms/帧。**可证伪“Recovery自身贡献一次80–170ms暂停”**；不能把Recovery每0.5秒采集的持续成本当零，也不能据此改保存/缓存/线程。
 - **主机最槽**：主机409窗为GroundLootSweep 198、Currency 87、GoopBaselineOutbox 44、Session 31，Recovery 0；仅是聚合份额，不证主机不做恢复或客机独有因果。
 - **真实长帧**：客机 `FRAME-STATS` 累计 `over100Total` 差分显示约第5分钟起每分钟持续新增 >100ms 帧，整局约185帧；主机约189帧。两端是不同机器/角色/窗口，不能比较“谁更卡”。客机1475.36ms、主机5367.17ms是加载/退出邻域孤立极端值，不能混入80–170ms群体。
-- **PROFILE混杂**：客机52个 `worst>=150ms` 的10秒窗口帧数约717–3457（折合72–346fps），说明不能按60fps固定采样解释；主机对应窗口145–598帧。本轮无目标帧率/刷新实测元数据，**“锁60帧可让GC频率减半”仍 UNCOVERED**。
+- **PROFILE混杂**：客机401个 `PROFILE` 窗帧数717–2755（折合约72–276fps），其中52个 `worst>=150ms` 窗为717–2755；主机408窗为145–598帧。本轮无目标帧率/刷新实测元数据，**“锁60帧可让GC频率减半”仍 UNCOVERED**。
 - **堆规模关系**：`ALLOC-SPIKE` 是退出时按wall排序的Top20，不是完整暂停分布。客机GC阳性17条wall 162.6–1283.2ms、used 376.4–461.4MiB、capacity 557.2/573.2MiB，used-wall Pearson `r≈−0.80`；主机GC阳性18条wall 223.4–542ms，`r≈0.05`。因此在这批**选择偏差明显**的Top20内没有“存活堆越大、暂停越长”的单调关系；不能外推全局，不能据此改堆策略。`GetTotalMemory(false)` 仍是used估计，不是可达live set。
 - **pre段**：客机 `ALLOC-ATTR` 407个client窗帧加权 `pre=25.9918KB/f`、`mod=29.9744KB/f`，约占86.7%；但4KB页粒度正净堆差（负值截断）不是实际申请量。先前单窗36.8/33.2KB/f和“约九成”只保留为该窗读数。
 - **TickSession/LayoutHash**：静态源确认 `TickSession` 首句 `LogFloorFingerprint` 每帧执行，hash调用在“floor/日志上限”早退之前；但151日志无独立hash子槽，不能把静态路径直接归为停顿来源。已有155 r35/r36证据仍只支持“该窗口正净堆热点”，不支持暂停因果。
