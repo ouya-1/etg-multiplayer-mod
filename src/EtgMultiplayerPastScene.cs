@@ -588,7 +588,15 @@ namespace EtgMultiplayer
             {
                 ApplyPastSceneView();
                 ApplyPastScenePlayer();
-                foreach (Renderer source in localPastSceneSources.Values) if (source != null) source.enabled = false;
+                // 本地原件让位给远端复制品——但 `PilotPastController.Quad` 是滚动星空背景板
+                // （bundle 直读：material=`starnest_test`）。它由 `PilotPastController.Update()`
+                // 每帧改 `_PositionX/_PositionY` 滚动（`PilotPastController.cs:162-175`），
+                // 滚动量是本端自己的时间积分，远端复制品反而对不上；而且客机的复制品实测
+                // 没建出来（w30：主机 sources=21 / 客机 views=20），关掉本地就等于背景全黑。
+                // 所以背景板保持本地可见，其余照旧。
+                foreach (KeyValuePair<string, Renderer> entry in localPastSceneSources)
+                    if (entry.Value != null && entry.Key.IndexOf("/Quad", StringComparison.Ordinal) < 0)
+                        entry.Value.enabled = false;
                 foreach (PastSceneWire.Frame frame in new List<PastSceneWire.Frame>(pastSceneDeferredTargets.Values))
                     if (localPastSceneTargets.ContainsKey(frame.Source))
                     {
