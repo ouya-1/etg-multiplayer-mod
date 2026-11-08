@@ -886,21 +886,9 @@ namespace EtgMultiplayer
                     // #242 判据：这条 room 判据是客机进入场流程的**唯一闸门**——不满足就 continue，
                     // 于是永不设 running、永不调 BeginClientBossIntro()。历史证据：7 个 run、22+ 条
                     // BOSS-ANIM 采样 intro 恒为 0。这里把实际取值打出来（frame.room 与玩家所在房间
-                    // 坐标是否相等、玩家/房间是否为空）。
-                    // #612：Past 场景（fs_*）客机的 CurrentRoom 仍是自己楼层房间，boss 副本在
-                    // 主机广播的另一个房间 ⇒ 上面这条判据恒假，continue 之后的整段呈现
-                    // （running/入场动画/肖像/Boss 音乐相位）被跳过。故补 Past 分支。
-                    //
-                    // 判据用**楼层描述符**的 scene，不用 `pastSceneActive`：后者在
-                    // `TickPastScene`（LateUpdate）里置位，且 `:528` 有 `IsLoadingLevel` 早退，
-                    // 实测比第一条 boss 帧晚 1.9 秒；`currentFloorDescriptor` 在
-                    // `Floors.cs:759` 收到描述符时就赋值（比它早，且之后不再被加载状态挡住）。
-                    bool pastScene = player != null
-                        && currentFloorDescriptor != null
-                        && IsPastScene(currentFloorDescriptor.scene);
-                    bool roomMatch = pastScene
-                        || (player != null && player.CurrentRoom != null
-                            && player.CurrentRoom.area.basePosition == frame.room);
+                    // 坐标是否相等、玩家/房间是否为空），判据本身与跳出时机一律不变。
+                    bool roomMatch = player != null && player.CurrentRoom != null
+                        && player.CurrentRoom.area.basePosition == frame.room;
                     if (roomMatch) bossLoopRoomOk++; else bossLoopRoomBad++;
                     ReportBossRoomMatch(frame, player, roomMatch, actor);
                     if (!roomMatch) continue;
