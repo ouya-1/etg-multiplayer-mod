@@ -170,17 +170,6 @@ SHIP-ANIM ... frame=1 ... matId=-119188 pal=-        main=atlas0_pmap vis=1
 
 原因在 `decompiled/tk2dBaseSprite.cs:508-514`：
 
-```csharp
-public void ForceUpdateMaterial()
-{
-    if (renderer != null && collectionInst != null
-        && renderer.sharedMaterial != collectionInst.spriteDefinitions[spriteId].materialInst)
-    {
-        base.renderer.material = collectionInst.spriteDefinitions[spriteId].materialInst;
-    }
-}
-```
-
 `tk2dSpriteAnimator.SetFrameInternal` 在帧切换时会走到 `ForceUpdateMaterial`
 （`:975-978`），把 `renderer.material` 重新赋成 collection 的 `materialInst`。
 `Pilot_Ship_Collection.needMaterialInstance == 0`，所以
@@ -189,6 +178,15 @@ public void ForceUpdateMaterial()
 
 `atlas0_pmap` 是**索引图**（R 通道 = 调色板行号），没有 `_PaletteTex`
 就只剩索引本身的红色 → 用户看到的那颗红球。
+
+量化（w51 整窗，每 5 秒一次，共 71 次采样）：
+
+| 读数 | 次数 |
+|---|---|
+| `pal=atlas0_palette` | **1** |
+| `pal=-`（null） | **70** |
+
+即稳定丢失，不是偶发。
 
 ## 修法
 
