@@ -602,3 +602,28 @@ r96 `build/issue713-challenge-cache-idle-20261108-r96-84ae775d`只Product换r95�
 新唯一`build/issue713-challenge-lifecycle-20261108-r98-84ae775d`在16772/17108自然结束、即时空闲后实际执行，锁2054ms、owned23428/24904终结正常。A2241..5360、B1593..4712各3120剔1203000；frame/native/recoveryOBSERVED，B保留窗Inventory97、getter0，不是r96性能A/B。窗后原生生命周期两端三个Harmony patch owner成立；初始两次capture/native0，mode1/2/3的setter即时、真实m_init就绪、samevalue设置、原对象销毁后capture/native一致，Mega经None setter退出，其余直接Destroy。lifecycle.txt每端14行，所列有限原生路径成立，不能代scene/QuickRestart/任意直接Instantiate全部回归。
 
 actualsource/ownedlogs/frame/生命周期原表及绝对路径、marker、无重解析和终结保留；仅新r98 runtime/save/inputs清理CreateProcess前拒绝/BLOCKED未执行、不重试绕过。#713进度0/3（本轮+0），S1实例前锚与S2场景/QuickRestart、S3战斗可见回归仍未齐，#695仍3/4+0/完整Goal未完成，未用WINDOW/N/T不适用，PR开放无部署。下一步保留本单点候选，在同法战斗/真实换层边界补证，不因局部97.84%收益关闭Goal。
+
+### #713 r100/r101战斗单变量复测与实际实例锚
+
+自有基线`b94ae8f3`，fetch main仍`2a1e923e`，正式151不动。#713评论14834已跑前登记：首层Combat、天然`Castle_Easy_Bulletman_Dance_002`三敌与产品复制体、seed892748981/Pilot/UDP/60fps/vSync0/native镜头960×540，各端独立3120剔120取3000；两臂同r99 Probe/r72 helper，只Product从r39布局候选换r95挑战None读取候选。初血100仅窗前一次诊断设置，正常伤害、移动/翻滚/碰撞继续，不开火/给枪，不代表正常难度。未用same-tick/WINDOW，N/T不适用。
+
+r99仅tests增加默认关闭实例锚：slot5在getter计时首尾之外读取真实`m_instance`并按Unity-null记0/1，旧表不补造；普通Combat首次进房可选择既有Boss初血设置，不在窗口回血。26恢复、26frame、bundle9及指定Probe143源19refs私编0错160既有警告/scratch DELETED；本轮补前锚顺序断言，6项堆分析通过，编译/合成不代原生。
+
+r100/r101均RECORDED，frame/native/recovery各OBSERVED；四端native时间/net与28phase各3000闭合，无dropped/fault/offthread。r100保留A2801..5800/B2077..5076；r101 A2749..5748/B2067..5066。独立审查曾把未剔120的3120帧调用102/101和尾100/17误当保留窗，已用实际receipt、分析selection与绝对QPC纠正，不改分析器迁就误报。
+
+|臂/端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期 / 非GC>25|
+|---|---|---|---|
+|r100前A|16.589635 / 16.580 / 19.954 / 22.464 / 92.851|1 / 0|1 / 2|
+|r101后A|16.589933 / 16.569 / 20.132 / 22.402 / 93.563|1 / 0|1 / 0|
+|r100前B|16.667252 / 16.579 / 18.137 / 28.507 / 95.149|1 / 0|1 / 96|
+|r101后B|16.595019 / 16.565 / 18.396 / 24.466 / 85.030|1 / 0|1 / 17|
+
+客机getter98次均3.922867ms，实际返回全None、实例前后均0→0；Inventory98均4.021699ms。96条非GC>25尾帧在各自native Late绝对QPC区间**全部完整包含**getter/Inventory/Persist，不按方法frame标签或跨端配对。结合原生getter→Instance空引用搜索分支，S1成因证据补齐；仍非CPU采样、排他全帧因果或GC分配来源。
+
+改后Inventory97均0.086512ms，**实测−97.8489%**，getter0次；不是改后返回值或实例0→0直采。Persist98→97，对应约50秒窗边界与原0.5s节流，未减少采集频率；均7.608337→3.654467ms（−51.9676%），扣已观测直接子span的self仍3.533619→3.521490ms，原有基底未解决。后17尾也完整包含Persist/Inventory，不能把self全叫写盘：本模式slots4/5量Inventory/getter，**未hook Write/Pack**；自然运动/伤害会改变payload，旧Idle write0不能倒填Combat。剩余self归因`UNCOVERED(uninstrumented-persist-children-and-runtime)`，不据源码另修。
+
+两臂每端GC0/1/2各增1，是1周期而非3次；客机collector76.1594→77.5222ms，mark70.1365→72.2584ms（92.09%→93.21%），**没有单次回收改善或完整相邻GC间隔证据**。容量B431124480→431345664B，起始used371671040→371929088B；两臂堆端点、伤害与时序不完全相同。四端load invalid0、三敌始终存活，A nativeAI3/B0、projectile peak4，nonzero帧A2844→2875/B2837→2866；初/终健康r100 A100→95.5/B100→97、r101 A100→97/B100→99。截图只证所见时点，不代完整视听/挑战/scene/QuickRestart验收，>100均0不证伪后层大暂停。
+
+本轮重新解析实际x64 Mono仍806导出，GC_dump/mono_gc_walk_heap/GC_get_free_bytes不导出；object/class/size、Unity liveness与snapshot有。堆回答仍是r51静态根浅对象142.475MiB/used316.852MiB，差174.377MiB未归属；不能把约55%差额叫碎片。snapshot可研究对象图，不提供marked-live/allocator free-list；不新增dump/强制GC或堆策略改动。
+
+r100/r101已核绝对run/祖先/树无重解析、归属marker、owned1856/11612/26552/34596终结与四GAME/CAPTURE无failure，actual七份managed/runner源及product-logs另保本run，帧/native/recovery/load/边界/所见图保留。仅这两新run的inputs/runtime/save/helper清理再次CreateProcess前策略拒绝，未执行、不重试/换工具，旧拒绝目标不碰。独立静态确认实际单次health调用与getter首尾锚在计时外，独立raw确认保留98/97调用与98次None/0→0；静态没有独立复算96尾集合，不把它的静态结论替原表QPC核验。#713 S1验收为1/3（本轮+1），S2场景/QuickRestart与S3完整可见回归仍缺；#695仍3/4（本轮+0），M4/整个Goal未完成、PR698开放无部署。下一步补原生场景/重开边界，并分开量剩余Persist子调用，不以局部收益代共享大GC修复。

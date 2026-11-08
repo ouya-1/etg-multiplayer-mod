@@ -11,6 +11,7 @@ from pathlib import Path
 
 FRAME_COLUMNS = "frame previousFrame startTicks endTicks loadingStart loadingEnd heapStart heapEnd gc0Start gc0End gc1Start gc1End gc2Start gc2End observerTicks observerNetHeap observerGc0 observerGc1 observerGc2 droppedSpans clientStart clientEnd".split()
 SPAN_COLUMNS = "span parent method frame startTicks endTicks heapStart heapEnd gc0Start gc0End gc1Start gc1End gc2Start gc2End fault isClient result".split()
+INSTANCE_COLUMNS = ["challengeInstanceBefore", "challengeInstanceAfter"]
 METHODS = {0: "TickClientRecovery", 1: "PersistClientRecovery", 2: "CaptureClientJournal",
            3: "EncodeClientJournal", 4: "WriteRecoveryFile", 5: "PackRecoveryFile"}
 CAPTURE_METHODS = {**METHODS, 4: "CaptureRecoveryInventory", 5: "CaptureRecoveryEquipment"}
@@ -47,6 +48,9 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
         if not status.get("captureDetailRequested", False):
             raise ValueError("INVALID(challenge-detail-without-capture)")
         methods = CHALLENGE_METHODS
+    instance_anchor = status.get("instanceAnchorRequested", False)
+    if instance_anchor and not status.get("challengeDetailRequested", False):
+        raise ValueError("INVALID(instance-anchor-without-challenge)")
     frequency = status["stopwatchFrequency"]
     if not isinstance(frequency, int) or frequency <= 0:
         raise ValueError("INVALID(clock-frequency)")
@@ -86,6 +90,10 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
         allowed_results = (-1, 0, 1, 2, 3) if methods[span["method"]] == "ChallengeManager.get_ChallengeModeType" else (-1, 0, 1)
         if span["isClient"] not in (0, 1) or span["result"] not in allowed_results:
             raise ValueError("INVALID(span-result-or-role)")
+        if instance_anchor:
+            expected = (0, 1) if span["method"] == 5 else (-1,)
+            if any(span.get(key) not in expected for key in INSTANCE_COLUMNS):
+                raise ValueError("UNCOVERED(challenge-instance-anchor)")
         by_span[span["span"]] = span
     children = defaultdict(list)
     for span in spans:
@@ -189,6 +197,9 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
         if name == "ChallengeManager.get_ChallengeModeType":
             method_summary[name]["returnModes"] = {str(value): sum(span["result"] == value for span in samples)
                 for value in sorted({span["result"] for span in samples})}
+            method_summary[name]["instanceTransitions"] = {key: sum(
+                str(span["challengeInstanceBefore"]) + "->" + str(span["challengeInstanceAfter"]) == key for span in samples)
+                for key in sorted({str(span["challengeInstanceBefore"]) + "->" + str(span["challengeInstanceAfter"]) for span in samples})} if instance_anchor else None
     return {"status": "UNCOVERED" if reasons else "OBSERVED", "reasons": sorted(set(reasons)),
             "role": status["role"], "selection": {"startFrame": start_frame, "endFrame": end_frame,
                 "inputFrames": len(frames), "rangeFrames": len(candidates), "clientState": client_state,
@@ -199,6 +210,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
             "gcDeltas": [sum(frame["gcDelta"][generation] for frame in detail) for generation in range(3)],
             "captureDetailRequested": status.get("captureDetailRequested", False),
             "challengeDetailRequested": status.get("challengeDetailRequested", False),
+            "instanceAnchorRequested": instance_anchor,
             "methods": method_summary, "unmatchedSpanIds": unmatched, "unmatchedSelectedSpanIds": unmatched_selected,
             "writeCallers": {group: {"calls": len(samples),
                 "inclusiveMs": distribution([(span["endTicks"] - span["startTicks"]) * 1000 / frequency for span in samples])}
@@ -230,7 +242,8 @@ def main():
     args = parser.parse_args()
     status = json.loads((args.directory / "recovery-trace-status.json").read_text(encoding="utf-8"))
     frame_rows = read_table(args.directory / "recovery-frames.tsv", FRAME_COLUMNS)
-    span_rows = read_table(args.directory / "recovery-spans.tsv", SPAN_COLUMNS)
+    span_rows = read_table(args.directory / "recovery-spans.tsv", SPAN_COLUMNS
+                          + (INSTANCE_COLUMNS if status.get("instanceAnchorRequested", False) else []))
     result = analyze(frame_rows, span_rows, status, args.start_frame, args.end_frame, args.warmup, args.frames, int(args.client_state == "client"))
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(result["status"], args.output)

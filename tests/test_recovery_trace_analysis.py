@@ -255,6 +255,28 @@ class RecoveryTraceAnalysisTests(unittest.TestCase):
         self.assertIn('LeaveChallenge(Exception __exception, SpanState __state, ChallengeModeType __result)', tracer)
         self.assertIn('__exception == null ? (int)__result : -1', tracer)
 
+    def test_instance_anchor_reports_absent_getter_without_inventing_old_anchors(self):
+        frames = [frame(11, 100, 250)]
+        spans = [span(1, 0, 5, 11, 110, 210, result=0)]
+        receipt = status(frames, spans)
+        receipt.update(captureDetailRequested=True, challengeDetailRequested=True, instanceAnchorRequested=True)
+        with self.assertRaisesRegex(ValueError, "challenge-instance-anchor"):
+            ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        spans[0].update(challengeInstanceBefore=0, challengeInstanceAfter=0)
+        result = ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        self.assertEqual(result["methods"]["ChallengeManager.get_ChallengeModeType"]["instanceTransitions"], {"0->0": 1})
+        receipt["instanceAnchorRequested"] = False
+        old = ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        self.assertIsNone(old["methods"]["ChallengeManager.get_ChallengeModeType"]["instanceTransitions"])
+
+    def test_instance_anchor_is_opt_in_and_outside_getter_time_bracket(self):
+        tracer = (ROOT / "tests/RealPlayRecoveryTrace.cs").read_text(encoding="utf-8")
+        self.assertIn('instanceAnchor = challengeDetail && Environment.GetEnvironmentVariable("ETGM_RECOVERY_INSTANCE_ANCHOR") == "1"', tracer)
+        enter = tracer.split("private static void Enter", 1)[1].split("private static Exception Leave", 1)[0]
+        self.assertLess(enter.index("challengeInstanceField.GetValue(null)"), enter.index("__state.Start = Capture();"))
+        complete = tracer.split("private static void Complete", 1)[1].split("public static void MarkLate", 1)[0]
+        self.assertLess(complete.index("Point end = Capture();"), complete.index("challengeInstanceField.GetValue(null)"))
+
 
 if __name__ == "__main__":
     unittest.main()

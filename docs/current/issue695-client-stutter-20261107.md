@@ -312,3 +312,5 @@ pre实跑新产物：已实际核r31/r32/r33绝对目录、祖先/树无重解�
 旧r15–r29等拒绝对象没有重试或换方式。r30先只读核新目录绝对路径/祖先/重解析/owned标记/活跃消费者/依赖/终结，实际每端保5份测试源及最小负载摘录；仅新runtime inputs/BepInEx/test-save/Player.log/helper删除命令仍在CreateProcess前被拒，其内检查/删除均未执行，**BLOCKED(cleanup-policy)**，无重试/换工具。新测试产物与运行副本暂留，保155/r30 active/r26对照输入和r29/r30原帧/边界/捕获/失败/终结/分析。指定builder已实际清自己的compile scratch，不声称其它删除完成。未触碰正式插件/资源/个人存档配置/local/.codegraph。
 
 最新原生GC及heap内容详见[专题](issue695-native-gc-20261108.md)：M2已按净used/显式残差收口、3/4（本轮+1）；完整engine/actualallocated/live/碎片占比、独立STW、客机独有原因和M4仍缺证。r49有限Boss无>100不代表151大堆；r51子集排行不选堆策略。旧r29/r30/r32失败与三至五层缺证不改成功，不自动重跑，不改保存/线程/缓存/同步/可见内容。原卡顿修复未完成，PR开放。
+
+2026-11-08 r100/r101只产品变量的首层Combat窗补实际实例锚：客机getter98次全None且m_instance0→0，96条非GC>25尾按同端绝对QPC全部含getter。#713改后Inventory4.021699→0.086512ms（−97.85%），Persist7.608337→3.654467ms；仍有约3.52ms未细分self，未hook写盘不能补零。客机p99 28.507→24.466、非GC尾96→17，GC仍1→1/collector76.159→77.522ms。三敌/产品复制体有效，初100血是诊断不是正常难度，scene/QuickRestart/完整视听回归仍缺。#695仍3/4（本轮+0），大暂停/整个Goal未完成；实际Mono无两建议接口导出、未归属堆不是碎片。详细口径、端点与清理BLOCKED见现有专题。

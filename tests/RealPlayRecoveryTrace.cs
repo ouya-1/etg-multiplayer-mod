@@ -31,6 +31,7 @@ public static class RealPlayRecoveryTrace
         internal long Id, Parent;
         internal int Method, Frame;
         internal Point Start;
+        internal int ChallengeInstanceBefore;
     }
 
     private struct SpanSample
@@ -39,6 +40,7 @@ public static class RealPlayRecoveryTrace
         internal Point End;
         internal bool Fault;
         internal int Result;
+        internal int ChallengeInstanceAfter;
     }
 
     private static string output, roleName;
@@ -49,7 +51,8 @@ public static class RealPlayRecoveryTrace
     private static Dictionary<MethodBase, int> targets;
     private static SpanSample[] pending;
     private static int pendingCount, mainThread, frameRows, spanRows, droppedFrames;
-    private static bool captureDetail, challengeDetail;
+    private static bool captureDetail, challengeDetail, instanceAnchor;
+    private static FieldInfo challengeInstanceField;
     private static long nextSpan, activeSpan, droppedSpans, droppedAtLastMark, offThreadCalls;
     private static Point previous, previousOutputEnd;
     private static int previousFrame;
@@ -65,6 +68,8 @@ public static class RealPlayRecoveryTrace
         logSink = log;
         captureDetail = Environment.GetEnvironmentVariable("ETGM_RECOVERY_CAPTURE_DETAIL") == "1";
         challengeDetail = captureDetail && Environment.GetEnvironmentVariable("ETGM_RECOVERY_CHALLENGE_DETAIL") == "1";
+        instanceAnchor = challengeDetail && Environment.GetEnvironmentVariable("ETGM_RECOVERY_INSTANCE_ANCHOR") == "1";
+        if (instanceAnchor) challengeInstanceField = typeof(ChallengeManager).GetField("m_instance", BindingFlags.NonPublic | BindingFlags.Static);
         string[] names = { "TickClientRecovery", "PersistClientRecovery", "CaptureClientJournal",
             "EncodeClientJournal", captureDetail ? "CaptureRecoveryInventory" : "WriteRecoveryFile",
             challengeDetail ? "get_ChallengeModeType" : captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile" };
@@ -95,7 +100,7 @@ public static class RealPlayRecoveryTrace
         frames = new StreamWriter(new FileStream(Path.Combine(directory, "recovery-frames.tsv"), FileMode.CreateNew), new UTF8Encoding(false), 65536);
         spans = new StreamWriter(new FileStream(Path.Combine(directory, "recovery-spans.tsv"), FileMode.CreateNew), new UTF8Encoding(false), 65536);
         frames.WriteLine(FrameHeader);
-        spans.WriteLine(SpanHeader);
+        spans.WriteLine(SpanHeader + (instanceAnchor ? "\tchallengeInstanceBefore\tchallengeInstanceAfter" : ""));
         frames.Flush();
         spans.Flush();
         mainThread = Thread.CurrentThread.ManagedThreadId;
@@ -151,6 +156,8 @@ public static class RealPlayRecoveryTrace
         __state.Method = targets[__originalMethod];
         __state.Frame = Time.frameCount;
         __state.IsClient = clientState();
+        __state.ChallengeInstanceBefore = instanceAnchor && __state.Method == 5
+            ? ((ChallengeManager)challengeInstanceField.GetValue(null) == null ? 0 : 1) : -1;
         __state.Start = Capture();
         __state.Sampled = true;
         activeSpan = __state.Id;
@@ -177,6 +184,8 @@ public static class RealPlayRecoveryTrace
     private static void Complete(SpanState state, bool fault, int result)
     {
         Point end = Capture();
+        int instanceAfter = instanceAnchor && state.Method == 5
+            ? ((ChallengeManager)challengeInstanceField.GetValue(null) == null ? 0 : 1) : -1;
         activeSpan = state.Parent;
         if (pendingCount == MaxPendingSpans || spanRows + pendingCount == MaxSpanRows) droppedSpans++;
         else
@@ -185,6 +194,7 @@ public static class RealPlayRecoveryTrace
             pending[pendingCount].End = end;
             pending[pendingCount].Fault = fault;
             pending[pendingCount].Result = result;
+            pending[pendingCount].ChallengeInstanceAfter = instanceAfter;
             pendingCount++;
         }
     }
@@ -238,7 +248,8 @@ public static class RealPlayRecoveryTrace
                 state.Start.Ticks.ToString(Format), sample.End.Ticks.ToString(Format), state.Start.Heap.ToString(Format), sample.End.Heap.ToString(Format),
                 state.Start.Gc0.ToString(Format), sample.End.Gc0.ToString(Format), state.Start.Gc1.ToString(Format), sample.End.Gc1.ToString(Format),
                 state.Start.Gc2.ToString(Format), sample.End.Gc2.ToString(Format), sample.Fault ? "1" : "0",
-                state.IsClient ? "1" : "0", sample.Result.ToString(Format) }));
+                state.IsClient ? "1" : "0", sample.Result.ToString(Format) })
+                + (instanceAnchor ? "\t" + state.ChallengeInstanceBefore + "\t" + sample.ChallengeInstanceAfter : ""));
             spanRows++;
         }
         pendingCount = 0;
@@ -251,6 +262,7 @@ public static class RealPlayRecoveryTrace
             + ",\"methods\":" + targets.Count.ToString(Format)
             + ",\"captureDetailRequested\":" + (captureDetail ? "true" : "false")
             + ",\"challengeDetailRequested\":" + (challengeDetail ? "true" : "false")
+            + ",\"instanceAnchorRequested\":" + (instanceAnchor ? "true" : "false")
             + ",\"frameRows\":" + frameRows.ToString(Format) + ",\"spanRows\":" + spanRows.ToString(Format)
             + ",\"droppedFrames\":" + droppedFrames.ToString(Format) + ",\"droppedSpans\":" + droppedSpans.ToString(Format)
             + ",\"offThreadCalls\":" + offThreadCalls.ToString(Format)

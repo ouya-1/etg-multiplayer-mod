@@ -155,15 +155,18 @@ public sealed partial class RealPlayProbe
         }
         combatPlayer = GameManager.Instance.PrimaryPlayer;
         combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;
-        if (pairBoss && combatTrace == null)
+        if ((pairBoss || Environment.GetEnvironmentVariable("ETGM_PAIR_COMBAT_DIAGNOSTIC_HEALTH") == "1") && combatTrace == null)
         {
             combatPlayer.ownerlessStatModifiers.Add(new StatModifier {
                 statToBoost = PlayerStats.StatType.Health, modifyType = StatModifier.ModifyMethod.ADDITIVE, amount = 97f });
             combatPlayer.stats.RecalculateStats(combatPlayer, false, false);
             combatPlayer.healthHaver.ApplyHealing(100f);
-            Log("PAIR-BOSS health=" + combatPlayer.healthHaver.GetCurrentHealth()
+            Log((pairBoss ? "PAIR-BOSS" : "PAIR-COMBAT") + " health=" + combatPlayer.healthHaver.GetCurrentHealth()
                 + " max=" + combatPlayer.healthHaver.GetMaxHealth() + " gun=" + combatPlayer.CurrentGun.PickupObjectId
                 + " damageEnabled=" + !combatPlayer.healthHaver.PreventAllDamage);
+        }
+        if (pairBoss && combatTrace == null)
+        {
             HarmonyLib.Harmony inputHooks = new HarmonyLib.Harmony("com.local.etg.pair.boss-input");
             inputHooks.Patch(HarmonyLib.AccessTools.Method(typeof(PlayerController), "Update"),
                 postfix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "ConsumeCombatPulse"));
