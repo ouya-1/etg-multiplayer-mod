@@ -615,7 +615,10 @@ namespace EtgMultiplayer
                         Mesh mesh = filter != null ? filter.sharedMesh : null;
                         int points = mesh != null ? mesh.vertices.Length : 0;
                         beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0)
-                            + ":g" + (points > 0 ? points + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0");
+                            + ":g" + (points > 0 ? points + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0")
+                            + ":L" + (entry.Key != null ? entry.Key.gameObject.layer : -1) + ":"
+                            + (entry.Key != null ? entry.Key.sortingLayerID : 0) + ":"
+                            + (entry.Key != null ? entry.Key.sortingOrder : 0);
                     }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
                         + " calls=" + pastBeamCalls + " beamNonNull=" + pastBeamNonNull

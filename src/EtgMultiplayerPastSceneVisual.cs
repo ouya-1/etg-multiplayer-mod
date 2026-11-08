@@ -316,14 +316,16 @@ namespace EtgMultiplayer
             if (root == null) return Source + "=dead";
             int slots = 0, missing = 0;
             foreach (Material material in materials) { slots++; if (material == null) missing++; }
-            // #619：客机的巨型激光 view 存在、可见、材质齐全，画面上却没有。
-            // 剩下的唯一可能是收到的几何是空的，所以把顶点/三角形数一起打出来。
+            // w33 实测：客机的 laser view 与主机逐项相同（on/v/m/g 全一致），画面上却没有。
+            // 数据全对、只剩渲染顺序与层，所以把这三项也一并读出来。
             Vector3 position = root.transform.position;
             return Source + "=on:" + (renderer != null && renderer.enabled ? 1 : 0)
                 + ":v" + (renderer != null && renderer.enabled && root.activeInHierarchy ? 1 : 0)
                 + ":m" + slots + "/" + missing
                 + ":g" + (mesh != null && mesh.vertices.Length > 0
                     ? mesh.vertices.Length + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "0")
+                + ":L" + root.layer + ":" + (renderer != null ? renderer.sortingLayerID : 0)
+                + ":" + (renderer != null ? renderer.sortingOrder : 0)
                 + ":p(" + (int)position.x + "," + (int)position.y + "," + (int)position.z + ")";
         }
 
