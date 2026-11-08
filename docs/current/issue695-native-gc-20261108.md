@@ -433,3 +433,5 @@ A十块GC2,2,2,2,2,2,2,3,2,3、>100为2,2,1,0,2,2,2,3,2,1；B GC2,2,3,2,3,2,2,2,
 pair-start/receipt与load表两端都不存在、sample/flush均0；A frame表heartbeat21675行，B正常close21018行，都是到房前输出，不代3000固定窗。B native status/events/marks是0计数空表，因为Begin未发生，不是“第二层零GC”或原生量具零成本；A原生表缺失，不补造collector结果。四owned GAME/CAPTURE全部disposed/failures空，actual sources/旧r72 native源/owned产品logs/失败与终结已保；错读inputs里不存在的native C源已改保r73实际helper来源，不把后来源码冒充实际源。
 
 已核绝对run/祖先/树无重解析、ownedPID不存在、no消费者/依赖；仅本新run inputs/BepInEx/save/save-legacy/helper复制清理CreateProcess前策略拒绝，未执行、不重试换工具。r78重复长帧和A负载缺口不改写。下一步若另选新seed/新自然路线，须先另登记，不能伪装r80重跑成功；不给新产品机制、GC策略或导航修复。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，PR开放无部署。
+
+独立raw核准r80采样0/无pair receipt、B空GC头表、A heartbeat/B close及四owned终结；“combat=false”只是runner模式字段，原正常射击/到第二层事实从日志独立读，不写成无战斗。已先登记新r81唯一`build/issue695-secondfloor-newseed-native-20261108-r81-84ae775d`，只改场景seed为892748982，原Product/Probe/native及3120剔120取3000/第二层/60fps/原镜头等合同不变，实际Boss按结果记，不筛能过地图，不与r80当产品性能A/B。启动前第二次即时检查发现他票4172/4212（parent17284）已活，**runner未调用/r81目录不存在**；按同handles等待，不控/读其日志，不重启r80失败。当前进度仍3/4（本轮+0）。
