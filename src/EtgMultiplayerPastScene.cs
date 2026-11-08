@@ -545,6 +545,21 @@ namespace EtgMultiplayer
                 string[] missing = PastSceneVisual.TakeMissingShaderNames();
                 if (missing.Length > 0)
                     LogBoth("PAST-SHADER-MISSING count=" + missing.Length + " names=" + string.Join(" | ", missing));
+                // #619：客机背景是浅白雾、主机是深紫星空。已排除「星云系统不同步」
+                // （Pilot Past 不碰 EndTimesNebulaController）。剩下的候选需要读数区分：
+                // 场景里到底有没有那块背景、Pixelator 的背景相关开关两端是否一致。
+                Pixelator pix = Pixelator.HasInstance ? Pixelator.Instance : null;
+                Camera[] cameras = UnityEngine.Object.FindObjectsOfType<Camera>();
+                int bgCameras = 0;
+                foreach (Camera c in cameras) if (c != null && c.depth < 0f) bgCameras++;
+                LogBoth("PAST-BG-DIAG client=" + (IsClient ? 1 : 0)
+                    + " gbuffer=" + (pix != null && pix.DoRenderGBuffer ? 1 : 0)
+                    + " finalNonFaded=" + (pix != null && pix.DoFinalNonFadedLayer ? 1 : 0)
+                    + " occlusion=" + (pix != null && pix.DoOcclusionLayer ? 1 : 0)
+                    + " additionalBG=" + (pix != null && pix.AdditionalBGCamera != null ? 1 : 0)
+                    + " cameras=" + cameras.Length + " negDepthCameras=" + bgCameras
+                    + " fade=" + (pix != null ? pix.fade.ToString("F2") : "?")
+                    + " fadeColor=" + (pix != null ? pix.FadeColor.ToString() : "?"));
             }
             if (IsClient)
             {
