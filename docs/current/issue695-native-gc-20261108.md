@@ -729,3 +729,45 @@ sourcegap分析只在位置明确请求时读取新表，旧录制不补造。�
 接续专项再次通过6heap/23sourcegap/27frame分析用例；一次frame文件名未匹配显示0项，不计通过，随后按实际文件执行27项。r109原表新分析器仍HOLD0/15成员间隙、positionRequested=false，不给旧表补轨迹。静态、合成、原表复算与私编均不代r111原生或像素证据。下一步真正空闲时只执行已登记r111，不因为观测等待结束就重定义成功或补造轨迹；本轮没有新产品/堆策略/保存/线程/频率变更，未用WINDOW、N/T不适用。
 
 #695/#713票面已回读为4/4、3/3（本轮+0），评论14896/14897只报诊断进展。仅本轮新TEMP交付输入`etgm695-position-delivery-20261108-r110c-84ae775d`四份正文/评论JSON的检查和删除组合命令也在CreateProcess前被拒，内部核验/删除未执行，BLOCKED且不重试/换工具；API输入已使用并回读但未清理，不含凭据。拒绝前未声称完成核验或删除；旧拒绝目标不碰。
+
+### r111已实际完成：源间隙没有对应世界停步
+
+本轮基线`4f1f53e8`/main`2a1e923e`，原r95Product155不变。原他票12228/38596按已确认live同handle自然终结，即时无EtG/现役mutex等待1ms后首次实际执行已登记r111，没有重跑旧失败；owned A36504/B38056，四GAME/CAPTURE均disposed/failures空。RECORDED两端12120剔120取12000，A2652..14651/B2053..14052，四个3000独立块，无same-tick/WINDOW、N/T不适用。场景/seed/Pilot/UDP/native960×540/60fps/vSync0依合同，实际副屏纵排；初100一次/正常伤害/移动翻滚、不开火回血。两端三初始敌全程3、A nativeAI3/B0，load invalid0，HP100→87.5/93.5，projectileStates峰5/非零11412/11383；是有效轻载三敌窗，不代表151密弹幕/后层长局。
+
+|r111保留帧|mean / p50 / p95 / p99 / max ms|>50 / >100|GC / 每分钟|
+|---|---|---|---|
+|A 12000|16.598716 / 16.572 / 19.887 / 21.775 / 94.724|5 / 0|5 / 1.506141|
+|B 12000|16.600159 / 16.577 / 18.114 / 24.563 / 103.102|5 / 2|5 / 1.506010|
+
+native time/net各12000闭合，但LateOnly只整帧between-boundary residual，不冒称完整engine细分/allocated。全部>50同区间GC；B10357/12862 wall103.102/101.1591、collector84.7724/79.4059、净used−96649216/−96378880B。主机collector71.2666–76.4748、客机70.7088–84.7724ms，只有0..5、独立STW缺证；非GC>25 A6/B64/max42.5389/32.7242，未细分不叫CPU来源。A完整GC间隔37.923/41.023/43.599/40.698s，B44.370/43.290/43.086/41.580s；capacity431386624/431529984B，used始405991424/409931776终396341248/369831936B，正部net35.9537/36.4280KiB/f不是allocated/live或堆策略对照。
+
+source A3309/B3310包，B额外seq18在A首包之前；公共seq19..3327/source/member同键，maxrecords5。B保留playback24142/306entities，mode0=24111/mode1=31/HOLD0；保留位置24129、全表24265/playback24278差13，均保留窗但不在本次9gap内。没有skip原因字段，不倒推13条为何消失，也不补target冒充实际sprite。buffer丢0不代表没有条件跳过。
+
+9成员>100 dispatch聚5packet pairs，均同实际seq/source/id exactarrival、living同房、client≤50ms/无localGC、5个hostGC重叠；三初始敌各端均3。7轨迹全部active/renderer/inView，另id90始终screenY<0、id227前4样本screenY>540后入屏，两个可见性仍UNCOVERED。每条内部连续同objectId/递增QPC、BraveTime>0；9条世界步全部>1e−4，**本次内部观察跨度未见世界停步**。只有id30一个screen步0.4091px≤0.5、跨度16.2497ms，其世界仍移动，不能称持续卡顿，screen含camera。观测span82.8262–131.4858ms小于arrival99.7071–149.2825ms，不外推gap未采端点；末组dispatch102.7873而arrival99.7071，不能把全部arrival叫>100。不是像素/遮挡/最终渲染顺序、不是投诉否证或排他hostGC因果，不据此改Delay/外推/频率/内容。轻量完整数见`issue695-source-position-summary-20261108.json`。
+
+独立raw核保留帧范围/四块、GC/超限、三敌/生活边界、包键、13缺采和9轨迹与所见相符；其分位仅读取未独立重算，不声称独立全量通过。七份实际managed/runner源及当前native源、product-logs另保；原表/GC/load/截图与轻量结果留。仅新r111运行副本inputs/runtime/save/BepInEx/helpers检查删除组合命令CreateProcess前拒绝，内部核验/删除未执行；随后另一次只读核绝对路径/祖先/树无reparse、marker/terminal/noConsumer，未重删或换工具。**BLOCKED(cleanup-policy)**，原拒绝对象不碰，正式插件/资源/存档config/local/.codegraph不动。
+
+### r112默认关GC线程CPU量具；r113已登记启动
+
+客机>100仍伴自身GC，单个wall envelope不能区分回调线程CPU与调度/worker等待。只tests native新增`ETGM_NATIVE_GC_THREAD_CPU`，原GcEvent24B/QPC/ABI不变，旁表40B/8192预分配同event index；CPU开时GetThreadTimes(GetCurrentThread)取kernel/user FILETIME和独立QPC采样括号，无managed/heap/IO/锁，窗后导出。原helperCPU关不绑定新exports。parser仅valid/同thread/非负单调/对应index才给collector与五phase CPU；旧表`UNCOVERED(thread-cpu-not-recorded)`，signed wall−CPU不截0或叫精确offCPU。100ns是单位不是精度，总CPU不含worker、观察器成本和计账粒度仍混杂，非STW/live/碎片/堆策略因果。
+
+指定builder PlanOnly→native1源0refs0错0警告/Probe143源19refs0错160既有警告，scratch DELETED；16ABI/source、41GC分析和23sourcegap通过。首observer新增测试误带旧body变量NameError已修再跑16通过，未计首失败；r111旧表新parser原数不变、CPU仍缺证。独立静态无真实阻断、只确认接口/事件QPC/默认关/缺证/量化限制，不当原生CPU通过。
+
+评论14905跑前登记唯一r113 `build/issue695-gccpu-position-20261108-r113-84ae775d`：原r111合同/12120剔12012000四块、r95Product不变/r112新native-Probe，仅新CPU臂开，原sourcegap/position/LateOnly/buffer保、其余关，非productAB。他票5908/29932按confirmed-live同handles自然结束，实查空闲/现役mutex1ms后启动，owned A38876/B32544；同runner一直等到RECORDED、四GAME/CAPTURE disposed/failures空，没有超时重启。A2699..14698/B2061..14060各12000，frame/native time/net闭合，CPU各30/30行/valid1/同线程/计数单调。第1个B周期active在Pump/Receive只说明执行点，不能把累计申请归它。
+
+|r113各5个collector|QPC wall ms|callback线程CPU ms|
+|---|---|---|
+|A|69.5896 / 73.2575 / 76.8608 / 77.8969 / 72.3977|62.5 / 78.125 / 78.125 / 78.125 / 62.5|
+|B|89.6116 / 82.6414 / 88.5689 / 93.8490 / 91.1736|93.75 / 78.125 / 78.125 / 93.75 / 93.75|
+
+**OBSERVED(callback-thread-cpu)，归因仍UNCOVERED**：raw kernel/user全是156250个100ns单位的整数倍，即本窗读数呈15.625ms粒度；并非微秒精度。累计A CPU359.375/wall370.0025、B437.5/445.8445ms，单次signed wall−CPU有负，原样保留。最大GetThreadTimes采样wall0.0016ms、event→sampleEnd0.0024ms只是括号，不是整个observer成本或计账误差上界。不能用这些数把精确offCPU设为0、排除调度/worker等待、把各phase零CPU读作没工作，或将角色CPU差归heap/live/碎片；完整allworker和独立STW仍缺证。
+
+r113 A frame mean/p50/p95/p99/max16.597195/16.567/19.913/21.768/96.833ms、>50=5/>100=0；B16.603320/16.574/18.191/24.633/110.913ms、>50=5/>100=4，GC各5（不把三代相加）。B2697/8242/11031/13866四帧wall106.8895/105.1130/110.9128/108.5649、collector89.6116/88.5689/93.8490/91.1736，净used约−103至−108MB；仍是localGC而非正常客机源间隙。非GC>25 A6/B72。GC完整间隔A37.527/40.676/41.744/41.282s、B46.255/45.783/46.294/47.055s，均约1.506次/分钟，不作r111→r113产品改善。B容量481644544 vsA431345664B，used始451444736/406753280；起始堆已不同，不归新增CPU量具或定为heap causal。初始敌自然下降3→2→1：A8887/1188/1925、B8889/1207/1904帧，首次少三A11586/B10950，完整分母保留；没有dead/loading/input问题，但三敌固定负载的后段缺口明确保留。HP100→84.5/93，B nativeAI0、弹丸状态峰5。
+
+r113 source各3085包/seq19..3103，保留playback21647/285entities（mode0=21625/1=22，HOLD0），位置21633（全表21778、playback21792，差14未补）；8成员间隙聚3packet pairs且client本地正常/living无GC，均active/inview，但末1成员各端只余1初始敌，三敌条件只7。仅id150有1个world停步16.7317ms、同段screen仍0.9338px>0.5，其余连续运动，screen停步0；不叫持续可见暂停或据此调整表现策略。完整gap内跨度小于arrival仍不补端点。当前`>100`已在轻载客机重复捕到（r1112/r1134），但不是151167帧密弹幕同现象/客机独有原因闭环。
+
+七份实际managed/runner/native源码与产品logs已另保，本轮帧/GC/CPU/位置/load/截图本地留。当前#695有限4/4、#713所列3/3本轮+0，PRopen/正式151未部署、完整Goal仍active；下一步优先客机大堆构成/可持续代表负载或分辨率更高的CPU证据，不能据source零HOLD、单步停住或粗CPU读数改产品/堆策略。
+
+独立CPU原表核10周期delta/15.625ms粒度、两端累计/terminal/12000一致，无raw反例；非allworker或因果验收。仅新r113运行副本清理组合命令同样CreateProcess前被拒，内部检查/删除未执行；随后只读核绝对路径/祖先/树无reparse、marker/终结/noConsumer，未重删。**BLOCKED(cleanup-policy)**，保最小证据及active Product/r112native-Probe-bundle继续输入，运行复制未清理，不重试/换工具/搬移绕过；旧拒绝目标不碰。
+
+#695/#713本轮票面4/4、3/3（+0）已回读，评论14910/14911仅报诊断/缺证/下一步。仅新r112离线目录四份API请求正文/评论JSON的检查删除组合命令也CreateProcess前拒绝，内部检查/删除均未执行；不含凭据，已用并回读但未清理，BLOCKED且不重试/换工具，登记评论输入保本轮跑法依据。旧拒绝目标不碰。

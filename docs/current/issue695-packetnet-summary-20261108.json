@@ -980,7 +980,7 @@
       "This light floor1 diagnostic run is not representative 151 heavy combat, a product improvement or completion of the original stutter goal"]
   },
   "sourceGapPositionProbe": {
-    "status": "UNCOVERED(native-position-window-not-run)", "sourceBaseline": "849a2862", "productChanged": false,
+    "status": "OBSERVED(position-sampled-span-not-pixels)", "sourceBaseline": "4f1f53e8", "productChanged": false,
     "newDefaultOffSwitch": "ETGM_SOURCE_GAP_POSITION", "stage": "probe-Late-sprite-transform-projection-not-raster-or-final-order",
     "maximumSelectedEntitiesPerFrame": 8, "perFrameKeyBoxing": false, "outputBufferedUntilWindowEnd": true,
     "positionFields": ["world", "screen", "camera", "objectId", "active", "rendererEnabled", "inView", "gameDelta"],
@@ -989,14 +989,17 @@
     "privateProbeCompile": {"sources": 143, "references": 19, "errors": 0, "existingWarnings": 160, "scratch": "DELETED"},
     "supersededIntermediateCleanup": {"directory": "%TEMP%/etgm695-position-probe-20261108-r110-84ae775d",
       "status": "BLOCKED(cleanup-policy)", "commandCreated": false, "removed": false, "retriedOrBypassed": false},
-    "nextWindow": {"directory": "build/issue695-sourcegap-position-20261108-r111-84ae775d", "launched": false,
+    "nativeWindow": {"directory": "build/issue695-sourcegap-position-20261108-r111-84ae775d", "launched": true,
       "preregistered": true, "scenario": "Combat", "recordedFrames": 12120, "warmupFrames": 120, "retainedFrames": 12000,
       "frequencyWindows": 4, "frameRate": 60, "initialDiagnosticHealth": 100, "normalDamagePreserved": true},
-    "limits": ["No native position samples exist for this new probe; compilation and synthetic tests are not trajectory acceptance",
+    "resultSummary": "issue695-source-position-summary-20261108.json",
+    "trajectoryGaps": {"members": 9, "packetPairs": 5, "activeRendererInView": 7, "partOrAllOffscreen": 2,
+      "worldStationarySteps": 0, "oneScreenStationarySpanMs": 16.2497, "missingPositionsOutsideGaps": 13},
+    "limits": ["Native trajectory evidence covers only the sampled spans, not visible-pixel acceptance or stutter repair",
       "Only interior sampled span of an exact arrival gap is described, not unobserved gap endpoints",
       "Late sprite/projection is not raster pixels, occlusion, whole-renderer visibility or guaranteed final execution order",
       "Screen motion includes camera motion; diagnostic stationary thresholds are not player-visible stall gates",
-      "Other confirmed live games prevented launch; no process, window, log or game state belonging to another task was controlled",
+      "Other games initially prevented launch; they naturally ended and an instant empty scan plus the existing mutex allowed the first actual r111 run",
       "Whole stutter goal remains active and incomplete; finite issue checks do not imply large-pause repair"]
   },
   "limits": [

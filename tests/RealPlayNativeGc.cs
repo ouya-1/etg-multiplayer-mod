@@ -18,6 +18,13 @@ public static class RealPlayNativeGc
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct GcCpuTime
+    {
+        public long sampleStartTicks, sampleEndTicks, kernel100ns, user100ns;
+        public int valid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct FrameMark
     {
         public long ticks, sampleEndTicks, sourceTicks, usedBytes, capacityBytes;
@@ -51,6 +58,8 @@ public static class RealPlayNativeGc
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int ReadEvent(int index, out GcEvent sample);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int ReadCpuTime(int index, out GcCpuTime sample);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int ReadMark(int index, out FrameMark sample);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ScopeCall(int slot);
@@ -79,6 +88,7 @@ public static class RealPlayNativeGc
     private static ReadFrequency etgm_gc_clock_frequency;
     private static WriteMark etgm_gc_mark;
     private static ReadEvent etgm_gc_event_at;
+    private static ReadCpuTime cpuAt;
     private static ReadMark etgm_gc_mark_at;
     private static ScopeCall scopeBegin, scopeEnd;
     private static ReadScopeCount scopeCalls;
@@ -87,7 +97,7 @@ public static class RealPlayNativeGc
     private static PacketCall methodPacket;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes, audioValidate, audioInbox, lateOnly;
+    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes, audioValidate, audioInbox, lateOnly, threadCpu;
     private static int envelopeSize;
     private static byte envelopeType;
     [ThreadStatic]
@@ -127,6 +137,13 @@ public static class RealPlayNativeGc
             etgm_gc_mark_count = (ReadCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_mark_count"), typeof(ReadCount));
             etgm_gc_clock_frequency = (ReadFrequency)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_clock_frequency"), typeof(ReadFrequency));
             etgm_gc_event_at = (ReadEvent)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_event_at"), typeof(ReadEvent));
+            threadCpu = Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_THREAD_CPU") == "1";
+            if (threadCpu)
+            {
+                ScopeCall enableCpu = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_thread_cpu"), typeof(ScopeCall));
+                cpuAt = (ReadCpuTime)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_cpu_at"), typeof(ReadCpuTime));
+                enableCpu(1);
+            }
             etgm_gc_mark_at = (ReadMark)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_mark_at"), typeof(ReadMark));
             scopeBegin = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_begin"), typeof(ScopeCall));
             scopeEnd = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_gc_scope_end"), typeof(ScopeCall));
@@ -417,6 +434,7 @@ public static class RealPlayNativeGc
         }
         int gcCount = etgm_gc_event_count(), markCount = etgm_gc_mark_count();
         int gcWritten = 0, marksWritten = 0;
+        int cpuWritten = 0;
         int methodsCount = methodNet ? methodCount() : 0, methodsWritten = 0;
         if (methodNet)
         {
@@ -448,6 +466,21 @@ public static class RealPlayNativeGc
                     gcWritten++;
                 }
         }
+        if (threadCpu)
+        {
+            using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "native-gc-thread-cpu.tsv")))
+            {
+                writer.WriteLine("index\tsampleStartTicks\tsampleEndTicks\tkernel100ns\tuser100ns\tvalid");
+                GcCpuTime sample;
+                for (int index = 0; index < gcCount && index < 8192; index++)
+                    if (cpuAt(index, out sample) != 0)
+                    {
+                        writer.WriteLine(index + "\t" + sample.sampleStartTicks + "\t" + sample.sampleEndTicks
+                            + "\t" + sample.kernel100ns + "\t" + sample.user100ns + "\t" + sample.valid);
+                        cpuWritten++;
+                    }
+            }
+        }
         using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "native-gc-marks.tsv")))
         {
             writer.WriteLine("index\tticks\tsampleEndTicks\tsourceTicks\tusedBytes\tcapacityBytes\tscope\tframe\tthread\tcamera");
@@ -463,6 +496,7 @@ public static class RealPlayNativeGc
         }
         File.WriteAllText(Path.Combine(directory, "native-gc-status.json"), "{\"status\":\"RECORDED\",\"clockFrequency\":"
             + etgm_gc_clock_frequency().ToString(CultureInfo.InvariantCulture) + ",\"gcEvents\":" + gcCount
+            + ",\"threadCpuRequested\":" + (threadCpu ? "true" : "false") + ",\"threadCpuWritten\":" + cpuWritten
             + ",\"gcWritten\":" + gcWritten + ",\"marks\":" + markCount + ",\"marksWritten\":" + marksWritten
             + ",\"activeScopeCalls\":[" + scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3) + "]"
             + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount

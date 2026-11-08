@@ -19,6 +19,11 @@ class FrameMark(ctypes.Structure):
                ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("camera", ctypes.c_int)]
 
 
+class GcCpuTime(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_int64) for name in ("sample_start", "sample_end", "kernel", "user")] \
+        + [("valid", ctypes.c_int)]
+
+
 class MethodSpan(ctypes.Structure):
     _fields_ = [(name, ctypes.c_int64) for name in ("sample_start", "start", "end", "sample_end", "used_start", "used_end")] \
         + [("scope", ctypes.c_int), ("frame", ctypes.c_int), ("thread", ctypes.c_uint32), ("fault", ctypes.c_int),
@@ -28,6 +33,8 @@ class MethodSpan(ctypes.Structure):
 class NativeGcObserverTests(unittest.TestCase):
     def test_interop_layout_is_fixed_width_x64(self):
         self.assertEqual(ctypes.sizeof(GcEvent), 24)
+        self.assertEqual(ctypes.sizeof(GcCpuTime), 40)
+        self.assertEqual(GcCpuTime.valid.offset, 32)
         self.assertEqual(ctypes.sizeof(FrameMark), 56)
         self.assertEqual(GcEvent.thread.offset, 16)
         self.assertEqual(FrameMark.scope.offset, 40)
@@ -45,6 +52,21 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn("QueryPerformanceCounter", body)
         self.assertIn("InterlockedIncrement", body)
         self.assertIn("GetCurrentThreadId", body)
+
+    def test_thread_cpu_is_opt_in_without_changing_event_layout_or_qpc(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        callback = native.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
+        self.assertIn("if (thread_cpu_enabled)", callback)
+        self.assertIn("GetThreadTimes(GetCurrentThread()", callback)
+        self.assertIn("InterlockedExchange64(&events[index].ticks, event_ticks)", callback)
+        self.assertIn("static GcCpuTime cpu_times[EventCapacity]", native)
+        self.assertIn('Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_THREAD_CPU") == "1"', managed)
+        install = managed.split("threadCpu =", 1)[1].split("etgm_gc_mark_at =", 1)[0]
+        self.assertIn("if (threadCpu)", install)
+        self.assertIn('"etgm_gc_cpu_at"', install)
+        close = managed.split("public static void Close()", 1)[1]
+        self.assertLess(close.index("etgm_gc_end();"), close.index("native-gc-thread-cpu.tsv"))
 
     def test_only_owned_profiler_flags_are_changed(self):
         text = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")

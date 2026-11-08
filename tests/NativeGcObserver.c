@@ -27,6 +27,14 @@ typedef struct {
 } GcEvent;
 
 typedef struct {
+    int64_t sample_start_ticks;
+    int64_t sample_end_ticks;
+    int64_t kernel_100ns;
+    int64_t user_100ns;
+    int valid;
+} GcCpuTime;
+
+typedef struct {
     int64_t ticks;
     int64_t sample_end_ticks;
     int64_t source_ticks;
@@ -55,6 +63,7 @@ typedef struct {
 
 enum { EventCapacity = 8192, MarkCapacity = 262144, ScopeCount = 14, MethodSpanCapacity = 131072 };
 static GcEvent events[EventCapacity];
+static GcCpuTime cpu_times[EventCapacity];
 static FrameMark marks[MarkCapacity];
 static MethodSpan method_spans[MethodSpanCapacity];
 static volatile LONG event_count;
@@ -68,21 +77,45 @@ static __declspec(thread) int active_scopes;
 static __declspec(thread) MethodSpan method_starts[ScopeCount];
 static volatile LONG method_span_count;
 static int method_trace_enabled;
+static int thread_cpu_enabled;
 
 static void __cdecl record_gc(void *profiler, int event_kind, int generation)
 {
     LARGE_INTEGER clock;
+    int64_t event_ticks;
     LONG index;
     (void)profiler;
     if (!capturing) return;
     QueryPerformanceCounter(&clock);
+    event_ticks = clock.QuadPart;
     index = InterlockedIncrement(&event_count) - 1;
     if (index >= EventCapacity) return;
     events[index].event_kind = event_kind;
     events[index].generation = generation;
     events[index].thread_id = GetCurrentThreadId();
     events[index].active_scopes = active_scopes;
-    InterlockedExchange64(&events[index].ticks, clock.QuadPart);
+    if (thread_cpu_enabled) {
+        FILETIME creation, exit_time, kernel, user;
+        QueryPerformanceCounter(&clock);
+        cpu_times[index].sample_start_ticks = clock.QuadPart;
+        cpu_times[index].valid = GetThreadTimes(GetCurrentThread(), &creation, &exit_time, &kernel, &user) != 0;
+        if (cpu_times[index].valid) {
+            cpu_times[index].kernel_100ns = (int64_t)(((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime);
+            cpu_times[index].user_100ns = (int64_t)(((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime);
+        }
+        QueryPerformanceCounter(&clock);
+        cpu_times[index].sample_end_ticks = clock.QuadPart;
+    }
+    InterlockedExchange64(&events[index].ticks, event_ticks);
+}
+
+__declspec(dllexport) void __cdecl etgm_gc_thread_cpu(int enabled) { thread_cpu_enabled = enabled; }
+
+__declspec(dllexport) int __cdecl etgm_gc_cpu_at(int index, GcCpuTime *sample)
+{
+    if (index < 0 || index >= event_count || index >= EventCapacity || !events[index].ticks) return 0;
+    *sample = cpu_times[index];
+    return 1;
 }
 
 __declspec(dllexport) int __cdecl etgm_gc_install(void)
@@ -109,6 +142,7 @@ __declspec(dllexport) void __cdecl etgm_gc_begin(void)
     event_count = 0;
     mark_count = 0;
     method_span_count = 0;
+    if (thread_cpu_enabled) memset(cpu_times, 0, sizeof(cpu_times));
     memset(method_starts, 0, sizeof(method_starts));
     active_scopes = 0;
     for (slot = 0; slot < ScopeCount; slot++) scope_calls[slot] = 0;

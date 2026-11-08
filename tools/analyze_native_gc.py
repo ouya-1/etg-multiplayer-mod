@@ -48,6 +48,39 @@ def distribution(values):
            for name, fraction in (("p50", .5), ("p95", .95), ("p99", .99))}, "max": ordered[-1]}
 
 
+def collector_thread_cpu(events, samples, frequency, requested):
+    if not requested:
+        return {"status": "UNCOVERED(thread-cpu-not-recorded)", "cpuMs": None}
+    if any(event["index"] not in samples for event in events):
+        return {"status": "UNCOVERED(thread-cpu-samples)", "cpuMs": None}
+    points = [samples[event["index"]] for event in events]
+    if len({event["thread"] for event in events}) != 1:
+        return {"status": "UNCOVERED(thread-cpu-mixed-thread)", "cpuMs": None}
+    if any(point["valid"] != 1 for point in points):
+        return {"status": "UNCOVERED(thread-cpu-api)", "cpuMs": None}
+    if any(point["sampleEndTicks"] < point["sampleStartTicks"] or point["sampleStartTicks"] < event["ticks"]
+           or point["kernel100ns"] < 0 or point["user100ns"] < 0 for event, point in zip(events, points)):
+        return {"status": "UNCOVERED(thread-cpu-clock-or-counter)", "cpuMs": None}
+    if any(later["sampleStartTicks"] < earlier["sampleEndTicks"]
+           or later["kernel100ns"] < earlier["kernel100ns"] or later["user100ns"] < earlier["user100ns"]
+           for earlier, later in zip(points, points[1:])):
+        return {"status": "UNCOVERED(thread-cpu-order)", "cpuMs": None}
+    kernel = (points[-1]["kernel100ns"] - points[0]["kernel100ns"]) / 10000
+    user = (points[-1]["user100ns"] - points[0]["user100ns"]) / 10000
+    wall = (events[-1]["ticks"] - events[0]["ticks"]) * 1000 / frequency
+    phase_cpu = None
+    if [event["kind"] for event in events] == list(range(6)):
+        phase_cpu = dict(zip(("preMark", "mark", "markToReclaim", "reclaim", "postReclaim"),
+            [(later["kernel100ns"] + later["user100ns"] - earlier["kernel100ns"] - earlier["user100ns"]) / 10000
+             for earlier, later in zip(points, points[1:])]))
+    return {"status": "OBSERVED(callback-thread-cpu)", "cpuMs": kernel + user,
+        "kernelMs": kernel, "userMs": user, "collectorWallMs": wall, "signedWallMinusCpuMs": wall - kernel - user,
+        "phaseCpuMs": phase_cpu,
+        "maxSampleWallMs": max(point["sampleEndTicks"] - point["sampleStartTicks"] for point in points) * 1000 / frequency,
+        "maxEventToSampleEndMs": max(point["sampleEndTicks"] - event["ticks"] for event, point in zip(events, points)) * 1000 / frequency,
+        "limits": "GetThreadTimes accounts only the callback thread in 100ns units, not 100ns accuracy or all collector workers. Sampling boundaries differ from event QPC; costs and scheduler accounting resolution remain. Signed wall-minus-CPU is not exact off-CPU, independent STW or a heap-cause measurement."}
+
+
 def analyze_role(source, role, frequency_windows=1):
     if frequency_windows not in (1, 4, 10):
         raise ValueError("INVALID(native-frequency-window-count)")
@@ -61,6 +94,15 @@ def analyze_role(source, role, frequency_windows=1):
     if len(events) != status["gcWritten"] or len(marks) != status["marksWritten"]:
         raise ValueError("UNCOVERED(native-table-count)")
     frequency = status["clockFrequency"]
+    cpu_requested = status.get("threadCpuRequested", False)
+    cpu_samples = {}
+    if cpu_requested:
+        recorded_cpu = read_table(source / "native-gc-thread-cpu.tsv")
+        if len(recorded_cpu) != status["threadCpuWritten"] or status["threadCpuWritten"] != status["gcWritten"]:
+            raise ValueError("UNCOVERED(thread-cpu-table-count)")
+        if [point["index"] for point in recorded_cpu] != [event["index"] for event in events]:
+            raise ValueError("UNCOVERED(thread-cpu-event-indices)")
+        cpu_samples = {point["index"]: point for point in recorded_cpu}
     audio_inbox = status.get("audioInboxRequested", False)
     if frequency <= 0 or any(mark["sampleEndTicks"] < mark["ticks"] for mark in marks):
         raise ValueError("INVALID(native-clock-or-anchor)")
@@ -100,6 +142,7 @@ def analyze_role(source, role, frequency_windows=1):
                 current["endThread"] = event["thread"]
                 current["activeAtEnd"] = event_scope_names(event)
                 current["collectorMs"] = milliseconds(event["ticks"] - current["startTicks"])
+                current["threadCpuTiming"] = collector_thread_cpu(current["events"], cpu_samples, frequency, cpu_requested)
                 phase_events = [item for item in current["events"] if item["kind"] <= 5]
                 phase_missing = []
                 if [item["kind"] for item in phase_events] != list(range(6)):

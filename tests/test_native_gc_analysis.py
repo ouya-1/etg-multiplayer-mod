@@ -169,6 +169,79 @@ class NativeGcAnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(timing["markFraction"], 13900 / 14950)
         self.assertIsNone(cycle["stopWorldEnvelopeMs"])
 
+    def test_old_events_do_not_invent_cpu_measurements(self):
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["gcCycles"][0]["threadCpuTiming"],
+                         {"status": "UNCOVERED(thread-cpu-not-recorded)", "cpuMs": None})
+
+    def test_cpu_counter_delta_and_phase_sum_use_100ns_units(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        samples = {event["index"]: {"sampleStartTicks": event["ticks"] + 1, "sampleEndTicks": event["ticks"] + 2,
+            "kernel100ns": 1000 + event["index"] * 100, "user100ns": 2000 + event["index"] * 1000, "valid": 1} for event in events}
+        result = ANALYSIS.collector_thread_cpu(events, samples, 1000000, True)
+        self.assertEqual(result["status"], "OBSERVED(callback-thread-cpu)")
+        self.assertEqual(result["cpuMs"], .55)
+        self.assertAlmostEqual(sum(result["phaseCpuMs"].values()), result["cpuMs"])
+        self.assertAlmostEqual(result["signedWallMinusCpuMs"], 14.95 - .55)
+        self.assertEqual(result["maxSampleWallMs"], .001)
+        self.assertEqual(result["maxEventToSampleEndMs"], .002)
+
+    def test_invalid_missing_or_cross_thread_cpu_is_uncovered(self):
+        events = [{"index": 0, "ticks": 1, "thread": 1, "kind": 0}, {"index": 1, "ticks": 11, "thread": 1, "kind": 5}]
+        samples = {index: {"sampleStartTicks": event["ticks"] + 1, "sampleEndTicks": event["ticks"] + 2,
+            "kernel100ns": index * 100, "user100ns": index * 100, "valid": 1} for index, event in enumerate(events)}
+        self.assertEqual(ANALYSIS.collector_thread_cpu(events, {}, 1000, True)["status"], "UNCOVERED(thread-cpu-samples)")
+        samples[1]["valid"] = 0
+        self.assertEqual(ANALYSIS.collector_thread_cpu(events, samples, 1000, True)["status"], "UNCOVERED(thread-cpu-api)")
+        samples[1]["valid"] = 1
+        events[1]["thread"] = 2
+        self.assertEqual(ANALYSIS.collector_thread_cpu(events, samples, 1000, True)["status"], "UNCOVERED(thread-cpu-mixed-thread)")
+
+    def test_signed_wall_minus_cpu_is_not_clamped_to_off_cpu(self):
+        events = [{"index": 0, "ticks": 1, "thread": 1, "kind": 0}, {"index": 1, "ticks": 11, "thread": 1, "kind": 5}]
+        samples = {index: {"sampleStartTicks": event["ticks"] + 1, "sampleEndTicks": event["ticks"] + 2,
+            "kernel100ns": 0, "user100ns": index * 200000, "valid": 1} for index, event in enumerate(events)}
+        result = ANALYSIS.collector_thread_cpu(events, samples, 1000, True)
+        self.assertEqual(result["cpuMs"], 20)
+        self.assertEqual(result["signedWallMinusCpuMs"], -10)
+        samples[1]["user100ns"] = -1
+        self.assertEqual(ANALYSIS.collector_thread_cpu(events, samples, 1000, True)["status"], "UNCOVERED(thread-cpu-clock-or-counter)")
+
+    def test_cpu_table_is_matched_by_actual_event_index(self):
+        self.write_collector_phase_events()
+        events = ANALYSIS.read_table(self.source / "native-gc-events.tsv")
+        columns = "index sampleStartTicks sampleEndTicks kernel100ns user100ns valid".split()
+        cpu_rows = [[event["index"], event["ticks"] + 1, event["ticks"] + 2, 1000, 2000 + event["index"] * 1000, 1] for event in events]
+        self.write_table("native-gc-thread-cpu.tsv", columns, cpu_rows)
+        status = json.loads((self.source / "native-gc-status.json").read_text())
+        status.update(threadCpuRequested=True, threadCpuWritten=len(cpu_rows))
+        self.write_json("native-gc-status.json", status)
+        cycle = ANALYSIS.analyze_role(self.source, "B")["gcCycles"][0]
+        self.assertEqual(cycle["threadCpuTiming"]["status"], "OBSERVED(callback-thread-cpu)")
+        cpu_rows[1][0] = 0
+        self.write_table("native-gc-thread-cpu.tsv", columns, cpu_rows)
+        with self.assertRaisesRegex(ValueError, "thread-cpu-event-indices"):
+            ANALYSIS.analyze_role(self.source, "B")
+
+    def test_cpu_counter_reversal_and_overlapping_sample_brackets_are_uncovered(self):
+        events = [{"index": 0, "ticks": 1, "thread": 1, "kind": 0}, {"index": 1, "ticks": 11, "thread": 1, "kind": 5}]
+        samples = {index: {"sampleStartTicks": event["ticks"] + 1, "sampleEndTicks": event["ticks"] + 2,
+            "kernel100ns": 1000, "user100ns": 2000 + index * 100, "valid": 1} for index, event in enumerate(events)}
+        samples[1]["kernel100ns"] = 999
+        self.assertEqual(ANALYSIS.collector_thread_cpu(events, samples, 1000, True)["status"], "UNCOVERED(thread-cpu-order)")
+        samples[1]["kernel100ns"] = 1000
+        samples[0]["sampleEndTicks"] = 13
+        self.assertEqual(ANALYSIS.collector_thread_cpu(events, samples, 1000, True)["status"], "UNCOVERED(thread-cpu-order)")
+
+    def test_cpu_output_truncation_does_not_invent_missing_points(self):
+        status = json.loads((self.source / "native-gc-status.json").read_text())
+        status.update(threadCpuRequested=True, threadCpuWritten=4)
+        self.write_json("native-gc-status.json", status)
+        self.write_table("native-gc-thread-cpu.tsv", "index sampleStartTicks sampleEndTicks kernel100ns user100ns valid".split(), [])
+        with self.assertRaisesRegex(ValueError, "thread-cpu-table-count"):
+            ANALYSIS.analyze_role(self.source, "B")
+
     def test_legacy_collector_envelope_does_not_invent_phase_timings(self):
         result = ANALYSIS.analyze_role(self.source, "B")
         self.assertEqual(result["status"], "OBSERVED")
