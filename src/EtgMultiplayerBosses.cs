@@ -1864,10 +1864,31 @@ namespace EtgMultiplayer
                 + " active=" + (ui == null ? "-" : (ui.bossController.IsActive ? 1 : 0) + "/"
                     + (ui.bossController2.IsActive ? 1 : 0) + "/" + (ui.bossControllerSide.IsActive ? 1 : 0))
                 + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
-                + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth;
+                + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth
+                + " hp=" + BossBarDiagHealth();
             if (now == bossBarDiagLast) return;
             bossBarDiagLast = now;
             LogBoth("BOSS-BAR " + now);
+        }
+
+        // #621：原生 `GameUIBossHealthController.UpdateBossHealth` 只在 `percent > 0` 时
+        // `TriggerBossHealth` 点亮血条（`decompiled/GameUIBossHealthController.cs:297-315`）；
+        // `percent <= 0` 走「activating a boss health bar at 0 health」分支，永不激活。
+        // 所以「注册成功但 IsActive 恒 0」只可能是这具 haver 的当前血量为 0（或上限为 0）。
+        private string BossBarDiagHealth()
+        {
+            try
+            {
+                foreach (KeyValuePair<HealthHaver, GameUIBossHealthController> entry in bossBarHealth)
+                {
+                    HealthHaver h = entry.Key;
+                    if (h == null) return "null";
+                    return h.GetCurrentHealth().ToString("F1") + "/" + h.GetMaxHealth().ToString("F1")
+                        + " alive=" + (h.IsAlive ? 1 : 0);
+                }
+            }
+            catch (Exception) { return "err"; }
+            return "-";
         }
 
         private void UpdateClientBossBars(List<HealthHaver> visible, RoomHandler room, string signature)
