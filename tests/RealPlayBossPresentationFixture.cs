@@ -1130,6 +1130,9 @@ public sealed partial class RealPlayProbe
     {
         BossFixtureStage = "intro";
         BossFixtureSamplePhase("intro-start");
+        // #622：名片期望必须在这一刻定下来（boss 还活着），不能等收尾——那时 Agunim 已被
+        // 死亡控制器 `Object.Destroy`。这一步只读 prefab 上的 `SkipBossCard`，不改变任何状态。
+        BossFixtureIntroCardExpected();
         if (role != "A") BossFixtureObserveClientIntro();
         float started = Time.realtimeSinceStartup;
         float until = started + BossFixtureIntroBudget;
@@ -1742,16 +1745,28 @@ public sealed partial class RealPlayProbe
         BossFixtureLogBoth("post-kill hold role=A seconds="
             + BossFixturePostKillHoldSeconds.ToString("0", CultureInfo.InvariantCulture));
         float holdUntil = Time.realtimeSinceStartup + BossFixturePostKillHoldSeconds;
+        bool walkedIntoPit = false;
         while (Time.realtimeSinceStartup < holdUntil)
         {
             // On a Past route the hold exists only to keep the process alive while the native
             // ending runs; once that ending has reached the terminal settlement page there is
             // nothing left to hold for, and waiting the full budget just delays the receipt.
             if (BossFixturePastRoute && BossFixturePastSettlementReached()) break;
+            // #622：Bullet Past 的下一个 boss（Gunon）只能靠**玩家掉进 Agunim 打穿的地板**进入。
+            // 原版链路：`TriggerAgumimFloorBreak` 把 4×4 格的 `fallingPrevented` 置假
+            // （decompiled/BulletPastRoomController.cs:340-353）→ 玩家走上去 → `PitRespawn`
+            // 检测到 `IsFallingIntoOtherRoom`（PlayerController.cs:5935）→ 传送到 ROOM_D
+            // → `CurrentRoom.OnTargetPitfallRoom()`（:6020-6022）→ `DoGunonPitfall`。
+            // w21 里这一步从没发生：夹具只绕圈，所以 `gunonDeath=0 gunonClips=[idle_back]`、
+            // 结局也停在原地。这里按原版做法走过去，不传送、不改 `fallingPrevented`。
+            if (!walkedIntoPit && BossFixturePastRoute && role == "A"
+                && (BossFixtureDeathChain || BossFixtureHealthZero))
+                walkedIntoPit = BossFixtureWalkIntoFloorPit(player);
             BossShotsTick(BossFixtureRoom,
                 BossFixtureKillBudget + 30f, BossFixtureShotHz);
             yield return null;
         }
+        if (walkedIntoPit) BossFixtureLogBoth("post-kill walked into the broken floor pit");
         BossShotsStop();
         // #619：这里原来直接 `Application.Quit()`。那是错的位置：`done.txt` 只有
         // `RealPlayProbe.Finish()` 会写，而 `Finish` 由 `Run()` 协程在
@@ -1761,6 +1776,55 @@ public sealed partial class RealPlayProbe
         if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
             BossFixtureLogBoth("past observation complete role=" + role
                 + "; returning to the probe so it can finalize the receipt");
+    }
+
+    // #622：把玩家按原版方式走到 Agunim 打穿的地板上。
+    // 只做「按住方向键往坑中心走」这一件事：不改 `fallingPrevented`、不传送、
+    // 不调用 `PitRespawn`。掉不掉下去由原版 `PlayerController` 自己判定。
+    // 返回值只表示「已经掉到 ROOM_D 了」（位置离开了原房间），用于日志。
+    private bool BossFixtureWalkIntoFloorPit(PlayerController player)
+    {
+        if (player == null || player.IsInputOverridden) return false;
+        BulletPastRoomController roomC = null;
+        foreach (BulletPastRoomController candidate in UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>())
+            if (candidate != null && candidate.RoomIdentifier == BulletPastRoomController.BulletRoomCategory.ROOM_C)
+            { roomC = candidate; break; }
+        if (roomC == null || roomC.AgunimFloorChunk == null) return false;
+        RoomHandler here = player.CurrentRoom;
+        if (here == null) return false;
+        // 坑的位置**不能**从 `AgunimFloorChunk.transform` 推：`TriggerAgumimFloorBreak` 在
+        // 解锁格子**之前**就把 `localPosition` 改成 `(9.75, 10.625, 12.375)`
+        // （decompiled/BulletPastRoomController.cs:344），而真正被解锁的 4×4 格用的是
+        // `m_agunimFloorBasePosition` —— 它在 `Start()` 里由**改写前**的
+        // `AgunimFloorChunk.transform.position.IntXY() + (2,2)` 算好（`:120`），此后不变。
+        // 按 chunk 现位置算会把玩家引到错误的角落（w22 就是走了 400 秒没掉下去）。
+        IntVector2 basePosition = BossFixtureAgunimFloorBase(roomC);
+        if (basePosition.x == int.MinValue) return false;
+        Vector2 pitCenter = new Vector2(basePosition.x + 2f, basePosition.y + 2f);
+        Vector2 delta = pitCenter - player.CenterPosition;
+        if (delta.sqrMagnitude > 0.04f)
+        {
+            player.usingForcedInput = true;
+            player.forcedInput = delta.normalized;
+        }
+        else
+        {
+            player.forcedInput = Vector2.zero;
+        }
+        // 已经落到别的房间 = 掉坑成功（`PitRespawn` 会把玩家送到 ROOM_D）。
+        return player.CurrentRoom != here;
+    }
+
+    // `BulletPastRoomController.m_agunimFloorBasePosition` 是私有 `IntVector2`，
+    // 没有公开读取途径，而它正是被解锁的 4×4 格的左下角（`:120` 写入、`:350` 消费）。
+    // 用 `int.MinValue` 表示读取失败，调用方据此跳过而不是拿 (0,0) 去走。
+    private IntVector2 BossFixtureAgunimFloorBase(BulletPastRoomController controller)
+    {
+        FieldInfo field = typeof(BulletPastRoomController)
+            .GetField("m_agunimFloorBasePosition", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (field == null) return new IntVector2(int.MinValue, int.MinValue);
+        object value = field.GetValue(controller);
+        return value is IntVector2 ? (IntVector2)value : new IntVector2(int.MinValue, int.MinValue);
     }
 
     // The observer's own read of the terminal settlement (same partial class). Only a Past observer
@@ -2210,9 +2274,32 @@ public sealed partial class RealPlayProbe
         // N1/N2, not in a nonexistent standard card. This is an explicit N/A, not
         // a claim that the specialized presentation was observed.
         if (BossFixturePastRoute && !BossFixturePastIsGunon()) return true;
-        return BossFixtureIntroSeen
-            && BossFixtureCardSeen && BossFixtureBarSeen;
+        if (!BossFixtureIntroSeen || !BossFixtureBarSeen) return false;
+        // #622：`fs_bullet` 里有两具 boss，而名片是**按 prefab 声明**的，不是按场景。
+        // 原版 `GenericIntroDoer` 在 `SkipBossCard` 为真时整个 BossCard 阶段是空的
+        // （decompiled/GenericIntroDoer.cs:357-370：既不调 OnBossCard()，也不调
+        // TriggerBossPortraitCR）。`BossFinalBullet_Agunim` 的该字段是 1
+        // （tools/inspect_agunim_health.py 同源 prefab 直读：Agunim=1、Gunon=0），
+        // 所以对 Agunim 要求 card 是把 Gunon 的流程套到了没有名片的 boss 上。
+        // 这里读实机上这一具 boss 自己的 prefab 声明，不按场景猜。
+        return !BossFixtureIntroCardExpected() || BossFixtureCardSeen;
     }
+
+    private bool BossFixtureIntroCardExpected()
+    {
+        // 必须在 intro 阶段就定下来：Agunim 死后 `AgunimDeathController.HandlePostDeathExplosionCR`
+        // 会 `Object.Destroy(aiActor)`，收尾时 `BossFixturePastBoss` 已经是 Unity 假 null，
+        // 那时再读 prefab 只会得到「不知道 ⇒ 要求名片」的默认值，等于没修。
+        if (BossFixtureIntroCardExpectedKnown) return BossFixtureIntroCardExpectedValue;
+        if (BossFixturePastBoss == null) return true;
+        GenericIntroDoer intro = BossFixturePastBoss.GetComponent<GenericIntroDoer>();
+        BossFixtureIntroCardExpectedValue = intro == null || !intro.SkipBossCard;
+        BossFixtureIntroCardExpectedKnown = true;
+        return BossFixtureIntroCardExpectedValue;
+    }
+
+    private bool BossFixtureIntroCardExpectedKnown;
+    private bool BossFixtureIntroCardExpectedValue = true;
 
     private bool BossFixtureKillLine()
     {

@@ -295,22 +295,42 @@ public sealed partial class RealPlayProbe
     private void BulletSampleEffects()
     {
         if (role != "A") return;
-        if (GameManager.Instance != null && GameManager.Instance.MainCameraController != null
-            && GameManager.Instance.MainCameraController.ManualControl
-            && Player() != null
-            && Vector2.Distance(GameManager.Instance.MainCameraController.OverridePosition.XY(),
-                Player().CenterPosition) < 2f) BulletThroneDoorSeen = true;
+        // `throne` 判据原来只看「相机手动控制且贴着玩家」——那在原生 boss 入场/击杀镜头
+        // 里本来就会成立（w21 从第一行 heartbeat 起就是 1，此时 Agunim 还没掉血）。
+        // 王座门真正的证据是 `EnteredThroneDoorTrigger` 被踩到，而它的触发体在 ROOM_B
+        // （decompiled/BulletPastRoomController.cs:106-110）。用该触发体的 collideable
+        // 状态变化做证据，而不是拿相机状态冒充。
+        BulletThroneDoorSeen = BulletThroneDoorSeen || BulletThroneDoorTriggered();
         if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) BulletFreezeSeen = true;
+        // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
+        // :329 置假）。原来还并列了一条 `Find("CreditsPanel").activeInHierarchy` —— 那是
+        // DF GUI 的常驻件，任何时候都真，w21 从 boss 未受伤的第一行起就 `credits=1`，
+        // 是恒真判据、零证据量。已删除，只保留原版标志。
         if (TimeTubeCreditsController.IsTimeTubing) BulletTimeTubeSeen = true;
-        if (GameUIRoot.Instance != null && GameUIRoot.Instance.Manager != null)
-        {
-            Transform credits = GameUIRoot.Instance.Manager.transform.Find("CreditsPanel");
-            if (credits != null && credits.gameObject.activeInHierarchy) BulletTimeTubeSeen = true;
-        }
         if (Time.timeScale > 0f && (BulletFreezeSeen || BulletTimeTubeSeen)) BulletTimeScaleRestored = true;
         // settlement 只有「产品自己请求了结算」这一个真实来源；读插件字段，不从画面猜。
         BulletVictorySettlement = Field<bool>("victorySettlementRequested")
             || Field<bool>("settlementPending");
+    }
+
+    private bool BulletThroneDoorTriggered()
+    {
+        // 王座门触发体是 `BulletPastRoomController.ThroneRoomDoorTrigger`（ROOM_B，:40 public 字段）。
+        // `EnteredThroneDoorTrigger` 被踩到时做的唯一可观测动作是把自己从
+        // `OnEnterTrigger` 里 `Delegate.Remove` 掉（decompiled/BulletPastRoomController.cs:205-217）：
+        // 它**不**改 `enabled`（`enabled` 由 `HandleRoomBCleared` 在 :218-221 置真，
+        // 是「房间清空」而不是「玩家踩到」）。所以判据是回调链里已经找不到这个委托。
+        BulletPastRoomController roomB = BulletFindRoom(BulletPastRoomController.BulletRoomCategory.ROOM_B);
+        if (roomB == null) return false;
+        SpeculativeRigidbody trigger = roomB.ThroneRoomDoorTrigger;
+        if (trigger == null) return false;
+        Delegate chain = trigger.OnEnterTrigger;
+        if (chain == null) return false;
+        Delegate[] parts = chain.GetInvocationList();
+        for (int i = 0; i < parts.Length; i++)
+            if (parts[i].Method != null && parts[i].Method.Name == "EnteredThroneDoorTrigger")
+                return false;
+        return true;
     }
 
     private PlayerController Player()
