@@ -236,12 +236,19 @@ namespace EtgMultiplayer
                 for (int index = 0; index < materials.Length; index++)
                 {
                     shaders[index] = frame.Materials[index].Shader;
-                    materials[index] = new Material(ShaderCache.Acquire(shaders[index]));
-                    if (materials[index].shader == null) missingShaders.Add(shaders[index]);
+                    // `ShaderCache.Acquire` 是 `Shader.Find(name)`，客机没有该 shader 时返回 null，
+                    // 而 `new Material(null)` 会抛 NRE（`Internal_CreateWithShader`）。w25/w26 实测：
+                    // 崩在建材质这一句，`materials` 停在半填状态，之后 `replace` 不再为真，
+                    // 每一帧都用那些 null 槽位调 `ApplyMaterial`（w25 单窗 37,495 次）。
+                    // 取不到就留空槽，后面跳过该槽——不是新造防护，是让这条已实测的路径不再崩。
+                    Shader shader = ShaderCache.Acquire(shaders[index]);
+                    if (shader == null) missingShaders.Add(shaders[index]);
+                    else materials[index] = new Material(shader);
                 }
                 renderer.sharedMaterials = materials;
             }
-            for (int index = 0; index < materials.Length; index++) PastSceneCapture.ApplyMaterial(materials[index], frame.Materials[index], resolve);
+            for (int index = 0; index < materials.Length; index++)
+                if (materials[index] != null) PastSceneCapture.ApplyMaterial(materials[index], frame.Materials[index], resolve);
             if (system != null)
             {
                 int count = frame.Vertices.Length / 10;

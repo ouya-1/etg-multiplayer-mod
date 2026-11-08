@@ -120,7 +120,14 @@ namespace UnityEngine
         public Shader shader;
         public Texture mainTexture;
         public string[] shaderKeywords = new string[0];
-        public Material(Shader value) { shader = value; }
+        // Unity 的 `Material(Shader)` 走 `Internal_CreateWithShader`，shader 为 null 时
+        // 直接抛 NRE（w25/w26 实测 `Material..ctor <0x00024>` → `Internal_CreateWithShader`）。
+        // 桩必须照做，否则「建材质时崩掉、数组半填」这条路径完全测不出来。
+        public Material(Shader value)
+        {
+            if (value == null) throw new NullReferenceException("Internal_CreateWithShader");
+            shader = value;
+        }
         public bool HasProperty(string name) { return properties.ContainsKey(name); }
         public float GetFloat(string name) { return (float)properties[name]; }
         public void SetFloat(string name, float value) { properties[name] = value; }
@@ -320,6 +327,12 @@ public static class PastSceneVisualTests
         blankVisual.Apply(blank);
         string[] blankMissed = PastSceneVisual.TakeMissingShaderNames();
         Check(blankMissed.Length == 1 && blankMissed[0] == "", "empty shader name recorded distinctly");
+        // 取不到 shader 不能把 view 变成永久故障：第二帧必须能正常走完（不抛异常），
+        // 且 `replace` 不会因为半填数组而为假。修前 w25 单窗 37,495 次 ApplyMaterial NRE
+        // 就是「半填 → replace 永假 → 每帧用 null 槽」造成的。
+        blankVisual.Apply(blank);
+        blankVisual.Apply(blank);
+        Check(blankVisual.IsAlive(), "visual survives repeated frames with a missing shader");
         ShaderCache.Missing.Clear();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
