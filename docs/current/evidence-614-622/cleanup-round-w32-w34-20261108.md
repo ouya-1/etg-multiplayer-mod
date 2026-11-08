@@ -24,10 +24,13 @@
 |---|---|
 | `build/native-619-w32`（199 MB） | 本轮「激光已建可见」的决定性读数来源 |
 | `build/native-619-w33`（203 MB） | 本轮「几何不是空的」的决定性读数来源 |
-| `build/native-619-w34`（运行中） | 本活跃窗口 |
+| `build/native-619-w35`（199 MB） | **窗口状态 `FAIL(INCOMPLETE B)`**，客机 995 s 提前退出；保留待查 |
+| `build/native-619-w36`（运行中） | 本活跃窗口 |
 | `build/run-619-with-game-dir.ps1` | 现役启动入口（wrapper 缺 `-GameDirectory` 的绕过） |
 
-**w32/w33 保留到本轮结论全部落盘、不再需要复核为止。**
+**后续移除**：`build/native-619-w34`（199.9 MB）——其结论已全部落盘
+（`w34-beam-missing-confirmed`、`w34-salvage-attribution-refuted`、
+`w34-missing-shaders-are-credits-tunnel`），删除时已核对路径与无活跃进程。
 
 ## BLOCKED：`local/`
 
