@@ -898,7 +898,13 @@ namespace EtgMultiplayer
                         runningPortrait = BossPortraitSettings(actor, player.CurrentRoom);
                         runningGull = actor.GetComponent<GatlingGullIntroDoer>() != null;
                     }
-                    if ((frame.flags & 2) == 0 || actor.healthHaver == null) continue;
+                    if ((frame.flags & 2) == 0 || actor.healthHaver == null)
+                    {
+                        // #621：这一条是客机血条「无声消失」最可能的入口，分两项记，
+                        // 免得把「主机没发血条位」和「replica 没有 HealthHaver」混成同一个数。
+                        if ((frame.flags & 2) == 0) bossBarNoFlag++; else bossBarNoHealth++;
+                        continue;
+                    }
                     HealthHaver health = actor.healthHaver;
                     if (health.GetMaxHealth() != frame.maximum) health.SetHealthMaximum(frame.maximum);
                     health.ForceSetCurrentHealth(frame.health);
@@ -1843,9 +1849,31 @@ namespace EtgMultiplayer
                 + " restored=" + (bossCameraLeaseSavedManual ? 1 : 0));
         }
 
+        // #621：「客机看不到 boss 血条」。这条链路有好几个静默早退点
+        // （`GameUIRoot==null`、`(flags & 2)==0`、`healthHaver==null`、`removalsOnly && signature 相同`），
+        // 光看结果分不清停在哪一步。按「变化时各打一条」记录：进入次数、注册/注销次数，
+        // 以及三个 bossController 的 IsActive —— 后者是原生真正决定画不画血条的量。
+        private long bossBarUpdates, bossBarRegisters, bossBarDeregisters, bossBarClears;
+        private long bossBarNoFlag, bossBarNoHealth;
+        private string bossBarDiagLast = "";
+        private void LogBossBarDiag(string why, int visibleCount)
+        {
+            GameUIRoot ui = GameUIRoot.Instance;
+            string now = why + " visible=" + visibleCount
+                + " ui=" + (ui == null ? "null" : "ok")
+                + " active=" + (ui == null ? "-" : (ui.bossController.IsActive ? 1 : 0) + "/"
+                    + (ui.bossController2.IsActive ? 1 : 0) + "/" + (ui.bossControllerSide.IsActive ? 1 : 0))
+                + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
+                + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth;
+            if (now == bossBarDiagLast) return;
+            bossBarDiagLast = now;
+            LogBoth("BOSS-BAR " + now);
+        }
+
         private void UpdateClientBossBars(List<HealthHaver> visible, RoomHandler room, string signature)
         {
-            if (GameUIRoot.Instance == null) return;
+            if (GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
+            bossBarUpdates++;
             bool removalsOnly = room == bossBarRoom;
             foreach (HealthHaver health in visible)
             {
@@ -1859,22 +1887,24 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<HealthHaver, GameUIBossHealthController> entry in bossBarHealth)
                     if (!visible.Contains(entry.Key) && entry.Value != null)
-                        entry.Value.DeregisterBossHealthHaver(entry.Key);
+                    { entry.Value.DeregisterBossHealthHaver(entry.Key); bossBarDeregisters++; }
             }
             else
             {
                 ClearBossBars();
+                bossBarClears++;
                 foreach (HealthHaver health in visible)
                 {
                     GameUIBossHealthController ui = BossController(health);
                     string name = BossHealthBarName(health, room);
-                    if (ui != null) ui.RegisterBossHealthHaver(health, name);
+                    if (ui != null) { ui.RegisterBossHealthHaver(health, name); bossBarRegisters++; }
                 }
             }
             bossBarHealth.Clear();
             foreach (HealthHaver health in visible) bossBarHealth[health] = BossController(health);
             bossBarRoom = room;
             bossBarSignature = signature;
+            LogBossBarDiag(removalsOnly ? "prune" : "rebuild", visible.Count);
         }
 
         private static void ClearBossBars()
