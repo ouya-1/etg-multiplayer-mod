@@ -1723,15 +1723,14 @@ public sealed partial class RealPlayProbe
             yield return null;
         }
         BossShotsStop();
-        // The host reaches the same terminal settlement page as the client (Past route only), so it
-        // needs the same explicit exit or the runner can never finalize the run's receipt.
+        // #619：这里原来直接 `Application.Quit()`。那是错的位置：`done.txt` 只有
+        // `RealPlayProbe.Finish()` 会写，而 `Finish` 由 `Run()` 协程在
+        // `yield return BossFixtureChecks()` 返回之后调用。抢先 Quit ⇒ 没有 done.txt
+        // ⇒ runner 判 `EARLY_EXIT_OR_INCOMPLETE`（w64 两端都是这个形状）。
+        // 该协程本来就会正常返回，所以只要把「演完了」记下来让收尾走完即可。
         if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
-        {
             BossFixtureLogBoth("past observation complete role=" + role
-                + "; quitting so the runner can finalize the receipt");
-            yield return null;
-            Application.Quit();
-        }
+                + "; returning to the probe so it can finalize the receipt");
     }
 
     // The observer's own read of the terminal settlement (same partial class). Only a Past observer
@@ -2036,17 +2035,12 @@ public sealed partial class RealPlayProbe
                 yield return null;
             }
         }
-        // The custom multiplayer settlement page is a terminal UI: it does not return to gameplay, so a
-        // Past run that reaches it never exits on its own and the runner can never write a receipt.
-        // Other native fixtures end the same way. Only the Past route opts in, so every other boss
-        // fixture keeps its previous exit behaviour untouched.
+        // #619：同 `BossFixtureKillBoss` 那边——`Application.Quit()` 会抢在
+        // `RealPlayProbe.Finish()` 之前结束进程，`done.txt` 永远写不出（w64 客机就是这个形状）。
+        // 本协程正常返回后 `Run()` 会走 `Finish("PASS real play")`。
         if (BossFixturePastRoute && (BossFixtureDeathChain || BossFixtureHealthZero))
-        {
             BossFixtureLogBoth("past observation complete role=" + role
-                + "; quitting so the runner can finalize the receipt");
-            yield return null;
-            Application.Quit();
-        }
+                + "; returning to the probe so it can finalize the receipt");
         BossFixtureLogBoth("client fight observed bossGone="
             + (BossFixtureDeathChain ? 1 : 0)
             + " roomCleared=" + (BossFixtureRoomClearedState ? 1 : 0)
