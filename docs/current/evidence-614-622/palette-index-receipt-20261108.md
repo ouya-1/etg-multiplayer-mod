@@ -44,9 +44,36 @@ paletteNonEmpty  = [[13,0], [13,1], [14,0..15], [15,0..15]]     ← 34 个
 ```
 
 **列 13 的非空格在 row 0 和 row 1；图引用的却是 row 14 和 row 15 ——那两个格子是空的。**
-所以 222、223 这两个 R 值指向调色板的空槽。
 
 「34 = 2+16+16」只是**数字上的巧合**，不是槽位对应。
+
+### 第三版：排除「透明 texel 落在空槽」这个良性解释后，仍然 FAIL
+
+独立核验提出一个我没想到的分支：`distinctA=[0,255]` 说明图里有全透明 texel，
+若 R=222、223 那两格恰是 alpha=0，它们永远不会以可见颜色被采样，
+那么指向空槽是**良性**的，`x=R>>4,y=R&15` 在可见像素上仍成立。
+
+这个可以测，已加 `distinctRVisible`（只取 alpha>0 的像素）并重跑：
+
+```
+python -I tools/inspect_pilot_ship_palette.py --json build/palette-receipt3.json
+EXIT=1
+
+PASS  mainTex G channel all zero
+PASS  mainTex B channel all zero
+PASS  mainTex R varies
+FAIL  every VISIBLE referenced slot is non-empty in palette
+FAIL  visible referenced slots cover all palette non-empty cells
+FAIL  all referenced slots (incl. transparent) are non-empty
+
+visiblePixelCount   = 31484
+distinctRVisible    = [222..255]（34 个，含 222 和 223）
+distinctRTransparent= [222,223,225,...,254]（23 个）
+usedSlotsVisible    = [[13,14],[13,15],[14,0..15],[15,0..15]]（仍是 34 个）
+```
+
+**`222` 和 `223` 出现在 alpha>0 的可见像素里**，所以那两格空槽是真实失配，
+不是透明像素造成的良性情况。这个分支被否证，FAIL 维持。
 
 ## 现在能说什么
 
@@ -54,11 +81,11 @@ paletteNonEmpty  = [[13,0], [13,1], [14,0..15], [15,0..15]]     ← 34 个
 |---|---|
 | `_MainTex=atlas0_pmap` 与 `_PaletteTex=atlas0_palette` **同时绑定在同一份材质上** | **成立**（回执 JSON 的 `m_TexEnvs` 直读：`atlas0_pmap` 256×512、`atlas0_palette` 16×16） |
 | `atlas0_pmap` 是索引图（G/B 恒 0、A 只有 0/255、R 落在高位连续区间） | **成立**（材质双绑定 + 通道读数） |
-| `x=R>>4, y=R&15` 且每个被引用槽位都非空 | **被推翻**（列 13 的 row 14/15 是空的） |
+| `x=R>>4, y=R&15` 且每个被引用槽位都非空 | **未验证 / 有 2 个反例未解释**（列 13 的 row 14/15 是空的，且 222/223 出现在可见像素上） |
 | 「五条判据共同证明」 | **被推翻**（判据 3 恒真、判据 2 无区分力） |
 
-索引图这个大方向仍然成立（材质同时挂 `_MainTex` + 16×16 `_PaletteTex`、G/B 恒 0、A 只有 0/255），
-但**索引到槽位的具体映射没有对上**，这一层仍是未解。
+索引图这个大方向成立（材质同时挂 `_MainTex` + 16×16 `_PaletteTex`、G/B 恒 0、A 只有 0/255）；
+但**索引到槽位的具体解码式没有对上，有 2/34 的反例**，这一层未解。
 
 ## 另一处必须更正：共享材质不是「只有 mainTexture」
 

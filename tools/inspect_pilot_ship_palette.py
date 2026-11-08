@@ -155,6 +155,14 @@ def inspect(bundle):
                 info["distinctG"] = sorted({p[1] for p in pixels})
                 info["distinctB"] = sorted({p[2] for p in pixels})
                 info["distinctA"] = sorted({p[3] for p in pixels})
+                # 2026-11-08（独立核验提出的分支）：图里有 alpha=0 的 texel，
+                # 那些 texel 永远不会以可见颜色被采样。所以「引用了调色板的空槽」
+                # 只有在**该 R 值出现在 alpha>0 的像素上**时才是真失配。
+                # 这里把可见像素的 R 单独列出来，判据用这一份而不是全部 R。
+                visible = [p for p in pixels if p[3] > 0]
+                info["visiblePixelCount"] = len(visible)
+                info["distinctRVisible"] = sorted({p[0] for p in visible})
+                info["distinctRTransparent"] = sorted({p[0] for p in pixels if p[3] == 0})
             except Exception as error:  # 资源读不出来时如实记，不伪造读数
                 info["imageError"] = str(error)
         elif tag == "palette":
@@ -205,12 +213,19 @@ def inspect(bundle):
             # 每个 (col,row) 是否真的非空 —— 需要逐格 alpha，而不只是列计数。
             occupied = set(tuple(c) for c in (palette.get("nonEmptyCells") or []))
             referenced = sorted({(r >> 4, r & 15) for r in reds})
+            # 只统计 alpha>0 的像素：全透明 texel 不会被采样，指向空槽是良性的。
+            visible_reds = [r for r in (main.get("distinctRVisible") or []) if r != 0]
+            referenced_visible = sorted({(r >> 4, r & 15) for r in visible_reds})
             report["usedSlots"] = [list(s) for s in referenced]
+            report["usedSlotsVisible"] = [list(s) for s in referenced_visible]
             report["paletteNonEmptyCells"] = sorted(list(s) for s in occupied)
-            checks.append(("every referenced slot is non-empty in palette",
+            checks.append(("every VISIBLE referenced slot is non-empty in palette",
+                           all(s in occupied for s in referenced_visible)))
+            checks.append(("visible referenced slots cover all palette non-empty cells",
+                           set(referenced_visible) == occupied))
+            # 全量版本（含透明 texel）只作对照，不作为失败依据。
+            checks.append(("all referenced slots (incl. transparent) are non-empty",
                            all(s in occupied for s in referenced)))
-            checks.append(("referenced slots cover all palette non-empty cells",
-                           set(referenced) == occupied))
             report["usedColumns"] = used_columns
             report["paletteColumns"] = columns
     report["checks"] = [{"name": n, "ok": bool(v)} for n, v in checks]
