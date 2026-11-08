@@ -70,3 +70,17 @@ w33 的读数正是这个形态：
 - 上述由源码直接读出。
 - 未统计历史各窗口中「`credits=1` 其实是残留」的具体次数；
   能确定的只是**这个判据本身不可靠**，不宣称此前每条 credits 结论都错。
+
+## 现场印证（w43，同日）
+
+w43 是全新进程启动的双端窗口，同一夹具、同一路线：
+
+```
+主机 126.90  PILOT-OBSERVE heartbeat death=0 gone=0 clips=[core_idle] freeze=0 credits=0 settlement=0
+主机 156.93  PILOT-OBSERVE heartbeat death=0 gone=0 clips=[core_idle] freeze=0 credits=0 settlement=0
+```
+
+**`credits=0`**。而 w33 在同一夹具、同一阶段读到的是 `credits=1`。
+两次唯一的差别是进程历史（w33 那个进程此前跑过结局段）。
+
+这印证了「`credits` 反映的是进程内的残留状态，而不是本局的阶段」。
