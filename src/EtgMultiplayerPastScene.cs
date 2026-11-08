@@ -87,6 +87,8 @@ namespace EtgMultiplayer
         private float pastSceneDiagAt;
         private long pastSceneSent;
         private long pastSceneReceived;
+        private long pastBeamCalls;
+        private long pastBeamNonNull;
 
         private static readonly string[] PastSceneDeathTypes = { "LichDeathController", "MegalichDeathController",
             "InfinilichDeathController", "BossFinalRogueDeathController", "BossFinalMarineDeathController",
@@ -337,8 +339,12 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || !plugin.pastSceneActive) return;
+            // #619：w32 实测 rogue-beam 一条都没登记，但 rogue-gun 每帧都在——
+            // 要么这个 postfix 根本没被调（patch 没挂上），要么 `m_laserBeam` 一直 null。
+            // 两个计数直接分开这两种情况。
+            plugin.pastBeamCalls++;
             BasicBeamController beam = (BasicBeamController)AccessTools.Field(typeof(BossFinalRogueLaserGun), "m_laserBeam").GetValue(__instance);
-            if (beam != null) plugin.RegisterPastSceneObject(beam.gameObject, "rogue-beam/" + plugin.PastSceneId("rogue-beam-instance/" + beam.GetInstanceID()));
+            if (beam != null) { plugin.pastBeamNonNull++; plugin.RegisterPastSceneObject(beam.gameObject, "rogue-beam/" + plugin.PastSceneId("rogue-beam-instance/" + beam.GetInstanceID())); }
             plugin.RegisterPastSceneObject(__instance.gameObject, "rogue-gun/" + BossChildPath(__instance.transform, __instance.ship.transform));
         }
 
@@ -600,9 +606,15 @@ namespace EtgMultiplayer
                 {
                     string beams = "";
                     foreach (KeyValuePair<Renderer, PastSceneSource> entry in hostPastSceneSources)
-                        if (entry.Value.Identity.IndexOf("rogue-", StringComparison.Ordinal) >= 0)
-                            beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0);
+                    {
+                        if (entry.Value.Identity.IndexOf("rogue-", StringComparison.Ordinal) < 0) continue;
+                        MeshFilter filter = entry.Key != null ? entry.Key.GetComponent<MeshFilter>() : null;
+                        Mesh mesh = filter != null ? filter.sharedMesh : null;
+                        beams += " " + entry.Value.Identity + "=" + (entry.Key != null && entry.Key.enabled ? 1 : 0)
+                            + ":g" + (mesh != null ? mesh.vertexCount + "/" + (mesh.subMeshCount > 0 ? mesh.GetTriangles(0).Length : 0) : "none");
+                    }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
+                        + " calls=" + pastBeamCalls + " beamNonNull=" + pastBeamNonNull
                         + " rogue=" + (beams.Length == 0 ? "none" : beams));
                 }
             }
