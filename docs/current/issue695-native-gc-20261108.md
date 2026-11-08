@@ -657,3 +657,32 @@ r104实际RECORDED并自然结束，owned8448/22900及四GAME/CAPTURE终结failu
 **收紧失效措辞**：before正mode1本来就使NoneKnown=false；posthook false只证真实callback之后状态为false，**不直接证明cachedNone true→false跃迁**。该额外跃迁研究保持`UNCOVERED(scene-cachedNone-transition)`，不把它追加成原S2新条件。按原S2“None/三正模式/首读/preStart/同值setter/replacement/destroy/QuickRestart等价”有限判据，合并已有27实际源码合成、r98三模式与r104真实重开/场景/替换证据，**S2可勾，#713为2/3（本轮+1）**。任意外部mod直接Instantiate、正常挑战完整视听、S3完整可见回归、独立GC主因及整个Goal仍未验；不因这条生命周期PASS勾#695 M4。
 
 r104七份实际managed/runner源和产品logs另保本run，路径/祖先/树无重解析、marker/owned终结核完；仅新r104 inputs/runtime/save/helper清理CreateProcess前拒绝/BLOCKED未执行、不重试/换工具，旧拒绝对象不碰。自有r103活跃Probe/bundle留继续输入，未部署正式151。当前#6953/4（本轮+0）、PR698开放、完整卡顿Goal继续；下一步补S3所列真实可见回归及代表后层非GC/GC负载，不以约3.7ms写方法或一次重开代80–170ms暂停归因。
+
+### r105–r108真实分配接口机制：晚装回调沉默
+
+自有基线`2d3575de`/main`2a1e923e`，产品155/r95不变。再次解析实际Mono806具名导出，`mono_profiler_install_allocation`存在；这不等于回调可用。原source-gap短窗无HOLD不证明更长窗必无，但普通首层延长仍可能低信息；本轮改验证actual allocation能力，不再用净used当allocated。只tests默认关`ETGM_NATIVE_ALLOC_SMOKE`在固定窗结束、GC捕获关闭后启独立profiler token，allocation flag1<<7；原GC callback一行不动。不运行旧alloc291 hash/Frida身份流程，不调用私有地址/强制GC/另一libgc。
+
+公开Unity unity-2017.4的profiler.h签名是单参install_allocation(callback)、三参callback(profiler,obj,class)，flag128；object.c正常数组max_length/string length在allocation通知前初始化，size读逻辑shallow非allocator bytes。native smoke只size/atomic main-other计数，main前64phase/size预分配，不输出对象指针/内容、不分配字符串/IO；托管byte[16]/[4096]和Mono原生相同两数组用四phase区分，窗后导出，other没有known control不作全线程覆盖。
+
+#695评论14850预登记唯一r106 `build/issue695-alloc-smoke-idle-20261108-r106-84ae775d`，原r95Product/r105新Probe/helper，Idle首层原seed/Pilot/UDP/native960×540/60fps/3120剔1203000/原3血，其余重量臂关。实际owned4648/23308完整终结，frame/nativeOBSERVED，保留A2396..5395/B1716..4715；两端native原生数组logical size56/4136可读，**managed/native四phase callback全0**。alloc分析两端UNCOVERED(managed/native-known-array-callback)，旧r106未录flags另保UNCOVERED(allocation-event-flag)，不能把RECORDED写出状态当观测PASS，也不能叫零分配。
+
+r107仅补公开`mono_profiler_get_events()`读取before/during/after，新的helper/Probe均重新私编；是全局OR mask不是per-token直读。#695评论14851登记唯一r108 `build/issue695-alloc-flags-idle-20261108-r108-84ae775d`，同产品/场景合同。实际owned37456/29836终结无failure，两端flags **0→128→0**，native sizes仍56/4136，callback/sampleRows/main/other仍0，TSV只有表头。全局位开启/恢复有据，token回调是否执行无据；`UNCOVERED(managed/native-known-array-callback)`，不把globalOR叫独立token回读。分析校验完整flags/前existing位/后恢复、callbackCount/writtenRows/dropped分开、已知数组尺寸差4080、空/截断都缺证，旧表不补flags。
+
+|窗/端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期|
+|---|---|---|---|
+|r106 A|16.585638 / 16.573 / 19.107 / 21.007 / 75.480|1 / 0|1|
+|r106 B|16.589926 / 16.568 / 17.940 / 20.965 / 92.172|1 / 0|1|
+|r108 A|16.593670 / 16.570 / 20.114 / 23.106 / 98.934|1 / 0|1|
+|r108 B|16.600129 / 16.569 / 18.240 / 21.684 / 114.951|1 / 1|1|
+
+r108保留A2440..5439/B1719..4718，B4228长帧114.951/collector92.2948ms在**先前固定窗**，不因窗后smoke制造复现；Acollector74.876ms。r106A/Bcollector68.5598/74.5856ms。各窗仅1周期无完整相邻间隔，新观察器不拿窗间分位当产品改善。独立raw确认原表/终结/0回调/globalflags与B长帧实际先后。
+
+公开object.c的static profile_allocs初TRUE，在`mono_class_get_allocation_ftn`首次无allocation位时永久置FALSE，后加flag不恢复；这是晚装沉默的源码候选，不代精确补丁级私有值实测。只读实际DLL反汇编确认install_allocation单参写callback、per-profiler设置OR全局、get_events读同全局；array_new_specific先写length，再由一个private布尔门决定是否通知。**未读运行时私有门、不调用私有地址或改它**，不能断言已精确归因沉默。mono_gc_enable_events仅通知GC/heapresize，不是分配开关，不调用。两次同路线已给新信息（第二次global位），不第三次重复追成功；下一步如继续此方向必须合法更早安装或换可覆盖方法，不修产品来迁就量具。
+
+8→10个smoke合成、15ABI/source、34nativeGC与27frame测试通过；指定MonoGc1源0refs0错0警告、Probe143源19refs0错160既有警告，PlanOnly→私编两组scratch DELETED。静态审查最初将RECORDED与sampleRows语义当假PASS，分析器已明写OBSERVED/UNCOVERED与64容量/实际写出/丢行，口径澄清后不增guard；flags全局归属限制保留。r106/r108实际managed/runner源/产品logs与最小原表已另保，r108当前native源另保；r106 native编译前未单独冻结源码，不能以r108新flags源码冒充它。各run路径/祖先/树无重解析/marker/owned终结核完；各新执行副本清理CreateProcess前拒绝/BLOCKED未执行、不重试/换工具，旧拒绝对象不碰。
+
+### 原票验收口径纠正（不改写历史失败）
+
+重新逐字核#713 S3：只产品变量、getter/Inventory至少−90%、列帧分位/GC/calls/net/负值与“所列可见行为回归”；“所列”是S2的None/三正模式/首读/preStart/同值/replacement/destroy/QuickRestart，不是全游戏像素视听。r94/r96 Idle与r100/r101 Combat单变量分别−97.8365/−97.8489%，getter97→0/98→0、GC如实1→1；r98/r104原列有限原生等价已验。此前因后加“完整视听未齐”阻止S3属于扩大验收，本轮明确纠正：**#713 S3可勾，3/3（本轮+1）**，不关闭票、不将它称共享大GC或整个Goal修完。scene-cachedNone跃迁、自然挑战完整视听/任意外部mod与后层负载边界继续缺证，不额外追加成原票拒收条件。
+
+#695 M4原文只要求证据指向的“单点修复完成同法复测与可见行为回归”，未要求GC率下降/共享大GC全部修复；#713有限修复因此支持 **M4勾选，4/4（本轮+1）**。这是有限诊断清单，不等于用户原始“客机卡顿成因修掉”的完整Goal；大GC暂停/客机独有后层负载/完整性能目标仍未解决，Goal保持active，两票及PR保持open，正式151未动。下一步推进真正剩余大暂停与代表负载问题，不再为已验有限票凭空新增验收门或重复跑小热点。

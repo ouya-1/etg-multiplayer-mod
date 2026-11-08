@@ -50,8 +50,8 @@ class NativeGcObserverTests(unittest.TestCase):
         text = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
         self.assertIn('"mono_profiler_set_profiler_events"', text)
         self.assertNotIn('"mono_profiler_set_events"', text)
-        self.assertNotIn('"mono_profiler_install_allocation"', text)
-        self.assertNotIn("1 << 7", text)
+        gc_begin = text.split("void __cdecl etgm_gc_begin", 1)[1].split("__declspec(dllexport)", 1)[0]
+        self.assertNotIn("1 << 7", gc_begin)
         self.assertIn("set_events(&profiler_token, 1 << 8)", text)
         self.assertNotIn("mono_gc_collect", text)
 
@@ -63,6 +63,24 @@ class NativeGcObserverTests(unittest.TestCase):
         self.assertIn("finalizer: new HarmonyMethod", managed)
         self.assertNotIn("ETGM_NATIVE_ALLOC_TRACE", managed)
         self.assertNotIn("AllocateSelfTest", managed)
+
+    def test_allocation_smoke_is_separate_owned_profiler_after_fixed_window(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        callback = native.split("static void __cdecl record_allocation", 1)[1].split("__declspec(dllexport)", 1)[0]
+        for forbidden in ("malloc", "read_used(", "read_capacity(", "fprintf", "WriteFile", "EnterCriticalSection", "mono_class_get_name"):
+            self.assertNotIn(forbidden, callback)
+        self.assertIn("alloc_object_size(object)", callback)
+        self.assertIn("record_allocation(void *profiler, void *object, void *klass)", native)
+        self.assertIn("set_events(&alloc_profiler_token, 1 << 7)", native)
+        close = managed.split("public static void Close()", 1)[1]
+        self.assertLess(close.index("etgm_gc_end();"), close.index('"ETGM_NATIVE_ALLOC_SMOKE"'))
+        smoke = managed.split("private static void AllocationSmoke()", 1)[1].split("public static void Close()", 1)[0]
+        self.assertIn("new byte[16]", smoke)
+        self.assertIn("new byte[4096]", smoke)
+        self.assertIn("nativeArray(16)", smoke)
+        self.assertIn("nativeArray(4096)", smoke)
+        self.assertIn("finally { end(); }", smoke)
 
     def test_managed_probe_is_disabled_before_loading_native_library(self):
         text = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")

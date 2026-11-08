@@ -10,6 +10,13 @@ typedef void (__cdecl *InstallProfiler)(void *, void *);
 typedef void (__cdecl *InstallGc)(GcCallback, void *);
 typedef void (__cdecl *SetEvents)(void *, int);
 typedef int64_t (__cdecl *ReadHeap)(void);
+typedef void (__cdecl *AllocCallback)(void *, void *, void *);
+typedef void (__cdecl *InstallAlloc)(AllocCallback);
+typedef unsigned int (__cdecl *ReadObjectSize)(void *);
+typedef void *(__cdecl *ReadRuntimePointer)(void);
+typedef void *(__cdecl *FindRuntimeClass)(void *, const char *, const char *);
+typedef void *(__cdecl *NewRuntimeArray)(void *, void *, uintptr_t);
+typedef int (__cdecl *ReadProfilerEvents)(void);
 
 typedef struct {
     int64_t ticks;
@@ -231,6 +238,110 @@ __declspec(dllexport) int __cdecl etgm_gc_mark_at(int index, FrameMark *mark)
     if (index < 0 || index >= mark_count || index >= MarkCapacity || !marks[index].sample_end_ticks) return 0;
     *mark = marks[index];
     return 1;
+}
+
+typedef struct {
+    int phase;
+    unsigned int size;
+} AllocSample;
+
+enum { AllocSampleCapacity = 64 };
+static AllocSample alloc_samples[AllocSampleCapacity];
+static volatile LONG alloc_sample_count;
+static volatile LONG64 alloc_main_count, alloc_other_count, alloc_main_bytes, alloc_other_bytes;
+static DWORD alloc_main_thread;
+static int alloc_profiler_token, alloc_phase;
+static volatile LONG alloc_capturing;
+static ReadObjectSize alloc_object_size;
+static ReadRuntimePointer alloc_domain;
+static FindRuntimeClass alloc_find_class;
+static NewRuntimeArray alloc_new_array;
+static void *alloc_corlib;
+static ReadProfilerEvents alloc_events;
+
+static void __cdecl record_allocation(void *profiler, void *object, void *klass)
+{
+    unsigned int size;
+    LONG index;
+    (void)profiler;
+    (void)klass;
+    if (!alloc_capturing) return;
+    size = alloc_object_size(object);
+    if (GetCurrentThreadId() != alloc_main_thread) {
+        InterlockedIncrement64(&alloc_other_count);
+        InterlockedExchangeAdd64(&alloc_other_bytes, size);
+        return;
+    }
+    InterlockedIncrement64(&alloc_main_count);
+    InterlockedExchangeAdd64(&alloc_main_bytes, size);
+    index = InterlockedIncrement(&alloc_sample_count) - 1;
+    if (index < AllocSampleCapacity) {
+        alloc_samples[index].phase = alloc_phase;
+        alloc_samples[index].size = size;
+    }
+}
+
+__declspec(dllexport) int __cdecl etgm_alloc_install(void)
+{
+    HMODULE mono = GetModuleHandleW(L"mono.dll");
+    InstallProfiler install = (InstallProfiler)GetProcAddress(mono, "mono_profiler_install");
+    InstallAlloc install_alloc = (InstallAlloc)GetProcAddress(mono, "mono_profiler_install_allocation");
+    ReadRuntimePointer corlib = (ReadRuntimePointer)GetProcAddress(mono, "mono_get_corlib");
+    alloc_object_size = (ReadObjectSize)GetProcAddress(mono, "mono_object_get_size");
+    alloc_domain = (ReadRuntimePointer)GetProcAddress(mono, "mono_domain_get");
+    alloc_find_class = (FindRuntimeClass)GetProcAddress(mono, "mono_class_from_name");
+    alloc_new_array = (NewRuntimeArray)GetProcAddress(mono, "mono_array_new");
+    alloc_events = (ReadProfilerEvents)GetProcAddress(mono, "mono_profiler_get_events");
+    if (!install || !install_alloc || !corlib || !alloc_object_size || !alloc_domain || !alloc_find_class || !alloc_new_array || !alloc_events) return 0;
+    alloc_corlib = corlib();
+    alloc_main_thread = GetCurrentThreadId();
+    install(&alloc_profiler_token, NULL);
+    install_alloc(record_allocation);
+    return 1;
+}
+
+__declspec(dllexport) void __cdecl etgm_alloc_begin(void)
+{
+    alloc_sample_count = 0;
+    alloc_main_count = alloc_other_count = alloc_main_bytes = alloc_other_bytes = 0;
+    alloc_phase = 0;
+    alloc_capturing = 1;
+    set_events(&alloc_profiler_token, 1 << 7);
+}
+
+__declspec(dllexport) void __cdecl etgm_alloc_phase(int phase) { alloc_phase = phase; }
+__declspec(dllexport) int __cdecl etgm_alloc_flags(void) { return alloc_events(); }
+
+__declspec(dllexport) unsigned int __cdecl etgm_alloc_native_array(int length)
+{
+    void *klass = alloc_find_class(alloc_corlib, "System", "Byte");
+    void *array = alloc_new_array(alloc_domain(), klass, (uintptr_t)length);
+    return alloc_object_size(array);
+}
+
+__declspec(dllexport) void __cdecl etgm_alloc_end(void)
+{
+    set_events(&alloc_profiler_token, 0);
+    alloc_capturing = 0;
+}
+
+__declspec(dllexport) int __cdecl etgm_alloc_sample_count(void) { return alloc_sample_count; }
+__declspec(dllexport) int __cdecl etgm_alloc_sample_at(int index, AllocSample *sample)
+{
+    if (index < 0 || index >= alloc_sample_count || index >= AllocSampleCapacity) return 0;
+    *sample = alloc_samples[index];
+    return 1;
+}
+
+__declspec(dllexport) int64_t __cdecl etgm_alloc_counter(int index)
+{
+    switch (index) {
+        case 0: return alloc_main_count;
+        case 1: return alloc_main_bytes;
+        case 2: return alloc_other_count;
+        case 3: return alloc_other_bytes;
+        default: return 0;
+    }
 }
 
 typedef void (__cdecl *ObjectCallback)(void **, int, void *);

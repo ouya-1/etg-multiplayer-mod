@@ -64,6 +64,16 @@ public static class RealPlayNativeGc
     private delegate int ReadMethod(int index, out MethodSpan sample);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private delegate int HeapInventoryCall([MarshalAs(UnmanagedType.LPWStr)] string path, uint sentinelHandle);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate uint NewAllocArray(int length);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int ReadAllocSample(int index, out AllocSample sample);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AllocSample
+    {
+        public int phase;
+        public uint size;
+    }
     private static ReadCount etgm_gc_install, etgm_gc_event_count, etgm_gc_mark_count;
     private static ActionCall etgm_gc_begin, etgm_gc_end;
     private static ReadFrequency etgm_gc_clock_frequency;
@@ -327,6 +337,58 @@ public static class RealPlayNativeGc
     public static void LateStart(long tick) { Mark(4, tick, 0); }
     public static void LateEnd() { Mark(5, 0L, 0); }
 
+    private static void AllocationSmoke()
+    {
+        IntPtr module = LoadLibraryW(Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_HELPER"));
+        ReadCount install = (ReadCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_install"), typeof(ReadCount));
+        if (install() == 0)
+        {
+            File.WriteAllText(Path.Combine(directory, "native-alloc-smoke.json"), "{\"status\":\"UNCOVERED(allocation-api)\"}");
+            return;
+        }
+        ActionCall begin = (ActionCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_begin"), typeof(ActionCall));
+        ActionCall end = (ActionCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_end"), typeof(ActionCall));
+        ScopeCall phase = (ScopeCall)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_phase"), typeof(ScopeCall));
+        NewAllocArray nativeArray = (NewAllocArray)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_native_array"), typeof(NewAllocArray));
+        ReadCount count = (ReadCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_sample_count"), typeof(ReadCount));
+        ReadAllocSample at = (ReadAllocSample)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_sample_at"), typeof(ReadAllocSample));
+        ReadScopeCount counter = (ReadScopeCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_counter"), typeof(ReadScopeCount));
+        ReadCount flags = (ReadCount)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "etgm_alloc_flags"), typeof(ReadCount));
+        byte[] small, large;
+        uint nativeSmall, nativeLarge;
+        int beforeFlags = flags();
+        begin();
+        int duringFlags = flags();
+        try
+        {
+            phase(1);
+            small = new byte[16];
+            phase(2);
+            large = new byte[4096];
+            phase(3);
+            nativeSmall = nativeArray(16);
+            phase(4);
+            nativeLarge = nativeArray(4096);
+            GC.KeepAlive(small);
+            GC.KeepAlive(large);
+        }
+        finally { end(); }
+        int samples = count();
+        using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "native-alloc-smoke.tsv")))
+        {
+            writer.WriteLine("phase\tlogicalSize");
+            AllocSample sample;
+            for (int index = 0; index < samples && index < 64; index++)
+                if (at(index, out sample) != 0) writer.WriteLine(sample.phase + "\t" + sample.size);
+        }
+        File.WriteAllText(Path.Combine(directory, "native-alloc-smoke.json"), "{\"status\":\"RECORDED\",\"afterFixedWindow\":true"
+            + ",\"sampleRows\":" + samples + ",\"sampleCapacity\":64,\"mainCount\":" + counter(0) + ",\"mainLogicalBytes\":" + counter(1)
+            + ",\"otherCount\":" + counter(2) + ",\"otherLogicalBytes\":" + counter(3)
+            + ",\"flagsBefore\":" + beforeFlags + ",\"flagsDuring\":" + duringFlags + ",\"flagsAfter\":" + flags()
+            + ",\"managedLengths\":[16,4096],\"nativeLogicalSizes\":[" + nativeSmall + "," + nativeLarge + "]"
+            + ",\"scope\":\"callback-mechanism-only-not-allocation-coverage-live-or-fragmentation\"}");
+    }
+
     public static void Close()
     {
         if (!installed) return;
@@ -337,6 +399,7 @@ public static class RealPlayNativeGc
         Camera.onPostRender -= PostRender;
         Application.onBeforeRender -= BeforeRender;
         hooks.UnpatchSelf();
+        if (Environment.GetEnvironmentVariable("ETGM_NATIVE_ALLOC_SMOKE") == "1") AllocationSmoke();
         if (Environment.GetEnvironmentVariable("ETGM_NATIVE_HEAP_INVENTORY") == "1")
         {
             string helper = Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_HELPER");
