@@ -250,7 +250,20 @@ public sealed partial class RealPlayProbe
         tk2dSpriteAnimationClip clip = actor.spriteAnimator.CurrentClip;
         if (clip == null) return;
         MarineClips.Add(clip.name);
-        if (clip.name.IndexOf("death", StringComparison.OrdinalIgnoreCase) >= 0) MarineDeathClipFrames++;
+        // 死亡剪辑名逐 boss 不同（Gunon 是 `die`、Convict 是 `die`，也有 `death`），
+        // 所以整词匹配两种写法，不用 `Contains("die")` 免得误命中 `idle`。
+        if (MarineIsDeathClip(clip.name)) MarineDeathClipFrames++;
+    }
+
+    private static bool MarineIsDeathClip(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (string.Equals(name, "die", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(name, "death", StringComparison.OrdinalIgnoreCase)) return true;
+        return name.StartsWith("die_", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("death_", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("_die", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("_death", StringComparison.OrdinalIgnoreCase);
     }
 
     private void MarineSampleEffects()

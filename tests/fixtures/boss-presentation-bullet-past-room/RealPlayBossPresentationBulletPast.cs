@@ -289,7 +289,22 @@ public sealed partial class RealPlayProbe
         tk2dSpriteAnimationClip clip = actor.spriteAnimator.CurrentClip;
         if (clip == null) return;
         clips.Add(clip.name);
-        if (clip.name.IndexOf("death", StringComparison.OrdinalIgnoreCase) >= 0) deathFrames++;
+        // 死亡剪辑名逐 boss 不同：Gunon 是 `die`，不是 `death`（w24 实测
+        // `gunonClips` 里出现了 `die` 而 `gunonDeath` 仍是 0）。同一坑在
+        // Convict 上已经踩过一次，`boss-death-clip-names-differ` 记的就是这件事。
+        if (BulletIsDeathClip(clip.name)) deathFrames++;
+    }
+
+    // 只认整词：`death` / `die`。不用 Contains("die")，那会误命中 `idle`、`diehard` 之类。
+    private static bool BulletIsDeathClip(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (string.Equals(name, "die", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(name, "death", StringComparison.OrdinalIgnoreCase)) return true;
+        return name.StartsWith("die_", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("death_", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("_die", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("_death", StringComparison.OrdinalIgnoreCase);
     }
 
     private void BulletSampleEffects()

@@ -106,6 +106,42 @@ idle_back, idle_front_no_gun, intro_pre, pound, teleport_back, teleport_front
 **说明玩家确实掉进了坑、`DoGunonPitfall` 与 Gunon 的入场都执行了**。
 同时 `throne=0 freeze=0 credits=0 settlement=0` 现在是**真读数**（假阳性判据已删）。
 
+## w23 最终结果：双端四条全过
+
+```
+A  evidence role=A line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1
+   done role=A stage=combat observerFinalized=1 teardown=ran problem=- elapsed=780.9
+B  evidence role=B line1Room=1 line2Gather=1 line3IntroCardBar=1 line4Kill=1 all=1
+   done role=B stage=combat-client observerFinalized=1 teardown=ran problem=- elapsed=768.2
+```
+
+`projectile-instance.json` 两端 `fourLines` 均为
+`{room: True, gather: True, introCardBar: True, kill: True, all: True}`。
+
+**这是 #622 第一次四条全过**，也是第一次跑完双 boss 全灭的完整段：
+
+| 量 | 读数 | 来源 |
+| --- | --- | --- |
+| Agunim 血量归零 | `boss health zero frame=12702 fightSeconds=35.6` | 反射弹丸打回（`reflectHits` 递增） |
+| Gunon 出场 | `gunonClips` 12 项含 `intro_pre`/`gun_in` | 玩家掉坑 → `DoGunonPitfall` |
+| Gunon 死亡 | `gunonDeath=884 gunonGone=1` | 普通枪弹丸碰撞 |
+| 收尾链 | `freeze=1 credits=1 settlement=1 timeScaleRestored=1` | 原版结局协程 |
+
+`status` 仍是 `INCOMPLETE(native-presentation-not-implemented)` —— 那是驱动字段的
+**默认值**，因为 Bullet 驱动从没写过 `BulletObservation.status` 与
+`BossFixtureObserverFinalized++`（Pilot 等驱动都有）。这不影响 `fourLines`：
+后者由共享 `BossFixtureChecks` 独立计算。已在 `271206af` 补上，待 w24 验证。
+
+### 客机 observer 启动时 boss 已退役（观察项，不影响 fourLines）
+
+客机 `BULLET-OBSERVE agunim=- gunon=-`：`ObserveBulletPresentation` 在
+`role != "A"` 分支里等 `boss` 非空，而客机走的是 `BossFixtureObserveClientFight`
+（另一条协程，先跑 420 秒 post-kill hold），observer 循环启动时 boss 副本早已
+`replica boss gone frame=26926`。所以客机的 N1/N2 读数会是空的。
+
+`fourLines` 不受影响：它读 `BossFixtureHealthZero`/`BossFixtureRoomClearedState` 等
+主流程字段，客机这四项在 w23 里都是 1。
+
 ## 判据修正：名片期望必须在 intro 阶段 latch
 
 `BossFixtureIntroCardExpected()` 原本在收尾时才读 `BossFixturePastBoss` 取
