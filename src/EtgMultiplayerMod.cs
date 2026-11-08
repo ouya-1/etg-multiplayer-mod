@@ -5806,8 +5806,18 @@ namespace EtgMultiplayer
                 // 飞船只需要姿态与朝向，动画按自己库的 `idle_e` 循环即可。
                 if (ghostShips.Contains(key))
                 {
-                    tk2dSpriteAnimationClip idle = anim.GetClipByName("idle_e");
-                    if (idle != null && anim.CurrentClip != idle) anim.Play(idle);
+                    // #619：原先写死播 `idle_e`，所以客机上队友的小飞机**永远不开火**。
+                    // 原版的开火表现就是一组 `fire_*` clip，由
+                    // `PlayerSpaceshipController.GetBaseAnimationName()`
+                    // （`decompiled/PlayerSpaceshipController.cs:164-195`）按
+                    // `m_isFiring` 在 `idle_<octant>` / `fire_<octant>` 之间切换；
+                    // ghost 没有这个组件，得自己在收到主机的开火样本时切过去。
+                    // 开火信号用协议里已有的 `FlagFireCaptured`
+                    // （`src/EtgMultiplayerWeapons.cs:2935`，与武器表现同一个位）。
+                    bool firing = (p.remoteOperationFlags & FlagFireCaptured) != 0;
+                    tk2dSpriteAnimationClip want = anim.GetClipByName(firing ? "fire_e" : "idle_e");
+                    if (want == null) want = anim.GetClipByName("idle_e");
+                    if (want != null && anim.CurrentClip != want) anim.Play(want);
                     tk2dBaseSprite shipSpr = anim.GetComponent<tk2dBaseSprite>();
                     if (shipSpr != null)
                     {
@@ -5866,7 +5876,7 @@ namespace EtgMultiplayer
                         // 读 `renderer.material`（实际渲染用的那份），不是 `sharedMaterial`：
                         // 重写调色板写的就是前者，读数必须看同一个对象。
                         Material m2 = s2 != null && s2.renderer != null ? s2.renderer.sharedMaterial : null;
-                        LogBoth("SHIP-ANIM idleLib=" + (idle != null ? "y" : "n")
+                        LogBoth("SHIP-ANIM firing=" + (firing ? 1 : 0)
                             + " lib=" + (anim.Library != null ? anim.Library.name : "-")
                             + " clip=" + (anim.CurrentClip != null ? anim.CurrentClip.name : "-")
                             + " frame=" + anim.CurrentFrame
