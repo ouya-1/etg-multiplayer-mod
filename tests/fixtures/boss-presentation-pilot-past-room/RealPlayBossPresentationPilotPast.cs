@@ -151,7 +151,6 @@ public sealed partial class RealPlayProbe
     // 修法走原生自己的输入读取点：对 `BraveInput.GetButton` 挂 prefix，在 Past 战斗期
     // 对主玩家的 Shoot 返回 true。这让控制器的原分支自然成立，
     // 既不直调 `FireProjectiles()`、也不改产品。
-    private static int PilotShipHoldFrames;
     private static int PilotShipHoldHits;
 
     // 补丁目标是 `BraveInput.MenuInteractPressed`（decompiled/BraveInput.cs:261），
@@ -223,13 +222,21 @@ public sealed partial class RealPlayProbe
     // `GetButtonDown(Shoot)`（**不是** `GetButton`——后者只在 `:300` 的松手检测里用，
     // 挂错了就会出现「补丁已装、条件满足、hits 恒为 0」，w17 实测如此）。
     // `GetButtonDown`（`BraveInput.cs:967`）有真实方法体，不会被内联。
+    //
+    // w71：扳机余额原先由 `PumpPilotIntroSkip` 每帧续，而那个 tick 在 Boss 出现时
+    // 就被 `PilotNativeEntryDone` 停掉了 ⇒ `shipHits=0`，整场一发没打。
+    // 现在判定完全内联在这里：只要本端主玩家是飞船、输入没被覆盖，就放行这一次按键。
+    // 不再依赖任何 tick 的存活。
     public static bool InjectPilotShipTrigger(BraveInput __instance,
         GungeonActions.GungeonActionType controlType, ref bool __result)
     {
         if (controlType != GungeonActions.GungeonActionType.Shoot) return true;
-        if (PilotShipHoldFrames <= 0) return true;
         BraveInput primary = BraveInput.PrimaryPlayerInstance;
         if (primary == null || !ReferenceEquals(primary, __instance)) return true;
+        PlayerController shooter = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+        if (!(shooter is PlayerSpaceshipController)) return true;
+        // 输入被覆盖说明此刻是开场/对话/过场，不该开火。
+        if (shooter.IsInputOverridden) return true;
         PilotShipHoldHits++;
         __result = true;
         return false;
@@ -243,17 +250,6 @@ public sealed partial class RealPlayProbe
     }
 
     // 只在「Boss 已起、但输入仍被覆盖」时按一下，且限次；不刷屏、不无限按。
-    // 飞船扳机的唯一设置点：两端共用，避免客机再次被 role 分支挡掉。
-    // `InjectPilotShipTrigger` 只在 `PilotShipHoldFrames > 0` 时才把
-    // `BraveInput.GetButtonDown(Shoot)` 报成按下，所以这里每帧续一次余额。
-    private void PumpPilotShipTrigger()
-    {
-        PlayerController shipPlayer = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
-        if (shipPlayer == null) { PilotProbeWhy("no-player"); return; }
-        if (shipPlayer is PlayerSpaceshipController && !shipPlayer.IsInputOverridden && combatActive)
-            PilotShipHoldFrames = 2;
-    }
-
     private float PilotIntroProbeAt;
 
     private void PumpPilotIntroSkip()
@@ -264,17 +260,9 @@ public sealed partial class RealPlayProbe
         // 于是泵从来没跑过（w8: PILOT-PROBE-EXIT not-forced）。
         // tick 里真正该看的是它自己写的 `PilotInstantSeq`（置过 InstantBossFight 就 >0）。
         //
-        // #619 分叉：客机**不**跳过开场、也不置 `PilotInstantSeq`（那两项归主机，
-        // `PlayerSpaceshipController.HandlePlayerInput:315` 的射击分支只读
-        // `GetButtonDown(Shoot)`，与输入锁无关）。但客机的飞船扳机此前被这一行整段挡掉，
-        // 于是 `PilotShipHoldFrames` 在客机恒为 0、`InjectPilotShipTrigger` 从不生效，
-        // w70 客机侧一颗飞船弹都没打出去。扳机必须两端都给。
-        if (role != "A")
-        {
-            if (PilotInstantSeq > 0) PumpPilotShipTrigger();
-            else PilotProbeWhy("role=" + role);
-            return;
-        }
+        // 客机只跳过开场对话（那归主机）：`InjectPilotShipTrigger` 自己判定飞船形态与
+        // 输入锁，不依赖这里，所以客机走到这条分支直接退即可。
+        if (role != "A") { PilotProbeWhy("role=" + role); return; }
         if (PilotInstantSeq <= 0) { PilotProbeWhy("instant-not-set"); return; }
         PlayerController player = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
         if (player == null) { PilotProbeWhy("no-player"); return; }
@@ -334,13 +322,8 @@ public sealed partial class RealPlayProbe
                 + " gunLocked=" + (player.IsGunLocked ? 1 : 0)
                 + " rolling=" + (player.IsDodgeRolling ? 1 : 0)
                 + " stoneGun=" + player.CurrentStoneGunTimer.ToString("F2")
-                + " shipHold=" + PilotShipHoldFrames
                 + " shipHits=" + PilotShipHoldHits
                 + " heldBy=[" + BossFixtureInputOverrideKeys() + "]");
-            // 飞船路径的扳机由 `InjectPilotShipTrigger` 提供。只在战斗期（输入已交还、
-            // boss 已出现）打开，避免影响开场对白与选项 UI。
-            // 每帧重新置一个较大的余额，`HandlePlayerInput` 一帧读一次，按住不放即持续开火。
-            PumpPilotShipTrigger();
         }
         if (!player.IsInputOverridden) return;
         if (Time.unscaledTime < PilotSkipAt) return;
@@ -415,6 +398,11 @@ public sealed partial class RealPlayProbe
         // 而输入锁的解除由 tick 里的 PumpPilotIntroSkip 独立负责，
         // 不要求这里也一起等。（早先让它等输入交还，结果 observer 一直没启动，
         //  w9 整个窗口一条 PILOT-OBSERVE heartbeat 都没有。）
+        //
+        // w71 更正：这个 true 会让 harness 停 tick，`PumpPilotIntroSkip` 随之停摆，
+        // **飞船扳机也一起断供**（`shipHold=0 shipHits=0`）。所以扳机不能挂在 tick 上 ——
+        // 已改由 `InjectPilotShipTrigger` 每次被调用时自行判定（见该方法上的注释），
+        // 这里保持原判据不动。
         return bossSeen;
     }
 
