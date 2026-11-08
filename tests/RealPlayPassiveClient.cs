@@ -55,7 +55,7 @@ public sealed partial class RealPlayProbe
         }
         WriteCaptureProfile("start");
         WritePassiveClientStatus("STARTING", "");
-        Log(frameTimingPair ? "FRAME-TIMING-PAIR native first-floor recording; no spawn or teleport; Boss uses explicit diagnostic health100"
+        Log(frameTimingPair ? "FRAME-TIMING-PAIR native floor=" + pairFloor + " recording; no spawn or teleport; Boss uses explicit initial diagnostic health100"
             : "PASSIVE-CLIENT recording only; manual character selection and connection; no fixture driver or frame-rate override");
     }
 

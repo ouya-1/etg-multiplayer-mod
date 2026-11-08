@@ -36,6 +36,9 @@ Test-PairAdmission 'default 3120 frames 60 fps' @{}
 Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;TimeoutSeconds=360}
 Test-PairAdmission 'natural combat scenario' @{PairScenario='Combat'}
 Test-PairAdmission 'natural boss scenario' @{PairScenario='Boss';TimeoutSeconds=900}
+Test-PairAdmission 'later natural boss floor' @{PairScenario='Boss';PairFloor=2;TimeoutSeconds=1800}
+Test-PairAdmission 'later idle floor rejected' @{PairFloor=2} 'FRAME_TIMING_PAIR_LATER_FLOOR_REQUIRES_BOSS'
+Test-PairAdmission 'later combat floor rejected' @{PairScenario='Combat';PairFloor=2} 'FRAME_TIMING_PAIR_LATER_FLOOR_REQUIRES_BOSS'
 foreach ($name in @('PassiveClient','RoleCount','Combat','FloorProgression','HostRestart','ReplicaNoProjectileClient','ProbeProfile','ClockSource')) {
     $value = if ($name -eq 'RoleCount') {2} elseif ($name -eq 'ProbeProfile') {'Performance'} elseif ($name -eq 'ClockSource') {'product'} else {$true}
     Test-PairAdmission ('conflict '+$name) @{$name=$value} 'FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED'
@@ -70,13 +73,16 @@ $checks = [ordered]@{
     'pair uses existing opt-in phase recorder boundaries' = ($passive.Contains('RealPlayFramePhase.Install(typeof(EtgMultiplayerPlugin), typeof(GameManager), output, role, LogPublic);') -and $passive.Contains('PhaseTraceLateStart(tick);') -and $passive.Contains('RealPlayFramePhase.MarkLateEnd(') -and $passive.Contains('RealPlayFramePhase.Close("recording-close");'))
     'no product PASS' = ($source.Contains('productAcceptance = false') -and -not $source.Contains('PASS real play'))
     'source copy compile both registered' = ([regex]::Matches($runner,"'RealPlayFrameTimingPair.cs'").Count -eq 2)
-    'combat uses natural graph and product actor table' = ($source.Contains('candidate.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)') -and $source.Contains('CombatRoute(combatPlayer.CurrentRoom, pairCombatRoom)') -and $source.Contains('Field<IDictionary>("enemyStates")'))
+    'combat uses natural graph and product actor table' = ($source.Contains('candidate.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)') -and $source.Contains('WalkPairCombatRoute(CombatRoute(combatPlayer.CurrentRoom, pairCombatRoom))') -and $source.Contains('Field<IDictionary>("enemyStates")'))
     'combat avoids existing clear and warp driver' = ($source -notmatch 'WalkCombatRoom\(|CombatWalkStuckEscape\(|RunCombatFloor\(')
     'combat load buffered until end' = ($source.Contains('pairCombatSamples[index] = sample;') -and $source.IndexOf('"pair-combat-load.tsv"') -gt $source.IndexOf('recording.status = "RECORDED";'))
     'combat scope registered in runtime result and argv' = ($runner.Contains('pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });') -and $runner.Contains("'-etgm-pair-scenario',`$PairScenario"))
     'ordinary combat keeps no-fire and native health' = ($source.Contains('if (pairBoss)') -and $source.Contains('amount = 97f') -and $source.Contains('ApplyHealing(100f);') -and $source -notmatch 'MaskGun|AIActor\.Spawn|PreventAllDamage\s*=')
     'boss route uses native clear and product meeting' = ($source.Contains('CombatTick("pair-boss-route-fight", goal);') -and $source.Contains('FullRunBossWalkGoal(room, goal)') -and $source.Contains('"pair native boss attacking"') -and $source -notmatch 'RealPlayBossRoomEntry\.Gather\(')
-    'boss no-fire observation uses original fixed boundary' = ($source.Contains('scenario = pairBoss ? "Boss"') -and $source.IndexOf('ReleaseCombatInput();', $source.IndexOf('foreach (RoomHandler room in CombatRoute')) -lt $source.IndexOf('"pair native boss attacking"'))
+    'boss no-fire observation uses original fixed boundary' = ($source.Contains('scenario = pairBoss ? "Boss"') -and $source.IndexOf('ReleaseCombatInput();', $source.IndexOf('yield return WalkPairCombatRoute(CombatRoute(combatPlayer.CurrentRoom')) -lt $source.IndexOf('"pair native boss attacking"'))
+    'later floors clear native boss and board native exit elevator' = ($source.Contains('floor < pairFloor') -and $source.Contains('CombatTick("pair-prior-floor-boss"') -and $source.Contains('FindFloorProgressionElevator(GameManager.Instance.Dungeon.data)') -and $source.Contains('FullRunBoardElevator(elevator, floor)') -and $source.Contains('Barrier("pair-native-floor-f"'))
+    'diagnostic initial health only once and no FullRun driver' = ($source.Contains('pairBoss && combatTrace == null') -and [regex]::Matches($source,'ApplyHealing\(100f\)').Count -eq 1 -and $source -notmatch 'fullRunMode\s*=|PrepareFullRunPlayer\(|RunFullRunCoop|WalkFullRunBossExitRoute\(')
+    'later floor output and boundaries declare target' = ($runner.Contains('pairFloor=$(if ($FrameTimingPair) { $PairFloor } else { $null });') -and $runner.Contains("'-etgm-pair-floor',`$PairFloor.ToString()") -and $runner.Contains('$pairStart.floor -ne $PairFloor'))
 }
 foreach ($name in $checks.Keys) {if(-not $checks[$name]){throw ('Pair static contract failed: '+$name)}}
 [ordered]@{ok=$true;executedBranchCases=$cases.Count;staticChecks=$checks.Count;compilerInvoked=$false;gameLaunched=$false;runnerExecuted=$false;scope='Actual runner AST parameter/role/completion branches and C# source contracts, not actual floor/role/runtime validation'} |

@@ -378,3 +378,13 @@ A11条>50都同帧GC阳性，wall83.037–97.406ms；B10条GC阳性wall83.143–
 分析器只给十块补used端点/正负signed/capacity/秒数，23专项测试通过、旧r75原帧字段不变。独立静态确认块级闭合；独立raw复核帧/GC/负载/终结，首次误用29999个interval作rate分母及净KiB/f倍率已撤回，按实际30000条deltaMs之和确认，未为误报加guard或改产品。
 
 owned游戏30288/372已终结，四owned GAME/CAPTURE均disposed、failures空。已保actual inputs四份源码、product-logs、raw帧/load/边界/最小图与分析；绝对路径/祖先/树无重解析/归属/依赖/no消费者已只读核准。仅本新run的inputs/BepInEx/save/save-legacy/helper执行复制清理在CreateProcess前策略拒绝，内部删除未执行，**BLOCKED(cleanup-policy)**，不重试/换工具，旧拒绝目标不碰。当前进度：已勾3/4（本轮+0），M4和整个Goal未完成；PR698开放，无合并/main推送/部署/Release。详情见[轻量结果](issue695-packetnet-summary-20261108.json)的bossFrequencyWindow，旧NOT_RUN交付检查点保留不改写。
+
+## 后层轻量诊断入口（r77/r78）
+
+自有`d53c3340`/main`2a1e923e`，155布局Product不变。首层持续窗不能代长局大堆，故只在tests扩`PairFloor`默认1、Boss可选2..5，参数/result/start/end/analyzer都登记目标层。旧未传argv与文件名/Barrier保持，旧r75/r76全分析结果精确不变；不得把首层结果重标后层。
+
+复用现有无warp移动段为`WalkPairCombatRoute`，前层正常射击杀Boss，`FindFloorProgressionElevator`只选出口及邻房原生电梯，再用`FullRunBoardElevator`换层；不打开FullRun模式，不调用有warp的WalkCombatRoom或协作压血/回血/新枪逻辑。初始health100只第一次配置，此后换层不补血；真实伤害/死亡/导航失败保留。碰撞与shot订阅正常流程成对、换层清导航障碍。独立静态指出全局首电梯可能选arrival cabin，已改复用出口筛选；其重复shot订阅误报按release分开的两周期撤回，不添finally或理论guard。
+
+指定builder PlanOnly与最终Probe142源/19refs/0错/160既有警告、scratch DELETED；25分析、21参数分支/23静态合同及precompiled9执行通过，不当到层或产品验收。首次新合成Boss用例缺load表真实报错，补合成输入后25通过；外层一度把旧LASTEXITCODE误报为已通过PowerShell合同失败，按实际结果更正，不改运行逻辑。
+
+已先在#695登记唯一`build/issue695-secondfloor-frequency-20261108-r78-84ae775d`：PairFloor2/天然Boss与产品复制体/原seed/Pilot/UDP/60fps/vSync0/native镜头/960×540，30120剔120保30000、十块3000各端独立，无same-tick/WINDOW/N/T不适用。只buffered基础frame/load与既有日志，其余native/method/audio/packet/phase/heap/tickalloc/recovery/chunks/modinstr关闭；30,000 deltaMs作秒数分母、不补STW/allocated/live/碎片。只查后层长帧/GC/used/capacity，未预设557MiB、客机更差或正常难度/五层通关。当前他票29204/25368同live handles仍存活，一轮180秒等待超时未终结，继续等而不重启，runner尚未调用；独立静态最终无剩余阻断，必须即时空闲及现役mutex才起。当前进度：已勾3/4（本轮+0），M4/整体Goal未验，产品未改/PR开放。

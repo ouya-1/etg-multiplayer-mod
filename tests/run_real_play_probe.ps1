@@ -109,6 +109,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [ValidateSet('Idle','Combat','Boss')][string]$PairScenario = 'Idle',
     [ValidateRange(3120,60000)][int]$PairFrames = 3120,
     [ValidateRange(30,240)][int]$PairFrameRate = 60,
+    [ValidateRange(1,5)][int]$PairFloor = 1,
     # #355：隔离 worktree 可显式绑定只读游戏安装目录；空值保留旧父目录行为。
     [string]$GameDirectory = '',
     [ValidateSet('Currency','Meta')][string]$PickupSweepKind = 'Currency',
@@ -150,7 +151,7 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($PSBoundParameters.ContainsKey('FullRunFrameRate') -and -not $FullRun) { throw 'FULLRUN_FRAME_RATE_REQUIRES_FULLRUN' }
 if ($FrameTimingPair) {
-    $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
+    $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','PairFloor','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
         'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds')
     foreach ($name in $PSBoundParameters.Keys) {
         if ($name -notin $pairParameters) { throw ('FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: ' + $name) }
@@ -159,6 +160,7 @@ if ($FrameTimingPair) {
         throw 'FRAME_TIMING_PAIR_REQUIRES: precompiled inputs and existing authorized-live save waiver'
     }
     if ($TimeoutSeconds -lt ([Math]::Ceiling($PairFrames / $PairFrameRate) + 180)) { throw 'FRAME_TIMING_PAIR_TIMEOUT_TOO_SHORT' }
+    if ($PairFloor -ne 1 -and $PairScenario -ne 'Boss') { throw 'FRAME_TIMING_PAIR_LATER_FLOOR_REQUIRES_BOSS' }
     $ProbeProfile = 'Performance'
     $ScreenshotCapture = 'desktop'
     $CameraView = 'native'
@@ -1696,6 +1698,7 @@ try {
             elseif ($networkLinks.Contains($role)) { '127.0.0.1:' + $networkPorts[$role].front }
             else { '127.0.0.1:18177' })) }
         if ($FrameTimingPair) { $argsList += @('-etgm-frame-timing-pair','true','-etgm-pair-scenario',$PairScenario,'-etgm-pair-frames',$PairFrames.ToString(),'-etgm-pair-fps',$PairFrameRate.ToString()) }
+        if ($FrameTimingPair -and $PSBoundParameters.ContainsKey('PairFloor')) { $argsList += @('-etgm-pair-floor',$PairFloor.ToString()) }
         if ($RelayRoot) { $argsList += @('-etgm-real-relay-root',"`"$RelayRoot`"") }
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
@@ -1871,7 +1874,8 @@ try {
             $pairStart = Get-Content -LiteralPath (Join-Path $owner.Runtime 'frame-timing-pair-start.json') -Raw | ConvertFrom-Json
             $pairEnd = Get-Content -LiteralPath (Join-Path $owner.Runtime 'frame-timing-pair-end.json') -Raw | ConvertFrom-Json
             if ($recording.status -ne 'RECORDED' -or $recording.frames -ne $PairFrames -or $recording.productAcceptance -ne $false -or
-                $pairStart.isClient -ne ($owner.Role -eq 'B') -or $pairEnd.isClient -ne ($owner.Role -eq 'B')) {
+                $pairStart.isClient -ne ($owner.Role -eq 'B') -or $pairEnd.isClient -ne ($owner.Role -eq 'B') -or
+                $pairStart.floor -ne $PairFloor -or $pairEnd.floor -ne $PairFloor) {
                 throw ('FRAME_TIMING_PAIR_RECORDING_INCOMPLETE: ' + $owner.Role)
             }
         }
@@ -2161,6 +2165,7 @@ try {
                 nativeUpdatePhasesRequested=($env:ETGM_NATIVE_UPDATE_PHASES -eq '1');
                 pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
+                pairFloor=$(if ($FrameTimingPair) { $PairFloor } else { $null });
                 fullRunFrameRate=$(if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $FullRunFrameRate } else { $null });
                 recoveryTraceRequested=($env:ETGM_RECOVERY_TRACE -eq '1');
                 productAcceptance=$(if ($PassiveClient -or $FrameTimingPair) { $false } else { $null });

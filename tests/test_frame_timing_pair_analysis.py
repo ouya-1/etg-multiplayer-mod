@@ -72,6 +72,31 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             ANALYSIS.analyze(self.directory)
 
+    def test_registered_later_boss_floor_requires_matching_boundaries(self):
+        self.add_combat_load()
+        self.change_json("result.json", pairScenario="Boss", pairFloor=2)
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", scenario="Boss")
+            for boundary in ("start", "end"):
+                self.change_json(f"{role}/frame-timing-pair-{boundary}.json", floor=2, scene="tt5")
+            path = self.directory / role / "pair-combat-load.tsv"
+            rows = path.read_text().splitlines()
+            rows = [rows[0] + "\tbossActorsAlive\tnativeBossAiEnabled"] + [
+                row + ("\t1\t1" if role == "A" else "\t1\t0") for row in rows[1:]]
+            path.write_text("\n".join(rows) + "\n")
+        result = ANALYSIS.analyze(self.directory)
+        self.assertEqual(result["roles"]["B"]["scenario"]["floor"], 2)
+        self.change_json("B/frame-timing-pair-end.json", floor=1)
+        with self.assertRaisesRegex(ValueError, "product-role-or-floor"):
+            ANALYSIS.analyze(self.directory)
+
+    def test_later_floor_does_not_relabel_idle_or_legacy_first_floor(self):
+        self.change_json("result.json", pairFloor=2)
+        with self.assertRaisesRegex(ValueError, "pair-target-floor"):
+            ANALYSIS.analyze(self.directory)
+        self.change_json("result.json", pairFloor=1)
+        self.assertEqual(ANALYSIS.analyze(self.directory)["roles"]["A"]["scenario"]["floor"], 1)
+
     def add_buffer_receipts(self, buffered):
         self.change_json("result.json", pairFrameBufferedRequested=buffered)
         for role in ("A", "B"):

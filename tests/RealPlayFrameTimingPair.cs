@@ -10,7 +10,7 @@ public sealed partial class RealPlayProbe
 {
     private bool frameTimingPair, lightRecording;
     private bool pairCombat, pairBoss;
-    private int pairFrameRate;
+    private int pairFrameRate, pairFloor;
     private RoomHandler pairCombatRoom;
     private readonly List<AIActor> pairCombatActors = new List<AIActor>();
     private IDictionary pairCombatProjectiles;
@@ -39,6 +39,7 @@ public sealed partial class RealPlayProbe
         Application.runInBackground = true;
         QualitySettings.vSyncCount = 0;
         pairFrameRate = int.Parse(Arg("-etgm-pair-fps"), CultureInfo.InvariantCulture);
+        pairFloor = int.Parse(Arg("-etgm-pair-floor") ?? "1", CultureInfo.InvariantCulture);
         Application.targetFrameRate = pairFrameRate;
     }
 
@@ -106,7 +107,10 @@ public sealed partial class RealPlayProbe
 
     private IEnumerator EnterPairCombatRoom()
     {
-        string selectionPath = Path.Combine(root, "pair-combat-room.json");
+        string floorSuffix = pairFloor == 1 ? "" : "-f" + Field<int>(role == "A" ? "hostFloorCounter" : "myFloor");
+        string selectionPath = Path.Combine(root, "pair-combat-room" + floorSuffix + ".json");
+        pairCombatRoom = null;
+        pairCombatActors.Clear();
         if (role == "A")
         {
             Queue<RoomHandler> pending = new Queue<RoomHandler>();
@@ -139,7 +143,7 @@ public sealed partial class RealPlayProbe
         }
         combatPlayer = GameManager.Instance.PrimaryPlayer;
         combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;
-        if (pairBoss)
+        if (pairBoss && combatTrace == null)
         {
             combatPlayer.ownerlessStatModifiers.Add(new StatModifier {
                 statToBoost = PlayerStats.StatType.Health, modifyType = StatModifier.ModifyMethod.ADDITIVE, amount = 97f });
@@ -153,11 +157,54 @@ public sealed partial class RealPlayProbe
                 postfix: new HarmonyLib.HarmonyMethod(typeof(RealPlayProbe), "ConsumeCombatPulse"));
             combatTrace = new StreamWriter(Path.Combine(output, "pair-boss-route.tsv"));
             combatTrace.WriteLine("seconds\tfloor\tphase\troom\tx\ty\thp\tenemies\tshots\thits\tenemyShots\tdeaths\tmoved");
+        }
+        if (pairBoss)
+        {
             combatActive = true;
             combatLastPosition = combatPlayer.CenterPosition;
             combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
         }
-        foreach (RoomHandler room in CombatRoute(combatPlayer.CurrentRoom, pairCombatRoom))
+        yield return WalkPairCombatRoute(CombatRoute(combatPlayer.CurrentRoom, pairCombatRoom));
+        ReleaseCombatInput();
+        combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;
+        combatWalkArmed = false;
+        yield return Barrier("pair-combat-room" + floorSuffix);
+        yield return Wait("pair materialized product combat actors", delegate {
+            pairCombatActors.Clear();
+            foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
+            {
+                AIActor actor = Member<AIActor>(entry.Value, "actor");
+                if (actor != null && (actor.ParentRoom == pairCombatRoom || GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) == pairCombatRoom) && actor.healthHaver != null
+                    && !actor.healthHaver.IsDead && !actor.IsGone && actor.gameObject.activeInHierarchy
+                    && actor.CompanionOwner == null && actor.GetComponent<CompanionController>() == null) pairCombatActors.Add(actor);
+            }
+            return pairCombatActors.Count > 0;
+        }, 15f);
+        pairCombatProjectiles = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
+        if (pairBoss)
+        {
+            yield return Wait("pair native boss attacking", delegate {
+                bool liveBoss = false;
+                foreach (AIActor actor in pairCombatActors)
+                    if (actor != null && actor.healthHaver.IsBoss && !actor.healthHaver.IsDead
+                        && !actor.IsGone && actor.gameObject.activeInHierarchy) liveBoss = true;
+                return liveBoss && !GameManager.IsBossIntro && !combatPlayer.IsInputOverridden && pairCombatProjectiles.Count > 0;
+            }, 60f);
+            foreach (AIActor actor in pairCombatActors)
+                Log("PAIR-BOSS actor=" + actor.EnemyGuid + " name=" + actor.name + " boss=" + actor.healthHaver.IsBoss
+                    + " nativeAi=" + (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled)
+                    + " room=" + pairCombatRoom.GetRoomName());
+        }
+        yield return Barrier("pair-combat-load-ready" + floorSuffix);
+        CaptureProbeScreenshot(Path.Combine(output, "pair-combat-start" + floorSuffix + ".png"));
+        yield return DrainProbeCaptures();
+        yield return Barrier("pair-combat-capture-complete" + floorSuffix);
+    }
+
+    private IEnumerator WalkPairCombatRoute(List<RoomHandler> route)
+    {
+        foreach (RoomHandler room in route)
         {
             combatPath.Clear(); combatPathAt = 0; combatRepathAt = 0f;
             combatProgressAt = Time.realtimeSinceStartup; combatAvoidUntil = 0f;
@@ -197,41 +244,6 @@ public sealed partial class RealPlayProbe
                 combatPlayer.forceAimPoint = null;
             }
         }
-        ReleaseCombatInput();
-        if (pairBoss) { combatTrace.Dispose(); combatTrace = null; }
-        combatWalkArmed = false;
-        yield return Barrier("pair-combat-room");
-        yield return Wait("pair materialized product combat actors", delegate {
-            pairCombatActors.Clear();
-            foreach (DictionaryEntry entry in Field<IDictionary>("enemyStates"))
-            {
-                AIActor actor = Member<AIActor>(entry.Value, "actor");
-                if (actor != null && (actor.ParentRoom == pairCombatRoom || GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
-                    actor.CenterPosition.ToIntVector2(VectorConversions.Floor)) == pairCombatRoom) && actor.healthHaver != null
-                    && !actor.healthHaver.IsDead && !actor.IsGone && actor.gameObject.activeInHierarchy
-                    && actor.CompanionOwner == null && actor.GetComponent<CompanionController>() == null) pairCombatActors.Add(actor);
-            }
-            return pairCombatActors.Count > 0;
-        }, 15f);
-        pairCombatProjectiles = Field<IDictionary>(role == "A" ? "hostProjectiles" : "remoteProjectiles");
-        if (pairBoss)
-        {
-            yield return Wait("pair native boss attacking", delegate {
-                bool liveBoss = false;
-                foreach (AIActor actor in pairCombatActors)
-                    if (actor != null && actor.healthHaver.IsBoss && !actor.healthHaver.IsDead
-                        && !actor.IsGone && actor.gameObject.activeInHierarchy) liveBoss = true;
-                return liveBoss && !GameManager.IsBossIntro && !combatPlayer.IsInputOverridden && pairCombatProjectiles.Count > 0;
-            }, 60f);
-            foreach (AIActor actor in pairCombatActors)
-                Log("PAIR-BOSS actor=" + actor.EnemyGuid + " name=" + actor.name + " boss=" + actor.healthHaver.IsBoss
-                    + " nativeAi=" + (actor.behaviorSpeculator != null && actor.behaviorSpeculator.enabled)
-                    + " room=" + pairCombatRoom.GetRoomName());
-        }
-        yield return Barrier("pair-combat-load-ready");
-        CaptureProbeScreenshot(Path.Combine(output, "pair-combat-start.png"));
-        yield return DrainProbeCaptures();
-        yield return Barrier("pair-combat-capture-complete");
     }
 
     private FrameTimingPairState ReadFrameTimingPairState()
@@ -310,7 +322,42 @@ public sealed partial class RealPlayProbe
         CaptureProbeScreenshot(Path.Combine(output, "pair-floor-one.png"));
         yield return DrainProbeCaptures();
         yield return Barrier("pair-capture-complete");
+        for (int floor = 1; floor < pairFloor; floor++)
+        {
+            yield return EnterPairCombatRoom();
+            combatActive = true;
+            combatPlayer.PostProcessProjectile += ObserveCombatPlayerShot;
+            float fightDeadline = Time.realtimeSinceStartup + 240f;
+            while (pairCombatRoom.IsSealed || CombatEnemies(pairCombatRoom).Count > 0 || GameManager.IsBossIntro)
+            {
+                if (Time.realtimeSinceStartup >= fightDeadline) throw new TimeoutException("pair prior floor boss clear " + floor);
+                CombatTick("pair-prior-floor-boss", pairCombatRoom.area.UnitCenter);
+                yield return null;
+            }
+            CombatTrigger(false);
+            combatPlayer.forceAimPoint = null;
+            yield return Barrier("pair-prior-floor-boss-cleared-f" + floor);
+            combatPlayer.specRigidbody.OnCollision += ObserveFullRunObstacle;
+            yield return WalkPairCombatRoute(CombatRoute(pairCombatRoom, GameManager.Instance.Dungeon.data.Exit));
+            ElevatorDepartureController elevator = FindFloorProgressionElevator(GameManager.Instance.Dungeon.data);
+            Check(elevator != null, "pair native departure elevator exists");
+            yield return FullRunBoardElevator(elevator, floor);
+            ReleaseCombatInput();
+            combatPlayer.specRigidbody.OnCollision -= ObserveFullRunObstacle;
+            yield return Wait("pair native next floor", delegate {
+                GameManager manager = GameManager.Instance;
+                return Field<int>(role == "A" ? "hostFloorCounter" : "myFloor") == floor + 1
+                    && !manager.IsLoadingLevel && manager.PrimaryPlayer != null && manager.PrimaryPlayer.CurrentRoom != null
+                    && !manager.PrimaryPlayer.IsInputOverridden && !manager.PrimaryPlayer.IsFalling
+                    && Convert.ToBoolean(Call("NativeFloorReady", Field<object>("currentFloorDescriptor")))
+                    && (role == "A" ? Field<int>("hostGenAuthorityFloor") : Field<int>("lastFollowedFloor")) == floor + 1;
+            }, 150f, delegate { return FloorWaitDetail(floor + 1); });
+            combatObstacles.Clear();
+            fullRunObstacles.Clear();
+            yield return Barrier("pair-native-floor-f" + (floor + 1));
+        }
         if (pairCombat) yield return EnterPairCombatRoom();
+        if (pairBoss) { combatTrace.Dispose(); combatTrace = null; }
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = int.Parse(Arg("-etgm-pair-fps"), CultureInfo.InvariantCulture);
         int frames = int.Parse(Arg("-etgm-pair-frames"), CultureInfo.InvariantCulture);

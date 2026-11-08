@@ -1,4 +1,4 @@
-"""复算双端首层固定帧窗；诊断量具对照不是产品优化验收。"""
+"""复算双端指定层固定帧窗；诊断量具对照不是产品优化验收。"""
 
 import argparse
 import csv
@@ -115,6 +115,9 @@ def analyze(directory, frequency_windows=1):
     scenario = runtime.get("pairScenario", "Idle")
     if scenario not in ("Idle", "Combat", "Boss"):
         raise ValueError("INVALID(unknown-pair-scenario)")
+    target_floor = runtime.get("pairFloor", 1)
+    if target_floor not in range(1, 6) or (target_floor != 1 and scenario != "Boss"):
+        raise ValueError("INVALID(pair-target-floor)")
     state_fields = COMBAT_STATE_FIELDS if scenario in ("Combat", "Boss") else STATE_FIELDS
     roles = {}
     for role in runtime["roles"]:
@@ -129,7 +132,7 @@ def analyze(directory, frequency_windows=1):
         if receipt["frames"] != expected_frames or receipt["firstFrame"] != start["frame"] + 1 or receipt["lastFrame"] != end["frame"] - 1:
             raise ValueError(f"INVALID(recording-boundaries): {role}")
         for state in (start, end):
-            if state["isClient"] != (role == "B") or not state["sessionStarted"] or state["floor"] != 1:
+            if state["isClient"] != (role == "B") or not state["sessionStarted"] or state["floor"] != target_floor:
                 raise ValueError(f"INVALID(product-role-or-floor): {role}")
             if state["loading"] or state["foyer"] or (scenario == "Idle" and state["inputOverridden"]):
                 raise ValueError(f"INVALID(scene-not-ready): {role}")
