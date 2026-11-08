@@ -14,11 +14,12 @@
 我此前把「客机没有 death 截图」记成客机的观测缺口。实际情况是：
 
 - 主机**有** `death.png`，但那只是 `BossFixtureSamplePhase("death")` 的相机快照
-  （`tests/RealPlayBossPresentationFixture.cs:1679`），触发条件是
-  **战斗计时结束**，不是「boss 进入死亡剪辑」。
+  （`tests/RealPlayBossPresentationFixture.cs:1681`），触发条件是
+  **boss 血量归零**，不是「boss 进入死亡剪辑」。
 - 真正的死亡演出读数来自夹具自己的 `PilotDeathClipFrames`
-  （`tests/fixtures/boss-presentation-pilot-past-room/RealPlayBossPresentationPilotPast.cs:466-469`），
-  它读 `PilotLastClip` 里是否含 `death`。**两端全程 0。**
+  （`tests/fixtures/boss-presentation-pilot-past-room/RealPlayBossPresentationPilotPast.cs:466-470`），
+  它读 `PilotLastClip` 里是否含 `death` / `die`，且要求
+  `actor.healthHaver` 已死。**两端全程 0。**
 
 **所以「死亡演出」这一半在双端都没有观测到**，不是客机独有。
 
