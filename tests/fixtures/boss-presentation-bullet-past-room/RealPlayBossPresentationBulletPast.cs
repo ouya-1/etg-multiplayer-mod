@@ -385,13 +385,14 @@ public sealed partial class RealPlayProbe
 
     private void BulletSampleEffects()
     {
-        if (role != "A") return;
-        // `throne` 判据原来只看「相机手动控制且贴着玩家」——那在原生 boss 入场/击杀镜头
-        // 里本来就会成立（w21 从第一行 heartbeat 起就是 1，此时 Agunim 还没掉血）。
-        // 王座门真正的证据是 `EnteredThroneDoorTrigger` 被踩到，而它的触发体在 ROOM_B
-        // （decompiled/BulletPastRoomController.cs:106-110）。用该触发体的 collideable
-        // 状态变化做证据，而不是拿相机状态冒充。
-        BulletThroneDoorSeen = BulletThroneDoorSeen || BulletThroneDoorTriggered();
+        // 这些量两端都真实存在：`Pixelator.saturation`、`TimeTubeCreditsController.IsTimeTubing`
+        // 与产品的 `settlementVisible` 都是本端自己的状态（w33 实测客机日志里就有
+        // `Normal victory entered custom multiplayer settlement` 与
+        // `settlement visible ... frame=52763`）。原来这里整段 `if (role != "A") return;`，
+        // 于是客机的读数永远是 0——那是采样缺失，不是客机没发生。
+        // 只有 `throne` 是主机侧的（它读 `BulletPastRoomController.ThroneRoomDoorTrigger`
+        // 的回调链，那是主机的场景控制器）。
+        if (role == "A") BulletThroneDoorSeen = BulletThroneDoorSeen || BulletThroneDoorTriggered();
         if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) BulletFreezeSeen = true;
         // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
         // :329 置假）。原来还并列了一条 `Find("CreditsPanel").activeInHierarchy` —— 那是

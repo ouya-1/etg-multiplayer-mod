@@ -315,28 +315,34 @@ public sealed partial class RealPlayProbe
 
     private void MarineSampleEffects()
     {
-        if (role != "A") return;
-        PastLabMarineController controller = MarineFindController();
-        if (controller == null) return;
-        // 传送门：`Engage()` 把它 `SetActive(true)`（decompiled/PastLabMarineController.cs:74）。
-        // 半径证据取 `TerrorPortal` 的 localScale——原版 `HandlePortal()` 在 :78-88 逐帧改材质
-        // `_LocalTime` 并推进缩放，这里只读，不改。
-        if (controller.TerrorPortal != null && controller.TerrorPortal.gameObject.activeInHierarchy)
+        // 场景控制器（传送门、四具实验室演员、胜利对白）只在主机侧有意义——它由主机的
+        // `PastLabMarineController` 驱动。而 `freeze`/`credits`/`settlement` 是**本端自己的**
+        // 状态，客机同样会发生（#622 的 w33 实测客机日志里就有
+        // `Normal victory entered custom multiplayer settlement` 与 `settlement visible`）。
+        // 所以这一段只能在主机采样；下面那几个量两端都要采。
+        PastLabMarineController controller = role == "A" ? MarineFindController() : null;
+        if (controller != null)
         {
-            MarinePortalSeen = true;
-            float radius = controller.TerrorPortal.transform.localScale.x;
-            if (MarinePortalRadiusMin < 0f || radius < MarinePortalRadiusMin) MarinePortalRadiusMin = radius;
+            // 传送门：`Engage()` 把它 `SetActive(true)`（decompiled/PastLabMarineController.cs:74）。
+            // 半径证据取 `TerrorPortal` 的 localScale——原版 `HandlePortal()` 在 :78-88 逐帧改材质
+            // `_LocalTime` 并推进缩放，这里只读，不改。
+            if (controller.TerrorPortal != null && controller.TerrorPortal.gameObject.activeInHierarchy)
+            {
+                MarinePortalSeen = true;
+                float radius = controller.TerrorPortal.transform.localScale.x;
+                if (MarinePortalRadiusMin < 0f || radius < MarinePortalRadiusMin) MarinePortalRadiusMin = radius;
+            }
+            int alive = 0;
+            if (MarineActive(controller.LeftRedMarine)) alive++;
+            if (MarineActive(controller.LeftGreenMarine)) alive++;
+            if (MarineActive(controller.RightRedMarine)) alive++;
+            if (MarineActive(controller.RightGreenMarine)) alive++;
+            if (alive > MarineActorsAliveMax) MarineActorsAliveMax = alive;
+            if (MarineActorsAliveMax > 0 && alive == 0) MarineActorsHidden = true;
+            // 胜利对白：`HandleBossKilled()` 在 :274 把它 `SetActive(true)`，随后 `Interact`（:288）。
+            if (controller.VictoryTalkDoer != null && controller.VictoryTalkDoer.gameObject.activeInHierarchy)
+                MarineVictoryTalkSeen = true;
         }
-        int alive = 0;
-        if (MarineActive(controller.LeftRedMarine)) alive++;
-        if (MarineActive(controller.LeftGreenMarine)) alive++;
-        if (MarineActive(controller.RightRedMarine)) alive++;
-        if (MarineActive(controller.RightGreenMarine)) alive++;
-        if (alive > MarineActorsAliveMax) MarineActorsAliveMax = alive;
-        if (MarineActorsAliveMax > 0 && alive == 0) MarineActorsHidden = true;
-        // 胜利对白：`HandleBossKilled()` 在 :274 把它 `SetActive(true)`，随后 `Interact`（:288）。
-        if (controller.VictoryTalkDoer != null && controller.VictoryTalkDoer.gameObject.activeInHierarchy)
-            MarineVictoryTalkSeen = true;
         if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) MarineFreezeSeen = true;
         // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
         // :329 置假）。不再并列 `CreditsPanel.activeInHierarchy`——那是 DF GUI 常驻件，
