@@ -148,6 +148,23 @@ class NativeGcAnalysisTests(unittest.TestCase):
         result = ANALYSIS.analyze_role(self.source, "B")
         self.assertIsNone(result["gcCycles"][0]["stopWorldEnvelopeMs"])
 
+    def test_collector_start_belongs_to_frame_that_contains_start_and_may_not_cross(self):
+        self.add_update_phases()
+        self.write_table("native-gc-events.tsv", "index ticks kind generation thread".split(),
+                         [[0, 221 * 16000 + 1000, 0, 0, 1], [1, 222 * 16000 + 1000, 5, 0, 1]])
+        result = ANALYSIS.analyze_role(self.source, "B")
+        ownership = result["gcCycles"][0]["frameOwnership"]
+        self.assertEqual(ownership["status"], "OBSERVED")
+        self.assertEqual(ownership["frame"], 222)
+        self.assertEqual(ownership["endAnchor"], "after-frame-window")
+        self.assertTrue(ownership["crossesFrame"])
+        self.assertGreater(ownership["startToFrameEndMs"], 0)
+        overlaps = [(frame["frame"], item["crossesFrameStart"], item["crossesFrameEnd"],
+                     item["fullyInsideFrameWindow"]) for frame in result["gcFrames"] for item in frame["gc"]]
+        self.assertTrue(overlaps)
+        self.assertEqual(overlaps[0][0], 222)
+        self.assertTrue(overlaps[0][2])
+
     def write_collector_phase_events(self, events=None):
         if events is None:
             start = 222 * 16000 - 15000

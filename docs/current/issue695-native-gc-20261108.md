@@ -1194,7 +1194,7 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 | A 主机 | 3000 | 16.5863/16.578/20.177/22.549/85.9105 | 1 / 0 | 1 | 68.8787（1.2285/64.2786/3.3172） |
 | B 客机 | 3000 | 16.5867/16.5806/18.0798/24.1489/74.6 | 1 / 0 | 1 | 67.7076（1.5077/62.2852/3.8471） |
 
-**OBSERVED(repeated-near-80ms-not-over-100)**：本轮确实录到与 GC 同帧的 85.91/74.60ms 长帧，collector 周期 68.88/67.71ms，mark 占 64.28/62.29ms；这支持“本窗长帧在 collector 内、以 mark 为主”。但 3000 帧内 >100ms 为 0，A/B 各仅 1 个 >50ms；该有限首层战斗窗**未能复现 151 客机持续的 >100ms**。不能把“一次 85.91”写成稳定复现，也不能用它证明客机独有；主机这次反而更高。
+**OBSERVED(repeated-near-80ms-not-over-100)**：本轮录到两个长帧窗，A/B 分别为 85.91/74.60ms；两端 collector 周期 68.88/67.71ms 均完整落在对应长帧窗内，mark 占 64.28/62.29ms。这支持“本窗长帧在 collector 内、以 mark 为主”。但 3000 帧内 >100ms 为 0，A/B 各仅 1 个 >50ms；该有限首层战斗窗**未能复现 151 客机持续的 >100ms**。不能把“一次 85.91”写成稳定复现，也不能用它证明客机独有；主机这次反而更高。
 
 **OBSERVED(recovery-write-not-this-long-frame)**：B 的 97 次恢复写盘不在 GC 帧：Persist/Write/Pack 各 97，Write 均值/最大 3.4533/4.3169ms，Capture 均值/最大 0.0959/0.2406ms，TickClientRecovery self 最大 0.1015ms。它仍有约 3.4ms 常态成本，但不解释 74.6ms 长帧；六个 `TICKS` client 窗最槽均为 Recovery，每帧约 0.112–0.133ms，只是聚合相对值。**证伪本窗“恢复写盘是长帧主因”的读法**，保留151保存方向未被此窗闭合。
 
@@ -1225,7 +1225,7 @@ r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的�
 
 **GC采样对齐**：phase 与 frame 表是相邻探针采样，长帧行的 `gc0Delta` 和“到下一帧的计数变化”必须分开。A-r155、A-r156、B-r156 及 heavy 的 A5011/B2387/B5042 都是行内0、下一采样1，不能把那一次 collection 写成发生在这条长帧行内；B-r155 与 A5543/B2916 的 probeLate 长帧行本行为1。该对齐修正不改变帧时或阶段分桶，只收紧 GC 与长帧的关联措辞。
 
-同法重算 r154 的帧表也得到同样的相邻采样边界：A longest frame3644→3645、B longest frame2772→2773 的 `gc0` 都在下一行才 +1；它此前被写成“长帧与GC周期同帧”不够准确。r154 的 collector 区间与相应跨行区间重叠仍成立，长帧 wall 也仍是实测值，但不能据此把 collection 起点落在最长帧行内；collector/长帧的精确归属保持 `UNCOVERED(sample-boundary)`，旧表不改写。
+**r154 归属纠错**：r154 帧表的 `gc0` 增量在最长帧行本身——A frame3643 `82`→frame3644 `83`，B frame2771 `79`→frame2772 `80`。独立重算 native marks 后，A collector `1271723060198→1271723748985`（68.8787ms）完整位于 frame3644 的 `profileMarkNetEnd→profileMarkSessionBegin` 段；B collector `1271681515780→1271682192856`（67.7076ms）完整位于 frame2772 的 `cameraPostRender→productUpdateBegin` 段。两端均为 `crossesFrame=false`、`fullyInsideFrameWindow=true`。因此此前“r154 也在下一行才 +1”是把 r155–r157 的 phase-trace 行语义错误套到 r154 帧表，现予撤回；帧时、阶段分桶和旧表不改写。collector envelope 仍是已测区间，不等于独立 STW 或完整暂停归因；r155–r157 的相邻采样差异照原记录保留。
 
 **r156 chunk 缺口**：请求了 `ETGM_PROBE_CHUNKS=1`，但 A/B `player.log` 均没有 `PROBE-CHUNK` 行。长帧本来就在 `otherUpdate`，不在探针 LateUpdate 的 chunk 边界内；这**不能**被读成“探针采样零成本”，只说明该窗口没有生成 chunk 行。
 

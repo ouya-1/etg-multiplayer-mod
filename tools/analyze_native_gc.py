@@ -270,6 +270,10 @@ def analyze_role(source, role, frequency_windows=1):
                     "sameThreadAsLateAnchor": cycle["startThread"] == previous["thread"] == endpoint["thread"],
                     "activeAtStart": cycle["activeAtStart"], "activeAtEnd": cycle["activeAtEnd"],
                     "stopWorldEnvelopeMs": cycle["stopWorldEnvelopeMs"],
+                    "fullyInsideFrameWindow": cycle["startTicks"] >= previous["sourceTicks"]
+                        and cycle["endTicks"] <= endpoint["sourceTicks"],
+                    "crossesFrameStart": cycle["startTicks"] < previous["sourceTicks"],
+                    "crossesFrameEnd": cycle["endTicks"] > endpoint["sourceTicks"],
                     "stageOverlaps": [{"from": segment["from"], "to": segment["to"],
                         "category": segment["category"],
                          "updatePhase": segment["updatePhase"],
@@ -295,6 +299,21 @@ def analyze_role(source, role, frequency_windows=1):
         raise ValueError("INVALID(native-net-ledger-not-closed)")
     if any(frame["segmentTickSum"] != frame["nativeTickDelta"] for frame in frames):
         raise ValueError("INVALID(native-time-ledger-not-closed)")
+    for cycle in cycles:
+        owner = next((frame for frame in frames if frame["frame"] < final_frame
+                      and frame["segments"][0]["fromTicks"] <= cycle["startTicks"]
+                      < frame["segments"][-1]["toTicks"]), None)
+        if owner is None:
+            cycle["frameOwnership"] = {"status": "UNCOVERED(collector-start-not-in-frame-window)"}
+            continue
+        cycle["frameOwnership"] = {"status": "OBSERVED", "frame": owner["frame"],
+            "startAnchor": next(segment["from"] for segment in owner["segments"]
+                if segment["fromTicks"] <= cycle["startTicks"] < segment["toTicks"]),
+            "endAnchor": ("inside-frame" if cycle["endTicks"] <= owner["segments"][-1]["toTicks"] else
+                "after-frame-window"),
+            "crossesFrame": cycle["endTicks"] > owner["segments"][-1]["toTicks"],
+            "startToFrameEndMs": milliseconds(max(0, owner["segments"][-1]["toTicks"] - cycle["startTicks"]))
+                if cycle["endTicks"] > owner["segments"][-1]["toTicks"] else 0.0}
     marked_cycles = [cycle for cycle in cycles if cycle["endTicks"] > by_frame[begin_frame - 1]["sourceTicks"]
                      and cycle["startTicks"] < retained[-1]["sourceTicks"]]
     update_closed_frames = 0

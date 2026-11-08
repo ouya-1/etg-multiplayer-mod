@@ -49,6 +49,18 @@
     "gcFrame": 3644,
     "gcFrameWallMs": 85.9105,
     "collectorMs": 68.8787,
+    "collectorOwnership": {
+      "status": "OBSERVED",
+      "frame": 3644,
+      "startTicks": 1271723060198,
+      "endTicks": 1271723748985,
+      "startAnchor": "profileMarkNetEnd",
+      "endAnchor": "inside-frame",
+      "crossesFrame": false,
+      "fullyInsideFrameWindow": true,
+      "stageCategory": "productUpdate",
+      "updatePhase": "session"
+    },
     "collectorPhaseMs": {
       "preMark": 1.2285,
       "mark": 64.2786,
@@ -91,6 +103,18 @@
     "gcFrame": 2772,
     "gcFrameWallMs": 74.6,
     "collectorMs": 67.7076,
+    "collectorOwnership": {
+      "status": "OBSERVED",
+      "frame": 2772,
+      "startTicks": 1271681515780,
+      "endTicks": 1271682192856,
+      "startAnchor": "cameraPostRender",
+      "endAnchor": "inside-frame",
+      "crossesFrame": false,
+      "fullyInsideFrameWindow": true,
+      "stageCategory": "betweenBoundaryResidual",
+      "updatePhase": null
+    },
     "collectorPhaseMs": {
       "preMark": 1.5077,
       "mark": 62.2852,
@@ -158,8 +182,8 @@
     }
   },
   "crossWindowReadings": [
-    "两端3000帧都只有1个>50ms帧，均为对应GC周期；>100ms为0。该有限战斗/复制体窗未能稳定复现151的>100ms。",
-    "A的GC周期68.88ms对应85.91ms帧；B的67.71ms对应74.60ms帧。78–86ms量级在本窗可见，但未越过100ms。",
+    "两端3000帧都只有1个>50ms帧；帧表gc0在A frame3644、B frame2772行内各+1，collector区间也完整落在该帧窗内，未跨帧；>100ms为0。该有限战斗/复制体窗未能稳定复现151的>100ms。",
+    "A的GC周期68.88ms完整落在85.91ms帧内（profileMarkNetEnd→profileMarkSessionBegin）；B的67.71ms完整落在74.60ms帧内（cameraPostRender→productUpdateBegin）。78–86ms量级在本窗可见，但未越过100ms。",
     "两端collector周期中mark分别占64.28/62.29ms；“mark主导”只说明该周期内相位分布，不是allocated/live/fragmentation证明。",
     "B的97次WriteRecoveryFile均不在GC帧，最大4.3169ms；该表不支持把3.4ms恢复写盘解释为74.6ms长帧或151的80–170ms暂停。",
     "B的TickClientRecovery最槽窗口每帧约0.112–0.133ms；这是聚合最槽，不是长帧因果。",
