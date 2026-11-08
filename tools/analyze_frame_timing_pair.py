@@ -277,11 +277,12 @@ def analyze(directory, frequency_windows=1):
     if roles["A"]["scenario"] != roles["B"]["scenario"]:
         raise ValueError("INVALID(different-peer-scenarios)")
     valid_load = scenario == "Idle" or all(role["combatLoad"]["status"] == "OBSERVED" for role in roles.values())
+    floor_label = "first-floor" if target_floor == 1 else "floor-" + str(target_floor)
     return {"status": "OBSERVED" if valid_load else "UNCOVERED(combat-load-or-life)", "directory": str(directory), "productAcceptance": False,
         "pairScenario": scenario,
-        "scope": "Current product first-floor natural boss/replica observation with diagnostic health100; not normal difficulty or an optimization result" if scenario == "Boss"
-            else "Current product first-floor natural enemy/replica load reproduction; not Steam or an optimization result" if scenario == "Combat"
-            else "Current product first-floor idle host/client frame baseline; not combat, Steam or an optimization result",
+        "scope": f"Current product {floor_label} natural boss/replica observation with diagnostic health100; not normal difficulty or an optimization result" if scenario == "Boss"
+            else f"Current product {floor_label} natural enemy/replica load reproduction; not Steam or an optimization result" if scenario == "Combat"
+            else f"Current product {floor_label} idle host/client frame baseline; not combat, Steam or an optimization result",
         "observer": {"recoveryTrace": runtime["recoveryTraceRequested"],
             "pairFrameBuffered": runtime.get("pairFrameBufferedRequested"),
             "phaseTrace": runtime["captureEnv"]["ETGM_PHASE_TRACE"] == "1"},

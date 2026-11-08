@@ -86,6 +86,7 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
             path.write_text("\n".join(rows) + "\n")
         result = ANALYSIS.analyze(self.directory)
         self.assertEqual(result["roles"]["B"]["scenario"]["floor"], 2)
+        self.assertIn("floor-2 natural boss", result["scope"])
         self.change_json("B/frame-timing-pair-end.json", floor=1)
         with self.assertRaisesRegex(ValueError, "product-role-or-floor"):
             ANALYSIS.analyze(self.directory)

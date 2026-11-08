@@ -390,3 +390,32 @@ owned游戏30288/372已终结，四owned GAME/CAPTURE均disposed、failures空�
 已先在#695登记唯一`build/issue695-secondfloor-frequency-20261108-r78-84ae775d`：PairFloor2/天然Boss与产品复制体/原seed/Pilot/UDP/60fps/vSync0/native镜头/960×540，30120剔120保30000、十块3000各端独立，无same-tick/WINDOW/N/T不适用。只buffered基础frame/load与既有日志，其余native/method/audio/packet/phase/heap/tickalloc/recovery/chunks/modinstr关闭；30,000 deltaMs作秒数分母、不补STW/allocated/live/碎片。只查后层长帧/GC/used/capacity，未预设557MiB、客机更差或正常难度/五层通关。他票29204/25368同live handles第一轮180秒仍活，第二轮29204自然退出、25368仍活，继续等客机而不重启，runner尚未调用；独立静态最终无剩余阻断，必须即时空闲及现役mutex才起。当前进度：已勾3/4（本轮+0），M4/整体Goal未验，产品未改/PR开放。
 
 r77早期两份Probe DLL及precompiled copied-inputs已只读核绝对TEMP/祖先/树无重解析、归属/no消费者；最终r77c Probe/bundle与Product仍为活跃输入，轻量编译/合同结果保留。仅这些本轮退役副本清理在CreateProcess前策略拒绝，删除未执行，BLOCKED不重试或换工具。原r76及旧拒绝目标不碰；本轮没有新game输出或原生成功可报。
+
+## 第二层重复长帧实测（r78）
+
+自有`77f6417b`/main`2a1e923e`，155布局Product/r77c既有Probe不变。另等同一他票客机25368实际live handle，40秒后自然终结，即时无EtG+mutex等待1ms才起。原登记r78完整RECORDED/failure空；owned32248/4736自然终结，四GAME/CAPTURE均disposed/failures空。原入口正常首层Boss射击击杀/电梯到第二层，再天然MeduziRoom01/Meduzi与产品复制体；初始100血仅一次，换层不补血、没有FullRun协作压血或传送。30120连续帧剔120保30000、十块3000，60fps/vSync0/native镜头/960×540/Pilot/UDP/原seed，基础buffered frame/load与既有日志，其余重量臂关闭。无same-tick/WINDOW，N/T不适用。
+
+A记录28240..58359、保留28360..58359，B记录27682..57801、保留27802..57801；sample/flush各30120、written实际58363/57804、normal probe-close/dropped0。分析器另外修scope文字按真实目标层，未改变旧r75/r76全结果，25专项测试通过；未改实际run源码/输入。十块signed/positive/negative/GC/秒数完整闭合，rate分母全部30000行deltaMs之和。
+
+|指标|A主机|B客机|
+|---|---:|---:|
+|观测秒|499.009122|500.005699|
+|mean/p50/p95/p99/max ms|16.633637/16.578/20.322/23.030/168.514|16.666857/16.580/21.611/25.734/165.745|
+|>50/>100|22/17|23/10|
+|gc0/1/2各自增量|22/22/22|23/23/23|
+|gc0次/分钟|2.645242|2.759969|
+|完整阳性采样间隔count/min/mean/max s|21/2.864/21.871048/28.746|22/10.185/21.396091/26.080|
+|正部相邻净used B / KiB/f|2153959424 / 70.115867|2175836160 / 70.828000|
+|负used帧 / signed整窗B|22 / +75870208|23 / +38207488|
+|capacity最小→最大B|498421760→498487296|464941056→498561024|
+|used前驱起点→末B|390836224→466706432|372588544→410796032|
+
+A十块GC2,2,2,2,2,2,2,3,2,3、>100为2,2,1,0,2,2,2,3,2,1；B GC2,2,3,2,3,2,2,2,2,3、>100为0,1,1,1,2,1,1,2,0,1。客机10个>100分布八块，不再只是空房/首层偶发一个；**OBSERVED(repeated-over100-in-this-floor2-window)**，尚非独立重跑的稳定复现、151全长局或客机独有原因。主机>100反而更多，客机率仅高4.337%，正部净used近似；不能把它写成独有主因成立或产品修复。
+
+所有>50样本同帧GC三代各+1，无非GC阳性长帧；这是相邻采样计数，不是独立GC暂停。最大A frame46773/wall168.514/used498348032→397254656，B frame49326/wall165.745/used481681408→379490304；两帧capacity恰+65536B。A唯一capacity变化在46773；B另39882 +16777216、55596 +16777216，49326 +65536，总+33619968。容量与长帧关联是待查锚点，不从页扩展字段猜libgc策略或多次GC；native events/阶段账本窗未请求，STW/allocated均UNCOVERED。GC后used首末A390672384→399364096（+8.2890625MiB）、B372965376→381181952（+7.835938MiB），不是live/泄漏。容量约A475.33–475.39MiB、B443.40–475.46MiB，仍未达到151557MiB。
+
+**负载缺口原样保留**：A 5274个离散帧initialActorsAlive/bossAlive/AI为0（20段，首次29653、末次58359），B30000帧bossAlive1/nativeAI0；两端loading/inputOverride/dead/ghost/sameRoom异常全0。保留health83→11.5/76→15、无任何增加；边界83.5→11.5/76.5→15。state峰595/593、非零24373/24333，远高首层，但不当像素密度等价。已看start/end图有原生/复制体、血条及弹幕，不代逐帧或正常难度验收。
+
+独立静态证实`MeduziUnderwaterBehavior`原生下潜把同actor `IsGone=true`，当前采样要求`!IsGone`必然排除这类阶段；StoneEyes不设它。但raw无IsGone/phase/instance，不能把这20段逐一归下潜、不能把A负载缺口改PASS；整窗保持**UNCOVERED(combat-load-or-life)**，客机有效窗的重复长帧事实另报。下一步只在采样旁保原始boss存在/IsGone/active/instance，旧计数不改写，再定向已复现的GC/长帧而非共同小额函数；不改产品、缓存、保存、线程或GC策略。
+
+独立raw核准30000分母/帧/GC/堆块/生命/终结，最初把离散zero首尾写成连续范围、漏B的64KiB capacity变化已按原表撤回。actual inputs六份源码、owned product-logs/raw帧/load/边界/start/end图与分析已保；绝对路径/祖先/树无重解析、ownership/owned终结/no消费者核准。仅本新run inputs/BepInEx/save/save-legacy/helper复制清理被CreateProcess前策略拒绝，未执行、不重试/换工具；新他票32520/26484仅读PID、不读日志/控制。当前进度：已勾3/4（本轮+0），M4和完整Goal未完成；PR698开放，无合并/推main/部署/Release。轻量结果见[packetnet-summary](issue695-packetnet-summary-20261108.json)的secondFloorFrequencyWindow，不改r77 NOT_RUN交付检查点。
