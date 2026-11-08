@@ -1,0 +1,103 @@
+# 2026-11-09 本轮汇总：#622 Bullet Past 与 #620 Marine Past
+
+## 一、#622 进展（2/3 → 仍 2/3，但技术面全部打通）
+
+### 已经成立的事实
+
+w23/w24/w25/w26/w27 五个窗口里，**双端 `fourLines` 全部为真**
+（`room` / `gather` / `introCardBar` / `kill` / `all`）：
+
+```
+A  fourLines {room: True, gather: True, introCardBar: True, kill: True, all: True}
+B  fourLines {room: True, gather: True, introCardBar: True, kill: True, all: True}
+```
+
+w27 是最好的一轮：
+
+```
+runner PASS   failure ''
+A  status NATIVE_OBSERVED_REVIEW_REQUIRED
+A  BULLET-VERDICT gunonDeathFrames=1088 freeze=1 credits=1 settlement=1 timeScaleRestored=1
+B  fourLines 全过 | INCOMPLETE(native-presentation-not-implemented)
+客机 NullReferenceException = 0
+```
+
+完整段确实跑到了：Agunim 死 → 玩家掉进打穿的地板 → Gunon 出场 →
+Gunon 死（`gunonDeathFrames=1088`）→ 冻结帧 → credits → 结算可见。
+
+### 本轮修的九处
+
+| commit | 类型 | 内容 |
+| --- | --- | --- |
+| `427c5248` | 判据 | 名片按 prefab 声明判（Agunim `SkipBossCard=1`）；删 `CreditsPanel.activeInHierarchy` 与「相机贴玩家」两个恒真假读数；`throne` 改读触发体回调是否已移除 |
+| `427c5248` | 夹具 | post-kill hold 里走进破地板（`BossFixtureWalkIntoFloorPit`，`usingForcedInput`，不改 `fallingPrevented`、不传送） |
+| `427c5248` | 夹具 | 坑位置反射读私有 `m_agunimFloorBasePosition`——不能从 `AgunimFloorChunk.transform` 推，`TriggerAgumimFloorBreak` 在解锁格子前就改了它（`:344`） |
+| `271206af` | 判据 | Bullet 驱动补 `BulletObservation.status` 与 `BossFixtureObserverFinalized++` |
+| `de3f9275` | 判据 | 死亡剪辑整词匹配 `die`/`death`（Gunon 的剪辑叫 `die`） |
+| `252ce46e` | 判据 | 结算读持久 `settlementVisible`，不是瞬时 `victorySettlementRequested` |
+| `47bab510` | **产品** | 加载期不应用 `PastSceneWire.Warp` 帧（NRE，四窗三次） |
+| `74a21294` | 判据 | 收尾前给结局至多 90 秒有界等待（verdict 曾比 `settlement visible` 早 269 行） |
+| `28a7fbf7` | 判据 | 客机 observer 找不到副本时读共享夹具的 `BossFixtureRoomClearedState` |
+
+### 仍未成立
+
+**B 端 `status`**。客机 observer 循环启动晚于副本寿命（它排在 420 秒 post-kill
+hold 之后），`BULLET-OBSERVE agunim=- gunon=-`。`28a7fbf7` 已改客机分支去读
+共享夹具的持久判据，w28 待跑。
+
+注：B 端 `fourLines` 不受影响，五个窗口里都是全过。
+
+## 二、#620 进展（2/3 → 仍 2/3，但夹具从无到有）
+
+### 新建的夹具
+
+`tests/fixtures/boss-presentation-marine-past-room/`：
+
+- `fixture.json` / `route.json` / `run.ps1`
+- `RealPlayBossPresentationMarinePast.cs`（约 380 行驱动）
+- `issue-registration.md`
+
+### GUID 从资源直读
+
+`docs/current/boss-asset-table-20261025.md` 的 #109 行长期标「UNVERIFIED（缺 guid）」：
+
+```
+BossFinalMarine  EnemyGuid = dc3cd41623d447aeba77c77c99598426
+BossFinalRogue   EnemyGuid = b98b10fca77d469e80fb45f3c5badec5   （对照组，与现役 Pilot 夹具一致）
+```
+
+判据只认 `AIActor.EnemyGuid`（`EncounterTrackable.m_encounterGuid` 是图鉴编号，另一套体系）。
+
+### prefab 直读
+
+```
+BossFinalMarine  HealthHaver: bossHealthBar=1  OnlyAllowSpecialBossDamage=0  maximumHealth=1150.0
+                 GenericIntroDoer: SkipBossCard=0
+```
+
+`SkipBossCard=0` + `MainBar` ⇒ 标准名片流程，不需要 #622 那种特例；
+`OnlyAllowSpecialBossDamage=0` ⇒ 普通枪即可，不需要反射路径。
+
+### 仍未成立
+
+**Marine 一次原生窗口都没跑过。** 编译通过（`errors=0 warnings=160`）不等于
+它能在原生里跑通。第 3 项不勾。
+
+## 三、本轮踩到并记录的方法论
+
+1. **判据要读「这一具对象自己的声明」，不是场景名。** `BossFixturePastIsGunon()`
+   按 `scene == "fs_bullet"` 判，而 `fs_bullet` 里有 Agunim 与 Gunon 两具 boss。
+2. **恒真判据零证据量。** `CreditsPanel.activeInHierarchy`（DF GUI 常驻件）与
+   「相机手动控制 + 贴玩家」都从 boss 未受伤的第一行起就是 1（w21 实测）。
+3. **同一份资源在流程里会被改写。** `TriggerAgumimFloorBreak` 先改
+   `AgunimFloorChunk.localPosition` 再解锁格子，所以坑位置必须读
+   `m_agunimFloorBasePosition`（`Start` 里算好、之后不变）。
+4. **瞬时标志不能当持久状态用。** `victorySettlementRequested` 会在采样间隔之间
+   翻转又落下；`settlementVisible` 才是持久状态。
+5. **收尾判据会抢跑结局。** w26 的 verdict 比 `settlement visible` 早 269 行。
+6. **死的 boss 引用是 Unity 假 null。** Agunim 死后
+   `HandlePostDeathExplosionCR` 会 `Object.Destroy(aiActor)`，所以名片期望必须
+   在 intro 阶段（boss 还活着）latch 下来。
+7. **产品缺陷要先算频率再决定改不改。** 客机 NRE 四窗三次、每次都让 runner 判
+   FAIL，属于必须修；而它恰好落在「加载期调用了依赖 `PhysicsEngine.Instance`
+   的原版方法」这个可解释的结构缺口上，不是加防护。
