@@ -1180,3 +1180,7 @@ r153 真实 `FAIL`（runner exit1）：在 `Gungeon_Joe_Trap_004` 向 `Gungeon_B
 **设置错误（必须与路线失败分开记）**：r153 的 `result.json` 实际为 `nativeGcTraceRequested=False`、`nativeUpdatePhasesRequested=False`，`captureEnv` 也没有 `ETGM_NATIVE_TICK_SPANS=1`；启动命令未显式设置这三个环境变量。r151 tick-spans 代码虽在冻结输入中，但 `RealPlayTickSpans.Begin` 的首句开关检查直接返回，native GC/Update phase 观察同样未请求。因此 r153 不能证明 tick-spans 量具或固定窗 ABI 运行失败，也不能据此判断这些量具是否工作；它的有效结论只有“该路线在固定窗前 FAIL”。预登记评论15128与实际启动不一致，按设置错误保留，不把“无 tick-spans 表”解释为零调用或量具缺陷。
 
 旧失败保留，不放宽 roll/门/PIT/伤害或盲重跑。下一轮若继续原生测量，必须在启动前显式设置并记录 `ETGM_NATIVE_TICK_SPANS=1`、`ETGM_NATIVE_GC_TRACE`、`ETGM_NATIVE_UPDATE_PHASES` 等实际所需开关，并在 `result.json` 回读为 true 后才讨论量具数据。
+
+r153 的日志同时给出一个可复用的可达性事实：`PairFloor=2` 的首层天然路线已经实际进入 `Castle_Easy_Bulletman_Dance_002`、`Castle_SDU_Joe_006`、`Castle_Whirlydoos`、`Castle_Monicas_Apartment_001`、`Castle_Hub_003`，loot/elevator路线后到 `GatlingGullRoom05`，并在 t283.21 完成首层Boss清房（`CHECK True COMBAT native room graph reaches target`）。失败发生在 t284.55 以后从首层走向二层的 `pair-boss-route`，不是首层窗口前。也就是说，`PairFloor=1` 在首层清房后会直接进入固定窗（`RunFrameTimingPair` 的 `for (floor=1; floor<pairFloor; ...)` 不执行），可避开本次二层长路线；它仍是有限首层战斗/Boss负载，不是151长局复现。
+
+**r154 预登记（评论15134）**：`build/issue695-tickspans-native-20261109-r154-84ae775d`，复用 r152 冻结输入、r151 预编译 bundle、r122 native helper；`PairScenario=Combat`、`PairFloor=1`、seed892748981、3120帧/60fps/PrimaryDisplay/UDP，显式设 `ETGM_NATIVE_TICK_SPANS=1`、`ETGM_NATIVE_GC_TRACE=1`、`ETGM_NATIVE_UPDATE_PHASES=1`。起跑前须无其他 EtG 并取得现役 mutex；若仍在固定窗前失败，只记 FAIL。该轮尚未启动：2026-11-09 03:20 起外部 EtG 32608/34036 仍在运行，本会话未控制、未读其日志、未抢锁。
