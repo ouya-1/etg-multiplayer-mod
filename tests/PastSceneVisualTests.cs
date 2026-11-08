@@ -390,21 +390,26 @@ public static class PastSceneVisualTests
         tunnel.Apply(tunnelFrame);
         Check(PastSceneVisual.TakeMissingShaderNames().Length == 0, "loaded shader found past Shader.Find");
         tunnel.Dispose();
-        // #619：tk2d 图集纹理没有名字（tk2dSpriteCollectionData.cs:422-437 运行时 LoadImage
-        // 出来、全程不赋 name），原先传的空串让客机根本不设主纹理，光束画成无贴图方块。
-        // 现在主机改传 collectionName#spriteId。
-        Material nameless = new Material(new Shader { name = "Brave/LitTk2dCustomFalloffTiltedCutoutEmissive" });
-        nameless.mainTexture = new Texture { name = "" };
-        tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData { spriteCollectionName = "beam_collection" };
+        // #619：这不是「纹理没名字」的问题。2026-11-08 直读全部 asset bundle 得到：
+        // **303 张 Texture2D 都叫 `atlas0`**（其中 126 张的容器路径都以 `.../atlas0.png`
+        // 结尾，只差目录），而 304 个 `tk2dSpriteCollectionData` 的 `spriteCollectionName`
+        // 全部唯一。按名字传纹理，客机会命中 303 张里的任意一张，同样的 UV 采到无关像素
+        // ——巨型激光画成重复菱形（用户截图 2026-11-08 第四组）。
+        // 修法是传 collection 名。这里刻意用**有名字的** atlas0 纹理：
+        // 名字非空正是线上真实情况，旧代码只在一个永远不会发生的「名字为空」分支里
+        // 才回退，所以这条断言必须用非空名字才抓得住。
+        Material atlas = new Material(new Shader { name = "Brave/LitTk2dCustomFalloffTiltedCutoutEmissive" });
+        atlas.mainTexture = new Texture { name = "atlas0" };
+        tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData { spriteCollectionName = "Boss_Final_Pilot_Collection" };
         collection.spriteDefinitions = new[] { new tk2dSpriteDefinition { materialId = 0 } };
-        collection.materialInsts = new[] { nameless };
+        collection.materialInsts = new[] { atlas };
         GameObject beamObject = new GameObject("beam");
         tk2dBaseSprite beamSprite = beamObject.AddComponent<tk2dBaseSprite>();
         beamSprite.Collection = collection;
         beamSprite.spriteId = 0;
         MeshRenderer beamRenderer = beamObject.AddComponent<MeshRenderer>();
-        PastSceneWire.MaterialState identity = PastSceneCapture.ReadMaterial(nameless, beamRenderer);
-        Check(identity.Texture == "beam_collection#0", "nameless tk2d texture falls back to collection identity");
+        PastSceneWire.MaterialState identity = PastSceneCapture.ReadMaterial(atlas, beamRenderer);
+        Check(identity.Texture == "Boss_Final_Pilot_Collection", "tk2d atlas texture identified by collection, not by the shared name atlas0");
         Resources.Loaded.Clear();
         ShaderCache.Missing.Clear();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");

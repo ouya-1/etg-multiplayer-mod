@@ -23,14 +23,17 @@ namespace EtgMultiplayer
             return ReadMaterial(material, null);
         }
 
-        // #619：tk2d 的图集纹理是 `tk2dSpriteCollectionData` 在运行时从 png 字节
-        // `LoadImage` 出来的（`decompiled/tk2dSpriteCollectionData.cs:422-437`），
-        // **整个文件里没有一处给它们赋 name**，所以 `material.mainTexture.name` 是空串。
-        // 产品原本就拿这个空串当纹理身份发给客机，客机因此根本不设主纹理，
-        // 光束的 50 单位瓦片阵列全画成无贴图方块（用户截图 2026-11-08）。
-        // 这里在名字为空时改用「所属 tk2d collection 的名字 + materialId」——
-        // collection 名是资源里配好的，客机按它找得到同一个 collection
-        // （`EtgMultiplayerBossChildren.cs:324` 已有同样的按名 key 做法）。
+        // #619：tk2d 图集纹理不能用 `material.mainTexture.name` 当身份。
+        // 2026-11-08 直读全部 asset bundle：
+        //   - **303 张 Texture2D 叫 `atlas0`**，其中 126 张的容器路径都以 `.../atlas0.png`
+        //     结尾，只差目录（光束那张是
+        //     `assets/sprites/enemies/boss_final_pilot_collection data/atlas0.png`）。
+        //   - 304 个 `tk2dSpriteCollectionData` 的 `spriteCollectionName` **全部唯一**，
+        //     且 `allowMultipleAtlases` 全为 false、每个 collection 只有一张 `textures`。
+        // 所以「名字 → 纹理」是多对一，客机会捞到 303 张里的任意一张：UV 相同、像素无关，
+        // 巨型激光于是画成重复菱形，而主机是连续渐变（用户截图 2026-11-08 第四组）。
+        // 改用 collection 名——它唯一，且客机启动时 `shared_auto_002` 等 6 个 bundle
+        // 就在 `ResourceManager.BundlePrereqs` 里无条件加载，找得到同一个 collection。
         public static PastSceneWire.MaterialState ReadMaterial(Material material, Renderer owner)
         {
             if (material == null) return new PastSceneWire.MaterialState();
@@ -52,12 +55,10 @@ namespace EtgMultiplayer
                     properties.Add(new PastSceneWire.Property { Name = name, Type = 2, Texture = value != null ? value.name : "" });
                 }
             string texture = material.mainTexture != null ? material.mainTexture.name : "";
-            if (texture == "" && owner != null)
-            {
-                tk2dBaseSprite sprite = owner.GetComponent<tk2dBaseSprite>();
-                if (sprite != null && sprite.Collection != null)
-                    texture = sprite.Collection.spriteCollectionName + "#" + sprite.spriteId;
-            }
+            tk2dBaseSprite sprite = owner != null ? owner.GetComponent<tk2dBaseSprite>() : null;
+            tk2dSpriteCollectionData collection = sprite != null ? sprite.Collection : null;
+            if (collection != null && collection.spriteCollectionName != "")
+                texture = collection.spriteCollectionName;
             return new PastSceneWire.MaterialState { Shader = material.shader != null ? material.shader.name : "",
                 Texture = texture,
                 Keywords = material.shaderKeywords, Properties = properties.ToArray() };

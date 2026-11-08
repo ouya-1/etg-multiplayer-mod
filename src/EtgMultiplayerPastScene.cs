@@ -1047,33 +1047,34 @@ namespace EtgMultiplayer
         {
             Texture value;
             if (pastSceneTextures.TryGetValue(name, out value) && value != null) return value;
-            // #619：tk2d 的图集纹理没有名字（`tk2dSpriteCollectionData.cs:422-437` 运行时
-            // `LoadImage` 出来，全程不赋 name），所以主机改用 `collectionName#spriteId` 作为
-            // 身份。这里按 collection 名找回同一个 collection，取它自己那份 materialInst
-            // 的主纹理——那正是主机渲染时用的同一张图集。
-            int split = name.LastIndexOf('#');
-            if (split > 0)
+            // #619：tk2d 图集纹理**名字不能当身份**。2026-11-08 直读全部 asset bundle：
+            //   - 有 303 张 Texture2D 叫 `atlas0`，其中 126 张的容器路径都以
+            //     `.../atlas0.png` 结尾，只是目录不同（例如光束那张是
+            //     `assets/sprites/enemies/boss_final_pilot_collection data/atlas0.png`）。
+            //   - 304 个 `tk2dSpriteCollectionData` 的 `spriteCollectionName` 全部唯一，
+            //     且 `allowMultipleAtlases` 全为 false、每个只有一张 `textures`。
+            // 主机原先传 `material.mainTexture.name`（即 "atlas0"），客机按名捞到的是
+            // 303 张里的任意一张：UV 相同、像素无关 → 巨型激光画成重复菱形，
+            // 而主机是连续渐变（用户截图 2026-11-08 第四组）。
+            // 现在主机改传 collection 名，这里按名找回同一个 collection 的那张图集。
+            foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
             {
-                string collectionName = name.Substring(0, split);
-                int spriteId;
-                if (int.TryParse(name.Substring(split + 1), out spriteId))
-                    foreach (tk2dSpriteCollectionData collection in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
-                    {
-                        if (collection == null || collection.spriteCollectionName != collectionName) continue;
-                        if (collection.materialInsts == null || collection.materialInsts.Length == 0) continue;
-                        int materialId = 0;
-                        if (collection.spriteDefinitions != null && spriteId >= 0
-                            && spriteId < collection.spriteDefinitions.Length
-                            && collection.spriteDefinitions[spriteId] != null)
-                            materialId = collection.spriteDefinitions[spriteId].materialId;
-                        if (materialId < 0 || materialId >= collection.materialInsts.Length) materialId = 0;
-                        Material template = collection.materialInsts[materialId];
-                        if (template != null && template.mainTexture != null)
-                        {
-                            pastSceneTextures[name] = template.mainTexture;
-                            return template.mainTexture;
-                        }
-                    }
+                if (candidate == null || candidate.spriteCollectionName != name) continue;
+                // `materialInsts` 是 `[NonSerialized]`，只有 `Init()` 填得出来
+                // （`decompiled/tk2dSpriteCollectionData.cs:392-450`）。客机这边没有精灵
+                // 引用过该 collection 时它还是 null——`inst` 是唯一会触发 `Init()` 的
+                // 公开入口，必须走它而不是直接读字段。
+                tk2dSpriteCollectionData collection = candidate.inst;
+                if (collection == null || collection.textures == null || collection.textures.Length == 0) continue;
+                // 主机渲染用的是 `materialInsts[materialId].mainTexture`；单图集 collection
+                // 下它与 `textures[0]` 是同一张。
+                Material template = collection.materialInsts != null && collection.materialInsts.Length > 0
+                    ? collection.materialInsts[0] : null;
+                Texture found = template != null && template.mainTexture != null
+                    ? template.mainTexture : collection.textures[0];
+                if (found == null) continue;
+                pastSceneTextures[name] = found;
+                return found;
             }
             BraveResources.Load("Clockhair");
             BraveResources.Load("Global VFX/shatter_mask");
