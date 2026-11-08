@@ -60,3 +60,26 @@ result: local/prune-20261108-102026-360/result.json
 本次删除的是**已结束窗口的运行副本**，不涉及任何检查的重放；
 三轮 `test_past_scene_visual.ps1`（PASS 15/18/22/24）与 `build_review_candidate.ps1`
 的产物（`local/issue4-20261108-100102102-991faa6a`）均保留。
+
+
+---
+
+## 追加清理（w28 之后）
+
+**已删**：`build/native-619-w25`（234.8 MB）、`build/native-619-w26`（143.8 MB）、
+6 个临时测试构建目录（0.3 MB）。合计约 **379 MB**。
+
+两窗的结论已归档在 `w25-*`/`w26-*` 证据文档里，是中间态（w25 仅 IsAlive 修复、
+w26 诊断位置放错），保留运行副本没有继续价值。
+
+**保留**：
+
+- `build/native-619-w28`（最新、三处 NRE 全绿，`PASS real play`）—— 当前基线。
+- `build/native-619-w27`（`PAST-SHADER-MISSING` 三个 shader 名的首次来源）——
+  下一轮若要做 shader 回退，需要它的读数做对照。
+- `build/native-619-w18`、`build/native-621-robot-w3/w4` —— 不是本轮产生的，未动。
+
+**`local/` 仍未清理**：`prune_local.ps1` 依旧返回
+`schema=2 / BLOCKED / EXECUTION_INPUT_SCOPE`，按规则记 BLOCKED，不绕过。
+本轮的候选目录（`issue4-20261108-103631060-79a5f1c2`、`-105016822-92aed515`）
+保留，后者是 w28 实际跑的那个。
