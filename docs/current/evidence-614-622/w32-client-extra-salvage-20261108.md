@@ -1,6 +1,11 @@
-# w32 第二处差异：客机多出 `Salvage` 残骸方块（**归因未证实**）
+# w32 第二处差异：客机多出 `Salvage` 残骸方块（**归因已证伪**）
 
-> **状态：现象已观察，归因未证实。** 见文末「归因为什么没站住」。
+> **⚠ 归因已被 w34 证伪，以 `w34-salvage-attribution-refuted-20261108.md` 为准。**
+>
+> w34 的 `PAST-QUAD-DIAG names=` 显示客机 `localPastSceneSources` 里
+> `FloatingCrap/Salvage (1)..(5)` **全部 `enabled=0`**——它们早就被
+> `TickPastScene` 的让位循环关掉了。本文下面「本地原件没被关」的整套推理不成立。
+> 保留原文不改写，仅作历史记录。
 
 ## 现象
 
