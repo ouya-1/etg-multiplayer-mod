@@ -367,10 +367,28 @@ public sealed partial class RealPlayProbe
     private PastLabMarineController MarineFindController()
     {
         PastLabMarineController[] all = UnityEngine.Object.FindObjectsOfType<PastLabMarineController>();
+        if (all.Length != MarineControllersSeen)
+        {
+            // 客机的场景对象读数全空（m1 实测 clips=[] portal=0 actorsMax=0 victoryTalk=0），
+            // 但要先分清是「客机没有这个控制器」还是「有控制器但字段为空」。
+            MarineControllersSeen = all.Length;
+            BossFixtureLogBoth("MARINE-CONTROLLER role=" + role + " found=" + all.Length
+                + (all.Length > 0 && all[0] != null
+                    ? " name=" + all[0].gameObject.name
+                      + " portal=" + (all[0].TerrorPortal != null ? 1 : 0)
+                      + " actors=" + ((all[0].LeftRedMarine != null ? 1 : 0)
+                        + (all[0].LeftGreenMarine != null ? 1 : 0)
+                        + (all[0].RightRedMarine != null ? 1 : 0)
+                        + (all[0].RightGreenMarine != null ? 1 : 0))
+                      + " victoryTalk=" + (all[0].VictoryTalkDoer != null ? 1 : 0)
+                    : ""));
+        }
         for (int i = 0; i < all.Length; i++)
             if (all[i] != null) return all[i];
         return null;
     }
+
+    private int MarineControllersSeen = -1;
 
     private string MarineJoin(HashSet<string> clips)
     {
