@@ -38,6 +38,8 @@ def analyze_role(source, role):
     names = METHODS + PACKET_METHODS if status.get("packetNetRequested") else METHODS
     if status.get("projectileNetRequested"):
         names += PROJECTILE_METHODS
+    if status.get("audioValidateRequested"):
+        names += ["AuthoredAudioDeliveryInbox.Receive" if status.get("audioInboxRequested") else "AuthoredAudioDeliveryWire.Validate"]
     with (source / "native-method-net.tsv").open(encoding="utf-8-sig", newline="") as stream:
         spans = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream, delimiter="\t")]
     if len(spans) != status["methodSpansWritten"]:
@@ -79,7 +81,7 @@ def analyze_role(source, role):
         rows = [span for span in selected if span["scope"] == slot]
         methods.append({"name": name, "recordingCalls": sum(span["scope"] == slot for span in spans),
             "outermostOnly": name == "TickProjectileReflectionTransport", **summarize_spans(rows, cycles, frequency)})
-        if packet_types and slot in (6, 7):
+        if packet_types and slot in (6, 7, 13):
             groups = {}
             for span in rows:
                 groups.setdefault(span["messageType"], []).append(span)

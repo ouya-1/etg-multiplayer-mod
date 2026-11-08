@@ -77,7 +77,7 @@ public static class RealPlayNativeGc
     private static PacketCall methodPacket;
     private static ReadCount methodCount;
     private static ReadMethod methodAt;
-    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes;
+    private static bool methodNet, packetNet, projectileNet, updatePhases, packetTypes, audioValidate, audioInbox;
     private static int envelopeSize;
     private static byte envelopeType;
     [ThreadStatic]
@@ -124,6 +124,8 @@ public static class RealPlayNativeGc
             packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1";
             projectileNet = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PROJECTILE_NET") == "1";
             packetTypes = packetNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_TYPES") == "1";
+            audioValidate = projectileNet && packetTypes && Environment.GetEnvironmentVariable("ETGM_NATIVE_AUDIO_VALIDATE") == "1";
+            audioInbox = audioValidate && Environment.GetEnvironmentVariable("ETGM_NATIVE_AUDIO_INBOX") == "1";
             updatePhases = Environment.GetEnvironmentVariable("ETGM_NATIVE_UPDATE_PHASES") == "1";
             if (methodNet)
             {
@@ -163,6 +165,12 @@ public static class RealPlayNativeGc
                 hooks.Patch(AccessTools.Method(owners[slot], methods[slot]),
                     prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "Begin"),
                     finalizer: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope" + slot + "End"));
+            if (audioValidate)
+                hooks.Patch(AccessTools.Method(pluginType.Assembly.GetType(audioInbox
+                        ? "EtgMultiplayer.AuthoredAudioDeliveryInbox" : "EtgMultiplayer.AuthoredAudioDeliveryWire"),
+                        audioInbox ? "Receive" : "Validate"),
+                    prefix: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope13Begin"),
+                    finalizer: new HarmonyMethod(typeof(RealPlayNativeGc), "Scope13End"));
             if (updatePhases)
             {
                 hooks.Patch(AccessTools.Method(pluginType, "ProfileBegin"),
@@ -259,6 +267,8 @@ public static class RealPlayNativeGc
     }
     private static void Scope12Begin() { ScopeBegin(12); }
     private static Exception Scope12End(Exception __exception) { return ScopeEnd(12, __exception); }
+    private static void Scope13Begin(byte[] __0) { PacketScopeBegin(13, __0); }
+    private static Exception Scope13End(Exception __exception) { return ScopeEnd(13, __exception); }
 
     private static void AllocFrameBeginBegin() { Mark(9, 0L, 0); }
     private static void AllocFrameBeginEnd() { Mark(10, 0L, 0); }
@@ -391,6 +401,8 @@ public static class RealPlayNativeGc
             + ",\"methodNetRequested\":" + (methodNet ? "true" : "false") + ",\"methodSpans\":" + methodsCount
             + ",\"packetNetRequested\":" + (packetNet ? "true" : "false")
             + ",\"packetTypesRequested\":" + (packetTypes ? "true" : "false")
+            + ",\"audioValidateRequested\":" + (audioValidate ? "true" : "false")
+            + ",\"audioInboxRequested\":" + (audioInbox ? "true" : "false")
             + ",\"projectileNetRequested\":" + (projectileNet ? "true" : "false")
             + ",\"updatePhasesRequested\":" + (updatePhases ? "true" : "false")
             + ",\"methodSpansWritten\":" + methodsWritten

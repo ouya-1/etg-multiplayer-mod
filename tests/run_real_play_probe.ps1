@@ -2155,6 +2155,8 @@ try {
                 nativeMethodNetRequested=($env:ETGM_NATIVE_METHOD_NET -eq '1');
                 nativePacketNetRequested=($env:ETGM_NATIVE_PACKET_NET -eq '1');
                 nativePacketTypesRequested=($env:ETGM_NATIVE_PACKET_TYPES -eq '1');
+                nativeAudioValidateRequested=($env:ETGM_NATIVE_AUDIO_VALIDATE -eq '1');
+                nativeAudioInboxRequested=($env:ETGM_NATIVE_AUDIO_INBOX -eq '1');
                 nativeProjectileNetRequested=($env:ETGM_NATIVE_PROJECTILE_NET -eq '1');
                 nativeUpdatePhasesRequested=($env:ETGM_NATIVE_UPDATE_PHASES -eq '1');
                 pairScenario=$(if ($FrameTimingPair) { $PairScenario } else { $null });

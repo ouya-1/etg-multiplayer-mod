@@ -46,7 +46,7 @@ typedef struct {
     int packet_bytes;
 } MethodSpan;
 
-enum { EventCapacity = 8192, MarkCapacity = 262144, ScopeCount = 13, MethodSpanCapacity = 131072 };
+enum { EventCapacity = 8192, MarkCapacity = 262144, ScopeCount = 14, MethodSpanCapacity = 131072 };
 static GcEvent events[EventCapacity];
 static FrameMark marks[MarkCapacity];
 static MethodSpan method_spans[MethodSpanCapacity];

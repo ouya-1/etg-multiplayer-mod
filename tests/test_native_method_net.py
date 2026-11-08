@@ -185,6 +185,32 @@ class NativeMethodNetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "native-packet-type-label"):
                 ANALYSIS.analyze_role(self.source, "B")
 
+    def test_audio_validate_has_its_own_calls_and_type_partition_without_parent_sum(self):
+        self.status.update(packetNetRequested=True, packetTypesRequested=True, projectileNetRequested=True,
+                           audioValidateRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 13, 221, 1, 0, 191, 150],
+                          [1100, 1110, 2110, 2120, 14096, 18192, 13, 221, 1, 0, 192, 32],
+                          [2200, 2210, 4210, 4220, 18192, 8192, 13, 222, 1, 0, 191, 150]], packet_types=True)
+        result = ANALYSIS.analyze_role(self.source, "B")
+        method = result["methods"][13]
+        self.assertEqual(method["name"], "AuthoredAudioDeliveryWire.Validate")
+        self.assertEqual([group["messageType"] for group in method["packetTypes"]], [191, 192])
+        self.assertEqual(method["calls"], 3)
+        self.assertEqual(method["negativeCalls"], 1)
+        self.assertEqual(sum(group["positiveNetUsedBytes"] for group in method["packetTypes"]), method["positiveNetUsedBytes"])
+
+    def test_audio_inbox_reuses_only_the_optional_slot_without_relabeling_old_validate(self):
+        self.status.update(packetNetRequested=True, packetTypesRequested=True, projectileNetRequested=True,
+                           audioValidateRequested=True, audioInboxRequested=True)
+        self.write_json("native-gc-status.json", self.status)
+        self.write_spans([[10, 20, 1020, 1030, 10000, 14096, 13, 221, 1, 0, 191, 150]] * 3, packet_types=True)
+        method = ANALYSIS.analyze_role(self.source, "B")["methods"][13]
+        self.assertEqual(method["name"], "AuthoredAudioDeliveryInbox.Receive")
+        self.status["audioInboxRequested"] = False
+        self.write_json("native-gc-status.json", self.status)
+        self.assertEqual(ANALYSIS.analyze_role(self.source, "B")["methods"][13]["name"], "AuthoredAudioDeliveryWire.Validate")
+
 
 if __name__ == "__main__":
     unittest.main()

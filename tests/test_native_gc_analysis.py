@@ -225,6 +225,16 @@ class NativeGcAnalysisTests(unittest.TestCase):
         self.assertEqual(ANALYSIS.scope_names({"activeScopes": 2048}), ["TickProjectileReflectionTransport"])
         self.assertEqual(ANALYSIS.scope_names({"activeScopes": 4096}), ["RefreshResourceTelemetry"])
 
+    def test_audio_slot_name_follows_the_recorded_inbox_mode_not_current_default(self):
+        self.write_table("native-gc-events.tsv", "index ticks kind generation thread activeScopes".split(),
+                         [[0, 222 * 16000 - 15000, 0, 0, 1, 8192], [1, 222 * 16000 - 50, 5, 0, 1, 8192]])
+        self.write_json("native-gc-status.json", {"status": "RECORDED", "clockFrequency": 1000000,
+            "gcEvents": 2, "gcWritten": 2, "marks": 3120, "marksWritten": 3120, "audioInboxRequested": True})
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual(result["gcCycles"][0]["activeAtStart"], ["AuthoredAudioDeliveryInbox.Receive"])
+        self.assertEqual(result["gcCycles"][0]["activeAtEnd"], ["AuthoredAudioDeliveryInbox.Receive"])
+        self.assertEqual(ANALYSIS.scope_names({"activeScopes": 8192}), ["AuthoredAudioDeliveryWire.Validate"])
+
     def test_camera_identity_is_required_for_render_category(self):
         rows = [[index, frame * 16000 + 10, frame * 16000 + 20, frame * 16000, frame * 4096, 20000000,
                   4, frame, 1, 0] for index, frame in enumerate(range(101, 3221))]

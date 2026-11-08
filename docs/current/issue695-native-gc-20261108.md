@@ -306,3 +306,24 @@ r67天然GatlingGullRoom05，Bossalive1恒、A原生AI1/B0、invalid0，state峰
 r71真实GatlingGull/产品复制体、Bossalive恒1、AI1/0、invalid0；状态峰32、非零1847/1836帧，边界health89→87.5/91.5→88.5（retained B91→88.5），窗内真伤害无增加。初血100受控、不当正常难度/完整像素；所见start两图有真实Boss/血条/原生与复制体，非逐帧等价验收。独立raw与静态/编译分账，所见截图不代四端或151长局。详细槽值见[packetnet-summary](issue695-packetnet-summary-20261108.json)新增packetTypeWindows，旧r60/r61值保留。当前进度：已勾3/4（本轮+0），M4/整体Goal未完成，无产品改动，PR开放无合并部署。
 
 独立raw最初把r71GC误写为slot6/7覆盖、把r71两表数套给四端，已重读tiny events/线性method并撤回：A mask0/所有method未含，B mask4且仅slot2 TickSession；两收包slot overlap确0，表数28817/43185/53107/97932。分型份额/帧/负载结果核准，不据误报改量具。四owned GAME/CAPTURE均disposed/noFailure、原PID已不存在，新他票游戏仅只读归属未控/未读日志。r70/r71原表/source-evidence/产品logs/边界与图已保；绝对路径/祖先/树无重解析/所有权/依赖/no消费者只读核完。仅新r70/r71执行复制inputs/BepInEx/save/save-legacy清理再次CreateProcess前被策略拒绝，内部检查/删除未执行，BLOCKED且不重试/换工具，旧拒绝对象不碰。当前Product/native/Probe/bundle保后续复现；r69 bundle-copy测试copied-inputs与API输入保交付证据，本轮未重复删除。编译scratch实际DELETED不替执行副本清完，正式插件/资源/档/config/local/.codegraph不动。
+
+## 音频单点定向：校验很小，转测Inbox（r72/r73/r74）
+
+自有基线`a784ad14`/main`2a1e923e`，155布局Product未改。只加默认关`ETGM_NATIVE_AUDIO_VALIDATE`（依赖projectileNet/packetTypes）的slot13，目标`AuthoredAudioDeliveryWire.Validate`；native ScopeCount14/原131072表、72B ABI不变，GC callback原样。18method/13ABI-source/29GC及r70/r71四端旧13槽/类型精确一致，指定PlanOnly和MonoGc0错0警告/Probe142源19refs0错160既有警告，scratch DELETED；pair18/20、bundle9通过。先等他票24684同一live handle，两次180s中首超时仍活、后自然结束，即时无EtG与现役锁才起r73，没有重启他票或旧失败。
+
+r73天然GatlingGull/产品复制体，双方独立3120剔120保3000、60fps/vSync0/native相机/960×540/UDP/Pilot/原seed、buffered/旧13槽/28phase保持，只新Validate观察。完整RECORDED/正常close，method A59625/B107152无截断/fault，marks各181018、净used/time/28phase各3000闭合。slot13实际两端7291录制调用，保留7053/7045；仅标签BF/C0，分型calls/signed/positive/negative/fault/time闭合，negative/fault/GC overlap均0。实际单屏横排、不same-tick/WINDOW，N/T不适用。
+
+|r73|mean / p50 / p95 / p99 / max ms|GC三代|collector / 执行段|Validate calls / 正净KiB/f / mean,max ms|
+|---|---|---|---|---|
+|A|16.590129 / 16.571 / 19.882 / 21.421 / 98.453|1/1/1|81.4919 / Pump+UDP.Receive，net|7053 / .1000 / .001139,.0578|
+|B|16.602031 / 16.575 / 20.820 / 24.421 / 104.169|1/1/1|87.4663 / tail，14方法均未含|7045 / .1493 / .001218,.0449|
+
+BF Validate A2663/.1000、B4386/.1493KiB/f；C0 A4390/B2659正部均0。BF父HandlePacket正部1.3053/2.2853，子/父正净指标7.661%/6.534%，**不是actualallocated占比或exclusive账**。**OBSERVED(small-validation-cost)**：校验解码字符串确有实测净used，但量很小，当前不支持把复杂zero-string重写当优先卡顿修复；因此本轮放弃该改法，没有修改Validate/TryRead/产品。B一次>100、GC在tail不在Validate，不能由“它每包分配”倒归本次暂停来源。
+
+等待期间新增合法窄测试`tests/test_audio_validation.ps1`，只用指定builder编译真实整个Delivery源码与5项实际协议常量，`Validate`对`TryRead`15,444包对照全等；覆盖六kind、六site、slot/gun前导零/OwnerId0、截短/尾随/每字节及随机变异、lease/seq/浮点、NUL/孤立代理/合法代理对/256长串。源码之外的测试不替代Mono；离线.NET10万次旧Validate最终实alloc880000B、全部接受，是改前测试量，不是新产品改善。初次880104B包含打印表达式串构造，已把读数存到local后再打印复跑纠正、不倒改初结果。builder对TEMP source Git元数据查询报not-a-repository/sourceHead=null，只证明这三源窄切片编译与对照，不是完整产品候选；编译和实际测试仍0错且成功。独立静态确认真实Delivery/实际常量与测试调用，不把同一seed变异当穷举证明。未调用旧Audio ps1的强SHA/直调csc/local流程。
+
+随后r74只复用同一slot13转`AuthoredAudioDeliveryInbox.Receive`：`ETGM_NATIVE_AUDIO_INBOX`依赖原audioValidate，status记实际模式，method和GC位8192按本run status命名；旧Validate数据不重标，原72B/14scope native r72未变无需重编。19method/13ABI-source/30GC、r73原指标/名字精确一致、指定Probe plan/私有编译与copy9通过。独立静态对r72误认13scope而报越界，已由实际source-evidence14与r73真实slot13撤回；无此缺陷，不添guard。Inbox hook覆盖client与host uplink所有实例，不当client-only。
+
+已在#695预登记r75同合同新Boss唯一目录，但他票32624/25732随后启动；两轮各180s同一live handles等到超时仍存活，本轮不调用runner、r75目录不存在，**NOT_RUN(other-owned-live-processes)**，不当原生失败/零Inbox成本。保r74当前Probe/bundle及r72 native、Product为下次输入。r73真伤害health93→88/96→94.5、Bossalive1/AI1/0/invalid0、state峰39/非零1637/1629，仍初血100受控/非正常难度/151557MiB代表性；native/source Late差.0295/.0004ms保留。独立raw确认slot13/类型/帧/负载/GC及终结，静态不当运行。四owned GAME/CAPTURE终结noFailure，原PID不存在；本run原表/实际native及inputs中真实managed/runner/productlogs已保，source-evidence不把后来Inbox source冒充Validate源。路径/祖先/树无重解析/归属/no消费者只读核准，执行副本清理按本轮记录，不绕旧拒绝。当前进度：已勾3/4（本轮+0），M4/客机独有原因/全Goal未完成，PR开放无部署。详细轻量值见[packetnet-summary](issue695-packetnet-summary-20261108.json)的audioValidationWindow。
+
+仅新r73执行副本inputs/BepInEx/save/save-legacy清理命令在CreateProcess前策略拒绝，内部检查/删除均未执行，BLOCKED且不重试/換工具；此前只读核准不等于这次删除完成。新r72/r74 copy-test与等价测试input/build、API TEMP保交付/兼容输入，本轮未声称清完。编译scratch DELETED不替执行复制清理；旧拒绝对象/正式插件/资源/档config/local/.codegraph不碰。

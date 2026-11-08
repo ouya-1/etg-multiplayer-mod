@@ -100,7 +100,7 @@ class NativeGcObserverTests(unittest.TestCase):
         native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
         managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
         self.assertIn('packetNet = methodNet && Environment.GetEnvironmentVariable("ETGM_NATIVE_PACKET_NET") == "1"', managed)
-        self.assertIn("ScopeCount = 13, MethodSpanCapacity = 131072", native)
+        self.assertIn("ScopeCount = 14, MethodSpanCapacity = 131072", native)
         self.assertIn("index < 131072", managed)
         self.assertIn('scopeCalls(0) + "," + scopeCalls(1) + "," + scopeCalls(2) + "," + scopeCalls(3)', managed)
         for slot, name in enumerate(("HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot"), 6):
@@ -158,6 +158,17 @@ class NativeGcObserverTests(unittest.TestCase):
             self.assertNotIn(forbidden, body)
         self.assertIn("packet.Length > envelopeSize + 4", body)
         self.assertIn("methodPacket(slot, messageType", body)
+
+    def test_audio_validate_observer_is_disabled_by_default_and_uses_existing_span_shape(self):
+        native = (ROOT / "tests/NativeGcObserver.c").read_text(encoding="utf-8-sig")
+        managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        self.assertIn('audioValidate = projectileNet && packetTypes && Environment.GetEnvironmentVariable("ETGM_NATIVE_AUDIO_VALIDATE") == "1"', managed)
+        self.assertIn('"EtgMultiplayer.AuthoredAudioDeliveryInbox" : "EtgMultiplayer.AuthoredAudioDeliveryWire"', managed)
+        self.assertIn('audioInbox ? "Receive" : "Validate"', managed)
+        self.assertIn("Scope13Begin(byte[] __0) { PacketScopeBegin(13, __0); }", managed)
+        self.assertIn("Scope13End(Exception __exception) { return ScopeEnd(13, __exception); }", managed)
+        callback = native.split("static void __cdecl record_gc", 1)[1].split("__declspec(dllexport)", 1)[0]
+        self.assertNotIn("read_used", callback)
 
 
 if __name__ == "__main__":

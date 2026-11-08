@@ -24,7 +24,8 @@ for index, phase in enumerate(("Window", "Net", "Session", "Ghosts", "Combat", "
 ACTIVE_SCOPES = {1: "PumpReceive", 2: "UdpTransport.Receive", 4: "TickSession", 8: "NativeEnemyQuarantine.Suppress",
                  16: "ReleaseNativeQuarantineObstacles", 32: "TickEnemyGhosts", 64: "HandlePacket",
                  128: "HandleWorldEnvelope", 256: "HandleEnemySnap", 512: "HandleProjectileSnapshot",
-                 1024: "TickProjectileSync", 2048: "TickProjectileReflectionTransport", 4096: "RefreshResourceTelemetry"}
+                 1024: "TickProjectileSync", 2048: "TickProjectileReflectionTransport", 4096: "RefreshResourceTelemetry",
+                 8192: "AuthoredAudioDeliveryWire.Validate"}
 
 
 def scope_names(event):
@@ -48,6 +49,7 @@ def analyze_role(source, role):
     if len(events) != status["gcWritten"] or len(marks) != status["marksWritten"]:
         raise ValueError("UNCOVERED(native-table-count)")
     frequency = status["clockFrequency"]
+    audio_inbox = status.get("audioInboxRequested", False)
     if frequency <= 0 or any(mark["sampleEndTicks"] < mark["ticks"] for mark in marks):
         raise ValueError("INVALID(native-clock-or-anchor)")
     receipt = json.loads((source / "frame-timing-pair.json").read_text(encoding="utf-8-sig"))
@@ -67,6 +69,9 @@ def analyze_role(source, role):
     with (source / "frame-times.tsv").open(encoding="utf-8-sig", newline="") as stream:
         rows = {int(row["frame"]): row for row in csv.DictReader(stream, delimiter="\t")}
     milliseconds = lambda ticks: ticks * 1000 / frequency
+    event_scope_names = lambda event: ["AuthoredAudioDeliveryInbox.Receive" if audio_inbox
+        and name == "AuthoredAudioDeliveryWire.Validate" else name for name in scope_names(event)] \
+        if scope_names(event) is not None else None
     cycles = []
     current = None
     missing = []
@@ -75,13 +80,13 @@ def analyze_role(source, role):
             if current is not None:
                 missing.append("overlapping-collector-start")
             current = {"startTicks": event["ticks"], "generation": event["generation"],
-                       "startThread": event["thread"], "activeAtStart": scope_names(event), "events": [event]}
+                       "startThread": event["thread"], "activeAtStart": event_scope_names(event), "events": [event]}
         elif current is not None:
             current["events"].append(event)
             if event["kind"] == 5:
                 current["endTicks"] = event["ticks"]
                 current["endThread"] = event["thread"]
-                current["activeAtEnd"] = scope_names(event)
+                current["activeAtEnd"] = event_scope_names(event)
                 current["collectorMs"] = milliseconds(event["ticks"] - current["startTicks"])
                 phase_events = [item for item in current["events"] if item["kind"] <= 5]
                 phase_missing = []
