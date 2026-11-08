@@ -256,21 +256,34 @@ tk2d 明确把 **`renderer.sharedMaterial`** 当作持久载体，
 
 提交 `1117cc34`。
 
-## 索引映射已对上（推理成立，但缺独立执行回执）
+## 索引图身份成立，但「槽位映射对上」被推翻
 
-`atlas0_pmap` 的 R 值实测 `>> 4` 得到 **13 / 14 / 15**，
-正好是 `atlas0_palette` 里**仅有的三列有数据**（x=13 有 2 格、x=14/15 各 16 格）；
-`& 15` 得到 0–15 行。即 `x = R>>4, y = R&15`，标准 256 色索引布局。
-→ 索引图与调色板是配套的，红球确实是「查表没生效」，不是图本身画错。
+`atlas0_pmap` **是索引图**这一层成立：它与 `atlas0_palette`（16×16）**同时绑定在同一份材质**上
+（回执 JSON 的 `m_TexEnvs` 直读），`distinctG=[0]`、`distinctB=[0]`、`distinctA=[0,255]`，
+R 落在 222..255 的高位连续区间。
 
-> **证据等级（2026-11-08 晚，独立静态核验判定）**：这条推理被核验方认为**原理上决定性**
-> ——222..255 恰好是 34 个连续值，与 `nonEmptyColumns={13:2,14:16,15:16}` 完全重合，
-> 纯红美术图不可能凑巧落在这 34 个槽位上。但核验方**无法给 CONFIRMED**：
-> `tools/inspect_pilot_ship_palette.py` 的 stdout 与提交都是**本文作者自述**，
-> 核验方没有读过脚本、不能执行、也没有独立回执。按规则这属于"editor 自报通过"。
-> 要升级为 CONFIRMED，需要一个独立 checker 在同一候选上跑一次该脚本，
-> 给出 exit code + 原始 stdout 与日志路径。在此之前本条记为
-> **推理成立 / 执行未复核（UNVERIFIABLE）**，不改写成已验证。
+**但原文那句「`x = R>>4, y = R&15`，索引映射已对上」在 2026-11-08 晚被推翻。**
+第一版判据里：
+
+- `R&15 within palette rows` 是**恒真**的（`r` 是 byte，`r & 15` 必在 0..15，height 又是 16）；
+- `R>>4 hits only populated palette columns` 是**子集**检验，对纯红美术图同样成立。
+
+改用逐格 alpha 重测（`build/palette-receipt2.json`，`EXIT=1`）：
+
+```
+usedSlots       = [[13,14], [13,15], [14,0..15], [15,0..15]]
+paletteNonEmpty = [[13,0],  [13,1],  [14,0..15], [15,0..15]]
+```
+
+列 13 的非空格在 row **0、1**，图引用的却是 row **14、15**——那两格是空的。
+所以「34 个 R 值 = 2+16+16」只是数字巧合，**索引到槽位的具体映射没有对上**，这一层仍属未解。
+
+红球这个现象本身仍成立（G/B 恒 0 + 材质上同时挂着索引图与 16×16 调色板），
+但成因要按下一节更正后的说法理解。
+
+> **更正（2026-11-08 晚，独立核验指出，已复核）**：原文写「原始观测读数不变」是不准确的——
+> 观测（`SHIP-POKE` 的 shader 变化）没变，但**由它推出的槽位对应结论被推翻**。
+> 详见 `palette-index-receipt-20261108.md`。
 
 ## 边界
 
@@ -339,7 +352,19 @@ public void ForceUpdateMaterial()
 先 `usesOverrideMaterial = true` 再写 `_PaletteTex`，走的是另一条材质实例路径。
 
 这解释了此前所有"写了没效果"：写入本身是成功的（`hasPalProp=1 / wrote=1`），
-是**下一帧被 tk2d 换掉了材质**，新材质上没有那个属性。
+是**下一帧被 tk2d 换掉了材质**。
+
+**但「新材质上没有那个属性」这句话要收回。** 共享材质（`Pilot_Ship_Collection`
+的 `needMaterialInstance == 0` 那份）**本来就带 `_PaletteTex`**，值是 `atlas0_palette`
+（默认调色板）——`tools/inspect_pilot_ship_palette.py` 的 `m_TexEnvs` 直读可以证明，
+回执 JSON 里 `paletteTexture` 完整存在。丢的是
+`PlayerSpaceshipController.Start()` 写进去的 **coop 调色板**（`atlas0_coop_palette`）。
+
+所以用户看到的红球，直接原因是 **shader 被换成不认 `_PaletteTex` 的那份**
+（`Brave/PlayerPalettized` → `Brave/PlayerShader`，`hasPalProp=1 → 0`），
+不是「贴图槽不存在」。这也正是修法选「每帧校验 shader + 写调色板」的原因。
+`needMaterialInstance == 0` 只说明不需要按 spriteDefinition 逐条建实例，
+**推不出**「只有 mainTexture」。
 
 > 更正记录（2026-11-08 晚，独立静态核验指出）：本文早先把翻转归因于
 > `PlayerController.cs:1408-1411`，那与「ghost 已删除 PlayerController」自相矛盾，

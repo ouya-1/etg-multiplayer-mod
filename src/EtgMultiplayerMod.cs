@@ -5838,13 +5838,23 @@ namespace EtgMultiplayer
                         // w51 持续读数（同一材质实例 matId=-119188 不变）显示：
                         //   第一次采样 pal=atlas0_palette
                         //   之后每次都是 pal=-
-                        // 即材质上的调色板在建好后被清空了。原因是 tk2d 的
-                        // `ForceUpdateMaterial()`（`decompiled/tk2dBaseSprite.cs:508-514`）
-                        // 会把 `renderer.material` 重新赋成 collection 的共享材质；
-                        // `Pilot_Ship_Collection.needMaterialInstance == 0`，那条路子
-                        // 只会保留 `mainTexture`，`_PaletteTex` 就丢了。
-                        // 而 `atlas0_pmap` 是**索引进图**（R 通道查表），没有调色板
-                        // 就只剩下索引本身的红色——用户截图里那颗红球。
+                        // 即写进去的调色板在建好后被换掉了。原因是 tk2d 的
+                        // `ForceUpdateMaterial()`（`decompiled/tk2dBaseSprite.cs:509-515`）
+                        // 会把 `renderer.material` 重新赋成 collection 的共享材质。
+                        //
+                        // 2026-11-08 更正（独立核验指出，已复核）：这份共享材质**并不是**
+                        // 「只有 mainTexture、没有 _PaletteTex」。`tools/inspect_pilot_ship_palette.py`
+                        // 的 `m_TexEnvs` 直读证明它本来就绑着 `atlas0_palette`（16×16 默认调色板）。
+                        // 丢的是 `PlayerSpaceshipController.Start()` 写进去的 **coop 调色板**；
+                        // 与此同时 shader 被换成不认 `_PaletteTex` 的那份
+                        // （`Brave/PlayerPalettized` → `Brave/PlayerShader`，`hasPalProp=1 → 0`，
+                        //  SHIP-POKE 实读）。所以画面上那颗红球的直接原因是 **shader 被换**，
+                        // 不是「贴图槽不存在」。
+                        // `needMaterialInstance == 0` 只说明不必按 spriteDefinition 逐条建实例，
+                        // 推不出「只有 mainTexture」。
+                        //
+                        // 而 `atlas0_pmap` 是**索引图**（G/B 恒 0、A 只有 0/255），
+                        // shader 不认调色板时就只剩索引本身的红色。
                         // 写 `sharedMaterial`，不是 `renderer.material`。
                         // `renderer.material` 在 sharedMaterial 是共享资源时会**复制**一份实例，
                         // 而 tk2d 的 `tk2dSprite.UpdateMaterial()`（`decompiled/tk2dSprite.cs:305-318`）

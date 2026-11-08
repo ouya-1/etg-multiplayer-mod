@@ -161,12 +161,19 @@ def inspect(bundle):
             try:
                 image = reader.read().image.convert("RGBA")
                 columns = {}
+                cells = []
                 for x in range(image.width):
-                    count = sum(1 for y in range(image.height)
-                                if image.getpixel((x, y))[3] > 0)
+                    count = 0
+                    for y in range(image.height):
+                        if image.getpixel((x, y))[3] > 0:
+                            count += 1
+                            cells.append([x, y])
                     if count:
                         columns[x] = count
                 info["nonEmptyColumns"] = columns
+                # 逐格非空清单：判据要核对「被引用的 (列,行) 那一格是否真的有颜色」，
+                # 光有列计数分不出列里的哪几行是空的。
+                info["nonEmptyCells"] = cells
             except Exception as error:
                 info["imageError"] = str(error)
         return info
@@ -182,15 +189,28 @@ def inspect(bundle):
         checks.append(("mainTex B channel all zero", main["distinctB"] == [0]))
         reds = [r for r in main["distinctR"] if r != 0]
         checks.append(("mainTex R varies", len(reds) > 1))
-        # 判据 2/3：R 的列/行索引与调色板对应
+        # 判据 2/3：R 的列/行索引与调色板**实际非空槽位**对应。
+        #
+        # 2026-11-08 更正（独立静态核验指出两处缺陷）：
+        #   旧判据 3 `all(0 <= (r & 15) < height)` 恒真 —— r 是 byte，`r & 15` 必在 0..15，
+        #     height 又是 16，所以它永不可能失败，证据量为零。
+        #   旧判据 2 是**子集**检验 `all(c in columns)`，对"R 全落在 222..255"的纯红美术图
+        #     同样成立，无区分力。
+        # 现在改成对**具体被引用的槽位**逐一核对：(列, 行) 那一格在调色板里必须非空，
+        # 并且被引用的槽位集合要覆盖调色板**全部**非空槽位（相等，不是子集）。
         palette = report["paletteTexture"]
         if palette and "nonEmptyColumns" in palette:
             columns = sorted(int(c) for c in palette["nonEmptyColumns"])
             used_columns = sorted({r >> 4 for r in reds})
-            checks.append(("R>>4 hits only populated palette columns",
-                           all(c in columns for c in used_columns)))
-            checks.append(("R&15 within palette rows",
-                           all(0 <= (r & 15) < (palette.get("height") or 16) for r in reds)))
+            # 每个 (col,row) 是否真的非空 —— 需要逐格 alpha，而不只是列计数。
+            occupied = set(tuple(c) for c in (palette.get("nonEmptyCells") or []))
+            referenced = sorted({(r >> 4, r & 15) for r in reds})
+            report["usedSlots"] = [list(s) for s in referenced]
+            report["paletteNonEmptyCells"] = sorted(list(s) for s in occupied)
+            checks.append(("every referenced slot is non-empty in palette",
+                           all(s in occupied for s in referenced)))
+            checks.append(("referenced slots cover all palette non-empty cells",
+                           set(referenced) == occupied))
             report["usedColumns"] = used_columns
             report["paletteColumns"] = columns
     report["checks"] = [{"name": n, "ok": bool(v)} for n, v in checks]
