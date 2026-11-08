@@ -2269,31 +2269,37 @@ public sealed partial class RealPlayProbe
 
     private bool BossFixtureIntroLine()
     {
-        // Gunon has the standard card/bar flow. Other Past scenes own a scene
-        // controller instead; their real intro/body evidence lives in the driver's
-        // N1/N2, not in a nonexistent standard card. This is an explicit N/A, not
-        // a claim that the specialized presentation was observed.
-        if (BossFixturePastRoute && !BossFixturePastIsGunon()) return true;
-        if (!BossFixtureIntroSeen || !BossFixtureBarSeen) return false;
-        // #622：`fs_bullet` 里有两具 boss，而名片是**按 prefab 声明**的，不是按场景。
-        // 原版 `GenericIntroDoer` 在 `SkipBossCard` 为真时整个 BossCard 阶段是空的
-        // （decompiled/GenericIntroDoer.cs:357-370：既不调 OnBossCard()，也不调
-        // TriggerBossPortraitCR）。`BossFinalBullet_Agunim` 的该字段是 1
-        // （tools/inspect_agunim_health.py 同源 prefab 直读：Agunim=1、Gunon=0），
-        // 所以对 Agunim 要求 card 是把 Gunon 的流程套到了没有名片的 boss 上。
-        // 这里读实机上这一具 boss 自己的 prefab 声明，不按场景猜。
-        return !BossFixtureIntroCardExpected() || BossFixtureCardSeen;
+        // 不是每个 Past 场景都有「标准名片 + 血条」这对流程，所以历史上这一行对
+        // 非 `fs_bullet` 的场景整段豁免（pilot/robot/convict 的真证据在各自驱动的
+        // N1/N2 里，它们在 w71 等窗口里就是 `intro seen=1 card=0 bar=1` 且 `line3=1` 通过的）。
+        // 但那个豁免是按**场景名**判的，于是 `fs_bullet` 里第一个 boss
+        // （Agunim，prefab 上 `SkipBossCard=1`）被迫要求一张它本来就没有的名片。
+        //
+        // #622 起的判法：prefab 读得到就按 prefab（`SkipBossCard`），读不到才退回场景豁免。
+        //   - `SkipBossCard=1`（Agunim）→ 只判 intro；`SkipBossCard=0`（Gunon / Marine）→ 名片与血条都要。
+        if (!BossFixtureIntroCardKnown()) return BossFixturePastRoute && BossFixtureIntroSeen;
+        if (!BossFixtureIntroSeen) return false;
+        if (!BossFixtureIntroCardExpected()) return true;
+        return BossFixtureBarSeen && BossFixtureCardSeen;
+    }
+
+    // 三态：知道这具 boss 的 prefab 声明时返回已知值，否则 `Known()` 为假、调用方退回场景豁免。
+    private bool BossFixtureIntroCardKnown()
+    {
+        BossFixtureIntroCardExpected();
+        return BossFixtureIntroCardExpectedKnown;
     }
 
     private bool BossFixtureIntroCardExpected()
     {
         // 必须在 intro 阶段就定下来：Agunim 死后 `AgunimDeathController.HandlePostDeathExplosionCR`
         // 会 `Object.Destroy(aiActor)`，收尾时 `BossFixturePastBoss` 已经是 Unity 假 null，
-        // 那时再读 prefab 只会得到「不知道 ⇒ 要求名片」的默认值，等于没修。
+        // 那时再读 prefab 只会得到「不知道」，等于没修。
         if (BossFixtureIntroCardExpectedKnown) return BossFixtureIntroCardExpectedValue;
         if (BossFixturePastBoss == null) return true;
         GenericIntroDoer intro = BossFixturePastBoss.GetComponent<GenericIntroDoer>();
-        BossFixtureIntroCardExpectedValue = intro == null || !intro.SkipBossCard;
+        if (intro == null) return true;
+        BossFixtureIntroCardExpectedValue = !intro.SkipBossCard;
         BossFixtureIntroCardExpectedKnown = true;
         return BossFixtureIntroCardExpectedValue;
     }
