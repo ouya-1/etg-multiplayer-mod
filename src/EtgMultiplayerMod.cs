@@ -5582,22 +5582,24 @@ namespace EtgMultiplayer
                 // 不叫 `PlayerSprite` 就被整棵删掉，连同里面唯一的可见 sprite——
                 // 客机因此只看到本地那一架飞船（用户截图 2026-11-08）。
                 // 先把 `PlayerSprite` 提到根下（保持世界位姿），再按名字裁。
+                // #619：`PlayerSprite` 的父节点因角色而异——
+                // 常规角色直接挂在根下，`PlayerCoopShip` 挂在
+                // `PlayerRotatePoint`（localPos (1.06,1.19,0)）下、
+                // 子节点 localPos (-1.06,-1.19,0.5)，两者相抵归零。
+                // 早先为「只保留机身」把 sprite 提到根下并写死 (0,0,0.5)，
+                // 但那样会丢掉 `PlayerRotatePoint` 携带的旋转/位置补偿，
+                // 用户实测 ghost 会偏到屏幕顶部（2026-11-08 图 22）。
+                // 现在保持原层级不动，只裁掉不用的兄弟节点。
                 Transform body = null;
                 foreach (Transform candidate in go.GetComponentsInChildren<Transform>(true))
                     if (candidate.name == "PlayerSprite") { body = candidate; break; }
-                if (body != null && body.parent != go.transform)
-                {
-                    body.SetParent(go.transform, true);
-                    // 常规角色 prefab 的 `PlayerSprite` 就摆在根下 (0, 0, 0.5)；
-                    // 飞船那个挂在 `PlayerRotatePoint` 下（父 (1.06,1.19,0) + 子 (-1.06,-1.19,0.5)
-                    // 累计已是 (0,0,0.5)）。提到根下后显式写成同一个位姿，
-                    // 免得依赖那两个数值恰好相消。
-                    body.localPosition = new Vector3(0f, 0f, 0.5f);
-                }
                 for (int i = go.transform.childCount - 1; i >= 0; i--)
                 {
                     Transform c = go.transform.GetChild(i);
                     if (c.name == "PlayerSprite" || c.name == "shadow" || c.name == "Shadow") continue;
+                    // 机身所在的父节点要留住（飞船是 `PlayerRotatePoint`，
+                    // 它携带位置/旋转补偿；删掉会让 sprite 归零到根上）。
+                    if (body != null && c == body.parent) continue;
                     UnityEngine.Object.Destroy(c.gameObject);
                 }
 
