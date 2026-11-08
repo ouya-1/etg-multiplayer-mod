@@ -175,7 +175,7 @@ NullReferenceException
 而 `HandlePastScene`（`:910-918`）没有任何加载期门，收包即 `ApplyPastSceneFrame`。
 `View`/`Player`/`Mesh`/`Particles` 帧都只是缓存到 Tick 才应用，**只有 `Warp` 与 `FloorBreak` 立即执行**。
 
-**本轮未修。** 发生概率：780 秒窗口 1 次；后果：客机仍正常收尾
+**本轮未修。** 三个窗口的实测次数：w21 = 1、w23 = 1、w24 = **0**。后果：客机仍正常收尾
 （`done role=B ... problem=- elapsed=781.0`），被中断的只是该包内后续处理。
 按项目规则，为「几乎不会发生的边界」新增防护需先说明概率并取得用户确认，
 不能凭「理论上更稳」自行加 guard。
