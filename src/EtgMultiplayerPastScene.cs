@@ -1026,6 +1026,21 @@ namespace EtgMultiplayer
             pastSceneApplyingControl = true;
             if (frame.Kind == PastSceneWire.Warp && GameManager.Instance.PrimaryPlayer != null)
             {
+                // #622：换层加载期间不能传送。`SpeculativeRigidbody.Reinitialize()`
+                // （decompiled/SpeculativeRigidbody.cs:627-643）与 `ForceRegenerate()`（`:553-568`）
+                // 都**无条件**访问 `PhysicsEngine.Instance`，而 `Initialize()`（`:599-626`）
+                // 同一处有 `if (PhysicsEngine.Instance != null)`。世界未就绪时 `m_instance` 为空，
+                // 前两者抛 NRE，整条接收栈被中断。
+                //
+                // 实测频率：w21/w23/w25 各 1 次、w24 为 0（四个窗口三次，且每次都让 runner 判
+                // `RUNTIME_EXCEPTION B`），不是罕见边界。触发条件是客机正在
+                // `Unloading ... Assets` 重建玩家时收到主机发来的 Warp 帧
+                // （`PastSceneWarpPostfix`，本文件 :418-426）。
+                //
+                // 丢弃而不是排队：Warp 帧记录的是**主机玩家**当时的位置，而客机此时正在加载
+                // 自己的 Past 场景、玩家由场景自己的 `Start` 放置；事后再补一个旧坐标反而把人
+                // 拽回错误的地方。`TickPastScene`（`:543`）对整条 tick 已经是同样的处理。
+                if (GameManager.Instance.IsLoadingLevel) return;
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 player.WarpToPoint(new Vector2(frame.Values[0], frame.Values[1]), false, false);
                 if (frame.Values[2] >= 0f) player.DoSpinfallSpawn(frame.Values[2]);
