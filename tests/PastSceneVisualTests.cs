@@ -208,6 +208,20 @@ public static class ShaderCache
     }
 }
 
+public static class Resources
+{
+    // #619：客机取不到 shader 时会到全量已加载资源里再捞一次
+    // （`Shader.Find` 只认索引过的，`FindObjectsOfTypeAll` 认已加载的）。
+    public static readonly List<Shader> Loaded = new List<Shader>();
+    public static T[] FindObjectsOfTypeAll<T>() where T : UnityEngine.Object
+    {
+        List<T> found = new List<T>();
+        foreach (UnityEngine.Object value in Loaded)
+            if (value is T) found.Add((T)value);
+        return found.ToArray();
+    }
+}
+
 public static class PastSceneVisualTests
 {
     private static int checks;
@@ -349,6 +363,20 @@ public static class PastSceneVisualTests
         }
         Check(sawPower, "emissive power captured");
         Check(sawColorPower, "emissive color power captured");
+        // #619：结局隧道用的 `Standard` / `tk2d/LitCutoutVertexColor` /
+        // `Particles/Alpha Blended Premultiply` 在客机那一刻没有任何对象引用，
+        // `Shader.Find` 取不到，材质缺 shader → Unity 画成洋红（用户截图）。
+        // 补一条「已加载但未被 Shader.Find 索引」的兜底路径。
+        ShaderCache.Missing.Add("Standard");
+        Resources.Loaded.Add(new Shader { name = "Standard" });
+        PastSceneWire.Frame tunnelFrame = PastSceneCapture.ReadRenderer(native.GetComponent<MeshRenderer>(), 93, "credits-tunnel/Quad/");
+        tunnelFrame.Materials[0].Shader = "Standard";
+        PastSceneVisual tunnel = new PastSceneVisual(tunnelFrame, null, name => null);
+        tunnel.Apply(tunnelFrame);
+        Check(PastSceneVisual.TakeMissingShaderNames().Length == 0, "loaded shader found past Shader.Find");
+        tunnel.Dispose();
+        Resources.Loaded.Clear();
+        ShaderCache.Missing.Clear();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
 }

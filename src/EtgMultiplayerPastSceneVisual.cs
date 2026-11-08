@@ -180,6 +180,20 @@ namespace EtgMultiplayer
             return names;
         }
 
+        // `ShaderCache.Acquire` 只做 `Shader.Find(name)`，而 `Shader.Find` 只认得**已经加载**
+        // 的 shader。结局隧道用的 `Standard` / `tk2d/LitCutoutVertexColor` /
+        // `Particles/Alpha Blended Premultiply` 在客机那一刻没有任何对象引用，于是取不到，
+        // 建出来的材质缺 shader，Unity 画成洋红（用户截图 2026-11-08）。
+        // 这里在 `Shader.Find` 失败后到全量已加载资源里按名字捞一次——已加载但未被
+        // `Shader.Find` 索引到的情况能救回来；确实没加载的仍然返回 null，行为不变。
+        private static Shader FindLoadedShader(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            foreach (Shader candidate in Resources.FindObjectsOfTypeAll<Shader>())
+                if (candidate != null && candidate.name == name) return candidate;
+            return null;
+        }
+
         // #619：客机被主机推进 Past 楼层时会再加载一次自己的场景，Unity 随即销毁这些
         // 未挂 DontDestroyOnLoad 的 root；`pastSceneViews` 仍持有条目，字典查得到就复用，
         // 于是此后每一帧 `root.layer = ...` 都抛 NRE，画面一帧也没写进去（w19/w22/w23/w24
@@ -263,6 +277,7 @@ namespace EtgMultiplayer
                     // 每一帧都用那些 null 槽位调 `ApplyMaterial`（w25 单窗 37,495 次）。
                     // 取不到就留空槽，后面跳过该槽——不是新造防护，是让这条已实测的路径不再崩。
                     Shader shader = ShaderCache.Acquire(shaders[index]);
+                    if (shader == null) shader = FindLoadedShader(shaders[index]);
                     if (shader == null) { missingShaders.Add(shaders[index]); missingShaderOwners.Add(Source + ":" + shaders[index]); }
                     else materials[index] = new Material(shader);
                 }
