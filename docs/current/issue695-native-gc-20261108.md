@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `243b9fd6`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `f0372483`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -859,3 +859,36 @@ r118路径/祖先/树无reparse、marker/owned终结/noConsumer只读核准；�
 #6954/4与#7133/3（本轮+0）票面已回读、评论14951/14952≤300字；27sourcegap/41nativeGC/27frame最终通过，两个轻量summary核心帧/GC/collector/闭合量同分析输出复算一致。仅本轮r120离线目录八份已用API正文/评论请求和响应JSON检查删除命令CreateProcess前被拒，内部检查/删除未执行；不含凭据，**BLOCKED(cleanup-policy)**且不重试/换工具/移走，预登记输入和旧拒绝目标不碰。PR698仍open，有限票面全勾不替完整Goal。
 
 独立raw仅核r121包列/seq/source/成员对等、drop、负载/窗口/终结与missing：A/B各7142连续包所有23列身份差0，但4026包records=23、3116包不足23，不将“全23列”写成包包满载；8missing均mode0且不在203gap内，原因仍缺。独立文档静态无真实阻断，确认203/24分母、169+13+21轨迹分母/仅内部span、EXTRAP非HOLD与容量/负载混杂均有界；不代全轨迹、像素、分位独立复算或产品因果验收。
+
+### r122窗后快照：增加明确根，不冒充全live/碎片
+
+停止重复静态根普查，评论14958登记tests/tools默认关`ETGM_NATIVE_HEAP_SNAPSHOT`。实际DLL806具名导出中snapshot/free有；只读dumpbin核capture分配0x60、metadata+0x20、handles+0x30/指针+0x38、runtime+0x40，type stride0x48及statics/name偏移与公开`unity/unity_memory_info.h`一致。实际runtime8/16/32/16/24/16，object_class为对象首指针→vtable首指针；object_size字符串26+2len、数组40+length×elementSize（引用元素仍从32起，bounds另4对齐+rank×8）。初合成误按32浅基部，已据实际汇编修40，不让分支默认盖过当前构建。
+
+native只调用公开capture/free、array_element_size及sentinel object_size/handle_target，捕获后导出本地metadata/ordinary静态blob/强handle地址/复制section，不通过class_vtable初始化、私有地址调用或live内存兜底。offline沿typed引用从普通静态和强GCHandle根遍历，先静态再扣重补handle-only图，汇总逻辑shallow/count/类排行；只读copied vtable首klass地址匹配独立metadata，不读MonoClass内容。缺header/vtable/type/storage/range保UNCOVERED，specialstatic偏移不补造；primitive自身字段不误当对象指针。两公开路径新增corlib普通static与强handle目标，**栈/寄存器/specialstatic/其他native根、GC marked-live与allocator free-list仍缺**。
+
+source及实际copy路径只填GC和当前domain mempool，image pool只分配未复制；不把section总和叫heap容量或读取image内容作class字段。正常runtime/proxy vtable由domain allocator分配且当前域已复制；跨域或缺copied vtable仍缺证。独立初“class未copy必须停”已因仅地址映射撤回；另一“Q+16跨到+24长度”误报因8字节只16..23/fixture真实bounds0被证伪撤回，不为误报加guard。理论shortwrite未实证，保ferror/fclose与offline精确长度检查，不膨胀代码。
+
+13snapshot合成/16ABI source与11旧heap分析通过，指定PlanOnly→native1源0refs0错0警告、Probe143源19refs0错160既有警告，scratch DELETED；独立静态最终无真实阻断，非原生ABI或性能通过。窗后handle sentinel为byte4096与String.Empty，比较真实object_size与offline尺寸；捕获GC0准备/调用前/后分记，人为停世界/复制时间不纳固定窗GC/分位，不强制GC。产品/保存/线程/内容/频率/heap策略不变。
+
+评论14959登记r123唯一`build/issue695-snapshot-idle-20261108-r123-84ae775d`，r95Product/r122native-Probe，Idle原seed892748981/Pilot/UDP/native960×540/60fps/vSync0，各3120剔1203000、buffer/nativeLateOnly+窗后snapshot开、其他臂关，无same-tick/WINDOW、N/T不适用。首次入口因bundle漏Probe子目录在创建run/游戏前拒绝，补齐非原生重启；即时检查他票已占用，runner未起/run不存在。后核40228/23656确live、同handles240/180秒仍活；再核300秒内40228自然结束而23656仍活，后者再核180秒仍活。所有wait工具均terminal、未调用runner，19:42仍HasExited=false；19:44回读票面后即时扫描已无EtG，再次实际空闲/mutex1ms才首起owned37380/41360，未读控他票或timeout重启。已等同runner terminal exit0/RECORDED/failure空、四GAME/CAPTURE disposed/failures空，前述未运行是历史观察状态。
+
+**r123实际ABI与部分typed图有新证据，整体静态存储仍UNCOVERED**：binary精确长度解析和runtime都成立，两端byte4096/String.Empty sentinel逻辑4136/26B与实际getter一致。A30345类/5065sections、ordinary根2679/stronghandle66011；B30254/5979、2643/68441；stackSections0。对象头/vtable/type/range等missing0，唯static-field-storage A1336/B1337（35 special offset、1301/1302无static blob）如实保缺；不能以getter/metadata字段存在补造存储。corlib实际静态blob1567/1541类共15897/15681B，不是全部corlib根。
+
+|r123对象图|A|B|
+|---|---|---|
+|ordinary static对象/浅B|1148749 / 149106608|1151520 / 150599541|
+|扣重后额外stronghandle对象/浅B|1587252 / 87048869|1594255 / 88858718|
+|合计对象/浅B|2736001 / 236155477|2745775 / 239458259|
+|used B / 未归属差额B|343289856 / 107134379|324505600 / 85047341|
+|GC0准备/调用前/后|79 / 79 / 79|77 / 77 / 77|
+|capture ms（非性能样本）|3436.569|3928.851|
+
+额外handle图83.016/84.742MiB是真正新增root可达浅字节，合计225.215/228.365MiB解释当时used约68.79%/73.79%，剩102.171/81.107MiB只未归属，不叫碎片。额外图主要PrototypeDungeonRoomCellData约18.86/18.62MB、List<int>13.10/12.95MB、CellAppearance8.71/8.59MB、IndexOverride相关等；handle直接根多数Unity GameObject/Transform/tk2dSprite等。这是shared房间/资源类组成，不证明插件所有权、retained/leak或客机独有原因，不据此删缓存/改堆策略。窗口后一次快照就耗3.4–3.9秒，**不是低扰动持续量具**，未把它加进固定窗帧/GC指标。
+
+r123保留A2388..5387/B1732..4731各3000、无loading、native time/net闭合；A mean/p50/p95/p99/max16.588284/16.582/18.836/21.625/84.678ms，B16.586701/16.564/18.041/21.260/76.074ms，>50各1/>100各0/GC各1；collector65.7391/69.1624ms，单周期无完整相邻间隔。此Idle只是ABI初验，不是151后层代表工况、GC策略AB或卡顿修复。轻量`issue695-snapshot-summary-20261108.json`已更新真实结果，不倒填旧等占用结论为PASS。
+
+实际managed/runner/native/parser源、etgm_pid/LogOutput与原snapshot/表另保；raw binary仍为继续分析输入，不入Git。r123只读核绝对路径/祖先/树无reparse、marker、四owned终结/noConsumer成立；唯一新inputs/BepInEx/save/helpers清理CreateProcess前拒绝、内部检查删除未执行，BLOCKED不重试/換工具/移走，旧拒绝目标不碰。之前本轮误放bundle根重复DLL单文件清理及r122离线八份API输入/响应检查删除命令也CreateProcess前拒绝，内部回读/检查/删除未执行；随后单独只读票面4/4、3/3（+0）及评论14969/14970回读成立，不含凭据但未清理，预登记/active输入保。完整Goal仍active，本轮无产品/保存/线程/频率/内容/GC策略变更。
+
+独立raw窄核实际binary头/精确长度/runtime/type/handlecounts、sentinel类型及4136/26尺寸、两组byte和差0、1336/1337静态缺失分类、GC0与3000窗/终结均一致；没有重新独立遍历全部图或像素/性能因果验收。下一步在代表战斗/长局补同法快照或分辨额外根来源，不重复全静态子集普查、不据shared房间资源图改产品或堆策略。
+
+实际结果票面4/4、3/3（本轮+0）再次回读，评论14972/14973≤300字；仅本轮另生成的八份actual API正文/评论请求响应清理CreateProcess前拒绝，内部检查删除未执行、不含凭据、BLOCKED且不重试/换工具/搬移，前一批拒绝输入不碰。无需把实跑前等待票面改写为当时已运行；新段落记录随后首次结果，旧失败与缺证保留。

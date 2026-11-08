@@ -501,3 +501,124 @@ __declspec(dllexport) int __cdecl etgm_gc_heap_inventory(const wchar_t *path, un
     }
     return 1;
 }
+
+typedef struct {
+    uint32_t offset, type_index;
+    const char *name;
+    int is_static;
+} SnapshotField;
+
+typedef struct {
+    int flags;
+    SnapshotField *fields;
+    uint32_t field_count, statics_size;
+    uint8_t *statics;
+    uint32_t base_or_element_index;
+    const char *name, *assembly_name;
+    uint64_t class_address;
+    uint32_t size;
+} SnapshotType;
+
+typedef struct {
+    uint64_t address;
+    uint32_t size;
+    uint8_t *bytes;
+} SnapshotSection;
+
+typedef struct { uint32_t count; SnapshotSection *sections; } SnapshotSections;
+typedef struct { uint32_t count; SnapshotType *types; } SnapshotTypes;
+typedef struct { uint32_t count; uint64_t *addresses; } SnapshotHandles;
+typedef struct { uint32_t pointer_size, object_header, array_header, array_bounds_offset, array_length_offset, granularity; } SnapshotRuntime;
+typedef struct {
+    SnapshotSections heap, stacks;
+    SnapshotTypes metadata;
+    SnapshotHandles handles;
+    SnapshotRuntime runtime;
+    void *additional;
+} HeapSnapshot;
+
+typedef HeapSnapshot *(__cdecl *CaptureSnapshot)(void);
+typedef void (__cdecl *FreeSnapshot)(HeapSnapshot *);
+typedef int (__cdecl *ArrayElementSize)(void *);
+
+static void write_snapshot_text(FILE *writer, const char *text)
+{
+    uint32_t length = text ? (uint32_t)strlen(text) : 0;
+    fwrite(&length, sizeof(length), 1, writer);
+    if (length) fwrite(text, 1, length, writer);
+}
+
+__declspec(dllexport) int __cdecl etgm_gc_heap_snapshot(const wchar_t *path, unsigned int array_handle, unsigned int string_handle)
+{
+    HMODULE mono = GetModuleHandleW(L"mono.dll");
+    CaptureSnapshot capture = (CaptureSnapshot)GetProcAddress(mono, "mono_unity_capture_memory_snapshot");
+    FreeSnapshot release = (FreeSnapshot)GetProcAddress(mono, "mono_unity_free_captured_memory_snapshot");
+    ArrayElementSize element_size = (ArrayElementSize)GetProcAddress(mono, "mono_array_element_size");
+    HandleTarget handle_target = (HandleTarget)GetProcAddress(mono, "mono_gchandle_get_target");
+    ObjectSize object_size = (ObjectSize)GetProcAddress(mono, "mono_object_get_size");
+    HeapSnapshot *snapshot;
+    LARGE_INTEGER clock;
+    int64_t metrics[6];
+    uint64_t sentinels[4];
+    uint32_t counts[4], index, field_index;
+    int failed;
+    FILE *writer;
+    if (!capture || !release || !element_size || !handle_target || !object_size) return 0;
+    sentinels[0] = (uint64_t)(uintptr_t)handle_target(array_handle);
+    sentinels[1] = object_size((void *)(uintptr_t)sentinels[0]);
+    sentinels[2] = (uint64_t)(uintptr_t)handle_target(string_handle);
+    sentinels[3] = object_size((void *)(uintptr_t)sentinels[2]);
+    metrics[0] = read_used();
+    metrics[2] = read_capacity();
+    QueryPerformanceCounter(&clock);
+    metrics[4] = clock.QuadPart;
+    snapshot = capture();
+    QueryPerformanceCounter(&clock);
+    metrics[5] = clock.QuadPart;
+    metrics[1] = read_used();
+    metrics[3] = read_capacity();
+    if (!snapshot) return 0;
+    if (snapshot->runtime.pointer_size != 8 || snapshot->runtime.object_header != 16
+        || snapshot->runtime.array_header != 32 || snapshot->runtime.array_bounds_offset != 16
+        || snapshot->runtime.array_length_offset != 24 || snapshot->runtime.granularity != 16) {
+        release(snapshot);
+        return -2;
+    }
+    _wfopen_s(&writer, path, L"wb");
+    if (!writer) { release(snapshot); return -1; }
+    counts[0] = snapshot->metadata.count;
+    counts[1] = snapshot->heap.count;
+    counts[2] = snapshot->handles.count;
+    counts[3] = snapshot->stacks.count;
+    fwrite("ETGMHS01", 1, 8, writer);
+    fwrite(&snapshot->runtime, sizeof(snapshot->runtime), 1, writer);
+    fwrite(counts, sizeof(counts), 1, writer);
+    fwrite(metrics, sizeof(metrics), 1, writer);
+    fwrite(sentinels, sizeof(sentinels), 1, writer);
+    for (index = 0; index < snapshot->metadata.count; index++) {
+        SnapshotType *type = &snapshot->metadata.types[index];
+        uint32_t values[6] = { (uint32_t)type->flags, type->size, type->base_or_element_index,
+            type->field_count, type->statics_size, (type->flags & 2) ? (uint32_t)element_size((void *)(uintptr_t)type->class_address) : 0 };
+        fwrite(values, sizeof(values), 1, writer);
+        fwrite(&type->class_address, sizeof(type->class_address), 1, writer);
+        write_snapshot_text(writer, type->name);
+        write_snapshot_text(writer, type->assembly_name);
+        for (field_index = 0; field_index < type->field_count; field_index++) {
+            SnapshotField *field = &type->fields[field_index];
+            uint32_t fields[3] = { field->offset, field->type_index, (uint32_t)field->is_static };
+            fwrite(fields, sizeof(fields), 1, writer);
+        }
+        if (type->statics_size) fwrite(type->statics, 1, type->statics_size, writer);
+    }
+    fwrite(snapshot->handles.addresses, sizeof(uint64_t), snapshot->handles.count, writer);
+    for (index = 0; index < snapshot->heap.count; index++) {
+        SnapshotSection *section = &snapshot->heap.sections[index];
+        fwrite(&section->address, sizeof(section->address), 1, writer);
+        fwrite(&section->size, sizeof(section->size), 1, writer);
+        fwrite(section->bytes, 1, section->size, writer);
+    }
+    failed = ferror(writer);
+    if (fclose(writer) != 0) failed = 1;
+    release(snapshot);
+    return failed ? -1 : 1;
+}

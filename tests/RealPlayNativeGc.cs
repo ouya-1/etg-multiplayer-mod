@@ -73,6 +73,8 @@ public static class RealPlayNativeGc
     private delegate int ReadMethod(int index, out MethodSpan sample);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private delegate int HeapInventoryCall([MarshalAs(UnmanagedType.LPWStr)] string path, uint sentinelHandle);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    private delegate int HeapSnapshotCall([MarshalAs(UnmanagedType.LPWStr)] string path, uint arrayHandle, uint stringHandle);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate uint NewAllocArray(int length);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -437,6 +439,26 @@ public static class RealPlayNativeGc
                 + "\",\"scope\":\"static-root-reachable-subset-not-whole-heap\",\"afterFixedWindow\":true"
                 + ",\"gc0AtWindowClose\":" + gcAtWindowClose + ",\"gc0BeforeInventory\":" + gcBeforeInventory
                 + ",\"gc0AfterInventory\":" + gcAfterInventory + "}");
+        }
+        if (Environment.GetEnvironmentVariable("ETGM_NATIVE_HEAP_SNAPSHOT") == "1")
+        {
+            IntPtr module = LoadLibraryW(Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_HELPER"));
+            HeapSnapshotCall snapshot = (HeapSnapshotCall)Marshal.GetDelegateForFunctionPointer(
+                GetProcAddress(module, "etgm_gc_heap_snapshot"), typeof(HeapSnapshotCall));
+            int gcAtPreparation = GC.CollectionCount(0);
+            GCHandle arrayHandle = GCHandle.Alloc(new byte[4096]);
+            GCHandle stringHandle = GCHandle.Alloc(string.Empty);
+            int result;
+            int gcBeforeSnapshot = GC.CollectionCount(0);
+            try { result = snapshot(Path.Combine(directory, "native-heap-snapshot.bin"),
+                unchecked((uint)GCHandle.ToIntPtr(arrayHandle).ToInt64()), unchecked((uint)GCHandle.ToIntPtr(stringHandle).ToInt64())); }
+            finally { arrayHandle.Free(); stringHandle.Free(); }
+            int gcAfterSnapshot = GC.CollectionCount(0);
+            File.WriteAllText(Path.Combine(directory, "native-heap-snapshot.json"), "{\"status\":\""
+                + (result == 1 ? "RECORDED" : result == 0 ? "UNCOVERED(snapshot-api)" : result == -2 ? "INVALID(snapshot-runtime-layout)" : "UNCOVERED(snapshot-output)")
+                + "\",\"afterFixedWindow\":true,\"arraySentinelLength\":4096,\"gc0AtPreparation\":" + gcAtPreparation
+                + ",\"gc0BeforeSnapshot\":" + gcBeforeSnapshot + ",\"gc0AfterSnapshot\":" + gcAfterSnapshot
+                + ",\"scope\":\"copied-static-and-strong-handle-roots-not-marked-live-free-list-or-all-roots\"}");
         }
         int gcCount = etgm_gc_event_count(), markCount = etgm_gc_mark_count();
         int gcWritten = 0, marksWritten = 0;
