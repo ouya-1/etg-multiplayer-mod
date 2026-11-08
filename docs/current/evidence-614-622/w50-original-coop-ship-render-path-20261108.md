@@ -234,5 +234,41 @@ SHIP-ANIM ... frame=1 ... matId=-119038 pal=-            main=atlas0_pmap vis=1
 `fromMat / fromPrefab / stored / prop`，先确定存进去的是什么，
 再决定修法。**不再基于推测改代码**。
 
+## w53–w54：改写到 `sharedMaterial`（待验证）
+
+重读 `tk2dSprite.UpdateMaterial()`（`decompiled/tk2dSprite.cs:305-318`）：
+
+```csharp
+if (OverrideMaterialMode == OVERRIDE_MATERIAL_SIMPLE) {
+    Material materialInst = collectionInst.spriteDefinitions[spriteId].materialInst;
+    Material sharedMaterial = base.renderer.sharedMaterial;
+    if (sharedMaterial != materialInst) {
+        sharedMaterial.mainTexture = materialInst.mainTexture;   // 只碰 mainTexture
+    }
+    return;
+}
+```
+
+tk2d 明确把 **`renderer.sharedMaterial`** 当作持久载体，
+`renderer.material` 只是它复制出来的实例。所以改为写 `sharedMaterial`，
+并把 `SHIP-ANIM` / `SHIP-POKE` 的读数也改读 `sharedMaterial`
+（判据与写入目标必须同一个对象）。
+
+提交 `1117cc34`。
+
+## 索引映射已对上（可复核）
+
+`atlas0_pmap` 的 R 值实测 `>> 4` 得到 **13 / 14 / 15**，
+正好是 `atlas0_palette` 里**仅有的三列有数据**（x=13 有 2 格、x=14/15 各 16 格）；
+`& 15` 得到 0–15 行。即 `x = R>>4, y = R&15`，标准 256 色索引布局。
+→ 索引图与调色板是配套的，红球确实是「查表没生效」，不是图本身画错。
+
+## 边界
+
+- w52 证明「每帧重写 `renderer.material`」**无效**，已如实保留，不当作成功。
+- w53 因另一个会话的 #695 窗口占用游戏进程，未能启动。
+- `sharedMaterial` 这条修法**尚未跑原生验证**；在拿到
+  `SHIP-POKE readback=` 之前不算成立。
+
 
 
