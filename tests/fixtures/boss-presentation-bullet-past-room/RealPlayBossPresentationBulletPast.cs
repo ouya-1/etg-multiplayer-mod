@@ -271,15 +271,24 @@ public sealed partial class RealPlayProbe
         }
         // #622：结局链比 `observationSeconds` 长一点。w26 实测 `BULLET-VERDICT` 在 42583 行、
         // 产品的 `settlement visible` 在 42852 行 —— 只差约 20 秒，但 verdict 已经写完了，
-        // 于是 `settlement=0`（w23/w24 读到 1 只是时序刚好）。这里在收尾前给结局一个有界窗口，
-        // 条件是两个 boss 都已下场且 credits 已开始；没有这些前提就立刻返回，不白等。
-        if (BulletTimeTubeSeen && (BulletGunonBodyGone || BulletGunonDeathFrames > 0))
+        // 于是 `settlement=0`（w23/w24 读到 1 只是时序刚好）。
+        //
+        // 两端的结束条件不同：
+        //   主机——`settlement` 一到就够了（credits 在它之前）；
+        //   客机——`settlement` 会先到，而 credits 序列在它之后才开始
+        //     （w34 实测：`bulletman_ending_party` 首次出现在 70362 行，
+        //      `BULLET-VERDICT` 在 70615 行）。所以客机要等到 credits 也出现，
+        //      或用满窗口。`IsTimeTubing` 覆盖整个 credits 协程
+        //      （decompiled/TimeTubeCreditsController.cs:94 置真、:329 置假），窗口足够。
+        bool bossDown = BulletGunonBodyGone || BulletGunonDeathFrames > 0;
+        if (bossDown)
         {
-            float endingUntil = Time.realtimeSinceStartup + 90f;
-            while (!BulletVictorySettlement && Time.realtimeSinceStartup < endingUntil
-                   && BossFixtureProblem == null)
+            float endingUntil = Time.realtimeSinceStartup + (role == "A" ? 90f : 240f);
+            while (Time.realtimeSinceStartup < endingUntil && BossFixtureProblem == null)
             {
                 BulletSampleEffects();
+                if (role == "A" ? BulletVictorySettlement : (BulletVictorySettlement && BulletTimeTubeSeen))
+                    break;
                 yield return null;
             }
         }

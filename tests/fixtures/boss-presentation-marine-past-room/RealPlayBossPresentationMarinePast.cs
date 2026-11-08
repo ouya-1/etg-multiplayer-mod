@@ -241,15 +241,17 @@ public sealed partial class RealPlayProbe
             if (BossFixtureHealthZero) MarineBodyGone = true;
         }
         // 结局链可能比 `observationSeconds` 长一点（#622 的 w26 实测只差约 20 秒，
-        // 但 verdict 已写完导致 settlement=0）。给结局一个有界窗口：credits 已开始且
-        // boss 已下场才等，否则立刻返回。
-        if (MarineTimeTubeSeen && (MarineBodyGone || MarineDeathClipFrames > 0))
+        // 但 verdict 已写完导致 settlement=0）。
+        // 客机的 `settlement` 会先到、credits 序列在它之后才开始（#622 的 w34 实测），
+        // 所以客机要等到 credits 也出现或用满窗口。
+        if (MarineBodyGone || MarineDeathClipFrames > 0)
         {
-            float endingUntil = Time.realtimeSinceStartup + 90f;
-            while (!MarineVictorySettlement && Time.realtimeSinceStartup < endingUntil
-                   && BossFixtureProblem == null)
+            float endingUntil = Time.realtimeSinceStartup + (role == "A" ? 90f : 240f);
+            while (Time.realtimeSinceStartup < endingUntil && BossFixtureProblem == null)
             {
                 MarineSampleEffects();
+                if (role == "A" ? MarineVictorySettlement : (MarineVictorySettlement && MarineTimeTubeSeen))
+                    break;
                 yield return null;
             }
         }
