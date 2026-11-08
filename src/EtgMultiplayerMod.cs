@@ -5812,7 +5812,9 @@ namespace EtgMultiplayer
                     {
                         ghostShipLogAt = Time.unscaledTime;
                         tk2dBaseSprite s2 = shipSpr;
-                        Material m2 = s2 != null && s2.renderer != null ? s2.renderer.sharedMaterial : null;
+                        // 读 `renderer.material`（实际渲染用的那份），不是 `sharedMaterial`：
+                        // 重写调色板写的就是前者，读数必须看同一个对象。
+                        Material m2 = s2 != null && s2.renderer != null ? s2.renderer.material : null;
                         LogBoth("SHIP-ANIM idleLib=" + (idle != null ? "y" : "n")
                             + " lib=" + (anim.Library != null ? anim.Library.name : "-")
                             + " clip=" + (anim.CurrentClip != null ? anim.CurrentClip.name : "-")
