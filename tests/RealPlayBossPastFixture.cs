@@ -708,6 +708,17 @@ public sealed partial class RealPlayProbe
         }
         if (role == "A") yield return BossFixtureKillBoss();
         else yield return BossFixtureObserveClientFight();
+        // #619/#621：observer（`ObserveRobotPresentation` / `ObservePilotPresentation`）是**另一条**
+        // 协程，它的判据（`PILOT-OBSERVE status=`）在循环结束后的 `RobotWriteVerdict()` 里才发布。
+        // 主流程此前跑完 `BossFixtureObserveClientFight()` 就立刻收尾，observer 的循环
+        // （前置最长 420 秒等 boss + `observationSeconds`）通常比主流程长，于是被判据收尾抢跑：
+        // 客机只留下心跳、永远不打印 `status=`，`RealPlayBossPresentationFixture.cs:42` 的
+        // 默认值 `INCOMPLETE(native-presentation-not-implemented)` 就那样留在读数里。
+        // w12/w13 客机 `PILOT-OBSERVE` 只有心跳、`grep -c 'PILOT-OBSERVE status'` = 0 即此。
+        // 给 observer 一个有限窗口把判据写完；它自己也会超时退出，这里只是不再抢在它前面收尾。
+        float observerDoneUntil = Time.realtimeSinceStartup + 120f;
+        while (BossFixtureObserverFinalized <= 0 && BossFixtureProblem == null
+            && Time.realtimeSinceStartup < observerDoneUntil) yield return null;
         BossFixtureSamplePhase("done");
     }
 }
