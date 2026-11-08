@@ -575,14 +575,16 @@ namespace EtgMultiplayer
                 if (IsClient)
                 {
                     int quadLocal = 0, quadOff = 0;
+                    string names = "";
                     foreach (KeyValuePair<string, Renderer> entry in localPastSceneSources)
                     {
+                        names += " [" + entry.Key + "]=" + (entry.Value != null && entry.Value.enabled ? 1 : 0);
                         if (entry.Key.IndexOf("/Quad", StringComparison.Ordinal) < 0) continue;
                         quadLocal++;
                         if (entry.Value != null && !entry.Value.enabled) quadOff++;
                     }
                     LogBoth("PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
-                        + " tracked=" + localPastSceneSources.Count);
+                        + " tracked=" + localPastSceneSources.Count + " names=" + names);
                 }
                 else
                 {
