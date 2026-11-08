@@ -327,3 +327,22 @@ BF Validate A2663/.1000、B4386/.1493KiB/f；C0 A4390/B2659正部均0。BF父Han
 已在#695预登记r75同合同新Boss唯一目录，但他票32624/25732随后启动；两轮各180s同一live handles等到超时仍存活，本轮不调用runner、r75目录不存在，**NOT_RUN(other-owned-live-processes)**，不当原生失败/零Inbox成本。保r74当前Probe/bundle及r72 native、Product为下次输入。r73真伤害health93→88/96→94.5、Bossalive1/AI1/0/invalid0、state峰39/非零1637/1629，仍初血100受控/非正常难度/151557MiB代表性；native/source Late差.0295/.0004ms保留。独立raw确认slot13/类型/帧/负载/GC及终结，静态不当运行。四owned GAME/CAPTURE终结noFailure，原PID不存在；本run原表/实际native及inputs中真实managed/runner/productlogs已保，source-evidence不把后来Inbox source冒充Validate源。路径/祖先/树无重解析/归属/no消费者只读核准，执行副本清理按本轮记录，不绕旧拒绝。当前进度：已勾3/4（本轮+0），M4/客机独有原因/全Goal未完成，PR开放无部署。详细轻量值见[packetnet-summary](issue695-packetnet-summary-20261108.json)的audioValidationWindow。
 
 仅新r73执行副本inputs/BepInEx/save/save-legacy清理命令在CreateProcess前策略拒绝，内部检查/删除均未执行，BLOCKED且不重试/換工具；此前只读核准不等于这次删除完成。新r72/r74 copy-test与等价测试input/build、API TEMP保交付/兼容输入，本轮未声称清完。编译scratch DELETED不替执行复制清理；旧拒绝对象/正式插件/资源/档config/local/.codegraph不碰。
+
+## Inbox实际成本与直接长窗问题（r75/r76）
+
+基线自有`1262c1f8`/main`2a1e923e`，树干净、155布局Product未改，复用已指定builder编译的r74 Probe/r72 native（14scope/72B）与同bundle。此前r75未运行事实保留；这次对他票25732同一live handle180s先超时仍活、后再等到自然结束，实查无EtG+现役锁才接原登记的新r75。无重启已结束失败/非本owned进程，也不读他票日志。
+
+r75天然GatlingGull/产品复制体、各3120剔120保3000/60fps/vSync0/native镜头/960×540/Pilot/UDP/原seed，14方法/28phase/帧净used与ticks各3000闭合。A记录54371 span、B100078，retained52344/96250，无截断/fault，marks各181018。slot13实际为Inbox.Receive、只标签BF，A2644/B4254次，正净1,331,200/2,265,088B即.4333/.7373KiB/f，signed等正部、负/fault/GC overlap均0，mean/max .003126/.0303、.002746/.0575ms。BF父HandlePacket1.3067/2.172KiB/f，子/父33.163%/33.947%只是净used指标，不是allocated所有权或exclusive账；未拆ACK份额、未据此优化GetBytes或删raw clone。
+
+|r75|mean / p50 / p95 / p99 / max ms|>50/>100|保留GC三代|collector / 执行段|
+|---|---|---|---|---|
+|A|16.588986 / 16.555 / 19.720 / 21.135 / 88.013|1/0|1/1/1|74.099 / UpdateEnd→LateBegin residual|
+|B|16.589503 / 16.528 / 19.719 / 23.765 / 88.872|1/0|1/1/1|71.768 / combat，14方法mask0|
+
+**OBSERVED(shared-small-inbox-cost)**：客机调用更多但单call并不更慢，shared Inbox正净也不支持客机独有长停主因；相比Validate较大仍亚KiB/f。不以同一bundle/同seed就说跨run堆和攻击负载一致，r73/r75不是产品优化A/B。容量两端448090112B、native/source Late最大差.0004/.0002ms保留。A录制期12条GC events含warmup11249与保留14072两周期，B录制6条、保留13360一周期；保留各仅1，无完整相邻间隔。独立首次误把warmup帧当保留已纠正，我方把录制events与保留周期混为6也按实际12/6撤回，原表未改。真实Bossalive1/AI1/0/invalid0、状态峰A33/B32、非零1871/1868，边界health93.5→90/97.5→95.5（retained93→90/96.5→95.5），初血100诊断/原伤害不开火不回血，未当正常难度/151557MiB/完整像素。所见start两图有Boss/原生与复制体及弹幕，不代逐帧视听等价。四owned正常终结/noFailure，actual inputs/source/productlogs和raw最小图已保；路径/重解析/归属/依赖/no消费者只读核准，清理不绕旧拒绝。详情见[packetnet-summary](issue695-packetnet-summary-20261108.json)新增audioInboxWindow，旧r73未运行检查点不改写。
+
+小方法定位收益已低，r76改问持续负载是否真的客机更高GC/更多长帧。已先在#695登记唯一`build/issue695-boss-frequency-20261108-r76-84ae775d`：原天然Boss/复制体、60fps/native相机/同DLL/r74Probe/seed/角色，**120+10×3000=30120**连续帧，剔120取30000、每端独立十块，不same-tick/WINDOW，N/T不适用。只buffered基础逐帧used/capacity/gc与原load/心跳/产品日志，关闭native/method/slot/phase/heap/tickalloc/recovery/chunks/modinstr，不当全部日志关闭或与r75观察器因果对照；缺native阶段账如实UNCOVERED。初血100、原伤害碰撞/不开火不补血，death/invalid保分母缺证，不改敌人/弹幕/特效/频率。
+
+分析器仅opt-in增加frequency_windows10（旧1/4合同保留）、每相邻used差逐帧截正与负帧单计，23合成用例通过，r73/r75所有原帧结果键不变，pair分支18/静态20通过。十块rate用gc0末减首前驱的counter差/真实观测秒，阳性采样帧间隔不能还原同一帧多次GC；专门delta=2负例确认rate按20而阳性样本10，仍无独立STW。独立最初漏读rate覆盖而报事件帧分母，已按源码撤回，未为误报改产品。r76尚待即时空闲/现役锁，不预设稳定151复现或客机更差，整Goal与M4保持未验。
+
+新r75仅inputs/BepInEx/save/save-legacy运行复制清理在CreateProcess前策略拒绝，内部检查/删除均未执行、BLOCKED不重试/换工具；此前只读核不当删除完成。raw/实际源码/产品logs保最小继续输入；旧拒绝对象与正式插件/资源/档config/local/.codegraph不碰。

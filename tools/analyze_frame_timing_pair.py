@@ -101,6 +101,8 @@ def tick_heap_windows(source, selected, role):
 
 
 def analyze(directory, frequency_windows=1):
+    if frequency_windows not in (1, 4, 10):
+        raise ValueError("INVALID(pair-frequency-window-count)")
     runtime = json.loads((directory / "result.json").read_text(encoding="utf-8-sig"))
     finalization = json.loads((directory / "process-finalization.json").read_text(encoding="utf-8-sig"))
     if runtime["status"] != "RECORDED" or runtime["frameTimingPair"] is not True or runtime["productAcceptance"] is not False:
@@ -161,7 +163,12 @@ def analyze(directory, frequency_windows=1):
         before = window[119]
         long_frames = []
         gc_events = []
+        positive_net_used = 0
+        negative_used_frames = 0
         for row in selected:
+            used_delta = int(row["heapBytes"]) - int(before["heapBytes"])
+            positive_net_used += max(used_delta, 0)
+            negative_used_frames += used_delta < 0
             gc_delta = [int(row[key]) - int(before[key]) for key in ("gc0", "gc1", "gc2")]
             if gc_delta[0] > 0:
                 gc_events.append({"frame": int(row["frame"]), "seconds": float(row["seconds"]),
@@ -187,6 +194,9 @@ def analyze(directory, frequency_windows=1):
             "over50": sum(value > 50 for value in intervals), "over100": sum(value > 100 for value in intervals),
             "gcDeltas": [int(selected[-1][key]) - int(window[119][key]) for key in ("gc0", "gc1", "gc2")],
             "netHeapBytes": int(selected[-1]["heapBytes"]) - int(window[119]["heapBytes"]),
+            "positiveNetUsedBytes": positive_net_used,
+            "positiveNetUsedKiBPerFrame": positive_net_used / len(selected) / 1024,
+            "negativeUsedFrames": negative_used_frames,
             "heapCapacityStart": int(window[119]["heapSizeBytes"]), "heapCapacityEnd": int(selected[-1]["heapSizeBytes"]),
             "absoluteHeapBytes": {"usedMin": min(int(row["heapBytes"]) for row in selected),
                 "usedMax": max(int(row["heapBytes"]) for row in selected),
@@ -268,6 +278,8 @@ def analyze(directory, frequency_windows=1):
             "State receipts are boundary snapshots, not proof that every scene property stayed constant inside the window.",
             "frame-times uses adjacent probe Late entry timestamps; recovery and phase clocks must not be substituted by frame labels.",
             "Heap is signed net-used change, not allocated bytes; gc0/1/2 are reported separately and not summed.",
+            "Positive net-used sums max(each adjacent used delta, 0); negative frames remain counted and neither value is actual allocated bytes.",
+            "Long-window GC rate uses the collection-counter delta; intervals use positive sample times and cannot reconstruct multiple collections inside one sample.",
             "Absolute used heap is an allocator endpoint, not a measured reachable live set or an independent GC pause timer.",
             "Combat projectileStates are product dictionary counts, not proof that every state is a visible live projectile; initial actors are sampled separately.",
             "Combat uses prescribed movement without firing, natural damage and a native follow camera; death or absent load is not a valid non-reproduction result.",
@@ -279,7 +291,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--frequency-windows", type=int, choices=(1, 4), default=1)
+    parser.add_argument("--frequency-windows", type=int, choices=(1, 4, 10), default=1)
     arguments = parser.parse_args()
     result = analyze(arguments.directory, arguments.frequency_windows)
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

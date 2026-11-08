@@ -129,6 +129,55 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         self.assertEqual(role["gcDeltas"], [12, 12, 12])
         self.assertGreater(role["gc0EventsPerMinute"], 3)
 
+    def test_ten_blocks_keep_all_intervals_and_negative_used_frames(self):
+        self.change_json("result.json", pairFrames=30120)
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", frames=30120, lastFrame=30220)
+            self.change_json(f"{role}/frame-timing-pair-end.json", frame=30221)
+            with (self.directory / role / "frame-times.tsv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream, delimiter="\t")
+                writer.writerow(ANALYSIS.FRAME_COLUMNS)
+                for frame in range(100, 30222):
+                    collection = max(0, (frame - 220) // 3000)
+                    used = 10000 + max(0, frame - 220) * 4 - collection * 8000
+                    writer.writerow([frame / 60, 16, frame, False, "utc", "clock", collection, collection, collection, used, 500000])
+        with self.assertRaisesRegex(ValueError, "pair-window-contract"):
+            ANALYSIS.analyze(self.directory, frequency_windows=4)
+        result = ANALYSIS.analyze(self.directory, frequency_windows=10)
+        for role in result["roles"].values():
+            self.assertEqual(role["analyzedFrames"], 30000)
+            self.assertEqual(len(role["frequencyWindows"]), 10)
+            self.assertEqual(role["frequencyWindows"][0]["firstFrame"], 221)
+            self.assertEqual(role["frequencyWindows"][-1]["lastFrame"], 30220)
+            self.assertEqual(role["gcDeltas"], [10, 10, 10])
+            self.assertEqual(role["negativeUsedFrames"], 10)
+            self.assertEqual(role["positiveNetUsedBytes"], 29990 * 4)
+            self.assertEqual(role["netHeapBytes"], 40000)
+            self.assertEqual(len(role["gc0IntervalsSeconds"]), 9)
+            self.assertEqual([block["gcDeltas"] for block in role["frequencyWindows"]], [[1, 1, 1]] * 10)
+
+    def test_unregistered_frequency_window_count_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "pair-frequency-window-count"):
+            ANALYSIS.analyze(self.directory, frequency_windows=2)
+
+    def test_long_window_rate_uses_collection_counter_not_positive_sample_count(self):
+        self.change_json("result.json", pairFrames=30120)
+        for role in ("A", "B"):
+            self.change_json(f"{role}/frame-timing-pair.json", frames=30120, lastFrame=30220)
+            self.change_json(f"{role}/frame-timing-pair-end.json", frame=30221)
+            with (self.directory / role / "frame-times.tsv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream, delimiter="\t")
+                writer.writerow(ANALYSIS.FRAME_COLUMNS)
+                for frame in range(100, 30222):
+                    collection = 2 * max(0, (frame - 220) // 3000)
+                    writer.writerow([frame / 60, 16, frame, False, "utc", "clock", collection, collection, collection, 10000, 500000])
+        result = ANALYSIS.analyze(self.directory, frequency_windows=10)
+        for role in result["roles"].values():
+            self.assertEqual(role["gcDeltas"], [20, 20, 20])
+            self.assertEqual(len(role["gcEvents"]), 10)
+            self.assertEqual(role["gc0EventsPerMinute"], 20 * 60 / 480)
+            self.assertEqual(len(role["gc0IntervalsSeconds"]), 9)
+
     def test_wrong_client_state(self):
         self.change_json("B/frame-timing-pair-start.json", isClient=False)
         with self.assertRaisesRegex(ValueError, "product-role-or-floor"):
