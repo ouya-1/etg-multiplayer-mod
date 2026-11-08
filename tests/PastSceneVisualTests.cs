@@ -310,6 +310,16 @@ public static class PastSceneVisualTests
         string[] missed = PastSceneVisual.TakeMissingShaderNames();
         Check(missed.Length == 1 && missed[0] == "Brave/AbsentShader", "missing shader name recorded");
         Check(PastSceneVisual.TakeMissingShaderNames().Length == 0, "missing shader names drain once");
+        // 主机侧 `ReadMaterial(null)` 返回默认 `MaterialState`，其 `Shader` 是空串；
+        // 客机 `Shader.Find("")` 同样返回 null。这条路径与「找不到具名 shader」不同，
+        // 但后果一样：材质是坏的、每帧 ApplyMaterial 都 NRE。名字记成空串即可定位。
+        ShaderCache.Missing.Add("");
+        PastSceneWire.Frame blank = PastSceneCapture.ReadRenderer(native.GetComponent<MeshRenderer>(), 92, "Clockhair/hour/");
+        blank.Materials[0].Shader = "";
+        PastSceneVisual blankVisual = new PastSceneVisual(blank, null, name => null);
+        blankVisual.Apply(blank);
+        string[] blankMissed = PastSceneVisual.TakeMissingShaderNames();
+        Check(blankMissed.Length == 1 && blankMissed[0] == "", "empty shader name recorded distinctly");
         ShaderCache.Missing.Clear();
         Console.WriteLine("PastSceneVisualTests PASS " + checks + " nativeUnityExecution=false");
     }
