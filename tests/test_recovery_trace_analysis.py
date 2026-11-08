@@ -205,12 +205,37 @@ class RecoveryTraceAnalysisTests(unittest.TestCase):
         tracer = (ROOT / "tests/RealPlayRecoveryTrace.cs").read_text(encoding="utf-8")
         self.assertIn('GetEnvironmentVariable("ETGM_RECOVERY_CAPTURE_DETAIL") == "1"', tracer)
         self.assertIn('captureDetail ? "CaptureRecoveryInventory" : "WriteRecoveryFile"', tracer)
-        self.assertIn('captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile"', tracer)
+        self.assertIn('challengeDetail ? "get_ChallengeModeType" : captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile"', tracer)
         self.assertIn('new Type[] { typeof(PlayerController) }', tracer)
         self.assertIn('new Type[] { typeof(PickupObject) }', tracer)
         self.assertIn('GetNestedType("RecoveryInventory", BindingFlags.NonPublic)', tracer)
         self.assertIn('GetNestedType("RecoveryEquipment", BindingFlags.NonPublic)', tracer)
         self.assertIn('methods[index].ReturnType != returns[index]', tracer)
+
+    def test_challenge_detail_reuses_slot_and_does_not_relabel_equipment(self):
+        frames = [frame(11, 100, 250)]
+        spans = [span(1, 0, 4, 11, 110, 240), span(2, 1, 5, 11, 130, 210)]
+        receipt = status(frames, spans)
+        receipt.update(captureDetailRequested=True, challengeDetailRequested=True)
+        result = ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertNotIn("CaptureRecoveryEquipment", result["methods"])
+        self.assertEqual(result["methods"]["ChallengeManager.get_ChallengeModeType"]["calls"], 1)
+        self.assertEqual(result["methods"]["CaptureRecoveryInventory"]["selfMs"]["mean"], 50)
+        receipt["challengeDetailRequested"] = False
+        old = ANALYSIS.analyze(frames, spans, receipt, 0, 10000, warmup=0, take=1)
+        self.assertIn("CaptureRecoveryEquipment", old["methods"])
+        self.assertNotIn("ChallengeManager.get_ChallengeModeType", old["methods"])
+
+    def test_challenge_detail_requires_capture_mode_and_real_getter_owner(self):
+        receipt = status([], [])
+        receipt["challengeDetailRequested"] = True
+        with self.assertRaisesRegex(ValueError, "challenge-detail-without-capture"):
+            ANALYSIS.analyze([], [], receipt, 0, 10000, warmup=0, take=1)
+        tracer = (ROOT / "tests/RealPlayRecoveryTrace.cs").read_text(encoding="utf-8")
+        self.assertIn('challengeDetail = captureDetail && Environment.GetEnvironmentVariable("ETGM_RECOVERY_CHALLENGE_DETAIL") == "1"', tracer)
+        self.assertIn('challengeDetail && index == 5 ? typeof(ChallengeManager) : productType', tracer)
+        self.assertIn('challengeDetail ? typeof(ChallengeModeType)', tracer)
 
 
 if __name__ == "__main__":

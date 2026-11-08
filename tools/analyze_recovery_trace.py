@@ -14,6 +14,7 @@ SPAN_COLUMNS = "span parent method frame startTicks endTicks heapStart heapEnd g
 METHODS = {0: "TickClientRecovery", 1: "PersistClientRecovery", 2: "CaptureClientJournal",
            3: "EncodeClientJournal", 4: "WriteRecoveryFile", 5: "PackRecoveryFile"}
 CAPTURE_METHODS = {**METHODS, 4: "CaptureRecoveryInventory", 5: "CaptureRecoveryEquipment"}
+CHALLENGE_METHODS = {**CAPTURE_METHODS, 5: "ChallengeManager.get_ChallengeModeType"}
 
 
 def distribution(values):
@@ -42,6 +43,10 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
     if start_frame > end_frame or warmup < 0 or take <= 0 or client_state not in (0, 1):
         raise ValueError("INVALID(selection)")
     methods = CAPTURE_METHODS if status.get("captureDetailRequested", False) else METHODS
+    if status.get("challengeDetailRequested", False):
+        if not status.get("captureDetailRequested", False):
+            raise ValueError("INVALID(challenge-detail-without-capture)")
+        methods = CHALLENGE_METHODS
     frequency = status["stopwatchFrequency"]
     if not isinstance(frequency, int) or frequency <= 0:
         raise ValueError("INVALID(clock-frequency)")
@@ -189,6 +194,7 @@ def analyze(frames, spans, status, start_frame, end_frame, warmup=120, take=3000
             "over50": sum(frame["wallMs"] > 50 for frame in detail), "over100": sum(frame["wallMs"] > 100 for frame in detail),
             "gcDeltas": [sum(frame["gcDelta"][generation] for frame in detail) for generation in range(3)],
             "captureDetailRequested": status.get("captureDetailRequested", False),
+            "challengeDetailRequested": status.get("challengeDetailRequested", False),
             "methods": method_summary, "unmatchedSpanIds": unmatched, "unmatchedSelectedSpanIds": unmatched_selected,
             "writeCallers": {group: {"calls": len(samples),
                 "inclusiveMs": distribution([(span["endTicks"] - span["startTicks"]) * 1000 / frequency for span in samples])}

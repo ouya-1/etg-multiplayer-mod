@@ -49,7 +49,7 @@ public static class RealPlayRecoveryTrace
     private static Dictionary<MethodBase, int> targets;
     private static SpanSample[] pending;
     private static int pendingCount, mainThread, frameRows, spanRows, droppedFrames;
-    private static bool captureDetail;
+    private static bool captureDetail, challengeDetail;
     private static long nextSpan, activeSpan, droppedSpans, droppedAtLastMark, offThreadCalls;
     private static Point previous, previousOutputEnd;
     private static int previousFrame;
@@ -64,9 +64,10 @@ public static class RealPlayRecoveryTrace
         roleName = role;
         logSink = log;
         captureDetail = Environment.GetEnvironmentVariable("ETGM_RECOVERY_CAPTURE_DETAIL") == "1";
+        challengeDetail = captureDetail && Environment.GetEnvironmentVariable("ETGM_RECOVERY_CHALLENGE_DETAIL") == "1";
         string[] names = { "TickClientRecovery", "PersistClientRecovery", "CaptureClientJournal",
             "EncodeClientJournal", captureDetail ? "CaptureRecoveryInventory" : "WriteRecoveryFile",
-            captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile" };
+            challengeDetail ? "get_ChallengeModeType" : captureDetail ? "CaptureRecoveryEquipment" : "PackRecoveryFile" };
         targets = new Dictionary<MethodBase, int>();
         MethodInfo[] methods = new MethodInfo[names.Length];
         BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
@@ -76,12 +77,13 @@ public static class RealPlayRecoveryTrace
         Type equipmentType = captureDetail ? productType.GetNestedType("RecoveryEquipment", BindingFlags.NonPublic) : null;
         Type[][] signatures = { new Type[] { typeof(float) }, Type.EmptyTypes, Type.EmptyTypes,
             new Type[] { journalType }, captureDetail ? new Type[] { typeof(PlayerController) } : new Type[] { typeof(string), typeof(byte), typeof(byte[]) },
-            captureDetail ? new Type[] { typeof(PickupObject) } : new Type[] { typeof(byte), typeof(byte[]) } };
+            challengeDetail ? Type.EmptyTypes : captureDetail ? new Type[] { typeof(PickupObject) } : new Type[] { typeof(byte), typeof(byte[]) } };
         Type[] returns = { typeof(void), typeof(bool), journalType, typeof(byte[]),
-            captureDetail ? inventoryType : typeof(void), captureDetail ? equipmentType : typeof(byte[]) };
+            captureDetail ? inventoryType : typeof(void), challengeDetail ? typeof(ChallengeModeType) : captureDetail ? equipmentType : typeof(byte[]) };
         for (int index = 0; index < names.Length; index++)
         {
-            methods[index] = productType.GetMethod(names[index], flags, null, signatures[index], null);
+            Type owner = challengeDetail && index == 5 ? typeof(ChallengeManager) : productType;
+            methods[index] = owner.GetMethod(names[index], flags, null, signatures[index], null);
             if (methods[index] == null) throw new MissingMethodException(productType.FullName, names[index]);
             if (methods[index].ReturnType != returns[index]) throw new InvalidOperationException("Recovery trace return type: " + names[index]);
             targets.Add(methods[index], index);
@@ -240,6 +242,7 @@ public static class RealPlayRecoveryTrace
             + "\",\"stopwatchFrequency\":" + Stopwatch.Frequency.ToString(Format)
             + ",\"methods\":" + targets.Count.ToString(Format)
             + ",\"captureDetailRequested\":" + (captureDetail ? "true" : "false")
+            + ",\"challengeDetailRequested\":" + (challengeDetail ? "true" : "false")
             + ",\"frameRows\":" + frameRows.ToString(Format) + ",\"spanRows\":" + spanRows.ToString(Format)
             + ",\"droppedFrames\":" + droppedFrames.ToString(Format) + ",\"droppedSpans\":" + droppedSpans.ToString(Format)
             + ",\"offThreadCalls\":" + offThreadCalls.ToString(Format)

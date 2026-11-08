@@ -549,8 +549,22 @@ r75七条尾帧native类别总和182.7046ms：Update68.7934、Late0.0028、probe
 
 r88已只读核绝对路径/祖先/树无重解析、marker归属、owned终结；actual inputs/source和产品logs保在本run。仅新r88 runtime/save/inputs复制清理CreateProcess前策略拒绝，检查/删除未执行，BLOCKED不重试/换工具。旧拒绝目标、正式插件/资源/个人存档/config/local/.codegraph不动，当前产品/helper继续保输入。
 
-### r89复用槽位细分采集，r90待原生窗口
+### r89复用槽位细分采集，r90原生已量到库存本体
 
 只tests新增默认关闭`ETGM_RECOVERY_CAPTURE_DETAIL`：原0..3不变，原slot4/5分别改量`CaptureRecoveryInventory(PlayerController)`/`CaptureRecoveryEquipment(PickupObject)`；按真实nested返回类型/静态签名校验，仍六方法/原parent与__state支持嵌套，无新native ABI、容量或产品变化。status和methodmap明确真实方法，旧write/pack表按旧status保原名。分析新增signed/正部net总和、negative calls与每实际选帧/每calls分母，不叫allocated，父子不相加；无调用每call无样本。所有r88已有字段逐值保持。
 
-指定builder PlanOnly→Probe143源/19refs/0错/160既有警告、scratch DELETED，20恢复/34native/预编译bundle9通过；曾按不存在Python测试文件得到0项，未计通过。独立static/append算术无阻断，原生细分尚未执行。新唯一`build/issue695-recovery-capture-detail-idle-20261108-r90-84ae775d`已跑前登记沿r88同Idle/原生3血/3120剔1203000/60fps/seed/Product/helper/native28阶段；只r89Probe换采集细分，非产品性能A/B，write/pack本窗未请求不补零。实时他票8340/27432仍live，等待同handles，不控/读其日志、不重启r88。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成、未用WINDOW/N/T不适用，PR开放无部署。
+指定builder PlanOnly→Probe143源/19refs/0错/160既有警告、scratch DELETED，20恢复/34native/预编译bundle9通过；曾按不存在Python测试文件得到0项，未计通过。独立static/append算术无阻断。r90在他票8340/27432自然结束、即时无EtG后现役锁2373ms实际启动，owned34580/10848；不是重启r88。原Idle/3血/3120剔1203000/60fps/seed/Product/helper/native28阶段，write/pack本窗未请求不补零，非产品性能A/B。
+
+A记录2255..5374保2375..5374，B记录1595..4714保1715..4714，各3000完整。result RECORDED、四GAME/CAPTURE disposed/failures空，native/恢复分析OBSERVED，28phase/net/time各3000闭合。主/客mean16.586727/16.587452、p99 22.184/23.650、max78.293/82.759ms，GC各1、>100均0；不把r88→r90差异当产品改善。
+
+客机CaptureClientJournal97均3.7018753ms；Inventory97 inclusive3.6800299、自身扣直接equipment子span后3.6183670ms；Equipment388均0.0154157ms，四次/capture合0.0616629ms。Persist97均3.7337701ms、Encode97均0.0253732ms，所有测得调用fault/GC0。A保留窗无Persist/Inventory/Equipment，窗外frame1789有1次Inventory/4次Equipment不能写全进程零。当前成本指向**库存采集本体**，不是装备序列化；self包含未标原生getter、interop/调度和观察开销，不叫纯CPU。
+
+r90 actualsource/产品logs/最小原表、绝对路径/祖先/树无重解析、marker/owned终结已核。仅新run runtime/save/inputs删除CreateProcess前策略拒绝，未执行/BLOCKED、不重试或换工具，不触r88或更早拒绝目标。
+
+### r91挑战模式getter候选，r92尚待量
+
+当前`RecoveryState`库存采集读取`ChallengeManager.ChallengeModeType`；实际原生getter通过`Instance`，当`m_instance`空时每次`FindObjectOfType<ChallengeManager>`。普通无挑战场景可能每0.5s全场景扫描，是待量具体候选；不能因看见代码就把3.6ms全部归给它。**已静态证伪`CHALLENGE_MODE_ACTIVE ? getter : None`替代**：`GunslingKingTemporary`的Start不置true，preStart也可已有对象，bool不能等价表征实例是否存在。未改产品/保存策略/缓存。
+
+只复用slot5进一步量`ChallengeManager.get_ChallengeModeType`，owner为实际ChallengeManager、无参返回enum；`ETGM_RECOVERY_CHALLENGE_DETAIL`默认关且需captureDetail，status/methodmap真实记录，旧r90仍Equipment不重标，native与总六slot/parent/容量不变。本模式Inventory self包含未标equipment，不能与r90的self直接当收益比较。22恢复合成、指定PlanOnly与143源/19refsProbe私编0错160既有警告、scratch DELETED及bundle9通过，独立静态无阻断。
+
+新唯一`build/issue695-challenge-getter-idle-20261108-r92-84ae775d`已登记，沿r90相同Idle/原生3血/原seed/Pilot/UDP/3120剔1203000/60fps/vSync0/native镜头960×540/Product155/helper，仅r91Probe测getter，不是产品因果A/B。当前他票16572/27536live，等同handles、即时无EtG+mutex后才起；未起不当FAIL或不可复现，不控/读其日志。当前进度：已勾3/4（本轮+0），M4/整个Goal未完成，未用WINDOW/N/T不适用，PR开放无部署。

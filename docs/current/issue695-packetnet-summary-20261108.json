@@ -625,7 +625,7 @@
           {"frame": 13069, "wallMs": 26.028, "productUpdateMs": 8.8052, "sessionMs": 8.0053}
         ]}
     },
-    "nextWindow": "r88 Idle completed with per-frame Capture association; r90 reuses slots4/5 for inventory/equipment capture internals and waits for native availability",
+    "nextWindow": "r90 inventory internals observed; r92 reuses slot5 for the native ChallengeMode getter, preregistered and awaiting native availability",
     "limits": [
       "Non-GC tail phase intervals are wall time including observer/interop/scheduler effects, not CPU samples or exact allocation origins",
       "The Idle run does not show client-only excess; Boss runs show excess but are not a product before/after A/B",
@@ -688,6 +688,35 @@
       "The Idle window does not replicate Boss or protocol151 long-session load, and is not a product performance before/after A/B",
       "Recovery spans are inclusive; parent/child time and net-used bytes cannot be summed into allocated-byte totals",
       "Observer metrics describe the preceding Late writer only; Harmony hook and later GC consequences remain unmeasured"
+    ]
+  },
+  "recoveryCaptureDetailWindow": {
+    "directory": "build/issue695-recovery-capture-detail-idle-20261108-r90-84ae775d",
+    "status": "OBSERVED(inventory-capture-spans)", "productChanged": false,
+    "recordedFrames": 3120, "warmupFrames": 120, "retainedFrames": 3000,
+    "A": {"recordedRange": [2255, 5374], "retainedRange": [2375, 5374],
+      "frameMs": [16.586726666666667, 16.581, 19.848, 22.184, 78.293],
+      "gcDeltas": [1, 1, 1], "over100": 0, "inventoryCalls": 0, "equipmentCalls": 0},
+    "B": {"recordedRange": [1595, 4714], "retainedRange": [1715, 4714],
+      "frameMs": [16.58745233333333, 16.564, 18.057, 23.65, 82.759],
+      "gcDeltas": [1, 1, 1], "over100": 0,
+      "persistCalls": 97, "persistMeanMs": 3.7337701030927835,
+      "captureJournalCalls": 97, "captureJournalMeanMs": 3.701875257731959,
+      "inventoryCalls": 97, "inventoryInclusiveMeanMs": 3.6800298969072163,
+      "inventorySelfMeanMs": 3.6183670103092784,
+      "equipmentCalls": 388, "equipmentMeanMs": 0.015415721649484536,
+      "inventoryPositiveNetKiBPerFrame": 0.14, "equipmentPositiveNetKiBPerFrame": 0.08666666666666667,
+      "negativeHeapCalls": 0, "faultCalls": 0, "callsWithGc": 0},
+    "nativeAndUpdateClosedFramesEachRole": 3000, "ownedProcessesFinalized": true,
+    "cleanup": "New r90 execution/save/input-copy cleanup rejected before CreateProcess, not executed or bypassed",
+    "nextCandidate": "ChallengeManager.ChallengeModeType getter calls Instance and can FindObjectOfType when absent; no product change without direct measurement",
+    "falsifiedShortcut": "CHALLENGE_MODE_ACTIVE does not imply all ChallengeManager lifetimes, including GunslingKingTemporary and pre-Start instances",
+    "limits": [
+      "Inventory self subtracts only directly observed equipment children, not all internal statements or runtime/observer work",
+      "Parent and child elapsed/net-used metrics must not be summed into CPU or allocated-byte totals",
+      "The capture-detail mode does not hook WriteRecoveryFile/PackRecoveryFile; their absence from this method map is not measured zero calls",
+      "Different observers and heap endpoints make r88/r90 not a product before/after A/B",
+      "A has an inventory capture outside the retained window; selected zero calls are not process-wide zero calls"
     ]
   },
   "limits": [
