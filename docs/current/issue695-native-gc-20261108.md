@@ -771,3 +771,33 @@ r113 source各3085包/seq19..3103，保留playback21647/285entities（mode0=2162
 独立CPU原表核10周期delta/15.625ms粒度、两端累计/terminal/12000一致，无raw反例；非allworker或因果验收。仅新r113运行副本清理组合命令同样CreateProcess前被拒，内部检查/删除未执行；随后只读核绝对路径/祖先/树无reparse、marker/终结/noConsumer，未重删。**BLOCKED(cleanup-policy)**，保最小证据及active Product/r112native-Probe-bundle继续输入，运行复制未清理，不重试/换工具/搬移绕过；旧拒绝目标不碰。
 
 #695/#713本轮票面4/4、3/3（+0）已回读，评论14910/14911仅报诊断/缺证/下一步。仅新r112离线目录四份API请求正文/评论JSON的检查删除组合命令也CreateProcess前拒绝，内部检查/删除均未执行；不含凭据，已用并回读但未清理，BLOCKED且不重试/换工具，登记评论输入保本轮跑法依据。旧拒绝目标不碰。
+
+### r114战斗静态根类普查：used差不等于对象/碎片差
+
+基线自有`6c3a5da3`/main`2a1e923e`，r95Product155/r112Probe-native不变；评论14915登记现役Combat首层天然三敌/产品复制体、原seed/Pilot/UDP/native960×540/60fps/vSync0、12120剔120取12000四独立块、初100一次正常伤害/移动翻滚不开火回血。只buffer/nativeLateOnly与窗后inventory开，CPU/sourcegap/position/方法关，是堆组成诊断非productAB。即时无他票EtG/现役mutex1ms首次起，owned28488/10520四terminal disposed/failures空。A2705..14704/B2064..14063，各time/net12000闭合、frameOBSERVED；A mean/p50/p95/p99/max16.588677/16.572/18.722/21.962/87.468、B16.596426/16.573/18.112/24.664/93.611ms，>50各4/>100各0、GC各4。非GC>25 A13/B82仍未归因。后段3→2初始敌保留A11101/899、B11118/882帧，BnativeAI0；无death/loading，不冒称持续三敌固定重载/151复现。
+
+窗后静态根类普查A1177802对象/4012类指针、154760698B浅对象（147.5913MiB）；B1159033/3959、154742714B（147.5742MiB），drop0/worldRestart0/sentinel1、原TSV字节/对象计数闭合。inventory usedA341127168/B401809408B（325.3242/383.1953MiB）、capacity431345664/431108096B，前后相等；unattributed186366470/247066694B（177.7329/235.6212MiB），不是碎片。B−A used60682240B而子集浅差−17984B；这**不证明多出的used是什么**，不能据相同浅总量断言活对象相等或大半碎片。
+
+类组成同总量不等于同内容：B−A Vector3[]+1112840、Vector4[]+793440、Vector2[]+302936B；Boolean[]−585808、tk2dSpriteDefinition−349272、Projectile−241056B。Strings约12.60/12.66MiB、CellData各8.7777MiB、Byte[]6.6467/6.6361MiB等；类namespace不代表所有者、shallow不含引用子图retained。对象内容与完整corlib/specialstatics/栈/native/handle-only根和allocator block空槽仍缺。原始full类表只本地，轻量`issue695-heap-combat-summary-20261108.json`。
+
+**UNCOVERED(inventory-gc-counters-not-recorded)**：最后recordedGC end→inventory begin A42518.2897/B32790.498ms不能当实际lastGC年龄。结束上一帧→close后下一帧GC0 A82→83/B80→81，native已etgm_gc_end；A used窗口末419495936→inventory341127168、B389189632→401809408，无法知道新增GC发生在准备/调用/输出哪段。原r114不倒填epoch，capture120.2686/147.0005ms是人为窗后普查，不纳固定窗分位/GC率。
+
+独立raw只核原类/sidecar计数、类名差、窗口/负载/terminal，分位仅读未独立重算；其将unattributed报约61–102MiB的算术口误由原bytes证伪，真实为177.73/235.62MiB。六份实际managed/runner+native源/产品logs另保，绝对路径/祖先/树无reparse/marker/终结/noConsumer只读核准；仅新r114输入/runtime/save/BepInEx/helpers清理CreateProcess前拒绝，命令内检查/删除未执行，BLOCKED且不重试/换工具/移走，旧拒绝对象不碰。
+
+### r115普查GC三锚；r116已登记启动
+
+只tests `Close`在heap开时追加GC0窗关闭/准备完调用前/调用后读数，不新增native接口或强制GC；prep delta与call delta分别记录。parser旧表gcEpoch缺证，新during-call delta>0使整体UNCOVERED，计数倒退INVALID；三个计数不代表精确时刻或marked-live/root覆盖，不为r114补造。11heap/16ABI测试通过，首ABI笼统禁GC.Collect字符串误伤CollectionCount已收紧到`GC.Collect(`，真实无强制调用。指定PlanOnly→Probe143源19refs0错160既有警告/scratchDELETED；独立静态无真实阻断，测试/编译不替实跑。
+
+评论14916登记r116唯一`build/issue695-heapepoch-combat-20261108-r116-84ae775d`，原r114合同/场景/r95Product/r112native不变，只r115Probe三锚；实查无EtG/现役mutex1ms起ownedA24300/B6208，正常终结RECORDED、四GAME/CAPTURE disposed/failures空，未超时重启。A2713..14712/B2051..14050各12000，time/net闭合；frame mean/p50/p95/p99/max A16.589360/16.575/19.559/21.674/90.605、B16.593420/16.569/18.109/24.620/90.609ms，>50各4/>100各0、GC各4；非GC>25 A8/B62未归因。原始三敌自然降2：A9887/2113、B9889/2111帧，无dead/loading/input问题，BnativeAI0、弹丸峰5，不抽掉尾段称三敌恒载。HP100→89.5/93.5。
+
+**OBSERVED(inventory-call-counter-boundaries)**：A close/before/after GC0=82/83/83，准备阶段+1、调用阶段0；B80/80/80，准备与调用均0。B下一帧计数81，说明close之后还会GC，不能将输出时读数归普查期间。A used窗口末426795008→inventory340992000、B397574144→410226688，preGC相位不同，不把这两个endpoint差当live/碎片或固定窗净增长。
+
+r116 inventory无drop/restart且sentinel1，A1176564对象/4009类、154669706B浅（147.5045MiB），B1167228/3959、155536816B（148.3315MiB）；used340992000/410226688B（325.1953/391.2227MiB）、capacity431386624/431005696B前后相等。unattributed186322294/254689872B（177.6908/242.8912MiB）不叫碎片；B−A浅+867110B与used+69234688B不是同义分母。主机刚经准备GC而客机未经、完整根仍缺，**“多出的used主要是存活对象/碎片”均UNCOVERED**。类构成B较多Vector3[]+1160408、Vector4[]+793440、Vector2[]+392792、String+209124B，只逻辑shallow与类名非所有权。捕获122.049/117.4254ms人为窗后暂停不算GC或帧性能改善。
+
+本轮没有新的公开低成本全根/class普查接口：具体已持有根可定点liveness，但实际DLL不导出全strong handles/corlib/specialstatics/栈/native roots枚举；类元数据/class profiler不是实例普查。这个结论来自独立只读能力核验、不调用私有地址/另一libgc/snapshot；不再重复同路线求完整coverage。仍需选择能覆盖明确额外根的对象图研究或代表负载，不凭used差额改产品/堆策略。
+
+六份实际managed/runner与native源、productlogs另保，原heap/GC/frame/load/截图与轻量证据本地保；#695有限4/4/#7133/3（+0）保留、PRopen/正式151未部署、完整Goalactive。未用WINDOW、N/T不适用。
+
+独立raw有限核counter/sidecar/window/terminal无反例，分位未独立复算；只读核r116绝对路径/祖先/树无reparse、marker/noConsumer、owned终结后，唯一新r116执行复制检查删除组合命令CreateProcess前拒绝，内部检查/删除未执行，**BLOCKED(cleanup-policy)**；不重试换工具/移走，原拒绝目标不碰。active r95Product/r112native/r115Probe-bundle保继续输入，运行复制未清理。
+
+#695/#713本轮4/4、3/3（+0）票面回读成立，评论14917/14918≤300字只报诊断及缺口。仅新r115离线目录四份已用API正文/评论请求JSON的检查删除组合命令也CreateProcess前拒绝，内部检查/删除未执行，BLOCKED且不重试换工具；不含凭据、已用并回读但未清理，登记输入保本轮依据，旧拒绝目标不碰。11heap/16ABI/41GC/27frame分析测试最终均通过，静态/原表复算/实机分账，不替整体性能目标完成。

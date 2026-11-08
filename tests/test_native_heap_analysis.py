@@ -79,6 +79,41 @@ class NativeHeapAnalysisTests(unittest.TestCase):
         (self.source / "native-heap-status.json").write_text(json.dumps({"status": "UNCOVERED(liveness-api)"}), encoding="utf-8")
         self.assertEqual(ANALYSIS.analyze_role(self.source), {"status": "UNCOVERED(liveness-api)"})
 
+    def test_old_inventory_does_not_invent_gc_epoch(self):
+        result = ANALYSIS.analyze_role(self.source)
+        self.assertEqual(result["gcEpoch"]["status"], "UNCOVERED(inventory-gc-counters-not-recorded)")
+        self.assertIsNone(result["gcEpoch"]["inventoryCallGc0Delta"])
+
+    def write_gc_counters(self, counters):
+        status = json.loads((self.source / "native-heap-status.json").read_text())
+        status.update(zip(("gc0AtWindowClose", "gc0BeforeInventory", "gc0AfterInventory"), counters))
+        (self.source / "native-heap-status.json").write_text(json.dumps(status), encoding="utf-8")
+
+    def test_preparation_gc_is_separate_from_inventory_call(self):
+        self.write_gc_counters([5, 6, 6])
+        result = ANALYSIS.analyze_role(self.source)
+        self.assertEqual(result["status"], "OBSERVED(static-root-subset)")
+        self.assertEqual(result["gcEpoch"]["preparationGc0Delta"], 1)
+        self.assertEqual(result["gcEpoch"]["inventoryCallGc0Delta"], 0)
+
+    def test_gc_during_inventory_call_remains_uncovered(self):
+        self.write_gc_counters([5, 5, 6])
+        result = ANALYSIS.analyze_role(self.source)
+        self.assertIn("inventory-gc-during-call", result["status"])
+        self.assertEqual(result["gcEpoch"]["inventoryCallGc0Delta"], 1)
+
+    def test_reversed_inventory_counters_are_invalid(self):
+        self.write_gc_counters([6, 5, 6])
+        with self.assertRaisesRegex(ValueError, "inventory-gc-counter-order"):
+            ANALYSIS.analyze_role(self.source)
+
+    def test_managed_counter_boundaries_surround_preparation_and_call(self):
+        text = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        close = text.split("public static void Close()", 1)[1]
+        self.assertLess(close.index("gcAtWindowClose ="), close.index("hooks.UnpatchSelf();"))
+        self.assertLess(close.index("gcBeforeInventory ="), close.index("try { result = inventory("))
+        self.assertLess(close.index("finally { sentinelHandle.Free();"), close.index("gcAfterInventory ="))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -409,6 +409,8 @@ public static class RealPlayNativeGc
     public static void Close()
     {
         if (!installed) return;
+        bool heapInventory = Environment.GetEnvironmentVariable("ETGM_NATIVE_HEAP_INVENTORY") == "1";
+        int gcAtWindowClose = heapInventory ? GC.CollectionCount(0) : 0;
         etgm_gc_end();
         recording = false;
         installed = false;
@@ -417,7 +419,7 @@ public static class RealPlayNativeGc
         Application.onBeforeRender -= BeforeRender;
         hooks.UnpatchSelf();
         if (Environment.GetEnvironmentVariable("ETGM_NATIVE_ALLOC_SMOKE") == "1") AllocationSmoke();
-        if (Environment.GetEnvironmentVariable("ETGM_NATIVE_HEAP_INVENTORY") == "1")
+        if (heapInventory)
         {
             string helper = Environment.GetEnvironmentVariable("ETGM_NATIVE_GC_HELPER");
             IntPtr module = LoadLibraryW(helper);
@@ -426,11 +428,15 @@ public static class RealPlayNativeGc
             heapSentinel = new HeapSentinel();
             GCHandle sentinelHandle = GCHandle.Alloc(heapSentinel);
             int result;
+            int gcBeforeInventory = GC.CollectionCount(0);
             try { result = inventory(Path.Combine(directory, "native-heap-types.tsv"), unchecked((uint)GCHandle.ToIntPtr(sentinelHandle).ToInt64())); }
             finally { sentinelHandle.Free(); heapSentinel = null; }
+            int gcAfterInventory = GC.CollectionCount(0);
             File.WriteAllText(Path.Combine(directory, "native-heap-status.json"), "{\"status\":\""
                 + (result == 1 ? "RECORDED" : result == 0 ? "UNCOVERED(liveness-api)" : "UNCOVERED(heap-output)")
-                + "\",\"scope\":\"static-root-reachable-subset-not-whole-heap\",\"afterFixedWindow\":true}");
+                + "\",\"scope\":\"static-root-reachable-subset-not-whole-heap\",\"afterFixedWindow\":true"
+                + ",\"gc0AtWindowClose\":" + gcAtWindowClose + ",\"gc0BeforeInventory\":" + gcBeforeInventory
+                + ",\"gc0AfterInventory\":" + gcAfterInventory + "}");
         }
         int gcCount = etgm_gc_event_count(), markCount = etgm_gc_mark_count();
         int gcWritten = 0, marksWritten = 0;

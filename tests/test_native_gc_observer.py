@@ -108,7 +108,7 @@ class NativeGcObserverTests(unittest.TestCase):
         text = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
         method = text.split("public static void Install", 1)[1].split("private static void UpdateBegin", 1)[0]
         self.assertLess(method.index('"ETGM_NATIVE_GC_TRACE"'), method.index("LoadLibraryW(helper)"))
-        self.assertNotIn("GC.Collect", text)
+        self.assertNotIn("GC.Collect(", text)
         self.assertNotIn("FreeLibrary", text)
 
     def test_late_only_uses_existing_buffer_without_render_sampling(self):
@@ -129,7 +129,7 @@ class NativeGcObserverTests(unittest.TestCase):
             self.assertNotIn(forbidden, callback)
         managed = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
         close = managed.split("public static void Close", 1)[1]
-        self.assertLess(close.index("etgm_gc_end()"), close.index('"ETGM_NATIVE_HEAP_INVENTORY"'))
+        self.assertLess(close.index("etgm_gc_end()"), close.index("if (heapInventory)"))
         self.assertIn("static-root-reachable-subset-not-whole-heap", managed)
 
     def test_method_net_trace_is_opt_in_and_uses_preallocated_native_spans(self):

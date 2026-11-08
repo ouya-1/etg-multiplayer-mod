@@ -29,6 +29,18 @@ def analyze_role(source):
         missing.append("inventory-world-restarted-during-walk")
     if receipt["sentinelObjects"] != 1:
         missing.append("inventory-sentinel-not-exactly-one")
+    gc_fields = ("gc0AtWindowClose", "gc0BeforeInventory", "gc0AfterInventory")
+    gc_epoch = {"status": "UNCOVERED(inventory-gc-counters-not-recorded)",
+                "preparationGc0Delta": None, "inventoryCallGc0Delta": None}
+    if all(key in status for key in gc_fields):
+        counters = [status[key] for key in gc_fields]
+        if counters != sorted(counters) or counters[0] < 0:
+            raise ValueError("INVALID(inventory-gc-counter-order)")
+        delta = counters[2] - counters[1]
+        gc_epoch = {"status": "OBSERVED(inventory-call-counter-boundaries)",
+                    "preparationGc0Delta": counters[1] - counters[0], "inventoryCallGc0Delta": delta}
+        if delta:
+            missing.append("inventory-gc-during-call")
     if receipt["endTicks"] < receipt["beginTicks"]:
         raise ValueError("INVALID(heap-clock)")
     frequency = json.loads((source / "native-gc-status.json").read_text(encoding="utf-8-sig"))["clockFrequency"]
@@ -43,6 +55,7 @@ def analyze_role(source):
         aggregate["classVariants"] += 1
     return {"status": "UNCOVERED(" + ",".join(missing) + ")" if missing else "OBSERVED(static-root-subset)",
         "scope": status["scope"], "afterFixedWindow": status["afterFixedWindow"], "receipt": receipt,
+        "gcEpoch": gc_epoch,
         "captureMs": (receipt["endTicks"] - receipt["beginTicks"]) * 1000 / frequency,
         "typeCount": len(classes), "topClasses": sorted(classes, key=lambda row: row["objectBytes"], reverse=True)[:30],
         "topClassNames": sorted(class_names.values(), key=lambda row: row["objectBytes"], reverse=True)[:30],
@@ -56,6 +69,7 @@ def analyze_role(source):
             "Used minus inventoried bytes is unattributed, not fragmentation, garbage or a leak measurement.",
             "Collector free bytes are the runtime heap-minus-used lower-bound counter, not every hole inside size-class blocks.",
             "Snapshot happens after the fixed timing window and intentionally stops the world; it is not a performance sample.",
+            "Managed GC counters bracket preparation and the entire native inventory call, not a precise collection timestamp or a marked-live epoch.",
             "No object contents, player data, object addresses or product/GC-policy change is asserted."]}
 
 
