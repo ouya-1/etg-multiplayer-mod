@@ -745,6 +745,11 @@ namespace EtgMultiplayer
         // 共享实例、把 `_PaletteTex` 冲掉（w51 读数：pal 从 atlas0_palette 变成 null），
         // 所以这里存住引用，由 `DriveGhostAnimation` 每帧重写。
         private readonly Dictionary<int, Texture> shipPalettes = new Dictionary<int, Texture>();
+        // #619：飞船 ghost 的 shader。`PlayerController.Start()` 会把非
+        // `PlayerSpaceshipController` 的玩家 sprite 换成 `Brave/PlayerShader`，
+        // 那个 shader 没有 `_PaletteTex`，索引图就被当普通贴图显示成红球。
+        // ghost 上没有该组件，所以要自己把 shader 拉回 prefab 那一份。
+        private readonly Dictionary<int, Shader> shipShaders = new Dictionary<int, Shader>();
 
         // ----         // ---- enemy sync (v0.6.11): registration via AIActor.OnEnable ----
         private int nextEnemyId;
@@ -5658,12 +5663,25 @@ namespace EtgMultiplayer
                             ? shipMat.GetTexture("_PaletteTex") : null;
                         if (shipPal == null && ship != null) shipPal = ship.PaletteTex;
                         if (shipPal != null) shipPalettes[p.assignedSlot] = shipPal;
+                        // #619：shader 也必须存住并每帧拉回。
+                        // `PlayerController` 的 `Start()` 里有
+                        //   if (... && !(this is PlayerSpaceshipController))
+                        //       sprite.renderer.material.shader = ShaderCache.Acquire(LocalShaderName);
+                        // （`decompiled/PlayerController.cs:1408-1411`）
+                        // ——飞船本该被这条豁免，但 ghost 上没有 `PlayerSpaceshipController`
+                        // 组件，于是被当成普通玩家换成了 `Brave/PlayerShader`。
+                        // 那个 shader **没有 `_PaletteTex` 属性**，索引图就被当普通贴图显示，
+                        // 画出来正是用户看到的那颗红球。
+                        // w56 读数直接拍到这次替换：第一帧 shader=PlayerPalettized、hasPalProp=1，
+                        // 之后 shader=PlayerShader、hasPalProp=0、wrote=0。
+                        if (shipMat.shader != null) shipShaders[p.assignedSlot] = shipMat.shader;
                         LogBoth("SHIP-PAL fromMat="
                             + (shipMat.HasProperty("_PaletteTex") && shipMat.GetTexture("_PaletteTex") != null
                                 ? shipMat.GetTexture("_PaletteTex").name : "-")
                             + " fromPrefab=" + (ship != null && ship.PaletteTex != null ? ship.PaletteTex.name : "-")
                             + " stored=" + (shipPal != null ? shipPal.name : "-")
-                            + " prop=" + (shipMat.HasProperty("_PaletteTex") ? 1 : 0));
+                            + " prop=" + (shipMat.HasProperty("_PaletteTex") ? 1 : 0)
+                            + " shader=" + (shipMat.shader != null ? shipMat.shader.name : "-"));
                         // `PlayerSpaceshipController.Start()` 还会把 sprite 抬到离地 3，
                         // 再按高度重算 z 深度（`decompiled/PlayerSpaceshipController.cs:38-41`）:
                         //   ToggleHandRenderers(false); IsPerpendicular = false;
@@ -5681,6 +5699,17 @@ namespace EtgMultiplayer
 
                 Vector3 pos = p.lastPos;
                 pos.z -= 0.5f;
+                // 用户 2026-11-08：「各个角色的飞机，应该错开生成」。
+                // `lastPos` 在刚进 Past 时各端都还是同一个原点，几架 ghost 会叠在一起。
+                // 按槽位给一个扇区偏移，只在**首帧落位**时用；之后
+                // `DriveGhostAnimation` 每帧按远端真实位置覆盖，不影响正常跟随。
+                if (p.lastPos == Vector3.zero && GhostWantsShip())
+                {
+                    float angle = 90f - 60f * p.assignedSlot;
+                    float rad = angle * Mathf.Deg2Rad;
+                    pos.x += Mathf.Cos(rad) * 2.5f;
+                    pos.y += Mathf.Sin(rad) * 1.5f;
+                }
                 go.transform.position = pos;
                 LogBoth("Ghost spawned as '" + path + "' for slot " + p.assignedSlot);
 
@@ -5817,7 +5846,11 @@ namespace EtgMultiplayer
                         Material sm = shipSpr.renderer != null ? shipSpr.renderer.sharedMaterial : null;
                         Texture shipPal;
                         shipPalettes.TryGetValue(p.assignedSlot, out shipPal);
+                        Shader shipShader;
+                        shipShaders.TryGetValue(p.assignedSlot, out shipShader);
                         bool wrote = false;
+                        if (sm != null && shipShader != null && sm.shader != shipShader)
+                            sm.shader = shipShader;
                         if (sm != null && sm.HasProperty("_PaletteTex") && shipPal != null)
                         {
                             sm.SetTexture("_PaletteTex", shipPal);
@@ -6041,6 +6074,7 @@ namespace EtgMultiplayer
             if (shipPalettes.Count > 0)
                 LogBoth("SHIP-CLEAR slots=" + shipPalettes.Count + " pastScene=" + (pastSceneActive ? 1 : 0));
             shipPalettes.Clear();
+            shipShaders.Clear();
             ghostBodies.Clear();
             ghostCostumes.Clear();
             DisposeAllRemoteGunVisuals("ghosts cleared");
