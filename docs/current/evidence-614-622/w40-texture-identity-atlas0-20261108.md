@@ -32,6 +32,11 @@ pathID `-335172620996167473`），`needMaterialInstance=0`、
 的 `_MainTex` **全部指向同一张** `atlas0`（pathID `-4184673285323632524`），
 容器路径 `assets/sprites/enemies/boss_final_pilot_collection data/atlas0.png`。
 
+光束那个精灵是 `spriteId=62`，def 名 `big_beam_middle_001`，`materialId=1`；
+UV 在 1024×1024 图集上是 x∈[0.0811, 0.1592]、y∈[0.6611, 0.7861]
+的一小块。换一张图集，这块 UV 采到的是完全无关的像素——
+这就是客机画成重复菱形的直接原因。
+
 产品原本把 `material.mainTexture.name`（即 `"atlas0"`）当纹理身份发给客机。
 **303 张纹理共用这个名字**，客机按名 `FindObjectsOfTypeAll<Texture>()` 捞到的
 是任意一张：UV 相同、像素无关，于是同样的 50 单位瓦片阵列采到完全不同的内容，
@@ -66,4 +71,9 @@ pathID `-335172620996167473`），`needMaterialInstance=0`、
 - 上文数值全部由 bundle 直读得出，可复核。
 - 「客机会命中哪一张 `atlas0`」取决于 `FindObjectsOfTypeAll` 的返回顺序，
   未逐次采样；结论只依赖「303 张同名 ⇒ 名字不足以区分」，与顺序无关。
+- 客机侧**是否已加载** `Boss_Final_Pilot_Collection` 未静态确证：
+  `FindObjectsOfTypeAll` 只看已加载对象。客机 Past 场景里 boss 由
+  `PilotPastController.TriggerBoss`（`decompiled/PilotPastController.cs:347-378`）
+  带入，理论上会带进它的 collection；但这一条要靠原生窗口的
+  `PAST-SCENE texture unavailable: Boss_Final_Pilot_Collection` 是否出现来判定。
 - 该修复**尚未**做原生双端验证。
