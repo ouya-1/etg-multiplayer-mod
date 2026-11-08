@@ -47,6 +47,19 @@ hold 之后），`BULLET-OBSERVE agunim=- gunon=-`。`28a7fbf7` 已改客机分�
 
 注：B 端 `fourLines` 不受影响，五个窗口里都是全过。
 
+### B 端 status 的三轮追查（w29 → w30 → w31）
+
+| 窗口 | 客机 observer 状态 | 结论 |
+| --- | --- | --- |
+| w29 | armed 27 秒，但第一次心跳在 457 秒 | 430 秒全花在等一个不会再出现的副本上，600 秒窗跑不完，`BulletWriteVerdict` 从未执行 |
+| w30 | 立刻启动（`e932290a` 之后），跑满 118 次心跳 | verdict 终于打印，但 `BULLET-VERDICT` 在 106983 行、`client fight observed ... roomCleared=1` 在 108100 行——observer 窗口仍先到期，读数全 0 |
+| w31 | 待跑（`28b3fb3b` 加了 240 秒有界等待） | — |
+
+顺带查清一个混淆点：`observerFinalized=1` **不能**证明驱动跑完了。
+共享夹具 `BossFixtureSamplePhase("teardown")` 在
+`tests/RealPlayBossPresentationFixture.cs:2160` 直接设 `= 1`，
+与驱动的 `BossFixtureObserverFinalized++` 是两个来源。
+
 ## 二、#620 进展（2/3 → 仍 2/3，但夹具从无到有）
 
 ### 新建的夹具
