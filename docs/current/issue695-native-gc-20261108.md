@@ -437,3 +437,7 @@ pair-start/receipt与load表两端都不存在、sample/flush均0；A frame表he
 独立raw核准r80采样0/无pair receipt、B空GC头表、A heartbeat/B close及四owned终结；“combat=false”只是runner模式字段，原正常射击/到第二层事实从日志独立读，不写成无战斗。已先登记新r81唯一`build/issue695-secondfloor-newseed-native-20261108-r81-84ae775d`，只改场景seed为892748982，原Product/Probe/native及3120剔120取3000/第二层/60fps/原镜头等合同不变，实际Boss按结果记，不筛能过地图，不与r80当产品性能A/B。启动前第二次即时检查发现他票4172/4212（parent17284）已活，**runner未调用/r81目录不存在**；按同handles等待，不控/读其日志，不重启r80失败。当前进度仍3/4（本轮+0）。
 
 继续等4172/4212同handles125秒后自然终结，再即时空闲尝试r81时在参数入口报`FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: Seed`，锁/游戏/输出目录都尚未建立。只在白名单放行原已有Seed参数，原ValidateRange/默认892748981/real-seed argv/result完全不改；22参数分支/25静态合同通过，独立静态确认无需Probe/native重编且其它模式默认不变。此为工具参数缺口，不当新seed原生失败。等待间他票24560/25860（parent27920）新启动，继续同handles等；r81尚未运行，已登记seed892748982合同不变。当前进度3/4（本轮+0），M4/Goal未完成。
+
+24560/25860三轮180秒同handles仍活，后实际复查已终结；紧接着调用前即时检查发现他票35812/33448（parent25188）新双端，r81仍未调用/目录不存在。等同handles600秒到观察超时仍活，不当终结，不重启；正式151与他票进程/日志未触碰。
+
+**新静态候选，尚未归因**：客机除本地GC长帧外，也可能看到主机采样空档造成复制体外推/停住。当前`TickProjectileSync`原约50ms发样，`SourceSampleClock`按75ms Delay和末样本后120ms外推上限；达上限才HOLD，不能把任意>100ms主机帧直接叫客机HOLD。源码可达不证明r78的具体GC造成空档，主/客长帧统计也不能相加当主观停顿次数。`SourceClockDiagLog`的hold/extrap与Frozen/Advance聚合混0x30/0x77，Frozen还包含自然目标不动，均不能当主机GC因果指标；线性0x77另有250ms keepalive/0.35s续算，不套120ms规则。当前缺逐实体sourceMillis/arrival/displayTime/mode和主机GC的实际因果链，维持UNCOVERED，不改播放时钟/频率/缓存。独立静态核准这条可达和统计限制；下一步先完成r81原生GC，不盲增trace或把此候选替卡顿修复。
