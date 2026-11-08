@@ -396,13 +396,20 @@ public sealed partial class RealPlayProbe
     {
         PilotForceInstantBossFight();
         float untilForCombat = Time.realtimeSinceStartup + 420f;
-        while (PilotBoss == null && Time.realtimeSinceStartup < untilForCombat && BossFixtureProblem == null)
+        // #619：客机不填 `PilotBoss`——`PilotFindBosses` 的客机分支只填 `PilotReplica`
+        // （见 `:444`）。所以这里若只看 `PilotBoss`，客机必然等满 420 秒才进观察窗，
+        // 120 秒的观察预算基本被吃光，w43 全程一条 `PILOT-OBSERVE heartbeat` 都没有。
+        // 两端各自等自己那个句柄。
+        while ((role == "A" ? PilotBoss : PilotReplica) == null
+            && Time.realtimeSinceStartup < untilForCombat && BossFixtureProblem == null)
         {
             PilotForceInstantBossFight();
             PilotFindBosses();
             yield return null;
         }
-        BossFixtureLogBoth("PILOT-OBSERVE boss=" + (PilotBoss == null ? "-" : PilotBoss.name)
+        BossFixtureLogBoth("PILOT-OBSERVE boss="
+            + ((role == "A" ? PilotBoss : PilotReplica) == null ? "-"
+                : (role == "A" ? PilotBoss.name : PilotReplica.name))
             + " instantForced=" + (PilotInstantFightForced ? 1 : 0) + " role=" + role);
 
         float until = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
