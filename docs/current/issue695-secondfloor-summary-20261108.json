@@ -1,0 +1,136 @@
+{
+  "sourceBaseline": "88aa13f7",
+  "originMain": "2a1e923e",
+  "protocol": 155,
+  "productCandidate": "r95",
+  "nativeCandidate": "r122",
+  "productChanged": false,
+  "productAcceptance": false,
+  "goalComplete": false,
+  "contract": {
+    "seed": 892748981, "floor": 2, "room": "MeduziRoom01", "character": "Pilot", "transport": "UDP",
+    "frameRate": 60, "vSyncCount": 0, "camera": "native", "pixels": [960, 540], "warmupFrames": 120,
+    "naturalFirstFloorAndElevator": true, "initialDiagnosticHealth": 100, "normalDamage": true,
+    "fixedWindowFiring": false, "fixedWindowHealing": false, "sameTickPairing": false, "windowPairing": false
+  },
+  "r128": {
+    "directory": "build/issue695-secondfloor-current-20261108-r128-84ae775d", "preregistrationComment": 14990,
+    "probeCandidate": "r125", "recordedFrames": 12120, "retainedFrames": 12000,
+    "observer": "buffer/nativeLateOnly; other heavy arms off", "terminal": "RECORDED", "failure": "",
+    "status": "UNCOVERED(combat-load-or-life)", "clientOver100Reproduction": "OBSERVED(all-four-3000-frame-blocks)",
+    "roles": {
+      "A": {
+        "ownedPid": 10692, "ownedCapturePid": 41292, "recordedFirstFrame": 27333, "retainedFirstFrame": 27453, "lastFrame": 39452,
+        "frameMs": {"mean": 16.637890583333334, "p50": 16.579, "p95": 21.001, "p99": 23.08, "max": 113.458},
+        "over50": 9, "over100": 6, "gcDeltas": [8, 8, 8], "gcPerMinute": 2.40415092283809,
+        "gcIntervalsSeconds": [22.755, 22.113, 27.827, 20.816, 21.388, 24.445, 25.168],
+        "gcCyclesByBlock": [2, 2, 2, 2], "over100ByBlock": [1, 2, 1, 2],
+        "nativeTimeClosedFrames": 12000, "nativeNetUsedClosedFrames": 12000,
+        "wholeFramePositiveNetUsedKiBPerFrame": 74.06133333333334, "capacityMinMaxBytes": [498454528, 498454528],
+        "invalidLoadFrames": 1967, "firstInvalidLoadFrame": 28291, "lastGoneFrame": 38778,
+        "loadStatus": "UNCOVERED(combat-load-or-life)", "projectileStatesMax": 591,
+        "boundaryHealthStartEnd": [78.5, 50], "nonGcOver25": 26, "nonGcMaxMs": 51.26,
+        "maxAbsNativeMinusSourceMs": 0.1048
+      },
+      "B": {
+        "ownedPid": 40508, "ownedCapturePid": 228, "recordedFirstFrame": 26775, "retainedFirstFrame": 26895, "lastFrame": 38894,
+        "frameMs": {"mean": 16.690667, "p50": 16.581, "p95": 20.454, "p99": 25.114, "max": 164.671},
+        "over50": 12, "over100": 8, "gcDeltas": [10, 10, 10], "gcPerMinute": 2.995686152027358,
+        "gcIntervalsSeconds": [20.934, 19.813, 20.007, 20.326, 21.876, 18.611, 20.825, 21.298, 20.058],
+        "gcCyclesByBlock": [2, 3, 2, 3], "over100ByBlock": [2, 2, 2, 2],
+        "nativeTimeClosedFrames": 12000, "nativeNetUsedClosedFrames": 12000,
+        "wholeFramePositiveNetUsedKiBPerFrame": 72.37966666666667, "capacityMinMaxBytes": [464924672, 464990208],
+        "invalidLoadFrames": 0, "loadStatus": "OBSERVED", "initialActorsMinMax": [1, 1], "bossActorsMinMax": [1, 1],
+        "nativeAiMinMax": [0, 0], "projectileStatesMax": 591, "boundaryHealthStartEnd": [77.5, 48],
+        "nonGcOver25": 123, "nonGcMaxMs": 151.865, "maxAbsNativeMinusSourceMs": 0.1158,
+        "largeFrames": [
+          {"frame": 32542, "nativeWallMs": 164.6709, "collectorMs": 150.3133, "collectorTicks": [1024732798623, 1024734301756], "gc0BeforeAfter": [101, 102], "netUsedBytes": -88285184},
+          {"frame": 32543, "frameTableWallMs": 11.748, "gc0": 102},
+          {"frame": 32544, "nativeWallMs": 151.865, "collectorMs": 0, "gc0BeforeAfter": [102, 102], "netUsedBytes": 16384},
+          {"frame": 34939, "nativeWallMs": 56.7442, "collectorMs": 0, "netUsedBytes": 167936}
+        ],
+        "retainedProductLogLines": 17711, "meduziLogLines": 15699,
+        "meduziLogCategoryCounts": {"animationFrame": 6583, "otherMeduzi": 5310, "animationClientUnity": 1200, "unityPose": 2517, "body": 89},
+        "logPauseCausality": "UNCOVERED(count-and-time-proximity-only)"
+      }
+    },
+    "independentRawScope": "four-block frame/GC counts, 32542..32544 real frame gap and native GC ticks/net, A gone1967, terminal",
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [],
+    "cleanup": "BLOCKED(cleanup-policy-before-CreateProcess); no retry"
+  },
+  "r129": {
+    "directory": "build/issue695-secondfloor-phases-20261108-r129-84ae775d", "preregistrationComment": 14991,
+    "probeCandidate": "r125", "recordedFrames": 3120, "retainedFrames": 3000,
+    "observer": "buffer/native full Update/Late/camera and updatePhases; lateOnly and other heavy arms off",
+    "terminal": "RECORDED", "failure": "", "status": "UNCOVERED(combat-load-or-life)",
+    "nonGc151MsReproduction": "NOT_OBSERVED(this-window-not-an-improvement)",
+    "roles": {
+      "A": {
+        "ownedPid": 29720, "ownedCapturePid": 33372, "recordedFirstFrame": 27836, "retainedFirstFrame": 27956, "lastFrame": 30955,
+        "frameMs": {"mean": 16.632243, "p50": 16.58, "p95": 21.251, "p99": 23.644, "max": 108.255},
+        "over50": 2, "over100": 2, "gcDeltas": [2, 2, 2], "gcPerMinute": 2.404967267493627, "gcIntervalsSeconds": [28.574],
+        "nativeTimeClosedFrames": 3000, "nativeNetUsedClosedFrames": 3000, "updatePhaseClosedFrames": 3000,
+        "wholeFramePositiveNetUsedKiBPerFrame": 70.03066666666666, "capacityMinMaxBytes": [498421760, 498421760],
+        "invalidLoadFrames": 443, "firstInvalidLoadFrame": 29111, "lastGoneFrame": 30877,
+        "loadStatus": "UNCOVERED(combat-load-or-life)", "projectileStatesMax": 591, "boundaryHealthStartEnd": [78.5, 70],
+        "nonGcOver25": 8, "nonGcMaxMs": 29.393, "maxAbsNativeMinusSourceMs": 0.0015,
+        "longFrames": [
+          {"frame": 29157, "nativeWallMs": 108.255, "collectorMs": 95.6355, "dominantCategory": "betweenBoundaryResidual", "dominantBoundary": "probeLateEnd->beforeRender", "dominantWallMs": 99.0996},
+          {"frame": 30876, "nativeWallMs": 101.4477, "collectorMs": 86.178, "dominantCategory": "productUpdate", "updatePhase": "tail", "dominantWallMs": 87.1386}
+        ]
+      },
+      "B": {
+        "ownedPid": 33648, "ownedCapturePid": 13940, "recordedFirstFrame": 27217, "retainedFirstFrame": 27337, "lastFrame": 30336,
+        "frameMs": {"mean": 16.634311, "p50": 16.587, "p95": 20.939, "p99": 22.846, "max": 109.634},
+        "over50": 2, "over100": 2, "gcDeltas": [2, 2, 2], "gcPerMinute": 2.404668278716203, "gcIntervalsSeconds": [11.727],
+        "nativeTimeClosedFrames": 3000, "nativeNetUsedClosedFrames": 3000, "updatePhaseClosedFrames": 3000,
+        "wholeFramePositiveNetUsedKiBPerFrame": 66.46266666666666, "capacityMinMaxBytes": [464941056, 481718272],
+        "invalidLoadFrames": 0, "loadStatus": "OBSERVED", "initialActorsMinMax": [1, 1], "bossActorsMinMax": [1, 1],
+        "nativeAiMinMax": [0, 0], "projectileStatesMax": 588, "boundaryHealthStartEnd": [67.5, 60.5],
+        "nonGcOver25": 4, "nonGcMaxMs": 28.0905, "maxAbsNativeMinusSourceMs": 0.0011,
+        "longFrames": [
+          {"frame": 28460, "nativeWallMs": 109.6343, "collectorMs": 92.0482, "dominantCategory": "productUpdate", "updatePhase": "net", "dominantWallMs": 93.0828, "activeScopes": ["PumpReceive", "UdpTransport.Receive"]},
+          {"frame": 29162, "nativeWallMs": 107.1664, "collectorMs": 90.3639, "dominantCategory": "productUpdate", "updatePhase": "tail", "dominantWallMs": 91.1714, "dominantNetUsedBytes": -33558528}
+        ]
+      }
+    },
+    "independentRawScope": "frame/GC/dominant phase, complete client load, A gone443 retained UNCOVERED, terminal",
+    "sourceEvidence": "own frozen r129 inputs for r125 managed/runner; unchanged r122 native from r128 source-evidence; product logs copied after terminal",
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [],
+    "cleanup": "BLOCKED(cleanup-policy-before-CreateProcess); no retry"
+  },
+  "r130": {
+    "directory": "build/issue695-meduzi-net-secondfloor-20261108-r130-84ae775d",
+    "scopePreregistrationComment": 14992, "runPreregistrationComment": 14993, "probeCandidate": "r130",
+    "requestedRecordedFrames": 3120, "requestedRetainedFrames": 3000,
+    "observer": "buffer/native full phases and default-off Meduzi six inclusive buckets; no animator enumeration",
+    "groups": ["Meduzi.Apply", "Meduzi.TracePose", "Meduzi.LogBodyFrame", "Meduzi.Tick", "LogBoth.Meduzi", "LogBoth.Other"],
+    "launchEmptyScan": "2026-11-08T21:22:20.3903550+08:00", "mutexWaitMs": 1793,
+    "ownedPids": [27568, 32612], "ownedCapturePids": [10408, 10496],
+    "terminal": "FAIL", "runnerExit": 1,
+    "failure": "PROBE_FAILED B: System.TimeoutException: pair natural combat room walk Gungeon_Brent_Hub_02; CAPTURE_PROFILE_RECEIPT_INVALID role=A",
+    "status": "UNCOVERED(no-fixed-window-after-navigation-failure)",
+    "pairFixedWindowPresent": [false, false], "componentTablePresent": [false, false],
+    "clientNativeClose": {"status": "RECORDED", "events": 0, "marks": 0, "hasFixedWindow": false},
+    "hostNativeClosePresent": false, "hostCaptureReceipt": "start/open-only", "restarted": false,
+    "meduziRuntimeHookAcceptance": false, "newPerformanceResult": false,
+    "ownedProcessesDisposed": true, "ownedFinalizationFailures": [],
+    "sourceEvidence": "own frozen r130 inputs, same r122 native source, copied product logs and failed navigation raw retained",
+    "independentRawScope": "failure/missing pair and component tables/four-owned finalization; client native zero content separately read locally",
+    "cleanup": "BLOCKED(cleanup-policy-before-CreateProcess); preflight separately confirmed; no retry"
+  },
+  "validation": {"componentSyntheticTests": 11, "nativeAbiTests": 16, "oldR126R127GroupMetricsAndClassificationUnchanged": true,
+    "probePrivateBuildSources": 143, "probePrivateBuildReferences": 19, "probePrivateBuildErrors": 0,
+    "probePrivateBuildExistingWarnings": 160, "compileScratch": "DELETED",
+    "independentStaticScope": "exact four-argument body log/Harmony/finalizer/six groups/default-off and log/visual boundaries, not runtime acceptance",
+    "reviewerNewPycCleanup": "BLOCKED(before-CreateProcess); no retry"},
+  "limits": [
+    "Current second-floor reproduction does not reproduce protocol151 density/heap or establish a client-exclusive cause; host has long frames too.",
+    "Host IsGone frames remain in the denominator and preserve UNCOVERED(combat-load-or-life); physical boss presence is not full valid attack lifecycle.",
+    "GC execution location is not the source of cumulative allocations; GetTotalMemory(false) net used is not allocated bytes or exact marked-live objects.",
+    "32542 and 32544 are two frames apart with 32543 present; the nonGC151.865ms pause has no proven log or animation cause.",
+    "r129 absence of a nonGC large pause is not product improvement; observers and heap phases differ, and this is not a causal product A/B.",
+    "QPC wall is not CPU or an independent stop-world envelope; projectile-state peaks are not pixel density acceptance.",
+    "No visible content, sync frequency, save, thread, cache, logging or GC strategy changes; full goal remains active."
+  ]
+}

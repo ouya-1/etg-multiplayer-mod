@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `91033e46`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+本轮自有起点 `88aa13f7`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
 
 ## 跑前口径与量具
 
@@ -940,3 +940,40 @@ r127 Boss即时无EtG/mutex1ms首起owned2700/31916、同runnerterminal RECORDED
 实际managed/runner/native/parser源与productlogs另保、原frame/native/组件/load/所见Boss图本地。两run分别只读核绝对路径/祖先/树无reparse、marker、four-owned终结/noConsumer；各唯一新inputs/BepInEx/save/helpers清理CreateProcess前拒绝、内部检查删除未执行，BLOCKED且不重试/換工具/移走，旧拒绝目标不碰。未用same-tick/WINDOW、N/T不适用，有限4/4与3/3本轮+0、PRopen/正式151未动，完整Goalactive；下一步转实测尚未归属的client主路径/engine环节，不重复已否的动画主净源或静态堆census。
 
 票面4/4、3/3（本轮+0）回读，评论14985/14986≤300字；仅本轮r125离线目录八份已用API正文/评论请求响应的清理命令CreateProcess前拒绝，内部检查删除未执行、不含凭据、BLOCKED且不重试/换工具/移走，旧拒绝输入不碰。9component/16ABI最终通过、轻量summary四端frame/GC/group/分类/collector与现有输出逐项一致，不将统计或私编代完整性能修复。
+
+### r128第二层负载与r129阶段窗：现象已有，非GC来源未闭合
+
+评论14990/14991分别跑前登记独占r128/r129。保r95Product155/r125Probe/r122native，同seed892748981/Pilot/UDP/native960×540/60fps/vSync0；自然清首层、正常电梯到第二层MeduziRoom01，不传送/强门/强杀。初100一次正常伤害，目标窗移动翻滚不开火回血，非正常难度验收。r128每端12120剔120保12000四块，仅buffer/nativeLateOnly；r129每端3120剔120保3000，唯一诊断变量改为既有完整Update/Late/camera与updatePhases，非产品AB。各端独立连续窗、不用same-tick/WINDOW，N/T不适用。
+
+两runner均已真实terminal exit0/RECORDED/failure空，四GAME/CAPTURE disposed/failures空。r128 owned10692/40508、captures41292/228；r129 owned29720/33648、captures33372/13940。开始前只观察他票同live handle自然结束，再瞬时empty和现役mutex首起；不读取其日志、不控制他人、不用观察超时重启。
+
+|窗/端|mean / p50 / p95 / p99 / max ms|>50 / >100|GC周期 / 每分钟|保留帧|
+|---|---|---|---|---|
+|r128 A|16.637891 / 16.579 / 21.001 / 23.080 / 113.458|9 / 6|8 / 2.404151|27453..39452|
+|r128 B|16.690667 / 16.581 / 20.454 / 25.114 / 164.671|12 / 8|10 / 2.995686|26895..38894|
+|r129 A|16.632243 / 16.580 / 21.251 / 23.644 / 108.255|2 / 2|2 / 2.404967|27956..30955|
+|r129 B|16.634311 / 16.587 / 20.939 / 22.846 / 109.634|2 / 2|2 / 2.404668|27337..30336|
+
+r128四块GC A[2,2,2,2]/B[2,3,2,3]，>100 A[1,2,1,2]/B[2,2,2,2]。完整GC间隔A22.755/22.113/27.827/20.816/21.388/24.445/25.168秒，B20.934/19.813/20.007/20.326/21.876/18.611/20.825/21.298/20.058秒。**OBSERVED(当前第二层客机四块均复现>100)**，不是正式151的167次/557MiB密度重现或客机独有因果；主机也有长帧。r128主机IsGone1967帧、r129443帧仍按旧parser保UNCOVERED(combat-load-or-life)，不因为Boss实体物理存在或无死/loading而洗绿。两客机各完整窗Boss1/actor1、nativeAI0、无gone/death/loading；弹丸状态峰r128591/591、r129591/588，非像素密度证据。
+
+r128 B32542 wall164.6709ms，collector150.3133ms同端QPC全重叠、gc0 101→102、netused−88285184B；32543真实存在且delta11.748ms。**32544 wall151.865ms，无nativeGC overlap、gc0仍102、netused+16384B**；两长帧相差2帧，不叫相邻连续帧。另B34939非GC56.7442ms/A35485非GC51.260ms。nonGC>25 A26/B123、max51.260/151.865ms仍未归因。日志密度只是线索：保留窗B Meduzi15699行，其中动画帧/回放/挂点高频诊断，不把数量或时间戳邻近当写盘原因，不恢复已否的“每0.5s保存造成80ms”假设。
+
+r129四个>100都含完整collector：A29157 95.6355ms落Late→beforeRender residual99.0996ms；A30876 86.178ms落Update tail87.1386ms；B28460 92.0482ms落Update net93.0828ms、活动PumpReceive/UdpReceive；B29162 90.3639ms落Update tail91.1714ms。**不同执行点不能当累计申请来源**。nonGC>25 A8/B4、max29.393/28.0905ms，非GC151ms本窗未复现，不声称量具改善。native time/net与28 Update段均各3000闭合；r128 time/net各12000闭合。native/source最大偏差r1280.1048/0.1158ms、r1290.0015/0.0011ms保留。
+
+wholeframe正净used r12874.0613/72.3797KiB/f、r12970.0307/66.4627，不是actualallocated；r129 B阶段net34.7693/session7.8613/combat6.4200KiB/f，不能加子段正部当父申请。r128容量A498454528B/B464924672→464990208B，r129A498421760B/B464941056→481718272B，未控制堆相位，不能作堆策略AB。边界血r12878.5→50/77.5→48，r12978.5→70/67.5→60.5。r129唯一完整GC间隔A28.574/B11.727秒（native START差28.5923068/11.7315326秒另口径），不从60fps推定恒25秒；需要同场景单变量帧率对照才能验线性关系。
+
+独立raw窄核r129帧/collector/主要阶段/主机443gone分类/终结一致；r128四块帧/GC、32542..32544真实跨度/GC ticks/net、主机1967gone与终结另核一致，不称全图或像素验收。轻量结果见`issue695-secondfloor-summary-20261108.json`。r129实际r125 managed/runner源取本run冻结inputs，native取同r122冻结r128source-evidence，产品日志窗后另保，不用后改r130源码冒充r129输入。r128只读清理前置已完成、唯一运行复制删除CreateProcess前拒绝；r129同样核绝对路径/祖先/树无reparse、marker、四owned终结/noConsumer后唯一inputs/BepInEx/save/helpers删除拒绝。都未执行、不重试/换工具/搬移，BLOCKED(cleanup-policy)。必要源/raw/日志/图保，正式资源/存档配置/local/.codegraph不碰。
+
+### r130 Meduzi窄量具：原生导航失败，没有固定窗
+
+停止重复已否动画主净源/静态全堆census。实际mscorlib无GetAllocatedBytes接口；公开Unity2017.4 boehm实现未注册累计allocated计数，“gc_total_bytes”是回收末used快照，GC-section计数只有Maps size，不接另一条伪累计计数路径或重复沉默alloc callback。
+
+评论14992/14993登记仅tests默认关ETGM_NATIVE_MEDUZI_NET，复用现有6bucket，不枚举/patch全体Animator。组为Apply（真实SampleAnimation/Play与诊断混合）、TracePose（纯诊断getter/cache/log）、准确4参LogBodyFrame（纯诊断读/格式/IO）、Tick（真实生命周期/重放混合）、LogBoth.Meduzi/Other。LogBoth caller字符串构造在span外，内部ProfileLog/LogInfo/DateTime.ToString/WriteLine在span内；StartsWith在QPC前，ENV只在Begin。逐调用used/QPC/GC0、负差另计、600帧聚合/按calls算节流均沿用；inclusive nested不相加/减成exclusive，观察器开销未知。
+
+11component合成和16ABI最终执行通过，首ABI文件名未匹配显示0不计通过；旧r126/r127四组表和classification逐项复算不变。指定builder PlanOnly→Probe143源19refs0错160既有警告/scratch DELETED；独立四参/Harmony/finalizer/默认关/六组及纯诊断边界静态无阻断，不代实机。审查者额外py_compile产生两条新pyc已明确归属，唯一删除在CreateProcess前拒绝、检查删除未执行、不重试，BLOCKED保留。
+
+本次他票31504/35652同handle自然结束，21:22:20瞬时empty、现役mutex1793ms才首次启动已登记r130：owned A27568/B32612、captures10408/10496。同第二层合同、3120剔1203000，r95/r122不变，仅r130Probe窄组和完整phase开启，其他重臂关。**同runner真实terminal exit1/FAIL**：客机自然进房`Gungeon_Brent_Hub_02`超时，附加A `CAPTURE_PROFILE_RECEIPT_INVALID`（仅start/open收据）。四GAME/CAPTURE disposed/failures空，未另起或重启。两端pair固定窗及component表都不存在；B Close导出native空表0events/marks，A无native close表，不能把前置导航期零记录叫zeroGC/零调用、量具ABI失败或性能改善。没有新Meduzi归因链，保持UNCOVERED(no-fixed-window-after-navigation-failure)，不为过窗改导航/强门传送或产品日志。
+
+r130实际managed/runner源取本run冻结inputs、同r122native源与产品日志另保。独立只读核失败/缺pair和component表/四owned终结一致，B空native内容另由本地回读确认，非独立ABI执行。只读核绝对路径/祖先/树无reparse、markers、四owned终结/noConsumer后唯一inputs/BepInEx/save/helpers删除CreateProcess前拒绝、内部检查删除未执行，BLOCKED且不重试/换工具/搬移；不是因为失败自动保留整套产物。旧拒绝输入不碰，活跃候选/bundle保继续输入。
+
+有限#6954/4、#713原3/3本轮+0、PR698open/正式151未动，完整Goal仍active。下一步另登记可自然到达的当前代表负载窗，旧r130失败保留，再按同端实际span定位日志/重放/其它非GC区间；没有完整证据不静默日志、不改动画、缓存、保存、线程、同步频率或GC策略。

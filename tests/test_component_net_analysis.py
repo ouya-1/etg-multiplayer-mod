@@ -77,6 +77,24 @@ class ComponentNetTests(unittest.TestCase):
         result = ANALYSIS.analyze_role(self.source, "B")
         self.assertTrue(result["classificationCoverage"].startswith("UNCOVERED"))
 
+    def test_meduzi_mode_has_separate_method_labels_not_animator_classification(self):
+        self.status.update(mode="meduzi", groups=ANALYSIS.MEDUZI_GROUPS)
+        self.write_json("component-net-status.json", self.status)
+        result = ANALYSIS.analyze_role(self.source, "B")
+        self.assertEqual([group["name"] for group in result["groups"]], ANALYSIS.MEDUZI_GROUPS)
+        self.assertEqual(result["mode"], "meduzi")
+        self.assertEqual(result["classificationCoverage"], "NOT_APPLICABLE(meduzi-method-groups)")
+        self.assertEqual(result["groups"][1]["positiveNetUsedBytes"], 8192)
+        self.assertNotIn("totalPositiveNetUsedBytes", result)
+
+    def test_meduzi_arm_is_default_off_and_selects_the_four_argument_body_log(self):
+        text = (ROOT / "tests/RealPlayNativeGc.cs").read_text(encoding="utf-8-sig")
+        arm = text.split("public static class RealPlayComponentNet", 1)[1]
+        self.assertLess(arm.index('"ETGM_NATIVE_MEDUZI_NET"'), arm.index("new FrameBucket["))
+        self.assertIn('GetNestedType("MeduziAnimationSample", BindingFlags.NonPublic), typeof(bool)', arm)
+        self.assertIn('msg.StartsWith("meduzi", StringComparison.Ordinal)', arm)
+        self.assertIn('"TryApplyMeduziAnimation", "TraceMeduziUnityPose", "LogMeduziBodyFrame", "TickMeduziAnimations", "LogBoth"', arm)
+
     def test_missing_frame_bucket_is_not_zero(self):
         self.rows.pop()
         self.write_rows()

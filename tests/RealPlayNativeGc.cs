@@ -558,17 +558,38 @@ public static class RealPlayComponentNet
     private static System.Collections.Generic.Dictionary<int, int> animatorGroups;
     private static int firstFrame, frameCount;
     private static int[] classified;
-    private static string directory;
+    private static string directory, mode;
+    private static string[] names;
     private static Harmony hooks;
 
     public static void Begin(int first, int frames, string output, Type pluginType)
     {
-        if (Environment.GetEnvironmentVariable("ETGM_NATIVE_COMPONENT_NET") != "1") return;
+        bool meduzi = Environment.GetEnvironmentVariable("ETGM_NATIVE_MEDUZI_NET") == "1";
+        if (!meduzi && Environment.GetEnvironmentVariable("ETGM_NATIVE_COMPONENT_NET") != "1") return;
         firstFrame = first;
         frameCount = frames;
         directory = output;
         buckets = new FrameBucket[frames * 6];
         classified = new int[4];
+        mode = meduzi ? "meduzi" : "components";
+        names = meduzi ? new string[] { "Meduzi.Apply", "Meduzi.TracePose", "Meduzi.LogBodyFrame", "Meduzi.Tick",
+            "LogBoth.Meduzi", "LogBoth.Other" } : new string[] { "Animator.Other", "Animator.Quarantine", "Animator.Replica",
+            "Animator.Unclassified", "NativeEnemyQuarantine.Suppress", "TickEnemyGhosts" };
+        hooks = new Harmony("com.local.etg.realplay.componentnet");
+        if (meduzi)
+        {
+            string[] methods = { "TryApplyMeduziAnimation", "TraceMeduziUnityPose", "LogMeduziBodyFrame", "TickMeduziAnimations", "LogBoth" };
+            string[] prefixes = { "ApplyBegin", "TraceBegin", "BodyLogBegin", "MeduziTickBegin", "LogBegin" };
+            for (int index = 0; index < methods.Length; index++)
+            {
+                MethodInfo target = index == 2 ? AccessTools.Method(pluginType, methods[index], new Type[] {
+                    typeof(int), typeof(AIActor), pluginType.GetNestedType("MeduziAnimationSample", BindingFlags.NonPublic), typeof(bool) })
+                    : AccessTools.Method(pluginType, methods[index]);
+                hooks.Patch(target, prefix: new HarmonyMethod(typeof(RealPlayComponentNet), prefixes[index]),
+                    finalizer: new HarmonyMethod(typeof(RealPlayComponentNet), "SpanEnd"));
+            }
+            return;
+        }
         animatorGroups = new System.Collections.Generic.Dictionary<int, int>();
         Type replica = pluginType.Assembly.GetType("EtgMultiplayer.NetworkEnemyReplica");
         Type quarantine = pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine");
@@ -583,7 +604,6 @@ public static class RealPlayComponentNet
             animatorGroups[animator.GetInstanceID()] = group;
             classified[group]++;
         }
-        hooks = new Harmony("com.local.etg.realplay.componentnet");
         hooks.Patch(AccessTools.Method(typeof(tk2dSpriteAnimator), "LateUpdate"),
             prefix: new HarmonyMethod(typeof(RealPlayComponentNet), "AnimatorBegin"),
             finalizer: new HarmonyMethod(typeof(RealPlayComponentNet), "SpanEnd"));
@@ -616,6 +636,14 @@ public static class RealPlayComponentNet
 
     private static void SuppressBegin(out ComponentSpan __state) { SpanBegin(4, out __state); }
     private static void GhostsBegin(out ComponentSpan __state) { SpanBegin(5, out __state); }
+    private static void ApplyBegin(out ComponentSpan __state) { SpanBegin(0, out __state); }
+    private static void TraceBegin(out ComponentSpan __state) { SpanBegin(1, out __state); }
+    private static void BodyLogBegin(out ComponentSpan __state) { SpanBegin(2, out __state); }
+    private static void MeduziTickBegin(out ComponentSpan __state) { SpanBegin(3, out __state); }
+    private static void LogBegin(string msg, out ComponentSpan __state)
+    {
+        SpanBegin(msg.StartsWith("meduzi", StringComparison.Ordinal) ? 4 : 5, out __state);
+    }
 
     private static Exception SpanEnd(ComponentSpan __state, Exception __exception)
     {
@@ -639,8 +667,6 @@ public static class RealPlayComponentNet
     {
         if (buckets == null) return;
         hooks.UnpatchSelf();
-        string[] names = { "Animator.Other", "Animator.Quarantine", "Animator.Replica", "Animator.Unclassified",
-            "NativeEnemyQuarantine.Suppress", "TickEnemyGhosts" };
         using (StreamWriter writer = new StreamWriter(Path.Combine(directory, "component-net.tsv")))
         {
             writer.WriteLine("frame\tgroup\tcalls\tsignedBytes\tpositiveBytes\tnegativeCalls\tticks\tmaxTicks\tgcCalls\tfaults");
@@ -655,10 +681,11 @@ public static class RealPlayComponentNet
         }
         File.WriteAllText(Path.Combine(directory, "component-net-status.json"), "{\"status\":\"RECORDED\",\"firstFrame\":"
             + firstFrame + ",\"frames\":" + frameCount + ",\"clockFrequency\":" + System.Diagnostics.Stopwatch.Frequency
+            + ",\"mode\":\"" + mode + "\""
             + ",\"classifiedOther\":" + classified[0] + ",\"classifiedQuarantine\":" + classified[1]
             + ",\"classifiedReplica\":" + classified[2]
-            + ",\"groups\":[\"Animator.Other\",\"Animator.Quarantine\",\"Animator.Replica\",\"Animator.Unclassified\",\"NativeEnemyQuarantine.Suppress\",\"TickEnemyGhosts\"]"
-            + ",\"scope\":\"inclusive-QPC-and-net-used-by-initial-animator-ancestor-not-actualallocated-or-full-engine\"}");
+            + ",\"groups\":[\"" + string.Join("\",\"", names) + "\"]"
+            + ",\"scope\":\"inclusive-QPC-and-net-used-not-actualallocated-or-full-engine\"}");
         buckets = null;
         animatorGroups = null;
         hooks = null;

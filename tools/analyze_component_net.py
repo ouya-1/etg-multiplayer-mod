@@ -8,6 +8,7 @@ from pathlib import Path
 
 GROUPS = ["Animator.Other", "Animator.Quarantine", "Animator.Replica", "Animator.Unclassified",
           "NativeEnemyQuarantine.Suppress", "TickEnemyGhosts"]
+MEDUZI_GROUPS = ["Meduzi.Apply", "Meduzi.TracePose", "Meduzi.LogBodyFrame", "Meduzi.Tick", "LogBoth.Meduzi", "LogBoth.Other"]
 
 
 def summarize(rows, frames, frequency):
@@ -30,10 +31,14 @@ def analyze_role(source, role):
     status = json.loads((source / "component-net-status.json").read_text(encoding="utf-8-sig"))
     if status["status"] != "RECORDED":
         return {"status": status["status"]}
+    mode = status.get("mode", "components")
+    names = MEDUZI_GROUPS if mode == "meduzi" else GROUPS
+    if mode not in ("components", "meduzi"):
+        raise ValueError("INVALID(component-mode)")
     receipt = json.loads((source / "frame-timing-pair.json").read_text(encoding="utf-8-sig"))
     if receipt["status"] != "RECORDED" or receipt["role"] != role or receipt["frames"] != status["frames"] \
             or receipt["firstFrame"] != status["firstFrame"] \
-            or receipt["lastFrame"] != status["firstFrame"] + status["frames"] - 1 or status["groups"] != GROUPS:
+            or receipt["lastFrame"] != status["firstFrame"] + status["frames"] - 1 or status["groups"] != names:
         raise ValueError("UNCOVERED(component-window-contract)")
     frames = status["frames"] - 120
     frequency = status["clockFrequency"]
@@ -42,7 +47,7 @@ def analyze_role(source, role):
     with (source / "component-net.tsv").open(encoding="utf-8-sig", newline="") as stream:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream, delimiter="\t")]
     expected = [(frame, group) for frame in range(status["firstFrame"], status["firstFrame"] + status["frames"])
-                for group in range(len(GROUPS))]
+                for group in range(len(names))]
     if [(row["frame"], row["group"]) for row in rows] != expected:
         raise ValueError("UNCOVERED(component-frame-buckets)")
     if any(row["calls"] < 0 or row["positiveBytes"] < 0 or row["positiveBytes"] < row["signedBytes"]
@@ -52,7 +57,7 @@ def analyze_role(source, role):
     first = status["firstFrame"] + 120
     selected = [row for row in rows if row["frame"] >= first]
     groups = []
-    for index, name in enumerate(GROUPS):
+    for index, name in enumerate(names):
         group_rows = [row for row in selected if row["group"] == index]
         windows = []
         for offset in range(0, frames, 600):
@@ -63,11 +68,12 @@ def analyze_role(source, role):
         groups.append({"name": name, **summarize(group_rows, frames, frequency), "windows600Frames": windows})
     faults = sum(row["faults"] for row in selected)
     return {"status": "UNCOVERED(component-faults)" if faults else "OBSERVED(component-net-used-and-wall)",
-        "productAcceptance": False, "role": role, "firstFrame": first, "lastFrame": receipt["lastFrame"],
+        "productAcceptance": False, "role": role, "mode": mode, "firstFrame": first, "lastFrame": receipt["lastFrame"],
         "retainedFrames": frames, "classifiedAtBegin": {"other": status["classifiedOther"],
             "quarantine": status["classifiedQuarantine"], "replica": status["classifiedReplica"]},
         "groups": groups,
-        "classificationCoverage": "UNCOVERED(new-or-initially-unobserved-animators)" if groups[3]["calls"]
+        "classificationCoverage": "NOT_APPLICABLE(meduzi-method-groups)" if mode == "meduzi"
+            else "UNCOVERED(new-or-initially-unobserved-animators)" if groups[3]["calls"]
             else "OBSERVED(initial-animator-classification-for-recorded-calls)",
         "limits": ["Used deltas are quantized global net endpoints, not actual allocated bytes or exact ownership; other threads and collection can contribute.",
             "Positive call deltas are clipped individually; signed totals and negative calls remain separate, and 600-frame windows aggregate the page-granular signal.",
@@ -75,6 +81,7 @@ def analyze_role(source, role):
             "Animator groups use initial ancestor markers; newly observed IDs remain unclassified rather than being assigned retrospectively.",
             "Calls include disabled-state early returns and throttled entries; use calls for per-call costs, not frames.",
             "Groups can overlap through nested work; their positive or wall totals are not an exclusive full-engine ledger.",
+            "Meduzi.Apply includes real animation replay plus diagnostics; TracePose and LogBodyFrame are diagnostic work, while LogBoth excludes caller string construction.",
             "No component is disabled and no visible content, sync frequency, GC strategy or product fix is asserted."]}
 
 
