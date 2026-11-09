@@ -1,6 +1,68 @@
 # #695 原生 GC 与堆内容补证
 
-本轮自有起点 `f75dcbfd`，fetch 的 main `2a1e923e`，产品仍协议155/r95挑战读取与最终布局hash候选；只在 `fix/695-client-stutter` 加 tests/tools，正式151不动，PR698保持开放。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部分配改善替代卡顿修复。
+当前补证为 **r175第五层窗后对象图**，实跑候选 `a97a7e56` / main `2a1e923e`，协议155，产品源码本轮不变；正式151不动，PR698保持开放。以下旧记录原样保留，不作本轮成因依据。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部改善替代整个卡顿Goal。
+
+## r175 第五层同法普查：已执行，完整组成仍缺证
+
+先完成用户要求的第五层对象图，不继续按首层哈希或上次五层帧表推因果。2026-11-09 自有双端沿 Mainline / seed892748981、强枪338、既有诊断初血和真实倒地救援跑完5层/5Boss/4换层/宝箱结算。两端 `combat-result.passed=true`、路线5/5；外层仍因 coverage 的 `$script:checkFiles` 未初始化为 **FAIL**，没有改收据或重跑成绿。不是正常难度或真实异地151对局。
+
+### 固定窗与独立GC
+
+采样点是第五层 `tt_forge / DraGunRoom01` 自然Boss清完及既有奖励处理后、ending前。复用r123实际量具合同：各端连续3120、剔120取3000、60fps/vSync0、960×540、Performance、native跟随相机、unity截图、TeammateCapture off、帧表缓冲、native GC LateOnly。未开启heapInventory、threadCPU、method/packet等重臂；本轮未更改snapshot格式和遍历算法。
+
+| 端 | 完整3120 / 保留3000 frame | mean / p50 / p95 / p99 / max ms | >50 / >100 | gc0/1/2增量 |
+|---|---|---|---|---|
+| A 主机 | 75926–79045 / 76046–79045 | 16.599 / 16.582 / 21.456 / 23.097 / 121.628 | 1 / 1 | 1 / 1 / 1 |
+| B 客机 | 75399–78518 / 75519–78518 | 16.601 / 16.589 / 18.306 / 22.730 / 128.071 | 1 / 1 | 1 / 1 / 1 |
+
+两端loading=0、实际role正确、start/end/after均同层同房，边界位置与血量不变；缓冲3120全部刷出，原表83436/82809行，`probe-close`、dropped=0。原生相机size分别8.4375/11.25，**不是相同相机的因果A/B**，也未做same-tick或WINDOW配对，N/T不适用。
+
+- A frame77055：collector **105.4823ms**，mark96.9926ms（91.95%）、reclaim5.7679ms；native used近邻锚615772160→478855168B，净差−136916992B。
+- B frame77184：collector **110.6441ms**，mark101.1498ms（91.42%）、reclaim6.9178ms；native used近邻锚615415808→478281728B，净差−137134080B。
+- 两个collector都完整落在各自唯一>100ms帧内，和Late锚同线程；事件0..5齐全、phase ticks闭合。没有PRE_STOP_WORLD/POST_START_WORLD，**collector envelope不是独立完整STW**；没有threadCPU。A回调时在PumpReceive，B未命中四个活动方法位，这不等于累计分配出处。
+- 两端其余2999帧非GC最大28.2429/24.6453ms。LateOnly只闭合相邻QPC/净used，全部未分段区间仍是residual；不称完整引擎账。每端仅1次GC，**没有完整GC间隔**，不能由约49.8秒窗推“每50秒一次”、频率减半或稳定客机独有。
+
+### 第五层堆里可读到什么
+
+普通typed静态根先遍历，随后强handle根使用同一seen集合去重；后者只代表**新增可达部分**，不是handle独立总量。单位MiB，类大小是shallow，不是retained/allocator大小。
+
+| 项 | A 主机 | B 客机 |
+|---|---:|---:|
+| 已解码去重可达对象 | 2,947,649 | 2,944,662 |
+| 可达对象浅大小 | 315.258 | 316.706 |
+| 普通静态根可达浅大小 | 257.800 | 259.303 |
+| 强handle新增可达浅大小 | 57.458 | 57.402 |
+| snapshot前/后used | 531.254 / 531.254 | 489.055 / 489.055 |
+| snapshot前/后capacity | 587.449 / 587.449 | 587.449 / 587.449 |
+| used−可达浅大小（**未归属，不是碎片**） | 215.996 | 172.349 |
+| 未能从静态存储读取的引用位置 | 1250 | 1259 |
+
+| 大类浅大小 MiB | A 主机 | B 客机 |
+|---|---:|---:|
+| `Dungeonator.CellData`（各122599个） | 42.091 | 42.091 |
+| `System.String` | 22.090 | 21.438 |
+| `PrototypeDungeonRoomCellData` | 14.328 | 14.153 |
+| `System.Int32[]` | 14.320 | 14.322 |
+| `UnityEngine.Vector3[]` | 13.795 | 14.934 |
+| `System.Boolean[]` | 12.890 | 12.590 |
+| `List<System.Int32>` | 10.690 | 10.580 |
+| `tk2dSpriteDefinition` | 9.406 | 9.381 |
+
+声明程序集分组：Assembly-CSharp153.988/154.063MiB，mscorlib90.362/89.520，UnityEngine.CoreModule42.905/45.381，Mono.Cecil两端19.771，EtgMultiplayerMod2.345/2.197。**声明类型不代表分配者**；尤其数组、字符串、List及其子图不能据程序集归属给插件免责或定责。
+
+快照receipt为RECORDED，但分析两端均 **UNCOVERED(static-field-storage)**；sentinel大小匹配不能消除缺根。独立只读复核两个已知静默解析缺口，本次数组引用read=None和非法非终止base index均0命中，仅说明这两个缺口未在已走路径触发。stackSections=0，其他native根、寄存器、特殊静态、弱handle、marked-live epoch和free-list均未完整覆盖；不得把约316MiB称全活对象，或把差额称碎片。
+
+独立元数据复核将显式缺口完全分解：A1250=1215次零长度copied statics＋35次`offset=0xffffffff`；B1259=1224＋35，涉及声明类型567/572个。未见其它非零存储中的普通offset越界。两端`StandardCommands`55、`ClientScene`27、两类easing各27、`ShrineRules`13均属零存储；Plugin19次属特殊offset。**这是不可读静态引用槽尝试次数，不是遗失对象数**；零存储不证明字段非空，特殊offset不作普通地址，仍不能补出遗漏字节或因果。
+
+GC录制先关闭才做snapshot：preparation/call的gc0增量均0，capture本身用时8.397/9.980秒全部在窗外。observer安装帧75925/75398为404.864/425.022ms，snapshot及输出帧79046/78519为8620.855/10284.806ms，均不计入固定窗。末帧native used锚546684928/503996416B，到snapshot前另有+10375168/+8814592B净增长（包括卸载/准备期间），因此快照不是窗口末帧、也不是那次GC瞬间的对象状态；snapshot调用自身used/cap前后无漂移。
+
+### 本轮判定与验证
+
+**OBSERVED(第五层对象图子集、各一次>100ms与collector同帧)**；**UNCOVERED(完整根/碎片/GC暂停因果/稳定客机独有/锁60减半)**。这次把“第五层没做普查、没独立GC计时”补到了明确边界，但不授权或实施存档、线程、缓存及GC策略修改，产品无实测改善声明。
+
+只改tests/tools接第五层采样点与显式window-file；private product397源、probe144源编译通过。probe2曾因`MethodInfo`缺命名空间失败，保留真实失败，最终probe3已修并实际运行。离线接线3、GC分析43、snapshot14、native observer16、帧率分支7/静态6均通过；原生外层coverage FAIL独立保留。#695仍 **4/4（本轮 +0）**，完整Goal active且未完成。精确字节、类榜、计时和限制见[本轮轻量结果](issue695-r175-fifthfloor-snapshot-20261109.json)。
+
+本轮结束核owned进程终结、绝对路径/祖先/重解析点/消费者后，仅清理r175运行源码与二进制副本、cache、重复截图和无用途诊断日志副本、可再生experience报告及最初未用probe DLL。保留本轮原始snapshot（当前缺根调查输入）、帧表/原生事件/路线收据/realplay日志、每端4张第五层上下文图、分析脚本/独立复核和活跃私有候选。正式插件、游戏资源、全部存档配置、local与旧清理拒绝对象未动；原冻结runner副本已退役，不声称清理后重跑完整coverage。
 
 ## 跑前口径与量具
 
