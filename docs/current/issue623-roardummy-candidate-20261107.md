@@ -86,3 +86,16 @@ C2五文件补丁已应用到当前候选分支，无代码合并冲突；仅规
 - 保留缺口：B 的 N3 三列为 `MISSING(field-absent)`（客机死亡 clip 名未读）；`clientBodySeen=0` 是退休后“当前采样”，`clientBodyOnFrames=16719` 是累计，两者不矛盾，但不据此单列逐帧本体可见。
 
 独立 verifier 三句均 confirmed（静态+读本窗日志，未自己编译/运行/像素）。最小证据 `docs/current/evidence-623-w3-20261110/summary.json`；5,053 张截图、逐帧日志、运行副本和临时产品已退役，不承诺旧窗完整重放。修复只在 `bf4e5198`（本工作分支），未进 PR #641 head，未合并、未部署、未发行。
+
+## 2026-11-10 w4：合并主线后的回归复验
+
+`origin/main` 在 w3 之后新增 125 个提交（含 #414 构建工具整改合入）。本分支已合并该基线为 `6341c09c`，冲突只涉及文档：幼龙证据保留本分支的 `retired` 段并集，整合专题以主线新版为准，状态页手工合并并压缩到 8 KiB 内。合并树用合入后的新 `tools/build_review_candidate.ps1`（不再有旧哈希门）编译 416 源/63 PNG/18 引用、0 错误。
+
+第四窗 `build/native-623-w4-20261110` 从 `6341c09c` 重编产品后跑双端：
+
+- runner `PASS/launched=2`；wrapper 仍为夹具设计的 `INCOMPLETE`、`productAcceptance=false`。
+- A：death-observed 材质行 401，正 alpha 143 行，最大 1.0；缓存 source/drawn root 消失后 `retired=1`。
+- B：death-observed 材质行 1,747，正 alpha 211 行，最大 1.0；同样在根消失后 `retired=1`。
+- 结论：`bf4e5198` 的材质顺序修复在合入 #414 工具整改与其他 main 改动后仍然成立；这是对已关闭票的回归复验，不新增验收条款、不改变原 3/3。
+
+证据 `docs/current/evidence-623-w4-20261110/summary.json`；本窗 5,000+ 截图、逐帧日志、运行副本和临时产品按同规则退役。
