@@ -56,24 +56,44 @@ Marine 与 pilot/robot/convict 一样走 `return BossFixtureIntroSeen` 的豁免
 （w21 实测，且 `GenericIntroDoer.cs:357-370` 的 `Phase.BossCard` 整块包在
 `if (!SkipBossCard)` 里）。
 
-## B 端：客机的场景对象读数全空（待查）
+## B 端：客机的场景对象读数全空（m3 已定案）
 
 `clips=[]`、`portal=0`、`actorsMax=0`、`victoryTalk=0`，但
 `freeze/credits/settlement` 都是 1——说明客机的**结局链**照常发生，
 只是**场景对象**（传送门、实验室演员、胜利对白）没有在客机侧被采到。
 
-两个可能：
+**m3 的诊断定案了这件事**（加了一次性 `MARINE-CONTROLLER` 探针）：
 
-1. 这些对象在客机侧确实不存在（由 `PastSceneWire` 的 Mesh 通道以复制品形式呈现，
-   而不是同一批 `PastLabMarineController` 字段），夹具读错了对象。
-2. 客机的 `PastLabMarineController` 存在但字段为空。
+```
+A  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 portalActive=0 actors=4 victoryTalk=1
+B  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 portalActive=0 actors=4 victoryTalk=1
+```
 
-`MarineFindController()` 用的是 `FindObjectsOfType<PastLabMarineController>()`，
-在客机上找不到时返回 null，整个 `controller != null` 分支被跳过。
+**客机上同一套控制器俱全，字段与主机完全一致。** 那 m1/m2 的 B 端读数为 0
+纯粹是采样缺失：`MarineSampleEffects` 里写的是
 
-**下一窗口要查**：客机上 `FindObjectsOfType<PastLabMarineController>()` 到底返回什么。
+```csharp
+PastLabMarineController controller = role == "A" ? MarineFindController() : null;
+```
+
+把客机整段置空了。`8fd4f87e` 改成两端都用 `MarineFindController()`。
+
+这条再次印证了本项目反复出现的一类错误：**把「客机没采」当成「客机没有」**。
+判据读数为 0 时必须先分清是对象不存在、还是采样路径没走到。
+
+## m2 结果
+
+名片判据修正（`0093008f`）之后：
+
+```
+runner PASS | failure ''
+A  fourLines {room: True, gather: True, introCardBar: True, kill: True, all: True}
+   status NATIVE_OBSERVED_REVIEW_REQUIRED
+B  fourLines {room: True, gather: True, introCardBar: True, kill: True, all: True}
+   status INCOMPLETE(marine-past-native-observation)
+```
 
 ## 边界
 
 以上是原生窗口读数，不含像素级验收。
-Marine 第 3 项不勾——B 端场景对象读数缺失，且 m2 待跑。
+Marine 第 3 项不勾——B 端场景对象采样修复（`8fd4f87e`）待 m4 验证。
