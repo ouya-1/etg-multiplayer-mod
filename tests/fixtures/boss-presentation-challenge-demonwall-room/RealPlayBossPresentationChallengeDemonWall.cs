@@ -47,6 +47,8 @@ public sealed partial class RealPlayProbe
         // `ApplyEnemyVisibility → UpdateZDepth()` 重算。两端 `y-z` 若不等，说明输入不同。
         public bool trimmed; public int sortingLayer; public float scaleY; public int spriteId;
         public bool perp; public float boundsMinY; public string parentName;
+        // #612 第三项：身体与影子的可见位（普通敌人呈现回归）。
+        public bool bodyDrawn; public bool shadowOn; public bool shadowDrawn;
     }
     private readonly Dictionary<int, DemonWallSnapshot> demonWallSniperSeen = new Dictionary<int, DemonWallSnapshot>();
     private const int DemonWallStateDumpFrames = 300;
@@ -298,15 +300,38 @@ public sealed partial class RealPlayProbe
             }
             catch (Exception) { }
             DemonWallSnapshot snap = new DemonWallSnapshot();
+            // #612 第三项「普通敌人/影子/Boss 既有身体呈现回归」：同一拍顺带读身体与影子有没有在画。
+            // 本房同时有三类载体——两具 sniper（普通敌人）、它们各自的 ShadowObject、DemonWall 本体。
+            bool bodyDrawn = false, shadowOn = false, shadowDrawn = false;
+            int shadowSid = -1;
+            try { bodyDrawn = sniper.sprite != null && sniper.sprite.renderer != null && sniper.sprite.renderer.enabled; }
+            catch (Exception) { }
+            try
+            {
+                if (sniper.ShadowObject != null)
+                {
+                    shadowOn = sniper.ShadowObject.activeInHierarchy;
+                    tk2dSprite shadowSprite = sniper.ShadowObject.GetComponent<tk2dSprite>();
+                    if (shadowSprite == null) shadowSprite = sniper.ShadowObject.GetComponentInChildren<tk2dSprite>(true);
+                    if (shadowSprite != null)
+                    {
+                        shadowSid = shadowSprite.spriteId;
+                        shadowDrawn = shadowSprite.renderer != null && shadowSprite.renderer.enabled;
+                    }
+                }
+            }
+            catch (Exception) { }
             snap.index = i; snap.name = name; snap.height = height; snap.posY = posY; snap.z = z;
             snap.order = sortOrder; snap.rendererOn = rendererOn;
             snap.laserH = laserHeight; snap.laserD = laserDistance; snap.height7 = height7;
             snap.trimmed = trimmed; snap.sortingLayer = sortingLayer; snap.scaleY = scaleY; snap.spriteId = spriteId;
             snap.perp = perp; snap.boundsMinY = boundsMinY; snap.parentName = parentName;
+            snap.bodyDrawn = bodyDrawn; snap.shadowOn = shadowOn; snap.shadowDrawn = shadowDrawn;
             DemonWallSnapshot previous;
             bool changed = !demonWallSniperSeen.TryGetValue(i, out previous) || previous.height7 != height7
                 || Mathf.Abs(previous.height - height) > 0.001f || previous.order != sortOrder
-                || previous.rendererOn != rendererOn || Mathf.Abs(previous.laserH - laserHeight) > 0.001f;
+                || previous.rendererOn != rendererOn || Mathf.Abs(previous.laserH - laserHeight) > 0.001f
+                || previous.shadowDrawn != shadowDrawn || previous.shadowOn != shadowOn;
             demonWallSniperSeen[i] = snap;
             sampled++;
             if (!height7 || !rendererOn) stableAll = false;
@@ -329,7 +354,10 @@ public sealed partial class RealPlayProbe
                     + " order=" + sortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     + " renderer=" + (rendererOn ? "1" : "0")
                     + " laserH=" + DemonWallNum(laserHeight)
-                    + " laserD=" + DemonWallNum(laserDistance));
+                    + " laserD=" + DemonWallNum(laserDistance)
+                    + " body=" + (bodyDrawn ? "1" : "0")
+                    + " shadow=" + (shadowOn ? (shadowDrawn ? "drawn" : "on") : "off")
+                    + " shadowSid=" + shadowSid.ToString(System.Globalization.CultureInfo.InvariantCulture));
             summary += "[" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + DemonWallNum(height) + "/" + sortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]";
         }
         if (summary != demonWallSniperLast)
