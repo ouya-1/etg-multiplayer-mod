@@ -11,7 +11,7 @@
     "name": "DraGunRoom01",
     "guid": null
   },
-  "observationSeconds": 180,
+  "observationSeconds": 420,
   "mode": "native-elevator-direct-boss-room",
   "fixtureHealthMaximum": 100,
   "damageEnabled": true,

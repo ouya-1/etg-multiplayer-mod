@@ -2,12 +2,13 @@
 param(
     [Parameter(Mandatory)][string]$ProductPath,
     [Parameter(Mandatory)][string]$Out,
-    [ValidateRange(30,1800)][int]$Seconds = 600,
-    [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
+    [string]$GameDirectory = '',
+    [ValidateRange(30,1800)][int]$Seconds = 900,
+    [ValidateRange(120,2400)][int]$TimeoutSeconds = 1800,
     [ValidateSet('native','room')][string]$CameraView = 'room',
-    # #93 GO-93-P ②：击杀后的观察窗必须 ≥300 tick 才能让 `enemy tick` 打出下一个点，
-    # 否则「计数降到 0」这个待判状态永远没有观测（4.8s 窗口实测两个计数器都没到打印点）。
-    [ValidateRange(1,900)][int]$PostKillHoldSeconds = 4,
+    # #623：death clip 结束后约 12.68s 才开始 1.33s fade，root 约在 fade 启动后 2.17s 销毁。
+    # 30s 是规划观察预算，实测覆盖仍待核；旧 4s 不能保证覆盖。#93 GO-93-P ②可显式传 60s。
+    [ValidateRange(1,900)][int]$PostKillHoldSeconds = 30,
     # Declared to keep the -Argv flag and param set consistent; route.json auto-discovery remains authoritative.
     [string]$RoutePlan = '',
     [switch]$LaunchGame, [switch]$ObserveOnly
@@ -25,6 +26,7 @@ if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreC
 if (Test-Path -LiteralPath $outFull) { throw 'Out must be fresh; no silent rerun.' }
 $arguments = [ordered]@{
     ProductPath = [IO.Path]::GetFullPath($ProductPath)
+    GameDirectory = $GameDirectory
     OutputDirectory = $outFull
     BossRoomEntry = $id
     ProgressionStartFloor = 1
@@ -66,7 +68,7 @@ $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Jo
 $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $preflightLog = $preflightOut + '.log'
 Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
-$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; GameDirectory = $GameDirectory; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
 if ($LASTEXITCODE -ne 0) { throw 'COMPILE_PREFLIGHT_FAILED' }
 $preview = @("-BossRoomEntry $id", "transport=descend:warp-elevator", "floorProgressionSwitches=(none)", "normal-room-combat=false", "characterAttack=unchanged") -join [Environment]::NewLine
@@ -86,7 +88,7 @@ try {
         # 授权在上一行已经显式给出（`-LaunchGame` 是调用方明确的开关），这里与 #81/#84 的
         # wrapper 同一写法。
         $arguments.SaveProtectionWaived = $true
-        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
+        $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv @('-ProductPath','-Out','-GameDirectory','-Seconds','-TimeoutSeconds','-CameraView','-PostKillHoldSeconds','-LaunchGame','-ObserveOnly','-RoutePlan') -ArgvPreviewFile $previewFile -Json | Out-String)
         if ($LASTEXITCODE -ne 0) { throw 'Precheck refused; no native launch.' }
     }
     try { & (Join-Path $root 'tests/run_real_play_probe.ps1') @arguments *>&1 | Tee-Object -FilePath $traceFile } catch { $runnerError = $_.Exception.Message }

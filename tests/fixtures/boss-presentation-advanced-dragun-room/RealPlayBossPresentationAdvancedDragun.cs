@@ -123,20 +123,18 @@ public sealed partial class RealPlayProbe
             // 按普通体算，实测 180s 只打到一半 ⇒ 高级体活着但 N3 死亡表现永远观测不到。
             // 实测：从进入战斗到高级体血量归零用了 185.1s（窗口 adv93-death-20261105a），
             // 所以击杀预算 360s 有近一倍余量。
-            // observationSeconds 必须**略大于**实际战斗时长：观察协程要在窗口内自然跑完
-            // 才会调 `SummarizeAdvancedDragun()` 输出 N1–N5；设成 900 会让协程在 teardown
-            // 前始终不结束，反而一行摘要都出不来（本窗口踩过）。
-            observationSeconds = 300f,
+            // B 的战斗等待预算覆盖允许的 360s 战斗及 30s 死亡末段；与 fixture.json 一致。
+            // 观察协程本身跟随共享 fixture 的 finalize，不从 gather 前倒计时锁死摘要。
+            observationSeconds = 420f,
             killBudgetSeconds = 360f
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveAdvancedDragunPresentation(room); },
         AdvancedDragunObservation,
-        // #93：观察协程的 while 循环要等 observationSeconds 到期才调 SummarizeAdvancedDragun()，
-        // 但进程会在 postKillHold 之后 teardown；两者赛跑时摘要会一行不出（本票踩过两次）。
-        // 挂 finalize 钩子，保证 teardown 时摘要必定产出。
+        // 共享 fixture 的 teardown 采最后一个生命周期点，再发布既有七行纯观察摘要。
         delegate(RealPlayProbe probe) {
+            probe.SampleAdvancedDragun(probe.BossFixtureRoom, "teardown");
             probe.SummarizeAdvancedDragun();
-            // 此行只在 teardown 发，不能沿用可能在300秒先发过的N1摘要。
+            // 此行只在 teardown 发，不复用早期摘要。
             if (probe.AdvBaby613Observe)
                 probe.BossFixtureLogBoth("BABY613-CALLS-END tick=" + Environment.TickCount + " frame=" + Time.frameCount
                     + " role=" + probe.role + " bound=" + (probe.AdvBaby613HooksBound ? 1 : 0)
@@ -181,17 +179,12 @@ public sealed partial class RealPlayProbe
         }
         // 默认只交付给 A；#613 可指定另一端真实领取，不能两端各造一具。
         if (role == AdvBaby613GrantRole) AdvGrantBabyDragun(room);
-        float limit = Time.realtimeSinceStartup + BossFixtureRegistrationIdentity.observationSeconds;
-        while (Time.realtimeSinceStartup < limit)
+        while (!AdvSummaryEmitted)
         {
-            // #93：原为每 0.5s 采一次。高级体血量归零后 GameObject 很快被销毁，
-            // 0.5s 间隔会整段错过死亡帧（deathClip 因此恒 MISSING）。改成每帧采；
-            // 每次采样只是一次 GetActiveEnemies + 少量字段读取，代价可接受。
+            // 每帧更新真实对象生命周期；日志仅保留变化点和死亡段 20Hz 读数。
             SampleAdvancedDragun(room, "fight");
             yield return null;
         }
-        SampleAdvancedDragun(room, "final");
-        SummarizeAdvancedDragun();
     }
 
     private static void AdvBaby613BecomePrefix(BabyDragunController __instance, DraGunController __0,
@@ -587,38 +580,139 @@ public sealed partial class RealPlayProbe
         catch (Exception) { return null; }
     }
 
-    // #623：记录 RoarDummy 的 `material._OverrideColor` 实际值。
-    //   - `AdvancedDraGunDeathController.cs:277` 写的就是 `renderer.material`（per-renderer 克隆）；
-    //   - 所以这里必须读 `renderer.material`，读 `sharedMaterial` 会永远看到预制体原值，
-    //     从而把这个写入整个漏掉（该票 2026-11-08 的「不影响像素」误判就是这么来的）。
-    // 只记变化点，避免每帧刷屏。
-    private string AdvRoarOverrideLast = "-";
-    private void AdvSampleRoarDummyOverride(AIActor actor)
+    // #623：缓存实际观察过的对象，离表/health=0 不代表 Unity root 已销毁。
+    private AIActor Adv623Actor;
+    private GameObject Adv623SourceRoot, Adv623DrawnRoot;
+    private tk2dBaseSprite Adv623Source, Adv623Drawn;
+    private int Adv623ActorId, Adv623SourceRootId, Adv623SourceId, Adv623DrawnId, Adv623DrawnRootId;
+    private int Adv623Entity = -1, AdvMirrorEntity = -1;
+    private uint Adv623PartKey;
+    private string Adv623PartPath = "MISSING", Adv623Last = "";
+    private readonly System.Collections.Generic.List<GameObject> Adv623DrawnRoots = new System.Collections.Generic.List<GameObject>();
+    private float Adv623DeathAt = -1f, Adv623SampleAt;
+    private int Adv623ShotStage, Adv623AlphaStage;
+    private bool Adv623RootGoneShot;
+    // 即使 B 的 alpha 未变，也在预登记的末段时间点取图，不能只让“变化的一端”有像素输入。
+    private readonly float[] Adv623ShotTimes = { 0f, 12.5f, 13.25f, 14f, 16.5f };
+
+    private void AdvSampleRoarDummyOverride(bool deathObserved)
     {
-        try
+        AIActor actor = Adv623Actor;
+        if (actor != null)
         {
-            if (actor == null) return;
+            Adv623ActorId = actor.GetInstanceID();
+            Adv623SourceRoot = actor.gameObject;
+            Adv623SourceRootId = Adv623SourceRoot.GetInstanceID();
             Transform roar = actor.transform.Find("RoarDummy");
-            if (roar == null) return;
-            Renderer renderer = roar.GetComponent<Renderer>();
-            if (renderer == null) return;
-            Material material = renderer.material;
-            string text;
-            if (material == null) text = "material=none";
-            else if (!material.HasProperty("_OverrideColor")) text = "no-OverrideColor shader=" + material.shader.name;
-            else
+            if (roar != null) Adv623Source = roar.GetComponent<tk2dBaseSprite>();
+            System.Collections.IDictionary parts = AdvMirrorParts(actor);
+            if (parts != null)
             {
-                Color value = material.GetColor("_OverrideColor");
-                text = "override=" + value.r.ToString("F3") + "," + value.g.ToString("F3")
-                    + "," + value.b.ToString("F3") + "," + value.a.ToString("F3")
-                    + " shader=" + material.shader.name
-                    + " rendererOn=" + (renderer.enabled ? 1 : 0);
+                Adv623Entity = AdvMirrorEntity;
+                foreach (System.Collections.DictionaryEntry part in parts)
+                {
+                    tk2dBaseSprite source = Member<tk2dBaseSprite>(part.Value, "source");
+                    tk2dBaseSprite drawn = Member<tk2dBaseSprite>(part.Value, "sprite");
+                    if (role != "A" && drawn != null && !Adv623DrawnRoots.Contains(drawn.gameObject))
+                        Adv623DrawnRoots.Add(drawn.gameObject);
+                    if (source == null || source != Adv623Source) continue;
+                    Adv623PartKey = Member<uint>(part.Value, "key");
+                    Adv623PartPath = Member<string>(part.Value, "path");
+                    if (role != "A" && drawn != null) Adv623Drawn = drawn;
+                }
             }
-            if (text == AdvRoarOverrideLast) return;
-            AdvRoarOverrideLast = text;
-            BossFixtureLogBoth("ADVDRAGUN-ROAR-OVERRIDE " + text);
+            if (role == "A") Adv623Drawn = Adv623Source;
+            if (Adv623Source != null) Adv623SourceId = Adv623Source.GetInstanceID();
+            if (Adv623Drawn != null)
+            {
+                Adv623DrawnId = Adv623Drawn.GetInstanceID();
+                Adv623DrawnRoot = Adv623Drawn.gameObject;
+                Adv623DrawnRootId = Adv623DrawnRoot.GetInstanceID();
+            }
         }
-        catch (Exception error) { BossFixtureLogBoth("ADVDRAGUN-ROAR-OVERRIDE err=" + error.GetType().Name); }
+        if (Adv623SourceRootId == 0) return; // 尚未观察到高级体，不补造身份/退休。
+        float now = Time.realtimeSinceStartup;
+        string utc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        int tick = Environment.TickCount, frame = Time.frameCount;
+        if (deathObserved && Adv623DeathAt < 0f)
+        {
+            Adv623DeathAt = now;
+            BossFixtureLogBoth("ADVDRAGUN-623-DEATH role=" + role + " tick=" + tick + " frame=" + frame
+                + " utc=" + utc + " entity=" + Adv623Entity + " actor=" + Adv623ActorId
+                + " evidence=" + (role == "A" ? "native-health-death" : "replica-death-retained"));
+        }
+        bool sourceRootAlive = Adv623SourceRoot != null, drawnRootAlive = Adv623DrawnRoot != null;
+        int drawnRootsAlive = 0;
+        foreach (GameObject root in Adv623DrawnRoots) if (root != null) drawnRootsAlive++;
+        if (role == "A")
+        {
+            if (!sourceRootAlive)
+            {
+                AdvFacts.advancedRetired = true;
+                AdvFacts.advancedAlive = false;
+            }
+        }
+        else if (!sourceRootAlive && Adv623DrawnRoots.Count > 0 && drawnRootsAlive == 0)
+            AdvFacts.clientRetired = true;
+
+        // B 必须读 source->sprite 对应的实际镜像 renderer.material；source 只用来绑定挂点。
+        Renderer renderer = Adv623Drawn == null ? null : Adv623Drawn.renderer;
+        Material material = renderer == null ? null : renderer.material;
+        bool hasOverride = material != null && material.HasProperty("_OverrideColor");
+        Color value = hasOverride ? material.GetColor("_OverrideColor") : new Color(-1f, -1f, -1f, -1f);
+        string rgba = hasOverride ? String.Format(CultureInfo.InvariantCulture, "{0:R},{1:R},{2:R},{3:R}",
+            value.r, value.g, value.b, value.a) : "MISSING";
+        string text = "entity=" + Adv623Entity + " actor=" + Adv623ActorId
+            + " binding=RoarDummy partKey=" + Adv623PartKey + " path=" + Uri.EscapeDataString(Adv623PartPath)
+            + " sourceRoot=" + Adv623SourceRootId + " source=" + Adv623SourceId
+            + " drawnRoot=" + Adv623DrawnRootId + " drawn=" + Adv623DrawnId
+            + " drawnSpriteId=" + (Adv623Drawn == null ? -1 : Adv623Drawn.spriteId)
+            + " sourcePresent=" + (Adv623Source != null ? 1 : 0) + " drawnPresent=" + (Adv623Drawn != null ? 1 : 0)
+            + " sourceRootAlive=" + (sourceRootAlive ? 1 : 0) + " drawnRootAlive=" + (drawnRootAlive ? 1 : 0)
+            + " drawnRoots=" + drawnRootsAlive + "/" + Adv623DrawnRoots.Count
+            + " sourceRootActive=" + (sourceRootAlive && Adv623SourceRoot.activeInHierarchy ? 1 : 0)
+            + " drawnRootActive=" + (drawnRootAlive && Adv623DrawnRoot.activeInHierarchy ? 1 : 0)
+            + " renderer=" + (renderer == null ? 0 : renderer.GetInstanceID())
+            + " rendererOn=" + (renderer != null && renderer.enabled ? 1 : 0)
+            + " rendererVisible=" + (renderer != null && renderer.isVisible ? 1 : 0)
+            + " material=" + (material == null ? 0 : material.GetInstanceID())
+            + " shader=" + Uri.EscapeDataString(material == null || material.shader == null ? "MISSING" : material.shader.name)
+            + " keywords=" + Uri.EscapeDataString(material == null ? "MISSING" : String.Join(",", material.shaderKeywords))
+            + " hasOverride=" + (hasOverride ? 1 : 0) + " override=" + rgba
+            + " deathObserved=" + (Adv623DeathAt >= 0f ? 1 : 0)
+            + " retired=" + (role == "A" ? (AdvFacts.advancedRetired ? 1 : 0) : (AdvFacts.clientRetired ? 1 : 0));
+
+        string shotReason = "";
+        if (Adv623DeathAt >= 0f)
+        {
+            float elapsed = now - Adv623DeathAt;
+            if (Adv623ShotStage < Adv623ShotTimes.Length && elapsed >= Adv623ShotTimes[Adv623ShotStage])
+                shotReason = "death-offset-" + Adv623ShotTimes[Adv623ShotStage++].ToString("0.00", CultureInfo.InvariantCulture);
+            if (hasOverride && Adv623AlphaStage < 2 && value.a >= (Adv623AlphaStage == 0 ? 0.5f : 1f))
+                shotReason += "-alpha-" + (++Adv623AlphaStage);
+            if (!sourceRootAlive && !Adv623RootGoneShot)
+            {
+                Adv623RootGoneShot = true;
+                shotReason += "-source-root-gone";
+            }
+        }
+        bool logSample = text != Adv623Last || (Adv623DeathAt >= 0f && sourceRootAlive && now >= Adv623SampleAt);
+        if (logSample || shotReason.Length > 0)
+        {
+            Adv623Last = text;
+            Adv623SampleAt = now + 0.05f;
+            BossFixtureLogBoth("ADVDRAGUN-ROAR-OVERRIDE role=" + role + " tick=" + tick + " frame=" + frame
+                + " utc=" + utc + " realtime=" + now.ToString("R", CultureInfo.InvariantCulture) + " " + text);
+        }
+        if (shotReason.Length > 0)
+        {
+            string name = "adv623-" + role + "-f" + frame + ".png";
+            CaptureProbeScreenshot(System.IO.Path.Combine(System.IO.Path.Combine(output, "screenshots"), name));
+            // ScreenCapture 异步取帧：这是请求时刻，不冒充文件已完成/实际像素已判定。
+            BossFixtureLogBoth("ADVDRAGUN-623-SHOT role=" + role + " tick=" + tick + " frame=" + frame
+                + " requestedUtc=" + utc + " realtime=" + now.ToString("R", CultureInfo.InvariantCulture)
+                + " name=" + name + " reason=" + shotReason + " drawn=" + Adv623DrawnId + " override=" + rgba);
+        }
     }
 
     private void SampleAdvancedHost(RoomHandler room, string phase)
@@ -626,7 +720,13 @@ public sealed partial class RealPlayProbe
         // #93：`BossFixtureFindBoss` 只返回 IsAlive 的 boss，一旦高级体血量归零就立刻返回 null，
         // 于是死亡那一帧的 animator 永远采不到 ⇒ 摘要里 deathClip 恒为 MISSING。
         // 这里先用同一套家族判定把**已死但还没被销毁**的那具也捞回来，采完再走原逻辑。
-        AIActor dying = AdvFindDyingAdvancedBoss(room);
+        AIActor boss = BossFixtureFindBoss(room);
+        DraGunController liveController = boss == null ? null : boss.GetComponent<DraGunController>();
+        if (liveController != null && liveController.isAdvanced) Adv623Actor = boss;
+        // 已观察引用不依赖 GetActiveEnemies：死亡导演离表后仍继续采真实 root。
+        AIActor dying = Adv623Actor != null && !AdvAlive(Adv623Actor.healthHaver)
+            ? Adv623Actor : AdvFindDyingAdvancedBoss(room);
+        if (dying != null) Adv623Actor = dying;
         if (dying != null && AdvFacts.advancedSeen)
         {
             AdvFacts.advancedAlive = false;
@@ -662,28 +762,9 @@ public sealed partial class RealPlayProbe
             // 本体 renderer 被关掉就是 `ToggleRenderers(false)` 生效的证据。
             if (dying.sprite != null && dying.sprite.renderer != null && !dying.sprite.renderer.enabled)
                 AdvFacts.advancedDeathView = true;
-
-            // #623：`AdvancedDraGunDeathController.cs:277` 写 RoarDummy 的
-            // `material._OverrideColor`（fade alpha）。这里读**renderer.material**，
-            // 不是 sharedMaterial——`Renderer.material` 会为 renderer 实例化克隆，
-            // 原生写的就是这份克隆；读 sharedMaterial 得到的是预制体原值，
-            // 正好会把这个写入整个漏掉（本票 2026-11-08 的「不影响像素」误判就是这个原因）。
-            AdvSampleRoarDummyOverride(dying);
         }
-        AIActor boss = BossFixtureFindBoss(room);
-        // #93：高级体被打死后 GameObject 会被销毁，FindBoss 返回 null。原实现只置
-        // `advancedRetired`，`advancedAlive` 停在最后一次采样值 1，于是摘要里出现
-        // 「advancedAlive=1 且 advancedRetired=1」这种自相矛盾的读数（窗口
-        // adv93-death3-20261105a 实测）。这里在已经见过高级体的前提下把它归零。
-        if (boss == null)
-        {
-            if (AdvFacts.hostSeen)
-            {
-                AdvFacts.advancedRetired = true;
-                if (AdvFacts.advancedSeen) AdvFacts.advancedAlive = false;
-            }
-            return;
-        }
+        AdvSampleRoarDummyOverride(dying != null);
+        if (boss == null) return;
         AdvFacts.hostSeen = true;
         DraGunController controller = boss.GetComponent<DraGunController>();
         if (controller != null && !controller.isAdvanced)
@@ -754,7 +835,12 @@ public sealed partial class RealPlayProbe
         // 之前这里直接 return ⇒ 客机的死亡演出整段没被采样（窗口 `go93-retain-native-e`：
         // 主机 14 条 ARMSTEP、客机 0 条）。保留期里仍要从保留表里拿同一具复制体继续采。
         if (replica == null) replica = AdvRetainedReplica();
-        if (replica == null) { if (AdvFacts.clientSeen) AdvFacts.clientRetired = true; return; }
+        DraGunController controller = replica == null ? null : replica.GetComponent<DraGunController>();
+        if (controller != null && controller.isAdvanced) Adv623Actor = replica;
+        bool deathRetained = AdvReplicaDeathRetained(Adv623Actor);
+        AdvSampleRoarDummyOverride(deathRetained);
+        if (replica == null) replica = Adv623Actor;
+        if (replica == null) return;
         AdvFacts.clientSeen = true;
         // #93：客机画的是产品的 0xAD 镜像件，不是复制体自己的 renderer。产品在
         // `src/EtgMultiplayerBossChildren.cs:641` 显式把 `part.source.renderer.enabled = false`
@@ -925,6 +1011,7 @@ public sealed partial class RealPlayProbe
                 System.Reflection.FieldInfo actorField = value.GetType().GetField("actor",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
                 if (actorField == null || !ReferenceEquals(actorField.GetValue(value), replica)) continue;
+                AdvMirrorEntity = Convert.ToInt32(entry.Key);
                 System.Reflection.FieldInfo partsField = value.GetType().GetField("parts",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
                 return partsField == null ? null : partsField.GetValue(value) as System.Collections.IDictionary;
