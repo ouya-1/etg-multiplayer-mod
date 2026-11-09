@@ -48,7 +48,7 @@ public sealed partial class RealPlayProbe
         public bool trimmed; public int sortingLayer; public float scaleY; public int spriteId;
         public bool perp; public float boundsMinY; public string parentName;
         // #612 第三项：身体与影子的可见位（普通敌人呈现回归）。
-        public bool bodyDrawn; public bool shadowOn; public bool shadowDrawn;
+        public bool bodyDrawn; public bool shadowOn; public bool shadowDrawn; public int shadowSid;
     }
     private readonly Dictionary<int, DemonWallSnapshot> demonWallSniperSeen = new Dictionary<int, DemonWallSnapshot>();
     private const int DemonWallStateDumpFrames = 300;
@@ -327,6 +327,7 @@ public sealed partial class RealPlayProbe
             snap.trimmed = trimmed; snap.sortingLayer = sortingLayer; snap.scaleY = scaleY; snap.spriteId = spriteId;
             snap.perp = perp; snap.boundsMinY = boundsMinY; snap.parentName = parentName;
             snap.bodyDrawn = bodyDrawn; snap.shadowOn = shadowOn; snap.shadowDrawn = shadowDrawn;
+            snap.shadowSid = shadowSid;
             DemonWallSnapshot previous;
             bool changed = !demonWallSniperSeen.TryGetValue(i, out previous) || previous.height7 != height7
                 || Mathf.Abs(previous.height - height) > 0.001f || previous.order != sortOrder
