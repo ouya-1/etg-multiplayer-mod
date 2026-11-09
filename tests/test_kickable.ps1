@@ -53,7 +53,7 @@ switch($Mutation) {
     ClientKick { $from='!plugin.sessionStarted || !plugin.IsClient';$to='true';$expected='FAIL: client never runs native kick' }
     Identity { $from='return binding == null ? 0 : binding.id;';$to='return binding == null ? 0 : ComputeEnvironmentId(EnvironmentMinor, component);';$expected='FAIL: authored identity survives movement' }
     Range { $from='binding.item.GetDistanceToPoint(position) >= 1f';$to='binding.item.GetDistanceToPoint(position) > 1f';$expected='FAIL: strict range boundary' }
-    Scope { $from='requestedKickable = previous; requestedKickerPosition = previousPosition;';$to='';$expected='FAIL: success releases direction scope' }
+    Scope { $from='requestedKickable = previous;';$to='';$expected='FAIL: success releases direction scope' }
     World { $from='gm.Dungeon == binding.dungeon';$to='true';$expected='FAIL: old world binding rejected' }
     Supersession { $from='&& ((previous.Flags & Broken) == 0 || (next.Flags & Broken) != 0)';$to='';$expected='FAIL: broken cannot become alive' }
     BreakPosition { $from='PositionKickable(binding, new Vector3(value.X, value.Y, value.Z));';$to='';$expected='FAIL: authoritative pose without client physics' }

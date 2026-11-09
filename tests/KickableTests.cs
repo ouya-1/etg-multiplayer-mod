@@ -199,6 +199,11 @@ namespace EtgMultiplayer
         private static int ComputeEnvironmentId(byte kind,Component item) { return 123+(int)item.transform.position.x*100; }
         private void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
         private void EnvironmentLogThrottled(string key,string message) { }
+        // #642：`KickableInteractPrefix` 现在会调这条采集。本夹具切的是 kick 的方向/重放面，
+        // 声通道由 test_kickable_kick_audio_*.ps1 三套单独覆盖；这里只补一个计数桩，
+        // 让切片能编译，且能把「主机会采一次、客机不采」也断出来。
+        private int kickAudioCaptures;
+        private void CaptureKickableKickAudio(KickableBinding binding,int requesterSlot) { kickAudioCaptures++; }
         private void DispatchEnvironmentRequest(byte[] packet,int id,uint txn)
         { pendingEnvironmentRequests.Add(txn,new ClientEnvironmentRequest { id=id,packet=packet }); }
         private bool TryReplayEnvironmentState(byte[] packet)
