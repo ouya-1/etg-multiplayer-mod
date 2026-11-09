@@ -90,6 +90,34 @@ B  MARINE-VERDICT deathFrames=0 gone=1 clips=[] portal=0 actorsMax=4 actorsHidde
 所以「`pastSceneShownTexts` 非空」从入场起就恒真。只认 boss 倒下之后首次出现的文本，
 才对应 `HandleBossKilled()`（`:288`）的胜利对白。
 
+## 独立静态核验（2026-11-09）
+
+`marine-criteria-verifier`（wf-verifier，只读）对六点逐条给出结论：
+
+| 点 | 结论 |
+| --- | --- |
+| `RegisterPastSceneController` 在客机上 `StopAllCoroutines` + 禁用 `TalkDoerLite` | **CONFIRMED**（`src/EtgMultiplayerPastScene.cs:255-284`，另有 `:319-324` 的值级副本，`VictoryTalkDoer` 两处都覆盖） |
+| `PastSceneClientDirectorPrefix` 的返回条件与挂载点 | **CONFIRMED**（`:222-226`；挂在 `PilotPastController`/`PastLabMarineController` 的 `Update`、`RobotPastController` 的 `LateUpdate`、三者 `OnBossKilled`；`PastLabMarineController.Start` 另由 `PastSceneStartPrefix` 换成空协程） |
+| 客机上 `PastLabMarineController.OnBossKilled` 是否可达 | **REFUTED（不可达）**：全 `src/` 只有 `:1026` 置真、`:1071` 置假两处写 `pastSceneApplyingControl`，窗口内只调 `WarpToPoint`/`DoSpinfallSpawn`/`TriggerAgumimFloorBreak`/`RequestVictorySettlement`，没有任何路径调用 marine 的 `OnBossKilled` |
+| 雾的两半 | **CONFIRMED**：`PastSceneFogUpdatePrefix`（`:228-232`）挡掉客机 `DimensionFogController.Update`；主机在 `:686-693` 发 `Fog` 帧，客机在 `:1014-1024` 写 `radius`/`targetRadius`/`m_state` |
+| `PastSceneVisual` 的字段名与 `enabled = Visible` | **CONFIRMED**（`EtgMultiplayerPastSceneVisual.cs:169/170/172`，`Apply` 末尾 `:351`） |
+| `ApplyPastSceneDialogue` 写 `pastSceneShownTexts` | **CONFIRMED**（`:1324`；声明 `:54` 为 `Dictionary<uint, string>`） |
+
+它同时标出**一项 UNVERIFIABLE**：「夹具永远读到 inactive」这个后果需要场景的 authored 初始状态才能定，
+纯源码只能证明产品侧没有激活路径，不能证明 prefab 里没有预置激活。
+
+**m4 的原生读数把这个空补上了**，而且结论比原假设更精确：
+
+- 客机 `actorsMax=4` ⇒ 四具演员的 GameObject 在场景里**是预置激活**的（所以读得到 4）；
+  产品只关它们的 renderer（`:669-671` 把 `localPastSceneSources` 的 renderer 全 `enabled=false`，
+  `Quad` 除外），
+  改由通道 view 呈现，本地 GameObject 从不 `SetActive(false)` ⇒ `actorsHidden` 在客机上永远为假。
+- 客机 `portal=0` / `victoryTalk=0` ⇒ 这两个是 `Engage()`/`HandleBossKilled()` 里
+  `SetActive(true)` 出来的，客机上那条协程根本不跑，所以从未激活。
+
+也就是说：这两类字段在客机上的读数**恒为「预置值」**，不是「当前表现」。
+判据必须读通道，不能读本地字段。
+
 ## 边界
 
 - 以上是原生窗口读数，不含像素级验收。
