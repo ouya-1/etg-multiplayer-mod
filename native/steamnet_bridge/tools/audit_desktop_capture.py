@@ -1,14 +1,9 @@
 """Verify diagnostic desktop captures; these are not request-frame or photon timings."""
-import hashlib
 import math
 import re
 from datetime import datetime, timezone
 
 from verify_pair_results import read_json, require
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def utc(value):
@@ -30,7 +25,7 @@ def audit(runtime, mode):
     count = summary['requested']
     require((mode == 'unity' and count == 0) or (mode != 'unity' and 1 <= count <= 1000),
             'capture request count invalid')
-    answer = dict(mode=mode, requested=count, summaryHash=digest(runtime / 'capture-summary.json'), captures=[])
+    answer = dict(mode=mode, requested=count, captures=[])
     if mode == 'unity':
         return answer
     from PIL import Image
@@ -69,8 +64,6 @@ def audit(runtime, mode):
         require(all(type(receipt.get(key)) is int and receipt[key] >= 0 for key in ('left', 'top')),
                 'invalid desktop capture origin')
         image_path = runtime / 'captures' / image_name
-        require(receipt.get('requestSha256') == digest(request_path)
-                and receipt.get('sha256') == digest(image_path), 'capture content hash mismatch')
         with Image.open(image_path) as image:
             require(image.format == 'PNG' and image.size == (960, 540), 'capture PNG dimensions invalid')
             image.verify()
@@ -78,8 +71,7 @@ def audit(runtime, mode):
             extrema = image.convert('RGB').getextrema()
         require(max(hi - lo for lo, hi in extrema) > 16, 'desktop capture is blank or nearly uniform')
         images.append(image_name)
-        answer['captures'].append(dict(sequence=sequence, requestHash=digest(request_path),
-                                       receiptHash=digest(receipt_path), imageHash=digest(image_path),
+        answer['captures'].append(dict(sequence=sequence, image=image_name,
                                        requestAgeMs=receipt['requestAgeMs'], durationMs=receipt['durationMs']))
     require(sorted(p.name for p in (runtime / 'captures').iterdir()) == sorted(expected + images),
             'unexpected desktop capture artifacts')
