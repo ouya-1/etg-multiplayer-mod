@@ -40,13 +40,26 @@ BossFinalMarine  HealthHaver: bossHealthBar=1  OnlyAllowSpecialBossDamage=0  max
 
 ## 观察项（对应 #620 子范围）
 
-| 量 | 来源 | 说明 |
+**两端读各自真正承载表现的对象。** 产品的分工是：客机**不跑**本地 Past 导演
+（`RegisterPastSceneController` 在客机上 `StopAllCoroutines()` 并禁用全部 `TalkDoerLite`，
+`src/EtgMultiplayerPastScene.cs:276-284`；`PastSceneClientDirectorPrefix` 只在
+`pastSceneApplyingControl` 为真时放行 `Update`/`OnBossKilled`，`:222-226`），
+客机看到的传送门/演员/对白全部由 PAST-SCENE 通道的 view 与 `Dialogue` 帧呈现。
+所以主机读控制器字段，客机读通道状态，两套读数落在同一组具名量上。
+
+| 量 | 主机 | 客机 |
 | --- | --- | --- |
-| `portal` / `radiusMin` | `PastLabMarineController.TerrorPortal` | 传送门 `Engage()` 在 `:74` `SetActive(true)`，`HandlePortal()`（`:78-88`）逐帧推进；读 `localScale.x` 的最小值 |
-| `actorsMax` / `actorsHidden` | `LeftRedMarine` / `LeftGreenMarine` / `RightRedMarine` / `RightGreenMarine` | 实验室四具演员（`:7-13`）；`HandleBossKilled()` 在 `:270-273` 统一关闭 |
-| `victoryTalk` | `VictoryTalkDoer` | `:274` 激活、`:288` `Interact`，是收尾对白唯一的真实量具 |
-| `freeze` / `credits` / `timeScaleRestored` | `Pixelator.saturation` / `TimeTubeCreditsController.IsTimeTubing` / `Time.timeScale` | 对应 `:279-297` 的冻结帧与时间管 credits |
-| `settlement` | 产品 `victorySettlementRequested` / `settlementPending` | 只读产品字段，不从画面猜 |
+| `portal` | `PastLabMarineController.TerrorPortal.activeInHierarchy`（`Engage()` `:74` 激活） | 通道 view 里存在 `/TerrorPortal/` 且 renderer 开着 |
+| `fogN` / `fogRadius` | `DimensionFogController.radius`（`decompiled/DimensionFogController.cs:13`） | 同一字段，由 `ApplyPastSceneFrame` 的 `Fog` 分支按主机帧写入（`:1014-1025`） |
+| `actorsMax` / `actorsHidden` | 四具 `LeftRedMarine`…`RightGreenMarine` 的 `activeInHierarchy` 计数（`:7-13`）；`HandleBossKilled()` `:270-273` 统一关闭 | 通道 view 里四具具名演员各自的 renderer 是否还开着（按**演员**计，不数 renderer——每具自带上阴影 sprite，数 renderer 会得 8） |
+| `victoryTalk` | `VictoryTalkDoer.activeInHierarchy`（`:274` 激活、`:288` `Interact`） | 通道 `Dialogue` 帧写入的 `pastSceneShownTexts` 里，**boss 倒下之后**首次出现的文本（`:1304-1327`） |
+| `freeze` / `credits` / `timeScaleRestored` | `Pixelator.saturation` / `TimeTubeCreditsController.IsTimeTubing` / `Time.timeScale` | 同（两端都采，对应 `:279-297`） |
+| `settlement` | 产品 `settlementVisible`（`victorySettlementRequested`/`settlementPending` 只作补充） | 同 |
+
+`actorsMax=4` 在客机上是**通道里四具演员的 view 都可见**，不是本地控制器字段——
+m1/m2 的 `actorsMax=0` 曾把「采样路径写死 `role == "A"`」误读成「客机没有对象」，
+m3 的 `MARINE-CONTROLLER` 探针才证明两端控制器字段完全相同。判据读数为 0 时
+必须先分清是对象不存在、还是采样路径没走到。
 
 ## 不采用的量具
 
@@ -55,6 +68,17 @@ BossFinalMarine  HealthHaver: bossHealthBar=1  OnlyAllowSpecialBossDamage=0  max
   是零证据量的假读数，已从两个驱动里删除。
 - 任何把「相机手动控制 + 贴玩家」当作过场证据的判据：原生 boss 入场/击杀镜头
   本来就满足它，同样恒真。
+- **`TerrorPortal.transform.localScale.x`**：m1–m4 四窗实测恒为 `1.0`。
+  `HandlePortal()`（`decompiled/PastLabMarineController.cs:78-88`）只改材质
+  `_LocalTime` 并推进 `ela2`，**不动缩放**，所以那个「`radiusMin`」读数不携带信息。
+  雾半径改读真正的 `DimensionFogController.radius`。
+- **客机的本地 `PastLabMarineController` 字段**：`TerrorPortal.activeInHierarchy`、
+  四具演员的 `activeInHierarchy`、`VictoryTalkDoer.activeInHierarchy` 在客机上
+  永远是假——`StopAllCoroutines()` 停掉了 `HandlePortal()`/`HandleBossKilled()`，
+  没有任何东西会去激活它们。拿它们要求客机等于要求一个产品明确不做的事。
+- **客机 `pastSceneShownTexts` 的「非空」**：`PastLabMarineController.Engage()`（`:63`）
+  的入场对白 `#PRIMERDYNE_MARINE_ENTRY_01` 走同一条 `Dialogue` 通道，从入场起表就非空。
+  只认 boss 倒下之后**首次出现**的文本，才对应 `HandleBossKilled()` 的胜利对白。
 
 ## 边界
 

@@ -18,6 +18,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -39,12 +40,18 @@ public sealed partial class RealPlayProbe
     private int MarineDeathClipFrames;
     private bool MarineBodyGone;
 
-    // N2 传送门 / 实验室演员 / 收尾。
+    // N2 传送门 / 实验室演员 / 收尾。主机读本地控制器字段；客机读 PAST-SCENE 通道的 view
+    // （见 `MarineSamplePastSceneChannel` 的注释），两套读数落在同一组具名量上。
     private bool MarinePortalSeen;
-    private float MarinePortalRadiusMin = -1f;
     private int MarineActorsAliveMax;
     private bool MarineActorsHidden;
     private bool MarineVictoryTalkSeen;
+    private bool MarineVictoryDialogueSeen;
+    private int MarineChannelViews;
+    private string MarineChannelSources = "";
+    private int MarineFogCount;
+    private float MarineFogRadiusMin = -1f;
+    private float MarineFogRadiusMax = -1f;
     private bool MarineFreezeSeen;
     private bool MarineTimeTubeSeen;
     private bool MarineTimeScaleRestored;
@@ -215,10 +222,13 @@ public sealed partial class RealPlayProbe
                     + " gone=" + (MarineBodyGone ? 1 : 0)
                     + " clips=[" + MarineJoin(MarineClips) + "]"
                     + " portal=" + (MarinePortalSeen ? 1 : 0)
-                    + " radiusMin=" + MarinePortalRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " fogN=" + MarineFogCount
+                    + " fogRadius=" + MarineFogRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + ".." + MarineFogRadiusMax.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                     + " actorsMax=" + MarineActorsAliveMax
                     + " actorsHidden=" + (MarineActorsHidden ? 1 : 0)
-                    + " victoryTalk=" + (MarineVictoryTalkSeen ? 1 : 0)
+                    + " victoryTalk=" + (MarineVictoryTalk() ? 1 : 0)
+                    + " views=" + MarineChannelViews
                     + " freeze=" + (MarineFreezeSeen ? 1 : 0)
                     + " credits=" + (MarineTimeTubeSeen ? 1 : 0)
                     + " settlement=" + (MarineVictorySettlement ? 1 : 0));
@@ -290,6 +300,15 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    // 胜利对白这张子项的载体两端不同：主机是 `VictoryTalkDoer` 这个 GameObject 被
+    // `HandleBossKilled()` 激活（`:274`）；客机不跑那条协程，对白由 PAST-SCENE 的
+    // `Dialogue` 帧经 `ApplyPastSceneDialogue` 写进 `pastSceneShownTexts`（`:1304-1327`）。
+    // 所以判据按端取各自的承载物，不是给客机放水——客机上 `VictoryTalkDoer` 永远不会亮。
+    private bool MarineVictoryTalk()
+    {
+        return role == "A" ? MarineVictoryTalkSeen : MarineVictoryDialogueSeen;
+    }
+
     private void MarineSampleBody()
     {
         AIActor actor = role == "A" ? MarineBoss : MarineReplica;
@@ -320,31 +339,17 @@ public sealed partial class RealPlayProbe
         // 场景控制器（传送门、四具实验室演员、胜利对白）。m3 诊断证明**客机上也有同一套**：
         //   A  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 actors=4 victoryTalk=1
         //   B  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 actors=4 victoryTalk=1
-        // 所以两端都用它，不再把客机整段置空。
+        // 但「有对象」不等于「这些对象在演」。产品的分工是：客机**不跑**本地导演
+        // （`RegisterPastSceneController` 在客机上 `StopAllCoroutines()` 并禁用全部 `TalkDoerLite`，
+        // `src/EtgMultiplayerPastScene.cs:276-284`；`PastSceneClientDirectorPrefix` 只在
+        // `pastSceneApplyingControl` 为真时放行 `Update`/`OnBossKilled`，`:222-226`），
+        // 客机看到的传送门/演员/对白全部由 PAST-SCENE 通道的 view 与 Dialogue 帧呈现。
+        // 所以两端读**各自真正承载表现的那个对象**：主机读控制器字段，客机读通道。
+        // 这不是为客机放宽判据——`OnBossKilled` 在客机上本来就不该执行，
+        // 拿它的效果去要求客机等于要求一个产品明确不做的事。
         MarineProbeController(role);
-        PastLabMarineController controller = MarineFindController();
-        if (controller != null)
-        {
-            // 传送门：`Engage()` 把它 `SetActive(true)`（decompiled/PastLabMarineController.cs:74）。
-            // 半径证据取 `TerrorPortal` 的 localScale——原版 `HandlePortal()` 在 :78-88 逐帧改材质
-            // `_LocalTime` 并推进缩放，这里只读，不改。
-            if (controller.TerrorPortal != null && controller.TerrorPortal.gameObject.activeInHierarchy)
-            {
-                MarinePortalSeen = true;
-                float radius = controller.TerrorPortal.transform.localScale.x;
-                if (MarinePortalRadiusMin < 0f || radius < MarinePortalRadiusMin) MarinePortalRadiusMin = radius;
-            }
-            int alive = 0;
-            if (MarineActive(controller.LeftRedMarine)) alive++;
-            if (MarineActive(controller.LeftGreenMarine)) alive++;
-            if (MarineActive(controller.RightRedMarine)) alive++;
-            if (MarineActive(controller.RightGreenMarine)) alive++;
-            if (alive > MarineActorsAliveMax) MarineActorsAliveMax = alive;
-            if (MarineActorsAliveMax > 0 && alive == 0) MarineActorsHidden = true;
-            // 胜利对白：`HandleBossKilled()` 在 :274 把它 `SetActive(true)`，随后 `Interact`（:288）。
-            if (controller.VictoryTalkDoer != null && controller.VictoryTalkDoer.gameObject.activeInHierarchy)
-                MarineVictoryTalkSeen = true;
-        }
+        if (role == "A") MarineSampleHostController(); else MarineSampleChannel();
+        MarineSampleFog();
         if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) MarineFreezeSeen = true;
         // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
         // :329 置假）。不再并列 `CreditsPanel.activeInHierarchy`——那是 DF GUI 常驻件，
@@ -357,6 +362,127 @@ public sealed partial class RealPlayProbe
         MarineVictorySettlement = Field<bool>("settlementVisible")
             || Field<bool>("victorySettlementRequested")
             || Field<bool>("settlementPending");
+    }
+
+    private void MarineSampleHostController()
+    {
+        PastLabMarineController controller = MarineFindController();
+        if (controller == null) return;
+        // 传送门：`Engage()` 在 :74 把它 `SetActive(true)`，随后 `HandlePortal()`（`:78-88`）
+        // 播 5 秒后 `PlayAndDisableObject("portal_out")`。它是**开场**效果，不是收尾，
+        // 所以不按死亡门限。m4 实测这是真实翻转：`MARINE-CONTROLLER` 在玩家走到触发线前
+        // 读到 `portalActive=0`，`Engage()` 之后变为 1。
+        //
+        // 不读 `TerrorPortal.localScale.x`：`HandlePortal()` 只改材质 `_LocalTime`、
+        // 不动缩放，那个读数任何时刻都是 1.0（m1–m4 四窗实测如此），零证据量。
+        if (controller.TerrorPortal != null && controller.TerrorPortal.gameObject.activeInHierarchy)
+            MarinePortalSeen = true;
+        int alive = 0;
+        if (MarineActive(controller.LeftRedMarine)) alive++;
+        if (MarineActive(controller.LeftGreenMarine)) alive++;
+        if (MarineActive(controller.RightRedMarine)) alive++;
+        if (MarineActive(controller.RightGreenMarine)) alive++;
+        if (alive > MarineActorsAliveMax) MarineActorsAliveMax = alive;
+        if (MarineActorsAliveMax > 0 && alive == 0) MarineActorsHidden = true;
+        // 胜利对白：`HandleBossKilled()` 在 :274 把它 `SetActive(true)`，随后 `Interact`（:288）。
+        // m4 实测开场读到 `victoryTalk=0`、死亡后才为 1，激活本身就是信号。
+        if (controller.VictoryTalkDoer != null && controller.VictoryTalkDoer.gameObject.activeInHierarchy)
+            MarineVictoryTalkSeen = true;
+    }
+
+    // #619 同款判据：客机的表现走 PAST-SCENE 通道。主机每帧把被登记 renderer 的位置/可见性
+    // 编成 `Mesh`/`Particles` 帧（`PastSceneCapture.ReadRenderer`，`src/EtgMultiplayerPastSceneVisual.cs:67`），
+    // 客机在 `ApplyPastSceneFrame` 里建 `PastSceneVisual` 并逐帧写 `renderer.enabled = frame.Visible`
+    // （`src/EtgMultiplayerPastScene.cs:924-940`、`EtgMultiplayerPastSceneVisual.cs:265`）。
+    // 所以「客机上演员还在不在画面上」等价于「通道里那几条 view 的 renderer 还开着没有」。
+    private void MarineSampleChannel()
+    {
+        IDictionary views = Field<IDictionary>("pastSceneViews");
+        int total = 0, portal = 0;
+        bool leftRed = false, leftGreen = false, rightRed = false, rightGreen = false;
+        string sources = "";
+        if (views != null)
+            foreach (DictionaryEntry entry in views)
+            {
+                total++;
+                object visual = entry.Value;
+                if (!MarineChannelVisible(visual)) continue;
+                string source = MarineMember(visual, "Source") as string;
+                if (string.IsNullOrEmpty(source)) continue;
+                if (sources.Length < 240) sources += (sources.Length == 0 ? "" : "|") + source;
+                if (source.IndexOf("/TerrorPortal/", StringComparison.Ordinal) >= 0) portal++;
+                if (source.IndexOf("/LeftRedMarine/", StringComparison.Ordinal) >= 0) leftRed = true;
+                else if (source.IndexOf("/LeftGreenMarine/", StringComparison.Ordinal) >= 0) leftGreen = true;
+                else if (source.IndexOf("/RightRedMarine/", StringComparison.Ordinal) >= 0) rightRed = true;
+                else if (source.IndexOf("/RightGreenMarine/", StringComparison.Ordinal) >= 0) rightGreen = true;
+            }
+        MarineChannelViews = total;
+        MarineChannelSources = sources;
+        // 与主机同一条口径：传送门是开场效果，不按死亡门限。
+        if (portal > 0) MarinePortalSeen = true;
+        // 按**具名演员**计数，不数 renderer：每具演员自己带一张阴影 sprite，数 renderer 会得 8。
+        int actors = (leftRed ? 1 : 0) + (leftGreen ? 1 : 0) + (rightRed ? 1 : 0) + (rightGreen ? 1 : 0);
+        if (actors > MarineActorsAliveMax) MarineActorsAliveMax = actors;
+        if (MarineActorsAliveMax > 0 && actors == 0) MarineActorsHidden = true;
+        // 胜利对白在客机上是一条 `PastSceneWire.Dialogue` 帧，`ApplyPastSceneDialogue` 把它
+        // 记进产品字段 `pastSceneShownTexts`（`src/EtgMultiplayerPastScene.cs:1304-1327`）。
+        //
+        // 不能只看「这张表非空」——`PastLabMarineController.Engage()`（`:63`）自己的
+        // `#PRIMERDYNE_MARINE_ENTRY_01` 入场对白也走同一条通道，那样从入场起就恒真。
+        // 所以只认 **boss 已经倒下之后**才第一次出现的文本：入场对白在 boss 死前就已经
+        // 出现过，会被排除；胜利对白是 `HandleBossKilled()`（`:288`）在玩家传送（`:265`）
+        // 之后才 `Interact` 的，必然落在死亡之后。
+        IDictionary texts = Field<IDictionary>("pastSceneShownTexts");
+        if (texts != null)
+            foreach (DictionaryEntry entry in texts)
+            {
+                string text = entry.Value as string;
+                if (string.IsNullOrEmpty(text)) continue;
+                if (!MarineDialogueTexts.Add(text)) continue;
+                if (MarineBodyGone) MarineVictoryDialogueSeen = true;
+            }
+    }
+
+    private readonly HashSet<string> MarineDialogueTexts = new HashSet<string>();
+
+    private static bool MarineChannelVisible(object visual)
+    {
+        Renderer renderer = MarineMember(visual, "renderer") as Renderer;
+        if (renderer == null || !renderer.enabled) return false;
+        GameObject root = MarineMember(visual, "root") as GameObject;
+        return root != null && root.activeInHierarchy;
+    }
+
+    private static object MarineMember(object owner, string name)
+    {
+        if (owner == null) return null;
+        Type type = owner.GetType();
+        while (type != null)
+        {
+            FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field != null) return field.GetValue(owner);
+            type = type.BaseType;
+        }
+        return null;
+    }
+
+    // 雾半径是这条子范围里真正会变的量：`DimensionFogController.radius`
+    // （decompiled/DimensionFogController.cs:13/21/35）在 `Update()` 里按
+    // Growing(`growSpeed`)/Contracting(`contractSpeed`)/Stable 三段推进，
+    // `BossFinalMarinePortalBehavior`（`:107`）把它交给 Marine 的传送门行为。
+    // 客机的 `Update()` 被 `PastSceneFogUpdatePrefix` 挡掉，字段由 `ApplyPastSceneFrame`
+    // 的 `Fog` 分支按主机帧写入（`src/EtgMultiplayerPastScene.cs:1014-1025`）——
+    // 两端读同一字段，只是驱动者不同。
+    private void MarineSampleFog()
+    {
+        foreach (DimensionFogController fog in UnityEngine.Object.FindObjectsOfType<DimensionFogController>())
+        {
+            if (fog == null) continue;
+            MarineFogCount++;
+            float radius = fog.radius;
+            if (MarineFogRadiusMin < 0f || radius < MarineFogRadiusMin) MarineFogRadiusMin = radius;
+            if (radius > MarineFogRadiusMax) MarineFogRadiusMax = radius;
+        }
     }
 
     private static bool MarineActive(tk2dSpriteAnimator animator)
@@ -420,27 +546,34 @@ public sealed partial class RealPlayProbe
             ? (MarineVictorySettlement ? "observed:credits-and-settlement" : "observed:credits-start")
             : "INCOMPLETE(credits-not-reached)";
         MarineObservation.N3 = "portalSeen=" + MarinePortalSeen
-            + " portalRadiusMin=" + MarinePortalRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+            + " fogN=" + MarineFogCount
+            + " fogRadius=" + MarineFogRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+            + ".." + MarineFogRadiusMax.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
             + " freezeSeen=" + MarineFreezeSeen
             + " timeScaleRestored=" + MarineTimeScaleRestored;
         MarineObservation.N4 = MarineActorsAliveMax > 0 && MarineActorsHidden
             ? "observed:lab-actors-retired(max=" + MarineActorsAliveMax + ")"
             : "INCOMPLETE(lab-actors-still-visible,max=" + MarineActorsAliveMax + ")";
-        MarineObservation.N5 = "victoryTalk=" + MarineVictoryTalkSeen
-            + " clips=" + MarineClips.Count;
-        MarineObservation.status = body && ending && MarineVictoryTalkSeen
+        MarineObservation.N5 = "victoryTalk=" + MarineVictoryTalk()
+            + " clips=" + MarineClips.Count
+            + " views=" + MarineChannelViews;
+        MarineObservation.status = body && ending && MarineVictoryTalk()
             ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(marine-past-native-observation)";
         MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
             + " actorsMax=" + MarineActorsAliveMax
+            + " pastSources=" + MarineChannelSources
             + " error=" + MarineLastError;
         BossFixtureLogBoth("MARINE-VERDICT deathFrames=" + MarineDeathClipFrames
             + " gone=" + (MarineBodyGone ? 1 : 0)
             + " clips=[" + MarineJoin(MarineClips) + "]"
             + " portal=" + (MarinePortalSeen ? 1 : 0)
-            + " radiusMin=" + MarinePortalRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+            + " fogN=" + MarineFogCount
+            + " fogRadius=" + MarineFogRadiusMin.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+            + ".." + MarineFogRadiusMax.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
             + " actorsMax=" + MarineActorsAliveMax
             + " actorsHidden=" + (MarineActorsHidden ? 1 : 0)
-            + " victoryTalk=" + (MarineVictoryTalkSeen ? 1 : 0)
+            + " victoryTalk=" + (MarineVictoryTalk() ? 1 : 0)
+            + " views=" + MarineChannelViews
             + " freeze=" + (MarineFreezeSeen ? 1 : 0)
             + " credits=" + (MarineTimeTubeSeen ? 1 : 0)
             + " settlement=" + (MarineVictorySettlement ? 1 : 0)
