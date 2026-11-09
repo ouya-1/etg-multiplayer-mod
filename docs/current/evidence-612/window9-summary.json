@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "testId": "boss-presentation-challenge-demonwall-room",
+  "issue": 612,
+  "window": "build/native-612-w9-20261110",
+  "criterion": 3,
+  "gaugeCommit": "20842e94 (tests/fixtures only; product src unchanged since 67c2fa11)",
+  "runner": {
+    "roleA": "PASS real play",
+    "roleB": "PASS real play",
+    "fourLinesA": {"room": true, "gather": true, "introCardBar": true, "kill": true, "all": true},
+    "fourLinesB": {"room": true, "gather": true, "introCardBar": true, "kill": true, "all": true},
+    "wrapperStatus": "INCOMPLETE(compile-or-runner-error)",
+    "wrapperReason": "runner rejected on the known native teardown NRE (DemonWallController.OnDestroy -> MarkInaccessible) that fires on B after 'PASS real play'; same defect documented in §7, not introduced by this ticket",
+    "presentationPassed": false
+  },
+  "protocol": {
+    "bothEndsInitializedProtocol231": true,
+    "logLines": 2,
+    "version": "v0.231.0"
+  },
+  "regression": {
+    "normalEnemy": "two BulletRifleMan bodies drew in every sampled row on both ends (body=1, bodyA=1.000); height 7.000 in all but the pre-modifier first 2 rows on A",
+    "shadow": "ShadowObject present, renderer enabled and tint alpha read: A 54 rows shadowA=1.000 plus 2 rows shadowA=0.532 (frames 9138, 0.33 s after A's boss-health-zero at frame 9122 — i.e. during the death fade); B 62/62 shadowA=1.000; shadowSid=71 constant on both ends",
+    "bossBody": "DemonWall actor visible in every shot snapshot on both ends at z=87.750, layer -1981987969 order 0",
+    "note": "the 0.532 rows are the honest proof that the alpha channel really moves; a gauge that only read renderer.enabled would have shown 1.000 through the same frames"
+  },
+  "counts": {
+    "A": "58 DWROW sniper/sustain rows: body=1 x58, shadow=drawn x58, bodyA=1.000 x58, shadowA=1.000 x56 / 0.532 x2",
+    "B": "62 rows: body=1 x62, shadow=drawn x62, bodyA=1.000 x62, shadowA=1.000 x62"
+  },
+  "teardown": {
+    "MarkInaccessibleLines": {"A": 0, "B": 2},
+    "ordering": "B realplay.log:709 'PASS real play' precedes B player.log:11717 NullReferenceException, so the exception is in the exit sequence, not inside the observation window",
+    "attribution": "same native teardown defect as §7 of issue612-demonwall-sniper-height-20261107.md; not fixed, not claimed fixed"
+  },
+  "boundaries": [
+    "one Motion-class window per end, run once",
+    "alpha read is tk2dSprite.color.a; camera culling is still not read",
+    "A's stage-2 screenshot (dw612-A-f6024-s2.png) was requested per the shot row but is not on disk; A's request count is 4 announced / 3 written, so the A-side pixel set is incomplete for that stage. B wrote all 4.",
+    "wrapper status is INCOMPLETE because of the pre-existing teardown NRE, so the window's runner verdict cannot be quoted as PASS"
+  ]
+}
