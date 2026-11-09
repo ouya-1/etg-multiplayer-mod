@@ -120,23 +120,43 @@ pathId `6276977119293869510`）。只要这些 sprite 在客机本地实例化�
 两个修复都值得做（一个让补加载可能成功，一个让失败可重试），但**优先级不由本轮的因果推断决定**，
 见第五节。
 
-## 五、最小修复方向（本轮不实现）
+## 五、已实现的修复（2026-11-10）
 
-1. **补一条已知宿主**，与既有 `Timefall_Collection` 的做法同构（`:1103-1111` 已经在按名字给
-   `timefallcorpse.prefab` 开洞）：`Marine_Ending_Collection` 的宿主是
-   `assets/data/dungeons/finalscenario_soldier.prefab`，加载它之后
-   `FindObjectsOfTypeAll` 就能拿到 collection。这是**新增一个名字→宿主映射**，不改架构。
-2. **负结果不落表**：`LoadPastSceneCollection` 查找失败时不要写 `:1084` 那次 `null`，
-   让下一个 tick 能重试；或在 `ClearPastScene()` 里清空该表。前者更小。
+改动只在 `src/EtgMultiplayerPastScene.cs`，**2 处实质修改**（另 2 处注释）：
 
-两项都要单独一轮实现与验证，本轮不动产品。第 2 项会让**每一次**失败都重扫
-`FindObjectsOfTypeAll<tk2dSpriteCollectionData>()`（扫的是 collection 对象，不是 71 个
-sprite 组件），m7 全程只有 6 次失败，代价可忽略。
+1. **补一条已知宿主**，与既有 `Timefall_Collection` 同构：`host` 的三元表达式新增
+   `Marine_Ending_Collection` → `assets/data/dungeons/finalscenario_soldier.prefab`。
+2. **失败不再落表**：删掉 `LoadPastSceneCollection` 开头那次
+   `pastSceneCollections[collectionName] = null;`。现在只有成功才写表。
+
+**一个被撤销的设计**：我起初还加了「失败最多重试 8 次」的计数器，独立核验指出它引入三个新问题
+（计次发生在 `bundles == null` 检查之前，瞬时未就绪即可烧光额度并把名字永久锁死；
+`host == null` 的名字要多扫 7 轮；新增 static 容器跨楼层保留），
+与该票要消除的死锁属同类后果，只是变有界。已整段撤销。
+
+**代价（如实记录）**：删掉负缓存后，一个**确实不存在**的 collection 名会在每次
+`ResolvePastSceneTexture` 调用时重入 `LoadPastSceneCollection`，每 tick 执行
+`GetAllAssetNames()` 与 `FindObjectsOfTypeAll<tk2dSpriteCollectionData>()`。
+这是本修复的已知代价，未做额外防护——按项目规则，不为「理论上更稳」私自增加有界重试/放弃阈值。
+若后续实测确认该重扫造成可见开销，再单独一轮处理。
+
+**验证（全部离线，未启动游戏）**：
+
+| 项 | 结果 |
+|---|---|
+| `build_and_run.ps1 -BuildOnly` | `BUILD-OK NOT-DEPLOYED`，`error CS` 0 行 |
+| `tests/test_past_scene_visual.ps1` | `PastSceneVisualTests PASS 30` |
+| `tests/test_past_scene_wire.ps1` | `PastSceneWireTests PASS 260` |
+| `tests/test_past_scene_native_api.ps1` | `PastSceneNativeApiTests PASS 27` |
+
+旧失败未改写；上述四行都在改后的工作树上实跑。
+**这不构成原生验收**：客机是否真的拿到 `Marine_Ending_Collection`、那 6 次失败是否消失，
+必须由真实双端窗口回答，本轮没有跑。
 
 ## 六、边界
 
-- 本节一、二、三是 **UnityPy 直读 bundle + `decompiled/` + 现役 `src/`**，没有启动游戏、
-  没有跑窗口、没有改产品。
+- 本节一、二、三是 **UnityPy 直读 bundle + `decompiled/` + 现役 `src/`**；
+  第五节的修复只做了编译与三套离线测试，**没有启动游戏、没有跑窗口**。
 - 「根因一」「根因二」都是**静态确定**的（分别是 `EndsWith` 永不匹配、`:1083` 恒返回缓存 null），
   不依赖运行时假设。但它们**都不构成「那 6 次失败就是这两条造成的」的证明**。
 - 「第 2 步 `FindObjectsOfTypeAll` 为何没命中」**未归因**，见第四节；
@@ -180,3 +200,30 @@ sprite 组件），m7 全程只有 6 次失败，代价可忽略。
 
 资源侧数字（容器条数、71 个引用、`atlas0` 尺寸、collection 是否存在、
 `customFloors.dungeonPrefabPath`）它判 **UNVERIFIABLE**——它无 UnityPy 能力，未独立复核。
+
+## 八、修复改动的独立核验
+
+第五节那 2 处改动单独送独立静态核验（只读、无 shell），**判定 `confirmed`**：
+A–F 六项全部 CONFIRMED，G（每帧重扫）主体成立。它同时要求我更正一条注释——
+`:1149-1150` 原写「按容器路径补加载**一次**」，已不描述「失败不缓存、后续每次解析都重试」
+的新语义，已改为明说重试与已知代价。
+
+它另指出三件**未证但需记录**的事：
+
+1. `:1085` 的缓存命中**不做 Unity 空对象判定**，而 `:1135` 的 `pastSceneTextures` 命中写了
+   `&& value != null`。若某个曾成功缓存的 `tk2dSpriteCollectionData` 之后被销毁，
+   该名字会永久取不到——与本次要消除的死锁同类。该不对称**改动前就存在**，
+   本轮未证其是否真会发生，也未修（不属本票范围）。
+2. `Marine_Ending_Collection` 一旦成功，会进入那张 `static` 且永不清理的表，被跨楼层保留。
+   结构上与既有成功项相同，但这是新增的保留值。
+3. 「每帧重扫」里唯一**新增**的部分是 `GetAllAssetNames()` 与 host 分支内的
+   `LoadAsset<GameObject>` + 第二遍 `FindObjectsOfTypeAll`；
+   `:1152` 那处 `FindObjectsOfTypeAll<tk2dSpriteCollectionData>()` **改动前就每帧跑**，
+   负缓存只短路它之后的路径。它据此判我原稿里把两处都算作「本改动新增」是 **REFUTED**。
+
+对 `host == null`（既非 Timefall 也非 Marine）的名字，核验给了确定结论：
+改动前首次扫一遍后写入负缓存、此后**零扫描**直接返回 null；改动后每次解析都扫一遍再返回 null。
+返回值与副作用完全相同，差别是「每进程扫一次」变成「每次解析扫一次」——是常量开销变差，
+**不是行为回归**。
+
+修复**未部署、未合并、未进发行**；只在工作分支 `fix/641-main-sync-20261107b`。

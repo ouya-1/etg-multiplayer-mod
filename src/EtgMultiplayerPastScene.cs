@@ -45,7 +45,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
         private readonly HashSet<GameObject> pastSceneVfxPrefabs = new HashSet<GameObject>();
         private readonly Dictionary<string, Texture> pastSceneTextures = new Dictionary<string, Texture>();
-        // #619：按 collection 名缓存补加载结果（null 也缓存，避免每帧重扫 bundle）。
+        // #619：按 collection 名缓存**成功**的补加载结果；失败不写这张表（#620）。
         private static readonly Dictionary<string, tk2dSpriteCollectionData> pastSceneCollections =
             new Dictionary<string, tk2dSpriteCollectionData>();
         private readonly Dictionary<uint, Transform> pastSceneTextAnchors = new Dictionary<uint, Transform>();
@@ -1075,13 +1075,14 @@ namespace EtgMultiplayer
         // 那些 collection 要到演出时才进内存——实测 w40 它们根本没进来。这里按
         // tk2d 的容器约定 `<...>/<collectionName> data/<collectionName>.prefab`
         // 在所有已加载 bundle 里精确找 prefab，取它身上的 `tk2dSpriteCollectionData`。
-        // 只做一次（按名缓存），找不到返回 null，由调用方照旧打 unavailable。
+        // #620：失败**不落表**。过去这里先写 `pastSceneCollections[collectionName] = null`
+        // 再去查找，于是「包还没加载」被记成「永远没有」，同一个名字此后整个进程都取不到。
+        // 现在只有成功才写表；失败下次调用会重新走查找，包就绪后自然成功。
         private static tk2dSpriteCollectionData LoadPastSceneCollection(string collectionName)
         {
             if (collectionName == "") return null;
             tk2dSpriteCollectionData cached;
             if (pastSceneCollections.TryGetValue(collectionName, out cached)) return cached;
-            pastSceneCollections[collectionName] = null;
             string suffix = "/" + collectionName.ToLowerInvariant() + ".prefab";
             Dictionary<string, AssetBundle> bundles = (Dictionary<string, AssetBundle>)typeof(ResourceManager)
                 .GetField("LoadedBundles", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
@@ -1106,8 +1107,13 @@ namespace EtgMultiplayer
             // 加载那个 prefab 就会把它带进内存。w43 实测客机
             // `PAST-SCENE texture unavailable: Timefall_Collection` 7556 次——产品确实会
             // 登记 `TimefallCorpse(Clone)`（`EtgMultiplayerPastScene.cs:709`），走得到。
+            // #620：Marine 的结局图集同样没有 `<名字>.prefab`——`Marine_Ending_Collection`
+            // 是 `dungeons/finalscenario_soldier` 里 `FinalScenario_Soldier` 的子资源，
+            // 该包 `m_Container` 只有那一条 prefab 路径。加载宿主管家后 collection 就进内存。
             string host = collectionName == "Timefall_Collection"
-                ? "assets/resourcesbundle/global prefabs/timefallcorpse.prefab" : null;
+                ? "assets/resourcesbundle/global prefabs/timefallcorpse.prefab"
+                : collectionName == "Marine_Ending_Collection"
+                    ? "assets/data/dungeons/finalscenario_soldier.prefab" : null;
             if (host == null) return null;
             foreach (AssetBundle bundle in bundles.Values)
             {
@@ -1141,7 +1147,10 @@ namespace EtgMultiplayer
             //   `Boss_Final_Pilot_Collection` 失败 5 次、`Pilot_Ending_Collection` 16 次。
             // 它们只在 boss / 结局演出真正实例化时才被带进内存，而客机不跑本地导演。
             // `FindObjectsOfTypeAll` 只看已加载对象，所以必须在找不到时按容器路径补加载
-            // 一次——否则结局演出与巨型激光永远拿不到正确图集。
+            // ——否则结局演出与巨型激光永远拿不到正确图集。
+            // #620：补加载失败不再被缓存（见 `LoadPastSceneCollection`），所以包晚就绪时
+            // 后续每次解析都会重试，直到成功为止。代价是「确实不存在的名字」每次解析都要
+            // 重扫一遍 bundle 资产名；这是刻意接受的，未加放弃阈值。
             tk2dSpriteCollectionData found = null;
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
                 if (candidate != null && candidate.spriteCollectionName == name) { found = candidate; break; }
