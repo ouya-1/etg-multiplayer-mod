@@ -524,7 +524,17 @@ namespace EtgMultiplayer
             tickSectionLine.Length = 0;
             tickSectionLine.Append("TICKS   nested:CheckpointLayoutHash n=")
                 .Append(tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
-                .Append(" scope=nested parent=sess:TickSession");
+                .Append(" p50=").Append(TickSectionQuantile(TickAllocSlotCheckpointLayoutHash, 0.5)
+                    .ToString("0.00", CultureInfo.InvariantCulture))
+                .Append("ms p95=").Append(TickSectionQuantile(TickAllocSlotCheckpointLayoutHash, 0.95)
+                    .ToString("0.00", CultureInfo.InvariantCulture))
+                .Append("ms max=").Append(TickSectionMs(tickSectionMaxTicks[TickAllocSlotCheckpointLayoutHash])
+                    .ToString("0.00", CultureInfo.InvariantCulture))
+                .Append("ms avg=").Append((tickSectionSamples[TickAllocSlotCheckpointLayoutHash] > 0L
+                    ? TickSectionMs(tickSectionTicks[TickAllocSlotCheckpointLayoutHash])
+                        / tickSectionSamples[TickAllocSlotCheckpointLayoutHash] : 0.0)
+                    .ToString("0.000", CultureInfo.InvariantCulture))
+                .Append("ms scope=nested parent=sess:TickSession");
             AppendTickSectionHeap(TickAllocSlotCheckpointLayoutHash);
             LogBoth(tickSectionLine.ToString());
         }

@@ -286,20 +286,27 @@ namespace EtgMultiplayer
             long hashHeapStart;
             long hashStart = plugin.TickSectionBegin(out hashHeapStart);
             GC.used += 8192L;
+            plugin.profileClock.ticks += 7L;
             plugin.TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
             GC.used += 4096L;
             plugin.TickSectionEnd(TickSlotSession, start);
             Check(plugin.tickSectionHeapPositive[TickSlotSession] == 16384L
                 && plugin.tickSectionHeapPositive[TickAllocSlotCheckpointLayoutHash] == 8192L,
                 "nested hash keeps the parent heap start intact");
+            Check(plugin.tickSectionTicks[TickAllocSlotCheckpointLayoutHash] == 7L
+                && plugin.tickSectionTicks[TickSlotSession] == 7L,
+                "nested time is observable while remaining inside the parent interval");
             plugin.ReportTickSections(10.0);
             Check(plugin.lines[0].Contains("netPosKB/f=16.000 netKB/f=16.000")
                 && plugin.lines[0].Contains("heapCalls=1 nestedCalls=1 heapReads=4")
                 && plugin.lines[0].Contains("netWorst=sess:TickSession"),
                 "nested hash is excluded from aggregate positive net and calls");
-            Check(plugin.lines[TickSectionSlotCount].Contains("nested:CheckpointLayoutHash n=1 scope=nested parent=sess:TickSession")
+            Check(plugin.lines[TickSectionSlotCount].Contains("nested:CheckpointLayoutHash n=1")
+                && plugin.lines[TickSectionSlotCount].Contains("scope=nested parent=sess:TickSession")
                 && plugin.lines[TickSectionSlotCount].Contains("netPosKB/call=8.000 netPosKB/f=8.000 netKB/f=8.000 negCalls=0"),
                 "nested detail preserves its own calls and common frame denominator");
+            Check(plugin.lines[TickSectionSlotCount].Contains("n=1 p50=7.00ms p95=7.00ms max=7.00ms avg=7.000ms scope=nested"),
+                "nested detail reports its own time without counting it in the parent chain");
             hashStart = plugin.TickSectionBegin(out hashHeapStart);
             GC.used -= 32768L;
             plugin.TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);

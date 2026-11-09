@@ -64,6 +64,11 @@ def tick_heap_windows(source, selected, role):
             "heapProbeMs": float(fields["heapProbeMs"]), "heapReads": int(fields["heapReads"]),
             "negativeCalls": int(fields["negCalls"]), "netWorst": fields["netWorst"],
             "slots": [{"name": slot["name"], "calls": int(slot["n"]),
+                **({"p95Ms": float(slot["p95"].removesuffix("ms")),
+                    "maxMs": float(slot["max"].removesuffix("ms")),
+                    "avgMs": float(slot["avg"].removesuffix("ms"))}
+                   if "p95" in slot and slot["p95"].endswith("ms") and "max" in slot and slot["max"].endswith("ms")
+                   and "avg" in slot and slot["avg"].endswith("ms") else {}),
                 "positiveNetKiBPerFrame": float(slot["netPosKB/f"]),
                 "positiveNetKiBPerCall": float(slot["netPosKB/call"]),
                 "signedNetKiBPerFrame": float(slot["netKB/f"]), "negativeCalls": int(slot["negCalls"])}
@@ -83,6 +88,16 @@ def tick_heap_windows(source, selected, role):
             "signedNetKiBPerFrame": signed / frames, "negativeCalls": sum(slot["negativeCalls"] for window, slot in rows)})
     totals.sort(key=lambda row: row["positiveNetKiBPerFrame"], reverse=True)
     nested_totals = [row for row in totals if row["name"].startswith("nested:")]
+    for row in nested_totals:
+        calls = row["calls"]
+        timed = [(window, next(slot for slot in window["slots"] if slot["name"] == row["name"]))
+            for window in windows if "maxMs" in next(slot for slot in window["slots"] if slot["name"] == row["name"])]
+        weighted = sum(float(slot["avgMs"]) * int(slot["calls"]) for window, slot in timed)
+        timed_calls = sum(int(slot["calls"]) for window, slot in timed)
+        row.update({"timedCalls": timed_calls,
+            "timeP95MsMax": max((float(slot["p95Ms"]) for window, slot in timed), default=None),
+            "timeMaxMs": max((float(slot["maxMs"]) for window, slot in timed), default=None),
+            "timeAvgMsWeighted": weighted / timed_calls if timed_calls else None})
     totals = [row for row in totals if not row["name"].startswith("nested:")]
     return {"status": "OBSERVED", "windows": windows, "frames": frames, "slots": totals,
         "nestedSlots": nested_totals,

@@ -373,10 +373,26 @@ class FrameTimingPairAnalysisTests(unittest.TestCase):
         self.assertEqual(heap["positiveNetPre21SlotsKiBPerFrame"], 4)
         self.assertEqual(heap["negativeCalls"], 1)
         self.assertEqual(heap["nestedSlots"][0]["signedNetKiBPerFrame"], -3)
+        self.assertIsNone(heap["nestedSlots"][0]["timeMaxMs"])
         path = self.directory / "B/BepInEx/plugins/etgm_logs/etgm_pid1.log"
         path.write_text(path.read_text().replace("nestedCalls=600", "nestedCalls=601"))
         with self.assertRaisesRegex(ValueError, "nested-detail"):
             ANALYSIS.analyze(self.directory)
+
+    def test_nested_hash_time_fields_are_optional_and_reported(self):
+        self.test_nested_hash_is_separate_and_must_match_its_header()
+        for role in ("A", "B"):
+            path = self.directory / role / "BepInEx/plugins/etgm_logs/etgm_pid1.log"
+            path.write_text(path.read_text().replace("nestedCalls=601", "nestedCalls=600").replace(
+                "nested:CheckpointLayoutHash n=600 scope=nested",
+                "nested:CheckpointLayoutHash n=600 p50=0.00ms p95=0.25ms max=76.96ms avg=0.163ms scope=nested"),
+                encoding="utf-8")
+        result = ANALYSIS.analyze(self.directory)
+        nested = result["roles"]["B"]["tickHeap"]["nestedSlots"][0]
+        self.assertEqual(nested["timedCalls"], 600)
+        self.assertEqual(nested["timeP95MsMax"], .25)
+        self.assertEqual(nested["timeMaxMs"], 76.96)
+        self.assertEqual(nested["timeAvgMsWeighted"], .163)
 
 
 if __name__ == "__main__":
