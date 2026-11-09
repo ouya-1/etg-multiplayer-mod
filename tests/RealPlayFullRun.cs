@@ -3836,6 +3836,12 @@ public sealed partial class RealPlayProbe
                 exit.detail = "same-floor native room and rigidbody position agree after normal navigation";
                 Log("FULLRUN boss-egress PASS floor=" + floor + " from=" + exit.sourceName + " to=" + exit.targetName);
                 fullRunBossExit = null;
+                if (!FullRunBossRush)
+                {
+                    exit.source = null;
+                    exit.target = null;
+                    exit.data = null;
+                }
                 WriteFullRunBossExits();
             }
         }
