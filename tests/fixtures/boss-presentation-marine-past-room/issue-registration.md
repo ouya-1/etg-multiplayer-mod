@@ -38,7 +38,9 @@ BossFinalMarine  HealthHaver: bossHealthBar=1  OnlyAllowSpecialBossDamage=0  max
 `OnlyAllowSpecialBossDamage=0` 意味着**普通枪就能打**，不需要
 `PassiveReflectItem` 那套反射路径。
 
-## 观察项（对应 #620 子范围）
+## 现有观测字段（不是完整验收）
+
+2026-11-09 独立复核：m5 的 REVIEW_REQUIRED 不足以关闭第3项，票回2/3；量具源码本次未改。下表只说明当前字段来源，不能把累计min/max、曾出现标志或计数当作逐对象/时序/像素一致性。具体限制见 `docs/current/evidence-614-622/marine-past-criteria-20261109.md`。
 
 **两端读各自真正承载表现的对象。** 产品的分工是：客机**不跑**本地 Past 导演
 （`RegisterPastSceneController` 在客机上 `StopAllCoroutines()` 并禁用全部 `TalkDoerLite`，
@@ -56,10 +58,8 @@ BossFinalMarine  HealthHaver: bossHealthBar=1  OnlyAllowSpecialBossDamage=0  max
 | `freeze` / `credits` / `timeScaleRestored` | `Pixelator.saturation` / `TimeTubeCreditsController.IsTimeTubing` / `Time.timeScale` | 同（两端都采，对应 `:279-297`） |
 | `settlement` | 产品 `settlementVisible`（`victorySettlementRequested`/`settlementPending` 只作补充） | 同 |
 
-`actorsMax=4` 在客机上是**通道里四具演员的 view 都可见**，不是本地控制器字段——
-m1/m2 的 `actorsMax=0` 曾把「采样路径写死 `role == "A"`」误读成「客机没有对象」，
-m3 的 `MARINE-CONTROLLER` 探针才证明两端控制器字段完全相同。判据读数为 0 时
-必须先分清是对象不存在、还是采样路径没走到。
+当前 B 侧 `actorsMax=4` 是四个演员路径名都命中过可见 renderer，**包括仅阴影可见的情况**，不等于四具本体都已证明呈现。
+m1/m2 的 `actorsMax=0` 曾把「采样路径写死 `role == "A"`」误读成「客机没有对象」；m3 探针证明两端控制器及相关字段存在。读数为0时需先分清未采样、未找到和实际不可见。
 
 ## 不采用的量具
 
@@ -72,13 +72,8 @@ m3 的 `MARINE-CONTROLLER` 探针才证明两端控制器字段完全相同。�
   `HandlePortal()`（`decompiled/PastLabMarineController.cs:78-88`）只改材质
   `_LocalTime` 并推进 `ela2`，**不动缩放**，所以那个「`radiusMin`」读数不携带信息。
   雾半径改读真正的 `DimensionFogController.radius`。
-- **客机的本地 `PastLabMarineController` 字段**：`TerrorPortal.activeInHierarchy`、
-  四具演员的 `activeInHierarchy`、`VictoryTalkDoer.activeInHierarchy` 在客机上
-  永远是假——`StopAllCoroutines()` 停掉了 `HandlePortal()`/`HandleBossKilled()`，
-  没有任何东西会去激活它们。拿它们要求客机等于要求一个产品明确不做的事。
-- **客机 `pastSceneShownTexts` 的「非空」**：`PastLabMarineController.Engage()`（`:63`）
-  的入场对白 `#PRIMERDYNE_MARINE_ENTRY_01` 走同一条 `Dialogue` 通道，从入场起表就非空。
-  只认 boss 倒下之后**首次出现**的文本，才对应 `HandleBossKilled()` 的胜利对白。
+- **客机本地控制器对象的 `activeInHierarchy`**：不能代表 PAST-SCENE view 的表现。对象可能预置激活（m4的四具演员就是如此），产品关闭本地renderer、改用远端view；“本地所有字段永远为假”的旧表述撤回。
+- **客机 `pastSceneShownTexts` 的「非空」**：入场对白也走 `Dialogue` 通道。当前改成死亡后首次出现的文本仍然没有绑定VictoryTalkDoer、文本id或预期台词；不据此单独验收胜利对白。
 
 ## 边界
 

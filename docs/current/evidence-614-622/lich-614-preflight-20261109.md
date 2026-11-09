@@ -1,97 +1,39 @@
-# #614 Lich/Megalich 第 3 项前置静态核对（2026-11-09）
+# #614 Lich 阶段衔接：当前核验边界
 
-本票第 3 项「真实双端正常 P1→P2→P3 输入/镜头/房间/生命周期衔接成立」尚未开窗口。
-下面是把窗口跑起来之前必须先定清楚的东西，全部来自只读源码。
+更新：2026-11-09。当前源码基线 `4dbd0b90`。第 3 项「真实双端正常 P1→P2→P3 输入/镜头/房间/生命周期衔接成立」仍缺原生证据，保持 **2/3（本轮 +0）**。
 
-## 产品已有
+## 更正：不能从拒绝名单或房间名搜索推断缺陷
 
-- `PastSceneDeathTypes`（`src/EtgMultiplayerPastScene.cs:99-101`）已含
-  `LichDeathController` / `MegalichDeathController` / `InfinilichDeathController`，
-  所以三阶段 boss 死亡都进 PAST-SCENE 权威通道（主机发、客机不跑本地导演）。
-- `HasManualDeathShow`（`src/EtgMultiplayerBossDeath.cs:80-81`）已认这两具，
-  移除包会带 `DeathFlagsBoss`。
-- `DeathDirectorUnsafeOnReplica`（`:295`）对 `MegalichDeathController` 返回真：
-  客机**拒绝**在副本上跑它的 `OnBossDeath`，直接回收身体。
+此前 `b089915e`、`4dbd0b90` 中关于「无跨房同步」「客机会运行 Lich 本地死亡导演」的推导，已由独立静态核验 **refuted**。旧提交保留；不把它们继续作为修改产品的依据。
 
-## 产品没有（本票的真实缺口，待窗口验证）
+实际调用链有两处被遗漏的前置分流：
 
-**没有任何「Lich 跨房间」专用同步。** 全 `src/` 搜索 `LichRoom02` / `LichRoom03` /
-`lich transition` 只命中一处注释（`EtgMultiplayerBossDeath.cs:287`），无实现。
+- `src/EtgMultiplayerMod.cs:4274,4296`：`TryRetainPastSceneTerminal` 的结果计入 `streamedDeath`，仅未被接管时才调用 `ReplayBossDeathShow`。
+- `src/EtgMultiplayerPastScene.cs:99-107,389-403`：Lich/Megalich/Infinilich 均在 Past 类型表内；正常客机移除路径保留场景终态载体并停用本地副本，不进入通用反射死亡导演。
+- 同文件 `:165-170`：已安装的 `PastSceneDeathPrefix` 对开始会话后的客机返回 `false`。仅看到 `MethodInfo.Invoke` 也不能推断绕过该目标方法的 Harmony 前缀。
 
-原生链路（`decompiled/LichDeathController.cs:104-200`）：
+因此，`DeathDirectorUnsafeOnReplica` 没写 Lich，不证明客机会运行它的 `OnBossDeath`；正常 Past 分流也不是通过 Megalich 拒绝名单执行的。
 
-1. `HandlePostDeathCR` 播 `death`、淡影、`HellDragVFX` 逐玩家 `Do(player)`；
-2. `Pixelator.FadeToBlack(0.1f)`、`camera.SetZoomScaleImmediate(0.75f)`、`camera.LockToRoom = true`；
-3. 对**每个本机玩家** `SetInputOverride("lich transition")`；
-4. 找到 `LichRoom02` 的房间，把玩家搬过去，`VisibleRoom` 设成它；
-5. 之后 Megalich 出场（P2），再走一次到 `LichRoom03`（P3）。
+## 现有通用承载
 
-## 需要先回答的两个问题（窗口前）
+没有 `LichRoom02/03` 字面词，不等于没有搬人和镜头同步：
 
-### Q1：客机会不会卡在 `lich transition` 输入覆盖上
+- `EtgMultiplayerPastScene.cs:141-144,418-435` 捕获主机原生 `WarpToPoint`/`DoSpinfallSpawn`，`:503-513` 发布，`:910-923,1027-1046` 在客机分发和应用。
+- `:762-795,835-869` 发布 View 与受控 Player 状态；`:1234-1261` 应用镜头、淡入淡出和输入锁。
+- 客机按主机状态设置/清除的是产品键 `etgm-host-past-scene`（`:13,1240-1246`），不是把原版字符串 `lich transition` 原样复制过去。
 
-`"lich transition"` 是**原版自己的**键，不是产品加的。原版由同一段原生协程在搬完人之后
-自己清掉；但客机不跑这段协程（客机不跑本地导演），所以如果主机那条 `SetInputOverride`
-通过任何路径落到客机玩家身上，客机就没有对应的清除方。
+这些是源码承载证据，不是完整 P1→P2→P3 原生验收。
 
-现有就绪谓词（`src/EtgMultiplayerReconnect.cs:346-370`）只认两种过场锁：
-字面键 `"past"` 与产品自己的 `etgm-host-past-scene`。`"lich transition"` 不在其中。
-这不是「该不该放宽」的问题，而是**要先确定客机到底会不会拿到那个键**——
-如果不会，谓词不需要改；如果会，那是产品缺口。
+## 临时改动已撤回
 
-### Q2：`visibilityManager.SuppressPlayerEnteredRoom` 与房间可见性
+此前曾临时将 Lich 加入拒绝名单，并运行构建；随后已撤回，当前没有保留该产品改动。原先的「6 秒看门狗打断演员上的协程」推理也不成立：原版 `LichDeathController.cs:104` 将协程挂在 `GameManager.Instance`，不是 actor。
 
-原生在搬人前设 `megalich.visibilityManager.SuppressPlayerEnteredRoom = true`。
-客机的 Megalich 是副本，这个字段不会被设；但客机的房间可见性由产品通道驱动。
-需要窗口读数确认客机是否也能看到 P2 的 Megalich（而不是停留在 P1 房间）。
+不再用 `m_megalich` 的未知运行值追加一个替代性缺陷：上述客机本地死亡协程入口前提已被反驳。构建成功只对应当时实际构建的候选；撤回源码后不得直接把旧 DLL 当作当前产物。
 
-## 一次被自己证伪的「缺陷」（2026-11-09，未改代码）
+## 下一步
 
-读 `LichDeathController` 时我先得出过一个结论，**它是错的**，记在这里避免下轮重犯。
+在明确绑定的源码候选上，通过正常伤害与原生阶段流观察 P1→P2→P3：两端玩家房间/位置、输入恢复、镜头、P2/P3 可见性与前体退休。原生只跑一票，不手动搬人、强杀或清锁制造衔接通过。
 
-**错误结论**：客机会在副本上跑 `LichDeathController.OnBossDeath`（它不在
-`DeathDirectorUnsafeOnReplica` 名单里，只有 `MegalichDeathController` 在里面），
-该协程给客机玩家挂 `"lich transition"` 输入覆盖，而 `WatchBossDeathShow` 在
-`BossShowDeadlineSeconds`（6 秒）时 `Destroy(actor.gameObject)`，
-销毁 actor 会终止挂在它上面的协程，于是 `ClearInputOverride` 永远执行不到，
-客机永久失去输入。
+第 6 层路线是否可被现役入口完整驱动，还需实际核对；参数允许 `1–8` 本身不是可达性证明。当前未使用 WINDOW，也没有原生阶段时序结论。
 
-**证伪依据**（读全段之后）：
-
-1. `HandlePostDeathCR` 是 `GameManager.Instance.StartCoroutine(...)` 启动的
-   （`LichDeathController.cs:104`），**宿主是 GameManager，不是 actor**。
-   销毁 actor 不会终止它。
-2. 该协程自己先做一串 `Object.Destroy`（`:129-152`）——包括 `base.aiActor`、
-   `healthHaver`、`behaviorSpeculator`、`specRigidbody`——然后 `RegenerateCache()`
-   （`:153`），再走到 `:196-235` 的换房段落。也就是说 **actor 是被协程自己销毁的**，
-   看门狗 6 秒时的 `Destroy` 面对的是一个已经销毁的对象，不是打断者。
-3. 因此「看门狗抢在清除之前销毁 actor」这个前提不成立，整条推理失效。
-
-**这次撤回的教训**：`BossShowDeadlineSeconds` 与协程里的等待总和（约 17 秒）确实
-数值上冲突，但**冲突不等于危害**——必须先确认协程的宿主与 actor 的销毁顺序。
-已按「严禁为理论上更稳私自膨胀代码」撤回改动，源码保持原样。
-
-**仍然未知、只能窗口回答的**：客机副本上 `m_megalich`（`LichDeathController.cs:28`）
-是否非空。`:184` 有 `AIActor megalich = m_megalich.aiActor;`，若副本不带 Megalich
-的控制器，这一句会在客机上抛 NRE。这是 Q2 的一部分，不是本次那条已证伪的推理。
-
-## 窗口需要的最小读数
-
-| 量 | 来源 |
-| --- | --- |
-| 每阶段 boss guid | `cd88c3ce…`（Lich）/ `68a238ed…`（Megalich）/ `7c5d5f09…`（Infinilich） |
-| 玩家 `CurrentInputState` 与 `heldBy` 列表 | `PlayerController.CurrentInputState` + 现有 `BossFixtureInputOverrideKeys()` |
-| 玩家所在房间名 | `player.CurrentRoom.GetRoomName()` |
-| 阶段切换时刻 | 首选 `AIActor.EnemyGuid` 变化，次选房间名变化 |
-| 客机是否停下 | 心跳间隔与 `Time.realtimeSinceStartup` |
-
-## 前置条件
-
-- `-etgm-boss-room-entry-target-floor` 允许 1–8（`tests/run_real_play_probe.ps1:30`），
-  第 6 层可用；现有夹具都用 `targetFloor` 直达，本票沿用。
-- 一次原生窗口只能跑一票；本票与 #615/#616 共用 Lich 系列但场景不同，需分别排期。
-- 夹具血量上限 100 是测试输入，不代表正常难度验收。
-
-## 边界
-
-以上全部是静态结论，不含任何原生读数。第 3 项不勾。
+核验来源：`verify614-callpath` 独立只读检查 4 个源文件及本文；CodeGraph 主仓索引不覆盖本分支增量，未用其不相关结果作证明，未重建索引。核验没有执行编译或游戏，不能替代它们。

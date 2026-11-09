@@ -1,180 +1,47 @@
-# #620 Marine Past 原生窗口：m1–m4 与判据修正
+# #620 Marine Past 观测与验收边界
 
-窗口：`build/native-620-marine-m1` … `m4`（已清理运行副本，最小证据留在各窗 `realplay.log`）。
+更新：2026-11-09。**第 3 项仍不可验收，保持 2/3（本轮 +0）**。此前根据 m5 摘要关闭票的结论已撤回；m1–m5 的实际观测不改写成失败或新的通过。
 
-## A 端（主机）：Marine 的表现全部成立
+## 已保留的 m5 观测
 
-m4 的 `MARINE-VERDICT`：
+runner 记录 `status=PASS / failure="" / launched=2`，两端 `fourLines` 为真，观察器状态均为 `NATIVE_OBSERVED_REVIEW_REQUIRED`。摘录如下，完整的保留摘要见 [m5](marine-past-m5-20261109.md)：
 
-```
-deathFrames=126 gone=1
-clips=[belch_attack,blank,die,idle,teleport_in,teleport_out,weak_attack,weak_attack_charge]
-portal=1 radiusMin=1.0 actorsMax=4 actorsHidden=1 victoryTalk=1
-freeze=1 credits=1 settlement=1 timeScaleRestored=1
-status=NATIVE_OBSERVED_REVIEW_REQUIRED
-```
-
-`die` 剪辑、传送门、四具实验室演员（`actorsMax=4` / `actorsHidden=1`）、胜利对白、
-冻结帧、时间管 credits、结算——#620 子范围要的主机侧现象全部在原生里出现。
-
-## `introCardBar=False`（m1）：不是缺陷，判据已修正
-
-两端都是 `intro seen=1 card=0 bar=1`，与 pilot 在 w71 的读数同型。
-根因在原生侧：`PastLabMarineController.Engage()`
-（`decompiled/PastLabMarineController.cs:49-64`）在
-`GenericIntroDoer.TriggerSequence(...)` 之后紧接着
-`StartCoroutine(HandleDialogue("#PRIMERDYNE_MARINE_ENTRY_01"))`，
-名片阶段被对白盖掉；prefab 上的 `SkipBossCard=0` 在这条路径上不起作用。
-
-`0093008f` 把 Marine 移出「按 prefab 判名片」的名单（只留 `fs_bullet`，
-那里 Agunim 的 `card=0` 确实由 `SkipBossCard=1` 造成）。m2 起双端 `fourLines` 全过。
-
-## B 端（客机）：m1/m2 的 0 是**采样缺失**，m4 仍为 0 是**判据读错对象**
-
-m1/m2 客机 `portal=0 actorsMax=0 victoryTalk=0`。m3 加了一次性
-`MARINE-CONTROLLER` 探针，两端输出逐字相同：
-
-```
-A  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 portalActive=0 actors=4 victoryTalk=1
-B  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 portalActive=0 actors=4 victoryTalk=1
-```
-
-`8fd4f87e` 把客机分支的 `role == "A" ? MarineFindController() : null` 去掉，
-m4 客机 `actorsMax` 从 0 变成 4。但 `portal` / `victoryTalk` / `actorsHidden`
-仍是 0：
-
-```
-B  MARINE-VERDICT deathFrames=0 gone=1 clips=[] portal=0 actorsMax=4 actorsHidden=0 victoryTalk=0
-   freeze=1 credits=1 settlement=1 timeScaleRestored=1
-   status=INCOMPLETE(marine-past-native-observation)
-```
-
-**这不是产品缺表现，是产品结构决定的客机分工。** 三条静态证据：
-
-1. `RegisterPastSceneController`（`src/EtgMultiplayerPastScene.cs:276-284`）
-   在客机上对控制器 `StopAllCoroutines()`，并把每个 `TalkDoerLite`
-   `StopAllCoroutines(); enabled = false;`。
-2. `PastSceneClientDirectorPrefix`（`:222-226`）只在 `pastSceneApplyingControl`
-   为真时放行 `Update`/`OnBossKilled`；而 `pastSceneApplyingControl` 只在
-   `ApplyPastSceneFrame` 的 `Warp`/`FloorBreak`/`Outcome`/`Rigidbody`/`Door`
-   分支前后置真（`:1026` 起），**没有任何帧调用 `OnBossKilled`**。
-3. `PastSceneFogUpdatePrefix`（`:228-232`）在客机挡掉 `DimensionFogController.Update()`，
-   雾字段由 `ApplyPastSceneFrame` 的 `Fog` 分支按主机帧写入（`:1014-1025`）。
-
-所以客机的本地 `TerrorPortal` / 四具演员 / `VictoryTalkDoer` 永远不会被激活，
-`DimensionFogController` 也不自己推进。客机看到的一切由 PAST-SCENE 通道呈现——
-这与 #619 Pilot 的结论相同（「客机的表现走 PAST-SCENE 通道，读 replica 只会恒得空」）。
-
-## 判据修正：两端读各自真正的承载物
-
-`0912899f`：
-
-| 量 | 主机 | 客机 |
+| 字段 | A | B |
 | --- | --- | --- |
-| `portal` | `TerrorPortal.activeInHierarchy` | `pastSceneViews` 里 `/TerrorPortal/` 且 renderer 开着 |
-| `actorsMax` / `actorsHidden` | 四具演员的 `activeInHierarchy` 计数 | 通道里四具具名演员的 renderer 可见性，按**演员**计（每具带一张阴影 sprite，数 renderer 会得 8） |
-| `victoryTalk` | `VictoryTalkDoer.activeInHierarchy` | `pastSceneShownTexts` 里 boss 倒下后**首次出现**的文本 |
-| `fogRadius` | `DimensionFogController.radius` | 同一字段（由 `Fog` 帧驱动） |
+| deathFrames / gone | 134 / 1 | 0 / 1 |
+| portal | 1 | 1 |
+| fogRadius（累计，1位小数） | 0.0..16.0 | 0.0..16.0 |
+| actorsMax / actorsHidden | 4 / 1 | 4 / 1 |
+| victoryTalk | 1 | 1 |
+| freeze / credits / settlement / timeScaleRestored | 1 / 1 / 1 / 1 | 1 / 1 / 1 / 1 |
 
-### 顺带删掉一个零证据量读数
+这些读数是进展，但不是逐对象、逐时刻或像素一致性的完整证明。`candidateCommit=ace590cc` 是 runner 当时记录的源码提交；实际产品 DLL 来源没有完成独立核实，不能仅据该字段称“产品与夹具同版”。
 
-`TerrorPortal.transform.localScale.x` 在 m1–m4 四窗恒为 `1.0`。
-`HandlePortal()`（`decompiled/PastLabMarineController.cs:78-88`）只改材质
-`_LocalTime` 并累加 `ela2`，**不动缩放**。原来那个「`radiusMin`」不携带任何信息，
-已从心跳与 verdict 里删掉，改读真正的 `DimensionFogController.radius`。
+## 量具修正的有效部分
 
-### 为什么胜利对白要按「死亡之后首次出现」判（客机）
+- m1/m2 的 B 侧控制器采样曾被 `role == "A"` 门置空；m3 两端都读到控制器及四个演员字段。m4 去掉该门后 B 的 `actorsMax` 从 0 变为 4。
+- 客机不跑 Marine 本地导演，而由 `pastSceneViews`、Dialogue 和 Fog 帧承载表现。本地 GameObject 的 `activeInHierarchy` 不等于远端 view 的实际表现；“客机所有本地对象必定 inactive”也不成立，m4 的四具演员就是反例。
+- `TerrorPortal.localScale.x` 不是雾半径；原生 `HandlePortal` 推进材质 `_LocalTime`，量具现改读 `DimensionFogController.radius`。
+- m5 的 B 侧 `portal=1` 表示该窗通道可见性量具曾命中 portal，不能回推 m4 同一对象的传输或时序。
 
-`PastLabMarineController.Engage()`（`:63`）的入场对白
-`#PRIMERDYNE_MARINE_ENTRY_01` 也走同一条 `Dialogue` 通道（`PastSceneTextPrefix`），
-所以「`pastSceneShownTexts` 非空」从入场起就恒真。只认 boss 倒下之后首次出现的文本，
-才对应 `HandleBossKilled()`（`:288`）的胜利对白。
+机制参考：`src/EtgMultiplayerPastScene.cs:255-324,668-671,924-940,1014-1024,1304-1327`；`src/EtgMultiplayerPastSceneVisual.cs:169-172,351`。先前 `marine-criteria-verifier` 核实的是这些源码机制，不是 m5 整票验收。
 
-## 独立静态核验（2026-11-09）
+## 独立验收复核：unverifiable
 
-`marine-criteria-verifier`（wf-verifier，只读）对六点逐条给出结论：
+`verify620-acceptance` 对当前源码与保留摘要独立静态复核；结论是**摘要不足以关闭第 3 项**，不是产品 FAIL。主要限制：
 
-| 点 | 结论 |
-| --- | --- |
-| `RegisterPastSceneController` 在客机上 `StopAllCoroutines` + 禁用 `TalkDoerLite` | **CONFIRMED**（`src/EtgMultiplayerPastScene.cs:255-284`，另有 `:319-324` 的值级副本，`VictoryTalkDoer` 两处都覆盖） |
-| `PastSceneClientDirectorPrefix` 的返回条件与挂载点 | **CONFIRMED**（`:222-226`；挂在 `PilotPastController`/`PastLabMarineController` 的 `Update`、`RobotPastController` 的 `LateUpdate`、三者 `OnBossKilled`；`PastLabMarineController.Start` 另由 `PastSceneStartPrefix` 换成空协程） |
-| 客机上 `PastLabMarineController.OnBossKilled` 是否可达 | **REFUTED（不可达）**：全 `src/` 只有 `:1026` 置真、`:1071` 置假两处写 `pastSceneApplyingControl`，窗口内只调 `WarpToPoint`/`DoSpinfallSpawn`/`TriggerAgumimFloorBreak`/`RequestVictorySettlement`，没有任何路径调用 marine 的 `OnBossKilled` |
-| 雾的两半 | **CONFIRMED**：`PastSceneFogUpdatePrefix`（`:228-232`）挡掉客机 `DimensionFogController.Update`；主机在 `:686-693` 发 `Fog` 帧，客机在 `:1014-1024` 写 `radius`/`targetRadius`/`m_state` |
-| `PastSceneVisual` 的字段名与 `enabled = Visible` | **CONFIRMED**（`EtgMultiplayerPastSceneVisual.cs:169/170/172`，`Apply` 末尾 `:351`） |
-| `ApplyPastSceneDialogue` 写 `pastSceneShownTexts` | **CONFIRMED**（`:1324`；声明 `:54` 为 `Dictionary<uint, string>`） |
+1. **状态不是全项汇总。** `MarineWriteVerdict` 的状态只依赖 body、credits、settlement 与 victoryTalk，没有要求 portal、fog、四具演员及隐藏、freeze 或恢复成立。通用回执的 `passed` 另要求观察器状态为 `PASS`，不能把 runner PASS 与 REVIEW_REQUIRED 拼成通过。
+2. **范围相同不是过程相同。** `MarineSampleFog` 将所找到 fog 的多次读数累计成 min/max，仅输出一位小数；没有按身份/序列/时间配对。原文“雾半径两端逐位一致”撤回。
+3. **名字计数不等于本体呈现。** B 按四个演员名字区分，但演员路径下任意可见子 renderer（包括阴影）都能计入。`actorsHidden` 只表示曾经计数非零后某次为零，未绑定死亡边界或四具本体的逐个退休。
+4. **对白来源未闭合。** B 只认 `MarineBodyGone` 后首次采到任意新字符串，未绑定文本 id、VictoryTalkDoer 或预期台词；A 只认对象激活。两者都不足以证明完整胜利对白。
+5. **结局标志有歧义。** `freeze` 取 saturation<0.95；`restored` 取之后任一 timeScale>0；`settlement` 接受 visible/requested/pending 任一。尚无完整发生顺序及最终可见页面证据。
 
-它同时标出**一项 UNVERIFIABLE**：「夹具永远读到 inactive」这个后果需要场景的 authored 初始状态才能定，
-纯源码只能证明产品侧没有激活路径，不能证明 prefab 里没有预置激活。
+源码位置：`tests/fixtures/boss-presentation-marine-past-room/RealPlayBossPresentationMarinePast.cs:337-561`；`tests/RealPlayBossPresentationFixture.cs:2501-2520`。核验读取6文件、8次调查调用，没有执行游戏或测试，也没有把当前 HEAD 的源码当作已核实的 m5 DLL。
 
-**m4 的原生读数把这个空补上了**，而且结论比原假设更精确：
+## 清理与下一步
 
-- 客机 `actorsMax=4` ⇒ 四具演员的 GameObject 在场景里**是预置激活**的（所以读得到 4）；
-  产品只关它们的 renderer（`:669-671` 把 `localPastSceneSources` 的 renderer 全 `enabled=false`，
-  `Quad` 除外），
-  改由通道 view 呈现，本地 GameObject 从不 `SetActive(false)` ⇒ `actorsHidden` 在客机上永远为假。
-- 客机 `portal=0` / `victoryTalk=0` ⇒ 这两个是 `Engage()`/`HandleBossKilled()` 里
-  `SetActive(true)` 出来的，客机上那条协程根本不跑，所以从未激活。
+m3/m4/m5 运行目录和原始截图/输入已被前段工作退役；当前只留摘录，不能声称原始日志仍在那些目录，也不保证旧窗完整重放。原文把 m4 的 `health zero frame=11706` 误写进 m5 复现说明，该引用已撤回。
 
-也就是说：这两类字段在客机上的读数**恒为「预置值」**，不是「当前表现」。
-判据必须读通道，不能读本地字段。
+下一窗只补原票所需：明确候选、分别读取四具本体与 portal、绑定胜利对白来源、记录实际雾状态及结局边界，保留最小配对和画面证据。不开新的产品 guard，不扩大验收范围。
 
-## 待 m5 分辨的一件事：传送门的 5 秒窗口
-
-`TerrorPortal` 只在 `Engage()` 之后存在约 5 秒（`HandlePortal()` `:79` `dura2 = 0.5f`
-等开门，`:83` 再 `dura2 = 5f` 播材质，末尾 `PlayAndDisableObject("portal_out")`）。
-主机 `PAST-SCENE sources` 在 m4 的读数是 `36 → 42 → 38 → 48 → 46`，
-说明这批 renderer 的注册/退役本来就在 5 秒尺度上翻动。
-
-所以客机 `portal=0` 可能有两种原因，**m4 的分不出来**：
-
-1. 通道里那条 `TerrorPortal` view 根本没建（主机发第一帧时客机还没收到／已回收）；
-2. 建了，但每一帧的 `frame.Visible` 都是假（主机侧那一刻 renderer 已经关了）。
-
-m5 新增的 `views=N` 与通道侧的 `portal` 会把这两者分开：若 `views` 在观察期里
-覆盖到 42 那一段而 `portal` 仍为 0，就是第 2 种；若 `views` 峰值一直低于主机
-`sources`，就是第 1 种。**在分辨出来之前，`portal` 这一项不判通过。**
-
-## m5：判据修正后首次双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`
-
-```
-A  MARINE-VERDICT deathFrames=134 gone=1
-   clips=[belch_attack,blank,die,idle,teleport_in,teleport_out,weak_attack,weak_attack_charge]
-   portal=1 fogN=29165 fogRadius=0.0..16.0 actorsMax=4 actorsHidden=1 victoryTalk=1
-   freeze=1 credits=1 settlement=1 timeScaleRestored=1
-   status=NATIVE_OBSERVED_REVIEW_REQUIRED error=-
-
-B  MARINE-VERDICT deathFrames=0 gone=1 clips=[]
-   portal=1 fogN=45184 fogRadius=0.0..16.0 actorsMax=4 actorsHidden=1 victoryTalk=1 views=41
-   freeze=1 credits=1 settlement=1 timeScaleRestored=1
-   status=NATIVE_OBSERVED_REVIEW_REQUIRED error=-
-```
-
-这是 #620 第一次**两端同时**写出 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
-
-### 上一节那个「传送门 5 秒窗口」的疑问，m5 给了答案
-
-客机 `portal=1`：通道里确实建出了 `TerrorPortal` 的 view，而且它的 `frame.Visible`
-为真。所以 m4 的 `portal=0` 是**第 2 种**——不是“view 没建”，而是当时判据根本没读
-通道（`8fd4f87e` 之前客机整段走本地字段）。5 秒窗口足够。
-
-### 雾半径两端逐位一致
-
-`fogRadius=0.0..16.0` 两端相同。这是本票第一次真正读到会变的量：
-`DimensionFogController.radius` 在 `Growing`/`Contracting`/`Stable` 三段间推进，
-主机自己更新、客机由 `PastSceneWire.Fog` 帧写入，两端落在同一字段上。
-
-### 两端的 `deathFrames` 不同是分工，不是差异
-
-主机 `134`（本地 `die` 剪辑），客机 `0`（副本被 `TryRetainPastSceneTerminal` 整个停用）。
-客机的死亡判据是 `gone=1`（`BossFixtureRoomClearedState`）加通道 view，
-不是本地剪辑名——这一点在 #619 Pilot 已经定过，本票沿用同一口径。
-
-## 边界
-
-- 以上是原生窗口读数，不含像素级验收。
-- 夹具血量上限 100 是测试输入，不代表正常难度验收；死亡来自普通枪的弹丸碰撞。
-- m4 客机 `deathFrames=0 clips=[]` 同样是分工造成的：客机副本由产品
-  `TryRetainPastSceneTerminal` 整个停用（renderer 全关、刚体全停、`SetActive(false)`），
-  改由通道推位置/可见性。客机侧的死亡判据是 `gone=1`（`BossFixtureRoomClearedState`）
-  加通道 view，不是本地剪辑名。
-- m5 待跑：验证新口径下双端能否同时给出 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
+本次没有使用 WINDOW，也没有完成 STRICT 配对；不对旧窗补填 N/T 或采样间隔。100血是夹具条件，不是正常难度验收。没有证据支持把 `introCardBar=1` 解释为实机出现了名片：m1 已记录 `card=0`，后续该字段经过 Past 判据豁免。
