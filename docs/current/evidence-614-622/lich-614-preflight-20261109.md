@@ -45,6 +45,36 @@
 客机的 Megalich 是副本，这个字段不会被设；但客机的房间可见性由产品通道驱动。
 需要窗口读数确认客机是否也能看到 P2 的 Megalich（而不是停留在 P1 房间）。
 
+## 一次被自己证伪的「缺陷」（2026-11-09，未改代码）
+
+读 `LichDeathController` 时我先得出过一个结论，**它是错的**，记在这里避免下轮重犯。
+
+**错误结论**：客机会在副本上跑 `LichDeathController.OnBossDeath`（它不在
+`DeathDirectorUnsafeOnReplica` 名单里，只有 `MegalichDeathController` 在里面），
+该协程给客机玩家挂 `"lich transition"` 输入覆盖，而 `WatchBossDeathShow` 在
+`BossShowDeadlineSeconds`（6 秒）时 `Destroy(actor.gameObject)`，
+销毁 actor 会终止挂在它上面的协程，于是 `ClearInputOverride` 永远执行不到，
+客机永久失去输入。
+
+**证伪依据**（读全段之后）：
+
+1. `HandlePostDeathCR` 是 `GameManager.Instance.StartCoroutine(...)` 启动的
+   （`LichDeathController.cs:104`），**宿主是 GameManager，不是 actor**。
+   销毁 actor 不会终止它。
+2. 该协程自己先做一串 `Object.Destroy`（`:129-152`）——包括 `base.aiActor`、
+   `healthHaver`、`behaviorSpeculator`、`specRigidbody`——然后 `RegenerateCache()`
+   （`:153`），再走到 `:196-235` 的换房段落。也就是说 **actor 是被协程自己销毁的**，
+   看门狗 6 秒时的 `Destroy` 面对的是一个已经销毁的对象，不是打断者。
+3. 因此「看门狗抢在清除之前销毁 actor」这个前提不成立，整条推理失效。
+
+**这次撤回的教训**：`BossShowDeadlineSeconds` 与协程里的等待总和（约 17 秒）确实
+数值上冲突，但**冲突不等于危害**——必须先确认协程的宿主与 actor 的销毁顺序。
+已按「严禁为理论上更稳私自膨胀代码」撤回改动，源码保持原样。
+
+**仍然未知、只能窗口回答的**：客机副本上 `m_megalich`（`LichDeathController.cs:28`）
+是否非空。`:184` 有 `AIActor megalich = m_megalich.aiActor;`，若副本不带 Megalich
+的控制器，这一句会在客机上抛 NRE。这是 Q2 的一部分，不是本次那条已证伪的推理。
+
 ## 窗口需要的最小读数
 
 | 量 | 来源 |
