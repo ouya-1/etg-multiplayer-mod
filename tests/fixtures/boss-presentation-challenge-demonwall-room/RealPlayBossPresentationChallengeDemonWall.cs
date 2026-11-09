@@ -243,7 +243,8 @@ public sealed partial class RealPlayProbe
         // 「两具都稳定」= 本拍至少采到 2 具、每一具 height=7 且 renderer.enabled。只有到这一刻才请求截图，
         // 否则拍到的还是修饰器写入前 / 客机第二拍 renderer 才打开的那一帧，层序无从判读。
         int sampled = 0;
-        bool stableAll = snipers.Count >= 2;        for (int i = 0; i < snipers.Count; i++)
+        bool stableAll = snipers.Count >= 2;
+        for (int i = 0; i < snipers.Count; i++)
         {
             AIActor sniper = snipers[i];
             if (sniper == null) { stableAll = false; continue; }
