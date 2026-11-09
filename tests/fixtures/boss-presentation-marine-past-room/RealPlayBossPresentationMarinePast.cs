@@ -57,6 +57,20 @@ public sealed partial class RealPlayProbe
     private bool MarineTimeScaleRestored;
     private bool MarineVictorySettlement;
 
+    // 逐对象判据（#620 第 3 项复核指出的缺口）：四具演员各自的身体 renderer、传送门本体、
+    // 雾的逐帧取值序列、对白原文、结局四个边界的先后。
+    private readonly bool[] MarineActorBody = new bool[4];
+    private readonly bool[] MarineActorRetired = new bool[4];
+    private int MarineActorsAllSeen;
+    private int MarineActorsRetiredAfterDeath;
+    private bool MarinePortalBodyDrawn;
+    private float MarinePortalLocalTime = -1f;
+    private readonly List<string> MarineFogSteps = new List<string>();
+    private string MarineFogLast = "";
+    private readonly List<string> MarineDialogueSeen = new List<string>();
+    private float MarineFreezeAt = -1f, MarineCreditsAt = -1f, MarineSettlementAt = -1f, MarineRestoreAt = -1f;
+    private float MarineDeathAt = -1f;
+
     // 对话推进（原生 `TalkDoerLite` 循环）
     private static Harmony MarineInputHarmony;
     private static int MarinePressFrames;
@@ -313,7 +327,11 @@ public sealed partial class RealPlayProbe
     {
         AIActor actor = role == "A" ? MarineBoss : MarineReplica;
         if (actor == null || actor.gameObject == null) return;
-        if (actor.healthHaver != null && !actor.healthHaver.IsAlive) MarineBodyGone = true;
+        if (actor.healthHaver != null && !actor.healthHaver.IsAlive)
+        {
+            MarineBodyGone = true;
+            if (MarineDeathAt < 0f) MarineDeathAt = Time.realtimeSinceStartup;
+        }
         if (actor.spriteAnimator == null) return;
         tk2dSpriteAnimationClip clip = actor.spriteAnimator.CurrentClip;
         if (clip == null) return;
@@ -350,18 +368,32 @@ public sealed partial class RealPlayProbe
         MarineProbeController(role);
         if (role == "A") MarineSampleHostController(); else MarineSampleChannel();
         MarineSampleFog();
-        if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) MarineFreezeSeen = true;
+        MarineSampleDialogue();
+        if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f)
+        {
+            MarineFreezeSeen = true;
+            if (MarineFreezeAt < 0f) MarineFreezeAt = Time.realtimeSinceStartup;
+        }
         // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
         // :329 置假）。不再并列 `CreditsPanel.activeInHierarchy`——那是 DF GUI 常驻件，
         // 恒真，w21（#622）已实测它是零证据量的假读数。
-        if (TimeTubeCreditsController.IsTimeTubing) MarineTimeTubeSeen = true;
-        if (Time.timeScale > 0f && (MarineFreezeSeen || MarineTimeTubeSeen)) MarineTimeScaleRestored = true;
+        if (TimeTubeCreditsController.IsTimeTubing)
+        {
+            MarineTimeTubeSeen = true;
+            if (MarineCreditsAt < 0f) MarineCreditsAt = Time.realtimeSinceStartup;
+        }
+        if (Time.timeScale > 0f && (MarineFreezeSeen || MarineTimeTubeSeen))
+        {
+            MarineTimeScaleRestored = true;
+            if (MarineRestoreAt < 0f && MarineFreezeAt >= 0f) MarineRestoreAt = Time.realtimeSinceStartup;
+        }
         // 读产品的持久字段 `settlementVisible`（`src/EtgMultiplayerLifecycle.cs:414/454/1362`）；
         // `victorySettlementRequested`/`settlementPending` 是瞬时请求标志，会在采样间隔之间
         // 翻转又落下（#622 的 w23 读到、w24 没读到，而两次结算都真实发生过），只作补充。
         MarineVictorySettlement = Field<bool>("settlementVisible")
             || Field<bool>("victorySettlementRequested")
             || Field<bool>("settlementPending");
+        if (MarineVictorySettlement && MarineSettlementAt < 0f) MarineSettlementAt = Time.realtimeSinceStartup;
     }
 
     private void MarineSampleHostController()
@@ -376,18 +408,57 @@ public sealed partial class RealPlayProbe
         // 不读 `TerrorPortal.localScale.x`：`HandlePortal()` 只改材质 `_LocalTime`、
         // 不动缩放，那个读数任何时刻都是 1.0（m1–m4 四窗实测如此），零证据量。
         if (controller.TerrorPortal != null && controller.TerrorPortal.gameObject.activeInHierarchy)
+        {
             MarinePortalSeen = true;
+            // 「激活」不等于「在画」：`HandlePortal()` 真正推进的是材质的 `_LocalTime`，
+            // 并在 `PlayAndDisableObject("portal_out")` 时关掉。两个都读才是本体证据。
+            tk2dBaseSprite portalSprite = controller.TerrorPortal.Sprite as tk2dBaseSprite;
+            if (portalSprite != null && portalSprite.renderer != null && portalSprite.renderer.enabled)
+                MarinePortalBodyDrawn = true;
+            if (portalSprite != null && portalSprite.renderer != null && portalSprite.renderer.material != null)
+            {
+                Vector4 localTime = portalSprite.renderer.material.GetVector("_LocalTime");
+                if (localTime.y > MarinePortalLocalTime) MarinePortalLocalTime = localTime.y;
+            }
+        }
+        // 四具演员逐个读**自己的**身体 renderer，不按名字计数、不数子物体。
+        MarineSampleActorBody(0, controller.LeftRedMarine);
+        MarineSampleActorBody(1, controller.LeftGreenMarine);
+        MarineSampleActorBody(2, controller.RightRedMarine);
+        MarineSampleActorBody(3, controller.RightGreenMarine);
         int alive = 0;
-        if (MarineActive(controller.LeftRedMarine)) alive++;
-        if (MarineActive(controller.LeftGreenMarine)) alive++;
-        if (MarineActive(controller.RightRedMarine)) alive++;
-        if (MarineActive(controller.RightGreenMarine)) alive++;
+        for (int i = 0; i < MarineActorBody.Length; i++) if (MarineActorBody[i]) alive++;
         if (alive > MarineActorsAliveMax) MarineActorsAliveMax = alive;
         if (MarineActorsAliveMax > 0 && alive == 0) MarineActorsHidden = true;
         // 胜利对白：`HandleBossKilled()` 在 :274 把它 `SetActive(true)`，随后 `Interact`（:288）。
         // m4 实测开场读到 `victoryTalk=0`、死亡后才为 1，激活本身就是信号。
         if (controller.VictoryTalkDoer != null && controller.VictoryTalkDoer.gameObject.activeInHierarchy)
             MarineVictoryTalkSeen = true;
+    }
+
+    // 每具演员的身体 renderer：`MarineSeen` 记「曾经在画」，`Retired` 记「boss 已死之后在画→不在画」。
+    private void MarineSampleActorBody(int index, tk2dSpriteAnimator animator)
+    {
+        bool drawn = animator != null && animator.gameObject != null && animator.gameObject.activeInHierarchy
+            && animator.Sprite != null && animator.Sprite.renderer != null && animator.Sprite.renderer.enabled;
+        if (drawn && !MarineActorBody[index]) MarineActorsAllSeen++;
+        if (!drawn && MarineActorBody[index] && MarineBodyGone) MarineActorsRetiredAfterDeath++;
+        MarineActorBody[index] = drawn;
+    }
+
+    // 主机侧读产品自己往外发的那张表（`hostPastSceneTexts`，`src/EtgMultiplayerPastScene.cs:457-463`），
+    // 客机侧读收到的 `pastSceneShownTexts`。两端取的是**同一句话的原文**，不是「有任意新字符串」。
+    private void MarineSampleDialogue()
+    {
+        IDictionary table = Field<IDictionary>(role == "A" ? "hostPastSceneTexts" : "pastSceneShownTexts");
+        if (table == null) return;
+        foreach (DictionaryEntry entry in table)
+        {
+            object value = entry.Value;
+            string text = role == "A" ? MarineMember(value, "Text") as string : value as string;
+            if (string.IsNullOrEmpty(text) || MarineDialogueSeen.Contains(text)) continue;
+            if (MarineDialogueSeen.Count < 24) MarineDialogueSeen.Add(text);
+        }
     }
 
     // #619 同款判据：客机的表现走 PAST-SCENE 通道。主机每帧把被登记 renderer 的位置/可见性
@@ -419,9 +490,17 @@ public sealed partial class RealPlayProbe
         MarineChannelViews = total;
         MarineChannelSources = sources;
         // 与主机同一条口径：传送门是开场效果，不按死亡门限。
-        if (portal > 0) MarinePortalSeen = true;
+        if (portal > 0)
+        {
+            MarinePortalSeen = true;
+            MarinePortalBodyDrawn = true;
+        }
         // 按**具名演员**计数，不数 renderer：每具演员自己带一张阴影 sprite，数 renderer 会得 8。
-        int actors = (leftRed ? 1 : 0) + (leftGreen ? 1 : 0) + (rightRed ? 1 : 0) + (rightGreen ? 1 : 0);
+        // 但「名字命中」只证明这条 view 存在；逐具记 body 位才是「这一具在不在画」。
+        MarineActorBody[0] = leftRed; MarineActorBody[1] = leftGreen;
+        MarineActorBody[2] = rightRed; MarineActorBody[3] = rightGreen;
+        int actors = 0;
+        for (int i = 0; i < MarineActorBody.Length; i++) if (MarineActorBody[i]) actors++;
         if (actors > MarineActorsAliveMax) MarineActorsAliveMax = actors;
         if (MarineActorsAliveMax > 0 && actors == 0) MarineActorsHidden = true;
         // 胜利对白在客机上是一条 `PastSceneWire.Dialogue` 帧，`ApplyPastSceneDialogue` 把它
@@ -482,6 +561,13 @@ public sealed partial class RealPlayProbe
             float radius = fog.radius;
             if (MarineFogRadiusMin < 0f || radius < MarineFogRadiusMin) MarineFogRadiusMin = radius;
             if (radius > MarineFogRadiusMax) MarineFogRadiusMax = radius;
+            // 逐帧取值序列：只留 2 位小数的实值，相邻相同不重复记（最多 64 步）。
+            string step = radius.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            if (step != MarineFogLast && MarineFogSteps.Count < 64)
+            {
+                MarineFogSteps.Add(step);
+                MarineFogLast = step;
+            }
         }
     }
 
@@ -559,6 +645,22 @@ public sealed partial class RealPlayProbe
             + " views=" + MarineChannelViews;
         MarineObservation.status = body && ending && MarineVictoryTalk()
             ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(marine-past-native-observation)";
+        // 补齐复核点名的四项：传送门本体、四具逐个、雾逐帧、对白原文、结局四边界先后。
+        BossFixtureLogBoth("MARINE-DETAIL"
+            + " portalDrawn=" + (MarinePortalBodyDrawn ? 1 : 0)
+            + " portalLocalTime=" + MarinePortalLocalTime.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            + " actorBody=" + (MarineActorBody[0] ? "1" : "0") + (MarineActorBody[1] ? "1" : "0")
+            + (MarineActorBody[2] ? "1" : "0") + (MarineActorBody[3] ? "1" : "0")
+            + " actorsAllSeen=" + MarineActorsAllSeen
+            + " actorsRetiredAfterDeath=" + MarineActorsRetiredAfterDeath
+            + " fogSteps=[" + string.Join(",", MarineFogSteps.ToArray()) + "]"
+            + " dialogues=" + MarineDialogueSeen.Count
+            + " dialogue=[" + string.Join(" | ", MarineDialogueSeen.ToArray()) + "]"
+            + " deathAt=" + MarineDeathAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            + " freezeAt=" + MarineFreezeAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            + " creditsAt=" + MarineCreditsAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            + " settlementAt=" + MarineSettlementAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            + " restoreAt=" + MarineRestoreAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
             + " actorsMax=" + MarineActorsAliveMax
             + " pastSources=" + MarineChannelSources
