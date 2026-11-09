@@ -52,7 +52,17 @@ public sealed partial class RealPlayProbe
     private int MarineFogCount;
     private float MarineFogRadiusMin = -1f;
     private float MarineFogRadiusMax = -1f;
+    // `saturation < 0.95` 读的是开场淡入，不是结局冻结：`PastLabMarineController.Start()`
+    // 一进场景就调 `Pixelator.Instance.TriggerPastFadeIn()`（`decompiled/PastLabMarineController.cs:99`），
+    // `HandlePastFadeIn` 先把 `saturation` 压到 0、再花 3 秒拉回 1（`decompiled/Pixelator.cs:2553-2569`）。
+    // m6 实测两端 flag 的时间戳就等于「native Past scene ready」，比 boss 死亡早 243 秒。
+    // 结局冻结的真实判据是时标：`HandleBossKilled()` 在 `Pixelator.FreezeFrame()` 之后
+    // `BraveTime.RegisterTimeScaleMultiplier(0f, …)`（`:288-296`），`Time.timeScale` 只在那一段为 0。
+    // 所以这里改成读「时间缩放在 credits 之前是否为 0」，并保留 `saturation` 只当淡入诊断。
     private bool MarineFreezeSeen;
+    private bool MarineFadeInSeen;
+    private int MarineFreezeZeroSamples;
+    private int MarineFreezeShadeSamples;
     private bool MarineTimeTubeSeen;
     private bool MarineTimeScaleRestored;
     private bool MarineVictorySettlement;
@@ -244,6 +254,9 @@ public sealed partial class RealPlayProbe
                     + " victoryTalk=" + (MarineVictoryTalk() ? 1 : 0)
                     + " views=" + MarineChannelViews
                     + " freeze=" + (MarineFreezeSeen ? 1 : 0)
+                    + " freezeZero=" + MarineFreezeZeroSamples
+                    + " freezeShade=" + MarineFreezeShadeSamples
+                    + " fadeIn=" + (MarineFadeInSeen ? 1 : 0)
                     + " credits=" + (MarineTimeTubeSeen ? 1 : 0)
                     + " settlement=" + (MarineVictorySettlement ? 1 : 0));
             }
@@ -369,10 +382,22 @@ public sealed partial class RealPlayProbe
         if (role == "A") MarineSampleHostController(); else MarineSampleChannel();
         MarineSampleFog();
         MarineSampleDialogue();
-        if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f)
+        if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f) MarineFadeInSeen = true;
+        // 冻结帧只在「boss 已倒下、credits 未开始」这一段里判，开场淡入因此被排除。
+        // 两个见证分开记，因为两端承载方式不同：
+        //   · `timeScale==0` 只有主机有（`HandleBossKilled()` :289 的 0 倍时标，客机不跑那条协程）；
+        //   · `saturation<0.95` 两端都有——主机的 `SetFreezeFramePower` 直接写自己的 Pixelator，
+        //     客机则由 PAST-SCENE 的 View 帧带回同一个值（`src/EtgMultiplayerPastScene.cs:1257`
+        //     把 `frame.Values[20]` 写进 `pixelator.saturation`）。
+        if (MarineBodyGone && !MarineTimeTubeSeen)
         {
-            MarineFreezeSeen = true;
-            if (MarineFreezeAt < 0f) MarineFreezeAt = Time.realtimeSinceStartup;
+            if (Time.timeScale <= 0f) { MarineFreezeZeroSamples++; MarineFreezeSeen = true; }
+            if (Pixelator.Instance != null && Pixelator.Instance.saturation < 0.95f)
+            {
+                MarineFreezeShadeSamples++;
+                MarineFreezeSeen = true;
+            }
+            if (MarineFreezeAt < 0f && MarineFreezeSeen) MarineFreezeAt = Time.realtimeSinceStartup;
         }
         // `IsTimeTubing` 是原版自己维护的静态标志（decompiled/TimeTubeCreditsController.cs:94 置真、
         // :329 置假）。不再并列 `CreditsPanel.activeInHierarchy`——那是 DF GUI 常驻件，
@@ -382,10 +407,11 @@ public sealed partial class RealPlayProbe
             MarineTimeTubeSeen = true;
             if (MarineCreditsAt < 0f) MarineCreditsAt = Time.realtimeSinceStartup;
         }
-        if (Time.timeScale > 0f && (MarineFreezeSeen || MarineTimeTubeSeen))
+        // 恢复：冻结确实发生过之后，时标回到正数。
+        if (MarineFreezeSeen && Time.timeScale > 0f && MarineRestoreAt < 0f)
         {
             MarineTimeScaleRestored = true;
-            if (MarineRestoreAt < 0f && MarineFreezeAt >= 0f) MarineRestoreAt = Time.realtimeSinceStartup;
+            MarineRestoreAt = Time.realtimeSinceStartup;
         }
         // 读产品的持久字段 `settlementVisible`（`src/EtgMultiplayerLifecycle.cs:414/454/1362`）；
         // `victorySettlementRequested`/`settlementPending` 是瞬时请求标志，会在采样间隔之间
@@ -677,6 +703,9 @@ public sealed partial class RealPlayProbe
             + " victoryTalk=" + (MarineVictoryTalk() ? 1 : 0)
             + " views=" + MarineChannelViews
             + " freeze=" + (MarineFreezeSeen ? 1 : 0)
+            + " freezeZero=" + MarineFreezeZeroSamples
+            + " freezeShade=" + MarineFreezeShadeSamples
+            + " fadeIn=" + (MarineFadeInSeen ? 1 : 0)
             + " credits=" + (MarineTimeTubeSeen ? 1 : 0)
             + " settlement=" + (MarineVictorySettlement ? 1 : 0)
             + " timeScaleRestored=" + (MarineTimeScaleRestored ? 1 : 0)
