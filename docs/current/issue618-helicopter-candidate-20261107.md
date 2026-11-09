@@ -24,3 +24,17 @@
 真实Unity pooled VFX/附着解绑/animator killer、实际粒子、完整下沉/坠机尾段像素、真实F7与DeathDrop网络收发/重连、终态先后/≤2帧相位、正常四人/Steam未验；host坑洞后继正常行为由原生执行，客机独立远端路径仍须真实验证。第三条不勾，不关闭票。
 
 未用WINDOW，无N/T倒填。最终源候选及最小证据保留，中间自有运行副本因本轮清理工具拒绝而停止清理，不绕过、不重试历史拒绝目标、不触碰local/正式游戏资源或存档，不统计回收量。
+
+## 2026-11-10 路线核验：第 3 项当前没有可驱动的入口
+
+只读扫描 `scan618-rng-route` 的结论（file:line 见票面同段）：
+
+- 具名 Boss 夹具只有 `elevator-direct`(1..8) 与 `past-scene`(0) 两种路线
+  （`tests/RealPlayBossPresentationFixture.cs:116-118`），`past-scene` 的场景被
+  `tests/ProbeBossRoutePlan.ps1:116` 与 `src/EtgMultiplayerFloors.cs:116-117` 两处白名单限定为 7 个 `fs_*`。
+- Helicopter 在 `OFFICEGEON`（`decompiled/GlobalDungeonData.cs:20`），原生入口只有续局
+  （`GameManager.cs:1619-1620`）与第 4 层墓穴商店房掉坑（`PlayerController.cs:5651-5654`、`:6115-6119`）。
+- `tt_nakatomi` 唯一已实现的装载在四端 sweep（`tests/FourPlayerParitySweepScenario.cs:822-826`），不产 Boss 夹具读数。
+
+所以第 3 项不勾、不假造窗口；要跑它得先新建 R&G 路线（墓穴商店坑道或续局存档），属夹具能力新建。
+本轮未改产品、未启动游戏、未用 WINDOW。
