@@ -336,3 +336,33 @@ w7 同一处 0 行，但 w7 也没有任何 `DemonWall` 销毁痕迹（`grep -c 
   （BossDeath/Bosses/BulletKingPresentation/ConvictDeathReplay/GuideDeathReplay/GunonDeathReplay/HelicopterDeath/
   MeduziAnimation/MeduziBodyAnimation），且 `cae8fd7f~1` 计数相同、`origin/main` 上同样存在这些行——
   这是该门在本分支上早已为红，不是本轮引入。本轮**没有**把它改成绿，也没据此声称该门通过。
+
+## 九、2026-11-10 w9：第三项回归（整票 3/3）
+
+窗口 `build/native-612-w9-20261110`，产品仍是 `67c2fa11` 的 src（`git diff 67c2fa11..HEAD -- src/` 为空），
+夹具在 `20842e94` 上加了「身体/影子可见位 + `color.a`」读数。两端各跑一次，`fourLines` 全过、各 `PASS real play`。
+
+| 子句 | 读数 |
+|---|---|
+| 普通敌人身体 | 两端每拍 `body=1`、`bodyA=1.000`（A 58 行、B 62 行）；同帧快照里两具 `BulletRifleMan` body 行 `rendererVisible=true` |
+| 影子 | `ShadowObject` 在位、`renderer.enabled`、`shadowSid=71` 恒定；`shadowA`：B 62/62 全 1.000，A 56 行 1.000 + **2 行 0.532**（帧 9138，A 的 boss-health-zero 帧 9122 之后 0.33 s，死亡尾段）；影子 z 随身体（A 82.300 vs 身体 82.375；B 82.322/82.674 vs 82.397/82.749） |
+| Boss 身体 | 两端每张快照都有 `kind=actor` 的 `demonwall_*` 行：A 路径 `_Rooms/Room_DemonWallRoom01/DemonWall(Clone)`、B 路径 `EtgmEnemy_39`；z 87.62/87.75/88.75 跨 intro/idle/leap_attack，layer/order 两端一致 |
+| 协议混装 | 两端 `EtG Multiplayer v0.231.0 protocol 231 initialized`，同一候选 DLL；无版本/协议拒绝行 |
+
+`shadowA` 那 2 行 0.532 是这一格的关键：它证明这个读数**确实会动**——只读 `renderer.enabled` 的旧量具
+在同一帧仍会印 `drawn`。
+
+**保留的缺口**（不据此往上写）：
+
+- 影子**没有**做像素级比图。我试过按 `viewportVertices` 裁影子矩形统计暗像素占比，相邻帧/两具之间在
+  0.00–1.00 之间跳（背景参照也在 0.68–1.00），该方法分不出「影子在画」与「地板本来就暗」，
+  记为**失败的量具**，不当作影子缺失的证据。本项以「对象在位 + renderer 启用 + alpha=1.000 + 随身体」
+  为据，不是像素通过。
+- 本窗 wrapper 是 `INCOMPLETE(compile-or-runner-error)`：B 端 `PASS real play` 之后、
+  `DemonWallController.OnDestroy → MarkInaccessible` 又抛了那条**原生收尾 NRE**（第七节已定性、不属本票）。
+  观察窗本身完成（两端 `OBSERVER-FINAL finalized=1`），但该 wrapper 状态不能引作 PASS。
+- A 端 stage-2 截图 `dw612-A-f6024-s2.png` 有请求行但没有落盘（请求 4 张、实写 3 张）；B 端 4 张齐全。
+- 单窗各一次，无重复性检验；只跑 Motion 档。
+
+**第三项整条勾选，整票 3/3。** 证据：`docs/current/evidence-612/window9-summary.json`、
+`window9-A/B-dwrow.txt`。
