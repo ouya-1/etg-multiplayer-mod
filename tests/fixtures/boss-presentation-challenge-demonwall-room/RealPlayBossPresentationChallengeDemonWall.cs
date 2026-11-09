@@ -331,7 +331,8 @@ public sealed partial class RealPlayProbe
             bool changed = !demonWallSniperSeen.TryGetValue(i, out previous) || previous.height7 != height7
                 || Mathf.Abs(previous.height - height) > 0.001f || previous.order != sortOrder
                 || previous.rendererOn != rendererOn || Mathf.Abs(previous.laserH - laserHeight) > 0.001f
-                || previous.shadowDrawn != shadowDrawn || previous.shadowOn != shadowOn;
+                || previous.shadowDrawn != shadowDrawn || previous.shadowOn != shadowOn
+                || previous.shadowSid != shadowSid;
             demonWallSniperSeen[i] = snap;
             sampled++;
             if (!height7 || !rendererOn) stableAll = false;
@@ -356,6 +357,7 @@ public sealed partial class RealPlayProbe
                     + " laserH=" + DemonWallNum(laserHeight)
                     + " laserD=" + DemonWallNum(laserDistance)
                     + " body=" + (bodyDrawn ? "1" : "0")
+                    // 「在位且 renderer 启用」不等于「画在画面上」：camera culling 与影子 alpha 都不在这里判。
                     + " shadow=" + (shadowOn ? (shadowDrawn ? "drawn" : "on") : "off")
                     + " shadowSid=" + shadowSid.ToString(System.Globalization.CultureInfo.InvariantCulture));
             summary += "[" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + DemonWallNum(height) + "/" + sortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]";
