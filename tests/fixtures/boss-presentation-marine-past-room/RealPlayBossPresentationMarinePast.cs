@@ -317,14 +317,12 @@ public sealed partial class RealPlayProbe
 
     private void MarineSampleEffects()
     {
-        // 场景控制器（传送门、四具实验室演员、胜利对白）只在主机侧有意义——它由主机的
-        // `PastLabMarineController` 驱动。而 `freeze`/`credits`/`settlement` 是**本端自己的**
-        // 状态，客机同样会发生（#622 的 w33 实测客机日志里就有
-        // `Normal victory entered custom multiplayer settlement` 与 `settlement visible`）。
-        // 客机侧先探一次控制器实况：m1/m2 两窗的客机读数全空，但还分不清是
-        // 「客机没有这个控制器」还是「有控制器但字段为空」。
+        // 场景控制器（传送门、四具实验室演员、胜利对白）。m3 诊断证明**客机上也有同一套**：
+        //   A  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 actors=4 victoryTalk=1
+        //   B  found=1 name=EndingRoom_Soldier(Clone) active=1 portal=1 actors=4 victoryTalk=1
+        // 所以两端都用它，不再把客机整段置空。
         MarineProbeController(role);
-        PastLabMarineController controller = role == "A" ? MarineFindController() : null;
+        PastLabMarineController controller = MarineFindController();
         if (controller != null)
         {
             // 传送门：`Engage()` 把它 `SetActive(true)`（decompiled/PastLabMarineController.cs:74）。
