@@ -100,10 +100,10 @@ class Snapshot:
         self.reference_layouts[index] = offsets
         return offsets
 
-    def static_roots(self):
+    def static_roots(self, with_metadata=False):
         roots = []
-        for value in self.types:
-            for offset, field_index, is_static in value["fields"]:
+        for type_index, value in enumerate(self.types):
+            for field_ordinal, (offset, field_index, is_static) in enumerate(value["fields"]):
                 if not is_static:
                     continue
                 if field_index >= len(self.types):
@@ -118,7 +118,8 @@ class Snapshot:
                         continue
                     address, = struct.unpack_from("<Q", value["statics"], location)
                     if address:
-                        roots.append(address)
+                        roots.append({"address": address, "typeIndex": type_index,
+                            "fieldOrdinal": field_ordinal, "storageOffset": location} if with_metadata else address)
         return roots
 
     def object_info(self, address):

@@ -1,6 +1,51 @@
 # #695 原生 GC 与堆内容补证
 
-当前补证为 **r175第五层窗后对象图**，实跑候选 `a97a7e56` / main `2a1e923e`，协议155，产品源码本轮不变；正式151不动，PR698保持开放。以下旧记录原样保留，不作本轮成因依据。M2只按既有“净used段账有据、残差如实标注”验收，不把量具或局部改善替代整个卡顿Goal。
+当前补证为 **r176第五层copied根路径**，直接读取r175原始bin（实跑候选`a97a7e56`），起点`c815c203` / main`2a1e923e`，协议155，产品不变；正式151不动，PR698保持开放。#714新增客机Closed流保留旧世界的引用子票，**GC因果未成立**。旧记录原样保留，不以量具或局部改善代替完整卡顿Goal。
+
+## r176 根路径：存在夹具遮蔽，也有客机独有旧世界引用
+
+本轮不再启动游戏，复用刚采的第五层bins、各层terrain表和实际私有程序集元数据。离线量具新增 `tools/analyze_heap_root_paths.py`，现役snapshot仅给static_roots加默认关闭的metadata返回；布局、遍历范围和原分析默认不变。普通静态根先于strong handle，每组先seed，输出首条真实路径，不声称全路径/retained owner。
+
+### CellData差额已落到具体引用
+
+两端各122599个CellData、5个DungeonData。实际读到FullRun四条 `PASS` 历史出口记录（floor1–4），每条`source/target/data`仍非空、data不是当前世界。格对象按地址去重、坐标与本次各层terrain完整比较：
+
+| 层 | 格阵尺寸 | 非空CellData | terrain坐标差 |
+|---|---:|---:|---:|
+| 1 | 237×232 | 18481 | 0 |
+| 2 | 209×321 | 19602 | 0 |
+| 3 | 359×164 | 20209 | 0 |
+| 4 | 270×252 | 20313 | 0 |
+| 5 | 409×377 | 32050 | 0 |
+
+五组地址互不相交、合计110655；额外11944个不在这五组内，均被Pathfinder的154193项m_nodes数组引用。其43994个不同CellData引用=当前第五层32050＋额外11944，未指向前四层格数组。**额外格的来源/年龄未测，不凭这张表说泄漏。**
+
+首路径里58396个CellData经 `RealPlayProbe.instance → fullRunBossExits → FullRunBossExit.data`；不是独占保留量。`tests/RealPlayFullRun.cs` 完成出口只清活动字段，历史list仍持有整层引用。另见两端 `PhysicsEngine.m_rigidbodyCaster.dungeonData` 指第3层、产品`CrestDoorBinding.dungeon`指第2层、`FireplaceBinding.dungeon`指第1层。后两表只在新物件注册时清旧项，同层网络reset刻意保留；本轮不顺带修改它们。
+
+### 客机Closed流子票 #714
+
+客机B的唯一 `DragunIntroStream`：`Closed=true`，`View/Room/Actor=null`、Frame非空，World实际指**第四层**Dungeon.data（270×252/20313格）；主机无该stream。路径是产品实例→`dragunIntroStreams`→stream.World→旧层data，不是由类声明程序集推断。
+
+独立直接读bin复核：A/B字典count与touchedSlots为0/1，value容量12，仅B slot0非空；四条出口List实际size=capacity=4、无尾槽。B旧世界与当前世界/data均不同，IntVector2布局和20313格坐标集合也独立相等；断边按目标值过滤在本次对象中没有其它字段别名，范围确为A12+0/B12+1。此独立检查未重遍全图验证减少量，不扩大成独占保留或GC根因。
+
+| 离线断边条件（未改bin/运行时） | A已读对象 / 浅字节 | B已读对象 / 浅字节 |
+|---|---:|---:|
+| 原图 | 2947649 / 330572066 | 2944662 / 332089949 |
+| 仅略去四条出口的source/target/data共12边 | 2907764 / 318919442 | 2944662 / 332089949 |
+| 再略去B的Closed stream.World一边 | 2907764 / 318919442 | 2909729 / 320812089 |
+
+仅清出口无法让B第四层脱离已知根图；再略去stream.World后少34933对象/11277860浅字节、20313 CellData和1个DungeonData。**这只是已复制图敏感性，不是实际回收量、独占retained大小或GC收益。** 足以把引用生命周期问题单列[#714](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/714)，不足以把r175的110ms collector归因给它。
+
+独立源码复核：永久Closed后Handle/Tick/TryApply都先拒绝，World/Room/Actor没有所审后续消费者；Frame仍用于诊断/测试，保留它和Assembler/字典墓碑。候选是永久关闭且现有View.Dispose完成后释放身份引用。**不能对所有Dispose无条件清引用**：freshness过期并不Closed，必须仍识别跨房/换体及较新完整帧恢复。尚未改产品或重跑A/B。
+
+### 量具缺口与后续
+
+- snapshot的RealPlayProbe字段7661，实际DLL去Literal后7751；首个缺项是`hybridRows`，缺90项原因尚无匹配runtime源码，**UNCOVERED**。不能按声明ordinal盲配。instance用完整type/static前缀；出口list用双侧唯一type/static；其他已用类count/ordinal/type一致。原1250/1259静态存储缺口仍保留，选中路径正确不代表整个图完整。
+- 本机PE只读审计：mono/MonoPosixHelper/现役helper及直接依赖未导出`GC_dump`、`GC_get_free_bytes`、`GC_get_heap_usage_safe`、`mono_gc_walk_heap`，未见独立libgc依赖。used/heap/count标量、Unity snapshot/liveness有导出，但不是free-list；没有执行LoadLibrary/任何GC函数。**“已有DLL和头文件，直接接两条低成本路”在当前公开导出层不成立**，不证明内部实现不存在。
+- 8项root-path合成测试、14项旧snapshot回归通过；原图对象/浅字节/missing与r175完全一致，sentinel匹配。PlanOnly397源/18refs通过，native产品/probe源码不变，未重编/未新实机。只有离线图和静态复核，不代性能改善。
+- 下一步先消除FullRun历史出口对旧层的遮蔽并保路线证据；BossRush终验仍读取`exit.source`，不能无条件清字段破坏它。随后在清洁夹具基线上只改产品Closed流身份引用做同法A/B，不能把夹具与产品两个变量合成一个“改善”。#695 **4/4（+0）**、#714 **0/3（+0）**，完整Goal active。精确结果见[r176轻量记录](issue695-r176-root-paths-20261109.json)。无same-tick/WINDOW配对，N/T不适用。
+
+本轮清理只删除r176前版重复root报告、探索脚本和可再取API副本；最终root/owner/断边结果、关键元数据和执行脚本供后续夹具修正保留，r175 bins/terrain等实际输入不动。已核绝对路径/祖先/重解析点/无活跃消费者；不触碰local、旧拒绝对象、正式安装或任何存档配置。
 
 ## r175 第五层同法普查：已执行，完整组成仍缺证
 
