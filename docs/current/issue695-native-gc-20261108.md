@@ -1,6 +1,6 @@
 # #695 原生 GC 与堆内容补证
 
-当前为 **用户授权合并本会话优化，最终树私有编译与相关离线回归通过；长局/第五层卡顿因果仍缺证**。本轮只交付PR698，不继续实机、不合无关PR、不发行或替换正式插件。#695有限4/4、#711 2/3、#713 3/3、#714有限3/3均本轮+0且保持open，完整Goal未完成。下列原实验状态按当时记录保留，不把旧“PR open”当本轮限制，也不因合并改写FAIL/UNCOVERED。
+当前为 **用户授权的PR698已合入main，最终树私有编译与相关离线回归通过；长局/第五层卡顿因果仍缺证**。本轮只交付PR698，不继续实机、不合无关PR、不发行或替换正式插件。#695有限4/4、#711 2/3、#713 3/3、#714有限3/3均本轮+0且保持open，完整Goal未完成。下列原实验状态按当时记录保留，不把旧“PR open”当本轮限制，也不因合并改写FAIL/UNCOVERED。
 
 ## r184 用户授权合并与最终树验证
 
@@ -10,9 +10,10 @@
 - 最终树私有Product PlanOnly及397源/18引用编译通过，73条既有警告、0错误；Probe144源/19引用、NetworkProxy、DesktopCapture、DragunIntroTests私编均通过。全部走`tools/build_review_candidate.ps1`、独占TEMP，不部署，不执行旧带身份哈希的Dragun脚本。
 - 离线：布局hash164、挑战模式27、Dragun56通过；TickSections开/关及11变异拒绝、8接线通过；18个Python模块268测试通过；builder23静态/9Plan/4负例、pair23分支/36静态、FullRun帧率7/6静态、heap参数8、网络91（真实loopback）、截图13纯方法/源码检查通过。不是原生/像素/Steam/四人验收，未same-tick/WINDOW，N/T不适用。
 - 执行边界：pair脚本已输出PASS及`ok=true`，外层曾把未赋值`LASTEXITCODE`与0比较而误报失败，未重跑该完成检查；后续用独立PS7退出码。抽取方法测试的私有src不在Git内，builder输出非仓库元数据提示，编译/用例完成；不把离线.NET分配数当Unity实测。
-- 已复核原111个提交的完整树安全，覆盖中间加入后删除的文件；新增合并提交另做index/commit检查，push后再由Gitea正常merge，状态以实际回读为准。原实机输入和失败结论保留；第五层GC长暂停、全堆根/碎片、客机独有成因仍UNCOVERED，#714没有实测GC暂停收益。
+- 原111个提交逐树及新增`94118e1c`index/commit安全检查通过；独立六src静态审查、四票正文/全部评论范围审查均无事实阻断，不当原生验收。正常push分支后Gitea回读mergeable=true，未用force或异步自动合并。
+- **已完成合并**：2026-11-09 21:25（本地时区），Gitea PR698回读`merged=true/state=closed`，合并提交`36d2d4c9`；fetch后自有worktree快进至同一origin/main，原`2329e202`及准备提交均为main祖先，最终代码与已验证树无差异。四个Issue已更新正文+0及短评论，仍open；无Release/正式部署，未修改主工作树。原实机输入和失败结论保留；第五层GC长暂停、全堆根/碎片、客机独有成因仍UNCOVERED，#714没有实测GC暂停收益。
 
-本轮证据目录：`build/issue695-merge-20261109-r184-84ae775d/`；私有产物在`%TEMP%/etgm695-merge-r184-20261109-84ae775d/`及具名method/branch测试目录。清理只处理本轮已结束且无消费者的副本，保编译/回归结果，不触正式151、资源、存档配置、local/.codegraph或旧清理拒绝对象。PR合并及清理最终结果在本节更新，不把准备写成完成。
+本轮证据目录：`build/issue695-merge-20261109-r184-84ae775d/`。已核本轮TEMP七个具名目录的绝对路径、祖先/后代无重解析点、所有权与无活跃消费者，编译/回归/loopback最小结果保存到该目录`validation-results`。随后删除命令在CreateProcess前被安全策略拒绝，**本轮TEMP产物全部原地保留，清理BLOCKED**；未换工具或路径重试，不记录为已清。builder自身的compile scratch清理按已返回结果成功。正式151、资源、存档配置、local/.codegraph及旧拒绝对象未动；旧实机证据仍是未完成Goal输入，自有worktree保留承载这些输入。
 
 ## r181–r183 从环境失败到三臂有效窗
 
