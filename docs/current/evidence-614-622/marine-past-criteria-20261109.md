@@ -118,6 +118,22 @@ B  MARINE-VERDICT deathFrames=0 gone=1 clips=[] portal=0 actorsMax=4 actorsHidde
 也就是说：这两类字段在客机上的读数**恒为「预置值」**，不是「当前表现」。
 判据必须读通道，不能读本地字段。
 
+## 待 m5 分辨的一件事：传送门的 5 秒窗口
+
+`TerrorPortal` 只在 `Engage()` 之后存在约 5 秒（`HandlePortal()` `:79` `dura2 = 0.5f`
+等开门，`:83` 再 `dura2 = 5f` 播材质，末尾 `PlayAndDisableObject("portal_out")`）。
+主机 `PAST-SCENE sources` 在 m4 的读数是 `36 → 42 → 38 → 48 → 46`，
+说明这批 renderer 的注册/退役本来就在 5 秒尺度上翻动。
+
+所以客机 `portal=0` 可能有两种原因，**m4 的分不出来**：
+
+1. 通道里那条 `TerrorPortal` view 根本没建（主机发第一帧时客机还没收到／已回收）；
+2. 建了，但每一帧的 `frame.Visible` 都是假（主机侧那一刻 renderer 已经关了）。
+
+m5 新增的 `views=N` 与通道侧的 `portal` 会把这两者分开：若 `views` 在观察期里
+覆盖到 42 那一段而 `portal` 仍为 0，就是第 2 种；若 `views` 峰值一直低于主机
+`sources`，就是第 1 种。**在分辨出来之前，`portal` 这一项不判通过。**
+
 ## 边界
 
 - 以上是原生窗口读数，不含像素级验收。
