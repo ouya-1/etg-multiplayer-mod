@@ -38,3 +38,38 @@ Mergo 权重/冷却被改写、退出黑房时 `SpawnWave()` 生成 6 具蜡烛�
 `postKillHoldSeconds` 设为 40：客机必须活到主机清房的修饰器销毁之后。窗口
 `chp-native-2/3/5` 实测，用固定帧数猜这段延迟会读到「还没清」的中间值，那是量具离场，
 不是产品行为。详见 `docs/current/issue119-challenge-highpriest-20261106.md` 第三节。
+
+### 第2项尾句「可见层序正确」：关键帧截图**请求**
+
+已核实成立的是两端的排序键与深度输入：`SortingLayerID` / `SortingOrder` / `renderer.enabled`
+一致，`y - z` 众数两端都是 6.750（`trimmed=1`、`IsPerpendicular=1`），见
+`docs/current/issue612-demonwall-sniper-height-20261107.md` 第七节。缺的是**像素**证据：
+排序键相同不等于屏幕上画出的前后关系一致。
+
+驱动 `RealPlayBossPresentationChallengeDemonWall.cs` 因此新增一段只读取样，落在共享观察器内部：
+
+- 触发条件是「两具 sniper 都稳定」——本拍至少采到 2 具、每一具 `height=7` 且 `renderer.enabled`；
+  修饰器写入前（主机首拍 0.000）与客机 `renderer` 尚未打开的那一拍都不请求。
+- 以首个稳定样本为基准，`DemonWallShotOffsets = { 0, 1, 3, 6 }` 秒各请求一张，
+  `DemonWallShotMax = 4` 再封一次顶 ⇒ **每端最多 4 张**，覆盖首个稳定样本与之后三个间隔点。
+- 复用共享 `CaptureProbeScreenshot`（`tests/RealPlayCapture.cs`，内部是
+  `ScreenCapture.CaptureScreenshot`，Unity 异步取帧）；**不调用**共享泵 `BossShotsTick`/
+  `BossShotsStop`，共享文件零改动。图写在本端 `screenshots/dw612-<role>-f<frame>-s<stage>.png`。
+- 每张图对应每具 sniper 一行 `DWROW|<role>|<frame>|shot|…`，键是 `(frame, i, png)`，
+  行内同时带该请求时刻的 `height` / `yz` / `order` / `layer` / `trimmed` / `perp` / `renderer` /
+  `scaleY` / `sid` / `laserH` / `laserD`，与同拍 `DWROW … sniper|` 出自同一个
+  `DemonWallSnapshot`，可直接对照。两端各拍各的，**不要求跨端同帧**，不新增网络 seq。
+
+**这是「请求」，不是「已验证像素」**：请求返回时 png 通常还没落盘，请求行自带
+`pixels=request-async-unverified`，`DW-SUMMARY` 也带同一标记；像素层序仍需人工或后续独立比图。
+观察状态保持 `INCOMPLETE(read-only-sample-only)`，驱动没有任何 PASS 分支。
+
+离线结构回归：`test-observation-612-shot-requests.ps1`（同目录）。它从 driver 源码解析
+`DemonWallShotMax` 与 `DemonWallShotOffsets` 的真实值，再用解析出的常量做调度推演
+（首样本、首样本+一个间隔、间隔未到、密集采样撞顶），并检查每道上限各自不超过票面的 4 张、
+请求行键、两端状态字段为实例字段、status 不含 PASS、driver 不调用共享泵且
+`tests/RealPlayCapture.cs` 与 HEAD 一致。失败按具体检查名报出。
+
+```powershell
+pwsh -NoProfile -NonInteractive -File tests/fixtures/boss-presentation-challenge-demonwall-room/test-observation-612-shot-requests.ps1
+```

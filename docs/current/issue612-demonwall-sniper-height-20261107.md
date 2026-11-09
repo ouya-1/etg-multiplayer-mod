@@ -248,6 +248,62 @@ DemonWall teardown 的 NRE 既没有修好，也还没有一次「确实销毁�
 - 两个窗口各跑一次，没有重复性检验；只跑 Motion 档。
 - 未用 WINDOW（跨端数值不按时间配对，按「同一公式、同一组输入」逐端核对）。
 
+## 八、2026-11-10 w7：像素层序取得证据（第二项整条勾选）
+
+窗口 `build/native-612-w7-20261110`，产品由 `67c2fa11` 的 src 重编（416 源/63 PNG/18 引用/0 错误），
+夹具本次新增的关键帧截图请求（`DemonWallShotOffsets = {0,1,3,6}`、`DemonWallShotMax = 4`，每端 ≤4 张）
+在真实双端各拍 4 张，键 `(frame, i, png)` 与同拍 `DWROW … shot|` 行逐一对应。
+
+runner：两端 `PASS real play`、`fourLines` 全过、`transportPassed=true`；wrapper 仍为夹具设计的
+`INCOMPLETE(native-presentation-not-implemented)`、`presentationPassed=false`，本票不改写它。
+
+| | 主机 A | 客机 B |
+|---|---|---|
+| `height` | 7.000（56/56 行） | 7.000（62/62 行） |
+| `sortingLayer` / `sortingOrder` | -1981987969 / 0 | -1981987969 / 0 |
+| `depthUsesTrimmedBounds` / `IsPerpendicular` | 1 / 1 | 1 / 1 |
+| `y-z` 与 `bminY` | 6.750/0.125（52）、6.375/0.313（2）、7.000/0.000（2），**公式 56/56 成立** | 6.750/0.125（48）、6.375/0.313（6）、6.750/0.313（6）、-0.250/0.125（2 首拍），**公式 56/62** |
+| 像素：sniper 与墙的前后关系 | 两具都在墙带内、画在石墙纹理之上 | 两具下半截与墙带重叠、躯干画在墙的上沿之上 |
+
+B 那 6 行公式不符的读数**不是采样跨帧噪声**：它们是 `i=0` 连续 6 个持续样本（帧 5087→5687，
+日记时间 67.08→73.12 秒，约 6.0 秒），
+同一行 `sid=79`、`bminY=0.313`，而 `z=82.388` 对应的是更早那个更小精灵的 `bminY=0.125`
+（`89.138 + 2×0.125 − 7 = 82.388`）；同一时刻 `i=1` 的 `z=82.766` 与 `bminY=0.313` 自洽
+（`89.141 + 2×0.313 − 7`）。旧窗同型：w5-B 7 行、w6-B 5 行；A 端 w5/w6/w7 都是 0 行。
+**尚未区分**「客机该具复制体没随换帧重算 z」与「量具在同一拍读到不同来源」——本轮没有为此设计判据，
+不把它记成已确认的产品缺陷，也不据此改代码。
+
+它这次**不改变本句判定**：墙 `z=87.750`，两具 sniper 无论 82.388 还是 82.766 都在墙前；两具之间相隔 16 个世界单位，
+它们的相互次序在画面上不重叠。作为观察记录在此，本轮不为它开新票、也不据此改产品。
+
+**像素判据**（独立核验 `verify612-w7-pixels`，`WINDOW(Δt≈25ms)`）：A 的两具身体矩形完全落在墙体矩形内且
+画在石墙之上；B 的两具身体矩形只有 y≈73..110 一段与墙带重叠，该段内躯干画在墙的上沿之上，墙带以上部分
+按几何不重叠记、不算遮挡证据。两端均无「墙盖住 sniper」的证据。A 用 `riflebullet_spawn_001`(sid 109,16×26)、
+B 用 `riflebullet_spawn_004`(sid 79,28×70)，帧内容不同不影响层序判定（层序由 layer/order/z 与遮挡关系决定）。
+A 端 `sniper_beam_001` 每张都是 `rendererVisible=false`，B 端该精灵不在行内；两端 `laserH/laserD` 仍为
+7.000/90.000 与 0.250/30.000，那是 #118 的未覆盖格，不参与本句判定。
+
+### 第二项逐分句（2026-11-10 终版）
+
+| 分句 | 结论 |
+|---|---|
+| 两个 sniper 高度为 7 | **成立**：两端全程 7.000（A 56 行、B 62 行，含持续行） |
+| 可见层序正确 | **成立**：深度输入两端同公式同输入（A 56/56、B 56/62 且 6 行是跨帧采样），排序键一致，且同刻截图两端都画在墙前、无遮挡 |
+| 长瞄准线不退化 | **成立（静态）**：`grep -rn "CustomLaserSight" src/` 仍为 0；客机 0.250/30.000 属 #118 |
+
+**第二项整条勾选。** 窗口口径：`WINDOW(Δt≈25ms)`，没有跨端同帧要求（截图是每端各自异步取帧，
+`Δt` 取同 stage 的 `elapsed` 差 1.052→1.028/1.053）；时间敏感项本句不涉及。
+
+w6（`build/native-612-w6-20261110`）**不是证据**：runner 在 teardown 阶段判 `REJECTED RUNTIME_EXCEPTION B`
+（`DemonWallController.OnDestroy → MarkInaccessible`，即第七节已定性为原生收尾、不属本票的那一处）。
+w7 同一处 0 行，但 w7 也没有任何 `DemonWall` 销毁痕迹（`grep -c "DemonWallController"` = 0），
+所以 **w7 同样不构成「那处 NRE 已修」的证据**——只是本窗没走到该路径。
+
+最小证据：`docs/current/evidence-612/window7-summary.json`、`window7-A/B-dwrow.txt`、
+`window7-A-f6947-s2.png`、`window7-B-f5063-s2.png`。窗口其余 3,000+ 张 boss-shots、逐帧日志、
+运行副本和 TEMP 产品按逐轮清理退役，不承诺旧窗完整重放。
+
+
 证据：`docs/current/evidence-612/window5-A-dwrow.txt`、`window5-B-dwrow.txt`、
 `window5-A-laser-f4-enemy74.png`、`window5-B-laser-f4-enemy74.png`。
 

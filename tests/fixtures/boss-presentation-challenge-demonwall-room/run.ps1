@@ -2,6 +2,9 @@
 param(
     [Parameter(Mandatory)][string]$ProductPath,
     [Parameter(Mandatory)][string]$Out,
+    # 显式真实游戏根：旧 window 走的是 build/b612dw-tools/run-window.ps1（已退役），本 wrapper
+    # 之前没有这个参数，runner 会退回项目父目录（那里没有 UnityPlayer.dll）。
+    [string]$GameDirectory = '',
     [ValidateRange(30,1800)][int]$Seconds = 600,
     [ValidateRange(120,2400)][int]$TimeoutSeconds = 1200,
     [ValidateSet('native','room')][string]$CameraView = 'room',
@@ -23,6 +26,7 @@ if (-not $outFull.StartsWith($buildRoot + '\',[StringComparison]::OrdinalIgnoreC
 if (Test-Path -LiteralPath $outFull) { throw 'Out must be fresh; no silent rerun.' }
 $arguments = [ordered]@{
     ProductPath = [IO.Path]::GetFullPath($ProductPath)
+    GameDirectory = $GameDirectory
     OutputDirectory = $outFull
     BossRoomEntry = $id
     ProgressionStartFloor = 1
@@ -71,7 +75,7 @@ $fileSha = @($files | ForEach-Object { $_ + "=" + (Get-FileHash -LiteralPath (Jo
 $preflightOut = Join-Path $buildRoot ('compile-preflight-' + $id + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $preflightLog = $preflightOut + '.log'
 Set-Content -LiteralPath $preflightLog -Value ("COMPILE_PREFLIGHT_FIXTURE=" + $driver) -Encoding UTF8
-$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
+$preflightArgs = [ordered]@{ CompileOnly = $true; ProductPath = $arguments.ProductPath; GameDirectory = $GameDirectory; OutputDirectory = $preflightOut; BossPresentationFixtureSource = $driver; BossPresentationFixtureId = $id; RoutePlan = $arguments.RoutePlan }
 # Compile-only preflight and the real launch must carry the same route parameters. A stepped
 # fixture without -RoutePlan fails closed before -Out is created (ProbeBossRoutePlan.ps1:236-238).
 & (Join-Path $root 'tests/run_real_play_probe.ps1') @preflightArgs *>&1 | Tee-Object -FilePath $preflightLog -Append
@@ -87,7 +91,7 @@ try {
         $arguments.LaunchGame = $true
         $arguments.UserAuthorizedLive = $true
         $arguments.SaveProtectionWaived = $true
-        $precheckArgv = @('-ProductPath','-Out','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan')
+        $precheckArgv = @('-ProductPath','-Out','-GameDirectory','-Seconds','-TimeoutSeconds','-CameraView','-LaunchGame','-ObserveOnly','-RoutePlan')
         if ([int]$config.seed -gt 0) { $precheckArgv += '-Seed' }
         if ([bool]$config.pinBossRoom) { $precheckArgv += '-BossPresentationFixturePinBossRoom' }
         $precheckText = (& (Join-Path $root 'tools/go_precheck.ps1') -Out $outFull -Candidate $arguments.ProductPath -Wrapper $PSCommandPath -FileSha $fileSha -Argv $precheckArgv -ArgvPreviewFile $previewFile -Json | Out-String)

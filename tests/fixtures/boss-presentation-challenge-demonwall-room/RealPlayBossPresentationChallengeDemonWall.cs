@@ -58,6 +58,23 @@ public sealed partial class RealPlayProbe
     private string demonWallBossRow = "-";
     private string demonWallReplicaRow = "-";
 
+    // #612 第2项尾句「可见层序正确」：两端 SortingLayerID / SortingOrder / renderer.enabled 与
+    // z 深度公式一致（docs/current/issue612-demonwall-sniper-height-20261107.md 第七节），
+    // 仍不等于屏幕上画出的前后关系一致。这里只**请求**少量关键帧截图，供后续人工/独立比图：
+    // 复用共享 `CaptureProbeScreenshot`（`ScreenCapture.CaptureScreenshot`，异步取帧），
+    // 不另建截图框架、不改共享泵（`BossShotsTick` / `BossShotsStop` 都不调用）。
+    // 驱动不判像素、不写 PASS：请求行自带的 `pixels=request-async-unverified` 就是它的边界。
+    private const int DemonWallShotMax = 4;
+    // 相对「两具都稳定」的首帧：首个稳定样本（+0s）与之后的间隔点（+1s/+3s/+6s）。
+    // 常量与 DemonWallShotMax 双重封顶 ⇒ 每端最多 4 张。
+    private static readonly float[] DemonWallShotOffsets = new float[] { 0f, 1f, 3f, 6f };
+    private bool demonWallStableSeen;
+    private float demonWallStableAt = -1000f;
+    private int demonWallStableFrame = -1;
+    private int demonWallShotStage;
+    private int demonWallShotRequests;
+    private int demonWallShotErrors;
+
     private static void RegisterBossFixtureObserver()
     {
         RegisterBossPresentationFixture(new BossPresentationFixtureIdentity {
@@ -70,7 +87,8 @@ public sealed partial class RealPlayProbe
         },
         DemonWallSniperObservation);
         DemonWallSniperObservation.status = "INCOMPLETE(read-only-sample-only)";
-        DemonWallSniperObservation.notes = "read-only bounded sample of the two challenge sniper bodies; no PASS claim";
+        DemonWallSniperObservation.notes = "read-only bounded sample of the two challenge sniper bodies; no PASS claim; "
+            + "screenshot requests are async capture requests, visible layer order stays unverified until the pngs are compared";
     }
 
     private void DemonWallRow(string kind, string payload)
@@ -222,10 +240,13 @@ public sealed partial class RealPlayProbe
         bool sustain = Time.frameCount - demonWallSustainFrame >= DemonWallSustainFrames;
         if (sustain) demonWallSustainFrame = Time.frameCount;
         string summary = "";
-        for (int i = 0; i < snipers.Count; i++)
+        // 「两具都稳定」= 本拍至少采到 2 具、每一具 height=7 且 renderer.enabled。只有到这一刻才请求截图，
+        // 否则拍到的还是修饰器写入前 / 客机第二拍 renderer 才打开的那一帧，层序无从判读。
+        int sampled = 0;
+        bool stableAll = snipers.Count >= 2;        for (int i = 0; i < snipers.Count; i++)
         {
             AIActor sniper = snipers[i];
-            if (sniper == null) continue;
+            if (sniper == null) { stableAll = false; continue; }
             string name = sniper.transform == null ? "-" : sniper.transform.name;
             float height = -1f, posY = 0f, z = 0f;
             int sortOrder = -99999;
@@ -286,6 +307,8 @@ public sealed partial class RealPlayProbe
                 || Mathf.Abs(previous.height - height) > 0.001f || previous.order != sortOrder
                 || previous.rendererOn != rendererOn || Mathf.Abs(previous.laserH - laserHeight) > 0.001f;
             demonWallSniperSeen[i] = snap;
+            sampled++;
+            if (!height7 || !rendererOn) stableAll = false;
             if (changed || sustain)
                 DemonWallRow(sustain && !changed ? "sustain" : "sniper",
                     "role=" + role + " i=" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -312,6 +335,72 @@ public sealed partial class RealPlayProbe
         {
             demonWallSniperLast = summary;
             DemonWallRow("summary", summary);
+        }
+        // 本拍「两具都稳定」才请求；判定与循环在同一个 Sample 里，不另设第二套计数。
+        if (stableAll) DemonWallRequestShots(sampled);
+    }
+
+    // #612 第2项尾句：只**请求**关键帧截图，不判像素。共享的 `CaptureProbeScreenshot` 走
+    // `ScreenCapture.CaptureScreenshot`（Unity 异步取帧），请求返回时文件通常还没落盘，
+    // 因此这里写下的只是「请求时刻的读数 + 期望文件名」，不是「这一帧画出来是什么」。
+    private void DemonWallRequestShots(int sniperCount)
+    {
+        if (!demonWallStableSeen)
+        {
+            demonWallStableSeen = true;
+            demonWallStableAt = Time.realtimeSinceStartup;
+            demonWallStableFrame = Time.frameCount;
+            DemonWallRow("stable", "frame=" + Time.frameCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " snipers=" + sniperCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " height7=1 renderer=1");
+        }
+        if (demonWallShotStage >= DemonWallShotOffsets.Length || demonWallShotRequests >= DemonWallShotMax) return;
+        float elapsed = Time.realtimeSinceStartup - demonWallStableAt;
+        float offset = DemonWallShotOffsets[demonWallShotStage];
+        if (elapsed < offset) return;
+        demonWallShotStage++;
+        demonWallShotRequests++;
+        string name = "dw612-" + role + "-f" + Time.frameCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + "-s" + demonWallShotStage.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".png";
+        try
+        {
+            string directory = System.IO.Path.Combine(output, "screenshots");
+            System.IO.Directory.CreateDirectory(directory);
+            CaptureProbeScreenshot(System.IO.Path.Combine(directory, name));
+        }
+        catch (Exception exception)
+        {
+            demonWallShotErrors++;
+            BossFixtureLogBoth("DW-SHOT-ERROR role=" + role
+                + " frame=" + Time.frameCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " name=" + name
+                + " error=" + exception.GetType().Name + ":" + exception.Message);
+            return;
+        }
+        // `demonWallSniperSeen[i]` 在本拍已写入刚采到的快照，所以请求行与同拍读数同源。
+        for (int i = 0; i < sniperCount; i++)
+        {
+            DemonWallSnapshot snap;
+            if (!demonWallSniperSeen.TryGetValue(i, out snap)) continue;
+            DemonWallRow("shot",
+                "i=" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " frame=" + Time.frameCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " png=" + name
+                + " stage=" + demonWallShotStage.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " offset=" + offset.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " elapsed=" + elapsed.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
+                + " height=" + DemonWallNum(snap.height)
+                + " yz=" + DemonWallNum(snap.posY - snap.z)
+                + " order=" + snap.order.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " layer=" + snap.sortingLayer.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " trimmed=" + (snap.trimmed ? "1" : "0")
+                + " perp=" + (snap.perp ? "1" : "0")
+                + " renderer=" + (snap.rendererOn ? "1" : "0")
+                + " scaleY=" + DemonWallNum(snap.scaleY)
+                + " sid=" + snap.spriteId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " laserH=" + DemonWallNum(snap.laserH)
+                + " laserD=" + DemonWallNum(snap.laserD)
+                + " pixels=request-async-unverified");
         }
     }
 
@@ -356,6 +445,10 @@ public sealed partial class RealPlayProbe
             + " layerRows=" + demonWallLayerRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " laserRows=" + demonWallLaserRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + " sustainRows=" + demonWallSustainRows.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " shotRequests=" + demonWallShotRequests.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " shotErrors=" + demonWallShotErrors.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " stableFrame=" + demonWallStableFrame.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " pixels=request-async-unverified"
             + " bossRow=" + demonWallBossRow);
         DemonWallSniperObservation.N1 = "observed(room=" + (room == null ? "-" : room.GetRoomName()) + ")";
         DemonWallSniperObservation.N2 = demonWallModifierSeen
