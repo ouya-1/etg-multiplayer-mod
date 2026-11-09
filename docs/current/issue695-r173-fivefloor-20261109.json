@@ -76,10 +76,11 @@
       }
     ],
     "diagnosticConditions": "initial diagnostic health, test Mask_Gun, scripted downing/rescue and rescuer shield; not normal difficulty",
-    "nativeBossDeaths": {
+    "nativeDeaths": {
       "A": 175,
       "B": 0
-    }
+    },
+    "nativeDeathsSource": "combat-result.json nativeDeaths (OnPreDeath counter, not boss-death count)"
   },
   "frames": {
     "A": {
