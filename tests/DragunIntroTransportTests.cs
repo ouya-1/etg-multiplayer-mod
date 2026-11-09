@@ -165,6 +165,8 @@ namespace EtgMultiplayer
             client.HandleDragunIntro(Packet(2, 0, true));
             Check(client.dragunIntroStreams[0].Closed, "terminal frame closes owner");
             Check(terminalView.disposed, "terminal frame disposes the live view immediately");
+            Check(client.dragunIntroStreams[0].World == null && client.dragunIntroStreams[0].Room == null
+                && client.dragunIntroStreams[0].Actor == null, "terminal releases closed world room actor references");
             client.HandleDragunIntro(Packet(3, 0, false, 5));
             Check(client.dragunIntroStreams[0].Closed && client.dragunIntroStreams[0].Frame.Ended,
                 "terminal cannot reopen");
@@ -216,6 +218,8 @@ namespace EtgMultiplayer
                 "actor replacement is rejected");
             Check(priorView.disposed && client.dragunIntroStreams[0].Closed,
                 "replacement closes and disposes bound view");
+            Check(client.dragunIntroStreams[0].World == null && client.dragunIntroStreams[0].Room == null
+                && client.dragunIntroStreams[0].Actor == null, "replacement releases closed identity references");
             client.HandleDragunIntro(Packet(3, 0, false, 5));
             Check(client.dragunIntroStreams[0].Frame.Sequence == 2, "closed owner rejects newer packets");
 
@@ -226,6 +230,8 @@ namespace EtgMultiplayer
             var view = client.dragunIntroStreams[0].View;
             client.TryApplyDragunIntroFrame(0, client.dragunIntroStreams[0]);
             Check(client.dragunIntroStreams[0].Closed, "draw failure closes owner");
+            Check(client.dragunIntroStreams[0].World == null && client.dragunIntroStreams[0].Room == null
+                && client.dragunIntroStreams[0].Actor == null, "draw failure releases closed identity references");
             DragunIntroVisual.fail = false;
 
             // Departure (room change) closes the owner; world reset disposes views.
@@ -237,6 +243,8 @@ namespace EtgMultiplayer
             GameManager.Instance.PrimaryPlayer.CurrentRoom = new Dungeonator.RoomHandler();
             client.TickDragunIntroStreams();
             Check(view.disposed && client.dragunIntroStreams[0].Closed, "departure closes and disposes view");
+            Check(client.dragunIntroStreams[0].World == null && client.dragunIntroStreams[0].Room == null
+                && client.dragunIntroStreams[0].Actor == null, "room departure releases closed identity references");
             client.ClearDragunIntroStreams();
             Check(client.dragunIntroStreams.Count == 0, "reset disposes retained views");
             client.tombstones.Add(5);
@@ -254,6 +262,10 @@ namespace EtgMultiplayer
             freshClient.TickDragunIntroStreams();
             Check(staleView.disposed && freshClient.dragunIntroStreams[0].View == null,
                 "freshness expiration disposes actual live view");
+            Check(freshClient.dragunIntroStreams[0].World == GameManager.Instance.Dungeon
+                && freshClient.dragunIntroStreams[0].Room == room
+                && freshClient.dragunIntroStreams[0].Actor == freshClient.stubActors[0],
+                "freshness expiration retains world room actor identity");
             freshClient.HandleDragunIntro(Packet(1, 0, false, 5));
             freshClient.TickDragunIntroStreams();
             Check(freshClient.dragunIntroStreams[0].View == null, "duplicate cannot redraw expired picture");
@@ -266,6 +278,35 @@ namespace EtgMultiplayer
             freshClient.TickDragunIntroStreams();
             Check(freshClient.dragunIntroStreams[0].Closed && freshClient.dragunIntroStreams[0].View == null,
                 "native tombstone disposes active view");
+            Check(freshClient.dragunIntroStreams[0].World == null && freshClient.dragunIntroStreams[0].Room == null
+                && freshClient.dragunIntroStreams[0].Actor == null, "native tombstone releases closed identity references");
+            freshClient.ClearDragunIntroStreams(); freshClient.tombstones.Clear();
+            Time.unscaledTime = 0;
+            freshClient.HandleDragunIntro(Packet(1));
+            var departedStream = freshClient.dragunIntroStreams[0];
+            var departedAssembler = departedStream.Assembler;
+            var departedFrame = departedStream.Frame;
+            GameManager.Instance.Dungeon = new Dungeonator.Dungeon();
+            freshClient.TickDragunIntroStreams();
+            Check(departedStream.Closed && departedStream.World == null && departedStream.Room == null
+                && departedStream.Actor == null, "unbound stream releases departed world");
+            freshClient.HandleDragunIntro(Packet(2));
+            Check(object.ReferenceEquals(freshClient.dragunIntroStreams[0], departedStream)
+                && object.ReferenceEquals(departedStream.Assembler, departedAssembler)
+                && object.ReferenceEquals(departedStream.Frame, departedFrame), "released world keeps same closed tombstone and ordering");
+            freshClient.ClearDragunIntroStreams();
+            GameManager.Instance.Dungeon.data.room = room;
+            freshClient.Bind(0, new AIActor());
+            freshClient.HandleDragunIntro(Packet(1, 0, false, 5));
+            freshClient.TickDragunIntroStreams();
+            var boundActor = freshClient.dragunIntroStreams[0].Actor;
+            Time.unscaledTime = 1;
+            freshClient.TickDragunIntroStreams();
+            freshClient.Bind(0, new AIActor());
+            freshClient.HandleDragunIntro(Packet(2, 0, false, 5));
+            freshClient.TickDragunIntroStreams();
+            Check(boundActor != null && freshClient.dragunIntroStreams[0].Closed
+                && freshClient.dragunIntroStreams[0].View == null, "freshness-hidden actor replacement cannot rebind");
             RunCapture();
 
             Console.WriteLine("DRAGUN-INTRO-TRANSPORT PASS checks=" + checks + " nativeNetworkExecution=False");
