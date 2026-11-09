@@ -1,11 +1,12 @@
 function Get-ProbeNetworkFaultPlan {
-    param([ValidateSet('Direct','Delay80','Weak80')][string]$Profile)
+    param([ValidateSet('Direct','Proxy0','Delay80','Loss80','Weak80')][string]$Profile)
     if ($Profile -eq 'Direct') { return $null }
     $plan = [R1FaultPlan]::new()
     $plan.id = $Profile
     $plan.scope = 'datagram'
     $plan.protocol = 0
-    $plan.latencyMs = 80
+    $plan.latencyMs = if ($Profile -eq 'Proxy0') { 0 } else { 80 }
+    if ($Profile -eq 'Loss80') { $plan.lossPercent = 2 }
     if ($Profile -eq 'Weak80') {
         $plan.jitterMs = 30
         $plan.lossPercent = 2
@@ -29,7 +30,7 @@ function Stop-ProbeNetworkLinks {
     foreach ($role in $Links.Keys) {
         $link = $Links[$role]
         $row = [ordered]@{ role=$role; disposed=$false; pendingBefore=$null; pendingAfter=$null;
-            delivered=$null; drops=$null; duplicates=$null; failure='' }
+            delivered=$null; drops=$null; duplicates=$null; cancelled=$null; failure='' }
         # A failed getter must not prevent disposal of this or another link.
         try { $row.pendingBefore = $link.Pending }
         catch { $failures.Add("NETWORK_PROXY_SNAPSHOT_FAILED ${role}: $($_.Exception.Message)") }
@@ -40,6 +41,7 @@ function Stop-ProbeNetworkLinks {
             $row.delivered = $link.Delivered
             $row.drops = $link.Drops
             $row.duplicates = $link.Duplicates
+            $row.cancelled = $link.Cancelled
             $row.failure = $link.Failure
             if ($row.failure) { $failures.Add("NETWORK_PROXY_FAILED ${role}: $($row.failure)") }
             if ($row.pendingAfter -ne 0) { $failures.Add("NETWORK_PROXY_PENDING_AFTER_DISPOSE $role") }

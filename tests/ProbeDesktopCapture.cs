@@ -7,7 +7,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
-using System.Security.Cryptography;
 using System.Threading;
 
 // Desktop GDI capture never calls into the game's render thread or PrintWindow.
@@ -32,7 +31,7 @@ internal static class ProbeDesktopCapture
     }
     [DataContract] internal sealed class Receipt
     {
-        [DataMember] public string method = "desktop-gdi-client", image, sha256, requestSha256, capturedUtc;
+        [DataMember] public string method = "desktop-gdi-client", image, capturedUtc;
         [DataMember] public int schema = 1, sequence, pid, width, height, left, top;
         [DataMember] public double requestAgeMs, durationMs;
         [DataMember] public bool unobscured = true;
@@ -88,12 +87,6 @@ internal static class ProbeDesktopCapture
     {
         using (FileStream file = File.OpenRead(path))
             return (T)new DataContractJsonSerializer(typeof(T)).ReadObject(file);
-    }
-    private static string Hash(string path)
-    {
-        using (SHA256 hash = SHA256.Create())
-        using (FileStream file = File.OpenRead(path))
-            return BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
     }
     internal static void ValidateRequest(Request request, string requestPath)
     {
@@ -162,7 +155,13 @@ internal static class ProbeDesktopCapture
             Rect bounds;
             if (!GetWindowRect(above, out bounds)) throw new InvalidOperationException("Cannot read occluding window");
             if (bounds.Left < screen.Right && bounds.Right > screen.Left && bounds.Top < screen.Bottom && bounds.Bottom > screen.Top)
-                throw new InvalidOperationException("Owned capture window obscured");
+            {
+                uint abovePid;
+                GetWindowThreadProcessId(above, out abovePid);
+                throw new InvalidOperationException("Owned capture window obscured aboveHwnd=" + above.ToInt64()
+                    + " abovePid=" + abovePid + " aboveBounds=" + bounds.Left + "," + bounds.Top + "," + bounds.Right + "," + bounds.Bottom
+                    + " clientBounds=" + screen.Left + "," + screen.Top + "," + screen.Right + "," + screen.Bottom);
+            }
         }
         return screen;
     }
@@ -243,10 +242,10 @@ internal static class ProbeDesktopCapture
                                 throw new InvalidOperationException("Capture window moved");
                             timer.Stop();
                             if (timer.ElapsedMilliseconds > 1000) throw new InvalidOperationException("Desktop capture exceeded time bound");
-                            managedPhase = "hash-receipt";
+                            managedPhase = "capture-receipt";
                             Receipt receipt = new Receipt { sequence = request.Sequence, pid = launch.Pid,
                                 method = mode == "window" ? "window-wgc-client" : "desktop-gdi-client", unobscured = mode == "desktop",
-                                image = image, sha256 = Hash(imagePath), requestSha256 = Hash(path),
+                                image = image,
                                 capturedUtc = DateTime.UtcNow.ToString("o"), requestAgeMs = age,
                                 durationMs = timer.Elapsed.TotalMilliseconds, width = 960, height = 540,
                                 left = bounds.Left, top = bounds.Top };

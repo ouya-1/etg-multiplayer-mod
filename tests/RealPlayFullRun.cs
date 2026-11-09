@@ -3615,7 +3615,7 @@ public sealed partial class RealPlayProbe
         float force, float time, bool immutable, ActiveKnockbackData __result)
     {
         RealPlayProbe p = instance;
-        if (p == null || !p.FullRunMode || p.fullRunRollObservedBody == null
+        if (p == null || (!p.FullRunMode && !pairMiddlePhysics) || p.fullRunRollObservedBody == null
             || __instance.specRigidbody != p.fullRunRollObservedBody || p.fullRunRollKnockbacks >= 12) return;
         p.fullRunRollKnockbacks++;
         p.Log("FULLRUN knockback-call accepted=" + (__result != null) + " direction=" + direction
@@ -3836,6 +3836,12 @@ public sealed partial class RealPlayProbe
                 exit.detail = "same-floor native room and rigidbody position agree after normal navigation";
                 Log("FULLRUN boss-egress PASS floor=" + floor + " from=" + exit.sourceName + " to=" + exit.targetName);
                 fullRunBossExit = null;
+                if (!FullRunBossRush)
+                {
+                    exit.source = null;
+                    exit.target = null;
+                    exit.data = null;
+                }
                 WriteFullRunBossExits();
             }
         }

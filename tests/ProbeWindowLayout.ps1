@@ -1,4 +1,9 @@
+param([string]$PrecompiledAssemblyPath)
+
 # Read physical-pixel bounds without activating or moving any user's window.
+if ($PrecompiledAssemblyPath) {
+    Add-Type -Path $PrecompiledAssemblyPath
+} else {
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -55,6 +60,7 @@ public static class ProbeWindowNative {
     }
 }
 '@
+}
 function New-ProbeSingleScreenFallback {
     # Fallback geometry ONLY for a null/empty monitor enumeration. It is not the measured host:
     # the actual work area is carried by EnumDisplayMonitors when available, and this path is

@@ -154,6 +154,12 @@ namespace EtgMultiplayer
                 stream.View.Dispose();
                 stream.View = null;
             }
+            if (stream.Closed)
+            {
+                stream.World = null;
+                stream.Room = null;
+                stream.Actor = null;
+            }
         }
 
         private bool TryApplyDragunIntroFrame(int id, DragunIntroStream stream)

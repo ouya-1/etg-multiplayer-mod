@@ -44,7 +44,54 @@ namespace EtgMultiplayer
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool applyingRecovery;
+        private static bool recoveryChallengeNoneKnown;
+        private static int recoveryChallengeChangeDepth;
         private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
+
+        private static int CaptureRecoveryChallengeMode()
+        {
+            if (recoveryChallengeNoneKnown && recoveryChallengeChangeDepth == 0) return (int)ChallengeModeType.None;
+            ChallengeModeType mode = ChallengeManager.ChallengeModeType;
+            recoveryChallengeNoneKnown = recoveryChallengeChangeDepth == 0 && mode == ChallengeModeType.None;
+            return (int)mode;
+        }
+
+        private static void InvalidateRecoveryChallengeMode()
+        {
+            recoveryChallengeNoneKnown = false;
+        }
+
+        private static void RecoveryChallengeSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
+        {
+            InvalidateRecoveryChallengeMode();
+        }
+
+        private static Exception RecoveryChallengeChangeFinished(Exception __exception)
+        {
+            recoveryChallengeChangeDepth--;
+            InvalidateRecoveryChallengeMode();
+            return __exception;
+        }
+
+        private static void RecoveryChallengeChangeBegin()
+        {
+            recoveryChallengeChangeDepth++;
+            InvalidateRecoveryChallengeMode();
+        }
+
+        private static void InstallRecoveryChallengeHooks(HarmonyLib.Harmony harmony)
+        {
+            recoveryChallengeNoneKnown = false;
+            recoveryChallengeChangeDepth = 0;
+            harmony.Patch(HarmonyLib.AccessTools.PropertySetter(typeof(ChallengeManager), "ChallengeModeType"),
+                prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryChallengeChangeBegin"),
+                finalizer: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryChallengeChangeFinished"));
+            harmony.Patch(HarmonyLib.AccessTools.Method(typeof(ChallengeManager), "Start"),
+                prefix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin), "InvalidateRecoveryChallengeMode"));
+            harmony.Patch(HarmonyLib.AccessTools.Method(typeof(ChallengeManager), "OnDestroy"),
+                postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin), "InvalidateRecoveryChallengeMode"));
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += RecoveryChallengeSceneLoaded;
+        }
 
         private sealed class RecoveryEquipment
         {
@@ -87,7 +134,7 @@ namespace EtgMultiplayer
                 | (player.HasFiredNonStartingGun ? 8 : 0) | (player.GetComponent<Bloodthirst>() != null ? 16 : 0)
                 | (player.IsTemporaryEeveeForUnlock ? 32 : 0));
             result.mastery = player.MasteryTokensCollectedThisRun;
-            result.challenge = (int)ChallengeManager.ChallengeModeType;
+            result.challenge = CaptureRecoveryChallengeMode();
             result.health = player.healthHaver.GetCurrentHealth();
             result.armor = player.healthHaver.Armor;
             result.keys = player.carriedConsumables.KeyBullets;
