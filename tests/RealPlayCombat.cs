@@ -2492,7 +2492,9 @@ public sealed partial class RealPlayProbe
                     passiveClientState = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), mod, clientGetter);
                     RealPlayNativeGc.Install(typeof(EtgMultiplayer.EtgMultiplayerPlugin), output, LogPublic);
                     Check(RealPlayNativeGc.On, "FULLRUN heap snapshot observer installed");
-                    const int snapshotFrames = 3120;
+                    string snapshotFrameArgument = Arg("-etgm-fullrun-heap-frames");
+                    int snapshotFrames = string.IsNullOrEmpty(snapshotFrameArgument) ? 3120
+                        : int.Parse(snapshotFrameArgument, CultureInfo.InvariantCulture);
                     pairFrameTimingBuffered = Environment.GetEnvironmentVariable("ETGM_PAIR_FRAME_BUFFERED") == "1";
                     pairFrameTimingSamples = new FrameTimingSample[snapshotFrames];
                     pairFrameTimingFirstFrame = Time.frameCount + 1;

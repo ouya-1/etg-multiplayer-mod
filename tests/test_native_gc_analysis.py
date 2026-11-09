@@ -145,6 +145,29 @@ class NativeGcAnalysisTests(unittest.TestCase):
         self.assertEqual(result["phaseTotals"]["betweenBoundaryResidual"]["segments"], 30000)
         self.assertEqual(result["phaseTotals"]["productUpdate"]["segments"], 0)
 
+    def test_fullrun_four_blocks_remain_one_continuous_native_window(self):
+        self.write_json("fullrun-heap-window.json", {"status": "RECORDED", "role": "B", "frames": 12120,
+            "firstFrame": 101, "lastFrame": 12220, "scenario": "FullRunPostBossIdle"})
+        marks = [[index, frame * 16000 + 10, frame * 16000 + 20, frame * 16000, frame * 4096, 200000000,
+                  4, frame, 1, 0] for index, frame in enumerate(range(101, 12221))]
+        self.write_table("native-gc-marks.tsv", "index ticks sampleEndTicks sourceTicks usedBytes capacityBytes scope frame thread camera".split(), marks)
+        events = [[index * 6 + kind, frame * 16000 - 1000 + kind * 100, kind, 0, 1]
+                  for index, frame in enumerate((3000, 6000, 9000, 12000)) for kind in range(6)]
+        self.write_table("native-gc-events.tsv", "index ticks kind generation thread".split(), events)
+        self.write_json("native-gc-status.json", {"status": "RECORDED", "clockFrequency": 1000000,
+            "gcEvents": len(events), "gcWritten": len(events), "marks": len(marks), "marksWritten": len(marks), "lateOnly": True})
+        self.write_table("frame-times.tsv", "frame loading deltaMs heapBytes gc0 gc1 gc2".split(),
+            [[frame, "False", 16, frame * 4096, frame // 3000, frame // 3000, frame // 3000]
+             for frame in range(101, 12221)])
+        with self.assertRaisesRegex(ValueError, "native-pair-contract"):
+            ANALYSIS.analyze_role(self.source, "B", window_file="fullrun-heap-window.json")
+        result = ANALYSIS.analyze_role(self.source, "B", frequency_windows=4, window_file="fullrun-heap-window.json")
+        self.assertEqual(result["analyzedFrames"], 12000)
+        self.assertEqual(result["nativeTimeLedgerClosedFrames"], 12000)
+        self.assertEqual(result["nativeNetLedgerClosedFrames"], 12000)
+        self.assertEqual([cycle["frameOwnership"]["frame"] for cycle in result["gcCycles"]], [3000, 6000, 9000, 12000])
+        self.assertTrue(all(cycle["collectorPhaseTiming"]["status"] == "OBSERVED" for cycle in result["gcCycles"]))
+
     def test_truncated_buffer_is_missing_evidence(self):
         self.write_json("native-gc-status.json", {"status": "RECORDED", "gcEvents": 9, "gcWritten": 4,
             "marks": 3120, "marksWritten": 3120})

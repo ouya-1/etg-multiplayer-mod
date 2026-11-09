@@ -75,6 +75,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     # refuses heavy capture requests and auto-requests the light frame table; Motion is diagnostic.
     [ValidateSet('Full','Performance','Motion')][string]$ProbeProfile = 'Full',
     [ValidateRange(30,240)][int]$FullRunFrameRate = 60,
+    [ValidateSet(3120,12120)][int]$FullRunHeapFrames = 3120,
     # P1 live-like chain-gunner entry (issue 238): two staggered actors and a moving client.
     # Every value is admitted only for the chaingunner-chain-spin-live record; defaults keep the
     # old single-enemy entry byte-for-byte unchanged (no new argv on any old instance launch).
@@ -150,6 +151,7 @@ function Test-CompileOnlyTouchedAcceptable([string]$Value) {
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($PSBoundParameters.ContainsKey('FullRunFrameRate') -and -not $FullRun) { throw 'FULLRUN_FRAME_RATE_REQUIRES_FULLRUN' }
+if ($PSBoundParameters.ContainsKey('FullRunHeapFrames') -and (-not $FullRun -or $env:ETGM_NATIVE_HEAP_SNAPSHOT -ne '1')) { throw 'FULLRUN_HEAP_FRAMES_REQUIRES_FULLRUN_SNAPSHOT' }
 if ($FrameTimingPair) {
     $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','PairFloor','Seed','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
         'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds')
@@ -1707,6 +1709,7 @@ try {
         if ($Combat) { $argsList += @('-etgm-real-combat','true','-etgm-godmode','false') }
         if ($FullRun) { $argsList += @('-etgm-real-full-run','true','-etgm-real-route',$FullRunRoute,'-etgm-godmode','false') }
         if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $argsList += @('-etgm-fullrun-fps',$FullRunFrameRate.ToString()) }
+        if ($PSBoundParameters.ContainsKey('FullRunHeapFrames')) { $argsList += @('-etgm-fullrun-heap-frames',$FullRunHeapFrames.ToString()) }
         if ($UiCapture) { $argsList += @('-etgm-real-ui-capture','true') }
         if ($UiCapture -and $UiSettlement -eq 'Victory') { $argsList += @('-etgm-real-ui-settlement','victory') }
         if ($FloorProgression) {
@@ -2160,6 +2163,7 @@ try {
                 pairFrameBufferedRequested=($env:ETGM_PAIR_FRAME_BUFFERED -eq '1');
                 nativeGcTraceRequested=($env:ETGM_NATIVE_GC_TRACE -eq '1'); nativeGcHelperPath=$env:ETGM_NATIVE_GC_HELPER;
                 nativeGcLateOnlyRequested=($env:ETGM_NATIVE_GC_LATE_ONLY -eq '1');
+                nativeGcThreadCpuRequested=($env:ETGM_NATIVE_GC_THREAD_CPU -eq '1');
                 sourceGapTraceRequested=($env:ETGM_SOURCE_GAP_TRACE -eq '1');
                 nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
                 nativeHeapSnapshotRequested=($env:ETGM_NATIVE_HEAP_SNAPSHOT -eq '1');
@@ -2174,6 +2178,7 @@ try {
                 pairFrameRate=$(if ($FrameTimingPair) { $PairFrameRate } else { $null });
                 pairFloor=$(if ($FrameTimingPair) { $PairFloor } else { $null });
                 fullRunFrameRate=$(if ($PSBoundParameters.ContainsKey('FullRunFrameRate')) { $FullRunFrameRate } else { $null });
+                fullRunHeapFrames=$(if ($FullRun -and $env:ETGM_NATIVE_HEAP_SNAPSHOT -eq '1') { $FullRunHeapFrames } else { $null });
                 recoveryTraceRequested=($env:ETGM_RECOVERY_TRACE -eq '1');
                 productAcceptance=$(if ($PassiveClient -or $FrameTimingPair) { $false } else { $null });
                 freshHost=([bool]$FreshHost -and -not $HostSaveDirectory); seed=$Seed; roles=$roles; hostSaveDirectory=$HostSaveDirectory;

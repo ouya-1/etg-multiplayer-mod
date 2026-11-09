@@ -10,7 +10,7 @@ class FullRunHeapSnapshotWiringTests(unittest.TestCase):
         source = (ROOT / "tests/RealPlayCombat.cs").read_text(encoding="utf-8-sig")
         branch = source.split("if (FullRunMode && floor == floorCount)", 1)[1].split("if (floor < floorCount)", 1)[0]
         self.assertIn('Environment.GetEnvironmentVariable("ETGM_NATIVE_HEAP_SNAPSHOT") == "1"', branch)
-        self.assertLess(source.index("combatFloors++;"), source.index("const int snapshotFrames = 3120;"))
+        self.assertLess(source.index("combatFloors++;"), source.index("string snapshotFrameArgument ="))
         self.assertLess(branch.index("RealPlayNativeGc.Close();"), branch.index("RunFullRunEnding(boss)"))
         self.assertNotIn("ReleaseCombatInput();", branch)
         self.assertIn("CombatTrigger(false);", branch)
@@ -22,7 +22,10 @@ class FullRunHeapSnapshotWiringTests(unittest.TestCase):
 
     def test_snapshot_and_output_are_outside_continuous_buffered_window(self):
         source = (ROOT / "tests/RealPlayCombat.cs").read_text(encoding="utf-8-sig")
-        branch = source.split("const int snapshotFrames = 3120;", 1)[1].split("yield return RunFullRunEnding(boss);", 1)[0]
+        branch = source.split("string snapshotFrameArgument =", 1)[1].split("yield return RunFullRunEnding(boss);", 1)[0]
+        self.assertIn('Arg("-etgm-fullrun-heap-frames")', branch)
+        self.assertIn("string.IsNullOrEmpty(snapshotFrameArgument) ? 3120", branch)
+        self.assertIn("int.Parse(snapshotFrameArgument, CultureInfo.InvariantCulture)", branch)
         self.assertIn("pairFrameTimingSamples = new FrameTimingSample[snapshotFrames];", branch)
         self.assertIn("pairFrameTimingFirstFrame = Time.frameCount + 1;", branch)
         self.assertIn("lastFrame = pairFrameTimingFirstFrame + snapshotFrames - 1", branch)
@@ -32,6 +35,9 @@ class FullRunHeapSnapshotWiringTests(unittest.TestCase):
         self.assertLess(branch.index('"fullrun-heap-end.json"'), branch.index("RealPlayNativeGc.Close();"))
         self.assertLess(branch.index("RealPlayNativeGc.Close();"), branch.index("FlushFrameTimingBuffer();"))
         self.assertIn('"fullrun-heap-after-snapshot.json"', branch)
+        self.assertEqual(branch.count("RealPlayNativeGc.Begin();"), 1)
+        self.assertEqual(branch.count("RealPlayNativeGc.Close();"), 1)
+        self.assertEqual(branch.count("FlushFrameTimingBuffer();"), 1)
         self.assertNotIn('"frame-timing-pair.json"', branch)
         for prohibited in ("LoadNextLevel", "WarpToPoint", "ForceKill", "ApplyDamage", "ApplyHealing"):
             self.assertNotIn(prohibited, branch)
