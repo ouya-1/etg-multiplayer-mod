@@ -134,6 +134,41 @@ m5 新增的 `views=N` 与通道侧的 `portal` 会把这两者分开：若 `vie
 覆盖到 42 那一段而 `portal` 仍为 0，就是第 2 种；若 `views` 峰值一直低于主机
 `sources`，就是第 1 种。**在分辨出来之前，`portal` 这一项不判通过。**
 
+## m5：判据修正后首次双端 `NATIVE_OBSERVED_REVIEW_REQUIRED`
+
+```
+A  MARINE-VERDICT deathFrames=134 gone=1
+   clips=[belch_attack,blank,die,idle,teleport_in,teleport_out,weak_attack,weak_attack_charge]
+   portal=1 fogN=29165 fogRadius=0.0..16.0 actorsMax=4 actorsHidden=1 victoryTalk=1
+   freeze=1 credits=1 settlement=1 timeScaleRestored=1
+   status=NATIVE_OBSERVED_REVIEW_REQUIRED error=-
+
+B  MARINE-VERDICT deathFrames=0 gone=1 clips=[]
+   portal=1 fogN=45184 fogRadius=0.0..16.0 actorsMax=4 actorsHidden=1 victoryTalk=1 views=41
+   freeze=1 credits=1 settlement=1 timeScaleRestored=1
+   status=NATIVE_OBSERVED_REVIEW_REQUIRED error=-
+```
+
+这是 #620 第一次**两端同时**写出 `NATIVE_OBSERVED_REVIEW_REQUIRED`。
+
+### 上一节那个「传送门 5 秒窗口」的疑问，m5 给了答案
+
+客机 `portal=1`：通道里确实建出了 `TerrorPortal` 的 view，而且它的 `frame.Visible`
+为真。所以 m4 的 `portal=0` 是**第 2 种**——不是“view 没建”，而是当时判据根本没读
+通道（`8fd4f87e` 之前客机整段走本地字段）。5 秒窗口足够。
+
+### 雾半径两端逐位一致
+
+`fogRadius=0.0..16.0` 两端相同。这是本票第一次真正读到会变的量：
+`DimensionFogController.radius` 在 `Growing`/`Contracting`/`Stable` 三段间推进，
+主机自己更新、客机由 `PastSceneWire.Fog` 帧写入，两端落在同一字段上。
+
+### 两端的 `deathFrames` 不同是分工，不是差异
+
+主机 `134`（本地 `die` 剪辑），客机 `0`（副本被 `TryRetainPastSceneTerminal` 整个停用）。
+客机的死亡判据是 `gone=1`（`BossFixtureRoomClearedState`）加通道 view，
+不是本地剪辑名——这一点在 #619 Pilot 已经定过，本票沿用同一口径。
+
 ## 边界
 
 - 以上是原生窗口读数，不含像素级验收。
