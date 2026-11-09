@@ -16,7 +16,14 @@ if ($applyIndex -lt 0 -or $spriteIndex -lt $applyIndex) {
 if (-not $body.Contains('UnityEngine.Object.Destroy(part.material)')) {
     throw 'Owned boss material must be reclaimed'
 }
-Write-Output 'BOSS_CHILD_MATERIAL_SOURCE_CONTRACTS PASS checks=3'
+# #623: IsPerpendicular rebuilds through ForceBuild -> UpdateMaterial, which replaces the material
+# with the shared materialInst when the copied sprite keeps OverrideMaterialMode.NONE.
+$overrideIndex = $body.IndexOf('ApplyBossChildOverrideColor(part, packet, overrideAt);', [StringComparison]::Ordinal)
+$perpendicularIndex = $body.IndexOf('sprite.IsPerpendicular = (packet[at + 10] & 8) != 0;', [StringComparison]::Ordinal)
+if ($overrideIndex -lt 0 -or $perpendicularIndex -lt 0 -or $overrideIndex -lt $perpendicularIndex) {
+    throw 'Override color must be applied after the last tk2d material rebuild in the tick'
+}
+Write-Output 'BOSS_CHILD_MATERIAL_SOURCE_CONTRACTS PASS checks=4'
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using EtgMultiplayer;')
 $pieces.Add('namespace UnityEngine { public static class Object { public static void Destroy(object value) { } } }')

@@ -755,7 +755,6 @@ namespace EtgMultiplayer
                     ApplyBossChildMaterial(part, crackTexture, packet, at);
                     sprite.SetSprite(children.collections[BitConverter.ToUInt32(packet, at + 4)],
                         BitConverter.ToUInt16(packet, at + 8));
-                    ApplyBossChildOverrideColor(part, packet, overrideAt);
                     ApplyMeduziCrawlMaterial(part);
                     ApplyBossChildJammedMaterial(actor, part);
                     Vector3 position = actor.transform.position + new Vector3(
@@ -770,6 +769,11 @@ namespace EtgMultiplayer
                     sprite.FlipY = (packet[at + 10] & 4) != 0;
                     sprite.IsPerpendicular = (packet[at + 10] & 8) != 0;
                     sprite.color = new Color32(packet[at + 40], packet[at + 41], packet[at + 42], packet[at + 43]);
+                    // #623: the copied RoarDummy has OverrideMaterialMode.NONE (native clears it before
+                    // the death clip starts).  IsPerpendicular above rebuilds through ForceBuild ->
+                    // UpdateMaterial, which replaces the material with the shared materialInst, so the
+                    // override color must be the last write of this tick.
+                    ApplyBossChildOverrideColor(part, packet, overrideAt);
                     // The source can be attached to a perpendicular parent. Recalculating depth as
                     // a standalone sprite puts the king behind his throne. Keep its sampled Z and
                     // propagate that exact depth to the outline using tk2d's attachment path.

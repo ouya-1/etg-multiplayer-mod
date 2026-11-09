@@ -46,3 +46,19 @@ C1量具静态复核支持参数接线、source→drawn材质读取、Unity根�
 C2五文件补丁已应用到当前候选分支，无代码合并冲突；仅规范化登记文档末尾空行。第1/3项仍缺新原生窗，票面已回读为open、1/3（本轮+0），结论评论133字。下一窗固定输出 `build/native-623-w2-20261109`，从实际提交经PR417工具重新构建TEMP产品，再显式给真实GameDirectory启动；900秒总窗、1800秒runner超时、30秒hold。此窗先逐端核像素变化与根生命周期，不用WINDOW；不把本地frame/tick改称网络序列。
 
 本轮清理：w1已无消费者，绝对路径、全祖先/子树无重解析点、文件归属均已核。删除其inputs、experience临时目录、编译生成物及A/B的core/patchers/plugins运行副本；保留FAIL结果、A启动记录、进程收尾和轻量trace。A/B的save/config副本按不触碰存档配置的边界暂留，未查明后续用途，不视为永久保留；未触正式插件、游戏资源、主存档配置或local。旧w1完整回放已退役，不改写其失败。C1/C2轻量检查结果保留。编辑worktree继承了tracked `local/`，整棵移除受专项清理边界阻断，不用 `git worktree remove` 旁路；其本轮build生成物另按实际依赖清理。应用后检查代理因自身旧模板强制哈希而未执行；主会话接手固定命令，实际应用后的结构56项、139源探针编译（0错误/160警告）均通过，已核实际入编译复制件含修后条件。暂存候选和三个待推历史提交的安全检查通过，两份当前摘要均在大小上限内。不改代理配置、不将该代理记为通过。
+
+## 2026-11-10 w2 双端窗（第 1 项勾选）
+
+窗口 `build/native-623-w2-20261109`，候选提交 `5bb0f940`，产品由该提交 src 重新编译（tool `c9be5d38`，416 源/63 PNG/18 引用/73 警告）。两端都启动在真实游戏根，完成入场、击杀、收尾；runner `PASS/launched=2`，进程收尾无失败。wrapper 仍 `INCOMPLETE(native-presentation-not-implemented)`，`productAcceptance=false`。
+
+第 1 项（material alpha 是否影响可见像素）**勾选**，依据只有一条链：
+
+- A `realplay.log` frame 26662 → 26688 属同一 `sprite454`、同一 `material-633108`、同 entity 85/partKey 4217033233、renderer 可见、keywords 含 `TINTING_ON`，alpha 0.03616015 → 0.259179026。
+- 对应真实截图 `A_2205.png`（H19:31:25.247）与 `A_2208.png`（H19:31:25.542）同 sprite 同材质，头/颈局部变浅，且在全屏白闪之前；原生 `FadeBodyCR` 起后 0.67s 才 `Pixelator.FadeToColor(white)`。
+- 独立 verifier 实读 4 图、两端日志、回执与索引后给出 confirmed；对 B 最终渲染与第 3 项判 unverifiable。
+
+未采用：旧 `adv623-A-f26635.png` 是 `sprite453`/`material-633038`，不能单独当 alpha 因果对照；全白帧不作材质证据。
+
+第 3 项不勾。B 可见死亡段 1697 条采样 alpha 恒 0、每次 material 实例不同；这既可能是采样早于最终 apply 的相位差，也可能是产品写入被覆盖，尚未定案。`ADVDRAGUN-N4` 的 `clientRetired=1` 也只来自缓存根消失判据，不能单独证明死亡末段表现。
+
+最小证据：`docs/current/evidence-623-w2-20261109/summary.json` + 两张同材质对照图。窗口其余截图（4,739 个 boss-shots 等）、实时日志副本和编译输入按本轮清理退役；不承诺旧窗完整重放。
