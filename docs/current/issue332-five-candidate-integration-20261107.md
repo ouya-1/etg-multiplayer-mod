@@ -8,10 +8,39 @@
 
 - PR641 保持同一分支 `integ/332-five-candidates`，**draft/open、未合入 main**。两批共12个候选：首批 PR627/636/633/632/635；第二批 PR644/645/648/649/652/657/659。原 PR 不代关、不代验收。
 - 本轮把原 head `1228640d` 与 main `fb92a9be` 整合。产品提交 `70b6d291`，协议 **231 / 0.231.0**；根终点只读观察器 `526118a3`；分析器与六控制 `ba495ca9`（初版 `fd924a13`）。
-- **#613：2/3（本轮 +0）**。此前 A 持有三窗已验第2项：同身份、同版本原生采样快照对齐，不是同 TickCount 或当前画面位置零差。本轮 B 单独持有基线未补齐第3项，不关闭整票。
+- **#613：2/3（本轮 +0）**。此前 A 持有三窗已验第2项：同身份、同版本原生采样快照对齐，不是同 TickCount 或当前画面位置零差。本轮完成主机按远端身份接管的实现与一次双端原生窗（转换计数 1、持有端 held735 1→0），仍不构成第 3 项整项，不关闭整票。
 - #332 仍为 **8/33（本轮 +0）**，不因子票局部证据勾整族。未永久部署、未替换正式插件、未发行。正式下载仍 v0.151.0。
 
-## 当前远程持有调用（f窗）
+## 当前主机接管（g窗）
+
+产品与夹具同为本轮 `6f2311df`：主机在 `LateUpdate` 仅当已交战普通枪龙需要幼龙时，把**既有远端 `CompanionProxy` 原地提升**为同 prefab 原生体（同一 `slot/key/itemId`，不造第二具、不新增消息或协议号），交给原生 `DraGunController` 每 1s 轮询自然 `BecomeEnemy`；真实持有端收到自己的 birth 时调用原生 `DecoupleBabyDragun`，再建既有纯 sprite 视图。离线：Wire 33 / Capture 45 / 同伴核心 119 全通过，416 源真实引用全量编译 exit0；独立静态核验 P1–P4 均 confirmed（P1 中“未新增网络字段”一条 verifier 无法自证，由本轮改动盘点另行确认为零新增）。
+
+`b613g-native-handoff` 实际执行一次，runner exit0/launched2，A32152/B23020 均 disposed、finalization failures=[]；同机 loopback-udp、100 血上限但保留正常伤害。**机械 PASS 不是第 3 项整项通过。**
+
+| 端 | 安装→teardown | 真实计数与关键读数 |
+|---|---|---|
+| A（主机） | `A/realplay.log:253` tick25791875/frame9034 → L2636 tick26061406/frame32732；269.531s | bound1，**prefix/postfix/conversions = 1/1/1**；4694 次 owner 采样，末次早 END 31ms/2帧 |
+| B（持有） | `B/realplay.log:258` tick25798093/frame7662 → L2588 tick26061531/frame25814；263.438s | bound1，三计数均 **0**（符合设计：B 只消费 birth，不本地转换）；4474 次 owner 采样，末次早 END 47ms/2帧 |
+
+A 端时序完整：L287（90.21s）proxy 仍是纯表现 `proxy=1,1,735,1,1,0,0`；L369（113.39s）**同一个** slot/key 上出现 `BabyDragunController=1 PlayerOrbital=1`；L376 CONVERT-PRE `slot=0 sourceSlot=1 key=1 item=735 isEnemy=0 listed=0 ownerPrimary=0 converted=0`，L377 CONVERT-POST `isEnemy=1 ownerPresentAfter=0 listed=0 parent=-383434`——即原生 DraGun 自然调用、来源身份取真实远端 slot/key、借用的 owner 已归还、转换体未进入主机 `orbitals`。产品侧 `A/player.log:7929` 记录 `converted host instance=1 companion=1 item=735 segments=20`，`A/player.log:21288` 在高级体换体销毁时 `host ended ... reason=destroyed`。
+
+B 端 `B/realplay.log:259` 真实授予 735，L267 `local=1,735,735,0,1,0,20`、`held735=1`；L363（103.12s）`held735=0` 且本地同伴表项同时消失，改为既有 21 件纯 sprite 视图（1376 行 F4 采样，首 `seq=1`／末 `seq=972`，全程 `count=21 rootActive=1 oldProxy=0`）；`B/player.log:17642` `client view retired ... reason=terminal`。A 端另有 1406 行 F4 采样，末行同为 `seq=972`，全程 `oldProxy=0`；高级体出现（L2077 `isAdvanced=1`）之后视图仍继续逐段采样。
+
+本轮未勾任何新验收子项：#613 仍 2/3、#332 仍 8/33（均 +0）；Mimic、离房换层、四人与真实 Steam 未验。
+
+### 一次被撤回的空转修复（`8d30e12f` + `b239a858` → `ca0c7bb3`）
+
+g 窗交付后我判定「提升完成到原生 `DraGunController` 下一次轮询（最长 1 秒）之间若换层，`ClearCompanionProxies` 会按"已提升归 Boss"跳过销毁，留下一具 `m_owner` 仍指向借用玩家、又不在任何表里的原生幼龙，换层后去重排新玩家的 `orbitals`」，据此加了 `RetirePromotedBabyDragun` 并覆盖换层、会话关闭、持有端 ENDS、key 复用四条路径，Capture 45→56，独立静态核验 R1–R4 也全部 confirmed。
+
+**该前提是错的，已撤回。** 查原生换层实现：`GameManager.cs:2120` 先 `SceneManager.LoadScene("LoadingDungeon")`（单模式，卸载当前场景），随后 `:2146-2147` 以 `LoadSceneMode.Additive` 载入 `dungeon_scene_001`；整个代码库里没有 `UnloadScene` / `UnloadUnusedAssets`。幼龙、`DraGunController`、`PlayerOrbital` 都不走 `DontDestroyOnLoad`。因此换层时那具提升体随旧场景一并销毁，不存在"换层后残留并重排 orbitals"；会话关闭走的是同一套销毁。静态核验只核了"改动是否自洽"，没有核"危害是否真实"——这是我把 verifier 的 confirmed 当成需求成立证据的失误。
+
+按「严禁为理论上更稳私自膨胀代码」撤回两笔提交，代码回到 g 窗 `6f2311df` 的状态，Capture 回到 45。撤回不是把失败洗绿：`8d30e12f`/`b239a858` 的历史提交与当时的静态核验结论都保留在 Git 里，本段如实记录它们针对的是一个不存在的危害。
+
+预登记 N=2/T=100ms，**本窗未使用 WINDOW、未做 same-tick 验收**：判据是调用是否发生与来源身份/副作用，属时间不敏感项，且两端在 seq 972 上数值对齐，但未据窗口提交任何勾选。两端最小截图（A_0600 / B_0606）已实际查看，是真实战斗画面，不作同刻像素等价判定。输出 `R5=build/baby613-handoff-20261107g`；命令 `P -NoProfile -File R5/tools/run-handoff-window.ps1 -Mode Native`，工具 600000ms / runner 540s，原始控制台 `R5/native-console.log`（有 JSON 深度截断警告，进程终态以完整 `process-finalization.json` 为准）。
+
+[本窗轻量证据](evidence-baby613-20261107/host-handoff-g.json)；[上一窗真实零调用](evidence-baby613-20261107/remote-calls-f.json)；[e窗有限基线](evidence-baby613-20261107/remote-baseline-e.json)。
+
+## 上一轮远程持有调用（f窗，保留原义）
 
 产品仍 `70b6d291`，B 单独真实 Pickup 735、A 不授予。e窗只有身份变化量具，B后续调用仍为unknown；f窗夹具 `d1e615fc` 新增真实 `BecomeEnemy(DraGunController)` 前后钩子及teardown计数，默认关闭，不调用转换、不写原生状态。独立编译139源/cscExit0/errors0/warnings160；源集中的命名生成输入与旧arena通用源共编，不是替代版本。独立静态核验确认新增量具只读，原有Pickup布场未变。
 
@@ -26,7 +55,7 @@ B L258原生授予成功，L266 `local=1,735,735,0,1,0,20`；L272命中DraGun为
 
 `verify-baby613-f-native` 独立确认这个有限命题：**f窗真实零调用是有效观测，调用盲区已解除**；不是缺日志，也不等于转换成功。旧e窗unknown保持。不能从B组件禁用推唯一因果，不能外推其它窗口/永久不调用；未采到F4状态不等于抓取过每个发包尝试。初始instance0 ABSENT不是退休，末次身份时刻不是END时刻，实际计数区间不足300秒。
 
-下一步实现主机根据既有远端同伴slot/key接管的单一路径，再验实际持有端脱离/道具副作用；本轮尚无接管实现，Mimic、离房换层、四人和真实Steam未验，#613仍2/3、#332仍8/33（均+0）。
+f 窗的结论是本轮 g 窗接管实现的输入：既然两端真实调用都是 0，就说明主机没有可用的幼龙实体，需要主机自己按既有远端同伴身份建立那一具。
 
 预登记N=2/T=100ms，**未用WINDOW、未做same-tick验收**；本次不从变化行推固定采样周期。四张战斗/收尾截图已实际查看，不作同刻像素等价判断。输出 `R4=build/baby613-calls-20261107f`；命令 `P -NoProfile -File R4/tools/run-call-window.ps1 -Mode Native`，工具600000ms/runner540s，原始日志 `R4/native.log`。
 
@@ -124,7 +153,7 @@ TickCount 是观察时刻，不是该 seq 的原始发送时刻；不能从差�
 - compile-only 首次在 TOUCHED 前置审计被挡；随后新输出编译通过，不覆盖原结果。
 - 分析补充首次循环封装因数组拍平未执行，之后三条字面命令各真实执行一次；前者不是通过。
 - 208/220阶段的离线结果不冒充本轮重跑；Treadnaught变异全套本轮未执行。旧 companion-admission、s2-integration 失败及缺依赖 BLOCKED 保留在 `1228640d` 的本专题历史版本，不改写。
-- #613第3项 remote-owned/BabyGoodMimic、合体前同伴、离房换层/四人回归未验；本轮不扩成高级巨龙整段演出、真实 Steam、异地四人、正常难度或全流程验收。
+- #613第3项 remote-owned、合体前同伴已验（g 窗）；**BabyGoodMimic 对幼龙不可达**——UnityPy 直读 `brave_resources_001` 证实 735 的 `CanBeMimicked=0`，Baby Good Mimic 选模仿目标时（`CompanionController.cs:453-468`）根本不会挑到它，可模仿的环绕体是 232 与 491，产品对那条链已按 `BabyGoodMimicOrbitalOverridden`+`ExtantCompanion` 正确处理。离房换层/四人回归仍未验；本轮不扩成高级巨龙整段演出、真实 Steam、异地四人、正常难度或全流程验收。[适用性证据](evidence-baby613-20261107/baby-mimic-applicability.json)
 - 三个已结束原生窗口均已核所有权、绝对路径/重解析点、进程终态与依赖；保留原生/产品日志、退出结果、当前候选 DLL 和每端最小截图，删除运行输入副本、临时 BepInEx/存档配置副本、重复可视捕获和窗口 DLL。清理不改变验收结果。
 - 四个已结束 compile-only 目录的输入/探针DLL/生成 guard 源，以及三套合成控制组子目录已清理；编译结果/日志、控制汇总及源码仍保留。后续重复这些检查须重新生成输入。
 - 未触 `local/`、正式插件、游戏资源、真实存档配置或 `.codegraph`；不统计回收字节，不承诺旧完整回放永久可用。

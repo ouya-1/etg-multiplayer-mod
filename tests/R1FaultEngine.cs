@@ -388,6 +388,7 @@ public sealed class R1FaultScheduler
         public long input;
         public long streamOrdinal;
         public long scheduleOrdinal;
+        public double acceptedMs;
         public double due;
         public string reason;
         public R1PacketFacts facts;
@@ -453,7 +454,7 @@ public sealed class R1FaultScheduler
         streamOrdinals.TryGetValue(stream, out ordinal);
         streamOrdinals[stream] = ++ordinal;
         Delivery item = new Delivery { packet = (byte[])packet.Clone(), role = role, direction = direction,
-            input = ++inputOrdinal, streamOrdinal = ordinal, stage = Stage, facts = facts, reason = "clean" };
+            input = ++inputOrdinal, streamOrdinal = ordinal, stage = Stage, facts = facts, reason = "clean", acceptedMs = now };
         Emit(item, "received");
         bool gameplay = active && (datagram || (facts.parsed && facts.gameplay));
         if (active && (plan.outageRole == "*" || plan.outageRole == role)
@@ -521,7 +522,7 @@ public sealed class R1FaultScheduler
     private static Delivery Copy(Delivery d)
     {
         return new Delivery { packet = d.packet, role = d.role, direction = d.direction, stage = d.stage,
-            input = d.input, streamOrdinal = d.streamOrdinal, facts = d.facts };
+            input = d.input, streamOrdinal = d.streamOrdinal, facts = d.facts, acceptedMs = d.acceptedMs };
     }
     private void Drop(Delivery item, string reason) { Drops++; item.reason = reason; Emit(item, "dropped"); }
     private void Emit(Delivery item, string action) { if (Trace != null) Trace(item, action); }

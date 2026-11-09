@@ -12,6 +12,19 @@ using System.Globalization;
 // 这样 `TickSectionMs()` 的返回值就等于 tick 数，期望值可以写成整数。
 namespace EtgMultiplayer
 {
+    internal static class GC
+    {
+        internal static long used;
+        internal static int reads;
+        internal static long GetTotalMemory(bool force) { reads++; return used; }
+    }
+
+    internal static class Time
+    {
+        internal static int frameCount;
+        internal static float realtimeSinceStartup;
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private sealed class Clock
@@ -54,13 +67,14 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+            if (tickSectionAllocEnabled) return RunHeap();
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
 
             // ---- 0. 结构体一次性预分配（记录路径零分配的前提） ----
-            Check(p.tickSectionSamples.Length == TickSlotCount
-                && p.tickSectionTicks.Length == TickSlotCount
-                && p.tickSectionMaxTicks.Length == TickSlotCount
-                && p.tickSectionHistogram.Length == TickSlotCount * TickSectionBuckets,
+            Check(p.tickSectionSamples.Length == TickSectionSlotCount
+                && p.tickSectionTicks.Length == TickSectionSlotCount
+                && p.tickSectionMaxTicks.Length == TickSectionSlotCount
+                && p.tickSectionHistogram.Length == TickSectionSlotCount * TickSectionBuckets,
                 "structures preallocated for every slot and bucket");
             Check(TickSlotCount == 35 && TickSlotSessionCount == 14, "35 slots, first 14 are session");
 
@@ -69,6 +83,7 @@ namespace EtgMultiplayer
             p.profileClock.ticks = 50;
             p.TickSectionEnd(TickSlotCurrency, disabledStart);
             Check(disabledStart == 0L && p.profileClock.reads == 0, "disabled begin reads no clock and returns 0");
+            Check(GC.reads == 0, "disabled heap option reads no heap");
             Check(p.tickSectionSamples[TickSlotCurrency] == 0L, "disabled end records nothing");
             p.lines.Clear();
             p.ReportTickSections(10.0);
@@ -100,6 +115,11 @@ namespace EtgMultiplayer
             p.lines.Clear();
             p.ReportTickSections(10.0);
             Check(p.lines.Count == TickSlotCount + 1, "one header plus exactly one line per slot");
+            if (p.lines.Count != TickSlotCount + 1)
+            {
+                Console.WriteLine("TICK-SECTIONS checks=" + checks + " failures=" + failures);
+                return 1;
+            }
             Check(p.lines[0] == HeaderA, "header: role, per-chain sums, phase totals and residual");
             Check(p.tickSectionTicks[TickSlotSession] == 48L, "report is read-only over the accumulators");
             Check(p.profileTotals.Count == 2 && p.profileTotals["session"] == 0.060,
@@ -148,8 +168,10 @@ namespace EtgMultiplayer
             Check(p.tickSectionSamples[TickSlotGoop] == 1L && p.tickSectionTicks[TickSlotGoop] == 0L
                 && p.tickSectionMaxTicks[TickSlotGoop] == 0L, "backwards clock clamps to zero instead of wrapping");
             p.TickSectionEnd(-1, 0L);
-            p.TickSectionEnd(TickSlotCount, 0L);
+            p.TickSectionEnd(TickSectionSlotCount, 0L);
             Check(p.tickSectionSamples[TickSlotGoop] == 1L, "out of range slot is ignored");
+            p.TickSectionEnd(TickAllocSlotPumpReceive, 0L);
+            Check(p.tickSectionSamples[TickAllocSlotPumpReceive] == 0L, "pre slot disabled without heap option");
 
             // ---- 9. 超 24ms 落末桶，max 仍精确 ----
             p.ResetTickSectionWindow();
@@ -195,6 +217,107 @@ namespace EtgMultiplayer
                 "chain order and sess:/tail: naming");
             Check(new HashSet<string>(tickSectionNames).Count == TickSlotCount, "slot names are unique");
 
+            Console.WriteLine("TICK-SECTIONS checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+
+        private static int RunHeap()
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            long disabled = plugin.TickSectionBegin();
+            plugin.TickSectionEnd(TickSlotSession, disabled);
+            Check(GC.reads == 0 && plugin.profileClock.reads == 0, "profile disabled suppresses heap probes");
+            plugin.profileEnabled = true;
+            plugin.profileFrames = 100;
+            Time.frameCount = 1;
+            Time.realtimeSinceStartup = 10f;
+            GC.used = 100000L;
+            long start = plugin.TickSectionBegin();
+            GC.used += 4096L;
+            plugin.profileClock.ticks += 2;
+            plugin.TickSectionEnd(TickAllocSlotPumpReceive, start);
+            start = plugin.TickSectionBegin();
+            GC.used += 8192L;
+            plugin.profileClock.ticks += 3;
+            plugin.TickSectionEnd(TickAllocSlotPumpReceive, start);
+            start = plugin.TickSectionBegin();
+            GC.used -= 16384L;
+            plugin.profileClock.ticks += 7;
+            plugin.TickSectionEnd(TickAllocSlotPumpReceive, start);
+            Check(plugin.tickSectionSamples[TickAllocSlotPumpReceive] == 3L, "heap divisor is entry calls");
+            Check(plugin.tickSectionHeapPositive[TickAllocSlotPumpReceive] == 12288L,
+                "positive heap deltas accumulate without negative cancellation");
+            Check(plugin.tickSectionHeapSigned[TickAllocSlotPumpReceive] == -4096L
+                && plugin.tickSectionHeapNegativeCalls[TickAllocSlotPumpReceive] == 1L,
+                "signed net and negative calls remain separate");
+            Check(plugin.tickSectionTicks[TickAllocSlotPumpReceive] == 12L
+                && GC.reads == 6 && plugin.tickSectionHeapReads == 6L, "two heap reads per measured call");
+            plugin.profileTotals["session"] = 0.010;
+            plugin.profileTotals["tail"] = 0.020;
+            plugin.ReportTickSections(10.0);
+            Check(plugin.lines.Count == TickSectionSlotCount + 1, "enabled detail includes pre slots and separate nested hash");
+            Check(plugin.lines[0].Contains("sessTick=0.0ms tailTick=0.0ms sessPhase=10.0ms tailPhase=20.0ms residual=30.0ms")
+                && !plugin.lines[0].Contains(" worst="), "pre timing stays outside legacy residual and worst");
+            Check(plugin.lines[0].Contains("heap=net-used t=10.000 firstFrame=1 frame=1 preTick=12.0ms netPosKB/f=12.000 netKB/f=-4.000 negCalls=1 heapFrames=1 heapCalls=3 nestedCalls=0 heapReads=6")
+                && plugin.lines[0].Contains("netWorst=pre:PumpReceive"), "heap header separates net, positive, probes and frames");
+            string detail = plugin.lines[1 + TickAllocSlotPumpReceive];
+            Check(detail.Contains("n=3") && detail.Contains("netPosKB/call=4.000 netPosKB/f=12.000 netKB/f=-4.000 negCalls=1"),
+                "detail call average differs from per-frame share");
+            Check(plugin.tickSectionHeapFrames == 1L && plugin.profileFrames == 100,
+                "heap frame divisor counts measured frames independently of nonloading profiler frames");
+            plugin.tickSectionDetailLines = tickSectionDetailLineBudget;
+            plugin.lines.Clear();
+            plugin.ReportTickSections(10.0);
+            Check(plugin.lines.Count == 1 && plugin.lines[0].Contains("detail=off")
+                && plugin.lines[0].Contains("netWorst=pre:PumpReceive"), "heap winner survives exhausted detail budget");
+            plugin.ResetTickSectionWindow();
+            Check(plugin.tickSectionSamples[TickAllocSlotPumpReceive] == 0L
+                && plugin.tickSectionHeapPositive[TickAllocSlotPumpReceive] == 0L
+                && plugin.tickSectionHeapSigned[TickAllocSlotPumpReceive] == 0L
+                && plugin.tickSectionHeapNegativeCalls[TickAllocSlotPumpReceive] == 0L
+                && plugin.tickSectionHeapReads == 0L && plugin.tickSectionHeapFirstFrame == -1
+                && plugin.tickSectionHeapFrames == 0L && plugin.tickSectionHeapLastFrame == -1,
+                "heap window reset clears all extended counters");
+            plugin.tickSectionDetailLines = 0L;
+            plugin.lines.Clear();
+            GC.used = 100000L;
+            start = plugin.TickSectionBegin();
+            GC.used += 4096L;
+            long hashHeapStart;
+            long hashStart = plugin.TickSectionBegin(out hashHeapStart);
+            GC.used += 8192L;
+            plugin.profileClock.ticks += 7L;
+            plugin.TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
+            GC.used += 4096L;
+            plugin.TickSectionEnd(TickSlotSession, start);
+            Check(plugin.tickSectionHeapPositive[TickSlotSession] == 16384L
+                && plugin.tickSectionHeapPositive[TickAllocSlotCheckpointLayoutHash] == 8192L,
+                "nested hash keeps the parent heap start intact");
+            Check(plugin.tickSectionTicks[TickAllocSlotCheckpointLayoutHash] == 7L
+                && plugin.tickSectionTicks[TickSlotSession] == 7L,
+                "nested time is observable while remaining inside the parent interval");
+            plugin.ReportTickSections(10.0);
+            Check(plugin.lines[0].Contains("netPosKB/f=16.000 netKB/f=16.000")
+                && plugin.lines[0].Contains("heapCalls=1 nestedCalls=1 heapReads=4")
+                && plugin.lines[0].Contains("netWorst=sess:TickSession"),
+                "nested hash is excluded from aggregate positive net and calls");
+            Check(plugin.lines[TickSectionSlotCount].Contains("nested:CheckpointLayoutHash n=1")
+                && plugin.lines[TickSectionSlotCount].Contains("scope=nested parent=sess:TickSession")
+                && plugin.lines[TickSectionSlotCount].Contains("netPosKB/call=8.000 netPosKB/f=8.000 netKB/f=8.000 negCalls=0"),
+                "nested detail preserves its own calls and common frame denominator");
+            Check(plugin.lines[TickSectionSlotCount].Contains("n=1 p50=7.00ms p95=7.00ms max=7.00ms avg=7.000ms scope=nested"),
+                "nested detail reports its own time without counting it in the parent chain");
+            hashStart = plugin.TickSectionBegin(out hashHeapStart);
+            GC.used -= 32768L;
+            plugin.TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
+            Check(plugin.tickSectionHeapPositive[TickAllocSlotCheckpointLayoutHash] == 8192L
+                && plugin.tickSectionHeapSigned[TickAllocSlotCheckpointLayoutHash] == -24576L
+                && plugin.tickSectionHeapNegativeCalls[TickAllocSlotCheckpointLayoutHash] == 1L,
+                "nested negative deltas retain signed net without reducing positive sum");
+            plugin.ResetTickSectionWindow();
+            Check(plugin.tickSectionSamples[TickAllocSlotCheckpointLayoutHash] == 0L
+                && plugin.tickSectionHeapSigned[TickAllocSlotCheckpointLayoutHash] == 0L,
+                "nested counters reset with the same window");
             Console.WriteLine("TICK-SECTIONS checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

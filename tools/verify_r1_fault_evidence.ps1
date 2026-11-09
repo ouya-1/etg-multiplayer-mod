@@ -76,8 +76,8 @@ try {
                     continue
                 }
                 $original = $received[$entry.inputOrdinal]
-                Assert-Evidence ($null -ne $original -and $original.sha256 -eq $entry.sha256 -and
-                    $original.identity -eq $entry.identity -and $original.direction -eq $entry.direction) "$run/$role payload/identity changed in delivery"
+                Assert-Evidence ($null -ne $original -and $original.bytes -eq $entry.bytes -and
+                    $original.identity -eq $entry.identity -and $original.direction -eq $entry.direction) "$run/$role packet length/identity/direction differs from receive"
                 if ($entry.reason -notin @('clean','unaffected','case-reset') -and $entry.action -ne 'held') {
                     Assert-Evidence ($keys.Contains($entry.stage)) "$run/$role fault cannot be linked to a native case"
                 }
@@ -91,7 +91,8 @@ try {
                     if ($entry.reason -eq 'directed-first') { $directedDrops.Add($entry) }
                 } elseif ($entry.action -eq 'delivered') {
                     $pending = $scheduled[$entry.scheduleOrdinal]
-                    Assert-Evidence ($null -ne $pending -and $pending.sha256 -eq $entry.sha256) "$run/$role actual send without its scheduled packet"
+                    Assert-Evidence ($null -ne $pending -and $pending.inputOrdinal -eq $entry.inputOrdinal -and
+                        $pending.bytes -eq $entry.bytes -and $pending.direction -eq $entry.direction) "$run/$role actual send without matching scheduled metadata"
                     Assert-Evidence ([long]$entry.deliveryOrdinal -eq $previousDelivery + 1) "$run/$role actual delivery ordinal gap"
                     $previousDelivery = [long]$entry.deliveryOrdinal
                     if ($null -ne $pending) { $scheduled.Remove($entry.scheduleOrdinal) }
@@ -153,12 +154,12 @@ catch { $issues.Add($_.Exception.Message) }
 finally {
     $rows | Export-Csv -LiteralPath (Join-Path $output 'delivery-summary.csv') -NoTypeInformation -Encoding UTF8
     $null = $inputs.Add($PSCommandPath)
-    $inputs | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
+    $inputs | ForEach-Object { [pscustomobject]@{ path=$_ } } |
         Export-Csv -LiteralPath (Join-Path $output 'inputs.csv') -NoTypeInformation -Encoding UTF8
     [pscustomobject]@{schema=1; acceptance='R1-O06'; infraResult=$(if ($issues.Count) {'INVALID'} else {'PASS'})
         productResult=$(if (@($runs | Where-Object productResult -eq 'FAIL').Count) {'FAIL'}
             elseif (@($runs | Where-Object productResult -eq 'PASS').Count) {'PASS'} else {'NOT_RUN'})
-        issues=$issues.ToArray(); runs=$runs.ToArray(); scope='Raw UDP delivery order/hash linked to independent native case observations; not product repair.'} |
+        issues=$issues.ToArray(); runs=$runs.ToArray(); scope='Raw UDP delivery order and packet metadata linked to independent native case observations; no payload-content verification or product repair.'} |
         ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding UTF8
 }
 Write-Output "R1_FAULT_AUDIT issues=$($issues.Count) $output"

@@ -35,11 +35,18 @@ public sealed class R1UdpFaultProxy : IDisposable
     public int Pending { get { lock (gate) return scheduler.PendingCount; } }
     public int Drops { get { lock (gate) return scheduler.Drops; } }
     public int Duplicates { get { lock (gate) return scheduler.Duplicates; } }
+    public int Cancelled { get { lock (gate) return scheduler.Cancelled; } }
     public int ReorderWindows { get { lock (gate) return scheduler.ExplicitWindows; } }
     public int IncompleteWindows { get { lock (gate) return scheduler.IncompleteWindows; } }
 
     public R1UdpFaultProxy(string participant, int frontPort, int backPort, int hostPort,
         int clientPort, R1FaultPlan plan, int seed, string output)
+        : this(participant, frontPort, backPort, hostPort, clientPort, plan, seed, output, true)
+    {
+    }
+
+    public R1UdpFaultProxy(string participant, int frontPort, int backPort, int hostPort,
+        int clientPort, R1FaultPlan plan, int seed, string output, bool capturePackets)
     {
         if (participant != "B" && participant != "C" && participant != "D")
             throw new ArgumentException("Proxy belongs to a client role");
@@ -53,13 +60,14 @@ public sealed class R1UdpFaultProxy : IDisposable
             f = Bind(frontPort); b = Bind(backPort);
             t = new StreamWriter(new FileStream(Path.Combine(output, role + "-delivery.tsv"),
                 FileMode.CreateNew, FileAccess.Write, FileShare.Read), new UTF8Encoding(false), 65536);
-            p = new BinaryWriter(new FileStream(Path.Combine(output, role + "-packets.bin"),
-                FileMode.CreateNew, FileAccess.Write, FileShare.Read));
+            if (capturePackets)
+                p = new BinaryWriter(new FileStream(Path.Combine(output, role + "-packets.bin"),
+                    FileMode.CreateNew, FileAccess.Write, FileShare.Read));
             front = f; back = b; trace = t; packets = p;
             host = new IPEndPoint(IPAddress.Loopback, hostPort);
             if (clientPort > 0) client = new IPEndPoint(IPAddress.Loopback, clientPort);
             scheduler = new R1FaultScheduler(plan, seed);
-            trace.WriteLine("traceOrdinal\tmonotonicMs\tstage\trole\tdirection\taction\tinputOrdinal\tstreamOrdinal\tscheduleOrdinal\tdeliveryOrdinal\tmessage\tepoch\tfloor\tidentity\tbytes\tsha256\tdueMs\treason\tparsed\tprotocol\tparseError");
+            trace.WriteLine("traceOrdinal\tmonotonicMs\tsourceTicks\tacceptedMs\tstage\trole\tdirection\taction\tinputOrdinal\tstreamOrdinal\tscheduleOrdinal\tdeliveryOrdinal\tmessage\tepoch\tfloor\tidentity\tbytes\tdueMs\treason\tparsed\tprotocol\tparseError");
             scheduler.Trace = Record;
             worker = new Thread(Loop);
             worker.IsBackground = true;
@@ -119,7 +127,7 @@ public sealed class R1UdpFaultProxy : IDisposable
     }
     public void Cancel()
     {
-        lock (gate) { scheduler.Cancel(); trace.Flush(); packets.Flush(); }
+        lock (gate) { scheduler.Cancel(); trace.Flush(); if (packets != null) packets.Flush(); }
     }
     private void ThrowIfFailed()
     {
@@ -148,7 +156,7 @@ public sealed class R1UdpFaultProxy : IDisposable
                         delivered++;
                         Record(item, "delivered");
                     }
-                    if (now >= nextFlush) { trace.Flush(); packets.Flush(); nextFlush = now + 500; }
+                    if (now >= nextFlush) { trace.Flush(); if (packets != null) packets.Flush(); nextFlush = now + 500; }
                 }
                 Thread.Sleep(1);
             }
@@ -180,22 +188,25 @@ public sealed class R1UdpFaultProxy : IDisposable
     }
     private void Record(R1FaultScheduler.Delivery item, string action)
     {
-        if (action == "received")
+        long sourceTicks = Stopwatch.GetTimestamp();
+        double monotonicMs = clock.Elapsed.TotalMilliseconds;
+        if (action == "received" && packets != null)
         {
             packets.Write(item.input);
             packets.Write(item.direction == "c2h" ? (byte)0 : (byte)1);
             packets.Write(item.packet.Length);
             packets.Write(item.packet);
         }
-        R1PacketFacts f = item.facts;
+        R1PacketFacts facts = item.facts;
         trace.WriteLine(string.Join("\t", new string[] {
-            (++traceOrdinal).ToString(), clock.Elapsed.TotalMilliseconds.ToString("F3", CultureInfo.InvariantCulture),
+            (++traceOrdinal).ToString(), monotonicMs.ToString("F3", CultureInfo.InvariantCulture),
+            sourceTicks.ToString(), item.acceptedMs.ToString("F3", CultureInfo.InvariantCulture),
             item.stage, role, item.direction, action, item.input.ToString(), item.streamOrdinal.ToString(),
             item.scheduleOrdinal.ToString(), action == "delivered" ? delivered.ToString() : "",
-            f.message.ToString("X2"), f.epoch.ToString(), f.floor.ToString(), f.Identity,
-            item.packet.Length.ToString(), R1PacketFacts.Hash(item.packet),
+            facts.message.ToString("X2"), facts.epoch.ToString(), facts.floor.ToString(), facts.Identity,
+            item.packet.Length.ToString(),
             item.due.ToString("F3", CultureInfo.InvariantCulture), item.reason,
-            f.parsed.ToString(), f.protocol.ToString(), f.error }));
+            facts.parsed.ToString(), facts.protocol.ToString(), facts.error }));
     }
     public void Dispose()
     {

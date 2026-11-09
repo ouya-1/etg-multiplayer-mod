@@ -1761,11 +1761,12 @@ namespace EtgMultiplayer
             // 而 `Time.unscaledTime` 会被读表的时刻带着漂；tick 是这一局自己的时间轴。
             sessionTick++;
 
+            long tickMark;
             workGovernor.Enter(FrameWorkGovernor.PhaseOther, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            EnforceWindowArrangement();
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; EnforceWindowArrangement(); TickSectionEnd(TickAllocSlotWindow, tickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("window");
-            TickKeyConflictNotice();
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickKeyConflictNotice(); TickSectionEnd(TickAllocSlotKeyConflictNotice, tickMark);
             if (nativeRebindTarget < 0 && Input.GetKeyDown(cfgToggleKey.Value))
             {
                 ToggleNetworkUi();
@@ -1777,23 +1778,22 @@ namespace EtgMultiplayer
                 SteamInviteFromGame();
             }
 
-            TickGodMode(dt);
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickGodMode(dt); TickSectionEnd(TickAllocSlotGodMode, tickMark);
             // 计划 6.6：Steam 连接事件必须**先于**业务收包泵消费。`TransportReady` 不能当作
             // "要不要处理 Connected 回调"的前置条件——Sockets 后端正是靠这个事件才从
             // Connecting 走到 Connected，把它放在泵后面就会永远等不到。
-            TickSteamSocketsFlow();
-            ProcessTransportRecovery();
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickSteamSocketsFlow(); TickSectionEnd(TickAllocSlotSteamSocketsFlow, tickMark);
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; ProcessTransportRecovery(); TickSectionEnd(TickAllocSlotRecoveryBeforeReceive, tickMark);
             workGovernor.Enter(FrameWorkGovernor.PhaseReceive, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            PumpReceive();
-            ProcessTransportRecovery();
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; PumpReceive(); TickSectionEnd(TickAllocSlotPumpReceive, tickMark);
+            tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; ProcessTransportRecovery(); TickSectionEnd(TickAllocSlotRecoveryAfterReceive, tickMark);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("net");
             workGovernor.Enter(FrameWorkGovernor.PhaseControl, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             // ---- 逐 tick 耗时归因（纯观测；机制与自身开销见 src/EtgMultiplayerTickSections.cs）----
             // 形态固定：tickMark = TickSectionBegin(); TickX(...); TickSectionEnd(TickSlotX, tickMark);
-            // 每个 tick 两次 Stopwatch 读（≈20–50ns/次）、零分配；tick 顺序、节流、提前返回、
+            // 默认每个 tick 两次 Stopwatch 读、零分配；ETGM_TICK_ALLOC 另量净堆；tick 顺序、节流、提前返回、
             // 协议，以及下方 `ProfileMark("session")` / `ProfileMark("tail")` 的**聚合值**全部不变。
-            long tickMark;
             long worldTickMark;
             // 规格 B：原生"保存并退出"的检测与停发（必须排在 `TickSend` 之前），以及它的延迟清理。
             tickMark = TickSectionBegin(); TickNativeSessionExit(); TickSectionEnd(TickSlotNativeSessionExit, tickMark);
@@ -3505,7 +3505,10 @@ namespace EtgMultiplayer
                 || gm.Dungeon.data.rooms.Count == 0) return;
             int floor = IsClient ? myFloor : hostFloorCounter;
             if (floor <= 0) return;
+            long hashHeapStart = 0L;
+            long hashStart = tickSectionAllocEnabled ? TickSectionBegin(out hashHeapStart) : 0L;
             uint hash = CheckpointLayoutHash();
+            if (tickSectionAllocEnabled) TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
             if (floor != floorFingerprintLogged)
             {
                 floorFingerprintLogged = floor;
@@ -9164,6 +9167,7 @@ namespace EtgMultiplayer
 
         private void OnDestroy()
         {
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= RecoveryChallengeSceneLoaded;
             try { AllocRecorderFlush("destroy"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
             Application.logMessageReceived -= CaptureNativeFloorError;
             CloseCrestConversation(crestConversation);

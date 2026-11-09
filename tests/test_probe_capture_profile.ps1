@@ -142,6 +142,9 @@ function Test-Runner([string]$text) {
         "CAPTURE_PROFILE_MOTION_INSTALLED", "CAPTURE_PROFILE_PATCH_AUDIT_UNAVAILABLE", "CAPTURE_PROFILE_MOTION_EMPTY")) {
         if (-not $text.Contains($marker)) { $problems.Add("A5-runner-marker missing=" + $marker) }
     }
+    foreach ($marker in @("ETGM_TICK_ALLOC=", "ETGM_TICK_WORLD=", "ETGM_TICK_DETAIL_LINES=")) {
+        if (-not $text.Contains($marker)) { $problems.Add("A5-runner-tickenv missing=" + $marker) }
+    }
     return $problems
 }
 
@@ -428,7 +431,7 @@ if ($summaryProblems.Count -eq 0) { Check $true "D-summarizer-fixtures" }
 
 # E. 14 mutants (scheme A)
 $mutantsCaught = 0
-$mutantsExpected = 14
+$mutantsExpected = 17
 $mutantsRan = $false
 if ($script:failures.Count -eq 0) {
     $mutantsRan = $true
@@ -463,7 +466,10 @@ if ($script:failures.Count -eq 0) {
         @{ n="m11-drop-h10-gate"; f="probe"; b="if (CaptureProfilePlan.AllowsMotion(captureProfile)) ObserveEnemyLaserPresentation();"; a="ObserveEnemyLaserPresentation();" },
         @{ n="m12-violation-ignores-allowed"; f="plan"; b="if (allowed) return false;"; a="if (true) return false;" },
         @{ n="m13-summarize-no-skipped"; f="summarize"; b="SKIPPED_BY_PROFILE"; a="NOT_APPLICABLE" },
-        @{ n="m14-summarize-no-motion-empty"; f="summarize"; b="CAPTURE_PROFILE_MOTION_EMPTY"; a="MOTION_MISSING" }
+        @{ n="m14-summarize-no-motion-empty"; f="summarize"; b="CAPTURE_PROFILE_MOTION_EMPTY"; a="MOTION_MISSING" },
+        @{ n="m15-drop-tick-alloc-receipt"; f="runner"; b='ETGM_TICK_ALLOC=$env:ETGM_TICK_ALLOC; '; a='' },
+        @{ n="m16-drop-tick-world-receipt"; f="runner"; b='ETGM_TICK_WORLD=$env:ETGM_TICK_WORLD; '; a='' },
+        @{ n="m17-drop-tick-detail-receipt"; f="runner"; b='ETGM_TICK_DETAIL_LINES=$env:ETGM_TICK_DETAIL_LINES; '; a='' }
     )
     foreach ($m in $mutationMatrix) {
         $problems = @()

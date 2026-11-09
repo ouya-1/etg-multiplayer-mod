@@ -730,7 +730,7 @@ public sealed partial class RealPlayProbe
     private bool CombatCellAllowed(IntVector2 cell)
     {
         if (cell == combatPathStart) return true;
-        if (FullRunMode) return FullRunCellAllowed(cell);
+        if (FullRunMode || frameTimingPair) return FullRunCellAllowed(cell);
         Vector2 centre = cell.ToVector2() + new Vector2(0.5f, 0.5f);
         foreach (KeyValuePair<SpeculativeRigidbody, PixelCollider> obstacle in combatObstacles)
         {
@@ -2478,7 +2478,53 @@ public sealed partial class RealPlayProbe
                 yield return SelectFullRunTestGun();
             }
             if (FullRunMode && floor == floorCount)
+            {
+                if (Environment.GetEnvironmentVariable("ETGM_NATIVE_HEAP_SNAPSHOT") == "1")
+                {
+                    CombatTrigger(false);
+                    combatPlayer.forceAimPoint = null;
+                    combatPlayer.usingForcedInput = false;
+                    combatPlayer.forcedInput = Vector2.zero;
+                    yield return DrainProbeCaptures();
+                    yield return Barrier("fullrun-heap-window-ready");
+                    System.Reflection.MethodInfo clientGetter = typeof(EtgMultiplayer.EtgMultiplayerPlugin)
+                        .GetProperty("IsClient", Hidden).GetGetMethod(true);
+                    passiveClientState = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), mod, clientGetter);
+                    RealPlayNativeGc.Install(typeof(EtgMultiplayer.EtgMultiplayerPlugin), output, LogPublic);
+                    Check(RealPlayNativeGc.On, "FULLRUN heap snapshot observer installed");
+                    string snapshotFrameArgument = Arg("-etgm-fullrun-heap-frames");
+                    int snapshotFrames = string.IsNullOrEmpty(snapshotFrameArgument) ? 3120
+                        : int.Parse(snapshotFrameArgument, CultureInfo.InvariantCulture);
+                    pairFrameTimingBuffered = Environment.GetEnvironmentVariable("ETGM_PAIR_FRAME_BUFFERED") == "1";
+                    pairFrameTimingSamples = new FrameTimingSample[snapshotFrames];
+                    pairFrameTimingFirstFrame = Time.frameCount + 1;
+                    FrameTimingPairRecording snapshotWindow = new FrameTimingPairRecording {
+                        status = "RECORDING", role = role, scenario = "FullRunPostBossIdle",
+                        firstFrame = pairFrameTimingFirstFrame, lastFrame = pairFrameTimingFirstFrame + snapshotFrames - 1,
+                        frames = snapshotFrames, productAcceptance = false,
+                        startTicks = System.Diagnostics.Stopwatch.GetTimestamp()
+                    };
+                    File.WriteAllText(Path.Combine(output, "fullrun-heap-start.json"),
+                        JsonUtility.ToJson(ReadFrameTimingPairState(), true));
+                    File.WriteAllText(Path.Combine(output, "fullrun-heap-window.json"), JsonUtility.ToJson(snapshotWindow, true));
+                    Log("FULLRUN-HEAP window-start floor=" + floor + " scene=" + fullRunStage.scene
+                        + " phase=post-boss-before-ending frames=" + snapshotFrames);
+                    RealPlayNativeGc.Begin();
+                    while (Time.frameCount <= snapshotWindow.lastFrame) yield return null;
+                    snapshotWindow.endTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    snapshotWindow.status = "RECORDED";
+                    File.WriteAllText(Path.Combine(output, "fullrun-heap-end.json"),
+                        JsonUtility.ToJson(ReadFrameTimingPairState(), true));
+                    File.WriteAllText(Path.Combine(output, "fullrun-heap-window.json"), JsonUtility.ToJson(snapshotWindow, true));
+                    RealPlayNativeGc.Close();
+                    FlushFrameTimingBuffer();
+                    File.WriteAllText(Path.Combine(output, "fullrun-heap-after-snapshot.json"),
+                        JsonUtility.ToJson(ReadFrameTimingPairState(), true));
+                    Log("FULLRUN-HEAP snapshot-returned floor=" + floor + " scene=" + fullRunStage.scene);
+                    yield return Barrier("fullrun-heap-snapshot-complete");
+                }
                 yield return RunFullRunEnding(boss);
+            }
             if (floor < floorCount)
             {
                 bool secretDeparture = FullRunMode && fullRunStage.departure != "elevator";
