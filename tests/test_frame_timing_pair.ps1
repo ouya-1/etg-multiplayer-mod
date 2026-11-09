@@ -37,6 +37,7 @@ function Test-PairAdmission {
 Test-PairAdmission 'default 3120 frames 60 fps' @{}
 Test-PairAdmission 'explicit frame/fps plan' @{PairFrames=6000;PairFrameRate=60;TimeoutSeconds=360}
 Test-PairAdmission 'natural combat scenario' @{PairScenario='Combat'}
+Test-PairAdmission 'seeded external network proxy' @{PairScenario='Combat';NetworkProfile='Loss80';NetworkSeed=892748981}
 Test-PairAdmission 'natural boss scenario' @{PairScenario='Boss';TimeoutSeconds=900}
 Test-PairAdmission 'later natural boss floor' @{PairScenario='Boss';PairFloor=2;TimeoutSeconds=1800}
 Test-PairAdmission 'explicit seed keeps existing boundary' @{PairScenario='Boss';PairFloor=2;Seed=892748982;TimeoutSeconds=1800}

@@ -104,7 +104,8 @@ $helperCases = @(
     @{ target = 'FailureDump'; sources = @('ProbeFailureDump.cs'); refs = @('framework:System.Runtime.Serialization.dll'); flags = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe'); commandFlags = @() },
     @{ target = 'DesktopCapture'; sources = @('ProbeDesktopCapture.cs'); refs = @('framework:System.Runtime.Serialization.dll', 'framework:System.Drawing.dll'); flags = @('-nologo', '-codepage:65001', '-langversion:5', '-target:exe'); commandFlags = @() },
     @{ target = 'EarlyIsolation'; sources = @('ProbeSaveIsolationPatcher.cs', 'ProbePlatformIsolationPatcher.cs', 'ProbePlatformPolicy.cs'); refs = @('managed:mscorlib.dll', 'managed:System.dll', 'managed:System.Core.dll', 'bepinex:Mono.Cecil.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') },
-    @{ target = 'WindowLayout'; sources = @('ProbeWindowNative.cs'); refs = @('framework:mscorlib.dll', 'framework:System.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') }
+    @{ target = 'WindowLayout'; sources = @('ProbeWindowNative.cs'); refs = @('framework:mscorlib.dll', 'framework:System.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') },
+    @{ target = 'NetworkProxy'; sources = @('R1FaultEngine.cs','R1UdpFaultProxy.cs'); refs = @('framework:mscorlib.dll', 'framework:System.dll', 'framework:System.Core.dll'); flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library'); commandFlags = @('-noconfig') }
 )
 foreach ($case in $helperCases) {
     $helperOutput = Join-Path $output ($case.target + '-plan')

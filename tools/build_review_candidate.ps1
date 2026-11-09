@@ -38,6 +38,8 @@
     MonoGc compiles the tests-only native collector observer with MSVC x64 and Windows SDK.
     DragunIntroTests compiles the existing transport test source set to a private executable;
     it does not execute the test or the legacy hash-recording script.
+    NetworkProxy compiles the existing fault scheduler and UDP proxy to a private library;
+    it does not bind sockets or load the library.
 
 .PARAMETER ProductPath
     Existing private product DLL referenced by Target Probe; never overwritten or deployed.
@@ -50,7 +52,7 @@ param(
     [switch]$RetainCandidate,
     [string]$OutputDirectory,
     [string]$SourceDirectory,
-    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout', 'MonoGc', 'DragunIntroTests')][string]$Target = 'Product',
+    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout', 'MonoGc', 'DragunIntroTests', 'NetworkProxy')][string]$Target = 'Product',
     [string]$ProductPath,
     [int]$CompileTimeoutSeconds = 600
 )
@@ -76,6 +78,7 @@ $outputName = switch ($Target) {
     'WindowLayout' { 'ProbeWindowNative.dll' }
     'MonoGc' { 'etgm_gc_observer.dll' }
     'DragunIntroTests' { 'DragunIntroTransportTests.exe' }
+    'NetworkProxy' { 'EtgmNetworkProxy.dll' }
 }
 $privateOut = Join-Path $fixture $outputName
 $roots = [ordered]@{
@@ -269,7 +272,18 @@ $guardPath = Join-Path $compileDir 'TestDesktopGuard.cs'
 $windowSourceText = $null
 $windowSourcePath = Join-Path $compileDir 'ProbeWindowNative.cs'
 $windowSourceWritten = $false
-if ($Target -eq 'DragunIntroTests') {
+if ($Target -eq 'NetworkProxy') {
+    $roots.entry = Join-Path $project 'tools\R1UdpFaultProxy.cs'
+    $probeSourceNames = @('tests\R1FaultEngine.cs', 'tools\R1UdpFaultProxy.cs')
+    $rules = [ordered]@{
+        csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        flags = @('-nologo', '-nostdlib+', '-codepage:65001', '-langversion:5', '-target:library')
+        out = '-out:$out'; referenceKeys = @('framework:mscorlib.dll', 'framework:System.dll', 'framework:System.Core.dll'); spriteFolders = @()
+        invocation = 'Compile the existing R1 fault scheduler and UDP proxy; no socket binding or library loading'
+    }
+    $commandLineFlags = @('-noconfig')
+    $resolvedBy = 'Existing tests/R1FaultEngine.cs and tools/R1UdpFaultProxy.cs; private Framework library, no game references'
+} elseif ($Target -eq 'DragunIntroTests') {
     $roots.entry = Join-Path $project 'tests\test_dragun_intro_transport.ps1'
     $tokens = $null; $parseErrors = $null
     $testAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
@@ -414,7 +428,7 @@ $null = Assert-Under $privateOut $fixture 'candidate'
 try {
     $state.stage = 'inputs'
     New-Item -ItemType Directory -Path $fixture | Out-Null
-    if ($Target -eq 'DragunIntroTests') {
+    if ($Target -in @('DragunIntroTests', 'NetworkProxy')) {
         $sourceFiles = @($probeSourceNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $project $_)).FullName })
     } elseif ($Target -eq 'MonoGc') {
         $sourceFiles = @((Get-Item -LiteralPath (Join-Path $roots.src 'NativeGcObserver.c')).FullName)

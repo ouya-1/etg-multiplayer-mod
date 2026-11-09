@@ -40,7 +40,7 @@ param([switch]$LaunchGame, [switch]$Tables, [switch]$PreplacedTables, [switch]$R
     [switch]$BossRushSkipPayment,
     [switch]$FreshHost, [string]$HostSaveDirectory, [string]$ClientSaveDirectory, [switch]$PrimaryDisplay,
     [switch]$DifferentCharacters, [switch]$GenerationTrace, [switch]$PerfCounters, [string]$RelayRoot,
-    [ValidateSet('Direct','Delay80','Weak80')][string]$NetworkProfile = 'Direct',
+    [ValidateSet('Direct','Proxy0','Delay80','Loss80','Weak80')][string]$NetworkProfile = 'Direct',
     [ValidateRange(1,2147483647)][int]$NetworkSeed = 892748981,
     [ValidateSet('bounded','legacy')][string]$GenerationScheduler = 'bounded',
     [ValidateSet('source','arrival')][string]$RemotePoseClock = 'source',
@@ -154,7 +154,7 @@ if ($PSBoundParameters.ContainsKey('FullRunFrameRate') -and -not $FullRun) { thr
 if ($PSBoundParameters.ContainsKey('FullRunHeapFrames') -and (-not $FullRun -or $env:ETGM_NATIVE_HEAP_SNAPSHOT -ne '1')) { throw 'FULLRUN_HEAP_FRAMES_REQUIRES_FULLRUN_SNAPSHOT' }
 if ($FrameTimingPair) {
     $pairParameters = @('FrameTimingPair','PairScenario','PairFrames','PairFrameRate','PairFloor','Seed','LaunchGame','UserAuthorizedLive','SaveProtectionWaived',
-        'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds')
+        'PrecompiledProbeDirectory','ProductPath','GameDirectory','OutputDirectory','PrimaryDisplay','TimeoutSeconds','NetworkProfile','NetworkSeed')
     foreach ($name in $PSBoundParameters.Keys) {
         if ($name -notin $pairParameters) { throw ('FRAME_TIMING_PAIR_PARAMETER_UNSUPPORTED: ' + $name) }
     }
@@ -325,8 +325,13 @@ if ($HostRestart -and ($HostContinuationFault -or $RecoveryFault -ne 'None' -or 
 if ($HostRestartWorldMutation -and -not $HostRestart) { throw 'HostRestartWorldMutation requires HostRestart.' }
 if ($CombatResponse -and -not $FullRun) { throw 'CombatResponse requires the enhanced FullRun mode.' }
 if ($WaterFixture) { throw 'WaterFixture is retired after user acceptance; omit this switch.' }
-if ($NetworkProfile -ne 'Direct' -and ((-not $FullRun -and -not $UiCapture) -or $RelayRoot -or $IsolationOnly)) {
-    throw 'NetworkProfile impairment requires FullRun or UiCapture loopback UDP without RelayRoot or IsolationOnly.'
+if ($NetworkProfile -ne 'Direct' -and ((-not $FullRun -and -not $UiCapture -and -not $FrameTimingPair) -or $RelayRoot -or $IsolationOnly)) {
+    throw 'NetworkProfile impairment requires FullRun, UiCapture or FrameTimingPair loopback UDP without RelayRoot or IsolationOnly.'
+}
+if ($NetworkProfile -ne 'Direct') {
+    if (-not $PrecompiledProbeDirectory -or -not (Test-Path -LiteralPath (Join-Path $PrecompiledProbeDirectory 'NetworkProxy\EtgmNetworkProxy.dll') -PathType Leaf)) {
+        throw 'PRECOMPILED_NETWORK_PROXY_REQUIRED: NetworkProxy\EtgmNetworkProxy.dll'
+    }
 }
 if ($UiCapture -and ($FullRun -or $Combat -or $CombatResponse -or $Response -or $Round2 -or $Tables -or $PreplacedTables -or
     $IsolationOnly -or $FloorProgression -or $BossRoomEntry -or $PickupHotfix -or $PickupSweep -or $RecoveryCompletion -or
@@ -1264,10 +1269,11 @@ try {
     . (Join-Path $inputs 'ProbeNetworkFaults.ps1')
     if ($NetworkProfile -ne 'Direct') {
         if ('R1FaultPlan' -as [type]) { throw 'Fault proxy types already loaded; use a fresh PowerShell 7 process.' }
-        Add-Type -Path (Join-Path $inputs 'R1FaultEngine.cs'),(Join-Path $inputs 'R1UdpFaultProxy.cs')
+        Copy-Item -LiteralPath (Join-Path $PrecompiledProbeDirectory 'NetworkProxy\EtgmNetworkProxy.dll') -Destination $inputs
+        Add-Type -Path (Join-Path $inputs 'EtgmNetworkProxy.dll')
         $networkPlan = Get-ProbeNetworkFaultPlan -Profile $NetworkProfile
     }
-    [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; plan=$networkPlan;
+    [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; plan=$networkPlan; packetCapture=$false; qpcFrequency=[Diagnostics.Stopwatch]::Frequency;
         transport=$(if ($RelayRoot) {'steam-relay'} else {'loopback-udp'}); launchRequested=[bool]$LaunchGame } |
         ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $inputs 'network-plan.json') -Encoding utf8NoBOM
     . (Join-Path $inputs 'GoalAudit.ps1')
@@ -1518,11 +1524,11 @@ try {
         foreach ($role in $roles | Where-Object { $_ -ne 'A' }) {
             $clientPort = 18177 + [Array]::IndexOf($roles, $role)
             $link = [R1UdpFaultProxy]::new($role, 0, 0, 18177, $clientPort, $networkPlan,
-                $NetworkSeed, (Join-Path $run 'network'))
+                $NetworkSeed, (Join-Path $run 'network'), $false)
             $networkLinks[$role] = $link
             $networkPorts[$role] = [ordered]@{ front=$link.ListenPort; back=$link.HostFacingPort;
                 host=18177; client=$clientPort }
-            $link.Arm('FullRun', $true)
+            $link.Arm($(if ($FrameTimingPair) { 'FrameTimingPair' } else { 'FullRun' }), $true)
         }
         $networkPorts | ConvertTo-Json -Depth 4 |
             Set-Content -LiteralPath (Join-Path $run 'network-ports.json') -Encoding utf8NoBOM
@@ -2153,7 +2159,7 @@ try {
     try {
         if (Test-Path -LiteralPath $run) {
             $safety | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'process-finalization.json') -Encoding UTF8
-            [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; ports=$networkPorts;
+            [ordered]@{ profile=$NetworkProfile; seed=$NetworkSeed; ports=$networkPorts; packetCapture=$false; qpcFrequency=[Diagnostics.Stopwatch]::Frequency;
                 cleanup=$networkCleanup; scope=$(if ($networkPlan) {'datagram'} else {'none'}) } |
                 ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run 'network-result.json') -Encoding utf8NoBOM
             [ordered]@{status=$(if ($failure) {'FAIL'} elseif (($PassiveClient -or $FrameTimingPair) -and $owners.Count) {'RECORDED'} elseif ($owners.Count) {'PASS'} else {'COMPILE_ONLY'});
