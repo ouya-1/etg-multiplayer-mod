@@ -36,6 +36,8 @@
     artifacts without executing them. WindowLayout compiles the existing PowerShell
     TypeDefinition as a private Framework helper library; it never loads that library.
     MonoGc compiles the tests-only native collector observer with MSVC x64 and Windows SDK.
+    DragunIntroTests compiles the existing transport test source set to a private executable;
+    it does not execute the test or the legacy hash-recording script.
 
 .PARAMETER ProductPath
     Existing private product DLL referenced by Target Probe; never overwritten or deployed.
@@ -48,7 +50,7 @@ param(
     [switch]$RetainCandidate,
     [string]$OutputDirectory,
     [string]$SourceDirectory,
-    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout', 'MonoGc')][string]$Target = 'Product',
+    [ValidateSet('Product', 'Probe', 'FailureDump', 'DesktopCapture', 'EarlyIsolation', 'WindowLayout', 'MonoGc', 'DragunIntroTests')][string]$Target = 'Product',
     [string]$ProductPath,
     [int]$CompileTimeoutSeconds = 600
 )
@@ -73,6 +75,7 @@ $outputName = switch ($Target) {
     'EarlyIsolation' { 'ProbeEarlyIsolation.dll' }
     'WindowLayout' { 'ProbeWindowNative.dll' }
     'MonoGc' { 'etgm_gc_observer.dll' }
+    'DragunIntroTests' { 'DragunIntroTransportTests.exe' }
 }
 $privateOut = Join-Path $fixture $outputName
 $roots = [ordered]@{
@@ -266,7 +269,27 @@ $guardPath = Join-Path $compileDir 'TestDesktopGuard.cs'
 $windowSourceText = $null
 $windowSourcePath = Join-Path $compileDir 'ProbeWindowNative.cs'
 $windowSourceWritten = $false
-if ($Target -eq 'MonoGc') {
+if ($Target -eq 'DragunIntroTests') {
+    $roots.entry = Join-Path $project 'tests\test_dragun_intro_transport.ps1'
+    $tokens = $null; $parseErrors = $null
+    $testAst = [System.Management.Automation.Language.Parser]::ParseFile($roots.entry, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count) { throw ('DRAGUN_TEST_ENTRY_PARSE_ERROR: ' + $parseErrors[0].Message) }
+    $sourceAssignments = @($testAst.FindAll({ param($node)
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$paths'
+    }, $true))
+    if ($sourceAssignments.Count -ne 1) { throw 'DRAGUN_TEST_SOURCE_LIST_NOT_UNIQUE' }
+    $probeSourceNames = @($sourceAssignments[0].Right.FindAll({ param($node)
+        $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+    }, $true) | ForEach-Object Value)
+    $rules = [ordered]@{
+        csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        flags = @('-nologo', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe')
+        out = '-out:$out'; referenceKeys = @(); spriteFolders = @()
+        invocation = 'Compile the existing DragunIntro transport/capture test source set; no test execution'
+    }
+    $commandLineFlags = @()
+    $resolvedBy = 'PowerShell AST: existing DragunIntro test $paths declaration; private Framework executable, no game references'
+} elseif ($Target -eq 'MonoGc') {
     $msvc = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207'
     $sdk = 'C:\Program Files (x86)\Windows Kits\10'
     $sdkVersion = '10.0.26100.0'
@@ -391,7 +414,9 @@ $null = Assert-Under $privateOut $fixture 'candidate'
 try {
     $state.stage = 'inputs'
     New-Item -ItemType Directory -Path $fixture | Out-Null
-    if ($Target -eq 'MonoGc') {
+    if ($Target -eq 'DragunIntroTests') {
+        $sourceFiles = @($probeSourceNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $project $_)).FullName })
+    } elseif ($Target -eq 'MonoGc') {
         $sourceFiles = @((Get-Item -LiteralPath (Join-Path $roots.src 'NativeGcObserver.c')).FullName)
     } elseif ($Target -ne 'Product') {
         $sourceFiles = @($probeSourceNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $roots.src $_)).FullName })

@@ -129,8 +129,20 @@ if (-not $native.ok -or $native.cases[0].ran -or $native.inputs.sources -ne 1 -o
     throw 'Mono collector helper plan differs from private native compile scope'
 }
 if (@($native.authority.flags | Where-Object { $_ -eq '/I"' }).Count -gt 0) { throw 'Native include arguments were flattened' }
-$summary = [ordered]@{ staticChecks = $checks; planCases = 3 + $helperCases.Count; negativeCases = $negativeCases.Count
+$dragunOutput = Join-Path $output 'DragunIntroTests-plan'
+& $tool -Target DragunIntroTests -PlanOnly -OutputDirectory $dragunOutput
+$dragun = Get-Content -LiteralPath (Join-Path $dragunOutput 'result.json') -Raw | ConvertFrom-Json
+$dragunSources = @('EtgMultiplayerDragunIntroTransport.cs','EtgMultiplayerDragunIntroWire.cs',
+    'EtgMultiplayerBossChildrenWire.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs',
+    'DragunIntroTransportTests.cs','EtgMultiplayerDragunIntroCapture.cs')
+if (-not $dragun.ok -or $dragun.cases[0].ran -or $dragun.inputs.sources -ne 7 -or
+    $dragun.inputs.references -ne 0 -or $dragun.inputs.resources -ne 0 -or
+    $dragun.authority.flags -notcontains '-target:exe' -or
+    @(Compare-Object $dragunSources $dragun.inputs.probeSources).Count) {
+    throw 'Dragun test compile plan differs from the existing test source set'
+}
+$summary = [ordered]@{ staticChecks = $checks; planCases = 4 + $helperCases.Count; negativeCases = $negativeCases.Count
     probeSources = $probe.inputs.sources; probeReferences = $probe.inputs.references; probeResources = $probe.inputs.resources
     compilerInvoked = $false; ok = $true }
 $summary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'test-summary.json') -Encoding utf8NoBOM
-Write-Output ('PASS candidate-build plan controls=' + (2 + $helperCases.Count + $negativeCases.Count) + '; compiler not invoked; result=' + (Join-Path $output 'test-summary.json'))
+Write-Output ('PASS candidate-build plan controls=' + (3 + $helperCases.Count + $negativeCases.Count) + '; compiler not invoked; result=' + (Join-Path $output 'test-summary.json'))
