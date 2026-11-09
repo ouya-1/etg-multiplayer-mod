@@ -1,6 +1,57 @@
 # #695 原生 GC 与堆内容补证
 
-当前补证为 **r176第五层copied根路径**，直接读取r175原始bin（实跑候选`a97a7e56`），起点`c815c203` / main`2a1e923e`，协议155，产品不变；正式151不动，PR698保持开放。#714新增客机Closed流保留旧世界的引用子票，**GC因果未成立**。旧记录原样保留，不以量具或局部改善代替完整卡顿Goal。
+当前为 **#714永久关闭流引用修复已实测、未观察到GC暂停改善**：fixture基线`25d944a2`与产品候选`37ed1a3d`分别完成五层；main`2a1e923e`、协议155，正式151不动，PR698保持开放。**#714有限3/3不代表卡顿Goal完成**，票保持open，不自动关票。旧结果原样保留，不以局部改善代替完整目标。
+
+## r178 同夹具产品复测：引用释放成立，暂停仍约103ms
+
+完全复用r177 Probe/helper和预定FullRun/Mainline/seed/60fps/3120剔120第五层Boss后idle合同，仅替换产品DLL。候选两端5层/5Boss/4换层/宝箱结算收据完成；外层仍因`$script:checkFiles`未初始化为FAIL，未改写。owned进程均终结、finalization无失败。
+
+**独立原bin确认机制成立**：B仍保留1个Closed字典墓碑（count/touchedSlots=1/1、value容量12，仅slot0非空），Frame与Assembler保持实际对象，World/Room/Actor/View全null。A字典空；两端4条PASS出口记录三引用仍null。主全图解码匹配的DungeonData为F1/2/3/5，未再解码F4；B CellData122599→102286。只说已知copied路径断开，不把未覆盖根的全堆对象宣称不存在。
+
+| 每端各3000帧、r177→r178 | A 主机 | B 客机 |
+|---|---|---|
+| mean ms | 16.566→16.624 | 16.598→16.598 |
+| p50 / p95 / p99 ms | 16.588/18.664/23.080→16.584/21.257/22.822 | 16.573/18.339/22.605→16.584/18.138/22.838 |
+| max ms | 26.846→116.036 | 110.728→112.465 |
+| >50 / >100 / GC次数 | 0/0/0→2/1/1 | 1/1/1→1/1/1 |
+| collector ms | 无事件→100.5661 | 101.9285→102.7506 |
+| copied对象浅大小 MiB | 302.594→300.899 | 317.107→305.222 |
+| heap capacity MiB | 587.387→587.387 | 587.387→571.387 |
+
+**实测改善只有引用生命周期**。B浅图少12462959B/46999对象，capacity少16MiB，是不同运行的读数差，不记为精确回收量；B collector略增0.8221ms、长帧仍在，不能声称GC卡顿改善。每端只有0或1GC，完整相邻间隔均0，频率/锁60减半仍UNCOVERED。候选mark为A91.6762/B93.989ms，占collector约91%；没有完整STW事件，不能称独立完整停世界。
+
+合同内自然状态差异公开：B前后位置/相机完全相同，血量62.5→65；A位置与相机平移差(0.0625,-0.125)，血量35→46；cameraSize前后各自相同但两端不同。没有约定逐帧同轨迹/同血量，也不将这些自由战斗差异藏为因果A/B。窗口无loading、各3120全部刷出、dropped=0、probe-close；独立QPC/帧表最大误差0.0005ms。
+
+候选snapshot缺静态存储A1249/B1260，sentinel匹配、局部读取missing为空，但根/字段省略仍缺证。snapshot调用前后used/cap不变、准备/调用GC均0，调用10.353/14.834秒全部窗外；安装帧417.502/426.204ms、快照输出帧10577.249/15112.541ms亦排除。candidate末帧到snapshot前仍有卸载准备净增长，不能把snapshot当GC瞬间live集。
+
+按#714原三项：四类永久关闭与墓碑/freshness/reset生命周期已有红绿测试及独立源码核验；原生目标边断开有独立bin；同合同前后性能报告已完成且明确无暂停改善。因此本子票 **3/3（+3）**，按用户要求不自动关闭，#695仍 **4/4（+0）**，完整卡顿Goal active。下一步是剩余长帧/GC来源与已识别其它根的独立量证，不根据这次浅图再顺带清缓存或改GC策略。精确基线和候选：[r177](issue714-r177-fixture-baseline-20261109.json)、[r178](issue714-r178-closed-world-20261109.json)。未用same-tick/WINDOW配对，N/T不适用。
+
+已清r178运行源码/二进制/cache和重复采集副本；r177基线与r178候选bins、帧/原生表、terrain/路线/realplay日志及最小场景图仍作剩余根与性能调查输入。所有目标先核绝对路径、祖先/重解析点、所有权和无活跃消费者；正式插件/资源、全部存档配置、local及旧清理拒绝对象未动。退役runner副本不保证原样重放，不声称清理后未跑的检查通过。
+
+后续单独删除TEMP内三份已结束行为测试exe的命令被cleanup policy在执行前拒绝，三文件保留，记 **BLOCKED(cleanup-policy)**；不换方式、不重试、不把该清理限制改写成成功。
+
+## r177 去出口夹具遮蔽基线与r178产品单点
+
+根据r176实际图，只在普通/Abbey出口真实`Check(arrived)`成功、PASS已记录、活动观察置空后清历史记录的source/target/data；不更改历史字符串/状态。BossRush最终仍消费source，条件排除BossRush，原行为保留。4项静态接线、3项heap接线及私有Probe144源/19refs完整编译通过，独立静态审查未见其它Mainline/Abbey完成后消费者。
+
+r177沿同Mainline五层/seed/60fps/Performance/原生相机/强枪诊断条件，产品仍未改。两端5层/5Boss/4换层/宝箱结算收据完成，外层仍因checkFiles未初始化FAIL。独立原bin核实两端历史出口List size=capacity=4、四条F1–4/PASS且三引用全null；客机字典仍1个Closed流、View/Room/Actor=null、World指第四层，主机对应字典为空。因此**夹具目标边已解除，产品目标边再次复现**，不是只靠离线断边推断。
+
+| r177第五层各3000帧 | A 主机 | B 客机 |
+|---|---:|---:|
+| mean / p50 / p95 / p99 / max ms | 16.566 / 16.588 / 18.664 / 23.080 / 26.846 | 16.598 / 16.573 / 18.339 / 22.605 / 110.728 |
+| >50 / >100 / GC0 | 0 / 0 / 0 | 1 / 1 / 1 |
+| 独立collector / mark ms | 无事件 | 101.9285 / 93.1615 |
+| copied浅大小 MiB | 302.594 | 317.107 |
+| snapshot used / capacity MiB | 451.316 / 587.387 | 483.012 / 587.387 |
+| CellData数量 / 可定位DungeonData层 | 102286 / 1,2,3,5 | 122599 / 1,2,3,4,5 |
+
+窗口完整3120剔120，无loading、dropped=0、probe-close、缓冲全部刷出。相机size8.4375/11.25，各端自身前后比较而非同tick配对。只有B一次GC，没有完整相邻间隔；snapshot仍缺静态存储1248/1259，局部读取missing为空不代全图完整。快照发生在窗外，preparation/call GC均0；不将r175→r177差额记产品收益。精确读数和保留边界见[r177基线](issue714-r177-fixture-baseline-20261109.json)。
+
+产品候选`37ed1a3d`仅在现有`DisposeDragunIntroView`正常完成后且`Closed=true`清World/Room/Actor。字典墓碑、Assembler、Frame、序号不变；freshness临时隐藏不清身份。旧产品加新测试真实失败于terminal释放断言；候选56项行为检查通过，涵盖四类永久关闭、未绑定跨world、墓碑保序、freshness恢复及隐藏后换体拒绝。产品PlanOnly/397源私有编译通过；无协议或GC策略改动。若原View.Dispose抛异常，释放仍不执行，这是原异常传播边界，未实机证发生、不另加防御。
+
+为遵守唯一私有编译入口，builder新增`DragunIntroTests` Target，AST只读旧测试声明的7源，输出TEMP exe，不执行旧哈希记录脚本；沿用已有有界compiler/清理，不复制另一套框架。原47项测试先通过、新释放断言红测、候选56项绿测分别留证；23静态/8Plan/4输入负例通过。首次SafeGetValue数组读取失败保留，修成字面AST提取后Plan通过；一次wrapper陈旧LASTEXITCODE误报不记成行为失败。
+
+r177已清运行源码/二进制/cache/重复截图副本，保bins/帧表/terrain/原生事件/路线/realplay日志作产品对照；存档配置、正式安装、local和旧拒绝对象不动。r178复用**同一r177 Probe与helper**，只换产品候选DLL，最终结果在本页r178段独立判定，不将跑前静态结果倒填原生通过。
 
 ## r176 根路径：存在夹具遮蔽，也有客机独有旧世界引用
 
