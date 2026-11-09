@@ -49,6 +49,7 @@ public sealed partial class RealPlayProbe
         public bool perp; public float boundsMinY; public string parentName;
         // #612 第三项：身体与影子的可见位（普通敌人呈现回归）。
         public bool bodyDrawn; public bool shadowOn; public bool shadowDrawn; public int shadowSid;
+        public float bodyAlpha; public float shadowAlpha;
     }
     private readonly Dictionary<int, DemonWallSnapshot> demonWallSniperSeen = new Dictionary<int, DemonWallSnapshot>();
     private const int DemonWallStateDumpFrames = 300;
@@ -304,8 +305,10 @@ public sealed partial class RealPlayProbe
             // 本房同时有三类载体——两具 sniper（普通敌人）、它们各自的 ShadowObject、DemonWall 本体。
             bool bodyDrawn = false, shadowOn = false, shadowDrawn = false;
             int shadowSid = -1;
+            float bodyAlpha = -1f, shadowAlpha = -1f;
             try { bodyDrawn = sniper.sprite != null && sniper.sprite.renderer != null && sniper.sprite.renderer.enabled; }
             catch (Exception) { }
+            try { if (sniper.sprite != null) bodyAlpha = sniper.sprite.color.a; } catch (Exception) { }
             try
             {
                 if (sniper.ShadowObject != null)
@@ -317,6 +320,9 @@ public sealed partial class RealPlayProbe
                     {
                         shadowSid = shadowSprite.spriteId;
                         shadowDrawn = shadowSprite.renderer != null && shadowSprite.renderer.enabled;
+                        // `FadeShadowCR` 只改 `color.a`，enabled 仍为 true；不读 alpha 就分不出
+                        // 「影子在画」和「影子被淡到看不见」。
+                        shadowAlpha = shadowSprite.color.a;
                     }
                 }
             }
@@ -328,10 +334,12 @@ public sealed partial class RealPlayProbe
             snap.perp = perp; snap.boundsMinY = boundsMinY; snap.parentName = parentName;
             snap.bodyDrawn = bodyDrawn; snap.shadowOn = shadowOn; snap.shadowDrawn = shadowDrawn;
             snap.shadowSid = shadowSid;
+            snap.bodyAlpha = bodyAlpha; snap.shadowAlpha = shadowAlpha;
             DemonWallSnapshot previous;
             bool changed = !demonWallSniperSeen.TryGetValue(i, out previous) || previous.height7 != height7
                 || Mathf.Abs(previous.height - height) > 0.001f || previous.order != sortOrder
                 || previous.rendererOn != rendererOn || Mathf.Abs(previous.laserH - laserHeight) > 0.001f
+                || previous.bodyDrawn != bodyDrawn
                 || previous.shadowDrawn != shadowDrawn || previous.shadowOn != shadowOn
                 || previous.shadowSid != shadowSid;
             demonWallSniperSeen[i] = snap;
@@ -358,9 +366,14 @@ public sealed partial class RealPlayProbe
                     + " laserH=" + DemonWallNum(laserHeight)
                     + " laserD=" + DemonWallNum(laserDistance)
                     + " body=" + (bodyDrawn ? "1" : "0")
-                    // 「在位且 renderer 启用」不等于「画在画面上」：camera culling 与影子 alpha 都不在这里判。
+                    // 「在位且 renderer 启用」不等于「画在画面上」：`FadeShadowCR` 把 alpha 打到 0、
+                    // 或视锥/层被剔除时，这里读到的仍是 drawn。像素层序与影子可见性都还要靠截图比图。
+                    // `shadowSid` 只在 prefab 影子带 `tk2dSpriteAnimator` 时才会变（本房是默认 blob 影子）。
                     + " shadow=" + (shadowOn ? (shadowDrawn ? "drawn" : "on") : "off")
-                    + " shadowSid=" + shadowSid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    + " shadowSid=" + shadowSid.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    // alpha 不进 changed（`FadeShadowCR` 逐帧改它，会让每帧都印）；sustain 行每 120 帧印一次。
+                    + " bodyA=" + DemonWallNum(bodyAlpha)
+                    + " shadowA=" + DemonWallNum(shadowAlpha));
             summary += "[" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + DemonWallNum(height) + "/" + sortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]";
         }
         if (summary != demonWallSniperLast)
