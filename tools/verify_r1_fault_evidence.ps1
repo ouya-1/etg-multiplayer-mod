@@ -154,12 +154,12 @@ catch { $issues.Add($_.Exception.Message) }
 finally {
     $rows | Export-Csv -LiteralPath (Join-Path $output 'delivery-summary.csv') -NoTypeInformation -Encoding UTF8
     $null = $inputs.Add($PSCommandPath)
-    $inputs | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
+    $inputs | ForEach-Object { [pscustomobject]@{ path=$_ } } |
         Export-Csv -LiteralPath (Join-Path $output 'inputs.csv') -NoTypeInformation -Encoding UTF8
     [pscustomobject]@{schema=1; acceptance='R1-O06'; infraResult=$(if ($issues.Count) {'INVALID'} else {'PASS'})
         productResult=$(if (@($runs | Where-Object productResult -eq 'FAIL').Count) {'FAIL'}
             elseif (@($runs | Where-Object productResult -eq 'PASS').Count) {'PASS'} else {'NOT_RUN'})
-        issues=$issues.ToArray(); runs=$runs.ToArray(); scope='Raw UDP delivery order/hash linked to independent native case observations; not product repair.'} |
+        issues=$issues.ToArray(); runs=$runs.ToArray(); scope='Raw UDP delivery order and packet metadata linked to independent native case observations; no payload-content verification or product repair.'} |
         ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding UTF8
 }
 Write-Output "R1_FAULT_AUDIT issues=$($issues.Count) $output"

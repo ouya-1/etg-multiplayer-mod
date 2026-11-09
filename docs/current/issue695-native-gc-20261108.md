@@ -1,6 +1,22 @@
 # #695 原生 GC 与堆内容补证
 
-当前为 **第五层连续窗已补完整GC周期，未见客机更频繁；mark主导但成因未闭合**：量具`e19a50d8`、产品仍`37ed1a3d`、main`2a1e923e`、协议155，正式151不动，PR698保持开放。#714永久关闭引用修复的有限3/3与“无实测GC改善”保留；#695仍4/4（本轮+0），不代表完整卡顿Goal完成。
+当前为 **弱网代理已具备可分离延迟/丢包的测试入口，实机首臂窗前ENV失败；卡顿因果仍缺证**：测试入口`248cc0a9`、Probe`e19a50d8`、产品仍`37ed1a3d`、main`2a1e923e`、协议155，正式151不动，PR698保持开放。第五层连续GC/对象图结果与#714有限3/3、“无实测GC改善”保留；#695仍4/4（本轮+0），不代表完整卡顿Goal完成。
+
+## r180 延迟/丢包入口与窗前失败
+
+可以引入延迟与随机丢包，复用现有进程外UDP代理，不使用游戏主线程内的网络模拟。三臂固定NetworkSeed892748981：`Proxy0`零故障但同代理路径，`Delay80`每方向80ms，`Loss80`再加2% seeded丢包；三臂jitter/duplicate均0。80ms为每方向配置，理想额外RTT约160ms，不是精确实测承诺。旧`Direct`默认仍直连；`Weak80`仍含±30ms抖动及1%重复，不能当只增加丢包的对照。
+
+仅tests/tools改动：builder私有NetworkProxy两源DLL，runner非Direct只加载预编译输入；FrameTimingPair沿现有端口接代理。datagram/protocol0不解码155，控制报文也受影响。去代理逐事件hash，当前native关闭未消费packet bin，保序号、调度/取消/真实send及Accept时刻、Record入口QPC。旧构造默认保bin；旧四端checker去hash生成/断言/声明，仅元数据关联，不执行或冒充其验收通过。游戏`ETGM_NET_*`全off，无产品、GC策略、保存、缓存、可见内容改动。
+
+**OBSERVED（loopback，不是游戏）**：三臂各方向实际输入256个数据报，Proxy0/Delay80均全部被目标socket接收；Loss80 c2h丢6收250、h2c丢3收253，符合该seed/序号选择，不是每窗恰好2%。两源/三Framework引用私有编译0警告；91项网络检查、builder23静态/9Plan/4负例、pair23分支/36静态、9预编译分支、28帧分析/44GC分析/16observer测试完成。实际trace元数据闭合另复算；测试没有独立证明随机分布质量、逐包内容身份或重复臂等所有旧能力。
+
+代理不是零开销：loopback Delay/Loss出现最多约15.9ms due超期，零故障约0.8ms；线程调度/复制/排序/日志/外部GC仍是ENV。`sourceTicks`在成功SendTo后的Record入口取得，只是发送后记录时刻；proxy delivered不证明游戏收包/处理。全程相邻send间隙混有源发送/加载停顿，不当代理单独延迟；固定seed也不固定自然战斗轨迹。
+
+**实机FAIL（窗前）**：按预登记首层天然Combat、60fps/960×540/native相机/desktop截图、每端3120剔120合同启动首臂Proxy0。两端正常到首层入口、尚未进入战斗与固定窗时，`pair-floor-one.png`检查报`Owned capture window obscured`，两capture均`validate-before/nativeLastEntered=NotEntered`。布局fits/visible为真不等于未遮挡，未识别遮挡者，不归因其它应用或网络。A37680/B32744和两个自有capture均disposed、finalization无失败。代理实际c2h1017/h2c2182次ingress与send闭合，drop/duplicate/cancel/pending0、failure空；本次发送后记录最大due超期2.132/0.795ms。
+
+无`frame-timing-pair.json`或native GC收据，`pairSampleRows=0`；加载/前厅heartbeat帧表不是本合同性能窗，帧分位/GC次数保持null，不能写零长帧或零GC。按合同不自动重启/绕遮挡检查，Delay80/Loss80实机为`NOT_RUN(no-valid-proxy-baseline)`，不是弱网通过。没有第五层重跑/对象图或产品性能收益，没有same-tick/WINDOW，N/T不适用。详见[r180轻量结果](issue695-r180-network-20261109.json)。下一轮先解决实际捕获环境，再另登记同口径三臂；不以本轮工具就绪替代第五层因果。
+
+独立复核确认9597条trace的收/排/发送元数据闭合，B产品确有32/32快照块、dispatch972、lastFollowed1的首层事实，但不能逐一证明3199次发送全被消费。`NotEntered`仅指截图native入口，不是游戏未到原生首层。已核所有权、绝对路径/祖先/重解析点与活跃消费者，删除仅r180运行及离线检查的重复二进制、源码副本/cache/bundle；保raw trace/日志/窗前帧/截图拒绝/收尾记录、实际私有候选与轻量结果。全部存档配置、正式安装、local及旧清理拒绝对象未动，未声称清理后重跑。
 
 ## r179 第五层连续周期与CPU证据
 
