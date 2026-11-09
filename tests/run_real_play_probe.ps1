@@ -2162,6 +2162,7 @@ try {
                 nativeGcLateOnlyRequested=($env:ETGM_NATIVE_GC_LATE_ONLY -eq '1');
                 sourceGapTraceRequested=($env:ETGM_SOURCE_GAP_TRACE -eq '1');
                 nativeHeapInventoryRequested=($env:ETGM_NATIVE_HEAP_INVENTORY -eq '1');
+                nativeHeapSnapshotRequested=($env:ETGM_NATIVE_HEAP_SNAPSHOT -eq '1');
                 nativeMethodNetRequested=($env:ETGM_NATIVE_METHOD_NET -eq '1');
                 nativePacketNetRequested=($env:ETGM_NATIVE_PACKET_NET -eq '1');
                 nativePacketTypesRequested=($env:ETGM_NATIVE_PACKET_TYPES -eq '1');

@@ -435,6 +435,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
             PhaseTraceLateStart(tick);
         }
         int gc0 = GC.CollectionCount(0);
+        if (RealPlayNativeGc.On) RealPlayNativeGc.LateStart(tick);
         double frameMs = RecordFrameTiming(tick, gc0);
         OnScreenAbTick(Time.frameCount, Time.realtimeSinceStartup);
         PerfAbTick(Time.frameCount, Time.realtimeSinceStartup);
@@ -612,6 +613,7 @@ public sealed partial class RealPlayProbe : BaseUnityPlugin
         if (RealPlayMethodAllocSweep.On) { RealPlayMethodAllocSweep.Tick(); }
         if (RealPlayCoroAllocSweep.On) { RealPlayCoroAllocSweep.Tick(); }
         if (probeChunks) LogProbeChunks();
+        if (RealPlayNativeGc.On) RealPlayNativeGc.LateEnd();
     }
 
     private double RecordFrameTiming(long tick, int gc0)

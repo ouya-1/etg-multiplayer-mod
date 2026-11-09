@@ -59,6 +59,23 @@ class NativeGcAnalysisTests(unittest.TestCase):
         self.assertEqual(result["gcCycles"][0]["heapAnchors"]["before"]["frame"], 221)
         self.assertEqual(result["gcCycles"][0]["heapAnchors"]["after"]["frame"], 222)
 
+    def test_fullrun_heap_window_is_explicit_and_keeps_fixed_frame_contract(self):
+        pair = self.source / "frame-timing-pair.json"
+        window = json.loads(pair.read_text(encoding="utf-8"))
+        window["scenario"] = "FullRunPostBossIdle"
+        self.write_json("fullrun-heap-window.json", window)
+        pair.unlink()
+        with self.assertRaises(FileNotFoundError):
+            ANALYSIS.analyze_role(self.source, "B")
+        result = ANALYSIS.analyze_role(self.source, "B", window_file="fullrun-heap-window.json")
+        self.assertEqual(result["analyzedFrames"], 3000)
+        self.assertEqual(result["nativeTimeLedgerClosedFrames"], 3000)
+        self.assertEqual(result["gcCycles"][0]["collectorMs"], 14.95)
+        window["frames"] = 3119
+        self.write_json("fullrun-heap-window.json", window)
+        with self.assertRaisesRegex(ValueError, "native-pair-contract"):
+            ANALYSIS.analyze_role(self.source, "B", window_file="fullrun-heap-window.json")
+
     def add_counter_tail(self, counter_frame=222):
         marks = ANALYSIS.read_table(self.source / "native-gc-marks.tsv")
         for mark in marks:

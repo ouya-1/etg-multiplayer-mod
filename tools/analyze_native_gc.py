@@ -81,7 +81,7 @@ def collector_thread_cpu(events, samples, frequency, requested):
         "limits": "GetThreadTimes accounts only the callback thread in 100ns units, not 100ns accuracy or all collector workers. Sampling boundaries differ from event QPC; costs and scheduler accounting resolution remain. Signed wall-minus-CPU is not exact off-CPU, independent STW or a heap-cause measurement."}
 
 
-def analyze_role(source, role, frequency_windows=1):
+def analyze_role(source, role, frequency_windows=1, window_file="frame-timing-pair.json"):
     if frequency_windows not in (1, 4, 10):
         raise ValueError("INVALID(native-frequency-window-count)")
     status = json.loads((source / "native-gc-status.json").read_text(encoding="utf-8-sig"))
@@ -106,7 +106,7 @@ def analyze_role(source, role, frequency_windows=1):
     audio_inbox = status.get("audioInboxRequested", False)
     if frequency <= 0 or any(mark["sampleEndTicks"] < mark["ticks"] for mark in marks):
         raise ValueError("INVALID(native-clock-or-anchor)")
-    receipt = json.loads((source / "frame-timing-pair.json").read_text(encoding="utf-8-sig"))
+    receipt = json.loads((source / window_file).read_text(encoding="utf-8-sig"))
     if receipt["status"] != "RECORDED" or receipt["role"] != role or receipt["frames"] != 120 + 3000 * frequency_windows:
         raise ValueError("UNCOVERED(native-pair-contract)")
     if [mark["ticks"] for mark in marks] != sorted(mark["ticks"] for mark in marks):
@@ -393,9 +393,12 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--frequency-windows", type=int, choices=(1, 4, 10), default=1)
+    parser.add_argument("--window-file", choices=("frame-timing-pair.json", "fullrun-heap-window.json"),
+                        default="frame-timing-pair.json")
     arguments = parser.parse_args()
     result = {"status": "OBSERVED", "productAcceptance": False,
-              "roles": {role: analyze_role(arguments.directory / role, role, arguments.frequency_windows) for role in ("A", "B")}}
+              "roles": {role: analyze_role(arguments.directory / role, role, arguments.frequency_windows,
+                                           arguments.window_file) for role in ("A", "B")}}
     if any(role["status"] != "OBSERVED" for role in result["roles"].values()):
         result["status"] = "UNCOVERED(native-gc-role)"
     arguments.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
