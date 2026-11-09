@@ -62,3 +62,27 @@ C2五文件补丁已应用到当前候选分支，无代码合并冲突；仅规
 第 3 项不勾。B 可见死亡段 1697 条采样 alpha 恒 0、每次 material 实例不同；这既可能是采样早于最终 apply 的相位差，也可能是产品写入被覆盖，尚未定案。`ADVDRAGUN-N4` 的 `clientRetired=1` 也只来自缓存根消失判据，不能单独证明死亡末段表现。
 
 最小证据：`docs/current/evidence-623-w2-20261109/summary.json` + 两张同材质对照图。窗口其余截图（4,739 个 boss-shots 等）、实时日志副本和编译输入按本轮清理退役；不承诺旧窗完整重放。
+
+### w2 之后：B 侧覆盖路径已定位并修复
+
+独立 verifier 在读完产品源码、tk2d 反编译源与原生死亡控制器后给出 **confirmed**：
+
+- 原生在点亮 RoarDummy 后、`Play("death")` 前无 yield 地置 `usesOverrideMaterial = false`（`decompiled/AdvancedDraGunDeathController.cs:52-55`），所以客机 `CreateRocketSprite` 复制不到该标志，副本 `OverrideMaterialMode` 为 `NONE`。
+- `TickBossChildren` 原先把 `ApplyBossChildOverrideColor` 放在 `:758`，之后 `:771 sprite.IsPerpendicular = …` 每帧无条件执行；setter 直接 `ForceBuild()`（`decompiled/tk2dBaseSprite.cs:268-272`）→ `UpdateMaterial()`，在 `NONE` 分支把材质换回共享 `materialInst`（`decompiled/tk2dSprite.cs:292-330`），override alpha 因此从未留在绘制材质上。
+- 修复：把该调用移到 `sprite.color` 之后，让它成为本 tick 最后一次材质写入；不改原生 `usesOverrideMaterial=false`，不新增通道或 guard。相邻 `tests/test_boss_child_material.ps1` 增一条顺序合同，并实际通过（36 项 + 5 个变异拒绝）。
+- 先前文档写“先 SetSprite 再 Apply 即可避免同帧抹掉”只覆盖了 `SetSprite`，漏掉 `IsPerpendicular`，该说法已修正。
+- w2 的“每帧新 material ID”本身不能区分两种假设：探针读 `renderer.material` 时 getter 会实例化；真正症状是绘制材质不是 `overrideColorMaterial`。
+
+该修复提交为 `bf4e5198`。第三窗从该提交重新构建后运行，结果见下节。
+
+## 2026-11-10 w3 双端窗（整票 3/3）
+
+窗口 `build/native-623-w3-20261110`，候选 `bf4e5198`，产品由该提交 src 重编（416 源/63 PNG/18 引用/73 警告）。runner `PASS/launched=2`，wrapper 按夹具设计仍 `INCOMPLETE`、`productAcceptance=false`。
+
+- 适用修复：`ApplyBossChildOverrideColor` 移到 `sprite.color` 之后。独立 verifier 核 `UpdateZDepthInternal`（`decompiled/tk2dBaseSprite.cs:1026-1062`）只改 transform z 和 attached renderer 深度，不碰材质，故它确为 tick 内最后材质写入。
+- 双端末段：A `realplay.log:1141` native-health-death，alpha 0.0063→1.0，N3 `deathClip=death_body_head_explode/deathView=1`；B `realplay.log:1539` replica-death-retained，drawn alpha 0.0384→1.0，同 entity 87/partKey 4217033233/sprite454。各端独立时钟。
+- 退休：A `:1608` 起 source/drawn root 均空、material=0、retired=1、N4 advancedRetired=1；B `:3299` 同形、drawnRoots 30/30→0/30、retired=1、N5 clientRetired=1。
+- 无回归：alpha>0 期间两端 `Brave/LitCutoutUber`+`TINTING_ON`、renderer 可见。
+- 保留缺口：B 的 N3 三列为 `MISSING(field-absent)`（客机死亡 clip 名未读）；`clientBodySeen=0` 是退休后“当前采样”，`clientBodyOnFrames=16719` 是累计，两者不矛盾，但不据此单列逐帧本体可见。
+
+独立 verifier 三句均 confirmed（静态+读本窗日志，未自己编译/运行/像素）。最小证据 `docs/current/evidence-623-w3-20261110/summary.json`；5,053 张截图、逐帧日志、运行副本和临时产品已退役，不承诺旧窗完整重放。修复只在 `bf4e5198`（本工作分支），未进 PR #641 head，未合并、未部署、未发行。
