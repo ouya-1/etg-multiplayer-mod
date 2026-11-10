@@ -75,6 +75,9 @@ public sealed partial class RealPlayProbe
     private int MarineFreezeZeroSamples;
     private int MarineFreezeShadeSamples;
     private bool MarineTimeTubeSeen;
+    // #620：credits / 胜利页各只截一次，拍完置回 false。
+    private bool MarineCreditsShot;
+    private bool MarineSettlementShot;
     private bool MarineTimeScaleRestored;
     private bool MarineVictorySettlement;
 
@@ -512,6 +515,7 @@ public sealed partial class RealPlayProbe
         // 恒真，w21（#622）已实测它是零证据量的假读数。
         if (TimeTubeCreditsController.IsTimeTubing)
         {
+            if (!MarineTimeTubeSeen) MarineCreditsShot = true;
             MarineTimeTubeSeen = true;
             if (MarineCreditsAt < 0f) MarineCreditsAt = Time.realtimeSinceStartup;
         }
@@ -527,7 +531,37 @@ public sealed partial class RealPlayProbe
         MarineVictorySettlement = Field<bool>("settlementVisible")
             || Field<bool>("victorySettlementRequested")
             || Field<bool>("settlementPending");
-        if (MarineVictorySettlement && MarineSettlementAt < 0f) MarineSettlementAt = Time.realtimeSinceStartup;
+        if (MarineVictorySettlement && MarineSettlementAt < 0f)
+        {
+            MarineSettlementAt = Time.realtimeSinceStartup;
+            MarineSettlementShot = true;
+        }
+        // #620：票面第 3 项点名的「时间管隧道像素」与「胜利页原生背景」此前从没被任何窗口拍过——
+        // 夹具只在 intro-start / intro-end / combat / death / done 五个固定相位截图，
+        // 而这两个对象活在这五相位之外。这里各补一次一次性截图，写盘后立刻置回 false。
+        if (MarineCreditsShot)
+        {
+            MarineCreditsShot = false;
+            MarineCaptureOnce("credits");
+        }
+        if (MarineSettlementShot)
+        {
+            MarineSettlementShot = false;
+            MarineCaptureOnce("victory-page");
+        }
+    }
+
+    // 一次性相位截图。`BossFixtureSamplePhase` 会额外采 JSON 行摘要，这里只需要像素，
+    // 所以直接走 `CaptureProbeScreenshot`（它自己就落 enemy-visuals/projectile-visuals 的 json）。
+    private void MarineCaptureOnce(string phase)
+    {
+        try
+        {
+            string directory = System.IO.Path.Combine(output, "screenshots");
+            System.IO.Directory.CreateDirectory(directory);
+            CaptureProbeScreenshot(System.IO.Path.Combine(directory, phase + ".png"));
+        }
+        catch (Exception error) { Log("MARINE-CAPTURE " + phase + " failed: " + error.Message); }
     }
 
     private void MarineSampleHostController()

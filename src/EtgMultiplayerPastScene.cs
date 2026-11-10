@@ -169,8 +169,17 @@ namespace EtgMultiplayer
             if (plugin.IsClient) return false;
             plugin.pastSceneActive = true;
             AIActor actor = __instance.GetComponent<AIActor>();
-            int id;
-            if (actor != null && plugin.TryFindEnemyActor(actor, out id))
+            int id = -1;
+            bool resolved = actor != null && plugin.TryFindEnemyActor(actor, out id);
+            // #620：客机死亡看不看得到 boss 全押在这一句上，而 `TryFindEnemyActor` 要求
+            // `enemyStates` 里有这具 actor 且 `floor == hostFloorCounter`。原先这两点都是
+            // 从 `PAST-SCENE sources` 的增量倒推的，而那个计数每 5 秒才打一行，
+            // 而登记后身体很快被 `Object.Destroy` 退掉——m15 就是因此把「漏采」读成了
+            // 「没登记」。这一行直接给出解析结果，不再靠推断。
+            plugin.LogBoth("PAST-DEATH-PREFIX type=" + __instance.GetType().Name
+                + " actor=" + (actor != null ? 1 : 0) + " id=" + (resolved ? id.ToString() : "-")
+                + " floor=" + plugin.hostFloorCounter);
+            if (resolved)
             {
                 plugin.pastSceneBodies[id] = new PastSceneBody { Actor = actor, Root = actor.gameObject };
                 plugin.RegisterPastSceneObject(actor.gameObject, "body/" + id);
