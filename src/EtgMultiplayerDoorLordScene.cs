@@ -470,11 +470,28 @@ namespace EtgMultiplayer
             if (remove != null)
                 for (int index = 0; index < remove.Count; index++) doorLordScenes.Remove(remove[index]);
             // #617：主机只打一行「发过哪些 kind」，用来区分「客机没收到」与「同帧被覆盖后没采到」。
+            // w3 证伪了 KindBlockerSealed 缺口，但暴露新问题：主机从未发出 eyeClip>=0 的帧，
+            // 而 bundle 里 Eye Fire 的 animator 是 playAutomatically=1 / defaultClipId=1。
+            // 所以这一行同时报主机自己看到的 eye 状态，回答「是没找到动画器，还是找到但没在播」。
             if (Time.unscaledTime >= doorLordTxLogAt)
             {
                 doorLordTxLogAt = Time.unscaledTime + 5f;
+                string eyeState = "no-door";
+                foreach (DoorLordScene scene in doorLordScenes.Values)
+                {
+                    if (scene.door == null) continue;
+                    tk2dSpriteAnimator eye = FindDoorLordEye(scene.door);
+                    eyeState = eye == null ? "anim-not-found"
+                        : "found clip=" + (eye.CurrentClip == null ? "null" : eye.CurrentClip.name)
+                        + " id=" + EyeClipId(eye)
+                        + " playing=" + (eye.Playing ? 1 : 0)
+                        + " animEnabled=" + (eye.enabled ? 1 : 0)
+                        + " renderer=" + (eye.Sprite != null && eye.Sprite.renderer != null
+                            && eye.Sprite.renderer.enabled ? 1 : 0);
+                    break;
+                }
                 LogBoth("DOORLORD-TX seq=" + doorLordSequence + " scenes=" + doorLordScenes.Count
-                    + " publishKindMask=" + doorLordPublishKindMask);
+                    + " publishKindMask=" + doorLordPublishKindMask + " eye=" + eyeState);
             }
         }
 
