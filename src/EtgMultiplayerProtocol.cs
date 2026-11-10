@@ -621,7 +621,8 @@ namespace EtgMultiplayer
         // 232: #513 默认增援红圈/appear实际相位与位置快照改用0xFD，保留玩家着火0xD7。
         // 233: #423 Vitals flags新增0x02坠落位，立方体冲撞沿现有远端目标判定。
         // 234: #456 现有0x8B状态增加0x20实际眩晕星环位，记录长度不变。
-        public const byte Revision = 234;
+        // 235: #432 绿火独立活动位使用0x40，保留眩晕星环0x20，0x8B长度不变。
+        public const byte Revision = 235;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

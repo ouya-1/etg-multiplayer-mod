@@ -76,6 +76,7 @@ namespace UnityEngine
         public static Vector2 operator /(Vector2 value, float divisor) { return new Vector2(value.x / divisor, value.y / divisor); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
         public static Vector2 Min(Vector2 left, Vector2 right) { return new Vector2(Math.Min(left.x, right.x), Math.Min(left.y, right.y)); }
+        public static Vector2 Max(Vector2 left, Vector2 right) { return new Vector2(Math.Max(left.x, right.x), Math.Max(left.y, right.y)); }
     }
     public struct Vector3
     {
@@ -174,6 +175,7 @@ public class GameActor : Component
     public Vector2 CenterPosition { get { return sprite.WorldCenter; } }
     public Color CurrentOverrideColor { get { return sprite.renderer.material.GetColor("_OverrideColor"); } }
     public bool HasSourcedOverrideColor(string source) { return colors.ContainsKey(source); }
+    public GameActorEffect GetEffect(string identifier) { return null; }
     public void RegisterOverrideColor(Color tint, string source)
     {
         colors[source] = tint;
@@ -229,11 +231,25 @@ public sealed class HealthHaver
     public void FlashOnHit(DamageCategory category, PixelCollider collider) { }
 }
 public enum DamageCategory { Normal }
+public enum ColliderType { Ground }
 public sealed class PixelCollider
 {
+    public enum PixelColliderGeneration { Manual, Automatic }
+    public PixelColliderGeneration ColliderGenerationMode;
     public Vector2 UnitBottomLeft = new Vector2(0, 0), UnitTopRight = new Vector2(1, 1), UnitDimensions = new Vector2(1, 1);
 }
-public sealed class SpeculativeRigidbody { public PixelCollider HitboxPixelCollider = new PixelCollider(); }
+public sealed class SpeculativeRigidbody
+{
+    public PixelCollider HitboxPixelCollider = new PixelCollider();
+    public PixelCollider GetPixelCollider(ColliderType type) { return null; }
+}
+public sealed class Projectile { public GameActorFireEffect fireEffect; }
+public sealed class ProjectileModule { public List<Projectile> projectiles = new List<Projectile>(); }
+public sealed class Gun { public ProjectileModule DefaultModule = new ProjectileModule(); }
+public static class PickupObjectDatabase
+{
+    public static object GetById(int id) { throw new InvalidOperationException("Green-fire resource is outside the stun fixture"); }
+}
 public class GameActorEffect { public string effectIdentifier; public GameObject OverheadVFX; public bool PlaysVFXOnActor; }
 public sealed class GameActorFireEffect : GameActorEffect { public float flameNumPerSquareUnit = 1; public bool IsGreenFire; }
 public sealed class GoopDefinition { public GameActorEffect fireEffect, HealthModifierEffect, SpeedModifierEffect, CharmModifierEffect, CheeseModifierEffect; }
