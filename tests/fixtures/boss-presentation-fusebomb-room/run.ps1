@@ -11,6 +11,13 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
 if ($config.mode -ne 'native-elevator-direct-boss-room') { throw 'Native elevator transport required.' }
 if ($config.bossGuid -cne '39de9bd6a863451a97906d949c103538') { throw 'Exact Fusebomb GUID required.' }
+# #610 fuse1 原生窗（2026-11-10）证伪了 pin 入口：BossManager.SelectBossRoom() 无条件返回
+# PriorFloorSelectedBossRoom，把 FusebombRoom01 顶进**每一层**的 boss 节点，Forge 生成连失败 33 次，
+# 第 5 层 NativeFloorReady 恒假。而它本身是 MINI_BOSS 房（subCategoryBoss=1），本就不该进 boss 节点。
+# 走通需要「自然生成 + 按名找 MINI_BOSS 房 + 走过去」，现有模板三处都表达不了。补齐前拒绝启动。
+# 证据：docs/current/evidence-614-622/fusebomb-pin-refuted-20261110.md
+throw 'BLOCKED(#610): pin entry refuted by native window; natural-generation MINI_BOSS path not implemented.'
+# ↓ 以下启动装配在补齐 MINI_BOSS 自然入口之前不可达；保留原文以便那时直接改回来。
 $outFull = [IO.Path]::GetFullPath($Out)
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
 if (-not $outFull.StartsWith($buildRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $outFull -eq $buildRoot) {
