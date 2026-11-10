@@ -217,6 +217,7 @@ public class tk2dBaseSprite : MonoBehaviour
 public sealed class ProjectileData { public float damage, range, speed; }
 // decompiled/BulletScriptSettings.cs:4-29：原生用它把 prefab 排除在对象池之外。
 public sealed class BulletScriptSettings { public bool preventPooling; }
+public sealed class ArcProjectile : Projectile { }
 public class Projectile : MonoBehaviour
 {
     public bool SuppressHitEffects;
