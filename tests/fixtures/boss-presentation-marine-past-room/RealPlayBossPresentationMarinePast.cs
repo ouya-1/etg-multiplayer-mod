@@ -811,11 +811,16 @@ public sealed partial class RealPlayProbe
             float radius = fog.radius;
             if (MarineFogRadiusMin < 0f || radius < MarineFogRadiusMin) MarineFogRadiusMin = radius;
             if (radius > MarineFogRadiusMax) MarineFogRadiusMax = radius;
-            // 逐帧取值序列：只留 2 位小数的实值，相邻相同不重复记（最多 64 步）。
+            // 逐帧取值序列：相邻相同不重复记。**必须带时间戳**——m23 用只带值的 64 步序列比雾半径，
+            // 两端都在 64 步封顶，按 60fps 只覆盖开头几秒，读出的 max 差（10.31 vs 15.98）是采样截断、
+            // 不是雾不同。带 `t=` 才能做逐刻配对；上限放宽到 512 步，雾稳定后基本不再增长。
             string step = radius.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-            if (step != MarineFogLast && MarineFogSteps.Count < 64)
+            if (step != MarineFogLast && MarineFogSteps.Count < 512)
             {
-                MarineFogSteps.Add(step);
+                // 用 UTC 墙钟而不是 realtimeSinceStartup：两台实例的 realtimeSinceStartup 起点不同
+                // （m23 实测差 11.041 s），只有墙钟能直接跨端配对。
+                MarineFogSteps.Add(DateTime.UtcNow.ToString("HH:mm:ss.fff",
+                    System.Globalization.CultureInfo.InvariantCulture) + ":" + step);
                 MarineFogLast = step;
             }
         }
