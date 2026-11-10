@@ -1412,14 +1412,15 @@ namespace EtgMultiplayer
 
         // D-3：客户端重放。原生 `TriggerFallInteracted()`（`decompiled/HangingObjectController.cs:384-404`）
         // 是两条路的公共落点（销毁触发物 + `Fall()`），且天然被 `m_hasFallen` 守成幂等 ⇒ 重放端只调它一个。
-        private void CallHangingFall(HangingObjectController hanging)
+        private bool CallHangingFall(HangingObjectController hanging)
         {
-            if (hanging == null) return;
+            if (hanging == null) return false;
             if (hangingFallInteracted == null)
                 hangingFallInteracted = AccessTools.Method(typeof(HangingObjectController), "TriggerFallInteracted");
-            if (hangingFallInteracted == null) return;
+            if (hangingFallInteracted == null) return false;
             hangingFallInteracted.Invoke(hanging, null);
             hangingTriggerReplays++;
+            return true;
         }
 
         private static HangingObjectController FindHanging(int id, Vector2 position)
@@ -2584,23 +2585,8 @@ namespace EtgMultiplayer
             }
             if (status == EnvironmentTriggered && kind == EnvironmentTrap)
             {
-                // D-3（第 22 轮裁定）：`packet[26]` 是触发 payload（悬挂物的 `IEventTriggerable.Trigger(int)`
-                // 的 index；`BasicTrapController` 无 index 重载 => 保持无参 `Trigger()`，现状不变）。
-                byte triggerIndex = packet[EnvironmentFlipDirectionOffset];
-                BasicTrapController trap = FindTrap(id, position);
-                if (trap != null)
-                {
-                    replayingTrap = true;
-                    try { trap.Trigger(); }
-                    finally { replayingTrap = false; }
-                    pendingEnvironmentStates.Remove(id);
-                    return;
-                }
-                HangingObjectController hanging = FindHanging(id, position);
-                if (hanging == null) { DeferEnvironmentReplay(id, packet); return; }
-                CallHangingFall(hanging);
-                EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id + " hanging fall index=" + triggerIndex);
-                pendingEnvironmentStates.Remove(id);
+                if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
+                else pendingEnvironmentStates.Remove(id);
                 return;
             }
             if (status == EnvironmentAlive && kind == EnvironmentMajor)
@@ -2620,14 +2606,21 @@ namespace EtgMultiplayer
             if (kind == EnvironmentTrap)
             {
                 BasicTrapController trap = FindTrap(id, position);
-                if (trap == null) return false;
-                try
+                if (trap != null)
                 {
-                    replayingTrap = true;
-                    trap.Trigger();
-                    return true;
+                    try
+                    {
+                        replayingTrap = true;
+                        trap.Trigger();
+                        return true;
+                    }
+                    finally { replayingTrap = false; }
                 }
-                finally { replayingTrap = false; }
+                HangingObjectController hanging = FindHanging(id, position);
+                if (!CallHangingFall(hanging)) return false;
+                EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id
+                    + " hanging fall index=" + packet[EnvironmentFlipDirectionOffset]);
+                return true;
             }
             if (kind == EnvironmentColumn)
             {

@@ -33,6 +33,7 @@ class MajorBreakable : UnityEngine.Component
 }
 class BreakableObject : UnityEngine.Component { public void Break() { } }
 class BasicTrapController { public void Trigger() { } }
+class HangingObjectController { }
 class BreakableColumn { }
 class Harness
 {
@@ -41,6 +42,11 @@ class Harness
     bool replayingTrap, replayingEnvironment;
     UnityEngine.Component target;
     BasicTrapController FindTrap(int id, UnityEngine.Vector2 position) { return null; }
+    HangingObjectController FindHanging(int id, UnityEngine.Vector2 position) { return null; }
+    bool CallHangingFall(HangingObjectController hanging)
+    {
+        throw new NotSupportedException("Hanging replay is outside the minor/major completion fixture.");
+    }
     BreakableColumn FindColumn(int id, UnityEngine.Vector2 position)
     {
         throw new NotSupportedException("Column lookup is outside the minor/major completion fixture.");
