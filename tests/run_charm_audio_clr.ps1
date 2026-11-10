@@ -103,7 +103,8 @@ try {
     }
 } catch {
     if ($report.status -eq 'PREPARING') { $report.status = 'FAILED' }
-    $report.failure = $_.Exception.Message
+    $report.failure = $_.Exception.ToString()
+    [Console]::Error.WriteLine($report.failure)
     throw
 } finally {
     $targets = @($inputs) + @($buildRoots | ForEach-Object { Join-Path $_ 'EtgMultiplayerMod.dll' } | Where-Object { Test-Path -LiteralPath $_ })
