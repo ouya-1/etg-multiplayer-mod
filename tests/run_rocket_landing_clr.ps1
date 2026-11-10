@@ -24,7 +24,7 @@ foreach ($case in $cases) {
     & (Join-Path $PSScriptRoot $case.Runner) @prepare
     $prepared = Join-Path $directory 'PreparedSource.cs'
     $executable = Join-Path $directory 'BoundaryTests.exe'
-    $compiled = @(& $compiler -noconfig -nologo -utf8output -codepage:65001 -langversion:5 -r:System.Core.dll "-out:$executable" $prepared 2>&1)
+    $compiled = @(& $compiler -noconfig -nologo -utf8output -codepage:65001 -langversion:5 -r:System.dll -r:System.Core.dll "-out:$executable" $prepared 2>&1)
     $compileExit = $LASTEXITCODE
     $compiled | Set-Content -LiteralPath (Join-Path $directory 'compile.log') -Encoding utf8
     $testExit = $null
@@ -47,7 +47,7 @@ foreach ($case in $cases) {
         checks=$(if($summary -and $summary.Success){[int]$summary.Groups[1].Value}else{0})
         failures=$(if($summary -and $summary.Success){[int]$summary.Groups[2].Value}else{$null})
         nativeExecuted=$false; compiler=$compiler
-        compileArguments=@('-noconfig','-nologo','-utf8output','-codepage:65001','-langversion:5','-r:System.Core.dll',"-out:$executable",$prepared)
+        compileArguments=@('-noconfig','-nologo','-utf8output','-codepage:65001','-langversion:5','-r:System.dll','-r:System.Core.dll',"-out:$executable",$prepared)
         executable=$executable; output=$directory
     })
     $compiled | Write-Output
