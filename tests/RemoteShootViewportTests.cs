@@ -289,6 +289,18 @@ public sealed class SpectreTeleportBehavior : BasicAttackBehavior
     }
 }
 
+public sealed class SummonEnemyBehavior : BasicAttackBehavior
+{
+    public void PrepareSpawn() { }
+}
+
+public sealed class KeybulletFleeBehavior : BasicAttackBehavior
+{
+    public void Update() { }
+    public void Flee() { }
+    public void GetFleePoint() { }
+}
+
 public sealed class ShelletonRespawnController : BasicAttackBehavior
 {
     public AIActor aiActor;

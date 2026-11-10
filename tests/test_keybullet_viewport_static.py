@@ -40,9 +40,9 @@ class KeybulletViewportStaticTests(unittest.TestCase):
         self.assertIn("typeof(TeleportBehavior)", self.hooks)
         self.assertIn("typeof(SpectreTeleportBehavior)", self.hooks)
         self.assertIn(
-            'behavior == typeof(ShelletonRespawnController) ? "Reposition" : "DoTeleport"',
-            self.hooks,
+            'behavior == typeof(ShelletonRespawnController) ? "Reposition"', self.hooks
         )
+        self.assertIn(': "DoTeleport"),', self.hooks)
         self.assertIn(
             'AccessTools.Method(typeof(BraveUtility), "ViewportToWorldpoint")', self.hooks
         )
