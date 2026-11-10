@@ -738,6 +738,10 @@ namespace EtgMultiplayer
                     typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemRadialControlPrefix")));
                 installed++;
             }
+            foreach (Type slowType in new Type[] { typeof(RadialSlowItem), typeof(RadialSlowInterface),
+                typeof(InstantlyDamageAllProjectile) })
+                harmony.Patch(AccessTools.Method(slowType, "ProcessSlow"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NativeRadialSlowPostfix")));
             // Profile 5 (shield/immunity).  Unlike the profiles above this one is *additive*: the
             // owner's shield is its own native behaviour (an attached object, a pose lock and the
             // collision rule that destroys incoming projectiles on this process), and the missing part
@@ -2382,8 +2386,8 @@ namespace EtgMultiplayer
                     if (!actor.IsNormalEnemy) continue;
                     Vector2 at = actor.CenterPosition;
                     if (((at - origin).sqrMagnitude) > radius * radius) continue;
-                    StartCoroutine(HostRadialControl(actor, control.InTime, control.HoldTime, control.OutTime,
-                        control.MaxTimeModifier));
+                    StartCoroutine(ComposeRadialSlow(actor, HostRadialControl(actor, control.InTime,
+                        control.HoldTime, control.OutTime, control.MaxTimeModifier)));
                     affected++;
                 }
                 activeItemRadialControlAccepted++;
