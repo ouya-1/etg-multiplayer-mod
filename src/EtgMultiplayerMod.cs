@@ -70,7 +70,8 @@ namespace EtgMultiplayer
         // 0.235.0 = **未部署**：#432 绿火活动位迁至0x40，与眩晕0x20共存。
         // 0.236.0 = **未部署**：#434 冻结/奶酪晶体实际实例与脱落生命周期使用0xDE。
         // 0.237.0 = **未部署**：#425 活弹停止拖尾状态扩展0x30至52B记录，每包22条。
-        public const string PluginVersion = "0.237.0";
+        // 0.238.0 = **未部署**：#430 普通锻造锤六态与同impact环弹身份使用0xDD。
+        public const string PluginVersion = "0.238.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1943,6 +1944,7 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
             TickNetworkRooms(dt);
+            TickForgeHammers();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -6964,6 +6966,7 @@ namespace EtgMultiplayer
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
+            else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -7299,6 +7302,9 @@ namespace EtgMultiplayer
                     return EnemyFormWire.Valid(data, ProtocolRevision);
                 case StatusCrystalsWire.Message:
                     return StatusCrystalsWire.Validate(data, ProtocolRevision);
+                case ForgeHammerWire.Message:
+                    return data.Length >= ForgeHammerWire.Size && data[37] <= ForgeHammerWire.MaxImpactProjectiles
+                        && data.Length == ForgeHammerWire.Size + data[37] * 4;
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

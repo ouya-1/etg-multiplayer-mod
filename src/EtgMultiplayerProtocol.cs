@@ -624,7 +624,8 @@ namespace EtgMultiplayer
         // 235: #432 绿火独立活动位使用0x40，保留眩晕星环0x20，0x8B长度不变。
         // 236: #434 新增0xDE冻结/奶酪晶体实例与脱落生命周期，保留既有状态位和通道。
         // 237: #425 0x30记录48→52B，停止拖尾lifeTime/emit，每包最多22条，出生组同形状。
-        public const byte Revision = 237;
+        // 238: #430 0xDD普通锻造锤六态/表现与impact逐弹身份，保留0x30的52B记录。
+        public const byte Revision = 238;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
