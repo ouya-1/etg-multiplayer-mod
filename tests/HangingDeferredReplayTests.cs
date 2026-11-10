@@ -128,7 +128,7 @@ namespace EtgMultiplayer
         }
         private BreakableColumn FindColumn(int id, Vector2 position) { throw new NotSupportedException("Column lookup is outside this fixture."); }
         private bool ReplayColumnState(BreakableColumn column, byte status) { throw new NotSupportedException("Column replay is outside this fixture."); }
-        private void PrepareKickableBreak(Component minor, Vector2 position) { throw new NotSupportedException("Kickable break is outside this fixture."); }
+        private bool PrepareKickableBreak(Component minor, Vector2 position) { throw new NotSupportedException("Kickable break is outside this fixture."); }
         private static void Check(string name, bool condition)
         {
             checks++;

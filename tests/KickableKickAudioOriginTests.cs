@@ -56,7 +56,7 @@ public class MinorBreakable : Component { public bool IsBroken; }
 
 public class SpeculativeRigidbody { public Vector2 Velocity, UnitCenter; }
 
-public class Sprite { public int spriteId; }
+public class Sprite { public int spriteId, offScreenCachedID; public bool hasOffScreenCachedUpdate; }
 
 public class HealthHaver { public bool IsDead; }
 
