@@ -116,12 +116,60 @@ public partial class CollisionData
     public IntVector2 NewPixelsToMove;
     public bool IsInverse, Overlap;
 }
+public class tk2dSpriteCollectionData { }
+public class tk2dSpriteAnimationFrame
+{
+    public tk2dSpriteCollectionData spriteCollection;
+    public int spriteId;
+}
+public class tk2dSpriteAnimationClip
+{
+    public string name;
+    public tk2dSpriteAnimationFrame[] frames;
+}
+public class tk2dBaseSprite
+{
+    public tk2dSpriteCollectionData Collection;
+    public int spriteId, Writes;
+    public void SetSprite(tk2dSpriteCollectionData collection, int id)
+    {
+        Collection = collection;
+        spriteId = id;
+        Writes++;
+    }
+}
+public class tk2dSpriteAnimator
+{
+    private readonly tk2dBaseSprite sprite;
+    public tk2dSpriteAnimationClip CurrentClip;
+    public int CurrentFrame, PlayCalls;
+    public bool Playing;
+    public tk2dSpriteAnimator(tk2dBaseSprite value) { sprite = value; }
+    public tk2dSpriteAnimationClip GetClipByName(string name)
+    {
+        if (CurrentClip.name != name) throw new ArgumentException("Unknown fake clip", "name");
+        return CurrentClip;
+    }
+    public void Play(string name)
+    {
+        CurrentClip = GetClipByName(name);
+        CurrentFrame = 0;
+        Playing = true;
+        PlayCalls++;
+        sprite.SetSprite(CurrentClip.frames[0].spriteCollection, CurrentClip.frames[0].spriteId);
+    }
+}
 public class PressurePlate : Component
 {
     public Action<PressurePlate> OnPressurePlateDepressed;
     public bool PlayersCanTrigger = true, ArbitraryObjectsCanTrigger;
+    public bool CanUnpress = true;
+    public string depressAnimationName = string.Empty;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public tk2dSpriteAnimator spriteAnimator;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     private HashSet<GameObject> m_currentDepressors = new HashSet<GameObject>();
+    public PressurePlate() { spriteAnimator = new tk2dSpriteAnimator(sprite); }
     public void Occupy(PlayerController player) { m_currentDepressors.Add(player.gameObject); }
     public void Depress(PlayerController player)
     {
@@ -133,6 +181,8 @@ public class PressurePlate : Component
 }
 public class DungeonDoorController : Component
 {
+    public enum DungeonDoorMode { COMPLEX, BOSS_DOOR_ONLY_UNSEALS, SINGLE_DOOR, ONE_WAY_DOOR_ONLY_UNSEALS, FINAL_BOSS_DOOR }
+    public DungeonDoorMode Mode;
     public RoomHandler upstreamRoom, downstreamRoom;
     public bool IsSealed = true;
     public DungeonDoorController subsidiaryDoor;
