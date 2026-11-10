@@ -45,6 +45,11 @@ namespace EtgMultiplayer
         // 覆盖（EndIntro 里 Seal 先发 kind=3，紧接着 EndIntroPostfix 发 kind=2，客机只留后者），
         // 所以「客机没见到 kind 3」不能当作「主机没发」。这个掩码只在发布点累加。
         private int doorLordPublishKindMask;
+        // w4 的 5 秒点采样看不见 1 秒级的 clip。改成在发布点做全量普查：每发一帧就按位或一次
+        // flags，并单独记「eyeClip >= 0 的帧数」，这样一次窗口就能回答「主机有没有过 Eye Fire 状态」。
+        private int doorLordPublishFlagMask;
+        private long doorLordPublished;
+        private long doorLordPublishedEyeValid;
         private float doorLordTxLogAt;
         private int doorLordHostFloor;
         private bool doorLordHooksInstalled;
@@ -241,6 +246,9 @@ namespace EtgMultiplayer
             if (eye != null && eye.Playing) frame.flags |= DoorLordSceneWire.FlagEyePlaying;
             if (eye != null && eye.Paused) frame.flags |= DoorLordSceneWire.FlagEyePaused;
             doorLordPublishKindMask |= 1 << kind;
+            doorLordPublished++;
+            doorLordPublishFlagMask |= frame.flags;
+            if ((frame.flags & DoorLordSceneWire.FlagEyeValid) != 0) doorLordPublishedEyeValid++;
             BroadcastWorldPacket(DoorLordSceneWire.Build(ProtocolRevision, frame));
         }
 
@@ -491,7 +499,11 @@ namespace EtgMultiplayer
                     break;
                 }
                 LogBoth("DOORLORD-TX seq=" + doorLordSequence + " scenes=" + doorLordScenes.Count
-                    + " publishKindMask=" + doorLordPublishKindMask + " eye=" + eyeState);
+                    + " publishKindMask=" + doorLordPublishKindMask
+                    + " published=" + doorLordPublished
+                    + " publishFlagMask=" + doorLordPublishFlagMask
+                    + " publishedEyeValid=" + doorLordPublishedEyeValid
+                    + " eye=" + eyeState);
             }
         }
 
@@ -502,6 +514,9 @@ namespace EtgMultiplayer
             doorLordScenes.Clear();
             doorLordSequence = 0;
             doorLordPublishKindMask = 0;
+            doorLordPublishFlagMask = 0;
+            doorLordPublished = 0;
+            doorLordPublishedEyeValid = 0;
             doorLordHostFloor = 0;
         }
 
