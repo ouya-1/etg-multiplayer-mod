@@ -472,12 +472,33 @@ public sealed partial class RealPlayProbe
     // 几何/包围盒/layer/排序/shader/emissive/贴图尺寸/位置），不另造一套读数。
     private const int MarineViewDescribed = 6;
     private int MarineViewsMax;
-    private string MarineViewDeath;
+    // #620：m20 实测 bodyRx=94、bodyBlocked=0、bodyEnds=4——帧全到、没被 End 表挡，
+    // 4 个 body 视图建出来后又被 4 个 End 正常 Dispose。所以「verdict 时刻查表」必然为空，
+    // 那是量具取样太晚。这里改成每帧记录 body/ 视图的峰值条数与首次建成时刻。
+    private int MarineBodyViewsPeak;
+    private string MarineBodyViewFirst;
 
     private int MarineViewCount()
     {
         System.Collections.IDictionary views = Field<System.Collections.IDictionary>("pastSceneViews");
         return views == null ? -1 : views.Count;
+    }
+
+    private int MarineBodyViewCount()
+    {
+        System.Collections.IDictionary views = Field<System.Collections.IDictionary>("pastSceneViews");
+        if (views == null) return -1;
+        int count = 0;
+        foreach (System.Collections.DictionaryEntry entry in views)
+        {
+            object visual = entry.Value;
+            if (visual == null) continue;
+            System.Reflection.FieldInfo source = visual.GetType().GetField("Source",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+            string name = source == null ? null : source.GetValue(visual) as string;
+            if (name != null && name.StartsWith("body/", StringComparison.Ordinal)) count++;
+        }
+        return count;
     }
 
     private string MarineViewDump(string prefix)
@@ -587,8 +608,13 @@ public sealed partial class RealPlayProbe
         {
             int views = MarineViewCount();
             if (views > MarineViewsMax) MarineViewsMax = views;
-            if (MarineBodyGone && MarineViewDeath == null)
-                MarineViewDeath = MarineViewDump("body/");
+            // #620：body/ 视图在身体被杀后会立刻被 End 帧 Dispose，verdict 时刻查表必为空。
+            // 每帧数一次峰值，并在第一次看到时记下当时的 Describe()。
+            int bodyViews = MarineBodyViewCount();
+            if (bodyViews > MarineBodyViewsPeak) MarineBodyViewsPeak = bodyViews;
+            if (MarineBodyViewFirst == null && bodyViews > 0)
+                MarineBodyViewFirst = Time.realtimeSinceStartup.ToString("0.00",
+                    System.Globalization.CultureInfo.InvariantCulture) + "@" + bodyViews + ":" + MarineViewDump("body/");
         }
     }
 
@@ -884,7 +910,8 @@ public sealed partial class RealPlayProbe
         {
             BossFixtureLogBoth("MARINE-VIEWS viewsMax=" + MarineViewsMax
                 + " viewCount=" + MarineViewCount()
-                + " deathBodyViews=" + (MarineViewDeath == null ? "-" : MarineViewDeath)
+                + " bodyViewsPeak=" + MarineBodyViewsPeak
+                + " bodyViewFirst=" + (MarineBodyViewFirst == null ? "-" : MarineBodyViewFirst)
                 + " bodyViewsNow=" + MarineViewDump("body/")
                 + " marineViewsNow=" + MarineViewDump("marine-"));
         }
