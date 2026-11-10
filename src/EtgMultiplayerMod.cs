@@ -67,7 +67,8 @@ namespace EtgMultiplayer
         // 0.232.0 = **未部署**：#513 默认增援红圈/appear实际相位与位置快照使用0xFD。
         // 0.233.0 = **未部署**：#423 Vitals flags新增坠落位，供立方体远端冲撞判定。
         // 0.234.0 = **未部署**：#456 敌人状态增加实际眩晕星环位。
-        public const string PluginVersion = "0.234.0";
+        // 0.235.0 = **未部署**：#432 绿火活动位迁至0x40，与眩晕0x20共存。
+        public const string PluginVersion = "0.235.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;

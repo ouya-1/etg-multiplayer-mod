@@ -181,6 +181,11 @@ public sealed partial class RealPlayProbe
             }
             // 形态采样是**独立**的一路：`transmog` 的源怪与变形结果都不在名单里，只要有一具要 `form`，
             // 客机这一侧就得对产品表里每一具都采样（采样函数自己按 guid 记账）。
+            // #432 R1 客机那一半：产品在客机建的绿火位与两股火苗计数。
+            bool greenWatch = false;
+            for (int i = 0; i < options.Count; i++)
+                if (EnemyRosterOptionFlag(options[i], "greenfire")
+                    || EnemyRosterOptionText(options[i], "greenfire") == "direct") greenWatch = true;
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
@@ -205,6 +210,7 @@ public sealed partial class RealPlayProbe
             yield return Wait("enemy roster host done", delegate
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
+                if (greenWatch) EnemyRosterGreenFireSample("-", -1);
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 if (stunWatch) EnemyRosterStunSampleProduct();
                 if (shootMode)
@@ -420,6 +426,16 @@ public sealed partial class RealPlayProbe
             int stunGunId = (int)EnemyRosterOptionFloat(options[i], "stungun", 0f, 0f, 10000f);
             if (stunGunId > 0) stunGunPickupId = stunGunId;
             bool stunShotDone = false;
+            // #432 R1：`greenfire=1` 走原生草叉协同——装备 336（带 TransformGunSynergyProcessor，
+            // SynergyToCheck=337 PITCHPERFECT）→ 把 337 加进玩家的 ActiveCustomSynergies →
+            // 处理器自己 `TransformToTargetGun(722)`，之后打的是 722 的绿火弹。
+            // `greenfire` 走协同变身（336→722）；`greenfire=direct` 直接装 722，用来分开
+            // 「绿火这一路通不通」与「协同变身这条入口通不通」两个问题。
+            // `greenfire`（裸 flag）走协同变身；`greenfire=direct` 直接装 722，用来分开
+            // 「绿火这一路通不通」与「协同变身这条入口通不通」两个问题。
+            bool greenDirect = EnemyRosterOptionText(options[i], "greenfire") == "direct";
+            bool greenFire = EnemyRosterOptionFlag(options[i], "greenfire") || greenDirect;
+            bool greenShotDone = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -500,6 +516,14 @@ public sealed partial class RealPlayProbe
                     EnemyRosterStunSample(actor, guids[i], i, "host");
                 // 主机内那具副本本身：它和客机进程的副本是两张不同的表，加 `replica` 前缀避免混读。
                 if (stunDuration > 0f || stunGunId > 0) EnemyRosterStunSampleReplica();
+                if (greenFire && !greenShotDone
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
+                {
+                    yield return EnemyRosterGreenFireShoot(actor, i, guids[i], greenDirect);
+                    greenShotDone = true;
+                }
+                if (greenFire) EnemyRosterGreenFireSample(guids[i], i);
+                if (greenFire) EnemyRosterGreenFireHost(actor, i);
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
                     EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
@@ -2942,6 +2966,162 @@ public sealed partial class RealPlayProbe
         try { cell = room.GetNearestAvailableCell(wanted, prefab.Clearance, CellTypes.FLOOR); }
         catch (Exception) { cell = null; }
         return cell.HasValue ? cell.Value.ToCenterVector2() : wanted;
+    }
+
+    // #432 R1：草叉 336 + 协同 337 → 原生 TransformGunSynergyProcessor 自己变成 722（绿火弹）。
+    // 协同是产品的公开数据（`PlayerStats.ActiveCustomSynergies`），变身由原生处理器在它自己的
+    // Update 里做；夹具不直接给 722，也不用 GunForme 手切。之后用原生 CombatTick 开火。
+    private IEnumerator EnemyRosterGreenFireShoot(AIActor actor, int index, string guid, bool direct)
+    {
+        if (actor == null || combatPlayer == null)
+        {
+            Log("ROSTER-GREENSHOT idx=" + index + " skipped=no-player");
+            yield break;
+        }
+        // 336（普通草叉）装上去只是为了让玩家「持有一件」，真正开火要的是 722。
+        // 原生协同要求两把都在手（`SynergyIsAvailable` 按 `PlayerHasPickup` 判 `MandatoryGunIDs`），
+        // 所以两把都装，让原生 `TransformGunSynergyProcessor` 自己决定要不要变身。
+        Gun pitchfork = null;
+        Gun synergy = null;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate == null) continue;
+            if (candidate.PickupObjectId == 336) pitchfork = candidate;
+            else if (candidate.PickupObjectId == 722) synergy = candidate;
+        }
+        if (direct)
+        {
+            // 直接装 722：绕开协同入口，只回答「722 的绿火弹能不能打出来、两端有没有绿火」。
+            if (synergy == null)
+            {
+                Log("ROSTER-GREENSHOT idx=" + index + " skipped=gun722-missing");
+                yield break;
+            }
+        }
+        else if (pitchfork == null)
+        {
+            Log("ROSTER-GREENSHOT idx=" + index + " skipped=gun336-missing");
+            yield break;
+        }
+        Gun held = combatPlayer.inventory.AddGunToInventory(direct ? synergy : pitchfork, true);
+        // 协同那条路要两把都在手，原生 `SynergyIsAvailable` 才认（`PlayerHasPickup` 逐把查）。
+        if (!direct && synergy != null) combatPlayer.inventory.AddGunToInventory(synergy, true);
+        int beforeGun = combatPlayer.CurrentGun == null ? -1 : combatPlayer.CurrentGun.PickupObjectId;
+        if (combatPlayer.stats != null
+            && !combatPlayer.stats.ActiveCustomSynergies.Contains(CustomSynergyType.PITCHPERFECT))
+            combatPlayer.stats.ActiveCustomSynergies.Add(CustomSynergyType.PITCHPERFECT);
+        Log("ROSTER-GREENSHOT-BEGIN idx=" + index + " guid=" + guid
+            + " gun336=" + (held == null ? -1 : held.PickupObjectId)
+            + " current=" + beforeGun
+            + " synergy=" + (combatPlayer.HasActiveBonusSynergy(CustomSynergyType.PITCHPERFECT) ? 1 : 0)
+            + " actorHp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " tc=" + EnemyRosterClock());
+        // 让原生自己重算协同（装备变了，`RebuildSynergies` 会按 `PlayerHasPickup` 重列）。
+        try
+        {
+            if (GameManager.Instance != null && GameManager.Instance.SynergyManager != null)
+                GameManager.Instance.SynergyManager.RebuildSynergies(combatPlayer, null);
+        }
+        catch (Exception error)
+        {
+            Log("ROSTER-GREENSHOT idx=" + index + " rebuild-failed=" + error.GetType().Name);
+        }
+        // 处理器在自己的 Update 里变身；等它变成 722 再开火。
+        float transformUntil = Time.realtimeSinceStartup + 5f;
+        while (Time.realtimeSinceStartup < transformUntil)
+        {
+            if (combatPlayer.CurrentGun != null && combatPlayer.CurrentGun.PickupObjectId == 722) break;
+            yield return null;
+        }
+        Log("ROSTER-GREENSHOT-TRANSFORM idx=" + index + " gun="
+            + (combatPlayer.CurrentGun == null ? -1 : combatPlayer.CurrentGun.PickupObjectId)
+            + " name=" + (combatPlayer.CurrentGun == null ? "-" : combatPlayer.CurrentGun.name)
+            + " tc=" + EnemyRosterClock());
+        // 没变过身就别开火：用普通草叉打死目标既拿不到绿火，也毁掉这一窗（上一轮 21 发打死）。
+        bool transformed = combatPlayer.CurrentGun != null && combatPlayer.CurrentGun.PickupObjectId == 722;
+        float until = Time.realtimeSinceStartup + (transformed ? 20f : 0f);
+        while (Time.realtimeSinceStartup < until)
+        {
+            CombatTick("roster-greenshot", actor.CenterPosition);
+            if (actor.healthHaver == null || actor.healthHaver.IsDead) break;
+            // 只要「这一具身上已经有绿火」就停火：继续打会打死它，R1 要的是绿火自己烧完。
+            // 判据用产品的位（客机侧才有值），所以这里改成看主机的原生 effect。
+            if (actor.GetEffect("green_fire") != null) break;
+            yield return null;
+        }
+        Log("ROSTER-GREENSHOT-END idx=" + index + " green=" + (EnemyRosterGreenFireActive() ? 1 : 0)
+            + " dead=" + (actor.healthHaver == null || actor.healthHaver.IsDead ? 1 : 0)
+            + " hp=" + (actor.healthHaver == null ? "-"
+                : actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture))
+            + " shots=" + combatShots + " tc=" + EnemyRosterClock());
+    }
+
+    // 主机侧：原生 `GetEffect("green_fire")` 本身在不在。用来回答「客机一直 green=True
+    // 是主机一直在发，还是主机早停了而客机没跟」。
+    private readonly Dictionary<int, string> greenHostLog = new Dictionary<int, string>();
+
+    private void EnemyRosterGreenFireHost(AIActor actor, int index)
+    {
+        if (actor == null) return;
+        GameActorEffect effect = actor.GetEffect("green_fire");
+        GameActorFireEffect fire = effect as GameActorFireEffect;
+        string state = effect == null ? "none" : ("present green=" + (fire != null && fire.IsGreenFire ? 1 : 0));
+        string seen;
+        if (greenHostLog.TryGetValue(index, out seen) && seen == state) return;
+        greenHostLog[index] = state;
+        Log("ROSTER-GREEN-HOST idx=" + index + " " + state
+            + " hp=" + actor.healthHaver.GetCurrentHealth().ToString("0.0", CultureInfo.InvariantCulture)
+            + " tc=" + EnemyRosterClock());
+    }
+
+    // 产品自己那一位：`StatusGreenFireBit` 由 `GetEffect("green_fire")` 得来，不是夹具猜的。
+    private bool EnemyRosterGreenFireActive()
+    {
+        IDictionary table = null;
+        try { table = Field<IDictionary>("enemyStatusVfxByEntity"); }
+        catch (Exception) { return false; }
+        if (table == null) return false;
+        foreach (DictionaryEntry entry in table)
+            if (CrystalText(entry.Value, "greenFire") == "True") return true;
+        return false;
+    }
+
+    private void EnemyRosterGreenFireSample(string guid, int index)
+    {
+        IDictionary table = null;
+        try { table = Field<IDictionary>("enemyStatusVfxByEntity"); }
+        catch (Exception) { return; }
+        if (table == null) return;
+        foreach (DictionaryEntry entry in table)
+        {
+            string red = CrystalText(entry.Value, "redFire");
+            string green = CrystalText(entry.Value, "greenFire");
+            string ge = CrystalText(entry.Value, "greenEmberCounter");
+            string gf = CrystalText(entry.Value, "greenFlameCounter");
+            string re = CrystalText(entry.Value, "emberCounter");
+            string rf = CrystalText(entry.Value, "flameCounter");
+            string key = "green:" + entry.Key;
+            string row = "red=" + red + " green=" + green
+                + " greenEmber=" + ge + " greenFlame=" + gf
+                + " redEmber=" + re + " redFlame=" + rf;
+            string seen;
+            if (greenFireLog.TryGetValue(key, out seen) && seen == row) continue;
+            greenFireLog[key] = row;
+            Log("ROSTER-GREEN who=" + role + " idx=" + index + " guid=" + guid + " id=" + entry.Key
+                + " " + row + " tc=" + EnemyRosterClock());
+        }
+    }
+
+    private readonly Dictionary<string, string> greenFireLog = new Dictionary<string, string>();
+    private static string CrystalText(object owner, string name)
+    {
+        if (owner == null) return "-";
+        FieldInfo field = owner.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (field == null) return "-";
+        object value = field.GetValue(owner);
+        return value == null ? "-" : value.ToString();
     }
 
     // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。

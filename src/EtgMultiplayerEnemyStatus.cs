@@ -43,6 +43,7 @@ namespace EtgMultiplayer
         // 被忽略（旧端收到 bit4 不会错读，安全方向）。
         private const byte StatusOtherTintBit = 0x10;
         private const byte StatusStunVfxBit = 0x20;
+        private const byte StatusGreenFireBit = 0x40;
 
         // 原生注册覆盖色用的来源名：就是 effectIdentifier（`GameActor.ApplyEffect`
         // 里按 "poison"/"fire"/"freeze"/"charm" 判抗性类型，见 `decompiled/GameActor.cs:546`）。
@@ -163,6 +164,7 @@ namespace EtgMultiplayer
             if (actor.behaviorSpeculator != null
                 && (tk2dSpriteAnimator)ExtantStunVfxField.GetValue(actor.behaviorSpeculator) != null)
                 flags |= StatusStunVfxBit;
+            if (actor.GetEffect("green_fire") is GameActorFireEffect) flags |= StatusGreenFireBit;
         }
 
         private void TickEnemyStatus(float dt)
@@ -502,9 +504,12 @@ namespace EtgMultiplayer
             public readonly List<string> identifiers = new List<string>();
             public readonly List<GameObject> objects = new List<GameObject>();
             public GameObject stunVfx;
+            public bool redFire, greenFire;
             // 燃烧中持续爆发的两个计数器（原生 `GameActorFireEffect.EffectTick` 的同一套速率）。
             public float emberCounter;
             public float flameCounter;
+            public float greenEmberCounter;
+            public float greenFlameCounter;
         }
 
         private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity =
@@ -521,6 +526,13 @@ namespace EtgMultiplayer
         {
             GameActorEffect cached;
             if (enemyStatusEffectCache.TryGetValue(identifier, out cached) && cached != null) return cached;
+            if (identifier == "green_fire")
+            {
+                Gun source = (Gun)PickupObjectDatabase.GetById(722);
+                GameActorFireEffect green = source.DefaultModule.projectiles[0].fireEffect;
+                enemyStatusEffectCache[identifier] = green;
+                return green;
+            }
             GameActorEffect found = null;
             GameActorEffect typed = null;
             try
@@ -543,7 +555,8 @@ namespace EtgMultiplayer
                         //    `GameActorFireEffect` 自己的速率参数上，所以按**效果类型**兜底：
                         //    标识叫什么由数据决定，不能假设它就叫 "fire"
                         //    （实测 `r1-20260918-024710-071`：客户端 `peak=0` 而主机 `host=37`）。
-                        if (typed == null && identifier == "fire" && candidate is GameActorFireEffect)
+                        if (typed == null && identifier == "fire" && candidate is GameActorFireEffect
+                            && !((GameActorFireEffect)candidate).IsGreenFire)
                             typed = candidate;
                     }
                 }
@@ -583,6 +596,8 @@ namespace EtgMultiplayer
                 entry.stunVfx = null;
                 enemyStatusVfxRemoved++;
             }
+            entry.redFire = (flags & EnemyDeathProfiles.StatusBurning) != 0;
+            entry.greenFire = (flags & StatusGreenFireBit) != 0;
             for (int b = 0; b < 4 && b < StatusIdentifiers.Length; b++)
             {
                 string identifier = StatusIdentifiers[b];
@@ -698,12 +713,10 @@ namespace EtgMultiplayer
                     ? 1f : 0f;
             }
             catch (Exception) { quality = 0f; }
-            GameActorEffect effect = null;
             foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
             {
                 EnemyStatusVfx entry = pair.Value;
-                if (entry == null || entry.identifiers.Count == 0) continue;
-                if (!entry.identifiers.Contains("fire")) continue;
+                if (entry == null || (!entry.redFire && !entry.greenFire)) continue;
                 AIActor actor = null;
                 try
                 {
@@ -713,48 +726,67 @@ namespace EtgMultiplayer
                 catch (Exception) { actor = null; }
                 if (actor == null || actor.specRigidbody == null
                     || actor.specRigidbody.HitboxPixelCollider == null) continue;
-                if (effect == null) effect = StatusEffectFor("fire");
-                GameActorFireEffect fire = effect as GameActorFireEffect;
                 Vector2 bottomLeft = actor.specRigidbody.HitboxPixelCollider.UnitBottomLeft;
                 Vector2 topRight = actor.specRigidbody.HitboxPixelCollider.UnitTopRight;
-                if (quality > 0f)
+                Vector2 dimensions = actor.specRigidbody.HitboxPixelCollider.UnitDimensions;
+                Vector2 half = dimensions / 2f;
+                Vector2 min = bottomLeft;
+                Vector2 max = topRight;
+                PixelCollider ground = actor.specRigidbody.GetPixelCollider(ColliderType.Ground);
+                if (ground != null && ground.ColliderGenerationMode == PixelCollider.PixelColliderGeneration.Manual)
                 {
-                    entry.emberCounter += 30f * dt;
-                    if (entry.emberCounter > 1f)
+                    min = Vector2.Min(min, ground.UnitBottomLeft);
+                    max = Vector2.Max(max, ground.UnitTopRight);
+                }
+                min += Vector2.Min(half * 0.15f, new Vector2(0.25f, 0.25f));
+                max -= Vector2.Min(half * 0.15f, new Vector2(0.25f, 0.25f));
+                max.y -= Mathf.Min(half.y * 0.1f, 0.1f);
+                for (int fireIndex = 0; fireIndex < 2; fireIndex++)
+                {
+                    bool green = fireIndex == 1;
+                    if (!(green ? entry.greenFire : entry.redFire)) continue;
+                    GameActorFireEffect fire = StatusEffectFor(green ? "green_fire" : "fire") as GameActorFireEffect;
+                    float embers = green ? entry.greenEmberCounter : entry.emberCounter;
+                    if (quality > 0f)
                     {
-                        int count = Mathf.FloorToInt(entry.emberCounter);
-                        entry.emberCounter -= count;
+                        embers += 30f * dt;
+                        if (embers > 1f)
+                        {
+                            int count = Mathf.FloorToInt(embers);
+                            embers -= count;
+                            try
+                            {
+                                GlobalSparksDoer.DoRandomParticleBurst(count, bottomLeft, topRight,
+                                    new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
+                                    GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
+                                enemyStatusBurningBursts++;
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+                    if (green) entry.greenEmberCounter = embers;
+                    else entry.emberCounter = embers;
+                    if (fire == null) continue;
+                    int perSecond = Mathf.RoundToInt((float)fire.flameNumPerSquareUnit * 0.5f
+                        * Mathf.Min(30f, Mathf.Min(dimensions.x * dimensions.y)));
+                    float flames = (green ? entry.greenFlameCounter : entry.flameCounter) + dt * perSecond;
+                    if (flames > 1f)
+                    {
+                        int count = Mathf.FloorToInt(flames);
+                        flames -= count;
                         try
                         {
-                            GlobalSparksDoer.DoRandomParticleBurst(count, bottomLeft, topRight,
-                                new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
-                                GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
+                            GlobalSparksDoer.DoRandomParticleBurst(count, min, max, Vector3.zero, 0f, 0f,
+                                null, null, null, fire.IsGreenFire
+                                    ? GlobalSparksDoer.SparksType.STRAIGHT_UP_GREEN_FIRE
+                                    : GlobalSparksDoer.SparksType.STRAIGHT_UP_FIRE);
                             enemyStatusBurningBursts++;
                         }
                         catch (Exception) { }
                     }
+                    if (green) entry.greenFlameCounter = flames;
+                    else entry.flameCounter = flames;
                 }
-                if (fire == null) continue;
-                Vector2 dimensions = actor.specRigidbody.HitboxPixelCollider.UnitDimensions;
-                Vector2 half = dimensions / 2f;
-                int perSecond = Mathf.RoundToInt((float)fire.flameNumPerSquareUnit * 0.5f
-                    * Mathf.Min(30f, Mathf.Min(dimensions.x * dimensions.y)));
-                entry.flameCounter += dt * (float)perSecond;
-                if (entry.flameCounter <= 1f) continue;
-                int flames = Mathf.FloorToInt(entry.flameCounter);
-                entry.flameCounter -= flames;
-                Vector2 min = bottomLeft + Vector2.Min(half * 0.15f, new Vector2(0.25f, 0.25f));
-                Vector2 max = topRight - Vector2.Min(half * 0.15f, new Vector2(0.25f, 0.25f));
-                max.y -= Mathf.Min(half.y * 0.1f, 0.1f);
-                try
-                {
-                    GlobalSparksDoer.DoRandomParticleBurst(flames, min, max, Vector3.zero, 0f, 0f,
-                        null, null, null, fire.IsGreenFire
-                            ? GlobalSparksDoer.SparksType.STRAIGHT_UP_GREEN_FIRE
-                            : GlobalSparksDoer.SparksType.STRAIGHT_UP_FIRE);
-                    enemyStatusBurningBursts++;
-                }
-                catch (Exception) { }
             }
         }
 
