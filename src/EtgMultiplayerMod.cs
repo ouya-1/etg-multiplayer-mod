@@ -71,7 +71,8 @@ namespace EtgMultiplayer
         // 0.236.0 = **未部署**：#434 冻结/奶酪晶体实际实例与脱落生命周期使用0xDE。
         // 0.237.0 = **未部署**：#425 活弹停止拖尾状态扩展0x30至52B记录，每包22条。
         // 0.238.0 = **未部署**：#430 普通锻造锤六态与同impact环弹身份使用0xDD。
-        public const string PluginVersion = "0.238.0";
+        // 0.239.0 = **未部署**：#452 远端抓手掌命中、owner确认及原生遣返使用0xE0。
+        public const string PluginVersion = "0.239.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1945,6 +1946,7 @@ namespace EtgMultiplayer
             ProfileMark("vitals");
             TickNetworkRooms(dt);
             TickForgeHammers();
+            TickGripMasterBanish();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -6967,6 +6969,12 @@ namespace EtgMultiplayer
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
             else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
+            else if (type == GripMasterBanishWire.Message)
+            {
+                GripMasterBanishEvent message;
+                if (IsClient && GripMasterBanishWire.TryRead(data, ProtocolRevision, out message))
+                    HandleGripMasterBanish(message, 0);
+            }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -7305,6 +7313,8 @@ namespace EtgMultiplayer
                 case ForgeHammerWire.Message:
                     return data.Length >= ForgeHammerWire.Size && data[37] <= ForgeHammerWire.MaxImpactProjectiles
                         && data.Length == ForgeHammerWire.Size + data[37] * 4;
+                case GripMasterBanishWire.Message:
+                    return data.Length == GripMasterBanishWire.Size;
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
