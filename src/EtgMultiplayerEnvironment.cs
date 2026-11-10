@@ -652,6 +652,9 @@ namespace EtgMultiplayer
             InstallKickableHooks(harmony);
             InstallCrestStateHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(CursePotController), "Update"),
+                prefix: new HarmonyMethod(hooks.GetMethod("CursePotUpdatePrefix")),
+                postfix: new HarmonyMethod(hooks.GetMethod("CursePotUpdatePostfix")));
             MethodInfo flipDirection = AccessTools.Method(typeof(FlippableCover), "Flip",
                 new Type[] { typeof(DungeonData.Direction) });
             if (flipDirection != null)
@@ -1095,6 +1098,8 @@ namespace EtgMultiplayer
         public static void MinorBreakPostfix(MinorBreakable __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && __instance != null && __instance.IsBroken)
+                plugin.DropCursePotState(__instance);
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
             plugin.PublishBreakable(__instance, EnvironmentMinor, true, 0f);
             plugin.CaptureKickableBreak(__instance);
@@ -1132,7 +1137,12 @@ namespace EtgMultiplayer
         private void HandleEnvironmentRequest(byte[] packet, Peer connection)
         {
             if (IsClient || !hosting || connection == null || connection.assignedSlot <= 0) return;
-            if (packet == null || packet.Length != EnvironmentPacketSize) return;
+            if (packet == null || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (packet[25] == EnvironmentCursePot)
+            {
+                HandleCursePotRequest(packet, connection);
+                return;
+            }
             bool fireplace = packet[25] == FireplaceWire.EnvironmentKind;
             bool kickable = packet[25] == KickableWire.EnvironmentKind;
             FireplaceEvent fireplaceValue;
@@ -1142,9 +1152,8 @@ namespace EtgMultiplayer
             if (kickable && (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out kickableValue)
                 || kickableValue.Slot != connection.assignedSlot)) return;
             byte status = packet[24];
-            if (packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision
-                || (status != EnvironmentDamaged && status != EnvironmentFlipRequest
-                    && status != EnvironmentTrapRequest)) return;
+            if (status != EnvironmentDamaged && status != EnvironmentFlipRequest
+                && status != EnvironmentTrapRequest) return;
             int id = BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
             float damage = BitConverter.ToSingle(packet, 28);
@@ -1228,6 +1237,7 @@ namespace EtgMultiplayer
         // Drops a departing connection's queued environment requests.
         private void DiscardHostEnvironmentQueue(Peer connection)
         {
+            cursePotReportLedgers.Remove(connection);
             for (int i = pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {
                 if (pendingHostEnvironmentRequests[i].connection != connection) continue;
@@ -2484,6 +2494,11 @@ namespace EtgMultiplayer
         private void HandleEnvironmentState(byte[] packet)
         {
             if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (packet[25] == EnvironmentCursePot)
+            {
+                HandleCursePotState(packet);
+                return;
+            }
             if (packet[25] == CrestDoorWire.EnvironmentKind)
             {
                 HandleCrestDoorState(packet);
@@ -3369,6 +3384,7 @@ namespace EtgMultiplayer
         private void TickEnvironment(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady()) return;
+            TickCursePotStates();
             TickPressureDoorTerminals(dt);
             TickFireplaces(dt);
             TickKickables(dt);
@@ -3501,6 +3517,8 @@ namespace EtgMultiplayer
         private void ClearEnvironmentState()
         {
             mirrorShatters.Clear();
+            cursePotStates.Clear();
+            cursePotReportLedgers.Clear();
             ClearDoorLockState();
             ClearPressureDoorTerminals();
             ClearFireplaces();
