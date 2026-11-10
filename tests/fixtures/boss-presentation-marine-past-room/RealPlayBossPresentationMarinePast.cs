@@ -33,6 +33,14 @@ public sealed partial class RealPlayProbe
     private string MarineLastError = "-";
     private AIActor MarineBoss;
     private AIActor MarineReplica;
+    // #620：`MarineReplica` 只存当前引用，本体被 `enemyStates` 移除后就永久丢失，
+    // verdict 时读到 `replicaFound=0`——那是取样时刻问题，不是「客机没收到过」。
+    // 这个持久标记回答的是「本次窗口里客机到底有没有过 boss 本体」。
+    private bool MarineReplicaEverSeen;
+    // #620：客机 boss 副本的贴片轨迹（见 `MarineSampleClip`）。boss 副本不走 animator，
+    // 所以 `CurrentClip` 恒 null；改记 spriteId 变化次数，用来判定副本有没有在动。
+    private int MarineReplicaSpriteId = -1;
+    private int MarineReplicaSpriteChanges;
 
     // N1 body / N4 death：这具 boss 的死亡走 `BossFinalMarineDeathController`，
     // 与 Pilot 一样可能没有 `die` 剪辑，所以「活着/不活着」单独记，不依赖剪辑名。
@@ -304,11 +312,12 @@ public sealed partial class RealPlayProbe
             // 早已 `replica boss gone`）。所以找不到当前副本时，用共享夹具自己的持久判据：
             // `BossFixtureObserveClientFight` 见过副本又看着它消失时会置
             // `BossFixtureRoomClearedState`（tests/RealPlayBossPresentationFixture.cs:1941）。
-            if (MarineReplica != null && MarineReplica.gameObject != null) return;
+            if (MarineReplica != null && MarineReplica.gameObject != null) { MarineReplicaEverSeen = true; return; }
             AIActor found = BossFixtureFindReplicaBoss();
             if (found != null)
             {
                 MarineReplica = found;
+                MarineReplicaEverSeen = true;
                 return;
             }
             if (BossFixtureRoomClearedState) MarineBodyGone = true;
@@ -347,7 +356,25 @@ public sealed partial class RealPlayProbe
         }
         if (actor.spriteAnimator == null) return;
         tk2dSpriteAnimationClip clip = actor.spriteAnimator.CurrentClip;
-        if (clip == null) return;
+        if (clip == null)
+        {
+            // #620：客机 boss 副本**刻意**不走本地 animator——`EtgMultiplayerMod.cs:4622-4629`
+            // 里 `bossPresentation` 那条分支直接把主机下发的 `frame.spriteId` 用
+            // `spr.SetSprite` 贴上去。所以副本的 `CurrentClip` 恒为 null，
+            // 拿它当判据永远读不到死亡剪辑（m13 实测客机 `clips=[]` 就是这个原因）。
+            // 改读贴片 id 的变化轨迹：`MarineDeathClipFrames` 只统计动画帧，
+            // 这里改记「sprite 变了几次」，作为「客机 boss 有没有在动」的可判定量。
+            if (role != "A" && actor.sprite != null)
+            {
+                int id = actor.sprite.spriteId;
+                if (MarineReplicaSpriteId != id)
+                {
+                    if (MarineReplicaSpriteId >= 0) MarineReplicaSpriteChanges++;
+                    MarineReplicaSpriteId = id;
+                }
+            }
+            return;
+        }
         MarineClips.Add(clip.name);
         // 死亡剪辑名逐 boss 不同（Gunon 是 `die`、Convict 是 `die`，也有 `death`），
         // 所以整词匹配两种写法，不用 `Contains("die")` 免得误命中 `idle`。
@@ -717,6 +744,8 @@ public sealed partial class RealPlayProbe
             // 这里把「客机 replica 找到没有」和「enemyStates 里有几具 boss」一起打出来，
             // 才能区分「产品没同步这具 boss」与「同步了但量具没采到」。
             + " replicaFound=" + (MarineReplica != null && MarineReplica.gameObject != null ? 1 : 0)
+            + " replicaEver=" + (MarineReplicaEverSeen ? 1 : 0)
+            + " replicaSpriteChanges=" + MarineReplicaSpriteChanges
             + " replicaActors=" + MarineReplicaActors());
         MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
             + " actorsMax=" + MarineActorsAliveMax

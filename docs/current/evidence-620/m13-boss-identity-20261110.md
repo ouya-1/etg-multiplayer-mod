@@ -24,24 +24,48 @@ BOSS-SEND-SET n=10 id=0:bar=MainBar/dead=0/guid=dc3cd41623d447aeba77c77c99598426
 08:20:50 n=59 → 08:20:58 n=10（含 id=0）→ 08:23:2x 增至 14 → 08:24:38 n=8（无 id=0）
 ```
 
-## 二、真正的缺陷：客机 boss 副本的动画器从未有当前剪辑
+## 二、`clip=null` / `animOn=0` 是**设计行为**，不是缺陷
 
-同一时刻两端的 `BOSS-ANIM id=0` 对照：
+同一时刻两端 `BOSS-ANIM id=0` 对照：
 
 | | 主机 | 客机 |
 |---|---|---|
-| `clip` | `idle` / `blank` / `idle` | **`null`（全程）** |
-| `animOn` | 1 / 0 / 0 | **0（全程）** |
-| `frameIdx` | 0 / 0 / 1 | **−1（全程）** |
+| `clip` | `idle` / `blank` / `idle` | `null`（全程） |
+| `animOn` | 1 / 0 / 0 | 0（全程） |
+| `frameIdx` | 0 / 0 / 1 | −1（全程） |
 | `sprite` | 42 / 60 / 16（在变） | 60（不变） |
 | `stClip` | 0 | 10 → 0 → 7 → 8 → 3 → 4 → 2（**在变**） |
 
-`stClip` 是主机下发到 `EnemyState.clipIndex` 的值，它在变——**通道在往下发**。
-但客机副本的 `tk2dSpriteAnimator.CurrentClip` 恒为 `null`、`enabled` 恒为 0，
-`CurrentFrame` 恒为 −1。
+> **本页初稿把「客机 boss 副本无动画」写成了产品缺陷，那是错的。**
+> `src/EtgMultiplayerMod.cs:4622-4629` 明写 boss 副本**刻意**不走本地 animator：
+>
+> ```
+> // Boss replicas therefore use the authoritative clip/frame directly
+> bool bossPresentation = st.actor.healthHaver != null && st.actor.healthHaver.HasHealthBar;
+> if (!bossPresentation && liveAnim != null && ...)   // ← boss 被排除在这条之外
+> ```
+>
+> boss 副本走的是 `spr.SetSprite(collection, frame.spriteId)`（`:4653`），
+> **直接贴图，不经 animator**。所以 `clip=null`、`animOn=0`、`frameIdx=-1` 是预期读数，
+> 与主机那一列不可比——主机跑的是自己的 animator。
 
-客机侧计数器：`replicas=anim22:reinit103:animOn21:resync6048`。
-`resync=6048` 说明应用路径跑了很多次，但每次都走不到设置剪辑那一步。
+所以上一轮得出的「这就是客机 boss 无动画的根因」**不成立**，已撤回。
+
+## 三、那么 `sprite=60` 全程不变说明什么
+
+`stClip` 在变、但客机的 `sprite` 恒为 60，这两种读法可以并存：
+`spriteId` 是 `tk2dBaseSprite` 上的当前贴片 id，而 `stClip` 是 `EnemyState.clipIndex`
+（主机下发的剪辑索引）。`stClip` 变、`sprite` 不变，意味着**剪辑索引到了、贴片没跟着换**。
+
+可能的两条：
+1. `ApplyEnemyBodyFrame` 的某个 `invalid = true` 把它挡住了；
+2. `st.frameIndex == 255`（主机此刻没有当前 clip 的哨兵）让它 `return`。
+
+产品对这两条有现成判据：`invalid` 会打
+`Enemy body frame invalid: enemyId=… clip=… frame=… (total=…)`（`:4660-4671`），
+`frameIndex == 255` 则直接 `return` 不打日志。
+
+**本轮没有保留 m13 的客机日志，所以无法判定是哪一条。** 这是本页的证据缺口。
 
 ## 三、应用路径与它的失效条件
 
@@ -66,19 +90,32 @@ if (clip == null || clip.frames == null || clip.frames.Length == 0)
 
 ## 四、这对 #620 第 3 项意味着什么
 
-`deathFrames=0` 的成因现在有了具体位置：
+`deathFrames=0` 现在的解释只剩一层：
 
-1. 窗口末尾本体已从 `enemyStates` 移除 → 我的 `replicaActors` 快照读不到它
-   （这是我新加量具的**取样时刻**问题，不是产品缺陷）；
-2. 更需要紧的是：**本体在场的那段时间里，客机副本的动画器也是 `clip=null`/`animOn=0`**。
-   没有当前剪辑，就没有「死亡剪辑」可数，`deathFrames` 自然是 0。
+- 窗口末尾本体已从 `enemyStates` 移除 → 我的 `replicaActors` 快照读不到它
+  （这是我新加量具的**取样时刻**问题，不是产品缺陷）；
+- 本体在场的那段时间里，夹具的 `MarineFindBoss()` 仍没认出来（`replicaFound=0`），
+  所以 `MarineSampleClip` 从没采到它的剪辑。
 
-第 3 项**仍不勾**，且这一条是产品缺陷（客机 boss 副本无动画），不是观测面。
+**`deathFrames=0` 依然是夹具侧问题**，不是产品缺陷。第 3 项**仍不勾**，
+但缺证的性质回到「客机的 boss 表现没有被观测到」，而不是「产品坏了」。
+
+要补这个洞，下一轮需要：
+1. 在 `MarineSampleClip` 里改成按 `enemyStates` 的 id 找（不再依赖 `BossFixtureFindReplicaBoss`
+   的 guid 过滤），这样本体在场时能采到；
+2. 保留客机日志，读 `Enemy body frame invalid:` 与 `st.frameIndex==255` 各自的占比，
+   才能判定 `sprite` 不换的原因。
 
 ## 五、边界与清理
 
 - 真实双端原生窗，私有候选 DLL，未替换正式插件、未部署、未发行。
 - 单机双进程，不是异地四人。
 - 窗口产物已删除；**本页是唯一留存，没有转录文件**，所有数字不可独立复核。
-- 「应用链被哪条 `invalid` 拦住」**未归因**，下一轮需要给那四个 `invalid = true` 各加分项计数，
-  否则只能继续看 `resync` 总量。
+- 本页有两次自纠：先误判「本体从未进 `enemyStates`」（实为窗口末尾快照），
+  再误判「boss 副本无动画是缺陷」（实为产品刻意设计）。两处都在正文保留。
+
+> **后续（m14）**：本页留下的未定项已被 m14 回答。
+> `replicaEver=1` 证明客机收到过本体；`replicaSpriteChanges=1236` 证明副本在播；
+> `Enemy body frame invalid:` 0 次证明贴图应用没失败。
+> `clip=null`/`animOn=0` 的成因已确认为「boss 副本刻意不走 animator」的产品设计。
+> 见 `m14-window-20261110.md`。
