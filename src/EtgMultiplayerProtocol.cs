@@ -620,7 +620,8 @@ namespace EtgMultiplayer
         // 231: #332 合入155主线的玩家表现通道；LichCosmic由0xF8移到0xFC，避免与钻头候选重号。
         // 232: #513 默认增援红圈/appear实际相位与位置快照改用0xFD，保留玩家着火0xD7。
         // 233: #423 Vitals flags新增0x02坠落位，立方体冲撞沿现有远端目标判定。
-        public const byte Revision = 233;
+        // 234: #456 现有0x8B状态增加0x20实际眩晕星环位，记录长度不变。
+        public const byte Revision = 234;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

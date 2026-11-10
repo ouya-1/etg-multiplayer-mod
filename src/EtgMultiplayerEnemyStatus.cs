@@ -42,6 +42,7 @@ namespace EtgMultiplayer
         // 按 key 覆盖 ⇒ 视觉与权威端一致；读侧循环按 `StatusIdentifiers.Length` 遍历，未知位天然
         // 被忽略（旧端收到 bit4 不会错读，安全方向）。
         private const byte StatusOtherTintBit = 0x10;
+        private const byte StatusStunVfxBit = 0x20;
 
         // 原生注册覆盖色用的来源名：就是 effectIdentifier（`GameActor.ApplyEffect`
         // 里按 "poison"/"fire"/"freeze"/"charm" 判抗性类型，见 `decompiled/GameActor.cs:546`）。
@@ -55,6 +56,8 @@ namespace EtgMultiplayer
         // 真正带异种染色的敌人身上。
         private static readonly FieldInfo OverrideColorSourcesField =
             AccessTools.Field(typeof(GameActor), "m_overrideColorSources");
+        private static readonly FieldInfo ExtantStunVfxField =
+            AccessTools.Field(typeof(BehaviorSpeculator), "m_extantStunVFX");
 
         private sealed class EnemyStatusSample
         {
@@ -157,6 +160,9 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { }
+            if (actor.behaviorSpeculator != null
+                && (tk2dSpriteAnimator)ExtantStunVfxField.GetValue(actor.behaviorSpeculator) != null)
+                flags |= StatusStunVfxBit;
         }
 
         private void TickEnemyStatus(float dt)
@@ -175,6 +181,14 @@ namespace EtgMultiplayer
                 // 燃烧中持续冒的火星/火苗（原生 `EffectTick` 的可见那一半，见 `TickBurningSparks`）。
                 TickBurningSparks(dt);
                 TickEnemyFlash(dt);
+                foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
+                {
+                    GameObject stunVfx = pair.Value.stunVfx;
+                    EnemyState state;
+                    if (stunVfx != null && enemyStates.TryGetValue(pair.Key, out state) && state.actor != null)
+                        stunVfx.transform.position = state.actor.sprite.WorldTopCenter
+                            .ToVector3ZUp(stunVfx.transform.position.z);
+                }
                 return;
             }
             TickEnemyFlash(dt);
@@ -487,6 +501,7 @@ namespace EtgMultiplayer
         {
             public readonly List<string> identifiers = new List<string>();
             public readonly List<GameObject> objects = new List<GameObject>();
+            public GameObject stunVfx;
             // 燃烧中持续爆发的两个计数器（原生 `GameActorFireEffect.EffectTick` 的同一套速率）。
             public float emberCounter;
             public float flameCounter;
@@ -554,6 +569,19 @@ namespace EtgMultiplayer
             {
                 entry = new EnemyStatusVfx();
                 enemyStatusVfxByEntity[id] = entry;
+            }
+            if ((flags & StatusStunVfxBit) != 0 && entry.stunVfx == null)
+            {
+                entry.stunVfx = actor.PlayEffectOnActor(ResourceCache.Acquire("Global VFX/VFX_Stun") as GameObject,
+                    (actor.sprite.WorldTopCenter - actor.CenterPosition).WithX(0f),
+                    attached: true, alreadyMiddleCenter: true);
+                enemyStatusVfxSpawned++;
+            }
+            else if ((flags & StatusStunVfxBit) == 0 && entry.stunVfx != null)
+            {
+                SpawnManager.Despawn(entry.stunVfx);
+                entry.stunVfx = null;
+                enemyStatusVfxRemoved++;
             }
             for (int b = 0; b < 4 && b < StatusIdentifiers.Length; b++)
             {
@@ -743,6 +771,11 @@ namespace EtgMultiplayer
                 try { UnityEngine.Object.Destroy(existing); enemyStatusVfxRemoved++; }
                 catch (Exception) { }
             }
+            if (entry.stunVfx != null)
+            {
+                SpawnManager.Despawn(entry.stunVfx);
+                enemyStatusVfxRemoved++;
+            }
             enemyStatusVfxByEntity.Remove(id);
         }
 
@@ -900,6 +933,8 @@ namespace EtgMultiplayer
 
         private void InstallEnemyStatusHooks(HarmonyLib.Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Stun", new[] { typeof(float), typeof(bool) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyStunPrefix"));
             // P4-3（D26）：4P 的两个倍率（血量 ×1.5、Boss DPS 上限 ×2.0）。
             MethodInfo healthModifier = AccessTools.PropertyGetter(typeof(AIActor), "BaseLevelHealthModifier");
             if (healthModifier != null)
@@ -919,6 +954,13 @@ namespace EtgMultiplayer
             }
             harmony.Patch(flash, prefix: new HarmonyLib.HarmonyMethod(
                 typeof(EtgMultiplayerPlugin).GetMethod("EnemyFlashPrefix")));
+        }
+
+        public static bool EnemyStunPrefix(BehaviorSpeculator __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || plugin.EnemyIdForActor(__instance.aiActor) < 0;
         }
 
         // prefix 只记录"这一具开始闪了"，不改变原方法的任何行为。

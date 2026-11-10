@@ -1,0 +1,124 @@
+param(
+    [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [string]$BaselineRevision = '',
+    [ValidateSet('', 'omit-removal-ring-drop', 'timer-instead-of-object', 'omit-client-stun-prefix')][string]$Mutation = '',
+    [switch]$ExpectRegression
+)
+
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+$project = Split-Path -Parent $PSScriptRoot
+$temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if (-not $output.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
+if (Test-Path -LiteralPath $output) { throw 'Fresh output required' }
+$ancestor = $output
+while ($ancestor) {
+    if ((Test-Path -LiteralPath $ancestor) -and
+        ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Reparse ancestor: $ancestor"
+    }
+    $parent = [IO.Path]::GetDirectoryName($ancestor)
+    if ($parent -eq $ancestor) { break }
+    $ancestor = $parent
+}
+$null = New-Item -ItemType Directory -Path $output
+$status = Join-Path $output 'EnemyStatusProduct.cs'
+$protocol = Join-Path $output 'ProtocolProduct.cs'
+$reliable = Join-Path $output 'ReliableStreamProduct.cs'
+$extracted = Join-Path $output 'EnemyStatusIntegration.cs'
+$executable = Join-Path $output 'EnemyStunVfxTests.exe'
+$compileExit = -1
+$testExit = -1
+$testOutput = @()
+try {
+    $sources = @{}
+    foreach ($file in @('EtgMultiplayerEnemyStatus.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerMod.cs')) {
+        $sources[$file] = if ($BaselineRevision) {
+            $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
+            $text -join "`n"
+        } else { [IO.File]::ReadAllText((Join-Path $project ('src\' + $file))) }
+    }
+    $source = $sources['EtgMultiplayerMod.cs']
+    if ($Mutation) {
+        if ($BaselineRevision) { throw 'Mutation requires current candidate source' }
+        $target = if ($Mutation -eq 'omit-removal-ring-drop') { 'EtgMultiplayerMod.cs' } else { 'EtgMultiplayerEnemyStatus.cs' }
+        $pattern = switch ($Mutation) {
+            'omit-removal-ring-drop' { '(?m)^                DropEnemyStatusVfx\(id\);\r?\n' }
+            'timer-instead-of-object' { '\(tk2dSpriteAnimator\)ExtantStunVfxField.GetValue\(actor.behaviorSpeculator\) != null' }
+            'omit-client-stun-prefix' { '\|\| plugin.EnemyIdForActor\(__instance.aiActor\) < 0' }
+        }
+        $replacement = switch ($Mutation) {
+            'omit-removal-ring-drop' { '' }
+            'timer-instead-of-object' { 'actor.behaviorSpeculator.IsStunned' }
+            'omit-client-stun-prefix' { '|| true' }
+        }
+        if ([regex]::Matches($sources[$target], $pattern).Count -ne 1) { throw "Mutation target mismatch: $Mutation" }
+        $sources[$target] = [regex]::Replace($sources[$target], $pattern, $replacement)
+        $source = $sources['EtgMultiplayerMod.cs']
+    }
+    $lookup = [regex]::Matches($source, '(?ms)^        private int EnemyIdForActor\([^)]*\).*?^        \}')
+    $client = [regex]::Matches($source, '(?ms)^        private bool IsClient\s*\{.*?^        \}')
+    $admission = [regex]::Matches($source, '(?ms)^                case MsgEnemyStatus:\s*return .*?;')
+    $version = [regex]::Matches($source, '(?m)^        public const string PluginVersion = [^;]+;')
+    if ($lookup.Count -ne 1 -or $client.Count -ne 1 -or $admission.Count -ne 1 -or $version.Count -ne 1) {
+        throw 'Mod integration extraction mismatch'
+    }
+    $pieces = @('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {',
+        $lookup[0].Value, $client[0].Value, $version[0].Value,
+        'private const byte ProtocolRevision = WireProtocol.Revision;',
+        'private static bool AdmitStatusPacket(byte[] data) {',
+        'if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;',
+        'switch (data[4]) {', $admission[0].Value, 'default: return false; } }', '} }')
+    $terminalPieces = [Collections.Generic.List[string]]::new()
+    $terminalPieces.Add('namespace EtgMultiplayer { using System; using UnityEngine; public partial class EtgMultiplayerPlugin {')
+    foreach ($name in @('HandleEnemyRemove', 'EnemyGuidFromSpawnPacket', 'SilentRetireCompanionReplica')) {
+        $matches = [regex]::Matches($source, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
+        if ($matches.Count -ne 1) { throw "Terminal method extraction mismatch: $name" }
+        $terminalPieces.Add($matches[0].Value)
+    }
+    $terminalPieces.Add('} }')
+    $pieces += $terminalPieces
+    [IO.File]::WriteAllText($extracted, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($status, $sources['EtgMultiplayerEnemyStatus.cs'], [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($protocol, $sources['EtgMultiplayerProtocol.cs'], [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($reliable, $sources['EtgMultiplayerReliableStream.cs'], [Text.UTF8Encoding]::new($false))
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $fixture = Join-Path $PSScriptRoot 'EnemyStunVfxTests.cs'
+    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $extracted $fixture 2>&1)
+    $compileExit = $LASTEXITCODE
+    if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
+    $testOutput = @(& $executable 2>&1)
+    $testExit = $LASTEXITCODE
+    $testOutput | Write-Output
+} finally {
+    foreach ($path in @($executable, $status, $protocol, $reliable, $extracted)) {
+        $resolved = [IO.Path]::GetFullPath($path)
+        if (-not $resolved.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Cleanup escapes owned output' }
+        if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Force }
+    }
+    $summary = [regex]::Match(($testOutput -join "`n"), 'ENEMY_STUN_VFX_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
+    [ordered]@{
+        issue = 456
+        sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
+        sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
+        scope = 'FULL_STATUS_PROTOCOL_AND_RELIABLE_STREAM_WITH_MOD_REMOVAL_SILENT_RETIRE_LOOKUP_CLIENT_PROPERTY_AND_STATUS_ADMISSION_BRANCH'
+        modeledBoundaries = @('UNITY_OBJECTS_AND_SPRITES', 'GAMEACTOR_EFFECT_PLACEMENT', 'SPECULATOR_STUN', 'SPAWN_POOL', 'HARMONY_PREFIX_DISPATCH', 'TRANSPORT_SEND', 'DEATH_REPLAY_AND_CORPSE_GRACE_AND_OTHER_TERMINAL_EFFECTS')
+        native = $false
+        window = 'NOT_USED'
+        compileExit = $compileExit
+        testExit = $testExit
+        checks = $(if ($summary.Success) { [int]$summary.Groups[1].Value } else { 0 })
+        failures = $(if ($summary.Success) { [int]$summary.Groups[2].Value } else { $null })
+        failedCases = @($testOutput | Where-Object { $_ -like 'FAIL *' })
+        expectedRegression = [bool]$ExpectRegression
+        mutation = $Mutation
+        cleanup = 'REMOVED_TEST_EXECUTABLE_AND_PRODUCT_SOURCE_COPIES'
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8NoBOM
+}
+if (-not $summary.Success) { throw 'Missing static CLR result' }
+Write-Output ('ENEMY_STUN_VFX_RESULT ' + (Join-Path $output 'result.json'))
+if ($ExpectRegression) {
+    if ($testExit -eq 0 -or [int]$summary.Groups[2].Value -eq 0) { throw 'Expected baseline regression was not observed' }
+} elseif ($testExit -ne 0 -or [int]$summary.Groups[2].Value -ne 0) { throw 'Enemy stun VFX static CLR regression failed' }

@@ -66,7 +66,8 @@ namespace EtgMultiplayer
         // 0.231.0 = **未部署**：#332 与协议155主线整合，LichCosmic改用0xFC，保留钻头候选0xF8。
         // 0.232.0 = **未部署**：#513 默认增援红圈/appear实际相位与位置快照使用0xFD。
         // 0.233.0 = **未部署**：#423 Vitals flags新增坠落位，供立方体远端冲撞判定。
-        public const string PluginVersion = "0.233.0";
+        // 0.234.0 = **未部署**：#456 敌人状态增加实际眩晕星环位。
+        public const string PluginVersion = "0.234.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -4264,6 +4265,7 @@ namespace EtgMultiplayer
                 }
                 missingEnemyIds.Remove(id);
                 BuryEnemyId(id);
+                DropEnemyStatusVfx(id);
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);
                 DropBossActorVisual(id);
