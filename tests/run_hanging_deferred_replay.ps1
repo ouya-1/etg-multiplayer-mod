@@ -28,6 +28,7 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $selection = [ordered]@{
     'EtgMultiplayerEnvironment.cs' = @('EnvironmentPacketSize', 'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject', 'EnvironmentTableSpawn', 'EnvironmentChest', 'EnvironmentTrap', 'EnvironmentAlive', 'EnvironmentBroken', 'EnvironmentSpawned', 'EnvironmentOpened', 'EnvironmentTriggered', 'EnvironmentColumn', 'EnvironmentColumnCracked', 'EnvironmentFlipDirectionOffset', 'EnvironmentIndexCapacity', 'EnvironmentReplaysPerFrame', 'EnvironmentReplayMaxAttempts', 'EnvironmentReplayGiveUpLogCap', 'EnvironmentReplayRetrySeconds', 'EnvironmentReplayAttemptWindowSeconds', 'EnvironmentTerminalReplayRetrySeconds', 'EnvironmentSourceState', 'EnvironmentState', 'EnvironmentReplayAllowed', 'DeferEnvironmentReplay', 'EnvironmentReplayEpisodeExhausted', 'EnvironmentReplayEpisodeClear', 'ClearPendingEnvironmentReplay', 'DrainEnvironmentReplays', 'HandleEnvironmentState', 'TryReplayEnvironmentState', 'CallHangingFall', 'FindHanging', 'FindTrap')
     'EtgMultiplayerEnvironmentColumns.cs' = @('IsColumnTerminalStatus')
+    'EtgMultiplayerDragunBridge.cs' = @('EnvironmentDragunBridge')
 }
 $generated = [Collections.Generic.List[string]]::new()
 $sourceMembers = [Collections.Generic.List[object]]::new()
