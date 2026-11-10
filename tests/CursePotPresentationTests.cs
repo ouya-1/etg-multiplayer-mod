@@ -237,6 +237,7 @@ namespace EtgMultiplayer
         private static int KickableEnvironmentId(Component component) { return 0; }
         private static int TableId(FlippableCover cover) { return 0; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private void InstallMirrorShatterHooks(Harmony harmony) { }
         private void InstallFireplaceHooks(Harmony harmony) { }
         private void InstallKickableHooks(Harmony harmony) { }
         private void InstallCrestStateHooks(Harmony harmony) { }
