@@ -110,6 +110,9 @@ public sealed partial class RealPlayProbe
             testId = "boss-presentation-marine-past-room", issue = 620,
             bossGuid = MarineBossGuid, targetFloor = 0,
             routeKind = "past-scene", scene = "fs_soldier", expectedRoom = "fs_soldier",
+            // #620：这具 Past boss 有 1150 血，共享的 180 秒枪火预算在 m22 里停在 168/1150 就超时
+            // （`UNOBSERVED(stage-timeout:kill)`，不是产品问题）。给本票一个够用的击杀预算。
+            killBudgetSeconds = 420f,
             observationSeconds = MarineObservationBudgetSeconds()
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveMarinePresentation(room); },
