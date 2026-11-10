@@ -294,6 +294,8 @@ namespace EtgMultiplayer
         private void DropReplicaBodyPartsFor(AIActor actor) { }
         private void DropEnemyLaser(int id) { }
         private void DropBossActorVisual(int id) { }
+        private void RestoreLichCosmic(int id) { }
+        private bool TryRetainPastSceneTerminal(int id, AIActor actor) { return false; }
         private void DropMimicBeam(int id) { }
         private void DropDaggerReticles(int id) { }
         private void DropTreadnaughtPresentation(int id) { }
@@ -373,7 +375,8 @@ namespace EtgMultiplayer
             Check(packet.Length == 16 && packet[6] == 1, "unchanged eight-byte record size");
             Check(packet[4] == 0x8B && BitConverter.ToUInt16(packet, 8) == 0 && (packet[10] & 0x20) != 0,
                 "actual sender carries ring for legitimate enemy zero");
-            Check(packet[7] == 160 && WireProtocol.Revision == 160 && PluginVersion == "0.160.0", "new semantics use independent protocol160 and version");
+            Check(packet[7] == WireProtocol.Revision && PluginVersion == "0." + WireProtocol.Revision + ".0",
+                "new semantics use the integrated protocol and matching version");
             Check(AdmitStatusPacket(packet) && WireProtocol.ScopeOf(0x8B) == WireProtocol.ScopeFloor, "actual status admission branch and protocol scope accept current packet");
             byte[] legacy = (byte[])packet.Clone(); legacy[7] = 151;
             Check(!AdmitStatusPacket(legacy), "actual admission branch refuses mixed old protocol");

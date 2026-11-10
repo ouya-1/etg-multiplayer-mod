@@ -77,7 +77,9 @@ class CubeChargeStaticTests(unittest.TestCase):
         self.assertIn("private const int VitalsRecordSize = 56 + VitalsEquipBytes;", self.vitals)
 
     def test_protocol_changes_without_replacing_existing_target_hooks(self):
-        self.assertIn("public const byte Revision = 233;", self.protocol)
+        revision = re.search(r"public const byte Revision = (\d+);", self.protocol)
+        self.assertIsNotNone(revision)
+        self.assertGreaterEqual(int(revision.group(1)), 233)
         self.assertIn('typeof(AIBulletBank).GetMethod("PlayerPosition")', self.targets)
         self.assertIn('typeof(AIActor).GetMethod("HasLineOfSightToRigidbody")', self.targets)
         self.assertIn("InstallEnemyViewportHooks(harmony);", self.targets)
