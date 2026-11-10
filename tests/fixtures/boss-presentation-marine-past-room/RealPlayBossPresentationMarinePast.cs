@@ -78,6 +78,7 @@ public sealed partial class RealPlayProbe
     // #620：credits / 胜利页各只截一次，拍完置回 false。
     private bool MarineCreditsShot;
     private bool MarineSettlementShot;
+    private bool MarineBodyShot;
     private bool MarineTimeScaleRestored;
     private bool MarineVictorySettlement;
 
@@ -602,6 +603,12 @@ public sealed partial class RealPlayProbe
             MarineSettlementShot = false;
             MarineCaptureOnce("victory-page");
         }
+        // #620：与 `body/` 视图存在同帧的那一张。只在第一次看到视图时置位，写盘后立刻落下。
+        if (MarineBodyShot)
+        {
+            MarineBodyShot = false;
+            MarineCaptureOnce("body-view");
+        }
         // #620：客机侧通道视图的实时规模。`Describe()` 每帧对全部视图调用太重，
         // 所以只记计数；内容在死亡那一刻与 verdict 各抓一次。
         if (role != "A")
@@ -613,8 +620,13 @@ public sealed partial class RealPlayProbe
             int bodyViews = MarineBodyViewCount();
             if (bodyViews > MarineBodyViewsPeak) MarineBodyViewsPeak = bodyViews;
             if (MarineBodyViewFirst == null && bodyViews > 0)
+            {
                 MarineBodyViewFirst = Time.realtimeSinceStartup.ToString("0.00",
                     System.Globalization.CultureInfo.InvariantCulture) + "@" + bodyViews + ":" + MarineViewDump("body/");
+                // #620 第 3 项最后一块缺证是「客机画面上到底画出了什么」。此前所有量具只读数据结构，
+                // 这一刻是唯一能同时拿到「body/ 视图在表里」和「同一帧像素」的时机——End 帧之后视图就没了。
+                MarineBodyShot = true;
+            }
         }
     }
 
