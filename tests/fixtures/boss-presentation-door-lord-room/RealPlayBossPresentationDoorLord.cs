@@ -26,11 +26,17 @@ public sealed partial class RealPlayProbe
     private string DoorLordFirst = "-";
     private string DoorLordLast = "-";
     private int DoorLordKindMask;
+    private int DoorLordFlagsMask;
     private int DoorLordMaxFlags;
+    private int DoorLordAppliedSeen = -1;
+    private int DoorLordAppliedGaps;
+    private int DoorLordAppliedJump;
     private int DoorLordUnsealedSeen;
     private int DoorLordBlockerObjSeen;
     private int DoorLordEyeVisibleSeen;
     private int DoorLordDoorVisibleSeen;
+    private int DoorLordEyeValidSeen;
+    private int DoorLordEyeClipSeen = -1;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -107,9 +113,29 @@ public sealed partial class RealPlayProbe
             if (!(boxed is DoorLordSceneWire.Frame)) continue;
             DoorLordSceneWire.Frame frame = (DoorLordSceneWire.Frame)boxed;
             DoorLordKindMask |= 1 << frame.kind;
+            // w2 后修正（独立核验指出）：maxFlags 是数值取大，带 bit 2/4 但数值更小的帧
+            // （4/20/28）不会抬高它，所以它不能回答「这两位有没有出现过」。改成按位累积。
+            DoorLordFlagsMask |= frame.flags;
             if (frame.flags > DoorLordMaxFlags) DoorLordMaxFlags = frame.flags;
+            // 同一个问题还有第二面：scene.frame 会被后到的包覆盖，协程按帧采样会漏掉
+            // 同一 Unity 帧内应用的多条包。用 appliedSequence 的跳变检出漏采次数，
+            // 把「没采到」和「没发生」分开——否则 0 计数永远无法作证。
+            object appliedObj = DoorLordMember(scene, "appliedSequence");
+            if (appliedObj is uint)
+            {
+                uint applied = (uint)appliedObj;
+                if (DoorLordAppliedSeen >= 0 && applied > (uint)DoorLordAppliedSeen)
+                {
+                    int jump = (int)(applied - (uint)DoorLordAppliedSeen);
+                    if (jump > 1) DoorLordAppliedGaps++;
+                    if (jump > DoorLordAppliedJump) DoorLordAppliedJump = jump;
+                }
+                DoorLordAppliedSeen = (int)applied;
+            }
             if ((frame.flags & DoorLordSceneWire.FlagDoorVisible) != 0) DoorLordDoorVisibleSeen++;
             if ((frame.flags & DoorLordSceneWire.FlagEyeVisible) != 0) DoorLordEyeVisibleSeen++;
+            if ((frame.flags & DoorLordSceneWire.FlagEyeValid) != 0) DoorLordEyeValidSeen++;
+            if (DoorLordEyeClipSeen < 0 && frame.eyeClip >= 0) DoorLordEyeClipSeen = frame.eyeClip;
             if (DoorLordMember(scene, "blockerUnsealed") is bool && (bool)DoorLordMember(scene, "blockerUnsealed"))
                 DoorLordUnsealedSeen++;
             if (DoorLordMember(scene, "blockerInstance") != null) DoorLordBlockerObjSeen++;
@@ -143,9 +169,14 @@ public sealed partial class RealPlayProbe
             + " firstSeen=" + DoorLordFirst + " seqPeak=" + DoorLordSeqPeak
             + " scenesPeak=" + DoorLordScenesPeak + " seq=" + DoorLordSequence()
             + " scenes=" + DoorLordSceneCount() + " kindMask=" + DoorLordKindMask
+            + " flagsMask=" + DoorLordFlagsMask
             + " maxFlags=" + DoorLordMaxFlags
             + " doorVisible=" + DoorLordDoorVisibleSeen
             + " eyeVisible=" + DoorLordEyeVisibleSeen
+            + " eyeValid=" + DoorLordEyeValidSeen
+            + " eyeClipSeen=" + DoorLordEyeClipSeen
+            + " appliedGaps=" + DoorLordAppliedGaps
+            + " appliedJump=" + DoorLordAppliedJump
             + " unsealed=" + DoorLordUnsealedSeen
             + " blockerObj=" + DoorLordBlockerObjSeen
             + " last=" + DoorLordLast

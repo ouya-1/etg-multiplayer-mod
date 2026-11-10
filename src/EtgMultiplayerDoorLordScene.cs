@@ -41,6 +41,11 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, DoorLordScene> doorLordScenes =
             new Dictionary<int, DoorLordScene>();
         private uint doorLordSequence;
+        // #617：主机侧「到底发过哪几种 kind」。客机读的是 scene.frame，同帧内多条包会互相
+        // 覆盖（EndIntro 里 Seal 先发 kind=3，紧接着 EndIntroPostfix 发 kind=2，客机只留后者），
+        // 所以「客机没见到 kind 3」不能当作「主机没发」。这个掩码只在发布点累加。
+        private int doorLordPublishKindMask;
+        private float doorLordTxLogAt;
         private int doorLordHostFloor;
         private bool doorLordHooksInstalled;
 
@@ -235,6 +240,7 @@ namespace EtgMultiplayer
                 frame.flags |= DoorLordSceneWire.FlagEyeVisible;
             if (eye != null && eye.Playing) frame.flags |= DoorLordSceneWire.FlagEyePlaying;
             if (eye != null && eye.Paused) frame.flags |= DoorLordSceneWire.FlagEyePaused;
+            doorLordPublishKindMask |= 1 << kind;
             BroadcastWorldPacket(DoorLordSceneWire.Build(ProtocolRevision, frame));
         }
 
@@ -461,8 +467,15 @@ namespace EtgMultiplayer
                     PublishDoorLordScene(scene, DoorLordSceneWire.KindIntro);
                 }
             }
-            if (remove == null) return;
-            for (int index = 0; index < remove.Count; index++) doorLordScenes.Remove(remove[index]);
+            if (remove != null)
+                for (int index = 0; index < remove.Count; index++) doorLordScenes.Remove(remove[index]);
+            // #617：主机只打一行「发过哪些 kind」，用来区分「客机没收到」与「同帧被覆盖后没采到」。
+            if (Time.unscaledTime >= doorLordTxLogAt)
+            {
+                doorLordTxLogAt = Time.unscaledTime + 5f;
+                LogBoth("DOORLORD-TX seq=" + doorLordSequence + " scenes=" + doorLordScenes.Count
+                    + " publishKindMask=" + doorLordPublishKindMask);
+            }
         }
 
         private void ClearDoorLordScene()
@@ -471,6 +484,7 @@ namespace EtgMultiplayer
             for (int index = 0; index < scenes.Count; index++) RemoveDoorLordScene(scenes[index]);
             doorLordScenes.Clear();
             doorLordSequence = 0;
+            doorLordPublishKindMask = 0;
             doorLordHostFloor = 0;
         }
 
