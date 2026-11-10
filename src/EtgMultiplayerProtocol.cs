@@ -618,7 +618,8 @@ namespace EtgMultiplayer
         //   220 是这一批七分支的统一整合点：它们原本各自占用 210–216，互不兼容；合并后旧端
         //   在 0xF5–0xFB 未注册处与 Revision 门各自拒收，不静默混跑。
         // 231: #332 合入155主线的玩家表现通道；LichCosmic由0xF8移到0xFC，避免与钻头候选重号。
-        public const byte Revision = 231;
+        // 232: #513 默认增援红圈/appear实际相位与位置快照改用0xFD，保留玩家着火0xD7。
+        public const byte Revision = 232;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

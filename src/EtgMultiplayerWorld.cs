@@ -340,6 +340,7 @@ namespace EtgMultiplayer
                 || type == BossActorVisualWire.Message
                 || type == LichCosmicWire.Message
                 || type == EnemyVfxWire.Message
+                || type == ReinforcementVfxWire.Message
                 || type == EnemyChildAnimatorWire.Message
                 || type == DaggerReticleWire.Message
                 || type == TreadnaughtPresentationWire.Message

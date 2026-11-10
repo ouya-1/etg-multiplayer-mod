@@ -59,10 +59,9 @@ if ($Transport) {
     $protocolFixture = Join-Path $inputs.FullName 'AudioFixtureProtocol.cs'
     [IO.File]::WriteAllText($protocolFixture, "namespace EtgMultiplayer { internal static class AudioFixtureProtocol {`n" +
         $revision[0].ToFullString() + "`n} }`n", [Text.UTF8Encoding]::new($false))
-    @{ source=$protocolPath;sha256=(Get-FileHash -LiteralPath $protocolPath).Hash;
-        start=$revision[0].FullSpan.Start;length=$revision[0].FullSpan.Length;
-        output=$protocolFixture;outputSha256=(Get-FileHash -LiteralPath $protocolFixture).Hash } |
-        ConvertTo-Json | Set-Content -LiteralPath "$protocolFixture.identity.json" -Encoding utf8
+    @{ source=$protocolPath;start=$revision[0].FullSpan.Start;length=$revision[0].FullSpan.Length;
+        output=$protocolFixture } | ConvertTo-Json |
+        Set-Content -LiteralPath "$protocolFixture.source.json" -Encoding utf8
     $sources += $protocolFixture
     foreach ($name in @('EtgMultiplayerAuthoredAudioDelivery.cs', 'EtgMultiplayerAuthoredAudioTransport.cs', 'EtgMultiplayerAuthoredAudioPlayback.cs')) {
         if (Test-Path -LiteralPath (Join-Path $SourceDirectory $name)) {
@@ -129,12 +128,6 @@ if ($nativeCompileExit -eq 0) {
     $nativeExit = $LASTEXITCODE
     $nativeOutput | Set-Content -LiteralPath (Join-Path $out 'native-il.log') -Encoding utf8
 }
-$hashes = @(Get-ChildItem -LiteralPath $out -File -Recurse | ForEach-Object {
-    @{path=$_.FullName; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
-})
-$hashes += @{path=$compiler; sha256=(Get-FileHash -LiteralPath $compiler).Hash}
-if ($Transport) { $hashes += @{path=$systemReference; sha256=(Get-FileHash -LiteralPath $systemReference).Hash} }
-$hashes += @($nativeInputs | ForEach-Object { @{path=$_;sha256=(Get-FileHash -LiteralPath $_).Hash} })
 # #257 lane 257-a1: machine-readable residual counts. A missing run.log or a failed compile
 # leaves the counts null (NA); they must never be reported as 0.
 $residualChecks = $null; $residualFailures = $null; $residualSkipped = $null
@@ -166,7 +159,7 @@ if (Test-Path -LiteralPath $runLog) {
 }
 $green = ($compileExit -eq 0) -and ($testExit -eq 0) -and ($nativeCompileExit -eq 0) -and ($nativeExit -eq 0) -and ($residualFailures -eq 0) -and ($residualBlocked -eq 0) -and ($residualUncovered -eq 0)
 @{compileExit=$compileExit;testExit=$testExit;source=$SourceDirectory;
-    command=@($compiler)+$args;runCommand=@($exe)+$runArgs;hashes=$hashes;nativeUnityExecution=$false;
+    command=@($compiler)+$args;runCommand=@($exe)+$runArgs;nativeUnityExecution=$false;
     nativeCompileExit=$nativeCompileExit;nativeExit=$nativeExit;
     checks=$residualChecks;failures=$residualFailures;skipped=$residualSkipped;
     blocked=$residualBlocked;uncovered=$residualUncovered;only=$residualOnly;
