@@ -10,8 +10,15 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public static Vector2 one { get { return new Vector2(1f, 1f); } }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3 { x = value.x, y = value.y }; }
     }
     public struct Vector3 { public float x, y, z; }
+    public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
+    public class GameObject { }
+    public static class Object
+    {
+        public static GameObject Instantiate(GameObject prefab, Vector3 position, Quaternion rotation) { return new GameObject(); }
+    }
 }
 
 public class ExplosionData
@@ -34,6 +41,7 @@ public class VfxPoolModel
 public class SkyRocket
 {
     public bool IgnoreExplosionQueues;
+    public GameObject SpawnObject;
     public ExplosionData ExplosionData = new ExplosionData();
     public VfxPoolModel SpawnVfx = new VfxPoolModel();
 }

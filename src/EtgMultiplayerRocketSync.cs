@@ -461,6 +461,8 @@ namespace EtgMultiplayer
                 Exploder.Explode(frame.target, local, Vector2.zero, null, template.IgnoreExplosionQueues);
             }
             if (template.SpawnVfx != null) template.SpawnVfx.SpawnAtPosition(frame.target);
+            if (template.SpawnObject != null)
+                UnityEngine.Object.Instantiate(template.SpawnObject, (Vector3)frame.target, Quaternion.identity);
         }
 
         private void DestroyRocketVisual(int id)
