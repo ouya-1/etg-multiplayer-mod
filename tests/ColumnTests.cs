@@ -284,6 +284,7 @@ namespace EtgMultiplayer
         private bool replayingTrap;
         private long environmentColumnRegressions;
         // World-reset fields (ClearEnvironmentState).
+        private readonly HashSet<object> mirrorShatters=new HashSet<object>();
         private readonly List<int> tablePushScratch=new List<int>();
         private float tablePushReportTimer,hostTablePushTimer;
         private readonly Dictionary<int,uint> tableRevisions=new Dictionary<int,uint>();

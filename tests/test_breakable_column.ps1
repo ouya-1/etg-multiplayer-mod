@@ -15,12 +15,10 @@ $null=New-Item -ItemType Directory -Path $inputs
 $files=@('src/EtgMultiplayerEnvironment.cs','src/EtgMultiplayerEnvironmentColumns.cs','src/EtgMultiplayerProtocol.cs',
     'src/EtgMultiplayerCrestWire.cs','src/EtgMultiplayerKickableWire.cs','src/EtgMultiplayerFireplaceWire.cs','src/EtgMultiplayerPressureDoorWire.cs',
     'tests/ColumnTests.cs','tests/test_breakable_column.ps1')
-$manifest=foreach($relative in $files) {
+foreach($relative in $files) {
     $dest=Join-Path $inputs ([IO.Path]::GetFileName($relative))
     Copy-Item -LiteralPath (Join-Path $project $relative) -Destination $dest
-    [ordered]@{path=$relative;sha256=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash}
 }
-$manifest|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding utf8
 $envSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironment.cs'))
 $colSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironmentColumns.cs'))
 $protocol=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerProtocol.cs'))

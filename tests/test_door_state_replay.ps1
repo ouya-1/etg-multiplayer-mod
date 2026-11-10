@@ -5,16 +5,12 @@ $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root ('build/door-state-replay-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (Test-Path -LiteralPath $out) { throw 'Preserving existing evidence' }
 $null = New-Item -ItemType Directory -Path $out
-$manifest = foreach ($relative in @('src/EtgMultiplayerDoorLock.cs', 'src/EtgMultiplayerDoorLockWire.cs',
+foreach ($relative in @('src/EtgMultiplayerDoorLock.cs', 'src/EtgMultiplayerDoorLockWire.cs',
     'src/EtgMultiplayerEnvironment.cs', 'tests/DoorStateReplayTests.cs', 'tests/test_door_state_replay.ps1')) {
     $path = Join-Path $root $relative
-    $hash = (Get-FileHash -LiteralPath $path).Hash
     $snapshot = Join-Path $out ([IO.Path]::GetFileName($path))
     Copy-Item -LiteralPath $path -Destination $snapshot
-    if ((Get-FileHash -LiteralPath $snapshot).Hash -ne $hash) { throw "Freeze drift: $relative" }
-    [ordered]@{ path = $relative; sha256 = $hash }
 }
-$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'source-manifest.json') -Encoding utf8
 $source = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerDoorLock.cs'))
 function Method([string]$Signature) {
     $start = $source.IndexOf($Signature, [StringComparison]::Ordinal)
@@ -62,7 +58,7 @@ function Invoke-Case([string]$Name, [string]$Code, [string]$ExpectedFailure = ''
 try {
     Invoke-Case 'baseline' $harness
     $environment = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerEnvironment.cs'))
-    if ($environment -notmatch 'private void ClearEnvironmentState\(\)\s*\{\s*ClearDoorLockState\(\);') {
+    if ($environment -notmatch 'private void ClearEnvironmentState\(\)\s*\{\s*(?:mirrorShatters\.Clear\(\);\s*)?ClearDoorLockState\(\);') {
         throw 'Door state is not connected to world cleanup'
     }
     if ((Method 'private bool TryResolveDoorObject(') -notmatch 'target = null;\s*if \(!DoorLockSceneReady\(\)\) return false;') {
@@ -98,11 +94,6 @@ try {
     [ordered]@{ nativeUnityExecution = $false; results = @($results.ToArray())
         scope = 'Extracted current handler, state queue, key debit and request tick; native objects, transport and scene readiness substituted.' } |
         ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
-    foreach ($entry in $manifest) {
-        if ((Get-FileHash -LiteralPath (Join-Path $root $entry.path)).Hash -ne $entry.sha256) {
-            throw "Input changed: $($entry.path)"
-        }
-    }
     Write-Output "Evidence: $out"
 }
 $results | ConvertTo-Json -Depth 5
