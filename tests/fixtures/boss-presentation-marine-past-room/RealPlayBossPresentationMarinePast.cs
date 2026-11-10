@@ -354,6 +354,31 @@ public sealed partial class RealPlayProbe
         if (MarineIsDeathClip(clip.name)) MarineDeathClipFrames++;
     }
 
+    // #620：`BossFixtureReplicaBosses` 要求 `healthHaver.IsBoss`，而客机副本未必带着这个标记，
+    // 于是它报 `none` 却同时有 `bossRx acc=5722`。这里不过滤 IsBoss，把表里每个有 actor 的
+    // 条目都列出来（含 guid / alive / IsBoss），用来判定「副本到底在不在」。
+    private string MarineReplicaActors()
+    {
+        System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+        if (states == null) return "no-table";
+        string text = "";
+        foreach (System.Collections.DictionaryEntry entry in states)
+        {
+            object state = entry.Value;
+            if (state == null) continue;
+            System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
+            if (actor == null) continue;
+            if (text.Length > 0) text += ";";
+            text += "id=" + entry.Key + " guid=" + actor.EnemyGuid
+                + " boss=" + (actor.healthHaver != null && actor.healthHaver.IsBoss ? 1 : 0)
+                + " alive=" + (actor.healthHaver != null && actor.healthHaver.IsAlive ? 1 : 0)
+                + " gone=" + (actor.IsGone ? 1 : 0);
+        }
+        return text.Length == 0 ? "none" : text;
+    }
+
     private static bool MarineIsDeathClip(string name)
     {
         if (string.IsNullOrEmpty(name)) return false;
@@ -686,7 +711,13 @@ public sealed partial class RealPlayProbe
             + " freezeAt=" + MarineFreezeAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
             + " creditsAt=" + MarineCreditsAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
             + " settlementAt=" + MarineSettlementAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
-            + " restoreAt=" + MarineRestoreAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+            + " restoreAt=" + MarineRestoreAt.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            // #620：B 侧 `deathFrames=0` 一直没定因。`MarineSampleClip` 读 `actor.spriteAnimator`，
+            // `MarineReplica` 为 null 就整段跳过；而 `MarineReplica` 来自产品自己的 `enemyStates`。
+            // 这里把「客机 replica 找到没有」和「enemyStates 里有几具 boss」一起打出来，
+            // 才能区分「产品没同步这具 boss」与「同步了但量具没采到」。
+            + " replicaFound=" + (MarineReplica != null && MarineReplica.gameObject != null ? 1 : 0)
+            + " replicaActors=" + MarineReplicaActors());
         MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
             + " actorsMax=" + MarineActorsAliveMax
             + " pastSources=" + MarineChannelSources
