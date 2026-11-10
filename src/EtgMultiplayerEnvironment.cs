@@ -1738,7 +1738,7 @@ namespace EtgMultiplayer
             {
                 replayingEnvironment = true;
                 major.ApplyDamage(delta, Vector2.zero, false, false, true);
-                return true;
+                return major.IsDestroyed || major.HitPoints <= hitPoints;
             }
             catch (Exception e) { LogBoth("Major HP replay failed: " + e.Message); return false; }
             finally { replayingEnvironment = false; }
