@@ -143,3 +143,7 @@ flows_base_001  overrideExactRoom nodes = 0
 - 本页结论：pin 方案适用性 = **REFUTED**（原生 33 次生成失败 + 资源 `subCategoryBoss=1`）。
 - 窗口只保留 `A/player.log`、`fixture-compliance.json` 与本页引用的行；
   其余运行副本、GZip 回放与探针 DLL 在记录后删除。
+- 保留：本页、`fusebomb-pin-refuted-key-lines.txt`、
+  `fusebomb-pin-refuted-compliance.json`（窗口 `fixture-compliance.json` 原件，
+  `pinBossRoom=true`、`seedBaseline=matches`、`driverFiles.lines=115`、`clean=true`）。
+  窗口 `build/native-610-fuse1-20261110`（71 MB）整目录删除。
