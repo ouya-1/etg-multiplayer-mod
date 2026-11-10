@@ -69,6 +69,7 @@ namespace EtgMultiplayer
         {
             InstallPersonalChallengeRevealHooks(harmony);
             InstallForgeHammerHooks(harmony);
+            InstallGripMasterBanishHooks(harmony);
             InstallRoomLightingHooks(harmony);
             InstallRoomMusicHooks(harmony);
             InstallBossMusicHooks(harmony);
@@ -868,6 +869,7 @@ namespace EtgMultiplayer
         private void ClearNetworkRooms()
         {
             ClearForgeHammers();
+            ClearGripMasterBanish();
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();
