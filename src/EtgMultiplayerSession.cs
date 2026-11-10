@@ -1123,6 +1123,7 @@ namespace EtgMultiplayer
                 statsSlotOwners.Remove(slot);
                 statsLastSentRevision.Remove(identity);
                 playerVitals.Remove(slot);
+                statsTable.Remove(slot);
                 curseBySlot.Remove(slot);
                 coopLives.Remove(slot);
                 rescueSequences.Remove(slot);
