@@ -68,7 +68,8 @@ namespace EtgMultiplayer
         // 0.233.0 = **未部署**：#423 Vitals flags新增坠落位，供立方体远端冲撞判定。
         // 0.234.0 = **未部署**：#456 敌人状态增加实际眩晕星环位。
         // 0.235.0 = **未部署**：#432 绿火活动位迁至0x40，与眩晕0x20共存。
-        public const string PluginVersion = "0.235.0";
+        // 0.236.0 = **未部署**：#434 冻结/奶酪晶体实际实例与脱落生命周期使用0xDE。
+        public const string PluginVersion = "0.236.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1476,6 +1477,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallReinforcementVfx(h); }
                 catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
+                InstallStatusCrystalHooks(h);
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
                 // #370：通用死亡附属物（头盔脱落 + 死亡 debris launcher）的主机捕获事实通道。
@@ -1837,6 +1839,7 @@ namespace EtgMultiplayer
             TickBabyDragun();
             TickEnemySync(dt);
             TickEnemyStatus(dt);
+            TickStatusCrystals(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
             TickMagnificence(dt);
             // P5-26：Jammed 的每帧推进（主机每 0.5s 重播整层 Jam 集合；客户端重放/清理镜像）。
@@ -5163,6 +5166,7 @@ namespace EtgMultiplayer
             ClearEnemyChildAnimator();
             ClearEnemyDeathDrop();
             ClearEnemyForm();
+            ClearStatusCrystals();
             ClearKeybulletFades();
             ClearEnemyExplosionVisuals();
             ClearFuselierTraps();
@@ -6958,6 +6962,7 @@ namespace EtgMultiplayer
             else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
+            else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -7291,6 +7296,8 @@ namespace EtgMultiplayer
                 // + 严格长度 + adapter/flags/seq 白名单。
                 case EnemyFormWire.Message:
                     return EnemyFormWire.Valid(data, ProtocolRevision);
+                case StatusCrystalsWire.Message:
+                    return StatusCrystalsWire.Validate(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

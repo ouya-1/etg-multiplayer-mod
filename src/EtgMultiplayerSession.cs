@@ -189,6 +189,7 @@ namespace EtgMultiplayer
                         }
                         if (sessionChanged || bindingChanged)
                         {
+                            ClearStatusCrystals();
                             ResetRemotePoseState(sessionChanged ? "wire-session" : "slot-assignment");
                             BeginRecoveryBarrier(sessionChanged ? "wire-session" : "slot-assignment", 1);
                         }
