@@ -1720,6 +1720,9 @@ namespace EtgMultiplayer
                 if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
                     chest.spriteAnimator.Play(anim);
                 AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
+                    foreach (tk2dSpriteAnimator subAnimator in chest.SubAnimators)
+                        subAnimator.Play();
                 return chest.IsOpen;
             }
             catch (Exception e) { LogBoth("Chest replay failed: " + e.Message); return false; }
