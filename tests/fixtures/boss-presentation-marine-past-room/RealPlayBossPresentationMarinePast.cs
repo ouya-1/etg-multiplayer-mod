@@ -465,6 +465,38 @@ public sealed partial class RealPlayProbe
         return text.Length == 0 ? "none" : text;
     }
 
+    // #620 m16 结论：客机走 PAST-SCENE 通道建出来的视图是独立的 `EtgmPastScene_<id>` GameObject，
+    // **不在** `enemyStates` / `bossChildren` / `enemyVfxDying` 里，所以 `enemy-visuals/*.json`
+    // 看不到它们——那张表只能回答「本地副本是否被关停」。通道到底送出了什么、客机建成了什么样，
+    // 只能直接读插件的 `pastSceneViews`。这里用产品自己的 `Describe()`（一行读完 on/材质槽/
+    // 几何/包围盒/layer/排序/shader/emissive/贴图尺寸/位置），不另造一套读数。
+    private const int MarineViewDescribed = 6;
+    private int MarineViewsMax;
+    private string MarineViewDeath;
+
+    private int MarineViewCount()
+    {
+        System.Collections.IDictionary views = Field<System.Collections.IDictionary>("pastSceneViews");
+        return views == null ? -1 : views.Count;
+    }
+
+    private string MarineViewDump(string prefix)
+    {
+        System.Collections.IDictionary views = Field<System.Collections.IDictionary>("pastSceneViews");
+        if (views == null) return "no-table";
+        System.Collections.Generic.List<string> body = new System.Collections.Generic.List<string>();
+        foreach (System.Collections.DictionaryEntry entry in views)
+        {
+            object visual = entry.Value;
+            if (visual == null) continue;
+            System.Reflection.MethodInfo describe = visual.GetType().GetMethod("Describe",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+            string text = describe == null ? "no-describe" : describe.Invoke(visual, null) as string;
+            if (text != null && text.StartsWith(prefix, StringComparison.Ordinal)) body.Add(entry.Key + ":" + text);
+        }
+        return body.Count == 0 ? "none(" + prefix + ")" : string.Join(" || ", body.ToArray());
+    }
+
     private static bool MarineIsDeathClip(string name)
     {
         if (string.IsNullOrEmpty(name)) return false;
@@ -548,6 +580,15 @@ public sealed partial class RealPlayProbe
         {
             MarineSettlementShot = false;
             MarineCaptureOnce("victory-page");
+        }
+        // #620：客机侧通道视图的实时规模。`Describe()` 每帧对全部视图调用太重，
+        // 所以只记计数；内容在死亡那一刻与 verdict 各抓一次。
+        if (role != "A")
+        {
+            int views = MarineViewCount();
+            if (views > MarineViewsMax) MarineViewsMax = views;
+            if (MarineBodyGone && MarineViewDeath == null)
+                MarineViewDeath = MarineViewDump("body/");
         }
     }
 
@@ -838,6 +879,15 @@ public sealed partial class RealPlayProbe
             + " replicaSpriteChanges=" + MarineReplicaSpriteChanges
             + " replicaDeathClips=" + MarineReplicaDeathClips
             + " replicaActors=" + MarineReplicaActors());
+        // #620：客机画面上到底有没有 boss——直接读通道视图，不再靠 `enemyStates` 侧推。
+        if (role != "A")
+        {
+            BossFixtureLogBoth("MARINE-VIEWS viewsMax=" + MarineViewsMax
+                + " viewCount=" + MarineViewCount()
+                + " deathBodyViews=" + (MarineViewDeath == null ? "-" : MarineViewDeath)
+                + " bodyViewsNow=" + MarineViewDump("body/")
+                + " marineViewsNow=" + MarineViewDump("marine-"));
+        }
         MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
             + " actorsMax=" + MarineActorsAliveMax
             + " pastSources=" + MarineChannelSources
