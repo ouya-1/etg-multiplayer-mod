@@ -699,8 +699,10 @@ namespace EtgMultiplayer
                 glass.ShatterSystem.SetActive(true); glass.ShatterSystem.particles.Play();
                 p.HandleShrineStatePacket(State(ShrineIdOf(glass), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
                 p.DrainShrineReplays();
-                Check(p.acceptedShrineStates.Count == 1 && glass.ShatterSystem.activations == 1
-                    && glass.ShatterSystem.particles.plays == 1, "already played glass system restarted");
+                ShrineAcceptedState accepted;
+                Check(p.acceptedShrineStates.TryGetValue(new ShrineTransactionKey(ShrineIdOf(glass), 0, 10, 9), out accepted)
+                    && accepted.stateDone && glass.ShatterSystem.activations == 1
+                    && glass.ShatterSystem.particles.plays == 1, "already played glass system did not complete without restart");
             });
             Case("non-glass-spent-has-no-glass-visuals", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);

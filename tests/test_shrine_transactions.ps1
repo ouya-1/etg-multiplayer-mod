@@ -2,7 +2,7 @@ param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
     [switch]$ExpectFailure,
-    [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn')]
+    [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate')]
     [string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
@@ -35,6 +35,7 @@ if ($Mutation -ne 'None') {
         NoGlassHide { 'advanced.ShatterSpriteDisable.renderer.enabled = false;'; ';'; 'glass-spent-state-hides-without-event' }
         NoGlassPlay { 'advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();'; ';'; 'glass-granted-first-event-and-duplicate' }
         WrongGlassVerdict { 'accepted.verdict == ShrineVerdict.Granted'; 'accepted.verdict == ShrineVerdict.Spent'; 'glass-spent-state-hides-without-event' }
+        NoGlassActiveGate { '&& !advanced.ShatterSystem.activeSelf'; ''; 'glass-native-played-system-is-not-restarted' }
         EarlySpentReturn { 'accepted.stateDone = previous.stateDone;'; 'accepted.stateDone = previous.stateDone; return accepted.stateDone;'; 'glass-repeat-before-granted-keeps-first-event' }
     }
     if ([regex]::Matches($text, [regex]::Escape($from)).Count -ne 1) { throw 'Mutation site not unique.' }
