@@ -101,6 +101,9 @@ namespace EtgMultiplayer
         private long pastBodyNullFrames;
         private long pastBodyPackets;
         private long pastBodyFramesClient;
+        private long pastBodyBlocked;
+        private long pastBodyEndsClient;
+        private string pastBodyEndFirst;
         private string pastBodyLast;
 
         private static readonly string[] PastSceneDeathTypes = { "LichDeathController", "MegalichDeathController",
@@ -579,6 +582,8 @@ namespace EtgMultiplayer
                     + " views=" + pastSceneViews.Count + " controls=" + pastSceneControls.Count + " pending=" + pastSceneSends.Count
                     + " bodyFrames=" + pastBodyFrames + " bodyNull=" + pastBodyNullFrames
                     + " bodyPkts=" + pastBodyPackets + " bodyRx=" + pastBodyFramesClient
+                    + " bodyBlocked=" + pastBodyBlocked + " bodyEnds=" + pastBodyEndsClient
+                    + " bodyEndFirst=" + (pastBodyEndFirst == null ? "-" : pastBodyEndFirst)
                     + " bodyLast=" + (pastBodyLast == null ? "-" : pastBodyLast));
                 // #619：`ShaderCache.Acquire` 取不到时材质会是坏的，此后每帧 ApplyMaterial 都 NRE。
                 // 这里把取不到的 shader 名一次性打出来，用来区分「换层后被卸载」与「客机根本没有」。
@@ -955,7 +960,18 @@ namespace EtgMultiplayer
             if (frame.Kind == PastSceneWire.Player) { pastScenePlayerFrame = frame; return; }
             if (frame.Kind == PastSceneWire.Mesh || frame.Kind == PastSceneWire.Particles)
             {
-                if (pastSceneEndedViews.Contains(frame.Id)) return;
+                if (pastSceneEndedViews.Contains(frame.Id))
+                {
+                    // #620：m19 客机 bodyRx=94 全收到、却一个 body/ 视图都没建成。
+                    // 唯一能造成这个结果的机制就是这里。分开记「被已在表里的 id 挡掉」
+                    // 与「End 帧先到」两种情形。
+                    if (frame.Source != null && frame.Source.StartsWith("body/", StringComparison.Ordinal))
+                    {
+                        pastBodyBlocked++;
+                        if (pastBodyEndFirst == null) pastBodyEndFirst = frame.Source + "#" + frame.Id;
+                    }
+                    return;
+                }
                 PastSceneVisual visual;
                 if (pastSceneViews.TryGetValue(frame.Id, out visual) && !visual.IsAlive())
                 {
@@ -976,6 +992,7 @@ namespace EtgMultiplayer
             if (frame.Kind == PastSceneWire.End)
             {
                 pastSceneEndedViews.Add(frame.Id);
+                if (frame.Source != null && frame.Source.StartsWith("body/", StringComparison.Ordinal)) pastBodyEndsClient++;
                 PastSceneVisual visual;
                 if (pastSceneViews.TryGetValue(frame.Id, out visual)) { visual.Dispose(); pastSceneViews.Remove(frame.Id); }
                 int id;
