@@ -382,7 +382,7 @@ try {
     Append-Member 'NetworkProjectile' 'class'
     foreach ($name in @('hostProjectiles', 'hostProjectileIds', 'remoteProjectiles', 'remoteProjectileIds',
         'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
-        'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { Append-Member $name 'field' }
+        'MsgProjectileSnapshot', 'ProjectileSnapshotInterval', 'projectileTrailStoppingField')) { Append-Member $name 'field' }
     # #248 F13 (a2)：TickRemoteProjectiles（真实抽取）应用的复用 scratch/排序成员，同 native 夹具口径。
     foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
         'scratchRemoteProjectileStates', 'remoteProjectileTickActive', 'pendingProjectileOrder')) {

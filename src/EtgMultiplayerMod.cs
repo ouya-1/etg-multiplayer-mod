@@ -69,7 +69,8 @@ namespace EtgMultiplayer
         // 0.234.0 = **未部署**：#456 敌人状态增加实际眩晕星环位。
         // 0.235.0 = **未部署**：#432 绿火活动位迁至0x40，与眩晕0x20共存。
         // 0.236.0 = **未部署**：#434 冻结/奶酪晶体实际实例与脱落生命周期使用0xDE。
-        public const string PluginVersion = "0.236.0";
+        // 0.237.0 = **未部署**：#425 活弹停止拖尾状态扩展0x30至52B记录，每包22条。
+        public const string PluginVersion = "0.237.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;

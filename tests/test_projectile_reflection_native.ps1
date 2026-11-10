@@ -131,7 +131,7 @@ try {
     Append-Member 'NetworkProjectile' 'class'
     foreach ($name in @('hostProjectiles', 'hostProjectileIds', 'remoteProjectiles', 'remoteProjectileIds',
         'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
-        'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { Append-Member $name 'field' }
+        'MsgProjectileSnapshot', 'ProjectileSnapshotInterval', 'projectileTrailStoppingField')) { Append-Member $name 'field' }
     foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
         'scratchRemoteProjectileStates', 'remoteProjectileTickActive', 'pendingProjectileOrder')) {
         if (@($root.DescendantNodes() | Where-Object {

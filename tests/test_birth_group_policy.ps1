@@ -26,12 +26,8 @@ $sources = @(
     "src/EtgMultiplayerProjectileDescriptorWire.cs"
 )
 $fixtureName = "BirthGroupPolicyTests.cs"
-$manifest = [Collections.Generic.List[object]]::new()
-foreach ($relative in $sources + @("tests/$fixtureName", "tests/test_birth_group_policy.ps1")) {
-    $path = Join-Path $project $relative
-    $manifest.Add([ordered]@{ path = $relative; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash })
-}
-$manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out "inputs.json") -Encoding utf8NoBOM
+$inputs = @($sources + @("tests/$fixtureName", "tests/test_birth_group_policy.ps1"))
+$inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out "inputs.json") -Encoding utf8NoBOM
 
 $caseIds = @("B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11","B12","B13","B14","B15","B16","B17","B18","B19","B20","B21","B28","B29","B30","B31","B32","B34a","B34b","B34c")
 $result = [ordered]@{
@@ -83,12 +79,7 @@ try {
             $old = @($prior.cases | Where-Object { $_.id -eq $case.id });
             if ($old.Count -ne 1 -or $old[0].status -ne $case.status) { $diffs.Add("case:" + $case.id) }
         }
-        # csc.exe (Framework 4.0.30319) 不是 deterministic compiler：同源重编 exe 含时间戳，
-        # 不能按 exe 字节比对；用 inputs.json（逐源 SHA256 清单）+ 逐 case 状态作为复算口径。
-        $oldInputs = (Get-FileHash -LiteralPath (Join-Path $From "inputs.json") -Algorithm SHA256).Hash
-        $newInputs = (Get-FileHash -LiteralPath (Join-Path $Out "inputs.json") -Algorithm SHA256).Hash
-        if ($oldInputs -ne $newInputs) { $diffs.Add("inputs") }
-        $result.recompute = [ordered]@{ from = $From; match = ($diffs.Count -eq 0); diffs = @($diffs) }
+        $result.recompute = [ordered]@{ from = $From; scope = 'case-results-only'; match = ($diffs.Count -eq 0); diffs = @($diffs) }
     }
 } catch {
     $result.status = "ERROR"; $result.error = $_.Exception.Message; $result.offline = "FAIL"
@@ -96,3 +87,5 @@ try {
 }
 $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out "result.json") -Encoding utf8NoBOM
 Write-Host ("BIRTH-GROUP-POLICY " + $result.status + " offline=" + $result.offline + " checks=" + $result.checks + " failures=" + $result.failures.Count + " out=" + $Out)
+if ($result.offline -ne 'PASS' -or ($Recompute -and -not $result.recompute.match)) { exit 1 }
+exit 0

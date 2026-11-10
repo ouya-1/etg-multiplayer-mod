@@ -42,7 +42,7 @@ namespace EtgMultiplayer
         // 逐入口白名单见 build/lane-248-a1/impl-receipt-248-a1.md。
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
-        private const int MaxProjectileSnapshotRecords = 23;
+        private const int MaxProjectileSnapshotRecords = 22;
         // 符号引用（src/EtgMultiplayerProtocol.cs:557 WireProtocol.Revision），不硬编码 revision。
         private const byte ProtocolRevision = WireProtocol.Revision;
 

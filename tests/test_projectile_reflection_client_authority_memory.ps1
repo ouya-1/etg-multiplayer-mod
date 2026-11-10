@@ -81,7 +81,7 @@ $appendMember = {
 & $appendMember 'NetworkProjectile' 'class'
 foreach ($name in @('hostProjectiles', 'hostProjectileIds', 'remoteProjectiles', 'remoteProjectileIds',
     'pendingProjectiles', 'nextProjectileId', 'projectileSequence', 'ProjectileRecordSize',
-    'MsgProjectileSnapshot', 'ProjectileSnapshotInterval')) { & $appendMember $name 'field' }
+    'MsgProjectileSnapshot', 'ProjectileSnapshotInterval', 'projectileTrailStoppingField')) { & $appendMember $name 'field' }
 foreach ($name in @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
     'scratchRemoteProjectileStates', 'remoteProjectileTickActive', 'pendingProjectileOrder')) {
     & $appendMember $name 'field'

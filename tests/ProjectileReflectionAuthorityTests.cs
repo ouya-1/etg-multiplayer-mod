@@ -71,6 +71,16 @@ public sealed class Sprite
     public Vector3 scale = new Vector3(1f, 1f, 1f);
     public bool FlipX, FlipY;
 }
+public sealed class CustomTrailRenderer
+{
+    public float lifeTime;
+    public bool emit;
+}
+public sealed class ProjectileTrailRendererController
+{
+    private bool isStopping;
+    public CustomTrailRenderer customTrailRenderer;
+}
 public sealed class Projectile
 {
     public readonly GameObject gameObject = new GameObject();
@@ -78,6 +88,7 @@ public sealed class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Sprite sprite = new Sprite();
+    public ProjectileTrailRendererController TrailRendererController;
     public GameActor Owner;
     public SpeculativeRigidbody Shooter;
     public CoreDamageTypes damageTypes;
@@ -105,6 +116,9 @@ namespace EtgMultiplayer
         private static int checks, failed;
 
         private void LogTrapAuthority() { }
+        // This legacy authority fixture does not create Meduzi presentation entries.
+        private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
         // This legacy sample fixture does not construct a host native-call lease.
         private bool HostReflectionAllowsUpdate(Projectile p) { return true; }
         private void ApplyProjectileReflectionComponents(NetworkProjectile state)
@@ -131,7 +145,7 @@ namespace EtgMultiplayer
 
         // #248 F13 (a2) 最小桩：抽取的 host 发送成员引用下列 #246/#248 产品成员；本夹具不复制
         // 产品实现，权威断言仍走抽取的 TickProjectileSync/ReadHostProjectile 真实成员。
-        private const int MaxProjectileSnapshotRecords = 23; // identity: Projectiles.cs:22
+        private const int MaxProjectileSnapshotRecords = 22;
         private bool birthGroupScanCapture;
         private uint SourceMillisNow() { return 0u; }
         private void AdvanceReplicaPresentationClock() { }
@@ -246,22 +260,8 @@ namespace EtgMultiplayer
                 Near(p.published[0].damage, 15f, "published damage");
                 Require((p.published[0].flags & 2) == 0, "Published player collision remained enabled.");
             });
-            Case("authoritative-reflection-frame-converges", delegate {
-                EtgMultiplayerPlugin p = NewPlugin(true);
-                NetworkProjectile state = Incoming(p, 0f);
-                state.velocity = new Vector2(-15f, 0f);
-                state.damage = 15f;
-                state.damageTypes = CoreDamageTypes.Poison;
-                state.flags = 0;
-                state.scale = new Vector2(1.5f, 1.5f);
-                state.spriteId = 3;
-                state.angle = 180f;
-                p.TickProjectileSync(0.05f);
-                Near(state.projectile.specRigidbody.Velocity.x, -15f, "velocity");
-                Near(state.projectile.baseData.damage, 15f, "damage");
-                Near(state.projectile.sprite.scale.x, 1.5f, "scale");
-                Require(!state.projectile.collidesWithPlayer, "Reflected player collision was lost.");
-            });
+            // authoritative-reflection-frame-converges lives in ProjectileMotionTests:
+            // this legacy fixture's TickRemoteProjectiles seam does not apply motion.
         }
 
         private static void ReflectionBeforeAuthorityResult(float age, string suffix)
