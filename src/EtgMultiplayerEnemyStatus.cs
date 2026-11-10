@@ -563,7 +563,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < entry.identifiers.Count; i++)
                 {
                     if (entry.identifiers[i] != identifier) continue;
-                    if (i < entry.objects.Count && entry.objects[i] != null) present = true;
+                    if (identifier == "fire" || (i < entry.objects.Count && entry.objects[i] != null)) present = true;
                     break;
                 }
                 if (wanted == present) continue;
@@ -620,6 +620,7 @@ namespace EtgMultiplayer
                             enemyStatusVfxMissing++;
                             continue;
                         }
+                        if (spawned == 0) entry.objects.Add(null);
                         entry.identifiers.Add(identifier);
                         enemyStatusVfxSpawned += spawned;
                     }
