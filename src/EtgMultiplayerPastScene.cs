@@ -103,6 +103,11 @@ namespace EtgMultiplayer
         private long pastBodyFramesClient;
         private long pastBodyBlocked;
         private long pastBodyEndsClient;
+        // #620：End 有两个发布点——:753 用 renderer 的完整身份（带 `/`）、:780 用
+        // `body/<纯数字>` 的合成身份。独立核验指出把两者混在 bodyEnds 里会推出
+        // 「4 个 End = 4 个视图建成后 Dispose」这种错误结论。分开计数。
+        private long pastBodyEndsRenderer;
+        private long pastBodyEndsSynthetic;
         private string pastBodyEndFirst;
         private string pastBodyLast;
 
@@ -583,6 +588,7 @@ namespace EtgMultiplayer
                     + " bodyFrames=" + pastBodyFrames + " bodyNull=" + pastBodyNullFrames
                     + " bodyPkts=" + pastBodyPackets + " bodyRx=" + pastBodyFramesClient
                     + " bodyBlocked=" + pastBodyBlocked + " bodyEnds=" + pastBodyEndsClient
+                    + " endRenderer=" + pastBodyEndsRenderer + " endSynthetic=" + pastBodyEndsSynthetic
                     + " bodyEndFirst=" + (pastBodyEndFirst == null ? "-" : pastBodyEndFirst)
                     + " bodyLast=" + (pastBodyLast == null ? "-" : pastBodyLast));
                 // #619：`ShaderCache.Acquire` 取不到时材质会是坏的，此后每帧 ApplyMaterial 都 NRE。
@@ -992,7 +998,16 @@ namespace EtgMultiplayer
             if (frame.Kind == PastSceneWire.End)
             {
                 pastSceneEndedViews.Add(frame.Id);
-                if (frame.Source != null && frame.Source.StartsWith("body/", StringComparison.Ordinal)) pastBodyEndsClient++;
+                if (frame.Source != null && frame.Source.StartsWith("body/", StringComparison.Ordinal))
+                {
+                    pastBodyEndsClient++;
+                    // :753 的身份是 "body/<id>/<子物体路径>/"（必带第二个 `/`）；
+                    // :780 的是 "body/<id>"，去掉前缀后是纯数字。分开记才回答得了谁发了几个 End。
+                    string tail = frame.Source.Substring(5);
+                    int bodyId;
+                    if (int.TryParse(tail, out bodyId)) pastBodyEndsSynthetic++;
+                    else pastBodyEndsRenderer++;
+                }
                 PastSceneVisual visual;
                 if (pastSceneViews.TryGetValue(frame.Id, out visual)) { visual.Dispose(); pastSceneViews.Remove(frame.Id); }
                 int id;
