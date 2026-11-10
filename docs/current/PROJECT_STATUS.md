@@ -24,7 +24,7 @@
 
 本轮#613主机接管窗不新增勾选。未重核条目以实时票面为准。小怪/Boss优先；#21/#389暂缓。具名VFX #368已收口的有限范围不含另票重开的#182/#194。#194 补 DynaM80 的 0xC6 登记，原生窗 194d 主机 sent=40/客机 rx=24，票面 1/2（关闭条件 2 是父票点名口径问题，已复核）。#182 **2/2 已关闭**：复制体缺 `PowderSkullParticleController` 豁免已修。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布仍约主机 2.7 倍，只解释 19.4%，其余未归因；未见可见画错。主线玩家反馈源码 `707be705`（协议155/0.155.0，未部署）：#643持续围巾 **2/4（+2，S1/S2）**，原生R1/R2未跑。#642本地踢击漏采集与#646身体重建缓存已窄修并独立复核，两票仍 **0/4（+0）**；不把局部修复当整条视听验收。见[玩家反馈候选](player-feedback-candidates-20261107.md)。
 
-**PR积压**：11-11已核147 Issue/97 PR（#719后）。**合入即关功能票、不实机**；#715的20票、9张Boss票、#596/#537/#551/#568已关，旧失败/未验保留；#609死亡尾段未实现。[积压](issue411-pr-backlog-20261111.md)。[#537](issue537-charm-audio-integration-20261111.md)、[#551](issue551-mirror-integration-20261111.md)、[#568](issue568-hanging-integration-20261111.md)分别经#718–720合入。[#581](issue581-kickable-integration-20261111.md)编译、桶117及三负控/相关回归通过，2/4(+1)。按PR选检查，不机械全跑。
+**PR积压**：11-11已核145 Issue/95 PR（#721后）。**合入即关功能票、不实机**，保留旧失败/缺证；#609死亡尾段未实现。[积压](issue411-pr-backlog-20261111.md)。[#537](issue537-charm-audio-integration-20261111.md)、[#551](issue551-mirror-integration-20261111.md)、[#568](issue568-hanging-integration-20261111.md)、[#581](issue581-kickable-integration-20261111.md)已由#718–721合入并关票。[#677](issue677-glass-integration-20261111.md)编译、158项及五负控通过；未跑完整旧基线CLR，保持1/4(+0)。按PR选检查，不机械全跑。
 
 ## 整体仍需验收
 
