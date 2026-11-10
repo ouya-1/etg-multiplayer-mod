@@ -1,4 +1,4 @@
-# #617 w6：同刻门像素判据成立（Δt=121 ms，WINDOW）
+# #617 w6：`combat` 相位同刻门像素成立（WINDOW Δt=121 ms）；入场中仍未验
 
 2026-11-10，关联 [#617](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/617)、
 [#332](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332)。
@@ -6,7 +6,7 @@
 本窗是 w3 那次双端窗的**同刻对照补判**，不是新跑一次原生。数据源是 w3 留在仓库里的
 两张 `combat.png`；§三的判据在**测量前**写下，测完不改。
 
-## 一、预登记（写在测量前）
+## 一、预登记（写在测量前，`combat` 相位）
 
 - **对象**：`door-lord-w3-A-combat.png` / `door-lord-w3-B-combat.png`。
 - **配对类型**：门是否被替换、seal 是否显隐是**稳定属性**，按项目口径属**时间不敏感**，
@@ -44,17 +44,24 @@ x≈380–700），属于 HUD 文本，不是房间内容。A 侧没有这条（
 （中央发光眼球 + 张嘴）、同一圈地砖、左上同一处火把、右侧同一组柱子与右侧门框。
 `door-band-excl-banner` 两个带区都 ≥98.6% ⇒ **门与 seal 在两端的可见形态一致**。
 
-## 四、票面第 3 项：三条缺证全部关闭
+## 四、票面第 3 项：两条关闭，一条仍缺
 
 | 子项 | 结论 | 依据 |
 |---|---|---|
 | `KindBlockerSealed(3)` | **无缺口** | w3 主机 `publishKindMask=30` 证发过；客机 `appliedJump=2` 证应用过 |
 | Eye Fire | **不适用** | w5 主机 138 帧 `publishedEyeValid=0`；bundle 显示 `EyeFireParent` `active=False`，原生本就不播 |
-| 同刻门像素 | **成立** | 本页 §二，`WINDOW(Δt=121 ms)`，`≤10` 级差 98.4%、`>64` 级差 0.03% |
+| blocker 收尾 | **成立** | w2/w3/w5 客机 `blockerObj=1`、`unsealed=True`，两端 `problem=-` |
+| **入场中（intro-running）同刻门像素** | **仍缺证** | 见下 |
 
-**＋ w2/w3/w5 已成立的**：pin 进真房、两端同房同 `dungeonSha`、集结登船、真实枪火击杀、
-wire 帧全应用（138/138）、blocker 建出并解封、客机标志位与主机逐位一致（73=73）、
-两端 `problem=-` 正常收尾。
+**本页 §二 的比较是 `combat` 相位，不是 `intro-running` 相位。** 它证明的是
+「入场结束、`EndIntro` 关掉 seal 之后，两端门区形态一致」——
+这覆盖 `EndIntro` 的 `renderer.enabled=false` 结果，但**不覆盖入场进行中**的
+门替换/seal 显隐。
+
+w3 的 `intro-start` 那一对两端相位不同（A `intro 3880→5796`、B `2818→4281`，
+差 1062/1515 帧），A 是长廊俯瞰、B 是平视房间，**不是同刻**，不能判。
+
+⇒ **第 3 项仍不勾。** 缺的是「入场进行中同刻的两端门对照」这一条，不是「门完全没验」。
 
 ## 五、边界
 
