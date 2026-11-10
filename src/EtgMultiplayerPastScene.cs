@@ -95,6 +95,11 @@ namespace EtgMultiplayer
         private long pastSceneReceived;
         private long pastBeamCalls;
         private long pastBeamNonNull;
+        // #620：`body/` 视图从没在客机建成（m17 `deathBodyViews=none(body/)`），而主机确实
+        // 登记并解析到 id。这两个计数分开回答「主机有没有真的发布 body 帧」与「有没有读成 null」。
+        private long pastBodyFrames;
+        private long pastBodyNullFrames;
+        private string pastBodyLast;
 
         private static readonly string[] PastSceneDeathTypes = { "LichDeathController", "MegalichDeathController",
             "InfinilichDeathController", "BossFinalRogueDeathController", "BossFinalMarineDeathController",
@@ -563,7 +568,9 @@ namespace EtgMultiplayer
             {
                 pastSceneDiagAt = Time.unscaledTime + 5f;
                 LogBoth("PAST-SCENE tx=" + pastSceneSent + " rx=" + pastSceneReceived + " sources=" + hostPastSceneSources.Count
-                    + " views=" + pastSceneViews.Count + " controls=" + pastSceneControls.Count + " pending=" + pastSceneSends.Count);
+                    + " views=" + pastSceneViews.Count + " controls=" + pastSceneControls.Count + " pending=" + pastSceneSends.Count
+                    + " bodyFrames=" + pastBodyFrames + " bodyNull=" + pastBodyNullFrames
+                    + " bodyLast=" + (pastBodyLast == null ? "-" : pastBodyLast));
                 // #619：`ShaderCache.Acquire` 取不到时材质会是坏的，此后每帧 ApplyMaterial 都 NRE。
                 // 这里把取不到的 shader 名一次性打出来，用来区分「换层后被卸载」与「客机根本没有」。
                 string[] missing = PastSceneVisual.TakeMissingShaderNames();
@@ -734,6 +741,12 @@ namespace EtgMultiplayer
                     continue;
                 }
                 PastSceneWire.Frame frame = PastSceneCapture.ReadRenderer(source.Renderer, source.Id, source.Identity);
+                if (frame == null) pastBodyNullFrames++;
+                else if (source.Identity.StartsWith("body/", StringComparison.Ordinal))
+                {
+                    pastBodyFrames++;
+                    pastBodyLast = source.Identity + "#" + source.Id;
+                }
                 if (frame != null) PublishPastScene(frame, false);
             }
             foreach (Renderer renderer in removed) hostPastSceneSources.Remove(renderer);
