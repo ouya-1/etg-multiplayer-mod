@@ -136,7 +136,13 @@ public class tk2dSpriteAnimator : UnityEngine.Component
         if (!skipEvents) { callbacks++; AkSoundEngine.PostEvent(audio, emitter); }
     }
 }
-public class AIActor : UnityEngine.Component
+public class GameActor : UnityEngine.Component { }
+public class RuntimeGameActorEffectData { }
+public class GameActorCharmEffect
+{
+    public void OnEffectApplied(GameActor actor, RuntimeGameActorEffectData data, float partialAmount) { }
+}
+public class AIActor : GameActor
 {
     public object CompanionOwner;
     public string EnemySwitchState;
