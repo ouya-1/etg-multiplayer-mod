@@ -260,22 +260,8 @@ namespace EtgMultiplayer
                 Near(p.published[0].damage, 15f, "published damage");
                 Require((p.published[0].flags & 2) == 0, "Published player collision remained enabled.");
             });
-            Case("authoritative-reflection-frame-converges", delegate {
-                EtgMultiplayerPlugin p = NewPlugin(true);
-                NetworkProjectile state = Incoming(p, 0f);
-                state.velocity = new Vector2(-15f, 0f);
-                state.damage = 15f;
-                state.damageTypes = CoreDamageTypes.Poison;
-                state.flags = 0;
-                state.scale = new Vector2(1.5f, 1.5f);
-                state.spriteId = 3;
-                state.angle = 180f;
-                p.TickProjectileSync(0.05f);
-                Near(state.projectile.specRigidbody.Velocity.x, -15f, "velocity");
-                Near(state.projectile.baseData.damage, 15f, "damage");
-                Near(state.projectile.sprite.scale.x, 1.5f, "scale");
-                Require(!state.projectile.collidesWithPlayer, "Reflected player collision was lost.");
-            });
+            // authoritative-reflection-frame-converges lives in ProjectileMotionTests:
+            // this legacy fixture's TickRemoteProjectiles seam does not apply motion.
         }
 
         private static void ReflectionBeforeAuthorityResult(float age, string suffix)

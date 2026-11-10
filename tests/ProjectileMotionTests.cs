@@ -238,6 +238,35 @@ namespace EtgMultiplayer
             if (args.Length > 1) return 2;
             if (args.Length == 1) selectedCase = args[0];
             listCases = selectedCase == "--list";
+            // Moved from the legacy reflection fixture: client motion must run here,
+            // with an authoritative position sample rather than velocity alone.
+            Case("authoritative-reflection-frame-converges", delegate {
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+                NetworkProjectile source = new NetworkProjectile { id = 1, kind = 1,
+                    position = new Vector3(-.75f, 0f, -1f), velocity = new Vector2(-15f, 0f),
+                    damage = 15f, damageTypes = CoreDamageTypes.Poison, flags = 0,
+                    scale = new Vector2(1.5f, 1.5f), spriteId = 3, angle = 180f };
+                host.BroadcastProjectileChunk(new List<NetworkProjectile> { source }, 0, 1, 10000u);
+                EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+                NetworkProjectile replica = client.Replica(1);
+                replica.projectile.specRigidbody.Velocity = new Vector2(10f, 0f);
+                replica.projectile.baseData.damage = 1f;
+                client.HandleProjectileSnapshot(host.published);
+                Require(replica.motion.Count == 1 && replica.sourceMillis == 10000u,
+                    "Reflected position did not enter the real sample history.");
+                client.Step(10f, .05f);
+                Require(Math.Abs(replica.projectile.specRigidbody.Velocity.x + 15f) < .0001f,
+                    "Reflected authoritative position did not converge at -15 velocity.");
+                Require(Math.Abs(replica.projectile.transform.position.x + .75f) < .0001f,
+                    "Client physics did not reach the reflected position.");
+                Require(replica.projectile.baseData.damage == 15f
+                    && replica.projectile.damageTypes == CoreDamageTypes.Poison,
+                    "Reflected damage or damage type was lost.");
+                Require(replica.projectile.sprite.scale.x == 1.5f
+                    && !replica.projectile.collidesWithPlayer && replica.projectile.sprite.spriteId == 3
+                    && Math.Abs(replica.projectile.transform.eulerAngles.z - 180f) < .01f,
+                    "Reflected collision, scale or sprite was lost.");
+            });
             Case("trail-stop-capture-wire-and-terminal", delegate {
                 EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
                 NetworkProjectile source = new NetworkProjectile { id = 1, projectile = new Projectile() };
