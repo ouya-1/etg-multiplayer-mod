@@ -342,6 +342,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __result == null || __instance == null) return;
+            if (plugin.TryCaptureForgeHammerProjectile(__instance, bulletName, __result)) return;
             // P5-19②（用户裁定 2026-09-22）："LotJ 镰刀弹幕纳入敌人弹丸通道"。`SuperReaperController`
             // 不登记进 `enemyStates`，它的 bank 走**无主**形态那条路（炮塔同款的登记/抑制/指纹索引），
             // 所以在两个分支之前统一短路：`IsLotJBank` 按父子链判、不依赖 `aiActor`/`gameActor` 的
@@ -1724,6 +1725,8 @@ namespace EtgMultiplayer
 
         private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
         {
+            if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
+            { key = default(ProjectileResourceKey); return false; }
             string guid = null;
             if (state.kind == 0) guid = ResourceGuidFor(state.owner);
             ProjectileResourceKey candidate = new ProjectileResourceKey(guid, state.template, state.kind,
@@ -1760,6 +1763,8 @@ namespace EtgMultiplayer
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
         {
+            if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
+                return ResolveForgeHammerProjectilePrefab(state);
             ProjectileResourceKey cacheKey;
             bool named = ResolveResourceKey(state, out cacheKey);
             Projectile cached;
@@ -1991,7 +1996,7 @@ namespace EtgMultiplayer
                     remoteProjectileIds[projectile] = state.id;
                     RememberClientReflectionProjection(projectile, state.id);
                 }
-                if (IsTrapOwner(state.owner))
+                if (IsTrapOwner(state.owner) && state.kind != ForgeHammerProjectileKind)
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
