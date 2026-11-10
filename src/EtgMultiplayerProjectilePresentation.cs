@@ -180,6 +180,14 @@ namespace EtgMultiplayer
                     ? Quaternion.Euler(0f, 0f, Vector2.zero.ToAngle()) : Quaternion.identity);
                 if (visual != null)
                 {
+                    if (source.playDefaultSFX)
+                    {
+                        GameObject soundSource = new GameObject("EtgmProjectileExplosionSound");
+                        Vector3 position = visual.transform.position;
+                        soundSource.transform.position = new Vector3(position.x, position.y, position.y);
+                        AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
+                        UnityEngine.Object.Destroy(soundSource, 5f);
+                    }
                     Vector2 sourceNormal = state != null && state.terminalCollision != null
                         ? new Vector2(state.terminalCollision.normalX, state.terminalCollision.normalY) : Vector2.zero;
                     foreach (ExplosionDebrisLauncher launcher in visual.GetComponentsInChildren<ExplosionDebrisLauncher>())

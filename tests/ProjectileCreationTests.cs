@@ -76,7 +76,10 @@ namespace UnityEngine
     {
         public bool activeInHierarchy = true;
         public int layer;
+        public string name;
+        public float destroyDelay;
         public readonly Transform transform = new Transform();
+        public GameObject(string objectName) : this() { name = objectName; }
         public Projectile projectile;
         public BraveBehaviour braveBehaviour;
         public ExplosionDebrisLauncher[] debrisLaunchers = new ExplosionDebrisLauncher[0];
@@ -97,6 +100,7 @@ namespace UnityEngine
     {
         public static int destroyed;
         public static void Destroy(GameObject value) { if (!value.activeInHierarchy) return; value.activeInHierarchy = false; destroyed++; }
+        public static void Destroy(GameObject value, float delay) { value.destroyDelay = delay; }
     }
     public static class LayerMask
     {
@@ -205,7 +209,15 @@ public sealed class ProjectileImpactVFXPool
         Vector2 normal, Vector2 velocity, bool death)
     { enemyCalls++; lastImpact=position; lastNormal=normal; lastDeath=death; }
 }
-public sealed class ExplosionData { public GameObject effect; public bool useDefaultExplosion, rotateEffectToNormal; }
+public sealed class ExplosionData { public GameObject effect; public bool useDefaultExplosion, rotateEffectToNormal, playDefaultSFX; }
+public static class AkSoundEngine
+{
+    public static int calls;
+    public static string lastEvent;
+    public static GameObject lastEmitter;
+    public static uint PostEvent(string eventName, GameObject emitter)
+    { calls++; lastEvent = eventName; lastEmitter = emitter; return 0; }
+}
 public sealed class ExplosiveModifier : MonoBehaviour
 {
     public bool doExplosion = true;
@@ -589,6 +601,8 @@ namespace EtgMultiplayer
             SpawnManager.costMs = .05;
             SpawnManager.spawned.Clear();
             SpawnManager.vfx.Clear();
+            SpawnManager.vfxFactory = null;
+            AkSoundEngine.calls = 0; AkSoundEngine.lastEvent = null; AkSoundEngine.lastEmitter = null;
             Exploder.calls = 0;
             SpawnManager.despawned.Clear();
             SpawnManager.freshCreated.Clear();
@@ -867,6 +881,52 @@ namespace EtgMultiplayer
                     "already retired visual replayed a third terminal");
                 Require(Exploder.calls == 0 && !projectile.spawnedTrail.enabled && !projectile.trailController.enabled,
                     "visual replay invoked combat explosion or left native trail active");
+            });
+            Check("explosion-tail-uses-returned-visual-once", delegate {
+                EtgMultiplayerPlugin p = Fresh();
+                var authored = new GameObject();
+                var visual = new GameObject(); visual.transform.position = new Vector3(7, 8, 99);
+                var scorch = new GameObject(); visual.transform.children["scorch"] = scorch.transform;
+                var launcher = new ExplosionDebrisLauncher();
+                var authoredLauncher = new ExplosionDebrisLauncher();
+                visual.debrisLaunchers = new[] { launcher }; authored.debrisLaunchers = new[] { authoredLauncher };
+                SpawnManager.vfxFactory = delegate(GameObject source) { Require(ReferenceEquals(source, authored), "wrong explosion prefab"); return visual; };
+                p.prefab.explosive = new ExplosiveModifier { explosionData = new ExplosionData { effect = authored, playDefaultSFX = true } };
+                p.Begin(); NetworkProjectile state = p.State(1);
+                Require(p.CreateRemoteProjectile(state), "explosion replica not created");
+                state.terminalCollision = new RemoteProjectileCollision { x = 2, y = 3, normalX = 0, normalY = -1 };
+                p.StopRemoteProjectilePresentation(state.projectile, true, 1);
+                Require(SpawnManager.vfx.Count == 1 && ReferenceEquals(SpawnManager.vfx[0], visual), "explosion visual duplicated");
+                Require(launcher.directedCalls == 1 && launcher.radialCalls == 0 && launcher.normal == new Vector2(0, -1)
+                    && authoredLauncher.directedCalls == 0 && authoredLauncher.radialCalls == 0, "returned launcher did not receive collision normal");
+                Require(AkSoundEngine.calls == 1 && AkSoundEngine.lastEvent == "Play_WPN_grenade_blast_01"
+                    && !ReferenceEquals(AkSoundEngine.lastEmitter, visual) && !ReferenceEquals(AkSoundEngine.lastEmitter, state.projectile.gameObject),
+                    "default sound emitter or event incorrect");
+                GameObject emitter = AkSoundEngine.lastEmitter;
+                Require(emitter.transform.position.x == 7 && emitter.transform.position.y == 8 && emitter.transform.position.z == 8
+                    && emitter.transform.parent == null && emitter.destroyDelay == 5f, "default sound position or retirement incorrect");
+                Require(scorch.layer == LayerMask.NameToLayer("BG_Critical") && Exploder.calls == 0, "scorch lost or gameplay explosion invoked");
+                p.StopRemoteProjectilePresentation(state.projectile, true, 1);
+                Require(SpawnManager.vfx.Count == 1 && AkSoundEngine.calls == 1 && launcher.directedCalls == 1, "terminal tail repeated");
+            });
+            Check("explosion-tail-radial-without-default-sound", delegate {
+                EtgMultiplayerPlugin p = Fresh(); var visual = new GameObject();
+                var launcher = new ExplosionDebrisLauncher(); visual.debrisLaunchers = new[] { launcher };
+                p.prefab.explosive = new ExplosiveModifier { explosionData = new ExplosionData { effect = visual } };
+                p.Begin(); NetworkProjectile state = p.State(1); Require(p.CreateRemoteProjectile(state), "radial replica not created");
+                p.StopRemoteProjectilePresentation(state.projectile, true, 1);
+                Require(launcher.radialCalls == 1 && launcher.directedCalls == 0 && AkSoundEngine.calls == 0
+                    && SpawnManager.vfx.Count == 1, "radial or default sound gate incorrect");
+            });
+            Check("explosion-tail-null-visual-has-no-side-effects", delegate {
+                EtgMultiplayerPlugin p = Fresh(); var authored = new GameObject();
+                var launcher = new ExplosionDebrisLauncher(); authored.debrisLaunchers = new[] { launcher };
+                SpawnManager.vfxFactory = delegate(GameObject source) { return null; };
+                p.prefab.explosive = new ExplosiveModifier { explosionData = new ExplosionData { effect = authored, playDefaultSFX = true } };
+                p.Begin(); NetworkProjectile state = p.State(1); Require(p.CreateRemoteProjectile(state), "null visual replica not created");
+                p.StopRemoteProjectilePresentation(state.projectile, true, 1);
+                Require(AkSoundEngine.calls == 0 && launcher.radialCalls == 0 && launcher.directedCalls == 0
+                    && Exploder.calls == 0, "missing visual created tail effects");
             });
             Check("visual-terminal-zero-and-clear-do-not-invent-effects", delegate {
                 EtgMultiplayerPlugin p = Fresh();

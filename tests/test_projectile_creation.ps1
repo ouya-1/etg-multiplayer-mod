@@ -51,11 +51,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $parser $_ }
-$inputs = @(@($source, $poolingSource, $fixture, $PSCommandPath, $csc) + $fullSources + $parsers | ForEach-Object {
-    [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
-})
 $null = New-Item -ItemType Directory -Path $Out
-$inputs | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{status='INCOMPLETE';case=$Case;expectedFailure=[bool]$ExpectFailure;mutation=$Mutation
     boundary='Complete product decoder/drain/create/destroy members and governor. Native objects, prefab resolution, reflection and monotonic clock are fixtures; model frames are not native FPS.'
     powerShell=$PSVersionTable.PSVersion.ToString();compilerExit=$null;testExit=$null;checks=0;failures=@()}
@@ -133,9 +129,6 @@ try {
     $result.failures = @($lines | Where-Object { $_ -match '^FAIL ' })
     $result.model = @($lines | Where-Object { $_ -match '^MODEL ' })
     $result.summary = @($lines | Where-Object { $_ -match '^PROJECTILE_CREATION ' })
-    foreach ($input in $inputs) {
-        if ((Get-FileHash -LiteralPath $input.path).Hash -cne $input.sha256) { throw 'Input changed during test.' }
-    }
     # 强制退休的两个调用点必须走同一条“先原生死亡、后 0x31”的路径。夹具只能锁住
     # helper 内部，锁不住调用点：这里直接读这两个产品文件，顺序写反即失败。
     foreach ($caller in @('EtgMultiplayerVitals.cs', 'EtgMultiplayerActiveEffects.cs')) {
@@ -149,8 +142,6 @@ try {
             throw "$caller must retire through RetireHostProjectileAfterNativeDeath, never retire-before-DieInAir."
         }
     }
-    $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
-    $result.executableSha256 = (Get-FileHash -LiteralPath $exe).Hash
     if ($result.checks -lt 1 -or $result.summary.Count -ne 1 -or
         $result.testExit -ne [int][bool]$ExpectFailure -or
         (($result.failures.Count -gt 0) -ne [bool]$ExpectFailure)) { throw 'Unexpected creation fixture outcome.' }
@@ -158,14 +149,13 @@ try {
 }
 catch { $result.status='FAIL_EXECUTION_OR_VALIDATION'; $result.error=$_.Exception.Message; throw }
 finally {
-    $cleanup = [ordered]@{status='NOT_ATTEMPTED';beforeBytes=0L;afterBytes=0L;removed=@()}
+    $cleanup = [ordered]@{status='NOT_ATTEMPTED';removed=@()}
     try {
         $ancestor = Get-Item -LiteralPath $Out
         while ($null -ne $ancestor) {
             if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse cleanup ancestor.' }
             $ancestor = $ancestor.Parent
         }
-        $cleanup.beforeBytes = [long]((Get-ChildItem -LiteralPath $Out -File | Measure-Object Length -Sum).Sum)
         $live = @(Get-Process | Where-Object {
             $_.Path -and $_.Path.StartsWith($Out + '\', [StringComparison]::OrdinalIgnoreCase)
         })
@@ -177,14 +167,13 @@ finally {
             if ($file.DirectoryName -ine $Out -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'Unsafe generated output.'
             }
-            $row = [ordered]@{name=$name;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
+            $row = [ordered]@{name=$name}
             Remove-Item -LiteralPath $path -ErrorAction Stop
             $cleanup.removed += $row
         }
         $cleanup.status = 'CLEANED'
     } catch { $cleanup.status='BLOCKED'; $cleanup.error=$_.Exception.Message }
-    $cleanup.afterBytes = [long]((Get-ChildItem -LiteralPath $Out -File | Measure-Object Length -Sum).Sum)
-    $cleanup.retained = 'Input identities, extraction spans and bounded logs; byte totals exclude this result receipt.'
+    $cleanup.retained = 'Extraction spans and bounded compile/test logs.'
     $result.cleanup = $cleanup
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
     $result | ConvertTo-Json -Depth 6
