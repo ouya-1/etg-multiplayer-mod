@@ -104,6 +104,7 @@ namespace EtgMultiplayer
             if (projectile.ParticleTrail != null) BraveUtility.EnableEmission(projectile.ParticleTrail, false);
             if (projectile.TrailRenderer != null) projectile.TrailRenderer.Clear();
             if (projectile.CustomTrailRenderer != null) projectile.CustomTrailRenderer.Clear();
+            if (projectile is ArcProjectile) projectile.OnDespawned();
         }
 
         private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
