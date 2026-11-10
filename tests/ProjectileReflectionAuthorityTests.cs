@@ -116,6 +116,9 @@ namespace EtgMultiplayer
         private static int checks, failed;
 
         private void LogTrapAuthority() { }
+        // This legacy authority fixture does not create Meduzi presentation entries.
+        private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
         // This legacy sample fixture does not construct a host native-call lease.
         private bool HostReflectionAllowsUpdate(Projectile p) { return true; }
         private void ApplyProjectileReflectionComponents(NetworkProjectile state)
