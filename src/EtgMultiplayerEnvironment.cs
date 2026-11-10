@@ -1040,7 +1040,6 @@ namespace EtgMultiplayer
                     || target.specRigidbody == null) return false;
                 // The first received packet may already describe a pushed table
                 // if the original flip was lost. Apply its pose after either path.
-                target.specRigidbody.CanBePushed = true;
                 MoveTableToWorldPosition(target, position);
                 ReindexTableAfterMove(target);
                 return true;
@@ -3393,17 +3392,6 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 TickClientDragunBridge();
-                // Flipped replica tables stay pushable so a teammate can push
-                // them too; the pose they produce is reported to the host (see
-                // TickClientTablePush) which stays authoritative, so the two
-                // bodies converge instead of fighting.
-                foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions)
-                {
-                    FlippableCover pushed = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
-                    if (pushed != null && pushed.IsFlipped && pushed.specRigidbody != null
-                        && !pushed.specRigidbody.CanBePushed)
-                        pushed.specRigidbody.CanBePushed = true;
-                }
                 // Bounded per tick: a room's whole snapshot arrives at once and
                 // replaying all of it in one frame is what produced the 127ms
                 // client frame.  Leftovers stay pending for the next tick.
