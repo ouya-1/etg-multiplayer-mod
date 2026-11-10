@@ -2642,7 +2642,7 @@ namespace EtgMultiplayer
                 {
                     MinorBreakable minor = (MinorBreakable)target;
                     bool goop = minor.goopsOnBreak;
-                    PrepareKickableBreak(minor, position);
+                    if (!PrepareKickableBreak(minor, position)) return false;
                     // The host's fairy (if any) arrives through enemy sync; a
                     // local replay must not roll its own pot-fairy spawn.
                     bool fairy = minor.canSpawnFairy;

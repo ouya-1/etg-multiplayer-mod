@@ -1,5 +1,5 @@
 param([ValidateSet('None','ClientKick','Identity','Range','Scope','World','Supersession','BreakPosition','BreakGoop','GenericBreakPosition','ReplayBudget',
-    'PendingAck','QueueDispatch','QueueEpoch','QueueFloor','QueueGeneration','StaleLedger','Reserved')]
+    'PendingAck','QueueDispatch','QueueEpoch','QueueFloor','QueueGeneration','StaleLedger','Reserved','BreakSelection','BreakSafe','BreakCachedFrame')]
     [string]$Mutation='None')
 $ErrorActionPreference='Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -9,12 +9,10 @@ $inputs=Join-Path $out 'inputs'
 $null=New-Item -ItemType Directory -Path $inputs
 $files=@('src/EtgMultiplayerKickable.cs','src/EtgMultiplayerKickableWire.cs','src/EtgMultiplayerEnvironment.cs','src/EtgMultiplayerFireplace.cs',
     'src/EtgMultiplayerTransactionLedger.cs','src/EtgMultiplayerProtocol.cs','tests/KickableTests.cs','tests/test_kickable.ps1')
-$manifest=foreach($relative in $files) {
+foreach($relative in $files) {
     $dest=Join-Path $inputs ([IO.Path]::GetFileName($relative))
     Copy-Item -LiteralPath (Join-Path $project $relative) -Destination $dest
-    [ordered]@{path=$relative;sha256=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash}
 }
-$manifest|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding utf8
 $source=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerKickable.cs'))
 $wire=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerKickableWire.cs'))
 $envSource=[IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerEnvironment.cs'))
@@ -58,7 +56,7 @@ switch($Mutation) {
     Supersession { $from='&& ((previous.Flags & Broken) == 0 || (next.Flags & Broken) != 0)';$to='';$expected='FAIL: broken cannot become alive' }
     BreakPosition { $from='PositionKickable(binding, new Vector3(value.X, value.Y, value.Z));';$to='';$expected='FAIL: authoritative pose without client physics' }
     BreakGoop { $from='binding.minor.goopsOnBreak = false;';$to='';$expected='FAIL: delayed break cannot produce duplicate gameplay goop' }
-    GenericBreakPosition { $from='PositionKickable(binding, new Vector3(position.x, position.y, binding.item.transform.position.z));';$to='';$expected='FAIL: generic break arriving first uses authoritative final position' }
+    GenericBreakPosition { $from='PositionKickable(binding, new Vector3(position.x, position.y, snapshot.value.Z));';$to='';$expected='FAIL: generic break arriving first uses authoritative final position' }
     ReplayBudget { $from='budget = 16;';$to='budget = 17;';$expected='FAIL: client replay obeys sixteen-operation frame budget' }
     PendingAck { $from='fireplace || kickable ? EnvironmentAckBusy : EnvironmentAckApplied';$to='EnvironmentAckApplied';$expected='FAIL: pending duplicate not acknowledged as executed' }
     QueueDispatch { $from='byte answer = ApplyKickableRequest(request.packet, request.slot);';$to='byte answer = EnvironmentAckApplied;';$expected='FAIL: queue uses native kick dispatcher' }
@@ -66,6 +64,9 @@ switch($Mutation) {
     QueueFloor { $from='request.floor != hostFloorCounter';$to='false';$expected='FAIL: queued identity rejected floor' }
     QueueGeneration { $from='queue.connection.connectionGeneration != request.connectionGeneration';$to='false';$expected='FAIL: queued identity rejected generation' }
     StaleLedger { $from='queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);';$to='';$expected='FAIL: stale duplicate remains terminal' }
+    BreakSelection { $from='binding.minor.breakAnimName = clip.name;';$to='';$expected='FAIL: terminal sprite selects native break clip 359' }
+    BreakSafe { $from='binding.minor.explodesOnBreak = !safe && binding.explodesOnBreak;';$to='binding.minor.explodesOnBreak = binding.explodesOnBreak;';$expected='FAIL: terminal clip preserves authored or safe break branch 360' }
+    BreakCachedFrame { $from='binding.minor.IsBroken && binding.item.sprite.hasOffScreenCachedUpdate';$to='false';$expected='FAIL: offscreen terminal captures native cached break frame' }
     Reserved { $from='|| packet[27] != 0 || BitConverter.ToUInt32(packet, 36) != 0';$to='';$expected='FAIL: invalid state field 27' }
 }
 if($Mutation -ne 'None') {

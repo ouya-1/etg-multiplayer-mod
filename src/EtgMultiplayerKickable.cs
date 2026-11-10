@@ -14,6 +14,8 @@ namespace EtgMultiplayer
             public MinorBreakable minor;
             public Dungeon dungeon;
             public int id;
+            public string breakAnimName;
+            public bool destroyOnBreak, makeParallelOnBreak, explodesOnBreak;
         }
 
         private sealed class KickableSnapshot
@@ -67,7 +69,9 @@ namespace EtgMultiplayer
             // Capture the authored identity before native Kick detaches/moves the object.
             kickableBindings.Add(instance, new KickableBinding {
                 item = __instance, minor = minor, dungeon = gm.Dungeon,
-                id = ComputeEnvironmentId(EnvironmentMinor, minor)
+                id = ComputeEnvironmentId(EnvironmentMinor, minor),
+                breakAnimName = minor.breakAnimName, destroyOnBreak = minor.destroyOnBreak,
+                makeParallelOnBreak = minor.makeParallelOnBreak, explodesOnBreak = minor.explodesOnBreak
             });
         }
 
@@ -225,7 +229,8 @@ namespace EtgMultiplayer
             Vector3 position = binding.item.transform.position;
             byte flags = binding.minor.IsBroken ? KickableWire.Broken
                 : binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f ? KickableWire.Rolling : (byte)0;
-            int sprite = binding.item.sprite.spriteId;
+            int sprite = binding.minor.IsBroken && binding.item.sprite.hasOffScreenCachedUpdate
+                ? binding.item.sprite.offScreenCachedID : binding.item.sprite.spriteId;
             KickableSnapshot snapshot;
             if (!kickableSnapshots.TryGetValue(binding.id, out snapshot))
             {
@@ -277,14 +282,32 @@ namespace EtgMultiplayer
             binding.item.specRigidbody.Reinitialize();
         }
 
-        private void PrepareKickableBreak(Component component, Vector2 position)
+        private bool PrepareKickableBreak(Component component, Vector2 position)
         {
             KickableBinding binding = FindKickable(component);
-            if (binding == null || binding.minor.IsBroken) return;
-            PositionKickable(binding, new Vector3(position.x, position.y, binding.item.transform.position.z));
-            // FinishBreak may run later from an animation callback. This broken replica
-            // must not generate another gameplay goop circle after the host's goop journal.
-            binding.minor.goopsOnBreak = false;
+            if (binding == null || binding.minor.IsBroken) return true;
+            KickableSnapshot snapshot;
+            if (!kickableSnapshots.TryGetValue(binding.id, out snapshot)
+                || (snapshot.value.Flags & KickableWire.Broken) == 0) return false;
+            foreach (tk2dSpriteAnimationClip clip in binding.item.spriteAnimator.Library.clips)
+            {
+                bool safe = binding.item.RollingDestroysSafely && clip.name == binding.item.RollingBreakAnim;
+                if (!safe && clip.name != binding.breakAnimName
+                    && Array.IndexOf(binding.item.impactAnimations, clip.name) < 0) continue;
+                foreach (tk2dSpriteAnimationFrame frame in clip.frames)
+                {
+                    if (frame.spriteCollection != binding.item.sprite.Collection
+                        || frame.spriteId != snapshot.value.Sprite) continue;
+                    PositionKickable(binding, new Vector3(position.x, position.y, snapshot.value.Z));
+                    binding.minor.breakAnimName = clip.name;
+                    binding.minor.destroyOnBreak = safe || binding.destroyOnBreak;
+                    binding.minor.makeParallelOnBreak = !safe && binding.makeParallelOnBreak;
+                    binding.minor.explodesOnBreak = !safe && binding.explodesOnBreak;
+                    binding.minor.goopsOnBreak = false;
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void ReplayKickable(KickableSnapshot snapshot, KickableBinding binding)
@@ -302,6 +325,7 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(value.Y), 0, broken, 20, 4);
                 broken[25] = EnvironmentMinor;
                 if (!TryReplayEnvironmentState(broken)) return;
+                ClearPendingEnvironmentReplay(value.Id);
             }
             else
             {

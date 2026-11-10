@@ -78,20 +78,40 @@ public class SpeculativeRigidbody
     public int Reinitializations;
     public void Reinitialize() { Reinitializations++; }
 }
-public class SpriteCollection { public object[] spriteDefinitions=new object[100]; }
+public class SpriteCollection { public object[] spriteDefinitions=new object[600]; }
 public class Sprite
 {
     public int spriteId=3;
+    public bool hasOffScreenCachedUpdate;
+    public int offScreenCachedID;
     public SpriteCollection Collection=new SpriteCollection();
     public void SetSprite(int id) { spriteId=id; }
 }
-public class Animator { public int Stops; public void Stop() { Stops++; } }
+public class tk2dSpriteAnimationFrame
+{
+    public SpriteCollection spriteCollection;
+    public int spriteId;
+}
+public class tk2dSpriteAnimationClip
+{
+    public string name;
+    public tk2dSpriteAnimationFrame[] frames;
+}
+public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
+public class Animator
+{
+    public int Stops;
+    public tk2dSpriteAnimation Library;
+    public void Stop() { Stops++; }
+}
 public class MinorBreakable:Component
 {
     public bool IsBroken,goopsOnBreak=true,canSpawnFairy=true,FailBreak;
+    public bool destroyOnBreak=true,makeParallelOnBreak=true,explodesOnBreak=true;
+    public string breakAnimName="red_barrel_explode_idle",BrokenAnimation;
     public int BreakCalls;
     public Vector3 BrokenAt;
-    public void Break() { BreakCalls++; if(FailBreak)return; IsBroken=true;BrokenAt=transform.position; }
+    public void Break() { BreakCalls++; if(FailBreak)return; IsBroken=true;BrokenAt=transform.position;BrokenAnimation=breakAnimName; }
 }
 public class HealthHaver { public bool IsDead; }
 public class PlayerController
@@ -119,7 +139,23 @@ public class KickableObject:Component
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     public Sprite sprite=new Sprite();
     public Animator spriteAnimator=new Animator();
-    public KickableObject() { minor=new MinorBreakable();minor.transform=transform; }
+    public bool RollingDestroysSafely=true;
+    public string RollingBreakAnim="red_barrel_break";
+    public string[] impactAnimations={"red_barrel_explode_north","red_barrel_explode_right","red_barrel_explode_south","red_barrel_explode_left"};
+    public KickableObject()
+    {
+        minor=new MinorBreakable();minor.transform=transform;
+        var clips=new List<tk2dSpriteAnimationClip>();
+        string[] names={"red_barrel_explode_right","red_barrel_explode_left","red_barrel_explode_north","red_barrel_explode_south","red_barrel_explode_idle","red_barrel_break"};
+        int[][] sprites={new[]{339,354},new[]{339,354},new[]{320,345},new[]{320,345},new[]{359,361},new[]{360}};
+        for(int index=0;index<names.Length;index++)
+        {
+            var frames=new List<tk2dSpriteAnimationFrame>();
+            foreach(int spriteId in sprites[index]) frames.Add(new tk2dSpriteAnimationFrame { spriteCollection=sprite.Collection,spriteId=spriteId });
+            clips.Add(new tk2dSpriteAnimationClip { name=names[index],frames=frames.ToArray() });
+        }
+        spriteAnimator.Library=new tk2dSpriteAnimation { clips=clips.ToArray() };
+    }
     public float GetDistanceToPoint(Vector2 p) { return (float)Math.Sqrt((p.x-transform.position.x)*(p.x-transform.position.x)+(p.y-transform.position.y)*(p.y-transform.position.y)); }
     public void ForceDeregister() { Deregistrations++;NativeRoomLookup.Room.registered.Remove(this);RoomHandler.unassignedInteractableObjects.Remove(this); }
     public void Start() { }
@@ -166,6 +202,7 @@ namespace EtgMultiplayer
         private bool IsClient,sessionStarted=true,hosting=true,localDowned,ready=true,TransportReady=true,HasManualPeer=true;
         private bool remoteFresh=true,remoteDown,replayingEnvironment,replayingTrap;
         private int mySlot=1,hostFloorCounter=1,genericApplies;
+        private int clearedReplayId;
         private uint environmentRequestCounter,sessionEpoch=1;
         private Vector2 remotePosition;
         private sealed class ClientEnvironmentRequest { public int id;public byte[] packet; }
@@ -184,6 +221,7 @@ namespace EtgMultiplayer
         // QUEUE_SOURCE
         // MINOR_REPLAY_SOURCE
         private byte ApplyFireplaceRequest(byte[] packet,int slot,bool waitForPosition = false) { throw new Exception("wrong fireplace dispatcher"); }
+        private void ClearPendingEnvironmentReplay(int id) { clearedReplayId=id; }
         private bool EnvironmentRequestAnswersWithoutWork(int id,byte kind) { throw new Exception("kickable entered generic fast path"); }
         private void ReplyEnvironmentTerminalState(int id,uint txn,PeerHandle source) { throw new Exception("wrong terminal dispatcher"); }
         private void SendEnvironmentAck(PeerHandle source,byte status,uint txn,int id,float applied) { acknowledgements.Add(status); }
@@ -228,7 +266,7 @@ namespace EtgMultiplayer
         private static byte[] Request(uint sequence)
         { return KickableWire.Build(Magic,ProtocolRevision,true,new KickableEvent { Id=123,Sequence=sequence,Slot=1 }); }
         private static byte[] State(uint sequence,float x,byte flags)
-        { return KickableWire.Build(Magic,ProtocolRevision,false,new KickableEvent { Id=123,Sequence=sequence,X=x,Y=2,Z=7,Flags=flags,Sprite=4 }); }
+        { return KickableWire.Build(Magic,ProtocolRevision,false,new KickableEvent { Id=123,Sequence=sequence,X=x,Y=2,Z=7,Flags=flags,Sprite=flags==KickableWire.Broken?359:4 }); }
         private static void WireTests()
         {
             KickableEvent value;
@@ -302,9 +340,11 @@ namespace EtgMultiplayer
             p.HandleKickableState(State(5,9,2));p.TickKickables(0.1f);
             Check(item.minor.BreakCalls==1,"repeated terminal does not break twice");
             p=Setup(true,out item);
-            Check(p.ReplayMinorForTest(item.minor,new Vector2(31,2))&&item.minor.BrokenAt.x==31,
-                "generic break arriving first uses authoritative final position");
-            p.HandleKickableState(State(1,4,1));p.TickKickables(0.1f);
+            Check(!p.ReplayMinorForTest(item.minor,new Vector2(31,2))&&item.minor.BreakCalls==0,
+                "generic break waits for the authored terminal sprite");
+            p.HandleKickableState(State(1,31,2));p.TickKickables(0.1f);
+            Check(item.minor.BrokenAt.x==31,"generic break arriving first uses authoritative final position");
+            p.HandleKickableState(State(2,4,1));p.TickKickables(0.1f);
             Check(item.transform.position.x==31&&item.minor.BreakCalls==1,
                 "late rolling snapshot cannot move generic broken replica");
             p=Setup(true,out item);item.minor.FailBreak=true;
@@ -360,6 +400,57 @@ namespace EtgMultiplayer
             foreach(var nextItem in many)if(nextItem.specRigidbody.Reinitializations>0)moved++;
             Check(moved==17,"budget-deferred snapshot replays on next tick");
         }
+        private static void BreakAnimationTests()
+        {
+            int[] sprites={359,361,320,345,339,354,360};
+            string[] clips={"red_barrel_explode_idle","red_barrel_explode_idle","red_barrel_explode_north","red_barrel_explode_north","red_barrel_explode_right","red_barrel_explode_right","red_barrel_break"};
+            for(int index=0;index<sprites.Length;index++)
+            {
+                KickableObject item;
+                var plugin=Setup(true,out item);
+                item.minor.breakAnimName="red_barrel_break";
+                item.minor.makeParallelOnBreak=false;item.minor.explodesOnBreak=false;
+                byte[] packet=State(1,17,2);
+                Array.Copy(BitConverter.GetBytes(sprites[index]),0,packet,32,4);
+                plugin.HandleKickableState(packet);plugin.TickKickables(0.1f);
+                Check(item.minor.IsBroken&&item.minor.BrokenAnimation==clips[index],"terminal sprite selects native break clip "+sprites[index]);
+                bool safe=sprites[index]==360;
+                Check(item.minor.destroyOnBreak&&item.minor.makeParallelOnBreak==!safe&&item.minor.explodesOnBreak==!safe,
+                    "terminal clip preserves authored or safe break branch "+sprites[index]);
+                Check(item.Kicks==0&&!item.minor.goopsOnBreak,"terminal animation adds no client physics or goop "+sprites[index]);
+                Check(plugin.clearedReplayId==123,"terminal animation retires generic pending replay "+sprites[index]);
+                plugin.HandleKickableState(packet);plugin.TickKickables(0.1f);
+                Check(item.minor.BreakCalls==1,"terminal animation does not repeat "+sprites[index]);
+            }
+            KickableObject waiting;
+            var pending=Setup(true,out waiting);
+            pending.HandleKickableState(State(1,5,1));
+            Check(!pending.ReplayMinorForTest(waiting.minor,new Vector2(17,2))&&waiting.minor.BreakCalls==0,
+                "rolling snapshot cannot authorize terminal animation");
+            byte[] unmatched=State(2,17,2);
+            Array.Copy(BitConverter.GetBytes(500),0,unmatched,32,4);
+            pending.HandleKickableState(unmatched);pending.TickKickables(0.1f);
+            Check(waiting.minor.BreakCalls==0&&waiting.minor.breakAnimName=="red_barrel_explode_idle"
+                &&waiting.minor.explodesOnBreak,"unmatched sprite does not consume or replace native break");
+            pending.HandleKickableState(State(3,17,2));pending.TickKickables(0.1f);
+            Check(waiting.minor.IsBroken&&waiting.minor.BreakCalls==1,"later valid terminal completes pending animation");
+            pending=Setup(true,out waiting);
+            pending.HandleKickableState(State(1,17,2));pending.ClearKickables();
+            Check(!pending.ReplayMinorForTest(waiting.minor,new Vector2(17,2)),"reset removes prior terminal animation input");
+            var ordinary=new MinorBreakable();
+            Check(pending.ReplayMinorForTest(ordinary,new Vector2(17,2))&&ordinary.IsBroken,
+                "non-kickable keeps native generic break");
+            var host=Setup(false,out waiting);
+            waiting.minor.IsBroken=true;waiting.sprite.spriteId=4;
+            waiting.sprite.hasOffScreenCachedUpdate=true;waiting.sprite.offScreenCachedID=360;
+            host.CaptureKickableBreak(waiting.minor);
+            Check(host.kickableSnapshots[123].value.Sprite==360,
+                "offscreen terminal captures native cached break frame");
+            waiting.minor.IsBroken=false;waiting.specRigidbody.Velocity=new Vector2(3,0);
+            host.CaptureKickable(FindKickable(waiting),true);
+            Check(host.kickableSnapshots[123].value.Sprite==4,
+                "offscreen terminal capture leaves rolling sampling unchanged");
+        }
         private static void QueueTests()
         {
             KickableObject item;
@@ -389,7 +480,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            try { WireTests();RuntimeTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
+            try { WireTests();RuntimeTests();BreakAnimationTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
             catch(Exception e) { Console.WriteLine(e.Message);return 1; }
         }
     }
