@@ -1,0 +1,255 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class ReinforcementVfxSource
+        {
+            public tk2dBaseSprite sprite;
+            public tk2dSpriteAnimator animator;
+            public ReinforcementVfxWire.Record record;
+        }
+        private sealed class ReinforcementVfxView
+        {
+            public tk2dSpriteAnimator animator;
+            public bool created;
+        }
+        private readonly Dictionary<AIActor, ulong> reinforcementAudioCaptures = new Dictionary<AIActor, ulong>();
+        private readonly Dictionary<ulong, ReinforcementVfxSource> reinforcementSources
+            = new Dictionary<ulong, ReinforcementVfxSource>();
+        private readonly Dictionary<ulong, ReinforcementVfxView> reinforcementViews
+            = new Dictionary<ulong, ReinforcementVfxView>();
+        private ReinforcementVfxWire.Receiver reinforcementReceiver = new ReinforcementVfxWire.Receiver();
+        private uint reinforcementSnapshotSequence;
+        private int reinforcementSnapshotFrame = -1;
+        private double reinforcementClockOffset;
+        private bool reinforcementClockSeeded;
+        private uint reinforcementSnapshotLocalMs;
+        private float reinforcementSnapshotAge, reinforcementSnapshotArrived;
+
+        private void InstallReinforcementVfx(Harmony harmony)
+        {
+            Type iterator = typeof(AIActor).GetNestedType("<HandleReinforcementFall_CR>c__Iterator1", BindingFlags.NonPublic);
+            harmony.Patch(AccessTools.Method(iterator, "MoveNext"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveReinforcementVfxTranspiler"));
+        }
+
+        public static IEnumerable<CodeInstruction> ObserveReinforcementVfxTranspiler(
+            IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+        {
+            List<CodeInstruction> body = new List<CodeInstruction>(instructions);
+            FieldInfo owner = __originalMethod.DeclaringType.GetField("$this", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo depth = AccessTools.Method(typeof(tk2dBaseSprite), "UpdateZDepth", Type.EmptyTypes);
+            MethodInfo observe = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ObserveNativeReinforcementVfx");
+            CodeInstruction spriteLoad = null;
+            int kind = 0;
+            for (int index = 0; index < body.Count; index++)
+            {
+                CodeInstruction instruction = body[index];
+                yield return instruction;
+                MethodInfo component = instruction.operand as MethodInfo;
+                if (component != null && component.Name == "GetComponent" && component.IsGenericMethod
+                    && component.GetGenericArguments()[0] == typeof(tk2dBaseSprite))
+                {
+                    CodeInstruction store = body[index + 1];
+                    if (store.opcode == OpCodes.Stloc_1) spriteLoad = new CodeInstruction(OpCodes.Ldloc_1);
+                    else if (store.opcode == OpCodes.Stloc_S) spriteLoad = new CodeInstruction(OpCodes.Ldloc_S, store.operand);
+                    else if (store.opcode == OpCodes.Stloc) spriteLoad = new CodeInstruction(OpCodes.Ldloc, store.operand);
+                    else throw new MissingMemberException("AIActor reinforcement sprite local");
+                }
+                if (!instruction.Calls(depth)) continue;
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Ldfld, owner);
+                yield return new CodeInstruction(spriteLoad.opcode, spriteLoad.operand);
+                yield return new CodeInstruction(OpCodes.Ldc_I4, kind++);
+                yield return new CodeInstruction(OpCodes.Call, observe);
+            }
+            if (kind != 2) throw new MissingMemberException("AIActor reinforcement VFX observation sites");
+        }
+
+        private static bool ReinforcementAudioName(AIActor actor, string name)
+        {
+            return name == (string.IsNullOrEmpty(actor.OverrideSpawnReticleAudio)
+                ? "Play_ENM_spawn_reticle_01" : actor.OverrideSpawnReticleAudio)
+                || name == (string.IsNullOrEmpty(actor.OverrideSpawnAppearAudio)
+                    ? "Play_ENM_spawn_appear_01" : actor.OverrideSpawnAppearAudio);
+        }
+
+        private void RememberReinforcementAudio(AIActor actor, string name, ulong sequence)
+        {
+            if (actor.reinforceType == AIActor.ReinforceType.FullVfx && actor.IsInReinforcementLayer
+                && ReinforcementAudioName(actor, name)) reinforcementAudioCaptures[actor] = sequence;
+        }
+
+        public static void ObserveNativeReinforcementVfx(AIActor actor, tk2dBaseSprite sprite, int kind)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted) return;
+            ulong sequence;
+            if (!plugin.reinforcementAudioCaptures.TryGetValue(actor, out sequence)) return;
+            plugin.reinforcementAudioCaptures.Remove(actor);
+            int id = plugin.EnemyIdForActor(actor);
+            RoomHandler room = actor.ParentRoom;
+            if (id < 0 || room == null) return;
+            plugin.reinforcementSources[sequence] = new ReinforcementVfxSource {
+                sprite = sprite, animator = sprite.GetComponent<tk2dSpriteAnimator>(),
+                record = new ReinforcementVfxWire.Record { AudioSequence = sequence,
+                    Enemy = (ushort)id, Kind = (byte)kind,
+                    RoomX = room.area.basePosition.x, RoomY = room.area.basePosition.y } };
+        }
+
+        private void TickReinforcementVfx()
+        {
+            if (IsClient)
+            {
+                ApplyReinforcementVfx();
+                return;
+            }
+            if (!hosting || !sessionStarted || hostFloorCounter <= 0) return;
+            if (Time.frameCount == reinforcementSnapshotFrame) return;
+            reinforcementSnapshotFrame = Time.frameCount;
+            List<ReinforcementVfxWire.Record> records = new List<ReinforcementVfxWire.Record>();
+            List<ulong> ended = new List<ulong>();
+            foreach (KeyValuePair<ulong, ReinforcementVfxSource> pair in reinforcementSources)
+            {
+                ReinforcementVfxSource source = pair.Value;
+                if (source.sprite == null || !source.sprite.gameObject.activeInHierarchy)
+                { ended.Add(pair.Key); continue; }
+                tk2dSpriteAnimationClip clip = source.animator.CurrentClip ?? source.animator.DefaultClip;
+                Vector3 position = source.sprite.transform.position, scale = source.sprite.transform.localScale;
+                ReinforcementVfxWire.Record record = source.record;
+                record.Phase = source.animator.clipTime;
+                record.Fps = source.animator.ClipFps > 0 ? source.animator.ClipFps : clip.fps;
+                record.Frames = clip.frames.Length;
+                record.Paused = source.animator.Paused || tk2dSpriteAnimator.g_Paused || !source.animator.enabled;
+                record.X = position.x; record.Y = position.y; record.Z = position.z;
+                record.Height = source.sprite.HeightOffGround;
+                record.ScaleX = scale.x; record.ScaleY = scale.y; record.ScaleZ = scale.z;
+                records.Add(record);
+            }
+            foreach (ulong sequence in ended) reinforcementSources.Remove(sequence);
+            uint snapshotSequence = ++reinforcementSnapshotSequence;
+            if (snapshotSequence == 0) snapshotSequence = ++reinforcementSnapshotSequence;
+            ReinforcementVfxWire.Snapshot snapshot = new ReinforcementVfxWire.Snapshot {
+                Sequence = snapshotSequence, HostMs = unchecked((uint)Environment.TickCount),
+                ScaledTime = BraveTime.ScaledTimeSinceStartup, TimeScale = Time.timeScale, Records = records.ToArray() };
+            int start = 0;
+            do
+            {
+                BroadcastWorldPacket(ReinforcementVfxWire.Encode(snapshot, start, ProtocolRevision));
+                start += ReinforcementVfxWire.MaxRecords;
+            } while (start < records.Count);
+        }
+
+        private void HandleReinforcementVfx(byte[] packet)
+        {
+            ReinforcementVfxWire.Snapshot chunk; int start;
+            if (!ReinforcementVfxWire.TryRead(packet, ProtocolRevision, out chunk, out start)
+                || !reinforcementReceiver.Accept(chunk, start, BitConverter.ToUInt16(packet, 12))) return;
+            reinforcementSnapshotLocalMs = unchecked((uint)Environment.TickCount);
+            reinforcementSnapshotArrived = Time.unscaledTime;
+            double offset = unchecked((int)(reinforcementSnapshotLocalMs - chunk.HostMs));
+            if (reinforcementClockSeeded && offset < reinforcementClockOffset)
+                reinforcementClockOffset = offset;
+        }
+
+        private void ApplyReinforcementVfx()
+        {
+            ReinforcementVfxWire.Snapshot snapshot = reinforcementReceiver.Current;
+            if (snapshot == null) return;
+            if (!reinforcementClockSeeded)
+            {
+                Peer peer;
+                if (!peers.TryGetValue(manualPeer, out peer) || peer.rttMs < 0) return;
+                reinforcementClockOffset = unchecked((int)(reinforcementSnapshotLocalMs - snapshot.HostMs))
+                    - peer.rttMs * 0.5;
+                reinforcementClockSeeded = true;
+            }
+            reinforcementSnapshotAge = (float)Math.Max(0,
+                unchecked((int)(reinforcementSnapshotLocalMs - snapshot.HostMs)) - reinforcementClockOffset) * 0.001f;
+            float age = reinforcementSnapshotAge + Time.unscaledTime - reinforcementSnapshotArrived;
+            HashSet<ulong> live = new HashSet<ulong>();
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            RoomHandler room = player == null ? null : player.CurrentRoom;
+            foreach (ReinforcementVfxWire.Record record in snapshot.Records)
+            {
+                live.Add(record.AudioSequence);
+                ReinforcementVfxView view;
+                if (!reinforcementViews.TryGetValue(record.AudioSequence, out view))
+                { view = new ReinforcementVfxView(); reinforcementViews.Add(record.AudioSequence, view); }
+                float phase = ReinforcementVfxWire.PhaseSeconds(record, age, snapshot.TimeScale);
+                if (room == null || room.area.basePosition.x != record.RoomX || room.area.basePosition.y != record.RoomY
+                    || phase >= record.Frames / record.Fps) continue;
+                if (!view.created)
+                {
+                    GameObject effect = (GameObject)UnityEngine.Object.Instantiate(ResourceCache.Acquire(record.Kind == 0
+                        ? "Global VFX/VFX_SpawnEnemy_Reticle" : "Global VFX/VFX_Bullet_Spawn"));
+                    effect.transform.parent = room.hierarchyParent;
+                    view.animator = effect.GetComponent<tk2dSpriteAnimator>();
+                    view.animator.ignoreTimeScale = true;
+                    view.created = true;
+                }
+                if (view.animator == null) continue;
+                tk2dBaseSprite sprite = view.animator.Sprite;
+                sprite.transform.position = new Vector3(record.X, record.Y, record.Z);
+                sprite.transform.localScale = new Vector3(record.ScaleX, record.ScaleY, record.ScaleZ);
+                sprite.HeightOffGround = record.Height;
+                sprite.UpdateZDepth();
+                float rate = record.Paused ? 0 : snapshot.TimeScale;
+                view.animator.deferNextStartClip = true;
+                view.animator.Play(view.animator.DefaultClip, 0, record.Fps * (rate > 0 ? rate : 1), true);
+                view.animator.SetFrame((int)(phase * record.Fps), false);
+                view.animator.clipTime = phase * record.Fps;
+                view.animator.Paused = rate == 0;
+            }
+            foreach (ulong sequence in new List<ulong>(reinforcementViews.Keys))
+            {
+                if (live.Contains(sequence)) continue;
+                ReinforcementVfxView view = reinforcementViews[sequence];
+                if (view.animator != null) UnityEngine.Object.Destroy(view.animator.gameObject);
+                reinforcementViews.Remove(sequence);
+            }
+        }
+
+        private int ReinforcementAudioDisposition(AuthoredAudioDeliveryWire.Frame frame)
+        {
+            if (frame.Kind != AuthoredAudioDeliveryWire.Event || frame.Site != 3) return 0;
+            AIActor prefab = ResolveEnemyResourcePrefab(frame.Guid);
+            if (prefab == null || prefab.reinforceType != AIActor.ReinforceType.FullVfx
+                || !ReinforcementAudioName(prefab, frame.Name)) return 0;
+            ReinforcementVfxWire.Snapshot snapshot = reinforcementReceiver.Current;
+            if (snapshot == null || !reinforcementClockSeeded) return -1;
+            foreach (ReinforcementVfxWire.Record record in snapshot.Records)
+            {
+                if (record.AudioSequence != frame.CaptureSequence) continue;
+                float age = reinforcementSnapshotAge + Time.unscaledTime - reinforcementSnapshotArrived;
+                float phase = ReinforcementVfxWire.PhaseSeconds(record, age, snapshot.TimeScale);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                RoomHandler room = player == null ? null : player.CurrentRoom;
+                if (room == null) return -1;
+                if (phase >= record.Frames / record.Fps || room.area.basePosition.x != record.RoomX
+                    || room.area.basePosition.y != record.RoomY) return 2;
+                ReinforcementVfxView view;
+                return reinforcementViews.TryGetValue(record.AudioSequence, out view)
+                    && view.animator != null ? 1 : -1;
+            }
+            return unchecked((int)(snapshot.HostMs - frame.CreatedMs)) > 0 ? 2 : -1;
+        }
+
+        private void ClearReinforcementVfx()
+        {
+            foreach (ReinforcementVfxView view in reinforcementViews.Values)
+                if (view.animator != null) UnityEngine.Object.Destroy(view.animator.gameObject);
+            reinforcementViews.Clear(); reinforcementSources.Clear(); reinforcementAudioCaptures.Clear();
+            reinforcementReceiver = new ReinforcementVfxWire.Receiver();
+            reinforcementClockSeeded = false; reinforcementSnapshotFrame = -1;
+        }
+    }
+}

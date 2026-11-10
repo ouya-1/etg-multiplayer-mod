@@ -202,6 +202,7 @@ namespace EtgMultiplayer
                 if (journal != null) journal.Cancel(sequence);
             }
             enemyScriptAudioCaptured++;
+            RememberReinforcementAudio(actor, eventName, sequence);
             // 按实体 id 分账：明细行有 8 条上限，会被第一个开枪的敌人占满，之后就无法回答
             // 「某一具到底有没有脚本直调音效」。这里只记 id 与条数，不记事件名。
             int counted;

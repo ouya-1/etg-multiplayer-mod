@@ -64,7 +64,8 @@ namespace EtgMultiplayer
         // 0.220.0 = **未部署**：#332 第二批七候选整合（PastScene 214 / Duel 215 / Punchout 216 /
         //   DoorLord 210 / Helicopter 211 / LichCosmic 212 / RoarDummy 213）。
         // 0.231.0 = **未部署**：#332 与协议155主线整合，LichCosmic改用0xFC，保留钻头候选0xF8。
-        public const string PluginVersion = "0.231.0";
+        // 0.232.0 = **未部署**：#513 默认增援红圈/appear实际相位与位置快照使用0xFD。
+        public const string PluginVersion = "0.232.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1470,6 +1471,8 @@ namespace EtgMultiplayer
                 // #368：通用敌人具名 VFX（帧事件转译器 + PlayVfx/StopVfx/OnPreDeath 捕获）。形状不符时整条通道不启用。
                 try { InstallEnemyVfxHooks(h); }
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
+                try { InstallReinforcementVfx(h); }
+                catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
                 // #370：通用死亡附属物（头盔脱落 + 死亡 debris launcher）的主机捕获事实通道。
@@ -1917,6 +1920,7 @@ namespace EtgMultiplayer
             TickBeholsterCharge(dt);
             TickEnemyExplosionVisuals();
             TickFuselierTraps();
+            TickReinforcementVfx();
             TickAuthoredAudioTransport();
             TickStatueEyeGlow();
             TickGullOutro();
@@ -5151,6 +5155,7 @@ namespace EtgMultiplayer
             ClearBeholsterCharge();
             ClearBabyDragun();
             ClearEnemyVfx();
+            ClearReinforcementVfx();
             ClearEnemyChildAnimator();
             ClearEnemyDeathDrop();
             ClearEnemyForm();
@@ -6367,6 +6372,7 @@ namespace EtgMultiplayer
                 || type == BeholsterChargeWire.Message
                 || type == BabyDragunWire.Message
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
+                || type == ReinforcementVfxWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == ProjectileReflectionTransportWire.Message
                 || type == HelicopterDeathWire.Message
@@ -6874,6 +6880,7 @@ namespace EtgMultiplayer
             else if (type == HelicopterDeathWire.Message) { if (IsClient) ApplyHelicopterDeath(data); }
             else if (type == EnemyExplosionWire.Message) { if (IsClient) HandleEnemyExplosionVisual(data); }
             else if (type == FuselierTrapWire.Message) { if (IsClient) HandleFuselierTraps(data); }
+            else if (type == ReinforcementVfxWire.Message) { if (IsClient) HandleReinforcementVfx(data); }
             else if (type == AuthoredAudioDeliveryWire.Message) { if (IsClient) HandleAuthoredAudioDelivery(data); }
             else if (type == PlayerImpactAudioWire.Message) { if (IsClient) HandlePlayerImpactAudio(data); }
             // #639：玩家着火跨阈值红径向爆点（主机 → 全体；客机只调原生同一串粒子调用）。
@@ -7138,6 +7145,8 @@ namespace EtgMultiplayer
                     return EnemyVfxWire.Valid(data, ProtocolRevision);
                 case FuselierTrapWire.Message:
                     return FuselierTrapWire.Valid(data, ProtocolRevision);
+                case ReinforcementVfxWire.Message:
+                    return ReinforcementVfxWire.Valid(data, ProtocolRevision);
                 case EnemyChildAnimatorWire.Message:
                     return EnemyChildAnimatorWire.Valid(data, ProtocolRevision);
                 case EnemyLaserWire.MsgEnemyLaser:

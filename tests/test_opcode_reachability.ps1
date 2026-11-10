@@ -725,6 +725,8 @@ function Invoke-TransportPolicyCheck {
         0xF5 = 'Bulk'
         # #616: cosmic material state moved off the drill candidate's 0xF8.
         0xFC = 'State'
+        # #513: actual reinforcement VFX snapshots use an independent State lane.
+        0xFD = 'State'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'

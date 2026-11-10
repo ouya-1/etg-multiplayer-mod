@@ -251,6 +251,8 @@ namespace EtgMultiplayer
         // fixture does not import the whole boss hierarchy. It has to exist here or the sliced
         // product source does not compile (observed as CS1061 on current main).
         internal void OnOldKingEnemyEnabled(AIActor actor) { }
+        // Reinforcement visuals are outside this audio-capture fixture.
+        private void RememberReinforcementAudio(AIActor actor, string name, ulong sequence) { }
         internal void OnEnemyEnabled(AIActor actor) { enableCalls++; if (duringEnable != null) duringEnable(); }
         private sealed class EnemyState
         {
