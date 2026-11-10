@@ -46,7 +46,10 @@ Check 'original-explosion-availability-branch' ($body.Contains('if ((frame.flags
 Check 'original-template-data-selection' ($body.Contains('template.ExplosionData.useDefaultExplosion') -and $body.Contains('GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData : template.ExplosionData') -and $body.Contains('local.CopyFrom(source);'))
 Check 'frame-parameters-retained' ($body.Contains('local.damageToPlayer = frame.damage;') -and $body.Contains('local.damageRadius = frame.radius;') -and $body.Contains('local.explosionDelay = frame.delay;') -and $body.Contains('local.doDamage = frame.damage > 0f;'))
 Check 'existing-local-authority-limits-retained' ($body.Contains('local.damage = 0f;') -and $body.Contains('local.doForce = false;') -and $body.Contains('local.breakSecretWalls = false;') -and $body.Contains('local.forcePreventSecretWallDamage = true;') -and $body.Contains('local.doDestroyProjectiles = false;') -and $body.Contains('local.isFreezeExplosion = false;'))
-Check 'native-vfx-boundary-after-explosion-branch' ($landing.Body.Statements[$landing.Body.Statements.Count - 1].ToString() -ceq 'if (template.SpawnVfx != null) template.SpawnVfx.SpawnAtPosition(frame.target);')
+$statements = @($landing.Body.Statements)
+$vfx = @($statements | Where-Object { $_.ToString() -ceq 'if (template.SpawnVfx != null) template.SpawnVfx.SpawnAtPosition(frame.target);' })
+$explosion = @($statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '(frame.flags & 4) != 0 && template.ExplosionData != null' })
+Check 'native-vfx-boundary-after-explosion-branch' ($vfx.Count -eq 1 -and $explosion.Count -eq 1 -and $vfx[0].SpanStart -gt $explosion[0].Span.End)
 $fixture = [IO.File]::ReadAllText((Join-Path $root 'tests/RocketLandingQueueTests.cs'))
 $fixtureTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture)
 if (@($fixtureTree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' }).Count) { throw 'FIXTURE_SYNTAX_ERROR' }
