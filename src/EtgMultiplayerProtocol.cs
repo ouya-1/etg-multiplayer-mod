@@ -623,7 +623,8 @@ namespace EtgMultiplayer
         // 234: #456 现有0x8B状态增加0x20实际眩晕星环位，记录长度不变。
         // 235: #432 绿火独立活动位使用0x40，保留眩晕星环0x20，0x8B长度不变。
         // 236: #434 新增0xDE冻结/奶酪晶体实例与脱落生命周期，保留既有状态位和通道。
-        public const byte Revision = 236;
+        // 237: #425 0x30记录48→52B，停止拖尾lifeTime/emit，每包最多22条，出生组同形状。
+        public const byte Revision = 237;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -49,7 +49,7 @@ namespace EtgMultiplayer
                 BirthBatchPlan plan = new BirthBatchPlan();
                 plan.Reset();
                 if (plan.ChunkCount != 0 || !plan.IsEmpty) return false;
-                int[] sizes = new int[] { 1, 23, 24, 48 };
+                int[] sizes = new int[] { 1, 22, 23, 44, 48 };
                 for (int index = 0; index < sizes.Length; index++)
                 {
                     plan.Reset();
@@ -57,17 +57,17 @@ namespace EtgMultiplayer
                     for (int i = 0; i < members; i++) plan.TryAdd((uint)(1000 + i), 1000u, true);
                     if (plan.Count != members) return false;
                     int chunks = plan.ChunkCount;
-                    int expectedChunks = (members + 22) / 23;
+                    int expectedChunks = (members + 21) / 22;
                     if (chunks != expectedChunks) return false;
                     for (int c = 0; c < chunks; c++)
                     {
                         int size = plan.ChunkSize(c);
-                        int expected = c == chunks - 1 ? members - c * 23 : 23;
+                        int expected = c == chunks - 1 ? members - c * 22 : 22;
                         if (size != expected) return false;
                     }
                 }
                 if (plan.ChunkSize(-1) != 0 || plan.ChunkSize(99) != 0) return false;
-                if (BirthGroupPolicy.RecordsPerPacket != 23) return false;
+                if (BirthGroupPolicy.RecordsPerPacket != 22 || BirthGroupPolicy.ProjectileRecordSize != 52) return false;
                 return true;
             });
 
@@ -274,7 +274,7 @@ namespace EtgMultiplayer
                 // >=12 下界门（World/Mod）也通过；旧发端从不会发 count=0（新语义专用于组封口）。
                 if (BirthGroupPolicy.SealPacketSize != 16) return false;
                 if (BirthGroupPolicy.SealPacketSize + 0 * BirthGroupPolicy.ProjectileRecordSize != 16) return false;
-                if (BirthGroupPolicy.SealPacketSize + 23 * BirthGroupPolicy.ProjectileRecordSize != 1120) return false;
+                if (BirthGroupPolicy.SealPacketSize + 22 * BirthGroupPolicy.ProjectileRecordSize != 1160) return false;
                 if (BirthGroupPolicy.SealPacketSize < 12) return false;
                 return true;
             });

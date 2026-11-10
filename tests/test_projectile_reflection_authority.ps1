@@ -28,16 +28,13 @@ $supportTypes = @(foreach ($name in @('EtgMultiplayerProjectileMotion.cs',
     'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerBirthGroupPolicy.cs')) { Join-Path $Source $name })
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
 $inputs += $reflectionTypes + $supportTypes + @($PSCommandPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs'))
-$manifest = @(foreach ($path in $inputs) {
-    [ordered]@{source=$path;sha256=(Get-FileHash -LiteralPath $path).Hash}
-})
-$manifest | ConvertTo-Json -Depth 5 |
+$inputs | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;nativeReflectionExecution=$false;harmonyExecution=$false
     extraction='Complete verbatim product members with Roslyn source spans; not the complete plugin'
-    inputBinding='Original inputs with before/after SHA256; no duplicate source snapshots'
+    inputBinding='Candidate bound by Git; input paths and extraction spans retained'
     unity='Explicit clocks, transforms, rigidbodies, sprites and post-reflection state fixtures'
     authority='No reflection request, acceptance, rejection, native callbacks or network serialization'
     hostPublication='Actual host tick and ReadHostProjectile; BroadcastProjectileChunk is an observation boundary'
@@ -49,7 +46,7 @@ try {
     $toolInputs = @(foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
         $path = Join-Path $parser "$name.dll"
         Add-Type -Path $path
-        [ordered]@{path=$path;sha256=(Get-FileHash -LiteralPath $path).Hash}
+        [ordered]@{path=$path}
     })
     $roots = @{}
     foreach ($name in $names) {
@@ -79,7 +76,7 @@ try {
         $path = Join-Path $Source $File
         $text = [IO.File]::ReadAllText($path).Substring($node.Span.Start, $node.Span.Length)
         $spans.Add([ordered]@{
-            source=(Join-Path $Source $File);sha256=(Get-FileHash -LiteralPath $path).Hash
+            source=(Join-Path $Source $File)
             member=$Name;kind=$Kind;start=$node.Span.Start;length=$node.Span.Length
             sourceLine=($node.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
             generatedStart=$generated.Length
@@ -90,7 +87,7 @@ try {
     Append-Member $file 'NetworkProjectile' 'class' 'EtgMultiplayerPlugin'
     foreach ($name in @('ProjectileSnapshotInterval', 'TrapOwnerFamily', 'hostProjectiles',
         'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
-        'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer')) {
+        'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer', 'projectileTrailStoppingField')) {
         Append-Member $file $name 'field' 'EtgMultiplayerPlugin'
     }
     foreach ($name in @('NetworkProjectileUpdate', 'ReadHostProjectile', 'TickProjectileSync',
@@ -107,7 +104,7 @@ try {
     $path = Join-Path $Source 'EtgMultiplayerProjectileDescriptorWire.cs'
     $spans.Add([ordered]@{
         source=(Join-Path $Source 'EtgMultiplayerProjectileDescriptorWire.cs')
-        sha256=(Get-FileHash -LiteralPath $path).Hash;member='PendingProjectilePolicy';kind='class'
+        member='PendingProjectilePolicy';kind='class'
         start=$node.Span.Start;length=$node.Span.Length
         sourceLine=($node.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
         generatedStart=$generated.Length
@@ -119,9 +116,8 @@ try {
     $spans | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $toolInputs += [ordered]@{path=$csc;sha256=(Get-FileHash -LiteralPath $csc).Hash}
+    $toolInputs += [ordered]@{path=$csc}
     $result.toolInputs = $toolInputs
-    $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
     $exe = Join-Path $Out 'projectile-reflection-authority.exe'
     $arguments = @('/nologo', '/warn:0', '/langversion:5', '/target:exe', "/out:$exe",
         $generatedPath, (Join-Path $PSScriptRoot 'ProjectileReflectionAuthorityTests.cs')) + $reflectionTypes + $supportTypes
@@ -138,16 +134,6 @@ try {
     if ($summary.Count -ne 1) { throw 'Missing or ambiguous reflection test summary.' }
     $result.checks = [int]$summary[0].Matches[0].Groups[1].Value
     $failed = [int]$summary[0].Matches[0].Groups[2].Value
-    foreach ($item in $manifest) {
-        if ((Get-FileHash -LiteralPath $item.source).Hash -ne $item.sha256) {
-            throw "Input changed during test: $($item.source)"
-        }
-    }
-    foreach ($item in $toolInputs) {
-        if ((Get-FileHash -LiteralPath $item.path).Hash -ne $item.sha256) {
-            throw "Tool changed during test: $($item.path)"
-        }
-    }
     if ($result.checks -lt 1 -or $failed -ne $result.failures.Count -or
         ($result.testExit -eq 0) -ne ($failed -eq 0) -or
         ($result.testExit -notin @(0, 1)) -or

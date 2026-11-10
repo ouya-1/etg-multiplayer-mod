@@ -72,6 +72,16 @@ public sealed class Sprite
     public Vector3 scale = new Vector3(1, 1, 1);
     public bool FlipX, FlipY;
 }
+public sealed class CustomTrailRenderer
+{
+    public float lifeTime;
+    public bool emit;
+}
+public sealed class ProjectileTrailRendererController
+{
+    private bool isStopping;
+    public CustomTrailRenderer customTrailRenderer;
+}
 public sealed class Projectile
 {
     public readonly Transform transform = new Transform();
@@ -79,6 +89,7 @@ public sealed class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly Sprite sprite = new Sprite();
+    public ProjectileTrailRendererController TrailRendererController;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer = true;
     public void UpdateCollisionMask() { }
@@ -165,7 +176,7 @@ namespace EtgMultiplayer
             Time.unscaledTime = apply;
             currentDatagramQueueDelay = apply - arrival;
             // #246（Revision 135）：0x30 头 12→16B（[5]=Revision、[7]=0、[12..15] 源时刻）；记录起点 +4。
-            byte[] packet = new byte[64];
+            byte[] packet = new byte[ProjectileHeaderSize + ProjectileRecordSize];
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
             packet[4] = 0x30; packet[5] = ProtocolRevision; packet[6] = 1; packet[7] = 0;
             // #246：0x30 头 [12..15] 是发送端源采样时刻毫秒；真实发送端写发车时刻，
@@ -218,6 +229,72 @@ namespace EtgMultiplayer
             if (args.Length > 1) return 2;
             if (args.Length == 1) selectedCase = args[0];
             listCases = selectedCase == "--list";
+            Case("trail-stop-capture-wire-and-terminal", delegate {
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+                NetworkProjectile source = new NetworkProjectile { id = 1, projectile = new Projectile() };
+                source.projectile.TrailRendererController = new ProjectileTrailRendererController {
+                    customTrailRenderer = new CustomTrailRenderer { lifeTime = .125f, emit = true }
+                };
+                projectileTrailStoppingField.SetValue(source.projectile.TrailRendererController, true);
+                host.ReadHostProjectile(source);
+                Require((source.flags & 0x30) == 0x30 && source.stoppingTrailLifetime == .125f,
+                    "Host did not sample the active native stopping phase.");
+                host.BroadcastProjectileChunk(new List<NetworkProjectile> { source }, 0, 1, 10000u);
+                Require(host.published.Length == 68 && BitConverter.ToSingle(host.published, 64) == .125f,
+                    "Stopping lifetime missing from the 52-byte record.");
+                EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+                NetworkProjectile replica = client.Replica(1);
+                replica.projectile.TrailRendererController = new ProjectileTrailRendererController {
+                    customTrailRenderer = new CustomTrailRenderer { lifeTime = .8f, emit = false }
+                };
+                client.HandleProjectileSnapshot(host.published);
+                client.ApplyProjectileVisual(replica);
+                Require((bool)projectileTrailStoppingField.GetValue(replica.projectile.TrailRendererController)
+                    && replica.projectile.TrailRendererController.customTrailRenderer.lifeTime == .125f
+                    && replica.projectile.TrailRendererController.customTrailRenderer.emit,
+                    "Client did not apply the sampled stopping phase.");
+                source.projectile.TrailRendererController.customTrailRenderer.lifeTime = 0f;
+                source.projectile.TrailRendererController.customTrailRenderer.emit = false;
+                host.ReadHostProjectile(source);
+                byte[] previous = host.published;
+                host.BroadcastProjectileChunk(new List<NetworkProjectile> { source }, 0, 1, 10000u);
+                client.HandleProjectileSnapshot(host.published);
+                client.ApplyProjectileVisual(replica);
+                client.HandleProjectileSnapshot(previous);
+                client.ApplyProjectileVisual(replica);
+                Require(replica.projectile.TrailRendererController.customTrailRenderer.lifeTime == 0f
+                    && !replica.projectile.TrailRendererController.customTrailRenderer.emit
+                    && client.remoteProjectiles.ContainsKey(1),
+                    "Terminal stop was restarted by a stale packet or retired the live projectile.");
+            });
+            Case("trail-stop-lifetime-boundary-rejects-invalid-values", delegate {
+                foreach (float invalid in new[] { -1f, float.NaN, float.PositiveInfinity })
+                {
+                    EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+                    NetworkProjectile source = new NetworkProjectile { id = 1, flags = 0x30,
+                        scale = Vector2.one, stoppingTrailLifetime = invalid };
+                    host.BroadcastProjectileChunk(new List<NetworkProjectile> { source }, 0, 1, 10000u);
+                    EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+                    NetworkProjectile replica = client.Replica(1);
+                    client.HandleProjectileSnapshot(host.published);
+                    Require(replica.sequence == 0 && replica.flags == 0 && replica.stoppingTrailLifetime == 0f,
+                        "An invalid stopping lifetime reached the replica.");
+                }
+            });
+            Case("ordinary-trail-keeps-native-length-and-emission", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile source = new NetworkProjectile { projectile = new Projectile() };
+                source.projectile.TrailRendererController = new ProjectileTrailRendererController {
+                    customTrailRenderer = new CustomTrailRenderer { lifeTime = .4f, emit = true }
+                };
+                p.ReadHostProjectile(source);
+                Require((source.flags & 0x30) == 0 && source.stoppingTrailLifetime == 0f,
+                    "Ordinary trail was published as stopping.");
+                p.ApplyProjectileVisual(source);
+                Require(source.projectile.TrailRendererController.customTrailRenderer.lifeTime == .4f
+                    && source.projectile.TrailRendererController.customTrailRenderer.emit,
+                    "Non-stopping visual apply replaced the native trail values.");
+            });
             Case("zero-native-velocity-follows-authoritative-positions", delegate {
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
                 NetworkProjectile s = p.Replica(1);
@@ -425,7 +502,7 @@ namespace EtgMultiplayer
                 p.Receive(1, 1, 7.25f, -2.5f, 260, -44, 10, 10);
                 s.owner = 42; s.template = 36; s.spriteId = 3;
                 p.BroadcastProjectileChunk(new List<NetworkProjectile> { s }, 0, 1, 0u);
-                Require(p.published.Length == 64 && p.published[4] == 0x30
+                Require(p.published.Length == 68 && p.published[4] == 0x30
                     && BitConverter.ToSingle(p.published, 28) == 7.25f
                     && BitConverter.ToSingle(p.published, 36) == 260f
                     && BitConverter.ToUInt16(p.published, 20) == 42,
@@ -443,11 +520,11 @@ namespace EtgMultiplayer
                         velocity = new Vector2(values[(i + 2) % values.Length], values[(i + 3) % values.Length]),
                         damage = values[(i + 4) % values.Length], damageTypes = (CoreDamageTypes)(-1 - i),
                         spriteId = (ushort)(65535 - i), angle = -720.25f + i * 37.125f,
-                        scale = new Vector2(-.5f + i, 1.25f + i)
+                        scale = new Vector2(-.5f + i, 1.25f + i), stoppingTrailLifetime = .03125f * i
                     });
                 p.projectileSequence = uint.MaxValue - 1;
                 byte[] held = null, heldExpected = null;
-                foreach (int count in new[] { 1, 2, 23 })
+                foreach (int count in new[] { 1, 2, 22 })
                 {
                     uint sequence = unchecked(p.projectileSequence + 1);
                     byte[] expected;
@@ -464,7 +541,7 @@ namespace EtgMultiplayer
                             writer.Write(s.position.x); writer.Write(s.position.y); writer.Write(s.velocity.x); writer.Write(s.velocity.y);
                             writer.Write(s.damage); writer.Write((int)s.damageTypes); writer.Write(s.spriteId);
                             writer.Write((ushort)(Mathf.Repeat(s.angle, 360f) * 65535f / 360f));
-                            writer.Write(s.scale.x); writer.Write(s.scale.y);
+                            writer.Write(s.scale.x); writer.Write(s.scale.y); writer.Write(s.stoppingTrailLifetime);
                         }
                         expected = stream.ToArray();
                     }
@@ -489,16 +566,16 @@ namespace EtgMultiplayer
                     id = i, owner = 42, position = new Vector3(i, -2.5f, 0),
                     velocity = new Vector2(260, -44), damage = .5f, scale = Vector2.one
                 });
-                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 23, 0u);
+                for (int i = 0; i < 40; i++) p.BroadcastProjectileChunk(states, 0, 22, 0u);
                 var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
                 Require(method != null, "CLR allocation counter is unavailable; allocation acceptance was not measured.");
                 Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
                 const int packets = 4000;
                 long before = allocated();
-                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 23, 0u);
+                for (int i = 0; i < packets; i++) p.BroadcastProjectileChunk(states, 0, 22, 0u);
                 long bytes = allocated() - before;
                 long budget = (p.published.Length + 64L) * packets;
-                Console.WriteLine("PERF snapshotPackets=" + packets + " recordsPerPacket=23 allocatedBytes=" + bytes
+                Console.WriteLine("PERF snapshotPackets=" + packets + " recordsPerPacket=22 allocatedBytes=" + bytes
                     + " packetOnlyBudgetBytes=" + budget + " downstreamTransport=false");
                 Require(bytes <= budget, "Snapshot scalar encoding allocated temporary arrays: " + bytes);
             });

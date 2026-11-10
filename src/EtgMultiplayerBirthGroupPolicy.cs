@@ -11,8 +11,8 @@ namespace EtgMultiplayer
         internal const byte MessageTypeProjectile = 0x30;
         internal const uint SealMagic = 0x4D475445u;
         internal const int SealPacketSize = 16;
-        internal const int RecordsPerPacket = 23;
-        internal const int ProjectileRecordSize = 48;
+        internal const int RecordsPerPacket = 22;
+        internal const int ProjectileRecordSize = 52;
         internal const int MaxGroupMembers = 512;
         internal const int MaxGroups = 16;
         internal const int CommitWindowPerFrame = 128;
@@ -82,7 +82,7 @@ namespace EtgMultiplayer
     }
 
     // 发送端一帧出生批的纯逻辑计划。Projectiles.cs 每帧收集"hook 同步捕获"的成员快照后交给本类：
-    // 组键=首成员 captureMillis（单调唯一），成员按捕获序、23 记录/包分块，批尾封口 total=成员数。
+    // 组键=首成员 captureMillis（单调唯一），成员按捕获序、22 记录/包分块，批尾封口 total=成员数。
     internal sealed class BirthBatchPlan
     {
         private int count;

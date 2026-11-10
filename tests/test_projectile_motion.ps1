@@ -26,10 +26,7 @@ $parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $parser $_ }
 $paths = @($source, $fixture, $PSCommandPath, $csc) + $fullSources + $parsers
-$inputs = @($paths | ForEach-Object {
-    [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
-})
-$inputs | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
+$paths | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{status='INCOMPLETE';case=$Case;expectedFailure=[bool]$ExpectFailure;checks=0;failures=@()
     boundary='Actual complete decoder/tick/writer members; native objects, physics, resource creation and reflection are fixtures.'
     powerShell=$PSVersionTable.PSVersion.ToString();compilerExit=$null;testExit=$null}
@@ -40,7 +37,7 @@ try {
     $names = @('NetworkProjectile', 'MsgProjectileSnapshot', 'ProjectileHeaderSize', 'ProjectileSourceOffset', 'ProjectileRecordSize', 'MaxProjectileSnapshotRecords', 'ProjectileSnapshotInterval', 'TrapOwnerFamily',
         'hostProjectiles', 'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
-        'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'ReadHostProjectile', 'TickProjectileSync',
+        'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'projectileTrailStoppingField', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
         'BroadcastProjectileChunk', 'WriteProjectileRecord', 'TickRemoteProjectiles',
         # #246 TickProjectileSync 直接调用：复制表现钟与其开关/状态（同一 Projectiles.cs 真实成员）。
@@ -86,25 +83,19 @@ try {
     $result.failures = @($lines | Where-Object { $_ -match '^FAIL ' })
     $result.performance = @($lines | Where-Object { $_ -match '^PERF ' })
     $result.summary = @($lines | Where-Object { $_ -match '^PROJECTILE_MOTION ' })
-    foreach ($input in $inputs) {
-        if ((Get-FileHash -LiteralPath $input.path).Hash -cne $input.sha256) { throw 'Input changed during test.' }
-    }
-    $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
-    $result.executableSha256 = (Get-FileHash -LiteralPath $exe).Hash
     if ($result.checks -lt 1 -or $result.summary.Count -ne 1 -or $result.testExit -ne [int][bool]$ExpectFailure -or
         (($result.failures.Count -gt 0) -ne [bool]$ExpectFailure)) { throw 'Unexpected motion fixture outcome.' }
     $result.status = if ($result.testExit -eq 0) { 'PASS_OFFLINE' } else { 'FAIL_PRODUCT_PATH' }
 }
 catch { $result.status='FAIL_EXECUTION_OR_VALIDATION'; $result.error=$_.Exception.Message; throw }
 finally {
-    $cleanup = [ordered]@{status='NOT_ATTEMPTED';beforeBytes=0L;afterBytes=0L;removed=@()}
+    $cleanup = [ordered]@{status='NOT_ATTEMPTED';removed=@()}
     try {
         $ancestor = Get-Item -LiteralPath $Out
         while ($null -ne $ancestor) {
             if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse cleanup ancestor.' }
             $ancestor = $ancestor.Parent
         }
-        $cleanup.beforeBytes = [long]((Get-ChildItem -LiteralPath $Out -File | Measure-Object Length -Sum).Sum)
         $live = @(Get-Process | Where-Object {
             $_.Path -and $_.Path.StartsWith($Out + '\', [StringComparison]::OrdinalIgnoreCase)
         })
@@ -116,14 +107,13 @@ finally {
             if ($file.DirectoryName -ine $Out -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'Unsafe generated output.'
             }
-            $row = [ordered]@{name=$name;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
+            $row = [ordered]@{name=$name}
             Remove-Item -LiteralPath $path -ErrorAction Stop
             $cleanup.removed += $row
         }
         $cleanup.status = 'CLEANED'
     } catch { $cleanup.status='BLOCKED'; $cleanup.error=$_.Exception.Message }
-    $cleanup.afterBytes = [long]((Get-ChildItem -LiteralPath $Out -File | Measure-Object Length -Sum).Sum)
-    $cleanup.retained = 'Input identities, extraction spans and bounded logs; byte totals exclude this result receipt.'
+    $cleanup.retained = 'Input paths, extraction spans and bounded logs.'
     $result.cleanup = $cleanup
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
     $result | ConvertTo-Json -Depth 6

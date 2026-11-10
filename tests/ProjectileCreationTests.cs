@@ -175,12 +175,22 @@ public class ProjectileSpawnedTrailModifier : MonoBehaviour
     }
     public void FixtureNativeUpdate() { Update(); }
 }
-public class ProjectileTrailRendererController : MonoBehaviour { }
+public class ProjectileTrailRendererController : MonoBehaviour
+{
+    private bool isStopping;
+    public CustomTrailRenderer customTrailRenderer;
+}
 // The homing missile's tail is a Trail child driven by TrailController. Only the identity
 // matters here: the product must re-enable it on a replica and leave it off on a pooled one.
 public class TrailController : MonoBehaviour { }
 public sealed class TrailRenderer : MonoBehaviour { public int clears; public void Clear() { clears++; } }
-public sealed class CustomTrailRenderer : MonoBehaviour { public int clears; public void Clear() { clears++; } }
+public sealed class CustomTrailRenderer : MonoBehaviour
+{
+    public int clears;
+    public float lifeTime;
+    public bool emit = true;
+    public void Clear() { clears++; }
+}
 public sealed class ParticleSystem : MonoBehaviour { public bool emitting; }
 public static class BraveUtility
 {
@@ -257,6 +267,7 @@ public class Projectile : MonoBehaviour
     public ProjectileImpactVFXPool hitEffects;
     public ProjectileSpawnedTrailModifier spawnedTrail;
     public ProjectileTrailRendererController trailController;
+    public ProjectileTrailRendererController TrailRendererController { get { return trailController; } }
     public TrailController tiledTrail;
     public ExplosiveModifier explosive;
     public object Owner, Shooter;
@@ -503,7 +514,7 @@ namespace EtgMultiplayer
         // 不复制产品逻辑；23 条出生断言仍走抽取的真实成员。逐入口白名单见 impl-receipt。
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
-        private const int MaxProjectileSnapshotRecords = 23;
+        private const int MaxProjectileSnapshotRecords = 22;
         // 夹具常量：产品值为 src/EtgMultiplayerProtocol.cs 的 `Revision`（#250 后=138，#254 后=139，#332 后=140）。
         // 本编译单元不含 Protocol.cs，故在夹具固定同一数值并在回执标注来源。
         private const byte ProtocolRevision = 140;
@@ -659,7 +670,7 @@ namespace EtgMultiplayer
         private void Receive(uint id, uint sequence = 1)
         {
             // #248 F13 (a2) 夹具适配 #246 线上格式：16B 头（[5]=ProtocolRevision、[7]=0、
-            // [12..15]=sourceMillis）+ 48B 记录，尾字节精确。旧 12B 头会被产品形状门整包拒绝。
+            // [12..15]=sourceMillis）+ 52B 记录，尾字节精确。旧 12B 头会被产品形状门整包拒绝。
             byte[] packet = new byte[ProjectileHeaderSize + ProjectileRecordSize];
             packet[4] = 0x30;
             packet[5] = ProtocolRevision;

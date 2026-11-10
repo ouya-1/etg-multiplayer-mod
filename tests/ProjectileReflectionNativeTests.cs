@@ -104,6 +104,16 @@ public sealed class tk2dSpriteAnimator
     public bool invulnerable;
     public bool QueryInvulnerabilityFrame() { return invulnerable; }
 }
+public sealed class CustomTrailRenderer
+{
+    public float lifeTime;
+    public bool emit;
+}
+public sealed class ProjectileTrailRendererController
+{
+    private bool isStopping;
+    public CustomTrailRenderer customTrailRenderer;
+}
 public sealed partial class Projectile
 {
     public readonly GameObject gameObject = new GameObject();
@@ -111,6 +121,7 @@ public sealed partial class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Sprite sprite = new Sprite();
+    public ProjectileTrailRendererController TrailRendererController;
     public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
     public AgunimReflectProjectile[] agunimComponents = new AgunimReflectProjectile[0];
     public T[] GetComponents<T>() where T : class
