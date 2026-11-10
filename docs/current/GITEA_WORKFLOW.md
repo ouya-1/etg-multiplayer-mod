@@ -25,7 +25,7 @@ python -I -B -X utf8 tools/gitea_api.py GET 'repos/admin/etg-multiplayer-mod/mil
 
 ## 票面和提交
 
-每轮结束更新正文进度与真实勾选，评论≤300字，失败/partial/缺证不改成功。只有整票验收完成才关闭，子范围提交用 `refs #N`。
+每轮结束更新正文进度与真实勾选，评论≤300字，失败/partial/缺证不改成功。2026-11-11新口径：PR合入后直接关闭对应功能Issue，不做实机测试；写明代码合入、实机未验，未验项不补勾。父总表不因单个子PR合入关闭；子范围提交用 `refs #N`。
 
 直接使用 `tools/gitea_sync.py`，不要经过会把路径数组拼坏的 `-File`包装：
 
