@@ -180,6 +180,11 @@ namespace EtgMultiplayer
                     ? Quaternion.Euler(0f, 0f, Vector2.zero.ToAngle()) : Quaternion.identity);
                 if (visual != null)
                 {
+                    Vector2 sourceNormal = state != null && state.terminalCollision != null
+                        ? new Vector2(state.terminalCollision.normalX, state.terminalCollision.normalY) : Vector2.zero;
+                    foreach (ExplosionDebrisLauncher launcher in visual.GetComponentsInChildren<ExplosionDebrisLauncher>())
+                        if (sourceNormal == Vector2.zero) launcher.Launch();
+                        else launcher.Launch(sourceNormal);
                     Transform scorch = visual.transform.Find("scorch");
                     if (scorch != null) scorch.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));
                 }

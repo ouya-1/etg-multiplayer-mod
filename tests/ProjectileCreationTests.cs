@@ -32,6 +32,10 @@ namespace UnityEngine
         // #248 F13 (a2)：抽取的 CreateRemoteProjectileCore 用 (target - pos) / delta 与 v*dt 形态。
         public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
         public static implicit operator Vector2(Vector3 a) { return new Vector2(a.x, a.y); }
+        public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
+        public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
+        public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
     public struct Vector3
     {
@@ -75,14 +79,16 @@ namespace UnityEngine
         public readonly Transform transform = new Transform();
         public Projectile projectile;
         public BraveBehaviour braveBehaviour;
+        public ExplosionDebrisLauncher[] debrisLaunchers = new ExplosionDebrisLauncher[0];
         public readonly MonoBehaviour other = new MonoBehaviour();
         // A component the prefab ships *already disabled*: the mod never switches it on and
         // must leave it off when the object is parked.  Shipping state, not mod state.
         public readonly MonoBehaviour preDisabled = new MonoBehaviour { enabled = false };
         public GameObject() { transform.gameObject = this; }
         public T GetComponent<T>() where T : class { return (projectile as T) ?? (braveBehaviour as T); }
-        public T[] GetComponentsInChildren<T>(bool inactive) where T : class
+        public T[] GetComponentsInChildren<T>(bool inactive = false) where T : class
         {
+            if (typeof(T) == typeof(ExplosionDebrisLauncher)) return (T[])(object)debrisLaunchers;
             return (T[])(object)new MonoBehaviour[]
             { projectile, projectile.specRigidbody, projectile.sprite, other, preDisabled };
         }
@@ -139,6 +145,13 @@ public sealed class Rigidbody2D : MonoBehaviour { public bool simulated = true; 
 public class tk2dSpriteAnimator : MonoBehaviour { }
 public class BraveBehaviour : MonoBehaviour { public tk2dBaseSprite sprite; public DebrisObject debris; }
 public class DebrisObject { public int triggers; public void Trigger(Vector3 force, float height) { triggers++; } }
+public sealed class ExplosionDebrisLauncher : MonoBehaviour
+{
+    public int radialCalls, directedCalls;
+    public Vector2 normal;
+    public void Launch() { radialCalls++; }
+    public void Launch(Vector2 surfaceNormal) { directedCalls++; normal = surfaceNormal; }
+}
 public sealed class CollisionData { public Vector2 Contact, Normal; }
 public class ProjectileSpawnedTrailModifier : MonoBehaviour
 {
