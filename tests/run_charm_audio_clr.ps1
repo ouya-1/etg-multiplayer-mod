@@ -30,6 +30,7 @@ $harmony = Join-Path $game 'BepInEx\core\0Harmony.dll'
 $native = Join-Path $game 'EtG_Data\Managed\Assembly-CSharp.dll'
 $report = [ordered]@{ issue = 537; status = 'PREPARING'; source = $source; baseline = $Baseline; reviewTool = $review; cases = @(); nativeExecution = $false; windowUsed = $false; cleanup = 'NOT_ATTEMPTED'; limits = @('Complete selected product audio files, existing fake-engine boundary, source inheritance adjusted to real GameActor.', 'Native IL remains passive data; only PostEvent reference is rebound to the fake boundary. A limited argument-stack interpreter binds the original manager getter and Component.gameObject to test doubles and invokes the selected real product audio entry. No native method emission, Harmony installation, actual ApplyEffect, transport/playback or listening is executed.') }
 $buildRoots = @()
+$runtime = Join-Path $output 'runtime'
 New-Item -ItemType Directory -Path $output | Out-Null
 $inputs = Join-Path $output 'inputs'
 New-Item -ItemType Directory -Path $inputs | Out-Null
@@ -44,14 +45,10 @@ try {
         $method = @($type.Methods | Where-Object Name -eq 'OnEffectApplied')
         if ($method.Count -ne 1) { throw 'NATIVE_CHARM_METHOD_NOT_UNIQUE' }
         $instructions = $method[0].Body.Instructions
-        $nativeOpcodes = [string[]]::new($instructions.Count)
-        $nativeOperands = [object[]]::new($instructions.Count)
         $nativePosts = [bool[]]::new($instructions.Count)
         $lines = for ($index = 0; $index -lt $instructions.Count; $index++) {
             $instruction = $instructions[$index]
             $post = $instruction.Operand -is [Mono.Cecil.MethodReference] -and $instruction.Operand.DeclaringType.FullName -eq 'AkSoundEngine' -and $instruction.Operand.Name -eq 'PostEvent'
-            $nativeOpcodes[$index] = $instruction.OpCode.Name
-            $nativeOperands[$index] = $instruction.Operand
             $nativePosts[$index] = $post
             $index.ToString() + "`t" + $instruction.Offset.ToString() + "`t" + $instruction.OpCode.Name + "`t" + [string]$instruction.Operand
         }
@@ -61,7 +58,16 @@ try {
     if ($PrepareOnly) {
         $report.status = 'SOURCE_AND_PASSIVE_IL_PREPARED_NOT_EXECUTED'
     } else {
-        [void][Reflection.Assembly]::LoadFrom($harmony)
+        New-Item -ItemType Directory -Path $runtime | Out-Null
+        foreach ($dependency in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll')) {
+            Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $harmony) $dependency) -Destination $runtime
+        }
+        $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+        $processExe = Join-Path $runtime 'CharmAudioClrProcess.exe'
+        & $compiler -noconfig -nologo -langversion:5 -r:System.Core.dll "-r:$cecil" "-out:$processExe" (Join-Path $PSScriptRoot 'CharmAudioClrProcess.cs') 2>&1 |
+            Set-Content -LiteralPath (Join-Path $output 'process-compile.log') -Encoding utf8
+        $report.processCompileExit = $LASTEXITCODE
+        if ($LASTEXITCODE -ne 0) { throw 'FRAMEWORK_PROCESS_COMPILE_FAILED' }
         $checkNames = @('actual-il-routes-one-post', 'actual-il-carries-target-actor', 'actual-il-keeps-enemy-site-three', 'branch-label-enters-argument-load', 'other-native-instructions-preserved', 'original-name-emitter-local-once', 'registered-enemy-publishes-one', 'published-record-keeps-source-emitter-site', 'existing-playback-depth-covers-native-call', 'two-real-events-use-existing-sequence', 'unregistered-keeps-native-with-no-host-publication', 'companion-keeps-native-with-no-host-publication', 'wrong-floor-keeps-native-with-no-host-publication', 'offline-keeps-native-with-no-host-publication', 'client-keeps-native-with-no-host-publication', 'native-failure-remains-original', 'ordinary-manager-events-still-not-enemy-captured')
         $runtimeRed = @('registered-enemy-publishes-one', 'published-record-keeps-source-emitter-site', 'two-real-events-use-existing-sequence')
         foreach ($label in @('candidate', 'baseline', 'null-source', 'wrong-site')) {
@@ -75,15 +81,10 @@ try {
                 if (-not $qualification.ok) { throw ('BUILD_FAILED_' + $label + '_' + $mode) }
             }
             if (@(Get-Process | Where-Object { $_.ProcessName -match '^(EtG|EnterTheGungeon|csc|dotnet)$' }).Count -gt 0) { $report.status = 'DEFERRED_RUNTIME_OR_COMPILER_BUSY'; throw 'DEFERRED_RUNTIME_OR_COMPILER_BUSY' }
-            $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $build 'EtgMultiplayerMod.dll')))
-            $entry = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('Run', [Reflection.BindingFlags]'Public,Static')
-            $writer = [IO.StringWriter]::new()
-            $originalOutput = [Console]::Out
-            try {
-                [Console]::SetOut($writer)
-                $entry.Invoke($null, [object[]]@($nativeOpcodes, $nativeOperands, $nativePosts)) | Out-Null
-            } finally { [Console]::SetOut($originalOutput) }
-            $transcript = $writer.ToString()
+            $transcript = (@(& $processExe (Join-Path $build 'EtgMultiplayerMod.dll') $native 2>&1 | ForEach-Object { "$_" }) -join "`n") + "`n"
+            $processExit = $LASTEXITCODE
+            [IO.File]::WriteAllText((Join-Path $output ($label + '-run.log')), $transcript)
+            if ($processExit -ne 0) { throw ('FRAMEWORK_PROCESS_FAILED_' + $label + ': ' + $transcript) }
             $rows = @([regex]::Matches($transcript, '(?m)^CHECK ([a-z0-9-]+) (PASS|FAIL)\r?$'))
             $names = @($rows | ForEach-Object { $_.Groups[1].Value })
             $failed = @($rows | Where-Object { $_.Groups[2].Value -eq 'FAIL' } | ForEach-Object { $_.Groups[1].Value })
@@ -95,7 +96,7 @@ try {
             }
             $summary = [regex]::Match($transcript, '(?m)^SUMMARY checks=(\d+) failures=(\d+)\r?$')
             $matchesExpected = $names.Count -eq $checkNames.Count -and ($names -join '|') -ceq ($checkNames -join '|') -and $summary.Success -and [int]$summary.Groups[1].Value -eq $names.Count -and [int]$summary.Groups[2].Value -eq $failed.Count -and (($failed | Sort-Object) -join '|') -ceq (($expected | Sort-Object) -join '|')
-            $report.cases += [ordered]@{ label = $label; buildResult = Join-Path $build 'result.json'; checks = $names.Count; failures = $failed; expectedFailures = @($expected); matchesExpected = $matchesExpected; transcript = $transcript }
+            $report.cases += [ordered]@{ label = $label; processExit = $processExit; buildResult = Join-Path $build 'result.json'; checks = $names.Count; failures = $failed; expectedFailures = @($expected); matchesExpected = $matchesExpected; transcript = $transcript }
             Write-Output ('CASE ' + $label + ' checks=' + $names.Count + ' failures=' + $failed.Count + ' expected=' + $matchesExpected)
             if (-not $matchesExpected) { throw ('EXACT_CHECK_SET_MISMATCH_' + $label) }
         }
@@ -107,7 +108,7 @@ try {
     [Console]::Error.WriteLine($report.failure)
     throw
 } finally {
-    $targets = @($inputs) + @($buildRoots | ForEach-Object { Join-Path $_ 'EtgMultiplayerMod.dll' } | Where-Object { Test-Path -LiteralPath $_ })
+    $targets = @($inputs) + @($runtime | Where-Object { Test-Path -LiteralPath $_ }) + @($buildRoots | ForEach-Object { Join-Path $_ 'EtgMultiplayerMod.dll' } | Where-Object { Test-Path -LiteralPath $_ })
     $owned = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $cleanupBlocked = $false
     foreach ($target in $targets) {
