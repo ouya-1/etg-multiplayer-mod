@@ -42,7 +42,8 @@ try {
         'EtgMultiplayerRecoveryState.cs' = @('CaptureRecoveryEquipment', 'CaptureRecoveryInventory', 'RequireRecovery',
             'ValidateRecoveryInventory', 'WriteRecoveryEquipment', 'ReadRecoveryEquipment', 'EncodeRecoveryInventory',
             'DecodeRecoveryInventory', 'ValidateRecoveryAssets', 'CreateRecoveryItem', 'RecoveryItemMounted',
-            'MountRecoveryItem', 'MountRecoveryGun', 'DeserializeRecoveryItem', 'ApplyRecoveryInventory')
+            'MountRecoveryItem', 'MountRecoveryGun', 'DeserializeRecoveryItem', 'ApplyRecoveryInventory',
+            'CaptureRecoveryChallengeMode')
         'EtgMultiplayerPickupState.cs' = @('EquipmentKind', 'CapturePickupStateCore', 'EncodePickupState',
             'DecodePickupState', 'ReconstructMergedVolley', 'ApplyPickupState')
         'EtgMultiplayerCombat.cs' = @('IsFinite')
@@ -63,7 +64,8 @@ try {
         $pieces.Add($matches[0].Value)
     }
     $fieldGroups = @{
-        'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes', 'RecoverySelectedItem', 'applyingRecovery', 'recoveryInventoryQuarantine')
+        'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes', 'RecoverySelectedItem', 'applyingRecovery', 'recoveryInventoryQuarantine',
+            'recoveryChallengeNoneKnown', 'recoveryChallengeChangeDepth')
         'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes', 'PickupStateMinimum', 'PassivePickedThisRun', 'ActivePickedThisRun', 'applyingPickupState')
     }
     foreach ($file in $fieldGroups.Keys) {

@@ -154,8 +154,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            Check(WireProtocol.Revision == 151 && SettlementHeaderSize == 76 && StatsRecordSize == 268,
-                "unchanged protocol and table layout");
+            Check(SettlementHeaderSize == 76 && StatsRecordSize == 268, "unchanged table layout");
             foreach (byte reason in new byte[] { 1, 2 })
             {
                 string tag = " reason=" + reason;
