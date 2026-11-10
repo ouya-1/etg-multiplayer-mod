@@ -1,9 +1,9 @@
 #requires -Version 7.0
-# #640/#647：0xD8 玩家道具一次性 poof 的接线/范围断言（源码级，不编译产品、不启动游戏）。
+# #640/#647/#660：0xD8 玩家道具一次性特效的接线/范围断言（源码级，不编译产品、不启动游戏）。
 #
 # 判据分两类：
 #   A. 通道确实接上了（wire/dispatch/validate/whitelist/policy/tick 六处都在）。
-#   B. 采集范围**确实只有**这两张票的原生来源。B 是这张票最容易出问题的地方：
+#   B. 采集范围只接受三类道具的四个具名资源字段：
 #      同一种 `PlayEffectOnActor(attached:false, alreadyMiddleCenter:true)` 形状原生有 13 处，
 #      其中 `BankBagItem.DropVFX` 也打在玩家身上。范围一旦放宽，这条通道就变成
 #      "所有玩家 VFX"，票面判据随之失效。
@@ -23,7 +23,9 @@ $world = Read-Src 'EtgMultiplayerWorld.cs'
 $policy = Read-Src 'EtgMultiplayerTransportPolicy.cs'
 
 $failures = New-Object 'System.Collections.Generic.List[string]'
+$checks = 0
 function Assert-True([bool]$condition, [string]$label) {
+    $script:checks++
     if (-not $condition) { $failures.Add($label) }
 }
 
@@ -48,16 +50,20 @@ Assert-True ($world.Contains('HandlePlayerItemPoofUplink(packet, connection);'))
 Assert-True ($policy.Contains('Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message")')) `
     'policy row present'
 
-# ---- B. 采集范围只有 #640/#647 的两处来源 ----
+# ---- B. 采集范围只有 #640/#647/#660 的具名字段 ----
 $sourcesBlock = [regex]::Match($capture,
     'playerItemPoofSources\s*=\s*new Dictionary<Type, string\[\]>\s*\{(?<body>[\s\S]*?)\};')
 Assert-True $sourcesBlock.Success 'source whitelist literal found'
 if ($sourcesBlock.Success) {
     $body = $sourcesBlock.Groups['body'].Value
-    $entries = [regex]::Matches($body, '\{\s*typeof\((?<type>[A-Za-z0-9_]+)\)\s*,\s*new\[\]\s*\{\s*"(?<field>[A-Za-z0-9_]+)"\s*\}\s*\}')
-    Assert-True ($entries.Count -eq 2) ("source whitelist has exactly 2 entries, found " + $entries.Count)
-    $pairs = @($entries | ForEach-Object { $_.Groups['type'].Value + '.' + $_.Groups['field'].Value } | Sort-Object)
-    $want = @('BlinkPassiveItem.BlinkpoofVfx', 'ConsumableStealthItem.poofVfx')
+    $entries = [regex]::Matches($body, '\{\s*typeof\((?<type>[A-Za-z0-9_]+)\)\s*,\s*new\[\]\s*\{(?<fields>[^}]+)\}\s*\}')
+    Assert-True ($entries.Count -eq 3) ("source whitelist has exactly 3 entries, found " + $entries.Count)
+    $pairs = @(foreach ($entry in $entries) {
+        foreach ($field in [regex]::Matches($entry.Groups['fields'].Value, '"(?<field>[A-Za-z0-9_]+)"')) {
+            $entry.Groups['type'].Value + '.' + $field.Groups['field'].Value
+        }
+    }) | Sort-Object
+    $want = @('BlinkPassiveItem.BlinkpoofVfx', 'ConsumableStealthItem.poofVfx', 'MachoBraceItem.BurstVFX', 'MachoBraceItem.DustUpVFX')
     Assert-True (($pairs -join ',') -eq ($want -join ',')) ('source whitelist is exactly ' + ($want -join ',') + ', found ' + ($pairs -join ','))
     # 越界来源必须不在表里。
     foreach ($forbidden in @('BankBagItem', 'ThrownGunPassiveItem', 'BlackHoleDoer', 'StealthOnReloadPressed',
@@ -73,16 +79,25 @@ Assert-True ($codeLines.Contains('if (value == null || !ReferenceEquals(value, e
 Assert-True ($codeLines.Contains('playerItemPoofUnidentified++;')) 'unidentified capture is counted'
 
 # 接收端只 SpawnVFX 一次，且不跑任何原生逻辑。
-Assert-True ($codeLines.Contains('SpawnManager.SpawnVFX(prefab, new Vector3(record.x, record.y, record.z), Quaternion.identity)')) `
-    'client replays via SpawnVFX'
+Assert-True ($codeLines.Contains("GameObject instance = SpawnManager.SpawnVFX(prefab);`n                    instance.transform.position = new Vector3(record.x, record.y, record.z);")) `
+    'client places the instance after native pool callbacks'
 foreach ($forbidden in @('DoEffect(', 'BreakStealth(', 'SetIsStealthed(', 'OnDidUnstealthyAction',
     'SetCapableOfStealing(', 'AddCollisionLayerIgnoreOverride', 'ForceStopDodgeRoll')) {
     Assert-True (-not $codeLines.Contains($forbidden)) ('client does not re-run native effect: ' + $forbidden)
 }
 
-# 调用形状判据：只接受 attached:false + alreadyMiddleCenter:true + 无 hitbox + 零偏移。
-Assert-True ($codeLines.Contains('if (!attached && alreadyMiddleCenter && !useHitbox && offset == Vector3.zero)')) `
-    'capture gate matches the poof call shape'
+# 调用完成后读取原实例位置，不把 Macho 的非零偏移或锚点分支排除。
+Assert-True ($codeLines.Contains('if (!attached && !useHitbox)')) `
+    'capture gate keeps detached non-hitbox effects'
+Assert-True ($codeLines.Contains('postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerItemPoofPostfix")')) `
+    'capture runs after native placement'
+Assert-True ($codeLines.Contains('plugin.CapturePlayerItemPoof(__instance, effect, __result.transform.position);')) `
+    'capture uses original resource and completed instance position'
+Assert-True ($codeLines.Contains('record.x = position.x;') -and $codeLines.Contains('record.y = position.y;') -and
+    $codeLines.Contains('record.z = position.z;')) 'record keeps the complete final position'
+Assert-True ($codeLines.Contains('playerItemPoofPrefabs.TryGetValue(key, out cached)') -and
+    $codeLines.Contains('playerItemPoofLookupFailure.TryGetValue(key, out failure)') -and
+    $codeLines.Contains('new KeyValuePair<int, string>(itemId, field)')) 'resource cache separates item fields'
 
 # 捕获端必须主机与客机都接（R1 判据是"主客互换"，不是只有主机操作者）。
 Assert-True ($codeLines.Contains('if (!plugin.hosting && !plugin.IsClient) return;')) `
@@ -114,7 +129,7 @@ Assert-True ($codeLines.Contains('playerItemPoofSources.TryGetValue(template.Get
 $passed = $failures.Count -eq 0
 $result = [ordered]@{
     passed = $passed
-    checks = 8 + 2 + 2 + 7 + 2 + 1 + 2
+    checks = $checks
     failures = @($failures)
     nativeUnityExecution = $false
     scope = 'wire + capture-scope only; no product build, no game launch'

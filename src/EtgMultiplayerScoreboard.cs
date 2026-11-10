@@ -1126,22 +1126,19 @@ namespace EtgMultiplayer
                 return;
             }
             uint revision = BitConverter.ToUInt32(packet, 8);
-            if (revision == 0 || (settlementFinalized && revision != settlementRevision)) return;
+            if (revision == 0) return;
             if (settlementFinalized)
             {
                 // 同一版重传：原样回 ACK。**版本前进**则是计划 14.3.5 的显式补正——收下新版，
                 // 旧版作废（表头坐标、校验和、逐槽数字整张换掉），再回 ACK。
                 uint previous = settlementRevision;
                 int delta = unchecked((int)(revision - previous));
-                if (delta <= 0)
+                if (delta < 0) return;
+                if (delta == 0)
                 {
                     SendSettlementAck();
                     return;
                 }
-                settlementCorrectionsApplied++;
-                LogBoth("Settlement correction applied: revision " + previous + " -> " + revision
-                    + " (superseded the frozen table)");
-                settlementFinalized = false;
             }
             Dictionary<int, PlayerRunStats> incoming = new Dictionary<int, PlayerRunStats>();
             Dictionary<int, Guid> identities = new Dictionary<int, Guid>();
@@ -1155,6 +1152,12 @@ namespace EtgMultiplayer
                 identities[slot] = ReadParticipantId(packet, offset + SettlementIdentityOffset);
             }
             if (incoming.Count != 4) return;
+            if (settlementFinalized)
+            {
+                settlementCorrectionsApplied++;
+                LogBoth("Settlement correction applied: revision " + settlementRevision + " -> " + revision
+                    + " (superseded the frozen table)");
+            }
             settlementStats.Clear();
             settlementIdentities.Clear();
             foreach (KeyValuePair<int, PlayerRunStats> pair in incoming)

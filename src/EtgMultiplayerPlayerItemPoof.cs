@@ -1,23 +1,23 @@
-// #640/#647 捕获端 + 运行端：玩家道具的一次性 poof。
+// #640/#647/#660 捕获端 + 运行端：玩家道具的一次性世界特效。
 //
 // 生产者身份用**引用相等 + 来源白名单**钉住，不靠名字形状猜：
-//   `PlayEffectOnActor` 的 prefix 拿到 (effect, offset, attached, alreadyMiddleCenter)，
-//   只接受 `attached:false && alreadyMiddleCenter:true && offset == zero` 这一种调用形状；
+//   `PlayEffectOnActor` 的 postfix 观察非 attached、非 hitbox 的已完成调用，
+//   从原返回实例读取最终世界位置，不重算 offset、锚点或量化；
 //   再从**当前玩家身上**的道具实例里找"哪个公开 GameObject 字段的引用正好等于 effect"。
 //   命中还必须落在本票的原生来源里（`BlinkPassiveItem.BlinkpoofVfx` /
-//   `ConsumableStealthItem.poofVfx`），否则丢弃并计数。
+//   `ConsumableStealthItem.poofVfx`、`MachoBraceItem.DustUpVFX/BurstVFX`），否则丢弃并计数。
 //
 //   为什么要有白名单：同一个调用形状在原生里有 13 处，其中 `BankBagItem.DropVFX`
 //   也会打在**玩家**身上。只按引用相等识别会把硬币包洒币的 VFX 一并同步出去 ——
-//   那既超出 #640/#647 的授权范围，也让票面判据变成一个"所有玩家 VFX"通道。
-//   白名单使本通道只能承担这三处具名来源。
+//   那超出本通道的具名来源范围，也让票面判据变成一个"所有玩家 VFX"通道。
+//   白名单只标识道具字段的资源，不据此推断原调用栈来自哪个协同处理器。
 //
 // 客机侧按同一个 itemId 从 `PickupObjectDatabase.GetById` 取同一件物品，反射同名字段，
-// 拿到的 prefab 是同一份资源，然后 `SpawnManager.SpawnVFX(prefab, pos)` 一次。
+// 拿到的 prefab 是同一份资源，先 `SpawnManager.SpawnVFX(prefab)` 一次，再写回记录的最终位置。
 // 不跑 DoEffect、不改潜行位/碰撞/无敌、不碰 `OnDidUnstealthyAction` 之类的原生事件。
 //
-// 落点取 `player.sprite.WorldCenter`（`alreadyMiddleCenter:true` 分支的原生本意），
-// 与 `GameActor.PlayEffectOnActor:923-933` 一致。
+// 落点取原返回实例的 transform.position，包含 `GameActor.PlayEffectOnActor:923-950`
+// 已完成的摆位；两种 Macho 资源分别缓存，不能只按物品 id 复用首个字段。
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -33,10 +33,10 @@ namespace EtgMultiplayer
         // 反射扫字段的缓存：per itemId → (字段名, FieldInfo)。物品类型是固定的，扫一次就够。
         private static readonly Dictionary<int, KeyValuePair<string, FieldInfo>[]> playerItemPoofFields
             = new Dictionary<int, KeyValuePair<string, FieldInfo>[]>();
-        private static readonly Dictionary<int, GameObject> playerItemPoofPrefabs
-            = new Dictionary<int, GameObject>();
-        private static readonly Dictionary<int, string> playerItemPoofLookupFailure
-            = new Dictionary<int, string>();
+        private static readonly Dictionary<KeyValuePair<int, string>, GameObject> playerItemPoofPrefabs
+            = new Dictionary<KeyValuePair<int, string>, GameObject>();
+        private static readonly Dictionary<KeyValuePair<int, string>, string> playerItemPoofLookupFailure
+            = new Dictionary<KeyValuePair<int, string>, string>();
 
         private readonly Queue<PlayerItemPoofWire.Record> playerItemPoofQueue
             = new Queue<PlayerItemPoofWire.Record>();
@@ -61,16 +61,16 @@ namespace EtgMultiplayer
                 throw new MissingMemberException("GameActor.PlayEffectOnActor(GameObject,Vector3,bool,bool,bool)");
             playerItemPoofEffectMethod = effect;
             harmony.Patch(effect,
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerItemPoofPrefix"));
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerItemPoofPostfix"));
             playerItemPoofHooksReady = true;
             LogBoth("[item-poof] hooks ready target=" + effect.Name);
         }
 
         // 绝不抛异常穿透到原生这一帧。
-        public static void PlayerItemPoofPrefix(GameActor __instance, GameObject effect, Vector3 offset,
-            bool attached, bool alreadyMiddleCenter, bool useHitbox)
+        public static void PlayerItemPoofPostfix(GameActor __instance, GameObject effect,
+            bool attached, bool useHitbox, GameObject __result)
         {
-            if (!attached && alreadyMiddleCenter && !useHitbox && offset == Vector3.zero)
+            if (!attached && !useHitbox)
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null || !playerItemPoofHooksReady || !plugin.sessionStarted) return;
@@ -84,12 +84,12 @@ namespace EtgMultiplayer
                 GameManager gm = GameManager.Instance;
                 if (gm == null || gm.PrimaryPlayer == null
                     || !ReferenceEquals(gm.PrimaryPlayer, __instance)) return;
-                try { plugin.CapturePlayerItemPoof(__instance, effect); }
+                try { plugin.CapturePlayerItemPoof(__instance, effect, __result.transform.position); }
                 catch (Exception e) { plugin.PlayerItemPoofLog("capture failed: " + e.Message); }
             }
         }
 
-        private void CapturePlayerItemPoof(GameActor actor, GameObject effect)
+        private void CapturePlayerItemPoof(GameActor actor, GameObject effect, Vector3 position)
         {
             PlayerController player = actor as PlayerController;
             if (player == null || effect == null) return;
@@ -109,10 +109,9 @@ namespace EtgMultiplayer
             record.itemId = (uint)itemId;
             record.eventSeq = ++playerItemPoofNextSeq;
             record.field = field;
-            Vector3 center = player.sprite == null ? player.transform.position : (Vector3)player.sprite.WorldCenter;
-            record.x = center.x;
-            record.y = center.y;
-            record.z = center.z;
+            record.x = position.x;
+            record.y = position.y;
+            record.z = position.z;
             if (!PlayerItemPoofWire.ValidRecord(record))
             {
                 playerItemPoofUnidentified++;
@@ -170,13 +169,14 @@ namespace EtgMultiplayer
             return item.PickupObjectId > 0 ? item.PickupObjectId : 0;
         }
 
-        // 本票授权的两处原生来源。`StealthOnReloadPressed.poofVfx` 字段同名但属 #228
+        // 三类道具的四个资源字段。`StealthOnReloadPressed.poofVfx` 字段同名但属 #228
         //（装填潜行），不在本票范围，故意不列。判据是"类型 + 字段"，不是字段名单独。
         private static readonly Dictionary<Type, string[]> playerItemPoofSources
             = new Dictionary<Type, string[]>
         {
             { typeof(BlinkPassiveItem), new[] { "BlinkpoofVfx" } },          // #640
             { typeof(ConsumableStealthItem), new[] { "poofVfx" } },          // #647
+            { typeof(MachoBraceItem), new[] { "DustUpVFX", "BurstVFX" } },
         };
 
         private static bool PlayerItemPoofMatch(PickupObject item, GameObject effect, out string field)
@@ -214,14 +214,15 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 客机：按 itemId 取同一件物品的同名字段。先看实例（如果本端也有这件物品），
-        // 没有实例就用数据库模板——四个 poof 字段都是序列化在 prefab 上的常数。
+        // 客机：按 itemId 从数据库取同一件物品，再按 field 取序列化的特效资源。
+        // 成功和失败都按这对键缓存，同一件物品的不同字段互不替代。
         private static GameObject PlayerItemPoofPrefab(int itemId, string field)
         {
+            KeyValuePair<int, string> key = new KeyValuePair<int, string>(itemId, field);
             GameObject cached;
-            if (playerItemPoofPrefabs.TryGetValue(itemId, out cached)) return cached;
+            if (playerItemPoofPrefabs.TryGetValue(key, out cached)) return cached;
             string failure;
-            if (playerItemPoofLookupFailure.TryGetValue(itemId, out failure)) return null;
+            if (playerItemPoofLookupFailure.TryGetValue(key, out failure)) return null;
             GameObject resolved = null;
             try
             {
@@ -240,15 +241,15 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                playerItemPoofLookupFailure[itemId] = e.GetType().Name;
+                playerItemPoofLookupFailure[key] = e.GetType().Name;
                 return null;
             }
             if (resolved == null)
             {
-                playerItemPoofLookupFailure[itemId] = "field " + field + " empty";
+                playerItemPoofLookupFailure[key] = "field " + field + " empty";
                 return null;
             }
-            playerItemPoofPrefabs[itemId] = resolved;
+            playerItemPoofPrefabs[key] = resolved;
             return resolved;
         }
 
@@ -356,14 +357,16 @@ namespace EtgMultiplayer
                 if (prefab == null)
                 {
                     playerItemPoofPrefabMissing++;
+                    string failure;
                     PlayerItemPoofLog("prefab missing item=" + record.itemId + " field=" + record.field
-                        + " reason=" + (playerItemPoofLookupFailure.ContainsKey((int)record.itemId)
-                            ? playerItemPoofLookupFailure[(int)record.itemId] : "unknown"));
+                        + " reason=" + (playerItemPoofLookupFailure.TryGetValue(
+                            new KeyValuePair<int, string>((int)record.itemId, record.field), out failure) ? failure : "unknown"));
                     continue;
                 }
                 try
                 {
-                    SpawnManager.SpawnVFX(prefab, new Vector3(record.x, record.y, record.z), Quaternion.identity);
+                    GameObject instance = SpawnManager.SpawnVFX(prefab);
+                    instance.transform.position = new Vector3(record.x, record.y, record.z);
                     playerItemPoofReplayed++;
                     PlayerItemPoofLog("replay item=" + record.itemId + " field=" + record.field
                         + " seq=" + record.eventSeq + " at=" + record.x.ToString("0.000") + ","

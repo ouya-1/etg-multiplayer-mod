@@ -3047,6 +3047,7 @@ namespace EtgMultiplayer
                 AbandonPreparedHideState(state.id, projectile);
                 RetireMeduziArc(state.id, projectile);
                 StopRemoteProjectilePresentation(projectile, false, 0);
+                if (projectile is ArcProjectile) projectile.OnDespawned();
                 RestoreReusedComponentState(projectile);
                 preparedProjectileIds.Remove(projectile);
             }

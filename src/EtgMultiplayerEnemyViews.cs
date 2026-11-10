@@ -367,11 +367,18 @@ namespace EtgMultiplayer
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
             foreach (Type behavior in new Type[] { typeof(TeleportBehavior), typeof(SpectreTeleportBehavior),
-                typeof(ShelletonRespawnController) })
+                typeof(ShelletonRespawnController), typeof(SummonEnemyBehavior) })
                 harmony.Patch(AccessTools.Method(behavior,
-                    behavior == typeof(ShelletonRespawnController) ? "Reposition" : "DoTeleport"),
+                    behavior == typeof(ShelletonRespawnController) ? "Reposition"
+                        : behavior == typeof(SummonEnemyBehavior) ? "PrepareSpawn" : "DoTeleport"),
                     prefix: new HarmonyMethod(hooks.GetMethod("EnemyViewportPrefix")),
                     finalizer: new HarmonyMethod(hooks.GetMethod("EnemyViewportFinalizer")));
+            foreach (string method in new string[] { "Update", "Flee" })
+                harmony.Patch(AccessTools.Method(typeof(KeybulletFleeBehavior), method),
+                    prefix: new HarmonyMethod(hooks.GetMethod("EnemyViewportPrefix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("EnemyViewportFinalizer")));
+            harmony.Patch(AccessTools.Method(typeof(KeybulletFleeBehavior), "GetFleePoint"),
+                transpiler: new HarmonyMethod(hooks.GetMethod("EnemyTeleportBodyTranspiler")));
             harmony.Patch(AccessTools.Method(typeof(BraveUtility), "ViewportToWorldpoint"),
                 prefix: new HarmonyMethod(hooks.GetMethod("EnemyViewportQueryPrefix")));
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "GetRandomAvailableCell", new Type[] {

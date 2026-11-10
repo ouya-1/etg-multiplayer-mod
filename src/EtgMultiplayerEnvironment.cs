@@ -551,7 +551,7 @@ namespace EtgMultiplayer
                 else done = TryReplayEnvironmentState(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
-                if (!done && status != EnvironmentAlive)
+                if (!done)
                 {
                     int attempts;
                     if (IsColumnTerminalStatus(kind, status)
@@ -1040,7 +1040,6 @@ namespace EtgMultiplayer
                     || target.specRigidbody == null) return false;
                 // The first received packet may already describe a pushed table
                 // if the original flip was lost. Apply its pose after either path.
-                target.specRigidbody.CanBePushed = true;
                 MoveTableToWorldPosition(target, position);
                 ReindexTableAfterMove(target);
                 return true;
@@ -1721,6 +1720,9 @@ namespace EtgMultiplayer
                 if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
                     chest.spriteAnimator.Play(anim);
                 AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+                if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
+                    foreach (tk2dSpriteAnimator subAnimator in chest.SubAnimators)
+                        subAnimator.Play();
                 return chest.IsOpen;
             }
             catch (Exception e) { LogBoth("Chest replay failed: " + e.Message); return false; }
@@ -1738,7 +1740,7 @@ namespace EtgMultiplayer
             {
                 replayingEnvironment = true;
                 major.ApplyDamage(delta, Vector2.zero, false, false, true);
-                return true;
+                return major.IsDestroyed || major.HitPoints <= hitPoints;
             }
             catch (Exception e) { LogBoth("Major HP replay failed: " + e.Message); return false; }
             finally { replayingEnvironment = false; }
@@ -3393,17 +3395,6 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 TickClientDragunBridge();
-                // Flipped replica tables stay pushable so a teammate can push
-                // them too; the pose they produce is reported to the host (see
-                // TickClientTablePush) which stays authoritative, so the two
-                // bodies converge instead of fighting.
-                foreach (KeyValuePair<int, Vector2> flip in tableFlipPositions)
-                {
-                    FlippableCover pushed = FindTable(flip.Key, flip.Value, EnvironmentSourceDrain);
-                    if (pushed != null && pushed.IsFlipped && pushed.specRigidbody != null
-                        && !pushed.specRigidbody.CanBePushed)
-                        pushed.specRigidbody.CanBePushed = true;
-                }
                 // Bounded per tick: a room's whole snapshot arrives at once and
                 // replaying all of it in one frame is what produced the 127ms
                 // client frame.  Leftovers stay pending for the next tick.

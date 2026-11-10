@@ -430,6 +430,16 @@ namespace EtgMultiplayer
                 0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success)
                 return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
             if (!AuthoredAudioPlaybackCurrent(lease, stream)) return AbandonAuthoredAudioPlayback(held);
+            if (frame.Kind == AuthoredAudioDeliveryWire.Event && frame.Site <= 4
+                && (string.Equals(frame.Name, "Play_ENM_hurt", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(frame.Name, "Play_ENM_death", StringComparison.OrdinalIgnoreCase)))
+            {
+                AIActor template = EnemyDatabase.GetOrLoadByGuid(frame.Guid);
+                if (template != null && !string.IsNullOrEmpty(template.EnemySwitchState)
+                    && AkSoundEngine.SetSwitch("CHR_Enemy", template.EnemySwitchState, emitter.gameObject)
+                        != AKRESULT.AK_Success)
+                    return RecoverAuthoredAudioPlayback(stream, frame, packet, held);
+            }
             // Once PostEvent is entered its outcome can be indeterminate. Never retry it blindly.
             if (!ConsumeAuthoredAudioPlayback(stream, frame, held)) return false;
             if (frame.Kind == AuthoredAudioDeliveryWire.Position) return true;

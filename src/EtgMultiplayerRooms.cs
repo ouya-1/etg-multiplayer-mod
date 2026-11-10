@@ -67,11 +67,14 @@ namespace EtgMultiplayer
 
         private void InstallNetworkRoomHooks(Harmony harmony)
         {
+            InstallPersonalChallengeRevealHooks(harmony);
             InstallRoomLightingHooks(harmony);
             InstallRoomMusicHooks(harmony);
             InstallBossMusicHooks(harmony);
             InstallBossWallHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(ChallengeShrineController), "Update"),
+                prefix: new HarmonyMethod(hooks.GetMethod("ChallengeShrineUpdatePrefix")));
             PatchRoomHook(harmony, "SetRoomActive", "KeepOccupiedRoomActive");
             PatchRoomHook(harmony, "SealRoom", "ClientRoomMutationGuard");
             PatchRoomHook(harmony, "UnsealRoom", "ClientRoomMutationGuard");

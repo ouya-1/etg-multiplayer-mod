@@ -507,7 +507,7 @@ namespace EtgMultiplayer
                     ? player.inventory.AllGuns.IndexOf(restoredGuns[inventory.selectedGun]) : -1;
                 Gun currentGun = player.inventory.GetTargetGunWithChange(0);
                 if (selectedGun >= 0 && currentGun != null)
-                    player.inventory.ChangeGun(selectedGun - player.inventory.AllGuns.IndexOf(currentGun), false, true);
+                    player.inventory.ChangeGun(selectedGun - player.inventory.AllGuns.IndexOf(currentGun), true, true);
                 if (RecoverySelectedItem != null) RecoverySelectedItem.SetValue(player, Math.Max(0, inventory.selectedItem));
                 if (player.IsUsingAlternateCostume != ((inventory.flags & 1) != 0))
                     player.SwapToAlternateCostume();

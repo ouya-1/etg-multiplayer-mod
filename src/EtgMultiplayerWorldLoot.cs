@@ -296,7 +296,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks.GetMethod("BossRewardPrefix")),
                 transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")));
             harmony.Patch(typeof(RoomHandler).GetMethod("HandleRoomClearReward"),
-                prefix: new HarmonyMethod(hooks.GetMethod("ClientWorldRewardGuard")));
+                prefix: new HarmonyMethod(hooks.GetMethod("ClientWorldRewardGuard")),
+                transpiler: new HarmonyMethod(hooks.GetMethod("RoomRewardCoolnessTranspiler")));
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
                 postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             InstallPedestalHooks(harmony);
@@ -329,6 +330,36 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static float RoomRewardCoolness(PlayerStats stats, PlayerStats.StatType stat)
+        {
+            float value = stats.GetStatValue(stat);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient
+                || stats != GameManager.Instance.PrimaryPlayer.stats) return value;
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                if (!plugin.CoopSlotConnected(slot)) continue;
+                float[] values = plugin.statsTable.ValuesFor(slot);
+                if (values != null) value += values[4];
+            }
+            return value;
+        }
+
+        public static IEnumerable<CodeInstruction> RoomRewardCoolnessTranspiler(
+            IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo getter = AccessTools.Method(typeof(PlayerStats), "GetStatValue");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RoomRewardCoolness");
+            List<CodeInstruction> instructions = new List<CodeInstruction>(original);
+            for (int index = 1; index < instructions.Count; index++)
+                if (instructions[index].Calls(getter) && instructions[index - 1].opcode == OpCodes.Ldc_I4_4)
+                {
+                    instructions[index].opcode = OpCodes.Call;
+                    instructions[index].operand = replacement;
+                }
+            return instructions;
         }
 
         public static bool BossRewardPrefix(RoomHandler __instance)
