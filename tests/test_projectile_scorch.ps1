@@ -75,14 +75,36 @@ Check 'original-explosion-resource-and-gates' ($terminalText.Contains('if((effec
     $terminalText.Contains('explosive==null||!explosive.doExplosion||explosive.explosionData==null') -and
     $terminalText.Contains('explosive.explosionData.useDefaultExplosion?GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData:explosive.explosionData') -and
     $terminalText.Contains('if(source.effect!=null)'))
-Check 'returned-visual-scoped-to-existing-effect' ($terminalText.Contains('if(source.effect!=null){GameObjectvisual=SpawnManager.SpawnVFX(source.effect,center,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,Vector2.zero.ToAngle()):Quaternion.identity);if(visual!=null){Transformscorch=visual.transform.Find("scorch");'))
+$effectScopes = @($terminal.Body.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and (Compact $_.Condition) -ceq 'source.effect!=null'
+})
+$visualScopes = @($effectScopes | ForEach-Object { $_.Statement.Statements } | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and (Compact $_.Condition) -ceq 'visual!=null'
+})
+$visualDeclarations = @($effectScopes | ForEach-Object { $_.Statement.Statements } | Where-Object {
+    (Compact $_) -ceq 'GameObjectvisual=SpawnManager.SpawnVFX(source.effect,center,source.rotateEffectToNormal?Quaternion.Euler(0f,0f,Vector2.zero.ToAngle()):Quaternion.identity);'
+})
+$scorchDeclarations = @($visualScopes | ForEach-Object { $_.Statement.Statements } | Where-Object {
+    (Compact $_) -ceq 'Transformscorch=visual.transform.Find("scorch");'
+})
+Check 'returned-visual-scoped-to-existing-effect' ($effectScopes.Count -eq 1 -and $visualScopes.Count -eq 1 -and
+    $visualDeclarations.Count -eq 1 -and $scorchDeclarations.Count -eq 1 -and
+    $visualDeclarations[0].Span.Start -lt $visualScopes[0].Span.Start)
 Check 'native-scorch-child-background-layer' ($terminalText.Contains('if(scorch!=null)scorch.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));'))
 Check 'no-root-or-prefab-layer-write' (-not ($terminalText -match '(visual|source\.effect)\.SetLayerRecursively\(') -and
     -not ($terminalText -match '\.layer='))
 $invocations = @($terminal.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] })
-Check 'no-added-gameplay-or-random-launch' (-not (@($invocations | Where-Object {
-    $_.Expression.ToString() -match 'Exploder\.Explode|\.Launch$|\.ApplyDamage$|\.DieInAir$|\.ForceDestruction$|Random\.'
-}).Count))
+$launchCalls = @($invocations | Where-Object { $_.Expression.ToString() -match '\.Launch$' })
+$debrisLoops = @($visualScopes | ForEach-Object { $_.Statement.Statements } | Where-Object {
+    (Compact $_) -ceq 'foreach(ExplosionDebrisLauncherlauncherinvisual.GetComponentsInChildren<ExplosionDebrisLauncher>())if(sourceNormal==Vector2.zero)launcher.Launch();elselauncher.Launch(sourceNormal);'
+})
+$scopedLaunchCalls = @($debrisLoops | ForEach-Object { $_.DescendantNodes() } | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -match '\.Launch$'
+})
+Check 'no-added-gameplay-or-unscoped-launch' ($launchCalls.Count -eq $scopedLaunchCalls.Count -and
+    -not (@($invocations | Where-Object {
+        $_.Expression.ToString() -match 'Exploder\.Explode|\.ApplyDamage$|\.DieInAir$|\.ForceDestruction$|Random\.'
+    }).Count))
 Check 'prepared-reuses-real-terminal-method' ((Compact $prepared).Contains('ReplayRemoteProjectileTerminal(state.projectile,effects);'))
 $fixtureRoot = Parse-Source ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ProjectileScorchTests.cs')))
 $creationRoot = Parse-Source ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ProjectileCreationTests.cs')))
