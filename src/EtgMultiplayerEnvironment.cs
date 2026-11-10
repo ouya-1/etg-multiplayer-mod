@@ -551,7 +551,7 @@ namespace EtgMultiplayer
                 else done = TryReplayEnvironmentState(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
-                if (!done && status != EnvironmentAlive)
+                if (!done)
                 {
                     int attempts;
                     if (IsColumnTerminalStatus(kind, status)

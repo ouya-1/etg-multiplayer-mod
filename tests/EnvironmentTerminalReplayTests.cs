@@ -155,6 +155,43 @@ class EnvironmentTerminalReplayTests
         Check(BitConverter.ToUInt32(t.pendingEnvironmentReplays[1], 12) == 1,
             "revision wraparound supersedes pending state");
     }
+    static void TestMajorAliveRetry()
+    {
+        Time.unscaledTime = 0;
+        var test = new EnvironmentTerminalReplayTests();
+        test.HandleEnvironmentState(test.Packet(EnvironmentMajor, EnvironmentAlive, 1, 12));
+        Time.unscaledTime = .25f;
+        test.DrainEnvironmentReplays(1);
+        Check(test.pendingEnvironmentReplays.ContainsKey(1) && test.pendingEnvironmentReplayAttempts[1] == 2,
+            "unresolved alive major retries after first drain");
+        Check(test.pendingEnvironmentReplayAt[1] == .5f && test.pendingEnvironmentReplayFirstAt[1] == 0f
+            && test.environmentReplaysGaveUp == 0, "alive major keeps original retry interval and episode");
+        int before = test.calls;
+        test.HandleEnvironmentState(test.Packet(EnvironmentMajor, EnvironmentAlive, 1, 12));
+        Check(test.calls == before && test.pendingEnvironmentReplayAttempts[1] == 2,
+            "duplicate alive revision preserves the pending retry");
+        test.targetReady = true;
+        Time.unscaledTime = .49f;
+        test.DrainEnvironmentReplays(1);
+        Check(test.calls == before, "late major waits for the existing retry deadline");
+        Time.unscaledTime = .5f;
+        test.DrainEnvironmentReplays(1);
+        Check(test.calls == before + 1 && test.appliedHp == 12 && test.pendingEnvironmentReplays.Count == 0
+            && !test.pendingEnvironmentReplayAttempts.ContainsKey(1), "late major receives the parked HP once");
+        test.HandleEnvironmentState(test.Packet(EnvironmentMajor, EnvironmentAlive, 1, 12));
+        test.DrainEnvironmentReplays(1);
+        Check(test.calls == before + 1, "completed alive revision is not replayed again");
+        Time.unscaledTime = 0;
+        var plain = new EnvironmentTerminalReplayTests();
+        plain.DeferEnvironmentReplay(1, plain.Packet(EnvironmentMinor, EnvironmentAlive));
+        Time.unscaledTime = .25f;
+        plain.DrainEnvironmentReplays(1);
+        Check(plain.calls == 0 && plain.pendingEnvironmentReplays.Count == 0,
+            "plain alive remains complete without a dispatch");
+        var exhausted = Exhaust(EnvironmentMajor, EnvironmentAlive);
+        Check(exhausted.pendingEnvironmentReplays.Count == 0 && exhausted.environmentReplaysGaveUp == 1,
+            "alive major keeps the original exhausted episode policy");
+    }
     static void TestCapacity()
     {
         Time.unscaledTime = 0;
@@ -186,6 +223,7 @@ class EnvironmentTerminalReplayTests
     static void Main()
     {
         TestSupersession();
+        TestMajorAliveRetry();
         TestCapacity();
         for (byte kind = 1; kind <= 3; kind++)
         {
