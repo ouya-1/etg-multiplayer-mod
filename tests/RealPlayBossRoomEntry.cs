@@ -159,11 +159,36 @@ public static class RealPlayBossRoomEntry
         return Resolve(tileset, bossGuid, null, out room, out how);
     }
 
+    // #610 Fuselier：`FusebombRoom01` 由注入条目的 `overrideExactRoom` 直接指定，
+    // **不经** `BossManager.SelectBossRoom()`（`decompiled/Dungeonator/LoopFlowBuilder.cs:1033-1039`
+    // 先判 `UsesGlobalBossData` 再看 `overrideExactRoom`）。所以 `Resolve` 遍历 `BossFloorData`
+    // 永远抓不到它，`BossRoomPinSelectHook` 也不会被调用。这里按房间名直接从已加载资源里取原型——
+    // 与 `tests/RealPlayProjectileInstanceArena.cs:1683` 用 `FindObjectsOfTypeAll<PrototypeDungeonRoom>`
+    // 取房间是同一手法，不新造资源、不改产品。
+    public static bool ResolveByName(string roomName, out PrototypeDungeonRoom room, out string how)
+    {
+        room = null;
+        how = "no room named " + roomName;
+        PrototypeDungeonRoom[] loaded = Resources.FindObjectsOfTypeAll<PrototypeDungeonRoom>();
+        int seen = 0;
+        foreach (PrototypeDungeonRoom candidate in loaded)
+        {
+            if (candidate == null || string.IsNullOrEmpty(candidate.name)) continue;
+            seen++;
+            if (!string.Equals(candidate.name, roomName, StringComparison.OrdinalIgnoreCase)) continue;
+            room = candidate;
+            how = "resolveByName=" + candidate.name + "/" + candidate.GUID
+                + " category=" + candidate.category + " loaded=" + loaded.Length;
+            return true;
+        }
+        how = "no room named " + roomName + " loaded=" + loaded.Length + " named=" + seen;
+        return false;
+    }
+
     // Room-hint fallback (#82: the Beholster room is picked by name when no guid is known yet).
     public static bool Resolve(GlobalDungeonData.ValidTilesets tileset, string bossGuid, string roomHint,
         out PrototypeDungeonRoom room, out string how)
-    {
-        room = null;
+    {        room = null;
         how = "BossManager unavailable";
         BossManager manager = null;
         try

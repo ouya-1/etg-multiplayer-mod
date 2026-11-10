@@ -601,18 +601,32 @@ public sealed partial class RealPlayProbe
             return true;
         }
         GlobalDungeonData.ValidTilesets tileset;
-        if (!BossFixtureTryTargetTileset(out tileset))
+        string how;
+        PrototypeDungeonRoom pinned;
+        if (BossFixtureTryTargetTileset(out tileset))
+        {
+            if (!RealPlayBossRoomEntry.SelectBossRoom(tileset, BossFixtureBossGuid,
+                    BossFixtureRoomName, out pinned, out how))
+            {
+                // #610：现役解析只遍历 `BossFloorData`；`overrideExactRoom` 指定的房间要靠名字取。
+                if (string.IsNullOrEmpty(BossFixtureRoomName)
+                    || !RealPlayBossRoomEntry.ResolveByName(BossFixtureRoomName, out pinned, out how))
+                {
+                    BossFixtureFail("INVALID(fixture:pin-resolve-failed)", how);
+                    return false;
+                }
+            }
+        }
+        else if (!string.IsNullOrEmpty(BossFixtureRoomName)
+            && RealPlayBossRoomEntry.ResolveByName(BossFixtureRoomName, out pinned, out how))
+        {
+            // #610：`FusebombRoom01` 这类由 `overrideExactRoom` 指定的房间不在 tileset 链上，
+            // 没有「目标层 tileset」可算；夹具点名了房间就按名字取原型。其余情况照旧报错。
+        }
+        else
         {
             BossFixtureFail("INVALID(fixture:pin-unsupported-floor)",
                 "targetFloor=" + BossFixtureTargetFloor + " native chain did not resolve a tileset");
-            return false;
-        }
-        string how;
-        PrototypeDungeonRoom pinned;
-        if (!RealPlayBossRoomEntry.SelectBossRoom(tileset, BossFixtureBossGuid,
-                BossFixtureRoomName, out pinned, out how))
-        {
-            BossFixtureFail("INVALID(fixture:pin-resolve-failed)", how);
             return false;
         }
         BossFixturePinnedRoom = pinned;
