@@ -1169,7 +1169,7 @@ namespace EtgMultiplayer
                 Texture atlas = template != null && template.mainTexture != null
                     ? template.mainTexture
                     : collection.textures != null && collection.textures.Length > 0 ? collection.textures[0] : null;
-                if (atlas != null) { pastSceneTextures[name] = atlas; return atlas; }
+                if (atlas != null) { pastSceneTextures[name] = atlas; LogBoth("PAST-SCENE texture resolved: " + name); return atlas; }
             }
             BraveResources.Load("Clockhair");
             BraveResources.Load("Global VFX/shatter_mask");
@@ -1313,10 +1313,16 @@ namespace EtgMultiplayer
         private void ApplyPastSceneDialogue(PastSceneWire.Frame frame)
         {
             Transform anchor;
-            if (!pastSceneTextAnchors.TryGetValue(frame.Id, out anchor))
+            // #620：本端建的 anchor 可能在字典里变成 Unity 假 null（对象已被销毁、引用还在；
+            // `== null` 为 true 但 `TryGetValue` 照样命中）。此时 `anchor.position = …` 抛 NRE——
+            // m10 实测 `ApplyPastSceneDialogue` 抛出过一次。拿到假 null 就重建，不追查销毁来源。
+            if (!pastSceneTextAnchors.TryGetValue(frame.Id, out anchor) || anchor == null)
             {
                 anchor = new GameObject("EtgmPastDialogue_" + frame.Id).transform;
                 pastSceneTextAnchors[frame.Id] = anchor;
+                // 重建了 anchor 就等于这条对白已经不在画面上，把「上次显示过的文本」一并清掉，
+                // 否则主机继续发同一句时 `shown == frame.Text` 会让新 anchor 不再弹出。
+                pastSceneShownTexts.Remove(frame.Id);
             }
             anchor.position = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
             string shown;
