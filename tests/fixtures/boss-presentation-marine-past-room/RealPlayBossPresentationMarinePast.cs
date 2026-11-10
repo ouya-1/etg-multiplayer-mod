@@ -41,6 +41,9 @@ public sealed partial class RealPlayProbe
     // 所以 `CurrentClip` 恒 null；改记 spriteId 变化次数，用来判定副本有没有在动。
     private int MarineReplicaSpriteId = -1;
     private int MarineReplicaSpriteChanges;
+    // #620：客机 boss 副本进入死亡剪辑的采样次数。与主机的 `deathFrames` 不同口径——
+    // 主机数的是 animator 帧，这里数的是「权威 clipIndex 指向死亡剪辑」的采样次数。
+    private int MarineReplicaDeathClips;
 
     // N1 body / N4 death：这具 boss 的死亡走 `BossFinalMarineDeathController`，
     // 与 Pilot 一样可能没有 `die` 剪辑，所以「活着/不活着」单独记，不依赖剪辑名。
@@ -313,6 +316,11 @@ public sealed partial class RealPlayProbe
             // `BossFixtureObserveClientFight` 见过副本又看着它消失时会置
             // `BossFixtureRoomClearedState`（tests/RealPlayBossPresentationFixture.cs:1941）。
             if (MarineReplica != null && MarineReplica.gameObject != null) { MarineReplicaEverSeen = true; return; }
+            // #620：曾经找到过、现在却取不到了——客机侧的副本是被移出 `enemyStates` 而消失的，
+            // 那份 `AIActor` 引用会变成 Unity 假 null，`MarineSampleBody` 开头的 `actor == null`
+            // 直接 return，于是 `MarineDeathAt` 永远停在 −1。这里补记「见过之后消失了」。
+            if (MarineReplicaEverSeen && MarineDeathAt < 0f)
+                MarineDeathAt = Time.realtimeSinceStartup;
             AIActor found = BossFixtureFindReplicaBoss();
             if (found != null)
             {
@@ -373,6 +381,13 @@ public sealed partial class RealPlayProbe
                     MarineReplicaSpriteId = id;
                 }
             }
+            // #620：这里才是「客机播的是不是死亡剪辑」的判据——每帧读产品权威状态
+            // `EnemyState.clipIndex`（副本自身，见 `MarineReplicaActors`），用副本动画库翻译成名字。
+            if (role != "A" && MarineReplica != null)
+            {
+                string authorityClip = MarineReplicaClipName(MarineReplica);
+                if (authorityClip != null && MarineIsDeathClip(authorityClip)) MarineReplicaDeathClips++;
+            }
             return;
         }
         MarineClips.Add(clip.name);
@@ -384,6 +399,31 @@ public sealed partial class RealPlayProbe
     // #620：`BossFixtureReplicaBosses` 要求 `healthHaver.IsBoss`，而客机副本未必带着这个标记，
     // 于是它报 `none` 却同时有 `bossRx acc=5722`。这里不过滤 IsBoss，把表里每个有 actor 的
     // 条目都列出来（含 guid / alive / IsBoss），用来判定「副本到底在不在」。
+    // #620：从产品权威状态 `EnemyState.clipIndex` 反查这一具当前该播的剪辑名。
+    // boss 副本不走 animator，`animator.CurrentClip` 恒 null，所以只能用这条路。
+    private string MarineReplicaClipName(AIActor actor)
+    {
+        System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
+        if (states == null) return null;
+        foreach (System.Collections.DictionaryEntry entry in states)
+        {
+            object state = entry.Value;
+            if (state == null) continue;
+            System.Reflection.FieldInfo actorField = state.GetType().GetField("actor",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            if (!ReferenceEquals(actorField == null ? null : actorField.GetValue(state), actor)) continue;
+            System.Reflection.FieldInfo clipField = state.GetType().GetField("clipIndex",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            if (clipField == null) return null;
+            int index = (byte)clipField.GetValue(state);
+            tk2dSpriteAnimator anim = actor.spriteAnimator;
+            if (anim == null || anim.Library == null || anim.Library.clips == null
+                || index < 0 || index >= anim.Library.clips.Length || anim.Library.clips[index] == null) return null;
+            return anim.Library.clips[index].name;
+        }
+        return null;
+    }
+
     private string MarineReplicaActors()
     {
         System.Collections.IDictionary states = Field<System.Collections.IDictionary>("enemyStates");
@@ -398,7 +438,23 @@ public sealed partial class RealPlayProbe
             AIActor actor = actorField == null ? null : actorField.GetValue(state) as AIActor;
             if (actor == null) continue;
             if (text.Length > 0) text += ";";
+            // #620：boss 副本不走 animator（`CurrentClip` 恒 null），所以「客机在播哪个剪辑」
+            // 只能从产品自己的权威状态 `EnemyState.clipIndex` 反查。用副本的
+            // `tk2dSpriteAnimator.Library.clips[]` 翻译成名字（Library 与 enabled 无关，可读）。
+            System.Reflection.FieldInfo clipField = state.GetType().GetField("clipIndex",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            int clipIndex = clipField == null ? -1 : (byte)clipField.GetValue(state);
+            string clipName = "-";
+            tk2dSpriteAnimator anim = actor.spriteAnimator;
+            if (anim != null && anim.Library != null && anim.Library.clips != null
+                && clipIndex >= 0 && clipIndex < anim.Library.clips.Length
+                && anim.Library.clips[clipIndex] != null)
+            {
+                clipName = anim.Library.clips[clipIndex].name;
+                // 计数只在 `MarineSampleClip` 每帧做，这里只取值，避免双计。
+            }
             text += "id=" + entry.Key + " guid=" + actor.EnemyGuid
+                + " clipIdx=" + clipIndex + " clip=" + clipName
                 + " boss=" + (actor.healthHaver != null && actor.healthHaver.IsBoss ? 1 : 0)
                 + " alive=" + (actor.healthHaver != null && actor.healthHaver.IsAlive ? 1 : 0)
                 + " gone=" + (actor.IsGone ? 1 : 0);
@@ -746,6 +802,7 @@ public sealed partial class RealPlayProbe
             + " replicaFound=" + (MarineReplica != null && MarineReplica.gameObject != null ? 1 : 0)
             + " replicaEver=" + (MarineReplicaEverSeen ? 1 : 0)
             + " replicaSpriteChanges=" + MarineReplicaSpriteChanges
+            + " replicaDeathClips=" + MarineReplicaDeathClips
             + " replicaActors=" + MarineReplicaActors());
         MarineObservation.notes = "deathFrames=" + MarineDeathClipFrames
             + " actorsMax=" + MarineActorsAliveMax
