@@ -36,7 +36,7 @@ foreach ($file in ($Members.Keys | Sort-Object)) {
         if (-not $seenNodes.Add($nodeKey)) { continue }
         $declarations.Add($node.ToFullString())
         $identity += [ordered]@{
-            source = $path; sha256 = (Get-FileHash -LiteralPath $path).Hash
+            source = $path
             member = $name; start = $node.FullSpan.Start; length = $node.FullSpan.Length
             firstLine = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1
         }
@@ -53,8 +53,8 @@ $generated = $imports + "using System;`nusing System.Collections.Generic;`nusing
 [ordered]@{
     note = 'Unmodified Roslyn member spans from current product source; native object boundaries supplied by fixture.'
     members = $identity
-    output = @{ path = $Out; sha256 = (Get-FileHash -LiteralPath $Out).Hash }
-    extractor = @{ path = $PSCommandPath; sha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash }
+    output = @{ path = $Out }
+    extractor = @{ path = $PSCommandPath }
     parser = @(Get-ChildItem -LiteralPath $roslyn -Filter 'Microsoft.CodeAnalysis*.dll' |
-        ForEach-Object { @{ path = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash } })
+        ForEach-Object { @{ path = $_.FullName } })
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Out.identity.json" -Encoding utf8

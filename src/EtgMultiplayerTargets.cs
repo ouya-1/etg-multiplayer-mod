@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -15,6 +17,10 @@ namespace EtgMultiplayer
         private float targetSelectionTimer;
         private float targetDropLogAt;
         private readonly HashSet<AIActor> targetDropLogged = new HashSet<AIActor>();
+        private static readonly FieldInfo CubeChargePrimeTime = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_primeAnimTime");
+        private static readonly FieldInfo CubeChargeDirection = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_chargeDir");
+        private static readonly FieldInfo CubeChargeEveryFrame = AccessTools.Field(typeof(BehaviorBase), "m_updateEveryFrame");
+        private static readonly MethodInfo CubeChargeState = AccessTools.PropertySetter(typeof(ZeldaChargeBehavior), "State");
 
         private void InstallTargetHooks(Harmony harmony)
         {
@@ -22,10 +28,56 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteBulletBankPlayerPosition")));
             harmony.Patch(typeof(AIActor).GetMethod("HasLineOfSightToRigidbody"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RemoteTargetSightPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(ZeldaChargeBehavior), "Update"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RemoteCubeChargeTranspiler"));
             InstallEnemyViewportHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(RemoteShootBehavior), "ChooseSpawnLocation"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyViewportPrefix")),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyViewportFinalizer")));
+        }
+
+        public static IEnumerable<CodeInstruction> RemoteCubeChargeTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            List<CodeInstruction> instructions = new List<CodeInstruction>(original);
+            instructions[instructions.Count - 2].opcode = OpCodes.Ldarg_0;
+            instructions.Insert(instructions.Count - 1, new CodeInstruction(OpCodes.Call,
+                typeof(EtgMultiplayerPlugin).GetMethod("TryRemoteCubeCharge")));
+            return instructions;
+        }
+
+        public static BehaviorResult TryRemoteCubeCharge(ZeldaChargeBehavior behavior)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.LocalVitalsReady()) return BehaviorResult.Continue;
+            AIActor actor = (AIActor)NativeBehaviorActor.GetValue(behavior);
+            RoomHandler room = actor.GetAbsoluteParentRoom();
+            Vector2 lower = actor.specRigidbody.UnitBottomLeft;
+            Vector2 upper = actor.specRigidbody.UnitTopRight;
+            float primeTime = (float)CubeChargePrimeTime.GetValue(behavior);
+            foreach (KeyValuePair<int, SpeculativeRigidbody> pair in plugin.remoteTargetBodies)
+            {
+                SpeculativeRigidbody body = pair.Value;
+                if (!plugin.IsRemoteEnemyTargetInRoom(body, room)
+                    || (plugin.playerVitals[pair.Key].flags & 2) != 0) continue;
+                Vector2 point = body.GetUnitCenter(ColliderType.HitBox);
+                if (behavior.leadAmount > 0f)
+                    point = Vector2.Lerp(point, point + body.Velocity * primeTime, behavior.leadAmount);
+                Vector2 direction;
+                if (BraveMathCollege.AABBContains(new Vector2(lower.x - behavior.chargeRange, lower.y), upper, point))
+                    direction = -Vector2.right;
+                else if (BraveMathCollege.AABBContains(lower, new Vector2(upper.x + behavior.chargeRange, upper.y), point))
+                    direction = Vector2.right;
+                else if (BraveMathCollege.AABBContains(new Vector2(lower.x, lower.y - behavior.chargeRange), upper, point))
+                    direction = -Vector2.up;
+                else if (BraveMathCollege.AABBContains(lower, new Vector2(upper.x, upper.y + behavior.chargeRange), point))
+                    direction = Vector2.up;
+                else continue;
+                CubeChargeDirection.SetValue(behavior, (Vector2?)direction);
+                CubeChargeState.Invoke(behavior, new object[] { Enum.ToObject(CubeChargeState.GetParameters()[0].ParameterType, 1) });
+                CubeChargeEveryFrame.SetValue(behavior, true);
+                return BehaviorResult.RunContinuous;
+            }
+            return BehaviorResult.Continue;
         }
 
         public static void RemoteTargetSightPostfix(AIActor __instance, SpeculativeRigidbody targetRigidbody,

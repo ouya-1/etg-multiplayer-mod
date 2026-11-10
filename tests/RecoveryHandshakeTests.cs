@@ -303,6 +303,28 @@ namespace EtgMultiplayer
 
         public static int RunRecoveryHandshakeCases()
         {
+            foreach (byte flags in new byte[] { 0, 1, 2, 3 })
+            {
+                byte expected = flags;
+                Case("vitals-core-death-falling-flags-" + flags, delegate {
+                    PlayerVitals vitals = Vitals(7); vitals.flags = expected;
+                    byte[] packet = new byte[VitalsCoreSize + 8];
+                    WriteVitalsCoreRecord(packet, 8, 1, vitals);
+                    PlayerVitals decoded = ReadVitalsCoreRecord(packet, 8);
+                    Check(decoded != null && packet[9] == expected && decoded.flags == expected
+                        && decoded.sequence == 7 && decoded.health == 2f,
+                        "Death/falling flags did not survive the real core codec.");
+                });
+            }
+            foreach (byte flags in new byte[] { 4, 128 })
+            {
+                byte invalid = flags;
+                Case("vitals-core-rejects-unknown-flags-" + flags, delegate {
+                    byte[] packet = new byte[VitalsCoreSize];
+                    WriteVitalsCoreRecord(packet, 0, 1, Vitals(7)); packet[1] = invalid;
+                    Check(ReadVitalsCoreRecord(packet, 0) == null, "Unknown flags accepted.");
+                });
+            }
             Case("nonce-wire-layout", delegate {
                 EtgMultiplayerPlugin p = Scene(false); byte[] request = Request(p);
                 Check(request.Length == 124 && Nonce(request) != Guid.Empty, "Missing 124-byte nonce layout.");

@@ -17,10 +17,6 @@ if ((Join-Path $inputRoot 'HandshakeProductMembers.cs.identity.json').Length -ge
     throw 'Legacy Windows path limit exceeded.'
 }
 New-Item -ItemType Directory -Path $inputRoot | Out-Null
-function Identity([string]$path) {
-    $file = Get-Item -LiteralPath $path
-    return [ordered]@{ path = $file.FullName; size = $file.Length; sha256 = (Get-FileHash -LiteralPath $path).Hash }
-}
 $sources = @('EtgMultiplayerReconnect.cs', 'EtgMultiplayerHostContinuation.cs',
     'EtgMultiplayerVitals.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs',
     'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerIdentity.cs')
@@ -29,12 +25,12 @@ foreach ($name in $sources + @('RecoveryHandshakeTests.cs', 'test_recovery_hands
     $original = if ($name -in $sources) { Join-Path $SourceDirectory $name } else { Join-Path $PSScriptRoot $name }
     $snapshot = Join-Path $inputRoot $name
     Copy-Item -LiteralPath $original -Destination $snapshot
-    $manifest += [ordered]@{ original = Identity $original; snapshot = Identity $snapshot }
+    $manifest += [ordered]@{ original = $original; snapshot = $snapshot }
 }
 $extractor = Join-Path $project 'tools\extract_product_members.ps1'
 $extractorSnapshot = Join-Path $inputRoot 'extract_product_members.ps1'
 Copy-Item -LiteralPath $extractor -Destination $extractorSnapshot
-$manifest += [ordered]@{ original = Identity $extractor; snapshot = Identity $extractorSnapshot }
+$manifest += [ordered]@{ original = $extractor; snapshot = $extractorSnapshot }
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $projected = Join-Path $inputRoot 'HandshakeProductMembers.cs'
 & $extractor -Source $inputRoot -Out $projected -Members @{
@@ -58,8 +54,8 @@ $compiled = @($projected) + @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterW
 $arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $compiled
 if ($hasNonce) { $arguments += '/define:RECOVERY_NONCE' }
 $result = [ordered]@{
-    status = 'INCOMPLETE'; compileCommand = @($compiler) + $arguments; compiler = Identity $compiler
-    compiledInputs = @($compiled | ForEach-Object { Identity $_ }); hasNonce = $hasNonce
+    status = 'INCOMPLETE'; compileCommand = @($compiler) + $arguments; compiler = $compiler
+    compiledInputs = @($compiled | ForEach-Object { $_ }); hasNonce = $hasNonce
     nativeUnityExecution = $false; nativeExecution = 'fixture'; admissionExecution = 'fixture'
     journalExecution = 'boundary'; lifecycleExecution = 'boundary'
 }
@@ -67,17 +63,17 @@ try {
     $compileLog = @(& $compiler @arguments 2>&1 | ForEach-Object { [string]$_ })
     $result.compileExit = $LASTEXITCODE
     $compileLog | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
-    $result.compileLog = Identity (Join-Path $out 'compile.log')
+    $result.compileLog = (Join-Path $out 'compile.log')
     if ($result.compileExit -ne 0) {
         $compileLog | Write-Output
         throw 'Recovery handshake fixture compilation failed.'
     }
-    $result.executable = Identity $exe
+    $result.executable = $exe
     $result.testCommand = @($exe)
     $testLog = @(& $exe 2>&1 | ForEach-Object { [string]$_ })
     $result.testExit = $LASTEXITCODE
     $testLog | Set-Content -LiteralPath (Join-Path $out 'tests.log') -Encoding utf8
-    $result.testLog = Identity (Join-Path $out 'tests.log')
+    $result.testLog = (Join-Path $out 'tests.log')
     $testLog | Write-Output
     $summaries = @($testLog | Where-Object { $_ -match '^RECOVERY-HANDSHAKE checks=(\d+) failures=(\d+) ' })
     if ($summaries.Count -ne 1) { throw 'Missing unique recovery handshake summary.' }
