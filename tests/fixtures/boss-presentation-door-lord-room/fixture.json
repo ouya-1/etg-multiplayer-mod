@@ -12,6 +12,7 @@
     "guid": null
   },
   "observationSeconds": 420,
+  "postKillHoldSeconds": 120,
   "mode": "native-elevator-direct-boss-room",
   "fixtureHealthMaximum": 100,
   "damageEnabled": true,

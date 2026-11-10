@@ -13,10 +13,24 @@ using UnityEngine;
 // `doorLordSequence`（:43）。两端都跑同一个量具：主机是生产者、客机是消费者，
 // 用同一组字段名回答「有没有帧、门可见否、Eye 在不在播、blocker 有没有封/解」。
 // 不调用原生方法、不改字段、不替产品做判断。
+//
+// w1 暴露的缺陷（与 Gunon R16 同族）：观察协程设 420s，夹具在 81.9s 就 teardown，
+// 协程被杀、没写 verdict。改为每帧只累计读数，收尾统一在 finalize 回调里发布。
 public sealed partial class RealPlayProbe
 {
     private static readonly BossPresentationFixtureObservation DoorLordObservation =
         new BossPresentationFixtureObservation();
+
+    private uint DoorLordSeqPeak;
+    private int DoorLordScenesPeak = -1;
+    private string DoorLordFirst = "-";
+    private string DoorLordLast = "-";
+    private int DoorLordKindMask;
+    private int DoorLordMaxFlags;
+    private int DoorLordUnsealedSeen;
+    private int DoorLordBlockerObjSeen;
+    private int DoorLordEyeVisibleSeen;
+    private int DoorLordDoorVisibleSeen;
 
     private static void RegisterBossFixtureObserver()
     {
@@ -26,7 +40,8 @@ public sealed partial class RealPlayProbe
             expectedRoom = "BossDoorMimicRoom01", observationSeconds = 420f
         },
         delegate(RealPlayProbe probe, RoomHandler room) { return probe.ObserveDoorLordPresentation(room); },
-        DoorLordObservation);
+        DoorLordObservation,
+        delegate(RealPlayProbe probe) { probe.DoorLordWriteVerdict(); });
     }
 
     private int DoorLordSceneCount()
@@ -76,42 +91,71 @@ public sealed partial class RealPlayProbe
         return rows.Count == 0 ? "none" : string.Join(" || ", rows.ToArray());
     }
 
+    private void DoorLordSample()
+    {
+        uint seq = DoorLordSequence();
+        int scenes = DoorLordSceneCount();
+        if (seq > DoorLordSeqPeak) DoorLordSeqPeak = seq;
+        if (scenes > DoorLordScenesPeak) DoorLordScenesPeak = scenes;
+        IDictionary table = Field<IDictionary>("doorLordScenes");
+        if (table == null) return;
+        foreach (DictionaryEntry entry in table)
+        {
+            object scene = entry.Value;
+            if (scene == null) continue;
+            object boxed = DoorLordMember(scene, "frame");
+            if (!(boxed is DoorLordSceneWire.Frame)) continue;
+            DoorLordSceneWire.Frame frame = (DoorLordSceneWire.Frame)boxed;
+            DoorLordKindMask |= 1 << frame.kind;
+            if (frame.flags > DoorLordMaxFlags) DoorLordMaxFlags = frame.flags;
+            if ((frame.flags & DoorLordSceneWire.FlagDoorVisible) != 0) DoorLordDoorVisibleSeen++;
+            if ((frame.flags & DoorLordSceneWire.FlagEyeVisible) != 0) DoorLordEyeVisibleSeen++;
+            if (DoorLordMember(scene, "blockerUnsealed") is bool && (bool)DoorLordMember(scene, "blockerUnsealed"))
+                DoorLordUnsealedSeen++;
+            if (DoorLordMember(scene, "blockerInstance") != null) DoorLordBlockerObjSeen++;
+            DoorLordLast = DoorLordDump();
+            if (DoorLordFirst == "-" && (seq > 0 || scenes > 0))
+                DoorLordFirst = Time.realtimeSinceStartup.ToString("0.00", CultureInfo.InvariantCulture)
+                    + "@seq=" + seq + ":scenes=" + scenes + ":" + DoorLordLast;
+        }
+    }
+
     private IEnumerator ObserveDoorLordPresentation(RoomHandler room)
     {
-        float until = Time.realtimeSinceStartup + 420f;
-        uint seqPeak = 0;
-        int scenesPeak = -1;
-        string firstSeen = "-";
-        string lastDump = "-";
         float nextLog = Time.realtimeSinceStartup + 20f;
-        while (Time.realtimeSinceStartup < until && BossFixtureProblem == null)
+        while (BossFixtureProblem == null)
         {
-            uint seq = DoorLordSequence();
-            int scenes = DoorLordSceneCount();
-            if (seq > seqPeak) seqPeak = seq;
-            if (scenes > scenesPeak) scenesPeak = scenes;
-            if (firstSeen == "-" && (seq > 0 || scenes > 0))
-                firstSeen = Time.realtimeSinceStartup.ToString("0.00", CultureInfo.InvariantCulture)
-                    + "@seq=" + seq + ":scenes=" + scenes + ":" + DoorLordDump();
-            if (scenes > 0) lastDump = DoorLordDump();
+            DoorLordSample();
             if (Time.realtimeSinceStartup >= nextLog)
             {
                 nextLog = Time.realtimeSinceStartup + 20f;
-                BossFixtureLogBoth("DOORLORD role=" + role + " seq=" + seq + " scenes=" + scenes
-                    + " dump=" + DoorLordDump());
+                BossFixtureLogBoth("DOORLORD role=" + role + " seq=" + DoorLordSequence()
+                    + " scenes=" + DoorLordSceneCount() + " dump=" + DoorLordDump());
             }
             yield return null;
         }
+    }
+
+    // finalize 回调：夹具 teardown 时一定会被调用，不受协程被杀影响。
+    private void DoorLordWriteVerdict()
+    {
         BossFixtureLogBoth("DOORLORD-VERDICT role=" + role
-            + " firstSeen=" + firstSeen + " seqPeak=" + seqPeak + " scenesPeak=" + scenesPeak
-            + " seq=" + DoorLordSequence() + " scenes=" + DoorLordSceneCount()
-            + " last=" + lastDump
-            + " status=" + (seqPeak > 0 || scenesPeak > 0
+            + " firstSeen=" + DoorLordFirst + " seqPeak=" + DoorLordSeqPeak
+            + " scenesPeak=" + DoorLordScenesPeak + " seq=" + DoorLordSequence()
+            + " scenes=" + DoorLordSceneCount() + " kindMask=" + DoorLordKindMask
+            + " maxFlags=" + DoorLordMaxFlags
+            + " doorVisible=" + DoorLordDoorVisibleSeen
+            + " eyeVisible=" + DoorLordEyeVisibleSeen
+            + " unsealed=" + DoorLordUnsealedSeen
+            + " blockerObj=" + DoorLordBlockerObjSeen
+            + " last=" + DoorLordLast
+            + " status=" + (DoorLordSeqPeak > 0 || DoorLordScenesPeak > 0
                 ? "NATIVE_OBSERVED_REVIEW_REQUIRED" : "INCOMPLETE(no-door-lord-scene-activity)"));
     }
 
     internal void SampleDoorLordPresentation(RoomHandler room, string phase)
     {
+        DoorLordSample();
         BossFixtureLogBoth("DOORLORD-PHASE role=" + role + " phase=" + phase
             + " seq=" + DoorLordSequence() + " scenes=" + DoorLordSceneCount()
             + " dump=" + DoorLordDump());

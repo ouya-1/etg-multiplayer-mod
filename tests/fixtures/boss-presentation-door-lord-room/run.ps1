@@ -42,6 +42,9 @@ $arguments = [ordered]@{
     BossPresentationFixtureRoomName = $config.expectedRoom.name
     BossPresentationFixtureObservationSeconds = [int]$config.observationSeconds
     BossPresentationFixturePinBossRoom = $true
+    # w1 用默认 4s hold，boss 在 32.8s 倒下、81.9s 就 teardown，观察协程被杀没写 verdict。
+    # 给 blocker 封/解与收尾留出真实时间；与 observationSeconds 一起由 900s 窗口覆盖。
+    BossPresentationFixturePostKillHoldSeconds = 120
     RoutePlan = (Join-Path $PSScriptRoot 'route.json')
     CameraView = 'room'
     RoleCount = 2
