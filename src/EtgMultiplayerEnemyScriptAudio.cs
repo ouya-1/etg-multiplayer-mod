@@ -45,6 +45,10 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(GameActorCharmEffect), "OnEffectApplied",
                 new Type[] { typeof(GameActor), typeof(RuntimeGameActorEffectData), typeof(float) }),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CharmEffectAudioTranspiler"));
+            Type freezeClosure = typeof(GameActorFreezeEffect).GetNestedType("<OnEffectApplied>c__AnonStorey0",
+                BindingFlags.NonPublic);
+            harmony.Patch(AccessTools.Method(freezeClosure, "<>m__1"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeDeathAudioTranspiler"));
             enemyScriptAudioHookInstalled = true;
         }
 
@@ -63,6 +67,27 @@ namespace EtgMultiplayer
                     rewritten.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "PostAuthoredAudio");
                 }
                 yield return rewritten;
+            }
+        }
+
+        public static IEnumerable<CodeInstruction> FreezeDeathAudioTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod)
+        {
+            FieldInfo actor = AccessTools.Field(__originalMethod.DeclaringType, "actor");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.opcode == OpCodes.Call && Equals(instruction.operand, AuthoredAudioNativePost))
+                {
+                    CodeInstruction closure = new CodeInstruction(OpCodes.Ldarg_0);
+                    closure.labels.AddRange(instruction.labels);
+                    closure.blocks.AddRange(instruction.blocks);
+                    yield return closure;
+                    yield return new CodeInstruction(OpCodes.Ldfld, actor);
+                    yield return new CodeInstruction(OpCodes.Ldc_I4_3);
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "PostAuthoredAudio"));
+                }
+                else yield return instruction;
             }
         }
 
