@@ -99,6 +99,8 @@ namespace EtgMultiplayer
         // 登记并解析到 id。这两个计数分开回答「主机有没有真的发布 body 帧」与「有没有读成 null」。
         private long pastBodyFrames;
         private long pastBodyNullFrames;
+        private long pastBodyPackets;
+        private long pastBodyFramesClient;
         private string pastBodyLast;
 
         private static readonly string[] PastSceneDeathTypes = { "LichDeathController", "MegalichDeathController",
@@ -519,6 +521,12 @@ namespace EtgMultiplayer
             frame.Floor = (ushort)hostFloorCounter;
             frame.Sequence = ++pastSceneSequence;
             byte[][] packets = PastSceneWire.Encode(frame, ProtocolRevision);
+            if (frame.Source != null && frame.Source.StartsWith("body/", StringComparison.Ordinal))
+            {
+                // #620：一条 body 帧要拆成几个包，直接决定它能不能在
+                // `pastSceneLatestStates[id]` 被下一帧覆盖之前发完。
+                pastBodyPackets += packets.Length;
+            }
             if (control) pastSceneControls[frame.Id] = packets;
             if (PastSceneWire.IsControl(frame.Kind))
             {
@@ -570,6 +578,7 @@ namespace EtgMultiplayer
                 LogBoth("PAST-SCENE tx=" + pastSceneSent + " rx=" + pastSceneReceived + " sources=" + hostPastSceneSources.Count
                     + " views=" + pastSceneViews.Count + " controls=" + pastSceneControls.Count + " pending=" + pastSceneSends.Count
                     + " bodyFrames=" + pastBodyFrames + " bodyNull=" + pastBodyNullFrames
+                    + " bodyPkts=" + pastBodyPackets + " bodyRx=" + pastBodyFramesClient
                     + " bodyLast=" + (pastBodyLast == null ? "-" : pastBodyLast));
                 // #619：`ShaderCache.Acquire` 取不到时材质会是坏的，此后每帧 ApplyMaterial 都 NRE。
                 // 这里把取不到的 shader 名一次性打出来，用来区分「换层后被卸载」与「客机根本没有」。
@@ -936,6 +945,7 @@ namespace EtgMultiplayer
             if (frame == null) return;
             pastSceneActive = true;
             pastSceneReceived++;
+            if (frame.Source != null && frame.Source.StartsWith("body/", StringComparison.Ordinal)) pastBodyFramesClient++;
             ApplyPastSceneFrame(frame);
         }
 
