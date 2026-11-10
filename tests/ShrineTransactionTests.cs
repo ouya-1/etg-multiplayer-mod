@@ -32,8 +32,17 @@ namespace UnityEngine
         public override int GetHashCode() { return RuntimeHelpers.GetHashCode(this); }
     }
     public class Transform { public Vector3 position = new Vector3(10, 10, 0); }
-    public class Component : Object { public Transform transform = new Transform(); }
-    public class GameObject : Object { }
+    public class Renderer { public bool enabled = true; }
+    public class Component : Object { public Transform transform = new Transform(); public Renderer renderer = new Renderer(); }
+    public class ParticleSystem { public int plays; public void Play() { plays++; } }
+    public class GameObject : Object
+    {
+        public bool activeSelf;
+        public int activations;
+        public readonly ParticleSystem particles = new ParticleSystem();
+        public void SetActive(bool value) { activeSelf = value; if (value) activations++; }
+        public T GetComponent<T>() where T : class { return particles as T; }
+    }
     public struct Vector2
     {
         public float x, y;
@@ -173,6 +182,9 @@ public class AdvancedShrineController : Component
     private int m_useCount, m_totalUseCount;
     public bool IsBlankShrine, IsRNGShrine, IsHealthArmorSwapShrine, IsJunkShrine, IsBloodShrine,
         IsGlassShrine, IsCleanseShrine, IsLegendaryHeroShrine, IncrementMoneyCostEachUse, CanBeReused;
+    public bool ShattersOnUse;
+    public Component ShatterSpriteDisable = new Component();
+    public GameObject ShatterSystem = new GameObject();
     public List<ShrineCost> Costs = new List<ShrineCost>();
     public List<ShrineBenefit> Benefits = new List<ShrineBenefit>();
     private bool CheckCosts(PlayerController player)
@@ -645,6 +657,60 @@ namespace EtgMultiplayer
         }
         private static void RunCases()
         {
+            Case("glass-granted-first-event-and-duplicate", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true };
+                int id = ShrineIdOf(glass);
+                byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(!glass.ShatterSpriteDisable.renderer.enabled && glass.ShatterSystem.activeSelf
+                    && glass.ShatterSystem.activations == 1 && glass.ShatterSystem.particles.plays == 1,
+                    "granted glass did not hide and emit once");
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(glass.ShatterSystem.activations == 1 && glass.ShatterSystem.particles.plays == 1
+                    && NativeFixture.attempts == 0, "duplicate glass replay emitted or granted benefits");
+            });
+            Case("glass-spent-state-hides-without-event", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true };
+                p.HandleShrineStatePacket(State(ShrineIdOf(glass), 9, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(!glass.ShatterSpriteDisable.renderer.enabled && !glass.ShatterSystem.activeSelf
+                    && glass.ShatterSystem.activations == 0 && glass.ShatterSystem.particles.plays == 0,
+                    "ordinary spent state emitted or failed to hide");
+            });
+            Case("glass-repeat-before-granted-keeps-first-event", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true };
+                int id = ShrineIdOf(glass);
+                p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(!glass.ShatterSpriteDisable.renderer.enabled && !glass.ShatterSystem.activeSelf,
+                    "repeat did not converge state without emitting");
+                p.HandleShrineStatePacket(State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(glass.ShatterSystem.activations == 1 && glass.ShatterSystem.particles.plays == 1
+                    && NativeFixture.attempts == 0, "coalesced spent state swallowed first granted event");
+            });
+            Case("glass-native-played-system-is-not-restarted", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true };
+                glass.ShatterSpriteDisable.renderer.enabled = false;
+                glass.ShatterSystem.SetActive(true); glass.ShatterSystem.particles.Play();
+                p.HandleShrineStatePacket(State(ShrineIdOf(glass), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(p.acceptedShrineStates.Count == 1 && glass.ShatterSystem.activations == 1
+                    && glass.ShatterSystem.particles.plays == 1, "already played glass system restarted");
+            });
+            Case("non-glass-spent-has-no-glass-visuals", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var shrine = new AdvancedShrineController { IsBloodShrine = true, ShattersOnUse = true };
+                p.HandleShrineStatePacket(State(ShrineIdOf(shrine), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(p.appliedSpentShrineStates.Count == 1 && shrine.ShatterSpriteDisable.renderer.enabled
+                    && !shrine.ShatterSystem.activeSelf && shrine.ShatterSystem.particles.plays == 0,
+                    "non-glass state changed glass visuals");
+            });
             Case("disabled-native-control", delegate {
                 Fresh(true); ShrineAuthorityEnabled = false; Accept(new ShrineController());
                 Check(NativeFixture.completed == 1, "disabled authority changed native");

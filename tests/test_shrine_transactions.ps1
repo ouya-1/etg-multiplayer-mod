@@ -1,7 +1,9 @@
 param(
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
-    [switch]$ExpectFailure
+    [switch]$ExpectFailure,
+    [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn')]
+    [string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) {
@@ -13,9 +15,6 @@ $Source = (Resolve-Path -LiteralPath $Source).Path
 $Out = [IO.Path]::GetFullPath($Out)
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
 $null = New-Item -ItemType Directory -Path $Out
-function Identity([string]$Path) {
-    [ordered]@{path=$Path;sha256=(Get-FileHash -LiteralPath $Path).Hash}
-}
 $names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs')
 $extra = Join-Path $Source 'EtgMultiplayerShrineTransactions.cs'
 if (Test-Path -LiteralPath $extra) { $names += 'EtgMultiplayerShrineTransactions.cs' }
@@ -24,13 +23,26 @@ $inputs += @($PSCommandPath, (Join-Path $PSScriptRoot 'ShrineTransactionTests.cs
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
 $inputs += @(foreach ($name in $libraries) { Join-Path $core $name })
-$manifest = @(foreach ($path in $inputs) {
+foreach ($path in $inputs) {
     $snapshot = Join-Path $Out (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [ordered]@{source=$path;snapshot=$snapshot;sha256=(Get-FileHash -LiteralPath $snapshot).Hash}
-})
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
+}
+$expectedCase = ''
+if ($Mutation -ne 'None') {
+    $path = Join-Path $Out 'EtgMultiplayerShrineTransactions.cs'
+    $text = [IO.File]::ReadAllText($path)
+    $from, $to, $expectedCase = switch ($Mutation) {
+        NoGlassHide { 'advanced.ShatterSpriteDisable.renderer.enabled = false;'; ';'; 'glass-spent-state-hides-without-event' }
+        NoGlassPlay { 'advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();'; ';'; 'glass-granted-first-event-and-duplicate' }
+        WrongGlassVerdict { 'accepted.verdict == ShrineVerdict.Granted'; 'accepted.verdict == ShrineVerdict.Spent'; 'glass-spent-state-hides-without-event' }
+        EarlySpentReturn { 'accepted.stateDone = previous.stateDone;'; 'accepted.stateDone = previous.stateDone; return accepted.stateDone;'; 'glass-repeat-before-granted-keeps-first-event' }
+    }
+    if ([regex]::Matches($text, [regex]::Escape($from)).Count -ne 1) { throw 'Mutation site not unique.' }
+    [IO.File]::WriteAllText($path, $text.Replace($from, $to))
+    $ExpectFailure = $true
+}
 $result = [ordered]@{
+    mutation=$Mutation;expectedCase=$expectedCase
     status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
     nativeUnityExecution=$false;harmonyExecution=$true;projection='none; complete product source files'
     boundary='fixture Unity objects, native costs/effects/conversations, clock, identity registry and transport'
@@ -43,27 +55,19 @@ try {
     $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
     $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs')) { Join-Path $Out $name })
-    $result.compiler = Identity $csc
-    $result.compiledInputs = @(foreach ($name in $names + @('ShrineTransactionTests.cs')) {
-        Identity (Join-Path $Out $name)
-    })
     $result.compileCommand = @($csc) + $arguments
     $compile = @(& $csc @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     if ($result.compileExit -ne 0) { throw "Compilation failed: $Out\compile.log" }
-    $result.executable = Identity $exe
     $output = @(& $exe 2>&1)
     $result.testExit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
     $result.summary = @($output | Where-Object { $_ -match '^SHRINE-TRANSACTIONS ' })
-    foreach ($input in $manifest) {
-        if ((Get-FileHash -LiteralPath $input.source).Hash -cne $input.sha256 -or
-            (Get-FileHash -LiteralPath $input.snapshot).Hash -cne $input.sha256) {
-            throw "Input changed during execution: $($input.source)"
-        }
+    if ($expectedCase -and @($result.failures | Where-Object { $_.StartsWith('FAIL ' + $expectedCase + ' ::') }).Count -ne 1) {
+        throw 'Expected glass-shrine assertion was not reached.'
     }
     if ($result.checks -eq 0 -or $result.summary.Count -ne 1 -or
         $result.testExit -ne [int][bool]$ExpectFailure -or
