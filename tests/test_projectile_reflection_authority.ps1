@@ -85,6 +85,7 @@ try {
     }
     $file = 'EtgMultiplayerProjectiles.cs'
     Append-Member $file 'NetworkProjectile' 'class' 'EtgMultiplayerPlugin'
+    Append-Member $file 'RemoteProjectileCollision' 'class' 'EtgMultiplayerPlugin'
     foreach ($name in @('ProjectileSnapshotInterval', 'TrapOwnerFamily', 'hostProjectiles',
         'remoteProjectiles', 'hostProjectileIds', 'remoteProjectileIds', 'pendingProjectiles',
         'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer', 'projectileTrailStoppingField')) {
