@@ -258,6 +258,8 @@ namespace EtgMultiplayer
                 HealthHaver health = player.healthHaver;
                 byte flags = (byte)((health.IsDead || player.IsGhost || localDowned ? 1 : 0)
                     | (player.IsFalling ? 2 : 0));
+                if ((flags & 1) == 0) localCloneWaiting = false;
+                else if (localCloneWaiting) flags |= 4;
                 if ((flags & 1) != 0 && localHeroEligible) flags |= 8;
                 if ((flags & 1) != 0 && localHeroFinished) flags |= 16;
                 PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
@@ -511,7 +513,8 @@ namespace EtgMultiplayer
             vitals.hitboxSize = new Vector2(BitConverter.ToSingle(packet, offset + 48),
                 BitConverter.ToSingle(packet, offset + 52));
             int lifeFlags = vitals.flags & ~2;
-            if (vitals.sequence == 0 || (lifeFlags != 0 && lifeFlags != 1 && lifeFlags != 9 && lifeFlags != 17)
+            if (vitals.sequence == 0 || (lifeFlags != 0 && lifeFlags != 1 && lifeFlags != 5
+                && lifeFlags != 9 && lifeFlags != 13 && lifeFlags != 17 && lifeFlags != 21)
                 || !IsFinite(vitals.health) || vitals.health < 0f
                 || !IsFinite(vitals.maximum) || vitals.maximum < vitals.health || vitals.maximum > 1000f
                 || !IsFinite(vitals.armor) || vitals.armor < 0f || vitals.armor > 1000f

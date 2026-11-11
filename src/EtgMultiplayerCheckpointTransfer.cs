@@ -90,14 +90,15 @@ namespace EtgMultiplayer
                 || ReadParticipantId(packet, 48) == Guid.Empty) return false;
             int size = BitConverter.ToInt32(packet, 64), offset = BitConverter.ToInt32(packet, 68);
             if (packet[5] != CheckpointUpload && packet[5] != CheckpointRestore)
-                return packet.Length == CheckpointHeaderSize && size == 0 && offset == 0;
+                return packet.Length == CheckpointHeaderSize && size == 0 && offset == 0
+                    && ((packet[5] != CheckpointPrepare && packet[5] != CheckpointCapture) || packet[72] <= MaxPeers + 1);
             int maximum = packet[5] == CheckpointUpload ? MaxCheckpointPlayerBytes : MaxRecoveryBytes;
             return size > 0 && size <= maximum && offset >= 0 && offset < size && offset % CheckpointChunkBytes == 0
                 && packet.Length == CheckpointHeaderSize + Math.Min(CheckpointChunkBytes, size - offset);
         }
 
         private static byte[] BuildCheckpointPacket(byte kind, byte slot, uint epoch, int floor,
-            Guid id, Guid host, Guid process, CheckpointSender sender, int offset)
+            Guid id, Guid host, Guid process, CheckpointSender sender, int offset, byte cloneSlot = 0)
         {
             int count = sender != null ? Math.Min(CheckpointChunkBytes, sender.bytes.Length - offset) : 0;
             byte[] packet = new byte[CheckpointHeaderSize + count];
@@ -108,6 +109,7 @@ namespace EtgMultiplayer
             Array.Copy(id.ToByteArray(), 0, packet, 16, 16);
             Array.Copy(host.ToByteArray(), 0, packet, 32, 16);
             Array.Copy(process.ToByteArray(), 0, packet, 48, 16);
+            if (kind == CheckpointPrepare || kind == CheckpointCapture) packet[72] = cloneSlot;
             if (sender != null)
             {
                 Array.Copy(BitConverter.GetBytes(sender.bytes.Length), 0, packet, 64, 4);
@@ -202,6 +204,7 @@ namespace EtgMultiplayer
 
         private bool LocalCheckpointQuiet()
         {
+            if (clonePreparationPending) return false;
             if (!GameManager.HasInstance) return false;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (player == null || player.inventory == null || player.specRigidbody == null
@@ -290,6 +293,7 @@ namespace EtgMultiplayer
                             id = id, host = host, epoch = epoch, floor = floor, slot = mySlot, lastSeen = Time.unscaledTime
                         };
                         localRescueTarget = -1;
+                        if (packet[72] != 0) StartCoroutine(PrepareLocalClone(floor, packet[72]));
                         ProtectForRecovery();
                     }
                 }
@@ -421,7 +425,7 @@ namespace EtgMultiplayer
             foreach (Peer peer in host.roster.Values)
                 SendTo(BuildCheckpointPacket(host.capturing ? CheckpointCapture : CheckpointPrepare,
                     (byte)peer.assignedSlot, sessionEpoch, host.floor.generation, host.id, participantId,
-                    peer.processIdentity, null, 0), peer.handle);
+                    peer.processIdentity, null, 0, host.floor.cloneSlot), peer.handle);
         }
 
         private void CancelCheckpointTransactions()
@@ -448,6 +452,7 @@ namespace EtgMultiplayer
                     captured = false;
                     SetHostCheckpointError("Cannot assemble checkpoint: " + error.Message);
                 }
+                if (captured) pendingHostCheckpoint.floor.cloneSlot = 0;
             }
             foreach (Peer peer in barrier.roster.Values)
                 SendTo(BuildCheckpointPacket(captured ? CheckpointRelease : CheckpointCancel,
