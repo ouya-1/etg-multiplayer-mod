@@ -19,7 +19,7 @@ namespace EtgMultiplayer
             foreach (char c in value ?? "")
             {
                 if (char.IsControl(c) || char.IsSurrogate(c) || c == '<' || c == '>' || c == '[' || c == ']') continue;
-                int size = Encoding.UTF8.GetByteCount(new char[] { c });
+                int size = c <= 0x7F ? 1 : c <= 0x7FF ? 2 : 3;
                 if (bytes + size > maxBytes) break;
                 result.Append(c); bytes += size;
             }
