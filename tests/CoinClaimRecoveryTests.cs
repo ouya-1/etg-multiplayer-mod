@@ -295,6 +295,33 @@ namespace EtgMultiplayer
                 "starved coin stops fast re-claims (#239 R2)");
             Time.unscaledTime += CoinClaimSlowRetrySeconds;
             Check(p.Start(coin) != null, "starved coin still retries slowly so a real pickup lands");
+            // Meta collection is a native room-exit operation, not an ordinary coin touch.
+            p = New(false); coin = p.Coin(19); coin.isMeta = true;
+            Peer farMeta = new Peer { assignedSlot = 1, floor = 1, hasPos = true,
+                lastPos = new Vector2(30, 2), poseUpdatedAt = Time.unscaledTime,
+                handle = new PeerHandle { IsValid = true } };
+            p.remotePlayers.Add(1, farMeta);
+            uint metaClaim = CoinClaimIdNamespace.Compose(1, 20);
+            p.HandleCoinClaim(p.BuildCoinClaim(19, metaClaim, coin.position), farMeta);
+            CoinClaimResult metaAnswer;
+            Check(p.coinClaims.TryGet(metaClaim, out metaAnswer) && metaAnswer.Outcome == CoinClaimOutcome.Accepted
+                && p.finishes == 1 && p.removals == 1 && p.applies == 0 && p.incomeLedger.TotalCommitted == 0,
+                "far meta auto-collection retires once without team income");
+            p.HandleCoinClaim(p.BuildCoinClaim(19, metaClaim, coin.position), farMeta);
+            Check(p.finishes == 1 && p.removals == 1 && p.coinClaimDuplicatesAnswered == 1,
+                "meta retransmission replays accepted answer without duplicate retirement");
+            foreach (bool wrongFloor in new[] { false, true })
+            {
+                p = New(false); coin = p.Coin(20); coin.isMeta = true;
+                farMeta.floor = wrongFloor ? 2 : 1; p.down = !wrongFloor;
+                p.remotePlayers.Add(1, farMeta);
+                p.HandleCoinClaim(p.BuildCoinClaim(20, metaClaim, coin.position), farMeta);
+                Check(p.finishes == 0 && p.applies == 0, "meta keeps floor/down rejection " + wrongFloor);
+            }
+            p = New(false); coin = p.Coin(21); farMeta.floor = 1;
+            p.remotePlayers.Add(1, farMeta);
+            p.HandleCoinClaim(p.BuildCoinClaim(21, metaClaim, coin.position), farMeta);
+            Check(p.finishes == 0 && p.applies == 0, "ordinary distant coin still rejected");
             // #239 plan v5 §4 方案 A: the shared "global nearest player" attract rule is a pure
             // strategy function; it must pick the same target in both processes and switch only
             // after the margin, which is what makes the authoritative coin follow the player who is

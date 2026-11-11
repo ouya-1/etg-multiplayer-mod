@@ -1,18 +1,21 @@
-param([switch]$Mutations)
+param([switch]$Mutations, [string]$OutputDirectory, [string]$SourceDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\coin-claim-recovery-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path $env:TEMP ('etgm-coin-claim-recovery-' + [guid]::NewGuid().ToString('N'))
+}
 $null = New-Item -ItemType Directory -Path $run
-$source = Join-Path $project 'src\EtgMultiplayerCurrency.cs'
-$income = Join-Path $project 'src\EtgMultiplayerIncome.cs'
-$dependencies = @($income, (Join-Path $project 'src\EtgMultiplayerProtocol.cs'),
-    (Join-Path $project 'src\EtgMultiplayerReliableStream.cs'))
+$source = Join-Path $SourceDirectory 'EtgMultiplayerCurrency.cs'
+$income = Join-Path $SourceDirectory 'EtgMultiplayerIncome.cs'
+$dependencies = @($income, (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'),
+    (Join-Path $SourceDirectory 'EtgMultiplayerReliableStream.cs'))
 $fixture = Join-Path $PSScriptRoot 'CoinClaimRecoveryTests.cs'
 # #239 A: the shared global-nearest attract strategy lives in its own product file. The extraction is
 # optional on disk so a missing implementation surfaces as the fixture's compile error (the red step),
 # not as a script-level missing-file error that could be mistaken for a harness problem.
-$attract = Join-Path $project 'src\EtgMultiplayerCoinAttract.cs'
+$attract = Join-Path $SourceDirectory 'EtgMultiplayerCoinAttract.cs'
 $attractBody = if (Test-Path -LiteralPath $attract) { [IO.File]::ReadAllText($attract) } else { '' }
 $body = [IO.File]::ReadAllText($source)
 $pieces = [Collections.Generic.List[string]]::new()
@@ -93,7 +96,8 @@ if ($Mutations) {
     passed = $true
     scope = 'Actual extracted product handlers and income domain; stub native entities, transport and wallet application; no Unity/Harmony runtime.'
     rejectedMutants = $mutants
-    inputs = @((@($source,$fixture,$PSCommandPath,$extracted) + $dependencies +
-        @($attract | Where-Object { Test-Path -LiteralPath $_ })) | ForEach-Object { Get-FileHash -LiteralPath $_ })
+    nativeUnityExecution = $false
+    inputs = @($source, $fixture, $PSCommandPath) + $dependencies +
+        @($attract | Where-Object { Test-Path -LiteralPath $_ })
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Output "COIN_RECOVERY_EVIDENCE $run"
