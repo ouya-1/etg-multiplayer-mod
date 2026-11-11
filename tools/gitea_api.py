@@ -106,7 +106,10 @@ def call(method, path, credential_pair, body=None, attempts=5):
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     # The NAS Gitea intermittently answers 404 for a repo path it served a moment earlier (its
     # private-repo "not found" answer, indistinguishable from a real miss), so a single attempt is
-    # not a reliable signal.  Retry the idempotent request before believing a miss.
+    # not a reliable signal for GET.  Never replay writes: an error may follow a successful write.
+    if method != "GET":
+        attempts = 1
+    failure_hint = "" if method == "GET" else "；写入结果不确定，请回读确认。"
     last = None
     for attempt in range(attempts):
         request = urllib.request.Request(
@@ -121,13 +124,13 @@ def call(method, path, credential_pair, body=None, attempts=5):
                 payload = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as error:
             detail = error.read(4096).decode("utf-8", "replace")
-            last = ApiError("Gitea 返回 HTTP {}: {}".format(error.code, detail))
+            last = ApiError("Gitea 返回 HTTP {}: {}{}".format(error.code, detail, failure_hint))
             if error.code in (404, 429, 500, 502, 503, 504) and attempt + 1 < attempts:
                 time.sleep(1.5 * (attempt + 1))
                 continue
             raise last
         except urllib.error.URLError as error:
-            last = ApiError("Gitea 请求失败: {}".format(error.reason))
+            last = ApiError("Gitea 请求失败: {}{}".format(error.reason, failure_hint))
             if attempt + 1 < attempts:
                 time.sleep(1.5 * (attempt + 1))
                 continue

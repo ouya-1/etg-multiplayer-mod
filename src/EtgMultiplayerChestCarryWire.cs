@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace EtgMultiplayer
 {
     // P5-19 宝箱传送器（`ChestTeleporterItem`）的**纯数据层**：三条消息的组包/校验/解读 + `CachedChestData`
-    // 五个字段与 11 字节记录的**双向映射** + 主机侧那两处纯决策（升档链、50% 目标房判定）。
+    // 五字段缓存、源箱身份/楼层/位置与 19 字节记录的映射 + 升档链、50% 目标房判定。
     //
     // 为什么需要这条通道（A 级源码）：
     //   * 宝箱传送器缓存的是**世界物件消失**（`decompiled/ChestTeleporterItem.cs:186-213`：取最近 1 单位内
@@ -19,31 +19,30 @@ namespace EtgMultiplayer
     // 线格式（inner payload；[0..3] magic、[4] type、[7] revision 是**所有**消息共用的头，故字段从 [5]/[8] 起）：
     //   MsgChestCarry        0x9B  client -> host  floor
     //     [5] slot u8 | [6] count u8 (1..4) | [8..11] token u32
-    //     每条记录 i（11 字节，起点 12+11i）：quality i8 | flags u8 | pad u8 | x f32 | y f32
-    //     总长 = 12 + 11*count
+    //     每条记录 i（19 字节，起点 12+19i）：quality i8 | flags u8 | pad u8 | x f32 | y f32
+    //       | sourceId i32 | sourceFloor i32；有源箱时 count=1，旧存档缓存的 sourceId/sourceFloor 为 0。
+    //     总长 = 12 + 19*count
     //   MsgChestCarryAck     0x9C  host -> client floor
     //     [8..11] token u32 | [12] status u8 (1 登记 / 2 重复 / 3 拒绝) | [13] reason u8
-    //     总长 = 14（无载荷：主机不改客户端本地状态，只回答"这条宣告的下场"）
+    //     总长 = 14；登记/重复答复表示主机已经接纳该缓存；有源箱时退休在答复之前完成。
     //   MsgChestCarryRemove  0x9D  host -> all    floor
-    //     [6] count u8 | [8..11] token u32
-    //     每条记录 i（14 字节，起点 13+14i）：chestOrdinal u16 | x f32 | y f32 | quality i8 | flags u8
-    //                                      | pad u8 | reserved u8
-    //     总长 = 13 + 14*count
+    //     [5] owner slot u8 | [6] count u8 | [8..11] token u32
+    //     每条记录 i（18 字节，起点 13+18i）：chestOrdinal u16 | x f32 | y f32 | quality i8 | flags u8
+    //                                      | pad u8 | reserved u8 | placedFloor i32
+    //     总长 = 13 + 18*count；已在旧层放置的记录只结清缓存，不在新层再次生成。
     //
     // 两处与设计包 §6.2 的**刻意偏差**（都已复核源码，且已报协议所有者照录）：
     //   1) 设计包把记录里的 `pad` 写成 `u16`（那样字段表是 12 字节），但同一张表的**偏移表达式
     //      `[12+11i .. 22+11i]`、每记录 11、总长 `12+11*count` 三处互相印证** ⇒ `pad` 是 `u8` 的笔误。
-    //      这里取 11 字节 / `pad u8`（三处一致的口径优先于单个类型名）。
+    //      原版取 11 字节 / pad u8；源箱通道再追加 sourceId/sourceFloor 共 8 字节。
     //   2) 设计包 §6.3 让主机把生成的箱子交给 `RegisterHostPickup` —— 那条路只吃 `PickupObject`，宝箱不是
     //      （证据见上）⇒ 0x9D 在包定义的 `token u32 | count u8 | 逐条 chestOrdinal u16` 之上**每条再带
     //      主机裁决出来的落点与外观**（x/y/quality/flags）。客户端因此**不掷任何点**，只按主机给的格坐标
     //      在本地长出同一口箱子；开箱的奖励仍走既有"主机权威 + 视觉重放"（`src/EtgMultiplayerEnvironment.cs`
     //      的 `ChestOpenPrefix/Postfix` 与 `TryReplayChestOpen`）。
     //
-    // x/y 的口径：**目标格坐标**（`IntVector2` 的 x/y 原样转 f32），不是世界坐标。原生
-    // `CachedChestData.SpawnChest(IntVector2 position)` 的入参就是格坐标，而四端必须**逐格相同** ——
-    // 身份哈希 `EnvironmentId(EnvironmentChest, chest)` 是按 `transform.position*2` 取的，世界坐标过一遍
-    // 取整会差一格，于是"客户端开箱请求 → 主机在这附近找箱子"会落空。
+    // 0x9B 有源箱时 x/y 是未经取整的 transform.position，配合源 id 定位同一箱；旧存档缓存为 0。
+    // 0x9D 的 x/y 仍是目标格坐标（IntVector2），用于 CachedChestData.SpawnChest。
     //
     // `pad` 的 bit0 = `DOUBLE_TELEPORTERS` 协同（原生把它把 50% 判定变成必然升档：
     // `decompiled/ChestTeleporterItem.cs:87-92`）。它只能由**上报端**带：主机进程里没有远端玩家的
@@ -56,11 +55,11 @@ namespace EtgMultiplayer
         public const byte MsgChestCarryRemove = 0x9D;
 
         public const int CarryHeaderSize = 12;
-        public const int CarryRecordSize = 11;
+        public const int CarryRecordSize = 19;
         public const int CarryMaxCount = 4;
         public const int AckSize = 14;
         public const int RemoveHeaderSize = 13;
-        public const int RemoveRecordSize = 14;
+        public const int RemoveRecordSize = 18;
         public const int RemoveMaxCount = 4;
 
         public const int SlotOffset = 5;
@@ -77,12 +76,15 @@ namespace EtgMultiplayer
         public const int RecordFlagsOffset = 1;
         public const int RecordPadOffset = 2;
         public const int RecordXYOffset = 3;
+        public const int RecordSourceIdOffset = 11;
+        public const int RecordSourceFloorOffset = 15;
         public const int RemoveRecordOrdinalOffset = 0;
         public const int RemoveRecordXYOffset = 2;
         public const int RemoveRecordQualityOffset = 10;
         public const int RemoveRecordFlagsOffset = 11;
         public const int RemoveRecordPadOffset = 12;
         public const int RemoveRecordReservedOffset = 13;
+        public const int RemoveRecordFloorOffset = 14;
 
         public const byte FlagGlitch = 0x01;
         public const byte FlagRainbow = 0x02;
@@ -102,6 +104,7 @@ namespace EtgMultiplayer
         public const byte ReasonCell = 3;
         public const byte ReasonCapacity = 4;
         public const byte ReasonStale = 5;
+        public const byte ReasonSource = 6;
 
         // `PickupObject.ItemQuality` 的**线上编码**（`decompiled/PickupObject.cs:11-21` 实测：
         // COMMON=0, D=1, C=2, B=3, A=4, S=5）。`EXCLUDED=-100` / `SPECIAL=-50` 不会出现在这条路径上
@@ -130,6 +133,8 @@ namespace EtgMultiplayer
             public byte pad;
             public float x;
             public float y;
+            public int sourceId;
+            public int sourceFloor;
 
             public bool DoubleTeleporters { get { return (pad & PadDoubleTeleporters) != 0; } }
         }
@@ -137,6 +142,7 @@ namespace EtgMultiplayer
         internal struct RemoveRecord
         {
             public ushort ordinal;
+            public int floor;
             public float x;
             public float y;
             public sbyte quality;
@@ -273,7 +279,12 @@ namespace EtgMultiplayer
         {
             if (!IsKnownQuality(record.quality)) return false;
             if ((record.flags & ~FlagMask) != 0) return false;
-            return IsCell(record.x) && IsCell(record.y);
+            if (record.sourceId < 0 || record.sourceFloor < 0) return false;
+            if (record.sourceId == 0)
+                return record.sourceFloor == 0 && IsCell(record.x) && IsCell(record.y);
+            return !float.IsNaN(record.x) && !float.IsInfinity(record.x)
+                && !float.IsNaN(record.y) && !float.IsInfinity(record.y)
+                && Math.Abs(record.x) <= CellLimit && Math.Abs(record.y) <= CellLimit;
         }
 
         // ---------------------------------------------------------------
@@ -298,6 +309,8 @@ namespace EtgMultiplayer
                 packet[at + RecordPadOffset] = (byte)(record.pad & PadMask);
                 Array.Copy(BitConverter.GetBytes(record.x), 0, packet, at + RecordXYOffset, 4);
                 Array.Copy(BitConverter.GetBytes(record.y), 0, packet, at + RecordXYOffset + 4, 4);
+                Array.Copy(BitConverter.GetBytes(record.sourceId), 0, packet, at + RecordSourceIdOffset, 4);
+                Array.Copy(BitConverter.GetBytes(record.sourceFloor), 0, packet, at + RecordSourceFloorOffset, 4);
             }
             return packet;
         }
@@ -335,7 +348,10 @@ namespace EtgMultiplayer
                 record.pad = (byte)(data[at + RecordPadOffset] & PadMask);
                 record.x = BitConverter.ToSingle(data, at + RecordXYOffset);
                 record.y = BitConverter.ToSingle(data, at + RecordXYOffset + 4);
+                record.sourceId = BitConverter.ToInt32(data, at + RecordSourceIdOffset);
+                record.sourceFloor = BitConverter.ToInt32(data, at + RecordSourceFloorOffset);
                 if (!IsUsableRecord(record)) return false;
+                if (record.sourceId != 0 && count != 1) return false;
                 list.Add(record);
             }
             records = list;
@@ -382,12 +398,13 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         // MsgChestCarryRemove 0x9D
         // ---------------------------------------------------------------
-        public static byte[] BuildRemove(uint token, List<RemoveRecord> entries)
+        public static byte[] BuildRemove(uint token, List<RemoveRecord> entries, byte ownerSlot = 0)
         {
             if (entries == null || entries.Count < 1 || entries.Count > RemoveMaxCount) return null;
             byte[] packet = new byte[RemoveHeaderSize + RemoveRecordSize * entries.Count];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
             packet[4] = MsgChestCarryRemove;
+            packet[SlotOffset] = ownerSlot;
             packet[RemoveCountOffset] = (byte)entries.Count;
             packet[RevisionOffset] = WireProtocol.Revision;
             Array.Copy(BitConverter.GetBytes(token), 0, packet, TokenOffset, 4);
@@ -402,6 +419,7 @@ namespace EtgMultiplayer
                 packet[at + RemoveRecordFlagsOffset] = (byte)(entry.flags & FlagMask);
                 packet[at + RemoveRecordPadOffset] = (byte)(entry.pad & PadMask);
                 packet[at + RemoveRecordReservedOffset] = 0;
+                Array.Copy(BitConverter.GetBytes(entry.floor), 0, packet, at + RemoveRecordFloorOffset, 4);
             }
             return packet;
         }
@@ -419,6 +437,7 @@ namespace EtgMultiplayer
             entries = null;
             if (data == null || data.Length < RemoveHeaderSize) return false;
             if (data[RevisionOffset] != WireProtocol.Revision) return false;
+            if (data[SlotOffset] > MaxSlots) return false;
             byte count = data[RemoveCountOffset];
             if (count < 1 || count > RemoveMaxCount) return false;
             if (data.Length != RemoveHeaderSize + RemoveRecordSize * count) return false;
@@ -435,7 +454,9 @@ namespace EtgMultiplayer
                 entry.quality = unchecked((sbyte)data[at + RemoveRecordQualityOffset]);
                 entry.flags = (byte)(data[at + RemoveRecordFlagsOffset] & FlagMask);
                 entry.pad = (byte)(data[at + RemoveRecordPadOffset] & PadMask);
+                entry.floor = BitConverter.ToInt32(data, at + RemoveRecordFloorOffset);
                 if (entry.ordinal >= RemoveMaxCount) return false;
+                if (entry.floor < 0) return false;
                 if (!IsKnownQuality(entry.quality)) return false;
                 if (!IsCell(entry.x) || !IsCell(entry.y)) return false;
                 list.Add(entry);

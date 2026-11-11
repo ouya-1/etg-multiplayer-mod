@@ -39,6 +39,7 @@ class Harness
 {
     const byte EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3,
         EnvironmentTrap = 6, EnvironmentSourceState = 1;
+    const byte EnvironmentChest = 5, EnvironmentChestCarried = 7;
     bool replayingTrap, replayingEnvironment;
     UnityEngine.Component target;
     BasicTrapController FindTrap(int id, UnityEngine.Vector2 position) { return null; }
@@ -46,6 +47,10 @@ class Harness
     bool CallHangingFall(HangingObjectController hanging)
     {
         throw new NotSupportedException("Hanging replay is outside the minor/major completion fixture.");
+    }
+    bool TryReplayChestCarrySource(int id, UnityEngine.Vector2 position)
+    {
+        throw new NotSupportedException("Chest source replay is outside the minor/major completion fixture.");
     }
     BreakableColumn FindColumn(int id, UnityEngine.Vector2 position)
     {

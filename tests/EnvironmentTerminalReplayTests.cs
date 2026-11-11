@@ -22,6 +22,8 @@ class EnvironmentTerminalReplayTests
     const float EnvironmentTerminalReplayRetrySeconds = 5f;
     const byte EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3;
     const byte EnvironmentTableSpawn = 4, EnvironmentChest = 5;
+    const byte EnvironmentChestCarried = 7;
+    const int MaxPeers = 3;
     const byte EnvironmentAlive = 0, EnvironmentBroken = 1, EnvironmentSpawned = 2, EnvironmentOpened = 3;
     const byte EnvironmentTrap = 6, EnvironmentDragunBridge = 7, EnvironmentTriggered = 5;
     const byte ProtocolRevision = 104;
@@ -34,6 +36,9 @@ class EnvironmentTerminalReplayTests
         public Vector2 position;
         public float hitPoints;
         public bool destroyed, terminalTrigger;
+        public byte chestCarrySlot;
+        public uint chestCarryToken;
+        public bool chestCarryApplied;
     }
     Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
     Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
@@ -56,7 +61,8 @@ class EnvironmentTerminalReplayTests
     bool EnvironmentSceneReady() { return true; }
     bool TryReplayEnvironmentState(byte[] packet) { calls++; appliedStatus = packet[24]; return targetReady; }
     bool TrySpawnFoldingTable(Vector2 position) { calls++; return targetReady; }
-    bool TryReplayChestOpen(Vector2 position) { calls++; return targetReady; }
+    bool TryReplayChestOpen(int id, Vector2 position) { calls++; return targetReady; }
+    bool TryReplayChestCarrySource(int id, Vector2 position) { throw new NotSupportedException("Chest source replay is outside this fixture"); }
     bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { calls++; appliedHp = hp; return targetReady; }
     bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     void HandlePressureDoorState(byte[] packet) {}

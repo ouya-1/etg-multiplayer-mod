@@ -62,6 +62,7 @@ namespace EtgMultiplayer
             public int groundObjectId;
             public byte pedestalVariant;
             public RewardPedestal pedestal;
+            public RainbowLootGroup rainbowGroup;
         }
 
         private sealed class LocalDrop
@@ -414,7 +415,8 @@ namespace EtgMultiplayer
             RegisterOwnedHostPickup(pickupObjectId, pickup, Guid.Empty);
         }
 
-        private void RegisterOwnedHostPickup(int pickupObjectId, PickupObject pickup, Guid owner)
+        private void RegisterOwnedHostPickup(int pickupObjectId, PickupObject pickup, Guid owner,
+            RainbowLootGroup rainbowGroup = null)
         {
             if (pickup == null || netPickupsByObject.ContainsKey(pickup.GetInstanceID())
                 || netPickupsById.Count >= 512) return;
@@ -428,6 +430,7 @@ namespace EtgMultiplayer
             entry.debris = pickup.GetComponentInParent<DebrisObject>();
             entry.state = state;
             entry.owner = owner;
+            entry.rainbowGroup = rainbowGroup;
             entry.position = pickup.transform.position;
             TrackPickup(entry);
             PublishPickupDefinition(entry);
@@ -625,6 +628,7 @@ namespace EtgMultiplayer
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0);
             BroadcastRunPacket(outcome.packet);
+            if (slot <= MaxPeers) CommitRainbowChoice(entry);
             // P4-7（D21）：本条广播的获胜者是**别人**时，主机自己也要吃"队友加成"。
             // 主机作为获胜者（slot 0）时不调用——它已经在自己那条 `FilterEquipmentPickup`
             // 路径里跑过原生的 +50%/+20%，重复调用会变成叠加。

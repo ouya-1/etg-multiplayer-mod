@@ -68,6 +68,8 @@ namespace EtgMultiplayer
         private bool sceneReady = true, replayingTrap;
         private int environmentReplaysThisFrame;
         private const uint Magic = 123;
+        private const byte EnvironmentChestCarried = 7;
+        private const int MaxPeers = 3;
         private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
         private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
@@ -94,7 +96,8 @@ namespace EtgMultiplayer
         private void ClearPendingEnvironmentRequestsForObject(int id) { cleared++; }
         private void DeferEnvironmentReplay(int id, byte[] packet) { throw new Exception("bridge used bounded legacy replay"); }
         private bool TrySpawnFoldingTable(Vector2 position) { throw new Exception("wrong replay"); }
-        private bool TryReplayChestOpen(Vector2 position) { throw new Exception("wrong replay"); }
+        private bool TryReplayChestOpen(int id, Vector2 position) { throw new Exception("wrong replay"); }
+        private bool TryReplayChestCarrySource(int id, Vector2 position) { throw new Exception("wrong replay"); }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float health) { throw new Exception("wrong replay"); }
         private bool TryReplayEnvironmentState(byte[] packet) { throw new Exception("wrong replay"); }
         private static BasicTrapController FindTrap(int id, Vector2 position) { throw new Exception("wrong replay"); }

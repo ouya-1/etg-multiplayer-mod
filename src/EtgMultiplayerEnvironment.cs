@@ -66,6 +66,9 @@ namespace EtgMultiplayer
             public byte lastStatus;
             public float lastPublished;
             public bool terminalTrigger;
+            public byte chestCarrySlot;
+            public uint chestCarryToken;
+            public bool chestCarryApplied;
         }
 
         private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
@@ -551,7 +554,7 @@ namespace EtgMultiplayer
                 if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
                     done = TrySpawnFoldingTable(new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
                 else if (status == EnvironmentOpened && kind == EnvironmentChest)
-                    done = TryReplayChestOpen(new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
+                    done = TryReplayChestOpen(id, new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
                 else if (status == EnvironmentAlive && kind == EnvironmentMajor)
                     done = TryReplayMajorHitPoints(id, new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)),
                         BitConverter.ToSingle(packet, 28));
@@ -562,7 +565,8 @@ namespace EtgMultiplayer
                 if (!done)
                 {
                     int attempts;
-                    if (IsColumnTerminalStatus(kind, status)
+                    if ((IsColumnTerminalStatus(kind, status)
+                            || (kind == EnvironmentChest && status == EnvironmentChestCarried))
                         && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
                         && attempts >= EnvironmentReplayMaxAttempts)
                     {
@@ -1098,7 +1102,10 @@ namespace EtgMultiplayer
         public static bool MajorBreakPrefix(MajorBreakable __instance, Vector2 __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            Chest chest = __instance.GetComponent<Chest>();
+            if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return false;
+            if (!plugin.IsClient || plugin.replayingEnvironment) return true;
             if (!plugin.EnvironmentSceneReady()) return false;
             plugin.SendEnvironmentRequest(__instance, EnvironmentMajor, 100000f, __0, false, false, true);
             return false;
@@ -1118,6 +1125,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            Chest chest = __instance.GetComponent<Chest>();
+            if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return;
             plugin.PublishBreakable(__instance, EnvironmentMajor, true, 0f);
         }
 
@@ -1500,7 +1509,12 @@ namespace EtgMultiplayer
             }
             if (kind == EnvironmentChest)
             {
-                OpenChestForClient(position);
+                if (IsChestCarrySourceTerminal(id))
+                {
+                    ReplyEnvironmentTerminalState(id, txn, source);
+                    return;
+                }
+                OpenChestForClient(id, position);
                 SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
                 environmentRequestsApplied++;
                 return;
@@ -1563,7 +1577,8 @@ namespace EtgMultiplayer
         // dictionary lookups or flag tests, so this is safe inside the pump.
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind)
         {
-            if (kind == EnvironmentChest || kind == EnvironmentTableSpawn) return false;
+            if (kind == EnvironmentChest) return IsChestCarrySourceTerminal(id);
+            if (kind == EnvironmentTableSpawn) return false;
             Component indexed;
             if (environmentIndex.TryGetValue(id, out indexed))
             {
@@ -1592,9 +1607,9 @@ namespace EtgMultiplayer
             EnvironmentState state;
             if (environmentStates.TryGetValue(id, out state) && !state.destroyed)
             {
-                if (state.lastStatus == EnvironmentOpened)
+                if (state.lastStatus == EnvironmentOpened || state.lastStatus == EnvironmentChestCarried)
                 {
-                    PublishEnvironmentState(state, EnvironmentOpened);
+                    PublishEnvironmentState(state, state.lastStatus);
                     SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
                     return;
                 }
@@ -1663,17 +1678,10 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void OpenChestForClient(Vector2 position)
+        private void OpenChestForClient(int id, Vector2 position)
         {
-            Chest chest = null;
-            float distance = 2.5f;
-            foreach (Chest candidate in UnityEngine.Object.FindObjectsOfType<Chest>())
-            {
-                if (candidate == null || candidate.pickedUp) continue;
-                float d = ((Vector2)candidate.transform.position - position).sqrMagnitude;
-                if (d <= distance * distance) { chest = candidate; distance = Mathf.Sqrt(d); }
-            }
-            if (chest == null) return;
+            Chest chest = FindChestCarrySource(id, position);
+            if (chest == null || chest.pickedUp) return;
             GameManager gm = GameManager.Instance;
             PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
             if (opener == null) return;
@@ -1690,8 +1698,9 @@ namespace EtgMultiplayer
         public static bool ChestOpenPrefix(Chest __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
-                || plugin.replayingEnvironment || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, __instance))) return false;
+            if (!plugin.IsClient || plugin.replayingEnvironment) return true;
             // A glitch chest loads a secret level; that transition belongs to
             // the host's coordinated floor loading, never to a client.
             if (AccessTools.Field(typeof(Chest), "m_isGlitchChest") != null
@@ -1710,7 +1719,7 @@ namespace EtgMultiplayer
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted
                 || __instance == null || !__instance.IsOpen) return;
             int id = EnvironmentId(EnvironmentChest, __instance);
-            if (id <= 0) return;
+            if (id <= 0 || plugin.IsChestCarrySourceTerminal(id)) return;
             EnvironmentState state;
             if (!plugin.environmentStates.TryGetValue(id, out state))
             {
@@ -1723,16 +1732,10 @@ namespace EtgMultiplayer
             plugin.PublishEnvironmentState(state, EnvironmentOpened);
         }
 
-        private bool TryReplayChestOpen(Vector2 position)
+        private bool TryReplayChestOpen(int id, Vector2 position)
         {
-            Chest chest = null;
-            float distance = 2.5f;
-            foreach (Chest candidate in UnityEngine.Object.FindObjectsOfType<Chest>())
-            {
-                if (candidate == null) continue;
-                float d = ((Vector2)candidate.transform.position - position).sqrMagnitude;
-                if (d <= distance * distance) { chest = candidate; distance = Mathf.Sqrt(d); }
-            }
+            if (IsChestCarrySourceTerminal(id)) return true;
+            Chest chest = FindChestCarrySource(id, position);
             if (chest == null) return false;
             if (chest.pickedUp && chest.IsOpen) return true;
             // Visual-only replay.  The authoritative loot arrives through the
@@ -2502,8 +2505,7 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, state.destroyed ? EnvironmentBroken : EnvironmentAlive);
         }
 
-        // `direction` 只被悬挂物（吊灯/塌方）用来携带 `Trigger(int index)` 的 index：
-        // 状态包里的 `packet[26]` 在此之前一直是空闲字节（请求包用同一偏移携带翻桌方向）。
+        // direction 携带悬挂物的 Trigger index；只有 Chest/Carried 用同一偏移携带 owner slot。
         private void PublishEnvironmentState(EnvironmentState state, byte status, byte direction = 0)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
@@ -2518,6 +2520,11 @@ namespace EtgMultiplayer
             packet[25] = state.kind;
             Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
+            if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
+            {
+                packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
+                Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
+            }
             BroadcastWorldPacket(packet);
             state.lastStatus = status;
             state.lastPublished = Time.unscaledTime;
@@ -2567,10 +2574,13 @@ namespace EtgMultiplayer
             // its two authoritative statuses (cracked / broken); any other
             // status for that kind is rejected here and again at replay.
             if (id <= 0 || revision == 0
-                || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked))
+                || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)
+                    && !(kind == EnvironmentChest && status == EnvironmentChestCarried))
                 || kind < EnvironmentMinor || kind > EnvironmentColumn
                 || (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)
                 || (kind == EnvironmentDragunBridge && status != EnvironmentTriggered)) return;
+            if (kind == EnvironmentChest && status == EnvironmentChestCarried
+                && (packet[EnvironmentFlipDirectionOffset] > MaxPeers || BitConverter.ToUInt32(packet, 32) == 0u)) return;
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             float hitPoints = BitConverter.ToSingle(packet, 28);
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
@@ -2578,6 +2588,16 @@ namespace EtgMultiplayer
             if (environmentStates.TryGetValue(id, out old))
             {
                 if (old.kind != kind) return;
+                if (kind == EnvironmentChest && old.lastStatus == EnvironmentChestCarried)
+                {
+                    if (status == EnvironmentChestCarried && !old.chestCarryApplied
+                        && !pendingEnvironmentReplays.ContainsKey(id))
+                    {
+                        if (!EnvironmentReplayAllowed() || !TryReplayChestCarrySource(id, old.position))
+                            DeferEnvironmentReplay(id, packet);
+                    }
+                    return;
+                }
                 // R87 column regression gate: a column's destroyed ledger entry is
                 // the irreversible terminal. A *newer* cracked revision after a
                 // broken one is a broken host/reorder artifact and must not
@@ -2604,6 +2624,11 @@ namespace EtgMultiplayer
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
                 position = position, hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger };
+            if (kind == EnvironmentChest && status == EnvironmentChestCarried)
+            {
+                state.chestCarrySlot = packet[EnvironmentFlipDirectionOffset];
+                state.chestCarryToken = BitConverter.ToUInt32(packet, 32);
+            }
             // A newer accepted revision owns replay, even when it applies immediately.
             // Retaining the older packet would let the deferred drain undo this state.
             ClearPendingEnvironmentReplay(id);
@@ -2631,7 +2656,7 @@ namespace EtgMultiplayer
             }
             if (status == EnvironmentOpened && kind == EnvironmentChest)
             {
-                if (!TryReplayChestOpen(position)) DeferEnvironmentReplay(id, packet);
+                if (!TryReplayChestOpen(id, position)) DeferEnvironmentReplay(id, packet);
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
@@ -2655,6 +2680,8 @@ namespace EtgMultiplayer
             int id = BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (kind == EnvironmentChest && packet[24] == EnvironmentChestCarried)
+                return TryReplayChestCarrySource(id, position);
             if (kind == EnvironmentTrap)
             {
                 BasicTrapController trap = FindTrap(id, position);
@@ -3547,6 +3574,7 @@ namespace EtgMultiplayer
             // client has converged (receivers dedupe by revision).
             foreach (EnvironmentState state in environmentStates.Values)
                 if ((state.destroyed || state.lastStatus == EnvironmentOpened
+                        || state.lastStatus == EnvironmentChestCarried
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered))
                     && Time.unscaledTime - state.lastPublished > 0.75f)
                     PublishEnvironmentState(state, state.lastStatus);
@@ -3558,6 +3586,7 @@ namespace EtgMultiplayer
             cursePotStates.Clear();
             cursePotReportLedgers.Clear();
             torchStates.Clear();
+            ClearChestCarrySources();
             ClearDoorLockState();
             ClearPressureDoorTerminals();
             ClearFireplaces();
