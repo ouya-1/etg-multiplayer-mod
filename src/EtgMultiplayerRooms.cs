@@ -473,6 +473,7 @@ namespace EtgMultiplayer
             awakeNetworkRooms.Clear();
             RoomHandler visibleLocal = gm.PrimaryPlayer.CurrentRoom;
             RoomHandler local = IsLivingLocalRoomOccupant(gm.PrimaryPlayer) ? visibleLocal : null;
+            if (local != null) gunSoulVisitedRooms.Add(local);
             if (local != null) occupiedNetworkRooms.Add(local);
             Dictionary<int, RoomHandler> current = scratchCurrentRooms;
             current.Clear();
@@ -480,6 +481,7 @@ namespace EtgMultiplayer
             {
                 RoomHandler room = ResolveRemoteRoom(pair.Value);
                 if (room == null) continue;
+                gunSoulVisitedRooms.Add(room);
                 current[pair.Key] = room;
                 occupiedNetworkRooms.Add(room);
             }

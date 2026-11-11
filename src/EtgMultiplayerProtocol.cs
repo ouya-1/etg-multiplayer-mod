@@ -645,9 +645,10 @@ namespace EtgMultiplayer
         // 253: #604 0x60记录+51增加Boss首台落地/Forge原点同房复活类型5，保留249–252语义。
         // 254: #521 Vitals flags增加Clone等待位4，floor[5]/checkpoint控制header[72]携选中席位+1；保留249–253语义。
         // 255: #418 新增0xFE移动/有效手表上报及0xD9全楼层共享合成项，保留254及既有时间源。
+        // #564: admission compatibility 257 adds GunSoul F0/F1/F2 and Vitals wait bit32;
+        // gameplay headers retain the byte layout introduced through revision255.
         public const byte Revision = 255;
-        // #790: admission version grows independently of the existing byte-sized gameplay headers.
-        public const int CompatibilityRevision = 256;
+        public const int CompatibilityRevision = 257;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -369,7 +369,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
-        private bool localCloneWaiting;
+        private bool localCloneWaiting, localGunSoulWaiting;
+        private object gunSoulReset;
         private bool coopChestMode;
         private PlayerVitals localVitals = new PlayerVitals();
         private float vitalsSendTimer;
@@ -878,7 +879,7 @@ namespace EtgMultiplayer
             byte[] packet = BuildBossPacket();
             Check(EtgMultiplayerPlugin.Instance.FxMsgCoopLife == 0x60,
                 "actual 0x60 typed life message is reused");
-            Check(WireProtocol.Revision == 254, "actual protocol revision is 254");
+            Check(WireProtocol.Revision == 255, "actual protocol revision is 255");
             Check((byte)CoopRevivalKind.Boss == 5, "actual Boss revival kind is five");
             Check(packet.Length == 16 + 4 * EtgMultiplayerPlugin.Instance.FxLifeRecordSize,
                 "actual 0x60 keeps its existing packet length");

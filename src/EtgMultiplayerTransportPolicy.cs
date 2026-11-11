@@ -173,6 +173,9 @@ namespace EtgMultiplayer
         {
             Row(0xF5, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgPastSceneState"),
             Row(0xFA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPastSceneControl"),
+            Row(0xF0, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulReset"),
+            Row(0xF1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulResetAck"),
+            Row(0xF2, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulBonfire"),
             // State / UnreliableNoDelay（§9.3 第 6、7 行）。
             Row(0x01, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerState"),   // MsgPlayerState
             // Control / UnreliableNoDelay（§9.3 第 5 行）：下次新心跳覆盖旧的。

@@ -141,6 +141,7 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.EnumeratorMoveNext(NativeHeroSacrifice),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HeroSacrificeTranspiler"));
+            InstallGunSoulResetHooks(harmony);
             BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
             MethodInfo death = typeof(PlayerController).GetMethod("Die", all, null,
                 new Type[] { typeof(Vector2) }, null);
@@ -480,6 +481,7 @@ namespace EtgMultiplayer
             if (IsClient && !settlementPending) return;
             if (!IsClient && TryBeginHeroSacrifice()) return;
             if (!IsClient && TryBeginTeamClone()) return;
+            if (!IsClient && TryBeginGunSoulReset()) return;
             gameOverRequested = true;
             gameOverRequests++;
             // 全灭后的正式画面只由本插件的多人结算页负责。不要调用 GameManager.DoGameOver：
@@ -822,6 +824,7 @@ namespace EtgMultiplayer
                 StopCoroutine(revival);
                 ((IDisposable)revival).Dispose();
             }
+            localGunSoulWaiting = false;
             if (cookieRevival != null)
             {
                 System.Collections.IEnumerator revival = cookieRevival;
@@ -990,6 +993,7 @@ namespace EtgMultiplayer
 
         private void ApplyLocalCoopRevival()
         {
+            if (gunSoulReset != null) return;
             if (!localDowned || settlementFinalized || !LocalVitalsReady()) return;
             CoopLife life;
             if (coopLives.TryGetValue(mySlot, out life) && life.revival == CoopRevivalKind.HeroSacrifice
@@ -1549,6 +1553,7 @@ namespace EtgMultiplayer
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
+            ClearGunSoulReset();
             ClearRevivalTraversalTrace();
             foreach (CoopLife life in coopLives.Values) life.revival = CoopRevivalKind.Ordinary;
             if (!IsClient)
@@ -1575,6 +1580,7 @@ namespace EtgMultiplayer
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
+            ClearGunSoulReset();
             ClearRevivalTraversalTrace();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
             coopProtectedPlayerId = 0;

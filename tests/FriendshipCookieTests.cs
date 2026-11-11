@@ -214,7 +214,10 @@ namespace EtgMultiplayer
         private bool localHeroEligible;
         private IEnumerator heroSacrificeRoutine;
         private PlayerController heroSacrificePlayer;
-        private bool localCloneWaiting, clonePreparationPending;
+        private bool localCloneWaiting, clonePreparationPending, localGunSoulWaiting;
+        private sealed class GunSoulResetPlan { }
+        private GunSoulResetPlan gunSoulReset;
+        private void ClearGunSoulReset() { gunSoulReset = null; }
         private int preparedCloneFloor = -1;
         private byte teamCloneSlot, localCloneSlot;
         private bool coopChestMode;
