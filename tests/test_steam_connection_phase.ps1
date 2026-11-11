@@ -20,6 +20,7 @@ Write-Output "STEAM_CONNECTION_PHASE_OUTPUT $out"
 $null = New-Item -ItemType Directory -Path $out
 $ownedDirectory = Get-Item -LiteralPath $out
 $createdAt = $ownedDirectory.CreationTimeUtc
+$owner = (Get-Acl -LiteralPath $out).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $compileLog = Join-Path $out 'compile.log'
 $testLog = Join-Path $out 'test.log'
@@ -124,8 +125,11 @@ try {
                 throw "Reparse ancestor: $($ancestor.FullName)"
             }
         }
+        if ((Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'Output owner changed.' }
         $active = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)
+            $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($out, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         })
         if ($active.Count -ne 0) { throw 'A generated executable is still running.' }
         foreach ($path in $generated) {
@@ -135,6 +139,7 @@ try {
                 ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
                 throw "Generated file ownership not confirmed: $path"
             }
+            if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw "Generated file owner changed: $path" }
         }
         foreach ($path in $generated) {
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Confirm:$false }

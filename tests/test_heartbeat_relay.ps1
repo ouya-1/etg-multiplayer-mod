@@ -25,6 +25,7 @@ Assert-NoReparse $OutputDirectory
 $null = Get-Item -LiteralPath $SourceDirectory
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'OutputDirectory already exists; it is not owned by this run.' }
 $null = New-Item -ItemType Directory -Path $OutputDirectory
+$owner = (Get-Acl -LiteralPath $OutputDirectory).Owner
 Write-Host "HEARTBEAT_RELAY_OUTPUT $OutputDirectory"
 # The new directory and these exact generated files belong to this invocation.
 $temporary = [Collections.Generic.List[string]]::new()
@@ -113,15 +114,17 @@ catch { $result.error = $_.Exception.Message }
 finally {
     try {
         Assert-NoReparse $OutputDirectory
-        # Synchronous children must have exited; an inaccessible matching process also blocks deletion.
-        foreach ($process in @(Get-Process | Where-Object { $_.ProcessName -in @('heartbeat-relay-product', 'heartbeat-relay-before-fix') })) {
-            if (-not $process.Path -or (Split-Path -Parent $process.Path) -eq $OutputDirectory) {
-                throw 'A generated executable is still active or its ownership cannot be checked.'
-            }
-        }
+        if ((Get-Acl -LiteralPath $OutputDirectory).Owner -ne $owner) { throw 'Output owner changed.' }
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($OutputDirectory + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($OutputDirectory, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+        if ($consumers.Count) { throw 'An output consumer is still active.' }
         foreach ($path in $temporary) {
             if (Test-Path -LiteralPath $path) {
                 Assert-NoReparse $path
+                if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw "Generated file owner changed: $path" }
                 Remove-Item -LiteralPath $path -Force -Confirm:$false
             }
         }
