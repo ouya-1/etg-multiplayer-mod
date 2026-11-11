@@ -1,6 +1,16 @@
 # #564 枪魂：全灭唯一持有者与共享世界倒转
 
-## 当前组合检查（2026-11-12，继续窄修）
+## 当前组合收尾（2026-11-12，离线通过）
+
+受检冻结`110652d7`（compat257/wire255/0.257.0）：第三轮**Boss78/0、箱137/0**；opcode193可达、0不可达、policy reasons0（classified192/unclassified1/deltas91），解析与策略自测均检出预期变异；版本单源10、角标42/0与接线5通过。五命令各实际exit0，原compiler/runtime及正常SUMMARY分列；原始日志仅FAIL/summary，没有逐项PASS或额外END标记。结果及五完整wrapper原文已独立限定核验。
+
+此前`41568571`因主控在预检前改状态页一字符而**BLOCKED、0/5未运行**；该文档正常提交后才在新冻结`110652d7`执行一次，旧阻断保留。更正此前汇总对调：首轮实际**Hero1434/0、友情饼80/0、Clone327/0**，不是Hero80/友情饼1434；旧原始结果不改写。完整编译451/73仅首轮`7e2a47f2`，枪魂496/0及三负496/1、204、2仅第二轮`fc987a51`，按实际源码/工具输入空diff复用，不冒第三轮全跑。
+
+源码位/双终局/单目标、guest具体位置变体与原Room局部尾已限定独立核验；三测试维护patch保断言与F2声明确认，协议值来源采用另一独立核验，修补范围完整Git差分由主控确认。投影限定核验成立，但普通角色原HP、断连/运行中取消、Done/Release专项丢包、全部历史保持及Harmony真实安装/世界副作用未由本轮证明；原broader与预算未亲读diff的UNVERIFIABLE不洗。当前进度仍2/3（本轮+0），R1不勾；按用户要求合入后关闭功能票，关闭不代实机验收。
+
+实际来源：TEMP `etgm-gunsoul-564-build-r1/result.json`；`etgm-564-integration-r1-{clone,hero,cookie}`、`r2-{none,select-last,client-reroll,release-armor}`、`r3-{boss,chest,badge}`；T `etgm-triage-20261110/gunsoul-564-r1-{core,revival}`、`gunsoul-564-r2`、`gunsoul-564-r3`保命令/退出与轻量日志。各轮生成切片/EXE/依赖副本已清，保当前完整DLL、必要回退及轻量结果；local及旧保护拒绝不触。未WINDOW、实机、部署或发行。
+
+## 当前组合检查（2026-11-12，历史窄修）
 
 已接纳基线PR791/main`bbed96dc`、compat256/wire255；枪魂候选compat257/0.257.0。首轮`7e2a47f2`完整编译451源/63PNG/18引用成功，compiler0、0诊断、73警告；Clone327/0、Hero80/0、友情饼1434/0。枪魂四套及箱/Boss在编译期缺测试依赖，未运行；opcode缺隔离树解析器，整轮FAILED保留。独立核确认仅夹具闭包缺口，随后`fc987a51`只补四测试文件7增3删。
 
