@@ -127,6 +127,32 @@ namespace EtgMultiplayer
             Check(ex && Math.Abs(sx - (1f + 20f * PlayoutHistory.MaxExtrapolation)) < 1e-3f, "extrapolation capped");
             Check(st.clip == 4, "newest state while dry");
 
+            // Same-arrival burst: changing the local/source offset must not compress stored sample spacing.
+            PlayoutClock burstClock = new PlayoutClock();
+            PlayoutHistory burst = new PlayoutHistory();
+            PlayoutFrame burstFrame = new PlayoutFrame();
+            burstFrame.clip = 5;
+            float firstStamp = burstClock.Observe(1000u, 10f);
+            Check(burst.Add(firstStamp, 1u, burstFrame), "burst: first source sample admitted");
+            burstFrame.x = 0.3f;
+            burstFrame.clip = 6;
+            float secondStamp = burstClock.Observe(1050u, 10f);
+            Check(burst.Add(secondStamp, 2u, burstFrame) && burst.Count == 2,
+                "burst: second source sample admitted at the same arrival");
+            Check(firstStamp == 0f && Math.Abs(secondStamp - firstStamp - 0.05f) < 1e-6f,
+                "burst: source stamps retain the 50ms interval");
+            Check(Math.Abs(burstClock.Offset - 9.95f) < 1e-5f,
+                "burst: offset follows the second sample without rewriting history");
+            float midpoint = burstClock.RenderTime(burstClock.Offset + burstClock.Delay + 0.025f);
+            Check(Math.Abs(midpoint - 0.025f) < 1e-5f,
+                "burst: render time uses the same source-relative coordinates");
+            Check(burst.Sample(midpoint, out sx, out sy, out st, out ex)
+                && Math.Abs(sx - 0.15f) < 1e-4f && sy == 0f && !ex && st.clip == 5,
+                "burst: stored samples interpolate to x=0.15 at their midpoint");
+            Check(burst.Sample(burstClock.RenderTime(10.2f), out sx, out sy, out st, out ex)
+                && Math.Abs(sx - 0.9f) < 1e-4f && sy == 0f && ex && st.clip == 6,
+                "burst: dry buffer extrapolates 6 units/s to x=0.9, not a compressed-interval spike");
+
             // 2. Jitter 0-80ms: the legacy path rubber-bands backwards, playout does not.
             List<Packet> jittery = Send(12f, 0.04f, 0.08f, 7, 5000u);
             RunResult legacy = RunLegacy(jittery, 12f);

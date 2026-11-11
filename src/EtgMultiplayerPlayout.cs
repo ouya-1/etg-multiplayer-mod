@@ -6,15 +6,15 @@ namespace EtgMultiplayer
     //
     // 旧渲染以本地"现在"为准、从最新样本外推（PositionSampleHistory.TrySample，最多 0.25s）：
     // 链路一抖，身体先冲过头、下一包到了再被拽回来，掉头时最明显。这里换成标准的插值播放：
-    //   * 时间轴：按发送端 sourceTick 把每个样本放到本地时钟上 —— 本地时刻 = 源时刻 + 偏移；
+    //   * 时间轴：样本只保存相对首个 sourceTick 的源秒数，不把可变偏移烘进历史，保持真实采样间隔；
     //     偏移跟随最近几秒「到达 - 源」的最小值（≈ 最短单程延迟 + 两端时钟差）：更快的路径立即采用，
     //     更慢的路径缓慢跟随，单个迟到包拖不动整条时间轴。
-    //   * 延迟：渲染时刻 = 现在 - 播放延迟；延迟 = 一个发送间隔 + 迟到量估计 + 余量，迟到量快升慢降，
-    //     夹在 [MinDelay, MaxDelay] —— 链路平稳时自动收窄，抖动时自动放宽。
+    //   * 延迟：源渲染时刻 = 本地现在 - 播放延迟 - 偏移；延迟 = 一个发送间隔 + 迟到量估计 + 余量，
+    //     迟到量快升慢降，夹在 [MinDelay, MaxDelay] —— 链路平稳时自动收窄，抖动时自动放宽。
     //   * 插值：在渲染时刻两侧样本之间线性插值位置；动画/朝向等离散状态取渲染时刻当时那一条，
     //     身体与动画同一时刻。缓冲见底（断流）时按最后一段速度最多外推 MaxExtrapolation 后停住；
     //     单段超过 8 格（传送）不插值，到点直接跳。
-    // 纯托管、不碰 Unity：tests/test_playout.ps1 直接编译本文件做离线反例。
+    // 纯托管、不碰 Unity：tests/test_playout_temp.ps1 直接编译本文件做离线反例。
     public sealed class PlayoutClock
     {
         public const float MinDelay = 0.06f;
@@ -48,7 +48,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < WindowBuckets; i++) bucketId[i] = int.MinValue;
         }
 
-        // 吃进一个已准入的样本，返回它在本地时间轴上的时刻。
+        // 吃进一个已准入的样本，返回相对首个 sourceTick 的源秒数，历史不随偏移变化。
         public float Observe(uint sourceTick, float arrival)
         {
             if (!started)
@@ -58,7 +58,7 @@ namespace EtgMultiplayer
                 offset = arrival;
                 lastSource = 0f;
                 RecordMin(arrival, arrival);
-                return arrival;
+                return 0f;
             }
             // 有符号差：发送端时钟回绕（49 天）也按前进处理，乱序的旧样本得到更早的源时刻。
             float source = unchecked((int)(sourceTick - baseTick)) * 0.001f;
@@ -74,10 +74,11 @@ namespace EtgMultiplayer
             late += (lateness - late) * (lateness > late ? LateRise : LateFall);
             float want = Math.Max(MinDelay, Math.Min(MaxDelay, interval + late + Margin));
             delay += (want - delay) * (want > delay ? DelayRise : DelayFall);
-            return source + offset;
+            return source;
         }
 
-        public float RenderTime(float now) { return now - delay; }
+        // 查询时才把本地时刻转换到与历史一致的源时间轴。
+        public float RenderTime(float now) { return now - delay - offset; }
 
         private static int BucketOf(float now)
         {
