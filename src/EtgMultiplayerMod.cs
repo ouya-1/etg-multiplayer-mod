@@ -8735,8 +8735,7 @@ namespace EtgMultiplayer
             GUI.DragWindow();
         }
 
-        // Accepts "IP" (default port) or "IP:port"; IPv6 literals keep their
-        // colons when the tail is not a valid port.
+        // Accepts an IPv4 address (default port) or "IPv4:port".
         private static bool ParseConnectTarget(string text, int defaultPort, out IPEndPoint target)
         {
             target = null;
@@ -8758,7 +8757,7 @@ namespace EtgMultiplayer
                 }
             }
             IPAddress address;
-            if (!IPAddress.TryParse(value, out address)) return false;
+            if (!IPAddress.TryParse(value, out address) || address.AddressFamily != AddressFamily.InterNetwork) return false;
             if (port <= 0 || port > 65535) return false;
             target = new IPEndPoint(address, port);
             return true;

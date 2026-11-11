@@ -1036,7 +1036,7 @@ namespace EtgMultiplayer
             IPEndPoint target;
             if (!ParseConnectTarget(address, cfgRemotePort.Value, out target))
             {
-                linkError = MenuText("Invalid host address.", "\u4e3b\u673a\u5730\u5740\u683c\u5f0f\u65e0\u6548\u3002");
+                linkError = MenuText("Enter an IPv4 address or IPv4:port; IPv6 is not supported.", "\u8bf7\u8f93\u5165 IPv4 \u5730\u5740\u6216 IPv4:\u7aef\u53e3\uff1b\u4e0d\u652f\u6301 IPv6\u3002");
                 return false;
             }
             // R13.3：IP 入口开局 = 这一局用 UDP transport（句柄由 UDP adapter 分配），
