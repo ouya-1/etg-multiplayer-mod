@@ -635,7 +635,9 @@ namespace EtgMultiplayer
         // 246: #565 新增0xDC/48B原玩家扬尘、翻滚与落地结果事件。
         // 247: #440 0x54结算表头84→88，追加主机首次冻结的本局用时。
         // 248: #548 0x60记录+51由保留零改为满血复活类型0/1。
-        public const byte Revision = 248;
+        // 251（临时，最终合入前核号；249/250已预留）：#579 Vitals flags增加8/16，
+        //   0x60记录+51增加原生英雄豁免类型2；保留坠落位与友情饼类型1。
+        public const byte Revision = 251;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
