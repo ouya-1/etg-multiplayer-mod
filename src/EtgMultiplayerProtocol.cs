@@ -650,6 +650,8 @@ namespace EtgMultiplayer
         // #529: compatibility 258 adds run-scoped Spice state 0xEB and generation key P:Spice.
         // #572: compatibility 259 adds 0x1E/14B selected consumable pickup VFX events;
         // Superhot state retains 0xD9 and gameplay headers retain wire byte255.
+        // #628: compatibility 260 adds floor-scoped Marine armor-drop events 0xE1/32B;
+        // gameplay headers retain wire byte255 and existing channels keep their contracts.
         // #608: compatibility 261 adds Fusing bit4 to the existing Kickable flags;
         // host captures actual timerVFX activity; gameplay headers retain wire byte255.
         public const byte Revision = 255;

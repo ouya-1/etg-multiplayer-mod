@@ -40,6 +40,8 @@
 
 #802组合`8b5b47e6`基于已合PR803/259，原PR804正常merge，产品仅Clean size一行；独立full453/102、文本44named220/0+65536UTF16六预算393216compare/1966300重叠checks0、directory真源52项PASS。真实旧类/AST/Encoding oracle限定静态及三JSON/小raw独立核；outer0/清理实况只checker来源，旧1187证据不冒新通过，3/3(+0)、未实机/接包/FPS/GC。[文本](steam-room-text-allocation-20261112.md)。
 
+#628当前组合`fc40d1cc`基于已合PR805/compat260/wire255，原PR630 runtime/wire未改。r1full455/102、opcode196可达/policy195/reasons0、版本10/角标42成立；模型正47/0与五负控真实命中但六cleanup BLOCKED，整轮FAILED保。两行量具修后r2正47/0、AST15/[]且自清，主控$error变量碰撞令外层BLOCKED/五负未启动；独立核后r3只补五负46/2、46/2、46/4、47/1、47/1，compile0/model1/wrapper1和具名失败成立。源码/原断言/两行修补及各轮raw限定核完，doc-only与精确应用空输入差异仅main Git来源；其余四负executionError未被verifier逐JSON亲读，实际清理仅执行者盘点，不伪称全面核验。保1/4(+0)、S2含transpiler/原基线/父回归缺证，R1/R2实机未验；旧拒绝输出不续删。[掉盔](issue628-player-armor-drop-20261112.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。
