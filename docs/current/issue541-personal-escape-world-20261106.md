@@ -1,5 +1,18 @@
 # #541 逃房不扰留守队友
 
+## 2026-11-11 主线整合
+
+当前基线PR738 `69eb83fe`；正常merge原PR544祖先，受检候选 `df779a05`。保主线协议242/0.242.0，不带旧摘要覆盖现状。下文2026-11-06的open、未合及旧执行结果均为历史，不回写旧失败。
+
+- 本轮只整合个人逃绳/同层传送世界半段：留守源房及递归依赖保战斗，空源房清当前本房弹，remote必须6秒内观测到目的地；不扩眼房、楼层、client telefrag、死亡或Grip行为。
+- 独立执行固定 `check_541.ps1` 各一次：433源/63PNG/18引用完整编译exit0、0错误/73警告；正向模型compile0/test0、52检查0失败。占用负控52/15、全房弹负控52/4、去到达门52/4，均compile0/test1；失败含同一改动的组合/累计计数级联，不是23个独立缺陷。
+- 光束负控compile0/test1，30检查/2个scenario NullReferenceException。独立核验确认是将transform归房改回无body对象的specRigidbody后，在Projectiles/Arrival场景抛出；其普通beam断言前已异常，不能写52项跑全或两个普通断言命中。宽负控入口exit0不洗掉此不完整边界。
+- 被动Cecil两iterator Reset/getter索引57/74、461/468，字段targetRoom/roomToReset、异常块0。完整99行产品＋两个AST提取host方法参与模型；Unity房间/位置、Reset/Die、连接与Harmony为假体，转译为合成指令，安装器仅文本合同。真实Harmony组合安装、Grip共存及游戏副作用未验。
+- 产品与测试分别经独立静态核验，未形成需修具体缺陷。执行期间候选未变、无待提交输入；后续提交只更新文档，不冒称文档tip另跑测试。
+- 实际命令、每项timeout/exit、原日志：`%TEMP%/etgm-triage-20261110/checks-541-r1/`（full180秒，其余120秒）；五模型结果在`%TEMP%/etgm-541-{none,occupied,projectiles,arrival,beam}-20261111-r1/`，完整编译结果及当前DLL在`%TEMP%/etgm-541-build-20261111-r1/`。五入口均清掉生成源/EXE、保原compile/test日志与result；full清scratch留候选DLL。旧local/保护拒绝范围不动。
+
+**当前进度：已勾 2/3（本轮 +0）**。按用户最新口径，PR合入后直接关闭对应功能Issue；R1原生双端/四端仍未验，行政关闭不补勾。未启动游戏/Steam、未部署发行；未用WINDOW，N/T不适用。
+
 ## 大白话与当前边界
 
 原版的意思是“我走了，这场战斗就结束，房间重来，剩下的子弹也删掉”。
