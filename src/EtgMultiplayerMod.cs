@@ -85,7 +85,8 @@ namespace EtgMultiplayer
         // 0.250.0 = **未部署**：#745 普通主动道具拒绝确认kind3与答案原flags。
         // 0.251.0 = **未部署**：#579 最后倒地者原生英雄豁免。
         // 0.252.0 = **未部署**：#588 宝箱单目标原生复活类型3/4、生命包箱模式/楼层与环境双位。
-        public const string PluginVersion = "0.252.0";
+        // 0.253.0 = **未部署**：#604 Boss首台落地/Forge原点同房复活类型5。
+        public const string PluginVersion = "0.253.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;

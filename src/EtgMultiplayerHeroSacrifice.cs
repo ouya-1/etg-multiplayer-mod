@@ -14,7 +14,8 @@ namespace EtgMultiplayer
         FriendshipCookie,
         HeroSacrifice,
         Chest,
-        ChestImmediate
+        ChestImmediate,
+        Boss
     }
 
     public partial class EtgMultiplayerPlugin

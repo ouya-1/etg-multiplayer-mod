@@ -12,6 +12,8 @@
 
 #419组合`e3188b17`基于PR777：独立full445/73、源码16/0、真实两prefix投影/真Harmony假靶14/0与三省安装负控各14/4；限定静态与现有执行结果独立核完，compound命令身份仅main交接，非verifier执行。C4仍实机未验、3/4(+0)，未带Superhot/幽灵链；六生成scratch精确清理仅runner报告，旧拒绝/local不碰。[个人菜单](issue419-personal-pause-20261105.md)。
 
+#604组合`2aebe5ab`基于PR778：独立full446/73、Boss78/0与四负控78/2、27、3、4（编译0/负运行1、正常SUMMARY）；Chest137/0、Hero1428/0、Cookie80/0。独立分核产品有限边界/完整八rawlogs/full及原反编译首台/Forge/短路来源，不冒实机、原IL栈标签或完整副作用；额外台字段读回调仍可调用但不提交复活。Menu/PersonalPause未改、Reconnect只两处Boss清理来自main实际Git比较，非全旧功能实跑。2/3(+0)、R1未验。[Boss复活](issue604-boss-room-revival-20261106.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。

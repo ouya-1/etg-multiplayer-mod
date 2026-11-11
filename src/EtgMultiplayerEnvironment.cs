@@ -3692,6 +3692,7 @@ namespace EtgMultiplayer
             environmentProbeDumped = false;
             environmentIndex.Clear();
             environmentTableIdByInstance.Clear();
+            if (bossRevival != null) RestoreCoopPlayer(bossRevivingPlayer.healthHaver.IsDead);
             if (chestRevival != null) RestoreCoopPlayer(chestRevivingPlayer.healthHaver.IsDead);
             if (coopChestMode)
             {
