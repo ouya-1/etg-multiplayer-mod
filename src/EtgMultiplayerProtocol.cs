@@ -638,7 +638,9 @@ namespace EtgMultiplayer
         // 249: #474 0x9B记录19B源身份、0x9D记录18B实际放置楼层；
         //      0x7D宝箱kind5/status7退休结果携owner/token，保留既有通道。
         // 250: #745 0x5D确认kind3表示普通拒绝，0x5E[26]回带拒绝请求flags。
-        public const byte Revision = 250;
+        // 251: #579 Vitals flags增加8/16，
+        //   0x60记录+51增加原生英雄豁免类型2；保留坠落位与友情饼类型1。
+        public const byte Revision = 251;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
