@@ -34,6 +34,7 @@ namespace EtgMultiplayer
     internal sealed class PickupState { }
     internal sealed class CachedChestData { }
     internal sealed class ChestTeleporterItem { }
+    internal sealed class Chest { }
 
     internal static class V04RetransmitChecks
     {

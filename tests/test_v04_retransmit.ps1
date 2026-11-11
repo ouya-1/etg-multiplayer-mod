@@ -4,7 +4,7 @@ V04 重传见证运行器（0x9D / 0x5A）。
 * 只抽取**产品真实方法/常量/参数类**（命中数不等于 1 ⇒ 立即失败），不复制产品逻辑。
 * 夹具 tests/V04RetransmitWitness.cs 提供 Unity/World 出口的桩与"投递开关"，产品方法原样执行。
 * 源文本 pin：修后入口必须存在；修前反例（"丢了就永久"）必须已经消失。
-* 严格：输出目录必须位于 build/next-round 且不得已存在。
+* 输出目录必须位于独占 TEMP 且不得已存在。
 #>
 #requires -Version 7.0
 param(
@@ -16,14 +16,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrEmpty($OutputDirectory)) {
-    $OutputDirectory = Join-Path $root ('build/next-round/v04-retransmit-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    $OutputDirectory = Join-Path $env:TEMP ('v04-retransmit-' + [Guid]::NewGuid().ToString('N'))
 } else {
     if (-not [IO.Path]::IsPathRooted($OutputDirectory)) { $OutputDirectory = Join-Path $root $OutputDirectory }
 }
 $out = [IO.Path]::GetFullPath($OutputDirectory)
-$base = [IO.Path]::GetFullPath((Join-Path $root 'build/next-round'))
+$base = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not $out.StartsWith($base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Output outside build/next-round'
+    throw 'Output outside TEMP'
 }
 if (Test-Path -LiteralPath $out) { throw 'Existing evidence is preserved' }
 $null = New-Item -ItemType Directory -Path $out
@@ -79,7 +79,7 @@ $flow.Add((Get-Class 'chest' $chest 'PendingChestCarry'))
 foreach ($name in @('RemovePendingRetract', 'TickPendingDropRetracts', 'SendPickupRetract')) {
     $flow.Add((Get-Method 'pickups' $pickups $name))
 }
-foreach ($name in @('TickChestCarryResolve', 'ChestCarryPendingHasUnresolved', 'RememberHostCarryResolve', 'ResendHostCarryResolve')) {
+foreach ($name in @('ChestCarryKey', 'TickChestCarryResolve', 'ChestCarryPendingHasUnresolved', 'RememberHostCarryResolve', 'ResendHostCarryResolve')) {
     $flow.Add((Get-Method 'chest' $chest $name))
 }
 $flow.Add('    }')
@@ -97,7 +97,7 @@ $pins = @(
     @{ name = 'pickups net id 偏移 pin'; text = $pickups; needle = 'Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);'; want = $true }
     @{ name = 'pickups operation 偏移 pin'; text = $pickups; needle = 'Array.Copy(BitConverter.GetBytes(operation), 0, packet, 12, 4);'; want = $true }
     @{ name = 'chest 宣告循环调用撤回重发'; text = $chest; needle = 'if (TickChestCarryResolve(pending, token, now)) continue;'; want = $true }
-    @{ name = 'chest 判重分支定向补发'; text = $chest; needle = 'ResendHostCarryResolve(connection.handle, token);'; want = $true }
+    @{ name = 'chest 判重分支定向补发'; text = $chest; needle = 'ResendHostCarryResolve(connection.handle, token, slot);'; want = $true }
     @{ name = 'chest 主机保留移除包'; text = $chest; needle = 'RememberHostCarryResolve(entry.token, packet);'; want = $true }
     # 修前反例（正则，故意不转义）。
     # 0x5A：修前 `LocalGameReclaimed` 分支是"收到 Ack 就摘表"，分支里**没有**撤回待发队列；
@@ -147,8 +147,8 @@ if (-not ($runOutput -match "(?m)^V04_RETRANSMIT checks=(\d+) failures=(\d+)\s*$
 $checks = [int]$Matches[1]
 $failed = [int]$Matches[2]
 
-Get-FileHash -Algorithm SHA256 -LiteralPath $pickupsPath, $chestPath, $fixturePath, $productPath |
-    Select-Object Path, Hash | Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation -Encoding utf8
+[ordered]@{ checks = $checks; failures = $failed; output = $runOutput; nativeExecuted = $false } |
+    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 
 Write-Host ("V04_RETRANSMIT_OUTPUT {0}" -f $out)
 if ($failed -ne 0) { throw "V04 retransmit witness failed (failures=$failed)" }

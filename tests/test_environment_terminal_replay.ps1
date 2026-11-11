@@ -52,9 +52,9 @@ if ($Mutation -eq 'Supersession') {
     $expectedFailure = 'FAIL: full queue accepts replacement for existing id'
 }
 if ($TestOriginalDrop) {
-    $needle = 'if (IsColumnTerminalStatus(kind, status)'
+    $needle = 'IsColumnTerminalStatus(kind, status)'
     if (-not $methods.Contains($needle)) { throw 'Mutation target missing' }
-    $methods = $methods.Replace($needle, 'if (false && IsColumnTerminalStatus(kind, status)')
+    $methods = $methods.Replace($needle, '(false && IsColumnTerminalStatus(kind, status))')
 }
 $harness = [IO.File]::ReadAllText((Join-Path $inputs 'EnvironmentTerminalReplayTests.cs'))
 [IO.File]::WriteAllText((Join-Path $out 'Harness.cs'), $harness.Replace('// SOURCE_METHODS', $methods))
