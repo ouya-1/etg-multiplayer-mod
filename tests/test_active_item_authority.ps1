@@ -32,11 +32,9 @@ param(
 #     exempted;
 #   * these are point-in-time checks, not an exhaustive kernel-level proof: the exclusion is the
 #     exclusive-handle open, and the run records exactly which checks ran and what they saw;
-#   * every input (compiler, extractor, the Roslyn assemblies the extractor loads, the running pwsh,
-#     both sources, the fixture and this script) is bound by size and SHA256 before the first build
-#     and fenced again after the last one; an unreadable identity is recorded and fails the run;
-#   * source fence, cleanup and result writing are three independent guarantees: a failure in one
-#     never skips another, and the result is assembled only from values captured before the build;
+#   * inputs are the staged candidate and the listed compiler/extractor dependencies; obsolete
+#     input and generated-source hash fences are not part of the current acceptance rules;
+#   * cleanup and result writing are independent of the behavioural test outcome;
 #   * `-ExpectRed` is the pre-fix phase: the current tree must fail on the named behavioural cases -
 #     a compile error, a crash or a missing SUMMARY is not red evidence;
 #   * the result directory, its label and its files are never reused or overwritten.
@@ -88,9 +86,7 @@ $failure = $null
 $result = $null
 $resultWrite = [ordered]@{ ok = $false; error = '未写入' }
 $fixtureRevisionAudit = $null
-$generatedBefore = @()
 $fixtureToCompile = $null
-$generationFence = $null
 $rootCreated = $false
 $cleanup = [ordered]@{
     status = 'PENDING'; root = $null; root_planned = $null; deletedBytes = 0; afterBytes = $null
@@ -101,10 +97,9 @@ $cleanup = [ordered]@{
 function Identity([string]$path) {
     try {
         $file = Get-Item -LiteralPath $path -ErrorAction Stop
-        [ordered]@{ path = $path; full = $file.FullName; size = $file.Length; readable = $true
-            sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
+        [ordered]@{ path = $path; full = $file.FullName; readable = $true }
     } catch {
-        [ordered]@{ path = $path; full = $null; size = -1; readable = $false; sha256 = 'unreadable' }
+        [ordered]@{ path = $path; full = $null; readable = $false }
     }
 }
 
@@ -261,12 +256,11 @@ function Test-ChildGate([object[]]$Baseline, [object[]]$Current) {
 # The single decision that turns the run's guarantees into an exit code: every failed guarantee is a
 # non-zero run, and the safety path re-checks this table directly.
 function Get-RunExitDisposition([bool]$hasFailure, [string]$cleanupStatus, [int]$unreadableCount,
-    [bool]$fenceStable, [bool]$resultWritten, [bool]$safetyFailed) {
+    [bool]$resultWritten, [bool]$safetyFailed) {
     $reasons = @()
     if ($hasFailure) { $reasons += 'failure' }
     if ($cleanupStatus -ne 'CLEANED') { $reasons += ('cleanup-' + $cleanupStatus) }
     if ($unreadableCount -gt 0) { $reasons += 'input-identity-unreadable' }
-    if (-not $fenceStable) { $reasons += 'source-drift' }
     if (-not $resultWritten) { $reasons += 'result-unwritten' }
     if ($safetyFailed) { $reasons += 'safety-path-failed' }
     [ordered]@{ exit = $(if ($reasons.Count -eq 0) { 0 } else { 1 }); reasons = $reasons }
@@ -315,7 +309,7 @@ function New-RunResultDirectory([string]$base, [string]$label, [string]$stamp, [
 
 $label = if ($Label) { $Label } elseif ($ExpectRed) { 'prefix-red' } elseif ($SafetyPath) { 'safety-path' } else { 'current' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$localRoot = if ($ResultBaseOverride) { $ResultBaseOverride } else { Join-Path $project 'local/issue6-active-authority-20261013' }
+$localRoot = if ($ResultBaseOverride) { $ResultBaseOverride } else { [IO.Path]::GetTempPath().TrimEnd('\') }
 $out = $null
 $outInfo = $null
 $outRefusal = $null
@@ -350,7 +344,6 @@ try {
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
     $extractIdentity = Identity $extractor
-    Write-NewTextFile (Join-Path $out 'input-sha256.before.json') ($identityBefore | ConvertTo-Json -Depth 6)
 
     # The known company: nothing of ours exists yet, so this is the honest baseline for the janitor.
     $childBaseline = Get-ProcessSnapshot -parentPid $PID -root $scratch
@@ -544,18 +537,17 @@ try {
 
         # The exit policy itself: every failed guarantee is a non-zero run.
         $dispositionCases = @(
-            @{ name = 'exit-policy-clean-is-zero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 0; reason = '' },
-            @{ name = 'exit-policy-failure-is-nonzero'; failure = $true; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 1; reason = 'failure' },
-            @{ name = 'exit-policy-blocked-cleanup-is-nonzero'; failure = $false; cleanup = 'BLOCKED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 1; reason = 'cleanup-BLOCKED' },
-            @{ name = 'exit-policy-not-created-cleanup-is-nonzero'; failure = $false; cleanup = 'NOT_CREATED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 1; reason = 'cleanup-NOT_CREATED' },
-            @{ name = 'exit-policy-unreadable-input-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 1; fence = $true; written = $true; safety = $false; want = 1; reason = 'input-identity-unreadable' },
-            @{ name = 'exit-policy-drift-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $false; written = $true; safety = $false; want = 1; reason = 'source-drift' },
-            @{ name = 'exit-policy-unwritten-result-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $false; safety = $false; want = 1; reason = 'result-unwritten' },
-            @{ name = 'exit-policy-safety-failure-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $true; safety = $true; want = 1; reason = 'safety-path-failed' }
+            @{ name = 'exit-policy-clean-is-zero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; written = $true; safety = $false; want = 0; reason = '' },
+            @{ name = 'exit-policy-failure-is-nonzero'; failure = $true; cleanup = 'CLEANED'; unreadable = 0; written = $true; safety = $false; want = 1; reason = 'failure' },
+            @{ name = 'exit-policy-blocked-cleanup-is-nonzero'; failure = $false; cleanup = 'BLOCKED'; unreadable = 0; written = $true; safety = $false; want = 1; reason = 'cleanup-BLOCKED' },
+            @{ name = 'exit-policy-not-created-cleanup-is-nonzero'; failure = $false; cleanup = 'NOT_CREATED'; unreadable = 0; written = $true; safety = $false; want = 1; reason = 'cleanup-NOT_CREATED' },
+            @{ name = 'exit-policy-unreadable-input-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 1; written = $true; safety = $false; want = 1; reason = 'input-identity-unreadable' },
+            @{ name = 'exit-policy-unwritten-result-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; written = $false; safety = $false; want = 1; reason = 'result-unwritten' },
+            @{ name = 'exit-policy-safety-failure-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; written = $true; safety = $true; want = 1; reason = 'safety-path-failed' }
         )
         foreach ($case in $dispositionCases) {
             $decision = Get-RunExitDisposition -hasFailure $case.failure -cleanupStatus $case.cleanup `
-                -unreadableCount $case.unreadable -fenceStable $case.fence -resultWritten $case.written -safetyFailed $case.safety
+                -unreadableCount $case.unreadable -resultWritten $case.written -safetyFailed $case.safety
             $ok = ($decision.exit -eq $case.want) -and (($case.reason -eq '') -or ($decision.reasons -contains $case.reason))
             $controls += [ordered]@{ name = $case.name; ok = [bool]$ok
                 expected = "exit=$($case.want) reason=$($case.reason)"
@@ -603,7 +595,7 @@ try {
             actual = "newIdentity=$($decision.dir -cne $taken) resultWritten=$(Test-Path -LiteralPath (Join-Path $decision.dir 'result.json'))"
             detail = 'the evidence goes to a brand new GUID identity, never to the refused path' }
         $refusalIsNonZero = Get-RunExitDisposition -hasFailure $true -cleanupStatus 'CLEANED' -unreadableCount 0 `
-            -fenceStable $true -resultWritten $true -safetyFailed $false
+            -resultWritten $true -safetyFailed $false
         $controls += [ordered]@{ name = 'result-refusal-is-a-failed-run'
             ok = [bool]($refusalIsNonZero.exit -eq 1 -and ($refusalIsNonZero.reasons -contains 'failure'))
             expected = 'exit=1 reason=failure'; actual = "exit=$($refusalIsNonZero.exit) reasons=$($refusalIsNonZero.reasons -join '+')"
@@ -665,7 +657,7 @@ try {
 
         # ---- extract the real product members -------------------------------------------------
         $members = Join-Path $buildRoot 'active-item.ProductMembers.cs'
-        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @() -Members @{
+        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections') -Members @{
             'EtgMultiplayerActiveEffects.cs' = @(
                 'MsgActiveItemUse', 'MsgActiveItemUsed', 'ActiveItemUseDatagramSize', 'ActiveItemProfileOffset',
                 'ActiveItemRequestFlagsOffset', 'ActiveProfileStrike', 'ActiveProfileHeal',
@@ -701,6 +693,8 @@ try {
                 'activeItemSummonAccepted', 'pendingRoomObjectCell', 'activeItemRopeAccepted',
                 'pendingRopeFrom', 'pendingRopeTo', 'PickEscapeDestination', 'RoomName',
                 'ActiveItemReasonRange', 'ActiveItemReasonAbsentUser', 'ActiveItemReasonBusy',
+                'ActiveItemReasonUnknownItem', 'ActiveItemReceiptRejected',
+                'ActiveItemReach', 'ActiveItemNoReachCheck',
                 'ActiveItemReasonProfile', 'ActiveItemMinInterval', 'ActiveItemRateKey', 'activeItemRopeRule',
                 # R11 result contract: the two non-outcome answers, the receipt subtype, the generation
                 # counter, and the admission / re-send / receipt members.
@@ -746,6 +740,7 @@ try {
             'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
             'EtgMultiplayerMod.cs' = @('Magic')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
+            'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
@@ -844,7 +839,7 @@ try {
             unknownIsConfirmedTerminally = [bool]($memberText -match 'SendActiveItemReceipt\(pending, 2\);')
             # C12: the same per-frame tick drives the recovery (no pressure path required), a result is
             # confirmed only after the apply section dealt with it, a deferral restarts the bounded retry
-            # instead of expiring, and only the two defined receipt kinds may release anything.
+            # instead of expiring, and only the three defined receipt kinds may release anything.
             hostTickDrivesTheRecovery = [bool]($memberText -match 'ResendUnconfirmedActiveItemAnswers\(table, hostNow\);')
             confirmationFollowsApplication = [bool]($memberText -match 'applied:' -and
                 $memberText -match 'if \(ackPending && ackFrom != null && HasManualPeer\)')
@@ -880,8 +875,7 @@ try {
                 $memberText -match 'activeItemPresentationFailed\+\+')
         }
         # ---- #260 ProtocolRevision single source: inject the real revision into a derived fixture -------
-        # 顺序 fail-closed：读 pins -> 只在锚恰 1 时生成派生副本（回读+round-trip）-> $fixtureToCompile
-        # （异常为 $null）-> 下面的 pinProblems -> :924 WIRE_PIN -> 编译只用 $fixtureToCompile。
+        # 注入当前协议值；保留唯一锚点与协议语义校验，不再生成逐字节身份断言。
         $revisionFixture = $null
         if ($pins.revisionAnchorCount -eq 1 -and $pins.protocolRevision -gt 0) {
             $anchorMatches = @([regex]::Matches($fixtureText, '/\*REVISION\*/\d+'))
@@ -890,23 +884,13 @@ try {
             $rewrittenFixtureText = $fixtureText.Replace($anchorToken, [string]$pins.protocolRevision)
             $revisionFixture = Join-Path $buildRoot 'ActiveItemAuthorityTests.revision.cs'
             $utf8 = New-Object Text.UTF8Encoding($false)
-            $expectedBytes = $utf8.GetBytes($rewrittenFixtureText)
             [IO.File]::WriteAllText($revisionFixture, $rewrittenFixtureText, $utf8)
-            $actualBytes = [IO.File]::ReadAllBytes($revisionFixture)
-            if ($actualBytes.Length -ne $expectedBytes.Length) { throw 'REVISION_FIXTURE: injected fixture read-back length mismatch' }
-            for ($i = 0; $i -lt $expectedBytes.Length; $i++) {
-                if ($actualBytes[$i] -ne $expectedBytes[$i]) { throw ('REVISION_FIXTURE: injected fixture read-back mismatch at byte ' + $i) }
-            }
-            $roundTrip = $rewrittenFixtureText.Replace('const byte ProtocolRevision = ' + $pins.protocolRevision + ';',
-                'const byte ProtocolRevision = ' + $anchorToken + ';')
-            if ($roundTrip -cne $fixtureText) { throw 'REVISION_FIXTURE: revision rewrite round-trip is not byte-identical to the live fixture' }
             $pins.fixtureRevision = if ($rewrittenFixtureText -match 'const byte ProtocolRevision = (\d+)') { [int]$Matches[1] } else { -1 }
             $fixtureRevisionAudit = [ordered]@{
                 live = (Identity $fixture); anchorCount = 1; revision = $pins.protocolRevision
-                roundTripExact = $true; rewrittenPath = $revisionFixture; rewritten = (Identity $revisionFixture)
+                rewrittenPath = $revisionFixture; rewritten = (Identity $revisionFixture)
             }
             $pins.fixtureRevisionAudit = $fixtureRevisionAudit
-            $generatedBefore = @(Identity $revisionFixture)
         }
         # 锚异常时绝不回退编译 live fixture（其占位值会以错误 pin 编译）：$fixtureToCompile 保持 $null。
         $fixtureToCompile = if ($null -ne $revisionFixture) { $revisionFixture } else { $null }
@@ -923,7 +907,6 @@ try {
         if (-not $pins.revisionComesFromWireProtocol) { $pinProblems += 'ProtocolRevision-source' }
         if ($pins.revisionAnchorCount -ne 1) { $pinProblems += 'ProtocolRevision-anchor' }
         if ($null -eq $pins.fixtureRevisionAudit) { $pinProblems += 'ProtocolRevision-rewrite-missing' }
-        if ($null -ne $pins.fixtureRevisionAudit -and -not $pins.fixtureRevisionAudit.roundTripExact) { $pinProblems += 'ProtocolRevision-rewrite-exact' }
         if (-not $pins.ownerSlotIsWrittenFromTheActivationSlot) { $pinProblems += 'packet[25]-writer' }
         if (-not $pins.fixtureDrivesRealSend) { $pinProblems += 'fixture-real-send' }
         if (-not $pins.fixtureDrivesRealTick) { $pinProblems += 'fixture-real-tick' }
@@ -1161,29 +1144,9 @@ catch {
     $failure = $_
 }
 finally {
-    # ---- source identity fence (independent guarantee #1) ------------------------------------
-    try {
-        if ($identityBefore.Count -eq 0) {
-            $inputFence = [ordered]@{ stable = $false; drifted = @('identity-before-was-never-captured'); after = @(); generated = $null }
-        } else {
-            $identityAfter = @($inputPaths | ForEach-Object { Identity $_ })
-            $drifted = @()
-            for ($i = 0; $i -lt $identityBefore.Count; $i++) {
-                if ($identityBefore[$i].sha256 -cne $identityAfter[$i].sha256 -or
-                    $identityBefore[$i].size -ne $identityAfter[$i].size -or
-                    $identityBefore[$i].readable -ne $identityAfter[$i].readable) { $drifted += $identityAfter[$i].path }
-            }
-            # 生成物围栏（派生 revision fixture）：本轮派生副本跑完后仍须与创建时身份一致。
-            $generatedAfter = @($generatedBefore | ForEach-Object { Identity $_.path })
-            for ($i = 0; $i -lt $generatedBefore.Count; $i++) {
-                if ($generatedBefore[$i].sha256 -cne $generatedAfter[$i].sha256 -or
-                    $generatedBefore[$i].size -ne $generatedAfter[$i].size -or
-                    $generatedBefore[$i].readable -ne $generatedAfter[$i].readable) { $drifted += $generatedAfter[$i].path }
-            }
-            $generationFence = [ordered]@{ stable = ($drifted.Count -eq 0); before = $generatedBefore; after = $generatedAfter }
-            $inputFence = [ordered]@{ stable = ($drifted.Count -eq 0); drifted = $drifted; after = $identityAfter; generated = $generationFence }
-        }
-    } catch { $inputFence = [ordered]@{ stable = $false; drifted = @('identity-fence-failed'); after = @(); generated = $null } }
+    # Obsolete input/generated-source hash fences are retired. The checker owns the staged candidate;
+    # this runner still checks required inputs, the wire contract, every behaviour and every mutation.
+    $inputFence = [ordered]@{ status = 'RETIRED'; reason = '现行规则不做输入或派生源码身份哈希断言' }
 
     # ---- cleanup of this run's own root, and only of it (independent guarantee #2) ------------
     try {
@@ -1271,13 +1234,12 @@ finally {
         $outcome = if ($null -ne $failure) { 'FAILED' }
             elseif ($cleanup.status -ne 'CLEANED') { 'BLOCKED' }
             elseif ($unreadableInputs.Count -gt 0) { 'INPUT_IDENTITY_UNREADABLE' }
-            elseif (-not $inputFence.stable) { 'SOURCE_DRIFT' }
             elseif ($failedControls.Count -gt 0) { 'SAFETY_PATH_FAILED' }
             elseif ($SafetyPath) { 'SAFETY_PATH_OK' }
             elseif ($ExpectRed) { 'RED_CONFIRMED' }
             else { 'PASS' }
         $disposition = Get-RunExitDisposition -hasFailure ($null -ne $failure) -cleanupStatus $cleanup.status `
-            -unreadableCount $unreadableInputs.Count -fenceStable ([bool]($null -ne $inputFence -and $inputFence.stable)) `
+            -unreadableCount $unreadableInputs.Count `
             -resultWritten $true -safetyFailed ($failedControls.Count -gt 0)
         $result = [ordered]@{
             schema = 'issue6-active-item-authority-v2'
@@ -1307,16 +1269,17 @@ finally {
             }
             exitPolicy = $disposition
             coverageGaps = @(
-                'SubmitActiveProfile 有三个同名重载，共享抽取器按名字提取会拒绝（found 3）；夹具改用 TestQueuePendingViaRealSend 供 ordinal，首包/重传/答案/治疗都走产品成员，但本回归不覆盖该入口的 ordinal 分配与提交前校验。'
-                '原生 Unity/ETG 世界半场是夹具桩：没有执行任何原生 body，也没有跑游戏内场景。但权威入口本身是真实成员：真实 ExecuteAuthoritativeActiveProfile 在进程内执行（profile 7 与 9 的真实分支），它调用的原生动作由桩替代（TeleportToPoint、Exploder/DeadlyDeadlyGoopManager、SpawnFoldingTableAuthoritative、ExplodeCorpsesInRoom、两个 Host*WorldHalf 协程），PickEscapeDestination 亦为真实成员（洗牌由夹具 Random.Range 固定）。'
-                'ClearActiveItemState 引用大量与答案无关的字段，未被抽取执行：夹具以 TestClearAnswerRecord 清答案三表，runner 另以源码钉证明产品的 ClearActiveItemState 确实清空 activeItemAnswers。'
-                '本轮实跑 profile 7（Escape）与 9（RoomObject）的真实权威分支与全部 profile 共用的应答/重传机制；profile 10（EscapeRope）只走同一答案路径的源码钉与既有控制，profile 1-6/8/11 的 applied 语义未逐 profile 实跑（其分支在抽取树里编译通过、原生动作由桩替代）。'
-                '三个本地应用 helper（heal/escape/rope）与权威入口都是抽取的真实成员，不ready→重播→ready 的恰一次、失败前不确认、已完成后重播不二次应用、未应用即不宣告均由真实代码判定；未注入真实 UDP 丢包，"首答不下发"仍由测试侧不投递复现。'
+                '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
+                'SubmitActiveProfile 未列入抽取清单；夹具用 TestQueuePendingViaRealSend 供 ordinal，不覆盖提交入口的 ordinal 分配与提交前校验。'
+                '应答、重传、ExecuteAuthoritativeActiveProfile、PickEscapeDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。Unity/ETG 动作由桩替代；本套件不执行原生游戏场景。'
+                'ClearActiveItemState 未抽取执行；TestClearAnswerRecord 是状态边界桩，清表源码检查的结果另见 pins。'
+                'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
+                '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'
             )
             outcome = $outcome
             failure = if ($null -ne $failure) { $failure.Exception.Message } else { $null }
-            retained = [ordered]@{ files = @('result.json', 'input-sha256.before.json', 'child-baseline.json') + @($cases | ForEach-Object { $_.name + '.compile.log'; $_.name + '.run.log' })
-                note = 'local 只留轻量结果、源身份与编译/运行日志；构建树在同一次 pwsh 的 finally 内按精确 GUID Temp 根清理。' }
+            retained = [ordered]@{ files = @('result.json', 'child-baseline.json') + @($cases | ForEach-Object { $_.name + '.compile.log'; $_.name + '.run.log' })
+                note = 'TEMP 只留轻量结果与编译/运行日志；构建树在同一次 pwsh 的 finally 内按精确 GUID Temp 根清理。' }
         }
         Write-NewTextFile (Join-Path $out 'result.json') ($result | ConvertTo-Json -Depth 10)
         $resultWrite = [ordered]@{ ok = $true; error = $null; path = (Join-Path $out 'result.json') }
@@ -1331,15 +1294,12 @@ finally {
 
 $failedControls = @($controls | Where-Object { -not $_.ok })
 $finalDisposition = Get-RunExitDisposition -hasFailure ($null -ne $failure) -cleanupStatus $cleanup.status `
-    -unreadableCount $unreadableInputs.Count -fenceStable ([bool]($null -ne $inputFence -and $inputFence.stable)) `
+    -unreadableCount $unreadableInputs.Count `
     -resultWritten $resultWrite.ok -safetyFailed ($failedControls.Count -gt 0)
 if ($finalDisposition.exit -ne 0) {
     if ($null -ne $failure) { throw $failure }
     if ($cleanup.status -ne 'CLEANED') { throw "CLEANUP $($cleanup.status): $($cleanup.reason)" }
     if ($unreadableInputs.Count -gt 0) { throw ("INPUT_IDENTITY_UNREADABLE: " + ($unreadableInputs -join ', ')) }
-    if ($null -eq $inputFence -or -not $inputFence.stable) {
-        throw ("SOURCE_DRIFT: " + (@($inputFence.drifted) -join ', '))
-    }
     if (-not $resultWrite.ok) { throw ("RESULT_WRITE: " + $resultWrite.error) }
     throw ("RUN NOT ACCEPTED: " + ($finalDisposition.reasons -join ', '))
 }

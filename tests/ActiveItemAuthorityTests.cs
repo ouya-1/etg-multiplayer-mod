@@ -64,6 +64,14 @@ namespace UnityEngine
     {
         public string name = "effect";
         public Transform transform = new Transform();
+        private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
+        public T GetOrAddComponent<T>() where T : class, new()
+        {
+            object component;
+            if (!components.TryGetValue(typeof(T), out component))
+                components[typeof(T)] = component = new T();
+            return (T)component;
+        }
         public T GetComponent<T>() where T : class { return null; }
         public T GetComponentInChildren<T>(bool includeInactive) where T : class { return null; }
     }
@@ -106,6 +114,7 @@ public class HealPlayerItem : PlayerItem
 public class ExplosionData { public GameObject effect = new GameObject(); }
 public class TargetedAttackPlayerItem : PlayerItem
 {
+    public float maxDistance = 10f;
     public ExplosionData strikeExplosionData = new ExplosionData();
     public bool doesGoop = true;
     public GoopDefinition goopDefinition = new GoopDefinition();
@@ -180,6 +189,7 @@ public struct IntVector2
 public static class Mathf
 {
     public static int RoundToInt(float value) { return (int)Math.Round(value); }
+    public static float Min(float left, float right) { return Math.Min(left, right); }
 }
 public static class CellTypes { public const int FLOOR = 1; }
 public static class PrototypeDungeonRoom
@@ -247,8 +257,15 @@ public class SpawnObjectPlayerItem : PlayerItem
     public string enemyGuidToSpawn = "enemy-guid";
     public float tossForce = 1f;
 }
+// Native component storage boundary for the extracted ComposeRadialSlow member. This authority
+// suite does not drive radial composition; it keeps the real judgment in the extracted source.
+public sealed class EtgmRadialSlowSources
+{
+    internal readonly Dictionary<IEnumerator, float> sources = new Dictionary<IEnumerator, float>();
+}
 public class AIActor
 {
+    public GameObject gameObject = new GameObject();
     public HealthHaver healthHaver = new HealthHaver();
     public bool IsNormalEnemy = true;
     public Vector2 CenterPosition;
@@ -447,9 +464,8 @@ namespace EtgMultiplayer
         {
             yield break;
         }
-        // The profile table and the reach rule are boundaries here: this suite drives profile 7, whose
-        // reach is "not part of its meaning" (the product returns ActiveItemNoReachCheck for it), so the
-        // real `IsManagedActiveProfile`/`ActiveItemReach` tables are not the members under test.
+        // The profile table is a native-family boundary; the reach rule is now extracted too so the
+        // rejection tests traverse the product's own finite-distance check.
         private bool IsManagedActiveProfile(PlayerItem item, byte profile)
         {
             return (item is TeleporterPrototypeItem && profile == ActiveProfileEscape)
@@ -465,8 +481,6 @@ namespace EtgMultiplayer
         {
             throw new NotSupportedException("Cookie revival is outside this authority fixture.");
         }
-        private const float ActiveItemNoReachCheck = -1f;
-        private float ActiveItemReach(PlayerItem item, byte profile) { return ActiveItemNoReachCheck; }
         private string RopeRefusalReason(RoomHandler from) { return null; }
         // Profile 10's own destination rule: this suite resolves it to the one other room on the
         // fixture's floor, so the answer's point is the room's own base position and provably not the
@@ -587,14 +601,15 @@ namespace EtgMultiplayer
         // (The submit family itself cannot be extracted: the shared extractor refuses a member name
         // that declares three overloads, so the ordinal is supplied here and the seam is recorded in
         // the runner's result instead of being papered over.)
-        public uint TestQueuePendingViaRealSend(int itemId, uint ordinal, byte profile, float px, float py)
+        public uint TestQueuePendingViaRealSend(int itemId, uint ordinal, byte profile, float px, float py,
+            byte flags = 0)
         {
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = itemId;
             pending.ordinal = ordinal;
             pending.profile = profile;
             pending.point = new Vector2(px, py);
-            pending.flags = 0;
+            pending.flags = flags;
             pending.nextAttemptAt = 0f;
             pending.deadline = Time.unscaledTime + 100f;
             activeItemPending.Add(pending);
@@ -1441,6 +1456,264 @@ public static class ActiveItemAuthorityTest
             && host2.TestSlotRebinds == 1);
     }
 
+    // #745: ordinary rejections are terminal receipts, not applied effects or unknown outcomes.
+    // Drive real finite-range preflight, delivery, client bookkeeping and host settlement for every
+    // ordinal; a shared profile's rejected activation must have only its owner as a consumer.
+    private static void OrdinaryRejectionsReleaseCapacityForTheNextLegalUse()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin other = new EtgMultiplayer.EtgMultiplayerPlugin();
+        other.TestConfigureClient(3);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "74500001-1111-1111-1111-111111111111");
+        host.TestAddConsumerPeer(8, 3, "74500002-2222-2222-2222-222222222222");
+        host.TestCoopPosition(2, 10f, 10f);
+        int instantiationsBefore = UnityEngine.Object.instantiations;
+        bool allRejected = true, allReceipted = true, allSettled = true, allOwnerOnly = true;
+        for (uint ordinal = 1; ordinal <= 32; ordinal++)
+        {
+            Time.unscaledTime = ordinal;
+            client.TestQueuePendingViaRealSend(449, ordinal, 1, 100f, 10f, 3);
+            int firstAnswer = host.TestBroadcastAnswers;
+            int sent = host.TestHostRequest(client.TestLastRequestBytes);
+            byte[] answer = host.TestAnswerAt(firstAnswer);
+            allRejected &= sent == 1 && answer != null && answer[5] == 0 && answer[6] == 2
+                && answer[26] == 3 && BitConverter.ToUInt32(answer, 12) == ordinal;
+            if (answer != null) client.TestReceive(answer);
+            byte[] receipt = client.TestSentReceiptPacket((int)ordinal - 1);
+            allReceipted &= receipt != null && receipt[6] == 3 && receipt[25] == 2
+                && receipt[26] == 0x83 && BitConverter.ToUInt32(receipt, 12) == ordinal
+                && client.TestPendingCount == 0;
+            host.TestHostRequest(receipt);
+            allSettled &= host.TestConfirmed == ordinal && host.TestAcknowledgements == ordinal;
+            allOwnerOnly &= host.TestAnswerConsumers((int)ordinal - 1) == 1;
+        }
+        Check("i745-thirty-two-range-rejections-keep-their-reason-and-flags", allRejected);
+        Check("i745-every-rejection-sends-an-explicit-kind-three-receipt", allReceipted);
+        Check("i745-all-thirty-two-rejections-settle-on-the-host", allSettled
+            && host.TestAnswerCacheSize == 32 && host.TestAckRejected == 0);
+        Check("i745-shared-profile-rejections-only-wait-for-the-owner", allOwnerOnly
+            && host.TestBroadcastAnswers == 32);
+        Check("i745-rejections-never-apply-or-become-unknown", host.TestExecutedCount == 0
+            && host.TestUnknown == 0 && client.TestIndeterminateAnswers == 0
+            && client.TestPresentationPlayed == 0 && UnityEngine.Object.instantiations == instantiationsBefore);
+
+        Time.unscaledTime = 40f;
+        client.TestQueuePendingViaRealSend(449, 33, 1, 12f, 10f);
+        int beforeLegal = host.TestBroadcastAnswers;
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] legal = host.TestAnswerAt(beforeLegal);
+        Check("i745-the-thirty-third-legal-use-executes-after-rejection-receipts",
+            legal != null && legal[5] == 1 && BitConverter.ToUInt32(legal, 12) == 33
+            && host.TestExecutedCount == 1 && host.TestAnswerEvicted == 1
+            && host.TestAnswerCacheSize == 32 && host.TestDeferred == 0);
+        if (legal != null) { client.TestReceive(legal); other.TestReceive(legal); }
+        host.TestHostRequest(client.TestSentReceiptPacket(32));
+        Check("i745-legal-shared-results-still-wait-for-the-other-consumer", host.TestConfirmed == 32);
+        host.TestHostRequestFrom(8, other.TestSentReceiptPacket(0));
+        Check("i745-the-legal-shared-result-retains-its-existing-contract",
+            host.TestConfirmed == 33 && client.TestPendingCount == 0
+            && client.TestPresentationPlayed == 1 && other.TestPresentationPlayed == 1);
+    }
+
+    private static void ReclaimedRejectionsRemainTerminalWhenTheOwnerMovesIntoRange()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "74500005-5555-5555-5555-555555555555");
+        host.TestCoopPosition(2, 10f, 10f);
+        Time.unscaledTime = 0f;
+        client.TestQueuePendingViaRealSend(449, 1, 1, 12f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] first = host.TestAnswerAt(0);
+        if (first != null) client.TestReceive(first);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        Check("i745-reclaim-scenario-starts-with-only-ordinal-one-executed",
+            first != null && first[5] == 1 && host.TestExecutedCount == 1 && host.TestConfirmed == 1);
+
+        byte[] delayedRequest = null;
+        bool everyRejectionSettled = true;
+        for (uint ordinal = 2; ordinal <= 34; ordinal++)
+        {
+            Time.unscaledTime = ordinal;
+            client.TestQueuePendingViaRealSend(449, ordinal, 1, 100f, 10f, 3);
+            if (ordinal == 2) delayedRequest = client.TestLastRequestBytes;
+            int answerIndex = host.TestBroadcastAnswers;
+            host.TestHostRequest(client.TestLastRequestBytes);
+            byte[] rejected = host.TestAnswerAt(answerIndex);
+            if (rejected != null) client.TestReceive(rejected);
+            byte[] receipt = client.TestSentReceiptPacket((int)ordinal - 1);
+            host.TestHostRequest(receipt);
+            everyRejectionSettled &= rejected != null && rejected[5] == 0 && rejected[6] == 2
+                && BitConverter.ToUInt32(rejected, 12) == ordinal
+                && receipt != null && receipt[6] == 3 && host.TestConfirmed == ordinal;
+        }
+        Check("i745-only-rejections-follow-success-and-reclaim-the-old-rejection",
+            everyRejectionSettled && host.TestExecutedCount == 1 && host.TestAnswerEvicted == 2
+            && host.TestAnswerCacheSize == 32 && host.TestDeferred == 0 && host.TestAckRejected == 0);
+
+        // No newer success may advance the watermark for this assertion. Move the owner instead:
+        // the old request's identical point is now legal, but its terminal rejection must survive eviction.
+        host.TestCoopPosition(2, 100f, 10f);
+        Time.unscaledTime = 40f;
+        int answersBefore = host.TestBroadcastAnswers;
+        int explosionsBefore = UnityEngine.Exploder.explosions;
+        int sent = host.TestHostRequest(delayedRequest);
+        Check("i745-an-evicted-rejection-is-not-executed-when-its-old-request-arrives-in-range",
+            delayedRequest != null && sent == 0 && host.TestBroadcastAnswers == answersBefore
+            && host.TestUnprovenReplay == 1 && host.TestExecutedCount == 1
+            && UnityEngine.Exploder.explosions == explosionsBefore && host.TestConfirmed == 34);
+    }
+
+    private static void LostAndLateRejectionReceiptsConvergeWithoutEffects()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "74500003-3333-3333-3333-333333333333");
+        host.TestCoopPosition(2, 10f, 10f);
+        client.TestQueuePendingViaRealSend(999, 1, 1, 12f, 10f, 3);
+        byte[] request = client.TestLastRequestBytes;
+        host.TestHostRequest(request);
+        byte[] rejection = host.TestAnswerAt(0);
+        if (rejection != null) client.TestReceive(rejection);
+        byte[] receipt = client.TestSentReceiptPacket(0);
+        Check("i745-profile-rejection-is-terminal-but-not-unknown", rejection != null
+            && rejection[5] == 0 && rejection[6] == 5 && client.TestPendingCount == 0
+            && receipt != null && receipt[6] == 3 && host.TestConfirmed == 0);
+        // Lose the receipt, not the answer. The authority's real tick must replay the rejection.
+        Time.unscaledTime = 20f;
+        host.TestHostTick();
+        byte[] replay = host.TestAnswerAt(1);
+        if (replay != null) client.TestReceive(replay);
+        byte[] repeated = client.TestSentReceiptPacket(1);
+        Check("i745-a-lost-rejection-receipt-is-repeated-from-the-client-ring",
+            SameBytes(rejection, replay) && SameBytes(receipt, repeated)
+            && client.TestReacks == 1 && client.TestSentReceipts == 2);
+        host.TestHostRequest(repeated);
+        host.TestHostRequest(repeated);
+        int answersBeforeSettledTick = host.TestBroadcastAnswers;
+        Time.unscaledTime = 22f;
+        host.TestHostTick();
+        Check("i745-replayed-rejection-settles-once-and-stops-host-resends", host.TestConfirmed == 1
+            && host.TestAcknowledgements == 1 && host.TestBroadcastAnswers == answersBeforeSettledTick
+            && host.TestExecutedCount == 0 && host.TestUnknown == 0 && client.TestPresentationPlayed == 0);
+
+        // This receiving process has no pending or cached ACK for the late first answer. The request
+        // was generated normally by the sender; only the delivery is delayed to the empty client.
+        EtgMultiplayer.EtgMultiplayerPlugin late = new EtgMultiplayer.EtgMultiplayerPlugin();
+        late.TestConfigureClient(2);
+        client.TestQueuePendingViaRealSend(999, 2, 6, 12f, 10f, 3);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] lateAnswer = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (lateAnswer != null) late.TestReceive(lateAnswer);
+        byte[] lateReceipt = late.TestSentReceiptPacket(0);
+        Check("i745-a-late-rejection-preserves-nonzero-request-flags", lateReceipt != null
+            && lateReceipt[6] == 3 && lateReceipt[26] == 0x83 && late.TestPendingCount == 0);
+        host.TestHostRequest(lateReceipt);
+        Check("i745-a-late-rejection-settles-without-pending-or-shared-effects",
+            host.TestConfirmed == 2 && host.TestAckRejected == 0
+            && late.TestHealApplied == 0 && late.TestIndeterminateAnswers == 0);
+        if (lateAnswer != null) late.TestReceive(lateAnswer);
+        Check("i745-a-late-rejection-can-also-repeat-its-receipt",
+            late.TestReacks == 1 && SameBytes(lateReceipt, late.TestSentReceiptPacket(1)));
+    }
+
+    private static void BusyRejectionsAndDeferredAnswersKeepDistinctReceiptSemantics()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "74500004-4444-4444-4444-444444444444");
+        host.TestCoopPosition(2, 10f, 10f);
+        Time.unscaledTime = 0f;
+        client.TestQueuePendingViaRealSend(447, 1, 6, 10f, 10f);
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] executed = host.TestAnswerAt(0);
+        client.TestQueuePendingViaRealSend(447, 2, 6, 10f, 10f, 1);
+        byte[] busyRequest = client.TestLastRequestBytes;
+        host.TestHostRequest(busyRequest);
+        byte[] busy = host.TestAnswerAt(1);
+        if (busy != null) client.TestReceive(busy);
+        byte[] receipt = client.TestSentReceiptPacket(0);
+        Check("i745-busy-is-a-definite-rejection-with-kind-three", busy != null
+            && busy[5] == 0 && busy[6] == 4 && receipt != null && receipt[6] == 3
+            && receipt[26] == 0x81 && client.TestHealApplied == 0);
+        if (receipt != null)
+        {
+            byte[] wrongKind = (byte[])receipt.Clone();
+            wrongKind[6] = 1;
+            host.TestHostRequest(wrongKind);
+            wrongKind[6] = 2;
+            host.TestHostRequest(wrongKind);
+        }
+        Check("i745-rejections-cannot-be-confirmed-as-executed-or-unknown",
+            host.TestAckRejected == 2 && host.TestConfirmed == 0);
+        host.TestHostRequest(receipt);
+        Check("i745-busy-rejection-settles-without-reexecuting", host.TestConfirmed == 1
+            && host.TestExecutedCount == 1 && host.TestUnknown == 0);
+
+        // A conflicting replay produces a real Deferred answer for the cached rejection's ordinal.
+        // Even with a kind-3 receipt in the ring, no receipt may be repeated for Deferred.
+        byte[] conflict = (byte[])busyRequest.Clone();
+        BitConverter.GetBytes(11f).CopyTo(conflict, 16);
+        host.TestHostRequest(conflict);
+        byte[] deferred = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        long receiptsBefore = client.TestSentReceipts;
+        long reacksBefore = client.TestReacks;
+        if (deferred != null) client.TestReceive(deferred);
+        Check("i745-deferred-never-replays-a-cached-rejection-receipt", deferred != null
+            && deferred[5] == 0 && deferred[6] == 6
+            && client.TestSentReceipts == receiptsBefore && client.TestReacks == reacksBefore);
+        EtgMultiplayer.EtgMultiplayerPlugin waiting = new EtgMultiplayer.EtgMultiplayerPlugin();
+        waiting.TestConfigureClient(2);
+        waiting.TestQueuePendingViaRealSend(447, 2, 6, 11f, 10f, 1);
+        if (deferred != null) waiting.TestReceive(deferred);
+        waiting.TestTickRequests(0.2f, 20f);
+        Check("i745-deferred-remains-pending-and-retries-without-any-receipt",
+            waiting.TestPendingCount == 1 && waiting.TestDeferredAnswers == 1
+            && waiting.TestSentRequests == 2 && waiting.TestSentReceipts == 0);
+
+        // The two previous terminal kinds keep their own meanings. Kind 3 cannot close success or
+        // unknown, and a cached unknown receipt must not be re-sent for a later Deferred packet.
+        if (executed != null) client.TestReceive(executed);
+        byte[] successReceipt = client.TestSentReceiptPacket(1);
+        if (successReceipt != null)
+        {
+            byte[] wrongKind = (byte[])successReceipt.Clone();
+            wrongKind[6] = 3;
+            host.TestHostRequest(wrongKind);
+        }
+        Check("i745-kind-three-does-not-close-an-executed-result", host.TestAckRejected == 3
+            && host.TestConfirmed == 1 && successReceipt != null && successReceipt[6] == 1);
+        host.TestHostRequest(successReceipt);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        client.TestQueuePendingViaRealSend(450, 3, 7, 12f, 10f);
+        host.TestFailNextExecution();
+        host.TestHostRequest(client.TestLastRequestBytes);
+        byte[] unknown = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (unknown != null) client.TestReceive(unknown);
+        byte[] unknownReceipt = client.TestSentReceiptPacket(2);
+        if (unknownReceipt != null)
+        {
+            byte[] wrongKind = (byte[])unknownReceipt.Clone();
+            wrongKind[6] = 3;
+            host.TestHostRequest(wrongKind);
+        }
+        Check("i745-kind-three-does-not-close-an-unknown-result", unknownReceipt != null
+            && unknownReceipt[6] == 2 && host.TestAckRejected == 4 && host.TestConfirmed == 2);
+        host.TestHostRequest(unknownReceipt);
+        receiptsBefore = client.TestSentReceipts;
+        reacksBefore = client.TestReacks;
+        if (unknown != null)
+        {
+            byte[] delayedDeferral = (byte[])unknown.Clone();
+            delayedDeferral[6] = 6;
+            client.TestReceive(delayedDeferral);
+        }
+        Check("i745-deferred-never-replays-a-cached-unknown-receipt", host.TestConfirmed == 3
+            && client.TestSentReceipts == receiptsBefore && client.TestReacks == reacksBefore);
+    }
+
     // ---- C11: confirmation, shared consumers and terminal unknowns ---------------------------
     // P1.1: the first receipt is lost.  The authority keeps the record (its initiator never confirmed),
     // the pressure path re-sends it, and the initiator confirms again from its own recorded bytes -
@@ -1711,7 +1984,7 @@ public static class ActiveItemAuthorityTest
         if (answer != null) client.TestReceive(answer);
         byte[] receipt = client.TestSentReceiptPacket(0);
         byte[] undefinedKind = (byte[])receipt.Clone();
-        undefinedKind[6] = 3;
+        undefinedKind[6] = 4;
         long rejectedBefore = host.TestAckRejected;
         host.TestHostRequest(undefinedKind);
         Check("c12-an-undefined-receipt-kind-is-rejected",
@@ -2089,6 +2362,10 @@ public static class ActiveItemAuthorityTest
             UnrecordedAndFailedOutcomesAreNeverAnnouncedAsExecuted();
             TheAnswerRecordIsBoundedAndBoundToTheConnection();
             ResultsAreAdmittedConfirmedAndNeverLost();
+            OrdinaryRejectionsReleaseCapacityForTheNextLegalUse();
+            ReclaimedRejectionsRemainTerminalWhenTheOwnerMovesIntoRange();
+            LostAndLateRejectionReceiptsConvergeWithoutEffects();
+            BusyRejectionsAndDeferredAnswersKeepDistinctReceiptSemantics();
             ALostReceiptIsConfirmedAgainWithoutApplyingTwice();
             ASharedConsumerRefusalIsRecoveredExactlyOnce();
             ATerminalUnknownIsConfirmedAndMismatchedReceiptsAreRejected();

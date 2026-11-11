@@ -635,7 +635,8 @@ namespace EtgMultiplayer
         // 246: #565 新增0xDC/48B原玩家扬尘、翻滚与落地结果事件。
         // 247: #440 0x54结算表头84→88，追加主机首次冻结的本局用时。
         // 248: #548 0x60记录+51由保留零改为满血复活类型0/1。
-        public const byte Revision = 248;
+        // 250: #745 0x5D确认kind3表示普通拒绝，0x5E[26]回带拒绝请求flags。
+        public const byte Revision = 250;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
