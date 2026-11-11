@@ -77,7 +77,8 @@ namespace EtgMultiplayer
         // 0.242.0 = **未部署**：#442 普通Bello开枪事实与商店反应使用0xDF。
         // 0.243.0 = **未部署**：#450 major伤害请求保留原生方向与三标志。
         // 0.244.0 = **未部署**：#436 结算表携带主机冻结首领总数。
-        public const string PluginVersion = "0.244.0";
+        // 0.245.0 = **未部署**：#560 普通弹墙火把熄灭/重燃使用0x7D/kind14。
+        public const string PluginVersion = "0.245.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -7402,7 +7403,8 @@ namespace EtgMultiplayer
                 case MsgTableFlip:
                     return data.Length == 32 && data[7] == ProtocolRevision;
                 case MsgEnvironmentState:
-                    return data.Length == 40 && data[7] == ProtocolRevision;
+                    return data.Length == 40 && data[7] == ProtocolRevision
+                        && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision));
                 case MsgGenAuthority:
                     return IsCompleteGenAuthorityPacket(data);
                 case MsgLeaveSession:

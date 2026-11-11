@@ -631,7 +631,8 @@ namespace EtgMultiplayer
         // 242: #442 新增0xDF普通Bello开枪事实/警告/商店反应，保已有通道。
         // 243: #450 既有40B/0x7D的major请求携带原生伤害方向与enemy/explosion/force标志。
         // 244: #436 0x54结算表头76→84，携带主机冻结的64位首领身体计数。
-        public const byte Revision = 244;
+        // 245: #560 既有40B/0x7D的kind14承载普通弹Torch命中与熄灭/重燃状态。
+        public const byte Revision = 245;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
