@@ -695,6 +695,9 @@ namespace EtgMultiplayer
 
         private void InstallActiveItemHooks(Harmony harmony)
         {
+            foreach (string name in new string[] { "DelayedRoomReset", "HandleResetAndRespawn_CR" })
+                harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), name)),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EscapeWorldTranspiler"));
             // Every hook below is the single world-affecting call of its family.  A method the game
             // does not have is not silently ignored: the missing hook is logged, because without it a
             // client's use would run locally instead of being submitted to the host.
@@ -2646,25 +2649,34 @@ namespace EtgMultiplayer
             return room.area.PrototypeRoomName != null ? room.area.PrototypeRoomName : "unnamed";
         }
 
-        // The item's own world half, on the authority: the escape clears the live projectiles of the
-        // world (the native `DelayedRoomReset` kills every projectile) and resets the room it left when
-        // the native condition holds.  It runs after the initiator's replicated body has really
-        // arrived, which is what the native coroutine waits for too.
         private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
         {
             float deadline = Time.unscaledTime + 6f;
+            bool arrived = false;
             while (Time.unscaledTime < deadline)
             {
                 Vector2 at;
                 if (TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2());
-                    if (now == to) break;
+                    if (now == to) { arrived = true; break; }
                 }
                 yield return null;
             }
+            if (!arrived) yield break;
+            bool reset = from != null
+                && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
+            if (reset)
+            {
+                try { EscapeWorldReset(from, PlayerController.EscapeSealedRoomStyle.TELEPORTER); }
+                catch (Exception error)
+                {
+                    LogBoth("Escape room reset for " + RoomName(from) + " failed: " + error.Message);
+                }
+            }
             int cleared = 0;
-            ReadOnlyCollection<Projectile> live = StaticReferenceManager.AllProjectiles;
+            ReadOnlyCollection<Projectile> live = EscapeWorldProjectiles(from,
+                PlayerController.EscapeSealedRoomStyle.TELEPORTER);
             for (int i = live.Count - 1; i >= 0; i--)
             {
                 Projectile projectile = live[i];
@@ -2672,20 +2684,10 @@ namespace EtgMultiplayer
                 try { projectile.DieInAir(); cleared++; }
                 catch (Exception) { }
             }
-            bool reset = from != null
-                && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
-            if (reset)
-            {
-                try { from.ResetPredefinedRoomLikeDarkSouls(); }
-                catch (Exception error)
-                {
-                    LogBoth("Escape room reset for " + RoomName(from) + " failed: " + error.Message);
-                }
-            }
             activeItemEscapeWorldHalves++;
             activeItemEscapeProjectilesCleared += cleared;
             LogBoth("Authoritative escape world half for slot " + slot + " ordinal " + ordinal + ": cleared "
-                + cleared + " projectile(s), reset=" + reset + " left=" + RoomName(from)
+                + cleared + " projectile(s), eligible=" + reset + " left=" + RoomName(from)
                 + " arrived=" + RoomName(to));
         }
 
@@ -2812,16 +2814,10 @@ namespace EtgMultiplayer
             return data.Entrance;
         }
 
-        // The item's own world half, on the authority: the escape-spin path
-        // (`HandleResetAndRespawn_CR`) ends by resetting the room the escape left, under its own
-        // condition - the room has room-clear enemies or never had any, and it is not the entrance.
-        // Nothing else in the world is touched here: the projectile sweep belongs to the *teleporter*'s
-        // `DelayedRoomReset`, not to this item.  The native call carries the game's own guard about the
-        // local player standing in that room, which is why this runs after the initiator's replicated
-        // body has really arrived - the order the native coroutine uses too.
         private IEnumerator HostRopeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
         {
             float deadline = Time.unscaledTime + 6f;
+            bool arrived = false;
             while (Time.unscaledTime < deadline)
             {
                 Vector2 at;
@@ -2829,20 +2825,26 @@ namespace EtgMultiplayer
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data
                         .GetAbsoluteRoomFromPosition(at.ToIntVector2());
-                    if (now == to) break;
+                    if (now == to) { arrived = true; break; }
                 }
                 yield return null;
             }
+            if (!arrived) yield break;
             bool eligible = from != null
+                && from != GameManager.Instance.Dungeon.data.Entrance
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
             if (eligible)
             {
-                try { from.ResetPredefinedRoomLikeDarkSouls(); }
+                try { EscapeWorldReset(from, PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN); }
                 catch (Exception error)
                 {
                     LogBoth("Escape-rope room reset for " + RoomName(from) + " failed: " + error.Message);
                 }
             }
+            ReadOnlyCollection<Projectile> live = EscapeWorldProjectiles(from,
+                PlayerController.EscapeSealedRoomStyle.ESCAPE_SPIN);
+            for (int index = live.Count - 1; index >= 0; index--)
+                if (live[index] != null) live[index].DieInAir();
             activeItemRopeWorldHalves++;
             LogBoth("Authoritative escape-rope world half for slot " + slot + " ordinal " + ordinal
                 + ": eligible=" + eligible + " left=" + RoomName(from) + " arrived=" + RoomName(to));
