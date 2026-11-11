@@ -396,7 +396,7 @@ public sealed partial class RealPlayProbe
                 uint duplicateTxn = Field<uint>("environmentRequestCounter") + 1;
                 SetField("environmentRequestCounter", duplicateTxn);
                 byte[] delayed = (byte[])Call("BuildEnvironmentRequestPacket", round2EnvironmentId, kind, 1f,
-                    Member<Vector2>(state, "position"), duplicateTxn);
+                    Member<Vector2>(state, "position"), duplicateTxn, Vector2.zero, false, false, false);
                 Call("RegisterEnvironmentRequest", delayed, round2EnvironmentId, duplicateTxn, Time.unscaledTime);
                 Field<IList>("pendingEnvironmentSends").Add(delayed);
                 Call("SendWorldPacket", delayed, Field<PeerHandle>("manualPeer"));
