@@ -45,6 +45,7 @@ OPCODE_REACHABILITY_POLICY_FAIL and makes the gate red; the same mutation self-t
 #>
 param(
     [string]$SourceDirectory = '',
+    [string]$ParserDirectory = '',
     [switch]$Detailed,
     [switch]$SelfTest
 )
@@ -823,7 +824,7 @@ if (-not (Test-Path -LiteralPath $srcRoot -PathType Container)) { throw "source 
 
 $Script:LineFeedPattern = [System.Text.RegularExpressions.Regex]::new("`n")
 $Script:BracePattern = [System.Text.RegularExpressions.Regex]::new('[{}]')
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Add-Type -Path (Join-Path $parser "$name.dll")
 }

@@ -285,6 +285,7 @@ namespace EtgMultiplayer
         private PlayerController coopProtectedPlayer;
         private bool localCloneWaiting, localHeroEligible;
         private IEnumerator heroSacrificeRoutine;
+        private PlayerController chestRevivingPlayer, bossRevivingPlayer;
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
         private IEnumerator cookieRevival;

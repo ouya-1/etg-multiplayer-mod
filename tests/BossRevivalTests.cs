@@ -369,7 +369,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
-        private bool localCloneWaiting;
+        private bool localCloneWaiting, localGunSoulWaiting;
+        private object gunSoulReset;
         private bool coopChestMode;
         private PlayerVitals localVitals = new PlayerVitals();
         private float vitalsSendTimer;

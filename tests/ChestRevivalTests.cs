@@ -481,7 +481,8 @@ namespace EtgMultiplayer
         private float statsTimer;
         private uint vitalsRevision;
         private float vitalsBroadcastTimer;
-        private bool localCloneWaiting;
+        private bool localCloneWaiting, localGunSoulWaiting;
+        private object gunSoulReset;
         private bool localHeroEligible;
         private int heroSacrificeSlot = -1;
         private PlayerController heroSacrificePlayer;
