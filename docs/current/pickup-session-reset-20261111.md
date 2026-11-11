@@ -20,3 +20,11 @@
 夹具把延迟元素简化为PickupOutcome，外围Clear方法用桩；只验证清理作用与同局保留，不证明Drain、新局加载或原生领取。
 
 现有wf-checker定义要求哈希身份回执，与最新项目禁哈希规则冲突，独立执行角色仍 **BLOCKED**。不能把主会话跑测改称独立通过；PR交付保留此限制。不做实机、不部署、不发行，未用WINDOW。
+
+## 最新主线组合复核
+
+基线`d960feb3`、候选`0f31a4ff`，保最新Rainbow及其它三票增量，只增加延迟队列Clear一行。独立未编辑执行者`execute-548`运行主控固定脚本一次：指定PowerShell7 `-NoProfile -NonInteractive -File <candidate>/tests/test_pickup_session_reset.ps1 -SourceDirectory <source> -OutputDirectory <TEMP>/etgm-network-pickup-reset-<mode>-r1`，每条120000ms。current source为candidate/src；before仅从不可变基线导出两必需源码的`%TEMP%/etgm-network-pickup-baseline-r1`。checker核base diff及全文no-index差异恰为对应最小产品改动；no-index exit1是发现差异，不是测试失败。
+
+本轮current compile0/run0 **8/0**；before compile0/run1 **8/3**，正常终点、无少跑，失败为旧延迟可被Drain、新队列含旧奖励、重复重置队列非空。仍是两个真实清理方法与外围桩，不证明原生Drain/领取。完整442源compile0/73警告证据见[#750组合](issue750-steam-connection-phase-20261111.md#最新主线四票组合)。
+
+原始结果：`%TEMP%/etgm-network-pickup-reset-{current,before}-r1/{result.json,run.log}`；固定命令/外层日志/清理为`%TEMP%/etgm-triage-20261110/integrated-network-pickups-pickups-r1/{checks.json,reset-current.log,reset-before.log,cleanup.json}`。独立Opus11次调查/2源已确认单行修复、同局不清及四组内部终点；baseline全文来源采用主控转述的独立执行checker结论，verifier未亲读导出/no-index回执，该项不标其独立confirmed。cleanup只读回执未盘点；必要baseline两输入验收后退役，新跑须从Git重建。旧checker BLOCKED保留，本轮独立执行另记，不改旧来源。原3/3本轮+0，未实机/部署/发行、未用WINDOW。

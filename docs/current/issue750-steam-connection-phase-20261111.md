@@ -36,3 +36,13 @@ PowerShell 7 固定入口：`C:\Users\17559\.cache\codex-runtimes\codex-primary-
 ## 边界
 
 没有实机、Steam 双账号、异地四人、部署或发行。没有 WINDOW 判定；本次全是确定性离线断言。已有真实 Steam 证据不受影响，本轮不把离线结果等同于原生联机验收。
+
+## 最新主线四票组合
+
+基线`d960feb3`，候选`0f31a4ff`，同时包含#750/#757/#758/#763，协议仍249。独立执行者`execute-715`运行主控固定脚本一次，未编辑产品或runner：完整**442源/63 PNG/18引用、compile0、0错误73警告**；相位候选10/0，内存修前负控compile0/run1、0通过/2失败，目标P01首连/P02重连。本轮未重跑旧membership 364。
+
+实际命令用指定PowerShell7 `-NoProfile -NonInteractive`：`tools/build_review_candidate.ps1 -RetainCandidate -OutputDirectory <TEMP>/etgm-network-pickups-build-r1 -CompileTimeoutSeconds 150`（外层180000ms）；`tests/test_steam_connection_phase.ps1 -SourceDirectory <candidate>/src -OutputDirectory <candidate>/build/steam-connection-phase-integration-r1`（120000ms）。candidate为`G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-integ-1110`。
+
+轻量原始证据：`%TEMP%/etgm-triage-20261110/integrated-network-pickups-network-r1/{checks.json,product.log,connection-phase.log}`、全编译`%TEMP%/etgm-network-pickups-build-r1/result.json`、candidate下上述build目录的`compile.log/test.log/result.json`。两network runner补ACL owner及可执行路径/命令行消费者检查，排自身PID；只清本次生成CS/EXE、保日志/结果。full scratch已清，当前DLL保留。
+
+当前独立静态复核已限定确认两network hunk共存、可见控制流、runner负控门及清理路径/full回执；读取内部日志前遇额度402，旧scope **BLOCKED/partial保留**。后续独立Opus仅读五份既有日志/结果，确认phase与heartbeat真实退出码、summary及FAIL分布，无新增执行；compile退出码据result，未读原compile.log，清理仅据回执未盘点。该窄补证不重审产品/桥接。未实机、部署、发行或WINDOW；原3/3、本轮+0，合入即关票。

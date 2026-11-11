@@ -36,3 +36,11 @@
 - `hbNoCount` 不再计入旧24字节的中继心跳，这是尾处理短路的诊断变化；不能称所有诊断完全不变。
 - 测试 SendTo 边界本身复制数据，所以“不同引用”断言不单独证明产品 relay 克隆；核心计数/RTT/回包隔离由独立状态断言与负控证实。
 - 本轮修复与原始发现曾分别核验；交付复核未重新穷尽全部接收 dispatcher、slot认证或网络运输路径。
+
+## 最新主线四票组合
+
+基线`d960feb3`，组合`0f31a4ff`包含#750/#757/#758/#763，保协议249及既有主线。独立未编辑执行者`execute-715`运行指定PowerShell7 `-NoProfile -NonInteractive -File <candidate>/tests/test_heartbeat_relay.ps1 -SourceDirectory <candidate> -OutputDirectory <candidate>/build/heartbeat-relay-integration-r1`，timeout120000ms，一次exit0。candidate绝对路径见[#750组合记录](issue750-steam-connection-phase-20261111.md#最新主线四票组合)，该记录亦保本轮完整442源编译证据。
+
+本轮product compile0/run0 **192/0**，before compile0/run1 **192/23**，均正常summary、无少跑。23均relay：count6、baseline3、ping4、no-prompt4、keepalive4、table2。此为实际日志分布；runner硬门只锁count6/ping4/no-prompt4、无非relay FAIL及单一summary，不声称硬门完整锁23项。
+
+证据：`%TEMP%/etgm-triage-20261110/integrated-network-pickups-network-r1/{checks.json,heartbeat.log}`及上述candidate/build目录的product/before-fix compile/log/result。生成CS/EXE已由owner/reparse/双字段consumer核验后精确清理，保轻量日志。旧checker零执行BLOCKED不改写。独立产品/runner/full限定确认后额度402停止，旧partial保留；后续独立Opus五份证据窄补核已确认上述退出码、summary与23项实际分布，未执行测试、不重审产品。compile按result、cleanup未盘点，来源与限制不扩大。无真实网络/Steam/Unity/实机或WINDOW；原3/3本轮+0。
