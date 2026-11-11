@@ -232,7 +232,9 @@ namespace EtgMultiplayer
         private const byte EnvironmentAlive=0,EnvironmentBroken=1,EnvironmentSpawned=2,EnvironmentOpened=3,
             EnvironmentDamaged=4,EnvironmentTriggered=5;
         private bool IsClient,sessionStarted=true,replayingEnvironment;
-        private sealed class EnvironmentState { public int id;public byte kind;public uint revision;public Vector2 position;public float hitPoints;public bool destroyed;public byte lastStatus;public float lastPublished;public bool terminalTrigger; }
+        private sealed class EnvironmentState { public int id;public byte kind;public uint revision;public Vector2 position;public float hitPoints;public bool destroyed;public byte lastStatus;public float lastPublished;public bool terminalTrigger;public byte chestCarrySlot;public uint chestCarryToken;public bool chestCarryApplied; }
+        private const byte EnvironmentChestCarried=7;
+        private const int MaxPeers=3;
         private readonly Dictionary<int,EnvironmentState> environmentStates=new Dictionary<int,EnvironmentState>();
         private readonly List<byte[]> broadcasts=new List<byte[]>();
         public IList<byte[]> Broadcasts { get { return broadcasts; } }
@@ -330,13 +332,15 @@ namespace EtgMultiplayer
         private void ClearFireplaces(){}
         private void ClearKickables(){}
         private void ClearCrestDoorStates(){}
+        private void ClearChestCarrySources(){}
         private void PerfDeferredWork(double ms,string channel){}
         private double ProfileSeconds(long ticks){ return ticks*0.0001; }
         private void EnvironmentLogThrottled(string channel,string message){}
         private void ClearPendingEnvironmentRequestsForObject(int id){}
         private void TryReplayDragunBridge(EnvironmentState state){}
         private bool TrySpawnFoldingTable(Vector2 position){ return false; }
-        private bool TryReplayChestOpen(Vector2 position){ return false; }
+        private bool TryReplayChestOpen(int id,Vector2 position){ return false; }
+        private bool TryReplayChestCarrySource(int id,Vector2 position){ throw new NotSupportedException("Chest source replay is outside the column fixture"); }
         private bool TryReplayMajorHitPoints(int id,Vector2 position,float hitPoints){ return false; }
         private BasicTrapController FindTrap(int id,Vector2 position){ return null; }
         private HangingObjectController FindHanging(int id,Vector2 position){ return null; }
