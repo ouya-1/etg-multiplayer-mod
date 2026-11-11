@@ -76,7 +76,8 @@ namespace EtgMultiplayer
         //   MsgActiveItemUsed (0x5E, host -> everyone): [5] result, [6] reason, [7] revision,
         //     [8..11] itemId, [12..15] ordinal, [16..19] float x, [20..23] float y,
         //     [24] profile, [25] initiator slot (from protocol 34; a receiver keys its
-        //     once-per-activation application by owner+ordinal), [26..27] reserved
+        //     once-per-activation application by owner+ordinal), [26] request flags for a definite
+        //     rejection (so a late answer can be receipted), [27] reserved
         //   MsgDamageCredit (0x5F, host -> everyone, protocol 40; its layout carries a ledger from
         //     protocol 41): [5] ledger generation, [6] reserved, [7] revision, [8..11] uint update
         //     sequence, [12..15] float *cumulative* credited total of that generation, [16..19] int
@@ -154,6 +155,8 @@ namespace EtgMultiplayer
         // bit sees an ordinal at or below its watermark and only re-sends the recorded answer - never a
         // second execution.
         private const byte ActiveItemRequestFlagsReceipt = 0x80;
+        // A definite rejection has no effect to apply and is not an unknown outcome.
+        private const byte ActiveItemReceiptRejected = 3;
         // The wait between slow re-sends of one unconfirmed answer while the record is under pressure:
         // a recovery state machine, not a fast retry.
         private const float ActiveItemAnswerResendInterval = 1f;
@@ -618,6 +621,9 @@ namespace EtgMultiplayer
             answer.packet = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, answerPoint,
                 unknown ? ActiveItemResultRejected : result,
                 unknown ? ActiveItemReasonIndeterminate : reason);
+            // A late rejection has no pending request left to echo; carry its flags for the receipt.
+            if (!unknown && result == ActiveItemResultRejected)
+                answer.packet[ActiveItemRequestFlagsOffset] = flags;
             // Every authenticated process that has to apply the shared half of this result.  A profile
             // that reaches other processes has a local half on *every* process: the heal applies to each
             // body (6), and the strike's explosion presentation is built locally by every receiver (1).
@@ -628,13 +634,23 @@ namespace EtgMultiplayer
             {
                 Peer peer = pair.Value;
                 if (peer == null || peer.assignedSlot <= 0) continue;
-                if (peer.assignedSlot != slot && !ActiveProfileHasSharedHalf(profile)) continue;
+                if (peer.assignedSlot != slot
+                    && (result != ActiveItemResultExecuted || !ActiveProfileHasSharedHalf(profile))) continue;
                 answer.consumers.Add(peer.assignedSlot);
                 answer.consumerIncarnations[peer.assignedSlot] = peer.incarnationId;
             }
             // The initiator is always a consumer, even if the peer map has no live entry for it right now.
             answer.consumers.Add(slot);
             table[ordinal] = answer;
+            // A definite rejection is terminal even after its confirmed answer is reclaimed.
+            // Keep delayed requests below the same watermark that prevents a second execution.
+            if (!unknown && result == ActiveItemResultRejected
+                && reason >= ActiveItemReasonUnknownItem && reason <= ActiveItemReasonProfile)
+            {
+                uint watermark;
+                if (!activeItemWatermarks.TryGetValue(slot, out watermark) || ordinal > watermark)
+                    activeItemWatermarks[slot] = ordinal;
+            }
             Queue<uint> order;
             if (!activeItemAnswerOrder.TryGetValue(incarnation, out order))
             {
@@ -1465,8 +1481,8 @@ namespace EtgMultiplayer
         // the accepted ordinal together with the receipt flag: an authority that does not know the flag
         // sees an ordinal at or below its watermark and only re-sends the recorded answer, so a receipt
         // can never be executed as a second activation.  `packet[6]` says what is being confirmed: 1 the
-        // shared result was applied here, 2 a terminal unknown was received (the record may be released
-        // only when its owner has said one of these; nothing is ever confirmed before it happened).
+        // shared result was applied here, 2 a terminal unknown was received, 3 a definite rejection
+        // was received. Nothing is ever confirmed before it happened.
         private void SendActiveItemReceipt(PendingActiveItemRequest pending, byte kind)
         {
             if (!IsClient || !HasManualPeer) return;
@@ -1596,8 +1612,9 @@ namespace EtgMultiplayer
 
         // A receipt claims something about a *recorded* result, so it is verified before it releases
         // anything.  It names the result's initiator (`packet[25]`), the kind of claim (`packet[6]`:
-        // 1 = the sender applied the shared result, 2 = the sender received the terminal unknown), and
-        // it has to agree with the record's item, profile, request point and request flags.  A receipt
+        // 1 = the sender applied the shared result, 2 = the sender received the terminal unknown,
+        // 3 = the owner received a definite rejection. It must agree with the record's item, profile,
+        // request point and request flags. A receipt
         // about another activation, an ordinal that was never recorded, a kind the record does not have,
         // a stale world generation, or a sender that is not one of this activation's consumers can never
         // confirm a legitimate result - each of those is counted as a rejected confirmation.
@@ -1667,9 +1684,22 @@ namespace EtgMultiplayer
                 if (entry.unknownAcked) return;
                 entry.unknownAcked = true;
             }
+            else if (kind == ActiveItemReceiptRejected)
+            {
+                // Only the owner can acknowledge a definite rejection; no effect is claimed.
+                if (entry.unknown || entry.result != ActiveItemResultRejected
+                    || entry.reason < ActiveItemReasonUnknownItem || entry.reason > ActiveItemReasonProfile
+                    || connection.assignedSlot != ownerSlot)
+                {
+                    activeItemAckRejected++;
+                    return;
+                }
+                entry.ownerAcked = true;
+                if (!entry.acked.Add(connection.assignedSlot)) return;
+            }
             else if (kind == 1)
             {
-                if (entry.unknown)
+                if (entry.unknown || entry.result != ActiveItemResultExecuted)
                 {
                     activeItemAckRejected++;
                     return;
@@ -1680,7 +1710,7 @@ namespace EtgMultiplayer
             }
             else
             {
-                // Only the two defined kinds may release anything: an unknown kind is a claim about
+                // Only the three defined kinds may release anything: an unknown kind is a claim about
                 // nothing, so it is rejected instead of being read as "applied".
                 activeItemAckRejected++;
                 LogBoth("Active-item receipt rejected: unknown kind " + kind + " for ordinal " + ordinal);
@@ -3149,6 +3179,8 @@ namespace EtgMultiplayer
             int itemId = BitConverter.ToInt32(packet, 8);
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
+            bool ordinaryRejection = packet[5] == ActiveItemResultRejected
+                && packet[6] >= ActiveItemReasonUnknownItem && packet[6] <= ActiveItemReasonProfile;
             // The owner stops retransmitting the moment its own use is answered, whichever way it
             // was answered.
             // The answer is broadcast to every peer, so it may only retire *this* process's pending
@@ -3178,7 +3210,10 @@ namespace EtgMultiplayer
                     byte[] replayedReceipt = ActiveItemAckLookup(packet[25], ordinal);
                     if (replayedReceipt != null)
                     {
-                        byte expectedKind = packet[5] == ActiveItemResultExecuted ? (byte)1 : (byte)2;
+                        byte expectedKind = packet[5] == ActiveItemResultExecuted ? (byte)1
+                            : ordinaryRejection ? ActiveItemReceiptRejected
+                            : packet[5] == ActiveItemResultRejected && packet[6] == ActiveItemReasonIndeterminate
+                                ? (byte)2 : (byte)0;
                         bool namesThisResult = BitConverter.ToInt32(replayedReceipt, 8) == itemId
                             && replayedReceipt[ActiveItemProfileOffset] == profile
                             && replayedReceipt[6] == expectedKind
@@ -3246,12 +3281,14 @@ namespace EtgMultiplayer
                     else if (packet[5] == ActiveItemResultRejected
                         && packet[6] == ActiveItemReasonIndeterminate)
                         SendActiveItemReceipt(pending, 2);
+                    else if (ordinaryRejection)
+                        SendActiveItemReceipt(pending, ActiveItemReceiptRejected);
                 }
                 // A first answer can also arrive after its pending was already abandoned; it is still
                 // applied below and confirmed here from the packet itself.
                 if (packet[25] == (byte)mySlot && HasManualPeer
                     && ActiveItemAckLookup(mySlot, ordinal) == null
-                    && (packet[5] == ActiveItemResultExecuted
+                    && (packet[5] == ActiveItemResultExecuted || ordinaryRejection
                         || (packet[5] == ActiveItemResultRejected
                             && packet[6] == ActiveItemReasonIndeterminate)))
                 {
@@ -3271,7 +3308,7 @@ namespace EtgMultiplayer
                     }
                     else
                     {
-                        SendActiveItemReceipt(late, 2);
+                        SendActiveItemReceipt(late, ordinaryRejection ? ActiveItemReceiptRejected : (byte)2);
                     }
                 }
                 // A shared result this process has to apply is confirmed as well: the authority keeps the

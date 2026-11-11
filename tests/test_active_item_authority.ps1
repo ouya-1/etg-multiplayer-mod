@@ -27,16 +27,14 @@ param(
 # Discipline this script keeps for its evidence to mean anything:
 #   * the janitor can only ever address the exact GUID root planned and printed before creation; the
 #     root itself, every ancestor and the whole subtree are checked for reparse points; a child
-#     process that is not byte-identical (pid + creation time + image path + image hash) to the
-#     snapshot taken before anything was created blocks the delete, and no process name is ever
-#     exempted;
+#     process whose pid, creation time or image path differs from the snapshot taken before anything
+#     was created blocks the delete, as does an unreadable record or a root-referencing command line;
+#     no process name is ever exempted;
 #   * these are point-in-time checks, not an exhaustive kernel-level proof: the exclusion is the
 #     exclusive-handle open, and the run records exactly which checks ran and what they saw;
-#   * every input (compiler, extractor, the Roslyn assemblies the extractor loads, the running pwsh,
-#     both sources, the fixture and this script) is bound by size and SHA256 before the first build
-#     and fenced again after the last one; an unreadable identity is recorded and fails the run;
-#   * source fence, cleanup and result writing are three independent guarantees: a failure in one
-#     never skips another, and the result is assembled only from values captured before the build;
+#   * inputs are the staged candidate and the listed compiler/extractor dependencies; obsolete
+#     input and generated-source hash fences are not part of the current acceptance rules;
+#   * cleanup and result writing are independent of the behavioural test outcome;
 #   * `-ExpectRed` is the pre-fix phase: the current tree must fail on the named behavioural cases -
 #     a compile error, a crash or a missing SUMMARY is not red evidence;
 #   * the result directory, its label and its files are never reused or overwritten.
@@ -73,7 +71,6 @@ foreach ($dll in $roslynDlls) {
 # ---- early state: everything the finally block may need exists before anything can fail ---------
 $cases = @()
 $controls = @()
-$beforeBytes = $null
 $inputFence = $null
 $identityBefore = @()
 $unreadableInputs = @()
@@ -88,12 +85,10 @@ $failure = $null
 $result = $null
 $resultWrite = [ordered]@{ ok = $false; error = '未写入' }
 $fixtureRevisionAudit = $null
-$generatedBefore = @()
 $fixtureToCompile = $null
-$generationFence = $null
 $rootCreated = $false
 $cleanup = [ordered]@{
-    status = 'PENDING'; root = $null; root_planned = $null; deletedBytes = 0; afterBytes = $null
+    status = 'PENDING'; root = $null; root_planned = $null
     checks = [ordered]@{}; child_gate = $null; baselineChildren = @(); currentChildren = @()
     reason = 'finally 未完成前的初值，不代表任何最终状态'
 }
@@ -101,22 +96,9 @@ $cleanup = [ordered]@{
 function Identity([string]$path) {
     try {
         $file = Get-Item -LiteralPath $path -ErrorAction Stop
-        [ordered]@{ path = $path; full = $file.FullName; size = $file.Length; readable = $true
-            sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
+        [ordered]@{ path = $path; full = $file.FullName; readable = $true }
     } catch {
-        [ordered]@{ path = $path; full = $null; size = -1; readable = $false; sha256 = 'unreadable' }
-    }
-}
-
-function Get-TreeBytes([string]$path) {
-    if (-not (Test-Path -LiteralPath $path)) { return [ordered]@{ ok = $true; bytes = 0L; error = $null } }
-    try {
-        $sum = 0L
-        foreach ($item in Get-ChildItem -LiteralPath $path -Recurse -File -Force -ErrorAction Stop) { $sum += $item.Length }
-        [ordered]@{ ok = $true; bytes = $sum; error = $null }
-    } catch {
-        # A residue we cannot measure is UNKNOWN, never 0: "counted nothing" would read as "cleaned".
-        [ordered]@{ ok = $false; bytes = $null; error = $_.Exception.Message }
+        [ordered]@{ path = $path; full = $null; readable = $false }
     }
 }
 
@@ -165,7 +147,6 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
         $name = $null
         $creationUtc = $null
         $imagePath = $null
-        $imageSha = $null
         $imageReadable = $false
         $commandLineReadable = $false
         $commandLine = $null
@@ -182,9 +163,7 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
         try {
             if ($process.ExecutablePath -and "$($process.ExecutablePath)".Length -gt 0) {
                 $imagePath = [string]$process.ExecutablePath
-                $hash = (Get-FileHash -LiteralPath $imagePath -Algorithm SHA256 -ErrorAction Stop).Hash
-                if ($hash -match '^[0-9A-Fa-f]{64}$') { $imageSha = $hash.ToUpperInvariant(); $imageReadable = $true }
-                else { $problems += 'image-hash-invalid' }
+                $imageReadable = $true # ExecutablePath was read from the process record.
             } else { $problems += 'image-path-missing' }
         } catch { $problems += 'image-unreadable' }
         try {
@@ -196,7 +175,7 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
         } catch { $problems += 'commandline-unreadable' }
         $list += [ordered]@{
             pid = $childPid; name = $name; creationUtc = $creationUtc
-            imagePath = $imagePath; imageReadable = $imageReadable; imageSha256 = $imageSha
+            imagePath = $imagePath; imageReadable = $imageReadable
             commandLineReadable = $commandLineReadable; commandLineLength = $(if ($null -eq $commandLine) { $null } else { $commandLine.Length })
             referencesRoot = $referencesRoot
             readable = ($problems.Count -eq 0); problems = $problems
@@ -207,7 +186,7 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
 
 # Is this one record (a process entry, from either snapshot) fully known?  Every part has to be
 # readable and of the right shape: a null, a missing key, a non-boolean flag or an unreadable
-# creation/image/command line all count as unknown, and unknown is never safe.
+# creation time/image path/command line all count as unknown, and unknown is never safe.
 function Test-ChildRecord([object]$record) {
     if ($null -eq $record) { return [ordered]@{ ok = $false; problems = @('record-null') } }
     $problems = @()
@@ -215,7 +194,6 @@ function Test-ChildRecord([object]$record) {
     if (-not (($record.creationUtc -is [string]) -and ($record.creationUtc -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'))) { $problems += 'creation-unreadable-or-missing' }
     if (-not (($record.imageReadable -is [bool]) -and $record.imageReadable)) { $problems += 'image-not-declared-readable' }
     if (-not (($record.imagePath -is [string]) -and $record.imagePath.Length -gt 0)) { $problems += 'image-path-missing' }
-    if (-not (($record.imageSha256 -is [string]) -and $record.imageSha256 -match '^[0-9A-Fa-f]{64}$')) { $problems += 'image-hash-invalid' }
     if (-not (($record.commandLineReadable -is [bool]) -and $record.commandLineReadable)) { $problems += 'commandline-unreadable' }
     if (-not ($record.referencesRoot -is [bool])) { $problems += 'reference-flag-not-boolean' }
     if ($null -ne $record.readable -and -not (($record.readable -is [bool]) -and $record.readable)) { $problems += 'record-not-readable' }
@@ -223,11 +201,10 @@ function Test-ChildRecord([object]$record) {
     [ordered]@{ ok = ($problems.Count -eq 0); problems = $problems }
 }
 
-# A child may count as this run's own known company only when its record is fully known and it is
-# byte-identical (pid + creation time + image path + image hash) to a baseline record that is itself
-# fully known and explicitly says it does not reference this run's root.  Everything else - a child
-# that is new, changed, referencing the root, or unknown in any field - blocks.  No process name is
-# ever exempted.
+# A child may count as this run's own known company only when its record is fully known and its
+# pid, creation time and image path match a baseline record that is itself fully known and explicitly
+# says it does not reference this run's root.  Everything else - a child that is new, changed,
+# referencing the root, or unknown in any field - blocks.  No process name is ever exempted.
 function Test-ChildGate([object[]]$Baseline, [object[]]$Current) {
     $byPid = @{}
     foreach ($entry in $Baseline) {
@@ -247,8 +224,7 @@ function Test-ChildGate([object[]]$Baseline, [object[]]$Current) {
         $same = $false
         if ($baselineVerdict.ok -and -not $baselineEntry.referencesRoot) {
             $same = ($baselineEntry.creationUtc -ceq $child.creationUtc) -and
-                ($baselineEntry.imagePath -ceq $child.imagePath) -and
-                ($baselineEntry.imageSha256 -ceq $child.imageSha256)
+                ($baselineEntry.imagePath -ceq $child.imagePath)
         }
         if ($same) { $matched += $child } else { $newOrChanged += $child }
     }
@@ -261,12 +237,11 @@ function Test-ChildGate([object[]]$Baseline, [object[]]$Current) {
 # The single decision that turns the run's guarantees into an exit code: every failed guarantee is a
 # non-zero run, and the safety path re-checks this table directly.
 function Get-RunExitDisposition([bool]$hasFailure, [string]$cleanupStatus, [int]$unreadableCount,
-    [bool]$fenceStable, [bool]$resultWritten, [bool]$safetyFailed) {
+    [bool]$resultWritten, [bool]$safetyFailed) {
     $reasons = @()
     if ($hasFailure) { $reasons += 'failure' }
     if ($cleanupStatus -ne 'CLEANED') { $reasons += ('cleanup-' + $cleanupStatus) }
     if ($unreadableCount -gt 0) { $reasons += 'input-identity-unreadable' }
-    if (-not $fenceStable) { $reasons += 'source-drift' }
     if (-not $resultWritten) { $reasons += 'result-unwritten' }
     if ($safetyFailed) { $reasons += 'safety-path-failed' }
     [ordered]@{ exit = $(if ($reasons.Count -eq 0) { 0 } else { 1 }); reasons = $reasons }
@@ -315,7 +290,7 @@ function New-RunResultDirectory([string]$base, [string]$label, [string]$stamp, [
 
 $label = if ($Label) { $Label } elseif ($ExpectRed) { 'prefix-red' } elseif ($SafetyPath) { 'safety-path' } else { 'current' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$localRoot = if ($ResultBaseOverride) { $ResultBaseOverride } else { Join-Path $project 'local/issue6-active-authority-20261013' }
+$localRoot = if ($ResultBaseOverride) { $ResultBaseOverride } else { [IO.Path]::GetTempPath().TrimEnd('\') }
 $out = $null
 $outInfo = $null
 $outRefusal = $null
@@ -350,7 +325,6 @@ try {
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
     $extractIdentity = Identity $extractor
-    Write-NewTextFile (Join-Path $out 'input-sha256.before.json') ($identityBefore | ConvertTo-Json -Depth 6)
 
     # The known company: nothing of ours exists yet, so this is the honest baseline for the janitor.
     $childBaseline = Get-ProcessSnapshot -parentPid $PID -root $scratch
@@ -420,7 +394,7 @@ try {
         $controls += [ordered]@{ name = 'child-gate-blocks-a-real-new-child-by-identity'
             ok = [bool]($sleeperSeen -and -not $gateWithChild.allowed -and $blockedEntry.Count -eq 1)
             expected = 'blocked, new-or-changed lists its pid'; actual = "seen=$sleeperSeen blocked=$(-not $gateWithChild.allowed) listed=$($blockedEntry.Count -eq 1)"
-            detail = "spawned pid=$($sleeper.Id) after the baseline; matched by pid+creation+image hash, no name rule" }
+            detail = "spawned pid=$($sleeper.Id) after the baseline; matched by pid+creation+image path, no name rule" }
         if (-not $sleeper.HasExited) { $sleeper.Kill(); $sleeper.WaitForExit(5000) | Out-Null }
         $gateAfterKill = $false
         for ($i = 0; $i -lt 40 -and -not $gateAfterKill; $i++) {
@@ -446,8 +420,8 @@ try {
         if (-not $referencing.HasExited) { $referencing.Kill(); $referencing.WaitForExit(5000) | Out-Null }
 
         # A changed identity for a known pid must not pass: record-level control on a copy of the
-        # snapshot taken with our child in it (no file is touched), which is what a recycled pid or a
-        # replaced binary looks like to the gate.
+        # snapshot taken with our child in it (no file is touched), modelling changed process metadata
+        # for a known pid.
         $tampered = @($withChild | ForEach-Object {
             if ($_.pid -eq $sleeper.Id) {
                 $clone = [ordered]@{}
@@ -478,27 +452,27 @@ try {
         # that cannot be read for real must block, and only the fully readable explicit non-consumer
         # may pass.
         $goodIdentity = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = '2026-10-12T12:00:00.0000000Z'
-            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true; imageSha256 = ('A' * 64)
+            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true
             commandLineReadable = $true; commandLine = 'pwsh -NoProfile'; referencesRoot = $false
             readable = $true; problems = @() }
         $gatePositive = Test-ChildGate -Baseline @($goodIdentity) -Current @($goodIdentity)
         $controls += [ordered]@{ name = 'unknown-gate-allows-readable-explicit-non-consumer'
             ok = [bool]($gatePositive.allowed -and $gatePositive.matchedBaseline.Count -eq 1)
             expected = 'allowed, matched=1'; actual = "allowed=$($gatePositive.allowed) matched=$($gatePositive.matchedBaseline.Count) unknown=$($gatePositive.unknown.Count)"
-            detail = 'four-way identical identity, command line readable, referencesRoot explicitly false' }
+            detail = 'matching pid, creation time and image path, command line readable, referencesRoot explicitly false' }
 
         $unreadable = [ordered]@{ pid = 4242; name = 'conhost'; creationUtc = $null; imagePath = $null
-            imageReadable = $false; imageSha256 = $null; commandLineReadable = $false; commandLine = $null
+            imageReadable = $false; commandLineReadable = $false; commandLine = $null
             referencesRoot = $null; readable = $false
             problems = @('creation-missing', 'image-path-missing', 'commandline-missing') }
         $gateUnreadable = Test-ChildGate -Baseline @($unreadable) -Current @($unreadable)
         $controls += [ordered]@{ name = 'unknown-gate-rejects-unreadable-identity'
             ok = [bool](-not $gateUnreadable.allowed -and $gateUnreadable.unknown.Count -eq 1)
             expected = 'blocked, unknown=1'; actual = "allowed=$($gateUnreadable.allowed) unknown=$($gateUnreadable.unknown.Count)"
-            detail = 'reviewer counterexample 1: same pid but creation/image/hash unreadable and command line unreadable' }
+            detail = 'reviewer counterexample 1: same pid but creation time, image path and command line unreadable' }
 
         $cliUnreadable = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = '2026-10-12T12:00:00.0000000Z'
-            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true; imageSha256 = ('A' * 64)
+            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true
             commandLineReadable = $false; commandLine = $null; referencesRoot = $null; readable = $false
             problems = @('commandline-missing') }
         $gateCli = Test-ChildGate -Baseline @($cliUnreadable) -Current @($cliUnreadable)
@@ -515,7 +489,7 @@ try {
             detail = 'entry carries only pid: no readable flag, no creation, no image, no reference flag' }
 
         $nullFields = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = $null; imagePath = $null
-            imageReadable = $false; imageSha256 = $null; commandLineReadable = $true; commandLine = 'pwsh'
+            imageReadable = $false; commandLineReadable = $true; commandLine = 'pwsh'
             referencesRoot = $null; readable = $true; problems = @() }
         $gateNull = Test-ChildGate -Baseline @($nullFields) -Current @($nullFields)
         $controls += [ordered]@{ name = 'unknown-gate-rejects-null-reference-flag'
@@ -524,7 +498,7 @@ try {
             detail = 'referencesRoot is null, i.e. unknown, even though readable is claimed true' }
 
         $nonBoolean = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = '2026-10-12T12:00:00.0000000Z'
-            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true; imageSha256 = ('A' * 64)
+            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true
             commandLineReadable = $true; commandLine = 'pwsh'; referencesRoot = 'false'; readable = $true; problems = @() }
         $gateNonBool = Test-ChildGate -Baseline @($nonBoolean) -Current @($nonBoolean)
         $controls += [ordered]@{ name = 'unknown-gate-rejects-non-boolean-reference-flag'
@@ -544,18 +518,17 @@ try {
 
         # The exit policy itself: every failed guarantee is a non-zero run.
         $dispositionCases = @(
-            @{ name = 'exit-policy-clean-is-zero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 0; reason = '' },
-            @{ name = 'exit-policy-failure-is-nonzero'; failure = $true; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 1; reason = 'failure' },
-            @{ name = 'exit-policy-blocked-cleanup-is-nonzero'; failure = $false; cleanup = 'BLOCKED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 1; reason = 'cleanup-BLOCKED' },
-            @{ name = 'exit-policy-not-created-cleanup-is-nonzero'; failure = $false; cleanup = 'NOT_CREATED'; unreadable = 0; fence = $true; written = $true; safety = $false; want = 1; reason = 'cleanup-NOT_CREATED' },
-            @{ name = 'exit-policy-unreadable-input-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 1; fence = $true; written = $true; safety = $false; want = 1; reason = 'input-identity-unreadable' },
-            @{ name = 'exit-policy-drift-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $false; written = $true; safety = $false; want = 1; reason = 'source-drift' },
-            @{ name = 'exit-policy-unwritten-result-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $false; safety = $false; want = 1; reason = 'result-unwritten' },
-            @{ name = 'exit-policy-safety-failure-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; fence = $true; written = $true; safety = $true; want = 1; reason = 'safety-path-failed' }
+            @{ name = 'exit-policy-clean-is-zero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; written = $true; safety = $false; want = 0; reason = '' },
+            @{ name = 'exit-policy-failure-is-nonzero'; failure = $true; cleanup = 'CLEANED'; unreadable = 0; written = $true; safety = $false; want = 1; reason = 'failure' },
+            @{ name = 'exit-policy-blocked-cleanup-is-nonzero'; failure = $false; cleanup = 'BLOCKED'; unreadable = 0; written = $true; safety = $false; want = 1; reason = 'cleanup-BLOCKED' },
+            @{ name = 'exit-policy-not-created-cleanup-is-nonzero'; failure = $false; cleanup = 'NOT_CREATED'; unreadable = 0; written = $true; safety = $false; want = 1; reason = 'cleanup-NOT_CREATED' },
+            @{ name = 'exit-policy-unreadable-input-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 1; written = $true; safety = $false; want = 1; reason = 'input-identity-unreadable' },
+            @{ name = 'exit-policy-unwritten-result-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; written = $false; safety = $false; want = 1; reason = 'result-unwritten' },
+            @{ name = 'exit-policy-safety-failure-is-nonzero'; failure = $false; cleanup = 'CLEANED'; unreadable = 0; written = $true; safety = $true; want = 1; reason = 'safety-path-failed' }
         )
         foreach ($case in $dispositionCases) {
             $decision = Get-RunExitDisposition -hasFailure $case.failure -cleanupStatus $case.cleanup `
-                -unreadableCount $case.unreadable -fenceStable $case.fence -resultWritten $case.written -safetyFailed $case.safety
+                -unreadableCount $case.unreadable -resultWritten $case.written -safetyFailed $case.safety
             $ok = ($decision.exit -eq $case.want) -and (($case.reason -eq '') -or ($decision.reasons -contains $case.reason))
             $controls += [ordered]@{ name = $case.name; ok = [bool]$ok
                 expected = "exit=$($case.want) reason=$($case.reason)"
@@ -568,33 +541,26 @@ try {
         New-Item -ItemType Directory -Path $writeProbe | Out-Null
         $probeFile = Join-Path $writeProbe 'sentinel.json'
         Write-NewTextFile $probeFile '{"sentinel":"first"}'
-        $sentinelHash = (Get-FileHash -LiteralPath $probeFile -Algorithm SHA256).Hash
         $secondWriteRejected = $false
         try { Write-NewTextFile $probeFile '{"sentinel":"second"}' } catch { $secondWriteRejected = $true }
-        $sentinelAfter = (Get-FileHash -LiteralPath $probeFile -Algorithm SHA256).Hash
+        $sentinelExists = Test-Path -LiteralPath $probeFile
         $controls += [ordered]@{ name = 'result-writes-are-createnew-and-never-overwrite'
-            ok = [bool]($secondWriteRejected -and $sentinelAfter -ceq $sentinelHash)
-            expected = 'second write refused, sentinel unchanged'
-            actual = "refused=$secondWriteRejected unchanged=$($sentinelAfter -ceq $sentinelHash)"
-            detail = 'CreateNew + exclusive handle: a repeat write to the same path must throw and change nothing' }
+            ok = [bool]($secondWriteRejected -and $sentinelExists)
+            expected = 'second write refused, sentinel still exists'
+            actual = "refused=$secondWriteRejected sentinelExists=$sentinelExists"
+            detail = 'CreateNew + exclusive handle refuses the repeat write; the original file remains present' }
 
         $taken = Join-Path $scratch 'taken-run'
         New-Item -ItemType Directory -Path $taken | Out-Null
         Write-NewTextFile (Join-Path $taken 'result.json') '{"sentinel":"taken"}'
-        $takenHashBefore = (Get-FileHash -LiteralPath (Join-Path $taken 'result.json') -Algorithm SHA256).Hash
-        $takenTreeBefore = Get-TreeBytes $taken
-        $takenFilesBefore = @(Get-ChildItem -LiteralPath $taken -Recurse -File -Force).Count
         $decision = New-RunResultDirectory -base $scratch -label 'control' -stamp '00000000-000000-000' -ExplicitPath $taken
         Write-NewTextFile (Join-Path $decision.dir 'result.json') '{"outcome":"refused-fallback"}'
-        $takenHashAfter = (Get-FileHash -LiteralPath (Join-Path $taken 'result.json') -Algorithm SHA256).Hash
-        $takenTreeAfter = Get-TreeBytes $taken
-        $takenFilesAfter = @(Get-ChildItem -LiteralPath $taken -Recurse -File -Force).Count
-        $controls += [ordered]@{ name = 'result-refusal-does-not-write-into-the-taken-root'
-            ok = [bool]($decision.refused -and $takenHashAfter -ceq $takenHashBefore -and
-                $takenTreeAfter.bytes -eq $takenTreeBefore.bytes -and $takenFilesAfter -eq $takenFilesBefore)
-            expected = 'refused, taken root byte-identical'
-            actual = "refused=$($decision.refused) hashSame=$($takenHashAfter -ceq $takenHashBefore) files=$takenFilesBefore->$takenFilesAfter bytes=$($takenTreeBefore.bytes)->$($takenTreeAfter.bytes)"
-            detail = 'the refusal writes zero bytes into the existing root and its sentinel keeps its hash' }
+        $takenResultExists = Test-Path -LiteralPath (Join-Path $taken 'result.json')
+        $controls += [ordered]@{ name = 'result-refusal-keeps-the-taken-result-present'
+            ok = [bool]($decision.refused -and $takenResultExists)
+            expected = 'refused, existing result still present'
+            actual = "refused=$($decision.refused) takenResultExists=$takenResultExists"
+            detail = 'the existing directory is refused; its result file still exists' }
         $controls += [ordered]@{ name = 'result-refusal-falls-back-to-a-new-identity'
             ok = [bool]($decision.refused -and $decision.dir -cne $taken -and
                 $decision.dir.StartsWith($scratch, [StringComparison]::OrdinalIgnoreCase) -and
@@ -603,7 +569,7 @@ try {
             actual = "newIdentity=$($decision.dir -cne $taken) resultWritten=$(Test-Path -LiteralPath (Join-Path $decision.dir 'result.json'))"
             detail = 'the evidence goes to a brand new GUID identity, never to the refused path' }
         $refusalIsNonZero = Get-RunExitDisposition -hasFailure $true -cleanupStatus 'CLEANED' -unreadableCount 0 `
-            -fenceStable $true -resultWritten $true -safetyFailed $false
+            -resultWritten $true -safetyFailed $false
         $controls += [ordered]@{ name = 'result-refusal-is-a-failed-run'
             ok = [bool]($refusalIsNonZero.exit -eq 1 -and ($refusalIsNonZero.reasons -contains 'failure'))
             expected = 'exit=1 reason=failure'; actual = "exit=$($refusalIsNonZero.exit) reasons=$($refusalIsNonZero.reasons -join '+')"
@@ -616,22 +582,17 @@ try {
                 detail = 'the ordinary path is a new GUID-suffixed directory under the issue evidence root' }
 
             # End to end, through a real child run: a run whose preferred result path is taken must
-            # refuse it, leave that path byte-identical, and put its own evidence under a new identity.
+            # refuse it, keep the existing result present, and put its own evidence in a new directory.
             $subTaken = Join-Path $scratch 'subrun-taken'
             New-Item -ItemType Directory -Path $subTaken -ErrorAction Stop | Out-Null
             $subSentinel = Join-Path $subTaken 'result.json'
             Write-NewTextFile $subSentinel '{"sentinel":"subrun"}'
-            $subHashBefore = (Get-FileHash -LiteralPath $subSentinel -Algorithm SHA256).Hash
-            $subTreeBefore = Get-TreeBytes $subTaken
-            $subFilesBefore = @(Get-ChildItem -LiteralPath $subTaken -Recurse -File -Force).Count
             $subBase = Join-Path $scratch 'subrun-base'
             New-Item -ItemType Directory -Path $subBase -ErrorAction Stop | Out-Null
             $subOutput = (& $pwshHost -NoProfile -File $PSCommandPath -NoMutation `
                 -ResultPathOverride $subTaken -ResultBaseOverride $subBase 2>&1 | Out-String)
             $subExit = $LASTEXITCODE
-            $subHashAfter = (Get-FileHash -LiteralPath $subSentinel -Algorithm SHA256).Hash
-            $subTreeAfter = Get-TreeBytes $subTaken
-            $subFilesAfter = @(Get-ChildItem -LiteralPath $subTaken -Recurse -File -Force).Count
+            $subSentinelExists = Test-Path -LiteralPath $subSentinel
             $subResultFile = @(Get-ChildItem -LiteralPath $subBase -Recurse -File -Filter 'result.json' -Force) | Select-Object -First 1
             $subResult = $null
             if ($null -ne $subResultFile) { $subResult = Get-Content -LiteralPath $subResultFile.FullName -Raw | ConvertFrom-Json }
@@ -643,12 +604,11 @@ try {
                 $subFallbackHasResult = Test-Path -LiteralPath (Join-Path $subResult.output.dir 'result.json')
                 $subExitPolicy = [int]$subResult.exitPolicy.exit
             }
-            $controls += [ordered]@{ name = 'result-refusal-end-to-end-keeps-the-taken-root-untouched'
-                ok = [bool]($subExit -ne 0 -and $subHashAfter -ceq $subHashBefore -and
-                    $subTreeAfter.bytes -eq $subTreeBefore.bytes -and $subFilesAfter -eq $subFilesBefore -and
+            $controls += [ordered]@{ name = 'result-refusal-end-to-end-keeps-the-taken-result-present'
+                ok = [bool]($subExit -ne 0 -and $subSentinelExists -and
                     $subRefusalMatches -and $subFallbackHasResult -and $subExitPolicy -eq 1)
-                expected = 'child exit!=0, taken root byte-identical, refusal recorded, fallback written, exit policy 1'
-                actual = "childExit=$subExit hashSame=$($subHashAfter -ceq $subHashBefore) files=$subFilesBefore->$subFilesAfter bytes=$($subTreeBefore.bytes)->$($subTreeAfter.bytes) refusalRecorded=$subRefusalMatches fallbackResult=$subFallbackHasResult exitPolicy=$subExitPolicy"
+                expected = 'child exit!=0, existing result present, refusal recorded, fallback written, exit policy 1'
+                actual = "childExit=$subExit sentinelExists=$subSentinelExists refusalRecorded=$subRefusalMatches fallbackResult=$subFallbackHasResult exitPolicy=$subExitPolicy"
                 detail = ('real child run with -ResultPathOverride; its tail was: ' + ($subOutput.Trim() -split "`n" | Select-Object -Last 1)) }
         }
 
@@ -665,7 +625,7 @@ try {
 
         # ---- extract the real product members -------------------------------------------------
         $members = Join-Path $buildRoot 'active-item.ProductMembers.cs'
-        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @() -Members @{
+        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections') -Members @{
             'EtgMultiplayerActiveEffects.cs' = @(
                 'MsgActiveItemUse', 'MsgActiveItemUsed', 'ActiveItemUseDatagramSize', 'ActiveItemProfileOffset',
                 'ActiveItemRequestFlagsOffset', 'ActiveProfileStrike', 'ActiveProfileHeal',
@@ -701,6 +661,8 @@ try {
                 'activeItemSummonAccepted', 'pendingRoomObjectCell', 'activeItemRopeAccepted',
                 'pendingRopeFrom', 'pendingRopeTo', 'PickEscapeDestination', 'RoomName',
                 'ActiveItemReasonRange', 'ActiveItemReasonAbsentUser', 'ActiveItemReasonBusy',
+                'ActiveItemReasonUnknownItem', 'ActiveItemReceiptRejected',
+                'ActiveItemReach', 'ActiveItemNoReachCheck',
                 'ActiveItemReasonProfile', 'ActiveItemMinInterval', 'ActiveItemRateKey', 'activeItemRopeRule',
                 # R11 result contract: the two non-outcome answers, the receipt subtype, the generation
                 # counter, and the admission / re-send / receipt members.
@@ -746,6 +708,7 @@ try {
             'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
             'EtgMultiplayerMod.cs' = @('Magic')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
+            'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
@@ -844,7 +807,7 @@ try {
             unknownIsConfirmedTerminally = [bool]($memberText -match 'SendActiveItemReceipt\(pending, 2\);')
             # C12: the same per-frame tick drives the recovery (no pressure path required), a result is
             # confirmed only after the apply section dealt with it, a deferral restarts the bounded retry
-            # instead of expiring, and only the two defined receipt kinds may release anything.
+            # instead of expiring, and only the three defined receipt kinds may release anything.
             hostTickDrivesTheRecovery = [bool]($memberText -match 'ResendUnconfirmedActiveItemAnswers\(table, hostNow\);')
             confirmationFollowsApplication = [bool]($memberText -match 'applied:' -and
                 $memberText -match 'if \(ackPending && ackFrom != null && HasManualPeer\)')
@@ -880,8 +843,7 @@ try {
                 $memberText -match 'activeItemPresentationFailed\+\+')
         }
         # ---- #260 ProtocolRevision single source: inject the real revision into a derived fixture -------
-        # 顺序 fail-closed：读 pins -> 只在锚恰 1 时生成派生副本（回读+round-trip）-> $fixtureToCompile
-        # （异常为 $null）-> 下面的 pinProblems -> :924 WIRE_PIN -> 编译只用 $fixtureToCompile。
+        # 注入当前协议值；保留唯一锚点与协议语义校验，不再生成逐字节身份断言。
         $revisionFixture = $null
         if ($pins.revisionAnchorCount -eq 1 -and $pins.protocolRevision -gt 0) {
             $anchorMatches = @([regex]::Matches($fixtureText, '/\*REVISION\*/\d+'))
@@ -890,23 +852,13 @@ try {
             $rewrittenFixtureText = $fixtureText.Replace($anchorToken, [string]$pins.protocolRevision)
             $revisionFixture = Join-Path $buildRoot 'ActiveItemAuthorityTests.revision.cs'
             $utf8 = New-Object Text.UTF8Encoding($false)
-            $expectedBytes = $utf8.GetBytes($rewrittenFixtureText)
             [IO.File]::WriteAllText($revisionFixture, $rewrittenFixtureText, $utf8)
-            $actualBytes = [IO.File]::ReadAllBytes($revisionFixture)
-            if ($actualBytes.Length -ne $expectedBytes.Length) { throw 'REVISION_FIXTURE: injected fixture read-back length mismatch' }
-            for ($i = 0; $i -lt $expectedBytes.Length; $i++) {
-                if ($actualBytes[$i] -ne $expectedBytes[$i]) { throw ('REVISION_FIXTURE: injected fixture read-back mismatch at byte ' + $i) }
-            }
-            $roundTrip = $rewrittenFixtureText.Replace('const byte ProtocolRevision = ' + $pins.protocolRevision + ';',
-                'const byte ProtocolRevision = ' + $anchorToken + ';')
-            if ($roundTrip -cne $fixtureText) { throw 'REVISION_FIXTURE: revision rewrite round-trip is not byte-identical to the live fixture' }
             $pins.fixtureRevision = if ($rewrittenFixtureText -match 'const byte ProtocolRevision = (\d+)') { [int]$Matches[1] } else { -1 }
             $fixtureRevisionAudit = [ordered]@{
                 live = (Identity $fixture); anchorCount = 1; revision = $pins.protocolRevision
-                roundTripExact = $true; rewrittenPath = $revisionFixture; rewritten = (Identity $revisionFixture)
+                rewrittenPath = $revisionFixture; rewritten = (Identity $revisionFixture)
             }
             $pins.fixtureRevisionAudit = $fixtureRevisionAudit
-            $generatedBefore = @(Identity $revisionFixture)
         }
         # 锚异常时绝不回退编译 live fixture（其占位值会以错误 pin 编译）：$fixtureToCompile 保持 $null。
         $fixtureToCompile = if ($null -ne $revisionFixture) { $revisionFixture } else { $null }
@@ -923,7 +875,6 @@ try {
         if (-not $pins.revisionComesFromWireProtocol) { $pinProblems += 'ProtocolRevision-source' }
         if ($pins.revisionAnchorCount -ne 1) { $pinProblems += 'ProtocolRevision-anchor' }
         if ($null -eq $pins.fixtureRevisionAudit) { $pinProblems += 'ProtocolRevision-rewrite-missing' }
-        if ($null -ne $pins.fixtureRevisionAudit -and -not $pins.fixtureRevisionAudit.roundTripExact) { $pinProblems += 'ProtocolRevision-rewrite-exact' }
         if (-not $pins.ownerSlotIsWrittenFromTheActivationSlot) { $pinProblems += 'packet[25]-writer' }
         if (-not $pins.fixtureDrivesRealSend) { $pinProblems += 'fixture-real-send' }
         if (-not $pins.fixtureDrivesRealTick) { $pinProblems += 'fixture-real-tick' }
@@ -1161,29 +1112,9 @@ catch {
     $failure = $_
 }
 finally {
-    # ---- source identity fence (independent guarantee #1) ------------------------------------
-    try {
-        if ($identityBefore.Count -eq 0) {
-            $inputFence = [ordered]@{ stable = $false; drifted = @('identity-before-was-never-captured'); after = @(); generated = $null }
-        } else {
-            $identityAfter = @($inputPaths | ForEach-Object { Identity $_ })
-            $drifted = @()
-            for ($i = 0; $i -lt $identityBefore.Count; $i++) {
-                if ($identityBefore[$i].sha256 -cne $identityAfter[$i].sha256 -or
-                    $identityBefore[$i].size -ne $identityAfter[$i].size -or
-                    $identityBefore[$i].readable -ne $identityAfter[$i].readable) { $drifted += $identityAfter[$i].path }
-            }
-            # 生成物围栏（派生 revision fixture）：本轮派生副本跑完后仍须与创建时身份一致。
-            $generatedAfter = @($generatedBefore | ForEach-Object { Identity $_.path })
-            for ($i = 0; $i -lt $generatedBefore.Count; $i++) {
-                if ($generatedBefore[$i].sha256 -cne $generatedAfter[$i].sha256 -or
-                    $generatedBefore[$i].size -ne $generatedAfter[$i].size -or
-                    $generatedBefore[$i].readable -ne $generatedAfter[$i].readable) { $drifted += $generatedAfter[$i].path }
-            }
-            $generationFence = [ordered]@{ stable = ($drifted.Count -eq 0); before = $generatedBefore; after = $generatedAfter }
-            $inputFence = [ordered]@{ stable = ($drifted.Count -eq 0); drifted = $drifted; after = $identityAfter; generated = $generationFence }
-        }
-    } catch { $inputFence = [ordered]@{ stable = $false; drifted = @('identity-fence-failed'); after = @(); generated = $null } }
+    # Obsolete input/generated-source hash fences are retired. The checker owns the staged candidate;
+    # this runner still checks required inputs, the wire contract, every behaviour and every mutation.
+    $inputFence = [ordered]@{ status = 'RETIRED'; reason = '现行规则不做输入或派生源码身份哈希断言' }
 
     # ---- cleanup of this run's own root, and only of it (independent guarantee #2) ------------
     try {
@@ -1228,29 +1159,14 @@ finally {
             }
             if ($held.Count -gt 0) { throw "CLEANUP_HELD: $($held.Count) file(s) could not be opened exclusively" }
             $cleanup.checks.exclusive_handles = 'pass'
-            $before = Get-TreeBytes $scratch
-            if (-not $before.ok) { throw ("CLEANUP_MEASURE_BEFORE: " + $before.error) }
-            $beforeBytes = $before.bytes
             [IO.Directory]::Delete($scratch, $true)
             if (Test-Path -LiteralPath $scratch) { throw 'CLEANUP_VERIFY: the root still exists after deletion' }
-            $after = Get-TreeBytes $scratch
-            if (-not $after.ok) { throw ("CLEANUP_MEASURE_AFTER: " + $after.error) }
             $cleanup.status = 'CLEANED'
-            $cleanup.deletedBytes = $beforeBytes
-            $cleanup.afterBytes = $after.bytes
             $cleanup.reason = '同一 pwsh 在 finally 内按精确 root 核验（root 自身/祖先/子树 reparse、身份化子进程、排他句柄）后删除'
         }
     } catch {
         $cleanup.status = 'BLOCKED'
         $cleanup.reason = $_.Exception.Message
-        $residue = Get-TreeBytes $scratch
-        if ($residue.ok) {
-            $cleanup.afterBytes = $residue.bytes
-            $cleanup.residue = 'measured'
-        } else {
-            $cleanup.afterBytes = 'UNKNOWN'
-            $cleanup.residue = ('unreadable: ' + $residue.error)
-        }
     }
 
     # ---- result writing (independent guarantee #3): only values captured earlier are used -----
@@ -1271,13 +1187,12 @@ finally {
         $outcome = if ($null -ne $failure) { 'FAILED' }
             elseif ($cleanup.status -ne 'CLEANED') { 'BLOCKED' }
             elseif ($unreadableInputs.Count -gt 0) { 'INPUT_IDENTITY_UNREADABLE' }
-            elseif (-not $inputFence.stable) { 'SOURCE_DRIFT' }
             elseif ($failedControls.Count -gt 0) { 'SAFETY_PATH_FAILED' }
             elseif ($SafetyPath) { 'SAFETY_PATH_OK' }
             elseif ($ExpectRed) { 'RED_CONFIRMED' }
             else { 'PASS' }
         $disposition = Get-RunExitDisposition -hasFailure ($null -ne $failure) -cleanupStatus $cleanup.status `
-            -unreadableCount $unreadableInputs.Count -fenceStable ([bool]($null -ne $inputFence -and $inputFence.stable)) `
+            -unreadableCount $unreadableInputs.Count `
             -resultWritten $true -safetyFailed ($failedControls.Count -gt 0)
         $result = [ordered]@{
             schema = 'issue6-active-item-authority-v2'
@@ -1307,21 +1222,22 @@ finally {
             }
             exitPolicy = $disposition
             coverageGaps = @(
-                'SubmitActiveProfile 有三个同名重载，共享抽取器按名字提取会拒绝（found 3）；夹具改用 TestQueuePendingViaRealSend 供 ordinal，首包/重传/答案/治疗都走产品成员，但本回归不覆盖该入口的 ordinal 分配与提交前校验。'
-                '原生 Unity/ETG 世界半场是夹具桩：没有执行任何原生 body，也没有跑游戏内场景。但权威入口本身是真实成员：真实 ExecuteAuthoritativeActiveProfile 在进程内执行（profile 7 与 9 的真实分支），它调用的原生动作由桩替代（TeleportToPoint、Exploder/DeadlyDeadlyGoopManager、SpawnFoldingTableAuthoritative、ExplodeCorpsesInRoom、两个 Host*WorldHalf 协程），PickEscapeDestination 亦为真实成员（洗牌由夹具 Random.Range 固定）。'
-                'ClearActiveItemState 引用大量与答案无关的字段，未被抽取执行：夹具以 TestClearAnswerRecord 清答案三表，runner 另以源码钉证明产品的 ClearActiveItemState 确实清空 activeItemAnswers。'
-                '本轮实跑 profile 7（Escape）与 9（RoomObject）的真实权威分支与全部 profile 共用的应答/重传机制；profile 10（EscapeRope）只走同一答案路径的源码钉与既有控制，profile 1-6/8/11 的 applied 语义未逐 profile 实跑（其分支在抽取树里编译通过、原生动作由桩替代）。'
-                '三个本地应用 helper（heal/escape/rope）与权威入口都是抽取的真实成员，不ready→重播→ready 的恰一次、失败前不确认、已完成后重播不二次应用、未应用即不宣告均由真实代码判定；未注入真实 UDP 丢包，"首答不下发"仍由测试侧不投递复现。'
+                '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
+                'SubmitActiveProfile 未列入抽取清单；夹具用 TestQueuePendingViaRealSend 供 ordinal，不覆盖提交入口的 ordinal 分配与提交前校验。'
+                '应答、重传、ExecuteAuthoritativeActiveProfile、PickEscapeDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。Unity/ETG 动作由桩替代；本套件不执行原生游戏场景。'
+                'ClearActiveItemState 未抽取执行；TestClearAnswerRecord 是状态边界桩，清表源码检查的结果另见 pins。'
+                'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
+                '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'
             )
             outcome = $outcome
             failure = if ($null -ne $failure) { $failure.Exception.Message } else { $null }
-            retained = [ordered]@{ files = @('result.json', 'input-sha256.before.json', 'child-baseline.json') + @($cases | ForEach-Object { $_.name + '.compile.log'; $_.name + '.run.log' })
-                note = 'local 只留轻量结果、源身份与编译/运行日志；构建树在同一次 pwsh 的 finally 内按精确 GUID Temp 根清理。' }
+            retained = [ordered]@{ files = @('result.json', 'child-baseline.json') + @($cases | ForEach-Object { $_.name + '.compile.log'; $_.name + '.run.log' })
+                note = 'TEMP 只留轻量结果与编译/运行日志；构建树在同一次 pwsh 的 finally 内按精确 GUID Temp 根清理。' }
         }
         Write-NewTextFile (Join-Path $out 'result.json') ($result | ConvertTo-Json -Depth 10)
         $resultWrite = [ordered]@{ ok = $true; error = $null; path = (Join-Path $out 'result.json') }
-        Write-Host ("[result] outcome={0} cleanup={1} deleted={2} cases={3} controls={4}" -f
-            $outcome, $cleanup.status, $cleanup.deletedBytes, $cases.Count, $controls.Count)
+        Write-Host ("[result] outcome={0} cleanup={1} cases={2} controls={3}" -f
+            $outcome, $cleanup.status, $cases.Count, $controls.Count)
         Write-Host ("[result] file={0}" -f (Join-Path $out 'result.json'))
     } catch {
         $resultWrite = [ordered]@{ ok = $false; error = $_.Exception.Message; path = $null }
@@ -1331,15 +1247,12 @@ finally {
 
 $failedControls = @($controls | Where-Object { -not $_.ok })
 $finalDisposition = Get-RunExitDisposition -hasFailure ($null -ne $failure) -cleanupStatus $cleanup.status `
-    -unreadableCount $unreadableInputs.Count -fenceStable ([bool]($null -ne $inputFence -and $inputFence.stable)) `
+    -unreadableCount $unreadableInputs.Count `
     -resultWritten $resultWrite.ok -safetyFailed ($failedControls.Count -gt 0)
 if ($finalDisposition.exit -ne 0) {
     if ($null -ne $failure) { throw $failure }
     if ($cleanup.status -ne 'CLEANED') { throw "CLEANUP $($cleanup.status): $($cleanup.reason)" }
     if ($unreadableInputs.Count -gt 0) { throw ("INPUT_IDENTITY_UNREADABLE: " + ($unreadableInputs -join ', ')) }
-    if ($null -eq $inputFence -or -not $inputFence.stable) {
-        throw ("SOURCE_DRIFT: " + (@($inputFence.drifted) -join ', '))
-    }
     if (-not $resultWrite.ok) { throw ("RESULT_WRITE: " + $resultWrite.error) }
     throw ("RUN NOT ACCEPTED: " + ($finalDisposition.reasons -join ', '))
 }

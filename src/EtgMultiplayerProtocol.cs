@@ -637,7 +637,8 @@ namespace EtgMultiplayer
         // 248: #548 0x60记录+51由保留零改为满血复活类型0/1。
         // 249: #474 0x9B记录19B源身份、0x9D记录18B实际放置楼层；
         //      0x7D宝箱kind5/status7退休结果携owner/token，保留既有通道。
-        public const byte Revision = 249;
+        // 250: #745 0x5D确认kind3表示普通拒绝，0x5E[26]回带拒绝请求flags。
+        public const byte Revision = 250;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
