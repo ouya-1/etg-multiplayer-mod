@@ -251,7 +251,9 @@ namespace EtgMultiplayer
         private Color coopSavedColor;
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
-        private bool localCloneWaiting;
+        private bool localCloneWaiting, localGunSoulWaiting;
+        private sealed class GunSoulResetPlan { }
+        private GunSoulResetPlan gunSoulReset;
         private bool coopChestMode;
         private PlayerController chestRevivingPlayer;
         private IEnumerator chestRevival;

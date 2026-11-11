@@ -133,7 +133,8 @@ namespace EtgMultiplayer
         private uint sessionEpoch = 17;
         private byte mySlot;
         private PlayerController coopProtectedPlayer, cookieRevivingPlayer, heroSacrificePlayer;
-        private bool localHeroEligible, heroEntryPending;
+        private bool localHeroEligible, heroEntryPending, localGunSoulWaiting;
+        private bool TryBeginGunSoulReset() { return false; }
         private IEnumerator heroSacrificeRoutine, cookieRevival;
         private int coopProtectedPlayerId = 1;
         private bool coopSavedPreventDamage, coopSavedCollisions = true;
@@ -366,9 +367,10 @@ namespace EtgMultiplayer
             for (int flags = 0; flags <= byte.MaxValue; flags++)
             {
                 vitals[1] = (byte)flags;
-                int lifeFlags = flags & ~2;
-                bool valid = lifeFlags == 0 || lifeFlags == 1 || lifeFlags == 5 || lifeFlags == 9
-                    || lifeFlags == 13 || lifeFlags == 17 || lifeFlags == 21;
+                int lifeFlags = flags & ~(2 | 32);
+                bool valid = (lifeFlags == 0 || lifeFlags == 1 || lifeFlags == 5 || lifeFlags == 9
+                    || lifeFlags == 13 || lifeFlags == 17 || lifeFlags == 21)
+                    && ((flags & 32) == 0 || (flags & 1) != 0);
                 Check((ReadVitalsCore(vitals, 0, "") != null) == valid, "vitals boundary flags " + flags);
             }
             for (byte selected = 0; selected <= 4; selected++)
