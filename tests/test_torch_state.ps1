@@ -20,8 +20,13 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $environment = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnvironment.cs'))
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($environment)
+$cursePots = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerCursePots.cs')))
+$protocol = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs')))
 $members = @(
     'EnvironmentState', 'ClientEnvironmentRequest', 'PendingEnvironmentRequest', 'HostEnvironmentQueue',
+    'EnvironmentCursePot',
     'MsgEnvironmentAck', 'EnvironmentPacketSize', 'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject',
     'EnvironmentTableSpawn', 'EnvironmentTrap', 'EnvironmentDamaged', 'EnvironmentFlipRequest', 'EnvironmentTrapRequest',
     'EnvironmentFlipDirectionOffset', 'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
@@ -37,7 +42,8 @@ $members = @(
     'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest', 'TickEnvironmentSends', 'HandleEnvironmentAck'
 )
 $parts = foreach ($name in $members) {
-    $matches = @($tree.GetRoot().DescendantNodes() | Where-Object {
+    $memberTree = if ($name -eq 'EnvironmentCursePot') { $cursePots } else { $tree }
+    $matches = @($memberTree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
         $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
         $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin' -and
@@ -48,6 +54,13 @@ $parts = foreach ($name in $members) {
     if ($matches.Count -ne 1) { throw "Expected one product member: $name" }
     $matches[0].ToString()
 }
+$revision = $protocol.GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and
+    $_.Identifier.ValueText -ceq 'Revision' -and
+    $_.Parent.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+    $_.Parent.Parent.Parent.Identifier.ValueText -eq 'WireProtocol'
+}
+$parts += 'private const byte ProtocolRevision = ' + $revision.Initializer.Value.ToString() + ';'
 $queue = 'using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; ' +
     'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($parts -join "`n") + '} }'
 $product = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTorch.cs'))

@@ -140,7 +140,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        private const uint Magic = WireProtocol.Magic; private const byte ProtocolRevision = 226;
+        private const uint Magic = WireProtocol.Magic;
         private const float FireplacePositionWaitSeconds = 0.5f;
         private bool IsClient, hosting, sessionStarted = true, TransportReady = true, HasManualPeer = true;
         private byte mySlot; private int hostFloorCounter = 1; private uint sessionEpoch = 1;
@@ -167,6 +167,7 @@ namespace EtgMultiplayer
         private static int KickableEnvironmentId(Component value) { throw new InvalidOperationException("Wrong kickable identity"); }
         private static int TableId(FlippableCover value) { throw new InvalidOperationException("Wrong table identity"); }
         private int FrozenEnvironmentIdOf(byte kind, Component value) { throw new InvalidOperationException("Wrong frozen identity"); }
+        private void HandleCursePotRequest(byte[] packet, Peer connection) { throw new NotSupportedException("CursePot route is not tested by this fixture"); }
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new InvalidOperationException("Wrong fireplace apply"); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new InvalidOperationException("Wrong kickable apply"); }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic apply"); }
