@@ -196,6 +196,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks.GetMethod("EquipmentDroppedPostfix")));
             harmony.Patch(typeof(PlayerController).GetMethod("DropActiveItem", all),
                 postfix: new HarmonyMethod(hooks.GetMethod("EquipmentDroppedPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "DropPileOfSouls"),
+                transpiler: new HarmonyMethod(hooks.GetMethod("GunSoulPileTranspiler")));
             int count = 0;
             // A base.Pickup prefix alone cannot stop subclass pickup effects.
             foreach (Type type in typeof(PickupObject).Assembly.GetTypes())
@@ -223,6 +225,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            if (plugin.droppingGunSoulIntoPile) return true;
             if (plugin.localDowned || plugin.settlementPending || plugin.settlementFinalized || plugin.CheckpointLocalBlocked) return false;
             if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.NearestPrivatePickup() != null))
             {
@@ -283,6 +286,7 @@ namespace EtgMultiplayer
 
         private void ObserveLocalDrop(PickupObject pickup, DebrisObject debris)
         {
+            if (droppingGunSoulIntoPile) return;
             // Every rejection names its gate once: an archived "the thrown gun vanished" failure
             // could not be attributed because this path returned silently.
             string gate = null;
