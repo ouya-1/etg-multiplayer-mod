@@ -2244,12 +2244,6 @@ namespace EtgMultiplayer
             if (step <= 0f || restDistance <= 0.0001f) return;
             Vector2 direction = toRest / restDistance;
             proxy.pos += direction * step;
-            if (Mathf.Abs(direction.x) > 0.05f)
-            {
-                // 原生的朝向由 `AIActor` 按速度定；副本按本帧位移的方向定（同一观感）。
-                proxy.flip = direction.x < 0f;
-                proxy.lastFacingX = proxy.pos.x;
-            }
         }
 
         // 环绕：照 `PlayerOrbital.HandleMotion`（`decompiled/PlayerOrbital.cs:351-384`）——
