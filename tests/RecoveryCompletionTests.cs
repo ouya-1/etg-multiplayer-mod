@@ -156,7 +156,7 @@ public sealed class PlayerController : UnityEngine.Object
     public SpriteAnimator spriteAnimator = new SpriteAnimator();
     public UnityEngine.Object primaryHand = new UnityEngine.Object(), secondaryHand = new UnityEngine.Object();
     public int DeathsThisRun = 2;
-    public bool ForceZeroHealthState, gunVisible = true, handsVisible = true;
+    public bool ForceZeroHealthState, IsFalling, gunVisible = true, handsVisible = true;
     public readonly HashSet<string> inputs = new HashSet<string>();
     public PlayerInputState input = PlayerInputState.AllInput;
     public PlayerController() { healthHaver = new HealthHaver { owner = this }; }
@@ -193,9 +193,15 @@ namespace EtgMultiplayer
         public PeerHandle(int value) { this.value = value; }
         public bool IsValid { get { return value > 0; } }
     }
+    internal enum CoopRevivalKind : byte { Ordinary, FriendshipCookie, HeroSacrifice }
+
     public partial class EtgMultiplayerPlugin
     {
         private static EtgMultiplayerPlugin Instance;
+        private bool localHeroEligible;
+        private System.Collections.IEnumerator cookieRevival, heroSacrificeRoutine;
+        private void StopCoroutine(System.Collections.IEnumerator routine) { }
+        private void ClearHeroSacrifice() { }
         private const float PeerTimeout = 10f;
         private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
         private bool clientRecoveryRequired = true, clientRecoveryApplied = true, clientJournalRestoreActive;

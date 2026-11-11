@@ -210,6 +210,14 @@ namespace EtgMultiplayer
         private int ordinaryRestores, fullTails, submissions;
         private byte submittedProfile;
         private static int checks, failures;
+        private int lastDownSlot = -1;
+        private bool localHeroEligible;
+        private IEnumerator heroSacrificeRoutine;
+        private PlayerController heroSacrificePlayer;
+
+        private IEnumerator RunHeroSacrifice(PlayerController player) { yield break; }
+        private void ApplyHeroSacrificePause() { }
+        private void ClearHeroSacrifice() { }
 
         private bool LocalVitalsReady() { return vitalsReady; }
         private void StartCoroutine(IEnumerator routine) { started.Add(routine); }
@@ -300,7 +308,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin host = Endpoint();
             host.Down(1);
-            host.CommitCoopRevival(1, 1, 0, 2, true);
+            host.CommitCoopRevival(1, 1, 0, 2, CoopRevivalKind.FriendshipCookie);
             byte[] packet = host.BuildCoopLifePacket();
             EtgMultiplayerPlugin client = Endpoint(true, 1, robot);
             client.Down(1);
@@ -352,8 +360,8 @@ namespace EtgMultiplayer
             host.Down(1);
             Check(!FriendshipCookieCanBeUsed(cookie, GameManager.Instance.PrimaryPlayer, ref usable) && usable, "cookie target usable");
             Check(!ActiveItemHealPrefix(cookie, GameManager.Instance.PrimaryPlayer), "host suppresses original effect");
-            Check(host.GetCoopLife(1).fullRevive && host.started.Count == 0 && host.GetRunStats(0).revives == 1, "host commits remote only");
-            Check(!host.CommitCoopRevival(1, 1, 0, 2, true), "same death cannot commit twice");
+            Check(host.GetCoopLife(1).revival == CoopRevivalKind.FriendshipCookie && host.started.Count == 0 && host.GetRunStats(0).revives == 1, "host commits remote only");
+            Check(!host.CommitCoopRevival(1, 1, 0, 2, CoopRevivalKind.FriendshipCookie), "same death cannot commit twice");
 
             EtgMultiplayerPlugin client = Endpoint(true, 2);
             client.Down(0);
@@ -367,13 +375,13 @@ namespace EtgMultiplayer
             Drain(host.started[0]);
             Check(!host.localDowned && GameManager.Instance.PrimaryPlayer.healthHaver.health == 6f, "host native tail full health");
             host = Endpoint(); host.Down(3);
-            Check(host.ExecuteCookieRevival(new Vector2(29f, 0f), 2) && host.GetCoopLife(3).fullRevive
+            Check(host.ExecuteCookieRevival(new Vector2(29f, 0f), 2) && host.GetCoopLife(3).revival == CoopRevivalKind.FriendshipCookie
                 && host.started.Count == 0, "remote rescues third peer by host decision");
             host = Endpoint(); host.Down(2); host.Down(3);
             Check(!host.ExecuteCookieRevival(Vector2.zero, 2) && host.GetCoopLife(3).downed, "down initiator cannot execute");
 
             host = Endpoint(); host.Down(1);
-            host.CommitCoopRevival(1, 1, 0, 2, true);
+            host.CommitCoopRevival(1, 1, 0, 2, CoopRevivalKind.FriendshipCookie);
             byte[][] packets = new byte[3][];
             packets[0] = host.BuildCoopLifePacket();
             SetLifePhase(host.GetCoopLife(1), LifePhaseRecovering, LifeReasonCommitted);
@@ -393,13 +401,13 @@ namespace EtgMultiplayer
                 Check(GameManager.Instance.PrimaryPlayer.healthHaver.health == 6f && !client.localDowned, "codec full health not ordinary heal");
             }
             host.ObserveCoopVitals(1, 2, true);
-            Check(!host.GetCoopLife(1).fullRevive && host.GetCoopLife(1).downed, "new death clears full revival");
-            Check(host.CommitCoopRevival(1, 2, 0, 2) && !host.GetCoopLife(1).fullRevive
-                && !host.CommitCoopRevival(1, 2, 0, 2, true), "ordinary rescue wins same death");
+            Check(host.GetCoopLife(1).revival == CoopRevivalKind.Ordinary && host.GetCoopLife(1).downed, "new death clears full revival");
+            Check(host.CommitCoopRevival(1, 2, 0, 2) && host.GetCoopLife(1).revival == CoopRevivalKind.Ordinary
+                && !host.CommitCoopRevival(1, 2, 0, 2, CoopRevivalKind.FriendshipCookie), "ordinary rescue wins same death");
 
             client = Endpoint(true, 1); client.Down(1);
             byte[] invalid = (byte[])packets[2].Clone();
-            invalid[16 + CoopLifeRecordSize + 51] = 2;
+            invalid[16 + CoopLifeRecordSize + 51] = 3;
             client.HandleCoopLife(invalid);
             Check(!client.hasCoopLifeRevision && client.started.Count == 0, "illegal full flag rejected at wire boundary");
             client.HandleCoopLife(packets[2]);
@@ -451,7 +459,7 @@ namespace EtgMultiplayer
                     && player.nativeDisposals == 1 && client.cookieRevivingPlayer == null && client.cookieRevival == null, "only own coroutine canceled stage " + stage);
                 Check(!player.IsCurrentlyCoopReviving && player.input.Count == 0 && !client.localDowned
                     && player.CurrentInputState == PlayerInputState.AllInput, "canceled native input cleared");
-                Check(!floor || !client.GetCoopLife(1).fullRevive, "floor clears revival type");
+                Check(!floor || client.GetCoopLife(1).revival == CoopRevivalKind.Ordinary, "floor clears revival type");
             }
             client = FullTarget();
             if (client.started.Count == 1)

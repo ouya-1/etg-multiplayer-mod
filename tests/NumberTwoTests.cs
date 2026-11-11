@@ -107,6 +107,7 @@ namespace EtgMultiplayer
         private int mySlot;
         private bool localDowned;
         private PlayerController cookieRevivingPlayer;
+        private PlayerController heroSacrificePlayer;
         private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();

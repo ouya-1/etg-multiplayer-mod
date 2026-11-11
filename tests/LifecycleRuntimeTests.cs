@@ -117,9 +117,11 @@ public sealed partial class RuntimeSmokeTests
                 Invoke("AcceptRescuePulse", 2, pulse);
                 Check(!PickupMap("rescueChannels").Contains(2),
                     "a delayed hold packet cannot undo a newer release");
-                Check((bool)Invoke("CommitCoopRevival", 3, 1, 2, 1, false),
+                object ordinaryRevival = Enum.Parse(typeof(EtgMultiplayerPlugin)
+                    .GetMethod("CommitCoopRevival", Hidden).GetParameters()[4].ParameterType, "Ordinary");
+                Check((bool)Invoke("CommitCoopRevival", 3, 1, 2, 1, ordinaryRevival),
                     "the host commits a matching downing exactly once");
-                Check(!(bool)Invoke("CommitCoopRevival", 3, 1, 2, 1, false)
+                Check(!(bool)Invoke("CommitCoopRevival", 3, 1, 2, 1, ordinaryRevival)
                     && (int)Invoke("GetRunStats", 2).GetType().GetField("revives")
                         .GetValue(Invoke("GetRunStats", 2)) == 1,
                     "duplicate revival commits cannot award a second rescue");
@@ -239,7 +241,9 @@ public sealed partial class RuntimeSmokeTests
                 yield return null;
                 Check(!(bool)Invoke("RosterAllDead"),
                     "an online teammate with no accepted death report prevents a premature team wipe");
-                bool committed = (bool)Invoke("CommitCoopRevival", 0, 1, 1, 1, false);
+                object ordinaryRevival = Enum.Parse(typeof(EtgMultiplayerPlugin)
+                    .GetMethod("CommitCoopRevival", Hidden).GetParameters()[4].ParameterType, "Ordinary");
+                bool committed = (bool)Invoke("CommitCoopRevival", 0, 1, 1, 1, ordinaryRevival);
                 Check(committed && !health.IsDead
                     && health.GetCurrentHealth() == 1f && player.IsInputOverridden == oldInput
                     && player.CurrentInputState == oldInputState,
@@ -248,7 +252,7 @@ public sealed partial class RuntimeSmokeTests
                     + " input=" + player.CurrentInputState + "/" + oldInputState
                     + " override=" + player.IsInputOverridden + "/" + oldInput + ")");
                 health.ForceSetCurrentHealth(0.5f);
-                Check(!(bool)Invoke("CommitCoopRevival", 0, 1, 1, 1, false) && health.GetCurrentHealth() == 0.5f,
+                Check(!(bool)Invoke("CommitCoopRevival", 0, 1, 1, 1, ordinaryRevival) && health.GetCurrentHealth() == 0.5f,
                     "a duplicate rescue never heals a revived player for a second time");
                 float until = Time.unscaledTime + 2.2f;
                 while (Time.unscaledTime < until) yield return null;
