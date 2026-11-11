@@ -955,8 +955,9 @@ namespace EtgMultiplayer
                     coinClaimStalePoseAccepts++;
                 }
             }
+            // Meta currency also collects natively when its player leaves the room.
             if (!valid || claimerFloor != coin.floor
-                || (claimerPos - livePos).sqrMagnitude > CoinClaimMaxDistanceSq
+                || (!coin.isMeta && (claimerPos - livePos).sqrMagnitude > CoinClaimMaxDistanceSq)
                 || IsCoopDown(slot))
             {
                 coinCollectRejects++;
