@@ -98,6 +98,7 @@ namespace EtgMultiplayer
         public const byte FlagFlip = 2;       // 精灵水平翻转（原生 `tk2dBaseSprite.FlipX`）
         public const byte FlagMoving = 4;     // 持有端说"这具身体正在移动"（只用于诊断）
         public const byte FlagVisible = 8;    // 持有端说"这一帧它被画出来了"
+        public const byte FlagLuteBuff = 32;
 
         private const byte FlagKnown = FlagDefinition | FlagFlip | FlagMoving | FlagVisible;
         // kind=4 的允许掩码：没有可选的身份缺省（definition 必带）、没有水平 Flip（垂直翻转是
@@ -122,9 +123,10 @@ namespace EtgMultiplayer
             defLength = data[at + 9];
             if (kind != KindActor && kind != KindOrbital && kind != KindOrbitalUpgrade && kind != KindHover)
                 return false;
-            // M1：先读 kind 再按 kind 选允许掩码。kind=1..3 的判据逐字不变（bit4 仍被拒）；
+            // M1：先读 kind 再按 kind 选允许掩码。kind=1..3 仍拒 bit4；
             // 只有 kind=4 接受 FlagHoverYFlip，且写端只在 kind=4 上置它。
-            byte allowedFlags = kind == KindHover ? FlagKnownHover : FlagKnown;
+            byte allowedFlags = kind == KindHover ? FlagKnownHover
+                : kind == KindActor ? (byte)(FlagKnown | FlagLuteBuff) : FlagKnown;
             if ((flags & ~allowedFlags) != 0) return false;
             if (defLength > data.Length - at - RecordHeaderSize) return false;
             bool hasDefinition = (flags & FlagDefinition) != 0;
