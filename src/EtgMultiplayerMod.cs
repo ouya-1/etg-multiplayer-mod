@@ -91,7 +91,8 @@ namespace EtgMultiplayer
         // 0.256.0 = **未部署**：#790 公共接纳兼容号256，内包wire byte仍为255。
         // 0.257.0 = **未部署**：#564 枪魂全灭单目标与共享世界重置，wait32/F0/F1/F2。
         // 0.258.0 = **未部署**：#529 团队Spice污染状态0xEB与生成快照P:Spice；内包wire byte仍255。
-        public const string PluginVersion = "0.258.0";
+        // 0.259.0 = **未部署**：#572 原成功拾取闪光事件改用0x1E，保留Superhot 0xD9与wire byte255。
+        public const string PluginVersion = "0.259.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -345,6 +346,8 @@ namespace EtgMultiplayer
         {
             public uint playerDustSequence;
             public bool hasPlayerDustSequence;
+            public uint consumablePickupVfxSequence;
+            public bool hasConsumablePickupVfxSequence;
             public SuperhotSample superhot;
             public uint superhotSequence;
             public int superhotFloor;
@@ -1524,6 +1527,7 @@ namespace EtgMultiplayer
                 try { InstallPlayerItemPoofHooks(h); }
                 catch (Exception e) { LogBoth("Player item poof hooks failed: " + e); }
                 InstallPlayerDustHooks(h);
+                InstallConsumablePickupVfxHooks(h);
                 // P5-10：Magnificence 全局掉落调控器（四人共享一个计数器，主机权威）。
                 try { InstallMagnificenceHooks(h); }
                 catch (Exception e) { LogBoth("Magnificence hooks failed: " + e); }
@@ -5196,6 +5200,7 @@ namespace EtgMultiplayer
             playerDustCaptures.Clear();
             playerDustOwner = null;
             hasPlayerDustSeen = false;
+            hasConsumablePickupVfxSeen = false;
             ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
@@ -6953,6 +6958,7 @@ namespace EtgMultiplayer
             // #640/#647：玩家道具一次性 poof（主机 → 全体；客机按 itemId 取同一份 prefab 重放）。
             else if (type == PlayerItemPoofWire.Message) { if (IsClient) HandlePlayerItemPoof(data); }
             else if (type == PlayerDustWire.Message) { if (IsClient) HandlePlayerDust(data); }
+            else if (type == ConsumablePickupVfxWire.Message) { if (IsClient) HandleConsumablePickupVfx(data); }
             // #642：可踢物 Interact 的那一声（主机 → 全体；客机在 host primary 的位置重放一次）。
             else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
             // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
@@ -7268,6 +7274,8 @@ namespace EtgMultiplayer
                     return AuthoredAudioDeliveryWire.Validate(data, ProtocolRevision);
                 case PlayerImpactAudioWire.Message:
                     return PlayerImpactAudioWire.Validate(data, ProtocolRevision);
+                case ConsumablePickupVfxWire.Message:
+                    return ConsumablePickupVfxWire.Valid(data, ProtocolRevision);
                 case PlayerBurnBurstWire.Message:
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
                 case PlayerItemPoofWire.Message:
