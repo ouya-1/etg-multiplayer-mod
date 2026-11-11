@@ -364,6 +364,7 @@ namespace EtgMultiplayer
                 // #640/#647：玩家道具一次性 poof（楼层作用域的表现事件）。少了这一行，
                 // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
                 || type == PlayerItemPoofWire.Message
+                || type == PlayerDustWire.Message
                 // #642：可踢物 Interact 音效（楼层作用域的一次性事件）。
                 || type == KickableKickAudioWire.Message
                 // #643：玩家围巾的持续网格（楼层作用域的表现状态）。
@@ -740,6 +741,8 @@ namespace EtgMultiplayer
             // #643：客机自己那份围巾的网格上行；主机本地应用 + 原样转发给其余客机。
             if (packet[4] == ScarfMeshWire.Message)
             { HandleScarfMeshUplink(packet, connection); return; }
+            if (packet[4] == PlayerDustWire.Message)
+            { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgEnemyRequest) HandleEnemyRequest(packet, source);
             else if (packet[4] == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest)
                 HandleTemplateCatalogRequest(packet, connection);
