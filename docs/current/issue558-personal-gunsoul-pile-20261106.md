@@ -2,6 +2,16 @@
 
 基线cb449b38 / 协议151，独立分支fix/558-personal-gunsoul-pile。[实际PR561](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/561)已open，初实现dfd775e0六路径、远端文件/head实核。Issue558当前2/3（本轮+2），产品两src仅41增0删：新GunSoulPile37行、Pickups接线4行。STATIC有限接受；源码绑定CLR46/0与合法完整编译成立，R1未原生。保持open、不合并、不推main、不实机/部署/发行。
 
+## 2026-11-11 主线整合检查
+
+基线PR741 `ede93740`，原PR561正常merge的独立候选`456df46b`，与#500/#517顺序整合为`0ab1c484`。当前协议244/0.244.0不改；下文旧PASS/依赖失败/清理拒绝保持历史原义。
+
+独立候选完整编译434源、0错误/73警告；模型正例compile0/test0、46/0。三单源负控均实际compile0/test1，drop-gate 46/9、public-observation 46/10、scope-clear 46/19，完整终点且命中目标FAIL，不把wrapper0当变异产品通过。组合再编435源/63PNG/18引用、0错误/73警告并复验46/0；受检投影无Git差异，不称组合重跑负控或所有外部程序集逐字相同。独立静态确认原生源码唯一DropPassiveItem(PassiveItem)接点及私包scope；Harmony合成指令与伪掉落/grounded/Unity/transport模型不是真实安装或致死回收验收。
+
+命令与原日志在`%TEMP%/etgm-triage-20261110/parallel-558-r1/`及`integrated-500-517-558-{build,models}-r1/`；模型内部结果`%TEMP%/etgm558-parallel-{none,drop-gate,public-observation,scope-clear}-r1/`和`etgm558-integrated-none-r1/`。模型生成输入/EXE/依赖副本与full scratch已清，保轻量结果/日志及当前组合DLL。旧拒绝范围不动。
+
+**当前进度：已勾 2/3（本轮 +0）**。整合PR合入后按用户口径关闭#558/原PR561；R1及完整GunSoul/Bonfire Reset缺证不补成通过。未实机、部署、发行，未用WINDOW，N/T不适用。
+
 ## 八项判定
 
 1. 原版：wiki [Gun Soul](https://enterthegungeon.wiki.gg/wiki/Gun_Soul)仅覆盖索引，raw两次及fandom均403，未读内容不作事实。`decompiled/ExtraLifeItem.cs:106/:132` DARK_SOULS触发；`PlayerController.cs:5226/:5235/:5237/:5243/:5252`创建尸包、标本人IDX、存钱包并清本人钱包，仅可丢/非PersistsOnDeath/DARK_SOULS被动转包，末尾隐藏物品。不是丢全inventory。
