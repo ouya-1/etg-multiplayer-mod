@@ -186,6 +186,21 @@ public sealed partial class RealPlayProbe
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "greenfire")
                     || EnemyRosterOptionText(options[i], "greenfire") == "direct") greenWatch = true;
+            // #448 R1 客机那一半：产品为同伴建的头顶标。
+            bool luteWatch = false;
+            bool luteClientSpawn = false;
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (EnemyRosterOptionFlag(options[i], "lute")) luteWatch = true;
+                // 轮换：客机自己也造 Dog + 506 并开火，主机侧只读产品代理。
+                if (EnemyRosterOptionFlag(options[i], "luteclient"))
+                {
+                    luteWatch = true; luteClientSpawn = true;
+                    // 客机侧也要置：`EnemyRosterLuteSample` 用它决定本端是持有端还是观察端。
+                    luteClientMode = true;
+                }
+            }
+            bool luteClientSpawned = false;
             EnemyRosterFormWatch = false;
             for (int i = 0; i < options.Count; i++)
                 if (EnemyRosterOptionFlag(options[i], "form")) EnemyRosterFormWatch = true;
@@ -216,6 +231,31 @@ public sealed partial class RealPlayProbe
             {
                 if (!shootMode) EnemyRosterKeepPlayersAlive();
                 if (greenWatch) EnemyRosterGreenFireSample("-", -1);
+                if (luteClientSpawn && !luteClientSpawned)
+                {
+                    PlayerController self = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+                    if (self != null)
+                    {
+                        EnemyRosterLuteShoot(null, -1, "client");
+                        luteClientSpawned = true;
+                    }
+                }
+                if (luteClientSpawned && luteWalk)
+                {
+                    PlayerController self = GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer;
+                    if (self != null)
+                    {
+                        float now = Time.realtimeSinceStartup;
+                        if (now >= luteNextPulseAt)
+                        {
+                            luteNextPulseAt = now + 2.0f;
+                            luteWalkDir = -luteWalkDir;
+                            try { self.ForceMoveToPoint(self.CenterPosition + new Vector2(luteWalkDir * 3.5f, 0f), 0f, 1.8f); }
+                            catch (Exception) { }
+                        }
+                    }
+                }
+                if (luteWatch) EnemyRosterLuteSample(null, -1);
                 if (rootWatch) EnemyRosterRootSample(roots, rootUntil, rootLife);
                 if (stunWatch) EnemyRosterStunSampleProduct();
                 if (crystalWatch) EnemyRosterCrystalSampleClient();
@@ -447,6 +487,15 @@ public sealed partial class RealPlayProbe
             int crystalGunId = (int)EnemyRosterOptionFloat(options[i], "crystangun", 0f, 0f, 10000f);
             bool crystalHeal = EnemyRosterOptionFlag(options[i], "crystalheal");
             bool crystalShotDone = false;
+            // #448 R1：`lute` 让玩家持 506 鲁特琴、对真实 Dog 同伴开火，让原生
+            // `CompanionController.Update` 自己按 `CurrentGun.LuteCompanionBuffActive` 建头顶标。
+            bool luteMode = EnemyRosterOptionFlag(options[i], "lute");
+            if (EnemyRosterOptionFlag(options[i], "lutewalk")) luteWalk = true;
+            if (EnemyRosterOptionFlag(options[i], "lutepulse")) lutePulse = true;
+            if (EnemyRosterOptionFlag(options[i], "luteclient")) luteClientMode = true;
+            if (EnemyRosterOptionFlag(options[i], "luteretire")) luteRetire = true;
+            if (EnemyRosterOptionFlag(options[i], "luteorbital")) luteOrbital = true;
+            bool luteShotDone = false;
             // observation=death：边跑边记这一具的死亡链事实（只读）。
             EnemyRosterDeathDeath deathWatch = EnemyRosterOptionFlag(options[i], "death")
                 || EnemyRosterOptionText(options[i], "death") != null
@@ -552,6 +601,59 @@ public sealed partial class RealPlayProbe
                 // 只是把这个变量隔离掉；本窗读数因此只回答「自然解除」，不回答伤害。
                 if (crystalHeal && crystalShotDone && actor != null && actor.healthHaver != null)
                     actor.healthHaver.FullHeal();
+                if (luteMode && !luteShotDone
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.25f)
+                {
+                    EnemyRosterLuteShoot(actor, i, guids[i]);
+                    luteShotDone = true;
+                }
+                if (luteMode && luteWalk && combatPlayer != null && actor != null)
+                {
+                    // 「随同伴移动」：让持琴的玩家真的走过去（原生 `ForceMoveToPoint`），
+                    // Dog 的跟随行为会把标一起带走。目标点在玩家两侧交替，避免撞墙。
+                    float now = Time.realtimeSinceStartup;
+                    if (now >= luteNextPulseAt)
+                    {
+                        luteNextPulseAt = now + 2.0f;
+                        luteWalkDir = -luteWalkDir;
+                        Vector2 target = combatPlayer.CenterPosition + new Vector2(luteWalkDir * 3.5f, 0f);
+                        try { combatPlayer.ForceMoveToPoint(target, 0f, 1.8f); }
+                        catch (Exception error) { Log("ROSTER-LUTE walk-failed=" + error.GetType().Name); }
+                    }
+                }
+                if (luteMode && lutePulse && Time.realtimeSinceStartup >= started + entryDwell * 0.30f)
+                {
+                    // 短按：扣→松→扣→松，每段 0.5 秒。测的是原生的
+                    // `m_hasLuteBuff && !LuteCompanionBuffActive` 那条 else-if 能不能把标拆掉、
+                    // 再开又建起来。
+                    float now = Time.realtimeSinceStartup;
+                    if (now >= luteNextPulseAt)
+                    {
+                        luteNextPulseAt = now + 0.5f;
+                        lutePulseHeld = !lutePulseHeld;
+                        CombatTrigger(lutePulseHeld);
+                        Log("ROSTER-LUTE-PULSE held=" + (lutePulseHeld ? 1 : 0) + " tc=" + EnemyRosterClock());
+                    }
+                }
+                if (luteMode && luteRetire && !luteRetired
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.85f)
+                {
+                    luteRetired = true;
+                    Log("ROSTER-LUTE-RETIRE dog=" + (luteCompanion != null ? luteCompanion.name : "-")
+                        + " tc=" + EnemyRosterClock());
+                    if (luteCompanion != null && luteCompanion.gameObject != null)
+                        UnityEngine.Object.Destroy(luteCompanion.gameObject);
+                }
+                // 轮换窗口（`luteclient`）主机不持琴，但**要读产品建出来的客机代理**，
+                // 所以采样条件不能只看 `luteMode`。
+                if (luteMode || luteClientMode) EnemyRosterLuteSample(actor, i);
+                // 驻留结束时松开扳机，让原生自己把头顶标拆掉（`m_hasLuteBuff` 那条 else-if）。
+                // `luteretire` 窗口**不松扳机**：R2 要的是「标还亮着的时候同伴根没了」，
+                // 若按常规在 75% 松手，等到 85% 销毁时标早被原生那条 else-if 收掉了，
+                // 验的就变成「松手后消失」而不是「生灭后不残留」。
+                if (luteMode && !lutePulse && !luteRetire
+                    && Time.realtimeSinceStartup >= started + entryDwell * 0.75f)
+                    CombatTrigger(false);
                 if (deathWatch != null) EnemyRosterDeathSample(deathWatch);
                 if (poseRoots != null)
                     EnemyRosterRootPoseHost(poseRoots, actor, EnemyRosterActorGuid(actor, guids[i]));
@@ -3142,6 +3244,124 @@ public sealed partial class RealPlayProbe
     }
 
     private readonly Dictionary<string, string> greenFireLog = new Dictionary<string, string>();
+    // #448 R1：真实 Dog 同伴 + 506 鲁特琴。同伴用原生 `CompanionController.Initialize(player)`
+    // 认主，头顶标由原生 `CompanionController.Update` 按 `CurrentGun.LuteCompanionBuffActive`
+    // （`Gun.cs:667` = `IsLuteCompanionBuff && IsFiring`）自己 `PlayEffectOnActor` 造，
+    // 夹具不开火以外的任何一步。
+    private bool luteCompanionReady;
+    private CompanionController luteCompanion;
+    // R1 剩下的三项：`lutewalk` 让持琴的玩家走起来（标要随同伴移动）；
+    // `lutepulse` 把按住改成两段短按（扣→松→扣→松），验的是「停止开火即消失、再开又出现」；
+    // `luteclient` 让**客机**持琴持 Dog，主机侧改读产品代理——覆盖「主客轮换持有者」。
+    private bool luteWalk, lutePulse, luteClientMode;
+    // R2 的「根生灭不残留标」：驻留 85% 时把 Dog 销毁，之后继续读标。
+    private bool luteRetire;
+    private bool luteRetired;
+    // R2 的「orbitals/hover 不误产」：同一端再挂一个**真实**轨道道具，
+    // 看产品会不会在 orbital 代理上也点出鲁特增益标。
+    private bool luteOrbital;
+    private float luteNextPulseAt;
+    private bool lutePulseHeld;
+    private int luteWalkDir = 1;
+
+    private void EnemyRosterLuteShoot(AIActor actor, int index, string guid)
+    {
+        // `actor` 只在主机侧用（那具陪练敌人）；轮换窗口（客机持琴）传 null 是合法的，
+        // 真正需要的只有**本端玩家**。`combatPlayer` 是 floor-progression 在主机侧设的，
+        // 客机侧没有，所以这里统一取本端 `PrimaryPlayer`。
+        PlayerController luteOwner = combatPlayer != null
+            ? combatPlayer : (GameManager.Instance == null ? null : GameManager.Instance.PrimaryPlayer);
+        if (luteOwner == null)
+        {
+            Log("ROSTER-LUTE idx=" + index + " skipped=no-player");
+            return;
+        }
+        // 按原生 `CompanionItem.CreateCompanion`（`decompiled/CompanionItem.cs:81-88`）的同一串：
+        // Instantiate(Dog prefab) → GetOrAddComponent<CompanionController> → Initialize(owner)
+        // → 注册 ghost collision。夹具不调用 `CompanionItem` 本身（那要一份 item 存档），
+        // 但走的还是这一串原生调用，不是自己拼一个假同伴。
+        const string dogGuid = "c07ef60ae32b404f99e294a6f9acba75";
+        AIActor dogPrefab = EnemyDatabase.GetOrLoadByGuid(dogGuid);
+        if (dogPrefab == null)
+        {
+            Log("ROSTER-LUTE idx=" + index + " skipped=dog-prefab-missing");
+            return;
+        }
+        GameObject dogObject = UnityEngine.Object.Instantiate(dogPrefab.gameObject,
+            luteOwner.transform.position + new Vector3(1.125f, -0.3125f, 0f), Quaternion.identity);
+        CompanionController companion = dogObject.GetOrAddComponent<CompanionController>();
+        try { companion.Initialize(luteOwner); }
+        catch (Exception error)
+        {
+            Log("ROSTER-LUTE idx=" + index + " init-failed=" + error.GetType().Name + ":" + error.Message);
+            return;
+        }
+        if (companion.specRigidbody != null)
+            PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(companion.specRigidbody);
+        luteCompanion = companion;
+        luteCompanionReady = true;
+        // 之后所有采样都看这一具 Dog，而不是 roster 的陪练敌人。
+        actor = dogObject.GetComponent<AIActor>();
+        Gun lute = null;
+        foreach (PickupObject item in PickupObjectDatabase.Instance.Objects)
+        {
+            Gun candidate = item as Gun;
+            if (candidate != null && candidate.PickupObjectId == 506) { lute = candidate; break; }
+        }
+        if (lute == null)
+        {
+            Log("ROSTER-LUTE idx=" + index + " skipped=gun506-missing");
+            return;
+        }
+        Gun held = luteOwner.inventory.AddGunToInventory(lute, true);
+        Log("ROSTER-LUTE-BEGIN idx=" + index + " guid=" + guid
+            + " dog=" + (actor != null ? actor.name : dogObject.name)
+            + " gun=" + (held == null ? -1 : held.PickupObjectId) + " name=" + (held == null ? "-" : held.name)
+            + " isLute=" + (luteOwner.CurrentGun != null && luteOwner.CurrentGun.IsLuteCompanionBuff ? 1 : 0)
+            + " companionOwner=" + (EnemyRosterCompanionOwner(companion) == luteOwner ? 1 : 0)
+            + " tc=" + EnemyRosterClock());
+        if (luteOrbital)
+        {
+            // 扫数据库找一个**真实**的 `PlayerOrbitalItem`（不硬编码 id），
+            // 用原生 `PlayerController.AcquirePassiveItemPrefabDirectly` 挂上——
+            // 它会走 `PlayerOrbitalItem` 自己的 `Pickup`，把 orbital 加进 `owner.orbitals`。
+            PassiveItem orbitalItem = null;
+            foreach (PickupObject candidate in PickupObjectDatabase.Instance.Objects)
+            {
+                PlayerOrbitalItem orbital = candidate as PlayerOrbitalItem;
+                if (orbital != null && orbital.OrbitalPrefab != null) { orbitalItem = orbital; break; }
+            }
+            if (orbitalItem != null)
+            {
+                luteOwner.AcquirePassiveItemPrefabDirectly(orbitalItem);
+                Log("ROSTER-LUTE-ORBITAL item=" + orbitalItem.name + " id=" + orbitalItem.PickupObjectId
+                    + " orbitals=" + (luteOwner.orbitals == null ? -1 : luteOwner.orbitals.Count)
+                    + " tc=" + EnemyRosterClock());
+            }
+            else Log("ROSTER-LUTE-ORBITAL skipped=no-orbital-item");
+        }
+        // 原生扳机：`Gun.IsFiring` 就是 `m_isCurrentlyFiring`，只有真的按住才会置位。
+        CombatTrigger(true);
+    }
+
+    // 端点采样：主机读原生 `m_luteOverheadVfx`，客机读产品 `proxy.luteVfx`。
+    private static PlayerController EnemyRosterCompanionOwner(CompanionController companion)
+    {
+        FieldInfo field = typeof(CompanionController).GetField("m_owner",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        return field == null ? null : field.GetValue(companion) as PlayerController;
+    }
+
+    // 产品 `CompanionProxy.kind` 的数值 → 可读名字（与 `CompanionsWire` 的常量同义）。
+    private static string CompanionKindTag(string kind)
+    {
+        if (kind == "1") return "actor";
+        if (kind == "2") return "orbital";
+        if (kind == "3") return "orbitalUpgrade";
+        if (kind == "4") return "hover";
+        return "kind" + kind;
+    }
+
     private static string CrystalText(object owner, string name)
     {
         if (owner == null) return "-";
@@ -3396,6 +3616,124 @@ public sealed partial class RealPlayProbe
             Log("ROSTER-CRYSTAL who=client role=" + role + " state=gone id="
                 + stale[i].Substring(stale[i].IndexOf(':') + 1) + " tc=" + EnemyRosterClock());
         }
+    }
+
+    private readonly Dictionary<string, string> luteLogged = new Dictionary<string, string>();
+    // R1 的「画面」：标第一次出现时拍一张（两端各一张），给字段读数配一份独立证据。
+    private readonly Dictionary<string, string> luteShot = new Dictionary<string, string>();
+
+    private void EnemyRosterLuteSample(AIActor actor, int index)
+    {
+        // 和 #446 同一套：持有端读本地那一具，观察端读产品代理。
+        // 轮换窗口（`luteclient`）里主机是观察端，本地根本没有 `luteCompanion`。
+        bool luteReadLocal = luteClientMode ? role == "B" : role == "A";
+        if (luteReadLocal)
+        {
+            CompanionController companion = luteCompanion;
+            bool on = false;
+            if (companion != null)
+            {
+                FieldInfo field = typeof(CompanionController).GetField("m_luteOverheadVfx",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                on = field != null && field.GetValue(companion) as GameObject != null;
+            }
+            // 「随同伴移动」：标是挂在 Dog 身上的，记一下 Dog 与标的当前位置。
+            Vector3 dogAt = Vector3.zero, vfxAt = Vector3.zero;
+            bool hasVfx = false;
+            if (companion != null)
+            {
+                dogAt = companion.transform.position;
+                FieldInfo vf = typeof(CompanionController).GetField("m_luteOverheadVfx",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                GameObject vfx = vf == null ? null : vf.GetValue(companion) as GameObject;
+                if (vfx != null) { hasVfx = true; vfxAt = vfx.transform.position; }
+            }
+            string state = (on ? "up" : "down")
+                + (hasVfx ? " dy=" + (vfxAt.y - dogAt.y).ToString("0.00", CultureInfo.InvariantCulture) : "");
+            // 「随同伴移动」：标挂在 Dog 身上，Dog 一动标就跟着动。位置每变一次记一行
+            // （按 0.5 格量化，避免每帧刷屏），这样"跟着动"是可读的事实而不是推断。
+            if (hasVfx)
+            {
+                string posKey = "pos:" + Mathf.RoundToInt(dogAt.x * 2f) + "," + Mathf.RoundToInt(dogAt.y * 2f);
+                string seenPos;
+                if (!luteLogged.TryGetValue(posKey, out seenPos))
+                {
+                    luteLogged[posKey] = "1";
+                    Log("ROSTER-LUTE-MOVE dogAt=" + dogAt.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                        + dogAt.y.ToString("0.00", CultureInfo.InvariantCulture)
+                        + " vfxAt=" + vfxAt.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                        + vfxAt.y.ToString("0.00", CultureInfo.InvariantCulture)
+                        + " dy=" + (vfxAt.y - dogAt.y).ToString("0.00", CultureInfo.InvariantCulture)
+                        + " tc=" + EnemyRosterClock());
+                }
+            }
+            if (on && !luteShot.ContainsKey(role))
+            {
+                luteShot[role] = "1";
+                string file = Path.Combine(Path.Combine(output, "roster-lute"),
+                    "vfx-" + role + "-tc" + EnemyRosterClock() + ".png");
+                CaptureProbeScreenshot(file);
+                Log("ROSTER-LUTE-SHOT role=" + role + " file=" + file + " tc=" + EnemyRosterClock());
+            }
+            // 标签按**本端角色**打，不写死：轮换窗口里这一端是观察端，写 `host` 会误导。
+            string side = (luteClientMode && role != "B") ? "host-observer" : "host";
+            string seen;
+            if (luteLogged.TryGetValue(side, out seen) && seen == state) return;
+            luteLogged[side] = state;
+            Log("ROSTER-LUTE-VFX who=" + side + " idx=" + index + " state=" + state
+                + " dogAt=" + dogAt.x.ToString("0.00", CultureInfo.InvariantCulture) + ","
+                + dogAt.y.ToString("0.00", CultureInfo.InvariantCulture)
+                + " gun=" + (combatPlayer == null || combatPlayer.CurrentGun == null
+                    ? -1 : combatPlayer.CurrentGun.PickupObjectId)
+                + " firing=" + (combatPlayer != null && combatPlayer.CurrentGun != null
+                    && combatPlayer.CurrentGun.IsFiring ? 1 : 0)
+                + " tc=" + EnemyRosterClock());
+            return;
+        }
+        // 客机侧：产品为这具同伴建的标。
+        // `companionProxies` 是 `Dictionary<int, Dictionary<uint, CompanionProxy>>`，两层都要展开。
+        IDictionary outer = null;
+        try { outer = Field<IDictionary>("companionProxies"); }
+        catch (Exception) { return; }
+        if (outer == null || outer.Count == 0) return;
+        // 逐具记录：哪一具（kind + guid/itemId）带了 `luteVfx`。
+        // R2 的「orbitals/hover 不误产」要看的是**只有 actor 同伴**带标，
+        // 所以不能只回一个 true/false，得把带标的那几具的身份打出来。
+        int count = 0;
+        int withVfx = 0;
+        List<string> tagged = new List<string>();
+        foreach (DictionaryEntry slot in outer)
+        {
+            IDictionary inner = slot.Value as IDictionary;
+            if (inner == null) continue;
+            count += inner.Count;
+            foreach (DictionaryEntry entry in inner)
+            {
+                if (CrystalText(entry.Value, "luteVfx") == "-") continue;
+                withVfx++;
+                tagged.Add(CompanionKindTag(CrystalText(entry.Value, "kind"))
+                    + ":" + (CrystalText(entry.Value, "guid") != "-"
+                        ? CrystalText(entry.Value, "guid") : "item" + CrystalText(entry.Value, "itemId")));
+            }
+        }
+        bool any = withVfx > 0;
+        string tagText = tagged.Count == 0 ? "-" : string.Join("+", tagged.ToArray());
+        string cstate = any ? "up" : "down";
+        if (any && !luteShot.ContainsKey(role))
+        {
+            luteShot[role] = "1";
+            string cshot = Path.Combine(Path.Combine(output, "roster-lute"),
+                "vfx-" + role + "-tc" + EnemyRosterClock() + ".png");
+            CaptureProbeScreenshot(cshot);
+            Log("ROSTER-LUTE-SHOT role=" + role + " file=" + cshot + " tc=" + EnemyRosterClock());
+        }
+        string cseen;
+        if (luteLogged.TryGetValue("client", out cseen) && cseen == cstate) return;
+        luteLogged["client"] = cstate;
+        // 走代理这一侧既可能是客机、也可能是轮换窗口里的主机，按 role 打标签。
+        Log("ROSTER-LUTE-VFX who=observer role=" + role + " state=" + cstate
+            + " proxies=" + count + " withVfx=" + withVfx + " tagged=" + tagText
+            + " tc=" + EnemyRosterClock());
     }
 
     // destroy=health|erase（#370 #157）：在 `EnemyRosterKill` 之外换一条**原生**致死路径。

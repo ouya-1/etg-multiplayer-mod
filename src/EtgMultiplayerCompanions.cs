@@ -146,6 +146,8 @@ namespace EtgMultiplayer
             typeof(OnActiveItemUsedSynergyProcessor).GetField("m_hovers", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo companionHoverTargetGunField =
             typeof(HoveringGunController).GetField("m_targetGun", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo companionLuteVfxField =
+            typeof(CompanionController).GetField("m_luteOverheadVfx", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // 只有**有来源物品**的 orbital 才谈得上 kind=2/3 之分（升级形态读的是
         // `PlayerOrbitalItem.m_synergyUpgradeActive`，`decompiled/PlayerOrbitalItem.cs:34`）。
@@ -450,6 +452,8 @@ namespace EtgMultiplayer
             public float orbitSampleTime;
             public byte wireAngle;
             public bool flip;
+            public bool luteBuff;
+            public GameObject luteVfx;
             public bool visible = true;
             public float lastStateAt;
             public float catchUpTime;
@@ -759,6 +763,7 @@ namespace EtgMultiplayer
             tk2dBaseSprite sprite = null;
             tk2dSpriteAnimator animator = null;
             bool moving = false;
+            bool luteBuff = false;
             if (kind == CompanionKindActor)
             {
                 AIActor actor = entry.target as AIActor;
@@ -767,6 +772,9 @@ namespace EtgMultiplayer
                     sprite = actor.sprite;
                     animator = actor.spriteAnimator;
                     if (actor.specRigidbody != null) moving = actor.specRigidbody.Velocity.sqrMagnitude > 0.01f;
+                    CompanionController companion = actor.GetComponent<CompanionController>();
+                    if (companion != null)
+                        luteBuff = companionLuteVfxField.GetValue(companion) as GameObject != null;
                 }
             }
             else
@@ -796,6 +804,8 @@ namespace EtgMultiplayer
                 flags |= CompanionsWire.FlagVisible;
             }
             if (moving) flags |= CompanionsWire.FlagMoving;
+            if (luteBuff) flags |= CompanionsWire.FlagLuteBuff;
+            if (((entry.flags ^ flags) & CompanionsWire.FlagLuteBuff) != 0) companionStateTimer = 0f;
             entry.flags = flags;
             if (IsCompanionOrbital(kind))
             {
@@ -1586,6 +1596,7 @@ namespace EtgMultiplayer
                 proxy.orbitSamplePending = true;
             }
             proxy.flip = (flags & CompanionsWire.FlagFlip) != 0;
+            proxy.luteBuff = (flags & CompanionsWire.FlagLuteBuff) != 0;
             bool visible = (flags & CompanionsWire.FlagVisible) != 0;
             if (proxy.visible != visible) SetCompanionProxyVisible(proxy, visible);
             if (proxy.go != null && proxy.clips != null && clip >= 0 && clip < proxy.clips.Length)
@@ -2042,6 +2053,7 @@ namespace EtgMultiplayer
             proxy.go = null;
             proxy.sprite = null;
             proxy.babyAnimations = null;
+            proxy.luteVfx = null;
             proxy.clips = null;
             proxy.clip = null;
             proxy.nextBuildAt = 0f;
@@ -2178,7 +2190,27 @@ namespace EtgMultiplayer
             AdvanceCompanionFrame(proxy, dt);
             ApplyCompanionFrame(proxy);
             proxy.go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
-            if (proxy.sprite != null) proxy.sprite.UpdateZDepth();
+            if (proxy.sprite != null)
+            {
+                if (proxy.luteBuff && proxy.luteVfx == null)
+                {
+                    GameObject effect = (GameObject)ResourceCache.Acquire("Global VFX/VFX_Buff_Status");
+                    proxy.luteVfx = SpawnManager.SpawnVFX(effect);
+                    tk2dBaseSprite buffSprite = proxy.luteVfx.GetComponent<tk2dBaseSprite>();
+                    Vector2 centerPosition = proxy.sprite.WorldCenter;
+                    buffSprite.transform.position = new Vector3(centerPosition.x, centerPosition.y + 1.25f, 0f);
+                    proxy.luteVfx.transform.parent = proxy.go.transform;
+                    buffSprite.HeightOffGround = 0.2f;
+                    buffSprite.renderer.enabled = proxy.visible;
+                    proxy.sprite.AttachRenderer(buffSprite);
+                }
+                else if (!proxy.luteBuff && proxy.luteVfx != null)
+                {
+                    UnityEngine.Object.Destroy(proxy.luteVfx);
+                    proxy.luteVfx = null;
+                }
+                proxy.sprite.UpdateZDepth();
+            }
         }
 
         // 跟随：与 `CompanionFollowPlayerBehavior` 同一套判据（理想半径内停、超追半径加速追、

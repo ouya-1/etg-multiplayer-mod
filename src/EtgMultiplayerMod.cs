@@ -73,7 +73,8 @@ namespace EtgMultiplayer
         // 0.238.0 = **未部署**：#430 普通锻造锤六态与同impact环弹身份使用0xDD。
         // 0.239.0 = **未部署**：#452 远端抓手掌命中、owner确认及原生遣返使用0xE0。
         // 0.240.0 = **未部署**：#465 诅咒罐共享占用与罐身动画使用0x7D/kind13。
-        public const string PluginVersion = "0.240.0";
+        // 0.241.0 = **未部署**：#448 普通同伴实际鲁特增益标使用0x9E/flag32。
+        public const string PluginVersion = "0.241.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
