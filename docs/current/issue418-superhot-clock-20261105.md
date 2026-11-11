@@ -2,11 +2,15 @@
 
 日期：2026-11-05。refs #418 #8 #13 #14；基线`f6d04783`、分支`fix/418-superhot-clock`、独占稀疏树`../etgm-418-audit`。本次从既有PR429续修首次入层准入及消息冲突，不重做此前实现。只实现A全楼层合格席位max的手表合成项，不扩全时钟/径向慢速/Boss框架。协议**154 / 0.154.0、0xD8/0xD9**：开放PR424已用152、PR426已用153，本票不混用、不包含或合并其内容。正式下载仍151，未发行/部署。
 
-## 2026-11-12 最新组合（待验）
+## 2026-11-12 最新组合检查
 
 接受Clone PR783 `5c0ec0f1`上正常合原PR429 `8e2e55a1`至prepared `41d4f05b`，再与前厅A PR785 `d1f2554c`正常融合；协议255/0.255.0。r1实际`1751fd80`没有Git冲突但有产品同号：旧手表D8已被当前PlayerItemPoof占用，完整448源编译1/CS0152 duplicate case216，opcode门1/policy-duplicate D8。Python7/0只是源码文本，**r1整体FAILED保留**。另一独立核确认重复case/策略首项和report派发遮蔽，未把7项绿当通过。
 
-仅把新手表上报号D8迁至当前声明/策略空位FE，状态D9保留；产品/策略/两checker和255注释同步，不改已占用Poof D8，不加长度分流或新guard。新候选尚待完整编译与opcode检查，旧388源码/154只历史；math/原时间source有限独立静态成立不代真实运行。保当前Clone waiting4、Hero/Chest/Boss、个人菜单、LAN和前厅A，不带#420未接受产品；#419已随PR778关闭3/4(+0)。
+仅把新手表上报号D8迁至FE，状态D9保留；产品/策略/两checker和255注释同步，不改已占用Poof D8，不加长度分流或新guard。新候选`adc3ee5c`独立固定三项各一次：完整448源码/63PNG/18引用编译0错误/73警告，源码文本7/0，opcode 215声明/190值均可达、policy189/90delta/reasons0。唯一未分类值是world-envelope 0x0F，不是其它缺项；FE上报、D9状态与D8 Poof各自typed可达，Poof仍Event/ReliableNoNagle，FE/D9 State/UnreliableNoDelay。9 parser与7 policy自测均caught；删除Goop分支的内存负例0→1、策略负例0→4，正常终点/sourceCopies0/filesystemMutations0，不能把变异红算当前失败。
+
+独立核数学/原时间source与新FE修补接线、完整编译/result和opcode全部696行原始结果；Python命令/exit独立读，7项raw因跨代理Read抑制只采用主控亲读原文及checker来源，不冒verifier亲读。旧388/154与r1失败原样保；math有限静态不代真实Unity。当前Clone waiting4、Hero/Chest/Boss、个人菜单、LAN与前厅A保留；#419已随PR778关闭3/4(+0)；API/祖先确认#420/原PR428此前随PR715合入关闭3/4(+0)，本轮未改其源或新增验收，先前误标已纠正。
+
+兼容切片`test_haspos_availability.ps1`、`test_room_admission.ps1`、`test_player_shot_lease.ps1`涉及新增时间源清理，但现役入口仍有旧SHA/身份门，本轮未运行、记BLOCKED/缺证，不绕入口；只读mapping不当其编译失败或通过。新完整构建scratch自清，main核r1只result、r2只当前DLL/result，无重解析/消费者；轻量三命令与日志在`%TEMP%/etgm-triage-20261110/integrated-418-r{1,2}/`。正式插件/local/旧拒绝范围不动，真实时间/安装/混版/四端/C4未验。
 
 当前进度：已勾3/4（本轮+0），C4实机未验。只全楼层合格max/持有者roll/多表乘积的手表项，不扩全时钟、旧失败或其它族验收。opcode checker保当前入口，仅同步FE/D9必要delta，不引入ParserDirectory额外路径；将用当前C已存在Roslyn依赖。未用WINDOW（N/T不适用）、未部署/发行，原历史与清理拒绝不改写。
 
