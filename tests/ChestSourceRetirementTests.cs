@@ -378,6 +378,8 @@ namespace EtgMultiplayer
         private void ClearPendingEnvironmentRequestsForObject(int id) {}
         private void HandleCursePotState(byte[] packet)
         { throw new NotSupportedException("Curse pot replay is outside the chest source fixture."); }
+        private void HandleTorchState(TorchEvent state)
+        { throw new NotSupportedException("Torch replay is outside the chest source fixture."); }
         private void HandleCrestDoorState(byte[] packet) {}
         private void HandleKickableState(byte[] packet) {}
         private void HandleFireplaceState(byte[] packet) {}

@@ -101,7 +101,7 @@ def main():
     command = [str(compiler), "-nologo", "-utf8output", "-langversion:5", "-target:exe",
                "-main:EtgMultiplayer.EtgMultiplayerPlugin", f"-out:{executable}", str(fixture), str(generated),
                str(carry_path), str(source_path)]
-    for name in ("ChestCarryWire", "TransactionLedger", "Protocol", "ReliableStream"):
+    for name in ("ChestCarryWire", "TransactionLedger", "Protocol", "ReliableStream", "TorchWire"):
         command.append(str(source / f"EtgMultiplayer{name}.cs"))
     compiled = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(compiled.stdout, end="")
