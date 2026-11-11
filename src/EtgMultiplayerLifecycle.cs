@@ -158,6 +158,8 @@ namespace EtgMultiplayer
             if (bossSanity == null) throw new MissingMethodException("HealthHaver.BossHealthSanityCheck(float)");
             harmony.Patch(bossSanity, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
                 .GetMethod("CoopBossHealthSanityPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerStats), "RecalculateStatsInternal"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NumberTwoStatsTranspiler"));
             coopInteractionHookInstalled = false;
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandlePlayerInput"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopInteractionInputTranspiler"));
