@@ -42,3 +42,17 @@ R1因缺ComposeRadialSlow编译失败，R2因缺System.Collections/IEnumerator�
 未游戏/Unity/Steam/真实UDP/异地四端/跨版本运行、未实机或部署发行，未使用WINDOW。静态核验与离线通过不替代原生完整使用效果验收。
 
 runner已清本轮TEMP生成切片/EXE及完整编译目录/DLL，仅留小型结果/日志。两个本机SDK8.0.423 Roslyn依赖只用于构建、未暂存；活跃候选保留，local/.codegraph/正式插件/用户WIP不触碰。
+
+## 最新主线组合
+
+基线`cd0352d2`（PR772），正常merge原PR762 `dc0514ef`，受检`a76bba86`，协议250。版本冲突保249/250注释。main实际Git父链为`cd0352d2 dc0514ef`，ActiveEffects/authority fixture/runner对dc0514ef diff为空exit0；该来源为main，不冒称verifier执行。
+
+独立执行者先捕获main误改issue411的纯文档活动，预检BLOCKED/零执行。main只撤回自己的两处doc变化并实际核clean/停止写者，重新授权后固定脚本才执行一次；原预检保`%TEMP%/etgm-triage-20261110/preflight-integrated-745.json`，不改成功。
+
+- 指定PS7 `-NoProfile -NonInteractive -File <TEMP>/etgm-triage-20261110/scripts/check_integrated_745.ps1 -ExpectedCommit a76bba8646f0493fd978e3e791fe8476bed323b5`，外层600000ms/exit0。
+- full：`tools/build_review_candidate.ps1 -RetainCandidate -OutputDirectory <TEMP>/etgm-integrated-745-build-r1 -CompileTimeoutSeconds 150`，180000ms/exit0，**442源/63PNG/18引用、0错误73警告**，tool/sourceHead均a76。
+- authority：`tests/test_active_item_authority.ps1 -Label integ745-r1`，120000ms/exit0，**211/0**；10变异皆compile0/completed/run1/summary211，失败23/10/3/28/28/5/1/3/18/3。
+
+新raw：`%TEMP%/etgm-triage-20261110/integrated-745-r1/{checks.json,product.log,authority.log}`；full目录`result.json`与保留DLL；authority `%TEMP%/active-authority-integ745-r1-20261111-203759-416-47f95ed9/result.json`。执行者读取raw，独立Opus补读11个case退出码，不能称执行者预算内已读全部JSON。
+
+独立Opus12calls限定confirmed：kind3只普通拒绝owner、answer原flags、Deferred无ACK、终态水位在旧ordinal执行前阻断、合法共享consumer保留，逐case/full已核。补交main实际Git文字回执后，双亲merge/指定三文件保留也限定confirmed（非verifier执行）。全旧增量和旧Safety30来源未亲核保unverifiable，不标整体正确性。Safety30为dc0514ef旧来源，本轮未跑；cleanup只据runner报告、未盘点。原失败/入口BLOCKED不改，未实机、Steam/Unity/真实网络/跨版本/原生Cookie、部署、发行或WINDOW；保4/4（本轮+0）。
