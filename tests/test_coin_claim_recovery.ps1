@@ -1,8 +1,10 @@
-param([switch]$Mutations)
+param([switch]$Mutations, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\coin-claim-recovery-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path $env:TEMP ('etgm-coin-claim-recovery-' + [guid]::NewGuid().ToString('N'))
+}
 $null = New-Item -ItemType Directory -Path $run
 $source = Join-Path $project 'src\EtgMultiplayerCurrency.cs'
 $income = Join-Path $project 'src\EtgMultiplayerIncome.cs'
@@ -93,7 +95,8 @@ if ($Mutations) {
     passed = $true
     scope = 'Actual extracted product handlers and income domain; stub native entities, transport and wallet application; no Unity/Harmony runtime.'
     rejectedMutants = $mutants
-    inputs = @((@($source,$fixture,$PSCommandPath,$extracted) + $dependencies +
-        @($attract | Where-Object { Test-Path -LiteralPath $_ })) | ForEach-Object { Get-FileHash -LiteralPath $_ })
+    nativeUnityExecution = $false
+    inputs = @($source, $fixture, $PSCommandPath) + $dependencies +
+        @($attract | Where-Object { Test-Path -LiteralPath $_ })
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Output "COIN_RECOVERY_EVIDENCE $run"
