@@ -29,6 +29,16 @@
 
 不实机、不部署、不发行、未用 WINDOW。通过不代表真实 Steam、多机 LAN、四人或全流程验收。PR 合入后的行政关闭不补造实机通过。
 
+### 最新主线组合（2026-11-11）
+
+基线`ee0502e2`（PR774），原PR768正常merge后受检`9cc010b5`，保当前251版本，不带#771未交候选。原runner的finally块缺owner/leafreparse/外部consumer已局部静态确认，whole-file无其它覆盖当时缺正文保unverifiable，不把它改写成confirmed误删。main在组合runner仅补目录/祖先/叶reparse、ACLowner和CIM executable/commandline consumer（排自身PID），全名单预检后删除，失败cleanup blocked，业务/负控不改。
+
+独立未编辑Sonnet用指定PS7 `-NoProfile -NonInteractive -File <TEMP>/etgm-triage-20261110/scripts/check_integrated_754.ps1 -ExpectedCommit 9cc010b5cb0a06c11cd288ef4915996ffdb592d7`一次，outer600000ms/exit0。full180000ms compile150s，完整443源/63PNG/18ref、0错误73警告；entry120000ms，四组均compile0/completed/checks250：candidate0/0，missing-join1/40、missing-host1/64、baseline1/104（runexit/fail），负控正常终点，不当current失败。UDP完整Transport/UdpTransport+既有UdpReceiveTests直csc及CLR各120000ms，compile0/run0、5/0真实loopback，不游戏。
+
+本轮raw/results：`%TEMP%/etgm-triage-20261110/integrated-754-r1/{checks.json,product.log,lan-entry.log,udp-compile.log,udp-runtime.log,cleanup.json}`；full `%TEMP%/etgm-integrated-754-build-r1/result.json`与保留DLL；entry `<candidate>/build/lan-connection-entry-integration-r1/{result.json,candidate.log,missing-join-check.log,missing-host-check.log,baseline.log}`。candidate绝对为`G:/SteamLibrary/steamapps/common/Enter the Gungeon/etgm-integ-1110`。三个baseline输入由main实际Git show接受基线export，`%TEMP%/etgm-triage-20261110/baseline-lan754.json`；main后实际no-index全文比较：Mod/Menu各exit1、仅本票selector/入口改动及注释，Reconnect exit0/无差。来源为main命令，非执行者或verifier亲跑，不冒称独立复读。
+
+本轮没跑旧foyer hash尾，不把原60/62/14当新结果；旧checker零执行BLOCKED保留。entry精确生成CS/EXE/PDB、fullscratch及UDP exe/空目录入口已清，cleanup仅runnerreported/未独立盘面；原raw/当前DLL/必要baseline暂留，验收后退役源码需新跑从Git重建。独立Opus12calls/4源限定confirmed：selector真实结果、两入口在副作用前return、保251、新版runner精确owner/reparse/双字段consumer及全名单预检，cleanup失败不出整体PASS；亲核四entry结果/原始summary、full回执和UDP5/0。baseline来源采用main交接、未独立亲核，cleanup未盘点；不夸全LAN或原生正确。保3/3（本轮+0），未实机/Steam/四人/Unity/部署/发行/WINDOW。
+
 ## 后续审查
 
 - 核心 LAN/IP 入口、UDP、队伍页、前厅准备/出发/保留席位已完成首轮静态扫描；原生大门对照 `decompiled/FoyerGungeonDoor.cs`。
