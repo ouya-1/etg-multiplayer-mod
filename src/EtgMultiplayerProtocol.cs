@@ -628,7 +628,8 @@ namespace EtgMultiplayer
         // 239: #452 0xE0抓手掌命中/owner确认/原生遣返事务，保留既有状态通道。
         // 240: #465 既有0x7D环境包kind13承载诅咒罐共享占用，报告账本独立。
         // 241: #448 既有0x9E同伴记录flag32仅用于普通actor的实际鲁特增益标。
-        public const byte Revision = 241;
+        // 242: #442 新增0xDF普通Bello开枪事实/警告/商店反应，保已有通道。
+        public const byte Revision = 242;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

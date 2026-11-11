@@ -872,6 +872,7 @@ namespace EtgMultiplayer
             Peer removed;
             remotePlayers.TryGetValue(slot, out removed);
             remotePlayers.Remove(slot);
+            RemoveBelloParticipant(slot);
             RetireRemoteIdentity(slot, removed);
             // #361：名单上消失的槽位，延迟列立即回到 `--`；不等下一份表（那一包丢了就要再等一个窗口）。
             InvalidatePingSlot(slot);

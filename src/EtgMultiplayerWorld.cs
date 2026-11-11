@@ -415,6 +415,7 @@ namespace EtgMultiplayer
                 || type == StatusCrystalsWire.Message
                 || type == ForgeHammerWire.Message
                 || type == GripMasterBanishWire.Message
+                || type == BelloReactionWire.Message
                 // P5-10：Magnificence 的两个包都是楼层作用域的（状态整份 / 累计量上报）。
                 // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == MsgMagnificenceState || type == MsgMagnificencePickup
@@ -749,6 +750,7 @@ namespace EtgMultiplayer
                 if (GripMasterBanishWire.TryRead(packet, ProtocolRevision, out message))
                     HandleGripMasterBanish(message, connection.assignedSlot);
             }
+            else if (packet[4] == BelloReactionWire.Message) HandleBelloFiring(packet, connection);
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);

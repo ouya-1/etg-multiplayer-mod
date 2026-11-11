@@ -336,6 +336,7 @@ namespace EtgMultiplayer
             Row(0xDE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgStatusCrystals"),
             Row(0xDD, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgForgeHammer"),
             Row(0xE0, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGripMasterBanish"),
+            Row(0xDF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBelloReaction"),
             Row(0xD5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTreadnaughtPresentation"), // #318 完整原生排气/飞舱盖/pop 表现快照
             Row(0xF3, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFuselierTraps"),
             Row(0xFC, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgLichCosmic"),
