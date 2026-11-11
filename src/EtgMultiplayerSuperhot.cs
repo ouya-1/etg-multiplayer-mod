@@ -8,7 +8,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte MsgSuperhotReport = 0xD8;
+        private const byte MsgSuperhotReport = 0xFE;
         private const byte MsgSuperhotState = 0xD9;
 
         private struct SuperhotSample

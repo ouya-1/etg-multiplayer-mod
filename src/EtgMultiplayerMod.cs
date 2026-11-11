@@ -87,7 +87,7 @@ namespace EtgMultiplayer
         // 0.252.0 = **未部署**：#588 宝箱单目标原生复活类型3/4、生命包箱模式/楼层与环境双位。
         // 0.253.0 = **未部署**：#604 Boss首台落地/Forge原点同房复活类型5。
         // 0.254.0 = **未部署**：#521 全队Clone等待位及floor/checkpoint选中消费席位。
-        // 0.255.0 = **未部署**：#418 全楼层共享手表合成时间项使用0xD8/0xD9。
+        // 0.255.0 = **未部署**：#418 全楼层共享手表合成时间项使用0xFE/0xD9。
         public const string PluginVersion = "0.255.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE

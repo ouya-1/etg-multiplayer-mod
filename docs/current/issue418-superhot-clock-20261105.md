@@ -4,9 +4,11 @@
 
 ## 2026-11-12 最新组合（待验）
 
-接受Clone PR783 `5c0ec0f1`上正常合原PR429 `8e2e55a1`至prepared `41d4f05b`，再与当前前厅A PR785 `d1f2554c`正常融合，无产品冲突；保双方现役清理/派发/策略与D8/D9，协议255/0.255.0。当前没有编译/测试通过结论，旧388源码/154、7项源码文本与170通道只历史，不代当前候选。保当前Clone waiting4、Hero/Chest/Boss复活、个人菜单与LAN地址族，不带#420未接受产品；#419已随PR778合入关闭3/4(+0)。
+接受Clone PR783 `5c0ec0f1`上正常合原PR429 `8e2e55a1`至prepared `41d4f05b`，再与前厅A PR785 `d1f2554c`正常融合；协议255/0.255.0。r1实际`1751fd80`没有Git冲突但有产品同号：旧手表D8已被当前PlayerItemPoof占用，完整448源编译1/CS0152 duplicate case216，opcode门1/policy-duplicate D8。Python7/0只是源码文本，**r1整体FAILED保留**。另一独立核确认重复case/策略首项和report派发遮蔽，未把7项绿当通过。
 
-当前进度：已勾3/4（本轮+0），C4实机未验。只全楼层合格max/持有者roll/多表乘积的手表项，不扩全时钟、旧失败或其它族验收。opcode checker仅保当前入口与新D8/D9必要delta，不引入ParserDirectory额外路径；将用当前C已存在Roslyn依赖。未用WINDOW（N/T不适用）、未部署/发行，原历史与清理拒绝不改写。
+仅把新手表上报号D8迁至当前声明/策略空位FE，状态D9保留；产品/策略/两checker和255注释同步，不改已占用Poof D8，不加长度分流或新guard。新候选尚待完整编译与opcode检查，旧388源码/154只历史；math/原时间source有限独立静态成立不代真实运行。保当前Clone waiting4、Hero/Chest/Boss、个人菜单、LAN和前厅A，不带#420未接受产品；#419已随PR778关闭3/4(+0)。
+
+当前进度：已勾3/4（本轮+0），C4实机未验。只全楼层合格max/持有者roll/多表乘积的手表项，不扩全时钟、旧失败或其它族验收。opcode checker保当前入口，仅同步FE/D9必要delta，不引入ParserDirectory额外路径；将用当前C已存在Roslyn依赖。未用WINDOW（N/T不适用）、未部署/发行，原历史与清理拒绝不改写。
 
 ## 原版与规则
 

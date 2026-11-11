@@ -106,11 +106,11 @@ class SuperhotStaticTests(unittest.TestCase):
         self.assertNotRegex(SOURCE, r"\b(?:try|catch|sha256|SHA256|GetFileHash)\b")
 
     def test_wire_fields_and_floor_dispatch_do_not_bypass_existing_origin(self):
-        self.assertIn("private const byte MsgSuperhotReport = 0xD8;", SOURCE)
+        self.assertIn("private const byte MsgSuperhotReport = 0xFE;", SOURCE)
         self.assertIn("private const byte MsgSuperhotState = 0xD9;", SOURCE)
         self.assertIn("public const byte Revision = 255;", PROTOCOL)
         self.assertIn('public const string PluginVersion = "0.255.0";', MOD)
-        for opcode, name in (("D8", "Report"), ("D9", "State")):
+        for opcode, name in (("FE", "Report"), ("D9", "State")):
             self.assertIn(f'Row(0x{opcode}, ChannelId.State, DeliveryKind.UnreliableNoDelay, '
                           f'TransportPolicySource.Audited, "MsgSuperhot{name}")', POLICY)
         self.assertIn("|| type == MsgSuperhotReport || type == MsgSuperhotState", WORLD)
