@@ -2,7 +2,15 @@
 
 更新：2026-11-12；关联 [#802](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/802)。当前进度：已勾 **3/3（本轮 +3）**，仅本票离线范围，待PR；未实机/部署/发行。
 
-## 最小改动与候选
+## 当前259组合
+
+当前进度：已勾 **3/3（本轮 +0）**。原PR804/8caff正常merge到已接受PR803/main66a85185，冻结 `8b5b47e6`，只有Clean原size一行，保最新拾取闪光、Gate/F9与Spice；compat259/wire255不变。
+
+独立三检查各一次：完整453源码/63资源/18引用、compiler0/0错误/102警告，source/toolHead均8b5；真类current/固定old6ca文本44具名220/0、65536UTF16×六预算393216对照/1966080sweepchecks/总1966300/0、首差none；directory真源码切片52/0、compile/test0。五项检查存在重叠，不当同数量独立功能判据。限定静态已独立核单行与真实旧类、API oracle/AST提取；实际三JSON/47行文本原日志与directory PASS/52汇总已另行独立核，不造52项逐项记录；旧1187不当本组合通过。
+
+新输出 `TEMP/etgm-triage-20261110/integrated-802-r1`、`TEMP/etgm-integrated-802-build-r1`、`TEMP/etgm-integrated-802-directory-r1` 与整合树 `build/integrated-802-text-r1`；onlylight/currentDLL保，runner已退役source/EXE/privatecompile。实际owner/reparse/consumer盘点只保持checker执行来源。文档后续更新与src/tests/tools/构建输入空diff复用，不冒新跑。未实机/接包/FPS/GC/WINDOW/部署，原清理拒绝保持，父表不因合入关闭。
+
+## 原候选最小改动与检查（保留历史）
 
 实际候选HEAD `1187bd92`、compat **258**/wire **255**，固定修前 `6ca081fe`。editor实际从最新1187隔离启动，本scope与old无差异，未复制main WIP。受检四staged364增1删，产品仅SteamDirectory.Clean的size一行改为 `c <= 0x7F ? 1 : c <= 0x7FF ? 2 : 3`；过滤已先跳control/surrogate/<>[]，预算break/Append/累加/Trim全保。不helper/cache/guard，不扩emoji/Unicode支持，不动版本/协议/调用方预算。
 
