@@ -1,8 +1,12 @@
+param([string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
-$tempRoot = [IO.Path]::GetFullPath($env:TEMP)
-$out = Join-Path $tempRoot ('etgm-corpse-grace-747-' + [guid]::NewGuid().ToString('N'))
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\') }
+    else { Join-Path $tempRoot ('etgm-corpse-grace-747-' + [guid]::NewGuid().ToString('N')) }
+if ([IO.Path]::GetDirectoryName($out) -ne $tempRoot) { throw 'OUTPUT_NOT_TEMP_CHILD' }
+if (Test-Path -LiteralPath $out) { throw 'OUTPUT_NOT_FRESH' }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 function Read-Method([string]$source, [string]$signature) {
@@ -33,6 +37,7 @@ $generated = "using System; using System.Collections.Generic; using UnityEngine;
 # Exclusive TEMP output; no game assemblies, repository build/ or local/ artifacts.
 $null = Get-Item -LiteralPath $tempRoot
 $null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
 Write-Output "CORPSE-GRACE output=$out"
 $sourcePath = Join-Path $out 'CorpseGrace.generated.cs'
 $exe = Join-Path $out 'EnemyCorpseGraceTests.exe'
@@ -58,14 +63,17 @@ try {
         }
         $ancestor = $ancestor.Parent
     }
-    if (Get-Process | Where-Object { $_.ProcessName -eq 'EnemyCorpseGraceTests' -and $_.Path -eq $exe }) {
-        throw "Cleanup blocked by active test process: $exe"
-    }
+    if ((Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'OUTPUT_OWNER_CHANGED' }
+    $consumers = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and
+        (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+         ($_.CommandLine -and $_.CommandLine.IndexOf($out, [StringComparison]::OrdinalIgnoreCase) -ge 0)) })
+    if ($consumers.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
     foreach ($path in @($sourcePath, $exe)) {
         if (Test-Path -LiteralPath $path) {
             if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 throw "Cleanup blocked by reparse file: $path"
             }
+            if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw "SCRATCH_OWNER_MISMATCH: $path" }
             Remove-Item -LiteralPath $path -Confirm:$false
         }
     }
