@@ -4,7 +4,13 @@
 
 在独立隔离工作树中，以冻结的 #745 候选 `a76bba8646f0493fd978e3e791fe8476bed323b5` 为基线，正常未提交合并已检查的 #579 候选 `43a90e163eb67f223406fda249b6de26bee22858`。保留 #474 协议249、#745 协议250与原主动道具拒绝确认、flags、terminal rejection watermark；本票协议251 / 0.251.0，未部署。Hero/Lifecycle/Vitals/楼层/重连/结算与Cookie enum、五处 runtime 反射适配沿用已检查候选，不重设方案。
 
-本轮仅准备组合，不把此前 STATIC/CLR/编译结果当作本组合通过；组合执行检查与独立核验由主控另行记录。当前进度沿用真实 2/3（本轮 +0），原生未验；未执行游戏、Steam、Unity、部署或发行，未用 WINDOW。不更新另一套全局进度。
+当前产品/测试候选`5aac6096`基于已合PR773的`53457c1f`；隔离准备`baeb58a8`正常merge后，主控核src/tests/tools输入无差异再冻结。保#474/249、#745/250注释和拒绝kind3/flags/watermark，本票协议251。五runtime反射调用用真实第五ParameterType的Ordinary枚举，未原生runtime smoke。
+
+独立未编辑Sonnet执行主控固定`%TEMP%/etgm-triage-20261110/scripts/check_integrated_579.ps1 -ExpectedCommit 5aac609694a953bd11fa07c82990a489a86a3eaf`，指定PS7 `-NoProfile -NonInteractive`，外层600000ms，一次exit0；full180000ms，其余10条各120000ms。完整443源/63PNG/18引用、compile0/73警告，Hero1428/0、负1427/1、1372/7、1428/8；Cookie80/0、负80/1、57/25、80/11；NumberTwo62/0及common54/0；authority211/0+10变异。Hero/Cookie均compile0、负test1/正常summary，少跑分支不当通过；1276逐IL标签检查不是功能数。authority11case已独立逐项confirmed compile0/completed、currentrun0/211/0、10mutantrun1/summary211（23/10/3/28/28/5/1/3/18/3），不是仅wrapperPASS。Hero/Cookie正常原始summary由execute579亲读raw，receiptverifier只亲读JSON数值，未亲核summary/少跑归因；旧少跑原因只来源复用，不标本scope新核。cleanup只据回执未盘点，full scratch已入口自清、DLL作为当前候选保留。
+
+本轮原始证据：`%TEMP%/etgm-triage-20261110/integrated-579-r1/{checks.json,product.log,hero-*.log,cookie-*.log,number-two.log,authority.log}`；full `%TEMP%/etgm-integrated-579-build-r1/result.json`与保留DLL；Hero `%TEMP%/etgm579-integrated-{none,last-owner,completion-kind,ordinary-tail}-r1/result.json`；Cookie `%TEMP%/etgm548-integrated-hero-{none,nearest-tie,fullrevive-drop,ordinary-heal-tail}-r1/result.json`；NumberTwo `%TEMP%/etgm517-50000000-0000-4000-8000-000000000001/result.json`；authority `%TEMP%/active-authority-integ579-authority-r1-20261111-205846-958-9206e322/result.json`。大括号对应实际各目录，不是单个路径。full scratch/NumberTwo生成物入口自清，其余cleanup只据回执待核；local与旧拒绝范围不动。
+
+独立Opus12calls/6源限定confirmed：Past claim早return、坠落bit2与Hero8/16域、0/1/2类型+51、普通/Cookie/Hero恢复不互覆、全灭gate不抢正常胜利或终结补正、五runtime反射Ordinary枚举。full回执已核，另receipt Opus12calls/0源读checks+11results确认所有正负数值、authority逐case/正常summary；Hero/Cookie原始summary与少跑原因未独立亲读，采用执行者raw与此前归因，保限制，不说全体产品正确。当前进度保2/3（本轮+0），R1原生未勾；未游戏/Steam/Unity/部署/发行、未用WINDOW。旧历史证据/失败不改写，合入即按用户要求关闭，不当原生验收。
 
 ## 历史候选与证据（2026-11-06，非当前组合结果）
 
