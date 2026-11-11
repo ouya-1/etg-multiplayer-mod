@@ -673,7 +673,8 @@ namespace EtgMultiplayer
                 // assembly and presentation use their existing pose-age limits.
                 // V-1②：尾部（若在）是对端自报的累计发送数。**旧格式的 24 字节心跳照收**——尾部不在
                 // 就读不到新数字，已记录的值保持不变（绝不被读成 0 覆盖掉），这正是 N1 的静默容忍。
-                if (HasHeartbeatDatagramCount(data))
+                // 中继仍保活对应 slot；连接计数与 Ping 尾只认直接 peer。
+                if ((!IsClient || slot == 0) && HasHeartbeatDatagramCount(data))
                 {
                     Peer connection;
                     // 计数器挂在**连接记录**上（"这一条连接解出了多少"是连接的事实），找不到记录时

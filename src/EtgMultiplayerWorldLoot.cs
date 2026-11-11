@@ -1015,7 +1015,7 @@ namespace EtgMultiplayer
         {
             // kind 4 = 世界消耗品；uses = `AmmoPickupMode`（0 ONE_CLIP / 1 FULL_AMMO / 2 SPREAD_AMMO，
             // 见 `EtgMultiplayerPickupState.cs:65`）。
-            if (state == null || state.kind != 4 || state.uses != 2) return;
+            if (state == null || state.kind != 4 || state.uses != 2 || winnerSlot == byte.MaxValue) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             if (player == null || player.inventory == null) return;
