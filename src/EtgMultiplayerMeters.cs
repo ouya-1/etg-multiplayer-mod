@@ -179,7 +179,8 @@ namespace EtgMultiplayer
                     EmitBurningSparks(state, ghost.transform.position, vitals, dt, shaderHigh);
                 if ((bits & MeterWire.Rage) != 0)
                 {
-                    EmitRageSparks(state, ghost.transform.position, vitals, dt, shaderAboveVeryLow);
+                    if (PresentationFor(slot).visible)
+                        EmitRageSparks(state, ghost.transform.position, vitals, dt, shaderAboveVeryLow);
                     // 脸谱不跟满整个 Rage。原生 `HandleRage` 的循环里 `m_elapsed > 1f` 就
                     // `PlayAndDestroyObject("rage_face_vfx_out")` 并把引用置空
                     //（`decompiled/RagePassiveItem.cs:79-84`），而 Rage 本身持续 `Duration = 5`。
