@@ -92,7 +92,9 @@ public sealed partial class RuntimeSmokeTests
                     + " connected=" + connected + " point=" + point + ")");
 
                 // 提交复活后位置、在线状态、槽位都不动：唯一变量是倒地位本身。
-                Invoke("CommitCoopRevival", 3, 1, -1, 1, false);
+                object ordinaryRevival = Enum.Parse(typeof(EtgMultiplayerPlugin)
+                    .GetMethod("CommitCoopRevival", Hidden).GetParameters()[4].ParameterType, "Ordinary");
+                Invoke("CommitCoopRevival", 3, 1, -1, 1, ordinaryRevival);
                 Vector2 after;
                 bool blockingAfter;
                 bool connectedAfter;
