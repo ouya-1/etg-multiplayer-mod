@@ -8641,13 +8641,17 @@ namespace EtgMultiplayer
             if ((hosting || IsClient) && !sessionStarted && LocalFoyerReady())
             {
                 bool ownReady = (lobbyReady & (1 << (IsClient ? mySlot : 0))) != 0;
-                GUI.enabled = !lobbyReadyPending && lobbyEpoch != 0
-                    && (ownReady || LobbyCharactersKnown())
-                    && (!IsClient || mySlot > 0);
-                if (GUILayout.Button(lobbyReadyPending ? "准备确认中..." : ownReady ? "取消准备" : "准备",
-                    GUILayout.Height(26)))
-                    SetOwnLobbyReady(!ownReady);
-                GUI.enabled = true;
+                GUILayout.Label(ownReady ? "已在出发入口集结" : "请到出发入口集结");
+                if (IsClient && lobbyStage != 0)
+                {
+                    GUI.enabled = !lobbyReadyPending && lobbyEpoch != 0
+                        && (ownReady || LobbyCharactersKnown())
+                        && (!IsClient || mySlot > 0);
+                    if (GUILayout.Button(lobbyReadyPending ? "正在确认取消..." : "取消本次出发",
+                        GUILayout.Height(26)))
+                        SetOwnLobbyReady(false);
+                    GUI.enabled = true;
+                }
             }
 
             // ---- host controls ----
@@ -8682,12 +8686,12 @@ namespace EtgMultiplayer
                                 && LobbyAdmissionsClear() && LobbyCharactersKnown()
                                 && (lobbyFoyerMask & lobbyMembers) == lobbyMembers && !lobbyReturning,
                             lobbyStage, lobbyMembers, lobbyReady);
-                        if (GUILayout.Button(lobbyStage != 0 ? "取消出发" : "全员准备后出发", GUILayout.Height(30)))
+                        if (GUILayout.Button(lobbyStage != 0 ? "取消出发" : "全员集结后出发", GUILayout.Height(30)))
                         {
                             if (lobbyStage != 0) CancelLobbyStart(); else OnSessionStartPressed();
                         }
                         GUI.enabled = true;
-                        GUILayout.Label("房主与队员均须在前厅准备；出发由房主统一裁决。");
+                        GUILayout.Label("房主与队员须到出发入口集结；出发由房主统一裁决。");
                     }
                     else
                     {
