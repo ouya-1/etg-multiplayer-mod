@@ -948,7 +948,8 @@ namespace EtgMultiplayer
         {
             if (!IsDecimalId(senderSteamId)) return false;
             if (Phase != SteamLobbyPhase.SessionHandshake && Phase != SteamLobbyPhase.BaselineSync
-                && Phase != SteamLobbyPhase.Playing && Phase != SteamLobbyPhase.Suspended) return false;
+                && Phase != SteamLobbyPhase.Playing && Phase != SteamLobbyPhase.Suspended
+                && Phase != SteamLobbyPhase.OpeningTransport && Phase != SteamLobbyPhase.Reconnecting) return false;
             if (role == "host")
             {
                 if (senderIsHost) return false;   // 主机不再接受另一个"主机"
