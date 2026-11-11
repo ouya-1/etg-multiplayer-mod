@@ -1,8 +1,16 @@
 # LAN 地址族边界（#771）
 
-## 2026-11-11 当前组合（待验）
+## 2026-11-12 当前组合
 
-基线接受PR780 `625160ae`、协议253，正常合原PR779 `62162940`。保已合#754 bool选择器/入口拒绝及个人菜单/Boss复活，产品只有parser地址族与错误提示两处语句；无新UDP/Steam或版本改动。当前编译/地址族和LAN入口组合检查未执行，原下文442源/60/0/UDP5/0仅旧候选来源，不冒新通过。修前从本轮接受main导出三源，用同一个现fixture；旧v1失败/已结束输出不改写。当前进度：已勾3/3（本轮+0）；实机未验、未合PR/部署/发行，未用WINDOW。
+基线接受PR780 `625160ae`、协议253，正常合原PR779 `62162940`，产品候选`4cd0f1ea`；只生成导入修复`30e2c7e6`及两旧错误期望更新`3b192be6`。保已合#754 bool选择器/入口拒绝、个人菜单/Boss复活；parser地址族与错误提示之外产品不变，无新UDP/Steam或版本改动。
+
+- r1独立full446源/63PNG/18refs编译0、73警告；地址族current60/0、no-family60/12、当前修前60/12，三组编译0/正运行0/负运行1，负集合仅family0–5 parse/entry。修前从接受main `625160ae`导出三源，同现fixture，main实际全文比较仅两产品hunks/Steam源不变。旧peer442源/UDP5/0不冒本组合新检查。
+- r1关联entry生成源码缺`System.Net.Sockets`，CS0103/编译1、正负runtime未跑；整体failed保。独立核后只补导入。r2编译0但250/9，全部旧“Invalid host address”精确期望不符新IPv4提示，两负控未执行；旧失败保。独立核9例只旧文案后，仅两调用双语expected更新，保精确相等/状态/调用顺序，不补造新增中文拒绝覆盖（该9例为英文）。
+- r3入口正250/0、去join250/40、去host250/64，各编译0/正运行0/负运行1，正常汇总/目标FAIL，无UNEXPECTED。成功编译为空输出、未创建compile.log；结果compile0及完成runtime保留，不交不存在日志。r1至r3 src/tools/build与familyfixture/runner空diff由main和独立执行者确认，完整编译/地址族只r1来源复用，不称r3重跑、不洗旧r1/r2。
+
+独立有限静态核parser/拒绝顺序/Steam分类及#754bool消费；另独立原始回执核family三组与entry三组、候选/复用输入。身份/修前三源全文来源依main/checker交接，非verifier执行Git。主证据在TEMP `etgm-triage-20261110/integrated-771-r1/r2/r3`，现C `build/lan-address-family-integration-r1`与`lan-connection-entry-family-integration-r3`。r3执行者核owner/consumer0/generated0，scratch精确退役、仅轻量日志/result；故障注入未做、verifier未独立盘面，不称所有异常已验。原旧v1失败/已结束输出和local不处理。
+
+当前进度：已勾3/3（本轮+0）；源码合入后按用户规则关功能票，实机未验，不把行政关闭当额外验收。未游戏/Steam/socket/Unity、部署或发行，未用WINDOW。
 
 ## 修复范围
 

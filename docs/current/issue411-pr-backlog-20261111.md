@@ -14,6 +14,8 @@
 
 #604组合`2aebe5ab`基于PR778：独立full446/73、Boss78/0与四负控78/2、27、3、4（编译0/负运行1、正常SUMMARY）；Chest137/0、Hero1428/0、Cookie80/0。独立分核产品有限边界/完整八rawlogs/full及原反编译首台/Forge/短路来源，不冒实机、原IL栈标签或完整副作用；额外台字段读回调仍可调用但不提交复活。Menu/PersonalPause未改、Reconnect只两处Boss清理来自main实际Git比较，非全旧功能实跑。2/3(+0)、R1未验。[Boss复活](issue604-boss-room-revival-20261106.md)。
 
+#771组合`3b192be6`基于PR780、253：r1full446/73、family60/0+两60/12；关联入口先CS0103、补生成using后r2为250/9旧文案期望，均保failed。独立核后仅补namespace/两错误期望，r3入口250/0及负250/40、64，编译0/负运行1/正常汇总；独立有限产品与原始结果核完。full/family按不变输入r1复用，旧peerUDP5/0非本组合重跑；3/3(+0)、实机未验。[地址族](lan-address-family-20261111.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。
