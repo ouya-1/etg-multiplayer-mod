@@ -30,7 +30,7 @@
 
 - #754：[LAN入口](lan-lobby-review-20261111.md)限定核已合，未实机。
 - #788/#793：[旧浮层](retired-foyer-ui-20261112.md)/[集结面板](foyer-ready-panel-20261112.md)已核，未实机。
-- #796：[门单遍](foyer-gate-single-pass-20261112.md)已合；[#802文本](steam-room-text-allocation-20261112.md)已检待合，未实机。
+- #796/#802已合；[#628掉盔](issue628-player-armor-drop-20261112.md)260待检、1/4(+0)，未实机。
 
 ## 待验收
 

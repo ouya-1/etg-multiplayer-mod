@@ -650,8 +650,10 @@ namespace EtgMultiplayer
         // #529: compatibility 258 adds run-scoped Spice state 0xEB and generation key P:Spice.
         // #572: compatibility 259 adds 0x1E/14B selected consumable pickup VFX events;
         // Superhot state retains 0xD9 and gameplay headers retain wire byte255.
+        // #628: compatibility 260 adds floor-scoped Marine armor-drop events 0xE1/32B;
+        // gameplay headers retain wire byte255 and existing channels keep their contracts.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 259;
+        public const int CompatibilityRevision = 260;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

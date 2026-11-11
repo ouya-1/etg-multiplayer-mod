@@ -92,7 +92,8 @@ namespace EtgMultiplayer
         // 0.257.0 = **未部署**：#564 枪魂全灭单目标与共享世界重置，wait32/F0/F1/F2。
         // 0.258.0 = **未部署**：#529 团队Spice污染状态0xEB与生成快照P:Spice；内包wire byte仍255。
         // 0.259.0 = **未部署**：#572 原成功拾取闪光事件改用0x1E，保留Superhot 0xD9与wire byte255。
-        public const string PluginVersion = "0.259.0";
+        // 0.260.0 = **未部署**：#628 Marine原失甲掉盔事件0xE1；内包wire byte仍255。
+        public const string PluginVersion = "0.260.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -371,6 +372,8 @@ namespace EtgMultiplayer
             public CheckpointSender hostResumeSender;
             public int lastDropOperation;
             public uint highestPlayerShotId, highestPlayerMeshId;
+            public uint armorDropSequence;
+            public bool hasArmorDropSequence;
             public PlayerViewport viewport;
             public byte claimedSlot;     // what the peer sends in its packets
             public int assignedSlot;     // host view: slot granted to this peer
@@ -6963,6 +6966,7 @@ namespace EtgMultiplayer
             else if (type == KickableKickAudioWire.Message) { if (IsClient) HandleKickableKickAudio(data); }
             // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
             else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
+            else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
@@ -7286,6 +7290,8 @@ namespace EtgMultiplayer
                     return KickableKickAudioWire.Validate(data, ProtocolRevision);
                 case ScarfMeshWire.Message:
                     return ScarfMeshWire.Validate(data, ProtocolRevision);
+                case MsgPlayerArmorDrop:
+                    return PlayerArmorDropWire.Valid(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
                     return ProjectileReflectionTransportWire.Validate(data);
                 case TreadnaughtPresentationWire.Message:
