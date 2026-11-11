@@ -2,9 +2,9 @@
 
 日期：2026-11-07；[Issue572](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/572) / [原PR573](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/573)。继续原PR，不再把88行源链诊断当产品实现。原18条FACT、PlanOnly与0/4历史不改写。
 
-## 当前移植（2026-11-12，待检查）
+## 当前移植（2026-11-12，有限核验）
 
-当前进度：已勾 **2/4（本轮 +0）**。基线已接受PR801/main1187bd92（Spice258/wire255、Gate单遍），先从PR800/main6ca081fe移植再正常merge当前主线；原PR573/85159410正常merge保祖先；两产品源沿实际所选VFX/主机归属/观察者身体挂点接线，保现役Spice、枪魂、Superhot、前厅/F9/接纳。原0xD9已归已接受SuperhotState，新拾取事件迁暂定0x1E；CompatibilityRevision259/插件0.259.0，内包byte255不变。静态空闲选择不代完整opcode检查。
+当前进度：已勾 **2/4（本轮 +0）**。基线已接受PR801/main1187bd92（Spice258/wire255、Gate单遍），先从PR800/main6ca081fe移植再正常merge当前主线；原PR573/85159410正常merge保祖先；两产品源沿实际所选VFX/主机归属/观察者身体挂点接线，保现役Spice、枪魂、Superhot、前厅/F9/接纳。原0xD9已归已接受SuperhotState，新拾取事件迁0x1E；CompatibilityRevision259/插件0.259.0，内包byte255不变。与D9碰撞消除及Floor/Event登记已独立静态核，完整opcode已实际运行；不等于全局运行兼容验收。
 
 完整两产品及原fixture断言保留，fixture的内包版本对齐255；Cecil仅只读原游戏程序集与fake候选，不运行Unity生命周期。runner使用显式游戏Managed/BepInEx依赖、fresh直接TEMP输出，三负控只改临时源码副本；清理先核根/全部leafSID、reparse/类型及消费者再退役scratch，保原raw/result，清理阻断不计PASS。普通技术移植不增加产品guard/寿命或收益框架。
 
@@ -12,7 +12,9 @@
 
 独立反驳确认只有LiveChannelFor兼容分类兜底Event，因此没有该channel变化；正式Table缺行仍拒绝，必须保留1E Event/ReliableNoNagle注册。只删测试两行错误期望，冻结65ab7e53单跑opcode新输出；未改src/夹具/runner/版本/构建输入，四成功子检查只据空Gitdiff复用，不冒第二轮全跑。源码/实际Peer与body接线、原断言不删/负控隔离/正常清理结构及首轮原始JSON/5run日志均独立限定确认；不以计数代语义或实机。
 
-首轮输出 `TEMP/etgm-triage-20261110/consumable572-r1`、`TEMP/etgm572-current-clr-r1`、`TEMP/etgm-consumable572-build-r1` 及候选build角标，仅留light与活跃DLL，临时源码/EXE按runner退役；实际owner/reparse/消费者盘点只保checker来源。旧222/395/126结果仅历史。R1/R2仍未勾，未WINDOW/部署/发行，旧失败与清理拒绝保持。
+r2仅opcode实际exit0：195值可达/0不可达、194策略/reasons0/92delta/unclassified1；11parser/7policy变异均caught，真实删Goop分发负控unreachable1/exit1，sourceCopies0/filesystemMutations0。主控在检查期间只改专题，使wrapper exit1、after仅doc dirty；候选接受层BLOCKED保留，不声称clean pass。随后doc-only冻结 `e4a903d4`，机械Git比较65ab..e4的src/tests/tools/构建/资源空diff、clean；不再重复测试。精确应用整合树并比对index/worktree与e4、src/tests/tools一致；修后opcode及输入复用另作独立限定核。
+
+首轮输出 `TEMP/etgm-triage-20261110/consumable572-r1`、`TEMP/etgm572-current-clr-r1`、`TEMP/etgm-consumable572-build-r1` 及候选build角标，r2两文件在 `TEMP/etgm-triage-20261110/consumable572-r2`。仅留light与活跃DLL，临时源码/EXE按runner退役；实际owner/reparse/消费者盘点只保checker来源。旧222/395/126结果仅历史。R1/R2仍未勾，未WINDOW/部署/发行，旧失败与清理拒绝保持。
 
 ## 原PR历史（以下不改口径）
 
