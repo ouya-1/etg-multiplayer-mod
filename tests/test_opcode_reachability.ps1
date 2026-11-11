@@ -728,6 +728,8 @@ function Invoke-TransportPolicyCheck {
         # #513: actual reinforcement VFX snapshots use an independent State lane.
         0xFD = 'State'
         0xFE = 'State'; 0xD9 = 'State'
+        # #564: reset receipts use the existing reliable Control lane.
+        0xF1 = 'Control'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'
