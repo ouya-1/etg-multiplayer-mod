@@ -571,6 +571,7 @@ namespace EtgMultiplayer
         private void RememberBulletTemplate(NetworkProjectile state, Projectile value) { }
         private void RememberClientReflectionProjection(Projectile projectile, uint id) { }
         private void ApplyProjectileReflectionComponents(NetworkProjectile state) { }
+        private void ApplyBelloProjectileOwner(NetworkProjectile state) { }
         private void RetireMineFlayerTrail(uint id) { }
         private void WatchProjectile(Projectile projectile) { }
         private void PerfDangerSpawn(double ms) { }
