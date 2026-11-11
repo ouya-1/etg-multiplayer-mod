@@ -1,5 +1,17 @@
 # #560：原PR562补墙火把与壁灯实际状态
 
+## 2026-11-11 主线整合
+
+基线PR742 `16ef5c3d`；独立候选`b60af84c`完成接口适配与离线检查，最终和#565顺序整合为`5edb733a`。Torch分配协议245，组合最终246/0.246.0；保既有首领结算、Number Two及Gun Soul路径。下文旧候选、首失败及清理拒绝保持历史含义。
+
+独立候选435源编译通过，组合439源/63PNG/18引用编译0错误、73警告。独立及组合两次模型的实际结果相同：正例87/0；五负控58/6、74/9、87/2、87/1、87/1，全部compile0，负控runtime1/unexpected0。58是缺发送后两分支提前return少29项；74是缺广播和碎片后少13项，均先记录目标FAIL，跳过部分不算通过。独立产品核对原TorchController的renderer/Cell/VFX/shards/动画分支，未发现有限范围内需修问题；模型真实Harmony仅安装在手写原生假体，Cecil只读，不是Unity/运输/粒子退休实测。
+
+夹具改从真实CursePots源码抽常量，用明确抛异常端口标记未测分流；协议来自实际Revision，不再固定226。组合opcode：188可达/0不可达；policy187行，1未分类及88分流差异是诊断，不说全分类/零差异。角标42/0、规则0.246.0，像素未验。
+
+证据：`%TEMP%/etgm-triage-20261110/parallel-560-r1/`、`integrated-560-565-{build,models}-r1/`，模型`%TEMP%/etgm560-{parallel,integrated}-model-r1/`。原日志/result留存，编译scratch已清，当前组合DLL保留；原result的Pending owner cleanup不改，后续cleanup.json记录实际清理。PR742退役中间DLL记录`cleanup-742-intermediates.json`；已合三editor树含local，仅保留并记现役prune限制，不整树绕删。
+
+**当前进度：已勾 2/4（本轮 +0）**。按用户要求合入后关闭本票与原PR562，R1/R2实机未验，旧失败/缺证不变。未实机、部署或发行，未用WINDOW，N/T不适用。
+
 ## 当前范围
 
 从原tests-only topic `b1b50058` 正常合入main `2764a75e`，新sparse基线`31323a06`。真实产品提交`38fd189a`，5src +288/-14。旧79行诊断和旧清理拒绝保留；本轮在新`etgm-560-torch-runtime`写产品，不动旧`etgm-560-audit`/`etgm-560-review-tool`。

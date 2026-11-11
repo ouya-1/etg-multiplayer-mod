@@ -1,5 +1,17 @@
 # #565：原PR567补实际玩家尘效
 
+## 2026-11-11 主线整合
+
+基线PR742 `16ef5c3d`；独立候选`6a27f216`，最终与#560顺序整合`5edb733a`，协议246/0.246.0。保原0xDC/48B/ReliableNoNagle、owner不回声及原资源位置/颜色/池语义，不改玩家移动伤害。旧诊断/失败/缺证作为下文历史保留。
+
+独立候选435源编译通过；组合439源/63PNG/18引用、compile0/0错误73警告。两次真实模型正例140/0，五负控85/21、140/1、140/3、140/2、140/3，全compile0，负控runtime1/unexpected0。140构成为20 wire、86模型、31 Cecil计数/有限签名和3静态字符串检查，不是140个Unity行为。drop-capture反转LocalVitalsReady导致缺包，各分支先FAIL再跳后续55项（31+16+1+1+6），故只跑85；不是删hook或旧Git基线。echo后两红含累计计数级联，不称独立产品缺陷。
+
+夹具从真实Protocol源码生成当前Revision常量，不再固定227。组合opcode188可达/0不可达，policy187行/1未分类/88分流差异只按脚本诊断记录；角标42/0与0.246.0。独立静态与模型证据核验支持有限源码接线/行为，真实Harmony作用于手写假体；实际pool、动画/粒子自然退休、运输及原生条件未验。
+
+命令与原日志：`%TEMP%/etgm-triage-20261110/parallel-565-r1/`及`integrated-560-565-{build,models}-r1/`；内部模型`%TEMP%/etgm565-{parallel,integrated}-model-r1/`。两模型compile目录已清，保全部原日志/result和组合DLL；旧Pending清理字段不改，后续cleanup.json补记。
+
+**当前进度：已勾 1/4（本轮 +0）**。S2真实旧基线红绿仍缺，不以五变异补勾；R1/R2实机未验。按用户要求合入即关本票及原PR567，行政关闭不等验收。未实机、部署、发行，未用WINDOW，N/T不适用。
+
 ## 基线与范围
 
 原PR567只有93行诊断，不是产品。本輪main owner将当前状态文档提交/同步`8437eb87`、释放写集后，重新核tracked/index空，才创建自有无local sparse `etgm-565-dust-runtime`，原topic正常merge基线`ff094f9b`。产品提交`f4f32fa7`，6src +295/-2。不改主树/他人候选；协议227/0.227.0、消息0xDC已与原生/内容owner协调（DB/155、224/228分别让位）。
