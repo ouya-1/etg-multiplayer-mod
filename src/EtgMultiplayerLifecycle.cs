@@ -83,6 +83,7 @@ namespace EtgMultiplayer
             public int deaths;
             public int revivedDeaths;
             public int reviveFloor;
+            public bool fullRevive;
             public bool downed;
             public int rescuer = -1;
             public float progress;
@@ -322,6 +323,7 @@ namespace EtgMultiplayer
             life.lifeRevision++;
             if (phase == LifePhaseRecovering) life.recoveryStart = Time.unscaledTime;
             if (phase == LifePhaseAlive) life.episodeStart = 0f;
+            if (reason == LifeReasonFloorLoad) life.fullRevive = false;
         }
 
         private static bool LifeIsDown(byte phase)
@@ -505,7 +507,7 @@ namespace EtgMultiplayer
 
         private bool IsCoopDown(int slot)
         {
-            if (slot == (IsClient ? mySlot : 0) && localDowned) return true;
+            if (slot == (IsClient ? mySlot : 0) && localDowned && cookieRevivingPlayer == null) return true;
             CoopLife life;
             if (coopLives.TryGetValue(slot, out life) && life.deaths > 0) return life.downed;
             PlayerVitals vitals;
@@ -719,6 +721,7 @@ namespace EtgMultiplayer
             if (deaths > life.deaths)
             {
                 life.deaths = deaths;
+                life.fullRevive = false;
                 life.downed = down;
                 life.rescuer = -1;
                 life.progress = 0f;
@@ -771,6 +774,12 @@ namespace EtgMultiplayer
 
         private void RestoreCoopPlayer(bool heal)
         {
+            if (cookieRevival != null)
+            {
+                System.Collections.IEnumerator revival = cookieRevival;
+                StopCoroutine(revival);
+                ((IDisposable)revival).Dispose();
+            }
             PlayerController player = coopProtectedPlayer;
             // 实机反馈（用户 2026-09-20）：倒地时按 ESC 开菜单，再被队友救起 ⇒ 进度条走完却**不复活**、
             // 而且以后再也救不起来。根因是这里一旦 `coopProtectedPlayer` 丢了引用（菜单/场景切换都可能丢），
@@ -942,6 +951,14 @@ namespace EtgMultiplayer
                 || localVitals.deaths <= 0 || life.deaths != localVitals.deaths
                 || life.revivedDeaths != localVitals.deaths
                 || life.reviveFloor != (IsClient ? myFloor : hostFloorCounter)) return;
+            if (life.fullRevive)
+            {
+                if (cookieRevivingPlayer != null) return;
+                cookieRevivingPlayer = GameManager.Instance.PrimaryPlayer;
+                cookieRevival = RunCookieRevival(cookieRevivingPlayer);
+                StartCoroutine(cookieRevival);
+                return;
+            }
             bool wasDowned = localDowned;
             RestoreCoopPlayer(true);
             if (localDowned)
@@ -1228,7 +1245,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool CommitCoopRevival(int slot, int death, int rescuer, int floor)
+        private bool CommitCoopRevival(int slot, int death, int rescuer, int floor, bool fullRevive = false)
         {
             CoopLife life = GetCoopLife(slot);
             if (!life.downed || life.deaths != death || life.revivedDeaths >= death
@@ -1236,6 +1253,7 @@ namespace EtgMultiplayer
             life.downed = false;
             life.revivedDeaths = death;
             life.reviveFloor = floor;
+            life.fullRevive = fullRevive;
             life.progress = 0f;
             life.rescuer = -1;
             SetLifePhase(life, LifePhaseReviveCommitted, LifeReasonCommitted);
@@ -1294,7 +1312,7 @@ namespace EtgMultiplayer
                 packet[offset + 48] = life.profile;
                 packet[offset + 49] = life.downed ? (byte)1 : (byte)0;
                 packet[offset + 50] = life.phase == LifePhaseAlive ? (byte)0 : (byte)1;
-                packet[offset + 51] = 0;
+                packet[offset + 51] = life.fullRevive ? (byte)1 : (byte)0;
                 Array.Copy(BitConverter.GetBytes(life.progress), 0, packet, offset + 52, 4);
             }
             return packet;
@@ -1329,6 +1347,7 @@ namespace EtgMultiplayer
                     BitConverter.ToSingle(packet, offset + 44));
                 life.profile = packet[offset + 48];
                 life.downed = packet[offset + 49] == 1;
+                life.fullRevive = packet[offset + 51] == 1;
                 life.progress = BitConverter.ToSingle(packet, offset + 52);
                 if (slot > MaxPeers || incoming.ContainsKey(slot) || life.phase > LifePhaseRecovering
                     || life.rescuer > MaxPeers || life.deaths < 0 || life.deaths > 1000000
@@ -1338,7 +1357,7 @@ namespace EtgMultiplayer
                     || !IsFinite(life.anchor.x) || !IsFinite(life.anchor.y)
                     || life.anchor.sqrMagnitude > 10000000f
                     || life.profile > LifeProfileRecovering || life.reason > LifeReasonFloorLoad
-                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] != 0
+                    || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 1
                     || life.reviveFloor < 0 || life.reviveFloor > ushort.MaxValue
                     || LifeIsDown(life.phase) != life.downed
                     || (life.downed && life.deaths <= life.revivedDeaths)) return;
@@ -1438,6 +1457,7 @@ namespace EtgMultiplayer
         private void PrepareCoopFloorLoad(int floor)
         {
             ClearRevivalTraversalTrace();
+            foreach (CoopLife life in coopLives.Values) life.fullRevive = false;
             if (!IsClient)
                 foreach (KeyValuePair<int, CoopLife> pair in new List<KeyValuePair<int, CoopLife>>(coopLives))
                     if (pair.Value.downed) CommitCoopRevival(pair.Key, pair.Value.deaths, -1, floor);

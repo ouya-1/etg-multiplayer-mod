@@ -10,10 +10,12 @@ public struct Vector2
     public float sqrMagnitude { get { return x * x + y * y; } }
 }
 public static class Time { public static float unscaledTime = 100f; }
+public sealed class PlayerController { }
 public sealed class GameManager
 {
     public static GameManager Instance = new GameManager();
     public bool IsPaused;
+    public PlayerController PrimaryPlayer;
 }
 public sealed class RevivalReceiptTests
 {
@@ -32,6 +34,16 @@ public sealed class RevivalReceiptTests
     private Guid participantId = new Guid("00000000-0000-0000-0000-000000000002");
     private Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     private List<string> logs = new List<string>();
+    private PlayerController cookieRevivingPlayer;
+    private System.Collections.IEnumerator cookieRevival;
+    private System.Collections.IEnumerator RunCookieRevival(PlayerController player)
+    {
+        throw new NotSupportedException("Cookie revival is outside this receipt fixture.");
+    }
+    private void StartCoroutine(System.Collections.IEnumerator routine)
+    {
+        throw new NotSupportedException("Cookie revival is outside this receipt fixture.");
+    }
     private static int checks;
     private bool LocalVitalsReady() { return vitalsReady; }
     private void RestoreCoopPlayer(bool revive)
