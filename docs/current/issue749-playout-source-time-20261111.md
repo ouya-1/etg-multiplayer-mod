@@ -8,7 +8,15 @@
 
 原反例：源tick1000/1050ms、位置0/0.3在本地arrival10秒一起收到，旧stamp约10/10.001，让0.3/50ms变成0.3/1ms并产生约30.3的外推。修后历史0/0.05，中点0.15、外推终点0.9。
 
-## 实际检查
+## 当前组合交付
+
+PR760 `5679a338`基线，组合受检`0c7d4a39`，协议249不变。按授权合入后关闭#749，保3/3（本轮+0），实机未验。execute-715一次独立执行：全产品442源/63PNG/18refs compile0、0错误73警告；播放compile0/test0，28/0及静态接线4项；同批死亡宽限15/0。verify-534-product读实际代码、wrapper日志及full结果，限定共存与当前离线结果confirmed。
+
+runner补可选独占TEMP输出及删除前owner/祖先重解析/实际消费者检查，Stop-Transcript放内层finally使清理异常时也收尾。原清理缺口先经独立核验；主控保原编译参数/断言，组合verifier未独立比较适配前差异，不扩大其结论。
+
+命令/退出在`%TEMP%\etgm-triage-20261110\integrated-747-749-r1/checks.json`：指定PS7禁profile，full180000ms/compile150s，本票120000ms；该根`playout.log`保存完整C#28/0输出，不仅依赖transcript。JITTER仍97/711对0/711，extrapolated7/delay0.138，仅合成读数。`%TEMP%\etgm749-integrated-r1`的EXE已清、保result.log，full保当前DLL/result、scratch已清。用户主检出test_playout.ps1 WIP未动，旧checker BLOCKED未改写。未实机、部署、发行或WINDOW。
+
+## 原独立检查
 
 编辑代理未执行检查。专用checker因旧固定身份回执要求与当前禁新增身份工程冲突而BLOCKED，未运行任何测试；此记录保留。主会话未编辑这三个产品/测试文件，之后直接独立执行以下两项，再交独立静态核验代理审查代码和证据。
 

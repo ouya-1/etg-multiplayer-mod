@@ -6,7 +6,15 @@
 
 `TickEnemyGhosts`原在`enemyStates.Count==0`早退后才调用`ExpireCorpseGraces`。最后一具普通非streamed敌人移出表、尚无死亡描述符时，1.5秒宽限无法到期。把已有条件与调用移至早退前，删除旧位置；每tick仍只调一次。迟到描述符原本可独立消费宽限，本修复不把问题说成已生成尸体永久泄漏。
 
-## 检查
+## 当前组合交付
+
+PR760 `5679a338`基线，组合受检`0c7d4a39`，协议249不变。按授权合入后关闭#747，保3/3（本轮+0），实机未验。execute-715独立一次执行：442源/63PNG/18refs compile0、0错误73警告；本票15/0、4条既有fixture警告；同批播放28/0及静态接线4项。verify-534-product独立回读实际候选/执行记录，限定共存与离线结果confirmed，不当原生生命周期通过。
+
+runner补可选OutputDirectory，保独占TEMP；删除前核owner、祖先/叶重解析和所有实际消费者，不仅匹配测试进程。原文缺口先经独立核验，本轮补齐，不追改历史清理。编译参数/测试断言的前后比较由主控负责，组合verifier仅核当前runner，未独立核适配前差异。
+
+精确命令/退出在`%TEMP%\etgm-triage-20261110\integrated-747-749-r1/checks.json`，指定PS7禁profile，full180000ms/compile150s、本票120000ms；`corpse.log`含15条PASS及清理结果，`%TEMP%\etgm747-integrated-r1`保compile/test日志，生成.cs/EXE已清。全产品结果/DLL留`%TEMP%\etgm-integrated-747-749-build-r1`，scratch已清。未实机、部署或WINDOW。
+
+## 原独立检查
 
 编辑、命令检查与静态核验由不同执行者完成。冻结候选为`.claude/worktrees/agent-a96e1194c2fe77e7e`的三文件暂存补丁：`src/EtgMultiplayerMod.cs`、`tests/EnemyCorpseGraceTests.cs`、`tests/test_enemy_corpse_grace.ps1`。
 
