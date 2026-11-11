@@ -30,6 +30,8 @@
 
 #788组合`da043fcd`基于PR795/257：原PR792正常merge，角标runner保新CompatibilityRevision规则与原票结果/清理，不整文件覆盖。完整450源/102警告0错，metrics449/0+wiring16、ping26/0+static8、角标42/0+5/0.257.0、前厅60/69/14各一次成立；产品删除485+193及限定消费者、角标runner/fixture已独立核，原raw结果另核。原255证据与metrics旧FAIL保持，未实机/FPS/外部动态反射；3/3(+0)。四新输出仅轻量日志/结果，当前/回退DLL保。[旧浮层](retired-foyer-ui-20261112.md)。
 
+#793组合`bc4a306b`基于PR797/257：原PR794两UIhunk13+/9-正常融合，保stage0只读入口集结、client非零stage原enabled/false取消、host后部只文字。独立full450/102、真UI语句192/0与固定修前192/108（两compile0/负run1/精确名单/唯一SUMMARY）、前厅60/69/14与六exit0成立；实际UI/fixture/runner限定静态与原始结果独立核，完整旧功能与物理mask/真实收发不在该scope，主控Git确认其余src未改。3/3(+0)，未实机/永久取消/像素；当前生成副本清，light/当前回退DLL保。[集结面板](foyer-ready-panel-20261112.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。
