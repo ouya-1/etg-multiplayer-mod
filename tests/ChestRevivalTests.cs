@@ -1630,7 +1630,7 @@ namespace EtgMultiplayer
 
         private static void RunAdaptersAndNative(string assemblyPath)
         {
-            Check(WireProtocol.Revision == 254, "actual protocol revision");
+            Check(WireProtocol.Revision == 255, "actual protocol revision");
             Check((byte)CoopRevivalKind.Chest == 3 && (byte)CoopRevivalKind.ChestImmediate == 4,
                 "actual chest revival enum values");
 

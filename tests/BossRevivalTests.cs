@@ -879,7 +879,7 @@ namespace EtgMultiplayer
             byte[] packet = BuildBossPacket();
             Check(EtgMultiplayerPlugin.Instance.FxMsgCoopLife == 0x60,
                 "actual 0x60 typed life message is reused");
-            Check(WireProtocol.Revision == 254, "actual protocol revision is 254");
+            Check(WireProtocol.Revision == 255, "actual protocol revision is 255");
             Check((byte)CoopRevivalKind.Boss == 5, "actual Boss revival kind is five");
             Check(packet.Length == 16 + 4 * EtgMultiplayerPlugin.Instance.FxLifeRecordSize,
                 "actual 0x60 keeps its existing packet length");

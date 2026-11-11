@@ -1,5 +1,17 @@
 # #564 枪魂：全灭唯一持有者与共享世界倒转
 
+## 当前组合检查（2026-11-12，继续窄修）
+
+已接纳基线PR791/main`bbed96dc`、compat256/wire255；枪魂候选compat257/0.257.0。首轮`7e2a47f2`完整编译451源/63PNG/18引用成功，compiler0、0诊断、73警告；Clone327/0、Hero80/0、友情饼1434/0。枪魂四套及箱/Boss在编译期缺测试依赖，未运行；opcode缺隔离树解析器，整轮FAILED保留。独立核确认仅夹具闭包缺口，随后`fc987a51`只补四测试文件7增3删。
+
+第二轮新输出：枪魂正496/0，三负496/1、496/204、496/2，各compile0、负runtime1及正常SUMMARY。箱/Boss已实际运行但各剩旧254固定协议期望，78/1、137/1；opcode解析成功、unreachable0但F2 BonfireMessage在声明名字筛选外，policy失败。整轮仍FAILED，不洗首轮失败或零检查。产品、构建输入与Clone/Hero/友情饼相关输入空diff，复用首轮成功，不称第二轮重跑。
+
+位/双结算入口限定静态核确认down/fall/Clone/Hero与wait32、Hero→Clone→GunSoul、完成后所选仍活时其他等待者不能重开、普通恢复清等待；历史全量保持与原生世界仍非该核验范围。另一限定world核确认ready→world/done→release、guest使用主机具体位置/变体、不在adapter内重掷；原Room/IL尾组合保持先前UNVERIFIABLE保留，新增原版源证据另核，不当实机通过。
+
+新增原版源专项核确认Room在局部placement前保NPC/门/封闭/奖励抑制，之后保occlusion与奖励依赖递归；原Dungeon明确Robot2甲、AllInput/fall/unpause/fade。候选不是不改原Dungeon尾：运行中暂缓unpause/input，fall/甲值限所选，反向fade延后，均只源码及Cecil指令匹配，Harmony真实应用仍未验。此前无原版源的broader UNVERIFIABLE保持，不覆盖其历史。
+
+本轮2/3（+0），R1未验、不做实机。九套首轮与六套第二轮输出均核仅轻量compile/test日志和结果，切片/EXE/依赖副本清掉；保完整编译候选DLL和必要回退。旧保护拒绝/local/正式插件不触；未用WINDOW、未部署或发行。
+
 ## 接受前置后新候选（待验）
 
 原隔离融合与预算未完PARTIAL保留。现正常merge已接受PR791/main`bbed96dc`（含CLI），公共接纳CompatibilityRevision用257、插件0.257.0，内包wirebyte255不回卷。枪魂wait32/普通恢复取消与phase3仅清本位，保Clone4/Hero8/16/fall2；Vitals入口扩合法down+wait32组合，Clone夹具256flags完整枚举同步新状态域，不删旧断言。GunSoul夹具原192/flags5已适配wire255/flags33，补当前枚举与恢复依赖；仍待实际编译/行为与独立核。

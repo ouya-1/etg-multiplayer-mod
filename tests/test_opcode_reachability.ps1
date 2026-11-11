@@ -2,7 +2,7 @@
 Offline opcode-reachability gate.  No build, no deploy, no game launch.
 Roslyn reads byte constants; dispatch and policy checks retain their bounded source domains.
 
-Every opcode declared as `const byte Msg*`, `Message` or `AckMessage` is a message type that must be
+Every opcode declared as `const byte Msg*`, `Message`, `AckMessage` or `BonfireMessage` is a message type that must be
 dispatched by one of the three packet chains:
 
   * src/EtgMultiplayerMod.cs     -> HandleWorldPacket(byte[], PeerHandle)          (host side)
@@ -66,7 +66,7 @@ $Script:BlankPattern = [System.Text.RegularExpressions.Regex]::new(
 
 # `== Name` | `== Cls.Name` | `case Name:` | `case Cls.Name:`
 $Script:TokenPattern = [System.Text.RegularExpressions.Regex]::new(
-    '(?:==\s*|\bcase\s+)(?:([A-Za-z_][A-Za-z0-9_]*)\.)?(Msg[A-Za-z0-9_]*|Message|AckMessage)\b')
+    '(?:==\s*|\bcase\s+)(?:([A-Za-z_][A-Za-z0-9_]*)\.)?(Msg[A-Za-z0-9_]*|Message|AckMessage|BonfireMessage)\b')
 
 # dispatch by literal value (`case 0x96:`) is a legitimate branch too
 $Script:HexTokenPattern = [System.Text.RegularExpressions.Regex]::new(
@@ -214,7 +214,7 @@ function Invoke-OpcodeReachabilityCheck {
             foreach ($variable in $field.Declaration.Variables) {
                 $symbol = $variable.Identifier.ValueText
                 if (-not $symbol.StartsWith('Msg', [StringComparison]::Ordinal) -and
-                    $symbol -cne 'Message' -and $symbol -cne 'AckMessage') { continue }
+                    $symbol -cne 'Message' -and $symbol -cne 'AckMessage' -and $symbol -cne 'BonfireMessage') { continue }
                 $bound = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetDeclaredSymbol(
                     $model, $variable, [Threading.CancellationToken]::None)
                 $value = $null
@@ -410,7 +410,7 @@ $Script:PolicyReturnPattern = [System.Text.RegularExpressions.Regex]::new(
     'return\s+ChannelId\.([A-Za-z]+)\s*;')
 
 $Script:PolicySymbolCommentPattern = [System.Text.RegularExpressions.Regex]::new(
-    '//\s*(Msg[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\.(?:Message|AckMessage))\b')
+    '//\s*(Msg[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\.(?:Message|AckMessage|BonfireMessage))\b')
 
 $Script:PolicyLaneCasePattern = [System.Text.RegularExpressions.Regex]::new(
     'case\s+ChannelId\.([A-Za-z]+)\s*:\s*return\s+TransportLane\.([A-Za-z]+)\s*;')
@@ -853,7 +853,8 @@ internal static class OpcodeParserDependency {
 }
 internal static class OpcodeParserFixture {
     public const /* separated modifiers */ byte Format = 1,
-        MsgFirst = 0xE6, MsgAlias = OpcodeParserDependency.Indirect0, Message = MsgAlias, AckMessage = 0xE8;
+        MsgFirst = 0xE6, MsgAlias = OpcodeParserDependency.Indirect0, Message = MsgAlias, AckMessage = 0xE8,
+        BonfireMessage = 0xE9;
     public const byte MsgExpression = (byte)((1 << 7) | 0x67);
     public const byte MsgMissing = OpcodeParserMissing.PacketKind;
     public const byte MsgCycleA = MsgCycleB, MsgCycleB = MsgCycleA;
@@ -875,8 +876,10 @@ internal static class OpcodeParserFixture {
         'non-message-dependency-and-long-alias' = ($fixtureValues.ContainsKey('MsgAlias') -and $fixtureValues['MsgAlias'] -eq 0xE7)
         'same-declaration-alias' = ($fixtureValues.ContainsKey('Message') -and $fixtureValues['Message'] -eq 0xE7)
         'second-wire-ack-declaration' = ($fixtureValues.ContainsKey('AckMessage') -and $fixtureValues['AckMessage'] -eq 0xE8)
+        'bonfire-message-declaration' = ($fixtureValues.ContainsKey('BonfireMessage') -and $fixtureValues['BonfireMessage'] -eq 0xE9)
+        'bonfire-message-routing-token' = ($Script:TokenPattern.IsMatch('else if (packet[4] == GunSoulResetWire.BonfireMessage) HandleGunSoulBonfire(packet);'))
         'constant-expression' = ($fixtureValues.ContainsKey('MsgExpression') -and $fixtureValues['MsgExpression'] -eq 0xE7)
-        'comments-strings-locals-not-opcodes' = ($fixtureDeclarations.Count -eq 10 -and
+        'comments-strings-locals-not-opcodes' = ($fixtureDeclarations.Count -eq 11 -and
             -not $fixtureValues.ContainsKey('MsgString') -and -not $fixtureValues.ContainsKey('MsgComment') -and
             -not $fixtureValues.ContainsKey('MsgLocal') -and -not $fixtureValues.ContainsKey('Format'))
         'unresolved-cycle-overflow-runtime-fail-closed' = (($unresolved -join ',') -ceq ($expectedUnresolved -join ','))
