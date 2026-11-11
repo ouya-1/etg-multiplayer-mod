@@ -144,6 +144,8 @@ namespace EtgMultiplayer
             if (peer == null || peer.originBinding == 0u) return;
             originBindings.Release(peer.originBinding);
             peer.originBinding = 0u;
+            peer.spiceStage = 0;
+            peer.spiceSequence = 0;
             peer.incarnationId = Guid.Empty;
             peer.superhot = new SuperhotSample();
             peer.superhotSequence = 0;

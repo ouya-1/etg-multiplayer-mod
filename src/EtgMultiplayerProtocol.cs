@@ -647,8 +647,9 @@ namespace EtgMultiplayer
         // 255: #418 新增0xFE移动/有效手表上报及0xD9全楼层共享合成项，保留254及既有时间源。
         // #564: admission compatibility 257 adds GunSoul F0/F1/F2 and Vitals wait bit32;
         // gameplay headers retain the byte layout introduced through revision255.
+        // #529: compatibility 258 adds run-scoped Spice state 0xEB and generation key P:Spice.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 257;
+        public const int CompatibilityRevision = 258;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -680,6 +681,7 @@ namespace EtgMultiplayer
             // host is standing on, so both PastScene types are run scoped like 0xCF (boss music).
             0xF5, // PastSceneWire.Message: Past scene state fragments
             0xFA, // PastSceneWire.MsgPastSceneControl: Past scene control frames
+            0xEB, // MsgSpiceState: consumed Spice contributes throughout the run
             0x42, // MsgCoinGrant
             0x44, // MsgCoinGrantAck
             0x45, // MsgCoinLedger

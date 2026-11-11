@@ -161,6 +161,7 @@ namespace EtgMultiplayer
             }
             Dictionary<string, string> snapshot = new Dictionary<string, string>(hostAssemblyReads);
             snapshot[DungeonLayoutKey] = Convert.ToBase64String(hostDungeonLayout);
+            snapshot[GenerationSpiceKey] = generationSpiceStage.ToString(CultureInfo.InvariantCulture);
             hostGenAuthorityEncoded = EncodeGenAuthoritySnapshot(snapshot);
             hostGenAuthorityFloor = floor;
             hostGenAuthorityKeys = hostAssemblyReads.Count;
@@ -362,7 +363,7 @@ namespace EtgMultiplayer
         {
             clientGenAuthority.Clear();
             DecodeGenAuthoritySnapshot(encoded, clientGenAuthority);
-            string layout;
+            string layout, spice;
             byte[] bytes = null;
             try
             {
@@ -372,7 +373,10 @@ namespace EtgMultiplayer
             catch (FormatException) { }
             string failure = "missing floor descriptor";
             if (currentFloorDescriptor == null || !DungeonLayoutCodec.ValidatePayload(bytes, epoch, floor,
-                currentFloorDescriptor.seed, currentFloorDescriptor.scene, out failure))
+                currentFloorDescriptor.seed, currentFloorDescriptor.scene, out failure)
+                || !clientGenAuthority.TryGetValue(GenerationSpiceKey, out spice)
+                || !byte.TryParse(spice, NumberStyles.None, CultureInfo.InvariantCulture, out generationSpiceStage)
+                || generationSpiceStage > 4)
             {
                 clientGenAuthority.Clear();
                 clientGenAuthComplete = false;
