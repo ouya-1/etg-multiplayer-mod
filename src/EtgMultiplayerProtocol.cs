@@ -630,7 +630,8 @@ namespace EtgMultiplayer
         // 241: #448 既有0x9E同伴记录flag32仅用于普通actor的实际鲁特增益标。
         // 242: #442 新增0xDF普通Bello开枪事实/警告/商店反应，保已有通道。
         // 243: #450 既有40B/0x7D的major请求携带原生伤害方向与enemy/explosion/force标志。
-        public const byte Revision = 243;
+        // 244: #565 新增0xDC/48B原玩家扬尘、翻滚与落地结果事件；仅本隔离候选，未发行。
+        public const byte Revision = 244;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
