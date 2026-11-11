@@ -648,8 +648,10 @@ namespace EtgMultiplayer
         // #564: admission compatibility 257 adds GunSoul F0/F1/F2 and Vitals wait bit32;
         // gameplay headers retain the byte layout introduced through revision255.
         // #529: compatibility 258 adds run-scoped Spice state 0xEB and generation key P:Spice.
+        // #572: compatibility 259 adds 0x1E/14B selected consumable pickup VFX events;
+        // Superhot state retains 0xD9 and gameplay headers retain wire byte255.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 258;
+        public const int CompatibilityRevision = 259;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
