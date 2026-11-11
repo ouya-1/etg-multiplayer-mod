@@ -29,7 +29,7 @@ namespace EtgMultiplayer
                 epoch = plugin.sessionEpoch, generation = plugin.hostFloorCounter + 1,
                 seed = DerivedSeed(plugin.hostSeed, plugin.hostFloorCounter + 1),
                 nextIndex = next, scene = sceneName, bossRushMode = mode,
-                restart = plugin.nextFloorRestartsRun
+                restart = plugin.nextFloorRestartsRun, cloneSlot = plugin.teamCloneSlot
             };
             if (plugin.TryBeginHostCheckpoint(floor, false, sceneName)) return false;
             plugin.BeginHostFloor(floor);

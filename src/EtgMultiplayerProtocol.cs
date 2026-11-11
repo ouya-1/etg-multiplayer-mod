@@ -643,7 +643,8 @@ namespace EtgMultiplayer
         // 252: #588 0x60记录+51增加宝箱复活类型3/4，header5携箱模式、header12携楼层；
         //   0x7D[27] bit0/bit1分别携实际coop箱外形与原复活分支，保留249–251语义。
         // 253: #604 0x60记录+51增加Boss首台落地/Forge原点同房复活类型5，保留249–252语义。
-        public const byte Revision = 253;
+        // 254: #521 Vitals flags增加Clone等待位4，floor[5]/checkpoint控制header[72]携选中席位+1；保留249–253语义。
+        public const byte Revision = 254;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -142,15 +142,22 @@ try {
             if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'OUTPUT_REPARSE_ANCESTOR' }
             $cursor = [IO.Path]::GetDirectoryName($cursor)
         }
-        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and
-            $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
         if ($consumers.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
-        foreach ($path in @($cookieScratch, $membersPath, $executable)) {
+        $scratch = @($cookieScratch, $membersPath, $executable)
+        foreach ($path in $scratch) {
             if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ne $output) { throw 'SCRATCH_OUTSIDE_OUTPUT' }
             if (Test-Path -LiteralPath $path) {
                 if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'SCRATCH_REPARSE' }
-                Remove-Item -LiteralPath $path -Force
+                if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'SCRATCH_OWNER_CHANGED' }
             }
+        }
+        foreach ($path in $scratch) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false }
         }
         $result.cleanup = 'DELETED_SCRATCH_LIGHT_EVIDENCE_RETAINED'
     } catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message; throw }

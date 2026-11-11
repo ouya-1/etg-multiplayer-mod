@@ -251,6 +251,7 @@ namespace EtgMultiplayer
         private Color coopSavedColor;
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
+        private bool localCloneWaiting;
         private bool coopChestMode;
         private PlayerController chestRevivingPlayer;
         private IEnumerator chestRevival;
@@ -492,13 +493,13 @@ namespace EtgMultiplayer
             renewed.ObserveCoopVitals(1, 2, true);
             Check(renewed.GetCoopLife(1).revival == CoopRevivalKind.Ordinary && renewed.lastDownSlot == 1, "new death clears old revival kind");
             Check(!renewed.CommitCoopRevival(1, 1, -1, 2, CoopRevivalKind.HeroSacrifice), "old death cannot commit new episode");
-            byte[] flags = { 0, 1, 9, 17, 2, 3, 11, 19, 8, 16, 25, 255, 10, 18, 27 };
+            byte[] flags = { 0, 1, 9, 17, 2, 3, 11, 19, 5, 7, 13, 15, 21, 23, 8, 16, 25, 255, 10, 18, 27 };
             for (int flagsIndex = 0; flagsIndex < flags.Length; flagsIndex++)
             {
                 EtgMultiplayerPlugin host = Endpoint();
                 PlayerVitals vitals = new PlayerVitals { sequence = 1, flags = flags[flagsIndex], maximum = 6f, hitboxSize = new Vector2(1f, 2f) };
                 byte[] packet = new byte[VitalsCoreSize]; WriteVitalsCore(packet, 0, 0, vitals);
-                Check((ReadVitalsCoreRecord(packet, 0) != null) == (flagsIndex < 8), "actual vitals flags boundary " + flags[flagsIndex]);
+                Check((ReadVitalsCoreRecord(packet, 0) != null) == (flagsIndex < 14), "actual vitals flags boundary " + flags[flagsIndex]);
             }
             foreach (bool finished in new bool[] { false, true })
             {

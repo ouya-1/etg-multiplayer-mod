@@ -272,6 +272,7 @@ namespace EtgMultiplayer
             public bool resume;
             public byte lobbyMembers;
             public byte bossRushMode;
+            public byte cloneSlot;
         }
 
         private void InstallFloorHooks(Harmony harmony)
@@ -438,6 +439,7 @@ namespace EtgMultiplayer
             floor.nextIndex = after;
             floor.scene = scene;
             floor.restart = nextFloorRestartsRun;
+            floor.cloneSlot = teamCloneSlot;
             return floor;
         }
 
@@ -647,6 +649,7 @@ namespace EtgMultiplayer
             nextFloorRestartsRun = false;
             ClearEnemies();
             currentFloorDescriptor = floor;
+            teamCloneSlot = 0;
             if (floor.generation == 1) floor.lobbyMembers = lobbyLoadMembers;
             hostFloorCounter = floor.generation;
             hostFloorLoading = true;
@@ -674,6 +677,7 @@ namespace EtgMultiplayer
             byte[] packet = new byte[28 + scene.Length];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgFloorDescriptor;
+            packet[5] = floor.cloneSlot;
             packet[6] = (byte)scene.Length;
             Array.Copy(BitConverter.GetBytes(floor.epoch), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
@@ -699,9 +703,10 @@ namespace EtgMultiplayer
             floor.resume = packet[25] == 1;
             floor.lobbyMembers = packet[26];
             floor.bossRushMode = packet[27];
+            floor.cloneSlot = packet[5];
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
-                || packet[24] > 1 || packet[25] > 1
+                || packet[24] > 1 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
                 || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
                 || (floor.restart && floor.generation != 1)
                 || (floor.restart && floor.resume)
@@ -743,7 +748,11 @@ namespace EtgMultiplayer
                 // destination and seed must pass through native generation and input readiness.
                 lastFollowedFloor = 0;
             }
-            else if (floor.generation > myFloor) PrepareCoopFloorLoad(floor.generation);
+            else if (floor.generation > myFloor)
+            {
+                if (floor.cloneSlot != 0) StartCoroutine(PrepareLocalClone(floor.generation, floor.cloneSlot));
+                PrepareCoopFloorLoad(floor.generation);
+            }
             if (floor.resume)
             {
                 clientHostResumeRequired = true;
@@ -1308,6 +1317,7 @@ namespace EtgMultiplayer
 
         private void TickExplicitFloor(float dt)
         {
+            if (clonePreparationPending) return;
             if (!sessionStarted || currentFloorDescriptor == null
                 || currentFloorDescriptor.epoch != sessionEpoch
                 || (IsClient && currentFloorDescriptor.generation != myFloor)) return;
