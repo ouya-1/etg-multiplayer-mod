@@ -24,6 +24,8 @@
 
 #784组合`7690b03d`基于PR787、255：独立full448/73、CLI98/0及两98/22、入口250/0及负40/64、地址族60/0及负12；各编译0、负运行1/正常终点。限定解析/延迟绑定/真实切片、full与CLI全JSON及两个raw样本独立核完；42raw未全重读，入口/地址族仅当前执行者结果，不冒逐断言核验。保3/3(+0)，原清理BLOCKED不洗；新scratch自清、主控盘点无生成源/EXE/消费者，当前/回退DLL与轻量证据保，未实机。[命令行](lan-command-line-20261112.md)。
 
+#790候选`8558adb5`基于PR789：保内包byte255，hello/assignment后缀与Steam已有int单源compat256、0.256.0。r1full/角标/席位包成功，接纳Host只读变量零执行BLOCKED、文档V8失败保；独立核后工具/诊断链窄修，r2full448/73、接纳30/0及两30/3（compile0/run1/唯一SUMMARY）、目录52、诊断12、版本10成立。独立IP三源、Steam四源、diagnostic链/tests及full/接纳全部raw/JSON限定核完；原broader零读UNVERIFIABLE保。角标42/席位包69按空输入diff复用，Steam相位新10/0+负2。3/3(+3)仅本票离线；真实SDK/peer/服务/Unity未验，#564仍PARTIAL。[兼容前置](protocol-compatibility-20261112.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。

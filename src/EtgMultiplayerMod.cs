@@ -88,7 +88,8 @@ namespace EtgMultiplayer
         // 0.253.0 = **未部署**：#604 Boss首台落地/Forge原点同房复活类型5。
         // 0.254.0 = **未部署**：#521 全队Clone等待位及floor/checkpoint选中消费席位。
         // 0.255.0 = **未部署**：#418 全楼层共享手表合成时间项使用0xFE/0xD9。
-        public const string PluginVersion = "0.255.0";
+        // 0.256.0 = **未部署**：#790 公共接纳兼容号256，内包wire byte仍为255。
+        public const string PluginVersion = "0.256.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -7526,9 +7527,8 @@ namespace EtgMultiplayer
                 case MsgHello:
                     // Older layouts reach only the explicit version rejection;
                     // they can never allocate a slot under this protocol.
-                    return ContentManifest.IsHelloShape(data, ProtocolRevision)
-                        || (data[6] != ProtocolRevision
-                            && (data.Length == 40 || data.Length == 44 || data.Length == ContentManifest.HelloSize));
+                    return data.Length == 40 || data.Length == 44 || data.Length == 60
+                        || data.Length == ContentManifest.HelloSize;
                 case MsgWeaponDescriptor:
                     return data.Length == WeaponDescriptorSize && data[6] == ProtocolRevision
                         && (data[7] == WeaponDescriptorKindGun || data[7] == WeaponDescriptorKindEmpty);

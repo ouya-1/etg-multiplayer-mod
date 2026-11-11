@@ -169,7 +169,7 @@ namespace EtgMultiplayer
             if (steamLobbyId.m_SteamID == 0) return false;
             string[,] fields = {
                 { "etgm_mod", DiscoveryMod }, { "etgm_discovery", "1" },
-                { "etgm_proto", WireProtocol.Revision.ToString(CultureInfo.InvariantCulture) },
+                { "etgm_proto", WireProtocol.CompatibilityRevision.ToString(CultureInfo.InvariantCulture) },
                 { "etgm_name", SteamRoomText.Clean(steamRoomName, 64) },
                 { "etgm_phase", phase }, { "etgm_mode", "standard" },
                 { SteamRejoinRules.MetadataKey, steamParticipantBindings.RecoveryMembers },
@@ -253,7 +253,7 @@ namespace EtgMultiplayer
             string error;
             if (!SteamLobbyMetadata.TryParse(text, out meta, out error)) return false;
             uint content = LocalContentFingerprint();
-            if (content == 0 || !meta.MatchesCapabilities(WireProtocol.Revision, RecoveryFormat,
+            if (content == 0 || !meta.MatchesCapabilities(WireProtocol.CompatibilityRevision, RecoveryFormat,
                 content.ToString("X8"), ActiveSteamTransportCapability)) return false;
             string owner = SteamMatchmaking.GetLobbyOwner(lobby).m_SteamID.ToString(CultureInfo.InvariantCulture);
             string visibility = SteamMatchmaking.GetLobbyData(lobby, "etgm_visibility");
@@ -299,7 +299,7 @@ namespace EtgMultiplayer
             int count = SteamMatchmaking.GetNumLobbyMembers(lobby), cap = SteamMatchmaking.GetLobbyMemberLimit(lobby);
             if (count < 1 || cap != 4 || count > cap) return null;
             uint content = LocalContentFingerprint();
-            bool compatible = content != 0 && meta.MatchesCapabilities(WireProtocol.Revision, RecoveryFormat,
+            bool compatible = content != 0 && meta.MatchesCapabilities(WireProtocol.CompatibilityRevision, RecoveryFormat,
                 content.ToString("X8"), ActiveSteamTransportCapability);
             int proto;
             if (!int.TryParse(SteamMatchmaking.GetLobbyData(lobby, "etgm_proto"), NumberStyles.Integer,
@@ -359,7 +359,7 @@ namespace EtgMultiplayer
                 SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_mod", DiscoveryMod, ELobbyComparison.k_ELobbyComparisonEqual);
                 SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_discovery", "1", ELobbyComparison.k_ELobbyComparisonEqual);
                 if (directoryOnlyCompatible)
-                    SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_proto", WireProtocol.Revision.ToString(),
+                    SteamMatchmaking.AddRequestLobbyListStringFilter("etgm_proto", WireProtocol.CompatibilityRevision.ToString(),
                         ELobbyComparison.k_ELobbyComparisonEqual);
                 // A full lobby can still contain this account after its game
                 // process restarts. Apply the account-aware join filter locally.

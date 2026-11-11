@@ -295,7 +295,8 @@ namespace EtgMultiplayer
     {
         public const int HelloFingerprintOffset = 40;
         public const int HelloAttemptOffset = 44;
-        public const int HelloSize = 60;
+        public const int HelloCompatibilityOffset = 60;
+        public const int HelloSize = 64;
         // The pre-R5 hello ended at the identity envelope.  It stays
         // *well-formed* on purpose: a peer that cannot report a manifest is
         // refused with an explicit reason at the gate instead of being dropped
@@ -304,13 +305,13 @@ namespace EtgMultiplayer
         // accepted: every hello dropped, no refusal, no roster.
         public const int LegacyHelloSize = 40;
 
-        // Shape of a join packet under this revision.  Only the header revision
-        // byte is common to both shapes; a foreign-revision hello is malformed
-        // here and must never reach the gate.
+        // Current hello shape; older layouts are routed separately to the
+        // explicit version rejection. The full compatibility value is checked
+        // once at the host admission boundary.
         public static bool IsHelloShape(byte[] data, byte revision)
         {
             if (data == null) return false;
-            if (data.Length != HelloSize && data.Length != LegacyHelloSize) return false;
+            if (data.Length != HelloSize) return false;
             return data[6] == revision;
         }
 

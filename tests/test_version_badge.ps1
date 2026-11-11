@@ -4,7 +4,18 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = (Resolve-Path -LiteralPath $Root).Path
 $out = if ($Out) { [IO.Path]::GetFullPath($Out) } else { Join-Path $root ('build/version-badge-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
 $null = Get-Item -LiteralPath (Split-Path -Parent $out)
+if (Test-Path -LiteralPath $out) { throw 'Output must be fresh' }
+for ($ancestor = $out; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+    if ((Test-Path -LiteralPath $ancestor) -and
+        ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Output ancestor is a reparse point'
+    }
+}
 $null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
+$generated = @('version-badge.exe', 'EtgMultiplayerVersionBadge.cs', 'EtgMultiplayerMod.cs',
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerHudCorner.cs', 'VersionBadgeTests.cs', 'test_version_badge.ps1')
+try {
 foreach ($path in @('src/EtgMultiplayerVersionBadge.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerProtocol.cs',
     'src/EtgMultiplayerHudCorner.cs', 'tests/VersionBadgeTests.cs', 'tests/test_version_badge.ps1')) {
     $name = Split-Path -Leaf $path
@@ -65,16 +76,36 @@ foreach ($pair in @(@('EtgMultiplayerMenu.cs', 'networkMenu'), @('EtgMultiplayer
     }
 }
 $version = [regex]::Match($mod, 'public const string PluginVersion = "0\.(\d+)\.(\d+)";')
-$revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
-if (-not $version.Success -or -not $revision.Success) { throw 'PluginVersion or WireProtocol.Revision not found' }
+$revision = [regex]::Match($protocol, 'public const int CompatibilityRevision = (\d+);')
+if (-not $version.Success -or -not $revision.Success) { throw 'PluginVersion or WireProtocol.CompatibilityRevision not found' }
 if ($version.Groups[1].Value -ne $revision.Groups[1].Value) {
-    throw ('PluginVersion wire generation ' + $version.Groups[1].Value + ' != WireProtocol.Revision ' +
-        $revision.Groups[1].Value + ' (rule 0.<WireGen>.<DeploySeq>; reset DeploySeq to 0 when the protocol moves)')
+    throw ('PluginVersion compatibility generation ' + $version.Groups[1].Value + ' != WireProtocol.CompatibilityRevision ' +
+        $revision.Groups[1].Value + ' (rule 0.<CompatibilityGen>.<DeploySeq>; reset DeploySeq to 0 when compatibility moves)')
 }
-# Lightweight result only: the copied sources and the compiled exe are regenerable.
-Remove-Item -LiteralPath $exe, (Join-Path $out 'EtgMultiplayerVersionBadge.cs'), (Join-Path $out 'EtgMultiplayerMod.cs'),
-    (Join-Path $out 'EtgMultiplayerProtocol.cs'), (Join-Path $out 'EtgMultiplayerHudCorner.cs'),
-    (Join-Path $out 'VersionBadgeTests.cs'), (Join-Path $out 'test_version_badge.ps1')
 [ordered]@{ passed = $true; candidateCommit = $candidateCommit; nativeUnityExecution = $false; wiringChecks = 5; versionRule = ('0.' + $revision.Groups[1].Value + '.' + $version.Groups[2].Value) } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Output "VERSION-BADGE PASS $out (offline; visual validation pending)"
+} finally {
+    for ($ancestor = $out; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+        if ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Output ancestor changed to a reparse point'
+        }
+    }
+    if ((Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'Output owner changed' }
+    foreach ($name in $generated) {
+        $path = Join-Path $out $name
+        if ((Test-Path -LiteralPath $path) -and
+            (((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+             (Get-Acl -LiteralPath $path).Owner -ne $owner)) { throw 'Generated input owner/path changed' }
+    }
+    $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.ProcessId -ne $PID -and
+        (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+         ($_.CommandLine -and $_.CommandLine.IndexOf($out, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+    })
+    if ($consumers.Count) { throw 'Output has a live consumer' }
+    foreach ($name in $generated) {
+        $path = Join-Path $out $name
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false }
+    }
+}
