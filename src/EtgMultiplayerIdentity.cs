@@ -145,6 +145,9 @@ namespace EtgMultiplayer
             originBindings.Release(peer.originBinding);
             peer.originBinding = 0u;
             peer.incarnationId = Guid.Empty;
+            peer.superhot = new SuperhotSample();
+            peer.superhotSequence = 0;
+            peer.superhotFloor = 0;
             RetirePlayerShotPeer(peer);
         }
 

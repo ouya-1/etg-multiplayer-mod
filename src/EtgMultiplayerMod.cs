@@ -87,7 +87,8 @@ namespace EtgMultiplayer
         // 0.252.0 = **未部署**：#588 宝箱单目标原生复活类型3/4、生命包箱模式/楼层与环境双位。
         // 0.253.0 = **未部署**：#604 Boss首台落地/Forge原点同房复活类型5。
         // 0.254.0 = **未部署**：#521 全队Clone等待位及floor/checkpoint选中消费席位。
-        public const string PluginVersion = "0.254.0";
+        // 0.255.0 = **未部署**：#418 全楼层共享手表合成时间项使用0xFE/0xD9。
+        public const string PluginVersion = "0.255.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -341,6 +342,9 @@ namespace EtgMultiplayer
         {
             public uint playerDustSequence;
             public bool hasPlayerDustSequence;
+            public SuperhotSample superhot;
+            public uint superhotSequence;
+            public int superhotFloor;
             public GenAuthoritySendState genAuthoritySend;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
             // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
@@ -1559,6 +1563,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
                 catch (Exception e) { LogBoth("Native network menu hooks failed: " + e); }
+                InstallSuperhotHooks(h);
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
             catch (Exception e)
@@ -1845,6 +1850,7 @@ namespace EtgMultiplayer
             }
             tickMark = TickSectionBegin(); TickSend(dt); TickSectionEnd(TickSlotSend, tickMark);
             tickMark = TickSectionBegin(); TickSession(dt); TickSectionEnd(TickSlotSession, tickMark);
+            TickSuperhot(dt);
             // R13（计划 16.2）：Steam lobby/连接的每帧推进——消费状态机的决定、处理排队邀请、
             // 刷新菜单状态行。没有 `-etgm-steam-*` 时它只在菜单打开时做一次可用性探测。
             tickMark = TickSectionBegin(); TickSteamBridge(dt); TickSectionEnd(TickSlotSteamBridge, tickMark);
@@ -5173,6 +5179,7 @@ namespace EtgMultiplayer
             playerDustCaptures.Clear();
             playerDustOwner = null;
             hasPlayerDustSeen = false;
+            ClearSuperhotClock();
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
@@ -6942,6 +6949,7 @@ namespace EtgMultiplayer
             else if (type == LichCosmicWire.Message) { if (IsClient) HandleLichCosmic(data); }
             else if (type == EnemyVfxWire.Message) { if (IsClient) HandleEnemyVfx(data); }
             else if (type == EnemyChildAnimatorWire.Message) { if (IsClient) HandleEnemyChildAnimator(data); }
+            else if (type == MsgSuperhotState) { if (IsClient) HandleSuperhotState(data); }
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
@@ -7047,6 +7055,15 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case MsgSuperhotReport:
+                case MsgSuperhotState:
+                    {
+                        if (data.Length != PacketSize || data[7] != ProtocolRevision || data[6] > 1) return false;
+                        float multiplier = BitConverter.ToSingle(data, 12);
+                        return BitConverter.ToUInt32(data, 8) != 0 && IsFinite(multiplier)
+                            && multiplier >= 0f && multiplier <= 1f
+                            && (data[4] != MsgSuperhotReport || BitConverter.ToInt32(data, 16) >= 0);
+                    }
                 case MsgEnemySnap:
                     return data[7] == ProtocolRevision
                         && data[6] <= EnemySnapshotChunkSize
