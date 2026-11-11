@@ -162,8 +162,16 @@ public class GameManager
 }
 public class Sprite { public Vector2 WorldCenter; }
 public class Animator { public void Play(string animation) {} }
+public class tk2dSpriteAnimator
+{
+    public void Play() { throw new NotSupportedException("Special chest animation is outside this fixture."); }
+}
 public class Chest : Component
 {
+    // Fixture model values, not native numeric identifiers; ordinary chests default to NONE.
+    public enum SpecialChestIdentifier { NONE = 0, RAT = 1 }
+    public SpecialChestIdentifier ChestIdentifier;
+    public tk2dSpriteAnimator[] SubAnimators;
     public bool IsOpen, pickedUp, IsLocked, IsLockBroken, m_isGlitchChest;
     public string overrideOpenAnimName, openAnimName = "open";
     public int Quality = 2, IconRemovals, OpenCalls;
