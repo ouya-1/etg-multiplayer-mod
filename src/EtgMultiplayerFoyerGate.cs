@@ -8,6 +8,7 @@ namespace EtgMultiplayer
     {
         private FoyerGungeonDoor foyerPartyDoor;
         private float foyerGateScanTimer;
+        private float foyerGateDiagnosticAt;
         private long foyerGateStarts;
 
         private void InstallFoyerGateHooks(Harmony harmony)
@@ -108,6 +109,14 @@ namespace EtgMultiplayer
                 && required >= 2 && LobbyAdmissionsClear() && LobbyCharactersKnown()
                 && (lobbyFoyerMask & lobbyMembers) == lobbyMembers && LobbyExclusiveWorkClear())
                 RequestLobbyStart();
+            else if (Time.unscaledTime >= foyerGateDiagnosticAt)
+            {
+                foyerGateDiagnosticAt = Time.unscaledTime + 1f;
+                LogBoth("Foyer gate refused: present=" + present + " required=" + required
+                    + " admissions=" + LobbyAdmissionsClear() + " chars=" + LobbyCharactersKnown()
+                    + " foyer=" + lobbyFoyerMask + " members=" + lobbyMembers + " epoch=" + lobbyEpoch
+                    + " stage=" + lobbyStage + " ready=" + lobbyReady + " work=" + LobbyExclusiveWorkClear());
+            }
         }
 
         private byte FoyerAssemblyMask()
