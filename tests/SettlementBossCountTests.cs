@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+
+namespace EtgMultiplayer
+{
+    public struct Vector2 { public static Vector2 zero; }
+    public static class Screen { public static int width = 1280; }
+    public static class Time { public static float unscaledTime = 30f; }
+    public static class Mathf
+    {
+        public static float Max(float first, float second) { return Math.Max(first, second); }
+        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const int MaxPeers = 3;
+        private const uint Magic = WireProtocol.Magic;
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private const byte MsgSettlement = 0x54;
+        private const float PeerTimeout = 10f;
+        private bool IsClient, settlementFinalized, settlementPending, settlementVisible;
+        private bool sessionStarted = true, panelOpen, nativeDeathPageOwnsSettlement;
+        private uint sessionTick = 20, statsRevision = 10, settlementRevision, closingStatsRevision;
+        private uint settlementFreezeTick, settlementMembershipRevision;
+        private long appliedHitOrdinal = 4, settlementCommitCut, settlementIncompleteBacklog;
+        private long bossesKilled, settlementIncompleteFreezes, settlementUnconfirmedFreezes;
+        private long settlementProtocolRejected, settlementChecksumRejected, settlementCorrectionsApplied;
+        private long settlementAckMismatch, settlementViewModelBuilds, roomLedgerEvents, statsCardRefreshUpdates;
+        private uint settlementChecksum;
+        private Guid settlementId, settlementBranch, runBranchId = Guid.NewGuid();
+        private byte settlementReason = 1, settlementConnectedMask, settlementIntegrity;
+        private byte settlementMissingSlots, settlementUnconfirmedSlots;
+        private int deferredHostHitCount, mySlot = 1, settlementTab, settlementSort;
+        private int settlementSelectedSlot = -1, connectedMask = 3;
+        private bool settlementSortDescending, settlementCorrectionPublished;
+        private float settlementCorrectionResendUntil, settlementDrainStarted = -1f;
+        private float runStartUnscaled, closingStableSince, settlementSendTimer, finalReadySendTimer;
+        private Vector2 settlementScroll;
+        private byte[] finalSettlementPacket;
+        private SettlementViewModel settlementView;
+        private double worldUnknownDamage, perfReceiveMaxMs;
+        private int[] perfReceiveHistogram = new int[1];
+        private int perfReceiveSamples, perfReceiveBucketMs;
+        private const int PerfReceiveBucketMs = 1;
+        private string link = "stub";
+        private string[] settlementTabNames = { "总览", "首领", "房间", "联机" };
+        private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
+        private readonly Dictionary<int, PlayerRunStats> settlementStats = new Dictionary<int, PlayerRunStats>();
+        private readonly Dictionary<Guid, PlayerRunStats> participantHistory = new Dictionary<Guid, PlayerRunStats>();
+        private readonly Dictionary<int, Guid> settlementIdentities = new Dictionary<int, Guid>();
+        private readonly HashSet<Guid> settlementAcknowledged = new HashSet<Guid>();
+        private readonly Dictionary<int, uint> finalReadyVitals = new Dictionary<int, uint>();
+        private readonly Dictionary<int, string> playerNames = new Dictionary<int, string>();
+        private readonly Dictionary<int, object> settlementPortraits = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> pendingEnemyHits = new Dictionary<int, object>();
+        private readonly Dictionary<string, RoomLedgerEntry> roomLedger = new Dictionary<string, RoomLedgerEntry>();
+        private readonly List<string> roomLedgerOrder = new List<string>();
+        private Dictionary<string, RoomLedgerEntry> frozenRoomLedger;
+        private List<string> frozenRoomOrder;
+        private readonly Dictionary<string, RoomLedgerEntry> remoteRoomLedger = new Dictionary<string, RoomLedgerEntry>();
+        private readonly List<string> remoteRoomOrder = new List<string>();
+        private long remoteRoomLedgerRevision = -1;
+        private int remoteBossesKilled;
+        private readonly List<RoomLedgerShare> statsShareScratch = new List<RoomLedgerShare>();
+        private sealed class Peer { public int assignedSlot; public float lastRx; }
+        private sealed class HitHistory { public readonly List<int> queued = new List<int>(); }
+        private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
+        private int ackCalls;
+        private byte freezeIntegrity = 1;
+        private long freezeBacklog;
+
+        private PlayerRunStats GetRunStats(int slot) { return runStats[slot]; }
+        private Guid ParticipantForSlot(int slot) { return runStats[slot].participantId; }
+        private bool CoopSlotConnected(int slot) { return (connectedMask & (1 << slot)) != 0; }
+        private byte SettlementIntegrityNow(out long backlog) { backlog = freezeBacklog; return freezeIntegrity; }
+        private void RefreshCardData() { }
+        private void LogRunStatsShares() { }
+        private void EndHostCheckpoint() { }
+        private void FreezeLocalRunControls() { }
+        private void BroadcastRunPacket(byte[] packet) { }
+        private void BroadcastCoopLife() { }
+        private void SendSettlementAck() { ackCalls++; }
+        private void LogBoth(string text) { }
+        private void ClearSettlementIconCache() { }
+        private string DisplayName(int slot) { return "P" + slot; }
+        private string FormatDuration(float seconds) { return seconds.ToString(CultureInfo.InvariantCulture); }
+        private string SettlementIntegrityText(long backlog) { return "stub"; }
+        private int SettlementPendingBacklog() { return deferredHostHitCount; }
+        private double PerfQuantile(int[] values, int bucket, int samples, double fraction) { return 0d; }
+        private float sinceLastRx;
+        private void BuildCardStats(SettlementViewRow row, PlayerRunStats stats, int slot) { }
+        private int SettlementRowCompare(SettlementViewRow first, SettlementViewRow second)
+        {
+            return first.slot.CompareTo(second.slot);
+        }
+
+        private static int checks, failures;
+        private static void Check(bool condition, string name)
+        {
+            checks++;
+            if (!condition) { failures++; Console.WriteLine("FAIL " + name); }
+        }
+
+        private long? FrozenBossCount()
+        {
+            FieldInfo field = typeof(EtgMultiplayerPlugin).GetField("settlementBossesKilled",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            return field == null ? (long?)null : (long)field.GetValue(this);
+        }
+
+        private static EtgMultiplayerPlugin Fixture(long count, bool client)
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { bossesKilled = count, IsClient = client };
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                PlayerRunStats stats = new PlayerRunStats { participantId = Guid.NewGuid(), slot = slot,
+                    damageDealt = 20d + slot, kills = 2 + slot, revives = slot, participation = 15f,
+                    departed = slot == 1, bosses = 40 + slot, cardItemsText = "223,626", cardResources = "3|1" };
+                stats.cardItems.Add(223);
+                stats.cardItems.Add(626);
+                stats.rooms.Add(new RoomLedgerShare { room = "fixture-room", damage = 20d,
+                    kills = 2, bosses = count > 0 && slot == 1 ? 1 : 0 });
+                plugin.runStats[slot] = stats;
+            }
+            plugin.roomLedger["fixture-room"] = new RoomLedgerEntry { room = "fixture-room",
+                damage = 80d, kills = 8, bosses = count > 0 ? 1 : 0 };
+            plugin.roomLedgerOrder.Add("fixture-room");
+            return plugin;
+        }
+
+        public static int Main()
+        {
+            Check(SettlementHeaderSize == 84 && SettlementRecordSize == 268, "header and existing record widths");
+            Check(SettlementPacketFits, "existing packet budget predicate");
+            Check(WireProtocol.ScopeOf(MsgSettlement) == WireProtocol.ScopeRun, "settlement retains run scope");
+            foreach (long count in new long[] { 0, 1, 4, (long)int.MaxValue + 7 })
+            {
+                string tag = " count=" + count;
+                Screen.width = 1280;
+                EtgMultiplayerPlugin host = Fixture(count, false);
+                host.FreezeSettlement();
+                byte[] packet = host.finalSettlementPacket;
+                Check(host.FrozenBossCount() == count, "host freeze" + tag);
+                Check(packet.Length == 1156 && packet.Length <= WireProtocol.MaxInnerPayload, "packet size" + tag);
+                Check(BitConverter.ToInt64(packet, 76) == count, "wire team count" + tag);
+                Check(packet[13] == WireProtocol.Revision && packet[6] == 4, "existing header fields" + tag);
+                EtgMultiplayerPlugin client = Fixture(0, true);
+                client.HandleSettlement(packet);
+                Check(client.settlementFinalized && client.settlementStats.Count == 4, "real handler accepts table" + tag);
+                Check(client.FrozenBossCount() == count && client.bossesKilled == 0, "receiver uses frozen team fact" + tag);
+                client.SettlementEnsureView();
+                Check(client.settlementView.summaryBosses == count.ToString(CultureInfo.InvariantCulture), "summary" + tag);
+                Check(client.settlementView.titleLine.EndsWith("首领 " + count), "title" + tag);
+                Check(client.settlementView.bossLine.StartsWith("本局首领 " + count + " 个"), "boss total line" + tag);
+                Check(client.settlementView.bossLines.Count == (count > 0 ? 1 : 0), "boss list count gate" + tag);
+                Check(client.settlementStats[1].revives == 1 && client.settlementStats[1].departed
+                    && client.settlementStats[1].participantId == host.runStats[1].participantId
+                    && client.settlementStats[1].cardItems[1] == 626, "record layout remains intact" + tag);
+                SettlementViewModel cached = client.settlementView;
+                client.bossesKilled = 77;
+                client.SettlementEnsureView();
+                Check(object.ReferenceEquals(cached, client.settlementView), "final cache ignores live local count" + tag);
+                Screen.width = 800;
+                client.SettlementEnsureView();
+                Check(client.settlementView.twoRow && client.settlementView.summaryBosses == count.ToString(), "width rebuild" + tag);
+                int previousAcks = client.ackCalls;
+                client.HandleSettlement(packet);
+                Check(client.FrozenBossCount() == count && client.ackCalls == previousAcks + 1, "same revision retransmit" + tag);
+                host.bossesKilled = count + 10;
+                Check(BitConverter.ToInt64(host.BuildSettlementPacket(), 76) == count, "host reserialization stays frozen" + tag);
+                host.FreezeSettlement();
+                Check(host.FrozenBossCount() == count, "second freeze remains frozen" + tag);
+                host.SettlementEnsureView();
+                Check(host.settlementView.summaryBosses == count.ToString(), "host final view stays frozen" + tag);
+                client.ResetSettlement();
+                Check(client.FrozenBossCount() == 0 && !client.settlementFinalized && client.settlementView == null
+                    && client.settlementStats.Count == 0, "reset frozen fact and cache" + tag);
+                Check(client.bossesKilled == 77, "existing live counter reset behavior unchanged" + tag);
+            }
+            EtgMultiplayerPlugin incomplete = Fixture(7, false);
+            incomplete.freezeIntegrity = 2;
+            incomplete.freezeBacklog = 2;
+            incomplete.connectedMask = 1;
+            incomplete.FreezeSettlement();
+            EtgMultiplayerPlugin receiver = Fixture(0, true);
+            receiver.HandleSettlement(incomplete.finalSettlementPacket);
+            receiver.SettlementEnsureView();
+            Check(receiver.FrozenBossCount() == 7 && receiver.settlementIncompleteBacklog == 2
+                && receiver.settlementConnectedMask == 1 && receiver.settlementView.summaryBosses == "7",
+                "incomplete disconnected table keeps actual count");
+            EtgMultiplayerPlugin correction = Fixture(3, false);
+            correction.FreezeSettlement();
+            EtgMultiplayerPlugin finalized = Fixture(0, true);
+            finalized.HandleSettlement(correction.finalSettlementPacket);
+            uint acceptedRevision = finalized.settlementRevision;
+            correction.bossesKilled = 9;
+            correction.sessionTick++;
+            correction.appliedHitOrdinal++;
+            correction.RepublishSettlement();
+            Check(correction.FrozenBossCount() == 9 && BitConverter.ToInt64(correction.finalSettlementPacket, 76) == 9
+                && correction.settlementRevision > acceptedRevision, "explicit republish freezes current count");
+            EtgMultiplayerPlugin fresh = Fixture(0, true);
+            fresh.HandleSettlement(correction.finalSettlementPacket);
+            fresh.SettlementEnsureView();
+            Check(fresh.FrozenBossCount() == 9 && fresh.settlementView.summaryBosses == "9", "fresh receiver accepts republished table");
+            long? previousCount = finalized.FrozenBossCount();
+            uint previousChecksum = finalized.settlementChecksum;
+            int previousAckCalls = finalized.ackCalls;
+            finalized.HandleSettlement(correction.finalSettlementPacket);
+            finalized.SettlementEnsureView();
+            Check(finalized.settlementRevision == correction.settlementRevision && finalized.FrozenBossCount() == 9
+                && finalized.settlementView.summaryBosses == "9" && finalized.ackCalls == previousAckCalls + 1,
+                "finalized receiver accepts corrected boss count and view");
+            Console.WriteLine("OBSERVED finalized_client_correction_rejected="
+                + (finalized.settlementRevision == acceptedRevision) + " count=" + previousCount + "->"
+                + finalized.FrozenBossCount() + " checksum_unchanged="
+                + (previousChecksum == finalized.settlementChecksum) + " ack_delta="
+                + (finalized.ackCalls - previousAckCalls) + " native=false");
+            Console.WriteLine("KNOWN_LIMIT existing_zero_boss_message_else_binding=unchanged native=false");
+            Console.WriteLine("SETTLEMENT_BOSSES_STATIC_CLR checks=" + checks + " failures=" + failures + " native=false");
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}

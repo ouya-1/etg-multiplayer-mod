@@ -37,8 +37,10 @@ namespace EtgMultiplayer
         //   36..52  settlementId
         //   52..68  branch
         //   68..72  冻结时仍未落地的已接纳事务数（完整性那一位说的"多少"，四端都能显示）
-        //   72..    记录（4 × 52）
-        private const int SettlementHeaderSize = 76;
+        //   72..74  未确认/缺席槽位掩码；74..76保留
+        //   76..84  主机冻结的首领身体总数（64位）
+        //   84..    记录（4 × StatsRecordSize）
+        private const int SettlementHeaderSize = 84;
         private const int SettlementChecksumOffset = 16;
         private const int SettlementProtocolOffset = 13;
         private const int SettlementIntegrityOffset = 14;
@@ -48,6 +50,7 @@ namespace EtgMultiplayer
         private const int SettlementIdOffset = 36;
         private const int SettlementBranchOffset = 52;
         private const int SettlementBacklogOffset = 68;
+        private const int SettlementBossesOffset = 76;
         // R11（计划 14.3.4/14.4）：两张逐端位掩码——**谁没确认最终状态**、**哪几个座位缺端**。
         // §11.94 把它们留在主机的字段和日志里，接收端只能看见一位"不完整"：既说不出缺的是哪一端，
         // 也说不清是"没确认"还是"人不在"（实测 `20260918-083911-662`：缺端那一档四端读到的
@@ -79,6 +82,7 @@ namespace EtgMultiplayer
         private Guid settlementBranch;
         private uint settlementFreezeTick;
         private long settlementCommitCut;
+        private long settlementBossesKilled;
         private uint settlementMembershipRevision;
         private byte settlementIntegrity;
         private long settlementIncompleteBacklog;
@@ -1027,6 +1031,7 @@ namespace EtgMultiplayer
             // 房间账与统计表同一时刻冻结（计划 14.4 的"房间"页签：结算面板读的是冻结那一刻的账，
             // 不是"到此为止还在长"的现况）。
             FreezeRoomLedger();
+            settlementBossesKilled = bossesKilled;
             LogRunStatsShares();
             settlementRevision = statsRevision + 1;
             if (settlementRevision == 0) settlementRevision = 1;
@@ -1075,6 +1080,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(backlog), 0, packet, SettlementBacklogOffset, 4);
             packet[SettlementUnconfirmedOffset] = settlementUnconfirmedSlots;
             packet[SettlementMissingOffset] = settlementMissingSlots;
+            Array.Copy(BitConverter.GetBytes(settlementBossesKilled), 0, packet,
+                SettlementBossesOffset, 8);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 int offset = SettlementHeaderSize + slot * SettlementRecordSize;
@@ -1174,6 +1181,7 @@ namespace EtgMultiplayer
             // 哪一个结算实例、哪条分支、完整性如何）逐字收下来——四端必须读到同一份。
             settlementFreezeTick = BitConverter.ToUInt32(packet, SettlementFreezeTickOffset);
             settlementCommitCut = BitConverter.ToInt64(packet, SettlementCommitCutOffset);
+            settlementBossesKilled = BitConverter.ToInt64(packet, SettlementBossesOffset);
             settlementMembershipRevision = BitConverter.ToUInt32(packet, SettlementMembershipOffset);
             settlementId = ReadParticipantId(packet, SettlementIdOffset);
             settlementBranch = ReadParticipantId(packet, SettlementBranchOffset);
@@ -1275,6 +1283,7 @@ namespace EtgMultiplayer
                 if (CoopSlotConnected(slot)) settlementConnectedMask |= (byte)(1 << slot);
             }
             FreezeRoomLedger();
+            settlementBossesKilled = bossesKilled;
             // 补正必须是**版本前进**：沿用 `statsRevision + 1` 会在几次补正之间算出同一个数
             // （六张表同一个 revision），接收端的"新版本"判定就失效了。这里显式 +1。
             uint next = settlementRevision + 1u;
@@ -1489,6 +1498,7 @@ namespace EtgMultiplayer
             settlementId = settlementBranch = Guid.Empty;
             settlementFreezeTick = settlementMembershipRevision = 0;
             settlementCommitCut = settlementIncompleteBacklog = 0;
+            settlementBossesKilled = 0;
             settlementIntegrity = 0;
             settlementMissingSlots = settlementUnconfirmedSlots = 0;
             settlementDrainStarted = -1f;
@@ -1530,7 +1540,7 @@ namespace EtgMultiplayer
                 + ":" + participantHistory.Count + ":" + worldUnknownDamage.ToString("F1", CultureInfo.InvariantCulture)
                 // 房间账也是输入：新的一笔落进某个房间（或者退场那一刻的冻结）必须触发一次重建，
                 // 否则房间页签会一直显示第一笔进账时的样子。
-                + ":" + roomLedgerEvents + ":" + bossesKilled
+                + ":" + roomLedgerEvents + ":" + (settlementFinalized ? settlementBossesKilled : bossesKilled)
                 // 卡片数据（本局装备 id / 资源条）也是输入：`RefreshCardData` 每秒可能刷新一次，
                 // 不进摘要的话视图会一直停在第一次构建时的那份（甚至是空的）装备列表上——
                 // 实测 `20260918-152343-937`：实时报告 `items=4`，而断言的视图里是 `items=0`。
@@ -1619,13 +1629,14 @@ namespace EtgMultiplayer
             view.rows.Sort(SettlementRowCompare);
             if (settlementSortDescending) view.rows.Reverse();
             float duration = RunDurationSeconds();
+            long bossCount = settlementFinalized ? settlementBossesKilled : bossesKilled;
             view.titleLine = "本局结果　团队总伤害 " + SettlementNumber(total)
                 + "　战斗时长 " + (duration < 0f ? "未知"
                     : duration.ToString("0", CultureInfo.InvariantCulture) + "s")
-                + "　首领 " + bossesKilled.ToString(CultureInfo.InvariantCulture);
+                + "　首领 " + bossCount.ToString(CultureInfo.InvariantCulture);
             view.summaryDamage = SettlementNumber(total);
             view.summaryDuration = duration < 0f ? "未知" : FormatDuration(duration);
-            view.summaryBosses = bossesKilled.ToString(CultureInfo.InvariantCulture);
+            view.summaryBosses = bossCount.ToString(CultureInfo.InvariantCulture);
             view.scopeLine = "历史参与者 " + participantHistory.Count + " 人　未归属伤害 "
                 + SettlementNumber(worldUnknownDamage) + "　统计范围 本局（" + settlementTabNames[settlementTab]
                 + "）　数据完整性 " + (settlementPending
@@ -1698,7 +1709,8 @@ namespace EtgMultiplayer
                 table = settlementFinalized && frozenRoomLedger != null ? frozenRoomLedger : roomLedger;
                 order = settlementFinalized && frozenRoomOrder != null ? frozenRoomOrder : roomLedgerOrder;
             }
-            view.bossLine = "本局首领 " + bossesKilled.ToString(CultureInfo.InvariantCulture) + " 个"
+            long bossCount = settlementFinalized ? settlementBossesKilled : bossesKilled;
+            view.bossLine = "本局首领 " + bossCount.ToString(CultureInfo.InvariantCulture) + " 个"
                 + "　首领房记录 " + (table != null ? CountBossRooms(table) : 0) + " 个"
                 + "　战斗时长 " + (RunDurationSeconds() < 0f ? "未知"
                     : RunDurationSeconds().ToString("0", CultureInfo.InvariantCulture) + "s");
@@ -1721,7 +1733,7 @@ namespace EtgMultiplayer
                 view.rooms.Add(row);
             }
             // 首领页的控制行：每个打过首领的房间一行（没杀到首领就说 0，不拿"未知"冒充）。
-            if (bossesKilled > 0)
+            if (bossCount > 0)
                 for (int i = 0; i < view.rooms.Count; i++)
                     if (view.rooms[i].bosses > 0)
                         view.bossLines.Add(view.rooms[i].room + "　首领 " + view.rooms[i].bosses

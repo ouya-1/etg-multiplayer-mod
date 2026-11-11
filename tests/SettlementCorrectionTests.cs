@@ -154,7 +154,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            Check(SettlementHeaderSize == 76 && StatsRecordSize == 268, "unchanged table layout");
+            Check(SettlementHeaderSize == 84 && StatsRecordSize == 268, "boss-extended header and existing records");
             foreach (byte reason in new byte[] { 1, 2 })
             {
                 string tag = " reason=" + reason;

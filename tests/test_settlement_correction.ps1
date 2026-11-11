@@ -63,6 +63,9 @@ foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) c
 foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]*\b(?:Settlement\w+|MsgSettlement\w*|MsgFinalStatsReady) = [^;]+;')) {
     $pieces.Add($match.Value)
 }
+foreach ($match in [regex]::Matches($score, '(?m)^        private long settlementBossesKilled;')) {
+    $pieces.Add($match.Value)
+}
 $packetSize = [regex]::Matches($sources['EtgMultiplayerMod.cs'], '(?m)^        private const int PacketSize = [^;]+;')
 if ($packetSize.Count -ne 1) { throw 'Packet size extraction mismatch' }
 $pieces.Add($packetSize[0].Value)
