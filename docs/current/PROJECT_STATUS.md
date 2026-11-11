@@ -22,13 +22,14 @@
 | [#623 高级龙死亡材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/623) | **3/3，已关闭**。第1项：A 同 sprite454/同 material-633108、alpha 0.036→0.259 期间截图局部变浅且在全屏白闪前，verifier confirmed。第3项：w3 双端 drawn RoarDummy alpha 均 0→1（同 entity/partKey/sprite），两端缓存 root 消失（`retired=1`、material=0）。修复 `bf4e5198` 把 override 写入移为本 tick 最后 | 修复只在工作分支，**未进PR #641 head、未部署**。w4 已并入 main 并复验；跨端同刻、异地四人未验。[w4证据](evidence-623-w4-20261110/summary.json)、[候选记录](issue623-roardummy-candidate-20261107.md) |
 | [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮 +0）**。PR #641整合12候选已在main（协议 **231 / 0.231.0**），PR已关，未部署。子票 #613–#616/#620 均 **2/3**；#623、#612 **3/3已关闭** | g窗（`6f2311df`）主机按远端 proxy 接管（见 #613）。#620：纹理补加载**证实生效**，m20–m25 推翻通道完整（End 先于排队 Mesh、4 End=3 renderer+1 合成）；m21/m24/m25 本体读数仍有效；m24 `|Δr|` 中位 0.040 未过，雾半径主机下发+插值；`击败首领` A=1/B=0 归#436。Mimic 对幼龙不可达；#613 缺离房换层/四人；#612 w7/w9 完成；#618 不可达。#610 pin 证伪（MINI_BOSS 房），需自然入口。#617 w3–w6：138 帧全应用、blocker 解封；w3 证 KindBlockerSealed 主机确发（w2 假象）；w5 证 publishedEyeValid=0、73=73，Eye Fire 系 EyeFireParent 非激活（判不适用）；w6 combat 门像素 WINDOW(Δt=121ms) 过，入场中仍缺。[专题](issue332-five-candidate-integration-20261107.md)、[m21](evidence-620/m21-window-20261110.md) |
 
-本轮#613主机接管窗不新增勾选。未重核条目以实时票面为准。小怪/Boss优先；#21/#389暂缓。具名VFX #368已收口的有限范围不含另票重开的#182/#194。#194 补 DynaM80 的 0xC6 登记，原生窗 194d 主机 sent=40/客机 rx=24，票面 1/2（关闭条件 2 是父票点名口径问题，已复核）。#182 **2/2 已关闭**：复制体缺 `PowderSkullParticleController` 豁免已修。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布仍约主机 2.7 倍，只解释 19.4%，其余未归因；未见可见画错。主线玩家反馈源码 `707be705`（协议155/0.155.0，未部署）：#643持续围巾 **2/4（+2，S1/S2）**，原生R1/R2未跑。#642本地踢击漏采集与#646身体重建缓存已窄修并独立复核，两票仍 **0/4（+0）**；不把局部修复当整条视听验收。见[玩家反馈候选](player-feedback-candidates-20261107.md)。
+未重核以实时票面为准。小怪/Boss优先；#21/#389暂缓。具名VFX #368已收口的有限范围不含另票重开的#182/#194。#194 补 DynaM80 的 0xC6 登记，原生窗 194d 主机 sent=40/客机 rx=24，票面 1/2（关闭条件 2 是父票点名口径问题，已复核）。#182 **2/2 已关闭**：复制体缺 `PowderSkullParticleController` 豁免已修。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布仍约主机 2.7 倍，只解释 19.4%，其余未归因；未见可见画错。主线玩家反馈源码 `707be705`（协议155/0.155.0，未部署）：#643持续围巾 **2/4（+2，S1/S2）**，原生R1/R2未跑。#642本地踢击漏采集与#646身体重建缓存已窄修并独立复核，两票仍 **0/4（+0）**；不把局部修复当整条视听验收。见[玩家反馈候选](player-feedback-candidates-20261107.md)。
 
-**PR积压**：[积压](issue411-pr-backlog-20261111.md)。#709 1/4、#418 3/4、#784 3/3，+0未实机。#790已合compat256/wire255；#564[枪魂](issue564-team-gunsoul-reset-20261106.md)257源码/离线就绪，2/3(+0)。#457 PARTIAL、#488等父、#609未实现。
+**PR积压**：[积压](issue411-pr-backlog-20261111.md)。#709 1/4、#418 3/4、#784 3/3，均未实机。#564[枪魂](issue564-team-gunsoul-reset-20261106.md)257源码/离线就绪，2/3(+0)。#457 PARTIAL、#488等父、#609未实现。
 
 **并行审查**：[范围](project-audit-20261111.md)。#751/PR753 PARTIAL；子agent共享≤10。
 
-- #754：[专题](lan-lobby-review-20261111.md)。编译443、入口250/0+负控、UDP5/0及限定独立核验完成；未实机。
+- #754：[专题](lan-lobby-review-20261111.md)。编译443、入口250/0+负控、UDP5/0，限定核验完成；未实机。
+- #788：[旧浮层](retired-foyer-ui-20261112.md)257组合编译/离线已核，3/3(+0)，未实机。
 
 ## 整体仍需验收
 
