@@ -28,6 +28,8 @@
 
 #564组合`110652d7`基于PR791/compat257/wire255：r1full451/73、Clone327/0、Hero1434/0、友情饼80/0；此前汇总两名数量对调已纠正。枪魂及箱/Boss首轮编译缺夹具依赖、opcode缺解析器，FAILED保。r2仅夹具补闭包后枪魂496/0与三负496/1、204、2（compile0/负run1/正常SUMMARY），箱/Boss旧254期望与F2名字筛选仍failed。独立核后只维护测试，r3新冻结箱137/0、Boss78/0、opcode193可达/reasons0、版本10、角标42/0成立；此前主控文档一字符导致零执行预检BLOCKED保。位/入口/单目标与guest/原版Room局部尾、投影与最终raw结果限定独立核，完整历史/diff预算缺证、native副作用不洗；不同轮成功仅空输入diff复用。2/3(+0)、R1不勾，未实机。[枪魂](issue564-team-gunsoul-reset-20261106.md)。
 
+#788组合`da043fcd`基于PR795/257：原PR792正常merge，角标runner保新CompatibilityRevision规则与原票结果/清理，不整文件覆盖。完整450源/102警告0错，metrics449/0+wiring16、ping26/0+static8、角标42/0+5/0.257.0、前厅60/69/14各一次成立；产品删除485+193及限定消费者、角标runner/fixture已独立核，原raw结果另核。原255证据与metrics旧FAIL保持，未实机/FPS/外部动态反射；3/3(+0)。四新输出仅轻量日志/结果，当前/回退DLL保。[旧浮层](retired-foyer-ui-20261112.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。

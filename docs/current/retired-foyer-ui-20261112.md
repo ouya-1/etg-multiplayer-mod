@@ -2,6 +2,16 @@
 
 关联 #788；编辑基线 `0f1b4042`，实际冻结执行基线 `1cc2c899` / 协议255（2026-11-12）。当前进度：已勾 3/3（本轮 +3）。
 
+## 当前257组合（2026-11-12）
+
+原PR792候选正常merge已接受PR795/main`7d2dfac6`，受检`da043fcd`；compat257/wire255/0.257.0保持，未改接纳、Steam整数、诊断载荷、枪魂或其状态位。角标runner语义融合：保CompatibilityRevision整数版代规则和compat78/wire77夹具，接原票fresh Root/Out、编译/运行退出、结果与逐文件清理；没有整文件ours/theirs。
+
+独立checker五项各一次：当前完整450源/63PNG/18引用compiler0、0诊断102警告；metrics449/0+接线16，ping26/0+static8，角标42/0+接线5及0.257.0，前厅rules60/wire69/nav14通过。命令/退出/冻结HEAD与pending[]在TEMP `etgm-triage-20261110/integrated-788-r1/checks.json`及五完整log，当前编译输入/结果在TEMP `etgm-integrated-788-build-r1/result.json`。原255版本447源/102警告与旧metrics失败不倒填为本轮。
+
+产品限定静态核再次确认只有485+193行删除、现役Tick/出发判据/输入/LAN/共享纹理/Dispose与角标消费者保留；角标runner及真实fixture已独立核compat/wire分列、原断言、正常结果与清理边界。runner本身不校验打印42项，该数量来自本轮执行日志及fixture，不冒新增数量门。原始结果另独立核，未发现本限定范围需修复问题；不是全历史/外部动态反射/Unity像素/FPS正确证明。
+
+主控盘点四独占build子目录仅剩result/summary与日志，全部生成源/EXE已清，无新local，当前DLL及必要回退保；目录本身存在，不写目录已删。当前进度保持3/3（本轮+0），源码合入后按用户口径关票，实机/FPS缺证保留，未WINDOW、部署或发行。
+
 ## 源码候选
 
 - 独立静态核验已确认旧 `EnsureFoyerLobby` / `LayoutFoyerLobby` / `UpdateFoyerLobby` 无现役入口；这里只退役该死代码岛，不将静态确认等同编译或功能验收。
