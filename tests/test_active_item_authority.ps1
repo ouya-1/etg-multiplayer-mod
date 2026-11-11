@@ -329,6 +329,7 @@ $cleanup.root = $scratch
 $cleanup.root_planned = Join-Path $tempBase $rootName
 
 $inputPaths = @($product, $modSource, $combatSource, $identitySource, $protocolSource, $fixture,
+    (Join-Path $sourceRoot 'EtgMultiplayerFriendshipCookie.cs'),
     $PSCommandPath, $extractor, $pwshHost, $compiler, $systemDll, $coreDll) + $roslynDlls
 
 try {
@@ -742,6 +743,7 @@ try {
                 # C14: one place reports a spent activation that applied nothing, and the authority's own
                 # execution entry point tells the caller whether any effect ran at all (`out bool applied`).
                 'ReportActiveItemUnknown')
+            'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
             'EtgMultiplayerMod.cs' = @('Magic')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
         }

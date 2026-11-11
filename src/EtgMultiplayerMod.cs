@@ -79,7 +79,9 @@ namespace EtgMultiplayer
         // 0.244.0 = **未部署**：#436 结算表携带主机冻结首领总数。
         // 0.245.0 = **未部署**：#560 普通弹墙火把熄灭/重燃使用0x7D/kind14。
         // 0.246.0 = **未部署**：#565 新增0xDC/48B原玩家扬尘、翻滚与落地结果事件。
-        public const string PluginVersion = "0.246.0";
+        // 0.247.0 = **未部署**：#440 结算表追加主机首次冻结的本局用时。
+        // 0.248.0 = **未部署**：#548 0x60保留字节承载友情饼满血复活类型。
+        public const string PluginVersion = "0.248.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;

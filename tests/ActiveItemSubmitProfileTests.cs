@@ -198,6 +198,10 @@ namespace EtgMultiplayer
         private void SendWorldPacket(byte[] packet, PeerHandle target) { sentPackets.Add(packet); }
         internal readonly List<string> logs = new List<string>();
         private void LogBoth(string message) { logs.Add(message); }
+        private bool ExecuteCookieRevival(Vector2 origin, int slot)
+        {
+            throw new NotSupportedException("Cookie revival is outside this submission fixture.");
+        }
 
         // ---- fixtures seams: read-only accessors and the two injection points the boundaries need ----
         public void TestConfigure(bool client, bool session, bool hostPeer, byte slot)

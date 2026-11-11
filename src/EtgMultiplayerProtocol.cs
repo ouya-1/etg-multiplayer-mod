@@ -633,7 +633,9 @@ namespace EtgMultiplayer
         // 244: #436 0x54结算表头76→84，携带主机冻结的64位首领身体计数。
         // 245: #560 既有40B/0x7D的kind14承载普通弹Torch命中与熄灭/重燃状态。
         // 246: #565 新增0xDC/48B原玩家扬尘、翻滚与落地结果事件。
-        public const byte Revision = 246;
+        // 247: #440 0x54结算表头84→88，追加主机首次冻结的本局用时。
+        // 248: #548 0x60记录+51由保留零改为满血复活类型0/1。
+        public const byte Revision = 248;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
