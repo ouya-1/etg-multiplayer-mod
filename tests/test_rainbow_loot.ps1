@@ -1,9 +1,15 @@
-param([string]$SourceDirectory = '', [switch]$WithoutChoiceCommit, [switch]$WithoutExactMenu)
+param(
+    [string]$SourceDirectory = '',
+    [switch]$WithoutChoiceCommit,
+    [switch]$WithoutExactMenu,
+    [string]$ParserDirectory = '',
+    [string]$OutputDirectory = ''
+)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $project = Split-Path -Parent $PSScriptRoot
 $source = if ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' }
-$parser = Join-Path (Split-Path -Parent $project) 'multiplayer_mod\tools\sync_audit\bin\Debug\net8.0'
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path (Split-Path -Parent $project) 'multiplayer_mod\tools\sync_audit\bin\Debug\net8.0' }
 foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $parser $name) }
 $projection = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using System.IO; using System.Reflection; using System.Text; using UnityEngine; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
 $members = [ordered]@{
@@ -46,7 +52,7 @@ foreach ($entry in $members.GetEnumerator()) {
     }
 }
 $null = $projection.AppendLine('} }')
-$root = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('etgm534-clr-' + [guid]::NewGuid().ToString('N'))
+$root = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('etgm534-clr-' + [guid]::NewGuid().ToString('N')) }
 if (Test-Path -LiteralPath $root) { throw 'OUTPUT_EXISTS' }
 $null = New-Item -ItemType Directory -Path $root
 Write-Output "OUTPUT=$root"
