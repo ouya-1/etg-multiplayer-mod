@@ -8,7 +8,11 @@
 
 完整两产品及原fixture断言保留，fixture的内包版本对齐255；Cecil仅只读原游戏程序集与fake候选，不运行Unity生命周期。runner使用显式游戏Managed/BepInEx依赖、fresh直接TEMP输出，三负控只改临时源码副本；清理先核根/全部leafSID、reparse/类型及消费者再退役scratch，保原raw/result，清理阻断不计PASS。普通技术移植不增加产品guard/寿命或收益框架。
 
-编辑40+20调用预算到界后PARTIAL，主控已完成剩余文档/登记并融合已接受PR801/Gate组合；产品编译、126项正向/三负控、Cecil、版本/角标/opcode本轮均尚未跑。旧222/395/126结果仅历史，不借作259通过。R1/R2实机仍未勾，未WINDOW/部署/发行，旧失败与清理拒绝保持。
+编辑40+20调用预算到界后PARTIAL，主控已完成剩余文档/登记并融合已接受PR801/Gate组合。首轮冻结7fb4b8d5实际五项各一次：完整453源码/63资源/18引用、compile0/0错误/102警告；四fake变体正126/0、capture负106/16、own-echo负126/2、attachment负126/5（全compile0，三负run1/unexpected0）、只读Cecil10/0；版本10/259wire255、角标42/0。opcode可达195/0不可达，但主控误把1E Event注册记作channel delta，唯一policy理由失败，整轮FAILED保留。
+
+独立反驳确认只有LiveChannelFor兼容分类兜底Event，因此没有该channel变化；正式Table缺行仍拒绝，必须保留1E Event/ReliableNoNagle注册。只删测试两行错误期望，冻结65ab7e53单跑opcode新输出；未改src/夹具/runner/版本/构建输入，四成功子检查只据空Gitdiff复用，不冒第二轮全跑。源码/实际Peer与body接线、原断言不删/负控隔离/正常清理结构及首轮原始JSON/5run日志均独立限定确认；不以计数代语义或实机。
+
+首轮输出 `TEMP/etgm-triage-20261110/consumable572-r1`、`TEMP/etgm572-current-clr-r1`、`TEMP/etgm-consumable572-build-r1` 及候选build角标，仅留light与活跃DLL，临时源码/EXE按runner退役；实际owner/reparse/消费者盘点只保checker来源。旧222/395/126结果仅历史。R1/R2仍未勾，未WINDOW/部署/发行，旧失败与清理拒绝保持。
 
 ## 原PR历史（以下不改口径）
 
