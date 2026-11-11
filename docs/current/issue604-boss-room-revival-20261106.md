@@ -8,7 +8,13 @@ Issue [#604](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/604)，�
 
 在PR777的main `9008f388`上正常合入原PR605 head `f9680ecf`，prepared `33d3f0a8`；再与接受PR778的`3b71e8ce`正常合成，保留双方祖先与个人菜单安装/readiness本人pauseLock；产品沿用Boss第一主奖励台原落地/Forge原点救同房同层已连接倒地成员全体，异房不救，不改#588同层最近单目标规则。保Chest/Past/Hell/Rat/额外台/Master排除、本人完整ResurrectFromBossKill IEnumerator尾及原满血/Robot6甲，Restore(false)不走普通恢复。typed Boss=5，普通0/Cookie1/Hero2/Chest3/4保留；协议顺延253/0.253.0，保249–252及最新主线语义。
 
-保真实WorldLoot三安装语句AST投影、真实Harmony三个替身目标和Cecil五接点分列，仅适配当前协议断言及Hero/Cookie/Chest的Boss依赖/非法类型样本。**本轮仅编辑，未编译、未测试、未实机、未提交推送或部署**；原78/0、59/0、full393及父兼容只属历史，不算当前组合通过。当前进度：已勾 2/3（本轮 +0）；R1原生四端未验、旧失败与清理BLOCKED原样保留。后续由主控独立执行检查/核验，合PR后按用户规则关闭本票，不补勾或冒实机通过。原runner缺leaf owner/全名单预检/ExecutablePath消费者已独立静态核实，仅补本轮新产物精确清理；不处理旧拒绝目录，不改负控模型。未用WINDOW，N/T不适用。
+保真实WorldLoot三安装语句AST投影、真实Harmony三个替身目标和Cecil五接点分列；受检候选`2aebe5ab`，产品合成`6eea2c6d`。独立固定脚本一次九命令：full446源/63PNG/18refs编译0、0错误73警告；Boss正78/0，四单源负控78/2（房）、78/27（kind）、78/3（普通恢复尾）、78/4（漏安装）。测试均编译0，正运行0/负运行1、正常SUMMARY并命中目标FAIL；Harmony正3/漏安装2个fake靶，Cecil5仅metadata/真实transpiler，不冒游戏体执行。新组合兼容Chest137/0、Hero1428/0、Cookie80/0；取消仍source-only，Cookie日志没有waited字段不补造。
+
+独立Opus分核：六源支持同房同层倒地集合、Boss5本人消费者、Restore(false)/完整IEnumerator外壳与新清理流程；另一路亲核checks及八rawlogs的真实退出/目标FAIL/SUMMARY，full由产品核验者亲读结果。原入口另三源核：原RoomHandler第一三参Spawn是首主台、第二GameType读仅Forge短路可达；Past/Hell/Rat/Chest早return在前，额外/Master默认ReturnFlag=false不提交复活（字段读回调仍可调用，不说完全无调用）。该结论仅反编译源码次序，不代原IL标签/栈或实机时序。main实际Git比较相对PR778：Menu/PersonalPause空diff、Reconnect只两处ClearBossRevival、WorldLoot只bossClear变量与三安装，不宣称整库/全部旧hook实测。
+
+证据在TEMP `etgm-triage-20261110/integrated-604-r1`、`etgm-integrated-604-build-r1/result.json`和各`etgm604-integrated-*-r1/result.json`。checks绑定同HEAD/clean、完整argv/timeouts/退出；full180000ms/compile150s，八测试各120000ms、outer600000ms。八CLR结果清理报告`DELETED_SCRATCH_LIGHT_EVIDENCE_RETAINED`，执行者盘点仅compile/test/result轻量文件；full按Retain保当前DLL。清理安全仅runner来源、非verifier独立盘面核。原runner缺leaf owner/全名单预检/ExecutablePath消费者已独立核，仅补本轮新产物精确清理；旧拒绝/local不处理。
+
+当前进度：已勾 2/3（本轮 +0）；R1原生四端未验，旧78/0、59/0、full393/失败/BLOCKED保历史，不拿新结果洗绿。检查无待修问题后按用户规则合PR关功能票，不补勾。未游戏/Steam、实机、WINDOW、部署或发行。
 
 ## 旧收尾（2026-11-07，历史结果保留）
 
