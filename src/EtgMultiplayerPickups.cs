@@ -1393,6 +1393,7 @@ namespace EtgMultiplayer
             foreach (PickupOutcome outcome in pickupOutcomes.Values)
                 DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
             pickupOutcomes.Clear();
+            deferredPickupOutcomes.Clear();
             completedPickupGrants.Clear();
             retiredPickupObjects.Clear();
             seenDropKeys.Clear();
