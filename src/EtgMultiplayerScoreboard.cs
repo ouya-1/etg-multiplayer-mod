@@ -1444,7 +1444,8 @@ namespace EtgMultiplayer
             // 某一位的倒地记账还没落地，也必须开始结算，否则客户端永远等不到结算表。
             if (!settlementPending && (RosterAllDead() || gameOverRequested))
             {
-                if (hostFloorLoading || teamCloneSlot != 0 || TryBeginHeroSacrifice() || TryBeginTeamClone()) return;
+                if (hostFloorLoading || teamCloneSlot != 0 || TryBeginHeroSacrifice()
+                    || TryBeginTeamClone() || TryBeginGunSoulReset()) return;
                 BeginSettlement(1);
             }
             if (!settlementPending) return;
