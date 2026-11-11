@@ -2,7 +2,15 @@
 
 更新：2026-11-12；关联 [#796](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/796)。
 
-## 当前范围与基线
+## 当前组合（PR800后）
+
+当前进度：已勾 **3/3（本轮 +0）**。基线已接受 `6ca081fe`（Spice258/wire255），原PR799/b843正常merge至冻结 `643f330f`，只改Evaluate原11+/6-，保最新Spice、F9、枪魂与接纳；无需新兼容号。独立源码核已确认返回/两人数/完整槽序与真实旧方法提取，静态不代测试。
+
+本组合四检查各一次：完整451源码/63资源/18引用、compiler0/0错误/102警告，sourceHead/toolHead均643；Gate102case/918check/0失败；F9语句192/0与固定旧192/108（两compile0，旧run1/真实名单）；前厅60/69/14、六真实EXIT0与integration PASS。旧652诊断未重跑，仍是下列历史来源；旧hash heartbeat尾明确未跑。初只读预检的引号/短号失败在测试前、无产物，不改成通过；随后固定入口仅一次实跑。
+
+输出为 `TEMP/etgm-triage-20261110/integrated-796-r1`、`TEMP/etgm-integrated-796-build-r1` 与整合树 `build/integrated-796-{gate,panel,foyer}-r1`。独立checker留下JSON/raw及活跃DLL，临时源码/EXE/私有编译区自清；后检转存的实际盘点由主控读取，不猜不可见残留。四JSON、Gate/F9完整原始日志及前厅四摘要/六EXIT已独立有界核验；盘点仍是checker存储记录，非静审者实时查进程。未实机/FPS/GC/WINDOW/部署；原3/3仅离线判据，不关父总表，旧清理拒绝保持。
+
+## 原候选范围与基线（保留历史）
 
 - 当前进度：已勾 **3/3（本轮 +3）**，仅本票离线范围；待正常分支PR融合，未实机/部署/发行。
 - 原编辑基线/固定方法对照 `7d2dfac6`；实际受检候选HEAD `65224d89` + 四staged377增/6删。正常3way应用原editorpatch，main核applied/checker前后/currentpatch无diff，source未改。compat **257** / wire **255** 不变。

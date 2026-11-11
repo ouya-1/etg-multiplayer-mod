@@ -34,6 +34,8 @@
 
 #529候选`a1353e39`基于PR798/compat258/wire255，原PR531正常融合；独立full451/102、Spice239/0与两删规则负40/1、44/1（compile0/test1/具名FAIL），opcode194可达/reasons0、版本10、角标42/0。共享/个人与冻结/重掷规则、七项真实回执限定独立核；断言未删/投影及清理结构另核，首缺diff与wf-checker零执行BLOCKED保，实跑者为独立通用执行代理。精确应用candidate后src/tests/tools无差异，旧失败/原生概率/持久化缺证不洗，2/3(+0)。[Spice](issue529-team-spice-20261106.md)。
 
+#796组合`643f330f`基于已合PR800/258，原PR799正常merge，产品仅Evaluate11+/6-；独立full451/102、Gate102case918/0、F9真语句192/0与固定旧192/108、前厅60/69/14与六exit0。返回/人数/槽序与实际方法切片已独立核，结果另核；旧652诊断及清理拒绝保，不冒重跑，3/3(+0)、未实机/FPS/GC收益。[门单遍](foyer-gate-single-pass-20261112.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。
