@@ -1,4 +1,16 @@
-# #419 个人菜单与UI族输入复核（2026-11-07）
+# #419 个人菜单与UI族输入复核
+
+## 2026-11-11 最新主线组合
+
+接受基线`9008f388`（PR777、协议252），正常合入隔离prepared`d010a14d`（保原PR427 `05c652ad`祖先），受检`e3188b17`。七路径760增0删：个人菜单产品263行、Menu单安装、Reconnect本人pauseLock两行及剥/还各一行，其余为原两测试/静态测试/专题。保当前Chest与Hero/Cookie、LAN拒绝、币拾取和普通拒绝主线，协议不变，不混Superhot/幽灵链。
+
+独立固定命令一次执行：完整445源/63PNG/18refs编译exit0、0错误73警告；源码16项0失败。真实两prefix源投影＋真Harmony/NoInlining假靶编译0，candidate14/0 exit0；省hover、click、advance安装三个负控各14/4 exit1、各预期FAIL，wrapper0只表示正确检出。测试中安装由假靶外壳手写，不执行完整`InstallPersonalPauseHooks`或游戏方法体；不把假体/源码文本次序当真实菜单、输入帧序、伤害、冻结叠加通过。
+
+证据：TEMP `etgm-triage-20261110/integrated-419-r1`的checks/rawlogs，`etgm419-integrated-input-hooks-r1/result.json`，`etgm-integrated-419-build-r1/result.json`。checks绑定同HEAD/clean、全argv与超时；full180000ms/compile150s，两个Python检查各120000ms，outer600000ms。编译警告数来自构建结果，持久product.log只有摘要，不冒逐条警告日志。限定独立静态支持个人输入/UI写入与个人close不清他源；核验者亲读full result、static raw及四组input结果，compound身份/命令/超时采用main亲读交接而非其执行，原并行去重路径疑问撤回。真实游戏表现未验。
+
+六个生成源/EXE/Harmony依赖按固定wrapper owner/祖先与子项reparse/CIM exe+cmdline/全名单预检后删除，保轻量result和rawlogs；清理安全只runner报告，执行者未独立复做ACL/进程核验。保当前DLL/必要回退，local和所有旧拒绝不动。当前进度：已勾3/4（本轮+0），C4原生未勾；未游戏、Steam、WINDOW、部署或发行，旧失败原样保留。
+
+## 原候选与历史（2026-11-07）
 
 原实现基线 `f6d04783`，隔离分支 `fix/419-personal-pause`；只处理 B：联机手动菜单仅个人输入/UI，不贡献世界暂停、不新增免伤。原工作树 `../etgm-419-audit`，未扩稀疏；原生仍 `unverified`，只交付开放候选 PR，不合并、不实机。2026-11-07接续范围如下，旧实现与验证章节保留。
 
