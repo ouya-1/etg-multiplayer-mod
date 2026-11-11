@@ -135,7 +135,7 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
-            Check(SettlementHeaderSize == 84 && SettlementRecordSize == 268, "header and existing record widths");
+            Check(SettlementHeaderSize == 88 && SettlementRecordSize == 268, "header and existing record widths");
             Check(SettlementPacketFits, "existing packet budget predicate");
             Check(WireProtocol.ScopeOf(MsgSettlement) == WireProtocol.ScopeRun, "settlement retains run scope");
             foreach (long count in new long[] { 0, 1, 4, (long)int.MaxValue + 7 })
@@ -146,7 +146,7 @@ namespace EtgMultiplayer
                 host.FreezeSettlement();
                 byte[] packet = host.finalSettlementPacket;
                 Check(host.FrozenBossCount() == count, "host freeze" + tag);
-                Check(packet.Length == 1156 && packet.Length <= WireProtocol.MaxInnerPayload, "packet size" + tag);
+                Check(packet.Length == 1160 && packet.Length <= WireProtocol.MaxInnerPayload, "packet size" + tag);
                 Check(BitConverter.ToInt64(packet, 76) == count, "wire team count" + tag);
                 Check(packet[13] == WireProtocol.Revision && packet[6] == 4, "existing header fields" + tag);
                 EtgMultiplayerPlugin client = Fixture(0, true);

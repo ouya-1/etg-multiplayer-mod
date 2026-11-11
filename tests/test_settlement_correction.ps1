@@ -46,7 +46,7 @@ $methodGroups = @{
         'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
-        'RoomShareHash', 'CloneRunStats')
+        'RoomShareHash', 'CloneRunStats', 'IsFinite')
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
     'EtgMultiplayerMod.cs' = @('BuildPacket', 'WritePacketHeader')
 }
@@ -63,7 +63,7 @@ foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) c
 foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]*\b(?:Settlement\w+|MsgSettlement\w*|MsgFinalStatsReady) = [^;]+;')) {
     $pieces.Add($match.Value)
 }
-foreach ($match in [regex]::Matches($score, '(?m)^        private long settlementBossesKilled;')) {
+foreach ($match in [regex]::Matches($score, '(?m)^        private (?:long settlementBossesKilled|float settlementDurationSeconds = -1f);')) {
     $pieces.Add($match.Value)
 }
 $packetSize = [regex]::Matches($sources['EtgMultiplayerMod.cs'], '(?m)^        private const int PacketSize = [^;]+;')
