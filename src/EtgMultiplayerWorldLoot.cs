@@ -1051,7 +1051,8 @@ namespace EtgMultiplayer
             if (health != null)
                 return player.HealthAndArmorSwapped ? health.healAmount > 0f
                     || player.healthHaver.GetCurrentHealth() < player.healthHaver.GetMaxHealth()
-                    : health.armorAmount > 0 || player.healthHaver.GetCurrentHealth() < player.healthHaver.GetMaxHealth();
+                    : health.armorAmount > 0 || player.healthHaver.GetCurrentHealth() < player.healthHaver.GetMaxHealth()
+                        || player.HasActiveBonusSynergy(CustomSynergyType.COIN_KING_OF_HEARTS);
             AmmoPickup ammo = pickup as AmmoPickup;
             if (ammo != null)
                 return player.CurrentGun != null && player.CurrentGun.CanGainAmmo && !player.CurrentGun.InfiniteAmmo
@@ -1080,6 +1081,15 @@ namespace EtgMultiplayer
             try
             {
                 pickup.gameObject.SetActive(true);
+                HealthPickup health = pickup as HealthPickup;
+                if (health != null && !player.HealthAndArmorSwapped && health.armorAmount == 0
+                    && player.healthHaver.GetCurrentHealth() == player.healthHaver.GetMaxHealth()
+                    && player.HasActiveBonusSynergy(CustomSynergyType.COIN_KING_OF_HEARTS))
+                {
+                    // The native pre-pickup path owns heart-to-coin conversion, not Pickup itself.
+                    health.OnTrigger(player.specRigidbody, health.specRigidbody, null);
+                    return true;
+                }
                 SilencerItem blank = pickup as SilencerItem;
                 if (blank != null) blank.ForceAsExtant = true;
                 pickup.Pickup(player);
