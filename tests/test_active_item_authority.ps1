@@ -27,9 +27,9 @@ param(
 # Discipline this script keeps for its evidence to mean anything:
 #   * the janitor can only ever address the exact GUID root planned and printed before creation; the
 #     root itself, every ancestor and the whole subtree are checked for reparse points; a child
-#     process that is not byte-identical (pid + creation time + image path + image hash) to the
-#     snapshot taken before anything was created blocks the delete, and no process name is ever
-#     exempted;
+#     process whose pid, creation time or image path differs from the snapshot taken before anything
+#     was created blocks the delete, as does an unreadable record or a root-referencing command line;
+#     no process name is ever exempted;
 #   * these are point-in-time checks, not an exhaustive kernel-level proof: the exclusion is the
 #     exclusive-handle open, and the run records exactly which checks ran and what they saw;
 #   * inputs are the staged candidate and the listed compiler/extractor dependencies; obsolete
@@ -71,7 +71,6 @@ foreach ($dll in $roslynDlls) {
 # ---- early state: everything the finally block may need exists before anything can fail ---------
 $cases = @()
 $controls = @()
-$beforeBytes = $null
 $inputFence = $null
 $identityBefore = @()
 $unreadableInputs = @()
@@ -89,7 +88,7 @@ $fixtureRevisionAudit = $null
 $fixtureToCompile = $null
 $rootCreated = $false
 $cleanup = [ordered]@{
-    status = 'PENDING'; root = $null; root_planned = $null; deletedBytes = 0; afterBytes = $null
+    status = 'PENDING'; root = $null; root_planned = $null
     checks = [ordered]@{}; child_gate = $null; baselineChildren = @(); currentChildren = @()
     reason = 'finally 未完成前的初值，不代表任何最终状态'
 }
@@ -100,18 +99,6 @@ function Identity([string]$path) {
         [ordered]@{ path = $path; full = $file.FullName; readable = $true }
     } catch {
         [ordered]@{ path = $path; full = $null; readable = $false }
-    }
-}
-
-function Get-TreeBytes([string]$path) {
-    if (-not (Test-Path -LiteralPath $path)) { return [ordered]@{ ok = $true; bytes = 0L; error = $null } }
-    try {
-        $sum = 0L
-        foreach ($item in Get-ChildItem -LiteralPath $path -Recurse -File -Force -ErrorAction Stop) { $sum += $item.Length }
-        [ordered]@{ ok = $true; bytes = $sum; error = $null }
-    } catch {
-        # A residue we cannot measure is UNKNOWN, never 0: "counted nothing" would read as "cleaned".
-        [ordered]@{ ok = $false; bytes = $null; error = $_.Exception.Message }
     }
 }
 
@@ -160,7 +147,6 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
         $name = $null
         $creationUtc = $null
         $imagePath = $null
-        $imageSha = $null
         $imageReadable = $false
         $commandLineReadable = $false
         $commandLine = $null
@@ -177,9 +163,7 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
         try {
             if ($process.ExecutablePath -and "$($process.ExecutablePath)".Length -gt 0) {
                 $imagePath = [string]$process.ExecutablePath
-                $hash = (Get-FileHash -LiteralPath $imagePath -Algorithm SHA256 -ErrorAction Stop).Hash
-                if ($hash -match '^[0-9A-Fa-f]{64}$') { $imageSha = $hash.ToUpperInvariant(); $imageReadable = $true }
-                else { $problems += 'image-hash-invalid' }
+                $imageReadable = $true # ExecutablePath was read from the process record.
             } else { $problems += 'image-path-missing' }
         } catch { $problems += 'image-unreadable' }
         try {
@@ -191,7 +175,7 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
         } catch { $problems += 'commandline-unreadable' }
         $list += [ordered]@{
             pid = $childPid; name = $name; creationUtc = $creationUtc
-            imagePath = $imagePath; imageReadable = $imageReadable; imageSha256 = $imageSha
+            imagePath = $imagePath; imageReadable = $imageReadable
             commandLineReadable = $commandLineReadable; commandLineLength = $(if ($null -eq $commandLine) { $null } else { $commandLine.Length })
             referencesRoot = $referencesRoot
             readable = ($problems.Count -eq 0); problems = $problems
@@ -202,7 +186,7 @@ function Get-ProcessSnapshot([int]$parentPid, [string]$root) {
 
 # Is this one record (a process entry, from either snapshot) fully known?  Every part has to be
 # readable and of the right shape: a null, a missing key, a non-boolean flag or an unreadable
-# creation/image/command line all count as unknown, and unknown is never safe.
+# creation time/image path/command line all count as unknown, and unknown is never safe.
 function Test-ChildRecord([object]$record) {
     if ($null -eq $record) { return [ordered]@{ ok = $false; problems = @('record-null') } }
     $problems = @()
@@ -210,7 +194,6 @@ function Test-ChildRecord([object]$record) {
     if (-not (($record.creationUtc -is [string]) -and ($record.creationUtc -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'))) { $problems += 'creation-unreadable-or-missing' }
     if (-not (($record.imageReadable -is [bool]) -and $record.imageReadable)) { $problems += 'image-not-declared-readable' }
     if (-not (($record.imagePath -is [string]) -and $record.imagePath.Length -gt 0)) { $problems += 'image-path-missing' }
-    if (-not (($record.imageSha256 -is [string]) -and $record.imageSha256 -match '^[0-9A-Fa-f]{64}$')) { $problems += 'image-hash-invalid' }
     if (-not (($record.commandLineReadable -is [bool]) -and $record.commandLineReadable)) { $problems += 'commandline-unreadable' }
     if (-not ($record.referencesRoot -is [bool])) { $problems += 'reference-flag-not-boolean' }
     if ($null -ne $record.readable -and -not (($record.readable -is [bool]) -and $record.readable)) { $problems += 'record-not-readable' }
@@ -218,11 +201,10 @@ function Test-ChildRecord([object]$record) {
     [ordered]@{ ok = ($problems.Count -eq 0); problems = $problems }
 }
 
-# A child may count as this run's own known company only when its record is fully known and it is
-# byte-identical (pid + creation time + image path + image hash) to a baseline record that is itself
-# fully known and explicitly says it does not reference this run's root.  Everything else - a child
-# that is new, changed, referencing the root, or unknown in any field - blocks.  No process name is
-# ever exempted.
+# A child may count as this run's own known company only when its record is fully known and its
+# pid, creation time and image path match a baseline record that is itself fully known and explicitly
+# says it does not reference this run's root.  Everything else - a child that is new, changed,
+# referencing the root, or unknown in any field - blocks.  No process name is ever exempted.
 function Test-ChildGate([object[]]$Baseline, [object[]]$Current) {
     $byPid = @{}
     foreach ($entry in $Baseline) {
@@ -242,8 +224,7 @@ function Test-ChildGate([object[]]$Baseline, [object[]]$Current) {
         $same = $false
         if ($baselineVerdict.ok -and -not $baselineEntry.referencesRoot) {
             $same = ($baselineEntry.creationUtc -ceq $child.creationUtc) -and
-                ($baselineEntry.imagePath -ceq $child.imagePath) -and
-                ($baselineEntry.imageSha256 -ceq $child.imageSha256)
+                ($baselineEntry.imagePath -ceq $child.imagePath)
         }
         if ($same) { $matched += $child } else { $newOrChanged += $child }
     }
@@ -413,7 +394,7 @@ try {
         $controls += [ordered]@{ name = 'child-gate-blocks-a-real-new-child-by-identity'
             ok = [bool]($sleeperSeen -and -not $gateWithChild.allowed -and $blockedEntry.Count -eq 1)
             expected = 'blocked, new-or-changed lists its pid'; actual = "seen=$sleeperSeen blocked=$(-not $gateWithChild.allowed) listed=$($blockedEntry.Count -eq 1)"
-            detail = "spawned pid=$($sleeper.Id) after the baseline; matched by pid+creation+image hash, no name rule" }
+            detail = "spawned pid=$($sleeper.Id) after the baseline; matched by pid+creation+image path, no name rule" }
         if (-not $sleeper.HasExited) { $sleeper.Kill(); $sleeper.WaitForExit(5000) | Out-Null }
         $gateAfterKill = $false
         for ($i = 0; $i -lt 40 -and -not $gateAfterKill; $i++) {
@@ -439,8 +420,8 @@ try {
         if (-not $referencing.HasExited) { $referencing.Kill(); $referencing.WaitForExit(5000) | Out-Null }
 
         # A changed identity for a known pid must not pass: record-level control on a copy of the
-        # snapshot taken with our child in it (no file is touched), which is what a recycled pid or a
-        # replaced binary looks like to the gate.
+        # snapshot taken with our child in it (no file is touched), modelling changed process metadata
+        # for a known pid.
         $tampered = @($withChild | ForEach-Object {
             if ($_.pid -eq $sleeper.Id) {
                 $clone = [ordered]@{}
@@ -471,27 +452,27 @@ try {
         # that cannot be read for real must block, and only the fully readable explicit non-consumer
         # may pass.
         $goodIdentity = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = '2026-10-12T12:00:00.0000000Z'
-            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true; imageSha256 = ('A' * 64)
+            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true
             commandLineReadable = $true; commandLine = 'pwsh -NoProfile'; referencesRoot = $false
             readable = $true; problems = @() }
         $gatePositive = Test-ChildGate -Baseline @($goodIdentity) -Current @($goodIdentity)
         $controls += [ordered]@{ name = 'unknown-gate-allows-readable-explicit-non-consumer'
             ok = [bool]($gatePositive.allowed -and $gatePositive.matchedBaseline.Count -eq 1)
             expected = 'allowed, matched=1'; actual = "allowed=$($gatePositive.allowed) matched=$($gatePositive.matchedBaseline.Count) unknown=$($gatePositive.unknown.Count)"
-            detail = 'four-way identical identity, command line readable, referencesRoot explicitly false' }
+            detail = 'matching pid, creation time and image path, command line readable, referencesRoot explicitly false' }
 
         $unreadable = [ordered]@{ pid = 4242; name = 'conhost'; creationUtc = $null; imagePath = $null
-            imageReadable = $false; imageSha256 = $null; commandLineReadable = $false; commandLine = $null
+            imageReadable = $false; commandLineReadable = $false; commandLine = $null
             referencesRoot = $null; readable = $false
             problems = @('creation-missing', 'image-path-missing', 'commandline-missing') }
         $gateUnreadable = Test-ChildGate -Baseline @($unreadable) -Current @($unreadable)
         $controls += [ordered]@{ name = 'unknown-gate-rejects-unreadable-identity'
             ok = [bool](-not $gateUnreadable.allowed -and $gateUnreadable.unknown.Count -eq 1)
             expected = 'blocked, unknown=1'; actual = "allowed=$($gateUnreadable.allowed) unknown=$($gateUnreadable.unknown.Count)"
-            detail = 'reviewer counterexample 1: same pid but creation/image/hash unreadable and command line unreadable' }
+            detail = 'reviewer counterexample 1: same pid but creation time, image path and command line unreadable' }
 
         $cliUnreadable = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = '2026-10-12T12:00:00.0000000Z'
-            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true; imageSha256 = ('A' * 64)
+            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true
             commandLineReadable = $false; commandLine = $null; referencesRoot = $null; readable = $false
             problems = @('commandline-missing') }
         $gateCli = Test-ChildGate -Baseline @($cliUnreadable) -Current @($cliUnreadable)
@@ -508,7 +489,7 @@ try {
             detail = 'entry carries only pid: no readable flag, no creation, no image, no reference flag' }
 
         $nullFields = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = $null; imagePath = $null
-            imageReadable = $false; imageSha256 = $null; commandLineReadable = $true; commandLine = 'pwsh'
+            imageReadable = $false; commandLineReadable = $true; commandLine = 'pwsh'
             referencesRoot = $null; readable = $true; problems = @() }
         $gateNull = Test-ChildGate -Baseline @($nullFields) -Current @($nullFields)
         $controls += [ordered]@{ name = 'unknown-gate-rejects-null-reference-flag'
@@ -517,7 +498,7 @@ try {
             detail = 'referencesRoot is null, i.e. unknown, even though readable is claimed true' }
 
         $nonBoolean = [ordered]@{ pid = 4242; name = 'pwsh'; creationUtc = '2026-10-12T12:00:00.0000000Z'
-            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true; imageSha256 = ('A' * 64)
+            imagePath = 'C:\fake\pwsh.exe'; imageReadable = $true
             commandLineReadable = $true; commandLine = 'pwsh'; referencesRoot = 'false'; readable = $true; problems = @() }
         $gateNonBool = Test-ChildGate -Baseline @($nonBoolean) -Current @($nonBoolean)
         $controls += [ordered]@{ name = 'unknown-gate-rejects-non-boolean-reference-flag'
@@ -560,33 +541,26 @@ try {
         New-Item -ItemType Directory -Path $writeProbe | Out-Null
         $probeFile = Join-Path $writeProbe 'sentinel.json'
         Write-NewTextFile $probeFile '{"sentinel":"first"}'
-        $sentinelHash = (Get-FileHash -LiteralPath $probeFile -Algorithm SHA256).Hash
         $secondWriteRejected = $false
         try { Write-NewTextFile $probeFile '{"sentinel":"second"}' } catch { $secondWriteRejected = $true }
-        $sentinelAfter = (Get-FileHash -LiteralPath $probeFile -Algorithm SHA256).Hash
+        $sentinelExists = Test-Path -LiteralPath $probeFile
         $controls += [ordered]@{ name = 'result-writes-are-createnew-and-never-overwrite'
-            ok = [bool]($secondWriteRejected -and $sentinelAfter -ceq $sentinelHash)
-            expected = 'second write refused, sentinel unchanged'
-            actual = "refused=$secondWriteRejected unchanged=$($sentinelAfter -ceq $sentinelHash)"
-            detail = 'CreateNew + exclusive handle: a repeat write to the same path must throw and change nothing' }
+            ok = [bool]($secondWriteRejected -and $sentinelExists)
+            expected = 'second write refused, sentinel still exists'
+            actual = "refused=$secondWriteRejected sentinelExists=$sentinelExists"
+            detail = 'CreateNew + exclusive handle refuses the repeat write; the original file remains present' }
 
         $taken = Join-Path $scratch 'taken-run'
         New-Item -ItemType Directory -Path $taken | Out-Null
         Write-NewTextFile (Join-Path $taken 'result.json') '{"sentinel":"taken"}'
-        $takenHashBefore = (Get-FileHash -LiteralPath (Join-Path $taken 'result.json') -Algorithm SHA256).Hash
-        $takenTreeBefore = Get-TreeBytes $taken
-        $takenFilesBefore = @(Get-ChildItem -LiteralPath $taken -Recurse -File -Force).Count
         $decision = New-RunResultDirectory -base $scratch -label 'control' -stamp '00000000-000000-000' -ExplicitPath $taken
         Write-NewTextFile (Join-Path $decision.dir 'result.json') '{"outcome":"refused-fallback"}'
-        $takenHashAfter = (Get-FileHash -LiteralPath (Join-Path $taken 'result.json') -Algorithm SHA256).Hash
-        $takenTreeAfter = Get-TreeBytes $taken
-        $takenFilesAfter = @(Get-ChildItem -LiteralPath $taken -Recurse -File -Force).Count
-        $controls += [ordered]@{ name = 'result-refusal-does-not-write-into-the-taken-root'
-            ok = [bool]($decision.refused -and $takenHashAfter -ceq $takenHashBefore -and
-                $takenTreeAfter.bytes -eq $takenTreeBefore.bytes -and $takenFilesAfter -eq $takenFilesBefore)
-            expected = 'refused, taken root byte-identical'
-            actual = "refused=$($decision.refused) hashSame=$($takenHashAfter -ceq $takenHashBefore) files=$takenFilesBefore->$takenFilesAfter bytes=$($takenTreeBefore.bytes)->$($takenTreeAfter.bytes)"
-            detail = 'the refusal writes zero bytes into the existing root and its sentinel keeps its hash' }
+        $takenResultExists = Test-Path -LiteralPath (Join-Path $taken 'result.json')
+        $controls += [ordered]@{ name = 'result-refusal-keeps-the-taken-result-present'
+            ok = [bool]($decision.refused -and $takenResultExists)
+            expected = 'refused, existing result still present'
+            actual = "refused=$($decision.refused) takenResultExists=$takenResultExists"
+            detail = 'the existing directory is refused; its result file still exists' }
         $controls += [ordered]@{ name = 'result-refusal-falls-back-to-a-new-identity'
             ok = [bool]($decision.refused -and $decision.dir -cne $taken -and
                 $decision.dir.StartsWith($scratch, [StringComparison]::OrdinalIgnoreCase) -and
@@ -608,22 +582,17 @@ try {
                 detail = 'the ordinary path is a new GUID-suffixed directory under the issue evidence root' }
 
             # End to end, through a real child run: a run whose preferred result path is taken must
-            # refuse it, leave that path byte-identical, and put its own evidence under a new identity.
+            # refuse it, keep the existing result present, and put its own evidence in a new directory.
             $subTaken = Join-Path $scratch 'subrun-taken'
             New-Item -ItemType Directory -Path $subTaken -ErrorAction Stop | Out-Null
             $subSentinel = Join-Path $subTaken 'result.json'
             Write-NewTextFile $subSentinel '{"sentinel":"subrun"}'
-            $subHashBefore = (Get-FileHash -LiteralPath $subSentinel -Algorithm SHA256).Hash
-            $subTreeBefore = Get-TreeBytes $subTaken
-            $subFilesBefore = @(Get-ChildItem -LiteralPath $subTaken -Recurse -File -Force).Count
             $subBase = Join-Path $scratch 'subrun-base'
             New-Item -ItemType Directory -Path $subBase -ErrorAction Stop | Out-Null
             $subOutput = (& $pwshHost -NoProfile -File $PSCommandPath -NoMutation `
                 -ResultPathOverride $subTaken -ResultBaseOverride $subBase 2>&1 | Out-String)
             $subExit = $LASTEXITCODE
-            $subHashAfter = (Get-FileHash -LiteralPath $subSentinel -Algorithm SHA256).Hash
-            $subTreeAfter = Get-TreeBytes $subTaken
-            $subFilesAfter = @(Get-ChildItem -LiteralPath $subTaken -Recurse -File -Force).Count
+            $subSentinelExists = Test-Path -LiteralPath $subSentinel
             $subResultFile = @(Get-ChildItem -LiteralPath $subBase -Recurse -File -Filter 'result.json' -Force) | Select-Object -First 1
             $subResult = $null
             if ($null -ne $subResultFile) { $subResult = Get-Content -LiteralPath $subResultFile.FullName -Raw | ConvertFrom-Json }
@@ -635,12 +604,11 @@ try {
                 $subFallbackHasResult = Test-Path -LiteralPath (Join-Path $subResult.output.dir 'result.json')
                 $subExitPolicy = [int]$subResult.exitPolicy.exit
             }
-            $controls += [ordered]@{ name = 'result-refusal-end-to-end-keeps-the-taken-root-untouched'
-                ok = [bool]($subExit -ne 0 -and $subHashAfter -ceq $subHashBefore -and
-                    $subTreeAfter.bytes -eq $subTreeBefore.bytes -and $subFilesAfter -eq $subFilesBefore -and
+            $controls += [ordered]@{ name = 'result-refusal-end-to-end-keeps-the-taken-result-present'
+                ok = [bool]($subExit -ne 0 -and $subSentinelExists -and
                     $subRefusalMatches -and $subFallbackHasResult -and $subExitPolicy -eq 1)
-                expected = 'child exit!=0, taken root byte-identical, refusal recorded, fallback written, exit policy 1'
-                actual = "childExit=$subExit hashSame=$($subHashAfter -ceq $subHashBefore) files=$subFilesBefore->$subFilesAfter bytes=$($subTreeBefore.bytes)->$($subTreeAfter.bytes) refusalRecorded=$subRefusalMatches fallbackResult=$subFallbackHasResult exitPolicy=$subExitPolicy"
+                expected = 'child exit!=0, existing result present, refusal recorded, fallback written, exit policy 1'
+                actual = "childExit=$subExit sentinelExists=$subSentinelExists refusalRecorded=$subRefusalMatches fallbackResult=$subFallbackHasResult exitPolicy=$subExitPolicy"
                 detail = ('real child run with -ResultPathOverride; its tail was: ' + ($subOutput.Trim() -split "`n" | Select-Object -Last 1)) }
         }
 
@@ -1191,29 +1159,14 @@ finally {
             }
             if ($held.Count -gt 0) { throw "CLEANUP_HELD: $($held.Count) file(s) could not be opened exclusively" }
             $cleanup.checks.exclusive_handles = 'pass'
-            $before = Get-TreeBytes $scratch
-            if (-not $before.ok) { throw ("CLEANUP_MEASURE_BEFORE: " + $before.error) }
-            $beforeBytes = $before.bytes
             [IO.Directory]::Delete($scratch, $true)
             if (Test-Path -LiteralPath $scratch) { throw 'CLEANUP_VERIFY: the root still exists after deletion' }
-            $after = Get-TreeBytes $scratch
-            if (-not $after.ok) { throw ("CLEANUP_MEASURE_AFTER: " + $after.error) }
             $cleanup.status = 'CLEANED'
-            $cleanup.deletedBytes = $beforeBytes
-            $cleanup.afterBytes = $after.bytes
             $cleanup.reason = '同一 pwsh 在 finally 内按精确 root 核验（root 自身/祖先/子树 reparse、身份化子进程、排他句柄）后删除'
         }
     } catch {
         $cleanup.status = 'BLOCKED'
         $cleanup.reason = $_.Exception.Message
-        $residue = Get-TreeBytes $scratch
-        if ($residue.ok) {
-            $cleanup.afterBytes = $residue.bytes
-            $cleanup.residue = 'measured'
-        } else {
-            $cleanup.afterBytes = 'UNKNOWN'
-            $cleanup.residue = ('unreadable: ' + $residue.error)
-        }
     }
 
     # ---- result writing (independent guarantee #3): only values captured earlier are used -----
@@ -1283,8 +1236,8 @@ finally {
         }
         Write-NewTextFile (Join-Path $out 'result.json') ($result | ConvertTo-Json -Depth 10)
         $resultWrite = [ordered]@{ ok = $true; error = $null; path = (Join-Path $out 'result.json') }
-        Write-Host ("[result] outcome={0} cleanup={1} deleted={2} cases={3} controls={4}" -f
-            $outcome, $cleanup.status, $cleanup.deletedBytes, $cases.Count, $controls.Count)
+        Write-Host ("[result] outcome={0} cleanup={1} cases={2} controls={3}" -f
+            $outcome, $cleanup.status, $cases.Count, $controls.Count)
         Write-Host ("[result] file={0}" -f (Join-Path $out 'result.json'))
     } catch {
         $resultWrite = [ordered]@{ ok = $false; error = $_.Exception.Message; path = $null }

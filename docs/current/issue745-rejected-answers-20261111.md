@@ -23,6 +23,20 @@
 
 R1因缺ComposeRadialSlow编译失败，R2因缺System.Collections/IEnumerator编译失败，均0项行为执行；R3为208/0，但被独立静态反例否定完整闭环，不能作为最终通过。最终250候选重新执行，不沿用旧结果。旧日志未修改。此前加入的固定“实跑/编译通过”coverage文案改为中性范围说明，失败不冒充通过。
 
+## 合入前测试器退役补充
+
+原产品候选`1ae45a13`的测试器尚残留进程镜像SHA与清理占用统计。默认suite也调用进程快照及目录测量，并非仅SafetyPath；旧最终结果确有`deletedBytes/afterBytes`，但两次子进程快照为空，不能据此宣称当次计算过镜像SHA。此遗漏另行修正，旧执行结果及合入前入口BLOCKED记录不改写。
+
+本次仅改`tests/test_active_item_authority.ps1`：删除镜像哈希的计算/字段/验证/比较、目录测量helper、清理前后占用字段/阻断/打印，以及SafetyPath对应哈希和计量引用。保留PID/创建时间/镜像路径/命令行消费者检查、重解析点、排他句柄、CreateNew、精确root删除及删除后存在性验证。不再证明同路径镜像内容不变或预存文件逐字不变；SafetyPath按拒绝/存在性口径报告，不填假0。
+
+编辑代理完成并停止写入后，由未编辑此runner的主会话执行：
+
+- 指定PowerShell7 `-NoProfile -NonInteractive -File <candidate>/tests/test_active_item_authority.ps1 -Label pr762-retirement-suite`，timeout120000ms，exit0，current **211/0**，10个原有业务变异仍全部检出。
+- 同命令加`-SafetyPath -Label pr762-retirement-safety`，timeout120000ms，exit0，**30个控制通过**；两次均cleanup=CLEANED，构建根确认不存在。新结果无`imageSha256/deletedBytes/afterBytes/beforeBytes`字段。
+- 产品、模型、业务断言和10种变异定义未改，不重跑完整产品编译；完整编译证据仍仅指上述原产品候选。旧专用checker定义要求哈希输入回执，与项目当前规则冲突，本次没有调用它，不宣称由checker执行。
+
+受检目录：`.claude/worktrees/agent-a22149f7091beffa5`，基于`1ae45a13`，唯一runner修改。原始输出保留在`%TEMP%/etgm-audit-20261111-52/runner-retirement-{suite,safety}.log`；结构结果分别为`%TEMP%/active-authority-pr762-retirement-suite-20261111-190114-001-9d281283/result.json`与`%TEMP%/active-authority-pr762-retirement-safety-20261111-190311-043-0866e5e0/result.json`。独立静态核验已确认上述定点退役、保留安全路径与业务定义不变；只核本次runner增量，不扩大为产品/原生验收。
+
 ## 边界与清理
 
 未游戏/Unity/Steam/真实UDP/异地四端/跨版本运行、未实机或部署发行，未使用WINDOW。静态核验与离线通过不替代原生完整使用效果验收。
