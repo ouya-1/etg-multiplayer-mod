@@ -93,8 +93,9 @@ finally {
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_CHILD' }
         }
         $live = @(Get-CimInstance Win32_Process | Where-Object {
-            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) -or
-            ($_.CommandLine -and $_.CommandLine.IndexOf($fullRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+            $_.ProcessId -ne $PID -and (
+                ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) -or
+                ($_.CommandLine -and $_.CommandLine.IndexOf($fullRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         })
         if ($live.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
         foreach ($path in $generated) {
