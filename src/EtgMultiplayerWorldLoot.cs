@@ -50,6 +50,7 @@ namespace EtgMultiplayer
             // World consumables (hearts, keys, ammo, currency) are exact-copy
             // shares; only equipment kinds get an independent per-player draw.
             if (original.kind == 4) return original;
+            if (original.pickupId == GlobalItemIds.Spice) return original;
             // 老板房的 **Master Round**（`Dungeon.BossMasteryTokenItemId`）不走个人重掷：
             // 原生 `RoomHandler.HandleBossClearReward`（`decompiled/Dungeonator/RoomHandler.cs:1431-1436`）
             // **只生成一个**共享基座、把 Master Round 作为其内容，而无伤判定是**房间级共享**的
@@ -123,6 +124,7 @@ namespace EtgMultiplayer
                     if (candidate == null || candidate.PickupObjectId < 0
                         || candidate.PickupObjectId > ushort.MaxValue) continue;
                     if (EquipmentKind(candidate) != original.kind) continue;
+                    if (candidate is SpiceItem) continue;
                     if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
                         || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
                     EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();

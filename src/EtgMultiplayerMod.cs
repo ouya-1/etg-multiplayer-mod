@@ -44,8 +44,8 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision，DeploySeq 同代正式部署序号，
-        // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
+        // 版本号规则：0.<CompatibilityGen>.<DeploySeq>；CompatibilityGen=WireProtocol.CompatibilityRevision，
+        // DeploySeq 是同代正式部署序号，0 表示尚未正式部署；内包 WireProtocol.Revision 独立保留 byte255。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
         // 0.147.0 = **未部署**：#369/#370/#371 把协议推到 145/146/147，但版本号一直没跟着走，
@@ -90,7 +90,8 @@ namespace EtgMultiplayer
         // 0.255.0 = **未部署**：#418 全楼层共享手表合成时间项使用0xFE/0xD9。
         // 0.256.0 = **未部署**：#790 公共接纳兼容号256，内包wire byte仍为255。
         // 0.257.0 = **未部署**：#564 枪魂全灭单目标与共享世界重置，wait32/F0/F1/F2。
-        public const string PluginVersion = "0.257.0";
+        // 0.258.0 = **未部署**：#529 团队Spice污染状态0xEB与生成快照P:Spice；内包wire byte仍255。
+        public const string PluginVersion = "0.258.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -360,6 +361,8 @@ namespace EtgMultiplayer
             // late datagram from a replaced connection cannot resolve.
             public Guid incarnationId;
             public uint originBinding;
+            public byte spiceStage;
+            public uint spiceSequence;
             public bool recoveryRequired;
             public bool hostResumeRequired;
             public CheckpointSender hostResumeSender;
@@ -1883,6 +1886,7 @@ namespace EtgMultiplayer
             TickStatusCrystals(dt);
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
             TickMagnificence(dt);
+            TickSpice(dt);
             // P5-26：Jammed 的每帧推进（主机每 0.5s 重播整层 Jam 集合；客户端重放/清理镜像）。
             TickJammed(dt);
             // P5-5：LotJ 的每帧推进（主机每 0.5s 心跳 + 补建本地实体；客户端重发上报/补齐镜像）。
@@ -6887,6 +6891,7 @@ namespace EtgMultiplayer
             else if (type == MsgProjectileContactAck) pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8));
             else if (type == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(data, from);
             else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
+            else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); }
             else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
@@ -7164,6 +7169,9 @@ namespace EtgMultiplayer
                     return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
                 case MsgVitalsReport:
                     return data.Length >= 8 + VitalsRecordSize;
+                case MsgSpiceState:
+                    return data.Length == 12 && data[5] <= MaxPeers && data[6] <= 4
+                        && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;
                 case MsgVitalsSnapshot:
                     return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
                 case MsgEnemyHit:
