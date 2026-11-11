@@ -195,11 +195,11 @@ namespace EtgMultiplayer
             foreach (TransportKind kind in new TransportKind[] { TransportKind.Steam, TransportKind.Udp })
                 foreach (string address in new string[] { null, "", "not-an-ip", "192.168.1.22:99999" })
                     Reject(Seed(kind, "client", false), true, address, kind + "/invalid address " + address,
-                        "Invalid host address.", "主机地址格式无效。");
+                        "Enter an IPv4 address or IPv4:port; IPv6 is not supported.", "请输入 IPv4 地址或 IPv4:端口；不支持 IPv6。");
             EtgMultiplayerPlugin invalidPort = Seed(TransportKind.Steam, "idle", false);
             invalidPort.cfgRemotePort.Value = 0;
             Reject(invalidPort, true, "192.168.1.22", "invalid default port",
-                "Invalid host address.", "主机地址格式无效。");
+                "Enter an IPv4 address or IPv4:port; IPv6 is not supported.", "请输入 IPv4 地址或 IPv4:端口；不支持 IPv6。");
             EtgMultiplayerPlugin invalidHandle = Seed(TransportKind.Udp, "client", false);
             invalidHandle.udpTransport.invalidHandle = true;
             string before = invalidHandle.SessionState();
