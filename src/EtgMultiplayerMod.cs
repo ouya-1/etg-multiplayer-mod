@@ -82,7 +82,8 @@ namespace EtgMultiplayer
         // 0.247.0 = **未部署**：#440 结算表追加主机首次冻结的本局用时。
         // 0.248.0 = **未部署**：#548 0x60保留字节承载友情饼满血复活类型。
         // 0.249.0 = **未部署**：#474 源箱退休及逐条放置楼层进入宝箱缓存事务。
-        public const string PluginVersion = "0.249.0";
+        // 0.250.0 = **未部署**：#745 普通主动道具拒绝确认kind3与答案原flags。
+        public const string PluginVersion = "0.250.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
