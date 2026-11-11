@@ -73,16 +73,21 @@ namespace EtgMultiplayer
             present = required = 0;
             if (!IsMainFoyerDoor(door)) return false;
             Vector2 center = FoyerAssemblyPoint(door);
-            Vector2[] positions = new Vector2[MaxPeers + 1];
-            bool[] connected = new bool[MaxPeers + 1];
+            float radiusSquared = ExitGateRadius * ExitGateRadius;
+            bool allowed = IsFinite(center.x) && IsFinite(center.y)
+                && IsFinite(ExitGateRadius) && ExitGateRadius > 0f;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
-                ObserveFoyerSlot(slot, out positions[slot], out connected[slot]);
-                if (!connected[slot]) continue;
+                Vector2 point;
+                bool connected;
+                ObserveFoyerSlot(slot, out point, out connected);
+                if (!connected) continue;
                 required++;
-                if ((positions[slot] - center).sqrMagnitude <= ExitGateRadius * ExitGateRadius) present++;
+                float distance = (point - center).sqrMagnitude;
+                if (distance <= radiusSquared) present++;
+                if (!IsFinite(point.x) || !IsFinite(point.y) || distance > radiusSquared) allowed = false;
             }
-            return ExitGateSatisfied(center, positions, connected, ExitGateRadius);
+            return allowed && required > 0;
         }
 
         private void TickFoyerGate(float dt)

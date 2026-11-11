@@ -28,10 +28,11 @@
 
 **并行审查**：[范围](project-audit-20261111.md)。#751/PR753 PARTIAL；子agent共享≤10。
 
-- #754：[专题](lan-lobby-review-20261111.md)。编译443、入口250/0+负控、UDP5/0，限定核验完成；未实机。
-- #788：[旧浮层](retired-foyer-ui-20261112.md)257组合编译/离线已核，3/3(+0)，未实机。
+- #754：[LAN入口](lan-lobby-review-20261111.md)限定核已合，未实机。
+- #788：[旧浮层](retired-foyer-ui-20261112.md)3/3已合，未实机。
+- #796：[门单遍](foyer-gate-single-pass-20261112.md)3/3待合，未实机。
 
-## 整体仍需验收
+## 待验收
 
 - [#766红心](heart-coin-conversion-20261111.md)/[#769霸权币](meta-coin-auto-collect-20261111.md)已经PR776合入关闭，保3/3(+0)；当前组合离线检查与限定核验完成，原BLOCKED保留，真实币同步未验。
 
