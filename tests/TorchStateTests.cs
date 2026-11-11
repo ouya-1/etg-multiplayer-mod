@@ -1,0 +1,326 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Dungeonator;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        public bool destroyed;
+        public static implicit operator bool(Object value) { return value != null && !value.destroyed; }
+        public static void Destroy(Object value) { value.destroyed = true; }
+    }
+    public class Component : Object { public Transform transform = new Transform(); }
+    public class Transform : Object { public Vector3 position; }
+    public class GameObject : Object { public bool active = true; public void SetActive(bool value) { active = value; } }
+    public class Renderer : Object { public bool enabled = true; }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+        public static readonly Vector2 zero = new Vector2();
+        public Vector2 normalized { get { float length = (float)Math.Sqrt(x * x + y * y); return length == 0 ? zero : new Vector2(x / length, y / length); } }
+        public static Vector2 operator *(Vector2 value, float scale) { return new Vector2(value.x * scale, value.y * scale); }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
+        public static Vector3 operator +(Vector3 first, Vector3 second) { return new Vector3(first.x + second.x, first.y + second.y, first.z + second.z); }
+    }
+    public static class Mathf
+    {
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
+        public static float Max(float first, float second) { return Math.Max(first, second); }
+        public static float Min(float first, float second) { return Math.Min(first, second); }
+    }
+    public static class Time { public static float unscaledTime = 10; }
+}
+public struct IntVector2 { public int x, y; public static readonly IntVector2 Zero = new IntVector2(); }
+namespace Dungeonator
+{
+    public class Dungeon { public RoomHandler Room = new RoomHandler(); }
+    public class RoomHandler { public Area area = new Area(); }
+    public class Area { public IntVector2 basePosition; }
+    public class CellData { public CellVisualData cellVisualData = new CellVisualData(); }
+    public class CellVisualData { public GameObject lightObject = new GameObject(); }
+}
+public static class Conversions
+{
+    public static RoomHandler GetAbsoluteRoom(this Vector3 value) { return GameManager.Instance.Dungeon.Room; }
+    public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }
+}
+public class GameManager { public static GameManager Instance; public Dungeon Dungeon = new Dungeon(); }
+public class FlippableCover : Component { }
+public enum CoreDamageTypes { None = 0, Fire = 4, Water = 32 }
+public class Projectile { public CoreDamageTypes damageTypes; public Vector2 LastVelocity = new Vector2(3, 4); }
+public class Sprite { }
+public class Body { public Vector2 UnitCenter = new Vector2(10, 12); }
+public class Visibility
+{
+    public readonly HashSet<Renderer> ignored = new HashSet<Renderer>();
+    public void AddIgnoredRenderer(Renderer value) { ignored.Add(value); }
+    public void RemoveIgnoredRenderer(Renderer value) { ignored.Remove(value); }
+}
+public class VFXPool
+{
+    public int Spawns, Clears; public Vector3 Position; public bool Keep; public Sprite Parent;
+    public void SpawnAtPosition(Vector3 position, float angle, object parent, object normal, object velocity,
+        object offset, bool keep, object height, Sprite sprite)
+    { Spawns++; Position = position; Keep = keep; Parent = sprite; }
+    public void DestroyAll() { Clears++; }
+}
+public class ShardCluster
+{
+    public int Calls; public Vector3 Position; public Vector2 Velocity; public float[] Parameters;
+    public void SpawnShards(Vector3 position, Vector2 velocity, float angleMin, float angleMax,
+        float startHeight, float verticalSpeed, float scale, object parent)
+    { Calls++; Position = position; Velocity = velocity; Parameters = new[] { angleMin, angleMax, startHeight, verticalSpeed, scale }; }
+}
+public class Animator
+{
+    public GameObject gameObject = new GameObject(); public Renderer renderer = new Renderer();
+    public string Animation, End; public int Plays;
+    public T GetComponent<T>() where T : class { return renderer as T; }
+    public void Play(string name) { Animation = name; End = "play"; Plays++; }
+    public void PlayAndDestroyObject(string name) { Animation = name; End = "destroy"; Plays++; }
+    public void PlayAndDisableRenderer(string name) { Animation = name; End = "disable"; Plays++; }
+}
+public class TorchController : Component
+{
+    private bool m_isLit = true;
+    public bool canBeRelit = true, anyProjectileBreaks, disappearAfterDouse, createsShardsOnDouse;
+    public int NativeCalls, Sparks, Starts;
+    public Renderer[] renderers = new[] { new Renderer(), new Renderer() };
+    public Visibility visibilityManager = new Visibility(); public CellData Cell = new CellData();
+    public Transform douseOffset = new Transform { position = new Vector3(10, 12, 1) };
+    public Body specRigidbody = new Body(); public Sprite sprite = new Sprite(); public VFXPool douseVfx = new VFXPool();
+    public ShardCluster[] douseShards = new[] { new ShardCluster() }; public Animator flameAnimator = new Animator();
+    public string flameAnim = "flame", dousedAnim = "douse";
+    public bool IsLit { get { return m_isLit; } }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void Start() { Starts++; }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void OnEnterTrigger(Projectile projectile)
+    { if (projectile == null) return; if (m_isLit) Sparks++; AnyCollision(projectile); }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void BeamCollision(Projectile projectile) { AnyCollision(projectile); }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void AnyCollision(Projectile projectile)
+    {
+        NativeCalls++;
+        if (m_isLit && ((projectile.damageTypes & CoreDamageTypes.Water) != 0 || anyProjectileBreaks)) m_isLit = false;
+        else if (!m_isLit && canBeRelit && (projectile.damageTypes & CoreDamageTypes.Fire) != 0) m_isLit = true;
+    }
+}
+namespace EtgMultiplayer
+{
+    internal static class WireProtocol { internal const uint Magic = 0x4D475445; }
+    internal struct FireplaceEvent { internal int Slot; }
+    internal struct KickableEvent { internal int Slot; }
+    internal static class FireplaceWire
+    {
+        internal const byte EnvironmentKind = 9;
+        internal static bool TryRead(byte[] packet, uint magic, byte revision, bool request, out FireplaceEvent value)
+        { value = new FireplaceEvent(); throw new InvalidOperationException("Wrong fireplace route"); }
+    }
+    internal static class KickableWire
+    {
+        internal const byte EnvironmentKind = 10;
+        internal static bool TryRead(byte[] packet, uint magic, byte revision, bool request, out KickableEvent value)
+        { value = new KickableEvent(); throw new InvalidOperationException("Wrong kickable route"); }
+    }
+    public partial class EtgMultiplayerPlugin
+    {
+        public static EtgMultiplayerPlugin Instance;
+        private const uint Magic = WireProtocol.Magic; private const byte ProtocolRevision = 226;
+        private const float FireplacePositionWaitSeconds = 0.5f;
+        private bool IsClient, hosting, sessionStarted = true, TransportReady = true, HasManualPeer = true;
+        private byte mySlot; private int hostFloorCounter = 1; private uint sessionEpoch = 1;
+        private GameManager manager = new GameManager();
+        private readonly List<TorchBinding> savedBindings = new List<TorchBinding>();
+        private struct PeerHandle { public int Value; public bool IsValid { get { return Value > 0; } } }
+        private sealed class Peer
+        {
+            public int assignedSlot = 1, environmentInFlight; public uint connectionGeneration = 1;
+            public PeerHandle handle = new PeerHandle { Value = 2 }; public TransactionLedger environmentLedger = new TransactionLedger();
+        }
+        private PeerHandle manualPeer = new PeerHandle { Value = 1 };
+        private readonly List<byte[]> sent = new List<byte[]>(), broadcasts = new List<byte[]>();
+        private readonly System.Diagnostics.Stopwatch profileClock = System.Diagnostics.Stopwatch.StartNew();
+        private bool EnvironmentSceneReady() { return true; }
+        private void SendWorldPacket(byte[] packet, PeerHandle peer) { sent.Add(packet); }
+        private void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
+        private void EnvironmentLogThrottled(string key, string message) { }
+        private static double ProfileSeconds(long ticks) { return (double)ticks / System.Diagnostics.Stopwatch.Frequency; }
+        private void PerfDeferredWork(double elapsed, string name) { }
+        private void PerfBusinessApplied(float startedAt, string name) { }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private static bool IsEnvironmentDirection(byte value) { throw new InvalidOperationException("Wrong flip route"); }
+        private static int KickableEnvironmentId(Component value) { throw new InvalidOperationException("Wrong kickable identity"); }
+        private static int TableId(FlippableCover value) { throw new InvalidOperationException("Wrong table identity"); }
+        private int FrozenEnvironmentIdOf(byte kind, Component value) { throw new InvalidOperationException("Wrong frozen identity"); }
+        private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new InvalidOperationException("Wrong fireplace apply"); }
+        private byte ApplyKickableRequest(byte[] packet, int slot) { throw new InvalidOperationException("Wrong kickable apply"); }
+        private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic apply"); }
+        private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new InvalidOperationException("Wrong generic fast path"); }
+        private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic terminal"); }
+        private static int checks, failures;
+        private static void Check(bool passed, string name)
+        { checks++; if (!passed) failures++; Console.WriteLine((passed ? "PASS " : "FAIL ") + name); }
+        private static void Activate(EtgMultiplayerPlugin plugin)
+        {
+            if (Instance != null) { Instance.savedBindings.Clear(); Instance.savedBindings.AddRange(torchBindings); }
+            torchBindings.Clear(); torchBindings.AddRange(plugin.savedBindings); Instance = plugin; GameManager.Instance = plugin.manager;
+        }
+        private static EtgMultiplayerPlugin World(bool client)
+        { EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { IsClient = client, hosting = !client, mySlot = client ? (byte)1 : (byte)0 }; Activate(plugin); return plugin; }
+        private static TorchController Torch(bool sconce)
+        {
+            TorchController torch = new TorchController { anyProjectileBreaks = sconce, canBeRelit = !sconce, createsShardsOnDouse = sconce };
+            torch.transform.position = new Vector3(10, 12, 0); torch.Start(); return torch;
+        }
+        private static TorchEvent Hit(int id, uint revision, CoreDamageTypes damage)
+        { return new TorchEvent { Id = id, Revision = revision, Slot = 1, Request = true, DamageTypes = (int)damage, X = 10, Y = 12, VelocityX = 3, VelocityY = 4 }; }
+        private static void WireCases()
+        {
+            foreach (bool request in new[] { true, false })
+            {
+                TorchEvent value = Hit(5, 9, CoreDamageTypes.Water);
+                if (!request) { value.Request = false; value.DamageTypes = 0; value.Slot = 0; }
+                byte[] packet = TorchWire.Build(value, ProtocolRevision); TorchEvent read = TorchWire.Read(packet);
+                Check(TorchWire.Valid(packet, ProtocolRevision) && read.Id == 5 && read.Revision == 9 && read.VelocityX == 3
+                    && read.VelocityY == 4 && read.Request == request, "wire-roundtrip-" + request);
+                foreach (int offset in new[] { 0, 4, 6, 7, 8, 12, 24, 25, 38, 39 })
+                {
+                    byte[] invalid = (byte[])packet.Clone(); invalid[offset] = offset == 8 || offset == 12 ? (byte)0 : (byte)255;
+                    Check(!TorchWire.Valid(invalid, ProtocolRevision), "wire-invalid-" + request + "-" + offset);
+                }
+                foreach (int offset in new[] { 16, 20, 30, 34 })
+                {
+                    byte[] invalid = (byte[])packet.Clone(); Array.Copy(BitConverter.GetBytes(float.NaN), 0, invalid, offset, 4);
+                    Check(!TorchWire.Valid(invalid, ProtocolRevision), "wire-nan-" + request + "-" + offset);
+                }
+            }
+            Check(!TorchWire.Valid(null, ProtocolRevision) && !TorchWire.Valid(new byte[39], ProtocolRevision), "wire-size");
+        }
+        private static void FlowCases(bool sconce)
+        {
+            EtgMultiplayerPlugin host = World(false); TorchController hostTorch = Torch(sconce);
+            EtgMultiplayerPlugin client = World(true); TorchController clientTorch = Torch(sconce);
+            clientTorch.OnEnterTrigger(new Projectile { damageTypes = sconce ? CoreDamageTypes.None : CoreDamageTypes.Water });
+            Check(clientTorch.IsLit && clientTorch.NativeCalls == 0 && clientTorch.Sparks == 1, "client-original-trigger-before-authority-" + sconce);
+            Check(client.sent.Count == 1 && client.pendingEnvironmentRequests.Count == 1, "client-actual-dispatch-" + sconce);
+            if (client.sent.Count == 0) return;
+            byte[] request = client.sent[0]; Peer peer = new Peer(); Activate(host);
+            host.HandleEnvironmentRequest(request, peer); host.HandleEnvironmentRequest(request, peer);
+            Check(hostTorch.IsLit && peer.environmentLedger.StatusOf(1) == EnvironmentAckBusy && host.pendingHostEnvironmentCount == 1,
+                "host-admission-and-duplicate-busy-" + sconce);
+            host.TickHostEnvironmentRequests();
+            Check(!hostTorch.IsLit && hostTorch.NativeCalls == 0 && host.broadcasts.Count == 1, "host-request-applies-original-state-" + sconce);
+            Check(!hostTorch.renderers[0].enabled && hostTorch.visibilityManager.ignored.Count == 2, "visual-renderers-hidden-" + sconce);
+            Check(!hostTorch.Cell.cellVisualData.lightObject.active, "visual-cell-doused-" + sconce);
+            Check(hostTorch.douseVfx.Spawns == 1 && hostTorch.douseVfx.Keep && hostTorch.douseVfx.Parent == hostTorch.sprite,
+                "visual-douse-vfx-arguments-" + sconce);
+            Check(hostTorch.douseShards[0].Calls == (sconce ? 1 : 0), "visual-original-shard-option-" + sconce);
+            if (sconce && hostTorch.douseShards[0].Calls > 0)
+            {
+                ShardCluster shard = hostTorch.douseShards[0];
+                Check(shard.Velocity.x == -3 && shard.Velocity.y == -4 && Math.Abs(shard.Position.x - 9.4f) < 0.001f
+                    && Math.Abs(shard.Position.y - 11.2f) < 0.001f && shard.Position.z == 1
+                    && shard.Parameters.SequenceEqual(new[] { -30f, 30f, 0f, 0.5f, 1f }), "visual-original-shard-vector-and-constants");
+            }
+            Check(peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied && peer.environmentInFlight == 0, "host-committed-ledger-" + sconce);
+            byte[] ack = host.sent.Last(); Activate(client); client.HandleEnvironmentAck(ack);
+            Check(client.pendingEnvironmentRequests.Count == 0 && client.environmentRequestAcks == 1, "client-real-ack-handler-" + sconce);
+            if (host.broadcasts.Count == 0) return;
+            byte[] state = host.broadcasts[0]; Check(TorchWire.Valid(state, ProtocolRevision), "host-state-wire-" + sconce);
+            client.HandleTorchState(TorchWire.Read(state)); client.HandleTorchState(TorchWire.Read(state));
+            Check(!clientTorch.IsLit && clientTorch.douseVfx.Spawns == 1, "downlink-dedup-douse-" + sconce);
+            Activate(host); host.HandleEnvironmentRequest(request, peer); host.TickHostEnvironmentRequests();
+            Check(hostTorch.douseVfx.Spawns == 1, "host-transaction-dedup-" + sconce);
+            int id = EnvironmentId(14, hostTorch); host.ApplyTorchRequest(Hit(id, 2, CoreDamageTypes.Fire));
+            Check(hostTorch.IsLit == !sconce, "sconce-canBeRelit-preserved-" + sconce);
+            if (!sconce)
+            {
+                Check(hostTorch.renderers.All(renderer => renderer.enabled) && hostTorch.visibilityManager.ignored.Count == 0
+                    && hostTorch.douseVfx.Clears == 1 && hostTorch.flameAnimator.Animation == "flame", "visual-original-relight");
+                Check(hostTorch.Cell.cellVisualData.lightObject.active, "visual-cell-relit");
+                Activate(client); client.HandleTorchState(TorchWire.Read(host.broadcasts.Last())); client.HandleTorchState(TorchWire.Read(state));
+                Check(clientTorch.IsLit && clientTorch.douseVfx.Spawns == 1, "downlink-old-state-does-not-douse");
+                Activate(host); host.ApplyTorchRequest(Hit(id, 3, CoreDamageTypes.Water));
+                Check(!hostTorch.IsLit && hostTorch.douseVfx.Spawns == 2, "host-second-valid-douse");
+            }
+        }
+        private static void BranchCases()
+        {
+            foreach (int branch in Enumerable.Range(0, 5))
+            {
+                World(false); TorchController torch = Torch(false); torch.disappearAfterDouse = branch < 4;
+                torch.canBeRelit = branch >= 2; if (branch == 1 || branch == 3) torch.dousedAnim = "";
+                TorchApply(torch, false, new Vector2(3, 4));
+                bool expected = branch == 0 ? torch.flameAnimator.End == "destroy" : branch == 1 ? torch.flameAnimator.gameObject.destroyed
+                    : branch == 2 ? torch.flameAnimator.End == "disable" : branch == 3 ? !torch.flameAnimator.renderer.enabled
+                    : torch.flameAnimator.End == "play";
+                Check(expected, "visual-original-animation-branch-" + branch);
+            }
+            EtgMultiplayerPlugin host = World(false); TorchController local = Torch(false);
+            local.OnEnterTrigger(new Projectile { damageTypes = CoreDamageTypes.Water });
+            Check(local.NativeCalls == 1 && !local.IsLit && host.broadcasts.Count == 1, "host-local-original-call-and-publish");
+            host.torchStates.Clear(); host.TickTorches(); Check(host.broadcasts.Count == 2 && local.NativeCalls == 1, "same-dungeon-network-state-rebuild");
+            host.manager.Dungeon = new Dungeon(); Check(host.ApplyTorchRequest(Hit(EnvironmentId(14, local), 1, CoreDamageTypes.Water)) == EnvironmentAckUnknown,
+                "old-dungeon-no-binding"); host.TickTorches(); Check(torchBindings.Count == 0, "old-dungeon-pruned");
+            EtgMultiplayerPlugin client = World(true); TorchEvent state = new TorchEvent { Id = 1, Revision = 1 };
+            TorchController neighbour = Torch(false); state.Id = EnvironmentId(14, neighbour) + 1; client.HandleTorchState(state);
+            Check(neighbour.IsLit && neighbour.douseVfx.Spawns == 0, "unknown-id-never-applies-neighbour");
+            client = World(true); state.Id = EnvironmentId(14, neighbour); client.HandleTorchState(state);
+            TorchController late = Torch(false); client.TickTorches(); Check(!late.IsLit && late.douseVfx.Spawns == 1, "downlink-before-start-binding");
+            EtgMultiplayerPlugin offline = World(false); offline.sessionStarted = false; local = Torch(false);
+            local.OnEnterTrigger(new Projectile { damageTypes = CoreDamageTypes.Water }); Check(local.NativeCalls == 1 && offline.broadcasts.Count == 0, "offline-original");
+            client = World(true); local = Torch(false); local.BeamCollision(new Projectile { damageTypes = CoreDamageTypes.Water });
+            Check(local.NativeCalls == 1 && client.sent.Count == 0, "beam-unmodified-outside-bullet-coverage");
+        }
+        private static void StaticFacts(string path, string source)
+        {
+            using (AssemblyDefinition assembly = AssemblyDefinition.ReadAssembly(path))
+            {
+                TypeDefinition type = assembly.MainModule.Types.Single(candidate => candidate.FullName == "TorchController");
+                MethodDefinition collision = type.Methods.Single(method => method.Name == "AnyCollision");
+                foreach (string name in new[] { "OnEnterTrigger", "BeamCollision" })
+                    Check(type.Methods.Single(method => method.Name == name).Body.Instructions.Count(instruction => instruction.Operand is MethodReference
+                        && ((MethodReference)instruction.Operand).FullName == collision.FullName) == 1, "cecil-one-original-call-" + name);
+                Check(collision.Body.Instructions.Any(instruction => instruction.Operand is FieldReference
+                    && ((FieldReference)instruction.Operand).Name == "canBeRelit") && collision.Body.Instructions.Any(instruction => instruction.Operand is FieldReference
+                    && ((FieldReference)instruction.Operand).Name == "anyProjectileBreaks"), "cecil-original-eligibility-fields");
+                foreach (string name in new[] { "SpawnShards", "SpawnAtPosition", "DestroyAll", "PlayAndDestroyObject", "PlayAndDisableRenderer" })
+                    Check(collision.Body.Instructions.Any(instruction => instruction.Operand is MethodReference
+                        && ((MethodReference)instruction.Operand).Name == name), "cecil-original-visual-branch-" + name);
+            }
+            string environment = File.ReadAllText(Path.Combine(source, "EtgMultiplayerEnvironment.cs"));
+            string mod = File.ReadAllText(Path.Combine(source, "EtgMultiplayerMod.cs"));
+            Check(environment.Contains("InstallTorchHooks(harmony);") && environment.Contains("HandleTorchState(TorchWire.Read(packet));")
+                && environment.Contains("TickTorches();") && environment.Contains("torchStates.Clear();")
+                && !environment.Contains("torchBindings.Clear();"), "static-install-downlink-tick-network-clear");
+            Check(mod.Contains("data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision)"), "static-wire-boundary");
+        }
+        public static int Main(string[] args)
+        {
+            int unexpected = 0;
+            try
+            {
+                new EtgMultiplayerPlugin().InstallTorchHooks(new Harmony("etgm.tests.torch"));
+                WireCases(); FlowCases(false); FlowCases(true); BranchCases(); StaticFacts(args[0], args[1]);
+            }
+            catch (Exception error) { unexpected++; Console.WriteLine("UNEXPECTED " + error); }
+            Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " unexpected=" + unexpected + " nativeUnityExecution=false");
+            return failures == 0 && unexpected == 0 ? 0 : 1;
+        }
+    }
+}
