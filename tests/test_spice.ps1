@@ -160,14 +160,23 @@ finally {
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_CHILD' }
         }
         $live = @(Get-CimInstance Win32_Process | Where-Object {
-            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) -or
-            ($_.CommandLine -and $_.CommandLine.IndexOf($fullRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+            $_.ProcessId -ne $PID -and (
+                ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) -or
+                ($_.CommandLine -and $_.CommandLine.IndexOf($fullRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         })
         if ($live.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
         foreach ($path in $generated) {
             $full = [IO.Path]::GetFullPath($path)
             if (-not $full.StartsWith($fullRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'GENERATED_PATH_ESCAPES' }
-            if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full -Force -Confirm:$false }
+            if (Test-Path -LiteralPath $full) {
+                $leaf = Get-Item -LiteralPath $full -Force
+                if ($leaf.PSIsContainer -or ($leaf.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'GENERATED_LEAF_CHANGED' }
+                $owner = [Security.Principal.NTAccount]::new((Get-Acl -LiteralPath $full).Owner).Translate([Security.Principal.SecurityIdentifier]).Value
+                if ($owner -ne $sid) { throw 'GENERATED_OWNER_CHANGED' }
+            }
+        }
+        foreach ($path in $generated) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false }
         }
         $result.cleanup = 'REMOVED_GENERATED_ONLY'
     } catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message }
