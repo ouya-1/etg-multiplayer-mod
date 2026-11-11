@@ -461,6 +461,10 @@ namespace EtgMultiplayer
                 // Profile 9: the room object's own placement rule, run on the authority.
                 || (item is FoldingTableItem && profile == ActiveProfileRoomObject);
         }
+        private bool ExecuteCookieRevival(Vector2 origin, int initiator)
+        {
+            throw new NotSupportedException("Cookie revival is outside this authority fixture.");
+        }
         private const float ActiveItemNoReachCheck = -1f;
         private float ActiveItemReach(PlayerItem item, byte profile) { return ActiveItemNoReachCheck; }
         private string RopeRefusalReason(RoomHandler from) { return null; }
