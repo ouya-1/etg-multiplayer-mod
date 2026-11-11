@@ -4,11 +4,11 @@
 
 ## 当前移植（2026-11-12，待检查）
 
-当前进度：已勾 **2/4（本轮 +0）**。基线已接受PR800/main6ca081fe（Spice258/wire255），原PR573/85159410正常merge保祖先；两产品源沿实际所选VFX/主机归属/观察者身体挂点接线，保现役Spice、枪魂、Superhot、前厅/F9/接纳。原0xD9已归已接受SuperhotState，新拾取事件迁暂定0x1E；CompatibilityRevision259/插件0.259.0，内包byte255不变。静态空闲选择不代完整opcode检查。
+当前进度：已勾 **2/4（本轮 +0）**。基线已接受PR801/main1187bd92（Spice258/wire255、Gate单遍），先从PR800/main6ca081fe移植再正常merge当前主线；原PR573/85159410正常merge保祖先；两产品源沿实际所选VFX/主机归属/观察者身体挂点接线，保现役Spice、枪魂、Superhot、前厅/F9/接纳。原0xD9已归已接受SuperhotState，新拾取事件迁暂定0x1E；CompatibilityRevision259/插件0.259.0，内包byte255不变。静态空闲选择不代完整opcode检查。
 
 完整两产品及原fixture断言保留，fixture的内包版本对齐255；Cecil仅只读原游戏程序集与fake候选，不运行Unity生命周期。runner使用显式游戏Managed/BepInEx依赖、fresh直接TEMP输出，三负控只改临时源码副本；清理先核根/全部leafSID、reparse/类型及消费者再退役scratch，保原raw/result，清理阻断不计PASS。普通技术移植不增加产品guard/寿命或收益框架。
 
-编辑40+20调用预算到界后PARTIAL，主控完成剩余文档/登记并将核最新已接受PR801/Gate组合；产品编译、126项正向/三负控、Cecil、版本/角标/opcode本轮均尚未跑。旧222/395/126结果仅历史，不借作259通过。R1/R2实机仍未勾，未WINDOW/部署/发行，旧失败与清理拒绝保持。
+编辑40+20调用预算到界后PARTIAL，主控已完成剩余文档/登记并融合已接受PR801/Gate组合；产品编译、126项正向/三负控、Cecil、版本/角标/opcode本轮均尚未跑。旧222/395/126结果仅历史，不借作259通过。R1/R2实机仍未勾，未WINDOW/部署/发行，旧失败与清理拒绝保持。
 
 ## 原PR历史（以下不改口径）
 
