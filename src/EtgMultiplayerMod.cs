@@ -1611,18 +1611,16 @@ namespace EtgMultiplayer
                     }
                     else if (string.Compare(a, "-etgm-connect", true) == 0 && i + 1 < args.Length)
                     {
-                        string[] parts = args[i + 1].Split(':');
-                        int port = cfgRemotePort.Value;
-                        if (parts.Length >= 2) int.TryParse(parts[1], out port);
-                        IPAddress ip;
-                        if (IPAddress.TryParse(parts[0], out ip))
+                        IPEndPoint target;
+                        if (ParseConnectTarget(args[i + 1], cfgRemotePort.Value, out target))
                         {
                             // 句柄要等 UDP adapter 绑定之后才能分配（`StartListen` 在 `ParseArgs` 之后），
                             // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
-                            pendingConnectEndpoint = new IPEndPoint(ip, port);
-                            ipField = parts[0];
+                            pendingConnectEndpoint = target;
+                            ipField = target.Address.ToString();
                             link = LinkState.Connecting;
                         }
+                        else Log.LogWarning("-etgm-connect requires an IPv4 address or IPv4:port; ignoring invalid target.");
                     }
                     else if (string.Compare(a, "-etgm-autohost", true) == 0)
                     {
