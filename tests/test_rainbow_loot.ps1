@@ -1,0 +1,103 @@
+param([string]$SourceDirectory = '', [switch]$WithoutChoiceCommit, [switch]$WithoutExactMenu)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
+$project = Split-Path -Parent $PSScriptRoot
+$source = if ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) } else { Join-Path $project 'src' }
+$parser = Join-Path (Split-Path -Parent $project) 'multiplayer_mod\tools\sync_audit\bin\Debug\net8.0'
+foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $parser $name) }
+$projection = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using System.IO; using System.Reflection; using System.Text; using UnityEngine; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
+$members = [ordered]@{
+    'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'PassivePickedThisRun', 'ActivePickedThisRun', 'EquipmentKind', 'CapturePickupState', 'CapturePickupStateCore', 'EncodePickupState', 'DecodePickupState')
+    'EtgMultiplayerPickups.cs' = @('NetPickup', 'LocalDrop', 'PendingDrop', 'PickupOutcome', 'MsgPickupClaim', 'MsgPickupRemove', 'MsgPickupReject', 'PickupHeaderSize', 'netPickupsById', 'netPickupsByObject', 'pendingLocalDrops', 'pendingDrops', 'seenDropKeys', 'pendingPickupSpawns', 'pickupSpawnRetryAt', 'pickupDefinitionsLogged', 'pickupSpawnFailuresLogged', 'pickupSpawnCursor', 'pickupSnapshotTimer', 'completedPickupGrants', 'retiredPickupObjects', 'pickupOutcomes', 'RegisterOwnedHostPickup', 'TrackPickup', 'BuildPickupMessage', 'BuildPickupControl', 'FilterEquipmentPickup', 'HandlePickupClaim', 'CommitHostPickup', 'UnregisterPickup', 'ClearPickupState', 'ResetPickupSession')
+    'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate', 'PersonalLootTemplateCapacity', 'personalLootTemplates', 'personalRewardRolls', 'bossRewardRooms', 'convertedBossPedestals', 'personalBossLootCreated', 'personalWorldLootCreated', 'personalLootTemplateDrops', 'personalLootBackfilled', 'RollPersonalRewardState', 'RolledForAnySlot', 'RollRewardPickupId', 'RegisterPersonalWorldLoot', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins', 'ClearWorldLootState')
+    'EtgMultiplayerSharing.cs' = @('publishedPickupIds', 'shareKeyConsumed', 'ShowPublishedPickup', 'CommitPickupSharing')
+}
+$extracted = @()
+$mutations = 0
+foreach ($entry in $members.GetEnumerator()) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $source $entry.Key)))
+    foreach ($name in $entry.Value) {
+        $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
+        })
+        if (-not $nodes.Count) {
+            $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -eq 1
+            })
+        }
+        if ($nodes.Count -ne 1) { throw "SOURCE_MEMBER_NOT_UNIQUE $($entry.Key):$name" }
+        $text = $nodes[0].ToFullString()
+        if ($WithoutChoiceCommit -and $name -in @('CommitHostPickup', 'CommitPickupSharing')) {
+            $before = $text
+            $text = $text.Replace('if (slot <= MaxPeers) CommitRainbowChoice(entry);', '').Replace('CommitRainbowChoice(entry);', '')
+            if ($text -ceq $before) { throw "CHOICE_MUTATION_NOT_APPLIED $name" }
+            $mutations++
+        }
+        if ($WithoutExactMenu -and $name -ceq 'MaterializePersonalLoot') {
+            $conditionals = @($nodes[0].DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax] -and $_.Condition.ToString() -ceq 'template.rainbowGroup != null'
+            })
+            if ($conditionals.Count -ne 1) { throw 'EXACT_MENU_MUTATION_NOT_UNIQUE' }
+            $text = $text.Replace($conditionals[0].ToString(), 'RollPersonalRewardState(state, slot, template.token)')
+            $mutations++
+        }
+        $null = $projection.AppendLine($text)
+        $extracted += $entry.Key + ':' + $name
+    }
+}
+$null = $projection.AppendLine('} }')
+$root = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('etgm534-clr-' + [guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $root) { throw 'OUTPUT_EXISTS' }
+$null = New-Item -ItemType Directory -Path $root
+Write-Output "OUTPUT=$root"
+$result = [ordered]@{ status = 'INCOMPLETE'; source = $source; members = $extracted;
+    withoutChoiceCommit = $WithoutChoiceCommit.IsPresent; withoutExactMenu = $WithoutExactMenu.IsPresent; mutations = $mutations;
+    nativeExecution = $false; fakeBoundaries = @('Unity objects/physics', 'native acquisition', 'database fixture', 'transport/publication', 'NPC hooks', 'note effect');
+    compileExit = $null; testExit = $null; summary = $null; error = $null; cleanup = 'NOT_ATTEMPTED' }
+$generated = @((Join-Path $root 'projection.cs'), (Join-Path $root 'RainbowLootTests.exe'))
+try {
+    [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe', "/out:$($generated[1])", '/reference:System.dll', '/reference:System.Core.dll',
+        $generated[0], (Join-Path $PSScriptRoot 'RainbowLootTests.cs'), (Join-Path $source 'EtgMultiplayerRainbowLoot.cs'))
+    $output = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
+    $result.compileExit = $LASTEXITCODE
+    $output | Set-Content -LiteralPath (Join-Path $root 'compile.log') -Encoding utf8NoBOM
+    if ($result.compileExit -ne 0) { $output; throw 'FIXTURE_COMPILE_FAILED' }
+    $output = @(& $generated[1] 2>&1 | ForEach-Object { "$_" })
+    $result.testExit = $LASTEXITCODE
+    $output | Set-Content -LiteralPath (Join-Path $root 'test.log') -Encoding utf8NoBOM
+    $output
+    $result.summary = $output | Where-Object { $_ -match '^SUMMARY ' } | Select-Object -Last 1
+    $result.status = if ($result.testExit -eq 0) { 'PASS' } else { 'FAILED' }
+} catch { $result.error = $_.Exception.Message; Write-Output "ERROR=$($result.error)" }
+finally {
+    try {
+        $fullRoot = [IO.Path]::GetFullPath($root).TrimEnd('\')
+        $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+        if (-not $fullRoot.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'OUTPUT_ESCAPES_TEMP' }
+        $cursor = $fullRoot
+        while ($cursor) {
+            if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_ANCESTOR' }
+            $cursor = [IO.Path]::GetDirectoryName($cursor)
+        }
+        $owner = [Security.Principal.NTAccount]::new((Get-Acl -LiteralPath $fullRoot).Owner).Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'OUTPUT_OWNER_CHANGED' }
+        foreach ($child in Get-ChildItem -LiteralPath $fullRoot -Recurse -Force) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_CHILD' }
+        }
+        $live = @(Get-CimInstance Win32_Process | Where-Object {
+            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) -or
+            ($_.CommandLine -and $_.CommandLine.IndexOf($fullRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        })
+        if ($live.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
+        foreach ($path in $generated) {
+            if (-not [IO.Path]::GetFullPath($path).StartsWith($fullRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'GENERATED_PATH_ESCAPES' }
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        }
+        $result.cleanup = 'REMOVED_GENERATED_ONLY'
+    } catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message }
+    [IO.File]::WriteAllText((Join-Path $root 'result.json'), ($result | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    Write-Output "RESULT=$root\result.json cleanup=$($result.cleanup)"
+}
+if ($result.status -ne 'PASS') { exit 1 }

@@ -31,6 +31,7 @@ namespace EtgMultiplayer
             public RewardPedestal pedestal;
             public byte pedestalVariant;
             public float pedestalPlacementRetryAt;
+            public RainbowLootGroup rainbowGroup;
             public readonly HashSet<int> materializedSlots = new HashSet<int>();
         }
 
@@ -301,6 +302,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
                 postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             InstallPedestalHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(Chest), "HandleRainbowRunLootProcessing"),
+                prefix: new HarmonyMethod(hooks, "RainbowLootProcessingPrefix"));
             harmony.Patch(typeof(RewardPedestal).GetMethod("MaybeBecomeMimic"),
                 prefix: new HarmonyMethod(hooks.GetMethod("ConvertedPedestalMimicGuard")));
             // P4-4（D34）：Mimic 判定改用四人 Curse 的**均值**（主机权威，客户端照旧只做视觉重放）。
@@ -717,7 +720,8 @@ namespace EtgMultiplayer
             return (state.flags & 1) == 0 && bossRewardRooms.Contains(pickup.transform.position.GetAbsoluteRoom());
         }
 
-        private void RegisterPersonalWorldLoot(PickupObject original, PickupState state, bool bossReward)
+        private void RegisterPersonalWorldLoot(PickupObject original, PickupState state, bool bossReward,
+            RainbowLootGroup rainbowGroup = null)
         {
             if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
             Vector2 position = original.transform.position;
@@ -734,6 +738,7 @@ namespace EtgMultiplayer
             template.token = token;
             template.position = position;
             template.bossReward = bossReward;
+            template.rainbowGroup = rainbowGroup;
             template.floor = hostFloorCounter;
             personalLootTemplates.Add(template);
             while (personalLootTemplates.Count > PersonalLootTemplateCapacity)
@@ -759,6 +764,7 @@ namespace EtgMultiplayer
                 template.materializedSlots.Remove(slot);
                 return;
             }
+            if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner)) return;
             PickupState state = template.state;
             if (template.pedestalVariant != 0)
             {
@@ -788,14 +794,17 @@ namespace EtgMultiplayer
             {
                 // Slot 0 is the host itself: its copy is the live host pickup.  A late join is
                 // never slot 0, so the original can be gone by the time a backfill runs - guard.
-                if (template.original != null) RegisterOwnedHostPickup(state.pickupId, template.original, owner);
+                if (template.original != null)
+                    RegisterOwnedHostPickup(state.pickupId, template.original, owner, template.rainbowGroup);
             }
             else
             {
-                PickupState personal = RollPersonalRewardState(state, slot, template.token);
+                PickupState personal = template.rainbowGroup != null
+                    ? state : RollPersonalRewardState(state, slot, template.token);
                 int id = nextPickupNetId++;
                 NetPickup copy = CreateOwnedSharedPickup(id, personal, template.position, owner);
                 if (copy == null) throw new InvalidOperationException("Could not instantiate a personal reward.");
+                copy.rainbowGroup = template.rainbowGroup;
                 if (personal.pickupId != state.pickupId)
                     LogBoth("Personal world reward rolled slot=" + slot + " from=" + state.pickupId
                         + " to=" + personal.pickupId);
