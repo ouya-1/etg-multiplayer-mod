@@ -8,4 +8,6 @@
 
 原模型全部断言保留，wire206→255及版本负例254；runner显式RunModel/BepInExCore，沿原Prepare投影删除transpiler后编译真实wire/capture/relay/replay与原fake夹具。模型不证明原生IL/Harmony安装，Baseline和NoPrefabCapture仍STATIC/PREPARE，真实Vitals reset只是静态接线、模型重置仅fixture赋值。不扩大成全角色/原生/性能验收。
 
-原206仅AST/Prepare15项，不是编译或25个Check站点执行。本轮完整编译、模型/五行为负控、opcode和版本/角标待独立执行；候选用Git commit，输出fresh直接TEMP子目录，runner先归属/reparse/全列表及消费者预检，再删临时源/EXE，保日志/result。未实机/WINDOW/部署/发行，旧失败和清理拒绝保持；合入按用户源码口径关对应功能票，不关父表。
+原206仅AST/Prepare15项，不是编译或25个Check站点执行。r1实际fb320838/tool2b576：完整455源/63资源/18引用、0诊断102警告编译0；模型正47/0及NoCapture46/2、NoRelay46/2、NoReplay46/4、WrongCostume47/1、RandomSpin47/1（各compile0、正model0/负model1）。opcode196可达/0不可达、195正式policy/reasons0，版本10及角标42/0。原断言及原始结果已限定独立核，outer1/600000和PS7.6.9仅执行者来源。
+
+六RunModel wrapper均cleanup BLOCKED/exit2：.Parent返回普通DirectoryInfo却无provider的PSIsContainer，误拒TEMP祖先；Candidate失败名另序列化为[null]而15条AST全true。整轮FAILED/modelAccepted=false，不将真实模型结果冒为整轮通过。r1六个未删cs/exe保持原样、不得换方式续删；后续只在新独占根核修后量具。物理归属/reparse/零消费者盘点仅执行者来源，完整编译私有输入已自清。候选用Git commit，未实机/WINDOW/部署/发行，旧失败与清理拒绝保持；合入按用户源码口径关对应功能票，不关父表。

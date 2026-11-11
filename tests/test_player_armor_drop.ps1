@@ -226,7 +226,7 @@ finally {
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
             $ancestor = Get-Item -LiteralPath $OutputDirectory -Force
             while ($null -ne $ancestor) {
-                if (-not $ancestor.PSIsContainer -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($ancestor -isnot [IO.DirectoryInfo] -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                     throw ('Cleanup ancestor is not a plain directory: ' + $ancestor.FullName)
                 }
                 $ancestor = $ancestor.Parent
@@ -276,7 +276,7 @@ $result = [ordered]@{
     baselineRevision = $BaselineRevision
     sourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
     checks = $rows.Count
-    failures = @($failed.name)
+    failures = @($failed | ForEach-Object { $_.name })
     results = @($rows)
     fixtureCheckSites = $sites
     preparedSource = $preparedPath
