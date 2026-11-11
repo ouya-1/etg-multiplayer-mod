@@ -1,6 +1,6 @@
 # 陆战队失甲掉盔
 
-关联[#628](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/628)/原PR630。当前进度：已勾 **1/4（本轮 +0）**，待当前候选检查；原S2/R1/R2缺证不补勾。
+关联[#628](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/628)/原PR630。当前进度：已勾 **1/4（本轮 +0）**，当前候选限定检查完成、待正常合入；原S2/R1/R2缺证不补勾。
 
 基线已接受PR805/main2b576c36（compat259/wire255），先从66a85185隔离移植原PR630/cd4dfe5d，再正常merge最新文本优化。原runtime/wire保持，新增E1/32B真实Marine掉盔事件，Compatibility260/插件0.260.0，内包255；不回退Spice、枪魂、拾取闪光、Superhot、Gate/F9/接纳等。
 
