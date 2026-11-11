@@ -38,7 +38,7 @@ try {
     if ($NegativeControl -ne 'none') {
         $needle = switch ($NegativeControl) {
             nearest-tie { 'if (distance >= nearest) continue;' }
-            fullrevive-drop { 'packet[offset + 51] = life.fullRevive ? (byte)1 : (byte)0;' }
+            fullrevive-drop { 'packet[offset + 51] = (byte)life.revival;' }
             ordinary-heal-tail { 'RestoreCoopPlayer(false);' }
         }
         $replacement = switch ($NegativeControl) {
@@ -85,7 +85,11 @@ try {
     if ($prefix.Count -ne 1) { throw 'HEAL_PREFIX_SHAPE' }
     $members += $prefix[0].ToFullString()
     $result.members += 'ActiveItemHealPrefix'
-    [IO.File]::WriteAllText($membersPath, "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }", [Text.UTF8Encoding]::new($false))
+    $hero = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerHeroSacrifice.cs'))).GetRoot()
+    $revival = @($hero.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -and
+        $_.Identifier.ValueText -eq 'CoopRevivalKind' })
+    if ($revival.Count -ne 1) { throw 'REVIVAL_KIND_SHAPE' }
+    [IO.File]::WriteAllText($membersPath, "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer {`n$($revival[0].ToFullString())`npublic partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }", [Text.UTF8Encoding]::new($false))
     foreach ($phase in 'compile', 'test') {
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = if ($phase -eq 'compile') { $compiler } else { $executable }
