@@ -44,7 +44,7 @@ namespace EtgMultiplayer
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
-        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision（当前 208），DeploySeq 同代正式部署序号，
+        // 版本号规则：0.<WireGen>.<DeploySeq>；WireGen=WireProtocol.Revision，DeploySeq 同代正式部署序号，
         // 0 = 这一代协议尚未正式部署（开发构建）。升协议时同步改这里，tests/test_version_badge.ps1 会核对两者一致。
         // 常驻角标见 src/EtgMultiplayerVersionBadge.cs。
         // 0.143.1 = 2026-10-28 首次正式部署 v0.143。
@@ -72,7 +72,8 @@ namespace EtgMultiplayer
         // 0.237.0 = **未部署**：#425 活弹停止拖尾状态扩展0x30至52B记录，每包22条。
         // 0.238.0 = **未部署**：#430 普通锻造锤六态与同impact环弹身份使用0xDD。
         // 0.239.0 = **未部署**：#452 远端抓手掌命中、owner确认及原生遣返使用0xE0。
-        public const string PluginVersion = "0.239.0";
+        // 0.240.0 = **未部署**：#465 诅咒罐共享占用与罐身动画使用0x7D/kind13。
+        public const string PluginVersion = "0.240.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
