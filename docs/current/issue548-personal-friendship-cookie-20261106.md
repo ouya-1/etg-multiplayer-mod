@@ -1,6 +1,20 @@
 # #548 友情饼：四人单目标原满血复活
 
-基线 `cb449b38` / 协议151；本票独立候选187 / `0.187.0`，避开#547在途186。[真实PR553](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/553)已open，初提交da50f1f0九路径、五src173增7删，远端文件/head实核。Issue548当前2/3（本轮+2），STATIC有限接受、full编译合格，CLR正向80/0、三个负控真实行为失败；R1未原生。不合并、不推main、不实机、不部署；#541/PR544此前2/3不重跑。
+## 当前整合（2026-11-11）
+
+基线PR743 `6db9c5fd`；组合受检`522d2976`，协议248 / 0.248.0。按授权通过检查后合入、关闭对应功能票；**当前进度：已勾2/3（本轮+0），R1实机未验**。旧独立PR553及以下历史失败保留，不把关闭当产品终验。
+
+- 保真实412最近同层单目标、等距小slot、原满血复活桥与现0x60 fullRevive；与结算用时、Torch、尘效、NumberTwo共存。
+- 五处旧反射调用补第五参false；receipt/ownership/active submit/authority只补切片的新类型/常量/未测端口。旧含哈希门runner本轮未执行，不能写通过。NumberTwo fixture补默认null的cookieRevivingPlayer，当前回归62/0（common54/0），不代表已测复活中该加成。
+- 独立候选`45ea77f3`全产品434源compile0、0错误73警告；后续`abefcdab`只补authority测试接口。当前组合全产品440源/63PNG/18引用compile0、0错误73警告；徽标42/0与5项静态接线、版本0.248.0。
+- 独立及当前组合CLR均80/0；nearest-tie 80/1、fullrevive-drop 57/25、ordinary-heal-tail 80/11，各compile0/test1、有正常终点/目标FAIL。codec负控少23条来自两fullTarget少14、四cancel少8、error-tail少1，不算通过；tail的Robot红项不是六甲丢失。
+- Cookie整源及Lifecycle投影是真源码；Unity/native IEnumerator、HUD、物理、scheduler、active Submit、transport/broadcast/clock/statistics及合成IL为替身，不当真实Harmony装配、库存/VFX/Blank/镜头/input或四端复活通过。独立静态核验仅接受限定范围。
+
+精确执行用指定PS7、禁profile的`%TEMP%\etgm-triage-20261110\scripts\check_integrated_440_548.ps1 -Lane build/models`，每lane一次；full180000ms/compile150s，其余120000ms。原argv/退出/日志在同TEMP根`integrated-440-548-{build,models}-r1/checks.json`；四模型结果在`%TEMP%\etgm548-integrated-{none,nearest-tie,fullrevive-drop,ordinary-heal-tail}-r1`。两lane受检前后522d2976、工作树clean。编译scratch、模型提取源/EXE已清，只保轻量日志/result及当前DLL；旧BLOCKED与local不动。未实机、部署、发行或WINDOW，N/T不适用。
+
+## 原独立候选记录
+
+基线 `cb449b38` / 协议151；独立187 / `0.187.0`、原PR553。以下是2026-11-06原始实现、执行及阻断记录；当时不合并的状态不覆盖上面的当前处置。
 
 ## 八项判定
 
