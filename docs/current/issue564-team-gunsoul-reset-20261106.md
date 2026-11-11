@@ -1,5 +1,11 @@
 # #564 枪魂：全灭唯一持有者与共享世界倒转
 
+## 接受前置后新候选（待验）
+
+原隔离融合与预算未完PARTIAL保留。现正常merge已接受PR791/main`bbed96dc`（含CLI），公共接纳CompatibilityRevision用257、插件0.257.0，内包wirebyte255不回卷。枪魂wait32/普通恢复取消与phase3仅清本位，保Clone4/Hero8/16/fall2；Vitals入口扩合法down+wait32组合，Clone夹具256flags完整枚举同步新状态域，不删旧断言。GunSoul夹具原192/flags5已适配wire255/flags33，补当前枚举与恢复依赖；仍待实际编译/行为与独立核。
+
+当前进度：已勾 **2/3（本轮+0）**。R1实机不做且未验；不拿旧496/fake/394编译代新候选。保原失败和拒绝范围。以下前置BLOCKED记的是其未接受时事实，已由新PR791前置解除，未因此标枪魂通过。
+
 ## 当前主线整合候选（2026-11-12，待验）
 
 基线main `0f1b4042`（已接受PR787、协议255），隔离worktree正常`merge --no-ff --no-commit`原PR577 head `32ccca7a`，保父依赖与当前本人私包/恢复、Clone、Hero/Pig、箱/Boss复活、前厅及共享时间接线。GunSoul候选等待位改用32，保Clone4、Hero8/finished16、fall2；结算裁决保Hero先于新Clone，之后GunSoul。原全队真down最低connected waiting单目标、原Continue最终1HP/Robot2甲、主机房计划及guest原NPC/门/occlusion/依赖/非AI重放不删。

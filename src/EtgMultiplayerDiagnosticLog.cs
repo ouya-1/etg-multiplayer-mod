@@ -25,7 +25,7 @@ namespace EtgMultiplayer
     //    R5   gzip；硬上限 31,457,280 字节（30 MiB，与维护者取回端同值）。超限就**尾部截断**
     //         降级，并把截断这件事明确写给玩家看——绝不静默失败。
     //    R6   ID 形如 `<角色><协议号>-<会话tag>-<message_id>`，协议号**运行时**读
-    //         `WireProtocol.Revision`，绝不写死；该 ID 可复制（写系统剪贴板）。
+    //         `WireProtocol.CompatibilityRevision`，绝不写死；该 ID 可复制（写系统剪贴板）。
     //    D9   ID 不落盘，只活在暂停菜单这一行里。
     //
     //  载荷 = 维护者侧 `tools/fetch_diagnostic_log.ps1` 实际校验的候选 `etgm-diagnostic/1`：
@@ -508,10 +508,10 @@ namespace EtgMultiplayer
             return DiagnosticRoleLetter() == 'C' ? "client" : DiagnosticRoleLetter() == 'H' ? "host" : "solo";
         }
 
-        // R6：协议号**运行时**读 `WireProtocol.Revision`，任何写死的数字都是错的。
+        // R6：接纳兼容号运行时读真源，内包 wire byte 独立保留。
         private string DiagnosticIdPrefix()
         {
-            int protocol = WireProtocol.Revision;
+            int protocol = WireProtocol.CompatibilityRevision;
             return DiagnosticRoleLetter().ToString() + protocol.ToString(CultureInfo.InvariantCulture);
         }
 
@@ -691,7 +691,7 @@ namespace EtgMultiplayer
             StringBuilder json = new StringBuilder(logBytes + 512);
             json.Append("{\"schema\":\"").Append(DiagnosticSchema).Append('"');
             json.Append(",\"role\":\"").Append(DiagnosticRoleLetter()).Append('"');
-            json.Append(",\"protocol\":").Append(WireProtocol.Revision.ToString(CultureInfo.InvariantCulture));
+            json.Append(",\"protocol\":").Append(WireProtocol.CompatibilityRevision.ToString(CultureInfo.InvariantCulture));
             json.Append(",\"tag\":\"").Append(DiagnosticSessionTag()).Append('"');
             json.Append(",\"scope\":\"").Append(DiagnosticScope).Append('"');
             json.Append(",\"range\":{\"basis\":\"").Append(DiagnosticRangeBasis).Append('"');

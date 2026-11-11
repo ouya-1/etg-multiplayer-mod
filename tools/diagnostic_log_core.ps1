@@ -9,14 +9,15 @@ function Get-DiagnosticHash([byte[]]$Bytes) {
 }
 
 function ConvertFrom-DiagnosticId([string]$Id) {
-    # 协议是运行时 byte，不固定为 131。前缀语法非法一律拒绝（fail-closed）；
+    # 前缀携运行时接纳兼容整数；旧 byte 范围的 ID 仍可解析。非法语法仍拒绝；
     # 角色字母大小写不限，规范化为大写后再与载荷核对；仅内容不一致时告警。
-    $m = [regex]::Match($Id, '\A(?:(?<role>[HhCcSs])(?<protocol>0|[1-9][0-9]{0,2})-(?<tag>[0-9a-fA-F]{8})-)?(?<message>om_[A-Za-z0-9_-]{1,128})\z')
+    $m = [regex]::Match($Id, '\A(?:(?<role>[HhCcSs])(?<protocol>0|[1-9][0-9]{0,9})-(?<tag>[0-9a-fA-F]{8})-)?(?<message>om_[A-Za-z0-9_-]{1,128})\z')
     if (!$m.Success) { throw 'DIAG_INVALID_ID' }
     $protocol = $null
     if ($m.Groups['role'].Success) {
-        $protocol = [int]$m.Groups['protocol'].Value
-        if ($protocol -gt 255) { throw 'DIAG_INVALID_ID' }
+        $parsed = 0
+        if (-not [int]::TryParse($m.Groups['protocol'].Value, [ref]$parsed)) { throw 'DIAG_INVALID_ID' }
+        $protocol = $parsed
     }
     [pscustomobject]@{ MessageId=$m.Groups['message'].Value; Role=$m.Groups['role'].Value.ToUpperInvariant(); Protocol=$protocol; Tag=$m.Groups['tag'].Value.ToLowerInvariant() }
 }
@@ -302,7 +303,7 @@ function ConvertFrom-DiagnosticPackage([byte[]]$Bytes, [int]$MaxExpandedBytes, [
         if ($p[$key] -isnot [string]) { throw 'DIAG_SCHEMA' }
     }
     if ($p.schema -cne 'etgm-diagnostic/1' -or $p.role -cnotmatch '\A[HCS]\z' -or
-        $p.protocol -isnot [long] -and $p.protocol -isnot [int] -or $p.protocol -lt 0 -or $p.protocol -gt 255 -or
+        $p.protocol -isnot [long] -and $p.protocol -isnot [int] -or $p.protocol -lt 0 -or $p.protocol -gt [int]::MaxValue -or
         $p.tag -cnotmatch '\A[0-9a-f]{8}\z' -or $p.scope -cne 'current-session' -or
         $p.log -isnot [string] -or [string]::IsNullOrWhiteSpace($p.log) -or $p.log.Contains([char]0)) { throw 'DIAG_SCHEMA' }
     Assert-DiagnosticKeys $p.range @('basis','start','end','original_bytes','truncated')

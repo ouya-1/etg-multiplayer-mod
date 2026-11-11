@@ -88,8 +88,9 @@ namespace EtgMultiplayer
         // 0.253.0 = **未部署**：#604 Boss首台落地/Forge原点同房复活类型5。
         // 0.254.0 = **未部署**：#521 全队Clone等待位及floor/checkpoint选中消费席位。
         // 0.255.0 = **未部署**：#418 全楼层共享手表合成时间项使用0xFE/0xD9。
-        // #564整合候选尚缺下一代合法协议：当前byte已到255，不回卷或冒称兼容。
-        public const string PluginVersion = "0.255.0";
+        // 0.256.0 = **未部署**：#790 公共接纳兼容号256，内包wire byte仍为255。
+        // 0.257.0 = **未部署**：#564 枪魂全灭单目标与共享世界重置，wait32/F0/F1/F2。
+        public const string PluginVersion = "0.257.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1617,18 +1618,16 @@ namespace EtgMultiplayer
                     }
                     else if (string.Compare(a, "-etgm-connect", true) == 0 && i + 1 < args.Length)
                     {
-                        string[] parts = args[i + 1].Split(':');
-                        int port = cfgRemotePort.Value;
-                        if (parts.Length >= 2) int.TryParse(parts[1], out port);
-                        IPAddress ip;
-                        if (IPAddress.TryParse(parts[0], out ip))
+                        IPEndPoint target;
+                        if (ParseConnectTarget(args[i + 1], cfgRemotePort.Value, out target))
                         {
                             // 句柄要等 UDP adapter 绑定之后才能分配（`StartListen` 在 `ParseArgs` 之后），
                             // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
-                            pendingConnectEndpoint = new IPEndPoint(ip, port);
-                            ipField = parts[0];
+                            pendingConnectEndpoint = target;
+                            ipField = target.Address.ToString();
                             link = LinkState.Connecting;
                         }
+                        else Log.LogWarning("-etgm-connect requires an IPv4 address or IPv4:port; ignoring invalid target.");
                     }
                     else if (string.Compare(a, "-etgm-autohost", true) == 0)
                     {
@@ -7550,9 +7549,8 @@ namespace EtgMultiplayer
                 case MsgHello:
                     // Older layouts reach only the explicit version rejection;
                     // they can never allocate a slot under this protocol.
-                    return ContentManifest.IsHelloShape(data, ProtocolRevision)
-                        || (data[6] != ProtocolRevision
-                            && (data.Length == 40 || data.Length == 44 || data.Length == ContentManifest.HelloSize));
+                    return data.Length == 40 || data.Length == 44 || data.Length == 60
+                        || data.Length == ContentManifest.HelloSize;
                 case MsgWeaponDescriptor:
                     return data.Length == WeaponDescriptorSize && data[6] == ProtocolRevision
                         && (data[7] == WeaponDescriptorKindGun || data[7] == WeaponDescriptorKindEmpty);

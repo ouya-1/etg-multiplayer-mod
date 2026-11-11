@@ -18,6 +18,8 @@ internal static class TeamEntryWireTests
         assignment[4] = 3;
         assignment[5] = 1;
         assignment[7] = revision;
+        Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, assignment,
+            TeamEntryWire.CompatibilityOffset, 4);
         Check(TeamEntryWire.Valid(assignment, revision), "waiting assignment is valid");
         assignment[44] = 1;
         Check(TeamEntryWire.Valid(assignment, revision), "host entry grant is valid");
@@ -25,7 +27,7 @@ internal static class TeamEntryWireTests
         Check(!TeamEntryWire.Valid(assignment, revision), "unknown grant is rejected");
         assignment[44] = 0;
         Check(!TeamEntryWire.Valid(null, revision), "null is rejected");
-        for (int length = 0; length <= 49; length++)
+        for (int length = 0; length <= TeamEntryWire.AssignmentSize + 1; length++)
             if (length != TeamEntryWire.AssignmentSize)
                 Check(!TeamEntryWire.Valid(new byte[length], revision), "wrong size " + length);
         for (int i = 45; i < 48; i++)
@@ -37,6 +39,13 @@ internal static class TeamEntryWireTests
         assignment[7]--;
         Check(!TeamEntryWire.Valid(assignment, revision), "old revision cannot bypass waiting");
         assignment[7] = revision;
+        foreach (int foreign in new[] { 0, WireProtocol.CompatibilityRevision - 1, WireProtocol.CompatibilityRevision + 1 })
+        {
+            Array.Copy(BitConverter.GetBytes(foreign), 0, assignment, TeamEntryWire.CompatibilityOffset, 4);
+            Check(!TeamEntryWire.Valid(assignment, revision), "foreign compatibility " + foreign);
+        }
+        Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, assignment,
+            TeamEntryWire.CompatibilityOffset, 4);
         assignment[5] = 0;
         Check(!TeamEntryWire.Valid(assignment, revision), "host slot cannot be assigned");
         assignment[5] = 4;

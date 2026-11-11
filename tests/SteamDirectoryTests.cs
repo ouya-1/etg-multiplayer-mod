@@ -76,7 +76,7 @@ internal static class SteamDirectoryTests
     // so fixtures frozen at the captured 76 collapsed every case below into one proto mismatch
     // (measured 2026-09-28: "live capture is visible before membership" failed after the
     // 2026-09-27 work raised Revision from 76 to 79).
-    private const byte Revision = EtgMultiplayer.WireProtocol.Revision;
+    private const int Revision = EtgMultiplayer.WireProtocol.CompatibilityRevision;
     private static int checks;
     private static void Check(bool value, string name)
     { checks++; if (!value) throw new Exception(name); }

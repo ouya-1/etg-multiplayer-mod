@@ -6,9 +6,8 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    // Test doubles for the two constants the badge reads; test_version_badge.ps1 separately checks
-    // that the real PluginVersion follows 0.<WireProtocol.Revision>.<DeploySeq>.
-    internal static class WireProtocol { public const byte Revision = 77; }
+    // The runner separately checks the product's 0.<CompatibilityGen>.<DeploySeq> rule.
+    internal static class WireProtocol { public const byte Revision = 77; public const int CompatibilityRevision = 78; }
 
     // Palette double: only the tokens the badge reads (the real ones live in EtgMultiplayerUiTheme.cs).
     internal static class UiTheme
@@ -23,7 +22,7 @@ namespace EtgMultiplayer
     public sealed class DfPanelStub { public bool IsVisible; }
     public partial class EtgMultiplayerPlugin
     {
-        public const string PluginVersion = "9.77.4";
+        public const string PluginVersion = "9.78.4";
         private static DfPanelStub networkMenu, foyerLobbyPanel;
         private static bool panelOpen, settlementVisible;
         private static int checks, failures;
@@ -56,7 +55,7 @@ namespace EtgMultiplayer
             GUI.contentColor = new Color(.5f, .6f, .7f, .8f);
             Color color = GUI.color, content = GUI.contentColor;
             mod.DrawVersionBadge();
-            Check(GUI.text == "联机 Mod v9.77.4 · 协议 77", "draws the real constants");
+            Check(GUI.text == "联机 Mod v9.78.4 · 协议 78 · wire 77", "draws the real constants");
             float expectedWidth = GUIStyle.WidthOf(GUI.text);
             Check(GUI.bounds.width == expectedWidth && GUI.bounds.x == 960 - 6 - expectedWidth
                 && GUI.bounds.y == 28 && GUI.bounds.height == 18, "right-aligned under the clock");
@@ -72,7 +71,7 @@ namespace EtgMultiplayer
 
             versionBadgeDllTag = "54EB31AA";
             mod.DrawVersionBadge();
-            Check(GUI.text == "联机 Mod v9.77.4 · 协议 77 · 54EB31AA", "identity appears once known");
+            Check(GUI.text == "联机 Mod v9.78.4 · 协议 78 · 54EB31AA · wire 77", "identity appears once known");
             Check(GUIStyle.calcCalls == calc + 1, "re-measured exactly once");
             Check(GUI.bounds.x == 960 - 6 - GUIStyle.WidthOf(GUI.text), "wider text stays right-aligned");
 
