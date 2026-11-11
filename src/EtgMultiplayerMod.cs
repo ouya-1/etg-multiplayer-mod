@@ -74,7 +74,8 @@ namespace EtgMultiplayer
         // 0.239.0 = **未部署**：#452 远端抓手掌命中、owner确认及原生遣返使用0xE0。
         // 0.240.0 = **未部署**：#465 诅咒罐共享占用与罐身动画使用0x7D/kind13。
         // 0.241.0 = **未部署**：#448 普通同伴实际鲁特增益标使用0x9E/flag32。
-        public const string PluginVersion = "0.241.0";
+        // 0.242.0 = **未部署**：#442 普通Bello开枪事实与商店反应使用0xDF。
+        public const string PluginVersion = "0.242.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1949,6 +1950,8 @@ namespace EtgMultiplayer
             TickNetworkRooms(dt);
             TickForgeHammers();
             TickGripMasterBanish();
+            TickBelloReactions();
+            TickBelloPresentation();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -6977,6 +6980,7 @@ namespace EtgMultiplayer
                 if (IsClient && GripMasterBanishWire.TryRead(data, ProtocolRevision, out message))
                     HandleGripMasterBanish(message, 0);
             }
+            else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -7317,6 +7321,8 @@ namespace EtgMultiplayer
                         && data.Length == ForgeHammerWire.Size + data[37] * 4;
                 case GripMasterBanishWire.Message:
                     return data.Length == GripMasterBanishWire.Size;
+                case BelloReactionWire.Message:
+                    return data.Length >= BelloReactionWire.FiringSize && data.Length <= BelloReactionWire.MaxPacketSize;
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision
