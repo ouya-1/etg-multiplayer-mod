@@ -868,6 +868,7 @@ namespace EtgMultiplayer
 
         private void BeginClientFloorWait(FloorDescriptor floor)
         {
+            ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();

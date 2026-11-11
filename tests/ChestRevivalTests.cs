@@ -487,6 +487,8 @@ namespace EtgMultiplayer
         private IEnumerator heroSacrificeRoutine;
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
+        private PlayerController bossRevivingPlayer;
+        private IEnumerator bossRevival;
         private long coopLifeStaleSlots;
         private long environmentColumnRegressions;
         private int environmentReplaysThisFrame;
@@ -908,6 +910,9 @@ namespace EtgMultiplayer
             yield return "fake-cookie-native";
         }
 
+        private void ClearBossRevival() { }
+        private IEnumerator RunBossRevival(PlayerController player) { yield break; }
+
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
             bool damage, bool collision, Color color, Action validate)
         {
@@ -1265,10 +1270,10 @@ namespace EtgMultiplayer
             Check(chestPacket[16 + EtgMultiplayerPlugin.FxCoopLifeRecordSize + 51] == (byte)CoopRevivalKind.Chest,
                 "actual 0x60 byte51 encodes Chest kind");
             byte[] badKind = (byte[])chestPacket.Clone();
-            badKind[16 + EtgMultiplayerPlugin.FxCoopLifeRecordSize + 51] = 5;
+            badKind[16 + EtgMultiplayerPlugin.FxCoopLifeRecordSize + 51] = 6;
             EtgMultiplayerPlugin kindReceiver = FxClient(2, false);
             kindReceiver.FxHandleLife(badKind);
-            Check(!kindReceiver.FxHasRevision, "actual 0x60 byte51 boundary rejects five");
+            Check(!kindReceiver.FxHasRevision, "actual 0x60 byte51 boundary rejects six");
         }
 
         private static void RunOwnerTail()
@@ -1623,7 +1628,7 @@ namespace EtgMultiplayer
 
         private static void RunAdaptersAndNative(string assemblyPath)
         {
-            Check(WireProtocol.Revision == 252, "actual protocol revision");
+            Check(WireProtocol.Revision == 253, "actual protocol revision");
             Check((byte)CoopRevivalKind.Chest == 3 && (byte)CoopRevivalKind.ChestImmediate == 4,
                 "actual chest revival enum values");
 
