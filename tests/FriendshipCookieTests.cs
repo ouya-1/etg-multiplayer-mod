@@ -214,6 +214,7 @@ namespace EtgMultiplayer
         private bool localHeroEligible;
         private IEnumerator heroSacrificeRoutine;
         private PlayerController heroSacrificePlayer;
+        private bool localCloneWaiting;
         private bool coopChestMode;
         private PlayerController chestRevivingPlayer;
         private IEnumerator chestRevival;
