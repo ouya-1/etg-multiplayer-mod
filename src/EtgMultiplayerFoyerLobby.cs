@@ -43,6 +43,8 @@ namespace EtgMultiplayer
         private float lobbyHostLostAt = -1f;
         private bool lobbyReadyPending, lobbyReadyDesired, lobbyReturning;
         private float lobbyRequestAt, lobbyBroadcastAt, lobbyPrepareAt, lobbyCountdownAt, lobbyNameAt, lobbyFoyerAt;
+        private float lobbyStartDiagnosticAt, lobbyReadyEpochDiagnosticAt, foyerReadyEpochDiagnosticAt,
+            lobbyStateEpochDiagnosticAt;
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
         private readonly uint[] lobbyAcknowledgedRequests = new uint[MaxPeers + 1];
         private readonly float[] lobbyReadyRequestTimes = new float[MaxPeers + 1];
@@ -128,6 +130,8 @@ namespace EtgMultiplayer
             lobbyReturning = false;
             lobbyReadyPending = false;
             lobbyBroadcastAt = 0f;
+            foyerGateDiagnosticAt = lobbyStartDiagnosticAt = lobbyReadyEpochDiagnosticAt =
+                foyerReadyEpochDiagnosticAt = lobbyStateEpochDiagnosticAt = 0f;
             lobbyNames.Clear();
             foyerLobbyEvents.Clear();
             lobbyHolds.Clear();
@@ -531,9 +535,19 @@ namespace EtgMultiplayer
         private void AcceptLobbyReady(byte[] packet, PeerHandle from)
         {
             Peer peer;
-            if (!hosting || IsClient || sessionStarted || !LocalFoyerReady()
-                || BitConverter.ToUInt32(packet, 8) != lobbyEpoch
-                || !peers.TryGetValue(from, out peer) || peer.assignedSlot < 1
+            if (!hosting || IsClient || sessionStarted || !LocalFoyerReady()) return;
+            uint epoch = BitConverter.ToUInt32(packet, 8);
+            if (epoch != lobbyEpoch)
+            {
+                if (Time.unscaledTime >= lobbyReadyEpochDiagnosticAt)
+                {
+                    lobbyReadyEpochDiagnosticAt = Time.unscaledTime + 1f;
+                    LogBoth("Lobby epoch refused: source=AcceptLobbyReady received=" + epoch
+                        + " current=" + lobbyEpoch);
+                }
+                return;
+            }
+            if (!peers.TryGetValue(from, out peer) || peer.assignedSlot < 1
                 || peer.assignedSlot > MaxPeers || !peer.contentVerified
                 || peer.lastRx >= PeerTimeout) return;
             byte bit = (byte)(1 << peer.assignedSlot);
@@ -597,8 +611,19 @@ namespace EtgMultiplayer
         private void AcceptFoyerReady(byte[] packet, PeerHandle from)
         {
             Peer peer;
-            if (!hosting || IsClient || sessionStarted || BitConverter.ToUInt32(packet, 8) != lobbyEpoch
-                || !peers.TryGetValue(from, out peer) || peer.assignedSlot < 1
+            if (!hosting || IsClient || sessionStarted) return;
+            uint epoch = BitConverter.ToUInt32(packet, 8);
+            if (epoch != lobbyEpoch)
+            {
+                if (Time.unscaledTime >= foyerReadyEpochDiagnosticAt)
+                {
+                    foyerReadyEpochDiagnosticAt = Time.unscaledTime + 1f;
+                    LogBoth("Lobby epoch refused: source=AcceptFoyerReady received=" + epoch
+                        + " current=" + lobbyEpoch);
+                }
+                return;
+            }
+            if (!peers.TryGetValue(from, out peer) || peer.assignedSlot < 1
                 || peer.assignedSlot > MaxPeers || !peer.contentVerified || peer.lastRx >= PeerTimeout) return;
             byte bit = (byte)(1 << peer.assignedSlot);
             if ((lobbyMembers & bit) == 0 || (lobbyFoyerMask & bit) != 0) return;
@@ -612,7 +637,16 @@ namespace EtgMultiplayer
             if (!IsClient || sessionStarted || mySlot == 0) return;
             uint epoch = BitConverter.ToUInt32(packet, 8);
             uint revision = BitConverter.ToUInt32(packet, 12);
-            if (epoch == lobbyRetiredEpoch || (lobbyEpoch != 0 && epoch != lobbyEpoch)) return;
+            if (epoch == lobbyRetiredEpoch || (lobbyEpoch != 0 && epoch != lobbyEpoch))
+            {
+                if (Time.unscaledTime >= lobbyStateEpochDiagnosticAt)
+                {
+                    lobbyStateEpochDiagnosticAt = Time.unscaledTime + 1f;
+                    LogBoth("Lobby epoch refused: source=AcceptLobbyState received=" + epoch
+                        + " current=" + lobbyEpoch + " retired=" + lobbyRetiredEpoch);
+                }
+                return;
+            }
             if (lobbyEpoch == epoch && unchecked((int)(revision - lobbySeenRevision)) < 0) return;
             byte previousMembers = lobbyMembers;
             byte previousStage = lobbyStage;
@@ -683,23 +717,35 @@ namespace EtgMultiplayer
 
         private void RequestLobbyStart()
         {
-            // 出发被拒时要留下**一次**可读的原因（每次按键一行，不是每帧）：房主的按钮在门被挡住时
-            // 是禁用的，但热键/回调仍会走到这里，静默返回会让"按了没反应"变成无解谜题。
+            // 按钮、热键和 tick 都会进入这里；拒绝原因共用每秒最多一行的限流。
             if (!FoyerLobbyRules.CanStart(hosting && !IsClient, sessionStarted,
                 LocalFoyerReady() && LobbyAdmissionsClear() && LobbyCharactersKnown()
                     && (lobbyFoyerMask & lobbyMembers) == lobbyMembers && LobbyExclusiveWorkClear()
                     && FoyerAssemblyMask() == lobbyMembers,
                 lobbyStage, lobbyMembers, lobbyReady))
             {
-                LogBoth("Lobby depart refused: host=" + (hosting && !IsClient) + " session=" + sessionStarted
-                    + " local=" + LocalFoyerReady() + " admissions=" + LobbyAdmissionsClear()
-                    + " chars=" + LobbyCharactersKnown() + " foyer=" + lobbyFoyerMask
-                    + " members=" + lobbyMembers + " stage=" + lobbyStage + " ready=" + lobbyReady
-                    + " work=" + LobbyExclusiveWorkClear());
+                if (Time.unscaledTime >= lobbyStartDiagnosticAt)
+                {
+                    lobbyStartDiagnosticAt = Time.unscaledTime + 1f;
+                    LogBoth("Lobby depart refused: host=" + (hosting && !IsClient) + " session=" + sessionStarted
+                        + " local=" + LocalFoyerReady() + " admissions=" + LobbyAdmissionsClear()
+                        + " chars=" + LobbyCharactersKnown() + " foyer=" + lobbyFoyerMask
+                        + " members=" + lobbyMembers + " epoch=" + lobbyEpoch
+                        + " stage=" + lobbyStage + " ready=" + lobbyReady + " work=" + LobbyExclusiveWorkClear());
+                }
                 return;
             }
             byte members = ConnectedLobbyMembers();
-            if (members != lobbyMembers) return;
+            if (members != lobbyMembers)
+            {
+                if (Time.unscaledTime >= lobbyStartDiagnosticAt)
+                {
+                    lobbyStartDiagnosticAt = Time.unscaledTime + 1f;
+                    LogBoth("Lobby depart members changed: observed=" + members + " current=" + lobbyMembers
+                        + " epoch=" + lobbyEpoch + " stage=" + lobbyStage + " ready=" + lobbyReady);
+                }
+                return;
+            }
             if (SteamHasLobby && !SetSteamRoomJoinable(false, "starting")) return;
             FreezeFoyerRushEntry();
             lobbyStage = 1;
