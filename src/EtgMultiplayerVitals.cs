@@ -102,6 +102,8 @@ namespace EtgMultiplayer
 
         private void InstallVitalsHooks(Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "OnLostArmor"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerArmorDropTranspiler"));
             harmony.Patch(typeof(Projectile).GetMethod("OnRigidbodyCollision",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerProjectileContactPrefix")),
@@ -692,6 +694,7 @@ namespace EtgMultiplayer
             localVitals = new PlayerVitals();
             vitalsRevision = 0;
             hasReceivedVitals = false;
+            hasPlayerArmorDropSequence = false;
             vitalsSendTimer = vitalsBroadcastTimer = 0f;
             pendingProjectileContacts.Clear();
             localProjectileContacts.Clear();
