@@ -733,6 +733,8 @@ function Invoke-TransportPolicyCheck {
         0xF1 = 'Control'
         # #529: half-second Spice samples repair a lost state packet.
         0xEB = 'State'
+        # #572: actual successful pickup flashes use reliable Event delivery.
+        0x1E = 'Event'
         # 当前策略中已有的可替换 State 通道；只同步审计清单，不改实际 lane/delivery。
         0xC9 = 'State'; 0xCA = 'State'; 0xCD = 'State'
         0xCF = 'State'; 0xD0 = 'State'; 0xD2 = 'State'; 0xD4 = 'State'
