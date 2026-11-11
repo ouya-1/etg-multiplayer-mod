@@ -4418,6 +4418,10 @@ namespace EtgMultiplayer
 
         private void TickEnemyGhosts(float dt)
         {
+            // A held body's own deadline (a terminal whose descriptor never arrived inside the
+            // grace) is separate from the 3s fallback below: that one only sees states still in
+            // `enemyStates`, which a terminal no longer is, so it never fires for one.
+            if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
             if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
             enemyTickLog++;
             if (enemyTickLog % 300 == 1)
@@ -4538,10 +4542,6 @@ namespace EtgMultiplayer
                     replicaDiscardFallbacks++;
                 }
             }
-            // A held body's own deadline (a terminal whose descriptor never arrived inside the
-            // grace) is separate from the 3s fallback above: that one only sees states still in
-            // `enemyStates`, which a terminal no longer is, so it never fires for one.
-            if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
             for (int i = 0; i < gone.Count; i++)
             {
                 DropReplicaBodyParts(gone[i]);
