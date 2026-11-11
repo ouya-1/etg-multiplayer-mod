@@ -597,18 +597,19 @@ namespace EtgMultiplayer
 
         // R13.3（计划 16.3 第 1 条）：一局固定一种 transport。切换只在**开局前**允许，
         // 而且必须显式——没有"发失败就改走 IP"这种静默降级。
-        private void UseUdpTransport()
+        private bool UseUdpTransport()
         {
+            if (udpTransport == null) return false;
+            if (activeTransportKind == TransportKind.Udp && activeTransport == udpTransport) return true;
             if (sessionStarted || hosting || HasManualPeer)
             {
-                if (activeTransportKind != TransportKind.Udp)
-                    LogBoth("Transport switch to udp refused: a session is already bound to "
-                        + TransportName(activeTransportKind) + ".");
-                return;
+                LogBoth("Transport switch to udp refused: a session is already bound to "
+                    + TransportName(activeTransportKind) + ".");
+                return false;
             }
-            if (udpTransport == null) return;
             activeTransport = udpTransport;
             activeTransportKind = TransportKind.Udp;
+            return true;
         }
 
         private bool UseSteamTransport()

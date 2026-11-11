@@ -1041,7 +1041,13 @@ namespace EtgMultiplayer
             }
             // R13.3：IP 入口开局 = 这一局用 UDP transport（句柄由 UDP adapter 分配），
             // 与 Steam 房间开局**互斥**：不允许中途换 transport。
-            UseUdpTransport();
+            if (!UseUdpTransport())
+            {
+                linkError = udpTransport == null
+                    ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
+                    : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。");
+                return false;
+            }
             PeerHandle handle = udpTransport == null ? default(PeerHandle) : udpTransport.HandleFor(target);
             if (!handle.IsValid)
             {
@@ -1105,9 +1111,7 @@ namespace EtgMultiplayer
             StartHostSession("native-menu-ip");
         }
 
-        // R13：主机会话的启动只此一处。IP 菜单与 Steam 房间都走它——Steam 那条路只在
-        // `LobbyCreated` 成功之后由 bridge 触发（计划 16.2 第 2 条），`source` 只进日志。
-        // R13.3：这里是 **IP** 主机入口，它显式选定 UDP 通道。
+        // IP 主机入口显式选定 UDP；Steam 房间由独立入口启动，source 只进日志。
         private void StartHostSession(string source)
         {
             if (listenFailed)
@@ -1115,7 +1119,14 @@ namespace EtgMultiplayer
                 networkMenuStatus.Text = MenuText("UDP port unavailable.", "UDP 端口不可用。");
                 return;
             }
-            UseUdpTransport();
+            if (!UseUdpTransport())
+            {
+                linkError = udpTransport == null
+                    ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
+                    : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。");
+                networkMenuStatus.Text = linkError;
+                return;
+            }
             ClearPeerState();
             ClearEnemies();
             ClearManualPeer();
