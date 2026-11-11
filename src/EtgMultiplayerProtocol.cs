@@ -642,7 +642,8 @@ namespace EtgMultiplayer
         //   0x60记录+51增加原生英雄豁免类型2；保留坠落位与友情饼类型1。
         // 252: #588 0x60记录+51增加宝箱复活类型3/4，header5携箱模式、header12携楼层；
         //   0x7D[27] bit0/bit1分别携实际coop箱外形与原复活分支，保留249–251语义。
-        public const byte Revision = 252;
+        // 253: #604 0x60记录+51增加Boss首台落地/Forge原点同房复活类型5，保留249–252语义。
+        public const byte Revision = 253;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
