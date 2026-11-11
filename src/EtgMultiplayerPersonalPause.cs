@@ -1,0 +1,263 @@
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const string PersonalPauseSource = "etgm_personal_pause";
+        private bool personalPauseActive;
+        private int personalPauseClosedFrame = -1;
+        private PlayerController personalPausePlayer;
+        private dfLabel personalPauseNotice;
+
+        private void InstallPersonalPauseHooks(Harmony harmony)
+        {
+            System.Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(GameManager), "Pause"),
+                prefix: new HarmonyMethod(hooks.GetMethod("PersonalPausePrefix")));
+            harmony.Patch(AccessTools.Method(typeof(GameManager), "InvariantUpdate"),
+                prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputPrefix")),
+                transpiler: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputTranspiler")));
+            foreach (MethodInfo target in new MethodInfo[] {
+                AccessTools.Method(typeof(PauseMenuController), "DoReturnToGame"),
+                AccessTools.Method(typeof(InControlInputAdapter), "Update"),
+                AccessTools.Method(typeof(GameCursorController), "DrawCursor"),
+                AccessTools.Method(typeof(ConversationBarController), "LateUpdate"),
+                AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GameUIRoot), "HandlePlayerConversationResponse")),
+                AccessTools.PropertyGetter(typeof(GameUIRoot), "GameUIScalar") })
+                harmony.Patch(target,
+                    transpiler: new HarmonyMethod(hooks.GetMethod("PersonalPauseInputTranspiler")));
+            harmony.Patch(AccessTools.Method(typeof(GameUIRoot), "ShowPauseMenu"),
+                transpiler: new HarmonyMethod(hooks.GetMethod("PersonalPauseUiTranspiler")));
+            harmony.Patch(AccessTools.Method(typeof(GameUIRoot), "HidePauseMenu"),
+                postfix: new HarmonyMethod(hooks.GetMethod("PersonalPauseHiddenPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(GameManager), "ClearPerLevelData"),
+                prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseLevelPrefix")));
+            foreach (string target in new string[] { "HandleOptionHover", "HandleOptionClick" })
+                harmony.Patch(AccessTools.Method(typeof(ConversationBarController), target),
+                    prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseConversationInputPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(BraveInput), "WasAdvanceDialoguePressed",
+                new System.Type[] { typeof(bool).MakeByRefType() }),
+                prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseDialogueAdvancePrefix")));
+            LogBoth("Personal multiplayer menu hooks installed; manual menus do not pause the world.");
+        }
+
+        public static bool PersonalPauseConversationInputPrefix()
+        {
+            return Instance == null || !Instance.personalPauseActive;
+        }
+
+        public static bool PersonalPauseDialogueAdvancePrefix(ref bool __0, ref bool __result)
+        {
+            if (Instance == null || !Instance.personalPauseActive) return true;
+            __0 = false;
+            __result = false;
+            return false;
+        }
+
+        public static bool PersonalPausePrefix(GameManager __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || (!plugin.sessionStarted && !plugin.hosting && !plugin.HasManualPeer))
+                return true;
+            if (plugin.personalPauseActive || __instance.IsPaused || __instance.PreventPausing)
+                return false;
+
+            PlayerController player = __instance.PrimaryPlayer;
+            foreach (PlayerController candidate in __instance.AllPlayers)
+            {
+                if (candidate.PlayerIDX == __instance.LastPausingPlayerID)
+                {
+                    player = candidate;
+                    break;
+                }
+            }
+            plugin.personalPausePlayer = player;
+            plugin.personalPauseClosedFrame = -1;
+            plugin.personalPauseActive = true;
+            if (player != null) player.SetInputOverride(PersonalPauseSource);
+
+            Minimap.Instance.ToggleMinimap(false);
+            GameUIRoot root = GameUIRoot.Instance;
+            root.ShowPauseMenu();
+            root.ToggleAllDefaultLabels(false, PersonalPauseSource);
+
+            PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+            dfButton source = menu.ReturnToGameButton;
+            if (plugin.personalPauseNotice == null)
+            {
+                dfButton font = FirstFontedPauseRow(menu, source);
+                dfLabel notice = source.Parent.AddControl<dfLabel>();
+                notice.transform.localScale = source.transform.localScale;
+                notice.name = "EtgmPersonalPauseNotice";
+                notice.Font = font.Font;
+                notice.TextScale = ApplyNetworkMenuTextScale(source.TextScale * 0.65f);
+                notice.AutoSize = false;
+                notice.WordWrap = true;
+                notice.ProcessMarkup = false;
+                notice.Text = "联机菜单不暂停游戏，仍会受伤";
+                notice.Color = source.TextColor;
+                notice.Shadow = source.Shadow;
+                notice.ShadowColor = source.ShadowColor;
+                notice.ShadowOffset = source.ShadowOffset;
+                notice.TextAlignment = source.TextAlignment;
+                notice.Pivot = source.Pivot;
+                notice.IsInteractive = false;
+                notice.CanFocus = false;
+                SetLayerRecursive(notice, source.gameObject.layer);
+                plugin.personalPauseNotice = notice;
+            }
+            plugin.personalPauseNotice.Size = source.Size;
+            plugin.personalPauseNotice.RelativePosition = source.RelativePosition
+                - new Vector3(0f, source.Size.y, 0f);
+            plugin.personalPauseNotice.IsVisible = true;
+
+            if (GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
+            {
+                GameCursorController cursor = root.GetComponent<GameCursorController>();
+                if (cursor != null) cursor.ToggleClip(false);
+            }
+            return false;
+        }
+
+        public static bool PersonalPauseInputActive(GameManager manager)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return manager.IsPaused || (plugin != null && plugin.personalPauseActive);
+        }
+
+        public static bool PersonalPausePreventInput(GameManager manager)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return manager.PreventPausing && (plugin == null || !plugin.personalPauseActive);
+        }
+
+        public static void PersonalPauseClose(GameManager manager)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.personalPauseActive)
+            {
+                if (plugin.personalPauseClosedFrame < 0) GameUIRoot.Instance.HidePauseMenu();
+                return;
+            }
+            manager.Unpause();
+        }
+
+        public static bool PersonalPauseHasOpenSubmenu(GameUIRoot root)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.personalPauseActive) return root.HasOpenPauseSubmenu();
+            PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+            if (menu.OptionsMenu.IsVisible || menu.OptionsMenu.PreOptionsMenu.IsVisible
+                || menu.OptionsMenu.ModalKeyBindingDialog.IsVisible)
+                return true;
+            GameObject uploadRow = plugin.diagnosticRow != null ? plugin.diagnosticRow.gameObject : null;
+            foreach (GameObject element in menu.AdditionalMenuElementsToClear)
+                if (element != uploadRow) return true;
+            return false;
+        }
+
+        public static string PersonalPauseUiReason()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.personalPauseActive ? PersonalPauseSource : "gm_pause";
+        }
+
+        public static void PersonalPauseHiddenPostfix(GameUIRoot __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.personalPauseActive || plugin.personalPauseClosedFrame >= 0)
+                return;
+            plugin.personalPauseClosedFrame = Time.frameCount;
+            __instance.ToggleLowerPanels(true, false, PersonalPauseSource);
+            __instance.ShowCoreUI(PersonalPauseSource);
+            __instance.ToggleAllDefaultLabels(true, PersonalPauseSource);
+            if (plugin.personalPauseNotice != null) plugin.personalPauseNotice.IsVisible = false;
+            if (!GameManager.Instance.IsPaused
+                && GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
+            {
+                GameCursorController cursor = __instance.GetComponent<GameCursorController>();
+                if (cursor != null) cursor.ToggleClip(true);
+            }
+        }
+
+        public static bool PersonalPauseInputPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.personalPauseActive || plugin.personalPauseClosedFrame < 0)
+                return true;
+            if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
+            if (plugin.personalPausePlayer != null)
+            {
+                BraveInput.GetInstanceForPlayer(plugin.personalPausePlayer.PlayerIDX).Flush();
+                plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+            }
+            plugin.personalPausePlayer = null;
+            plugin.personalPauseActive = false;
+            plugin.personalPauseClosedFrame = -1;
+            return true;
+        }
+
+        public static void PersonalPauseLevelPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (plugin.personalPausePlayer != null)
+                plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+            plugin.personalPausePlayer = null;
+            plugin.personalPauseActive = false;
+            plugin.personalPauseClosedFrame = -1;
+            plugin.personalPauseNotice = null;
+        }
+
+        public static IEnumerable<CodeInstruction> PersonalPauseInputTranspiler(
+            IEnumerable<CodeInstruction> original)
+        {
+            FieldInfo paused = AccessTools.Field(typeof(GameManager), "m_paused");
+            FieldInfo prevent = AccessTools.Field(typeof(GameManager), "m_preventUnpausing");
+            MethodInfo getter = AccessTools.PropertyGetter(typeof(GameManager), "IsPaused");
+            MethodInfo unpause = AccessTools.Method(typeof(GameManager), "Unpause");
+            MethodInfo submenu = AccessTools.Method(typeof(GameUIRoot), "HasOpenPauseSubmenu");
+            foreach (CodeInstruction native in original)
+            {
+                CodeInstruction instruction = new CodeInstruction(native);
+                bool call = instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt;
+                string replacement = null;
+                if ((instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, paused))
+                    || (call && Equals(instruction.operand, getter)))
+                    replacement = "PersonalPauseInputActive";
+                else if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, prevent))
+                    replacement = "PersonalPausePreventInput";
+                else if (call && Equals(instruction.operand, unpause))
+                    replacement = "PersonalPauseClose";
+                else if (call && Equals(instruction.operand, submenu))
+                    replacement = "PersonalPauseHasOpenSubmenu";
+                if (replacement != null)
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), replacement);
+                }
+                yield return instruction;
+            }
+        }
+
+        public static IEnumerable<CodeInstruction> PersonalPauseUiTranspiler(
+            IEnumerable<CodeInstruction> original)
+        {
+            foreach (CodeInstruction native in original)
+            {
+                CodeInstruction instruction = new CodeInstruction(native);
+                if (instruction.opcode == OpCodes.Ldstr && Equals(instruction.operand, "gm_pause"))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "PersonalPauseUiReason");
+                }
+                yield return instruction;
+            }
+        }
+    }
+}

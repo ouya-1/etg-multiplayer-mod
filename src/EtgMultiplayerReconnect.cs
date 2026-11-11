@@ -315,6 +315,8 @@ namespace EtgMultiplayer
             bool gunSelectLock = Instance != null && Instance.sessionStarted && GameUIRoot.Instance != null
                 && GameUIRoot.Instance.MetalGearActive && GameManager.HasInstance
                 && GameManager.Instance.PrimaryPlayer == player;
+            bool pauseLock = Instance != null && Instance.personalPauseActive
+                && Instance.personalPausePlayer == player;
             // The boss-door gather holds native input on purpose between the landing warp and the intro
             // commit (EtgMultiplayerBossAssembly.ApplyBossBoarding). It is *our* gameplay lock, not a
             // readiness problem: counting it here made NativeFloorReady()/ExplicitFloorRecoveryReady()
@@ -350,6 +352,7 @@ namespace EtgMultiplayer
             if (lobbyLock) player.ClearInputOverride(LobbyLoadInput);
             if (boardingLock) player.ClearInputOverride("etgm-boss-assembly");
             if (gunSelectLock) player.ClearInputOverride("metal gear");
+            if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
             try
             {
                 PlayerInputState input = player.CurrentInputState;
@@ -377,6 +380,7 @@ namespace EtgMultiplayer
             }
             finally
             {
+                if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (gunSelectLock) player.SetInputOverride("metal gear");
                 if (boardingLock) player.SetInputOverride("etgm-boss-assembly");
                 if (lobbyLock) player.SetInputOverride(LobbyLoadInput);
