@@ -47,10 +47,15 @@ def main():
         "ApplyEnvironmentRequest", "MajorBreakPrefix", "MajorBreakPostfix",
     )
     methods = "\n".join(member(name) for name in names)
+    curse_pot_constant = re.search(
+        r"(?m)^        private const byte EnvironmentCursePot\s*=\s*[^;\r\n]+;",
+        (source / "EtgMultiplayerCursePots.cs").read_text(encoding="utf-8-sig"),
+    ).group(0)
     generated = output / "EnvironmentMethods.cs"
     generated.write_text(
         "using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; using HarmonyLib;\n"
-        "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n" + methods + "\n} }\n",
+        "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n"
+        + curse_pot_constant + "\n" + methods + "\n} }\n",
         encoding="utf-8",
     )
     carry = (source / "EtgMultiplayerChestCarry.cs").read_text(encoding="utf-8-sig")

@@ -368,6 +368,8 @@ namespace EtgMultiplayer
         private static double ProfileSeconds(long ticks) { return 0; }
         private void PerfDeferredWork(double milliseconds, string name) {}
         private void ClearPendingEnvironmentRequestsForObject(int id) {}
+        private void HandleCursePotState(byte[] packet)
+        { throw new NotSupportedException("Curse pot replay is outside the chest source fixture."); }
         private void HandleCrestDoorState(byte[] packet) {}
         private void HandleKickableState(byte[] packet) {}
         private void HandleFireplaceState(byte[] packet) {}
@@ -377,12 +379,16 @@ namespace EtgMultiplayer
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { return false; }
         private BasicTrapController FindTrap(int id, Vector2 position) { return null; }
         private HangingObjectController FindHanging(int id, Vector2 position) { return null; }
-        private void CallHangingFall(HangingObjectController hanging) {}
+        private bool CallHangingFall(HangingObjectController hanging)
+        { throw new NotSupportedException("Hanging replay is outside the chest source fixture."); }
         private BreakableColumn FindColumn(int id, Vector2 position) { return null; }
         private bool ReplayColumnState(BreakableColumn column, byte status) { return false; }
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte origin) { return null; }
-        private void PrepareKickableBreak(MinorBreakable minor, Vector2 position) {}
-        private void SendEnvironmentRequest(Component component, byte kind, float damage) {}
+        private bool PrepareKickableBreak(Component component, Vector2 position)
+        { throw new NotSupportedException("Kickable replay is outside the chest source fixture."); }
+        private void SendEnvironmentRequest(Component component, byte kind, float damage,
+            Vector2 sourceDirection = default(Vector2), bool isSourceEnemy = false, bool isExplosion = false,
+            bool forceDamageOverride = false) {}
         private void PublishBreakable(Component component, byte kind, bool destroyed, float hp)
         { throw new InvalidOperationException("Carried chest must not publish Break"); }
         private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint token, PeerHandle source) {}
@@ -438,7 +444,7 @@ namespace EtgMultiplayer
             RetiredOnce(source, "actor source");
             Check(client.item.Cache.Count == 1 && client.pendingChestCarries.ContainsKey(token), "approval materializes one held cache");
             Check(neighbor.gameObject.DestroyCalls == 0, "actor neighbor remains");
-            Check(!ChestOpenPrefix(source) && !MajorBreakPrefix(source.majorBreakable), "actor cannot reopen or break carried source");
+            Check(!ChestOpenPrefix(source) && !MajorBreakPrefix(source.majorBreakable, Vector2.zero), "actor cannot reopen or break carried source");
             EtgMultiplayerPlugin observer = new EtgMultiplayerPlugin(2);
             Chest observerSource = observer.AddChest(10.125f, 12.1875f);
             Chest observerNeighbor = observer.AddChest(11, 12);
@@ -449,7 +455,7 @@ namespace EtgMultiplayer
             host.UseScene();
             host.HandleChestCarry(announce, peer);
             Check(host.hostChestCarries.Count == 1 && hostSource.gameObject.DestroyCalls == 1, "duplicate source transaction neither registers nor retires twice");
-            Check(!ChestOpenPrefix(hostSource) && !MajorBreakPrefix(hostSource.majorBreakable), "host cannot reopen or break carried source");
+            Check(!ChestOpenPrefix(hostSource) && !MajorBreakPrefix(hostSource.majorBreakable, Vector2.zero), "host cannot reopen or break carried source");
             MajorBreakPostfix(hostSource.majorBreakable);
             Check(host.EnvironmentRequestAnswersWithoutWork(EnvironmentId(EnvironmentChest, hostSource), EnvironmentChest), "admission classifies carried source as terminal");
             byte[] lateOpen = (byte[])state.Clone();
