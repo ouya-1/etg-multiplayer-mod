@@ -51,11 +51,6 @@ function Read-Text([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('missing input: ' + $path) }
     return [IO.File]::ReadAllText($path)
 }
-function Get-Identity([string]$path) {
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [ordered]@{ path = $path; bytes = -1; sha256 = 'MISSING' } }
-    $file = Get-Item -LiteralPath $path -Force
-    return [ordered]@{ path = $file.FullName; bytes = $file.Length; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
-}
 function Get-LineNumber([string]$text, [int]$index) {
     if ($index -le 0) { return 1 }
     return ([regex]::Matches($text.Substring(0, $index), '\n')).Count + 1
@@ -65,15 +60,17 @@ function Get-LineNumber([string]$text, [int]$index) {
 $protocolText = Read-Text $protocolPath
 $decls = @([regex]::Matches($protocolText, '(?m)^\s*public const byte Revision = (\d+);'))
 $revision = if ($decls.Count -eq 1) { [int]$decls[0].Groups[1].Value } else { -1 }
-$v1Ok = ($decls.Count -eq 1 -and $revision -ge 2 -and $revision -le 254)
-$v1Identity = Get-Identity $protocolPath
-Add-Result 'V1' $v1Ok ('source=' + $v1Identity.path + ' bytes=' + $v1Identity.bytes + ' sha256=' + $v1Identity.sha256 + ' declarations=' + $decls.Count + ' revision=' + $revision)
+$v1Ok = ($decls.Count -eq 1 -and $revision -ge 2 -and $revision -le 255)
+Add-Result 'V1' $v1Ok ('source=' + $protocolPath + ' declarations=' + $decls.Count + ' wireRevision=' + $revision)
+$compatDecls = @([regex]::Matches($protocolText, '(?m)^\s*public const int CompatibilityRevision = (\d+);'))
+$compatibility = if ($compatDecls.Count -eq 1) { [int]$compatDecls[0].Groups[1].Value } else { -1 }
+Add-Result 'C1' ($compatDecls.Count -eq 1 -and $compatibility -gt $revision) ('compatibility=' + $compatibility)
 
 # ---- V2 Identity 别名 ---------------------------------------------------------------
 $identityText = Read-Text $identityPath
 $aliasPattern = 'private const byte ProtocolRevision = WireProtocol\.Revision;'
 $aliasCount = ([regex]::Matches($identityText, $aliasPattern)).Count
-Add-Result 'V2' ($aliasCount -eq 1) ('identity=' + (Get-Identity $identityPath).sha256 + ' aliases=' + $aliasCount)
+Add-Result 'V2' ($aliasCount -eq 1) ('identity=' + $identityPath + ' aliases=' + $aliasCount)
 
 # ---- V3 owned runner 动态化 ---------------------------------------------------------
 $ownedRunner = Read-Text $ownedRunnerPath
@@ -168,36 +165,27 @@ $docProblems = @()
 $claims = @([regex]::Matches($docText, '当前 \x60(\d+)\x60'))
 if ($claims.Count -lt 2) { $docProblems += 'claims<2' }
 foreach ($m in $claims) {
-    if ([int]$m.Groups[1].Value -ne $revision) {
+    if ([int]$m.Groups[1].Value -ne $compatibility) {
         $docProblems += ('claim-line ' + (Get-LineNumber $docText $m.Index) + '=' + $m.Groups[1].Value)
     }
 }
 $examples = @([regex]::Matches($docText, '[HCS](\d{2,3})-[0-9a-fA-F]{8}'))
 if ($examples.Count -lt 1) { $docProblems += 'examples<1' }
 foreach ($m in $examples) {
-    if ([int]$m.Groups[1].Value -ne $revision) {
+    if ([int]$m.Groups[1].Value -ne $compatibility) {
         $docProblems += ('example-line ' + (Get-LineNumber $docText $m.Index) + '=' + $m.Groups[1].Value)
     }
 }
 $staleLineRefs = @([regex]::Matches($docText, 'src/EtgMultiplayerProtocol\.cs:\d+'))
 foreach ($m in $staleLineRefs) { $docProblems += ('stale-line-ref ' + (Get-LineNumber $docText $m.Index)) }
-if (-not $docText.Contains('WireProtocol.Revision')) { $docProblems += 'missing-symbol' }
+if (-not $docText.Contains('WireProtocol.CompatibilityRevision')) { $docProblems += 'missing-symbol' }
 $v8Ok = ($docProblems.Count -eq 0)
 Add-Result 'V8' $v8Ok ('claims=' + $claims.Count + ' examples=' + $examples.Count + ' problems=' + ($docProblems -join ';'))
 
-# ---- V9 输入身份 --------------------------------------------------------------------
-$identityTargets = [ordered]@{
-    'source' = $protocolPath; 'identity' = $identityPath; 'r13Fixture' = $r13FixturePath
-    'aiaFixture' = $aiaFixturePath; 'psmFixture' = $psmPath; 'ownedRunner' = $ownedRunnerPath
-    'aiaRunner' = $aiaRunnerPath; 'doc' = $docPath
-}
-$v9Ok = $true
-foreach ($key in $identityTargets.Keys) {
-    $id = Get-Identity $identityTargets[$key]
-    if ($id.sha256 -eq 'MISSING') { $v9Ok = $false }
-    Write-Output ('IDENT ' + $key + ' bytes=' + $id.bytes + ' sha256=' + $id.sha256)
-}
-Add-Result 'V9' $v9Ok ('files=' + $identityTargets.Count)
+# ---- C2 接纳版本与插件版本 ------------------------------------------------------------
+$modText = Read-Text (Join-Path $sourceRoot 'EtgMultiplayerMod.cs')
+$version = [regex]::Match($modText, 'public const string PluginVersion = "0\.(\d+)\.(\d+)";')
+Add-Result 'C2' ($version.Success -and [int]$version.Groups[1].Value -eq $compatibility) ('pluginVersion=' + $version.Value)
 
 # ---- 汇总 ---------------------------------------------------------------------------
 $failureCount = $failures.Count

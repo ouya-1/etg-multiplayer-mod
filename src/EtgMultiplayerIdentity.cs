@@ -290,6 +290,8 @@ namespace EtgMultiplayer
             Array.Copy(connectionProcessId.ToByteArray(), 0, packet, 24, 16);
             Array.Copy(BitConverter.GetBytes(content), 0, packet, ContentManifest.HelloFingerprintOffset, 4);
             Array.Copy(admissionAttemptId.ToByteArray(), 0, packet, ContentManifest.HelloAttemptOffset, 16);
+            Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
+                ContentManifest.HelloCompatibilityOffset, 4);
             SendTo(packet, manualPeer);
         }
 
@@ -403,7 +405,9 @@ namespace EtgMultiplayer
         private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)
         {
             if (IsClient || !hosting) return;
-            if (packet[6] != ProtocolRevision)
+            if (packet[6] != ProtocolRevision || packet.Length != ContentManifest.HelloSize
+                || BitConverter.ToInt32(packet, ContentManifest.HelloCompatibilityOffset)
+                    != WireProtocol.CompatibilityRevision)
             {
                 // 设计 §8「版本/必要内容不符 → 分配席位前拒绝」：回一条明确的原因，
                 // 而不是让旧协议端只看到连接超时（reject 是独立 opcode，旧端会忽略）。
@@ -547,6 +551,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(binding), 0, packet, 40, 4);
             packet[7] = ProtocolRevision;
             packet[44] = teamEntryCommitted || !Foyer.DoMainMenu ? (byte)1 : (byte)0;
+            Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, packet,
+                TeamEntryWire.CompatibilityOffset, 4);
             return packet;
         }
 

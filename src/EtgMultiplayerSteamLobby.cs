@@ -57,7 +57,7 @@ namespace EtgMultiplayer
         // 计划 16.2 第 3 条：metadata 只放协议/资产能力、host id、非秘密 session 标识、可加入状态。
         // 这里用**白名单**实现——只有列出来的键能被解析，多一个键就是不合格，而不是"忽略未知键"。
         public const string Key = "etgm";
-        public const int MaxProtocol = 999;
+        public const int MaxProtocol = int.MaxValue;
         public const int MaxTextBytes = 512;
         public const int MaxLabelLength = 24;
 

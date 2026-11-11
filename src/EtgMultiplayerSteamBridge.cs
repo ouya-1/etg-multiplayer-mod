@@ -1030,7 +1030,7 @@ namespace EtgMultiplayer
                 SteamLobbyMetadata meta = new SteamLobbyMetadata();
                 meta.MetadataVersion = SteamLobbyMetadata.SchemaVersion;
                 meta.TransportCapability = capability;
-                meta.Protocol = WireProtocol.Revision;
+                meta.Protocol = WireProtocol.CompatibilityRevision;
                 meta.Recovery = RecoveryFormat;
                 meta.ContentHash = steamContentHash;
                 meta.HostSteamId = OwnSteamId();
@@ -1100,7 +1100,7 @@ namespace EtgMultiplayer
                 SetSteamEvent("metadata-readback:" + error);
                 return false;
             }
-            if (!parsed.MatchesCapabilities(WireProtocol.Revision, RecoveryFormat, steamContentHash,
+            if (!parsed.MatchesCapabilities(WireProtocol.CompatibilityRevision, RecoveryFormat, steamContentHash,
                                             ActiveSteamTransportCapability))
             {
                 steamMetadataFailed++;
@@ -1158,7 +1158,7 @@ namespace EtgMultiplayer
             {
                 steamError = error.Message;
                 steamLobby.HandleLobbyEnter(steamOperation, false, "", "", 0,
-                    WireProtocol.Revision, RecoveryFormat, steamContentHash, ActiveSteamTransportCapability);
+                    WireProtocol.CompatibilityRevision, RecoveryFormat, steamContentHash, ActiveSteamTransportCapability);
                 SetSteamEvent("join-call-failed:" + error.Message);
                 return false;
             }
@@ -1196,7 +1196,7 @@ namespace EtgMultiplayer
                 return;
             }
             SteamLobbyDecision decision = steamLobby.HandleLobbyEnter(generation, ok, lobbyId, metadata,
-                members, WireProtocol.Revision, RecoveryFormat, steamContentHash,
+                members, WireProtocol.CompatibilityRevision, RecoveryFormat, steamContentHash,
                 ActiveSteamTransportCapability, recovering);
             // 迟到的成功回调不许留下"当前 lobby"：状态机那边已经拒了它，这里也不能把它记成自己的房间
             // （否则邀请面板会把好友拉进一个已经不属于这次操作的 lobby）。

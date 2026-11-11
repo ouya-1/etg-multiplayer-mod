@@ -1,7 +1,20 @@
+param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\next-round\steam-directory-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
+$project = (Resolve-Path -LiteralPath $SourceRoot).Path
+$run = [IO.Path]::GetFullPath($Out).TrimEnd('\')
+$temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+if (-not [IO.Path]::IsPathFullyQualified($Out) -or [IO.Path]::GetDirectoryName($run) -ine $temp -or
+    (Test-Path -LiteralPath $run)) { throw 'FRESH_TEMP_CHILD_REQUIRED' }
+for ($ancestor = $run; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+    if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'REPARSE_ANCESTOR' }
+}
 $null = New-Item -ItemType Directory -Path $run
+$owner = (Get-Acl -LiteralPath $run).Owner
+$extracted = Join-Path $run 'SteamDirectoryProductMethods.cs'
+$out = Join-Path $run 'SteamDirectoryTests.exe'
+$record = [ordered]@{ candidate = $project; compileExit = $null; testExit = $null; status = 'blocked'; cleanup = 'pending'; native = $false }
+try {
 $source = Join-Path $project 'src\EtgMultiplayerSteamDirectory.cs'
 $body = [IO.File]::ReadAllText($source)
 $pieces = New-Object System.Collections.Generic.List[string]
@@ -37,9 +50,30 @@ $sources = @(
 $out = Join-Path $run 'SteamDirectoryTests.exe'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 `
     -langversion:5 "-out:$out" @sources
-if ($LASTEXITCODE -ne 0) { throw 'Steam directory test compilation failed.' }
-Get-FileHash -LiteralPath @($sources + @($source, $PSCommandPath)) -Algorithm SHA256 |
-    Export-Csv -LiteralPath (Join-Path $run 'source-manifest.csv') -NoTypeInformation
-& $out | Tee-Object -FilePath (Join-Path $run 'result.log')
-if ($LASTEXITCODE -ne 0) { throw "Steam directory tests failed. Evidence: $run" }
+$record.compileExit = $LASTEXITCODE
+if ($record.compileExit -ne 0) { throw 'Steam directory test compilation failed.' }
+$lines = @(& $out 2>&1)
+$record.testExit = $LASTEXITCODE
+[IO.File]::WriteAllText((Join-Path $run 'result.log'), ($lines -join "`n"))
+$lines | ForEach-Object { Write-Output $_ }
+if ($record.testExit -ne 0) { throw "Steam directory tests failed. Evidence: $run" }
+$record.status = 'passed'
 Write-Output "STEAM_DIRECTORY_EVIDENCE $run"
+} finally {
+    for ($ancestor = $run; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+        if ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_ANCESTOR' }
+    }
+    if ((Get-Acl -LiteralPath $run).Owner -ne $owner) { throw 'OWNER_CHANGED' }
+    foreach ($path in @($extracted, $out)) {
+        if ((Test-Path -LiteralPath $path) -and (((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-Acl -LiteralPath $path).Owner -ne $owner)) { throw 'SCRATCH_CHANGED' }
+    }
+    $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+            ($_.CommandLine -and $_.CommandLine.IndexOf($run, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+    })
+    if ($consumers.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
+    foreach ($path in @($extracted, $out)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false } }
+    $record.cleanup = 'completed'
+    [IO.File]::WriteAllText((Join-Path $run 'result.json'), ($record | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+}

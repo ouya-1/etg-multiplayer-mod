@@ -4,8 +4,8 @@
 // `Screen.width - 126, 6, 120x20`，测试探针接管时钟时也画在同一格），不进任何开关；
 // 它是 OnGUI 的最后一笔，结算页这类整屏底色不会把它盖住。
 // 内容 = 插件版本 + 线协议代号 + 正在运行的 DLL 身份：
-//   * 版本按 `0.<WireGen>.<DeploySeq>` 规则（见 `PluginVersion`），协议号直接取 `WireProtocol.Revision`，
-//     联机前对一眼就知道两端能不能互通；
+//   * 版本按 `0.<CompatibilityGen>.<DeploySeq>`，接纳兼容号取 `WireProtocol.CompatibilityRevision`；
+//     内包 wire byte 独立保留255，联机前对一眼就知道两端是否兼容；
 //   * DLL 身份 = 已加载插件文件 SHA256 的前 8 位（大写），与项目文档里候选身份的写法一致，报 bug 时
 //     直接对得上是哪一个构建。哈希在后台线程算一次，算好之前角标只显示版本与协议，不阻塞主线程。
 // 文本只在 DLL 身份到达时重建一次，平时每帧零分配。
@@ -132,7 +132,8 @@ namespace EtgMultiplayer
             if (versionBadgeText == null || !string.Equals(tag, versionBadgeTextTag))
             {
                 versionBadgeTextTag = tag;
-                versionBadgeText = VersionBadgeText(PluginVersion, WireProtocol.Revision, tag);
+                versionBadgeText = VersionBadgeText(PluginVersion, WireProtocol.CompatibilityRevision, tag)
+                    + " · wire " + WireProtocol.Revision;
                 versionBadgeWidth = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);
             }
             float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
