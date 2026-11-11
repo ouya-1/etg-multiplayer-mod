@@ -1946,6 +1946,7 @@ namespace EtgMultiplayer
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
             TickCoopPastDuel();
+            TickNumberTwo();
             TickRemoteTargets(dt);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
