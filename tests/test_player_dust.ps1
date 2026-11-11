@@ -5,6 +5,10 @@ $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
 if (!$SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$protocolSource = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'))
+$revisionMatch = [regex]::Match($protocolSource, '(?m)^\s*public const byte Revision\s*=\s*(\d+)\s*;')
+if (!$revisionMatch.Success) { throw 'Protocol Revision declaration not found' }
+$protocolRevision = [byte]$revisionMatch.Groups[1].Value
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 $root = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) }
     else { Join-Path $tempRoot ('etgm565-dust-clr-' + [Guid]::NewGuid().ToString('N')) }
@@ -13,6 +17,10 @@ if ([IO.Path]::GetDirectoryName($root) -ne $tempRoot -or (Test-Path -LiteralPath
 }
 $scratch = Join-Path $root 'compile'
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+$protocolInput = Join-Path $scratch 'protocol.cs'
+[IO.File]::WriteAllText($protocolInput,
+    "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte ProtocolRevision = $protocolRevision; } }",
+    [Text.UTF8Encoding]::new($false))
 foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')) {
     Copy-Item -LiteralPath (Join-Path $game ('BepInEx/core/' + $name)) -Destination $scratch
 }
@@ -40,7 +48,7 @@ try {
         $exe = Join-Path $scratch ($variant.name + '.exe')
         $compile = @(& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -optimize- `
             "-out:$exe" "-r:$scratch\0Harmony.dll" "-r:$scratch\Mono.Cecil.dll" `
-            "-r:$framework\System.dll" "-r:$framework\System.Core.dll" $input `
+            "-r:$framework\System.dll" "-r:$framework\System.Core.dll" $input $protocolInput `
             (Join-Path $SourceDirectory 'EtgMultiplayerPlayerDustWire.cs') (Join-Path $PSScriptRoot 'PlayerDustTests.cs') `
             2>&1 | ForEach-Object { "$_" })
         $compileExit = $LASTEXITCODE
@@ -66,7 +74,7 @@ $passed = !$fatal -and $runs.Count -eq 6 -and $runs[0].runtimeExit -eq 0 -and $r
     -and $runs[0].failures -eq 0 -and $runs[0].unexpected -eq 0 `
     -and @($runs | Select-Object -Skip 1 | Where-Object { !$_.killed }).Count -eq 0
 $result = [ordered]@{ issue = 565; status = if ($passed) { 'PASS' } else { 'FAIL' }; fatalError = $fatal;
-    sourceDirectory = $SourceDirectory; variants = $runs; cleanup = 'Pending owner cleanup'; nativeUnityExecution = $false;
+    sourceDirectory = $SourceDirectory; protocolRevision = $protocolRevision; variants = $runs; cleanup = 'Pending owner cleanup'; nativeUnityExecution = $false;
     limits = 'Actual two product sources and real Harmony installer on hand-written native fakes; original game IL read with Cecil. No Unity, actual pool/animation/particle lifecycle, transport, or full build.' }
 $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $root 'result.json') -Encoding utf8
 Write-Output ($result | ConvertTo-Json -Depth 6 -Compress)

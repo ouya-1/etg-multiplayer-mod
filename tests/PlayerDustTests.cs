@@ -200,7 +200,6 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        private const byte ProtocolRevision = 227;
         private bool IsClient, ready = true;
         private byte mySlot;
         private int manualPeer;
