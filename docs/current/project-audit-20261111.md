@@ -9,7 +9,11 @@
 | [#744](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/744) | Gitea非GET请求在不确定写入结果后自动重发 | 修复仅GET保留重试，写失败提示回读；独立API离线6个test方法通过，独立静态核验confirmed，提交PR。没有NAS曾重复记录的实测主张 |
 | [#745](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/745) | 同一连接身份/世界代的普通主动道具拒绝未确认，32条后阻止后续请求 | 独立静态confirmed，修复中。换代/身份重绑会清表，不是跨会话永久失效 |
 
-### #744执行证据
+### #744当前整合
+
+原PR746交付`ac06bbd2`，在PR748基线`458b5d9a`上正常合入组合`6e5ba254`；两源文件相对原交付无差异。execute-715在组合再次独立执行API6test，exit0；verify-534-product回读真实api.log与代码确认限定修复。当前3/3（本轮+0），按授权合入后关工具票，不把工具通过当游戏验收。记录在`%TEMP%\etgm-triage-20261110\integrated-474-534-744-build-r1/checks.json`及`api.log`；未跑相邻sync套件，旧BLOCKED保留。
+
+### #744原执行证据
 
 冻结候选：`6db9c5fd`上的`tools/gitea_api.py`、`tests/test_gitea_api.py`；编辑与执行检查分离。执行命令（`<candidate>`为受检工作树）：
 

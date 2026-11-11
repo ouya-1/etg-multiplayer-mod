@@ -1,6 +1,19 @@
 # #534：入口彩虹箱按本人八选一
 
-基线：`origin/main cb449b38`，协议151。产品`63c8c5ab`、内联/测试`22952944`、同物选择测试`b40f40cb`，[PR536](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/536)真实候选；最终产品4源码75增4删，Rainbow57行，单次安装就近内联。主树未改，不合并、不实机、不部署。独立最终CLR240/0、两个真实负控正常失败、合法最终full0；只支持S1/S2有限静态/CLR，不当原生R1。
+## 当前整合（2026-11-11）
+
+基线PR748 `458b5d9a`，产品组合`6e5ba254`（协议249来自#474，Rainbow无需另升）；后续`149fda98`只修Chest夹具、不动本票输入。按授权检查后合入、关闭功能票，**保2/3（本轮+0），R1实机未验**。
+
+- 独立候选`91046306`全编译434源0错误73警告；组合442源/63PNG/18refs亦compile0、0错误73警告。保GunSoul私有drop scope与Coolness，不覆盖现役普通掉落。
+- 独立与组合均正240/0、去Choice212/38（mutation2）、去ExactMenu61/24（mutation1），全compile0、负runtime1且正常SUMMARY/目标FAIL。组合由execute-548一次执行，verify-534-product独立核当前结果与共存，不把240条CLR断言当Unity行为。
+- choice少28来自四owner终态payload分支少4×7条，另有终态总数/winner/removal检查；menu只到初始菜单检查，remote为空后continue、初段失败后return，后续选择/分享没有执行。少跑不算通过；24红是三remote×八ID，不是24个独立缺陷。
+- runner补显式SourceDirectory/ParserDirectory/OutputDirectory；新输出参数会匹配自身命令行，cleanup仅排自身PID且保其它消费者检查。Pedestal只补group/签名表面，旧含哈希pedestal runner未执行，不能写通过。
+
+精确命令/退出/原日志在`%TEMP%\etgm-triage-20261110\integrated-474-534-models-r1/checks.json`，三个模型目录为`%TEMP%\etgm534-integrated-{none,choice,menu}-r1`，只留result/compile/test日志；full见`integrated-474-534-744-build-r1/checks.json`。组合Chest r1编译失败及r2修复另见[#474](issue474-source-integration-20261111.md)，不以本票绿遮盖。Unity/native入包、库存、物理、数据库、NPC/Note和transport皆替身；真实Harmony、自然入口、Note/poof、双端/四端未验。旧失败/清理BLOCKED保留；未实机、部署、发行或WINDOW，N/T不适用。
+
+## 原独立记录
+
+以下为2026-11-06基线`cb449b38`、协议151的原PR536实现/测试与清理记录；当时open不合并状态不覆盖上面的当前处置。
 
 ## 原版与新规则
 
