@@ -98,9 +98,11 @@ $testOutput = @()
 try {
     $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$executable" $extracted $protocol $fixture 2>&1)
     $compileExit = $LASTEXITCODE
+    $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
     $testOutput = @(& $executable 2>&1)
     $testExit = $LASTEXITCODE
+    $testOutput | Out-File -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
 } finally {
     foreach ($path in @($executable, $protocol, $extracted)) {
