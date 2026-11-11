@@ -1,12 +1,18 @@
 # Clone：全队倒地后保装备回起始路线
 
-## 2026-11-12 当前组合（待验）
+## 2026-11-12 当前组合检查
 
 基线接受PR780 `625160ae`（253），正常合原PR526 `ccf76a1c`至prepared `2f76faec`，再与接受PR781 `3fee435b`正常融合，原分支祖先/最新地址族保留；协议254/0.254.0，Clone waiting改用未占位4，保fall2与Hero8/16，floor5/checkpoint72仍携选中slot+1。入站core仅一次接受life0/1/5/9/13/17/21及fall2组合，不把原Clone2碰撞带入主线。目标只全灭主机升序选一件/其余保库存，保原Super有意rush映射，不新增回退、清装备或改变原数值。
 
 自动合并曾把Request入口Clone放在Hero前，而当前结算tick仍Hero先；原票未明确跨玩家优先，独立核只确认可达顺序差异、未判规格违例。main为保已接受Hero入口和两个入口一致，将Clone检查放在现Hero之后，保teamClone/hostLoading早return；夹具仅新增Hero返回pending的边界桩场景，不冒真实Hero消费/动画验证。
 
-当前fixture从真实10方法与完整Clone/Routes编译；补新CoopRevivalKind真实枚举投影、未投影Hero/Chest/Boss字段与明确边界桩，原waiting样本3改5、core检查所有256位组合。旧75/0/390源仅历史，当前未编译或运行，缺依赖仍需真实checker裁决。runner仅新增freshTEMP输出/ParserDirectory参数、creation/leafowner全名单预检与cleanup BLOCKED非零退出，不重试旧拒绝。当前进度：已勾2/3（本轮+0），R1实机未验、未用WINDOW、未部署/发行；后续检查该实际组合，Hero/Cookie/Chest/Boss父夹具仅补localCloneWaiting依赖与版本期望，不删原判据。
+实际r1候选`24eac511`独立执行一次：full447源码/63PNG/18引用，编译0错误/73警告；Clone327/0，256位组合与pending Hero边界逐项实际打印；Boss78/0、Chest137/0、Hero1434/0。Cookie切片漏四个Clone状态字段，编译1/四CS0103，运行未达、无SUMMARY，**r1整体FAILED保留**，不能把0检查/0失败当通过。独立核真实投影原因后，`20287ce4`只补Cookie夹具与精确清理预检，不改产品或断言；r2只运行Cookie正控80/0、负控80/1、57/25、80/11，均编译0，负运行1且有目标FAIL及正常SUMMARY。
+
+full/Clone/Boss/Chest/Hero只按r1→r2实际Git输入空差异复用，未在r2重跑；旧75/0与390源码只是历史。当前fixture抽真实10方法/枚举并编完整Clone/Routes；未投影的Hero等仍明确边界桩，256位expected白名单为夹具自写，不代协议推导。Clone及Cookie runner核freshTEMP、owner/重解析点/消费者，命名scratch全名单预检后删除，失败非零；main只读盘点r1/r2无消费者、仅轻量日志/result（产品DLL另保）。不触碰local/旧拒绝范围，不统计字节或哈希。
+
+独立静态限定核位义、两终局入口、全灭真实caller、完整IEnumerator尾与capture/follow源门；r1原始结果与r2 Cookie四raw另独立核完。原生效果/真实消耗/库存、Robot终态、具体路线实际加载/传输及清理故障注入仍缺证，复合功能不宣称整体通过。当前进度：已勾2/3（本轮+0），R1实机未验、未用WINDOW（N/T不适用）、未部署/发行；按用户口径合入后关闭对应功能票，不补原勾选。
+
+轻量证据：`%TEMP%/etgm-triage-20261110/integrated-521-r1/`保六命令、原始日志和失败；`integrated-521-r2/`保四Cookie命令/日志。各独占输出保result/compile/test日志，编译产品在`%TEMP%/etgm-integrated-521-build-r1/`；退役产物需重建，不改旧结果。
 
 ## 原候选与历史
 
