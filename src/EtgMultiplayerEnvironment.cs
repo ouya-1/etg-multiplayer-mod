@@ -69,6 +69,8 @@ namespace EtgMultiplayer
             public byte chestCarrySlot;
             public uint chestCarryToken;
             public bool chestCarryApplied;
+            public bool coopChest;
+            public bool chestRevival;
         }
 
         private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
@@ -746,7 +748,25 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController) });
             if (chestOpen != null)
                 harmony.Patch(chestOpen, prefix: new HarmonyMethod(hooks.GetMethod("ChestOpenPrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("ChestOpenPostfix")));
+                    postfix: new HarmonyMethod(hooks.GetMethod("ChestOpenPostfix")),
+                    transpiler: new HarmonyMethod(hooks, "CoopChestTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "OnBroken"),
+                prefix: new HarmonyMethod(hooks, "CoopChestBrokenPrefix"),
+                transpiler: new HarmonyMethod(hooks, "CoopChestTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "Initialize"),
+                prefix: new HarmonyMethod(hooks, "CoopChestInitializePrefix"),
+                transpiler: new HarmonyMethod(hooks, "CoopChestTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "ConfigureOnPlacement"),
+                postfix: new HarmonyMethod(hooks, "CoopChestPlacementPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "ToggleCoopChests"),
+                prefix: new HarmonyMethod(hooks, "CoopChestTogglePrefix"));
+            foreach (string method in new string[] { "BecomeCoopChest", "UnbecomeCoopChest" })
+                harmony.Patch(AccessTools.Method(typeof(Chest), method),
+                    prefix: new HarmonyMethod(hooks, "CoopChestTransformPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "GiveCoopPartnerBack"),
+                prefix: new HarmonyMethod(hooks, "CoopChestGivePrefix"));
+            harmony.Patch(NativeChestResurrection,
+                transpiler: new HarmonyMethod(hooks, "ChestResurrectionTranspiler"));
             // R87：TankTreader 石柱。原生 `OnPreRigidbodyCollision` 是唯一入口，且是**纯本地**
             // 状态机（Default/Damaged/Destroyed，Destroyed 时 `Exploder.Explode` 造成伤害）。
             // 主机 postfix 读 `m_state` 发布权威态；客户端 prefix 在远程 TankTreader 弹跳物命中时
@@ -830,7 +850,7 @@ namespace EtgMultiplayer
                 if (kickable > 0) return kickable;
             }
             if (kind == EnvironmentTableSpawn) return TableId(component as FlippableCover);
-            if (kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject)
+            if (kind == EnvironmentMinor || kind == EnvironmentMajor || kind == EnvironmentObject || kind == EnvironmentChest)
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin != null)
@@ -1514,9 +1534,12 @@ namespace EtgMultiplayer
                     ReplyEnvironmentTerminalState(id, txn, source);
                     return;
                 }
-                OpenChestForClient(id, position);
-                SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
-                environmentRequestsApplied++;
+                if (OpenChestForClient(id, position))
+                {
+                    SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                    environmentRequestsApplied++;
+                }
+                else ReplyEnvironmentTerminalState(id, txn, source);
                 return;
             }
             Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceHostRequest);
@@ -1678,21 +1701,22 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private void OpenChestForClient(int id, Vector2 position)
+        private bool OpenChestForClient(int id, Vector2 position)
         {
             Chest chest = FindChestCarrySource(id, position);
-            if (chest == null || chest.pickedUp) return;
+            if (chest == null || chest.pickedUp) return false;
             GameManager gm = GameManager.Instance;
             PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
-            if (opener == null) return;
+            if (opener == null) return false;
             try
             {
                 if (chest.IsLocked && !chest.IsLockBroken)
                     AccessTools.Method(typeof(Chest), "Unlock").Invoke(chest, null);
                 AccessTools.Method(typeof(Chest), "Open").Invoke(chest, new object[] { opener });
-                LogBoth("Chest opened for remote participant at " + position);
+                LogBoth("Chest opened for remote participant id=" + id);
+                return chest.pickedUp || chest.IsGlitched;
             }
-            catch (Exception e) { LogBoth("Chest request failed: " + e.Message); }
+            catch (Exception e) { LogBoth("Chest request failed: " + e.Message); return false; }
         }
 
         public static bool ChestOpenPrefix(Chest __instance)
@@ -1700,11 +1724,26 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, __instance))) return false;
-            if (!plugin.IsClient || plugin.replayingEnvironment) return true;
+            if (plugin.replayingEnvironment) return true;
+            if (!plugin.IsClient)
+            {
+                plugin.UpdateCoopChestMode();
+                int id = EnvironmentId(EnvironmentChest, __instance);
+                EnvironmentState state;
+                if (!plugin.environmentStates.TryGetValue(id, out state))
+                {
+                    state = new EnvironmentState { id = id, kind = EnvironmentChest, position = __instance.transform.position };
+                    plugin.environmentStates[id] = state;
+                }
+                state.chestRevival = plugin.coopChestMode && !__instance.IsGlitched
+                    && __instance.ChestIdentifier == Chest.SpecialChestIdentifier.NORMAL;
+                return true;
+            }
             // A glitch chest loads a secret level; that transition belongs to
             // the host's coordinated floor loading, never to a client.
             if (AccessTools.Field(typeof(Chest), "m_isGlitchChest") != null
-                && (bool)AccessTools.Field(typeof(Chest), "m_isGlitchChest").GetValue(__instance))
+                && (bool)AccessTools.Field(typeof(Chest), "m_isGlitchChest").GetValue(__instance)
+                && !plugin.coopChestMode)
             {
                 plugin.LogBoth("Client suppressed a glitch chest transition.");
                 return false;
@@ -1729,6 +1768,7 @@ namespace EtgMultiplayer
             }
             state.revision++;
             if (state.revision == 0) state.revision = 1;
+            state.coopChest = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(__instance) == "coop_chest_open";
             plugin.PublishEnvironmentState(state, EnvironmentOpened);
         }
 
@@ -1738,6 +1778,7 @@ namespace EtgMultiplayer
             Chest chest = FindChestCarrySource(id, position);
             if (chest == null) return false;
             if (chest.pickedUp && chest.IsOpen) return true;
+            if (ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
             // Visual-only replay.  The authoritative loot arrives through the
             // host's personal-reward path; running the native Open here would
             // roll the client's own DetermineContents, duplicate (destroyed)
@@ -1755,7 +1796,8 @@ namespace EtgMultiplayer
                 if (string.IsNullOrEmpty(anim)) anim = chest.openAnimName;
                 if (!string.IsNullOrEmpty(anim) && chest.spriteAnimator != null)
                     chest.spriteAnimator.Play(anim);
-                AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
+                if (environmentStates[id].chestRevival) chest.StartCoroutine(RunChestExchange(chest, true));
+                else AkSoundEngine.PostEvent("play_obj_chest_open_01", chest.gameObject);
                 if (chest.ChestIdentifier == Chest.SpecialChestIdentifier.RAT)
                     foreach (tk2dSpriteAnimator subAnimator in chest.SubAnimators)
                         subAnimator.Play();
@@ -2494,6 +2536,9 @@ namespace EtgMultiplayer
             state.kind = kind;
             state.position = component.transform.position;
             state.hitPoints = hitPoints;
+            Chest chest = component.GetComponent<Chest>();
+            state.coopChest = chest != null
+                && (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest) == "coop_chest_open";
             state.destroyed |= destroyed;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
@@ -2518,6 +2563,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
             packet[24] = status;
             packet[25] = state.kind;
+            packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0));
             Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
@@ -2573,7 +2619,7 @@ namespace EtgMultiplayer
             // the "status > EnvironmentTriggered" ceiling.  A column admits ONLY
             // its two authoritative statuses (cracked / broken); any other
             // status for that kind is rejected here and again at replay.
-            if (id <= 0 || revision == 0
+            if (id <= 0 || revision == 0 || packet[27] > 3
                 || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)
                     && !(kind == EnvironmentChest && status == EnvironmentChestCarried))
                 || kind < EnvironmentMinor || kind > EnvironmentColumn
@@ -2623,7 +2669,8 @@ namespace EtgMultiplayer
             LogBoth("Environment state id=" + id + " kind=" + kind + " status=" + status + " revision=" + revision + " pos=" + position);
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
                 position = position, hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
-                terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger };
+                terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
+                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0 };
             if (kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 state.chestCarrySlot = packet[EnvironmentFlipDirectionOffset];
@@ -2737,6 +2784,9 @@ namespace EtgMultiplayer
                 else if (kind == EnvironmentMajor)
                 {
                     MajorBreakable major = (MajorBreakable)target;
+                    Chest chest = major.GetComponent<Chest>();
+                    if (chest != null && ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
+                    replayingCoopChestBreak = chest != null && environmentStates[id].chestRevival;
                     major.Break(position - (Vector2)target.transform.position);
                     return major.IsDestroyed;
                 }
@@ -2745,7 +2795,7 @@ namespace EtgMultiplayer
                 return true;
             }
             catch (Exception e) { LogBoth("Environment replay failed: " + e.Message); return false; }
-            finally { replayingEnvironment = false; }
+            finally { replayingEnvironment = false; replayingCoopChestBreak = false; }
         }
 
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
@@ -3642,6 +3692,25 @@ namespace EtgMultiplayer
             environmentProbeDumped = false;
             environmentIndex.Clear();
             environmentTableIdByInstance.Clear();
+            if (chestRevival != null) RestoreCoopPlayer(chestRevivingPlayer.healthHaver.IsDead);
+            if (coopChestMode)
+            {
+                coopChestMode = false;
+                NativeCoopChestMode.SetValue(null, false);
+            }
+            foreach (KeyValuePair<Chest, CoopChestTransform> entry in coopChestTransforms)
+            {
+                CoopChestTransform transform = entry.Value;
+                if (transform.routine != null)
+                {
+                    if (transform.owner != null) transform.owner.StopCoroutine(transform.routine);
+                    ((IDisposable)transform.routine).Dispose();
+                }
+                if (entry.Key != null && transform.owner != null
+                    && (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(entry.Key) == "coop_chest_open")
+                    transform.owner.StartCoroutine((System.Collections.IEnumerator)NativeChestTransform.Invoke(entry.Key, new object[] { true }));
+            }
+            coopChestTransforms.Clear();
             // 冻结 id 属于"这一层那些对象"：换层后实例全换，冻结表必须跟着换（否则新对象会继承旧 id）。
             environmentFrozenIdByInstance.Clear();
             environmentMissLoggedIds.Clear();

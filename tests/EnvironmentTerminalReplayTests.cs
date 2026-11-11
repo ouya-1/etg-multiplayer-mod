@@ -35,7 +35,7 @@ class EnvironmentTerminalReplayTests
         public uint revision;
         public Vector2 position;
         public float hitPoints;
-        public bool destroyed, terminalTrigger;
+        public bool destroyed, terminalTrigger, coopChest, chestRevival;
         public byte chestCarrySlot;
         public uint chestCarryToken;
         public bool chestCarryApplied;

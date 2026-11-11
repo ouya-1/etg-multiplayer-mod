@@ -214,6 +214,13 @@ namespace EtgMultiplayer
         private bool localHeroEligible;
         private IEnumerator heroSacrificeRoutine;
         private PlayerController heroSacrificePlayer;
+        private bool coopChestMode;
+        private PlayerController chestRevivingPlayer;
+        private IEnumerator chestRevival;
+        private void ClearChestRevival() { }
+        private void SetCoopChestMode(bool enabled) { coopChestMode = enabled; }
+        private void UpdateCoopChestMode() { }
+        private IEnumerator RunChestRevival(PlayerController player, Vector2 position, bool delay) { yield break; }
 
         private IEnumerator RunHeroSacrifice(PlayerController player) { yield break; }
         private void ApplyHeroSacrificePause() { }
@@ -407,7 +414,7 @@ namespace EtgMultiplayer
 
             client = Endpoint(true, 1); client.Down(1);
             byte[] invalid = (byte[])packets[2].Clone();
-            invalid[16 + CoopLifeRecordSize + 51] = 3;
+            invalid[16 + CoopLifeRecordSize + 51] = 5;
             client.HandleCoopLife(invalid);
             Check(!client.hasCoopLifeRevision && client.started.Count == 0, "illegal full flag rejected at wire boundary");
             client.HandleCoopLife(packets[2]);

@@ -251,6 +251,13 @@ namespace EtgMultiplayer
         private Color coopSavedColor;
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
+        private bool coopChestMode;
+        private PlayerController chestRevivingPlayer;
+        private IEnumerator chestRevival;
+        private void ClearChestRevival() { }
+        private void SetCoopChestMode(bool enabled) { coopChestMode = enabled; }
+        private void UpdateCoopChestMode() { }
+        private IEnumerator RunChestRevival(PlayerController player, Vector2 position, bool delay) { yield break; }
         private int ordinaryRestores, fullRestores, traceStarts, gameOvers;
         private readonly GameManager game = new GameManager();
         private readonly List<byte[]> broadcasts = new List<byte[]>();
@@ -510,7 +517,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin receiver = Endpoint(3); receiver.HandleCoopLife(packet);
                 Check(receiver.GetCoopLife(2).revival == (CoopRevivalKind)kind, "typed actual life codec " + kind);
                 Check(receiver.game.IsPaused == (kind == 2), "shared current life pause " + kind);
-                int offset = 16 + 2 * CoopLifeRecordSize; packet[offset + 51] = 3;
+                int offset = 16 + 2 * CoopLifeRecordSize; packet[offset + 51] = 5;
                 Array.Copy(BitConverter.GetBytes(100u), 0, packet, 8, 4);
                 uint previous = receiver.receivedCoopLifeRevision; receiver.HandleCoopLife(packet);
                 Check(receiver.receivedCoopLifeRevision == previous, "unknown life kind rejected once " + kind);
