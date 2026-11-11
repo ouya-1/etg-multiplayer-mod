@@ -1,8 +1,15 @@
 # #588 宝箱复活：四人单箱单目标
 
-## 2026-11-11 当前组合（未验）
+## 2026-11-11 当前组合
 
-基线为已接受main `db138af4977556e8850708b22460fe3a9ff41b92`，正常`merge --no-ff --no-commit 1913f3b9142567834961c5c92962a6e4d0054947`；协议顺延252/0.252.0。逐段保留#579/#548的类型0/1/2、Vitals坠落位与8/16、Past gate，#745拒绝kind3/原flags/watermark、#474源箱退休与精确同箱、#534 Rainbow、#766红心/#769霸权币；本票接入Chest3/4、生命包header5模式/header12楼层与环境27双位，不扩大Pig/Cookie、Clone、GunSoul或#604。Hero/Cookie旧fixture仅做本票接口兼容，环境fixture保最新两参接口与源箱域。当前组合仅做Git冲突/差异检查，不执行编译/tests/native；旧下文结果保留而不代本组合通过，后续独立checker仍需全源编译和Chest/Hero/Cookie及环境回归。当前进度：已勾2/3（本轮+0）。未用WINDOW，未合PR/部署，当前组合未原生。
+基线为已接受main `db138af4977556e8850708b22460fe3a9ff41b92`（PR776），正常合入原PR593 `1913f3b9`；产品候选`0a6174da`，夹具单行修复候选`dcfac2a8`，协议252/0.252.0。逐段保留#579/#548类型0/1/2、Vitals坠落位与8/16、Past gate，#745拒绝kind3/flags/watermark、#474精确源箱退休、#534 Rainbow及#766/#769；本票接入Chest3/4、生命header5模式/header12楼层与环境27双位，不带#604、Clone/GunSoul。夹具用当前两参接口与真实源箱查找/退休成员，非本票回放边界明确假体/不支持，不制造通过。
+
+- 独立执行r1：完整444源/63PNG/18refs编译exit0、0错误73警告；Hero1428/0、Cookie80/0。Chest正控137/1、三负控137/3、115/14、137/7，均编译0/运行1；唯一共同失败为旧夹具`WireProtocol.Revision==197`，所以r1整体failed保留。独立Opus核真实产品252与原始日志后，只把版本期望改252，保断言、不回退协议。
+- 新冻结`dcfac2a8`独立r2：Chest正控137/0，三单源负控137/2、115/13、137/6，编译均0、正运行0/负运行1、正常SUMMARY且命中各目标FAIL；wrapper0只表示正确检出回归。Cecil只读原IL送真实transpiler9接点，ClearEnvironment两项仅源绑定，不执行其原体。major-alive额外AST12/0，无CLR/原生运行。
+- 两执行者和main实际Git diff确认r1至r2仅测试版本单行，src/tools/build输入为空；完整编译及Hero/Cookie采用r1来源，不称r2重跑、不将r1洗绿。`test_environment_terminal_replay.ps1`含已取消SHA/manifest入口，未运行，保BLOCKED；不以AST代其CLR结果。
+- 独立静态有限支持精确源箱/退休、目标升序等距、一调用一提交、个人原恢复外壳与字段共存。原核验简报误加“同房”，另一独立核对原票、全部评论与原版源码后反驳该缺陷：原设计仅同层按箱底最近，不新增room guard。原生数值/动画/完整副作用仍缺证，不把静态当实机通过。
+
+证据在本轮TEMP `etgm-triage-20261110/integrated-588-r1`、`integrated-588-r2`及`etgm588-integrated-{none,target-tie,byte51-drop,restore-true}-r2`；精确命令/超时/退出码见checks.json，旧记录不改。四r2结果清理报告`DELETED_SCRATCH_LIGHT_EVIDENCE_RETAINED`，执行者盘点仅compile/test/result轻量文件、无活消费者；main补读该盘点与结果，不冒独立重做ACL清理。当前产品DLL保留，旧拒绝及local不动。当前进度：已勾2/3（本轮+0），R1实机未验；未用WINDOW、未部署或发行。
 
 ## 基线与范围（以下为旧候选记录）
 
