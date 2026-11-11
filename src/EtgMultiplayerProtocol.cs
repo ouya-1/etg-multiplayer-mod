@@ -640,7 +640,9 @@ namespace EtgMultiplayer
         // 250: #745 0x5D确认kind3表示普通拒绝，0x5E[26]回带拒绝请求flags。
         // 251: #579 Vitals flags增加8/16，
         //   0x60记录+51增加原生英雄豁免类型2；保留坠落位与友情饼类型1。
-        public const byte Revision = 251;
+        // 252: #588 0x60记录+51增加宝箱复活类型3/4，header5携箱模式、header12携楼层；
+        //   0x7D[27] bit0/bit1分别携实际coop箱外形与原复活分支，保留249–251语义。
+        public const byte Revision = 252;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -12,7 +12,9 @@ namespace EtgMultiplayer
     {
         Ordinary,
         FriendshipCookie,
-        HeroSacrifice
+        HeroSacrifice,
+        Chest,
+        ChestImmediate
     }
 
     public partial class EtgMultiplayerPlugin
