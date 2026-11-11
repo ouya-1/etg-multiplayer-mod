@@ -2,11 +2,15 @@
 
 ## 当前整合候选（2026-11-12）
 
-基线 `838288ed`（已接受PR798，兼容257/wire255），正常merge保留PR531原祖先 `a33583fd`，当前为未提交、待检查候选。Spice沿原共享污染/个人属性与两条WorldLoot规则接入；保留最新基座/普通装备/Master Round、生成权威捕获/作用域及枪魂/前厅/UI/接纳/诊断代码。全源码静态检索未见0xEB另有声明或路由，因此保留原消息号；新语义使用唯一 `CompatibilityRevision=258` / `PluginVersion=0.258.0`，内包byte255不变，不回退181。
+基线 `838288ed`（已接受PR798，兼容257/wire255），正常merge保留PR531原祖先 `a33583fd`。冻结候选 `a1353e39` 已完成本轮检查，精确应用到整合树并比对src/tests/tools无差异，保共享污染/个人属性、两条WorldLoot规则及已接受基座/装备/Master Round、生成权威、枪魂/前厅/UI/接纳/诊断。使用 `CompatibilityRevision=258` / `PluginVersion=0.258.0`，内包byte255不变；0xEB保留且完整opcode检查成立，不回退181。
 
 定向入口显式接受Root/Out/ParserDirectory/HarmonyDirectory/GameAssembly；Out为新TEMP直接子目录。WorldLoot负控仅改独占AST投影，不写活跃候选；Spice完整源码与其余实际方法/shape/reset投影保留。当前ReleasePeerOrigin的Superhot字段仅补最小边界假体，不模拟另一机制；不删旧断言。失败输出真实SUMMARY及编译/运行退出码，负控仍返回FAILED/exit1；只有compile0且对应行为断言红才可作负控证据。生成源码/四CLR依赖/EXE按原所有权、reparse和活跃消费者检查自清，只保轻量日志/结果；不新增测试SHA身份门，产品生成快照内容SHA保留。
 
-当前进度：已勾 **2/3（本轮 +0）**。本编辑阶段未编译、未执行runner/opcode/负控或实机，也未独立核验；原239/0等证据只属于历史181候选，不代本轮258。主代理接续当前暂存候选的执行检查与独立静态核验；R1仍未验。未用WINDOW，N/T不适用；无本轮运行产物需要清理，旧BLOCKED_CLEANUP不重试。未提交、未推送、未调用API、未部署或发行；票面由主代理更新。
+当前进度：已勾 **2/3（本轮 +0）**。实际独立执行七项各一次：full451源码/63资源/18引用、compiler0/0错误/102警告；Spice compile0/test0、239/0；删中签早退与删池过滤各compile0/test1、40/1与44/1，具名FAIL正确，负控保持FAILED而非产品PASS；opcode194值可达、unreachable0、policy reasons0（unclassified1/92delta保留），删真实分发负控unreachable1/exit1/caught；版本10与角标42/0，wire255/compat258/0.258.0。完整编译sourceHead=a135、toolHead=838，不借旧181结果。
+
+共享/个人计数、生成冻结与两条重掷规则的限定源码已独立确认；七项JSON、三份CLR完整test.log与opcode/版本/角标日志另行独立核验。63资源具体PNG类型与真实清理库存只保执行方来源；断言数量不代语义或实机。测试移植已另作窄核：原Check及完整Run断言未变、完整Spice直接编译、负控只改内存投影、全表清理预检成立；补齐精确diff后的11call/6source结论不改写首次unverifiable。结果在 `TEMP/etgm-triage-20261110/spice529-r1`、`TEMP/etgm529-clr-integration-r1-{none,no-loot,no-pool}` 与 `TEMP/etgm-spice529-build-r1`；仅保轻量日志/JSON、活跃DLL，生成源码/四依赖/EXE自清，实际盘点来自checker。清理预检已补全表leaf归属/类型与自身PID排除，未做故障注入。
+
+wf-checker角色强制旧哈希回执导致仅预检、七项0执行BLOCKED保留；本轮实际由独立通用执行代理按固定脚本完成，无权限拒绝绕过或代理配置修改。R1概率、原生Harmony/生命周期、真实运输/持久化仍未验，不补勾；未用WINDOW，N/T不适用，未实机、部署或发行。旧失败与BLOCKED_CLEANUP不重试；按用户源码合入后关票口径交付，不把关闭当全量验收。
 
 ## 原候选与历史证据（以下保留原口径）
 
