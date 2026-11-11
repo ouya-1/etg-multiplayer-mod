@@ -147,6 +147,7 @@ namespace EtgMultiplayer
             if (entry.claimed || pickupOutcomes.ContainsKey(entry.netId)) return;
             if (entry.owner != Guid.Empty)
             {
+                CommitRainbowChoice(entry);
                 ShowPublishedPickup(entry);
                 pickupSharesCommitted++;
                 LogBoth("Pickup shared explicitly: netId=" + entry.netId + " id=" + entry.pickupObjectId);

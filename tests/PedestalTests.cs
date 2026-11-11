@@ -283,7 +283,10 @@ namespace EtgMultiplayer
         private static PickupState DecodePickupState(byte[] b,int offset,int length) { return new PickupState { pickupId=BitConverter.ToInt32(b,offset) }; }
         private static Guid ReadParticipantId(byte[] b,int offset) { byte[] id=new byte[16];Array.Copy(b,offset,id,0,16);return new Guid(id); }
         private PickupState RollPersonalRewardState(PickupState state,int slot,string token) { return state; }
-        private void RegisterOwnedHostPickup(int id,PickupObject original,Guid owner) { throw new Exception("unexpected ground registration"); }
+        private sealed class RainbowLootGroup { public readonly HashSet<Guid> selectedOwners = new HashSet<Guid>(); }
+        // This fixture covers pedestals, not Rainbow choice behavior.
+        private void CommitRainbowChoice(NetPickup entry) {}
+        private void RegisterOwnedHostPickup(int id,PickupObject original,Guid owner, RainbowLootGroup rainbowGroup = null) { throw new Exception("unexpected ground registration"); }
         /* METHODS */
 
         private static int checks;
