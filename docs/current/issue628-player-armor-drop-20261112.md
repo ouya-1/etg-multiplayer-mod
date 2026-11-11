@@ -10,4 +10,6 @@
 
 原206仅AST/Prepare15项，不是编译或25个Check站点执行。r1实际fb320838/tool2b576：完整455源/63资源/18引用、0诊断102警告编译0；模型正47/0及NoCapture46/2、NoRelay46/2、NoReplay46/4、WrongCostume47/1、RandomSpin47/1（各compile0、正model0/负model1）。opcode196可达/0不可达、195正式policy/reasons0，版本10及角标42/0。原断言及原始结果已限定独立核，outer1/600000和PS7.6.9仅执行者来源。
 
-六RunModel wrapper均cleanup BLOCKED/exit2：.Parent返回普通DirectoryInfo却无provider的PSIsContainer，误拒TEMP祖先；Candidate失败名另序列化为[null]而15条AST全true。整轮FAILED/modelAccepted=false，不将真实模型结果冒为整轮通过。r1六个未删cs/exe保持原样、不得换方式续删；后续只在新独占根核修后量具。物理归属/reparse/零消费者盘点仅执行者来源，完整编译私有输入已自清。候选用Git commit，未实机/WINDOW/部署/发行，旧失败与清理拒绝保持；合入按用户源码口径关对应功能票，不关父表。
+六RunModel wrapper均cleanup BLOCKED/exit2：.Parent返回普通DirectoryInfo却无provider的PSIsContainer，误拒TEMP祖先；Candidate失败名另序列化为[null]而15条AST全true。整轮FAILED/modelAccepted=false，不将真实模型结果冒为整轮通过。仅修量具两行后冻结fc40d1cc：r2正例compile0/model0、47/0、AST15/0、failures[]、cleanup Cleaned；主控$error碰只读自动变量使外层BLOCKED/五负控未启动，独立核后r3仅补五项。r3各compile0/model1/wrapper1、46/2、46/2、46/4、47/1、47/1及预期具名失败成立；临时cs/exe已自清，未重跑正例/full/opcode/版本/角标。候选产品与原夹具输入未变，首轮四成功检查限定复用，不冒重跑。
+
+r1六个被拒cs/exe保持原样、不得换方式续删；r2主控阻断与缺汇总保留。物理归属/reparse/零消费者与临时文件实际不存在仅执行者来源，完整编译私有输入已自清。编译无输出时compile.log可能不存在，compile0据真实命令/退出和模型输出，不补造日志。候选用Git commit，未实机/WINDOW/部署/发行，旧失败与清理拒绝保持；按用户源码口径合入关对应功能票，保1/4(+0)、S2含transpiler/原基线/父回归仍缺证，不关父表。
