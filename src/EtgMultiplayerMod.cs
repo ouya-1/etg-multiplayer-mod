@@ -76,7 +76,8 @@ namespace EtgMultiplayer
         // 0.241.0 = **未部署**：#448 普通同伴实际鲁特增益标使用0x9E/flag32。
         // 0.242.0 = **未部署**：#442 普通Bello开枪事实与商店反应使用0xDF。
         // 0.243.0 = **未部署**：#450 major伤害请求保留原生方向与三标志。
-        public const string PluginVersion = "0.243.0";
+        // 0.244.0 = **未部署**：#548 独立候选临时协议号，0x60保留字节承载友情饼满血复活类型。
+        public const string PluginVersion = "0.244.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
