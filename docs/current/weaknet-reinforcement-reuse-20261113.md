@@ -1,12 +1,12 @@
 # 援军表现集合复用
 
-2026-11-13，refs #884。**PARTIAL，当前进度：已勾 1/3（本轮 +0），accepted939 当前组合待检查**。保留原第一项实际方法局部回归验收；完整旧夹具独立覆盖及执行输入绑定仍缺证，不补第二、三项。关联 #513/#377；#513 原7/9及C4/C8缺证保持，不将性能子项当声画验收。
+2026-11-13，refs #884。**PARTIAL，当前进度：已勾 1/3（本轮 +0），accepted939 当前组合限定已检、待合**。保留原第一项实际方法局部回归验收；完整旧夹具独立覆盖及执行输入绑定仍缺证，不补第二、三项。关联 #513/#377；#513 原7/9及C4/C8缺证保持，不将性能子项当声画验收。
 
 ## 当前整合范围与基线
 
 当前独立 worktree 从 clean accepted main `939d8b96fc087a27706c2ec546fca368c10488ba` 正常 `merge --no-ff --no-commit` 原 PR886 head `2880551422742d332bdb5989810c66f904c3a952`，保留双方祖先；原正式 head 停写，主检出三 WIP 与历史 untracked 不动。产品和夹具自动合入，仅两份摘要文档冲突按当前内容与 #884 子范围语义融合。保当前 Goop853/环境875/S4/S5/魔眼及 wire255/compat266/0.266.0，不机械增 Version，不改 NEXT_GOAL。
 
-本轮只冻结七项交付输入，未运行编译、测试或实机；**不把原3628结果当939组合通过**。普通 same-thread/nonreentrant、方法正常完成只是现实现范围，不新增理论重入保护、guard、try/catch、ACK 或性能工程。第二、三项及 oldwire 全文独立覆盖/全部执行 input 绑定继续缺证、未勾。
+本轮七项冻结三入口实际完成：full464/63PNG/18refs/compiler0/0diag100汇总warning，localcurrentcompile/run0/0、旧wire294/LOCAL-BEHAVIOR/newdriver累计206 PASS，actualGit旧3628 compile0/run1指定缺字段/原294及行为先过，badge42/0+5/0.266.0/三exit0，各outer0。W摘要8194bytes编辑sizeFAILED保，C应用后两个后继摘要人工保875PR888/853PR889合关、压8191；受检W merge0913160f应用为C f3ad6d22，main实际src/tests/tools空diff。应用后full464/100warning0diag及badge42/5/266另两outer0，原文见[当前](evidence-reinforcement884-current-20261113/current-r1/result.json)。**不把原3628结果当939组合通过**。普通 same-thread/nonreentrant、方法正常完成只是现实现范围，不新增理论重入保护、guard、try/catch、ACK 或性能工程。第二、三项及 oldwire 全文独立覆盖/全部执行 input 绑定继续缺证、未勾。
 
 ## 原已执行基线（历史证据）
 
@@ -46,7 +46,7 @@
 
 仍 `unverifiable`：完整旧wire294逐项全文覆盖、实际运行输入与当时暂存候选的全部独立绑定、未读stderr/完整警告及清理后状态的独立盘点。编排方在同3628基线应用暂存patch后核实际交付内容与受检源码一致；这一来源不冒充独立核验。
 
-原发布时最新已核 `origin/main` 为 `131a6a58`（PR885），原执行仍3628基线；该限制保留。本轮仅向 accepted `939d8b96` 融合，**939及875/853当前组合尚未执行适用检查**，待主控固定实际候选后交独立执行与核验。PR合入后按现行口径行政关闭功能票，不补勾、不关父票。
+原发布时最新已核 `origin/main` 为 `131a6a58`（PR885），原执行仍3628基线；该限制保留。本轮仅向 accepted `939d8b96` 融合，该当前组合已执行适用检查，源/暂存原文独立限定核完、应用后原文亦限定核完；Git匹配/现场清理只main来源，静态不冒checker执行。PR合入后按现行口径行政关闭功能票，不补勾、不关父票。
 
 ## 证据与清理
 
