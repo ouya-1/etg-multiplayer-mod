@@ -170,6 +170,7 @@ namespace EtgMultiplayer
         private void HandleCursePotRequest(byte[] packet, Peer connection) { throw new NotSupportedException("CursePot route is not tested by this fixture"); }
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new InvalidOperationException("Wrong fireplace apply"); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new InvalidOperationException("Wrong kickable apply"); }
+        private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { throw new NotSupportedException("DemonFace water route is not tested by this fixture"); }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic apply"); }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new InvalidOperationException("Wrong generic fast path"); }
         private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic terminal"); }
@@ -201,7 +202,9 @@ namespace EtgMultiplayer
                     && read.VelocityY == 4 && read.Request == request, "wire-roundtrip-" + request);
                 foreach (int offset in new[] { 0, 4, 6, 7, 8, 12, 24, 25, 38, 39 })
                 {
-                    byte[] invalid = (byte[])packet.Clone(); invalid[offset] = offset == 8 || offset == 12 ? (byte)0 : (byte)255;
+                    byte[] invalid = (byte[])packet.Clone();
+                    invalid[offset] = offset == 8 || offset == 12 ? (byte)0
+                        : offset == 7 ? (byte)(ProtocolRevision - 1) : (byte)255;
                     Check(!TorchWire.Valid(invalid, ProtocolRevision), "wire-invalid-" + request + "-" + offset);
                 }
                 foreach (int offset in new[] { 16, 20, 30, 34 })
