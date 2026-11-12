@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Generic;
+
+// Native values and transport acceptance are boundary stubs. Tick/handlers/wire/table are product source.
+namespace UnityEngine { public static class Time { public static float unscaledTime; } }
+namespace EtgMultiplayer
+{
+    public class PlayerStats
+    {
+        public enum StatType { MovementSpeed = 0 }
+        public readonly float[] values = new float[31];
+        public int recalculations;
+        public float GetStatValue(StatType type) { return values[(int)type]; }
+        public void RecalculateStats() { recalculations++; }
+    }
+    public class PlayerController { public PlayerStats stats; }
+    public class GameManager
+    {
+        public static GameManager Instance;
+        public PlayerController PrimaryPlayer;
+    }
+    public partial class EtgMultiplayerPlugin
+    {
+        private bool sessionStarted = true, IsClient, hosting, ready = true, connected = true;
+        private int mySlot = 1;
+        private PeerHandle manualPeer = new PeerHandle { id = 1 };
+        private readonly PlayerStats nativeStats = new PlayerStats();
+        private readonly List<byte[]> attempts = new List<byte[]>();
+        private readonly List<byte[]> accepted = new List<byte[]>();
+        private readonly List<byte[]> snapshots = new List<byte[]>();
+        private SendResult sendResult = SendResult.Sent;
+        private bool LocalVitalsReady() { return ready; }
+        private string DescribeMeterAuthority() { return "stub"; }
+        private void LogBoth(string message) { }
+        private byte[] WrapWorldPacket(byte[] packet) { return connected ? packet : null; }
+        private long worldPacketsDroppedNoSession;
+        private SendResult TrySendTo(byte[] packet, PeerHandle target)
+        {
+            attempts.Add(packet);
+            if (sendResult == SendResult.Sent || sendResult == SendResult.BufferConsumed) accepted.Add(packet);
+            return sendResult;
+        }
+        private void SendWorldPacket(byte[] packet, PeerHandle target)
+        {
+            byte[] wrapped = WrapWorldPacket(packet);
+            if (wrapped != null) TrySendTo(wrapped, target);
+        }
+        private bool BroadcastWorldPacket(byte[] packet) { snapshots.Add(packet); return true; }
+        private static int checks, failures;
+        private static void Check(bool condition, string name)
+        {
+            checks++;
+            if (!condition) failures++;
+            Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
+        }
+        private static float[] Values(float value)
+        {
+            float[] values = new float[PlayerStatsWire.StatIndexCount];
+            for (int i = 0; i < values.Length; i++) values[i] = value + i;
+            return values;
+        }
+        private static EtgMultiplayerPlugin New(bool client, float value)
+        {
+            EtgMultiplayerPlugin product = new EtgMultiplayerPlugin { IsClient = client, hosting = !client };
+            for (int i = 0; i < PlayerStatsWire.StatIndexCount; i++)
+                product.nativeStats.values[PlayerStatsWire.StatIndexAt(i)] = value + i;
+            return product;
+        }
+        private void Tick(float dt)
+        {
+            GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController { stats = nativeStats } };
+            UnityEngine.Time.unscaledTime += dt;
+            TickPlayerStats(dt);
+        }
+        private static byte[] Snapshot(uint revision, int[] slots, float[][] rows)
+        {
+            return PlayerStatsWire.BuildSnapshot(Magic, revision, ProtocolRevision, slots, rows, slots.Length);
+        }
+        private static void SteadySnapshotLoss()
+        {
+            EtgMultiplayerPlugin host = New(false, 10);
+            for (int slot = 1; slot <= 3; slot++)
+                host.AcceptPlayerStats(slot, host.BuildPlayerStatsPacket(slot, Values(20 + slot)));
+            host.Tick(0);
+            Check(host.snapshots.Count == 1 && host.snapshots[0].Length == 408, "four-slot initial snapshot is 408 bytes");
+            uint revision = BitConverter.ToUInt32(host.snapshots[0], 8);
+            EtgMultiplayerPlugin[] clients = new EtgMultiplayerPlugin[3];
+            for (int i = 0; i < clients.Length; i++)
+            {
+                clients[i] = New(true, 20 + i + 1);
+                clients[i].mySlot = i + 1;
+                clients[i].Tick(0);
+            }
+            // Client 1 receives the initial snapshot; clients 2/3 lose it entirely.
+            clients[0].HandlePlayerStatsSnapshot(host.snapshots[0]);
+            host.Tick(0.1f);
+            Check(host.snapshots.Count == 1, "stable snapshot is not sent each frame");
+            host.Tick(0.11f);
+            Check(host.snapshots.Count == 2, "stable table retransmits after the existing 0.2s timer");
+            // No manufactured repair packet if the old product fails to broadcast.
+            if (host.snapshots.Count > 1)
+                for (int i = 0; i < clients.Length; i++) clients[i].HandlePlayerStatsSnapshot(host.snapshots[1]);
+            for (int i = 0; i < clients.Length; i++)
+            {
+                Check(clients[i].hasStatsSnapshot && clients[i].statsSnapshotRevision == revision,
+                    "lost final snapshot converges at unchanged revision client " + (i + 1));
+                for (int slot = 0; slot <= 3; slot++)
+                    Check(SameStatistics(clients[i].statsTable.ValuesFor(slot), host.statsTable.ValuesFor(slot)),
+                        "stable mirror contains exact slot " + slot + " client " + (i + 1));
+                Check(clients[i].nativeStats.recalculations == 0
+                    && clients[i].nativeStats.values[4] == 24 + i + 1, "snapshot never modifies native stats client " + (i + 1));
+            }
+            Check(clients[0].statsSnapshotsApplied == 1, "duplicate snapshot does not count as a new revision");
+            host.Tick(0.21f);
+            Check(host.snapshots.Count == 3 && BitConverter.ToUInt32(host.snapshots[host.snapshots.Count - 1], 8) == revision,
+                "periodic repair preserves the stable table revision");
+        }
+        private static void RejectedUplink()
+        {
+            foreach (SendResult result in new[] { SendResult.WouldBlock, SendResult.NotConnected,
+                SendResult.Failed, SendResult.Dropped, SendResult.InvalidPacket })
+            {
+                EtgMultiplayerPlugin client = New(true, 7);
+                client.sendResult = result;
+                client.Tick(0);
+                Check(client.attempts.Count == 1 && client.accepted.Count == 0 && client.statsReportsSent == 0
+                    && !client.statsBaselineSent && !client.statsTable.Has(1), "initial rejected uplink not committed " + result);
+                client.sendResult = SendResult.Sent;
+                client.Tick(0.1f);
+                Check(client.attempts.Count == 1, "rejected uplink retains 0.25s frequency " + result);
+                client.Tick(0.16f);
+                Check(client.attempts.Count == 2 && client.accepted.Count == 1 && client.statsReportsSent == 1
+                    && client.statsBaselineSent && client.statsTable.ValuesFor(1)[0] == 7,
+                    "baseline retries after rejection " + result);
+            }
+            foreach (SendResult result in new[] { SendResult.Sent, SendResult.BufferConsumed })
+            {
+                EtgMultiplayerPlugin client = New(true, 9);
+                client.sendResult = result;
+                client.Tick(0);
+                Check(client.statsBaselineSent && !client.statsDirty && client.statsReportsSent == 1,
+                    "accepted transport outcomes commit send state " + result);
+            }
+            EtgMultiplayerPlugin changed = New(true, 1);
+            changed.Tick(0);
+            changed.nativeStats.values[0] = 2;
+            changed.NoteLocalStatDirty(); changed.sendResult = SendResult.WouldBlock;
+            changed.Tick(0.26f);
+            Check(changed.statsDirty && changed.statsLastSent[0] == 1 && changed.statsTable.ValuesFor(1)[0] == 1,
+                "changed rejected uplink preserves old sent values and dirty");
+            changed.nativeStats.values[0] = 3; changed.sendResult = SendResult.Sent;
+            changed.Tick(0.26f);
+            Check(changed.statsLastSent[0] == 3 && changed.statsTable.ValuesFor(1)[0] == 3
+                && changed.accepted.Count == 2, "retry collects newest native values rather than stale rejected sample");
+        }
+        private static void SelfDriftRecovery()
+        {
+            EtgMultiplayerPlugin client = New(true, 5);
+            client.Tick(0);
+            byte[] stale = Snapshot(10, new[] { 1 }, new[] { Values(3) });
+            client.HandlePlayerStatsSnapshot(stale);
+            Check(client.statsDirty && !client.statsBaselineSent && client.nativeStats.values[0] == 5,
+                "self drift queues forced send without writing native values");
+            client.Tick(0.1f);
+            Check(client.attempts.Count == 1, "self drift does not bypass minimum send interval");
+            client.Tick(0.16f);
+            Check(client.accepted.Count == 2 && BitConverter.ToSingle(client.accepted[client.accepted.Count - 1], 9) == 5,
+                "unchanged local values really resend after self drift");
+            // Transport accepted that corrective report, but UDP can still lose it.
+            // A same-revision host snapshot must trigger another correction, not be ignored forever.
+            client.HandlePlayerStatsSnapshot(stale);
+            client.Tick(0.26f);
+            Check(client.accepted.Count == 3 && client.statsSnapshotsApplied == 1,
+                "lost corrective uplink recovers from repeated same-revision drift");
+            client.HandlePlayerStatsSnapshot(Snapshot(11, new[] { 1 }, new[] { Values(5) }));
+            client.Tick(0.26f);
+            int acceptedCount = client.accepted.Count;
+            client.HandlePlayerStatsSnapshot(Snapshot(11, new[] { 1 }, new[] { Values(5) }));
+            client.Tick(0.26f);
+            Check(client.accepted.Count == acceptedCount && !client.statsDirty && client.statsBaselineSent,
+                "matching self row does not cause periodic upstream echo");
+            client.HandlePlayerStatsSnapshot(stale);
+            Check(client.statsSnapshotRevision == 11 && !client.statsDirty,
+                "strictly older snapshot cannot queue a stale correction");
+        }
+        private static void GatesDedupReset()
+        {
+            EtgMultiplayerPlugin client = New(true, 6);
+            client.sessionStarted = false; client.Tick(1);
+            Check(client.attempts.Count == 0, "session gate blocks baseline");
+            client.sessionStarted = true; client.ready = false; client.Tick(1);
+            Check(client.attempts.Count == 0, "vitals readiness blocks baseline");
+            client.ready = true; client.connected = false; client.Tick(0);
+            Check(!client.statsBaselineSent && client.statsReportsSent == 0 && client.attempts.Count == 0,
+                "real send wrapper rejection leaves baseline pending");
+            client.connected = true; client.Tick(0.26f);
+            Check(client.statsBaselineSent && client.accepted.Count == 1, "reconnected wrapper allows pending baseline");
+            for (int i = 0; i < 10; i++) client.NoteLocalStatDirty();
+            client.Tick(0.26f);
+            Check(client.accepted.Count == 1 && !client.statsDirty && client.statsDedupSkipped == 1,
+                "ordinary same-value recalculations still deduplicate");
+            client.nativeStats.values[0] = 8; client.NoteLocalStatDirty(); client.Tick(0.1f);
+            Check(client.accepted.Count == 1, "changed report keeps bounded frequency");
+            client.Tick(0.16f);
+            Check(client.accepted.Count == 2 && client.statsLastSent[0] == 8, "changed value sends at next eligible tick");
+            client.HandlePlayerStatsSnapshot(Snapshot(200, new[] { 0 }, new[] { Values(10) }));
+            client.ResetPlayerStatsSession();
+            Check(!client.hasStatsSnapshot && !client.statsBaselineSent && client.statsTable.Count == 0
+                && client.statsSnapshotRows.Count == 0, "reset clears mirror and both baseline states");
+            client.Tick(0);
+            Check(client.accepted.Count == 3 && client.statsBaselineSent, "reset sends same native value as fresh baseline");
+            client.HandlePlayerStatsSnapshot(Snapshot(1, new[] { 0 }, new[] { Values(11) }));
+            Check(client.statsSnapshotRevision == 1 && client.statsTable.ValuesFor(0)[0] == 11,
+                "reset admits a lower new-session snapshot revision");
+            client.HandlePlayerStatsSnapshot(new byte[12]);
+            Check(client.statsSnapshotRejected == 1 && client.statsTable.ValuesFor(0)[0] == 11,
+                "malformed snapshot rejected without changing mirror");
+            Check(client.nativeStats.recalculations == 0 && client.nativeStats.values[0] == 8,
+                "all recovery paths only observe native stats");
+            EtgMultiplayerPlugin host = New(false, 1);
+            host.AcceptPlayerStats(2, host.BuildPlayerStatsPacket(1, Values(4)));
+            Check(host.statsSlotMismatch == 1 && host.statsTable.Has(2) && !host.statsTable.Has(1),
+                "host still uses connection slot rather than declared slot");
+            host.Tick(0);
+            host.AcceptPlayerStats(2, host.BuildPlayerStatsPacket(2, Values(4)));
+            Check(host.statsAccepted == 1, "identical host report preserves value deduplication");
+        }
+        public static int Main()
+        {
+            SteadySnapshotLoss(); RejectedUplink(); SelfDriftRecovery(); GatesDedupReset();
+            Console.WriteLine("STATS_CONVERGENCE checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}
