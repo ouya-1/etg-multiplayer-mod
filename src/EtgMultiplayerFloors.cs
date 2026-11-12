@@ -300,6 +300,8 @@ namespace EtgMultiplayer
                     .GetMethod("ArkInteractPrefix", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)));
             else
                 LogBoth("P5-18 Ark interact hook missing: ArkController.Interact not found");
+            harmony.Patch(typeof(ArkController).GetMethod("OnEnteredRange"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ArkEnteredRangePostfix")));
             InstallHostCheckpointHooks(harmony);
             InstallRecoveryChallengeHooks(harmony);
             LogBoth("Explicit native floor destination hooks applied.");
@@ -328,6 +330,18 @@ namespace EtgMultiplayer
                 plugin.LogBoth("PAST-DOOR refused: the Ark decides the whole party's destination; only the host "
                     + "may start a Past (slot=" + plugin.mySlot + " refusals=" + plugin.pastDoorRefusals + ")");
             return false;
+        }
+
+        public static void ArkEnteredRangePostfix(ArkController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            if (GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+                TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
+                    __instance.transform, 5f, "联机在此由主机结算团队胜利，不进入角色过去，也不计个人过去完成。");
+            else if (plugin.IsClient)
+                TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
+                    __instance.transform, 5f, "该入口只能由主机发起，客机不能自行进入。");
         }
 
         // 无参数判据（boss-rush 的 `DelayedLoadBossrushFloor` 挂载与离线夹具都按这个名字调用）。
