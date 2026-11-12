@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -100,6 +101,10 @@ namespace EtgMultiplayer
         private const float ShrineStateRepeatSeconds = 3f;
 
         private readonly ShrineUseLedger shrineLedger = new ShrineUseLedger();
+        private readonly Dictionary<BeholsterShrineController, byte> beholsterCompletionMasks =
+            new Dictionary<BeholsterShrineController, byte>();
+        private float beholsterRecipeSendAt;
+        private bool beholsterVisualsDirty;
         private readonly Dictionary<int, Component> shrineIndex = new Dictionary<int, Component>();
         private readonly Dictionary<uint, PendingShrineInteraction> pendingShrineUses =
             new Dictionary<uint, PendingShrineInteraction>();
@@ -139,6 +144,7 @@ namespace EtgMultiplayer
             public Gun paymentGun;
             public bool requiresPaymentGun;
             public byte donationSlot;
+            public byte donationMask;
             public ShrineKind kind;
             public ShrineOutcome outcome;
             public IntVector2 outcomeCell;
@@ -231,6 +237,15 @@ namespace EtgMultiplayer
             PatchShrineEffect(harmony, hooks, typeof(AdvancedShrineController), "ShrineAdvancedEffectPrefix", "ShrineEffectPostfix");
             PatchShrineEffect(harmony, hooks, typeof(BeholsterShrineController), "ShrineBeholsterEffectPrefix", "ShrineEffectPostfix");
             PatchShrineEffect(harmony, hooks, typeof(ChallengeShrineController), "ShrineChallengeEffectPrefix", "ShrineEffectPostfix");
+            foreach (string method in new string[] { "NeedsGun", "DoShrineEffect", "UpdateSpriteVisibility" })
+                harmony.Patch(AccessTools.Method(typeof(BeholsterShrineController), method),
+                    transpiler: new HarmonyMethod(hooks.GetMethod("BeholsterFlagTranspiler")));
+            harmony.Patch(AccessTools.Method(typeof(BeholsterShrineController), "CheckCanBeUsed"),
+                prefix: new HarmonyMethod(hooks.GetMethod("BeholsterRecipeReadyPrefix")));
+            MethodInfo completion = AccessTools.Method(typeof(BeholsterShrineController), "HandleShrineCompletionVisuals");
+            harmony.Patch(completion, postfix: new HarmonyMethod(hooks.GetMethod("BeholsterCompletionPostfix")));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(completion),
+                transpiler: new HarmonyMethod(hooks.GetMethod("BeholsterFlagTranspiler")));
             // Blank 神龛的触发点（`PlayerController.cs:5422-5426`：本机玩家在自己房间里用空响弹时调用）。
             MethodInfo onBlank = AccessTools.Method(typeof(AdvancedShrineController), "OnBlank", Type.EmptyTypes);
             if (onBlank != null)
@@ -816,6 +831,14 @@ namespace EtgMultiplayer
             ShrineLease lease;
             ShrineStateFields fields;
             if (!TryShrineHostLease(out lease) || !ShrineRules.ReadState(data, ProtocolRevision, out fields)) return;
+            if (fields.donationRevision > shrineLedger.beholsterDonationRevision)
+            {
+                shrineLedger.beholsterDonationMask = fields.donationMask;
+                shrineLedger.beholsterDonationRevision = fields.donationRevision;
+                shrineLedger.beholsterCompletedRevision = fields.donationCompletedRevision;
+                beholsterVisualsDirty = true;
+            }
+            if (fields.verdict == ShrineVerdict.Recipe) return;
             bool repeat = fields.txn == ShrineRepeatTxn;
             if (!repeat && !ShrineResultOwnerCurrent(fields.requesterSlot, fields.requesterBinding)) return;
             if (!repeat && fields.requesterSlot != mySlot)
@@ -836,6 +859,7 @@ namespace EtgMultiplayer
                 if (pending == null || pending.cancelled || pending.failed || pending.committed) return;
                 pending.granted = true;
                 pending.grantedAt = Time.unscaledTime;
+                pending.donationMask = fields.donationMask;
                 return;
             }
             if (fields.verdict == ShrineVerdict.Rejected || fields.verdict == ShrineVerdict.Failed)
@@ -881,6 +905,8 @@ namespace EtgMultiplayer
                 int count = repeat ? repeatedShrineStates.Count : acceptedShrineStates.Count;
                 if (count >= ShrineUseLedger.MaxVerdicts) { shrineReplaysDropped++; return; }
                 accepted = NewShrineAcceptedState(key, fields.flags, lease, fields.verdict);
+                accepted.donationEvent = fields.verdict == ShrineVerdict.Granted;
+                accepted.donationRevision = fields.donationRevision;
                 if (repeat) repeatedShrineStates.Add(key.shrineId, accepted);
                 else acceptedShrineStates.Add(key, accepted);
             }
@@ -990,13 +1016,17 @@ namespace EtgMultiplayer
 
         // 各端"按原生入口重放用掉"：只动本端那一份实例的**门禁与表现**（原生字段 + 小地图图标），
         // 不再跑收益（收益只在交互者那一端跑过一次）。
-        private bool ApplyShrineConsumedLocally(int shrineId, byte stateFlags, Component exactShrine = null, ShrineLease lease = null)
+        private bool ApplyShrineConsumedLocally(int shrineId, byte stateFlags, Component exactShrine = null,
+            ShrineLease lease = null, bool mirrorDonation = true)
         {
             if (lease == null) lease = CaptureShrineLease(null);
             if (!ShrineLeaseCurrent(lease)) return false;
             Component shrine = ReferenceEquals(exactShrine, null) ? FindShrine(shrineId) : exactShrine;
             if (shrine == null || ShrineIdOf(shrine) != shrineId) return false;
-            if (!ApplyShrineDonation(stateFlags) || !ShrineLeaseCurrent(lease)) return false;
+            if ((mirrorDonation && !ApplyShrineDonation(stateFlags)) || !ShrineLeaseCurrent(lease)) return false;
+            BeholsterShrineController beholster = shrine as BeholsterShrineController;
+            if (beholster != null && mirrorDonation && (stateFlags & ShrineRules.StateFlagSpent) == 0)
+                InvokeNoArg(beholster, typeof(BeholsterShrineController), "UpdateSpriteVisibility");
             if ((stateFlags & ShrineRules.StateFlagSpent) == 0) return true;
             try
             {
@@ -1026,8 +1056,16 @@ namespace EtgMultiplayer
                     InvokeNoArg(challenge, typeof(ChallengeShrineController), "GetRidOfMinimapIcon");
                     return ShrineLeaseCurrent(lease);
                 }
-                BeholsterShrineController beholster = shrine as BeholsterShrineController;
-                if (beholster != null) SetShrineUseCount(beholster, 100);
+                if (beholster != null)
+                {
+                    SetShrineUseCount(beholster, 100);
+                    if (mirrorDonation)
+                    {
+                        IEnumerator routine = (IEnumerator)AccessTools.Method(typeof(BeholsterShrineController),
+                            "HandleShrineCompletionVisuals").Invoke(beholster, null);
+                        beholster.StartCoroutine(routine);
+                    }
+                }
                 return ShrineLeaseCurrent(lease);
             }
             catch (Exception e) { LogBoth("Shrine consume replay failed: " + e.Message); return false; }
@@ -1066,6 +1104,90 @@ namespace EtgMultiplayer
                 case 4: return GungeonFlags.SHRINE_BEHOLSTER_GUN_04;
                 case 5: return GungeonFlags.SHRINE_BEHOLSTER_GUN_05;
                 default: return GungeonFlags.SHRINE_BEHOLSTER_GUN_06;
+            }
+        }
+
+        private void InitializeBeholsterRecipe()
+        {
+            ApplyRestoredShrineMeta();
+            if (IsClient || shrineLedger.beholsterDonationRevision != 0 || !GameStatsManager.HasInstance) return;
+            for (byte slot = 1; slot <= ShrineRules.DonationSlotCount; slot++)
+                if (GameStatsManager.Instance.m_flags.Contains(BeholsterFlagForSlot(slot)))
+                    shrineLedger.beholsterDonationMask |= (byte)(1 << (slot - 1));
+            shrineLedger.beholsterDonationRevision = 1;
+            beholsterVisualsDirty = true;
+        }
+
+        public static bool BeholsterRecipeReadyPrefix(ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.ShrineAuthorityOn()) return true;
+            plugin.InitializeBeholsterRecipe();
+            if (plugin.shrineLedger.beholsterDonationRevision != 0) return true;
+            __result = false;
+            return false;
+        }
+
+        public static bool BeholsterReadFlag(GameStatsManager stats, GungeonFlags flag, BeholsterShrineController shrine)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.ShrineAuthorityOn()) return stats.GetFlag(flag);
+            plugin.InitializeBeholsterRecipe();
+            byte mask;
+            if (!plugin.beholsterCompletionMasks.TryGetValue(shrine, out mask))
+            {
+                ShrineNativeInvocation invocation = plugin.shrineNativeInvocation;
+                mask = invocation != null && ReferenceEquals(invocation.shrine, shrine)
+                    ? invocation.donationMask : plugin.shrineLedger.beholsterDonationMask;
+            }
+            return (mask & (1 << ((int)flag - (int)GungeonFlags.SHRINE_BEHOLSTER_GUN_01))) != 0;
+        }
+
+        public static void BeholsterCompletionPostfix(BeholsterShrineController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.ShrineAuthorityOn())
+            {
+                plugin.beholsterCompletionMasks[__instance] = ShrineMeta.DonationMaskAll;
+                InvokeNoArg(__instance, typeof(BeholsterShrineController), "UpdateSpriteVisibility");
+            }
+        }
+
+        public static void BeholsterClearFlag(GameStatsManager stats, GungeonFlags flag, bool value,
+            BeholsterShrineController shrine)
+        {
+            stats.SetFlag(flag, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            byte mask;
+            if (plugin != null && plugin.beholsterCompletionMasks.TryGetValue(shrine, out mask))
+                plugin.beholsterCompletionMasks[shrine] = (byte)(mask & ~(1 <<
+                    ((int)flag - (int)GungeonFlags.SHRINE_BEHOLSTER_GUN_01)));
+        }
+
+        public static IEnumerable<CodeInstruction> BeholsterFlagTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod)
+        {
+            bool completion = __originalMethod.DeclaringType != typeof(BeholsterShrineController);
+            MethodInfo native = AccessTools.Method(typeof(GameStatsManager), completion ? "SetFlag" : "GetFlag");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin),
+                completion ? "BeholsterClearFlag" : "BeholsterReadFlag");
+            FieldInfo owner = completion ? Array.Find(__originalMethod.DeclaringType.GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
+                delegate(FieldInfo field) { return field.FieldType == typeof(BeholsterShrineController); }) : null;
+            foreach (CodeInstruction instruction in original)
+            {
+                CodeInstruction copy = new CodeInstruction(instruction);
+                if (Equals(copy.operand, native) && (copy.opcode == OpCodes.Call || copy.opcode == OpCodes.Callvirt))
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(copy.labels);
+                    copy.labels.Clear();
+                    yield return load;
+                    if (completion) yield return new CodeInstruction(OpCodes.Ldfld, owner);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                }
+                yield return copy;
             }
         }
 
@@ -1142,7 +1264,7 @@ namespace EtgMultiplayer
                 shrineDeliveryBudget = ShrineDeliverySendsPerTick;
                 TrackShrineFloor();
                 if (!ShrineAuthorityOn()) return;
-                ApplyRestoredShrineMeta();
+                InitializeBeholsterRecipe();
                 RestoreShrineSettlements();
                 if (!IsClient && hosting) TickHostShrineUses();
                 float now = Time.unscaledTime;
@@ -1190,8 +1312,23 @@ namespace EtgMultiplayer
                     catch (Exception error) { LogBoth("Shrine send deferred: " + error.Message); }
                 }
                 DrainShrineReplays();
+                if (beholsterVisualsDirty)
+                {
+                    beholsterVisualsDirty = false;
+                    foreach (BeholsterShrineController shrine in UnityEngine.Object.FindObjectsOfType<BeholsterShrineController>())
+                        InvokeNoArg(shrine, typeof(BeholsterShrineController), "UpdateSpriteVisibility");
+                }
                 if (!IsClient && hosting)
                 {
+                    if (shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
+                    {
+                        beholsterRecipeSendAt = now + ShrineStateRepeatSeconds;
+                        byte[] recipe = ShrineRules.BuildState(ProtocolRevision, 0, 0, ShrineVerdict.Recipe, 0, 0, 0,
+                            LocalOriginBinding(), shrineLedger.beholsterDonationMask, shrineLedger.beholsterDonationRevision,
+                            shrineLedger.beholsterCompletedRevision);
+                        RetainShrineDelivery(new ShrineTransactionKey(0, 0, LocalOriginBinding(), 0),
+                            CaptureShrineLease(null), recipe, null, new PeerHandle(), true);
+                    }
                     RepeatSpentShrineStates();
                     FlushShrineDeliveries();
                 }
@@ -1285,7 +1422,7 @@ namespace EtgMultiplayer
             IntVector2 cell;
             bool costRejected;
             bool success = InvokeReservedShrineNative(shrine, pending.player, pending.lease, false,
-                rule.worldObjectBenefit, out outcome, out cell, out costRejected);
+                rule.worldObjectBenefit, out outcome, out cell, out costRejected, pending.donationMask);
             if (!PendingShrineCurrent(pending)) return false;
             if (!success)
             {
@@ -1345,7 +1482,9 @@ namespace EtgMultiplayer
                 if (!shrineLedger.TrySpent(id, out owner, out flags)) continue;
                 spentShrineRepeatAt[id] = now + ShrineStateRepeatSeconds;
                 byte[] packet = ShrineRules.BuildState(ProtocolRevision, 0, id, ShrineVerdict.Spent, ShrineRepeatTxn,
-                    (byte)owner.slot, flags, owner.binding);
+                    (byte)owner.slot, flags, owner.binding,
+                    shrineLedger.beholsterDonationMask, shrineLedger.beholsterDonationRevision,
+                    shrineLedger.beholsterCompletedRevision);
                 ShrineTransactionKey key = new ShrineTransactionKey(id, owner.slot, owner.binding, ShrineRepeatTxn);
                 RetainShrineDelivery(key, lease, packet, null, new PeerHandle(), true);
             }
@@ -1396,6 +1535,7 @@ namespace EtgMultiplayer
 
         private ShrineMeta ShrineMetaForCheckpoint()
         {
+            InitializeBeholsterRecipe();
             return shrineLedger.CaptureMeta();
         }
 

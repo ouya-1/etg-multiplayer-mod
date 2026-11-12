@@ -97,7 +97,8 @@ internal static class ShrineNativeContractTests
 
     private static int Main(string[] args)
     {
-        if (args.Length != 3) throw new ArgumentException("game-assembly product-assembly il-evidence");
+        if (args.Length != 4) throw new ArgumentException("game-assembly product-assembly il-evidence expected-revision");
+        byte expectedRevision = byte.Parse(args[3]);
         using (AssemblyDefinition game = AssemblyDefinition.ReadAssembly(args[0]))
         using (AssemblyDefinition product = AssemblyDefinition.ReadAssembly(args[1]))
         {
@@ -163,6 +164,126 @@ internal static class ShrineNativeContractTests
                 Method(beholster, "ResetForReuse", "System.Void");
                 Method(beholster, "CheckCanBeUsed", "System.Boolean", "PlayerController");
             });
+            Check("beholster-native-shared-read-sites", delegate
+            {
+                TypeDefinition beholster = Type(game, "BeholsterShrineController");
+                int[] flags = Type(game, "GungeonFlags").Fields
+                    .Where(field => field.Name.StartsWith("SHRINE_BEHOLSTER_GUN_"))
+                    .OrderBy(field => field.Name).Select(field => Convert.ToInt32(field.Constant)).ToArray();
+                Require(flags.Length == 6 && flags.SequenceEqual(Enumerable.Range(flags[0], 6)),
+                    "Six contiguous native flag values are required by the mask mapping.");
+                FieldDefinition saved = Type(game, "GameStatsManager").Fields.Single(field => field.Name == "m_flags");
+                Require(saved.IsPublic && !saved.IsStatic
+                    && saved.FieldType.FullName == "System.Collections.Generic.HashSet`1<GungeonFlags>",
+                    "Host initialization reads the real personal flag collection.");
+                foreach (string name in new[] { "NeedsGun", "DoShrineEffect", "UpdateSpriteVisibility" })
+                {
+                    MethodDefinition method = beholster.Methods.Single(candidate => candidate.Name == name);
+                    Record(method);
+                    Instruction[] reads = method.Body.Instructions.Where(instruction =>
+                        instruction.Operand is MethodReference
+                        && ((MethodReference)instruction.Operand).DeclaringType.Name == "GameStatsManager"
+                        && ((MethodReference)instruction.Operand).Name == "GetFlag").ToArray();
+                    Require(reads.Length == 6 && reads.All(instruction => instruction.Previous.OpCode.Code == Code.Ldc_I4)
+                        && reads.Select(instruction => (int)instruction.Previous.Operand).SequenceEqual(flags),
+                        name + " must read exactly the six recipe flags, not unrelated progress.");
+                }
+            });
+            Check("beholster-native-donation-reward-order", delegate
+            {
+                TypeDefinition beholster = Type(game, "BeholsterShrineController");
+                MethodDefinition donation = Method(beholster, "SetFlagForID", "System.Void", "System.Int32");
+                Instruction[] writes = donation.Body.Instructions.Where(instruction =>
+                    instruction.Operand is MethodReference
+                    && ((MethodReference)instruction.Operand).Name == "SetFlag").ToArray();
+                Require(writes.Length == 6 && writes.All(instruction => instruction.Previous.OpCode.Code == Code.Ldc_I4_1)
+                    && CallIndex(donation, beholster.Name, "UpdateSpriteVisibility")
+                        > donation.Body.Instructions.IndexOf(writes.Last()),
+                    "Native donation sets its flag and immediately refreshes visibility.");
+                MethodDefinition effect = Method(beholster, "DoShrineEffect", "System.Void", "PlayerController");
+                Instruction[] rewards = effect.Body.Instructions.Where(instruction =>
+                    instruction.Operand is MethodReference
+                    && ((MethodReference)instruction.Operand).DeclaringType.Name == "LootEngine"
+                    && ((MethodReference)instruction.Operand).Name == "TryGiveGunToPlayer").ToArray();
+                Require(rewards.Length == 6 && rewards.All(instruction =>
+                    instruction.Previous.Previous.OpCode.Code == Code.Ldarg_1),
+                    "All six native gun awards use the interacting player.");
+                Require(CallIndex(effect, beholster.Name, "SetFlagForID") < CallIndex(effect, "GameStatsManager", "GetFlag")
+                    && CallIndex(effect, beholster.Name, "HandleShrineCompletionVisuals")
+                        > effect.Body.Instructions.IndexOf(rewards.Last())
+                    && CallIndex(effect, "MonoBehaviour", "StartCoroutine")
+                        < WriteIndex(effect, beholster.Name, "m_useCount"),
+                    "Donation precedes recipe count; native awards precede completion and spent bookkeeping.");
+                Instruction threshold = effect.Body.Instructions.First(instruction => instruction.OpCode.Code == Code.Ldc_I4_6);
+                Instruction alternative = threshold.Next.Operand as Instruction;
+                int destroy = CallIndex(effect, "GunInventory", "DestroyCurrentGun");
+                Require((threshold.Next.OpCode.Code == Code.Bne_Un || threshold.Next.OpCode.Code == Code.Bne_Un_S)
+                    && alternative != null && effect.Body.Instructions.IndexOf(alternative) < destroy
+                    && effect.Body.Instructions.IndexOf(alternative) > WriteIndex(effect, beholster.Name, "m_useCount"),
+                    "Exactly six enters completion; the alternate branch destroys the current gun.");
+            });
+            Check("beholster-native-completion-iterator", delegate
+            {
+                TypeDefinition beholster = Type(game, "BeholsterShrineController");
+                MethodDefinition factory = Method(beholster, "HandleShrineCompletionVisuals", "System.Collections.IEnumerator");
+                MethodReference constructor = factory.Body.Instructions
+                    .Where(instruction => instruction.OpCode.Code == Code.Newobj)
+                    .Select(instruction => (MethodReference)instruction.Operand).Single();
+                TypeDefinition iterator = beholster.NestedTypes.Single(candidate => candidate.FullName == constructor.DeclaringType.FullName);
+                FieldDefinition owner = iterator.Fields.Single(field => !field.IsStatic && field.FieldType.FullName == beholster.FullName);
+                Require(WriteIndex(factory, iterator.Name, owner.Name) >= 0, "Iterator factory binds the shrine owner.");
+                MethodDefinition move = Method(iterator, "MoveNext", "System.Boolean");
+                Instruction[] waits = move.Body.Instructions.Where(instruction => instruction.OpCode.Code == Code.Newobj
+                    && ((MethodReference)instruction.Operand).DeclaringType.FullName == "UnityEngine.WaitForSeconds").ToArray();
+                Require(waits.Length == 6 && waits.All(instruction => instruction.Previous.OpCode.Code == Code.Ldc_R4)
+                    && waits.Select(instruction => (float)instruction.Previous.Operand)
+                        .SequenceEqual(new[] { 0.5f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f }),
+                    "Completion retains the first 0.5s and five subsequent 0.2s waits.");
+                Instruction[] clears = move.Body.Instructions.Where(instruction => instruction.Operand is MethodReference
+                    && ((MethodReference)instruction.Operand).DeclaringType.Name == "GameStatsManager"
+                    && ((MethodReference)instruction.Operand).Name == "SetFlag").ToArray();
+                Require(clears.Length == 6 && clears.All(instruction => instruction.Previous.OpCode.Code == Code.Ldc_I4_0),
+                    "Completion clears, rather than grants, six flags.");
+                int firstFlag = Convert.ToInt32(Type(game, "GungeonFlags").Fields
+                    .Single(field => field.Name == "SHRINE_BEHOLSTER_GUN_01").Constant);
+                Require(clears.Select(instruction => (int)instruction.Previous.Previous.Operand)
+                    .SequenceEqual(Enumerable.Range(firstFlag, 6)), "Completion clears the six recipe bits in native order.");
+                int sound = CallIndex(move, "AkSoundEngine", "PostEvent");
+                Require(sound >= 0 && sound < move.Body.Instructions.IndexOf(waits[0]), "Native accept sound starts before waiting.");
+                for (int slot = 0; slot < 6; slot++)
+                {
+                    int clear = move.Body.Instructions.IndexOf(clears[slot]);
+                    int next = slot < 5 ? move.Body.Instructions.IndexOf(waits[slot + 1]) : move.Body.Instructions.Count;
+                    Require(move.Body.Instructions.IndexOf(waits[slot]) < clear
+                        && move.Body.Instructions.Skip(clear + 1).Take(next - clear - 1).Any(instruction =>
+                            instruction.Operand is MethodReference
+                            && ((MethodReference)instruction.Operand).Name == "UpdateSpriteVisibility"),
+                        "Each native clear follows its wait and refreshes before the next wait.");
+                }
+            });
+            Check("beholster-product-hook-signatures", delegate
+            {
+                Hook(Method(plugin, "BeholsterRecipeReadyPrefix", "System.Boolean", "System.Boolean&"), "__result");
+                Hook(Method(plugin, "BeholsterReadFlag", "System.Boolean", "GameStatsManager", "GungeonFlags",
+                    "BeholsterShrineController"), "stats", "flag", "shrine");
+                Hook(Method(plugin, "BeholsterClearFlag", "System.Void", "GameStatsManager", "GungeonFlags",
+                    "System.Boolean", "BeholsterShrineController"), "stats", "flag", "value", "shrine");
+                Hook(Method(plugin, "BeholsterCompletionPostfix", "System.Void", "BeholsterShrineController"), "__instance");
+                Hook(Method(plugin, "BeholsterFlagTranspiler", "System.Collections.Generic.IEnumerable`1<HarmonyLib.CodeInstruction>",
+                    "System.Collections.Generic.IEnumerable`1<HarmonyLib.CodeInstruction>", "System.Reflection.MethodBase"),
+                    "original", "__originalMethod");
+            });
+            Check("beholster-product-installation", delegate
+            {
+                MethodDefinition install = plugin.Methods.Single(method => method.Name == "InstallShrineHooks");
+                string[] names = install.Body.Instructions.Where(instruction => instruction.OpCode.Code == Code.Ldstr)
+                    .Select(instruction => (string)instruction.Operand).ToArray();
+                Require(new[] { "NeedsGun", "DoShrineEffect", "UpdateSpriteVisibility", "CheckCanBeUsed",
+                    "HandleShrineCompletionVisuals", "BeholsterFlagTranspiler", "BeholsterRecipeReadyPrefix",
+                    "BeholsterCompletionPostfix" }.All(name => names.Contains(name))
+                    && CallIndex(install, "AccessTools", "EnumeratorMoveNext") >= 0,
+                    "Product installation includes exact Beholster methods and native completion MoveNext.");
+            });
             Check("simple-native-gun-rejection", delegate
             {
                 MethodDefinition effect = Method(Type(game, "ShrineController"), "DoShrineEffect",
@@ -213,10 +334,12 @@ internal static class ShrineNativeContractTests
                     Hook(Method(plugin, chestHook, "System.Boolean", "IntVector2"), "position");
                 });
             }
-            Check("product-protocol-130", delegate
+            Check("product-protocol-revision", delegate
             {
                 FieldDefinition revision = Type(product, "WireProtocol").Fields.Single(f => f.Name == "Revision");
-                Require(revision.HasConstant && Convert.ToInt32(revision.Constant) == 130, "Explicit candidate wire revision.");
+                Require(revision.HasConstant && Convert.ToByte(revision.Constant) == expectedRevision, "Explicit candidate wire revision.");
+                FieldDefinition size = Type(product, "ShrineRules").Fields.Single(field => field.Name == "StateSize");
+                Require(size.HasConstant && Convert.ToInt32(size.Constant) == 31, "State includes shared recipe and completion revisions.");
             });
             Check("product-full-dispatch", delegate
             {

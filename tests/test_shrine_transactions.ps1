@@ -38,8 +38,8 @@ $result = [ordered]@{
     expectedFailure=[bool]$ExpectFailure; compilerInvoked=$false; compileExit=$null; clrProductExecuted=$false; testExit=$null
     nativeUnityExecution=$false; harmonyExecution=$false; projection='complete four shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery is a fixture boundary'
     boundary='fixture Unity objects/component discovery, native costs/effects/conversations, clock, identity registry and transport; actual body cache executes but does not establish a native late-component lifecycle; no Unity/Wwise/native or dual-end acceptance'
-    codecRevision=255; compatibilityRevision=261; pluginVersion='0.261.0'
-    caseCoverage='172 existing cases plus six ported #706 cases; #700, #693 and Glass retained; repeated settlement uses Pair product fake path'
+    codecRevision=255; compatibilityRevision=266; pluginVersion='0.266.0'
+    caseCoverage='178 existing cases plus twelve ported #464 cases; #706, #700, #693 and Glass retained; repeated settlement uses Pair product fake path'
     feedbackBoundary='Peace/YV and standard same-ghost late sprite remain pending in actual null body cache; normal cache removal/replacement permits completion; not native late-component evidence'
     invocation=[ordered]@{command=$MyInvocation.Line; cwd=$PWD.Path; windir=$env:WINDIR}
     inputs=$inputs; cleanup='not started'; retained=@('compile.log', 'test.log', 'result.json')
