@@ -17,7 +17,19 @@ namespace UnityEngine
         public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
         public Vector2 XY() { return this; }
     }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
+    }
+    public class Transform { public Vector3 position; }
     public static class Time { public static float unscaledTime; }
+}
+public static class TextBoxManager
+{
+    public static void ShowInfoBox(Vector3 position, UnityEngine.Transform anchor, float duration, string text,
+        bool instant = true, bool showContinueText = false) { }
 }
 namespace HarmonyLib
 {
@@ -71,6 +83,7 @@ public partial class ShortcutElevatorController
     private List<ShortcutDefinition> availableShortcuts = new List<ShortcutDefinition>();
     private int m_selectedShortcutIndex;
     private bool m_bossRushValid, m_isRotating, m_isDeparting;
+    public UnityEngine.Transform transform = new UnityEngine.Transform();
     public int nativeDepartures;
     public ShortcutElevatorController()
     {

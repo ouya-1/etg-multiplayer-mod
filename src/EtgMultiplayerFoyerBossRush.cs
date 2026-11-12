@@ -31,9 +31,9 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.IsClient || !GameManager.Instance.IsFoyer) return true;
             ShortcutDefinition? choice = ReadFoyerRushSelection(__instance);
             if (!choice.HasValue || !choice.Value.IsBossRush || (bool)RushPaid.GetValue(__instance)) return true;
-            plugin.SetFoyerLobbyCollapsed(false);
-            plugin.NoteLobbyEvent(MenuText("Boss Rush is started and paid for by the host; clients do not need to pay.",
-                "Boss Rush由主机发起并支付，客机无需付款"));
+            TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
+                __instance.transform, 5f, MenuText("Boss Rush is started and paid for by the host; clients do not need to pay.",
+                    "Boss Rush由主机发起并支付，客机无需付款"));
             return false;
         }
 

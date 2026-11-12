@@ -14,9 +14,32 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public Vector2 XY() { return this; }
     }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
+    }
+    public class Transform { public Vector3 position; }
     public static class Time { public static float unscaledTime; }
 }
 
+public static class TextBoxManager
+{
+    public sealed class InfoBox
+    {
+        public UnityEngine.Vector3 position;
+        public UnityEngine.Transform anchor;
+        public float duration;
+        public string text;
+    }
+    public static readonly List<InfoBox> Calls = new List<InfoBox>();
+    public static void ShowInfoBox(UnityEngine.Vector3 position, UnityEngine.Transform anchor, float duration, string text,
+        bool instant = true, bool showContinueText = false)
+    {
+        Calls.Add(new InfoBox { position = position, anchor = anchor, duration = duration, text = text });
+    }
+}
 public struct ShortcutDefinition
 {
     public bool IsBossRush, IsSuperBossRush;
@@ -79,6 +102,7 @@ public class ShortcutElevatorController
     private List<ShortcutDefinition> availableShortcuts = new List<ShortcutDefinition>();
     private int m_selectedShortcutIndex;
     private bool m_bossRushValid, m_isRotating, m_isDeparting;
+    public UnityEngine.Transform transform = new UnityEngine.Transform();
     public PaymentNpc npc;
     public int departures;
     public void Configure(bool normal, bool super, bool paid)
@@ -119,8 +143,7 @@ namespace EtgMultiplayer
         private bool IsClient, hosting, sessionStarted;
         private int mySlot, lobbyStage;
         private byte lobbyLoadMembers, lobbyMembers, lobbyFoyerMask, lobbyHoldMask;
-        public bool collapsed = true;
-        public readonly List<string> notices = new List<string>();
+        public static string lastMenuEnglish, lastMenuChinese;
         public void Role(bool client, bool active)
         {
             Instance = this;
@@ -132,11 +155,16 @@ namespace EtgMultiplayer
             lobbyLoadMembers = 0;
             lobbyMembers = lobbyFoyerMask = 3;
             lobbyHoldMask = 0;
+            TextBoxManager.Calls.Clear();
+            lastMenuEnglish = lastMenuChinese = null;
         }
         public void Install(Harmony harmony) { InstallFoyerBossRushHooks(harmony); }
-        internal void SetFoyerLobbyCollapsed(bool value) { collapsed = value; }
-        private void NoteLobbyEvent(string text) { notices.Add(text); }
-        private static string MenuText(string english, string chinese) { return chinese; }
+        private static string MenuText(string english, string chinese)
+        {
+            lastMenuEnglish = english;
+            lastMenuChinese = chinese;
+            return chinese;
+        }
         private void ObserveFoyerSlot(int slot, out UnityEngine.Vector2 point, out bool connected)
         {
             point = new UnityEngine.Vector2(0f, 0f);
@@ -158,6 +186,7 @@ internal static class BossRushPaymentTests
     private static ShortcutElevatorController Elevator(PaymentAccount account, bool normal, bool super, bool paid)
     {
         ShortcutElevatorController elevator = new ShortcutElevatorController();
+        elevator.transform.position = new UnityEngine.Vector3(4f, 7f, -3f);
         elevator.Configure(normal, super, paid);
         elevator.npc = new PaymentNpc { account = account, elevator = elevator };
         return elevator;
@@ -192,8 +221,16 @@ internal static class BossRushPaymentTests
                 "client-original-account-and-unlock-not-written-" + suffix);
             Check(!elevator.Paid && elevator.npc.activations == 0,
                 "client-no-useless-local-payment-gate-" + suffix);
-            Check(client.notices.SequenceEqual(new[] { "Boss Rush由主机发起并支付，客机无需付款" }) && !client.collapsed,
-                "client-human-notice-opens-existing-lobby-" + suffix);
+            Check(TextBoxManager.Calls.Count == 1
+                && TextBoxManager.Calls[0].text == "Boss Rush由主机发起并支付，客机无需付款"
+                && EtgMultiplayerPlugin.lastMenuEnglish == "Boss Rush is started and paid for by the host; clients do not need to pay."
+                && EtgMultiplayerPlugin.lastMenuChinese == TextBoxManager.Calls[0].text
+                && ReferenceEquals(TextBoxManager.Calls[0].anchor, elevator.transform)
+                && TextBoxManager.Calls[0].position.x == elevator.transform.position.x
+                && TextBoxManager.Calls[0].position.y == elevator.transform.position.y + 2f
+                && TextBoxManager.Calls[0].position.z == elevator.transform.position.z
+                && TextBoxManager.Calls[0].duration == 5f,
+                "client-visible-info-box-original-text-anchor-offset-duration-" + suffix);
             elevator.EnterElevator();
             Check(elevator.departures == 0, "client-existing-no-local-departure-" + suffix);
         }
@@ -209,7 +246,7 @@ internal static class BossRushPaymentTests
         hostElevator.npc.AcceptCost();
         Check(hostAccount.metas == 5f && hostAccount.deductions == 1 && hostElevator.Paid,
             "host-pays-original-modeled-three-to-own-local-gate");
-        Check(host.notices.Count == 0 && host.collapsed, "host-payment-does-not-open-client-refusal-ui");
+        Check(TextBoxManager.Calls.Count == 0, "host-payment-does-not-open-client-refusal-ui");
         hostElevator.EnterPaymentZone();
         hostElevator.npc.AcceptCost();
         Check(hostAccount.metas == 5f && hostAccount.deductions == 1 && hostElevator.npc.announcements == 1,
@@ -239,21 +276,21 @@ internal static class BossRushPaymentTests
         foreach (bool super in new[] { false, true })
         {
             ShortcutElevatorController other = Elevator(clientAccount, false, super, false);
-            int before = clientPlugin.notices.Count;
+            int before = TextBoxManager.Calls.Count;
             other.EnterPaymentZone();
-            Check(clientPlugin.notices.Count == before && other.npc.announcements == 0,
+            Check(TextBoxManager.Calls.Count == before && other.npc.announcements == 0,
                 super ? "super-selection-native-payment-trigger-remains-noop" : "ordinary-shortcut-native-payment-trigger-remains-noop");
         }
         ShortcutElevatorController paidClient = Elevator(clientAccount, true, false, true);
-        int priorNotices = clientPlugin.notices.Count;
+        int priorNotices = TextBoxManager.Calls.Count;
         paidClient.EnterPaymentZone();
-        Check(paidClient.Paid && clientPlugin.notices.Count == priorNotices && paidClient.npc.announcements == 0,
+        Check(paidClient.Paid && TextBoxManager.Calls.Count == priorNotices && paidClient.npc.announcements == 0,
             "already-paid-client-native-noop-preserved");
 
         GameManager.Instance.IsFoyer = false;
         ShortcutElevatorController outside = Elevator(clientAccount, true, false, false);
         outside.EnterPaymentZone();
-        Check(outside.npc.announcements == 1 && clientPlugin.notices.Count == priorNotices,
+        Check(outside.npc.announcements == 1 && TextBoxManager.Calls.Count == priorNotices,
             "nonfoyer-original-entry-not-intercepted");
         GameManager.Instance.IsFoyer = true;
         EtgMultiplayerPlugin.Instance = null;
