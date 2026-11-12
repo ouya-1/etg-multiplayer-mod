@@ -87,6 +87,16 @@ public sealed class GameManager
 
 namespace EtgMultiplayer
 {
+    internal enum CoopRevivalKind : byte
+    {
+        Ordinary,
+        FriendshipCookie,
+        HeroSacrifice,
+        Chest,
+        ChestImmediate,
+        Boss
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private sealed class Peer
@@ -96,7 +106,7 @@ namespace EtgMultiplayer
             internal bool recoveryRequired;
             internal int floor;
         }
-        private sealed class CoopLife { internal int deaths; internal bool downed; }
+        private sealed class CoopLife { internal int deaths; internal bool downed; internal CoopRevivalKind revival; }
         private sealed class PlayerVitals { internal byte flags; }
         private const int MaxPeers = 3;
         private const float PeerTimeout = 8f;
