@@ -20,7 +20,7 @@
 
 ## 独立核验与边界
 
-原始执行解释已由独立静态核验确认：亲读正控完整raw、21负控具名FAIL/163-summary及预登记输入，目标缺失0，原五碎裂和新五Glass案例均存在。完整构建来自独立checker product回执，未另逐读102warning全文或逐项列63资源；Harmony安装只核fixture调用+运行结果，未展开逐patch诊断。最终产品语义独立核验仍待返回，不先写confirmed。执行与静态职责分开，未实机、未用WINDOW，N/T不适用。Wwise实际发声/空间、Unity材质/挂点运动/原退休、发收相位、双端及换层失效owner仍缺证。无正式部署或发行，不关闭父总表。
+原始执行解释已由独立静态核验确认：亲读正控完整raw、21负控具名FAIL/163-summary及预登记输入，目标缺失0，原五碎裂和新五Glass案例均存在。完整构建来自独立checker product回执，未另逐读102warning全文或逐项列63资源；Harmony安装只核fixture调用+运行结果，未展开逐patch诊断。最终产品源审另提出迟到同ghost组件反例，窄独立反驳确认为**模型覆盖缺口**，不是已证实原生缺陷：`PlayerPresentation.cs:331–340`缓存首次sprite（包括null），原fixture直接读ghost.sprite。`TickGhosts/MakeGhost`在发布前完成身体，替换/删除/清场清缓存；没有建立真实同ghost迟加组件路径，原生可达性unverifiable，不新增缓存guard。修后`b28e9df0`仅两测试文件：AST执行实际GhostBody/field/GhostBodyFor/BodySpriteFor，组件发现仍fake；分别核同ghost补组件仍pending和身体替换清缓存后恢复。修后新正例编译0/运行0/163项0失败；NoFeedbackGate/AlwaysConsume/GhostNoRetry/PrematureAttempt/BypassBodyCache五负均编译0/运行1/163summary，失败2/4/1/2/1，唯一预登记迟到body FAIL均在。正例明确sameghost补组件仍pending，再替换完整body清缓存只完成一次；BypassBodyCache实际去掉缓存早退后被抓，不以编译失败充负控。新[cache-r2](evidence-glass682-20261112/cache-r2/result.json)与raw另记，旧163/0不用于证明同ghost迟加子句。修正及新正控回执已独立限定confirmed；该核验亲读实际缓存投影/fixture和正控raw，五负控只核checker汇总，未逐份亲读raw或变体diff，不冒全面核验。其余已检查产品分支未见新缺陷，不说整体正确。执行与静态职责分开，未实机、未用WINDOW，N/T不适用。Wwise实际发声/空间、Unity材质/挂点运动/原退休、发收相位、双端及换层失效owner仍缺证。无正式部署或发行，不关闭父总表。
 
 ## 清理
 
