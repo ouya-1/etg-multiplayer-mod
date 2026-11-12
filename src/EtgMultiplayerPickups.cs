@@ -521,7 +521,13 @@ namespace EtgMultiplayer
 
         private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
         {
-            if (pickup == null || ClientRecoveryBlocked || CheckpointLocalBlocked) return false;
+            if (pickup == null || ClientRecoveryBlocked || CheckpointLocalBlocked)
+            {
+                // Native coin collisions latch before Pickup; this prefix can skip the coin prefix.
+                CurrencyPickup coin = pickup as CurrencyPickup;
+                if (coin != null) ResetCoinPickupLatch(coin);
+                return false;
+            }
             bool npcBlocked = false;
             NpcRewardPickupGate(pickup, ref npcBlocked);
             if (npcBlocked) return false;
