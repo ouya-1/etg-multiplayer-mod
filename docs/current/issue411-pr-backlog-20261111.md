@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 PR878后完整分页：开放Issue **95**、PR **42**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 PR879后完整分页：开放Issue **94**、PR **41**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -45,6 +45,8 @@
 #608当前组合`93100a1a`基于已合PR807/compat261/wire255，原PR624正常语义融合，保offscreen破裂与#642声音。r1full455/102、opcode196可达/policy195/reasons0、版本10/角标42成立；正模型compile0/model1首FAIL field7，五负控各compile0/model1命中原首FAIL。独立核后只把fixture byte7的无效255改revision-1，r2正146项/compile0/model0、AST12/[]、Fuse22及自清；完整原五组模型不是只Fuse或恒真PASS。原源码/22判据/投影、分轮raw/补丁限定独立核，首轮FAILED/前置BLOCKED与r2后置错误'日志应为空'metadataFAIL保持；真实compile.log九warning。full/opcode/版本/角标空输入差异限定复用，五earlyFuse负保旧候选来源不冒修后全重跑；S2基线/父hash仍缺证、1/4(+0)，R1/R2未实机。[冰桶](issue608-icecube-fuse-20261112.md)。
 
 ## 当前结果
+
+#874已PR879合关功能/原877，3/3(+0)仅离线、实机未验。当前5238a2cf full461/0diag100warning、local30/0、Major137/Terminal49/0和分立source/adapter/raw核完成，保原18项3fail/parse/compile/legacyouter1缺证。三当前生成物入口自清、重复streams及旧Weapon DLL已受控退役，保当前Env/回退S1/轻量原文与真实依赖，父6/10不关。[环境](weaknet-environment-alive-20261113.md)。
 
 #481当前组合`825bd917`已保原PR484祖先，full461/0diag100warnings、badge42/0+wiring5/0.264.0通过；原W五源码合同/Cookie80/0及修后Hero1434/0、Chest137/0、Boss78/0、NumberTwo62/0按输入相同有限复用。旧Hero1434/4、checker BLOCKED与hash/capture未跑保；5/5(+0)仍仅静态/构建，当前原文限定核完成、已PR878合关功能/原484，实机未验。[S1](issue481-ghost-form-20261105.md)。
 
