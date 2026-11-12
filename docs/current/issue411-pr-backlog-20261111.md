@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 PR879后完整分页：开放Issue **94**、PR **41**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 PR880后完整分页：开放Issue **93**、PR **40**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#487当前组合`771665c7`正常保原PR499祖先，17stage/11入口0，full464/0diag100warnings、七源码合同及opcode225声明/199可达/198policy/0reason/全部SelfTest、Cookie80/0、badge42/0。应用后full/badge另0且相关src/tests/tools与受检W Git候选空差异；接线、最终门/定位签名、单fixture闭包及原文分立限定核保。6/6(+0)仍仅静态/构建，未知间接opcode域、Harmony/碰撞/像素/全S4-S5边界未验；原D6FAIL/cleanupBLOCKED不改。待整合PR，不关父幽灵，未实机。[S4](issue487-ghost-shots-20261106.md)。
+#487当前组合`771665c7`正常保原PR499祖先，17stage/11入口0，full464/0diag100warnings、七源码合同及opcode225声明/199可达/198policy/0reason/全部SelfTest、Cookie80/0、badge42/0。应用后full/badge另0且相关src/tests/tools与受检W Git候选空差异；接线、最终门/定位签名、单fixture闭包及原文分立限定核保。6/6(+0)仍仅静态/构建，未知间接opcode域、Harmony/碰撞/像素/全S4-S5边界未验；原D6FAIL/cleanupBLOCKED不改。已PR880合入main并关#487/原499，不关父幽灵，实机未验。本轮生成slice/exe/scratch入口自清；literal归档后重复Cookie/badge日志、stagedS4与旧S1 DLL已受控退役，保当前S4/回退Env及轻量原文/真实Parser。inactiveW含trackedlocal不force移除，local/旧拒绝/正式资源不碰。[S4](issue487-ghost-shots-20261106.md)。
 
 #874已PR879合关功能/原877，3/3(+0)仅离线、实机未验。当前5238a2cf full461/0diag100warning、local30/0、Major137/Terminal49/0和分立source/adapter/raw核完成，保原18项3fail/parse/compile/legacyouter1缺证。三当前生成物入口自清、重复streams及旧Weapon DLL已受控退役，保当前Env/回退S1/轻量原文与真实依赖，父6/10不关。[环境](weaknet-environment-alive-20261113.md)。
 

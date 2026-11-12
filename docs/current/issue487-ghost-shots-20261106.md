@@ -1,6 +1,6 @@
 # #487：S4 灰色弹幕、主机最终非致死与无击杀归属
 
-## 当前组合（2026-11-13，待交付）
+## 当前组合（2026-11-13，已合关闭）
 
 本次唯一S4编辑从已接受main `0cda694b`开始，在隔离工作树normal `--no-ff --no-commit` merge原PR499 `aeb3ad64`，保留原祖先，不cherry-pick、不把旧整文件覆盖当前主线。主检出的PROJECT_STATUS/native-summary/test_playout三份tracked WIP不带入；Environment未改，#874现Alive门不回退。
 
@@ -12,6 +12,8 @@
 **当前进度：已勾 6/6（本轮 +0）**，仍仅原静态/构建勾选。停止编辑的17stage实际11入口各0：full464/63PNG/18refs、compiler0/0diag100warnings；七源码合同、opcode225声明/199值可达、198policy/0reason与全部内存SelfTest；Cookie80/0与badge42/0、5wiring/0.265.0。接线/最终门/已定位签名及执行原文分立限定核完成。Cookie新增空clear seam仅闭包，非S4行为模型；未知间接opcode域及真实Harmony仍unverifiable。
 
 W候选`9e0a363b`经cached binary `git apply --3way`应用C，非docs输入与受检Git候选相同，再normal merge保原PR祖先为`771665c7`。应用后full464/0diag100warnings与badge42/0、两compile/test/outer0；当前原文限定核另记。全部Git/应用来源主控，不独立checker；源码checker不代实机。原D6 SelfTest FAIL、旧396源/175、构建/探针失败、清理BLOCKED与native缺证保持，不用本次0改写旧失败。未实机/部署/发行/WINDOW，不关幽灵父票。见[暂存执行](evidence-ghost487-20261113/staged-r1/execution.md)与[当前执行](evidence-ghost487-20261113/current-r1/execution.md)。
+
+已PR880合main并关本票与原499，正文回读6/6(+0)、源码已合/实机未验；行政关闭不加验收。合后核路径/owner/祖先和叶重解析点/活跃消费者/原文依赖，退役重复Cookie/badge日志、stagedS4与旧S1 DLL，保currentS4/rollbackEnv与轻量证据/实际Parser/core；W含trackedlocal未强删，不绕local prune或旧拒绝，无回收统计。下一S5/原507，父幽灵不关。
 
 ## 原PR499历史记录（不改写）
 
