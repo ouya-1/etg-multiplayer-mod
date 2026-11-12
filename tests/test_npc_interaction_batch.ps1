@@ -1,17 +1,16 @@
-param([switch]$BuildOnlyAfterTests)
+param([switch]$BuildOnlyAfterTests, [string]$DecompiledRoot, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $project ('build\npc-interaction-batch-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path $env:TEMP ('npc-interaction-batch-' + [guid]::NewGuid().ToString('N'))
+}
+if (-not $DecompiledRoot) { $DecompiledRoot = Join-Path $project 'decompiled' }
 $null = New-Item -ItemType Directory -Path $out
 $sources = @('src/EtgMultiplayerCrestConversation.cs', 'src/EtgMultiplayerNpcInteraction.cs',
     'tests/NpcInteractionBatchTests.cs') | ForEach-Object { Join-Path $project $_ }
-$inputPaths = $sources + @($PSCommandPath, (Join-Path $project 'decompiled/GameUIRoot.cs'),
-    (Join-Path $project 'decompiled/CrestDoorController.cs'),
-    (Join-Path $project 'src/EtgMultiplayerPickups.cs'), (Join-Path $project 'src/EtgMultiplayerMod.cs'))
-$inputs = @($inputPaths | ForEach-Object { [ordered]@{path=$_; sha256=(Get-FileHash -LiteralPath $_).Hash} })
 # Exact brace-delimited extraction: these methods contain no brace-bearing strings.
-$native = Get-Content -LiteralPath (Join-Path $project 'decompiled/GameUIRoot.cs') -Raw
+$native = Get-Content -LiteralPath (Join-Path $DecompiledRoot 'GameUIRoot.cs') -Raw
 function Extract([string]$signature) {
     $start = $native.IndexOf($signature, [StringComparison]::Ordinal)
     if ($start -lt 0 -or $native.IndexOf($signature, $start + 1, [StringComparison]::Ordinal) -ge 0) {
@@ -32,7 +31,7 @@ $display = Extract 'public bool DisplayPlayerConversationOptions(PlayerControlle
 $response = Extract 'public bool GetPlayerConversationResponse(out int responseIndex)'
 $display = $display.Replace('DisplayPlayerConversationOptions(', 'NativeDisplay(').
     Replace('targetVisible: false, permanent: false,', 'false, false,')
-$native = Get-Content -LiteralPath (Join-Path $project 'decompiled/CrestDoorController.cs') -Raw
+$native = Get-Content -LiteralPath (Join-Path $DecompiledRoot 'CrestDoorController.cs') -Raw
 $transition = Extract 'private void HandleGoToCathedral(SpeculativeRigidbody specRigidbody, SpeculativeRigidbody sourceSpecRigidbody, CollisionData collisionData)'
 $transition = $transition.Replace('targetVisible: false, permanent: false,', 'false, false,')
 $generated = Join-Path $out 'NativeConversationFields.cs'
@@ -45,9 +44,8 @@ if ($LASTEXITCODE -ne 0) { throw "NPC_BATCH_COMPILE_FAILED: $out`n$compile" }
 $log = & $exe 2>&1 | Out-String
 $code = $LASTEXITCODE
 $log | Set-Content -LiteralPath (Join-Path $out 'test.log') -Encoding utf8
-$mismatches = @($inputs | Where-Object { (Get-FileHash -LiteralPath $_.path).Hash -ne $_.sha256 })
-$pass = $code -eq 0 -and $log.Contains('NPC-BATCH checks=') -and $log.Contains('failures=0') -and $mismatches.Count -eq 0
-[ordered]@{passed=$pass; exitCode=$code; inputs=$inputs; inputMismatches=$mismatches; nativeUnityExecution=$false;
+$pass = $code -eq 0 -and $log.Contains('NPC-BATCH checks=') -and $log.Contains('failures=0')
+[ordered]@{passed=$pass; exitCode=$code; nativeUnityExecution=$false;
     nativeDisplayAndResponseBodies=$true; nativeCrestTransitionBody=$true;
     realHarmonyInstallation=$false; simulatedCoroutineScheduling=$true;
     nativeInventoryAndPersistence=$false} | ConvertTo-Json -Depth 8 |

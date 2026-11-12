@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
+using HutongGames.PlayMaker.Actions;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -44,6 +45,8 @@ namespace EtgMultiplayer
                 throw new MissingMemberException("BasicInteractItemGiver receipt fields");
             harmony.Patch(AccessTools.Method(typeof(BasicInteractItemGiver), "Interact"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcEquipmentGiverPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(TestCoopMode), "OnEnter"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcOldManCoopPrefix"));
             InstallNpcTalkAdmissionHooks(harmony);
             InstallNpcResponseHooks(harmony);
             InstallNpcConversationLockHooks(harmony);
@@ -66,6 +69,18 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || plugin.CanUseLocalNpc(__0);
+        }
+
+        public static bool NpcOldManCoopPrefix(TestCoopMode __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            string ownerName = __instance.Owner.name;
+            if ((ownerName != "NPC_Old_Man" && ownerName != "NPC_Old_Man(Clone)")
+                || __instance.Fsm.Name != "Main" || __instance.State.Name != "Check if Coop Mode") return true;
+            __instance.Fsm.Event(__instance.isTrue);
+            __instance.Finish();
+            return false;
         }
 
         public static bool NpcEquipmentGiverPrefix(BasicInteractItemGiver __instance, PlayerController __0)
