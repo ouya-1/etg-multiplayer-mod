@@ -476,7 +476,7 @@ namespace EtgMultiplayer
             // 那一支**照常应用**而不是丢包 —— 门的解锁是幂等的（`Unlock()` 自己判 `!isLocked` 就返回，
             // `BreakLock()` 判 `lockIsBusted`），再应用一次只是把权威状态重播一遍，比"静默丢掉、
             // 让请求者超时退回本地语义"安全得多。
-            TransactionLedger ledger = connection.environmentLedger;
+            EnvironmentTransactionLedger ledger = connection.environmentLedger;
             if (ledger != null && !ledger.IsNew(txn))
             {
                 byte known = ledger.StatusOf(txn);

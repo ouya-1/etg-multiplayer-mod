@@ -123,7 +123,7 @@ namespace EtgMultiplayer
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
             public PeerHandle handle = new PeerHandle { id = 1 };
-            public TransactionLedger environmentLedger = new TransactionLedger();
+            public EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
         }
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient = true, hosting, replayingEnvironment;

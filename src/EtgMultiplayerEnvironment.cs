@@ -1237,8 +1237,11 @@ namespace EtgMultiplayer
             // without re-applying, and a queue-full rejection is answered
             // "busy" *without* registering the transaction, so the client's
             // retry can still be admitted later (review P1-05 / plan 7.2).
-            TransactionLedger ledger = connection.environmentLedger;
-            if (!ledger.IsNew(txn))
+            EnvironmentTransactionLedger ledger = connection.environmentLedger;
+            // First deliveries may be reordered within 64 serials. Known retries
+            // and unknown ids outside that window keep the original ACK path.
+            if (!ledger.IsNew(txn) && (ledger.Contains(txn)
+                || unchecked(ledger.Highest - txn) >= EnvironmentTransactionLedger.RecentCapacity))
             {
                 byte known = ledger.StatusOf(txn);
                 if (known != TransactionLedger.Unknown)

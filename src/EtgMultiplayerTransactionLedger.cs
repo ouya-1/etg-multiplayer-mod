@@ -108,4 +108,88 @@ namespace EtgMultiplayer
             return count;
         }
     }
+
+    // Environment requests can arrive for the first time below the highest
+    // admitted transaction. Retain the nearest serials, not insertion order:
+    // an ancient idempotent door request must not evict an in-window damage id.
+    public sealed class EnvironmentTransactionLedger
+    {
+        public const int RecentCapacity = 64;
+        private uint highest;
+        private bool hasHighest;
+        private readonly Dictionary<uint, byte> recent = new Dictionary<uint, byte>();
+
+        public int Count { get { return recent.Count; } }
+        public uint Highest { get { return highest; } }
+        public bool HasHighest { get { return hasHighest; } }
+        public static byte Accepted { get { return 1; } }
+        public static byte Executed { get { return 2; } }
+        public static byte Unknown { get { return 0; } }
+
+        public bool IsNew(uint txn)
+        {
+            return !hasHighest || unchecked((int)(txn - highest)) > 0;
+        }
+
+        public bool Contains(uint txn)
+        {
+            return recent.ContainsKey(txn);
+        }
+
+        public byte StatusOf(uint txn)
+        {
+            byte status;
+            return recent.TryGetValue(txn, out status) ? status : Unknown;
+        }
+
+        public void Admit(uint txn, byte status)
+        {
+            if (recent.ContainsKey(txn))
+            {
+                recent[txn] = status;
+                return;
+            }
+            if (IsNew(txn))
+            {
+                highest = txn;
+                hasHighest = true;
+            }
+            recent[txn] = status;
+            if (recent.Count > RecentCapacity)
+            {
+                uint oldest = txn;
+                uint greatestAge = 0;
+                foreach (uint key in recent.Keys)
+                {
+                    uint age = unchecked(highest - key);
+                    if (age > greatestAge)
+                    {
+                        greatestAge = age;
+                        oldest = key;
+                    }
+                }
+                recent.Remove(oldest);
+            }
+        }
+
+        public void Update(uint txn, byte status)
+        {
+            if (recent.ContainsKey(txn)) recent[txn] = status;
+        }
+
+        public void Clear()
+        {
+            highest = 0;
+            hasHighest = false;
+            recent.Clear();
+        }
+
+        public int CountWithStatus(byte status)
+        {
+            int count = 0;
+            foreach (byte value in recent.Values)
+                if (value == status) count++;
+            return count;
+        }
+    }
 }
