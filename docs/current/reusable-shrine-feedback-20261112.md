@@ -6,7 +6,9 @@
 
 仅人工移植原`7f0e2856`的Peace与Y.V.真实成功txn接受声、各自实例onPlayerVFX/offset；保当前Glass/Ammo消费者、真实身体缓存、消费/真verdict与原玩法。真verdict两生产点、消费/反馈分离已在当前，不重复搬旧全文件。仅Granted非本机操作者，accept原Advanced emitter不等ghost，body暂缺只延期VFX；原共享几何与Killer自然退休，不增guard、helper、协议或寿命计时。
 
-原五fixture用例需保正常清pending→下次新txn路径、正常二次、重复/拒绝/Spent和操作者边界；fixture与Unity仍分开。仅隔离编辑进行中，未执行本轮编译/CLR/负控，不能据旧PlanOnly/18项AST说当前组合通过。完成后独立执行必要编译/事务/定向负控，再按源与结果分别静态核验；不重跑不相关全部历史套件。
+原五fixture用例需保正常清pending→下次新txn路径、正常二次、重复/拒绝/Spent和操作者边界；fixture与Unity仍分开。仅隔离编辑完成、原PR祖先正常融合，实际受检`33550a98`相对当前文档基线`ee95599c`七路径379增5删，产品11增1删；独立完整455源/63资源/18引用编译0、0诊断、100警告，事务真Harmony假靶172/0、compile0/test0；AST18/15/13/13/12均0失败。七预制定向负控（NoPeace/NoYV/RequiresSpent/NoAudioResume/WrongReusableOwner/GhostNoRetry/NoPendingRemoval）全部compile0/test1/172summary，失败数5/7/3/1/4/3/20，具名FAIL齐；不是每个仅1FAIL。正/负阶段各只一次outer0，未重跑正例。
+
+当前产品/五Case语义独立STATIC confirmed（12calls/5source），完整原始结果及runner证据等级独立核已限定confirmed（12calls/5source）；初缺负控的partial保，新增证据另补，不称全产品正确。七快照逐diff/变异纯度仅主控预制来源，物理清理只runner/checker报告；原fixture三warning由主控亲读，静审未亲读原csc诊断全文。准备正常PR合入，1/4（本轮+0）。事务runner自身只要求非零case和summary/exit匹配，172门和指定负例名由主控固定检查与实际日志另核，不能冒runner自身严格172。新AST仅Parse、不CLR；五源含真实缓存AST而发现/Unity/原生成本仍fixture，Pair正常二次走实际产品fake结算。完整结果另记[evidence](evidence-reusable700-20261112/result.json)。
 
 ## 原结果和边界
 
