@@ -4,7 +4,7 @@ refs #470、#464。日期：2026-11-05。范围只含C（NPC/商店）；A元进
 
 ## #470当前接收
 
-2026-11-12，当前进度：已勾 2/3（本轮 +0）。基线PR827/main `db5a4879`；原PR472正常merge为`8f0e24f1`，产品15行和三测试与原`be1eab69`空差异，旧PROJECT_STATUS冲突保现行。当前仅计划完整编译/NPC批次96项及独立限定核验，尚未执行；不冒旧389源结果为当前组合。N1、正常放置、真实Harmony/FSM/拒赠UI未验保留。本轮不实机/写档/部署/发行/WINDOW，检查无待修问题后正常合入关功能票、不关C父表；下文open/未合等为历史阶段，当前口径以上述为准。
+2026-11-12，当前进度：已勾 2/3（本轮 +0）。基线PR827/main `db5a4879`；原PR472正常merge为`8f0e24f1`，产品15行和三测试与原`be1eab69`空差异，旧PROJECT_STATUS冲突保现行。实际受检`0ab43ee6`：独立完整编译457源/63资源/18引用、compiler0/0diagnostic/100warnings（builder记录，未逐条审查已退役scratch全文）；NPC96/0，compile唯一CS0649 m_pickedUp。两child/outer0、前后HEAD/clean不变。源码/原81+15结构及[原始执行接受合同](evidence-oldman470-20261112/current-r1/verification.md)分别限定独立confirmed；15项只查事件/Finish最终状态，顺序由源码核、不是模型顺序测试。原两产品源+fake及三原生方法体在CLR，不是实际Harmony/FSM。未跑NPCresponse/旧hash suites；当前版本无改但未独立执行版本值检查。N1/正常放置/UI/实际赠礼缺证保，不用旧389源结果代当前。本轮未实机/写档/部署/发行/WINDOW，待正常合入关功能票、不关C父表；下文open/未合等为历史阶段。
 
 ## 当前裁定
 
