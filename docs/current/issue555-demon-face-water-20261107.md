@@ -1,6 +1,6 @@
 # #555：恶魔脸饮水当前融合
 
-当前进度：已勾 2/4（本轮 +0）。当前基线PR824 `f9ce0e98`，实际受检`2652963d`。原PR556正常融合保祖先；旧kind13与CursePot13的条件性冲突已独立确认，新水kind15、Torch14/CursePot13保，compat262/0.262.0、wire255。原runtime与PR内容无变化，Wire只改kind；新增Environment typed队列/ledger/状态/慢tick保现役各族，未改Pickups/WorldLoot或原绑定清理语义。
+当前进度：已勾 2/4（本轮 +0）。已PR825合入main，#555和原PR556关闭，源码已合入、实机未验。当前基线PR824 `f9ce0e98`，实际受检`2652963d`。原PR556正常融合保祖先；旧kind13与CursePot13的条件性冲突已独立确认，新水kind15、Torch14/CursePot13保，compat262/0.262.0、wire255。原runtime与PR内容无变化，Wire只改kind；新增Environment typed队列/ledger/状态/慢tick保现役各族，未改Pickups/WorldLoot或原绑定清理语义。
 
 ## 当前组合结果
 
@@ -20,7 +20,7 @@ opcode原文仍列92个已登记delta与1 unclassified，不将reasons0当全策
 
 产品核心接线和三套夹具维护已分别限定独立confirmed；原水100意图和四负控通过原PR→当前维护diff补核，初缺证partial保。[结果/接受契约](evidence-demon555-20261112/current-r1/verification.md)已独立限定confirmed；Cecil五项仅核实际IL引用/文本位置，不能推完整CFG、参数关联或真实执行。水新增9次family/Mod局部return判据，不是完整dispatcher；Cecil原游戏IL只读，Harmony只作用手写fake，已饮位不是奖励生成或掉落完成凭证。真实上游全接收链、Unity协程/离屏/随机奖励/实际领取/运输/存档/像素不由局部测试证明，R1/R2仍未验；无WINDOW。
 
-现有水/火把/诅咒罐切片补必要依赖，坏revision值改与当前wire不同、版本断言改CompatibilityRevision，原业务及负控定义不删。旧BaselineRevision模式未验，其它历史Environment消费者未改未跑。当前仅生成物待接受后清理；旧local入口及拒绝不绕过。正常PR合入后关对应功能票，不补实机勾选、不关父表。
+现有水/火把/诅咒罐切片补必要依赖，坏revision值改与当前wire不同、版本断言改CompatibilityRevision，原业务及负控定义不删。旧BaselineRevision模式未验，其它历史Environment消费者未改未跑。接受后主控核绝对路径/owner/重解析点/活跃消费者和证据依赖，退役14输入快照、水/火把生成程序/依赖/重复源码与22份compile/run日志及旧#815 DLL；保Git完整raw/result/核验、原result/aggregate及当前#555/前版#655 DLL。诅咒罐/角标自清仅runner来源；旧local入口、旧拒绝不碰，editor树因local规则保留，不以删除整树绕过。旧路径不可重放，未来fresh再生；未新增实机勾选或关闭父表。
 
 ## 原2026-11-07交付记录
 

@@ -21,6 +21,20 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(ShortcutElevatorController), "OnElevatorTriggerEnter"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FoyerBossRushPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(ShortcutElevatorController), "HandleRushTriggerEntered"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FoyerBossRushPaymentPrefix")));
+        }
+
+        public static bool FoyerBossRushPaymentPrefix(ShortcutElevatorController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !GameManager.Instance.IsFoyer) return true;
+            ShortcutDefinition? choice = ReadFoyerRushSelection(__instance);
+            if (!choice.HasValue || !choice.Value.IsBossRush || (bool)RushPaid.GetValue(__instance)) return true;
+            TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
+                __instance.transform, 5f, MenuText("Boss Rush is started and paid for by the host; clients do not need to pay.",
+                    "Boss Rush由主机发起并支付，客机无需付款"));
+            return false;
         }
 
         private static ShortcutDefinition? ReadFoyerRushSelection(ShortcutElevatorController elevator)
