@@ -2,6 +2,8 @@
 
 ## 当前接收（2026-11-12）
 
+已通过PR867合入并关闭#473及原478，5/5(+0)仍有限静态/构建、实机未验；不代可移动ghost或S1/S4/S5。接受后主控按来源/绝对路径/owner/reparse/无消费者退役当前badge重复log、旧848 DLL及结束W-stage DLL，保Git失败/当前轻量原文、当前473/回退849 DLL。新editor W含385 tracked local，未force移除或绕prune，当前保留原因是受控清理尚未评估；原历史保护拒绝不续删。
+
 当前进度：已勾 5/5（本轮 +0）。原PR478正常融合已接受PR854；主控记录候选`b87c47a4`，暂存补丁在PR864后当前组合应用，30deliverable路径与受检候选一致，并保原PR478祖先。Wire255/Compatibility263/Plugin0.263.0；当前Goop与PlayerMeshes已接受变更保，不回退。
 
 - 首轮真实W完整460源/100warnings/0diag、探索6+6内存负控/地图2+7/S2六文本测试、Boss78/0/NumberTwo62（common54）通过；Cookie/Hero/Chest三切片compile1/runtime未达，整轮FAILED保。
