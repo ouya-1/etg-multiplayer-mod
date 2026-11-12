@@ -1,5 +1,16 @@
 # #473：幽灵模式 S3 探索、固定救援与双地图标
 
+## 当前接收（2026-11-12）
+
+当前进度：已勾 5/5（本轮 +0）。原PR478正常融合已接受PR854；主控记录候选`b87c47a4`，暂存补丁在PR864后当前组合应用，30deliverable路径与受检候选一致，并保原PR478祖先。Wire255/Compatibility263/Plugin0.263.0；当前Goop与PlayerMeshes已接受变更保，不回退。
+
+- 首轮真实W完整460源/100warnings/0diag、探索6+6内存负控/地图2+7/S2六文本测试、Boss78/0/NumberTwo62（common54）通过；Cookie/Hero/Chest三切片compile1/runtime未达，整轮FAILED保。
+- 独立归因后只四测试闭包维护，r2 Cookie80/Hero1434/Chest137均compile/test/outer0、0FAIL，warning26/15/31；独立修补/原始结果限定核完。主控比较只四测试路径改变、src段未变，r1六成功按相同实际输入复用，不冒重跑。
+- 锚点/专用复活/wire及探索/双地图接线分别独立limitedconfirmed；完整footprint helper/原生移动/时序/安装/副作用未验，不加guard、不扩S1/S4/S5。
+- 已应用新组合不是旧W HEAD直接通过：当前计划C完整编译及兼容/角标检查，尚无本组合新结果。旧5/5只是原静态/构建，全部实机未验；原失败/清理BLOCKED保。未部署发行/WINDOW。
+
+## 原2026-11-05记录（历史范围，不作当前排期/协议）
+
 ## 范围与基线
 
 本轮仅S3，S0 #466/PR468与S2 #469/PR471保留open、不合并、不重做。候选基线`d4f43e5585b2dc994496091403a089ca0ea40690`，独立worktree `../etgm-473-ghost-map`，分支`fix/473-ghost-exploration-r3`。期间origin/main推进到`755aeb62`，差异仅#93 Bosses/专题，未改本票目标文件；共享Bosses及后来出现的高级枪龙夹具在办改动均未触碰。
