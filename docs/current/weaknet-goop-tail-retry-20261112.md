@@ -2,6 +2,10 @@
 
 2026-11-12，refs #851。实现基线 `dc0e3b42`；仅 `EtgMultiplayerGoop.cs` 正常repair发送分支5增3删，及两局部测试。没有修改Baseline/NativeAdapter/World/Mod、协议或#852/#853/#860。主线整合由另一会话负责，不覆盖主检出WIP。
 
+## 当前接收
+
+2026-11-12，原1/3（本轮+0，尚无新结果）。基线已接受PR871/main `f10f0212`，正常融合PR866/869两不同产品路径，保幽灵263/wire255与音频/双Wire。计划同实际组合完整编译、两个完整fixture单侧正控各一次，控制区只去原negative执行/显式root-output-fixture/自PID排除，原成员抽取、断言、flags/超时/其它consumer保护保。851正常支路与852既有busy/claim各自范围保；852 fixture只补已独立确认的当前发送SDK边界，不把它当真实接包。原floorreset/full独立旧BLOCKED保，当前第三子项如有新证据再判，不预补勾。
+
 ## 问题与最小改动
 
 成功发布baseline cut后清holes并arm `baseline-tail`。若已ready且same floor，无其他事件，旧normal repair在发送前消费唯一pending；SDK暂拒后下一tick直接return，可靠发送不能补一条SDK从未接受的请求。

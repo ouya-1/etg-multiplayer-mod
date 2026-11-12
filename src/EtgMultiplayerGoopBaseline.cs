@@ -2976,6 +2976,9 @@ namespace EtgMultiplayer
                 }
                 goopBaselineClaimRefused = true;
                 goopBaselineInstallStage = GoopBaselineStageIdle;
+                // The refused claim stays until a new Begin, but its assembly is no longer
+                // installing. Release the busy/duplicate-parts gates before asking for repair.
+                AbandonGoopBaselineAssembly();
                 if (!goopBaselineRequested) RequestGoopBaseline("baseline-install");
                 return;
             }
