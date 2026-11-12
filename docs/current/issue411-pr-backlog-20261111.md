@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#848原PR855已通过PR861合入并关票，保3/3(+0)、实机未验。当前cf5d999e完整458源/100warning/0diag、110Check0FAIL与分立限定源码/原文核验完成；原负110/24和默认未跑/BLOCKED保。Add3-before-repair条件调用残差另#860 0/3，未执行/未修、自动baseline补偿缺证，不借110通过或关父#9。[专题](weaknet-goop-removal-order-20261112.md)。
+
 #473原PR478已在独立W正常融合已接受PR854，29文件暂存，未应用/合入当前main。r1非编辑完整460源/100warning/0diag、探索6+6内存负控/地图2+7/S2六文本测试、Boss78/0、NumberTwo62/0（common54）通过；Cookie/Hero/Chest三切片compile1、runtime未达、缺test.log，整轮FAILED保。锚点/专用复活/wire次序限定静态核完成，三切片失败归因及探索/地图另核，不把完整编译代全部切片或旧5/5功能实机验收。票面5/5(+0)首轮failed已回读；无实机/部署/WINDOW，原清理BLOCKED保。[当前原文](evidence-ghost473-20261112/staged-r1/result.json)。
 
 #840当前`667edf25`基于PR850正常融合原847，Session/两个测试与原交付同。非编辑full458源/0diag/100warnings及50Check/0失败，模型33warning，compile/test0/无超时、两child/outer0，前后HEAD/status不变，各一次。源码与原始结果分别限定独立confirmed；首次源码身份缺证unverifiable保，main补既有交接后解除、未重复调查。只当前mySlot0合法分配更新waiter wire/slot，不Begin/续期限/清native失败；非终生first、Reject再Assign完整序列缺证保，原r1缺Core/test未跑及r2负50/12级联不重跑。3/3(+0)、未真实UDP/Unity/host接Ready/WINDOW，原生/布局/包形状/dispatcher/transport是stub，已PR854合入并关#840/原847，不关#7/#12/重写#815。重复compile/test日志及旧#837 DLL退役，保当前#840/回退#841与Git原文。[专题](weaknet-floor-assignment-20261112.md)。

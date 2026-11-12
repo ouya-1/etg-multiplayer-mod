@@ -35,7 +35,7 @@
 
 ## 其他范围与当前交付
 
-#848原PR855当前组合完整编译/110Check0FAIL及限定独立核完；新Add3-before-repair残差另登记#860 0/3(+0)，只条件静态、未执行或修复，不冒原110覆盖。旧默认断言未运行/native未验，见[专题](weaknet-goop-removal-order-20261112.md)。#849原PR856待接；#851/#852/#853按各票范围，未执行项不冒通过，共享Goop串行。
+#848原PR855经PR861已合关：当前组合完整编译/110Check0FAIL及限定独立核完；新Add3-before-repair残差另登记#860 0/3(+0)，只条件静态、未执行或修复，不冒原110覆盖。旧默认断言未运行/native未验，见[专题](weaknet-goop-removal-order-20261112.md)。#849原PR856待接；#851/#852/#853按各票范围，未执行项不冒通过，共享Goop串行。
 
 - #828已PR839合入关闭：Legacy按逐消息Delivery四模式发送，probe旧NoNagle保；实际Steam/Nagle/HOL未验，见[专题](weaknet-legacy-delivery-20261112.md)。
 - #829已PR842合入关闭：非legacy源钟门不拒负drift迟到包；非模型只是已验场景，model-eligible/负向源钟跳变未验，见[专题](weaknet-shot-delay-20261112.md)。
@@ -54,4 +54,4 @@
 
 ## 清理与发布边界
 
-#826正负控生成exe/依赖切片已清理；原完整编译scratch和DLL已入口删除。原会话报告已按来源/文件集/owner/reparse/无消费者退役baseline826及合入后的baseline828/829/830/837，记录在其`.claude/weaknet-20261112/cleanup-merged-baselines.json`（826另记）；主控只引用该所有者报告，未亲执行该删除，不把旧副本作活跃输入，未来重验须重新Git生成。原会话另报baseline841五源和baseline840三源按所属来源/实际消费者核后退役（840记录cleanup840.json）；原失败/轻量raw保，不改旧检查。主控不亲执行该删除；未来验证重新生成输入。保当前#840/回退#841、轻量原文和其它活跃候选，不强删含tracked local的worktree。没有游戏进程、正式部署或发行，未使用WINDOW；未触碰用户WIP、正式插件、游戏资源/存档、local或.codegraph。不统计回收字节。
+#826正负控生成exe/依赖切片已清理；原完整编译scratch和DLL已入口删除。原会话报告已按来源/文件集/owner/reparse/无消费者退役baseline826及合入后的baseline828/829/830/837，记录在其`.claude/weaknet-20261112/cleanup-merged-baselines.json`（826另记）；主控只引用该所有者报告，未亲执行该删除，不把旧副本作活跃输入，未来重验须重新Git生成。原会话另报baseline841五源和baseline840三源按所属来源/实际消费者核后退役（840记录cleanup840.json）；原失败/轻量raw保，不改旧检查。主控不亲执行该删除；未来验证重新生成输入。保当前#848/回退#840及活跃#473、轻量原文和其它活跃候选；主控已按本轮来源/绝对路径/owner/reparse/无消费者退役848重复四stream与旧841 DLL、473r1完成的重复compile/test日志，Git原文和failed子结果保，真实ParserRoot依赖不删。不强删含tracked local的worktree。没有游戏进程、正式部署或发行，未使用WINDOW；未触碰用户WIP、正式插件、游戏资源/存档、local或.codegraph。不统计回收字节。
