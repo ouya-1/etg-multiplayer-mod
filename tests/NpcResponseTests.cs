@@ -14,9 +14,10 @@ namespace HutongGames.PlayMaker
     public class FsmFloat { public float Value; }
     public class FsmEvent { public string Name; }
     public class FsmString { public string Value; }
-    public class FsmState { public List<FsmStateAction> finishedActions = new List<FsmStateAction>(); }
+    public class FsmState { public string Name; public List<FsmStateAction> finishedActions = new List<FsmStateAction>(); }
     public class Fsm
     {
+        public string Name;
         public bool Active = true;
         public FsmState ActiveState;
         public List<FsmEvent> events = new List<FsmEvent>();
@@ -26,6 +27,7 @@ namespace HutongGames.PlayMaker
     }
     public class FsmStateAction
     {
+        public GameObject Owner;
         public Fsm Fsm;
         public FsmState State;
         public bool Active = true, Finished;

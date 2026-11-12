@@ -4,6 +4,8 @@
 
 ## #629当前接收
 
+已PR827合入main并关#629/原PR631，保2/4(+0)、实机未验。接受后主控核绝对路径/owner/祖先与叶重解析点/活跃消费者/证据依赖，删除五输入快照、三付款及IL生成程序/依赖/变异源/重复日志和旧#655 DLL；保Git完整raw/result/独立核、原result/aggregate、当前#629与回退#555 DLL。后续fresh再生，历史result不改；local/旧拒绝/正式资源/存档配置不碰，无回收统计。
+
 当前进度：已勾 2/4（本轮 +0）。原PR631正常融合PR825/main，旧摘要冲突保现行，原详细记录可查`90b9e98b`及票面。预核及第二独立核确认旧提示列表已无UI读取端；旧IL先查缺UpdateFoyerLobby再固定151，不在新组合执行、不冒实测FAIL。隔离修后候选`4792d5e2`只把提示接原生ShowInfoBox，保付款条件/free与3/发车/账户、compat262/wire255，不恢复退役UI或加session门；模型观测相应改为调用记录，IL外传独立版本期望。
 
 实际独立完整编译457源/63资源/18引用、compiler0/0错误/100警告；付款正54/0，两个负控各完整54、compile0/run1，分别26/8具名FAIL；只读Cecil22/0并保两UNVERIFIABLE，实际外传255/262/0.262.0；普通前厅60/69/14及六CLI退出0，六child/outer全0。源码、夹具维护、[原始结果与接受契约](evidence-rush629-20261112/current-r1/verification.md)分开独立限定confirmed。真实Harmony只fake目标，Cecil仅局部IL，不是原生付款/像素/完整CFG；FoyerBossRushTests及旧hash heartbeat尾未跑。原r1编译失败/r2零断言CLR异常、两IL缺证和N1/N2未验保持。本轮未实机/写档/部署/WINDOW；按授权正常合入后关对应票，不关父表。
