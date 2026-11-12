@@ -116,6 +116,9 @@ namespace EtgMultiplayer
     {
         public float x, y, sprX;
         public byte clip, frame, flags;
+        // 首枪只缓冲几何；身份用于换枪时拒用另一把枪的旧角度/手部偏移。
+        public ushort gunId, gunAngle;
+        public float gunOffsetX, gunOffsetY;
     }
 
     public sealed class PlayoutHistory

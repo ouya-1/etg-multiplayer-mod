@@ -119,6 +119,8 @@ namespace EtgMultiplayer
             // and rotates it to the aim, with hysteresis at 75/105 degrees.  Mirroring the other
             // way round draws a left-aiming gun as its own upside-down twin.
             public bool mirrored;
+            // 最新 footer 的镜像迟滞独立于身体旧样本的绘制镜像；新 visual 两者均从 false 起步。
+            public bool footerMirrored;
             public long created;
             // #225: each hand keeps its own operation bookkeeping; the receiver never infers the
             // second gun's operation state from the primary hand's slot.
@@ -1869,11 +1871,15 @@ namespace EtgMultiplayer
             // sprite: the sampled offset above is relative to the character root, and mixing the two
             // frames is what moves a remote gun off the hand.
             Vector2 centre = ghost.transform.position;
-            float angle = peer.remoteGunAngle * 360f / 65535f;
+            // 身体选了旧样本时，首枪几何也选同拍；当前身份/descriptor/资源和操作门保持即时。
+            bool playedGeometry = peer.presGunPlayed && peer.presGunId == peer.remoteGunId;
+            float footerAngle = peer.remoteGunAngle * 360f / 65535f;
+            bool footerMirrored = MirrorGun(visual.footerMirrored, footerAngle);
+            float angle = playedGeometry ? peer.presGunAngle * 360f / 65535f : footerAngle;
             // The offset is the hand the shooter's own game is drawing at this sample, measured
             // against the same character root the ghost is positioned with, so it is applied as
             // it arrives - no re-mirroring, which would double the shooter's own facing.
-            Vector2 offset = peer.remoteGunOffset;
+            Vector2 offset = playedGeometry ? peer.presGunOffset : peer.remoteGunOffset;
             // A sample that carries no hand of its own (the very first after a switch) falls back
             // to the anchor the descriptor published, so the gun never appears at the body centre.
             if (offset.sqrMagnitude < 1e-6f) offset = descriptor.handAnchor;
@@ -1904,6 +1910,7 @@ namespace EtgMultiplayer
                 return;
             }
             visual.mirrored = mirrored;
+            visual.footerMirrored = footerMirrored;
             visual.aimAngle = peer.remoteGunAngle;
             visual.stateFlags = peer.remoteGunState;
             visual.lastOperationId = peer.remoteOperationId;
@@ -1920,7 +1927,8 @@ namespace EtgMultiplayer
             // placed, so its anchor rides the same sample and aim as the gun.  It is the merged
             // file's only charge consumer and shares no mutable state with the #217/#222/#228
             // pool replay above.
-            UpdateRemoteChargeVisual(slot, peer, visual.go, resource, descriptor, angle, mirrored);
+            // Charge/VFX 仍读最新 footer 的角度，不跟随身体播放延迟。
+            UpdateRemoteChargeVisual(slot, peer, visual.go, resource, descriptor, footerAngle, footerMirrored);
             LogRemoteGun(slot, peer, "drawn");
             TickRemoteGunPresentation(slot, peer, descriptor, visual);
         }

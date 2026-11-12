@@ -478,6 +478,9 @@ namespace EtgMultiplayer
             public byte presClip, presFrame;
             public bool presFlip;
             public float presSprX;
+            public bool presGunPlayed;
+            public ushort presGunId, presGunAngle;
+            public Vector2 presGunOffset;
             // R2 dual watermark: sequence + source clock + position validity are
             // reset together per (WireSession, origin binding).
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
@@ -5401,6 +5404,7 @@ namespace EtgMultiplayer
                         float interval = 1f / Mathf.Max(cfgSendRateHz.Value, 1f);
                         Vector3 target = Vector3.zero;
                         bool played = false;
+                        p.presGunPlayed = false;
                         // 2026-10-27 播放缓冲：有发送端时间轴就按「现在 - 自适应延迟」插值（身体与动画同一时刻），
                         // 没有（旧端/裸姿态/刚换命名空间）才回到旧的最新样本外推。
                         if (cfgRemotePlayout.Value && p.playoutClock.Started && p.playoutHistory.Count >= 2)
@@ -5416,6 +5420,10 @@ namespace EtgMultiplayer
                                 p.presFrame = shown.frame;
                                 p.presFlip = (shown.flags & FlagFlipX) != 0;
                                 p.presSprX = shown.sprX;
+                                p.presGunId = shown.gunId;
+                                p.presGunAngle = shown.gunAngle;
+                                p.presGunOffset = new Vector2(shown.gunOffsetX, shown.gunOffsetY);
+                                p.presGunPlayed = true;
                                 played = true;
                                 if (extrapolated) playoutExtrapolatedFrames++; else playoutInterpolatedFrames++;
                             }

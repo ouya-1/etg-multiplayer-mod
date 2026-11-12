@@ -61,6 +61,7 @@ namespace EtgMultiplayer
         private const int PacketSize = 24;
         private const int MaxPeers = 3;
         private const byte FlagFlipX = 1, FlagBodyHidden = 2, FlagStealthed = 4, FlagAltCostume = 8;
+        private const byte FlagMetalSkin = 0x10; // Product Mod's shader-state pose bit.
 
         private static EtgMultiplayerPlugin Instance;
         private bool hosting = true, IsClient;
@@ -102,9 +103,12 @@ namespace EtgMultiplayer
             public PeerHandle handle;
             public float lastRx, lastPacketTime = -99f, lastPoseRenderTime = -99f, poseUpdatedAt = -99f;
             public bool hasPos, hasPoseSourceTick, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
+            public bool remoteMetalSkin;
             public uint poseSourceTick;
             public byte clipIndex, clipFrame;
             public float sprLocalX;
+            public ushort remoteGunId, remoteGunAngle;
+            public Vector2 remoteGunOffset;
             public ushort floor;
             public Vector2 velocity;
             public Vector3 prevNetPos, netPos, lastPos;
@@ -119,6 +123,8 @@ namespace EtgMultiplayer
 
         // ---- stubs for members the extracted methods call ----
         private void ResetRemoteRoomState(Peer player) { }
+        // Superhot native time multiplier/per-peer reset is outside the availability fixture.
+        private void ClearSuperhotClock() { }
         private void IngestWeaponFooter(Peer peer, byte[] data) { footerReads++; }
         private float SampleArrivalTime() { return Time.unscaledTime - currentDatagramQueueDelay; }
         private static bool IsCompletePacket(byte[] data)
