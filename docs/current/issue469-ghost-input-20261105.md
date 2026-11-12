@@ -2,6 +2,8 @@
 
 ## 当前接收（2026-11-12）
 
+已PR833合入并关#469/原471，保4/4(+0)、运行期未验；#466/原468同步按设计口径关闭。主控接受后核路径/owner/祖先与叶重解析/活跃消费者/证据依赖，退役两轮NumberTwo重复compile/test日志与旧#629 DLL；保Git r1 FAILED/r2完整原文、原result/aggregate、当前#469（r1未变产品）与回退#470 DLL。生成源码/EXE已由runner自清；未来fresh再生，不改旧result，local/旧拒绝/正式资源存档不动。
+
 当前进度：已勾 4/4（本轮 +0）。基线PR831/main `5fe4cdd1`，原PR471正常merge为`5d889f5a`；Lifecycle同位置冲突同时保NumberTwoStatsTranspiler及原幽灵5使用入口/1观察点，旧PROJECT_STATUS保现行。产品仍原45行partial+15行hook/HUD，无启用ghost/移动/探索/弹丸/版本变化。首轮受检`3a1ad09a`：完整458源/100warnings/0diagnostic编译成功，源码6正和六单独内存负控成功；NumberTwo切片6条CS1061/CS0103、compile1且CLR未跑，整轮FAILED。独立核确认fake漏现役CoopRevivalKind/revival，所切三方法未被本票改动，隔离候选`60bbf2fc`只补NumberTwoTests的镜像枚举与revival，独立静态修正核完；r2仅重跑该回归，compile/test0、62/0（其中common54）、4条CS0649。完整编译/源码6正6负只r1来源，实际Git确认修后src/tools及其测试输入未变，不冒r2重跑；最终[分轮原始结果核验](evidence-ghost469-20261112/verification.md)已限定confirmed，旧FAILED与外层退出引用瑕疵保留；成功项按实际输入来源接受，不合并伪造全绿轮次。执行者外层误用PowerShell反斜杠转义，外层exit不单独作为内层退出证据；各child真实记录与原compile.log保留。源码/原生签名和S0文档已分别限定独立核完，结果核待修后收齐；不重做S0全部设计。实际键鼠/手柄/Harmony安装/HUD像素/非ghost及回放运行回归仍缺证；不实机/写档/部署/发行/WINDOW。检查无待修项后正常合入关对应功能票，原下文open/PR417旧BLOCKED等为历史阶段，不改写旧结果。
 
 ## 原S2记录

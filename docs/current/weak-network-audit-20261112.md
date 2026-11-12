@@ -1,0 +1,53 @@
+# 弱网体验审查
+
+更新：2026-11-12。审查起点 `5086228f`；另一会话继续顺序合入主线，本轮只提交隔离候选，不覆盖主检出WIP。目标是弱网联机体验，不把一次扫描或一张PR当成全项目验收。
+
+## #826当前整合
+
+2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR833/main `d8190f56`；原PR832正常merge为`65bd573e`，4行产品和两测试保持原候选，自动文档融合保本会话进度。实际受检`f5f93d5c`：独立完整编译458源/63资源/18引用、compiler0/0diag/100warnings（builder摘要、非逐条警告审计），当前6例314项/0失败、compile/test0、四CS0649，两个child/outer0、前后clean。主控捕获真实stdout而非可能漏行的Transcript，源码/旧负控限制及[当前原始执行接受合同](evidence-weaknet826-20261112/current-r1/verification.md)分别独立限定confirmed。原修前6例4失败/112断言仅原508基线证据，不冒当前重跑，ordering/TTL被frame前置失败遮挡的边界保持。待正常合入关#826/原832，不改#196历史、不关#11。未实机/部署/发行/WINDOW。
+
+## 已交付候选
+
+| Issue | 限定修复 | 检查结论 | 未验边界 |
+|---|---|---|---|
+| [#826](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/826) | CoalGuy 0x1D实体迟到缓存漏frame，旧/重复seq覆盖待应用记录；产品只增加4行 | 独立离线6例314检查通过；修前同测试6例4失败；457源完整编译通过；独立源码与原始执行结果核验confirmed | Unity/tk2d真实播放、画面、真实Steam/异地弱网未验；不改变#196历史验收 |
+
+### #826精确候选与执行
+
+基线 `5086228f`。候选文件只有 `src/EtgMultiplayerEnemyChildAnimation.cs`、`tests/EnemyChildAnimationPendingTests.cs`、`tests/test_enemy_child_animation_pending.ps1`。编辑者停止写入后，独立checker检查暂存候选并各执行一次：
+
+```powershell
+# P为仓库指定的PowerShell 7绝对路径，C为该候选worktree；超时均120000ms。
+& $P -NoProfile -NonInteractive -File "$C\tests\test_enemy_child_animation_pending.ps1" -OutputDirectory "$env:TEMP\etgm-826-candidate-r1"
+# B是5086228f的五个产品输入+同一暂存候选的两个测试文件；由编排方准备。
+& $P -NoProfile -NonInteractive -File "$B\tests\test_enemy_child_animation_pending.ps1" -OutputDirectory "$env:TEMP\etgm-826-baseline-r1"
+& $P -NoProfile -NonInteractive -File "$Main\tools\build_review_candidate.ps1" -SourceDirectory "$C\src" -OutputDirectory "$env:TEMP\etgm-826-build-r1" -CompileTimeoutSeconds 90
+```
+
+- 正控：编译/测试/命令exit均0；六例通过，314条断言；4条夹具未赋值警告。
+- 修前负控：编译0、测试/命令1；六例四失败、两通过，112条已执行断言。`frame7`实际为0；回绕后迟到记录覆盖由名称差异检出。
+- 负控限制：普通ordering例先被frame断言挡住，不能声称旧/重复seq分支各自独立跑红；TTL例失败在帧起点，不能说原TTL错误。
+- 完整编译：457源、63资源、18引用，compiler exit0，100条警告、0错误。入口版本 `db5a4879`，产品来源仍为上述候选；该后继仅付款提示等无关改动，编译规则未改。
+- 回归编译完整child-animation及wire源；真实Handle→缓存→ApplyPending→Apply调用链；只有Unity/tk2d和无关依赖为桩。独立verifier亲读补丁、源码、测试、退出码及checker原始工具输出。
+- [原始离线输出](evidence-weaknet826-20261112/raw.json)、[编译结果](evidence-weaknet826-20261112/build.json)。Start-Transcript未收下native逐例stdout，raw从同一次checker的原始tool_result导出，未重跑补造。
+
+## 其他独立确认、尚未交付的范围
+
+- #828：默认LegacyP2P忽略逐消息Delivery，可靠一次性事件变不可靠。不能简单把全通道切可靠；原生HOL/公网性能未验。
+- #829：0x77非模型弹延迟从40ms升至400ms后，负drift拒收位置却续TTL，旧目标停住；结束/清理仍有效。与#8既有时钟剩余项关联。
+- 元货币：接受后remove丢过2.4秒窗口，重复claim只返回meta客户端不消费的结果。新baseline/换层能恢复，不声称重复入账。
+- 属性镜像：末份不可靠0x95丢失后无稳态重发，自漂移触发被本地去重吞掉。旧“没有消费者”注释失效；主机Coolness有实际消费者，不能整模块删除，也未证主机奖励错误。
+- BossChildren：合法多片帧在持续跨帧交错下无法组装；确认接收器反例，尚无具体Boss部件数/实机样本，不声称必然消失。
+- 玩家身体与首枪：身体取播放缓冲旧样本，枪立即读最新footer，转身时可呈现不同源时刻；只确认表现数据流，不涉及伤害。
+
+这些项仍需各自最小修复、执行与补丁核验。未核完整的连接origin、旧SlotAssign、首包可靠流起点等只是调查候选，不作确认缺陷或已修复报告。
+
+## 实际覆盖
+
+按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。
+
+**不是457个产品源文件逐行覆盖**：完整专用Boss/Goop、所有beam/同伴发送、商店/宝箱/环境事务、所有恢复journal与工具仍有未读范围；反编译源码只按行为需要对照。旧关闭/真实失败不因本扫描改写。Gitea已分页核97开放Issue/47开放PR及3里程碑；相关票已读，#8/#23超长旧工具/卡顿历史仅任务相关段，不称全部历史全文已读。
+
+## 清理与发布边界
+
+#826正负控生成exe/依赖切片已清理；完整编译scratch和DLL已由现役入口删除。保留本轮活跃候选、必要负控输入和最小结果，接受后再退役临时副本。没有游戏进程、正式部署或发行，未使用WINDOW；未触碰用户WIP、正式插件、游戏资源/存档、local或.codegraph。不统计回收字节。
