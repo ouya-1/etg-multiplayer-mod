@@ -1,6 +1,45 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using UnityEngine;
 
-public class ArkController { }
+namespace UnityEngine
+{
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
+    }
+    public class Transform { public Vector3 position; }
+}
+public class ArkController
+{
+    public Transform transform = new Transform();
+    public int enteredRanges;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void OnEnteredRange(PlayerController interactor) { enteredRanges++; }
+}
+public static class TextBoxManager
+{
+    public sealed class Notice
+    {
+        public Vector3 position;
+        public Transform parent;
+        public float duration;
+        public string text;
+        public bool instant, showContinue;
+    }
+    public static readonly List<Notice> notices = new List<Notice>();
+    public static void ShowInfoBox(Vector3 position, Transform parent, float duration, string text,
+        bool instant = true, bool showContinueText = false)
+    {
+        notices.Add(new Notice { position = position, parent = parent, duration = duration,
+            text = text, instant = instant, showContinue = showContinueText });
+    }
+}
 public class Room
 {
     public object nearest;
@@ -25,12 +64,15 @@ public partial class EtgMultiplayerPlugin
     private int pastDoorRefusals, mySlot;
     private const int PastDoorRefusalLogLimit = 3;
     private int requests;
+    private static int checks;
     private void RequestVictorySettlement() { requests++; }
     private void LogBoth(string text) { }
 
     private static void Check(bool condition, string name)
     {
+        checks++;
         if (!condition) throw new Exception("FAIL " + name);
+        Console.WriteLine("PASS " + name);
     }
     public static int Main()
     {
@@ -71,7 +113,45 @@ public partial class EtgMultiplayerPlugin
         Check(ArkInteractPrefix(ark, player), "other host Ark flow unchanged");
         Instance.IsClient = true;
         Check(!ArkInteractPrefix(ark, player), "other client Ark guard retained");
-        Console.WriteLine("PASS ARK_SETTLEMENT entry guards (stub, not Unity acceptance)");
+        Harmony harmony = new Harmony("etgm.655.ark.range.standin");
+        harmony.Patch(typeof(ArkController).GetMethod("OnEnteredRange"),
+            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ArkEnteredRangePostfix")));
+        Instance = null;
+        ark.OnEnteredRange(player);
+        Check(TextBoxManager.notices.Count == 0, "unmodded Ark range has no multiplayer notice");
+        Instance = new EtgMultiplayerPlugin { hosting = true };
+        ark.OnEnteredRange(player);
+        Check(TextBoxManager.notices.Count == 0, "inactive session Ark range has no multiplayer notice");
+        Instance.sessionStarted = true;
+        GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.END_TIMES;
+        ark.transform.position = new Vector3(10f, 20f, 3f);
+        ark.OnEnteredRange(player);
+        Check(TextBoxManager.notices.Count == 1 && TextBoxManager.notices[0].text
+            == "联机在此由主机结算团队胜利，不进入角色过去，也不计个人过去完成。",
+            "host END_TIMES range explains team victory and no personal Past");
+        TextBoxManager.Notice notice = TextBoxManager.notices[0];
+        Check(notice.parent == ark.transform && notice.position.x == 10f && notice.position.y == 22f
+            && notice.position.z == 3f && notice.duration == 5f && notice.instant && !notice.showContinue,
+            "range notice uses current Ark anchor and timed information API");
+        Check(Instance.requests == 0, "range notice does not request victory");
+        TextBoxManager.notices.Clear();
+        Instance.IsClient = true;
+        ark.OnEnteredRange(player);
+        Check(TextBoxManager.notices.Count == 1 && TextBoxManager.notices[0].text == notice.text
+            && Instance.requests == 0, "client END_TIMES range explains same existing downgrade");
+        TextBoxManager.notices.Clear();
+        GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.NONE;
+        ark.OnEnteredRange(player);
+        Check(TextBoxManager.notices.Count == 1 && TextBoxManager.notices[0].text
+            == "该入口只能由主机发起，客机不能自行进入。" && Instance.requests == 0,
+            "other client Ark range explains host authority without claiming settlement");
+        TextBoxManager.notices.Clear();
+        Instance.IsClient = false;
+        ark.OnEnteredRange(player);
+        Check(TextBoxManager.notices.Count == 0 && Instance.requests == 0,
+            "other host Ark range preserves native flow without multiplayer notice");
+        Check(ark.enteredRanges == 6, "real Harmony postfix keeps original CLR range callback");
+        Console.WriteLine("ARK_SETTLEMENT checks=" + checks + " failures=0 boundary=CLR_STANDINS_NOT_NATIVE");
         return 0;
     }
 }
