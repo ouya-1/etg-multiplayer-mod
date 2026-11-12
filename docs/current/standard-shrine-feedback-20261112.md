@@ -10,6 +10,6 @@
 
 ## 检查与边界
 
-本轮尚未full/CLR/AST/负控，完成编辑并freeze后独立检查必要当前组合，再分源码/结果独立核，不机械重跑全部旧套件。原3e6候选旧20项AST/33负控、PlanOnly、六Case只Parse，原基线首次失败和越令诊断不洗；旧被拒TEMP不读取/复制或续删。
+当前受检`a6ad67ad`已正常融合原PR708，十路径468增20删。r1实际独立执行整体 **FAILED/outer1**：完整455源/63资源/18引用编译0、0诊断/100警告，六AST20/18/15/13/13/12零失败；事务compile0/test1、178项1FAIL，名`glass-spent-repeat-local-and-nonglass-are-silent`。负控未启动。产品窄改动静审confirmed，不抵消运行失败；另有非法Spent flags使非成功包用例覆盖不足的raw疑点，独立反驳中。保[首轮结果](evidence-standard706-20261112/r1/result.json)，先核清夹具再限定复验，不机械重跑全部已绿套件。原3e6候选旧20项AST/33负控、PlanOnly、六Case只Parse，原基线首次失败和越令诊断不洗；旧被拒TEMP不读取/复制或续删。
 
 原S2完整基线/离线与R1/R2缺证保，实机声音/像素/挂点/运动/自然退休仍未验；不部署/发行、无WINDOW。当前用户积压授权优先于旧票暂停口径，正常PR合入即关对应功能票与旧重复PR，1/4(+0)，不关父表。
