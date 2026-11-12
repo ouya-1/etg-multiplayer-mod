@@ -26,7 +26,7 @@
 
 **PR积压**：[积压](issue411-pr-backlog-20261111.md)。#457 PARTIAL、#488等父、#609未实现。
 
-**并行审查**：[范围](project-audit-20261111.md)、[弱网](weak-network-audit-20261112.md)。#751/PR753 PARTIAL；子agent共享≤10。
+**并行审查**：[范围](project-audit-20261111.md)、[弱网](weak-network-audit-20261112.md)。#751/PR753 PARTIAL；[#837属性收敛](weaknet-stats-convergence-20261112.md)非编辑执行62/0、修前62/31及完整编译完成，原checker BLOCKED保；独立源码/原始结果核完，未实机；子agent共享≤10。
 
 - 近期玻璃/神龛/前厅等已合关票，原进度/失败/缺证见[积压](issue411-pr-backlog-20261111.md)。#815/823、#655/824、#555/825、#629/827、#470/831已合。#466设计/#469输入已PR833合入关票，旧FAILED/运行期缺证保；#826子动画当前编译/314检查及独立核完待合；均未实机。
 

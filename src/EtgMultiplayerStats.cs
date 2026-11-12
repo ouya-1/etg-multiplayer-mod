@@ -8,20 +8,14 @@ namespace EtgMultiplayer
 {
     // P5-6（全 20 项属性同步，载荷=**终值**）：通道 + 每槽位权威表 + 离线对账入口。
     //
-    // **现状诚实说明（核查结论）**：本 mod 现在**没有任何消费者**需要别人的这 19 项属性
-    // （`grep -rn "Coolness" src/*.cs` 零命中；Mimic 均值走的是 `AverageCurse`）。所以本模块
-    // 只建通道与对账，**不新增任何聚合/判定**——那是别项的范围，而且一旦拿它做判定就从 J3=否
-    // 变成 J3=是，必须重新评估升版。
+    // 本表已有消费者：WorldLoot.RoomRewardCoolness 从已连接槽位的 values[4] 读取 Coolness，
+    // 用于主机房间奖励；本模块只传终值与维护镜像，不改原生属性或扩展聚合规则。
     //
-    // 发送时机（**事件驱动 + 有界频率 + 变化去重**）：
-    //   * 触发：原生 `PlayerStats.RecalculateStats` 的 postfix（`StatRecalcPostfix` → 本模块的
-    //     `NoteLocalStatDirty`）。属性**不重算不生效**，所以"重算"就是"某个玩家的属性刚变了"
-    //     的离散事件；**不**每帧发、**不**周期心跳（设计包 §3.2）。
-    //   * 有界频率：两次上行之间至少 `StatsMinSendInterval`（0.25s）——同一帧里连着重算几次
-    //     只会走出去一条。
-    //   * 变化去重：19 个终值与"上一次真正发出去的那一份"逐值相等就不发（计数可见）。
-    //   * 会话/换层后的第一份：`LocalVitalsReady()` 一成立就发一条基线（否则主机永远不知道
-    //     一个从不重算的玩家的属性）。
+    // 上行由原生重算标脏，至少间隔 0.25s；普通同值去重，基线与 self drift 强制补发。
+    // 只有传输收下包（Sent/BufferConsumed）才更新上次发送值、基线与 dirty；暂拒下一拍再试。
+    // 主机沿用 0.2s 计时器广播全快照，即使 revision 不变也发，避免最后一包丢失后永久旧镜像。
+    // 稳定四人载荷 408B：每客机约 2.04KB/s、三客机约 6.12KB/s，不含封套/传输开销；不每帧发。
+    // 会话/换层后的第一份在 LocalVitalsReady() 成立时发送，不依赖原生恰好重算。
     //
     // 落地（**终值口径**）：接收端把 19 个终值**原样**写进每槽位表（`PlayerStatsTable.Apply`），
     // 不重算修饰符分解、不解释反向/取整语义（那是消费者的事）。属性所属端才是权威，所以
@@ -123,12 +117,13 @@ namespace EtgMultiplayer
                     statsDedupSkipped++;
                     return;
                 }
+                SendResult result = TrySendWorldPacketToPeer(BuildPlayerStatsPacket(mySlot, statsScratch), manualPeer);
+                if (result != SendResult.Sent && result != SendResult.BufferConsumed) return;
                 Array.Copy(statsScratch, statsLastSent, statsScratch.Length);
                 statsBaselineSent = true;
                 statsDirty = false;
                 // 本机自己那一槽也进镜像表：客户端用它做"主机对我的看法"的对账（见快照路径）。
                 statsTable.Apply(LocalStatsSlot(), statsScratch);
-                SendWorldPacket(BuildPlayerStatsPacket(mySlot, statsScratch), manualPeer);
                 statsReportsSent++;
             }
             else if (hosting)
@@ -148,7 +143,7 @@ namespace EtgMultiplayer
                 if (statsSnapshotTimer <= 0f)
                 {
                     statsSnapshotTimer = StatsSnapshotInterval;
-                    if (statsTable.Revision != statsSnapshotRevision) BroadcastPlayerStats();
+                    BroadcastPlayerStats();
                 }
             }
             if (statsDiagTimer <= 0f)
@@ -188,7 +183,7 @@ namespace EtgMultiplayer
             statsSnapshotTimer = 0f;                          // 变化立刻广播，不等下一拍
         }
 
-        // 主机快照（落地与对账用）。与 `BroadcastPlayerVitals` 同形态：revision 门 + 逐槽位记录。
+        // 主机全量快照：允许重复 revision；接收端只拒旧版本，同版本仍用于 self drift 对账。
         private byte[] BuildPlayerStatsSnapshot()
         {
             byte[] slots = statsTable.Slots();
@@ -222,10 +217,11 @@ namespace EtgMultiplayer
                 statsSnapshotRejected++;
                 return;
             }
-            if (hasStatsSnapshot && unchecked((int)(revision - statsSnapshotRevision)) <= 0) return;
+            if (hasStatsSnapshot && unchecked((int)(revision - statsSnapshotRevision)) < 0) return;
+            bool newer = !hasStatsSnapshot || revision != statsSnapshotRevision;
             hasStatsSnapshot = true;
             statsSnapshotRevision = revision;
-            statsSnapshotsApplied++;
+            if (newer) statsSnapshotsApplied++;
             int mine = LocalStatsSlot();
             statsMirrorScratch.Clear();
             foreach (KeyValuePair<int, float[]> pair in statsSnapshotRows) statsMirrorScratch.Add(pair.Key);
@@ -246,6 +242,7 @@ namespace EtgMultiplayer
                 // 还没有本地基线（刚换层/刚重连）：先按主机那份建镜像，再推我自己的真值。
                 if (own == null) statsTable.Apply(mine, row);
                 statsSelfDrift++;
+                statsBaselineSent = false;                       // 强制补发，不能被本地同值去重吞掉
                 statsDirty = true;
                 statsResendsQueued++;
             }
