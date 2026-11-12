@@ -122,6 +122,8 @@ namespace UnityEngine
         public static Vector3 zero { get { return new Vector3(0f, 0f, 0f); } }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
     }
 
     public struct Color
@@ -217,6 +219,10 @@ public sealed class PlayerController : MonoBehaviour
     public int nativeDisposals;
     public int deadFlagClears;
     public Vector2 lastResurrectionPoint;
+    private RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
+    private bool m_inExitLastFrame;
+    public bool InExitCell;
+    public object CurrentExitCell;
     public PlayerInputState CurrentInputState = PlayerInputState.AllInput;
 
     public PlayerController()
@@ -449,6 +455,7 @@ namespace Dungeonator
 
     public static class RoomExtensions
     {
+        public static RoomHandler GetAbsoluteRoom(this Vector2 position) { return RoomHandler.Shared; }
         public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return RoomHandler.Shared; }
     }
 }
@@ -952,7 +959,8 @@ namespace EtgMultiplayer
             return new Guid(identity);
         }
 
-        private void ObserveCoopVitals(int slot, int deaths, bool down) { }
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? downAnchor) { }
+        private void ReleaseGhostCorpse(int slot) { }
 
         private bool EnvironmentReplayAllowed() { return true; }
 
@@ -1000,6 +1008,9 @@ namespace EtgMultiplayer
 
         private bool TryReplayChestCarrySource(int id, Vector2 position)
         { throw new NotSupportedException("Carry replay is outside the chest revival fixture."); }
+
+        private void HandleDemonFaceWaterState(DemonFaceWaterEvent state)
+        { throw new NotSupportedException("Demon face water replay is outside the chest revival fixture."); }
 
         private void HandleTorchState(TorchEvent state)
         { throw new NotSupportedException("Torch replay is outside the chest revival fixture."); }

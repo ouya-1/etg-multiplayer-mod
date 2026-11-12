@@ -309,7 +309,7 @@ namespace EtgMultiplayer
             {
                 if (pair.Key == (IsClient ? mySlot : 0) || !pair.Value.downed) continue;
                 Vector2 there;
-                if (!TryCoopPosition(pair.Key, out there)) continue;
+                if (!TryCoopAnchor(pair.Key, out there)) continue;
                 if ((there - here).sqrMagnitude > RescueRadius * RescueRadius) continue;
                 Camera camera = gm.MainCameraController != null ? gm.MainCameraController.Camera : null;
                 Vector2 screen;

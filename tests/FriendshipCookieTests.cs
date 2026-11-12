@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -10,6 +11,11 @@ namespace HarmonyLib
 {
     public static class AccessTools
     {
+        public static FieldInfo Field(Type type, string name)
+        {
+            return type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static);
+        }
         public static MethodInfo Method(Type type, string name)
         {
             return type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic
@@ -49,12 +55,20 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public RoomHandler GetAbsoluteRoom() { return RoomHandler.Shared; }
         public static Vector2 operator +(Vector2 left, Vector2 right)
         { return new Vector2(left.x + right.x, left.y + right.y); }
         public static Vector2 operator -(Vector2 left, Vector2 right)
         { return new Vector2(left.x - right.x, left.y - right.y); }
     }
-    public struct Vector3 { public float x, y, z; }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
+    }
     public static class Time { public static float unscaledTime = 10f; }
     public static class Mathf
     {
@@ -62,6 +76,10 @@ namespace UnityEngine
     }
 }
 
+namespace Dungeonator
+{
+    public sealed class RoomHandler { public static readonly RoomHandler Shared = new RoomHandler(); }
+}
 public enum ColliderType { HitBox }
 public enum PlayerInputState { AllInput, NoInput }
 public sealed class tk2dSpriteAnimationClip { public string name; }
@@ -79,6 +97,7 @@ public sealed class MockBody
 {
     public Vector2 center;
     public Vector2 GetUnitCenter(ColliderType type) { return center; }
+    public void Reinitialize() { }
 }
 public sealed class MockTransform { public Vector3 position; }
 public sealed class HealthHaver
@@ -99,6 +118,10 @@ public sealed class PlayerController
     public readonly List<string> effects = new List<string>();
     public bool ForceZeroHealthState, UseArmorlessAnim, IsCurrentlyCoopReviving, throwAtTail;
     public int nativeDisposals, deadFlagClears;
+    private RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
+    private bool m_inExitLastFrame;
+    public bool InExitCell;
+    public object CurrentExitCell;
     public PlayerInputState CurrentInputState;
     public Vector2 CenterPosition { get { return specRigidbody.center; } }
     public int GetInstanceID() { return id; }
@@ -215,6 +238,12 @@ namespace EtgMultiplayer
         private IEnumerator heroSacrificeRoutine;
         private PlayerController heroSacrificePlayer;
         private bool localCloneWaiting, clonePreparationPending, localGunSoulWaiting;
+        private Vector2 localDownAnchor;
+        private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
+        private void ClearGhostCorpses() { }
+        private void ReleaseMinimapMarkers() { }
+        private void ClearGhostExploration() { }
+        private void ReleaseGhostCorpse(int slot) { }
         private sealed class GunSoulResetPlan { }
         private GunSoulResetPlan gunSoulReset;
         private void ClearGunSoulReset() { gunSoulReset = null; }
@@ -417,7 +446,7 @@ namespace EtgMultiplayer
                 if (client.started.Count == 1) Drain(client.started[0]);
                 Check(GameManager.Instance.PrimaryPlayer.healthHaver.health == 6f && !client.localDowned, "codec full health not ordinary heal");
             }
-            host.ObserveCoopVitals(1, 2, true);
+            host.ObserveCoopVitals(1, 2, true, new Vector2(10f, 0f));
             Check(host.GetCoopLife(1).revival == CoopRevivalKind.Ordinary && host.GetCoopLife(1).downed, "new death clears full revival");
             Check(host.CommitCoopRevival(1, 2, 0, 2) && host.GetCoopLife(1).revival == CoopRevivalKind.Ordinary
                 && !host.CommitCoopRevival(1, 2, 0, 2, CoopRevivalKind.FriendshipCookie), "ordinary rescue wins same death");

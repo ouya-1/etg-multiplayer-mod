@@ -28,6 +28,7 @@ namespace UnityEngine
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public Dungeonator.RoomHandler GetAbsoluteRoom() { return null; }
     }
     public struct Color
     {
@@ -62,6 +63,9 @@ public static class CompletionNative
     }
 }
 public enum PlayerInputState { NoInput, AllInput }
+public enum ColliderType { HitBox }
+public struct IntVector2 { public int x, y; }
+namespace Dungeonator { public sealed class RoomHandler { } }
 public sealed class HealthHaver : UnityEngine.Object
 {
     public PlayerController owner;
@@ -98,6 +102,10 @@ public sealed class HealthHaver : UnityEngine.Object
 }
 public sealed class SpeculativeRigidbody : UnityEngine.Object
 {
+    public delegate void MovementRestrictorDelegate(SpeculativeRigidbody body, IntVector2 previous,
+        IntVector2 current, ref bool valid);
+    public MovementRestrictorDelegate MovementRestrictor;
+    public Vector2 GetUnitCenter(ColliderType type) { return Vector2.zero; }
     public bool collide = true;
     public Vector2 velocity;
     public int reinitializations;
@@ -218,6 +226,14 @@ namespace EtgMultiplayer
         private float localRecoveryStart, vitalsSendTimer = 4f, recoveryHandshakeTimer, clientRecoveryTimer;
         private float clientHostResumeDiagTimer, recoveryHandshakeRejectTimer, sinceLastRx, helloTimer;
         private long clientRecoveryRestores;
+        private Vector2 localDownAnchor;
+        private SpeculativeRigidbody ghostMovementBody;
+        private Dungeonator.RoomHandler ghostDepartureRoom;
+        private static bool IsPermanentSecretRoom(Dungeonator.RoomHandler room) { return false; }
+        private void RestrictGhostMovement(SpeculativeRigidbody body, IntVector2 previous,
+            IntVector2 current, ref bool valid) { }
+        private void ClearGhostExploration(PlayerController player = null) { }
+        private void ReleaseGhostCorpse(int slot) { }
         // #413：产品在 `RestoreCoopPlayerNative` 里新调的两个方法。这个切片只投影该函数本体，
         // 而它自己的 stub 世界没有 Unity 类型，所以这里给它们留空实现，让切片的契约不变。
         private void RestoreCoopStatusLayer(PlayerController player) { }
@@ -312,7 +328,7 @@ namespace EtgMultiplayer
         private uint CheckpointLayoutHash() { return 99; }
         private void ProtectForRecovery() { }
         private CoopLife GetCoopLife(int slot) { return coopLives[slot]; }
-        private void ObserveCoopVitals(int slot, int deaths, bool down) { observations++; }
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? anchor) { observations++; }
         private void PersistClientRecovery() { persists++; }
         private void ReplayRecentDeathDescriptors() { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }

@@ -209,7 +209,8 @@ try {
                 ('-r:' + (Join-Path $output '0Harmony.dll')),
                 ('-r:' + (Join-Path $output 'Mono.Cecil.dll')),
                 "-out:$executable", $fixture, $chestInput, $protocolPath, $reliablePath,
-                (Join-Path $source 'EtgMultiplayerTorchWire.cs'), $membersPath)) {
+                (Join-Path $source 'EtgMultiplayerTorchWire.cs'),
+                (Join-Path $source 'EtgMultiplayerDemonFaceWaterWire.cs'), $membersPath)) {
                 $start.ArgumentList.Add($argument)
             }
         } else {

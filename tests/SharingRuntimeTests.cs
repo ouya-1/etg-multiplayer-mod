@@ -69,7 +69,7 @@ public sealed partial class RuntimeSmokeTests
                 Invoke("HandlePickupShare", share, ownerEndpoint);
                 Check(GateValue<Guid>(entry, "owner") == owner, "stale owner coordinates cannot publish a private item");
                 SetField(peer, "lastPacketTime", Time.unscaledTime);
-                Invoke("ObserveCoopVitals", 1, 1, true);
+                Invoke("ObserveCoopVitals", 1, 1, true, point);
                 Invoke("HandlePickupShare", share, ownerEndpoint);
                 Check(GateValue<Guid>(entry, "owner") == owner, "a downed owner cannot publish private equipment");
                 PickupMap("coopLives").Clear();

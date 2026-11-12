@@ -95,7 +95,8 @@ namespace EtgMultiplayer
         // 0.260.0 = **未部署**：#628 Marine原失甲掉盔事件0xE1；内包wire byte仍255。
         // 0.261.0 = **未部署**：#608 既有Kickable flags bit4携原生timerVFX活动状态；wire byte仍255。
         // 0.262.0 = **未部署**：#555 恶魔脸水弹共享奖励事务使用Environment kind15；保留CursePot13/Torch14与wire byte255。
-        public const string PluginVersion = "0.262.0";
+        // 0.263.0 = **未部署**：#473 0x34追加本人固定倒地锚点8B，0x74 bit16携活人探索并集；wire byte仍255。
+        public const string PluginVersion = "0.263.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -5461,6 +5462,7 @@ namespace EtgMultiplayer
             // R11（用户要求：队友需要在小地图显示）：原生只给本地玩家画地图标记，这里在同一个
             // Minimap 下为每个远端队友补一个。放在呈现之后，标记的可见性直接取同一帧的身体结论。
             TickMinimapMarkers(dt);
+            TickGhostCorpses();
             // 孤儿清理（用户 2026-09-23 现场读数：`ghosts` 字典一度到 **471** 条）：队友从
             // `remotePlayers` 消失时不一定经过上面的 `dead` 分支，剩下的键原本只会在 `!localInGame`
             // 时被整体清掉 ⇒ 泄漏。这里每帧只做一次"字典比队友多"的便宜判断，多了才扫。
@@ -6178,6 +6180,7 @@ namespace EtgMultiplayer
             ghostCostumes.Clear();
             DisposeAllRemoteGunVisuals("ghosts cleared");
             ReleaseMinimapMarkers();
+            ClearGhostCorpses();
             remotePresentations.Clear();
             lastFlashDamage.Clear();
             metalSkinOriginalShader.Clear();
@@ -7180,7 +7183,7 @@ namespace EtgMultiplayer
                 case MsgLobbyKick:
                     return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
                 case MsgVitalsReport:
-                    return data.Length >= 8 + VitalsRecordSize;
+                    return data.Length == 16 + VitalsRecordSize;
                 case MsgSpiceState:
                     return data.Length == 12 && data[5] <= MaxPeers && data[6] <= 4
                         && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;

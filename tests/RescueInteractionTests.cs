@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private const float RescueRadius=2.5f;
         private const byte MsgRescuePulse=0x61;
-        private sealed class CoopLife { public Guid identity; public int deaths=1; public bool downed=true; }
+        private sealed class CoopLife { public Guid identity; public int deaths=1; public bool downed=true; public Vector2 anchor; }
         private readonly Dictionary<int,CoopLife> coopLives = new Dictionary<int,CoopLife>();
         private readonly Dictionary<int,Guid> identities = new Dictionary<int,Guid>();
         private readonly Dictionary<int,Vector2> positions = new Dictionary<int,Vector2>();
@@ -78,7 +78,14 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return ready; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private Guid ParticipantForSlot(int slot) { Guid value; return identities.TryGetValue(slot,out value) ? value : Guid.Empty; }
-        private bool TryCoopPosition(int slot,out Vector2 position) { return positions.TryGetValue(slot,out position); }
+        private bool TryCoopAnchor(int slot,out Vector2 position)
+        {
+            position = new Vector2();
+            CoopLife life;
+            if (!positions.ContainsKey(slot) || !coopLives.TryGetValue(slot, out life)) return false;
+            position = life.anchor;
+            return true;
+        }
         private CoopLife GetCoopLife(int slot) { return coopLives[slot]; }
         private byte[] BuildPacket(byte kind,int slot,Vector3 position) { return new byte[24]; }
         private void SendWorldPacket(byte[] packet,object peer) { sent=packet; sends++; }
@@ -99,7 +106,7 @@ namespace EtgMultiplayer
         {
             Guid id=Guid.NewGuid();
             identities[slot]=id;
-            coopLives[slot]=new CoopLife {identity=id};
+            coopLives[slot]=new CoopLife {identity=id,anchor=position};
             positions[slot]=position;
         }
         private static bool Press() { return CoopInteractionPressed(BraveInput.instance.ActiveActions.InteractAction,GameManager.Instance.PrimaryPlayer); }
@@ -140,10 +147,11 @@ namespace EtgMultiplayer
             p=Reset(slot); p.positions.Clear(); Check(Press(),"missing fresh connected position");
             p=Reset(slot); p.coopLives[1-slot].identity=Guid.Empty; Check(Press(),"empty identity");
             p=Reset(slot); p.identities[1-slot]=Guid.NewGuid(); Check(Press(),"reused slot identity");
-            p=Reset(slot); p.positions[1-slot]=new Vector2(2.5f,0); Check(!Press(),"inclusive range");
-            p.positions[1-slot]=new Vector2(2.501f,0); Check(Press(),"outside range");
-            p.positions[1-slot]=new Vector2(float.NaN,0); Check(Press(),"nonfinite position");
-            p.positions[1-slot]=new Vector2(11,0); GameManager.Instance.PrimaryPlayer.specRigidbody.position=new Vector2(10.5f,0);
+            p=Reset(slot); p.positions[1-slot]=new Vector2(20f,0); Check(!Press(),"moving ghost does not move rescue anchor");
+            p.coopLives[1-slot].anchor=new Vector2(2.5f,0); Check(!Press(),"inclusive range");
+            p.coopLives[1-slot].anchor=new Vector2(2.501f,0); Check(Press(),"outside range");
+            p.coopLives[1-slot].anchor=new Vector2(float.NaN,0); Check(Press(),"nonfinite position");
+            p.coopLives[1-slot].anchor=new Vector2(11,0); GameManager.Instance.PrimaryPlayer.specRigidbody.position=new Vector2(10.5f,0);
             Check(Press(),"nearby body in different room");
             p=Reset(slot); p.coopLives.Clear(); p.Add(slot,new Vector2(1,0)); Check(Press(),"never rescue self");
             p=Reset(slot); p.Add(2,new Vector2(.5f,0)); p.Add(3,new Vector2(2,0));
