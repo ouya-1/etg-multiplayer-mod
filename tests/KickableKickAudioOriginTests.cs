@@ -33,6 +33,7 @@ namespace UnityEngine
     public class GameObject
     {
         public string name;
+        public bool activeSelf = true;
         public Transform transform = new Transform();
         public GameObject() { }
         public GameObject(string value) { name = value; }
@@ -79,6 +80,8 @@ public class KickableObject : Component
 {
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Sprite sprite = new Sprite();
+    // 原生 timerVFX 是 GameObject；CaptureKickable 只读取存在性与 activeSelf。
+    public GameObject timerVFX;
     public KickableObject() { minor = new MinorBreakable(); }
     public float GetDistanceToPoint(Vector2 point)
     {
@@ -113,6 +116,13 @@ public static class AkSoundEngine
 
 namespace EtgMultiplayer
 {
+    // 仅来源回归的发送/连接桩；#859 的真实 wrapper/backpressure 在独立 fixture 内切片。
+    public struct PeerHandle
+    {
+        public int id;
+    }
+    public enum SendResult { Sent, Dropped, Failed, BufferConsumed, WouldBlock, NotConnected, InvalidPacket }
+
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
@@ -135,9 +145,28 @@ namespace EtgMultiplayer
         private readonly List<byte[]> sentPackets = new List<byte[]>();
         private int kickRequests;
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private const float PeerTimeout = 8f;
+        private int hostFloorCounter = 1;
+        private bool TransportReady { get { return true; } }
+        private bool PeerSendable(PeerHandle handle) { return true; }
+        private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle handle)
+        {
+            sentPackets.Add(packet);
+            return SendResult.Sent;
+        }
+        private GunSoulPlan gunSoulReset;
+        private sealed class GunSoulPlan
+        {
+            public bool worldStarted;
+            public GunSoulFrame frame;
+        }
+        private struct GunSoulFrame { public byte phase; }
 
         private sealed class Peer
         {
+            public int assignedSlot;
+            public float lastRx;
             public bool hasPos = true;
             public Vector3 netPos;
         }
@@ -180,6 +209,7 @@ namespace EtgMultiplayer
             Instance = plugin;
             plugin.IsClient = client;
             plugin.hosting = !client;
+            plugin.peers[new PeerHandle { id = 1 }] = new Peer { assignedSlot = 1 };
             GameManager.Instance = new GameManager();
             AkSoundEngine.posted.Clear();
             return plugin;
