@@ -23,9 +23,6 @@ namespace EtgMultiplayer
         private dfButton foyerLobbyCharacterButton;
         private dfLabel[] foyerLobbyEventLines;
         private readonly List<string> foyerLobbyEvents = new List<string>();
-        private int foyerKickConfirmSlot = -1;
-        private Guid foyerKickConfirmIdentity;
-        private float foyerKickConfirmUntil;
         private uint lobbyEpoch, lobbyRevision, lobbyStartId, lobbySeenRevision, lobbyRequestId, lobbyRetiredEpoch;
         private byte lobbyMembers, lobbyReady, lobbyAcks, lobbyStage, lobbySeconds, lobbyFoyerMask;
         // 设计 §5.2：房主可编辑房间规则（首版一条：同角色策略），随快照作为权威状态下发；
@@ -143,8 +140,6 @@ namespace EtgMultiplayer
             teamLeaveConfirmUntil = 0f;
             teamRoomJoined = false;
             teamOwnSlot = 0;
-            foyerKickConfirmSlot = -1;
-            foyerKickConfirmIdentity = Guid.Empty;
             Array.Clear(lobbyAcknowledgedRequests, 0, lobbyAcknowledgedRequests.Length);
             lobbyLocalCharacter = 255;
             foyerLanScanned = false;
@@ -306,86 +301,6 @@ namespace EtgMultiplayer
         private void AcceptLobbyKick(byte[] packet)
         {
             if (packet[6] == 0) AcceptLobbyRemoval(packet);
-        }
-
-        private void SelectNextLobbyCharacter()
-        {
-            if (sessionStarted || lobbyStage != 0 || lobbyReadyPending || !LocalFoyerReady()
-                || (lobbyReady & (1 << (IsClient ? mySlot : 0))) != 0 || Foyer.Instance == null) return;
-            GameManager gm = GameManager.Instance;
-            PlayerController old = gm.PrimaryPlayer;
-            FoyerCharacterSelectFlag[] flags =
-                Foyer.Instance.GetComponentsInChildren<FoyerCharacterSelectFlag>(true);
-            GameObject nextPrefab = null;
-            GameObject firstPrefab = null;
-            int current = (int)old.characterIdentity;
-            int nextIdentity = int.MaxValue;
-            int firstIdentity = int.MaxValue;
-            // 设计 §5.3：房主把同角色策略设成"禁止"时，本机选角跳过已被队友占用的角色；
-            // 读数未知的席位不算占用（宁可多给一个选项，也不假装知道队友选了什么）。
-            bool forbidDuplicates = !FoyerLobbyRules.SameCharacterAllowed(lobbyRules);
-            int ownLobbySlot = IsClient ? mySlot : 0;
-            if (forbidDuplicates) CollectLobbyCharacterMask();
-            for (int i = 0; i < flags.Length; i++)
-            {
-                FoyerCharacterSelectFlag flag = flags[i];
-                if (flag == null || flag.IsCoopCharacter || flag.IsAlternateCostume
-                    || flag.IsEevee || flag.IsGunslinger || !flag.PrerequisitesFulfilled()
-                    || !flag.CanBeSelected() || string.IsNullOrEmpty(flag.CharacterPrefabPath)) continue;
-                GameObject prefab = BraveResources.Load(flag.CharacterPrefabPath) as GameObject;
-                PlayerController character = prefab == null ? null : prefab.GetComponent<PlayerController>();
-                if (character == null || (byte)character.characterIdentity > 10) continue;
-                int identity = (int)character.characterIdentity;
-                if (forbidDuplicates)
-                {
-                    bool taken = false;
-                    for (int slot = 0; slot <= MaxPeers; slot++)
-                        if (slot != ownLobbySlot && (lobbyMembers & (1 << slot)) != 0
-                            && lobbyCharacterMask[slot] == identity + 1) taken = true;
-                    if (taken) continue;
-                }
-                if (identity < firstIdentity) { firstIdentity = identity; firstPrefab = prefab; }
-                if (identity > current && identity < nextIdentity)
-                {
-                    nextIdentity = identity;
-                    nextPrefab = prefab;
-                }
-            }
-            if (nextPrefab == null) nextPrefab = firstPrefab;
-            if (nextPrefab == null)
-            {
-                if (forbidDuplicates)
-                    NoteLobbyEvent(MenuText("Every selectable character is taken by a teammate",
-                        "可选角色已被队友占满"));
-                return;
-            }
-            if (nextIdentity == int.MaxValue && firstIdentity == current) return;
-            GameObject created = null;
-            try
-            {
-                created = UnityEngine.Object.Instantiate(nextPrefab, old.transform.position, Quaternion.identity);
-                created.SetActive(true);
-                PlayerController replacement = created.GetComponent<PlayerController>();
-                if (replacement == null) { UnityEngine.Object.Destroy(created); return; }
-                replacement.PlayerIDX = 0;
-                replacement.Reinitialize();
-                gm.PrimaryPlayer = replacement;
-                GameManager.PlayerPrefabForNewGame = nextPrefab;
-                GameManager.PlayerPrefabForNewGame = null;
-                Foyer.Instance.ProcessPlayerEnteredFoyer(replacement);
-                Foyer.Instance.PlayerCharacterChanged(replacement);
-                UnityEngine.Object.Destroy(old.gameObject);
-                lastSentIdentity = 255;
-                lobbyLocalCharacter = (byte)replacement.characterIdentity;
-                if (hosting && !IsClient) ResetLobbyReadiness();
-                LogBoth("Lobby character changed to " + replacement.characterIdentity);
-            }
-            catch (Exception error)
-            {
-                gm.PrimaryPlayer = old;
-                if (created != null) UnityEngine.Object.Destroy(created);
-                LogBoth("Lobby character change failed: " + error);
-            }
         }
 
         private void ResetLobbyReadiness()
