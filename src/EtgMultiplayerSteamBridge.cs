@@ -1250,7 +1250,7 @@ namespace EtgMultiplayer
             if (steamLobby != null) steamLobby.NoteTransportOpened(ok, error);
             LogBoth("Steam P2P session open to host " + hostSteamId + ": ok=" + ok
                 + (ok ? "" : " error=" + error) + " limit=" + SteamTransportPolicy.StartDatagramBytes
-                + "B mode=" + (SteamTransportPolicy.ReliableMode ? "reliable" : "unreliable"));
+                + "B mode=per-policy");
             if (!ok)
             {
                 SetSteamEvent("transport-failed:" + error);
@@ -2298,14 +2298,14 @@ namespace EtgMultiplayer
             }
         }
 
-        // R14（计划 5.2）：探针发送也走策略化 `TrySend`。这条 Legacy 路径的可靠档**仍由通道决定**
-        // （行为不变）；具体 opcode → delivery 的映射表是 P3 的工作。
+        // 探针没有业务 opcode，仍用显式档位构造请求；不把它当成生产的全局可靠模式。
+        // 旧可靠探针用 EP2PSendReliable（无 Nagle），现在明确表达为 ReliableNoNagle。
         private static TransportSendPolicy ProbeSendPolicy(ChannelId channel)
         {
             TransportSendPolicy policy = default(TransportSendPolicy);
             policy.Channel = channel;
             policy.Delivery = SteamTransportPolicy.ReliabilityFor(channel) == SteamReliability.Reliable
-                ? DeliveryKind.Reliable
+                ? DeliveryKind.ReliableNoNagle
                 : DeliveryKind.UnreliableNoDelay;
             return policy;
         }

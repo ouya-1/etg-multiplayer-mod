@@ -6,9 +6,9 @@
 // （`tests/test_opcode_reachability.ps1`）直接按文本读，不受游戏程序集与 Steam runtime 影响。
 //
 // 两个档位（计划 §9.1 要求分两次落地，**不是**重复劳动）：
-//   * 兼容档（`LiveChannelFor`，P2 生效）：逐字沿用迁移前的通道分类（State/Bulk/Control 三个集合 + 其余
-//     Event），投递语义仍由 `SteamTransportPolicy.ReliabilityFor` 的全局档决定 —— 这一步**不新增语义**。
-//   * 正式档（`Table` + `TryGet`，P3 生效）：§9.3 那张表的逐 opcode 分类。每一行都能追溯到 §9.3：
+//   * 历史兼容档（`LiveChannelFor`）：保留迁移前的通道分类（State/Bulk/Control 三个集合 + 其余
+//     Event）供诊断对照；旧 `ReliabilityFor` 全局档只供兼容 helper / 探针构造请求，不控制生产发送。
+//   * 正式档（`Table` + `TryGet`，P3 已生效）：§9.3 那张表的逐 opcode 分类。每一行都能追溯到 §9.3：
 //     `Audited` = §9.3 明确列出；`Planned` = §9.3 标为「候选」，必须在 P3 的逐 opcode 审计
 //     （是否完整快照 / 是否含一次性事件 / 谁拥有重试 / 丢失后靠什么修复 / 依赖哪种应用确认）后定版。
 //     没有落进表里的 opcode 就是「尚未审计」：正式档**不允许**拿它兜底 —— §9.3 的保守规则要求未知/非法
@@ -38,7 +38,7 @@ namespace EtgMultiplayer
     }
 
     // 一条 opcode 策略：业务通道 + 投递语义 + SDK lane。
-    // `Channel`/`Delivery` 描述的是**正式档目标**（P3 启用），不是当前线上行为；当前行为见 `LiveChannelFor`。
+    // `Channel`/`Delivery` 是当前生产发送边界使用的正式策略；`LiveChannelFor` 仅保留历史分类对照。
     internal struct TransportOpcodePolicy
     {
         public byte Opcode;

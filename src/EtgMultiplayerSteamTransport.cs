@@ -58,7 +58,7 @@ namespace EtgMultiplayer
             LogBoth("Steam P2P transport installed: backend=" + TransportName(TransportKind.Steam)
                 + " capability=" + ActiveSteamTransportCapability
                 + " limit=" + SteamTransportPolicy.StartDatagramBytes
-                + "B mode=" + (SteamTransportPolicy.ReliableMode ? "reliable" : "unreliable")
+                + "B mode=per-policy"
                 + " channels=" + SteamTransportPolicy.ChannelCount);
         }
 
@@ -463,11 +463,20 @@ namespace EtgMultiplayer
                     payload = new byte[count];
                     Array.Copy(buffer, offset, payload, 0, count);
                 }
-                // R14（计划 5.2）：这条 Legacy 路径的可靠性**仍然由 channel 决定**（行为不变）——
-                // `policy.Delivery` 是请求，由 Sockets adapter 真正翻成 send flags；
-                // 具体 opcode → delivery 的映射表属 P3 的工作，不在这一步换语义。
-                EP2PSend sendType = SteamTransportPolicy.ReliabilityFor(policy.Channel) == SteamReliability.Reliable
-                    ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliableNoDelay;
+                // 按本次请求映射，不用全局探针档覆盖 opcode 策略。
+                // Legacy Reliable 本身不做 Nagle 合包；WithBuffering 才允许攒到 MTU / 约 200ms。
+                EP2PSend sendType;
+                switch (policy.Delivery)
+                {
+                    case DeliveryKind.Unreliable: sendType = EP2PSend.k_EP2PSendUnreliable; break;
+                    case DeliveryKind.UnreliableNoDelay: sendType = EP2PSend.k_EP2PSendUnreliableNoDelay; break;
+                    case DeliveryKind.Reliable: sendType = EP2PSend.k_EP2PSendReliableWithBuffering; break;
+                    case DeliveryKind.ReliableNoNagle: sendType = EP2PSend.k_EP2PSendReliable; break;
+                    default:
+                        SendsInvalidPackets++;
+                        LastError = "bad-delivery";
+                        return SendResult.InvalidPacket;
+                }
                 try
                 {
                     if (!SteamNetworking.SendP2PPacket(target, payload, (uint)count,
@@ -524,7 +533,7 @@ namespace EtgMultiplayer
                     + ":oversize=" + SendsRefusedOversize + ":drained=" + OversizeDrained
                     + ":unreadable=" + OversizeUnreadable + ":rxErr=" + ReceiveErrors
                     + ":limit=" + MaxDatagramBytes + "B"
-                    + (SteamTransportPolicy.ReliableMode ? ":mode=reliable" : ":mode=unreliable")
+                    + ":mode=per-policy"
                     + (LastError.Length == 0 ? "" : ":last=" + LastError);
             }
 

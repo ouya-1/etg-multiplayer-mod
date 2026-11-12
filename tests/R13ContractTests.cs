@@ -489,20 +489,22 @@ public static class R13ContractTests
         Check(!SteamTransportPolicy.AcceptChannel((ChannelId)7, out policyError)
             && policyError == SteamTransportPolicy.ChannelError,
             "channel: a channel outside the contract is refused by name");
-        bool unreliableDefault = true;
+        // 这里只测保留的历史 helper / 探针档位，不代表生产 adapter 的可靠性。
+        // 生产每包 Delivery 的 SDK 映射由 SteamLegacyDeliveryTests 经真实 TrySend 覆盖。
+        bool unreliableProbeDefault = true;
         foreach (ChannelId channel in new ChannelId[] { ChannelId.Control, ChannelId.State, ChannelId.Event, ChannelId.Bulk })
             if (SteamTransportPolicy.ReliabilityFor(channel) != SteamReliability.UnreliableNoDelay)
-                unreliableDefault = false;
-        Check(unreliableDefault,
-            "mode: every channel defaults to unreliable-no-delay so the application reliability layer stays the only retrier");
+                unreliableProbeDefault = false;
+        Check(unreliableProbeDefault,
+            "probe mode: the historical helper defaults to unreliable-no-delay, not a production-wide send mode");
         SteamTransportPolicy.ReliableMode = true;
-        bool reliableSwitched = true;
+        bool reliableProbeSwitched = true;
         foreach (ChannelId channel in new ChannelId[] { ChannelId.Control, ChannelId.State, ChannelId.Event, ChannelId.Bulk })
             if (SteamTransportPolicy.ReliabilityFor(channel) != SteamReliability.Reliable)
-                reliableSwitched = false;
+                reliableProbeSwitched = false;
         SteamTransportPolicy.ReliableMode = false;
-        Check(reliableSwitched && SteamTransportPolicy.ReliabilityFor(ChannelId.State) == SteamReliability.UnreliableNoDelay,
-            "mode: switching to reliable is explicit and reversible (the switch is not sticky by accident)");
+        Check(reliableProbeSwitched && SteamTransportPolicy.ReliabilityFor(ChannelId.State) == SteamReliability.UnreliableNoDelay,
+            "probe mode: the historical helper switch is explicit and reversible; the adapter follows each send policy");
 
         // ---- S-15：预期 peer 判据（P2P 会话只开给 roster 里的人）--------
         SteamLobbySession hosting = ReadyToPlay();
