@@ -14,8 +14,40 @@ class PressureDoorWire { public const byte EnvironmentKind = 8; }
 class FireplaceWire { public const byte EnvironmentKind = 9; }
 class KickableWire { public const byte EnvironmentKind = 10; }
 class CrestDoorWire { public const byte EnvironmentKind = 11; }
+// Unrelated environment-kind boundaries required by the current handler slice.
+// These cases do not decode or replay Torch, Water or CursePot packets.
+struct TorchEvent
+{
+    public int Id, DamageTypes;
+    public uint Revision;
+    public float X, Y, VelocityX, VelocityY;
+    public byte Slot;
+    public bool Request, Lit;
+}
+struct DemonFaceWaterEvent
+{
+    public int Id;
+    public uint Sequence;
+    public float X, Y;
+    public byte Slot;
+    public bool Request;
+}
+class TorchWire
+{
+    public const byte EnvironmentKind = 14;
+    public static TorchEvent Read(byte[] packet) { throw new NotSupportedException("Torch wire is outside this fixture"); }
+}
+class DemonFaceWaterWire
+{
+    public const byte EnvironmentKind = 15;
+    public static DemonFaceWaterEvent Read(byte[] packet) { throw new NotSupportedException("Water wire is outside this fixture"); }
+}
 class EnvironmentTerminalReplayTests
 {
+    const byte EnvironmentCursePot = 13;
+    void HandleCursePotState(byte[] packet) { throw new NotSupportedException("Curse pot replay is outside this fixture"); }
+    void HandleTorchState(TorchEvent value) { throw new NotSupportedException("Torch replay is outside this fixture"); }
+    void HandleDemonFaceWaterState(DemonFaceWaterEvent value) { throw new NotSupportedException("Water replay is outside this fixture"); }
     const int EnvironmentIndexCapacity = 4096, EnvironmentReplaysPerFrame = 1;
     const int EnvironmentReplayMaxAttempts = 8, EnvironmentReplayGiveUpLogCap = 8;
     const float EnvironmentReplayRetrySeconds = .25f, EnvironmentReplayAttemptWindowSeconds = 2f;
