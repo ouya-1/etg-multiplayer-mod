@@ -469,6 +469,16 @@ namespace EtgMultiplayer
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
                 return;
             }
+            // The first-load gate owns a frozen roster until GameplayBegin.
+            // Existing seats may reconnect; only a genuinely new UDP seat waits.
+            if (activeTransportKind == TransportKind.Udp && sessionStarted
+                && lobbyLoadMembers != 0 && !lobbyGameplayBegun
+                && (connected == null || connected.assignedSlot == 0)
+                && !(returning != null && returning.assignedSlot > 0))
+            {
+                SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 3), endpoint);
+                return;
+            }
             bool restarted = returning != null && returning.processIdentity != Guid.Empty && returning.processIdentity != process;
             if (restarted && returning.handle.IsValid && peers.ContainsKey(returning.handle) && returning.lastRx < PeerTimeout) return;
             if (connected != null && connected.participantId != Guid.Empty
