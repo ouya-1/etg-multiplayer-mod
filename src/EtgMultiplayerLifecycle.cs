@@ -18,7 +18,7 @@ namespace EtgMultiplayer
         // episode clock and the presentation profile - so another end presents a downed teammate
         // from the authority's own state instead of inferring it.  The old 36-byte record had no
         // room for any of it; protocol 42 -> 43.
-        private const int CoopLifeRecordSize = 56;
+        private const int CoopLifeRecordSize = 60;
         private const float RescueDuration = 3f;
         private const float RescueRadius = 2.5f;
         private const float RescuePulseTimeout = 0.5f;
@@ -95,6 +95,7 @@ namespace EtgMultiplayer
             public uint lifeRevision;
             public Vector2 anchor;
             public int anchorFloor;
+            public float ghostSpeed;
             public bool committedPublished;  // the commit went out on the wire at least once
             public float episodeStart;    // unscaled time this downing began (local clock)
             public float episodeTicks;    // seconds since that downing, published as phaseTicks
@@ -151,6 +152,10 @@ namespace EtgMultiplayer
             if (death == null) throw new MissingMethodException("PlayerController.Die(Vector2)");
             harmony.Patch(death, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
                 .GetMethod("CoopPlayerDeathPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerSpaceshipController), "Die"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopPlayerDeathPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(HealthHaver), "Die"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostDownSpeedPrefix"));
             harmony.Patch(typeof(GameManager).GetMethod("DoGameOver", all),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopGameOverPrefix")));
             harmony.Patch(typeof(GameManager).GetMethod("QuickRestart", all),
@@ -187,6 +192,26 @@ namespace EtgMultiplayer
             coopInteractionHookInstalled = true;
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleRoomProcessing"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostRoomProcessingTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "ApplyMovementModifiers"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostMovementPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "ChangeFlatColorOverride"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostFlatColorPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "ChangeSpecialShaderFlag"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostSpecialFlagPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "ToggleShadowVisiblity"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostShadowPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "OnOverrideColorsChanged"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostOverrideColorPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "GetBaseAnimationName"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostAnimationTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleFlipping"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostAnimationTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "LateUpdate"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostCameraTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerSpaceshipController), "FireProjectiles"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostShipFirePrefix"));
+            harmony.Patch(AccessTools.Method(AccessTools.Inner(typeof(PlayerController), "<PitRespawn>c__Iterator13"), "MoveNext"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostPitRespawnTranspiler"));
             LogBoth("Cooperative downing, rescue, victory settlement and native restart hooks applied.");
         }
 
@@ -601,6 +626,7 @@ namespace EtgMultiplayer
         private void ApplyLocalDowning(PlayerController player, bool recordDeath)
         {
             if (localDowned || settlementFinalized || player == null || !player.healthHaver.IsDead) return;
+            RecoverCoopPitFall(player);
             localDownAnchor = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
             ProtectCoopPlayer(player);
             localDowned = true;
@@ -612,7 +638,7 @@ namespace EtgMultiplayer
             if (!IsClient)
             {
                 localVitals.flags = (byte)(1 | (player.IsFalling ? 2 : 0) | (localHeroEligible ? 8 : 0));
-                ObserveCoopVitals(0, localVitals.deaths, true, localDownAnchor);
+                ObserveCoopVitals(0, localVitals.deaths, true, localDownAnchor, localGhostSpeed);
             }
             localLifePhase = LifePhaseDowned;
             LogBoth("Player DOWN slot=" + mySlot + " death=" + localVitals.deaths + " phase=Downed"
@@ -758,12 +784,21 @@ namespace EtgMultiplayer
 
         private void ApplyCoopDowningNative(PlayerController player, Action validate)
         {
+            if (ghostFormPlayer != player)
+            {
+                ghostFormPlayer = player;
+                ghostSavedChargedColor = (Color)GhostChargedColorField.GetValue(player);
+                ghostSavedUnchargedColor = (Color)GhostUnchargedColorField.GetValue(player);
+                Material material = player.sprite.renderer.material;
+                ghostSavedFlatColor = material.GetColor("_FlatColor");
+                ghostSavedShaderFlag = material.GetVector("_SpecialFlags").x;
+            }
             if (ghostMovementBody != null) ghostMovementBody.MovementRestrictor -= RestrictGhostMovement;
             ghostMovementBody = player.specRigidbody;
             ghostMovementBody.MovementRestrictor += RestrictGhostMovement;
             ghostDepartureRoom = localDownAnchor.GetAbsoluteRoom();
             if (ghostDepartureRoom != null && !IsPermanentSecretRoom(ghostDepartureRoom)) ghostDepartureRoom = null;
-            player.SetInputOverride(CoopDownInput);
+            player.ClearInputOverride(CoopDownInput);
             ValidateCoopNative(validate);
             player.ForceStopDodgeRoll();
             ValidateCoopNative(validate);
@@ -777,22 +812,40 @@ namespace EtgMultiplayer
             ValidateCoopNative(validate);
             player.specRigidbody.Velocity = Vector2.zero;
             ValidateCoopNative(validate);
-            player.specRigidbody.CollideWithOthers = false;
+            player.IsGhost = true;
+            player.specRigidbody.enabled = true;
+            player.specRigidbody.CollideWithTileMap = true;
+            player.specRigidbody.CollideWithOthers = true;
+            player.specRigidbody.AddCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(CollisionLayer.EnemyHitBox, CollisionLayer.EnemyCollider));
+            player.specRigidbody.Reinitialize();
+            PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(player.specRigidbody);
             ValidateCoopNative(validate);
-            if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(true, CoopDownInput);
+            if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(false, CoopDownInput);
+            player.knockbackComponent = Vector2.zero;
+            player.immutableKnockbackComponent = Vector2.zero;
+            player.ImpartedVelocity = Vector2.zero;
             ValidateCoopNative(validate);
-            if (player.sprite != null) player.sprite.color = new Color(0.65f, 0.65f, 0.65f, 1f);
+            GhostChargedColorField.SetValue(player, GhostFormColor);
+            GhostUnchargedColorField.SetValue(player, GhostFormColor);
+            player.ChangeSpecialShaderFlag(0, 1f);
+            player.ChangeFlatColorOverride(GhostFormColor);
+            player.ToggleShadowVisiblity(false);
+            player.IsVisible = true;
+            player.sprite.renderer.enabled = true;
+            player.sprite.gameObject.SetLayerRecursively(LayerMask.NameToLayer("FG_Reflection"));
+            if (!SpriteOutlineManager.HasOutline(player.sprite))
+                SpriteOutlineManager.AddOutlineToSprite(player.sprite, player.outlineColor, 0.1f, 0f,
+                    player.characterIdentity == PlayableCharacters.Eevee
+                        ? SpriteOutlineManager.OutlineType.EEVEE : SpriteOutlineManager.OutlineType.NORMAL);
+            SpriteOutlineManager.ToggleOutlineRenderers(player.sprite, true);
             ValidateCoopNative(validate);
-            if (!suppressWipeDeathAnimation && player.spriteAnimator != null)
-            {
-                bool hasClip = player.spriteAnimator.GetClipByName("death_coop") != null;
-                ValidateCoopNative(validate);
-                if (hasClip) player.spriteAnimator.Play("death_coop");
-                ValidateCoopNative(validate);
-            }
+            GhostQueuedAnimationField.SetValue(player, false);
+            player.spriteAnimator.Stop();
+            player.CurrentInputState = PlayerInputState.AllInput;
+            ValidateCoopNative(validate);
         }
 
-        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? downAnchor)
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? downAnchor, float ghostSpeed)
         {
             if (IsClient || settlementFinalized || down && !downAnchor.HasValue) return;
             CoopLife life = GetCoopLife(slot);
@@ -811,6 +864,7 @@ namespace EtgMultiplayer
                 // matches, which is enforced where the channel is validated).
                 if (downAnchor.HasValue) life.anchor = downAnchor.Value;
                 life.anchorFloor = hostFloorCounter;
+                life.ghostSpeed = ghostSpeed;
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, down ? LifePhaseDowned : LifePhaseAlive,
                     down ? LifeReasonLethal : LifeReasonNone);
@@ -822,6 +876,7 @@ namespace EtgMultiplayer
                 life.downed = true;
                 if (downAnchor.HasValue) life.anchor = downAnchor.Value;
                 life.anchorFloor = hostFloorCounter;
+                life.ghostSpeed = ghostSpeed;
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonLethal);
                 lastDownSlot = slot;
@@ -898,6 +953,29 @@ namespace EtgMultiplayer
             bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate)
         {
             ClearGhostExploration(player);
+            if (player.IsGhost)
+            {
+                player.IsGhost = false;
+                player.specRigidbody.RemoveCollisionLayerIgnoreOverride(CollisionMask.LayerToMask(CollisionLayer.EnemyHitBox, CollisionLayer.EnemyCollider));
+                if (ghostFormPlayer == player)
+                {
+                    GhostChargedColorField.SetValue(player, ghostSavedChargedColor);
+                    GhostUnchargedColorField.SetValue(player, ghostSavedUnchargedColor);
+                    player.ChangeSpecialShaderFlag(0, player.FlatColorOverridden ? ghostSavedShaderFlag : 0f);
+                    player.ChangeFlatColorOverride(player.FlatColorOverridden ? ghostSavedFlatColor : player.baseFlatColorOverride);
+                }
+                else
+                {
+                    player.ChangeSpecialShaderFlag(0, 0f);
+                    player.ChangeFlatColorOverride(player.baseFlatColorOverride);
+                }
+                player.OnOverrideColorsChanged();
+                player.ToggleHandRenderers(true, "ghostliness");
+                player.ToggleShadowVisiblity(true);
+                player.CurrentInputState = PlayerInputState.AllInput;
+                ValidateCoopNative(validate);
+            }
+            ghostFormPlayer = null;
             if (heal)
             {
                 HealthHaver health = player.healthHaver;
@@ -1452,6 +1530,7 @@ namespace EtgMultiplayer
                 packet[offset + 50] = life.phase == LifePhaseAlive ? (byte)0 : (byte)1;
                 packet[offset + 51] = (byte)life.revival;
                 Array.Copy(BitConverter.GetBytes(life.progress), 0, packet, offset + 52, 4);
+                Array.Copy(BitConverter.GetBytes(life.ghostSpeed), 0, packet, offset + 56, 4);
             }
             return packet;
         }
@@ -1489,6 +1568,7 @@ namespace EtgMultiplayer
                 life.downed = packet[offset + 49] == 1;
                 life.revival = (CoopRevivalKind)packet[offset + 51];
                 life.progress = BitConverter.ToSingle(packet, offset + 52);
+                life.ghostSpeed = BitConverter.ToSingle(packet, offset + 56);
                 if (slot > MaxPeers || incoming.ContainsKey(slot) || life.phase > LifePhaseRecovering
                     || life.rescuer > MaxPeers || life.deaths < 0 || life.deaths > 1000000
                     || life.revivedDeaths < 0 || life.revivedDeaths > life.deaths
@@ -1496,6 +1576,7 @@ namespace EtgMultiplayer
                     || !IsFinite(life.episodeTicks) || life.episodeTicks < 0f || life.episodeTicks > 86400f
                     || !IsFinite(life.anchor.x) || !IsFinite(life.anchor.y)
                     || life.anchor.sqrMagnitude > 10000000f
+                    || !IsFinite(life.ghostSpeed) || life.ghostSpeed < 0f
                     || life.profile > LifeProfileRecovering || life.reason > LifeReasonFloorLoad
                     || packet[offset + 49] > 1 || packet[offset + 50] > 1 || packet[offset + 51] > 5
                     || life.reviveFloor < 0 || life.reviveFloor > ushort.MaxValue
@@ -1558,7 +1639,6 @@ namespace EtgMultiplayer
             TraceSettlementVisible();
             if (localDowned && coopProtectedPlayer != null && !localHeroFinished)
             {
-                coopProtectedPlayer.specRigidbody.Velocity = Vector2.zero;
                 coopProtectedPlayer.healthHaver.PreventAllDamage = true;
             }
             ApplyLocalCoopRevival();
@@ -1648,6 +1728,7 @@ namespace EtgMultiplayer
             coopProtectedPlayerId = 0;
             localDowned = false;
             localDownAnchor = Vector2.zero;
+            localGhostSpeed = 0f;
             localLifePhase = LifePhaseAlive;
             localRecoveryStart = 0f;
             localCloneWaiting = clonePreparationPending = false;
