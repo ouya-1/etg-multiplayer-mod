@@ -6,7 +6,21 @@ if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
     Join-Path $env:TEMP ('etgm-coin-claim-recovery-' + [guid]::NewGuid().ToString('N'))
 }
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+if (-not $run.StartsWith($tempRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'OutputDirectory must be a new directory under TEMP; local/ is not supported.'
+}
+for ($cursor = Split-Path -Parent $run; $cursor; $cursor = Split-Path -Parent $cursor) {
+    if ((Test-Path -LiteralPath $cursor) -and
+        ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Reparse output ancestor.'
+    }
+}
 $null = New-Item -ItemType Directory -Path $run
+$owner = (Get-Acl -LiteralPath $run).Owner
+$generated = [Collections.Generic.List[string]]::new()
+Write-Output "COIN_RECOVERY_OUTPUT $run"
+try {
 $source = Join-Path $SourceDirectory 'EtgMultiplayerCurrency.cs'
 $income = Join-Path $SourceDirectory 'EtgMultiplayerIncome.cs'
 $dependencies = @($income, (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'),
@@ -23,17 +37,20 @@ $pieces.Add('using System; using System.Collections.Generic; namespace EtgMultip
 foreach ($name in @('WorldCoin','NextCoinClaimId','BeginLocalCoinClaim','ResetCoinPickupLatch',
     'ShouldLogCoinClaim','ReleaseRejectedCoinClaim','HandleCoinClaim','HandleCoinResult',
     'BuildCoinClaim','BuildCoinResult','GrantTeamIncome','RecordAndSendClaimAnswer','FinishCoin',
-    'RecordCoinClaimAccepted')) {
-    $found = [regex]::Matches($body, '(?ms)^        private [^\r\n]*\b' + $name + '(?:\([^\r\n]*\))?\r?\n        \{.*?^        \}')
+    'RecordCoinClaimAccepted', 'MetaClaimResend', 'CoinRemoveResend', 'PendingIncomeCommit',
+    'AnnouncedCoin', 'CoinFlight', 'OnNativeMetaPickup', 'HostAnnounceCoinRemoval',
+    'BuildCoinRemove', 'HandleCoinRemove', 'DestroyCoinReplica', 'TickCurrency', 'SyntheticCommit')) {
+    $found = [regex]::Matches($body, '(?ms)^        private [^\r\n]*\b' + $name + '(?:\([^\{]*?\))?\r?\n        \{.*?^        \}')
     if ($found.Count -ne 1) { throw "Method/type extraction mismatch: $name" }
     $pieces.Add($found[0].Value)
 }
-$retry = [regex]::Matches($body, '(?ms)^            if \(IsClient && clientClaims.Count > 0\)\r?\n            \{.*?^            \}')
-if ($retry.Count -ne 1) { throw 'Claim retry block extraction mismatch' }
-$pieces.Add('private void TickClaimBlock(float now) { ' + $retry[0].Value + ' }')
 foreach ($name in @('CoinPhaseGrounded','CoinPhaseCollected','CoinClaimRetrySeconds','CoinRejectedTouchRetrySeconds',
     'CoinClaimPacketSize','CoinResultPacketSize','CoinClaimMaxDistanceSq','CoinClaimPoseFreshSeconds',
-    'CoinClaimAttemptBudget','CoinClaimSlowRetrySeconds','MsgCoinClaim','MsgCoinResult')) {
+    'CoinClaimAttemptBudget','CoinClaimSlowRetrySeconds','MsgCoinClaim','MsgCoinResult',
+    'CoinRemovePacketSize','MsgCoinRemove','CoinRemoveResendSeconds','CoinSpawnResendSeconds',
+    'CoinDeliveryAttemptBudget','CoinDeliverySlowRetrySeconds','CoinAnnounceRetrySeconds',
+    'CoinBaselineRequestSeconds','CoinExpiryScanSeconds','CoinSpawnResendBudget',
+    'CoinSpawnResendWindowSeconds','CoinSnapshotSeconds','CoinFlightSeconds')) {
     $found = [regex]::Matches($body, '(?m)^        private const [^\r\n]*\b' + $name + ' = [^\r\n]*;')
     if ($found.Count -ne 1) { throw "Constant extraction mismatch: $name" }
     $pieces.Add($found[0].Value)
@@ -53,13 +70,17 @@ if ($attractBody.Length -gt 0) {
 $pieces.Add('private const int Magic = 123; private const byte ProtocolRevision = 91; } }')
 $text = $pieces -join "`r`n"
 $extracted = Join-Path $run 'CoinProductMethods.cs'
+$generated.Add($extracted)
 [IO.File]::WriteAllText($extracted, $text)
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$framework = Split-Path -Parent $compiler
+$references = @("-r:$framework\System.dll", "-r:$framework\System.Core.dll")
 $exe = Join-Path $run 'CoinClaimRecoveryTests.exe'
-& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted @dependencies $fixture 2>&1 |
+$generated.Add($exe)
+& $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" @references $extracted @dependencies $fixture 2>&1 |
     Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw "Coin recovery test compilation failed: $run" }
-& $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
+& $exe 2>&1 | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw "Coin recovery regression failed: $run" }
 $mutants = @()
 if ($Mutations) {
@@ -83,9 +104,11 @@ if ($Mutations) {
     foreach ($case in $cases) {
         if (-not $text.Contains($case[1])) { throw "Mutation target absent: $($case[0])" }
         $mutated = Join-Path $run ($case[0] + '.cs')
+        $generated.Add($mutated)
         [IO.File]::WriteAllText($mutated, $text.Replace($case[1], $case[2]))
         $mutantExe = Join-Path $run ($case[0] + '.exe')
-        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated @dependencies $fixture *> (Join-Path $run ($case[0] + '-compile.log'))
+        $generated.Add($mutantExe)
+        & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$mutantExe" @references $mutated @dependencies $fixture *> (Join-Path $run ($case[0] + '-compile.log'))
         if ($LASTEXITCODE -ne 0) { throw "Mutant must compile: $($case[0])" }
         & $mutantExe *> (Join-Path $run ($case[0] + '-result.log'))
         if ($LASTEXITCODE -eq 0) { throw "Surviving mutation: $($case[0])" }
@@ -101,3 +124,39 @@ if ($Mutations) {
         @($attract | Where-Object { Test-Path -LiteralPath $_ })
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Output "COIN_RECOVERY_EVIDENCE $run"
+}
+finally {
+    # Only files produced by this invocation are disposable; keep compile/result logs.
+    $blocked = [Collections.Generic.List[string]]::new()
+    for ($cursor = $run; $cursor; $cursor = Split-Path -Parent $cursor) {
+        if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            $blocked.Add("Reparse ancestor: $cursor")
+        }
+    }
+    if ((Get-Acl -LiteralPath $run).Owner -ne $owner) { $blocked.Add('Output owner changed.') }
+    foreach ($path in $generated) {
+        if ([IO.Path]::GetFullPath($path) -ne $path -or (Split-Path -Parent $path) -ne $run) {
+            $blocked.Add("Outside output directory: $path")
+        }
+        if (Test-Path -LiteralPath $path) {
+            $item = Get-Item -LiteralPath $path -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-Acl -LiteralPath $path).Owner -ne $owner) { $blocked.Add("Unowned/reparse generated file: $path") }
+        }
+    }
+    foreach ($process in @(Get-Process)) {
+        if ($process.Path -and $process.Path.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            $blocked.Add("Live output process: $($process.Id)")
+        }
+    }
+    if ($blocked.Count) {
+        $blocked | Set-Content -LiteralPath (Join-Path $run 'cleanup.log') -Encoding utf8
+        Write-Warning "Generated-file cleanup blocked; see $run\cleanup.log"
+    } else {
+        foreach ($path in $generated) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false }
+        }
+        'Removed only generated C#/EXE files; retained compile.log, result.log/result.json and optional mutant logs.' |
+            Set-Content -LiteralPath (Join-Path $run 'cleanup.log') -Encoding utf8
+    }
+}

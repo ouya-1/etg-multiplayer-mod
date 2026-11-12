@@ -1,6 +1,14 @@
 using System;
 using System.Collections.Generic;
 
+// Native rendering/lifetime stand-ins only; claim/retry/remove decisions are extracted product code.
+namespace UnityEngine
+{
+    public static class Object
+    {
+        public static void Destroy(EtgMultiplayer.GameObject value) { value.destroyed = true; }
+    }
+}
 namespace EtgMultiplayer
 {
     public struct Vector2
@@ -12,6 +20,8 @@ namespace EtgMultiplayer
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public static float Distance(Vector2 a, Vector2 b) { return (float)Math.Sqrt((a - b).sqrMagnitude); }
         // #239 A: the shared attract strategy measures plain distances; no other Unity surface is needed.
+        public static Vector2 Lerp(Vector2 from, Vector2 to, float t)
+        { return new Vector2(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t); }
         public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
     }
     public static class Time { public static float unscaledTime; }
@@ -22,19 +32,39 @@ namespace EtgMultiplayer
     // #239 A: the reject line reports whether this process's coin carries the native magnet; the
     // fixture does not need a real component graph, only the same call shape.
     public class PickupMover { }
+    public class GameObject { public bool destroyed; }
+    public class Sprite { public string name = "coin"; }
+    public class SpeculativeRigidbody { public Vector2 Velocity; }
+    public class DebrisObject { public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody(); }
+    public static class AkSoundEngine { public static void PostEvent(string name, GameObject value) { } }
     public class CurrencyPickup
     {
+        private static int nextId;
+        private readonly int id = ++nextId;
+        public int GetInstanceID() { return id; }
         public bool PreventPickup;
+        public GameObject gameObject = new GameObject();
+        public Sprite sprite;
+        public string overrideBloopSpriteName;
+        public DebrisObject debris;
         public Transform transform = new Transform();
         private bool m_hasBeenPickedUp;
         public void Touch() { m_hasBeenPickedUp = true; }
         public bool Latched { get { return m_hasBeenPickedUp; } }
         public T GetComponent<T>() where T : class { return null; }
     }
-    public class PlayerController { public Vector2 CenterPosition; }
+    public class CarriedConsumables { public int Currency; }
+    public class PlayerController
+    {
+        public Vector2 CenterPosition;
+        public CarriedConsumables carriedConsumables;
+        public GameObject gameObject = new GameObject();
+        public void BloopItemAboveHead(Sprite sprite, string name) { }
+    }
     public class GameManager
     {
         public static readonly GameManager Instance = new GameManager();
+        public static bool HasInstance { get { return true; } }
         public PlayerController PrimaryPlayer;
     }
     public struct PeerHandle { public bool IsValid; }
@@ -45,10 +75,31 @@ namespace EtgMultiplayer
         public Vector2 lastPos;
         public float poseUpdatedAt;
         public PeerHandle handle;
+        public Guid incarnationId;
+    }
+    public class RecoveryReadinessStub
+    {
+        public bool GameplayAllowed;
+        public void CancelInstall(string reason) { GameplayAllowed = false; }
     }
     public partial class EtgMultiplayerPlugin
     {
         private bool IsClient, hosting, down;
+        private bool sessionStarted = true, incomeBaselineInstalled = true, liveCoinsInstalled = true;
+        private readonly RecoveryReadinessStub recoveryReadiness = new RecoveryReadinessStub();
+        private float coinBaselineRequestAt, coinSnapshotAt, coinExpiryScanAt, coinSpawnResendAt;
+        private int clientWalletPersistValue = int.MinValue;
+        private long walletPersistAfterLocalChange, incomeDeliveriesAbandoned, incomeDeliveriesRetired,
+            metaGhostTouches, metaCoinClaimsSent, metaCoinsCollectedNative, metaClaimResendsSent,
+            metaClaimsSettled, metaClaimsStarved, coinRemoveResendsSent, coinAnnounceStarved,
+            coinAnnounceRetries, coinSpawnResends, coinTerminalStaleRejects;
+        private readonly Dictionary<int, uint> coinIdByObject = new Dictionary<int, uint>();
+        private readonly Dictionary<uint, MetaClaimResend> metaClaimResends = new Dictionary<uint, MetaClaimResend>();
+        private readonly Dictionary<uint, CoinRemoveResend> coinRemoveResends = new Dictionary<uint, CoinRemoveResend>();
+        private readonly Dictionary<ulong, PendingIncomeCommit> pendingIncomeCommits = new Dictionary<ulong, PendingIncomeCommit>();
+        private readonly Dictionary<uint, AnnouncedCoin> announcedCoins = new Dictionary<uint, AnnouncedCoin>();
+        private readonly List<CoinFlight> coinFlights = new List<CoinFlight>();
+        private int baselineRequests;
         private int mySlot = 1, myFloor = 1;
         private uint nextCoinClaimId = 1;
         private uint nextCoinId = 1;
@@ -98,11 +149,27 @@ namespace EtgMultiplayer
         private byte[] BuildCoinGrant(IncomeCommit commit, int amount) { return new byte[1]; }
         private void RegisterPendingIncomeCommit(IncomeCommit commit, byte[] packet) { }
         private void ApplyIncomeCommit(IncomeCommit commit, bool host) { applies++; }
-        private void HostAnnounceCoinRemoval(uint id) { removals++; }
+        // Unrelated tick/native seams; the recovery fixture has no announcements or active flights.
+        private void TickCoinAttract(float now) { }
+        private void TickIncomePersist(float now) { }
+        private void TickCoinBaselineTransfers(float now) { }
+        private bool PersistClientRecovery() { return true; }
+        private void RequestIncomeBaseline(string reason) { baselineRequests++; }
+        private Peer FindPeerBySlot(int slot) { Peer peer; return remotePlayers.TryGetValue(slot, out peer) ? peer : null; }
+        private void SendRunPacket(byte[] packet, PeerHandle peer) { sent.Add(packet); }
+        private byte[] BuildCoinAnnounce(AnnouncedCoin coin, CurrencyPickup pickup) { throw new Exception("Unexpected announce"); }
+        private byte[] BuildCoinSpawn(WorldCoin coin) { throw new Exception("Unexpected spawn resend"); }
+        private byte[] BuildCoinLedger(IncomeCommit commit) { return new byte[] { 0, 0, 0, 0, 0x45, 0 }; }
+        private bool TryExpireWorldCoin(WorldCoin coin, bool announce) { throw new Exception("Unexpected native expiry"); }
+        private void RetireCoinView(WorldCoin coin) { throw new Exception("Unexpected flight retirement"); }
+        private Vector2 CoinCollectorPosition(byte slot, Vector2 fallback) { return fallback; }
+        private static void SweepTrace(string text) { }
+        private void BroadcastWorldPacket(byte[] packet)
+        {
+            if (packet[4] == MsgCoinRemove) removals++;
+            sent.Add(packet);
+        }
         private void StartCoinFlight(uint id, byte slot) { finishes++; }
-        // #239 R2: the product retires the replica through this path; the fixture only
-        // tracks the live map (the native GameObject is out of scope here).
-        private void DestroyCoinReplica(uint coinId) { worldCoins.Remove(coinId); }
         private static int checks;
         private static void Check(bool pass, string name)
         {
@@ -113,6 +180,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin New(bool client)
         {
             Time.unscaledTime = 100f;
+            GameManager.Instance.PrimaryPlayer = new PlayerController { CenterPosition = new Vector2(1, 2) };
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin { IsClient = client, hosting = !client };
             p.incomeLedger.Reset(branch);
             return p;
@@ -123,6 +191,7 @@ namespace EtgMultiplayer
                 revision = 1, sourceEventId = id, pickup = new CurrencyPickup(), position = new Vector2(1, 2) };
             coin.pickup.transform.position = coin.position;
             worldCoins.Add(id, coin);
+            coinIdByObject.Add(coin.pickup.GetInstanceID(), id);
             coinTerminals.MarkGrounded(id, 1);
             return coin;
         }
@@ -138,8 +207,183 @@ namespace EtgMultiplayer
             HandleCoinResult(BuildCoinResult(new CoinClaimResult { ClaimId = txn.ClaimId, CoinId = coinId,
                 Outcome = outcome, ResultRevision = 1, CommitSeq = seq }));
         }
+        private static void MetaClaimRemovalRecovery(bool loseWindow)
+        {
+            string label = loseWindow ? "meta lost-window" : "meta immediate";
+            EtgMultiplayerPlugin authority = New(false);
+            EtgMultiplayerPlugin claimant = New(true);
+            EtgMultiplayerPlugin observer = New(true);
+            WorldCoin hostCoin = authority.Coin(30), localCoin = claimant.Coin(30), shownCoin = observer.Coin(30);
+            hostCoin.isMeta = localCoin.isMeta = shownCoin.isMeta = true;
+            Peer peer = new Peer { assignedSlot = 1, floor = 1, handle = new PeerHandle { IsValid = true } };
+            claimant.OnNativeMetaPickup(localCoin.pickup, GameManager.Instance.PrimaryPlayer);
+            // Native collection already happened at this boundary; do not model its wallet logic.
+            UnityEngine.Object.Destroy(localCoin.pickup.gameObject);
+            localCoin.pickup = null;
+            byte[] request = claimant.sent[0];
+            uint claimId = BitConverter.ToUInt32(request, 10);
+            claimant.sent.Clear();
+            authority.HandleCoinClaim(request, peer);
+            CoinClaimResult accepted;
+            Check(authority.coinClaims.TryGet(claimId, out accepted) && accepted.Outcome == CoinClaimOutcome.Accepted,
+                label + ": initial claim accepted");
+            uint terminalRevision = authority.coinTerminals.RevisionOf(30);
+            Check(authority.coinTerminals.IsTerminal(30) && !authority.worldCoins.ContainsKey(30)
+                && authority.incomeLedger.TotalCommitted == 0, label + ": host collected once");
+            Check(accepted.ResultRevision < terminalRevision, label + ": cached meta receipt precedes terminal revision");
+            claimant.HandleCoinResult(authority.BuildCoinResult(accepted));
+            Check(claimant.metaClaimResends.Count == 1 && claimant.clientClaims.Count == 0,
+                label + ": receipt does not settle native-meta removal pending");
+            int droppedRemovals = 0;
+            if (loseWindow)
+            {
+                foreach (byte[] packet in authority.sent)
+                    if (packet.Length == CoinRemovePacketSize && packet[4] == MsgCoinRemove) droppedRemovals++;
+                authority.sent.Clear();
+                for (int tick = 1; tick <= 8; tick++)
+                {
+                    Time.unscaledTime = 100f + tick * 0.4f;
+                    authority.TickCurrency(0.4f);
+                    foreach (byte[] packet in authority.sent)
+                        if (packet.Length == CoinRemovePacketSize && packet[4] == MsgCoinRemove) droppedRemovals++;
+                    authority.sent.Clear();
+                    claimant.TickCurrency(0.4f);
+                    Check(claimant.sent.Count == 1 && claimant.sent[0][4] == MsgCoinClaim
+                        && BitConverter.ToUInt32(claimant.sent[0], 10) == claimId,
+                        label + ": blackout drops real same-id retry tick " + tick);
+                    claimant.sent.Clear();
+                }
+                Check(Time.unscaledTime > 100f + CoinRemoveResendSeconds && authority.coinRemoveResends.Count == 0
+                    && droppedRemovals >= 3, label + ": all removes dropped beyond the bounded window");
+                Check(!claimant.coinTerminals.IsTerminal(30) && claimant.worldCoins.ContainsKey(30)
+                    && observer.worldCoins.ContainsKey(30) && !shownCoin.pickup.gameObject.destroyed
+                    && claimant.metaClaimResends.Count == 1,
+                    label + ": pending and observer replica remain during blackout");
+                Time.unscaledTime = 104f;
+                claimant.TickCurrency(0.8f);
+                Check(claimant.sent.Count == 1 && claimant.sent[0][4] == MsgCoinClaim
+                    && BitConverter.ToUInt32(claimant.sent[0], 10) == claimId, label + ": restored retry uses same claim");
+                authority.HandleCoinClaim(claimant.sent[0], peer);
+                claimant.sent.Clear();
+            }
+            byte[] removal = null;
+            foreach (byte[] packet in authority.sent)
+            {
+                if (packet.Length == CoinResultPacketSize && packet[4] == MsgCoinResult) claimant.HandleCoinResult(packet);
+                if (packet.Length == CoinRemovePacketSize && packet[4] == MsgCoinRemove) removal = packet;
+            }
+            Check(removal != null && BitConverter.ToUInt32(removal, 6) == 30
+                && BitConverter.ToUInt32(removal, 11) == terminalRevision
+                && authority.coinRemoveResends.ContainsKey(30), label + ": current authoritative removal published");
+            claimant.HandleCoinRemove(authority.BuildCoinRemove(30, accepted.ResultRevision, 1));
+            Check(claimant.coinTerminalStaleRejects == 1 && !claimant.coinTerminals.IsTerminal(30)
+                && claimant.metaClaimResends.Count == 1, label + ": cached pre-terminal revision cannot retire replica");
+            claimant.HandleCoinRemove(removal);
+            observer.HandleCoinRemove(removal);
+            claimant.TickCurrency(0f);
+            Check(!claimant.worldCoins.ContainsKey(30) && !observer.worldCoins.ContainsKey(30)
+                && shownCoin.pickup.gameObject.destroyed && !observer.coinIdByObject.ContainsKey(shownCoin.pickup.GetInstanceID())
+                && claimant.coinTerminals.RevisionOf(30) == terminalRevision && claimant.coinTerminals.IsTerminal(30)
+                && claimant.metaClaimResends.Count == 0 && claimant.clientClaims.Count == 0,
+                label + ": removal retires observer view and settles claimant pending");
+            claimant.HandleCoinRemove(removal);
+            observer.HandleCoinRemove(removal);
+            Time.unscaledTime += 10f;
+            claimant.TickCurrency(10f);
+            Check(claimant.sent.Count == 0 && claimant.metaClaimsSettled == 1 && claimant.metaCoinClaimsSent == 1
+                && authority.finishes == 1 && authority.metaCoinClaimsServed == 1
+                && authority.applies == 0 && authority.incomeLedger.CommitSeq == 0UL
+                && authority.incomeLedger.TotalCommitted == 0 && claimant.applies == 0 && observer.applies == 0,
+                label + ": repeated terminal has no new collection, commit, credit or pending retry");
+            Check(claimant.baselineRequests == 0 && observer.baselineRequests == 0
+                && claimant.incomeBaselineInstalled && observer.incomeBaselineInstalled,
+                label + ": recovery uses no baseline or floor transition");
+        }
+
+        private static void ClaimRemovalControls()
+        {
+            EtgMultiplayerPlugin authority = New(false);
+            WorldCoin live = authority.Coin(40);
+            Peer peer = new Peer { assignedSlot = 1, floor = 1, handle = new PeerHandle { IsValid = true } };
+            uint claimId = CoinClaimIdNamespace.Compose(1, 30);
+            byte[] rejected = authority.BuildCoinClaim(40, claimId, new Vector2(40, 2));
+            authority.HandleCoinClaim(rejected, peer);
+            authority.HandleCoinClaim(rejected, peer);
+            CoinClaimResult answer;
+            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.Rejected
+                && authority.removals == 0 && authority.coinRemoveResends.Count == 0 && authority.worldCoins.ContainsKey(40)
+                && !authority.coinTerminals.IsTerminal(40) && authority.applies == 0,
+                "retryable rejection never synthesizes a terminal or removes a grounded coin");
+            // A later collection does not turn a stored refusal into an accepted meta claim.
+            authority.FinishCoin(live, 0, 0);
+            authority.HandleCoinClaim(rejected, peer);
+            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.Rejected
+                && authority.removals == 0 && authority.finishes == 1 && authority.applies == 0,
+                "old refusal stays a refusal even after an independently completed terminal");
+
+            authority = New(false); authority.nextCoinId = 50;
+            byte[] gone = authority.BuildCoinClaim(41, claimId, Vector2.zero);
+            authority.HandleCoinClaim(gone, peer);
+            authority.HandleCoinClaim(gone, peer);
+            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.RejectedGone
+                && authority.removals == 0 && authority.coinTerminals.RevisionOf(41) == 0 && authority.applies == 0,
+                "gone without a retained terminal does not manufacture a removal revision");
+            authority = New(false); live = authority.Coin(42);
+            authority.FinishCoin(live, 0, 0);
+            gone = authority.BuildCoinClaim(42, claimId, Vector2.zero);
+            authority.HandleCoinClaim(gone, peer);
+            authority.HandleCoinClaim(gone, peer);
+            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.RejectedGone
+                && authority.removals == 0 && authority.finishes == 1 && authority.applies == 0,
+                "gone with retained terminal is not reinterpreted as accepted meta");
+
+            authority = New(false); live = authority.Coin(43);
+            byte[] paidRequest = authority.BuildCoinClaim(43, claimId, live.position);
+            authority.HandleCoinClaim(paidRequest, peer);
+            authority.HandleCoinClaim(paidRequest, peer);
+            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.Accepted
+                && answer.CommitSeq == 1UL && authority.removals == 0 && authority.coinRemoveResends.Count == 0
+                && authority.finishes == 1 && authority.applies == 1 && authority.incomeLedger.TotalCommitted == 5,
+                "ordinary accepted repeat stays on grant path and does not introduce a remove");
+            WorldCoin other = authority.Coin(44);
+            authority.HandleCoinClaim(authority.BuildCoinClaim(44, claimId, other.position), peer);
+            Check(authority.removals == 0 && authority.worldCoins.ContainsKey(44)
+                && !authority.coinTerminals.IsTerminal(44) && authority.incomeLedger.TotalCommitted == 5,
+                "conflicting ordinary request cannot remove the requested live coin");
+            other.sourceEventId = live.sourceEventId;
+            uint duplicateId = CoinClaimIdNamespace.Compose(1, 31);
+            byte[] duplicate = authority.BuildCoinClaim(44, duplicateId, other.position);
+            authority.HandleCoinClaim(duplicate, peer);
+            int removalCount = authority.removals;
+            authority.HandleCoinClaim(duplicate, peer);
+            Check(authority.coinClaims.TryGet(duplicateId, out answer) && answer.Outcome == CoinClaimOutcome.Duplicate
+                && removalCount == 1 && authority.removals == removalCount
+                && authority.finishes == 2 && authority.applies == 1 && authority.incomeLedger.TotalCommitted == 5,
+                "duplicate-source repeat adds no new removal or income beyond the existing initial retirement");
+
+            authority = New(false); live = authority.Coin(45); live.isMeta = true;
+            authority.HandleCoinClaim(authority.BuildCoinClaim(45, claimId, live.position), peer);
+            other = authority.Coin(46);
+            authority.HandleCoinClaim(authority.BuildCoinClaim(46, claimId, other.position), peer);
+            byte[] removal = authority.sent[authority.sent.Count - 1];
+            Check(removal[4] == MsgCoinRemove && BitConverter.ToUInt32(removal, 6) == 45
+                && authority.worldCoins.ContainsKey(46) && !authority.coinTerminals.IsTerminal(46)
+                && authority.incomeLedger.TotalCommitted == 0 && authority.finishes == 1,
+                "conflicting meta request replays recorded coin terminal, not the requested live coin");
+            authority = New(false); live = authority.Coin(47); live.isMeta = true;
+            authority.RecordAndSendClaimAnswer(new CoinClaimResult { ClaimId = claimId, CoinId = 47,
+                Outcome = CoinClaimOutcome.Accepted, ResultRevision = live.revision }, peer.handle);
+            authority.HandleCoinClaim(authority.BuildCoinClaim(47, claimId, live.position), peer);
+            Check(authority.removals == 0 && authority.coinRemoveResends.Count == 0
+                && authority.worldCoins.ContainsKey(47) && !authority.coinTerminals.IsTerminal(47),
+                "accepted zero-commit receipt alone cannot synthesize a missing terminal");
+        }
+
         public static int Main()
         {
+            MetaClaimRemovalRecovery(false);
+            MetaClaimRemovalRecovery(true);
+            ClaimRemovalControls();
             EtgMultiplayerPlugin p = New(true);
             WorldCoin coin = p.Coin(7);
             CoinClaimTransaction first = p.Start(coin);
@@ -193,21 +437,21 @@ namespace EtgMultiplayer
             PlayerController moving = new PlayerController { CenterPosition = new Vector2(4, 5) };
             GameManager.Instance.PrimaryPlayer = moving;
             Time.unscaledTime = first.NextRetryAt;
-            p.TickClaimBlock(Time.unscaledTime);
+            p.TickCurrency(0f);
             byte[] repeated = p.sent[p.sent.Count - 1];
             Check(p.sent.Count == 2 && BitConverter.ToUInt32(repeated, 10) == first.ClaimId
                 && BitConverter.ToSingle(repeated, 14) == 4 && BitConverter.ToSingle(repeated, 18) == 5,
                 "retry keeps identity but sends current PLAYER position, not coin position");
-            p.TickClaimBlock(Time.unscaledTime);
+            p.TickCurrency(0f);
             Check(p.sent.Count == 2, "retry respects next-at delay");
             GameManager.Instance.PrimaryPlayer = null;
             Time.unscaledTime = first.NextRetryAt;
-            p.TickClaimBlock(Time.unscaledTime);
+            p.TickCurrency(0f);
             Check(p.sent.Count == 2, "missing player cannot manufacture a claim position");
             GameManager.Instance.PrimaryPlayer = moving;
             first.Attempts = CoinClaimAttemptBudget;
             Time.unscaledTime = first.NextRetryAt;
-            p.TickClaimBlock(Time.unscaledTime);
+            p.TickCurrency(0f);
             Check(first.Starved && first.Latched && p.applies == 0
                 && first.NextRetryAt == Time.unscaledTime + CoinClaimSlowRetrySeconds, "exhaustion switches to slow recovery without unholding or minting");
 
@@ -308,15 +552,18 @@ namespace EtgMultiplayer
                 && p.finishes == 1 && p.removals == 1 && p.applies == 0 && p.incomeLedger.TotalCommitted == 0,
                 "far meta auto-collection retires once without team income");
             p.HandleCoinClaim(p.BuildCoinClaim(19, metaClaim, coin.position), farMeta);
-            Check(p.finishes == 1 && p.removals == 1 && p.coinClaimDuplicatesAnswered == 1,
-                "meta retransmission replays accepted answer without duplicate retirement");
+            Check(p.finishes == 1 && p.removals == 2 && p.coinClaimDuplicatesAnswered == 1,
+                "meta retransmission replays receipt and removal without duplicate collection");
             foreach (bool wrongFloor in new[] { false, true })
             {
                 p = New(false); coin = p.Coin(20); coin.isMeta = true;
                 farMeta.floor = wrongFloor ? 2 : 1; p.down = !wrongFloor;
                 p.remotePlayers.Add(1, farMeta);
-                p.HandleCoinClaim(p.BuildCoinClaim(20, metaClaim, coin.position), farMeta);
-                Check(p.finishes == 0 && p.applies == 0, "meta keeps floor/down rejection " + wrongFloor);
+                byte[] rejectedMeta = p.BuildCoinClaim(20, metaClaim, coin.position);
+                p.HandleCoinClaim(rejectedMeta, farMeta);
+                p.HandleCoinClaim(rejectedMeta, farMeta);
+                Check(p.finishes == 0 && p.applies == 0 && p.removals == 0 && p.worldCoins.ContainsKey(20),
+                    "meta keeps floor/down rejection on original and duplicate claim " + wrongFloor);
             }
             p = New(false); coin = p.Coin(21); farMeta.floor = 1;
             p.remotePlayers.Add(1, farMeta);

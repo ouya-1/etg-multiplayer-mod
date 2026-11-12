@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR839/main `a2ab3f60`；原PR835正常融合为`2871e23c`，仅旧PROJECT_STATUS冲突保现行。实现是!SourceClock.Legacy接收门去负drift拒样本，不仅限非模型；非模型只是本轮验证场景，model-eligible仍未验。不加新资格guard，保正异常/非模型120ms外推/TTL/结束闩。实际受检`0039ae5b`：当前完整458源编译compiler0/0diag/100warnings（builder摘要），CLR28/0。四场景lastSeq64/advancing48，阶跃hold184允许存在；TRACE accepted仅投递计数，不冒接纳率。模型/warn:0抑警告，实际compile.log不存在，不补造编译原文；runner保留描述不证明文件存在。源码范围与执行原文分别限定独立确认，见[current-r1](evidence-weaknet829-20261112/current-r1/verification.md)；原db5的28/10只旧来源、后四依赖失败限制保持，不冒本轮重跑。原checker hash冲突BLOCKED保历史，旧实际执行为原会话main非编辑者，不改称独立checker。TRACE accepted只投递计数，不据此报收包率。未实机/部署/发行/WINDOW，检查无待修项后合入关本票/旧835，不关#8/#23。
+2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR839/main `a2ab3f60`；原PR835正常融合为`2871e23c`，仅旧PROJECT_STATUS冲突保现行。实现是!SourceClock.Legacy接收门去负drift拒样本，不仅限非模型；非模型只是本轮验证场景，model-eligible仍未验。不加新资格guard，保正异常/非模型120ms外推/TTL/结束闩。实际受检`0039ae5b`：当前完整458源编译compiler0/0diag/100warnings（builder摘要），CLR28/0。四场景lastSeq64/advancing48，阶跃hold184允许存在；TRACE accepted仅投递计数，不冒接纳率。模型/warn:0抑警告，实际compile.log不存在，不补造编译原文；runner保留描述不证明文件存在。源码范围与执行原文分别限定独立确认，见[current-r1](evidence-weaknet829-20261112/current-r1/verification.md)；原db5的28/10只旧来源、后四依赖失败限制保持，不冒本轮重跑。原checker hash冲突BLOCKED保历史，旧实际执行为原会话main非编辑者，不改称独立checker。TRACE accepted只投递计数，不据此报收包率。未实机/部署/发行/WINDOW，已PR842合入并关本票/旧835，不关#8/#23。重复test.log/旧#826 DLL已核归属及无消费者后退役，保当前#829/回退#828与Git完整轻量证据；compile.log本轮未生成，不伪称删除。
 
 ## 修改
 
