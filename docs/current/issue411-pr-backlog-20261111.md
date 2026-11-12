@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#849当前组合57ecd56a：正常融合原856，非编辑完整458/100warning/0diag及同完整fixture六例各0fail，7CS0649，compile/test/child/outer0、无timeout、前后clean。源码/单侧适配与实际原文限定独立核完；旧negative8未重跑，481PASS仅接片断言，fixed不含Distinct但实际六CASE不同。生产Broadcast bool/Send void、调用丢弃返回，仅attempt。3/3(+0)、实机未验、完整准入/具名枪/Steam缺证保。[专题](weaknet-beam-lease-20261112.md)。
+#849已经PR864合入并关本票/原856，保3/3(+0)与实机未验；本轮重复日志/旧840 DLL退役，当前849/回退848与473活跃输入保。当前组合57ecd56a：正常融合原856，非编辑完整458/100warning/0diag及同完整fixture六例各0fail，7CS0649，compile/test/child/outer0、无timeout、前后clean。源码/单侧适配与实际原文限定独立核完；旧negative8未重跑，481PASS仅接片断言，fixed不含Distinct但实际六CASE不同。生产Broadcast bool/Send void、调用丢弃返回，仅attempt。3/3(+0)、实机未验、完整准入/具名枪/Steam缺证保。[专题](weaknet-beam-lease-20261112.md)。
 
 #473 r2仅维护四测试闭包后重跑原三编译失败正控：Cookie80/Hero1434/Chest137均compile/test/outer0、0fail，warning26/15/31，前后30staged无变化。独立修补/原文核completed；r1FAILED保，r1六成功/full/static/Boss/NumberTwo按未变输入复用不冒重跑，产品src段未变。真实W未应用/合入最新main，5/5(+0)、实机未验。[r2](evidence-ghost473-20261112/staged-r2/verification.md)。
 
