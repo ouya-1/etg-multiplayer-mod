@@ -12,7 +12,13 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
     }
     public class Transform { public Vector2 position = new Vector2(2f, 3f); }
-    public class Component { public Transform transform = new Transform(); public int id = 37; }
+    public class Component
+    {
+        public Transform transform = new Transform();
+        public int id = 37;
+        // Major cases have no Chest component attached.
+        public T GetComponent<T>() where T : class { return null; }
+    }
     public static class Mathf
     {
         public static float Min(float left, float right) { return Math.Min(left, right); }
@@ -27,6 +33,7 @@ namespace HarmonyLib
         public static MethodInfo Method(Type type, string name) { return type.GetMethod(name); }
     }
 }
+public class Chest : Component { public string overrideOpenAnimName; }
 public class MinorBreakable : Component
 {
     public bool IsBroken;
@@ -57,6 +64,34 @@ public class MajorBreakable : Component
         crackVisible = IsSecretDoor && HitPoints <= 12.5f;
         IsDestroyed = HitPoints <= 0f;
     }
+}
+// Declaration-only dependencies for unrelated environment kinds; no wire or native
+// behavior for these kinds is exercised by the major damage cases.
+public struct TorchEvent
+{
+    public int Id, DamageTypes;
+    public uint Revision;
+    public float X, Y, VelocityX, VelocityY;
+    public byte Slot;
+    public bool Request, Lit;
+}
+public struct DemonFaceWaterEvent
+{
+    public int Id;
+    public uint Sequence;
+    public float X, Y;
+    public byte Slot;
+    public bool Request;
+}
+public static class TorchWire
+{
+    public const byte EnvironmentKind = 14;
+    public static TorchEvent Read(byte[] packet) { throw new NotSupportedException("Torch wire is outside the major damage model"); }
+}
+public static class DemonFaceWaterWire
+{
+    public const byte EnvironmentKind = 15;
+    public static DemonFaceWaterEvent Read(byte[] packet) { throw new NotSupportedException("Water wire is outside the major damage model"); }
 }
 public class FireplaceEvent { public int Slot; }
 public class KickableEvent { public int Slot; }
@@ -108,7 +143,7 @@ namespace EtgMultiplayer
         private void HandleCursePotRequest(byte[] packet, Peer connection)
         { throw new NotSupportedException("Curse pot path is outside the major damage model"); }
         private bool EnvironmentSceneReady() { return true; }
-        private int EnvironmentId(byte kind, Component component) { return component.id; }
+        private static int EnvironmentId(byte kind, Component component) { return component.id; }
         private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn) { dispatched.Add(packet); }
         private bool IsEnvironmentDirection(byte direction) { return direction < 4; }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { return false; }
@@ -124,6 +159,10 @@ namespace EtgMultiplayer
         private void ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { }
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied) { }
         private void OpenChestForClient(Vector2 position) { }
+        // This model has no carried chest and never executes the chest branch.
+        private bool IsChestCarrySourceTerminal(int id) { return false; }
+        private bool OpenChestForClient(int id, Vector2 position)
+        { throw new NotSupportedException("Chest open is outside the major damage model"); }
         private void ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { }
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position) { }
         private void LogBoth(string value) { }

@@ -1,6 +1,6 @@
 # 弱网体验审查
 
-更新：2026-11-12。审查起点 `5086228f`；另一会话继续顺序合入主线，本轮只提交隔离候选，不覆盖主检出WIP。目标是弱网联机体验，不把一次扫描或一张PR当成全项目验收。
+更新：2026-11-13。审查起点 `5086228f`；另一会话继续顺序合入主线，本轮只提交隔离候选，不覆盖主检出WIP。目标是弱网联机体验，不把一次扫描或一张PR当成全项目验收。
 
 ## #826当前整合
 
@@ -35,7 +35,7 @@
 
 ## 其他范围与当前交付
 
-#848原PR855经PR861已合关，110Check与限定核保；Add3-before-repair另#860 0/3(+0)，条件静态confirmed，未执行/修复/自动补偿不明，不冒110覆盖。#849已PR864合关。#851原PR866 1/3 PARTIAL：normal单拒恢复正22/0、原22/10/full458，reset/独立full旧缺证保，多拒绝跨旧升级accept不保证静默。#852原PR869 2/3 PARTIAL：拒绝后Abandon旧assembly、claim保到新Begin，正38/0、原38/7/full458，wholefloorreset未验。本次761a777b组合full460/0diag100warn、tail22/0、install38/0与分立限定核完，851第三据新证据补至2/3(+1)，8522/3(+0)，两第二仍缺wholefloorreset。仅fixture发送闭包维护，原负控不重跑；同cut旧signature可使单拒次tick升级，仅范围更正未新增产品修复。两票已PR873合入并关闭功能/原866/869，均PARTIAL2/3，实机未验，父9不关。两模型重复streams/旧Wire DLL已来源退役，保Git原字节/轻量原文、当前Goop/回退Audio及实际ParserRoot依赖。#853/#860未修。
+#848原PR855经PR861已合关，110Check与限定核保；Add3-before-repair另#860 0/3(+0)，条件静态confirmed，未执行/修复/自动补偿不明，不冒110覆盖。#849已PR864合关。#851原PR866 1/3 PARTIAL：normal单拒恢复正22/0、原22/10/full458，reset/独立full旧缺证保，多拒绝跨旧升级accept不保证静默。#852原PR869 2/3 PARTIAL：拒绝后Abandon旧assembly、claim保到新Begin，正38/0、原38/7/full458，wholefloorreset未验。本次761a777b组合full460/0diag100warn、tail22/0、install38/0与分立限定核完，851第三据新证据补至2/3(+1)，8522/3(+0)，两第二仍缺wholefloorreset。仅fixture发送闭包维护，原负控不重跑；同cut旧signature可使单拒次tick升级，仅范围更正未新增产品修复。两票已PR873合关功能/原866/869，均PARTIAL2/3、实机未验，父9不关。两模型重复streams/旧Wire DLL已退役，原文与实际输入按各轮清理台账保；#853/#860未修。
 
 - #828已PR839合入关闭：Legacy按逐消息Delivery四模式发送，probe旧NoNagle保；实际Steam/Nagle/HOL未验，见[专题](weaknet-legacy-delivery-20261112.md)。
 - #829已PR842合入关闭：非legacy源钟门不拒负drift迟到包；非模型只是已验场景，model-eligible/负向源钟跳变未验，见[专题](weaknet-shot-delay-20261112.md)。
@@ -45,8 +45,9 @@
 - #857：当前组合`24196a6f`非编辑完整460源/0diag100warnings、Boss compile/run0、validation742/trace120/总4521Check无失败；限定源码/单侧适配和当前数值原文分别独立核完，outer/Git/清理保执行者来源，已PR870合关本票/原862、3/3(+0)。原CS2021/修前指定首FAIL保，不冒具名Boss/实机，见[专题](weaknet-boss-assembly-20261112.md)。
 - #858：同当前组合pose/旧literal四compile/run0、185功能Check+1IL断言总186零失败，ownIL writer/quantise GetBytes0/directArrays0、literal49 PASS后OK。限定源码/单侧适配及当前数值原文核完、outer/Git/清理保执行者来源，已PR870合关本票/原863、3/3(+0)，原负控未重跑；不报shippingIL/GC-FPS收益，见[专题](weaknet-hover-allocation-20261112.md)。
 - #859：当前`d77b32cd`融合PR870，非编辑full460/0diag100warnings、暂拒四case26Check/0及来源26/0各一次；源码/适配与当前原文已分立限定核完，Git/清理保执行者来源，已PR871合关功能/原865、3/3(+0)。原CS1061/negative保，不冒真实Wwise/Steam，见[专题](weaknet-kick-audio-backpressure-20261112.md)。
-- #868：原首候选charge迟滞耦合已退回修；正式PR872原2/3 PARTIAL，12/0、charge1/0、weapon104/0、haspos49/0、room290/0/full460及分立限定核完成，只原6f8d基线。当前融合PR873为856b3290，非编辑完整460/0diag100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28全0fail，compile/run0，各入口一次；源/适配及当前数值原文分立限定核完，Git/物理项保作者来源；已PR876合关功能/原872、PARTIAL2/3(+0)。第二wholeSession/shot/damage及VFX原生缺证保，见[专题](weaknet-primary-playout-20261112.md)。
-- 环境两RAW仅条件机制，业务/World/原生/传输输入缺证，未建票或修复；其它旧RAW边界保。
+- #868已PR876合入关闭，PARTIAL2/3(+0)。原PR872修前charge迟滞耦合已修；当前融合`856b3290`完整460源/0错误/100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28全0失败，分立限定核验完成。第二wholeSession/shot/damage及原生VFX仍缺证，原失败保留；见[专题](weaknet-primary-playout-20261112.md)。
+- #874 Alive误清后续未确认伤害事务：基线814cd537隔离最小修复，最终局部正30/0、实际Git原版18已执行checks/3失败；旧Terminal49/0、Major137/0与完整460源编译通过，产品/旧夹具/原始输出分别限定核验。原编译失败、legacy-r2 outer1及未执行wrapper/原生/SDK边界保留，当前已融合PR878主线，full461/local30/Major137/Terminal49各0，原文分立限定核完、待合入；见[环境专题](weaknet-environment-alive-20261113.md)。
+- #875乱序环境事务：业务准入/ACK/重试与原生普通输入分窄范围限定确认后已建票0/3，尚未实现。静态有界窗口设计不能当产品编译/执行通过；与#874共源串行。其它旧RAW未闭合输入仍不报告成确认缺陷。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
