@@ -40,7 +40,7 @@ namespace EtgMultiplayer
                 identity = source.identity, deaths = source.deaths, revivedDeaths = source.revivedDeaths,
                 reviveFloor = source.reviveFloor, downed = source.downed, rescuer = source.rescuer,
                 progress = source.progress, phase = source.phase, reason = source.reason, profile = source.profile,
-                lifeRevision = source.lifeRevision, anchor = source.anchor, anchorFloor = source.anchorFloor,
+                lifeRevision = source.lifeRevision, anchor = source.anchor, anchorFloor = source.anchorFloor, ghostSpeed = source.ghostSpeed,
                 committedPublished = source.committedPublished, episodeStart = source.episodeStart,
                 episodeTicks = source.episodeTicks, recoveryStart = source.recoveryStart };
         }
@@ -54,6 +54,7 @@ namespace EtgMultiplayer
                 && left.phase == right.phase && left.reason == right.reason && left.profile == right.profile
                 && left.lifeRevision == right.lifeRevision && left.anchor.Equals(right.anchor)
                 && left.anchorFloor == right.anchorFloor
+                && left.ghostSpeed.Equals(right.ghostSpeed)
                 && left.committedPublished == right.committedPublished
                 && left.episodeStart.Equals(right.episodeStart) && left.episodeTicks.Equals(right.episodeTicks)
                 && left.recoveryStart.Equals(right.recoveryStart);
@@ -93,7 +94,7 @@ namespace EtgMultiplayer
             HealthHaver health = player.healthHaver;
             ClientRecoveryCompletion completion = new ClientRecoveryCompletion {
                 handshake = handshake, nonce = handshake.nonce, player = player, health = health,
-                body = player.specRigidbody, gun = player.CurrentGun, secondGun = player.CurrentSecondaryGun,
+                body = player.specRigidbody, gun = player.inventory.CurrentGun, secondGun = player.inventory.CurrentSecondaryGun,
                 knockback = player.knockbackDoer, sprite = player.sprite, animator = player.spriteAnimator,
                 firstHand = player.primaryHand, secondHand = player.secondaryHand,
                 recoveryOwner = recoveryProtectedPlayer, recoveryDamage = recoverySavedPreventDamage,
@@ -139,8 +140,8 @@ namespace EtgMultiplayer
             PlayerController player = completion.player;
             RequireRecovery(player != null && completion.health != null
                 && RecoveryCompletionObjectCurrent(player.specRigidbody, completion.body)
-                && RecoveryCompletionObjectCurrent(player.CurrentGun, completion.gun)
-                && RecoveryCompletionObjectCurrent(player.CurrentSecondaryGun, completion.secondGun)
+                && RecoveryCompletionObjectCurrent(player.inventory.CurrentGun, completion.gun)
+                && RecoveryCompletionObjectCurrent(player.inventory.CurrentSecondaryGun, completion.secondGun)
                 && RecoveryCompletionObjectCurrent(player.knockbackDoer, completion.knockback)
                 && RecoveryCompletionObjectCurrent(player.sprite, completion.sprite)
                 && RecoveryCompletionObjectCurrent(player.spriteAnimator, completion.animator)
@@ -238,6 +239,8 @@ namespace EtgMultiplayer
             if (completion.nextDowned)
             {
                 localDownAnchor = life.anchor;
+                localGhostSpeed = life.ghostSpeed;
+                RecoverCoopPitFall(player);
                 if (!completion.downed || !ownsSnapshot) ApplyCoopDowningNative(player, validate);
             }
             else if (heal || completion.downed || ownsSnapshot)
@@ -294,6 +297,7 @@ namespace EtgMultiplayer
             if (completion.nextDowned)
             {
                 localDownAnchor = completion.lifeBefore.anchor;
+                localGhostSpeed = completion.lifeBefore.ghostSpeed;
                 coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
                 coopSavedPreventDamage = completion.nextCoopDamage;
                 coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;

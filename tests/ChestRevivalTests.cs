@@ -959,7 +959,7 @@ namespace EtgMultiplayer
             return new Guid(identity);
         }
 
-        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? downAnchor) { }
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? downAnchor, float ghostSpeed) { }
         private void ReleaseGhostCorpse(int slot) { }
 
         private bool EnvironmentReplayAllowed() { return true; }
@@ -1949,7 +1949,7 @@ namespace EtgMultiplayer
             }
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
                 + " nativeUnityExecution=false nativeChestCallSites=" + nativeChestCallSites
-                + " coopLifeRecordBytes=" + 56 + " environmentPacketBytes=" + 40
+                + " coopLifeRecordBytes=" + EtgMultiplayerPlugin.FxCoopLifeRecordSize + " environmentPacketBytes=" + 40
                 + " nativeChestCallSitesIncludingResurrection=" + nativeChestCallSites);
             return failures == 0 ? 0 : 1;
         }

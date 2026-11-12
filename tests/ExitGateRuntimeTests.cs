@@ -81,7 +81,7 @@ public sealed partial class RuntimeSmokeTests
                 PrepareLifeFixture(transport);
                 IPEndPoint endpoint = (IPEndPoint)receiver.Client.LocalEndPoint;
                 AddLifePeer(endpoint, 3, new Guid("00000000-0000-0000-0000-000000000083"), new Vector3(30f, 30f));
-                Invoke("ObserveCoopVitals", 3, 1, true, new Vector2(30f, 30f));
+                Invoke("ObserveCoopVitals", 3, 1, true, new Vector2(30f, 30f), 10f);
 
                 Vector2 point;
                 bool blocking;

@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root ('build/revival-receipts-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (Test-Path -LiteralPath $out) { throw 'Preserving existing evidence' }
 $null = New-Item -ItemType Directory -Path $out
-$manifest = foreach ($relative in @('src/EtgMultiplayerLifecycle.cs',
+$manifest = foreach ($relative in @('src/EtgMultiplayerLifecycle.cs', 'src/EtgMultiplayerHeroSacrifice.cs',
     'tests/RevivalReceiptTests.cs', 'tests/test_revival_receipts.ps1')) {
     $path = Join-Path $root $relative
     $hash = (Get-FileHash -LiteralPath $path).Hash
@@ -27,7 +27,9 @@ $methods = Extract-Region '        private void ApplyLocalCoopRevival()' '      
 $methods += Extract-Region '        private void HandleCoopLife(byte[] packet)' '        // R14 finding C'
 $methods += Extract-Region '        private static bool LifeIsDown(byte phase)' '        private '
 $template = [IO.File]::ReadAllText((Join-Path $out 'RevivalReceiptTests.cs'))
-$harness = $template.Replace('// SOURCE_DECLARATIONS', $declarations).Replace('// SOURCE_METHODS', $methods)
+$kindSource = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerHeroSacrifice.cs'))
+$kind = [regex]::Match($kindSource, '(?s)internal enum CoopRevivalKind : byte\s*\{.*?\}').Value
+$harness = $template.Replace('// SOURCE_DECLARATIONS', $declarations).Replace('// SOURCE_METHODS', $methods).Replace('// SOURCE_REVIVAL_KIND', $kind)
 $captureHash = if ($CapturePath) { (Get-FileHash -LiteralPath $CapturePath).Hash } else { $null }
 $results = [Collections.Generic.List[object]]::new()
 function Invoke-Case([string]$Name, [string]$Code, [string]$ExpectedFailure = '') {

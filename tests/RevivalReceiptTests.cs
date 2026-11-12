@@ -8,14 +8,46 @@ public struct Vector2
     public float x, y;
     public Vector2(float a, float b) { x = a; y = b; }
     public float sqrMagnitude { get { return x * x + y * y; } }
+    public RoomHandler GetAbsoluteRoom() { return new RoomHandler(); }
+    public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+}
+public struct Vector3
+{
+    public float x, y, z;
+    public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+    public static explicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+    public static Vector3 operator +(Vector3 left, Vector3 right)
+    { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
+}
+public sealed class RoomHandler { }
+public sealed class Transform { public Vector3 position; }
+public enum ColliderType { HitBox }
+public sealed class SpeculativeRigidbody
+{
+    public Vector2 GetUnitCenter(ColliderType type) { return new Vector2(); }
+    public void Reinitialize() { }
+}
+public static class AccessTools
+{
+    public static FieldInfo Field(Type type, string name)
+    { return type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
 }
 public static class Time { public static float unscaledTime = 100f; }
-public sealed class PlayerController { }
+public sealed class PlayerController
+{
+    public readonly Transform transform = new Transform();
+    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    private RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
+    private bool m_inExitLastFrame;
+    public bool InExitCell;
+    public object CurrentExitCell;
+}
+// SOURCE_REVIVAL_KIND
 public sealed class GameManager
 {
     public static GameManager Instance = new GameManager();
     public bool IsPaused;
-    public PlayerController PrimaryPlayer;
+    public PlayerController PrimaryPlayer = new PlayerController();
 }
 public sealed class RevivalReceiptTests
 {
@@ -34,8 +66,17 @@ public sealed class RevivalReceiptTests
     private Guid participantId = new Guid("00000000-0000-0000-0000-000000000002");
     private Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     private List<string> logs = new List<string>();
-    private PlayerController cookieRevivingPlayer;
-    private System.Collections.IEnumerator cookieRevival;
+    private PlayerController cookieRevivingPlayer, heroSacrificePlayer, chestRevivingPlayer, bossRevivingPlayer;
+    private System.Collections.IEnumerator cookieRevival, heroSacrificeRoutine, chestRevival, bossRevival;
+    private object gunSoulReset;
+    private void SetCoopChestMode(bool value) { }
+    private void ApplyHeroSacrificePause() { }
+    private System.Collections.IEnumerator RunHeroSacrifice(PlayerController player)
+    { throw new NotSupportedException("Hero sacrifice is outside this receipt fixture."); }
+    private System.Collections.IEnumerator RunChestRevival(PlayerController player, Vector2 point, bool delay)
+    { throw new NotSupportedException("Chest revival is outside this receipt fixture."); }
+    private System.Collections.IEnumerator RunBossRevival(PlayerController player)
+    { throw new NotSupportedException("Boss revival is outside this receipt fixture."); }
     private System.Collections.IEnumerator RunCookieRevival(PlayerController player)
     {
         throw new NotSupportedException("Cookie revival is outside this receipt fixture.");

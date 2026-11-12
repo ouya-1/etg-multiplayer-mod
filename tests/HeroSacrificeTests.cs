@@ -84,6 +84,13 @@ namespace UnityEngine
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
         public static Color white { get { return new Color(1f, 1f, 1f, 1f); } }
     }
+    public struct Vector4 { public float x, y, z, w; }
+    public sealed class Material
+    {
+        public Color GetColor(string name) { return Color.white; }
+        public Vector4 GetVector(string name) { return new Vector4(); }
+    }
+    public sealed class Renderer { public bool enabled = true; public Material material = new Material(); }
     public static class Time { public static float unscaledTime = 10f; public static int frameCount; }
     public static class Mathf { public static float Max(float left, float right) { return Math.Max(left, right); } }
     public static class LayerMask { public static int NameToLayer(string name) { return name == "FG_Reflection" ? 7 : 8; } }
@@ -96,6 +103,24 @@ namespace Dungeonator
 public struct IntVector2 { public int x, y; }
 public enum PlayerInputState { NoInput, AllInput }
 public enum ColliderType { HitBox }
+public enum PlayableCharacters { Pilot, Eevee }
+public enum CollisionLayer { EnemyHitBox, EnemyCollider }
+public static class CollisionMask
+{
+    public static int LayerToMask(params CollisionLayer[] layers) { return 1; }
+}
+public sealed class PhysicsEngine
+{
+    public static readonly PhysicsEngine Instance = new PhysicsEngine();
+    public void RegisterOverlappingGhostCollisionExceptions(SpeculativeRigidbody body) { }
+}
+public static class SpriteOutlineManager
+{
+    public enum OutlineType { NORMAL, EEVEE }
+    public static bool HasOutline(MockSprite sprite) { return true; }
+    public static void AddOutlineToSprite(MockSprite sprite, Color color, float offset, float cutoff, OutlineType type) { }
+    public static void ToggleOutlineRenderers(MockSprite sprite, bool visible) { }
+}
 public class PassiveItem { public int PickupObjectId; public string DisplayName; }
 public sealed class CompanionItem : PassiveItem { public GameObject ExtantCompanion; }
 public sealed class CompanionController : Component { }
@@ -110,7 +135,8 @@ public sealed class SpeculativeRigidbody : Component
     public delegate void MovementRestrictorDelegate(SpeculativeRigidbody body, IntVector2 previous,
         IntVector2 current, ref bool valid);
     public MovementRestrictorDelegate MovementRestrictor;
-    public bool CollideWithOthers = true;
+    public bool CollideWithOthers = true, enabled = true, CollideWithTileMap = true;
+    public void AddCollisionLayerIgnoreOverride(int mask) { }
     public Vector2 Velocity;
     public PixelCollider HitboxPixelCollider = new PixelCollider();
     public Vector2 GetUnitCenter(ColliderType type) { return transform.position; }
@@ -118,12 +144,18 @@ public sealed class SpeculativeRigidbody : Component
 }
 public sealed class MockGun { public void CeaseAttack(bool value) { } }
 public sealed class MockKnockback { public void SetImmobile(bool value, string reason) { } }
-public sealed class MockSprite { public Color color = new Color(1f, 1f, 1f, 1f); }
+public sealed class MockSprite
+{
+    public Color color = new Color(1f, 1f, 1f, 1f);
+    public Renderer renderer = new Renderer();
+    public GameObject gameObject = new GameObject();
+}
 public sealed class MockAnimator
 {
     public string clip;
     public string GetClipByName(string value) { return value; }
     public void Play(string value) { clip = value; }
+    public void Stop() { clip = null; }
 }
 public sealed class HealthHaver : Component
 {
@@ -145,6 +177,13 @@ public sealed class PlayerController : MonoBehaviour
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public readonly HashSet<string> inputs = new HashSet<string>();
     public bool IsGhost, IsFalling, ForceZeroHealthState, pitDamageAllowed, pitAnimationDone;
+    public bool IsVisible = true, m_handlingQueuedAnimation;
+    public Color m_ghostChargedColor, m_ghostUnchargedColor, outlineColor;
+    public PlayableCharacters characterIdentity;
+    public Vector2 knockbackComponent, immutableKnockbackComponent, ImpartedVelocity;
+    public void ChangeSpecialShaderFlag(int flag, float value) { }
+    public void ChangeFlatColorOverride(Color value) { }
+    public void ToggleShadowVisiblity(bool value) { }
     public int DeathsThisRun, nativeStarts, nativeConsumptions, nativeDisposals, pitDisposals, nativeInvulnerability;
     public bool gunVisible = true, handVisible = true, attachedVisible = true;
     public PlayerInputState CurrentInputState = PlayerInputState.AllInput;
@@ -270,6 +309,7 @@ namespace EtgMultiplayer
         private IEnumerator cookieRevival;
         private bool localCloneWaiting, localGunSoulWaiting;
         private Vector2 localDownAnchor;
+        private void RecoverCoopPitFall(PlayerController player) { }
         private SpeculativeRigidbody ghostMovementBody;
         private RoomHandler ghostDepartureRoom;
         private static bool IsPermanentSecretRoom(RoomHandler room) { return false; }
@@ -346,6 +386,7 @@ namespace EtgMultiplayer
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool owned,
             bool damage, bool collision, Color color, Action validate)
         {
+            player.IsGhost = false;
             if (heal)
             {
                 ordinaryRestores++;
@@ -516,7 +557,7 @@ namespace EtgMultiplayer
             Check(CoopPlayerDeathPrefix(offline.game.PrimaryPlayer), "offline death original passthrough");
             EtgMultiplayerPlugin renewed = Endpoint(); renewed.RemoteDown(1, 9);
             renewed.GetCoopLife(1).revival = CoopRevivalKind.HeroSacrifice;
-            renewed.ObserveCoopVitals(1, 2, true, renewed.remotePlayers[1].netPos);
+            renewed.ObserveCoopVitals(1, 2, true, renewed.remotePlayers[1].netPos, 10f);
             Check(renewed.GetCoopLife(1).revival == CoopRevivalKind.Ordinary && renewed.lastDownSlot == 1, "new death clears old revival kind");
             Check(!renewed.CommitCoopRevival(1, 1, -1, 2, CoopRevivalKind.HeroSacrifice), "old death cannot commit new episode");
             byte[] flags = { 0, 1, 9, 17, 2, 3, 11, 19, 5, 7, 13, 15, 21, 23, 8, 16, 25, 255, 10, 18, 27 };

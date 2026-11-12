@@ -327,10 +327,10 @@ namespace EtgMultiplayer
         // 探针逐字节读到的就是线上发出去的，布局不存在第二份拷贝。
         // 包体：`0..3` magic | `4` = 0x34（MsgVitalsReport）| `5` = 槽位 | `6..7` 保留 |
         //       `8..` 一条定长记录（`WriteVitalsRecord`，Curse 在记录内偏移 2 的线格式空洞里），
-        //       记录尾再携带本次倒地的固定 HitBox 中心 x/y（8 字节）。
+        //       记录尾再携带本次倒地的固定 HitBox 中心 x/y（8 字节）及冻结幽灵速度（4 字节）。
         private byte[] BuildVitalsReportPacket(int slot)
         {
-            byte[] packet = new byte[16 + VitalsRecordSize];
+            byte[] packet = new byte[20 + VitalsRecordSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgVitalsReport;
             packet[5] = (byte)slot;
@@ -339,6 +339,7 @@ namespace EtgMultiplayer
             WriteVitalsRecord(packet, 8, slot, localVitals);
             Array.Copy(BitConverter.GetBytes(localDownAnchor.x), 0, packet, 8 + VitalsRecordSize, 4);
             Array.Copy(BitConverter.GetBytes(localDownAnchor.y), 0, packet, 12 + VitalsRecordSize, 4);
+            Array.Copy(BitConverter.GetBytes(localGhostSpeed), 0, packet, 16 + VitalsRecordSize, 4);
             return packet;
         }
 
@@ -346,8 +347,10 @@ namespace EtgMultiplayer
         {
             Vector2 anchor = new Vector2(BitConverter.ToSingle(packet, 8 + VitalsRecordSize),
                 BitConverter.ToSingle(packet, 12 + VitalsRecordSize));
+            float ghostSpeed = BitConverter.ToSingle(packet, 16 + VitalsRecordSize);
             if (!IsFinite(anchor.x) || !IsFinite(anchor.y) || anchor.sqrMagnitude > 10000000f) return;
-            AcceptPlayerVitals(slot, ReadVitalsRecord(packet, 8), anchor);
+            if (!IsFinite(ghostSpeed) || ghostSpeed < 0f) return;
+            AcceptPlayerVitals(slot, ReadVitalsRecord(packet, 8), anchor, ghostSpeed);
         }
 
         // P5-1 离线自检入口（`build/probe-curse-*` 反射驱动；**产品行为零改动**）：
@@ -599,7 +602,7 @@ namespace EtgMultiplayer
             return sb.ToString();
         }
 
-        private void AcceptPlayerVitals(int slot, PlayerVitals incoming, Vector2? downAnchor = null)
+        private void AcceptPlayerVitals(int slot, PlayerVitals incoming, Vector2? downAnchor = null, float ghostSpeed = 0f)
         {
             if (incoming == null || slot < 0 || slot > MaxPeers || settlementFinalized) return;
             // P5-1：先记 Curse（它不参与下面的严格序/累计校验——一个只改了 Curse 的上报必须能被采纳，
@@ -624,7 +627,7 @@ namespace EtgMultiplayer
                     {
                         previous.lastPacket = incoming.lastPacket;
                         if (downAnchor.HasValue)
-                            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor);
+                            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
                     }
                     return;
                 }
@@ -642,7 +645,7 @@ namespace EtgMultiplayer
             stats.revision++;
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
             playerVitals[slot] = incoming;
-            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor);
+            ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
             CoopLife life = GetCoopLife(slot);
             if (slot == heroSacrificeSlot && incoming.deaths == life.deaths && (incoming.flags & 16) != 0)
             {
