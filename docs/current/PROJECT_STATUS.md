@@ -32,7 +32,7 @@
 - **#487已PR880合关功能/原499**：保6/6(+0)仅静态/构建，当前full464、源码/opcodeSelfTest/Cookie80与badge42通过；wire255/compat265。旧D6 FAIL、实机及未知间接域缺证保，不关父。[S4](issue487-ghost-shots-20261106.md)。
 
 - #501已PR881合关/原507；5/5(+0)原静态，旧失败/实机缺证保。[S5](issue501-ghost-lifecycle-20261106.md)。
-- #464 2/4(+0)待PR。
+- #464 2/4(+0)待PR
 
 ## 待验收
 
