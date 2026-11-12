@@ -32,6 +32,14 @@ internal static class BossRushPaymentNativeIlTests
     }
     public static int Main(string[] arguments)
     {
+        if (arguments.Length != 5)
+        {
+            Console.Error.WriteLine("Required: Native Candidate ExpectedWire ExpectedCompatibility ExpectedPluginVersion");
+            return 2;
+        }
+        byte expectedWire = byte.Parse(arguments[2]);
+        int expectedCompatibility = int.Parse(arguments[3]);
+        string expectedPluginVersion = arguments[4];
         using (AssemblyDefinition native = AssemblyDefinition.ReadAssembly(arguments[0]))
         using (AssemblyDefinition candidate = AssemblyDefinition.ReadAssembly(arguments[1]))
         {
@@ -103,13 +111,17 @@ internal static class BossRushPaymentNativeIlTests
                 && body.Any(instruction => Field(instruction, plugin.FullName, "RushPaid"))
                 && body.Any(instruction => References(instruction, "System.Reflection.FieldInfo", "GetValue")),
                 "candidate-prefix-reads-original-selection-and-paid-field");
-            int collapse = Array.FindIndex(body, instruction => References(instruction, plugin.FullName, "SetFoyerLobbyCollapsed"));
-            int note = Array.FindIndex(body, instruction => References(instruction, plugin.FullName, "NoteLobbyEvent"));
-            Check(collapse >= 1 && body[collapse - 1].OpCode == OpCodes.Ldc_I4_0 && note > collapse,
-                "candidate-opens-existing-lobby-before-human-notice");
-            Check(body.Any(instruction => Literal(instruction, "Boss Rush由主机发起并支付，客机无需付款"))
-                && body.Any(instruction => References(instruction, plugin.FullName, "MenuText")),
-                "candidate-refusal-uses-real-human-language-notice");
+            int info = Array.FindIndex(body, instruction => References(instruction, "TextBoxManager", "ShowInfoBox"));
+            int menu = Array.FindIndex(body, instruction => References(instruction, plugin.FullName, "MenuText"));
+            int add = Array.FindIndex(body, instruction => References(instruction, "UnityEngine.Vector3", "op_Addition"));
+            Check(info >= 0 && body.Count(instruction => References(instruction, "TextBoxManager", "ShowInfoBox")) == 1
+                && !body.Any(instruction => References(instruction, plugin.FullName, "SetFoyerLobbyCollapsed")
+                    || References(instruction, plugin.FullName, "NoteLobbyEvent")),
+                "candidate-refusal-calls-info-box-instead-of-retired-lobby-notice");
+            Check(menu >= 2 && info > menu
+                && Literal(body[menu - 2], "Boss Rush is started and paid for by the host; clients do not need to pay.")
+                && Literal(body[menu - 1], "Boss Rush由主机发起并支付，客机无需付款"),
+                "candidate-info-box-uses-original-bilingual-menu-text");
             Check(body[body.Length - 2].OpCode == OpCodes.Ldc_I4_0 && body[body.Length - 1].OpCode == OpCodes.Ret
                 && body.Any(instruction => instruction.OpCode == OpCodes.Ldc_I4_1),
                 "candidate-prefix-keeps-passthrough-and-final-blocking-return");
@@ -117,27 +129,41 @@ internal static class BossRushPaymentNativeIlTests
                 MethodReference method = instruction.Operand as MethodReference;
                 return method != null && (method.DeclaringType.FullName == "GameStatsManager"
                     || method.DeclaringType.FullName == "SaveManager"
+                    || method.DeclaringType.FullName == utility.FullName
+                    || method.DeclaringType.FullName == "HutongGames.PlayMaker.Actions.TakeConsumable"
                     || method.Name == "SetBossRushPaymentValid" || method.Name == "SendWorldPacket"
-                    || method.Name == "BroadcastPacket" || method.Name == "TriggerShortcut");
-            }), "candidate-prefix-adds-no-account-writer-payment-activation-network-or-departure");
-            Check(Method(plugin, "SetFoyerLobbyCollapsed").Body.Instructions.Any(instruction =>
-                    instruction.OpCode == OpCodes.Stfld && Field(instruction, plugin.FullName, "foyerLobbyCollapsed"))
-                && Method(plugin, "MenuText").Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldarg_1),
-                "candidate-notice-uses-existing-collapse-state-and-chinese-selector");
-            Check(Method(plugin, "UpdateFoyerLobby").Body.Instructions.Any(
-                    instruction => Field(instruction, plugin.FullName, "foyerLobbyEventLines"))
-                && Method(plugin, "UpdateFoyerLobby").Body.Instructions.Any(
-                    instruction => Field(instruction, plugin.FullName, "foyerLobbyEvents")),
-                "candidate-existing-ui-still-consumes-lobby-event-lines");
+                    || method.Name == "BroadcastPacket" || method.Name == "TriggerShortcut"
+                    || method.Name.Contains("Settlement") || method.Name == "RequestNativeGameOver");
+            }), "candidate-prefix-has-no-direct-account-payment-network-departure-or-settlement-call-sites");
+            MethodReference positionTransform = add >= 7 ? body[add - 6].Operand as MethodReference : null;
+            Check(add >= 7 && body[add - 7].OpCode == OpCodes.Ldarg_0
+                && positionTransform != null && positionTransform.Name == "get_transform"
+                && positionTransform.ReturnType.FullName == "UnityEngine.Transform"
+                && References(body[add - 5], "UnityEngine.Transform", "get_position")
+                && body[add - 4].OpCode == OpCodes.Ldc_R4 && (float)body[add - 4].Operand == 0f
+                && body[add - 3].OpCode == OpCodes.Ldc_R4 && (float)body[add - 3].Operand == 2f
+                && body[add - 2].OpCode == OpCodes.Ldc_R4 && (float)body[add - 2].Operand == 0f
+                && body[add - 1].OpCode == OpCodes.Newobj
+                && References(body[add - 1], "UnityEngine.Vector3", ".ctor"),
+                "candidate-info-box-position-is-elevator-position-plus-two-y-il-sequence");
+            MethodReference anchorTransform = menu >= 5 ? body[menu - 4].Operand as MethodReference : null;
+            Check(add >= 0 && menu == add + 6 && info == menu + 3
+                && body[menu + 1].OpCode == OpCodes.Ldc_I4_1 && body[menu + 2].OpCode == OpCodes.Ldc_I4_0
+                && body[menu - 5].OpCode == OpCodes.Ldarg_0
+                && anchorTransform != null && anchorTransform.Name == "get_transform"
+                && anchorTransform.ReturnType.FullName == "UnityEngine.Transform"
+                && body[menu - 3].OpCode == OpCodes.Ldc_R4 && (float)body[menu - 3].Operand == 5f,
+                "candidate-info-box-anchor-is-elevator-with-five-second-duration-il-sequence");
             Check(Method(plugin, "FoyerRushAvailable").Body.Instructions.Any(
                     instruction => Field(instruction, plugin.FullName, "RushPaid"))
                 && Method(plugin, "FoyerBossRushPrefix").Body.Instructions.Any(
                     instruction => References(instruction, plugin.FullName, "get_IsClient")),
                 "candidate-existing-host-paid-gate-and-client-departure-rule-retained");
-            Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
-                    .Single(field => field.Name == "Revision").Constant) == 151
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.151.0",
-                "candidate-does-not-change-main-protocol-or-plugin-version");
+            TypeDefinition wire = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
+            Check(Convert.ToByte(wire.Fields.Single(field => field.Name == "Revision").Constant) == expectedWire
+                && Convert.ToInt32(wire.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == expectedCompatibility
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == expectedPluginVersion,
+                "candidate-wire-compatibility-and-plugin-version-match-explicit-expected-values");
             Console.WriteLine("UNVERIFIABLE native-fsm-resource-eligibility-and-complete-cfg-require-separate-source-and-resource-review");
             Console.WriteLine("UNVERIFIABLE native-payment-absence-and-visible-ui-pixels-not-executed-by-metadata-checker");
         }
