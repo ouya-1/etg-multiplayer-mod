@@ -33,6 +33,8 @@
 
 - #501待检，5/5(+0)原。[专题](issue501-ghost-lifecycle-20261106.md)。
 
+- #501待检，5/5(+0)原。[专题](issue501-ghost-lifecycle-20261106.md)。
+
 ## 待验收
 
 - [#766红心](heart-coin-conversion-20261111.md)/[#769霸权币](meta-coin-auto-collect-20261111.md)已经PR776合入关闭，保3/3(+0)；当前组合离线检查与限定核验完成，原BLOCKED保留，真实币同步未验。
