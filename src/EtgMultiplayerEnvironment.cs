@@ -2704,10 +2704,9 @@ namespace EtgMultiplayer
                 TryReplayDragunBridge(state);
                 return;
             }
-            // An authoritative state for *this object* answers any outstanding
-            // request for that object.  A neighbouring object's update must
-            // never confirm a request the host did not accept (review P1-05).
-            ClearPendingEnvironmentRequestsForObject(id);
+            // Alive synchronizes HP, not unacknowledged damage transactions.
+            // Preserve object-wide cleanup for the existing non-Alive states.
+            if (status != EnvironmentAlive) ClearPendingEnvironmentRequestsForObject(id);
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
             if (!EnvironmentReplayAllowed())
             {
