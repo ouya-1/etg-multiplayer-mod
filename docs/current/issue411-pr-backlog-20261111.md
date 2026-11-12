@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#841受检`1cfb714b`基于PR846正常融合原845，Playout字段/Reset/RenderTime及两新增测试同原候选。非编辑full458源/0diag/100warning、聚焦14828/0与原28/0，compile/test0/无超时，编译stdout/3stderr空；suite仅一次。源码与当前raw分别限定confirmed，完整后置冻结仍partial/unverifiable；main写源码报告使后验全树dirty/exit1保partial，main核实际src/tests/tools/build输入空diff与生成slice/exe不存在，不重跑。started游标单调不等任意新增history后位置无回拉，原152重复queryFAIL只旧来源；3/3(+0)，未真实Pump/SDK/Unity/Steam/像素/WINDOW，不关#8/重写#366。[专题](weaknet-playout-monotonic-20261112.md)。
+
 #837当前`5526b194`基于PR844正常融合原843，四产品/测试与原交付同。非编辑full458源/0diag/100warning、62Check/0失败、22CS0649中文raw乱码保；两child/outer0，无超时各一次。源码与当前执行原文分别限定confirmed；后置只读foreach命令语法失败后改只读核成功、suite未重跑。稳定0.2s快照/已有self-row漂移强补发/暂拒状态保留，0.25s上行与普通同值去重保。初始SDK接受却全丢而host缺自槽未修，matching快照非完整uplink→host网络链；原62/31级联只旧来源、不重复，旧checker BLOCKED保；3/3(+0)，未Unity/Steam/原生属性/奖励/WINDOW，已PR846合入并关#837/原843、不关#8/#10；重复compile/test日志/旧#829 DLL退役，保当前#837/回退#830与Git原文。[专题](weaknet-stats-convergence-20261112.md)。
 
 #830受检`a1f4f155`基于PR842正常融合原838，Currency四行仅对缓存Accepted/CommitSeq=0且记录CoinId有terminal复发当前revision撤除。独立full458源/0diag/100warnings、coin101/0，26warning，child/outer0、无超时；源码及当前原始记录/接受门分别限定confirmed。终态记录cut后可回收，须缓存/terminal仍保留、claimant继续重试和恢复包到达；native已领取是边界假设，namespace/stamp/transport/wallet/flight为stub。旧修前第25FAIL早停/后续未跑、原checker BLOCKED保，非当前重跑；full警告全文已自清仅摘要、Git/物理清理按各来源。3/3(+0)，已PR844合入并关本票/原838，不关#10/重写#769；重复compile/result日志及旧#828 DLL退役，保当前#830/回退#829与Git证据；未实机/Steam/native credit/WINDOW。[专题](weaknet-meta-removal-20261112.md)。

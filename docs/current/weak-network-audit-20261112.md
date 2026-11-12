@@ -6,7 +6,7 @@
 
 已PR836合入并关#826/原832，保3/3(+0)、实机未验。主控接受后核绝对路径/owner/祖先与叶重解析点/活跃消费者/证据依赖，删本轮重复Transcript及空模型目录、旧#470 DLL；保Git当前完整stdout/result/核验和peer旧负控原文、aggregate、当前#826及回退#469 DLL。peer原TEMP/负控输入由原会话管理，不越权清理；local/旧拒绝/正式资源存档不碰，无回收统计。
 
-2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR833/main `d8190f56`；原PR832正常merge为`65bd573e`，4行产品和两测试保持原候选，自动文档融合保本会话进度。实际受检`f5f93d5c`：独立完整编译458源/63资源/18引用、compiler0/0diag/100warnings（builder摘要、非逐条警告审计），当前6例314项/0失败、compile/test0、四CS0649，两个child/outer0、前后clean。主控捕获真实stdout而非可能漏行的Transcript，源码/旧负控限制及[当前原始执行接受合同](evidence-weaknet826-20261112/current-r1/verification.md)分别独立限定confirmed。原修前6例4失败/112断言仅原508基线证据，不冒当前重跑，ordering/TTL被frame前置失败遮挡的边界保持。待正常合入关#826/原832，不改#196历史、不关#11。未实机/部署/发行/WINDOW。
+2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR833/main `d8190f56`；原PR832正常merge为`65bd573e`，4行产品和两测试保持原候选，自动文档融合保本会话进度。实际受检`f5f93d5c`：独立完整编译458源/63资源/18引用、compiler0/0diag/100warnings（builder摘要、非逐条警告审计），当前6例314项/0失败、compile/test0、四CS0649，两个child/outer0、前后clean。主控捕获真实stdout而非可能漏行的Transcript，源码/旧负控限制及[当前原始执行接受合同](evidence-weaknet826-20261112/current-r1/verification.md)分别独立限定confirmed。原修前6例4失败/112断言仅原508基线证据，不冒当前重跑，ordering/TTL被frame前置失败遮挡的边界保持。已PR836合入并关#826/原832，不改#196历史、不关#11。未实机/部署/发行/WINDOW。
 
 ## 已交付候选
 
@@ -33,16 +33,16 @@
 - 回归编译完整child-animation及wire源；真实Handle→缓存→ApplyPending→Apply调用链；只有Unity/tk2d和无关依赖为桩。独立verifier亲读补丁、源码、测试、退出码及checker原始工具输出。
 - [原始离线输出](evidence-weaknet826-20261112/raw.json)、[编译结果](evidence-weaknet826-20261112/build.json)。Start-Transcript未收下native逐例stdout，raw从同一次checker的原始tool_result导出，未重跑补造。
 
-## 其他独立确认、尚未交付的范围
+## 其他范围与当前交付
 
-- #828：默认LegacyP2P忽略逐消息Delivery，可靠一次性事件变不可靠。不能简单把全通道切可靠；原生HOL/公网性能未验。
-- #829：0x77非模型弹延迟从40ms升至400ms后，负drift拒收位置却续TTL，旧目标停住；结束/清理仍有效。与#8既有时钟剩余项关联。
-- 元货币：接受后remove丢过2.4秒窗口，重复claim只返回meta客户端不消费的结果。新baseline/换层能恢复，不声称重复入账。
-- 属性镜像：末份不可靠0x95丢失后无稳态重发，自漂移触发被本地去重吞掉。旧“没有消费者”注释失效；主机Coolness有实际消费者，不能整模块删除，也未证主机奖励错误。
+- #828已PR839合入关闭：Legacy按逐消息Delivery四模式发送，probe旧NoNagle保；实际Steam/Nagle/HOL未验，见[专题](weaknet-legacy-delivery-20261112.md)。
+- #829已PR842合入关闭：非legacy源钟门不拒负drift迟到包；非模型只是已验场景，model-eligible/负向源钟跳变未验，见[专题](weaknet-shot-delay-20261112.md)。
+- #830已PR844合入关闭：meta同claim复发保留的当前terminal，须仍pending且恢复包到达；不保证无请求旁观端恢复，见[专题](weaknet-meta-removal-20261112.md)。
+- #837已PR846合入关闭：稳定镜像重发、已有自槽漂移强补发与暂拒状态保留；初始丢上行且host缺自槽仍未修，不改变主机奖励规则，见[专题](weaknet-stats-convergence-20261112.md)。
 - BossChildren：合法多片帧在持续跨帧交错下无法组装；确认接收器反例，尚无具体Boss部件数/实机样本，不声称必然消失。
 - 玩家身体与首枪：身体取播放缓冲旧样本，枪立即读最新footer，转身时可呈现不同源时刻；只确认表现数据流，不涉及伤害。
 
-这些项仍需各自最小修复、执行与补丁核验。未核完整的连接origin、旧SlotAssign、首包可靠流起点等只是调查候选，不作确认缺陷或已修复报告。
+未交付项仍需各自最小修复、执行与补丁核验。未核完整的连接origin等只是调查候选，不作确认缺陷或已修复报告；#840/#841按正式PR的有限范围继续接收。
 
 ## 实际覆盖
 
@@ -52,4 +52,4 @@
 
 ## 清理与发布边界
 
-#826正负控生成exe/依赖切片已清理；完整编译scratch和DLL已由现役入口删除。保留本轮活跃候选、必要负控输入和最小结果，接受后再退役临时副本。没有游戏进程、正式部署或发行，未使用WINDOW；未触碰用户WIP、正式插件、游戏资源/存档、local或.codegraph。不统计回收字节。
+#826正负控生成exe/依赖切片已清理；原完整编译scratch和DLL已入口删除。原会话报告已按来源/文件集/owner/reparse/无消费者退役baseline826及合入后的baseline828/829/830/837，记录在其`.claude/weaknet-20261112/cleanup-merged-baselines.json`（826另记）；主控只引用该所有者报告，未亲执行该删除，不把旧副本作活跃输入，未来重验须重新Git生成。保轻量原文、当前候选/回退及未完成840/841输入，不强删含tracked local的worktree。没有游戏进程、正式部署或发行，未使用WINDOW；未触碰用户WIP、正式插件、游戏资源/存档、local或.codegraph。不统计回收字节。
