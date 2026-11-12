@@ -146,6 +146,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.EnumeratorMoveNext(NativeHeroSacrifice),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HeroSacrificeTranspiler"));
             InstallGunSoulResetHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamageDirectional"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostFinalDamageTranspiler"));
             BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
             MethodInfo death = typeof(PlayerController).GetMethod("Die", all, null,
                 new Type[] { typeof(Vector2) }, null);
@@ -551,6 +553,7 @@ namespace EtgMultiplayer
             // 在隐藏角色与冻结战场之前缓存各端当前真实 sprite，供四张结算卡的立绘使用。
             CaptureSettlementPortraits();
             CaptureRuntimeWeaponIcons();
+            ClearGhostShots();
             ClearGhostCorpses();
             ReleaseMinimapMarkers();
             ClearGhostExploration();
@@ -952,6 +955,7 @@ namespace EtgMultiplayer
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
             bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate)
         {
+            ClearGhostShots(IsClient ? mySlot : 0);
             ClearGhostExploration(player);
             if (player.IsGhost)
             {
@@ -1688,6 +1692,7 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
+            ClearGhostShots();
             ClearGhostCorpses();
             ReleaseMinimapMarkers();
             ClearGhostExploration();
@@ -1719,6 +1724,8 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
+            ClearGhostShots();
+            receivedGhostShotSequence = 0;
             ClearGhostCorpses();
             ReleaseMinimapMarkers();
             ClearGhostExploration();

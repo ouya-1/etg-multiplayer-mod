@@ -422,6 +422,9 @@ namespace EtgMultiplayer
                 || type == ForgeHammerWire.Message
                 || type == GripMasterBanishWire.Message
                 || type == BelloReactionWire.Message
+                || type == GhostShotWire.MsgGhostShotIntent
+                || type == GhostShotWire.MsgGhostShotState
+                || type == GhostShotWire.MsgGhostShotEnd
                 // P5-10：Magnificence 的两个包都是楼层作用域的（状态整份 / 累计量上报）。
                 // 少了这一行，两个包都会在 `IsCompleteWorldEnvelope` 这一关被静默丢掉。
                 || type == MsgMagnificenceState || type == MsgMagnificencePickup
@@ -810,6 +813,8 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgActiveItemUse) HandleActiveItemUse(packet, source);
             else if (packet[4] == MsgPickupShare) HandlePickupShare(packet, source);
             else if (packet[4] == MsgPlayerShots) RelayPlayerShotPacket(packet, source, false);
+            else if (packet[4] == GhostShotWire.MsgGhostShotIntent)
+                AcceptGhostShotIntent(connection.assignedSlot, GhostShotWire.ReadIntent(packet));
             // P5-12/P5-13：同伴/Guon 的上报由主机中继给其余端（持有端 → 主机 → 全体）。
             else if (packet[4] == CompanionsWire.MsgState) RelayCompanionPacket(packet, source, false);
             else if (packet[4] == CompanionsWire.MsgEnds) RelayCompanionPacket(packet, source, true);

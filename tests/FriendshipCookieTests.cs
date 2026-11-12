@@ -240,6 +240,9 @@ namespace EtgMultiplayer
         private bool localCloneWaiting, clonePreparationPending, localGunSoulWaiting;
         private Vector2 localDownAnchor;
         private float localGhostSpeed;
+        // The lifecycle slice calls these seams; ghost-shot behavior is outside this fixture.
+        private uint receivedGhostShotSequence;
+        private void ClearGhostShots(int slot = -1) { }
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         private void ClearGhostCorpses() { }
         private void ReleaseMinimapMarkers() { }
