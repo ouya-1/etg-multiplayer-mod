@@ -328,6 +328,12 @@ namespace EtgMultiplayer
         public static int Main(string[] args)
         {
 #if GOOP_REMOVE_ORDER
+            if (args.Length == 1 && args[0] == "--interleaved-remove")
+            {
+                InterleavedRemoveCases();
+                Console.WriteLine("GOOP_INTERLEAVED_REMOVE checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
+                return failures == 0 ? 0 : 1;
+            }
             if (args.Length == 1 && args[0] == "--remove-order")
             {
                 RemoveOrderCases();
