@@ -142,7 +142,7 @@ Check 'real-verdict-from-both-producers' ((Compact $methods['PublishShrineDecisi
 Check 'only-granted-ammo-observer' ($null -ne $ammo -and $null -ne $audio -and $null -ne $visual -and
     (Compact $ammo) -ceq 'boolremoteGrantedAmmoPrayer=advanced!=null&&ShrineRules.Classify(ShrineMarkersOf(advanced))==ShrineKind.Ammo&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;' -and
     (Compact $audio.Condition) -ceq 'remoteGrantedAmmoPrayer&&!accepted.ammoAcceptAttempted' -and
-    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer)&&advanced.onPlayerVFX!=null')
+    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer||remoteGrantedReusablePrayer)&&advanced.onPlayerVFX!=null')
 Check 'entry-independent-of-consumption' ($body.Contains('if(entry.attempted)returnentry.done;') -and
     -not $body.Contains('entry.attempted=accepted.stateAttempted') -and -not $body.Contains('accepted.stateAttempted=entry.attempted=true;'))
 Check 'coalesced-state-does-not-swallow-live' ($null -ne $coalesce -and
@@ -164,7 +164,7 @@ Check 'one-authored-accept-on-original-emitter' ($posts.Count -eq 1 -and
     (Compact $posts[0]) -ceq 'AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01",advanced.gameObject)')
 Check 'missing-ghost-or-body-defers-only-prayer' ($null -ne $visual -and $null -ne $consumption -and
     $visual.SpanStart -gt $consumption.SpanStart -and
-    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer)&&advanced.onPlayerVFX!=null' -and
+    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer||remoteGrantedReusablePrayer)&&advanced.onPlayerVFX!=null' -and
     $visualBody.Contains('if(!ghosts.TryGetValue(entry.key.slot,outghost)||ghost==null)returnfalse;') -and
     $visualBody.Contains('tk2dBaseSpritebody=BodySpriteFor(entry.key.slot,ghost);if(body==null)returnfalse;') -and
     (Compact $methods['BodySpriteFor']).Contains('returnGhostBodyFor(key,ghost).sprite;') -and

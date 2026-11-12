@@ -95,7 +95,7 @@ Check 'host-client-and-accepted-keep-real-verdict' ((Compact $methods['PublishSh
     (Compact $classes['ShrineAcceptedState']).Contains('publicShrineVerdictverdict;') -and (Compact $methods['NewShrineAcceptedState']).Contains('verdict=verdict,'))
 Check 'only-granted-glass-observer-uses-authored-effect' ($null -ne $visual -and
     $body.Contains('boolremoteGrantedGlassPrayer=advanced!=null&&advanced.IsGlassShrine&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;') -and
-    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer)&&advanced.onPlayerVFX!=null' -and
+    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer||remoteGrantedReusablePrayer)&&advanced.onPlayerVFX!=null' -and
     $body.Contains('boolremoteGrantedAmmoPrayer=advanced!=null&&ShrineRules.Classify(ShrineMarkersOf(advanced))==ShrineKind.Ammo&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;'))
 Check 'entry-completion-independent-of-consumption' ($body.Contains('if(entry.attempted)returnentry.done;') -and
     -not $body.Contains('entry.attempted=accepted.stateAttempted') -and -not $body.Contains('accepted.stateAttempted=entry.attempted=true;'))
