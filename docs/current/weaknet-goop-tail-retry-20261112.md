@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，原1/3（本轮+0，尚无新结果）。基线已接受PR871/main `f10f0212`，正常融合PR866/869两不同产品路径，保幽灵263/wire255与音频/双Wire。计划同实际组合完整编译、两个完整fixture单侧正控各一次，控制区只去原negative执行/显式root-output-fixture/自PID排除，原成员抽取、断言、flags/超时/其它consumer保护保。851正常支路与852既有busy/claim各自范围保；852 fixture只补已独立确认的当前发送SDK边界，不把它当真实接包。原floorreset/full独立旧BLOCKED保，当前第三子项如有新证据再判，不预补勾。
+2026-11-12，当前受检`761a777b`，基线已接受PR871/main `f10f0212`，正常融合PR866/869。非编辑完整460源/63PNG/18refs、compiler0/0diag100warnings，tail22Check/0fail、install38Check/0fail，两compile/run各0及child30000，各一次。当前数值原文与两产品/适配分立限定核完，Git/物理项保执行者来源；852仅fixture发送SDK闭包两行。原负控不重跑，tail32warning编码损失保原bytes/cp936，install74warning。新完整候选编译/原文独立核补第三，当前2/3（本轮+1）；旧独立Read阻断历史保，第二floorreset未run不勾。见[执行](evidence-weaknet851852-20261112/current-r1/execution.md)。
 
 ## 问题与最小改动
 
@@ -12,7 +12,7 @@
 
 正常分支改用已有 `TrySendWorldPacketToPeer`，只有 `Sent`/`BufferConsumed`消费pending；未接受保pending/reason并沿用0.5秒门。没有新ACK/outbox/备用路径。定义want、per-ID预算、统计、busy和escalation按原策略保留。
 
-**范围限制**：只确认正常分支一次拒绝后、下一次仍走正常分支且接受时可消费pending。不是无限tail重试；连续两次拒绝后第三normal tick可达原NoProgressLimit=2升级，baseline-only接受后仍pending/baselineRequested，不能声称任何暂拒链接受后必静默。独立核提出的这一较强命题反例保留，不扩修原升级政策。
+**范围限制**：只确认到达normal分支后才据接受消费pending；22 fixture为fresh Client/首次signature变化。重复同cut可沿用旧signature，只有一次拒绝也可下一tick达原NoProgressLimit2升级；任意Publish不保证下一次normal/接受后静默。多次拒绝同样可达原升级。范围反驳已[独立确认](evidence-weaknet851852-20261112/current-r1/scope-verification.md)，未执行新同cut序列，不扩修原策略或新增reset/guard。
 
 ## 执行与证据
 

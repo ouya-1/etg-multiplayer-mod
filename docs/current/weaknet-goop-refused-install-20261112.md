@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，原2/3（本轮+0，尚无当前结果）。基线已接受PR871/main `f10f0212`，正常融合PR866/869，产品分别Goop normalrepair及Baseline拒绝三行。独立静态确认合851后852切片缺新TrySendWorldPacketToPeer成员，SendResult类型已有；仅fixture补当前SDK Sent返回边界，保原void/状态机/全部断言，不伪造安装成功。计划同组合完整编译和两完整正控；控制区current-only、显式独占Output/fixture、自PID排除，旧负控不重跑，不绕旧保护拒。第二wholefloorreset仍未执行不补勾，旧partial/原失败保。
+2026-11-12，受检当前`761a777b`，原2/3（本轮+0）。基线已接受PR871/main `f10f0212`，正常融合PR866/869，产品各自范围保。独立静态确认旧852fixture缺851新发送成员、SendResult类型已有，仅+2行SDK Sent边界、原void/断言保。本次非编辑full460/0diag100warnings、tail22/0及install38/0，各compile/run0、child30000且入口0，各一次；源码/适配与当前原文分立限定核完、Git/物理项保执行者来源，第二wholefloorreset未run不勾。原negative未重跑，旧partial/失败保，见[执行](evidence-weaknet851852-20261112/current-r1/execution.md)。
 
 ## 最小修复
 
