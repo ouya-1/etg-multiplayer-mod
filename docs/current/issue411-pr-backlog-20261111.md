@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#829候选`0039ae5b`基于PR839正常merge原835，实际放宽!SourceClock.Legacy负drift接收门，非模型仅本fixture场景，原“仅非模型实现”已反驳撤回。独立full458源/0diag/100warnings、CLR28/0，四场景lastSeq64/advancing48、hold0/184/0/184。源码及当前raw/接受门分别限定confirmed；TRACE accepted只投递计数，模型/warn:0且compile.log实际不存在、不补造；full警告全文已入口退役，Git终态只checker/main来源。原db5负28/10、后四依赖失败/旧checker BLOCKED保，非本轮重跑。3/3(+0)，未model-eligible/负向源钟跳变/真实Steam/实机/WINDOW，待合关本票/原835，不关#8/#23。[专题](weaknet-shot-delay-20261112.md)。
+
 #828候选`ac3d889e`基于PR836正常merge原834，Legacy按逐消息Delivery四模式翻译，保probe旧NoNagle；undefined Delivery新增bad-delivery拒发。独立full458源/0diag/100warning、adapter80/0/R13失败0，四内compile/test0/无超时，23/22条CS0649。源码/当前raw接受门及R13维护分别限定confirmed，Git终态只checker/main来源，未在归档独证、不补回执。原db5负42PASS/38FAIL及R13未跑仅旧来源，非当前重跑。3/3(+0)，未实际Steam/Nagle/HOL/实机/WINDOW，已PR839合入关#828/原834、不关#8。五重复adapter/R13日志/旧#469 DLL退役，保当前#828/回退#826与Git完整证据。[专题](weaknet-legacy-delivery-20261112.md)。
 
 #826候选`f5f93d5c`基于PR833正常merge原832，产品4行复制frame/拒pending旧重复seq。当前独立full458源/0diag/100warnings，6例314Check/0失败、compile/test0、四CS0649；真实stdout完整保，源码及当前raw分别限定confirmed。旧508负控6例4FAIL/112checks只原来源，ordering/TTL前置frame遮挡限制保，不冒当前重跑。3/3(+0)、未Unity/tk2d实机/Steam/弱网/WINDOW，不改#196旧验收，已PR836合入关#826/原832。本轮重复Transcript/空模型目录/旧#470 DLL退役，保当前#826/回退#469及Git完整证据，peer旧输入由原会话管理。[专题](weak-network-audit-20261112.md#826当前整合)。
