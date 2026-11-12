@@ -2,7 +2,7 @@
 
 ## 当前接收（2026-11-12）
 
-当前进度：已勾 4/4（本轮 +0）。基线PR831/main `5fe4cdd1`，原PR471正常merge为`5d889f5a`；Lifecycle同位置冲突同时保NumberTwoStatsTranspiler及原幽灵5使用入口/1观察点，旧PROJECT_STATUS保现行。产品仍原45行partial+15行hook/HUD，无启用ghost/移动/探索/弹丸/版本变化。计划当前完整编译、6源码检查及6内存负控、相关NumberTwo回归；尚无本轮执行结果。独立核验限定新增输入/使用控制流及真实原生签名，不重做S0全部设计。实际键鼠/手柄/Harmony安装/HUD像素/非ghost及回放运行回归仍缺证；不实机/写档/部署/发行/WINDOW。检查无待修项后正常合入关对应功能票，原下文open/PR417旧BLOCKED等为历史阶段，不改写旧结果。
+当前进度：已勾 4/4（本轮 +0）。基线PR831/main `5fe4cdd1`，原PR471正常merge为`5d889f5a`；Lifecycle同位置冲突同时保NumberTwoStatsTranspiler及原幽灵5使用入口/1观察点，旧PROJECT_STATUS保现行。产品仍原45行partial+15行hook/HUD，无启用ghost/移动/探索/弹丸/版本变化。首轮受检`3a1ad09a`：完整458源/100warnings/0diagnostic编译成功，源码6正和六单独内存负控成功；NumberTwo切片6条CS1061/CS0103、compile1且CLR未跑，整轮FAILED。独立核确认fake漏现役CoopRevivalKind/revival，所切三方法未被本票改动，正仅补夹具依赖。执行者外层误用PowerShell反斜杠转义，外层exit不单独作为内层退出证据；各child真实记录与原compile.log保留。源码/原生签名和S0文档已分别限定独立核完，结果核待修后收齐；不重做S0全部设计。实际键鼠/手柄/Harmony安装/HUD像素/非ghost及回放运行回归仍缺证；不实机/写档/部署/发行/WINDOW。检查无待修项后正常合入关对应功能票，原下文open/PR417旧BLOCKED等为历史阶段，不改写旧结果。
 
 ## 原S2记录
 
