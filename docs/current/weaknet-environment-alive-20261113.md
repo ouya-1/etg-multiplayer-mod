@@ -6,9 +6,9 @@
 
 2026-11-13，当前进度：已勾 3/3（本轮 +0）。正常融合PR877最新18f2e144到已接受PR878/S1主线，受检`5238a2cf`；只产品Alive gate，不回退wire255/compat264、S1与首枪。原退役台账/失败不改。
 
-主控非编辑实际三入口各一次：完整461源/63PNG/18refs、compiler0/0diag100warnings；当前local完整5case共30Check/0失败、两compile/run0；旧Major137/0、Terminal49/0、四compile/run0。三outer0/noTimeout、前后clean/frozen；local3警告（1×CS0414+2×CS0649）、Terminal18（17×CS0649+1×CS0169），Major日志无warning。控制区只跳历史negative，完整fixture/提取/flags/30秒/清理保，适配、当前source及数值原文已分立限定核完，待合入。
+主控非编辑实际三入口各一次：完整461源/63PNG/18refs、compiler0/0diag100warnings；当前local完整5case共30Check/0失败、两compile/run0；旧Major137/0、Terminal49/0、四compile/run0。三outer0/noTimeout、前后clean/frozen；local3警告（1×CS0414+2×CS0649）、Terminal18（17×CS0649+1×CS0169），Major日志无warning。控制区只跳历史negative，完整fixture/提取/flags/30秒/清理保，适配、当前source及数值原文已分立限定核完，已PR879合入main并关功能/原877，3/3(+0)仅离线、实机未验。
 
-原正30/负18项3fail与旧parse/compile/legacyouter1保Git，退役peer输出不复用。完整SDK/原生HP/World收包/像素未验，未WINDOW或实机。当前日志已归档后退役重复streams，必要DLL/轻量结果/来源依赖保。见[当前执行](evidence-weaknet874-20261113/current-r1/execution.md)。
+原正30/负18项3fail与旧parse/compile/legacyouter1保Git，退役peer输出不复用。完整SDK/原生HP/World收包/像素未验，未WINDOW或实机。当前日志已归档后退役重复streams，交付后退役旧Weapon DLL，保当前Env/回退S1与轻量结果/来源依赖。见[当前执行](evidence-weaknet874-20261113/current-r1/execution.md)。
 
 ## 产品修复
 
