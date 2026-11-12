@@ -8,7 +8,7 @@ accepted `5faf68a1`（PR893金币合关后）正常融合原PR891 `71e665e2`，�
 
 停止写入后main非编辑固定P7实际运行两个新TEMP模式，各outer120000ms/child30000ms：当前interleaved compile0/runouter1、48/3真实FAILED仅TARGETkind4/12/14；remove-order compile/runouter0、110/0仅#848。没有新full重编，#751接受编译只历史输入来源不当本輪fullPASS；旧939结果下段独立保。两个mode执行/日志和源模型分别独立限定核完成，源码12calls/6source、原文3Read/0source；static不冒命令执行。
 
-#860仍0/3（本轮+0）open/功能未修；诊断PR实际合入前不写已合，不关父9。target完全重叠模型Add3成功→旧replayAdd1/Remove2使Existsfalse/cells0→duplicateAdd3无新nativecall，prefix/cut3不当地面恢复；正常Remove4及848先repair后Add3控制继续通过。完整Wire全文/geometry/多manager/worldgrid/Unity/Steam/自动baseline与全Session缺证保。
+#860仍0/3（本轮+0）open/功能未修；已PR894实际合入main `a71a1db4`，原重复PR891关闭、功能票正文/state回读成功，父9不关。target完全重叠模型Add3成功→旧replayAdd1/Remove2使Existsfalse/cells0→duplicateAdd3无新nativecall，prefix/cut3不当地面恢复；正常Remove4及848先repair后Add3控制继续通过。完整Wire全文/geometry/多manager/worldgrid/Unity/Steam/自动baseline与全Session缺证保。
 
 [当前轻量证据](evidence-goop860-current-20261113/staged-r1/result.json)含命令/member/实际输出和限制；旧冻结diff中的“未执行”仅执行前文档，不用它否定本次actual已跑。生成C#/exe现役入口自清，main核新目录owner/reparse/可读processfields/依赖后退役已literal保存的duplicate logs，各result/aggregate/raw/activecandidate/ParserRoot保，不续local旧拒绝、未实机/部署/发行/WINDOW。
 
