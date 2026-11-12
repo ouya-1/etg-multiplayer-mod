@@ -642,8 +642,9 @@ namespace EtgMultiplayer
         // Admission refusal retains the entity, never a local-only credit.
         // Must stay PUBLIC: the hook is resolved with plain GetMethod,
         // and a null here silently killed the whole pickup-hook install.
-        public static bool CurrencyPickupPrefix(CurrencyPickup __instance, PlayerController player)
+        public static bool CurrencyPickupPrefix(CurrencyPickup __instance, PlayerController player, bool __runOriginal)
         {
+            if (!__runOriginal) return false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
             if (__instance.IsMetaCurrency) return true;

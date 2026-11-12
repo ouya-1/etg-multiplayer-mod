@@ -41,7 +41,7 @@ namespace EtgMultiplayer
         private static bool Touch(CurrencyPickup coin, PlayerController player)
         {
             coin.FixtureTouch();
-            return CurrencyPickupPrefix(coin, player);
+            return CurrencyPickupPrefix(coin, player, true);
         }
         internal static int RunPickupCases()
         {
