@@ -1,0 +1,158 @@
+param(
+    [string]$SourceDirectory = '',
+    [string]$OutputDirectory = '',
+    [ValidateRange(1, 120)][int]$TimeoutSeconds = 60
+)
+
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use PowerShell 7 with -NoProfile.' }
+$project = Split-Path -Parent $PSScriptRoot
+if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+$src = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$tempRoot = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd('\')
+if (-not $OutputDirectory) {
+    $OutputDirectory = Join-Path $tempRoot ('etgm-steam-legacy-delivery-' + [guid]::NewGuid().ToString('N'))
+}
+$out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($out) -ne $tempRoot -or
+    [IO.Path]::GetFileName($out) -notlike 'etgm-steam-legacy-delivery-*') {
+    throw 'Output must be a new TEMP/etgm-steam-legacy-delivery-* directory.'
+}
+if (Test-Path -LiteralPath $out) { throw 'Output already exists; choose an exclusive run directory.' }
+Write-Output "STEAM_LEGACY_DELIVERY_OUTPUT $out"
+$null = New-Item -ItemType Directory -Path $out
+$createdAt = (Get-Item -LiteralPath $out).CreationTimeUtc
+$owner = (Get-Acl -LiteralPath $out).Owner
+$generated = [Collections.Generic.List[string]]::new()
+$result = [ordered]@{
+    sourceDirectory = $src
+    outputDirectory = $out
+    adapter = 'not-run'
+    r13 = 'not-run'
+    cleanup = 'not-run'
+    executions = [Collections.Generic.List[object]]::new()
+    boundary = 'Exact product SteamP2PTransport / ProbeSendPolicy slices and policy table to fake SDK; R13 managed contracts. No native Steam, networking, timing, or full plugin build.'
+}
+$failure = $null
+
+function Invoke-LoggedProcess([string]$FilePath, [string[]]$Arguments, [string]$Name) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $FilePath
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $start.WorkingDirectory = $project
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    $timedOut = $false
+    try {
+        $null = $process.Start()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            $timedOut = $true
+            $process.Kill()
+            $process.WaitForExit()
+        }
+        $text = $stdout.Result + $stderr.Result
+        [IO.File]::WriteAllText((Join-Path $out ($Name + '.log')), $text)
+        $exitCode = $process.ExitCode
+        $result.executions.Add([ordered]@{
+            name = $Name; executable = $FilePath; arguments = $Arguments
+            exitCode = $exitCode; timedOut = $timedOut
+        })
+        Write-Host $text
+        if ($timedOut) { throw "$Name exceeded $TimeoutSeconds seconds; only this child was stopped." }
+        if ($exitCode -ne 0) { throw "$Name exited $exitCode; see $Name.log." }
+        return $text
+    } finally {
+        $process.Dispose()
+    }
+}
+
+try {
+    $transport = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSteamTransport.cs'))
+    $bridge = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSteamBridge.cs'))
+    $class = [regex]::Matches($transport, '(?ms)^        private sealed class SteamP2PTransport : ITransport\r?\n        \{.*?^        \}')
+    $probe = [regex]::Matches($bridge, '(?ms)^        private static TransportSendPolicy ProbeSendPolicy\(ChannelId channel\)\r?\n        \{.*?^        \}')
+    if ($class.Count -ne 1 -or $probe.Count -ne 1) { throw 'Product slice markers changed; no test implementation substituted.' }
+    $slice = Join-Path $out 'SteamLegacyProductSlice.cs'
+    $generated.Add($slice)
+    # Preserve the whole nested adapter and probe method verbatim, including accessibility.
+    # The test partial supplies access from the containing plugin, not a replacement TrySend.
+    [IO.File]::WriteAllText($slice, "using System; using System.Collections.Generic; using System.Globalization; using Steamworks; using UnityEngine;`r`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`r`n" +
+        $class[0].Value + "`r`n" + $probe[0].Value + "`r`n} }`r`n")
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The .NET Framework C# compiler is required.' }
+    $common = @((Join-Path $src 'EtgMultiplayerTransport.cs'), (Join-Path $src 'EtgMultiplayerSteamLobby.cs'))
+    foreach ($suite in @('adapter', 'r13')) {
+        $result[$suite] = 'blocked'
+        $exe = Join-Path $out ($suite + '.exe')
+        $generated.Add($exe)
+        $sources = if ($suite -eq 'adapter') {
+            $common + @((Join-Path $src 'EtgMultiplayerTransportPolicy.cs'), $slice,
+                (Join-Path $PSScriptRoot 'SteamLegacyDeliveryTests.cs'))
+        } else {
+            # R13's old wrapper requires PS5.1/deployed DLL hashes; run its managed
+            # contracts directly instead. Its historical protocol fixture is unchanged.
+            $common + @((Join-Path $PSScriptRoot 'R13ContractTests.cs'), (Join-Path $PSScriptRoot 'R13ContractMain.cs'))
+        }
+        $compileArgs = @('-nologo', '-noconfig', '-codepage:65001', '-langversion:5', '-target:exe',
+            '-r:System.dll', '-r:System.Core.dll', "-out:$exe") + $sources
+        $null = Invoke-LoggedProcess $compiler $compileArgs ($suite + '-compile')
+        $result[$suite] = 'failed'
+        $testArgs = if ($suite -eq 'r13') { @($out) } else { @() }
+        $testOutput = Invoke-LoggedProcess $exe $testArgs ($suite + '-test')
+        $marker = if ($suite -eq 'adapter') { '(?m)^STEAM_LEGACY_DELIVERY_RESULT pass=80 fail=0\r?$' }
+            else { '(?m)^R13_CONTRACT_FAILURES 0\r?$' }
+        if ($testOutput -notmatch $marker) { throw "$suite did not report the complete expected result." }
+        $result[$suite] = 'passed'
+    }
+} catch {
+    $failure = $_
+    $result.error = $_.Exception.Message
+} finally {
+    # Retain logs/results, delete only this invocation's two executables and exact slice.
+    # No local/, copied product inputs, caches, hashes, or deployment files are involved.
+    try {
+        $directory = Get-Item -LiteralPath $out
+        if ($directory.FullName -ne $out -or $directory.CreationTimeUtc -ne $createdAt -or
+            (Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'Output directory ownership changed.' }
+        for ($ancestor = $directory; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+            if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Reparse ancestor prevents cleanup: $($ancestor.FullName)"
+            }
+        }
+        $active = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            if ($_.ProcessId -eq $PID) { return $false }
+            if ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+            foreach ($path in $generated) {
+                if ($_.CommandLine -and $_.CommandLine.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+            }
+            return $false
+        })
+        if ($active.Count -ne 0) { throw 'A generated file still has a live process consumer.' }
+        foreach ($path in $generated) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $file = Get-Item -LiteralPath $path
+            if ($file.DirectoryName -ne $out -or $file.PSIsContainer -or
+                ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                (Get-Acl -LiteralPath $path).Owner -ne $owner) { throw "Generated file ownership changed: $path" }
+        }
+        foreach ($path in $generated) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Confirm:$false }
+        }
+        $result.cleanup = 'passed'
+        $result.removed = @($generated)
+        $result.retained = @('adapter-compile.log', 'adapter-test.log', 'r13-compile.log', 'r13-test.log', 'r13-contract.log', 'result.json')
+    } catch {
+        $result.cleanup = 'blocked'
+        $result.cleanupReason = $_.Exception.Message
+        if ($null -eq $failure) { $failure = $_ }
+    }
+    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+}
+if ($null -ne $failure) { throw $failure }
+Write-Output 'STEAM_LEGACY_DELIVERY_CHECK passed (adapter fake-SDK and R13 managed contracts)'
