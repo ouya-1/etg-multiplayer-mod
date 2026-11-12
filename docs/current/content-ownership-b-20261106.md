@@ -1,8 +1,10 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-12，当前接收#655/PR658。完整矩阵在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)，内容规模不是验收完成率。下节原交付/禁止合并等是历史阶段记录；当前按用户积压规则正常PR合入后关闭对应功能票，保真实勾选与缺证，不实机/写档/部署/发行。
+更新：2026-11-12，#655已通过PR824合入并关闭功能票和原PR658，保2/4（本轮+0）、实机未验。完整矩阵在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)，内容规模不是验收完成率。下节原交付/禁止合并等是历史阶段记录；当前按用户积压规则正常PR合入后关闭对应功能票，保真实勾选与缺证，不实机/写档/部署/发行。
 
 ## #655当前接收
+
+已PR824合入；N1/N2仍未验。接受后主控核绝对路径/owner/祖先与叶重解析点/活跃消费者/证据依赖，删除本轮五输入副本、CLR/IL生成程序/依赖/重复源日志及旧#706 DLL；保Git完整raw/result/独立核验、原result/aggregate、当前#655与前版#815 DLL。旧路径不再可重放，未来fresh再生；local、旧634拒绝、正式资源/存档配置未动，无字节统计。
 
 当前进度：已勾 2/4（本轮 +0）。基线已接受PR823 `c414193c`，原PR658正常融合为`0e1dfe55`；唯一冲突是旧PROJECT_STATUS，保当前摘要、不恢复旧主线状态。产品仍仅Floors14行UI，保现有恢复挑战接线、原ArkInteractPrefix、个人Past/路线/结算，不变compat261/wire255。四专用测试输入与原PR空diff。实际受检`566d9e68`（其后只维护文档）。当前独立完整编译455源/63资源/18引用、compiler0/0错误/100警告；CLR22/0及七负控compile0/test1命中预登记FAIL；只读Cecil12/0读取本轮完整DLL，三child0/outer0，前后HEAD/status不变。执行原文另存[当前结果](evidence-ark655-20261112/current-r1/result.json)；[原始接受条件](evidence-ark655-20261112/current-r1/verification.md)及[源码控制流/测试结构](evidence-ark655-20261112/current-r1/source-verification.md)分别限定独立confirmed，无本范围待修问题；不把旧389源编译冒当前组合，N1/N2未验不补勾。
 
