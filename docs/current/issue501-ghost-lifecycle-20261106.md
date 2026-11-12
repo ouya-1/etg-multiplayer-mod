@@ -53,11 +53,12 @@
 
 恢复worker的重复草稿已撤销，核绝对路径、祖先/子项无重解析点、当前用户所有权与无活跃消费者、clean后正常worktree remove成功。最终build-r2 DLL/result与plan-r2最小结论保留审查。旧build-r1/plan-r1/API输入的删除命令在CreateProcess前被环境保护拒绝，**S5 TEMP清理BLOCKED**；随后只读盘点确认真实路径/同用户所有权/无重解析点与活跃消费者，旧副本仍在，仅待清理、不冒称当前运行输入。没有换方式重试，S1/S3/S4此前被拒目录亦不续删；不触碰local/.codegraph/他人对象。清理受阻不改变静态5/5。交付树在最终文档同步/API回读后核clean正常移除，未执行不记成功。
 
-## 2026-11-13 当前主线融合候选（待检）
+## 2026-11-13 当前主线组合
 
-以上54行保留原PR507的历史范围与证据，不作为当前组合的测试通过声明。当前基线为accepted main `7f929a61`；自有隔离worktree正常`--no-ff --no-commit`合入原PR507 `30c0bd11`，保其父链，不带共享主树tracked WIP或S4文档后继。本轮进度沿原**5/5（本轮 +0）**，仅原静态/构建勾选；未测试、编译或实机，仍待固定入口执行与独立静态核验，未提交、推送、部署或发行。
+原PR507历史范围和结果保留于上文，不作为当前测试声明。基线accepted main `7f929a61`，正常merge原507 `30c0bd11`并保祖先；受检W提交`51f24075`，C组合`79ab4dc2`。进度仍**5/5（本轮 +0）**，仅原C1–C5静态/构建，实机未验，限定核验已完成，待PR交付。
 
-- 产品仅原8文件：保当前S1同体/速度、60字节life、S4 E2/E3/E4、wire255/compat265/Plugin0.265.0，不退回175、不增新号或shape。换层保Boss/Chest/Hero/GunSoul清理与复活类别重置，非Alive旧episode统一FloorLoad并清anchor/速度/计时；FloorLoad只绕过普通复活旧anchor段，保Cookie/Hero/Chest/Boss与Clone/NumberTwo专用路径。
-- `IsCoopDown`保Cookie/Hero复活例外，加入真实native ghost判据；`HandleCoopLife`保当前chestFloor/胸箱模式、revival枚举和Hero暂停，仅更新旧楼层下界。检查点重建只补phase，原income/NPC/initializer不替换。RecoveryCompletion保两枪snapshot inventory、0HP/甲、anchor/速度和原校验/heal谓词；仅补缺失ghost重建、stale ghost退出及host phase发布。离线只收对应slot表现/救援，timeout身份/life保留，不免费救起。Mod只合TickGhosts结算门；Environment/Goop/Protocol无产品改动。
-- 原S5源码合同维持生命周期5组/18负控、恢复4组/13负控；生命周期合同跟随当前chestFloor、Cookie/Hero例外及255/265，地图跟随slot0门。旧RecoveryCompletion C#夹具只补Downed phase。真实切片闭包仅补Cookie的IsGhost/Color.white、NumberTwo的IsGhost/HasInstance、Clone的IsGhost及五个已被切入的表现释放seam；Hero/Chest/Boss已有所需成员，不改断言、runner或新增产品接口。六CLR与当前源码合同待检，不把旧共享hash runner标为通过。
-- 原396源/175构建、旧S4 D6 FAIL及所有实机缺证/清理BLOCKED原样保留。未用WINDOW，不倒填N/T；未新生成测试输出或续删旧对象，保当前候选及必要输入，worktree不删除。
+- 保S1同体/速度、60字节life、S4 E2/E3/E4、wire255/compat265/0.265.0。仅8产品文件：换层保所有专用复活/清理，非Alive episode统一FloorLoad且普通路径不回旧anchor；timeout只收对应slot表现/救援而保身份/life；checkpoint只补phase；重连保两枪snapshot、0HP/甲、原heal谓词与hostphase；Mod只接TickGhosts结算门。不改保存格式，不为理论边界新加guard。
+- R1实际full464/63PNG/18引用/compile0/0diagnostics100warnings、九源码合同/内存负控、Cookie80/0、Hero1434/0；Chest137/1，后四NOTRUN。R2只Chest合同维护，140/1，futurecase漏remote.floor输入；R3只补该输入，Chest140/0、Boss78/0、NumberTwo62/0/common54/0，Clone首次切片compile1/runtime未到，badge未跑。所有失败保留。
+- 独立窄核确认Clone已切入的RestoreCoopPlayer依赖缺fixture定义，不是S5新产品调用；只补ReleaseGhostCorpse空seam后完整Clone327/0及角标42/0/wiring5/0.265.0实际通过，未删断言/改产品迎合测试。空seam不证明真实释放。旧RecoveryCompletion C#仅补Downed phase，旧hashrunnerNOTRUN；S5源码合同生命周期5/18、恢复4/13不当完整CLR或原生验收。
+- 分轮通过仅沿用main实际Git确认的未改相关输入；源码/恢复/具体失败/闭包与原始结果分别独立Opus限定核，复用/应用是main命令来源而非verifier执行。永久Recovering的局部推断被既有0.75s正常退出路径反驳，不扩修。应用后C full464/0diagnostics100warnings、角标42/0/wiring5/0.265.0各另跑一次且outer0，见[当前结果](evidence-ghost501-20261113/current-r1/result.json)；不以apply成功代编译。
+- 实际命令由main非编辑者执行，非独立checker。原396源/175、旧D6 FAIL、原生/存档/网络/物理/像素及完整生命周期缺证、旧清理BLOCKED保持，父幽灵不关。未WINDOW、正式部署或发行。slice/EXE/scratch入口自清，literal归档后仅退役确认无依赖的重复child日志，保当前/回退和最小证据；W含385 tracked local不force移除，local与旧拒绝不续删。

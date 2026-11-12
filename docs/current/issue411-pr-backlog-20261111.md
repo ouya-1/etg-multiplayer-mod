@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#501组合`79ab4dc2`保原PR507祖先，wire255/compat265不变。R1 full464/100warnings/0diagnostics、九源码合同/Cookie80/Hero1434过，Chest137/1；R2 Chest140/1；R3 Chest140/Boss78/NumberTwo62均0fail、Clonecompile1/runtime未到，旧轮均FAILED保。仅Chest旧floor合同/peerfloor输入与Clone已有切片依赖空seam维护，产品不迎合测试、断言不删；单独Clone327/0＋badge42/5/0.265.0过。应用后C full/角标另各0，相关src/tests/tools对受检W Git候选空diff仅main实际来源；原文/源码分立限定核完成，不冒verifier执行Git或实机。5/5(+0)仅原静态/构建，待正常PR/关功能及重复507，不关父；原D6/175证据、原生及清理BLOCKED不改。生成物自清、literal后重复日志退役，保当前S5/回退S4和真实Parser，inactiveW有trackedlocal不force移除。[S5](issue501-ghost-lifecycle-20261106.md)。
+
 #487当前组合`771665c7`正常保原PR499祖先，17stage/11入口0，full464/0diag100warnings、七源码合同及opcode225声明/199可达/198policy/0reason/全部SelfTest、Cookie80/0、badge42/0。应用后full/badge另0且相关src/tests/tools与受检W Git候选空差异；接线、最终门/定位签名、单fixture闭包及原文分立限定核保。6/6(+0)仍仅静态/构建，未知间接opcode域、Harmony/碰撞/像素/全S4-S5边界未验；原D6FAIL/cleanupBLOCKED不改。已PR880合入main并关#487/原499，不关父幽灵，实机未验。本轮生成slice/exe/scratch入口自清；literal归档后重复Cookie/badge日志、stagedS4与旧S1 DLL已受控退役，保当前S4/回退Env及轻量原文/真实Parser。inactiveW含trackedlocal不force移除，local/旧拒绝/正式资源不碰。[S4](issue487-ghost-shots-20261106.md)。
 
 #874已PR879合关功能/原877，3/3(+0)仅离线、实机未验。当前5238a2cf full461/0diag100warning、local30/0、Major137/Terminal49/0和分立source/adapter/raw核完成，保原18项3fail/parse/compile/legacyouter1缺证。三当前生成物入口自清、重复streams及旧Weapon DLL已受控退役，保当前Env/回退S1/轻量原文与真实依赖，父6/10不关。[环境](weaknet-environment-alive-20261113.md)。
