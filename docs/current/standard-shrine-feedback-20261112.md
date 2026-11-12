@@ -14,4 +14,4 @@
 
 修后受检`fa47dba7`、工具`8789917d`，r2仅事务178/0及首次七负控；各compile0/test1/178summary，NoJunk/FirstStatOnly/WrongStandardOwner/NoStandardAccept/RepeatStandardAudio/NoAudioResume/GhostNoRetry失败数7/3/6/5/2/2/4，指定与其它真实FAIL保留。正/负共八命令各一次、outer0，完整结果在[r2](evidence-standard706-20261112/r2/result.json)。两hunk与完整raw独立限定confirmed（10calls/4source）；fixedscript机制/outerexit0/前后clean仅主控与执行者来源、七快照纯变异未静审，不扩大为全产品正确。无pending合法非成功只证明静音no-op，不扩为pending转换。完整编译/六AST源码与脚本输入相对r1空diff，限定复用，不称r2重跑；不新增产品guard。原3e6候选旧20项AST/33负控、PlanOnly、六Case只Parse，原基线首次失败和越令诊断不洗；旧被拒TEMP不读取/复制或续删。
 
-原S2完整基线/离线与R1/R2缺证保，实机声音/像素/挂点/运动/自然退休仍未验；不部署/发行、无WINDOW。当前用户积压授权优先于旧票暂停口径，正常PR合入即关对应功能票与旧重复PR，1/4(+0)，不关父表。
+原S2完整基线/离线与R1/R2缺证保，实机声音/像素/挂点/运动/自然退休仍未验；不部署/发行、无WINDOW。已经 **PR821** 合入并关闭#706及原PR708，**1/4（本轮+0）**，不关父表。原失败/有限静态与运行边界不因关闭改变。已核路径/owner/reparse/消费者/依赖后，退役r1未执行及r2已执行的14份五源码负控副本、九份重复模型compile/test日志及旧#810 DLL。保原result/controls.json与Git完整r1/r2原文，当前#706产品DLL（r1源码与r2相同）和前版#700 DLL；不称r1负控曾运行，退役路径后续须再生，local/旧保护拒绝未触。
