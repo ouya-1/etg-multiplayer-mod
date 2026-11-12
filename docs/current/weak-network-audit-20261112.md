@@ -4,6 +4,8 @@
 
 ## #826当前整合
 
+已PR836合入并关#826/原832，保3/3(+0)、实机未验。主控接受后核绝对路径/owner/祖先与叶重解析点/活跃消费者/证据依赖，删本轮重复Transcript及空模型目录、旧#470 DLL；保Git当前完整stdout/result/核验和peer旧负控原文、aggregate、当前#826及回退#469 DLL。peer原TEMP/负控输入由原会话管理，不越权清理；local/旧拒绝/正式资源存档不碰，无回收统计。
+
 2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR833/main `d8190f56`；原PR832正常merge为`65bd573e`，4行产品和两测试保持原候选，自动文档融合保本会话进度。实际受检`f5f93d5c`：独立完整编译458源/63资源/18引用、compiler0/0diag/100warnings（builder摘要、非逐条警告审计），当前6例314项/0失败、compile/test0、四CS0649，两个child/outer0、前后clean。主控捕获真实stdout而非可能漏行的Transcript，源码/旧负控限制及[当前原始执行接受合同](evidence-weaknet826-20261112/current-r1/verification.md)分别独立限定confirmed。原修前6例4失败/112断言仅原508基线证据，不冒当前重跑，ordering/TTL被frame前置失败遮挡的边界保持。待正常合入关#826/原832，不改#196历史、不关#11。未实机/部署/发行/WINDOW。
 
 ## 已交付候选
