@@ -7,7 +7,7 @@
 - 首轮真实W完整460源/100warnings/0diag、探索6+6内存负控/地图2+7/S2六文本测试、Boss78/0/NumberTwo62（common54）通过；Cookie/Hero/Chest三切片compile1/runtime未达，整轮FAILED保。
 - 独立归因后只四测试闭包维护，r2 Cookie80/Hero1434/Chest137均compile/test/outer0、0FAIL，warning26/15/31；独立修补/原始结果限定核完。主控比较只四测试路径改变、src段未变，r1六成功按相同实际输入复用，不冒重跑。
 - 锚点/专用复活/wire及探索/双地图接线分别独立limitedconfirmed；完整footprint helper/原生移动/时序/安装/副作用未验，不加guard、不扩S1/S4/S5。
-- 已应用新组合不是旧W HEAD直接通过：当前计划C完整编译及兼容/角标检查，尚无本组合新结果。旧5/5只是原静态/构建，全部实机未验；原失败/清理BLOCKED保。未部署发行/WINDOW。
+- 已应用新组合不是旧W HEAD直接通过：受检166e53e0，当前完整460源/63资源/18引用/compiler0/0diag100warnings、版本角标42/0+wiring5/0.263.0，child/outer0、执行前后clean。原文独立核confirmed；应用/完整复用合取在该核unverifiable保，主控实际30应用一致/原478祖先/受检subset空diff另记来源，不冒其亲验或整体正确。旧5/5只是原静态/构建，全部实机未验；原失败/清理BLOCKED保。未部署发行/WINDOW。
 
 ## 原2026-11-05记录（历史范围，不作当前排期/协议）
 
