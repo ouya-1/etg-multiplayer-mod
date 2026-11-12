@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，3/3(+0)。基线已接受PR867/main `6f8d344c`，正常融合原PR862/863的不同Wire路径，产品/fixture保持交付。当前计划完整编译及原完整pose/旧literal两正控；控制区runner只把side循环改candidate并记baselineExecuted=false，旧186功能/原五GetBytes负控不重跑。真实Protocol兼容263/wire255保，未实机/GC/FPS/收益测量；尚无当前结果。
+2026-11-12，3/3(+0)。基线已接受PR867/main `6f8d344c`，正常融合原PR862/863，产品/fixture保留。当前`24196a6f`完整460源/63PNG/18refs、compiler0/0diag/100warnings；pose/旧literal四compile/run0、无timeout，ownIL writer/quantise GetBytes0/directArrays0，总186=185功能Check+1IL断言、零失败，literal49 PASS后HOVERWIRE OK。控制区runner仅改candidate循环/baselineExecuted=false/retained三处，原负控未重跑；限定源码/适配与当前数值原文分别独立confirmed，outer/Git/物理清理保执行者来源、该合取unverifiable。兼容263/wire255保，未实机/GC/FPS测量。见[当前执行](evidence-weaknet857858-20261112/current-r1/execution.md)。
 
 ## 条件与修改
 
@@ -16,7 +16,7 @@
 
 主编排非编辑者冻结三暂存路径，局部入口及完整编译各一次。前后HEAD/暂存范围相同，无unstaged/untracked；同基线应用并核交付三个文件与受检内容相同。
 
-- 编译真实完整CompanionsWire/Protocol/ReliableStream，基线取Git原源码，正负同一186检查。
+- 原轮编译真实完整CompanionsWire/Protocol/ReliableStream，基线取Git原源码，正负同一总186检查（185功能Check+1IL断言）；历史原JSON不改。
 - 两侧功能失败0。原产品allocation断言1失败、run1；候选0失败、run0。自编译方法IL原WriteHoverPose有5个GetBytes调用、0个直接newarr；候选0/0，Quantise两侧0/0。该量具不把原产品负控失败记成原测试通过。
 - 既有literal HoverWireShapeProbe由旧脚本AST提取，不执行其hash fence或其它wrapper；两侧分别compile/run0、HOVERWIRE OK。
 - 完整产品458源/63PNG/18refs、compiler0/0诊断、100warnings。完整compiler原文/response自清，仅结构摘要，不冒称逐warning审计。

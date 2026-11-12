@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，3/3(+0)。基线已接受PR867/main `6f8d344c`，正常融合原PR862及不冲突的原PR863，同伴/幽灵兼容263/wire255保。当前计划完整编译与原完整fixture单侧4521检查；主控控制区runner只移除旧base取源/编译/run并显式CandidateRoot/独占Output，原case/格式验证/compileflags/超时/清理保。原r1CS2021及修前校验后首FAIL不重跑；尚无当前结果，不冒实机或当前通过。
+2026-11-12，3/3(+0)。基线已接受PR867/main `6f8d344c`，正常融合原PR862/863，兼容263/wire255保。实际当前候选`24196a6f`：非编辑完整460源/63PNG/18refs、compiler0/0diag/100warnings；完整fixture单侧compile/run0、VALIDATION742、TRACE published120、总4521Check0失败，各一次。控制区runner只去旧base取源/编译/run并显式CandidateRoot/独占Output，原完整fixture/flags/超时/清理保；源码及适配、当前数值原文分别独立限定confirmed；outer/Git/物理清理未由原文核亲证，保执行者来源。原r1CS2021与修前指定首FAIL保未重跑，实机未验。见[当前执行](evidence-weaknet857858-20261112/current-r1/execution.md)。
 
 ## 修复
 
