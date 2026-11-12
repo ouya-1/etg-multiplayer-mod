@@ -42,8 +42,9 @@
 - #830已PR844合入关闭：meta同claim复发保留的当前terminal，须仍pending且恢复包到达；不保证无请求旁观端恢复，见[专题](weaknet-meta-removal-20261112.md)。
 - #837已PR846合入关闭：稳定镜像重发、已有自槽漂移强补发与暂拒状态保留；初始丢上行且host缺自槽仍未修，不改变主机奖励规则，见[专题](weaknet-stats-convergence-20261112.md)。
 - #849已通过PR864合入关闭：稳定玩家mesh经原预算250ms due刷新，当前完整编译/六例0失败与限定独立核验完成，原负8失败未重跑。signature长稳是条件源码输入，具名原生枪未验；预算/End/TTL保留。见[专题](weaknet-beam-lease-20261112.md)。
-- #857：当前组合`24196a6f`非编辑完整460源/0diag100warnings、Boss compile/run0、validation742/trace120/总4521Check无失败；限定源码/单侧适配和当前数值原文分别独立核完，outer/Git/清理保执行者来源，待合。原CS2021/修前指定首FAIL保，不冒具名Boss/实机，见[专题](weaknet-boss-assembly-20261112.md)。
-- #858：同当前组合pose/旧literal四compile/run0、185功能Check+1IL断言总186零失败，ownIL writer/quantise GetBytes0/directArrays0、literal49 PASS后OK。限定源码/单侧适配及当前数值原文核完、outer/Git/清理保执行者来源，原负控未重跑；不报shippingIL/GC-FPS收益，见[专题](weaknet-hover-allocation-20261112.md)。
+- #857：当前组合`24196a6f`非编辑完整460源/0diag100warnings、Boss compile/run0、validation742/trace120/总4521Check无失败；限定源码/单侧适配和当前数值原文分别独立核完，outer/Git/清理保执行者来源，已PR870合关本票/原862、3/3(+0)。原CS2021/修前指定首FAIL保，不冒具名Boss/实机，见[专题](weaknet-boss-assembly-20261112.md)。
+- #858：同当前组合pose/旧literal四compile/run0、185功能Check+1IL断言总186零失败，ownIL writer/quantise GetBytes0/directArrays0、literal49 PASS后OK。限定源码/单侧适配及当前数值原文核完、outer/Git/清理保执行者来源，已PR870合关本票/原863、3/3(+0)，原负控未重跑；不报shippingIL/GC-FPS收益，见[专题](weaknet-hover-allocation-20261112.md)。
+- #859：当前`d77b32cd`融合PR870，非编辑full460/0diag100warnings、暂拒四case26Check/0及来源26/0各一次；源码/适配与当前原文已分立限定核完，Git/清理保执行者来源，未合。原CS1061/negative保，不冒真实Wwise/Steam，见[专题](weaknet-kick-audio-backpressure-20261112.md)。
 - 玩家身体与首枪：身体取播放缓冲旧样本，枪立即读最新footer，转身时可呈现不同源时刻；只确认表现数据流，不涉及伤害。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
