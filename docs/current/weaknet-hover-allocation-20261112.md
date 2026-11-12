@@ -2,6 +2,10 @@
 
 2026-11-12，refs #858。基线 `2c5e744a`，候选只改CompanionsWire的五字段编码与窄测试。没有改同伴登记、动画、代理、中继或消费者逻辑。
 
+## 当前接收
+
+2026-11-12，3/3(+0)。基线已接受PR867/main `6f8d344c`，正常融合原PR862/863的不同Wire路径，产品/fixture保持交付。当前计划完整编译及原完整pose/旧literal两正控；控制区runner只把side循环改candidate并记baselineExecuted=false，旧186功能/原五GetBytes负控不重跑。真实Protocol兼容263/wire255保，未实机/GC/FPS/收益测量；尚无当前结果。
+
 ## 条件与修改
 
 已登记有效kind4 hover逐帧采样时，WriteHoverPose向复用12B definition写gun/sprite/aim/relX/relY，每字段原用BitConverter.GetBytes生成一个2B临时数组。Refresh先于0.12s发送节拍，稳定条目也先Read再返回，所以发送去重不消除这五次分配。
