@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，受检当前`761a777b`，原2/3（本轮+0）。基线已接受PR871/main `f10f0212`，正常融合PR866/869，产品各自范围保。独立静态确认旧852fixture缺851新发送成员、SendResult类型已有，仅+2行SDK Sent边界、原void/断言保。本次非编辑full460/0diag100warnings、tail22/0及install38/0，各compile/run0、child30000且入口0，各一次；源码/适配与当前原文分立限定核完、Git/物理项保执行者来源，第二wholefloorreset未run不勾。原negative未重跑，旧partial/失败保，见[执行](evidence-weaknet851852-20261112/current-r1/execution.md)。
+2026-11-12，PR873已合入并关#852/原869，2/3（本轮+0），实机未验/第二wholefloorreset缺证保。两模型重复streams/旧Wire DLL已退役，保Git原文与当前Goop/回退Audio，local及旧拒绝不碰。受检当前`761a777b`，原2/3（本轮+0）。基线已接受PR871/main `f10f0212`，正常融合PR866/869，产品各自范围保。独立静态确认旧852fixture缺851新发送成员、SendResult类型已有，仅+2行SDK Sent边界、原void/断言保。本次非编辑full460/0diag100warnings、tail22/0及install38/0，各compile/run0、child30000且入口0，各一次；源码/适配与当前原文分立限定核完、Git/物理项保执行者来源，第二wholefloorreset未run不勾。原negative未重跑，旧partial/失败保，见[执行](evidence-weaknet851852-20261112/current-r1/execution.md)。
 
 ## 最小修复
 
