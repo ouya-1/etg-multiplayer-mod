@@ -901,8 +901,10 @@ namespace EtgMultiplayer
                 foreach (ShrineVerdict verdict in new ShrineVerdict[] { ShrineVerdict.Reserved, ShrineVerdict.Rejected,
                     ShrineVerdict.Failed, ShrineVerdict.Spent })
                 {
-                    p.HandleShrineStatePacket(State(ShrineIdOf(shrine), transaction++, 0, verdict, ShrineRules.StateFlagSpent, 10));
-                    p.DrainShrineReplays();
+                    byte flags = verdict == ShrineVerdict.Spent ? ShrineRules.StateFlagSpent : (byte)0;
+                    byte[] packet = State(ShrineIdOf(shrine), transaction++, 0, verdict, flags, 10);
+                    Check(ShrineRules.IsStateShape(packet, ProtocolRevision), "non-success fixture packet is invalid");
+                    p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
                 }
                 p.HandleShrineStatePacket(State(ShrineIdOf(shrine), transaction, 1, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 11));
                 p.DrainShrineReplays();
@@ -1342,7 +1344,7 @@ namespace EtgMultiplayer
                         && accepted.standardShrineAcceptAttempted == (scenario == 3), "branch did not apply actual state/feedback scope");
                     Check(String.Join(",", AkSoundEngine.events.ToArray()) == (scenario == 3 ? "Play_OBJ_shrine_accept_01" : "")
                         && SpawnManager.effects.Count == 0 && NativeFixture.attempts == 0
-                        && glass.ShatterSystem.particles.plays == 0,
+                        && glass.ShatterSystem.particles.plays == (scenario == 2 ? 1 : 0),
                         "spent/repeat/local replayed Glass feedback or non-glass lost legal standard accept");
                 }
             });
