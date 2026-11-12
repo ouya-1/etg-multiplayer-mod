@@ -37,7 +37,7 @@ $result = [ordered]@{
     expectedFailure=[bool]$ExpectFailure; compilerInvoked=$false; compileExit=$null; clrProductExecuted=$false; testExit=$null
     nativeUnityExecution=$false; harmonyExecution=$false; projection='none; complete four product source files'
     boundary='fixture Unity objects, native costs/effects/conversations, clock, identity registry and transport; no Unity/Wwise/native or dual-end acceptance'
-    codecRevision=255; compatibilityRevision=260; pluginVersion='0.260.0'
+    codecRevision=255; compatibilityRevision=261; pluginVersion='0.261.0'
     invocation=[ordered]@{command=$MyInvocation.Line; cwd=$PWD.Path; windir=$env:WINDIR}
     inputs=$inputs; cleanup='not started'; retained=@('compile.log', 'test.log', 'result.json')
 }
@@ -63,7 +63,7 @@ try {
             NoAccept { 'AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);'; ';'; 'glass-prayer-original-geometry-and-audio' }
             WrongOrder { "AkSoundEngine.PostEvent(`"Play_OBJ_mirror_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);"; "AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_mirror_shatter_01`", advanced.gameObject);"; 'glass-prayer-original-geometry-and-audio' }
             WrongEmitter { 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.gameObject);'; 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.ShatterSystem);'; 'glass-prayer-original-geometry-and-audio' }
-            WrongPrayerPrefab { 'SpawnManager.SpawnVFX(advanced.onAcceptVFX)'; 'SpawnManager.SpawnVFX(advanced.onPlayerVFX)'; 'glass-prayer-original-geometry-and-audio' }
+            WrongPrayerPrefab { 'SpawnManager.SpawnVFX(advanced.onPlayerVFX)'; 'SpawnManager.SpawnVFX(advanced.ShatterSystem)'; 'glass-prayer-original-geometry-and-audio' }
             WrongOffset { 'body.WorldCenter.ToVector3ZUp() + advanced.playerVFXOffset'; 'body.WorldCenter.ToVector3ZUp() + Vector3.zero'; 'glass-prayer-original-geometry-and-audio' }
             WrongAnchor { 'tk2dBaseSprite.Anchor.MiddleCenter'; 'tk2dBaseSprite.Anchor.LowerCenter'; 'glass-prayer-original-geometry-and-audio' }
             NoParent { 'effect.transform.parent = ghost.transform;'; ';'; 'glass-prayer-original-geometry-and-audio' }
@@ -85,7 +85,10 @@ try {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $exe = Join-Path $Out 'shrine-transactions.exe'
     $registered += $exe
-    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe", "/reference:$(Join-Path $Out '0Harmony.dll')")
+    $framework = Split-Path -Parent $csc
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
+        "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
+        "/reference:$(Join-Path $Out '0Harmony.dll')")
     $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs')) { Join-Path $Out $name })
     $result.compileCommand = @($csc) + $arguments
     $result.compilerInvoked = $true
@@ -128,6 +131,7 @@ finally {
     } | Where-Object ProcessId -ne $PID)
     if ($actualOwner -ne $ownedSid -or $live.Count) {
         $result.cleanup = 'BLOCKED: owner mismatch or live output consumer; disposable inputs retained'
+        $result.status = 'BLOCKED'
     } else {
         foreach ($path in $registered) {
             $file = [IO.FileInfo]::new($path)
@@ -140,4 +144,5 @@ finally {
         $result.cleanup = 'Removed registered source/fixture/reference copies and executable; retained raw compile/test logs and result. No local/, game/config/assets or .codegraph touched.'
     }
     [IO.File]::WriteAllText((Join-Path $Out 'result.json'), ($result | ConvertTo-Json -Depth 12))
+    if ($result.status -eq 'BLOCKED') { throw $result.cleanup }
 }

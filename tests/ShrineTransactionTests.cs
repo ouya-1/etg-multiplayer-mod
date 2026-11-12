@@ -249,7 +249,7 @@ public class AdvancedShrineController : Component
     public bool ShattersOnUse;
     public Component ShatterSpriteDisable = new Component();
     public GameObject ShatterSystem = new GameObject();
-    public GameObject onAcceptVFX, onPlayerVFX;
+    public GameObject onPlayerVFX;
     public Vector3 playerVFXOffset;
     public int minimapRemovals;
     public List<ShrineCost> Costs = new List<ShrineCost>();
@@ -785,15 +785,15 @@ namespace EtgMultiplayer
             Case("glass-prayer-original-geometry-and-audio", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);
                 var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true,
-                    onAcceptVFX = new GameObject(), onPlayerVFX = new GameObject(),
+                    onPlayerVFX = new GameObject(),
                     playerVFXOffset = new Vector3(0.17f, 0.29f, 0.1f) };
                 GameObject ghost = new GameObject(); ghost.transform.position = new Vector3(3, 4, 0);
                 ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10.13f, 20.27f) };
                 p.ghosts.Add(0, ghost);
                 byte[] packet = State(ShrineIdOf(glass), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
                 p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
-                Check(SpawnManager.prefabs.Count == 1 && ReferenceEquals(SpawnManager.prefabs[0], glass.onAcceptVFX),
-                    "prayer did not spawn original accept prefab once");
+                Check(SpawnManager.prefabs.Count == 1 && ReferenceEquals(SpawnManager.prefabs[0], glass.onPlayerVFX),
+                    "prayer did not spawn original player prefab once");
                 GameObject effect = SpawnManager.effects[0]; tk2dBaseSprite sprite = effect.sprite;
                 Check(Math.Abs(sprite.placedAt.x - 10.30f) < 0.0001f && Math.Abs(sprite.placedAt.y - 20.56f) < 0.0001f
                     && Math.Abs(sprite.placedAt.z - 0.1f) < 0.0001f && sprite.placedAnchor == tk2dBaseSprite.Anchor.MiddleCenter,
@@ -814,7 +814,7 @@ namespace EtgMultiplayer
             });
             Case("glass-late-body-defers-only-prayer", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);
-                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true, onAcceptVFX = new GameObject() };
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true, onPlayerVFX = new GameObject() };
                 int id = ShrineIdOf(glass);
                 byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
                 p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
@@ -839,7 +839,7 @@ namespace EtgMultiplayer
                 {
                     EtgMultiplayerPlugin p = Fresh(true);
                     var glass = new AdvancedShrineController { IsGlassShrine = scenario != 3, IsBloodShrine = scenario == 3,
-                        ShattersOnUse = true, onAcceptVFX = new GameObject() };
+                        ShattersOnUse = true, onPlayerVFX = new GameObject() };
                     uint txn = scenario == 1 ? ShrineRepeatTxn : 9u;
                     int slot = scenario == 2 ? 1 : 0; uint origin = scenario == 2 ? 11u : 10u;
                     ShrineVerdict verdict = scenario < 2 ? ShrineVerdict.Spent : ShrineVerdict.Granted;
@@ -854,7 +854,7 @@ namespace EtgMultiplayer
             });
             Case("glass-repeat-first-granted-late-prayer", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);
-                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true, onAcceptVFX = new GameObject() };
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true, onPlayerVFX = new GameObject() };
                 int id = ShrineIdOf(glass);
                 p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
                 p.DrainShrineReplays();

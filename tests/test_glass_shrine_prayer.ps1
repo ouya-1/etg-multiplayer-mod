@@ -47,7 +47,7 @@ if ($Variant -notin @('Candidate', 'Baseline')) {
         FailureAsSuccess { "entry.attempted = true;`n                return false;"; "entry.attempted = true;`n                return true;" }
         GhostNoRetry { 'if (body == null) return false;'; 'if (body == null) return true;' }
         PrematureAttempt { 'GameObject ghost;'; 'GameObject ghost; entry.attempted = true;' }
-        NoSpawn { 'SpawnManager.SpawnVFX(advanced.onAcceptVFX)'; 'null' }
+        NoSpawn { 'SpawnManager.SpawnVFX(advanced.onPlayerVFX)'; 'null' }
         WrongOffset { 'body.WorldCenter.ToVector3ZUp() + advanced.playerVFXOffset'; 'body.WorldCenter.ToVector3ZUp() + Vector3.zero' }
         WrongAnchor { 'tk2dBaseSprite.Anchor.MiddleCenter'; 'tk2dBaseSprite.Anchor.LowerCenter' }
         NoParent { 'effect.transform.parent = ghost.transform;'; ';' }
@@ -95,7 +95,7 @@ Check 'host-client-and-accepted-keep-real-verdict' ((Compact $methods['PublishSh
     (Compact $classes['ShrineAcceptedState']).Contains('publicShrineVerdictverdict;') -and (Compact $methods['NewShrineAcceptedState']).Contains('verdict=verdict,'))
 Check 'only-granted-glass-observer-uses-authored-effect' ($null -ne $visual -and
     $body.Contains('boolremoteGrantedGlassPrayer=advanced!=null&&advanced.IsGlassShrine&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;') -and
-    (Compact $visual.Condition) -ceq 'remoteGrantedGlassPrayer&&advanced.onAcceptVFX!=null')
+    (Compact $visual.Condition) -ceq 'remoteGrantedGlassPrayer&&advanced.onPlayerVFX!=null')
 Check 'entry-completion-independent-of-consumption' ($body.Contains('if(entry.attempted)returnentry.done;') -and
     -not $body.Contains('entry.attempted=accepted.stateAttempted') -and -not $body.Contains('accepted.stateAttempted=entry.attempted=true;'))
 Check 'coalesced-state-does-not-skip-event' ($null -ne $coalesce -and
@@ -111,7 +111,7 @@ Check 'missing-owner-ghost-or-body-defers-after-consumption' ($null -ne $visual 
     $visualBody.Contains('tk2dBaseSpritebody=BodySpriteFor(entry.key.slot,ghost);if(body==null)returnfalse;'))
 Check 'attempt-starts-after-dependencies-and-before-spawn' ($null -ne $visual -and
     $visualBody.IndexOf('entry.attempted=true;') -gt $visualBody.IndexOf('if(body==null)') -and $visualBody.Contains('entry.attempted=true;GameObjecteffect=') -and $body.EndsWith('entry.attempted=true;returntrue;}'))
-Check 'spawns-authored-prayer-prefab-once' ($visualBody.Contains('GameObjecteffect=SpawnManager.SpawnVFX(advanced.onAcceptVFX);') -and ([regex]::Matches($visualBody, 'SpawnManager\.SpawnVFX\(').Count -eq 1))
+Check 'spawns-authored-prayer-prefab-once' ($visualBody.Contains('GameObjecteffect=SpawnManager.SpawnVFX(advanced.onPlayerVFX);') -and ([regex]::Matches($visualBody, 'SpawnManager\.SpawnVFX\(').Count -eq 1))
 Check 'original-center-offset-and-anchor' ($visualBody.Contains('sprite.PlaceAtPositionByAnchor(body.WorldCenter.ToVector3ZUp()+advanced.playerVFXOffset,tk2dBaseSprite.Anchor.MiddleCenter);'))
 Check 'original-parent-height-renderer-and-quantization' ($visualBody.Contains('effect.transform.parent=ghost.transform;sprite.HeightOffGround=0.2f;body.AttachRenderer(sprite);sprite.transform.localPosition=sprite.transform.localPosition.QuantizeFloor(0.0625f);'))
 Check 'existing-refill-failure-and-owner-scope-kept' ((Compact $methods['QueueShrineReplay']).Contains('entry.attempted||entry.done||entry.failed') -and

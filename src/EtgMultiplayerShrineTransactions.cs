@@ -912,14 +912,14 @@ namespace EtgMultiplayer
                     AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);
                 }
             }
-            if (remoteGrantedGlassPrayer && advanced.onAcceptVFX != null)
+            if (remoteGrantedGlassPrayer && advanced.onPlayerVFX != null)
             {
                 GameObject ghost;
                 if (!ghosts.TryGetValue(entry.key.slot, out ghost) || ghost == null) return false;
                 tk2dBaseSprite body = BodySpriteFor(entry.key.slot, ghost);
                 if (body == null) return false;
                 entry.attempted = true;
-                GameObject effect = SpawnManager.SpawnVFX(advanced.onAcceptVFX);
+                GameObject effect = SpawnManager.SpawnVFX(advanced.onPlayerVFX);
                 tk2dBaseSprite sprite = effect.GetComponent<tk2dBaseSprite>();
                 sprite.PlaceAtPositionByAnchor(body.WorldCenter.ToVector3ZUp() + advanced.playerVFXOffset,
                     tk2dBaseSprite.Anchor.MiddleCenter);
