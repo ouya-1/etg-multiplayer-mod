@@ -1,6 +1,6 @@
 # #815 首层 UDP 准入
 
-当前进度：已勾 3/3（本轮 +0）。当前PR820正常融合已接受PR822/main；未实机。原+3只属于下节原交付。
+当前进度：已勾 3/3（本轮 +0）。已通过PR823合入main，关闭#815及原PR820；源码已合入、实机未验。原+3只属于下节原交付。
 
 ## 当前组合检查
 
@@ -31,4 +31,4 @@
 
 只覆盖已到主机合法Hello边界。phase、Unity、网络、Steam、发送和副作用是明确stub，真实规则谓词不代表发出GameplayBegin。Connected包含在线席位及lobbyHolds，保留席位mask7正确。LaterFloorNewSlot人工mask0只证明该输入；任意未Begun却已进后层的合法可达性未证，不加generation防御。完整客户端初始化/间接guard、真实多端发生率未验，C离开或超时可恢复，不称必然永久卡死。
 
-原r1/r2阻断、warning/证据缺口及#709缺证保留；不借旧强hash首层runner结果。本轮未用WINDOW，未实机、部署或发行；功能票合入后行政关闭不代替这些未验边界。清理范围见[清理记录](evidence-firstload815-20261112/cleanup.md)。
+原r1/r2阻断、warning/证据缺口及#709缺证保留；不借旧强hash首层runner结果。本轮未用WINDOW，未实机、部署或发行；功能票合入后行政关闭不代替这些未验边界。清理范围见[原清理记录](evidence-firstload815-20261112/cleanup.md)。PR823接受后主控核当前输出绝对路径/祖先与叶重解析点/owner/活跃进程/证据依赖，退役八份重复准入compile/run日志及旧#700 DLL；保Git完整当前raw/result/独立核验、原owner/result/aggregate、当前#815与前版#706 DLL。旧日志路径不再可读，未来另建fresh输出；local和旧拒绝不动，不统计字节或改历史结果。
