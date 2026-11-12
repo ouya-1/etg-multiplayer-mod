@@ -752,7 +752,9 @@ namespace EtgMultiplayer
                     bool firstSample = !shot.clock.Seeded;
                     if (firstSample) shot.clock.Seed(Time.unscaledTime - ProjectileMotionHistory.Delay);
                     float drift = mappedSource - shot.clock.DisplayTime;
-                    if (!firstSample && (drift > SourceSampleClock.ClockAnomalyLimit || drift < -SourceSampleClock.ClockAnomalyLimit))
+                    // #829：网络延迟上升会让有序源样本落后表现钟；仍写入历史，否则持续来包也会永久停在旧点。
+                    // seq/描述已在上方校验，历史自身合并非递增时间；这里只拒绝异常超前，不把迟到当时钟跳变。
+                    if (!firstSample && drift > SourceSampleClock.ClockAnomalyLimit)
                     {
                         shot.clock.Anomaly();
                         sourceClockAnomalies++;

@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-12 PR836后完整分页：开放Issue **96**、PR **45**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-12 PR839后完整分页：开放Issue **96**、PR **45**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,9 @@
 
 ## 当前结果
 
-#828候选`ac3d889e`基于PR836正常merge原834，Legacy按逐消息Delivery四模式翻译，保probe旧NoNagle；undefined Delivery新增bad-delivery拒发。独立full458源/0diag/100warning、adapter80/0/R13失败0，四内compile/test0/无超时，23/22条CS0649。源码/当前raw接受门及R13维护分别限定confirmed，Git终态只checker/main来源，未在归档独证、不补回执。原db5负42PASS/38FAIL及R13未跑仅旧来源，非当前重跑。3/3(+0)，未实际Steam/Nagle/HOL/实机/WINDOW，待合关功能票、不关#8。[专题](weaknet-legacy-delivery-20261112.md)。
+#829候选`0039ae5b`基于PR839正常merge原835，实际放宽!SourceClock.Legacy负drift接收门，非模型仅本fixture场景，原“仅非模型实现”已反驳撤回。独立full458源/0diag/100warnings、CLR28/0，四场景lastSeq64/advancing48、hold0/184/0/184。源码及当前raw/接受门分别限定confirmed；TRACE accepted只投递计数，模型/warn:0且compile.log实际不存在、不补造；full警告全文已入口退役，Git终态只checker/main来源。原db5负28/10、后四依赖失败/旧checker BLOCKED保，非本轮重跑。3/3(+0)，未model-eligible/负向源钟跳变/真实Steam/实机/WINDOW，待合关本票/原835，不关#8/#23。[专题](weaknet-shot-delay-20261112.md)。
+
+#828候选`ac3d889e`基于PR836正常merge原834，Legacy按逐消息Delivery四模式翻译，保probe旧NoNagle；undefined Delivery新增bad-delivery拒发。独立full458源/0diag/100warning、adapter80/0/R13失败0，四内compile/test0/无超时，23/22条CS0649。源码/当前raw接受门及R13维护分别限定confirmed，Git终态只checker/main来源，未在归档独证、不补回执。原db5负42PASS/38FAIL及R13未跑仅旧来源，非当前重跑。3/3(+0)，未实际Steam/Nagle/HOL/实机/WINDOW，已PR839合入关#828/原834、不关#8。五重复adapter/R13日志/旧#469 DLL退役，保当前#828/回退#826与Git完整证据。[专题](weaknet-legacy-delivery-20261112.md)。
 
 #826候选`f5f93d5c`基于PR833正常merge原832，产品4行复制frame/拒pending旧重复seq。当前独立full458源/0diag/100warnings，6例314Check/0失败、compile/test0、四CS0649；真实stdout完整保，源码及当前raw分别限定confirmed。旧508负控6例4FAIL/112checks只原来源，ordering/TTL前置frame遮挡限制保，不冒当前重跑。3/3(+0)、未Unity/tk2d实机/Steam/弱网/WINDOW，不改#196旧验收，已PR836合入关#826/原832。本轮重复Transcript/空模型目录/旧#470 DLL退役，保当前#826/回退#469及Git完整证据，peer旧输入由原会话管理。[专题](weak-network-audit-20261112.md#826当前整合)。
 

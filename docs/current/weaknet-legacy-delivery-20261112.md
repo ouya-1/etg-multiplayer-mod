@@ -4,6 +4,8 @@
 
 ## 当前接收
 
+已PR839合入并关#828/原834，保3/3(+0)、真实Steam/HOL未验。主控接受后核绝对路径/owner/祖先与叶重解析点/消费者/证据依赖，删除本轮五份重复adapter/R13日志及旧#469 DLL；保Git完整raw/result/核验、原result/aggregate、当前#828与回退#826 DLL。切片/EXE/scratch仅runner自清来源；peer历史输入由原会话管理。未来fresh再生、旧结果不改，local/旧拒绝/正式资源存档未触碰。
+
 2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线PR836/main `de9cd89e`，原PR834正常融合为`03dedb96`，唯旧PROJECT_STATUS冲突保现行，未改原产品/测试。实际受检`ac3d889e`：独立完整458源/63资源/18引用、compiler0/0diagnostic/100warnings（builder摘要），adapter80/0及R13失败0、四compile/test0、23/22条CS0649、无超时。源码/实际原文接受门及R13维护分别限定独立confirmed。checker报告前后HEAD/clean不变，但verifier未在归档看到Git终态stdout，身份只保checker/main来源，不补回执。新增undefined Delivery的bad-delivery拒发是switch实际增量，不宣称所有非法policy行为不变。原db5负控42通过/38失败与其R13未跑保旧来源，不冒本轮重跑。主控再次通过Context7核Steam官方EP2PSend：Reliable2无额外Nagle合包，WithBuffering3攒MTU或约200ms；这不证明真实延迟/HOL。检查无待修问题后正常合入关#828/旧834，不关#8/#15，未实机/部署/发行/WINDOW。
 
 ## 修复与限定核验
