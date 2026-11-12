@@ -343,8 +343,8 @@ namespace EtgMultiplayer
     // 不截断"和 channel 映射都有可复跑的离线读数，而不是只能靠实机。
     public enum SteamReliability
     {
-        UnreliableNoDelay = 0,   // 计划 16.3 首版默认：复用应用自己的可靠层
-        Reliable = 1,            // 打开需要单独验证 HOL 阻塞，默认不用
+        UnreliableNoDelay = 0,   // 历史 helper / 探针的默认请求，不代表生产传输的全局模式
+        Reliable = 1,            // 探针显式请求可靠、无 Nagle 的旧档
     }
 
     public static class SteamTransportPolicy
@@ -354,8 +354,8 @@ namespace EtgMultiplayer
         public const string OversizeError = "oversize-datagram";
         public const string ChannelError = "bad-channel";
 
-        // 默认 unreliable（计划 16.3 第 1 条）。切成 reliable 是**显式**动作：传输实现要把
-        // 这个开关写进日志与诊断，不能让模式悄悄变。
+        // 仅保留历史兼容 helper / 探针的显式档位；不覆盖生产每包的 TransportSendPolicy。
+        // 生产可靠性来自 opcode 策略表，Legacy / Sockets adapter 均按 policy.Delivery 发送。
         public static bool ReliableMode;
 
         public static int ChannelIndex(ChannelId channel)

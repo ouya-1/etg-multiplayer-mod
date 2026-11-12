@@ -8233,16 +8233,14 @@ namespace EtgMultiplayer
             return result;
         }
 
-        // R14（计划 5.2）：发送策略 = 通道 + 投递语义，adapter 各自翻译。
-        // **这一步不新增语义**：`Delivery` 仍由通道的可靠档决定（与旧 `SendP2PPacket` 的 sendType 一一对应），
-        // 按 opcode 精化的映射表是 P3 的工作（计划 §opcode → delivery 表）。Sockets adapter 会把它翻成
-        // `k_nSteamNetworkingSend_*`；managed 侧**不猜** SDK 常量（计划 4.2）。
+        // R14 历史兼容 helper（当前发送边界不调用）：由探针档构造请求。
+        // 生产 TrySendTo 使用 opcode 策略表；Legacy 与 Sockets 均按本次 Delivery 翻译。
         private TransportSendPolicy TransportPolicyFor(byte[] pkt)
         {
             TransportSendPolicy policy = default(TransportSendPolicy);
             policy.Channel = ChannelIdOf(pkt);
             policy.Delivery = SteamTransportPolicy.ReliabilityFor(policy.Channel) == SteamReliability.Reliable
-                ? DeliveryKind.Reliable
+                ? DeliveryKind.ReliableNoNagle
                 : DeliveryKind.UnreliableNoDelay;
             return policy;
         }
