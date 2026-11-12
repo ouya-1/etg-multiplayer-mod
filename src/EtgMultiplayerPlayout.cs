@@ -27,9 +27,9 @@ namespace EtgMultiplayer
         private const float DelayRise = 0.25f, DelayFall = 0.02f;
         private readonly float[] bucketMin = new float[WindowBuckets];
         private readonly int[] bucketId = new int[WindowBuckets];
-        private bool started;
+        private bool started, hasRenderTime;
         private uint baseTick;
-        private float offset, late, interval, delay, lastSource;
+        private float offset, late, interval, delay, lastSource, renderTime;
 
         public PlayoutClock() { Reset(); }
 
@@ -41,8 +41,8 @@ namespace EtgMultiplayer
 
         public void Reset()
         {
-            started = false;
-            offset = late = lastSource = 0f;
+            started = hasRenderTime = false;
+            offset = late = lastSource = renderTime = 0f;
             interval = 0.05f;
             delay = MinDelay;
             for (int i = 0; i < WindowBuckets; i++) bucketId[i] = int.MinValue;
@@ -77,8 +77,16 @@ namespace EtgMultiplayer
             return source;
         }
 
-        // 查询时才把本地时刻转换到与历史一致的源时间轴。
-        public float RenderTime(float now) { return now - delay - offset; }
+        // 查询时才转换到源时间轴。迟到包增大 delay 时停留，等目标追上，不倒放历史；
+        // 同帧身体/动画/诊断重复查询不推进游标。首个源时刻允许为负，Reset 后重新起步。
+        public float RenderTime(float now)
+        {
+            float target = now - delay - offset;
+            if (!started) return target;
+            if (!hasRenderTime || target > renderTime) renderTime = target;
+            hasRenderTime = true;
+            return renderTime;
+        }
 
         private static int BucketOf(float now)
         {
