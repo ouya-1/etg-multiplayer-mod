@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，当前受检`761a777b`，基线已接受PR871/main `f10f0212`，正常融合PR866/869。非编辑完整460源/63PNG/18refs、compiler0/0diag100warnings，tail22Check/0fail、install38Check/0fail，两compile/run各0及child30000，各一次。当前数值原文与两产品/适配分立限定核完，Git/物理项保执行者来源；852仅fixture发送SDK闭包两行。原负控不重跑，tail32warning编码损失保原bytes/cp936，install74warning。新完整候选编译/原文独立核补第三，当前2/3（本轮+1）；旧独立Read阻断历史保，第二floorreset未run不勾。见[执行](evidence-weaknet851852-20261112/current-r1/execution.md)。
+2026-11-12，PR873已合入并关#851/原866，2/3（本轮+1），实机未验/第二wholefloorreset缺证保。本轮两模型重复streams/旧Wire DLL已退役，保Git原文（含tail原bytes）、当前Goop/回退Audio及真实ParserRoot依赖。当前受检`761a777b`，基线已接受PR871/main `f10f0212`，正常融合PR866/869。非编辑完整460源/63PNG/18refs、compiler0/0diag100warnings，tail22Check/0fail、install38Check/0fail，两compile/run各0及child30000，各一次。当前数值原文与两产品/适配分立限定核完，Git/物理项保执行者来源；852仅fixture发送SDK闭包两行。原负控不重跑，tail32warning编码损失保原bytes/cp936，install74warning。新完整候选编译/原文独立核补第三，当前2/3（本轮+1）；旧独立Read阻断历史保，第二floorreset未run不勾。见[执行](evidence-weaknet851852-20261112/current-r1/execution.md)。
 
 ## 问题与最小改动
 

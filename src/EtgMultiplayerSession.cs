@@ -633,6 +633,10 @@ namespace EtgMultiplayer
             frame.clip = data[7];
             frame.frame = data[20];
             frame.sprX = (data[21] - 128) / 8f;
+            frame.gunId = player.remoteGunId;
+            frame.gunAngle = player.remoteGunAngle;
+            frame.gunOffsetX = player.remoteGunOffset.x;
+            frame.gunOffsetY = player.remoteGunOffset.y;
             float stamp = revision ? 0f : player.playoutClock.Observe(sourceTick, arrivalTime);
             player.playoutHistory.Add(stamp, poseSeq, frame);
         }

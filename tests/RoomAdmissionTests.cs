@@ -102,6 +102,8 @@ public class ObjectVisibilityManager
 {
     private readonly List<Component> m_renderers = new List<Component>();
     public RoomHandler parentRoom;
+    // Native BraveBehaviour exposes its owner GameObject; the owner prefix is NOT executed here.
+    public GameObject gameObject = new GameObject();
     public ObjectVisibilityManager(RoomHandler room, params Component[] components)
     { parentRoom = room; m_renderers.AddRange(components); }
 }
@@ -194,6 +196,7 @@ namespace EtgMultiplayer
     {
         private const int PacketSize = 24;
         private const byte FlagFlipX = 1, FlagBodyHidden = 2, FlagStealthed = 4, FlagAltCostume = 8;
+        private const byte FlagMetalSkin = 0x10; // Product Mod's shader-state pose bit.
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, hosting = true, IsClient, localDowned, currentRoomSealed;
         private double currentDatagramQueueDelay;
@@ -204,7 +207,14 @@ namespace EtgMultiplayer
         private void TickBossWalls() { }
         private void ClearBossWalls() { }
         private void ClearRoomLightingObservation() { }
+        // Native time restoration and trap/banish/shop actor teardown are outside admission.
+        private void ClearSuperhotClock() { }
+        private void ClearForgeHammers() { }
+        private void ClearGripMasterBanish() { }
+        private void ClearBelloReactions() { }
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
+        // Exact GunSoulReset product collection type; no Gun Soul gameplay is exercised here.
+        private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();
         private static bool IsPermanentSecretRoom(RoomHandler room) { return room.WasEverSecretRoom; }
         private void ClearGhostExploration() { }
         private void PublishNetworkRoom(RoomHandler room) { }
@@ -237,9 +247,12 @@ namespace EtgMultiplayer
             public int assignedSlot, floor = 2, remoteOccupiedFloor = -1;
             public uint originBinding = 1, poseSourceTick;
             public bool hasPos = true, hasPoseSourceTick, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
+            public bool remoteMetalSkin;
             public byte clipIndex, clipFrame;
             public float sprLocalX, lastPacketTime, lastRx, poseUpdatedAt, lastPoseRenderTime = -99f;
             public Vector2 velocity;
+            public ushort remoteGunId, remoteGunAngle;
+            public Vector2 remoteGunOffset;
             public Vector3 prevNetPos, netPos, lastPos;
             public RoomFootprint roomFootprint;
             public RoomHandler remoteOccupiedRoom;

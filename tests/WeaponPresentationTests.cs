@@ -61,6 +61,8 @@ namespace UnityEngine
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public static Vector3 zero { get { return new Vector3(0, 0, 0); } }
         public static Vector3 one { get { return new Vector3(1, 1, 1); } }
+        public float sqrMagnitude { get { return x * x + y * y + z * z; } }
+        public static Vector3 Lerp(Vector3 a, Vector3 b, float t) { return a + (b - a) * t; }
         public static Vector3 up { get { return new Vector3(0, 1, 0); } }
         public static Vector3 right { get { return new Vector3(1, 0, 0); } }
         public Vector3 WithZ(float value) { return new Vector3(x, y, value); }
@@ -124,6 +126,7 @@ namespace UnityEngine
         public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
         public static int Max(int a, int b) { return Math.Max(a, b); }
         public static float Max(float a, float b) { return Math.Max(a, b); }
+        public static float Exp(float value) { return (float)Math.Exp(value); }
     }
     public static class Resources
     {
@@ -317,7 +320,7 @@ namespace EtgMultiplayer
             public override int GetHashCode() { return id; }
         }
         private void SendWorldPacket(byte[] data, PeerHandle target) { relays.Add(data); }
-        private sealed class Peer
+        private sealed partial class Peer
         {
             public int assignedSlot = 1;
             public uint originBinding = 77;
@@ -330,6 +333,9 @@ namespace EtgMultiplayer
             public ushort remoteGunId, remoteGunSprite, remoteGunAngle, remoteOperationId;
             public byte remoteGunState, remotePhase, remoteOperationFlags;
             public Vector2 remoteGunOffset;
+            public bool presGunPlayed;
+            public ushort presGunId, presGunAngle;
+            public Vector2 presGunOffset;
             public Color remoteOverrideColor, remoteFlatColor;
             public bool hasRemoteOverrideColor, hasRemoteFlatColor, remoteGunGated;
             public float lastDescriptorRequestAt = -1000;

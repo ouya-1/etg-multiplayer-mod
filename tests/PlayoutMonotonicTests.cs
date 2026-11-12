@@ -13,8 +13,12 @@ namespace EtgMultiplayer
             public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         }
 
+        public struct Vector2 { public float x, y; }
+
         public sealed class Peer
         {
+            public ushort remoteGunId, remoteGunAngle;
+            public Vector2 remoteGunOffset;
             public readonly PositionSampleHistory history = new PositionSampleHistory();
             public readonly PlayoutHistory playoutHistory = new PlayoutHistory();
             public readonly PlayoutClock playoutClock = new PlayoutClock();
