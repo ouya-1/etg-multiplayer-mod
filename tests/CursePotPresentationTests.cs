@@ -29,6 +29,7 @@ namespace UnityEngine
         private readonly int instanceId = ++nextInstance;
         public Transform transform = new Transform();
         public int GetInstanceID() { return instanceId; }
+        public T GetComponent<T>() where T : class { return this as T; }
     }
 
     public static class Time { public static float unscaledTime; }
@@ -151,6 +152,7 @@ public sealed class MinorBreakable : Component
 
 public sealed class MajorBreakable : Component { public bool IsDestroyed; }
 public sealed class FlippableCover : Component { }
+public sealed class Chest : Component { public string overrideOpenAnimName; }
 
 public sealed class CursePotController : Component
 {
@@ -241,6 +243,13 @@ namespace EtgMultiplayer
         private void InstallFireplaceHooks(Harmony harmony) { }
         private void InstallKickableHooks(Harmony harmony) { }
         private void InstallCrestStateHooks(Harmony harmony) { }
+        // Unrelated family installers are outside this fixture; actual wire validators are compiled.
+        private void InstallTorchHooks(Harmony harmony) { }
+        private void InstallDemonFaceWaterHooks(Harmony harmony) { }
+        private void HandleDemonFaceWaterState(DemonFaceWaterEvent value)
+        { throw new NotSupportedException("DemonFace water state is not tested by this fixture"); }
+        private bool IsChestCarrySourceTerminal(int id)
+        { throw new NotSupportedException("Chest carry state is not tested by this fixture"); }
         private void LogBoth(string message) { }
         private void EnvironmentLogThrottled(string category, string message) { }
         private void CaptureKickableBreak(MinorBreakable minor) { modeledKickableBreakCalls++; }
@@ -449,7 +458,7 @@ namespace EtgMultiplayer
             Console.WriteLine("SOURCE_METHOD CursePotUpdatePostfix=" + (postfix == null ? "ABSENT" : "PRESENT"));
             Check(prefix != null && prefix.ReturnType == typeof(bool), "source.public-prefix-present");
             Check(postfix != null && postfix.ReturnType == typeof(void), "source.public-postfix-present");
-            Check(PluginVersion == "0." + WireProtocol.Revision + ".0" && WireProtocol.Revision >= 240,
+            Check(PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0" && WireProtocol.Revision >= 240,
                 "source.version-matches-integrated-protocol");
             FieldInfo kind = AccessTools.Field(typeof(EtgMultiplayerPlugin), "EnvironmentCursePot");
             Check(kind != null && (byte)kind.GetRawConstantValue() == ExpectedCurseKind, "source.kind13-constant");

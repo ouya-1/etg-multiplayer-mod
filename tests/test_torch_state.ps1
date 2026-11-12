@@ -1,9 +1,12 @@
-param([string]$OutputDirectory = '', [string]$SourceDirectory = '')
+param([string]$OutputDirectory = '', [string]$SourceDirectory = '',
+    [string]$ManagedDirectory = '', [string]$BepInExCore = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $game = Split-Path -Parent $project
 if (!$SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+if (!$ManagedDirectory) { $ManagedDirectory = Join-Path $game 'EtG_Data/Managed' }
+if (!$BepInExCore) { $BepInExCore = Join-Path $game 'BepInEx/core' }
 $SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 $root = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) }
@@ -14,7 +17,7 @@ if ([IO.Path]::GetDirectoryName($root) -ne $tempRoot -or (Test-Path -LiteralPath
 $scratch = Join-Path $root 'compile'
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')) {
-    Copy-Item -LiteralPath (Join-Path $game ('BepInEx/core/' + $name)) -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $BepInExCore $name) -Destination $scratch
 }
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
@@ -26,7 +29,7 @@ $protocol = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
     [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs')))
 $members = @(
     'EnvironmentState', 'ClientEnvironmentRequest', 'PendingEnvironmentRequest', 'HostEnvironmentQueue',
-    'EnvironmentCursePot',
+    'EnvironmentCursePot', 'EnvironmentChest',
     'MsgEnvironmentAck', 'EnvironmentPacketSize', 'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject',
     'EnvironmentTableSpawn', 'EnvironmentTrap', 'EnvironmentDamaged', 'EnvironmentFlipRequest', 'EnvironmentTrapRequest',
     'EnvironmentFlipDirectionOffset', 'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
@@ -96,13 +99,14 @@ try {
             "-out:$exe" "-r:$scratch\0Harmony.dll" "-r:$scratch\Mono.Cecil.dll" `
             "-r:$framework\System.dll" "-r:$framework\System.Core.dll" `
             (Join-Path $scratch 'product.cs') (Join-Path $scratch 'queue.cs') `
-            (Join-Path $SourceDirectory 'EtgMultiplayerTorchWire.cs') (Join-Path $SourceDirectory 'EtgMultiplayerTransactionLedger.cs') `
+            (Join-Path $SourceDirectory 'EtgMultiplayerTorchWire.cs') (Join-Path $SourceDirectory 'EtgMultiplayerDemonFaceWaterWire.cs') `
+            (Join-Path $SourceDirectory 'EtgMultiplayerTransactionLedger.cs') `
             (Join-Path $PSScriptRoot 'TorchStateTests.cs') 2>&1 | ForEach-Object { "$_" })
         $compileExit = $LASTEXITCODE
         [IO.File]::WriteAllLines((Join-Path $root ($variant.name + '.compile.log')), [string[]]$compile)
         $output = @(); $runExit = $null
         if ($compileExit -eq 0) {
-            $output = @(& $exe (Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll') $SourceDirectory 2>&1 | ForEach-Object { "$_" })
+            $output = @(& $exe (Join-Path $ManagedDirectory 'Assembly-CSharp.dll') $SourceDirectory 2>&1 | ForEach-Object { "$_" })
             $runExit = $LASTEXITCODE
             [IO.File]::WriteAllLines((Join-Path $root ($variant.name + '.run.log')), [string[]]$output)
         }

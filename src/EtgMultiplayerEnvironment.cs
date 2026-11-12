@@ -284,6 +284,7 @@ namespace EtgMultiplayer
         private sealed class PendingEnvironmentRequest
         {
             public TorchEvent torch;
+            public DemonFaceWaterEvent demonFaceWater;
             public byte[] packet;
             public int slot;
             public uint txn;
@@ -395,7 +396,8 @@ namespace EtgMultiplayer
                         queue.connection.environmentInFlight--;
                     if ((request.packet[25] == FireplaceWire.EnvironmentKind
                         || request.packet[25] == KickableWire.EnvironmentKind
-                        || request.packet[25] == TorchWire.EnvironmentKind) && queue.connection != null)
+                        || request.packet[25] == TorchWire.EnvironmentKind
+                        || request.packet[25] == DemonFaceWaterWire.EnvironmentKind) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
                     SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
                         BitConverter.ToInt32(request.packet, 8), 0f);
@@ -431,6 +433,12 @@ namespace EtgMultiplayer
                     byte answer = ApplyTorchRequest(request.torch);
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, request.torch.Id, 0f);
+                }
+                else if (request.packet[25] == DemonFaceWaterWire.EnvironmentKind)
+                {
+                    byte answer = ApplyDemonFaceWaterRequest(request.demonFaceWater);
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn, request.demonFaceWater.Id, 0f);
                 }
                 else ApplyEnvironmentRequest(request.packet, request.slot, request.txn, request.source);
                 // The native Break()/damage is 5-8ms and runs here, not in the pump:
@@ -666,6 +674,7 @@ namespace EtgMultiplayer
             InstallKickableHooks(harmony);
             InstallCrestStateHooks(harmony);
             InstallTorchHooks(harmony);
+            InstallDemonFaceWaterHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(AccessTools.Method(typeof(CursePotController), "Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("CursePotUpdatePrefix")),
@@ -1187,6 +1196,9 @@ namespace EtgMultiplayer
             bool torch = packet[25] == TorchWire.EnvironmentKind;
             TorchEvent torchValue = torch ? TorchWire.Read(packet) : new TorchEvent();
             if (torch && (!torchValue.Request || torchValue.Slot != connection.assignedSlot)) return;
+            bool demonFace = packet[25] == DemonFaceWaterWire.EnvironmentKind;
+            DemonFaceWaterEvent water = demonFace ? DemonFaceWaterWire.Read(packet) : new DemonFaceWaterEvent();
+            if (demonFace && (!water.Request || water.Slot != connection.assignedSlot)) return;
             FireplaceEvent fireplaceValue;
             if (fireplace && (!FireplaceWire.TryRead(packet, Magic, ProtocolRevision, true, out fireplaceValue)
                 || fireplaceValue.Slot != connection.assignedSlot)) return;
@@ -1194,17 +1206,18 @@ namespace EtgMultiplayer
             if (kickable && (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out kickableValue)
                 || kickableValue.Slot != connection.assignedSlot)) return;
             byte status = packet[24];
-            if (!torch && status != EnvironmentDamaged && status != EnvironmentFlipRequest
+            if (!torch && !demonFace && status != EnvironmentDamaged && status != EnvironmentFlipRequest
                 && status != EnvironmentTrapRequest) return;
-            int id = torch ? torchValue.Id : BitConverter.ToInt32(packet, 8);
+            int id = torch ? torchValue.Id : demonFace ? water.Id : BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
-            float damage = torch ? 0f : BitConverter.ToSingle(packet, 28);
-            uint txn = torch ? torchValue.Revision : BitConverter.ToUInt32(packet, 12);
+            float damage = torch || demonFace ? 0f : BitConverter.ToSingle(packet, 28);
+            uint txn = torch ? torchValue.Revision : demonFace ? water.Sequence : BitConverter.ToUInt32(packet, 12);
             Vector2 position = torch ? new Vector2(torchValue.X, torchValue.Y)
+                : demonFace ? new Vector2(water.X, water.Y)
                 : new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            if (!torch && (id <= 0 || kind < EnvironmentMinor || (!fireplace && !kickable && kind > EnvironmentTrap) || txn == 0
+            if (!torch && !demonFace && (id <= 0 || kind < EnvironmentMinor || (!fireplace && !kickable && kind > EnvironmentTrap) || txn == 0
                 || !IsFinite(position.x) || !IsFinite(position.y))) return;
-            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable) return;
+            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable && !demonFace) return;
             if (status == EnvironmentFlipRequest)
             {
                 // A flip names its object kind and the direction its own trigger resolved; anything else
@@ -1250,7 +1263,7 @@ namespace EtgMultiplayer
             // overflow its reliable capacity (plan 7.2) while honest requests
             // waited a frame each behind dead work.  No native call runs here:
             // every branch is a dictionary lookup or a flag test.
-            if (!fireplace && !kickable && !torch && EnvironmentRequestAnswersWithoutWork(id, kind))
+            if (!fireplace && !kickable && !torch && !demonFace && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
                 environmentTerminalAtAdmission++;
                 ReplyEnvironmentTerminalState(id, txn, connection.handle);
@@ -1265,9 +1278,10 @@ namespace EtgMultiplayer
             }
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
-            ledger.Admit(txn, fireplace || kickable || torch ? EnvironmentAckBusy : EnvironmentAckApplied);
+            ledger.Admit(txn, fireplace || kickable || torch || demonFace ? EnvironmentAckBusy : EnvironmentAckApplied);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
+            pending.demonFaceWater = water;
             pending.packet = packet;
             pending.slot = connection.assignedSlot;
             pending.txn = txn;
@@ -2584,6 +2598,11 @@ namespace EtgMultiplayer
                 HandleCursePotState(packet);
                 return;
             }
+            if (packet[25] == DemonFaceWaterWire.EnvironmentKind)
+            {
+                HandleDemonFaceWaterState(DemonFaceWaterWire.Read(packet));
+                return;
+            }
             if (packet[25] == CrestDoorWire.EnvironmentKind)
             {
                 HandleCrestDoorState(packet);
@@ -3513,6 +3532,7 @@ namespace EtgMultiplayer
             if (environmentSnapshotTimer > 0f) return;
             environmentSnapshotTimer = 0.75f;
             TickTorches();
+            TickDemonFaceWater();
             // R5：每层开局的身份转储热身（四端都要有 ENV-IDS 列表，见 `WarmEnvironmentKindsForIdsDump`）。
             WarmEnvironmentKindsForIdsDump();
             // B-1：PathingTrap 读数（2s 节流）。
