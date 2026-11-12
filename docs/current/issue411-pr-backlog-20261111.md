@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#859已PR871合main/关功能与原865，3/3(+0)、实机声音未验；当前d77b32cd完整460/100warnings/0diag、暂拒四case26Check/0及来源26/0各一次，源码/适配与数值原文分立限定核完，outer/Git/物理项保作者来源。origin三生成物/重复logs、audio重复streams及旧473 DLL已退役，保当前859/回退Wire、Git原文及真实ParserRoot依赖。旧CS1061/负控保、不关父372；851/852 PARTIAL另接。
+
 #857/#858已PR870合入关闭及关原862/863，分别3/3(+0)、实机未验。当前24196a6f完整460源/100warnings/0diag、Boss4521Check、hover185功能+1IL/旧literal49均通过；源码/适配与数值原文分立限定核，outer/Git/清理保执行者来源。Boss/Hover重复streams及旧849 DLL已退役，保当前Wire/回退473与Git原文。父332/377不关，旧失败/负控不重写。
 
 #473已PR867合入并关原478/功能票，5/5(+0)仍仅静态/构建、实机未验，旧r1FAILED/复用独立缺证/清理BLOCKED保。当前badge重复log、旧848与W-stage DLL退役，保当前473/回退849及Git轻量原文；editorW有385trackedlocal，未force删除/绕prune。[专题](issue473-ghost-exploration-20261105.md)。

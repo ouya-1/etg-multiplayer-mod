@@ -3142,7 +3142,6 @@ namespace EtgMultiplayer
             }
             // Replay: ask for every hole (the host answers with the ids above the cut), counting the
             // per-id asks so one id cannot be asked for more than GoopRepairAskPerIdCap times.
-            goopRepairPending = false;
             goopRepairNextAt = now + GoopReplayRequestSeconds;
             goopReplayRequests++;
             long maxAsk = 0;
@@ -3161,12 +3160,15 @@ namespace EtgMultiplayer
             // it can no longer follow (plan 7.3).  P0-1: the baseline want bit is
             // rate-limited so a stall cannot turn the host into a snapshot pump.
             if (goopBaselineRequested && GoopBaselineWantAllowed(now)) want |= GoopWire.RequestWantBaseline;
-            SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
+            SendResult result = TrySendWorldPacketToPeer(
+                GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
+            // A baseline-tail request has no holes to wake it again after local backpressure.
+            goopRepairPending = result != SendResult.Sent && result != SendResult.BufferConsumed;
             if (goopReplayRequests <= 3 || goopReplayRequests % 10 == 0)
                 LogBoth("Goop repair " + goopReplayRequests + " (" + goopRepairReason + "): cut=" + GoopCut()
                     + " expected=" + goopNextExpectedOpId + " unresolved=" + goopUnresolvedOpIds.Count
                     + " gaps=" + goopGapDetected);
-            if (goopUnresolvedOpIds.Count == 0) goopRepairReason = "";
+            if (!goopRepairPending && goopUnresolvedOpIds.Count == 0) goopRepairReason = "";
         }
 
         // The covered range is the contiguous prefix, not the newest id: after a
