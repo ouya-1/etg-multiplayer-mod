@@ -2,9 +2,15 @@
 
 2026-11-13，refs #860。**tests-only诊断交付，当前进度：已勾 0/3（本轮 +0）**。没有产品修复，不因诊断PR合入关闭功能票或父#9。真实交错失败保留，旧#848限定删除顺序验收没有被改写。
 
-## 当前主线融合（未执行）
+## 当前主线融合与实际诊断
 
-本次隔离候选 HEAD 为 `5faf68a1217a9a64293e97e10ef29a1fad46579c`（PR893金币合关后），正常 `merge --no-ff --no-commit` 原PR891 head `71e665e272d5672a843d94f6ca8afa6628f337b0`，保留其祖先。仅融合本票七个tests/文档路径，三个tests无冲突；保当前金币API、Goop853、环境875、援军884、S4/S5、魔眼与0.266.0/wire255/compat266，不改产品源码或NEXT_GOAL，也不动主检出WIP。融合后暂存并STOP WRITES，不编译、跑测、API、commit或push；下述48/3、110/0及result全部只属原939基线历史执行，不能作为本候选通过证据。#860仍0/3（本轮+0）且功能未修，不关闭#860/父#9；复合unverifiable和完整几何/原生/自动baseline缺证保留。
+accepted `5faf68a1`（PR893金币合关后）正常融合原PR891 `71e665e2`，受检W commit `08bf03e5`，C正常apply/merge `2ffc999a` 保原祖先，src/tests/tools对应受检输入为空diff只main来源。七paths均为tests/docs，产品/NEXT_GOAL/版本未改，保当前金币API、Goop853/env875/援军/S4S5/魔眼、wire255compat266/0.266.0与三WIP。
+
+停止写入后main非编辑固定P7实际运行两个新TEMP模式，各outer120000ms/child30000ms：当前interleaved compile0/runouter1、48/3真实FAILED仅TARGETkind4/12/14；remove-order compile/runouter0、110/0仅#848。没有新full重编，#751接受编译只历史输入来源不当本輪fullPASS；旧939结果下段独立保。两个mode执行/日志和源模型分别独立限定核完成，源码12calls/6source、原文3Read/0source；static不冒命令执行。
+
+#860仍0/3（本轮+0）open/功能未修；诊断PR实际合入前不写已合，不关父9。target完全重叠模型Add3成功→旧replayAdd1/Remove2使Existsfalse/cells0→duplicateAdd3无新nativecall，prefix/cut3不当地面恢复；正常Remove4及848先repair后Add3控制继续通过。完整Wire全文/geometry/多manager/worldgrid/Unity/Steam/自动baseline与全Session缺证保。
+
+[当前轻量证据](evidence-goop860-current-20261113/staged-r1/result.json)含命令/member/实际输出和限制；旧冻结diff中的“未执行”仅执行前文档，不用它否定本次actual已跑。生成C#/exe现役入口自清，main核新目录owner/reparse/可读processfields/依赖后退役已literal保存的duplicate logs，各result/aggregate/raw/activecandidate/ParserRoot保，不续local旧拒绝、未实机/部署/发行/WINDOW。
 
 ## 原939候选与范围
 
