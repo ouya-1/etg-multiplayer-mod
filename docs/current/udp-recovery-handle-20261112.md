@@ -6,6 +6,14 @@
 - [x] 真UDP/Transport整源+actual恢复/setter/31-32threshold/client来源拒绝完整if AST切片，五具名场景current54/0、固定old54/9精确失败；两compile0、oldclienttest1，其余test0。负控不是编译错误/人工dispatcher。
 - [x] 实际冻结候选fullcompiler0：455源/63PNG/18refs/102warnings；本票真方法回归及原回执独立核，既有切片新声明/真setter抽取静态适配。旧hashsuite未执行，保持blocked，**不称旧套件编译/运行PASS**。
 
+## 当前261组合（2026-11-12）
+
+正常merge原PR809/`84e2554a`后受检`3c43e123`，兼容261/wire255，保当前Ice/Glass源码。执行时父`bf6c6ceb`只是Glass整合候选，尚未获main接受；不以这次离线通过消除Glass自身待核问题。
+
+独立执行者只运行主控固定脚本一次，outer0：完整455源/63资源/18refs/compiler0/0错误/102warning；专用UDP两变体compile0。当前五场景54/0、各test0；固定old2b共54/9，client24项具名九FAIL/test1，其余7/7/8/8项各0失败/test0，十SUMMARY完整。原两行实际正常融合，不借旧260检查冒本轮重跑。新[当前结果及raw](evidence-udp806-20261112/current261-r1/result.json)与十场景raw单列，原260资料不改写。
+
+当前source与原始回执独立静态核验待返回；只记录执行passed，不先说产品已接受。实体清理只有runner/checker来源：四生成源/EXE自清，保raw/result及当前DLL。3/3（本轮+0）仍限定离线，不执行旧hash套件、实机/完整Dispatcher/握手/真实Steam或WINDOW，不关父表。
+
 ## 最小改动
 
 `ProcessTransportRecovery`在原Close/Discard之后，只对UDP客机用`udpTransport.HandleFor(handle.endpoint)`取得新编号，交原`SetManualPeer`更新target/attempt。产品仅两行，不改`UdpTransport.Close`、`PeerHandle.Equals`或`HandlePacket`，不每包按endpoint宽化身份，不新增guard/helper/cache/trycatch/恢复框架。原连接工作、会话/楼层/参与者及Steam/主机分支保留。
