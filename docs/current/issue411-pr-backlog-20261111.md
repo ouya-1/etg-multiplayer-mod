@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#629候选`4792d5e2`基于PR825，保原PR631祖先。旧列表无UI出口经第二独立核确认，修后只接原生ShowInfoBox，不改付款条件/free与3/发车/版本。独立full457源/100warning/0错误，付款54/0，两负各完整54且compile0/run1、26/8FAIL；Cecil22/0保两UNVERIFIABLE且外部期望255/262/0.262.0，前厅60/69/14与六CLI退出0。源码/夹具维护/原始接受契约分别限定confirmed，未实机/付款/持久化/像素；FoyerBossRushTests与旧hash尾未跑。原r1/r2失败和N1/N2未验保，2/4(+0)，待正常PR合入关功能票。[专题](content-ownership-b-20261106.md#629当前接收)。
+
 #555当前`2652963d`基于PR824，保原PR556祖先；水kind15避开CursePot13/Torch14、compat262/wire255。完整457源/100warning/0错误，水109/0+四负93/6、109/3、104/5、109/1；火把87/0+五负58/6、74/9、87/2、87/1、87/1；全部负compile0/run1/unexpected0。诅咒罐75/0，opcode196可达/policy reasons0（92delta/1unclassified保）、版本10、角标42/0+5。核心产品/夹具维护和原始执行/接受契约分别限定独立confirmed；Cecil仅IL局部事实，不冒真实奖励/全接收链；原S1/S2保2/4(+0)、实机R1/R2未验，已PR825合入并关#555/原556，旧失败不洗。14输入快照、水/火把编译副本/重复raw与旧#815 DLL已退役；保Git完整证据、当前#555/回退#655和原结果，local/旧拒绝不动。
 
 #655当前`566d9e68`正常merge原PR658、基线PR823，产品仅Floors14行UI，保原Interact/恢复挑战/261。独立完整455源/100warning/0错误，CLR22/0及七compile0/test1指定FAIL，只读Cecil12/0，三个child0；负控首FAIL即止、不冒22全跑。当前原始结果/接受条件及产品控制流/测试结构分别限定confirmed，已PR824合入并关#655/原658；原389源及N1/N2缺证不洗，2/4(+0)，未实机/存档/部署/WINDOW。[专题](content-ownership-b-20261106.md#655当前接收)。
