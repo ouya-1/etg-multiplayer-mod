@@ -69,7 +69,7 @@ namespace EtgMultiplayer
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 7;
             public PeerHandle handle = new PeerHandle { IsValid = true };
-            public readonly TransactionLedger environmentLedger = new TransactionLedger();
+            public readonly EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
         }
         private uint sessionEpoch = 3;
         private readonly List<HostEnvironmentQueue> pendingHostEnvironmentRequests = new List<HostEnvironmentQueue>();
