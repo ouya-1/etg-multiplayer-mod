@@ -35,14 +35,14 @@
 
 ## 其他范围与当前交付
 
-#848原PR855经PR861已合关：当前组合完整编译/110Check0FAIL及限定独立核完；新Add3-before-repair残差另登记#860 0/3(+0)，只条件静态、未执行或修复，不冒原110覆盖。旧默认断言未运行/native未验，见[专题](weaknet-goop-removal-order-20261112.md)。#849原PR856待接；#851/#852/#853按各票范围，未执行项不冒通过，共享Goop串行。
+#848原PR855经PR861已合关：当前组合完整编译/110Check0FAIL及限定独立核完；新Add3-before-repair残差另登记#860 0/3(+0)，只条件静态、未执行或修复，不冒原110覆盖。旧默认断言未运行/native未验，见[专题](weaknet-goop-removal-order-20261112.md)。#849原PR856已经PR864合关；#851/#852/#853按各票范围，未执行项不冒通过，共享Goop串行。
 
 - #828已PR839合入关闭：Legacy按逐消息Delivery四模式发送，probe旧NoNagle保；实际Steam/Nagle/HOL未验，见[专题](weaknet-legacy-delivery-20261112.md)。
 - #829已PR842合入关闭：非legacy源钟门不拒负drift迟到包；非模型只是已验场景，model-eligible/负向源钟跳变未验，见[专题](weaknet-shot-delay-20261112.md)。
 - #830已PR844合入关闭：meta同claim复发保留的当前terminal，须仍pending且恢复包到达；不保证无请求旁观端恢复，见[专题](weaknet-meta-removal-20261112.md)。
 - #837已PR846合入关闭：稳定镜像重发、已有自槽漂移强补发与暂拒状态保留；初始丢上行且host缺自槽仍未修，不改变主机奖励规则，见[专题](weaknet-stats-convergence-20261112.md)。
 - #849已通过PR864合入关闭：稳定玩家mesh经原预算250ms due刷新，当前完整编译/六例0失败与限定独立核验完成，原负8失败未重跑。signature长稳是条件源码输入，具名原生枪未验；预算/End/TTL保留。见[专题](weaknet-beam-lease-20261112.md)。
-- BossChildren：合法多片帧在持续跨帧交错下无法组装；确认接收器反例，尚无具体Boss部件数/实机样本，不声称必然消失。
+- #857：BossChildren双pending候选正4521项/0、修前原校验通过后指定50/60ms首帧失败，完整编译和限定独立核完成，待最新组合。只覆盖协议交错，尚无具名Boss部件数/实机样本，不声称必然消失，见[专题](weaknet-boss-assembly-20261112.md)。
 - 玩家身体与首枪：身体取播放缓冲旧样本，枪立即读最新footer，转身时可呈现不同源时刻；只确认表现数据流，不涉及伤害。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
