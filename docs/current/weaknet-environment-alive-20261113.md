@@ -48,4 +48,12 @@
 
 每轮入口已核 TEMP绝对路径、祖先/重解析点、owner和活跃消费者，删除本轮生成 source/ledger/exe/私有 DLL；保轻量 result/原始编译运行日志。旧失败不改写、不保整套运行副本。历史 tracked local 的工作树未强删，local只允许现役 prune；不触碰正式插件、资源、存档配置或 .codegraph，不统计回收字节。
 
+## 本轮交付与退役
+
+PR [#877](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/877)，源码/轻量证据提交 `4ca87f26`，远端一致；Issue正文已回读3/3（本轮+3），只指原三个离线子项。当前主线融合尚待另一会话实际检查，功能票未以本候选直接关闭。
+
+独立核验结束后，main核11个确切owned TEMP输出中的每份result/log已完整归档在该提交；原生PowerShell7先只读检查，再重核绝对路径/祖先与叶重解析点/SID owner/无活跃消费者，仅删除已归档的重复输出目录。三parse、local-r1/r2/final、legacy-r1/r2、major-r3/r4、build-r1已退役，原失败/raw/result内容在Git保持；旧路径失效不伪造重跑。未来主线融合须重新生成输出。
+
+保留活跃candidate/delivery及来源patch/scripts，含历史trackedlocal不强删；未触碰其它TEMP、正式插件/资源/存档/.codegraph/WIP，无本轮清理阻断、无回收字节统计。
+
 本轮未实机、部署、发行或使用 WINDOW；#450/#576历史验收与失败保持，父 #6/#10 不因本票交付关闭。弱网项目全量审查仍未完成。
