@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR854/main `2c5e744a`；正常融合原PR855，产品/测试与原交付同，冲突仅弱网摘要保已合历史。当前计划完整编译和110项窄回归，尚无新组合结果；原负110/24及旧checker BLOCKED保，不重复旧基线。只删除4/12/14依赖门，不扩安装/tail/cut或旧默认断言；未实机/部署/发行/WINDOW，不关父#9，不改#254旧验收。
+2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR854/main `2c5e744a`；原PR855正常融合为`cf5d999e`，产品/测试同原交付，文档冲突保已合历史。非编辑当前执行各一次：完整458源/63资源/18引用/compiler0/0diag/100warnings（builder摘要），窄模式compile0/run0/110Check0FAIL，38条局部warning，两个child/outer0、无超时，前后HEAD相同/status为空。源码与实际原文接受门分别独立限定confirmed；归档误读缺字段已直接反驳并撤回、未改日志/重跑。当前[结果](evidence-weaknet848-20261112/current-r1/result.json)、[原文核](evidence-weaknet848-20261112/current-r1/verification.md)。原负110/24及旧checker BLOCKED保，不重复旧基线。只删除4/12/14依赖门；Add3是repair1/2完成后到达，**未覆盖Add3先于repair交错**，该疑点另独立核，不能从110/0推广。原默认断言未运行，native/Installing/tail/cut未验；未实机/部署/发行/WINDOW，不关父#9，不改#254旧验收。
 
 ## 修改范围
 

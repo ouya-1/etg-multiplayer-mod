@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#473原PR478已在独立W正常融合已接受PR854，29文件暂存，未应用/合入当前main。r1非编辑完整460源/100warning/0diag、探索6+6内存负控/地图2+7/S2六文本测试、Boss78/0、NumberTwo62/0（common54）通过；Cookie/Hero/Chest三切片compile1、runtime未达、缺test.log，整轮FAILED保。锚点/专用复活/wire次序限定静态核完成，三切片失败归因及探索/地图另核，不把完整编译代全部切片或旧5/5功能实机验收。票面5/5(+0)首轮failed已回读；无实机/部署/WINDOW，原清理BLOCKED保。[当前原文](evidence-ghost473-20261112/staged-r1/result.json)。
+
 #840当前`667edf25`基于PR850正常融合原847，Session/两个测试与原交付同。非编辑full458源/0diag/100warnings及50Check/0失败，模型33warning，compile/test0/无超时、两child/outer0，前后HEAD/status不变，各一次。源码与原始结果分别限定独立confirmed；首次源码身份缺证unverifiable保，main补既有交接后解除、未重复调查。只当前mySlot0合法分配更新waiter wire/slot，不Begin/续期限/清native失败；非终生first、Reject再Assign完整序列缺证保，原r1缺Core/test未跑及r2负50/12级联不重跑。3/3(+0)、未真实UDP/Unity/host接Ready/WINDOW，原生/布局/包形状/dispatcher/transport是stub，已PR854合入并关#840/原847，不关#7/#12/重写#815。重复compile/test日志及旧#837 DLL退役，保当前#840/回退#841与Git原文。[专题](weaknet-floor-assignment-20261112.md)。
 
 #841受检`1cfb714b`基于PR846正常融合原845，Playout字段/Reset/RenderTime及两新增测试同原候选。非编辑full458源/0diag/100warning、聚焦14828/0与原28/0，compile/test0/无超时，编译stdout/3stderr空；suite仅一次。源码与当前raw分别限定confirmed，完整后置冻结仍partial/unverifiable；main写源码报告使后验全树dirty/exit1保partial，main核实际src/tests/tools/build输入空diff与生成slice/exe不存在，不重跑。started游标单调不等任意新增history后位置无回拉，原152重复queryFAIL只旧来源；3/3(+0)，未真实Pump/SDK/Unity/Steam/像素/WINDOW，已PR850合入并关#841/原845，不关#8/重写#366。四份重复stream日志/旧#830 DLL退役，保当前#841/回退#837与Git原文。[专题](weaknet-playout-monotonic-20261112.md)。
