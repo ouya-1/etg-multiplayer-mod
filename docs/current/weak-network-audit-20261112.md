@@ -35,7 +35,7 @@
 
 ## 其他范围与当前交付
 
-#848原PR855当前组合完整编译/110Check0FAIL及限定独立核完；新Add3-before-repair残差另登记#860 0/3(+0)，只条件静态、未执行或修复，不冒原110覆盖。旧默认断言未运行/native未验，见[专题](weaknet-goop-removal-order-20261112.md)。#849原PR856待接；#851/#852/#853按各票范围，未执行项不冒通过，共享Goop串行。
+#848已通过PR861合入；新Add3-before-repair残差#860仍0/3(+0)、未执行或修复，不冒原110覆盖。#849已通过PR864合入、实机未验。#851正常repair暂拒保pending，实际同fixture正22/0、修前22/10与完整编译通过，独立正常分支核完；reset/独立编译receipt缺证按PARTIAL交付，见[专题](weaknet-goop-tail-retry-20261112.md)；不承诺连续拒绝达旧升级门后接受即静默。#852/#853/#860未修，共享Goop串行，未运行不冒通过。
 
 - #828已PR839合入关闭：Legacy按逐消息Delivery四模式发送，probe旧NoNagle保；实际Steam/Nagle/HOL未验，见[专题](weaknet-legacy-delivery-20261112.md)。
 - #829已PR842合入关闭：非legacy源钟门不拒负drift迟到包；非模型只是已验场景，model-eligible/负向源钟跳变未验，见[专题](weaknet-shot-delay-20261112.md)。
