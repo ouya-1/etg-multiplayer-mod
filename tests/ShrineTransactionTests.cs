@@ -126,11 +126,11 @@ public class PlayerController : Component
     public int currency = 100;
     public RoomHandler CurrentRoom { get { return RoomLookup.room; } }
 }
-public class PlayerStats { public enum StatType { Health, Curse } }
+public class PlayerStats { public enum StatType { Health, Curse, Damage } }
 public class StatModifier { public PlayerStats.StatType statToBoost; }
 public class ShrineCost
 {
-    public enum CostType { MONEY, HEALTH, ARMOR, BLANK, KEY, CURRENT_GUN, BEATEN_GAME, STATS }
+    public enum CostType { MONEY, HEALTH, ARMOR, BLANK, KEY, CURRENT_GUN, BEATEN_GAME, STATS, MONEY_PER_CURSE, SPECIFIC_ITEM }
     public CostType costType;
     public StatModifier[] statMods;
 }
@@ -736,8 +736,216 @@ namespace EtgMultiplayer
 #endif
             return failures == 0 ? 0 : 1;
         }
+        private static AdvancedShrineController StandardFeedbackShrine(ShrineKind kind)
+        {
+            // Installed shapes: Blood/Cleanse HealingSparkles, Companion/Junk ItemPickup (offset zero),
+            // FallenAngel Prayer (0,-0.5,0); resource identity/animation retirement remain native boundaries.
+            AdvancedShrineController shrine = new AdvancedShrineController {
+                CanBeReused = kind == ShrineKind.Cleanse || kind == ShrineKind.Junk, onPlayerVFX = new GameObject() };
+            if (kind == ShrineKind.Blood || kind == ShrineKind.Companion || kind == ShrineKind.FallenAngel)
+                shrine.Costs.Add(new ShrineCost { costType = ShrineCost.CostType.STATS,
+                    statMods = new StatModifier[] { new StatModifier { statToBoost = PlayerStats.StatType.Health } } });
+            switch (kind)
+            {
+                case ShrineKind.Blood:
+                    shrine.IsBloodShrine = true;
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.BLOODTHIRST });
+                    break;
+                case ShrineKind.Cleanse:
+                    shrine.IsCleanseShrine = true;
+                    shrine.Costs.Add(new ShrineCost { costType = ShrineCost.CostType.MONEY_PER_CURSE });
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.CLEANSE_CURSE });
+                    break;
+                case ShrineKind.Companion:
+                    shrine.IsJunkShrine = true;
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.COMPANION });
+                    break;
+                case ShrineKind.Junk:
+                    shrine.IsJunkShrine = true;
+                    shrine.Costs.Add(new ShrineCost { costType = ShrineCost.CostType.SPECIFIC_ITEM });
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.ARMOR });
+                    break;
+                case ShrineKind.FallenAngel:
+                    shrine.playerVFXOffset = new Vector3(0f, -0.5f, 0f);
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.STATS,
+                        statMods = new StatModifier[] { new StatModifier { statToBoost = PlayerStats.StatType.Damage },
+                            new StatModifier { statToBoost = PlayerStats.StatType.Curse } } });
+                    break;
+            }
+            return shrine;
+        }
         private static void RunCases()
         {
+            // Ported #706 cases record authored shapes/arguments and actual body-cache behavior, not native acceptance.
+            Case("standard-feedback-five-authored-shapes", delegate {
+                foreach (ShrineKind kind in new ShrineKind[] { ShrineKind.Blood, ShrineKind.Cleanse,
+                    ShrineKind.Companion, ShrineKind.Junk, ShrineKind.FallenAngel })
+                {
+                    EtgMultiplayerPlugin p = Fresh(true);
+                    AdvancedShrineController shrine = StandardFeedbackShrine(kind);
+                    ShrineMarkers markers = p.ShrineMarkersOf(shrine);
+                    Check(ShrineRules.Classify(markers) == (kind == ShrineKind.Companion ? ShrineKind.Junk : kind)
+                        && shrine.IsBloodShrine == (kind == ShrineKind.Blood)
+                        && shrine.IsCleanseShrine == (kind == ShrineKind.Cleanse)
+                        && shrine.IsJunkShrine == (kind == ShrineKind.Junk || kind == ShrineKind.Companion)
+                        && markers.hasCompanionBenefit == (kind == ShrineKind.Companion), "wrong installed shrine flags/classification");
+                    GameObject ghost = new GameObject();
+                    ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(4f, 5f) };
+                    ghost.transform.position = new Vector3(3f, 4f, 0f); p.ghosts[0] = ghost;
+                    byte flags = shrine.CanBeReused ? (byte)0 : ShrineRules.StateFlagSpent;
+                    int id = ShrineIdOf(shrine);
+                    byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, flags, 10);
+                    p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                    p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                    ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                    Check(accepted.standardShrineAcceptAttempted && !accepted.ammoAcceptAttempted
+                        && !accepted.reusableShrineAcceptAttempted && accepted.stateReplay.done
+                        && AkSoundEngine.emitters.Count == 1 && ReferenceEquals(AkSoundEngine.emitters[0], shrine.gameObject)
+                        && SpawnManager.effects.Count == 1 && ReferenceEquals(SpawnManager.prefabs[0], shrine.onPlayerVFX)
+                        && String.Join(",", NativeFixture.feedbackEvents.ToArray()) == "Play_OBJ_shrine_accept_01,prayer",
+                        "missing, duplicate or wrong standard feedback");
+                    tk2dBaseSprite effect = SpawnManager.effects[0].sprite;
+                    Check(ReferenceEquals(effect.transform.parent, ghost.transform) && effect.HeightOffGround == 0.2f
+                        && ghost.sprite.attachments == 1 && ReferenceEquals(ghost.sprite.attached, effect)
+                        && effect.placedAnchor == tk2dBaseSprite.Anchor.MiddleCenter
+                        && effect.placedAt.x == 4f && effect.placedAt.y == 5f + shrine.playerVFXOffset.y && effect.placedAt.z == 0f
+                        && effect.transform.localPosition.x == 1f && effect.transform.localPosition.y == 1f + shrine.playerVFXOffset.y
+                        && effect.transform.localPosition.z == 0f, "wrong original VFX arguments");
+                    Check(ShrineUseCountOf(shrine) == (shrine.CanBeReused ? 0 : 100)
+                        && shrine.minimapRemovals == (shrine.CanBeReused ? 0 : 1)
+                        && NativeFixture.attempts == 0 && GameStatsManager.Instance.writes == 0
+                        && shrine.ShatterSpriteDisable.renderer.enabled && !shrine.ShatterSystem.activeSelf,
+                        "observer repeated gameplay/personal flags or changed consumption");
+                }
+            });
+            Case("fallen-angel-curse-not-limited-to-first-stat", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                AdvancedShrineController shrine = StandardFeedbackShrine(ShrineKind.FallenAngel);
+                Check(shrine.Benefits[0].statMods[0].statToBoost == PlayerStats.StatType.Damage
+                    && shrine.Benefits[0].statMods[1].statToBoost == PlayerStats.StatType.Curse
+                    && ShrineRules.Classify(p.ShrineMarkersOf(shrine)) == ShrineKind.FallenAngel, "later Curse missed");
+                Array.Reverse(shrine.Benefits[0].statMods);
+                Check(ShrineRules.Classify(p.ShrineMarkersOf(shrine)) == ShrineKind.FallenAngel, "first Curse missed");
+                shrine.Benefits[0].statMods = new StatModifier[] { new StatModifier { statToBoost = PlayerStats.StatType.Damage } };
+                Check(ShrineRules.Classify(p.ShrineMarkersOf(shrine)) == ShrineKind.Unknown, "non-Curse treated as Curse");
+                shrine.Benefits[0].statMods = new StatModifier[0];
+                Check(!p.ShrineMarkersOf(shrine).benefitIsCurse, "empty stat list classified as Curse");
+                shrine.Benefits[0].statMods = null;
+                Check(!p.ShrineMarkersOf(shrine).benefitIsCurse, "absent stat list classified as Curse");
+            });
+            Case("standard-feedback-repeat-state-before-live-body-retry", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                AdvancedShrineController shrine = StandardFeedbackShrine(ShrineKind.FallenAngel);
+                int id = ShrineIdOf(shrine);
+                p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(NativeFixture.feedbackEvents.Count == 0 && !p.repeatedShrineStates[id].standardShrineAcceptAttempted,
+                    "repeat state invented success");
+                byte[] live = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(live); p.DrainShrineReplays();
+                ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                Check(accepted.stateDone && accepted.standardShrineAcceptAttempted && !accepted.stateReplay.attempted
+                    && !accepted.stateReplay.done && !accepted.stateReplay.failed
+                    && AkSoundEngine.emitters.Count == 1 && SpawnManager.effects.Count == 0,
+                    "repeat swallowed live or audio waited for ghost");
+                p.HandleShrineStatePacket(live); p.DrainShrineReplays();
+                GameObject ghost = new GameObject(); p.ghosts[0] = ghost; p.DrainShrineReplays();
+                Check(AkSoundEngine.emitters.Count == 1 && SpawnManager.effects.Count == 0
+                    && !accepted.stateReplay.attempted && !accepted.stateReplay.failed, "missing body repeated sound or dropped visual");
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(4f, 5f) };
+#if SHRINE_BODY_CACHE
+                p.DrainShrineReplays();
+                Check(!accepted.stateReplay.attempted && !accepted.stateReplay.done && !accepted.stateReplay.failed
+                    && SpawnManager.effects.Count == 0 && AkSoundEngine.emitters.Count == 1,
+                    "same ghost null body cache was bypassed; native late-component lifecycle is not established");
+                // Normal cache removal/body replacement, not direct sprite discovery on a cached ghost.
+                p.ghostBodies.Remove(0);
+                ghost = new GameObject();
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(4f, 5f) };
+                p.ghosts[0] = ghost;
+#endif
+                p.DrainShrineReplays(); p.HandleShrineStatePacket(live); p.DrainShrineReplays();
+                Check(accepted.stateReplay.done && !accepted.stateReplay.failed && AkSoundEngine.emitters.Count == 1
+                    && SpawnManager.effects.Count == 1 && ShrineUseCountOf(shrine) == 100 && shrine.minimapRemovals == 1
+                    && NativeFixture.attempts == 0, "retry repeated side effects or replacement did not finish");
+            });
+            Case("cleanse-junk-normal-settlement-allows-second-use", delegate {
+                foreach (ShrineKind kind in new ShrineKind[] { ShrineKind.Cleanse, ShrineKind.Junk })
+                {
+                    Pair pair = new Pair(delegate { return StandardFeedbackShrine(kind); });
+                    pair.Start(); uint first = pair.client.plugin.Pending(pair.client.shrine).txn;
+                    pair.Finish();
+                    Check(pair.client.plugin.pendingShrineUses.Count == 0 && ShrineUseCountOf(pair.client.shrine) == 0,
+                        "first normal use did not release pending and conversation");
+                    pair.Start(); uint second = pair.client.plugin.Pending(pair.client.shrine).txn;
+                    Check(second != first, "second use reused first transaction");
+                    pair.Finish();
+                    Check(NativeFixture.completed == 2 && AkSoundEngine.emitters.Count == 2
+                        && ReferenceEquals(AkSoundEngine.emitters[0], pair.host.shrine.gameObject)
+                        && ReferenceEquals(AkSoundEngine.emitters[1], pair.host.shrine.gameObject)
+                        && SpawnManager.effects.Count == 0 && pair.client.plugin.pendingShrineUses.Count == 0
+                        && pair.client.plugin.acceptedShrineStates.Count == 2,
+                        "second use blocked or observer audio missing");
+                    foreach (ShrineAcceptedState accepted in pair.client.plugin.acceptedShrineStates.Values)
+                        Check(accepted.stateReplay.done && !accepted.standardShrineAcceptAttempted,
+                            "operator settlement repeated standard feedback");
+                }
+            });
+            Case("standard-feedback-non-success-and-own-echo-silent", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                AdvancedShrineController shrine = StandardFeedbackShrine(ShrineKind.Blood);
+                GameObject ghost = new GameObject();
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(4f, 5f) };
+                p.ghosts[0] = ghost;
+                uint transaction = 8;
+                foreach (ShrineVerdict verdict in new ShrineVerdict[] { ShrineVerdict.Reserved, ShrineVerdict.Rejected,
+                    ShrineVerdict.Failed, ShrineVerdict.Spent })
+                {
+                    p.HandleShrineStatePacket(State(ShrineIdOf(shrine), transaction++, 0, verdict, ShrineRules.StateFlagSpent, 10));
+                    p.DrainShrineReplays();
+                }
+                p.HandleShrineStatePacket(State(ShrineIdOf(shrine), transaction, 1, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 11));
+                p.DrainShrineReplays();
+                Check(NativeFixture.feedbackEvents.Count == 0 && NativeFixture.attempts == 0,
+                    "non-success or own echo generated feedback/gameplay");
+                foreach (ShrineAcceptedState accepted in p.acceptedShrineStates.Values)
+                    Check(!accepted.standardShrineAcceptAttempted, "non-success or own echo marked audio progress");
+            });
+            Case("standard-feedback-does-not-expand-to-other-shrines", delegate {
+                foreach (ShrineKind kind in new ShrineKind[] { ShrineKind.Ammo, ShrineKind.Glass, ShrineKind.Peace, ShrineKind.YV, ShrineKind.Unknown })
+                {
+                    EtgMultiplayerPlugin p = Fresh(true);
+                    var shrine = new AdvancedShrineController { onPlayerVFX = new GameObject(), IsGlassShrine = kind == ShrineKind.Glass,
+                        CanBeReused = kind == ShrineKind.Peace || kind == ShrineKind.YV, IncrementMoneyCostEachUse = kind == ShrineKind.YV };
+                    if (kind == ShrineKind.Ammo)
+                        shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                    if (kind == ShrineKind.Peace)
+                    {
+                        shrine.Costs.Add(new ShrineCost { costType = ShrineCost.CostType.CURRENT_GUN });
+                        shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.HEALTH });
+                    }
+                    if (kind == ShrineKind.YV)
+                        shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.STATS });
+                    GameObject ghost = new GameObject();
+                    ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(4f, 5f) };
+                    p.ghosts[0] = ghost;
+                    int id = ShrineIdOf(shrine);
+                    byte flags = shrine.CanBeReused ? (byte)0 : ShrineRules.StateFlagSpent;
+                    byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, flags, 10);
+                    p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                    p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                    ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                    string expected = kind == ShrineKind.Glass
+                        ? "Play_OBJ_mirror_shatter_01,Play_OBJ_crystal_shatter_01,Play_OBJ_shrine_accept_01,prayer"
+                        : kind == ShrineKind.Unknown ? "" : "Play_OBJ_shrine_accept_01,prayer";
+                    Check(ShrineRules.Classify(p.ShrineMarkersOf(shrine)) == kind && accepted.stateReplay.done
+                        && !accepted.standardShrineAcceptAttempted && accepted.ammoAcceptAttempted == (kind == ShrineKind.Ammo)
+                        && accepted.reusableShrineAcceptAttempted == (kind == ShrineKind.Peace || kind == ShrineKind.YV)
+                        && String.Join(",", NativeFixture.feedbackEvents.ToArray()) == expected
+                        && SpawnManager.effects.Count == (kind == ShrineKind.Unknown ? 0 : 1) && NativeFixture.attempts == 0,
+                        "standard scope expanded or changed existing shrine feedback");
+                }
+            });
             // Ported #700 cases use current feedback records and the actual body-cache projection, not native acceptance.
             Case("peace-feedback-two-transactions-and-body-retry", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);
@@ -871,6 +1079,7 @@ namespace EtgMultiplayer
                 p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
                 ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
                 Check(accepted.stateReplay.done && accepted.ammoAcceptAttempted && !accepted.reusableShrineAcceptAttempted
+                    && !accepted.standardShrineAcceptAttempted
                     && String.Join(",", NativeFixture.feedbackEvents.ToArray()) == "Play_OBJ_shrine_accept_01,prayer"
                     && SpawnManager.effects.Count == 1 && ShrineUseCountOf(shrine) == 100 && shrine.minimapRemovals == 1,
                     "Peace/YV feedback expanded to Ammo or changed its accepted feedback");
@@ -989,9 +1198,10 @@ namespace EtgMultiplayer
                         && ShrineUseCountOf(shrine) == 100 && NativeFixture.attempts == 0,
                         "ammo classification expanded to another shrine or changed consumption");
                     Check(String.Join(",", AkSoundEngine.events.ToArray()) == (glass
-                        ? "Play_OBJ_mirror_shatter_01,Play_OBJ_crystal_shatter_01,Play_OBJ_shrine_accept_01" : "")
-                        && SpawnManager.effects.Count == (glass ? 1 : 0) && shrine.ShatterSystem.particles.plays == (glass ? 1 : 0),
-                        "ammo expanded audio/prayer or changed accepted glass feedback");
+                        ? "Play_OBJ_mirror_shatter_01,Play_OBJ_crystal_shatter_01,Play_OBJ_shrine_accept_01" : "Play_OBJ_shrine_accept_01")
+                        && accepted.standardShrineAcceptAttempted == !glass && !accepted.reusableShrineAcceptAttempted
+                        && SpawnManager.effects.Count == 1 && shrine.ShatterSystem.particles.plays == (glass ? 1 : 0),
+                        "ammo expanded audio/prayer or changed accepted glass/standard feedback");
                 }
             });
             Case("glass-granted-first-event-and-duplicate", delegate {
@@ -1126,9 +1336,14 @@ namespace EtgMultiplayer
                     p.DrainShrineReplays();
                     ShrineAcceptedState accepted;
                     Check(p.TryAcceptedShrineState(new ShrineTransactionKey(ShrineIdOf(glass), slot, origin, txn), out accepted)
-                        && accepted.stateDone && accepted.stateReplay.done, "silent branch did not apply actual state");
-                    Check(AkSoundEngine.events.Count == 0 && SpawnManager.effects.Count == 0 && NativeFixture.attempts == 0,
-                        "spent, repeat, local or non-glass replayed prayer/audio/gameplay");
+                        && accepted.stateDone && !accepted.stateReplay.failed
+                        && accepted.stateReplay.done == (scenario != 3)
+                        && !accepted.ammoAcceptAttempted && !accepted.reusableShrineAcceptAttempted
+                        && accepted.standardShrineAcceptAttempted == (scenario == 3), "branch did not apply actual state/feedback scope");
+                    Check(String.Join(",", AkSoundEngine.events.ToArray()) == (scenario == 3 ? "Play_OBJ_shrine_accept_01" : "")
+                        && SpawnManager.effects.Count == 0 && NativeFixture.attempts == 0
+                        && glass.ShatterSystem.particles.plays == 0,
+                        "spent/repeat/local replayed Glass feedback or non-glass lost legal standard accept");
                 }
             });
             Case("glass-repeat-first-granted-late-prayer", delegate {
