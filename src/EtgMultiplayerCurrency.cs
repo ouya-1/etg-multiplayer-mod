@@ -892,6 +892,10 @@ namespace EtgMultiplayer
             if (coinClaims.TryGet(claimId, out previous))
             {
                 SendWorldPacket(BuildCoinResult(previous), connection.handle);
+                // Accepted meta claims have no income commit: only a removal can
+                // settle their retry. The receipt predates FinishCoin's revision.
+                if (previous.Outcome == CoinClaimOutcome.Accepted && previous.CommitSeq == 0UL
+                    && coinTerminals.IsTerminal(previous.CoinId)) HostAnnounceCoinRemoval(previous.CoinId);
                 coinClaimDuplicatesAnswered++;
                 // Worth a line: a claimant whose id collides with another
                 // participant's gets an answer for a different coin, and its
