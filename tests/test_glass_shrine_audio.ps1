@@ -39,12 +39,12 @@ if ($Variant -notin @('Candidate', 'Baseline')) {
         WrongClientVerdict { 'NewShrineAcceptedState(key, fields.flags, lease, fields.verdict)'; 'NewShrineAcceptedState(key, fields.flags, lease, ShrineVerdict.Granted)' }
         LostStoredVerdict { 'verdict = verdict, '; '' }
         WrongKind { 'bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine'; 'bool remoteGrantedGlassPrayer = advanced != null && advanced.IsBloodShrine' }
-        WrongVerdict { 'accepted.verdict == ShrineVerdict.Granted && entry.key.slot'; 'accepted.verdict == ShrineVerdict.Spent && entry.key.slot' }
-        WrongOwner { 'entry.key.slot != entry.lease.localSlot'; 'entry.key.slot == entry.lease.localSlot' }
+        WrongVerdict { "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot"; "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Spent && entry.key.slot" }
+        WrongOwner { "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot != entry.lease.localSlot;"; "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot == entry.lease.localSlot;" }
         NoSuccessGate { 'if (!accepted.stateDone)'; 'if (false)' }
         NoMirror { 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.gameObject);'; ';' }
         NoCrystal { 'AkSoundEngine.PostEvent("Play_OBJ_crystal_shatter_01", advanced.gameObject);'; ';' }
-        NoAccept { 'AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);'; ';' }
+        NoAccept { "AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_shrine_accept_01`", advanced.gameObject);"; 'AkSoundEngine.PostEvent("Play_OBJ_crystal_shatter_01", advanced.gameObject);' }
         WrongOrder { "AkSoundEngine.PostEvent(`"Play_OBJ_mirror_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);"; "AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_mirror_shatter_01`", advanced.gameObject);" }
         WrongEmitter { 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.gameObject);'; 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.transform.parent.gameObject);' }
         NoAttemptGate { 'if (entry.attempted) return entry.done;'; 'if (false) return entry.done;' }

@@ -40,8 +40,8 @@ if ($Variant -notin @('Candidate', 'Baseline')) {
         WrongClientVerdict { 'NewShrineAcceptedState(key, fields.flags, lease, fields.verdict)'; 'NewShrineAcceptedState(key, fields.flags, lease, ShrineVerdict.Granted)' }
         LostStoredVerdict { 'verdict = verdict, '; '' }
         WrongKind { 'bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine'; 'bool remoteGrantedGlassPrayer = advanced != null && advanced.IsBloodShrine' }
-        WrongOwner { 'entry.key.slot != entry.lease.localSlot'; 'entry.key.slot == entry.lease.localSlot' }
-        WrongVerdict { 'accepted.verdict == ShrineVerdict.Granted && entry.key.slot'; 'accepted.verdict == ShrineVerdict.Spent && entry.key.slot' }
+        WrongOwner { "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot != entry.lease.localSlot;"; "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot == entry.lease.localSlot;" }
+        WrongVerdict { "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot"; "bool remoteGrantedGlassPrayer = advanced != null && advanced.IsGlassShrine`n                && accepted.verdict == ShrineVerdict.Spent && entry.key.slot" }
         EarlySpentReturn { 'accepted.stateDone = previous.stateDone;'; 'accepted.stateDone = previous.stateDone; return accepted.stateDone;' }
         AlwaysConsume { 'if (!accepted.stateAttempted)'; 'if (true)' }
         FailureAsSuccess { "entry.attempted = true;`n                return false;"; "entry.attempted = true;`n                return true;" }
@@ -95,7 +95,8 @@ Check 'host-client-and-accepted-keep-real-verdict' ((Compact $methods['PublishSh
     (Compact $classes['ShrineAcceptedState']).Contains('publicShrineVerdictverdict;') -and (Compact $methods['NewShrineAcceptedState']).Contains('verdict=verdict,'))
 Check 'only-granted-glass-observer-uses-authored-effect' ($null -ne $visual -and
     $body.Contains('boolremoteGrantedGlassPrayer=advanced!=null&&advanced.IsGlassShrine&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;') -and
-    (Compact $visual.Condition) -ceq 'remoteGrantedGlassPrayer&&advanced.onPlayerVFX!=null')
+    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer)&&advanced.onPlayerVFX!=null' -and
+    $body.Contains('boolremoteGrantedAmmoPrayer=advanced!=null&&ShrineRules.Classify(ShrineMarkersOf(advanced))==ShrineKind.Ammo&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;'))
 Check 'entry-completion-independent-of-consumption' ($body.Contains('if(entry.attempted)returnentry.done;') -and
     -not $body.Contains('entry.attempted=accepted.stateAttempted') -and -not $body.Contains('accepted.stateAttempted=entry.attempted=true;'))
 Check 'coalesced-state-does-not-skip-event' ($null -ne $coalesce -and

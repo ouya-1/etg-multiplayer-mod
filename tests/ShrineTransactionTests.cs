@@ -179,6 +179,7 @@ public static class SpawnManager
         GameObject effect = new GameObject();
         effect.sprite = new tk2dBaseSprite { transform = effect.transform };
         prefabs.Add(prefab); effects.Add(effect);
+        NativeFixture.feedbackEvents.Add("prayer");
         return effect;
     }
 }
@@ -186,12 +187,17 @@ public static class AkSoundEngine
 {
     public static readonly List<string> events = new List<string>();
     public static readonly List<GameObject> emitters = new List<GameObject>();
-    public static uint PostEvent(string name, GameObject emitter) { events.Add(name); emitters.Add(emitter); return 1; }
+    public static uint PostEvent(string name, GameObject emitter)
+    {
+        events.Add(name); emitters.Add(emitter); NativeFixture.feedbackEvents.Add(name);
+        return 1;
+    }
 }
 public static class NativeFixture
 {
     public static int attempts, completed, spawns, nativeCostChecks;
     public static readonly List<IntVector2> spawnCells = new List<IntVector2>();
+    public static readonly List<string> feedbackEvents = new List<string>();
     public static bool throwEffect, spawnChest, costsAllowed = true, nativeCostsAllowed = true;
     public static Action effectCallback, costCallback, spawnCallback;
     public static void Effect(Component shrine, PlayerController player, bool blank)
@@ -206,7 +212,7 @@ public static class NativeFixture
     public static void Reset()
     {
         attempts = completed = spawns = nativeCostChecks = 0;
-        spawnCells.Clear();
+        spawnCells.Clear(); feedbackEvents.Clear();
         SpawnManager.prefabs.Clear(); SpawnManager.effects.Clear(); AkSoundEngine.events.Clear(); AkSoundEngine.emitters.Clear();
         throwEffect = spawnChest = false; costsAllowed = nativeCostsAllowed = true;
         effectCallback = costCallback = spawnCallback = null;
@@ -732,6 +738,125 @@ namespace EtgMultiplayer
         }
         private static void RunCases()
         {
+            // Ported #693 cases record fixture arguments/order, not Unity/Wwise or native lifecycle acceptance.
+            Case("ammo-feedback-sound-before-body-and-prayer-retry", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var shrine = new AdvancedShrineController { onPlayerVFX = new GameObject(),
+                    playerVFXOffset = new Vector3(0.17f, -0.5f, 0.1f) };
+                shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                int id = ShrineIdOf(shrine);
+                byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                Check(accepted.stateDone && accepted.ammoAcceptAttempted && !accepted.stateReplay.attempted
+                    && !accepted.stateReplay.done && !accepted.stateReplay.failed && shrine.minimapRemovals == 1
+                    && ShrineUseCountOf(shrine) == 100 && AkSoundEngine.events.Count == 1
+                    && AkSoundEngine.events[0] == "Play_OBJ_shrine_accept_01"
+                    && ReferenceEquals(AkSoundEngine.emitters[0], shrine.gameObject) && SpawnManager.effects.Count == 0,
+                    "accept waited for ghost, changed emitter, or ended pending prayer/consumption");
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                GameObject ghost = new GameObject(); p.ghosts.Add(0, ghost); p.DrainShrineReplays();
+                Check(AkSoundEngine.events.Count == 1 && SpawnManager.effects.Count == 0 && shrine.minimapRemovals == 1
+                    && !accepted.stateReplay.attempted && !accepted.stateReplay.failed,
+                    "missing body consumed prayer or repeated accept/state");
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10.13f, 20.27f) };
+#if SHRINE_BODY_CACHE
+                p.DrainShrineReplays();
+                Check(!accepted.stateReplay.attempted && !accepted.stateReplay.done && !accepted.stateReplay.failed
+                    && SpawnManager.effects.Count == 0 && AkSoundEngine.events.Count == 1 && shrine.minimapRemovals == 1,
+                    "same ghost null body cache was bypassed; native late-component lifecycle is not established");
+                // Model the normal body replacement/cache removal, not a new product late-component path.
+                p.ghostBodies.Remove(0);
+                ghost = new GameObject();
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10.13f, 20.27f) };
+                p.ghosts[0] = ghost;
+#endif
+                ghost.transform.position = new Vector3(3, 4, 0);
+                p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(accepted.stateReplay.done && !accepted.stateReplay.failed && AkSoundEngine.events.Count == 1
+                    && SpawnManager.effects.Count == 1 && shrine.minimapRemovals == 1 && ShrineUseCountOf(shrine) == 100
+                    && String.Join(",", NativeFixture.feedbackEvents.ToArray()) == "Play_OBJ_shrine_accept_01,prayer",
+                    "feedback repeated, ended failed, consumed twice or changed audio/prayer order");
+                tk2dBaseSprite effect = SpawnManager.effects[0].sprite;
+                Check(ReferenceEquals(SpawnManager.prefabs[0], shrine.onPlayerVFX)
+                    && ReferenceEquals(effect.transform.parent, ghost.transform) && effect.HeightOffGround == 0.2f
+                    && ghost.sprite.attachments == 1 && ReferenceEquals(ghost.sprite.attached, effect)
+                    && Math.Abs(effect.placedAt.x - 10.30f) < 0.0001f && Math.Abs(effect.placedAt.y - 19.77f) < 0.0001f
+                    && Math.Abs(effect.placedAt.z - 0.1f) < 0.0001f && effect.placedAnchor == tk2dBaseSprite.Anchor.MiddleCenter
+                    && Math.Abs(effect.transform.localPosition.x - 7.25f) < 0.0001f
+                    && Math.Abs(effect.transform.localPosition.y - 15.75f) < 0.0001f
+                    && Math.Abs(effect.transform.localPosition.z - 0.0625f) < 0.0001f,
+                    "wrong authored prayer fixture prefab/center/offset/anchor/parent/height/renderer/quantization");
+                Check(NativeFixture.attempts == 0 && shrine.ShatterSpriteDisable.renderer.enabled
+                    && !shrine.ShatterSystem.activeSelf && shrine.ShatterSystem.particles.plays == 0,
+                    "observer replayed gameplay or expanded ammo feedback to glass fragments");
+            });
+            Case("ammo-feedback-spent-and-repeat-before-granted", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var shrine = new AdvancedShrineController { onPlayerVFX = new GameObject() };
+                shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                GameObject ghost = new GameObject();
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10, 10) };
+                p.ghosts.Add(0, ghost);
+                int id = ShrineIdOf(shrine);
+                p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                p.HandleShrineStatePacket(State(id, 8, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(NativeFixture.feedbackEvents.Count == 0 && shrine.minimapRemovals == 1
+                    && !p.repeatedShrineStates[id].ammoAcceptAttempted
+                    && !p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 8)].ammoAcceptAttempted,
+                    "spent/repeat manufactured successful feedback or consumed twice");
+                byte[] granted = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(granted); p.DrainShrineReplays();
+                p.HandleShrineStatePacket(granted); p.DrainShrineReplays();
+                p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                Check(accepted.verdict == ShrineVerdict.Granted && accepted.stateDone && accepted.stateReplay.done
+                    && accepted.ammoAcceptAttempted && AkSoundEngine.events.Count == 1 && SpawnManager.effects.Count == 1
+                    && ReferenceEquals(AkSoundEngine.emitters[0], shrine.gameObject) && shrine.minimapRemovals == 1
+                    && ShrineUseCountOf(shrine) == 100 && NativeFixture.attempts == 0,
+                    "coalesced spent state swallowed granted feedback or duplicated feedback/consumption");
+            });
+            Case("ammo-feedback-does-not-repeat-operator-native", delegate {
+                Pair pair = new Pair(delegate {
+                    var shrine = new AdvancedShrineController { onPlayerVFX = new GameObject() };
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                    return shrine;
+                });
+                pair.Start(); pair.Finish();
+                ShrineAcceptedState local = null;
+                foreach (ShrineAcceptedState accepted in pair.client.plugin.acceptedShrineStates.Values) local = accepted;
+                Check(NativeFixture.completed == 1 && AkSoundEngine.events.Count == 1
+                    && AkSoundEngine.events[0] == "Play_OBJ_shrine_accept_01"
+                    && ReferenceEquals(AkSoundEngine.emitters[0], pair.host.shrine.gameObject)
+                    && SpawnManager.effects.Count == 0 && local != null && local.stateReplay.done
+                    && !local.ammoAcceptAttempted, "operator replayed feedback or host missed it");
+            });
+            Case("ammo-feedback-does-not-expand-to-other-shrines", delegate {
+                foreach (bool glass in new bool[] { false, true })
+                {
+                    EtgMultiplayerPlugin p = Fresh(true);
+                    var shrine = new AdvancedShrineController { IsGlassShrine = glass, IsBloodShrine = !glass,
+                        ShattersOnUse = true, onPlayerVFX = new GameObject() };
+                    shrine.Benefits.Add(new ShrineBenefit { benefitType = ShrineBenefit.BenefitType.AMMO_PERCENTAGE });
+                    GameObject ghost = new GameObject();
+                    ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10, 10) };
+                    p.ghosts.Add(0, ghost);
+                    int id = ShrineIdOf(shrine);
+                    p.HandleShrineStatePacket(State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
+                    p.DrainShrineReplays();
+                    ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                    Check(accepted.stateReplay.done && !accepted.ammoAcceptAttempted && shrine.minimapRemovals == 1
+                        && ShrineUseCountOf(shrine) == 100 && NativeFixture.attempts == 0,
+                        "ammo classification expanded to another shrine or changed consumption");
+                    Check(String.Join(",", AkSoundEngine.events.ToArray()) == (glass
+                        ? "Play_OBJ_mirror_shatter_01,Play_OBJ_crystal_shatter_01,Play_OBJ_shrine_accept_01" : "")
+                        && SpawnManager.effects.Count == (glass ? 1 : 0) && shrine.ShatterSystem.particles.plays == (glass ? 1 : 0),
+                        "ammo expanded audio/prayer or changed accepted glass feedback");
+                }
+            });
             Case("glass-granted-first-event-and-duplicate", delegate {
                 EtgMultiplayerPlugin p = Fresh(true);
                 var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true };
