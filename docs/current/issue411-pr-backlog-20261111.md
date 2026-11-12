@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#830受检`a1f4f155`基于PR842正常融合原838，Currency四行仅对缓存Accepted/CommitSeq=0且记录CoinId有terminal复发当前revision撤除。独立full458源/0diag/100warnings、coin101/0，26warning，child/outer0、无超时；源码及当前原始记录/接受门分别限定confirmed。终态记录cut后可回收，须缓存/terminal仍保留、claimant继续重试和恢复包到达；native已领取是边界假设，namespace/stamp/transport/wallet/flight为stub。旧修前第25FAIL早停/后续未跑、原checker BLOCKED保，非当前重跑；full警告全文已自清仅摘要、Git/物理清理按各来源。3/3(+0)，待合关本票/原838，不关#10/重写#769；未实机/Steam/native credit/WINDOW。[专题](weaknet-meta-removal-20261112.md)。
+
 #829候选`0039ae5b`基于PR839正常merge原835，实际放宽!SourceClock.Legacy负drift接收门，非模型仅本fixture场景，原“仅非模型实现”已反驳撤回。独立full458源/0diag/100warnings、CLR28/0，四场景lastSeq64/advancing48、hold0/184/0/184。源码及当前raw/接受门分别限定confirmed；TRACE accepted只投递计数，模型/warn:0且compile.log实际不存在、不补造；full警告全文已入口退役，Git终态只checker/main来源。原db5负28/10、后四依赖失败/旧checker BLOCKED保，非本轮重跑。3/3(+0)，未model-eligible/负向源钟跳变/真实Steam/实机/WINDOW，已PR842合入并关本票/原835，不关#8/#23。重复test.log/旧#826 DLL退役，保当前#829/回退#828及Git证据。[专题](weaknet-shot-delay-20261112.md)。
 
 #828候选`ac3d889e`基于PR836正常merge原834，Legacy按逐消息Delivery四模式翻译，保probe旧NoNagle；undefined Delivery新增bad-delivery拒发。独立full458源/0diag/100warning、adapter80/0/R13失败0，四内compile/test0/无超时，23/22条CS0649。源码/当前raw接受门及R13维护分别限定confirmed，Git终态只checker/main来源，未在归档独证、不补回执。原db5负42PASS/38FAIL及R13未跑仅旧来源，非当前重跑。3/3(+0)，未实际Steam/Nagle/HOL/实机/WINDOW，已PR839合入关#828/原834、不关#8。五重复adapter/R13日志/旧#469 DLL退役，保当前#828/回退#826与Git完整证据。[专题](weaknet-legacy-delivery-20261112.md)。

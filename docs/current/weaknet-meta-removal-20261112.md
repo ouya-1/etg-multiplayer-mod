@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR842/main `b4272f92`，正常融合原PR838；只旧PROJECT_STATUS冲突保现行，不覆盖已接受源码。当前只接收缓存Accepted/CommitSeq=0且终态仍在的同claim撤除补偿，保普通币grant/终态语义；旁观端仅在补发实际交付时恢复。计划当前完整编译和101项相关回归，尚无本组合执行结果；修前早停和原checker BLOCKED均保历史。未实机/部署/发行/WINDOW，不关#10、不重写#769。
+2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线已接受PR842/main `b4272f92`，正常融合原PR838；只旧PROJECT_STATUS冲突保现行，不覆盖已接受源码。当前只接收缓存Accepted/CommitSeq=0且终态仍在的同claim撤除补偿，保普通币grant/终态语义；旁观端仅在补发实际交付时恢复。受检`a1f4f155`当前独立完整458源编译compiler0/0diag/100warnings（builder摘要），coin101/0，26warning（1CS0414/25CS0649），两child/outer0、无超时，各一次；源码范围及[当前执行原文](evidence-weaknet830-20261112/current-r1/verification.md)分别限定独立confirmed。真实claim/tick/remove与Income域参与，namespace/stamp/传输/钱包/flight为stub；native领取已发生是边界假设。修前早停和原checker BLOCKED均保历史。未实机/部署/发行/WINDOW，不关#10、不重写#769。
 
 ## 修复
 
