@@ -8,7 +8,7 @@
 
 诊断真Reset等切片：current207/0、fixed625207/48、no-log207/45，三compile0/test0/1/1、完整具名FAIL及SUMMARY成立；主控wrapper根据实际result与cleanup成功显式exit0，负控test1未改成0。独立固定检查脚本一次outer0，三子命令各一次；[当前结果及raw](evidence-orphans810-20261112/current-r1/result.json)另记，原r1外层失败/原r2结果不洗绿。
 
-当前source限定独立confirmed（8calls/6source）；原始执行结果核已亲读全部正负CHECK/SUMMARY、退出及foyer/full回执，最初完整claim因未读原诊断契约而unverifiable，另一次窄核已确认其207顺序/固定48–45失败名单/compile0/test0–1–1接受条件。旧解析器会忽略某些畸形额外行的构造反例另获独立确认，但本轮逐行raw未出现，不改runner或新增本票验收。详见[分核限制](evidence-orphans810-20261112/current-r1/verification.md)；准备正常PR合入，不称全runner健壮性或产品终验。物理清理只runner/checker回执，当前private compile/foyer EXE/diagnostic六生成物自清，保DLL与raw/result。后置doc不改实际src/tests输入，不冒新重跑。
+当前source限定独立confirmed（8calls/6source）；原始执行结果核已亲读全部正负CHECK/SUMMARY、退出及foyer/full回执，最初完整claim因未读原诊断契约而unverifiable，另一次窄核已确认其207顺序/固定48–45失败名单/compile0/test0–1–1接受条件。旧解析器会忽略某些畸形额外行的构造反例另获独立确认，但本轮逐行raw未出现，不改runner或新增本票验收。详见[分核限制](evidence-orphans810-20261112/current-r1/verification.md)；已通过 **PR816** 正常合入，#810与原PR813关闭、3/3（本轮+0），不称全runner健壮性或产品终验。物理清理只runner/checker回执；本轮四份重复fixture日志和旧UDP DLL已在原结果及Git完整轻量raw保留后退役，保当前#810/前版Ammo DLL、原result/compile日志与命令退出。退役raw路径不可直接重放，未来检查用新Out重建。后置doc不改实际src/tests输入，不冒新重跑。
 
 ## 修改与保留
 

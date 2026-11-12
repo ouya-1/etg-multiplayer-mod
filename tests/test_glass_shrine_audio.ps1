@@ -121,7 +121,9 @@ Check 'target-lease-queue-and-completion-contract-kept' ($body.Contains('if(!Shr
     (Compact $methods['QueueShrineReplay']).Contains('entry.attempted||entry.done||entry.failed') -and (Compact $methods['QueueShrineReplay']).Contains('!ShrineLeaseCurrent(entry.lease)') -and
     (Compact $methods['EnqueueShrineReplay']).Contains('if(entry.done){NoteShrineReplayDone(entry);returntrue;}'))
 # The integrated #682 prayer and accepted #677 fragment emission are not a second audio transport.
-Check 'no-gameplay-visual-or-second-audio-transport' (-not ($body -match 'DoShrineEffect|ApplyBenefit|ApplyCost|SetFlag|StartCoroutine|PostAuthoredAudio|BuildUse|BuildState'))
+Check 'no-gameplay-visual-or-second-audio-transport' (-not ($body -match 'DoShrineEffect|ApplyBenefit|ApplyCost|SetFlag|StartCoroutine|PostAuthoredAudio|BuildUse|BuildState') -and
+    $body.Contains('if((remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer||remoteGrantedReusablePrayer)&&advanced.onPlayerVFX!=null)') -and
+    [regex]::Matches($body, 'SpawnManager\.SpawnVFX\(').Count -eq 1)
 Check 'audio-precedes-body-and-does-not-retry' ($null -ne $feedback -and $body.IndexOf('AkSoundEngine.PostEvent') -lt $body.IndexOf('GameObjectghost;') -and
     (Compact $classes['ShrineAcceptedState']).Contains('publicboolstateFeedbackAttempted;'))
 $failed = @($rows | Where-Object { -not $_.passed })
