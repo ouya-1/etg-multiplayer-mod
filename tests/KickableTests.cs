@@ -281,7 +281,7 @@ namespace EtgMultiplayer
             Check(KickableWire.TryRead(State(1,5,1),Magic,ProtocolRevision,false,out value)&&value.Z==7&&value.Sprite==4,"state wire round trip");
             Check(KickableWire.TryRead(Request(1),Magic,ProtocolRevision,true,out value)&&value.Slot==1,"request wire round trip");
             foreach(int offset in new int[]{0,4,5,6,7,24,25,26,27,36,37,38,39})
-            { byte[] packet=State(1,5,1);packet[offset]=255;Check(!KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value),"invalid state field "+offset); }
+            { byte[] packet=State(1,5,1);packet[offset]=offset==7?(byte)(ProtocolRevision-1):(byte)255;Check(!KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value),"invalid state field "+offset); }
             foreach(int offset in new int[]{16,20,28})
             { byte[] packet=State(1,5,1);Array.Copy(BitConverter.GetBytes(float.NaN),0,packet,offset,4);Check(!KickableWire.TryRead(packet,Magic,ProtocolRevision,false,out value),"nonfinite state "+offset); }
             Check(!KickableWire.TryRead(null,Magic,ProtocolRevision,false,out value),"null rejected");

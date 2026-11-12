@@ -8,4 +8,6 @@
 
 runner显式RunModel/SourceDirectory/ParserDirectory/BepInExCore，模型引用实际Harmony而不执行patch。记录编译和CLR命令、原日志及首次失败名，不把first-failure负例虚报全部case通过；TEMP直属新目录，DirectoryInfo祖先+reparse/SID/全directleaf/消费者检查后只删生成cs/exe/Harmony副本，保light/result，空失败集为[]。
 
-旧205仅AST12/0/Prepare不是编译，原22站点当时未执行。当前组合完整编译与模型/五行为负控、opcode、版本和角标待独立检查；Baseline仍static，旧父hash入口BLOCKED/not run不伪称通过。S2含原基线/父回归仍缺完整证据，R1/R2正常Kick/火花像素/时限与生命周期未验。未实机/WINDOW/部署/发行，N/T不适用，旧失败与拒绝保持；合入按用户源码口径关对应功能票，不关父表。
+旧205仅AST12/0/Prepare不是编译，原22站点当时未执行。r1当前8667/toolfead：完整455源/63资源/18引用、0诊断102警告compile0，opcode/版本10/角标42退出0。真实模型Candidate compile0/model1首个FAIL invalid state field 7：旧fixture对byte7写255与当前wire255相等、不是异版包；已独立窄核，仅改该输入为revision-1，不改产品/原断言。五行为负控均compile0/model1命中各原首FAIL、cleaned，原raw另独立核。首轮整轮FAILED与前置Root element missing BLOCKED保留，不把后续Wire尾/Runtime/BreakAnimation/Queue未执行段算通过。
+
+当前r2只跑修后正例到新TEMP根，完整编译/opcode/版本/角标不机械重跑。Baseline仍static，旧父hash入口BLOCKED/not run不伪称通过。S2含原基线/父回归仍缺完整证据，R1/R2正常Kick/火花像素/时限与生命周期未验。未实机/WINDOW/部署/发行，N/T不适用，旧失败与拒绝保持；合入按用户源码口径关对应功能票，不关父表。
