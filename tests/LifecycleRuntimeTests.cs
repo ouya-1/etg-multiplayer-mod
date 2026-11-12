@@ -92,7 +92,7 @@ public sealed partial class RuntimeSmokeTests
                 IPEndPoint receiverEndpoint = (IPEndPoint)receiver.Client.LocalEndPoint;
                 AddLifePeer(receiverEndpoint, 2, rescuerId, new Vector3(10f, 10f));
                 AddLifePeer((IPEndPoint)other.Client.LocalEndPoint, 3, targetId, new Vector3(11f, 10f));
-                Invoke("ObserveCoopVitals", 3, 1, true);
+                Invoke("ObserveCoopVitals", 3, 1, true, new Vector2(11f, 10f));
                 byte[] down = (byte[])Invoke("BuildCoopLifePacket");
                 Check(IsComplete(down) && !IsComplete(Packet(0x60, down.Length - 1)),
                     "cooperative life snapshots require four complete fixed-size records");
@@ -125,7 +125,7 @@ public sealed partial class RuntimeSmokeTests
                     && (int)Invoke("GetRunStats", 2).GetType().GetField("revives")
                         .GetValue(Invoke("GetRunStats", 2)) == 1,
                     "duplicate revival commits cannot award a second rescue");
-                Invoke("ObserveCoopVitals", 3, 1, true);
+                Invoke("ObserveCoopVitals", 3, 1, true, new Vector2(11f, 10f));
                 Check(!(bool)PickupMap("coopLives")[3].GetType().GetField("downed").GetValue(PickupMap("coopLives")[3]),
                     "a late death report cannot undo the already committed revival");
                 byte[] revived = (byte[])Invoke("BuildCoopLifePacket");

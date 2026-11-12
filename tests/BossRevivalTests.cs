@@ -87,6 +87,8 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator -(Vector2 left, Vector2 right)
+        { return new Vector2(left.x - right.x, left.y - right.y); }
         public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
         public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
         public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
@@ -100,6 +102,9 @@ namespace UnityEngine
         public float z;
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
     }
 
     public struct Color
@@ -130,6 +135,7 @@ namespace UnityEngine
 }
 
 public enum PlayerInputState { NoInput, AllInput }
+public enum ColliderType { HitBox }
 
 public sealed class HealthHaver : Component
 {
@@ -144,6 +150,8 @@ public sealed class HealthHaver : Component
 public sealed class SpeculativeRigidbody : Component
 {
     public bool enabled = true;
+    public Vector2 GetUnitCenter(ColliderType type) { return transform.position; }
+    public void Reinitialize() { }
 }
 
 public sealed class PlayerSpriteRenderer
@@ -177,6 +185,10 @@ public class PlayerController : MonoBehaviour
     public int nativeDisposals;
     public int deadFlagClears;
     public PlayerController nativeOther;
+    private RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
+    private bool m_inExitLastFrame;
+    public bool InExitCell;
+    public object CurrentExitCell;
     public PlayerInputState CurrentInputState = PlayerInputState.AllInput;
 
     public PlayerController()
@@ -580,6 +592,7 @@ namespace EtgMultiplayer
             }
         }
 
+        private void ReleaseGhostCorpse(int slot) { }
         private IEnumerator RunHeroSacrifice(PlayerController player) { yield break; }
         private IEnumerator RunCookieRevival(PlayerController player) { yield break; }
         private IEnumerator RunChestRevival(PlayerController player, Vector2 anchor, bool delay) { yield break; }

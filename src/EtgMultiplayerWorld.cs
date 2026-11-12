@@ -773,7 +773,7 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);
-            else if (packet[4] == MsgVitalsReport) AcceptPlayerVitals(connection.assignedSlot, ReadVitalsRecord(packet, 8));
+            else if (packet[4] == MsgVitalsReport) AcceptVitalsReport(connection.assignedSlot, packet);
             else if (packet[4] == MsgSuperhotReport && currentEnvelopeBinding == connection.originBinding)
                 HandleSuperhotReport(packet, connection);
             else if (packet[4] == MsgSpiceState) HandleSpiceState(packet, connection);

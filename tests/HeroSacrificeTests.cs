@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Text;
+using Dungeonator;
 using HarmonyLib;
 using Mono.Cecil;
 using UnityEngine;
@@ -59,6 +60,7 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public RoomHandler GetAbsoluteRoom() { return RoomHandler.Shared; }
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
         public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
         public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
@@ -73,6 +75,8 @@ namespace UnityEngine
         public static Vector3 zero { get { return new Vector3(0f, 0f, 0f); } }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
     }
     public struct Color
     {
@@ -85,6 +89,11 @@ namespace UnityEngine
     public static class LayerMask { public static int NameToLayer(string name) { return name == "FG_Reflection" ? 7 : 8; } }
 }
 
+namespace Dungeonator
+{
+    public sealed class RoomHandler { public static readonly RoomHandler Shared = new RoomHandler(); }
+}
+public struct IntVector2 { public int x, y; }
 public enum PlayerInputState { NoInput, AllInput }
 public enum ColliderType { HitBox }
 public class PassiveItem { public int PickupObjectId; public string DisplayName; }
@@ -98,10 +107,14 @@ public sealed class SackKnightController : Component
 public sealed class PixelCollider { public Vector2 UnitCenter; public Vector2 UnitDimensions = new Vector2(1f, 2f); }
 public sealed class SpeculativeRigidbody : Component
 {
+    public delegate void MovementRestrictorDelegate(SpeculativeRigidbody body, IntVector2 previous,
+        IntVector2 current, ref bool valid);
+    public MovementRestrictorDelegate MovementRestrictor;
     public bool CollideWithOthers = true;
     public Vector2 Velocity;
     public PixelCollider HitboxPixelCollider = new PixelCollider();
     public Vector2 GetUnitCenter(ColliderType type) { return transform.position; }
+    public void Reinitialize() { }
 }
 public sealed class MockGun { public void CeaseAttack(bool value) { } }
 public sealed class MockKnockback { public void SetImmobile(bool value, string reason) { } }
@@ -135,6 +148,10 @@ public sealed class PlayerController : MonoBehaviour
     public int DeathsThisRun, nativeStarts, nativeConsumptions, nativeDisposals, pitDisposals, nativeInvulnerability;
     public bool gunVisible = true, handVisible = true, attachedVisible = true;
     public PlayerInputState CurrentInputState = PlayerInputState.AllInput;
+    private RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
+    private bool m_inExitLastFrame;
+    public bool InExitCell;
+    public object CurrentExitCell;
     public Vector2 CenterPosition { get { return transform.position; } }
     public PlayerController()
     {
@@ -252,6 +269,13 @@ namespace EtgMultiplayer
         private PlayerController cookieRevivingPlayer;
         private IEnumerator cookieRevival;
         private bool localCloneWaiting, localGunSoulWaiting;
+        private Vector2 localDownAnchor;
+        private SpeculativeRigidbody ghostMovementBody;
+        private RoomHandler ghostDepartureRoom;
+        private static bool IsPermanentSecretRoom(RoomHandler room) { return false; }
+        private void RestrictGhostMovement(SpeculativeRigidbody body, IntVector2 previous,
+            IntVector2 current, ref bool valid) { }
+        private void ReleaseGhostCorpse(int slot) { }
         private sealed class GunSoulResetPlan { }
         private GunSoulResetPlan gunSoulReset;
         private bool coopChestMode;
@@ -354,7 +378,7 @@ namespace EtgMultiplayer
         {
             PlayerVitals report = new PlayerVitals { sequence = 1, flags = flags, deaths = 1, maximum = 6f,
                 hitboxSize = new Vector2(1f, 2f), lastPacket = Time.unscaledTime };
-            AcceptPlayerVitals(slot, report);
+            AcceptPlayerVitals(slot, report, remotePlayers[slot].netPos);
         }
         private static CompanionItem Pig()
         {
@@ -492,7 +516,7 @@ namespace EtgMultiplayer
             Check(CoopPlayerDeathPrefix(offline.game.PrimaryPlayer), "offline death original passthrough");
             EtgMultiplayerPlugin renewed = Endpoint(); renewed.RemoteDown(1, 9);
             renewed.GetCoopLife(1).revival = CoopRevivalKind.HeroSacrifice;
-            renewed.ObserveCoopVitals(1, 2, true);
+            renewed.ObserveCoopVitals(1, 2, true, renewed.remotePlayers[1].netPos);
             Check(renewed.GetCoopLife(1).revival == CoopRevivalKind.Ordinary && renewed.lastDownSlot == 1, "new death clears old revival kind");
             Check(!renewed.CommitCoopRevival(1, 1, -1, 2, CoopRevivalKind.HeroSacrifice), "old death cannot commit new episode");
             byte[] flags = { 0, 1, 9, 17, 2, 3, 11, 19, 5, 7, 13, 15, 21, 23, 8, 16, 25, 255, 10, 18, 27 };
@@ -555,11 +579,11 @@ namespace EtgMultiplayer
                 Check(Exploder.positions.Count == 0, "owner does not knock back replicas");
                 owner.TickReport();
                 byte[] done = owner.reports.Last();
-                host.Select(); host.AcceptPlayerVitals(3, ReadVitalsRecord(done, 8));
+                host.Select(); host.AcceptVitalsReport(3, done);
                 Check(!host.GetCoopLife(3).downed && host.GetCoopLife(3).revivedDeaths == 1 && !host.game.IsPaused, "true down commits successfully at tail");
                 Check(host.GetCoopLife(0).downed && host.GetCoopLife(1).downed && host.GetCoopLife(2).downed, "others remain down");
                 Check(Exploder.positions.Count == 1 && Exploder.positions[0].x == 30f, "host single current owner knockback");
-                host.AcceptPlayerVitals(3, ReadVitalsRecord(done, 8));
+                host.AcceptVitalsReport(3, done);
                 Check(Exploder.positions.Count == 1, "repeated completed report not reexecuted");
                 byte[] released = host.BuildCoopLifePacket(); owner.Select(); owner.HandleCoopLife(released);
                 if (falling)
@@ -572,7 +596,7 @@ namespace EtgMultiplayer
                 Check(!owner.Advance(routine) && !owner.localDowned && owner.fullRestores == 1 && owner.ordinaryRestores == 0, "native tail not ordinary heal");
                 Check(player.healthHaver.health == 6f && player.healthHaver.Armor == (robot ? 6f : 0f)
                     && player.inputs.Count == 0 && player.nativeDisposals == 1, "preserve restored health armor input");
-                owner.TickReport(); host.Select(); host.AcceptPlayerVitals(3, ReadVitalsRecord(owner.reports.Last(), 8));
+                owner.TickReport(); host.Select(); host.AcceptVitalsReport(3, owner.reports.Last());
                 Check(host.GetCoopLife(3).phase == LifePhaseAlive && host.GetCoopLife(3).revival == CoopRevivalKind.Ordinary, "owner recovery reaches Alive");
             }
             EtgMultiplayerPlugin solo = Endpoint();

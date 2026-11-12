@@ -59,7 +59,7 @@ public sealed partial class RuntimeSmokeTests
                 SetField(peers[3], "lastPacketTime", Time.unscaledTime - 2f);
                 Check(!(bool)Invoke("EvaluateBossAssembly", gate), "stale remote coordinates cannot satisfy the boss gate");
                 SetField(peers[3], "lastPacketTime", Time.unscaledTime);
-                Invoke("ObserveCoopVitals", 3, 1, true);
+                Invoke("ObserveCoopVitals", 3, 1, true, meeting);
                 Check(!(bool)Invoke("EvaluateBossAssembly", gate) && GateValue<byte>(gate, "required") == 4,
                     "a connected downed player must be rescued before boss boarding");
                 PickupMap("coopLives").Clear();
