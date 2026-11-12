@@ -1711,7 +1711,7 @@ namespace EtgMultiplayer
             ulong definitionHash = GoopWire.ReadUInt64(packet, 16);
             uint decodedCells = GoopWire.ReadUInt32(packet, 24);
             uint advance = unchecked(baselineId - clientGoopBaselineNewestId);
-            if (opCut < goopCutApplied || (clientGoopBaselineNewestId != 0
+            if (opCut < appliedGoopOpPrefix || (clientGoopBaselineNewestId != 0
                 && advance >= 0x80000000u))
             {
                 goopBaselineStaleDrops++;
