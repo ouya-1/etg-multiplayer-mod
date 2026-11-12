@@ -222,7 +222,7 @@ namespace EtgMultiplayer
             public int assignedSlot=1,environmentInFlight;
             public uint connectionGeneration=1;
             public PeerHandle handle;
-            public TransactionLedger environmentLedger=new TransactionLedger();
+            public EnvironmentTransactionLedger environmentLedger=new EnvironmentTransactionLedger();
         }
         // QUEUE_SOURCE
         // MINOR_REPLAY_SOURCE

@@ -46,8 +46,8 @@
 - #858：同当前组合pose/旧literal四compile/run0、185功能Check+1IL断言总186零失败，ownIL writer/quantise GetBytes0/directArrays0、literal49 PASS后OK。限定源码/单侧适配及当前数值原文核完、outer/Git/清理保执行者来源，已PR870合关本票/原863、3/3(+0)，原负控未重跑；不报shippingIL/GC-FPS收益，见[专题](weaknet-hover-allocation-20261112.md)。
 - #859：当前`d77b32cd`融合PR870，非编辑full460/0diag100warnings、暂拒四case26Check/0及来源26/0各一次；源码/适配与当前原文已分立限定核完，Git/清理保执行者来源，已PR871合关功能/原865、3/3(+0)。原CS1061/negative保，不冒真实Wwise/Steam，见[专题](weaknet-kick-audio-backpressure-20261112.md)。
 - #868已PR876合入关闭，PARTIAL2/3(+0)。原PR872修前charge迟滞耦合已修；当前融合`856b3290`完整460源/0错误/100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28全0失败，分立限定核验完成。第二wholeSession/shot/damage及原生VFX仍缺证，原失败保留；见[专题](weaknet-primary-playout-20261112.md)。
-- #874 Alive误清后续未确认伤害事务：基线814cd537隔离最小修复，最终局部正30/0、实际Git原版18已执行checks/3失败；旧Terminal49/0、Major137/0与完整460源编译通过，产品/旧夹具/原始输出分别限定核验。原编译失败、legacy-r2 outer1及未执行wrapper/原生/SDK边界保留，当前已融合PR878主线，full461/local30/Major137/Terminal49各0，原文分立限定核完、待合入；见[环境专题](weaknet-environment-alive-20261113.md)。
-- #875乱序环境事务：业务准入/ACK/重试与原生普通输入分窄范围限定确认后已建票0/3，尚未实现。静态有界窗口设计不能当产品编译/执行通过；与#874共源串行。其它旧RAW未闭合输入仍不报告成确认缺陷。
+- #874 Alive误清后续未确认伤害事务：基线814cd537隔离最小修复，最终局部正30/0、实际Git原版18已执行checks/3失败；旧Terminal49/0、Major137/0与完整460源编译通过，产品/旧夹具/原始输出分别限定核验。原编译失败、legacy-r2 outer1及未执行wrapper/原生/SDK边界保留，当前已融合PR878主线，full461/local30/Major137/Terminal49各0，原文分立限定核完，已PR879合关、3/3(+0)仅离线；见[环境专题](weaknet-environment-alive-20261113.md)。
+- #875乱序环境事务：0cda694b隔离候选使用独立64窗口最大age账本，Common/Curse/S1不改；新回归候选91/0（含旧Alive30）、实际Git原版70/3/run1，clock模型修正后执行完成，原CLR异常/诊断失败保。full461、Major137/Terminal49/Alive30/Common74/Curse75局部通过；产品/新raw/旧回归限定独立核完成，最终输入关联保main来源。四轴旧CLR最终Fireplace134/Kickable146/Torch87/Water109各compile/run0，原编译/测试FAIL保；最终原文限定核完成，PARTIAL1/3未交PR，完整退休/旧提取缺证保；见[环境乱序](weaknet-environment-ordering-20261113.md)。#853Begin窄候选full461编译0但live/tail闭包未完成，0/3；其它旧RAW未闭合输入仍不报告成确认缺陷。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 

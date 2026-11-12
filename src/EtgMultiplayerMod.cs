@@ -460,7 +460,7 @@ namespace EtgMultiplayer
             // Environment damage requests are reliable transactions as well:
             // retries must not damage an object twice, and a queue-full
             // rejection must leave the transaction admissible.
-            public readonly TransactionLedger environmentLedger = new TransactionLedger();
+            public readonly EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
             // Admitted-but-not-yet-applied environment requests for this
             // connection (the ledger status stays "accepted" as the dedup
             // answer, so it cannot double as a counter).
