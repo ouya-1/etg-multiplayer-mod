@@ -42,6 +42,8 @@
 
 #628当前组合`fc40d1cc`基于已合PR805/compat260/wire255，原PR630 runtime/wire未改。r1full455/102、opcode196可达/policy195/reasons0、版本10/角标42成立；模型正47/0与五负控真实命中但六cleanup BLOCKED，整轮FAILED保。两行量具修后r2正47/0、AST15/[]且自清，主控$error变量碰撞令外层BLOCKED/五负未启动；独立核后r3只补五负46/2、46/2、46/4、47/1、47/1，compile0/model1/wrapper1和具名失败成立。源码/原断言/两行修补及各轮raw限定核完，doc-only与精确应用空输入差异仅main Git来源；其余四负executionError未被verifier逐JSON亲读，实际清理仅执行者盘点，不伪称全面核验。保1/4(+0)、S2含transpiler/原基线/父回归缺证，R1/R2实机未验；旧拒绝输出不续删。[掉盔](issue628-player-armor-drop-20261112.md)。
 
+#608当前组合`93100a1a`基于已合PR807/compat261/wire255，原PR624正常语义融合，保offscreen破裂与#642声音。r1full455/102、opcode196可达/policy195/reasons0、版本10/角标42成立；正模型compile0/model1首FAIL field7，五负控各compile0/model1命中原首FAIL。独立核后只把fixture byte7的无效255改revision-1，r2正146项/compile0/model0、AST12/[]、Fuse22及自清；完整原五组模型不是只Fuse或恒真PASS。原源码/22判据/投影、分轮raw/补丁限定独立核，首轮FAILED/前置BLOCKED与r2后置错误'日志应为空'metadataFAIL保持；真实compile.log九warning。full/opcode/版本/角标空输入差异限定复用，五earlyFuse负保旧候选来源不冒修后全重跑；S2基线/父hash仍缺证、1/4(+0)，R1/R2未实机。[冰桶](issue608-icecube-fuse-20261112.md)。
+
 ## 当前结果
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。

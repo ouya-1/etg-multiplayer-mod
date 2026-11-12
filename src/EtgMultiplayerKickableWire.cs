@@ -12,7 +12,7 @@ namespace EtgMultiplayer
 
     public static class KickableWire
     {
-        public const byte EnvironmentKind = 10, Rolling = 1, Broken = 2;
+        public const byte EnvironmentKind = 10, Rolling = 1, Broken = 2, Fusing = 4;
         public const int Size = 40;
 
         public static byte[] Build(uint magic, byte revision, bool request, KickableEvent value)
@@ -49,7 +49,8 @@ namespace EtgMultiplayer
             };
             return value.Id > 0 && value.Sequence != 0 && Finite(value.X) && Finite(value.Y) && Finite(value.Z)
                 && (request ? value.Flags == 0 && value.Sprite == 0 && value.Z == 0f
-                    : value.Flags <= Broken && value.Sprite >= 0);
+                    : value.Flags <= (Broken | Fusing)
+                        && (value.Flags & (Rolling | Broken)) != (Rolling | Broken) && value.Sprite >= 0);
         }
 
         private static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
