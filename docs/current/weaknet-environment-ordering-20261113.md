@@ -2,11 +2,13 @@
 
 关联 [#875](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/875)、正式PR882（仍open，head `fe5678794cfc8c6be38279e7b6882a661f2cee44`）。原测试基线 `0cda694b0f09cb606cbcaa7b57d9dab34b8a05b9` 含 #874 Alive 修复与 S1，不是当前主线。原产品窗口/新r2日志/旧Major-Terminal-Common已分立限定核验，完整旧四轴最终均通过，原文/适配器限定核已完成；保 **PARTIAL1/3（本轮+0）**，仅原实际请求/ACK正负控第1条接受，完整退休/全部旧入口提取缺证保第2/3未勾。
 
-## 当前主线融合（待检）
+## 当前主线融合（限定已检，待合）
 
 当前accepted基线 `131a6a58515b57cc5054d4c23d04149ba66542bb`（PR885/881已合关，wire255/compat266/Plugin0.266.0）。独立W正常 `merge --no-ff --no-commit` 原正式head，保PR祖先；产品只新增环境专用账本、Mod field、Environment首次低序准入门与Door局部type，保当前Environment/Mod其余语义及魔眼/S4/S5，不动Protocol/Shrine/Goop/Lifecycle/Reset或频率/ACK/64窗。
 
-本候选未编译/测试，待main固定11入口及独立核验；当前不补勾、未实机/部署/发行。正式fixtures/runners保原断言/负控，reordered指定OriginalRef仍为旧0cda；内层wire仍255，compat266不是invalid255拒绝测试的替代输入。Curse正常输出须TEMP直子GUID目录。原Common正式copy待本树实际执行，不沿用scratch通过；第二/第三完整生命周期/全wrapperimport仍缺证。下列原执行、失败与result.json冻结，旧sourceHead/当时未PR或未应用叙述仅历史；本轮不调用旧hash wrapper，不以清理代测试。
+冻结21项候选已main固定11入口各执行一次：full464/0错误100警告；乱序91/0与实际旧0cda70/3，Major137/Terminal49/Alive30与旧814cd18/3、Common74、Fireplace134/Kickable146、Torch87/0/Water109/0、Curse75/0和badge42/0+5/0.266.0，各outer0。前两旧四轴原格式不含失败数字，不补0。W正常merge提交`e79c1010`已应用C为`7f2c429f`，只摘要doc冲突；main实际src/tests/tools空diff。应用后full464/0错误100警告及badge42/0+5/266另跑两outer0，原文见[当前证据](evidence-env875-current-20261113/current-r1/result.json)。
+
+产品有限静态、适配器静态子声明和两轮原文分别独立限定核完，无已核实待修反例；完整适配claim仍unverifiable，客机Minor终态重放未在新乱序闭环，完整import/Session/原生缺证不补勾。Git应用匹配只main来源，不冒独立checker。保1/3（本轮+0）和原FAIL；本候选待正常PR合入，未实机/部署/发行/WINDOW。暂存[原文及核验](evidence-env875-current-20261113/staged-r1/verification.md)、[适配边界](evidence-env875-current-20261113/staged-r1/adapter-verification.md)分立保存，下面原执行/result.json保持历史不改写。生成物自清，literal后重复child日志具名退役，必要当前/回退输入保；local/旧拒绝与正式资源/WIP不动。
 
 ## 限定修复
 
