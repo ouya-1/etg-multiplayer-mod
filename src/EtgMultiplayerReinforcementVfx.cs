@@ -26,6 +26,11 @@ namespace EtgMultiplayer
             = new Dictionary<ulong, ReinforcementVfxSource>();
         private readonly Dictionary<ulong, ReinforcementVfxView> reinforcementViews
             = new Dictionary<ulong, ReinforcementVfxView>();
+        private readonly List<ReinforcementVfxWire.Record> reinforcementSnapshotRecords
+            = new List<ReinforcementVfxWire.Record>();
+        private readonly List<ulong> reinforcementEndedSources = new List<ulong>();
+        private readonly HashSet<ulong> reinforcementLiveSequences = new HashSet<ulong>();
+        private readonly List<ulong> reinforcementViewKeys = new List<ulong>();
         private ReinforcementVfxWire.Receiver reinforcementReceiver = new ReinforcementVfxWire.Receiver();
         private uint reinforcementSnapshotSequence;
         private int reinforcementSnapshotFrame = -1;
@@ -115,8 +120,9 @@ namespace EtgMultiplayer
             if (!hosting || !sessionStarted || hostFloorCounter <= 0) return;
             if (Time.frameCount == reinforcementSnapshotFrame) return;
             reinforcementSnapshotFrame = Time.frameCount;
-            List<ReinforcementVfxWire.Record> records = new List<ReinforcementVfxWire.Record>();
-            List<ulong> ended = new List<ulong>();
+            List<ReinforcementVfxWire.Record> records = reinforcementSnapshotRecords;
+            List<ulong> ended = reinforcementEndedSources;
+            records.Clear(); ended.Clear();
             foreach (KeyValuePair<ulong, ReinforcementVfxSource> pair in reinforcementSources)
             {
                 ReinforcementVfxSource source = pair.Value;
@@ -146,6 +152,7 @@ namespace EtgMultiplayer
                 BroadcastWorldPacket(ReinforcementVfxWire.Encode(snapshot, start, ProtocolRevision));
                 start += ReinforcementVfxWire.MaxRecords;
             } while (start < records.Count);
+            records.Clear(); ended.Clear();
         }
 
         private void HandleReinforcementVfx(byte[] packet)
@@ -175,7 +182,8 @@ namespace EtgMultiplayer
             reinforcementSnapshotAge = (float)Math.Max(0,
                 unchecked((int)(reinforcementSnapshotLocalMs - snapshot.HostMs)) - reinforcementClockOffset) * 0.001f;
             float age = reinforcementSnapshotAge + Time.unscaledTime - reinforcementSnapshotArrived;
-            HashSet<ulong> live = new HashSet<ulong>();
+            HashSet<ulong> live = reinforcementLiveSequences;
+            live.Clear();
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             RoomHandler room = player == null ? null : player.CurrentRoom;
             foreach (ReinforcementVfxWire.Record record in snapshot.Records)
@@ -209,13 +217,16 @@ namespace EtgMultiplayer
                 view.animator.clipTime = phase * record.Fps;
                 view.animator.Paused = rate == 0;
             }
-            foreach (ulong sequence in new List<ulong>(reinforcementViews.Keys))
+            List<ulong> viewKeys = reinforcementViewKeys;
+            viewKeys.Clear(); viewKeys.AddRange(reinforcementViews.Keys);
+            foreach (ulong sequence in viewKeys)
             {
                 if (live.Contains(sequence)) continue;
                 ReinforcementVfxView view = reinforcementViews[sequence];
                 if (view.animator != null) UnityEngine.Object.Destroy(view.animator.gameObject);
                 reinforcementViews.Remove(sequence);
             }
+            live.Clear(); viewKeys.Clear();
         }
 
         private int ReinforcementAudioDisposition(AuthoredAudioDeliveryWire.Frame frame)
@@ -248,6 +259,8 @@ namespace EtgMultiplayer
             foreach (ReinforcementVfxView view in reinforcementViews.Values)
                 if (view.animator != null) UnityEngine.Object.Destroy(view.animator.gameObject);
             reinforcementViews.Clear(); reinforcementSources.Clear(); reinforcementAudioCaptures.Clear();
+            reinforcementSnapshotRecords.Clear(); reinforcementEndedSources.Clear();
+            reinforcementLiveSequences.Clear(); reinforcementViewKeys.Clear();
             reinforcementReceiver = new ReinforcementVfxWire.Receiver();
             reinforcementClockSeeded = false; reinforcementSnapshotFrame = -1;
         }

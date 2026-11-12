@@ -47,7 +47,8 @@
 - #859：当前`d77b32cd`融合PR870，非编辑full460/0diag100warnings、暂拒四case26Check/0及来源26/0各一次；源码/适配与当前原文已分立限定核完，Git/清理保执行者来源，已PR871合关功能/原865、3/3(+0)。原CS1061/negative保，不冒真实Wwise/Steam，见[专题](weaknet-kick-audio-backpressure-20261112.md)。
 - #868已PR876合入关闭，PARTIAL2/3(+0)。原PR872修前charge迟滞耦合已修；当前融合`856b3290`完整460源/0错误/100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28全0失败，分立限定核验完成。第二wholeSession/shot/damage及原生VFX仍缺证，原失败保留；见[专题](weaknet-primary-playout-20261112.md)。
 - #874 Alive误清后续未确认伤害事务：基线814cd537隔离最小修复，最终局部正30/0、实际Git原版18已执行checks/3失败；旧Terminal49/0、Major137/0与完整460源编译通过，产品/旧夹具/原始输出分别限定核验。原编译失败、legacy-r2 outer1及未执行wrapper/原生/SDK边界保留，当前已融合PR878主线，full461/local30/Major137/Terminal49各0，原文分立限定核完、已PR879合关功能/原877，3/3(+0)仅离线/实机未验；见[环境专题](weaknet-environment-alive-20261113.md)。
-- #875乱序环境事务：业务准入/ACK/重试与原生普通输入分窄范围限定确认后已建票0/3，尚未实现。静态有界窗口设计不能当产品编译/执行通过；与#874共源串行。其它旧RAW未闭合输入仍不报告成确认缺陷。
+- #875乱序环境事务：PR882专用64窗口账本，PARTIAL1/3；原基线源码正91/0、actualGit原70/3指定负控及旧四轴完整回归通过，当前主线组合由顺序整合会话执行。#853/PR883连续覆盖前缀接纳固定cut，PARTIAL1/3；普通live/install/tail正控通过，原S3两失败和手工higher-cut失败/合法前提缺证保留，两PR均不冒当前组合接受。
+- #884援军四集合复用：PARTIAL1/3。actual3628基线局部正compile/run0，旧wire294与新driver累计206通过；修前同夹具旧wire/行为通过后在指定缺字段处退出1。完整464源编译0错误/100警告，源码与原始输出分别独立限定confirmed；完整输入绑定、旧wire全文核及原生/GC收益缺证保留。空通知、频率、相位、音频不改，见[专题](weaknet-reinforcement-reuse-20261113.md)。#860仍0/3无候选，等PR883当前接受；心储存RAW输入未闭合，不报确认缺陷。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
