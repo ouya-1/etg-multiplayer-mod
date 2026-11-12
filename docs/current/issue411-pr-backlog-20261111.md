@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#857/#858已PR870合入关闭及关原862/863，分别3/3(+0)、实机未验。当前24196a6f完整460源/100warnings/0diag、Boss4521Check、hover185功能+1IL/旧literal49均通过；源码/适配与数值原文分立限定核，outer/Git/清理保执行者来源。Boss/Hover重复streams及旧849 DLL已退役，保当前Wire/回退473与Git原文。父332/377不关，旧失败/负控不重写。
+
 #473已PR867合入并关原478/功能票，5/5(+0)仍仅静态/构建、实机未验，旧r1FAILED/复用独立缺证/清理BLOCKED保。当前badge重复log、旧848与W-stage DLL退役，保当前473/回退849及Git轻量原文；editorW有385trackedlocal，未force删除/绕prune。[专题](issue473-ghost-exploration-20261105.md)。
 
 #849已经PR864合入并关本票/原856，保3/3(+0)与实机未验；本轮重复日志/旧840 DLL退役，当前849/回退848与473活跃输入保。当前组合57ecd56a：正常融合原856，非编辑完整458/100warning/0diag及同完整fixture六例各0fail，7CS0649，compile/test/child/outer0、无timeout、前后clean。源码/单侧适配与实际原文限定独立核完；旧negative8未重跑，481PASS仅接片断言，fixed不含Distinct但实际六CASE不同。生产Broadcast bool/Send void、调用丢弃返回，仅attempt。3/3(+0)、实机未验、完整准入/具名枪/Steam缺证保。[专题](weaknet-beam-lease-20261112.md)。

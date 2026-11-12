@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，3/3(+0)。基线已接受PR867/main `6f8d344c`，正常融合原PR862/863，产品/fixture保留。当前`24196a6f`完整460源/63PNG/18refs、compiler0/0diag/100warnings；pose/旧literal四compile/run0、无timeout，ownIL writer/quantise GetBytes0/directArrays0，总186=185功能Check+1IL断言、零失败，literal49 PASS后HOVERWIRE OK。控制区runner仅改candidate循环/baselineExecuted=false/retained三处，原负控未重跑；限定源码/适配与当前数值原文分别独立confirmed，outer/Git/物理清理保执行者来源、该合取unverifiable。兼容263/wire255保，未实机/GC/FPS测量。见[当前执行](evidence-weaknet857858-20261112/current-r1/execution.md)。
+2026-11-12，PR870已合入并关#858/原863，保3/3(+0)、实机未验。当前生成物自清、重复streams/旧849 DLL退役，保Git原文与当前Wire/回退473。基线已接受PR867/main `6f8d344c`，正常融合原PR862/863，产品/fixture保留。当前`24196a6f`完整460源/63PNG/18refs、compiler0/0diag/100warnings；pose/旧literal四compile/run0、无timeout，ownIL writer/quantise GetBytes0/directArrays0，总186=185功能Check+1IL断言、零失败，literal49 PASS后HOVERWIRE OK。控制区runner仅改candidate循环/baselineExecuted=false/retained三处，原负控未重跑；限定源码/适配与当前数值原文分别独立confirmed，outer/Git/物理清理保执行者来源、该合取unverifiable。兼容263/wire255保，未实机/GC/FPS测量。见[当前执行](evidence-weaknet857858-20261112/current-r1/execution.md)。
 
 ## 条件与修改
 
