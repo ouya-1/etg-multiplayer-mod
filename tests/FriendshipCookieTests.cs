@@ -239,6 +239,7 @@ namespace EtgMultiplayer
         private PlayerController heroSacrificePlayer;
         private bool localCloneWaiting, clonePreparationPending, localGunSoulWaiting;
         private Vector2 localDownAnchor;
+        private float localGhostSpeed;
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         private void ClearGhostCorpses() { }
         private void ReleaseMinimapMarkers() { }
@@ -446,7 +447,7 @@ namespace EtgMultiplayer
                 if (client.started.Count == 1) Drain(client.started[0]);
                 Check(GameManager.Instance.PrimaryPlayer.healthHaver.health == 6f && !client.localDowned, "codec full health not ordinary heal");
             }
-            host.ObserveCoopVitals(1, 2, true, new Vector2(10f, 0f));
+            host.ObserveCoopVitals(1, 2, true, new Vector2(10f, 0f), 10f);
             Check(host.GetCoopLife(1).revival == CoopRevivalKind.Ordinary && host.GetCoopLife(1).downed, "new death clears full revival");
             Check(host.CommitCoopRevival(1, 2, 0, 2) && host.GetCoopLife(1).revival == CoopRevivalKind.Ordinary
                 && !host.CommitCoopRevival(1, 2, 0, 2, CoopRevivalKind.FriendshipCookie), "ordinary rescue wins same death");

@@ -96,7 +96,8 @@ namespace EtgMultiplayer
         // 0.261.0 = **未部署**：#608 既有Kickable flags bit4携原生timerVFX活动状态；wire byte仍255。
         // 0.262.0 = **未部署**：#555 恶魔脸水弹共享奖励事务使用Environment kind15；保留CursePot13/Torch14与wire byte255。
         // 0.263.0 = **未部署**：#473 0x34追加本人固定倒地锚点8B，0x74 bit16携活人探索并集；wire byte仍255。
-        public const string PluginVersion = "0.263.0";
+        // 0.264.0 = **未部署**：#481 0x34尾追加冻结幽灵速度，0x60记录56→60B；core56/记录104B与wire byte255保留。
+        public const string PluginVersion = "0.264.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -6085,13 +6086,28 @@ namespace EtgMultiplayer
             {
                 body.usesOverrideMaterial = true;
                 Material material = body.renderer.material;
+                RemotePresentation presentation = PresentationFor(p.assignedSlot);
+                CoopLife life;
+                bool downed = coopLives.TryGetValue(p.assignedSlot, out life) && life.downed;
+                if (presentation.ghostMaterial != null && (!downed || presentation.ghostMaterial != material))
+                    RestoreRemoteGhostFormMaterial(presentation);
+                if (downed && presentation.ghostMaterial == null && material != null
+                    && material.HasProperty("_SpecialFlags"))
+                {
+                    Vector4 flags = material.GetVector("_SpecialFlags");
+                    presentation.ghostMaterial = material;
+                    presentation.ghostShaderFlag = flags.x;
+                    flags.x = 1f;
+                    material.SetVector("_SpecialFlags", flags);
+                }
                 if (material == null || !material.HasProperty("_OverrideColor"))
                 {
                     remoteOverrideColorMissing++;
                 }
                 else
                 {
-                    Color want = p.hasRemoteOverrideColor ? p.remoteOverrideColor : new Color(1f, 1f, 1f, 0f);
+                    Color want = downed ? Color.clear
+                        : p.hasRemoteOverrideColor ? p.remoteOverrideColor : new Color(1f, 1f, 1f, 0f);
                     material.SetColor("_OverrideColor", want);
                     remoteOverrideColorApplied++;
                     p.remoteOverrideColorShown = true;
@@ -6106,7 +6122,8 @@ namespace EtgMultiplayer
                     remoteFlatColorMissing++;
                     return;
                 }
-                Color wantFlat = p.hasRemoteFlatColor ? p.remoteFlatColor : new Color(0f, 0f, 0f, 0f);
+                Color wantFlat = downed ? GhostFormColor
+                    : p.hasRemoteFlatColor ? p.remoteFlatColor : new Color(0f, 0f, 0f, 0f);
                 material.SetColor("_FlatColor", wantFlat);
                 remoteFlatColorApplied++;
                 p.remoteFlatColorShown = true;
@@ -6117,6 +6134,14 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { remoteOverrideColorMissing++; }
+        }
+
+        private static void RestoreRemoteGhostFormMaterial(RemotePresentation presentation)
+        {
+            Vector4 flags = presentation.ghostMaterial.GetVector("_SpecialFlags");
+            flags.x = presentation.ghostShaderFlag;
+            presentation.ghostMaterial.SetVector("_SpecialFlags", flags);
+            presentation.ghostMaterial = null;
         }
 
         // R8.6 "非默认皮肤": swap the ghost's animation library to the character's alternate costume
@@ -7191,7 +7216,7 @@ namespace EtgMultiplayer
                 case MsgLobbyKick:
                     return FoyerLobbyRules.ValidateShape(data, ProtocolRevision);
                 case MsgVitalsReport:
-                    return data.Length == 16 + VitalsRecordSize;
+                    return data.Length == 20 + VitalsRecordSize;
                 case MsgSpiceState:
                     return data.Length == 12 && data[5] <= MaxPeers && data[6] <= 4
                         && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;

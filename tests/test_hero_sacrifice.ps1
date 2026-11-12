@@ -74,8 +74,11 @@ try {
     $wantedVitals = @('MsgVitalsReport', 'VitalsEquipBytes', 'VitalsRecordSize', 'VitalsCoreSize', 'PlayerVitals', 'localVitals', 'playerVitals',
         'TickPlayerVitals', 'BuildVitalsReportPacket', 'WriteVitalsRecord', 'WriteVitalsCore', 'WriteVitalsCoreRecord',
         'ReadVitalsRecord', 'ReadVitalsCore', 'ReadVitalsCoreRecord', 'AcceptVitalsReport', 'AcceptPlayerVitals')
+    $wantedGhost = @('GhostFormColor', 'GhostChargedColorField', 'GhostUnchargedColorField', 'GhostQueuedAnimationField',
+        'ghostFormPlayer', 'ghostSavedChargedColor', 'ghostSavedUnchargedColor', 'ghostSavedFlatColor', 'ghostSavedShaderFlag', 'localGhostSpeed')
     $members = @()
-    foreach ($unit in @(@{text=$lifeText; wanted=$wantedLife}, @{text=[IO.File]::ReadAllText($vitalsPath); wanted=$wantedVitals})) {
+    foreach ($unit in @(@{text=$lifeText; wanted=$wantedLife}, @{text=[IO.File]::ReadAllText($vitalsPath); wanted=$wantedVitals},
+        @{text=[IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerGhostForm.cs')); wanted=$wantedGhost})) {
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($unit.text).GetRoot()
         $plugin = @($tree.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
             $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin' })
@@ -94,7 +97,7 @@ try {
             if (@($result.members | Where-Object { $_ -ceq $name }).Count -ne 1) { throw "MEMBER_SHAPE: $name" }
         }
     }
-    [IO.File]::WriteAllText($membersPath, "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing System.Text;`nusing Dungeonator;`nusing HarmonyLib;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($membersPath, "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing System.Reflection;`nusing System.Text;`nusing Dungeonator;`nusing HarmonyLib;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }", [Text.UTF8Encoding]::new($false))
     foreach ($name in $dependencies) { Copy-Item -LiteralPath (Join-Path $HarmonyDirectory $name) -Destination $output }
     foreach ($phase in @('compile', 'test')) {
         $start = [Diagnostics.ProcessStartInfo]::new()

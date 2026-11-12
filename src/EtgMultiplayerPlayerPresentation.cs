@@ -52,6 +52,8 @@ namespace EtgMultiplayer
             public float flashUntil;
             public long flashes;
             public long applied;
+            public Material ghostMaterial;
+            public float ghostShaderFlag;
         }
 
         private readonly Dictionary<int, RemotePresentation> remotePresentations =
@@ -254,13 +256,7 @@ namespace EtgMultiplayer
                 {
                     Renderer renderer = body.renderer;
                     if (renderer != null && renderer.enabled != visible) renderer.enabled = visible;
-                    // R10.1 (plan 13.2): a downed teammate is presented downed on every end, in the
-                    // same terms the owner's own process uses - the same 0.65 grey the native downing
-                    // path paints, over the hurt flash, because the phase is the state and the flash
-                    // is a moment.  This is this mod's own ghost sprite tint; the shared collection
-                    // material is never touched.
-                    Color tint = downed ? new Color(0.65f, 0.65f, 0.65f, 1f)
-                        : flash ? new Color(1f, 0.55f, 0.55f, 1f) : Color.white;
+                    Color tint = !downed && flash ? new Color(1f, 0.55f, 0.55f, 1f) : Color.white;
                     if (body.color != tint) body.color = tint;
                     if (downed && visible) presentationDownedGreyFrames++;
                     // 只在状态变化时动材质：`.material` 会克隆、`.shader.name` 是字符串比较，
@@ -387,6 +383,9 @@ namespace EtgMultiplayer
         private void ReleasePresentation(int slot)
         {
             if (slot < 0) return;
+            RemotePresentation presentation;
+            if (remotePresentations.TryGetValue(slot, out presentation) && presentation.ghostMaterial != null)
+                RestoreRemoteGhostFormMaterial(presentation);
             remotePresentations.Remove(slot);
             lastFlashDamage.Remove(slot);
             metalSkinOriginalShader.Remove(slot);

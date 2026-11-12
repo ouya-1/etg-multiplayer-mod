@@ -658,8 +658,10 @@ namespace EtgMultiplayer
         // CursePot13, Torch14 and gameplay wire byte255 retain their existing contracts.
         // #473: compatibility 263 appends the owner's downed HitBox anchor to 0x34 reports
         // and adds the floor's living exploration union as 0x74 bit16; wire byte255 stays unchanged.
+        // #481: compatibility 264 appends frozen ghost speed to 0x34 and 0x60 life records;
+        // core56, VitalsRecord104 and gameplay wire byte255 retain their existing contracts.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 263;
+        public const int CompatibilityRevision = 264;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

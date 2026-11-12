@@ -98,15 +98,15 @@ def anchor_contract(files):
 def wire_contract(files):
     vitals = files["Vitals"]
     report = method(vitals, "BuildVitalsReportPacket")
-    assert "new byte[16 + VitalsRecordSize]" in report
+    assert "new byte[20 + VitalsRecordSize]" in report
     assert "localDownAnchor.x" in report and "localDownAnchor.y" in report
     assert "private const int VitalsRecordSize = 56 + VitalsEquipBytes;" in vitals
     assert "private const int VitalsCoreSize = 56;" in vitals
     received = method(vitals, "AcceptVitalsReport")
     assert "!IsFinite(anchor.x) || !IsFinite(anchor.y)" in received
-    assert "AcceptPlayerVitals(slot, ReadVitalsRecord(packet, 8), anchor)" in received
+    assert "AcceptPlayerVitals(slot, ReadVitalsRecord(packet, 8), anchor, ghostSpeed)" in received
     assert "AcceptVitalsReport(connection.assignedSlot, packet)" in files["World"]
-    assert "case MsgVitalsReport:\n                    return data.Length == 16 + VitalsRecordSize;" in files["Mod"]
+    assert "case MsgVitalsReport:\n                    return data.Length == 20 + VitalsRecordSize;" in files["Mod"]
     assert "BitConverter.GetBytes(hostFloorCounter), 0, packet, 12, 4" in method(files["Lifecycle"], "BuildCoopLifePacket")
     parser = method(files["Lifecycle"], "HandleCoopLife")
     assert "int chestFloor = BitConverter.ToInt32(packet, 12);" in parser
@@ -114,8 +114,8 @@ def wire_contract(files):
     assert "SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor)" in parser
     assert "packet[offset + 51] > 5" in parser and "ApplyHeroSacrificePause();" in parser
     assert "public const byte Revision = 255;" in files["Protocol"]
-    assert "public const int CompatibilityRevision = 263;" in files["Protocol"]
-    assert 'public const string PluginVersion = "0.263.0";' in files["Mod"]
+    assert "public const int CompatibilityRevision = 264;" in files["Protocol"]
+    assert 'public const string PluginVersion = "0.264.0";' in files["Mod"]
 
 
 def teardown_contract(files):
@@ -134,7 +134,7 @@ MUTATIONS = (
     (movement_contract, "GhostExploration", "validLocation = false;", "validLocation = true;"),
     (room_calls_contract, "GhostExploration", "if (!IsNetworkGhost(player))", "if (false)"),
     (anchor_contract, "Lifecycle", "TryCoopAnchor(target, out there)", "TryCoopPosition(target, out there)"),
-    (wire_contract, "Mod", "return data.Length == 16 + VitalsRecordSize;", "return data.Length == 8 + VitalsRecordSize;"),
+    (wire_contract, "Mod", "return data.Length == 20 + VitalsRecordSize;", "return data.Length == 8 + VitalsRecordSize;"),
     (teardown_contract, "Mod", "            TickGhostCorpses();", ""),
 )
 
