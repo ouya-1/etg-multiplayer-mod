@@ -662,8 +662,10 @@ namespace EtgMultiplayer
         // core56, VitalsRecord104 and gameplay wire byte255 retain their existing contracts.
         // #487: compatibility 265 adds ghost-shot intent/state/end as 0xE2/0xE3/0xE4;
         // existing packet layouts, frozen ghost speed and gameplay wire byte255 stay unchanged.
+        // #464: compatibility 266 extends existing Shrine state 0x97 from 22 to 31 bytes
+        // with shared recipe and completion revisions; S4/S5 and gameplay wire byte255 stay unchanged.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 265;
+        public const int CompatibilityRevision = 266;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

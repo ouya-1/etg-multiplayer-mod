@@ -10,7 +10,10 @@ refs #470、#464。日期：2026-11-05。范围只含C（NPC/商店）；A元进
 
 ## 当前裁定
 
-- 魔眼神龛#464：全队共享供品、各账号记实际在场期间的新供品，主机旧六位仅作为共享会话配方起点，不合并/覆盖客机旧档；六枪只给最后交互者；完成时在场各账号这六位归零。完整旧档/加入/终态映射见票面。仅S1裁定完成1/4，未实现；**未验证，需实机并先备份存档**。
+- 魔眼神龛#464：全队共享供品、各账号记实际在场期间的新供品，主机旧六位仅作为共享会话配方起点，不合并/覆盖客机旧档；六枪只给最后交互者；完成时在场各账号这六位归零。完整旧档/加入/终态映射见票面。当前进度：已勾 2/4（本轮 +0），仅原S1/S2；N1/N2实机与正常个人存档落盘仍缺证。
+  - 2026-11-13融合候选：accepted main `3628b5ed`（S5已PR881合入）正常merge原正式PR479 head `669bfb02`，真实merge-base `ee907c3e`；受检W提交`c78f2db0`已应用至C并正常合祖先，仅短摘要冲突人工融合，src/tests/tools对受检Git候选空diff。保原祖先，不回贴旧整文件。0x97从22扩31字节，wire255保持、兼容号266/插件0.266.0；保S4/S5、当前四参verdict/反馈attempt、Spent去重、Glass三音及原粒子不重启、缺body延期与真实GhostBody/cache。共享Recipe只改世界；原生六枪/未满毁枪、音效/yield及ShrineMeta保存schema不改。
+  - 完整当前事务fixture增量合入原六位/六枪/协程/m_flags替身与12个Beholster case，State helper适配11形参/可选配方；保已有Check与renderer/各族反馈/cache。当前受控runner保Mandatory BepInExCore、四库/noconfig、实际Roslyn body-cache投影与自清；NativeContract保四参expected-wire、五个Beholster块及StateSize31。当前暂存组合实际full464/63PNG/18refs/compiler0/0diagnostics100warnings、事务190/0、Cecil31/0与角标42/0＋wiring5/0.266.0均过；原178case名字同序保、新12来自main Git机械对比。Recipe/事务和native接线源码结构、四入口原文分立限定独立核完；原文未单印StateSize31、旧178名字比较未由verifier执行，边界保，不称全面独立或实机通过。应用后clean组合`6c69c78e`另跑full464/0diagnostics100warnings及角标42/0＋wiring5/0.266.0，各outer0；原文另限定核，见[当前结果](evidence-beholster464-20261113/current-r1/result.json)。旧hash Python review未执行、未扩修。
+  - 原PR历史按本次实际合入文档保留：r1事务159项/7FAIL；r2/r3/r4分别159/0、162/0、165/0。169最终独立PlanOnly/full compile exit0（389源/63PNG/18引用、73既有警告）、事务165/0、只读Cecil31/0；这些只属原169候选，不能代当前266。原清理策略拒绝及tracked local的prune哈希入口BLOCKED保留，不续删、不force-remove。按11-11规则，当前候选检查接受并正常PR合入后关#464及原479，注明源码已合入/实机未验，不补勾、不关#10/#14总表。本轮未实机、写档、部署或发行，未用WINDOW。
 - 老者#470：网络会话沿原生合作拒赠，单人仍赠原生楼层装备，不改变其他NPC或全局游戏类型。仅S1裁定完成1/3；本分支是代码候选，不是原生通过。
 - 醉汉M10：实际FSM会写个人CREST已读旗标，纠正前轮“不记录”的缺证判断，不向其他账号复制剧情已读；保留#10本端对话，不重复开修复票。
 - 普通购买/偷窃/神龛预约仍#10，Bello开枪#442、提示#375；补绑Synergrace/Winchester/Gunsling/Patches&Mendy/Vampire/Albern/LostAdventurer，不把通用NPC入口代证全服务。Winchester/Gunsling完整参与/成绩边界、Dice解锁冲突和HealthArmorSwap实际放置仍缺证。

@@ -57,6 +57,8 @@ namespace EtgMultiplayer
             public ShrineLease lease;
             public byte flags;
             public ShrineVerdict verdict;
+            public bool donationEvent;
+            public uint donationRevision;
             public Component shrine;
             public bool targetBound, stateAttempted, stateDone, stateFailed;
             public bool stateFeedbackAttempted;
@@ -107,6 +109,7 @@ namespace EtgMultiplayer
             public ShrineAuthorityTransaction transaction;
             public bool allowEntry, finished, failed, costRejected;
             public int usesAtEntry;
+            public byte donationMask;
         }
 
         private sealed class ShrineConversationStep
@@ -257,6 +260,8 @@ namespace EtgMultiplayer
             spentShrineRepeatAt.Clear();
             if (newRun || clearLedger)
             {
+                beholsterCompletionMasks.Clear();
+                beholsterRecipeSendAt = 0f;
                 replayedShrineOutcomes.Clear();
                 acceptedShrineStates.Clear();
                 repeatedShrineStates.Clear();
@@ -456,6 +461,7 @@ namespace EtgMultiplayer
             }
             if (!ShrineAuthorityOn()) return true;
             TrackShrineFloor();
+            InitializeBeholsterRecipe();
             ShrineKind kind = blank ? ShrineKind.Blank : ShrineRules.Classify(ShrineMarkersOf(shrine));
             if (!ShrineRules.RuleOf(kind).hostAuthority) return true;
             if (IsClient)
@@ -480,6 +486,7 @@ namespace EtgMultiplayer
             }
             ShrineUseRequest request = MakeShrineReservation(shrine, kind, id, txn, 0, lease.localBinding, blank,
                 kind == ShrineKind.Beholster ? BeholsterDonationSlot(shrine, player) : 0);
+            request.gateFailed = kind == ShrineKind.Beholster && request.donationSlot == 0;
             request.inRange = true;
             ShrineDecision decision = shrineLedger.Decide(request);
             if (decision.verdict != ShrineVerdict.Reserved || decision.duplicate)
@@ -491,7 +498,7 @@ namespace EtgMultiplayer
                 lease = lease, shrine = shrine, player = player, nativeAttempted = true };
             shrineTransactions.Add(ShrineUseLedger.KeyOf(request), transaction);
             ShrineNativeInvocation invocation = BeginShrineNative(shrine, player, lease, transaction, false,
-                blank || request.worldObjectBenefit);
+                blank || request.worldObjectBenefit, decision.donationMask);
             state = invocation;
             return true;
         }
@@ -509,11 +516,13 @@ namespace EtgMultiplayer
         }
 
         private ShrineNativeInvocation BeginShrineNative(Component shrine, PlayerController player, ShrineLease lease,
-            ShrineAuthorityTransaction transaction, bool allowEntry, bool capture)
+            ShrineAuthorityTransaction transaction, bool allowEntry, bool capture, byte donationMask = 0)
         {
             ShrineNativeInvocation invocation = new ShrineNativeInvocation { plugin = this, shrine = shrine,
                 player = player, lease = lease, transaction = transaction, allowEntry = allowEntry,
                 usesAtEntry = ShrineUseCountOf(shrine) };
+            if (shrine is BeholsterShrineController)
+                invocation.donationMask = (byte)(donationMask | (1 << (BeholsterDonationSlot(shrine, player) - 1)));
             shrineNativeInvocation = invocation;
             replayingShrine = allowEntry;
             capturedShrineOutcome = ShrineOutcome.None;
@@ -570,14 +579,15 @@ namespace EtgMultiplayer
         }
 
         private bool InvokeReservedShrineNative(Component shrine, PlayerController player, ShrineLease lease,
-            bool blank, bool capture, out ShrineOutcome outcome, out IntVector2 cell, out bool costRejected)
+            bool blank, bool capture, out ShrineOutcome outcome, out IntVector2 cell, out bool costRejected,
+            byte donationMask = 0)
         {
             outcome = ShrineOutcome.None; cell = IntVector2.Zero; costRejected = false;
             if (shrineNativeInvocation != null || shrine == null || player == null || !ShrineLeaseCurrent(lease)) return false;
             MethodInfo effect = AccessTools.Method(shrine.GetType(), blank ? "OnBlank" : "DoShrineEffect",
                 blank ? Type.EmptyTypes : new Type[] { typeof(PlayerController) });
             if (effect == null) return false;
-            ShrineNativeInvocation invocation = BeginShrineNative(shrine, player, lease, null, true, capture);
+            ShrineNativeInvocation invocation = BeginShrineNative(shrine, player, lease, null, true, capture, donationMask);
             try
             {
                 effect.Invoke(shrine, blank ? null : new object[] { player });
@@ -649,6 +659,7 @@ namespace EtgMultiplayer
                 if (!ShrineDeliveryCurrent(delivery)) return;
                 if (repeat)
                 {
+                    if (key.shrineId == 0) delivery.state = state;
                     delivery.targets = CaptureShrineAudience();
                     delivery.cursor = 0;
                 }
@@ -730,7 +741,10 @@ namespace EtgMultiplayer
             if (!ShrineLeaseCurrent(lease)) return;
             ShrineUseRequest request = transaction.request;
             byte[] state = ShrineRules.BuildState(ProtocolRevision, 0, request.shrineId, decision.verdict,
-                request.txn, (byte)request.requesterSlot, decision.stateFlags, request.requesterBinding);
+                request.txn, (byte)request.requesterSlot, decision.stateFlags, request.requesterBinding,
+                decision.donationMask, decision.donationRevision, decision.donationCompletedRevision);
+            if (request.donationSlot != 0 && decision.verdict == ShrineVerdict.Granted)
+                beholsterVisualsDirty = true;
             shrineRequestsAnswered++;
             if (decision.verdict != ShrineVerdict.Granted)
             {
@@ -752,6 +766,8 @@ namespace EtgMultiplayer
             {
                 if (acceptedShrineStates.Count >= ShrineUseLedger.MaxVerdicts) return;
                 accepted = NewShrineAcceptedState(key, decision.stateFlags, lease, decision.verdict);
+                accepted.donationEvent = true;
+                accepted.donationRevision = decision.donationRevision;
                 acceptedShrineStates.Add(key, accepted);
             }
             if (accepted.flags != decision.stateFlags) return;
@@ -759,7 +775,12 @@ namespace EtgMultiplayer
             {
                 EnqueueShrineReplay(key, decision.stateFlags, false, IntVector2.Zero, ShrineOutcome.None, lease);
             }
-            else accepted.stateAttempted = accepted.stateDone = true;
+            else
+            {
+                accepted.stateAttempted = accepted.stateDone = true;
+                if (request.donationSlot != 0 && (decision.stateFlags & ShrineRules.StateFlagSpent) != 0)
+                    appliedSpentShrineStates[request.shrineId] = accepted;
+            }
             if (transaction.outcome != ShrineOutcome.None)
                 EnqueueShrineReplay(key, decision.stateFlags, true, transaction.cell, transaction.outcome, lease);
             byte[] outcome = transaction.outcome == ShrineOutcome.None ? null
@@ -877,12 +898,21 @@ namespace EtgMultiplayer
                     accepted.stateDone = previous.stateDone;
                     accepted.stateFailed = !accepted.stateDone;
                 }
-                else appliedSpentShrineStates.Add(entry.shrineId, accepted);
+                else if (!(accepted.shrine is BeholsterShrineController) || accepted.donationEvent)
+                    appliedSpentShrineStates.Add(entry.shrineId, accepted);
             }
             if (!accepted.stateAttempted)
             {
                 accepted.stateAttempted = true;
-                accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine, entry.lease);
+                bool mirrorDonation = accepted.donationEvent && (entry.key.slot != entry.lease.localSlot
+                    || entry.key.binding != entry.lease.localBinding);
+                if ((entry.stateFlags & ShrineRules.StateFlagSpent) == 0
+                    && (appliedSpentShrineStates.ContainsKey(entry.shrineId)
+                        || repeatedShrineStates.ContainsKey(entry.shrineId)
+                        || (shrineLedger.beholsterCompletedRevision != 0
+                            && accepted.donationRevision <= shrineLedger.beholsterCompletedRevision))) mirrorDonation = false;
+                accepted.stateDone = ApplyShrineConsumedLocally(entry.shrineId, entry.stateFlags, accepted.shrine,
+                    entry.lease, mirrorDonation);
                 accepted.stateFailed = !accepted.stateDone;
             }
             if (!accepted.stateDone)
