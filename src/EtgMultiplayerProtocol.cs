@@ -654,8 +654,10 @@ namespace EtgMultiplayer
         // gameplay headers retain wire byte255 and existing channels keep their contracts.
         // #608: compatibility 261 adds Fusing bit4 to the existing Kickable flags;
         // host captures actual timerVFX activity; gameplay headers retain wire byte255.
+        // #555: compatibility 262 adds DemonFace water reward transactions as Environment kind15;
+        // CursePot13, Torch14 and gameplay wire byte255 retain their existing contracts.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 261;
+        public const int CompatibilityRevision = 262;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

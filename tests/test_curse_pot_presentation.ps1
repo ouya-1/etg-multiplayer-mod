@@ -82,6 +82,7 @@ try {
     $sources = @{}
     foreach ($file in @('EtgMultiplayerCursePots.cs', 'EtgMultiplayerEnvironment.cs',
             'EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs',
+            'EtgMultiplayerTorchWire.cs', 'EtgMultiplayerDemonFaceWaterWire.cs', 'EtgMultiplayerChestCarrySource.cs',
             'EtgMultiplayerTransactionLedger.cs', 'EtgMultiplayerIdentity.cs',
             'EtgMultiplayerLifecycle.cs', 'EtgMultiplayerWorld.cs', 'EtgMultiplayerSession.cs')) {
         $relative = 'src/' + $file
@@ -173,6 +174,7 @@ try {
             'MinorBreakPrefix', 'MinorBreakPostfix', 'DiscardHostEnvironmentQueue')) {
         $pieces.Add((Get-SourceMember $environment $name))
     }
+    $pieces.Add((Get-SourceMember $sources['EtgMultiplayerChestCarrySource.cs'] 'EnvironmentChestCarried' -Declaration))
     $pieces.Add((Get-SourceMember $mod 'IsClient'))
     foreach ($name in @('PluginVersion', 'Magic', 'MaxPeers')) {
         $pieces.Add((Get-SourceMember $mod $name -Declaration))
@@ -233,6 +235,7 @@ try {
     $compileInputs = [Collections.Generic.List[string]]::new()
     $compileInputs.Add($integration)
     foreach ($file in @('EtgMultiplayerCursePots.cs', 'EtgMultiplayerProtocol.cs',
+            'EtgMultiplayerTorchWire.cs', 'EtgMultiplayerDemonFaceWaterWire.cs',
             'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransactionLedger.cs')) {
         if ($sources.ContainsKey($file)) { $compileInputs.Add((Write-OwnedInput $file $sources[$file])) }
     }
@@ -259,11 +262,13 @@ try {
         if ((Get-Acl -LiteralPath $output).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $ownerSid) {
             throw 'Cleanup output owner differs from this runner user'
         }
-        $live = @(Get-Process -Name 'CursePotPresentationTests' -ErrorAction SilentlyContinue | Where-Object {
-            $_.Id -ne $PID -and $_.Path -and
-                $_.Path.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)
+        $live = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ProcessId -ne $PID -and
+                (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+                 ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         })
         if ($live.Count -ne 0) { throw 'Cleanup blocked by a live consumer of the owned output' }
+        $validatedInputs = [Collections.Generic.List[string]]::new()
         foreach ($path in @($ownedInputs.ToArray()) + @($executable)) {
             $resolved = [IO.Path]::GetFullPath($path)
             if (-not [IO.Path]::GetDirectoryName($resolved).Equals($output, [StringComparison]::OrdinalIgnoreCase)) {
@@ -275,8 +280,11 @@ try {
                 (Get-Acl -LiteralPath $resolved).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $ownerSid) {
                 throw "Cleanup refuses a non-owned or reparse input: $resolved"
             }
+            $validatedInputs.Add($resolved)
+        }
+        foreach ($resolved in $validatedInputs) {
             Remove-Item -LiteralPath $resolved -Force
-            $removedInputs.Add($item.Name)
+            $removedInputs.Add([IO.Path]::GetFileName($resolved))
         }
     } catch {
         $cleanupError = $_.Exception.Message
