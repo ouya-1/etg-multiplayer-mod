@@ -45,6 +45,7 @@ public sealed class CoopPassiveItem : PassiveItem
 public sealed class PlayerController
 {
     public HealthHaver healthHaver { get; set; }
+    public bool IsGhost { get; set; }
     public PlayerStats stats = new PlayerStats();
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public bool trueHero;
@@ -81,6 +82,7 @@ public sealed class GameManager
 {
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
     public static GameManager Instance { get; set; }
+    public static bool HasInstance { get { return Instance != null; } }
     public GameType CurrentGameType { get; set; }
     public PlayerController PrimaryPlayer { get; set; }
 }

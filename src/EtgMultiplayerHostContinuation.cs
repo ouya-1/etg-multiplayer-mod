@@ -354,7 +354,8 @@ namespace EtgMultiplayer
                     CoopLife life = checkpoint.lives[pair.Key];
                     coopLives[pair.Key] = new CoopLife {
                         identity = pair.Value.identity, deaths = life.deaths, revivedDeaths = life.revivedDeaths,
-                        reviveFloor = life.reviveFloor, downed = life.downed
+                        reviveFloor = life.reviveFloor, downed = life.downed,
+                        phase = life.downed ? LifePhaseDowned : LifePhaseAlive
                     };
                     byte[] vitals = new byte[VitalsRecordSize];
                     WriteVitalsRecord(vitals, 0, pair.Key, pair.Value.vitals);

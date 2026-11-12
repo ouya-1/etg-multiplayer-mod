@@ -613,6 +613,8 @@ namespace EtgMultiplayer
         internal byte FxLifePhase(int slot) { return GetCoopLife(slot).phase; }
         internal int FxLocalLifePhase { get { return localLifePhase; } }
         internal int FxHostFloor { get { return hostFloorCounter; } }
+        internal void FxSetHostFloor(int floor) { hostFloorCounter = floor; }
+        internal uint FxReceivedLifeRevision { get { return receivedCoopLifeRevision; } }
         internal byte[] FxBuildLifePacket() { return BuildCoopLifePacket(); }
         internal void FxHandleLife(byte[] packet) { HandleCoopLife(packet); }
         internal void FxApplyLocal() { ApplyLocalCoopRevival(); }
@@ -1234,12 +1236,35 @@ namespace EtgMultiplayer
 
             EtgMultiplayerPlugin wrongFloor = FxClient(2, false);
             wrongFloor.FxSetFloor(3);
+            uint receivedBefore = wrongFloor.FxReceivedLifeRevision;
+            bool chestModeBefore = wrongFloor.FxCoopChestMode;
             Chest.ResetForTest();
             wrongFloor.FxHandleLife(modePacket);
-            Check(wrongFloor.FxHasLifeState(1) && wrongFloor.FxLifeDowned(1),
-                "actual wrong-floor 0x60 still applies run life");
-            Check(!wrongFloor.FxCoopChestMode && Chest.ToggleCount(true) == 0,
-                "actual wrong-floor 0x60 does not apply chest mode");
+            Check(!wrongFloor.FxHasLifeState(1) && !wrongFloor.FxHasRevision
+                && wrongFloor.FxReceivedLifeRevision == receivedBefore,
+                "actual old-floor 0x60 rejects run life without advancing received revision");
+            Check(wrongFloor.FxCoopChestMode == chestModeBefore && !wrongFloor.FxCoopChestMode
+                && Chest.ToggleCount(true) == 0,
+                "actual old-floor 0x60 leaves chest mode unchanged");
+
+            EtgMultiplayerPlugin futureHost = FxHost();
+            futureHost.FxSetHostFloor(3);
+            for (int slot = 1; slot <= 3; slot++) futureHost.FxSetPeerFloor(slot, 3);
+            FxDown(futureHost, 1, 1); FxDown(futureHost, 2, 1); FxDown(futureHost, 3, 1);
+            futureHost.FxSetMode(true);
+            byte[] futurePacket = futureHost.FxBuildLifePacket();
+            Check(BitConverter.ToInt32(futurePacket, 12) == futureHost.FxHostFloor
+                && futureHost.FxHostFloor == 3 && futurePacket[5] == 1,
+                "actual host-generated future-floor 0x60 carries floor three and chest mode");
+            EtgMultiplayerPlugin futureFloor = FxClient(2, false);
+            Chest.ResetForTest();
+            futureFloor.FxHandleLife(futurePacket);
+            Check(futureFloor.FxHasLifeState(1) && futureFloor.FxLifeDowned(1)
+                && futureFloor.FxHasRevision
+                && futureFloor.FxReceivedLifeRevision == BitConverter.ToUInt32(futurePacket, 8),
+                "actual future-floor 0x60 applies run life and received revision");
+            Check(!futureFloor.FxCoopChestMode && Chest.ToggleCount(true) == 0,
+                "actual future-floor 0x60 does not apply chest mode before reaching that floor");
 
             EtgMultiplayerPlugin sameFloor = FxClient(2, false);
             sameFloor.FxSetFloor(2);

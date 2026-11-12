@@ -31,6 +31,8 @@
 - 近期合入、原勾选/失败/缺证见[积压](issue411-pr-backlog-20261111.md)。#466/#469不代幽灵整体；弱网#826/#828/#829/#830/#837/#841/#840已合关，#841后验partial保。#473已PR867合关，5/5(+0)仅静态/构建，旧失败保；#481已PR878合关，5/5(+0)仅静态/构建；Hero旧4FAIL、实机未验/清理BLOCKED保。[S1](issue481-ghost-form-20261105.md)。
 - **#487 S4当前融合待交付**：组合`771665c7`保原PR499祖先，E2/E3/E4、compat265/0.265.0、wire255；full464/0diag100warning、源码/opcodeSelfTest/Cookie80与badge42均0，分立限定核保。6/6(+0)仅静态/构建，旧D6 FAIL与实机缺证不改，不关父。[S4](issue487-ghost-shots-20261106.md)。
 
+- #501待检，5/5(+0)原。[专题](issue501-ghost-lifecycle-20261106.md)。
+
 ## 待验收
 
 - [#766红心](heart-coin-conversion-20261111.md)/[#769霸权币](meta-coin-auto-collect-20261111.md)已经PR776合入关闭，保3/3(+0)；当前组合离线检查与限定核验完成，原BLOCKED保留，真实币同步未验。

@@ -91,7 +91,7 @@ namespace EtgMultiplayer
                 shot.sprite.UpdateZDepth();
             }
             PlayerController player = manager.PrimaryPlayer;
-            if (player != null && localDowned && player.IsGhost && player.AcceptingNonMotionInput
+            if (player != null && localDowned && player.IsGhost && player.AcceptingNonMotionInput && LocalVitalsReady()
                 && !manager.IsPaused && !CheckpointLocalBlocked && Time.timeScale > 0f
                 && !BackgroundInputGuardActive() && ghostShotTime >= nextLocalGhostShotAt)
             {
