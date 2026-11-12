@@ -26,7 +26,7 @@
 
 **PR积压**：[积压](issue411-pr-backlog-20261111.md)。#457 PARTIAL、#488等父、#609未实现。
 
-**并行审查**：[范围](project-audit-20261111.md)、[弱网](weak-network-audit-20261112.md)。#751 PARTIAL；#848/#849/#857/#858/#859已合关；#851/#852已PR873合关，均PARTIAL2/3；#868已PR876合关、PARTIAL2/3；agent≤10。
+**并行审查**：[范围](project-audit-20261111.md)、[弱网](weak-network-audit-20261112.md)。#751 PARTIAL；#848/#849/#857/#858/#859已合关；#851/#852已PR873合关，均PARTIAL2/3；#868已PR876合关、PARTIAL2/3；#853当前候选PARTIAL1/3，普通live/安装/尾补正负已跑及限定核，旧S3两FAIL/手工highercase/全域缺证保，尚未PR。见[Goop](weaknet-goop-baseline-admission-20261113.md)；agent≤10。
 
 - 近期合入、原勾选/失败/缺证见[积压](issue411-pr-backlog-20261111.md)。#466/#469不代幽灵整体；弱网#826/#828/#829/#830/#837/#841/#840已合关，#841后验partial保。#473已PR867合关，5/5(+0)仅静态/构建，旧失败保；#481当前full/源码/限定CLR、角标及原文核完成，待合入，5/5(+0)仍静态/构建；Hero旧4FAIL、未实机与清理BLOCKED保。[S1](issue481-ghost-form-20261105.md)。
 
