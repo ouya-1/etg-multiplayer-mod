@@ -1,88 +1,168 @@
+#requires -Version 7.0
 param(
-    [string]$Source = '',
+    [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Out,
+    [Parameter(Mandatory)][string]$BepInExCore,
     [switch]$ExpectFailure,
-    [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate')]
+    [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate',
+        'NoMirror', 'NoCrystal', 'NoAccept', 'WrongOrder', 'WrongEmitter', 'WrongPrayerPrefab', 'WrongOffset', 'WrongAnchor',
+        'NoParent', 'NoHeight', 'NoAttach', 'NoQuantize', 'NoFeedbackGate', 'AlwaysConsume', 'GhostNoRetry', 'PrematureAttempt')]
     [string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) {
-    throw 'PowerShell 7 required.'
-}
-$project = Split-Path -Parent $PSScriptRoot
-if (-not $Source) { $Source = Join-Path $project 'src' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
+$BepInExCore = (Resolve-Path -LiteralPath $BepInExCore).Path
 $Out = [IO.Path]::GetFullPath($Out)
+$tempRoot = [IO.DirectoryInfo]::new([IO.Path]::GetTempPath())
+$leaf = [IO.DirectoryInfo]::new($Out)
+if ($null -eq $leaf.Parent -or $leaf.Parent.FullName.TrimEnd('\') -ine $tempRoot.FullName.TrimEnd('\')) { throw 'Out must be a fresh direct TEMP child.' }
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
-$null = New-Item -ItemType Directory -Path $Out
-$names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs')
-$extra = Join-Path $Source 'EtgMultiplayerShrineTransactions.cs'
-if (Test-Path -LiteralPath $extra) { $names += 'EtgMultiplayerShrineTransactions.cs' }
+$ancestor = $leaf
+while ($null -ne $ancestor) {
+    if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse output ancestor.' }
+    $ancestor = $ancestor.Parent
+}
+$names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs', 'EtgMultiplayerShrineTransactions.cs')
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
-$inputs += @($PSCommandPath, (Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'))
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+$inputs += Join-Path $Source 'EtgMultiplayerPlayerPresentation.cs'
+$inputs += Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
-$inputs += @(foreach ($name in $libraries) { Join-Path $core $name })
-foreach ($path in $inputs) {
-    $snapshot = Join-Path $Out (Split-Path -Leaf $path)
-    Copy-Item -LiteralPath $path -Destination $snapshot
-}
+$inputs += @(foreach ($name in $libraries) { Join-Path $BepInExCore $name })
+foreach ($path in $inputs) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing input: $path" } }
+$null = New-Item -ItemType Directory -Path $Out
+$ownedSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$registered = @()
 $expectedCase = ''
-if ($Mutation -ne 'None') {
-    $path = Join-Path $Out 'EtgMultiplayerShrineTransactions.cs'
-    $text = [IO.File]::ReadAllText($path)
-    $from, $to, $expectedCase = switch ($Mutation) {
-        NoGlassHide { 'advanced.ShatterSpriteDisable.renderer.enabled = false;'; ';'; 'glass-spent-state-hides-without-event' }
-        NoGlassPlay { 'advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();'; ';'; 'glass-granted-first-event-and-duplicate' }
-        WrongGlassVerdict { 'accepted.verdict == ShrineVerdict.Granted'; 'accepted.verdict == ShrineVerdict.Spent'; 'glass-spent-state-hides-without-event' }
-        NoGlassActiveGate { '&& !advanced.ShatterSystem.activeSelf'; ''; 'glass-native-played-system-is-not-restarted' }
-        EarlySpentReturn { 'accepted.stateDone = previous.stateDone;'; 'accepted.stateDone = previous.stateDone; return accepted.stateDone;'; 'glass-repeat-before-granted-keeps-first-event' }
-    }
-    if ([regex]::Matches($text, [regex]::Escape($from)).Count -ne 1) { throw 'Mutation site not unique.' }
-    [IO.File]::WriteAllText($path, $text.Replace($from, $to))
-    $ExpectFailure = $true
-}
 $result = [ordered]@{
-    mutation=$Mutation;expectedCase=$expectedCase
-    status='INCOMPLETE';source=$Source;out=$Out;expectedFailure=[bool]$ExpectFailure
-    nativeUnityExecution=$false;harmonyExecution=$true;projection='none; complete product source files'
-    boundary='fixture Unity objects, native costs/effects/conversations, clock, identity registry and transport'
-    codecRevision=241
-    invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path;windir=$env:WINDIR}
+    mutation=$Mutation; expectedCase=''; status='INCOMPLETE'; source=$Source; out=$Out; bepInExCore=$BepInExCore
+    expectedFailure=[bool]$ExpectFailure; compilerInvoked=$false; compileExit=$null; clrProductExecuted=$false; testExit=$null
+    nativeUnityExecution=$false; harmonyExecution=$false; projection='complete four shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery is a fixture boundary'
+    boundary='fixture Unity objects/component discovery, native costs/effects/conversations, clock, identity registry and transport; actual body cache executes but does not establish a native late-component lifecycle; no Unity/Wwise/native or dual-end acceptance'
+    codecRevision=255; compatibilityRevision=261; pluginVersion='0.261.0'
+    invocation=[ordered]@{command=$MyInvocation.Line; cwd=$PWD.Path; windir=$env:WINDIR}
+    inputs=$inputs; cleanup='not started'; retained=@('compile.log', 'test.log', 'result.json')
 }
+[IO.File]::WriteAllText((Join-Path $Out 'compile.log'), '')
+[IO.File]::WriteAllText((Join-Path $Out 'test.log'), '')
 try {
+    foreach ($path in $inputs) {
+        $snapshot = Join-Path $Out (Split-Path -Leaf $path)
+        Copy-Item -LiteralPath $path -Destination $snapshot
+        $registered += $snapshot
+    }
+    if ($Mutation -ne 'None') {
+        $path = Join-Path $Out 'EtgMultiplayerShrineTransactions.cs'
+        $text = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+        $from, $to, $expectedCase = switch ($Mutation) {
+            NoGlassHide { 'advanced.ShatterSpriteDisable.renderer.enabled = false;'; ';'; 'glass-spent-state-hides-without-event' }
+            NoGlassPlay { 'advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();'; ';'; 'glass-granted-first-event-and-duplicate' }
+            WrongGlassVerdict { 'accepted.verdict == ShrineVerdict.Granted && !advanced.ShatterSystem.activeSelf'; 'accepted.verdict == ShrineVerdict.Spent && !advanced.ShatterSystem.activeSelf'; 'glass-spent-state-hides-without-event' }
+            NoGlassActiveGate { '&& !advanced.ShatterSystem.activeSelf'; ''; 'glass-native-played-system-is-not-restarted' }
+            EarlySpentReturn { 'accepted.stateDone = previous.stateDone;'; 'accepted.stateDone = previous.stateDone; return accepted.stateDone;'; 'glass-repeat-before-granted-keeps-first-event' }
+            NoMirror { 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.gameObject);'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            NoCrystal { 'AkSoundEngine.PostEvent("Play_OBJ_crystal_shatter_01", advanced.gameObject);'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            NoAccept { 'AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            WrongOrder { "AkSoundEngine.PostEvent(`"Play_OBJ_mirror_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);"; "AkSoundEngine.PostEvent(`"Play_OBJ_crystal_shatter_01`", advanced.gameObject);`n                    AkSoundEngine.PostEvent(`"Play_OBJ_mirror_shatter_01`", advanced.gameObject);"; 'glass-prayer-original-geometry-and-audio' }
+            WrongEmitter { 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.gameObject);'; 'AkSoundEngine.PostEvent("Play_OBJ_mirror_shatter_01", advanced.ShatterSystem);'; 'glass-prayer-original-geometry-and-audio' }
+            WrongPrayerPrefab { 'SpawnManager.SpawnVFX(advanced.onPlayerVFX)'; 'SpawnManager.SpawnVFX(advanced.ShatterSystem)'; 'glass-prayer-original-geometry-and-audio' }
+            WrongOffset { 'body.WorldCenter.ToVector3ZUp() + advanced.playerVFXOffset'; 'body.WorldCenter.ToVector3ZUp() + Vector3.zero'; 'glass-prayer-original-geometry-and-audio' }
+            WrongAnchor { 'tk2dBaseSprite.Anchor.MiddleCenter'; 'tk2dBaseSprite.Anchor.LowerCenter'; 'glass-prayer-original-geometry-and-audio' }
+            NoParent { 'effect.transform.parent = ghost.transform;'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            NoHeight { 'sprite.HeightOffGround = 0.2f;'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            NoAttach { 'body.AttachRenderer(sprite);'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            NoQuantize { 'sprite.transform.localPosition = sprite.transform.localPosition.QuantizeFloor(0.0625f);'; ';'; 'glass-prayer-original-geometry-and-audio' }
+            NoFeedbackGate { 'if (!accepted.stateFeedbackAttempted)'; 'if (true)'; 'glass-late-body-defers-only-prayer' }
+            AlwaysConsume { 'if (!accepted.stateAttempted)'; 'if (true)'; 'glass-late-body-defers-only-prayer' }
+            GhostNoRetry { 'if (body == null) return false;'; 'if (body == null) return true;'; 'glass-late-body-defers-only-prayer' }
+            PrematureAttempt { 'GameObject ghost;'; 'GameObject ghost; entry.attempted = true;'; 'glass-late-body-defers-only-prayer' }
+        }
+        if ([regex]::Matches($text, [regex]::Escape($from)).Count -ne 1) { throw 'Mutation site not unique.' }
+        $text = $text.Replace($from, $to)
+        [IO.File]::WriteAllText($path, $text)
+        $ExpectFailure = $true
+        $result.expectedFailure = $true
+        $result.expectedCase = $expectedCase
+    }
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll'))
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll'))
+    $presentation = [IO.File]::ReadAllText((Join-Path $Out 'EtgMultiplayerPlayerPresentation.cs'))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($presentation)
+    $nodes = @($tree.GetRoot().DescendantNodes())
+    $members = @()
+    foreach ($name in @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'BodySpriteFor')) {
+        $matches = @($nodes | Where-Object {
+            ($_.GetType().Name -in @('ClassDeclarationSyntax', 'MethodDeclarationSyntax') -and $_.Identifier.ValueText -ceq $name) -or
+            ($_.GetType().Name -ceq 'FieldDeclarationSyntax' -and @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -eq 1)
+        })
+        if ($matches.Count -ne 1) { throw ('Body cache AST member not unique: ' + $name) }
+        $members += $presentation.Substring($matches[0].SpanStart, $matches[0].Span.Length)
+    }
+    $cacheSource = Join-Path $Out 'ShrineBodyCache.cs'
+    $registered += $cacheSource
+    [IO.File]::WriteAllText($cacheSource, "using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }")
+    $result.bodyCacheMembers = @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'BodySpriteFor')
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $exe = Join-Path $Out 'shrine-transactions.exe'
-    $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
+    $registered += $exe
+    $framework = Split-Path -Parent $csc
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/define:SHRINE_BODY_CACHE', '/optimize-', "/out:$exe",
+        "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
+    $arguments += $cacheSource
     $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs')) { Join-Path $Out $name })
     $result.compileCommand = @($csc) + $arguments
+    $result.compilerInvoked = $true
     $compile = @(& $csc @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
-    $compile | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
+    [IO.File]::WriteAllText((Join-Path $Out 'compile.log'), (($compile | ForEach-Object { $_.ToString() }) -join "`n"))
     if ($result.compileExit -ne 0) { throw "Compilation failed: $Out\compile.log" }
+    $result.clrProductExecuted = $true
+    $result.harmonyExecution = $true
     $output = @(& $exe 2>&1)
     $result.testExit = $LASTEXITCODE
-    $output | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
+    [IO.File]::WriteAllText((Join-Path $Out 'test.log'), (($output | ForEach-Object { $_.ToString() }) -join "`n"))
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
     $result.summary = @($output | Where-Object { $_ -match '^SHRINE-TRANSACTIONS ' })
-    if ($expectedCase -and @($result.failures | Where-Object { $_.StartsWith('FAIL ' + $expectedCase + ' ::') }).Count -ne 1) {
-        throw 'Expected glass-shrine assertion was not reached.'
-    }
-    if ($result.checks -eq 0 -or $result.summary.Count -ne 1 -or
-        $result.testExit -ne [int][bool]$ExpectFailure -or
-        ([bool]$ExpectFailure -ne ($result.failures.Count -gt 0))) {
+    if ($expectedCase -and @($result.failures | Where-Object { $_.StartsWith('FAIL ' + $expectedCase + ' ::') }).Count -ne 1) { throw 'Expected glass-shrine assertion was not reached.' }
+    if ($result.checks -eq 0 -or $result.summary.Count -ne 1 -or $result.testExit -ne [int][bool]$ExpectFailure -or ([bool]$ExpectFailure -ne ($result.failures.Count -gt 0))) {
         throw "Unexpected product path outcome: $Out\test.log"
     }
-    $result.status = 'PASS_OFFLINE_PRODUCT_PATHS_NOT_NATIVE'
-    Write-Output ("SHRINE_TRANSACTIONS checks={0} failures={1} expectedFailure={2} out={3}" -f
-        $result.checks, $result.failures.Count, [bool]$ExpectFailure, $Out)
+    $result.status = if ($ExpectFailure) { 'PASS_NEGATIVE_CONTROL_NOT_NATIVE' } else { 'PASS_OFFLINE_PRODUCT_PATHS_NOT_NATIVE' }
+    Write-Output ("SHRINE_TRANSACTIONS checks={0} failures={1} expectedFailure={2} out={3}" -f $result.checks, $result.failures.Count, [bool]$ExpectFailure, $Out)
 }
 catch {
     $result.failure = $_.Exception.ToString()
+    $result.status = 'FAILED_OR_BLOCKED'
     throw
 }
 finally {
-    $result | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+    # Only this run's registered direct-leaf disposable copies are removed; raw logs/results remain.
+    $ancestor = [IO.DirectoryInfo]::new($Out)
+    while ($null -ne $ancestor) {
+        if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Cleanup blocked: reparse ancestor.' }
+        $ancestor = $ancestor.Parent
+    }
+    $actualOwner = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $live = @(Get-CimInstance Win32_Process | Where-Object {
+        $process = $_
+        ($process.ExecutablePath -and $process.ExecutablePath.StartsWith($Out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+        @($registered | Where-Object { $process.CommandLine -and $process.CommandLine.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
+    } | Where-Object ProcessId -ne $PID)
+    if ($actualOwner -ne $ownedSid -or $live.Count) {
+        $result.cleanup = 'BLOCKED: owner mismatch or live output consumer; disposable inputs retained'
+        $result.status = 'BLOCKED'
+    } else {
+        foreach ($path in $registered) {
+            $file = [IO.FileInfo]::new($path)
+            if ($file.DirectoryName -ine $Out) { throw 'Cleanup blocked: non-direct registered leaf.' }
+            if (-not $file.Exists) { continue }
+            if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $ownedSid) { throw 'Cleanup blocked: leaf owner/reparse.' }
+        }
+        foreach ($path in $registered) { if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force -Confirm:$false } }
+        $result.cleanup = 'Removed registered source/fixture/reference copies and executable; retained raw compile/test logs and result. No local/, game/config/assets or .codegraph touched.'
+    }
+    [IO.File]::WriteAllText((Join-Path $Out 'result.json'), ($result | ConvertTo-Json -Depth 12))
+    if ($result.status -eq 'BLOCKED') { throw $result.cleanup }
 }

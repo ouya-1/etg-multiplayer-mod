@@ -31,17 +31,35 @@ namespace UnityEngine
         public override bool Equals(object other) { return ReferenceEquals(this, other); }
         public override int GetHashCode() { return RuntimeHelpers.GetHashCode(this); }
     }
-    public class Transform { public Vector3 position = new Vector3(10, 10, 0); }
+    public class Transform
+    {
+        public Vector3 position = new Vector3(10, 10, 0), localPosition;
+        public GameObject gameObject;
+        private Transform parentValue;
+        public Transform parent
+        {
+            get { return parentValue; }
+            set { parentValue = value; localPosition = value == null ? position : position - value.position; }
+        }
+    }
     public class Renderer { public bool enabled = true; }
-    public class Component : Object { public Transform transform = new Transform(); public Renderer renderer = new Renderer(); }
+    public class Component : Object
+    {
+        public GameObject gameObject = new GameObject();
+        public Transform transform { get { return gameObject.transform; } set { gameObject.transform = value; } }
+        public Renderer renderer = new Renderer();
+    }
     public class ParticleSystem { public int plays; public void Play() { plays++; } }
     public class GameObject : Object
     {
+        public Transform transform = new Transform();
+        public tk2dBaseSprite sprite;
         public bool activeSelf;
         public int activations;
         public readonly ParticleSystem particles = new ParticleSystem();
+        public GameObject() { transform.gameObject = this; }
         public void SetActive(bool value) { activeSelf = value; if (value) activations++; }
-        public T GetComponent<T>() where T : class { return particles as T; }
+        public T GetComponent<T>() where T : class { return (sprite as T) ?? (particles as T); }
     }
     public struct Vector2
     {
@@ -57,6 +75,8 @@ namespace UnityEngine
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 zero { get { return new Vector3(); } }
         public static implicit operator Vector2(Vector3 p) { return new Vector2(p.x, p.y); }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
+        public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
@@ -124,6 +144,50 @@ public class ShrineBenefit
     public BenefitType benefitType;
     public StatModifier[] statMods;
 }
+public class tk2dSpriteAnimator { }
+public static class GlassPrayerGeometry
+{
+    public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }
+    public static Vector3 QuantizeFloor(this Vector3 value, float quantum)
+    {
+        return new Vector3((float)Math.Floor(value.x / quantum) * quantum,
+            (float)Math.Floor(value.y / quantum) * quantum, (float)Math.Floor(value.z / quantum) * quantum);
+    }
+}
+public class tk2dBaseSprite
+{
+    public enum Anchor { MiddleCenter, LowerCenter }
+    public Transform transform;
+    public Vector2 WorldCenter;
+    public Vector3 placedAt;
+    public Anchor placedAnchor;
+    public float HeightOffGround;
+    public int attachments;
+    public tk2dBaseSprite attached;
+    public void PlaceAtPositionByAnchor(Vector3 position, Anchor anchor)
+    {
+        placedAt = transform.position = position;
+        placedAnchor = anchor;
+    }
+    public void AttachRenderer(tk2dBaseSprite sprite) { attachments++; attached = sprite; }
+}
+public static class SpawnManager
+{
+    public static readonly List<GameObject> prefabs = new List<GameObject>(), effects = new List<GameObject>();
+    public static GameObject SpawnVFX(GameObject prefab)
+    {
+        GameObject effect = new GameObject();
+        effect.sprite = new tk2dBaseSprite { transform = effect.transform };
+        prefabs.Add(prefab); effects.Add(effect);
+        return effect;
+    }
+}
+public static class AkSoundEngine
+{
+    public static readonly List<string> events = new List<string>();
+    public static readonly List<GameObject> emitters = new List<GameObject>();
+    public static uint PostEvent(string name, GameObject emitter) { events.Add(name); emitters.Add(emitter); return 1; }
+}
 public static class NativeFixture
 {
     public static int attempts, completed, spawns, nativeCostChecks;
@@ -143,6 +207,7 @@ public static class NativeFixture
     {
         attempts = completed = spawns = nativeCostChecks = 0;
         spawnCells.Clear();
+        SpawnManager.prefabs.Clear(); SpawnManager.effects.Clear(); AkSoundEngine.events.Clear(); AkSoundEngine.emitters.Clear();
         throwEffect = spawnChest = false; costsAllowed = nativeCostsAllowed = true;
         effectCallback = costCallback = spawnCallback = null;
     }
@@ -185,6 +250,9 @@ public class AdvancedShrineController : Component
     public bool ShattersOnUse;
     public Component ShatterSpriteDisable = new Component();
     public GameObject ShatterSystem = new GameObject();
+    public GameObject onPlayerVFX;
+    public Vector3 playerVFXOffset;
+    public int minimapRemovals;
     public List<ShrineCost> Costs = new List<ShrineCost>();
     public List<ShrineBenefit> Benefits = new List<ShrineBenefit>();
     private bool CheckCosts(PlayerController player)
@@ -210,7 +278,7 @@ public class AdvancedShrineController : Component
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void OnBlank() { NativeFixture.Effect(this, GameManager.Instance.PrimaryPlayer, true); }
-    private void GetRidOfMinimapIcon() { }
+    private void GetRidOfMinimapIcon() { minimapRemovals++; }
     private void ResetForReuse() { m_useCount--; }
     private IEnumerator HandleShrineConversation(PlayerController player)
     {
@@ -336,7 +404,7 @@ namespace EtgMultiplayer
     public sealed class CheckpointNativeContext { public ShrineMeta shrine; }
     public partial class EtgMultiplayerPlugin
     {
-        private const byte ProtocolRevision = 241;
+        private const byte ProtocolRevision = 255;
         private const int MaxPeers = 3;
         public static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting, sessionStarted, TransportReady = true, ClientRecoveryBlocked;
@@ -372,7 +440,14 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer;
             return null;
         }
+#if SHRINE_BODY_CACHE
+        private static tk2dBaseSprite FindBodySprite(GameObject ghost) { return ghost == null ? null : ghost.sprite; }
+        private static tk2dSpriteAnimator FindBodyAnimator(GameObject ghost) { return null; }
+#else
+        private tk2dBaseSprite BodySpriteFor(int slot, GameObject ghost) { return ghost == null ? null : ghost.sprite; }
+#endif
 #if !SHRINE_IDENTITY_PROBE
+        private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private bool RemoteIdentityAdmitted(int slot, uint origin, Peer peer)
         {
             Peer current;
@@ -712,6 +787,121 @@ namespace EtgMultiplayer
                 Check(p.appliedSpentShrineStates.Count == 1 && shrine.ShatterSpriteDisable.renderer.enabled
                     && !shrine.ShatterSystem.activeSelf && shrine.ShatterSystem.particles.plays == 0,
                     "non-glass state changed glass visuals");
+            });
+            Case("glass-prayer-original-geometry-and-audio", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true,
+                    onPlayerVFX = new GameObject(),
+                    playerVFXOffset = new Vector3(0.17f, 0.29f, 0.1f) };
+                GameObject ghost = new GameObject(); ghost.transform.position = new Vector3(3, 4, 0);
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10.13f, 20.27f) };
+                p.ghosts.Add(0, ghost);
+                byte[] packet = State(ShrineIdOf(glass), 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(SpawnManager.prefabs.Count == 1 && ReferenceEquals(SpawnManager.prefabs[0], glass.onPlayerVFX),
+                    "prayer did not spawn original player prefab once");
+                GameObject effect = SpawnManager.effects[0]; tk2dBaseSprite sprite = effect.sprite;
+                Check(Math.Abs(sprite.placedAt.x - 10.30f) < 0.0001f && Math.Abs(sprite.placedAt.y - 20.56f) < 0.0001f
+                    && Math.Abs(sprite.placedAt.z - 0.1f) < 0.0001f && sprite.placedAnchor == tk2dBaseSprite.Anchor.MiddleCenter,
+                    "prayer center, offset or anchor changed");
+                Check(ReferenceEquals(effect.transform.parent, ghost.transform) && sprite.HeightOffGround == 0.2f
+                    && ghost.sprite.attachments == 1 && ReferenceEquals(ghost.sprite.attached, sprite)
+                    && Math.Abs(sprite.transform.localPosition.x - 7.25f) < 0.0001f
+                    && Math.Abs(sprite.transform.localPosition.y - 16.5f) < 0.0001f
+                    && Math.Abs(sprite.transform.localPosition.z - 0.0625f) < 0.0001f,
+                    "prayer parent, height, renderer or quantization changed");
+                Check(String.Join(",", AkSoundEngine.events.ToArray()) ==
+                    "Play_OBJ_mirror_shatter_01,Play_OBJ_crystal_shatter_01,Play_OBJ_shrine_accept_01"
+                    && AkSoundEngine.emitters.TrueForAll(delegate(GameObject emitter) { return ReferenceEquals(emitter, glass.gameObject); }),
+                    "original audio events, order or world emitter changed");
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(AkSoundEngine.events.Count == 3 && SpawnManager.effects.Count == 1 && glass.minimapRemovals == 1
+                    && NativeFixture.attempts == 0, "duplicate repeated feedback, consumption or gameplay");
+            });
+            Case("glass-late-body-defers-only-prayer", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true, onPlayerVFX = new GameObject() };
+                int id = ShrineIdOf(glass);
+                byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                Check(accepted.stateDone && accepted.stateAttempted && !accepted.stateReplay.attempted
+                    && !accepted.stateReplay.done && !accepted.stateReplay.failed && glass.minimapRemovals == 1
+                    && glass.ShatterSystem.particles.plays == 1 && AkSoundEngine.events.Count == 3 && SpawnManager.effects.Count == 0,
+                    "missing ghost delayed audio/state or ended prayer replay");
+                GameObject ghost = new GameObject(); p.ghosts.Add(0, ghost);
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(!accepted.stateReplay.attempted && !accepted.stateReplay.failed && SpawnManager.effects.Count == 0
+                    && AkSoundEngine.events.Count == 3 && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1,
+                    "missing body replayed audio/consume/fragments or ended prayer");
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10, 10) };
+#if SHRINE_BODY_CACHE
+                p.DrainShrineReplays();
+                Check(!accepted.stateReplay.attempted && !accepted.stateReplay.done && !accepted.stateReplay.failed
+                    && SpawnManager.effects.Count == 0 && AkSoundEngine.events.Count == 3 && glass.minimapRemovals == 1,
+                    "same ghost null body cache was bypassed; this does not prove a native late-component lifecycle");
+                // TickGhosts clears the cache when replacing a body; MakeGhost finishes before publication.
+                p.ghostBodies.Remove(0);
+                GameObject replacement = new GameObject();
+                replacement.sprite = new tk2dBaseSprite { transform = replacement.transform, WorldCenter = new Vector2(10, 10) };
+                p.ghosts[0] = replacement;
+#endif
+                p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                Check(accepted.stateReplay.done && SpawnManager.effects.Count == 1 && AkSoundEngine.events.Count == 3
+                    && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1 && NativeFixture.attempts == 0,
+                    "late replacement body did not finish prayer once without replaying earlier side effects");
+            });
+            Case("glass-spent-repeat-local-and-nonglass-are-silent", delegate {
+                foreach (int scenario in new int[] { 0, 1, 2, 3 })
+                {
+                    EtgMultiplayerPlugin p = Fresh(true);
+                    var glass = new AdvancedShrineController { IsGlassShrine = scenario != 3, IsBloodShrine = scenario == 3,
+                        ShattersOnUse = true, onPlayerVFX = new GameObject() };
+                    uint txn = scenario == 1 ? ShrineRepeatTxn : 9u;
+                    int slot = scenario == 2 ? 1 : 0; uint origin = scenario == 2 ? 11u : 10u;
+                    ShrineVerdict verdict = scenario < 2 ? ShrineVerdict.Spent : ShrineVerdict.Granted;
+                    p.HandleShrineStatePacket(State(ShrineIdOf(glass), txn, slot, verdict, ShrineRules.StateFlagSpent, origin));
+                    p.DrainShrineReplays();
+                    ShrineAcceptedState accepted;
+                    Check(p.TryAcceptedShrineState(new ShrineTransactionKey(ShrineIdOf(glass), slot, origin, txn), out accepted)
+                        && accepted.stateDone && accepted.stateReplay.done, "silent branch did not apply actual state");
+                    Check(AkSoundEngine.events.Count == 0 && SpawnManager.effects.Count == 0 && NativeFixture.attempts == 0,
+                        "spent, repeat, local or non-glass replayed prayer/audio/gameplay");
+                }
+            });
+            Case("glass-repeat-first-granted-late-prayer", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true, onPlayerVFX = new GameObject() };
+                int id = ShrineIdOf(glass);
+                p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                p.HandleShrineStatePacket(State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                Check(accepted.stateDone && !accepted.stateReplay.done && !accepted.stateReplay.attempted
+                    && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1
+                    && AkSoundEngine.events.Count == 3 && SpawnManager.effects.Count == 0,
+                    "repeat-first swallowed first granted feedback or terminated deferred prayer");
+                GameObject ghost = new GameObject();
+                ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10, 10) };
+                p.ghosts.Add(0, ghost); p.DrainShrineReplays();
+                Check(accepted.stateReplay.done && SpawnManager.effects.Count == 1 && AkSoundEngine.events.Count == 3
+                    && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1,
+                    "repeat-first late prayer replayed state/audio or was swallowed");
+            });
+            Case("glass-repeat-first-granted-audio-without-prefab", delegate {
+                EtgMultiplayerPlugin p = Fresh(true);
+                var glass = new AdvancedShrineController { IsGlassShrine = true, ShattersOnUse = true };
+                int id = ShrineIdOf(glass);
+                p.HandleShrineStatePacket(State(id, ShrineRepeatTxn, 0, ShrineVerdict.Spent, ShrineRules.StateFlagSpent, 10));
+                p.DrainShrineReplays();
+                Check(AkSoundEngine.events.Count == 0 && glass.minimapRemovals == 1, "repeat emitted audio");
+                byte[] packet = State(id, 9, 0, ShrineVerdict.Granted, ShrineRules.StateFlagSpent, 10);
+                p.HandleShrineStatePacket(packet); p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
+                ShrineAcceptedState accepted = p.acceptedShrineStates[new ShrineTransactionKey(id, 0, 10, 9)];
+                Check(accepted.stateReplay.done && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1
+                    && SpawnManager.effects.Count == 0 && AkSoundEngine.events.Count == 3,
+                    "repeat-first or missing prefab swallowed first granted sound or repeated state");
             });
             Case("disabled-native-control", delegate {
                 Fresh(true); ShrineAuthorityEnabled = false; Accept(new ShrineController());
