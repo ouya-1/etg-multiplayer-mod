@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-12 PR846后完整分页：开放Issue **95**、PR **44**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-12 PR850后完整分页：开放Issue **96**、PR **44**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,9 @@
 
 ## 当前结果
 
-#841受检`1cfb714b`基于PR846正常融合原845，Playout字段/Reset/RenderTime及两新增测试同原候选。非编辑full458源/0diag/100warning、聚焦14828/0与原28/0，compile/test0/无超时，编译stdout/3stderr空；suite仅一次。源码与当前raw分别限定confirmed，完整后置冻结仍partial/unverifiable；main写源码报告使后验全树dirty/exit1保partial，main核实际src/tests/tools/build输入空diff与生成slice/exe不存在，不重跑。started游标单调不等任意新增history后位置无回拉，原152重复queryFAIL只旧来源；3/3(+0)，未真实Pump/SDK/Unity/Steam/像素/WINDOW，不关#8/重写#366。[专题](weaknet-playout-monotonic-20261112.md)。
+#840当前`667edf25`基于PR850正常融合原847，Session/两个测试与原交付同。非编辑full458源/0diag/100warnings及50Check/0失败，模型33warning，compile/test0/无超时、两child/outer0，前后HEAD/status不变，各一次。源码与原始结果分别限定独立confirmed；首次源码身份缺证unverifiable保，main补既有交接后解除、未重复调查。只当前mySlot0合法分配更新waiter wire/slot，不Begin/续期限/清native失败；非终生first、Reject再Assign完整序列缺证保，原r1缺Core/test未跑及r2负50/12级联不重跑。3/3(+0)、未真实UDP/Unity/host接Ready/WINDOW，原生/布局/包形状/dispatcher/transport是stub，不关#7/#12/重写#815。[专题](weaknet-floor-assignment-20261112.md)。
+
+#841受检`1cfb714b`基于PR846正常融合原845，Playout字段/Reset/RenderTime及两新增测试同原候选。非编辑full458源/0diag/100warning、聚焦14828/0与原28/0，compile/test0/无超时，编译stdout/3stderr空；suite仅一次。源码与当前raw分别限定confirmed，完整后置冻结仍partial/unverifiable；main写源码报告使后验全树dirty/exit1保partial，main核实际src/tests/tools/build输入空diff与生成slice/exe不存在，不重跑。started游标单调不等任意新增history后位置无回拉，原152重复queryFAIL只旧来源；3/3(+0)，未真实Pump/SDK/Unity/Steam/像素/WINDOW，已PR850合入并关#841/原845，不关#8/重写#366。四份重复stream日志/旧#830 DLL退役，保当前#841/回退#837与Git原文。[专题](weaknet-playout-monotonic-20261112.md)。
 
 #837当前`5526b194`基于PR844正常融合原843，四产品/测试与原交付同。非编辑full458源/0diag/100warning、62Check/0失败、22CS0649中文raw乱码保；两child/outer0，无超时各一次。源码与当前执行原文分别限定confirmed；后置只读foreach命令语法失败后改只读核成功、suite未重跑。稳定0.2s快照/已有self-row漂移强补发/暂拒状态保留，0.25s上行与普通同值去重保。初始SDK接受却全丢而host缺自槽未修，matching快照非完整uplink→host网络链；原62/31级联只旧来源、不重复，旧checker BLOCKED保；3/3(+0)，未Unity/Steam/原生属性/奖励/WINDOW，已PR846合入并关#837/原843、不关#8/#10；重复compile/test日志/旧#829 DLL退役，保当前#837/回退#830与Git原文。[专题](weaknet-stats-convergence-20261112.md)。
 

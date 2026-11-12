@@ -167,6 +167,7 @@ namespace EtgMultiplayer
                     if (data[5] == 0 || data[5] > MaxPeers) return;
                     Guid assignedIdentity = ReadParticipantId(data, 8);
                     if (assignedIdentity != Guid.Empty && assignedIdentity != participantId) return;
+                    bool firstSlotAssignment = mySlot == 0;
                     if (data.Length >= PacketSize + 20)
                     {
                         // protocol 18: the host names the wire session and the
@@ -211,6 +212,13 @@ namespace EtgMultiplayer
                         LogBoth("Host assigned us slot " + mySlot);
                     }
                     clientTeamEntryGranted |= data[44] == 1;
+                    // UDP can deliver the first descriptor before our seat. Continue its
+                    // waiter without restarting its deadline or native loading phase.
+                    if (firstSlotAssignment && clientFloorWait != null)
+                    {
+                        clientFloorWaitWire = wireSessionId;
+                        clientFloorWaitSlot = mySlot;
+                    }
                     return;
                 }
                 if (type == MsgRoster)
