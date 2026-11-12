@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#810当前`c1b95b15`基于PR814/main bb55，正常merge原PR813，产品仅85删；独立full455/100warning、前厅60/69/14及六compile/test exit0，诊断正207/0、固定旧207/48、no-log207/45，compile0/test0–1–1。当前删除/接口、完整raw及正常输出接受契约分别限定核完。原raw核预算partial保，窄核补缺；旧解析器忽略畸形附加SUMMARY的构造边界另独立确认，不在已亲读本轮raw中，未增guard或原票验收。3/3(+0)，原outer1/缺证保，当前收口待PR合入，未实机/真实LAN/外Mod/性能/旧hash尾。[专题](foyer-orphan-controls-20261112.md)。
+
 #693当前`4fcf14fb`基于PR812/261，原PR696正常merge保祖先，产品仅11增1删。独立full455/102、事务167/0（原163+4Ammo）、AST15/13/13/12完成；十预制负控compile0/test1/167summary及具名FAIL，失败3/2/1/2/3/5/3/3/2/2。产品/四用例移植及原始结果、实际cacheAST宏接线分别限定confirmed，十快照单改仅main声明。主控doc使执行后wholeWT不clean但输入src/tests未改，不冒clean或重跑。保1/4(+0)、S2基线CLR/23AST与R1/R2缺证，未实机，旧缓存/保护拒绝不洗。[专题](ammo-shrine-feedback-20261112.md)。
 
 #806原PR809正常融合261/Glass受检`3c43e123`：独立full455源/102warning、UDP当前54/0及fixedold54/9（oldclient24/9/test1、其余0），两compile0/十SUMMARY/精确FAIL成立。当前两行source及原始回执解释分别限定confirmed；初缺当前diff/unverifiable保。PR811后ba206147正常融合，仅Glassfixture/doc变化，src及专用UDP/构建输入空diff，限定复用不冒重跑。3/3(+0)仅原离线，旧hash未跑、完整Dispatcher/握手/真实Steam/实机未验，不关父表。[专题](udp-recovery-handle-20261112.md)。

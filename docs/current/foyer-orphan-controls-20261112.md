@@ -1,6 +1,14 @@
 # 前厅孤立控件残留清理
 
-关联 #810；实际候选基线 `d506f754`（compat261/wire255），产品未改版本或协议。当前进度：已勾 3/3（本轮 +3），仅原票限定离线范围；待正常PR融合当前主线。
+关联 #810；当前受检 `c1b95b15`、基于已接受 `bb55d570`（compat261/wire255），正常融合原PR813；进度 **3/3（本轮 +0）**，只原票限定离线范围。原d506基线和原+3保在下节历史，不冒当前组合。
+
+## 当前组合检查（2026-11-12）
+
+正常merge原PR813后候选`c1b95b15`，基于已接受PR814/main `bb55d570`，保Glass/Ammo/UDP产品增量。当前进度3/3（本轮+0），不借原d506 full。独立当前完整455源/63资源/18引用/compiler0、0诊断、**实测100警告**；原foyer prefix规则60/wire69/导航14及接线PASS、六编译/测试退出全0。`FOYER_NATIVE_EXIT`只是命令退出，不是游戏原生验收。
+
+诊断真Reset等切片：current207/0、fixed625207/48、no-log207/45，三compile0/test0/1/1、完整具名FAIL及SUMMARY成立；主控wrapper根据实际result与cleanup成功显式exit0，负控test1未改成0。独立固定检查脚本一次outer0，三子命令各一次；[当前结果及raw](evidence-orphans810-20261112/current-r1/result.json)另记，原r1外层失败/原r2结果不洗绿。
+
+当前source限定独立confirmed（8calls/6source）；原始执行结果核已亲读全部正负CHECK/SUMMARY、退出及foyer/full回执，最初完整claim因未读原诊断契约而unverifiable，另一次窄核已确认其207顺序/固定48–45失败名单/compile0/test0–1–1接受条件。旧解析器会忽略某些畸形额外行的构造反例另获独立确认，但本轮逐行raw未出现，不改runner或新增本票验收。详见[分核限制](evidence-orphans810-20261112/current-r1/verification.md)；准备正常PR合入，不称全runner健壮性或产品终验。物理清理只runner/checker回执，当前private compile/foyer EXE/diagnostic六生成物自清，保DLL与raw/result。后置doc不改实际src/tests输入，不冒新重跑。
 
 ## 修改与保留
 
@@ -16,4 +24,4 @@
 
 完整100warning流被现役runner自清，保实际数量/JSON，不称无警告。未知外部Mod反射、Unity选角、真实多端LAN、FPS/GC、完整runner总体正确性仍未验；未实机/部署/发行/WINDOW，不给统一功能完成率。原#788结果与失败不改写。
 
-当前main已8f03149d，包含Glass/UDP产品增量；本票d506full不冒该新组合，通过PR由顺序会话融合并做必要当前检查。无hash/manifest/回收bytes。生成cs/exe自清，r1两个ownedrun已全读归档后退役；r2归档读者结束后退役。local/旧保护拒绝、正式插件资源存档配置/.codegraph/主WIP不碰。
+原d506检查完成时main为8f03149d，原full不能代Glass/UDP新组合；当前已另在bb55基线完整检查，详见上节。无hash/manifest/回收bytes。原生成cs/exe自清，r1两个ownedrun已全读归档后退役；r2归档读者结束后退役。local/旧保护拒绝、正式插件资源存档配置/.codegraph/主WIP不碰。
