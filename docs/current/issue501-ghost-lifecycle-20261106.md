@@ -55,7 +55,7 @@
 
 ## 2026-11-13 当前主线组合
 
-原PR507历史范围和结果保留于上文，不作为当前测试声明。基线accepted main `7f929a61`，正常merge原507 `30c0bd11`并保祖先；受检W提交`51f24075`，C组合`79ab4dc2`。进度仍**5/5（本轮 +0）**，仅原C1–C5静态/构建，实机未验，限定核验已完成，待PR交付。
+原PR507历史范围和结果保留于上文，不作为当前测试声明。基线accepted main `7f929a61`，正常merge原507 `30c0bd11`并保祖先；受检W提交`51f24075`，C组合`79ab4dc2`。进度仍**5/5（本轮 +0）**，仅原C1–C5静态/构建，实机未验；已PR881合入main `3628b5ed`并关闭功能501/原507，不关父表。
 
 - 保S1同体/速度、60字节life、S4 E2/E3/E4、wire255/compat265/0.265.0。仅8产品文件：换层保所有专用复活/清理，非Alive episode统一FloorLoad且普通路径不回旧anchor；timeout只收对应slot表现/救援而保身份/life；checkpoint只补phase；重连保两枪snapshot、0HP/甲、原heal谓词与hostphase；Mod只接TickGhosts结算门。不改保存格式，不为理论边界新加guard。
 - R1实际full464/63PNG/18引用/compile0/0diagnostics100warnings、九源码合同/内存负控、Cookie80/0、Hero1434/0；Chest137/1，后四NOTRUN。R2只Chest合同维护，140/1，futurecase漏remote.floor输入；R3只补该输入，Chest140/0、Boss78/0、NumberTwo62/0/common54/0，Clone首次切片compile1/runtime未到，badge未跑。所有失败保留。
