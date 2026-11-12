@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线PR836/main `de9cd89e`，原PR834正常融合为`03dedb96`，唯旧PROJECT_STATUS冲突保现行，未改原产品/测试。计划当前完整编译、adapter80与R13 managed；当前组合尚无执行结果。原db5负控42通过/38失败与其R13未跑保旧来源，不冒本轮重跑。主控再次通过Context7核Steam官方EP2PSend：Reliable2无额外Nagle合包，WithBuffering3攒MTU或约200ms；这不证明真实延迟/HOL。检查无待修问题后正常合入关#828/旧834，不关#8/#15，未实机/部署/发行/WINDOW。
+2026-11-12，当前进度：已勾 3/3（本轮 +0）。基线PR836/main `de9cd89e`，原PR834正常融合为`03dedb96`，唯旧PROJECT_STATUS冲突保现行，未改原产品/测试。实际受检`ac3d889e`：独立完整458源/63资源/18引用、compiler0/0diagnostic/100warnings（builder摘要），adapter80/0及R13失败0、四compile/test0、23/22条CS0649、无超时。源码/实际原文接受门及R13维护分别限定独立confirmed。checker报告前后HEAD/clean不变，但verifier未在归档看到Git终态stdout，身份只保checker/main来源，不补回执。新增undefined Delivery的bad-delivery拒发是switch实际增量，不宣称所有非法policy行为不变。原db5负控42通过/38失败与其R13未跑保旧来源，不冒本轮重跑。主控再次通过Context7核Steam官方EP2PSend：Reliable2无额外Nagle合包，WithBuffering3攒MTU或约200ms；这不证明真实延迟/HOL。检查无待修问题后正常合入关#828/旧834，不关#8/#15，未实机/部署/发行/WINDOW。
 
 ## 修复与限定核验
 

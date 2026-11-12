@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#828候选`ac3d889e`基于PR836正常merge原834，Legacy按逐消息Delivery四模式翻译，保probe旧NoNagle；undefined Delivery新增bad-delivery拒发。独立full458源/0diag/100warning、adapter80/0/R13失败0，四内compile/test0/无超时，23/22条CS0649。源码/当前raw接受门及R13维护分别限定confirmed，Git终态只checker/main来源，未在归档独证、不补回执。原db5负42PASS/38FAIL及R13未跑仅旧来源，非当前重跑。3/3(+0)，未实际Steam/Nagle/HOL/实机/WINDOW，待合关功能票、不关#8。[专题](weaknet-legacy-delivery-20261112.md)。
+
 #826候选`f5f93d5c`基于PR833正常merge原832，产品4行复制frame/拒pending旧重复seq。当前独立full458源/0diag/100warnings，6例314Check/0失败、compile/test0、四CS0649；真实stdout完整保，源码及当前raw分别限定confirmed。旧508负控6例4FAIL/112checks只原来源，ordering/TTL前置frame遮挡限制保，不冒当前重跑。3/3(+0)、未Unity/tk2d实机/Steam/弱网/WINDOW，不改#196旧验收，已PR836合入关#826/原832。本轮重复Transcript/空模型目录/旧#470 DLL退役，保当前#826/回退#469及Git完整证据，peer旧输入由原会话管理。[专题](weak-network-audit-20261112.md#826当前整合)。
 
 #466/S0原PR468与#469/S2原PR471融合当前PR831，保NumberTwo/救援接线。r1`3a1ad09a`完整458源/100warning/0diag、源码6正/六内存单負各1FAIL成立；NumberTwo缺复活依赖compile1六错误、CLR未跑，整轮FAILED保，执行者外层exit引用瑕疵不代child记录。独立归因后只补fixture枚举/字段，r2`60bbf2fc`编译0/62项0失败（含common54）、4warning。文档范围/输入源码原生签名/单文件修正/分轮raw分别限定confirmed；full与源码仅r1未变输入来源复用。S0保11/11(+0)仅设计、S2保4/4(+0)仅静态/构建；未真实输入/Harmony/飞船/HUD/实机，已PR833合入关#466/#469及原468/471，不代整个幽灵完成。两轮NumberTwo重复日志/旧#629 DLL退役；保r1 FAILED/r2 Git原文、当前#469/回退#470，local/旧拒绝不动。[专题](issue469-ghost-input-20261105.md)。
