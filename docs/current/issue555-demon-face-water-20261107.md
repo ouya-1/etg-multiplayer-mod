@@ -1,4 +1,30 @@
-# #555：原PR556补恶魔脸饮水实际实现
+# #555：恶魔脸饮水当前融合
+
+当前进度：已勾 2/4（本轮 +0）。当前基线PR824 `f9ce0e98`，实际受检`2652963d`。原PR556正常融合保祖先；旧kind13与CursePot13的条件性冲突已独立确认，新水kind15、Torch14/CursePot13保，compat262/0.262.0、wire255。原runtime与PR内容无变化，Wire只改kind；新增Environment typed队列/ledger/状态/慢tick保现役各族，未改Pickups/WorldLoot或原绑定清理语义。
+
+## 当前组合结果
+
+独立固定脚本一次，七child及outer均0、无超时。前后W和工具C均HEAD/status不变；以下是当前结果，不借旧397源编译。
+
+| 当前检查 | 实际结果 |
+|---|---|
+| 完整产品 | 457源/63资源/18引用，compiler0、EXITED、0错误/100警告；DLL仅保留未部署 |
+| 水正例 | compile0/run0，109/0/0（checks/failures/unexpected） |
+| 水四负控 | compile0/run1、unexpected0；93/6、109/3、104/5、109/1，指定FAIL均出现 |
+| 火把正例 | compile0/run0，87/0/0 |
+| 火把五负控 | compile0/run1、unexpected0；58/6、74/9、87/2、87/1、87/1 |
+| 诅咒罐正例 | compile0/test0，75/0，error及cleanup.blocker空；四变异本轮未跑 |
+| opcode/版本/角标 | 196可达/0不可达、policy reasons0，11 parser及7 policy自测；10版本检查、角标42/0+5接线，0.262.0 |
+
+opcode原文仍列92个已登记delta与1 unclassified，不将reasons0当全策略覆盖。模型负控不同计数来自前置失败后提前返回，保真实FAIL；模型warning未汇总，不能称所有套件零warning。[当前原始结果](evidence-demon555-20261112/current-r1/result.json)与完整raw另记。
+
+产品核心接线和三套夹具维护已分别限定独立confirmed；原水100意图和四负控通过原PR→当前维护diff补核，初缺证partial保。[结果/接受契约](evidence-demon555-20261112/current-r1/verification.md)已独立限定confirmed；Cecil五项仅核实际IL引用/文本位置，不能推完整CFG、参数关联或真实执行。水新增9次family/Mod局部return判据，不是完整dispatcher；Cecil原游戏IL只读，Harmony只作用手写fake，已饮位不是奖励生成或掉落完成凭证。真实上游全接收链、Unity协程/离屏/随机奖励/实际领取/运输/存档/像素不由局部测试证明，R1/R2仍未验；无WINDOW。
+
+现有水/火把/诅咒罐切片补必要依赖，坏revision值改与当前wire不同、版本断言改CompatibilityRevision，原业务及负控定义不删。旧BaselineRevision模式未验，其它历史Environment消费者未改未跑。当前仅生成物待接受后清理；旧local入口及拒绝不绕过。正常PR合入后关对应功能票，不补实机勾选、不关父表。
+
+## 原2026-11-07交付记录
+
+以下协议225/未合入等为原候选阶段，不作为当前状态。
 
 ## 范围与基线
 
