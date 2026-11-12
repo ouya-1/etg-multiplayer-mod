@@ -975,7 +975,7 @@ function New-K2FrozenCopy([string]$Path, [string]$Role) {
 }
 $null = New-K2FrozenCopy $PSCommandPath 'runner'
 $specs = @(
-    @{Path='src/EtgMultiplayerMod.cs'; Methods=@('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','PeerSendable','NoteUntoleratedDrop','ProcessTransportRecovery','BroadcastPacket')},
+    @{Path='src/EtgMultiplayerMod.cs'; Methods=@('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','PeerSendable','NoteUntoleratedDrop','ProcessTransportRecovery','SetManualPeer','BroadcastPacket')},
     @{Path='src/EtgMultiplayerGoopBaseline.cs'; Methods=@('BaselineTransfers','TickGoopBaselineOutbox','BaselineStreamPeer','CanOpenBaselineTransfers','OpenBaselineTransfers','ClearGoopBaselineSender')},
     @{Path='src/EtgMultiplayerSession.cs'; Methods=@('DropConnection','DiscardConnectionWork')},
     @{Path='src/EtgMultiplayerFoyerLobby.cs'; Methods=@('TryHoldLobbySeat')},

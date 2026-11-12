@@ -8324,6 +8324,8 @@ namespace EtgMultiplayer
                 if (IsClient)
                 {
                     DiscardConnectionWork(old);
+                    if (activeTransportKind == TransportKind.Udp)
+                        SetManualPeer(udpTransport.HandleFor(handle.endpoint));
                     if (steamLobby != null) steamLobby.NoteSessionFailure("reliable-overflow");
                     sinceLastRx = PeerTimeout;
                     link = LinkState.Connecting;
