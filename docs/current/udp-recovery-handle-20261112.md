@@ -12,7 +12,7 @@
 
 独立执行者只运行主控固定脚本一次，outer0：完整455源/63资源/18refs/compiler0/0错误/102warning；专用UDP两变体compile0。当前五场景54/0、各test0；固定old2b共54/9，client24项具名九FAIL/test1，其余7/7/8/8项各0失败/test0，十SUMMARY完整。原两行实际正常融合，不借旧260检查冒本轮重跑。新[当前结果及raw](evidence-udp806-20261112/current261-r1/result.json)与十场景raw单列，原260资料不改写。
 
-当前source与原始回执独立静态核验待返回；只记录执行passed，不先说产品已接受。实体清理只有runner/checker来源：四生成源/EXE自清，保raw/result及当前DLL。3/3（本轮+0）仍限定离线，不执行旧hash套件、实机/完整Dispatcher/握手/真实Steam或WINDOW，不关父表。
+当前[source](evidence-udp806-20261112/current261-r1/source-verification.md)与原始回执解释分别限定独立confirmed；源码核的先前缺父子diff/unverifiable保留，补当前diff后才确认。PR811后`ba206147`正常融合已接受主线；与受检3c43的src/tools/构建及专用UDPfixture/runner空diff，不重跑已通过full/UDP；新增Glass缓存测试来自已合PR811。实体清理只有runner/checker来源：四生成源/EXE自清，保raw/result及当前DLL。3/3（本轮+0）仍限定离线，不执行旧hash套件、实机/完整Dispatcher/握手/真实Steam或WINDOW，不关父表。
 
 ## 最小改动
 
