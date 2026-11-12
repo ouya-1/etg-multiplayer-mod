@@ -46,7 +46,9 @@
 
 ## 当前结果
 
-#818原PR819正常merge当前PR821后`7ec96d86`，纯根开发说明导航及轻量记录；原独立目标/限定diff与文本/raw成功路径检查按根入口/目标/AGENTS不变输入复用，主控当前目标存在/diffcheck0，未重跑产品。2/2(+0)，数字退出0仅checker报告、原raw无字段，不声称实机或真实消费者影响。
+#815当前`2d0dec81`正常merge原PR820、基线PR822：独立完整455源/63资源/18引用/compiler0、100warning/0diagnostic；current41/0、固定旧Hello37PASS/4预登记FAIL，compile0/0、run0/1，四过程完整无超时。当前25/旧26条warning原文乱码保。十行谓词/直接流程与完整raw/接受契约分别限定confirmed；full警告数、前后Git与清理仅相应runner/主控来源，不冒全面静审或清理实况。旧对照只替换Hello，人工mask0不证明任意后层可达性。3/3(+0)，待合入，未实机/真实握手/WINDOW；原工具阻断保。[专题](first-load-admission-20261112.md)。
+
+#818原PR819正常merge当前PR821后`7ec96d86`，纯根开发说明导航及轻量记录；原独立目标/限定diff与文本/raw成功路径检查按根入口/目标/AGENTS不变输入复用，主控当前目标存在/diffcheck0，未重跑产品。已PR822合入并关#818/原819，2/2(+0)，数字退出0仅checker报告、原raw无字段，不声称实机或真实消费者影响。
 
 #706当前`a6ad67ad`十路径468增20删，正常merge原PR708保已接受Glass/Ammo/Peace-YV。首轮full455/100warning和六AST20/18/15/13/13/12成立，但事务compile0/test1/178项1FAIL（Glass隔离Case），整体FAILED；原r1负控未跑。独立确认本地Glass粒子误期望和非法非成功flags，仅fixture5+/3-修后fa47：r2正178/0，七首次负控compile0/test1/178summary及指定FAIL，失败7/3/6/5/2/2/4。源码/修补及r2完整raw有限confirmed；固定脚本机制/outer0/clean仅main/checker、七快照纯度未静审，full/六AST不变输入复用而非r2重跑。1/4(+0)，已PR821合入并关#706/原708，原失败/缺证保，未实机。[专题](standard-shrine-feedback-20261112.md)。
 
