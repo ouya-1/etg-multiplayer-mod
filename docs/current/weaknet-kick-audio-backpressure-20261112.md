@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，3/3(+0)。基线已接受PR870/main `943e55b2`，正常merge原PR865为`d77b32cd`，产品与三个测试路径无冲突，兼容263/wire255保。非编辑实际完整460源/63PNG/18refs、compiler0/0diag/100warnings；暂拒四case26Check/0fail、compile/run0且无timeout/三CS0649；旧来源26Check/0fail、compile/test0/15warnings，各一次。控制区暂拒runner仅current循环/显式Output/fixture路径/BaselineExecuted=false，完整提取/断言/flags/超时/清理保。限定源码/适配与当前数值原文分别独立核完；Git/物理清理保执行者来源。旧negative/CS1061不重跑。旧Wire实际参与局部编译，旧hash/全套wiring未跑不冒通过。见[当前执行](evidence-weaknet859-20261112/current-r1/execution.md)。
+2026-11-12，PR871已合入并关#859/原865，保3/3(+0)、源码已合入实机未验。完成origin三生成物/重复logs、audio重复streams及旧473 DLL来源清理，保Git原文、当前859/回退Wire与真实ParserRoot依赖，不碰local/旧拒绝/正式资源。基线已接受PR870/main `943e55b2`，正常merge原PR865为`d77b32cd`，产品与三个测试路径无冲突，兼容263/wire255保。非编辑实际完整460源/63PNG/18refs、compiler0/0diag/100warnings；暂拒四case26Check/0fail、compile/run0且无timeout/三CS0649；旧来源26Check/0fail、compile/test0/15warnings，各一次。控制区暂拒runner仅current循环/显式Output/fixture路径/BaselineExecuted=false，完整提取/断言/flags/超时/清理保。限定源码/适配与当前数值原文分别独立核完；Git/物理清理保执行者来源。旧negative/CS1061不重跑。旧Wire实际参与局部编译，旧hash/全套wiring未跑不冒通过。见[当前执行](evidence-weaknet859-20261112/current-r1/execution.md)。
 
 ## 修改与统计
 
