@@ -1,6 +1,12 @@
 # 地面基线接纳候选
 
-关联[#853](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/853)。原PR883停写 `351aa2c6`，从accepted main `816e6c4d` 保祖先整合，当前候选**待新检查，PARTIAL1/3（本轮+0）**。产品仅把 Begin 的过旧 cut 比较从最高零散 `goopCutApplied` 改为连续 `appliedGoopOpPrefix`；保最新Goop发送、#851尾补暂拒、#852安装释放、环境875、S4/S5与魔眼、wire255/compat266/Plugin0.266.0，不机械改版本。下列执行与限定核均为原已测基线 `0cfc4810` 的历史证据，不代当前通过；只原第1条接受，第2条完整补偿/饱和洞及第3条全部成员提取独立覆盖缺证不勾，旧 `result.json` 原文不改。
+关联[#853](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/853)。原PR883停写 `351aa2c6`，从accepted main `816e6c4d` 保祖先整合，当前候选**限定已检，待合，PARTIAL1/3（本轮+0）**。产品仅把 Begin 的过旧 cut 比较从最高零散 `goopCutApplied` 改为连续 `appliedGoopOpPrefix`；保最新Goop发送、#851尾补暂拒、#852安装释放、环境875、S4/S5与魔眼、wire255/compat266/Plugin0.266.0，不机械改版本。下列执行与限定核均为原已测基线 `0cfc4810` 的历史证据，不代当前通过；只原第1条接受，第2条完整补偿/饱和洞及第3条全部成员提取独立覆盖缺证不勾，旧 `result.json` 原文不改。
+
+## 当前组合执行（非旧结果重写）
+
+八项冻结候选实际full464/63PNG/18refs/compiler0/0diagnostics/100汇总警告，ordinary currentcompile/run0/0、旧0cfc compile/run0/1指定TARGET/first-stop，实际恢复occupancy3/P21/holes0/life8.5/id21与AdmissionControls。首控制器stdout路径误当正文令aggregateFAILED并跳badge，原record完整保；独立核后只新评估同次结果不重跑成功入口。原NOTRUNbadge另一次42/0+5/0.266.0/三exit0。W受检merge25e3b0d应用C21d7f0e，两个摘要冲突人工保875PR888合关，main实际src/tests/tools空diff；应用后full464/100warning0diag与badge42/5/266另两outer0。
+
+产品单门/固定cut/安装发布/ordinary模式静态子声明和原r1误判、补齐集合原文分别独立限定核完；完整source/extraction/import/Session claim仍unverifiable，当前两原文核也限定完成。fixture寿命断言8<life<10，8.5只是原文值，不冒精确assert。Git输入匹配和现场清理只main命令来源，不冠静态核或独立checker。原1/3(+0)及S3/higher红/全部补偿缺证保持，未实机/部署/发行/WINDOW。当前记录见[evidence](evidence-goop853-current-20261113/completed-scope/verification.md)及[应用后](evidence-goop853-current-20261113/current-r1/result.json)。literal后具名重复child日志退役，生成源/exe入口清；保必要current/rollback、历史轻量失败，不碰local/旧拒绝或三WIP。
 
 ## 修复与执行边界
 
@@ -33,6 +39,6 @@ highercase手工BuildRequest21不能从当时P0/20holes的客户端cut0推出：
 
 ## 输入、清理与交付
 
-本次整合固定八文件：产品Baseline、一份AdmissionFixture、一份LiveTailFixture、显式TEMP runner、旧result和三个当前文档。源/测试沿用原PR883，未删函数或断言；ordinary入口必须同时选`LiveTailOnly`与`LiveTailOrdinaryOnly`，actualGit的`OriginalRef`仍为`0cfc4810`。默认S3 failed与完整highercase failed历史保持。原每轮生成source/exe/私有DLL由入口按absolute/owner/reparse/活跃消费者核后清，raw/result保为历史最小证据；本次仅编辑，未生成运行副本或缓存。含tracked local工作树不强移除，local只走现役prune，不触正式插件/资源/存档/.codegraph/他人WIP。
+本次整合固定八文件：产品Baseline、一份AdmissionFixture、一份LiveTailFixture、显式TEMP runner、旧result和三个当前文档。源/测试沿用原PR883，未删函数或断言；ordinary入口必须同时选`LiveTailOnly`与`LiveTailOrdinaryOnly`，actualGit的`OriginalRef`仍为`0cfc4810`。默认S3 failed与完整highercase failed历史保持。原每轮生成source/exe/私有DLL由入口按absolute/owner/reparse/活跃消费者核后清，raw/result保为历史最小证据；本次受检八输入与原PR883相同，生成source/exe已入口清、literal后重复日志具名退役；含tracked local工作树不强移除，local只走现役prune，不触正式插件/资源/存档/.codegraph/他人WIP。
 
-当前accepted816整合候选尚未编译、测试、独立核验、实机、部署或发行，未使用WINDOW。上表0cfc旧运行不自动覆盖环境875/S4/S5/魔眼的新组合；待编辑停止后以实际暂存候选新检查。完整补偿/import/Session仍缺证，进度保1/3（本轮+0）；父#9不随子范围自动关闭，整个弱网审查尚未完成。
+当前accepted816整合候选已实际编译/ordinary模型正负/角标并应用，待正常PR；未实机、部署或发行，未使用WINDOW。上表0cfc旧运行与顶部当前记录分开，不改写原失败。完整补偿/import/Session仍缺证，进度保1/3（本轮+0）；父#9不随子范围自动关闭，整个弱网审查尚未完成。
