@@ -241,9 +241,9 @@ namespace EtgMultiplayer
                 localDownAnchor = life.anchor;
                 localGhostSpeed = life.ghostSpeed;
                 RecoverCoopPitFall(player);
-                if (!completion.downed || !ownsSnapshot) ApplyCoopDowningNative(player, validate);
+                if (!completion.downed || !ownsSnapshot || !player.IsGhost) ApplyCoopDowningNative(player, validate);
             }
-            else if (heal || completion.downed || ownsSnapshot)
+            else if (heal || completion.downed || ownsSnapshot || player.IsGhost)
             {
                 // Health writes use the completion lease; the shared helper restores presentation.
                 if (heal)
@@ -301,15 +301,16 @@ namespace EtgMultiplayer
                 coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
                 coopSavedPreventDamage = completion.nextCoopDamage;
                 coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;
-                localLifePhase = LifePhaseDowned;
+                localLifePhase = completion.lifeBefore.phase;
             }
             else
             {
                 coopProtectedPlayer = null; coopProtectedPlayerId = 0;
-                if (completion.restoredAlive)
+                if (completion.restoredAlive || completion.lifeBefore.reason == LifeReasonFloorLoad)
                 {
-                    localLifePhase = LifePhaseRecovering;
-                    localRecoveryStart = completion.completedAt;
+                    localLifePhase = completion.lifeBefore.phase == LifePhaseAlive
+                        ? LifePhaseAlive : LifePhaseRecovering;
+                    localRecoveryStart = localLifePhase == LifePhaseAlive ? 0f : completion.completedAt;
                 }
             }
             recoveryProtectedPlayer = null;

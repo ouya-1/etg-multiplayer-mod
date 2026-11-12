@@ -41,7 +41,7 @@ namespace EtgMultiplayer
             scratchGhostCorpseLive.Clear();
 
             int localSlot = IsClient ? mySlot : 0;
-            if (localDowned && gm.PrimaryPlayer != null)
+            if (localDowned && gm.PrimaryPlayer != null && (!IsClient || mySlot > 0))
             {
                 PlayerController local = gm.PrimaryPlayer;
                 PlayerSpaceshipController spaceship = local as PlayerSpaceshipController;

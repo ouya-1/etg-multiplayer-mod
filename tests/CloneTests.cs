@@ -36,6 +36,7 @@ public sealed class PlayerController
     public readonly List<int> passiveItems = new List<int>();
     public PlayerInputState CurrentInputState = PlayerInputState.NoInput;
     public PlayableCharacters characterIdentity;
+    public bool IsGhost;
     public int removals, effects;
     public int GetInstanceID() { return 1; }
     public void RemovePassiveItem(int id)
@@ -215,6 +216,12 @@ namespace EtgMultiplayer
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private void CaptureSettlementPortraits() { }
         private void CaptureRuntimeWeaponIcons() { }
+        private void ClearGhostShots(int slot = -1) { }
+        private void ClearGhostCorpses() { }
+        private void ReleaseGhostCorpse(int slot) { }
+        private void ReleaseMinimapMarkers() { }
+        private void ClearGhostExploration() { }
+        private void ClearGhosts() { }
         private void SuppressTeamWipePresentation() { }
         private void FreezeLocalRunControls() { }
         private void LogBoth(string message) { }
