@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#481当前组合`825bd917`已保原PR484祖先，full461/0diag100warnings、badge42/0+wiring5/0.264.0通过；原W五源码合同/Cookie80/0及修后Hero1434/0、Chest137/0、Boss78/0、NumberTwo62/0按输入相同有限复用。旧Hero1434/4、checker BLOCKED与hash/capture未跑保；5/5(+0)仍仅静态/构建，当前原文限定核完成、待合入，未实机。[S1](issue481-ghost-form-20261105.md)。
+
 #868已PR876合main/关功能与原872，PARTIAL2/3(+0)、第二wholeSession/shotdamage/VFX/实机缺证保。当前856b3290完整460源/0diag100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28均通过，源/适配及原文分立限定核完。primary/legacy/playout重复streams/CSV和旧Audio DLL退役，保currentWeapon/rollbackGoop与Git完整原文；旧refuted/compilefail/保护拒保，不关父8/374。
 
 #851/#852已PR873合main并关功能/原866/869，分别2/3(+1)/2/3(+0)，PARTIAL/实机未验、两第二wholefloorreset缺证保；851第三仅据新full独立证据，旧Read阻断不洗。当前761a777b完整460源/0diag100warnings、tail22/0、install38/0及分立源/适配/原文限定核完；重复cut旧signature强保证refuted，只范围纠正。两模型重复streams/旧Wire DLL退役，保currentGoop/rollbackAudio和Git原bytes/原文；父9不关。
