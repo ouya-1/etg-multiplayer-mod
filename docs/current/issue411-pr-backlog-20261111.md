@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 PR888后完整分页：开放Issue **92**、PR **40**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 PR889后完整分页：开放Issue **91**、PR **39**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#853当前21d7f0e基于accepted816e6c4d正常融合PR883，产品仅Begin max→prefix，wire255/compat266保。冻结8项full464/100warning0diag及ordinary actualcurrent0/0、旧0cfc0/1指定TARGET已检；首控制器路径误判overallFAILED保，单NOTRUNbadge42/5/266另过，completed-scope新评估不冒重跑。应用后full/badge另0，src/tests/tools对受检W25e3b0d空diff只main来源。产品静态子声明、r1误判/补齐原文核完成，完整slice/import/补偿/Session仍unverifiable，8.5仅log而非精确assert；current原文亦限定核完。保1/3(+0)、S3两67/2/higher红及实机缺证，待PR；生成物自清、literal后重复日志退役，必要输入/current/rollback与旧失败保。[专题](weaknet-goop-baseline-admission-20261113.md)。
+#853当前21d7f0e基于accepted816e6c4d正常融合PR883，产品仅Begin max→prefix，wire255/compat266保。冻结8项full464/100warning0diag及ordinary actualcurrent0/0、旧0cfc0/1指定TARGET已检；首控制器路径误判overallFAILED保，单NOTRUNbadge42/5/266另过，completed-scope新评估不冒重跑。应用后full/badge另0，src/tests/tools对受检W25e3b0d空diff只main来源。产品静态子声明、r1误判/补齐原文核完成，完整slice/import/补偿/Session仍unverifiable，8.5仅log而非精确assert；current原文亦限定核完。保1/3(+0)、S3两67/2/higher红及实机缺证，已PR889合入main939d8b96、关功能853/原883；生成物自清、literal后重复日志退役，必要输入/current/rollback与旧失败保。[专题](weaknet-goop-baseline-admission-20261113.md)。
 
 #875当前`7f2c429f`基于accepted131a6a58正常融合PR882，产品只环境专用64窗口最大age账本/准入门和Mod/Door类型。冻结21项11入口各outer0：full464/100warnings/0diagnostics、新91/0vs旧0cda70/3、Major137/Terminal49/Alive30vs旧814cd18/3/Common74/Fireplace134/Kick146/Torch87/Water109/Curse75/badge42+5/266。应用后full/badge另各0，相关src/tests/tools对受检W e79c1010空diff仅main命令来源。产品/适配子声明及两轮原文独立限定核完，完整适配claim仍unverifiable；Minor终态重放/全import/Session/原生不冒覆盖，保1/3(+0)、原FAIL及第2/3缺证，已PR888合入main816e6c4d并关功能875/原882、实机未验。生成物自清、literal后重复日志退役，必要current/rollback保，local/旧拒绝/WIP不动。[专题](weaknet-environment-ordering-20261113.md)。
 
