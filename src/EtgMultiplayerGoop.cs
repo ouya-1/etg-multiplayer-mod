@@ -1651,11 +1651,11 @@ namespace EtgMultiplayer
                 }
                 return false;
             }
-            // New terrain is independent: apply native circle/ring/line as it
-            // arrives, despite older holes or an in-flight baseline. Only
-            // transformations depend on prior terrain order; missed creations
-            // remain in the repair stream and cannot block the live trail.
-            if (op.kind >= GoopWire.OpIgniteCircle && op.kind <= GoopWire.OpElectrifyLine)
+            // New circle/ring/line/rect terrain and AddCell stay independent of
+            // older holes or an in-flight baseline. Transformations and removals
+            // depend on prior terrain: repair missed creations before deleting them.
+            if ((op.kind >= GoopWire.OpRemoveCircle && op.kind <= GoopWire.OpElectrifyLine)
+                || op.kind == GoopWire.OpRemoveCell || op.kind == GoopWire.OpForceClearCell)
             {
                 if (goopSnapshotRequired || clientGoopBaselinePhase != GoopBaselinePhaseIdle)
                 {
