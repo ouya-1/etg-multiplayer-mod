@@ -27,7 +27,7 @@ $full = @('EtgMultiplayerTransport.cs','EtgMultiplayerTransportPolicy.cs','EtgMu
     'EtgMultiplayerMimicBeamWire.cs','EtgMultiplayerDragunIntroWire.cs','EtgMultiplayerBossChildrenWire.cs',
     'EtgMultiplayerAuthoredAudioDelivery.cs','EtgMultiplayerReliableStream.cs')
 if ($Adapter) {
-    $members['EtgMultiplayerMod.cs'] += @('NoteUntoleratedDrop','ProcessTransportRecovery',
+    $members['EtgMultiplayerMod.cs'] += @('NoteUntoleratedDrop','ProcessTransportRecovery','SetManualPeer',
         'BroadcastPacket','SendTo','TrySendTo','ChannelIdOf','PeerSendable','UntoleratedDropLimit')
     $members['EtgMultiplayerSession.cs'] = @('PeerTimeout')
     $members['EtgMultiplayerProfiler.cs'] = @('InnerMessageType')

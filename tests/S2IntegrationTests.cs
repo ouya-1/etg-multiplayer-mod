@@ -38,7 +38,20 @@ namespace EtgMultiplayer
         private readonly Guid wireSessionId = Guid.NewGuid();
         private bool TransportReady { get { return activeTransport != null; } }
         private PeerHandle manualPeer;
-        private bool HasManualPeer { get { return manualPeer.IsValid; } }
+        private bool HasManualPeer;
+        private Guid admissionAttemptId;
+        internal enum TransportKind { None = 0, Udp = 1, Steam = 2 }
+        private TransportKind activeTransportKind = TransportKind.None;
+        private UdpTransport udpTransport;
+        // Compile boundary only; S2's recovery scenario selects Steam explicitly.
+        // No fake UDP id allocation: the dedicated #806 suite owns that evidence.
+        private sealed class UdpTransport
+        {
+            internal PeerHandle HandleFor(System.Net.IPEndPoint endpoint)
+            {
+                throw new NotSupportedException("UDP handle allocation is not covered by this legacy fixture");
+            }
+        }
         private readonly SteamLobbySession steamLobby = new SteamLobbySession(true);
         private sealed class StreamsStub { internal void DropWhere(Guid session, object origin, int floor, byte domain) { } }
         private readonly StreamsStub blankStreams = new StreamsStub();
@@ -395,7 +408,8 @@ namespace EtgMultiplayer
             using (s.Transport)
             {
                 EtgMultiplayerPlugin p = s.Plugin;
-                p.IsClient = true; p.hosting = false; p.manualPeer = s.Peer;
+                p.IsClient = true; p.hosting = false; p.SetManualPeer(s.Peer);
+                p.activeTransportKind = TransportKind.Steam;
                 SteamLobbyMetadata meta = new SteamLobbyMetadata();
                 meta.Protocol = WireProtocol.Revision; meta.Recovery = 6; meta.ContentHash = "A1B2C3D4";
                 meta.HostSteamId = "76561198000000001"; meta.SessionLabel = "s2-test";
