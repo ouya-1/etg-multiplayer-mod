@@ -8,6 +8,7 @@
 |---|---|---|
 | [#744](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/744) | Gitea非GET请求在不确定写入结果后自动重发 | 修复仅GET保留重试，写失败提示回读；独立API离线6个test方法通过，独立静态核验confirmed，提交PR。没有NAS曾重复记录的实测主张 |
 | [#745](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/745) | 同一连接身份/世界代的普通主动道具拒绝未确认，32条后阻止后续请求 | 独立静态confirmed，修复中。换代/身份重绑会清表，不是跨会话永久失效 |
+| [#818](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/818) | 根开发说明仍要求旧SHA身份绑定，与现役指南冲突 | 保文件改短导航，2/2（本轮+2），实际目标/限定diff检查及源码、命令raw分核完成；实际消费者影响未证，无产品/实机验收。[轻量证据](evidence-rootdev818-20261112/summary.md) |
 
 ### #744当前整合
 
