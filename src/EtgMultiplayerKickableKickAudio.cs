@@ -32,10 +32,23 @@ namespace EtgMultiplayer
 
         private readonly Queue<KickableKickAudioWire.Record> kickableKickAudioQueue
             = new Queue<KickableKickAudioWire.Record>();
+        private sealed class KickableKickAudioPending
+        {
+            public KickableKickAudioWire.Record[] records;
+            public int start, count;
+            public byte[] packet;
+            public readonly List<PeerHandle> targets = new List<PeerHandle>();
+        }
+        private KickableKickAudioPending kickableKickAudioPending;
+        private uint kickableKickAudioEpoch;
+        private Guid kickableKickAudioSession;
+        private int kickableKickAudioFloor;
         private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
         private uint kickableKickAudioNextSeq;
         private long kickableKickAudioCaptured, kickableKickAudioQueueFull, kickableKickAudioNoBinding;
-        private long kickableKickAudioSent, kickableKickAudioSendFailed, kickableKickAudioSendNotConnected;
+        // Sent/Attempts 是事件×目标计数；Buffered 是交给既有 GunSoul 暂存的事件数，非 SDK 接受。
+        private long kickableKickAudioSent, kickableKickAudioSendAttempts, kickableKickAudioBuffered;
+        private long kickableKickAudioSendFailed, kickableKickAudioSendNotConnected;
         private long kickableKickAudioReceived, kickableKickAudioReplayed, kickableKickAudioRejected;
         private long kickableKickAudioDuplicate, kickableKickAudioMissingEmitter, kickableKickAudioReplayFailed;
         private long kickableKickAudioLogLines;
@@ -46,14 +59,28 @@ namespace EtgMultiplayer
         private void CaptureKickableKickAudio(KickableBinding binding, int requesterSlot)
         {
             if (!hosting || IsClient || !sessionStarted) return;
+            // 换 scope 时先让现有 Tick 退休旧待发内容，再采集新事件。
+            if (kickableKickAudioEpoch != sessionEpoch || kickableKickAudioSession != wireSessionId
+                || kickableKickAudioFloor != hostFloorCounter) TickKickableKickAudio();
             if (binding == null || binding.id <= 0)
             {
                 kickableKickAudioNoBinding++;
                 return;
             }
-            if (kickableKickAudioQueue.Count >= KickableKickAudioQueueLimit)
+            int pendingCount = kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count;
+            if (kickableKickAudioQueue.Count + pendingCount >= KickableKickAudioQueueLimit)
             {
-                kickableKickAudioQueue.Dequeue();
+                // 已接受的目标不回退；容量溢出仍淘汰最旧的待发事件。
+                if (pendingCount > 0)
+                {
+                    KickableKickAudioPending pending = kickableKickAudioPending;
+                    pending.start++;
+                    pending.count--;
+                    if (pending.count == 0) kickableKickAudioPending = null;
+                    else pending.packet = KickableKickAudioWire.Build(0, pending.records,
+                        pending.start, pending.count, ProtocolRevision);
+                }
+                else kickableKickAudioQueue.Dequeue();
                 kickableKickAudioQueueFull++;
             }
             KickableKickAudioWire.Record record;
@@ -71,33 +98,88 @@ namespace EtgMultiplayer
                 + " requester=" + record.requesterSlot);
         }
 
-        // 每帧：有队列就发一包。无 ACK、不重传，失败如实计数。
+        // 只重试 SDK 未接受的目标。旧批次完成前不发后批，保收端 eventSeq 高水位的顺序。
         private void TickKickableKickAudio()
         {
-            if (kickableKickAudioQueue.Count == 0) return;
+            if (kickableKickAudioEpoch != sessionEpoch || kickableKickAudioSession != wireSessionId
+                || kickableKickAudioFloor != hostFloorCounter)
+            {
+                kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
+                    + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
+                kickableKickAudioQueue.Clear();
+                kickableKickAudioPending = null;
+                kickableKickAudioEpoch = sessionEpoch;
+                kickableKickAudioSession = wireSessionId;
+                kickableKickAudioFloor = hostFloorCounter;
+            }
+            if (kickableKickAudioQueue.Count == 0 && kickableKickAudioPending == null) return;
             if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0
                 || wireSessionId == Guid.Empty)
             {
-                kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count;
+                kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
+                    + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
                 kickableKickAudioQueue.Clear();
+                kickableKickAudioPending = null;
                 return;
             }
-            int count = kickableKickAudioQueue.Count < KickableKickAudioWire.MaxRecords
-                ? kickableKickAudioQueue.Count : KickableKickAudioWire.MaxRecords;
-            KickableKickAudioWire.Record[] records = new KickableKickAudioWire.Record[count];
-            for (int i = 0; i < count; i++) records[i] = kickableKickAudioQueue.Dequeue();
-            byte[] packet = KickableKickAudioWire.Build(0, records, 0, count, ProtocolRevision);
-            if (packet == null)
+            bool buffering = gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3;
+            // 不能直发越过 GunSoul 屏障，也不能将部分已接受的旧批次交给全体广播重发。
+            if (buffering && kickableKickAudioPending != null) return;
+            if (kickableKickAudioPending == null)
             {
-                kickableKickAudioSendFailed += count;
-                return;
+                int count = kickableKickAudioQueue.Count < KickableKickAudioWire.MaxRecords
+                    ? kickableKickAudioQueue.Count : KickableKickAudioWire.MaxRecords;
+                KickableKickAudioWire.Record[] records = new KickableKickAudioWire.Record[count];
+                for (int i = 0; i < count; i++) records[i] = kickableKickAudioQueue.Dequeue();
+                byte[] packet = KickableKickAudioWire.Build(0, records, 0, count, ProtocolRevision);
+                if (packet == null)
+                {
+                    kickableKickAudioSendFailed += count;
+                    return;
+                }
+                if (buffering)
+                {
+                    // 保持既有 reset 暂存/phase3 flush 语义；暂存成功不是 SDK 接受。
+                    if (BroadcastWorldPacket(packet)) kickableKickAudioBuffered += count;
+                    else kickableKickAudioSendNotConnected += count;
+                    return;
+                }
+                KickableKickAudioPending pending = new KickableKickAudioPending {
+                    records = records, count = count, packet = packet };
+                if (TransportReady)
+                    foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                        if (pair.Value.assignedSlot > 0 && pair.Value.lastRx < PeerTimeout && PeerSendable(pair.Key))
+                            pending.targets.Add(pair.Key);
+                if (pending.targets.Count == 0)
+                {
+                    kickableKickAudioSendNotConnected += count;
+                    return;
+                }
+                kickableKickAudioPending = pending;
             }
-            if (!BroadcastWorldPacket(packet))
+            KickableKickAudioPending batch = kickableKickAudioPending;
+            for (int i = batch.targets.Count - 1; i >= 0; i--)
             {
-                kickableKickAudioSendNotConnected += count;
-                return;
+                PeerHandle target = batch.targets[i];
+                Peer peer;
+                if (!peers.TryGetValue(target, out peer) || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout)
+                {
+                    kickableKickAudioSendNotConnected += batch.count;
+                    batch.targets.RemoveAt(i);
+                    continue;
+                }
+                if (!TransportReady || !PeerSendable(target)) continue;
+                kickableKickAudioSendAttempts += batch.count;
+                SendResult result = TrySendWorldPacketToPeer(batch.packet, target);
+                if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                {
+                    kickableKickAudioSent += batch.count;
+                    batch.targets.RemoveAt(i);
+                }
+                else if (result != SendResult.WouldBlock && result != SendResult.NotConnected)
+                    kickableKickAudioSendFailed += batch.count;
             }
-            kickableKickAudioSent += count;
+            if (batch.targets.Count == 0) kickableKickAudioPending = null;
         }
 
         private void HandleKickableKickAudio(byte[] data)
