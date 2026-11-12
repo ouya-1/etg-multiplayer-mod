@@ -4,7 +4,7 @@
 
 ## 当前接收
 
-2026-11-12，已接受PR873/main814cd537，正常融合原PR872，四产品路径无冲突，旧摘要语义保Goop/Audio/双Wire/幽灵及263/wire255。原2/3(+0)保持，第二wholeSession/shot/damage和原生VFX仍缺证。计划新完整编译、完整primary12/charge1/旧weapon104单侧正控、正式legacy49/290与当前Monotonic/原Playout回归，各入口一次。控制区primary runner只去原baseline/chargecontrol取源和验收，显式当前fixture/literal路径、baselineExecutedfalse；原完整fixture/实际draw/提取/flags/超时/清理保。原negative/charge耦合失败/旧wrapper BLOCKED不重跑不洗绿，当前尚无新结果。
+2026-11-12，受检当前`856b3290`，已接受PR873/main814cd537，正常融合原PR872，四产品无冲突、263/wire255/GoopAudio保。非编辑四入口各一次：完整460/63PNG/18refs、compiler0/0diag100warnings；primary12/0、charge1/0、weapon104/0；haspos49/0、room290/0；当前Monotonic14828/0及旧28/0。当前primary/legacy/playout compile/run均0且无timeout，warnings20/26/7/0；限定源/适配和当前数值原文分立核完，Git/物理项保执行者来源。控制区只跳旧negative，原完整fixtures/Draw/charge/flags/超时/清理保。原2/3(+0)/第二wholeSession/shotdamage/VFXspawn缺证保，未实机，见[当前执行](evidence-weaknet868-20261112/current-r1/execution.md)。
 
 ## 修改
 
