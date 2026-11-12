@@ -1,6 +1,12 @@
 # #815 首层 UDP 准入
 
-当前进度：已勾 3/3（本轮 +3）。限定离线修复完成，待正常PR合入；未实机。
+当前进度：已勾 3/3（本轮 +0）。当前PR820正常融合已接受PR822/main；未实机。原+3只属于下节原交付。
+
+## 当前组合检查
+
+当前候选`2d0dec81`、基线`1f8f0f15`，产品只原Identity10行。独立当前完整455源/63资源/18引用/compiler0、0诊断/100警告；局部current41/0、fixed-old37PASS/4预登记FAIL，compile0/0、run0/1、四过程complete/no timeout。当前编译25条CS0649，旧对照26条（25 CS0649+1 CS0414），中文乱码原样保。主控fixedscript一次outer0/两个child0，前后源HEAD/status不变。[当前原始结果](evidence-firstload815-20261112/current-r1/result.json)另记，不据旧0536 full冒新组合。
+
+当前十行准入/直接流程限定独立confirmed（7calls/4source）；[当前原始记录与接受契约](evidence-firstload815-20261112/current-r1/verification.md)另获限定confirmed（8calls/4source），两套完整ROW/summary及四失败名单亲核，无本范围阻塞。原13c0与当前所用十二项局部源/测试输入由主控Git确认无diff，不扩大到全产品正确；未真实接包/握手/任意未Begun后层/发生率。原r1/r2blocked及r3来源不改写。
 
 ## 修改与验收
 
