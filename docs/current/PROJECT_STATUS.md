@@ -26,7 +26,7 @@
 
 **PR积压**：[积压](issue411-pr-backlog-20261111.md)。#457 PARTIAL、#488等父、#609未实现。
 
-**并行审查**：[范围](project-audit-20261111.md)、[弱网](weak-network-audit-20261112.md)。#751/PR753 PARTIAL；子agent共享≤10。
+**并行审查**：[范围](project-audit-20261111.md)、[弱网](weak-network-audit-20261112.md)。#751/PR753 PARTIAL；#858编码正负186项功能0失败、原5GetBytes/候选0、全编译及限定独立核完成，待最新组合，见[专题](weaknet-hover-allocation-20261112.md)；子agent共享≤10。
 
 - 近期合入、原勾选/失败/缺证见[积压](issue411-pr-backlog-20261111.md)。#466设计/#469输入不代幽灵整体；弱网#826/#828/#829/#830/#837/#841已合关，#841后验partial保。#840当前编译/50项回归及限定核验完成待合；均未实机。
 

@@ -222,16 +222,23 @@ namespace EtgMultiplayer
             if (definition == null || definition.Length < HoverPoseLength) return;
             int gun = gunId < 0 ? 0 : (gunId > 65535 ? 65535 : gunId);
             int sprite = spriteId < 0 ? 0 : (spriteId > 65535 ? 65535 : spriteId);
-            BitConverter.GetBytes((ushort)gun).CopyTo(definition, HoverGunIdOffset);
-            BitConverter.GetBytes((ushort)sprite).CopyTo(definition, HoverSpriteIdOffset);
+            definition[HoverGunIdOffset] = (byte)(gun & 0xFF);
+            definition[HoverGunIdOffset + 1] = (byte)(gun >> 8);
+            definition[HoverSpriteIdOffset] = (byte)(sprite & 0xFF);
+            definition[HoverSpriteIdOffset + 1] = (byte)(sprite >> 8);
             float wrapped = aimDegrees % 360f;
             if (wrapped < 0f) wrapped += 360f;
             int aim = (int)Math.Round(wrapped * HoverAimScale, MidpointRounding.AwayFromZero);
             if (aim >= 65536) aim -= 65536;
             if (aim < 0) aim = 0;
-            BitConverter.GetBytes((ushort)aim).CopyTo(definition, HoverAimOffset);
-            BitConverter.GetBytes(QuantiseHoverRel(relX)).CopyTo(definition, HoverRelXOffset);
-            BitConverter.GetBytes(QuantiseHoverRel(relY)).CopyTo(definition, HoverRelYOffset);
+            definition[HoverAimOffset] = (byte)(aim & 0xFF);
+            definition[HoverAimOffset + 1] = (byte)(aim >> 8);
+            short x = QuantiseHoverRel(relX);
+            short y = QuantiseHoverRel(relY);
+            definition[HoverRelXOffset] = (byte)(x & 0xFF);
+            definition[HoverRelXOffset + 1] = (byte)((x >> 8) & 0xFF);
+            definition[HoverRelYOffset] = (byte)(y & 0xFF);
+            definition[HoverRelYOffset + 1] = (byte)((y >> 8) & 0xFF);
             definition[HoverCreatorIndexOffset] = creatorIndex;
             definition[HoverCreatorKindOffset] = creatorKind;
         }
