@@ -2,11 +2,13 @@ param(
     [string]$SourceRoot = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [Parameter(Mandatory)][string]$ParserRoot,
     [string]$OutputRoot = '',
-    [ValidateRange(1000, 30000)][int]$ChildTimeoutMs = 30000
+    [ValidateRange(1000, 30000)][int]$ChildTimeoutMs = 30000,
+    [ValidateSet('remove-order', 'interleaved')][string]$Mode = 'remove-order'
 )
-# #848: real product member spans + GoopWire; only native/catalog/transport boundaries are fixtures.
+# #848/#860: real product member spans + GoopWire; only native/catalog/transport boundaries are fixtures.
 # Inputs are read in place. No frozen-copy, hash, input-fence or legacy receipt helpers.
-# Default fixture entry is --remove-order. Original GoopOperationTests assertions remain unrun here.
+# Default --remove-order stays unchanged. --interleaved-remove diagnoses newer terrain lost to older replay.
+# Original GoopOperationTests assertions remain unrun here; diagnostic failures are not expected passes.
 # Run this script with PowerShell 7 -NoProfile; bound the outer invocation to 120 seconds.
 # Exit: 0 passed, 1 failed assertions, 2 blocked (compile/launch/timeout/missing result/cleanup).
 $ErrorActionPreference = 'Stop'
@@ -14,6 +16,12 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $SourceRoot = [IO.Path]::GetFullPath($SourceRoot)
 $ParserRoot = [IO.Path]::GetFullPath($ParserRoot)
 $fixture = Join-Path $PSScriptRoot 'GoopOperationTests.cs'
+$interleavedFixture = Join-Path $PSScriptRoot 'GoopInterleavedRemoveTests.cs'
+$fixtureList = @($fixture, $interleavedFixture)
+$issue = if ($Mode -eq 'interleaved') { 860 } else { 848 }
+$summaryLabel = if ($Mode -eq 'interleaved') { 'GOOP_INTERLEAVED_REMOVE' } else { 'GOOP_REMOVE_ORDER' }
+$entrypoint = if ($Mode -eq 'interleaved') { '--interleaved-remove' } else { '--remove-order' }
+$summaryPattern = '^' + [regex]::Escape($summaryLabel) + ' checks=\d+ failures=\d+ nativeUnityExecution=false$'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
 $sourceFiles = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerGoopBaseline.cs',
@@ -36,7 +44,10 @@ $members = [ordered]@{
         'GoopReplayCellForceClear')
 }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
-if (!$OutputRoot) { $OutputRoot = Join-Path $tempRoot ('goop-remove-848-' + [guid]::NewGuid().ToString('N')) }
+if (!$OutputRoot) {
+    $outputPrefix = if ($Mode -eq 'interleaved') { 'goop-interleaved-860-' } else { 'goop-remove-848-' }
+    $OutputRoot = Join-Path $tempRoot ($outputPrefix + [guid]::NewGuid().ToString('N'))
+}
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot).TrimEnd('\', '/')
 if (!$OutputRoot.StartsWith($tempRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'OutputRoot must be a fresh directory under TEMP.'
@@ -103,7 +114,7 @@ try {
     $repository = Split-Path $SourceRoot -Parent
     $baseline = ((& git -C $repository rev-parse HEAD) -join '').Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read source baseline commit.' }
-    foreach ($path in $sourceList + @($fixture, $compiler,
+    foreach ($path in $sourceList + $fixtureList + @($compiler,
         (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.dll'),
         (Join-Path $ParserRoot 'Microsoft.CodeAnalysis.CSharp.dll'))) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing input: $path" }
@@ -144,17 +155,17 @@ try {
         "-r:$framework/System.dll", "-r:$framework/System.Core.dll") +
         @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs',
             'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerGoopWire.cs' | ForEach-Object { Join-Path $SourceRoot $_ }) +
-        @($generated, $fixture)
+        @($generated) + $fixtureList
     $compile = Invoke-Child 'compile' $compiler $arguments
     if ($compile.record.error -or $compile.record.timedOut -or $compile.record.exitCode -ne 0) {
         throw "Compilation did not pass: exit=$($compile.record.exitCode) timeout=$($compile.record.timedOut) error=$($compile.record.error)"
     }
-    $run = Invoke-Child 'run' $exe @('--remove-order')
+    $run = Invoke-Child 'run' $exe @($entrypoint)
     if ($run.record.error -or $run.record.timedOut -or !$run.record.terminal) {
         throw "Fixture did not complete: $($run.record.error) timeout=$($run.record.timedOut)"
     }
     $summaries = @($run.stdout -split "`r?`n" | Where-Object {
-        $_ -match '^GOOP_REMOVE_ORDER checks=\d+ failures=\d+ nativeUnityExecution=false$'
+        $_ -match $summaryPattern
     })
     if ($summaries.Count -ne 1) { throw 'Missing or ambiguous fixture summary.' }
     $match = [regex]::Match($summaries[0], 'checks=(\d+) failures=(\d+)')
@@ -193,8 +204,8 @@ try {
         $status = 'blocked'
         $reason = ($reason + '; ' + $cleanup).Trim(';', ' ')
     }
-    $result = [ordered]@{ issue = 848; status = $status; reason = $reason; baseline = $baseline;
-        sourceRoot = $SourceRoot; sourceList = $sourceList; fixture = $fixture; runner = $PSCommandPath;
+    $result = [ordered]@{ issue = $issue; mode = $Mode; status = $status; reason = $reason; baseline = $baseline;
+        sourceRoot = $SourceRoot; sourceList = $sourceList; fixture = $fixture; fixtures = $fixtureList; runner = $PSCommandPath;
         parserRoot = $ParserRoot; compiler = $compiler; members = @($spans);
         commands = @($commands); children = @($children | ForEach-Object { $_.record });
         checks = $checks; failures = $failures; childTimeoutMs = $ChildTimeoutMs;
@@ -205,7 +216,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $OutputRoot 'result.json'), ($result | ConvertTo-Json -Depth 12))
     foreach ($child in $children) { $child.process.Dispose() }
 }
-Write-Output ("GOOP_REMOVE_ORDER status=$status checks=$checks failures=$failures result=" + (Join-Path $OutputRoot 'result.json'))
+Write-Output ("$summaryLabel status=$status checks=$checks failures=$failures result=" + (Join-Path $OutputRoot 'result.json'))
 if ($status -eq 'passed') { exit 0 }
 if ($status -eq 'failed') { exit 1 }
 exit 2
