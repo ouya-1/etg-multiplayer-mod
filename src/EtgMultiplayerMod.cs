@@ -93,7 +93,8 @@ namespace EtgMultiplayer
         // 0.258.0 = **未部署**：#529 团队Spice污染状态0xEB与生成快照P:Spice；内包wire byte仍255。
         // 0.259.0 = **未部署**：#572 原成功拾取闪光事件改用0x1E，保留Superhot 0xD9与wire byte255。
         // 0.260.0 = **未部署**：#628 Marine原失甲掉盔事件0xE1；内包wire byte仍255。
-        public const string PluginVersion = "0.260.0";
+        // 0.261.0 = **未部署**：#608 既有Kickable flags bit4携原生timerVFX活动状态；wire byte仍255。
+        public const string PluginVersion = "0.261.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
