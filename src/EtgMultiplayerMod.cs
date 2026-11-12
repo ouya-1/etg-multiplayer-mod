@@ -97,7 +97,8 @@ namespace EtgMultiplayer
         // 0.262.0 = **未部署**：#555 恶魔脸水弹共享奖励事务使用Environment kind15；保留CursePot13/Torch14与wire byte255。
         // 0.263.0 = **未部署**：#473 0x34追加本人固定倒地锚点8B，0x74 bit16携活人探索并集；wire byte仍255。
         // 0.264.0 = **未部署**：#481 0x34尾追加冻结幽灵速度，0x60记录56→60B；core56/记录104B与wire byte255保留。
-        public const string PluginVersion = "0.264.0";
+        // 0.265.0 = **未部署**：#487 新增0xE2意图/0xE3状态/0xE4终点与主机最终非致死门；现有包形与wire byte255保留。
+        public const string PluginVersion = "0.265.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1996,6 +1997,7 @@ namespace EtgMultiplayer
             TickPlayerVitals(dt);
             TickPlayerViewport(dt);
             TickCoopLifecycle(dt);
+            TickGhostShots(dt);
             TickCoopPastDuel();
             TickNumberTwo();
             TickRemoteTargets(dt);
@@ -2629,11 +2631,12 @@ namespace EtgMultiplayer
             inst.RecordDeathDirection(__instance, finalDamageDirection);
         }
 
-        public static void HealthHaverDamageHook(HealthHaver __instance, CoreDamageTypes damageTypes,
-            DamageCategory damageCategory)
+        public static void HealthHaverDamageHook(HealthHaver __instance, string sourceName,
+            CoreDamageTypes damageTypes, DamageCategory damageCategory)
         {
             EtgMultiplayerPlugin inst = Instance;
             if (inst == null || !inst.hosting) return;
+            if (inst.IsGhostDamage(__instance, sourceName)) return;
             inst.RecordDamageCause(__instance, damageTypes, damageCategory);
         }
 
@@ -6196,6 +6199,7 @@ namespace EtgMultiplayer
 
         private void ClearGhosts()
         {
+            ClearGhostShots();
             foreach (KeyValuePair<int, GameObject> kv in ghosts)
             {
                 // The outline is released while the body it belongs to still exists.
@@ -6495,6 +6499,9 @@ namespace EtgMultiplayer
                 // #370：死亡附属物事实是死亡事务的一部分（同 0x1A/0x1B），丢失无法本地重建。
                 || type == EnemyDeathDropWire.Message
                 || type == EnemyFormWire.Message
+                || type == GhostShotWire.MsgGhostShotIntent
+                || type == GhostShotWire.MsgGhostShotState
+                || type == GhostShotWire.MsgGhostShotEnd
                 || type == MsgProjectileRemove
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
@@ -7078,6 +7085,8 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, 0);
             }
             else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
+            else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
+            else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
             else if (type == MsgMagnificenceState) { if (IsClient) AcceptMagnificenceState(data); }
             // P5-26：主机的 Jam 判定与整层集合（客户端只重放，绝不自己掷点）。
@@ -7438,6 +7447,10 @@ namespace EtgMultiplayer
                     return data.Length == GripMasterBanishWire.Size;
                 case BelloReactionWire.Message:
                     return data.Length >= BelloReactionWire.FiringSize && data.Length <= BelloReactionWire.MaxPacketSize;
+                case GhostShotWire.MsgGhostShotIntent:
+                case GhostShotWire.MsgGhostShotState:
+                case GhostShotWire.MsgGhostShotEnd:
+                    return GhostShotWire.ValidateShape(data, ProtocolRevision);
                 // P5-10：两个固定形状的加法型包（状态整份 / 累计量上报），长度与版本都按常量判。
                 case MsgMagnificenceState:
                     return data.Length == MagnificenceStateSize && data[7] == ProtocolRevision

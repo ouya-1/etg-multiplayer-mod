@@ -114,8 +114,8 @@ def wire_contract(files):
     assert "SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor)" in parser
     assert "packet[offset + 51] > 5" in parser and "ApplyHeroSacrificePause();" in parser
     assert "public const byte Revision = 255;" in files["Protocol"]
-    assert "public const int CompatibilityRevision = 264;" in files["Protocol"]
-    assert 'public const string PluginVersion = "0.264.0";' in files["Mod"]
+    assert "public const int CompatibilityRevision = 265;" in files["Protocol"]
+    assert 'public const string PluginVersion = "0.265.0";' in files["Mod"]
 
 
 def teardown_contract(files):
