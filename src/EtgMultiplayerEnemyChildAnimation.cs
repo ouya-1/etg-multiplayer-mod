@@ -294,6 +294,9 @@ namespace EtgMultiplayer
         private void StorePendingEnemyChildAnimation(EnemyChildAnimationWire.Record record)
         {
             if (record == null) return;
+            PendingChildAnimation existing;
+            if (enemyChildAnimationPending.TryGetValue(record.id, out existing)
+                && !IsEnemySampleNewer(record.seq, existing.record.seq)) return;
             PendingChildAnimation pending = new PendingChildAnimation();
             pending.record = new EnemyChildAnimationWire.Record();
             pending.record.id = record.id;
@@ -306,6 +309,7 @@ namespace EtgMultiplayer
             pending.record.rotZ = record.rotZ;
             pending.record.scaleX = record.scaleX;
             pending.record.scaleY = record.scaleY;
+            pending.record.frame = record.frame;
             pending.record.seq = record.seq;
             pending.expiresAt = Time.unscaledTime + EnemyChildAnimationPendingTtl;
             enemyChildAnimationPending[record.id] = pending;
