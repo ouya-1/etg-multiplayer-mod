@@ -144,6 +144,7 @@ public class ShrineBenefit
     public BenefitType benefitType;
     public StatModifier[] statMods;
 }
+public class tk2dSpriteAnimator { }
 public static class GlassPrayerGeometry
 {
     public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }
@@ -439,7 +440,12 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer;
             return null;
         }
+#if SHRINE_BODY_CACHE
+        private static tk2dBaseSprite FindBodySprite(GameObject ghost) { return ghost == null ? null : ghost.sprite; }
+        private static tk2dSpriteAnimator FindBodyAnimator(GameObject ghost) { return null; }
+#else
         private tk2dBaseSprite BodySpriteFor(int slot, GameObject ghost) { return ghost == null ? null : ghost.sprite; }
+#endif
 #if !SHRINE_IDENTITY_PROBE
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private bool RemoteIdentityAdmitted(int slot, uint origin, Peer peer)
@@ -829,10 +835,21 @@ namespace EtgMultiplayer
                     && AkSoundEngine.events.Count == 3 && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1,
                     "missing body replayed audio/consume/fragments or ended prayer");
                 ghost.sprite = new tk2dBaseSprite { transform = ghost.transform, WorldCenter = new Vector2(10, 10) };
+#if SHRINE_BODY_CACHE
+                p.DrainShrineReplays();
+                Check(!accepted.stateReplay.attempted && !accepted.stateReplay.done && !accepted.stateReplay.failed
+                    && SpawnManager.effects.Count == 0 && AkSoundEngine.events.Count == 3 && glass.minimapRemovals == 1,
+                    "same ghost null body cache was bypassed; this does not prove a native late-component lifecycle");
+                // TickGhosts clears the cache when replacing a body; MakeGhost finishes before publication.
+                p.ghostBodies.Remove(0);
+                GameObject replacement = new GameObject();
+                replacement.sprite = new tk2dBaseSprite { transform = replacement.transform, WorldCenter = new Vector2(10, 10) };
+                p.ghosts[0] = replacement;
+#endif
                 p.DrainShrineReplays(); p.HandleShrineStatePacket(packet); p.DrainShrineReplays();
                 Check(accepted.stateReplay.done && SpawnManager.effects.Count == 1 && AkSoundEngine.events.Count == 3
                     && glass.minimapRemovals == 1 && glass.ShatterSystem.particles.plays == 1 && NativeFixture.attempts == 0,
-                    "late body did not finish prayer once without replaying earlier side effects");
+                    "late replacement body did not finish prayer once without replaying earlier side effects");
             });
             Case("glass-spent-repeat-local-and-nonglass-are-silent", delegate {
                 foreach (int scenario in new int[] { 0, 1, 2, 3 })

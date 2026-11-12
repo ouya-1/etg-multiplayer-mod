@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#682/#685玻璃同轴候选`814e66ff`基于PR808/261，原PR684/687正常merge保祖先且保#677。完整455源编译0/102warning、四产品事务fixture163项/0失败、Prayer13/audio13/shatter12 AST通过；21主控预制单改负控均compile0/test1/163summary及具名FAIL。原始结果解释限定独立confirmed，最终产品语义待核；原S2基线/父hash与R1/R2缺证，保两票1/4(+0)，未实机。重复负控源已限定退役，原raw/轻量生成说明与Git候选保，旧保护拒绝/local不碰。[专题](glass-shrine-feedback-20261112.md)。
+#682/#685玻璃同轴候选`814e66ff`基于PR808/261，原PR684/687正常merge保祖先且保#677。完整455源编译0/102warning、四产品事务fixture163项/0失败、Prayer13/audio13/shatter12 AST通过；21主控预制单改负控均compile0/test1/163summary及具名FAIL。原始结果解释限定独立confirmed；源审另发现旧fixture绕真实null身体缓存，窄独立核确认模型差异、原生可达性unverifiable，不加产品guard。仅两测试文件b28e9df0补真实缓存AST与替换恢复，修后正163/0、五负2/4/1/2/1均compile0/test1；修正/正控raw独立confirmed，五负仅checker汇总来源，不冒逐raw核；原S2基线/父hash与R1/R2缺证，保两票1/4(+0)，未实机。重复负控源已限定退役，原raw/轻量生成说明与Git候选保，旧保护拒绝/local不碰。[专题](glass-shrine-feedback-20261112.md)。
 
 - 基线 `b7632247`，整合 PR [#715](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/715)，合并提交 `accddd9b`。
 - 2026-11-11 实时 API：开放 Issue **179**、PR **100**；起始为179/134。关闭PR不等于产品验收率上升。

@@ -24,6 +24,7 @@ while ($null -ne $ancestor) {
 }
 $names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs', 'EtgMultiplayerShrineTransactions.cs')
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
+$inputs += Join-Path $Source 'EtgMultiplayerPlayerPresentation.cs'
 $inputs += Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
 $inputs += @(foreach ($name in $libraries) { Join-Path $BepInExCore $name })
@@ -35,8 +36,8 @@ $expectedCase = ''
 $result = [ordered]@{
     mutation=$Mutation; expectedCase=''; status='INCOMPLETE'; source=$Source; out=$Out; bepInExCore=$BepInExCore
     expectedFailure=[bool]$ExpectFailure; compilerInvoked=$false; compileExit=$null; clrProductExecuted=$false; testExit=$null
-    nativeUnityExecution=$false; harmonyExecution=$false; projection='none; complete four product source files'
-    boundary='fixture Unity objects, native costs/effects/conversations, clock, identity registry and transport; no Unity/Wwise/native or dual-end acceptance'
+    nativeUnityExecution=$false; harmonyExecution=$false; projection='complete four shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery is a fixture boundary'
+    boundary='fixture Unity objects/component discovery, native costs/effects/conversations, clock, identity registry and transport; actual body cache executes but does not establish a native late-component lifecycle; no Unity/Wwise/native or dual-end acceptance'
     codecRevision=255; compatibilityRevision=261; pluginVersion='0.261.0'
     invocation=[ordered]@{command=$MyInvocation.Line; cwd=$PWD.Path; windir=$env:WINDIR}
     inputs=$inputs; cleanup='not started'; retained=@('compile.log', 'test.log', 'result.json')
@@ -82,13 +83,32 @@ try {
         $result.expectedFailure = $true
         $result.expectedCase = $expectedCase
     }
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll'))
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll'))
+    $presentation = [IO.File]::ReadAllText((Join-Path $Out 'EtgMultiplayerPlayerPresentation.cs'))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($presentation)
+    $nodes = @($tree.GetRoot().DescendantNodes())
+    $members = @()
+    foreach ($name in @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'BodySpriteFor')) {
+        $matches = @($nodes | Where-Object {
+            ($_.GetType().Name -in @('ClassDeclarationSyntax', 'MethodDeclarationSyntax') -and $_.Identifier.ValueText -ceq $name) -or
+            ($_.GetType().Name -ceq 'FieldDeclarationSyntax' -and @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -eq 1)
+        })
+        if ($matches.Count -ne 1) { throw ('Body cache AST member not unique: ' + $name) }
+        $members += $presentation.Substring($matches[0].SpanStart, $matches[0].Span.Length)
+    }
+    $cacheSource = Join-Path $Out 'ShrineBodyCache.cs'
+    $registered += $cacheSource
+    [IO.File]::WriteAllText($cacheSource, "using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }")
+    $result.bodyCacheMembers = @('GhostBody', 'ghostBodies', 'GhostBodyFor', 'BodySpriteFor')
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $exe = Join-Path $Out 'shrine-transactions.exe'
     $registered += $exe
     $framework = Split-Path -Parent $csc
-    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/define:SHRINE_BODY_CACHE', '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
+    $arguments += $cacheSource
     $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs')) { Join-Path $Out $name })
     $result.compileCommand = @($csc) + $arguments
     $result.compilerInvoked = $true
