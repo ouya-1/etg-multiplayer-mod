@@ -45,7 +45,7 @@
 - #857：当前组合`24196a6f`非编辑完整460源/0diag100warnings、Boss compile/run0、validation742/trace120/总4521Check无失败；限定源码/单侧适配和当前数值原文分别独立核完，outer/Git/清理保执行者来源，已PR870合关本票/原862、3/3(+0)。原CS2021/修前指定首FAIL保，不冒具名Boss/实机，见[专题](weaknet-boss-assembly-20261112.md)。
 - #858：同当前组合pose/旧literal四compile/run0、185功能Check+1IL断言总186零失败，ownIL writer/quantise GetBytes0/directArrays0、literal49 PASS后OK。限定源码/单侧适配及当前数值原文核完、outer/Git/清理保执行者来源，已PR870合关本票/原863、3/3(+0)，原负控未重跑；不报shippingIL/GC-FPS收益，见[专题](weaknet-hover-allocation-20261112.md)。
 - #859：当前`d77b32cd`融合PR870，非编辑full460/0diag100warnings、暂拒四case26Check/0及来源26/0各一次；源码/适配与当前原文已分立限定核完，Git/清理保执行者来源，已PR871合关功能/原865、3/3(+0)。原CS1061/negative保，不冒真实Wwise/Steam，见[专题](weaknet-kick-audio-backpressure-20261112.md)。
-- #868：原首候选charge迟滞耦合已退回修；正式PR872原2/3 PARTIAL，12/0、charge1/0、weapon104/0、haspos49/0、room290/0/full460及分立限定核完成，只原6f8d基线。当前融合PR873为856b3290，非编辑完整460/0diag100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28全0fail，compile/run0，各入口一次；源/适配及当前数值原文分立限定核完，Git/物理项保作者来源。第二wholeSession/shot/damage及VFX原生缺证保，见[专题](weaknet-primary-playout-20261112.md)。
+- #868：原首候选charge迟滞耦合已退回修；正式PR872原2/3 PARTIAL，12/0、charge1/0、weapon104/0、haspos49/0、room290/0/full460及分立限定核完成，只原6f8d基线。当前融合PR873为856b3290，非编辑完整460/0diag100warnings、primary12/charge1/weapon104、haspos49/room290、Monotonic14828+28全0fail，compile/run0，各入口一次；源/适配及当前数值原文分立限定核完，Git/物理项保作者来源；已PR876合关功能/原872、PARTIAL2/3(+0)。第二wholeSession/shot/damage及VFX原生缺证保，见[专题](weaknet-primary-playout-20261112.md)。
 - 环境两RAW仅条件机制，业务/World/原生/传输输入缺证，未建票或修复；其它旧RAW边界保。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
