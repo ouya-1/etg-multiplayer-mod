@@ -4,13 +4,13 @@
 
 ## 当前接收
 
-基线已接受PR861/main `dc0e3b42`，正常融合原PR856，产品/完整六例fixture保持原交付。当前计划完整编译与同fixture单侧六例；主控runner适配只去原Git负控取源/编译/运行并显式指当前fixture，原连续产品段/所有正断言/超时/自清保。原负8失败不重复，尚无当前新结果。3/3(+0)，实机未验；不代完整dispatcher/relay/具名枪准入。
+基线已接受PR861/main `dc0e3b42`，原PR856正常融合；受检`57ecd56a`，产品/完整六例fixture同原交付。当前非编辑各一次：完整458源/63PNG/18refs/compiler0/0diag100warnings（builder摘要），单侧compile/test0、7CS0649，六实际不同CASE均0FAIL、两child/outer0，无timeout、前后HEAD/status不变。源码/单侧适配与实际原文分立独立限定confirmed，见[当前结果](evidence-weaknet849-20261112/current-r1/result.json)和[原文核](evidence-weaknet849-20261112/current-r1/verification.md)。主控runner适配只去原Git负控取源/编译/运行并显式指当前fixture，五连续产品段/所有正断言/超时/自清保；原負8失败不重复。481PASS为循环断言非481场景。fixed只计六允许名行数，真实六种覆盖按fixture与日志逐名核，不冒Distinct门。3/3(+0)，实机未验；不代完整dispatcher/relay/具名枪准入。
 
 ## 条件与修复
 
 主玩家beam已被Capture登记，ReadLocalPlayerMesh持续成功，但geometry/UV/颜色/材质等signature字段稳定超过750ms。原service一直同签名去重，收端完整frame却有750ms租约；首完整frame丢片250ms后清partial，稳定状态也没有再发机会。这是条件性源码缺陷，尚未证明具名原生枪会维持该signature这么久，不称所有光束均消失。
 
-LocalPlayerMesh增加最近完整帧 **send attempt** 时刻；同签名只在250ms以内跳过，到期经原预算路径生成新seq完整帧，所有chunk尝试后记时。void wrapper没有SDK接受回执，故明确不是delivery时间；本地一次暂拒也由下次正常刷新补偿。没有改全部可靠或新ACK，没有混owner-incarnation/积压退休。
+LocalPlayerMesh增加最近完整帧 **send attempt** 时刻；同签名只在250ms以内跳过，到期经原预算路径生成新seq完整帧，所有chunk尝试后记时。生产Send包装为void、Broadcast返回bool但此调用忽略其结果，故明确不是delivery时间；本地一次暂拒也由下次正常刷新补偿。没有改全部可靠或新ACK，没有混owner-incarnation/积压退休。
 
 近期同签名去重、signature变化立即发送、frame/byte start预算、原子完整chunk、round-robin、End原1秒重复/tombstone、收端750ms完整/250ms固定partial TTL原样。
 

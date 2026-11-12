@@ -46,6 +46,10 @@
 
 ## 当前结果
 
+#849当前组合57ecd56a：正常融合原856，非编辑完整458/100warning/0diag及同完整fixture六例各0fail，7CS0649，compile/test/child/outer0、无timeout、前后clean。源码/单侧适配与实际原文限定独立核完；旧negative8未重跑，481PASS仅接片断言，fixed不含Distinct但实际六CASE不同。生产Broadcast bool/Send void、调用丢弃返回，仅attempt。3/3(+0)、实机未验、完整准入/具名枪/Steam缺证保。[专题](weaknet-beam-lease-20261112.md)。
+
+#473 r2仅维护四测试闭包后重跑原三编译失败正控：Cookie80/Hero1434/Chest137均compile/test/outer0、0fail，warning26/15/31，前后30staged无变化。独立修补/原文核completed；r1FAILED保，r1六成功/full/static/Boss/NumberTwo按未变输入复用不冒重跑，产品src段未变。真实W未应用/合入最新main，5/5(+0)、实机未验。[r2](evidence-ghost473-20261112/staged-r2/verification.md)。
+
 #848原PR855已通过PR861合入并关票，保3/3(+0)、实机未验。当前cf5d999e完整458源/100warning/0diag、110Check0FAIL与分立限定源码/原文核验完成；原负110/24和默认未跑/BLOCKED保。Add3-before-repair条件调用残差另#860 0/3，未执行/未修、自动baseline补偿缺证，不借110通过或关父#9。[专题](weaknet-goop-removal-order-20261112.md)。
 
 #473原PR478已在独立W正常融合已接受PR854，29文件暂存，未应用/合入当前main。r1非编辑完整460源/100warning/0diag、探索6+6内存负控/地图2+7/S2六文本测试、Boss78/0、NumberTwo62/0（common54）通过；Cookie/Hero/Chest三切片compile1、runtime未达、缺test.log，整轮FAILED保。锚点/专用复活/wire次序限定静态核完成，三切片失败归因及探索/地图另核，不把完整编译代全部切片或旧5/5功能实机验收。票面5/5(+0)首轮failed已回读；无实机/部署/WINDOW，原清理BLOCKED保。[当前原文](evidence-ghost473-20261112/staged-r1/result.json)。
