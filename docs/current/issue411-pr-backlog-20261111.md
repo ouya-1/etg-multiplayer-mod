@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#487当前组合`771665c7`正常保原PR499祖先，17stage/11入口0，full464/0diag100warnings、七源码合同及opcode225声明/199可达/198policy/0reason/全部SelfTest、Cookie80/0、badge42/0。应用后full/badge另0且相关src/tests/tools与受检W Git候选空差异；接线、最终门/定位签名、单fixture闭包及原文分立限定核保。6/6(+0)仍仅静态/构建，未知间接opcode域、Harmony/碰撞/像素/全S4-S5边界未验；原D6FAIL/cleanupBLOCKED不改。待整合PR，不关父幽灵，未实机。[S4](issue487-ghost-shots-20261106.md)。
+
 #874已PR879合关功能/原877，3/3(+0)仅离线、实机未验。当前5238a2cf full461/0diag100warning、local30/0、Major137/Terminal49/0和分立source/adapter/raw核完成，保原18项3fail/parse/compile/legacyouter1缺证。三当前生成物入口自清、重复streams及旧Weapon DLL已受控退役，保当前Env/回退S1/轻量原文与真实依赖，父6/10不关。[环境](weaknet-environment-alive-20261113.md)。
 
 #481当前组合`825bd917`已保原PR484祖先，full461/0diag100warnings、badge42/0+wiring5/0.264.0通过；原W五源码合同/Cookie80/0及修后Hero1434/0、Chest137/0、Boss78/0、NumberTwo62/0按输入相同有限复用。旧Hero1434/4、checker BLOCKED与hash/capture未跑保；5/5(+0)仍仅静态/构建，当前原文限定核完成、已PR878合关功能/原484，实机未验。[S1](issue481-ghost-form-20261105.md)。

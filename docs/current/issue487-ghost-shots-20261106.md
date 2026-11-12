@@ -1,15 +1,17 @@
 # #487：S4 灰色弹幕、主机最终非致死与无击杀归属
 
-## 当前组合候选（2026-11-13，待检）
+## 当前组合（2026-11-13，待交付）
 
 本次唯一S4编辑从已接受main `0cda694b`开始，在隔离工作树normal `--no-ff --no-commit` merge原PR499 `aeb3ad64`，保留原祖先，不cherry-pick、不把旧整文件覆盖当前主线。主检出的PROJECT_STATUS/native-summary/test_playout三份tracked WIP不带入；Environment未改，#874现Alive门不回退。
 
 - 原三新源主体保留；Combat仅增加ghost入口早退，保后续矿车/房间/归属。Lifecycle保Hero/GunSoul/S1速度、Recovery/NumberTwo/坑边界，仅增加最终伤害transpiler和基本ClearGhostShots。TickGhostShots放在TickCoopLifecycle之后，原PastDuel→NumberTwo→RemoteTargets相对顺序不变；保#868首枪与shownprimary、Session/DamageCause和全部既有包形。
-- 原DA/DB/DC已分别用于KickAudio/Scarf/PlayerDust，本候选普通分配**E2 intent / E3 state / E4 end**，同步codec/dispatch/shape/policy/test；opcode审计保DB Scarf State，另加E3 State。前期有限只读核对仅说明当前supported 222声明/196值与195策略不含三值，不作为所有间接域未知用法的全面保证；候选仍待实际opcode与编译检查，不加自证guard。
+- 原DA/DB/DC已分别用于KickAudio/Scarf/PlayerDust，本候选普通分配**E2 intent / E3 state / E4 end**，同步codec/dispatch/shape/policy/test；opcode审计保DB Scarf State，另加E3 State。前期有限只读核对仅说明当前supported 222声明/196值与195策略不含三值，不作为所有间接域未知用法的全面保证；本轮暂存组合实际opcode/SelfTest与完整编译均0，不把有限工具域扩大成全面空闲证明，不加自证guard。
 - wire byte Revision继续**255**；整数CompatibilityRevision **265**、PluginVersion **0.265.0**。保S1冻结速度/60B生活记录与当前其他格式。World intent仍取connection.assignedSlot，保信封、Goop/audio ACK、恢复和readiness；受害者正常回调与间接死亡仍是原未验边界。
 - 原GhostShots 5合同/18内存负控、Wire 2合同/11负控保留；wire tick合同改核当前合法顺序而非旧三tick直接相邻。S1/S3只适配当前版本token。真实Cookie runner切入PrepareCoopFloorLoad/ResetCoopSession，故FriendshipCookieTests只增ClearGhostShots空seam与receivedGhostShotSequence字段，原断言/负控不动；不是S4 CLR行为模型。未见相关切片依据的Hero/Chest/Boss/NumberTwo不机械改。
 
-**当前进度：已勾 6/6（本轮 +0）**，仍仅原静态/构建勾选；本次只编辑并暂存，测试/编译/独立候选核验尚未运行，不能据此标PASS。原D6 SelfTest FAIL、旧396源/Revision175构建记录、已有其他构建/探针失败、清理BLOCKED与native缺证均保留在原记录；下列原证据不成为当前265组合的执行证据。不commit/push/API写、未合入/关票、不关幽灵父票，不实机/部署/发行，未用WINDOW。
+**当前进度：已勾 6/6（本轮 +0）**，仍仅原静态/构建勾选。停止编辑的17stage实际11入口各0：full464/63PNG/18refs、compiler0/0diag100warnings；七源码合同、opcode225声明/199值可达、198policy/0reason与全部内存SelfTest；Cookie80/0与badge42/0、5wiring/0.265.0。接线/最终门/已定位签名及执行原文分立限定核完成。Cookie新增空clear seam仅闭包，非S4行为模型；未知间接opcode域及真实Harmony仍unverifiable。
+
+W候选`9e0a363b`经cached binary `git apply --3way`应用C，非docs输入与受检Git候选相同，再normal merge保原PR祖先为`771665c7`。应用后full464/0diag100warnings与badge42/0、两compile/test/outer0；当前原文限定核另记。全部Git/应用来源主控，不独立checker；源码checker不代实机。原D6 SelfTest FAIL、旧396源/175、构建/探针失败、清理BLOCKED与native缺证保持，不用本次0改写旧失败。未实机/部署/发行/WINDOW，不关幽灵父票。见[暂存执行](evidence-ghost487-20261113/staged-r1/execution.md)与[当前执行](evidence-ghost487-20261113/current-r1/execution.md)。
 
 ## 原PR499历史记录（不改写）
 
