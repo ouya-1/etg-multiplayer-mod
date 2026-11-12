@@ -21,7 +21,7 @@ $specs = @(
     @{Path='src/EtgMultiplayerMod.cs'; Methods=@(
         'PumpReceive','InnerTypeOf','IsBudgetExemptDatagram','SteamInboundStillAuthorized',
         'PacketReceivedTicks','DropDeferredPacketsFrom','NoteUntoleratedDrop',
-        'ProcessTransportRecovery','BroadcastPacket','SendTo','TrySendTo','ChannelIdOf','PeerSendable')},
+        'ProcessTransportRecovery','SetManualPeer','BroadcastPacket','SendTo','TrySendTo','ChannelIdOf','PeerSendable')},
     @{Path='src/EtgMultiplayerProfiler.cs'; Methods=@('InnerMessageType')}
 )
 foreach ($spec in $specs) {

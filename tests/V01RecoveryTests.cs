@@ -74,6 +74,7 @@ namespace EtgMultiplayer
         internal bool broadcastSkipLogged;
         internal PeerHandle manualPeer;
         internal bool HasManualPeer;
+        private Guid admissionAttemptId;
         internal readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery =
             new Dictionary<PeerHandle, Peer>();
 
@@ -86,12 +87,16 @@ namespace EtgMultiplayer
         internal BaselineTransferTracker baselineTransfers;
 
         // ---- 桩类型：真身在 `src/EtgMultiplayerSteamLobby.cs`（该文件不进本套件） ----
-        // ---- UDP 传输桩：真身在 `src/EtgMultiplayerUdpTransport.cs`（该文件不进本套件） ----
-        // 产品只从它读两个诊断读数：内核剩余字节与"上一帧已读又重处理"的次数。
+        // UDP remains a diagnostic stub; these legacy suites exercise Steam recovery.
+        // The real UDP handle/recovery contract belongs to UdpRecoveryHandleTests.cs.
         internal sealed class UdpTransport
         {
             internal int PendingBytes;
             internal long DeferredDrains;
+            internal PeerHandle HandleFor(System.Net.IPEndPoint endpoint)
+            {
+                throw new NotSupportedException("UDP handle allocation is not covered by this legacy fixture");
+            }
         }
 
         internal sealed class SteamLobbySession
