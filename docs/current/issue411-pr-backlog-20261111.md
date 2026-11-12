@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-12 PR844后完整分页：开放Issue **96**、PR **44**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-12 PR846后完整分页：开放Issue **95**、PR **44**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#837当前`5526b194`基于PR844正常融合原843，四产品/测试与原交付同。非编辑full458源/0diag/100warning、62Check/0失败、22CS0649中文raw乱码保；两child/outer0，无超时各一次。源码与当前执行原文分别限定confirmed；后置只读foreach命令语法失败后改只读核成功、suite未重跑。稳定0.2s快照/已有self-row漂移强补发/暂拒状态保留，0.25s上行与普通同值去重保。初始SDK接受却全丢而host缺自槽未修，matching快照非完整uplink→host网络链；原62/31级联只旧来源、不重复，旧checker BLOCKED保；3/3(+0)，未Unity/Steam/原生属性/奖励/WINDOW，待合不关#8/#10。[专题](weaknet-stats-convergence-20261112.md)。
+#837当前`5526b194`基于PR844正常融合原843，四产品/测试与原交付同。非编辑full458源/0diag/100warning、62Check/0失败、22CS0649中文raw乱码保；两child/outer0，无超时各一次。源码与当前执行原文分别限定confirmed；后置只读foreach命令语法失败后改只读核成功、suite未重跑。稳定0.2s快照/已有self-row漂移强补发/暂拒状态保留，0.25s上行与普通同值去重保。初始SDK接受却全丢而host缺自槽未修，matching快照非完整uplink→host网络链；原62/31级联只旧来源、不重复，旧checker BLOCKED保；3/3(+0)，未Unity/Steam/原生属性/奖励/WINDOW，已PR846合入并关#837/原843、不关#8/#10；重复compile/test日志/旧#829 DLL退役，保当前#837/回退#830与Git原文。[专题](weaknet-stats-convergence-20261112.md)。
 
 #830受检`a1f4f155`基于PR842正常融合原838，Currency四行仅对缓存Accepted/CommitSeq=0且记录CoinId有terminal复发当前revision撤除。独立full458源/0diag/100warnings、coin101/0，26warning，child/outer0、无超时；源码及当前原始记录/接受门分别限定confirmed。终态记录cut后可回收，须缓存/terminal仍保留、claimant继续重试和恢复包到达；native已领取是边界假设，namespace/stamp/transport/wallet/flight为stub。旧修前第25FAIL早停/后续未跑、原checker BLOCKED保，非当前重跑；full警告全文已自清仅摘要、Git/物理清理按各来源。3/3(+0)，已PR844合入并关本票/原838，不关#10/重写#769；重复compile/result日志及旧#828 DLL退役，保当前#830/回退#829与Git证据；未实机/Steam/native credit/WINDOW。[专题](weaknet-meta-removal-20261112.md)。
 
