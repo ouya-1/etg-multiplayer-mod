@@ -60,6 +60,7 @@ namespace EtgMultiplayer
             public Component shrine;
             public bool targetBound, stateAttempted, stateDone, stateFailed;
             public bool stateFeedbackAttempted;
+            public bool ammoAcceptAttempted;
             public ShrineReplayEntry stateReplay, outcomeReplay;
         }
 
@@ -912,7 +913,16 @@ namespace EtgMultiplayer
                     AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);
                 }
             }
-            if (remoteGrantedGlassPrayer && advanced.onPlayerVFX != null)
+            bool remoteGrantedAmmoPrayer = advanced != null
+                && ShrineRules.Classify(ShrineMarkersOf(advanced)) == ShrineKind.Ammo
+                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot != entry.lease.localSlot;
+            if (remoteGrantedAmmoPrayer && !accepted.ammoAcceptAttempted)
+            {
+                entry.attempted = accepted.ammoAcceptAttempted = true;
+                AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);
+                entry.attempted = false;
+            }
+            if ((remoteGrantedGlassPrayer || remoteGrantedAmmoPrayer) && advanced.onPlayerVFX != null)
             {
                 GameObject ghost;
                 if (!ghosts.TryGetValue(entry.key.slot, out ghost) || ghost == null) return false;
