@@ -124,22 +124,41 @@ namespace EtgMultiplayer
 
         public sealed class Assembler
         {
-            private uint sequence, applied;
-            private byte[][] chunks;
-            private int total;
+            private sealed class PendingFrame
+            {
+                public readonly uint Sequence;
+                public readonly int Total;
+                public readonly byte[][] Chunks;
+
+                public PendingFrame(uint sequence, byte[] packet)
+                {
+                    Sequence = sequence;
+                    Total = packet[5];
+                    Chunks = new byte[packet[15]][];
+                }
+            }
+
+            private uint applied;
+            private PendingFrame newest, older;
 
             public byte[] Accept(byte[] packet, byte revision)
             {
                 if (!Valid(packet, revision)) return null;
                 uint incoming = BitConverter.ToUInt32(packet, 8);
                 if (!IsNewer(incoming, applied)) return null;
-                if (incoming != sequence)
+                PendingFrame pending;
+                if (newest != null && incoming == newest.Sequence) pending = newest;
+                else if (older != null && incoming == older.Sequence) pending = older;
+                else if (newest == null || IsNewer(incoming, newest.Sequence))
                 {
-                    if (!IsNewer(incoming, sequence)) return null;
-                    sequence = incoming;
-                    total = packet[5];
-                    chunks = new byte[packet[15]][];
+                    older = newest;
+                    newest = pending = new PendingFrame(incoming, packet);
                 }
+                else if (older == null || IsNewer(incoming, older.Sequence))
+                    older = pending = new PendingFrame(incoming, packet);
+                else return null;
+                int total = pending.Total;
+                byte[][] chunks = pending.Chunks;
                 if (total != packet[5] || chunks.Length != packet[15]) return null;
                 int index = packet[14];
                 if (chunks[index] != null) return null;
@@ -163,6 +182,8 @@ namespace EtgMultiplayer
                         frame, HeaderSize + total * RecordSize, OverrideColorSize);
                 if (!ValidPayload(frame, revision)) return null;
                 applied = incoming;
+                if (older != null && !IsNewer(older.Sequence, applied)) older = null;
+                if (newest != null && !IsNewer(newest.Sequence, applied)) newest = null;
                 return frame;
             }
         }
