@@ -130,7 +130,7 @@ namespace EtgMultiplayer
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
             public PeerHandle handle;
-            public TransactionLedger environmentLedger = new TransactionLedger();
+            public EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
         }
         // QUEUE_SOURCE
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new Exception("fireplace entered generic terminal lookup"); }
@@ -363,7 +363,9 @@ namespace EtgMultiplayer
             Check(!FireplaceWire.TryRead(new byte[39], Magic, ProtocolRevision, false, out read), "short packet rejected");
             foreach (int offset in new int[] { 0, 4, 5, 6, 7, 24, 25, 26, 27, 28, 35, 39 })
             {
-                byte[] bad = (byte[])packet.Clone(); bad[offset] = 255;
+                byte[] bad = (byte[])packet.Clone();
+                if (offset == 7) bad[offset] ^= 1;
+                else bad[offset] = 255;
                 Check(!FireplaceWire.TryRead(bad, Magic, ProtocolRevision, false, out read), "invalid wire field " + offset);
             }
             foreach (float n in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })

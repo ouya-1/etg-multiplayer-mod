@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 PR881后完整分页：开放Issue **92**、PR **39**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 PR885后完整分页：开放Issue **92**、PR **40**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,9 @@
 
 ## 当前结果
 
-#464组合`6c69c78e`保原PR479祖先、S4/S5与神龛反馈/cache；wire255/compat266。暂存full464/100warnings/0diagnostics、完整fixture190/0、只读Cecil31/0、badge42/5/0.266.0均过；应用后full/角标另各0，src/tests/tools对受检W`c78f2db0`空diff仅main来源。Recipe/事务与native挂点源码结构、暂存原文独立限定核完成；当前原文限定核已完，待正常PR。2/4(+0)仅原静态，N/实机/存档缺证、159/7FAIL/169证据/清理BLOCKED保；原文未单印StateSize31、旧178名字同序仅main Git对比。暂存/当前生成物自清、literal后重复日志退役，保当前/回退和真实依赖，local/旧拒绝不续。[专题](content-ownership-c-20261105.md)。
+#875当前`7f2c429f`基于accepted131a6a58正常融合PR882，产品只环境专用64窗口最大age账本/准入门和Mod/Door类型。冻结21项11入口各outer0：full464/100warnings/0diagnostics、新91/0vs旧0cda70/3、Major137/Terminal49/Alive30vs旧814cd18/3/Common74/Fireplace134/Kick146/Torch87/Water109/Curse75/badge42+5/266。应用后full/badge另各0，相关src/tests/tools对受检W e79c1010空diff仅main命令来源。产品/适配子声明及两轮原文独立限定核完，完整适配claim仍unverifiable；Minor终态重放/全import/Session/原生不冒覆盖，保1/3(+0)、原FAIL及第2/3缺证，待正常PR。生成物自清、literal后重复日志退役，必要current/rollback保，local/旧拒绝/WIP不动。[专题](weaknet-environment-ordering-20261113.md)。
+
+#464组合`6c69c78e`保原PR479祖先、S4/S5与神龛反馈/cache；wire255/compat266。暂存full464/100warnings/0diagnostics、完整fixture190/0、只读Cecil31/0、badge42/5/0.266.0均过；应用后full/角标另各0，src/tests/tools对受检W`c78f2db0`空diff仅main来源。Recipe/事务与native挂点源码结构、暂存原文独立限定核完成；当前原文限定核已完，已PR885合入并关功能464/原479；2/4(+0)原静态。N/实机/存档缺证、159/7FAIL/169证据/清理BLOCKED保；原文未单印StateSize31、旧178名字同序仅main Git对比。暂存/当前生成物自清、literal后重复日志退役，保当前/回退和真实依赖，local/旧拒绝不续。[专题](content-ownership-c-20261105.md)。
 
 #501组合`79ab4dc2`保原PR507祖先，wire255/compat265不变。R1 full464/100warnings/0diagnostics、九源码合同/Cookie80/Hero1434过，Chest137/1；R2 Chest140/1；R3 Chest140/Boss78/NumberTwo62均0fail、Clonecompile1/runtime未到，旧轮均FAILED保。仅Chest旧floor合同/peerfloor输入与Clone已有切片依赖空seam维护，产品不迎合测试、断言不删；单独Clone327/0＋badge42/5/0.265.0过。应用后C full/角标另各0，相关src/tests/tools对受检W Git候选空diff仅main实际来源；原文/源码分立限定核完成，不冒verifier执行Git或实机。5/5(+0)仅原静态/构建，已PR881合入main/关功能及重复507，不关父；原D6/175证据、原生及清理BLOCKED不改。生成物自清、literal后重复日志及stagedS5/旧Env DLL退役，保当前S5/回退S4和真实Parser，inactiveW有trackedlocal不force移除。[S5](issue501-ghost-lifecycle-20261106.md)。
 

@@ -214,7 +214,7 @@ namespace EtgMultiplayer
             public int assignedSlot;
             public float lastRx;
             public bool recoveryRequired;
-            public readonly TransactionLedger environmentLedger = new TransactionLedger();
+            public readonly EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
         }
 
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();

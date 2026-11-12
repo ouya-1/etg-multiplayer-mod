@@ -156,7 +156,13 @@ try {
         $fixturePath = Join-Path $output ($mode + '-EnvironmentAlivePendingTests.cs')
         $executable = Join-Path $output ($mode + '-EnvironmentAlivePendingTests.exe')
         $productText = $parts -join "`n"
-        $inputTexts = @($productText, $sources['EtgMultiplayerTransactionLedger.cs'], $fixture)
+        # The original Git product predates the environment-specific concrete type.
+        # Bind only this fixture field; keep the actual original ledger and algorithms.
+        $modeFixture = if ($mode -eq 'original') {
+            $fixture.Replace('EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();',
+                'TransactionLedger environmentLedger = new TransactionLedger();')
+        } else { $fixture }
+        $inputTexts = @($productText, $sources['EtgMultiplayerTransactionLedger.cs'], $modeFixture)
         $inputPaths = @($productPath, $ledgerPath, $fixturePath)
         for ($i = 0; $i -lt $inputPaths.Count; $i++) {
             [IO.File]::WriteAllText($inputPaths[$i], $inputTexts[$i], [Text.UTF8Encoding]::new($false))
