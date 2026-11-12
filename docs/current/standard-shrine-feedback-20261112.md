@@ -10,6 +10,8 @@
 
 ## 检查与边界
 
-当前受检`a6ad67ad`已正常融合原PR708，十路径468增20删。r1实际独立执行整体 **FAILED/outer1**：完整455源/63资源/18引用编译0、0诊断/100警告，六AST20/18/15/13/13/12零失败；事务compile0/test1、178项1FAIL，名`glass-spent-repeat-local-and-nonglass-are-silent`。负控未启动。产品窄改动静审confirmed，不抵消运行失败；另有非法Spent flags使非成功包用例覆盖不足的raw疑点，独立反驳中。保[首轮结果](evidence-standard706-20261112/r1/result.json)，先核清夹具再限定复验，不机械重跑全部已绿套件。原3e6候选旧20项AST/33负控、PlanOnly、六Case只Parse，原基线首次失败和越令诊断不洗；旧被拒TEMP不读取/复制或续删。
+当前受检`a6ad67ad`已正常融合原PR708，十路径468增20删。r1实际独立执行整体 **FAILED/outer1**：完整455源/63资源/18引用编译0、0诊断/100警告，六AST20/18/15/13/13/12零失败；事务compile0/test1、178项1FAIL，名`glass-spent-repeat-local-and-nonglass-are-silent`。负控未启动。产品窄改动静审confirmed，不抵消运行失败。两处夹具问题已独立确认：新增本地Granted Glass碎裂零预期错误；三种非成功判决使用非法Spent flags。仅fixture5增3删修为scenario2碎裂1及合法flags/IsStateShape正检查。保[首轮结果](evidence-standard706-20261112/r1/result.json)，旧失败不洗。
+
+修后受检`fa47dba7`、工具`8789917d`，r2仅事务178/0及首次七负控；各compile0/test1/178summary，NoJunk/FirstStatOnly/WrongStandardOwner/NoStandardAccept/RepeatStandardAudio/NoAudioResume/GhostNoRetry失败数7/3/6/5/2/2/4，指定与其它真实FAIL保留。正/负共八命令各一次、outer0，完整结果在[r2](evidence-standard706-20261112/r2/result.json)。两hunk与完整raw独立限定confirmed（10calls/4source）；fixedscript机制/outerexit0/前后clean仅主控与执行者来源、七快照纯变异未静审，不扩大为全产品正确。无pending合法非成功只证明静音no-op，不扩为pending转换。完整编译/六AST源码与脚本输入相对r1空diff，限定复用，不称r2重跑；不新增产品guard。原3e6候选旧20项AST/33负控、PlanOnly、六Case只Parse，原基线首次失败和越令诊断不洗；旧被拒TEMP不读取/复制或续删。
 
 原S2完整基线/离线与R1/R2缺证保，实机声音/像素/挂点/运动/自然退休仍未验；不部署/发行、无WINDOW。当前用户积压授权优先于旧票暂停口径，正常PR合入即关对应功能票与旧重复PR，1/4(+0)，不关父表。

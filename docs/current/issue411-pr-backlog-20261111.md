@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#706当前`a6ad67ad`十路径468增20删，正常merge原PR708保已接受Glass/Ammo/Peace-YV。首轮full455/100warning和六AST20/18/15/13/13/12成立，但事务compile0/test1/178项1FAIL（Glass隔离Case），整体FAILED；七预制负控未跑。产品局部源核confirmed，合法非成功包覆盖另有疑点，正在独立反驳夹具，未先归因产品。1/4(+0)，原失败/缺证保，未实机。[专题](standard-shrine-feedback-20261112.md)。
+#706当前`a6ad67ad`十路径468增20删，正常merge原PR708保已接受Glass/Ammo/Peace-YV。首轮full455/100warning和六AST20/18/15/13/13/12成立，但事务compile0/test1/178项1FAIL（Glass隔离Case），整体FAILED；原r1负控未跑。独立确认本地Glass粒子误期望和非法非成功flags，仅fixture5+/3-修后fa47：r2正178/0，七首次负控compile0/test1/178summary及指定FAIL，失败7/3/6/5/2/2/4。源码/修补及r2完整raw有限confirmed；固定脚本机制/outer0/clean仅main/checker、七快照纯度未静审，full/六AST不变输入复用而非r2重跑。1/4(+0)，原失败/缺证保，未实机。[专题](standard-shrine-feedback-20261112.md)。
 
 #700当前`33550a98`基于PR816及当前文档ee955，原PR704正常merge保祖先；七路径379增5删、产品11增1删。独立full455/100warning、事务172/0及AST18/15/13/13/12完成；七预制单改负控compile0/test1/172summary、具名FAIL齐，失败5/7/3/1/4/3/20，非单红。产品/五Case语义限定STATIC confirmed；raw/新AST/真实缓存投影与固定172接受门另核confirmed；初缺负控partial保，七快照变异纯度只main来源，物理清理仅执行回执，不冒全产品正确。原28AST变体/基线CLR未跑，已PR817合入并关#700/原704，保1/4(+0)、S2/R1/R2缺证，未实机。七负控源码副本/八model重复raw/临时full-verifier包/旧Ammo DLL已退役，保Git轻量原文与原结果、当前/前版#810 DLL，local/旧拒绝不碰。[专题](reusable-shrine-feedback-20261112.md)。
 
