@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#751当前`7842772e`保原PR753祖先，锁归还+普通HarmonyX `__runOriginal`衔接；r1入口18/6FAILED保，r2真实双prefix/原生碰撞18/0、实际历史6db9同fixture18/6指定负控、claim101/0、full464/63/18/0diag100warn及badge42/5/266成立；应用后full/badge另0，src/tests/tools对受检W9e0a80fc空diff仅main来源。独立源/原文有限核确认第2原离线句，3/3(+1)，未实机；旧skip解释退役、旧compileFAIL保。direct完整回归仍旧local/SHA入口BLOCKED/NOTRUN，不用claim代；未合入前不写关票，见[金币](coin-pickup-review-20261111.md)。
+#751当前`7842772e`保原PR753祖先，锁归还+普通HarmonyX `__runOriginal`衔接；r1入口18/6FAILED保，r2真实双prefix/原生碰撞18/0、实际历史6db9同fixture18/6指定负控、claim101/0、full464/63/18/0diag100warn及badge42/5/266成立；应用后full/badge另0，src/tests/tools对受检W9e0a80fc空diff仅main来源。独立源/原文有限核确认第2原离线句，3/3(+1)，未实机；旧skip解释退役、旧compileFAIL保。direct完整回归仍旧local/SHA入口BLOCKED/NOTRUN，不用claim代；已PR893合入main3837882d并关功能751/原753、正文state回读完成，见[金币](coin-pickup-review-20261111.md)。
 
 #884当前f3ad6d22从accepted939正常融合PR886，四热集合readonly复用、前后/现Clear清元素，empty/频率/seq/phase/audio/ToArray保，wire255compat266不变。冻结7项full464/100warning0diag、reusecurrent0/0旧wire294/累计206与旧3628指定缺字段0/1、badge42/5/266三outer0；应用后full/badge另0，src/tests/tools对受检W0913160f空diff只main来源。源/暂存原文限定独立核完、current原文亦限定核完；W摘要8194编辑sizeFAILED保，C摘要人工压8191不洗旧失败。1/3(+0)、旧294全文/全部input独立绑定/GC-FPS/Session/native未验保，父5137/9C4C8不改；已PR890合入main2290e8bd并关功能884/原886，生成物自清/literal后重复logs退役，必要输入/current/rollback保。[专题](weaknet-reinforcement-reuse-20261113.md)。
 

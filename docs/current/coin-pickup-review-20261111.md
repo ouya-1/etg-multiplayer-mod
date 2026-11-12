@@ -2,7 +2,7 @@
 
 ## 当前候选与范围
 
-2026-11-13，accepted main `2290e8bd` 正常融合原 PR753 `53faedc1`。受检W正常merge commit `9e0a80fc`；C应用并normalmerge为 `7842772e`，保原祖先及最新Pickup/Currency、Goop/env、S4/S5、魔眼、援军，wire255/compat266/0.266.0不变。尚待本次PR实际合入，不以本页替合入事实。当前进度：已勾 **3/3（本轮+1）**，原第2离线句逐分句限定核验通过；第1/3原静态/构建勾选保，不补实机验收。
+2026-11-13，accepted main `2290e8bd` 正常融合原 PR753 `53faedc1`。受检W正常merge commit `9e0a80fc`；C应用并normalmerge为 `7842772e`，保原祖先及最新Pickup/Currency、Goop/env、S4/S5、魔眼、援军，wire255/compat266/0.266.0不变。已PR893实际合入main `3837882d`，并关闭功能#751/重复PR753，API正文/state回读完成。当前进度：已勾 **3/3（本轮+1）**，原第2离线句逐分句限定核验通过；第1/3原静态/构建勾选保，不补实机验收。
 
 本轮仅#751暂阻币入口，不重做全币域，不改#239旧验收、不混#710跨层钱包或其它会话。主检出三WIP保持。未实机、部署、发行或WINDOW。
 
@@ -36,4 +36,4 @@
 
 实际源抽取四产品方法/原生OnPreCollision；Harmony patch的是fixture假native靶。Unity/maps/terminal/clock/钱包/transport/NPC为stub，full仅读游戏程序集作引用。安装库精确IL、真实hook/钱包/网络/Steam/玩家现场/存档/像素/全Session未验；100warnings仅builder汇总，未逐条审。
 
-本轮生成C#/EXE及五复制DLL退出后具名退役，full/claim/badge现役入口自清；literal归档后只清重复childlogs/cleanupnotes。必要historical input/current/rollback和最小证据保，不续local旧拒绝、不force删含trackedlocal的W，不碰正式插件/资源/存档配置/.codegraph或三WIP，不统计回收字节。行政合关不冒实机通过、不关闭父总表。
+本轮生成C#/EXE及五复制DLL退出后具名退役，full/claim/badge现役入口自清；literal归档后只清重复childlogs/cleanupnotes。必要historical input/current/rollback和最小证据保，不续local旧拒绝、不force删含trackedlocal的W，不碰正式插件/资源/存档配置/.codegraph或三WIP，不统计回收字节。行政合关不冒实机通过、不关闭父总表。接受后具名退役r1/r2两stagedDLL、旧GoopDLL及已完成historical negative两源；origin说明和Git原文保，下轮需从Git重生历史输入。保currentCoin与rollbackReinforcementDLL，旧回放不保证原样重现。
