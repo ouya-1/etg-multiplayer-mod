@@ -168,8 +168,18 @@ namespace EtgMultiplayer
                 .GetMethod("CoopBossHealthSanityPostfix")));
             harmony.Patch(AccessTools.Method(typeof(PlayerStats), "RecalculateStatsInternal"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NumberTwoStatsTranspiler"));
+            foreach (string method in new string[] { "DoGhostBlank", "DoConsumableBlank" })
+                harmony.Patch(AccessTools.Method(typeof(PlayerController), method),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostBlankPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerItem), "Use"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostActiveItemPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "UseItem"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostItemActionPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerSpaceshipController), "FireMissileVolley"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostItemActionPrefix"));
             coopInteractionHookInstalled = false;
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandlePlayerInput"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostItemInputPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopInteractionInputTranspiler"));
             coopInteractionHookInstalled = true;
             LogBoth("Cooperative downing, rescue, victory settlement and native restart hooks applied.");
@@ -1624,6 +1634,11 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (!sessionStarted || gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.MainCameraController == null) return;
             float scale = HudScale();
+            if (gm.PrimaryPlayer != null && gm.PrimaryPlayer.IsGhost)
+                UiSkin.DrawTip(new Rect(12f * scale, Screen.height - 44f * scale,
+                    Screen.width - 24f * scale, 30f * scale),
+                    "幽灵状态：不能使用道具与 Blank，等待队友救援",
+                    Mathf.Max(12, Mathf.RoundToInt(12f * scale)));
             foreach (KeyValuePair<int, CoopLife> pair in coopLives)
             {
                 Vector2 position;
