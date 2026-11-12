@@ -201,7 +201,7 @@ namespace EtgMultiplayer
         public bool benefitIsHealth;     // 任一带 HEALTH
         public bool benefitIsAmmoPercent; // 任一带 AMMO_PERCENTAGE
         public bool benefitIsStats;      // 任一带 STATS
-        public bool benefitIsCurse;      // 任一带 STATS 且 statMods[0].statToBoost == Curse
+        public bool benefitIsCurse;      // 任一带 STATS 且 statMods 中含 Curse
         public bool benefitIsArmor;      // 任一带 ARMOR
     }
 

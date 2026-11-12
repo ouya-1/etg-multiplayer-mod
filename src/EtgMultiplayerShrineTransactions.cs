@@ -62,6 +62,7 @@ namespace EtgMultiplayer
             public bool stateFeedbackAttempted;
             public bool ammoAcceptAttempted;
             public bool reusableShrineAcceptAttempted;
+            public bool standardShrineAcceptAttempted;
             public ShrineReplayEntry stateReplay, outcomeReplay;
         }
 
@@ -932,7 +933,16 @@ namespace EtgMultiplayer
                 AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);
                 entry.attempted = false;
             }
-            if ((remoteGrantedGlassPrayer || remoteGrantedAmmoPrayer || remoteGrantedReusablePrayer) && advanced.onPlayerVFX != null)
+            bool remoteGrantedStandardPrayer = advanced != null && (kind == ShrineKind.Blood || kind == ShrineKind.Cleanse
+                || kind == ShrineKind.Junk || kind == ShrineKind.FallenAngel)
+                && accepted.verdict == ShrineVerdict.Granted && entry.key.slot != entry.lease.localSlot;
+            if (remoteGrantedStandardPrayer && !accepted.standardShrineAcceptAttempted)
+            {
+                entry.attempted = accepted.standardShrineAcceptAttempted = true;
+                AkSoundEngine.PostEvent("Play_OBJ_shrine_accept_01", advanced.gameObject);
+                entry.attempted = false;
+            }
+            if ((remoteGrantedGlassPrayer || remoteGrantedAmmoPrayer || remoteGrantedReusablePrayer || remoteGrantedStandardPrayer) && advanced.onPlayerVFX != null)
             {
                 GameObject ghost;
                 if (!ghosts.TryGetValue(entry.key.slot, out ghost) || ghost == null) return false;

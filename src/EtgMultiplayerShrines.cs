@@ -489,9 +489,10 @@ namespace EtgMultiplayer
                         case ShrineBenefit.BenefitType.ARMOR: markers.benefitIsArmor = true; break;
                         case ShrineBenefit.BenefitType.STATS:
                             markers.benefitIsStats = true;
-                            if (benefit.statMods != null && benefit.statMods.Length > 0
-                                && benefit.statMods[0].statToBoost == PlayerStats.StatType.Curse)
-                                markers.benefitIsCurse = true;
+                            if (benefit.statMods != null)
+                                foreach (StatModifier modifier in benefit.statMods)
+                                    if (modifier.statToBoost == PlayerStats.StatType.Curse)
+                                        markers.benefitIsCurse = true;
                             break;
                     }
                 }

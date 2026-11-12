@@ -157,7 +157,7 @@ Check 'real-verdict-from-both-producers' ((Compact $methods['PublishShrineDecisi
 Check 'only-granted-peace-yv-without-spent-gate' ($null -ne $reusable -and $null -ne $audio -and $null -ne $visual -and
     $body.Contains('ShrineKindkind=ShrineRules.Classify(ShrineMarkersOf(advanced));') -and
     (Compact $reusable) -ceq 'boolremoteGrantedReusablePrayer=advanced!=null&&(kind==ShrineKind.Peace||kind==ShrineKind.YV)&&accepted.verdict==ShrineVerdict.Granted&&entry.key.slot!=entry.lease.localSlot;' -and
-    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer||remoteGrantedReusablePrayer)&&advanced.onPlayerVFX!=null')
+    (Compact $visual.Condition) -ceq '(remoteGrantedGlassPrayer||remoteGrantedAmmoPrayer||remoteGrantedReusablePrayer||remoteGrantedStandardPrayer)&&advanced.onPlayerVFX!=null')
 Check 'entry-independent-of-consumption' ($body.Contains('if(entry.attempted)returnentry.done;') -and
     -not $body.Contains('entry.attempted=accepted.stateAttempted') -and -not $body.Contains('accepted.stateAttempted=entry.attempted=true;'))
 Check 'coalesced-state-does-not-swallow-live' ($null -ne $coalesce -and
