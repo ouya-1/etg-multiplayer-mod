@@ -4,6 +4,8 @@
 
 ## 当前接收
 
+已通过PR864合入main并关闭#849/旧856，3/3(+0)、实机未验；父#8/#373未因本票关闭。接受后主控核来源/绝对路径/owner/reparse/活进程与证据依赖，退役本轮重复compiler/test/result流、旧#840 DLL及已结束473r2重复compile/test日志；保Git轻量原文/原失败、当前#849/回退#848、活跃473 W/DLL和真实ParserRoot依赖，无回收字节统计。local/旧拒绝/正式资源/存档不动。
+
 基线已接受PR861/main `dc0e3b42`，原PR856正常融合；受检`57ecd56a`，产品/完整六例fixture同原交付。当前非编辑各一次：完整458源/63PNG/18refs/compiler0/0diag100warnings（builder摘要），单侧compile/test0、7CS0649，六实际不同CASE均0FAIL、两child/outer0，无timeout、前后HEAD/status不变。源码/单侧适配与实际原文分立独立限定confirmed，见[当前结果](evidence-weaknet849-20261112/current-r1/result.json)和[原文核](evidence-weaknet849-20261112/current-r1/verification.md)。主控runner适配只去原Git负控取源/编译/运行并显式指当前fixture，五连续产品段/所有正断言/超时/自清保；原負8失败不重复。481PASS为循环断言非481场景。fixed只计六允许名行数，真实六种覆盖按fixture与日志逐名核，不冒Distinct门。3/3(+0)，实机未验；不代完整dispatcher/relay/具名枪准入。
 
 ## 条件与修复

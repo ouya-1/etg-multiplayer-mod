@@ -40,7 +40,7 @@ namespace EtgMultiplayer
                 identity = source.identity, deaths = source.deaths, revivedDeaths = source.revivedDeaths,
                 reviveFloor = source.reviveFloor, downed = source.downed, rescuer = source.rescuer,
                 progress = source.progress, phase = source.phase, reason = source.reason, profile = source.profile,
-                lifeRevision = source.lifeRevision, anchor = source.anchor,
+                lifeRevision = source.lifeRevision, anchor = source.anchor, anchorFloor = source.anchorFloor,
                 committedPublished = source.committedPublished, episodeStart = source.episodeStart,
                 episodeTicks = source.episodeTicks, recoveryStart = source.recoveryStart };
         }
@@ -53,6 +53,7 @@ namespace EtgMultiplayer
                 && left.rescuer == right.rescuer && left.progress.Equals(right.progress)
                 && left.phase == right.phase && left.reason == right.reason && left.profile == right.profile
                 && left.lifeRevision == right.lifeRevision && left.anchor.Equals(right.anchor)
+                && left.anchorFloor == right.anchorFloor
                 && left.committedPublished == right.committedPublished
                 && left.episodeStart.Equals(right.episodeStart) && left.episodeTicks.Equals(right.episodeTicks)
                 && left.recoveryStart.Equals(right.recoveryStart);
@@ -236,6 +237,7 @@ namespace EtgMultiplayer
                 : player.sprite != null ? player.sprite.color : Color.white;
             if (completion.nextDowned)
             {
+                localDownAnchor = life.anchor;
                 if (!completion.downed || !ownsSnapshot) ApplyCoopDowningNative(player, validate);
             }
             else if (heal || completion.downed || ownsSnapshot)
@@ -291,6 +293,7 @@ namespace EtgMultiplayer
             localDowned = completion.nextDowned;
             if (completion.nextDowned)
             {
+                localDownAnchor = completion.lifeBefore.anchor;
                 coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
                 coopSavedPreventDamage = completion.nextCoopDamage;
                 coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;

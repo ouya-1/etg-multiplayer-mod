@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
 using System.Reflection.Emit;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -93,6 +94,7 @@ namespace EtgMultiplayer
             public byte profile = LifeProfileNone;
             public uint lifeRevision;
             public Vector2 anchor;
+            public int anchorFloor;
             public bool committedPublished;  // the commit went out on the wire at least once
             public float episodeStart;    // unscaled time this downing began (local clock)
             public float episodeTicks;    // seconds since that downing, published as phaseTicks
@@ -120,6 +122,7 @@ namespace EtgMultiplayer
         private float rescueSendTimer;
         private float coopLifeSendTimer;
         private bool localDowned;
+        private Vector2 localDownAnchor;
         // R10.1: this end's own leg of the machine (Downed -> Recovering -> Alive) and the counters
         // the fixture reads.  The camera feedback counter is deliberately local: it counts what
         // *this* process applied to its own camera, never what the record asked for.
@@ -182,6 +185,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostItemInputPrefix"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopInteractionInputTranspiler"));
             coopInteractionHookInstalled = true;
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleRoomProcessing"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostRoomProcessingTranspiler"));
             LogBoth("Cooperative downing, rescue, victory settlement and native restart hooks applied.");
         }
 
@@ -397,6 +402,22 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private bool TryCoopAnchor(int slot, out Vector2 position)
+        {
+            position = Vector2.zero;
+            CoopLife life;
+            if (!CoopSlotConnected(slot) || !coopLives.TryGetValue(slot, out life) || !life.downed
+                || life.anchorFloor != (IsClient ? myFloor : hostFloorCounter)) return false;
+            if (slot != (IsClient ? mySlot : 0))
+            {
+                Peer peer;
+                if (!remotePlayers.TryGetValue(slot, out peer)
+                    || peer.floor != (IsClient ? myFloor : hostFloorCounter)) return false;
+            }
+            position = life.anchor;
+            return true;
+        }
+
         // 队伍是不是**全灭**了。判据是"除了正要倒下的这一位，别人都已经倒着"——
         // 也就是**这一位倒下之后**就没人站着。
         //
@@ -505,6 +526,9 @@ namespace EtgMultiplayer
             // 在隐藏角色与冻结战场之前缓存各端当前真实 sprite，供四张结算卡的立绘使用。
             CaptureSettlementPortraits();
             CaptureRuntimeWeaponIcons();
+            ClearGhostCorpses();
+            ReleaseMinimapMarkers();
+            ClearGhostExploration();
             SuppressTeamWipePresentation();
             try
             {
@@ -577,6 +601,7 @@ namespace EtgMultiplayer
         private void ApplyLocalDowning(PlayerController player, bool recordDeath)
         {
             if (localDowned || settlementFinalized || player == null || !player.healthHaver.IsDead) return;
+            localDownAnchor = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
             ProtectCoopPlayer(player);
             localDowned = true;
             if (recordDeath) localVitals.deaths++;
@@ -587,7 +612,7 @@ namespace EtgMultiplayer
             if (!IsClient)
             {
                 localVitals.flags = (byte)(1 | (player.IsFalling ? 2 : 0) | (localHeroEligible ? 8 : 0));
-                ObserveCoopVitals(0, localVitals.deaths, true);
+                ObserveCoopVitals(0, localVitals.deaths, true, localDownAnchor);
             }
             localLifePhase = LifePhaseDowned;
             LogBoth("Player DOWN slot=" + mySlot + " death=" + localVitals.deaths + " phase=Downed"
@@ -733,6 +758,11 @@ namespace EtgMultiplayer
 
         private void ApplyCoopDowningNative(PlayerController player, Action validate)
         {
+            if (ghostMovementBody != null) ghostMovementBody.MovementRestrictor -= RestrictGhostMovement;
+            ghostMovementBody = player.specRigidbody;
+            ghostMovementBody.MovementRestrictor += RestrictGhostMovement;
+            ghostDepartureRoom = localDownAnchor.GetAbsoluteRoom();
+            if (ghostDepartureRoom != null && !IsPermanentSecretRoom(ghostDepartureRoom)) ghostDepartureRoom = null;
             player.SetInputOverride(CoopDownInput);
             ValidateCoopNative(validate);
             player.ForceStopDodgeRoll();
@@ -762,9 +792,9 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ObserveCoopVitals(int slot, int deaths, bool down)
+        private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? downAnchor)
         {
-            if (IsClient || settlementFinalized) return;
+            if (IsClient || settlementFinalized || down && !downAnchor.HasValue) return;
             CoopLife life = GetCoopLife(slot);
             if (deaths < life.deaths) return;
             if (deaths > life.deaths)
@@ -779,8 +809,8 @@ namespace EtgMultiplayer
                 // episode restarts from a fresh anchor and a fresh revision, so an in-flight rescue
                 // of the older ordinal cannot ride into the new one (its channel's death no longer
                 // matches, which is enforced where the channel is validated).
-                Vector2 where;
-                if (TryCoopPosition(slot, out where)) life.anchor = where;
+                if (downAnchor.HasValue) life.anchor = downAnchor.Value;
+                life.anchorFloor = hostFloorCounter;
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, down ? LifePhaseDowned : LifePhaseAlive,
                     down ? LifeReasonLethal : LifeReasonNone);
@@ -790,8 +820,8 @@ namespace EtgMultiplayer
             else if (down && deaths > life.revivedDeaths && !life.downed)
             {
                 life.downed = true;
-                Vector2 where;
-                if (TryCoopPosition(slot, out where)) life.anchor = where;
+                if (downAnchor.HasValue) life.anchor = downAnchor.Value;
+                life.anchorFloor = hostFloorCounter;
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonLethal);
                 lastDownSlot = slot;
@@ -859,6 +889,7 @@ namespace EtgMultiplayer
             coopProtectedPlayerId = 0;
             localDowned = false;
             localCloneWaiting = false;
+            ReleaseGhostCorpse(IsClient ? mySlot : 0);
             localVitals.sequence++;
             vitalsSendTimer = 0f;
         }
@@ -866,6 +897,7 @@ namespace EtgMultiplayer
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
             bool savedPreventDamage, bool savedCollisions, Color savedColor, Action validate)
         {
+            ClearGhostExploration(player);
             if (heal)
             {
                 HealthHaver health = player.healthHaver;
@@ -1051,6 +1083,17 @@ namespace EtgMultiplayer
                 return;
             }
             bool wasDowned = localDowned;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            Vector2 displacement = life.anchor - player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+            player.transform.position += (Vector3)displacement;
+            player.specRigidbody.Reinitialize();
+            RoomHandler corpseRoom = life.anchor.GetAbsoluteRoom();
+            AccessTools.Field(typeof(PlayerController), "m_currentRoom").SetValue(player, corpseRoom);
+            AccessTools.Field(typeof(PlayerController), "m_roomBeforeExit").SetValue(player, corpseRoom);
+            AccessTools.Field(typeof(PlayerController), "m_previousExitLinkedRoom").SetValue(player, null);
+            AccessTools.Field(typeof(PlayerController), "m_inExitLastFrame").SetValue(player, false);
+            player.InExitCell = false;
+            player.CurrentExitCell = null;
             RestoreCoopPlayer(true);
             if (localDowned)
             {
@@ -1114,7 +1157,7 @@ namespace EtgMultiplayer
                 Vector2 there;
                 if (pair.Key == mySlot || !pair.Value.downed || pair.Value.identity == Guid.Empty
                     || pair.Value.identity != ParticipantForSlot(pair.Key)
-                    || !TryCoopPosition(pair.Key, out there) || there.GetAbsoluteRoom() != player.CurrentRoom
+                    || !TryCoopAnchor(pair.Key, out there) || there.GetAbsoluteRoom() != player.CurrentRoom
                     || !RescueInRange(here, there, RescueRadius)) continue;
                 float distance = (there - here).sqrMagnitude;
                 if (distance <= best) { best = distance; target = pair.Key; }
@@ -1198,7 +1241,7 @@ namespace EtgMultiplayer
             Vector2 here, there;
             if (target > MaxPeers || target == rescuer || IsCoopDown(rescuer)
                 || !coopLives.TryGetValue(target, out life) || !life.downed || death != life.deaths
-                || !TryCoopPosition(rescuer, out here) || !TryCoopPosition(target, out there)
+                || !TryCoopPosition(rescuer, out here) || !TryCoopAnchor(target, out there)
                 || !RescueInRange(here, there, RescueRadius))
             { CancelRescueChannel(rescuer, LifeReasonRescuerLost); return; }
             RescueChannel channel;
@@ -1291,7 +1334,7 @@ namespace EtgMultiplayer
                 CoopLife target = GetCoopLife(channel.target);
                 Vector2 here;
                 Vector2 there = Vector2.zero;
-                bool placed = TryCoopPosition(pair.Key, out here) && TryCoopPosition(channel.target, out there);
+                bool placed = TryCoopPosition(pair.Key, out here) && TryCoopAnchor(channel.target, out there);
                 bool valid = !settlementPending && !settlementFinalized && !GameManager.Instance.IsPaused
                     && target.downed && channel.death == target.deaths && !IsCoopDown(pair.Key)
                     && Time.unscaledTime - channel.lastPulse <= RescuePulseTimeout
@@ -1441,6 +1484,7 @@ namespace EtgMultiplayer
                 life.reviveFloor = BitConverter.ToInt32(packet, offset + 36);
                 life.anchor = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
+                life.anchorFloor = chestFloor;
                 life.profile = packet[offset + 48];
                 life.downed = packet[offset + 49] == 1;
                 life.revival = (CoopRevivalKind)packet[offset + 51];
@@ -1564,6 +1608,10 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
+            ClearGhostCorpses();
+            ReleaseMinimapMarkers();
+            ClearGhostExploration();
+            ghostExploredRooms.Clear();
             ClearRevivalTraversalTrace();
             foreach (CoopLife life in coopLives.Values) life.revival = CoopRevivalKind.Ordinary;
             if (!IsClient)
@@ -1591,10 +1639,15 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
+            ClearGhostCorpses();
+            ReleaseMinimapMarkers();
+            ClearGhostExploration();
+            ghostExploredRooms.Clear();
             ClearRevivalTraversalTrace();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
             coopProtectedPlayerId = 0;
             localDowned = false;
+            localDownAnchor = Vector2.zero;
             localLifePhase = LifePhaseAlive;
             localRecoveryStart = 0f;
             localCloneWaiting = clonePreparationPending = false;
@@ -1642,7 +1695,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, CoopLife> pair in coopLives)
             {
                 Vector2 position;
-                if (!pair.Value.downed || !TryCoopPosition(pair.Key, out position)) continue;
+                if (!pair.Value.downed || !TryCoopAnchor(pair.Key, out position)) continue;
                 Camera camera = gm.MainCameraController.Camera;
                 Vector2 screen;
                 if (!WorldToHud(camera, position, out screen)) continue;

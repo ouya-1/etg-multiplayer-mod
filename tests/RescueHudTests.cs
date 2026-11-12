@@ -100,7 +100,7 @@ namespace EtgMultiplayer
         private float HudScale() { return scale; }
         private string name="Teammate";
         private string DisplayName(int slot) { return name; }
-        private bool TryCoopPosition(int slot,out Vector2 position) { position=Vector2.zero; return true; }
+        private bool TryCoopAnchor(int slot,out Vector2 position) { position=Vector2.zero; return true; }
         private bool SessionOverlayAllowed() { return true; }
         private string MenuText(string english,string chinese) { return english; }
         private int centered;

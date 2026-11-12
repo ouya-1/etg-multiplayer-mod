@@ -89,7 +89,7 @@ try {
     $revival = @($hero.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -and
         $_.Identifier.ValueText -eq 'CoopRevivalKind' })
     if ($revival.Count -ne 1) { throw 'REVIVAL_KIND_SHAPE' }
-    [IO.File]::WriteAllText($membersPath, "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer {`n$($revival[0].ToFullString())`npublic partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($membersPath, "using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing Dungeonator;`nusing HarmonyLib;`nusing UnityEngine;`nnamespace EtgMultiplayer {`n$($revival[0].ToFullString())`npublic partial class EtgMultiplayerPlugin {`n$($members -join "`n")`n} }", [Text.UTF8Encoding]::new($false))
     foreach ($phase in 'compile', 'test') {
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = if ($phase -eq 'compile') { $compiler } else { $executable }

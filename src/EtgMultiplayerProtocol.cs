@@ -656,8 +656,10 @@ namespace EtgMultiplayer
         // host captures actual timerVFX activity; gameplay headers retain wire byte255.
         // #555: compatibility 262 adds DemonFace water reward transactions as Environment kind15;
         // CursePot13, Torch14 and gameplay wire byte255 retain their existing contracts.
+        // #473: compatibility 263 appends the owner's downed HitBox anchor to 0x34 reports
+        // and adds the floor's living exploration union as 0x74 bit16; wire byte255 stays unchanged.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 262;
+        public const int CompatibilityRevision = 263;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
