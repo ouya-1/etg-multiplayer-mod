@@ -25,8 +25,8 @@ namespace EtgMultiplayer
         // them, and a newer native state replaces a frame that has not been fully
         // sent yet (latest wins) instead of queueing behind it.  A frame is still
         // committed as one complete chunked sequence - a deferred frame is a later
-        // commit, never a partial one - and a mesh whose wire bytes would not change
-        // is not sent at all.
+        // commit, never a partial one. Unchanged active meshes refresh every 250ms
+        // so the receiver's 750ms lease survives stable geometry and lost fragments.
         // R6-P09 calibration: the budget limits how many frames a tick MAY START,
         // not how many bytes it may send.  A frame that is started is always
         // finished in the same tick (its chunks are sent regardless of the leftover
@@ -143,6 +143,9 @@ namespace EtgMultiplayer
             public int sentChunks;
             public int queuedBytes;
             public float queuedAt;
+            // Full frame send attempt, not SDK acceptance: the void wrappers cannot
+            // acknowledge delivery, so a later refresh compensates for lost chunks.
+            public float lastFullSendAttemptAt;
             // Latency of a dirty frame: set when the wire signature first differs
             // from the last committed one, cleared when the frame commits.  (The
             // earlier attempt measured "time since the last queue", which is not the
@@ -837,9 +840,9 @@ namespace EtgMultiplayer
 
         // R6-P08: one mesh's turn inside the tick's byte budget.  A frame that is
         // already queued is resumed (never rebuilt half-way through), a frame whose
-        // wire bytes would not change is skipped, and a frame that changed while an
-        // older one was still queued replaces it - the newer state is what the
-        // receivers must end up with, and the abandoned chunks expire in their
+        // wire bytes would not change is skipped until its 250ms refresh is due, and
+        // a frame that changed while an older one was still queued replaces it - the
+        // newer state is what the receivers must end up with, and the abandoned chunks expire in their
         // 250ms reassembly window without ever completing a sequence.
         private void ServiceLocalPlayerMesh(LocalPlayerMesh local, uint sequence, ref int budget)
         {
@@ -847,7 +850,8 @@ namespace EtgMultiplayer
             long signature = MeshWireSignature(frame);
             if (local.sendQueue.Count == 0)
             {
-                if (local.hasSignature && local.signature == signature)
+                if (local.hasSignature && local.signature == signature
+                    && Time.unscaledTime - local.lastFullSendAttemptAt < 0.25f)
                 {
                     meshSkippedUnchanged++;
                     local.dirty = false;
@@ -921,6 +925,7 @@ namespace EtgMultiplayer
                 meshChunksSent++;
                 local.sentChunks++;
             }
+            local.lastFullSendAttemptAt = Time.unscaledTime;
             meshQueuedSendBytes -= local.queuedBytes;
             local.sendQueue.Clear();
             local.sentChunks = 0;
