@@ -29,7 +29,9 @@
 **并行审查**：[弱网](weak-network-audit-20261112.md)。#751 PARTIAL；#848/#849/#857/#858/#859已合关；#851/#852/#868均PARTIAL2/3已合关。#874已PR879合关、3/3仅离线；#875乱序账本未实现，见[环境](weaknet-environment-alive-20261113.md)；agent≤10。
 
 - 近期合入、原勾选/失败/缺证见[积压](issue411-pr-backlog-20261111.md)。#466/#469不代幽灵整体；弱网#826/#828/#829/#830/#837/#841/#840已合关，#841后验partial保。#473已PR867合关，5/5(+0)仅静态/构建，旧失败保；#481已PR878合关，5/5(+0)仅静态/构建；Hero旧4FAIL、实机未验/清理BLOCKED保。[S1](issue481-ghost-form-20261105.md)。
-- **#487 S4当前融合待交付**：组合`771665c7`保原PR499祖先，E2/E3/E4、compat265/0.265.0、wire255；full464/0diag100warning、源码/opcodeSelfTest/Cookie80与badge42均0，分立限定核保。6/6(+0)仅静态/构建，旧D6 FAIL与实机缺证不改，不关父。[S4](issue487-ghost-shots-20261106.md)。
+- **#487已PR880合关功能/原499**：保6/6(+0)仅静态/构建，当前full464、源码/opcodeSelfTest/Cookie80与badge42通过；wire255/compat265。旧D6 FAIL、实机及未知间接域缺证保，不关父。[S4](issue487-ghost-shots-20261106.md)。
+
+- #501离线已检/限定核完成，待PR；5/5(+0)原静态，旧失败/实机缺证保。[S5](issue501-ghost-lifecycle-20261106.md)。
 
 ## 待验收
 

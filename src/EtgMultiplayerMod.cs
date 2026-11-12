@@ -5349,7 +5349,7 @@ namespace EtgMultiplayer
         private void TickGhosts(float dt)
         {
             bool localInGame = lastLocalValid;
-            if (!localInGame)
+            if (!localInGame || gameOverRequested || settlementPending || settlementFinalized)
             {
                 ClearGhosts();
                 return;

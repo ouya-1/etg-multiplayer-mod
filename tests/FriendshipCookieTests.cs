@@ -48,7 +48,7 @@ namespace HarmonyLib
 
 namespace UnityEngine
 {
-    public struct Color { }
+    public struct Color { public static Color white { get { return new Color(); } } }
     public struct Vector2
     {
         public float x, y;
@@ -116,7 +116,7 @@ public sealed class PlayerController
     public readonly HealthHaver healthHaver = new HealthHaver();
     public readonly HashSet<string> input = new HashSet<string>();
     public readonly List<string> effects = new List<string>();
-    public bool ForceZeroHealthState, UseArmorlessAnim, IsCurrentlyCoopReviving, throwAtTail;
+    public bool ForceZeroHealthState, UseArmorlessAnim, IsCurrentlyCoopReviving, throwAtTail, IsGhost;
     public int nativeDisposals, deadFlagClears;
     private RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
     private bool m_inExitLastFrame;

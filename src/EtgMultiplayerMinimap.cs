@@ -63,7 +63,7 @@ namespace EtgMultiplayer
             }
             scratchMinimapLive.Clear();
             int localSlot = IsClient ? mySlot : 0;
-            if (localDowned)
+            if (localDowned && (!IsClient || mySlot > 0))
             {
                 PlayerController local = GameManager.Instance.PrimaryPlayer;
                 if (local != null)

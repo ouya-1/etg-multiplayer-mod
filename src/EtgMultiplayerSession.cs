@@ -888,6 +888,13 @@ namespace EtgMultiplayer
             remotePlayers.Remove(slot);
             RemoveBelloParticipant(slot);
             RetireRemoteIdentity(slot, removed);
+            ClearGhostShots(slot);
+            ReleaseGhostCorpse(slot);
+            ReleaseMinimapMarker(slot);
+            foreach (KeyValuePair<int, RescueChannel> channel in new List<KeyValuePair<int, RescueChannel>>(rescueChannels))
+                if (channel.Key == slot || channel.Value.target == slot)
+                    CancelRescueChannel(channel.Key, LifeReasonRescuerLost);
+            if (localRescueTarget == slot) localRescueTarget = -1;
             // #361：名单上消失的槽位，延迟列立即回到 `--`；不等下一份表（那一包丢了就要再等一个窗口）。
             InvalidatePingSlot(slot);
             GameObject ghost;
