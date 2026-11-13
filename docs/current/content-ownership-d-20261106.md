@@ -1,13 +1,27 @@
 # D 房间与秘密：归属裁定与地图知识候选
 
-更新：2026-11-13。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；原 [PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590) 产品`f7522776`、文档/head `3dbad8f2`。当前隔离整合待检查，未合入main；下文原离线结果与失败均为历史证据，不当本候选通过。完整D32先行矩阵在Issue正文，A38/C45/B44候选及缺证不退役，不称整体完成。
+更新：2026-11-13。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；原 [PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590) 产品`f7522776`、文档/head `3dbad8f2`。隔离整合源码`f4883388`已检查，未合入main；下文原离线结果与失败均为历史证据，不当本候选通过。完整D32先行矩阵在Issue正文，A38/C45/B44候选及缺证不退役，不称整体完成。
 
 ## 当前整合边界
 
 - 确切基线为已接受`6943a9be`，仅合原PR590，保留原提交祖先；不含在途#492/compat268，不称最新组合。协调确认候选`0.269.0`/compat269，wire255不变。
 - 保留main的#473探索bit16及全部既有房间/世界分派；新增bit32取真实RevealedOnMap、mask63，主机只按本层真实origin消费bit32并调用原Minimap API后返回，不采纳上行探索/战斗状态。客机沿原0.35秒/128房分片上行0x74，下行bit2|32揭图。
-- 原CLR的34项label/断言不变，仅补当前ghost集合、永久秘密房分类替身及清层依赖；只读IL版号断言改为269/255。当前构建、CLR、IL与独立核验待执行，历史结果不代本次检查。
+- 原CLR的34项label/断言不变，仅补当前ghost集合、永久秘密房分类替身及清层依赖；只读IL版号断言改为269/255。独立Opus对原父`3dbad8f2`的三测试diff限定核已确认，历史结果不代本次检查。
 - 当前进度：已勾2/4（本轮+0）。N1/N2未验；不执行实机、存档writer、部署或发行，未用WINDOW。旧195/196失败与清理BLOCKED均保留。
+
+### 本候选检查与交接
+
+初始`wf-checker`因自身旧hash/manifest强制要求与现规冲突而BLOCKED、零执行；不改配置或伪造其通过。随后主会话作为非实现者执行已固定命令，对冻结`f4883388`的五组检查及安全/whitespace均exit0：全量464源/63PNG/18refs、0诊断100warnings；CLR34/0；只读IL14/0（原Assembly-CSharp与本次RetainCandidate DLL）；opcode199/199和内存mutation自检、0文件改写；badge42/0。opcode原198/199分类覆盖及93项通道差额不是本票已修。
+
+独立Opus限定核支持bit16/32分离、先完整解析再按真实房origin消费地图、客机周期/分片与原门、269/255及仅离线结论；未建立具体反例，不证明全产品正确。核验读本会话真实CLR/IL原日志，不自称执行；票面历史保留不在其核验范围，仍标未核验。检查前后候选git clean、HEAD未变；后续仅文档更新。当前候选未含后继main整合，交主合并会话串行融合/复检，不并发写main。
+
+现役命令（`W`为本PR源码检出，`P`为AGENTS指定PS7，全部`-NoProfile -NonInteractive`）：
+- full：`P -File etgm-integ-1110/tools/build_review_candidate.ps1 -SourceDirectory W/src -OutputDirectory TEMP/etgm-map583-build-20261113-s71-r1 -RetainCandidate -CompileTimeoutSeconds 150`，外层180秒。
+- CLR：`P -File W/tests/test_map_knowledge.ps1 -Source W/src -Out TEMP/etgm-map583-clr-20261113-s71-r1`；IL：外部固定`check-map-il.ps1 -Candidate W -Product <该full retained.path> -Out TEMP/etgm-map583-il-20261113-s71-r1`，均120秒，IL仅Cecil读取。
+- opcode：`P -File W/tests/test_opcode_reachability.ps1 -SourceDirectory W/src -ParserDirectory multiplayer_mod/tools/sync_audit/bin/Debug/net8.0 -SelfTest`；badge：`P -File W/tests/test_version_badge.ps1 -Root W -Out W/build/map583-badge-r1`，均120秒。
+- raw logs与命令/exit摘要在`%TEMP%/etgm-map583-check-20261113-s71-r1/`；full/CLR/IL各自`result.json`及原log保留，无新增hash。
+
+本轮已核绝对路径、含隐藏项的祖先、owner与进程依赖后清理CLR切片/EXE和IL EXE/Cecil四文件；full scratch由现役工具自清。保活跃候选worktree、当前DLL和轻量结果用于主线交接。首次预检漏`-Force`未读到隐藏AppData，当时未删；更正预检后才删。不动local、历史输出或既有清理阻断；清理后未重跑，不补通过。
 
 ## 矩阵与裁定
 
