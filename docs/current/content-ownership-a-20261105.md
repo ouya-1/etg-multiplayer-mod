@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-13（#506仅融合准备；已接受#492等记录保持）。accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
+更新：2026-11-13（#506独立基线已检待交；已接受#492等记录保持）。accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
 
 #494已接受记录（2026-11-13）：当轮accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；当前W新full464/63/18/0diag100warn、CLR21/0、Cecil14/0、badge42/5/267均通过，源码与原文分立限定核完；正常祖先整合候选 `0c79741d`，应用后full/badge另过。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。
 
@@ -25,7 +25,7 @@
 | A04 成就提示 | 个人 / 回写各自存档 | — / — | GameStatsManager:465/1081；#14 E14 | 沿原生：合法本地writer触发原判断，不直接全开平台成就 |
 | A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2970/2976/2983/3019；EnemyReplicaLifecycle:28/37；#6/#14 | 已定待实现：只传真实资格和实际绑定flag；BulletBro/Statues直接writer另核，Past/教程/模板不混 |
 | A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–3006按原角色/模式 | 已定待实现：Robot/Bullet/Eevee各看本人，Blessing/Turbo留B，不广播主机角色结论 |
-| A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 当前融合准备2/4（+0）：同一原生有效事件在场各账号计原1，当前检查待main；death/remove无资格，N1/N2及持久化未验 |
+| A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 当前d4基线已检2/4（+0）：原有效事件对各账号调用原+1，death/remove不代资格，N1/N2及内部写入/持久化未验 |
 | A08 mod结算击杀 | 主机权威 / 仅会话内临时 | — / 主机裁决后广播 | Combat:1054/1123；#436 PR437 | 既定：致命信用与世界Boss总数，不写个人永久击杀 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | — / — | HealthHaver:741；DeathPage:240/248；Lifecycle:439 | 既定：失活原双人页不代永久ENEMIES_KILLED，本局走mod结算 |
 | A10 倒地次数 | 个人 / 仅会话内临时 | — / 主机裁决后广播 | PlayerController:4460；Lifecycle:525；#7/#413 | 既定：救起能继续的倒地不永久+1 |
@@ -78,13 +78,16 @@
 - 原PlanOnly/full r2 exit0，390源/63PNG/18引用，full0错误/73既有警告；独立静态与只读Cecil19/0、csc/checker exit0为原S2依据，真实native资格/Contains→Force及安装/分发/清理仅离线核对。未执行真正Harmony、游戏writer、通知、恢复或持久化；这些数字不代当前组合新检查。
 - 原输出事前限定TEMP `etgm-492-p176-20261106-0145-*r1`与`0400-*r2`；收尾六根绝对路径/祖先、reparse0、本用户owner/consumer0为当时记录。旧失败轻量结果/审查候选按原保留边界；test EXE/Cecil副本此前TEMP删除保护拒绝、local现役ApprovePlanSha256门BLOCKED均保留，不改法重试、不用worktree remove旁路。本轮不清旧输出、不记回收量/hash。
 
-## #506当前融合准备（2026-11-13）
+## #506当前融合（2026-11-13）
 
 - 仅正常merge原[draft PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528) head `1d161b2df464e4661c23dc4b81209c667ca96c14`的两提交，原产品`890085ff`、实际merge-base `cb449b38788722acd4f9235df5a685ec33df3992`；accepted基线`d4e6cbea96c9a5258540d360caeb1b689aca7276`（compat269/wire255）。本候选compat271/0.271.0，wire255保持；不导入待合PR525/#512。保当前普通猎杀E5/E6、音频、地图、恢复及其它已接受行为，原主树WIP/历史untracked不动。
 - 原新源145行不改：GSM.RegisterStatChange唯一GameStats.IncrementStat正常返回后观察stat，仅网络会话主机ENEMIES_KILLED；主机原+1不重复、AddStats不经源。client只本人原RegisterStatChange(ENEMIES_KILLED,1f)，不回传源事件；不搬Frifle/GUID/loot资格，也不加整个writer成功门。
 - E7事件16B/eventId+recipientBinding、E8 ACK12B，事件时在线观众/原0.35秒重发/binding ACK/一次消费、run scope与Event/ReliableNoNagle不变。same run换层保applied，wire/epoch变及epoch0离会清delivery；晚加入不补历史，ACK不代持久化。
 - 十原路径限Mod安装/Update/dispatch/长度门/reset、World ACK/白名单、Protocol run/compat、Policy及原三测试/本专题/短状态。完整actual新源+Protocol/Policy/ReliableStream及原显式CLR/Harmony替身，不切片；原48具名Check标签/断言保留，仅版本维护255/271及旧字节负控254。Cecil原18具名Check保留，版本期望255/271/0.271.0。runner只增显式HarmonyDirectory与/noconfig、System/System.Core引用；没有新增替身、guard/helper、hash/manifest或清理框架。
-- 当前进度：已勾2/4（本轮+0）。编辑者未build/test/API/实机/部署/发行；当前组合检查和独立Opus核验交main，尚无本候选测试通过结论。原S1/S2、失败/BLOCKED与N1/N2未勾保留；未用WINDOW，N/T不适用。本轮未产生测试输出或清理旧TEMP/local。
+- 当前进度：已勾2/4（本轮+0）。编辑者未build/test/API/实机/部署/发行；主会话非实现者对冻结源码`baeb2758`实际执行：full466源/63PNG/18refs、0诊断100warnings；CLR48/0；只读IL18/0；opcode203值可达及内存自检、sourceCopies0/filesystemMutations0；badge42/0；whitespace/安全exit0。前后git clean、HEAD不变；后续仅两文档更新。原S1/S2、失败/BLOCKED与N1/N2未勾保留；未用WINDOW。
+- 独立Opus在12调用/6源限定内核当前接线/原source和实际full/48CLR/18IL日志；最终confirmed限于原145行保持、writer后观察、事件时观众/原个人+1**调用**及投递协议/版本适配。不是客机原方法内部必写、完整奖励/平台或持久化成功。原父source对照初缺命令范围而unverifiable，主会话补实际diff路径说明后仅该阻断消除；opcode/badge/safety仅摘要审、票面历史未独立核，限制保留。不新增writer成功门或通用身份工程。
+- 固定检查：AGENTS指定PS7全用`-NoProfile -NonInteractive`。full沿`etgm-integ-1110/tools/build_review_candidate.ps1 -SourceDirectory <W/src> -OutputDirectory <freshTEMP> -RetainCandidate -CompileTimeoutSeconds 150`，外层180秒；CLR沿`W/tests/test_enemy_kill_progress.ps1 -Source <W/src> -HarmonyDirectory <游戏/BepInEx/core> -Out <freshTEMP>`；IL沿外部`check-kill-il.ps1 -Candidate <W> -Product <该full retained.path> -Out <freshTEMP>`，仅读原Assembly-CSharp与本次候选。opcode沿原`test_opcode_reachability.ps1 -SourceDirectory <W/src> -ParserDirectory <main/tools/sync_audit/bin/Debug/net8.0> -SelfTest`，badge沿`test_version_badge.ps1 -Root <W> -Out <W/build/独占名>`，均120秒。原输入/命令/exit及raw在`%TEMP%/etgm-kill506-check-20261113-s71-r1/`与各build/clr/il根；不重跑旧轮。
+- 本轮七个可再生CLR EXE/四依赖、IL EXE/Cecil已核绝对路径、含隐藏项祖先、owner与活跃进程后清理；保当前候选worktree/DLL及轻证供主会话最新组合。full scratch由现役入口自清，不碰旧TEMP/local拒绝。只交本地freeze候选，保原PR528 URL，由主合并会话融合最新main后正常ff原主题/merge；不新重复PR，不抢main或关票，不把未含525的本轮检查当后继组合。
 
 ## #506原候选与历史证据（2026-11-06）
 
