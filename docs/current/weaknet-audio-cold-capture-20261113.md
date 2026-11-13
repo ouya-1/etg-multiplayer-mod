@@ -8,7 +8,7 @@
 
 main非实现者固定PS7检查：当前422/0；actualGit eb十一源配同fixture422/8，恰四cold首记录、两sameSwitch新sequence及两savedstop首记录，414其它据summary。full465/63/18、compiler0/0diag100warn，badge42/0+wiring5/268，四outer0/0/1/0。整合树快进到同一Git候选，应用后full/badge另0/0；局部422不重跑。原结果、命令、字面日志及核验见[当前轻证](evidence-audio906-current-20261113/current-r1/execution.md)与[应用后](evidence-audio906-current-20261113/applied-r1/execution.md)。
 
-当前进度：已勾 3/3（本轮 +0），仅原限定离线。产品、夹具和raw分立限定静态核，不代执行；真实Harmony/Wwise/听感/Steam/wholeSession/native及全部输入独立binding未验，不加第三binding门。新正负生成副本/十一Git源与已归档badge重复日志按来源清，候选/回退/轻证保；旧失败、refuted设计及拒清原样。本轮不实机、存档、部署或发行；未用WINDOW。
+当前进度：已勾 3/3（本轮 +0），仅原限定离线。已PR913合入main389a29c3，关闭906/原907且正文/state精确回读；源码已合入、实机未验，不关父表。产品、夹具和raw分立限定静态核，不代执行；真实Harmony/Wwise/听感/Steam/wholeSession/native及全部输入独立binding未验，不加第三binding门。新正负生成副本/十一Git源与已归档badge重复日志按来源清，候选/回退/轻证保；旧失败、refuted设计及拒清原样。本轮不实机、存档、部署或发行；未用WINDOW。
 
 ## 缺陷与修复
 
