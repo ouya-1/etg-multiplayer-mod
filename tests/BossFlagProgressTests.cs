@@ -18,6 +18,7 @@ public class PlayerController
 {
     public PlayableCharacters characterIdentity;
     public bool downed;
+    public bool CharacterUsesRandomGuns;
 }
 public class GameManager
 {
@@ -118,6 +119,9 @@ public class FakeActor
         if (setsFlag)
         {
             manager.SetFlag(flag, true);
+            if ((flag == GungeonFlags.BOSSKILLED_DRAGUN || flag == GungeonFlags.BOSSKILLED_HIGHDRAGUN)
+                && GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
+                manager.SetFlag(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE, true);
             if ((flag == GungeonFlags.BOSSKILLED_DRAGUN || flag == GungeonFlags.BOSSKILLED_HIGHDRAGUN)
                 && GameManager.IsTurboMode)
             {
@@ -338,7 +342,7 @@ internal static class BossFlagProgressTests
         CodeInstruction untouched = new CodeInstruction(OpCodes.Ret);
         Check(EtgMultiplayerPlugin.BossFlagProgressTranspiler(new[] { untouched }).Single() == untouched,
             "unrelated-instructions-remain-unchanged");
-        Harmony harmony = new Harmony("etgm.504.clr.standins");
+        Harmony harmony = new Harmony("etgm.634.clr.standins");
         foreach (MethodInfo method in new[] { typeof(FakeActor).GetMethod("Rewards"), typeof(FakeBro).GetMethod("Death"),
             typeof(FakeStatues).GetMethod("Death") })
             harmony.Patch(method, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));

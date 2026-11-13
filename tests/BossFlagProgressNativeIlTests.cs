@@ -85,9 +85,9 @@ internal static class BossFlagProgressNativeIlTests
                 && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "SetSharedBossFlag"))),
                 "candidate-transpiler-selects-original-setflag-call-and-wrapper");
             Instruction[] receive = Method(plugin, "HandleBossFlagProgress").Body.Instructions.ToArray();
-            Check(receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 4
+            Check(receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 5
                 && !receive.Any(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")
-                    || Calls(instruction, "AIActor", "HandleRewards")), "candidate-client-only-consumes-world-and-own-character-flags");
+                    || Calls(instruction, "AIActor", "HandleRewards")), "candidate-client-only-consumes-world-own-character-and-blessing-flags");
             Check(Method(plugin, "HandleWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
                 "EtgMultiplayer.EtgMultiplayerPlugin", "HandleBossFlagProgress"))
                 && Method(plugin, "HandleClientWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
@@ -233,6 +233,37 @@ internal static class BossFlagProgressNativeIlTests
                 && Convert.ToInt32(achievements[turboAchievement + 4].Operand) == achievementCode
                 && Calls(achievements[turboAchievement + 6], "PlatformInterface", "AchievementUnlock"),
                 "native-turbo-flag-retains-original-achievement-consumer");
+            Check(Convert.ToInt32(native.MainModule.GetType("GungeonFlags").Fields.Single(field =>
+                field.Name == "SORCERESS_BLESSED_MODE_COMPLETE").Constant) == 55515,
+                "native-blessing-completion-is-original-55515");
+            int nativeBlessing = Array.FindIndex(rewards, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 55515);
+            Check(nativeBlessing >= 6 && rewards.Skip(nativeBlessing - 6).Take(6).Any(instruction =>
+                Calls(instruction, "GameManager", "get_BestActivePlayer"))
+                && rewards.Skip(nativeBlessing - 6).Take(6).Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return field != null && field.DeclaringType.FullName == "PlayerController"
+                        && field.Name == "CharacterUsesRandomGuns";
+                }) && rewards.Skip(nativeBlessing - 6).Take(6).Any(instruction =>
+                    instruction.OpCode == OpCodes.Brfalse || instruction.OpCode == OpCodes.Brfalse_S)
+                && Calls(rewards[nativeBlessing + 2], "GameStatsManager", "SetFlag"),
+                "native-local-blessing-predicate-precedes-55515-writer-local-il");
+            int candidateBlessing = Array.FindIndex(receive, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 55515);
+            Check(candidateBlessing >= 6 && receive.Skip(candidateBlessing - 6).Take(6).Any(instruction =>
+                Calls(instruction, "GameManager", "get_PrimaryPlayer"))
+                && receive.Skip(candidateBlessing - 6).Take(6).Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return field != null && field.DeclaringType.FullName == "PlayerController"
+                        && field.Name == "CharacterUsesRandomGuns";
+                }) && receive.Skip(candidateBlessing - 6).Take(6).Any(instruction =>
+                    instruction.OpCode == OpCodes.Brfalse || instruction.OpCode == OpCodes.Brfalse_S)
+                && Calls(receive[candidateBlessing + 2], "GameStatsManager", "SetFlag"),
+                "candidate-own-primary-blessing-predicate-precedes-55515-writer-local-il");
+            Check(!constants.Contains(55515) && !wrapper.Any(instruction => {
+                FieldReference field = instruction.Operand as FieldReference;
+                return field != null && field.Name == "CharacterUsesRandomGuns";
+            }), "personal-blessing-is-not-a-shared-world-flag-or-host-qualification");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
