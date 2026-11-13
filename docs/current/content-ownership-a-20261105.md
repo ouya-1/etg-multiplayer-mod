@@ -27,7 +27,7 @@
 | A04 成就提示 | 个人 / 回写各自存档 | — / — | GameStatsManager:465/1081；#14 E14 | 沿原生：合法本地writer触发原判断，不直接全开平台成就 |
 | A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2970/2976/2983/3019；EnemyReplicaLifecycle:28/37；#6/#14 | 已定待实现：只传真实资格和实际绑定flag；BulletBro/Statues直接writer另核，Past/教程/模板不混 |
 | A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–3006按原角色/模式 | 已定待实现：Robot/Bullet/Eevee各看本人，Blessing/Turbo留B，不广播主机角色结论 |
-| A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 当前67基线仅编辑2/4（+0），尚未组合执行：原有效事件各账号调用原+1，death/remove不代资格；原d4/baeb的48/18/full仅历史，N1/N2/实机/内部写入/持久化未验 |
+| A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 已原PR528合关2/4（+0）：当前48/18/full已检；原有效事件各账号调用原+1，death/remove不代资格；N1/N2/实机/内部写入/持久化未验，原d4/baeb仅历史 |
 | A08 mod结算击杀 | 主机权威 / 仅会话内临时 | — / 主机裁决后广播 | Combat:1054/1123；#436 PR437 | 既定：致命信用与世界Boss总数，不写个人永久击杀 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | — / — | HealthHaver:741；DeathPage:240/248；Lifecycle:439 | 既定：失活原双人页不代永久ENEMIES_KILLED，本局走mod结算 |
 | A10 倒地次数 | 个人 / 仅会话内临时 | — / 主机裁决后广播 | PlayerController:4460；Lifecycle:525；#7/#413 | 既定：救起能继续的倒地不永久+1 |

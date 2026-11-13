@@ -1,7 +1,13 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。最后一次本机正式部署仍为 **0.143.1 / Rev143**；当前源码与最新测试版为 **0.151.0 / Rev151**，DeploySeq0表示本代未永久部署。
+- 当前源码/最新测试版 **0.271.0 / wire255 / 兼容代271**；最后本机正式部署仍0.143.1/Rev143，未自动部署。所有端须同为0.271.0，不仅比较内包byte255。
+- 最新发行：[v0.271.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.271.0)，2026-11-13，Release7/draft=false/prerelease=true，tag绑定accepted`4da3863cd456ae1335c060fffdec2477807c7bf0`，止于原PR528；后续合并按用户要求暂停。
+- [full.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/full.zip)（asset25）保12个BepInEx core、loader/Doorstop、插件/原生桥build stamp与许可，游戏根目录首次安装；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/EtG-Multiplayer-v0.271.0.zip)（asset24）保根DLL升级用途。依赖沿actualRelease6/asset21，不用个人配置或重编桥。
+- [累计说明](RELEASE-v0.271.0.md)覆盖v0.151.0@a6b41111→4da3863c：小怪/Boss/Past、弱网/Goop/环境/幽灵、物品/神龛/复活/统计/地图，以及工具与未验边界；附PR715二十旧候选与103平台合入/专题同步索引，不只今日两票。#86048/3功能未修、#6202/3/#3328/33及实机/持久化缺证保留。
+- 发行编译466/63/18/exit0/0diag100warnings摘要。首轮包说明换行两项FAILED保；r2文本保真、r3补两同步索引，最终本地及actual上传下载双包各75/0，只验ZIP流/布局/版本/依赖元数据/说明，未安装/启动/Steam/Save/永久部署或产品终验。[轻证](evidence-release271-20261113/verification.md)。
+- 本轮旧r1/r2重复ZIP、上一包下载输入及actual回下载副本已按来源清，保最终r3包/发行DLL/轻量结果；不碰local/旧拒清/正式资源/存档配置/.codegraph/他人WIP，不生成新hash/回收字节表。以下旧v0.151.0记录为当时历史。
+- 历史版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。最后一次本机正式部署仍为 **0.143.1 / Rev143**；当前源码与最新测试版为 **0.151.0 / Rev151**，DeploySeq0表示本代未永久部署。
 - 最新发行：[v0.151.0 测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)，2026-11-01，Release id6，`draft=false`、`prerelease=true`，tag绑定源码`a6b4111103817348d1b7cee723641901bd6ad894`（含PR410），双包与累计说明已补齐，未移动tag。
 - [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-20261101.zip)：根目录联机DLL，只替换已有BepInEx环境的插件；[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-full.zip)：含12个BepInEx core DLL、winhttp、Doorstop配置、插件与原生桥/build stamp，首次安装解压到游戏根目录。两包附README/KNOWN-ISSUES/BUILD-INFO/完整CHANGELOG，整包另有第三方许可；依赖从上一实际Release5/asset17取用，不声明重新编译或Steam验证。
 - [完整累计清单](RELEASE-v0.151.0.md)覆盖`v0.143.1@2bc7e7fb`到`v0.151.0@a6b41111`：网络/换层、币落点、界面、小怪通道及后续修正、Boss通道、跨会话夹具/工具与真实验收边界。首发只写当前蛇王会话且只给四文件升级包，是交付遗漏；原附件ID19保留为被替代历史，不再推荐下载。

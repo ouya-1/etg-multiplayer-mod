@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.151.0测试版 / 协议151](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)（2026-11-01）：
+[v0.271.0测试版 / wire255、兼容代271](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.271.0)（2026-11-13）：
 
-- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-20261101.zip)：已有BepInEx环境，只替换 `BepInEx/plugins/EtgMultiplayerMod.dll`。
-- [整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-full.zip)：含BepInEx及原生桥，首次安装解压到游戏根目录。
+- [full.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/full.zip)：含BepInEx及原生桥，首次安装解压到游戏根目录。
+- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/EtG-Multiplayer-v0.271.0.zip)：已有BepInEx环境，只替换 `BepInEx/plugins/EtgMultiplayerMod.dll`。
 
-所有端须同为协议151。原四文件升级包已被双包替代；本机正式插件没有自动升级。已知失败/partial与累计变化见[发布说明](docs/current/RELEASE-v0.151.0.md)，不把测试版发布当产品终验。
+所有端必须同为0.271.0，不能只凭内包byte255判兼容。本机正式插件未自动升级；[累计说明](docs/current/RELEASE-v0.271.0.md)覆盖上一v0.151.0以来所有会话，保失败/partial和实机缺证。用户要求暂停后续合并，本版止于原PR528，PR530等待合候选未入包。
 
 ## 新会话入口
 
