@@ -10,8 +10,8 @@
 
 ## 独立限定静态核验
 
-说明scope亲读五文档，确认版本/全端兼容、主要主题、PR715二十名单及103条平台PR合入索引、#332/#620/#860失败与未验口径。原“所有first-parent”因漏08ca6e18/6341c09c缺证；main实际git show核二者双parent，正文已补列两同步合入并收窄为103平台合入和列出专题，不把同步当功能。原整体unverifiable保，源码/native全面正确与独立Git现场未核。
+说明scope亲读五文档，确认版本/全端兼容、主要主题、PR715二十名单及103条平台PR合入索引、#332/#620/#860失败与未验口径。main实际git show核08ca6e18/6341c09c为双parent后，独立核验者更正：原稿“所有first-parent”因漏两项为refuted；新句“覆盖103条平台PR合入和列出的专题合入”仅文案子claim confirmed。正文已补两同步合入，不把同步当功能；补列落盘由main核验，核验者未重读修订全文，也未新增调查。原整体unverifiable保，源码/native全面正确与独立Git现场未核。
 
 包scope5Read/5文件，限定confirmed打包/检查脚本、r1失败/r2记录、编译与非原生边界；未直接打开ZIP，实际source/runtime/执行版本binding、CRLF诊断与native ABI运行独立缺证保。main已实际从release6asset21下载、各流只读，再执行固定compile/pack/check及草稿上传下载，来源为main命令而非核验者。原脚本不新增hash/身份门，缺证不充通过。
 
-说明补两同步索引后另生成r3双包，local-check-r3为75/0。仅替换本轮未发布草稿旧asset22/23为新asset24/25，回下载实际新附件后download-check-r3为75/0；原r2已结束记录不改写。正文将按最终稿发布，source4da不变，没有新产品候选/合并。
+说明补两同步索引后另生成r3双包，local-check-r3为75/0。仅替换本轮未发布草稿旧asset22/23为新asset24/25，回下载实际新附件后download-check-r3为75/0；原r2已结束记录不改写。正文已按最终稿发布为Release7，tag绑定4da3863c；main回读draft=false/prerelease=true及asset24/25，source4da不变，没有新产品候选/合并。
