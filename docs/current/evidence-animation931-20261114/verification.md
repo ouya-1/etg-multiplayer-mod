@@ -8,4 +8,4 @@
 
 Unity/native/transport是假边界；普通Loop局部不代Once/Playing/Paused/Enabled/清clip/眼renderer/events及其它wrap。#369/#370/#371旧验收和失败不改，实机/平台/存档未验，正式271不动，未用WINDOW。
 
-生成pending EXE/dependencies与full scratch清理仅入口报告，full DLL当前保；未另清理或复跑。当前进度4/4（本轮+0），源码正常合入后按授权行政关931，不关父928。
+生成pending EXE/dependencies与full scratch清理仅入口报告，full DLL当前保；未另清理或复跑。当前进度4/4（本轮+0），源码已由原PR936正常合main36e011c4并按授权行政关931，源码合入、实机未验，不关父928。
