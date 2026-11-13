@@ -1092,16 +1092,12 @@ namespace EtgMultiplayer
         }
 
 
-        // V-3b（D23/D5）：**Master Round 的个人复制体被取走时，必须给持有者记一次无伤通关记录**。
-        // 线上实测（`run=20260920-130102-816`）：客户端的个人件被 `Pickup` 后 `MasteryTokensCollectedThisRun`
-        // 仍是 0 —— 原生那条计数挂在**基座**的拾取路径上，而我们的个人件是普通拾取物，绕开了它。
         private void CountMasteryTokenPickup(PlayerController player, PickupState state)
         {
             if (player == null || state == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null) return;
             if (state.pickupId != GameManager.Instance.Dungeon.BossMasteryTokenItemId) return;
-            player.MasteryTokensCollectedThisRun++;
             masteryTokensCounted++;
-            LogBoth("Master Round counted for slot-owned run record: total=" + player.MasteryTokensCollectedThisRun);
+            LogBoth("Master Round picked up: generated run record=" + player.MasteryTokensCollectedThisRun);
         }
 
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)

@@ -678,7 +678,8 @@ namespace EtgMultiplayer
         // existing hunt/kill/map/audio contracts and gameplay wire byte255 stay unchanged.
         public const byte Revision = 255;
         // #505: compatibility 273 adds own-character flags to qualified Dragun E9 consumption.
-        public const int CompatibilityRevision = 273;
+        // #508/#515/#543/#547: compatibility 274 extends E7 to 20B with finite stats and own Master run.
+        public const int CompatibilityRevision = 274;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
