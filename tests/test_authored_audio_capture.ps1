@@ -90,6 +90,8 @@ if ($Playback) {
     # compiles when -Playback pulls in the gun/duck product partials.
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioResidualTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioResidualTests.cs'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioRelayEndTests.cs') -Destination $inputs.FullName
+    $sources += Join-Path $inputs.FullName 'AuthoredAudioRelayEndTests.cs'
 }
 $harmony = Join-Path $GameDirectory 'BepInEx/core/0Harmony.dll'
 Copy-Item -LiteralPath $harmony -Destination $out

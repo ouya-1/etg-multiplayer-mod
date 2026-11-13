@@ -325,6 +325,7 @@ public static partial class AudioCaptureTests
     private static void RegisterResidualTests()
     {
         Console.WriteLine("CAPS " + ResidualCaps());
+        RegisterRelayEndTests();
 
         // #898 targets: 149 is the real duck-gun ID; 15 deliberately models another gun posting
         // the same manager duck boundary, not a claim that its native gun body emits duck audio.
