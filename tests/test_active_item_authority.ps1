@@ -632,7 +632,7 @@ try {
                 'MsgActiveItemUse', 'MsgActiveItemUsed', 'ActiveItemUseDatagramSize', 'ActiveItemProfileOffset',
                 'ActiveItemRequestFlagsOffset', 'ActiveProfileStrike', 'ActiveProfileHeal',
                 'ActiveProfileEscape', 'ActiveProfileSummon', 'ActiveProfileRoomObject',
-                'ActiveProfileEscapeRope', 'ActiveItemResultRejected', 'ActiveItemResultExecuted',
+                'ActiveProfileEscapeRope', 'ActiveProfileDrill', 'ActiveItemResultRejected', 'ActiveItemResultExecuted',
                 'ActiveItemReasonNone', 'ActiveItemHealKeyCapacity', 'ActiveItemMaxAttempts',
                 'ActiveItemRetryInterval', 'ActiveItemGiveUpSeconds',
                 'activeItemPending', 'activeItemUseSent', 'activeItemUseInvalid', 'activeItemUseAbandoned',

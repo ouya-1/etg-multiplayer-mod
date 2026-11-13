@@ -61,7 +61,7 @@ namespace EtgMultiplayer
         private readonly HashSet<GameObject> pastSceneVfxPrefabs = new HashSet<GameObject>();
         private bool TryFindEnemyActor(AIActor actor, out int id) { id = 0; return false; }
         private void RegisterPastSceneObject(GameObject root, string name) { }
-        private static void LogBoth(string message) { }
+        private void LogBoth(string message) { }
     }
 }
 

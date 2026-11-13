@@ -85,9 +85,23 @@ internal static class BossFlagProgressNativeIlTests
                 && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "SetSharedBossFlag"))),
                 "candidate-transpiler-selects-original-setflag-call-and-wrapper");
             Instruction[] receive = Method(plugin, "HandleBossFlagProgress").Body.Instructions.ToArray();
+            Instruction[] statWrites = receive.Where(instruction => Calls(instruction,
+                "GameStatsManager", "RegisterStatChange")).ToArray();
             Check(receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 5
-                && !receive.Any(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")
-                    || Calls(instruction, "AIActor", "HandleRewards")), "candidate-client-only-consumes-world-own-character-and-blessing-flags");
+                && receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetCharacterSpecificFlag")
+                    && ((MethodReference)instruction.Operand).Parameters.Count == 2) == 2
+                && receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetCharacterSpecificFlag")
+                    && ((MethodReference)instruction.Operand).Parameters.Count == 3) == 5
+                && statWrites.Length == 2 && statWrites.Select(instruction => {
+                    Instruction amount = instruction.Previous;
+                    Instruction stat = amount.Previous;
+                    return amount.OpCode == OpCodes.Ldc_R4
+                        && (stat.OpCode == OpCodes.Ldc_I4 || stat.OpCode == OpCodes.Ldc_I4_S)
+                        ? Convert.ToInt32(stat.Operand) + ":" + Convert.ToSingle(amount.Operand).ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                        : "unexpected-stat-stack";
+                }).SequenceEqual(new[] { "25:10", "50:1" })
+                && !receive.Any(instruction => Calls(instruction, "AIActor", "HandleRewards")),
+                "candidate-client-keeps-original-world-character-and-finite-stat-consumers");
             Check(Method(plugin, "HandleWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
                 "EtgMultiplayer.EtgMultiplayerPlugin", "HandleBossFlagProgress"))
                 && Method(plugin, "HandleClientWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,

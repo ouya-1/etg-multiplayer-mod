@@ -65,7 +65,7 @@ try {
     }
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $names = @('NetworkProjectile', 'ProjectileRecordSize', 'projectileTrailStoppingField', 'TrapOwnerFamily', 'remoteProjectiles',
-        'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived',
+        'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived', 'projectileUnknownRemovals',
         'scratchPendingProjectileIds', 'scratchExpiredProjectileIds', 'scratchRemoteProjectileStates',
         'remoteProjectileTickActive', 'HandleProjectileSnapshot', 'IsProjectileSampleNewer',
         'TickRemoteProjectiles', 'CreateRemoteProjectile', 'DestroyRemoteProjectile',
