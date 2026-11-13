@@ -517,6 +517,6 @@ namespace EtgMultiplayer
 
     internal static class ChallengeRoomWire
     {
-        internal const byte Message = 0xE1;
+        internal const byte Message = 0xEC;
     }
 }

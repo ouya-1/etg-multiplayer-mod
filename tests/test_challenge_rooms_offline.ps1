@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Challenge room driver fixture compile failed' 
 $result = @(& $executable)
 $result | Write-Output
 if ($LASTEXITCODE -ne 0) { throw 'Actual driver or wire test failed' }
-$game = Split-Path -Parent $project
+$game = if ($GameDirectory) { [IO.Path]::GetFullPath($GameDirectory) } else { Split-Path -Parent $project }
 Add-Type -LiteralPath (Join-Path $game 'BepInEx/core/Mono.Cecil.dll')
 $assembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly((Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll'))
 $manager = $assembly.MainModule.Types | Where-Object Name -eq 'ChallengeManager'

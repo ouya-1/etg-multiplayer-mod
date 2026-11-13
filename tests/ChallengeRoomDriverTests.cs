@@ -130,6 +130,17 @@ namespace EtgMultiplayer
         private void StartBoundRoomChallenge(ChallengeBinding binding) { }
         private void BroadcastRoomChallengeSnapshot() { }
         private void SendWorldPacket(byte[] packet, object source) { }
+        private sealed class RescueChannel { public int target; }
+        private const byte LifeReasonRescuerLost = 5;
+        private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
+        private int localRescueTarget = -1;
+        // Current shared removal dependencies are boundary stubs, not native side-effect checks.
+        private void RemoveBelloParticipant(int slot) { }
+        private void ClearGhostShots(int slot) { }
+        private void ReleaseGhostCorpse(int slot) { }
+        private void ReleaseMinimapMarker(int slot) { }
+        private void ReleasePresentation(int slot) { }
+        private void CancelRescueChannel(int slot, byte reason) { rescueChannels.Remove(slot); }
         private void RetireRemoteIdentity(int slot, Peer peer) { }
         private void InvalidatePingSlot(int slot) { }
         private void RemoveRemoteTarget(int slot) { remoteTargetBodies.Remove(slot); }
@@ -291,7 +302,7 @@ namespace EtgMultiplayer
                 ZonePositions = new ChallengeRoomWire.Vector2Record[0], ZoneOccupied = new bool[0]
             };
             byte[] packet = ChallengeRoomWire.WriteSnapshot(7, 2, new[] { first, second });
-            Check(ChallengeRoomWire.IsValid(packet), "actual snapshot writer and boundary agree");
+            Check(packet[4] == 0xEC && ChallengeRoomWire.IsValid(packet), "actual snapshot writer and boundary agree");
             List<ChallengeRoomWire.GroupRecord> groups = ChallengeRoomWire.ReadSnapshot(packet);
             Check(groups.Count == 2 && groups[0].Room == 0 && groups[1].Generation == 6
                 && groups[0].Modifiers[2] == 9, "distinct room identities and prefab selections roundtrip");

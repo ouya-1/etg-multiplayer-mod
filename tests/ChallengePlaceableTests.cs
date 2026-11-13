@@ -47,7 +47,7 @@ namespace EtgMultiplayer
         private bool sessionStarted;
         private bool replayingEnvironment;
         private bool IsClient;
-        private const byte ProtocolRevision = 77;
+        private const byte ProtocolRevision = 255;
         private const int EnvironmentMinor = 1;
         private static readonly MethodInfo NativeForgeHammerForceStop =
             AccessTools.Method(typeof(ForgeHammerController), "ForceStop");
@@ -245,7 +245,8 @@ namespace EtgMultiplayer
             host.TickRoomChallengePlaceables();
             Check(host.broadcastPackets.Count == 1, "host publishes one bounded packet");
             byte[] packet = host.broadcastPackets[0];
-            Check(ChallengePlaceableWire.Valid(packet, ProtocolRevision), "host packet is protocol-valid");
+            Check(packet[4] == 0xEC && packet[7] == ProtocolRevision
+                && ChallengePlaceableWire.Valid(packet, ProtocolRevision), "host packet is protocol-valid");
             ChallengePlaceableWire.Record shipped = ChallengePlaceableWire.Read(packet, 0);
             Check(shipped.Variant == 2 && shipped.Room == -13 && shipped.Generation == 41,
                 "packet carries selected variant and room identity");

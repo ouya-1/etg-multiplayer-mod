@@ -856,7 +856,7 @@ namespace EtgMultiplayer
         }
 
         private const uint Magic = 0x4D475445;
-        private const byte ProtocolRevision = 168;
+        private const byte ProtocolRevision = 255;
 
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted;
@@ -1103,11 +1103,12 @@ namespace EtgMultiplayer
             byte[] packet = ChallengeFriendlyFireWire.Build(0x4D475445, ProtocolRevision, value);
             ChallengeFriendlyFireWire.Event parsed;
             Check(packet.Length == ChallengeFriendlyFireWire.Size
-                + Encoding.UTF8.GetByteCount(value.Source.FireGoop), "E4 packet length changed");
+                + Encoding.UTF8.GetByteCount(value.Source.FireGoop)
+                && packet[4] == 0xEF && packet[7] == ProtocolRevision, "EF packet length changed");
             Check(ChallengeFriendlyFireWire.IsComplete(packet, 0x4D475445, ProtocolRevision),
-                "E4 shape was rejected");
+                "EF shape was rejected");
             Check(ChallengeFriendlyFireWire.TryRead(packet, out parsed),
-                "valid E4 packet rejected");
+                "valid EF packet rejected");
             Check(parsed.OwnerSlot == 2 && parsed.Kind == ChallengeFriendlyFireWire.Arm
                 && parsed.Room == 123 && parsed.Generation == 44 && parsed.ShotId == 9
                 && Math.Abs(parsed.Damage - 7.5f) < 0.0001f
@@ -1136,7 +1137,7 @@ namespace EtgMultiplayer
             byte[] bad = (byte[])packet.Clone(); bad[31] = 0x80;
             Check(!ChallengeFriendlyFireWire.TryRead(bad, out parsed),
                 "invalid effect flags accepted");
-            bad = (byte[])packet.Clone(); bad[7] = (byte)(ProtocolRevision + 1);
+            bad = (byte[])packet.Clone(); bad[7] = (byte)(ProtocolRevision - 1);
             Check(!ChallengeFriendlyFireWire.IsComplete(bad, 0x4D475445, ProtocolRevision),
                 "revision mismatch accepted");
             bad = (byte[])packet.Clone(); bad[6] = 0;
@@ -1222,7 +1223,7 @@ namespace EtgMultiplayer
             Check(plugin.challengeFriendlyFireArmed.Count == 1, "first bounce did not bind the exact shot");
             ChallengeFriendlyFireWire.Event parsed;
             Check(ChallengeFriendlyFireWire.TryRead(plugin.sentPackets[0], out parsed),
-                "arm packet is not a valid E4 message");
+                "arm packet is not a valid EF message");
             Check(parsed.Kind == ChallengeFriendlyFireWire.Arm && parsed.OwnerSlot == 1
                 && parsed.Room == 10 && parsed.Generation == 7 && parsed.ShotId == 55
                 && Math.Abs(parsed.Damage - 3.25f) < 0.0001f

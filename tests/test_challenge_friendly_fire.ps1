@@ -52,7 +52,7 @@ $resultPath = Join-Path $output 'result.json'
         'Prefab collider cloning, Regenerate and Overlaps are exercised through fake PixelCollider geometry, not Unity physics.'
         'The postfix behavior is executed directly; hook installation is checked through a fake Harmony recorder.'
         'Cross-process transport, real Steam delivery, real collision geometry, blank VFX and 0x78 ordering are outside this fixture.'
-        'Fixture packets use isolated revision 168 and do not establish revision 173 interoperability.'
+        'Fixture packets use gameplay wire byte255 and do not establish compatibility277 admission or cross-process interoperability.'
         'The fake Projectile.HandleNormalProjectileDeath records collision arguments only; native Goop and projectile death bodies do not execute.'
     )
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $resultPath -Encoding utf8

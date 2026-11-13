@@ -431,7 +431,7 @@ namespace EtgMultiplayer
         internal static EtgMultiplayerPlugin Instance;
         internal bool IsClient;
         internal bool sessionStarted;
-        internal const byte ProtocolRevision = 168;
+        internal const byte ProtocolRevision = 255;
         private const int TrapOwnerFamily = 0xFFFF;
         private const byte RoomChallengeProjectileKind = 4;
 

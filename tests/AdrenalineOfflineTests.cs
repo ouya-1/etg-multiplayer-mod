@@ -183,7 +183,14 @@ namespace EtgMultiplayer
             public RoomHandler Room;
             public uint originBinding = ++nextOriginBinding;
             public Guid incarnationId;
+            public int spiceStage;
+            public uint spiceSequence, superhotSequence;
+            public int superhotFloor;
+            public SuperhotSample superhot;
         }
+
+        // Shared clock/Spice release dependencies are stubs; only Adrenaline identity effects are tested.
+        private struct SuperhotSample { }
 
         private sealed class OriginBindingTable
         {
@@ -191,7 +198,7 @@ namespace EtgMultiplayer
         }
 
         private static EtgMultiplayerPlugin Instance;
-        private const byte ProtocolRevision = 166;
+        private const byte ProtocolRevision = 255;
         private bool sessionStarted, IsClient;
         private int mySlot;
         private PeerHandle manualPeer;
@@ -534,7 +541,8 @@ namespace EtgMultiplayer
                 new AdrenalineAttempt { RoomKey = 0, Generation = 1, Sequence = 3 });
             byte[] snapshot = AdrenalineWire.BuildSnapshot(ProtocolRevision,
                 new AdrenalineSnapshot { Sequence = 7, RoomCount = 2, Multiplier = 1.95f });
-            Check(AdrenalineWire.Valid(attempt, ProtocolRevision)
+            Check(attempt[4] == 0xED && attempt[7] == ProtocolRevision
+                && AdrenalineWire.Valid(attempt, ProtocolRevision)
                 && AdrenalineWire.ReadAttempt(attempt).RoomKey == 0,
                 "zero base-position room key is a valid real room identity");
             Check(AdrenalineWire.Valid(snapshot, ProtocolRevision)

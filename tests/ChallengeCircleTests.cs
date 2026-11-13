@@ -38,12 +38,12 @@ internal static class ChallengeCircleTests
 
     private static void TestTellWire()
     {
-        byte[] packet = ChallengeCircleWire.WriteTell(168, 42, 7u, 9u, 3,
+        byte[] packet = ChallengeCircleWire.WriteTell(255, 42, 7u, 9u, 3,
             1.25f, -2.5f, 0.5f, 0f, 0f, 0f, 1f, true);
-        Check(packet.Length == ChallengeCircleWire.TellSize, "tell-size");
+        Check(packet.Length == ChallengeCircleWire.TellSize && packet[4] == 0xEE && packet[7] == 255, "tell-size");
         ChallengeCircleWire.Packet parsed;
-        Check(ChallengeCircleWire.TryRead(packet, 168, out parsed), "tell-read");
-        Check(ChallengeCircleWire.IsShapeValid(packet, 168), "tell-shape-valid");
+        Check(ChallengeCircleWire.TryRead(packet, 255, out parsed), "tell-read");
+        Check(ChallengeCircleWire.IsShapeValid(packet, 255), "tell-shape-valid");
         Check(parsed.TellActive, "tell-active");
         Check(parsed.Kind == ChallengeCircleWire.Tell, "tell-kind");
         Check(parsed.Room == 42 && parsed.Generation == 7u && parsed.Wave == 9u
@@ -51,20 +51,20 @@ internal static class ChallengeCircleTests
         Check(Math.Abs(parsed.X - 1.25f) < 0.0001f && Math.Abs(parsed.Y + 2.5f) < 0.0001f
             && Math.Abs(parsed.Z - 0.5f) < 0.0001f, "tell-position");
         Check(parsed.RotationW == 1f, "tell-rotation");
-        Check(!ChallengeCircleWire.TryRead(packet, 169, out parsed), "tell-revision-gate");
+        Check(!ChallengeCircleWire.TryRead(packet, 254, out parsed), "tell-revision-gate");
         packet[26] = 1;
-        Check(!ChallengeCircleWire.TryRead(packet, 168, out parsed), "tell-reserved-gate");
+        Check(!ChallengeCircleWire.TryRead(packet, 255, out parsed), "tell-reserved-gate");
         packet[26] = 0;
         Array.Resize(ref packet, ChallengeCircleWire.TellSize - 1);
-        Check(!ChallengeCircleWire.TryRead(packet, 168, out parsed), "tell-length-gate");
-        byte[] shapeOnly = ChallengeCircleWire.WriteTell(168, 42, 7u, 9u, 3,
+        Check(!ChallengeCircleWire.TryRead(packet, 255, out parsed), "tell-length-gate");
+        byte[] shapeOnly = ChallengeCircleWire.WriteTell(255, 42, 7u, 9u, 3,
             1f, 2f, 0f, 0f, 0f, 0f, 1f, false);
         Array.Resize(ref shapeOnly, ChallengeCircleWire.HeaderSize);
-        Check(ChallengeCircleWire.IsShapeValid(shapeOnly, 168), "outer-shape-minimal");
-        Check(!ChallengeCircleWire.TryRead(shapeOnly, 168, out parsed), "handler-full-read");
-        Check(ChallengeCircleWire.IsShapeValid(new byte[ChallengeCircleWire.HeaderSize], 168),
+        Check(ChallengeCircleWire.IsShapeValid(shapeOnly, 255), "outer-shape-minimal");
+        Check(!ChallengeCircleWire.TryRead(shapeOnly, 255, out parsed), "handler-full-read");
+        Check(ChallengeCircleWire.IsShapeValid(new byte[ChallengeCircleWire.HeaderSize], 255),
             "outer-shape-length-only");
-        Check(!ChallengeCircleWire.IsShapeValid(new byte[ChallengeCircleWire.HeaderSize - 1], 168),
+        Check(!ChallengeCircleWire.IsShapeValid(new byte[ChallengeCircleWire.HeaderSize - 1], 255),
             "outer-shape-minimum");
     }
 
@@ -80,20 +80,20 @@ internal static class ChallengeCircleTests
             CatalogId = 2,
             ProjectileIds = ids
         };
-        byte[] packet = ChallengeCircleWire.WriteLinks(168, source);
+        byte[] packet = ChallengeCircleWire.WriteLinks(255, source);
         Check(packet != null && packet.Length <= WireProtocol.MaxInnerPayload, "links-single-mtu");
         Check(packet.Length == ChallengeCircleWire.HeaderSize + ids.Length * 4, "links-single-size");
         Check(BitConverter.ToUInt16(packet, 22) == ids.Length && packet[24] == 0 && packet[25] == 1,
             "links-single-header");
         ChallengeCircleWire.Packet parsed;
-        Check(ChallengeCircleWire.TryRead(packet, 168, out parsed), "links-read");
+        Check(ChallengeCircleWire.TryRead(packet, 255, out parsed), "links-read");
         Check(parsed.ProjectileIds.Length == ids.Length, "links-single-count");
         for (int index = 0; index < ids.Length; index++)
             Check(parsed.ProjectileIds[index] == ids[index], "links-order-" + index);
         byte[] shortPacket = (byte[])packet.Clone();
         Array.Resize(ref shortPacket, shortPacket.Length - 4);
         ChallengeCircleWire.Packet ignored;
-        Check(!ChallengeCircleWire.TryRead(shortPacket, 168, out ignored), "links-short-packet");
+        Check(!ChallengeCircleWire.TryRead(shortPacket, 255, out ignored), "links-short-packet");
     }
 
     private static void TestHostUsesNativeRingAndRealIds()
@@ -109,7 +109,7 @@ internal static class ChallengeCircleTests
             new Vector3(3f, 4f, 0f), new Quaternion(0f, 0f, 0f, 1f), tell);
         Check(plugin.SentPackets.Count == 1, "host-tell-sent");
         ChallengeCircleWire.Packet tellPacket;
-        Check(ChallengeCircleWire.TryRead(plugin.SentPackets[0], 168, out tellPacket)
+        Check(ChallengeCircleWire.TryRead(plugin.SentPackets[0], 255, out tellPacket)
             && tellPacket.Kind == ChallengeCircleWire.Tell, "host-tell-packet");
         Check(tellPacket.Room == 42 && tellPacket.Generation == 7u && tellPacket.CatalogId == 9,
             "host-tell-group");
@@ -127,7 +127,7 @@ internal static class ChallengeCircleTests
         Invoke(plugin, "TickCircleBurstChallenge", new object[0]);
         Check(plugin.SentPackets.Count == 2, "host-links-sent");
         ChallengeCircleWire.Packet linkPacket;
-        Check(ChallengeCircleWire.TryRead(plugin.SentPackets[1], 168, out linkPacket)
+        Check(ChallengeCircleWire.TryRead(plugin.SentPackets[1], 255, out linkPacket)
             && linkPacket.Kind == ChallengeCircleWire.Links, "host-links-packet");
         Check(linkPacket.ProjectileIds.Length == 4, "host-links-count");
         for (int index = 0; index < expectedIds.Length; index++)
@@ -205,7 +205,7 @@ internal static class ChallengeCircleTests
         Invoke(plugin, "TickCircleBurstChallenge", new object[0]);
         Check(plugin.SentPackets.Count == 1, "zero-tell-wave-packet");
         ChallengeCircleWire.Packet linksPacket;
-        Check(ChallengeCircleWire.TryRead(plugin.SentPackets[0], 168, out linksPacket)
+        Check(ChallengeCircleWire.TryRead(plugin.SentPackets[0], 255, out linksPacket)
             && linksPacket.Kind == ChallengeCircleWire.Links, "zero-tell-builds-links");
     }
 
@@ -642,7 +642,7 @@ internal static class ChallengeCircleTests
     private static byte[] TellPacketWave(int room, uint generation, uint wave, ushort catalogId,
         float x, float y, bool active)
     {
-        return ChallengeCircleWire.WriteTell(168, room, generation, wave, catalogId,
+        return ChallengeCircleWire.WriteTell(255, room, generation, wave, catalogId,
             x, y, 0f, 0f, 0f, 0f, 1f, active);
     }
 
@@ -656,7 +656,7 @@ internal static class ChallengeCircleTests
             CatalogId = catalogId,
             ProjectileIds = ids
         };
-        return ChallengeCircleWire.WriteLinks(168, wave);
+        return ChallengeCircleWire.WriteLinks(255, wave);
     }
 
     private static ChallengeCircleWire.Packet LastPacket(EtgMultiplayerPlugin plugin, byte kind)
@@ -664,7 +664,7 @@ internal static class ChallengeCircleTests
         for (int index = plugin.SentPackets.Count - 1; index >= 0; index--)
         {
             ChallengeCircleWire.Packet packet;
-            if (ChallengeCircleWire.TryRead(plugin.SentPackets[index], 168, out packet)
+            if (ChallengeCircleWire.TryRead(plugin.SentPackets[index], 255, out packet)
                 && packet.Kind == kind) return packet;
         }
         return null;

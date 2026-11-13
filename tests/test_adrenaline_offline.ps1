@@ -1,12 +1,13 @@
 #requires -Version 7.0
-param()
+param([string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $run = Join-Path $tempRoot ('etgm-adrenaline-offline-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $run
 Write-Output ('ADRENALINE_OFFLINE_OUTPUT=' + $run)
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx\core'
+$game = if ($GameDirectory) { [IO.Path]::GetFullPath($GameDirectory) } else { Split-Path -Parent $project }
+$core = Join-Path $game 'BepInEx\core'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $executable = Join-Path $run 'AdrenalineOfflineTests.exe'
 $sources = @(

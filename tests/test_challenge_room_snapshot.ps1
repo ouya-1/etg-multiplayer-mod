@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -59,7 +59,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Challenge room snapshot fixture failed' }
 $summary = $result | Where-Object { $_ -like 'CHALLENGE_ROOM_SNAPSHOT *' } | Select-Object -Last 1
 if (-not $summary) { throw 'Challenge room snapshot summary missing' }
 
-$game = Split-Path -Parent $project
+$game = if ($GameDirectory) { [IO.Path]::GetFullPath($GameDirectory) } else { Split-Path -Parent $project }
 $cecil = Join-Path $game 'BepInEx/core/Mono.Cecil.dll'
 $nativeAssembly = Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll'
 if (-not (Test-Path -LiteralPath $cecil) -or -not (Test-Path -LiteralPath $nativeAssembly)) {
