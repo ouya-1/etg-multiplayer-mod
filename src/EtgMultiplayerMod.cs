@@ -100,7 +100,8 @@ namespace EtgMultiplayer
         // 0.265.0 = **未部署**：#487 新增0xE2意图/0xE3状态/0xE4终点与主机最终非致死门；现有包形与wire byte255保留。
         // 0.266.0 = **未部署**：#464 神龛0x97由22→31B携共享六位配方与完成版本；保留S4/S5及wire byte255。
         // 0.267.0 = **未部署**：#887 0x98单槽14→18B回带原事务；full20及wire byte255保留。
-        public const string PluginVersion = "0.267.0";
+        // 0.269.0 = **未部署**：#583 0x74 bit32共享本层地图知识，保留探索bit16与wire byte255。
+        public const string PluginVersion = "0.269.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
