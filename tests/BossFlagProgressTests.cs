@@ -55,6 +55,7 @@ public enum GungeonFlags
     BOSSKILLED_BOSSRUSH = 19700, BOSSKILLED_SUPERBOSSRUSH = 19705,
     SHERPA_BOSSRUSH_COMPLETE = 30022, SHERPA_SUPERBOSSRUSH_COMPLETE = 30023,
     SORCERESS_BLESSED_MODE_COMPLETE = 55515, DAISUKE_CHALLENGE_COMPLETE = 56515,
+    DAISUKE_MEGA_CHALLENGE_COMPLETE = 56525, DAISUKE_CHALLENGE_ITEM_UNLOCK = 56530,
     BOWLER_RAINBOW_RUN_COMPLETE = 57503
 }
 
@@ -110,6 +111,39 @@ public class FakeStatues
     {
         living--;
         if (living == 0) manager.SetFlag(GungeonFlags.BOSSKILLED_STATUES, true);
+    }
+}
+
+public enum ChallengeModeType { None, ChallengeMode, ChallengeMegaMode, GunslingKingTemporary }
+public class ChallengeManager
+{
+    public static ChallengeManager Instance = new ChallengeManager();
+    public static bool CHALLENGE_MODE_ACTIVE;
+    public ChallengeModeType ChallengeMode;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void StartAttempt(int attempts)
+    {
+        if (attempts >= 30) GameStatsManager.Instance.SetFlag(GungeonFlags.DAISUKE_CHALLENGE_ITEM_UNLOCK, true);
+    }
+}
+public class FakeFloor
+{
+    public enum Tileset { Castle = 2, Forge = 64, Hell = 128 }
+    public Tileset tileset = Tileset.Forge;
+    public int levelOverride, timesCleared, tailCalls;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void FloorCleared()
+    {
+        if (levelOverride != 0) return;
+        timesCleared++;
+        if (ChallengeManager.CHALLENGE_MODE_ACTIVE && tileset == Tileset.Forge)
+        {
+            GameStatsManager.Instance.SetFlag(GungeonFlags.DAISUKE_CHALLENGE_COMPLETE, true);
+            GameStatsManager.Instance.SetFlag(GungeonFlags.DAISUKE_CHALLENGE_ITEM_UNLOCK, true);
+            if (ChallengeManager.Instance.ChallengeMode == ChallengeModeType.ChallengeMegaMode)
+                GameStatsManager.Instance.SetFlag(GungeonFlags.DAISUKE_MEGA_CHALLENGE_COMPLETE, true);
+        }
+        tailCalls++;
     }
 }
 
@@ -454,7 +488,7 @@ internal static class BossFlagProgressTests
         Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(1u, 701u, GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE)),
             "rainbow-completion-is-in-receive-boundary");
         GungeonFlags[] unrelatedModeFlags = { GungeonFlags.BOSSKILLED_SUPERBOSSRUSH, GungeonFlags.SHERPA_SUPERBOSSRUSH_COMPLETE,
-            GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE, GungeonFlags.DAISUKE_CHALLENGE_COMPLETE };
+            GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE };
         Check(unrelatedModeFlags.All(flag => !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(2u, 701u, flag))),
             "other-mode-completions-remain-outside-scope");
         byte[] rejectedRainbow = EtgMultiplayerPlugin.Event(1u, 701u, GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE);
@@ -637,6 +671,118 @@ internal static class BossFlagProgressTests
                 && mixedHost.sent.Select(packet => BitConverter.ToInt32(packet, 16)).SequenceEqual(new[] { 30022, 19700, 57503 }),
                 "bossrush-and-rainbow-completions-retain-two-original-predicates-" + advanced);
         }
+        harmony.Patch(typeof(FakeFloor).GetMethod("FloorCleared"),
+            transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+        GungeonFlags[] challengeFlags = { GungeonFlags.DAISUKE_CHALLENGE_COMPLETE,
+            GungeonFlags.DAISUKE_CHALLENGE_ITEM_UNLOCK, GungeonFlags.DAISUKE_MEGA_CHALLENGE_COMPLETE };
+        Check(challengeFlags.All(flag => EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(1u, 1001u, flag))),
+            "challenge-three-original-flags-are-admitted-at-receive-boundary");
+        byte[] oldChallenge = EtgMultiplayerPlugin.Event(1u, 1001u, GungeonFlags.DAISUKE_CHALLENGE_COMPLETE);
+        oldChallenge[7] = 189;
+        Check(!EtgMultiplayerPlugin.Valid(oldChallenge), "parent-revision-cannot-silently-drop-challenge-flags");
+        foreach (bool mega in new[] { false, true })
+        {
+            GungeonFlags[] awarded = mega ? challengeFlags : challengeFlags.Take(2).ToArray();
+            UnityEngine.Time.unscaledTime = 0f;
+            ChallengeManager.CHALLENGE_MODE_ACTIVE = true;
+            ChallengeManager.Instance.ChallengeMode = mega ? ChallengeModeType.ChallengeMegaMode : ChallengeModeType.ChallengeMode;
+            FakeFloor floor = new FakeFloor();
+            EtgMultiplayerPlugin challengeHost = new EtgMultiplayerPlugin();
+            GameStatsManager challengeStats = new GameStatsManager();
+            foreach (GungeonFlags flag in awarded) challengeStats.flags.Add(flag);
+            challengeHost.Activate(challengeStats);
+            challengeHost.AddPeer(1, 1, 1001u, 0f, true);
+            challengeHost.AddPeer(2, 2, 1002u, 0f, true);
+            challengeHost.AddPeer(3, 3, 1003u, 0f, true);
+            challengeHost.AddPeer(4, 0, 1004u, 0f, true);
+            challengeHost.AddPeer(5, 3, 1005u, 8f, true);
+            challengeHost.AddPeer(6, 3, 1006u, 0f, false);
+            floor.FloorCleared();
+            Check(challengeStats.writes.SequenceEqual(awarded) && challengeHost.sent.Count == awarded.Length * 3
+                && floor.timesCleared == 1 && floor.tailCalls == 1,
+                "original-forge-challenge-writes-and-other-floor-work-remain-on-host-" + mega);
+            Check(challengeHost.destinations.All(target => target.id >= 1 && target.id <= 3)
+                && challengeHost.sent.Select(packet => BitConverter.ToInt32(packet, 16))
+                    .SequenceEqual(awarded.SelectMany(flag => Enumerable.Repeat((int)flag, 3)))
+                && challengeHost.writesAtSend.SequenceEqual(Enumerable.Range(1, awarded.Length).SelectMany(count => Enumerable.Repeat(count, 3))),
+                "challenge-fixed-audience-events-follow-original-write-order-" + mega);
+            for (int owner = 1; owner <= 3; owner++)
+            {
+                uint binding = (uint)(1000 + owner);
+                byte[][] ownEvents = challengeHost.sent.Where(packet => BitConverter.ToUInt32(packet, 12) == binding).ToArray();
+                EtgMultiplayerPlugin challengeClient = new EtgMultiplayerPlugin();
+                GameStatsManager ownStats = new GameStatsManager();
+                ownStats.flags.Add(GungeonFlags.BOSSKILLED_OLDKING);
+                if (owner == 2) ownStats.flags.Add(GungeonFlags.DAISUKE_CHALLENGE_ITEM_UNLOCK);
+                if (owner == 3) foreach (GungeonFlags flag in awarded) ownStats.flags.Add(flag);
+                FakeFloor clientFloor = new FakeFloor { tileset = FakeFloor.Tileset.Castle, levelOverride = 1 };
+                ChallengeManager.CHALLENGE_MODE_ACTIVE = false;
+                ChallengeManager.Instance.ChallengeMode = ChallengeModeType.None;
+                GameManager.Instance.PrimaryPlayer.characterIdentity = PlayableCharacters.Robot;
+                GameManager.Instance.PrimaryPlayer.downed = true;
+                challengeClient.Client(binding); challengeClient.Activate(ownStats);
+                foreach (byte[] packet in ownEvents) challengeClient.Receive(packet);
+                Check(ownStats.writes.SequenceEqual(awarded) && ownStats.flags.Contains(GungeonFlags.BOSSKILLED_OLDKING)
+                    && ownFlags.All(flag => !ownStats.flags.Contains(flag)) && clientFloor.timesCleared == 0 && clientFloor.tailCalls == 0,
+                    "challenge-personal-consumption-keeps-history-without-local-mode-or-whole-floor-replay-" + mega + "-" + owner);
+                Check(challengeClient.sent.Count == awarded.Length
+                    && challengeClient.sent.All(packet => EtgMultiplayerPlugin.Valid(packet) && packet[4] == 0xEA),
+                    "each-challenge-original-flag-has-own-ack-" + mega + "-" + owner);
+                foreach (byte[] packet in ownEvents) challengeClient.Receive(packet);
+                Check(ownStats.writes.Count == awarded.Length && ownStats.achievements == awarded.Length
+                    && challengeClient.sent.Count == awarded.Length * 2,
+                    "duplicate-challenge-events-do-not-repeat-personal-side-effects-" + mega + "-" + owner);
+                challengeClient.Floor(2); foreach (byte[] packet in ownEvents) challengeClient.Receive(packet);
+                Check(ownStats.writes.Count == awarded.Length,
+                    "challenge-floor-change-retains-consumed-run-events-" + mega + "-" + owner);
+                challengeClient.Client(999u); challengeClient.ClearSent();
+                foreach (byte[] packet in ownEvents) challengeClient.Receive(packet);
+                Check(ownStats.writes.Count == awarded.Length && challengeClient.sent.Count == 0,
+                    "rebound-account-does-not-consume-old-challenge-events-" + mega + "-" + owner);
+            }
+            challengeHost.Activate(challengeStats); challengeHost.AddPeer(7, 3, 1007u, 0f, true); challengeHost.ClearSent();
+            UnityEngine.Time.unscaledTime = 0.36f; challengeHost.Tick();
+            Check(challengeHost.sent.Count == awarded.Length * 3 && challengeHost.destinations.All(target => target.id >= 1 && target.id <= 3),
+                "challenge-late-joiner-does-not-receive-old-forge-completion-" + mega);
+            for (int owner = 1; owner <= 3; owner++)
+                for (int eventId = 1; eventId <= awarded.Length; eventId++)
+                    challengeHost.Ack(EtgMultiplayerPlugin.AckPacket((uint)eventId), owner, (uint)(1000 + owner));
+            Check(challengeHost.Pending() == 0 && challengeStats.writes.Count == awarded.Length,
+                "challenge-acks-retire-events-without-repeat-host-writes-" + mega);
+            Check(mega || !challengeStats.flags.Contains(GungeonFlags.DAISUKE_MEGA_CHALLENGE_COMPLETE),
+                "ordinary-challenge-does-not-invent-mega-completion-" + mega);
+        }
+        for (int scenario = 0; scenario < 4; scenario++)
+        {
+            ChallengeManager.CHALLENGE_MODE_ACTIVE = scenario != 0;
+            ChallengeManager.Instance.ChallengeMode = ChallengeModeType.ChallengeMegaMode;
+            FakeFloor floor = new FakeFloor { tileset = scenario == 1 ? FakeFloor.Tileset.Castle
+                : scenario == 3 ? FakeFloor.Tileset.Hell : FakeFloor.Tileset.Forge, levelOverride = scenario == 2 ? 1 : 0 };
+            EtgMultiplayerPlugin negativeHost = new EtgMultiplayerPlugin(); GameStatsManager negativeStats = new GameStatsManager();
+            negativeHost.Activate(negativeStats); negativeHost.AddPeer(1, 1, 1101u, 0f, true); floor.FloorCleared();
+            Check(negativeStats.writes.Count == 0 && negativeHost.sent.Count == 0,
+                "inactive-nonforge-or-override-floor-keeps-original-no-challenge-award-" + scenario);
+        }
+        foreach (bool mega in new[] { false, true })
+        {
+            ChallengeManager.CHALLENGE_MODE_ACTIVE = true;
+            ChallengeManager.Instance.ChallengeMode = mega ? ChallengeModeType.ChallengeMegaMode : ChallengeModeType.ChallengeMode;
+            EtgMultiplayerPlugin offlineChallenge = new EtgMultiplayerPlugin(); GameStatsManager offlineStats = new GameStatsManager();
+            offlineChallenge.Activate(offlineStats); offlineChallenge.Started(false); new FakeFloor().FloorCleared();
+            Check(offlineStats.writes.SequenceEqual(mega ? challengeFlags : challengeFlags.Take(2).ToArray()) && offlineChallenge.sent.Count == 0,
+                "offline-forge-challenge-keeps-original-local-writes-" + mega);
+        }
+        EtgMultiplayerPlugin attemptHost = new EtgMultiplayerPlugin(); GameStatsManager attemptStats = new GameStatsManager();
+        attemptHost.Activate(attemptStats); attemptHost.AddPeer(1, 1, 1201u, 0f, true);
+        ChallengeManager.Instance.StartAttempt(29);
+        Check(attemptStats.writes.Count == 0 && attemptHost.sent.Count == 0, "below-thirty-attempts-keeps-original-no-chaos-unlock");
+        ChallengeManager.Instance.StartAttempt(30);
+        Check(attemptStats.writes.SequenceEqual(new[] { GungeonFlags.DAISUKE_CHALLENGE_ITEM_UNLOCK }) && attemptHost.sent.Count == 0,
+            "unpatched-thirty-attempt-source-keeps-personal-chaos-unlock-without-team-history");
+        EtgMultiplayerPlugin originalClient = new EtgMultiplayerPlugin(); GameStatsManager originalClientStats = new GameStatsManager();
+        originalClient.Client(1301u); originalClient.Activate(originalClientStats); new FakeFloor().FloorCleared();
+        Check(originalClientStats.writes.SequenceEqual(challengeFlags) && originalClient.sent.Count == 0,
+            "wrapper-keeps-original-client-call-without-republishing-authority");
         Console.WriteLine("BOSS_FLAG_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

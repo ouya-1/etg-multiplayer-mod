@@ -70,7 +70,8 @@ internal static class BossFlagProgressNativeIlTests
                 || Calls(instruction, "MonsterHuntProgress", "ProcessKill") || Calls(instruction, "GameStatsManager", "RegisterStatChange")),
                 "candidate-source-does-not-use-old-flag-hunt-or-stat-as-qualification");
             int[] expected = { 10000, 10010, 10100, 10110, 10120, 10130, 10140, 10150, 10160, 10170, 10180,
-                10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001, 57503, 30022, 19700 };
+                10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001, 57503, 30022, 19700,
+                56515, 56530, 56525 };
             int[] constants = Method(plugin, ".cctor").Body.Instructions.Where(instruction => instruction.OpCode == OpCodes.Ldc_I4)
                 .Select(instruction => Convert.ToInt32(instruction.Operand)).ToArray();
             Check(expected.All(value => constants.Contains(value)), "candidate-static-collection-keeps-boss-flags-and-original-rainbow-completion");
@@ -160,6 +161,50 @@ internal static class BossFlagProgressNativeIlTests
                 "client-consumes-original-event-without-recomputing-rainbow-mode");
             Check(!receive.Any(instruction => Calls(instruction, "GameManager", "get_CurrentGameMode")),
                 "client-consumes-original-bossrush-events-without-local-mode-check");
+            Instruction[] cleared = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared").Body.Instructions.ToArray();
+            int overrideState = Array.FindIndex(cleared, instruction => Calls(instruction, "GameManager", "get_CurrentLevelOverrideState"));
+            Check(cleared[overrideState + 1].OpCode == OpCodes.Brfalse && cleared[overrideState + 2].OpCode == OpCodes.Ret,
+                "original-floor-cleared-keeps-nonordinary-override-return");
+            int active = Array.FindIndex(cleared, instruction => instruction.Operand is FieldReference
+                && ((FieldReference)instruction.Operand).FullName == "System.Boolean ChallengeManager::CHALLENGE_MODE_ACTIVE");
+            int complete = Array.FindIndex(cleared, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 56515);
+            int item = Array.FindIndex(cleared, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 56530);
+            int mega = Array.FindIndex(cleared, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 56525);
+            Check(cleared[active + 1].OpCode == OpCodes.Brfalse
+                && ((Instruction)cleared[active + 1].Operand).Offset > cleared[mega + 2].Offset
+                && cleared[active + 5].OpCode == OpCodes.Ldc_I4_S && Convert.ToInt32(cleared[active + 5].Operand) == 64
+                && cleared[active + 6].OpCode == OpCodes.Bne_Un
+                && ((Instruction)cleared[active + 6].Operand).Offset > cleared[mega + 2].Offset,
+                "original-challenge-completion-keeps-active-and-forge-gates");
+            Check(complete > active && item > complete && mega > item
+                && new[] { complete, item, mega }.All(index => cleared[index + 1].OpCode == OpCodes.Ldc_I4_1
+                    && Calls(cleared[index + 2], "GameStatsManager", "SetFlag")),
+                "original-floor-challenge-three-flags-keep-true-and-write-order");
+            Check(cleared[item + 4].Operand is FieldReference
+                && ((FieldReference)cleared[item + 4].Operand).Name == "ChallengeMode"
+                && cleared[item + 5].OpCode == OpCodes.Ldc_I4_2 && cleared[item + 6].OpCode == OpCodes.Bne_Un
+                && ((Instruction)cleared[item + 6].Operand).Offset > cleared[mega + 2].Offset,
+                "original-mega-flag-keeps-only-mega-two-condition");
+            Check(plugin.Methods.Any(method => method.HasBody
+                && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldtoken
+                    && instruction.Operand is TypeReference && ((TypeReference)instruction.Operand).FullName == "Dungeonator.Dungeon")
+                && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "FloorCleared")
+                && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "BossFlagProgressTranspiler")),
+                "candidate-installs-original-floor-cleared-transpiler-source");
+            Check(!receive.Any(instruction => Calls(instruction, "Dungeonator.Dungeon", "FloorCleared")
+                || Calls(instruction, "ChallengeManager", "get_Instance") || (instruction.Operand is FieldReference
+                    && ((FieldReference)instruction.Operand).DeclaringType.FullName == "ChallengeManager")),
+                "client-challenge-consumption-does-not-replay-floor-or-rejudge-local-challenge");
+            MethodDefinition attemptFactory = Method(native.MainModule.GetType("ChallengeManager"), "Start");
+            MethodReference attemptConstructor = (MethodReference)attemptFactory.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Newobj).Operand;
+            Instruction[] attempt = Method(attemptConstructor.DeclaringType.Resolve(), "MoveNext").Body.Instructions.ToArray();
+            Check(attempt.Any(instruction => instruction.OpCode == OpCodes.Ldc_I4 && Convert.ToInt32(instruction.Operand) == 56530)
+                && attempt.Any(instruction => Calls(instruction, "GameStatsManager", "GetPlayerStatValue"))
+                && attempt.Any(instruction => instruction.OpCode == OpCodes.Ldc_R4 && Convert.ToSingle(instruction.Operand) == 30f),
+                "native-thirty-attempt-chaos-unlock-remains-a-distinct-source");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

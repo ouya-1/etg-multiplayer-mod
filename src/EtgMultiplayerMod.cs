@@ -1595,6 +1595,8 @@ namespace EtgMultiplayer
                 foreach (Type controller in new[] { typeof(DraGunDeathController), typeof(AdvancedDraGunDeathController) })
                     h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(controller, "OnDeathExplosionsCR")),
                         transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorCleared"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }
