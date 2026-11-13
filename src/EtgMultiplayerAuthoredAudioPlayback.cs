@@ -691,6 +691,7 @@ namespace EtgMultiplayer
                 }
                 if (frame.Site == 6)
                 {
+                    if (frame.Kind != AuthoredAudioDeliveryWire.Event) { consumed = true; return true; }
                     GameObject manager = AuthoredAudioGameManagerObject();
                     if (manager == null) return false;
                     consumed = true;
