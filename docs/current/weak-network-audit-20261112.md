@@ -52,13 +52,16 @@
 - #751当前组合`7842772e`正常保原PR753祖先，锁归还+普通HarmonyX `__runOriginal`拒绝衔接；actual r1入口18/6FAILED保，r2当前18/0、实际历史6db9同fixture18/6指定负控、claim101/0、full464/63/18/0diag100warn及badge42/5/266；应用后full/badge另0、产品/tests/tools对受检W9e0a80fc空diff仅main来源。源/原文限定核确认第2原离线条款，3/3（本轮+1），未实机，已PR893合入main3837882d并关功能751/原753；旧skip解释退役、direct旧local/SHA入口BLOCKED/NOTRUN及旧compileFAIL不洗。见[金币](coin-pickup-review-20261111.md)。
 - #884援军四集合复用：原PR886停写28805514向accepted939d8b96正常merge，当前已PR890合入main2290e8bd并关功能884/原886，PARTIAL1/3（本轮+0）。产品仅四temporary list/hashset改readonly实例集合并按原路径Clear，空通知/频率/序列/相位/音频/headers及独立snapshot/payload不改，保Goop853/环境875/S4/S5/魔眼wire255compat266。原actual3628局部compile/run0、wholewire294/newdriver累计206、original3628准确MISSING_REUSE负控和full464/0错误/100warnings仅历史证据；[旧result](evidence-weaknet884-20261113/result.json)不改写、不冒当前组合通过。第二第三、oldwire全文独立覆盖/全部input绑定缺证仍未勾；#513原7/9/C4C8及GC/FPS/弱网收益实机未验保，见[专题](weaknet-reinforcement-reuse-20261113.md)。
 
+- #887可选存心：从accepted `1f46c2fd` 正常融合正式PR895 `aac7ecf5`（原base2290），保#486死亡统计及全部已接受内容。single18/原slot+txn回复、四槽水位和单项ACK保原产品，full20原回退/wire255保，兼容267/0.267.0未部署；既有8项事务环不扩改。当前进度：已勾 1/3（本轮 +0），仅原第二局部条款；首无条件sameTxn不重复存取为refuted，第三独立绑定unverifiable，均不补勾。旧2290局部74/0、actualGit2290 70/7、full464/0diag100warn仅历史，原result原样保，不冒本次执行；旧local outer1/resultBLOCKED及Secure System元数据缺失、两generated输入/EXE保，不绕拒绝、不搬移或重跑旧检查。本次只融合暂存，当前组合编译/回归由main停写后用fresh输出固定命令另验；若runner仍清理阻断保BLOCKED。原条件源码/适配/raw限定核及早先0源码unverifiable保，native/Session/Steam未验，未用WINDOW；见[存心](weaknet-heart-transactions-20261113.md)。
+- #892灯光：三路径owner周期复用actual原32+累计980、旧32后missingreuse42、Wire92/Integration15/full464均通过，源码/适配/raw分立限定核完，PARTIAL2/3待正式PR。原terminal长期两数组命题refuted，saved/Wireclone/lease/host频率保，GC-FPS/实机未验，不替#77镜头验收。
+
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
 ## 实际覆盖
 
-按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。
+按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。本轮同伴/orbital限定16调用/4源读完本轴State/Ends、周期定义、视觉1.6秒/身份15秒及当前Wire/World局部入口，没有成熟RAW；Envelope完整出口、SDK、作用域真源与大厅floor0未核，不当整体通过。枪魂只读无成熟RAW，#710两旧归因不足已限定反驳，根因仍未定。
 
-**不是457个产品源文件逐行覆盖**：完整专用Boss/Goop、所有beam/同伴发送、商店/宝箱/环境事务、所有恢复journal与工具仍有未读范围；反编译源码只按行为需要对照。旧关闭/真实失败不因本扫描改写。Gitea已分页核97开放Issue/47开放PR及3里程碑；相关票已读，#8/#23超长旧工具/卡顿历史仅任务相关段，不称全部历史全文已读。
+**不是457个产品源文件逐行覆盖**：完整专用Boss/Goop、所有beam/同伴发送、商店/宝箱/环境事务、所有恢复journal与工具仍有未读范围；反编译源码只按行为需要对照。旧关闭/真实失败不因本扫描改写。首轮旧快照97开放Issue/47开放PR和3里程碑保为历史；2026-11-13交付前重新完整分页128条（90功能票/38PR）、3里程碑，不作完成率。相关票已读，#8/#23超长旧工具/卡顿历史仅任务相关段，不称全部历史全文已读。
 
 ## 清理与发布边界
 

@@ -25,9 +25,10 @@ namespace EtgMultiplayer
     //     `HeartDispenser.Interact`，所以"只挂 Interact 的 postfix"会漏掉它（见实现里的观测环）。
     //
     // 消息（三条都是 **N1 型**加法通道：新类型、自包含定长、旧端 `default: return false` 静默丢）：
-    //   `MsgStorage`  0x98 host → all（floor）：**总长 = 12 + 2×count**（全量 count=4 ⇒ 20；单槽 ⇒ 14）
-    //     [0..3] magic | [4]=0x98 | [5]=flags(bit0 = 全量对账) | [6]=count(u8, 1..4) | [7]=ProtocolRevision
+    //   `MsgStorage`  0x98 host → all（floor）：全量 count=4 ⇒ 20；单槽 ⇒ 18
+    //     [0..3] magic | [4]=0x98 | [5]=flags(bit0 = 全量对账) | [6]=count(u8, 1或4) | [7]=ProtocolRevision
     //     | [8..11]=revision(u32，整表单调版本) | 记录 i 从 [12+2i]：slot(u8) | halfHearts(u8)
+    //     单槽末尾 [14..17]=原请求 txn(u32，主机本地状态为0)；full不携事务确认。
     //   `MsgDeposit`  0x99 client → host（floor）：**定长 17**
     //     [0..3] magic | [4]=0x99 | [5]=slot | [6]=flags(必须 0) | [7]=ProtocolRevision
     //     | [8]=heartKind(1 半心 / 2 整心) | [9..12]=txn(u32) | [13..16]=pickupNetId(u32)
@@ -60,11 +61,12 @@ namespace EtgMultiplayer
         public const byte StorageFlagFull = 0x01;
         public const int StorageFullCount = MaxSlots;
         public const int StorageFullSize = StorageHeader + StorageRecordSize * MaxSlots;   // 20
-        public const int StorageSingleSize = StorageHeader + StorageRecordSize;            // 14
+        public const int StorageTxnOffset = StorageHeader + StorageRecordSize;              // 14
+        public const int StorageSingleSize = StorageTxnOffset + 4;                        // 18
 
         public static int StorageSize(int count)
         {
-            return StorageHeader + StorageRecordSize * count;
+            return count == 1 ? StorageSingleSize : StorageHeader + StorageRecordSize * count;
         }
 
         // ---- 0x99 ----
@@ -166,8 +168,8 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        // 单槽形态：只带一个 slot 的记录（其余三槽由接收端保持不变 —— 离线断言 2 断的就是它）。
-        public static byte[] BuildStorageSlot(byte revision, uint tableRevision, int slot, int halfHearts)
+        // 单槽形态：只带一个 slot 的记录及原请求 txn（主机本地状态默认0）。
+        public static byte[] BuildStorageSlot(byte revision, uint tableRevision, int slot, int halfHearts, uint txn = 0)
         {
             byte[] packet = new byte[StorageSingleSize];
             Array.Copy(BitConverter.GetBytes(WireMagic), packet, 4);
@@ -178,6 +180,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(tableRevision), 0, packet, StorageRevisionOffset, 4);
             packet[StorageRecordsOffset] = (byte)slot;
             packet[StorageRecordsOffset + 1] = (byte)ClampSlot(halfHearts);
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, StorageTxnOffset, 4);
             return packet;
         }
 
