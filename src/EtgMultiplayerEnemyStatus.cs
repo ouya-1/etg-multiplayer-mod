@@ -913,24 +913,6 @@ namespace EtgMultiplayer
             catch (Exception) { enemyStatusFailed++; }
         }
 
-        // 实体消失时把镜像上的覆盖色注销掉，免得淡出/尸体还带着毒色。
-        private void ClearEnemyStatusTint(AIActor actor)
-        {
-            if (actor == null) return;
-            for (int b = 0; b < StatusIdentifiers.Length; b++)
-            {
-                try
-                {
-                    if (actor.HasSourcedOverrideColor(StatusIdentifiers[b]))
-                    {
-                        actor.DeregisterOverrideColor(StatusIdentifiers[b]);
-                        enemyStatusCleared++;
-                    }
-                }
-                catch (Exception) { }
-            }
-        }
-
         // 权威端：给原生 `HealthHaver.FlashOnHit` 装一个只计数的 prefix（返回 true，原方法照跑）。
         // 装不上不是静默的：日志里记一行——没有它，客户端就只能靠采样去猜闪光。
 

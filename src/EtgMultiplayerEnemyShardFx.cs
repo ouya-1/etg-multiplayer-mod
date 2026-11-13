@@ -38,7 +38,6 @@ namespace EtgMultiplayer
         private const int EnemyShardBurstPendingMax = 256;
         private const float EnemyShardBurstForceUnits = 100f;
         private const float EnemyShardBurstSpawnUnits = 16f;
-        private const float EnemyShardBurstDeathOwnerTtl = 8f;
         private const int EnemyShardBurstDeathOwnerMax = 512;
 
         private sealed class EnemyShardBurstRecord
@@ -69,7 +68,6 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
-        private readonly Dictionary<int, float> shardDeathWireTimes = new Dictionary<int, float>();
         private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
         private readonly List<EnemyShardBurstRecord> shardBurstBatch = new List<EnemyShardBurstRecord>();
         private readonly List<EnemyShardBurstPending> shardBurstPending = new List<EnemyShardBurstPending>();
@@ -205,10 +203,8 @@ namespace EtgMultiplayer
             if (shardDeathWireIds.Count >= EnemyShardBurstDeathOwnerMax)
             {
                 shardDeathWireIds.Clear();
-                shardDeathWireTimes.Clear();
             }
             shardDeathWireIds[deathInstance] = wireId;
-            shardDeathWireTimes[deathInstance] = Time.unscaledTime;
         }
 
         private int ShardWireIdFor(SpawnShardsOnDeath owner)

@@ -28,7 +28,6 @@ namespace EtgMultiplayer
         private SpawnShardsOnDeath shardCaptureOwner;
         private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
         private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
-        private readonly Dictionary<int, float> shardDeathWireTimes = new Dictionary<int, float>();
         private readonly Dictionary<AIActor, int> actorIds = new Dictionary<AIActor, int>();
         private long shardCapTruncated, shardBurstsCaptured;
         private sealed class EnemyShardBurstRecord
