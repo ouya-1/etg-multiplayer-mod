@@ -2,6 +2,14 @@
 
 refs #457；原文档候选 `6c0a4a0a` 不算实现，房组及动态产物的实际交付保留。本轮从 `e42db18a` 继续补反弹受击链和真实快照证据，保#430/PR431、#465/PR467及#459/PR463候选依赖；没有合并任何PR。E4新增真实受击资料后改协议173、插件0.173.0，避开其他会话172；#458后续父候选用174。[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461)保持draft/open、不推main。实际代码不等于26类原生全验。
 
+## 当前280组合（2026-11-14）
+
+接受基线mainb801cc46/compat275，四挑战原PR正常融合，EC/ED/EE/EF避现Marine E1与Ghost E2/E3/E4，原房组/资格/数值保。实际rooms104/snapshot17/lifecycle46/hammer67及5负控/placeables80/circle190、Burst119/Zone191通过，只CLR边界及原模块metadata，非26类实机完成。
+
+独核确认FF请求/命中/终止单发在普通丢包/拒收后不可恢复，edc5b591最小保原请求及已裁定结果0.35s重送、逐端收据；不重掷proc/双伤，不追加扫掠或穿透未证逻辑。修后26场景139项PASS，同新fixture编原95源123/7真实FAIL，compile0/test1正常汇总。旧115绿不抵消已确认缺口，原失败/partial保。两项手改ACK意见经正常生命周期核非实现阻塞，不添防御guard，非poseorigin限制保。
+
+当前1/3（本轮+0），源码组合待远端合入后行政关闭、不补实机条款/关父。见[原轮](evidence-final280-20261114/round1.md)、[修后](evidence-final280-20261114/round2.md)。实机/平台/存档未验，正式271不动，未用WINDOW。
+
 ## 1. 原版与单人假设
 
 [wiki索引](https://r.jina.ai/https://enterthegungeon.wiki.gg/wiki/Challenge_Mode?action=raw)列22普通＋4Boss挑战；官方raw直连403。行为以 `decompiled/ChallengeManager.cs:88`、`:111`、`:159`、`:289` 为准：Primary进战抽唯一组、离战清唯一组，教程/Past/suppress/NPC目标房、权重和互斥属于原生资格。延后Start及事件又取Primary，不能只替一处CurrentRoom。

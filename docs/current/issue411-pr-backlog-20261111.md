@@ -46,7 +46,9 @@
 
 ## 当前结果
 
-八内容原PR557/563/569/574/580/607/626/653正常祖先融合main96f0499f为575c4a79，wire255/compat275；原mode资格/数值、本人三位/随机枪、真实PreDeath平台先原调用后发布保，不覆当前统计/slow/玩家反馈。r1 wrapper只七空shell，File/checker未传，实际NOTRUN不冒exit0通过；r2首次实际十项全outer0无timeout：full467/63/18/100warn、Boss324/Enemy176/Jammed44/Day84与IL48+23/45/40+UNVERIFIABLE、opcode205/policy204/reasons0/自检、badge42完成。source/完整raw限定独核收齐，Day无flag/catchup缺证保，各功能2/4(+0)，模式/SDK/平台/持久化未验。CLR/IL EXE/复制工具/Count投影精确清，freshDLL/Git轻证保、旧local不动。正常代表PR合及实际祖先整合闭，直接关各功能，不補N/关父/实机/部署发行/WINDOW。[专题](content-ownership-b-20261106.md#八内容候选当前融合2026-11-14)。
+已接受main`b801cc46`/产品compat275，八内容原PR557/563/569/574/580/607/626/653已正常祖先合关，保原2/4(+0)、Day缺证及r1NOTRUN。正式0.271.0不动。最新分页为76开放Issue/18PR，后续#928/#929另由小怪会话建票，非完成率。剩17旧PR与927已正常融合未接受`95f9243c`/280；独立一次full482/63/18/101warning编译0，61命令51outer0/10exit1、无timeout，失败及未跑范围见[当前证据](evidence-final280-20261114/round1.md)。Past十套正/168负控与只读IL通过，Gunslinger编译未过；Creation/Authority缺闭包、Drill四旧期望、Jammed/Day累计范围量具需准确维护。原#671 IL28/1失败未重跑。
+
+独立反驳核另确认四个正常产品缺口：Adrenaline连接对象错查、Drill UDP缺号、FF请求及结果单发缺恢复，原fake绿不抵消缺陷；三个隔离范围最小修补。Adrenaline`ef79c3d4`已正常快进：实际94/0，同新fixture编原95仅12/1正常FAIL，后续未跑；完整编译仍仅95来源，待余修补后一次新full及受影响failed/unrun检查，不重跑无关成功。[源码核](evidence-final280-20261114/source-verification.md)、[意见反驳](evidence-final280-20261114/claims-verification.md)。所有票保原验收+0；未远端合入本组合、未实机/部署/发行/WINDOW。
 
 PR925新反馈已正常合入main9bbdb18b，保#911/统计/Boss奖旗。主控核3个小产品hunk与三待合commit安全；采用原独立会话实检Tick12/0、坑镜头13/0及五组真实负控、main467full和方法级/raw限定独核，不重跑其终态、不冒主控独立亲验所有证据。#917/#918/#919各0/2(+0)已关，源码合入实机未验，#916总表0/8/open保、其余五票在办。版本仍274/正式0.271.0不动，生成清理按原来源、不触local/旧拒绝；未部署/发行/WINDOW。[专题](player-eight-first-fixes-20261114.md)。
 

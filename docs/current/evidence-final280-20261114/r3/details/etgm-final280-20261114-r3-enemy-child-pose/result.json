@@ -1,0 +1,7 @@
+{
+  "passed": true,
+  "mutationsCaught": 7,
+  "wiringChecks": 15,
+  "nativeNetworkExecution": false,
+  "clientRenderingImplemented": false
+}

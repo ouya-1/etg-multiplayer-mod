@@ -2,6 +2,10 @@
 
 原审计基线 `5c6e46be`、协议151只作为历史输入保留。refs #458；关联 #8/#14/#7，依赖 #457；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462)原文档交付不算产品实现，真实Adrenaline产品/线格式/测试及公共接线已经实现。本轮从 `24061f82` 正常合入父#457真实受击/快照候选 `90b59396`，保共享钟，候选协议174、插件0.174.0、0xE2，避开其他开放候选172及父173。PR保持open/unmerged，不推main、不实机、部署或发行。
 
+## 当前280组合（2026-11-14）
+
+从接受mainb801cc46正常融合原PR462，当前ED避现Marine/Ghost；原gain/cap、共享钟及尝试事件规则不变。独立核发现连接Peer没有角色pose，合法客端翻滚错查房被拒；ef79c3d4最小改查remotePlayers[assignedSlot]，计数仍按连接originBinding。真实新替身94/0；同替身仅编原95产品12/1正常FAIL，后续82未跑，旧92/0错误模型不改写。源码/原文限定独核完成，证据[修补](evidence-final280-20261114/adrenaline-r2.md)。当前2/3（本轮+0），组合待源码远端合入，不实机、不补原验收、正式271不动，未WINDOW。
+
 ## 1. 原版行为
 
 [wiki实际索引](https://r.jina.ai/https://enterthegungeon.wiki.gg/wiki/Challenge_Mode?action=raw)写普通每次翻滚+2.5%、最大150%，Boss+1%、最大130%。[官方raw](https://enterthegungeon.wiki.gg/wiki/Challenge_Mode?action=raw)直连403。`decompiled/DodgeRollGameSpeedChallengeModifier.cs:5`、`:10` 保默认gain/cap；`:18`订AllPlayers.OnPreDodgeRoll，`:24`每次clear/register自身GO，`:38`注销/清源。原生事件在`decompiled/PlayerController.cs:7046`，早于`:7050`静止拒滚：**保尝试事件，不改成成功起滚，不从动画猜次数**。
