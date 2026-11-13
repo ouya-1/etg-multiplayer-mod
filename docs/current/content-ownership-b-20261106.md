@@ -1,6 +1,12 @@
 # B：特殊模式与隐藏内容
 
-更新：2026-11-12，#655已通过PR824合入并关闭功能票和原PR658，保2/4（本轮+0）、实机未验。完整矩阵在[#554](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/554)，内容规模不是验收完成率。下节原交付/禁止合并等是历史阶段记录；当前按用户积压规则正常PR合入后关闭对应功能票，保真实勾选与缺证，不实机/写档/部署/发行。
+更新：2026-11-14。#554/#559/#566/#570/#575/#634及平台#595/#599八票正常祖先融合`575c4a79`，wire255/compat275/0.275.0，实际组合full467/CLR324+176+44+84/IL48+45+23+40及opcode/badge完成；r1空shell零执行NOTRUN保，r2首次真执行。各票2/4(+0)、实机/模式全链/平台/持久化未验；限定独核完成。#655/#629旧合关保，不把矩阵规模或行政关闭当功能率。正式DLL/Release0.271.0不动，未WINDOW。
+
+## 八内容候选当前融合（2026-11-14）
+
+- 基线main96f0499f，原PR557/563/569/574/580/607/626/653正常祖先融合为575c4a79，wire255/compat275/plugin0.275.0。四产品源仅原通关旗扩展、本人Blessing/GunGame与Jammed/Day平台事实；原#505三位/#547run/#911慢重试/PR925反馈保。Jammed/Day目标是真PreDeath，主控brief HandleRewards笔误已纠正，不改正确source、不加alive门。模式入口/房级无伤/平台缺证不顺修。
+- main非编辑者r2首次实际执行十项outer0无timeout：full467/63/18/0diag100warnings摘要、Boss324/0、Enemy176/0、Jammed44/0、Day84/0、BossIL48+Jammed23/0、EnemyIL45/0、DayIL40/0+1UNVERIFIABLE、opcode205/policy204/reasons0与自检、badge42/0。r1包装器只七空shell、没有File/checker，实际全NOTRUN保，不能拿exit0当通过；未重跑结束检查。独立源/raw[限定核完成](evidence-flags275-20261114/verification.md)，[实际结果](evidence-flags275-20261114/result.json)，不代实机或完整模式。
+- 八功能票各当前进度：已勾2/4（本轮+0）。保N1/N2、原FAIL/BLOCKED/缺证，真实模式全链/BestActive/闪粉死亡先后/SDK/平台/持久化未验，Day无flag/catchup一项UNVERIFIABLE不改成功。按授权正常原PR代表合并、实际祖先整合关闭再直接关各功能票，不補勾/关父。CLR/IL生成EXE/复制工具/Count投影已按路径/owner/消费者精确清，保freshDLL和Git轻证，旧local/拒绝不动；正式0.271.0不部署/发行，未WINDOW。
 
 ## #629当前接收
 
