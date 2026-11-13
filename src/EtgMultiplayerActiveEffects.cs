@@ -698,6 +698,7 @@ namespace EtgMultiplayer
             public byte flags;
             public int attempts;
             public float nextAttemptAt;
+            public float retryInterval = ActiveItemRetryInterval;
             public float deadline;
             // Set when the authority answered that it had not admitted the activation yet.  A deferral is
             // backpressure, not an outcome: the item was already consumed natively on this machine, so the
@@ -1415,7 +1416,7 @@ namespace EtgMultiplayer
         private void SendActiveItemRequest(PendingActiveItemRequest pending)
         {
             pending.attempts++;
-            pending.nextAttemptAt = Time.unscaledTime + ActiveItemRetryInterval;
+            pending.nextAttemptAt = Time.unscaledTime + pending.retryInterval;
             activeItemUseSent++;
             if (!HasManualPeer)
             {
@@ -1596,7 +1597,8 @@ namespace EtgMultiplayer
                     // and there is no refund to fake.  Only a real outcome may end it.
                     pending.deferred = true;
                     pending.attempts = 0;
-                    pending.nextAttemptAt = now + ActiveItemAnswerResendInterval;
+                    pending.retryInterval = ActiveItemAnswerResendInterval;
+                    pending.nextAttemptAt = now + pending.retryInterval;
                     pending.deadline = now + ActiveItemGiveUpSeconds;
                     activeItemUseUnresolved++;
                     LogBoth("Active-item request is unresolved after the fast retry budget profile="
@@ -3249,7 +3251,8 @@ namespace EtgMultiplayer
                         // and must not be lost just because the answer record was busy for longer than the
                         // ordinary abandon window.  The bounded retry restarts instead of expiring.
                         pending.attempts = 0;
-                        pending.nextAttemptAt = Time.unscaledTime + ActiveItemRetryInterval;
+                        pending.retryInterval = ActiveItemRetryInterval;
+                        pending.nextAttemptAt = Time.unscaledTime + pending.retryInterval;
                         pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
                         // A deferred request is never abandoned by the ordinary budget: only a real
                         // outcome may end it, because the native consumption already happened here.

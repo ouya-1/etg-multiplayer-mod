@@ -6,7 +6,9 @@ param(
     # child run; they are recorded in the result and never used by a normal run.
     [string]$ResultPathOverride = '',
     [string]$ResultBaseOverride = '',
-    [string]$Label = ''
+    [string]$Label = '',
+    [string]$SourceDirectory = '',
+    [string]$ExtractorPath = ''
 )
 # Issue #6 active-item authority regression (client-side answer ownership).
 #
@@ -44,18 +46,18 @@ if ($Label -and $Label -notmatch '^[a-z0-9][a-z0-9-]{0,31}$') {
     throw "LABEL: -Label must match ^[a-z0-9][a-z0-9-]{0,31}$ (got '$Label')."
 }
 $project = Split-Path $PSScriptRoot -Parent
-$sourceRoot = Join-Path $project 'src'
+$sourceRoot = if ($SourceDirectory) { $SourceDirectory } else { Join-Path $project 'src' }
 $product = Join-Path $sourceRoot 'EtgMultiplayerActiveEffects.cs'
 $modSource = Join-Path $sourceRoot 'EtgMultiplayerMod.cs'
 $combatSource = Join-Path $sourceRoot 'EtgMultiplayerCombat.cs'
 $identitySource = Join-Path $sourceRoot 'EtgMultiplayerIdentity.cs'
 $protocolSource = Join-Path $sourceRoot 'EtgMultiplayerProtocol.cs'
 $fixture = Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs'
-$extractor = Join-Path $project 'tools/extract_product_members.ps1'
+$extractor = if ($ExtractorPath) { $ExtractorPath } else { Join-Path $project 'tools/extract_product_members.ps1' }
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 $systemDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.dll"
 $coreDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll"
-$roslynDir = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$roslynDir = Join-Path (Split-Path $extractor -Parent) 'sync_audit/bin/Debug/net8.0'
 $roslynDlls = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $roslynDir $_ }
 $pwshHost = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
@@ -638,7 +640,8 @@ try {
                 'activeItemHealApplied', 'activeItemHealAmountLast', 'activeItemSummonAnnounced',
                 'activeItemRoomObjectAnnounced',
                 'lastActiveItemRequestPacket', 'lastActiveItemRequestByProfile',
-                'PendingActiveItemRequest', 'HandleActiveItemUse', 'HandleActiveItemUsed', 'SendActiveItemUsed',
+                'PendingActiveItemRequest', 'SubmitActiveProfile', 'activeItemUseOrdinal',
+                'HandleActiveItemUse', 'HandleActiveItemUsed', 'SendActiveItemUsed',
                 'SendActiveItemRequest', 'BuildActiveItemRequest', 'TickActiveItemRequests',
                 'ApplyHealOnThisProcess', 'MarkActiveItemHealApplied', 'ActiveItemHealKey',
                 # The answer record: the outcome of an activation, keyed by the connection incarnation.
@@ -1223,7 +1226,7 @@ finally {
             exitPolicy = $disposition
             coverageGaps = @(
                 '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
-                'SubmitActiveProfile 未列入抽取清单；夹具用 TestQueuePendingViaRealSend 供 ordinal，不覆盖提交入口的 ordinal 分配与提交前校验。'
+                'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911 新用例经 TestSubmit 调真实三参数入口，覆盖其 ordinal 分配、首发和六秒 deadline。旧用例仍保留手工 pending/ordinal seam，不代表全套从真实提交入口进入。'
                 '应答、重传、ExecuteAuthoritativeActiveProfile、PickEscapeDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。Unity/ETG 动作由桩替代；本套件不执行原生游戏场景。'
                 'ClearActiveItemState 未抽取执行；TestClearAnswerRecord 是状态边界桩，清表源码检查的结果另见 pins。'
                 'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'

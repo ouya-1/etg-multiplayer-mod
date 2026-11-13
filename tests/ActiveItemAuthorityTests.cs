@@ -8,7 +8,7 @@ using UnityEngine;
 //
 // The members under test are the *unmodified product members* extracted from
 // src/EtgMultiplayerActiveEffects.cs by tools/extract_product_members.ps1:
-// HandleActiveItemUsed, SendActiveItemUsed, SendActiveItemRequest, BuildActiveItemRequest,
+// SubmitActiveProfile, HandleActiveItemUsed, SendActiveItemUsed, SendActiveItemRequest, BuildActiveItemRequest,
 // TickActiveItemRequests, ApplyHealOnThisProcess, MarkActiveItemHealApplied, ActiveItemHealKey,
 // PendingActiveItemRequest and the fields/constants they read.  The stand-ins below exist only for
 // the Unity/native object boundaries (Vector2/GameObject/PickupObjectDatabase/GameManager/
@@ -353,9 +353,11 @@ namespace EtgMultiplayer
         private bool clientMode = true;
         private byte mySlot = 2;
         private PeerHandle manualPeer = new PeerHandle(7);
-        private bool HasManualPeer { get { return true; } }
+        private bool hasManualPeer = true;
+        private bool HasManualPeer { get { return hasManualPeer; } }
         private bool IsClient { get { return clientMode; } }
         private readonly List<byte[]> sentWorldPackets = new List<byte[]>();
+        private readonly List<float> sentWorldPacketTimes = new List<float>();
         private readonly List<byte[]> sentReceipts = new List<byte[]>();
         private readonly List<int> receiptWorldHalves = new List<int>();
         private readonly List<byte[]> broadcastAnswers = new List<byte[]>();
@@ -373,6 +375,7 @@ namespace EtgMultiplayer
                 return;
             }
             sentWorldPackets.Add(packet);
+            sentWorldPacketTimes.Add(Time.unscaledTime);
         }
         private void BroadcastWorldPacket(byte[] packet) { broadcastAnswers.Add(packet); }
         // C11: a recorded outcome is delivered per consumer, so this stub mirrors the product's per-peer
@@ -514,6 +517,12 @@ namespace EtgMultiplayer
             clientMode = true;
             sessionStarted = true;
             mySlot = (byte)slot;
+            hasManualPeer = true;
+        }
+        public void TestDisconnect() { hasManualPeer = false; }
+        public uint TestSubmit(PlayerItem item, byte profile, Vector2 point)
+        {
+            return SubmitActiveProfile(item, profile, point);
         }
         // Queues the request the way SubmitActiveProfile leaves it: one attempt already sent and
         // the first retransmission due immediately.
@@ -572,6 +581,7 @@ namespace EtgMultiplayer
         public void TestClearTransports()
         {
             sentWorldPackets.Clear();
+            sentWorldPacketTimes.Clear();
             broadcastAnswers.Clear();
             fixtureLog.Clear();
         }
@@ -596,11 +606,8 @@ namespace EtgMultiplayer
             Time.unscaledTime = now;
             TickActiveItemRequests(dt);
         }
-        // The real first send: the queue entry is a real PendingActiveItemRequest and the packet,
-        // the attempt counter and the retry schedule all come from the real SendActiveItemRequest.
-        // (The submit family itself cannot be extracted: the shared extractor refuses a member name
-        // that declares three overloads, so the ordinal is supplied here and the seam is recorded in
-        // the runner's result instead of being papered over.)
+        // Legacy cases supply an ordinal and a long deadline but use the real send member.
+        // Issue #911 below uses TestSubmit instead, including the product's real six-second deadline.
         public uint TestQueuePendingViaRealSend(int itemId, uint ordinal, byte profile, float px, float py,
             byte flags = 0)
         {
@@ -622,6 +629,10 @@ namespace EtgMultiplayer
         public byte[] TestSentRequestPacket(int index)
         {
             return index >= 0 && index < sentWorldPackets.Count ? sentWorldPackets[index] : null;
+        }
+        public float TestSentRequestTime(int index)
+        {
+            return index >= 0 && index < sentWorldPacketTimes.Count ? sentWorldPacketTimes[index] : -1f;
         }
         public long TestSentReceipts { get { return sentReceipts.Count; } }
         public byte[] TestSentReceiptPacket(int index)
@@ -2343,6 +2354,290 @@ public static class ActiveItemAuthorityTest
             && host.TestAnswerAt(host.TestBroadcastAnswers - 1)[6] == 7);
     }
 
+    // #911: submit through the real three-argument overload; observe transport output, not retry fields.
+    // Cooldowns, native world actions and Steam transport remain fixture boundaries.
+    private static void SubmittedRequestsStartOnTheFastCadence()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        uint ordinal = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+            new Vector2(12f, 10f));
+        byte[] request = client.TestSentRequestPacket(0);
+        Check("i911-submit-allocates-and-sends-the-concrete-activation", ordinal == 1
+            && client.TestPendingCount == 1 && client.TestSentRequests == 1
+            && client.TestSentRequestTime(0) == 0f && request != null && request.Length == 28
+            && request[4] == 0x5B && request[5] == 2 && BitConverter.ToInt32(request, 8) == 450
+            && BitConverter.ToUInt32(request, 12) == ordinal && request[24] == 7
+            && request[26] == 0 && BitConverter.ToSingle(request, 16) == 12f
+            && BitConverter.ToSingle(request, 20) == 10f);
+        Diag("i911-fast submit count=" + client.TestSentRequests + " time="
+            + client.TestSentRequestTime(0) + " ordinal=" + ordinal);
+        client.TestTickRequests(0.14f, 0.14f);
+        Check("i911-first-fast-retry-waits-before-150ms", client.TestSentRequests == 1);
+        Diag("i911-fast tick=0.14 count=" + client.TestSentRequests + " lastSend="
+            + client.TestSentRequestTime(client.TestSentRequests - 1));
+        client.TestTickRequests(0.02f, 0.16f);
+        Check("i911-first-fast-retry-sends-after-150ms", client.TestSentRequests == 2
+            && client.TestSentRequestTime(1) == 0.16f
+            && SameBytes(request, client.TestSentRequestPacket(1)));
+        client.TestTickRequests(0.14f, 0.30f);
+        Check("i911-second-fast-retry-waits-before-150ms", client.TestSentRequests == 2);
+        Diag("i911-fast tick=0.30 count=" + client.TestSentRequests + " lastSend="
+            + client.TestSentRequestTime(client.TestSentRequests - 1));
+        client.TestTickRequests(0.02f, 0.32f);
+        Check("i911-second-fast-retry-preserves-payload-and-pending", client.TestSentRequests == 3
+            && client.TestSentRequestTime(2) == 0.32f
+            && SameBytes(request, client.TestSentRequestPacket(2))
+            && client.TestPendingCount == 1 && client.TestPendingOrdinal(0) == ordinal);
+        Diag("i911-fast tick=0.32 count=" + client.TestSentRequests + " lastSend="
+            + client.TestSentRequestTime(client.TestSentRequests - 1) + " ordinal=" + ordinal);
+    }
+
+    private static void AttemptBudgetKeepsEverySubsequentRetrySlow()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        uint ordinal = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+            new Vector2(12f, 10f));
+        byte[] request = client.TestSentRequestPacket(0);
+        for (int attempt = 2; attempt <= 8; attempt++)
+        {
+            float now = (attempt - 1) * 0.2f;
+            client.TestTickRequests(0.2f, now);
+            Check("i911-attempt-budget-fast-send-" + attempt, client.TestSentRequests == attempt
+                && client.TestPendingAttempts(0) == attempt
+                && client.TestSentRequestTime(attempt - 1) == now
+                && SameBytes(request, client.TestSentRequestPacket(attempt - 1)));
+            Diag("i911-attempt fast tick=" + now + " count=" + client.TestSentRequests
+                + " lastSend=" + client.TestSentRequestTime(client.TestSentRequests - 1)
+                + " ordinal=" + ordinal);
+        }
+        float previous = 1.6f;
+        client.TestTickRequests(0.2f, previous);
+        Check("i911-attempt-budget-transition-keeps-the-submitted-request", ordinal == 1
+            && client.TestSentRequests == 8 && client.TestUnresolved == 1
+            && client.TestPendingCount == 1 && client.TestPendingItemId(0) == 450
+            && client.TestPendingOrdinal(0) == ordinal && client.TestPendingProfile(0) == 7);
+        for (int interval = 1; interval <= 4; interval++)
+        {
+            int before = 7 + interval;
+            client.TestTickRequests(0.2f, previous + 0.2f);
+            Check("i911-attempt-slow-" + interval + "-no-send-at-200ms", client.TestSentRequests == before);
+            Diag("i911-attempt slow=" + interval + " tick=" + Time.unscaledTime
+                + " count=" + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1));
+            client.TestTickRequests(0.79f, previous + 0.99f);
+            Check("i911-attempt-slow-" + interval + "-no-send-at-990ms", client.TestSentRequests == before);
+            Diag("i911-attempt slow=" + interval + " tick=" + Time.unscaledTime
+                + " count=" + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1));
+            float due = previous + 1f;
+            client.TestTickRequests(0.01f, due);
+            Check("i911-attempt-slow-" + interval + "-one-send-at-1s", client.TestSentRequests == before + 1
+                && client.TestSentRequestTime(before) == due);
+            byte[] sent = client.TestSentRequestPacket(client.TestSentRequests - 1);
+            Check("i911-attempt-slow-" + interval + "-same-activation-stays-pending",
+                SameBytes(request, sent) && sent != null && BitConverter.ToInt32(sent, 8) == 450
+                && BitConverter.ToUInt32(sent, 12) == ordinal && sent[24] == 7
+                && BitConverter.ToSingle(sent, 16) == 12f && BitConverter.ToSingle(sent, 20) == 10f
+                && client.TestPendingCount == 1 && client.TestPendingOrdinal(0) == ordinal);
+            Diag("i911-attempt slow=" + interval + " tick=" + due + " count="
+                + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1) + " packet="
+                + (sent == null ? "null" : BitConverter.ToString(sent)));
+            previous = due;
+        }
+    }
+
+    private static void TimeBudgetKeepsEverySubsequentRetrySlow()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        Time.unscaledTime = 0f;
+        uint ordinal = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+            new Vector2(12f, 10f));
+        byte[] request = client.TestSentRequestPacket(0);
+        Check("i911-time-budget-starts-with-only-the-real-first-send", ordinal == 1
+            && client.TestSentRequests == 1 && client.TestPendingAttempts(0) == 1);
+        // No intermediate retry ticks: the product's own six-second deadline, not the attempt count,
+        // must move this activation to the slow cadence.
+        float previous = 6.1f;
+        client.TestTickRequests(6.1f, previous);
+        Check("i911-time-budget-transition-does-not-send-or-retire", client.TestSentRequests == 1
+            && client.TestUnresolved == 1 && client.TestPendingCount == 1
+            && client.TestPendingOrdinal(0) == ordinal);
+        for (int interval = 1; interval <= 4; interval++)
+        {
+            int before = interval;
+            client.TestTickRequests(0.2f, previous + 0.2f);
+            Check("i911-time-slow-" + interval + "-no-send-at-200ms", client.TestSentRequests == before);
+            Diag("i911-time slow=" + interval + " tick=" + Time.unscaledTime
+                + " count=" + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1));
+            client.TestTickRequests(0.79f, previous + 0.99f);
+            Check("i911-time-slow-" + interval + "-no-send-at-990ms", client.TestSentRequests == before);
+            Diag("i911-time slow=" + interval + " tick=" + Time.unscaledTime
+                + " count=" + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1));
+            float due = previous + 1f;
+            client.TestTickRequests(0.01f, due);
+            Check("i911-time-slow-" + interval + "-one-send-at-1s", client.TestSentRequests == before + 1
+                && client.TestSentRequestTime(before) == due);
+            byte[] sent = client.TestSentRequestPacket(client.TestSentRequests - 1);
+            Check("i911-time-slow-" + interval + "-same-activation-stays-pending",
+                SameBytes(request, sent) && sent != null && BitConverter.ToInt32(sent, 8) == 450
+                && BitConverter.ToUInt32(sent, 12) == ordinal && sent[24] == 7
+                && BitConverter.ToSingle(sent, 16) == 12f && BitConverter.ToSingle(sent, 20) == 10f
+                && client.TestPendingCount == 1 && client.TestPendingItemId(0) == 450
+                && client.TestPendingOrdinal(0) == ordinal && client.TestPendingProfile(0) == 7);
+            Diag("i911-time slow=" + interval + " tick=" + due + " count="
+                + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1) + " packet="
+                + (sent == null ? "null" : BitConverter.ToString(sent)));
+            previous = due;
+        }
+    }
+
+    private static void HostDeferredRestoresFastRetriesAndARealOutcomeEndsThem()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91100001-1111-1111-1111-111111111111");
+        host.TestCoopPosition(2, 10f, 10f);
+        // Deliver the 32 real outcomes to their owner but lose every receipt. The client has no old
+        // pending requests; the authority still holds 32 unconfirmed records and will really defer 33.
+        bool filled = true;
+        for (int activation = 1; activation <= 32; activation++)
+        {
+            Time.unscaledTime = (activation - 1) * 0.5f;
+            uint submitted = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+                new Vector2(12f, 10f));
+            int answerIndex = host.TestBroadcastAnswers;
+            int answers = host.TestHostRequest(client.TestSentRequestPacket(client.TestSentRequests - 1));
+            byte[] answer = host.TestAnswerAt(answerIndex);
+            if (answer != null) client.TestReceive(answer);
+            filled &= submitted == (uint)activation && answers == 1 && answer != null
+                && answer[5] == 1 && BitConverter.ToUInt32(answer, 12) == submitted
+                && client.TestPendingCount == 0 && client.TestSentReceipts == activation;
+        }
+        Check("i911-deferred-setup-holds-32-real-unconfirmed-outcomes", filled
+            && host.TestAnswerCacheSize == 32 && host.TestConfirmed == 0 && host.TestExecutedCount == 32);
+        Time.unscaledTime = 16f;
+        uint ordinal = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+            new Vector2(12f, 10f));
+        byte[] request = client.TestSentRequestPacket(client.TestSentRequests - 1);
+        client.TestTickRequests(6.1f, 22.1f);
+        client.TestTickRequests(1f, 23.1f);
+        Check("i911-deferred-control-first-enters-the-slow-cadence", ordinal == 33
+            && client.TestSentRequests == 34 && client.TestSentRequestTime(33) == 23.1f
+            && client.TestUnresolved == 1 && client.TestPendingCount == 1);
+        int beforeDeferred = host.TestBroadcastAnswers;
+        host.TestHostRequest(client.TestSentRequestPacket(client.TestSentRequests - 1));
+        byte[] deferred = null;
+        for (int i = beforeDeferred; i < host.TestBroadcastAnswers; i++)
+        {
+            byte[] answer = host.TestAnswerAt(i);
+            if (answer != null && answer[5] == 0 && answer[6] == 6
+                && BitConverter.ToUInt32(answer, 12) == ordinal) deferred = answer;
+        }
+        Check("i911-host-really-builds-deferred-for-the-slow-activation", deferred != null
+            && deferred[4] == 0x5E && deferred[25] == 2 && deferred[24] == 7
+            && BitConverter.ToInt32(deferred, 8) == 450 && host.TestDeferred == 1
+            && host.TestExecutedCount == 32);
+        if (deferred != null) client.TestReceive(deferred);
+        Check("i911-host-deferred-keeps-pending-without-a-terminal-receipt",
+            client.TestPendingCount == 1 && client.TestPendingOrdinal(0) == ordinal
+            && client.TestDeferredAnswers == 1 && client.TestSentReceipts == 32);
+        int sentBefore = client.TestSentRequests;
+        float previous = Time.unscaledTime;
+        // Ten retries protect the existing explicit-Deferred policy: deferred stays true, so it does
+        // not re-enter the ordinary eight-attempt budget and silently switch back to slow retries.
+        for (int retry = 1; retry <= 10; retry++)
+        {
+            client.TestTickRequests(0.14f, previous + 0.14f);
+            Check("i911-host-deferred-fast-" + retry + "-waits-before-150ms",
+                client.TestSentRequests == sentBefore + retry - 1);
+            Diag("i911-deferred fast=" + retry + " tick=" + Time.unscaledTime
+                + " count=" + client.TestSentRequests + " lastSend="
+                + client.TestSentRequestTime(client.TestSentRequests - 1));
+            float due = previous + 0.16f;
+            client.TestTickRequests(0.02f, due);
+            byte[] sent = client.TestSentRequestPacket(client.TestSentRequests - 1);
+            Check("i911-host-deferred-fast-" + retry + "-sends-the-same-activation",
+                client.TestSentRequests == sentBefore + retry
+                && client.TestSentRequestTime(sentBefore + retry - 1) == due && SameBytes(request, sent)
+                && client.TestPendingCount == 1 && client.TestPendingOrdinal(0) == ordinal);
+            Diag("i911-deferred fast=" + retry + " tick=" + due + " count=" + client.TestSentRequests
+                + " lastSend=" + client.TestSentRequestTime(client.TestSentRequests - 1) + " packet="
+                + (sent == null ? "null" : BitConverter.ToString(sent)));
+            previous = due;
+        }
+        // One genuine receipt frees capacity; only the authority's actual executed answer may end 33.
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        Check("i911-real-receipt-frees-one-host-record", host.TestConfirmed == 1);
+        int beforeOutcome = host.TestBroadcastAnswers;
+        int outcomeAnswers = host.TestHostRequest(client.TestSentRequestPacket(client.TestSentRequests - 1));
+        byte[] outcome = host.TestAnswerAt(beforeOutcome);
+        Check("i911-authority-executes-the-deferred-activation-once-space-exists", outcomeAnswers == 1
+            && outcome != null && outcome[5] == 1 && outcome[25] == 2
+            && BitConverter.ToUInt32(outcome, 12) == ordinal && host.TestExecutedCount == 33);
+        if (outcome != null) client.TestReceive(outcome);
+        Check("i911-real-host-outcome-retires-the-same-pending", client.TestPendingCount == 0
+            && client.TestSentReceipts == 33 && client.TestEscapeWorldHalves == 33);
+        sentBefore = client.TestSentRequests;
+        client.TestTickRequests(0.2f, previous + 0.2f);
+        client.TestTickRequests(10f, previous + 10f);
+        Check("i911-real-host-outcome-stops-all-later-request-sends", client.TestSentRequests == sentBefore
+            && client.TestPendingCount == 0);
+        Diag("i911-terminal tick=" + Time.unscaledTime + " count=" + client.TestSentRequests
+            + " lastSend=" + client.TestSentRequestTime(client.TestSentRequests - 1));
+    }
+
+    private static void DisconnectAndNonClientTicksRetireSubmittedRequests()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        Time.unscaledTime = 0f;
+        uint ordinal = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+            new Vector2(12f, 10f));
+        client.TestTickRequests(6.1f, 6.1f);
+        client.TestDisconnect();
+        client.TestTickRequests(1f, 7.1f);
+        Check("i911-disconnect-uses-the-real-send-removal-path", ordinal == 1
+            && client.TestPendingCount == 0 && client.TestSentRequests == 1
+            && client.TestInvalid == 1 && client.TestHasLog("dropped: no host connection"));
+        client.TestTickRequests(3f, 10.1f);
+        Check("i911-disconnected-request-never-sends-again", client.TestPendingCount == 0
+            && client.TestSentRequests == 1);
+        Diag("i911-disconnect tick=" + Time.unscaledTime + " count=" + client.TestSentRequests
+            + " lastSend=" + client.TestSentRequestTime(client.TestSentRequests - 1));
+        client.TestConfigureClient(2);
+
+        EtgMultiplayer.EtgMultiplayerPlugin changedRole = NewClient(2);
+        AddTeleporter();
+        Time.unscaledTime = 0f;
+        uint changedOrdinal = changedRole.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+            new Vector2(12f, 10f));
+        changedRole.TestTickRequests(6.1f, 6.1f);
+        changedRole.TestConfigureHost(2, "91100002-2222-2222-2222-222222222222");
+        changedRole.TestTickRequests(1f, 7.1f);
+        Check("i911-non-client-tick-clears-the-real-submitted-pending", changedOrdinal == 1
+            && changedRole.TestPendingCount == 0 && changedRole.TestSentRequests == 1
+            && changedRole.TestInvalid == 0);
+        changedRole.TestTickRequests(3f, 10.1f);
+        Check("i911-non-client-request-never-sends-again", changedRole.TestPendingCount == 0
+            && changedRole.TestSentRequests == 1);
+        Diag("i911-role tick=" + Time.unscaledTime + " count=" + changedRole.TestSentRequests
+            + " lastSend=" + changedRole.TestSentRequestTime(changedRole.TestSentRequests - 1));
+    }
+
     public static int Main(string[] args)
     {
         try
@@ -2379,6 +2674,11 @@ public static class ActiveItemAuthorityTest
             LocalOutcomesGateTheirOwnConfirmation();
             TheRopeResultCarriesItsResolvedDestinationAndReplaysVerbatim();
             TheAuthorityOnlyAnnouncesWhatItApplied();
+            SubmittedRequestsStartOnTheFastCadence();
+            AttemptBudgetKeepsEverySubsequentRetrySlow();
+            TimeBudgetKeepsEverySubsequentRetrySlow();
+            HostDeferredRestoresFastRetriesAndARealOutcomeEndsThem();
+            DisconnectAndNonClientTicksRetireSubmittedRequests();
         }
         catch (Exception exception)
         {
