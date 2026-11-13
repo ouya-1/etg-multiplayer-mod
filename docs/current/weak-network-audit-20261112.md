@@ -65,9 +65,9 @@
 
 ## 当前音频终点子范围
 
-#899/原PR905从clean accepted `51b009161ed80d813b11dadac46592f01fb23c04` 正常no-commit/no-ff融合原head `ddb0d42e0ca2d2d33904da33afd442e4dd3e0228`（base6306b1b8），保#898/904位置修复、#492/908及全部主线，wire255/compat268/0.268.0不变。产品只原Transport两处：既有tracked/lifecycle保满窗退休End，不增ACK/baseline/guard。Residual保当前#898八例/byte slot/helpers并追加原#899六例；child保现役三个路径参数，只增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线；本轮未编译或测试，完整组合预期409（395+8+6）非执行结果，后续修前负控用当前51而非6306。
+#899/原PR905从clean accepted `51b009161ed80d813b11dadac46592f01fb23c04` 正常no-commit/no-ff融合原head `ddb0d42e0ca2d2d33904da33afd442e4dd3e0228`（base6306b1b8），保#898/904位置修复、#492/908及全部主线，wire255/compat268/0.268.0不变。产品只原Transport两处：既有tracked/lifecycle保满窗退休End，不增ACK/baseline/guard。Residual保当前#898八例/byte slot/helpers并追加原#899六例；child保现役三个路径参数，只增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线；main非编辑新current409/0、actualGit51修前409/3三End标签line221、full465/63/18/0diag100warn、badge42/0+wiring5/268过；产品/fixture主体/raw限定分核完，Destroy恰一次缺证收窄为Stop/Unregister各1、目标已destroyed，不改代码或原判据。受检e9e8e854应用C9868645e，src/tests/tools空diff只main来源；应用后full/badge另通过，原文3Read/3证据限定核完。
 
-原6306历史current401/0、Git修前401/3恰gun/duck/双租约终点数量断言、398其它PASS及full464编译0、分立限定核验均保，不冒当前组合证据；旧result原样。原四899-r1 TEMP再生输出已退役记录与#898r1/#887拒清scope保，本轮无清理。source合法wire边界非native捕获，Wwise为fake；真实Wwise/Steam/听感及完整独立binding未验、夹具初轮unverifiable保。#906首次capture冷初始化/#907另票，不混修；NPC片压力整体仍unverifiable。见[中继终点](weaknet-audio-relay-end-20261113.md)。全项目审查未完成，未用WINDOW。
+原6306历史current401/0、Git修前401/3恰gun/duck/双租约终点数量断言、398其它PASS及full464编译0、分立限定核验均保，不冒当前组合证据；旧result原样。原四899-r1已退役历史与所有旧拒清保；当前51生成副本/十一源Git输入和已归档重复日志已按新来源退役，未触任何旧拒清。source合法wire边界非native捕获，Wwise为fake；真实Wwise/Steam/听感及完整独立binding未验、夹具初轮unverifiable保。#906首次capture冷初始化/#907另票，不混修；NPC片压力整体仍unverifiable。见[中继终点](weaknet-audio-relay-end-20261113.md)。全项目审查未完成，未用WINDOW。
 
 ## 实际覆盖
 

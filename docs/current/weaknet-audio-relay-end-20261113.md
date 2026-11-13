@@ -6,7 +6,7 @@
 
 从clean accepted `51b009161ed80d813b11dadac46592f01fb23c04`（#492/908及cleanup）在独立worktree正常no-commit/no-ff融合原PR905/head `ddb0d42e0ca2d2d33904da33afd442e4dd3e0228`，原base `6306b1b8829bf08b99474140c3aee0df9b90c266`。保原祖先及#898/904位置帧、#492/268、#494/#887/#892/S4/S5与全部主线；wire255/compat268/plugin0.268.0不变。
 
-只八个原路径融合：产品仍原Transport两hunks；Residual保当前#898八例、byte slot及helpers，仅追加RegisterRelayEndTests；新六例原样；child保已接受GameDirectory/ExtractorPath/OutputDirectory处理，仅新增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线条款；本轮未编译、测试、实机或清理，当前完整组合预期409（旧395+#898八例+#899六例），不是执行结果。后续固定执行的修前负控用当前accepted51（已含898），不以原6306负控代替。当前候选仍待main执行检查、独立核验及合入。
+只八个原路径融合：产品仍原Transport两hunks；Residual保当前#898八例、byte slot及helpers，仅追加RegisterRelayEndTests；新六例原样；child保已接受GameDirectory/ExtractorPath/OutputDirectory处理，仅新增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线条款。main非编辑实际current409/0、actualGit51修前409/3三指定End数量断言（另406据summary）、full465/63/18/0diag100warn、badge42/0+wiring5/0.268.0通过；原6306结果只历史。产品/fixture主体/raw限定分核完，Destroy恰一次仍缺证；当前只表述StopAll/Unregister各一次、目标已destroyed，重复ACK/Pump无第二End/Post，不改产品或加验收门。W受检e9e8e854应用C9868645e，src/tests/tools空diff只mainGit来源，应用后full/badge另通过，原文3Read/3证据限定核完。
 
 ## 限定修复
 
@@ -30,6 +30,10 @@ RelayEndTests以合法按序同身份source uplink wire作为外部边界，非�
 
 normal源End/清scope/目的断连三控制在两侧PASS；双租约控制同样检出旧退休End遗漏。native IL只Cecil元数据，不运行游戏或Wwise。负控日志不打印received实际少/多数量，raw审核单独只确认数量判据失败；遗漏机制来自独立产品源码与夹具调用链联结，不以exit或汇总自行证明。
 
+## 当前限定核验
+
+产品10调用/3源、fixture12调用/6源、raw7调用/3证据分开：满窗存End→ACK开窗→现生命周期用当前stream/seq入队并移除，活relay不在队列；fixture64实际Event/仅首ACK暂留/源退休/目的保持/六case对象字段成立，child只一注册+两源清单行，保898八例。原文确认409/0与409/3三标签line221，但未逐409核同序列，不用count失败独证遗漏。旧395完整语义未逐项重核，所有输入binding与现场清理非独立。旧“Stop/Unregister/Destroy一次”简称需收窄：Destroy只有布尔结果，没有调用计数；旧原result不改，本轮不声称Destroy精确次数。见[当前证据](evidence-audio899-current-20261113/staged-r1/source-verification.md)。
+
 ## 原核验与来源
 
 产品实际补丁11调用/3源限定confirmed；raw12调用逐读401/0与398/3、具体失败/控制/metadata及builder回执限定confirmed。夹具初轮非空/身份/退休路径已核，但错误回执路径与必要seam范围不足保unverifiable；补证3Read/2份seam与正确回执限定confirmed：Feed/Pump/ACK和FixtureDropPeer真调用产品，nativeFake仅记录对象，观察不混主机/第三端；原unverifiable报告保。verifier不执行命令；source/Git/归档/清理main来源，不冒完整输入独立binding。
@@ -38,6 +42,6 @@ normal源End/清scope/目的断连三控制在两侧PASS；双租约控制同样
 
 ## 清理与未验
 
-原四899-r1 TEMP生成副本已核绝对范围、祖先/叶reparse、SID owner、子进程终点、可取得消费者后退役；最小raw、实际候选、Git原版保留，重验重新生成输入。不可取得系统进程字段保持未知。原清理未触旧#898r1/#887保护拒清、local、正式插件、资源、存档配置/.codegraph；本轮无清理，不扩大原scope，不统计回收字节。
+原四899-r1 TEMP生成副本已核绝对范围、祖先/叶reparse、SID owner、子进程终点、可取得消费者后退役；最小raw、实际候选、Git原版保留，重验重新生成输入。不可取得系统进程字段保持未知。原清理未触旧#898r1/#887保护拒清、local、正式插件、资源、存档配置/.codegraph；当前51新生成源/EXE/依赖/member-span metadata与Git原十一源副本已按事前登记及owner/reparse/可取得消费者核后退役，最小raw/result与candidate保；native-compile.log在跑前就列可选，不是修改已拒门。W badge重复日志也已字面归档后清。所有旧拒清包含898current63/r1/887/492/local均不触、不扩大scope；不统计回收字节。
 
 无native游戏/真实Wwise/听感/Steam/公网弱网/部署/发行，完整独立binding仍缺证，未用WINDOW。合对应PR后行政关功能票不补实机通过、不关父表；全项目弱网审查仍未完成。
