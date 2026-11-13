@@ -12,14 +12,22 @@ public static class Mathf {
     public static int Clamp(int x, int low, int high) { return Math.Max(low, Math.Min(high, x)); }
 }
 public sealed class HealthHaver { public bool IsDead; }
+public struct Vector3 { public float z; }
+public struct Vector2 { public Vector3 ToVector3ZUp(float z) { return new Vector3 { z = z }; } }
+public sealed class Transform { public Vector3 position; }
+public sealed class GameObject { public Transform transform = new Transform(); }
+public sealed class Sprite { public Vector2 WorldTopCenter; }
 public sealed class AIActor {
+    public Sprite sprite = new Sprite();
     public HealthHaver healthHaver = new HealthHaver();
     public byte flags;
     public Color tint = new Color(1, 1, 1, 0);
 }
-public static class WireProtocol { public const int MaxInnerPayload = 1200; public const uint Magic = 123; }
+// WireProtocol constants are copied from the candidate declarations by the runner.
 public partial class EtgMultiplayerPlugin {
     private sealed class EnemyState { public AIActor actor; }
+    private sealed class EnemyStatusVfx { public GameObject stunVfx; }
+    private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();
     private bool sessionStarted = true, hosting, enemyStatusActive;
     private const byte ProtocolRevision = 94;
     private float enemyStatusTimer, enemyStatusPendingTimer;
@@ -48,7 +56,19 @@ public partial class EtgMultiplayerPlugin {
         Array.Copy(BitConverter.GetBytes((ushort)id), 0, data, 8, 2); data[15]=seq;
         return data;
     }
+    private static void BatchCapacity(int size) {
+        EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
+        for (int id=0; id<size; id++) host.enemyStates[id] = new EnemyState { actor=new AIActor() };
+        host.TickEnemyStatus(1);
+        HashSet<int> ids = new HashSet<int>();
+        foreach (byte[] packet in host.sent) {
+            Check(AcceptsStatusShape(packet), "actual packet gate accepts batch of " + size + " (count=" + packet[6] + ")");
+            for (int i=0; i<packet[6]; i++) Check(ids.Add(BitConverter.ToUInt16(packet, 8+i*8)), "each entity is emitted once");
+        }
+        Check(ids.Count==size, "all entities in status batch emitted " + size);
+    }
     public static int Main() {
+        BatchCapacity(1); BatchCapacity(60); BatchCapacity(61); BatchCapacity(144); BatchCapacity(300);
         Time.unscaledTime = 10;
         EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
         host.enemyStates[1] = new EnemyState { actor=new AIActor() };
