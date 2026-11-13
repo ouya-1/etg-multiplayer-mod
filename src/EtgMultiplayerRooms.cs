@@ -69,6 +69,7 @@ namespace EtgMultiplayer
         {
             InstallPersonalChallengeRevealHooks(harmony);
             InstallNetworkChallengeRoomHooks(harmony);
+            InstallNetworkAdrenalineHooks(harmony);
             InstallForgeHammerHooks(harmony);
             InstallGripMasterBanishHooks(harmony);
             InstallBelloReactionHooks(harmony);

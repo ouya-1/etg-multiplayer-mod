@@ -575,6 +575,7 @@ namespace EtgMultiplayer
 
         private void ClearNetworkChallengeRooms()
         {
+            ClearNetworkAdrenaline();
             foreach (ChallengeRoomGroup group in new List<ChallengeRoomGroup>(challengeRoomGroups.Values))
                 StopRoomChallengeGroup(group, false);
             ClearAllCircleBurstChallenge();

@@ -338,6 +338,7 @@ namespace EtgMultiplayer
             Row(0xD4, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyForm"), // #371 enemy form state
             Row(0xDE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgStatusCrystals"),
             Row(0xEC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeRoom"),
+            Row(0xED, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAdrenaline"),
             Row(0xEE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeCircle"),
             Row(0xEF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeFriendlyFire"),
             Row(0xDD, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgForgeHammer"),

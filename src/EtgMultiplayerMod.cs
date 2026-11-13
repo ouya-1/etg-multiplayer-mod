@@ -2027,6 +2027,7 @@ namespace EtgMultiplayer
             ProfileMark("vitals");
             TickNetworkRooms(dt);
             TickNetworkChallengeRooms(dt);
+            TickNetworkAdrenaline(dt);
             TickRoomChallengePlaceables();
             TickForgeHammers();
             TickGripMasterBanish();
@@ -7118,6 +7119,7 @@ namespace EtgMultiplayer
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
             else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
+            else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
             else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
             else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
             else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
@@ -7495,6 +7497,8 @@ namespace EtgMultiplayer
                 case ChallengeRoomWire.Message:
                     return data[5] == ChallengePlaceableWire.Kind ? ChallengePlaceableWire.Valid(data, ProtocolRevision)
                         : ChallengeRoomWire.IsValid(data);
+                case AdrenalineWire.Message:
+                    return AdrenalineWire.Valid(data, ProtocolRevision);
                 case ChallengeCircleWire.Message:
                     return ChallengeCircleWire.IsShapeValid(data, ProtocolRevision);
                 case ChallengeFriendlyFireWire.Message:
