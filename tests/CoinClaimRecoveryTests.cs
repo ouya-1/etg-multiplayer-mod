@@ -154,7 +154,12 @@ namespace EtgMultiplayer
         private void TickIncomePersist(float now) { }
         private void TickCoinBaselineTransfers(float now) { }
         private bool PersistClientRecovery() { return true; }
-        private void RequestIncomeBaseline(string reason) { baselineRequests++; }
+        private void RequestIncomeBaseline(string reason)
+        {
+            if (Time.unscaledTime < coinBaselineRequestAt) return;
+            coinBaselineRequestAt = Time.unscaledTime + CoinBaselineRequestSeconds;
+            baselineRequests++;
+        }
         private Peer FindPeerBySlot(int slot) { Peer peer; return remotePlayers.TryGetValue(slot, out peer) ? peer : null; }
         private void SendRunPacket(byte[] packet, PeerHandle peer) { sent.Add(packet); }
         private byte[] BuildCoinAnnounce(AnnouncedCoin coin, CurrencyPickup pickup) { throw new Exception("Unexpected announce"); }
@@ -275,7 +280,7 @@ namespace EtgMultiplayer
             Check(removal != null && BitConverter.ToUInt32(removal, 6) == 30
                 && BitConverter.ToUInt32(removal, 11) == terminalRevision
                 && authority.coinRemoveResends.ContainsKey(30), label + ": current authoritative removal published");
-            claimant.HandleCoinRemove(authority.BuildCoinRemove(30, accepted.ResultRevision, 1));
+            claimant.HandleCoinRemove(authority.BuildCoinRemove(30, accepted.ResultRevision, CoinTerminalState.Collected));
             Check(claimant.coinTerminalStaleRejects == 1 && !claimant.coinTerminals.IsTerminal(30)
                 && claimant.metaClaimResends.Count == 1, label + ": cached pre-terminal revision cannot retire replica");
             claimant.HandleCoinRemove(removal);
@@ -333,7 +338,7 @@ namespace EtgMultiplayer
             gone = authority.BuildCoinClaim(42, claimId, Vector2.zero);
             authority.HandleCoinClaim(gone, peer);
             authority.HandleCoinClaim(gone, peer);
-            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.RejectedGone
+            Check(authority.coinClaims.TryGet(claimId, out answer) && answer.Outcome == CoinClaimOutcome.GoneCollected
                 && authority.removals == 0 && authority.finishes == 1 && authority.applies == 0,
                 "gone with retained terminal is not reinterpreted as accepted meta");
 
@@ -379,8 +384,58 @@ namespace EtgMultiplayer
                 "accepted zero-commit receipt alone cannot synthesize a missing terminal");
         }
 
+        private static void ClaimTerminalBaselineRegression()
+        {
+            EtgMultiplayerPlugin held = New(true);
+            held.coinBaselineRequestAt = Time.unscaledTime + CoinBaselineRequestSeconds;
+            held.Coin(72);
+            held.ReleaseRejectedCoinClaim(new CoinClaimTransaction { State = CoinClaimTransaction.Gone, CoinId = 72 });
+            Check(!held.incomeBaselineInstalled && !held.liveCoinsInstalled && held.baselineRequests == 0,
+                "gone during request cooldown enters persistent baseline recovery");
+            Time.unscaledTime = held.coinBaselineRequestAt;
+            held.TickCurrency(0f);
+            Check(held.baselineRequests == 1, "gone baseline retries after cooldown");
+            foreach (byte terminal in new byte[] { CoinTerminalState.Collected, CoinTerminalState.Expired })
+            {
+                EtgMultiplayerPlugin host = New(false), client = New(true);
+                WorldCoin coin = host.Coin(70); client.Coin(70);
+                host.coinTerminals.MarkTerminal(70, terminal, 0UL);
+                host.HostAnnounceCoinRemoval(70);
+                byte[] packet = host.sent[host.sent.Count - 1];
+                Check(packet[10] == terminal, "remove encodes real terminal " + terminal);
+                client.HandleCoinRemove(packet);
+                byte state; uint revision;
+                client.coinTerminals.TryGet(70, out state, out revision);
+                Check(state == terminal && revision == host.coinTerminals.RevisionOf(70),
+                    "remove imports real terminal " + terminal);
+                // Floor cleanup keeps this ledger; a new floor baseline must retain
+                // the same authority state, not conflict with an invented Expired.
+                CoinTerminalLedger prepared;
+                List<CoinTerminalLedger.Record> records = new List<CoinTerminalLedger.Record> {
+                    new CoinTerminalLedger.Record { CoinId = 70, State = terminal, Revision = revision }
+                };
+                Check(client.coinTerminals.TryPrepareBaseline(records, new HashSet<uint>(), 0u, revision, out prepared),
+                    "next-floor terminal baseline accepts " + terminal);
+                client.HandleCoinRemove(packet);
+                Check(client.baselineRequests == 0 && client.applies == 0,
+                    "duplicate terminal neither requests recovery nor pays " + terminal);
+                if (terminal == CoinTerminalState.Collected)
+                    Check(client.coinTerminals.CanInstallTerminal(70, CoinTerminalState.Collected, revision),
+                        "collected removal before grant does not block wallet application");
+                CoinClaimTransaction txn = new CoinClaimTransaction { ClaimId = 1, CoinId = 71, Latched = true };
+                byte outcome = terminal == CoinTerminalState.Collected ? CoinClaimOutcome.GoneCollected : CoinClaimOutcome.GoneExpired;
+                Check(txn.ApplyResult(new CoinClaimResult { ClaimId = 1, CoinId = 71, Outcome = outcome, ResultRevision = 9 })
+                    && txn.TerminalState == terminal && txn.State == CoinClaimTransaction.Gone,
+                    "gone keeps authority terminal " + terminal);
+                client.ReleaseRejectedCoinClaim(txn);
+                client.coinTerminals.TryGet(71, out state, out revision);
+                Check(state == terminal && revision == 9, "gone installs authority state " + terminal);
+            }
+        }
+
         public static int Main()
         {
+            ClaimTerminalBaselineRegression();
             MetaClaimRemovalRecovery(false);
             MetaClaimRemovalRecovery(true);
             ClaimRemovalControls();
@@ -504,8 +559,9 @@ namespace EtgMultiplayer
             // instead of re-claiming a coin the host no longer has.
             p = New(true); coin = p.Coin(16); first = p.Start(coin);
             p.Answer(first, CoinClaimOutcome.RejectedGone, 16, 0);
-            Check(p.clientClaims.Count == 0 && !p.worldCoins.ContainsKey(16) && p.coinTerminals.IsTerminal(16)
-                && p.applies == 0, "gone answer retires the local replica without local income (#239 R2)");
+            Check(p.clientClaims.Count == 0 && !p.worldCoins.ContainsKey(16) && !p.coinTerminals.IsTerminal(16)
+                && !p.incomeBaselineInstalled && !p.liveCoinsInstalled && p.baselineRequests == 1 && p.applies == 0,
+                "gone without retained state retires display and requests baseline without invented income terminal");
 
             // #239 R2: the host must answer "gone" - not the retryable "rejected" - for an
             // id it minted and no longer has, and keep the retryable answer for an id it

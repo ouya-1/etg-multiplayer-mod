@@ -932,6 +932,8 @@ namespace EtgMultiplayer
         // does not know the value ignores the answer exactly as before (the
         // transaction stays open and retries).
         public const byte RejectedGone = 5;
+        public const byte GoneCollected = 6;
+        public const byte GoneExpired = 7;
 
         public static string Name(byte outcome)
         {
@@ -942,6 +944,8 @@ namespace EtgMultiplayer
                 case Expired: return "Expired";
                 case Duplicate: return "Duplicate";
                 case RejectedGone: return "RejectedGone";
+                case GoneCollected: return "GoneCollected";
+                case GoneExpired: return "GoneExpired";
                 default: return "None";
             }
         }
@@ -1111,6 +1115,7 @@ namespace EtgMultiplayer
         public uint CoinId;
         public byte State;
         public uint ResultRevision;
+        public byte TerminalState;
         public float FirstSentAt;
         public float NextRetryAt;
         public int Attempts;
@@ -1155,8 +1160,11 @@ namespace EtgMultiplayer
             if (result.ClaimId != ClaimId) return false;
             if (result.Outcome != CoinClaimOutcome.Accepted && result.Outcome != CoinClaimOutcome.Rejected
                 && result.Outcome != CoinClaimOutcome.Expired && result.Outcome != CoinClaimOutcome.Duplicate
-                && result.Outcome != CoinClaimOutcome.RejectedGone)
+                && result.Outcome != CoinClaimOutcome.RejectedGone
+                && result.Outcome != CoinClaimOutcome.GoneCollected && result.Outcome != CoinClaimOutcome.GoneExpired)
                 return false;
+            if ((result.Outcome == CoinClaimOutcome.GoneCollected || result.Outcome == CoinClaimOutcome.GoneExpired)
+                && result.ResultRevision == 0u) return false;
             if (result.Outcome == CoinClaimOutcome.Duplicate && result.CommitSeq == 0UL) return false;
             if (result.CoinId != CoinId)
             {
@@ -1184,13 +1192,13 @@ namespace EtgMultiplayer
                 State = Expired;
                 return true;
             }
-            if (result.Outcome == CoinClaimOutcome.RejectedGone)
+            if (result.Outcome == CoinClaimOutcome.RejectedGone
+                || result.Outcome == CoinClaimOutcome.GoneCollected || result.Outcome == CoinClaimOutcome.GoneExpired)
             {
-                // #239 R2: final answer.  Unlatch (the native pickup must never pay
-                // this coin locally) and let the caller retire the replica; retrying a
-                // coin the host does not have is what kept one client sending claims
-                // (clean9/clean7b: coin=27, distance=0.0, floor=0/0, claim id +15 per
-                // logged retry, for as long as the coin stayed in the world).
+                // A retained host terminal keeps its real state and revision. Gone
+                // without a retained record retires the display, not the income ledger.
+                TerminalState = result.Outcome == CoinClaimOutcome.GoneCollected ? CoinTerminalState.Collected
+                    : result.Outcome == CoinClaimOutcome.GoneExpired ? CoinTerminalState.Expired : (byte)0;
                 State = Gone;
                 Latched = false;
                 return true;
