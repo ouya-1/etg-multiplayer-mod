@@ -4,7 +4,7 @@
 
 ## 候选与范围
 
-本轮融合基线（latest accepted）为 `6306b1b8829bf08b99474140c3aee0df9b90c266`：#494/PR903、#887/PR900、#892/PR901及#486/PR897与全部 main 已接受内容保留，wire255/compat267/0.267.0不改。仅在显式隔离 worktree 用 `git merge --no-commit --no-ff` 融合 #898 正式 PR902 原 head `0ea8e8fa9d6611355713e73f014ae6293bbf09f6`，原 base `1f46c2fdcc7847fa732bbd2afc74e2df6849f2be`；保原祖先，局部文档融合，不触主检出三个WIP/untracked或正式head，不reset/rebase/旧整文件覆盖。当前进度：已勾 3/3（本轮 +1），仅补原第三限定核验条款，不新增全量binding门；完整binding/归档/最终清理独立核仍缺证。此前2/3保为历史口径判断，旧失败不改。当前6306组合新四plan已main非编辑实际完成：current403/0、actualGit6306negative403/4仅四target（其余399据summary），full464/63/18/0diag100warn、badge42/0+wiring5/0.267.0过；源码/原文有限分核完。normalmerge候选ec16800a，src/tests/tools对受检3133b477空diff仅main来源，应用后full/badge另过且字面原文限定核confirmed。当前generatedscope清理固定集合缺native-compile.log预检BLOCKED，未删除/未改集合或换路重试。
+本轮融合基线（latest accepted）为 `6306b1b8829bf08b99474140c3aee0df9b90c266`：#494/PR903、#887/PR900、#892/PR901及#486/PR897与全部 main 已接受内容保留，wire255/compat267/0.267.0不改。仅在显式隔离 worktree 用 `git merge --no-commit --no-ff` 融合 #898 正式 PR902 原 head `0ea8e8fa9d6611355713e73f014ae6293bbf09f6`，原 base `1f46c2fdcc7847fa732bbd2afc74e2df6849f2be`；保原祖先，局部文档融合，不触主检出三个WIP/untracked或正式head，不reset/rebase/旧整文件覆盖。当前进度：已勾 3/3（本轮 +1），仅补原第三限定核验条款，不新增全量binding门；完整binding/归档/最终清理独立核仍缺证。此前2/3保为历史口径判断，旧失败不改。当前6306组合新四plan已main非编辑实际完成：current403/0、actualGit6306negative403/4仅四target（其余399据summary），full464/63/18/0diag100warn、badge42/0+wiring5/0.267.0过；源码/原文有限分核完。normalmerge候选ec16800a，src/tests/tools对受检3133b477空diff仅main来源，应用后full/badge另过且字面原文限定核confirmed；已PR904合main887e1435并关898/原902，正文state精确回读，实机未验。当前generatedscope清理固定集合缺native-compile.log预检BLOCKED，未删除/未改集合或换路重试。
 
 以下 r1/r2、“当前/修前”、403/0、actualGit1f46旧403/4四target/full464及限定核验均为原 base1f46 的历史结果，不能冒称本轮6306组合执行或验收；旧 result.json 原样保留。原 r1 current/original403/8前置 FAILED、完整 cold wholeSession unverifiable、四TEMP拒清 cleanup BLOCKED 均不洗绿，不碰旧输出或扩大白名单；无本轮Unity/Wwise/听感/真实Steam/GC-FPS/部署/发行，未用WINDOW。
 
@@ -42,5 +42,7 @@ r1四target停在首次 PostEvent 后 Journal 条数，四control停在 source�
 r1清理先只读检查，白名单漏 `ProductHook.cs.identity.json` 而保护拒绝；**BLOCKED，四TEMP输出未删**，不扩白名单、不换路。r2按现役 extractor 实际来源纳入已知 member-span metadata，仅管理新-r2范围；核绝对范围、祖先/叶重解析点、SID owner、进程终点与可取得消费者，四-r2输出已退役。最小raw/results、当前候选、Git原版基线保留；未来重验重新生成原输入。不可取得的系统进程字段不是全机器无消费者证明。
 
 本方两轮badge生成源/EXE已入口清；字面归档后核独占目录、owner/祖先叶重解析点、终态结果与可取得消费者，四份重复compile/result日志已清，仅此无关scope。当前音频generated清理BLOCKED仍原样保，不借badge清理换路续删。
+
+合关后另核来源/owner/reparse/可取得消费者及证据依赖，仅退役staged重复音频DLL和旧灯光回退DLL，保current音频/前一续局费回退与Git最小记录；不包含generated拒清范围，不强删含trackedlocal的inactive W。
 
 不触碰 r1/#887拒清范围、local、正式插件、游戏资源、存档配置/.codegraph；不统计回收字节。无Unity/Wwise/Steam/听感/真实弱网/部署/发行，未用WINDOW。源码合入对应PR后按现行规则行政关功能票，实机未验不补勾、不关父表。
