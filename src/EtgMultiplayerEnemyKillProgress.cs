@@ -12,6 +12,14 @@ namespace EtgMultiplayer
         private const byte MsgEnemyKillProgress = 0xE7;
         private const byte MsgEnemyKillProgressAck = 0xE8;
         private const float EnemyKillProgressRetryInterval = 0.35f;
+        private static readonly HashSet<TrackedStats> sharedKillProgressStats = new HashSet<TrackedStats> {
+            TrackedStats.ENEMIES_KILLED, TrackedStats.TIMES_CLEARED_CASTLE, TrackedStats.TIMES_CLEARED_GUNGEON,
+            TrackedStats.TIMES_CLEARED_MINES, TrackedStats.TIMES_CLEARED_CATACOMBS, TrackedStats.TIMES_CLEARED_FORGE,
+            TrackedStats.TIMES_CLEARED_BULLET_HELL, TrackedStats.TIMES_CLEARED_SEWERS, TrackedStats.TIMES_CLEARED_CATHEDRAL,
+            TrackedStats.TIMES_CLEARED_WEST, TrackedStats.TIMES_CLEARED_FUTURE, TrackedStats.TIMES_CLEARED_NAKATOMI,
+            TrackedStats.TIMES_CLEARED_JUNGLE, TrackedStats.TIMES_CLEARED_BELLY, TrackedStats.TIMES_CLEARED_PHOBOS,
+            TrackedStats.KEYBULLETMEN_KILLED, TrackedStats.MASTERY_TOKENS_RECEIVED
+        };
 
         private sealed class EnemyKillProgressRecipient
         {
@@ -56,7 +64,7 @@ namespace EtgMultiplayer
         public static void EnemyKillStatRecorded(TrackedStats stat)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (stat != TrackedStats.ENEMIES_KILLED || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            if (!sharedKillProgressStats.Contains(stat) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             plugin.RefreshEnemyKillProgressRun();
             uint eventId = ++plugin.enemyKillProgressEvent;
             Dictionary<PeerHandle, EnemyKillProgressRecipient> recipients =
@@ -65,12 +73,13 @@ namespace EtgMultiplayer
             {
                 Peer peer = connection.Value;
                 if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !plugin.PeerSendable(connection.Key)) continue;
-                byte[] packet = new byte[16];
+                byte[] packet = new byte[20];
                 Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
                 packet[4] = MsgEnemyKillProgress;
                 packet[7] = ProtocolRevision;
                 Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
                 Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
+                Array.Copy(BitConverter.GetBytes((int)stat), 0, packet, 16, 4);
                 recipients.Add(connection.Key, new EnemyKillProgressRecipient {
                     binding = peer.originBinding,
                     packet = packet,
@@ -85,7 +94,8 @@ namespace EtgMultiplayer
         {
             if (data[7] != ProtocolRevision || data[5] != 0 || data[6] != 0) return false;
             if (data[4] == MsgEnemyKillProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
-            return data.Length == 16 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u;
+            return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
+                && sharedKillProgressStats.Contains((TrackedStats)BitConverter.ToInt32(data, 16));
         }
 
         private void HandleEnemyKillProgress(byte[] packet)
@@ -95,7 +105,10 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             if (!appliedEnemyKillProgress.Contains(eventId))
             {
-                GameStatsManager.Instance.RegisterStatChange(TrackedStats.ENEMIES_KILLED, 1f);
+                TrackedStats stat = (TrackedStats)BitConverter.ToInt32(packet, 16);
+                GameStatsManager.Instance.RegisterStatChange(stat, 1f);
+                if (stat == TrackedStats.MASTERY_TOKENS_RECEIVED)
+                    GameManager.Instance.PrimaryPlayer.MasteryTokensCollectedThisRun++;
                 appliedEnemyKillProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];
