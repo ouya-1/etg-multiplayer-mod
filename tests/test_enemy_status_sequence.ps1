@@ -1,7 +1,10 @@
+#requires -Version 7.0
+param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\enemy-status-sequence-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE' }
+$run = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $run) { throw 'OUTPUT_NOT_FRESH' }
 $null = New-Item -ItemType Directory -Path $run
 $source = Join-Path $project 'src\EtgMultiplayerEnemyStatus.cs'
 $body = [IO.File]::ReadAllText($source)
@@ -24,14 +27,24 @@ foreach ($name in @('MsgEnemyStatus', 'EnemyStatusRecordSize', 'EnemyStatusSendI
     if ($m.Count -ne 1) { throw "Constant extraction mismatch: $name" }
     $pieces.Add($m[0].Value)
 }
+# Compile the actual MsgEnemyStatus shape predicate, not a second model of its limit.
+$mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
+$shape = [regex]::Matches($mod, '(?ms)case MsgEnemyStatus:\s*(return .*?;)')
+if ($shape.Count -ne 1) { throw 'STATUS_SHAPE_NOT_UNIQUE' }
+$pieces.Add('private static bool AcceptsStatusShape(byte[] data) { ' + $shape[0].Groups[1].Value + ' }')
 $pieces.Add('}')
+$protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
+$constants = @()
+foreach ($name in @('EnvelopeSize', 'DatagramBudget', 'MaxInnerPayload', 'Magic')) {
+    $match = [regex]::Matches($protocol, '(?m)^        public const \w+ ' + $name + ' = [^;]+;')
+    if ($match.Count -ne 1) { throw "PROTOCOL_CONSTANT_NOT_UNIQUE: $name" }
+    $constants += $match[0].Value
+}
+$pieces.Add('public static class WireProtocol {' + ($constants -join "`n") + '}')
 $baseline = $pieces -join "`r`n"
 $extracted = Join-Path $run 'EnemyStatusMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot 'EnemyStatusSequenceTests.cs'
-Copy-Item $source,$fixture,$PSCommandPath -Destination $run
-@($source,$fixture,$PSCommandPath,$extracted) | ForEach-Object { Get-FileHash -LiteralPath $_ } |
-    ConvertTo-Json | Set-Content (Join-Path $run 'source-manifest.json') -Encoding utf8
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyStatusTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture
@@ -65,3 +78,4 @@ foreach ($mutation in $mutations) {
     Write-Output "MUTATION-CAUGHT $($mutation.Name)"
 }
 Write-Output "ENEMY-STATUS-SEQUENCE-EVIDENCE $run"
+exit 0

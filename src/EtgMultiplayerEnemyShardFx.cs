@@ -201,7 +201,7 @@ namespace EtgMultiplayer
 
         internal void NoteDeathShardOwner(int deathInstance, ushort wireId)
         {
-            if (!hosting || deathInstance == 0 || wireId == 0) return;
+            if (!hosting || deathInstance == 0) return;
             if (shardDeathWireIds.Count >= EnemyShardBurstDeathOwnerMax)
             {
                 shardDeathWireIds.Clear();
@@ -211,17 +211,17 @@ namespace EtgMultiplayer
             shardDeathWireTimes[deathInstance] = Time.unscaledTime;
         }
 
-        private ushort ShardWireIdFor(SpawnShardsOnDeath owner)
+        private int ShardWireIdFor(SpawnShardsOnDeath owner)
         {
-            if (owner == null) return 0;
+            if (owner == null) return -1;
             AIActor actor = null;
             try { actor = owner.aiActor; } catch (Exception) { actor = null; }
-            if (actor == null || actor.gameObject == null) return 0;
+            if (actor == null || actor.gameObject == null) return -1;
             int instance = actor.gameObject.GetInstanceID();
             ushort wireId;
             if (shardDeathWireIds.TryGetValue(instance, out wireId)) return wireId;
             int resolved = EnemyIdForActor(actor);
-            return resolved >= 0 && resolved <= UInt16.MaxValue ? (ushort)resolved : (ushort)0;
+            return resolved >= 0 && resolved <= UInt16.MaxValue ? resolved : -1;
         }
 
         public static void ShardSpawnPrefix(SpawnShardsOnDeath __instance)
@@ -248,8 +248,8 @@ namespace EtgMultiplayer
                 return;
             }
             plugin.shardCaptureActive = false;
-            ushort wireId = plugin.ShardWireIdFor(__instance);
-            if (wireId == 0) return;
+            int wireId = plugin.ShardWireIdFor(__instance);
+            if (wireId < 0) return;
             int clusterCount = __instance.shardClusters == null ? 0 : __instance.shardClusters.Length;
             List<DebrisObject> all = StaticReferenceManager.AllDebris;
             if (all == null) return;
@@ -272,7 +272,7 @@ namespace EtgMultiplayer
                 Vector3 force = plugin.ShardTriggerForce(debris);
                 Vector3 position = debris.transform.position;
                 EnemyShardBurstRecord record = new EnemyShardBurstRecord();
-                record.id = wireId;
+                record.id = (ushort)wireId;
                 record.cluster = clusterIndex;
                 record.objectIndex = objectIndex;
                 record.forceX = QuantizeShardForce(force.x);
@@ -289,7 +289,7 @@ namespace EtgMultiplayer
             if (fresh > captured)
             {
                 plugin.shardCapTruncated += fresh - captured;
-                plugin.ShardTrace("truncated id=" + wireId + " guid=" + plugin.ShardGuidFor(wireId)
+                plugin.ShardTrace("truncated id=" + wireId + " guid=" + plugin.ShardGuidFor((ushort)wireId)
                     + " fresh=" + fresh + " captured=" + captured + " cap=" + EnemyShardBurstPerDeathMax
                     + " tc=" + ShardClock());
             }
