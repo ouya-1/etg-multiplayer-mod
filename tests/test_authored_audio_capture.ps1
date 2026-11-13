@@ -1,14 +1,21 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback)
+param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback,
+    [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($Playback -and !$Transport) { throw 'Playback requires Transport' }
 $project = Split-Path -Parent $PSScriptRoot
+if (!$GameDirectory) { $GameDirectory = Split-Path -Parent $project }
+$GameDirectory = (Resolve-Path -LiteralPath $GameDirectory).Path
+if (!$ExtractorPath) { $ExtractorPath = Join-Path $project 'tools/extract_product_members.ps1' }
+$ExtractorPath = (Resolve-Path -LiteralPath $ExtractorPath).Path
 if (!$SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
 if ($Label -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid label' }
 if (!$OutputRoot) { $OutputRoot = Join-Path $project 'local' }
 $OutputRoot = (Resolve-Path -LiteralPath $OutputRoot).Path
-$out = Join-Path $OutputRoot ('authored-audio-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path $OutputRoot ('authored-audio-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+}
 if (Test-Path -LiteralPath $out) { throw 'Evidence exists' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $sources = @()
@@ -21,7 +28,7 @@ foreach ($name in @('EtgMultiplayerAuthoredAudioCapture.cs', 'EtgMultiplayerAuth
 foreach ($name in @('EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerSteamBridge.cs')) {
     Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
 }
-& (Join-Path $project 'tools/extract_product_members.ps1') -Source $inputs.FullName `
+& $ExtractorPath -Source $inputs.FullName `
     -Out (Join-Path $inputs.FullName 'ProductHook.cs') -Members @{ 'EtgMultiplayerMod.cs' = @('EnemyEnableHook') }
 $sources += Join-Path $inputs.FullName 'ProductHook.cs'
 # EnemyEnableHook gained an unrelated Old King observer on current main. Preserve the exact
@@ -85,8 +92,10 @@ if ($Playback) {
     # compiles when -Playback pulls in the gun/duck product partials.
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioResidualTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioResidualTests.cs'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioRelayEndTests.cs') -Destination $inputs.FullName
+    $sources += Join-Path $inputs.FullName 'AuthoredAudioRelayEndTests.cs'
 }
-$harmony = Join-Path (Split-Path -Parent $project) 'BepInEx/core/0Harmony.dll'
+$harmony = Join-Path $GameDirectory 'BepInEx/core/0Harmony.dll'
 Copy-Item -LiteralPath $harmony -Destination $out
 foreach ($dependency in @('Mono.Cecil.dll','MonoMod.Utils.dll','MonoMod.RuntimeDetour.dll')) {
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $harmony) $dependency) -Destination $out
@@ -121,7 +130,7 @@ $nativeCompileExit = $LASTEXITCODE
 $nativeOutput | Set-Content -LiteralPath (Join-Path $out 'native-compile.log') -Encoding utf8
 $nativeExit = $null
 $nativeInputs = @('Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll') | ForEach-Object {
-    Join-Path (Split-Path -Parent $project) "EtG_Data/Managed/$_"
+    Join-Path $GameDirectory "EtG_Data/Managed/$_"
 }
 if ($nativeCompileExit -eq 0) {
     $nativeOutput = @(& $nativeExe @nativeInputs 2>&1 | ForEach-Object { "$_" })

@@ -57,6 +57,10 @@
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
+## 当前音频终点子范围
+
+#899隔离base6306，复用既有tracked/lifecycle保满窗退休End，不增ACK/baseline/guard。current完整401/0、Git修前401/3恰gun/duck/双租约终点数量断言，398其它PASS；full464编译0。产品/夹具/raw分立限定核完，未正式PR。四本轮TEMP再生输出已退役，旧#898r1/#887拒清保；source合法wire边界非native捕获，无实机听感/Steam。#898/902冻结原head0ea8交peer整合，第三原限定核验条款独立逐句成立，不追加全量binding门，旧2/3加严口径与全部失败/缺证保。见[中继终点](weaknet-audio-relay-end-20261113.md)。首次capture生产/NPC片压力整体仍unverifiable，不新增产品修复；全项目审查未完成。
+
 ## 实际覆盖
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。本轮同伴/orbital限定16调用/4源读完本轴State/Ends、周期定义、视觉1.6秒/身份15秒及当前Wire/World局部入口，没有成熟RAW；Envelope完整出口、SDK、作用域真源与大厅floor0未核，不当整体通过。枪魂只读无成熟RAW，#710两旧归因不足已限定反驳，根因仍未定。

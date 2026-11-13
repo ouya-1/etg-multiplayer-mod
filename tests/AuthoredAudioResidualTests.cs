@@ -254,6 +254,7 @@ public static partial class AudioCaptureTests
     private static void RegisterResidualTests()
     {
         Console.WriteLine("CAPS " + ResidualCaps());
+        RegisterRelayEndTests();
 
         // ---- m1: Site 6 duck playback (lower/stop/end/switch/clear/duplicate) -----------------
         Test("m1-duck-lower-stop-posts-pair-once", delegate {
