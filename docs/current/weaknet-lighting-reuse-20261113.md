@@ -1,6 +1,6 @@
 # 客机灯光数组复用
 
-2026-11-13，refs #892。当前从accepted `85b885c7`（#887已PR900合关及cleanup）正常融合正式PR896 `1fabe7e0`（原sourcef71f4496/base2290e8bd），保原祖先、HeartStorage、#486及全部主线wire255/compat267/0.267.0；当前组合尚未执行编译/测试/实机，原result不改历史。PARTIAL2/3（本轮+0）：原前两项局部接受保留，第三完整独立输入绑定仍缺证；下列980（含原32）、old32后MISSING_REUSE42、Wire92/Integration15/full464仅原2290历史，不冒当前重跑。
+2026-11-13，refs #892。当前从accepted `85b885c7`（#887已PR900合关及cleanup）正常融合正式PR896 `1fabe7e0`（原sourcef71f4496/base2290e8bd），保原祖先、HeartStorage、#486及全部主线wire255/compat267/0.267.0；当前已完成七项停写候选五入口实际检查及有限源码/原文分核，正常祖先整合为 `76a58ffa`；当前Visual原32后报告980、actualGit85修前原32后MISSING_REUSE/run42、Wire92/Integration15/full464与badge42/5/267通过，应用后full/badge另验；原result不改历史。PARTIAL2/3（本轮+0）：原前两项局部接受保留，第三完整独立输入绑定仍缺证；下列980（含原32）、old32后MISSING_REUSE42、Wire92/Integration15/full464仅原2290历史，不冒当前重跑。
 
 原交付基线 `2290e8bd`，隔离候选 `.claude/worktrees/agent-ac38891bf92b23337`，交付分支 `fix/weaknet-light892`；实机与性能收益未验。
 
@@ -12,7 +12,7 @@
 
 原租约、host10Hz新序号刷新、双向 clone、房间/地牢/Pixelator/玩家切换、本地原生灯光所有者、外部写入 suppression、逐字段只恢复仍属于本端的值、terminal 原生恢复值保持。无新 guard、try/catch、缓存池或版本修改。旧 #77 的镜头/UI 缺口不由本优化替代；未测 GC/FPS、弱网吞吐或像素收益。
 
-## 本轮实际检查
+## 原2290实际检查（历史）
 
 三个文件具名暂存并停止写入后，main 非编辑者固定指定 PowerShell7/-NoProfile 执行；现役 wf-checker 强制新增哈希回执仍 BLOCKED，不冒该代理执行。静态核不代命令。
 
@@ -40,6 +40,12 @@
 ## 独立核验与限制
 
 产品当前owner周期源码4调用/4源限定确认，另3Read核实际diff确认普通active少两数组及首次多一scratch；适配新核8Read/6源确认原32控制未删、目标非恒真、完整源编译路径和指定旧负控。raw合同与另行92/15/full原文均限定核完。首次缺实际patch交接而0源码unverifiable及当时计数未读事实保留，不追溯改写。第三历史完整输入/执行/delivery绑定仍缺独立核，现场清理为main来源，旧wrapper/mutation/native未验；不把静态当命令通过。精确运行模型ID无法认证，编辑清理窄跟进超预算1次如实保留。
+
+## 当前85组合与应用后检查
+
+当前W七paths STOP，fixed五plans实际full464/63/18/0diag100warn、Visual原32后报告980、actualGit85修前compile0/run42在原32后指定MISSING_REUSE、Wire92/Integration15及badge42/5/267均outer0。980包含原32由已读fixture计数器限定核确认，raw单独不能认定累计；负端未完成全部980，不说未执行任何新目标。新原始来源见[暂存](evidence-light892-current-20261113/staged-r1/execution.md)，旧2290仅历史未重跑。当前normal明确OriginalRef85b885c7，newfreshTEMP；其它mode不负控，旧hashwrappers/mutationNOTRUN。
+
+candidate `f4b80de6`、application `32fccad1`与normalmerge `76a58ffa`保原PR896祖先；main实际src/tests/tools空diff后有限沿用新局部结果，应用后full/badge另0/0，42/5/267和full464/0diag100warn。[应用](evidence-light892-current-20261113/staged-r1/application.md)/[当前](evidence-light892-current-20261113/current-r1/result.json)保来源。源码/适配及两轮原文分立限定核，第三独立binding仍缺证，2/3(+0)，未实机。无GC/FPS/弱网收益、native/wholeSession验收或WINDOW。
 
 ## 清理
 
