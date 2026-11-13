@@ -21,10 +21,13 @@ namespace UnityEngine
     public sealed class Transform
     {
         public string name;
+        public object component;
+        public Dictionary<string, Transform> children = new Dictionary<string, Transform>();
         public Vector3 localPosition, localEulerAngles, localScale;
-        public Transform Find(string path) { return null; }
+        public Transform Find(string path) { Transform child; return children.TryGetValue(path, out child) ? child : null; }
         public T[] GetComponentsInChildren<T>(bool inactive) { return new T[0]; }
-        public T GetComponent<T>() where T : class { return null; }
+        public T GetComponent<T>() where T : class { return component as T; }
+        public object GetComponent(string type) { return component; }
     }
     public sealed class GameObject
     {
@@ -32,7 +35,9 @@ namespace UnityEngine
         public void SetActive(bool value) { activeSelf = activeInHierarchy = value; }
     }
     public sealed class Renderer { public bool enabled = true; }
+    public class MonoBehaviour { public bool enabled; }
 }
+public sealed class AIAnimator { public tk2dSpriteAnimator spriteAnimator; }
 public sealed class AIActor
 {
     public CoalGuyController controller;
@@ -40,7 +45,11 @@ public sealed class AIActor
     public T GetComponent<T>() where T : class { return controller as T; }
 }
 public sealed class CoalGuyController { public tk2dSpriteAnimator eyes; }
-public sealed class tk2dBaseSprite { public UnityEngine.Renderer renderer = new UnityEngine.Renderer(); }
+public sealed class tk2dBaseSprite
+{
+    public UnityEngine.Renderer renderer = new UnityEngine.Renderer();
+    public UnityEngine.GameObject gameObject = new UnityEngine.GameObject();
+}
 public sealed class tk2dSpriteAnimationClip
 {
     public string name;
@@ -55,18 +64,25 @@ public sealed class tk2dSpriteAnimator
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public tk2dSpriteAnimation Library;
     public tk2dSpriteAnimationClip CurrentClip;
-    public int CurrentFrame, playCalls, setFrameCalls, lastSetFrame;
-    public float lastStartTime;
+    public int CurrentFrame { get { return (int)clipTime % CurrentClip.frames.Length; } }
+    public int playCalls, setFrameCalls, lastSetFrame;
+    public float lastStartTime, clipTime;
+    private float clipFps;
     public bool enabled;
     public T GetComponent<T>() where T : class { return sprite as T; }
     public tk2dSpriteAnimationClip GetClipByName(string name) { return null; }
+    // 普通 Loop 的原生边界：Play 设播放头，SetFrame只贴图，Update再按播放头推进。
     public void Play(tk2dSpriteAnimationClip clip, float startTime, float fps)
     {
         CurrentClip = clip;
+        clipFps = fps > 0f ? fps : clip.fps;
+        clipTime = startTime * clipFps;
+        lastSetFrame = CurrentFrame;
         lastStartTime = startTime;
         playCalls++;
     }
     public void SetFrame(int frame, bool events) { lastSetFrame = frame; setFrameCalls++; }
+    public void UpdateAnimation(float dt) { clipTime += dt * clipFps; lastSetFrame = CurrentFrame; }
 }
 
 namespace EtgMultiplayer
@@ -280,7 +296,7 @@ namespace EtgMultiplayer
             AIActor actor = Actor("idle");
             p.enemyStates[71] = new EnemyState { actor = actor };
             p.ApplyPendingEnemyChildAnimation(71, actor);
-            Receive(p, Record(71, 2, 9, "idle"));
+            Receive(p, Record(71, 2, 10, "idle"));
             Receive(p, Record(72, 1, 7, "idle"));
             Check(p.enemyChildAnimationViews.Count == 1 && p.enemyChildAnimationApplied.Count == 1
                 && p.enemyChildAnimationAppliedSeq.Count == 1 && p.enemyChildAnimationNudgeAt.Count == 1
@@ -292,6 +308,76 @@ namespace EtgMultiplayer
             long applied = p.childAnimationApplied;
             p.ApplyPendingEnemyChildAnimation(72, Actor("idle"));
             Check(p.childAnimationApplied == applied, "cleared cache cannot replay");
+        }
+        private static AIActor PoseActor(string clipName)
+        {
+            AIActor actor = new AIActor();
+            tk2dSpriteAnimator animator = new tk2dSpriteAnimator();
+            animator.Library = new tk2dSpriteAnimation { clips = new[] { new tk2dSpriteAnimationClip { name = clipName } } };
+            actor.transform.children[EnemyChildPoseWire.VfxPath] = new UnityEngine.Transform { component = animator };
+            actor.transform.children[EnemyChildPoseWire.SparkPath] = new UnityEngine.Transform { component = new UnityEngine.MonoBehaviour() };
+            return actor;
+        }
+        private static void ReceivePose(EtgMultiplayerPlugin p, ushort id, uint seq, ushort frame, string clip)
+        {
+            EnemyChildPoseWire.Record record = new EnemyChildPoseWire.Record();
+            record.id = id; record.seq = seq; record.frame = frame;
+            record.childHash = EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath);
+            record.clipHash = EnemyChildPoseWire.HashText(clip);
+            record.flags = EnemyChildPoseWire.FlagVisible | EnemyChildPoseWire.FlagEnabled;
+            byte[] packet = EnemyChildPoseWire.Build(ProtocolRevision, new[] { record }, 0, 1);
+            Check(packet != null, "pose fixture wire build");
+            p.HandleEnemyChildPose(packet);
+        }
+        private static void CoalNudgeHead()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+            AIActor actor = Actor("loop"); p.enemyStates[81] = new EnemyState { actor = actor };
+            tk2dSpriteAnimator eyes = actor.controller.eyes;
+            Receive(p, Record(81, 1, 0, "loop"));
+            Receive(p, Record(81, 2, 2, "loop"));
+            Check(eyes.CurrentFrame == 0 && eyes.setFrameCalls == 0, "Coal original greater-than-two threshold retained");
+            Receive(p, Record(81, 3, 7, "loop"));
+            Check(eyes.CurrentFrame == 7 && eyes.lastSetFrame == 7, "Coal nudge synchronizes head and sprite");
+            eyes.UpdateAnimation(0.1f);
+            Check(eyes.CurrentFrame == 8 && eyes.lastSetFrame == 8, "Coal next Update advances from corrected head");
+            Receive(p, Record(81, 4, 0, "loop"));
+            Check(eyes.CurrentFrame == 8, "Coal nudge remains rate limited");
+        }
+        private static void PoseNudgeHead()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+            AIActor actor = PoseActor("loop"); p.enemyStates[82] = new EnemyState { actor = actor };
+            tk2dSpriteAnimator animator = (tk2dSpriteAnimator)actor.transform.children[EnemyChildPoseWire.VfxPath].component;
+            ReceivePose(p, 82, 1, 0, "loop");
+            ReceivePose(p, 82, 2, 6, "loop");
+            Check(animator.CurrentFrame == 0 && animator.setFrameCalls == 0, "Dynamite original greater-than-six threshold retained");
+            ReceivePose(p, 82, 3, 7, "loop");
+            Check(animator.CurrentFrame == 7 && animator.lastSetFrame == 7, "Dynamite nudge synchronizes head and sprite");
+            animator.UpdateAnimation(0.1f);
+            Check(animator.CurrentFrame == 8 && animator.lastSetFrame == 8, "Dynamite next Update advances from corrected head");
+            ReceivePose(p, 82, 4, 0, "loop");
+            Check(animator.CurrentFrame == 8, "Dynamite nudge remains rate limited");
+        }
+        private static void AppliedDiagnostics()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+            p.enemyStates[83] = new EnemyState { actor = Actor("loop") };
+            Receive(p, Record(83, 1, 7, "loop"));
+            AppliedChildAnimation coal = p.enemyChildAnimationApplied[Key(83)];
+            Check(coal.frame == 7 && coal.clipResolved, "Coal diagnostic preserves received frame and successful lookup");
+            Receive(p, Record(83, 2, 7, "missing"));
+            Check(!p.enemyChildAnimationApplied[Key(83)].clipResolved, "Coal missing clip is not reported resolved");
+            p.enemyStates[84] = new EnemyState { actor = PoseActor("loop") };
+            ReceivePose(p, 84, 1, 7, "missing");
+            long key = ((long)84 << 32) | EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath);
+            Check(!p.enemyChildPoseApplied[key].clipResolved, "Dynamite missing clip is not reported resolved");
+            ReceivePose(p, 84, 2, 7, "loop");
+            Check(p.enemyChildPoseApplied[key].frame == 7 && p.enemyChildPoseApplied[key].clipResolved,
+                "Dynamite diagnostic records received frame and actual lookup");
         }
         private static void Run(string name, Action body)
         {
@@ -306,8 +392,11 @@ namespace EtgMultiplayer
             Run("existing-applied-seq-guards", AppliedSequenceGuards);
             Run("ttl-boundaries-and-pruning", ExpiryAndPruning);
             Run("role-guards-and-reset", RoleAndReset);
+            Run("coal-nudge-playback-head", CoalNudgeHead);
+            Run("dynamite-nudge-playback-head", PoseNudgeHead);
+            Run("actual-lookup-diagnostics", AppliedDiagnostics);
             Console.WriteLine("ENEMY_CHILD_PENDING " + (failed == 0 ? "PASS" : "FAIL")
-                + " cases=6 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
+                + " cases=9 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
             return failed == 0 ? 0 : 1;
         }
     }
