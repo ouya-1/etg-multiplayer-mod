@@ -61,7 +61,13 @@
 
 #898/PR902 本轮仅在隔离W向latest accepted `6306b1b8829bf08b99474140c3aee0df9b90c266` 正常no-commit/no-ff融合原head `0ea8e8fa9d6611355713e73f014ae6293bbf09f6`（base1f46c2fd），保#494/903、#486/897、#887/900、#892/901和全部main，wire255/compat267/0.267.0不改；当前进度：已勾 3/3（本轮 +1），只补原第三限定核验条款；独立逐句核确认不含全量binding过门，原2/3加严判断保为历史，完整binding/归档/清理独立核仍缺证。当前6306组合已main非编辑实际新current403/0、actualGit6306negative403/4恰四target（其余399据summary），full464/63/18/0diag100warn和badge42/0+wiring5/0.267.0过；源/raw分立有限核完，normalmerge候选ec16800a保原祖先，src/tests/tools对受检3133b477空diff只main来源，应用后full/badge另过且原文字段独立限定核完；已PR904合main887e1435并关898/原902、正文state回读。当前生成副本清理行27固定集合缺native-compile.log预检BLOCKED、无删除、不扩集合重试，旧拒清范围不动。
 
-原base1f46历史候选：host Site6仅Event播lower/stop，一行消费修复，End前置及wire不改。原r2真实capture/移动/入箱current403/0，actualGit1f46旧403/4恰四target误播断言、其它399 PASS/full464编译0，产品/夹具/原文限定核验仅历史，不冒本轮current执行；原result原样保。r1 current/original403/8前置FAILED、cold wholeSession unverifiable、四TEMP拒清cleanup BLOCKED保，r2已清仅旧记录，本轮不碰旧输出、不扩白名单。#899满窗RelayEnd另票由peer隔离实施，正式候选待交，不混本轮；recovery identity/音频Switch/NPC残片条件RAW未封口，宝箱永久Recovering RAW已被正常Vitals收敛分支反驳，不新增产品修改。无Unity/Wwise/听感/真实Steam/GC-FPS/部署/发行，未用WINDOW。见[位置误播](weaknet-audio-position-20261113.md)。完整审查仍未完成。
+原base1f46历史候选：host Site6仅Event播lower/stop，一行消费修复，End前置及wire不改。原r2真实capture/移动/入箱current403/0，actualGit1f46旧403/4恰四target误播断言、其它399 PASS/full464编译0，产品/夹具/原文限定核验仅历史，不冒本轮current执行；原result原样保。r1 current/original403/8前置FAILED、cold wholeSession unverifiable、四TEMP拒清cleanup BLOCKED保，r2已清仅旧记录，本轮不碰旧输出、不扩白名单。#899满窗RelayEnd当前独立整合见下；recovery identity/音频Switch/NPC残片条件RAW未封口，宝箱永久Recovering RAW已被正常Vitals收敛分支反驳，不新增产品修改。无Unity/Wwise/听感/真实Steam/GC-FPS/部署/发行，未用WINDOW。见[位置误播](weaknet-audio-position-20261113.md)。完整审查仍未完成。
+
+## 当前音频终点子范围
+
+#899/原PR905从clean accepted `51b009161ed80d813b11dadac46592f01fb23c04` 正常no-commit/no-ff融合原head `ddb0d42e0ca2d2d33904da33afd442e4dd3e0228`（base6306b1b8），保#898/904位置修复、#492/908及全部主线，wire255/compat268/0.268.0不变。产品只原Transport两处：既有tracked/lifecycle保满窗退休End，不增ACK/baseline/guard。Residual保当前#898八例/byte slot/helpers并追加原#899六例；child保现役三个路径参数，只增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线；本轮未编译或测试，完整组合预期409（395+8+6）非执行结果，后续修前负控用当前51而非6306。
+
+原6306历史current401/0、Git修前401/3恰gun/duck/双租约终点数量断言、398其它PASS及full464编译0、分立限定核验均保，不冒当前组合证据；旧result原样。原四899-r1 TEMP再生输出已退役记录与#898r1/#887拒清scope保，本轮无清理。source合法wire边界非native捕获，Wwise为fake；真实Wwise/Steam/听感及完整独立binding未验、夹具初轮unverifiable保。#906首次capture冷初始化/#907另票，不混修；NPC片压力整体仍unverifiable。见[中继终点](weaknet-audio-relay-end-20261113.md)。全项目审查未完成，未用WINDOW。
 
 ## 实际覆盖
 
