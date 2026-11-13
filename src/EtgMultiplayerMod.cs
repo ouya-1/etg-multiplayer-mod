@@ -100,7 +100,8 @@ namespace EtgMultiplayer
         // 0.265.0 = **未部署**：#487 新增0xE2意图/0xE3状态/0xE4终点与主机最终非致死门；现有包形与wire byte255保留。
         // 0.266.0 = **未部署**：#464 神龛0x97由22→31B携共享六位配方与完成版本；保留S4/S5及wire byte255。
         // 0.267.0 = **未部署**：#887 0x98单槽14→18B回带原事务；full20及wire byte255保留。
-        public const string PluginVersion = "0.267.0";
+        // 0.268.0 = **未部署**：#492 普通猎杀资格与ACK使用run-scoped 0xE5/0xE6；内包wire byte仍255。
+        public const string PluginVersion = "0.268.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1572,6 +1573,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Boss assembly hooks failed: " + e); }
                 try { InstallPickupHooks(h); }
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
+                h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }
@@ -2023,6 +2026,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickEnvironment(dt); WorldTickSectionEnd(WorldTickSlotEnvironment, worldTickMark);
             // P5-7/P5-8：神龛的每帧推进（主机裁决队列/超时重发；客户端重试与镜像收敛）。
             worldTickMark = WorldTickSectionBegin(); TickShrines(dt); WorldTickSectionEnd(WorldTickSlotShrines, worldTickMark);
+            TickHuntProgress();
             // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
             worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
             worldTickMark = WorldTickSectionBegin(); TickMinigameAuthority(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
@@ -6874,7 +6878,11 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (type == MsgEnemySnap)
+            if (type == MsgHuntProgress)
+            {
+                HandleHuntProgress(data);
+            }
+            else if (type == MsgEnemySnap)
             {
                 if (IsClient) HandleEnemySnap(data);
             }
@@ -7143,6 +7151,9 @@ namespace EtgMultiplayer
                             && multiplier >= 0f && multiplier <= 1f
                             && (data[4] != MsgSuperhotReport || BitConverter.ToInt32(data, 16) >= 0);
                     }
+                case MsgHuntProgress:
+                case MsgHuntProgressAck:
+                    return HuntProgressPacketValid(data);
                 case MsgEnemySnap:
                     return data[7] == ProtocolRevision
                         && data[6] <= EnemySnapshotChunkSize
@@ -8062,6 +8073,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            RefreshHuntProgressRun();
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
