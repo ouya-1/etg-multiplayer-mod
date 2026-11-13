@@ -48,8 +48,7 @@ namespace EtgMultiplayer
         // R10/R11（§11.86）：死亡粒子那两条通道各自的"真的做了 / 为什么没做"。
         private long deathEffectSpawned, deathEffectMissing;
         private long deathEmberBursts, deathEmberBurstsSkipped;
-        // R10.3 (plan 13.5, explosion row): the two separate facts of this end's explosion presentation -
-        // the flag really arrived on the wire, and the presentation really ran (or why it could not).
+        // 仅保留旧 FourPlayerLifecycleScenario 反射字段；不作为现役原生 Trigger stream 的验收证据。
         private long deathExplosionFlagsSeen, deathExplosionVfxSpawned, deathExplosionVfxMissing;
         private string deathLastVariantVfx = "none";
         // R10.3 (plan 13.5 dissolve row): the shader timeline the receiving end really ran, its endpoint,
@@ -135,18 +134,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // R10.3 (plan 13.5, explosion row): present the explosion the authority's own death chain ran,
-        // using this end's own copy of the same prefab (`ExplodeOnDeath.explosionData`) - the wire never
-        // carries an ExplosionData or an effect object, only the fact.
-        //
-        // Scope, stated so "presented the explosion" is never read as "ran the native path": the native
-        // `Exploder.HandleExplosion` does, *before* its `explosionDelay`, the VFX spawn, the debris
-        // launchers, the scorch-layer fix and (outside this method) the goop ignition and the
-        // fire/freeze/poison goop circles; *after* the delay it damages, pushes and deletes projectiles.
-        // Replayed here: the VFX, the debris and the scorch layer - pure presentation.  Deliberately not
-        // replayed: damage, force, projectile deletion (gameplay, the authority's alone), and the goop
-        // ignition/circles (world state, also the authority's).  Screen shake and the blast SFX are
-        // skipped too: this end is not the one that decided the explosion happened.
         // 死亡的两条粒子通道（R10/R11，用户报告）。都用**本端自己的**预制体/参数，走原生同一串调用；
         // 位置与方向由本端自己的 `UnityEngine.Random` 决定，所以不是逐像素一致（原生本身就是随机的）。
         private void PresentDeathParticles(AIActor actor, EnemyDeathDescriptor? descriptor)
@@ -181,50 +168,6 @@ namespace EtgMultiplayer
                 deathEmberBursts++;
             }
             catch (Exception) { deathEmberBurstsSkipped++; }
-        }
-
-        private void PresentDeathExplosion(AIActor actor)
-        {
-            if (actor == null) { deathExplosionVfxMissing++; return; }
-            try
-            {
-                ExplodeOnDeath exploder = actor.GetComponentInChildren<ExplodeOnDeath>(true);
-                if (exploder == null || exploder.explosionData == null)
-                {
-                    // No component on this end's copy of the prefab: a plain miss, counted, never
-                    // silently treated as presented.
-                    deathExplosionVfxMissing++;
-                    return;
-                }
-                ExplosionData data = exploder.explosionData;
-                if (data.effect == null) { deathExplosionVfxMissing++; return; }
-                // The same anchor the native chain exploded at: the body's hitbox centre (the native
-                // `ExplodeOnDeath.OnTrigger` passes `specRigidbody.GetUnitCenter(ColliderType.HitBox)`).
-                Vector3 position = actor.specRigidbody != null
-                    ? (Vector3)actor.specRigidbody.GetUnitCenter(ColliderType.HitBox)
-                    : actor.transform.position;
-                GameObject spawned = SpawnManager.SpawnVFX(data.effect, position, Quaternion.identity);
-                if (spawned == null) { deathExplosionVfxMissing++; return; }
-                tk2dBaseSprite sprite = spawned.GetComponent<tk2dBaseSprite>();
-                if (sprite != null)
-                {
-                    sprite.HeightOffGround += UnityEngine.Random.Range(-0.1f, 0.2f);
-                    sprite.UpdateZDepth();
-                }
-                ExplosionDebrisLauncher[] debris =
-                    spawned.GetComponentsInChildren<ExplosionDebrisLauncher>();
-                for (int i = 0; i < debris.Length; i++)
-                    if (debris[i] != null) debris[i].Launch();
-                Transform scorch = spawned.transform.Find("scorch");
-                if (scorch != null)
-                    scorch.gameObject.SetLayerRecursively(LayerMask.NameToLayer("BG_Critical"));
-                deathExplosionVfxSpawned++;
-            }
-            catch (Exception error)
-            {
-                deathExplosionVfxMissing++;
-                LogBoth("death explosion presentation failed: " + error.Message);
-            }
         }
 
         // Runs the native death clip on the (frozen but still renderable)
