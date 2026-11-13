@@ -684,6 +684,11 @@ namespace EtgMultiplayer
         // Marine E1, Ghost E2/E3/E4 and gameplay wire byte255 retain their existing contracts.
         // #480: compatibility 279 adds each participant's native save slot to recovery payloads;
         // current channels and gameplay wire byte255 stay unchanged.
+        // 八项原终点/本人模式与平台成就内容融合，wire byte255不变。
+        // #476: compatibility 280 adds DrillRoomWire 0xF8/80B for shared runtime rooms,
+        // participants and current-state recovery; Drill profile13 leaves Revive profile12 intact,
+        // and gameplay wire byte255 stays unchanged.
+        public const int CompatibilityRevision = 280;
         public const int CompatibilityRevision = 280;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;

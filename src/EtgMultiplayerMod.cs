@@ -110,6 +110,8 @@ namespace EtgMultiplayer
         // 0.275.0 = **未部署**：八项原终点/本人模式与平台成就内容融合；wire byte仍255。
         // 0.277.0 = **未部署**：#457/#458/#488/#493 挑战房融合，EC/ED/EE/EF；wire byte仍255。
         // 0.279.0 = **未部署**：#480 本人原生存档槽恢复载荷；保留当前全部通道与wire byte255。
+        // 0.280.0 = **未部署**：#476 钻头共享房/成员恢复使用0xF8/80B，主动profile13避友情饼12；wire byte仍255。
+        public const string PluginVersion = "0.280.0";
         public const string PluginVersion = "0.280.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
@@ -370,6 +372,9 @@ namespace EtgMultiplayer
             public uint superhotSequence;
             public int superhotFloor;
             public GenAuthoritySendState genAuthoritySend;
+            public int drillRoomReplayCursor;
+            public uint drillRoomReplayCut;
+            public bool drillRoomReplayStarted;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
             // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
             // 业务代码只拿它做键与比较（计划 15.2 第 7 条：地址不是永久身份）。
@@ -7078,6 +7083,7 @@ namespace EtgMultiplayer
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
+            else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }
             else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); }
             else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
             else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
@@ -7418,6 +7424,8 @@ namespace EtgMultiplayer
                 case MsgRoomState:
                     return data.Length >= 12 && data[6] <= 128 && data[7] == ProtocolRevision
                         && data.Length == 12 + data[6] * RoomRecordSize;
+                case DrillRoomWire.Message:
+                    return DrillRoomWire.Valid(data, ProtocolRevision);
                 case MsgCoinSpawn:
                     return IsCompleteCoinPacket(data, CoinSpawnPacketSize);
                 case MsgCoinClaim:
