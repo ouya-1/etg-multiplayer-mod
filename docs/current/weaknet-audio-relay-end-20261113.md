@@ -6,7 +6,7 @@
 
 从clean accepted `51b009161ed80d813b11dadac46592f01fb23c04`（#492/908及cleanup）在独立worktree正常no-commit/no-ff融合原PR905/head `ddb0d42e0ca2d2d33904da33afd442e4dd3e0228`，原base `6306b1b8829bf08b99474140c3aee0df9b90c266`。保原祖先及#898/904位置帧、#492/268、#494/#887/#892/S4/S5与全部主线；wire255/compat268/plugin0.268.0不变。
 
-只八个原路径融合：产品仍原Transport两hunks；Residual保当前#898八例、byte slot及helpers，仅追加RegisterRelayEndTests；新六例原样；child保已接受GameDirectory/ExtractorPath/OutputDirectory处理，仅新增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线条款。main非编辑实际current409/0、actualGit51修前409/3三指定End数量断言（另406据summary）、full465/63/18/0diag100warn、badge42/0+wiring5/0.268.0通过；原6306结果只历史。产品/fixture主体/raw限定分核完，Destroy恰一次仍缺证；当前只表述StopAll/Unregister各一次、目标已destroyed，重复ACK/Pump无第二End/Post，不改产品或加验收门。W受检e9e8e854应用C9868645e，src/tests/tools空diff只mainGit来源，应用后full/badge另通过，原文3Read/3证据限定核完。
+只八个原路径融合：产品仍原Transport两hunks；Residual保当前#898八例、byte slot及helpers，仅追加RegisterRelayEndTests；新六例原样；child保已接受GameDirectory/ExtractorPath/OutputDirectory处理，仅新增编译清单两行。当前进度：已勾 3/3（本轮 +0），仅原有限离线条款。main非编辑实际current409/0、actualGit51修前409/3三指定End数量断言（另406据summary）、full465/63/18/0diag100warn、badge42/0+wiring5/0.268.0通过；原6306结果只历史。产品/fixture主体/raw限定分核完，Destroy恰一次仍缺证；当前只表述StopAll/Unregister各一次、目标已destroyed，重复ACK/Pump无第二End/Post，不改产品或加验收门。W受检e9e8e854应用C9868645e，src/tests/tools空diff只mainGit来源，应用后full/badge另通过，原文3Read/3证据限定核完；已PR910合main1dcdd616并关899/原905，正文state精确回读。
 
 ## 限定修复
 
