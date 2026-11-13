@@ -927,6 +927,8 @@ namespace EtgMultiplayer
             public string guid;
             // P6-1：动画器缓存（原来每帧每副本两次 GetComponent）。见 `ApplyEnemyBodyFrame`。
             public tk2dSpriteAnimator animator;
+            // #937：每具复制体独立限流，不让同一 Tick 的其他敌人抢走纠偏机会。
+            public float replicaFrameNudgeAt = -1000f;
             // P6-1：上一帧施加过的碰撞态与"是否已初置"。`Reinitialize()` 只在**状态真的变化**时调用。
             public bool collideWithOthers;
             public bool collisionPrimed;
@@ -4701,7 +4703,6 @@ namespace EtgMultiplayer
         // 按 2~3 帧判漂移会把采样噪声当成失步，反而制造频闪（玩家幽灵那条路径已记录过该教训）。
         private const int ReplicaFrameDriftMax = 6;
         private const float ReplicaFrameNudgeSeconds = 0.5f;
-        private float replicaFrameNudgeAt = -1000f;
         private long replicaFrameNudges, replicaAnimatorEnabled;
         // v4 F.239：因"副本移动过"而对齐刚体的次数 / 清掉 `ForceAlwaysUpdate` 的副本数（有界计数，打在 [diag]）。
         private long replicaBodyResyncs, replicaForceUpdateCleared;
@@ -4764,7 +4765,7 @@ namespace EtgMultiplayer
                 // "换 clip 才 Play、同 clip 内挪播放头并限流"）保持一致：
                 //   * **换 clip** 才 `Play`，并把播放头跳到主机采到的相位；
                 //   * 同一条 clip 内让**本地 animator 自己按本帧率走**，不再逐快照贴图；
-                //   * 只有相位漂移超过阈值时才 `SetFrame` 纠偏，且限流，避免网络抖动
+                //   * 只有相位漂移超过阈值时才挪播放头并贴图，且逐实体限流，避免网络抖动
                 //     把动画打成频闪（那条路径的注释里记着实测过的频闪原因）。
                 // animator 不可用（被禁用且打不开 / 不在同一 GameObject / 无动画库）时，
                 // 退回原来的逐帧贴图，行为与改动前完全一致。
@@ -4797,11 +4798,11 @@ namespace EtgMultiplayer
                     }
                     int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
                     if (liveDrift > ReplicaFrameDriftMax
-                        && Time.unscaledTime - replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
+                        && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
                     {
-                        replicaFrameNudgeAt = Time.unscaledTime;
+                        st.replicaFrameNudgeAt = Time.unscaledTime;
                         replicaFrameNudges++;
-                        liveAnim.SetFrame(frameIndex, false);
+                        EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
                     }
                     return;
                 }
@@ -5316,6 +5317,7 @@ namespace EtgMultiplayer
             ClearEnemyVfx();
             ClearReinforcementVfx();
             ClearEnemyChildAnimator();
+            ClearEnemySubPartsState();
             ClearEnemyDeathDrop();
             ClearEnemyForm();
             ClearStatusCrystals();
