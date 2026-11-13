@@ -69,6 +69,12 @@
 
 原6306历史current401/0、Git修前401/3恰gun/duck/双租约终点数量断言、398其它PASS及full464编译0、分立限定核验均保，不冒当前组合证据；旧result原样。原四899-r1已退役历史与所有旧拒清保；当前51生成副本/十一源Git输入和已归档重复日志已按新来源退役，未触任何旧拒清。source合法wire边界非native捕获，Wwise为fake；真实Wwise/Steam/听感及完整独立binding未验、夹具初轮unverifiable保。#906首次capture冷初始化/#907另票，不混修；NPC片压力整体仍unverifiable。见[中继终点](weaknet-audio-relay-end-20261113.md)。全项目审查未完成，未用WINDOW。
 
+## 当前主动道具慢重试子范围
+
+[#911](weaknet-active-slow-retry-20261113.md)源码候选f9daa231/base1dcdd616，保#899/910及全部主线，wire255/compat268不改。pending当前重试间隔默认150ms、预算耗尽切1s、Send沿用；明确主机Deferred恢复150ms，原终态/水位/确认/权限/退款不改。当前进度：已勾 3/3（本轮 +3），仅本票有限离线。main非编辑固定current290/0，actualGit1dc同fixture290/18，只两budget连续slow第2–4间隔的200ms/990ms/1s标签失败；原211及初快/十次Deferred快/终态/失联/角色控制两侧PASS。full465/63/18、compiler0/0diag100warn，outer0/1/0无timeout；产品/新fixture/raw分别限定独立核完，不冒独立checker执行。原negative runner FAILED/cases空照保，原始日志明确290/18，非runner整体PASS；旧submit_profiles哈希入口及mutation未运行，installedchecker冲突BLOCKED保。三path完整diff范围由main审，旧211逐名执行由raw核；全量独立输入绑定/实机/SDK拥塞/GC-FPS收益未验。
+
+本轮四TEMP副本按所有权、路径/reparse、结束进程、消费者和归档依赖核后退役；原拒清/local/正式资源存档不碰，需新检查时重新生成Git输入。另倒序重试RAW的真实443资源及显式Sockets拒收前提已新增静态补证，不并发混修；真实拥塞发生/频率未验，不声称默认Legacy出现WouldBlock。全项目审查未完成，未使用WINDOW。
+
 ## 实际覆盖
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。本轮同伴/orbital限定16调用/4源读完本轴State/Ends、周期定义、视觉1.6秒/身份15秒及当前Wire/World局部入口，没有成熟RAW；Envelope完整出口、SDK、作用域真源与大厅floor0未核，不当整体通过。枪魂只读无成熟RAW，#710两旧归因不足已限定反驳，根因仍未定。
