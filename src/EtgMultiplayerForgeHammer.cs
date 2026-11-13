@@ -51,6 +51,8 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(ForgeHammerController), "Start"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ForgeHammerStartPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(ForgeHammerController), "OnDestroy"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ForgeHammerDestroyPostfix")));
             harmony.Patch(AccessTools.Method(typeof(ForgeHammerController), "Update"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ForgeHammerUpdatePrefix")));
             harmony.Patch(AccessTools.Method(typeof(ForgeHammerController), "BeginState"),
@@ -68,9 +70,28 @@ namespace EtgMultiplayer
             if (Instance != null) Instance.RegisterForgeHammer(__instance, (RoomHandler)NativeForgeHammerRoom.GetValue(__instance));
         }
 
-        private void RegisterForgeHammer(ForgeHammerController hammer, RoomHandler room)
+        public static void ForgeHammerDestroyPostfix(ForgeHammerController __instance)
         {
-            if (forgeHammers.ContainsKey(hammer) || GameManager.Instance.Dungeon.tileIndices.tilesetId
+            ForgeHammerBinding binding;
+            if (Instance != null && Instance.forgeHammers.TryGetValue(__instance, out binding))
+            {
+                if (PhysicsEngine.Instance != null)
+                    PhysicsEngine.Instance.OnPostRigidbodyMovement -= (Action)Delegate.CreateDelegate(typeof(Action),
+                        __instance, AccessTools.Method(typeof(ForgeHammerController), "OnPostRigidbodyMovement"));
+                binding.Room.OnEnemiesCleared -= __instance.Deactivate;
+                RoomHandler.OnEnteredEventHandler entered = (RoomHandler.OnEnteredEventHandler)
+                    AccessTools.Field(typeof(RoomHandler), "Entered").GetValue(binding.Room);
+                if (entered != null)
+                    foreach (RoomHandler.OnEnteredEventHandler callback in entered.GetInvocationList())
+                        if (callback.Target == __instance) binding.Room.Entered -= callback;
+                Instance.forgeHammerIds.Remove(binding.Id);
+                Instance.forgeHammers.Remove(__instance);
+            }
+        }
+
+        private void RegisterForgeHammer(ForgeHammerController hammer, RoomHandler room, bool challenge = false)
+        {
+            if (forgeHammers.ContainsKey(hammer) || !challenge && GameManager.Instance.Dungeon.tileIndices.tilesetId
                 != GlobalDungeonData.ValidTilesets.FORGEGEON) return;
             tk2dSpriteAnimator[] animators = { hammer.spriteAnimator, hammer.TargetAnimator,
                 hammer.ShadowAnimator, hammer.HitEffectAnimator };
@@ -289,7 +310,7 @@ namespace EtgMultiplayer
             if (!forgeHammerIds.TryGetValue(frame.HammerId, out binding))
             {
                 foreach (ForgeHammerBinding candidate in forgeHammers.Values)
-                    if (candidate.Hammer != null && candidate.Room.area.basePosition.x == frame.RoomX
+                    if (candidate.Id == 0 && candidate.Hammer != null && candidate.Room.area.basePosition.x == frame.RoomX
                         && candidate.Room.area.basePosition.y == frame.RoomY
                         && candidate.PlacedPosition.x == frame.PlacedX && candidate.PlacedPosition.y == frame.PlacedY)
                     { binding = candidate; break; }

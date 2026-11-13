@@ -111,6 +111,7 @@ namespace EtgMultiplayer
         // incarnation; the host is told through the binding it hands back.
         private void RotateLocalIncarnation(string reason)
         {
+            localAdrenalineAttempts.Clear();
             connectionNonce++;
             localIncarnationId = Guid.Empty;
             EnsureLocalIncarnation();
@@ -142,6 +143,7 @@ namespace EtgMultiplayer
         private void ReleasePeerOrigin(Peer peer)
         {
             if (peer == null || peer.originBinding == 0u) return;
+            foreach (AdrenalineRoomState state in adrenalineRooms.Values) state.RemoteAttempts.Remove(peer.originBinding);
             originBindings.Release(peer.originBinding);
             peer.originBinding = 0u;
             peer.spiceStage = 0;

@@ -108,7 +108,8 @@ namespace EtgMultiplayer
         // 0.273.0 = **未部署**：#505 既有E9合格枪龙事件按本人角色消费三原位；内包wire byte仍255。
         // 0.274.0 = **未部署**：#508/#515/#543/#547 E7尾stat与生成Master本人run；wire byte仍255。
         // 0.275.0 = **未部署**：八项原终点/本人模式与平台成就内容融合；wire byte仍255。
-        public const string PluginVersion = "0.275.0";
+        // 0.277.0 = **未部署**：#457/#458/#488/#493 挑战房融合，EC/ED/EE/EF；wire byte仍255。
+        public const string PluginVersion = "0.277.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2033,10 +2034,14 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
             TickNetworkRooms(dt);
+            TickNetworkChallengeRooms(dt);
+            TickNetworkAdrenaline(dt);
+            TickRoomChallengePlaceables();
             TickForgeHammers();
             TickGripMasterBanish();
             TickBelloReactions();
             TickBelloPresentation();
+            TickCircleBurstChallenge();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -7121,6 +7126,10 @@ namespace EtgMultiplayer
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
+            else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
+            else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
+            else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
+            else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
             else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
             else if (type == GripMasterBanishWire.Message)
             {
@@ -7493,6 +7502,15 @@ namespace EtgMultiplayer
                     return EnemyFormWire.Valid(data, ProtocolRevision);
                 case StatusCrystalsWire.Message:
                     return StatusCrystalsWire.Validate(data, ProtocolRevision);
+                case ChallengeRoomWire.Message:
+                    return data[5] == ChallengePlaceableWire.Kind ? ChallengePlaceableWire.Valid(data, ProtocolRevision)
+                        : ChallengeRoomWire.IsValid(data);
+                case AdrenalineWire.Message:
+                    return AdrenalineWire.Valid(data, ProtocolRevision);
+                case ChallengeCircleWire.Message:
+                    return ChallengeCircleWire.IsShapeValid(data, ProtocolRevision);
+                case ChallengeFriendlyFireWire.Message:
+                    return ChallengeFriendlyFireWire.IsComplete(data, Magic, ProtocolRevision);
                 case ForgeHammerWire.Message:
                     return data.Length >= ForgeHammerWire.Size && data[37] <= ForgeHammerWire.MaxImpactProjectiles
                         && data.Length == ForgeHammerWire.Size + data[37] * 4;

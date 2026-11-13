@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure)
+param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
+    [string]$ParserDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $Out = [IO.Path]::GetFullPath($Out)
@@ -22,7 +23,7 @@ foreach ($name in @('EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjecti
     if (Test-Path -LiteralPath $path) { $fullSources += $path }
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $parser $_ }
 $paths = @($source, $fixture, $PSCommandPath, $csc) + $fullSources + $parsers
