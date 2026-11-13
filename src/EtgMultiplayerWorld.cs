@@ -315,6 +315,7 @@ namespace EtgMultiplayer
         {
             return type == MsgHuntProgress || type == MsgHuntProgressAck
                 || type == MsgEnemyKillProgress || type == MsgEnemyKillProgressAck
+                || type == MsgBossFlagProgress || type == MsgBossFlagProgressAck
                 || type == MsgEnemySnap || type == MsgEnemySpawn || type == MsgEnemyRemove
                 || type == MsgEnemyDeath
                 // W-1：死亡流水位回报（client→host，floor；加法型，Revision 65 批次）。
@@ -733,6 +734,8 @@ namespace EtgMultiplayer
             { HandleHuntProgressAck(packet, connection); return; }
             if (packet[4] == MsgEnemyKillProgressAck)
             { HandleEnemyKillProgressAck(packet, connection); return; }
+            if (packet[4] == MsgBossFlagProgressAck)
+            { HandleBossFlagProgressAck(packet, connection); return; }
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);

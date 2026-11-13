@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgBossFlagProgress = 0xE9;
+        private const byte MsgBossFlagProgressAck = 0xEA;
+        private const float BossFlagProgressRetryInterval = 0.35f;
+        private static readonly HashSet<GungeonFlags> sharedBossFlags = new HashSet<GungeonFlags> {
+            GungeonFlags.BOSSKILLED_BULLET_KING, GungeonFlags.BOSSKILLED_BULLET_BROS,
+            GungeonFlags.BOSSKILLED_GATLING_GULL, GungeonFlags.BOSSKILLED_MEDUZI,
+            GungeonFlags.BOSSKILLED_BASHELLISK, GungeonFlags.BOSSKILLED_TANK,
+            GungeonFlags.BOSSKILLED_POWDERSKULL, GungeonFlags.BOSSKILLED_DOORMIMIC,
+            GungeonFlags.BOSSKILLED_STATUES, GungeonFlags.BOSSKILLED_DEMONWALL,
+            GungeonFlags.BOSSKILLED_OLDKING, GungeonFlags.BOSSKILLED_BLOBULORD,
+            GungeonFlags.BOSSKILLED_BUNKER_BOSS, GungeonFlags.BOSSKILLED_RESOURCEFULRAT,
+            GungeonFlags.BOSSKILLED_BEHOLSTER, GungeonFlags.BOSSKILLED_HIGH_PRIEST,
+            GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HELICOPTER,
+            GungeonFlags.BOSSKILLED_MINEFLAYER, GungeonFlags.BOSSKILLED_MINI_PHANTOM_BLOCKNER,
+            GungeonFlags.BOSSKILLED_MINI_FUSELIER, GungeonFlags.BOSSKILLED_HIGHDRAGUN
+        };
+
+        private sealed class BossFlagProgressRecipient
+        {
+            public uint binding;
+            public byte[] packet;
+            public float nextSend;
+        }
+
+        private readonly Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>> pendingBossFlagProgress =
+            new Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>>();
+        private readonly HashSet<uint> appliedBossFlagProgress = new HashSet<uint>();
+        private readonly List<uint> finishedBossFlagProgress = new List<uint>();
+        private readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
+        private WireSessionKey bossFlagProgressRun;
+        private uint bossFlagProgressEvent;
+
+        private void RefreshBossFlagProgressRun()
+        {
+            WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (bossFlagProgressRun.Equals(current)) return;
+            pendingBossFlagProgress.Clear();
+            appliedBossFlagProgress.Clear();
+            bossFlagProgressEvent = 0u;
+            bossFlagProgressRun = current;
+        }
+
+        public static IEnumerable<CodeInstruction> BossFlagProgressTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo setFlag = AccessTools.Method(typeof(GameStatsManager), "SetFlag");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SetSharedBossFlag");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(setFlag))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static void SetSharedBossFlag(GameStatsManager manager, GungeonFlags flag, bool value)
+        {
+            manager.SetFlag(flag, value);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!value || !sharedBossFlags.Contains(flag) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.RefreshBossFlagProgressRun();
+            uint eventId = ++plugin.bossFlagProgressEvent;
+            Dictionary<PeerHandle, BossFlagProgressRecipient> recipients =
+                new Dictionary<PeerHandle, BossFlagProgressRecipient>();
+            foreach (KeyValuePair<PeerHandle, Peer> connection in plugin.peers)
+            {
+                Peer peer = connection.Value;
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !plugin.PeerSendable(connection.Key)) continue;
+                byte[] packet = new byte[20];
+                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                packet[4] = MsgBossFlagProgress;
+                packet[7] = ProtocolRevision;
+                Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
+                Array.Copy(BitConverter.GetBytes((int)flag), 0, packet, 16, 4);
+                recipients.Add(connection.Key, new BossFlagProgressRecipient {
+                    binding = peer.originBinding,
+                    packet = packet,
+                    nextSend = Time.unscaledTime + BossFlagProgressRetryInterval
+                });
+                plugin.SendWorldPacket(packet, connection.Key);
+            }
+            if (recipients.Count != 0) plugin.pendingBossFlagProgress.Add(eventId, recipients);
+        }
+
+        private static bool BossFlagProgressPacketValid(byte[] data)
+        {
+            if (data[7] != ProtocolRevision || data[5] != 0 || data[6] != 0) return false;
+            if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
+            return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
+                && sharedBossFlags.Contains((GungeonFlags)BitConverter.ToInt32(data, 16));
+        }
+
+        private void HandleBossFlagProgress(byte[] packet)
+        {
+            RefreshBossFlagProgressRun();
+            if (BitConverter.ToUInt32(packet, 12) != localOriginBinding) return;
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            if (!appliedBossFlagProgress.Contains(eventId))
+            {
+                GungeonFlags flag = (GungeonFlags)BitConverter.ToInt32(packet, 16);
+                GameStatsManager.Instance.SetFlag(flag, true);
+                if (flag == GungeonFlags.BOSSKILLED_DRAGUN || flag == GungeonFlags.BOSSKILLED_HIGHDRAGUN)
+                {
+                    PlayableCharacters character = GameManager.Instance.PrimaryPlayer.characterIdentity;
+                    if (character == PlayableCharacters.Robot)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_WITH_ROBOT, true);
+                    if (character == PlayableCharacters.Bullet)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_WITH_BULLET, true);
+                    if (character == PlayableCharacters.Eevee)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_PARADOX, true);
+                }
+                appliedBossFlagProgress.Add(eventId);
+            }
+            byte[] acknowledgment = new byte[12];
+            Array.Copy(packet, 0, acknowledgment, 0, 12);
+            acknowledgment[4] = MsgBossFlagProgressAck;
+            SendWorldPacket(acknowledgment, manualPeer);
+        }
+
+        private void HandleBossFlagProgressAck(byte[] packet, Peer connection)
+        {
+            RefreshBossFlagProgressRun();
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            Dictionary<PeerHandle, BossFlagProgressRecipient> recipients;
+            BossFlagProgressRecipient recipient;
+            if (!pendingBossFlagProgress.TryGetValue(eventId, out recipients)
+                || !recipients.TryGetValue(connection.handle, out recipient)
+                || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding) return;
+            recipients.Remove(connection.handle);
+            if (recipients.Count == 0) pendingBossFlagProgress.Remove(eventId);
+        }
+
+        private void TickBossFlagProgress()
+        {
+            RefreshBossFlagProgressRun();
+            finishedBossFlagProgress.Clear();
+            foreach (KeyValuePair<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>> pending in pendingBossFlagProgress)
+            {
+                departedBossFlagRecipients.Clear();
+                foreach (KeyValuePair<PeerHandle, BossFlagProgressRecipient> target in pending.Value)
+                {
+                    Peer current;
+                    if (!peers.TryGetValue(target.Key, out current) || current.originBinding != target.Value.binding)
+                    {
+                        departedBossFlagRecipients.Add(target.Key);
+                        continue;
+                    }
+                    if (Time.unscaledTime < target.Value.nextSend) continue;
+                    SendWorldPacket(target.Value.packet, target.Key);
+                    target.Value.nextSend = Time.unscaledTime + BossFlagProgressRetryInterval;
+                }
+                foreach (PeerHandle target in departedBossFlagRecipients) pending.Value.Remove(target);
+                if (pending.Value.Count == 0) finishedBossFlagProgress.Add(pending.Key);
+            }
+            foreach (uint eventId in finishedBossFlagProgress) pendingBossFlagProgress.Remove(eventId);
+        }
+    }
+}

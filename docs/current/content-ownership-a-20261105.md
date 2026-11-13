@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-13（仅#506/原PR528融合当前accepted `67e2b6c1882e39af0ab6bd992ffe04c99304f641`；目前仅编辑、尚未当前组合执行，wire255/compat271/0.271.0）。当前进度：已勾2/4（本轮+0）；N1/N2/实机/内部写入/持久化未验。#512原PR525已在`b3f3b7be`合入并关#512/compat270，当前台账85 Issue/33 PR（32张PR<900）；既有接受与失败/缺证保持，未用WINDOW。
+更新：2026-11-14。#504原PR530与#505原PR532已合关2/4(+0)；#508/#515/#543/#547统计链正常融合main`c5c06682`为`0dae3098`，wire255/compat274/0.274.0，一次full467/CLR136/IL39/opcode205/badge42及限定独核完成。四票各2/4(+0)，N1/N2、实机、平台与持久化未验，旧失败/缺证保留。未用WINDOW，不动Release/正式DLL0.271.0。
 
 #492已接受记录（2026-11-13）：当轮accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
 
@@ -25,8 +25,8 @@
 | A02 角色flags | 个人 / 回写各自存档 | — / — | GameStatsManager:480/499；Past replay；#14/#108–114 | 既定：角色、账号保真，不全队授同角色Past |
 | A03 session统计 | 个人 / 回写各自存档 | — / — | GameStatsManager:422/324/201；HostCheckpointState:275；#7 | 既定：恢复统计不是一次原生增量事件 |
 | A04 成就提示 | 个人 / 回写各自存档 | — / — | GameStatsManager:465/1081；#14 E14 | 沿原生：合法本地writer触发原判断，不直接全开平台成就 |
-| A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2970/2976/2983/3019；EnemyReplicaLifecycle:28/37；#6/#14 | 已定待实现：只传真实资格和实际绑定flag；BulletBro/Statues直接writer另核，Past/教程/模板不混 |
-| A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–3006按原角色/模式 | 已定待实现：Robot/Bullet/Eevee各看本人，Blessing/Turbo留B，不广播主机角色结论 |
+| A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2983；BulletBroDeath:24；BossStatues:129；#504原PR530 | 2/4（+0）：22普通原旗融合compat272；当前full467/CLR52/IL17及接线已检，原首轮失败保；N1/N2、实机/平台/持久化未验，Past/教程/模板不混 |
+| A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–2997；#505原PR532 | 2/4(+0)：合格10500/19001后本人Robot/Bullet/Eevee三位消费，compat273；当前73/20/full与限定核完成，实机/持久化未验，Blessing/Turbo另票 |
 | A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 已原PR528合关2/4（+0）：当前48/18/full已检；原有效事件各账号调用原+1，death/remove不代资格；N1/N2/实机/内部写入/持久化未验，原d4/baeb仅历史 |
 | A08 mod结算击杀 | 主机权威 / 仅会话内临时 | — / 主机裁决后广播 | Combat:1054/1123；#436 PR437 | 既定：致命信用与世界Boss总数，不写个人永久击杀 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | — / — | HealthHaver:741；DeathPage:240/248；Lifecycle:439 | 既定：失活原双人页不代永久ENEMIES_KILLED，本局走mod结算 |
@@ -52,15 +52,52 @@
 | A29 原生槽续局 | 个人 / 回写各自存档 | 支持本人原槽 / 主机裁决后广播 | SaveManager:28/213/313；#480 PR482 | 已定待实现：2/4，协议173候选，hostA/clientB合法；结构与持久化BLOCKED |
 | A30 楼层继续/永久档 | 主机权威 / 仅会话内临时 | 支持楼层边界 / 主机裁决后广播 | SaveButton；GameManager:1561/1574；HostCheckpointState:275/284 | 既定：不任意房间回滚，不覆盖永久flags，不把生成只读覆盖当漏写 |
 | A31 Boss EncounterCount | 未裁 / 未裁 | — / — | GameStatsManager1036/1048真实GUID原+1；AIActor3027在Rewards前 | 缺证：CatThrone实际>20/wiki10、Ticket>20/wiki20冲突保留；GullSummon无Trackable，不用身体数代此账 |
-| A32 永久清层次数 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | Dungeon1410–1458原14tileset；AIActor3187–3212；#508 | 已定待实现：1/4，权威真实FloorCleared各自原+1，不复制旧总数、不重放Challenge/Beetle，不代临时checkpoint |
+| A32 永久清层次数 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | Dungeon1410–1458原14tileset；AIActor3187–3212；#508 | 2/4(+0)当前组合已检：真实FloorCleared14stat原+1给在场本人，不复制历史、不重放整层副作用；14路线/持久化未验 |
 | A33 到达层/开局次数 | 个人 / 回写各自存档 | — / — | Dungeon483/826/832/841/842/884；GenerationAuthority30/35/531 | 沿原生：各端装配仍原FloorReached；RAT先+1、仅NONE再+1，Castle attempts/runs分开，不新增广播双计 |
 | A34 Ruby永久重铸 | 个人 / 回写各自存档 | — / — | base_forge Take440→Set51501→Give440；实际Passive/RequiredFlag51501；#10 | 沿原生：本人永久升级，Pickup缓存173/180与写位分开，不称立即刷新已有实例；真实重给未验 |
-| A35 Master无伤记账 | 未裁 / 未裁 | — / — | RoomHandler1376房旗、1439资格、1486永久stat/1487 run；Pickups1087只run | 缺证：生成时记账不等拾取；房级跨端无伤事实/参与者合同未闭环，不给每账号猜授原flag/stat，不改已有补记 |
-| A36 钥匙怪专门累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | KeyBulletMan65/67，实际Key67/Chance-1；PegasusBoots526原>14；#515 | 已定待实现：1/4，每次权威真实writer原+1给在场各档；Cheese Force后通用可两次，不按actor压成一事件 |
+| A35 Master无伤记账 | 未裁 / 未裁 | — / — | RoomHandler1376房旗、1439资格、1486永久stat/1487 run；Pickups1087只run | #543/#547各2/4(+0)：原生成stat与本人run一次、领取不再run双计，当前组合136/39已检；房级远端无伤/实机/持久化未验 |
+| A36 钥匙怪专门累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | KeyBulletMan65/67，实际Key67/Chance-1；PegasusBoots526原>14；#515 | 2/4(+0)当前组合已检：每次原writer+1各本人，Cheese原可两次不合并；真实来源/持久化未验 |
 | A37 原生TIME_PLAYED | 个人 / 回写各自存档 | — / — | PlayerController2040/2042本地Primary、排暂停/加载/生成；Stats123；#440区分指标 | 沿原生：各账号原unscaled累计，不换成mod经过时间或广播host秒数；真实执行/落盘未验 |
 | A38 COMPLETION_TIME | 未裁 / 未裁 | — / — | TrackedStats21枚举；实际decompiled全文仅枚举命中 | 缺证：producer/consumer尚未绑定，不能拿TIME_PLAYED或mod结算代入；不建猜票 |
 
 原A01–A30分类为既定9、沿原生6、已定待实现6、缺证8、NO_SAMPLE1；新增八项不代验收或功能完成率。A22仅本票最小候选与原2/4，完整角色取得/Past等仍在各行。
+
+## A05 / #504当前融合（2026-11-14）
+
+- 最新main基线`1f4a27cff0a593746ea1a5cb1b4f71b88e378156`，隔离worktree正常`merge --no-ff --no-commit origin/fix/504-personal-boss-flags`，保原[PR530](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/530) head `6974367c80c3208d085c57299f49ddab5b8cdf06`及产品`fade8d80`祖先；不squash/rebase/reset。Issue旧本地候选`d6ed09ef`/`c9df2814`不在本仓库Git对象中，不采用其272已检说法。
+- 原BossFlagProgress完整163行保持：只定向替换AIActor.HandleRewards、BulletBroDeathController.OnDeath、BossStatuesController.OnStatueDeath原SetFlag调用；先原SetFlag正常返回，再限定true/22普通旗/联网主机发布。主机已有true仍发当次资格；client只本人原SetFlag(true)，原成就/本端Beastmode消费者不改，不复制旧档、不用death/remove/猎杀/累计作资格，不新增guard。
+- Mod/World/Protocol/TransportPolicy冲突取双方增量：保main全部既有hooks、Hunt/Statues/EnemyKill、小游戏/Superhot、ACK与reset，增BossFlag安装/tick/dispatch/形状门、world白名单和ACK。E9事件20B/EA ACK12B仍run/Event/ReliableNoNagle，事件时观众、binding/去重/0.35秒重发不变。仅CompatibilityRevision推进271→272、PluginVersion推进0.271.0→0.272.0，内包Revision仍byte255，原271注释与产品保留。
+- 三BossFlag测试保原52 CLR/17只读Cecil具名控制；CLR旧字节负控179→254，版本期望wire255/compat272，Cecil另验Plugin0.272.0。runner保Source/必填Out与完整actual BossFlagProgress/Protocol/Policy/ReliableStream，增可选GameDirectory用于worktree读取真实游戏BepInEx/core，增/noconfig与System/System.Core显式引用，不添hash/身份门或清理框架。生成EXE及四工具依赖不自清，交执行会话按本轮来源清理；不碰旧拒清TEMP/local。
+- 候选`2669750f`由main非编辑者实际检查：r1完整467源/63资源/18引用，编译0错误100警告摘要；CLR52/0、badge42/0+wiring5/0.272.0过。IL因主控漏System.Core引用编译CS0234，opcode因预定目录缺Roslyn未运行，整轮失败保留。r2仅补IL引用、opcode改用现机PowerShell7自带Roslyn：IL17/0，opcode231声明/205值可达、policy204/reasons0及内存自测过；仍93通道差异/1未分类，不冒全世界覆盖。五项无超时；不重跑r1成功项，不把r1改全绿。见[实际结果](evidence-bossflag504-20261114/result.json)。
+- 原S1/S2及失败/缺证保留，当前进度：已勾2/4（本轮+0）；CLR仅真实Harmony patch CLR替身，IL仅只读metadata/局部结构，不执行游戏SetFlag/Save。独立源码/原始结果[限定核已完成](evidence-bossflag504-20261114/verification.md)，未发现可证实本票产品缺陷；静态不代执行。未实机、Steam、存档、部署、发行或WINDOW；检查后正常ff原主题、合原PR并行政关功能票，不补勾、不关父，Release/正式DLL0.271.0保持。
+
+## A06 / #505当前融合（2026-11-14）
+
+- 已接受main`b7bff2b7`正常融合原PR532`e62f7a86`，候选`0211c8a8`保原祖先。仅BossFlag去重内新增本人三角色消费，3产品/3tests共六路径；版本为compat273/plugin0.273.0，wire255及E9/EA不变，不回退父接线。原10500/19001门、Robot/Bullet/Eevee三位10501/10502/10504不改，不加alive门、不复制主机角色。
+- 另一只执行代理五命令各一次，无超时、outer均0：full467源/63资源/18引用、0diag100warnings摘要；CLR73/0（原52+21）、IL20/0读本次freshDLL、opcode205可达/policy204/reasons0及自测，badge42/0+wiring5。独立源码与实际原文[限定核完成](evidence-dragun505-20261114/verification.md)，未发现可证实本票缺陷；[实际结果](evidence-dragun505-20261114/result.json)。
+- 当前进度：已勾2/4（本轮+0）。原S1/S2、N1/N2空框、失败/缺证保持，CLR角色/奖励替身及只读IL不代真实Unity/Harmony/双端/倒地身份/平台/退出恢复/落盘。按用户授权合后直接关功能票，不补勾、不关父；未实机/Steam/存档/部署/发行/WINDOW，正式0.271.0不动。当前CLR/IL生成EXE和复制依赖已精确清，保freshDLL/Git轻证，旧local及保护拒绝不动。
+
+## #508/#515/#543/#547统计祖先链（2026-11-14）
+
+- 已接受main`c5c06682`正常融合原PR550`72eca0b1`及535/542/546实际祖先，候选`0dae3098`；非squash/重做，原ENEMIES/本轮Boss旗等接线保留。四产品/三tests七路径，wire255/compat274/plugin0.274.0，E7 16→20B尾stat，E8 12B不变。17项原stat有限集合，原GSM IncrementStat后source不改；Master事件再本人run++，原领取Count仅诊断不run写，原收据guard保。
+- 另一只执行代理一次组合full467/63/18/0diag100warnings摘要、CLR136/0（原48+清层49+Key10+Master18+run11）、IL39/0（原18+4+5+6+6）读本次freshDLL、opcode205/policy204/reasons0与内存自检、badge42/0，全outer0无timeout；[实际结果](evidence-stats-20261114/result.json)。[限定独核](evidence-stats-20261114/verification.md)完成，raw badge只42/0，wiring5/274另为runner JSON/main来源，不冒独核raw输出。
+- 各票当前进度：已勾2/4（本轮+0），保S1/S2、N1/N2空框与旧失败/缺证。真实14路线、Key/Cheese网络来源、Master房级远端伤害/恢复先后、平台/存档未验；不新guard或改原资格。检查后原PR550合入并将三实际祖先明确整合关闭，再按授权直接关四功能票，不补勾/关父。未实机/Steam/写档/部署/发行/WINDOW，正式0.271.0保持；当前CLR/IL EXE、四工具DLL、Count临时投影已核路径/owner/消费者精确清，保freshDLL和Git轻证，旧local/保护拒绝不动。
+
+## #504原候选与真实资格（2026-11-06，历史）
+
+选择全队共享 / 回写各自存档 / 主机裁决后广播。只三处真实普通Boss奖旗输入：AIActor.HandleRewards动态FlagToSetOnDeath、BulletBroDeath.OnDeath最终无另一Bro、BossStatues.OnStatueDeath原NumLivingStatues=0。22限定原flag，主机已有true仍发本次资格，不复制旧档、不凭身体死亡/健康条/enum名字授旗。
+
+- 实际enemies资源32个SetsFlag绑定：21普通actor绑定（Gull含Summon共10100），排6Past/2教程/2NONE/Infinilich；Bro直接10010、Statues10160纳集合。Rat第一阶段NONE、机甲实际10220，producer就是AIActor动态绑定，缺controller hardcode不构成NO_SAMPLE，不降22或添Rat分支。
+- 原source调用通过定向transpiler同栈`SetSharedBossFlag`，先原SetFlag再true/22/network-host发布。不全局GSM观察、不捕获Activation或参数化FSM任意写、不GetFlag抑制，不新guard/engine。原SetFlag的m_flags、成就与10500本端Beastmode options消费者保持，B模式/平台仍未验，不用原consumer冒充世界模式成立。
+- 原五产品源：新BossFlagProgress与Mod/World/Protocol/Policy；当时协议180/plugin0.180.0，E9事件20B(eventId/binding/原flag)、EA ACK12B、run/Event ReliableNoNagle。事件时连接观众、原binding ACK/0.35s重发、一次本人原SetFlag(true)，换绑定/晚加入不补历史，same run换层保applied，新wire/epoch清delivery。ACK只确认消费尝试，不代存档。
+- 05:36:13同次main0/EtG0创建独立树；间歇busy只读，05:42短空闲后的写前门已重开，不沿旧数操作。05:48:41.989空闲写五源；独立静态三source/22/接线已有限接受。首句无真实反例的ACK失败猜测已按实际上下行反驳并撤回，不改正确代码/加guard。
+- 05:55:44同次空闲写三测试；真实工具Harmony仅patchCLR FakeActor奖励/FakeBro/FakeStatues与显式GSM旗/成就替身，完整BossFlagProgress/Protocol/Policy/ReliableStream参与，不引用或执行游戏模块。05:57:45空闲把未执行runner写52，NumLivingStatues断言按真实自动属性get/set，不误猜field。
+- 独立原r1各段fresh main0/EtG0：05:58:20 CLR实际52/0、csc/test exit0，52本票source/接收/22旗/排除集合/原Bro与Statues模型/ACK等，不代真实资格；05:58:26 PlanOnly exit0（390源63PNG18引用）仅输入；05:59:42 full exit0、0错误73既有警告，compiler自然EXITED/drained，唯一TEMP候选保留未部署。
+- 06:01:00首次只读Cecil r1 actual17/0、csc/checker exit0：原SetFlag/Beastmode、动态actor flag、Bro10010/Statues10160、候选原写先于发布/22集合/三source/本人消费/dispatch/reset/180接线已核，不执行游戏方法体，不复制游戏模块。独立静态与命令执行分责，不以通过数或原consumer代原生。
+
+原四独占TEMP事前限定`etgm-504-p180-20261106-0557-tests-r1`、`plan-r1`、`compile-r1`、`il-r1`，旧窗口不重跑。S2仅按原票离线条件勾，2/4（当轮+1），N1/N2未勾；十路径安全主题提交并开放draft PR530。静态误含Check声明的53/18计数猜测已按实际52调用/15调用+循环2与真实52/17输出撤回，不改正确runner或重跑。真实Unity/Harmony/普通双端/退出/恢复/平台/落盘未验证，需实机并先备份存档。未用WINDOW，N/T不适用。
+
+原十明确路径、产品`fade8d80`与原PR530提交/推送及草稿仅该历史轮；当时不main/合并/关票/Release的限制不覆盖现授权。原Plan/full scratch由现役工具清，保唯一私有候选与最小结果；原四根已核绝对路径/祖先/子项reparse0、同用户owner、消费者0。CLR EXE/Harmony四工具DLL/IL EXE/Cecil可退役残留，但旧TEMP保护拒绝不换法续删；历史tracked local已materialize，旧ApprovePlanSha256门BLOCKED，不remove绕过。本轮保candidate，不清旧local/正式插件/资源/存档配置/.codegraph，不统计回收量/hash，清理不改变判定。
 
 ## A13 / #512当前融合（2026-11-13）
 

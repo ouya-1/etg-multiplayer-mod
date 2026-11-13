@@ -104,7 +104,10 @@ namespace EtgMultiplayer
         // 0.269.0 = **未部署**：#583 0x74 bit32共享本层地图知识，保留探索bit16与wire byte255。
         // 0.270.0 = **未部署**：#512 既有0xE5[6]新增16B石柱组资格kind1，E6仍12B/kind0；wire byte仍255。
         // 0.271.0 = **未部署**：#506 原生击杀累计事件与ACK使用run-scoped 0xE7/0xE8；内包wire byte仍255。
-        public const string PluginVersion = "0.271.0";
+        // 0.272.0 = **未部署**：#504 普通Boss原奖旗事件与ACK使用run-scoped 0xE9/0xEA；内包wire byte仍255。
+        // 0.273.0 = **未部署**：#505 既有E9合格枪龙事件按本人角色消费三原位；内包wire byte仍255。
+        // 0.274.0 = **未部署**：#508/#515/#543/#547 E7尾stat与生成Master本人run；wire byte仍255。
+        public const string PluginVersion = "0.274.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1582,6 +1585,12 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix"));
                 h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler"));
+                h.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BulletBroDeathController), "OnDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BossStatuesController), "OnStatueDeath"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }
@@ -2038,6 +2047,7 @@ namespace EtgMultiplayer
             worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
             TickEnemyKillProgress();
             worldTickMark = WorldTickSectionBegin(); TickMinigameAuthority(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
+            TickBossFlagProgress();
             // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
             // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
             worldTickMark = WorldTickSectionBegin(); TickMineCart(dt); WorldTickSectionEnd(WorldTickSlotMineCart, worldTickMark);
@@ -6894,6 +6904,10 @@ namespace EtgMultiplayer
             {
                 if (IsClient) HandleEnemyKillProgress(data);
             }
+            else if (type == MsgBossFlagProgress)
+            {
+                if (IsClient) HandleBossFlagProgress(data);
+            }
             else if (type == MsgEnemySnap)
             {
                 if (IsClient) HandleEnemySnap(data);
@@ -7169,6 +7183,9 @@ namespace EtgMultiplayer
                 case MsgEnemyKillProgress:
                 case MsgEnemyKillProgressAck:
                     return EnemyKillProgressPacketValid(data);
+                case MsgBossFlagProgress:
+                case MsgBossFlagProgressAck:
+                    return BossFlagProgressPacketValid(data);
                 case MsgEnemySnap:
                     return data[7] == ProtocolRevision
                         && data[6] <= EnemySnapshotChunkSize
@@ -8090,6 +8107,7 @@ namespace EtgMultiplayer
             sessionEpoch = 0;
             RefreshHuntProgressRun();
             RefreshEnemyKillProgressRun();
+            RefreshBossFlagProgressRun();
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
