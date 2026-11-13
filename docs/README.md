@@ -25,6 +25,7 @@
 - #371：[黑化Keybullet](current/issue371-keybullet-phantom-20261101.md)、[判据分类](current/issue371-analyzer-evidence-20261101.md)。
 - #318：[死亡Phantom](current/issue318-death-phantom-20261101.md)、[黑化节段](current/issue318-jammed-parts-native-20261101.md)。
 - #332：[独立漏同步候选与交接](current/boss-sync-gap-candidates-20261106.md)；PR 候选不代表合并或原生验收。
+- 2026-11-14玩家反馈：[#916八项回归审查](current/player-eight-regressions-20261114.md)，源码候选与未验边界分记，不代实机验收。
 - 其它：[弹幕实例台账](current/projectile-inventory.md)、[#23平滑](current/issue23-projectile-motion-20261015.md)、[#14范围矩阵](current/issue14-sync-acceptance-matrix-20261012.md)。
 
 ## 历史

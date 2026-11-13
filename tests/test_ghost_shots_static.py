@@ -19,12 +19,21 @@ def input_contract(files):
     source = files["GhostShots"]
     tick = method(source, "TickGhostShots")
     for needle in ("localDowned && player.IsGhost && player.AcceptingNonMotionInput", "!manager.IsPaused",
-                   "!CheckpointLocalBlocked", "!BackgroundInputGuardActive()", "GungeonActionType.Shoot",
+                   "!CheckpointLocalBlocked", "!BackgroundInputGuardActive()", "if (player.SuppressThisClick)",
+                   "input.GetButtonUp(GungeonActions.GungeonActionType.Shoot)",
+                   "input.ConsumeButtonUp(GungeonActions.GungeonActionType.Shoot)",
+                   "if (!input.ActiveActions.ShootAction.IsPressed) player.SuppressThisClick = false;",
+                   "input.ConsumeButtonDown(GungeonActions.GungeonActionType.Shoot)",
+                   "else if (ghostShotTime >= nextLocalGhostShotAt\n"
+                   "                    && (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot)\n"
+                   "                        || input.GetButton(GungeonActions.GungeonActionType.Shoot)))",
                    "GhostShotAimMethod.Invoke(player, null)", "Episode = localVitals.deaths",
                    "RequestSequence = ++localGhostShotSequence", "if (IsClient) SendWorldPacket",
                    "else AcceptGhostShotIntent(0, intent)", "ghostShotTime += gameDelta",
                    "ghostShotTime + GhostShotInterval"):
         assert needle in tick, needle
+    assert tick.index("input.GetButtonUp(") < tick.index("else if (ghostShotTime >= nextLocalGhostShotAt")
+    assert tick.count("GhostShotIntent intent = new GhostShotIntent") == 1
     accepted = method(source, "AcceptGhostShotIntent")
     for needle in ("!hosting || IsClient", "!life.downed", "life.identity != ParticipantForSlot(slot)",
                    "life.deaths != intent.Episode", "TryCoopPosition(slot, out position)",
@@ -148,6 +157,14 @@ def lifecycle_contract(files):
 CHECKS = (input_contract, physical_visual_contract, final_damage_contract, attribution_contract, lifecycle_contract)
 MUTATIONS = (
     (input_contract, "GhostShots", "localDowned && player.IsGhost", "localDowned"),
+    (input_contract, "GhostShots", "input.GetButtonDown(GungeonActions.GungeonActionType.Shoot)\n"
+     "                        || input.GetButton(GungeonActions.GungeonActionType.Shoot)",
+     "input.GetButton(GungeonActions.GungeonActionType.Shoot)"),
+    (input_contract, "GhostShots", "input.GetButtonDown(GungeonActions.GungeonActionType.Shoot)\n"
+     "                        || input.GetButton(GungeonActions.GungeonActionType.Shoot)",
+     "input.ActiveActions.ShootAction.IsPressed"),
+    (input_contract, "GhostShots", "if (player.SuppressThisClick)", "if (false)"),
+    (input_contract, "GhostShots", "input.ConsumeButtonUp(GungeonActions.GungeonActionType.Shoot);", ""),
     (input_contract, "GhostShots", "!SourceTickCodec.IsNewer(intent.RequestSequence, emitter.requestSequence)", "false"),
     (input_contract, "World", "AcceptGhostShotIntent(connection.assignedSlot,", "AcceptGhostShotIntent(packet[5],"),
     (physical_visual_contract, "GhostShots", "GhostShotGunId = 197;", "GhostShotGunId = 674;"),

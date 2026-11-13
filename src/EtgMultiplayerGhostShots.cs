@@ -93,11 +93,23 @@ namespace EtgMultiplayer
             PlayerController player = manager.PrimaryPlayer;
             if (player != null && localDowned && player.IsGhost && player.AcceptingNonMotionInput && LocalVitalsReady()
                 && !manager.IsPaused && !CheckpointLocalBlocked && Time.timeScale > 0f
-                && !BackgroundInputGuardActive() && ghostShotTime >= nextLocalGhostShotAt)
+                && !BackgroundInputGuardActive())
             {
                 BraveInput input = BraveInput.GetInstanceForPlayer(player.PlayerIDX);
-                if (input.GetButton(GungeonActions.GungeonActionType.Shoot))
+                if (input.GetButtonUp(GungeonActions.GungeonActionType.Shoot))
+                    input.ConsumeButtonUp(GungeonActions.GungeonActionType.Shoot);
+                if (player.SuppressThisClick)
                 {
+                    if (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot))
+                        input.ConsumeButtonDown(GungeonActions.GungeonActionType.Shoot);
+                    if (!input.ActiveActions.ShootAction.IsPressed) player.SuppressThisClick = false;
+                }
+                else if (ghostShotTime >= nextLocalGhostShotAt
+                    && (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot)
+                        || input.GetButton(GungeonActions.GungeonActionType.Shoot)))
+                {
+                    if (input.GetButtonDown(GungeonActions.GungeonActionType.Shoot))
+                        input.ConsumeButtonDown(GungeonActions.GungeonActionType.Shoot);
                     Vector3 aim = (Vector3)GhostShotAimMethod.Invoke(player, null);
                     Vector2 center = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
                     GhostShotIntent intent = new GhostShotIntent {
