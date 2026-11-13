@@ -113,6 +113,7 @@ namespace EtgMultiplayer
         // 客户端按下它之后，那一具只在按键那一端消失（`corpseNear=0`），A/B/D 仍然持有，
         // 而 mod 的主动道具闸门 `useAccepted=useRejected=0`（完全没看到这次使用）。
         private const byte ActiveProfileCorpseBlast = 11;
+        private const byte ActiveProfileDrill = 13;
         // 反例（`r1-20260917-213806-417`）：主机执行了那次爆炸（fx=2），三个客户端 fx=0——
         // 尸体是没了，但**表现**没有跨端。这条消息把"炸了哪几具"带过去，接收端只重放表现
         // （那件道具自己的特效预制体 + 它自己的震屏设置），不带任何伤害。
@@ -715,6 +716,7 @@ namespace EtgMultiplayer
             foreach (string name in new string[] { "DelayedRoomReset", "HandleResetAndRespawn_CR" })
                 harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), name)),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EscapeWorldTranspiler"));
+            InstallDrillRoomHooks(harmony);
             // Every hook below is the single world-affecting call of its family.  A method the game
             // does not have is not silently ignored: the missing hook is logged, because without it a
             // client's use would run locally instead of being submitted to the host.
@@ -1175,6 +1177,7 @@ namespace EtgMultiplayer
         private bool IsManagedActiveProfile(PlayerItem item, byte profile)
         {
             if (profile == ActiveProfileRevive) return item is HealPlayerItem && item.PickupObjectId == 412;
+            if (profile == ActiveProfileDrill) return item is PaydayDrillItem;
             if (profile == ActiveProfileStrike || profile == ActiveProfileGoopCircle)
             {
                 TargetedAttackPlayerItem targeted = item as TargetedAttackPlayerItem;
@@ -1875,6 +1878,37 @@ namespace EtgMultiplayer
                     "distance=" + distance + " reach=" + reach);
                 return;
             }
+            if (profile == ActiveProfileDrill)
+            {
+                pendingDrillRequestChest = null;
+                Peer remote;
+                RoomHandler room = remotePlayers.TryGetValue(connection.assignedSlot, out remote)
+                    ? ResolveRemoteRoom(remote) : null;
+                foreach (DrillTransitionContext running in drillHostRooms.Values)
+                    if (running.Source == room)
+                    {
+                        RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                            ActiveItemReasonBusy, "the source room already has its shared drill battle");
+                        return;
+                    }
+                if (room != null && !room.CompletelyPreventLeaving && !room.area.PrototypeLostWoodsRoom)
+                    foreach (IPlayerInteractable interactable in room.GetRoomInteractables())
+                    {
+                        Chest chest = interactable as Chest;
+                        if (chest == null || chest.transform.position.XY() != point || !chest.IsLocked
+                            || chest.IsLockBroken || chest.IsMimic) continue;
+                        float maximum = chest.GetOverrideMaxDistance();
+                        if (chest.GetDistanceToPoint(origin) < (maximum > 0f ? maximum : 1f))
+                            pendingDrillRequestChest = chest;
+                        break;
+                    }
+                if (pendingDrillRequestChest == null)
+                {
+                    RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
+                        ActiveItemReasonProfile, "the original drill chest/range/room rule refused the request");
+                    return;
+                }
+            }
             // Profile 7 needs its destination resolved *before* the use is accepted: picking it
             // consumes randomness, so it happens once, and an unresolvable destination is a rejection
             // (never an accepted use that does nothing).
@@ -2079,7 +2113,7 @@ namespace EtgMultiplayer
             // else here is a body-centred report and only the slack of the replicated pose is allowed.
             if (profile == ActiveProfileShield || profile == ActiveProfileHeal
                 || profile == ActiveProfileEscape || profile == ActiveProfileSummon
-                || profile == ActiveProfileCorpseBlast || profile == ActiveProfileRevive)
+                || profile == ActiveProfileCorpseBlast || profile == ActiveProfileRevive || profile == ActiveProfileDrill)
                 return ActiveItemNoReachCheck;
             return 2f;
         }
@@ -2380,6 +2414,11 @@ namespace EtgMultiplayer
             effectCauseUntil = Time.unscaledTime + EffectCauseSeconds;
             try
             {
+                if (profile == ActiveProfileDrill)
+                {
+                    StartRequestedDrill((PaydayDrillItem)item, pendingDrillRequestChest);
+                    return point;
+                }
                 if (profile == ActiveProfileStrike)
                 {
                     TargetedAttackPlayerItem targeted = (TargetedAttackPlayerItem)item;
@@ -3183,6 +3222,14 @@ namespace EtgMultiplayer
             byte profile = packet[ActiveItemProfileOffset];
             bool ordinaryRejection = packet[5] == ActiveItemResultRejected
                 && packet[6] >= ActiveItemReasonUnknownItem && packet[6] <= ActiveItemReasonProfile;
+            float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
+            if (profile == ActiveProfileDrill && packet[5] == ActiveItemResultExecuted)
+            {
+                bool entered = false;
+                foreach (DrillTransitionContext context in drillClientRooms.Values)
+                    if (context.LocalEntered && context.OriginalChestPosition == new Vector2(x, y)) entered = true;
+                if (!entered) return;
+            }
             // The owner stops retransmitting the moment its own use is answered, whichever way it
             // was answered.
             // The answer is broadcast to every peer, so it may only retire *this* process's pending
@@ -3335,11 +3382,11 @@ namespace EtgMultiplayer
                 }
             }
             if (packet[5] != ActiveItemResultExecuted) return;
-            float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
             if (!IsFinite(x) || !IsFinite(y)) return;
             int initiatorSlot = packet[25];
             activeItemUseLastAccepted = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " slot=" + initiatorSlot + " point=(" + x + ", " + y + ")";
+            if (profile == ActiveProfileDrill) goto applied;
             // Profile 6 on a receiving peer: the item's own "every player" rule for *this* process's own
             // body.  The initiator's body was healed natively in its own process (and marked there), the
             // host's body in the accept path, so this covers each remaining body exactly once.

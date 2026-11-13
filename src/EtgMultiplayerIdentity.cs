@@ -515,6 +515,14 @@ namespace EtgMultiplayer
             }
             if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
                 peers.Remove(returning.handle);
+            if (peer.admissionAttempt != attempt)
+            {
+                CaptureDrillParticipantPosition(peer);
+                peer.drillRoomReplayCursor = 0;
+                peer.drillRoomReplayCut = 0;
+                peer.drillRoomReplayStarted = false;
+                peer.loadedFloor = 0;
+            }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
             // 第 16 轮（会话丢失定性，纯读数）：这条 hello 回应**发往它的来源端点**（下面是

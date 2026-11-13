@@ -792,6 +792,7 @@ namespace EtgMultiplayer
             ReplayRecentDeathDescriptors();
             bool wasResuming = peer.hostResumeRequired;
             peer.loadedFloor = hostFloorCounter;
+            BeginDrillRoomReplay(peer);
             peer.hostResumeRequired = false;
             peer.hostResumeSender = null;
             peer.lastRx = 0f;
@@ -831,6 +832,8 @@ namespace EtgMultiplayer
             ClearChestRevival();
             SetCoopChestMode(false);
             ClearHeroSacrifice();
+            admissionAttemptId = Guid.NewGuid();
+            pendingDrillRoomEvents.Clear();
             clientRecoveryHandshake = null;
             peers.Clear();
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys)) RemoveRemotePlayer(slot);
