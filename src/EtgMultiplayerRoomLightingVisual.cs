@@ -10,15 +10,16 @@ namespace EtgMultiplayer
         private Pixelator lightingPixelator;
         private RoomHandler lightingRoom, lightingSuppressedRoom;
         private PlayerController lightingPlayer;
-        private float[] lightingSaved, lightingApplied;
+        private float[] lightingCurrent, lightingSaved, lightingApplied;
         private bool lightingSavedDark, lightingSavedPlayer, lightingAppliedDark, lightingAppliedPlayer;
         private object lightingLocalGeneration;
 
-        private static float[] ReadLighting(Dungeon dungeon, Pixelator pixelator)
+        private static void ReadLighting(Dungeon dungeon, Pixelator pixelator, float[] values)
         {
             Color c = dungeon.PlayerLightColor;
-            return new float[] { RenderSettings.ambientIntensity, dungeon.PlayerLightRadius,
-                dungeon.PlayerLightIntensity, pixelator.pointLightMultiplier, c.r, c.g, c.b, c.a };
+            values[0] = RenderSettings.ambientIntensity; values[1] = dungeon.PlayerLightRadius;
+            values[2] = dungeon.PlayerLightIntensity; values[3] = pixelator.pointLightMultiplier;
+            values[4] = c.r; values[5] = c.g; values[6] = c.b; values[7] = c.a;
         }
 
         private void TickRoomLightingVisual()
@@ -47,16 +48,17 @@ namespace EtgMultiplayer
                 if (!active) return;
                 lightingDungeon = gm.Dungeon; lightingPixelator = Pixelator.Instance;
                 lightingRoom = room; lightingPlayer = player;
-                lightingSaved = ReadLighting(lightingDungeon, lightingPixelator);
+                lightingCurrent = new float[8]; lightingSaved = new float[8]; lightingApplied = new float[8];
+                ReadLighting(lightingDungeon, lightingPixelator, lightingSaved);
                 lightingSavedDark = room.IsDarkAndTerrifying;
                 lightingSavedPlayer = lightingDungeon.PlayerIsLight;
             }
             else
             {
-                float[] current = ReadLighting(lightingDungeon, lightingPixelator);
+                ReadLighting(lightingDungeon, lightingPixelator, lightingCurrent);
                 bool changed = lightingRoom.IsDarkAndTerrifying != lightingAppliedDark
                     || lightingDungeon.PlayerIsLight != lightingAppliedPlayer;
-                for (int i = 0; i < current.Length; i++) changed |= current[i] != lightingApplied[i];
+                for (int i = 0; i < lightingCurrent.Length; i++) changed |= lightingCurrent[i] != lightingApplied[i];
                 if (changed)
                 {
                     ClearRoomLightingVisual();
@@ -64,7 +66,6 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            lightingApplied = new float[8];
             for (int i = 0; i < 8; i++) lightingApplied[i] = BitConverter.ToSingle(frame, 20 + i * 4);
             lightingAppliedDark = (frame[5] & RoomLightingWire.Dark) != 0;
             lightingAppliedPlayer = (frame[5] & RoomLightingWire.PlayerLight) != 0;
@@ -83,7 +84,7 @@ namespace EtgMultiplayer
         private void ForgetRoomLightingVisual()
         {
             lightingRoom = null; lightingDungeon = null; lightingPixelator = null;
-            lightingPlayer = null; lightingSaved = null; lightingApplied = null;
+            lightingPlayer = null; lightingCurrent = null; lightingSaved = null; lightingApplied = null;
         }
 
         private void ClearRoomLightingVisual()
