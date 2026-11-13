@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+PR925新反馈已正常合入main9bbdb18b，保#911/统计/Boss奖旗。主控核3个小产品hunk与三待合commit安全；采用原独立会话实检Tick12/0、坑镜头13/0及五组真实负控、main467full和方法级/raw限定独核，不重跑其终态、不冒主控独立亲验所有证据。#917/#918/#919各0/2(+0)已关，源码合入实机未验，#916总表0/8/open保、其余五票在办。版本仍274/正式0.271.0不动，生成清理按原来源、不触local/旧拒绝；未部署/发行/WINDOW。[专题](player-eight-first-fixes-20261114.md)。
+
 #911原PR912已正常融合main114a314f为`9b484d4f`，wire255/compat274不动，原3产品测试路径空diff。另一只执行代理新full467/63/18/100warning、authority290/0（原211+79全部运行）和badge42/0各一次outer0无timeout；NoMutation只是未跑额外变异、旧修前290/18不重跑。持续slow与明确Deferred原fast策略、fixture/实际raw限定独核完成，3/3(+0)，原FAILED/BLOCKED保，SDK公网/Unity/性能/实机未验；#914未实现骨架不带不关。生成GUID scratch入口自清，保轻证/freshDLL/必需Roslyn两依赖、旧local拒绝不动。正常原912合关功能票、不关父、不部署发行/WINDOW。见[慢重试](weaknet-active-slow-retry-20261113.md)。
 
 #508/#515/#543/#547实际祖先PR535/542/546/550正常融合mainc5c06682为`0dae3098`、compat274/wire255。只有限17stat/E7尾字段与本人Master生成run/领取不双计，保原writer/资格/诊断guard。一次组合full467/63/18/0diag100warn、CLR136/0、IL39/0、本次freshDLL、opcode205/policy204/reasons0/自检、badge42各outer0无timeout；源码和实际原文限定独核收齐。不是四套各跑136/39，raw badge不输出wiring5/274、JSON仅main来源。四票各2/4(+0)，真实路线/房级远端damage/Cheese/恢复先后/平台落盘未验，不補勾/关父/实机/部署/发行/WINDOW。当前生成EXE/工具依赖/Count投影精确清，freshDLL与Git轻证保、旧local拒绝不动；正常原550合入并行政收三祖先，再直接关四功能票。见[统计链](content-ownership-a-20261105.md#508515543547统计祖先链2026-11-14)。
