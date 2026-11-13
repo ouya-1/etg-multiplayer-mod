@@ -4,6 +4,15 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        // The client capture fixture needs the real assigned-slot input; mirror the product byte.
+        private byte mySlot;
+    }
+}
+
 // #257 lane 257-a1: offline residual-variant contracts for the #220 authored-audio gun/duck
 // channel. These tests drive the product capture/transport/playback partials that are compiled
 // into this fixture; they never start Unity, Wwise or the game. A missing capture capability is
@@ -250,10 +259,229 @@ public static partial class AudioCaptureTests
         return fixture;
     }
 
+    // #898: only the engine objects/native services are fakes. Capture is installed Harmony,
+    // Open/ACK and delivery use the product APIs, and moving this same gun drives its lifecycle.
+    private sealed class ResidualUplinkFixture
+    {
+        internal EtgMultiplayer.EtgMultiplayerPlugin source, host;
+        internal ResidualGunFixture local;
+        internal byte slot;
+        internal readonly List<string> hostPosts = new List<string>();
+        internal readonly List<GameObject> hostTargets = new List<GameObject>();
+    }
+    private static ResidualUplinkFixture ResidualLocalUplink(byte slot, int gunId)
+    {
+        RequireResidualPreflight(false);
+        if (!ResidualFlag("authoredAudioDuckReady")) throw new BlockedException("duck capture capability=0");
+        AkSoundEngine.ResetPlaybackFixture();
+        ResidualUplinkFixture fixture = new ResidualUplinkFixture { slot = slot, source = New() };
+        Set(fixture.source, "IsClient", true);
+        Set(fixture.source, "hosting", false);
+        Set(fixture.source, "mySlot", slot);
+        fixture.local = ResidualLocalGun(gunId);
+        fixture.host = New();
+        fixture.host.FixturePeer(slot, false);
+        Pump(fixture.source, 0);
+        Require(fixture.source.fixtureSent.Count == 1, "898-client-open-count");
+        EtgMultiplayer.AuthoredAudioDeliveryWire.Frame open = ResidualRead(fixture.source.fixtureSent[0]);
+        Require(open.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Open && open.Stream != 0, "898-client-open");
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = fixture.host;
+        Invoke(fixture.host, "HandleAuthoredAudioUplink", fixture.source.fixtureSent[0], fixture.host.FixtureConnection(slot));
+        Require(fixture.host.fixtureSent.Count == 1, "898-open-ack-count");
+        EtgMultiplayer.AuthoredAudioDeliveryWire.Frame ack = ResidualRead(fixture.host.fixtureSent[0]);
+        Require(ack.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Ack && ack.Stream == open.Stream
+            && ack.Sequence == 0, "898-open-ack");
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = fixture.source;
+        Invoke(fixture.source, "HandleAuthoredAudioUplinkAck", fixture.host.fixtureSent[0]);
+        fixture.source.fixtureSent.Clear();
+        fixture.host.fixtureSent.Clear();
+        Invoke(fixture.source, "CaptureAuthoredAudioOrigin");
+        return fixture;
+    }
+    private static void ResidualUplinkExchange(ResidualUplinkFixture fixture, float now)
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = fixture.host;
+        foreach (byte[] packet in fixture.source.fixtureSent.ToArray())
+            Invoke(fixture.host, "HandleAuthoredAudioUplink", packet, fixture.host.FixtureConnection(fixture.slot));
+        fixture.source.fixtureSent.Clear();
+        // Source PostEvent calls happen before this host-only observation window.
+        AkSoundEngine.during = delegate {
+            fixture.hostPosts.Add(AkSoundEngine.lastName);
+            fixture.hostTargets.Add(AkSoundEngine.lastEmitter);
+        };
+        Pump(fixture.host, now);
+        AkSoundEngine.during = null;
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance = fixture.source;
+        foreach (byte[] packet in fixture.host.fixtureSent.ToArray())
+        {
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame = ResidualRead(packet);
+            if (frame.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Ack)
+                Invoke(fixture.source, "HandleAuthoredAudioUplinkAck", packet);
+        }
+        fixture.host.fixtureSent.Clear();
+    }
+
     // --- registration -------------------------------------------------------------------------
     private static void RegisterResidualTests()
     {
         Console.WriteLine("CAPS " + ResidualCaps());
+
+        // #898 targets: 149 is the real duck-gun ID; 15 deliberately models another gun posting
+        // the same manager duck boundary, not a claim that its native gun body emits duck audio.
+        foreach (int gunId in new[] { 149, 15 })
+        foreach (string lastName in new[] { ResidualLower, ResidualStop })
+        {
+            int targetGunId = gunId;
+            string targetName = lastName;
+            string target = gunId == 149 ? "gun149" : "other-gun-fake";
+            target += lastName == ResidualLower ? "-lower" : "-stop";
+            Test("target898-client-" + target + "-position-does-not-repost", delegate {
+                byte slot = (byte)(targetGunId == 149 ? 1 : 3);
+                ResidualUplinkFixture fixture = ResidualLocalUplink(slot, targetGunId);
+                AkSoundEngine.PostEvent(ResidualLower, fixture.local.manager.gameObject);
+                Require((int)Member(Get(fixture.source, "authoredAudioJournal"), "Count") == 1, "898-real-capture-journal");
+                Pump(fixture.source, 1);
+                Require(fixture.source.fixtureSent.Count == 1, "898-lower-wire-count");
+                EtgMultiplayer.AuthoredAudioDeliveryWire.Frame latest = ResidualRead(fixture.source.fixtureSent[0]);
+                Require(latest.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Event && latest.Site == 6
+                    && latest.Name == ResidualLower && latest.OwnerSlot == slot && latest.OwnerId == targetGunId
+                    && latest.Guid == "s" + slot + ":g" + targetGunId + ":t1", "898-lower-wire-identity");
+                ResidualUplinkExchange(fixture, 1);
+                Require(fixture.hostPosts.Count == 1 && fixture.hostPosts[0] == ResidualLower
+                    && object.ReferenceEquals(fixture.hostTargets[0], fixture.local.manager.gameObject), "898-lower-host-once");
+                if (targetName == ResidualStop)
+                {
+                    AkSoundEngine.PostEvent(ResidualStop, fixture.local.manager.gameObject);
+                    Pump(fixture.source, 1.1f);
+                    Require(fixture.source.fixtureSent.Count == 1, "898-stop-wire-count");
+                    EtgMultiplayer.AuthoredAudioDeliveryWire.Frame stop = ResidualRead(fixture.source.fixtureSent[0]);
+                    Require(stop.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Event && stop.Site == 6
+                        && stop.Name == ResidualStop && stop.OwnerLease == latest.OwnerLease
+                        && stop.EmitterLease == latest.EmitterLease && stop.Guid == latest.Guid, "898-stop-same-tenure");
+                    latest = stop;
+                    ResidualUplinkExchange(fixture, 1.1f);
+                    Require(fixture.hostPosts.Count == 2 && fixture.hostPosts[1] == ResidualStop, "898-stop-host-once");
+                }
+                int expectedPosts = fixture.hostPosts.Count;
+                ulong captureSequence = (ulong)Get(fixture.source, "authoredAudioSequence");
+                int observations = Copy(fixture.source).Length;
+                Require((int)Member(Get(fixture.source, "authoredAudioJournal"), "Count") == 0, "898-journal-drained");
+                fixture.local.gun.transform.position = new Vector3(8f, 13f, 0f);
+                Pump(fixture.source, 1.2f);
+                Require(fixture.source.fixtureSent.Count == 1, "898-lifecycle-position-count");
+                EtgMultiplayer.AuthoredAudioDeliveryWire.Frame position = ResidualRead(fixture.source.fixtureSent[0]);
+                Require(position.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Position && position.Site == 6
+                    && position.Name == targetName && position.Stream == latest.Stream && position.Sequence > latest.Sequence
+                    && position.CaptureSequence == latest.CaptureSequence && position.OwnerSlot == slot
+                    && position.OwnerId == targetGunId && position.OwnerLease == latest.OwnerLease
+                    && position.EmitterLease == latest.EmitterLease && position.Guid == latest.Guid
+                    && position.X == 8f && position.Y == 13f && position.Z == 0f, "898-real-position-same-tenure-new-sequence");
+                Require((ulong)Get(fixture.source, "authoredAudioSequence") == captureSequence
+                    && Copy(fixture.source).Length == observations
+                    && (int)Member(Get(fixture.source, "authoredAudioJournal"), "Count") == 0, "898-position-without-new-capture");
+                ResidualUplinkExchange(fixture, 1.2f);
+                Require(fixture.hostPosts.Count == expectedPosts, "898-position-must-not-repost-duck");
+                IDictionary endpoints = (IDictionary)Get(fixture.host, "authoredAudioUplinks");
+                object endpoint = endpoints[new EtgMultiplayer.PeerHandle { id = slot }];
+                Require((int)Member(Member(endpoint, "inbox"), "Count") == 0, "898-position-consumed");
+                IDictionary emitters = (IDictionary)Member(Member(endpoint, "lane"), "emitters");
+                Require(emitters.Count == 1 && (bool)Member(emitters[latest.EmitterLease], "duckLowered")
+                    == (targetName == ResidualLower), "898-position-keeps-duck-state");
+            });
+        }
+        Test("control898-host-uplink-duck-events-and-duplicates", delegate {
+            ResidualUplinkFixture fixture = ResidualLocalUplink(1, 149);
+            int expectedPosts = 0;
+            foreach (string name in new[] { ResidualLower, ResidualStop })
+            {
+                AkSoundEngine.PostEvent(name, fixture.local.manager.gameObject);
+                float now = 1f + expectedPosts * 0.1f;
+                Pump(fixture.source, now);
+                Require(fixture.source.fixtureSent.Count == 1, "898-event-control-wire-count");
+                byte[] packet = fixture.source.fixtureSent[0];
+                EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame = ResidualRead(packet);
+                Require(frame.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Event && frame.Site == 6
+                    && frame.Name == name, "898-event-control-wire");
+                ResidualUplinkExchange(fixture, now);
+                expectedPosts++;
+                Require(fixture.hostPosts.Count == expectedPosts && fixture.hostPosts[expectedPosts - 1] == name
+                    && object.ReferenceEquals(fixture.hostTargets[expectedPosts - 1], fixture.local.manager.gameObject), "898-event-control-host-once");
+                EtgMultiplayer.EtgMultiplayerPlugin.Instance = fixture.host;
+                Invoke(fixture.host, "HandleAuthoredAudioUplink", packet, fixture.host.FixtureConnection(1));
+                ResidualUplinkExchange(fixture, now + 0.01f);
+                Require(fixture.hostPosts.Count == expectedPosts, "898-duplicate-event-no-repost");
+            }
+            Require(ResidualViolations("m1", new[] { "lower", "stop" }).Count == 0);
+        });
+        Test("control898-host-uplink-lowered-end-recovers-and-cleans-once", delegate {
+            ResidualUplinkFixture fixture = ResidualLocalUplink(1, 149);
+            AkSoundEngine.PostEvent(ResidualLower, fixture.local.manager.gameObject);
+            Pump(fixture.source, 1);
+            Require(fixture.source.fixtureSent.Count == 1);
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame lower = ResidualRead(fixture.source.fixtureSent[0]);
+            ResidualUplinkExchange(fixture, 1);
+            Require(fixture.hostPosts.Count == 1 && fixture.hostPosts[0] == ResidualLower);
+            fixture.local.gun.CurrentOwner = null; // normal ownership retirement, not a constructed End.
+            Pump(fixture.source, 1.1f);
+            Require(fixture.source.fixtureSent.Count == 1, "898-end-control-wire-count");
+            byte[] endPacket = fixture.source.fixtureSent[0];
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame end = ResidualRead(endPacket);
+            Require(end.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.End && end.Site == 6
+                && end.Name == ResidualLower && end.OwnerLease == lower.OwnerLease
+                && end.EmitterLease == lower.EmitterLease && end.Guid == lower.Guid
+                && end.Sequence > lower.Sequence, "898-end-control-same-tenure");
+            ResidualUplinkExchange(fixture, 1.1f);
+            Require(fixture.hostPosts.Count == 2 && fixture.hostPosts[1] == ResidualStop, "898-end-recovers-stop-once");
+            IDictionary endpoints = (IDictionary)Get(fixture.host, "authoredAudioUplinks");
+            object lane = Member(endpoints[new EtgMultiplayer.PeerHandle { id = 1 }], "lane");
+            Require(((IDictionary)Member(lane, "emitters")).Count == 0
+                && (int)Member(Member(lane, "cleanup"), "Count") == 0, "898-end-cleanup-drained");
+            EtgMultiplayer.EtgMultiplayerPlugin.Instance = fixture.host;
+            Invoke(fixture.host, "HandleAuthoredAudioUplink", endPacket, fixture.host.FixtureConnection(1));
+            ResidualUplinkExchange(fixture, 1.15f);
+            Require(fixture.hostPosts.Count == 2, "898-duplicate-end-no-second-stop");
+            Require(ResidualViolations("m1", new[] { "lower", "end" }).Count == 0);
+        });
+        Test("control898-host-uplink-site5-position-updates-without-post", delegate {
+            ResidualUplinkFixture fixture = ResidualLocalUplink(2, 15);
+            AkSoundEngine.PostEvent("Play_WPN_ak47_01", fixture.local.gun.gameObject);
+            Pump(fixture.source, 1);
+            Require(fixture.source.fixtureSent.Count == 1);
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame audio = ResidualRead(fixture.source.fixtureSent[0]);
+            Require(audio.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Event && audio.Site == 5);
+            ResidualUplinkExchange(fixture, 1);
+            Require(fixture.hostPosts.Count == 1 && fixture.hostPosts[0] == "Play_WPN_ak47_01");
+            int positions = AkSoundEngine.positions.Count;
+            fixture.local.gun.transform.position = new Vector3(17f, 23f, 0f);
+            Pump(fixture.source, 1.1f);
+            Require(fixture.source.fixtureSent.Count == 1);
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame position = ResidualRead(fixture.source.fixtureSent[0]);
+            Require(position.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Position && position.Site == 5
+                && position.Name == audio.Name && position.OwnerLease == audio.OwnerLease
+                && position.EmitterLease == audio.EmitterLease && position.Guid == audio.Guid
+                && position.Sequence > audio.Sequence && position.X == 17f && position.Y == 23f, "898-site5-real-position");
+            ResidualUplinkExchange(fixture, 1.1f);
+            Require(fixture.hostPosts.Count == 1 && AkSoundEngine.positions.Count == positions + 1, "898-site5-position-not-post");
+            float[] nativePosition = AkSoundEngine.positions[AkSoundEngine.positions.Count - 1];
+            Require(nativePosition[0] == 17f && nativePosition[1] == 23f
+                && fixture.hostTargets[0].transform.position.x == 17f
+                && fixture.hostTargets[0].transform.position.y == 23f, "898-site5-position-updated");
+        });
+        Test("control898-host-uplink-switch-still-applies", delegate {
+            RequireResidualPreflight(true);
+            ResidualUplinkFixture fixture = ResidualLocalUplink(2, 15);
+            AkSoundEngine.SetSwitch(ResidualSwitchGroup, "fire", fixture.local.gun.gameObject);
+            Pump(fixture.source, 1);
+            Require(fixture.source.fixtureSent.Count == 1);
+            EtgMultiplayer.AuthoredAudioDeliveryWire.Frame frame = ResidualRead(fixture.source.fixtureSent[0]);
+            Require(frame.Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Switch && frame.Site == 5
+                && frame.Name == "fire" && frame.OwnerSlot == 2 && frame.OwnerId == 15, "898-switch-real-capture");
+            int switches = AkSoundEngine.switches.Count;
+            ResidualUplinkExchange(fixture, 1);
+            Require(fixture.hostPosts.Count == 0 && AkSoundEngine.switches.Count == switches + 1
+                && AkSoundEngine.lastSwitchGroup == ResidualSwitchGroup && AkSoundEngine.lastSwitchState == "fire"
+                && !object.ReferenceEquals(AkSoundEngine.switches[AkSoundEngine.switches.Count - 1], fixture.local.gun.gameObject), "898-switch-host-applied");
+        });
 
         // ---- m1: Site 6 duck playback (lower/stop/end/switch/clear/duplicate) -----------------
         Test("m1-duck-lower-stop-posts-pair-once", delegate {

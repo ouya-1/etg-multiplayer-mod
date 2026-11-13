@@ -57,6 +57,12 @@
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
+## 当前音频子范围
+
+#898/PR902 本轮仅在隔离W向latest accepted `6306b1b8829bf08b99474140c3aee0df9b90c266` 正常no-commit/no-ff融合原head `0ea8e8fa9d6611355713e73f014ae6293bbf09f6`（base1f46c2fd），保#494/903、#486/897、#887/900、#892/901和全部main，wire255/compat267/0.267.0不改；当前进度：已勾 2/3（本轮 +0），第三完整独立绑定缺证。当前6306组合尚未执行编译/测试/独立核验，仅七路径具名暂存STOP；无commit/push/API/native/cleanup，不改正式head或主检出WIP/untracked。
+
+原base1f46历史候选：host Site6仅Event播lower/stop，一行消费修复，End前置及wire不改。原r2真实capture/移动/入箱current403/0，actualGit1f46旧403/4恰四target误播断言、其它399 PASS/full464编译0，产品/夹具/原文限定核验仅历史，不冒本轮current执行；原result原样保。r1 current/original403/8前置FAILED、cold wholeSession unverifiable、四TEMP拒清cleanup BLOCKED保，r2已清仅旧记录，本轮不碰旧输出、不扩白名单。#899满窗RelayEnd另票未编辑，End/冷Session框架不混入；recovery identity/音频Switch/NPC残片条件RAW未封口，宝箱永久Recovering RAW已被正常Vitals收敛分支反驳，不新增产品修改。无Unity/Wwise/听感/真实Steam/GC-FPS/部署/发行，未用WINDOW。见[位置误播](weaknet-audio-position-20261113.md)。完整审查仍未完成。
+
 ## 实际覆盖
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。本轮同伴/orbital限定16调用/4源读完本轴State/Ends、周期定义、视觉1.6秒/身份15秒及当前Wire/World局部入口，没有成熟RAW；Envelope完整出口、SDK、作用域真源与大厅floor0未核，不当整体通过。枪魂只读无成熟RAW，#710两旧归因不足已限定反驳，根因仍未定。
