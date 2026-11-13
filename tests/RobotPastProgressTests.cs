@@ -228,7 +228,7 @@ internal static class RobotPastProgressTests
         }), "robot-candidate-does-not-mix-with-other-revisions");
         Check(Enumerable.Range(0, 20).All(length => !EtgMultiplayerPlugin.Valid(validRole.Take(length).ToArray()))
             && !EtgMultiplayerPlugin.Valid(validRole.Concat(new byte[] { 0 }).ToArray()), "robot-event-keeps-exact-length");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "robot-retains-run-scoped-envelope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

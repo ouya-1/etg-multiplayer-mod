@@ -564,7 +564,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278, "candidate-protocol-is-278");
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280, "candidate-protocol-is-280");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");

@@ -339,7 +339,7 @@ internal static class HellClearProgressTests
         Check(!EtgMultiplayerPlugin.Valid(bad), "stat-message-cannot-be-a-personal-hell-flag-event");
         Check(EtgMultiplayerPlugin.Valid(valid) && EtgMultiplayerPlugin.Valid(validAck)
             && EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(20u, 0)), "existing-event-and-both-union-ack-kinds-are-valid");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-278-keeps-both-existing-messages-run-scoped");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

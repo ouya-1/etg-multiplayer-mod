@@ -293,7 +293,7 @@ internal static class DayRuinerAchievementTests
             "typed-event-retains-original-nonzero-event-and-binding-boundary");
         typed[7] = 198;
         Check(!EtgMultiplayerPlugin.Valid(typed), "old-198-peer-cannot-silently-mix-new-typed-contract");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate200-retains-existing-event-and-ack-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

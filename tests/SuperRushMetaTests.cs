@@ -294,7 +294,7 @@ internal static class SuperRushMetaTests
             if (offset == 6) packet[6] = 1; else Array.Clear(packet, offset, 4);
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "reserved-byte-zero-event-and-zero-binding-invalid");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "meta-union-retains-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

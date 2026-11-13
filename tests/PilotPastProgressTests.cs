@@ -319,7 +319,7 @@ internal static class PilotPastProgressTests
             && compatibilityStats.characterWrites[0].character == PlayableCharacters.Guide
             && compatibilityStats.characterWrites[0].flag == CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,
             "old-meta-hell-and-world-consumers-do-not-become-pilot-awards");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "five-kinds-keep-existing-run-envelope-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
