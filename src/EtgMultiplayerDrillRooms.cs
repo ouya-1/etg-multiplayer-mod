@@ -272,8 +272,20 @@ namespace EtgMultiplayer
 
         private void HandleDrillRoomEvent(byte[] packet)
         {
+            if (packet[5] == (byte)DrillRoomOperation.Acknowledgement) return;
             DrillRoomEvent value = DrillRoomWire.Read(packet);
             if (value.Sequence > drillRoomAppliedSequence) pendingDrillRoomEvents[value.Sequence] = value;
+            else SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
+        }
+
+        private void HandleDrillRoomAcknowledgement(byte[] packet, Peer peer)
+        {
+            uint sequence = BitConverter.ToUInt32(packet, 8);
+            if (!peer.drillRoomReplayStarted || sequence > drillRoomSentSequence) return;
+            int acknowledged = (int)sequence;
+            if (acknowledged <= peer.drillRoomAcknowledgedCursor) return;
+            peer.drillRoomAcknowledgedCursor = acknowledged;
+            peer.drillRoomReplayCursor = Math.Max(peer.drillRoomReplayCursor, acknowledged);
         }
 
         private void BeginDrillRoomReplay(Peer peer)
@@ -312,6 +324,14 @@ namespace EtgMultiplayer
                 {
                     if (peer.assignedSlot <= 0 || peer.loadedFloor != hostFloorCounter
                         || !peer.drillRoomReplayStarted || peer.recoveryRequired || peer.lastRx >= PeerTimeout) continue;
+                    if (peer.drillRoomReplayCursor > peer.drillRoomAcknowledgedCursor
+                        && Time.unscaledTime >= peer.drillRoomRetryAt)
+                    {
+                        peer.drillRoomReplayCursor = peer.drillRoomAcknowledgedCursor;
+                        peer.drillRoomRetryAt = Time.unscaledTime + 0.35f;
+                    }
+                    if (peer.drillRoomReplayCursor == peer.drillRoomAcknowledgedCursor)
+                        peer.drillRoomRetryAt = Time.unscaledTime + 0.35f;
                     for (int sent = 0; sent < 4 && peer.drillRoomReplayCursor < drillRoomHistory.Count; sent++)
                     {
                         DrillRoomEvent replay = drillRoomHistory[peer.drillRoomReplayCursor];
@@ -467,6 +487,7 @@ namespace EtgMultiplayer
             if (value.Operation >= DrillRoomOperation.ParticipantEnter) ApplyDrillParticipant(value, context);
             pendingDrillRoomEvents.Remove(value.Sequence);
             drillRoomAppliedSequence = value.Sequence;
+            SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
         }
 
         private void ClearDrillRooms()
@@ -505,6 +526,8 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values)
             {
                 peer.drillRoomReplayCursor = 0;
+                peer.drillRoomAcknowledgedCursor = 0;
+                peer.drillRoomRetryAt = 0f;
                 peer.drillRoomReplayCut = 0;
                 peer.drillRoomReplayStarted = false;
             }

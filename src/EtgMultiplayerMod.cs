@@ -374,6 +374,8 @@ namespace EtgMultiplayer
             public int superhotFloor;
             public GenAuthoritySendState genAuthoritySend;
             public int drillRoomReplayCursor;
+            public int drillRoomAcknowledgedCursor;
+            public float drillRoomRetryAt;
             public uint drillRoomReplayCut;
             public bool drillRoomReplayStarted;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。

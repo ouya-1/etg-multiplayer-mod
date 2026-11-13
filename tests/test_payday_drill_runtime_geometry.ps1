@@ -9,7 +9,7 @@ param(
         'drop-participant-slot', 'skip-participant-return', 'skip-distance-gate',
         'skip-history-record', 'replay-personal-history', 'skip-history-send-result',
         'skip-offline-return-state', 'skip-restore-screen', 'skip-personal-restore',
-        'skip-drill-interact', 'retire-drill-before-enter')]
+        'skip-drill-interact', 'retire-drill-before-enter', 'skip-room-retransmit')]
     [string]$Mutation = 'none',
     [switch]$CompileOnly,
     [switch]$MetadataOnly
@@ -206,6 +206,9 @@ function Apply-SourceMutation([string]$sourceRoot) {
         $new = ''
     } elseif ($Mutation -eq 'replay-personal-history') {
         $old = '&& replay.Operation >= DrillRoomOperation.ParticipantEnter)'
+        $new = '&& false)'
+    } elseif ($Mutation -eq 'skip-room-retransmit') {
+        $old = '&& Time.unscaledTime >= peer.drillRoomRetryAt)'
         $new = '&& false)'
     } elseif ($Mutation -eq 'skip-history-send-result') {
         $old = 'if (result != SendResult.Sent && result != SendResult.BufferConsumed) break;'

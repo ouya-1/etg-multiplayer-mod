@@ -854,6 +854,8 @@ namespace EtgMultiplayer
             // A retained participant is not a receipt from its next connection.
             connection.loadedFloor = 0;
             connection.drillRoomReplayCursor = 0;
+            connection.drillRoomAcknowledgedCursor = 0;
+            connection.drillRoomRetryAt = 0f;
             connection.drillRoomReplayCut = 0;
             connection.drillRoomReplayStarted = false;
             if (!IsClient) CaptureDrillParticipantPosition(connection);

@@ -1058,6 +1058,8 @@ namespace EtgMultiplayer
         public bool recoveryRequired;
         public float lastRx;
         public int drillRoomReplayCursor;
+        public int drillRoomAcknowledgedCursor;
+        public float drillRoomRetryAt;
         public uint drillRoomReplayCut;
         public bool drillRoomReplayStarted;
     }
@@ -1092,6 +1094,7 @@ namespace EtgMultiplayer
         public int hostFloorCounter;
         public byte mySlot;
         public Guid participantId;
+        public readonly List<byte[]> DrillAcknowledgements = new List<byte[]>();
         public bool LocalDowned;
         public const float PeerTimeout = 8f;
         public readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
