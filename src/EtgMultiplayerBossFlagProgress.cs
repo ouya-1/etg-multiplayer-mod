@@ -113,7 +113,18 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             if (!appliedBossFlagProgress.Contains(eventId))
             {
-                GameStatsManager.Instance.SetFlag((GungeonFlags)BitConverter.ToInt32(packet, 16), true);
+                GungeonFlags flag = (GungeonFlags)BitConverter.ToInt32(packet, 16);
+                GameStatsManager.Instance.SetFlag(flag, true);
+                if (flag == GungeonFlags.BOSSKILLED_DRAGUN || flag == GungeonFlags.BOSSKILLED_HIGHDRAGUN)
+                {
+                    PlayableCharacters character = GameManager.Instance.PrimaryPlayer.characterIdentity;
+                    if (character == PlayableCharacters.Robot)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_WITH_ROBOT, true);
+                    if (character == PlayableCharacters.Bullet)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_WITH_BULLET, true);
+                    if (character == PlayableCharacters.Eevee)
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_PARADOX, true);
+                }
                 appliedBossFlagProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];

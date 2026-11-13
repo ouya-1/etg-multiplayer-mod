@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-14（#504/原PR530当前融合候选`2669750f`，wire255/compat272/0.272.0；新full467、CLR52、IL17、opcode205与badge42/5离线已检，限定独立核完成）。当前进度：已勾2/4（本轮+0），原S1/S2保留；N1/N2、实机、平台与持久化未验，原失败/缺证不改。#506原PR528已合关/compat271，#512原PR525已合关/compat270，既有接受与失败/缺证保持；未用WINDOW，不动Release/正式DLL0.271.0。
+更新：2026-11-14。#504原PR530已合关2/4(+0)、compat272；#505原PR532融合当前main`b7bff2b7`为`0211c8a8`，wire255/compat273/0.273.0，新full467/CLR73/IL20/opcode205/badge42/5及限定独立核完成。两票N1/N2、实机、平台与持久化未验，原失败/缺证保留；#506/#512旧接受不改。未用WINDOW，不动Release/正式DLL0.271.0。
 
 #492已接受记录（2026-11-13）：当轮accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
 
@@ -26,7 +26,7 @@
 | A03 session统计 | 个人 / 回写各自存档 | — / — | GameStatsManager:422/324/201；HostCheckpointState:275；#7 | 既定：恢复统计不是一次原生增量事件 |
 | A04 成就提示 | 个人 / 回写各自存档 | — / — | GameStatsManager:465/1081；#14 E14 | 沿原生：合法本地writer触发原判断，不直接全开平台成就 |
 | A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2983；BulletBroDeath:24；BossStatues:129；#504原PR530 | 2/4（+0）：22普通原旗融合compat272；当前full467/CLR52/IL17及接线已检，原首轮失败保；N1/N2、实机/平台/持久化未验，Past/教程/模板不混 |
-| A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–3006按原角色/模式 | 已定待实现：Robot/Bullet/Eevee各看本人，Blessing/Turbo留B，不广播主机角色结论 |
+| A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–2997；#505原PR532 | 2/4(+0)：合格10500/19001后本人Robot/Bullet/Eevee三位消费，compat273；当前73/20/full与限定核完成，实机/持久化未验，Blessing/Turbo另票 |
 | A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 已原PR528合关2/4（+0）：当前48/18/full已检；原有效事件各账号调用原+1，death/remove不代资格；N1/N2/实机/内部写入/持久化未验，原d4/baeb仅历史 |
 | A08 mod结算击杀 | 主机权威 / 仅会话内临时 | — / 主机裁决后广播 | Combat:1054/1123；#436 PR437 | 既定：致命信用与世界Boss总数，不写个人永久击杀 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | — / — | HealthHaver:741；DeathPage:240/248；Lifecycle:439 | 既定：失活原双人页不代永久ENEMIES_KILLED，本局走mod结算 |
@@ -70,6 +70,12 @@
 - 三BossFlag测试保原52 CLR/17只读Cecil具名控制；CLR旧字节负控179→254，版本期望wire255/compat272，Cecil另验Plugin0.272.0。runner保Source/必填Out与完整actual BossFlagProgress/Protocol/Policy/ReliableStream，增可选GameDirectory用于worktree读取真实游戏BepInEx/core，增/noconfig与System/System.Core显式引用，不添hash/身份门或清理框架。生成EXE及四工具依赖不自清，交执行会话按本轮来源清理；不碰旧拒清TEMP/local。
 - 候选`2669750f`由main非编辑者实际检查：r1完整467源/63资源/18引用，编译0错误100警告摘要；CLR52/0、badge42/0+wiring5/0.272.0过。IL因主控漏System.Core引用编译CS0234，opcode因预定目录缺Roslyn未运行，整轮失败保留。r2仅补IL引用、opcode改用现机PowerShell7自带Roslyn：IL17/0，opcode231声明/205值可达、policy204/reasons0及内存自测过；仍93通道差异/1未分类，不冒全世界覆盖。五项无超时；不重跑r1成功项，不把r1改全绿。见[实际结果](evidence-bossflag504-20261114/result.json)。
 - 原S1/S2及失败/缺证保留，当前进度：已勾2/4（本轮+0）；CLR仅真实Harmony patch CLR替身，IL仅只读metadata/局部结构，不执行游戏SetFlag/Save。独立源码/原始结果[限定核已完成](evidence-bossflag504-20261114/verification.md)，未发现可证实本票产品缺陷；静态不代执行。未实机、Steam、存档、部署、发行或WINDOW；检查后正常ff原主题、合原PR并行政关功能票，不补勾、不关父，Release/正式DLL0.271.0保持。
+
+## A06 / #505当前融合（2026-11-14）
+
+- 已接受main`b7bff2b7`正常融合原PR532`e62f7a86`，候选`0211c8a8`保原祖先。仅BossFlag去重内新增本人三角色消费，3产品/3tests共六路径；版本为compat273/plugin0.273.0，wire255及E9/EA不变，不回退父接线。原10500/19001门、Robot/Bullet/Eevee三位10501/10502/10504不改，不加alive门、不复制主机角色。
+- 另一只执行代理五命令各一次，无超时、outer均0：full467源/63资源/18引用、0diag100warnings摘要；CLR73/0（原52+21）、IL20/0读本次freshDLL、opcode205可达/policy204/reasons0及自测，badge42/0+wiring5。独立源码与实际原文[限定核完成](evidence-dragun505-20261114/verification.md)，未发现可证实本票缺陷；[实际结果](evidence-dragun505-20261114/result.json)。
+- 当前进度：已勾2/4（本轮+0）。原S1/S2、N1/N2空框、失败/缺证保持，CLR角色/奖励替身及只读IL不代真实Unity/Harmony/双端/倒地身份/平台/退出恢复/落盘。按用户授权合后直接关功能票，不补勾、不关父；未实机/Steam/存档/部署/发行/WINDOW，正式0.271.0不动。当前CLR/IL生成EXE和复制依赖已精确清，保freshDLL/Git轻证，旧local及保护拒绝不动。
 
 ## #504原候选与真实资格（2026-11-06，历史）
 

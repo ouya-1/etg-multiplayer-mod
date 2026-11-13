@@ -677,7 +677,8 @@ namespace EtgMultiplayer
         // #504: compatibility 272 adds run-scoped native boss flags and ACK as 0xE9/0xEA;
         // existing hunt/kill/map/audio contracts and gameplay wire byte255 stay unchanged.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 272;
+        // #505: compatibility 273 adds own-character flags to qualified Dragun E9 consumption.
+        public const int CompatibilityRevision = 273;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

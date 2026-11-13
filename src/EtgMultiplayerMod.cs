@@ -105,7 +105,8 @@ namespace EtgMultiplayer
         // 0.270.0 = **未部署**：#512 既有0xE5[6]新增16B石柱组资格kind1，E6仍12B/kind0；wire byte仍255。
         // 0.271.0 = **未部署**：#506 原生击杀累计事件与ACK使用run-scoped 0xE7/0xE8；内包wire byte仍255。
         // 0.272.0 = **未部署**：#504 普通Boss原奖旗事件与ACK使用run-scoped 0xE9/0xEA；内包wire byte仍255。
-        public const string PluginVersion = "0.272.0";
+        // 0.273.0 = **未部署**：#505 既有E9合格枪龙事件按本人角色消费三原位；内包wire byte仍255。
+        public const string PluginVersion = "0.273.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
