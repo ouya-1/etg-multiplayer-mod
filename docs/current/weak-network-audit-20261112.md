@@ -69,6 +69,12 @@
 
 原6306历史current401/0、Git修前401/3恰gun/duck/双租约终点数量断言、398其它PASS及full464编译0、分立限定核验均保，不冒当前组合证据；旧result原样。原四899-r1已退役历史与所有旧拒清保；当前51生成副本/十一源Git输入和已归档重复日志已按新来源退役，未触任何旧拒清。source合法wire边界非native捕获，Wwise为fake；真实Wwise/Steam/听感及完整独立binding未验、夹具初轮unverifiable保。#906首次capture冷初始化/#907另票，不混修；NPC片压力整体仍unverifiable。见[中继终点](weaknet-audio-relay-end-20261113.md)。全项目审查未完成，未用WINDOW。
 
+## 冷捕获当前子范围
+
+#906/原PR907本轮从accepted `eb860a22f8c5d9edb8df4489c6b5251bbc14fc4e` 正常no-commit/no-ff融合原head `db13a5ecfd5df38ba49a89cacbeac0281df24994`（source95640d23/base6943a9be），保#899/910 Transport退休End、#898/904 Playback位置修复、#492/908及全部主线，未触ActiveEffects911，wire255/compat268/0.268.0不变。产品仅原Capture44行；Residual保#899六例与#898八例/helper/slot，追加原13 cold tests，child保当前三个路径参数并追加Cold源两行。当前进度：已勾 3/3（本轮 +0），仅原限定离线。固定Git候选c2d0d6e9后，main实际当前422/0、actualGit eb同fixture422/8精确八first-record/scope-sequence标签，其余414据summary；full465/63/18/0diag100warn、badge42/0+wiring5/268，outer0/0/1/0。整合树快进同commit，应用后full/badge另0/0，未重跑422；产品/夹具/raw分立限定静态核不代执行，见[当前轻证](evidence-audio906-current-20261113/current-r1/execution.md)。
+
+原6943基线/受检95640d23历史：枪原资格通过后、tenure lookup前refresh，typedOrigin传Publish，savedstop先原Current资格、refresh后再Current，失效走原fallback。外层提前refresh设计refuted、初unverifiable/强化听感断言及独立binding缺证保。原416/0，Git6943旧416/8精确八first/scope/savedStop首记录或新sequence目标，408其它全过/full464编译0；不冒当前eb组合结果，原result原样。四原TEMP已清仅原main来源；本轮新正负生成源/EXE/依赖/十一Git源及字面归档后的重复日志已按新来源退役，现场清理非独立核，不碰旧拒清；真实Harmony/Wwise/听感/Steam/wholeSession/native未验，不增第三binding门、不做部署。#899已PR910合关，仅保原限定验收，不混修。见[冷捕获](weaknet-audio-cold-capture-20261113.md)。全项目审查未完成，未用WINDOW。
+
 ## 实际覆盖
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。本轮同伴/orbital限定16调用/4源读完本轴State/Ends、周期定义、视觉1.6秒/身份15秒及当前Wire/World局部入口，没有成熟RAW；Envelope完整出口、SDK、作用域真源与大厅floor0未核，不当整体通过。枪魂只读无成熟RAW，#710两旧归因不足已限定反驳，根因仍未定。

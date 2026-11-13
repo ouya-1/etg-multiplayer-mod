@@ -410,36 +410,37 @@ namespace EtgMultiplayer
         // --- gun observations ------------------------------------------------------------------
         private void AuthoredAudioObserveGunPost(string eventName, GameObject emitter)
         {
+            AuthoredAudioOrigin origin;
             if (eventName.StartsWith("Play_WPN_", StringComparison.Ordinal)
                 || eventName.StartsWith("Stop_WPN_", StringComparison.Ordinal))
             {
                 if (!authoredAudioGunEventReady) return;
-                AuthoredAudioGunTenure tenure = AuthoredAudioTenureForEmitter(emitter);
+                AuthoredAudioGunTenure tenure = AuthoredAudioTenureForEmitter(emitter, out origin);
                 if (tenure == null) return;
-                AuthoredAudioPublishGunEvent(tenure, eventName, emitter, 5, AuthoredAudioObservationEvent, false);
+                AuthoredAudioPublishGunEvent(tenure, origin, eventName, emitter, 5, AuthoredAudioObservationEvent, false);
                 return;
             }
             if (eventName != AuthoredAudioDuckLower && eventName != AuthoredAudioDuckStop) return;
             if (!authoredAudioDuckReady) return;
             GameObject manager = AuthoredAudioGameManagerObject();
             if (manager == null || !object.ReferenceEquals(emitter, manager)) return;
-            AuthoredAudioGunTenure duckTenure = AuthoredAudioDuckTenure(eventName);
+            AuthoredAudioGunTenure duckTenure = AuthoredAudioDuckTenure(eventName, out origin);
             if (duckTenure == null) return;
-            AuthoredAudioPublishGunEvent(duckTenure, eventName, manager, 6, AuthoredAudioObservationEvent, false);
+            AuthoredAudioPublishGunEvent(duckTenure, origin, eventName, manager, 6, AuthoredAudioObservationEvent, false);
         }
 
         private void AuthoredAudioObserveGunSwitch(string state, GameObject emitter)
         {
-            AuthoredAudioGunTenure tenure = AuthoredAudioTenureForEmitter(emitter);
+            AuthoredAudioOrigin origin;
+            AuthoredAudioGunTenure tenure = AuthoredAudioTenureForEmitter(emitter, out origin);
             if (tenure == null || tenure.lastSwitch == state) return;
             tenure.lastSwitch = state;
-            AuthoredAudioPublishGunEvent(tenure, state, emitter, 5, AuthoredAudioObservationSwitch, true);
+            AuthoredAudioPublishGunEvent(tenure, origin, state, emitter, 5, AuthoredAudioObservationSwitch, true);
         }
 
-        private void AuthoredAudioPublishGunEvent(AuthoredAudioGunTenure tenure, string eventName,
-            GameObject emitter, int site, byte frameKind, bool usesStateAsName)
+        private void AuthoredAudioPublishGunEvent(AuthoredAudioGunTenure tenure, AuthoredAudioOrigin origin,
+            string eventName, GameObject emitter, int site, byte frameKind, bool usesStateAsName)
         {
-            AuthoredAudioOrigin origin = CaptureAuthoredAudioOrigin();
             if (origin.plugin == null) return;
             GameObject gunObject = AuthoredAudioGunObject(tenure.gun);
             if (gunObject == null) return;
@@ -503,21 +504,27 @@ namespace EtgMultiplayer
             catch (Exception) { return null; }
         }
 
-        private AuthoredAudioGunTenure AuthoredAudioDuckTenure(string eventName)
+        private AuthoredAudioGunTenure AuthoredAudioDuckTenure(string eventName, out AuthoredAudioOrigin origin)
         {
+            origin = default(AuthoredAudioOrigin);
             if (eventName == AuthoredAudioDuckLower)
             {
                 object gun = AuthoredAudioLocalPlayerGun();
-                AuthoredAudioGunTenure lower = gun == null ? null : AuthoredAudioTenureForGun(gun);
+                AuthoredAudioGunTenure lower = gun == null ? null : AuthoredAudioTenureForGun(gun, out origin);
                 authoredAudioDuckLowerTenure = lower;
                 return lower;
             }
             AuthoredAudioGunTenure recorded = authoredAudioDuckLowerTenure;
             authoredAudioDuckLowerTenure = null;
             if (recorded != null && AuthoredAudioGunSourceCurrent(AuthoredAudioGunSourceOf(recorded)))
-                return recorded;
+            {
+                origin = CaptureAuthoredAudioOrigin();
+                if (origin.plugin == null) return null;
+                // A scope refresh retires the saved tenure; only a still-current one owns this stop.
+                if (AuthoredAudioGunSourceCurrent(AuthoredAudioGunSourceOf(recorded))) return recorded;
+            }
             object fallback = AuthoredAudioLocalPlayerGun();
-            return fallback == null ? null : AuthoredAudioTenureForGun(fallback);
+            return fallback == null ? null : AuthoredAudioTenureForGun(fallback, out origin);
         }
 
         // Install/probe diagnostics must be present in the native log. LogBoth is resolved through
@@ -604,18 +611,20 @@ namespace EtgMultiplayer
             return AuthoredAudioGameObjectOf(gun);
         }
 
-        private AuthoredAudioGunTenure AuthoredAudioTenureForEmitter(GameObject emitter)
+        private AuthoredAudioGunTenure AuthoredAudioTenureForEmitter(GameObject emitter, out AuthoredAudioOrigin origin)
         {
+            origin = default(AuthoredAudioOrigin);
             if (emitter == null || authoredAudioGameObjectGetComponentType == null || authoredAudioGunType == null)
                 return null;
             object gun = null;
             try { gun = authoredAudioGameObjectGetComponentType.Invoke(emitter, new object[] { authoredAudioGunType }); }
             catch (Exception) { gun = null; }
-            return gun == null ? null : AuthoredAudioTenureForGun(gun);
+            return gun == null ? null : AuthoredAudioTenureForGun(gun, out origin);
         }
 
-        private AuthoredAudioGunTenure AuthoredAudioTenureForGun(object gun)
+        private AuthoredAudioGunTenure AuthoredAudioTenureForGun(object gun, out AuthoredAudioOrigin origin)
         {
+            origin = default(AuthoredAudioOrigin);
             if (gun == null || authoredAudioGunOwnerProperty == null) return null;
             object owner = null;
             try { owner = authoredAudioGunOwnerProperty.GetValue(gun, null); }
@@ -625,6 +634,9 @@ namespace EtgMultiplayer
             if (IsClient && (slot <= 0 || slot > 3)) return null;
             int gunId = AuthoredAudioGunId(gun);
             if (gunId < 0 || gunId > ushort.MaxValue) return null;
+            // Refresh only an eligible source, before looking up a tenure or its switch state.
+            origin = CaptureAuthoredAudioOrigin();
+            if (origin.plugin == null) return null;
             AuthoredAudioGunTenure current;
             if (authoredAudioGunTenures.TryGetValue(slot, out current)
                 && object.ReferenceEquals(current.gun, gun) && object.ReferenceEquals(current.player, owner)
