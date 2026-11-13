@@ -1,0 +1,140 @@
+using System;
+using System.Collections.Generic;
+
+// #937: compile the actual body consumer. The tk2d boundary models normal Loop
+// Play/SetFrame/Update contracts only; it is not native Unity or event execution.
+namespace UnityEngine
+{
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static int Clamp(int v, int a, int b) { return Math.Max(a, Math.Min(b, v)); }
+        public static int Abs(int v) { return Math.Abs(v); }
+        public static float Min(float a, float b) { return Math.Min(a, b); }
+    }
+}
+public sealed class HealthHaver { public bool HasHealthBar; }
+public sealed class AIActor
+{
+    public object gameObject = new object(); public HealthHaver healthHaver = new HealthHaver();
+    public tk2dSpriteAnimator animator;
+    public T GetComponent<T>() where T : class { return animator as T; }
+    public T GetComponentInChildren<T>() where T : class { return animator as T; }
+    public int GetInstanceID() { return GetHashCode(); }
+}
+public sealed class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[16]; }
+public sealed class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
+public sealed class tk2dSpriteAnimationClip
+{
+    public enum WrapMode { Loop, PingPong }
+    public tk2dSpriteAnimationFrame[] frames; public float fps = 10f; public WrapMode wrapMode;
+}
+public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
+public sealed class tk2dBaseSprite
+{
+    public object gameObject; public tk2dSpriteCollectionData Collection; public int spriteId;
+    public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; }
+}
+public sealed class tk2dSpriteAnimator
+{
+    public object gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
+    public float clipTime; public bool enabled = true; public int shownFrame;
+    public int CurrentFrame
+    {
+        get
+        {
+            int length = CurrentClip.frames.Length;
+            if (CurrentClip.wrapMode != tk2dSpriteAnimationClip.WrapMode.PingPong) return (int)clipTime % length;
+            int phase = (int)clipTime % (2 * length - 2);
+            return phase < length ? phase : 2 * length - 2 - phase;
+        }
+    }
+    public void Play(tk2dSpriteAnimationClip clip, float start, float fps)
+    { CurrentClip = clip; clipTime = start * (fps > 0f ? fps : clip.fps); shownFrame = CurrentFrame; }
+    public void SetFrame(int frame, bool events) { shownFrame = frame; }
+    public void UpdateAnimation(float dt) { clipTime += dt * CurrentClip.fps; shownFrame = CurrentFrame; }
+}
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private sealed class EnemyState
+        {
+            public AIActor actor; public tk2dSpriteAnimator animator; public byte clipIndex, frameIndex;
+            public float replicaFrameNudgeAt = -1000f;
+        }
+        private float replicaFrameNudgeAt = -1000f;
+        private long replicaFrameNudges, replicaAnimatorEnabled, replicaAnimatorLookups, enemyBodyFrameInvalid;
+        private float enemyBodyDiagAt;
+        private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
+        private void LogBoth(string text) { }
+        private static int checks, failures;
+        private static void Check(bool value, string label) { checks++; if (!value) throw new Exception("FAIL " + label); }
+        private static EnemyState State(bool boss, byte target, out tk2dBaseSprite sprite)
+        {
+            AIActor actor = new AIActor(); actor.healthHaver.HasHealthBar = boss;
+            tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData();
+            tk2dSpriteAnimationFrame[] frames = new tk2dSpriteAnimationFrame[16];
+            for (int i = 0; i < frames.Length; i++) frames[i] = new tk2dSpriteAnimationFrame { spriteCollection = collection, spriteId = i };
+            tk2dSpriteAnimationClip clip = new tk2dSpriteAnimationClip { frames = frames };
+            tk2dSpriteAnimator animator = new tk2dSpriteAnimator { gameObject = actor.gameObject,
+                Library = new tk2dSpriteAnimation { clips = new[] { clip } }, CurrentClip = clip, clipTime = 10f, shownFrame = 10 };
+            actor.animator = animator;
+            sprite = new tk2dBaseSprite { gameObject = actor.gameObject, Collection = collection, spriteId = 10 };
+            return new EnemyState { actor = actor, animator = animator, frameIndex = target };
+        }
+        private static void CorrectHead()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState s = State(false, 2, out sprite);
+            p.ApplyEnemyBodyFrame(1, s, sprite);
+            Check(s.animator.CurrentFrame == 2 && s.animator.shownFrame == 2, "root nudge moves clock and sprite");
+            s.animator.UpdateAnimation(0.1f);
+            Check(s.animator.CurrentFrame == 3 && s.animator.shownFrame == 3, "next root Update advances from corrected clock");
+            s.frameIndex = 12; p.ApplyEnemyBodyFrame(1, s, sprite);
+            Check(s.animator.CurrentFrame == 3, "same entity is still rate limited");
+        }
+        private static void IndependentClocks()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin(); tk2dBaseSprite a, b;
+            EnemyState first = State(false, 2, out a), second = State(false, 2, out b);
+            p.ApplyEnemyBodyFrame(1, first, a); p.ApplyEnemyBodyFrame(2, second, b);
+            Check(p.replicaFrameNudges == 2 && first.animator.shownFrame == 2 && second.animator.shownFrame == 2,
+                "each drifting entity receives its own correction in one tick");
+        }
+        private static void ExistingBranches()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState s = State(false, 4, out sprite); p.ApplyEnemyBodyFrame(1, s, sprite);
+            Check(s.animator.clipTime == 10f && p.replicaFrameNudges == 0, "original greater-than-six tolerance retained");
+            EnemyState boss = State(true, 2, out sprite); p.ApplyEnemyBodyFrame(2, boss, sprite);
+            Check(sprite.spriteId == 2 && boss.animator.clipTime == 10f, "Boss keeps authoritative sprite-only path");
+            boss.frameIndex = 255; sprite.spriteId = 8; p.ApplyEnemyBodyFrame(2, boss, sprite);
+            Check(sprite.spriteId == 8, "no-clip sentinel keeps existing sprite");
+        }
+        private static void PingPongDirection()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState s = State(false, 2, out sprite);
+            s.animator.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.PingPong;
+            s.animator.clipTime = 20f; // current frame 10, descending in a 30-frame period
+            p.ApplyEnemyBodyFrame(1, s, sprite);
+            Check(s.animator.clipTime == 28f && s.animator.shownFrame == 2, "root seek keeps existing PingPong direction");
+            s.animator.UpdateAnimation(0.1f);
+            Check(s.animator.CurrentFrame == 1 && s.animator.shownFrame == 1, "PingPong continues descending after correction");
+        }
+        private static void Run(string name, Action action)
+        { try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
+        public static int Main()
+        {
+            Run("corrected-clock", CorrectHead); Run("per-entity-clocks", IndependentClocks); Run("unchanged-branches", ExistingBranches);
+            Run("pingpong-direction", PingPongDirection);
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=4 checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}

@@ -1,0 +1,31 @@
+#requires -Version 7.0
+param([Parameter(Mandatory)][string]$OutputDirectory)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE' }
+$out = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $out) { throw 'OUTPUT_NOT_FRESH' }
+$null = New-Item -ItemType Directory -Path $out
+$text = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerMod.cs'))
+$method = [regex]::Matches($text, '(?ms)^        private void ApplyEnemyBodyFrame\([^)]*\).*?^        \}')
+if ($method.Count -ne 1) { throw 'BODY_CONSUMER_NOT_UNIQUE' }
+$members = @($method[0].Value)
+foreach ($name in @('ReplicaFrameDriftMax', 'ReplicaFrameNudgeSeconds')) {
+    $constant = [regex]::Matches($text, '(?m)^        private const \w+ ' + $name + ' = [^;]+;')
+    if ($constant.Count -ne 1) { throw "BODY_CONSTANT_NOT_UNIQUE: $name" }
+    $members += $constant[0].Value
+}
+$file = Join-Path $out 'BodyConsumer.cs'
+[IO.File]::WriteAllText($file, 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
+$seekText = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerEnemyChildPlayback.cs'))
+$seek = [regex]::Matches($seekText, '(?ms)^        (?:private|internal) static void Seek\([^)]*\).*?^        \}')
+if ($seek.Count -ne 1) { throw 'BODY_SEEK_NOT_UNIQUE' }
+$seekFile = Join-Path $out 'BodySeek.cs'
+[IO.File]::WriteAllText($seekFile, 'namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + $seek[0].Value + '} }', [Text.UTF8Encoding]::new($false))
+$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$exe = Join-Path $out 'EnemyBodyAnimationClockTests.exe'
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) $file $seekFile (Join-Path $PSScriptRoot 'EnemyBodyAnimationClockTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'BODY_CLOCK_COMPILE_FAILED' }
+& $exe
+if ($LASTEXITCODE -ne 0) { throw 'BODY_CLOCK_TEST_FAILED' }
+exit 0
