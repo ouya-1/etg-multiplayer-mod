@@ -38,7 +38,7 @@
 | A19 霸权币余额 | 个人 / 回写各自存档 | — / 主机裁决后广播 | CurrencyPickup:131；FourPlayerMetaScenario:22/114；#14 | 既定：仅拾取者，不套普通硬币共享收入 |
 | A20 前厅meta库存 | 个人 / 回写各自存档 | — / — | MetaShopController:273/278；ShopItemController:630/649；#10 | 沿原生：买者解锁本人库存，不复制公共地牢货位 |
 | A21 偷窃解锁 | 个人 / 回写各自存档 | — / — | ShopItemController:604/607；#10/#442 | 既定：行动者记stat/flag，仇恨广播不授全队 |
-| A22 角色可选/续局费 | 个人 / 回写各自存档 | — / — | 9个实际FoyerCharacterSelectFlag；Foyer:306；flag:31/47/51；#494 PR514 | 当前融合已检2/4（+0）：本人已保存角色继续免再收新费，正常个人门/5或7保持；真实三恢复/UI/持久化未验，N1/N2不勾 |
+| A22 角色可选/续局费 | 个人 / 回写各自存档 | — / — | 9个实际FoyerCharacterSelectFlag；Foyer:306；flag:31/47/51；#494 PR514 | 已PR903合关2/4（+0）：本人已保存角色继续免再收新费，正常个人门/5或7保持；真实三恢复/UI/持久化未验，N1/N2不勾 |
 | A23 服装/起始枪皮肤 | 个人 / 回写各自存档 | — / — | 7具CharacterCostumeSwapper:25/112；AlternateGunShrine:70 | 沿原生：实际服装看本人角色KILLED_PAST；枪皮肤看KILLED_PAST_ALTERNATE_COSTUME；PS special恒false，不私自开启 |
 | A24 Ledge等任务 | 个人 / 回写各自存档 | — / — | LedgeGoblinHelmet:26/49–57；实际FSM SetSaveFlag；#10/#14 | 缺证收窄：救出28501、三次28505/28515/28525、领奖28540已绑；完整个人交付/生成未闭环，Tailor已归A18 |
 | A25 Hector | 未裁 / 未裁 | — / — | 无已绑定具名源/FSM或可靠wiki对象 | NO_SAMPLE：不猜Hegemony，不称原版不存在 |
@@ -64,7 +64,7 @@
 - runner保Source/Out/RoslynDirectory参数：Source解析当前src或仓库根，fixture随实际Source取同树tests；原21 namedCheck不增删。编译参数加`/noconfig`及System.dll/System.Core.dll引用；新Out仅TEMP直系`etgm-resume494-*`、必须不存在，保显式Out语义。
 - finally仅清本轮生成的RecoveryCharacterCostProduct.cs与RecoveryCharacterCostTests.exe；记录并复核root/祖先owner与reparse、叶owner与reparse，owned前台compiler/run返回后再清。raw compile.log/test.log/result.json字面归档后重复logs已限定退役；两个generated自清，不改实际源、不删old output，不外置全机metadata/hash/manifest框架。
 - 旧Cecil两版本期望执行前经独立比較核确认过期，另单文件仅维护255/0.267.0；原14Check保。本轮实际sourceverifier支持当前值与14判据，未亲核相对原PR仅两期望差异，该差异只mainGit来源，不回退wire255/compat267。原21/14/389历史保，未重跑。
-- 当前受检W538969d7/应用C0c79741d，source12调用/6源及raw另3证据限定核完：两真实selector/fee helper和原Foyer零delay首yield前Begin/回调得到静态支持；fixture自造MoveNext/fee/UI、Cecil指令位置非CFG，不当实际Unity/扣费/存档。main实际full464/63/18/diag0warn100、CLR21/0、Cecil14/0、badge42/5/267，应用后full/badge另过；全src/tests/tools对候选空diff只是main来源，新CLR/Cecil相同输入有限沿用不冒C重跑。精确命令/退出/字面原文见[暂存](evidence-resume494-current-20261113/staged-r1/execution.md)/[应用](evidence-resume494-current-20261113/staged-r1/application.md)/[当前](evidence-resume494-current-20261113/current-r1/result.json)。当前2/4（+0），三真实恢复/UI/永久余额/持久化及独立binding未验，拟正常PR合关不补勾。
+- 当前受检W538969d7/应用C0c79741d，source12调用/6源及raw另3证据限定核完：两真实selector/fee helper和原Foyer零delay首yield前Begin/回调得到静态支持；fixture自造MoveNext/fee/UI、Cecil指令位置非CFG，不当实际Unity/扣费/存档。main实际full464/63/18/diag0warn100、CLR21/0、Cecil14/0、badge42/5/267，应用后full/badge另过；全src/tests/tools对候选空diff只是main来源，新CLR/Cecil相同输入有限沿用不冒C重跑。精确命令/退出/字面原文见[暂存](evidence-resume494-current-20261113/staged-r1/execution.md)/[应用](evidence-resume494-current-20261113/staged-r1/application.md)/[当前](evidence-resume494-current-20261113/current-r1/result.json)。当前2/4（+0），三真实恢复/UI/永久余额/持久化及独立binding未验，已PR903合main5376beed并关494/原514，正文state回读；不补勾。接受后staged续局费和旧存心DLL已具名退役，保当前续局费/回退灯光；当前generated自清、字面归档后重复logs已退役，旧拒清输出与trackedlocal W不强删。
 
 
 ## #486当前融合（2026-11-13）
