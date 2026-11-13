@@ -647,6 +647,7 @@ namespace EtgMultiplayer
                 packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
                     | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
                     | (room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) ? 4 : 0)
+                    | (room.RevealedOnMap ? 32 : 0)
                     | BossWallRoomFlag(room)
                     | (ghostExploredRooms.Contains(room) ? 16 : 0));
                 // Publish live enemies, not the raw list length: a room unseals
@@ -688,8 +689,19 @@ namespace EtgMultiplayer
                 room.enemies = BitConverter.ToUInt16(packet, offset + 6);
                 room.sequence = sequence;
                 int key = NetworkRoomKey(room.origin);
-                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~31) != 0 || incoming.ContainsKey(key)) return;
+                if (room.origin.x < 0 || room.origin.y < 0 || (room.flags & ~63) != 0 || incoming.ContainsKey(key)) return;
                 incoming[key] = room;
+            }
+            if (!IsClient)
+            {
+                foreach (RoomHandler room in GameManager.Instance.Dungeon.data.rooms)
+                {
+                    NetworkRoom state;
+                    if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)
+                        && (state.flags & 32) != 0 && !room.RevealedOnMap)
+                        Minimap.Instance.RevealMinimapRoom(room, true, true, false);
+                }
+                return;
             }
             foreach (KeyValuePair<int, NetworkRoom> pair in incoming)
             {
@@ -770,6 +782,15 @@ namespace EtgMultiplayer
                 return;
             }
             GameManager gm = GameManager.Instance;
+            roomStateTimer -= dt;
+            if (roomStateTimer <= 0f)
+            {
+                roomStateTimer = 0.35f;
+                List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+                uint sequence = ++roomStateSequence;
+                for (int index = 0; index < rooms.Count; index += 128)
+                    SendWorldPacket(BuildRoomStatePacket(rooms, index, Math.Min(128, rooms.Count - index), sequence), manualPeer);
+            }
             roomObservationTimer -= dt;
             if (roomObservationTimer <= 0f)
             {
@@ -800,7 +821,7 @@ namespace EtgMultiplayer
                     // A room any party member has entered is visible on the
                     // host: share the minimap reveal so a teammate's progress
                     // lights up our map too (#5/#6).
-                    if ((state.flags & 2) != 0 && !revealedMapRooms.Contains(room))
+                    if ((state.flags & 34) != 0 && !revealedMapRooms.Contains(room))
                     {
                         revealedMapRooms.Add(room);
                         try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
