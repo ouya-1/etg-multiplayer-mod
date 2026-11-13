@@ -1,6 +1,6 @@
 # D 房间与秘密：归属裁定与地图知识候选
 
-更新：2026-11-13。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；正式 [PR909](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/909) head `e074cf4e`，原 [PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590) 产品`f7522776`、文档/head `3dbad8f2`为其祖先。当前Git候选`1fced6ed`已完成最新主线组合检查，尚未合入main；旧`6943a9be`/`f4883388`结果仍仅历史，不冒当前证据。完整D32先行矩阵在Issue正文，A38/C45/B44候选及缺证不退役，不称整体完成。
+更新：2026-11-13。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；正式 [PR909](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/909) head `e074cf4e`，原 [PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590) 产品`f7522776`、文档/head `3dbad8f2`为其祖先。当前组合已PR915合main79325b03，583/原590/重复909已关闭且正文/state精确回读；保2/4(+0)，源码已合入、实机未验。受检Git`1fced6ed`及旧`6943a9be`/`f4883388`分开，旧结果仍仅历史。完整D32先行矩阵在Issue正文，A38/C45/B44候选及缺证不退役，不称整体完成。
 
 ## 当前整合边界
 
