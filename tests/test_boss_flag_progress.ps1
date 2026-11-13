@@ -14,7 +14,7 @@ if (-not $Out.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { th
 if (Test-Path -LiteralPath $Out) { throw 'Output already exists.' }
 $null = New-Item -ItemType Directory -Path $Out
 $result = [ordered]@{ status = 'INCOMPLETE'; source = $Source; nativeExecution = $false;
-    boundary = 'Complete boss-flag product file, protocol and policy; real Harmony patches CLR actor/Bro/statue stand-ins only. Personal character, flags, achievements, native source qualification, transport, clocks and peer/session owners are stand-ins.' }
+    boundary = 'Complete boss-flag product file, protocol and policy; real Harmony patches CLR actor/Bro/statue and normal/advanced Dragun iterator stand-ins only. Personal character, flags, achievements, native source qualification, transport, clocks and peer/session owners are stand-ins.' }
 try {
     $game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path }
         else { Split-Path -Parent $project }
@@ -41,7 +41,7 @@ try {
     [IO.File]::WriteAllLines((Join-Path $Out 'test.log'), [string[]]$output, [Text.UTF8Encoding]::new($false))
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
-    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or $result.checks -ne 73) { throw 'Fixture failed; see test.log.' }
+    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or $result.checks -ne 188) { throw 'Fixture failed; see test.log.' }
     $result.status = 'PASS_OFFLINE_NOT_NATIVE'
     Write-Output ("BOSS_FLAG_PROGRESS checks={0} failures={1} out={2}" -f $result.checks, $result.failures.Count, $Out)
 }
