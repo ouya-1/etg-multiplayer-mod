@@ -50,8 +50,24 @@ namespace HarmonyLib
         public static FieldInfo Field(Type type, string name) { return type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
         public static MethodInfo Method(Type type, string name) { return type.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
     }
-    public class HarmonyMethod { public HarmonyMethod(MethodInfo method) { } }
-    public class Harmony { public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null) { } }
+    public class HarmonyMethod
+    {
+        public readonly MethodInfo Method;
+        public HarmonyMethod(MethodInfo method) { Method = method; }
+    }
+    public class HarmonyPatch
+    {
+        public MethodInfo Target;
+        public HarmonyMethod Prefix, Postfix;
+    }
+    public class Harmony
+    {
+        public readonly List<HarmonyPatch> Patches = new List<HarmonyPatch>();
+        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null)
+        {
+            Patches.Add(new HarmonyPatch { Target = method, Prefix = prefix, Postfix = postfix });
+        }
+    }
 }
 
 namespace Dungeonator
@@ -61,7 +77,15 @@ namespace Dungeonator
         public IntVector2 basePosition;
         public Vector2 UnitBottomLeft, UnitTopRight;
     }
-    public class RoomHandler { public RoomArea area = new RoomArea(); }
+    public class RoomHandler
+    {
+        public delegate void OnEnteredEventHandler(PlayerController player);
+        public RoomArea area = new RoomArea();
+        public event OnEnteredEventHandler Entered;
+        public event Action OnEnemiesCleared;
+        public void RaiseEntered(PlayerController player) { if (Entered != null) Entered(player); }
+        public void RaiseEnemiesCleared() { if (OnEnemiesCleared != null) OnEnemiesCleared(); }
+    }
     public class Dungeon
     {
         public TileIndices tileIndices = new TileIndices();
@@ -139,10 +163,12 @@ public class SpeculativeRigidbody
 public class PhysicsEngine
 {
     public static PhysicsEngine Instance = new PhysicsEngine();
+    public event Action OnPostRigidbodyMovement;
     public List<SpeculativeRigidbody> Overlaps = new List<SpeculativeRigidbody>();
     public int GhostRegistrations;
     public List<SpeculativeRigidbody> GetOverlappingRigidbodies(SpeculativeRigidbody body) { return Overlaps; }
     public void RegisterOverlappingGhostCollisionExceptions(SpeculativeRigidbody body) { GhostRegistrations++; }
+    public void RaisePostRigidbodyMovement() { if (OnPostRigidbodyMovement != null) OnPostRigidbodyMovement(); }
 }
 public static class StaticReferenceManager { public static List<ForgeHammerController> AllForgeHammers = new List<ForgeHammerController>(); }
 public class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[32]; }
@@ -207,19 +233,27 @@ public class ForgeHammerController
     public tk2dBaseSprite sprite { get { return spriteAnimator.Sprite; } }
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public AIBulletBank bulletBank;
-    public int WorldImpacts, NativeUpdates, ForceStops;
+    public int WorldImpacts, NativeUpdates, ForceStops, PostMovementCalls, EnteredCalls, ActivateCalls, DeactivateCalls;
     public int Phase { get { return (int)m_state; } }
     public bool Active { get { return m_isActive; } }
     public ForgeHammerController(RoomHandler room) { m_room = room; bulletBank = new AIBulletBank { Hammer = this }; }
     public void ConfigureOnPlacement(RoomHandler room) { m_room = room; }
-    public void Start() { }
+    public void Start()
+    {
+        PhysicsEngine.Instance.OnPostRigidbodyMovement += OnPostRigidbodyMovement;
+        m_room.Entered += OnEntered;
+        m_room.OnEnemiesCleared += Deactivate;
+    }
+    public int OnDestroyCalls;
+    public void OnDestroy() { OnDestroyCalls++; }
     public void Update() { }
     public void BeginState(HammerStateUnused state) { }
     public enum HammerStateUnused { None }
     private void UpdateState(HammerState state) { NativeUpdates++; }
-    private void OnPostRigidbodyMovement() { }
-    public void Activate() { m_isActive = true; }
-    public void Deactivate() { m_isActive = false; }
+    private void OnPostRigidbodyMovement() { PostMovementCalls++; }
+    private void OnEntered(PlayerController player) { EnteredCalls++; Activate(); }
+    public void Activate() { m_isActive = true; ActivateCalls++; }
+    public void Deactivate() { m_isActive = false; DeactivateCalls++; }
     private void ForceStop() { ForceStops++; m_state = HammerState.Gone; specRigidbody.enabled = false; }
     private void HandleAnimationEvent() { WorldImpacts++; }
 }
@@ -464,11 +498,79 @@ namespace EtgMultiplayer
                 && !hammer.specRigidbody.enabled && ForgeHammerMovementPrefix(hammer),
                 "host releases an in-flight network target through native ForceStop before offline tracking resumes");
         }
+        private static void LifecycleTests(RoomHandler room)
+        {
+            EtgMultiplayerPlugin hookPlugin = Instance = new EtgMultiplayerPlugin();
+            HarmonyLib.Harmony harmony = new HarmonyLib.Harmony();
+            hookPlugin.InstallForgeHammerHooks(harmony);
+            MethodInfo postfix = typeof(EtgMultiplayerPlugin).GetMethod("ForgeHammerDestroyPostfix",
+                BindingFlags.Public | BindingFlags.Static);
+            HarmonyLib.HarmonyPatch destroyPatch = harmony.Patches.Find(
+                delegate(HarmonyLib.HarmonyPatch patch)
+                {
+                    return patch.Target != null && patch.Target.DeclaringType == typeof(ForgeHammerController)
+                        && patch.Target.Name == "OnDestroy";
+                });
+            Check(destroyPatch != null && destroyPatch.Postfix != null
+                && destroyPatch.Postfix.Method == postfix,
+                "OnDestroy installs the actual forge hammer destroy postfix");
+
+            EtgMultiplayerPlugin plugin = Instance = new EtgMultiplayerPlugin();
+            GameManager.Instance.Dungeon.tileIndices.tilesetId = GlobalDungeonData.ValidTilesets.FORGEGEON;
+            PhysicsEngine.Instance = new PhysicsEngine();
+            ForgeHammerController removed = new ForgeHammerController(room)
+                { PlacedPosition = new IntVector2(21, 19) };
+            ForgeHammerController retained = new ForgeHammerController(room)
+                { PlacedPosition = new IntVector2(27, 19) };
+            plugin.RegisterForgeHammer(removed, room);
+            plugin.RegisterForgeHammer(retained, room);
+            removed.Start();
+            retained.Start();
+            ForgeHammerBinding removedBinding = plugin.forgeHammers[removed];
+            ForgeHammerBinding retainedBinding = plugin.forgeHammers[retained];
+            removedBinding.Id = 4;
+            retainedBinding.Id = 5;
+            plugin.forgeHammerIds[4] = removedBinding;
+            plugin.forgeHammerIds[5] = retainedBinding;
+            removed.OnDestroy();
+            ForgeHammerDestroyPostfix(removed);
+            PhysicsEngine.Instance.RaisePostRigidbodyMovement();
+            room.RaiseEntered(new PlayerController());
+            room.RaiseEnemiesCleared();
+            Check(removed.OnDestroyCalls == 1 && !plugin.forgeHammers.ContainsKey(removed)
+                && !plugin.forgeHammerIds.ContainsKey(4) && plugin.forgeHammers.ContainsKey(retained)
+                && plugin.forgeHammerIds[5] == retainedBinding
+                && retained.PostMovementCalls == 1 && retained.EnteredCalls == 1
+                && retained.ActivateCalls == 1 && retained.DeactivateCalls == 1
+                && removed.PostMovementCalls == 0 && removed.EnteredCalls == 0
+                && removed.ActivateCalls == 0 && removed.DeactivateCalls == 0,
+                "OnDestroy postfix removes both maps and subscriptions without disturbing another hammer");
+
+            plugin = Instance = new EtgMultiplayerPlugin();
+            ForgeHammerController oldHammer = new ForgeHammerController(room)
+                { PlacedPosition = new IntVector2(21, 19) };
+            ForgeHammerController newHammer = new ForgeHammerController(room)
+                { PlacedPosition = new IntVector2(21, 19) };
+            plugin.RegisterForgeHammer(oldHammer, room);
+            plugin.RegisterForgeHammer(newHammer, room);
+            ForgeHammerBinding oldBinding = plugin.forgeHammers[oldHammer];
+            ForgeHammerBinding newBinding = plugin.forgeHammers[newHammer];
+            oldBinding.Id = 1;
+            plugin.forgeHammerIds[1] = oldBinding;
+            ForgeHammerFrame frame = Frame(newBinding, ForgeHammerPhase.Gone, 1, 0);
+            frame.HammerId = 2;
+            plugin.HandleForgeHammer(ForgeHammerWire.Encode(frame, ProtocolRevision));
+            Check(newBinding.Id == 2 && oldBinding.Id == 1 && newBinding.Latest != null
+                && newBinding.Latest.HammerId == 2 && oldBinding.Latest == null
+                && plugin.forgeHammerIds[1] == oldBinding && plugin.forgeHammerIds[2] == newBinding,
+                "same-position unbound hammer receives the new ID without matching the old ID");
+        }
         public static int Main()
         {
             RoomHandler room = Room(10);
             ClientTests(room);
             HostTests(room);
+            LifecycleTests(room);
             Console.WriteLine("checks=" + Checks + " failures=" + Failures);
             return Failures == 0 ? 0 : 1;
         }

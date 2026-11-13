@@ -68,6 +68,7 @@ namespace EtgMultiplayer
         private void InstallNetworkRoomHooks(Harmony harmony)
         {
             InstallPersonalChallengeRevealHooks(harmony);
+            InstallNetworkChallengeRoomHooks(harmony);
             InstallForgeHammerHooks(harmony);
             InstallGripMasterBanishHooks(harmony);
             InstallBelloReactionHooks(harmony);
@@ -904,6 +905,8 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearNetworkChallengeRooms();
+            ClearRoomChallengePlaceables();
             ClearForgeHammers();
             ClearGripMasterBanish();
             ClearBelloReactions();
