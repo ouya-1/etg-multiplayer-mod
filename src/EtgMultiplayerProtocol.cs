@@ -682,7 +682,9 @@ namespace EtgMultiplayer
         // 275: 八项原终点/本人模式与平台成就内容融合，wire byte255不变。
         // #457/#458/#488/#493: compatibility 277 adds room/adrenaline/circle/friendly-fire as EC/ED/EE/EF;
         // Marine E1, Ghost E2/E3/E4 and gameplay wire byte255 retain their existing contracts.
-        public const int CompatibilityRevision = 277;
+        // #480: compatibility 279 adds each participant's native save slot to recovery payloads;
+        // current channels and gameplay wire byte255 stay unchanged.
+        public const int CompatibilityRevision = 280;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

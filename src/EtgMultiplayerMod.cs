@@ -109,7 +109,8 @@ namespace EtgMultiplayer
         // 0.274.0 = **未部署**：#508/#515/#543/#547 E7尾stat与生成Master本人run；wire byte仍255。
         // 0.275.0 = **未部署**：八项原终点/本人模式与平台成就内容融合；wire byte仍255。
         // 0.277.0 = **未部署**：#457/#458/#488/#493 挑战房融合，EC/ED/EE/EF；wire byte仍255。
-        public const string PluginVersion = "0.277.0";
+        // 0.279.0 = **未部署**：#480 本人原生存档槽恢复载荷；保留当前全部通道与wire byte255。
+        public const string PluginVersion = "0.280.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
