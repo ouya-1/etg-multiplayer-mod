@@ -16,6 +16,8 @@ namespace EtgMultiplayer
         internal const byte Blank = 3;
         internal const byte Hit = 4;
         internal const byte Stop = 5;
+        internal const byte HitAck = 6;
+        internal const byte StopAck = 7;
         internal const int Size = 108;
         internal const byte BlackBullet = 1;
         internal const byte IgnoreDamageCaps = 2;
@@ -125,13 +127,14 @@ namespace EtgMultiplayer
         internal static bool TryRead(byte[] packet, out Event value)
         {
             value = new Event();
-            if (packet[6] < Arm || packet[6] > Stop
+            if (packet[6] < Arm || packet[6] > StopAck
                 || packet[5] > 3 || packet[24] > 3
                 || (packet[25] & ~KnownFlags) != 0
                 || (packet[31] & ~(SpeedEffect | DirectFire | FireBullets)) != 0
                 || packet[36] > 2 || packet[37] > 2 || packet[38] > 3) return false;
             float damage = BitConverter.ToSingle(packet, 20);
-            bool zeroDamage = packet[6] == Claim || packet[6] == Blank || packet[6] == Stop;
+            bool zeroDamage = packet[6] == Claim || packet[6] == Blank || packet[6] == Stop
+                || packet[6] == HitAck || packet[6] == StopAck;
             if (BitConverter.ToUInt32(packet, 12) == 0
                 || BitConverter.ToUInt32(packet, 16) == 0
                 || float.IsNaN(damage) || float.IsInfinity(damage)
@@ -237,6 +240,20 @@ namespace EtgMultiplayer
                 new Dictionary<uint, ChallengeFriendlyFireHitResult>();
         }
 
+        private sealed class ChallengeFriendlyFireRequest
+        {
+            public ChallengeFriendlyFireWire.Event Value;
+            public float NextSend;
+        }
+
+        private sealed class ChallengeFriendlyFireDelivery
+        {
+            public ChallengeFriendlyFireWire.Event Value;
+            public float NextSend;
+            public readonly Dictionary<PeerHandle, uint> Recipients = new Dictionary<PeerHandle, uint>();
+        }
+
+        private const float ChallengeFriendlyFireRetry = 0.35f;
         private const float ChallengeFriendlyFireArmReplay = 0.25f;
         private static readonly FieldInfo ChallengeFriendlyFirePiercedField =
             typeof(Projectile).GetField("m_hasPierced", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -250,6 +267,11 @@ namespace EtgMultiplayer
             new Dictionary<ulong, ChallengeFriendlyFireArmedShot>();
         private readonly Dictionary<ulong, ChallengeFriendlyFireShotResult> challengeFriendlyFireResults =
             new Dictionary<ulong, ChallengeFriendlyFireShotResult>();
+        private readonly List<ChallengeFriendlyFireRequest> challengeFriendlyFireRequests =
+            new List<ChallengeFriendlyFireRequest>();
+        private readonly List<ChallengeFriendlyFireDelivery> challengeFriendlyFireDeliveries =
+            new List<ChallengeFriendlyFireDelivery>();
+        private readonly List<PeerHandle> challengeFriendlyFireDepartedRecipients = new List<PeerHandle>();
         private readonly List<ulong> challengeFriendlyFireTickKeys = new List<ulong>();
         private readonly List<ChallengeFriendlyFireArmedShot> challengeFriendlyFireBlankCapture =
             new List<ChallengeFriendlyFireArmedShot>();
@@ -521,6 +543,9 @@ namespace EtgMultiplayer
                 CenterX = armed.HitCenter.x,
                 CenterY = armed.HitCenter.y
             };
+            challengeFriendlyFireRequests.Add(new ChallengeFriendlyFireRequest {
+                Value = value, NextSend = Time.unscaledTime + ChallengeFriendlyFireRetry
+            });
             SendWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value), manualPeer);
         }
 
@@ -538,8 +563,24 @@ namespace EtgMultiplayer
                 ChallengeFriendlyFireRemember(value);
                 return;
             }
-            if (value.Kind == ChallengeFriendlyFireWire.Hit
-                || value.Kind == ChallengeFriendlyFireWire.Stop) ChallengeFriendlyFireApplyResult(value);
+            if (value.Kind == ChallengeFriendlyFireWire.Hit || value.Kind == ChallengeFriendlyFireWire.Stop)
+            {
+                ChallengeFriendlyFireApplyResult(value);
+                for (int index = challengeFriendlyFireRequests.Count - 1; index >= 0; index--)
+                {
+                    ChallengeFriendlyFireWire.Event request = challengeFriendlyFireRequests[index].Value;
+                    if (request.OwnerSlot != value.OwnerSlot || request.ShotId != value.ShotId
+                        || request.Generation != value.Generation || request.Room != value.Room) continue;
+                    if (value.Kind == ChallengeFriendlyFireWire.Stop
+                        || (value.Flags & ChallengeFriendlyFireWire.Survive) == 0
+                        || request.Kind == ChallengeFriendlyFireWire.Claim && value.VictimSlot == mySlot)
+                        challengeFriendlyFireRequests.RemoveAt(index);
+                }
+                value.Kind = value.Kind == ChallengeFriendlyFireWire.Hit
+                    ? ChallengeFriendlyFireWire.HitAck : ChallengeFriendlyFireWire.StopAck;
+                value.Damage = 0f;
+                SendWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value), manualPeer);
+            }
         }
 
         private void HandleClientChallengeFriendlyFirePacket(byte[] packet, Peer connection)
@@ -547,6 +588,25 @@ namespace EtgMultiplayer
             ChallengeFriendlyFireWire.Event value;
             if (IsClient || !hosting || connection == null || connection.assignedSlot <= 0
                 || !ChallengeFriendlyFireWire.TryRead(packet, out value)) return;
+            if (value.Kind == ChallengeFriendlyFireWire.HitAck || value.Kind == ChallengeFriendlyFireWire.StopAck)
+            {
+                byte kind = value.Kind == ChallengeFriendlyFireWire.HitAck
+                    ? ChallengeFriendlyFireWire.Hit : ChallengeFriendlyFireWire.Stop;
+                for (int index = challengeFriendlyFireDeliveries.Count - 1; index >= 0; index--)
+                {
+                    ChallengeFriendlyFireDelivery delivery = challengeFriendlyFireDeliveries[index];
+                    ChallengeFriendlyFireWire.Event delivered = delivery.Value;
+                    uint binding;
+                    if (delivered.Kind != kind || delivered.OwnerSlot != value.OwnerSlot
+                        || delivered.ShotId != value.ShotId || delivered.Room != value.Room
+                        || delivered.Generation != value.Generation || delivered.HitIndex != value.HitIndex
+                        || !delivery.Recipients.TryGetValue(connection.handle, out binding)
+                        || binding != connection.originBinding) continue;
+                    delivery.Recipients.Remove(connection.handle);
+                    if (delivery.Recipients.Count == 0) challengeFriendlyFireDeliveries.RemoveAt(index);
+                }
+                return;
+            }
             if (value.Kind == ChallengeFriendlyFireWire.Arm)
             {
                 if (value.OwnerSlot != connection.assignedSlot) return;
@@ -600,6 +660,52 @@ namespace EtgMultiplayer
         private void TickChallengeFriendlyFire(float dt)
         {
             if (!sessionStarted) return;
+            for (int index = challengeFriendlyFireRequests.Count - 1; index >= 0; index--)
+            {
+                ChallengeFriendlyFireRequest request = challengeFriendlyFireRequests[index];
+                if (ChallengeFriendlyFireGroup(request.Value.Room, request.Value.Generation) == null)
+                {
+                    challengeFriendlyFireRequests.RemoveAt(index);
+                    continue;
+                }
+                if (Time.unscaledTime < request.NextSend) continue;
+                SendWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, request.Value), manualPeer);
+                request.NextSend = Time.unscaledTime + ChallengeFriendlyFireRetry;
+            }
+            for (int index = challengeFriendlyFireDeliveries.Count - 1; index >= 0; index--)
+            {
+                ChallengeFriendlyFireDelivery delivery = challengeFriendlyFireDeliveries[index];
+                if (ChallengeFriendlyFireGroup(delivery.Value.Room, delivery.Value.Generation) == null)
+                {
+                    challengeFriendlyFireDeliveries.RemoveAt(index);
+                    continue;
+                }
+                challengeFriendlyFireDepartedRecipients.Clear();
+                foreach (KeyValuePair<PeerHandle, uint> recipient in delivery.Recipients)
+                {
+                    Peer current;
+                    if (!peers.TryGetValue(recipient.Key, out current) || current.originBinding != recipient.Value)
+                        challengeFriendlyFireDepartedRecipients.Add(recipient.Key);
+                    else if (Time.unscaledTime >= delivery.NextSend)
+                    {
+                        bool waiting = false;
+                        for (int earlier = 0; earlier < index; earlier++)
+                        {
+                            ChallengeFriendlyFireDelivery previous = challengeFriendlyFireDeliveries[earlier];
+                            if (previous.Value.OwnerSlot == delivery.Value.OwnerSlot
+                                && previous.Value.ShotId == delivery.Value.ShotId
+                                && previous.Recipients.ContainsKey(recipient.Key)) { waiting = true; break; }
+                        }
+                        if (!waiting)
+                            SendWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, delivery.Value), recipient.Key);
+                    }
+                }
+                foreach (PeerHandle recipient in challengeFriendlyFireDepartedRecipients)
+                    delivery.Recipients.Remove(recipient);
+                if (delivery.Recipients.Count == 0) challengeFriendlyFireDeliveries.RemoveAt(index);
+                else if (Time.unscaledTime >= delivery.NextSend)
+                    delivery.NextSend = Time.unscaledTime + ChallengeFriendlyFireRetry;
+            }
             challengeFriendlyFireTickKeys.Clear();
             foreach (KeyValuePair<ulong, ChallengeFriendlyFireArmedShot> pair in challengeFriendlyFireArmed)
                 challengeFriendlyFireTickKeys.Add(pair.Key);
@@ -739,7 +845,23 @@ namespace EtgMultiplayer
                     value.Source.Effects &= unchecked((byte)~ChallengeFriendlyFireWire.DirectFire);
             }
             ChallengeFriendlyFireApplyResult(value);
-            BroadcastWorldPacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value));
+            ChallengeFriendlyFireDelivery delivery = new ChallengeFriendlyFireDelivery {
+                Value = value, NextSend = Time.unscaledTime + ChallengeFriendlyFireRetry
+            };
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
+                if (connection.Value.assignedSlot > 0)
+                    delivery.Recipients.Add(connection.Key, connection.Value.originBinding);
+            byte[] packet = ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, value);
+            if (!challengeFriendlyFireDeliveries.Exists(earlier =>
+                earlier.Value.OwnerSlot == value.OwnerSlot && earlier.Value.ShotId == value.ShotId))
+                BroadcastWorldPacket(packet);
+            else
+                foreach (KeyValuePair<PeerHandle, uint> recipient in delivery.Recipients)
+                    if (!challengeFriendlyFireDeliveries.Exists(earlier =>
+                        earlier.Value.OwnerSlot == value.OwnerSlot && earlier.Value.ShotId == value.ShotId
+                        && earlier.Recipients.ContainsKey(recipient.Key)))
+                        SendWorldPacket(packet, recipient.Key);
+            if (delivery.Recipients.Count != 0) challengeFriendlyFireDeliveries.Add(delivery);
         }
 
         private void ChallengeFriendlyFireApplyResult(ChallengeFriendlyFireWire.Event value)
@@ -996,6 +1118,9 @@ namespace EtgMultiplayer
         {
             challengeFriendlyFireArmed.Clear();
             challengeFriendlyFireResults.Clear();
+            challengeFriendlyFireRequests.Clear();
+            challengeFriendlyFireDeliveries.Clear();
+            challengeFriendlyFireDepartedRecipients.Clear();
             challengeFriendlyFireTickKeys.Clear();
             challengeFriendlyFireBlankCapture.Clear();
         }

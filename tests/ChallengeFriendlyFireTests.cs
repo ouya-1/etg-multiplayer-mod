@@ -805,6 +805,8 @@ namespace EtgMultiplayer
         private sealed class Peer
         {
             public int assignedSlot;
+            public PeerHandle handle;
+            public uint originBinding;
         }
 
         private struct PeerHandle
@@ -864,6 +866,10 @@ namespace EtgMultiplayer
         private bool hosting;
         private byte mySlot;
         private PeerHandle manualPeer;
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly List<PeerHandle> sentTargets = new List<PeerHandle>();
+        private readonly List<byte[]> receiptPackets = new List<byte[]>();
+        private bool rejectNextSend;
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots =
             new Dictionary<Projectile, PlayerShot>();
         private readonly Dictionary<ulong, PlayerShot> teammateShots =
@@ -911,7 +917,13 @@ namespace EtgMultiplayer
                 && player.healthHaver != null && !player.healthHaver.IsDead;
         }
 
-        private void SendWorldPacket(byte[] packet, PeerHandle target) { sentPackets.Add(packet); }
+        private void SendWorldPacket(byte[] packet, PeerHandle target)
+        {
+            if (rejectNextSend) { rejectNextSend = false; return; }
+            if (packet[6] == 6 || packet[6] == 7) { receiptPackets.Add(packet); return; }
+            sentPackets.Add(packet);
+            sentTargets.Add(target);
+        }
 
         private bool BroadcastWorldPacket(byte[] packet)
         {
@@ -942,6 +954,10 @@ namespace EtgMultiplayer
             challengeRoomGroups.Clear();
             challengeModifierBindings.Clear();
             sentPackets.Clear();
+            sentTargets.Clear();
+            receiptPackets.Clear();
+            peers.Clear();
+            rejectNextSend = false;
             broadcastPackets.Clear();
             ClearChallengeFriendlyFire();
             remoteTargetBodies.Clear();
@@ -1077,6 +1093,12 @@ namespace EtgMultiplayer
                 RunTest("pierce-survival", TestPierceSurvival),
                 RunTest("owner-visual-ended-pierce-advance", TestOwnerVisualEndedPierceAdvance),
                 RunTest("blank-stop", TestBlank),
+                RunTest("lost-claim-and-transport-rejection", TestLostClaimRetry),
+                RunTest("lost-blank", TestLostBlankRetry),
+                RunTest("lost-hit-and-ack", TestLostHitAndAck),
+                RunTest("lost-stop", TestLostStopDelivery),
+                RunTest("four-seat-result-receipts", TestFourSeatResultReceipts),
+                RunTest("result-order-after-loss", TestResultDeliveryOrder),
                 RunTest("install", TestInstall)
             };
         }
@@ -1657,8 +1679,9 @@ namespace EtgMultiplayer
                 ChallengeFriendlyFireWire.Build(0x4D475445, ProtocolRevision, arm));
             Time.unscaledTime += 5f;
             plugin.TickChallengeFriendlyFire(0.016f);
-            Check(plugin.sentPackets.Count == 1,
-                "duplicate arm cleared the reliable claim latch");
+            Check(plugin.sentPackets.Count == 2
+                && plugin.challengeFriendlyFireArmed[PlayerShotKey(2, 77)].ClaimSent,
+                "duplicate arm cleared the claim latch or did not retry the same pending claim");
 
             plugin.ResetFriendlyFireFixture(true, 1, 20);
             arm.Room = 21;
@@ -2364,6 +2387,216 @@ namespace EtgMultiplayer
                 ChallengeFriendlyFireWire.Build(0x4D475445, ProtocolRevision, hit));
             Check(plugin.sentPackets.Count == 4 && !plugin.challengeFriendlyFireArmed.ContainsKey(key),
                 "terminal hit kept owner arbitration alive");
+        }
+
+        private Peer AddDeliveryPeer(int slot)
+        {
+            Peer peer = new Peer { assignedSlot = slot,
+                handle = new PeerHandle { id = slot }, originBinding = (uint)(100 + slot) };
+            peers.Add(peer.handle, peer);
+            testGroup.Participants.Add(new ChallengeParticipant { Slot = slot });
+            return peer;
+        }
+
+        private static ChallengeFriendlyFireWire.Event RetryArm(int room, uint id, int owner)
+        {
+            return new ChallengeFriendlyFireWire.Event {
+                OwnerSlot = (byte)owner, Kind = ChallengeFriendlyFireWire.Arm, Room = room,
+                Generation = 7, ShotId = id, Damage = 3f,
+                Source = new ChallengeFriendlyFireWire.ShotData { Kind = 1 }
+            };
+        }
+
+        private static void TestLostClaimRetry()
+        {
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            client.ResetFriendlyFireFixture(true, 1, 100);
+            ChallengeFriendlyFireWire.Event arm = RetryArm(100, 501, 2);
+            client.HandleChallengeFriendlyFirePacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, arm));
+            client.AddGhost(2, 501, Vector2.zero, 1f);
+            client.rejectNextSend = true;
+            client.TickChallengeFriendlyFire(0.016f);
+            Check(client.sentPackets.Count == 0, "transport rejection did not drop the first claim");
+            Time.unscaledTime = 0.36f;
+            client.TickChallengeFriendlyFire(0.016f);
+            Check(client.sentPackets.Count == 1, "rejected claim was not retried");
+            byte[] droppedClaim = client.sentPackets[0];
+            Time.unscaledTime = 0.72f;
+            client.TickChallengeFriendlyFire(0.016f);
+            Check(client.sentPackets.Count == 2 && BitConverter.ToUInt32(droppedClaim, 27)
+                == BitConverter.ToUInt32(client.sentPackets[1], 27), "lost claim changed the hit identity or stopped retrying");
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.ResetFriendlyFireFixture(false, 0, 100);
+            Peer victim = host.AddDeliveryPeer(1);
+            Peer owner = host.AddDeliveryPeer(2);
+            host.HandleClientChallengeFriendlyFirePacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, arm), owner);
+            host.broadcastPackets.Clear();
+            host.HandleClientChallengeFriendlyFirePacket(client.sentPackets[1], victim);
+            Check(host.broadcastPackets.Count == 1 && host.broadcastPackets[0][6] == 4,
+                "retried real claim did not produce a host hit");
+            GameManager.Instance.PrimaryPlayer = client.testLocal;
+            client.HandleChallengeFriendlyFirePacket(host.broadcastPackets[0]);
+            int sent = client.sentPackets.Count;
+            Time.unscaledTime = 1.1f;
+            client.TickChallengeFriendlyFire(0.016f);
+            Check(client.sentPackets.Count == sent && client.testLocal.healthHaver.AppliedDamage > 0f,
+                "completed claim still retried or victim did not apply the hit");
+        }
+
+        private static void TestLostBlankRetry()
+        {
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            client.ResetFriendlyFireFixture(true, 1, 101);
+            ChallengeFriendlyFireWire.Event arm = RetryArm(101, 502, 2);
+            client.HandleChallengeFriendlyFirePacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, arm));
+            client.AddGhost(2, 502, Vector2.zero, 1f);
+            ChallengeFriendlyFireBlankPrefix(Vector2.zero, 2f, true);
+            ChallengeFriendlyFireBlankPostfix(Vector2.zero, 2f, true);
+            Check(client.sentPackets.Count == 1 && client.sentPackets[0][6] == 3, "blank request not produced");
+            Time.unscaledTime = 0.36f;
+            client.TickChallengeFriendlyFire(0.016f);
+            Check(client.sentPackets.Exists(packet => packet[6] == 3 && BitConverter.ToUInt32(packet, 16) == 502)
+                && client.sentPackets.FindAll(packet => packet[6] == 3).Count == 2,
+                "lost blank request did not retry");
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.ResetFriendlyFireFixture(false, 0, 101);
+            Peer victim = host.AddDeliveryPeer(1);
+            Peer owner = host.AddDeliveryPeer(2);
+            host.HandleClientChallengeFriendlyFirePacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, arm), owner);
+            host.broadcastPackets.Clear();
+            host.HandleClientChallengeFriendlyFirePacket(client.sentPackets.FindLast(packet => packet[6] == 3), victim);
+            Check(host.broadcastPackets.Count == 1 && host.broadcastPackets[0][6] == 5, "retried blank did not stop host shot");
+            GameManager.Instance.PrimaryPlayer = client.testLocal;
+            client.HandleChallengeFriendlyFirePacket(host.broadcastPackets[0]);
+            int sent = client.sentPackets.Count;
+            Time.unscaledTime = 0.72f;
+            client.TickChallengeFriendlyFire(0.016f);
+            Check(client.sentPackets.Count == sent, "stopped blank request remained pending");
+        }
+
+        private static void TestLostHitAndAck()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.ResetFriendlyFireFixture(false, 0, 102);
+            Peer victim = host.AddDeliveryPeer(1);
+            ChallengeFriendlyFireWire.Event arm = RetryArm(102, 503, 0);
+            arm.Source.Effects = ChallengeFriendlyFireWire.DirectFire;
+            arm.Source.FireChance = 0.7f;
+            ChallengeFriendlyFireArmedShot armed = host.ChallengeFriendlyFireRemember(arm);
+            host.ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Hit, 1);
+            int randomReads = UnityEngine.Random.Reads;
+            Check(host.broadcastPackets.Count == 1, "first result was not attempted");
+            Time.unscaledTime = 0.36f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1 && UnityEngine.Random.Reads == randomReads,
+                "lost terminal hit was not resent unchanged or random effect was rolled twice");
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            client.ResetFriendlyFireFixture(true, 1, 102);
+            client.HandleChallengeFriendlyFirePacket(host.sentPackets[0]);
+            float damage = client.testLocal.healthHaver.AppliedDamage;
+            Check(damage > 0f && client.receiptPackets.Count == 1 && client.receiptPackets[0][6] == 6,
+                "delivered terminal hit did not apply and send a receipt");
+            GameManager.Instance.PrimaryPlayer = host.testLocal;
+            Time.unscaledTime = 0.72f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 2, "lost hit receipt suppressed result replay");
+            GameManager.Instance.PrimaryPlayer = client.testLocal;
+            client.HandleChallengeFriendlyFirePacket(host.sentPackets[1]);
+            Check(client.testLocal.healthHaver.AppliedDamage == damage && client.receiptPackets.Count == 2,
+                "duplicate terminal hit damaged twice or failed to repeat its receipt");
+            host.HandleClientChallengeFriendlyFirePacket(client.receiptPackets[1], victim);
+            GameManager.Instance.PrimaryPlayer = host.testLocal;
+            Time.unscaledTime = 1.1f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 2, "acknowledged hit still resent");
+        }
+
+        private static void TestLostStopDelivery()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.ResetFriendlyFireFixture(false, 0, 103);
+            Peer owner = host.AddDeliveryPeer(1);
+            ChallengeFriendlyFireWire.Event arm = RetryArm(103, 504, 1);
+            host.ChallengeFriendlyFireAcceptResult(host.ChallengeFriendlyFireRemember(arm), ChallengeFriendlyFireWire.Stop, 0);
+            Time.unscaledTime = 0.36f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1 && host.sentPackets[0][6] == 5, "lost stop was not replayed");
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            client.ResetFriendlyFireFixture(true, 1, 103);
+            Projectile projectile = new Projectile { Owner = client.testLocal };
+            client.localPlayerShots.Add(projectile, new PlayerShot {
+                frame = new NetworkProjectile { id = 504 }, ownerLease = new PlayerShotOwnerLease { slot = 1 }
+            });
+            client.ChallengeFriendlyFireRemember(arm);
+            client.HandleChallengeFriendlyFirePacket(host.sentPackets[0]);
+            client.HandleChallengeFriendlyFirePacket(host.sentPackets[0]);
+            Check(projectile.DieInAirCalls == 1 && client.receiptPackets.Count == 2
+                && client.receiptPackets[1][6] == 7, "replayed stop did not stop owner once and acknowledge duplicates");
+            host.HandleClientChallengeFriendlyFirePacket(client.receiptPackets[1], owner);
+            GameManager.Instance.PrimaryPlayer = host.testLocal;
+            Time.unscaledTime = 0.72f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1, "stop continued after receipt");
+        }
+
+        private static void TestFourSeatResultReceipts()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.ResetFriendlyFireFixture(false, 0, 104);
+            Peer first = host.AddDeliveryPeer(1);
+            Peer second = host.AddDeliveryPeer(2);
+            Peer third = host.AddDeliveryPeer(3);
+            ChallengeFriendlyFireWire.Event arm = RetryArm(104, 505, 0);
+            host.ChallengeFriendlyFireAcceptResult(host.ChallengeFriendlyFireRemember(arm), ChallengeFriendlyFireWire.Hit, 1);
+            byte[] hit = host.broadcastPackets[0];
+            ChallengeFriendlyFireWire.Event ack;
+            ChallengeFriendlyFireWire.TryRead(hit, out ack);
+            ack.Kind = 6;
+            ack.Damage = 0f;
+            byte[] receipt = ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, ack);
+            host.HandleClientChallengeFriendlyFirePacket(receipt, first);
+            host.HandleClientChallengeFriendlyFirePacket(receipt, second);
+            Time.unscaledTime = 0.36f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1 && host.sentTargets[0].id == 3,
+                "one or two receipts incorrectly retired delivery to the third client");
+            host.HandleClientChallengeFriendlyFirePacket(receipt, third);
+            Time.unscaledTime = 0.72f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1, "all three receipts did not retire result delivery");
+            host.ClearChallengeFriendlyFire();
+            Time.unscaledTime = 1.1f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1, "clear resurrected a result delivery");
+        }
+
+        private static void TestResultDeliveryOrder()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.ResetFriendlyFireFixture(false, 0, 105);
+            Peer victim = host.AddDeliveryPeer(1);
+            ChallengeFriendlyFireWire.Event arm = RetryArm(105, 506, 0);
+            arm.Flags = ChallengeFriendlyFireWire.Survive;
+            ChallengeFriendlyFireArmedShot armed = host.ChallengeFriendlyFireRemember(arm);
+            host.ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Hit, 1);
+            byte[] first = host.broadcastPackets.Find(packet => packet[6] == 4);
+            armed.HitIndex = 1;
+            host.ChallengeFriendlyFireAcceptResult(armed, ChallengeFriendlyFireWire.Stop, 0);
+            Check(host.broadcastPackets.FindAll(packet => packet[6] == 5).Count == 0,
+                "terminal result overtook an unacknowledged earlier hit");
+            Time.unscaledTime = 0.36f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 1 && host.sentPackets[0][6] == 4,
+                "later stop was retried ahead of missing earlier hit");
+            ChallengeFriendlyFireWire.Event ack;
+            ChallengeFriendlyFireWire.TryRead(first, out ack);
+            ack.Kind = 6;
+            ack.Damage = 0f;
+            host.HandleClientChallengeFriendlyFirePacket(ChallengeFriendlyFireWire.Build(Magic, ProtocolRevision, ack), victim);
+            Time.unscaledTime = 0.72f;
+            host.TickChallengeFriendlyFire(0.016f);
+            Check(host.sentPackets.Count == 2 && host.sentPackets[1][6] == 5,
+                "receipt for the earlier hit did not release queued stop");
         }
 
         private static void TestInstall()
