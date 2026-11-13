@@ -1,6 +1,6 @@
 # D 房间与秘密：归属裁定与地图知识候选
 
-更新：2026-11-13。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；正式 [PR909](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/909) head `e074cf4e`，原 [PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590) 产品`f7522776`、文档/head `3dbad8f2`为其祖先。当前仅完成最新主线融合编辑，尚未编译或测试；旧`6943a9be`/`f4883388`离线结果不当后继组合通过。完整D32先行矩阵在Issue正文，A38/C45/B44候选及缺证不退役，不称整体完成。
+更新：2026-11-13。关联 [#583](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/583)；正式 [PR909](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/909) head `e074cf4e`，原 [PR590](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/590) 产品`f7522776`、文档/head `3dbad8f2`为其祖先。当前Git候选`1fced6ed`已完成最新主线组合检查，尚未合入main；旧`6943a9be`/`f4883388`结果仍仅历史，不冒当前证据。完整D32先行矩阵在Issue正文，A38/C45/B44候选及缺证不退役，不称整体完成。
 
 ## 当前整合边界
 
@@ -9,9 +9,11 @@
 - 三测试保正式909原内容：CLR34项label/断言及当前ghost集合、永久秘密房分类替身、清层依赖，IL14项及269/255版号断言、原runner均不改，不为未来判据加guard。原独立Opus对`3dbad8f2`的三测试diff限定核为历史证据，不代当前检查。
 - 当前进度：已勾2/4（本轮+0）。保S1/S2原限定结论，N1/N2实机未验；不执行实机、存档writer、部署或发行，未用WINDOW。旧195/196失败、清理BLOCKED及原缺证均保留。
 
-### 当前候选待检与原候选证据
+### 当前组合检查与原候选证据
 
-新组合尚未compile/test，预期全量465源仅列为检查计划，未执行。交主会话以Git commit固定候选后，由非editor执行固定full/CLR/只读IL/opcode/badge检查，再交独立限定核验；结果另按实际更新，正常PR合入后按实机未验口径关闭#583，不关父票。本编辑不执行API、检查脚本、清理、commit/push、部署或发行，不写新增hash/manifest/patch身份回执。
+固定Git `1fced6ed`后，main非editor各一次指定PS7/NoProfile：full465源/63PNG/18refs、compiler0/0diag100warning摘要；CLR34/0、只读IL14/0，IL使用本次full retained.path；opcode201/201可达、policy200/201/1未分类/93delta/reasons0，memory selftest零源副本/文件改写；badge42/0+wiring5/269。五outer0，无超时，命令/原文见[当前轻证](evidence-map583-current-20261113/current-r1/execution.md)。独立产品源码子claim、夹具边界与raw合同限定核完，不代命令或整体正确。产品只核调用点无直接世界/个人写入，原生RevealMinimapRoom内部副作用未覆盖，完整保证仍unverifiable；非发现反例、不加原票验收门，N1/N2仍未验。
+
+整合树快进到同Git候选，src/tests/tools空diff与clean为main实际来源，未重跑已结束检查。新CLR切片/EXE、IL EXE/Cecil及字面归档后的重复日志已按路径/owner/reparse/消费者/依赖清；保当前DLL、回退冷捕获/实际Git/轻证，所有旧拒清不碰。正常PR合入后按实机未验口径关583/原590/重复909，不关父票，不加hash/manifest/patch身份工程。
 
 原初始`wf-checker`因自身旧hash/manifest强制要求与现规冲突而BLOCKED、零执行；不改配置或伪造其通过。原主会话随后作为非实现者执行固定命令，对旧基线6943上的冻结`f4883388`五组检查及安全/whitespace均exit0：全量464源/63PNG/18refs、0诊断100warnings；CLR34/0；只读IL14/0（原Assembly-CSharp与该轮RetainCandidate DLL）；opcode199/199和内存mutation自检、0文件改写；badge42/0。这些不是30305510后继组合结果；opcode原198/199分类覆盖及93项通道差额不是本票已修。
 
@@ -23,7 +25,7 @@
 - opcode：`P -File W/tests/test_opcode_reachability.ps1 -SourceDirectory W/src -ParserDirectory multiplayer_mod/tools/sync_audit/bin/Debug/net8.0 -SelfTest`；badge：`P -File W/tests/test_version_badge.ps1 -Root W -Out W/build/map583-badge-r1`，均120秒。
 - 原raw logs与命令/exit摘要在`%TEMP%/etgm-map583-check-20261113-s71-r1/`；full/CLR/IL各自`result.json`及原log为原轮证据，无新增hash。
 
-原轮核绝对路径、含隐藏项的祖先、owner与进程依赖后清理CLR切片/EXE和IL EXE/Cecil四文件；full scratch由现役工具自清。当时保活跃候选worktree、DLL和轻量结果用于交接。首次预检漏`-Force`未读到隐藏AppData，当时未删；更正预检后才删。不动local、历史输出或既有清理阻断；清理后未重跑，不补通过。当前编辑不执行清理。
+原轮核绝对路径、含隐藏项的祖先、owner与进程依赖后清理CLR切片/EXE和IL EXE/Cecil四文件；full scratch由现役工具自清。当时保活跃候选worktree、DLL和轻量结果用于交接。首次预检漏`-Force`未读到隐藏AppData，当时未删；更正预检后才删。不动local、历史输出或既有清理阻断；清理后未重跑，不补通过。本轮新清理另记当前轻证，不复用原轮清理结论。
 
 ## 矩阵与裁定
 
