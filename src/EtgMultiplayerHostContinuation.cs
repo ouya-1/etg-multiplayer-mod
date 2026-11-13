@@ -196,6 +196,8 @@ namespace EtgMultiplayer
 
         private void InstallHostCheckpointHooks(Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(GameStatsManager), "Load"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("RecoverySaveSlotLoadedPostfix")));
             harmony.Patch(AccessTools.Method(typeof(GameStatsManager), "GetFlag", new Type[] { typeof(GungeonFlags) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CheckpointGenerationFlagPrefix")));
             harmony.Patch(AccessTools.Method(typeof(GameStatsManager), "GetPlayerStatValue", new Type[] { typeof(TrackedStats) }),
@@ -221,7 +223,7 @@ namespace EtgMultiplayer
 
         private void InitializeHostCheckpoint()
         {
-            hostCheckpointPath = Path.Combine(recoveryDirectory, "host-" + participantId.ToString("N") + ".bin");
+            hostCheckpointPath = RecoverySlotPath("host", SaveManager.CurrentSaveSlot);
             try
             {
                 byte[] bytes = ReadRecoveryFile(hostCheckpointPath, 1);
@@ -234,6 +236,8 @@ namespace EtgMultiplayer
                 }
                 else if (File.Exists(hostCheckpointPath))
                     SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
+                else if (File.Exists(Path.Combine(recoveryDirectory, "host-" + participantId.ToString("N") + ".bin")))
+                    SetHostCheckpointError("旧主机续局记录没有存档槽信息，无法判定归属，不会自动迁移。");
             }
             catch (Exception error) { SetHostCheckpointError("Cannot read host checkpoint: " + error.Message); }
         }
@@ -278,7 +282,7 @@ namespace EtgMultiplayer
             ended.ended = true;
             try
             {
-                WriteRecoveryFile(hostCheckpointPath, 1, EncodeHostCheckpoint(ended));
+                WriteRecoveryFile(RecoverySlotPath("host", ended.players[0].nativeSaveSlot), 1, EncodeHostCheckpoint(ended));
                 availableHostCheckpoint = null;
                 pendingHostCheckpoint = null;
             }
@@ -300,6 +304,8 @@ namespace EtgMultiplayer
                 HostCheckpoint checkpoint = DecodeHostCheckpoint(ReadRecoveryFile(hostCheckpointPath, 1));
                 RequireRecovery(checkpoint != null && !checkpoint.ended && checkpoint.host == participantId
                     && checkpoint.layout != 0, "No valid unfinished host checkpoint.");
+                RequireRecovery(checkpoint.players[0].nativeSaveSlot == SaveManager.CurrentSaveSlot,
+                    "这份主机续局记录不属于当前存档槽，请在原槽继续。");
                 ValidateHostCheckpointAssets(checkpoint);
                 uint candidate = unchecked((uint)Environment.TickCount);
                 uint epoch = unchecked((int)(candidate - checkpoint.epoch)) > 0 ? candidate : checkpoint.epoch + 1;
@@ -575,6 +581,12 @@ namespace EtgMultiplayer
                 || checkpoint.layout == 0)
             {
                 SetRecoveryError("The host checkpoint does not match this participant or floor.");
+                return;
+            }
+            if (player.nativeSaveSlot != SaveManager.CurrentSaveSlot)
+            {
+                SetRecoveryError("主机保存的本人续局记录属于存档槽 " + player.nativeSaveSlot
+                    + "，请回原槽加入，不会自动换槽。");
                 return;
             }
             clientHostCheckpoint = checkpoint;

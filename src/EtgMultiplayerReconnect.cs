@@ -22,6 +22,7 @@ namespace EtgMultiplayer
         private readonly Guid connectionProcessId = Guid.NewGuid();
         private bool recoveryRuntimeEnabled = true;
         private string recoveryDirectory, clientRecoveryPath, recoveryError = "";
+        private SaveManager.SaveSlot? recoverySaveSlot;
         private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
         private byte[] lastClientJournalBytes;
         private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
@@ -198,19 +199,62 @@ namespace EtgMultiplayer
             for (int i = 0; i + 1 < args.Length; i++)
                 if (args[i] == "-etgm-recovery-dir") recoveryDirectory = args[i + 1];
             recoveryDirectory = Path.GetFullPath(recoveryDirectory);
-            clientRecoveryPath = Path.Combine(recoveryDirectory, "client-" + participantId.ToString("N") + ".bin");
+            if (GameStatsManager.HasInstance) RefreshRecoverySaveSlot();
+        }
+
+        public static void RecoverySaveSlotLoadedPostfix()
+        {
+            if (Instance != null) Instance.RefreshRecoverySaveSlot();
+        }
+
+        private string RecoverySlotPath(string role, SaveManager.SaveSlot saveSlot)
+        {
+            return Path.Combine(recoveryDirectory, role + "-" + participantId.ToString("N")
+                + "-slot-" + saveSlot + ".bin");
+        }
+
+        private void RefreshRecoverySaveSlot()
+        {
+            SaveManager.SaveSlot saveSlot = SaveManager.CurrentSaveSlot;
+            if (recoverySaveSlot == saveSlot) return;
+            ReleaseRecoveryProtection();
+            availableHostCheckpoint = pendingHostCheckpoint = continuingHostCheckpoint = null;
+            hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
+            hostCheckpointBarrier = null;
+            activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = null;
+            checkpointNativeRestores.Clear();
+            ResetClientHostContinuation();
+            ReleaseClientCheckpoint();
+            lastClientCheckpoint = Guid.Empty;
+            availableClientJournal = pendingClientJournal = null;
+            lastClientJournalBytes = null;
+            clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+            clientRecoveryCompletedEpoch = 0;
+            ClearClientInventoryPreparation();
+            clientJournalRestores.Clear();
+            clientRecoveryCompletions.Clear();
+            clientJournalRestoreActive = clientRecoveryCompletionActive = false;
+            recoveryError = hostCheckpointError = "";
+            hostCheckpointRetry = hostCheckpointNoticeUntil = 0f;
+            recoverySaveSlot = saveSlot;
+            clientRecoveryPath = RecoverySlotPath("client", saveSlot);
             try
             {
                 byte[] payload = ReadRecoveryFile(clientRecoveryPath, 2);
                 if (payload != null)
                 {
                     ClientRecoveryJournal journal = DecodeClientJournal(payload);
-                    if (journal != null && journal.identity == participantId && !journal.ended)
+                    if (journal == null) SetRecoveryError("Recovery journal is damaged or incompatible.");
+                    else if (journal.nativeSaveSlot != saveSlot)
+                        SetRecoveryError("这份联机续局记录不属于当前存档槽，请在原槽继续。");
+                    else if (journal.identity == participantId && !journal.ended)
                         availableClientJournal = journal;
-                    else if (journal == null) SetRecoveryError("Recovery journal is damaged or incompatible.");
                 }
                 if (File.Exists(clientRecoveryPath) && payload == null)
                     SetRecoveryError("Recovery file is damaged or incompatible.");
+                else if (!File.Exists(clientRecoveryPath)
+                    && File.Exists(Path.Combine(recoveryDirectory, "client-" + participantId.ToString("N") + ".bin")))
+                    SetRecoveryError("旧联机续局记录没有存档槽信息，无法判定归属，不会自动迁移。");
             }
             catch (Exception error) { SetRecoveryError("Cannot read recovery file: " + error.Message); }
             InitializeHostCheckpoint();
