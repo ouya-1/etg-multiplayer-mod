@@ -54,6 +54,14 @@ public partial class EtgMultiplayerPlugin
         Check(!dedicated.active && !dedicated.recordMissing && dedicated.introSprite == -1,
             "dedicated channel (Gull/Meduzi) keeps its own material and is not recorded as missing");
 
+        BossIntroMaterialSelection root = SelectBossIntroMaterial(true, true, true, 42,
+            1f, 2f, 3f, 4f, true, false, -1, false);
+        Check(!root.active && root.flags == 0 && !root.recordMissing,
+            "owned root sends metadata without a second visible clone");
+        BossIntroMaterialSelection child = SelectBossIntroMaterial(true, true, true, 58,
+            1f, 2f, 3f, 4f, true, false, -1, false);
+        Check(!child.active && child.introSprite == -1 && !child.recordMissing,
+            "already mirrored child does not add an intro clone or missing event");
         BossIntroMaterialSelection accessory = SelectBossIntroMaterial(true, false, true, 5,
             0f, 0f, 0f, 0f, true, true, 9, true);
         Check(accessory.gunSprite == 9 && (accessory.flags & 32) != 0,
@@ -74,6 +82,9 @@ public partial class EtgMultiplayerPlugin
         Check(!runningNoMaterial.draw, "running without material does not draw");
         Check(runningNoMaterial.recordMissing, "running without material is an explicit missing record");
 
+        BossIntroDrawState ownedRoot = SelectBossIntroDrawState(1, true);
+        Check(!ownedRoot.draw && !ownedRoot.recordMissing,
+            "owned source without generic material is not a no-material diagnostic");
         BossIntroDrawState runningMaterial = SelectBossIntroDrawState(9);
         Check(runningMaterial.draw && !runningMaterial.recordMissing,
             "running with material draws and is not a missing record");
@@ -111,11 +122,28 @@ public partial class EtgMultiplayerPlugin
         Check(gullOwn.active && gullOwn.introSprite == 0 && (gullOwn.flags & 8) != 0, "gull own sprite id 0 is replayable material");
     }
 
+    // Optional actual source path for the narrow ownership/flags run; no native framework.
+    private static void SourceChecks(string path)
+    {
+        string source = System.IO.File.ReadAllText(path);
+        byte dummy = byte.Parse(System.Text.RegularExpressions.Regex.Match(source,
+            @"BossIntroFlagDummySource = (\d+);").Groups[1].Value);
+        Check(dummy == 128 && (dummy & 64) == 0, "actual dummy flag is separate from shadow64");
+        Check(source.Contains("frame.flags |= 64;") && source.Contains("(frame.flags & 64) != 0"),
+            "actual shadow send and draw still use bit6");
+        Check(!source.Contains("(frame.flags & ~127)"), "actual frame validator accepts dummy bit7");
+        Check(SelectBossIntroDrawState((byte)(1 | 64), true).draw == false,
+            "shadow bit alone does not create an intro clone");
+        Check(SelectBossIntroDrawState((byte)(9 | dummy)).draw,
+            "independent dummy flag retains replayable material draw");
+    }
+
     public static int Main(string[] args)
     {
         MaterialChecks();
         DrawStateChecks();
         ContractChecks();
+        if (args.Length > 0) SourceChecks(args[0]);
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

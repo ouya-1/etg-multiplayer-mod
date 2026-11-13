@@ -29,7 +29,7 @@ namespace EtgMultiplayer
         {
             byte[] packet = new byte[CoinRemovePacketSize];
             BitConverter.GetBytes(id).CopyTo(packet, 6);
-            packet[10] = 1;
+            packet[10] = CoinTerminalState.Expired;
             BitConverter.GetBytes(revision).CopyTo(packet, 11);
 #if COIN_NAMESPACE_WIRE
             packet[4] = MsgCoinRemove; packet[5] = ProtocolRevision;

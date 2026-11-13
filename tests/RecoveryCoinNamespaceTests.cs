@@ -193,7 +193,7 @@ namespace EtgMultiplayer
             var host = PickupHost(); var coin = ExpiryCoin(host); uint id = coin.coinId;
             var native = coin.pickup; var peer = ExpiryPeer(host);
             byte[] oldSpawn = host.BuildCoinSpawn(coin);
-            byte[] oldRemove = host.BuildCoinRemove(id, coin.revision + 1, 1);
+            byte[] oldRemove = host.BuildCoinRemove(id, coin.revision + 1, CoinTerminalState.Expired);
             byte[] oldBaseline = host.BuildCoinBaseline();
             var client = CoinClient();
             client.HandleCoinBaseline(oldBaseline); client.TickRecoveryBarrier();
@@ -238,7 +238,7 @@ namespace EtgMultiplayer
                 && client.wallet.InMemoryAppliedCommit == 7, "duplicate-replacement-never-recredits");
             Check(host.coinTerminals.MarkTerminal(id, CoinTerminalState.Expired, 0)
                 && host.coinTerminals.RevisionOf(id) == 3, "new-namespace-can-mint-terminal");
-            client.HandleCoinRemove(host.BuildCoinRemove(id, host.coinTerminals.RevisionOf(id), 1));
+            client.HandleCoinRemove(host.BuildCoinRemove(id, host.coinTerminals.RevisionOf(id), CoinTerminalState.Expired));
             Check(!client.worldCoins.ContainsKey(id) && client.coinTerminals.IsTerminal(id),
                 "current-namespace-removal-still-applies");
 

@@ -2292,6 +2292,7 @@ namespace EtgMultiplayer
 
         private void ClearSettlementIconCache()
         {
+            ClearDropInfoIcon();
             foreach (SettlementIcon icon in settlementIcons.Values) DestroySettlementTexture(icon);
             foreach (SettlementIcon icon in settlementRuntimeWeaponIcons.Values)
                 if (!settlementIcons.ContainsValue(icon)) DestroySettlementTexture(icon);
@@ -2584,6 +2585,7 @@ namespace EtgMultiplayer
                 || spriteId >= collection.spriteDefinitions.Length) return null;
             tk2dSpriteDefinition definition = collection.spriteDefinitions[spriteId];
             if (definition == null || definition.uvs == null || definition.uvs.Length < 4) return null;
+            if (definition.flipped != tk2dSpriteDefinition.FlipMode.None) return null;
             Material material = definition.materialInst != null ? definition.materialInst : definition.material;
             if (material == null || material.mainTexture == null) return null;
             SettlementIcon icon = new SettlementIcon();
@@ -2599,7 +2601,7 @@ namespace EtgMultiplayer
                 vMin = Mathf.Min(vMin, definition.uvs[i].y);
                 vMax = Mathf.Max(vMax, definition.uvs[i].y);
             }
-            icon.uv = new Rect(uMin, 1f - vMax, Mathf.Max(0.0001f, uMax - uMin),
+            icon.uv = new Rect(uMin, vMin, Mathf.Max(0.0001f, uMax - uMin),
                 Mathf.Max(0.0001f, vMax - vMin));
             icon.rotateClockwise = false;
             return icon;

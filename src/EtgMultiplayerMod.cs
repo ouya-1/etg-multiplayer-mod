@@ -111,7 +111,7 @@ namespace EtgMultiplayer
         // 0.277.0 = **未部署**：#457/#458/#488/#493 挑战房融合，EC/ED/EE/EF；wire byte仍255。
         // 0.279.0 = **未部署**：#480 本人原生存档槽恢复载荷；保留当前全部通道与wire byte255。
         // 0.280.0 = **未部署**：#476 钻头共享房/成员恢复使用0xF8/80B，主动profile13避友情饼12；wire byte仍255。
-        public const string PluginVersion = "0.280.0";
+        // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         public const string PluginVersion = "0.280.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE

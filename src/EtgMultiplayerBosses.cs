@@ -13,16 +13,14 @@ namespace EtgMultiplayer
         private const byte MsgBossState = 0x70;
         private const int BossRecordSize = 104;
         // #91：`packet[5]` 的 bit0 = 主机在本拍处于**非暂停的**原生手动镜头接管
-        // （`CameraController.ManualControl`）。`frame.flags` 的 bit0..6 已被占满、接收端还有
-        // `(flags & ~127) != 0` 的整包拒收，所以这一位走包里空着的 `+5` 而不是扩 flags。
+        // （`CameraController.ManualControl`）。保留包级事实，逐Boss flags 用于表现状态。
         // 旧端不认识这一位也不会误读：`+5` 在 0x70 上原本无人读，位为 0 与旧包等价。
         private const byte BossPacketFlagHostManualCamera = 1;
         // #93：本帧入场素材取自**替身**那一具（Dragun 族把本体 renderer 关掉、让 IntroDummy 播 intro）。
         // 替身与本体不一定同 collection（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
         // 帧号跨 collection 没有意义 ⇒ 接收端必须知道去哪一具上取 collection。
-        // 用 bit6：接收端既有校验是 `(flags & ~127) != 0`（:625），这一位本来就在允许范围内，
-        // 不需要升 revision，也不改动任何既有字段的语义。
-        private const byte BossIntroFlagDummySource = 64;
+        // bit7 标独立替身来源；bit6=64 只表示 shadow 可见，二者不能复用。
+        private const byte BossIntroFlagDummySource = 128;
         private static readonly FieldInfo BossIntroRunning = AccessTools.Field(typeof(GenericIntroDoer), "m_isRunning");
         private static readonly FieldInfo BossIntroPhase = AccessTools.Field(typeof(GenericIntroDoer), "m_currentPhase");
         private static readonly FieldInfo GullIntroRunning = AccessTools.Field(typeof(GatlingGullIntroDoer), "m_isRunning");
@@ -281,7 +279,7 @@ namespace EtgMultiplayer
         // **不能**要求与本体同 collection：普通体的 IntroDummy 与本体共用 `Boss_DraGun_Collection`，
         // 而高级体替身用的是 `Boss_DraGun_Gold_Collection`（运行时读数：
         // sameCol=none、playing=IntroDummy/on=1、lit=IntroDummy/diffCol）。
-        // 替身自己就是那一帧的正确来源——帧号与 collection 都取自它，客机按 bit6 同样从替身取 collection。
+        // 替身自己就是那一帧的正确来源——帧号与 collection 都取自它，客机按 bit7 从替身取 collection。
         private static tk2dBaseSprite FindPlayingIntroSprite(AIActor actor, tk2dBaseSprite body)
         {
             if (actor == null || body == null) return null;
@@ -301,8 +299,8 @@ namespace EtgMultiplayer
         }
 
         // #93：客机侧替身查找。复制体由同一 prefab 实例化，所以**它自己的子树里就带着**同一个替身
-        // 节点、同一个 collection。主机置 bit6 时已经明确「这帧素材来自替身」，所以这里不需要
-        // 靠帧号反推是哪一具——那会歧义（高级体帧号 58 在本体 491 帧与替身 135 帧里都合法）。
+        // 节点、同一个 collection。主机置 bit7 时明确「这帧素材来自独立替身」。
+        // 现有按帧号容量的查找仍可能歧义，资源精确映射留 #923 后续，不取消已有回放能力。
         // 按「与主机同一判定」挑：**displaying（动画器在播且 renderer 亮）的非本体 sprite**。
         // 复制体的动画器是冻结的，所以退化到「collection 能容纳该帧号」作为兜底。
         private static tk2dBaseSprite FindReplicaIntroSprite(AIActor actor, int spriteId)
@@ -320,13 +318,13 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static BossIntroDrawState SelectBossIntroDrawState(byte flags)
+        private static BossIntroDrawState SelectBossIntroDrawState(byte flags, bool sourceOwned = false)
         {
             BossIntroDrawState state = new BossIntroDrawState();
             bool running = (flags & 1) != 0;
             bool material = (flags & 8) != 0;
             state.draw = running && material;
-            state.recordMissing = running && !material;
+            state.recordMissing = running && !material && !sourceOwned;
             return state;
         }
 
@@ -544,7 +542,12 @@ namespace EtgMultiplayer
                         tk2dBaseSprite dummy = FindPlayingIntroSprite(actor, introSource);
                         if (dummy != null) { introSource = dummy; dummySource = true; }
                     }
-                    BossIntroMaterialSelection material = SelectBossIntroMaterial(true, false,
+                    // 本体由身体通道拥有；已映射的子件（含龙族 Dummy）也不再另画一份。
+                    bool sourceOwned = gull == null && ReferenceEquals(introSource, actor.sprite);
+                    if (!sourceOwned && HasMirroredBossChildren(actor))
+                        foreach (BossChildView part in GetBossChildren(frame.id, actor).parts.Values)
+                            if (ReferenceEquals(part.source, introSource)) { sourceOwned = true; break; }
+                    BossIntroMaterialSelection material = SelectBossIntroMaterial(true, sourceOwned,
                         introSource != null, introSource != null ? introSource.spriteId : -1,
                         introSource != null ? introSource.transform.position.x : 0f,
                         introSource != null ? introSource.transform.position.y : 0f,
@@ -553,6 +556,7 @@ namespace EtgMultiplayer
                         introSource != null && introSource.renderer != null && introSource.renderer.enabled,
                         false, -1, false);
                     frame.flags |= material.flags;
+                    if (gull != null && !material.active) frame.flags &= unchecked((byte)~8);
                     if (dummySource && material.active) frame.flags |= BossIntroFlagDummySource;
                     // #93 诊断：本体关着却没找到替身时打一次，说明是「找不到」而不是「没置位」。
                     if (!dummySource && introSource != null && introSource.renderer != null
@@ -699,7 +703,7 @@ namespace EtgMultiplayer
                 // v4 F.232：原生 `GenericIntroDoer` 的相位会**越过** `Cleanup(5)` 一格（`decompiled/GenericIntroDoer.cs:200`
                 // 的 `m_currentPhase++` 与 `:460` 的回钳），这里按 6 放行；否则那一帧整包被拒，同包里所有 Boss 的帧
                 // 一起停在上一包（客户端 Boss 帧"冻住"的一个可能来源，由下面的拒收计数实测）。
-                if ((frame.flags & ~127) != 0 || frame.phase > ((frame.flags & 8) != 0 ? 14 : 6) || frame.health <= 0f
+                if (frame.phase > ((frame.flags & 8) != 0 ? 14 : 6) || frame.health <= 0f
                     || frame.maximum < frame.health || frame.maximum > 1e8f || Mathf.Abs(frame.scale) > 100f
                     || frame.zoomTarget < 0.01f || frame.zoomTarget > 16f
                     || frame.zoomCurrent < 0.01f || frame.zoomCurrent > 16f
@@ -1020,7 +1024,8 @@ namespace EtgMultiplayer
             TryStartClientOldKingIntro(frame, actor);
             // #317 E7：去掉 Gull 专属前置条件，改为 bit0（入场在跑）+ bit3（本帧有可回放素材）。
             // 入场在跑却没有素材时必须显式记录（日志 + [diag] 收据），不得静默跳过。
-            BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags);
+            BossIntroDrawState drawState = SelectBossIntroDrawState(frame.flags,
+                (frame.flags & 4) != 0 || HasMirroredBossChildren(actor));
             if (!drawState.draw)
             {
                 if (drawState.recordMissing) RecordBossIntroMaterialMissing(frame, actor);
@@ -1030,10 +1035,8 @@ namespace EtgMultiplayer
             tk2dSprite sprite;
             if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)
             {
-                // #93：bit6 表示主机那帧的素材取自**替身**（Dragun 族关掉本体 renderer 改画 IntroDummy）。
-                // 替身的 collection 与本体不同（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
-                // 帧号必须配同源 collection 才有意义。复制体由同一 prefab 实例化 ⇒ 它自己带着替身节点，
-                // 在复制体子树里找**第一个能容纳该帧号**的 sprite，取它的 collection。
+                // #923：bit7 是独立替身来源，bit6 单独控制影子。已有身体/子件不再生成此复制体。
+                // 剩余独立替身沿现有资源查找；不把其帧号容量兜底视为已确认的精确身份映射。
                 tk2dBaseSprite source = actor.sprite;
                 if ((frame.flags & BossIntroFlagDummySource) != 0)
                 {
