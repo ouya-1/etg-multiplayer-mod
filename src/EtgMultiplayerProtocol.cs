@@ -668,8 +668,10 @@ namespace EtgMultiplayer
         // full20 and gameplay wire byte255 retain their existing contracts.
         // #492: compatibility 268 adds run-scoped hunt qualification and ACK as 0xE5/0xE6;
         // gameplay headers retain wire byte255 and existing channels keep their contracts.
+        // #583: compatibility 269 adds current-floor map knowledge as 0x74 bit32;
+        // living exploration bit16 and gameplay wire byte255 stay unchanged.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 268;
+        public const int CompatibilityRevision = 269;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
