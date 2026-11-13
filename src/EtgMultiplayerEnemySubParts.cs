@@ -102,6 +102,26 @@ namespace EtgMultiplayer
         private long toadieSceptersDetached, toadieSceptersStale, toadieSceptersClipMissing;
         private long enemySubPartsLogLines;
 
+        // 0xC3 的缓存、序号和待发记录都属于当前楼层；新楼层会从同一 id / seq=1 重建。
+        // 视图只借用 actor 的原生子物体，不拥有 sprite；reparent 后的权杖由 0xCE 专线负责。
+        private void ClearEnemySubPartsState()
+        {
+            enemySubPartViews.Clear();
+            enemySubPartsPending.Clear();
+            enemySubPartsAppliedSeq.Clear();
+            toadieScepterViews.Clear();
+            toadieScepterPending.Clear();
+            toadieScepterAppliedSeq.Clear();
+            enemySubPartsBatch.Clear();
+            enemySubPartsQueued = 0;
+            enemySubPartsScratchIds.Clear();
+            enemySubPartsScratchKeys.Clear();
+            enemySubPartsScratchKeysToadie.Clear();
+            enemySubPartsLastSample = 0f;
+            enemySubPartsPendingTimer = 0f;
+            enemySubPartsLogTimer = 0f;
+        }
+
         private static Transform FindEnemySubPartChild(Transform root, string path)
         {
             if (root == null || String.IsNullOrEmpty(path)) return null;
@@ -649,7 +669,7 @@ namespace EtgMultiplayer
         private void AcceptToadieScepterRecord(EnemySubPartsWire.Record record)
         {
             int id = record.id;
-            if (id <= 0 || record.seq == 0)
+            if (record.seq == 0)
             {
                 enemySubPartsInvalid++;
                 return;
