@@ -1,7 +1,7 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 当前源码/最新测试版 **0.271.0 / wire255 / 兼容代271**；最后本机正式部署仍0.143.1/Rev143，未自动部署。所有端须同为0.271.0，不仅比较内包byte255。
+- 当前源码/最新测试版及本机正式插件 **0.271.0 / wire255 / 兼容代271**。2026-11-13用户另行授权后，只替换正式联机DLL；安装前实际元数据为0.151.0，旧版备份在plugins外，安装后版本/注册/63资源回读成立。未启动游戏或验朋友联机，[部署记录](evidence-release271-20261113/deployment.md)。所有端须同为0.271.0，不仅比较内包byte255。
 - 最新发行：[v0.271.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.271.0)，2026-11-13，Release7/draft=false/prerelease=true，tag绑定accepted`4da3863cd456ae1335c060fffdec2477807c7bf0`，止于原PR528；后续合并按用户要求暂停。
 - [full.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/full.zip)（asset25）保12个BepInEx core、loader/Doorstop、插件/原生桥build stamp与许可，游戏根目录首次安装；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/EtG-Multiplayer-v0.271.0.zip)（asset24）保根DLL升级用途。依赖沿actualRelease6/asset21，不用个人配置或重编桥。
 - [累计说明](RELEASE-v0.271.0.md)覆盖v0.151.0@a6b41111→4da3863c：小怪/Boss/Past、弱网/Goop/环境/幽灵、物品/神龛/复活/统计/地图，以及工具与未验边界；附PR715二十旧候选与103平台合入/专题同步索引，不只今日两票。#86048/3功能未修、#6202/3/#3328/33及实机/持久化缺证保留。
