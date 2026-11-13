@@ -163,9 +163,13 @@ internal static class DayRuinerAchievementNativeIlTests
                 return method != null && method.Name == "get_Value"
                     && method.DeclaringType.FullName == "System.Nullable`1<Achievement>";
             }), "candidate-publisher-reads-typed-achievement-value");
-            Check(plugin.Methods.Count(method => method.HasBody && method.Body.Instructions.Any(
-                    instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress"))) == 5,
-                "candidate-shared-delivery-has-world-platform-personal-and-two-stat-source-callers");
+            string[] deliveryCallers = plugin.Methods.Where(method => method.HasBody && method.Body.Instructions.Any(
+                instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress")))
+                .Select(method => method.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            Check(deliveryCallers.SequenceEqual(new[] {
+                "PublishSharedBossProgress", "RegisterStoryPastStat", "RegisterSuperRushMeta",
+                "SetPersonalCharacterProgressFlag", "SetSharedBossFlag", "SetStoryPastFlag"
+            }), "candidate-shared-delivery-keeps-exact-world-platform-personal-and-story-source-callers");
             Instruction[] ordinary = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             Check(ordinary.Count(IsSetFlag) == 1 && ordinary.Any(
                     instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress")),
