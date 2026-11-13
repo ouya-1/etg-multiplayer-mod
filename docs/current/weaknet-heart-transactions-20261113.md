@@ -1,6 +1,6 @@
 # 存心事务精确回复
 
-2026-11-13，refs #887。当前进度：已勾 1/3（本轮 +0）。从已接受 main `1f46c2fd` 正常融合正式 PR895 `aac7ecf5`（原 base `2290e8bd`），保 #486 死亡统计、金币/Goop/环境/援军/S4/S5/魔眼及全部已接受内容；compat267/0.267.0 正常推进，wire255/full20 保，既有8项事务环不扩改。当前正常祖先整合候选 `8f7870e8` 已实际编译/角标各通过：暂存与应用后两轮full464/63/18/0diag100warn、badge42/0+wiring5/267。仅main非编辑者执行；[当前证据](evidence-heart887-current-20261113/staged-r1/execution.md)分立源码与原文限定核完。局部原输入逐名同正式head，仅有限复用历史行为而未重跑，旧清理BLOCKED不洗；拟正常PR合关，第一/第三缺证不补勾。
+2026-11-13，refs #887。当前进度：已勾 1/3（本轮 +0）。从已接受 main `1f46c2fd` 正常融合正式 PR895 `aac7ecf5`（原 base `2290e8bd`），保 #486 死亡统计、金币/Goop/环境/援军/S4/S5/魔眼及全部已接受内容；compat267/0.267.0 正常推进，wire255/full20 保，既有8项事务环不扩改。当前正常祖先整合候选 `8f7870e8` 已实际编译/角标各通过：暂存与应用后两轮full464/63/18/0diag100warn、badge42/0+wiring5/267。仅main非编辑者执行；[当前证据](evidence-heart887-current-20261113/staged-r1/execution.md)分立源码与原文限定核完。局部原输入逐名同正式head，仅有限复用历史行为而未重跑，旧清理BLOCKED不洗；已PR900正常合main `08252357`并关887/原895、正文state回读；第一/第三缺证不补勾。
 
 原受检基线 `2290e8bd`（PR890），隔离候选 `.claude/worktrees/agent-a58c66b70f4241a5b`，交付分支 `fix/weaknet-heart887`。下列74/0、actualGit2290 70/7、full464/0diag100warn与原result只属该轮历史，不是本次组合执行；[原result](evidence-weaknet887-20261113/result.json)原样保。PARTIAL1/3：仅原第二项局部回归和完整编译接受；第一项无条件同txn不重复存取被既有记忆环覆盖反例refuted，不改成环内去重偷勾；第三独立输入绑定仍unverifiable。旧local outer1/resultBLOCKED、Secure System元数据缺失及两generated输入/EXE保，不绕已发生拒绝、不搬移输出或重跑旧2290洗绿。
 
@@ -55,7 +55,7 @@
 
 ## 清理
 
-- 新两轮full scratch自清，私有staged/current DLL先作活跃候选；接受后退役staged重复DLL和更旧金币回退，保当前存心/回退死亡统计。角标生成源码/EXE自清，字面归档后仅重复compile/result日志退役；保result/raw/实际源码和轻量核验。旧2290完整编译清理结果不改。
+- 新两轮full scratch自清；接受后已核绝对路径/owner/祖先叶重解析点/可见活跃消费者/证据依赖，退役staged重复DLL和更旧金币回退，保当前存心/回退死亡统计。角标生成源码/EXE自清，字面归档后仅重复compile/result日志已退役；保result/raw/实际源码和轻量核验。旧2290完整编译清理结果不改。inactive编辑W有tracked local，未force移除；旧拒清输出不动。
 
 - 局部入口发现 `Active process consumer metadata is unknown: PID 336`，独立只读盘点名称为 Secure System，路径/命令行缺失。入口清理 BLOCKED，current-generated 和 original-generated 源码/EXE仍保；不绕已发生拒绝、不搬移生成物、不重跑结束测试，也不改历史结果为通过。
 - 当前候选及回退、实际 raw/result 为必要输入/证据。未清理生成物仅因本轮清理阻断保留，不构成永久 pin。正式插件、游戏资源、存档配置、local、.codegraph 与用户三原 WIP 未动，无字节统计。
