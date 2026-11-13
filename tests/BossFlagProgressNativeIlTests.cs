@@ -71,7 +71,7 @@ internal static class BossFlagProgressNativeIlTests
                 "candidate-source-does-not-use-old-flag-hunt-or-stat-as-qualification");
             int[] expected = { 10000, 10010, 10100, 10110, 10120, 10130, 10140, 10150, 10160, 10170, 10180,
                 10190, 10200, 10220, 10300, 10400, 10500, 10505, 10600, 10601, 10602, 19001, 57503, 30022, 19700,
-                56515, 56530, 56525 };
+                56515, 56530, 56525, 10503, 57003 };
             int[] constants = Method(plugin, ".cctor").Body.Instructions.Where(instruction => instruction.OpCode == OpCodes.Ldc_I4)
                 .Select(instruction => Convert.ToInt32(instruction.Operand)).ToArray();
             Check(expected.All(value => constants.Contains(value)), "candidate-static-collection-keeps-boss-flags-and-original-rainbow-completion");
@@ -205,6 +205,34 @@ internal static class BossFlagProgressNativeIlTests
                 && attempt.Any(instruction => Calls(instruction, "GameStatsManager", "GetPlayerStatValue"))
                 && attempt.Any(instruction => instruction.OpCode == OpCodes.Ldc_R4 && Convert.ToSingle(instruction.Operand) == 30f),
                 "native-thirty-attempt-chaos-unlock-remains-a-distinct-source");
+            int turbo = Array.FindIndex(rewards, instruction => Calls(instruction, "GameManager", "get_IsTurboMode"));
+            int turboDragun = Array.FindIndex(rewards, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 10503);
+            int tonic = Array.FindIndex(rewards, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 57003);
+            Check(rewards[turbo + 1].OpCode == OpCodes.Brfalse
+                && ((Instruction)rewards[turbo + 1].Operand).Offset > rewards[tonic + 2].Offset,
+                "original-turbo-predicate-can-skip-both-completion-flags");
+            Check(turboDragun > turbo && tonic > turboDragun
+                && new[] { turboDragun, tonic }.All(index => rewards[index + 1].OpCode == OpCodes.Ldc_I4_1
+                    && Calls(rewards[index + 2], "GameStatsManager", "SetFlag")),
+                "original-turbo-two-flags-keep-true-and-write-order");
+            Instruction[] turboMode = Method(native.MainModule.GetType("GameManager"), "get_IsTurboMode").Body.Instructions.ToArray();
+            Check(turboMode.Any(instruction => instruction.Operand is FieldReference
+                && ((FieldReference)instruction.Operand).DeclaringType.FullName == "GameStatsManager"
+                && ((FieldReference)instruction.Operand).Name == "isTurboMode"),
+                "original-turbo-mode-reads-native-local-toggle");
+            Check(!receive.Any(instruction => Calls(instruction, "GameManager", "get_IsTurboMode")
+                || (instruction.Operand is FieldReference && ((FieldReference)instruction.Operand).Name == "isTurboMode")),
+                "client-consumes-original-turbo-events-without-recomputing-local-toggle");
+            Instruction[] achievements = Method(manager, "HandleFlagAchievements").Body.Instructions.ToArray();
+            int turboAchievement = Array.FindIndex(achievements, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 10503);
+            int achievementCode = Convert.ToInt32(native.MainModule.GetType("Achievement").Fields.Single(field => field.Name == "COMPLETE_GAME_WITH_TURBO_MODE").Constant);
+            Check(achievements[turboAchievement + 4].OpCode == OpCodes.Ldc_I4_S
+                && Convert.ToInt32(achievements[turboAchievement + 4].Operand) == achievementCode
+                && Calls(achievements[turboAchievement + 6], "PlatformInterface", "AchievementUnlock"),
+                "native-turbo-flag-retains-original-achievement-consumer");
         }
         Console.WriteLine("BOSS_FLAG_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

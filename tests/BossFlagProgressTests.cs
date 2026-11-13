@@ -25,6 +25,7 @@ public class GameManager
     public static GameManager Instance = new GameManager();
     public PlayerController PrimaryPlayer = new PlayerController();
     public GameMode CurrentGameMode;
+    public static bool IsTurboMode { get { return GameStatsManager.Instance.isTurboMode; } }
 }
 
 public class AmmonomiconController
@@ -56,6 +57,7 @@ public enum GungeonFlags
     SHERPA_BOSSRUSH_COMPLETE = 30022, SHERPA_SUPERBOSSRUSH_COMPLETE = 30023,
     SORCERESS_BLESSED_MODE_COMPLETE = 55515, DAISUKE_CHALLENGE_COMPLETE = 56515,
     DAISUKE_MEGA_CHALLENGE_COMPLETE = 56525, DAISUKE_CHALLENGE_ITEM_UNLOCK = 56530,
+    TONIC_TURBO_MODE_COMPLETE = 57003,
     BOWLER_RAINBOW_RUN_COMPLETE = 57503
 }
 
@@ -66,6 +68,7 @@ public class GameStatsManager
     public readonly List<GungeonFlags> writes = new List<GungeonFlags>();
     public bool beastmode;
     public bool rainbowRunToggled;
+    public bool isTurboMode;
     public bool IsRainbowRun { get { return rainbowRunToggled; } }
     public int achievements, beastAchievements;
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -87,7 +90,16 @@ public class FakeActor
     public void Rewards(GameStatsManager manager)
     {
         if (alreadyRewarded || transformed) return;
-        if (setsFlag) manager.SetFlag(flag, true);
+        if (setsFlag)
+        {
+            manager.SetFlag(flag, true);
+            if ((flag == GungeonFlags.BOSSKILLED_DRAGUN || flag == GungeonFlags.BOSSKILLED_HIGHDRAGUN)
+                && GameManager.IsTurboMode)
+            {
+                manager.SetFlag(GungeonFlags.BOSSKILLED_DRAGUN_TURBO_MODE, true);
+                manager.SetFlag(GungeonFlags.TONIC_TURBO_MODE_COMPLETE, true);
+            }
+        }
         alreadyRewarded = true;
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -328,7 +340,7 @@ internal static class BossFlagProgressTests
             GungeonFlags.BOSSKILLED_ROGUE_PAST, GungeonFlags.BOSSKILLED_LICH, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH,
             GungeonFlags.BOSSKILLED_BLOCKNER, GungeonFlags.BOSSKILLED_DRAGUN_WITH_ROBOT,
             GungeonFlags.BOSSKILLED_DRAGUN_WITH_BULLET, GungeonFlags.BOSSKILLED_DRAGUN_PARADOX,
-            GungeonFlags.BOSSKILLED_DRAGUN_TURBO_MODE, GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE };
+            GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE };
         host.ClearSent(); foreach (GungeonFlags flag in excluded) new FakeActor { flag = flag }.Rewards(hostStats);
         Check(host.sent.Count == 0 && excluded.Where(flag => flag != GungeonFlags.NONE).All(flag => hostStats.flags.Contains(flag)),
             "excluded-tutorial-past-mode-character-and-unbound-flags-keep-native-write-only");
@@ -783,6 +795,92 @@ internal static class BossFlagProgressTests
         originalClient.Client(1301u); originalClient.Activate(originalClientStats); new FakeFloor().FloorCleared();
         Check(originalClientStats.writes.SequenceEqual(challengeFlags) && originalClient.sent.Count == 0,
             "wrapper-keeps-original-client-call-without-republishing-authority");
+        GungeonFlags[] turboFlags = { GungeonFlags.BOSSKILLED_DRAGUN_TURBO_MODE, GungeonFlags.TONIC_TURBO_MODE_COMPLETE };
+        Check(turboFlags.All(flag => EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(1u, 1401u, flag))),
+            "turbo-two-original-flags-are-admitted-at-receive-boundary");
+        byte[] oldTurbo = EtgMultiplayerPlugin.Event(1u, 1401u, GungeonFlags.TONIC_TURBO_MODE_COMPLETE);
+        oldTurbo[7] = 190;
+        Check(!EtgMultiplayerPlugin.Valid(oldTurbo), "parent-revision-cannot-silently-drop-turbo-flags");
+        foreach (GungeonFlags dragunFlag in new[] { GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HIGHDRAGUN })
+        {
+            UnityEngine.Time.unscaledTime = 0f;
+            GungeonFlags[] awarded = new[] { dragunFlag }.Concat(turboFlags).ToArray();
+            EtgMultiplayerPlugin turboHost = new EtgMultiplayerPlugin();
+            GameStatsManager turboStats = new GameStatsManager { isTurboMode = true };
+            foreach (GungeonFlags flag in awarded) turboStats.flags.Add(flag);
+            turboHost.Activate(turboStats);
+            turboHost.AddPeer(1, 1, 1401u, 0f, true);
+            turboHost.AddPeer(2, 2, 1402u, 0f, true);
+            turboHost.AddPeer(3, 3, 1403u, 0f, true);
+            turboHost.AddPeer(4, 0, 1404u, 0f, true);
+            turboHost.AddPeer(5, 3, 1405u, 8f, true);
+            turboHost.AddPeer(6, 3, 1406u, 0f, false);
+            FakeActor turboActor = new FakeActor { flag = dragunFlag }; turboActor.Rewards(turboStats);
+            Check(turboStats.writes.SequenceEqual(awarded) && turboHost.sent.Count == 9,
+                "turbo-source-keeps-original-dragun-and-two-mode-writes-" + dragunFlag);
+            Check(turboHost.destinations.All(target => target.id >= 1 && target.id <= 3)
+                && turboHost.sent.Select(packet => BitConverter.ToInt32(packet, 16))
+                    .SequenceEqual(awarded.SelectMany(flag => Enumerable.Repeat((int)flag, 3)))
+                && turboHost.writesAtSend.SequenceEqual(new[] { 1, 1, 1, 2, 2, 2, 3, 3, 3 }),
+                "turbo-audience-and-publishing-retain-original-write-order-" + dragunFlag);
+            turboActor.Rewards(turboStats);
+            Check(turboStats.writes.Count == 3 && turboHost.sent.Count == 9,
+                "already-rewarded-turbo-actor-does-not-publish-again-" + dragunFlag);
+            for (int owner = 1; owner <= 3; owner++)
+            {
+                uint binding = (uint)(1400 + owner);
+                byte[][] ownEvents = turboHost.sent.Where(packet => BitConverter.ToUInt32(packet, 12) == binding
+                    && turboFlags.Contains((GungeonFlags)BitConverter.ToInt32(packet, 16))).ToArray();
+                EtgMultiplayerPlugin turboClient = new EtgMultiplayerPlugin();
+                GameStatsManager ownStats = new GameStatsManager { isTurboMode = owner == 3 };
+                ownStats.flags.Add(GungeonFlags.BOSSKILLED_OLDKING);
+                if (owner == 2) ownStats.flags.Add(GungeonFlags.BOSSKILLED_DRAGUN_TURBO_MODE);
+                if (owner == 3) foreach (GungeonFlags flag in turboFlags) ownStats.flags.Add(flag);
+                GameManager.Instance.PrimaryPlayer.characterIdentity = PlayableCharacters.Robot;
+                GameManager.Instance.PrimaryPlayer.downed = true;
+                turboClient.Client(binding); turboClient.Activate(ownStats);
+                foreach (byte[] packet in ownEvents) turboClient.Receive(packet);
+                Check(ownStats.writes.SequenceEqual(turboFlags) && ownStats.flags.Contains(GungeonFlags.BOSSKILLED_OLDKING)
+                    && ownFlags.All(flag => !ownStats.flags.Contains(flag))
+                    && !ownStats.flags.Contains(GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE),
+                    "turbo-personal-consumption-does-not-rejudge-toggle-or-grant-character-or-blessing-" + dragunFlag + "-" + owner);
+                Check(turboClient.sent.Count == 2 && turboClient.sent.All(packet => EtgMultiplayerPlugin.Valid(packet) && packet[4] == 0xEA),
+                    "each-turbo-mode-flag-has-own-ack-" + dragunFlag + "-" + owner);
+                foreach (byte[] packet in ownEvents) turboClient.Receive(packet);
+                Check(ownStats.writes.Count == 2 && ownStats.achievements == 2 && turboClient.sent.Count == 4,
+                    "duplicate-turbo-mode-events-do-not-repeat-personal-side-effects-" + dragunFlag + "-" + owner);
+                turboClient.Floor(2); foreach (byte[] packet in ownEvents) turboClient.Receive(packet);
+                Check(ownStats.writes.Count == 2, "turbo-floor-change-retains-consumed-run-events-" + dragunFlag + "-" + owner);
+                turboClient.Client(999u); turboClient.ClearSent();
+                foreach (byte[] packet in ownEvents) turboClient.Receive(packet);
+                Check(ownStats.writes.Count == 2 && turboClient.sent.Count == 0,
+                    "rebound-account-does-not-consume-old-turbo-mode-events-" + dragunFlag + "-" + owner);
+            }
+            turboHost.Activate(turboStats); turboHost.AddPeer(7, 3, 1407u, 0f, true); turboHost.ClearSent();
+            UnityEngine.Time.unscaledTime = 0.36f; turboHost.Tick();
+            Check(turboHost.sent.Count == 9 && turboHost.destinations.All(target => target.id >= 1 && target.id <= 3),
+                "turbo-late-joiner-does-not-receive-old-completion-" + dragunFlag);
+            for (int owner = 1; owner <= 3; owner++)
+                for (int eventId = 1; eventId <= 3; eventId++)
+                    turboHost.Ack(EtgMultiplayerPlugin.AckPacket((uint)eventId), owner, (uint)(1400 + owner));
+            Check(turboHost.Pending() == 0 && turboStats.writes.Count == 3,
+                "turbo-acks-retire-deliveries-without-repeat-host-writes-" + dragunFlag);
+            EtgMultiplayerPlugin offlineTurbo = new EtgMultiplayerPlugin(); GameStatsManager offlineStats = new GameStatsManager { isTurboMode = true };
+            offlineTurbo.Activate(offlineStats); offlineTurbo.Started(false); new FakeActor { flag = dragunFlag }.Rewards(offlineStats);
+            Check(offlineStats.writes.SequenceEqual(awarded) && offlineTurbo.sent.Count == 0,
+                "offline-turbo-keeps-original-local-writes-" + dragunFlag);
+        }
+        for (int scenario = 0; scenario < 5; scenario++)
+        {
+            EtgMultiplayerPlugin negativeHost = new EtgMultiplayerPlugin(); GameStatsManager negativeStats = new GameStatsManager { isTurboMode = scenario != 0 };
+            negativeHost.Activate(negativeStats); negativeHost.AddPeer(1, 1, 1501u, 0f, true);
+            FakeActor actor = new FakeActor { flag = scenario == 1 ? GungeonFlags.BOSSKILLED_BULLET_KING : GungeonFlags.BOSSKILLED_DRAGUN,
+                transformed = scenario == 2, alreadyRewarded = scenario == 3, setsFlag = scenario != 4 };
+            actor.Rewards(negativeStats);
+            Check(!negativeStats.writes.Any(flag => turboFlags.Contains(flag))
+                && !negativeHost.sent.Any(packet => turboFlags.Contains((GungeonFlags)BitConverter.ToInt32(packet, 16))),
+                "nonturbo-nondragun-transformed-rewarded-or-unbound-actor-keeps-no-turbo-award-" + scenario);
+        }
         Console.WriteLine("BOSS_FLAG_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
