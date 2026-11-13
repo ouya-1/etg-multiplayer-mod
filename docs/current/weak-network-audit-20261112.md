@@ -63,6 +63,10 @@
 
 原base1f46历史候选：host Site6仅Event播lower/stop，一行消费修复，End前置及wire不改。原r2真实capture/移动/入箱current403/0，actualGit1f46旧403/4恰四target误播断言、其它399 PASS/full464编译0，产品/夹具/原文限定核验仅历史，不冒本轮current执行；原result原样保。r1 current/original403/8前置FAILED、cold wholeSession unverifiable、四TEMP拒清cleanup BLOCKED保，r2已清仅旧记录，本轮不碰旧输出、不扩白名单。#899满窗RelayEnd另票由peer隔离实施，正式候选待交，不混本轮；recovery identity/音频Switch/NPC残片条件RAW未封口，宝箱永久Recovering RAW已被正常Vitals收敛分支反驳，不新增产品修改。无Unity/Wwise/听感/真实Steam/GC-FPS/部署/发行，未用WINDOW。见[位置误播](weaknet-audio-position-20261113.md)。完整审查仍未完成。
 
+## 冷捕获后继候选
+
+#906基线6943，本地受检commit95640d23：原枪资格通过后、tenure lookup前refresh，typedOrigin传Publish，savedstop在refresh后确认旧身份或按原fallback。外层提前refresh设计refuted保，实际修订/夹具cold非恒真/raw分别限定核完。current416/0，Git6943旧416/8精确首记录或新scope sequence断言，408其它全过，full464编译0；原403/898稳定Position测试保，不预暖新cold目标。四TEMP再生输出已清，旧拒清/独立绑定缺证/强化首枪听感断言unverifiable保，不做实机/部署。#899已独立PR905交付3/3，401/0对398PASS/3EndFAIL，不混此候选；整合须保已接受主线。见[冷捕获](weaknet-audio-cold-capture-20261113.md)。全项目审查未完成。
+
 ## 实际覆盖
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。本轮同伴/orbital限定16调用/4源读完本轴State/Ends、周期定义、视觉1.6秒/身份15秒及当前Wire/World局部入口，没有成熟RAW；Envelope完整出口、SDK、作用域真源与大厅floor0未核，不当整体通过。枪魂只读无成熟RAW，#710两旧归因不足已限定反驳，根因仍未定。
