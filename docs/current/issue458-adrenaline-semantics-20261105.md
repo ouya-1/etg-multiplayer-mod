@@ -4,7 +4,7 @@
 
 ## 当前280组合（2026-11-14）
 
-从接受mainb801cc46正常融合原PR462，当前ED避现Marine/Ghost；原gain/cap、共享钟及尝试事件规则不变。独立核发现连接Peer没有角色pose，合法客端翻滚错查房被拒；ef79c3d4最小改查remotePlayers[assignedSlot]，计数仍按连接originBinding。真实新替身94/0；同替身仅编原95产品12/1正常FAIL，后续82未跑，旧92/0错误模型不改写。源码/原文限定独核完成，证据[修补](evidence-final280-20261114/adrenaline-r2.md)。当前2/3（本轮+0），组合待源码远端合入，不实机、不补原验收、正式271不动，未WINDOW。
+从接受mainb801cc46正常融合原PR462，当前ED避现Marine/Ghost；原gain/cap、共享钟及尝试事件规则不变。独立核发现连接Peer没有角色pose，合法客端翻滚错查房被拒；ef79c3d4最小改查remotePlayers[assignedSlot]，计数仍按连接originBinding。真实新替身94/0；同替身仅编原95产品12/1正常FAIL，后续82未跑，旧92/0错误模型不改写。源码/原文限定独核完成，证据[修补](evidence-final280-20261114/adrenaline-r2.md)。当前2/3（本轮+0），组合已由原PR707合mainb6b1e24c并行政关票，源码合入实机未验，不补原验收、正式271不动，未WINDOW。
 
 ## 1. 原版行为
 
