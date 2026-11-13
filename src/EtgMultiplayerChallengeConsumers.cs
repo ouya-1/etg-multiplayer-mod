@@ -283,16 +283,14 @@ namespace EtgMultiplayer
                 bool inRadius = client && group.ZoneOccupied[index];
                 if (!client)
                 {
+                    int insideCount = 0;
                     foreach (ChallengeParticipant participant in group.Participants)
-                    {
                         if (Vector2.Distance(box.specRigidbody.UnitCenter, participant.Position) < __instance.AuraRadius)
-                        {
-                            ___m_timeElapsed = Mathf.Clamp(___m_timeElapsed + BraveTime.DeltaTime, 0f, __instance.WinTimer + 1f);
-                            inRadius = true;
-                        }
-                        else ___m_timeElapsed = Mathf.Clamp(___m_timeElapsed - BraveTime.DeltaTime * __instance.DecayScale,
-                            0f, __instance.WinTimer + 1f);
-                    }
+                            insideCount++;
+                    ___m_timeElapsed = Mathf.Clamp(___m_timeElapsed + BraveTime.DeltaTime
+                        * (insideCount - (group.Participants.Count - insideCount) * __instance.DecayScale),
+                        0f, __instance.WinTimer + 1f);
+                    inRadius = insideCount > 0;
                     positions.Add(box.transform.position.XY());
                     occupied.Add(inRadius);
                 }
