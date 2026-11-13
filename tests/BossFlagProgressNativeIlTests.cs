@@ -62,7 +62,7 @@ internal static class BossFlagProgressNativeIlTests
             TypeDefinition plugin = candidate.MainModule.GetType("EtgMultiplayer.EtgMultiplayerPlugin");
             Instruction[] wrapper = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             int originalWrite = Array.FindIndex(wrapper, instruction => Calls(instruction, "GameStatsManager", "SetFlag"));
-            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "SendWorldPacket"));
+            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "PublishSharedBossProgress"));
             Check(originalWrite >= 0 && send > originalWrite
                 && wrapper.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 1,
                 "candidate-wrapper-keeps-one-original-flag-write-before-publishing");

@@ -25,6 +25,7 @@ public class GameManager
     public static GameManager Instance = new GameManager();
     public PlayerController PrimaryPlayer = new PlayerController();
     public GameMode CurrentGameMode;
+    public PlatformInterface platformInterface = new PlatformInterface();
     public static bool IsTurboMode { get { return GameStatsManager.Instance.isTurboMode; } }
 }
 
@@ -58,8 +59,32 @@ public enum GungeonFlags
     SORCERESS_BLESSED_MODE_COMPLETE = 55515, DAISUKE_CHALLENGE_COMPLETE = 56515,
     DAISUKE_MEGA_CHALLENGE_COMPLETE = 56525, DAISUKE_CHALLENGE_ITEM_UNLOCK = 56530,
     TONIC_TURBO_MODE_COMPLETE = 57003,
-    BOWLER_RAINBOW_RUN_COMPLETE = 57503
+    BOWLER_RAINBOW_RUN_COMPLETE = 57503,
+    ACHIEVEMENT_KILL_JAMMED_BOSS = 300024
 }
+
+public enum Achievement { KILL_BOSS_WITH_GLITTER = 47, BEAT_A_JAMMED_BOSS = 53 }
+
+public class PlatformInterface
+{
+    public readonly List<Achievement> unlocks = new List<Achievement>();
+    public readonly List<int> playerIndices = new List<int>();
+    public readonly List<string> order = new List<string>();
+    public bool throwUnlock;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void AchievementUnlock(Achievement achievement, int playerIndex = 0)
+    {
+        if (throwUnlock) throw new InvalidOperationException("platform-standin-failure");
+        if (achievement == Achievement.BEAT_A_JAMMED_BOSS)
+            GameStatsManager.Instance.SetFlag(GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS, true);
+        order.Add("mapped");
+        unlocks.Add(achievement);
+        playerIndices.Add(playerIndex);
+        order.Add("platform");
+    }
+}
+
+// GameManager is declared above.
 
 public class GameStatsManager
 {
@@ -230,12 +255,19 @@ namespace EtgMultiplayer
         public readonly List<byte[]> sent = new List<byte[]>();
         public readonly List<PeerHandle> destinations = new List<PeerHandle>();
         public readonly List<int> writesAtSend = new List<int>();
+        public readonly List<int> unlocksAtSend = new List<int>();
         private bool PeerSendable(PeerHandle target) { return peers[target].connected; }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
             sent.Add(packet); destinations.Add(target); writesAtSend.Add(GameStatsManager.Instance.writes.Count);
+            unlocksAtSend.Add(GameManager.Instance.platformInterface.unlocks.Count);
         }
-        public void Activate(GameStatsManager manager) { Instance = this; GameStatsManager.Instance = manager; }
+        public void Activate(GameStatsManager manager)
+        {
+            Instance = this;
+            GameStatsManager.Instance = manager;
+            GameManager.Instance.platformInterface = new PlatformInterface();
+        }
         public void Client(uint binding) { IsClient = true; localOriginBinding = binding; }
         public void Started(bool started) { sessionStarted = started; }
         public void AddPeer(int handle, int slot, uint binding, float silence, bool connected)
@@ -259,7 +291,7 @@ namespace EtgMultiplayer
         public void Leave() { sessionEpoch = 0u; RefreshBossFlagProgressRun(); }
         public int Pending() { return pendingBossFlagProgress.Count; }
         public int Applied() { return appliedBossFlagProgress.Count; }
-        public void ClearSent() { sent.Clear(); destinations.Clear(); writesAtSend.Clear(); }
+        public void ClearSent() { sent.Clear(); destinations.Clear(); writesAtSend.Clear(); unlocksAtSend.Clear(); }
         public static bool Valid(byte[] packet)
         {
             return packet != null && packet.Length >= 8 && BitConverter.ToUInt32(packet, 0) == Magic
