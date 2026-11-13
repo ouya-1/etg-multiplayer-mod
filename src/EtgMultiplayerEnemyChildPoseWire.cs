@@ -174,7 +174,6 @@ namespace EtgMultiplayer
             target.seq = BitConverter.ToUInt32(data, off + SeqOffset);
             target.flags = data[off + FlagsOffset];
             return (target.flags & ~KnownFlags) == 0
-                && (target.flags != 0)
                 && TryGetChildNameExists(target.childHash)
                 && target.seq != 0;
         }
@@ -200,8 +199,8 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
+                // visible/enabled 均为 false 是正常入场的关闭状态，不是空记录。
                 if ((data[off + FlagsOffset] & ~KnownFlags) != 0) return false;
-                if (data[off + FlagsOffset] == 0) return false;
                 if (data[off + PadOffset] != 0) return false;
                 if (BitConverter.ToUInt16(data, off + RecordReservedOffset) != 0) return false;
                 if (BitConverter.ToUInt32(data, off + ChildHashOffset) == 0) return false;
