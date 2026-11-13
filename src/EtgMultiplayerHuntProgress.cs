@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgHuntProgress = 0xE5;
+        private const byte MsgHuntProgressAck = 0xE6;
+        private const float HuntProgressRetryInterval = 0.35f;
+
+        private sealed class HuntProgressRecipient
+        {
+            public uint binding;
+            public byte[] packet;
+            public float nextSend;
+        }
+
+        private readonly Dictionary<uint, Dictionary<PeerHandle, HuntProgressRecipient>> pendingHuntProgress =
+            new Dictionary<uint, Dictionary<PeerHandle, HuntProgressRecipient>>();
+        private readonly HashSet<uint> appliedHuntProgress = new HashSet<uint>();
+        private readonly List<uint> finishedHuntProgress = new List<uint>();
+        private readonly List<PeerHandle> departedHuntRecipients = new List<PeerHandle>();
+        private WireSessionKey huntProgressRun;
+        private uint huntProgressEvent;
+
+        private void RefreshHuntProgressRun()
+        {
+            WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (huntProgressRun.Equals(current)) return;
+            pendingHuntProgress.Clear();
+            appliedHuntProgress.Clear();
+            huntProgressEvent = 0u;
+            huntProgressRun = current;
+        }
+
+        public static void HuntProgressPostfix(AIActor __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            if (__0.EnemyGuid == string.Empty) return;
+            plugin.RefreshHuntProgressRun();
+            uint eventId = ++plugin.huntProgressEvent;
+            Dictionary<PeerHandle, HuntProgressRecipient> recipients =
+                new Dictionary<PeerHandle, HuntProgressRecipient>();
+            foreach (KeyValuePair<PeerHandle, Peer> connection in plugin.peers)
+            {
+                Peer peer = connection.Value;
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !plugin.PeerSendable(connection.Key)) continue;
+                byte[] packet = new byte[48];
+                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                packet[4] = MsgHuntProgress;
+                packet[7] = ProtocolRevision;
+                Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+                Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
+                Encoding.ASCII.GetBytes(__0.EnemyGuid, 0, 32, packet, 16);
+                recipients.Add(connection.Key, new HuntProgressRecipient {
+                    binding = peer.originBinding,
+                    packet = packet,
+                    nextSend = Time.unscaledTime + HuntProgressRetryInterval
+                });
+                plugin.SendWorldPacket(packet, connection.Key);
+            }
+            if (recipients.Count != 0) plugin.pendingHuntProgress.Add(eventId, recipients);
+        }
+
+        private static bool HuntProgressPacketValid(byte[] data)
+        {
+            if (data[7] != ProtocolRevision || data[5] != 0 || data[6] != 0) return false;
+            if (data[4] == MsgHuntProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
+            if (data.Length != 48 || BitConverter.ToUInt32(data, 8) == 0u || BitConverter.ToUInt32(data, 12) == 0u) return false;
+            for (int index = 16; index < 48; index++)
+                if (data[index] < '0' || data[index] > '9' && data[index] < 'a' || data[index] > 'f') return false;
+            return true;
+        }
+
+        private void HandleHuntProgress(byte[] packet)
+        {
+            RefreshHuntProgressRun();
+            if (BitConverter.ToUInt32(packet, 12) != localOriginBinding) return;
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            if (!appliedHuntProgress.Contains(eventId))
+            {
+                MonsterHuntProgress progress = GameStatsManager.Instance.huntProgress;
+                if (progress.ActiveQuest != null && progress.ActiveQuest.ContainsEnemy(Encoding.ASCII.GetString(packet, 16, 32)))
+                    progress.ForceIncrementKillCount();
+                appliedHuntProgress.Add(eventId);
+            }
+            byte[] acknowledgment = new byte[12];
+            Array.Copy(packet, 0, acknowledgment, 0, 12);
+            acknowledgment[4] = MsgHuntProgressAck;
+            SendWorldPacket(acknowledgment, manualPeer);
+        }
+
+        private void HandleHuntProgressAck(byte[] packet, Peer connection)
+        {
+            RefreshHuntProgressRun();
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            Dictionary<PeerHandle, HuntProgressRecipient> recipients;
+            HuntProgressRecipient recipient;
+            if (!pendingHuntProgress.TryGetValue(eventId, out recipients)
+                || !recipients.TryGetValue(connection.handle, out recipient)
+                || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding) return;
+            recipients.Remove(connection.handle);
+            if (recipients.Count == 0) pendingHuntProgress.Remove(eventId);
+        }
+
+        private void TickHuntProgress()
+        {
+            RefreshHuntProgressRun();
+            finishedHuntProgress.Clear();
+            foreach (KeyValuePair<uint, Dictionary<PeerHandle, HuntProgressRecipient>> pending in pendingHuntProgress)
+            {
+                departedHuntRecipients.Clear();
+                foreach (KeyValuePair<PeerHandle, HuntProgressRecipient> target in pending.Value)
+                {
+                    Peer current;
+                    if (!peers.TryGetValue(target.Key, out current) || current.originBinding != target.Value.binding)
+                    {
+                        departedHuntRecipients.Add(target.Key);
+                        continue;
+                    }
+                    if (Time.unscaledTime < target.Value.nextSend) continue;
+                    SendWorldPacket(target.Value.packet, target.Key);
+                    target.Value.nextSend = Time.unscaledTime + HuntProgressRetryInterval;
+                }
+                foreach (PeerHandle target in departedHuntRecipients) pending.Value.Remove(target);
+                if (pending.Value.Count == 0) finishedHuntProgress.Add(pending.Key);
+            }
+            foreach (uint eventId in finishedHuntProgress) pendingHuntProgress.Remove(eventId);
+        }
+    }
+}
