@@ -94,7 +94,7 @@
 - accepted基线`67e2b6c1882e39af0ab6bd992ffe04c99304f641`，隔离W从该HEAD正常`merge --no-commit --no-ff 10432b67ab2b46deecb557788d8c466bbf3108e4`；peer已停写本地交付，以`baeb2758`组合为父，保原[PR528](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/528) head `1d161b2df464e4661c23dc4b81209c667ca96c14`祖先，不squash/rebase/reset或整文件回退。只融合指定十路径，主检出三tracked WIP/历史untracked及C不动。
 - 保accepted普通Hunt、石柱#512/compat270、地图#583/compat269、音频与全部当前hooks/Update/Reset及历史270注释；新增E7/E8保原独立opcode，Revision仍byte255，CompatibilityRevision=271，PluginVersion=0.271.0，不把271写入byte。
 - 原EnemyKillProgress完整145行相对原PR528不改：RegisterStatChange唯一IncrementStat正常返回后observer；仅ENEMIES_KILLED/联网主机、client仅本人原+1，固定run/event观众binding、0.35秒retry、ACK及一次消费。原48/18具名断言不删，含旧名`candidate-protocol-is-179`；保peer版本期望255/271与runner HarmonyDirectory、noconfig、System/System.Core refs。不新增历史复制、actorGUID、全writer屏障、罕见guard或身份工程，普通与石柱Hunt不改。
-- **目前仅编辑，尚未当前组合执行**；当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2/实机/内部写入/持久化未验。编辑者不执行test/compile/API/push/commit/清理或再委派，只交全部staged的限定合并候选，由main固定Git与固定脚本实际检查。未用WINDOW，不给旧窗口倒填N/T。
+- **当前固定Git9f40fa68，main非editor实际full466/63/18/0diag100warnings摘要、CLR48/0、只读IL18/0且指向这次fresh DLL、opcode203可达/policy202/93delta/1未分类/reasons0与内存自检、badge42/0+wiring5/271，五outer0**。源码当前接线、三tests维护及raw字段分立限定核confirmed；raw未读IL内部，ReadAssembly结构由tests核确认，不混其范围；静态不代执行或整体正确。C正常快进同Git，源/tests/tools无新差异为main来源，不重跑终态检查。新CLR/IL EXE/复制依赖及字面后重复logs已按来源清，当前DLL/回退石柱/地图/Git轻证保，[当前证据](evidence-kill506-current-20261113/current-r1/execution.md)。当前进度：已勾2/4（本轮+0），N1/N2/实机/内部写入/持久化未验。按实际检查/限定核后正常快进原主题直接合PR528、关506，不新重复PR、不补N、不关父、不实机/部署/发行，未用WINDOW。
 - 下列原d4/baeb的48/18/full与限定核仅历史，不代表包含已接受原PR525的当前67组合已过；真实失败、缺证和旧清理BLOCKED原口径保留。
 
 ## #506独立d4/baeb融合历史（2026-11-13，非当前组合）
