@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 原PR525合关后完整分页：开放Issue **85**、PR **33**（其中32个<900），无开放head已在main；这是该时点快照，不减法估后续。用户最新优先旧PR，525已合，下一528/530，最终main串行；不续新911/914或新缺口。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 原PR528合关后完整分页：开放Issue **84**、PR **32**（其中31个<900），无开放head已在main；这是该时点快照，不减法估后续。用户最新优先旧PR，525/528已合，下一530，最终main串行；不续新911/914或新缺口。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#506原PR528当前`9f40fa68`基于accepted67e2b6c1融合正式peer10432，保原1d161及石柱/普通Hunt/地图/音频，wire255/compat271。main非editor实际full466/63/18/0diag100warn、CLR48/0、只读IL18/0且本次freshDLL、opcode203可达/policy202/93delta/1未分类/reasons0/memoryselftest、badge42/0+wiring5/271，五outer0；首次shell解析失败发生在登记/输出前五项NOTRUN，改固定-File后首次执行，未重跑终态。产品当前结构/三tests维护/raw字段分立限定confirmed，IL内部只读结构由tests核而非raw核确认；完整native/方法内部必写/存档、整体旧功能和全World鉴权未验。C快进同Git无新源输入，仅main来源不冒独立身份核。原2/4(+0)/N1N2保，原179/390及d4/baeb历史不洗；本轮CLR/IL生成EXE/复制依赖和字面后重复logs按来源清，当前DLL/石柱地图回退/Git轻证保，旧拒清/local不碰。拟正常ff原主题/retarget main直接合PR528、关506，无新重复PR、不关父、不实机/部署/发行/WINDOW，见[A07](content-ownership-a-20261105.md#506当前融合2026-11-13)。
+#506原PR528当前`9f40fa68`基于accepted67e2b6c1融合正式peer10432，保原1d161及石柱/普通Hunt/地图/音频，wire255/compat271。main非editor实际full466/63/18/0diag100warn、CLR48/0、只读IL18/0且本次freshDLL、opcode203可达/policy202/93delta/1未分类/reasons0/memoryselftest、badge42/0+wiring5/271，五outer0；首次shell解析失败发生在登记/输出前五项NOTRUN，改固定-File后首次执行，未重跑终态。产品当前结构/三tests维护/raw字段分立限定confirmed，IL内部只读结构由tests核而非raw核确认；完整native/方法内部必写/存档、整体旧功能和全World鉴权未验。C快进同Git无新源输入，仅main来源不冒独立身份核。原2/4(+0)/N1N2保，原179/390及d4/baeb历史不洗；本轮CLR/IL生成EXE/复制依赖和字面后重复logs按来源清，当前DLL/石柱地图回退/Git轻证保，旧拒清/local不碰。已normalff原主题/retarget main、直接PR528合入`1f9047ad`并关506，正文state精确回读；无新重复PR/强推，合后更旧mapDLL退役，当前kill/石柱回退保，不关父、不实机/部署/发行/WINDOW，见[A07](content-ownership-a-20261105.md#506当前融合2026-11-13)。
 
 #512原PR525当前`371fae17`基于accepted d4，正常保原45cc/普通猎杀父祖先及地图/音频全主线，wire255/compat270。main非editor实际full465/63/18/0diag100warn、CLR84/0、Cecil29/0且新DLL/两个30s terminal child、opcode201/policy200/93delta/1未分类/reasons0+memoryselftest、badge42/0+wiring5/270，五outer0。三tests旧版号维护与继承492 runner按actual Git差异保，不删原84/29；src/tests/tools空diff快进同Git，不重跑终态。夹具/raw限定核已收；原产品复合scope交接不足未核保，分派/ordinary当前路径及hook常量窄核confirmed。2/4(+0)/N1N2/实机持久化未验，不补原条款。旧178/390证据与失败/cleanupBLOCKED、hashchecker冲突保。新EXE/复制依赖自清、字面后重复logs按来源退役，当前石柱/回退地图/Git轻证保；已正常快进原主题/retarget main，直接PR525合入`b3f3b7be`并关#512，正文state精确回读；无新重复PR/强推，合后旧冷捕获DLL退役，当前石柱/地图回退保，不关父，见[A13](content-ownership-a-20261105.md#a13--512当前融合2026-11-13)。
 
