@@ -309,7 +309,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    ended = !AuthoredAudioGunSourceCurrent(tracked.gun);
+                    ended = tracked.relayed || !AuthoredAudioGunSourceCurrent(tracked.gun);
                     changed = ended;
                     if (!ended)
                     {
@@ -873,7 +873,16 @@ namespace EtgMultiplayer
             frame.EmitterLease = identity.emitterLease;
             foreach (AuthoredAudioPeerDelivery peer in authoredAudioPeers.Values)
             {
-                if (!peer.sender.CanEnqueue) continue;
+                if (!peer.sender.CanEnqueue)
+                {
+                    AuthoredAudioTrackedEmitter tracked;
+                    if (peer.emitters.TryGetValue(identity.emitterLease, out tracked))
+                    {
+                        tracked.frame = frame;
+                        peer.lifecycle.Enqueue(identity.emitterLease);
+                    }
+                    continue;
+                }
                 frame.Stream = peer.sender.Stream;
                 frame.Sequence = peer.sender.NextSequence;
                 byte[] packet = AuthoredAudioDeliveryWire.Encode(frame, ProtocolRevision);
