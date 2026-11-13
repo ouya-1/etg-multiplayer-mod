@@ -2,11 +2,13 @@
 
 2026-11-13，关联[#906](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/906)。原受检源码提交 `95640d23784ec7d9782ecddefebe9615865407a7`，原基线6943a9be；下列416/0、416/8和full464均为该历史证据。候选用Git commit/PR，不新增patch/哈希/前后身份回执。
 
-## 当前整合（未执行）
+## 当前主线整合
 
-本轮从accepted `eb860a22f8c5d9edb8df4489c6b5251bbc14fc4e` 在独立worktree正常no-commit/no-ff融合原PR907 head `db13a5ecfd5df38ba49a89cacbeac0281df24994`，保原祖先及#899 Transport退休End、#898 Playback位置修复、#492/268和全部已接受主线，未触ActiveEffects911；wire255/compat268/0.268.0不变。仅原八路径，Capture保原44行补丁；Residual保RelayEnd六例、#898八例/helper/slot并追加RegisterColdCaptureTests，child保三个路径参数及RelayEnd源两行，再追加Cold源两行；新冷目标不得预暖或Copy。
+本轮从accepted `eb860a22` 正常融合原PR907 `db13a5ec`，固定Git源码候选 `c2d0d6e9`，保原祖先及#899 Transport退休End、#898 Playback位置修复、#492与全部主线，未触ActiveEffects911；wire255/compat268/0.268.0不变。Capture仍原44行补丁；Residual保RelayEnd六例、#898八例/helper/slot并注册Cold十三例，child保三个路径参数及两组源清单。cold目标未预暖或Copy。
 
-当前进度：已勾 3/3（本轮 +0），仅原限定离线。当前组合预期422（409+13），尚未编译或测试，不当执行结果；本轮不做API/清理/commit/push/native/部署。由main固定Git候选、执行检查与独立核后顺序应用。真实Harmony/Wwise/听感/Steam/wholeSession/native及全部输入独立binding未验，不加第三binding门；fake/native及旧失败/缺证限制保。
+main非实现者固定PS7检查：当前422/0；actualGit eb十一源配同fixture422/8，恰四cold首记录、两sameSwitch新sequence及两savedstop首记录，414其它据summary。full465/63/18、compiler0/0diag100warn，badge42/0+wiring5/268，四outer0/0/1/0。整合树快进到同一Git候选，应用后full/badge另0/0；局部422不重跑。原结果、命令、字面日志及核验见[当前轻证](evidence-audio906-current-20261113/current-r1/execution.md)与[应用后](evidence-audio906-current-20261113/applied-r1/execution.md)。
+
+当前进度：已勾 3/3（本轮 +0），仅原限定离线。产品、夹具和raw分立限定静态核，不代执行；真实Harmony/Wwise/听感/Steam/wholeSession/native及全部输入独立binding未验，不加第三binding门。新正负生成副本/十一Git源与已归档badge重复日志按来源清，候选/回退/轻证保；旧失败、refuted设计及拒清原样。本轮不实机、存档、部署或发行；未用WINDOW。
 
 ## 缺陷与修复
 
@@ -14,11 +16,11 @@
 
 首次“名字/capability之后在外层立即refresh”设计被独立反驳：wrong/noowner/非本地枪会新触发原本不会触发的scope清理；该设计未实施。实际改为原GetComponent/owner/slot/id资格通过后、lookup/创建tenure之前刷新，out typedOrigin经原调用链传到Publish，Publish不再refresh。Switch刷新在same-state lookup之前；saved-stop保原Current资格、先清saved引用，refresh后重查，stable保持原saved，scope变化则原CurrentGun fallback。fallback同scope再取Origin不重复Clear，无需helper/cache/新guard；invalid Origin不再建无效tenure是明确边界。
 
-## 实际检查
+## 原6943历史检查
 
 新fixture四cold-first、四floor/wire目标、五控制；原403项保。cold入口完成Open/ACK后直接核captureEpoch/floor/wire/seq/Journal/tenure仍冷；不InvokeOrigin、不Copy。真实installed Post/SetSwitch prefix入Journal，TryPeek核具体seq/name/对象/lease/scope/位置，再source发送与hostPost/Switch。scope对照预热仅用真实native边界调用，必须新seq+新tenure，不能靠旧JournalCount恒真。
 
-| 范围 | 当前提交 | Git6943原版+同fixture |
+| 范围 | 原95640d23提交 | Git6943原版+同fixture |
 |---|---|---|
 | 完整音频 | 416 PASS、0 FAIL | 408 PASS、8 FAIL |
 | 首记录4目标 | 均过 | Event/Switch/lower/stop均在首记录断言line62失败 |
