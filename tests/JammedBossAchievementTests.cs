@@ -235,7 +235,7 @@ internal static class JammedBossAchievementTests
         Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 101u, GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS))
             && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 101u, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH)),
             "finite-boundary-adds-only-300024-to-old-boss-flag-kinds");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 275 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-198-retains-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

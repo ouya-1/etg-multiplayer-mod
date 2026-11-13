@@ -95,17 +95,17 @@ internal static class JammedBossAchievementNativeIlTests
                 && !wrapper.Any(instruction => Calls(instruction, "GameStatsManager", "SetFlag")
                     || Calls(instruction, "GameStatsManager", "GetFlag")),
                 "candidate-publishes-only-original-jammed-kind-without-host-rewrite-or-old-flag-gate");
-            Instruction[] publishBody = Method(plugin, "PublishSharedBossProgress").Body.Instructions.ToArray();
+            Instruction[] publishBody = Method(plugin, "PublishBossFlagProgress").Body.Instructions.ToArray();
             Check(publishBody.Any(instruction => Calls(instruction, plugin.FullName, "SendWorldPacket"))
                 && !publishBody.Any(instruction => Calls(instruction, "GameStatsManager", "SetFlag")
                     || Calls(instruction, "PlatformInterface", "AchievementUnlock")),
                 "candidate-common-publish-is-pure-delivery");
             Check(plugin.Methods.Count(method => method.HasBody
-                && method.Body.Instructions.Any(instruction => Calls(instruction, plugin.FullName, "PublishSharedBossProgress"))) == 2,
-                "candidate-publish-has-two-real-source-callers");
+                && method.Body.Instructions.Any(instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress"))) == 5,
+                "candidate-shared-delivery-has-world-platform-personal-and-two-stat-source-callers");
             Instruction[] ordinary = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             Check(ordinary.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 1
-                && ordinary.Any(instruction => Calls(instruction, plugin.FullName, "PublishSharedBossProgress")),
+                && ordinary.Any(instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress")),
                 "candidate-ordinary-original-flag-source-retained");
             Instruction[] receive = Method(plugin, "HandleBossFlagProgress").Body.Instructions.ToArray();
             Check(receive.Any(instruction => Constant(instruction) == 300024)
@@ -121,8 +121,9 @@ internal static class JammedBossAchievementNativeIlTests
             Check(clientUnlock >= 0 && applied > clientUnlock && ack > applied,
                 "candidate-client-api-before-applied-and-ack");
             Check(!receive.Any(instruction => Calls(instruction, "AIActor", "PreDeath")
-                || Calls(instruction, "AIActor", "HandleRewards") || Calls(instruction, "GameStatsManager", "RegisterStatChange")),
-                "candidate-client-does-not-replay-native-boss-death-or-stat");
+                || Calls(instruction, "AIActor", "HandleRewards"))
+                && receive.Count(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")) == 2,
+                "candidate-client-does-not-replay-native-boss-death-and-keeps-two-past-stat-consumers");
             Check(plugin.Methods.Any(method => method.HasBody && method.Body.Instructions.Any(instruction =>
                 instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "PreDeath")
                 && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
@@ -139,9 +140,9 @@ internal static class JammedBossAchievementNativeIlTests
             Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
                 .Single(field => field.Name == "Revision").Constant) == 255
                 && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
-                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 275
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.275.0",
-                "candidate-198-protocol-and-plugin-version-match");
+                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 278
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.278.0",
+                "candidate-278-protocol-and-plugin-version-match");
         }
         Console.WriteLine("JAMMED_BOSS_ACHIEVEMENT_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

@@ -13,14 +13,14 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; }
 }
 
-public enum PlayableCharacters { Pilot, Bullet, Robot, Eevee }
+public enum PlayableCharacters { Pilot, Convict, Robot, Ninja, Cosmonaut, Soldier, Guide, CoopCultist, Bullet, Eevee, Gunslinger }
 public class PlayerController
 {
     public PlayableCharacters characterIdentity;
     public bool downed;
     public bool CharacterUsesRandomGuns;
 }
-public class GameManager
+public partial class GameManager
 {
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance = new GameManager();
@@ -54,14 +54,19 @@ public enum GungeonFlags
     BOSSKILLED_DRAGUN_TURBO_MODE = 10503, BOSSKILLED_DRAGUN_PARADOX = 10504,
     BOSSKILLED_HELICOPTER = 10505, BOSSKILLED_MINEFLAYER = 10600,
     BOSSKILLED_MINI_PHANTOM_BLOCKNER = 10601, BOSSKILLED_MINI_FUSELIER = 10602,
-    BOSSKILLED_ROGUE_PAST = 18001, BOSSKILLED_LICH = 19000, BOSSKILLED_HIGHDRAGUN = 19001,
+    BOSSKILLED_ROGUE_PAST = 18001, BOSSKILLED_CONVICT_PAST = 18002, BOSSKILLED_SOLDIER_PAST = 18003,
+    BOSSKILLED_GUIDE_PAST = 18004, BOSSKILLED_ROBOT_PAST = 18005, BOSSKILLED_BULLET_PAST = 18006,
+    BOSSKILLED_LICH = 19000, BOSSKILLED_HIGHDRAGUN = 19001,
     BOSSKILLED_BOSSRUSH = 19700, BOSSKILLED_SUPERBOSSRUSH = 19705,
     SHERPA_BOSSRUSH_COMPLETE = 30022, SHERPA_SUPERBOSSRUSH_COMPLETE = 30023,
     SORCERESS_BLESSED_MODE_COMPLETE = 55515, DAISUKE_CHALLENGE_COMPLETE = 56515,
     DAISUKE_MEGA_CHALLENGE_COMPLETE = 56525, DAISUKE_CHALLENGE_ITEM_UNLOCK = 56530,
     TONIC_TURBO_MODE_COMPLETE = 57003,
     BOWLER_RAINBOW_RUN_COMPLETE = 57503,
-    ACHIEVEMENT_KILL_JAMMED_BOSS = 300024
+    ACHIEVEMENT_KILL_JAMMED_BOSS = 300024,
+    GUNSLINGER_UNLOCKED = 52000, GUNSLINGER_PAST_KILLED = 52001, COOP_PAST_REACHED = 100000,
+    FLAG_EEVEE_UNLOCKED = 130001, ITEMSPECIFIC_ALTERNATE_GUNS_UNLOCKED = 175000,
+    ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK = 177000
 }
 
 public enum Achievement { KILL_BOSS_WITH_GLITTER = 47, BEAT_A_JAMMED_BOSS = 53 }
@@ -87,7 +92,7 @@ public class PlatformInterface
 
 // GameManager is declared above.
 
-public class GameStatsManager
+public partial class GameStatsManager
 {
     public static GameStatsManager Instance;
     public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
@@ -106,6 +111,83 @@ public class GameStatsManager
         if (value) achievements++;
         if (value && flag == GungeonFlags.BOSSKILLED_DRAGUN && beastmode) beastAchievements++;
     }
+}
+
+public enum CharacterSpecificGungeonFlags
+{
+    NONE = 0, KILLED_PAST = 1000, KILLED_PAST_ALTERNATE_COSTUME = 1001, CLEARED_BULLET_HELL = 1100
+}
+
+public partial class GameStatsManager
+{
+    public sealed class CharacterWrite
+    {
+        public PlayableCharacters character;
+        public CharacterSpecificGungeonFlags flag;
+        public bool value;
+    }
+
+    public PlayableCharacters sessionCharacter;
+    public bool alternateCostume, temporaryEevee, secondaryAlternateCostume;
+    public readonly Dictionary<PlayableCharacters, HashSet<CharacterSpecificGungeonFlags>> characterFlags =
+        new Dictionary<PlayableCharacters, HashSet<CharacterSpecificGungeonFlags>>();
+    public readonly List<CharacterWrite> characterWrites = new List<CharacterWrite>();
+    public readonly List<int> eventsAtCharacterWrite = new List<int>();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void SetCharacterSpecificFlag(CharacterSpecificGungeonFlags flag, bool value)
+    {
+        SetCharacterSpecificFlag(sessionCharacter, flag, value);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void SetCharacterSpecificFlag(PlayableCharacters character, CharacterSpecificGungeonFlags flag, bool value)
+    {
+        HashSet<CharacterSpecificGungeonFlags> saved;
+        if (!characterFlags.TryGetValue(character, out saved))
+        {
+            saved = new HashSet<CharacterSpecificGungeonFlags>();
+            characterFlags.Add(character, saved);
+        }
+        if (value) saved.Add(flag); else saved.Remove(flag);
+        characterWrites.Add(new CharacterWrite { character = character, flag = flag, value = value });
+        eventsAtCharacterWrite.Add(EtgMultiplayerPlugin.Instance == null ? -1 : EtgMultiplayerPlugin.Instance.sent.Count);
+        if (flag == CharacterSpecificGungeonFlags.KILLED_PAST)
+        {
+            if (character != PlayableCharacters.CoopCultist && temporaryEevee) SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
+            if (character == PlayableCharacters.CoopCultist ? secondaryAlternateCostume : alternateCostume)
+            {
+                if (value) saved.Add(CharacterSpecificGungeonFlags.KILLED_PAST_ALTERNATE_COSTUME);
+                else saved.Remove(CharacterSpecificGungeonFlags.KILLED_PAST_ALTERNATE_COSTUME);
+                if (value) SetFlag(GungeonFlags.ITEMSPECIFIC_ALTERNATE_GUNS_UNLOCKED, true);
+            }
+        }
+    }
+}
+
+public enum TrackedStats { ENEMIES_KILLED = 22, META_CURRENCY = 25, TIMES_KILLED_PAST = 50 }
+
+public partial class GameStatsManager
+{
+    public bool sessionActive = true, throwBeforeMeta, throwAfterMeta;
+    public float meta, pasts;
+    public int pastWrites, metaCalls, metaWrites, metaOverloadWrites;
+    public readonly List<int> eventsAtMetaWrite = new List<int>();
+    public bool IsInSession { get { return sessionActive; } }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void RegisterStatChange(TrackedStats stat, float value)
+    {
+        metaCalls++;
+        if (!sessionActive || float.IsNaN(value) || float.IsInfinity(value) || Math.Abs(value) > 10000f) return;
+        if (throwBeforeMeta) throw new InvalidOperationException("stand-in before increment");
+        if (stat == TrackedStats.META_CURRENCY) meta += value;
+        if (stat == TrackedStats.TIMES_KILLED_PAST) { pasts += value; pastWrites++; }
+        metaWrites++;
+        eventsAtMetaWrite.Add(EtgMultiplayerPlugin.Instance == null ? -1 : EtgMultiplayerPlugin.Instance.sent.Count);
+        if (throwAfterMeta) throw new InvalidOperationException("stand-in after increment");
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void RegisterStatChange(TrackedStats stat, int value) { metaOverloadWrites++; }
 }
 
 public class FakeActor
@@ -373,7 +455,7 @@ internal static class BossFlagProgressTests
             "host-already-has-flag-still-publishes-new-qualified-event");
 
         GungeonFlags[] excluded = { GungeonFlags.NONE, GungeonFlags.TUTORIAL_COMPLETED,
-            GungeonFlags.BOSSKILLED_ROGUE_PAST, GungeonFlags.BOSSKILLED_LICH, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH,
+            GungeonFlags.FLAG_EEVEE_UNLOCKED, GungeonFlags.BOSSKILLED_LICH, GungeonFlags.ITEMSPECIFIC_ALTERNATE_GUNS_UNLOCKED,
             GungeonFlags.BOSSKILLED_BLOCKNER, GungeonFlags.BOSSKILLED_DRAGUN_WITH_ROBOT,
             GungeonFlags.BOSSKILLED_DRAGUN_WITH_BULLET, GungeonFlags.BOSSKILLED_DRAGUN_PARADOX,
             GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE };
@@ -482,7 +564,7 @@ internal static class BossFlagProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun,
             "event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 275, "candidate-protocol-is-273");
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278, "candidate-protocol-is-278");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
@@ -535,7 +617,7 @@ internal static class BossFlagProgressTests
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
         Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(1u, 701u, GungeonFlags.BOWLER_RAINBOW_RUN_COMPLETE)),
             "rainbow-completion-is-in-receive-boundary");
-        GungeonFlags[] unrelatedModeFlags = { GungeonFlags.BOSSKILLED_SUPERBOSSRUSH, GungeonFlags.SHERPA_SUPERBOSSRUSH_COMPLETE,
+        GungeonFlags[] unrelatedModeFlags = { GungeonFlags.FLAG_EEVEE_UNLOCKED, GungeonFlags.ITEMSPECIFIC_ALTERNATE_GUNS_UNLOCKED,
             GungeonFlags.SORCERESS_BLESSED_MODE_COMPLETE };
         Check(unrelatedModeFlags.All(flag => !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(2u, 701u, flag))),
             "other-mode-completions-remain-outside-scope");

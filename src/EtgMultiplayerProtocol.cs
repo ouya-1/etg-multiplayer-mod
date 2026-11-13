@@ -689,6 +689,7 @@ namespace EtgMultiplayer
         // participants and current-state recovery; Drill profile13 leaves Revive profile12 intact,
         // and gameplay wire byte255 stays unchanged.
         // #921/#923: compatibility 276 preserves coin terminal state and separates intro dummy/shadow flags.
+        // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
         public const int CompatibilityRevision = 280;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
