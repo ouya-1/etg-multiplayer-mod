@@ -1,6 +1,8 @@
 # A：元进度与存档归属
 
-更新：2026-11-13（仅#486当前融合）。原审计从`78e6e910`增量继续；#480原候选基线`d4c2765e`、#486原候选基线`c6ef1c20`及下文2026-11-06证据保留。当前从`e6908a7d`正常融合正式PR496 head `9ef18613`，受检W`0d108cf7`/应用C`86649f59`；wire255/compat266/0.266.0不变，已PR897合main`6292cce6`/关功能486及原496、正文state回读；实机未验。分类和建票数量不是功能完成率。
+更新：2026-11-13（仅#494当前融合）。当前accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；当前W新full464/63/18/0diag100warn、CLR21/0、Cecil14/0、badge42/5/267均通过，源码与原文分立限定核完；正常祖先整合候选 `0c79741d`，应用后full/badge另过。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。
+
+#486当前接受记录不变：原审计从`78e6e910`增量继续；#480原候选基线`d4c2765e`、#486原候选基线`c6ef1c20`及下文2026-11-06证据保留。从`e6908a7d`正常融合正式PR496 head `9ef18613`，受检W`0d108cf7`/应用C`86649f59`；wire255/compat266/0.266.0为该轮记录，已PR897合main`6292cce6`/关功能486及原496、正文state回读；实机未验。分类和建票数量不是功能完成率。
 
 ## 边界与事实源
 
@@ -9,9 +11,9 @@
 - 未启动/结束游戏、Steam或他人进程；未部署、联机、写/读/复制/迁移玩家存档，未执行真实Save、SetFlag、SetCharacterSpecificFlag或RegisterStatChange。CLR替身允许，编译只读程序集引用。所有持久化均**未验证，需实机并先备份存档**。
 - 沿用#14 E14个人永久档合同，不复制整个m_flags。#480专题的完整首轮矩阵/失败与证据保留在draft PR482，不改写历史结论；本页增量维护同名专题，不再造另一份根目录进度。未用WINDOW，N/T不适用。
 
-## 矩阵（30项）
+## 矩阵（38项）
 
-模式/世界对象无对应的记“—”；支持只指目标，不是实机已通过。
+模式/世界对象无对应的记“—”；支持只指目标，不是实机已通过。原A01–A30保留，A31–A38承接原PR514具名盘点。
 
 | ID / 内容 | 归属 / 进度 | 模式 / 对象 | 原生 / 当前源码 / 票 | 结论与剩余 |
 |---|---|---|---|---|
@@ -25,7 +27,7 @@
 | A08 mod结算击杀 | 主机权威 / 仅会话内临时 | — / 主机裁决后广播 | Combat:1054/1123；#436 PR437 | 既定：致命信用与世界Boss总数，不写个人永久击杀 |
 | A09 KillsThisRun | 个人 / 仅会话内临时 | — / — | HealthHaver:741；DeathPage:240/248；Lifecycle:439 | 既定：失活原双人页不代永久ENEMIES_KILLED，本局走mod结算 |
 | A10 倒地次数 | 个人 / 仅会话内临时 | — / 主机裁决后广播 | PlayerController:4460；Lifecycle:525；#7/#413 | 既定：救起能继续的倒地不永久+1 |
-| A11 普通最终死亡 | 个人 / 回写各自存档 | — / 主机裁决后广播 | PlayerController:5094/5096；Lifecycle:206/439；#486 | 已定待实现：本人最终reason1一次；15行候选，替身/编译通过；Pig/Clone/Past与持久化未验 |
+| A11 普通最终死亡 | 个人 / 回写各自存档 | — / 主机裁决后广播 | PlayerController:5094/5096；Lifecycle:206/439；#486/897 | 已合关2/4（+0）：本人最终reason1一次；当前限定检查见下；Pig/Clone/Past与持久化未验 |
 | A12 Frifle普通猎杀 | 个人 / 回写各自存档 | — / 主机裁决后广播 | MonsterHuntProgress:108；AIActor:2970/2974；#492 refs #10/#14 | 已定待实现：#492为1/4仅裁定；各自ActiveQuest/GUID/原数，不用退休actor推断资格 |
 | A13 石柱猎杀/领奖 | 个人 / 回写各自存档 | — / 主机裁决后广播 | BossStatueDeathController:135/139；MonsterHuntProgress:84/59；TriggerNextMonsterHunt:26/29 | 缺证：最终Kali整组一次，领奖属于交互者，5枚币沿实际拾取，不在死亡时直接授所有奖励 |
 | A14 铁匠四材料 | 个人 / 回写各自存档 | — / — | BlacksmithDetectItem:48；TakeBlacksmithPickup:34/70；#10 | 沿原生：交材料者推进，完整FSM/奖励未验 |
@@ -36,7 +38,7 @@
 | A19 霸权币余额 | 个人 / 回写各自存档 | — / 主机裁决后广播 | CurrencyPickup:131；FourPlayerMetaScenario:22/114；#14 | 既定：仅拾取者，不套普通硬币共享收入 |
 | A20 前厅meta库存 | 个人 / 回写各自存档 | — / — | MetaShopController:273/278；ShopItemController:630/649；#10 | 沿原生：买者解锁本人库存，不复制公共地牢货位 |
 | A21 偷窃解锁 | 个人 / 回写各自存档 | — / — | ShopItemController:604/607；#10/#442 | 既定：行动者记stat/flag，仇恨广播不授全队 |
-| A22 角色可选 | 个人 / 回写各自存档 | — / — | 9个实际FoyerCharacterSelectFlag；Foyer:306；flag:31/47/51；#494 | 缺证收窄：正常个人门保留；续局重建错误复用5/7meta门，#494为1/4仅裁定；主机成功快照覆盖临时扣款，不虚称全路径双扣 |
+| A22 角色可选/续局费 | 个人 / 回写各自存档 | — / — | 9个实际FoyerCharacterSelectFlag；Foyer:306；flag:31/47/51；#494 PR514 | 当前融合已检2/4（+0）：本人已保存角色继续免再收新费，正常个人门/5或7保持；真实三恢复/UI/持久化未验，N1/N2不勾 |
 | A23 服装/起始枪皮肤 | 个人 / 回写各自存档 | — / — | 7具CharacterCostumeSwapper:25/112；AlternateGunShrine:70 | 沿原生：实际服装看本人角色KILLED_PAST；枪皮肤看KILLED_PAST_ALTERNATE_COSTUME；PS special恒false，不私自开启 |
 | A24 Ledge等任务 | 个人 / 回写各自存档 | — / — | LedgeGoblinHelmet:26/49–57；实际FSM SetSaveFlag；#10/#14 | 缺证收窄：救出28501、三次28505/28515/28525、领奖28540已绑；完整个人交付/生成未闭环，Tailor已归A18 |
 | A25 Hector | 未裁 / 未裁 | — / — | 无已绑定具名源/FSM或可靠wiki对象 | NO_SAMPLE：不猜Hegemony，不称原版不存在 |
@@ -45,8 +47,25 @@
 | A28 Infinilich终态 | 个人 / 回写各自存档 | — / 主机裁决后广播 | InfinilichDeathController:230/264–266/281；#99/#12 | 缺证：角色/模式/10meta拆开，不统挡也不把演出重放当奖励权限 |
 | A29 原生槽续局 | 个人 / 回写各自存档 | 支持本人原槽 / 主机裁决后广播 | SaveManager:28/213/313；#480 PR482 | 已定待实现：2/4，协议173候选，hostA/clientB合法；结构与持久化BLOCKED |
 | A30 楼层继续/永久档 | 主机权威 / 仅会话内临时 | 支持楼层边界 / 主机裁决后广播 | SaveButton；GameManager:1561/1574；HostCheckpointState:275/284 | 既定：不任意房间回滚，不覆盖永久flags，不把生成只读覆盖当漏写 |
+| A31 Boss EncounterCount | 未裁 / 未裁 | — / — | GameStatsManager1036/1048真实GUID原+1；AIActor3027在Rewards前 | 缺证：CatThrone实际>20/wiki10、Ticket>20/wiki20冲突保留；GullSummon无Trackable，不用身体数代此账 |
+| A32 永久清层次数 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | Dungeon1410–1458原14tileset；AIActor3187–3212；#508 | 已定待实现：1/4，权威真实FloorCleared各自原+1，不复制旧总数、不重放Challenge/Beetle，不代临时checkpoint |
+| A33 到达层/开局次数 | 个人 / 回写各自存档 | — / — | Dungeon483/826/832/841/842/884；GenerationAuthority30/35/531 | 沿原生：各端装配仍原FloorReached；RAT先+1、仅NONE再+1，Castle attempts/runs分开，不新增广播双计 |
+| A34 Ruby永久重铸 | 个人 / 回写各自存档 | — / — | base_forge Take440→Set51501→Give440；实际Passive/RequiredFlag51501；#10 | 沿原生：本人永久升级，Pickup缓存173/180与写位分开，不称立即刷新已有实例；真实重给未验 |
+| A35 Master无伤记账 | 未裁 / 未裁 | — / — | RoomHandler1376房旗、1439资格、1486永久stat/1487 run；Pickups1087只run | 缺证：生成时记账不等拾取；房级跨端无伤事实/参与者合同未闭环，不给每账号猜授原flag/stat，不改已有补记 |
+| A36 钥匙怪专门累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | KeyBulletMan65/67，实际Key67/Chance-1；PegasusBoots526原>14；#515 | 已定待实现：1/4，每次权威真实writer原+1给在场各档；Cheese Force后通用可两次，不按actor压成一事件 |
+| A37 原生TIME_PLAYED | 个人 / 回写各自存档 | — / — | PlayerController2040/2042本地Primary、排暂停/加载/生成；Stats123；#440区分指标 | 沿原生：各账号原unscaled累计，不换成mod经过时间或广播host秒数；真实执行/落盘未验 |
+| A38 COMPLETION_TIME | 未裁 / 未裁 | — / — | TrackedStats21枚举；实际decompiled全文仅枚举命中 | 缺证：producer/consumer尚未绑定，不能拿TIME_PLAYED或mod结算代入；不建猜票 |
 
-分类仍为既定9、沿原生6、已定待实现6、缺证8、NO_SAMPLE1。A22只补正常授权绑定，发现续局可能再次收费后不将该行升作已覆盖；完整角色取得/Past等仍在各行。
+原A01–A30分类为既定9、沿原生6、已定待实现6、缺证8、NO_SAMPLE1；新增八项不代验收或功能完成率。A22仅本票最小候选与原2/4，完整角色取得/Past等仍在各行。
+
+## #494当前融合（2026-11-13）
+
+- 仅七路径正常merge原PR514，保原祖先及当前恢复准备、后继guard、#486统计和全部主线。产品只去两个恢复selector的CanBeSelected余额门，path/非alt/Prerequisites保留；两caller共用StartRecoveryCharacterSelection，临时清IsEevee/IsGunslinger，在实际零delay native调用首段后立即还原。普通新选角、原5/7、存档、协议与版本不改，不加退款、存储或理论guard。
+- runner保Source/Out/RoslynDirectory参数：Source解析当前src或仓库根，fixture随实际Source取同树tests；原21 namedCheck不增删。编译参数加`/noconfig`及System.dll/System.Core.dll引用；新Out仅TEMP直系`etgm-resume494-*`、必须不存在，保显式Out语义。
+- finally仅清本轮生成的RecoveryCharacterCostProduct.cs与RecoveryCharacterCostTests.exe；记录并复核root/祖先owner与reparse、叶owner与reparse，owned前台compiler/run返回后再清。raw compile.log/test.log/result.json字面归档后重复logs已限定退役；两个generated自清，不改实际源、不删old output，不外置全机metadata/hash/manifest框架。
+- 旧Cecil两版本期望执行前经独立比較核确认过期，另单文件仅维护255/0.267.0；原14Check保。本轮实际sourceverifier支持当前值与14判据，未亲核相对原PR仅两期望差异，该差异只mainGit来源，不回退wire255/compat267。原21/14/389历史保，未重跑。
+- 当前受检W538969d7/应用C0c79741d，source12调用/6源及raw另3证据限定核完：两真实selector/fee helper和原Foyer零delay首yield前Begin/回调得到静态支持；fixture自造MoveNext/fee/UI、Cecil指令位置非CFG，不当实际Unity/扣费/存档。main实际full464/63/18/diag0warn100、CLR21/0、Cecil14/0、badge42/5/267，应用后full/badge另过；全src/tests/tools对候选空diff只是main来源，新CLR/Cecil相同输入有限沿用不冒C重跑。精确命令/退出/字面原文见[暂存](evidence-resume494-current-20261113/staged-r1/execution.md)/[应用](evidence-resume494-current-20261113/staged-r1/application.md)/[当前](evidence-resume494-current-20261113/current-r1/result.json)。当前2/4（+0），三真实恢复/UI/永久余额/持久化及独立binding未验，拟正常PR合关不补勾。
+
 
 ## #486当前融合（2026-11-13）
 
@@ -75,11 +94,28 @@
 - OnHandleRewards为可空delegate且在LootPinata之后，不是唯一资格入口。普通hunt可在客户端用自己的ActiveQuest.ContainsEnemy(guid)再原ForceIncrementKillCount；不需要退休actor，也不复制主机任务/完成flag。Complete在本人达到原数时写本地QuestFlag；领奖TriggerNextQuest另行，不直接提前授奖励/5币余额。
 - A07 ENEMIES_KILLED在ProcessKill之后的3013，二者不同真实writer位置；继续核最小事件，不能让猎杀hook提前声称累计已写。现表现death/remove只有静音/Boss/streamed标记，没有奖励资格。需协议时先刷新开放候选revision，不占用已知174。
 - UnityPy只读9个实际选角prefab与7具普通CharacterCostumeSwapper，原生条件/数量未改。FoyerCostumeController在已核八输入无实例，RequiredFlag不能代实际服装门；PS special存在但Start恒false，不是自动解锁承诺。原5/7meta写入只读未执行；网络表现位不授永久角色/皮肤。旧SelectNextLobbyCharacter只由休眠按钮调用，不能将其Eevee/Gunslinger排除说成现役限制。
-- 独立源审发现Reconnect:539及HostContinuation:425再次运行Foyer.OnSelectedCharacter；原Foyer:577 BeginNewSession、:592 PlayerCharacterChanged最终到flag:226/230扣5/7。恢复之前CanBeSelected看余额，已保存角色低余额无法生成；主机/client-host成功后RestoreCheckpointNativeStats覆盖该临时session扣款，普通client journal无此覆盖。故不称所有路径永久双扣。原midgame continue:1660直接生成不收费；#494个人继续不收新费用，1/4仅裁定，无代码/PR。
+- 独立源审发现Reconnect:539及HostContinuation:425再次运行Foyer.OnSelectedCharacter；原Foyer:577 BeginNewSession、:592 PlayerCharacterChanged最终到flag:226/230扣5/7。恢复之前CanBeSelected看余额，已保存角色低余额无法生成；主机/client-host成功后RestoreCheckpointNativeStats覆盖该临时session扣款，普通client journal无此覆盖。故不称所有路径永久双扣。原midgame continue:1660直接生成不收费；#494个人继续不收新费用，1/4仅裁定，无代码/PR为当时记录。
 - A24实际资源补核：NPC_LedgeGoblin_Jailed/Set Rescued Flag=28501，Dungeon三Mark状态分别28505/28515/28525，前厅Reward=28540；SetSaveFlag:32按本人GameStatsManager写。Helmet踢落:49/53/57触发后续个人任务。wiki的四次包含首次救出与三次踢盔后再救，Exit小游戏不混Enter。完整放置/领奖网络归属仍缺证，不从绑定五个flag宣布完成。
+
+## #494原最小候选与历史证据（2026-11-06）
+
+采用甲：个人 / 回写各自存档 / 支持本人已保存角色继续，不重新按新选角收费。乙再次要求5/7余额让合法旧角色无法继续，不采用。原个人unlock与5/7数值不改，不向另一账号/槽授角色或进度；#480槽修复不混产品。
+
+- 原fee链：Foyer562→577 BeginNewSession→592 PlayerCharacterChanged→flag217/226/230。CanBeSelected45–55在callback之前先按5/7拒绝；原midgame MainMenu237→GameManager1660直接Instantiate，MidGameSave114恢复stats，不重收费。
+- 三恢复入口由Reconnect的client selector和HostContinuation的共用selector承接；后者用于host与client-host resume。主机成功前RestoreCheckpointNativeStats279/280替换session/saved可抹临时fee，普通client journal无该覆盖；不能称所有路径永久双扣，已证问题为余额门挡继续与普通client费用未被证明消除。
+- 原产品2源13增/5删（其中2行退役误导注释）：恢复查找保path/非alt/Prerequisites、不要求新余额；共用StartRecoveryCharacterSelection临时保存/清两个fee marker、原零delay选择、立即还原。两处复用，不新增一次性无意义helper。
+- scope不使用长期recovery/hostSelecting latch，不新增plugin bool、callback Harmony补丁、全RegisterStatChange fence、guard/fallback/try-catch或存储字段。原OnSelectedCharacter零delay在首yield599前完成fee callback，临时两flag不改角色身份/外观、本人prerequisite或原新选角。
+- `tests/test_recovery_character_cost.ps1`提取实际两个selector、RecoveredCharacterFlag与共享函数；Native建人/coroutine/fee/session/UI为替身。`RecoveryCharacterCostTests.cs`21具名控制实际执行低余额恢复、未解锁/非alt/错误path、主client与共用host selector、重复/等待/当前player/noop、标记还原、其它角色不变、正常5/7收费负控。client-host caller只静态引用，不称真实恢复生命周期已执行。
+- r1实际21/0、csc/test exit0，`%TEMP%/etgm-494-p151-20261106-0115-tests-r1/result.json`。PlanOnly/full均exit0，389源/63PNG/18引用，full0错误/73既有警告；0115-compile-r1/DLL为该轮唯一本票审查候选。独立命令执行已收，不重跑旧480/486/C结果，不以替身当原生持久化。
+- `RecoveryCharacterCostNativeIlTests.cs`只读真实Foyer iterator/header/callback及候选IL，实际14/0、csc/checker exit0（0118-il-r1/run.log）。包装随后读不存在的compile.log返回1：csc无诊断故未建该文件，不是csc/checker失败；保留这一边界，不补造日志/回执或重跑。
+- 原独立静态接受S2：selection首段不读fee marker，其它同步订阅读角色身份，9个实际flag path独立；临时标记只覆盖首yield599前的原fee callback，正常新选角不经本函数。票面2/4（本轮+0），S1/S2仅静态/替身/编译/IL；N1/N2不执行。三真实恢复生命周期、正常UI及低余额落盘均**未验证，需实机并先备份存档**。
 
 ## 原交付与保留（2026-11-06）
 
-#480两提交及draft PR482已同步，43/0与21/0、最终编译/2/4边界保留；C PR472/479与2/3、2/4边界不混本票。#486候选`8a6d5f71`已安全检查六路径并推主题`fix/486-final-death-stat`，[draft PR496](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/496)保持open/unmerged，远端主题tip/PR head一致；2/4，S2仅独立静态/替身/IL/编译，不推main、不合并/关票/Release。#492/#494各1/4仅裁定，无代码/测试/PR，整体A–D目标仍未完成。
+#480两提交及draft PR482已同步，43/0与21/0、最终编译/2/4边界保留；C PR472/479与2/3、2/4边界不混本票。#486候选`8a6d5f71`已安全检查六路径并推主题`fix/486-final-death-stat`，[draft PR496](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/496)保持open/unmerged，远端主题tip/PR head一致；2/4，S2仅独立静态/替身/IL/编译，不推main、不合并/关票/Release。#492/#494各1/4仅裁定，无代码/测试/PR，整体A–D目标仍未完成。这些是当时记录，#486当前合关见上。
 
 00:35:41只读盘点本票四TEMP根：绝对路径、祖先/子项无重解析点，owner为本用户，无活跃消费者。轻量结果及唯一当前审查DLL保留，测试exe/投影源/IL依赖可再生。此前TEMP删除保护拒绝不换方法重试，local现役ApprovePlanSha256门仍BLOCKED，不用worktree remove绕过；只记清理范围/用途/阻断，不计字节/hash。主树他人游戏/进程/资源/正式插件不动。
+
+#494原独立验证与静态已收、正文2/4（本轮+0）已回读；产品七路径提交`a14cd630`经安全检查正常推主题，draft PR514已回读open/未合并、七路径及tip一致，此前UNSYNCED已解除。原本文与短状态作为同主题文档更新，不重跑测试；不推main、不合并/关票/Release为当时范围，不覆盖2026-11-11现授权。完整A–D目标仍未完成，C证据不挪为A通过。
+
+#494历史测试事前固定独占TEMP：0115-tests-r1/plan-r1/compile-r1及0118-il-r1；结果/run.log与该轮唯一审查DLL为原保留范围。01:19及01:38只读盘点四根绝对路径、祖先/子项reparse0、本用户owner、consumer0；投影/测试EXE/Cecil副本可退役但此前TEMP删除保护拒绝不改法重试，local现役ApprovePlanSha256仍BLOCKED，不用worktree remove绕过，不记回收字节/hash。旧清理拒绝与hashBLOCKED保留，本轮不触碰旧输出。

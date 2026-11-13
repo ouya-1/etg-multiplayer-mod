@@ -520,8 +520,6 @@ namespace EtgMultiplayer
         }
 
         // F.115/P5-29 (B) "该选哪个角色"的判定单独抽出来：存档角色 ⇒ 大厅里那面可选的旗标。
-        // 判据与大厅自己的一致：同一角色 + 原版皮（不是替换外观那面）+ 本机可选中；
-        // `CanBeSelected()` 只挡 Eevee/枪手，所以再补一条 `PrerequisitesFulfilled()`
         // ——`Foyer.SetUpCharacterCallbacks()` 会**销毁**本机没解锁的旗标，
         // 不补这一条就会在"旗标还没被清掉"的更早一帧把没解锁的角色当成可用。
         private static FoyerCharacterSelectFlag RecoveredCharacterFlag(
@@ -530,7 +528,7 @@ namespace EtgMultiplayer
             string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)inventory.character);
             foreach (FoyerCharacterSelectFlag flag in flags)
                 if (flag.CharacterPrefabPath == path && !flag.IsAlternateCostume
-                    && flag.CanBeSelected() && flag.PrerequisitesFulfilled()) return flag;
+                    && flag.PrerequisitesFulfilled()) return flag;
             return null;
         }
 
@@ -560,7 +558,17 @@ namespace EtgMultiplayer
             // 与主机权威保持一致；否则进关时 ApplyRecoveryInventory 会因为角色不符整包中止。
             if (selected != null)
                 LogBoth("Recovery: 强制回到断线前角色 " + (PlayableCharacters)pendingClientJournal.inventory.character);
+            StartRecoveryCharacterSelection(saved);
+        }
+
+        private void StartRecoveryCharacterSelection(FoyerCharacterSelectFlag saved)
+        {
+            bool eevee = saved.IsEevee;
+            bool gunslinger = saved.IsGunslinger;
+            saved.IsEevee = saved.IsGunslinger = false;
             Foyer.Instance.StartCoroutine(Foyer.Instance.OnSelectedCharacter(0f, saved));
+            saved.IsEevee = eevee;
+            saved.IsGunslinger = gunslinger;
         }
 
         private void ClearClientInventoryPreparation()
