@@ -664,8 +664,10 @@ namespace EtgMultiplayer
         // existing packet layouts, frozen ghost speed and gameplay wire byte255 stay unchanged.
         // #464: compatibility 266 extends existing Shrine state 0x97 from 22 to 31 bytes
         // with shared recipe and completion revisions; S4/S5 and gameplay wire byte255 stay unchanged.
+        // #887: compatibility 267 appends the original transaction to 0x98 single-slot state (14→18B);
+        // full20 and gameplay wire byte255 retain their existing contracts.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 266;
+        public const int CompatibilityRevision = 267;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
