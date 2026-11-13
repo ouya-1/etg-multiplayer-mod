@@ -48,6 +48,8 @@ try {
     [IO.File]::WriteAllText($dependencies, $generated, [Text.UTF8Encoding]::new($false))
     $inputs = @((Join-Path $root 'src/EtgMultiplayerEnemyChildAnimation.cs'),
         (Join-Path $root 'src/EtgMultiplayerEnemyChildAnimationWire.cs'),
+        (Join-Path $root 'src/EtgMultiplayerEnemyChildPose.cs'),
+        (Join-Path $root 'src/EtgMultiplayerEnemyChildPoseWire.cs'),
         (Join-Path $PSScriptRoot 'EnemyChildAnimationPendingTests.cs'), $dependencies)
     Write-Output "ENEMY_CHILD_PENDING candidate=$root"
     Write-Output "PRODUCT constants=$protocolPath revision=$identityPath"

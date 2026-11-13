@@ -343,13 +343,15 @@ namespace EtgMultiplayer
                 childAnimationMissing++;
                 return;
             }
-            ApplyEnemyChildAnimation(view, record);
+            bool clipResolved = ApplyEnemyChildAnimation(view, record);
             enemyChildAnimationAppliedSeq[key] = record.seq;
             AppliedChildAnimation applied = new AppliedChildAnimation();
             applied.id = record.id;
             applied.slot = record.slot;
             applied.flags = record.flags;
             applied.clipName = EnemyChildAnimationWire.ReadName(record);
+            // 收到值，不是动画器在阈值/限流之后的实时播放帧。
+            applied.frame = record.frame;
             applied.x = record.x;
             applied.y = record.y;
             applied.rotZ = record.rotZ;
@@ -357,16 +359,16 @@ namespace EtgMultiplayer
             applied.scaleY = record.scaleY;
             applied.seq = record.seq;
             applied.wall = Time.unscaledTime;
-            applied.clipResolved = (record.flags & EnemyChildAnimationWire.FlagClipPresent) != 0
-                && !String.IsNullOrEmpty(applied.clipName);
+            applied.clipResolved = clipResolved;
             enemyChildAnimationApplied[key] = applied;
             childAnimationApplied++;
         }
 
-        private void ApplyEnemyChildAnimation(ChildAnimationView view,
+        private bool ApplyEnemyChildAnimation(ChildAnimationView view,
             EnemyChildAnimationWire.Record record)
         {
-            if (view == null || view.eyes == null) return;
+            if (view == null || view.eyes == null) return false;
+            bool clipResolved = false;
             tk2dSpriteAnimator animator = view.eyes;
             bool visible = (record.flags & EnemyChildAnimationWire.FlagVisible) != 0;
             try
@@ -388,6 +390,7 @@ namespace EtgMultiplayer
                 else
                 {
                     childAnimationClipResolved++;
+                    clipResolved = true;
                     if (!animator.enabled)
                     {
                         try { animator.enabled = true; childAnimationAnimatorEnabled++; }
@@ -414,6 +417,8 @@ namespace EtgMultiplayer
                                     >= EnemyChildAnimationNudgeSeconds)
                             {
                                 enemyChildAnimationNudgeAt[key] = Time.unscaledTime;
+                                // SetFrame 只贴图；播放头一起移动，下一次Update才不会跳回旧帧。
+                                animator.clipTime = frame;
                                 animator.SetFrame(frame, false);
                             }
                         }
@@ -439,6 +444,7 @@ namespace EtgMultiplayer
                     eyesTransform.localScale = localScale;
                 }
             }
+            return clipResolved;
         }
 
         private static tk2dSpriteAnimationClip FindEnemyChildAnimationClip(

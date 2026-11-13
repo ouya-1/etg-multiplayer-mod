@@ -291,27 +291,28 @@ namespace EtgMultiplayer
                     childPoseMissing++;
                     continue;
                 }
-                ApplyEnemyChildPose(view, record);
+                bool clipResolved = ApplyEnemyChildPose(view, record);
                 enemyChildPoseAppliedSeq[key] = record.seq;
                 AppliedChildPose applied = new AppliedChildPose();
                 applied.id = record.id;
                 applied.childHash = record.childHash;
                 applied.clipHash = record.clipHash;
+                // 收到值；实际播放头仍受本通道原来的阈值/限流约束。
                 applied.frame = record.frame;
                 applied.x = record.x;
                 applied.y = record.y;
                 applied.flags = record.flags;
                 applied.seq = record.seq;
                 applied.wall = Time.unscaledTime;
-                applied.clipResolved = record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath)
-                    && record.clipHash != 0u;
+                applied.clipResolved = clipResolved;
                 enemyChildPoseApplied[key] = applied;
                 childPoseApplied++;
             }
         }
 
-        private void ApplyEnemyChildPose(ChildPoseView view, EnemyChildPoseWire.Record record)
+        private bool ApplyEnemyChildPose(ChildPoseView view, EnemyChildPoseWire.Record record)
         {
+            bool clipResolved = false;
             if (record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath))
             {
                 tk2dSpriteAnimator animator = view.vfxAnimator;
@@ -325,6 +326,7 @@ namespace EtgMultiplayer
                     else
                     {
                         childClipResolved++;
+                        clipResolved = true;
                         if (!animator.enabled)
                         {
                             try { animator.enabled = true; childAnimatorEnabled++; }
@@ -348,6 +350,8 @@ namespace EtgMultiplayer
                                     || Time.unscaledTime - lastNudge >= EnemyChildPoseNudgeSeconds)
                                 {
                                     enemyChildPoseNudgeAt[key] = Time.unscaledTime;
+                                    // SetFrame不移动播放头，必须同步clipTime才能保留纠偏。
+                                    animator.clipTime = frame;
                                     animator.SetFrame(frame, false);
                                 }
                             }
@@ -377,6 +381,7 @@ namespace EtgMultiplayer
                 }
                 ApplyEnemyChildPoseTransform(view.spark, record);
             }
+            return clipResolved;
         }
 
         private static tk2dSpriteAnimationClip FindEnemyChildPoseClip(tk2dSpriteAnimator animator, uint clipHash)
