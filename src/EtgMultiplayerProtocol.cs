@@ -674,8 +674,10 @@ namespace EtgMultiplayer
         // ordinary kind0/48B, ACK 0xE6 kind0/12B and gameplay wire byte255 stay unchanged.
         // #506: compatibility 271 adds run-scoped native kill increments and ACK as 0xE7/0xE8;
         // existing hunt/map/audio contracts and gameplay wire byte255 stay unchanged.
+        // #504: compatibility 272 adds run-scoped native boss flags and ACK as 0xE9/0xEA;
+        // existing hunt/kill/map/audio contracts and gameplay wire byte255 stay unchanged.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 271;
+        public const int CompatibilityRevision = 272;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -745,6 +747,8 @@ namespace EtgMultiplayer
             0xE6,
             0xE7,
             0xE8,
+            0xE9,
+            0xEA,
         };
         // Control messages are the ones a peer may send before the session is
         // Ready: hello/version, slot assignment, roster, rejection, recovery.
