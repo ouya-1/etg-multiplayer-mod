@@ -208,7 +208,8 @@ namespace EtgMultiplayer
             enemyStatusTimer = 0f;
             if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
 
-            int maxRecords = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize);
+            // 既有 MsgEnemyStatus 接收入口最多60条；预算更大也不能发接收端拒绝的批次。
+            int maxRecords = Math.Min(60, Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize));
             byte[] packet = null;
             int count = 0;
             bool sawStatus = false;
