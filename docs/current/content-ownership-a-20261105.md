@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-14（仅#504/原PR530融合最新main `1f4a27cf`，wire255/compat272/0.272.0；仅产品编辑，当前组合未编译/测试，交主会话检查）。当前进度：已勾2/4（本轮+0），原S1/S2保留；N1/N2、实机、平台与持久化未验，原失败/缺证不改。#506原PR528已合关/compat271，#512原PR525已合关/compat270，既有接受与失败/缺证保持；未用WINDOW，不动Release/正式DLL0.271.0。
+更新：2026-11-14（#504/原PR530当前融合候选`2669750f`，wire255/compat272/0.272.0；新full467、CLR52、IL17、opcode205与badge42/5离线已检，限定独立核完成）。当前进度：已勾2/4（本轮+0），原S1/S2保留；N1/N2、实机、平台与持久化未验，原失败/缺证不改。#506原PR528已合关/compat271，#512原PR525已合关/compat270，既有接受与失败/缺证保持；未用WINDOW，不动Release/正式DLL0.271.0。
 
 #492已接受记录（2026-11-13）：当轮accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
 
@@ -25,7 +25,7 @@
 | A02 角色flags | 个人 / 回写各自存档 | — / — | GameStatsManager:480/499；Past replay；#14/#108–114 | 既定：角色、账号保真，不全队授同角色Past |
 | A03 session统计 | 个人 / 回写各自存档 | — / — | GameStatsManager:422/324/201；HostCheckpointState:275；#7 | 既定：恢复统计不是一次原生增量事件 |
 | A04 成就提示 | 个人 / 回写各自存档 | — / — | GameStatsManager:465/1081；#14 E14 | 沿原生：合法本地writer触发原判断，不直接全开平台成就 |
-| A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2983；BulletBroDeath:24；BossStatues:129；#504原PR530 | 2/4（+0）：22普通原旗候选融合main/compat272；原52/17/full仅历史，当前组合未检；N1/N2、实机/平台/持久化未验，Past/教程/模板不混 |
+| A05 普通Boss首杀 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2983；BulletBroDeath:24；BossStatues:129；#504原PR530 | 2/4（+0）：22普通原旗融合compat272；当前full467/CLR52/IL17及接线已检，原首轮失败保；N1/N2、实机/平台/持久化未验，Past/教程/模板不混 |
 | A06 Dragun个人条件 | 个人 / 回写各自存档 | — / 主机裁决后广播 | AIActor:2984–3006按原角色/模式 | 已定待实现：Robot/Bullet/Eevee各看本人，Blessing/Turbo留B，不广播主机角色结论 |
 | A07 原生击杀累计 | 全队共享 / 回写各自存档 | — / 主机裁决后广播 | AIActor:3013；Stats:431；#506原PR528 | 已原PR528合关2/4（+0）：当前48/18/full已检；原有效事件各账号调用原+1，death/remove不代资格；N1/N2/实机/内部写入/持久化未验，原d4/baeb仅历史 |
 | A08 mod结算击杀 | 主机权威 / 仅会话内临时 | — / 主机裁决后广播 | Combat:1054/1123；#436 PR437 | 既定：致命信用与世界Boss总数，不写个人永久击杀 |
@@ -68,7 +68,8 @@
 - 原BossFlagProgress完整163行保持：只定向替换AIActor.HandleRewards、BulletBroDeathController.OnDeath、BossStatuesController.OnStatueDeath原SetFlag调用；先原SetFlag正常返回，再限定true/22普通旗/联网主机发布。主机已有true仍发当次资格；client只本人原SetFlag(true)，原成就/本端Beastmode消费者不改，不复制旧档、不用death/remove/猎杀/累计作资格，不新增guard。
 - Mod/World/Protocol/TransportPolicy冲突取双方增量：保main全部既有hooks、Hunt/Statues/EnemyKill、小游戏/Superhot、ACK与reset，增BossFlag安装/tick/dispatch/形状门、world白名单和ACK。E9事件20B/EA ACK12B仍run/Event/ReliableNoNagle，事件时观众、binding/去重/0.35秒重发不变。仅CompatibilityRevision推进271→272、PluginVersion推进0.271.0→0.272.0，内包Revision仍byte255，原271注释与产品保留。
 - 三BossFlag测试保原52 CLR/17只读Cecil具名控制；CLR旧字节负控179→254，版本期望wire255/compat272，Cecil另验Plugin0.272.0。runner保Source/必填Out与完整actual BossFlagProgress/Protocol/Policy/ReliableStream，增可选GameDirectory用于worktree读取真实游戏BepInEx/core，增/noconfig与System/System.Core显式引用，不添hash/身份门或清理框架。生成EXE及四工具依赖不自清，交执行会话按本轮来源清理；不碰旧拒清TEMP/local。
-- 仅编辑本票src/tests及本专题；NEXT_GOAL/PROJECT_STATUS保原main，由主会话更新。当前组合未编译、测试或独立核验，静态差异不代执行；未push/建PR/改Gitea/实机/部署/发行。原S1/S2及失败/缺证保留，当前进度：已勾2/4（本轮+0）；N1/N2、平台/持久化未验。用户已恢复积压正常合并，检查后主会话正常ff原主题/合原PR，合后按现口径行政关功能票，不补勾、不关父；Release/正式DLL0.271.0保持。未用WINDOW，N/T不适用。
+- 候选`2669750f`由main非编辑者实际检查：r1完整467源/63资源/18引用，编译0错误100警告摘要；CLR52/0、badge42/0+wiring5/0.272.0过。IL因主控漏System.Core引用编译CS0234，opcode因预定目录缺Roslyn未运行，整轮失败保留。r2仅补IL引用、opcode改用现机PowerShell7自带Roslyn：IL17/0，opcode231声明/205值可达、policy204/reasons0及内存自测过；仍93通道差异/1未分类，不冒全世界覆盖。五项无超时；不重跑r1成功项，不把r1改全绿。见[实际结果](evidence-bossflag504-20261114/result.json)。
+- 原S1/S2及失败/缺证保留，当前进度：已勾2/4（本轮+0）；CLR仅真实Harmony patch CLR替身，IL仅只读metadata/局部结构，不执行游戏SetFlag/Save。独立源码/原始结果[限定核已完成](evidence-bossflag504-20261114/verification.md)，未发现可证实本票产品缺陷；静态不代执行。未实机、Steam、存档、部署、发行或WINDOW；检查后正常ff原主题、合原PR并行政关功能票，不补勾、不关父，Release/正式DLL0.271.0保持。
 
 ## #504原候选与真实资格（2026-11-06，历史）
 
