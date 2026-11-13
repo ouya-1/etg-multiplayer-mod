@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         private const int MaxHeartDeltaPerTick = 8;   // 单帧最多上报多少颗半心的净变化（超出记钳制）
 
         private readonly int[] heartHalfHearts = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
-        // 主机侧的幂等闸门：每槽位记住最近 `HeartTxnMemory` 个**已应用**的事务号。客户端在状态包
+        // 主机侧的幂等闸门：每槽位记住最近 `HeartTxnMemory` 个**已裁决**的事务号。客户端在状态包
         // 丢失时会按 `HeartRequestRetryInterval` 重发**同一条**请求（`heartRequestExpired` 那条链），
         // 主机没有这层记忆就会把同一次存入/取出算两遍——取出那条曾经真的把槽掏空（一次取 1 颗
         // 半心 = 扣掉 5s/0.35s ≈ 14 次）。有界：MaxSlots × 8 个 u32，换层/换局清空。
@@ -72,6 +72,8 @@ namespace EtgMultiplayer
         private readonly int[] heartTxnRingAt = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
         private int heartMirrorWritten = -1;
         private uint heartStorageRevision;
+        // 单槽状态按本槽水位接纳；生命周期与整表版本相同，已接纳 full 对齐四槽。
+        private readonly uint[] heartSlotRevisions = new uint[EtgMultiplayerHeartStorageWire.MaxSlots];
         private uint heartRequestCounter;
         private UnityEngine.Object heartFloorDungeon;
         private long heartDepositsSent, heartDepositsApplied, heartDepositsRejected, heartDepositsWithoutNetId,
@@ -82,10 +84,7 @@ namespace EtgMultiplayer
 
         private sealed class PendingHeartRequest
         {
-            public uint txn;
             public byte slot;
-            public bool withdraw;
-            public int expected;       // 期望的权威值（存入 = 旧值 + 单位数；取出 = 旧值 - 1）
             public byte[] packet;
             public float firstSentAt;
             public float nextRetryAt;
@@ -94,7 +93,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<uint, PendingHeartRequest> pendingHeartRequests =
             new Dictionary<uint, PendingHeartRequest>();
-        // 同一对 scratch 数组被"全量组包"与"收包解槽"复用（两者分居主机/客户端，不会同时跑）。
+        // 主机全量组包复用固定四槽 scratch；客户端直接读取已验形状的记录。
         private readonly int[] heartScratchSlots = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
         private readonly int[] heartScratchValues = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
 
@@ -157,11 +156,7 @@ namespace EtgMultiplayer
             uint txn = NextHeartTxn();
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildDeposit(ProtocolRevision, mySlot, kind, txn, netId);
             PendingHeartRequest pending = new PendingHeartRequest();
-            pending.txn = txn;
             pending.slot = mySlot;
-            pending.withdraw = false;
-            pending.expected = EtgMultiplayerHeartStorageWire.ClampAdd(heartHalfHearts[mySlot],
-                EtgMultiplayerHeartStorageWire.UnitsFor(kind));
             pending.packet = packet;
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + HeartRequestRetryInterval;
@@ -199,12 +194,11 @@ namespace EtgMultiplayer
                 out txn, out netId)) return;
             // 槽位取这一条连接的分配结果，不信包内自称（与 P5-10/P5-5 的同一纪律）。
             if (slot != connection.assignedSlot) { heartDepositsRejected++; return; }
-            // 幂等闸门：同 (slot, txn) 只应用一次。重发（状态包丢了）命中时只回当前权威值——
-            // 那正是重发方需要的那条状态，而表不再动第二次。
-            if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot); return; }
+            // 同 (slot, txn) 只裁决一次；重发只回当前槽值和原 txn，不再应用或抬版本。
+            if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot, txn); return; }
             HeartTxnRecord(slot, txn);
             ApplyHostHeartDeposit(slot, kind, netId);
-            SendHeartStorageSlot(slot);
+            SendHeartStorageSlot(slot, txn);
         }
 
         private void ApplyHostHeartDeposit(byte slot, byte kind, uint pickupNetId)
@@ -212,7 +206,7 @@ namespace EtgMultiplayer
             if (slot >= EtgMultiplayerHeartStorageWire.MaxSlots) { heartDepositsRejected++; return; }
             if (!HeartDispenser.DispenserOnFloor)
             {
-                // 本端本层没有分配器：不动表（请求方那端会在超时后把镜像写回权威值）。
+                // 本端本层没有分配器：不动表，回单槽裁决后请求端把镜像写回权威值。
                 heartDepositsRejected++;
                 return;
             }
@@ -256,7 +250,7 @@ namespace EtgMultiplayer
             uint txn;
             if (!EtgMultiplayerHeartStorageWire.ReadWithdraw(packet, ProtocolRevision, out slot, out txn)) return;
             if (slot != connection.assignedSlot) { heartWithdrawsRejected++; return; }
-            if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot); return; }
+            if (HeartTxnSeen(slot, txn)) { heartRequestsDuplicate++; SendHeartStorageSlot(slot, txn); return; }
             HeartTxnRecord(slot, txn);
             int before = heartHalfHearts[slot];
             int after = EtgMultiplayerHeartStorageWire.ClampRemove(before);
@@ -264,19 +258,19 @@ namespace EtgMultiplayer
             else heartWithdrawsApplied++;
             heartHalfHearts[slot] = after;
             heartStorageRevision++;
-            // 无论接受还是拒绝都回一条单槽状态：请求端据此区分"扣成功"与"主机没有可扣的"
-            // （值不变 = 拒绝 ⇒ 本端把镜像写回权威值，离线断言 8 的第二半）。
-            SendHeartStorageSlot(slot);
+            // 无论接受还是拒绝都回该 slot + txn 的裁决；客户端镜像仍以权威状态为准。
+            SendHeartStorageSlot(slot, txn);
             LogBoth("Heart withdraw slot=" + slot + " before=" + before + " after=" + after
                 + " txn=" + txn + (after == before ? " (refused: empty)" : ""));
         }
 
-        private void SendHeartStorageSlot(byte slot)
+        // 主机本地交互/普通状态没有上行事务，默认 txn0。
+        private void SendHeartStorageSlot(byte slot, uint txn = 0)
         {
             if (IsClient || !hosting) return;
             int value = slot < EtgMultiplayerHeartStorageWire.MaxSlots ? heartHalfHearts[slot] : 0;
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildStorageSlot(ProtocolRevision, heartStorageRevision,
-                slot, value);
+                slot, value, txn);
             BroadcastWorldPacket(packet);
             heartStateBroadcasts++;
         }
@@ -299,37 +293,31 @@ namespace EtgMultiplayer
         private void HandleHeartStoragePacket(byte[] data)
         {
             if (!IsClient || !HeartStorageOn()) return;
-            uint revision;
-            bool full;
-            for (int i = 0; i < heartScratchSlots.Length; i++)
-            {
-                heartScratchSlots[i] = -1;
-                heartScratchValues[i] = -1;
-            }
-            // 逐槽读出（`ReadStorage` 要求调用方给的数组足够长；这里用一个"发送槽位"的临时表）。
             if (!EtgMultiplayerHeartStorageWire.IsStorageShape(data, ProtocolRevision)) { heartStateRejects++; return; }
-            revision = BitConverter.ToUInt32(data, EtgMultiplayerHeartStorageWire.StorageRevisionOffset);
-            full = (data[EtgMultiplayerHeartStorageWire.StorageFlagsOffset]
+            uint revision = BitConverter.ToUInt32(data, EtgMultiplayerHeartStorageWire.StorageRevisionOffset);
+            bool full = (data[EtgMultiplayerHeartStorageWire.StorageFlagsOffset]
                 & EtgMultiplayerHeartStorageWire.StorageFlagFull) != 0;
-            if (!full && unchecked((int)(revision - heartStorageRevision)) <= 0) return;   // 陈旧
+            if (!full)
+            {
+                // 裁决关联独立于状态接纳：陈旧/同版本回复仍能确认其原事务，不清别槽或新事务。
+                byte slot = data[EtgMultiplayerHeartStorageWire.StorageRecordsOffset];
+                uint txn = BitConverter.ToUInt32(data, EtgMultiplayerHeartStorageWire.StorageTxnOffset);
+                PendingHeartRequest pending;
+                if (txn != 0 && pendingHeartRequests.TryGetValue(txn, out pending) && pending.slot == slot)
+                    pendingHeartRequests.Remove(txn);
+            }
             int count = data[EtgMultiplayerHeartStorageWire.StorageCountOffset];
             for (int i = 0; i < count; i++)
             {
                 int at = EtgMultiplayerHeartStorageWire.StorageRecordsOffset
                     + i * EtgMultiplayerHeartStorageWire.StorageRecordSize;
                 int slot = data[at];
-                if (slot < 0 || slot >= EtgMultiplayerHeartStorageWire.MaxSlots) { heartStateRejects++; return; }
-                heartScratchSlots[i] = slot;
-                heartScratchValues[i] = data[at + 1];
+                if (!full && unchecked((int)(revision - heartSlotRevisions[slot])) <= 0) continue;
+                heartHalfHearts[slot] = data[at + 1];
+                heartSlotRevisions[slot] = revision;
             }
-            heartStorageRevision = revision;
-            for (int i = 0; i < count; i++)
-            {
-                if (heartScratchSlots[i] < 0) continue;
-                int previous = heartHalfHearts[heartScratchSlots[i]];
-                heartHalfHearts[heartScratchSlots[i]] = heartScratchValues[i];
-                HeartStorageResolvePending((byte)heartScratchSlots[i], previous, heartScratchValues[i]);
-            }
+            // full 保留原无条件接纳；单槽迟到不能降低整表诊断版本。
+            if (full || unchecked((int)(revision - heartStorageRevision)) > 0) heartStorageRevision = revision;
             LogBoth("Heart storage state rev=" + revision + " full=" + (full ? 1 : 0)
                 + " | " + DescribeHeartStorage());
         }
@@ -357,28 +345,6 @@ namespace EtgMultiplayer
         {
             for (int i = 0; i < heartTxnRing.Length; i++) heartTxnRing[i] = 0;
             for (int i = 0; i < heartTxnRingAt.Length; i++) heartTxnRingAt[i] = 0;
-        }
-
-        // 请求端的分辨：值变成了期望值 ⇒ 接受；值回到旧值 ⇒ 主机拒绝（把镜像写回权威值）。
-        // 存入与取出**共用这一条判据**：主机应用后的槽值恒等于本端算出的 `expected`
-        // （存入 = `ClampAdd(before, units)`、取出 = `ClampRemove(before)`，见两个请求函数）。
-        // 此前取出被 `!pending.withdraw` 挡在门外 ⇒ 取出请求**永不出队** ⇒ 每 0.35s 重发到 5s 超时，
-        // 而主机当时没有 txn 去重 ⇒ 每发一次再扣 1（取一颗半心会把该槽掏空）。
-        private void HeartStorageResolvePending(byte slot, int previous, int value)
-        {
-            List<uint> done = null;
-            foreach (KeyValuePair<uint, PendingHeartRequest> pair in pendingHeartRequests)
-            {
-                PendingHeartRequest pending = pair.Value;
-                if (pending.slot != slot) continue;
-                bool accepted = value == pending.expected && value != previous;
-                bool refused = value == previous;   // 值没变 = 主机拒绝（槽位已满 / 没有可取的心）
-                if (!accepted && !refused) continue;
-                if (done == null) done = new List<uint>();
-                done.Add(pair.Key);
-            }
-            if (done == null) return;
-            for (int i = 0; i < done.Count; i++) pendingHeartRequests.Remove(done[i]);
         }
 
         // ------------------------------------------------------------------ 观测环 + 镜像
@@ -427,10 +393,7 @@ namespace EtgMultiplayer
             uint txn = NextHeartTxn();
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildWithdraw(ProtocolRevision, mySlot, txn);
             PendingHeartRequest pending = new PendingHeartRequest();
-            pending.txn = txn;
             pending.slot = mySlot;
-            pending.withdraw = true;
-            pending.expected = EtgMultiplayerHeartStorageWire.ClampRemove(heartHalfHearts[mySlot]);
             pending.packet = packet;
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + HeartRequestRetryInterval;
@@ -448,11 +411,7 @@ namespace EtgMultiplayer
             uint txn = NextHeartTxn();
             byte[] packet = EtgMultiplayerHeartStorageWire.BuildDeposit(ProtocolRevision, mySlot, kind, txn, 0u);
             PendingHeartRequest pending = new PendingHeartRequest();
-            pending.txn = txn;
             pending.slot = mySlot;
-            pending.withdraw = false;
-            pending.expected = EtgMultiplayerHeartStorageWire.ClampAdd(heartHalfHearts[mySlot],
-                EtgMultiplayerHeartStorageWire.UnitsFor(kind));
             pending.packet = packet;
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + HeartRequestRetryInterval;
