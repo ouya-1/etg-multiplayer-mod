@@ -203,6 +203,7 @@ namespace EtgMultiplayer
         private int mySlot;
         private PeerHandle manualPeer;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups =
             new Dictionary<int, ChallengeRoomGroup>();
         private readonly Dictionary<ChallengeModifier, ChallengeRoomGroup> bindings =
@@ -288,6 +289,7 @@ namespace EtgMultiplayer
             challengeRoomGroups.Clear();
             bindings.Clear();
             peers.Clear();
+            remotePlayers.Clear();
             packets.Clear();
             BraveTime.Sources.Clear();
             BraveTime.Clears.Clear();
@@ -346,20 +348,35 @@ namespace EtgMultiplayer
             int ordinaryKey = NetworkRoomKey(ordinary.Room.area.basePosition);
             PeerHandle firstPeer = new PeerHandle { id = 101 };
             PeerHandle secondPeer = new PeerHandle { id = 102 };
-            host.peers[firstPeer] = new Peer { assignedSlot = 1, Room = ordinary.Room };
-            host.peers[secondPeer] = new Peer { assignedSlot = 2, Room = ordinary.Room };
+            host.peers[firstPeer] = new Peer { assignedSlot = 1 };
+            host.peers[secondPeer] = new Peer { assignedSlot = 2 };
+            host.remotePlayers[1] = new Peer { assignedSlot = 1, Room = ordinary.Room };
+            host.remotePlayers[2] = new Peer { assignedSlot = 2, Room = ordinary.Room };
+            Check(host.peers[firstPeer].Room == null
+                && !object.ReferenceEquals(host.peers[firstPeer], host.remotePlayers[1]),
+                "connection has no room and uses a separate assigned-slot pose");
+            host.TickNetworkAdrenaline(0f);
             host.ReceiveAttempt(Attempt(ordinary, 3, 1), firstPeer);
             Check(Near(host.adrenalineRooms[ordinaryKey].Multiplier, 1.075f), "cumulative ordinal recovers two lost attempt packets");
+            if (failures != 0)
+            {
+                Console.WriteLine("ADRENALINE_OFFLINE checks=" + checks + " failures=" + failures
+                    + " nativeUnityExecution=false realTransportExecution=false");
+                return 1;
+            }
+            Check(host.adrenalineRooms[ordinaryKey].RemoteAttempts.ContainsKey(host.peers[firstPeer].originBinding)
+                && !host.adrenalineRooms[ordinaryKey].RemoteAttempts.ContainsKey(host.remotePlayers[1].originBinding),
+                "pose resolves room while connection binding owns the attempt watermark");
             host.ReceiveAttempt(Attempt(ordinary, 2, 1), firstPeer);
             host.ReceiveAttempt(Attempt(ordinary, 3, 1), firstPeer);
             Check(Near(host.adrenalineRooms[ordinaryKey].Multiplier, 1.075f), "duplicate and reordered attempts do not add again");
             host.ReceiveAttempt(Attempt(ordinary, 1, 2), secondPeer);
             Check(Near(host.adrenalineRooms[ordinaryKey].Multiplier, 1.1f), "authenticated connections own independent ordinals");
-            host.peers[firstPeer].Room = outside;
+            host.remotePlayers[1].Room = outside;
             host.ReceiveAttempt(Attempt(ordinary, 4, 1), firstPeer);
             Check(host.adrenalineRooms[ordinaryKey].RemoteAttempts[host.peers[firstPeer].originBinding] == 3,
                 "host current-room mismatch does not advance attempt watermark");
-            host.peers[firstPeer].Room = ordinary.Room;
+            host.remotePlayers[1].Room = ordinary.Room;
             AdrenalineAttempt stale = AdrenalineWire.ReadAttempt(Attempt(ordinary, 4, 1));
             stale.Generation = 2;
             host.ReceiveAttempt(AdrenalineWire.BuildAttempt(ProtocolRevision, 1, stale), firstPeer);
@@ -375,8 +392,10 @@ namespace EtgMultiplayer
             ordinaryKey = NetworkRoomKey(ordinary.Room.area.basePosition);
             ChallengeRoomGroup boss = host.AddGroup(2, 2, 5, true);
             int bossKey = NetworkRoomKey(boss.Room.area.basePosition);
-            host.peers[firstPeer] = new Peer { assignedSlot = 1, Room = ordinary.Room };
-            host.peers[secondPeer] = new Peer { assignedSlot = 2, Room = boss.Room };
+            host.peers[firstPeer] = new Peer { assignedSlot = 1 };
+            host.peers[secondPeer] = new Peer { assignedSlot = 2 };
+            host.remotePlayers[1] = new Peer { assignedSlot = 1, Room = ordinary.Room };
+            host.remotePlayers[2] = new Peer { assignedSlot = 2, Room = boss.Room };
             host.TickNetworkAdrenaline(0f);
             Check(Modifier(boss).Starts == 0 && host.adrenalineRooms.Count == 2
                 && host.adrenalineRooms[bossKey].Multiplier == 1f,
@@ -418,7 +437,7 @@ namespace EtgMultiplayer
                 && host.adrenalineRooms[ordinaryKey].RemoteAttempts[host.peers[firstPeer].originBinding] == 40,
                 "local rejoin continues room factor without recounting remote attempts");
             PeerHandle replacementPeer = new PeerHandle { id = 103 };
-            host.peers[replacementPeer] = new Peer { assignedSlot = 1, Room = ordinary.Room };
+            host.peers[replacementPeer] = new Peer { assignedSlot = 1 };
             host.ReceiveAttempt(Attempt(ordinary, 1, 1), replacementPeer);
             Check(host.adrenalineRooms[ordinaryKey].RemoteAttempts[host.peers[firstPeer].originBinding] == 40
                 && host.adrenalineRooms[ordinaryKey].RemoteAttempts[host.peers[replacementPeer].originBinding] == 1,
@@ -438,7 +457,7 @@ namespace EtgMultiplayer
             oldModifier.OnDestroy();
             Check(host.adrenalineRooms[ordinaryKey].Generation == 6,
                 "late old destroy does not remove replacement at the same room key");
-            host.peers[firstPeer].Room = replacement.Room;
+            host.remotePlayers[1].Room = replacement.Room;
             host.ReceiveAttempt(Attempt(replacement, 2, 1), firstPeer);
             Check(Near(host.adrenalineRooms[ordinaryKey].Multiplier, 1.08f), "configured prefab gain is not replaced with a hardcoded default");
             host.ReceiveAttempt(Attempt(replacement, 100, 1), firstPeer);
@@ -491,8 +510,9 @@ namespace EtgMultiplayer
             ChallengeRoomGroup hostRoom = reconnectHost.AddGroup(4, 4, 12, false);
             int reconnectKey = NetworkRoomKey(hostRoom.Room.area.basePosition);
             PeerHandle reconnectHandle = new PeerHandle { id = 701 };
-            Peer reconnectPeer = new Peer { assignedSlot = 1, Room = hostRoom.Room, originBinding = 81 };
+            Peer reconnectPeer = new Peer { assignedSlot = 1, originBinding = 81 };
             reconnectHost.peers[reconnectHandle] = reconnectPeer;
+            reconnectHost.remotePlayers[1] = new Peer { assignedSlot = 1, Room = hostRoom.Room };
             EtgMultiplayerPlugin reconnectClient = new EtgMultiplayerPlugin {
                 sessionStarted = true, IsClient = true, mySlot = 1, manualPeer = new PeerHandle { id = 702 } };
             Instance = reconnectClient;

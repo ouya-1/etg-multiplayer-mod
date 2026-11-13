@@ -103,9 +103,11 @@ namespace EtgMultiplayer
             if (packet[6] != AdrenalineWire.AttemptKind) return;
             AdrenalineAttempt attempt = AdrenalineWire.ReadAttempt(packet);
             Peer peer = peers[source];
+            Peer player;
             ChallengeRoomGroup group;
-            if (!challengeRoomGroups.TryGetValue(attempt.RoomKey, out group)
-                || group.Generation != attempt.Generation || ResolveRemoteRoom(peer) != group.Room) return;
+            if (!remotePlayers.TryGetValue(peer.assignedSlot, out player)
+                || !challengeRoomGroups.TryGetValue(attempt.RoomKey, out group)
+                || group.Generation != attempt.Generation || ResolveRemoteRoom(player) != group.Room) return;
             AdrenalineRoomState state = AdrenalineRoomFor(group);
             if (state == null) return;
             uint previous;
