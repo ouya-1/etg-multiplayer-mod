@@ -226,15 +226,15 @@ namespace EtgMultiplayer
                     else gm.DungeonMusicController.EndBossMusicNoVictory();
                     LogBoth("boss music client stopped by host state victory=" + clientBossMusicVictoryEnding);
                 }
+                clientBossMusicAppliedPlaying = clientBossMusicPlaying;
+                clientBossMusicAppliedTrack = clientBossMusicTrack;
+                bossMusicAppliedDragunTwo = clientBossMusicDragunTwo;
+                clientBossMusicHasApplied = true;
             }
             catch (Exception error) { LogBoth("boss music client apply failed: " + error.Message); }
             finally
             {
                 bossMusicApplying = false;
-                clientBossMusicAppliedPlaying = clientBossMusicPlaying;
-                clientBossMusicAppliedTrack = clientBossMusicTrack;
-                bossMusicAppliedDragunTwo = clientBossMusicDragunTwo;
-                clientBossMusicHasApplied = true;
             }
         }
 
