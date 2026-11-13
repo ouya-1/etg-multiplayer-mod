@@ -1,6 +1,6 @@
 # 存心事务精确回复
 
-2026-11-13，refs #887。当前进度：已勾 1/3（本轮 +0）。从已接受 main `1f46c2fd` 正常融合正式 PR895 `aac7ecf5`（原 base `2290e8bd`），保 #486 死亡统计、金币/Goop/环境/援军/S4/S5/魔眼及全部已接受内容；compat267/0.267.0 正常推进，wire255/full20 保，既有8项事务环不扩改。本次仅编辑并暂存 STOP，当前组合未编译/回归；由 main 停写后用 fresh 输出及固定命令另验，runner 若清理阻断仍保 BLOCKED，不换删除入口。
+2026-11-13，refs #887。当前进度：已勾 1/3（本轮 +0）。从已接受 main `1f46c2fd` 正常融合正式 PR895 `aac7ecf5`（原 base `2290e8bd`），保 #486 死亡统计、金币/Goop/环境/援军/S4/S5/魔眼及全部已接受内容；compat267/0.267.0 正常推进，wire255/full20 保，既有8项事务环不扩改。当前正常祖先整合候选 `8f7870e8` 已实际编译/角标各通过：暂存与应用后两轮full464/63/18/0diag100warn、badge42/0+wiring5/267。仅main非编辑者执行；[当前证据](evidence-heart887-current-20261113/staged-r1/execution.md)分立源码与原文限定核完。局部原输入逐名同正式head，仅有限复用历史行为而未重跑，旧清理BLOCKED不洗；拟正常PR合关，第一/第三缺证不补勾。
 
 原受检基线 `2290e8bd`（PR890），隔离候选 `.claude/worktrees/agent-a58c66b70f4241a5b`，交付分支 `fix/weaknet-heart887`。下列74/0、actualGit2290 70/7、full464/0diag100warn与原result只属该轮历史，不是本次组合执行；[原result](evidence-weaknet887-20261113/result.json)原样保。PARTIAL1/3：仅原第二项局部回归和完整编译接受；第一项无条件同txn不重复存取被既有记忆环覆盖反例refuted，不改成环内去重偷勾；第三独立输入绑定仍unverifiable。旧local outer1/resultBLOCKED、Secure System元数据缺失及两generated输入/EXE保，不绕已发生拒绝、不搬移输出或重跑旧2290洗绿。
 
@@ -47,9 +47,16 @@
 
 独立产品新核8调用支持 slot+txn、按槽状态门、ACK先于过滤、full四槽对齐和原生命周期；无条件“duplicate不重复Apply/抬版本”被既有8项环覆盖反例反驳。只在 `HeartTxnSeen` 命中分支成立，原第一验收不补勾，反例未执行、完整上游来源未扩核。适配新核12调用/4源确认全类业务及七TARGET合同；原文另核74/0、70/7及full，清理BLOCKED不改。原缺实际patch而0源码unverifiable报告保，新增既有patch后核验另记。第三精确输入/运行绑定和现场清理仍main来源、不冒独立命令执行；wholeSession/native仍缺证。请求的模型精确运行ID未可认证。
 
+## 当前组合执行与限定核
+
+当前候选W `agent-ac4906297c4565f2c` STOP十项暂存，full/badge先执行；正常candidate commit `4ae846a5`、application `866c17fd`及normalmerge `8f7870e8`保原PR895祖先。main实际Git核src/tests/tools与受检候选无差异，应用后另各执行full/badge。两个完整编译均464源/63资源/18引用、compiler/outer0、0diag100warn，仅builder摘要；角标两轮compile/test/outer0、42/0、wiring5/0.267.0。独立12调用/6源限定核确认原slot+txn、ACK先于本槽state门、full四槽及下行形状接线；无条件once-only仍refuted。各轮原文另限核，不把static当测试或输入绑定；badge无独立terminal/drained字段，不夸大显式终态证据。
+
+精确命令/退出/raw/来源见[暂存](evidence-heart887-current-20261113/staged-r1/result.json)、[应用](evidence-heart887-current-20261113/staged-r1/application.md)、[当前](evidence-heart887-current-20261113/current-r1/result.json)。外层full180000ms/csc150s、badge120000ms，指定P7/-NoProfile。旧2290局部source/wire/fixture/runner及receipt对正式PR895逐名相同，只main来源；本轮不运行旧入口，74/0、70/7和整体BLOCKED仍原历史限定证据，不当本次局部PASS。
+
 ## 清理
 
-- 完整编译入口实际删除 private DLL 和 scratch，保轻量 result。
+- 新两轮full scratch自清，私有staged/current DLL先作活跃候选；接受后退役staged重复DLL和更旧金币回退，保当前存心/回退死亡统计。角标生成源码/EXE自清，字面归档后仅重复compile/result日志退役；保result/raw/实际源码和轻量核验。旧2290完整编译清理结果不改。
+
 - 局部入口发现 `Active process consumer metadata is unknown: PID 336`，独立只读盘点名称为 Secure System，路径/命令行缺失。入口清理 BLOCKED，current-generated 和 original-generated 源码/EXE仍保；不绕已发生拒绝、不搬移生成物、不重跑结束测试，也不改历史结果为通过。
 - 当前候选及回退、实际 raw/result 为必要输入/证据。未清理生成物仅因本轮清理阻断保留，不构成永久 pin。正式插件、游戏资源、存档配置、local、.codegraph 与用户三原 WIP 未动，无字节统计。
 
