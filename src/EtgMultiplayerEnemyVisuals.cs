@@ -965,8 +965,23 @@ namespace EtgMultiplayer
                     ReplicaGunHandStack stack = BuildReplicaGunHandStack(hands[i], actor);
                     if (stack == null) continue;
                     built++;
-                    if (stack.sprite != null && stack.sprite.renderer != null) gunDrawn.Add(stack.sprite.renderer);
-                    if (stack.hand != null && stack.hand.renderer != null) handDrawn.Add(stack.hand.renderer);
+                    // 绑定时把本体和各自描边一起缓存，逐帧只按枪/手自己的可见位写 renderer。
+                    if (stack.sprite != null)
+                    {
+                        if (stack.sprite.renderer != null) gunDrawn.Add(stack.sprite.renderer);
+                        tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(stack.sprite);
+                        for (int n = 0; n < outlines.Length; n++)
+                            if (outlines[n] != null && outlines[n].renderer != null)
+                                gunDrawn.Add(outlines[n].renderer);
+                    }
+                    if (stack.hand != null)
+                    {
+                        if (stack.hand.renderer != null) handDrawn.Add(stack.hand.renderer);
+                        tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(stack.hand);
+                        for (int n = 0; n < outlines.Length; n++)
+                            if (outlines[n] != null && outlines[n].renderer != null)
+                                handDrawn.Add(outlines[n].renderer);
+                    }
                     if (view.gunHandsGunSprite == null) view.gunHandsGunSprite = stack.sprite;
                 }
                 // 枪与手**分开**：权威端那两位（`gunHidden`/`handHidden`）本来就是两条独立事实
