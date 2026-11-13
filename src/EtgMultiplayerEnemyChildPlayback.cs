@@ -62,7 +62,7 @@ namespace EtgMultiplayer
         }
 
         // SetFrame 不改变 clipTime，下一次 UpdateAnimation 会跳回旧播放头。
-        private static void Seek(tk2dSpriteAnimator animator, int frame, bool keepDirection)
+        internal static void Seek(tk2dSpriteAnimator animator, int frame, bool keepDirection)
         {
             tk2dSpriteAnimationClip clip = animator.CurrentClip;
             int phase = frame;
