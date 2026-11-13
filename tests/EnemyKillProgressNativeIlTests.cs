@@ -102,8 +102,8 @@ internal static class EnemyKillProgressNativeIlTests
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
             Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 255
-                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 274
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.274.0",
+                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 275
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.275.0",
                 "candidate-revision-and-version-match");
             MethodDefinition floorClear = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared");
             Instruction[] floor = floorClear.Body.Instructions.ToArray();
@@ -215,6 +215,44 @@ internal static class EnemyKillProgressNativeIlTests
             Check(runSetter.Any(instruction => instruction.OpCode == OpCodes.Ldc_I4_5)
                 && runSetter.Any(instruction => Calls(instruction, "PlatformInterface", "AchievementUnlock")),
                 "native-master-run-keeps-original-five-achievement-threshold");
+            int blessed = Array.FindIndex(floor, instruction => instruction.Operand is FieldReference
+                && ((FieldReference)instruction.Operand).Name == "CharacterUsesRandomGuns");
+            int enchantedCode = Convert.ToInt32(native.MainModule.GetType("Achievement").Fields.Single(field => field.Name == "COMPLETE_GAME_WITH_ENCHANTED_GUN").Constant);
+            Check(floor[blessed + 1].OpCode == OpCodes.Brfalse
+                && floor[blessed + 4].OpCode == OpCodes.Ldc_I4_S && Convert.ToInt32(floor[blessed + 4].Operand) == enchantedCode
+                && Calls(floor[blessed + 6], "PlatformInterface", "AchievementUnlock")
+                && ((Instruction)floor[blessed + 1].Operand).Offset > floor[blessed + 6].Offset,
+                "native-forge-personal-blessing-gates-original-enchanted-achievement");
+            int forgeWrite = Array.FindIndex(floor, instruction => instruction.OpCode == OpCodes.Ldc_I4_S
+                && Convert.ToInt32(instruction.Operand) == 69);
+            Check(forgeWrite < blessed && Calls(floor[forgeWrite + 2], "GameStatsManager", "RegisterStatChange")
+                && floor.Take(blessed).Any(instruction => Calls(instruction, "GameManager", "get_AllPlayers")),
+                "native-forge-stat-fact-precedes-local-player-achievement-loop");
+            TypeDefinition platform = native.MainModule.GetType("PlatformInterface");
+            Instruction[] unlock = Method(platform, "AchievementUnlock").Body.Instructions.ToArray();
+            int mapping = Array.FindIndex(unlock, instruction => Calls(instruction, "PlatformInterface", "SetGungeonFlagForAchievement"));
+            int platformCall = Array.FindIndex(unlock, instruction => Calls(instruction, "PlatformInterface", "OnAchievementUnlock"));
+            Check(mapping >= 0 && platformCall > mapping, "native-achievement-api-retains-save-flag-before-platform-side-effect");
+            Instruction[] flagMapping = Method(platform, "SetGungeonFlagForAchievement").Body.Instructions.ToArray();
+            int gunGameFlag = Array.FindIndex(flagMapping, instruction => instruction.OpCode == OpCodes.Ldc_I4
+                && Convert.ToInt32(instruction.Operand) == 300006);
+            Check(flagMapping[gunGameFlag + 1].OpCode == OpCodes.Ldc_I4_1
+                && Calls(flagMapping[gunGameFlag + 2], "GameStatsManager", "SetFlag"),
+                "native-enchanted-achievement-maps-original-gungame-save-flag");
+            int clientBlessing = Array.FindIndex(receive, instruction => instruction.Operand is FieldReference
+                && ((FieldReference)instruction.Operand).Name == "CharacterUsesRandomGuns");
+            int clientAchievement = Array.FindIndex(receive, instruction => Calls(instruction, "PlatformInterface", "AchievementUnlock"));
+            Check(clientWrite < clientBlessing && clientBlessing < clientAchievement
+                && receive.Take(clientBlessing).Any(instruction => instruction.OpCode == OpCodes.Ldc_I4_S
+                    && Convert.ToInt32(instruction.Operand) == 69)
+                && receive.Take(clientBlessing).Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer"))
+                && !receive.Any(instruction => Calls(instruction, "GameManager", "get_BestActivePlayer")
+                    || Calls(instruction, "GameManager", "get_AllPlayers")),
+                "candidate-personal-forge-consumer-uses-own-primary-after-original-stat");
+            Check(clientAchievement >= 2 && receive[clientAchievement - 2].OpCode == OpCodes.Ldc_I4_S
+                && Convert.ToInt32(receive[clientAchievement - 2].Operand) == enchantedCode
+                && !receive.Any(instruction => Calls(instruction, "GameStatsManager", "SetFlag")),
+                "candidate-keeps-original-achievement-api-instead-of-direct-flag-grant");
         }
         Console.WriteLine("ENEMY_KILL_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

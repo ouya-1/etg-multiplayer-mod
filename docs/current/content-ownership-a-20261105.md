@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-14。#504原PR530与#505原PR532已合关2/4(+0)；#508/#515/#543/#547统计链正常融合main`c5c06682`为`0dae3098`，wire255/compat274/0.274.0，一次full467/CLR136/IL39/opcode205/badge42及限定独核完成。四票各2/4(+0)，N1/N2、实机、平台与持久化未验，旧失败/缺证保留。未用WINDOW，不动Release/正式DLL0.271.0。
+更新：2026-11-14。八内容原PR557/563/569/574/580/607/626/653候选575c4a79/wire255/compat275，十项实检及限定核完成，各2/4(+0)；含本人Blessing、GunGame及PreDeath平台Jammed/Day。此前普通Boss、本人角色和统计链接受不改。实机/平台/持久化未验、DayUNVERIFIABLE和旧失败保，未WINDOW/正式0.271.0不动。见[B专题](content-ownership-b-20261106.md#八内容候选当前融合2026-11-14)。
 
 #492已接受记录（2026-11-13）：当轮accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
 

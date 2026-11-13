@@ -109,6 +109,8 @@ namespace EtgMultiplayer
                 GameStatsManager.Instance.RegisterStatChange(stat, 1f);
                 if (stat == TrackedStats.MASTERY_TOKENS_RECEIVED)
                     GameManager.Instance.PrimaryPlayer.MasteryTokensCollectedThisRun++;
+                if (stat == TrackedStats.TIMES_CLEARED_FORGE && GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
+                    GameManager.Instance.platformInterface.AchievementUnlock(Achievement.COMPLETE_GAME_WITH_ENCHANTED_GUN);
                 appliedEnemyKillProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];
