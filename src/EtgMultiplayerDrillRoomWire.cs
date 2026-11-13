@@ -17,7 +17,8 @@ namespace EtgMultiplayer
         ParticipantCameraRelease = 11,
         ParticipantCameraHold = 12,
         ParticipantFade = 13,
-        ParticipantRestore = 14
+        ParticipantRestore = 14,
+        Acknowledgement = 15
     }
 
     [Flags]
@@ -61,6 +62,18 @@ namespace EtgMultiplayer
     {
         public const byte Message = 0xF8;
         public const int Size = 80;
+        public const int AcknowledgementSize = 12;
+
+        public static byte[] BuildAcknowledgement(uint sequence, byte revision)
+        {
+            byte[] packet = new byte[AcknowledgementSize];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
+            packet[4] = Message;
+            packet[5] = (byte)DrillRoomOperation.Acknowledgement;
+            packet[7] = revision;
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
+            return packet;
+        }
 
         public static byte[] Build(DrillRoomEvent value, byte revision)
         {
@@ -91,6 +104,10 @@ namespace EtgMultiplayer
 
         public static bool Valid(byte[] packet, byte revision)
         {
+            if (packet != null && packet.Length == AcknowledgementSize)
+                return BitConverter.ToUInt32(packet, 0) == WireProtocol.Magic
+                    && packet[4] == Message && packet[5] == (byte)DrillRoomOperation.Acknowledgement
+                    && packet[6] == 0 && packet[7] == revision;
             if (packet == null || packet.Length != Size || packet[4] != Message
                 || (packet[6] & 3) == 3 || packet[7] != revision
                 || (packet[53] & ~15) != 0 || packet[54] != 0 || packet[55] != 0

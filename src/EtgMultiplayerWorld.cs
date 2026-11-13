@@ -740,6 +740,11 @@ namespace EtgMultiplayer
             { HandleEnemyKillProgressAck(packet, connection); return; }
             if (packet[4] == MsgBossFlagProgressAck)
             { HandleBossFlagProgressAck(packet, connection); return; }
+            if (packet[4] == DrillRoomWire.Message && packet[5] == (byte)DrillRoomOperation.Acknowledgement)
+            {
+                if (currentEnvelopeBinding == connection.originBinding) HandleDrillRoomAcknowledgement(packet, connection);
+                return;
+            }
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);

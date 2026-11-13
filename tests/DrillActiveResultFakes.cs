@@ -87,6 +87,7 @@ namespace EtgMultiplayer
 
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
+            if (packet[4] == DrillRoomWire.Message) DrillAcknowledgements.Add(packet);
         }
 
         private void SendActiveItemReceipt(PendingActiveItemRequest pending, byte kind)

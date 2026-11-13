@@ -80,6 +80,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             ActiveItemDrillResultGate();
             HostParticipants();
             HostHistoryReplay();
+            DrillDeliveryLoss();
             HostPersonalRestore();
             ClientPersonalRestore();
             ParticipantDistance();
@@ -225,6 +226,14 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "infinite participant Y rejected");
         Check(DrillRoomWire.Valid(Mutate(packet, p => Put(p, 12, 0)), protocolRevision),
             "zero origin is a valid coordinate");
+        byte[] ack = DrillRoomWire.BuildAcknowledgement(7, protocolRevision);
+        Check(ack.Length == 12 && DrillRoomWire.Valid(ack, protocolRevision)
+            && ack[5] == 15 && BitConverter.ToUInt32(ack, 8) == 7,
+            "application ACK has its own 12-byte shape and cumulative sequence");
+        Check(!DrillRoomWire.Valid(Mutate(ack, p => p[5] = 5), protocolRevision)
+            && !DrillRoomWire.Valid(Mutate(ack, p => p[6] = 1), protocolRevision)
+            && !DrillRoomWire.Valid(Mutate(ack, p => p[7] = (byte)(protocolRevision - 1)), protocolRevision),
+            "ACK shape rejects event operation, nonzero flags and wrong revision");
     }
 
     private static void Transpiler()
@@ -1083,11 +1092,11 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "client DoEffect prefix submits one active-profile request and stops native effect");
         Check(plugin.ActiveProfileSubmissions.Count == 1
             && ReferenceEquals(plugin.ActiveProfileSubmissions[0].Item, drill)
-            && plugin.ActiveProfileSubmissions[0].Profile == 12
+            && plugin.ActiveProfileSubmissions[0].Profile == ActiveProfileDrill
             && plugin.ActiveProfileSubmissions[0].Point == new Vector2(24.5f, 35.25f),
-            "drill prefix carries active profile 12, the real item and original chest point");
-        Check(Convert.ToByte(Read(plugin, "ActiveProfileDrill")) == 12,
-            "fake profile constant mirrors ActiveEffects profile 12");
+            "drill prefix carries active profile 13, the real item and original chest point");
+        Check(Convert.ToByte(Read(plugin, "ActiveProfileDrill")) == ActiveProfileDrill,
+            "fake profile constant mirrors ActiveEffects profile 13");
 
         chest.IsMimic = true;
         Check(EtgMultiplayerPlugin.DrillDoEffectPrefix(drill, user)
@@ -1415,6 +1424,156 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "HandleSeamlessTransitionToCombatRoom");
         Check(((IDictionary)Read(context, "Participants")).Count == 1,
             "host factory excludes a connected living peer in another room");
+    }
+
+    private static void DrillDeliveryLoss()
+    {
+        EtgMultiplayerPlugin host = NewPlugin(false);
+        host.hostFloorCounter = 1;
+        RoomHandler source = Room(10, 10, 10, 8);
+        RoomHandler target = Room(30, 10, 10, 8);
+        Chest hostChest = NewChest(901, new Vector3(12, 12, 0, source), source.hierarchyParent);
+        hostChest.IsLocked = true;
+        source.RegisterInteractable(hostChest);
+        object context = CreateHostContext(host, new PaydayDrillItem(), source, hostChest, target,
+            "HandleSeamlessTransitionToCombatRoom");
+        PeerHandle handle = new PeerHandle(901);
+        Guid member = Guid.NewGuid();
+        Peer peer = NewReplayPeer(1, member, handle, 1, source);
+        host.peers[handle] = peer;
+        host.remotePlayers[1] = peer;
+        BeginReplay(host, peer);
+        PublishHistory(host, context, DrillRoomOperation.ParticipantEnter, 1, member, 32, 12);
+        PublishHistory(host, context, DrillRoomOperation.Expand, 0, Guid.Empty, 0, 0);
+        hostChest.IsLocked = false;
+        PublishHistory(host, context, DrillRoomOperation.ChestState, 0, Guid.Empty, 0, 0);
+        Tick(host);
+        Check(host.PeerSends.Count == 4 && peer.drillRoomAcknowledgedCursor == 0,
+            "transport Sent sends four events but does not acknowledge any application");
+
+        EtgMultiplayerPlugin client = NewClient();
+        client.mySlot = 1;
+        client.participantId = member;
+        RoomHandler clientSource = AddRoom(GameManager.Instance.Dungeon.data, 10, 10, 10, 8);
+        Chest clientChest = NewChest(901, new Vector3(12, 12, 0, clientSource), clientSource.hierarchyParent);
+        clientChest.IsLocked = true;
+        clientSource.RegisterInteractable(clientChest);
+        GameManager clientManager = GameManager.Instance;
+        EtgMultiplayerPlugin.Instance = client;
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[1].Packet);
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[2].Packet);
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[3].Packet);
+        Tick(client);
+        Check(Applied(client) == 0 && clientManager.Dungeon.RuntimeDuplicateCalls == 0,
+            "lost creation holds all later member/geometry/unlock events without skipping a sequence");
+
+        EtgMultiplayerPlugin.Instance = host;
+        UnityEngine.Time.unscaledTime = 0.36f;
+        Tick(host);
+        Check(host.PeerSends.Count == 8 && host.PeerSends.Count > 4
+            && DrillRoomWire.Read(host.PeerSends[4].Packet).Sequence == 1,
+            "unacknowledged first event is resent after the fixed retry interval");
+        if (host.PeerSends.Count <= 4) return; // Missing retransmission is a normal negative-control failure.
+        EtgMultiplayerPlugin.Instance = client;
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[4].Packet);
+        Tick(client);
+        Tick(client);
+        Tick(client);
+        Tick(client);
+        Check(Applied(client) == 4 && clientManager.Dungeon.RuntimeDuplicateCalls == 1
+            && clientManager.PrimaryPlayer.WarpCalls == 1 && PickupObjectDatabase.Drill.ExpandCalls == 1
+            && clientChest.ForceUnlockCalls == 1,
+            "late missing creation drains the ordered queue and applies geometry/member/unlock once");
+        Check(client.DrillAcknowledgements.Count == 4
+            && BitConverter.ToUInt32(client.DrillAcknowledgements[3], 8) == 4,
+            "acknowledgements carry the actual cumulative applied sequence");
+
+        // Drop every first ACK: repeated delivery must reproduce the cumulative receipt, not side effects.
+        EtgMultiplayerPlugin.Instance = host;
+        UnityEngine.Time.unscaledTime = 0.72f;
+        Tick(host);
+        EtgMultiplayerPlugin.Instance = client;
+        for (int i = 8; i < 12 && i < host.PeerSends.Count; i++)
+            Invoke(client, "HandleDrillRoomEvent", host.PeerSends[i].Packet);
+        Tick(client);
+        Check(clientManager.Dungeon.RuntimeDuplicateCalls == 1 && clientManager.PrimaryPlayer.WarpCalls == 1
+            && PickupObjectDatabase.Drill.ExpandCalls == 1 && clientChest.ForceUnlockCalls == 1,
+            "lost ACK triggers delivery again but not duplicate geometry, member warp or unlock");
+        byte[] acknowledged = client.DrillAcknowledgements[client.DrillAcknowledgements.Count - 1];
+        Invoke(host, "HandleDrillRoomAcknowledgement", acknowledged, peer);
+        int beforeAckedTick = host.PeerSends.Count;
+        EtgMultiplayerPlugin.Instance = host;
+        UnityEngine.Time.unscaledTime = 1.1f;
+        Tick(host);
+        Check(peer.drillRoomAcknowledgedCursor == 4 && host.PeerSends.Count == beforeAckedTick,
+            "cumulative application ACK retires the delivery window");
+
+        // A missing middle event must hold a later release; real sender retries from the last applied ACK.
+        hostChest.IsLocked = false;
+        PublishHistory(host, context, DrillRoomOperation.ParticipantShrink, 1, member, 0, 0);
+        PublishHistory(host, context, DrillRoomOperation.Shrink, 0, Guid.Empty, 0, 0);
+        PublishHistory(host, context, DrillRoomOperation.ParticipantRelease, 1, member, 0, 0);
+        int middleStart = host.PeerSends.Count;
+        Tick(host);
+        EtgMultiplayerPlugin.Instance = client;
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[middleStart].Packet);
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[middleStart + 2].Packet);
+        Tick(client);
+        Tick(client);
+        Check(Applied(client) == 5 && clientManager.PrimaryPlayer.InputOverrides.Contains("shrinkage")
+            && !clientManager.PrimaryPlayer.ClearedInputOverrides.Contains("shrinkage"),
+            "lost middle geometry blocks the later participant release");
+        Invoke(host, "HandleDrillRoomAcknowledgement", client.DrillAcknowledgements[client.DrillAcknowledgements.Count - 1], peer);
+        EtgMultiplayerPlugin.Instance = host;
+        UnityEngine.Time.unscaledTime = 1.46f;
+        int retryStart = host.PeerSends.Count;
+        Tick(host);
+        Check(DrillRoomWire.Read(host.PeerSends[retryStart].Packet).Sequence == 6,
+            "retry starts at cumulative applied ACK plus one, not at the old send cursor");
+        EtgMultiplayerPlugin.Instance = client;
+        for (int i = retryStart; i < host.PeerSends.Count; i++)
+            Invoke(client, "HandleDrillRoomEvent", host.PeerSends[i].Packet);
+        Tick(client);
+        Tick(client);
+        Check(Applied(client) == 7 && PickupObjectDatabase.Drill.ShrinkCalls == 1
+            && clientManager.PrimaryPlayer.ClearedInputOverrides.Contains("shrinkage"),
+            "missing middle event recovers and releases the member without skipping geometry");
+
+        EtgMultiplayerPlugin.Instance = host;
+        for (int slot = 2; slot <= 3; slot++)
+        {
+            Peer extra = NewReplayPeer(slot, Guid.NewGuid(), new PeerHandle(901 + slot), 1, source);
+            host.peers[extra.handle] = extra;
+            host.remotePlayers[slot] = extra;
+            BeginReplay(host, extra);
+        }
+        Peer second = host.peers[new PeerHandle(903)];
+        Invoke(host, "HandleDrillRoomAcknowledgement", DrillRoomWire.BuildAcknowledgement(7, protocolRevision), peer);
+        Invoke(host, "HandleDrillRoomAcknowledgement", DrillRoomWire.BuildAcknowledgement(2, protocolRevision), second);
+        Check(peer.drillRoomAcknowledgedCursor == 7 && second.drillRoomAcknowledgedCursor == 2
+            && host.peers[new PeerHandle(904)].drillRoomAcknowledgedCursor == 0,
+            "host and three remote members keep independent per-peer application watermarks");
+        Invoke(host, "HandleDrillRoomAcknowledgement", DrillRoomWire.BuildAcknowledgement(1, protocolRevision), peer);
+        Check(peer.drillRoomAcknowledgedCursor == 7, "old ACK does not roll back the application watermark");
+        Peer reconnect = NewReplayPeer(1, member, new PeerHandle(990), 1, source);
+        host.peers.Remove(handle);
+        host.peers[reconnect.handle] = reconnect;
+        host.remotePlayers[1] = reconnect;
+        BeginReplay(host, reconnect);
+        int reconnectStart = host.PeerSends.Count;
+        Tick(host);
+        EtgMultiplayerPlugin.Instance = client;
+        Invoke(client, "HandleDrillRoomEvent", host.PeerSends[reconnectStart].Packet);
+        Invoke(host, "HandleDrillRoomAcknowledgement",
+            client.DrillAcknowledgements[client.DrillAcknowledgements.Count - 1], reconnect);
+        Check(reconnect.drillRoomAcknowledgedCursor == 7 && reconnect.drillRoomReplayCursor == 7
+            && clientManager.Dungeon.RuntimeDuplicateCalls == 1 && clientManager.PrimaryPlayer.WarpCalls == 1,
+            "reconnected peer acknowledges the client's preserved real application state without redoing old events");
+        EtgMultiplayerPlugin.Instance = host;
+        Clear(host);
+        Check(reconnect.drillRoomAcknowledgedCursor == 0 && second.drillRoomAcknowledgedCursor == 0
+            && reconnect.drillRoomRetryAt == 0f && second.drillRoomRetryAt == 0f,
+            "floor reset removes old application ACKs and retransmission deadlines");
     }
 
     private static void HostHistoryReplay()
@@ -2422,9 +2581,13 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             "runtime revision is read from the product protocol source");
         Check(Count(mod, "private const uint Magic = 0x4D475445;") == 1,
             "fake wire magic matches the product's exact constant");
+        const string compatibilityMarker = "public const int CompatibilityRevision = ";
+        int compatibilityStart = protocol.IndexOf(compatibilityMarker, StringComparison.Ordinal) + compatibilityMarker.Length;
+        int compatibilityEnd = protocol.IndexOf(';', compatibilityStart);
+        int compatibility = int.Parse(protocol.Substring(compatibilityStart, compatibilityEnd - compatibilityStart).Trim());
         Check(Count(mod, "public const string PluginVersion = \"0."
-                + protocolRevision + ".0\";") == 1,
-            "plugin version follows the runtime protocol revision");
+                + compatibility + ".0\";") == 1,
+            "plugin version follows the compatibility revision while gameplay wire remains byte255");
         Check(Count(mod, "else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }") == 1,
             "packet dispatch routes only clients to typed handling");
         Check(Count(mod, "case DrillRoomWire.Message:\n                    return DrillRoomWire.Valid(data, ProtocolRevision);") == 1,
@@ -2491,8 +2654,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         string clearRooms = MethodBody(rooms, "private void ClearNetworkRooms()");
         Check(StartsWith(tickRooms, "TickDrillRooms();"),
             "drill replay runs before existing network-room creation");
-        Check(StartsWith(clearRooms, "ClearDrillRooms();"),
-            "floor clear resets drill replay first");
+        Check(clearRooms != null && Count(clearRooms, "ClearDrillRooms();") == 1
+            && clearRooms.IndexOf("ClearDrillRooms();", StringComparison.Ordinal)
+                < clearRooms.IndexOf("networkRooms.Clear();", StringComparison.Ordinal),
+            "floor clear resets drill replay before clearing the network room bindings");
         string install = MethodBody(active, "private void InstallActiveItemHooks(Harmony harmony)");
         Check(install != null && Count(install, "InstallDrillRoomHooks(harmony);") == 1,
             "active-item installation installs the drill hooks");
@@ -2531,6 +2696,10 @@ public static class PaydayDrillRoomRuntimeGeometryTests
             && Count(tick, "sent < 4") == 1
             && Count(tick, "result != SendResult.Sent && result != SendResult.BufferConsumed") == 1,
             "[source-text] Tick waits for an explicit start, caps four sends and advances only on SDK acceptance");
+        Check(tick != null && Count(tick, "peer.drillRoomReplayCursor = peer.drillRoomAcknowledgedCursor;") == 1
+            && Count(tick, "Time.unscaledTime >= peer.drillRoomRetryAt") == 1
+            && Count(world, "currentEnvelopeBinding == connection.originBinding) HandleDrillRoomAcknowledgement(packet, connection);") == 1,
+            "[source-text] authenticated cumulative ACK and timed history retry are wired separately from send acceptance");
         string clear = MethodBody(drill, "private void ClearDrillRooms()");
         Check(clear != null && Count(clear, "peer.drillRoomReplayCursor = 0;") == 1
             && Count(clear, "peer.drillRoomReplayCut = 0;") == 1
@@ -2635,6 +2804,7 @@ public static class PaydayDrillRoomRuntimeGeometryTests
         plugin.IsClient = client;
         plugin.localDowned = false;
         plugin.CheckpointLocalBlocked = false;
+        UnityEngine.Time.unscaledTime = 0f;
         GameManager.Instance = new GameManager();
         PickupObjectDatabase.Drill = new PaydayDrillItem();
         Pathfinder.Instance = new Pathfinder();

@@ -521,6 +521,8 @@ namespace EtgMultiplayer
             {
                 CaptureDrillParticipantPosition(peer);
                 peer.drillRoomReplayCursor = 0;
+                peer.drillRoomAcknowledgedCursor = 0;
+                peer.drillRoomRetryAt = 0f;
                 peer.drillRoomReplayCut = 0;
                 peer.drillRoomReplayStarted = false;
                 peer.loadedFloor = 0;
