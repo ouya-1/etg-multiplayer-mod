@@ -1,16 +1,14 @@
+#requires -Version 7.0
+param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root ('build/enemy-child-pose-transport-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE' }
+$out = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $out) { throw 'OUTPUT_NOT_FRESH' }
 $null = New-Item -ItemType Directory -Path $out
-$paths = @('src/EtgMultiplayerEnemyChildPoseWire.cs', 'tests/EnemyChildPoseTransportTests.cs',
-    'tests/test_enemy_child_pose_transport.ps1')
-foreach ($path in $paths) { Copy-Item -LiteralPath (Join-Path $root $path) -Destination $out }
-$inputs = @(Get-ChildItem -LiteralPath $out -File)
-$inputs | Get-FileHash | Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation
 $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-$wire = Join-Path $out 'EtgMultiplayerEnemyChildPoseWire.cs'
-$tests = Join-Path $out 'EnemyChildPoseTransportTests.cs'
+$wire = Join-Path $root 'src/EtgMultiplayerEnemyChildPoseWire.cs'
+$tests = Join-Path $PSScriptRoot 'EnemyChildPoseTransportTests.cs'
 $exe = Join-Path $out 'test.exe'
 & $csc -nologo -langversion:5 "-out:$exe" $wire $tests
 if ($LASTEXITCODE -ne 0) { throw 'enemy-child-pose transport compile failed' }
@@ -63,7 +61,7 @@ $wiring = @(
     @('mod-dispatch', (Count-Of $mod 'else if (type == EnemyChildPoseWire.Message) { if (IsClient) HandleEnemyChildPose(data); }'), 1),
     @('mod-case', (Count-Of $mod 'case EnemyChildPoseWire.Message:'), 1),
     @('mod-validate', (Count-Of $mod 'return EnemyChildPoseWire.Validate(data, ProtocolRevision);'), 1),
-    @('mod-budget', (Count-Of $mod '|| type == EnemyChildPoseWire.Message;'), 1),
+    @('mod-budget', (Count-Of $mod '|| type == EnemyChildPoseWire.Message'), 1),
     @('world-envelope', (Count-Of $world '|| type == EnemyChildPoseWire.Message'), 1),
     @('policy-row', (Count-Of $policy 'Row(0xC6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildPose")'), 1),
     @('probe-install', (Count-Of $probe 'InstallDynamitePartsPoseDiagnostics(observation);'), 1),

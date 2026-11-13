@@ -119,8 +119,21 @@ public static class EnemyChildPoseTransportTests
         Check(!EnemyChildPoseWire.Validate(extended, Revision), "extended packet rejected");
         byte[] unknownFlag = (byte[])packet.Clone(); unknownFlag[8 + EnemyChildPoseWire.FlagsOffset] = 0x80;
         Check(!EnemyChildPoseWire.Validate(unknownFlag, Revision), "unknown flag bit rejected");
-        byte[] zeroFlags = (byte[])packet.Clone(); zeroFlags[8 + EnemyChildPoseWire.FlagsOffset] = 0;
-        Check(!EnemyChildPoseWire.Validate(zeroFlags, Revision), "empty flags rejected");
+        // #930: both booleans false is a normal state, not an empty record.
+        records[1].flags = 0;
+        byte[] disabledSpark = EnemyChildPoseWire.Build(Revision, records, 0, 2);
+        Check(EnemyChildPoseWire.Validate(disabledSpark, Revision), "spawn vfx plus disabled spark accepted together");
+        Check(EnemyChildPoseWire.ReadRecord(disabledSpark, 0, read) && read.clipHash == EnemyChildPoseWire.HashText("spawn"),
+            "disabled spark does not discard the vfx record");
+        Check(EnemyChildPoseWire.ReadRecord(disabledSpark, 1, read) && read.flags == 0,
+            "disabled spark round-trips without inventing visible or enabled");
+        for (byte flags = 0; flags <= EnemyChildPoseWire.KnownFlags; flags++)
+        {
+            records[0].flags = flags;
+            byte[] state = EnemyChildPoseWire.Build(Revision, records, 0, 2);
+            Check(EnemyChildPoseWire.Validate(state, Revision), "vfx state combination accepted " + flags);
+            Check(EnemyChildPoseWire.ReadRecord(state, 0, read) && read.flags == flags, "vfx state combination round-trips " + flags);
+        }
         byte[] badPad = (byte[])packet.Clone(); badPad[8 + EnemyChildPoseWire.PadOffset] = 1;
         Check(!EnemyChildPoseWire.Validate(badPad, Revision), "record pad rejected");
         byte[] badRecordReserved = (byte[])packet.Clone();
