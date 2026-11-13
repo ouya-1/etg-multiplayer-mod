@@ -1,6 +1,8 @@
 # A：元进度与存档归属
 
-更新：2026-11-13（仅#494当前融合）。当前accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；当前W新full464/63/18/0diag100warn、CLR21/0、Cecil14/0、badge42/5/267均通过，源码与原文分立限定核完；正常祖先整合候选 `0c79741d`，应用后full/badge另过。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。
+更新：2026-11-13（仅#492当前融合）。accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
+
+#494已接受记录（2026-11-13）：当轮accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；当前W新full464/63/18/0diag100warn、CLR21/0、Cecil14/0、badge42/5/267均通过，源码与原文分立限定核完；正常祖先整合候选 `0c79741d`，应用后full/badge另过。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。
 
 #486当前接受记录不变：原审计从`78e6e910`增量继续；#480原候选基线`d4c2765e`、#486原候选基线`c6ef1c20`及下文2026-11-06证据保留。从`e6908a7d`正常融合正式PR496 head `9ef18613`，受检W`0d108cf7`/应用C`86649f59`；wire255/compat266/0.266.0为该轮记录，已PR897合main`6292cce6`/关功能486及原496、正文state回读；实机未验。分类和建票数量不是功能完成率。
 
@@ -28,7 +30,7 @@
 | A09 KillsThisRun | 个人 / 仅会话内临时 | — / — | HealthHaver:741；DeathPage:240/248；Lifecycle:439 | 既定：失活原双人页不代永久ENEMIES_KILLED，本局走mod结算 |
 | A10 倒地次数 | 个人 / 仅会话内临时 | — / 主机裁决后广播 | PlayerController:4460；Lifecycle:525；#7/#413 | 既定：救起能继续的倒地不永久+1 |
 | A11 普通最终死亡 | 个人 / 回写各自存档 | — / 主机裁决后广播 | PlayerController:5094/5096；Lifecycle:206/439；#486/897 | 已合关2/4（+0）：本人最终reason1一次；当前限定检查见下；Pig/Clone/Past与持久化未验 |
-| A12 Frifle普通猎杀 | 个人 / 回写各自存档 | — / 主机裁决后广播 | MonsterHuntProgress:108；AIActor:2970/2974；#492 refs #10/#14 | 已定待实现：#492为1/4仅裁定；各自ActiveQuest/GUID/原数，不用退休actor推断资格 |
+| A12 Frifle普通猎杀 | 个人 / 回写各自存档 | — / 主机裁决后广播 | MonsterHuntProgress:108；AIActor:2970/2974；#492 PR522 refs #10/#14 | 当前融合2/4（+0）：原S1/S2保留；实际资格给事件时观众，各自Contains→原Force；当前离线已检，原生/持久化未验 |
 | A13 石柱猎杀/领奖 | 个人 / 回写各自存档 | — / 主机裁决后广播 | BossStatueDeathController:135/139；MonsterHuntProgress:84/59；TriggerNextMonsterHunt:26/29 | 缺证：最终Kali整组一次，领奖属于交互者，5枚币沿实际拾取，不在死亡时直接授所有奖励 |
 | A14 铁匠四材料 | 个人 / 回写各自存档 | — / — | BlacksmithDetectItem:48；TakeBlacksmithPickup:34/70；#10 | 沿原生：交材料者推进，完整FSM/奖励未验 |
 | A15 机器人电视 | 个人 / 回写各自存档 | — / — | BlacksmithDetectItem:72；TakeBlacksmithPickup；角色flag51101 | 沿原生：交付账号解锁，准入不代交付/可选验收 |
@@ -57,6 +59,24 @@
 | A38 COMPLETION_TIME | 未裁 / 未裁 | — / — | TrackedStats21枚举；实际decompiled全文仅枚举命中 | 缺证：producer/consumer尚未绑定，不能拿TIME_PLAYED或mod结算代入；不建猜票 |
 
 原A01–A30分类为既定9、沿原生6、已定待实现6、缺证8、NO_SAMPLE1；新增八项不代验收或功能完成率。A22仅本票最小候选与原2/4，完整角色取得/Past等仍在各行。
+
+## #492当前融合（2026-11-13）
+
+- 仅原十路径正常merge PR522，保#898 Playback、#494两个恢复selector免新fee、#887存心、#892灯光及S4/S5等当前全部已接受内容；主检出原WIP/历史untracked与其它worktree不动。产品限新HuntProgress及Mod/Protocol/World/TransportPolicy五路径。
+- 原真实ProcessKill postfix只广播世界资格GUID，不以host个人任务过滤；client自己的ActiveQuest.ContainsEnemy→原ForceIncrementKillCount，原上限/Complete/通知仍归native。只排原实际四具雕像子体的empty GUID，不新增null/长度/格式理论guard；石柱#512、领奖#10、累计stat/其它奖旗不混。
+- E5 48B含eventId、事件时recipient originBinding、32位ASCII原GUID；E6 ACK12B。观众固定事件时在线handle/binding，ACK/0.35秒重发；nonmatch/空任务也消费，换任务不补旧事。同run换层保applied，wire/epoch新session清delivery；ACK不是持久化证明。
+- 当前实际声明/Run set/policy核E5/E6只由本票使用；新增兼容代268，Plugin0.268.0，内包Revision仍255，现有SingleSource CompatibilityRevision规则不改。不回旧176/267，不新增compat验收门/哈希门。
+- runner保-Source src/default与必填-Out，直接编译完整actual Hunt/Protocol/Policy/ReliableStream及本worktree fixture，无切片/源改写；加/noconfig与System.dll/System.Core.dll引用。CLR原41Check及Cecil原19Check保留，只维护旧wire176→255、plugin0.176.0→0.268.0版本期望。
+- 新Out仅fresh TEMP直系`etgm-hunt492-*`，运行前打印source/fixture/Out；保compile.log/test.log/result.json。finally核绝对目录/祖先owner与reparse、owned compiler/test终态及同EXE消费者，只删本轮HuntProgressTests.exe；不满足即BLOCKED，不强删、换方法或扩集合重试，不碰旧TEMP/local。无manifest/hash输入门，不新增清理框架。
+- 当前CLR/Cecil/badge生成EXE与复制依赖已入口自清；main字面归档后核绝对根/owner/reparse/可取得消费者与证据依赖，两轮重复子日志已退役，保result/raw/actual源/current与rollback、真实Parser。旧拒清范围和trackedlocal W不强删，见[清理](evidence-hunt492-current-20261113/current-r1/cleanup.md)。
+- **当前执行**：main非编辑固定五plan各outer0：full465/63/18/0diag100warning（摘要非逐条），CLR41/0、Cecil19/0、opcode201可达/policy200/93delta/1未分类/0reasons及11parser/7policy/单dispatch内存变异自测，badge42/0+wiring5/0.268.0。C7ee60667应用后full/badge另过；CLR/Cecil/opcode仅src/tests/tools相同输入有限复用，不冒C重跑。产品12调用/6源、夹具10+补1Read/6源、原文8调用/3证据分立限定核完；两C#仅版本维护，原41/19保由原PR维护diff补证，初unverifiable保历史。fixture的null/<8/Magic前置是手写wrapper，Cecil字符串共现/指令序不代Harmony安装或全CFG；本轮无真实保存/通知。见[暂存](evidence-hunt492-current-20261113/staged-r1/execution.md)/[当前](evidence-hunt492-current-20261113/current-r1/execution.md)。当前进度：已勾2/4（本轮+0），N1/N2未勾；检查后按现行授权合关不实机，旧draft不得合不再作门。未用WINDOW。
+
+## #492原候选与历史证据（2026-11-06）
+
+- 原基线`cb449b38`、协议176/0.176.0，产品`0ab868cd`、PR522 head `ce33b14d`；原十路径主题交付2/4（当轮+1）。当时draft/open/不得合并、关票或推main是历史限制，不覆盖现授权。
+- 原r1 CLR编译exit1/三条CS0246缺ReliableTransactionReceiver，测试未执行；PlanOnly首次参数冲突被拒无产物，随后正确PlanOnly exit0。原r2纳完整ReliableStream依赖与实际空雕像GUID负控，CLR41/0、compile/test exit0；native completion/transport/clock/peer owners是替身。
+- 原PlanOnly/full r2 exit0，390源/63PNG/18引用，full0错误/73既有警告；独立静态与只读Cecil19/0、csc/checker exit0为原S2依据，真实native资格/Contains→Force及安装/分发/清理仅离线核对。未执行真正Harmony、游戏writer、通知、恢复或持久化；这些数字不代当前组合新检查。
+- 原输出事前限定TEMP `etgm-492-p176-20261106-0145-*r1`与`0400-*r2`；收尾六根绝对路径/祖先、reparse0、本用户owner/consumer0为当时记录。旧失败轻量结果/审查候选按原保留边界；test EXE/Cecil副本此前TEMP删除保护拒绝、local现役ApprovePlanSha256门BLOCKED均保留，不改法重试、不用worktree remove旁路。本轮不清旧输出、不记回收量/hash。
 
 ## #494当前融合（2026-11-13）
 

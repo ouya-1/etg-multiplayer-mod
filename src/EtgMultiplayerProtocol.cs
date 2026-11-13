@@ -666,8 +666,10 @@ namespace EtgMultiplayer
         // with shared recipe and completion revisions; S4/S5 and gameplay wire byte255 stay unchanged.
         // #887: compatibility 267 appends the original transaction to 0x98 single-slot state (14→18B);
         // full20 and gameplay wire byte255 retain their existing contracts.
+        // #492: compatibility 268 adds run-scoped hunt qualification and ACK as 0xE5/0xE6;
+        // gameplay headers retain wire byte255 and existing channels keep their contracts.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 267;
+        public const int CompatibilityRevision = 268;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -733,6 +735,8 @@ namespace EtgMultiplayer
             // 而且地板作用域的包在 `sessionStarted` 之前会被会话闸门整包丢掉。
             0x9E, // MsgCompanionState（持有端 → 主机 → 全体）
             0x9F, // MsgCompanionEnds（持有端 → 主机 → 全体）
+            0xE5,
+            0xE6,
         };
         // Control messages are the ones a peer may send before the session is
         // Ready: hello/version, slot assignment, roster, rejection, recovery.

@@ -313,7 +313,8 @@ namespace EtgMultiplayer
         }
         private static bool IsWorldPayload(byte type)
         {
-            return type == MsgEnemySnap || type == MsgEnemySpawn || type == MsgEnemyRemove
+            return type == MsgHuntProgress || type == MsgHuntProgressAck
+                || type == MsgEnemySnap || type == MsgEnemySpawn || type == MsgEnemyRemove
                 || type == MsgEnemyDeath
                 // W-1：死亡流水位回报（client→host，floor；加法型，Revision 65 批次）。
                 || type == DeathStreamWire.MsgDeathAck
@@ -727,6 +728,8 @@ namespace EtgMultiplayer
             if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
             { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
             if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return; }
+            if (packet[4] == MsgHuntProgressAck)
+            { HandleHuntProgressAck(packet, connection); return; }
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);

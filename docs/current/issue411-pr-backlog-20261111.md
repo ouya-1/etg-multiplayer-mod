@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#492当前`7ee60667`正常保原PR522祖先及accepted6943全部能力，E5/E6资格与ACK、wire255/compat268/0.268.0。main非编辑新full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode201可达/policy200/93delta/1未分类/0reasons及自测、badge42/0+wiring5/268均过；应用后full/badge另过，src/tests/tools对受检581dacb7空diff仅main来源，三局部检查有限复用。产品/夹具及两轮原文分立有限核完；原41/19版本维护由原PR差异窄补，初unverifiable保。2/4(+0)，N1/N2/真正Harmony/通知/存档/持久化未验；旧CS0246/Plan拒绝/旧41-19-390/cleanupBLOCKED不洗。当前生成EXE/依赖自清、字面后重复logs已退役，必要current/rollback/真实Parser保，拟正常合关不实机、不关父，见[A](content-ownership-a-20261105.md)。
+
 #898当前`ec16800a`正常保原PR902/head0ea8祖先与accepted6306全部主线，wire255/compat267/0.267.0不改。main非编辑新current403/0、actualGit6306修前403/4四target（其余399据summary）、full464/63/18/0diag100warn、badge42/0+wiring5/0.267.0均过；应用后full/badge另过，源及两轮原文分立有限核完，src/tests/tools对受检3133b477空diff仅main来源。原第三条逐句独立5Read/5记录确认只需限定核与来源/失败/清理/缺证保留，补3/3（本轮+1）；此前2/3追加binding门的判断保为历史，完整binding/归档/最终清理独立核及实机仍缺证。原1f46 r1前置403/8FAILED、cold全Session与旧拒清/hashBLOCKED保，新generated集合缺native-compile.log预检BLOCKED/noRemove，不改集合换路。已PR904合main887e1435并关898/原902、正文state回读。不混899、不关220/372；两轮badge四重复logs及staged音频/旧灯光DLL已按来源退役，保当前音频/回退续局费；generated拒清和trackedlocal W不强删。见[位置误播](weaknet-audio-position-20261113.md)与[当前证据](evidence-audio898-current-20261113/current-r1/verification.md)。
 
 #494当前`0c79741d`正常保原PR514祖先，仅两恢复门免新5/7余额和两caller临时fee scope，不改unlock/path/alt/普通新角色费用/存档/255-267版本。main新full464/63/18/0diag100warn、实际源投影21/0、Cecil14/0、badge42/5/267均过；两旧版本expected执行前维护，当前14判据/值获限定支持、相对原PR两处差异仅mainGit来源。源及两轮原文分立有限核完，src/tests/tools对受检538969d7空diff后CLR/Cecil有限沿用，应用后full/badge另过。原21/14/389、缺log包装1/cleanupBLOCKED保；2/4(+0)真实Unity/三恢复/UI/余额/持久化未验，已PR903合main5376beed/关494及原514、正文state回读，generated自清、字面后重复logs/staged续局费与旧存心DLL退役，保当前续局费/回退灯光，旧拒清/trackedlocal W不强删，不关父，见[A](content-ownership-a-20261105.md)。
