@@ -35,7 +35,7 @@
 
 ## 其他范围与当前交付
 
-#848原PR855经PR861已合关，110Check与限定核保；Add3-before-repair另#860 0/3(+0)，条件静态confirmed，未执行/修复/自动补偿不明，不冒110覆盖。#849已PR864合关。#851原PR866 1/3 PARTIAL：normal单拒恢复正22/0、原22/10/full458，reset/独立full旧缺证保，多拒绝跨旧升级accept不保证静默。#852原PR869 2/3 PARTIAL：拒绝后Abandon旧assembly、claim保到新Begin，正38/0、原38/7/full458，wholefloorreset未验。本次761a777b组合full460/0diag100warn、tail22/0、install38/0与分立限定核完，851第三据新证据补至2/3(+1)，8522/3(+0)，两第二仍缺wholefloorreset。仅fixture发送闭包维护，原负控不重跑；同cut旧signature可使单拒次tick升级，仅范围更正未新增产品修复。两票已PR873合关功能/原866/869，均PARTIAL2/3、实机未验，父9不关。两模型重复streams/旧Wire DLL已退役，原文与实际输入按各轮清理台账保；#853/#860未修。
+#848原PR855经PR861已合关，110Check与限定核保；Add3-before-repair另#860 0/3(+0)，tests-only原PR891由PR894合入a71a1db4，后doc同步e6908a7d/mainorigin已核。peer当前5faf组合实际48/3FAILED、旧110/0及限定核保持来源，不冒本方原939执行；产品/部分几何/自动补偿未修，不关860。两TEMP重复输出已退役。#849已PR864合关。#851原PR866 1/3 PARTIAL：normal单拒恢复正22/0、原22/10/full458，reset/独立full旧缺证保，多拒绝跨旧升级accept不保证静默。#852原PR869 2/3 PARTIAL：拒绝后Abandon旧assembly、claim保到新Begin，正38/0、原38/7/full458，wholefloorreset未验。本次761a777b组合full460/0diag100warn、tail22/0、install38/0与分立限定核完，851第三据新证据补至2/3(+1)，8522/3(+0)，两第二仍缺wholefloorreset。仅fixture发送闭包维护，原负控不重跑；同cut旧signature可使单拒次tick升级，仅范围更正未新增产品修复。两票已PR873合关功能/原866/869，均PARTIAL2/3、实机未验，父9不关。两模型重复streams/旧Wire DLL已退役，原文与实际输入按各轮清理台账保；#853/#860未修。
 
 - #828已PR839合入关闭：Legacy按逐消息Delivery四模式发送，probe旧NoNagle保；实际Steam/Nagle/HOL未验，见[专题](weaknet-legacy-delivery-20261112.md)。
 - #829已PR842合入关闭：非legacy源钟门不拒负drift迟到包；非模型只是已验场景，model-eligible/负向源钟跳变未验，见[专题](weaknet-shot-delay-20261112.md)。
@@ -49,7 +49,10 @@
 - #874 Alive误清后续未确认伤害事务：基线814cd537隔离最小修复，最终局部正30/0、实际Git原版18已执行checks/3失败；旧Terminal49/0、Major137/0与完整460源编译通过，产品/旧夹具/原始输出分别限定核验。原编译失败、legacy-r2 outer1及未执行wrapper/原生/SDK边界保留，当前已融合PR878主线，full461/local30/Major137/Terminal49各0，原文分立限定核完、已PR879合关功能/原877，3/3(+0)仅离线/实机未验；见[环境专题](weaknet-environment-alive-20261113.md)。
 - #875乱序环境事务：原0cda694b候选使用独立64窗口最大age账本，Common/Curse/S1不改；原新回归91/0（含旧Alive30）、实际Git原版70/3/run1，clock模型修正后执行完成，原CLR异常/诊断失败保。原full461、Major137/Terminal49/Alive30/Common74/Curse75局部通过；产品/新raw/旧回归限定独立核完成，最终输入关联保main来源。原四轴旧CLR最终Fireplace134/Kickable146/Torch87/Water109各compile/run0，原编译/测试FAIL保；原文限定核完成，完整退休/旧提取缺证保。正式PR882已经PR888整合关闭，现从accepted131a6a58（PR885/881已合关、wire255/compat266/0.266.0）正常merge原fe567879并局部融合摘要；本候选21项冻结11入口已实际完成：full464/100warnings/0diagnostics、乱序91/0vs旧70/3、完整环境回归及badge42/5/266均各outer0；应用后7f2c429f的full/badge另各0。产品/适配静态子声明、两轮原文限定独立核完；完整适配/import/Session仍unverifiable，Git匹配仅main来源，保PARTIAL1/3（本轮+0），已PR888合关功能875/原882，见[环境乱序](weaknet-environment-ordering-20261113.md)；#853另票不混改，其它旧RAW未闭合输入仍不报告成确认缺陷。
 - #853原PR883停写351aa2c6，保祖先向accepted816e6c4d整合；产品仅Begin max→prefix，最新Goop/环境875/S4/S5、wire255/compat266/0.266.0不改，当前已PR889合入main并关功能853/原883，1/3（本轮+0）。原0cfc4810/full461及普通live/固定cut/安装/尾补正负控和限定核仅历史证据；旧S3current/原baseline均67/2FAIL、手工highercut红/合法前提unverifiable、完整补偿/import/Session缺证保。当前full/ordinary实际子检查通过、首控制器路径误判原FAILED保，单badge另过，新评估集合不冒重跑；原负控基线不冒当前组合修前；见[Goop接纳](weaknet-goop-baseline-admission-20261113.md)。
-- #884援军四集合复用：原PR886停写28805514向accepted939d8b96正常merge，当前组合三固定入口已检，PARTIAL1/3（本轮+0）。产品仅四temporary list/hashset改readonly实例集合并按原路径Clear，空通知/频率/序列/相位/音频/headers及独立snapshot/payload不改，保Goop853/环境875/S4/S5/魔眼wire255compat266。原actual3628局部compile/run0、wholewire294/newdriver累计206、original3628准确MISSING_REUSE负控和full464/0错误/100warnings仅历史证据；[旧result](evidence-weaknet884-20261113/result.json)不改写、不冒当前组合通过。第二第三、oldwire全文独立覆盖/全部input绑定缺证仍未勾；#513原7/9/C4C8及GC/FPS/弱网收益实机未验保，见[专题](weaknet-reinforcement-reuse-20261113.md)。
+- #884援军四集合复用：原PR886已由PR890合入2290e8bd并行政合关，PARTIAL1/3（本轮+0）；后继金币PR893已合入3837882d，清理正文同步5faf68a1，main/origin已核，旧失败/实机未验保持。原28805514向accepted939d8b96正常merge，当前组合三固定入口已检，产品仅四temporary list/hashset改readonly实例集合并按原路径Clear，空通知/频率/序列/相位/音频/headers及独立snapshot/payload不改，保Goop853/环境875/S4/S5/魔眼wire255compat266。原actual3628局部compile/run0、wholewire294/newdriver累计206、original3628准确MISSING_REUSE负控和full464/0错误/100warnings仅历史证据；[旧result](evidence-weaknet884-20261113/result.json)不改写、不冒当前组合通过。第二第三、oldwire全文独立覆盖/全部input绑定缺证仍未勾；#513原7/9/C4C8及GC/FPS/弱网收益实机未验保，见[专题](weaknet-reinforcement-reuse-20261113.md)。
+
+- #892灯光：同2290基线三路径只复用owner-cycle current/applied，saved独立且先外部写检测后覆盖，Wireclone/lease/hostcadence/版本不改。main非editor实际旧Visual32控制先过、新累计980通过，原Git32后准确MISSING_REUSE/run42；完整Wire92/Integration15及full464编译均0。原hashwrapper/mutation未执行不称通过；生成source/exe已清、availableprocessmetadata缺字段不证明全机无consumer，raw/result待归档后退役。产品/适配/raw和单独计数/full原文限定核均收束，PARTIAL2/3，仅前两局部条款接受，第三独立绑定未勾；见[灯光](weaknet-lighting-reuse-20261113.md)，未测GC/FPS或实机。
+- #887存心已实现同2290六路径，actual74/0vs原70/7/full464，整体清理BLOCKED生成inputs/exe保；三核已收束，slot+txn/按槽ACK获限定支持，无条件去重被既有8项环覆盖反驳，PARTIAL1/3。267仅独立分支、旧full回退未修及独立绑定缺证保，不冒最新组合。
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
@@ -57,7 +60,7 @@
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。
 
-**不是457个产品源文件逐行覆盖**：完整专用Boss/Goop、所有beam/同伴发送、商店/宝箱/环境事务、所有恢复journal与工具仍有未读范围；反编译源码只按行为需要对照。旧关闭/真实失败不因本扫描改写。Gitea已分页核97开放Issue/47开放PR及3里程碑；相关票已读，#8/#23超长旧工具/卡顿历史仅任务相关段，不称全部历史全文已读。
+**不是457个产品源文件逐行覆盖**：完整专用Boss/Goop、所有beam/同伴发送、商店/宝箱/环境事务、所有恢复journal与工具仍有未读范围；反编译源码只按行为需要对照。旧关闭/真实失败不因本扫描改写。首轮旧快照97开放Issue/47开放PR和3里程碑保为历史；2026-11-13交付前重新完整分页128条（90功能票/38PR）、3里程碑，不作完成率。相关票已读，#8/#23超长旧工具/卡顿历史仅任务相关段，不称全部历史全文已读。
 
 ## 清理与发布边界
 

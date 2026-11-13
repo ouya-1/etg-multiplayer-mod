@@ -1,0 +1,48 @@
+# 客机灯光数组复用
+
+2026-11-13，refs #892。基线 `2290e8bd`，隔离候选 `.claude/worktrees/agent-ac38891bf92b23337`，交付分支 `fix/weaknet-light892`。PARTIAL2/3：原前两项局部复用及完整行为回归/编译接受；第三完整独立输入绑定未勾，实机与性能收益未验。
+
+## 限定优化
+
+有效灯光 stream、已取得当前房间所有权、无原生本地所有者或外部写入时，原 `TickRoomLightingVisual` 每次合格调用创建 `current/applied` 两个 float[8]。独立静态核确认此 active 路径；“terminal 后长期也有两数组”被反驳，后续 terminal 未持有 owner 时在数组创建前返回。
+
+本次只改 Visual：每个 owner 周期分配 current/saved/applied 三个独立数组；ReadLighting 填入已有数组，先比较 current 和旧 applied 检测外部写入，再用新帧覆盖 applied。saved 保原独立恢复快照，Forget/Clear 释放三引用。首次取得 owner 多一份 current scratch；不是完全零分配，也不改变有效 stream 的52字节 clone。
+
+原租约、host10Hz新序号刷新、双向 clone、房间/地牢/Pixelator/玩家切换、本地原生灯光所有者、外部写入 suppression、逐字段只恢复仍属于本端的值、terminal 原生恢复值保持。无新 guard、try/catch、缓存池或版本修改。旧 #77 的镜头/UI 缺口不由本优化替代；未测 GC/FPS、弱网吞吐或像素收益。
+
+## 本轮实际检查
+
+三个文件具名暂存并停止写入后，main 非编辑者固定指定 PowerShell7/-NoProfile 执行；现役 wf-checker 强制新增哈希回执仍 BLOCKED，不冒该代理执行。静态核不代命令。
+
+| 项目 | 结果 | 口径 |
+|---|---|---|
+| 当前 Visual | compile/run0/0；原32行为控制先通过，新累计980检查通过 | 980含原32，不是980纯复用结构断言 |
+| actualGit2290 原版，同新完整夹具 | compile0/run42；原32通过后准确 MISSING_REUSE | 仅达到指定目标，没有执行全部新980 |
+| 完整 Wire C# suite | compile/run0/0，92检查 | 原 ingress/egress clone、序号、lease、合法值完整行为控制 |
+| 完整 Integration C# suite | compile/run0/0，15检查 | 实际协程观测/发送/接收/Visual，Harmony桩不真正patch |
+| 完整产品 | compiler0，464源/63资源/18引用，0错误100警告 | 警告数为 builder 摘要，未逐条审计 |
+
+四外层命令各120000ms，child各30000ms（完整产品编译90秒），均无超时/exit0。测试输入未变，三文件同2290基线 `git diff --cached --binary | git apply --3way` 后核交付内容与受检内容一致。Git绑定是main来源，不冒独立核验执行或最新组合重跑。
+
+```powershell
+# P：指定PowerShell7；C：上述实际候选worktree。三个mode各用独占输出。
+& $P -NoProfile -NonInteractive -File "$C\tests\test_room_lighting_visual.ps1" -SourceRoot $C -OutputDirectory "$env:TEMP\etgm-light892-normal-r1" -OriginalRef 2290e8bddcfea29879f15c6f639bd124348b9bb0 -Mode normal
+# 同入口 -Mode wire / integration；输出分别etgm-light892-wire-r1 / etgm-light892-integration-r1。
+& $P -NoProfile -NonInteractive -File "$Main\tools\build_review_candidate.ps1" -SourceDirectory "$C\src" -OutputDirectory "$env:TEMP\etgm-light892-build-r1" -CompileTimeoutSeconds 90
+```
+
+原 Visual C# 行为断言未删除；新目标读 actual 字段引用、实际灯光八字段、外部逐字段及布尔接管、重新取得 owner、期限、terminal、原生所有者和对象替换。核心全类直接编译，不切片；Unity/Harmony/时钟/运输边界为原 C# 桩。
+
+维护现 Visual 入口移除 Get-FileHash/inputs.csv，新增完整局部模式与明确输出。旧 Wire/Integration/Transport 哈希包装及 mutation 套件没有执行，不能记这些入口通过。不运行原生、部署、发行或 WINDOW。
+
+## 独立核验与限制
+
+产品当前owner周期源码4调用/4源限定确认，另3Read核实际diff确认普通active少两数组及首次多一scratch；适配新核8Read/6源确认原32控制未删、目标非恒真、完整源编译路径和指定旧负控。raw合同与另行92/15/full原文均限定核完。首次缺实际patch交接而0源码unverifiable及当时计数未读事实保留，不追溯改写。第三历史完整输入/执行/delivery绑定仍缺独立核，现场清理为main来源，旧wrapper/mutation/native未验；不把静态当命令通过。精确运行模型ID无法认证，编辑清理窄跟进超预算1次如实保留。
+
+## 清理
+
+三个局部入口实际核本轮 SID、绝对路径/祖先及叶重解析点、生成集合、子进程终点，再检查可取得的进程路径/命令行没有引用输出，删除生成源/EXE及空目录，保轻量 raw/result。不可读取的其他进程字段不证明全机无消费者，结果明确留缺证；列表获取失败或实际引用会 BLOCKED。没有改动或删除 #887 已被拒清理的输出。
+
+完整产品 private DLL 和 scratch 已入口删除。四份重复 TEMP raw/result 要在 Git 归档和独立核结束、来源/消费者重核后才退役；当前候选/回退和最小证据保。正式插件、游戏资源、存档配置、local、.codegraph 和用户三原 WIP 不动，无字节统计。
+
+整体项目弱网审查未完成。
