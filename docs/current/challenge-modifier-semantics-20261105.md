@@ -1,6 +1,6 @@
 # 挑战与修改器族：多人语义审计
 
-日期：2026-11-05。审计原基线 `5c6e46be` / 协议151；下表原版事实与初审线索保留，不能将初审现状当成当前实现。#457已有动态产物、挑战锤、链电和反弹PVP，本轮补真实受击副作用与快照证据，候选173；#458共享钟保原验收，随父更新174。主树他会话推进到 `c3649ce0`，不接管其路径。不实机、不部署、不合并PR、不推main；候选不是已接受产品。
+更新：2026-11-06。审计原基线 `5c6e46be` / 协议151；下表原版事实与初审线索保留，不能将初审现状当成当前实现。#457已有房组/产物/锤/链电/受击，候选173；#458共享钟保原验收，候选174。本轮#488从#457真实候选764e6413堆叠，只改Circle/Gorgun单波采点规则，协议不变。主树他会话至 `c3649ce0`，不接管其路径。不实机、不部署、不合并PR、不推main；候选不是已接受产品。
 
 ## 分母与事实源
 
@@ -21,12 +21,12 @@
 | Adrenaline Rush / DodgeRollGameSpeed | 本地AllPlayers尝试翻滚累计，Boss却取Primary房；`decompiled/DodgeRollGameSpeedChallengeModifier.cs:18`、`:24` | 姿态通道无真实OnPreDodgeRoll事件；新 #458 A，依赖 #457，BLOCKED |
 | Blobulin Rancher / BlobulinAmmo | 未中敌弹可生Blobulin，共用0.2秒冷却，落点取BestActive/Primary房；`decompiled/BlobulinAmmoChallengeModifier.cs:39`、`:96` | #457/#6；落点和共享冷却后续需判，未逐项验收 |
 | Cursed Ceramics / CursePot | 按房面积生壶、避全员8格；每人各积诅咒；`decompiled/CursePotChallengeModifier.cs:13`、`decompiled/CursePotController.cs:107` | 不误称共享个人诅咒条；房归 #457、世界/个人状态未逐项验收 |
-| Dark Was The Night / Darkness | 单Pixelator、主镜头投影和P1/P2两锥；`decompiled/DarknessChallengeModifier.cs:25`、`:64` | #13/#14；独立镜头与四席照明属后续语义，不由 #459 覆盖 |
-| Don't Blink / BooRoom | 两视线锥OR决定本房普通敌眩晕/去黑化或黑化；`decompiled/BooRoomChallengeModifier.cs:61`、`:67` | 视觉与权威敌状态必须分判；#457/#6，四人视线并集留后续 |
+| Dark Was The Night / Darkness | 单Pixelator、主镜头投影和P1/P2两锥；`decompiled/DarknessChallengeModifier.cs:25`、`:64` | #457已本房启退，各端原本地Primary/镜头/Pixelator实现个人视角；不以没有四席共用shader判缺陷，#459不覆盖该视觉 |
+| Don't Blink / BooRoom | 两视线锥OR决定本房普通敌眩晕/去黑化或黑化；`decompiled/BooRoomChallengeModifier.cs:61`、`:67` | #457主机已有本房四席OR，视觉保持每端本地，二者分判；未将共享视口要求追加为新验收 |
 | Explosive Pyre / ExplodingEnemies | 全本地玩家订同一死亡广播，合格尸体爆炸；`decompiled/ExplodingEnemiesChallengeModifier.cs:10`、`:24` | #6；广播次数线索未等于当前四端四次爆炸，见下文 |
 | Final Attack / EnemyDeathBurst | 致死设置死亡弹幕；已有弹幕保证概率1；`decompiled/EnemyDeathBurstChallengeModifier.cs:76` | #6/#373；重复设置不等于重复发射，不新凑语义票 |
 | Ghost of the Shell / Haunted | 合格死亡默认50%抽幽灵，并取BestActive房；`decompiled/HauntedChallengeModifier.cs:25`、`:35` | #457/#6；按人数重复抽签为后续线索，未实测当前数量 |
-| Gorgun's Gaze / FloorShockwave | 波环逐人检查朝向/无敌后锁枪，采点取全员5–9格交集；`decompiled/FloorShockwaveChallengeModifier.cs:57`、`:95` | #6/#373；消费者不限两人，分散后的采点域后续判 |
+| Gorgun's Gaze / FloorShockwave | 波环逐人检查朝向/无敌后锁枪，采点取全员5–9格交集；`decompiled/FloorShockwaveChallengeModifier.cs:57`、`:95` | #488 A共享一波，全员Near安全/任一Far近域；原波20半径可能不覆盖远方成员，保原数值/频率，原生未验 |
 | Gull's Revenge / SkyRocket | 每3秒抽Primary/Secondary，锁目标房落点；`decompiled/SkyRocketChallengeModifier.cs:36`、`decompiled/GameManager.cs:1149` | #6/#373；四席候选/房域后续判，不改每实例发射频率 |
 | Gun Queue / GunQueue | 锁切枪；空弹夹/装填/计时对调用者换枪，共用本端timer；`decompiled/GunQueueChallengeModifier.cs:25`、`:75` | 每端通常仅本地一人，不能指控客机reload重置其他端timer；activation归 #457 |
 | Hammer Time / HammerTime | Primary房生成锤；COOP控制器已有房内活人列表；`decompiled/HammerTimeChallengeModifier.cs:20`、`decompiled/ForgeHammerController.cs:229` | #430 已有锤世界状态候选；不误称控制器固定二人；房组归 #457 |
@@ -36,7 +36,7 @@
 | Poison Pursuit / PoisonTrail | 按AllPlayers各分追踪点、非Ghost各留毒圈，Boss镜头停生；`decompiled/PoisonTrailChallengeModifier.cs:23`、`:49` | 个人归属已有列表，世界Goop归 #9；不新开重复规则 |
 | Pot Shots / BreakableProjectile | Primary房破物挂回调，满3秒向最近有效玩家射弹；`decompiled/BreakableProjectileChallengeModifier.cs:14`、`:27` | 最近目标已有全员选择；#457/#6，未逐项验收 |
 | Rat's Revenge / FlameTrap | BestActive房铺火陷阱，只为其留5格安全区，收尾停定时触发；`decompiled/FlameTrapChallengeModifier.cs:17`、`:46` | #457/#6；四席开场安全区后续判，未逐项验收 |
-| Shockwave / CircleBurst | 预警后闭合电链环，采点距每个本地玩家5–9格；`decompiled/CircleBurstChallengeModifier.cs:74`、`:159` | 已有 #72（关闭）及 #373；分散导致交集为空是后续语义线索，不改旧票 |
+| Shockwave / CircleBurst | 预警后闭合电链环，原函数要求全员Near/Far交集；真实prefab8–9格（源码默认5不是实值）；`decompiled/CircleBurstChallengeModifier.cs:74`、`:159` | #72→#373保原预警链电验收；新#488 A仅改几何目标域，始终用全员Near/任一Far，不是fallback，不重写发射或复做同步 |
 | Thermal Clips / GunOverheat | 空弹夹装填在调用者脚下半径3生火Goop；`decompiled/GunOverheatChallengeModifier.cs:18`、`:25` | 纯事件/Goop闭环移交 #6/#9，不重复开适配票 |
 | Unfriendly Fire / FriendlyFire | 全局PVP开关，本地投射反弹后变敌弹；`decompiled/FriendlyFireChallengeModifier.cs:8`、`:54`、`:68` | 跨房开关、碰撞与个人投射不可一刀全禁；#457/#6/#5，后续语义 |
 | Something Wicked / HighPriest | Primary房改Mergo权重、黑房结束生蜡烛；销毁以Primary清Goop；`decompiled/HighPriestChallengeModifier.cs:44`、`:55`、`:65` | 已开 #119→#332；房消费者属 #457 依赖，不改旧失败/验收 |
@@ -47,22 +47,23 @@
 | NPC临时挑战 | FSM指定目标房、全本地玩家伤害/枪监听，设Temporary manager；`decompiled/HutongGames.PlayMaker.Actions/CheckGunslingChallengeComplete.cs:51`、`:62`、`:76` | #10/#14已有NPC范围；本轮只覆盖入口，永久flag/奖励不改，#457须保资格 |
 | Blessing | P2跟随Primary随机枪模式flag，清房按个人timer换枪；`decompiled/PlayerController.cs:2065`、`:3643`、`:3653` | Recovery `:86` / `:425`已存取flag；全程武器/奖励未验收，不新定个人物品池 |
 | Rainbow | 全局Run开关；入口彩箱任一物品消失即毁余项；`decompiled/Chest.cs:1440`、`:1483` | #10共享领取已有定稿；不从箱规则重造四份奖励，模式恢复未逐项验收 |
-| 诅咒 | GetTotalCurse只加Primary/Secondary并写全局最大值；`decompiled/PlayerStats.cs:77`、`:82`、`:86` | #14范围；四席总诅咒人数域留后续，不能把黑化通道当合计已适配 |
+| 诅咒 | GetTotalCurse只加Primary/Secondary并写全局最大值；`decompiled/PlayerStats.cs:77`、`:82`、`:86` | Vitals.AverageCurse已有在场四席整数均值，Mimic/Jammed/LotJ复用；不能由原函数仅二人认定全未适配，其他原生全程未验 |
 
-## 本轮三项判定与交付
+## 挑战族判定与交付
 
 | Issue | 判定 | 子范围/候选 | 证据与台账 | 协议 |
 |---|---|---|---|---|
 | #457 | A 房内共享、主机裁决 | 房组/产物/锤/链电/PVP真实受击链；C2静态＋fake收口1/3，原生startup/几何/C3未验 | [实现与边界](issue457-challenge-room-semantics-20261105.md)；[PR461](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/461) | 173 / E1(kind5)、E3、E4 |
 | #458 | A 主机共享世界加速 | 真实OnPreDodgeRoll、按房累计及单镜像源；更新#457父依赖，C1/C2原验收保留，原生未验 | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/458-adrenaline-clock-semantics/docs/current/issue458-adrenaline-semantics-20261105.md)；[PR462](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/462) | 候选174 / 0xE2 |
 | #459 | B 保个人揭示、去自身慢速 | 仅MoveNext中两种clock调用operand，同签名网络no-op/离线原生；不跳UI | [专题](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/branch/fix/459-personal-challenge-reveal/docs/current/issue459-personal-challenge-reveal-20261105.md)；[开放PR463](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/463) | 不改151 |
+| #488 | A 房内共享单波采点 | 全员Near安全/任一Far近域，原随机单抽与nullable不改；实际6行diff，119项旧5失败→新0、完整编译/独立静审，2/3仅STATIC | [本票](issue488-challenge-burst-placement-20261106.md)、[PR490](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/490) | 不改父173 |
 
-判定分布：**A=2、B=1、C=0、D=0**。不需要用户再选技术方向。32项中本轮深判3项、新票3张；0项新增原生适配完成。其余条目是有证据的覆盖/移交，不是29个新产品缺陷。
+累计判定分布：**A=3、B=1、C=0、D=0**。前轮#457/#458/#459的三项不重新计票；本轮新增仅#488一项A，矩阵仍32机制。没有新增原生适配完成；Darkness/Boo/诅咒线索按现有代码反驳，不将覆盖矩阵剩余项冒称新产品缺陷。不需要用户再选普通技术方向。
 
 ## 后续线索与同步移交
 
 1. ExplodingEnemies / Haunted：`decompiled/HealthHaver.cs:737`→`decompiled/PlayerController.cs:3679` 对每个原生玩家广播同次伤害，有重复爆炸调用/独立抽签潜力；EnemyDeathBurst仅重复设置，不能同推四圈。当前远端无PlayerController，因此“假设四个原生角色”不等于当前四端数量；留后续判“一尸一次”与原本地双人次数，不新增去重guard或改概率。
-2. Don't Blink四人视线并集、Gull’s Revenge四席/房目标域、ZoneControl每框贡献、诅咒合计是真正新规则线索；本轮不扩第二组3–6项，不假称被揭示B解决。
+2. 本轮先反驳旧线索：Boo四席OR与Gull四席/房目标、Zone每框贡献已在#457代码，诅咒均值已有现役实现，不能再据名称开未实现票。新#488只处理已同步原样仍会无解的采点域，不扩原生/共享视口条件。
 3. Thermal Clips / PoisonTrail 的实际原生事件与世界Goop、Final Attack死亡弹幕只属同步/原生证据闭环，分别引用 #6/#9/#373。在既有票下留下范围建议，不另建同缺口适配票；NPC与四挑战Boss不改原票正文。
 
 ## 验证及边界

@@ -707,12 +707,14 @@ namespace EtgMultiplayer
             __result = room.GetRandomAvailableCell(IntVector2.One, CellTypes.FLOOR | CellTypes.PIT, true,
                 delegate(IntVector2 cell)
                 {
+                    bool nearParticipant = false;
                     foreach (ChallengeParticipant participant in group.Participants)
                     {
                         float distance = Vector2.Distance(cell.ToCenterVector2(), participant.Position);
-                        if (distance < tooCloseRadius || distance > tooFarRadius) return false;
+                        if (distance < tooCloseRadius) return false;
+                        if (distance <= tooFarRadius) nearParticipant = true;
                     }
-                    return true;
+                    return nearParticipant;
                 });
             return false;
         }
