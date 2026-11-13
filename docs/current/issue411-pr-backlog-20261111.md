@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#486当前`86649f59`正常保原PR496祖先，产品仅Scoreboard原15行普通finalized/reason1/NONE/本人record记死亡1与once/reset。两过期期望独立核后维护前进11/correction1/一次write与非法reason4，22Check保；main实际full464/63/18/0diag100warn、CLR22/0、Cecil10/0、badge42/5/266全过；应用后full/badge另过、src/tests/tools对受检W0d108cf7空diff只main来源。源码及暂存/当前原文分别限定核完，2/4(+0)仅S1S2/存档实机未验；r1未跑与旧389/22/10/Cecil路径失败保，跨离会/进程once不承诺，见[A专题](content-ownership-a-20261105.md)。
+#486当前`86649f59`正常保原PR496祖先，产品仅Scoreboard原15行普通finalized/reason1/NONE/本人record记死亡1与once/reset。两过期期望独立核后维护前进11/correction1/一次write与非法reason4，22Check保；main实际full464/63/18/0diag100warn、CLR22/0、Cecil10/0、badge42/5/266全过；应用后full/badge另过、src/tests/tools对受检W0d108cf7空diff只main来源。源码及暂存/当前原文分别限定核完，2/4(+0)仅S1S2/存档实机未验，已PR897合main6292cce6/关486及原496、正文state回读；r1未跑与旧389/22/10/Cecil路径失败保，跨离会/进程once不承诺，见[A专题](content-ownership-a-20261105.md)。
 
 #860当前`2ffc999a`正常保原诊断PR891祖先，基线5faf68a1/当前七tests-docs无产品改动，main实际interleaved compile0/runouter1、48/3FAILED仅kind4/12/14，default0/110-0；src/tests/tools对受检W08bf03e5空diff只main来源，有限复用不冒C重跑。源码模型与原文分别限定核完成；0/3(+0)仍open/产品未修，已PR894合入maina71a1db4/原891关闭、功能860正文state回读，父9不关。旧93948/3、复合unverifiable/geometry/native/自动补偿缺证保，未实机/full本轮未跑，见[诊断](weaknet-goop-interleaved-diagnostic-20261113.md)。
 

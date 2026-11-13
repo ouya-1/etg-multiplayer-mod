@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-13（仅#486当前融合）。原审计从`78e6e910`增量继续；#480原候选基线`d4c2765e`、#486原候选基线`c6ef1c20`及下文2026-11-06证据保留。当前从`e6908a7d`正常融合正式PR496 head `9ef18613`，受检W`0d108cf7`/应用C`86649f59`；wire255/compat266/0.266.0不变，已实际离线检查，尚未合main。分类和建票数量不是功能完成率。
+更新：2026-11-13（仅#486当前融合）。原审计从`78e6e910`增量继续；#480原候选基线`d4c2765e`、#486原候选基线`c6ef1c20`及下文2026-11-06证据保留。当前从`e6908a7d`正常融合正式PR496 head `9ef18613`，受检W`0d108cf7`/应用C`86649f59`；wire255/compat266/0.266.0不变，已PR897合main`6292cce6`/关功能486及原496、正文state回读；实机未验。分类和建票数量不是功能完成率。
 
 ## 边界与事实源
 
@@ -53,8 +53,8 @@
 - 仅原六路径正常merge正式PR496，保原祖先与当前Scoreboard/Freeze/补正/结算/ghost/coin后继；产品仍是两处真正finalized后本人NUMBER_DEATHS+1、reason1/普通NONE/本人连接mask及记录身份限制，本会话once由ResetSettlement清。协议、Mod、版本及存储不改。
 - 两旧期望独立8calls/4source核确认过期，仅改新版补正revision11/correction1/write1/deaths5/ACK3和真正非法reason4，原22Check不增删、不回退reason1..3/补正。runner按actualcodec/IsFinite及明确duration/bossUI边界维护SourceRoot/OutputRoot/显式引用与freshTEMP清理。actual r2 full464/63/18/compilerouter0/0diag100汇总warn、CLR22/0、Cecil10/0、badge42/0+wiring5/266；原r1只静态未跑，不造FAILED，旧389/22/10独立历史保。
 - 源码12calls/6source及执行原文3Read/0source分立限定核完成，Git/input/apply/现场清理只main来源；C对受检W src/tests/tools空diff，应用后full/badge另0，CLR/Cecil只相同输入有限复用不冒C重跑。Cecil弱首finalized-store结构由源码true接线补足；wire255/compat266是源assert+actualPASS非raw直接读数，raw该读数仍unverifiable。
-- 当前进度：已勾2/4（本轮+0），S1/S2保原静态/代码/构建，N1/N2、Pig/Clone/圣君坎/Past/飞船及真实存档未验。合入后按用户规则关票，不当持久化通过、不关父。本轮不做实机/Save/部署/发行/WINDOW；跨显式离会/进程永久去重不承诺。
-- 当前生成源/exe/copiedCecil等现役入口具名自清、literal后重复日志退役，保必要输入/current/rollbackDLL/原文；旧local或清理拒绝不碰，原裁定/勾选/冻结失败与历史BLOCKED不洗绿。
+- 当前进度：已勾2/4（本轮+0），S1/S2保原静态/代码/构建，N1/N2、Pig/Clone/圣君坎/Past/飞船及真实存档未验。已按用户规则合关，不当持久化通过、不关父。本轮不做实机/Save/部署/发行/WINDOW；跨显式离会/进程永久去重不承诺。
+- 当前生成源/exe/copiedCecil等现役入口具名自清、literal后重复日志退役，保必要输入/current/rollbackDLL/原文；旧local或清理拒绝不碰，原裁定/勾选/冻结失败与历史BLOCKED不洗绿。接受后具名退役stagedDeath及旧ReinforcementDLL，保currentDeath/rollbackCoin与Git最小证据，未强删trackedlocalW。
 
 ## #486原最小候选与历史证据（2026-11-06）
 
