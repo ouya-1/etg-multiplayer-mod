@@ -1,6 +1,6 @@
 # 客机灯光数组复用
 
-2026-11-13，refs #892。当前从accepted `85b885c7`（#887已PR900合关及cleanup）正常融合正式PR896 `1fabe7e0`（原sourcef71f4496/base2290e8bd），保原祖先、HeartStorage、#486及全部主线wire255/compat267/0.267.0；当前已完成七项停写候选五入口实际检查及有限源码/原文分核，正常祖先整合为 `76a58ffa`；当前Visual原32后报告980、actualGit85修前原32后MISSING_REUSE/run42、Wire92/Integration15/full464与badge42/5/267通过，应用后full/badge另验；原result不改历史。PARTIAL2/3（本轮+0）：原前两项局部接受保留，第三完整独立输入绑定仍缺证；下列980（含原32）、old32后MISSING_REUSE42、Wire92/Integration15/full464仅原2290历史，不冒当前重跑。
+2026-11-13，refs #892。当前从accepted `85b885c7`（#887已PR900合关及cleanup）正常融合正式PR896 `1fabe7e0`（原sourcef71f4496/base2290e8bd），保原祖先、HeartStorage、#486及全部主线wire255/compat267/0.267.0；当前已完成七项停写候选五入口实际检查及有限源码/原文分核，正常祖先整合为 `76a58ffa`；当前Visual原32后报告980、actualGit85修前原32后MISSING_REUSE/run42、Wire92/Integration15/full464与badge42/5/267通过，应用后full/badge另过，已PR901合main `b8e6e8ad`并关892/原896，正文state回读；原result不改历史。PARTIAL2/3（本轮+0）：原前两项局部接受保留，第三完整独立输入绑定仍缺证；下列980（含原32）、old32后MISSING_REUSE42、Wire92/Integration15/full464仅原2290历史，不冒当前重跑。
 
 原交付基线 `2290e8bd`，隔离候选 `.claude/worktrees/agent-ac38891bf92b23337`，交付分支 `fix/weaknet-light892`；实机与性能收益未验。
 
@@ -48,6 +48,8 @@
 candidate `f4b80de6`、application `32fccad1`与normalmerge `76a58ffa`保原PR896祖先；main实际src/tests/tools空diff后有限沿用新局部结果，应用后full/badge另0/0，42/5/267和full464/0diag100warn。[应用](evidence-light892-current-20261113/staged-r1/application.md)/[当前](evidence-light892-current-20261113/current-r1/result.json)保来源。源码/适配及两轮原文分立限定核，第三独立binding仍缺证，2/3(+0)，未实机。无GC/FPS/弱网收益、native/wholeSession验收或WINDOW。
 
 ## 清理
+
+本次两full scratch、三个mode生成source/EXE/空目录与两badge生成物均入口自清；字面归档后本轮重复日志已按绝对路径/owner/祖先与叶重解析点/可见消费者/证据依赖限定退役。PR901接受后staged灯光DLL与更旧死亡统计回退已清，保当前灯光/回退存心及Git输入/轻量原文。不可读process字段非全机absence；旧887拒清范围/local/正式资源存档不动，inactive编辑W有trackedlocal未force移除。下列旧2290历史清理不改。
 
 三个局部入口实际核本轮 SID、绝对路径/祖先及叶重解析点、生成集合、子进程终点，再检查可取得的进程路径/命令行没有引用输出，删除生成源/EXE及空目录，保轻量 raw/result。不可读取的其他进程字段不证明全机无消费者，结果明确留缺证；列表获取失败或实际引用会 BLOCKED。没有改动或删除 #887 已被拒清理的输出。
 

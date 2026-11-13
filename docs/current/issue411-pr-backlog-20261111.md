@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 PR900后完整分页：开放Issue **90**、PR **37**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 PR901后完整分页：开放Issue **89**、PR **36**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#892当前`76a58ffa`保原PR896祖先与accepted85主线，仅灯光owner周期current/applied复用、saved独立；wire255/compat267保。main新五入口full464/63/18/0diag100warn、Visual原32后累计980、actualGit85修前compile0/run42在原32后指定MISSING_REUSE、Wire92/Integration15/badge42/5/267通过；应用后full/badge另0，src/tests/tools对受检f4b80de6空diff只main来源。源码/适配与两轮原文分立有限核完，980含32靠fixture源核、raw单独缺证保。旧2290仅历史，hashwrappers/mutationNOTRUN，2/3(+0)独立binding/GC-FPS/native/实机未验，拟PR合关892/原896，不关77/父，见[灯光](weaknet-lighting-reuse-20261113.md)。
+#892当前`76a58ffa`保原PR896祖先与accepted85主线，仅灯光owner周期current/applied复用、saved独立；wire255/compat267保。main新五入口full464/63/18/0diag100warn、Visual原32后累计980、actualGit85修前compile0/run42在原32后指定MISSING_REUSE、Wire92/Integration15/badge42/5/267通过；应用后full/badge另0，src/tests/tools对受检f4b80de6空diff只main来源。源码/适配与两轮原文分立有限核完，980含32靠fixture源核、raw单独缺证保。旧2290仅历史，hashwrappers/mutationNOTRUN，2/3(+0)独立binding/GC-FPS/native/实机未验，已PR901合mainb8e6e8ad并关892/原896，正文state回读；字面归档后重复logs/staged灯光与旧死亡统计DLL已退役，保当前灯光/存心回退，旧拒清及trackedlocal W不强删；不关77/父，见[灯光](weaknet-lighting-reuse-20261113.md)。
 
 #887当前`8f7870e8`保原PR895祖先与已接受main，single18/slot+txn回复、四槽水位及ACK先于state门，wire255/full20保、compat267/0.267.0推进。main新暂存及应用后full464/63/18/0diag100warn、badge42/5/267均0；src/tests/tools对受检W4ae846a5空diff只main来源，源及两轮原文分立限定核完。旧2290局部74/0、原版70/7仅相同局部source/fixture/runner历史证据，未重跑、outer1/cleanupBLOCKED不洗。1/3(+0)，无条件once-only既有8项环refuted、第三binding缺证保，未实机；已PR900合main08252357并关887/重复895，正文state回读；两轮badge重复logs、staged存心及旧金币DLL已按来源退役，保当前存心/回退死亡统计，旧拒绝输出与tracked-local W不强删；不关父，见[存心](weaknet-heart-transactions-20261113.md)。
 
