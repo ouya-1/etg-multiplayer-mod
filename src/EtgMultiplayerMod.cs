@@ -102,7 +102,8 @@ namespace EtgMultiplayer
         // 0.267.0 = **未部署**：#887 0x98单槽14→18B回带原事务；full20及wire byte255保留。
         // 0.268.0 = **未部署**：#492 普通猎杀资格与ACK使用run-scoped 0xE5/0xE6；内包wire byte仍255。
         // 0.269.0 = **未部署**：#583 0x74 bit32共享本层地图知识，保留探索bit16与wire byte255。
-        public const string PluginVersion = "0.269.0";
+        // 0.271.0 = **未部署**：#506 原生击杀累计事件与ACK使用run-scoped 0xE7/0xE8；内包wire byte仍255。
+        public const string PluginVersion = "0.271.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1576,6 +1577,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Pickup hooks failed: " + e); }
                 h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix"));
+                h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyKillStatTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }
@@ -2030,6 +2033,7 @@ namespace EtgMultiplayer
             TickHuntProgress();
             // P5-11：生命分配器的每帧推进（主机权威表 + 客户端镜像与拒绝回滚）。
             worldTickMark = WorldTickSectionBegin(); TickHeartStorage(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
+            TickEnemyKillProgress();
             worldTickMark = WorldTickSectionBegin(); TickMinigameAuthority(dt); WorldTickSectionEnd(WorldTickSlotHeartStorage, worldTickMark);
             // D27：矿车契约（乘员表/驾驶权/乘员钉住）与 `TickEnvironment` 同一个 PhaseIndex 槽，
             // 不新开 Update。它自己的每帧工作量是常数级的（字典查询 + 每辆有人的车一次位姿写入）。
@@ -6883,6 +6887,10 @@ namespace EtgMultiplayer
             {
                 HandleHuntProgress(data);
             }
+            else if (type == MsgEnemyKillProgress)
+            {
+                if (IsClient) HandleEnemyKillProgress(data);
+            }
             else if (type == MsgEnemySnap)
             {
                 if (IsClient) HandleEnemySnap(data);
@@ -7155,6 +7163,9 @@ namespace EtgMultiplayer
                 case MsgHuntProgress:
                 case MsgHuntProgressAck:
                     return HuntProgressPacketValid(data);
+                case MsgEnemyKillProgress:
+                case MsgEnemyKillProgressAck:
+                    return EnemyKillProgressPacketValid(data);
                 case MsgEnemySnap:
                     return data[7] == ProtocolRevision
                         && data[6] <= EnemySnapshotChunkSize
@@ -8075,6 +8086,7 @@ namespace EtgMultiplayer
             sessionStarted = false;
             sessionEpoch = 0;
             RefreshHuntProgressRun();
+            RefreshEnemyKillProgressRun();
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
