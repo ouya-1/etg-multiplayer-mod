@@ -525,7 +525,7 @@ namespace EtgMultiplayer
         private long sourceClockNetGaps, sourceClockSourceStalls;
         private long sourceClockRelocations, sourceClockAnomalies;
         private long projectileTombstoneSkips, projectileCreateTombstoneSkips;
-        private long projectileLateCreateAttempted, projectileLateCreateRecovered;
+        private long projectileLateCreateRecovered;
         private static bool auditLogged;
         private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
         private static readonly bool legacyReplicaClock = false;
