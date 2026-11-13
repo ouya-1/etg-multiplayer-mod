@@ -62,7 +62,7 @@ internal static class BossFlagProgressNativeIlTests
             TypeDefinition plugin = candidate.MainModule.GetType("EtgMultiplayer.EtgMultiplayerPlugin");
             Instruction[] wrapper = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             int originalWrite = Array.FindIndex(wrapper, instruction => Calls(instruction, "GameStatsManager", "SetFlag"));
-            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "PublishSharedBossProgress"));
+            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "PublishBossFlagProgress"));
             Check(originalWrite >= 0 && send > originalWrite
                 && wrapper.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 1,
                 "candidate-wrapper-keeps-one-original-flag-write-before-publishing");
@@ -85,9 +85,23 @@ internal static class BossFlagProgressNativeIlTests
                 && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "SetSharedBossFlag"))),
                 "candidate-transpiler-selects-original-setflag-call-and-wrapper");
             Instruction[] receive = Method(plugin, "HandleBossFlagProgress").Body.Instructions.ToArray();
+            Instruction[] statWrites = receive.Where(instruction => Calls(instruction,
+                "GameStatsManager", "RegisterStatChange")).ToArray();
             Check(receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 5
-                && !receive.Any(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")
-                    || Calls(instruction, "AIActor", "HandleRewards")), "candidate-client-only-consumes-world-own-character-and-blessing-flags");
+                && receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetCharacterSpecificFlag")
+                    && ((MethodReference)instruction.Operand).Parameters.Count == 2) == 2
+                && receive.Count(instruction => Calls(instruction, "GameStatsManager", "SetCharacterSpecificFlag")
+                    && ((MethodReference)instruction.Operand).Parameters.Count == 3) == 5
+                && statWrites.Length == 2 && statWrites.Select(instruction => {
+                    Instruction amount = instruction.Previous;
+                    Instruction stat = amount.Previous;
+                    return amount.OpCode == OpCodes.Ldc_R4
+                        && (stat.OpCode == OpCodes.Ldc_I4 || stat.OpCode == OpCodes.Ldc_I4_S)
+                        ? Convert.ToInt32(stat.Operand) + ":" + Convert.ToSingle(amount.Operand).ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                        : "unexpected-stat-stack";
+                }).SequenceEqual(new[] { "25:10", "50:1" })
+                && !receive.Any(instruction => Calls(instruction, "AIActor", "HandleRewards")),
+                "candidate-client-keeps-original-world-character-and-finite-stat-consumers");
             Check(Method(plugin, "HandleWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
                 "EtgMultiplayer.EtgMultiplayerPlugin", "HandleBossFlagProgress"))
                 && Method(plugin, "HandleClientWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
@@ -98,8 +112,8 @@ internal static class BossFlagProgressNativeIlTests
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
             Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 255
-                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 275
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.275.0",
+                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 280
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.280.0",
                 "candidate-revision-and-version-match");
             Check(receive.Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer"))
                 && receive.Any(instruction => {

@@ -515,17 +515,17 @@ namespace EtgMultiplayer
         private const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
         private const int MaxProjectileSnapshotRecords = 22;
-        // The general creation fixture does not instantiate a Forge hammer bank.
+        // The general creation fixture does not instantiate challenge/Forge hammer banks.
+        private const byte RoomChallengeProjectileKind = 4;
         private const byte ForgeHammerProjectileKind = 3;
-        // 夹具常量：产品值为 src/EtgMultiplayerProtocol.cs 的 `Revision`（#250 后=138，#254 后=139，#332 后=140）。
-        // 本编译单元不含 Protocol.cs，故在夹具固定同一数值并在回执标注来源。
-        private const byte ProtocolRevision = 140;
+        // Current gameplay header byte; compatibility admission is outside this compilation unit.
+        private const byte ProtocolRevision = 255;
         private long projectileSnapshotShapeRejected;
         private SourceOffsetEstimator projectileSourceOffset;
         private long sourceClockNetGaps, sourceClockSourceStalls;
         private long sourceClockRelocations, sourceClockAnomalies;
         private long projectileTombstoneSkips, projectileCreateTombstoneSkips;
-        private long projectileLateCreateAttempted, projectileLateCreateRecovered;
+        private long projectileLateCreateRecovered;
         private static bool auditLogged;
         private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
         private static readonly bool legacyReplicaClock = false;

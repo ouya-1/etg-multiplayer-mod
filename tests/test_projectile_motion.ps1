@@ -1,7 +1,8 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure)
+param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
+    [string]$SourceRoot = (Split-Path $PSScriptRoot -Parent), [string]$ParserDirectory = '')
 $ErrorActionPreference = 'Stop'
-$project = Split-Path $PSScriptRoot -Parent
+$project = [IO.Path]::GetFullPath($SourceRoot)
 $Out = [IO.Path]::GetFullPath($Out)
 if (-not $Out.StartsWith((Join-Path $project 'build') + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Output must be a fresh build child.'
@@ -22,13 +23,13 @@ foreach ($name in @('EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerProjecti
     if (Test-Path -LiteralPath $path) { $fullSources += $path }
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $parser $_ }
 $paths = @($source, $fixture, $PSCommandPath, $csc) + $fullSources + $parsers
 $paths | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{status='INCOMPLETE';case=$Case;expectedFailure=[bool]$ExpectFailure;checks=0;failures=@()
-    boundary='Actual complete decoder/tick/writer members; native objects, physics, resource creation and reflection are fixtures.'
+    boundary='Actual complete decoder/tick/writer/remove members; native objects, physics, resource creation and reflection are fixtures.'
     powerShell=$PSVersionTable.PSVersion.ToString();compilerExit=$null;testExit=$null}
 try {
     foreach ($path in $parsers) { Add-Type -Path $path }
@@ -39,14 +40,16 @@ try {
         'removedProjectileIds', 'scratchRemovedProjectiles', 'scratchLiveProjectiles', 'projectileSendTimer',
         'projectileSequence', 'projectileSnapshotsReceived', 'projectileSourceOffset', 'projectileSnapshotShapeRejected', 'projectileTrailStoppingField', 'ReadHostProjectile', 'TickProjectileSync',
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
+        'DestroyRemoteProjectile', 'RememberLateCreateProjectile', 'PruneLateCreateProjectiles',
+        'lateCreateProjectileIds', 'lateCreateProjectileOrder', 'LateCreateProjectileCapacity', 'LateCreateProjectileSeconds', 'projectileUnknownRemovals',
         'BroadcastProjectileChunk', 'WriteProjectileRecord', 'TickRemoteProjectiles',
         # #246 TickProjectileSync 直接调用：复制表现钟与其开关/状态（同一 Projectiles.cs 真实成员）。
         'AdvanceReplicaPresentationClock', 'legacyReplicaClock', 'replicaClockLogged', 'replicaPresentationTime',
         # TickRemoteProjectiles 真实路径的诊断/限速/visual-only 成员（Projectiles.cs 真实定义，不复制逻辑）。
         'replicaStarveDiag', 'replicaJumpCap', 'replicaStarveActive',
         'ReplicaStarveObserve', 'visualOnlyReplicas', 'projectileLateCreateRecovered')
-    # TickRemoteProjectiles 只做收端 TTL/星饥饿诊断，本夹具不调用；从 optional 摘除避免把
-    # late-create/replica 诊断依赖链整体拖进生成文件（主路径仍由 TickProjectileSync/HandleProjectileSnapshot 覆盖）。
+    # TickProjectileSync 调用完整 TickRemoteProjectiles：pending 创建、TTL、源/表现钟与可靠 remove 均保留产品分支。
+    # 下列 scratch 容器依当前源码存在与否提取；原生资源/终点效果仅由 fixture 记录边界调用。
     $optional = @('scratchPendingProjectileIds', 'scratchExpiredProjectileIds',
         'scratchRemoteProjectileStates', 'remoteProjectileTickActive',
         'pendingProjectileOrder', 'ComparePendingProjectiles')

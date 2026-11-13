@@ -68,6 +68,8 @@ namespace EtgMultiplayer
         private void InstallNetworkRoomHooks(Harmony harmony)
         {
             InstallPersonalChallengeRevealHooks(harmony);
+            InstallNetworkChallengeRoomHooks(harmony);
+            InstallNetworkAdrenalineHooks(harmony);
             InstallForgeHammerHooks(harmony);
             InstallGripMasterBanishHooks(harmony);
             InstallBelloReactionHooks(harmony);
@@ -761,6 +763,7 @@ namespace EtgMultiplayer
 
         private void TickNetworkRooms(float dt)
         {
+            TickDrillRooms();
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             if (!IsClient)
             {
@@ -904,11 +907,14 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearNetworkChallengeRooms();
+            ClearRoomChallengePlaceables();
             ClearForgeHammers();
             ClearGripMasterBanish();
             ClearBelloReactions();
             ClearGhostExploration();
             ghostExploredRooms.Clear();
+            ClearDrillRooms();
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();

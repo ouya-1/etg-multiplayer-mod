@@ -23,6 +23,7 @@ namespace EtgMultiplayer
         {
             public Guid identity;
             public byte slot;
+            public SaveManager.SaveSlot nativeSaveSlot;
             public RecoveryInventory inventory;
             public PlayerVitals vitals;
             public GameStats sessionStats, savedStats;
@@ -42,8 +43,8 @@ namespace EtgMultiplayer
             public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
             // P5-9：神龛的跨层/跨局持久块（`ShrineMeta`，字段集与生命周期见该文件头）。
             // 它随 checkpoint 的不透明 blob 走 —— `IsCompleteCheckpointPacket` 只判表头与分块，
-            // 所以这里加字段只需要涨 `RecoveryFormat`（`src/EtgMultiplayerRecoveryState.cs:27`），
-            // 不需要动 `Revision`。
+            // 所以这里加字段需要涨独立的 `HostCheckpointFormat`，不改 income 的 `RecoveryFormat`。
+            // 原始 CheckpointPlayer 布局变化仍需同步公共兼容号。
             public ShrineMeta shrine;
         }
 
@@ -185,6 +186,7 @@ namespace EtgMultiplayer
         private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player)
         {
             RequireRecovery(player != null && player.identity != Guid.Empty && player.slot <= MaxPeers
+                && player.nativeSaveSlot >= SaveManager.SaveSlot.A && player.nativeSaveSlot <= SaveManager.SaveSlot.D
                 && player.vitals != null && player.synergies.Count <= 4096, "Invalid checkpoint participant.");
             byte[] inventory = EncodeRecoveryInventory(player.inventory);
             ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
@@ -194,7 +196,7 @@ namespace EtgMultiplayer
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             {
-                writer.Write(player.identity.ToByteArray()); writer.Write(player.slot);
+                writer.Write(player.identity.ToByteArray()); writer.Write(player.slot); writer.Write((byte)player.nativeSaveSlot);
                 writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
                 WriteCheckpointStats(writer, player.sessionStats);
                 WriteCheckpointStats(writer, player.savedStats);
@@ -223,6 +225,7 @@ namespace EtgMultiplayer
                 {
                     CheckpointPlayer player = new CheckpointPlayer();
                     player.identity = new Guid(ReadCheckpointBytes(reader, 16)); player.slot = reader.ReadByte();
+                    player.nativeSaveSlot = (SaveManager.SaveSlot)reader.ReadByte();
                     player.inventory = DecodeRecoveryInventory(ReadCheckpointBytes(reader, reader.ReadInt32()));
                     byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
                     RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
@@ -249,6 +252,7 @@ namespace EtgMultiplayer
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             CheckpointPlayer result = new CheckpointPlayer();
             result.identity = participantId; result.slot = IsClient ? mySlot : (byte)0;
+            result.nativeSaveSlot = SaveManager.CurrentSaveSlot;
             result.inventory = CaptureRecoveryInventory(player);
             if (!newRun)
             {

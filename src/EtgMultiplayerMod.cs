@@ -108,7 +108,12 @@ namespace EtgMultiplayer
         // 0.273.0 = **未部署**：#505 既有E9合格枪龙事件按本人角色消费三原位；内包wire byte仍255。
         // 0.274.0 = **未部署**：#508/#515/#543/#547 E7尾stat与生成Master本人run；wire byte仍255。
         // 0.275.0 = **未部署**：八项原终点/本人模式与平台成就内容融合；wire byte仍255。
-        public const string PluginVersion = "0.275.0";
+        // 0.277.0 = **未部署**：#457/#458/#488/#493 挑战房融合，EC/ED/EE/EF；wire byte仍255。
+        // 0.279.0 = **未部署**：#480 本人原生存档槽恢复载荷；保留当前全部通道与wire byte255。
+        // 0.280.0 = **未部署**：#476 钻头共享房/成员恢复使用0xF8/80B，主动profile13避友情饼12；wire byte仍255。
+        // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
+        // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
+        public const string PluginVersion = "0.280.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -368,6 +373,11 @@ namespace EtgMultiplayer
             public uint superhotSequence;
             public int superhotFloor;
             public GenAuthoritySendState genAuthoritySend;
+            public int drillRoomReplayCursor;
+            public int drillRoomAcknowledgedCursor;
+            public float drillRoomRetryAt;
+            public uint drillRoomReplayCut;
+            public bool drillRoomReplayStarted;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
             // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
             // 业务代码只拿它做键与比较（计划 15.2 第 7 条：地址不是永久身份）。
@@ -1599,6 +1609,40 @@ namespace EtgMultiplayer
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 h.Patch(AccessTools.Method(typeof(AIActor), "PreDeath"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "JammedBossAchievementTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RobotPastController), "OnBossKilled_CR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }
@@ -2033,10 +2077,14 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("vitals");
             TickNetworkRooms(dt);
+            TickNetworkChallengeRooms(dt);
+            TickNetworkAdrenaline(dt);
+            TickRoomChallengePlaceables();
             TickForgeHammers();
             TickGripMasterBanish();
             TickBelloReactions();
             TickBelloPresentation();
+            TickCircleBurstChallenge();
             // Issue #21 取证：房间处理 gate/脚点/visibility/遮挡四轴的有界只读汇总（默认关）。
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
@@ -7072,6 +7120,7 @@ namespace EtgMultiplayer
             else if (type == MsgRocketState) { if (IsClient) HandleRocketState(data); }
             else if (type == MsgRocketEnd) { if (IsClient) HandleRocketEnd(data); }
             else if (type == MsgRoomState) { if (IsClient) HandleRoomState(data); }
+            else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }
             else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); }
             else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
             else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
@@ -7121,6 +7170,10 @@ namespace EtgMultiplayer
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
+            else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
+            else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
+            else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
+            else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
             else if (type == ForgeHammerWire.Message) { if (IsClient) HandleForgeHammer(data); }
             else if (type == GripMasterBanishWire.Message)
             {
@@ -7408,6 +7461,8 @@ namespace EtgMultiplayer
                 case MsgRoomState:
                     return data.Length >= 12 && data[6] <= 128 && data[7] == ProtocolRevision
                         && data.Length == 12 + data[6] * RoomRecordSize;
+                case DrillRoomWire.Message:
+                    return DrillRoomWire.Valid(data, ProtocolRevision);
                 case MsgCoinSpawn:
                     return IsCompleteCoinPacket(data, CoinSpawnPacketSize);
                 case MsgCoinClaim:
@@ -7493,6 +7548,15 @@ namespace EtgMultiplayer
                     return EnemyFormWire.Valid(data, ProtocolRevision);
                 case StatusCrystalsWire.Message:
                     return StatusCrystalsWire.Validate(data, ProtocolRevision);
+                case ChallengeRoomWire.Message:
+                    return data[5] == ChallengePlaceableWire.Kind ? ChallengePlaceableWire.Valid(data, ProtocolRevision)
+                        : ChallengeRoomWire.IsValid(data);
+                case AdrenalineWire.Message:
+                    return AdrenalineWire.Valid(data, ProtocolRevision);
+                case ChallengeCircleWire.Message:
+                    return ChallengeCircleWire.IsShapeValid(data, ProtocolRevision);
+                case ChallengeFriendlyFireWire.Message:
+                    return ChallengeFriendlyFireWire.IsComplete(data, Magic, ProtocolRevision);
                 case ForgeHammerWire.Message:
                     return data.Length >= ForgeHammerWire.Size && data[37] <= ForgeHammerWire.MaxImpactProjectiles
                         && data.Length == ForgeHammerWire.Size + data[37] * 4;

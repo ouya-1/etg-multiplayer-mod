@@ -853,6 +853,12 @@ namespace EtgMultiplayer
             if (connection == null) return;
             // A retained participant is not a receipt from its next connection.
             connection.loadedFloor = 0;
+            connection.drillRoomReplayCursor = 0;
+            connection.drillRoomAcknowledgedCursor = 0;
+            connection.drillRoomRetryAt = 0f;
+            connection.drillRoomReplayCut = 0;
+            connection.drillRoomReplayStarted = false;
+            if (!IsClient) CaptureDrillParticipantPosition(connection);
             connection.layoutFloor = 0;
             connection.layoutHash = 0;
             connection.layoutJudgedFloor = 0;
@@ -887,6 +893,8 @@ namespace EtgMultiplayer
             remotePlayers.TryGetValue(slot, out removed);
             remotePlayers.Remove(slot);
             RemoveBelloParticipant(slot);
+            challengeOwnerProfiles.Remove(slot);
+            foreach (ChallengeRoomGroup group in challengeRoomGroups.Values) group.OwnerEvents.Remove(slot);
             RetireRemoteIdentity(slot, removed);
             ClearGhostShots(slot);
             ReleaseGhostCorpse(slot);
@@ -944,6 +952,7 @@ namespace EtgMultiplayer
             DiscardConnectionWork(old);
             if (IsClient)
             {
+                pendingDrillRoomEvents.Clear();
                 ClearPlayerShotState();
                 ClearCoopPastDuel();
                 ClearSuperhotClock();

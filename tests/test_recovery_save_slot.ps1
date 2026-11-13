@@ -1,0 +1,128 @@
+param(
+    [string]$Source = '',
+    [Parameter(Mandatory)][string]$Out,
+    [Parameter(Mandatory)][string]$RoslynDirectory,
+    [string]$HarmonyPath = '',
+    [string]$Game = ''
+)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+$project = Split-Path -Parent $PSScriptRoot
+if (-not $Source) { $Source = Join-Path $project 'src' }
+if (-not $Game) { $Game = Split-Path -Parent $project }
+if (-not $HarmonyPath) { $HarmonyPath = Join-Path $Game 'BepInEx/core/0Harmony.dll' }
+$Source = (Resolve-Path -LiteralPath $Source).Path
+$HarmonyPath = (Resolve-Path -LiteralPath $HarmonyPath).Path
+$Out = [IO.Path]::GetFullPath($Out)
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+if (-not $Out.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be a new TEMP directory.' }
+if (Test-Path -LiteralPath $Out) { throw 'Output already exists.' }
+$null = New-Item -ItemType Directory -Path $Out
+$result = [ordered]@{ status = 'INCOMPLETE'; source = $Source; nativeExecution = $false; harmonyExecution = $true;
+    boundary = 'Actual projected recovery paths and codecs; native, inventory, NPC, transfer and file I/O are stand-ins.' }
+try {
+    foreach ($assemblyName in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
+        Add-Type -Path (Join-Path $RoslynDirectory ($assemblyName + '.dll'))
+    }
+    $members = @{
+        'EtgMultiplayerMod.cs' = @('ResetLocalSessionState')
+        'EtgMultiplayerReconnect.cs' = @('InitializeRecovery','RecoverySaveSlotLoadedPostfix','RecoverySlotPath',
+            'RefreshRecoverySaveSlot','PrepareClientRecovery','ClearClientInventoryPreparation',
+            'ClientInventoryPreparation','PrepareRecoveryForFloorLoad')
+        'EtgMultiplayerHostContinuation.cs' = @('InstallHostCheckpointHooks','InitializeHostCheckpoint',
+            'BeginHostContinuation','EndHostCheckpoint','HandleHostRestoreChunk','ResetClientHostContinuation',
+            'CheckpointGenerationFlagPrefix','CheckpointGenerationStatPrefix')
+        'EtgMultiplayerCheckpointTransfer.cs' = @('ReleaseClientCheckpoint')
+        'EtgMultiplayerHostCheckpointState.cs' = @('MaxCheckpointPlayerBytes','CheckpointPlayer','HostCheckpoint',
+            'ReadCheckpointBytes','WriteCheckpointString','ReadCheckpointString','ReadCheckpointBool',
+            'EncodeCheckpointPlayer','DecodeCheckpointPlayer','EncodeHostCheckpoint','DecodeHostCheckpoint',
+            'NativeSessionStats','NativeSavedStats','NativeSessionSynergies','CopyNativeStats','CaptureCheckpointPlayer')
+        'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal',
+            'EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
+        'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes','RecoveryMagic','RecoveryFormat',
+            'HostCheckpointFormat','ClientJournalFormat','RequireRecovery','PackRecoveryFile','UnpackRecoveryFile')
+        'EtgMultiplayerCurrency.cs' = @('RecoveryKindIncome')
+        'EtgMultiplayerNpcHostJournal.cs' = @('RecoveryKindNpcHost','NpcHostJournalFormat')
+    }
+    $declarations = [Collections.Generic.List[string]]::new()
+    $locations = [Collections.Generic.List[object]]::new()
+    foreach ($fileName in ($members.Keys | Sort-Object)) {
+        $sourcePath = Join-Path $Source $fileName
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($sourcePath))
+        $root = $tree.GetRoot()
+        foreach ($memberName in $members[$fileName]) {
+            $nodes = @($root.DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
+                (($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $memberName) -or
+                    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                        $_.Declaration.Variables.Identifier.ValueText -ccontains $memberName)) -and
+                $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+            })
+            if ($nodes.Count -ne 1) { throw "Expected one member: $fileName $memberName" }
+            $declarations.Add($nodes[0].ToFullString())
+            $locations.Add([ordered]@{file=$fileName;member=$memberName;
+                line=$tree.GetLineSpan($nodes[0].Span).StartLinePosition.Line + 1})
+        }
+    }
+    $generated = 'using System; using System.Collections.Generic; using System.IO; using System.Net; using System.Text; '
+    $generated += 'using System.Security.Cryptography; using System.Reflection; using UnityEngine; using BepInEx; using HarmonyLib; '
+    $generated += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + "`n"
+    $generated += ($declarations -join "`n") + "`n} }"
+    $sourceOutput = Join-Path $Out 'RecoverySaveSlotProduct.cs'
+    [IO.File]::WriteAllText($sourceOutput, $generated, [Text.UTF8Encoding]::new($false))
+    $result.members = $locations
+    $coreDirectory = Split-Path -Parent $HarmonyPath
+    foreach ($library in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
+        Copy-Item -LiteralPath (Join-Path $coreDirectory $library) -Destination (Join-Path $Out $library)
+    }
+    $fixture = Join-Path $PSScriptRoot 'RecoverySaveSlotTests.cs'
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $executable = Join-Path $Out 'RecoverySaveSlotTests.exe'
+    $arguments = @('/nologo','/utf8output','/codepage:65001','/langversion:5','/optimize-',
+        "/out:$executable", "/reference:$HarmonyPath", $sourceOutput, $fixture)
+    $result.compileCommand = @($compiler) + $arguments
+    $compile = @(& $compiler @arguments 2>&1)
+    $result.compileExit = $LASTEXITCODE
+    $compile | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
+    if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; see compile.log.' }
+    $output = @(& $executable $Out 2>&1)
+    $result.testExit = $LASTEXITCODE
+    $output | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
+    $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
+    $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
+    $expected = @('initialization-waits-for-native-load','load-postfix-selects-initial-b-slot',
+        'same-slot-load-preserves-active-recovery','changed-slot-removes-old-available-and-pending-records',
+        'changed-slot-releases-old-preparation-and-completion-caches','host-and-client-paths-scope-to-current-slot',
+        'returning-to-original-slot-retains-own-continue-records','same-slot-journal-admitted-for-current-host-connection',
+        'same-slot-journal-prepares-inventory-before-floor-load','initialization-after-native-load-uses-ready-slot',
+        'role-and-native-slot-form-distinct-paths','checkpoint-player-rejects-out-of-range-native-slot',
+        'client-journal-rejects-out-of-range-native-slot','host-file-format-twelve','client-file-format-twelve',
+        'income-file-format-ten-unchanged','npc-file-format-two-unchanged','old-unscoped-formats-are-not-inferred-or-migrated',
+        'client-file-mismatched-slot-rejected-before-admission','mismatched-client-record-cannot-reach-inventory-preparation',
+        'host-continue-mismatched-slot-rejected-before-assets-or-write','ending-old-host-checkpoint-writes-its-original-slot',
+        'same-slot-host-continue-keeps-existing-continuation','host-a-client-b-is-legal-and-preserves-both-native-slots',
+        'client-c-rejects-authoritative-b-record-before-restore','old-unscoped-paths-explain-no-migration-without-admission',
+        'old-unscoped-fixture-files-are-not-rewritten-or-copied')
+    foreach ($saveSlot in @('A','B','C','D')) {
+        $expected += 'production-checkpoint-capture-uses-current-native-slot-' + $saveSlot
+        $expected += 'production-client-capture-uses-current-native-slot-' + $saveSlot
+        $expected += 'checkpoint-player-codec-retains-native-slot-' + $saveSlot
+        $expected += 'client-journal-codec-retains-native-slot-' + $saveSlot
+    }
+    $actual = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' } | ForEach-Object { $_.ToString().Substring(5) })
+    $caseDifferences = @(Compare-Object ($expected | Sort-Object) ($actual | Sort-Object))
+    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or
+        $actual.Count -ne $expected.Count -or $caseDifferences.Count -ne 0) {
+        throw 'Fixture failed; see test.log.'
+    }
+    $result.status = 'PASS_OFFLINE_NOT_NATIVE'
+    Write-Output ("SAVE_SLOT checks={0} failures={1} out={2}" -f $result.checks,$result.failures.Count,$Out)
+}
+catch {
+    $result.failure = $_.Exception.Message
+    throw
+}
+finally {
+    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+}

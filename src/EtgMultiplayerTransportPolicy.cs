@@ -268,6 +268,7 @@ namespace EtgMultiplayer
             Row(0x72, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRocketEnd"),     // MsgRocketEnd
             Row(0x73, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRocketAck"),     // MsgRocketAck
             Row(0x74, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRoomState"),   // MsgRoomState
+            Row(0xF8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "DrillRoomWire"),
             Row(0x75, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossAssembly"),     // MsgBossAssembly
             Row(0x76, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossAssemblyAck"),     // MsgBossAssemblyAck
             Row(0xF6, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "DoorLordSceneWire"),     // DoorLordSceneWire
@@ -337,6 +338,10 @@ namespace EtgMultiplayer
             Row(0xD3, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyDeathDrop"), // #370 death attachment facts
             Row(0xD4, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyForm"), // #371 enemy form state
             Row(0xDE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgStatusCrystals"),
+            Row(0xEC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeRoom"),
+            Row(0xED, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAdrenaline"),
+            Row(0xEE, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeCircle"),
+            Row(0xEF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgChallengeFriendlyFire"),
             Row(0xDD, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgForgeHammer"),
             Row(0xE0, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGripMasterBanish"),
             Row(0xDF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBelloReaction"),

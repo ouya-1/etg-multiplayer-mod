@@ -284,9 +284,11 @@ namespace EtgMultiplayer
                 BroadcastWorldPacket(resend.packet);
                 return;
             }
-            uint revision = coinTerminals.RevisionOf(coinId);
-            if (revision == 0u) return;
-            byte[] packet = BuildCoinRemove(coinId, revision, 1);
+            byte terminalState;
+            uint revision;
+            if (!coinTerminals.TryGet(coinId, out terminalState, out revision)
+                || terminalState == CoinTerminalState.Grounded) return;
+            byte[] packet = BuildCoinRemove(coinId, revision, terminalState);
             BroadcastWorldPacket(packet);
             float now = Time.unscaledTime;
             resend = new CoinRemoveResend();
@@ -841,26 +843,24 @@ namespace EtgMultiplayer
         private void ReleaseRejectedCoinClaim(CoinClaimTransaction txn)
         {
             WorldCoin coin;
-            // #239 R2: "the coin is gone" is final, so this process stops being the
-            // last holder of a replica nobody can settle: install the tombstone first
-            // (a late spawn/adopt must not revive it) and only then drop the display
-            // copy.  Without this the refusal below returned as if nothing happened and
-            // the very next touch opened another claim (`coin=27 distance=0.0 floor=0/0`).
+            // A final refusal retires this display. A retained authority record
+            // keeps its real terminal state; a missing record needs the baseline.
             if (txn.State == CoinClaimTransaction.Gone)
             {
-                if (!coinTerminals.IsTerminal(txn.CoinId))
+                bool retained = txn.TerminalState != 0 && coinTerminals.InstallTerminal(txn.CoinId,
+                    txn.TerminalState, txn.ResultRevision);
+                DestroyCoinReplica(txn.CoinId);
+                if (!retained)
                 {
-                    bool tombstone = txn.ResultRevision != 0u
-                        && coinTerminals.InstallTerminal(txn.CoinId, CoinTerminalState.Expired,
-                            txn.ResultRevision);
-                    if (!tombstone)
-                        tombstone = coinTerminals.MarkTerminal(txn.CoinId, CoinTerminalState.Expired, 0UL);
-                    if (tombstone) DestroyCoinReplica(txn.CoinId);
-                    coinClaimGoneRejects++;
-                    LogBoth("Coin claim " + txn.ClaimId + " answered gone: coin=" + txn.CoinId
-                        + " replica retired=" + (tombstone ? 1 : 0) + " revision=" + txn.ResultRevision
-                        + " attempts=" + txn.Attempts + " (no further claims)");
+                    incomeBaselineInstalled = false;
+                    liveCoinsInstalled = false;
+                    if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-gone-incomplete");
+                    RequestIncomeBaseline("coin-gone-ledger");
                 }
+                coinClaimGoneRejects++;
+                LogBoth("Coin claim " + txn.ClaimId + " answered gone: coin=" + txn.CoinId
+                    + " terminal=" + txn.TerminalState + " revision=" + txn.ResultRevision
+                    + " attempts=" + txn.Attempts + " (no further claims)");
                 return;
             }
             if (!worldCoins.TryGetValue(txn.CoinId, out coin) || coin.pickup == null
@@ -911,7 +911,10 @@ namespace EtgMultiplayer
             WorldCoin coin;
             int slot = connection.assignedSlot;
             bool found = worldCoins.TryGetValue(coinId, out coin);
-            bool terminal = coinTerminals.IsTerminal(coinId);
+            byte terminalState;
+            uint terminalRevision;
+            bool terminal = coinTerminals.TryGet(coinId, out terminalState, out terminalRevision)
+                && terminalState != CoinTerminalState.Grounded;
             // #239 R2: "this coin is not here (any more)" has to be answered
             // differently from "you are too far away".  `Rejected` re-arms the claim,
             // so answering a missing coin that way is what made one client re-claim a
@@ -971,8 +974,10 @@ namespace EtgMultiplayer
                 // gets the same answer instead of a second look.
                 RecordAndSendClaimAnswer(new CoinClaimResult {
                     ClaimId = claimId, CoinId = coinId,
-                    Outcome = gone ? CoinClaimOutcome.RejectedGone : CoinClaimOutcome.Rejected,
-                    ResultRevision = coinTerminals.RevisionOf(coinId),
+                    Outcome = terminal ? (terminalState == CoinTerminalState.Collected
+                        ? CoinClaimOutcome.GoneCollected : CoinClaimOutcome.GoneExpired)
+                        : gone ? CoinClaimOutcome.RejectedGone : CoinClaimOutcome.Rejected,
+                    ResultRevision = terminal ? terminalRevision : 0u,
                     Amount = coin != null ? coin.amount : 0 }, connection.handle);
                 // #239 R1/R2 diagnostics: `live` is the pose the check used, `reg` the
                 // registered entry pose (the old source of the check), `poseAge` the age
@@ -1130,10 +1135,15 @@ namespace EtgMultiplayer
                     // #239 R2: the coin is already terminal, so this answer is final:
                     // the claimant retires its replica instead of re-claiming a coin no
                     // commit can ever pay.
+                    byte terminalState = 0;
+                    uint terminalRevision = 0u;
+                    if (coin != null) coinTerminals.TryGet(coin.coinId, out terminalState, out terminalRevision);
                     RecordAndSendClaimAnswer(new CoinClaimResult {
                         ClaimId = claimId, CoinId = coin != null ? coin.coinId : 0u,
-                        Outcome = CoinClaimOutcome.RejectedGone,
-                        ResultRevision = coin != null ? coinTerminals.RevisionOf(coin.coinId) : 0u,
+                        Outcome = terminalState == CoinTerminalState.Collected ? CoinClaimOutcome.GoneCollected
+                            : terminalState == CoinTerminalState.Expired ? CoinClaimOutcome.GoneExpired
+                            : CoinClaimOutcome.RejectedGone,
+                        ResultRevision = terminalRevision,
                         Amount = coin != null ? coin.amount : 0,
                         CommitSeq = 0UL, CumulativeEarned = 0L }, claimant);
                 }
@@ -2095,6 +2105,8 @@ namespace EtgMultiplayer
             if (!IsClient || packet.Length != CoinRemovePacketSize) return;
             uint coinId = BitConverter.ToUInt32(packet, 6);
             uint revision = BitConverter.ToUInt32(packet, 11);
+            byte terminalState = packet[10];
+            if (terminalState != CoinTerminalState.Collected && terminalState != CoinTerminalState.Expired) return;
             SweepTrace("remove-received coin=" + coinId + " terminal="
                 + (coinTerminals.IsTerminal(coinId) ? 1 : 0));
             if (coinId == 0u || revision == 0u || revision <= coinTerminals.CutRevision)
@@ -2112,7 +2124,7 @@ namespace EtgMultiplayer
             }
             // Removal is not complete until its authoritative tombstone is
             // retained. Otherwise a late spawn could recreate the removed copy.
-            if (!coinTerminals.InstallTerminal(coinId, CoinTerminalState.Expired, revision))
+            if (!coinTerminals.InstallTerminal(coinId, terminalState, revision))
             {
                 coinTerminalCapacityHolds++;
                 incomeBaselineInstalled = false;
@@ -2544,14 +2556,14 @@ namespace EtgMultiplayer
             return StampCoinPacket(packet);
         }
 
-        private byte[] BuildCoinRemove(uint coinId, uint revision, byte reason)
+        private byte[] BuildCoinRemove(uint coinId, uint revision, byte terminalState)
         {
             byte[] packet = new byte[CoinRemovePacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgCoinRemove;
             packet[5] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(coinId), 0, packet, 6, 4);
-            packet[10] = reason;
+            packet[10] = terminalState;
             Array.Copy(BitConverter.GetBytes(revision), 0, packet, 11, 4);
             return StampCoinPacket(packet);
         }

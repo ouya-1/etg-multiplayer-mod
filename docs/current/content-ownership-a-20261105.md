@@ -2,6 +2,12 @@
 
 更新：2026-11-14。八内容原PR557/563/569/574/580/607/626/653候选575c4a79/wire255/compat275，十项实检及限定核完成，各2/4(+0)；含本人Blessing、GunGame及PreDeath平台Jammed/Day。此前普通Boss、本人角色和统计链接受不改。实机/平台/持久化未验、DayUNVERIFIABLE和旧失败保，未WINDOW/正式0.271.0不动。见[B专题](content-ownership-b-20261106.md#八内容候选当前融合2026-11-14)。
 
+## 最终Past与本人槽组合（2026-11-14）
+
+已接受基线b801cc46/compat275，十一Past/Super原PR与本人槽482正常祖先融合到未接受280组合。原writer/数值/固定叙事角色与本人session区别保；kind2..10避Day1，Robot/Bullet不补stat50。本人槽仍原A–D，Host/Client格式12，不迁移旧共享档、不复制存档；当前43/0和只读21/0只是codec/局部恢复fake与metadata，原结构BLOCKED、N1/N2未验。
+
+各票2/4（本轮+0）；十一Past实际各None/原负控及只读IL按[分轮证据](evidence-final280-20261114/round1.md)与[补项](evidence-final280-20261114/round2.md)记录。原#671 IL28/1FAILED及新session-return1分开，168负控58早退不冒完整末尾；Gunslinger首编译失败后只补本套25×2和16真负控。旧失败/缺证不洗，合入后按授权行政关功能票、实机未验，不关父、不发行部署或用WINDOW。
+
 #492已接受记录（2026-11-13）：当轮accepted基线`6943a9be30d3d9fb647825c4a8477bc34ef98c64`，正常merge原[draft PR522](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/522) head `ce33b14d2e74b0be88e68fde9b1838048282dc62`、原merge-base `cb449b38788722acd4f9235df5a685ec33df3992`，保原产品commit `0ab868cd`祖先。当前进度：已勾2/4（本轮+0）；main非编辑者本轮实际full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode227声明201值可达/policy200/0reasons、badge42/0+wiring5/0.268.0均通过，产品/夹具/原文限定分核完成。C候选7ee60667保原祖先，src/tests/tools与受检581dacb7空diff仅mainGit来源；应用后full/badge另通过，当前原文字段独立限定核完；已PR908合mainf71d23b0并关492/原522，正文state精确回读。N1/N2、真实Harmony、原生任务/通知/恢复与持久化未验，不做实机、部署、发行或WINDOW。
 
 #494已接受记录（2026-11-13）：当轮accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；当前W新full464/63/18/0diag100warn、CLR21/0、Cecil14/0、badge42/5/267均通过，源码与原文分立限定核完；正常祖先整合候选 `0c79741d`，应用后full/badge另过。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。

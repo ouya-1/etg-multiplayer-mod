@@ -31,8 +31,8 @@ using UnityEngine;
 //   * 底/边：`UiSkin.DrawTipBase(rect, hover)`（金边 1px + PanelBg 深底，`src/EtgMultiplayerUiSkin.cs:3659`）
 //   * 文字：`UiSkin.ShadowLabel`（1px 黑阴影，`src/EtgMultiplayerUiSkin.cs:3618`）
 //   * 尺寸：全部 × `HudScale()`（`src/EtgMultiplayerHud.cs:73-81`）
-//   * 图标：复用结算页已有的 `ResolvePickupIcon` → `SettlementIcon` 缓存管线
-//     （`src/EtgMultiplayerScoreboard.cs:2642`），不新造渲染管线、不读外部图片
+//   * 图标：从选中展示 sprite 的 collection/spriteId 复用 `ResolveCollectionIcon` 渲染，
+//     只缓存当前资源对，不借结算页按 pickupId 保存的图标、不读外部图片
 //   * 键位提示沿用既有提示措辞风格（"F 共享"那套，`src/EtgMultiplayerSharing.cs:186-190`）
 //
 // 元数据来源（前置研究 `local/itemtips-plan.md` §3 的结论，逐条复核过）：
@@ -84,6 +84,8 @@ namespace EtgMultiplayer
         private sealed class DropInfoRow
         {
             public int pickupId;
+            public tk2dSpriteCollectionData collection;
+            public int spriteId;
             public string name = "";
             public string quality = "";
             public Color qualityColor = Color.white;
@@ -97,6 +99,10 @@ namespace EtgMultiplayer
         private int dropInfoSignature = -1;
         private float dropInfoLayoutScale = -1f;
         private int dropInfoIconResolveBudget;
+        private tk2dSpriteCollectionData dropInfoIconCollection;
+        private int dropInfoIconSpriteId = -1;
+        private SettlementIcon dropInfoCurrentIcon;
+        private bool dropInfoIconResolved;
         private GUIStyle dropInfoTitleStyle, dropInfoNameStyle, dropInfoQualityStyle, dropInfoSubStyle,
             dropInfoHintStyle, dropInfoIconFallbackStyle;
         private float dropInfoHintWidth;
@@ -114,6 +120,7 @@ namespace EtgMultiplayer
             float scale = HudScale();
             if (!DropInfoPanelGate())
             {
+                ClearDropInfoIcon();
                 dropInfoVisible = false;
                 RecordDropInfoRect(0, 0, 0, 0, scale);   // rect=0,0,0x0 = 没画任何东西
                 EmitDropInfoLine();
@@ -122,6 +129,7 @@ namespace EtgMultiplayer
             SyncDropInfoRow(scale);
             if (dropInfoRow == null)
             {
+                ClearDropInfoIcon();
                 // 附近没有可见掉落物 ⇒ 屏幕上不得出现任何本 mod 面板（用户要求"只剩原生 HUD"）。
                 if (dropInfoVisible)
                 {
@@ -190,6 +198,7 @@ namespace EtgMultiplayer
             }
             if (height > available)
             {
+                ClearDropInfoIcon();
                 RecordDropInfoRect(0, 0, 0, 0, scale);
                 EmitDropInfoLine();
                 return;
@@ -359,6 +368,9 @@ namespace EtgMultiplayer
             int signature = 17;
             signature = signature * 31 + candidate.instanceId;
             signature = signature * 31 + pickup.PickupObjectId;
+            tk2dSpriteCollectionData collection = candidate.sprite.Collection;
+            signature = signature * 31 + (collection != null ? collection.GetInstanceID() : 0);
+            signature = signature * 31 + candidate.sprite.spriteId;
             signature = signature * 31 + (int)pickup.quality;
             signature = signature * 31 + DropInfoOwnerBucket(pickup);   // 归属/共享状态变化也要重建
             return signature;
@@ -369,6 +381,8 @@ namespace EtgMultiplayer
             PickupObject pickup = candidate.pickup;
             DropInfoRow row = new DropInfoRow();
             row.pickupId = pickup.PickupObjectId;
+            row.collection = candidate.sprite.Collection;
+            row.spriteId = candidate.sprite.spriteId;
             row.distance = Mathf.Sqrt(candidate.distanceSquared);
             row.name = FitDropInfoText(DropInfoName(pickup), textWidth - 52f * scale, 12f * scale);
             row.quality = DropInfoQualityText(pickup.quality);
@@ -588,14 +602,13 @@ namespace EtgMultiplayer
             catch (Exception) { dropInfoHintWidth = 120f * scale; }
         }
 
-        // 图标复用结算页那条管线（`src/EtgMultiplayerScoreboard.cs:2642` 的 `ResolvePickupIcon` +
-        // `SettlementIcon` 缓存）：不新增渲染管线、不读外部图片，每件只在首次出现时付一次离屏渲染。
+        // 只解析选中展示 sprite 的资源对，复用结算页原生 mesh 渲染；当前资源最多缓存一张。
         // 缺图时画品质色首字槽位，绝不因为资源缺失把卡片画没。
         private void DrawDropInfoIcon(DropInfoRow row, Rect cell)
         {
             try
             {
-                SettlementIcon icon = DropInfoIcon(row.pickupId);
+                SettlementIcon icon = DropInfoIcon(row);
                 if (icon != null && icon.texture != null)
                 {
                     Rect fit = FitDropInfoIcon(cell, icon);
@@ -622,21 +635,29 @@ namespace EtgMultiplayer
             }
         }
 
-        private SettlementIcon DropInfoIcon(int pickupId)
+        private SettlementIcon DropInfoIcon(DropInfoRow row)
         {
-            if (pickupId <= 0) return null;
-            SettlementIcon icon;
-            if (settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon)
-                && icon != null && icon.texture != null) return icon;
-            if (settlementIcons.TryGetValue(pickupId, out icon) && icon != null && icon.texture != null) return icon;
-            if (settlementIconMissing.Contains(pickupId)) return null;
+            if (dropInfoIconCollection != row.collection || dropInfoIconSpriteId != row.spriteId)
+            {
+                ClearDropInfoIcon();
+                dropInfoIconCollection = row.collection;
+                dropInfoIconSpriteId = row.spriteId;
+            }
+            if (dropInfoIconResolved) return dropInfoCurrentIcon;
             if (dropInfoIconResolveBudget <= 0) return null;   // 本帧预算用完：先画槽位，下一帧再解析
             dropInfoIconResolveBudget--;
-            try { icon = ResolvePickupIcon(pickupId); }
-            catch (Exception) { icon = null; }
-            settlementIcons[pickupId] = icon;
-            if (icon == null) settlementIconMissing.Add(pickupId);
-            return icon;
+            dropInfoIconResolved = true;
+            dropInfoCurrentIcon = ResolveCollectionIcon(row.collection, row.spriteId);
+            return dropInfoCurrentIcon;
+        }
+
+        private void ClearDropInfoIcon()
+        {
+            DestroySettlementTexture(dropInfoCurrentIcon);
+            dropInfoCurrentIcon = null;
+            dropInfoIconCollection = null;
+            dropInfoIconSpriteId = -1;
+            dropInfoIconResolved = false;
         }
 
         private static Rect FitDropInfoIcon(Rect cell, SettlementIcon icon)

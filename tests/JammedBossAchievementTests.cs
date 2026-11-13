@@ -232,10 +232,26 @@ internal static class JammedBossAchievementTests
             "new-run-delivery-namespace-reset-keeps-original-jammed-consumer");
         client.Leave();
         Check(client.Applied() == 0, "leave-clears-jammed-delivery-not-own-account-flags");
-        Check(EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 101u, GungeonFlags.ACHIEVEMENT_KILL_JAMMED_BOSS))
-            && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.Event(9u, 101u, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH)),
-            "finite-boundary-adds-only-300024-to-old-boss-flag-kinds");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 275 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        int[][] legalKinds = {
+            new[] { 0, 300024 }, new[] { 0, 19705 }, new[] { 1, 47 }, new[] { 2, 1100 },
+            new[] { 3, 25 }, new[] { 4, 1000 }, new[] { 5, 50 }, new[] { 6, 1000 },
+            new[] { 7, 1000 }, new[] { 8, 1000 }, new[] { 9, 1000 }, new[] { 10, 1000 }
+        };
+        int[][] illegalKinds = {
+            new[] { 0, 52002 }, new[] { 0, 1000 }, new[] { 1, 300024 }, new[] { 2, 1000 },
+            new[] { 3, 50 }, new[] { 4, 1100 }, new[] { 5, 25 }, new[] { 6, 1100 },
+            new[] { 7, 1100 }, new[] { 8, 1100 }, new[] { 9, 1100 }, new[] { 10, 1100 }, new[] { 11, 1000 }
+        };
+        Check(legalKinds.All(pair => {
+                byte[] packet = EtgMultiplayerPlugin.Event(9u, 101u, (GungeonFlags)pair[1]);
+                packet[5] = (byte)pair[0];
+                return EtgMultiplayerPlugin.Valid(packet);
+            }) && illegalKinds.All(pair => {
+                byte[] packet = EtgMultiplayerPlugin.Event(9u, 101u, (GungeonFlags)pair[1]);
+                packet[5] = (byte)pair[0];
+                return !EtgMultiplayerPlugin.Valid(packet);
+            }), "finite-boundary-keeps-jammed-and-current-closed-progress-kinds");
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-198-retains-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

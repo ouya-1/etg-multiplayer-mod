@@ -1606,7 +1606,8 @@ namespace EtgMultiplayer
                     BitConverter.ToSingle(packet, offset + 44));
                 float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
                 // bit4/5=停止/停止阶段emit，bit7 (0x80)=SOURCE_RELOCATED；其余保留位拒绝。
-                if (id == 0 || kind > 3 || (flags & ~(15 | 0x10 | 0x20 | 0x80)) != 0 || damage < 0f
+                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind))
+                    || (flags & ~(15 | 0x10 | 0x20 | 0x80)) != 0 || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y) || !IsFinite(stoppingTrailLifetime)
@@ -1620,8 +1621,8 @@ namespace EtgMultiplayer
                 if (!existed) state.receivedAt = Time.unscaledTime;
                 if (!SourceClock.Legacy)
                 {
-                    // #246：异常/重定位裁决在写入历史前做。无 relocate 的 >250ms 跳变只计数并丢该条
-                    // （HOLD，不回拉）；bit7 明确重定位则对齐表现钟并豁免一次回正限速。
+                    // #246/#829/#920：写历史前只拒源时间领先表现钟 >250ms；负漂移的迟到样本仍按 seq 入历史。
+                    // bit7 明确重定位则对齐表现钟并豁免一次回正限速。
                     bool relocated = (flags & 0x80) != 0;
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !state.clock.Seeded;
@@ -1635,7 +1636,7 @@ namespace EtgMultiplayer
                     else if (!firstSample)
                     {
                         float drift = mappedTime - state.clock.DisplayTime;
-                        if (drift > SourceSampleClock.ClockAnomalyLimit || drift < -SourceSampleClock.ClockAnomalyLimit)
+                        if (drift > SourceSampleClock.ClockAnomalyLimit)
                         {
                             // 丢该样本但刷新新鲜度，否则持续异常会让副本因 0.75s 无包被销毁（HOLD 变消失）。
                             state.clock.Anomaly();
@@ -1725,7 +1726,7 @@ namespace EtgMultiplayer
 
         private bool ResolveResourceKey(NetworkProjectile state, out ProjectileResourceKey key)
         {
-            if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
+            if (IsTrapOwner(state.owner) && (state.kind == RoomChallengeProjectileKind || state.kind == ForgeHammerProjectileKind))
             { key = default(ProjectileResourceKey); return false; }
             string guid = null;
             if (state.kind == 0) guid = ResourceGuidFor(state.owner);
@@ -1763,6 +1764,8 @@ namespace EtgMultiplayer
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)
         {
+            if (IsTrapOwner(state.owner) && state.kind == RoomChallengeProjectileKind)
+                return ResolveRoomChallengeProjectile(state);
             if (IsTrapOwner(state.owner) && state.kind == ForgeHammerProjectileKind)
                 return ResolveForgeHammerProjectilePrefab(state);
             ProjectileResourceKey cacheKey;
@@ -1996,7 +1999,7 @@ namespace EtgMultiplayer
                     remoteProjectileIds[projectile] = state.id;
                     RememberClientReflectionProjection(projectile, state.id);
                 }
-                if (IsTrapOwner(state.owner) && state.kind != ForgeHammerProjectileKind)
+                if (IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
                 {
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
@@ -2286,11 +2289,10 @@ namespace EtgMultiplayer
                 || preparedProjectiles.TryGetValue(id, out prepared);
             if (tombstone)
             {
-                // #70: a permanent tombstone is only safe for an id this client has really received.
-                // For an unknown id (remove arrived before the one-shot create) it would poison every
-                // later snapshot/create forever, so keep only a bounded late-create marker instead.
-                if (known) removedProjectileIds.Add(id);
-                else RememberLateCreateProjectile(id);
+                // #920：可靠 remove 是生命周期终点，未知 id 也入墓碑；已结束短命弹不再危险补首显。
+                // 保留已有纯终点效果/投影退休路径，不恢复权威活体；集合沿用楼层/会话清理。
+                removedProjectileIds.Add(id);
+                if (!known) projectileUnknownRemovals++;
                 if (pending != null && pending.birthGroupKey != 0u)
                     birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
                 else if (prepared != null)
