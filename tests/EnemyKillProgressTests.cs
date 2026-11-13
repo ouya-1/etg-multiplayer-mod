@@ -436,7 +436,7 @@ internal static class EnemyKillProgressTests
             "valid-event-and-ack-accepted");
         Check(WireProtocol.ScopeOf(0xE7) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(0xE8) == WireProtocol.ScopeRun,
             "dedicated-event-and-ack-are-run-scoped");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 275, "candidate-protocol-is-274");
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 278, "candidate-protocol-is-278");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE7, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");

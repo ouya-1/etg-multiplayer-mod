@@ -108,7 +108,8 @@ namespace EtgMultiplayer
         // 0.273.0 = **未部署**：#505 既有E9合格枪龙事件按本人角色消费三原位；内包wire byte仍255。
         // 0.274.0 = **未部署**：#508/#515/#543/#547 E7尾stat与生成Master本人run；wire byte仍255。
         // 0.275.0 = **未部署**：八项原终点/本人模式与平台成就内容融合；wire byte仍255。
-        public const string PluginVersion = "0.275.0";
+        // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
+        public const string PluginVersion = "0.278.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1599,6 +1600,40 @@ namespace EtgMultiplayer
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 h.Patch(AccessTools.Method(typeof(AIActor), "PreDeath"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "JammedBossAchievementTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(InfinilichDeathController), "OnDeathExplosionsCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SuperRushMetaProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneStartPrefix"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PilotPastController), "EndPastSuccess")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ConvictPastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(PastLabMarineController), "OnBossKilled"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GuidePastController), "HandleBossKilled")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RobotPastController), "OnBossKilled_CR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StoryPastProgressTranspiler"));
+                h.Patch(AccessTools.Method(typeof(BulletPastRoomController), "TriggerBulletmanEnding"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalCharacterProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(CoopPastController), "HandleIntro")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
+                h.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(LichDeathController), "HandleDoubleLichPostDeathCR")),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }

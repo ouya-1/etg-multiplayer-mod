@@ -62,7 +62,7 @@ internal static class BossFlagProgressNativeIlTests
             TypeDefinition plugin = candidate.MainModule.GetType("EtgMultiplayer.EtgMultiplayerPlugin");
             Instruction[] wrapper = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             int originalWrite = Array.FindIndex(wrapper, instruction => Calls(instruction, "GameStatsManager", "SetFlag"));
-            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "PublishSharedBossProgress"));
+            int send = Array.FindIndex(wrapper, instruction => Calls(instruction, "EtgMultiplayer.EtgMultiplayerPlugin", "PublishBossFlagProgress"));
             Check(originalWrite >= 0 && send > originalWrite
                 && wrapper.Count(instruction => Calls(instruction, "GameStatsManager", "SetFlag")) == 1,
                 "candidate-wrapper-keeps-one-original-flag-write-before-publishing");
@@ -98,8 +98,8 @@ internal static class BossFlagProgressNativeIlTests
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshBossFlagProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
             Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 255
-                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 275
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.275.0",
+                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 278
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.278.0",
                 "candidate-revision-and-version-match");
             Check(receive.Any(instruction => Calls(instruction, "GameManager", "get_PrimaryPlayer"))
                 && receive.Any(instruction => {

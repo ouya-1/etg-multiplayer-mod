@@ -33,7 +33,7 @@ try {
             $expected = @('qualified-glitter-event-has-only-event-time-connected-audience', 'glitter-wire-carries-typed-achievement-47-not-flag-none-or-300024')
         } elseif ($Mutation -eq 'flag-payload') {
             $before = 'achievement.HasValue ? (int)achievement.Value : (int)flag'
-            $after = '(int)flag'
+            $after = 'achievement.HasValue ? (int)GungeonFlags.NONE : (int)flag'
             $expected = @('glitter-wire-carries-typed-achievement-47-not-flag-none-or-300024', 'new-boundary-accepts-real-typed-glitter-event')
         } else {
             $before = 'GameManager.Instance.platformInterface.AchievementUnlock((Achievement)BitConverter.ToInt32(packet, 16));'

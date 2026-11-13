@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
@@ -100,10 +101,19 @@ namespace EtgMultiplayer
             LogBoth("CoopPast duel native lifecycle hooks applied.");
         }
 
-        public static bool CoopPastDuelStartPrefix()
+        public static bool CoopPastDuelStartPrefix(CoopPastController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.CoopPastDuelSuppressNative();
+            if (plugin == null || !plugin.CoopPastDuelSuppressNative()) return true;
+            if (plugin.hosting) __instance.StartCoroutine(ShareCoopPastArrival());
+            return false;
+        }
+
+        private static IEnumerator ShareCoopPastArrival()
+        {
+            yield return null;
+            SetSharedBossFlag(GameStatsManager.Instance, GungeonFlags.COOP_PAST_REACHED, true);
+            SetSharedBossFlag(GameStatsManager.Instance, GungeonFlags.ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK, true);
         }
 
         public static bool CoopPastDuelUpdatePrefix()

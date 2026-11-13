@@ -680,7 +680,8 @@ namespace EtgMultiplayer
         // #505: compatibility 273 adds own-character flags to qualified Dragun E9 consumption.
         // #508/#515/#543/#547: compatibility 274 extends E7 to 20B with finite stats and own Master run.
         // 八项原终点/本人模式与平台成就内容融合，wire byte255不变。
-        public const int CompatibilityRevision = 275;
+        // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
+        public const int CompatibilityRevision = 278;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
