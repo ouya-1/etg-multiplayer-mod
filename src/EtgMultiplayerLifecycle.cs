@@ -1079,6 +1079,7 @@ namespace EtgMultiplayer
             player.transform.position = new Vector3(at.x, at.y, player.transform.position.z);
             player.RecoverFromFall();
             player.specRigidbody.CollideWithTileMap = true;
+            player.specRigidbody.CollideWithOthers = true;
             // `ClearDodgeRollState` 与 `m_interruptingPitRespawn` 都不是公开成员，
             // 复位的正是 `CoopResurrectInternal:2566-2569` 那一组。
             if (coopDodgeRollStateField == null)
