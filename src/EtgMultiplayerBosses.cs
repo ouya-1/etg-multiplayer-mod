@@ -1862,10 +1862,8 @@ namespace EtgMultiplayer
             {
                 camera.OverridePosition = bossCameraLeaseSavedPosition;
                 if (camera.ManualControl)
-                {
                     camera.SetManualControl(bossCameraLeaseSavedManual, false);
-                    if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
-                }
+                if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
             }
             LogBoth("BOSS-CAMERA-LEASE release frames=" + bossCameraLeaseFrames
                 + " restored=" + (bossCameraLeaseSavedManual ? 1 : 0));
@@ -2097,10 +2095,8 @@ namespace EtgMultiplayer
                 {
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)
-                    {
                         camera.SetManualControl(bossCameraLeaseSavedManual, false);
-                        if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
-                    }
+                    if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
                 }
             }
             bossHostManualCamera = false;
