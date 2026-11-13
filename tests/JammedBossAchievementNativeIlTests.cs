@@ -138,6 +138,8 @@ internal static class JammedBossAchievementNativeIlTests
                 "candidate-limited-kind-collection-adds-300024");
             Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
                 .Single(field => field.Name == "Revision").Constant) == 255
+                && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
+                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 275
                 && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.275.0",
                 "candidate-198-protocol-and-plugin-version-match");
         }

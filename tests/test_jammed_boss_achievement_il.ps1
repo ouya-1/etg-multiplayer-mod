@@ -1,6 +1,6 @@
 param(
-    [string]$GameDirectory = ,
-    [string]$HarmonyDirectory = ,
+    [string]$GameDirectory = '',
+    [string]$HarmonyDirectory = '',
     [Parameter(Mandatory)][string]$Candidate,
     [Parameter(Mandatory)][string]$Native,
     [Parameter(Mandatory)][string]$Out
@@ -18,8 +18,10 @@ $null = New-Item -ItemType Directory -Path $Out
 $result = [ordered]@{ status = 'INCOMPLETE'; candidate = $Candidate; native = $Native; nativeExecution = $false;
     boundary = 'Mono.Cecil ReadAssembly/Dispose of real native and candidate metadata only. Never Assembly.Load game modules, invoke a native writer, install Harmony into the game or execute Unity/Steam.'; checks = @() }
 try {
+    $game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path } else { Split-Path -Parent $project }
+    $core = if ($HarmonyDirectory) { (Resolve-Path -LiteralPath $HarmonyDirectory).Path } else { Join-Path $game 'BepInEx/core' }
     $cecil = Join-Path $Out 'Mono.Cecil.dll'
-    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $project) 'BepInEx/core/Mono.Cecil.dll') -Destination $cecil
+    Copy-Item -LiteralPath (Join-Path $core 'Mono.Cecil.dll') -Destination $cecil
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     foreach ($checker in @('BossFlagProgressNativeIlTests', 'JammedBossAchievementNativeIlTests')) {
         $executable = Join-Path $Out ($checker + '.exe')

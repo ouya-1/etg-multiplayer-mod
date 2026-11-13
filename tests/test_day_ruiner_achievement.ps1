@@ -1,6 +1,6 @@
 param(
-    [string]$GameDirectory = ,
-    [string]$HarmonyDirectory = ,
+    [string]$GameDirectory = '',
+    [string]$HarmonyDirectory = '',
     [string]$Source = '',
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('none', 'source-suppressed', 'flag-payload', 'flag-only-client')]
@@ -19,7 +19,8 @@ $null = New-Item -ItemType Directory -Path $Out
 $result = [ordered]@{ status = 'INCOMPLETE'; source = $Source; nativeExecution = $false; mutation = $Mutation;
     boundary = 'Complete BossFlagProgress, Protocol, Policy and ReliableStream sources. Harmony patches only explicit CLR PreDeath/Actor/Bro/Statues stand-ins. Platform/GameStats, native qualification, projectile hit order, peers, clock and transport are models; no game module, real platform API or player save is executed.' }
 try {
-    $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+    $game = if ($GameDirectory) { (Resolve-Path -LiteralPath $GameDirectory).Path } else { Split-Path -Parent $project }
+    $core = if ($HarmonyDirectory) { (Resolve-Path -LiteralPath $HarmonyDirectory).Path } else { Join-Path $game 'BepInEx/core' }
     foreach ($name in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')) {
         Copy-Item -LiteralPath (Join-Path $core $name) -Destination (Join-Path $Out $name)
     }
