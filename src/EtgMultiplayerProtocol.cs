@@ -672,8 +672,10 @@ namespace EtgMultiplayer
         // living exploration bit16 and gameplay wire byte255 stay unchanged.
         // #512: compatibility 270 adds statue-group qualification as 0xE5[6] kind1/16B;
         // ordinary kind0/48B, ACK 0xE6 kind0/12B and gameplay wire byte255 stay unchanged.
+        // #506: compatibility 271 adds run-scoped native kill increments and ACK as 0xE7/0xE8;
+        // existing hunt/map/audio contracts and gameplay wire byte255 stay unchanged.
         public const byte Revision = 255;
-        public const int CompatibilityRevision = 270;
+        public const int CompatibilityRevision = 271;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -741,6 +743,8 @@ namespace EtgMultiplayer
             0x9F, // MsgCompanionEnds（持有端 → 主机 → 全体）
             0xE5,
             0xE6,
+            0xE7,
+            0xE8,
         };
         // Control messages are the ones a peer may send before the session is
         // Ready: hello/version, slot assignment, roster, rejection, recovery.

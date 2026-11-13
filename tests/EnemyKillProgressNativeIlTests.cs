@@ -1,0 +1,112 @@
+using System;
+using System.Linq;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+internal static class EnemyKillProgressNativeIlTests
+{
+    private static int checks, failures;
+    private static void Check(bool condition, string name)
+    {
+        checks++;
+        if (!condition) failures++;
+        Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
+    }
+    private static MethodDefinition Method(TypeDefinition type, string name)
+    {
+        return type.Methods.Single(method => method.Name == name);
+    }
+    private static bool Calls(Instruction instruction, string owner, string name)
+    {
+        MethodReference method = instruction.Operand as MethodReference;
+        return method != null && method.DeclaringType.FullName == owner && method.Name == name;
+    }
+    public static int Main(string[] arguments)
+    {
+        using (AssemblyDefinition native = AssemblyDefinition.ReadAssembly(arguments[0]))
+        using (AssemblyDefinition candidate = AssemblyDefinition.ReadAssembly(arguments[1]))
+        {
+            TypeDefinition actor = native.MainModule.GetType("AIActor");
+            TypeDefinition manager = native.MainModule.GetType("GameStatsManager");
+            TypeDefinition stats = native.MainModule.GetType("GameStats");
+            MethodDefinition register = Method(manager, "RegisterStatChange");
+            Check(register.ReturnType.FullName == "System.Void" && register.Parameters.Count == 2
+                && register.Parameters[0].ParameterType.FullName == "TrackedStats"
+                && register.Parameters[1].ParameterType.FullName == "System.Single", "native-live-stat-writer-signature");
+            Instruction[] writer = register.Body.Instructions.ToArray();
+            int increment = Array.FindIndex(writer, instruction => Calls(instruction, "GameStats", "IncrementStat"));
+            Check(increment >= 0 && writer.Count(instruction => Calls(instruction, "GameStats", "IncrementStat")) == 1,
+                "native-register-has-one-real-counter-increment-call");
+            Check(writer.Take(increment).Any(instruction => Calls(instruction, "System.Single", "IsNaN"))
+                && writer.Take(increment).Any(instruction => Calls(instruction, "System.Single", "IsInfinity"))
+                && writer.Take(increment).Any(instruction => {
+                    FieldReference field = instruction.Operand as FieldReference;
+                    return field != null && field.Name == "m_sessionStats";
+                }), "native-session-and-value-gates-precede-counter-write");
+            Check(writer.Skip(increment + 1).Any(instruction => Calls(instruction, "GameStatsManager", "HandleStatAchievements"))
+                && writer.Skip(increment + 1).Any(instruction => Calls(instruction, "GameStatsManager", "HandleIncrementPlatformStat")),
+                "native-counter-write-precedes-achievements-and-platform-side-effects");
+            Check(Method(stats, "AddStats").Body.Instructions.Any(instruction => Calls(instruction, "GameStats", "IncrementStat"))
+                && !Method(stats, "AddStats").Body.Instructions.Any(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")),
+                "native-historical-addstats-does-not-enter-live-register");
+            Instruction[] rewards = Method(actor, "HandleRewards").Body.Instructions.ToArray();
+            int killWrite = Array.FindIndex(rewards, instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange"));
+            Check(killWrite >= 2 && rewards[killWrite - 1].OpCode == OpCodes.Ldc_R4
+                && Convert.ToSingle(rewards[killWrite - 1].Operand) == 1f
+                && Convert.ToInt32(rewards[killWrite - 2].Operand) == 22,
+                "native-ai-reward-writes-enemies-killed-original-one");
+            Check(rewards.Take(killWrite).Any(instruction => Calls(instruction, "MonsterHuntProgress", "ProcessKill"))
+                && rewards.Take(killWrite).Any(instruction => Calls(instruction, "AIActor", "get_IsTransmogrified")),
+                "native-hunt-and-qualification-precede-enemy-stat-writer");
+            Check(rewards.Skip(killWrite + 1).Any(instruction => Calls(instruction, "AIActor", "HandleLootPinata")),
+                "native-stat-writer-precedes-loot-not-whole-reward-success");
+            Check(Method(actor, "ForceDeath").Body.Instructions.Any(instruction => Calls(instruction, "AIActor", "HandleRewards"))
+                && Method(actor, "EraseFromExistenceWithRewards").Body.Instructions.Any(instruction => Calls(instruction, "AIActor", "HandleRewards"))
+                && Method(actor, "Transmogrify").Body.Instructions.Any(instruction => Calls(instruction, "AIActor", "HandleRewards")),
+                "native-force-erase-and-original-transformation-sources-remain");
+
+            TypeDefinition plugin = candidate.MainModule.GetType("EtgMultiplayer.EtgMultiplayerPlugin");
+            MethodDefinition recorded = Method(plugin, "EnemyKillStatRecorded");
+            Check(recorded.IsStatic && recorded.Parameters.Count == 1 && recorded.Parameters[0].ParameterType.FullName == "TrackedStats",
+                "candidate-observer-binds-original-stat-type");
+            Check(!recorded.Body.Instructions.Any(instruction => {
+                MethodReference method = instruction.Operand as MethodReference;
+                return method != null && (method.DeclaringType.FullName == "GameStatsManager"
+                    || method.DeclaringType.FullName == "MonsterHuntProgress" || method.DeclaringType.FullName == "AIActor");
+            }), "candidate-source-does-not-rewrite-host-or-replay-hunt-and-rewards");
+            Check(plugin.Methods.Any(method => method.HasBody && method.Body.Instructions.Any(instruction =>
+                instruction.OpCode == OpCodes.Ldstr && (string)instruction.Operand == "RegisterStatChange")
+                && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
+                    && (string)instruction.Operand == "EnemyKillStatTranspiler")), "candidate-harmony-installs-live-register-transpiler");
+            Check(plugin.NestedTypes.Any(type => type.Methods.Any(method => method.HasBody
+                && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
+                    && (string)instruction.Operand == "IncrementStat")
+                && method.Body.Instructions.Any(instruction => instruction.OpCode == OpCodes.Ldstr
+                    && (string)instruction.Operand == "EnemyKillStatRecorded"))), "candidate-transpiler-targets-real-counter-call-and-observer");
+            Instruction[] receive = Method(plugin, "HandleEnemyKillProgress").Body.Instructions.ToArray();
+            int clientWrite = Array.FindIndex(receive, instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange"));
+            Check(clientWrite >= 2 && receive.Count(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")) == 1
+                && receive[clientWrite - 1].OpCode == OpCodes.Ldc_R4 && Convert.ToSingle(receive[clientWrite - 1].Operand) == 1f
+                && Convert.ToInt32(receive[clientWrite - 2].Operand) == 22,
+                "candidate-client-consumes-original-enemy-stat-one-once");
+            Check(!receive.Any(instruction => Calls(instruction, "MonsterHuntProgress", "ForceIncrementKillCount")
+                || Calls(instruction, "AIActor", "HandleRewards") || Calls(instruction, "GameStatsManager", "SetStat")
+                || Calls(instruction, "GameStatsManager", "SetFlag")), "candidate-client-does-not-replay-hunt-total-flags-or-loot");
+            Check(Method(plugin, "HandleWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
+                "EtgMultiplayer.EtgMultiplayerPlugin", "HandleEnemyKillProgress"))
+                && Method(plugin, "HandleClientWorldPacket").Body.Instructions.Any(instruction => Calls(instruction,
+                    "EtgMultiplayer.EtgMultiplayerPlugin", "HandleEnemyKillProgressAck")), "candidate-event-and-ack-dispatch-connected");
+            Check(Method(plugin, "Update").Body.Instructions.Any(instruction => Calls(instruction,
+                "EtgMultiplayer.EtgMultiplayerPlugin", "TickEnemyKillProgress"))
+                && Method(plugin, "ResetLocalSessionState").Body.Instructions.Any(instruction => Calls(instruction,
+                    "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
+            TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
+            Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 255
+                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 271
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.271.0",
+                "candidate-revision-and-version-match");
+        }
+        Console.WriteLine("ENEMY_KILL_PROGRESS_NATIVE_IL checks=" + checks + " failures=" + failures);
+        return failures == 0 ? 0 : 1;
+    }
+}
