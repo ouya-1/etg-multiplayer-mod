@@ -19,6 +19,7 @@ public class AIActor
 public class MonsterHuntQuest
 {
     public readonly List<string> targets = new List<string>();
+    public int QuestFlag;
     public int NumberKillsRequired;
     public bool ContainsEnemy(string enemyGuid)
     {
@@ -31,9 +32,20 @@ public class MonsterHuntProgress
     public MonsterHuntQuest ActiveQuest;
     public int CurrentActiveMonsterHuntProgress;
     public int completions;
+    public int statueCalls;
     public void ForceIncrementKillCount()
     {
         if (ActiveQuest != null && CurrentActiveMonsterHuntProgress < ActiveQuest.NumberKillsRequired)
+        {
+            CurrentActiveMonsterHuntProgress++;
+            if (CurrentActiveMonsterHuntProgress >= ActiveQuest.NumberKillsRequired) completions++;
+        }
+    }
+    public void ProcessStatuesKill()
+    {
+        statueCalls++;
+        if (ActiveQuest != null && ActiveQuest.QuestFlag == 35114
+            && CurrentActiveMonsterHuntProgress < ActiveQuest.NumberKillsRequired)
         {
             CurrentActiveMonsterHuntProgress++;
             if (CurrentActiveMonsterHuntProgress >= ActiveQuest.NumberKillsRequired) completions++;
@@ -144,6 +156,17 @@ namespace EtgMultiplayer
             packet[4] = MsgHuntProgressAck;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+            return packet;
+        }
+        public static byte[] StatueEvent(uint eventId, uint binding)
+        {
+            byte[] packet = new byte[16];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = MsgHuntProgress;
+            packet[6] = 1;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(binding), 0, packet, 12, 4);
             return packet;
         }
     }
@@ -313,6 +336,161 @@ internal static class HuntProgressTests
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "event-policy-is-reliable-no-nagle");
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE6, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "ack-policy-is-reliable-no-nagle");
+
+        UnityEngine.Time.unscaledTime = 10f;
+        EtgMultiplayerPlugin statueHost = new EtgMultiplayerPlugin();
+        GameStatsManager statueHostTask = Task(otherGuid, 0, 3);
+        statueHost.Activate(statueHostTask);
+        statueHost.AddPeer(1, 1, 301u, 0f, true);
+        statueHost.AddPeer(2, 2, 302u, 0f, true);
+        statueHost.AddPeer(3, 0, 303u, 0f, true);
+        statueHost.AddPeer(4, 3, 304u, 8f, true);
+        statueHost.AddPeer(5, 3, 305u, 0f, false);
+        for (int statueIndex = 0; statueIndex < 4; statueIndex++)
+            EtgMultiplayerPlugin.HuntProgressPostfix(new AIActor { EnemyGuid = string.Empty });
+        Check(statueHost.sent.Count == 0 && statueHost.Pending() == 0,
+            "four-native-empty-statue-actors-do-not-produce-group-or-ordinary-events");
+        EtgMultiplayerPlugin.StatueHuntProgressPostfix();
+        Check(statueHost.sent.Count == 2 && statueHost.destinations[0].id == 1 && statueHost.destinations[1].id == 2,
+            "group-source-keeps-event-time-eligible-audience");
+        byte[] statueFirst = statueHost.sent[0];
+        Check(EtgMultiplayerPlugin.Valid(statueFirst) && statueFirst.Length == 16 && statueFirst[6] == 1
+            && BitConverter.ToUInt32(statueFirst, 8) == 1u && BitConverter.ToUInt32(statueFirst, 12) == 301u,
+            "group-source-packet-has-kind-event-binding-without-guid");
+        Check(statueHostTask.huntProgress.CurrentActiveMonsterHuntProgress == 0
+            && statueHostTask.huntProgress.statueCalls == 0 && statueHost.Pending() == 1,
+            "group-source-broadcasts-with-different-host-task-without-rewriting-host");
+        statueHost.ClearSent();
+        EtgMultiplayerPlugin.HuntProgressPostfix(new AIActor { EnemyGuid = targetGuid });
+        Check(statueHost.sent.Count == 2 && statueHost.sent[0].Length == 48 && statueHost.sent[0][6] == 0
+            && BitConverter.ToUInt32(statueHost.sent[0], 8) == 2u,
+            "ordinary-and-group-sources-share-one-event-sequence");
+        statueHost.Ack(EtgMultiplayerPlugin.AckPacket(2u), 1, 301u);
+        statueHost.Ack(EtgMultiplayerPlugin.AckPacket(2u), 2, 302u);
+        Check(statueHost.Pending() == 1, "ordinary-ack-does-not-retire-distinct-group-event");
+
+        EtgMultiplayerPlugin statueClient = new EtgMultiplayerPlugin();
+        GameStatsManager statueTask = Task(otherGuid, 0, 3);
+        statueTask.huntProgress.ActiveQuest.QuestFlag = 35114;
+        statueTask.huntProgress.ActiveQuest.targets.Clear();
+        statueClient.Client(301u); statueClient.Activate(statueTask); statueClient.Receive(statueFirst);
+        Check(statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 1 && statueTask.huntProgress.statueCalls == 1
+            && statueTask.huntProgress.completions == 0, "qualified-group-calls-own-native-statue-method-once");
+        Check(statueClient.sent.Count == 1 && EtgMultiplayerPlugin.Valid(statueClient.sent[0])
+            && statueClient.sent[0].Length == 12 && statueClient.sent[0][6] == 0
+            && BitConverter.ToUInt32(statueClient.sent[0], 8) == 1u,
+            "group-consumption-normalizes-copied-header-to-valid-kind-zero-ack");
+        statueClient.Receive(statueFirst);
+        Check(statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 1 && statueTask.huntProgress.statueCalls == 1
+            && statueClient.sent.Count == 2, "group-retransmission-only-reacknowledges");
+        statueClient.Floor(2); statueClient.Receive(statueFirst);
+        Check(statueClient.Applied() == 1 && statueTask.huntProgress.statueCalls == 1,
+            "group-dedup-survives-same-run-floor-change");
+        statueClient.Receive(EtgMultiplayerPlugin.Event(2u, 301u, targetGuid));
+        Check(statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 1 && statueTask.huntProgress.statueCalls == 1
+            && statueClient.Applied() == 2, "ordinary-event-does-not-increment-empty-guid-statue-task");
+        statueClient.Receive(EtgMultiplayerPlugin.StatueEvent(3u, 301u));
+        Check(statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 2 && statueTask.huntProgress.completions == 0,
+            "second-distinct-group-is-not-premature-completion");
+        statueClient.Receive(EtgMultiplayerPlugin.StatueEvent(4u, 301u));
+        Check(statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 3 && statueTask.huntProgress.completions == 1,
+            "third-distinct-group-completes-at-original-three-group-limit");
+        statueClient.Receive(EtgMultiplayerPlugin.StatueEvent(5u, 301u));
+        Check(statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 3 && statueTask.huntProgress.completions == 1
+            && statueTask.huntProgress.statueCalls == 4, "full-statue-task-keeps-original-cap-and-completion");
+
+        EtgMultiplayerPlugin differentStatueClient = new EtgMultiplayerPlugin();
+        GameStatsManager nonStatueTask = Task(targetGuid, 0, 3);
+        differentStatueClient.Client(301u); differentStatueClient.Activate(nonStatueTask);
+        differentStatueClient.Receive(statueFirst);
+        Check(nonStatueTask.huntProgress.CurrentActiveMonsterHuntProgress == 0 && nonStatueTask.huntProgress.statueCalls == 1
+            && differentStatueClient.Applied() == 1, "different-own-task-consumes-group-without-award");
+        nonStatueTask.huntProgress.ActiveQuest.QuestFlag = 35114;
+        differentStatueClient.Receive(statueFirst);
+        Check(nonStatueTask.huntProgress.CurrentActiveMonsterHuntProgress == 0 && nonStatueTask.huntProgress.statueCalls == 1,
+            "switching-to-statue-task-does-not-earn-retransmitted-history");
+        nonStatueTask.huntProgress.ActiveQuest = null;
+        differentStatueClient.Receive(EtgMultiplayerPlugin.StatueEvent(2u, 301u));
+        Check(nonStatueTask.huntProgress.CurrentActiveMonsterHuntProgress == 0 && nonStatueTask.huntProgress.statueCalls == 2
+            && differentStatueClient.Applied() == 2, "no-active-task-still-consumes-group-once");
+        differentStatueClient.Client(999u); differentStatueClient.ClearSent();
+        differentStatueClient.Receive(EtgMultiplayerPlugin.StatueEvent(3u, 301u));
+        Check(differentStatueClient.sent.Count == 0 && nonStatueTask.huntProgress.statueCalls == 2,
+            "group-for-old-binding-is-not-consumed-by-rebound-client");
+
+        statueHost.Activate(statueHostTask); statueHost.ClearSent();
+        statueHost.AddPeer(6, 3, 306u, 0f, true);
+        UnityEngine.Time.unscaledTime = 10.2f; statueHost.Tick();
+        Check(statueHost.sent.Count == 0, "group-retry-respects-existing-cadence");
+        UnityEngine.Time.unscaledTime = 10.36f; statueHost.Tick();
+        Check(statueHost.sent.Count == 2 && statueHost.destinations[0].id == 1 && statueHost.destinations[1].id == 2
+            && object.ReferenceEquals(statueFirst, statueHost.sent[0]), "group-retry-keeps-packet-and-excludes-late-joiner");
+        statueHost.Ack(statueClient.sent[0], 1, 999u); statueHost.ClearSent();
+        UnityEngine.Time.unscaledTime = 10.8f; statueHost.Tick();
+        Check(statueHost.sent.Count == 2, "group-ack-wrong-envelope-binding-keeps-delivery");
+        statueHost.Ack(statueClient.sent[0], 1, 301u); statueHost.Ack(statueClient.sent[0], 1, 301u);
+        statueHost.ClearSent(); UnityEngine.Time.unscaledTime = 11.2f; statueHost.Tick();
+        Check(statueHost.sent.Count == 1 && statueHost.destinations[0].id == 2,
+            "group-ack-retires-only-own-recipient-and-duplicate-is-idempotent");
+        statueHost.Ack(EtgMultiplayerPlugin.AckPacket(1u), 2, 302u);
+        Check(statueHost.Pending() == 0, "all-group-acks-retire-group-event");
+        statueHostTask.huntProgress.ActiveQuest = null; statueHost.ClearSent();
+        EtgMultiplayerPlugin.StatueHuntProgressPostfix();
+        Check(statueHost.sent.Count == 3 && statueHostTask.huntProgress.statueCalls == 0,
+            "host-without-active-task-still-broadcasts-qualified-group");
+        statueHost.Rebind(1, 401u); statueHost.RemovePeer(2); statueHost.ClearSent();
+        UnityEngine.Time.unscaledTime = 11.6f; statueHost.Tick();
+        Check(statueHost.sent.Count == 1 && statueHost.destinations[0].id == 6,
+            "rebound-and-departed-group-audience-do-not-receive-history");
+        statueHost.Ack(EtgMultiplayerPlugin.AckPacket(3u), 6, 306u);
+        Check(statueHost.Pending() == 0, "remaining-group-audience-ack-retires-event");
+        statueHostTask.huntProgress.ActiveQuest = new MonsterHuntQuest { QuestFlag = 35114, NumberKillsRequired = 3 };
+        statueHostTask.huntProgress.CurrentActiveMonsterHuntProgress = 3;
+        statueHost.ClearSent(); EtgMultiplayerPlugin.StatueHuntProgressPostfix();
+        Check(statueHost.sent.Count == 2 && statueHostTask.huntProgress.CurrentActiveMonsterHuntProgress == 3
+            && statueHostTask.huntProgress.statueCalls == 0, "host-full-statue-task-still-broadcasts-without-second-write");
+        statueHost.Epoch(12u); statueHost.Tick();
+        Check(statueHost.Pending() == 0, "new-run-clears-old-group-deliveries");
+        statueHost.ClearSent(); EtgMultiplayerPlugin.StatueHuntProgressPostfix();
+        Check(BitConverter.ToUInt32(statueHost.sent[0], 8) == 1u, "new-run-group-source-sequence-starts-fresh");
+        statueHost.ClearSent(); statueHost.Started(false); EtgMultiplayerPlugin.StatueHuntProgressPostfix();
+        Check(statueHost.sent.Count == 0, "non-network-statue-source-keeps-native-only-path");
+        statueClient.Activate(statueTask); statueClient.ClearSent(); EtgMultiplayerPlugin.StatueHuntProgressPostfix();
+        Check(statueClient.sent.Count == 0, "client-statue-method-does-not-republish-authority-event");
+        statueTask.huntProgress.CurrentActiveMonsterHuntProgress = 0;
+        statueClient.Epoch(12u); statueClient.Receive(statueFirst);
+        Check(statueClient.Applied() == 1 && statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 1,
+            "new-epoch-resets-group-delivery-namespace-not-personal-task");
+        statueTask.huntProgress.CurrentActiveMonsterHuntProgress = 0;
+        statueClient.Wire(new Guid("03000000000000000000000000000000")); statueClient.Receive(statueFirst);
+        Check(statueClient.Applied() == 1 && statueTask.huntProgress.CurrentActiveMonsterHuntProgress == 1,
+            "new-wire-session-resets-group-delivery-namespace");
+
+        byte[] groupValid = EtgMultiplayerPlugin.StatueEvent(9u, 301u);
+        bool allGroupTruncatedRejected = true;
+        for (int length = 0; length < groupValid.Length; length++)
+        {
+            byte[] truncated = new byte[length]; Array.Copy(groupValid, truncated, length);
+            allGroupTruncatedRejected &= !EtgMultiplayerPlugin.Valid(truncated);
+        }
+        Check(allGroupTruncatedRejected, "all-truncated-group-lengths-rejected-at-boundary");
+        byte[] groupExtra = new byte[17]; Array.Copy(groupValid, groupExtra, groupValid.Length);
+        Check(!EtgMultiplayerPlugin.Valid(groupExtra), "trailing-group-bytes-rejected");
+        bad = (byte[])groupValid.Clone(); bad[6] = 0;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "group-size-with-ordinary-kind-rejected");
+        bad = (byte[])valid.Clone(); bad[6] = 1;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "ordinary-size-with-group-kind-rejected");
+        bad = (byte[])groupValid.Clone(); bad[6] = 2;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "unknown-hunt-kind-rejected");
+        bad = (byte[])groupValid.Clone(); bad[7] = 176;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "parent-revision-group-packet-rejected");
+        bad = (byte[])groupValid.Clone(); Array.Clear(bad, 8, 4);
+        Check(!EtgMultiplayerPlugin.Valid(bad), "zero-group-event-id-rejected");
+        bad = (byte[])groupValid.Clone(); Array.Clear(bad, 12, 4);
+        Check(!EtgMultiplayerPlugin.Valid(bad), "zero-group-recipient-binding-rejected");
+        bad = EtgMultiplayerPlugin.AckPacket(9u); bad[6] = 1;
+        Check(!EtgMultiplayerPlugin.Valid(bad), "group-kind-is-not-valid-on-twelve-byte-ack");
+        Check(EtgMultiplayerPlugin.Valid(groupValid), "valid-group-packet-accepted-without-guid");
         Console.WriteLine("HUNT_PROGRESS checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

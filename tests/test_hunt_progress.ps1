@@ -11,8 +11,9 @@ $fixture = Join-Path $PSScriptRoot 'HuntProgressTests.cs'
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not [string]::Equals([IO.Path]::GetDirectoryName($Out), $tempRoot, [StringComparison]::OrdinalIgnoreCase) -or
-    [IO.Path]::GetFileName($Out) -notlike 'etgm-hunt492-*') {
-    throw 'BLOCKED: output must be a new TEMP direct child named etgm-hunt492-*.'
+    ([IO.Path]::GetFileName($Out) -notlike 'etgm-hunt492-*' -and
+        [IO.Path]::GetFileName($Out) -notlike 'etgm-hunt512-*')) {
+    throw 'BLOCKED: output must be a new TEMP direct child named etgm-hunt492-* or etgm-hunt512-*.'
 }
 if (Test-Path -LiteralPath $Out) { throw 'BLOCKED: output already exists.' }
 $outputChain = [Collections.Generic.List[object]]::new()
@@ -33,7 +34,7 @@ $executable = Join-Path $Out 'HuntProgressTests.exe'
 $childrenReturned = $true
 $result = [ordered]@{ status = 'INCOMPLETE'; source = $Source; fixture = $fixture; output = $Out;
     outputOwner = $outputOwner; compileExit = $null; testExit = $null; nativeExecution = $false;
-    boundary = 'Complete actual Hunt, Protocol, Policy and ReliableStream with this worktree fixture; native hunt completion, transport, clocks and peer/session owners are stand-ins.' }
+    boundary = 'Complete actual Hunt, Protocol, Policy and ReliableStream with this worktree fixture; native ordinary/statue task completion, transport, clocks and peer/session owners are stand-ins.' }
 try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
@@ -55,7 +56,7 @@ try {
     [IO.File]::WriteAllLines((Join-Path $Out 'test.log'), [string[]]$output, [Text.UTF8Encoding]::new($false))
     $result.checks = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($output | Where-Object { $_ -match '^FAIL ' })
-    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or $result.checks -ne 41) {
+    if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or $result.checks -ne 84) {
         throw 'Fixture failed; see test.log.'
     }
     $result.status = 'PASS_OFFLINE_NOT_NATIVE'

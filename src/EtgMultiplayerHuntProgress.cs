@@ -41,35 +41,52 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             if (__0.EnemyGuid == string.Empty) return;
-            plugin.RefreshHuntProgressRun();
-            uint eventId = ++plugin.huntProgressEvent;
+            plugin.PublishHuntProgress(0, __0.EnemyGuid);
+        }
+
+        public static void StatueHuntProgressPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.PublishHuntProgress(1, string.Empty);
+        }
+
+        private void PublishHuntProgress(byte kind, string enemyGuid)
+        {
+            RefreshHuntProgressRun();
+            uint eventId = ++huntProgressEvent;
             Dictionary<PeerHandle, HuntProgressRecipient> recipients =
                 new Dictionary<PeerHandle, HuntProgressRecipient>();
-            foreach (KeyValuePair<PeerHandle, Peer> connection in plugin.peers)
+            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
             {
                 Peer peer = connection.Value;
-                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !plugin.PeerSendable(connection.Key)) continue;
-                byte[] packet = new byte[48];
+                if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout || !PeerSendable(connection.Key)) continue;
+                byte[] packet = new byte[kind == 0 ? 48 : 16];
                 Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
                 packet[4] = MsgHuntProgress;
+                packet[6] = kind;
                 packet[7] = ProtocolRevision;
                 Array.Copy(BitConverter.GetBytes(eventId), 0, packet, 8, 4);
                 Array.Copy(BitConverter.GetBytes(peer.originBinding), 0, packet, 12, 4);
-                Encoding.ASCII.GetBytes(__0.EnemyGuid, 0, 32, packet, 16);
+                if (kind == 0) Encoding.ASCII.GetBytes(enemyGuid, 0, 32, packet, 16);
                 recipients.Add(connection.Key, new HuntProgressRecipient {
                     binding = peer.originBinding,
                     packet = packet,
                     nextSend = Time.unscaledTime + HuntProgressRetryInterval
                 });
-                plugin.SendWorldPacket(packet, connection.Key);
+                SendWorldPacket(packet, connection.Key);
             }
-            if (recipients.Count != 0) plugin.pendingHuntProgress.Add(eventId, recipients);
+            if (recipients.Count != 0) pendingHuntProgress.Add(eventId, recipients);
         }
 
         private static bool HuntProgressPacketValid(byte[] data)
         {
-            if (data[7] != ProtocolRevision || data[5] != 0 || data[6] != 0) return false;
-            if (data[4] == MsgHuntProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
+            if (data[7] != ProtocolRevision || data[5] != 0) return false;
+            if (data[4] == MsgHuntProgressAck)
+                return data[6] == 0 && data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
+            if (data[6] == 1)
+                return data.Length == 16 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u;
+            if (data[6] != 0) return false;
             if (data.Length != 48 || BitConverter.ToUInt32(data, 8) == 0u || BitConverter.ToUInt32(data, 12) == 0u) return false;
             for (int index = 16; index < 48; index++)
                 if (data[index] < '0' || data[index] > '9' && data[index] < 'a' || data[index] > 'f') return false;
@@ -84,13 +101,15 @@ namespace EtgMultiplayer
             if (!appliedHuntProgress.Contains(eventId))
             {
                 MonsterHuntProgress progress = GameStatsManager.Instance.huntProgress;
-                if (progress.ActiveQuest != null && progress.ActiveQuest.ContainsEnemy(Encoding.ASCII.GetString(packet, 16, 32)))
+                if (packet[6] == 1) progress.ProcessStatuesKill();
+                else if (progress.ActiveQuest != null && progress.ActiveQuest.ContainsEnemy(Encoding.ASCII.GetString(packet, 16, 32)))
                     progress.ForceIncrementKillCount();
                 appliedHuntProgress.Add(eventId);
             }
             byte[] acknowledgment = new byte[12];
             Array.Copy(packet, 0, acknowledgment, 0, 12);
             acknowledgment[4] = MsgHuntProgressAck;
+            acknowledgment[6] = 0;
             SendWorldPacket(acknowledgment, manualPeer);
         }
 
