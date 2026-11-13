@@ -46,6 +46,8 @@
 
 ## 当前结果
 
+#494当前`0c79741d`正常保原PR514祖先，仅两恢复门免新5/7余额和两caller临时fee scope，不改unlock/path/alt/普通新角色费用/存档/255-267版本。main新full464/63/18/0diag100warn、实际源投影21/0、Cecil14/0、badge42/5/267均过；两旧版本expected执行前维护，当前14判据/值获限定支持、相对原PR两处差异仅mainGit来源。源及两轮原文分立有限核完，src/tests/tools对受检538969d7空diff后CLR/Cecil有限沿用，应用后full/badge另过。原21/14/389、缺log包装1/cleanupBLOCKED保；2/4(+0)真实Unity/三恢复/UI/余额/持久化未验，拟PR合关494/原514不关父，见[A](content-ownership-a-20261105.md)。
+
 #892当前`76a58ffa`保原PR896祖先与accepted85主线，仅灯光owner周期current/applied复用、saved独立；wire255/compat267保。main新五入口full464/63/18/0diag100warn、Visual原32后累计980、actualGit85修前compile0/run42在原32后指定MISSING_REUSE、Wire92/Integration15/badge42/5/267通过；应用后full/badge另0，src/tests/tools对受检f4b80de6空diff只main来源。源码/适配与两轮原文分立有限核完，980含32靠fixture源核、raw单独缺证保。旧2290仅历史，hashwrappers/mutationNOTRUN，2/3(+0)独立binding/GC-FPS/native/实机未验，已PR901合mainb8e6e8ad并关892/原896，正文state回读；字面归档后重复logs/staged灯光与旧死亡统计DLL已退役，保当前灯光/存心回退，旧拒清及trackedlocal W不强删；不关77/父，见[灯光](weaknet-lighting-reuse-20261113.md)。
 
 #887当前`8f7870e8`保原PR895祖先与已接受main，single18/slot+txn回复、四槽水位及ACK先于state门，wire255/full20保、compat267/0.267.0推进。main新暂存及应用后full464/63/18/0diag100warn、badge42/5/267均0；src/tests/tools对受检W4ae846a5空diff只main来源，源及两轮原文分立限定核完。旧2290局部74/0、原版70/7仅相同局部source/fixture/runner历史证据，未重跑、outer1/cleanupBLOCKED不洗。1/3(+0)，无条件once-only既有8项环refuted、第三binding缺证保，未实机；已PR900合main08252357并关887/重复895，正文state回读；两轮badge重复logs、staged存心及旧金币DLL已按来源退役，保当前存心/回退死亡统计，旧拒绝输出与tracked-local W不强删；不关父，见[存心](weaknet-heart-transactions-20261113.md)。

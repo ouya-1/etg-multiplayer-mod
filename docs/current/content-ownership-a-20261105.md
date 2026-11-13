@@ -1,6 +1,6 @@
 # A：元进度与存档归属
 
-更新：2026-11-13（仅#494当前融合）。当前accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；本阶段尚未执行检查。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。
+更新：2026-11-13（仅#494当前融合）。当前accepted基线`16441cd343ff511be52cf2580937f0552a996796`（#887/900与#892/901全接受，wire255/compat267/0.267.0），正常merge原正式PR514 head `0a4d180b2cf826129b7271222f6fa5dd72463559`、原base `d7cb3975`；当前W新full464/63/18/0diag100warn、CLR21/0、Cecil14/0、badge42/5/267均通过，源码与原文分立限定核完；正常祖先整合候选 `0c79741d`，应用后full/badge另过。当前进度：已勾2/4（本轮+0），原S1/S2保留，N1/N2不勾；原21替身/14Cecil/389full仅历史，不代当前组合结果。未实机、存档、部署或WINDOW。
 
 #486当前接受记录不变：原审计从`78e6e910`增量继续；#480原候选基线`d4c2765e`、#486原候选基线`c6ef1c20`及下文2026-11-06证据保留。从`e6908a7d`正常融合正式PR496 head `9ef18613`，受检W`0d108cf7`/应用C`86649f59`；wire255/compat266/0.266.0为该轮记录，已PR897合main`6292cce6`/关功能486及原496、正文state回读；实机未验。分类和建票数量不是功能完成率。
 
@@ -38,7 +38,7 @@
 | A19 霸权币余额 | 个人 / 回写各自存档 | — / 主机裁决后广播 | CurrencyPickup:131；FourPlayerMetaScenario:22/114；#14 | 既定：仅拾取者，不套普通硬币共享收入 |
 | A20 前厅meta库存 | 个人 / 回写各自存档 | — / — | MetaShopController:273/278；ShopItemController:630/649；#10 | 沿原生：买者解锁本人库存，不复制公共地牢货位 |
 | A21 偷窃解锁 | 个人 / 回写各自存档 | — / — | ShopItemController:604/607；#10/#442 | 既定：行动者记stat/flag，仇恨广播不授全队 |
-| A22 角色可选/续局费 | 个人 / 回写各自存档 | — / — | 9个实际FoyerCharacterSelectFlag；Foyer:306；flag:31/47/51；#494 PR514 | 当前融合待检2/4（+0）：本人已保存角色继续免再收新费，正常个人门/5或7保持；S1/S2仅原证据，N1/N2不勾 |
+| A22 角色可选/续局费 | 个人 / 回写各自存档 | — / — | 9个实际FoyerCharacterSelectFlag；Foyer:306；flag:31/47/51；#494 PR514 | 当前融合已检2/4（+0）：本人已保存角色继续免再收新费，正常个人门/5或7保持；真实三恢复/UI/持久化未验，N1/N2不勾 |
 | A23 服装/起始枪皮肤 | 个人 / 回写各自存档 | — / — | 7具CharacterCostumeSwapper:25/112；AlternateGunShrine:70 | 沿原生：实际服装看本人角色KILLED_PAST；枪皮肤看KILLED_PAST_ALTERNATE_COSTUME；PS special恒false，不私自开启 |
 | A24 Ledge等任务 | 个人 / 回写各自存档 | — / — | LedgeGoblinHelmet:26/49–57；实际FSM SetSaveFlag；#10/#14 | 缺证收窄：救出28501、三次28505/28515/28525、领奖28540已绑；完整个人交付/生成未闭环，Tailor已归A18 |
 | A25 Hector | 未裁 / 未裁 | — / — | 无已绑定具名源/FSM或可靠wiki对象 | NO_SAMPLE：不猜Hegemony，不称原版不存在 |
@@ -62,9 +62,10 @@
 
 - 仅七路径正常merge原PR514，保原祖先及当前恢复准备、后继guard、#486统计和全部主线。产品只去两个恢复selector的CanBeSelected余额门，path/非alt/Prerequisites保留；两caller共用StartRecoveryCharacterSelection，临时清IsEevee/IsGunslinger，在实际零delay native调用首段后立即还原。普通新选角、原5/7、存档、协议与版本不改，不加退款、存储或理论guard。
 - runner保Source/Out/RoslynDirectory参数：Source解析当前src或仓库根，fixture随实际Source取同树tests；原21 namedCheck不增删。编译参数加`/noconfig`及System.dll/System.Core.dll引用；新Out仅TEMP直系`etgm-resume494-*`、必须不存在，保显式Out语义。
-- finally仅清本轮生成的RecoveryCharacterCostProduct.cs与RecoveryCharacterCostTests.exe；记录并复核root/祖先owner与reparse、叶owner与reparse，owned前台compiler/run返回后再清。raw compile.log/test.log/result.json保留，不改实际源、不删old output，不外置全机metadata/hash/manifest框架；本阶段未执行清理。
-- 旧Cecil assert151/0.151.0明确过期，暂保不改、不跑；main独立核后另窄scope维护，不能据此回退当前wire255/compat267/0.267.0。原21/14/389只作历史，当前尚无编译、测试或独立静态结果。
-- 当前进度：已勾2/4（本轮+0）；S1/S2保原静态/替身/构建证据，N1/N2与三真实恢复生命周期、正常UI、低余额落盘仍未验，不做实机/存档/部署。原draft/open不合限制是2026-11-06历史；真人2026-11-11授权当前检查完成可正常PR合关，行政关闭不补勾、不当验收通过。本阶段不API、不commit/push。
+- finally仅清本轮生成的RecoveryCharacterCostProduct.cs与RecoveryCharacterCostTests.exe；记录并复核root/祖先owner与reparse、叶owner与reparse，owned前台compiler/run返回后再清。raw compile.log/test.log/result.json字面归档后重复logs已限定退役；两个generated自清，不改实际源、不删old output，不外置全机metadata/hash/manifest框架。
+- 旧Cecil两版本期望执行前经独立比較核确认过期，另单文件仅维护255/0.267.0；原14Check保。本轮实际sourceverifier支持当前值与14判据，未亲核相对原PR仅两期望差异，该差异只mainGit来源，不回退wire255/compat267。原21/14/389历史保，未重跑。
+- 当前受检W538969d7/应用C0c79741d，source12调用/6源及raw另3证据限定核完：两真实selector/fee helper和原Foyer零delay首yield前Begin/回调得到静态支持；fixture自造MoveNext/fee/UI、Cecil指令位置非CFG，不当实际Unity/扣费/存档。main实际full464/63/18/diag0warn100、CLR21/0、Cecil14/0、badge42/5/267，应用后full/badge另过；全src/tests/tools对候选空diff只是main来源，新CLR/Cecil相同输入有限沿用不冒C重跑。精确命令/退出/字面原文见[暂存](evidence-resume494-current-20261113/staged-r1/execution.md)/[应用](evidence-resume494-current-20261113/staged-r1/application.md)/[当前](evidence-resume494-current-20261113/current-r1/result.json)。当前2/4（+0），三真实恢复/UI/永久余额/持久化及独立binding未验，拟正常PR合关不补勾。
+
 
 ## #486当前融合（2026-11-13）
 
