@@ -68,6 +68,29 @@ public static class EnemyChildAnimatorWireTests
             && a.seq == b.seq;
     }
 
+    private static byte[] allocationSink;
+
+    private static void CheckPacketAllocation(EnemyChildAnimatorWire.Record[] records, int count)
+    {
+        const int iterations = 1000;
+        var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread");
+        if (method == null) throw new NotSupportedException("allocation counter unavailable");
+        var allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
+        int length = EnemyChildAnimatorWire.HeaderSize + count * EnemyChildAnimatorWire.RecordSize;
+        for (int i = 0; i < 100; i++)
+            allocationSink = EnemyChildAnimatorWire.Build(records, 0, count, Revision);
+        long before = allocated();
+        for (int i = 0; i < iterations; i++)
+            allocationSink = EnemyChildAnimatorWire.Build(records, 0, count, Revision);
+        long encoded = allocated() - before;
+        before = allocated();
+        for (int i = 0; i < iterations; i++) allocationSink = new byte[length];
+        long packetOnly = allocated() - before;
+        Console.WriteLine("ALLOCATION records=" + count + " encoded=" + encoded + " packetOnly=" + packetOnly);
+        Check(encoded == packetOnly, "encoding allocates only its returned packet for " + count + " records");
+        GC.KeepAlive(allocationSink);
+    }
+
     public static int Main()
     {
         try
@@ -226,6 +249,8 @@ public static class EnemyChildAnimatorWireTests
             Check(EnemyChildAnimatorWire.IsNewer(1u, 0xFFFFFFFFu), "seq wraps");
             Check(!EnemyChildAnimatorWire.IsNewer(0xFFFFFFFFu, 1u), "pre-wrap seq is older");
 
+            CheckPacketAllocation(many, 1);
+            CheckPacketAllocation(many, EnemyChildAnimatorWire.MaxRecords);
             Console.WriteLine("ENEMY_CHILD_ANIMATOR_WIRE PASS checks=" + checks);
             return 0;
         }
