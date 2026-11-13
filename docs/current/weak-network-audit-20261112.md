@@ -54,6 +54,10 @@
 
 #841已PR850合入关闭，限定游标单调/匀速反例，完整后置冻结partial保；#840已PR854合入关闭，限定当前无槽合法Assign接续旧waiter，非终生首次、Reject再Assign未验。两项均当前编译/相关回归与分立限定核完，未实机，详情见各专题。未交付项仍需最小修复/执行/独立核；连接origin等未核范围不当确认缺陷。
 
+## 当前音频子范围
+
+#898 隔离候选（base1f46）：host Site6仅Event播lower/stop，一行消费修复，End前置及wire不改。r2真实capture/移动/入箱目标当前403/0，Git修前403/4恰误播断言、其它399 PASS；full464编译0。产品/夹具/原文限定独立核完成，正式PR待交付。r1同403/8前置失败与拒清BLOCKED保；r2四再生输出已清，未实机/听感/Steam。#899满窗RelayEnd另已立票未编辑，不混入；recovery identity/音频Switch/NPC残片条件RAW未封口，宝箱永久Recovering RAW已被正常Vitals收敛分支反驳，不新增产品修改。见[位置误播](weaknet-audio-position-20261113.md)。完整审查仍未完成。
+
 ## 实际覆盖
 
 按传输、会话恢复、玩家播放/弹丸/枪、世界事务、敌人/Boss五轴做了首轮只读扫描并深读核心路径。包含UDP/Legacy/Sockets收发与native桥主要收发释放、Session/Identity/Floors/Recovery主链、Playout/SampleHistory/ProjectileMotion、Stats及部分币/拾取/神龛事务、BossChildren与若干专用分片链。
