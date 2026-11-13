@@ -2,7 +2,7 @@
 
 ## 当前积压入口
 
-2026-11-13 PR904后完整分页：开放Issue **87**、PR **35**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
+2026-11-13 PR908后完整分页：开放Issue **87**、PR **36**，无开放PR的head已在main；数字仅该时点快照，不用减法估后续数。PR718–743、748、760、765、772–777已合；#588及#579保2/3(+0)、#754及#766/#769保3/3(+0)关闭；#750/#757/#758/#763各3/3(+0)、#745 4/4(+0)关闭，实机未验；#440/#548保2/4、2/3，#474/#534/#744保2/4、2/3、3/3，#747/#749保3/3，本轮均+0关闭。#414工具此前3/3(+3)关闭，原PR417被后续实现包含而非平台merge。以下PR715数字为旧快照。
 
 [#747](issue747-corpse-grace-20261111.md)/[#749](issue749-playout-source-time-20261111.md)经PR765合入；组合完整442源compile0、死亡宽限15/0、播放28/0及静态4接线，保3/3(+0)。当前#750/#757/#758/#763组合`0f31a4ff`基于`d960feb3`：独立执行完整442源0错误73警告、相位10/0与修前0/2、心跳192/0与修前192/23、重置8/0与修前8/3、补弹12/0与修前12/2；所有负控compile0/run1、正常终点，无少跑。两network产品/runner/full已限定独立确认，额度402原scope停止保留partial/BLOCKED；独立窄scope已交内部日志确认，pickup两票单点修复/四组终点亦独立confirmed。baseline全文仅采用执行checker结论，verifier未亲读来源回执，不将该项说成其独立核验；cleanup仅据回执。未实机/部署/发行、未用WINDOW。
 
@@ -46,7 +46,7 @@
 
 ## 当前结果
 
-#492当前`7ee60667`正常保原PR522祖先及accepted6943全部能力，E5/E6资格与ACK、wire255/compat268/0.268.0。main非编辑新full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode201可达/policy200/93delta/1未分类/0reasons及自测、badge42/0+wiring5/268均过；应用后full/badge另过，src/tests/tools对受检581dacb7空diff仅main来源，三局部检查有限复用。产品/夹具及两轮原文分立有限核完；原41/19版本维护由原PR差异窄补，初unverifiable保。2/4(+0)，N1/N2/真正Harmony/通知/存档/持久化未验；旧CS0246/Plan拒绝/旧41-19-390/cleanupBLOCKED不洗。当前生成EXE/依赖自清、字面后重复logs已退役，必要current/rollback/真实Parser保，拟正常合关不实机、不关父，见[A](content-ownership-a-20261105.md)。
+#492当前`7ee60667`正常保原PR522祖先及accepted6943全部能力，E5/E6资格与ACK、wire255/compat268/0.268.0。main非编辑新full465/63/18/0diag100warn、CLR41/0、Cecil19/0、opcode201可达/policy200/93delta/1未分类/0reasons及自测、badge42/0+wiring5/268均过；应用后full/badge另过，src/tests/tools对受检581dacb7空diff仅main来源，三局部检查有限复用。产品/夹具及两轮原文分立有限核完；原41/19版本维护由原PR差异窄补，初unverifiable保。2/4(+0)，N1/N2/真正Harmony/通知/存档/持久化未验；旧CS0246/Plan拒绝/旧41-19-390/cleanupBLOCKED不洗。当前生成EXE/依赖自清、字面后重复logs已退役，必要current/rollback/真实Parser保；已PR908合mainf71d23b0并关492/原522、正文state回读，合后staged猎杀/更旧续局费DLL退役、保当前猎杀/回退音频，不关父，见[A](content-ownership-a-20261105.md)。
 
 #898当前`ec16800a`正常保原PR902/head0ea8祖先与accepted6306全部主线，wire255/compat267/0.267.0不改。main非编辑新current403/0、actualGit6306修前403/4四target（其余399据summary）、full464/63/18/0diag100warn、badge42/0+wiring5/0.267.0均过；应用后full/badge另过，源及两轮原文分立有限核完，src/tests/tools对受检3133b477空diff仅main来源。原第三条逐句独立5Read/5记录确认只需限定核与来源/失败/清理/缺证保留，补3/3（本轮+1）；此前2/3追加binding门的判断保为历史，完整binding/归档/最终清理独立核及实机仍缺证。原1f46 r1前置403/8FAILED、cold全Session与旧拒清/hashBLOCKED保，新generated集合缺native-compile.log预检BLOCKED/noRemove，不改集合换路。已PR904合main887e1435并关898/原902、正文state回读。不混899、不关220/372；两轮badge四重复logs及staged音频/旧灯光DLL已按来源退役，保当前音频/回退续局费；generated拒清和trackedlocal W不强删。见[位置误播](weaknet-audio-position-20261113.md)与[当前证据](evidence-audio898-current-20261113/current-r1/verification.md)。
 
