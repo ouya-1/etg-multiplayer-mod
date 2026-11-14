@@ -3,6 +3,7 @@
   "pullRequest": 971,
   "candidate": "1d350d44245e450182f22ca2028feeadc9bfaee1",
   "baseline": "1c294063c1fe6a944753756bc04b60bffe2fbea7",
+  "mergeCommit": "5c01cb878f54ea4d5f1bec134ca6b308eb47b66a",
   "executorRole": "independent execution-only agent",
   "rawRoot": "C:/Users/admin/AppData/Local/Temp/etgm-914-check-20261114",
   "rawSummary": "execution-summary.json",
@@ -101,7 +102,21 @@
     "remainingReadScope": "none",
     "warningCountSource": "builder statistics"
   },
-  "cleanup": "Runner scratch and full-build DLL removed; old-source export pending independent review completion.",
+  "combinedFull": {
+    "candidate": "67c5ff940c60d81361b0492a4f4c6b97d02481e1",
+    "includedPullRequest": 969,
+    "result": "combined-full/result.json",
+    "runnerExit": 0,
+    "compilerExit": 0,
+    "sources": 483,
+    "pngResources": 63,
+    "references": 18,
+    "warnings": 102,
+    "errors": 0,
+    "behaviorSuitesRerun": false,
+    "candidateRetained": false
+  },
+  "cleanup": "Runner scratch and both full-build DLLs removed. Automatic approval rejected deletion of old-source, old-src.zip and duplicate top-level stdout/stderr before launch with blocked by policy. No retry or workaround; original case logs/results/commands retained.",
   "limits": [
     "Unity effects and transport refusal are fixture boundaries, not native or Steam SDK measurements.",
     "443 damage200/radius8/doesStrike/doesGoop are explicit fixture values, not a new installed-resource inspection.",

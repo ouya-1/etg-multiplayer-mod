@@ -83,11 +83,13 @@
 
 ## #914 主动道具窗内空洞（2026-11-14）
 
-从main `1c294063`继续，产品`c6ff6d48`与测试`aca41b24`正常融合为受检`1d350d44`，提交[PR971](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/971)。主机highest改64位真退休窗口，已有答案优先；执行入口与普通终态拒绝标位，Deferred不标，重绑/reset清两表。客户端即时发送、#911慢重试、权限/冷却/ACK与wire255/compat281不改。只覆盖age0..63空洞，原预检仍可能拒绝，不恢复strike/goop原始相位、不承诺无限弱网。
+从main `1c294063`继续，产品`c6ff6d48`与测试`aca41b24`正常融合为受检`1d350d44`；[PR971](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/971)已合main5c01cb87并关#914。主机highest改64位真退休窗口，已有答案优先；执行入口与普通终态拒绝标位，Deferred不标，重绑/reset清两表。客户端即时发送、#911慢重试、权限/冷却/ACK不改，原914本身不改wire255/compat281。只覆盖age0..63空洞，原预检仍可能拒绝，不恢复strike/goop原始相位、不承诺无限弱网。
 
 独立执行固定候选：完整authority328/0，含原290与#911全部79；实际Git旧源同新夹具编译0/运行1、328/15，八指定目标全失败且仅#914新例失败；16变异均编译0/运行1、正常SUMMARY并命中各自目标。完整483源/63PNG/18refs编译0错误103警告，三个runner均exit0、一次执行无重跑。旧C10四Check未删，1→3→2改为1→66→2(age64)、unknown改67，另补近距真实行为；原失败日志不改。三普通空洞均经真实Submit/host/结果/pending链，443字段和传输拒收仍为夹具，不能当资源/SDK或游戏副作用验收。详见[轻量结果](evidence-active914-20261114/result.json)，原始输出在TEMP `etgm-914-check-20261114`。
 
-产品、夹具和原始结果均独立限定confirmed：两侧328个断言同名同序，原290全PASS；16变异逐raw/JSON一致。执行和静态职责分开；103警告仅采用builder统计。当前进度：已勾 3/3（本轮 +3），仅本票离线判据。runner已清生成程序集与full候选；读者已结束，Git旧源导出按本轮来源退役。无实机、部署、发行或WINDOW；原partial/FAIL/BLOCKED保留，父#6不因本修复关闭。
+产品、夹具和原始结果均独立限定confirmed：两侧328个断言同名同序，原290全PASS；16变异逐raw/JSON一致。执行和静态职责分开；103警告仅采用builder统计。随后正常融合已合#969为组合67c5ff94，双方产品路径保持，源码0.282.0/wire255/compat282；独立完整483源/63PNG/18refs编译0错误102警告，未重跑行为套件。当前进度：已勾 3/3（本轮 +3），仅本票离线判据。
+
+runner已清生成程序集与两full候选；旧源导出/zip及重复日志清理被自动审批拒绝，仅报blocked by policy，保留BLOCKED且未绕过。逐项raw/结果/命令保留；含tracked local的工作树整树退役仍受prune旧SHA要求阻断。无实机、部署、发行或WINDOW；原partial/FAIL/BLOCKED保留，父#6不因本修复关闭。
 
 ## 实际覆盖
 
