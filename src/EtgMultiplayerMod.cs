@@ -7042,6 +7042,7 @@ namespace EtgMultiplayer
             else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); }
             else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
             else if (type == MsgSellPickup) { if (IsClient) HandleSellPickup(data); }
+            else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, source); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
             else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
@@ -7705,6 +7706,8 @@ namespace EtgMultiplayer
                     return IsCompletePickupStatePacket(data);
                 case MsgSellPickup:
                     return IsCompleteSellPickupPacket(data);
+                case MsgSellControl:
+                    return IsCompleteSellControlPacket(data);
                 case MsgSettlement:
                     // R11（计划 14.3.3）：[7] 是结束原因，所以协议号在 [13]。
                     // R12：表头从 20 长到 68（freezeTick/commitCut/membership/settlementId/branch/

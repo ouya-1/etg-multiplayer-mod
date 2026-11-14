@@ -331,7 +331,7 @@ namespace EtgMultiplayer
                 || type == MsgSpiceState
                 || type == MsgCloverReport
                 || type == MsgPickupDrop || type == MsgPickupSpawn
-                || type == MsgSellPickup
+                || type == MsgSellPickup || type == MsgSellControl
                 || type == MsgPickupClaim || type == MsgPickupRemove || type == MsgSettlement
                 || type == MsgPickupAck || type == MsgPickupDropAck || type == MsgPickupReject
                 || type == MsgNpcTradeRequest || type == MsgNpcTradeReply
@@ -735,6 +735,11 @@ namespace EtgMultiplayer
             // Receiver storage ACKs do not authorize gameplay or complete recovery.
             if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
             { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
+            if (packet[4] == MsgSellControl)
+            {
+                if (currentEnvelopeBinding == connection.originBinding) HandleSellControl(packet, source);
+                return;
+            }
             if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return; }
             if (packet[4] == MsgHuntProgressAck)
             { HandleHuntProgressAck(packet, connection); return; }
