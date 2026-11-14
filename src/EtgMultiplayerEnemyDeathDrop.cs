@@ -307,6 +307,8 @@ namespace EtgMultiplayer
                         prefabs[index] != null ? prefabs[index].name : string.Empty);
                     record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
                     record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
+                    record.forceZ = EnemyDeathDropWire.QuantizeForce(force.z);
+                    record.additionalHeightBoost = EnemyDeathDropWire.QuantizeHeight(debris.additionalHeightBoost);
                     record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
                     record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
                     record.height = EnemyDeathDropWire.QuantizeHeight(height);
@@ -483,6 +485,8 @@ namespace EtgMultiplayer
                             ? sources[index].gameObject.name : string.Empty);
                     record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
                     record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
+                    record.forceZ = EnemyDeathDropWire.QuantizeForce(force.z);
+                    record.additionalHeightBoost = EnemyDeathDropWire.QuantizeHeight(debris.additionalHeightBoost);
                     record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
                     record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
                     record.height = EnemyDeathDropWire.QuantizeHeight(height);
@@ -672,7 +676,7 @@ namespace EtgMultiplayer
             Vector3 position = new Vector3(EnemyDeathDropWire.SpawnOf(record.spawnX),
                 EnemyDeathDropWire.SpawnOf(record.spawnY), 0f);
             Vector3 force = new Vector3(EnemyDeathDropWire.ForceOf(record.forceX),
-                EnemyDeathDropWire.ForceOf(record.forceY), 0f);
+                EnemyDeathDropWire.ForceOf(record.forceY), EnemyDeathDropWire.ForceOf(record.forceZ));
             float height = EnemyDeathDropWire.HeightOf(record.height);
             float spin = EnemyDeathDropWire.SpinOf(record.spin);
             GameObject spawned = null;
@@ -729,6 +733,9 @@ namespace EtgMultiplayer
                 return false;
             }
             debris.Trigger(force, height, spin > 0f ? spin : 1f);
+            // 仅通用无参launcher有此原生额外高度速度；头盔/骨屑不改。
+            if (record.kind == EnemyDeathDropWire.KindDebris)
+                debris.additionalHeightBoost = EnemyDeathDropWire.HeightOf(record.additionalHeightBoost);
             deathDropReplayed++;
             if (record.kind == EnemyDeathDropWire.KindSpawnBones) deathDropBonesReplayed++;
             return true;
