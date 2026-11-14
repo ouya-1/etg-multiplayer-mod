@@ -1,17 +1,20 @@
 #requires -Version 7.0
-# #371 offline narrow regression: compiles the real keybullet disappearing source with
-# minimal explicit shape stubs. It never starts the game and never deploys anything.
-param([string]$OutputDirectory = '')
+# #371 / #949 offline narrow regression: compiles the specified real keybullet source
+# with explicit shape stubs. It never starts the game and never deploys anything.
+param([string]$OutputDirectory = '', [string]$SourcePath = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $project 'build/keybullet-fade' }
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+if ($OutputDirectory -and -not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE_TEMP_PATH' }
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $tempRoot ('keybullet-fade-' + [guid]::NewGuid().ToString('N')) }
+if (-not $run.StartsWith($tempRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'OUTPUT_MUST_BE_ABSOLUTE_TEMP_PATH' }
 if (Test-Path -LiteralPath $run) {
     if (@(Get-ChildItem -LiteralPath $run -Force).Count -ne 0) { throw ('OUTPUT_NOT_FRESH: ' + $run) }
 } else {
     $null = New-Item -ItemType Directory -Path $run
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
-$source = Join-Path $project 'src/EtgMultiplayerEnemyFormKeybullet.cs'
+$source = if ($SourcePath) { [IO.Path]::GetFullPath($SourcePath) } else { Join-Path $project 'src/EtgMultiplayerEnemyFormKeybullet.cs' }
 $test = Join-Path $PSScriptRoot 'KeybulletFadeTests.cs'
 $exe = Join-Path $run 'KeybulletFadeTests.exe'
 $sources = @($source, $test)
@@ -22,9 +25,7 @@ $result = [ordered]@{
     nativeUnityExecution = $false
     boundary = 'offline shape stubs only; not Unity rendering; no game launch or deployment'
     productSource = $source
-    productSourceSha256 = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
     testSource = $test
-    testSourceSha256 = (Get-FileHash -LiteralPath $test -Algorithm SHA256).Hash
     compileCommand = $compileCommand
     compileExitCode = $compileExit
     compileOutput = @($compileOutput | ForEach-Object { [string]$_ })
