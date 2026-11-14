@@ -701,7 +701,6 @@ namespace EtgMultiplayer
                             BitConverter.ToUInt32(data, PacketSize + HeartbeatDatagramCountSize),
                             BitConverter.ToUInt32(data, PacketSize + HeartbeatDatagramCountSize + 4),
                             NowStampMs());
-                        // 立刻把回显送回去（限速 150ms、只对新时刻），否则显示值里会混进一个心跳周期。
                         PromptHeartbeatReply(origin, connection);
                         // 用户需求（2026-09-22）：Host 权威 Ping 表（低频，每 5s 一次）—— 读进来后
                         // 四端显示同一份数据（客户端不自己算别人的延迟）。
@@ -851,6 +850,12 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer connection)
         {
             if (connection == null) return;
+            connection.lastSentStamp = 0u;
+            connection.lastPeerStamp = 0u;
+            connection.rttMs = -1f;
+            connection.lastRttSampleAt = 0f;
+            connection.nextPingAt = 0f;
+            connection.rttEchoMisses = 0;
             // A retained participant is not a receipt from its next connection.
             connection.loadedFloor = 0;
             connection.drillRoomReplayCursor = 0;
@@ -953,6 +958,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 pendingDrillRoomEvents.Clear();
+                ClearPingSnapshot();
                 ClearPlayerShotState();
                 ClearCoopPastDuel();
                 ClearSuperhotClock();

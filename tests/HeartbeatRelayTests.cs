@@ -3,9 +3,14 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
+    public enum SendResult { Sent, BufferConsumed, WouldBlock }
     // Only time, vectors, peer storage and the transport boundary are substitutes.
     // The receiver, relay, accounting, RTT, reply writer and ping table are product slices.
-    public static class Time { public static float unscaledTime; }
+    public static class Time
+    {
+        public static float unscaledTime;
+        public static float realtimeSinceStartup { get { return unscaledTime; } }
+    }
     public struct Vector2
     {
         public float x, y;
@@ -44,7 +49,7 @@ namespace EtgMultiplayer
             public ushort floor;
             public PeerHandle handle;
             public bool hasPos, hasPoseSeq, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume, remoteMetalSkin;
-            public float lastRx, lastPacketTime, poseUpdatedAt, rttMs, sprLocalX, nextPromptReplyAt;
+            public float lastRx, lastPacketTime, poseUpdatedAt, rttMs, sprLocalX, nextPingAt, lastRttSampleAt;
             public Vector2 velocity;
             public Vector3 prevNetPos, netPos, lastPos;
             public uint poseSeq, originBinding, peerDatagramsSent, peerDatagramsDecoded;
@@ -68,10 +73,11 @@ namespace EtgMultiplayer
         private static void LogPoseAvailability(Peer p, bool available, string reason, uint seq) { throw new NotSupportedException("Pose path"); }
         private static float SampleArrivalTime() { return Time.unscaledTime; }
         private static void LogBoth(string message) { }
-        private void SendTo(byte[] packet, PeerHandle to)
+        private SendResult SendTo(byte[] packet, PeerHandle to)
         {
             sent.Add(new KeyValuePair<PeerHandle, byte[]>(to, (byte[])packet.Clone()));
             peers[to].datagramsSentTo++; // successful send boundary; no networking in this suite
+            return SendResult.Sent;
         }
         private static void Check(bool ok, string name)
         {
@@ -144,7 +150,7 @@ namespace EtgMultiplayer
                 "relay-link-baseline-" + label);
             Check(link.lastPeerStamp == 800 && link.lastSentStamp == 900 && link.rttMs == 80 && link.rttEchoMisses == 2,
                 "relay-link-ping-" + label);
-            Check(link.nextPromptReplyAt == 0 && link.datagramsSentTo == 50 && link.heartbeatPacket == null && client.sent.Count == 0,
+            Check(link.nextPingAt == 0 && link.datagramsSentTo == 50 && link.heartbeatPacket == null && client.sent.Count == 0,
                 "relay-no-prompt-" + label);
             Check(player.lastRx == 0 && player.handle.Equals(A) && player.rttMs == 55 && client.remotePlayers[0].lastRx == 4,
                 "relay-slot-keepalive-" + label);
@@ -168,16 +174,17 @@ namespace EtgMultiplayer
                 && link.datagramDecodedBase == (count && !baseline ? 90u : 70u)
                 && link.datagramBaselineEpoch == 7 && link.datagramBaselineBinding == 11
                 && p.heartbeatCountAbsent == (count ? 0 : 1), label + "-count-baseline");
-            Check(link.lastPeerStamp == (ping ? 333u : 800u) && link.lastSentStamp == (ping ? 1000u : 900u)
+            Check(link.lastPeerStamp == (ping ? 0u : 800u) && link.lastSentStamp == (ping ? 0u : 900u)
                 && Math.Abs(link.rttMs - (ping ? 86f : 80f)) < 0.001f && link.rttEchoMisses == 2
+                && link.lastRttSampleAt == (ping ? 1f : 0f)
                 && player.rttMs == (ping ? link.rttMs : 55f), label + "-rtt");
             Check(p.sent.Count == (ping ? 1 : 0) && link.datagramsSentTo == (ping ? 51u : 50u)
-                && Math.Abs(link.nextPromptReplyAt - (ping ? 1.15f : 0f)) < 0.001f, label + "-prompt");
+                && link.nextPingAt == 0f, label + "-prompt");
             if (ping)
             {
                 byte[] reply = p.sent[0].Value;
                 Check(p.sent[0].Key.Equals(origin) && reply[4] == MsgHeartbeat && reply[5] == p.mySlot
-                    && BitConverter.ToUInt32(reply, 24) == 50 && BitConverter.ToUInt32(reply, 28) == 1000
+                    && BitConverter.ToUInt32(reply, 24) == 50 && BitConverter.ToUInt32(reply, 28) == 0
                     && BitConverter.ToUInt32(reply, 32) == 333 && reply[36] == 0, label + "-echo-wire");
             }
             bool table = clientRole && size == 45;

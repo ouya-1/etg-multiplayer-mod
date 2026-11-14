@@ -134,6 +134,8 @@ namespace EtgMultiplayer
 
         // 用户需求（2026-09-22）：证明四端显示的是**同一份** Host 权威数据。有界输出：每 5s 一行。
         private readonly float[] pingRowProbe = new float[4] { -1f, -1f, -1f, -1f };
+        private readonly string[] pingRowText = new string[4];
+        private int pingVisibleMask;
         private float nextPingProbeAt;
 
         private void LogPingRows()
@@ -141,8 +143,11 @@ namespace EtgMultiplayer
             if (Time.unscaledTime < nextPingProbeAt) return;
             nextPingProbeAt = Time.unscaledTime + 5f;
             LogBoth("HUD-PING role=" + (IsClient ? "client" : "host")
-                + " s0=" + PingText(pingRowProbe[0]) + " s1=" + PingText(pingRowProbe[1])
-                + " s2=" + PingText(pingRowProbe[2]) + " s3=" + PingText(pingRowProbe[3])
+                + " s0=" + ((pingVisibleMask & 1) != 0 ? pingRowText[0] : "--")
+                + " s1=" + ((pingVisibleMask & 2) != 0 ? pingRowText[1] : "--")
+                + " s2=" + ((pingVisibleMask & 4) != 0 ? pingRowText[2] : "--")
+                + " s3=" + ((pingVisibleMask & 8) != 0 ? pingRowText[3] : "--")
+                + " visible=" + pingVisibleMask + " own=" + mySlot
                 + " local[" + PingText(LocalPingMs(0)) + "," + PingText(LocalPingMs(1)) + ","
                 + PingText(LocalPingMs(2)) + "," + PingText(LocalPingMs(3)) + "]"
                 + " table[" + PingText(DisplayedPingMs(0)) + "," + PingText(DisplayedPingMs(1)) + ","
@@ -158,6 +163,7 @@ namespace EtgMultiplayer
         private void DrawTeamVitals()
         {
             teamVitalsBottom = 0f;
+            pingVisibleMask = 0;
             GameManager gm = GameManager.Instance;
             GameUIRoot ui = GameUIRoot.Instance;
             if (!sessionStarted || gm == null || gm.IsFoyer || gm.IsLoadingLevel || GameManager.IsBossIntro
@@ -194,40 +200,36 @@ namespace EtgMultiplayer
                 PlayerVitals vitals;
                 if (!playerVitals.TryGetValue(slot, out vitals)) continue;
                 bool local = slot == mySlot;
-                Peer peer = null;   // 延迟列要读它，所以先给初值（`local` 为真时 TryGetValue 不执行）
-                bool connected = local || remotePlayers.TryGetValue(slot, out peer);
-                PlayerRunStats stats;
+                bool connected = local || remotePlayers.ContainsKey(slot);
                 string name = FitHudLabel(DisplayName(slot));
                 // "P2 name" in the slot's own color: the number is always
                 // readable even when two players pick the same character or a
                 // name is missing, and the color matches the head marker.
-                // 用户需求（2026-09-21）：**名字后面**再跟这一路的联机延迟（`42ms`；本机/未测到为 `--`）。
                 // 名字因此收紧到 9 个字符，健康值列右移到 x+170，给延迟腾出 `x+112` 这一列。
                 string label = "P" + (slot + 1) + (name == "P" + (slot + 1) ? "" : " " + FitHudLabel(name, 9));
                 Color beforeRow = GUI.color;
                 GUI.color = SlotColor(slot);
                 GUI.Label(new Rect(origin.x + 12f * scale, y, 100f * scale, 19f * scale), label, teamNameStyle);
                 GUI.color = beforeRow;
-                // 语义（用户 2026-09-21 澄清）：这一列显示的是**该玩家与主机之间的往返延迟**（星型拓扑里
-                // 客户端只与主机有直连）。于是：
-                //   * 主机屏幕上：主机自己那一行 `--`（它本身就是主机），每个客户端那一行 = 它与主机的 RTT；
-                //   * 客户端屏幕上：**自己那一行** = 自己到主机的 RTT（它唯一的一条链路），
-                //     主机那一行与其它客户端那一行都是 `--`（客户端之间没有直连，测不到）。
                 // 用户需求（2026-09-22，Host 权威）：B/C/D 只测"自己 ↔ 主机"的 RTT，主机把四端数值
                 // **每 5s 广播一次**；四端一律显示主机广播的那份 ⇒ 数值来源一致。
                 // 主机自己那一行没有"到主机"的链路，仍是 `--`；表里缺的槽位（未连接/超时）也是 `--`。
                 // #361：主机也读自己**已发布**的那份表（发布时冻结的四个值），客户端读收到的同一份表；
                 // 无表/未知/过期一律 `--`，不再回退到本端自己测的 RTT（那会让同一槽位在不同屏幕上不同源）。
                 float latencyMs = DisplayedPingMs(slot);
-                string latency = latencyMs < 0f ? "--" : Mathf.RoundToInt(latencyMs) + "ms";
-                pingRowProbe[slot] = latencyMs;
+                if (pingRowText[slot] == null || pingRowProbe[slot] != latencyMs)
+                {
+                    pingRowProbe[slot] = latencyMs;
+                    pingRowText[slot] = PingText(latencyMs);
+                }
+                pingVisibleMask |= 1 << slot;
                 Color beforeLatency = GUI.color;
                 GUI.color = latencyMs < 0f
                     ? new Color(0.65f, 0.65f, 0.65f)
                     : latencyMs > 300f ? new Color(1f, 0.45f, 0.4f)
                     : latencyMs > 150f ? new Color(1f, 0.85f, 0.35f)
                     : new Color(0.85f, 1f, 0.85f);
-                GUI.Label(new Rect(origin.x + 112f * scale, y, 56f * scale, 19f * scale), latency, teamLatencyStyle);
+                GUI.Label(new Rect(origin.x + 112f * scale, y, 56f * scale, 19f * scale), pingRowText[slot], teamLatencyStyle);
                 GUI.color = beforeLatency;
                 y += 19f * scale;
                 Color before = GUI.color;
