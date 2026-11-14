@@ -111,7 +111,19 @@ namespace UnityEngine
             if (type == null) return null;
             foreach (MonoBehaviour component in components)
                 if (component != null && type.IsInstanceOfType(component)) return component;
+            foreach (Component component in attached)
+                if (component != null && type.IsInstanceOfType(component)) return component;
             return null;
+        }
+        // #924 probe: an already constructed component (the AIActor a FixtureEnemy registered)
+        // must be reachable from its own GameObject, exactly like the native prefab hierarchy.
+        // AIActor derives from Component here (GameActor), while the real one is a MonoBehaviour,
+        // so the attached instance is kept in its own list and matched by the non-generic lookup.
+        private readonly List<Component> attached = new List<Component>();
+        public void FixtureAttach(Component component)
+        {
+            component.gameObject = this;
+            attached.Add(component);
         }
     }
 }
@@ -641,6 +653,40 @@ public static partial class AudioCaptureTests
             Require(bound.Length == 0);
             Require((long)Get(p, "dragunThunderCaptured") == 0L);
             Require((long)Get(p, "dragunThunderSkipped") == 1L);
+        });
+        // #924 probe: the global PostEvent prefix has no event-name filter, so a music call that
+        // the native controller posts ON THE BOSS OBJECT (SwitchToBossMusic's Stop_MUS_All and the
+        // selected track both use `base.gameObject`, decompiled/DungeonFloorMusicController.cs:185-186)
+        // is admitted by the enemy roster and replayed on the client as an enemy SFX.
+        // The three naming forms below are the ones the shipped SFX.bnk actually uses; the last one
+        // (`Play_Mus_State_Reset`) is lowercase, which is why the predicate ignores case.
+        foreach (string music in new[] { "Stop_MUS_All", "Play_MUS_Boss_Theme_Dragun_02",
+            "MUS_Lich_Phase_02", "Stop_MUS_Boss_Theme", "Play_Mus_State_Reset" })
+        {
+            string m = music;
+            Test("music-event-must-not-enter-enemy-sfx-lane-" + m, delegate {
+                var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+                // The boss is an AIActor on its own GameObject; the native music call uses that
+                // GameObject as the emitter, so the roster lookup really does resolve here.
+                actor.gameObject.FixtureAttach(actor);
+                Set(p, "enemyScriptAudioHookInstalled", true);
+                EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
+                    new object[] { m, actor.gameObject });
+                Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+                Require(bound.Length == 0);
+            });
+        }
+        // #924 control: the music filter must not swallow ordinary enemy script events, including
+        // names that merely contain "MUS" without the `_MUS_` segment the native events all carry.
+        Test("non-music-enemy-sfx-still-captured", delegate {
+            var p = New(); var actor = new AIActor(); p.FixtureEnemy(17, actor, 2);
+            actor.gameObject.FixtureAttach(actor);
+            Set(p, "enemyScriptAudioHookInstalled", true);
+            EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
+                new object[] { "Play_ENM_MUSICBOX_01", actor.gameObject });
+            Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
+            Require(bound.Length == 1);
+            Require((string)Value(bound, 0, "eventName") == "Play_ENM_MUSICBOX_01");
         });
         foreach (string fault in new[] { "roster-replace", "roster-remove", "actor-replace", "enable", "floor", "source-owner", "companion" })
         {
