@@ -1,24 +1,46 @@
+param(
+    [Parameter(Mandatory)][string]$DecompiledRoot,
+    [Parameter(Mandatory)][string]$GameDirectory,
+    [string]$SourceRevision,
+    [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) ('build/npc-conversation-locks-' + [guid]::NewGuid().ToString('N')))
+)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$project = Split-Path -Parent $PSScriptRoot
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
-$out = Join-Path $project ('build/npc-conversation-locks-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$null = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
-$paths = @('src/EtgMultiplayerNpcConversationLocks.cs', 'tests/NpcConversationLockTests.cs',
-    'tests/test_npc_conversation_locks.ps1', 'decompiled/OverridableBool.cs', 'decompiled/TalkDoerLite.cs',
-    'decompiled/HutongGames.PlayMaker.Actions/BeginConversation.cs', 'decompiled/HutongGames.PlayMaker.Actions/EndConversation.cs')
-$manifest = @($paths | ForEach-Object {
-    $path = Join-Path $project $_
-    $copy = Join-Path $out ('inputs/' + (Split-Path -Leaf $path))
-    Copy-Item -LiteralPath $path -Destination $copy
-    [pscustomobject]@{path=$path; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash}
-})
-Get-ChildItem -LiteralPath $core -Filter '*.dll' -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $out
-    $manifest += [pscustomobject]@{path=$_.FullName; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
+$project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$game = (Resolve-Path -LiteralPath $GameDirectory).Path
+$decompiled = (Resolve-Path -LiteralPath $DecompiledRoot).Path
+$core = Join-Path $game 'BepInEx/core'
+$out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($out) -ne (Join-Path $project 'build')) { throw 'OUTPUT_MUST_BE_DIRECT_BUILD_CHILD' }
+if (Test-Path -LiteralPath $out) { throw 'OUTPUT_EXISTS' }
+$ancestor = [IO.DirectoryInfo]::new($out)
+while ($null -ne $ancestor) {
+    if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "OUTPUT_REPARSE_ANCESTOR: $($ancestor.FullName)"
+    }
+    $ancestor = $ancestor.Parent
+}
+$relativeSource = 'src/EtgMultiplayerNpcConversationLocks.cs'
+$productPath = Join-Path $project $relativeSource
+$fixture = Join-Path $PSScriptRoot 'NpcConversationLockTests.cs'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
+$nativeFiles = @('OverridableBool.cs', 'TalkDoerLite.cs',
+    'HutongGames.PlayMaker.Actions/BeginConversation.cs', 'HutongGames.PlayMaker.Actions/EndConversation.cs')
+$inputs = @($fixture, $compiler) + @($dependencies | ForEach-Object { Join-Path $core $_ }) +
+    @($nativeFiles | ForEach-Object { Join-Path $decompiled $_ })
+if (-not $SourceRevision) { $inputs += $productPath }
+foreach ($path in $inputs) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "INPUT_MISSING: $path" }
+}
+if ($SourceRevision) {
+    $source = (& git -C $project show "${SourceRevision}:${relativeSource}") -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "SOURCE_REVISION_READ_FAILED: $SourceRevision" }
+} else {
+    $source = [IO.File]::ReadAllText($productPath)
 }
 function Extract([string]$file, [string]$signature) {
-    $text = Get-Content -LiteralPath (Join-Path $out "inputs/$file") -Raw
+    $text = [IO.File]::ReadAllText((Join-Path $decompiled $file))
     $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
     if ($start -lt 0 -or $text.IndexOf($signature, $start + 1, [StringComparison]::Ordinal) -ge 0) { throw "NATIVE_NOT_UNIQUE: $signature" }
     $brace = $text.IndexOf('{', $start)
@@ -38,37 +60,58 @@ $lockProperty = $lockProperty -replace '\b(get|set)(\s*\{)', "$attribute `$1`$2"
 $property += $lockProperty
 $native = 'using System; using UnityEngine; using HutongGames.PlayMaker; public partial class TalkDoerLite {' + $property + '}'
 $native += 'namespace HutongGames.PlayMaker.Actions { public partial class BeginConversation {' + $attribute +
-    (Extract 'BeginConversation.cs' 'public override void OnEnter()') + '} public partial class EndConversation {' + $attribute +
-    (Extract 'EndConversation.cs' 'public override void OnEnter()') + $attribute +
-    (Extract 'EndConversation.cs' 'public static void ForceEndConversation(TalkDoerLite talkDoer)') +
-    (Extract 'EndConversation.cs' 'private void ClearAlternativeTalkerFromPrevious()') + '}}'
+    (Extract 'HutongGames.PlayMaker.Actions/BeginConversation.cs' 'public override void OnEnter()') + '} public partial class EndConversation {' + $attribute +
+    (Extract 'HutongGames.PlayMaker.Actions/EndConversation.cs' 'public override void OnEnter()') + $attribute +
+    (Extract 'HutongGames.PlayMaker.Actions/EndConversation.cs' 'public static void ForceEndConversation(TalkDoerLite talkDoer)') +
+    (Extract 'HutongGames.PlayMaker.Actions/EndConversation.cs' 'private void ClearAlternativeTalkerFromPrevious()') + '}}'
 $native = $native -replace '\b(targetVisible|permanent|overrideZombieBoxes|manualControl):\s*', ''
 $nativePath = Join-Path $out 'native.cs'
-$native | Set-Content -LiteralPath $nativePath -Encoding utf8
-$overrides = Get-Content -LiteralPath (Join-Path $out 'inputs/OverridableBool.cs') -Raw
+$overrides = [IO.File]::ReadAllText((Join-Path $decompiled 'OverridableBool.cs'))
 $overrides = $overrides.Replace('public bool Value => (m_overrides.Count <= 0) ? BaseValue : (!BaseValue);',
     'public bool Value { get { return (m_overrides.Count <= 0) ? BaseValue : (!BaseValue); } }')
 $overridesPath = Join-Path $out 'overrides.cs'
-$overrides | Set-Content -LiteralPath $overridesPath -Encoding utf8
-$source = Get-Content -LiteralPath (Join-Path $out 'inputs/EtgMultiplayerNpcConversationLocks.cs') -Raw
-function Run-Case([string]$name, [string]$code) {
-    $cs = Join-Path $out "$name.cs"
-    $code | Set-Content -LiteralPath $cs -Encoding utf8
-    $exe = Join-Path $out "$name.exe"
-    $compile = & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 -optimize- `
-        "-r:$out/0Harmony.dll" "-out:$exe" $cs (Join-Path $out 'inputs/NpcConversationLockTests.cs') `
-        $overridesPath $nativePath 2>&1 | Out-String
-    $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log") -Encoding utf8
-    if ($LASTEXITCODE -ne 0) { throw "NPC_LOCKS_COMPILE_FAILED: $name $out`n$compile" }
-    $log = & $exe 2>&1 | Out-String
-    $exit = $LASTEXITCODE
-    $log | Set-Content -LiteralPath (Join-Path $out "$name.log") -Encoding utf8
-    [pscustomobject]@{name=$name; exitCode=$exit; log=$log}
+$revisionPath = Join-Path $out 'revision.cs'
+$mutationPath = Join-Path $out 'mutation.cs'
+$exe = Join-Path $out 'NpcConversationLockTests.exe'
+$scratch = @($nativePath, $overridesPath, $revisionPath, $mutationPath, $exe) +
+    @($dependencies | ForEach-Object { Join-Path $out $_ })
+$report = [ordered]@{
+    status = 'FAIL'
+    sourceRevision = $(if ($SourceRevision) { $SourceRevision } else { 'WORKTREE' })
+    decompiledRoot = $decompiled
+    gameDirectory = $game
+    checks = $null
+    failures = $null
+    cases = [Collections.Generic.List[object]]::new()
+    mutations = [Collections.Generic.List[object]]::new()
+    nativeBeginEndAndAssociationExtracted = $true
+    nativeOverridableBool = $true
+    realHarmony = $true
+    unityRuntime = $false
+    nativeFsm = $false
+    sharedAdmissionDependencyStub = $true
+    nativeUiRendering = $false
+    failure = $null
+    cleanup = 'NOT_RUN'
 }
-$baseline = Run-Case 'baseline' $source
-Write-Host $baseline.log
-if ($baseline.exitCode -ne 0 -or $baseline.log -notmatch 'NPC-LOCKS checks=(\d+) failures=0') { throw "NPC_LOCKS_BASELINE_FAILED: $out" }
-$count = [int]$Matches[1]
+function Run-Case([string]$name, [string]$codePath) {
+    $case = [ordered]@{name=$name; compileExit=$null; exitCode=$null; checks=$null; failures=$null}
+    $report.cases.Add($case)
+    $compile = & $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -optimize- `
+        -r:System.dll -r:System.Core.dll "-r:$out/0Harmony.dll" "-out:$exe" $codePath $fixture `
+        $overridesPath $nativePath 2>&1 | Out-String
+    $case.compileExit = $LASTEXITCODE
+    $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log") -Encoding utf8
+    if ($case.compileExit -ne 0) { throw "NPC_LOCKS_COMPILE_FAILED: $name $out`n$compile" }
+    $log = & $exe 2>&1 | Out-String
+    $case.exitCode = $LASTEXITCODE
+    $log | Set-Content -LiteralPath (Join-Path $out "$name.log") -Encoding utf8
+    $summary = [regex]::Match($log, '(?m)^NPC-LOCKS checks=(\d+) failures=(\d+)\r?$')
+    if (-not $summary.Success) { throw "NPC_LOCKS_SUMMARY_MISSING: $name $out" }
+    $case.checks = [int]$summary.Groups[1].Value
+    $case.failures = [int]$summary.Groups[2].Value
+    [pscustomobject]@{name=$name; exitCode=$case.exitCode; checks=$case.checks; failures=$case.failures; log=$log}
+}
 $mutations = @(
     @{name='shared-reason'; before='npcConversationCall.lease.key;'; after='"conversation";'},
     @{name='no-epoch'; before='lease.epoch == lease.plugin.sessionEpoch'; after='true'},
@@ -87,17 +130,68 @@ $mutations = @(
     @{name='no-single-write-token'; before='npcConversationLockWrite = null;'; after='GC.KeepAlive(write);'},
     @{name='no-handoff-revalidation'; before='return ReferenceEquals(__instance.TalkingPlayer, previous);'; after='return true;'}
 )
-$results = @()
-foreach ($mutation in $mutations) {
-    $index = $source.IndexOf($mutation.before, [StringComparison]::Ordinal)
-    if ($index -lt 0 -or $source.IndexOf($mutation.before, $index + 1, [StringComparison]::Ordinal) -ge 0) { throw "NPC_LOCKS_MUTATION_NOT_UNIQUE: $($mutation.name)" }
-    $changed = $source.Remove($index, $mutation.before.Length).Insert($index, $mutation.after)
-    $result = Run-Case $mutation.name $changed
-    if ($result.exitCode -eq 0 -or $result.log -notmatch 'NPC-LOCKS checks=\d+ failures=[1-9]') { throw "NPC_LOCKS_MUTANT_NOT_BEHAVIORALLY_REJECTED: $($mutation.name) $out" }
-    $results += [pscustomobject]@{name=$mutation.name; exitCode=$result.exitCode; rejected=$true}
+Write-Output "NPC_LOCKS_OUTPUT=$out"
+$null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
+try {
+    $native | Set-Content -LiteralPath $nativePath -Encoding utf8
+    $overrides | Set-Content -LiteralPath $overridesPath -Encoding utf8
+    foreach ($dependency in $dependencies) { Copy-Item -LiteralPath (Join-Path $core $dependency) -Destination $out }
+    if ($SourceRevision) {
+        $source | Set-Content -LiteralPath $revisionPath -Encoding utf8
+        $productPath = $revisionPath
+    }
+    $baseline = Run-Case 'baseline' $productPath
+    $report.checks = $baseline.checks
+    $report.failures = $baseline.failures
+    Write-Host $baseline.log
+    if ($baseline.exitCode -ne 0 -or $baseline.failures -ne 0) { throw "NPC_LOCKS_BASELINE_FAILED: $out" }
+    foreach ($mutation in $mutations) {
+        $index = $source.IndexOf($mutation.before, [StringComparison]::Ordinal)
+        if ($index -lt 0 -or $source.IndexOf($mutation.before, $index + 1, [StringComparison]::Ordinal) -ge 0) { throw "NPC_LOCKS_MUTATION_NOT_UNIQUE: $($mutation.name)" }
+        $source.Remove($index, $mutation.before.Length).Insert($index, $mutation.after) |
+            Set-Content -LiteralPath $mutationPath -Encoding utf8
+        $result = Run-Case $mutation.name $mutationPath
+        $rejected = $result.exitCode -eq 1 -and $result.failures -gt 0
+        $report.mutations.Add([pscustomobject]@{name=$mutation.name; exitCode=$result.exitCode; rejected=$rejected})
+        if (-not $rejected) { throw "NPC_LOCKS_MUTANT_NOT_BEHAVIORALLY_REJECTED: $($mutation.name) $out" }
+    }
+    $report.status = 'PASS'
+} catch {
+    $report.failure = $_.Exception.Message
+    throw
+} finally {
+    try {
+        if ((Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'OUTPUT_OWNER_CHANGED' }
+        $cursor = $out
+        while ($cursor) {
+            if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'OUTPUT_REPARSE_ANCESTOR'
+            }
+            $cursor = [IO.Path]::GetDirectoryName($cursor)
+        }
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($out, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+        if ($consumers.Count) { throw 'OUTPUT_HAS_LIVE_CONSUMER' }
+        foreach ($path in $scratch) {
+            if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ne $out) { throw 'SCRATCH_OUTSIDE_OUTPUT' }
+            if (Test-Path -LiteralPath $path) {
+                if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'SCRATCH_REPARSE' }
+                if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'SCRATCH_OWNER_CHANGED' }
+            }
+        }
+        foreach ($path in $scratch) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false }
+        }
+        $report.cleanup = 'SCRATCH_REMOVED_LOGS_RETAINED'
+    } catch {
+        $report.cleanup = 'BLOCKED: ' + $_.Exception.Message
+        throw
+    } finally {
+        $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+    }
 }
-[pscustomobject]@{status='PASS'; checks=$count; failures=0; mutations=$results; inputs=$manifest;
-    nativeBeginEndAndAssociationExtracted=$true; nativeOverridableBool=$true; realHarmony=$true;
-    unityRuntime=$false; nativeFsm=$false; sharedAdmissionDependencyStub=$true; nativeUiRendering=$false} |
-    ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
-Write-Host "NPC-LOCKS PASS checks=$count mutants=$($results.Count) output=$out"
+Write-Host "NPC-LOCKS PASS checks=$($report.checks) mutants=$($report.mutations.Count) output=$out"
