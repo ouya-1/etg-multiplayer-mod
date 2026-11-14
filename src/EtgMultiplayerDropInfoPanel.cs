@@ -77,6 +77,9 @@ namespace EtgMultiplayer
                 EmitDropInfoLine();
                 return;
             }
+            // 样式必须先于 BuildDropInfoRow 建好：正文测高依赖 dropInfoSubStyle，首帧为空会抛异常，
+            // 而异常后行保持 null、下面又提前 return，样式就永远建不出来（面板整块不显示）。
+            EnsureDropInfoStyles(scale);
             SyncDropInfoRow(scale);
             if (dropInfoRow == null)
             {
@@ -97,7 +100,6 @@ namespace EtgMultiplayer
             dropInfoDraws++;
 
             Vector2 origin = HudOrigin();
-            EnsureDropInfoStyles(scale);
             float x = origin.x + DropInfoPanelPad * scale;
             float top = origin.y + DropInfoPanelTopOffset * scale;
             float teamBottom = TeamVitalsBottom();

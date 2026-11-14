@@ -20,6 +20,7 @@ function Extract([string]$source, [string]$signature) {
     throw "Unclosed: $signature"
 }
 if (!$panel.Contains('GUI.BeginScrollView(viewport, dropInfoScroll') -or !$panel.Contains('DropInfoTextGeneration')) { throw 'Full text or live refresh is not connected' }
+if ($panel.IndexOf('EnsureDropInfoStyles(scale);', [StringComparison]::Ordinal) -gt $panel.IndexOf('SyncDropInfoRow(scale);', [StringComparison]::Ordinal)) { throw 'Styles must exist before BuildDropInfoRow measures text' }
 if ($panel.Contains('float perChar') -or $panel.Contains('row.sub') -or $panel.Contains('dropInfoIconResolveBudget = DropInfoIconResolvePerDraw')) { throw 'Obsolete panel path remains' }
 if (!$sharing.Contains('NetPickup entry = PrivatePickupToShare();')) { throw 'Sharing input does not use selected item' }
 $parts = @(
