@@ -5,6 +5,8 @@ public class Transform {
     public Vector3 position;
     public Transform transform { get { return this; } }
     public Transform[] hierarchy;
+    public int GetSiblingIndex() { return Array.IndexOf(parent.hierarchy, this); }
+    public Transform GetChild(int index) { return hierarchy[index]; }
     public Transform Find(string path) {
         if (hierarchy == null) return null;
         foreach (Transform child in hierarchy) if (child.name == path) return child;

@@ -312,8 +312,7 @@ namespace EtgMultiplayer
             NetPickup entry;
             if (pickup == null || !netPickupsByObject.TryGetValue(pickup.GetInstanceID(), out entry)
                 || entry != PrivatePickupToShare()) return "";
-            KeyCode key = cfgShareKey != null ? cfgShareKey.Value : KeyCode.F;
-            return entry.pendingShare ? "共享中" : key + " 共享";
+            return DropInfoTextOwnerNote(entry.pendingShare ? 1 : 2, ShareKeyName());
         }
 
         private string DropInfoSelectionText()
@@ -462,7 +461,7 @@ namespace EtgMultiplayer
                 if (active.timeCooldown > 0f) stats.Append(" | ").Append(DropInfoTextTimeCooldown())
                     .Append(' ').Append(DropInfoNumber(active.timeCooldown)).Append('s');
                 if (active.damageCooldown > 0f) stats.Append(" | ").Append(DropInfoTextDamageCooldown())
-                    .Append(' ').Append(DropInfoNumber(active.damageCooldown)).Append('s');
+                    .Append(' ').Append(DropInfoNumber(active.damageCooldown));
             }
             row.stats = stats.ToString();
             row.synergy = DropInfoSynergyText(pickup);
@@ -637,6 +636,8 @@ namespace EtgMultiplayer
                 || entry == null) return "";
             int bucket = DropInfoOwnerBucket(pickup);
             if (bucket <= 0) return "";
+            if (bucket == 1 || bucket == 2)
+                return DropInfoTextOr(DropInfoTextCurrent().ownerMine, DropInfoTextBuiltin().ownerMine);
             return DropInfoTextOwnerNote(bucket, ShareKeyName());
         }
 

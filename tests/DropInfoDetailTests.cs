@@ -54,7 +54,7 @@ public class DropInfoTextDocument
 {
     public int version;
     public string title, qualityLabel, styleLabel, styleSeparator, cycleHint, ellipsis;
-    public string ownerPendingShare, ownerMineShared, ownerSharedAnyone, ownerTeammate;
+    public string ownerPendingShare, ownerMineShared, ownerSharedAnyone, ownerTeammate, ownerMine;
     public string[] qualityKeys = new string[0], qualityTexts = new string[0];
     public string[] styleKeys = new string[0], styleTexts = new string[0];
     public string[] labels = new string[0], classKeys = new string[0], classTexts = new string[0];
@@ -257,7 +257,6 @@ class DropInfoDetailChecks
     bool PickupPresentationActive(NetPickup entry) { return true; }
     NetPickup NearestPrivatePickup() { return nearest; }
     DropInfoTextDocument DropInfoTextCurrent() { return current ?? DropInfoTextBuiltin(); }
-    static string DropInfoTextOr(string a, string b) { return string.IsNullOrEmpty(a) ? b : a; }
     string DropInfoTextPerSecond() { return DropInfoTextLabel(DropInfoLabel.PerSecond); }
     string DropInfoTextExplosion() { return DropInfoTextLabel(DropInfoLabel.Explosion); }
     string DropInfoTextQualityLabel() { return DropInfoTextOr(current != null ? current.qualityLabel : null, "品质"); }
@@ -300,6 +299,5 @@ class DropInfoDetailChecks
     string DropInfoTextQuality(PickupObject.ItemQuality q) { return "B级"; }
     string DropInfoTextStyleOverride(ProjectileModule.ShootStyle style) { return "点射"; }
     string DropInfoTextStyleFallback(ProjectileModule.ShootStyle style) { return "点射"; }
-    string DropInfoTextOwnerNote(int bucket, string key) { return ""; }
     GUIStyle dropInfoNameStyle = new GUIStyle(), dropInfoSubStyle = new GUIStyle(), dropInfoHintStyle = new GUIStyle();
     // METHODS

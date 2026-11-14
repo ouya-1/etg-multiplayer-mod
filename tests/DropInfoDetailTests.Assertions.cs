@@ -135,6 +135,11 @@
         Check(row.description.Contains("摘要 等离子球") && row.description.Contains("图鉴 舰对舰作战。完整图鉴"),
             "short summary and native full entry are retained");
 
+        PlayerItem rechargeable = new PlayerItem { roomCooldown = 2, timeCooldown = 5f, damageCooldown = 300f };
+        DropInfoRow rechargeableRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = rechargeable }, 310f, 1f);
+        Check(rechargeableRow.stats.EndsWith("房间冷却 2 | 时间冷却 5s | 所需伤害 300"),
+            "damage recharge uses dealt-damage units while timed cooldown keeps seconds");
+
         // 协同来自原生 AdvancedSynergyDatabase：名称走 GetSynergyString，搭配物分开必需/可选，
         // 是否激活同时看 ActiveExtraSynergies 与原生 SynergyIsActive（手持判定）。
         Gun voidCannon = new Gun { PickupObjectId = 10, EncounterNameOrDisplayName = "真空核心大炮" };
@@ -223,6 +228,37 @@
         selected.pendingShare = true;
         pickupHighlightManual = true;
         Check(DropInfoShareHintText(selectedPickup) == "共享中", "pending state retained");
+        DropInfoRow pendingRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = selectedPickup }, 310f, 1f);
+        Check(pendingRow.note == "我的掉落物" && pendingRow.shareHint == "共享中",
+            "pending operation appears only in the live hint, not the ownership body");
+        selected.pendingShare = false;
+        DropInfoRow ownedRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = selectedPickup }, 310f, 1f);
+        Check(ownedRow.note == "我的掉落物" && ownedRow.shareHint == "F 共享",
+            "default ownership body has no duplicate share instruction");
+        shareUsable = false;
+        Check(ownedRow.note == "我的掉落物" && DropInfoShareHintText(ownedRow.pickup) == "",
+            "cached ownership stays descriptive when the live sharing gate closes");
+        current.ownerMineShared = "我的掉落物 · {0} 共享";
+        current.ownerPendingShare = "我的掉落物 · 共享中";
+        DropInfoRow legacyBlockedRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = selectedPickup }, 310f, 1f);
+        Check(legacyBlockedRow.note == "我的掉落物" && legacyBlockedRow.shareHint == "",
+            "legacy JSON operation templates cannot leak into blocked ownership text");
+        shareUsable = true;
+        Check(DropInfoShareHintText(selectedPickup) == "我的掉落物 · F 共享",
+            "legacy share template is retained only in the live operation box");
+        selected.pendingShare = true;
+        Check(DropInfoOwnerNote(selectedPickup) == "我的掉落物"
+            && DropInfoShareHintText(selectedPickup) == "我的掉落物 · 共享中",
+            "legacy pending template stays out of the ownership body");
+        current.ownerMine = "本人物品";
+        Check(DropInfoOwnerNote(selectedPickup) == "本人物品", "pure ownership text remains configurable");
+        selected.pendingShare = false;
+        selected.owner = Guid.Empty;
+        Check(DropInfoOwnerNote(selectedPickup) == "已共享 · 任何人都能捡" && DropInfoShareHintText(selectedPickup) == "",
+            "published pickup keeps shared ownership and no private operation hint");
+        selected.owner = Guid.NewGuid();
+        Check(DropInfoOwnerNote(selectedPickup) == "队友掉落物" && DropInfoShareHintText(selectedPickup) == "",
+            "teammate pickup keeps its ownership text and no local share hint");
         Console.WriteLine("DROP-INFO-DETAILS checks=" + checks + " failures=0; no Unity or live acceptance");
     }
     public static int Main() { new DropInfoDetailChecks().Run(); return 0; }

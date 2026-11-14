@@ -1046,19 +1046,20 @@ namespace EtgMultiplayer
             bool introAlreadyMirrored = false;
             if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)
             {
-                // The IntroDummy child may be mirrored at 20 Hz and still run its frozen
-                // native animator; the generic 10 Hz clone is then a second model.
-                if ((frame.flags & BossIntroFlagDummySource) != 0 && HasMirroredBossChildren(actor))
-                    foreach (BossChildView part in GetBossChildren(frame.id, actor).parts.Values)
-                        if (part.path == "IntroDummy[0]/#0") { introAlreadyMirrored = true; break; }
+                tk2dBaseSprite source = actor.sprite;
+                if ((frame.flags & BossIntroFlagDummySource) != 0)
+                {
+                    tk2dBaseSprite dummy = FindReplicaIntroSprite(actor, frame.introSprite);
+                    if (dummy != null)
+                    {
+                        source = dummy;
+                        if (HasMirroredBossChildren(actor))
+                            foreach (BossChildView part in GetBossChildren(frame.id, actor).parts.Values)
+                                if (ReferenceEquals(part.source, dummy)) { introAlreadyMirrored = true; break; }
+                    }
+                }
                 if (!introAlreadyMirrored)
                 {
-                    tk2dBaseSprite source = actor.sprite;
-                    if ((frame.flags & BossIntroFlagDummySource) != 0)
-                    {
-                        tk2dBaseSprite dummy = FindReplicaIntroSprite(actor, frame.introSprite);
-                        if (dummy != null) source = dummy;
-                    }
                     sprite = CreateRocketSprite(source, "EtgmBossIntro_" + frame.id);
                     bossIntroSprites[frame.id] = sprite;
                 }
