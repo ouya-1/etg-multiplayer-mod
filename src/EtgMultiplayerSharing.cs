@@ -109,7 +109,7 @@ namespace EtgMultiplayer
         private bool PickupShareInReach(int slot, NetPickup entry)
         {
             Vector2 position;
-            if ((entry.pedestalVariant == 0 && entry.pickup == null)
+            if ((entry.pedestalVariant == 0 && (entry.pickup == null || entry.pickup.IsBeingSold))
                 || IsCoopDown(slot) || !TryCoopPosition(slot, out position)) return false;
             GameManager gm = GameManager.Instance;
             IntVector2 cell = position.ToIntVector2(VectorConversions.Floor);
