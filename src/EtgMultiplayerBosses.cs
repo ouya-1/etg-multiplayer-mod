@@ -306,6 +306,16 @@ namespace EtgMultiplayer
         private static tk2dBaseSprite FindReplicaIntroSprite(AIActor actor, int spriteId)
         {
             if (actor == null || actor.sprite == null) return null;
+            if (actor.GetComponent<DraGunIntroDoer>() != null || actor.GetComponent<AdvancedDraGunIntroDoer>() != null)
+            {
+                Transform intro = actor.transform.Find("IntroDummy");
+                if (intro != null)
+                {
+                    tk2dBaseSprite source = intro.GetComponent<tk2dBaseSprite>();
+                    if (source != null && source.Collection != null && spriteId >= 0
+                        && spriteId < source.Collection.spriteDefinitions.Length) return source;
+                }
+            }
             tk2dBaseSprite[] sprites = actor.GetComponentsInChildren<tk2dBaseSprite>(true);
             for (int i = 0; i < sprites.Length; i++)
             {
@@ -1033,18 +1043,31 @@ namespace EtgMultiplayer
                 return;
             }
             tk2dSprite sprite;
+            bool introAlreadyMirrored = false;
             if (!bossIntroSprites.TryGetValue(frame.id, out sprite) || sprite == null)
             {
-                // #923：bit7 是独立替身来源，bit6 单独控制影子。已有身体/子件不再生成此复制体。
-                // 剩余独立替身沿现有资源查找；不把其帧号容量兜底视为已确认的精确身份映射。
                 tk2dBaseSprite source = actor.sprite;
                 if ((frame.flags & BossIntroFlagDummySource) != 0)
                 {
                     tk2dBaseSprite dummy = FindReplicaIntroSprite(actor, frame.introSprite);
-                    if (dummy != null) source = dummy;
+                    if (dummy != null)
+                    {
+                        source = dummy;
+                        if (HasMirroredBossChildren(actor))
+                            foreach (BossChildView part in GetBossChildren(frame.id, actor).parts.Values)
+                                if (ReferenceEquals(part.source, dummy)) { introAlreadyMirrored = true; break; }
+                    }
                 }
-                sprite = CreateRocketSprite(source, "EtgmBossIntro_" + frame.id);
-                bossIntroSprites[frame.id] = sprite;
+                if (!introAlreadyMirrored)
+                {
+                    sprite = CreateRocketSprite(source, "EtgmBossIntro_" + frame.id);
+                    bossIntroSprites[frame.id] = sprite;
+                }
+            }
+            if (introAlreadyMirrored)
+            {
+                DestroyBossIntroActors(frame.id);
+                return;
             }
             if (frame.introSprite < sprite.Collection.spriteDefinitions.Length) sprite.SetSprite(frame.introSprite);
             sprite.renderer.enabled = (frame.flags & 16) != 0;

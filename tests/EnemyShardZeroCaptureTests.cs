@@ -16,11 +16,18 @@ public sealed class DebrisObject
 {
     public UnityEngine.GameObject gameObject = new UnityEngine.GameObject();
     public UnityEngine.Transform transform = new UnityEngine.Transform();
+    public float additionalHeightBoost;
 }
 public static class StaticReferenceManager { public static List<DebrisObject> AllDebris = new List<DebrisObject>(); }
 
 namespace EtgMultiplayer
 {
+    public static class WireProtocol
+    {
+        public const uint Magic = 0x4D475445;
+        public const int MaxInnerPayload = 1164;
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private static EtgMultiplayerPlugin Instance;
@@ -28,13 +35,13 @@ namespace EtgMultiplayer
         private SpawnShardsOnDeath shardCaptureOwner;
         private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
         private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
-        private readonly Dictionary<int, float> shardDeathWireTimes = new Dictionary<int, float>();
         private readonly Dictionary<AIActor, int> actorIds = new Dictionary<AIActor, int>();
         private long shardCapTruncated, shardBurstsCaptured;
         private sealed class EnemyShardBurstRecord
         {
             public ushort id; public byte cluster, objectIndex;
-            public short forceX, forceY, spawnX, spawnY;
+            public short forceX, forceY, forceZ, spawnX, spawnY, additionalHeightBoost;
+            public ushort height;
             public uint hostFrame, hostUtcMs;
         }
         private readonly List<EnemyShardBurstRecord> captured = new List<EnemyShardBurstRecord>();
@@ -42,6 +49,7 @@ namespace EtgMultiplayer
         private bool ResolveShardSlot(SpawnShardsOnDeath owner, DebrisObject debris, int clusters, out byte cluster, out byte index)
         { cluster = 0; index = 0; return clusters == 1; }
         private UnityEngine.Vector3 ShardTriggerForce(DebrisObject debris) { return new UnityEngine.Vector3(); }
+        private static float StartingHeightOf(DebrisObject debris) { return 0.5f; }
         private static short QuantizeShardForce(float value) { return (short)value; }
         private static short QuantizeShardSpawn(float value) { return (short)value; }
         private void CaptureShardRecord(EnemyShardBurstRecord record) { captured.Add(record); }

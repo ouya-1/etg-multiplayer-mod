@@ -326,7 +326,7 @@ public static class EnemyHelmetCaptureTests
 
     private static DebrisObject NewSpawnedDebris(string name)
     {
-        DebrisObject debris = new DebrisObject();
+        DebrisObject debris = new DebrisObject { additionalHeightBoost = -3f };
         debris.gameObject = new GameObject();
         debris.gameObject.name = name;
         debris.transform = new Transform();
@@ -366,6 +366,8 @@ public static class EnemyHelmetCaptureTests
         Check(label + "-kind", record.kind == EnemyDeathDropWire.KindDebris);
         Check(label + "-index", record.index == 1);
         Check(label + "-dropped-zero", plugin.TestDropped == 0);
+        Check(label + "-vertical-force", record.forceZ == 300);
+        Check(label + "-native-negative-boost", record.additionalHeightBoost == -3000);
     }
 
     // 正控：id 来自真实分配器的第一次分配（0）。
@@ -565,6 +567,7 @@ namespace EtgMultiplayer
     public sealed class DebrisObject : UnityEngine.MonoBehaviour
     {
         public bool IsCorpse;
+        public float additionalHeightBoost;
     }
 
     public sealed class ExplosionDebrisLauncher : UnityEngine.MonoBehaviour
@@ -644,7 +647,7 @@ namespace EtgMultiplayer
         // 也不参与 EndDebrisCapture 的 id 判断。
         private UnityEngine.Vector3 ShardTriggerForce(DebrisObject debris)
         {
-            return new UnityEngine.Vector3(1f, 2f, 0f);
+            return new UnityEngine.Vector3(1f, 2f, 3f);
         }
 
         private static float StartingHeightOf(DebrisObject debris)

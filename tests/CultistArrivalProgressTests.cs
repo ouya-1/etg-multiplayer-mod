@@ -258,7 +258,7 @@ internal static class CultistArrivalProgressTests
             byte[] packet = (byte[])packets[0].Clone(); packet[7] = revision;
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "arrival-does-not-mix-candidate-revisions");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "arrival-preserves-existing-run-scope");
         Console.WriteLine("CULTIST_ARRIVAL_PROGRESS order=" + order + " checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

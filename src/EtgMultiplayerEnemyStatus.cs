@@ -26,9 +26,9 @@ namespace EtgMultiplayer
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.017f;
-        // 受击闪光的时间线，与原生 `HealthHaver.FlashOnHit` 逐字对应：0.04 秒里从稳态色拉到白，
-        // 然后放回稳态色（`decompiled/HealthHaver.cs:1152-1181`，闪白色就是 `Color.white`）。
-        // 客户端用**自己的帧**跑这段，所以闪的时长不再取决于采样能落在哪一帧（§11.82 第 8 节未决项）。
+        private const float EnemyStatusRefreshInterval = 1f;
+        // 原生 HealthHaver.FlashOnHit 在0.04秒内从白渐退至CurrentOverrideColor，
+        // 用 BraveTime.DeltaTime 推进；稳态颜色与受击序号分开传，不采材质中的瞬态白色。
         private const float EnemyFlashSeconds = 0.04f;
 
         // 与死亡描述里的状态位共用同一套编号（`EnemyDeathProfiles.Status*`），线上不另起一套。
@@ -84,7 +84,8 @@ namespace EtgMultiplayer
         private sealed class EnemyFlashState
         {
             public byte seq;          // 权威端：这一具已经闪了几次（回绕）
-            public float until;       // 接收端：本地时间线的终点
+            public float elapsed = -1f; // 接收端游戏时间进度；负值为未播放/已结束。
+            public bool firstFrame;
         }
 
         private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
@@ -97,6 +98,7 @@ namespace EtgMultiplayer
             new Dictionary<int, PendingEnemyStatus>();
         private readonly List<int> enemyStatusPendingScratch = new List<int>();
         private float enemyStatusPendingTimer;
+        private float enemyStatusRefreshTimer;
         private float enemyStatusTimer;
         // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
         private bool enemyStatusActive;
@@ -109,8 +111,7 @@ namespace EtgMultiplayer
         private long enemyStatusDeferLogged;
         private long enemyStatusLogged;
 
-        // 权威端：把这一端敌人的状态位与当前覆盖色读出来（读的都是原生自己的账：
-        // `HasSourcedOverrideColor` 与身体精灵的 `_OverrideColor`）。
+        // 权威端只采原生颜色源终值；材质 _OverrideColor 还会被 FlashOnHit 临时改白。
         private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint)
         {
             flags = 0;
@@ -118,16 +119,7 @@ namespace EtgMultiplayer
             if (actor == null) return;
             // 先读覆盖色终值，再判位：bit4（Revision 65 批次⑦）的判据要同时用到"四位都不在"
             // 与"颜色有效"两个条件，所以颜色必须先到手。
-            try
-            {
-                tk2dBaseSprite sprite = actor.sprite;
-                if (sprite != null && sprite.renderer != null && sprite.renderer.material != null)
-                {
-                    Color value = sprite.renderer.material.GetColor("_OverrideColor");
-                    tint = value;
-                }
-            }
-            catch (Exception) { }
+            tint = actor.CurrentOverrideColor;
             try
             {
                 if (actor.HasSourcedOverrideColor(StatusIdentifiers[0])) flags |= EnemyDeathProfiles.StatusPoisoned;
@@ -194,6 +186,7 @@ namespace EtgMultiplayer
                 return;
             }
             TickEnemyFlash(dt);
+            enemyStatusRefreshTimer += dt;
             enemyStatusTimer += dt;
             // 采样间隔：没有状态在身时按 10 Hz，有状态时按 30 Hz。
             // 理由（用户报告"主机中毒会闪、其他端不闪" + 实测 `r1-20260917-235511-072`）：
@@ -206,6 +199,8 @@ namespace EtgMultiplayer
             float interval = enemyStatusActive ? EnemyStatusFastInterval : EnemyStatusSendInterval;
             if (enemyStatusTimer < interval) return;
             enemyStatusTimer = 0f;
+            bool refresh = enemyStatusRefreshTimer >= EnemyStatusRefreshInterval;
+            if (refresh) enemyStatusRefreshTimer = 0f;
             if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
 
             // 既有 MsgEnemyStatus 接收入口最多60条；预算更大也不能发接收端拒绝的批次。
@@ -232,8 +227,8 @@ namespace EtgMultiplayer
                         || Mathf.Abs(last.tint.g - tint.g) > 0.02f
                         || Mathf.Abs(last.tint.b - tint.b) > 0.02f
                         || Mathf.Abs(last.tint.a - tint.a) > 0.02f;
-                    if (!changed) continue;
-                    enemyStatusChanges++;
+                    if (!changed && !refresh) continue;
+                    if (changed) enemyStatusChanges++;
                     if (enemyStatusLogged < 4)
                     {
                         enemyStatusLogged++;
@@ -341,7 +336,8 @@ namespace EtgMultiplayer
                     flash = new EnemyFlashState();
                     enemyFlashByEntity[id] = flash;
                 }
-                flash.until = Time.unscaledTime + EnemyFlashSeconds;
+                flash.elapsed = 0f;
+                flash.firstFrame = true;
                 enemyStatusFlashStarted++;
             }
             enemyFlashSeqSeen[id] = flashSeq;
@@ -385,12 +381,10 @@ namespace EtgMultiplayer
             return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0;
         }
 
-        // 客户端每帧跑闪光时间线：闪期间写白，到点把稳态色写回去（与原生同一处写法：
-        // `HealthHaver.FlashOnHit` 结束时写 `gameActor.CurrentOverrideColor`）。
+        // 客户端按原生游戏delta推进白→稳态的渐退曲线，结束时恢复当前源色。
         private void TickEnemyFlash(float dt)
         {
             if (enemyFlashByEntity.Count == 0) return;
-            float now = Time.unscaledTime;
             enemyStatusFlashScratch.Clear();
             foreach (KeyValuePair<int, EnemyFlashState> kv in enemyFlashByEntity)
             {
@@ -402,8 +396,10 @@ namespace EtgMultiplayer
                     enemyStatusFlashScratch.Add(kv.Key);
                     continue;
                 }
-                if (kv.Value.until <= 0f) continue;   // 权威端那份只有计数，没有时间线
-                if (now < kv.Value.until)
+                if (kv.Value.elapsed < 0f) continue; // 权威端那份只有计数，没有时间线
+                if (kv.Value.firstFrame) kv.Value.firstFrame = false;
+                else kv.Value.elapsed += BraveTime.DeltaTime;
+                if (kv.Value.elapsed < EnemyFlashSeconds)
                 {
                     try
                     {
@@ -413,7 +409,8 @@ namespace EtgMultiplayer
                             Material material = sprite.renderer.material;
                             if (material != null && material.HasProperty("_OverrideColor"))
                             {
-                                material.SetColor("_OverrideColor", Color.white);
+                                float t = 1f - kv.Value.elapsed / EnemyFlashSeconds;
+                                material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, t));
                                 sprite.usesOverrideMaterial = true;
                             }
                         }
@@ -421,7 +418,7 @@ namespace EtgMultiplayer
                     catch (Exception) { }
                     continue;
                 }
-                kv.Value.until = 0f;
+                kv.Value.elapsed = -1f;
                 try
                 {
                     tk2dBaseSprite sprite = actor.sprite;
@@ -883,6 +880,7 @@ namespace EtgMultiplayer
             enemyStatusPending.Clear();
             enemyStatusPendingTimer = 0f;
             enemyStatusLastSent.Clear();
+            enemyStatusRefreshTimer = 0f;
             enemyFlashByEntity.Clear();
             enemyFlashSeqSeen.Clear();
             // 状态 VFX 是本端建出来的对象，换层/复位时必须自己收掉（不能留给下一层）。
@@ -911,24 +909,6 @@ namespace EtgMultiplayer
                 enemyStatusSyncs++;
             }
             catch (Exception) { enemyStatusFailed++; }
-        }
-
-        // 实体消失时把镜像上的覆盖色注销掉，免得淡出/尸体还带着毒色。
-        private void ClearEnemyStatusTint(AIActor actor)
-        {
-            if (actor == null) return;
-            for (int b = 0; b < StatusIdentifiers.Length; b++)
-            {
-                try
-                {
-                    if (actor.HasSourcedOverrideColor(StatusIdentifiers[b]))
-                    {
-                        actor.DeregisterOverrideColor(StatusIdentifiers[b]);
-                        enemyStatusCleared++;
-                    }
-                }
-                catch (Exception) { }
-            }
         }
 
         // 权威端：给原生 `HealthHaver.FlashOnHit` 装一个只计数的 prefix（返回 true，原方法照跑）。

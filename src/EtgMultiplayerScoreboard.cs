@@ -2512,6 +2512,8 @@ namespace EtgMultiplayer
         {
             if (collection == null || collection.spriteDefinitions == null || spriteId < 0
                 || spriteId >= collection.spriteDefinitions.Length) return null;
+            RenderTexture target = null;
+            SettlementIcon icon = null;
             try
             {
                 if (!EnsureSettlementIconRenderer()) return null;
@@ -2549,7 +2551,7 @@ namespace EtgMultiplayer
                 else
                     renderWidth = Mathf.Max(1, Mathf.RoundToInt(renderHeight * aspect));
 
-                RenderTexture target = new RenderTexture(renderWidth, renderHeight, 24,
+                target = new RenderTexture(renderWidth, renderHeight, 24,
                     RenderTextureFormat.ARGB32);
                 target.filterMode = FilterMode.Point;
                 target.wrapMode = TextureWrapMode.Clamp;
@@ -2560,9 +2562,8 @@ namespace EtgMultiplayer
                 settlementIconCamera.orthographicSize = height * 0.5f * 1.08f;
                 settlementIconCamera.targetTexture = target;
                 settlementIconCamera.Render();
-                settlementIconCamera.targetTexture = null;
 
-                SettlementIcon icon = new SettlementIcon();
+                icon = new SettlementIcon();
                 icon.texture = target;
                 icon.renderedTexture = target;
                 icon.uv = new Rect(0f, 0f, 1f, 1f);
@@ -2576,6 +2577,11 @@ namespace EtgMultiplayer
                 settlementIconNativeRenderFailures++;
                 LogBoth("Settlement native icon render failed: " + e.GetType().Name + " " + e.Message);
                 return null;
+            }
+            finally
+            {
+                if (settlementIconCamera != null) settlementIconCamera.targetTexture = null;
+                if (icon == null && target != null) UnityEngine.Object.Destroy(target);
             }
         }
 
