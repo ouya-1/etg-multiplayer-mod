@@ -139,11 +139,20 @@ namespace EtgMultiplayer
             }
             // 先按面板实际宽度排一次正文（滚动条宽度在绘制时再修正），高度估算不会继续用最大宽度。
             DropInfoLayoutDetails(width - DropInfoPanelPad * 2f * scale, scale);
-            float height = Mathf.Min(Mathf.Min(available - shareBoxHeight,
-                DropInfoPanelMaxHeight * scale), lineHeight + rowHeight + 3f * scale
-                + DropInfoDetailsHeight(dropInfoRow, scale)
-                + DropInfoPanelPad * 2f * scale
-                + (showCycleHint ? hintHeight + DropInfoPanelGap * scale : 0f));
+            // chrome 与绘制侧用同一个 2f 间距；详情区至少留两行，否则滚动条只有 1px、正文永远看不到。
+            float chrome = lineHeight + rowHeight + 2f * scale + DropInfoPanelPad * 2f * scale
+                + (showCycleHint ? hintHeight + DropInfoPanelGap * scale : 0f);
+            float minDetails = DropInfoLineHeight(dropInfoSubStyle) * 2f;
+            float maxPanelHeight = Mathf.Min(available - shareBoxHeight, DropInfoPanelMaxHeight * scale);
+            if (maxPanelHeight < chrome + minDetails)
+            {
+                ClearDropInfoIcon();
+                RecordDropInfoRect(0, 0, 0, 0, scale);
+                EmitDropInfoLine();
+                return;
+            }
+            float height = Mathf.Min(maxPanelHeight,
+                chrome + DropInfoDetailsHeight(dropInfoRow, scale));
 
             Rect panel = new Rect(x, top, width, height);
             RecordDropInfoRect(Mathf.RoundToInt(panel.x), Mathf.RoundToInt(panel.y),
@@ -241,7 +250,7 @@ namespace EtgMultiplayer
         {
             // 先按现有高度判断要不要滚动条；滚动条占宽后由布局函数按新宽度重算。
             bool needsScrollbar = DropInfoDetailsHeight(dropInfoRow, scale) > viewport.height + 1f;
-            float contentWidth = viewport.width - (needsScrollbar ? 8f * scale : 0f);
+            float contentWidth = Mathf.Max(1f, viewport.width - (needsScrollbar ? 8f * scale : 0f));
             DropInfoLayoutDetails(contentWidth, scale);
             float contentHeight = DropInfoDetailsHeight(dropInfoRow, scale);
             bool scrolling = contentHeight > viewport.height + 1f;
@@ -427,16 +436,22 @@ namespace EtgMultiplayer
                     .Append(' ').Append(DropInfoTextCurrency(shop.CurrencyType));
             else
             {
-                stats.Append(stats.Length > 0 ? "\n" : "").Append(DropInfoTextPrice()).Append(' ').Append(pickup.PurchasePrice);
-                if (pickup.CanBeSold && !(pickup is CurrencyPickup) && !(pickup is KeyBulletPickup)
-                    && !(pickup is HealthPickup))
+                // `PurchasePrice` 对 SPECIAL/EXCLUDED 会落到原生 `GetBasePrice` 的 default 分支并
+                // `Debug.LogError`；这两类本来也不按基础价出售 ⇒ 不读买价，只保留固定的 3 金回收价。
+                bool specialQuality = pickup.quality == PickupObject.ItemQuality.SPECIAL
+                    || pickup.quality == PickupObject.ItemQuality.EXCLUDED;
+                bool sellable = pickup.CanBeSold && !(pickup is CurrencyPickup)
+                    && !(pickup is KeyBulletPickup) && !(pickup is HealthPickup);
+                if (stats.Length > 0) stats.Append('\n');
+                if (!specialQuality)
                 {
-                    int sale = pickup.quality == PickupObject.ItemQuality.SPECIAL
-                        || pickup.quality == PickupObject.ItemQuality.EXCLUDED ? 3
-                        : Mathf.Clamp(Mathf.CeilToInt(pickup.PurchasePrice * 0.1f), 0, 200);
-                    stats.Append(" | ").Append(DropInfoTextSale()).Append(' ').Append(sale);
+                    int price = pickup.PurchasePrice;
+                    stats.Append(DropInfoTextPrice()).Append(' ').Append(price).Append(" | ");
                 }
-                else stats.Append(" | ").Append(DropInfoTextUnsellable());
+                if (!sellable) stats.Append(DropInfoTextUnsellable());
+                else if (specialQuality) stats.Append(DropInfoTextSale()).Append(" 3");
+                else stats.Append(DropInfoTextSale()).Append(' ')
+                    .Append(Mathf.Clamp(Mathf.CeilToInt(pickup.PurchasePrice * 0.1f), 0, 200));
             }
             PlayerItem active = pickup as PlayerItem;
             if (active != null)
