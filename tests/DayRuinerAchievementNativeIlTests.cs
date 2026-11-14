@@ -228,7 +228,7 @@ internal static class DayRuinerAchievementNativeIlTests
                 && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
                     .Single(field => field.Name == "CompatibilityRevision").Constant) == 281
                 && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.281.0",
-                "candidate-280-protocol-and-version-match");
+                "candidate-281-protocol-and-version-match");
             Check(Convert.ToByte(plugin.Fields.Single(field => field.Name == "MsgBossFlagProgress").Constant) == 0xE9
                 && Convert.ToByte(plugin.Fields.Single(field => field.Name == "MsgBossFlagProgressAck").Constant) == 0xEA,
                 "candidate-boss-progress-opcodes-unchanged");
