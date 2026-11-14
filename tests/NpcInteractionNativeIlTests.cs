@@ -19,7 +19,7 @@ internal static class NpcInteractionNativeIlTests
     }
     private static bool Calls(MethodDefinition method, string type, string name)
     {
-        return method.Body.Instructions.Any(i => {
+        return method.HasBody && method.Body.Instructions.Any(i => {
             MethodReference target = i.Operand as MethodReference;
             return (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt)
                 && target != null && target.DeclaringType.FullName == type && target.Name == name;
@@ -101,6 +101,10 @@ internal static class NpcInteractionNativeIlTests
             TypeDefinition ui = native.MainModule.GetType("GameUIRoot");
             TypeDefinition giver = native.MainModule.GetType("BasicInteractItemGiver");
             TypeDefinition plugin = product.MainModule.GetType("EtgMultiplayer.EtgMultiplayerPlugin");
+            MethodDefinition[] methodsWithoutBody = plugin.Methods.Where(method => !method.HasBody).ToArray();
+            Check(methodsWithoutBody.Length > 0 && methodsWithoutBody.All(method =>
+                !Calls(method, plugin.FullName, "NpcCheckpointMatches")),
+                "counterexample rejects calls from actual product methods without IL bodies");
             TypeDefinition talk = native.MainModule.GetType("TalkDoerLite");
             MethodDefinition talkEntry = Method(talk, "Interact", "PlayerController");
             Check(talkEntry.ReturnType.FullName == "System.Void" && !talkEntry.IsStatic
@@ -465,7 +469,7 @@ internal static class NpcInteractionNativeIlTests
                 && Calls(Method(plugin, "ResetClientRecoveryForEpoch", "System.UInt32"),
                     plugin.FullName, "ResetNpcContributions"), "built session and epoch resets clear runtime contribution bindings");
             Check(Convert.ToUInt16(plugin.Fields.Single(f => f.Name == "RecoveryFormat").Constant) == 10
-                && Convert.ToUInt16(plugin.Fields.Single(f => f.Name == "ClientJournalFormat").Constant) == 11
+                && Convert.ToUInt16(plugin.Fields.Single(f => f.Name == "ClientJournalFormat").Constant) == 12
                 && Convert.ToByte(product.MainModule.GetType("EtgMultiplayer.WireProtocol")
                     .Fields.Single(f => f.Name == "Revision").Constant) == byte.Parse(args[3]),
                 "host and client disk formats plus current negotiated wire revision match");
