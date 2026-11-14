@@ -964,6 +964,7 @@ namespace EtgMultiplayer
 
         public void SetLobbyMembers(IEnumerable<string> members)
         {
+            if (role == "host" && members != null && lobbyMembers.SetEquals(members)) return;
             lobbyMembers.Clear();
             if (members != null)
                 foreach (string member in members)

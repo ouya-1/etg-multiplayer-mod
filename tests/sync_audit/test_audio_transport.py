@@ -69,7 +69,7 @@ class AudioTransportReviewTests(unittest.TestCase):
     def test_protocol_and_policy_required(self):
         for file, old, new in (
                 ("protocol", "Revision = 131;", "Revision = 125;"),
-                ("policy", "Row(0xBF, ChannelId.Event, DeliveryKind.Reliable", "Row(0xBF, ChannelId.Event, DeliveryKind.UnreliableNoDelay"),
+                ("policy", "Row(0xBF, ChannelId.Event, DeliveryKind.ReliableNoNagle,", "Row(0xBF, ChannelId.Event, DeliveryKind.UnreliableNoDelay,"),
                 ("policy", "Row(0xC0, ChannelId.Control, DeliveryKind.Reliable", "Row(0xC0, ChannelId.State, DeliveryKind.Reliable")):
             data = dict(self.data)
             self.assertIn(old, data[file])
