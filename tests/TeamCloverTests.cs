@@ -4,6 +4,16 @@ using System.Linq;
 using HarmonyLib;
 using Dungeonator;
 
+public partial class ObjectDatabase<T> where T : class
+{
+    public readonly List<T> Objects = new List<T>();
+}
+
+public partial class PickupObjectDatabase : ObjectDatabase<PickupObject>
+{
+    public static PickupObjectDatabase Instance = new PickupObjectDatabase();
+}
+
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -84,8 +94,9 @@ namespace EtgMultiplayer
             Dictionary<string, string> decoded = new Dictionary<string, string>();
             DecodeGenAuthoritySnapshot(snapshot, decoded);
             EtgMultiplayerPlugin observer = TeamEndpoint(true);
+            observer.currentFloorDescriptor.generation = host.currentFloorDescriptor.generation;
             observer.OpenGenerationDiag();
-            observer.Receive(snapshot, 1, 7);
+            observer.Receive(snapshot, host.currentFloorDescriptor.generation, host.sessionEpoch);
             Chest replica = Generate(!expectedHeld, 1, true, null);
             int clientCalls = BraveRandom.GeneratorRandom.Calls;
             Instance = null;
@@ -406,6 +417,79 @@ namespace EtgMultiplayer
             }
         }
 
+        private static CheckpointPlayer SavedCloverPlayer(byte slot, params int[] pickupIds)
+        {
+            CheckpointPlayer player = new CheckpointPlayer { slot = slot, inventory = new RecoveryInventory() };
+            foreach (int pickupId in pickupIds)
+                player.inventory.passives.Add(new RecoveryEquipment { state = new PickupState { pickupId = pickupId } });
+            return player;
+        }
+
+        private static void TeamCheckpointGeneration()
+        {
+            PickupObjectDatabase.Instance.Objects.Clear();
+            PickupObjectDatabase.Instance.Objects.Add(new PickupObject());
+            PickupObjectDatabase.Instance.Objects.Add(new PassiveItem());
+            PickupObjectDatabase.Instance.Objects.Add(new SevenLeafCloverItem());
+            PickupObjectDatabase.Instance.Objects.Add(new SevenLeafCloverItem());
+            EtgMultiplayerPlugin host = TeamEndpoint(false);
+            host.hostContinuationPending = true;
+            host.continuingHostCheckpoint = new HostCheckpoint();
+            host.continuingHostCheckpoint.players.Add(0, SavedCloverPlayer(0, 1));
+            host.continuingHostCheckpoint.players.Add(2, SavedCloverPlayer(2, 1, 2, 3));
+            host.OpenGenerationDiag();
+            Check(host.peers.Count == 0 && host.generationRemoteClover && TeamFlag(host),
+                "team-checkpoint-remote-clover-first-layer-without-reports");
+            Check(!PassiveItem.IsFlagSetForCharacter(host.fixturePlayer, typeof(SevenLeafCloverItem))
+                && !host.RemoteTeamHasClover() && host.peers.Count == 0,
+                "team-checkpoint-does-not-create-peer-or-native-holding");
+            CheckTeamLifecycleChest(host, true, "checkpoint-first-layer");
+            Check(!host.RemoteTeamHasClover() && !TeamFlag(host),
+                "team-checkpoint-effect-ends-with-generation-window");
+            Peer unrelated = host.AddTeamPeer(1);
+            Peer restored = host.AddTeamPeer(2);
+            host.OpenGenerationDiag();
+            Check(host.generationRemoteClover && !unrelated.hasClover && unrelated.cloverSequence == 0
+                && !restored.hasClover && restored.cloverSequence == 0 && !host.RemoteTeamHasClover(),
+                "team-checkpoint-never-forges-existing-peer-report-state");
+            host.hostContinuationPending = false;
+            host.currentFloorDescriptor.generation++;
+            host.hostDungeonLayoutFloor = host.currentFloorDescriptor.generation;
+            host.OpenGenerationDiag();
+            Check(host.continuingHostCheckpoint != null && !host.generationRemoteClover && !TeamFlag(host),
+                "team-finished-continuation-does-not-reuse-old-checkpoint-next-floor");
+            CheckTeamLifecycleChest(host, false, "checkpoint-finished-next-floor");
+
+            host = TeamEndpoint(false);
+            host.hostContinuationPending = true;
+            host.continuingHostCheckpoint = new HostCheckpoint();
+            host.continuingHostCheckpoint.players.Add(0, SavedCloverPlayer(0, 2));
+            host.continuingHostCheckpoint.players.Add(1, SavedCloverPlayer(1, 1));
+            host.OpenGenerationDiag();
+            Check(!host.generationRemoteClover && !TeamFlag(host),
+                "team-checkpoint-host-only-item-cannot-replace-native-flag");
+            new SevenLeafCloverItem().Pickup(host.fixturePlayer);
+            Check(!host.generationRemoteClover && TeamFlag(host),
+                "team-checkpoint-host-native-restoration-remains-live");
+
+            foreach (string state in new[] { "no-clover", "empty", "no-checkpoint", "non-passive", "missing-pickup", "client" })
+            {
+                EtgMultiplayerPlugin endpoint = TeamEndpoint(state == "client");
+                endpoint.hostContinuationPending = true;
+                endpoint.continuingHostCheckpoint = new HostCheckpoint();
+                CheckpointPlayer saved = SavedCloverPlayer(1, state == "missing-pickup" ? 99 : state == "client" ? 2 : 1);
+                if (state != "empty") endpoint.continuingHostCheckpoint.players.Add(1, saved);
+                if (state == "no-checkpoint") endpoint.continuingHostCheckpoint = null;
+                if (state == "non-passive")
+                {
+                    saved.inventory.guns.Add(new RecoveryEquipment { state = new PickupState { pickupId = 2 } });
+                    saved.inventory.actives.Add(new RecoveryEquipment { state = new PickupState { pickupId = 3 } });
+                }
+                endpoint.OpenGenerationDiag();
+                Check(!endpoint.generationRemoteClover && !TeamFlag(endpoint), "team-checkpoint-ignores-" + state);
+            }
+        }
+
         private static int RunTeam(Harmony harmony, string variant)
         {
             foreach (string method in new[] { "Pickup", "Drop", "OnDestroy" })
@@ -421,8 +505,9 @@ namespace EtgMultiplayer
             TeamEligibility();
             TeamGenerationChain();
             TeamGenerationFreeze();
+            TeamCheckpointGeneration();
             Console.WriteLine("CLOVER976 checks=" + checks + " failures=" + failures + " variant=" + variant);
-            Console.WriteLine("BOUNDARY real product Clover/authority/Harmony, native extracted flags/item/generation prefix; base inventory and Unity objects, socket send, readiness provider and envelope harness are substitutes; selected world dispatch/reset statements only; no game/network/Wwise execution; no WINDOW");
+            Console.WriteLine("BOUNDARY real product Clover/authority/Harmony, native extracted flags/item/database lookup/generation prefix; base inventory, asset list and Unity objects, socket send, readiness provider and envelope harness are substitutes; checkpoint data fields and world dispatch/reset statements are selected product slices, no checkpoint codec/restore execution; no game/network/Wwise execution; no WINDOW");
             return failures == 0 ? 0 : 1;
         }
     }

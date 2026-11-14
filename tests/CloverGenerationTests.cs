@@ -84,7 +84,7 @@ public class GameManager
     public Dungeon Dungeon = new Dungeon();
 }
 public class OtherPassiveItem { }
-public partial class PassiveItem
+public partial class PassiveItem : PickupObject
 {
     public static readonly Dictionary<PlayerController, Dictionary<Type, int>> ActiveFlagItems = new Dictionary<PlayerController, Dictionary<Type, int>>();
     public static bool LocalFlag

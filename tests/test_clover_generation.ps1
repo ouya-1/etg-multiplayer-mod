@@ -23,8 +23,8 @@ $summary = [ordered]@{
     productCommit = (& git -C $ProductRoot rev-parse HEAD)
     productSourceStatus = @(& git -C $ProductRoot status --short -- src)
     runtime = 'CLR extracted product methods + real Harmony; extracted native generation prefix; read-only native IL'
-    extraction = 'Full Clover product file; real generation/readiness methods; actual world dispatch guards and Clover branch, packet switch section, Update call and reset statements. Native flag methods/item lifecycle/generation prefix extracted temporarily; all-player query renamed behind call-count wrapper. One native named-argument label removed for C#5 without changing argument order.'
-    boundary = 'No Unity/game/Wwise execution; base inventory, readiness provider, roles, native placement and socket send are adapters; world dispatch/reset are selected product statements, not complete envelope/session execution; no chest opening/drop acceptance; no WINDOW pairing'
+    extraction = 'Full Clover product file; real generation/readiness methods; actual world dispatch guards and Clover branch, packet switch section, Update call, reset statements and checkpoint field declarations. Native flag methods/item lifecycle/database lookup/generation prefix extracted temporarily; all-player query renamed behind call-count wrapper. One native named-argument label removed for C#5 without changing argument order.'
+    boundary = 'No Unity/game/Wwise execution; base inventory, asset list, readiness provider, roles, native placement and socket send are adapters; checkpoint codec/restore not executed; world dispatch/reset are selected product statements, not complete envelope/session execution; no chest opening/drop acceptance; no WINDOW pairing'
     runs = $results
     cleanup = 'pending'
 }
@@ -90,6 +90,24 @@ try {
         $pieces.Add((Find-Field $peerNode $field))
     }
     $pieces.Add('}')
+    $continuationTree = Parse-Product 'src/EtgMultiplayerHostContinuation.cs'
+    foreach ($field in @('hostContinuationPending', 'continuingHostCheckpoint')) {
+        $pieces.Add((Find-Field $continuationTree $field))
+    }
+    foreach ($projection in @(
+        @{ File = 'HostCheckpointState'; Class = 'HostCheckpoint'; Fields = @('players') },
+        @{ File = 'HostCheckpointState'; Class = 'CheckpointPlayer'; Fields = @('slot', 'inventory') },
+        @{ File = 'RecoveryState'; Class = 'RecoveryInventory'; Fields = @('guns', 'passives', 'actives') },
+        @{ File = 'RecoveryState'; Class = 'RecoveryEquipment'; Fields = @('state') },
+        @{ File = 'PickupState'; Class = 'PickupState'; Fields = @('pickupId') }
+    )) {
+        $tree = Parse-Product ('src/EtgMultiplayer' + $projection.File + '.cs')
+        $class = @($tree.DescendantNodes() | Where-Object { $_.GetType().Name -eq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -eq $projection.Class })
+        if ($class.Count -ne 1) { throw "Checkpoint class extraction mismatch: $($projection.Class)" }
+        $pieces.Add('private sealed class ' + $projection.Class + ' {')
+        foreach ($field in $projection.Fields) { $pieces.Add((Find-Field $class[0] $field)) }
+        $pieces.Add('}')
+    }
     $complete = Find-Method $modTree 'IsCompletePacket'
     $cloverCase = @($complete.DescendantNodes() | Where-Object { $_.GetType().Name -eq 'SwitchSectionSyntax' -and @($_.Labels | Where-Object { $_.ToString() -eq 'case MsgCloverReport:' }).Count -eq 1 })
     if ($cloverCase.Count -ne 1) { throw 'Clover packet validator extraction mismatch.' }
@@ -134,6 +152,11 @@ try {
     [IO.File]::WriteAllText($nativeFlags, $nativeFlagText)
     $nativeItem = Join-Path $run 'ActualNativeCloverItem.cs'
     [IO.File]::WriteAllText($nativeItem, [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/SevenLeafCloverItem.cs')))
+    $nativeDatabase = Join-Path $run 'ActualNativePickupDatabase.cs'
+    $databaseSource = [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/PickupObjectDatabase.cs'))
+    $objectDatabaseSource = [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/ObjectDatabase.cs'))
+    [IO.File]::WriteAllText($nativeDatabase, 'public partial class PickupObjectDatabase {' + (Read-Method $databaseSource 'GetById') +
+        '} public partial class ObjectDatabase<T> where T : class {' + (Read-Method $objectDatabaseSource 'InternalGetById') + '}')
     $clover = Join-Path $run 'ActualTeamClover.cs'
     [IO.File]::WriteAllText($clover, [IO.File]::ReadAllText((Join-Path $ProductRoot 'src/EtgMultiplayerClover.cs')))
     $contracts = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs') | ForEach-Object {
@@ -145,7 +168,7 @@ try {
         ForEach-Object { '/r:' + (Join-Path $core $_) }
     $variants = @()
     if ($Suite -ne 'Team') { $variants += @('candidate', 'disabled-override', 'diagnostic-cap') }
-    if ($Suite -ne 'Generation') { $variants += @('team-candidate', 'team-legacy-or', 'team-no-consumer', 'team-live-generation', 'team-no-reset') }
+    if ($Suite -ne 'Generation') { $variants += @('team-candidate', 'team-legacy-or', 'team-no-consumer', 'team-live-generation', 'team-no-reset', 'team-legacy-checkpoint') }
     foreach ($variant in $variants) {
         $input = $product
         if ($variant -eq 'diagnostic-cap') {
@@ -171,13 +194,18 @@ try {
             if ($variant -eq 'team-no-reset') {
                 $changed = $changed.Replace('peer.hasClover = false;', '').Replace('peer.cloverSequence = 0;', '')
             }
+            if ($variant -eq 'team-legacy-checkpoint') {
+                $legacyBarrier = (& git -C $ProductRoot show 'e485ea24:src/EtgMultiplayerLayoutBarrier.cs') -join "`n"
+                if ($LASTEXITCODE -ne 0) { throw 'Pre-checkpoint Clover generation source unavailable.' }
+                $changed = $changed.Replace((Read-Method $barrier 'OpenGenerationDiag'), (Read-Method $legacyBarrier 'OpenGenerationDiag'))
+            }
             if ($changed -ceq $productText) { throw "Mutation did not change product logic: $variant" }
             $input = Join-Path $run ($variant + '.cs')
             [IO.File]::WriteAllText($input, $changed)
         }
         $executable = Join-Path $run ($variant + '.exe')
         $compileArgs = @('/nologo', '/utf8output', '/codepage:65001', '/langversion:5', '/target:exe', "/out:$executable") +
-            $references + $contracts + @($input, $clover, $nativeMethods, $nativeFlags, $nativeItem,
+            $references + $contracts + @($input, $clover, $nativeMethods, $nativeFlags, $nativeItem, $nativeDatabase,
                 (Join-Path $PSScriptRoot 'CloverGenerationTests.cs'), (Join-Path $PSScriptRoot 'TeamCloverTests.cs'))
         $compileOutput = @(& $compiler @compileArgs)
         $compileExit = $LASTEXITCODE
@@ -212,6 +240,7 @@ try {
             'team-no-consumer' { 'team-pickup-report-consumed-by-host-or' }
             'team-live-generation' { 'team-new-report-does-not-change-open-generation-False' }
             'team-no-reset' { 'team-reconnect-release-clears-clover-and-old-origin' }
+            'team-legacy-checkpoint' { 'team-checkpoint-remote-clover-first-layer-without-reports' }
             default { '' }
         }
         if ($targetFailure -and $failed -notcontains ('FAIL ' + $targetFailure)) { throw "$variant missed its targeted behavioral failure." }
