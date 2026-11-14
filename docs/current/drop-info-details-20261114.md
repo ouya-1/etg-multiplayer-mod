@@ -7,7 +7,7 @@
 - 卡片仍只跟随描边选中的地面/奖励台/商店物件；名称与品质在顶部，正文滚动，长文不再截成省略号。
 - 显示类型、射击风格、枪械类别、实际伤害、爆炸伤害、弹匣/备弹、换弹、射击间隔、弹速、射程、击退、散布及模块数；主动道具显示次数和适用冷却。
 - 商店取 `ShopItemController.ModifiedPrice/CurrencyType`；地面物品区分基础买价和原生 Sell Pit 回收价（`SellCellController` 的 10% / 特殊品 3），不混淆两者。
-- DPS 标为“基础估算”：单发伤害 × 原生 `GetEstimatedShotsPerSecond`（含连射/换弹）；光束按每秒语义；蓄力采用满蓄力。不含玩家属性、协同改写、特殊控制器、反弹或命中率。
+- DPS 标为“基础估算”：单发伤害 × 原生 `GetEstimatedShotsPerSecond`（含连射/换弹）；光束按每秒语义；蓄力把整段蓄力时间计入周期（原生公式只管冷却与换弹，直接乘会高估）。不含玩家属性、协同改写、特殊控制器、反弹或命中率。
 - **变体池修正**：原生 `GetCurrentProjectile` 每次射击只从 `module.projectiles` 取一个变体，不是齐射。面板改为取平均（冲击与爆炸各自平均），不再把每个变体累加成一次射击；蓄力则列各档伤害、DPS 取满蓄力档。
 - 光束不借用 `GameManager.PrimaryPlayer` 的实时攻速加成：地面武器无主，展示的是基础值，避免把某名玩家的当前 buff 写进“基础估算”。
 - **协同**：从 `GameManager.SynergyManager.synergies`（`AdvancedSynergyDatabase`）读取与选中物品相关的条目，名称走 `StringTableManager.GetSynergyString(NameKey)`；必需搭配用 `+`、可选池用“任选 A / B”，每类最多列 3 个，最多 6 条协同后写“更多协同 N”。激活标记同时要求该索引在 `ActiveExtraSynergies` 内且原生 `SynergyIsActive` 为真（与 `PlayerStats.RecalculateStatsInternal` 同一谓词），未持在手上不算激活。`DEMO`/`INACTIVE` 不显示。换枪会进签名，卡片随手持状态刷新。
@@ -20,7 +20,7 @@
 
 ## 实际离线检查
 
-- `test_dropinfo_details.ps1`：实际生产方法切片，含完整 `BuildDropInfoRow`；**37 项、0 失败**。覆盖普通/连射/换弹、变体池平均（冲击 10/6、爆炸平均 12.5、单发 20.5）、光束不借用玩家攻速、蓄力满蓄力与满档弹速/射程/击退、多模块、旧 JSON 短数组、原生协同名/可选池/激活与未持枪反例/DEMO 隐藏/缺失表不伪造/6 条上限、卡片简介/长文/价格与选中共享/异房反例。
+- `test_dropinfo_details.ps1`：实际生产方法切片，含完整 `BuildDropInfoRow`；**38 项、0 失败**。覆盖普通/连射/换弹、变体池平均（冲击 10/6、爆炸平均 12.5、单发 20.5）、光束不借用玩家攻速、蓄力满蓄力/整段蓄力周期/满档弹速/射程/击退、多模块、旧 JSON 短数组、原生协同名/可选池/激活与未持枪反例/DEMO 隐藏/缺失表不伪造/6 条上限、卡片简介/长文/价格与选中共享/异房反例。
 - `test_dropinfo_icon_identity.ps1`：实际选中资源对、缓存、换图/隐藏释放、共享图集 UV、原生 mesh 优先及缺图连续绘制不重复渲染，通过。
 - `test_pickup_sources.ps1`：25 项、0 失败。
 - 用实际游戏程序集与 Unity IMGUI/JSON 模块完整编译 483 源、63 PNG、18 引用，exit 0、0 错误、101 条既有警告；输出在独立 scratch，未部署。`build_review_candidate.ps1` 在本 worktree 下按自身父目录找 `EtG_Data`，因此改用同一组显式引用编译，没有修改构建脚本。
