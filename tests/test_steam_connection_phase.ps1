@@ -54,6 +54,12 @@ try {
     }
     $pieces.Add((Get-ProductMethod $directory 'IsActualSteamMember' 2))
     $pieces.Add((Get-ProductMethod $directory 'IsExpectedSteamMember'))
+    foreach ($field in @('steamMembershipSnapshot', 'steamMembershipFrame', 'steamMembershipLobby',
+        'steamMembershipSession', 'steamMembershipOperation', 'steamMembershipOwnId')) {
+        $declaration = [regex]::Matches($directory, '(?m)^        private [^\r\n]*\b' + $field + '\b[^;]*;')
+        if ($declaration.Count -ne 1) { throw "Field extraction mismatch: $field" }
+        $pieces.Add($declaration[0].Value)
+    }
     $pieces.Add('} }')
     $methodsPath = Join-Path $out 'ConnectionProductMethods.cs'
     $generated.Add($methodsPath)

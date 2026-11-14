@@ -153,10 +153,10 @@ internal static class AuthoredAudioWorldRouteTests
             return !(bool)Call("EtgMultiplayerPlugin", "IsWorldPayload", bad[4])
                 && !Complete(bad) && !Complete(Wrap(bad));
         });
-        Check("route-audio-event-row-is-event-reliable", delegate {
+        Check("route-audio-event-row-is-event-reliable-no-nagle", delegate {
             object policy = Policy(0xBF);
             return policy != null && PolicyField(policy, "Lane") == "Event"
-                && PolicyField(policy, "Delivery") == "Reliable"
+                && PolicyField(policy, "Delivery") == "ReliableNoNagle"
                 && PolicyField(policy, "Name") == "MsgAuthoredAudioDelivery";
         });
         Check("route-audio-ack-row-is-control-reliable-no-nagle", delegate {
