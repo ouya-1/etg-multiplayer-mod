@@ -84,9 +84,16 @@ namespace EtgMultiplayer
                     || (__instance.locked == BeginConversation.LockedConversation.Default
                         && __instance.conversationType == BeginConversation.ConversationType.Normal);
                 if (!locked) return true;
+                if (player == null && GameManager.HasInstance) player = GameManager.Instance.PrimaryPlayer;
                 if (!plugin.CanUseLocalNpc(player) || npc == null || !npc.gameObject.activeInHierarchy
-                    || !ReferenceEquals(player.TalkPartner, npc) || !player.IsTalking
                     || !__instance.Fsm.Active || !ReferenceEquals(__instance.Fsm.ActiveState, __instance.State)) return false;
+                if (npc.TalkingPlayer == null)
+                {
+                    if (player.TalkPartner != null || player.IsTalking || npc.HasPlayerLocked) return false;
+                    npc.TalkingPlayer = player;
+                }
+                if (!ReferenceEquals(npc.TalkingPlayer, player)
+                    || !ReferenceEquals(player.TalkPartner, npc) || !player.IsTalking) return false;
                 NpcConversationLock lease;
                 if (plugin.npcConversationLocks.TryGetValue(npc, out lease) && lease.closed && lease.reassociated
                     && lease.inputClean && lease.lowerClean && lease.coreClean && !npc.HasPlayerLocked)
