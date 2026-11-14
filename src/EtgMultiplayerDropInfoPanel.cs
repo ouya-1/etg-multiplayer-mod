@@ -407,12 +407,13 @@ namespace EtgMultiplayer
             StringBuilder stats = new StringBuilder();
             if (gun != null) AppendDropInfoGunStats(stats, gun);
             ShopItemController shop = candidate.native as ShopItemController;
+            // 价格行接在枪械数值后；非枪械没有上一段，不先留一个空行。
             if (shop != null)
-                stats.Append('\n').Append(DropInfoTextPrice()).Append(' ').Append(shop.ModifiedPrice)
+                stats.Append(stats.Length > 0 ? "\n" : "").Append(DropInfoTextPrice()).Append(' ').Append(shop.ModifiedPrice)
                     .Append(' ').Append(DropInfoTextCurrency(shop.CurrencyType));
             else
             {
-                stats.Append('\n').Append(DropInfoTextPrice()).Append(' ').Append(pickup.PurchasePrice);
+                stats.Append(stats.Length > 0 ? "\n" : "").Append(DropInfoTextPrice()).Append(' ').Append(pickup.PurchasePrice);
                 if (pickup.CanBeSold && !(pickup is CurrencyPickup) && !(pickup is KeyBulletPickup)
                     && !(pickup is HealthPickup))
                 {
@@ -426,7 +427,7 @@ namespace EtgMultiplayer
             PlayerItem active = pickup as PlayerItem;
             if (active != null)
             {
-                stats.Append('\n').Append(DropInfoTextUses()).Append(' ').Append(active.numberOfUses);
+                stats.Append(stats.Length > 0 ? "\n" : "").Append(DropInfoTextUses()).Append(' ').Append(active.numberOfUses);
                 if (active.roomCooldown > 0) stats.Append(" | ").Append(DropInfoTextRoomCooldown())
                     .Append(' ').Append(active.roomCooldown);
                 if (active.timeCooldown > 0f) stats.Append(" | ").Append(DropInfoTextTimeCooldown())

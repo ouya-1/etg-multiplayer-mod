@@ -98,14 +98,15 @@
         Check(DropInfoTextBuiltin().noteKeys.Length == 0 && DropInfoTextBuiltin().noteTexts.Length == 0,
             "per-item notes default to an empty editable table");
 
-        Gun detailGun = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, trackable = new EncounterTrackable() };
-        DropInfoRow row = BuildDropInfoRow(new PickupHighlightCandidate { pickup = detailGun }, 310f, 1f);
+        Gun detailGun = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, trackable = new EncounterTrackable() };DropInfoRow row = BuildDropInfoRow(new PickupHighlightCandidate { pickup = detailGun }, 310f, 1f);
         Console.WriteLine("card stats=" + row.stats);
         Check(row.type.Contains("枪械") && row.type.Contains("点射"), "actual type and style are built");
         Check(row.stats.Contains("类别 爆炸") && row.stats.Contains("DPS 20")
             && row.stats.Contains("伤害 10") && row.stats.Contains("弹匣 4")
-            && row.stats.Contains("备弹 120") && row.stats.Contains("换弹 2s")
+            && row.stats.Contains("弹药上限 120") && row.stats.Contains("换弹 2s")
             && row.stats.Contains("买价 65") && row.stats.Contains("售价 7"), "complete actual stats row");
+        Check(!row.stats.StartsWith("\n") && !row.stats.Contains("\n\n"),
+            "stats never start with a blank line and have no empty rows");
         Check(row.description.Contains("摘要 等离子球") && row.description.Contains("图鉴 舰对舰作战。完整图鉴"),
             "short summary and native full entry are retained");
 

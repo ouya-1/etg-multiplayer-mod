@@ -150,6 +150,7 @@ namespace EtgMultiplayer
                 .Append(DropInfoGunDamageText(defaultModule, out defaultDamage));
             stats.Append('\n').Append(DropInfoTextMagazine()).Append(' ')
                 .Append(gun.ClipCapacity).Append(" | ").Append(DropInfoTextReserveAmmo()).Append(' ')
+                // 原生 `maxAmmo` 是“弹匣 + 后备”的总上限（UI 的 ammo/maxAmmo），不是单指后备弹。
                 .Append(gun.InfiniteAmmo ? DropInfoTextInfinite() : DropInfoNumber(gun.AdjustedMaxAmmo))
                 .Append(" | ").Append(DropInfoTextReload()).Append(' ')
                 .Append(DropInfoNumber(gun.AdjustedReloadTime)).Append('s');
