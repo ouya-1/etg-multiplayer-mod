@@ -26,9 +26,8 @@ namespace EtgMultiplayer
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.017f;
-        // 受击闪光的时间线，与原生 `HealthHaver.FlashOnHit` 逐字对应：0.04 秒里从稳态色拉到白，
-        // 然后放回稳态色（`decompiled/HealthHaver.cs:1152-1181`，闪白色就是 `Color.white`）。
-        // 客户端用**自己的帧**跑这段，所以闪的时长不再取决于采样能落在哪一帧（§11.82 第 8 节未决项）。
+        // 原生 HealthHaver.FlashOnHit 在0.04秒内从白渐退至CurrentOverrideColor，
+        // 用 BraveTime.DeltaTime 推进；稳态颜色与受击序号分开传，不采材质中的瞬态白色。
         private const float EnemyFlashSeconds = 0.04f;
 
         // 与死亡描述里的状态位共用同一套编号（`EnemyDeathProfiles.Status*`），线上不另起一套。
@@ -84,7 +83,7 @@ namespace EtgMultiplayer
         private sealed class EnemyFlashState
         {
             public byte seq;          // 权威端：这一具已经闪了几次（回绕）
-            public float until;       // 接收端：本地时间线的终点
+            public float elapsed = -1f; // 接收端游戏时间进度；负值为未播放/已结束。
         }
 
         private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
@@ -109,8 +108,7 @@ namespace EtgMultiplayer
         private long enemyStatusDeferLogged;
         private long enemyStatusLogged;
 
-        // 权威端：把这一端敌人的状态位与当前覆盖色读出来（读的都是原生自己的账：
-        // `HasSourcedOverrideColor` 与身体精灵的 `_OverrideColor`）。
+        // 权威端只采原生颜色源终值；材质 _OverrideColor 还会被 FlashOnHit 临时改白。
         private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint)
         {
             flags = 0;
@@ -118,16 +116,7 @@ namespace EtgMultiplayer
             if (actor == null) return;
             // 先读覆盖色终值，再判位：bit4（Revision 65 批次⑦）的判据要同时用到"四位都不在"
             // 与"颜色有效"两个条件，所以颜色必须先到手。
-            try
-            {
-                tk2dBaseSprite sprite = actor.sprite;
-                if (sprite != null && sprite.renderer != null && sprite.renderer.material != null)
-                {
-                    Color value = sprite.renderer.material.GetColor("_OverrideColor");
-                    tint = value;
-                }
-            }
-            catch (Exception) { }
+            tint = actor.CurrentOverrideColor;
             try
             {
                 if (actor.HasSourcedOverrideColor(StatusIdentifiers[0])) flags |= EnemyDeathProfiles.StatusPoisoned;
@@ -341,7 +330,7 @@ namespace EtgMultiplayer
                     flash = new EnemyFlashState();
                     enemyFlashByEntity[id] = flash;
                 }
-                flash.until = Time.unscaledTime + EnemyFlashSeconds;
+                flash.elapsed = 0f;
                 enemyStatusFlashStarted++;
             }
             enemyFlashSeqSeen[id] = flashSeq;
@@ -385,12 +374,10 @@ namespace EtgMultiplayer
             return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0;
         }
 
-        // 客户端每帧跑闪光时间线：闪期间写白，到点把稳态色写回去（与原生同一处写法：
-        // `HealthHaver.FlashOnHit` 结束时写 `gameActor.CurrentOverrideColor`）。
+        // 客户端按原生游戏delta推进白→稳态的渐退曲线，结束时恢复当前源色。
         private void TickEnemyFlash(float dt)
         {
             if (enemyFlashByEntity.Count == 0) return;
-            float now = Time.unscaledTime;
             enemyStatusFlashScratch.Clear();
             foreach (KeyValuePair<int, EnemyFlashState> kv in enemyFlashByEntity)
             {
@@ -402,8 +389,8 @@ namespace EtgMultiplayer
                     enemyStatusFlashScratch.Add(kv.Key);
                     continue;
                 }
-                if (kv.Value.until <= 0f) continue;   // 权威端那份只有计数，没有时间线
-                if (now < kv.Value.until)
+                if (kv.Value.elapsed < 0f) continue; // 权威端那份只有计数，没有时间线
+                if (kv.Value.elapsed < EnemyFlashSeconds)
                 {
                     try
                     {
@@ -413,15 +400,17 @@ namespace EtgMultiplayer
                             Material material = sprite.renderer.material;
                             if (material != null && material.HasProperty("_OverrideColor"))
                             {
-                                material.SetColor("_OverrideColor", Color.white);
+                                float t = 1f - kv.Value.elapsed / EnemyFlashSeconds;
+                                material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, t));
                                 sprite.usesOverrideMaterial = true;
                             }
                         }
                     }
                     catch (Exception) { }
+                    kv.Value.elapsed += BraveTime.DeltaTime;
                     continue;
                 }
-                kv.Value.until = 0f;
+                kv.Value.elapsed = -1f;
                 try
                 {
                     tk2dBaseSprite sprite = actor.sprite;

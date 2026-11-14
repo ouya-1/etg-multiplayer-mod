@@ -90,10 +90,10 @@ public partial class EtgMultiplayerPlugin {
         client.HandleEnemyStatus(Record(1, 9));
         Check(client.enemyStatusFlashStarted==0 && client.enemyFlashSeqSeen[1]==9, "first snapshot is a baseline not a historical hit replay");
         client.HandleEnemyStatus(Record(1, 10));
-        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].until==10.04f, "subsequent sequence starts bounded local timeline");
-        float until=client.enemyFlashByEntity[1].until; Time.unscaledTime=10.01f;
+        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].elapsed==0f, "subsequent sequence starts bounded local timeline");
+        float elapsed=client.enemyFlashByEntity[1].elapsed; Time.unscaledTime=10.01f;
         client.HandleEnemyStatus(Record(1, 10));
-        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].until==until, "duplicate cannot restart flash deadline");
+        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].elapsed==elapsed, "duplicate cannot restart flash deadline");
         client.HandleEnemyStatus(Record(1, 255)); client.HandleEnemyStatus(Record(1, 0));
         Check(client.enemyStatusFlashStarted==3 && client.enemyFlashSeqSeen[1]==0, "receiver accepts byte wrap");
 
