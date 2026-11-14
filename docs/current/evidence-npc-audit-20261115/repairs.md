@@ -55,4 +55,4 @@ NPC组合 `7ed38f6c` 完整编译487源、0错/102警告，175项IL通过，所�
 
 最新候选及result位于 `%TEMP%/etgm-npc-d1e08473-candidate-715c2c6913884e8292d80a45577c0a06`；IL结果/日志位于NPC集成树 `build/npc-native-il-3d6ebfdddf4743489fe99af1f47105ab`。本轮新编译scratch和IL生成物清理成功，不部署候选。
 
-此前baseline/reward/host/talk四个已替代DLL的清理命令被自动审批拒绝，仅返回blocked by policy；保留原结果，不重试、不以重命名或其他入口绕过。资产venv另有同类清理拒绝，工作树含local的回收受现役prune旧哈希闸阻断；详见专题。没有把清理阻断写成产品失败，也没有声称全部产物已清。
+此前baseline/reward/host/talk四个已替代DLL的清理命令被自动审批拒绝，仅返回blocked by policy。主线后来仅针对未被先前拒绝的7ed组合DLL单独准备核验/删除，也在CreateProcess前被拒，故该次核验与删除均未执行，文件保留。对已被拒目标不重试、不以重命名或其他入口绕过。资产venv另有同类拒绝，工作树含local的回收受现役prune旧哈希闸阻断；详见专题。没有把清理阻断写成产品失败，也没有声称全部产物已清。
