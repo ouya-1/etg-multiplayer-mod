@@ -189,20 +189,24 @@ namespace EtgMultiplayer
             return found as AIActor;
         }
 
-        // #924：音乐有自己那条主机权威通道（0xCF，`EtgMultiplayerBossMusic.cs`），不能走敌人
-        // SFX 通道。原生有两处音乐**就发在 Boss 自己的 gameObject 上**，正好命中本通道的宿主判定：
+        // #966/#924：已由 0xCF 接管的 Boss 音乐不再重复进入敌人 SFX 通道。
+        // 原生有两处音乐就发在 Boss 自己的 gameObject 上，命中本通道的宿主判定：
         // `SwitchToBossMusic` 的 `Stop_MUS_All` + 选中曲目
         //（`decompiled/DungeonFloorMusicController.cs:185-186`，emitter 是 `source`，即
         // `GenericIntroDoer` 所在的 Boss）、`MetalGearRatIntroDoer.MusicStopperCR` 连发 3 次
         // `Stop_MUS_All`（`decompiled/MetalGearRatIntroDoer.cs:70`）。放行的话客机会在 0xCF 已经
         // 开曲之后再吃一次全局 `Stop_MUS_All`，而 0xCF 幂等判据只比 playing/track/direct，同一状态
         // 不会重放 ⇒ 整场战斗静音。
-        // 判据按 SFX.bnk 全部 3166 条事件核过：音乐名是 `Play_MUS_*` / `Stop_MUS_All` /
-        // `Stop_MUS_Boss_Theme` / `MUS_*`（如 `MUS_Lich_Phase_02`）/ `VOL_MUS`，共命中 95 条、
-        // 0 条非音乐误伤；`mushroom`、`Gun_Musical`、`Samus_*` 都不以这些前缀开头。
+        // Megalich/Infinilich.EndIntro 直接 PostEvent 的两条阶段曲尚无 0xCF 接管，
+        // 必须保留旧敌人 SFX 路由；这里判的是是否排除，不代表全部音乐都已有专道。
+        // SoundbanksInfo.xml 的 SFX IncludedEvents 为 1196 项，其中 81 项匹配音乐命名。
+        // 旧 3166/95 混入其他 Wwise 对象：MUS_Lich_Phase_02 是音频对象，VOL_MUS 是参数。
+        // `mushroom`、`Gun_Musical`、`Samus_*` 都不以过滤前缀开头。
         // 声库里 `Play_Mus_State_Reset` 大小写不统一，所以忽略大小写比较。
         private static bool EnemyScriptAudioIsMusicEvent(string eventName)
         {
+            if (string.Equals(eventName, "Play_MUS_Lich_Phase_02", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(eventName, "Play_MUS_Lich_Phase_03", StringComparison.OrdinalIgnoreCase)) return false;
             return eventName.StartsWith("play_mus_", StringComparison.OrdinalIgnoreCase)
                 || eventName.StartsWith("stop_mus_", StringComparison.OrdinalIgnoreCase)
                 || eventName.StartsWith("mus_", StringComparison.OrdinalIgnoreCase)

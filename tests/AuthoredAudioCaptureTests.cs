@@ -654,14 +654,13 @@ public static partial class AudioCaptureTests
             Require((long)Get(p, "dragunThunderCaptured") == 0L);
             Require((long)Get(p, "dragunThunderSkipped") == 1L);
         });
-        // #924 probe: the global PostEvent prefix has no event-name filter, so a music call that
-        // the native controller posts ON THE BOSS OBJECT (SwitchToBossMusic's Stop_MUS_All and the
-        // selected track both use `base.gameObject`, decompiled/DungeonFloorMusicController.cs:185-186)
-        // is admitted by the enemy roster and replayed on the client as an enemy SFX.
-        // The three naming forms below are the ones the shipped SFX.bnk actually uses; the last one
-        // (`Play_Mus_State_Reset`) is lowercase, which is why the predicate ignores case.
+        // #924 probe: before the filter, the global PostEvent prefix admits music posted on a boss.
+        // SwitchToBossMusic posts Stop_MUS_All and the selected track on its `source` argument
+        // (decompiled/DungeonFloorMusicController.cs:185-186), so both enter the enemy SFX route.
+        // These names are IncludedEvents; MUS_Lich_Phase_02 without Play_ is an audio object.
+        // Play_Mus_State_Reset exercises the shipped mixed-case event name.
         foreach (string music in new[] { "Stop_MUS_All", "Play_MUS_Boss_Theme_Dragun_02",
-            "MUS_Lich_Phase_02", "Stop_MUS_Boss_Theme", "Play_Mus_State_Reset" })
+            "Play_MUS_Boss_Theme_Beholster", "Stop_MUS_Boss_Theme", "Play_Mus_State_Reset" })
         {
             string m = music;
             Test("music-event-must-not-enter-enemy-sfx-lane-" + m, delegate {
@@ -674,6 +673,21 @@ public static partial class AudioCaptureTests
                     new object[] { m, actor.gameObject });
                 Array bound = (Array)Invoke(p, "CopyAuthoredAudioEnemyObservations");
                 Require(bound.Length == 0);
+            });
+        }
+        // #966: these exact native EndIntro event names still require the existing enemy route.
+        foreach (string musicEvent in new[] { "Play_MUS_lich_phase_02", "Play_MUS_Lich_Phase_03" })
+        {
+            string eventName = musicEvent;
+            Test("lich-phase-direct-music-keeps-enemy-sfx-route-" + eventName, delegate {
+                var plugin = New(); var actor = new AIActor(); plugin.FixtureEnemy(17, actor, 2);
+                actor.gameObject.FixtureAttach(actor);
+                Set(plugin, "enemyScriptAudioHookInstalled", true);
+                EtgMultiplayer.EtgMultiplayerPlugin.EnemyScriptAudioPrefix(
+                    new object[] { eventName, actor.gameObject });
+                Array bound = (Array)Invoke(plugin, "CopyAuthoredAudioEnemyObservations");
+                Require(bound.Length == 1);
+                Require((string)Value(bound, 0, "eventName") == eventName);
             });
         }
         // #924 control: the music filter must not swallow ordinary enemy script events, including
