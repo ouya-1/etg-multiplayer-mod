@@ -139,17 +139,44 @@ namespace EtgMultiplayer
             return average + explosion;
         }
 
+        // 一次射击的总伤害文本。多模块（霰弹/齐射）在一次射击里**同时**发射，所以伤害行给合计，
+        // 与 DPS 的汇总口径一致；否则会出现“伤害 3 / DPS 60”这种看起来自相矛盾的卡片。
+        private string DropInfoGunDamageValues(Gun gun, ProjectileModule defaultModule)
+        {
+            if (gun.Volley == null || gun.Volley.ModulesAreTiers || gun.Volley.projectiles.Count <= 1)
+            {
+                float single;
+                return DropInfoGunDamageText(defaultModule, out single);
+            }
+            float total = 0f;
+            bool beam = false;
+            for (int i = 0; i < gun.Volley.projectiles.Count; i++)
+            {
+                ProjectileModule module = gun.Volley.projectiles[i];
+                if (module == null) continue;
+                float damage;
+                DropInfoGunDamageText(module, out damage);
+                total += damage;
+                if (module.shootStyle == ProjectileModule.ShootStyle.Beam) beam = true;
+            }
+            return DropInfoNumber(total) + (beam ? DropInfoTextPerSecond() : "");
+        }
+
         private void AppendDropInfoGunStats(StringBuilder stats, Gun gun)
         {
             ProjectileModule defaultModule = gun.DefaultModule;
             if (defaultModule == null) return;
-            float defaultDamage;
             stats.Append(DropInfoTextGunClass(gun.gunClass)).Append(" | DPS ")
                 .Append(DropInfoNumber(DropInfoEstimatedDps(gun))).Append(" (").Append(DropInfoTextEstimated()).Append(')')
                 .Append(" | ").Append(DropInfoTextDamage()).Append(' ')
-                .Append(DropInfoGunDamageText(defaultModule, out defaultDamage));
-            stats.Append('\n').Append(DropInfoTextMagazine()).Append(' ')
-                .Append(gun.ClipCapacity).Append(" | ").Append(DropInfoTextReserveAmmo()).Append(' ')
+                .Append(DropInfoGunDamageValues(gun, defaultModule));
+            // 原生 `ClipCapacity` 在 `numberOfShotsInClip <= 0` 时回退成 `AdjustedMaxAmmo`（总上限），
+            // 此时再写“弹匣”就等于把同一个数字写两遍，而且“弹匣”这个词是错的；无限弹时更会变成 int.MaxValue。
+            stats.Append('\n');
+            int shotsInClip = defaultModule.GetModNumberOfShotsInClip(gun.CurrentOwner);
+            if (shotsInClip > 0 && !gun.InfiniteAmmo)
+                stats.Append(DropInfoTextMagazine()).Append(' ').Append(gun.ClipCapacity).Append(" | ");
+            stats.Append(DropInfoTextReserveAmmo()).Append(' ')
                 // 原生 `maxAmmo` 是“弹匣 + 后备”的总上限（UI 的 ammo/maxAmmo），不是单指后备弹。
                 .Append(gun.InfiniteAmmo ? DropInfoTextInfinite() : DropInfoNumber(gun.AdjustedMaxAmmo))
                 .Append(" | ").Append(DropInfoTextReload()).Append(' ')

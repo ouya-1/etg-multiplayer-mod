@@ -77,6 +77,11 @@
         Console.WriteLine("volley actual=" + DropInfoEstimatedDps(volley));
         Check(Near(DropInfoEstimatedDps(volley), 3f * volley.DefaultModule.GetEstimatedShotsPerSecond(1f)
             + 4f * secondModule.GetEstimatedShotsPerSecond(1f)), "parallel volley includes every module");
+        // 多模块一次射击同时发射：伤害行要给合计，否则“伤害 3 / DPS 4.6”自相矛盾。
+        StringBuilder volleyStats = new StringBuilder();
+        AppendDropInfoGunStats(volleyStats, volley);
+        Console.WriteLine("volley stats=" + volleyStats.ToString().Replace("\n", " / "));
+        Check(volleyStats.ToString().Contains("伤害 7"), "multi-module damage row shows the per-shot total");
         volley.Volley.ModulesAreTiers = true;
         Check(Near(DropInfoEstimatedDps(volley), 3f * volley.DefaultModule.GetEstimatedShotsPerSecond(1f)), "tiered volley uses active default only");
         Check(DropInfoNumber(34.80f) == "34.8", "no fake precision");
@@ -98,17 +103,42 @@
         Check(DropInfoTextBuiltin().noteKeys.Length == 0 && DropInfoTextBuiltin().noteTexts.Length == 0,
             "per-item notes default to an empty editable table");
 
-        Gun detailGun = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, trackable = new EncounterTrackable() };DropInfoRow row = BuildDropInfoRow(new PickupHighlightCandidate { pickup = detailGun }, 310f, 1f);
+        Gun detailGun = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, trackable = new EncounterTrackable() };
+        detailGun.DefaultModule.numberOfShotsInClip = 4;
+        DropInfoRow row = BuildDropInfoRow(new PickupHighlightCandidate { pickup = detailGun }, 310f, 1f);
         Console.WriteLine("card stats=" + row.stats);
         Check(row.type.Contains("枪械") && row.type.Contains("点射"), "actual type and style are built");
-        Check(row.stats.Contains("类别 爆炸") && row.stats.Contains("DPS 20")
+        Check(row.stats.Contains("类别 爆炸") && row.stats.Contains("DPS 10")
             && row.stats.Contains("伤害 10") && row.stats.Contains("弹匣 4")
             && row.stats.Contains("弹药上限 120") && row.stats.Contains("换弹 2s")
             && row.stats.Contains("买价 65") && row.stats.Contains("售价 7"), "complete actual stats row");
         Check(!row.stats.StartsWith("\n") && !row.stats.Contains("\n\n"),
             "stats never start with a blank line and have no empty rows");
+
+        // 原生 `ClipCapacity` 在 `numberOfShotsInClip <= 0`（多数光束）时回退成总上限：
+        // 此时不能再写“弹匣”，否则同一个数字出现两次且标签是错的。
+        Gun beamNoClip = new Gun { DefaultModule = Module(40), AdjustedReloadTime = 2f };
+        beamNoClip.DefaultModule.shootStyle = ProjectileModule.ShootStyle.Beam;
+        StringBuilder beamStats = new StringBuilder();
+        AppendDropInfoGunStats(beamStats, beamNoClip);
+        Console.WriteLine("beam stats=" + beamStats.ToString().Replace("\n", " / "));
+        Check(!beamStats.ToString().Contains("弹匣"), "no-clip gun omits the magazine field");
+        Check(beamStats.ToString().Contains("弹药上限 120"), "no-clip gun still shows the total ammo cap");
+
+        // 无限弹药时原生 AdjustedMaxAmmo 是 int.MaxValue，弹匣字段同样必须省略。
+        Gun infinite = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, InfiniteAmmo = true };
+        StringBuilder infiniteStats = new StringBuilder();
+        AppendDropInfoGunStats(infiniteStats, infinite);
+        Console.WriteLine("infinite stats=" + infiniteStats.ToString().Replace("\n", " / "));
+        Check(!infiniteStats.ToString().Contains("弹匣") && !infiniteStats.ToString().Contains("2147483647"),
+            "infinite-ammo gun never prints int.MaxValue");
         Check(row.description.Contains("摘要 等离子球") && row.description.Contains("图鉴 舰对舰作战。完整图鉴"),
             "short summary and native full entry are retained");
+
+        PlayerItem rechargeable = new PlayerItem { roomCooldown = 2, timeCooldown = 5f, damageCooldown = 300f };
+        DropInfoRow rechargeableRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = rechargeable }, 310f, 1f);
+        Check(rechargeableRow.stats.EndsWith("房间冷却 2 | 时间冷却 5s | 所需伤害 300"),
+            "damage recharge uses dealt-damage units while timed cooldown keeps seconds");
 
         // 协同来自原生 AdvancedSynergyDatabase：名称走 GetSynergyString，搭配物分开必需/可选，
         // 是否激活同时看 ActiveExtraSynergies 与原生 SynergyIsActive（手持判定）。
@@ -198,6 +228,37 @@
         selected.pendingShare = true;
         pickupHighlightManual = true;
         Check(DropInfoShareHintText(selectedPickup) == "共享中", "pending state retained");
+        DropInfoRow pendingRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = selectedPickup }, 310f, 1f);
+        Check(pendingRow.note == "我的掉落物" && pendingRow.shareHint == "共享中",
+            "pending operation appears only in the live hint, not the ownership body");
+        selected.pendingShare = false;
+        DropInfoRow ownedRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = selectedPickup }, 310f, 1f);
+        Check(ownedRow.note == "我的掉落物" && ownedRow.shareHint == "F 共享",
+            "default ownership body has no duplicate share instruction");
+        shareUsable = false;
+        Check(ownedRow.note == "我的掉落物" && DropInfoShareHintText(ownedRow.pickup) == "",
+            "cached ownership stays descriptive when the live sharing gate closes");
+        current.ownerMineShared = "我的掉落物 · {0} 共享";
+        current.ownerPendingShare = "我的掉落物 · 共享中";
+        DropInfoRow legacyBlockedRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = selectedPickup }, 310f, 1f);
+        Check(legacyBlockedRow.note == "我的掉落物" && legacyBlockedRow.shareHint == "",
+            "legacy JSON operation templates cannot leak into blocked ownership text");
+        shareUsable = true;
+        Check(DropInfoShareHintText(selectedPickup) == "我的掉落物 · F 共享",
+            "legacy share template is retained only in the live operation box");
+        selected.pendingShare = true;
+        Check(DropInfoOwnerNote(selectedPickup) == "我的掉落物"
+            && DropInfoShareHintText(selectedPickup) == "我的掉落物 · 共享中",
+            "legacy pending template stays out of the ownership body");
+        current.ownerMine = "本人物品";
+        Check(DropInfoOwnerNote(selectedPickup) == "本人物品", "pure ownership text remains configurable");
+        selected.pendingShare = false;
+        selected.owner = Guid.Empty;
+        Check(DropInfoOwnerNote(selectedPickup) == "已共享 · 任何人都能捡" && DropInfoShareHintText(selectedPickup) == "",
+            "published pickup keeps shared ownership and no private operation hint");
+        selected.owner = Guid.NewGuid();
+        Check(DropInfoOwnerNote(selectedPickup) == "队友掉落物" && DropInfoShareHintText(selectedPickup) == "",
+            "teammate pickup keeps its ownership text and no local share hint");
         Console.WriteLine("DROP-INFO-DETAILS checks=" + checks + " failures=0; no Unity or live acceptance");
     }
     public static int Main() { new DropInfoDetailChecks().Run(); return 0; }

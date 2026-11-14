@@ -54,7 +54,7 @@ public class DropInfoTextDocument
 {
     public int version;
     public string title, qualityLabel, styleLabel, styleSeparator, cycleHint, ellipsis;
-    public string ownerPendingShare, ownerMineShared, ownerSharedAnyone, ownerTeammate;
+    public string ownerPendingShare, ownerMineShared, ownerSharedAnyone, ownerTeammate, ownerMine;
     public string[] qualityKeys = new string[0], qualityTexts = new string[0];
     public string[] styleKeys = new string[0], styleTexts = new string[0];
     public string[] labels = new string[0], classKeys = new string[0], classTexts = new string[0];
@@ -90,7 +90,11 @@ public class ProjectileModule
     public int numberOfShotsInClip = -1, burstShotCount = 3;
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
-    // Verbatim native ProjectileModule.GetEstimatedShotsPerSecond (decompiled).
+    public int GetModNumberOfShotsInClip(GameActor owner)
+    {
+        // Mirrors the native owner-null path: the raw field, defaulting to -1 (ProjectileModule.cs:203-222).
+        return numberOfShotsInClip;
+    }
     public float GetEstimatedShotsPerSecond(float reloadTime)
     {
         if (cooldownTime <= 0f) return 0f;
@@ -108,6 +112,7 @@ public class Gun : PickupObject
     public ProjectileVolleyData Volley;
     public float AdjustedReloadTime;
     public bool InfiniteAmmo;
+    public PlayerController CurrentOwner;
     public int ClipCapacity = 4, AdjustedMaxAmmo = 120;
     public GunClass gunClass;
     public ProjectileModule singleModule;
@@ -123,7 +128,8 @@ public class PlayerStats
     public float GetStatValue(StatType type) { return Rate; }
 }
 public class Room { public Room GetAbsoluteRoom() { return this; } }
-public class PlayerController
+public class GameActor { }
+public class PlayerController : GameActor
 {
     public PlayerStats stats = new PlayerStats();
     public Room CurrentRoom = new Room();
@@ -137,6 +143,7 @@ public class GameManager
     public PlayerController PrimaryPlayer = new PlayerController();
     public PlayerController SecondaryPlayer = new PlayerController();
     public AdvancedSynergyDatabase SynergyManager;
+    public bool IsPaused;
 }
 public class PickupObject : UnityEngine.Object
 {
@@ -250,7 +257,6 @@ class DropInfoDetailChecks
     bool PickupPresentationActive(NetPickup entry) { return true; }
     NetPickup NearestPrivatePickup() { return nearest; }
     DropInfoTextDocument DropInfoTextCurrent() { return current ?? DropInfoTextBuiltin(); }
-    static string DropInfoTextOr(string a, string b) { return string.IsNullOrEmpty(a) ? b : a; }
     string DropInfoTextPerSecond() { return DropInfoTextLabel(DropInfoLabel.PerSecond); }
     string DropInfoTextExplosion() { return DropInfoTextLabel(DropInfoLabel.Explosion); }
     string DropInfoTextQualityLabel() { return DropInfoTextOr(current != null ? current.qualityLabel : null, "品质"); }
@@ -293,6 +299,5 @@ class DropInfoDetailChecks
     string DropInfoTextQuality(PickupObject.ItemQuality q) { return "B级"; }
     string DropInfoTextStyleOverride(ProjectileModule.ShootStyle style) { return "点射"; }
     string DropInfoTextStyleFallback(ProjectileModule.ShootStyle style) { return "点射"; }
-    string DropInfoTextOwnerNote(int bucket, string key) { return ""; }
     GUIStyle dropInfoNameStyle = new GUIStyle(), dropInfoSubStyle = new GUIStyle(), dropInfoHintStyle = new GUIStyle();
     // METHODS

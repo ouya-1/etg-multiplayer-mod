@@ -26,12 +26,13 @@ namespace EtgMultiplayer
         private bool CanUsePickupSharing()
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            return sessionStarted && gm != null && LocalVitalsReady() && !gm.IsPaused && !GameManager.IsBossIntro
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            return sessionStarted && player != null && LocalVitalsReady() && !gm.IsPaused && !GameManager.IsBossIntro
                 && !CheckpointLocalBlocked
                 && !clientBossIntro && !panelOpen && !localDowned && !settlementPending && !settlementFinalized
-                && gm.PrimaryPlayer.CurrentInputState == PlayerInputState.AllInput
-                && !gm.PrimaryPlayer.IsInputOverridden
-                && FindLocalRescueTarget(gm.PrimaryPlayer) < 0;
+                && player.CurrentInputState == PlayerInputState.AllInput
+                && !player.IsInputOverridden
+                && FindLocalRescueTarget(player) < 0;
         }
 
         private NetPickup NearestPrivatePickup()

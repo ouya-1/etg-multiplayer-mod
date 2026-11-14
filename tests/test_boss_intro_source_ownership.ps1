@@ -3,18 +3,20 @@ param([string]$SourceRoot = (Split-Path -Parent $PSScriptRoot), [Parameter(Manda
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Output already exists' }
 $source = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerBosses.cs'))
-function Extract([string]$signature) {
-    $start = $source.IndexOf($signature, [StringComparison]::Ordinal)
+function Extract([string]$signature, [string]$text = $source) {
+    $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
     if ($start -lt 0) { throw "Missing source: $signature" }
-    $open = $source.IndexOf('{', $start)
+    $open = $text.IndexOf('{', $start)
     $depth = 0
-    for ($i = $open; $i -lt $source.Length; $i++) {
-        if ($source[$i] -eq '{') { $depth++ }
-        if ($source[$i] -eq '}') { $depth--; if ($depth -eq 0) { return $source.Substring($start, $i - $start + 1) } }
+    for ($i = $open; $i -lt $text.Length; $i++) {
+        if ($text[$i] -eq '{') { $depth++ }
+        if ($text[$i] -eq '}') { $depth--; if ($depth -eq 0) { return $text.Substring($start, $i - $start + 1) } }
     }
     throw "Unclosed: $signature"
 }
 $find = Extract 'private static tk2dBaseSprite FindReplicaIntroSprite('
+$childrenSource = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerBossChildren.cs'))
+$childPath = Extract 'private static string BossChildPath(' $childrenSource
 $method = Extract 'private void DrawBossIntroActors('
 $start = $method.IndexOf('            tk2dSprite sprite;', [StringComparison]::Ordinal)
 $end = $method.IndexOf('            tk2dSprite gun;', $start, [StringComparison]::Ordinal)
@@ -44,15 +46,17 @@ $main = @'
         tk2dBaseSprite wrong = Sprite("Neck", 500);
         advanced.children = new[] { wrong, goldIntro, advanced.sprite };
         advanced.hierarchy = advanced.children;
+        foreach (tk2dBaseSprite child in advanced.children) child.parent = advanced;
         Check(FindReplicaIntroSprite(advanced, 129).Collection.name == "IntroDummy", "advanced dummy collection not arbitrary capacity");
         Check(FindReplicaIntroSprite(advanced, 140) != null, "unknown source retains legacy fallback");
         BossFrame frame = new BossFrame { id = 7, flags = (byte)(1 | 8 | 16 | 128), introSprite = 10 };
         hasChildren = true;
-        mapped.parts[1] = new BossChildView { path = "Neck[0]/#0", source = wrong };
+        mapped.parts[1] = new BossChildView { path = BossChildPath(wrong, advanced), source = wrong };
         ApplyIntroSource(frame, advanced);
         Check(clones == 1 && bossIntroSprites[7].Collection.name == "IntroDummy", "unmirrored intro still draws from correct collection");
         DestroyBossIntroActors(7);
-        mapped.parts[2] = new BossChildView { path = "IntroDummy[0]/#0", source = goldIntro };
+        mapped.parts[2] = new BossChildView { path = BossChildPath(goldIntro, advanced), source = goldIntro };
+        Check(mapped.parts[2].path == "IntroDummy[0]/", "actual child path excludes the component key suffix");
         ApplyIntroSource(frame, advanced);
         Check(clones == 1 && !bossIntroSprites.ContainsKey(7), "mirrored intro does not duplicate visible clone");
         ApplyIntroSource(frame, advanced);
@@ -63,7 +67,7 @@ $main = @'
     }
 }
 '@
-$sourceText = $stubs + "`n" + $block + "`n    }`n" + $find + "`n" + $main
+$sourceText = $stubs + "`n" + $block + "`n    }`n" + $find + "`n" + $childPath + "`n" + $main
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 $cs = Join-Path $OutputDirectory 'IntroSourceOwnership.cs'
 $exe = Join-Path $OutputDirectory 'IntroSourceOwnership.exe'

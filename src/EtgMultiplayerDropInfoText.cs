@@ -88,6 +88,7 @@ namespace EtgMultiplayer
             public string ownerMineShared = "";
             public string ownerSharedAnyone = "";
             public string ownerTeammate = "";
+            public string ownerMine = "";
             public string[] labels = new string[0];
             public string[] classKeys = new string[0];
             public string[] classTexts = new string[0];
@@ -144,17 +145,18 @@ namespace EtgMultiplayer
             {
                 "全自动的", "光束", "点射", "蓄力", "半自动的",
             };
-            doc.ownerPendingShare = "我的掉落物 · 共享中";
-            doc.ownerMineShared = "我的掉落物 · {0} 共享";
+            doc.ownerPendingShare = "共享中";
+            doc.ownerMineShared = "{0} 共享";
             doc.ownerSharedAnyone = "已共享 · 任何人都能捡";
             doc.ownerTeammate = "队友掉落物";
+            doc.ownerMine = "我的掉落物";
             // 顺序与 DropInfoLabel 一一对应；旧 JSON 的 labels 为空时逐字段回落内置值。
             doc.labels = new string[]
             {
                 "类型", "枪械", "主动", "被动", "拾取物", "简介", "图鉴", "基础估算", "伤害",
                 "爆炸", "/秒", "弹匣", "弹药上限", "换弹", "射速间隔", "连射", "弹间隔", "蓄力",
                 "弹速", "射程", "击退", "散布", "射击模块", "无限", "买价", "售价", "不可出售",
-                "使用次数", "房间冷却", "时间冷却", "受击冷却", "滚轮 / 拖动查看完整图鉴",
+                "使用次数", "房间冷却", "时间冷却", "所需伤害", "滚轮 / 拖动查看完整图鉴",
                 "摘要", "协同", "任选", "更多协同", "已激活",
             };
             doc.classKeys = new string[]
@@ -459,7 +461,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 归属小字（4 条）。`{0}` = 共享键名（`cfgShareKey`，运行时可变 ⇒ 不缓存；且只在重建行时调用）。
         internal string DropInfoTextOwnerNote(int bucket, string shareKey)
         {
             DropInfoTextDocument document = DropInfoTextCurrent();

@@ -52,6 +52,7 @@ $parts = @(
     (Extract $details 'private static Projectile DropInfoFullChargeProjectile('),
     (Extract $details 'private static Projectile DropInfoStatsProjectile('),
     (Extract $details 'private string DropInfoGunDamageText('),
+    (Extract $details 'private string DropInfoGunDamageValues('),
     (Extract $details 'private static float DropInfoModuleDamagePerShot('),
     (Extract $details 'private void AppendDropInfoGunStats('),
     (Extract $details 'private float DropInfoEstimatedDps('),
@@ -67,6 +68,9 @@ $parts = @(
     (Extract $details 'private static string DropInfoSynergyPickupName('),
     (Extract $text 'private enum DropInfoLabel'),
     (Extract $text 'private string DropInfoTextLabel('),
+    (Extract $text 'internal string DropInfoTextOwnerNote('),
+    (Extract $text 'private static string DropInfoTextOwnerRow('),
+    (Extract $text 'private static string DropInfoTextOr('),
     (Extract $text 'private static DropInfoTextDocument DropInfoTextBuiltin(')
 )
 $fixture = Get-Content -LiteralPath (Join-Path $SourceRoot 'tests/DropInfoDetailTests.cs') -Raw
