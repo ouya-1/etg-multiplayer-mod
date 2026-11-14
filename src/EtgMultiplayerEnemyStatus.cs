@@ -26,6 +26,7 @@ namespace EtgMultiplayer
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.017f;
+        private const float EnemyStatusRefreshInterval = 1f;
         // 原生 HealthHaver.FlashOnHit 在0.04秒内从白渐退至CurrentOverrideColor，
         // 用 BraveTime.DeltaTime 推进；稳态颜色与受击序号分开传，不采材质中的瞬态白色。
         private const float EnemyFlashSeconds = 0.04f;
@@ -96,6 +97,7 @@ namespace EtgMultiplayer
             new Dictionary<int, PendingEnemyStatus>();
         private readonly List<int> enemyStatusPendingScratch = new List<int>();
         private float enemyStatusPendingTimer;
+        private float enemyStatusRefreshTimer;
         private float enemyStatusTimer;
         // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
         private bool enemyStatusActive;
@@ -183,6 +185,7 @@ namespace EtgMultiplayer
                 return;
             }
             TickEnemyFlash(dt);
+            enemyStatusRefreshTimer += dt;
             enemyStatusTimer += dt;
             // 采样间隔：没有状态在身时按 10 Hz，有状态时按 30 Hz。
             // 理由（用户报告"主机中毒会闪、其他端不闪" + 实测 `r1-20260917-235511-072`）：
@@ -195,6 +198,8 @@ namespace EtgMultiplayer
             float interval = enemyStatusActive ? EnemyStatusFastInterval : EnemyStatusSendInterval;
             if (enemyStatusTimer < interval) return;
             enemyStatusTimer = 0f;
+            bool refresh = enemyStatusRefreshTimer >= EnemyStatusRefreshInterval;
+            if (refresh) enemyStatusRefreshTimer = 0f;
             if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
 
             // 既有 MsgEnemyStatus 接收入口最多60条；预算更大也不能发接收端拒绝的批次。
@@ -221,8 +226,8 @@ namespace EtgMultiplayer
                         || Mathf.Abs(last.tint.g - tint.g) > 0.02f
                         || Mathf.Abs(last.tint.b - tint.b) > 0.02f
                         || Mathf.Abs(last.tint.a - tint.a) > 0.02f;
-                    if (!changed) continue;
-                    enemyStatusChanges++;
+                    if (!changed && !refresh) continue;
+                    if (changed) enemyStatusChanges++;
                     if (enemyStatusLogged < 4)
                     {
                         enemyStatusLogged++;
@@ -872,6 +877,7 @@ namespace EtgMultiplayer
             enemyStatusPending.Clear();
             enemyStatusPendingTimer = 0f;
             enemyStatusLastSent.Clear();
+            enemyStatusRefreshTimer = 0f;
             enemyFlashByEntity.Clear();
             enemyFlashSeqSeen.Clear();
             // 状态 VFX 是本端建出来的对象，换层/复位时必须自己收掉（不能留给下一层）。
