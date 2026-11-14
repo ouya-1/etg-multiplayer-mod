@@ -32,8 +32,6 @@ $extracted = Join-Path $run 'EnemyShardFxWireMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot 'EnemyShardFxWireTests.cs'
 Copy-Item $source,$fixture,$PSCommandPath -Destination $run
-@($source,$fixture,$PSCommandPath,$extracted) | ForEach-Object { Get-FileHash -LiteralPath $_ } |
-    ConvertTo-Json | Set-Content (Join-Path $run 'source-manifest.json') -Encoding utf8
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyShardFxWireTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture
