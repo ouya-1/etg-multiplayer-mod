@@ -41,7 +41,11 @@ namespace UnityEngine
         public Transform transform { get { return chest.transform; } }
         public T GetComponent<T>() where T : class { return chest as T; }
     }
-    public static class Mathf { public static int RoundToInt(float value) { return (int)Math.Round(value); } }
+    public static class Mathf
+    {
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
+        public static int Max(int left, int right) { return Math.Max(left, right); }
+    }
     public static class Time { public static float unscaledTime; }
     public static class Random
     {
@@ -73,18 +77,40 @@ public class GameManager
 {
     public static GameManager Instance = new GameManager();
     public bool IsSeeded = true;
-    public object PrimaryPlayer;
+    public PlayerController PrimaryPlayer = new PlayerController();
+    public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
+    public bool IsLoadingLevel, IsFoyer;
     public Dungeon BestGenerationDungeonPrefab = new Dungeon();
     public Dungeon Dungeon = new Dungeon();
 }
-public class SevenLeafCloverItem { }
 public class OtherPassiveItem { }
-public static class PassiveItem
+public partial class PassiveItem
 {
-    public static bool LocalFlag;
+    public static readonly Dictionary<PlayerController, Dictionary<Type, int>> ActiveFlagItems = new Dictionary<PlayerController, Dictionary<Type, int>>();
+    public static bool LocalFlag
+    {
+        get { return IsFlagSetForCharacter(GameManager.Instance.PrimaryPlayer, typeof(SevenLeafCloverItem)); }
+        set { ActiveFlagItems[GameManager.Instance.PrimaryPlayer] = new Dictionary<Type, int> { { typeof(SevenLeafCloverItem), value ? 1 : 0 } }; }
+    }
     public static int OriginalCalls;
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static bool IsFlagSetAtAll(Type itemType) { OriginalCalls++; return LocalFlag; }
+    public static bool IsFlagSetAtAll(Type itemType) { OriginalCalls++; return NativeIsFlagSetAtAll(itemType); }
+    protected bool m_pickedUp, m_pickedUpThisRun;
+    protected PlayerController m_owner;
+    public virtual void Pickup(PlayerController player) { m_pickedUp = true; m_owner = player; }
+    public virtual DebrisObject Drop(PlayerController player) { m_pickedUp = false; return new DebrisObject(); }
+    protected virtual void OnDestroy() { m_pickedUp = false; }
+}
+public class PlayerController
+{
+    public HealthHaver healthHaver = new HealthHaver();
+    public object specRigidbody = new object();
+    public RoomHandler CurrentRoom = new RoomHandler();
+}
+public class HealthHaver { public bool IsDead; }
+public class DebrisObject
+{
+    public T GetComponent<T>() where T : new() { return new T(); }
 }
 public enum GungeonFlags { SYNERGRACE_UNLOCKED }
 public enum TrackedStats { Value }
@@ -288,6 +314,7 @@ namespace EtgMultiplayer
                 if (scope == "epoch-mismatch") client.sessionEpoch = 8;
                 if (scope == "missing-key") client.clientGenAuthority.Remove("P:SevenLeafClover");
                 PassiveItem.LocalFlag = true;
+                if (scope == "other-type") PassiveItem.ActiveFlagItems[GameManager.Instance.PrimaryPlayer][type] = 1;
                 int before = PassiveItem.OriginalCalls;
                 bool actual = PassiveItem.IsFlagSetAtAll(type);
                 bool recordExpected = scope == "floor-mismatch" || scope == "epoch-mismatch" || scope == "missing-key";
@@ -462,6 +489,7 @@ namespace EtgMultiplayer
         {
             Harmony harmony = new Harmony("etgm.clover974." + variant);
             Start(false, true).InstallGenerationAuthorityHooks(harmony);
+            if (variant.StartsWith("team-", StringComparison.Ordinal)) return RunTeam(harmony, variant);
             MethodInfo predicate = AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll");
             Patches hooks = Harmony.GetPatchInfo(predicate);
             Check(hooks != null && hooks.Prefixes.Any(patch => patch.PatchMethod.Name == "GenAuthOverrideClover") &&
