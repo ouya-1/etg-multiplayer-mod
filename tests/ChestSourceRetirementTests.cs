@@ -315,6 +315,7 @@ namespace EtgMultiplayer
         private bool coopChestMode, replayingCoopChestBreak;
         private const byte EnvironmentSellPit = 16;
         private void HandleSellPitState(byte[] packet) { }
+        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { }
         private class ChestChange { public object routine; }
         private ChestChange ChangeCoopChest(Chest chest, bool mode) { return new ChestChange(); }
         private void UpdateCoopChestMode() { }

@@ -7042,7 +7042,7 @@ namespace EtgMultiplayer
             else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); }
             else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
             else if (type == MsgSellPickup) { if (IsClient) HandleSellPickup(data); }
-            else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, source); }
+            else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, from); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
             else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
