@@ -71,12 +71,9 @@ $mutations = @(
        From = '                ApplyReplicaGunHandControllers(view, gunVisible, handVisible);'
        To   = '' },
     # Pre-#960 Apply: renderer visibility only, no anchor follow at all.
+    # Anchored on the loop body only, so comment edits above it do not stale this mutation.
     @{ Name = 'pre-960-apply-without-follow'
        From = @'
-            if (view.gunHandStacks == null) return;
-            // 原生 PlayerHandController.LateUpdate：手的脚本在副本上冻结，直接复用本端真实挂点。
-            // 挂点存在且激活：每拍贴合 `QuantizeVector(attachPoint.position, 16f)`；
-            // 挂点缺失/未激活：`ToggleRenderers(false)` 并回 cached start，与原生两条分支一致。
             for (int i = 0; i < view.gunHandStacks.Length; i++)
             {
                 ReplicaGunHandStack stack = view.gunHandStacks[i];

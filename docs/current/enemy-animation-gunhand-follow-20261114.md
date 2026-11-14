@@ -28,8 +28,18 @@
 
 离线源码/桩测试，不是原生执行，不证明像素/材质/层级验收；`PlayerHandController.LateUpdate` 的 `OnlyUsesIdleInWeaponBox` 高度分支未复刻（`GunHandController` 那一路的 `m_ownerPlayer` 为 null，原生也不会进该分支）。未实机、未部署、未发行，未用 WINDOW。
 
+### 独立核验提出的偏差与未测
+
+独立静态核验（读原码 + 重跑两个脚本）结论为无阻断，以下逐条保留：
+
+1. **激活分支的显隐语义是产品口径，不是字面复刻**。原生 `LateUpdate` 激活分支写 `ToggleRenderers(!ForceRenderersOff)`；`ForceRenderersOff` 全库只有 `AIShooter.cs:403/606` 与 `PlayerController.cs:7615-7630` 会写，`GunHandController` 这一路从不写 ⇒ 原生等价于「挂点活着就显示手」。本实现改为服从权威位 `handVisible`（`#939` 的独立显隐位口径）。代码里已就地注明。
+2. **每拍写的不只是跟随**。`ApplyReplicaGunHandControllers` 同时每拍写 `SetActive` 与两路 renderer `enabled`（值相同、无分配），从「仅在变更时」变成「每拍」。这是把跟随提到变更门之前的必然结果，已在函数头注释写明。
+3. **相位不同**。跟随跑在插件 `Update` 相位的 tick 里，不是原生 `LateUpdate`，同帧内与其它原生 `LateUpdate` 写入者的先后顺序未验。
+4. **`handRestPosition` 捕获顺序只由静态阅读保证**。`tests/GunHandOutlineVisibilityTests.cs` 的 `BuildReplicaGunHandStack` 是桩，由 fixture 自己按固定顺序写该字段；C 项的「先挂父、后捕获、再写世界位置」没有测试覆盖。
+5. **两条 mutation 靠源码顺序判据**。`follow-skipped-by-visibility-change-gate` 与 `follow-skipped-at-runtime-apply` 由 `test_gunhand_outline_visibility.ps1` 的文本顺序检查捕获（编译桩里没有 tick 循环，无法行为化测「每拍」）。该判据当前不空转（两条字符串在产品中各只出现 1 次，且注释不含完整实参串），但它只是弱判据，不当强断言用。
+
 ### 今天改的是合同一致性，不是可见像素
 
 客机上 `GunHandController`/`AIShooter` 的 `Update` 都在副本冻结段被禁用，没有任何代码写枪的 `m_attachTransform.localRotation`（`src/EtgMultiplayerEnemyVisuals.cs` 内无 `localRotation`/`Quaternion` 写入），所以枪与 `PrimaryHandAttachPoint` 相对控制器的位置目前是静止的；手节点又是 `controller.transform` 的子级，控制器/本体移动时手本来就会随父级移动。
 
-因此本次补齐 `LateUpdate` 合同后，**不能声称产生了新的连续跟随画面**：能确定的是行为与原生两条分支一致（含挂点未激活时隐藏本手、两条分支后刷新深度），且这套每拍调用是将来把枪角度/枪高复制过来时的必要前置。真正的持续跟随要等枪旋转进入复制（普通 `AIShooter`/`GunHandController` 枪角度那一线，仍未做）。不把本票当像素或实机验收，也不据此声称 #369/#370 的挂点项完成。
+因此本次补齐 `LateUpdate` 合同后，**不能声称产生了新的连续跟随画面**：能确定的是行为与原生两条分支一致（含挂点未激活时隐藏本手、两条分支后刷新深度），且这套每拍调用是将来把枪角度/枪高复制过来时的必要前置。真正的持续跟随要等枪旋转进入复制（普通 `AIShooter`/`GunHandController` 枪角度那一线，仍未做，见 #963）。不把本票当像素或实机验收，也不据此声称 #369/#370 的挂点项完成。

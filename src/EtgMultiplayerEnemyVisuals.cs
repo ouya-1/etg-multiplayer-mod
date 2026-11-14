@@ -1114,6 +1114,8 @@ namespace EtgMultiplayer
             if (view == null || view.gunHands == null || view.gunHands.Length == 0) return;
             // 手节点本身只在「枪或手任一要画」时开（原生 `SetActive` 同时决定枪与手的层级可见性，
             // 但枪的 renderer 另有权威位，两者分开写）。枪/手的 renderer 各自跟各自的位。
+            // #960 起本函数每拍都跑（跟随挂点必须每帧），所以这些写也变成每拍写：值相同、无分配，
+            // 不引入额外开销；只是不再是「仅在变更时」写。
             bool showNode = gunVisible || handVisible;
             for (int i = 0; i < view.gunHands.Length; i++)
                 if (view.gunHands[i] != null && view.gunHands[i].gameObject != null)
@@ -1126,6 +1128,10 @@ namespace EtgMultiplayer
             // 原生 PlayerHandController.LateUpdate：手的脚本在副本上冻结，直接复用本端真实挂点。
             // 挂点存在且激活：每拍贴合 `QuantizeVector(attachPoint.position, 16f)`；
             // 挂点缺失/未激活：`ToggleRenderers(false)` 并回 cached start，与原生两条分支一致。
+            // 与原生的一处已知偏差：激活分支原生写 `ToggleRenderers(!ForceRenderersOff)`，而这条路上
+            // `ForceRenderersOff` 从不被写（只有 `AIShooter`/`PlayerController` 会写）⇒ 原生等价于「挂点
+            // 活着就显示手」。这里改为服从权威位 `handVisible`（上面那次 `gunHandsHandDrawn` 写入），
+            // 这是 #939 独立显隐位的既定口径，不是 `LateUpdate` 的字面复刻。
             for (int i = 0; i < view.gunHandStacks.Length; i++)
             {
                 ReplicaGunHandStack stack = view.gunHandStacks[i];
