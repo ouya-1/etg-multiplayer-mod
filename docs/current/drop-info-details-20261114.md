@@ -15,7 +15,7 @@
 - **物品描述**：`JournalEntry.GetNotificationPanelDescription` 与 `GetAmmonomiconFullEntry` 仍是主内容。Wiki 的“协同、交互、备注”里只有协同能由原生表完整给出；Duct Tape 之类单件交互是 Wiki 独有组合知识，没有原生结构化字段可读，因此留在可编辑备注里，不猜测、不硬编码。
 - 名称用真实 `GUIStyle` 测量；完整 `JournalEntry.GetNotificationPanelDescription` 和 `GetAmmonomiconFullEntry` 分段显示（摘要/简介/图鉴标题也走 JSON 文案表）。正文高度统一由 `DropInfoDetailsHeight` + `DropInfoDrawBlock` 计算，类型行、协同、备注全部计入，滚动条出现时按新宽度重排。
 - 品质区分 `EXCLUDED`/`SPECIAL` 与 D–S 级；旧 JSON 的新增 `labels`/类别/货币字段可缺省，逐字段回落内置值。绑定新文案同时刷新当前卡片与样式。
-- 手动 V 选中后，F 共享及提示指向同一可共享物件；自动仍取最近私有物。两种模式共用 `CanUsePickupSharing` 闸门（倒地/暂停/结算时提示消失）。共享提示只在卡片下方单独画一次，不再混进正文备注重复出现。保留同房间/所有权/已领取等原有限制。
+- 手动 V 选中后，F 共享及提示指向同一可共享物件；自动仍取最近私有物。两种模式共用 `CanUsePickupSharing` 闸门（倒地/暂停/结算时提示消失）。共享提示在绘制时按当前选中件实时计算（不缓存进行对象），只在卡片下方单独画一次，不再混进正文重复出现。保留同房间/所有权/已领取等原有限制。
 - 名称建行时按最大宽度裁剪，绘制时再按真实面板宽度重裁（窄窗口不溢出，宽窗口显示更完整的名称）。
 - 图标解析（含缺失）按选中资源对缓存；删除每帧重置解析预算造成的重复离屏渲染。PR953 的异常资源释放与本票分开，不重复实现。
 
