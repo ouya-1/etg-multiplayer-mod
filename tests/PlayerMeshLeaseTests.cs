@@ -58,8 +58,9 @@ namespace UnityEngine
     public class Material : Object
     {
         public Shader shader = new Shader();
-        public bool HasProperty(string name) { return false; }
-        public float GetFloat(string name) { return 0; }
+        public float emission;
+        public bool HasProperty(string name) { return name == "_EmissivePower"; }
+        public float GetFloat(string name) { return emission; }
         public Color GetColor(string name) { return Color.white; }
     }
     public class MeshRenderer : Component
@@ -396,12 +397,146 @@ namespace EtgMultiplayer
             Check(receiver.pendingPlayerMeshes.Count == 0 && receiver.pendingPlayerMeshBytes == 0,
                 "pending receiver lease remains fixed 250ms");
         }
+        private static void DirtyRoundRobin(int meshCount, int vertices)
+        {
+            EtgMultiplayerPlugin receiver;
+            EtgMultiplayerPlugin sender = NewPair(meshCount, vertices, out receiver);
+            int cycleTicks = (meshCount + MeshSendFramesPerTick - 1) / MeshSendFramesPerTick;
+            bool fresh = true, bounded = true;
+            for (int tick = 0; tick < cycleTicks * 4; tick++)
+            {
+                foreach (Projectile projectile in StaticReferenceManager.AllProjectiles)
+                    projectile.sprite.filter.sharedMesh.positions[0].x = tick * 0.03125f;
+                Step(sender, receiver, 1f + tick * 0.05f);
+                bounded &= sender.meshFramesStartedThisTick == MeshSendFramesPerTick
+                    && sender.meshTickBytes < MeshSendBytesPerTick;
+                if (tick == cycleTicks - 1)
+                    Check(receiver.teammateMeshes.Count == meshCount,
+                        "BEAM987 dirty round-robin covers " + meshCount + " meshes within " + cycleTicks + " ticks");
+                if (tick >= cycleTicks - 1)
+                    fresh &= receiver.teammateMeshes.Count == meshCount
+                        && receiver.teammateMeshes.Values.All(remote =>
+                            sender.playerMeshSequence - remote.frame.shot.sequence < (uint)cycleTicks);
+            }
+            Check(fresh, "BEAM987 dirty round-robin keeps every mesh fresh for count=" + meshCount);
+            Check(bounded && AtomicAttempts(sender), "BEAM987 dirty round-robin preserves atomic frame cap for count=" + meshCount);
+        }
+        private static void InvalidMeshCursor()
+        {
+            EtgMultiplayerPlugin receiver;
+            EtgMultiplayerPlugin sender = NewPair(33, 4, out receiver);
+            sender.DiscoverLocalPlayerMeshes();
+            MeshFilter[] filters = sender.localPlayerMeshes.Keys.ToArray();
+            filters[0].gameObject.activeInHierarchy = false;
+            filters[8].gameObject.activeInHierarchy = false;
+            filters[20].gameObject.activeInHierarchy = false;
+            Step(sender, receiver, 1f);
+            Check(sender.meshServiceCursor == 27 && sender.localPlayerMeshes.Count == 30
+                && sender.meshFramesStartedThisTick == 24,
+                "BEAM987 invalid meshes advance cursor by inspected slots");
+            for (int tick = 1; tick <= 3; tick++)
+            {
+                foreach (MeshFilter filter in filters) filter.sharedMesh.positions[0].x = tick * 0.03125f;
+                Step(sender, receiver, 1f + tick * 0.05f);
+            }
+            Check(receiver.teammateMeshes.Count == 30 && receiver.endedPlayerMeshes.Count == 3
+                && sender.meshTickFramesMax == MeshSendFramesPerTick && AtomicAttempts(sender),
+                "BEAM987 invalid mesh retirement preserves delivery of remaining meshes");
+            sender = NewPair(4, 2048, out receiver);
+            sender.DiscoverLocalPlayerMeshes();
+            filters = sender.localPlayerMeshes.Keys.ToArray();
+            filters[0].gameObject.activeInHierarchy = false;
+            Step(sender, receiver, 2f);
+            Check(sender.meshServiceCursor == 3 && sender.meshFramesStartedThisTick == 2
+                && sender.meshTickBytes > MeshSendBytesPerTick,
+                "BEAM987 byte-budget cursor includes invalid inspected slot");
+        }
+        private static void AssertMeshChange(string name, Action<MeshFilter> initialize,
+            Action<MeshFilter> change, Func<PlayerMeshFrame, bool> received)
+        {
+            EtgMultiplayerPlugin receiver;
+            EtgMultiplayerPlugin sender = NewPair(1, 4, out receiver);
+            MeshFilter filter = StaticReferenceManager.AllProjectiles.Single().sprite.filter;
+            initialize(filter);
+            Step(sender, receiver, 1f);
+            change(filter);
+            Step(sender, receiver, 1.05f);
+            Check(MeshAttempts(sender) == 2 && receiver.playerMeshFramesReceived == 2,
+                "BEAM987 " + name + " change sends before refresh");
+            Check(received(receiver.teammateMeshes.Values.Single().frame),
+                "BEAM987 " + name + " change reaches receiver payload");
+            Step(sender, receiver, 1.10f);
+            Check(MeshAttempts(sender) == 2, "BEAM987 " + name + " unchanged follow-up is deduplicated");
+        }
+        private static void WirePayloadChanges()
+        {
+            AssertMeshChange("red", filter => { }, filter => filter.sharedMesh.colors[1].r = 64,
+                frame => frame.colors[1].r == 64);
+            AssertMeshChange("green", filter => { }, filter => filter.sharedMesh.colors[2].g = 64,
+                frame => frame.colors[2].g == 64);
+            AssertMeshChange("blue", filter => { }, filter => filter.sharedMesh.colors[3].b = 64,
+                frame => frame.colors[3].b == 64);
+            AssertMeshChange("alpha", filter => { }, filter => filter.sharedMesh.colors[3].a = 64,
+                frame => frame.colors[3].a == 64);
+            AssertMeshChange("vertex-x", filter => filter.sharedMesh.positions[0].x = 0.006f,
+                filter => filter.sharedMesh.positions[0].x = 0.010f, frame => frame.vertices[0].x == 1f / 64f);
+            AssertMeshChange("vertex-y", filter => filter.sharedMesh.positions[0].y = 0.006f,
+                filter => filter.sharedMesh.positions[0].y = 0.010f, frame => frame.vertices[0].y == 1f / 64f);
+            AssertMeshChange("vertex-z", filter => filter.sharedMesh.positions[0].z = 0.006f,
+                filter => filter.sharedMesh.positions[0].z = 0.010f, frame => frame.vertices[0].z == 1f / 64f);
+            AssertMeshChange("negative-vertex-x", filter => filter.sharedMesh.positions[0].x = -0.006f,
+                filter => filter.sharedMesh.positions[0].x = -0.010f, frame => frame.vertices[0].x == -1f / 64f);
+            AssertMeshChange("negative-vertex-y", filter => filter.sharedMesh.positions[0].y = -0.006f,
+                filter => filter.sharedMesh.positions[0].y = -0.010f, frame => frame.vertices[0].y == -1f / 64f);
+            AssertMeshChange("negative-vertex-z", filter => filter.sharedMesh.positions[0].z = -0.006f,
+                filter => filter.sharedMesh.positions[0].z = -0.010f, frame => frame.vertices[0].z == -1f / 64f);
+            AssertMeshChange("uv-x", filter => filter.sharedMesh.texcoords[0].x = 0.4f / 65535f,
+                filter => filter.sharedMesh.texcoords[0].x = 0.6f / 65535f, frame => frame.uv[0].x == 1f / 65535f);
+            AssertMeshChange("uv-y", filter => filter.sharedMesh.texcoords[0].y = 0.4f / 65535f,
+                filter => filter.sharedMesh.texcoords[0].y = 0.6f / 65535f, frame => frame.uv[0].y == 1f / 65535f);
+            AssertMeshChange("position-x", filter => filter.transform.position.x = 1f / 8192f,
+                filter => filter.transform.position.x = 1f / 4096f, frame => frame.shot.position.x == 1f / 4096f);
+            AssertMeshChange("position-y", filter => filter.transform.position.y = 1f / 8192f,
+                filter => filter.transform.position.y = 1f / 4096f, frame => frame.shot.position.y == 1f / 4096f);
+            AssertMeshChange("position-z", filter => filter.transform.position.z = 1f / 8192f,
+                filter => filter.transform.position.z = 1f / 4096f, frame => frame.shot.position.z == 1f / 4096f);
+            AssertMeshChange("emission",
+                filter => StaticReferenceManager.AllProjectiles.Single().sprite.renderer.sharedMaterial.emission = 1f / 8192f,
+                filter => StaticReferenceManager.AllProjectiles.Single().sprite.renderer.sharedMaterial.emission = 1f / 4096f,
+                frame => frame.emission == 1f / 4096f);
+        }
+        private static void EqualWireRefresh()
+        {
+            EtgMultiplayerPlugin receiver;
+            EtgMultiplayerPlugin sender = NewPair(1, 4, out receiver);
+            Mesh mesh = StaticReferenceManager.AllProjectiles.Single().sprite.filter.sharedMesh;
+            mesh.positions[0] = new Vector3(0.010f, -0.010f, 0.010f);
+            mesh.texcoords[0] = new Vector2(0.6f / 65535f, 0.6f / 65535f);
+            Step(sender, receiver, 1f);
+            mesh.positions[0] = new Vector3(0.020f, -0.020f, 0.020f);
+            mesh.texcoords[0] = new Vector2(1.4f / 65535f, 1.4f / 65535f);
+            Step(sender, receiver, 1.05f);
+            Step(sender, receiver, 1.20f);
+            Check(MeshAttempts(sender) == 1, "BEAM987 equal wire values stay deduplicated before refresh");
+            Step(sender, receiver, 1.25f);
+            PlayerMeshFrame frame = receiver.teammateMeshes.Values.Single().frame;
+            Check(MeshAttempts(sender) == 2 && receiver.playerMeshFramesReceived == 2
+                && frame.shot.sequence == sender.playerMeshSequence && frame.shot.lastPacket == 1.25f
+                && frame.vertices[0] == new Vector3(1f / 64f, -1f / 64f, 1f / 64f)
+                && frame.uv[0].x == 1f / 65535f && frame.uv[0].y == 1f / 65535f,
+                "BEAM987 equal wire values retain 250ms lease refresh");
+            Step(sender, receiver, 1.30f);
+            Check(MeshAttempts(sender) == 2, "BEAM987 stable frame after refresh is deduplicated");
+        }
         public static int RunBeamLeaseFixture()
         {
             failures = 0;
             Console.WriteLine("BOUNDARIES Unity/asset/arrival/SDK/visual stubs; real Capture/Read/Service/Handle/Tick slices; no Steam/native/pixels");
-            Action[] tests = { Stable, delegate { Recover(false); }, delegate { Recover(true); }, ChangeAndDeferral, BudgetAndRoundRobin, EndsAndTtl };
-            string[] names = { "stable", "drop", "wouldblock", "change-budget", "round-robin", "end-ttl" };
+            Action[] tests = { Stable, delegate { Recover(false); }, delegate { Recover(true); }, ChangeAndDeferral,
+                BudgetAndRoundRobin, EndsAndTtl, delegate { DirtyRoundRobin(25, 4); }, delegate { DirtyRoundRobin(49, 80); },
+                delegate { DirtyRoundRobin(128, 4); }, InvalidMeshCursor, WirePayloadChanges, EqualWireRefresh };
+            string[] names = { "stable", "drop", "wouldblock", "change-budget", "round-robin", "end-ttl",
+                "dirty-25", "dirty-49", "dirty-128", "invalid-cursor", "wire-changes", "equal-wire-refresh" };
             for (int i = 0; i < tests.Length; i++)
             {
                 int before = failures;

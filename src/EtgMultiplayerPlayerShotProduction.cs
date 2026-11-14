@@ -56,6 +56,7 @@ namespace EtgMultiplayer
             // #247 hybrid-player-linear：本地模型弹状态。capture 后 modelPending=true，首个生产采样判定资格
             // 并锚定；此后每次成功发送重锚并刷新 sent 快照（外观/角度/偏差比较基准）。
             public bool modelPending, modelLinear, modelHasSentSnapshot;
+            public uint modelSentVersion;
             public LinearShotModel model;
             public float modelAnchorVx, modelAnchorVy, modelLastSentAt, modelSentAngle;
             public ushort modelSentSpriteId;
@@ -659,9 +660,9 @@ namespace EtgMultiplayer
                     PlayerShotProductionEntry entry = window[(firstIndex + candidate) % window.Count];
                     if (entry.slot != first.slot || !ReferenceEquals(entry.owner, first.owner)
                         || (entry.local == null) != (first.local == null)
-                        || (entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8))
+                        || (!ending && entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8))
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
-                        || (entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
+                        || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)
                         if (SamePlayerShotTarget(target, recipient) && PlayerShotTargetDue(entry, target, ending))
                         { batch.Add(entry); targets.Add(target); versions.Add(entry.version); break; }
@@ -808,6 +809,8 @@ namespace EtgMultiplayer
 
         private void PlayerShotModelNoteSent(PlayerShotProductionEntry entry, float now)
         {
+            playerShotModelFramesSent++;
+            if (entry.modelHasSentSnapshot && entry.modelSentVersion == entry.version) return;
             PlayerShot shot = entry.local;
             bool first = !entry.modelHasSentSnapshot;
             if (first) playerShotModelCreated++;
@@ -819,10 +822,10 @@ namespace EtgMultiplayer
                 if (entry.modelCorrectionAngle) playerShotModelCorrectionsAngle++;
                 if (entry.modelCorrectionPosition) playerShotModelCorrectionsPosition++;
             }
-            playerShotModelFramesSent++;
             if (!first && entry.modelWarmupsLeft > 0) entry.modelWarmupsLeft--;
             entry.modelLastSentAt = now;
             entry.modelHasSentSnapshot = true;
+            entry.modelSentVersion = entry.version;
             entry.modelAnchorVx = shot.frame.velocity.x;
             entry.modelAnchorVy = shot.frame.velocity.y;
             entry.model.Seed(SourceClock.ToSeconds(entry.sampleMillis), shot.frame.position.x,

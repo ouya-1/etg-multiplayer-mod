@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-当前[NPC审查](npc-interaction-audit-20261115.md)：#986已PR993合关，#989/991奖励、#992主机倒地、#994自动对话修复中；半配方/Query/外围候选未完成。[卖枪/七叶草](sell-clover-audit-20261114.md)PR980/984及[Steam970](steam-ip-stutter-20261114.md)PR972已合关；284双包已发，实机未验、安装271未动。接续[NEXT_GOAL](NEXT_GOAL.md)。
+当前[武器审查](weapon-special-projectile-audit-20261115.md)：四票修复已编译/离线/独核，PR交付中；#667保2/4、#987清理BLOCKED，目录ID/原生退休/爆炸及特殊玩法待续。[NPC审查](npc-interaction-audit-20261115.md)保#986已PR993与#989/#991/#992/#994等缺口。均未实机，安装271不动。[NEXT_GOAL](NEXT_GOAL.md)。

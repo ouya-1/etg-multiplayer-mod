@@ -4,6 +4,12 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class PlayerShotAfterImage
+    {
+        internal static PlayerShotAfterImage Create(tk2dBaseSprite template, tk2dSprite visual) { return null; }
+        internal void Stop() { }
+    }
+
     public struct PeerHandle : IEquatable<PeerHandle>
     {
         public int id;

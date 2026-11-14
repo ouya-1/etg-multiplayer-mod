@@ -814,12 +814,12 @@ namespace EtgMultiplayer
                 hash = (hash ^ frame.shot.spriteId) * 1099511628211L;
                 hash = (hash ^ frame.vertices.Length) * 1099511628211L;
                 hash = (hash ^ frame.pattern) * 1099511628211L;
-                hash = (hash ^ frame.order) * 1099511628211L;
+                hash = (hash ^ (short)frame.order) * 1099511628211L;
                 hash = (hash ^ frame.layer) * 1099511628211L;
-                hash = (hash ^ (long)(frame.shot.position.x * 1024f)) * 1099511628211L;
-                hash = (hash ^ (long)(frame.shot.position.y * 1024f)) * 1099511628211L;
-                hash = (hash ^ (long)(frame.shot.position.z * 1024f)) * 1099511628211L;
-                hash = (hash ^ (long)(frame.emission * 1024f)) * 1099511628211L;
+                hash = (hash ^ frame.shot.position.x.GetHashCode()) * 1099511628211L;
+                hash = (hash ^ frame.shot.position.y.GetHashCode()) * 1099511628211L;
+                hash = (hash ^ frame.shot.position.z.GetHashCode()) * 1099511628211L;
+                hash = (hash ^ frame.emission.GetHashCode()) * 1099511628211L;
                 hash = (hash ^ frame.tint.r) * 1099511628211L;
                 hash = (hash ^ frame.tint.g) * 1099511628211L;
                 hash = (hash ^ frame.tint.b) * 1099511628211L;
@@ -827,12 +827,17 @@ namespace EtgMultiplayer
                 for (int i = 0; i < frame.vertices.Length; i++)
                 {
                     Vector3 vertex = frame.vertices[i];
-                    hash = (hash ^ (long)(vertex.x * 64f)) * 1099511628211L;
-                    hash = (hash ^ (long)(vertex.y * 64f)) * 1099511628211L;
-                    hash = (hash ^ (long)(vertex.z * 64f)) * 1099511628211L;
+                    hash = (hash ^ (short)Mathf.RoundToInt(vertex.x * 64f)) * 1099511628211L;
+                    hash = (hash ^ (short)Mathf.RoundToInt(vertex.y * 64f)) * 1099511628211L;
+                    hash = (hash ^ (short)Mathf.RoundToInt(vertex.z * 64f)) * 1099511628211L;
                     Vector2 uv = frame.uv[i];
-                    hash = (hash ^ (long)(uv.x * 65535f)) * 1099511628211L;
-                    hash = (hash ^ (long)(uv.y * 65535f)) * 1099511628211L;
+                    hash = (hash ^ (ushort)Mathf.RoundToInt(uv.x * 65535f)) * 1099511628211L;
+                    hash = (hash ^ (ushort)Mathf.RoundToInt(uv.y * 65535f)) * 1099511628211L;
+                    Color32 color = frame.colors[i];
+                    hash = (hash ^ color.r) * 1099511628211L;
+                    hash = (hash ^ color.g) * 1099511628211L;
+                    hash = (hash ^ color.b) * 1099511628211L;
+                    hash = (hash ^ color.a) * 1099511628211L;
                 }
                 return hash;
             }
@@ -959,23 +964,22 @@ namespace EtgMultiplayer
                 int budget = MeshSendBytesPerTick;
                 meshFramesStartedThisTick = 0;
                 meshTickBytes = 0;
-                int serviced = 0;
                 int meshCount = scratchMeshSnapshot.Count;
                 if (meshCount > 0)
                 {
                     int start = meshServiceCursor % meshCount;
-                    for (int i = 0; i < meshCount && budget > 0; i++)
+                    int inspected = 0;
+                    for (; inspected < meshCount && budget > 0 && meshFramesStartedThisTick < MeshSendFramesPerTick; inspected++)
                     {
-                        KeyValuePair<MeshFilter, LocalPlayerMesh> pair = scratchMeshSnapshot[(start + i) % meshCount];
+                        KeyValuePair<MeshFilter, LocalPlayerMesh> pair = scratchMeshSnapshot[(start + inspected) % meshCount];
                         // A stale mesh is dropped, but the tick's service pass keeps
                         // going: the snapshot is a copy, so the removal cannot
                         // invalidate it, and one disappearing mesh must not stop the
                         // others' delivery for the whole tick.
                         if (!ReadLocalPlayerMesh(pair.Key, pair.Value)) { ForgetLocalPlayerMesh(pair.Key); continue; }
                         ServiceLocalPlayerMesh(pair.Value, sequence, ref budget);
-                        serviced++;
                     }
-                    meshServiceCursor = start + serviced;
+                    meshServiceCursor = start + inspected;
                     if (meshTickBytes > meshTickBytesMax) meshTickBytesMax = meshTickBytes;
                     if (meshFramesStartedThisTick > meshTickFramesMax) meshTickFramesMax = meshFramesStartedThisTick;
                 }

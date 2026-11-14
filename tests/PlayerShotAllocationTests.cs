@@ -26,7 +26,8 @@ namespace UnityEngine
     }
     public class GameObject { public bool destroyed; }
     public static class Object { public static void Destroy(GameObject value) { value.destroyed = true; } }
-    public class tk2dSprite { public GameObject gameObject = new GameObject(); }
+    public class tk2dBaseSprite { }
+    public class tk2dSprite : tk2dBaseSprite { public GameObject gameObject = new GameObject(); }
     public static class Time { public static float unscaledTime; }
     public static class Mathf { public static float Abs(float value) { return Math.Abs(value); } }
 }
@@ -70,6 +71,7 @@ namespace EtgMultiplayer
             public NetworkProjectile frame;
             public PlayerShotOwnerLease ownerLease;
             public tk2dSprite visual;
+            public PlayerShotAfterImage afterImage;
             public float height, firstSeen, replayUntil;
             // #246：源采样时钟与位置历史（HandlePlayerShots 使用）；类型由 ProjectileMotion.cs 提供。
             public SourceSampleClock clock;
