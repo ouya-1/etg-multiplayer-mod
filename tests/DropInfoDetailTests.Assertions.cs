@@ -59,6 +59,9 @@
         charged.DefaultModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = chargedFull, ChargeTime = 1f });
         DropInfoGunDamageText(charged.DefaultModule, out total);
         Check(total == 10f, "charged estimate uses full charge, not every tier on every pull");
+        Check(Near(DropInfoEstimatedDps(charged),
+            10f / (1f / charged.DefaultModule.GetEstimatedShotsPerSecond(1f) + 1f)),
+            "charged DPS includes the full charge time in the cycle");
         StringBuilder chargedStats = new StringBuilder();
         AppendDropInfoGunStats(chargedStats, charged);
         Check(chargedStats.ToString().Contains("弹速 40") && chargedStats.ToString().Contains("射程 90")

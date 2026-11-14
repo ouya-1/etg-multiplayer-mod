@@ -204,6 +204,17 @@ namespace EtgMultiplayer
                 stats.Append('\n').Append(DropInfoTextModules()).Append(' ').Append(gun.Volley.projectiles.Count);
         }
 
+        // 原生 `GetEstimatedShotsPerSecond` 只算冷却与换弹；蓄力枪每一发还要按住蓄满，
+        // 实际周期 = 蓄力时间 + 冷却，否则 DPS 会明显偏高。
+        private static float DropInfoModuleShotsPerSecond(ProjectileModule module, float reloadTime)
+        {
+            float rate = module.GetEstimatedShotsPerSecond(reloadTime);
+            if (module.shootStyle != ProjectileModule.ShootStyle.Charged) return rate;
+            float charge = module.LongestChargeTime;
+            if (charge <= 0f) return rate;
+            return rate > 0f ? 1f / (1f / rate + charge) : 0f;
+        }
+
         // 与 Wiki 口径一致的基础估算：单发伤害（含命中爆炸）× 原生连射/换弹射速；光束按每秒值。
         // 不含玩家属性、协同改写、特殊控制器、反弹或命中率，所以卡片标“基础估算”。
         private float DropInfoEstimatedDps(Gun gun)
@@ -215,7 +226,7 @@ namespace EtgMultiplayer
                 float damage;
                 DropInfoGunDamageText(defaultModule, out damage);
                 if (defaultModule.shootStyle == ProjectileModule.ShootStyle.Beam) return damage;
-                return damage * defaultModule.GetEstimatedShotsPerSecond(gun.AdjustedReloadTime);
+                return damage * DropInfoModuleShotsPerSecond(defaultModule, gun.AdjustedReloadTime);
             }
             float total = 0f;
             for (int i = 0; i < gun.Volley.projectiles.Count; i++)
@@ -225,7 +236,7 @@ namespace EtgMultiplayer
                 float damage;
                 DropInfoGunDamageText(module, out damage);
                 if (module.shootStyle == ProjectileModule.ShootStyle.Beam) total += damage;
-                else total += damage * module.GetEstimatedShotsPerSecond(gun.AdjustedReloadTime);
+                else total += damage * DropInfoModuleShotsPerSecond(module, gun.AdjustedReloadTime);
             }
             return total;
         }

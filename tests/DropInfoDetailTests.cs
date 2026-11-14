@@ -75,7 +75,18 @@ public class ProjectileModule
     public enum ShootStyle { SemiAutomatic, Automatic, Beam, Charged, Burst }
     public class ChargeProjectile { public float ChargeTime; public Projectile Projectile; }
     public ShootStyle shootStyle;
-    public float cooldownTime, burstCooldownTime = .2f, LongestChargeTime, angleVariance;
+    public float cooldownTime, burstCooldownTime = .2f, angleVariance;
+    // Native `LongestChargeTime` is a computed property over chargeProjectiles (ProjectileModule.cs:180-192).
+    public float LongestChargeTime
+    {
+        get
+        {
+            float longest = 0f;
+            for (int i = 0; i < chargeProjectiles.Count; i++)
+                if (chargeProjectiles[i] != null) longest = Math.Max(longest, chargeProjectiles[i].ChargeTime);
+            return longest;
+        }
+    }
     public int numberOfShotsInClip = -1, burstShotCount = 3;
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
