@@ -256,6 +256,78 @@ internal static class NpcConversationLockTests
         Check(Clean() && begin.Finished && npc.TalkingPlayer == player, "scripted passive conversation retains native primary fallback");
         Fresh(); npc.TalkingPlayer = null; begin.locked = BeginConversation.LockedConversation.Unlocked; begin.OnEnter();
         Check(Clean() && begin.Finished && npc.TalkingPlayer == player, "scripted unlocked conversation retains native primary fallback");
+        Fresh(); npc.TalkingPlayer = null; npc.outlines = delegate { plugin.Tick(); }; begin.OnEnter();
+        Check(npc.TalkingPlayer == player && player.TalkPartner == npc && player.IsTalking && begin.Finished,
+            "scripted normal default conversation establishes native primary association and finishes");
+        Check(player.Locked && !player.Has("conversation") && npc.HasPlayerLocked && GameUIRoot.Instance.CoreHidden
+            && GameUIRoot.Instance.LowerHidden && !GameUIRoot.Instance.LegacyKey && GameManager.Instance.MainCameraController.manual,
+            "scripted normal default conversation owns input and HUD keys through native outline callbacks");
+        plugin.Tick();
+        Check(player.Locked && EtgMultiplayer.EtgMultiplayerPlugin.ContextClear,
+            "scripted association does not revoke the newly registered lease");
+        end.OnEnter();
+        Check(Clean() && end.Finished && npc.TalkingPlayer == null && player.TalkPartner == null && !player.IsTalking
+            && !npc.HasPlayerLocked && !GameManager.Instance.MainCameraController.manual,
+            "scripted normal end releases keys and both sides of the native association");
+        Fresh(); npc.TalkingPlayer = null; begin.conversationType = BeginConversation.ConversationType.Passive;
+        begin.locked = BeginConversation.LockedConversation.Locked; begin.OnEnter();
+        Check(begin.Finished && npc.TalkingPlayer == player && player.TalkPartner == npc && player.IsTalking
+            && npc.State == TalkDoerLite.TalkingState.Passive && npc.HasPlayerLocked && player.Locked
+            && !player.Has("conversation") && GameUIRoot.Instance.CoreHidden && GameUIRoot.Instance.LowerHidden
+            && !GameUIRoot.Instance.LegacyKey, "scripted explicit Locked conversation uses the same owned lock path");
+        EndConversation.ForceEndConversation(npc);
+        Check(Clean() && npc.TalkingPlayer == null && player.TalkPartner == null && !npc.HasPlayerLocked,
+            "scripted explicit Locked force-end releases the native association and owned keys");
+        Fresh(); begin.OnEnter();
+        BeginConversation scriptedRestart = new BeginConversation { Fsm = begin.Fsm, State = begin.State, Owner = npc.gameObject };
+        begin.State.Actions = new FsmStateAction[] { end, scriptedRestart };
+        end.OnEnter();
+        Check(end.Finished && Clean() && npc.TalkingPlayer == null && player.TalkPartner == null,
+            "same-state End clears the previous conversation before scripted Begin");
+        scriptedRestart.OnEnter();
+        Check(scriptedRestart.Finished && npc.TalkingPlayer == player && player.TalkPartner == npc && player.IsTalking
+            && player.Locked && !player.Has("conversation") && npc.HasPlayerLocked && GameUIRoot.Instance.CoreHidden
+            && GameUIRoot.Instance.LowerHidden && !GameUIRoot.Instance.LegacyKey,
+            "same FSM state End then Begin reacquires the native association and owned locks");
+        end.Active = true; end.Finished = false; end.OnEnter();
+        Check(end.Finished && Clean() && npc.TalkingPlayer == null && !npc.HasPlayerLocked,
+            "same-state restarted conversation can end normally");
+        Fresh(); npc.TalkingPlayer = null; plugin.admitted = false; begin.OnEnter();
+        Check(Clean() && !begin.Finished && npc.TalkingPlayer == null && player.TalkPartner == null && !player.IsTalking,
+            "scripted fallback rejects invalid local admission before changing association");
+        Fresh(); npc.TalkingPlayer = null; PlayerController remotePrimary = new PlayerController();
+        GameManager.Instance.PrimaryPlayer = remotePrimary; begin.OnEnter();
+        Check(Clean() && !begin.Finished && npc.TalkingPlayer == null && remotePrimary.TalkPartner == null && !remotePrimary.IsTalking,
+            "scripted fallback cannot associate a player rejected by local admission");
+        Fresh(); PlayerController remoteTalker = new PlayerController(); npc.TalkingPlayer = remoteTalker; begin.OnEnter();
+        Check(Clean() && !begin.Finished && npc.TalkingPlayer == remoteTalker && remoteTalker.TalkPartner == npc
+            && remoteTalker.IsTalking && !remoteTalker.Locked && player.TalkPartner == null,
+            "scripted begin does not replace an existing remote association");
+        Fresh(); npc.TalkingPlayer = null; TalkDoerLite otherNpc = new TalkDoerLite(); otherNpc.TalkingPlayer = player;
+        begin.OnEnter();
+        Check(Clean() && !begin.Finished && npc.TalkingPlayer == null && otherNpc.TalkingPlayer == player
+            && player.TalkPartner == otherNpc && player.IsTalking,
+            "scripted fallback does not steal the primary player from another NPC");
+        Fresh(); npc.TalkingPlayer = null; player.IsTalking = true; begin.OnEnter();
+        Check(Clean() && !begin.Finished && npc.TalkingPlayer == null && player.TalkPartner == null && player.IsTalking,
+            "scripted fallback preserves an unmatched existing talking state");
+        Fresh(); npc.TalkingPlayer = null; npc.HasPlayerLocked = true; begin.OnEnter();
+        Check(Clean() && !begin.Finished && npc.TalkingPlayer == null && player.TalkPartner == null && npc.HasPlayerLocked,
+            "scripted fallback cannot adopt an unrelated native lock flag");
+        Action[] scriptedInvalidations = {
+            delegate { npc.gameObject.activeInHierarchy = false; }, delegate { begin.Fsm.Active = false; },
+            delegate { begin.Fsm.ActiveState = new FsmState(); }
+        };
+        for (int invalidation = 0; invalidation < scriptedInvalidations.Length; invalidation++)
+        {
+            Fresh(); npc.TalkingPlayer = null; scriptedInvalidations[invalidation](); begin.OnEnter();
+            Check(Clean() && !begin.Finished && npc.TalkingPlayer == null && player.TalkPartner == null && !player.IsTalking,
+                "inactive scripted entry leaves association unchanged " + invalidation);
+        }
+        Fresh(); npc.TalkingPlayer = null; GameUIRoot.Instance.portrait = delegate { plugin.sessionEpoch++; }; begin.OnEnter();
+        Check(Clean() && !begin.Finished && !npc.HasPlayerLocked && Pixelator.Instance.lerps == 0
+            && EtgMultiplayer.EtgMultiplayerPlugin.ContextClear,
+            "scripted fallback retains callback invalidation before native global writes");
         Fresh(); npc.HasPlayerLocked = true; player.SetInputOverride("conversation"); begin.OnEnter(); end.OnEnter();
         Check(Clean() && end.Finished, "preexisting native lock not adopted");
         Fresh(); plugin.admitted = false; begin.OnEnter(); Check(Clean() && !begin.Finished, "invalid admission has no native effects or synthetic Finish");
