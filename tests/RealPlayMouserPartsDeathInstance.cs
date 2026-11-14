@@ -755,8 +755,8 @@ public sealed partial class RealPlayProbe
             "recordSize", EtgMultiplayerPlugin.ShardFxRecordSize,
             "maxRecords", EtgMultiplayerPlugin.ShardFxRecordMax,
             "headerSize", EtgMultiplayerPlugin.ShardFxHeaderSize,
-            "recordLayoutNote", "0x1B record 24B: id u16@0|cluster u8@2|object u8@3|forceX i16@4|forceY i16@6|"
-                + "spawnX i16@8|spawnY i16@10|hostFrame u32@12|hostUtcMs u32@16|reserved u32@20; MaxRecords=48",
+            "recordLayoutNote", "0x1B record 28B: id u16@0|cluster u8@2|object u8@3|forceX i16@4|forceY i16@6|"
+                + "spawnX i16@8|spawnY i16@10|hostFrame u32@12|hostUtcMs u32@16|forceZ i16@20|height u16@22|additionalHeightBoost i16@24|reserved u16@26; MaxRecords=41",
             "wallClock", "DateTimeOffset.UtcNow Unix ms on the shared machine clock (published as wallMs)",
             "localScriptDriven", false, "behaviorStateMachinePumped", false,
             "validated", mouserValidated, "passed", mouserPassed,

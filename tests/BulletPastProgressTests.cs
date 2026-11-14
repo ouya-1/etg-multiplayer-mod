@@ -260,7 +260,7 @@ internal static class BulletPastProgressTests
         Check(new byte[] { 155, 224, 225, 226, 227, 228, 229, 230, 231, 233 }.All(revision => {
             byte[] packet = (byte[])validRole.Clone(); packet[7] = revision; return !EtgMultiplayerPlugin.Valid(packet);
         }), "bullet-does-not-mix-with-other-candidate-revisions");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "bullet-keeps-existing-run-scope");
         Console.WriteLine("BULLET_PAST_PROGRESS order=" + order + " checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

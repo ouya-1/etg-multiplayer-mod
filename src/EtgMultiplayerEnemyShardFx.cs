@@ -16,21 +16,21 @@ namespace EtgMultiplayer
     // 触发位置（×16 量化）+ 主机帧/UTC；不携带对象引用，不收/不放伤害、物理或死亡权威。
     //
     // 布局（真源就是本文件，tests/EnemyShardFxWireTests.cs 离线复算）：
-    //   [0..3] magic | [4] 0x1B | [5] 保留(=0) | [6] count（≤48）| [7] ProtocolRevision
-    //   记录 24B：id u16@0 | cluster u8@2 | object u8@3
-    //            | forceX i16@4 | forceY i16@6 | spawnX i16@8 | spawnY i16@10
-    //            | hostFrame u32@12 | hostUtcMs u32@16 | 保留 u32@20
+    //   [0..3] magic | [4] 0x1B | [5] 保留(=0) | [6] count | [7] ProtocolRevision
+    //   记录 28B：id u16@0 | cluster u8@2 | object u8@3
+    //            | forceX/Y/Z i16@4/6/20 | spawnX/Y i16@8/10 | hostFrame u32@12 | hostUtcMs u32@16
+    //            | height u16@22 | additionalHeightBoost i16@24 | 保留 u16@26（=0）
     // 主机每次死亡受 PerDeathMax=16 / 每包 ChunkMax=16 / pending PendingMax=256 有界。
     // PerDeathMax 必须 ≥ 资源卡允许的最大一次死亡碎片数：Mimic 一族 Σmax=16（`shardClusters` 六个簇
     // 各 1..4），原值 8 会在主机侧就截断掉第 9 条以后，客机看到的分明比原生少（#370 native-370f
     // 实测 fresh=13 captured=8）。上限取 16 与单包上限一致，一次死亡的事实正好一包发完。
-    // 客机按 record 重放：用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger
-    // （自身 heightOffGround/rotationMultiplier/inertialMass），簇/对象索引必须命中本端资源卡。
+    // 客机按 record 重放：记录实际高度/额外高度速度，以同一 prefab 的原生 SpawnDebris + Trigger
+    // （rotationMultiplier/inertialMass）还原，簇/对象索引必须命中本端资源卡。
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgEnemyShardBurst = 0x1B;
         private const int EnemyShardBurstHeaderSize = 8;
-        private const int EnemyShardBurstRecordSize = 24;
+        private const int EnemyShardBurstRecordSize = 28;
         private const int EnemyShardBurstMaxRecords =
             (WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize;
         private const int EnemyShardBurstPerDeathMax = 16;
@@ -47,8 +47,11 @@ namespace EtgMultiplayer
             public byte objectIndex;
             public short forceX;
             public short forceY;
+            public short forceZ;
             public short spawnX;
             public short spawnY;
+            public ushort height;
+            public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
         }
@@ -60,8 +63,11 @@ namespace EtgMultiplayer
             public byte objectIndex;
             public short forceX;
             public short forceY;
+            public short forceZ;
             public short spawnX;
             public short spawnY;
+            public ushort height;
+            public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
             public float expiresAt;
@@ -156,7 +162,10 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(record.spawnY), 0, packet, off + 10, 2);
                 Array.Copy(BitConverter.GetBytes(record.hostFrame), 0, packet, off + 12, 4);
                 Array.Copy(BitConverter.GetBytes(record.hostUtcMs), 0, packet, off + 16, 4);
-                Array.Copy(BitConverter.GetBytes(0u), 0, packet, off + 20, 4);
+                Array.Copy(BitConverter.GetBytes(record.forceZ), 0, packet, off + 20, 2);
+                Array.Copy(BitConverter.GetBytes(record.height), 0, packet, off + 22, 2);
+                Array.Copy(BitConverter.GetBytes(record.additionalHeightBoost), 0, packet, off + 24, 2);
+                Array.Copy(BitConverter.GetBytes(0), 0, packet, off + 26, 2);
             }
             return packet;
         }
@@ -172,6 +181,9 @@ namespace EtgMultiplayer
             record.objectIndex = data[off + 3];
             record.forceX = BitConverter.ToInt16(data, off + 4);
             record.forceY = BitConverter.ToInt16(data, off + 6);
+            record.forceZ = BitConverter.ToInt16(data, off + 20);
+            record.height = BitConverter.ToUInt16(data, off + 22);
+            record.additionalHeightBoost = BitConverter.ToInt16(data, off + 24);
             record.spawnX = BitConverter.ToInt16(data, off + 8);
             record.spawnY = BitConverter.ToInt16(data, off + 10);
             record.hostFrame = BitConverter.ToUInt32(data, off + 12);
@@ -192,7 +204,8 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int off = EnemyShardBurstHeaderSize + i * EnemyShardBurstRecordSize;
-                if (BitConverter.ToUInt32(data, off + 20) != 0u) return false;
+                // 新尾部是有效数据；仅最后两字节继续保留为零。
+                if (BitConverter.ToUInt16(data, off + 26) != 0u) return false;
             }
             return true;
         }
@@ -273,6 +286,9 @@ namespace EtgMultiplayer
                 record.objectIndex = objectIndex;
                 record.forceX = QuantizeShardForce(force.x);
                 record.forceY = QuantizeShardForce(force.y);
+                record.forceZ = QuantizeShardForce(force.z);
+                record.height = EnemyDeathDropWire.QuantizeHeight(StartingHeightOf(debris));
+                record.additionalHeightBoost = EnemyDeathDropWire.QuantizeAdditionalHeightBoost(debris.additionalHeightBoost);
                 record.spawnX = QuantizeShardSpawn(position.x);
                 record.spawnY = QuantizeShardSpawn(position.y);
                 record.hostFrame = (uint)Time.frameCount;
@@ -415,6 +431,9 @@ namespace EtgMultiplayer
                     pending.objectIndex = record.objectIndex;
                     pending.forceX = record.forceX;
                     pending.forceY = record.forceY;
+                        pending.forceZ = record.forceZ;
+                    pending.height = record.height;
+                    pending.additionalHeightBoost = record.additionalHeightBoost;
                     pending.spawnX = record.spawnX;
                     pending.spawnY = record.spawnY;
                     pending.hostFrame = record.hostFrame;
@@ -467,7 +486,8 @@ namespace EtgMultiplayer
                 record.spawnY / EnemyShardBurstSpawnUnits, 0f);
             Vector3 force = new Vector3(
                 record.forceX / EnemyShardBurstForceUnits,
-                record.forceY / EnemyShardBurstForceUnits, 0f);
+                record.forceY / EnemyShardBurstForceUnits,
+                record.forceZ / EnemyShardBurstForceUnits);
             GameObject spawned = SpawnManager.SpawnDebris(template.gameObject, position, Quaternion.identity);
             if (spawned == null)
             {
@@ -480,10 +500,10 @@ namespace EtgMultiplayer
                 shardReplayMissing += miss;
                 return false;
             }
-            float height = 0.5f;
-            try { height = shards.heightOffGround; } catch (Exception) { height = 0.5f; }
+            float height = record.height / EnemyDeathDropWire.HeightUnits;
             float angular = cluster.rotationMultiplier > 0f ? cluster.rotationMultiplier : 1f;
             debris.Trigger(force, height, angular);
+            debris.additionalHeightBoost = record.additionalHeightBoost / EnemyDeathDropWire.HeightUnits;
             int replayDelayFrames = Time.frameCount - replayStartFrame;
             if (replayDelayFrames > shardReplayFrameMax) shardReplayFrameMax = replayDelayFrames;
             shardReplays++;
@@ -538,6 +558,9 @@ namespace EtgMultiplayer
             record.objectIndex = pending.objectIndex;
             record.forceX = pending.forceX;
             record.forceY = pending.forceY;
+            record.forceZ = pending.forceZ;
+            record.height = pending.height;
+            record.additionalHeightBoost = pending.additionalHeightBoost;
             record.spawnX = pending.spawnX;
             record.spawnY = pending.spawnY;
             record.hostFrame = pending.hostFrame;

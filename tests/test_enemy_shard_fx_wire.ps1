@@ -47,9 +47,9 @@ $mutations = @(
     @{ Name='magic-not-checked'; Old='if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;'; New='if (false) return false;'; Failure='wrong magic is refused' },
     @{ Name='header-reserved-not-checked'; Old='if (data[5] != 0) return false;'; New='if (false) return false;'; Failure='non-zero header reserved byte is refused' },
     @{ Name='revision-not-checked'; Old='if (data[7] != revision) return false;'; New='if (false) return false;'; Failure='wrong revision is refused' },
-    @{ Name='record-reserved-not-checked'; Old='if (BitConverter.ToUInt32(data, off + 20) != 0u) return false;'; New='if (false) return false;'; Failure='non-zero record reserved word is refused' },
+    @{ Name='record-reserved-not-checked'; Old='if (BitConverter.ToUInt16(data, off + 26) != 0u) return false;'; New='if (false) return false;'; Failure='non-zero record reserved word is refused' },
     @{ Name='force-quantisation-not-clamped'; Old='value * EnemyShardBurstForceUnits'; New='value * (EnemyShardBurstForceUnits + 1f)'; Failure='force quantisation x100' },
-    @{ Name='max-records-derivation-wrong'; Old='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize'; New='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / (EnemyShardBurstRecordSize - 1)'; Failure='MaxRecords=(1164-8)/24=48' },
+    @{ Name='max-records-derivation-wrong'; Old='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / EnemyShardBurstRecordSize'; New='(WireProtocol.MaxInnerPayload - EnemyShardBurstHeaderSize) / (EnemyShardBurstRecordSize - 1)'; Failure='MaxRecords=(1164-8)/28=41' },
     @{ Name='record-offset-wrong'; Old='record.forceY = BitConverter.ToInt16(data, off + 6);'; New='record.forceY = BitConverter.ToInt16(data, off + 7);'; Failure='round-trip forceY' }
 )
 foreach ($mutation in $mutations) {
