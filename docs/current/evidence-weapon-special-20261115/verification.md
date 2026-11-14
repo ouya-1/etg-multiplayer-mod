@@ -35,3 +35,5 @@
 独立执行者对融合`d71ac469`运行安装目录现役`tools/build_review_candidate.ps1 -SourceDirectory <本工作树/src>`：488份源码、63资源、18引用，compiler=0、错误0、警告102。真实游戏程序集仅作编译引用；输出`etgm-weapons-full-20261115-r1`的编译进程已退出，工具清理私有DLL与scratch，保留result.json。未单独跑PlanOnly，完整编译已执行该入口的AST规则/输入检查。
 
 同一融合的delay-step回归r1因旧fixture缺`ChallengeFriendlyFireVisualEnded`边界桩编译失败，未运行测试；只补空桩保持既有断言后r2编译/测试均0，28检查0失败，生成源/exe已清理。#667门限追加结果见表；追加仅修改测试，不改变已编译产品。独立源码核验分别确认#667消费者、#987调度/编码、#988owner合批与逐版本记账、#990强弱匹配，无产品阻断。不能用focused CLR代完整插件编译，不能用离线检查代R1/R2实机。
+
+PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件，因此独立执行者另跑完整编译r2覆盖该最终组合：488源码/63资源/18引用、compiler=0、错误0、警告102，cleanup=DELETED；`etgm-weapons-full-20261115-r2`仅保留result.json。此追加有新源码变化依据，不重复旧原生窗口。四票正文进度/勾选和≤300字结论评论已回读核对；#667保两项原生未勾，#987保清理BLOCKED；关票不等实机通过，不关父总表。
