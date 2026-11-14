@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-延迟候选#965/#967：[审查](ping-audit-20261114.md)，独立PR待提；实机未验、未部署。接续[NEXT_GOAL](NEXT_GOAL.md)。
+延迟#965/#967：[候选282](ping-audit-20261114.md)，60→338ms离线复现已修；PR待合，实机未验。接续[NEXT_GOAL](NEXT_GOAL.md)。
