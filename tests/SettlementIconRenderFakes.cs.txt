@@ -87,10 +87,14 @@ class tk2dClippedSprite {
 }
 class MeshRenderer { public bool enabled; }
 class PickupObject { public int PickupObjectId, quality; }
-class PickupHighlightCandidate { public PickupObject pickup; public tk2dBaseSprite sprite; public int instanceId; }
+class Gun : PickupObject { }
+interface IPlayerInteractable { }
+class ShopItemController : IPlayerInteractable { public int ModifiedPrice; }
+static class JournalEntry { public static int ReloadDataSemaphore; }
+class PickupHighlightCandidate { public PickupObject pickup; public tk2dBaseSprite sprite; public int instanceId; public IPlayerInteractable native; }
 class IconTests {
     private tk2dSpriteCollectionData dropInfoIconCollection;
-    private int dropInfoIconSpriteId = -1, dropInfoIconResolveBudget;
+    private int dropInfoIconSpriteId = -1;
     private SettlementIcon dropInfoCurrentIcon;
     private bool dropInfoIconResolved, nativeMissing;
     private GUIStyle dropInfoIconFallbackStyle = new GUIStyle();
@@ -106,6 +110,10 @@ class IconTests {
     };
     private long settlementIconNativeRenders, settlementIconNativeRenderFailures;
     private int DropInfoOwnerBucket(PickupObject p) { return 2; }
+    private string ShareKeyName() { return "F"; }
+    private int DropInfoTextGeneration { get { return 0; } }
+    private int DropInfoGunStatsSignature(Gun gun) { return gun.GetHashCode(); }
+    private int DropInfoSynergySignature() { return 0; }
     private SettlementIcon ResolvePickupIcon(int id) { borrowedCalls++; return settlementIcons[id]; }
     private bool EnsureSettlementIconRenderer() { return true; }
     private void ObserveNativeSprite(tk2dSpriteCollectionData collection, int spriteId) {

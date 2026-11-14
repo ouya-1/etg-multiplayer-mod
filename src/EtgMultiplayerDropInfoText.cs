@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using BepInEx;
@@ -87,6 +88,13 @@ namespace EtgMultiplayer
             public string ownerMineShared = "";
             public string ownerSharedAnyone = "";
             public string ownerTeammate = "";
+            public string[] labels = new string[0];
+            public string[] classKeys = new string[0];
+            public string[] classTexts = new string[0];
+            public string[] currencyKeys = new string[0];
+            public string[] currencyTexts = new string[0];
+            public string[] noteKeys = new string[0];
+            public string[] noteTexts = new string[0];
         }
 
         // 装载状态（全部只在主线程读写）。
@@ -101,6 +109,10 @@ namespace EtgMultiplayer
         private long dropInfoTextLoads, dropInfoTextFailures, dropInfoTextReloads;
         private long dropInfoTextLogs;
         private static DropInfoTextDocument dropInfoTextBuiltin;
+        private Dictionary<string, string> dropInfoTextClassText;
+        private Dictionary<string, string> dropInfoTextCurrencyText;
+        private Dictionary<string, string> dropInfoTextItemNote;
+        private int dropInfoTextGeneration;
 
         // 内置默认文案 —— 这是**唯一的**代码侧文案来源：JSON 缺失/写坏/字段留空时都用它，
         // 也是首次运行写出去的模板内容（`JsonUtility.ToJson` 同一个对象 ⇒ 模板与兜底永远不会漂移）。
@@ -121,7 +133,7 @@ namespace EtgMultiplayer
             };
             doc.qualityTexts = new string[]
             {
-                "特殊", "特殊", "普通", "D", "C", "B", "A", "S",
+                "不列入掉落", "特殊", "普通", "D级", "C级", "B级", "A级", "S级",
             };
             // 与 `#SHOOTSTYLE_*` 同义的中文兜底；JSON 里把某一项清空 ⇒ 该风格走游戏字符串表的译文。
             doc.styleKeys = new string[]
@@ -136,6 +148,27 @@ namespace EtgMultiplayer
             doc.ownerMineShared = "我的掉落物 · {0} 共享";
             doc.ownerSharedAnyone = "已共享 · 任何人都能捡";
             doc.ownerTeammate = "队友掉落物";
+            // 顺序与 DropInfoLabel 一一对应；旧 JSON 的 labels 为空时逐字段回落内置值。
+            doc.labels = new string[]
+            {
+                "类型", "枪械", "主动", "被动", "拾取物", "简介", "图鉴", "基础估算", "伤害",
+                "爆炸", "/秒", "弹匣", "弹药上限", "换弹", "射速间隔", "连射", "弹间隔", "蓄力",
+                "弹速", "射程", "击退", "散布", "射击模块", "无限", "买价", "售价", "不可出售",
+                "使用次数", "房间冷却", "时间冷却", "受击冷却", "滚轮 / 拖动查看完整图鉴",
+                "摘要", "协同", "任选", "更多协同", "已激活",
+            };
+            doc.classKeys = new string[]
+            {
+                "NONE", "PISTOL", "SHOTGUN", "FULLAUTO", "RIFLE", "BEAM", "POISON", "FIRE",
+                "ICE", "CHARM", "EXPLOSIVE", "SILLY", "SHITTY", "CHARGE",
+            };
+            doc.classTexts = new string[]
+            {
+                "类别 其他", "类别 手枪", "类别 霰弹", "类别 全自动", "类别 步枪", "类别 光束", "类别 毒",
+                "类别 火", "类别 冰", "类别 魅惑", "类别 爆炸", "类别 特殊", "类别 特殊", "类别 蓄力",
+            };
+            doc.currencyKeys = new string[] { "COINS", "META_CURRENCY", "KEYS", "BLANKS" };
+            doc.currencyTexts = new string[] { "金币", "霸权币", "钥匙", "空响弹" };
             dropInfoTextBuiltin = doc;
             return doc;
         }
@@ -270,10 +303,19 @@ namespace EtgMultiplayer
                 qualityKeys, qualityTexts);
             // 风格表**不合并内置**：它是"用户指定了吗"的覆盖层，后面的游戏字符串表还要问一次。
             dropInfoTextStyleText = MergeDropInfoTextEntries(null, null, styleKeys, styleTexts);
+            dropInfoTextClassText = MergeDropInfoTextEntries(builtin.classKeys, builtin.classTexts,
+                document != null ? document.classKeys : null, document != null ? document.classTexts : null);
+            dropInfoTextCurrencyText = MergeDropInfoTextEntries(builtin.currencyKeys, builtin.currencyTexts,
+                document != null ? document.currencyKeys : null, document != null ? document.currencyTexts : null);
+            // 逐件备注没有内置表：键 = 物品 ID，值 = 面板末段的补充文字；空表就不画这一段。
+            dropInfoTextItemNote = MergeDropInfoTextEntries(null, null,
+                document != null ? document.noteKeys : null, document != null ? document.noteTexts : null);
+            // 文案不是永久缓存：重新绑定后必须重建选中的详情和文本样式。
             // 切换键提示在这里就拼好（键名是常量）⇒ 每帧一次字段读，不每帧拼字符串。
             string hint = DropInfoTextOr(document != null ? document.cycleHint : "", builtin.cycleHint);
             dropInfoTextCycleHintText = hint.IndexOf("{0}") < 0
                 ? hint : hint.Replace("{0}", PickupCycleKey.ToString());
+            dropInfoTextGeneration++;
         }
 
         private static Dictionary<string, string> MergeDropInfoTextEntries(string[] baselineKeys,
@@ -453,5 +495,82 @@ namespace EtgMultiplayer
         }
 
         internal long DropInfoTextFailures { get { return dropInfoTextFailures; } }
+        internal int DropInfoTextGeneration { get { return dropInfoTextGeneration; } }
+
+        private enum DropInfoLabel
+        {
+            TypeLabel, TypeGun, TypeActive, TypePassive, TypePickup, Summary, Description,
+            Estimated, Damage, Explosion, PerSecond, Magazine, ReserveAmmo, Reload, FireInterval,
+            Burst, BurstInterval, Charge, ProjectileSpeed, Range, Knockback, Spread, Modules,
+            Infinite, Price, Sale, Unsellable, Uses, RoomCooldown, TimeCooldown, DamageCooldown, Scroll,
+            GunSummary, Synergy, SynergyAny, SynergyMore, SynergyActive,
+        }
+
+        private string DropInfoTextLabel(DropInfoLabel label)
+        {
+            int index = (int)label;
+            string[] labels = DropInfoTextCurrent().labels;
+            string text = labels != null && index < labels.Length ? labels[index] : "";
+            return DropInfoTextOr(text, DropInfoTextBuiltin().labels[index]);
+        }
+
+        internal string DropInfoTextTypeLabel() { return DropInfoTextLabel(DropInfoLabel.TypeLabel); }
+        internal string DropInfoTextTypeGun() { return DropInfoTextLabel(DropInfoLabel.TypeGun); }
+        internal string DropInfoTextTypeActive() { return DropInfoTextLabel(DropInfoLabel.TypeActive); }
+        internal string DropInfoTextTypePassive() { return DropInfoTextLabel(DropInfoLabel.TypePassive); }
+        internal string DropInfoTextTypePickup() { return DropInfoTextLabel(DropInfoLabel.TypePickup); }
+        internal string DropInfoTextEstimated() { return DropInfoTextLabel(DropInfoLabel.Estimated); }
+        internal string DropInfoTextDamage() { return DropInfoTextLabel(DropInfoLabel.Damage); }
+        internal string DropInfoTextExplosion() { return DropInfoTextLabel(DropInfoLabel.Explosion); }
+        internal string DropInfoTextPerSecond() { return DropInfoTextLabel(DropInfoLabel.PerSecond); }
+        internal string DropInfoTextMagazine() { return DropInfoTextLabel(DropInfoLabel.Magazine); }
+        internal string DropInfoTextReserveAmmo() { return DropInfoTextLabel(DropInfoLabel.ReserveAmmo); }
+        internal string DropInfoTextReload() { return DropInfoTextLabel(DropInfoLabel.Reload); }
+        internal string DropInfoTextFireInterval() { return DropInfoTextLabel(DropInfoLabel.FireInterval); }
+        internal string DropInfoTextBurst() { return DropInfoTextLabel(DropInfoLabel.Burst); }
+        internal string DropInfoTextBurstInterval() { return DropInfoTextLabel(DropInfoLabel.BurstInterval); }
+        internal string DropInfoTextCharge() { return DropInfoTextLabel(DropInfoLabel.Charge); }
+        internal string DropInfoTextProjectileSpeed() { return DropInfoTextLabel(DropInfoLabel.ProjectileSpeed); }
+        internal string DropInfoTextRange() { return DropInfoTextLabel(DropInfoLabel.Range); }
+        internal string DropInfoTextKnockback() { return DropInfoTextLabel(DropInfoLabel.Knockback); }
+        internal string DropInfoTextSpread() { return DropInfoTextLabel(DropInfoLabel.Spread); }
+        internal string DropInfoTextModules() { return DropInfoTextLabel(DropInfoLabel.Modules); }
+        internal string DropInfoTextInfinite() { return DropInfoTextLabel(DropInfoLabel.Infinite); }
+        internal string DropInfoTextPrice() { return DropInfoTextLabel(DropInfoLabel.Price); }
+        internal string DropInfoTextSale() { return DropInfoTextLabel(DropInfoLabel.Sale); }
+        internal string DropInfoTextUnsellable() { return DropInfoTextLabel(DropInfoLabel.Unsellable); }
+        internal string DropInfoTextUses() { return DropInfoTextLabel(DropInfoLabel.Uses); }
+        internal string DropInfoTextRoomCooldown() { return DropInfoTextLabel(DropInfoLabel.RoomCooldown); }
+        internal string DropInfoTextTimeCooldown() { return DropInfoTextLabel(DropInfoLabel.TimeCooldown); }
+        internal string DropInfoTextDamageCooldown() { return DropInfoTextLabel(DropInfoLabel.DamageCooldown); }
+        internal string DropInfoTextGunSummary() { return DropInfoTextLabel(DropInfoLabel.GunSummary); }
+        internal string DropInfoTextSynergy() { return DropInfoTextLabel(DropInfoLabel.Synergy); }
+        internal string DropInfoTextSynergyAny() { return DropInfoTextLabel(DropInfoLabel.SynergyAny); }
+        internal string DropInfoTextSynergyMore() { return DropInfoTextLabel(DropInfoLabel.SynergyMore); }
+        internal string DropInfoTextSynergyActive() { return DropInfoTextLabel(DropInfoLabel.SynergyActive); }
+
+        // 逐件备注：键是物品 ID（`PickupObject.PickupObjectId`），值直接画在正文末尾。
+        // 用户可在 JSON 里补 Wiki 独有的交互/典故；这里读不到就返回空，不伪造。
+        internal string DropInfoTextItemNote(int pickupId)
+        {
+            string text;
+            string key = pickupId.ToString(CultureInfo.InvariantCulture);
+            if (!DropInfoTextTextMap(dropInfoTextItemNote, key, out text)) return "";
+            return text;
+        }
+
+        internal string DropInfoTextGunClass(GunClass gunClass)
+        {
+            string fallback;
+            BuiltinDropInfoTextTable(DropInfoTextBuiltin().classKeys, DropInfoTextBuiltin().classTexts,
+                gunClass.ToString(), out fallback);
+            return DropInfoTextTableValue(dropInfoTextClassText, gunClass.ToString(), fallback);
+        }
+
+        internal string DropInfoTextCurrency(ShopItemController.ShopCurrencyType currency)
+        {
+            return DropInfoTextTableValue(dropInfoTextCurrencyText, currency.ToString(), currency.ToString());
+        }
+
     }
 }

@@ -55,11 +55,33 @@ namespace EtgMultiplayer
             return nearest;
         }
 
+        private NetPickup PrivatePickupToShare()
+        {
+            // V 手动切换后，详情、描边和 F 共享必须指向同一件；自动模式仍取最近私有物。
+            // 两种模式都先过同一个可用性闸门（倒地/暂停/结算时提示不该说“F 共享”）。
+            if (!CanUsePickupSharing()) return null;
+            if (pickupHighlightManual)
+            {
+                PickupHighlightCandidate selected;
+                if (TryGetSelectedPickupHighlight(out selected))
+                {
+                    NetPickup entry;
+                    if (netPickupsByObject.TryGetValue(selected.pickup.GetInstanceID(), out entry)
+                        && entry != null && entry.owner == participantId && entry.owner != Guid.Empty
+                        && !entry.claimed && !entry.pendingClaim && PickupPresentationActive(entry)
+                        && entry.position.GetAbsoluteRoom() == GameManager.Instance.PrimaryPlayer.CurrentRoom)
+                        return entry;
+                }
+                return null;
+            }
+            return NearestPrivatePickup();
+        }
+
         private void TickPickupSharingInput()
         {
             if (!ReadShareKey(false)) shareKeyConsumed = false;
             if (!ReadShareKey(true) || !CanUsePickupSharing()) return;
-            NetPickup entry = NearestPrivatePickup();
+            NetPickup entry = PrivatePickupToShare();
             if (entry == null) return;
             shareKeyConsumed = true;
             RequestPickupSharing(entry.netId);
