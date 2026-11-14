@@ -37,3 +37,15 @@
 同一融合的delay-step回归r1因旧fixture缺`ChallengeFriendlyFireVisualEnded`边界桩编译失败，未运行测试；只补空桩保持既有断言后r2编译/测试均0，28检查0失败，生成源/exe已清理。#667门限追加结果见表；追加仅修改测试，不改变已编译产品。独立源码核验分别确认#667消费者、#987调度/编码、#988owner合批与逐版本记账、#990强弱匹配，无产品阻断。不能用focused CLR代完整插件编译，不能用离线检查代R1/R2实机。
 
 PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件，因此独立执行者另跑完整编译r2覆盖该最终组合：488源码/63资源/18引用、compiler=0、错误0、警告102，cleanup=DELETED；`etgm-weapons-full-20261115-r2`仅保留result.json。此追加有新源码变化依据，不重复旧原生窗口。四票正文进度/勾选和≤300字结论评论已回读核对；#667保两项原生未勾，#987保清理BLOCKED；关票不等实机通过，不关父总表。
+
+## 第二批：#1000目录发布与位置ID
+
+修前`a638272f`，产品候选`4c1a2ad7`。World唯一产品改动：新资源按原Compare有序插入并发布；已有项无额外发布，容量仍4096；Publish清除定向游标，保工作等待年龄。消息布局、指纹语义、客户端排序与终态旧指纹拒绝保持原合同。
+
+独立命令执行：`tests/test_projectile_catalog_flow.ps1`，r1当前8/0、原8/6；独立审查补17→18目录增长/定向part0恢复场景后，r2当前9/0、原9/7，四次编译均0、原test1为实际目标失败。原案例未修改为通过；r2是追加真实场景后的新结果。输出`etgm-catalog1000-{current,base}-20261115-r{1,2}`保compile.log/test.log/result.json，生成源/exe已清。
+
+覆盖实际BuildEnemyDefinition、HandleEnemyRequest、CatalogIdFor、Publish/ServiceCatalogBroadcast、BuildCatalogChunk、HandleTemplateCatalogRequest/Chunk、HandleEnemyTerminalDefinition及ResolveEnemyTemplate。原样提取产品成员及完整Descriptor/Wire源码；native对象、数据库、预算/传输是桩。用例验证逆序发现、首次终态入目录、插入更早资源、重复资源不发布、33项三片乱序/重复、旧fp拒绝后新答复、广播延期、目录增长重启、满表保旧ID。没有把纯Fingerprint/Sort测试当集成。
+
+独立源码核验确认排序前提仅空表/有序插入/客户端排序/换层clear，两个真实新增调用入口完整；定向流切版本时游标归零保留公平等待年龄。限制：removal为桩，目录补发/再次owner请求由夹具调度，未跑完整dispatcher、传输封装、真实pending重试时序；不称真实网络恢复通过。
+
+独立完整编译`etgm-catalog1000-full-20261115-r1`绑定`4c1a2ad7`：488源、0错误、102警告、compiler0；仅保result，私有候选/scratch已清。之后并入并行NPC仅文档，无新增产品差异。票面曾误记3/3而完整编译尚未执行，已立即更正2/3并保原错误评论；以上full完成后才可勾第三项。未实机/部署/发行，未用WINDOW。
