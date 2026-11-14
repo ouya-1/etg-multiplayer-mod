@@ -1,0 +1,24 @@
+# v0.284.0 发行验证
+
+关联#981。产品修复经PR984合入，PR972随后合入；正式插件仍271，未运行游戏或安装。本轮未用WINDOW。
+
+## 发行DLL与本地双包
+
+独立执行从发行分支`10280f18e4eb2b92a8b696150c60e327fab318c2`构建：487源码、63资源、18引用，编译及wrapper退出0，0错误102警告。入口为游戏原仓`tools/build_review_candidate.ps1 -SourceDirectory <本轮src> -OutputDirectory <新的TEMP目录> -Target Product -RetainCandidate`；只读游戏依赖，编译scratch已清，保留DLL供发行。
+
+工具`tools/release_packages.ps1`已独立静态核验；正式Build独立执行退出0，**395项检查、无失败**。两包均为0.284.0 / compat284 / wire255 / 63资源。插件包根目录DLL加四份中文文档；整包保12个core DLL、winhttp/Doorstop、插件、原生桥及build stamp、第三方许可，另含同四份说明。依赖来自实际Gitea Release7的asset25，不取个人配置，不重编桥。
+
+```powershell
+pwsh -NoProfile -File tools/release_packages.ps1 -Mode Build -ProductDll <发行DLL> -PreviousFullZip <实际上一full.zip> -NotesDirectory <四份发行说明目录> -Version 0.284.0 -Compat 284 -OutputDirectory <新的独占目录> -CecilAssembly <游戏BepInEx/core/Mono.Cecil.dll>
+```
+
+DLL及结果：TEMP的`etgm-release284-product-9d72bba856f54cef9b16bab0d70d8b7e/`。
+双包、result.json及execution.json：TEMP的`etgm-release284-packages-8bbc08b0cc1d4d66875929631aabbd8f/`。
+
+校验读取每条ZIP流、长度、路径和重复项，读取插件注册/协议/资源元数据、core引用、桥与加载器导出、许可及中文换行。没有加载产品或原生桥、没有运行Steam，也不生成SHA/逐字节身份清单；不把此结果当安装或实机通过。包内BUILD-INFO记录实际构建提交，后续发行文档提交不改变产品源码。
+
+## 上传与实际附件回检
+
+本地双包已可供审核，上传和真实下载回检尚未执行。执行后在本节登记实际Release/tag/asset与结果，不预记成功。
+
+必要保留：发行DLL、两个当前发行ZIP、上一实际整包作为依赖输入、中文说明及轻量结果。旧清理BLOCKED未重试；不触碰local、正式插件、游戏资源和存档配置。
