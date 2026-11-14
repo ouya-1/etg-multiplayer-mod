@@ -251,7 +251,7 @@ internal static class JammedBossAchievementTests
                 packet[5] = (byte)pair[0];
                 return !EtgMultiplayerPlugin.Valid(packet);
             }), "finite-boundary-keeps-jammed-and-current-closed-progress-kinds");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 280 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-198-retains-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

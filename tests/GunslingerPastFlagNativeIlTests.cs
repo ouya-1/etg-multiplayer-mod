@@ -112,8 +112,8 @@ internal static class GunslingerPastFlagNativeIlTests
                 || Calls(instruction, "LichDeathController", "HandleDoubleLichPostDeathCR") || Calls(instruction, "SaveManager", "Save")),
                 "candidate-consumer-does-not-replay-director-or-force-save");
             Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "Revision").Constant) == 255
-                && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 280
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.280.0",
+                && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 281
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.281.0",
                 "candidate-protocol-and-plugin-both278");
         }
         Console.WriteLine("GUNSLINGER_PAST_FLAGS_NATIVE_IL checks=" + checks + " failures=" + failures);

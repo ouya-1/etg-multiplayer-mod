@@ -102,8 +102,8 @@ internal static class EnemyKillProgressNativeIlTests
                     "EtgMultiplayer.EtgMultiplayerPlugin", "RefreshEnemyKillProgressRun")), "candidate-tick-and-explicit-session-reset-connected");
             TypeDefinition protocol = candidate.MainModule.GetType("EtgMultiplayer.WireProtocol");
             Check(Convert.ToByte(protocol.Fields.Single(field => field.Name == "Revision").Constant) == 255
-                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 280
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.280.0",
+                && Convert.ToInt32(protocol.Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 281
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.281.0",
                 "candidate-revision-and-version-match");
             MethodDefinition floorClear = Method(native.MainModule.GetType("Dungeonator.Dungeon"), "FloorCleared");
             Instruction[] floor = floorClear.Body.Instructions.ToArray();

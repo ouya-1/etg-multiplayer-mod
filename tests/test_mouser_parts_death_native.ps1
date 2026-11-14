@@ -132,8 +132,8 @@ foreach ($peer in @(@('A', $peerA), @('B', $peerB))) {
             $gateProblems.Add($role + ': conclusion ' + $name)
         }
     }
-    if ([int]$row.recordSize -ne 24 -or [int]$row.maxRecords -ne 48 -or [int]$row.headerSize -ne 8) {
-        $gateProblems.Add($role + ': record layout (must publish 24/48/8)')
+    if ([int]$row.recordSize -ne 28 -or [int]$row.maxRecords -ne 41 -or [int]$row.headerSize -ne 8) {
+        $gateProblems.Add($role + ': record layout (must publish 28/41/8)')
     }
     if (@($row.shardRows).Count -lt 1) { $gateProblems.Add($role + ': no shard rows') }
 }

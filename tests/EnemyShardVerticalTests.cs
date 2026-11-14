@@ -34,12 +34,23 @@ namespace EtgMultiplayer
     {
         public static class WireProtocol { public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164; }
         private static EtgMultiplayerPlugin Instance;
+        private bool ReplayShardRecord(EnemyShardBurstRecord record) { return ReplayShardRecord(record,true); }
         private bool hosting=true;
+        private const byte ProtocolRevision=255;
+        private bool IsClient { get { return !hosting; } }
         private readonly HashSet<int> shardCaptureBeforeIds=new HashSet<int>();
         private readonly Dictionary<int,ushort> shardDeathWireIds=new Dictionary<int,ushort>();
         private SpawnShardsOnDeath shardCaptureOwner; private bool shardCaptureActive;
         private long shardCapTruncated,shardBurstsCaptured,shardReplayMissing,shardReplays;
         private int shardReplayFrameMax;
+        private long shardRecordsReceived,shardInvalid,shardDropped;
+        private readonly List<EnemyShardBurstPending> shardBurstPending=new List<EnemyShardBurstPending>();
+        private readonly EnemyShardBurstRecord shardBurstScratch=new EnemyShardBurstRecord();
+        private EnemyShardBurstRecord DecodeForTest(byte[] packet) {
+            EnemyShardBurstRecord record=new EnemyShardBurstRecord();
+            if(!ReadEnemyShardBurstRecord(packet,0,record))throw new Exception("fixture read failed");
+            return record;
+        }
         private int EnemyIdForActor(AIActor actor){return -1;}
         private UnityEngine.Vector3 ShardTriggerForce(DebrisObject d){return d.lastForce;}
         private void CaptureShardRecord(EnemyShardBurstRecord record){captured=record;}
@@ -48,8 +59,9 @@ namespace EtgMultiplayer
         private void ShardTrace(string s){}
         private string ShardGuidFor(ushort id){return "fixture";}
         private static uint ShardClock(){return 0;}
-        private AIActor ShardPrefabFor(ushort id){return prefab;}
+        private AIActor ShardPrefabFor(ushort id){return rejectShardReplay ? null : prefab;}
         private AIActor prefab;
+        private bool rejectShardReplay;
         private static EnemyShardBurstRecord captured;
         private static float StartingHeightOf(DebrisObject d){return d.lastHeight;}
         private static DebrisObject replayed;
@@ -72,32 +84,45 @@ namespace EtgMultiplayer
             Check(captured.forceX==125&&captured.forceY==-50,"original horizontal quantization preserved");
             Check(captured.forceZ==150,"real capture preserves vertical Trigger force");
             Check(captured.additionalHeightBoost==-3000,"real capture retains native negative additional height boost");
-            byte[] packet=BuildEnemyShardBurstPacket(94,new List<EnemyShardBurstRecord>{captured},0,1);
+            byte[] packet=BuildEnemyShardBurstPacket(255,new List<EnemyShardBurstRecord>{captured},0,1);
             Check(packet.Length==36,"record size and datagram layout grow by four bytes");
             EnemyShardBurstRecord decoded=new EnemyShardBurstRecord();
             Check(ReadEnemyShardBurstRecord(packet,0,decoded),"actual reader decodes record");
-            EnemyShardBurstPending pending=new EnemyShardBurstPending();
-            pending.id=decoded.id;pending.cluster=decoded.cluster;pending.objectIndex=decoded.objectIndex;
-            pending.forceX=decoded.forceX;pending.forceY=decoded.forceY;pending.forceZ=decoded.forceZ;
-            pending.spawnX=decoded.spawnX;pending.spawnY=decoded.spawnY;pending.height=decoded.height;pending.additionalHeightBoost=decoded.additionalHeightBoost;pending.hostFrame=decoded.hostFrame;pending.hostUtcMs=decoded.hostUtcMs;
+            p.hosting=false;p.rejectShardReplay=true;
+            p.HandleEnemyShardBurst(packet);
+            Check(p.shardBurstPending.Count==1&&p.shardRecordsReceived==1,"real receive handler queues missing entity");
+            EnemyShardBurstPending pending=p.shardBurstPending[0];
+            Check(pending.additionalHeightBoost==-3000,"real receive pending retains signed height boost");
             EnemyShardBurstRecord retry=PendingToRecord(pending);
             Check(retry.forceZ==150,"pending copy retains vertical force");
             Check(retry.additionalHeightBoost==-3000,"pending copy retains signed height boost");
             replayed=new DebrisObject();replayed.gameObject.sprite=new tk2dSprite();
             replayed.gameObject.debris=replayed;
             UnityEngine.GameObject template=replayed.gameObject;cluster.clusterObjects[0]=replayed;
-            p.ReplayShardRecord(retry,true);
+            p.rejectShardReplay=false;p.ReplayShardRecord(retry,true);
             Check(Math.Abs(replayed.lastForce.z-1.5f)<.001f,"actual replay passes captured vertical Trigger force");
             Near(replayed.lastHeight,.25f,"existing spawn height preserved");Near(replayed.lastAngular,1f,"existing rotation preserved");
+            Near(replayed.additionalHeightBoost,-3f,"actual replay writes captured signed height boost");
             Array.Copy(BitConverter.GetBytes((ushort)1),0,packet,34,2);
-            Check(!ValidateEnemyShardBurst(packet,94),"unused tail two bytes remain required zero");
+            Check(!ValidateEnemyShardBurst(packet,255),"unused tail two bytes remain required zero");
         }
-        public static int Main(){ShardCaptureAndReplay();Console.WriteLine("SHARD_VERTICAL checks="+checks+" failures="+failures);return failures==0?0:1;}
+        private static void SignedReplayDecode()
+        {
+            EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();
+            ShardCluster cluster=new ShardCluster { clusterObjects=new DebrisObject[1] };
+            replayed=new DebrisObject();replayed.gameObject.sprite=new tk2dSprite();replayed.gameObject.debris=replayed;
+            cluster.clusterObjects[0]=replayed;
+            p.prefab=new AIActor { shards=new SpawnShardsOnDeath { shardClusters=new[]{cluster} } };
+            byte[] packet=BuildEnemyShardBurstPacket(255,new List<EnemyShardBurstRecord>{new EnemyShardBurstRecord()},0,1);
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic),0,packet,0,4);
+            packet[4]=MsgEnemyShardBurst;packet[6]=1;packet[7]=255;
+            Array.Copy(BitConverter.GetBytes((short)-3000),0,packet,32,2);
+            EnemyShardBurstRecord decoded=p.DecodeForTest(packet);
+            Check(decoded.additionalHeightBoost==-3000,"signed wire reader retains native negative boost");
+            p.ReplayShardRecord(decoded,true);
+            Near(replayed.additionalHeightBoost,-3f,"signed packet replay retains native negative boost");
+        }
+        public static int Main(){ShardCaptureAndReplay();SignedReplayDecode();Console.WriteLine("SHARD_VERTICAL checks="+checks+" failures="+failures);return failures==0?0:1;}
     }
 }
 public static class StaticReferenceManager { public static List<DebrisObject> AllDebris=new List<DebrisObject>(); }
-namespace EtgMultiplayer { public static class EnemyDeathDropWire {
- public static float HeightUnits=1000f;
- public static ushort QuantizeHeight(float value){return (ushort)Math.Max(0,Math.Min(60000,(int)Math.Round(value*HeightUnits)));}
- public static short QuantizeAdditionalHeightBoost(float value){return (short)Math.Max(-32000,Math.Min(32000,(int)Math.Round(value*HeightUnits)));}
-} }
