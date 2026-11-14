@@ -27,3 +27,9 @@
 ## 证据边界
 
 离线源码/桩测试，不是原生执行，不证明像素/材质/层级验收；`PlayerHandController.LateUpdate` 的 `OnlyUsesIdleInWeaponBox` 高度分支未复刻（`GunHandController` 那一路的 `m_ownerPlayer` 为 null，原生也不会进该分支）。未实机、未部署、未发行，未用 WINDOW。
+
+### 今天改的是合同一致性，不是可见像素
+
+客机上 `GunHandController`/`AIShooter` 的 `Update` 都在副本冻结段被禁用，没有任何代码写枪的 `m_attachTransform.localRotation`（`src/EtgMultiplayerEnemyVisuals.cs` 内无 `localRotation`/`Quaternion` 写入），所以枪与 `PrimaryHandAttachPoint` 相对控制器的位置目前是静止的；手节点又是 `controller.transform` 的子级，控制器/本体移动时手本来就会随父级移动。
+
+因此本次补齐 `LateUpdate` 合同后，**不能声称产生了新的连续跟随画面**：能确定的是行为与原生两条分支一致（含挂点未激活时隐藏本手、两条分支后刷新深度），且这套每拍调用是将来把枪角度/枪高复制过来时的必要前置。真正的持续跟随要等枪旋转进入复制（普通 `AIShooter`/`GunHandController` 枪角度那一线，仍未做）。不把本票当像素或实机验收，也不据此声称 #369/#370 的挂点项完成。
