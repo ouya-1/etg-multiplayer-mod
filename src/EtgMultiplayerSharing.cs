@@ -58,6 +58,8 @@ namespace EtgMultiplayer
         private NetPickup PrivatePickupToShare()
         {
             // V 手动切换后，详情、描边和 F 共享必须指向同一件；自动模式仍取最近私有物。
+            // 两种模式都先过同一个可用性闸门（倒地/暂停/结算时提示不该说“F 共享”）。
+            if (!CanUsePickupSharing()) return null;
             if (pickupHighlightManual)
             {
                 PickupHighlightCandidate selected;

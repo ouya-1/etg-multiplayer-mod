@@ -179,8 +179,13 @@
         netPickupsByObject = new Dictionary<int, NetPickup> { { 1, nearest }, { 2, selected } };
         selectedPickup = new PickupObject { id = 2 };
         pickupHighlightManual = true;
+        shareUsable = true;
         Console.WriteLine("sharing manual=" + pickupHighlightManual + " selected=" + selectedPickup.GetInstanceID() + " owner=" + (selected.owner == participantId) + " claimed=" + selected.claimed + " pending=" + selected.pendingClaim + " active=" + PickupPresentationActive(selected) + " room=" + (selected.position.GetAbsoluteRoom() == GameManager.Instance.PrimaryPlayer.CurrentRoom) + " result=" + (PrivatePickupToShare() == selected));
         Check(PrivatePickupToShare() == selected, "V selection controls F sharing");
+        shareUsable = false;
+        Check(PrivatePickupToShare() == null && DropInfoShareHintText(selectedPickup) == "",
+            "downed/paused gate hides the share prompt for a manual selection");
+        shareUsable = true;
         selected.position = new Room();
         Check(PrivatePickupToShare() == null, "manual selection preserves same-room restriction");
         selected.position = GameManager.Instance.PrimaryPlayer.CurrentRoom;

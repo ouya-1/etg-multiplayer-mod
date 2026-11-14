@@ -41,6 +41,8 @@ namespace EtgMultiplayer
             public float itemNoteHeight;
             public float typeHeight;
             public string shareHint = "";
+            public string fullName = "";  // 未裁剪的名称；面板更宽时按实际宽度重裁
+            public float nameWidth = -1f;
             public float layoutWidth = -1f;
             public float distance;
         }
@@ -149,6 +151,12 @@ namespace EtgMultiplayer
             cursor += lineHeight;
             float textX = panel.x + DropInfoPanelPad * scale + iconSize + 4f * scale;
             float textWidth = panel.xMax - DropInfoPanelPad * scale - textX;
+            // 建行时按最大宽度裁名称；实际面板更窄（小窗口）时按真实宽度重裁，避免文字溢出卡片。
+            if (Mathf.Abs(textWidth - 52f * scale - dropInfoRow.nameWidth) > 0.5f)
+            {
+                dropInfoRow.nameWidth = textWidth - 52f * scale;
+                dropInfoRow.name = FitDropInfoText(dropInfoRow.fullName, dropInfoRow.nameWidth, 12f * scale);
+            }
             DrawDropInfoIcon(dropInfoRow, new Rect(panel.x + DropInfoPanelPad * scale,
                 cursor + Mathf.Max(0f, (rowHeight - iconSize) * 0.5f), iconSize, iconSize));
             dropInfoNameStyle.normal.textColor = dropInfoRow.qualityColor;
@@ -397,7 +405,8 @@ namespace EtgMultiplayer
             row.collection = candidate.sprite.Collection;
             row.spriteId = candidate.sprite.spriteId;
             row.distance = Mathf.Sqrt(candidate.distanceSquared);
-            row.name = FitDropInfoText(DropInfoName(pickup), textWidth - 52f * scale, 12f * scale);
+            row.fullName = DropInfoName(pickup);
+            row.name = FitDropInfoText(row.fullName, textWidth - 52f * scale, 12f * scale);
             row.quality = DropInfoQualityText(pickup.quality);
             row.qualityColor = DropInfoQualityColor(pickup.quality);
             Gun gun = pickup as Gun;

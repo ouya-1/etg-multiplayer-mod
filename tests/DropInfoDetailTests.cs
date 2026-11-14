@@ -216,7 +216,7 @@ public class NetPickup
     public bool claimed, pendingClaim, pendingShare;
     public Room position = new Room();
 }
-class DropInfoRow { public string name = "", quality = "", type = "", stats = "", synergy = "", description = "", note = "", itemNote = "", shareHint = ""; public float statsHeight, descriptionHeight, synergyHeight, noteHeight, itemNoteHeight, typeHeight, layoutWidth = -1f; public int pickupId, spriteId; public tk2dSpriteCollectionData collection; public Color qualityColor; public float distance; }
+class DropInfoRow { public string name = "", quality = "", type = "", stats = "", synergy = "", description = "", note = "", itemNote = "", shareHint = "", fullName = ""; public float statsHeight, descriptionHeight, synergyHeight, noteHeight, itemNoteHeight, typeHeight, layoutWidth = -1f, nameWidth = -1f; public int pickupId, spriteId; public tk2dSpriteCollectionData collection; public Color qualityColor; public float distance; }
 public class ShopItemController : IPlayerInteractable
 {
     public enum ShopCurrencyType { COINS, META_CURRENCY, KEYS, BLANKS }
@@ -240,6 +240,8 @@ class DropInfoDetailChecks
     static DropInfoTextDocument dropInfoTextBuiltin;
     DropInfoTextDocument current;
     NetPickup nearest;
+    bool shareUsable = true;
+    bool CanUsePickupSharing() { return shareUsable; }
     bool TryGetSelectedPickupHighlight(out PickupHighlightCandidate candidate)
     {
         candidate = new PickupHighlightCandidate { pickup = selectedPickup };
