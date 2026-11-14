@@ -42,7 +42,7 @@ foreach ($entry in @(
     @('Mod', 'MsgHeartbeat'), @('Mod', 'MsgIdentity'),
     @('Mod', 'HeartbeatDatagramCountSize'), @('Mod', 'HeartbeatPingSize'),
     @('Mod', 'HeartbeatPingTableSize'), @('Mod', 'FlagFlipX'),
-    @('Mod', 'FlagBodyHidden'), @('Mod', 'FlagStealthed'), @('Mod', 'FlagAltCostume'),
+    @('Mod', 'FlagBodyHidden'), @('Mod', 'FlagStealthed'), @('Mod', 'FlagAltCostume'), @('Mod', 'FlagMetalSkin'),
     @('Session', 'MaxLobbyCharacterIdentity'), @('Exits', 'ExitGateRadius'),
     @('Mod', 'EnemyOutageHoldSlack'), @('Mod', 'EnemyOutageRecoveryGrace'), @('Session', 'PeerTimeout')
 )) {
@@ -79,8 +79,7 @@ function Invoke-Probe([string]$name, [string]$text) {
 $inputs = @($fixture, $rules, $transport, $PSCommandPath)
 $inputs += @('Session','Mod','FoyerGate','Exits','Combat') |
     ForEach-Object { Join-Path $project "src\EtgMultiplayer$_.cs" }
-$inputs | ForEach-Object { Get-FileHash -LiteralPath $_ } |
-    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding UTF8
+$inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-paths.json') -Encoding UTF8
 if ((Invoke-Probe 'product' $probe) -ne 0) { throw "Heartbeat pose regression failed: $run" }
 
 # Mutation controls prove that the tests reject both the original bug and a

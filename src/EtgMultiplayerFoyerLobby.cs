@@ -942,15 +942,6 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("Local network address enumeration failed: " + e.GetType().Name); }
         }
 
-        // 设计 §5.1/§5.2：名单行显示该玩家与主机之间的 RTT；测不到就 `--`（不伪造 0 ms）。
-        // #361：与游戏内 HUD 同一规则、同一来源（主机已发布的四槽快照）；客户端自己那一行同样显示，
-        // 主机那一行（槽位 0）没有「到主机」的链路，快照里就是未知。
-        private string LobbyLatencyText(int slot, bool self)
-        {
-            float ms = DisplayedPingMs(slot);
-            return ms < 0f ? "  --" : "  " + Mathf.RoundToInt(ms) + "ms";
-        }
-
         private Texture2D LobbySprite(string name, bool browser)
         {
             string key = (browser ? "browser_" : "lobby_") + name;

@@ -690,7 +690,7 @@ namespace EtgMultiplayer
         // and gameplay wire byte255 stays unchanged.
         // #921/#923: compatibility 276 preserves coin terminal state and separates intro dummy/shadow flags.
         // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
-        public const int CompatibilityRevision = 280;
+        public const int CompatibilityRevision = 282;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

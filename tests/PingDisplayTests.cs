@@ -3,10 +3,15 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
+    public enum SendResult { Sent, BufferConsumed, WouldBlock }
     // #361/#362: the ping production/consumption methods are sliced verbatim from the product
     // (see test_ping_display.ps1); only Unity time/math, the transport send and the peer record
     // are stubbed here. Nothing in this file reimplements RTT, the table or the display rule.
-    public static class Time { public static float unscaledTime; }
+    public static class Time
+    {
+        public static float unscaledTime;
+        public static float realtimeSinceStartup { get { return unscaledTime; } }
+    }
     public static class Mathf
     {
         public static int Clamp(int value, int min, int max) { return Math.Max(min, Math.Min(max, value)); }
@@ -33,6 +38,7 @@ namespace EtgMultiplayer
         {
             public int assignedSlot;
             public float rttMs = -1f;
+            public float nextPingAt, lastRttSampleAt;
             public byte[] heartbeatPacket;
             public uint lastPeerStamp, lastSentStamp, datagramsSentTo;
             public int rttEchoMisses;
@@ -46,10 +52,11 @@ namespace EtgMultiplayer
         private bool throwOnSend;
         private readonly List<string> logged = new List<string>();
         private void LogBoth(string msg) { logged.Add(msg); }
-        private void SendTo(byte[] packet, PeerHandle to)
+        private SendResult SendTo(byte[] packet, PeerHandle to)
         {
             if (throwOnSend) throw new InvalidOperationException("injected send failure");
             sent.Add(new KeyValuePair<PeerHandle, byte[]>(to, (byte[])packet.Clone()));
+            return SendResult.Sent;
         }
         private static void WritePacketHeader(byte[] pkt, byte type, byte slot, Vector3 pos, byte flags, byte anim, ushort floor)
         {
@@ -72,7 +79,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < rtts.Length; i++)
             {
                 PeerHandle handle = new PeerHandle { id = i + 1 };
-                host.peers[handle] = new Peer { assignedSlot = i + 1, rttMs = rtts[i] };
+                host.peers[handle] = new Peer { assignedSlot = i + 1, rttMs = rtts[i], lastRttSampleAt = Time.unscaledTime };
                 host.sendTargets.Add(handle);
             }
             return host;
@@ -149,7 +156,8 @@ namespace EtgMultiplayer
             Time.unscaledTime = 215.0f; bool edge = stale.DisplayedPingMs(2) >= 0f;
             Time.unscaledTime = 215.01f; bool expired = stale.DisplayedPingMs(2) < 0f;
             Check(fresh && edge && expired, "fifteen-second-boundary-is-exact");
-            Check(stale.DisplayedPingMs(2) < 0f && stale.WorstLatencyMs() > 0f, "expired-table-shows-unknown-even-with-a-live-local-rtt");
+            Check(stale.DisplayedPingMs(2) < 0f && stale.peers[new PeerHandle { id = 99 }].rttMs > 0f,
+                "expired-table-shows-unknown-even-with-a-live-local-rtt");
             byte[] plain = (byte[])host.sent[1].Value.Clone();
             plain[TableOffset] = 0;
             stale.NotePingReport(plain, TableOffset);
@@ -200,14 +208,6 @@ namespace EtgMultiplayer
             Check(threw && !leaky.pingTableBroadcastDue, "failed-batch-still-clears-the-flag");
             leaky.SendHeartbeatTo(new PeerHandle { id = 1 }, 0, Vector3.zero, 0, 0, 0, 0, 0);
             Check((leaky.sent[leaky.sent.Count - 1].Value[TableOffset] & PingTableFlag) == 0, "prompt-reply-after-a-batch-carries-no-table");
-
-            // ---- lobby uses the same rule; the client's own row is shown ----
-            EtgMultiplayerPlugin lobby = Client(2, 77f);
-            Time.unscaledTime = 700f;
-            lobby.NotePingReport(host.sent[0].Value, TableOffset);
-            string own = lobby.LobbyLatencyText(2, true), hostRow = lobby.LobbyLatencyText(0, false);
-            Check(own.Trim() == Math.Round(lobby.DisplayedPingMs(2)) + "ms" && own.Trim() != "--", "lobby-shows-the-clients-own-row " + own);
-            Check(hostRow.Trim() == "--", "lobby-host-row-is-unknown");
 
             Console.WriteLine("PING-DISPLAY " + (failures == 0 ? "PASS" : "FAIL") + " checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
