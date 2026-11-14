@@ -27,6 +27,7 @@
 - #332：[独立漏同步候选与交接](current/boss-sync-gap-candidates-20261106.md)；PR 候选不代表合并或原生验收。
 - 2026-11-14玩家反馈：[#916八项回归审查](current/player-eight-regressions-20261114.md)，源码候选与未验边界分记，不代实机验收。
 - [Sell Creep/七叶草箱子](current/sell-clover-audit-20261114.md)：PR980/984已合入#973–#979，各2/3；源码与实机边界分记。
+- [NPC交互审查](current/npc-interaction-audit-20261115.md)：当前审查覆盖、确定缺陷、修复与验证边界；整体仍在进行。
 - [#982原版流程分支](current/game-route-branches-20261115.md)：层表/flow/隐藏层入口与触发条件的离线取证，不含实机结论。
 - 其它：[弹幕实例台账](current/projectile-inventory.md)、[#23平滑](current/issue23-projectile-motion-20261015.md)、[#14范围矩阵](current/issue14-sync-acceptance-matrix-20261012.md)。
 
