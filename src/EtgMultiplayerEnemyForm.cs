@@ -22,6 +22,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float EnemyFormSendInterval = 0.1f;
+        // 变化即时的不可靠快照每秒重发当前值，兼作丢失/实体尚未到达时的正常恢复。
+        private const float EnemyFormRefreshInterval = 1f;
         private const int EnemyFormMaxRecords = 64;
 
         private readonly List<EnemyFormWire.Record> enemyFormBatch = new List<EnemyFormWire.Record>();
@@ -32,6 +34,7 @@ namespace EtgMultiplayer
         private readonly List<int> enemyFormScratchIds = new List<int>();
         private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
         private float enemyFormNextAt;
+        private float enemyFormRefreshAt;
         private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
         private int enemyFormLogLines;
         // #371 逐项判据的只读证据出口：`ETGM_ENEMY_FORM_TRACE=1` 时按记录打一行
@@ -264,10 +267,12 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (now < enemyFormNextAt) return;
             enemyFormNextAt = now + EnemyFormSendInterval;
+            bool refresh = now >= enemyFormRefreshAt;
+            if (refresh) enemyFormRefreshAt = now + EnemyFormRefreshInterval;
             enemyFormBatch.Clear();
             enemyFormScratchIds.Clear();
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates) enemyFormScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyFormScratchIds.Count && enemyFormBatch.Count < EnemyFormMaxRecords; i++)
+            for (int i = 0; i < enemyFormScratchIds.Count; i++)
             {
                 int id = enemyFormScratchIds[i];
                 EnemyState state;
@@ -289,14 +294,18 @@ namespace EtgMultiplayer
                     continue;
                 }
                 byte lastAdapter, lastState, lastFlags;
-                if (enemyFormSentAdapter.TryGetValue(id, out lastAdapter)
+                bool changed = !(enemyFormSentAdapter.TryGetValue(id, out lastAdapter)
                     && enemyFormSentState.TryGetValue(id, out lastState)
                     && enemyFormSentFlags.TryGetValue(id, out lastFlags)
-                    && lastAdapter == adapter && lastState == formState && lastFlags == flags) continue;
+                    && lastAdapter == adapter && lastState == formState && lastFlags == flags);
+                if (!changed && !refresh) continue;
                 byte seq;
                 enemyFormSeq.TryGetValue(id, out seq);
-                seq = seq == 255 ? (byte)1 : (byte)(seq + 1);
-                enemyFormSeq[id] = seq;
+                if (changed)
+                {
+                    seq = seq == 255 ? (byte)1 : (byte)(seq + 1);
+                    enemyFormSeq[id] = seq;
+                }
                 enemyFormSentAdapter[id] = adapter;
                 enemyFormSentState[id] = formState;
                 enemyFormSentFlags[id] = flags;
@@ -310,6 +319,7 @@ namespace EtgMultiplayer
                 record.flags = flags;
                 record.seq = seq;
                 enemyFormBatch.Add(record);
+                if (enemyFormBatch.Count >= EnemyFormMaxRecords) FlushEnemyForm();
             }
             FlushEnemyForm();
         }
@@ -430,6 +440,7 @@ namespace EtgMultiplayer
             enemyFormScratchIds.Clear();
             enemyFormSkipped.Clear();
             enemyFormNextAt = 0f;
+            enemyFormRefreshAt = 0f;
         }
 
         // 只读证据出口（原生夹具读；不改变发送/接收行为）。
