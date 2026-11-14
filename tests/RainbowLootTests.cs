@@ -199,7 +199,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private bool IsClient { get { return client; } }
         private struct PeerHandle { public int value; }
-        private sealed class Peer { public int assignedSlot; public Guid participantId; }
+        private sealed class Peer { public int assignedSlot; public Guid participantId; public float lastRx; }
+        private const float PeerTimeout = 8f;
+        private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
+        private void SendPickupOutcomePacket(byte[] packet, Peer peer) { fakeResends++; }
 
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private Guid ParticipantForSlot(int slot)

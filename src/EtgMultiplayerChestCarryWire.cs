@@ -24,7 +24,8 @@ namespace EtgMultiplayer
     //     总长 = 12 + 19*count
     //   MsgChestCarryAck     0x9C  host -> client floor
     //     [8..11] token u32 | [12] status u8 (1 登记 / 2 重复 / 3 拒绝) | [13] reason u8
-    //     总长 = 14；登记/重复答复表示主机已经接纳该缓存；有源箱时退休在答复之前完成。
+    //     [6] count u8 (0..4)，[14..]每项quality i8 / flags u8 / pad u8；总长14+3*count。
+    //     登记和未落地重复答复携带权威缓存；已落地重复可无记录并补发0x9D，拒绝无记录。
     //   MsgChestCarryRemove  0x9D  host -> all    floor
     //     [5] owner slot u8 | [6] count u8 | [8..11] token u32
     //     每条记录 i（18 字节，起点 13+18i）：chestOrdinal u16 | x f32 | y f32 | quality i8 | flags u8
@@ -58,6 +59,7 @@ namespace EtgMultiplayer
         public const int CarryRecordSize = 19;
         public const int CarryMaxCount = 4;
         public const int AckSize = 14;
+        public const int AckRecordSize = 3;
         public const int RemoveHeaderSize = 13;
         public const int RemoveRecordSize = 18;
         public const int RemoveMaxCount = 4;
@@ -361,15 +363,24 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         // MsgChestCarryAck 0x9C
         // ---------------------------------------------------------------
-        public static byte[] BuildAck(uint token, byte status, byte reason)
+        public static byte[] BuildAck(uint token, byte status, byte reason, List<Record> records = null)
         {
-            byte[] packet = new byte[AckSize];
+            int count = records == null ? 0 : records.Count;
+            byte[] packet = new byte[AckSize + AckRecordSize * count];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
             packet[4] = MsgChestCarryAck;
             packet[RevisionOffset] = WireProtocol.Revision;
             Array.Copy(BitConverter.GetBytes(token), 0, packet, TokenOffset, 4);
             packet[AckStatusOffset] = status;
             packet[AckReasonOffset] = reason;
+            packet[CarryCountOffset] = (byte)count;
+            for (int index = 0; index < count; index++)
+            {
+                int offset = AckSize + AckRecordSize * index;
+                packet[offset] = unchecked((byte)records[index].quality);
+                packet[offset + 1] = (byte)(records[index].flags & FlagMask);
+                packet[offset + 2] = (byte)(records[index].pad & PadMask);
+            }
             return packet;
         }
 
@@ -377,21 +388,38 @@ namespace EtgMultiplayer
         {
             uint token;
             byte status, reason;
-            return ReadAck(data, out token, out status, out reason);
+            List<Record> records;
+            return ReadAck(data, out token, out status, out reason, out records);
         }
 
-        public static bool ReadAck(byte[] data, out uint token, out byte status, out byte reason)
+        public static bool ReadAck(byte[] data, out uint token, out byte status, out byte reason, out List<Record> records)
         {
             token = 0u;
             status = 0;
             reason = 0;
-            if (data == null || data.Length != AckSize) return false;
+            records = null;
+            if (data == null || data.Length < AckSize) return false;
             if (data[RevisionOffset] != WireProtocol.Revision) return false;
             token = BitConverter.ToUInt32(data, TokenOffset);
             if (token == 0u) return false;
             status = data[AckStatusOffset];
             if (status < AckRegistered || status > AckRejected) return false;
             reason = data[AckReasonOffset];
+            int count = data[CarryCountOffset];
+            if (count > CarryMaxCount || data.Length != AckSize + AckRecordSize * count
+                || (status == AckRegistered && count == 0) || (status == AckRejected && count != 0)) return false;
+            List<Record> accepted = new List<Record>(count);
+            for (int index = 0; index < count; index++)
+            {
+                int offset = AckSize + AckRecordSize * index;
+                Record record = new Record();
+                record.quality = unchecked((sbyte)data[offset]);
+                if (!IsKnownQuality(record.quality)) return false;
+                record.flags = (byte)(data[offset + 1] & FlagMask);
+                record.pad = (byte)(data[offset + 2] & PadMask);
+                accepted.Add(record);
+            }
+            records = accepted;
             return true;
         }
 

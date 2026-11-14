@@ -19,7 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-directory", type=Path, required=True)
     parser.add_argument("--output-directory", type=Path, required=True)
-    parser.add_argument("--mutation", choices=("none", "pending", "same-floor", "neighbor", "forget-placement"), default="none")
+    parser.add_argument("--mutation", choices=("none", "pending", "same-floor", "neighbor", "forget-placement", "client-quality", "cache-writeback"), default="none")
     arguments = parser.parse_args()
     source = arguments.source_directory.resolve(strict=True)
     output = arguments.output_directory.resolve()
@@ -61,9 +61,19 @@ def main():
     carry = (source / "EtgMultiplayerChestCarry.cs").read_text(encoding="utf-8-sig")
     source_methods = (source / "EtgMultiplayerChestCarrySource.cs").read_text(encoding="utf-8-sig")
     if arguments.mutation == "pending":
-        needle = "            if (pending.sourceId != 0 && !pending.sourceAccepted)\n                return pending.source != null && !pending.source.IsOpen;\n"
+        needle = "            if (pending.sourceId != 0 && !pending.sourceAccepted)\n                return pending.records[0].sourceFloor < myFloor\n                    || (pending.source != null && !pending.source.IsOpen);\n"
         if carry.count(needle) != 1:
             raise ValueError("pending mutation target changed")
+        carry = carry.replace(needle, "")
+    elif arguments.mutation == "client-quality":
+        needle = "                sourceRecord.quality = authoritative.quality;\n                sourceRecord.flags = authoritative.flags;\n"
+        if carry.count(needle) != 1:
+            raise ValueError("authority mutation target changed")
+        carry = carry.replace(needle, "")
+    elif arguments.mutation == "cache-writeback":
+        needle = "                    pending.chests[index].Deserialize(ChestCarryWire.Serialize(record.quality, record.flags));\n"
+        if carry.count(needle) != 1:
+            raise ValueError("cache writeback mutation target changed")
         carry = carry.replace(needle, "")
     elif arguments.mutation == "same-floor":
         needle = "                if (hostFloorCounter <= entry.floorReceived) { i++; continue; }\n"

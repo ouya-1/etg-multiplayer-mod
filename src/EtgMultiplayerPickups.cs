@@ -485,7 +485,8 @@ namespace EtgMultiplayer
         private static bool IsCompletePickupStatePacket(byte[] packet)
         {
             return packet.Length >= PickupSpawnLength && packet[7] == ProtocolRevision
-                && (packet[4] == MsgPickupSpawn || packet[23] == 0)
+                && (packet[4] == MsgPickupSpawn || packet[23] == 0
+                    || (packet[4] == MsgPickupRemove && packet[22] == 255 && packet[23] == 1))
                 && BitConverter.ToUInt16(packet, 20) <= MaxPickupStateBytes
                 && packet.Length == PickupHeaderSize + BitConverter.ToUInt16(packet, 20);
         }
@@ -495,7 +496,8 @@ namespace EtgMultiplayer
             id = BitConverter.ToInt32(packet, 8);
             position = new Vector2(BitConverter.ToSingle(packet, 12), BitConverter.ToSingle(packet, 16));
             if (id <= 0 || !IsFinite(position.x) || !IsFinite(position.y)
-                || (packet[4] != MsgPickupSpawn && packet[23] != 0)) return null;
+                || (packet[4] != MsgPickupSpawn && packet[23] != 0
+                    && !(packet[4] == MsgPickupRemove && packet[22] == 255 && packet[23] == 1))) return null;
             return DecodePickupState(packet, PickupHeaderSize, BitConverter.ToUInt16(packet, 20));
         }
 
@@ -608,7 +610,7 @@ namespace EtgMultiplayer
             PickupOutcome previous;
             if (pickupOutcomes.TryGetValue(id, out previous))
             {
-                SendRunPacket(previous.packet, source);
+                SendPickupOutcomePacket(previous.packet, connection);
                 return;
             }
             NetPickup entry;
@@ -643,7 +645,12 @@ namespace EtgMultiplayer
             pickupOutcomes[entry.netId] = outcome;
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0);
-            BroadcastRunPacket(outcome.packet);
+            if (sellPickupPresentations.ContainsKey(entry.netId))
+            {
+                foreach (Peer peer in peers.Values)
+                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
+            }
+            else BroadcastRunPacket(outcome.packet);
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
             // P4-7（D21）：本条广播的获胜者是**别人**时，主机自己也要吃"队友加成"。
             // 主机作为获胜者（slot 0）时不调用——它已经在自己那条 `FilterEquipmentPickup`
@@ -905,7 +912,7 @@ namespace EtgMultiplayer
 
         private static void AlignSharedPickup(NetPickup entry)
         {
-            if (entry.pickup == null || entry.debris == null) return;
+            if (entry.pickup == null || entry.debris == null || entry.pickup.IsBeingSold) return;
             Vector2 delta = entry.position - (Vector2)entry.pickup.transform.position;
             entry.debris.transform.position += (Vector3)delta;
             entry.debris.ClearVelocity();
@@ -919,7 +926,8 @@ namespace EtgMultiplayer
             int id;
             Vector2 position;
             PickupState state = ReadPickupMessage(packet, out id, out position);
-            if (state == null || pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id)) return;
+            if (state == null || pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id)
+                || sellPickupRemovals.ContainsKey(id)) return;
             Guid owner = ReadParticipantId(packet, 24);
             if (pickupDefinitionsLogged.Count < 512 && pickupDefinitionsLogged.Add(id))
                 LogBoth("PICKUP-RX net=" + id + " item=" + state.pickupId + " owner=" + owner
@@ -957,6 +965,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (pickupOutcomes.ContainsKey(id)) return;
+            if (DeferSellPickupRemoval(id, packet)) return;
             PickupOutcome outcome = new PickupOutcome();
             outcome.state = state;
             outcome.winner = ReadParticipantId(packet, 24);
@@ -1342,7 +1351,7 @@ namespace EtgMultiplayer
                 foreach (Peer peer in peers.Values)
                     if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
                         && !outcome.acknowledged.Contains(peer.participantId))
-                        SendRunPacket(outcome.packet, peer.handle);
+                        SendPickupOutcomePacket(outcome.packet, peer);
             }
         }
 

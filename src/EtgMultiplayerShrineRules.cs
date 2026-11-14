@@ -238,6 +238,16 @@ namespace EtgMultiplayer
         public float x, y;
         public uint decision;
         public uint requesterBinding;
+        public ShrineChestResult chest;
+    }
+
+    public sealed class ShrineChestResult
+    {
+        public byte prefab, lootKind, chestType, identifier, stateFlags;
+        public ushort flags;
+        public float x, y, z;
+        public const ushort Rainbow = 1, Glitch = 2, Mimic = 4, Locked = 8,
+            LockBroken = 16, Sealed = 32, PreventFuse = 64;
     }
 
     public struct ShrineStateFields
@@ -260,6 +270,7 @@ namespace EtgMultiplayer
         public const byte MsgUse = 0x96;      // client -> host（请求）/ host -> all（世界物件结果 relay）
         public const byte MsgState = 0x97;    // host -> all（消耗登记 + 兼作 ACK）
         public const int UseSize = 32;
+        public const int ChestResultSize = 51;
         public const int StateSize = 31;
         // 与 `EtgMultiplayerPlugin` 的 magic 同一个值（"ETGM" LE）。本层不引用插件类型，
         // 所以这里自带一份常量，组包函数另收一个 `revision` 参数（形状函数本来就是这个纪律）——
@@ -488,7 +499,7 @@ namespace EtgMultiplayer
         // ---- 形状校验（`IsCompletePacket` 的真源；与 JammedRules 同形）----
         public static bool IsUseShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length != UseSize) return false;
+            if (data == null || (data.Length != UseSize && data.Length != ChestResultSize)) return false;
             if (BitConverter.ToUInt32(data, 0) != WireMagic || data[4] != MsgUse || data[7] != revision) return false;
             if (data[5] > MaxSlots - 1) return false;
             byte flags = data[UseFlagsOffset];
@@ -496,6 +507,21 @@ namespace EtgMultiplayer
             uint decision = BitConverter.ToUInt32(data, UseDecisionOffset);
             if ((decision & ~UseKnownDecisionBits) != 0) return false;
             uint mode = decision & ~UseOutcomeHostDecided;
+            if (mode == UseOutcomeRelay)
+            {
+                if (data.Length != ChestResultSize || data[32] < 1 || data[32] > 7
+                    || data[33] < 1 || data[33] > 2 || data[34] > 2 || data[35] > 2) return false;
+                ushort chestFlags = BitConverter.ToUInt16(data, 36);
+                if ((chestFlags & ~127) != 0) return false;
+                if (!StateRelayPending(data[50]) || StateOutcomeOf(data[50]) != OutcomeOf(flags)
+                    || StateDonationSlotOf(data[50]) > DonationSlotCount) return false;
+                for (int offset = 38; offset < 50; offset += 4)
+                {
+                    float coordinate = BitConverter.ToSingle(data, offset);
+                    if (float.IsNaN(coordinate) || float.IsInfinity(coordinate)) return false;
+                }
+            }
+            else if (data.Length != UseSize) return false;
             if (mode != UseEffectRequested && mode != UseOutcomeRequested
                 && mode != UseOutcomeRelay && mode != UseCancelled && mode != UseFailed) return false;
             if ((decision & UseOutcomeHostDecided) != 0 && mode != UseOutcomeRelay) return false;
@@ -615,6 +641,24 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        public static byte[] BuildChestResult(byte revision, byte requesterSlot, int shrineId, uint txn,
+            float cellX, float cellY, ShrineOutcome outcome, uint requesterBinding, ShrineChestResult result)
+        {
+            byte[] packet = new byte[ChestResultSize];
+            Array.Copy(BuildUse(revision, requesterSlot, shrineId, txn, cellX, cellY,
+                UseOutcomeRelay | UseOutcomeHostDecided, (byte)outcome, requesterBinding), packet, UseSize);
+            packet[32] = result.prefab;
+            packet[33] = result.lootKind;
+            packet[34] = result.chestType;
+            packet[35] = result.identifier;
+            Array.Copy(BitConverter.GetBytes(result.flags), 0, packet, 36, 2);
+            Array.Copy(BitConverter.GetBytes(result.x), 0, packet, 38, 4);
+            Array.Copy(BitConverter.GetBytes(result.y), 0, packet, 42, 4);
+            Array.Copy(BitConverter.GetBytes(result.z), 0, packet, 46, 4);
+            packet[50] = result.stateFlags;
+            return packet;
+        }
+
         public static bool ReadUse(byte[] data, byte revision, out ShrineUseFields fields)
         {
             fields = new ShrineUseFields();
@@ -627,6 +671,11 @@ namespace EtgMultiplayer
             fields.y = BitConverter.ToSingle(data, UseYOffset);
             fields.decision = BitConverter.ToUInt32(data, UseDecisionOffset);
             fields.requesterBinding = BitConverter.ToUInt32(data, UseBindingOffset);
+            if (data.Length == ChestResultSize)
+                fields.chest = new ShrineChestResult { prefab = data[32], lootKind = data[33],
+                    chestType = data[34], identifier = data[35], flags = BitConverter.ToUInt16(data, 36),
+                    x = BitConverter.ToSingle(data, 38), y = BitConverter.ToSingle(data, 42),
+                    z = BitConverter.ToSingle(data, 46), stateFlags = data[50] };
             return true;
         }
 

@@ -148,6 +148,8 @@ namespace EtgMultiplayer
             peer.originBinding = 0u;
             peer.spiceStage = 0;
             peer.spiceSequence = 0;
+            peer.hasClover = false;
+            peer.cloverSequence = 0;
             peer.incarnationId = Guid.Empty;
             peer.superhot = new SuperhotSample();
             peer.superhotSequence = 0;

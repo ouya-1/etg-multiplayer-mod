@@ -186,6 +186,8 @@ namespace EtgMultiplayer
             public uint txn;
             public ShrineOutcome outcome;
             public IntVector2 cell;
+            public ShrineChestResult chestResult;
+            public readonly List<ShrineDeliveryTarget> chestTargets = new List<ShrineDeliveryTarget>();
             public bool spawn;          // true = 世界物件结果；false = "这座神龛被用掉了"
             public float queuedAt;
             public ShrineLease lease;
@@ -230,6 +232,7 @@ namespace EtgMultiplayer
         private void InstallShrineHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
+            InstallShrineChestHooks(harmony);
             // 四个"对话型"家族：收益入口统一拦在 `DoShrineEffect`（原生体内部的顺序是
             // 「先扣成本再给收益」，所以拦在它前面才不会出现"主机说已用、成本已经扣了"）。
             // 每个家族写一份**精确类型**的前缀/后缀（Harmony 的参数绑定按声明类型，不用基类兜底）。
@@ -918,21 +921,31 @@ namespace EtgMultiplayer
             ShrineLease lease;
             ShrineUseFields fields;
             if (!TryShrineHostLease(out lease) || !ShrineRules.ReadUse(data, ProtocolRevision, out fields)
-                || fields.decision != (ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided)
-                || !ShrineResultOwnerCurrent(fields.senderSlot, fields.requesterBinding)) return;
+                || fields.decision != (ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided)) return;
             ShrineTransactionKey key = new ShrineTransactionKey(fields.shrineId, fields.senderSlot,
                 fields.requesterBinding, fields.txn);
             ShrineAcceptedState state;
-            if (!acceptedShrineStates.TryGetValue(key, out state) || !ShrineRules.StateRelayPending(state.flags)
-                || ShrineRules.StateOutcomeOf(state.flags) != ShrineRules.OutcomeOf(fields.flags)) return;
-            if (fields.senderSlot != mySlot)
+            if (!acceptedShrineStates.TryGetValue(key, out state))
             {
-                Peer owner;
-                if (!remotePlayers.TryGetValue(fields.senderSlot, out owner)) return;
-                lease = CaptureShrineLease(owner);
+                if (acceptedShrineStates.Count >= ShrineUseLedger.MaxVerdicts) return;
+                state = NewShrineAcceptedState(key, fields.chest.stateFlags,
+                    lease, ShrineVerdict.Granted);
+                acceptedShrineStates.Add(key, state);
             }
-            EnqueueShrineReplay(key, state.flags, true, new IntVector2((int)fields.x, (int)fields.y),
-                (ShrineOutcome)ShrineRules.OutcomeOf(fields.flags), lease);
+            if (state.flags != fields.chest.stateFlags) return;
+            if (state.outcomeReplay != null)
+            {
+                if (state.outcomeReplay.done) NoteShrineReplayDone(state.outcomeReplay);
+                else QueueShrineReplay(RenewShrineReplay(state.outcomeReplay));
+                return;
+            }
+            ShrineReplayEntry entry = new ShrineReplayEntry { key = key, shrineId = key.shrineId,
+                txn = key.txn, accepted = state, stateFlags = state.flags, lease = lease, spawn = true,
+                outcome = (ShrineOutcome)ShrineRules.OutcomeOf(fields.flags),
+                cell = new IntVector2((int)fields.x, (int)fields.y), chestResult = fields.chest,
+                queuedAt = Time.unscaledTime };
+            state.outcomeReplay = entry;
+            QueueShrineReplay(entry);
         }
 
         // ------------------------------------------------------------------ 重放
@@ -1191,11 +1204,12 @@ namespace EtgMultiplayer
             }
         }
 
-        // 世界物件结果：四端各自用同一个原生入口、在**同一个格子**上生成。
         private bool ReplayShrineOutcome(ShrineReplayEntry entry)
         {
-            if (entry.outcome == ShrineOutcome.None || !ShrineReplayTargetCurrent(entry)
-                || !entry.accepted.stateDone || entry.accepted.stateFailed) return false;
+            if (entry.outcome == ShrineOutcome.None) return false;
+            if (IsClient && entry.accepted.targetBound && !ShrineReplayTargetCurrent(entry)) return false;
+            if (!IsClient && (!ShrineReplayTargetCurrent(entry)
+                || !entry.accepted.stateDone || entry.accepted.stateFailed)) return false;
             ShrineReplayEntry previous;
             if (replayedShrineOutcomes.TryGetValue(entry.key, out previous))
             {
@@ -1206,19 +1220,16 @@ namespace EtgMultiplayer
             if (replayedShrineOutcomes.Count >= ShrineOutcomeDedupeCapacity || shrineNativeInvocation != null) return false;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.RewardManager == null) return false;
+            RoomHandler room = (IsClient ? new Vector2(entry.chestResult.x, entry.chestResult.y)
+                : (Vector2)entry.cell).GetAbsoluteRoom();
+            if (room == null) return false;
             entry.attempted = true;
             replayedShrineOutcomes.Add(entry.key, entry);
             try
             {
-                Chest chest = null;
-                switch (entry.outcome)
-                {
-                    case ShrineOutcome.RngChest: chest = gm.RewardManager.SpawnTotallyRandomChest(entry.cell); break;
-                    case ShrineOutcome.RewardChest: chest = gm.RewardManager.SpawnRewardChestAt(entry.cell); break;
-                    case ShrineOutcome.RoomClearChest: chest = gm.RewardManager.SpawnRoomClearChestAt(entry.cell); break;
-                }
+                Chest chest = IsClient ? SpawnShrineChestResult(entry.chestResult, room)
+                    : AuthorShrineChestResult(entry);
                 if (chest == null || !ShrineLeaseCurrent(entry.lease)) { entry.failed = true; return false; }
-                RoomHandler room = ((Vector2)entry.cell).GetAbsoluteRoom();
                 if (room != null)
                 {
                     chest.RegisterChestOnMinimap(room);
@@ -1312,6 +1323,7 @@ namespace EtgMultiplayer
                     catch (Exception error) { LogBoth("Shrine send deferred: " + error.Message); }
                 }
                 DrainShrineReplays();
+                if (!IsClient && hosting) RefreshShrineChestDeliveries();
                 if (beholsterVisualsDirty)
                 {
                     beholsterVisualsDirty = false;

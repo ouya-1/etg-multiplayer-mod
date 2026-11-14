@@ -256,12 +256,15 @@ namespace EtgMultiplayer
             Row(0x59, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupShareResult"),     // MsgPickupShareResult
             Row(0x5A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupRetract"),     // MsgPickupRetract
             Row(0x5B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgActiveItemUse"),     // MsgActiveItemUse
+            Row(0x5C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCloverReport"),
+            Row(0x5D, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSellPickup"),
             Row(0x5E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgActiveItemUsed"),     // MsgActiveItemUsed
             Row(0x5F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDamageCredit"),     // MsgDamageCredit
             Row(0x60, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCoopLife"),   // MsgCoopLife
             Row(0x61, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRescuePulse"),     // MsgRescuePulse
             Row(0x62, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSettlementAck"),   // MsgSettlementAck
             Row(0x63, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFinalStatsReady"),   // MsgFinalStatsReady
+            Row(0x64, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSellControl"),
             Row(0x70, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBossState"),   // MsgBossState
             Row(0xD6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "BossDialogueWire"),   // BossDialogueWire
             Row(0x71, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRocketState"),   // MsgRocketState

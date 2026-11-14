@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.283.0";
+        public const string PluginVersion = "0.284.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -393,6 +393,8 @@ namespace EtgMultiplayer
             public uint originBinding;
             public byte spiceStage;
             public uint spiceSequence;
+            public bool hasClover;
+            public uint cloverSequence;
             public bool recoveryRequired;
             public bool hostResumeRequired;
             public CheckpointSender hostResumeSender;
@@ -1975,6 +1977,7 @@ namespace EtgMultiplayer
             // P5-10：Magnificence 的每帧推进（主机读原生 generated 账并广播；客户端镜像 + 补发上报）。
             TickMagnificence(dt);
             TickSpice(dt);
+            TickClover(dt);
             // P5-26：Jammed 的每帧推进（主机每 0.5s 重播整层 Jam 集合；客户端重放/清理镜像）。
             TickJammed(dt);
             // P5-5：LotJ 的每帧推进（主机每 0.5s 心跳 + 补建本地实体；客户端重发上报/补齐镜像）。
@@ -7038,6 +7041,8 @@ namespace EtgMultiplayer
             else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
             else if (type == MsgSpiceState) { if (IsClient) HandleSpiceState(data); }
             else if (type == MsgPickupSpawn) { if (IsClient) HandlePickupSpawn(data); }
+            else if (type == MsgSellPickup) { if (IsClient) HandleSellPickup(data); }
+            else if (type == MsgSellControl) { if (IsClient) HandleSellControl(data, from); }
             else if (type == MsgGoopOps) { if (IsClient) HandleGoopOps(data); }
             else if (type == MsgGoopDefinitions) { if (IsClient) HandleGoopDefinitions(data); }
             else if (type == MsgGoopBaselineBegin) { if (IsClient) HandleGoopBaselineBegin(data); }
@@ -7334,6 +7339,9 @@ namespace EtgMultiplayer
                     return data.Length == 20 + VitalsRecordSize;
                 case MsgSpiceState:
                     return data.Length == 12 && data[5] <= MaxPeers && data[6] <= 4
+                        && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;
+                case MsgCloverReport:
+                    return data.Length == 12 && data[5] > 0 && data[5] <= MaxPeers && data[6] <= 1
                         && data[7] == ProtocolRevision && BitConverter.ToUInt32(data, 8) != 0;
                 case MsgVitalsSnapshot:
                     return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
@@ -7696,6 +7704,10 @@ namespace EtgMultiplayer
                 case MsgPickupDrop:
                 case MsgPickupRemove:
                     return IsCompletePickupStatePacket(data);
+                case MsgSellPickup:
+                    return IsCompleteSellPickupPacket(data);
+                case MsgSellControl:
+                    return IsCompleteSellControlPacket(data);
                 case MsgSettlement:
                     // R11（计划 14.3.3）：[7] 是结束原因，所以协议号在 [13]。
                     // R12：表头从 20 长到 68（freezeTick/commitCut/membership/settlementId/branch/

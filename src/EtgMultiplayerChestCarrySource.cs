@@ -81,7 +81,7 @@ namespace EtgMultiplayer
 
         private void AcceptChestCarrySource(PendingChestCarry pending)
         {
-            if (pending.sourceId == 0 || pending.sourceAccepted) return;
+            if (pending.sourceId == 0 || pending.sourceAccepted || !pending.authorityReceived) return;
             List<CachedChestData> cached = ChestCarryChestos(pending.item);
             if (cached == null) return;
             pending.sourceAccepted = true;
@@ -131,13 +131,7 @@ namespace EtgMultiplayer
             {
                 PendingChestCarry pending;
                 if (!pendingChestCarries.TryGetValue(token, out pending)) continue;
-                if (pending.sourceId != 0 && !pending.sourceAccepted)
-                {
-                    pendingChestCarries.Remove(token);
-                    pendingChestCarryOrder.Remove(token);
-                    continue;
-                }
-                if (pending.sourceId != 0)
+                if (pending.sourceId != 0 && pending.sourceAccepted)
                 {
                     for (int index = 0; index < pending.records.Count; index++)
                     {
@@ -147,9 +141,9 @@ namespace EtgMultiplayer
                         pending.records[index] = record;
                     }
                     pending.packet = ChestCarryWire.BuildCarry(token, mySlot, pending.records);
-                    pending.source = null;
                     pending.sourceId = 0;
                 }
+                pending.source = null;
                 pending.firstSentAt = Time.unscaledTime;
                 pending.nextRetryAt = Time.unscaledTime + ChestCarryReannounceDelay;
                 pending.resolveGiveUpLogged = false;
