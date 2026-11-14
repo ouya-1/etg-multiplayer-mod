@@ -783,13 +783,8 @@ namespace EtgMultiplayer
             }
             if (transaction.outcome != ShrineOutcome.None)
                 EnqueueShrineReplay(key, decision.stateFlags, true, transaction.cell, transaction.outcome, lease);
-            byte[] outcome = transaction.outcome == ShrineOutcome.None ? null
-                : ShrineRules.BuildUse(ProtocolRevision, (byte)request.requesterSlot, request.shrineId,
-                    request.txn, transaction.cell.x, transaction.cell.y,
-                    ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided,
-                    (byte)transaction.outcome, request.requesterBinding);
             // Persist local replay and the original audience before any transport callback can retire this context.
-            RetainShrineDelivery(key, lease, state, outcome, source, false);
+            RetainShrineDelivery(key, lease, state, null, source, false);
             FlushShrineDeliveries();
         }
 

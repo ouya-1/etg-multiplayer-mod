@@ -9,6 +9,7 @@ namespace EtgMultiplayer
     {
         private static void RunShrineChestResultCases()
         {
+            RunShrineChestSenderCases();
             Case("chest-result-codec-and-direction", delegate {
                 ShrineChestResult result = new ShrineChestResult { prefab = 5, lootKind = 2, chestType = 2,
                     flags = ShrineChestResult.Locked | ShrineChestResult.Mimic, x = 10.25f, y = -3.5f, z = 0.125f,
@@ -169,6 +170,86 @@ namespace EtgMultiplayer
                 Check(ReferenceEquals(packet, delivery.outcome) && NativeFixture.spawns == 1
                     && delivery.targets.Count == 1 && entry.chestTargets.Count == 1,
                     "audience refresh rerolled, duplicated targets or replaced immutable result");
+            });
+        }
+
+        private static void RunShrineChestSenderCases()
+        {
+            Case("chest-sender-before-materialization", delegate {
+                EtgMultiplayerPlugin host = Fresh(false);
+                AdvancedShrineController shrine = new AdvancedShrineController { IsRNGShrine = true, CanBeReused = true };
+                NativeFixture.spawnChest = true;
+                Accept(shrine);
+                Check(host.HasGranted() && NativeFixture.spawns == 0,
+                    "transaction state must be sent before deferred chest creation");
+                foreach (SentPacket sent in host.sendAttempts)
+                    Check(sent.packet[4] != ShrineRules.MsgUse, "sender emitted an outcome before actual chest creation");
+                foreach (ShrineDelivery delivery in host.shrineDeliveries.Values)
+                    Check(delivery.outcome == null, "outbox retained a provisional world outcome");
+                host.RefreshShrineChestDeliveries();
+                Time.unscaledTime += ShrineStateRepeatSeconds;
+                host.FlushShrineDeliveries();
+                foreach (SentPacket sent in host.sendAttempts)
+                    Check(sent.packet[4] != ShrineRules.MsgUse, "unmaterialized outcome escaped through refresh or state retry");
+                Check(NativeFixture.spawns == 0, "delivery or refresh performed native creation");
+            });
+            Case("chest-sender-shape-and-completed-duplicate", delegate {
+                EtgMultiplayerPlugin host = Fresh(false);
+                AdvancedShrineController shrine = new AdvancedShrineController { IsRNGShrine = true, CanBeReused = true };
+                NativeFixture.spawnChest = true;
+                Accept(shrine);
+                for (int tick = 0; tick < 5; tick++) host.TickShrines(0);
+                Check(NativeFixture.spawns == 1, "host did not create exactly one reward");
+                ShrineDelivery delivery = null;
+                foreach (ShrineDelivery value in host.shrineDeliveries.Values)
+                    if (value.outcome != null) delivery = value;
+                Check(delivery != null, "completed chest has no retained delivery");
+                byte[] result = delivery.outcome;
+                Check(result != null && result.Length == 51 && ShrineRules.IsUseShape(result, ProtocolRevision),
+                    "materialized outbox lacks a complete result");
+                ShrineAuthorityTransaction transaction = host.shrineTransactions[delivery.key];
+                ShrineUseRequest request = transaction.request;
+                request.kind = ShrineUseKind.OutcomeRequest;
+                request.outcome = transaction.outcome;
+                request.cellX = transaction.cell.x; request.cellY = transaction.cell.y;
+                ShrineDecision duplicate = host.shrineLedger.Decide(request);
+                Check(duplicate.verdict == ShrineVerdict.Granted, "completed duplicate lost its committed verdict");
+                host.PublishShrineDecision(transaction, duplicate, host.FindPeerBySlot(1).handle, false);
+                Check(ReferenceEquals(result, delivery.outcome), "duplicate publication replaced the retained actual result");
+                Time.unscaledTime += ShrineStateRepeatSeconds;
+                host.TickShrines(0);
+                int relays = 0;
+                foreach (SentPacket sent in host.sendAttempts)
+                {
+                    if (sent.packet[4] != ShrineRules.MsgUse) continue;
+                    relays++;
+                    Check(sent.packet.Length == 51 && ShrineRules.IsUseShape(sent.packet, ProtocolRevision)
+                        && BitConverter.ToUInt32(sent.packet, ShrineRules.UseDecisionOffset)
+                            == (ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided),
+                        "actual sender emitted an invalid or provisional outcome");
+                }
+                Check(relays >= 2 && NativeFixture.spawns == 1, "completed retry failed to resend or recreated the chest");
+            });
+            Case("chest-sender-late-audience-shape", delegate {
+                EtgMultiplayerPlugin host = Fresh(false);
+                AdvancedShrineController shrine = new AdvancedShrineController { IsRNGShrine = true, CanBeReused = true };
+                NativeFixture.spawnChest = true;
+                Accept(shrine);
+                for (int tick = 0; tick < 5; tick++) host.TickShrines(0);
+                Peer late = new Peer { assignedSlot = 2, handle = new PeerHandle { value = 2 }, originBinding = 22 };
+                host.peers.Add(late.handle, late); host.remotePlayers.Add(2, late);
+                host.TickShrines(0);
+                int lateResults = 0;
+                foreach (SentPacket sent in host.sendAttempts)
+                {
+                    if (sent.packet[4] == ShrineRules.MsgUse)
+                        Check(sent.packet.Length == 51 && ShrineRules.IsUseShape(sent.packet, ProtocolRevision),
+                            "initial or late audience received an invalid outcome");
+                    if (!sent.target.Equals(late.handle)) continue;
+                    lateResults++;
+                    Check(sent.packet[4] == ShrineRules.MsgUse, "late audience inherited a personal transaction verdict");
+                }
+                Check(lateResults == 1 && NativeFixture.spawns == 1, "late snapshot missing or host chest duplicated");
             });
         }
     }

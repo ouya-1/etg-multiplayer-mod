@@ -894,9 +894,13 @@ namespace EtgMultiplayer
             Console.WriteLine("SHRINE-IDENTITY checks=" + checks + " failures=" + failures
                 + " identity=product harmony=actual native=fixture unity=0");
 #else
+#if SHRINE_CHEST_SENDER_ONLY
+            RunShrineChestSenderCases();
+#else
             RunCases();
 #if SHRINE_CHEST_RESULTS
             RunShrineChestResultCases();
+#endif
 #endif
             Console.WriteLine("SHRINE-TRANSACTIONS checks=" + checks + " failures=" + failures
                 + " harmony=actual native=fixture unity=0");

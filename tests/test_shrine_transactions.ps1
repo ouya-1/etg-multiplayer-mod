@@ -4,10 +4,11 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$BepInExCore,
     [switch]$ExpectFailure,
+    [switch]$ChestSenderOnly,
     [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate',
         'NoMirror', 'NoCrystal', 'NoAccept', 'WrongOrder', 'WrongEmitter', 'WrongPrayerPrefab', 'WrongOffset', 'WrongAnchor',
         'NoParent', 'NoHeight', 'NoAttach', 'NoQuantize', 'NoFeedbackGate', 'AlwaysConsume', 'GhostNoRetry', 'PrematureAttempt',
-        'ClientChestReroll', 'LocalChestInitialization', 'NoLateChestDelivery')]
+        'ClientChestReroll', 'LocalChestInitialization', 'NoLateChestDelivery', 'PrematureChestRelay')]
     [string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
@@ -41,7 +42,8 @@ $result = [ordered]@{
     nativeUnityExecution=$false; harmonyExecution=$false; projection='complete five shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery and native chest are fixture boundaries'
     boundary='fixture Unity objects/component discovery, native costs/effects/conversations, clock, identity registry and transport; actual body cache executes but does not establish a native late-component lifecycle; no Unity/Wwise/native or dual-end acceptance'
     codecRevision=255
-    caseCoverage='190 existing transaction cases and shrine chest result cases; late audience gets world results only; original transaction target identities remain frozen'
+    caseCoverage=$(if ($ChestSenderOnly) { 'three sender cases: no provisional relay, actual sent shape, completed duplicate and late audience' }
+        else { '190 existing transaction cases and shrine chest result cases; late audience gets world results only; original transaction target identities remain frozen' })
     feedbackBoundary='Peace/YV and standard same-ghost late sprite remain pending in actual null body cache; normal cache removal/replacement permits completion; not native late-component evidence'
     invocation=[ordered]@{command=$MyInvocation.Line; cwd=$PWD.Path; windir=$env:WINDIR}
     inputs=$inputs; cleanup='not started'; retained=@('compile.log', 'test.log', 'result.json')
@@ -64,6 +66,11 @@ try {
         $path = Join-Path $Out $mutationFile
         $text = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
         $from, $to, $expectedCase = switch ($Mutation) {
+            PrematureChestRelay {
+                'RetainShrineDelivery(key, lease, state, null, source, false);'
+                'byte[] outcome = transaction.outcome == ShrineOutcome.None ? null : ShrineRules.BuildUse(ProtocolRevision, (byte)request.requesterSlot, request.shrineId, request.txn, transaction.cell.x, transaction.cell.y, ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided, (byte)transaction.outcome, request.requesterBinding); RetainShrineDelivery(key, lease, state, outcome, source, false);'
+                'chest-sender-before-materialization'
+            }
             ClientChestReroll { 'IsClient ? SpawnShrineChestResult(entry.chestResult, room)'; 'IsClient ? gm.RewardManager.SpawnTotallyRandomChest(entry.cell)'; 'chest-result-before-state-departed-owner-and-repeat' }
             LocalChestInitialization { 'if (result == null) return false;'; 'return false;'; 'chest-result-special-0' }
             NoLateChestDelivery { 'if (original) continue;'; 'continue;'; 'chest-result-late-audience-uses-original-host-object' }
@@ -118,7 +125,9 @@ try {
     $exe = Join-Path $Out 'shrine-transactions.exe'
     $registered += $exe
     $framework = Split-Path -Parent $csc
-    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/define:SHRINE_BODY_CACHE;SHRINE_CHEST_RESULTS', '/optimize-', "/out:$exe",
+    $defines = 'SHRINE_BODY_CACHE;SHRINE_CHEST_RESULTS'
+    if ($ChestSenderOnly) { $defines += ';SHRINE_CHEST_SENDER_ONLY' }
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', "/define:$defines", '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
     $arguments += $cacheSource
