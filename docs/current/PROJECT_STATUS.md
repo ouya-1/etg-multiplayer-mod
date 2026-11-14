@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-当前[卖枪/七叶草](sell-clover-audit-20261114.md)：PR980及984已合关#973–979各2/3；[Steam卡顿970](steam-ip-stutter-20261114.md)PR972已合关4/4（+0）。#981的284双包已发；实机未验，安装271未动。[延迟969](ping-audit-20261114.md)结论保。接续[NEXT_GOAL](NEXT_GOAL.md)。
+当前[卖枪/七叶草](sell-clover-audit-20261114.md)：PR980及984已合关#973–979各2/3；[Steam卡顿970](steam-ip-stutter-20261114.md)PR972已合关4/4（+0）。#981的284双包已发，整包名含版本/日期；实机未验，安装271未动。[延迟969](ping-audit-20261114.md)结论保。接续[NEXT_GOAL](NEXT_GOAL.md)。

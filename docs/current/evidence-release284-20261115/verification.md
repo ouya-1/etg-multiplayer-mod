@@ -34,3 +34,9 @@ pwsh -NoProfile -File tools/release_packages.ps1 -Mode Verify -PluginZip <实际
 实际下载校验完成后，已核绝对路径/祖先无重解析、所有权、目录仅有两份预期ZIP且无活跃消费者，删除本轮actual-download的两个冗余ZIP及空目录。回检结果和命令保留；删除后未再运行包检查，不另记一次通过。其余当前发行输入/产物保留，旧拒绝路径未动。
 
 发布文档更新后，独立执行协议文档同步检查10/0、退出0，三处声明和三处示例均为284；结果在本轮`build/independent-release284-final-protocol-20261115-014103-78be395b/result.json`。没有重复产品或包检查。
+
+## 整包命名更正
+
+2026-11-15按用户后续要求，通过Gitea附件元数据将asset27改名为`EtG-Multiplayer-v0.284.0-full-20261115.zip`，同步发行页、README、台账和#981链接。Release8、tag及附件ID保持；上述初次上传时的`full.zip`与395/387项检查仍是当时记录，不重写。
+
+`release_packages.ps1`新增`-ReleaseDate yyyyMMdd`（默认当天），整包输出使用`EtG-Multiplayer-v<版本>-full-<日期>.zip`。独立检查PS语法零错误，并抽取实际输出赋值验证0.271.0/20261113和0.284.0/20261115两组名称；新URL实际GET为200，Content-Disposition文件名正确，内存中22个ZIP条目全部可读。结果在`build/release284-name-20261115/independent-result-20261115-014917-352c858e.json`。本轮没有重打包、编译或重复原包检查，也未新增下载ZIP副本。#981保持4/4（本轮+0）。

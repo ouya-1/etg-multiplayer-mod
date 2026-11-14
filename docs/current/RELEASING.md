@@ -3,10 +3,10 @@
 ## 2026-11-15 当前测试发行
 
 - v0.284.0 / wire255 / compat284，Release8，`draft=false / prerelease=true`；tag绑定`ed1d9f7f`，包含PR984四票、PR972及PR985发行工具/说明。发布获用户明确授权，不自动部署正式插件。
-- 两种安装用途保持：`EtG-Multiplayer-v0.284.0.zip`（asset26）为根DLL升级包；`full.zip`（asset27）为游戏根整包。运行依赖与许可沿上一实际Release7/asset25，含12个core、加载器/Doorstop、原生桥及既有stamp，不取个人配置或重编桥。
+- 两种安装用途保持：`EtG-Multiplayer-v0.284.0.zip`（asset26）为根DLL升级包；`EtG-Multiplayer-v0.284.0-full-20261115.zip`（asset27）为游戏根整包。整包按用户要求使用`EtG-Multiplayer-v<版本>-full-<yyyyMMdd>.zip`，日期取该次发行日期。运行依赖与许可沿上一实际Release7/asset25，含12个core、加载器/Doorstop、原生桥及既有stamp，不取个人配置或重编桥。
 - [累计说明](RELEASE-v0.284.0.md)覆盖v0.271.0标签`4da3863c`至本版全部合入，分产品、工具、既有/本轮证据和未验边界，保旧失败；不是只列当前会话。
 - 发行DLL构建源`10280f18`，487源码/63资源/18引用、退出0、0错误102警告；本地双包395项、实际上传后下载双包387项检查通过。只检查ZIP流、安装布局、程序集/依赖元数据和说明，不代安装、Steam或产品实机。见[发行证据](evidence-release284-20261115/verification.md)。
-- 现役入口`tools/release_packages.ps1`支持Build/Verify，要求独占输出和实际上一full.zip；上传仍使用`tools/gitea_api.py`安全凭据及受控附件请求，上传后下载真实两个附件再验。不得新增SHA、逐字节、manifest或身份回执，不固定总条目数。
+- 现役入口`tools/release_packages.ps1`支持Build/Verify，要求独占输出和实际上一整包；Build的`-ReleaseDate yyyyMMdd`默认当天，重建旧版时显式传原发行日期。上传仍使用`tools/gitea_api.py`安全凭据及受控附件请求，上传后下载真实两个附件再验。不得新增SHA、逐字节、manifest或身份回执，不固定总条目数。
 - 本机正式安装仍为271，原另授权部署见[记录](evidence-release271-20261113/deployment.md)。271的75项包检查及首轮换行失败保历史，见[上一版](RELEASE-v0.271.0.md)。下文为旧版纠正历史；双包用途/累计原则仍适用，旧SHA和“先部署再发行”不是当前前置。
 
 ## 2026-11-01 历史发布方式（双包与累计说明纠正）

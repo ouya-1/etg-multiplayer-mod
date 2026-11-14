@@ -3,7 +3,7 @@
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
 - 最新源码/测试发行 **0.284.0 / wire255 / compat284**，所有端须同为284，不能只比较内包255。**本机正式安装仍271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发布不替换插件或启动游戏。
 - 最新发行：[v0.284.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.284.0)，2026-11-15，Release8 / draft=false / prerelease=true，tag绑定`ed1d9f7ffc4434a185bdc1ed99b40052044bf099`，含PR984、972及985。
-- [full.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/full.zip)（asset27）为游戏根整包，保12core、loader/Doorstop、插件/原生桥stamp与许可；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0.zip)（asset26）保根DLL升级用途。依赖来自实际Release7/asset25，不取个人配置或重编桥。
+- [EtG-Multiplayer-v0.284.0-full-20261115.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0-full-20261115.zip)（asset27）为游戏根整包，保12core、loader/Doorstop、插件/原生桥stamp与许可；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0.zip)（asset26）保根DLL升级用途。依赖来自实际Release7/asset25，不取个人配置或重编桥。
 - [累计说明](RELEASE-v0.284.0.md)覆盖v0.271.0@4da3863c以来全部合入：进度/续局槽、挑战/钻头、反馈/小怪/详情、主动道具/RTT、卖枪/箱子与Steam优化，另含工具及流程文档；旧失败与未验边界分记。
 - 发行构建487源码/63资源/18引用，退出0、0错误102警告；本地双包395项、实际下载回检387项通过。[轻证](evidence-release284-20261115/verification.md)。不是安装、Steam、持久化或实机终验，不新增SHA/逐字节身份清单。
 - 上一[v0.271.0](RELEASE-v0.271.0.md)：Release7，tag`4da3863c`，asset24插件/25整包，累计自151、止于原PR528；当时发行编译466/63/18/100警告、双包75/0，首轮换行失败保留。[历史证据](evidence-release271-20261113/verification.md)。后续合并现已按新授权进入284，不沿用当时暂停排期。

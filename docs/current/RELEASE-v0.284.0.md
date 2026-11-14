@@ -18,7 +18,7 @@
 
 | 附件 | 用途 |
 |---|---|
-| [full.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/full.zip) | Windows x64整包，含加载器、BepInEx/core、联机插件、原生桥及第三方许可，解压到游戏根目录 |
+| [EtG-Multiplayer-v0.284.0-full-20261115.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0-full-20261115.zip) | Windows x64整包，含加载器、BepInEx/core、联机插件、原生桥及第三方许可，解压到游戏根目录 |
 | [EtG-Multiplayer-v0.284.0.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0.zip) | 已有运行环境的插件升级包，保留包根目录DLL布局，替换`BepInEx/plugins/EtgMultiplayerMod.dll` |
 
 所有联机端一起升级到0.284.0；wire字节仍为255不代表与271、283或其他兼容代兼容。运行依赖取自上一实际v0.271.0整包（asset25），保12个BepInEx core、加载器、原生桥及build stamp、第三方许可。不重新编译原生桥，不取个人配置，不新增哈希清单或身份回执。

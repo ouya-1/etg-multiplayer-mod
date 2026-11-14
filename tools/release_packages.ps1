@@ -5,7 +5,8 @@ Build or inspect release ZIPs without installing, launching, or fetching anythin
 .DESCRIPTION
 Build requires ProductDll and NotesDirectory. Verify requires PluginZip and FullZip.
 Both modes require the actual previous full ZIP, Version, Compat, CecilAssembly,
-and a new OutputDirectory. Build creates EtG-Multiplayer-v<Version>.zip and full.zip;
+and a new OutputDirectory. Build creates EtG-Multiplayer-v<Version>.zip and
+EtG-Multiplayer-v<Version>-full-<ReleaseDate>.zip; ReleaseDate defaults to today (yyyyMMdd);
 both modes write result.json. Existing outputs are never replaced or cleaned.
 NotesDirectory contains README.txt, KNOWN-ISSUES.txt, BUILD-INFO.txt, CHANGELOG.md.
 Additional root .txt/.md documents are supported. The four required documents must
@@ -26,6 +27,7 @@ param(
     [string]$FullZip,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$Compat,
+    [ValidatePattern('^\d{8}$')][string]$ReleaseDate = (Get-Date -Format 'yyyyMMdd'),
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$CecilAssembly
 )
@@ -282,7 +284,7 @@ public static class EtgmReleasePe
         $notes = @(Get-ChildItem -LiteralPath $notesRoot -File | Where-Object { $_.Extension -in @('.txt', '.md') })
         foreach ($name in $requiredNotes) { Require ($name -cin $notes.Name) "Missing note input: $name" }
         $PluginZip = Join-Path $outputRoot "EtG-Multiplayer-v$Version.zip"
-        $FullZip = Join-Path $outputRoot 'full.zip'
+        $FullZip = Join-Path $outputRoot "EtG-Multiplayer-v$Version-full-$ReleaseDate.zip"
         foreach ($kind in @('plugin', 'full')) {
             $path = if ($kind -eq 'plugin') { $PluginZip } else { $FullZip }
             $destination = [IO.Compression.ZipFile]::Open($path, [IO.Compression.ZipArchiveMode]::Create)
