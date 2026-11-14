@@ -278,16 +278,16 @@ namespace EtgMultiplayer
                 : projectile.GetComponentInChildren<tk2dBaseSprite>(true);
         }
 
-        private static NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, bool allowCollectionMatch)
+        private static NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, int matchMode)
         {
             if (gun == null || gun.PickupObjectId < 0 || gun.PickupObjectId > ushort.MaxValue) return null;
-            List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles
-                : new List<ProjectileModule> { gun.DefaultModule };
+            List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles : null;
+            int moduleCount = modules != null ? modules.Count : 1;
             tk2dBaseSprite liveSprite = PlayerShotSprite(projectile);
             if (liveSprite == null) return null;
-            for (int m = 0; m < modules.Count && m < 256; m++)
+            for (int m = 0; m < moduleCount && m < 256; m++)
             {
-                ProjectileModule module = modules[m];
+                ProjectileModule module = modules != null ? modules[m] : gun.DefaultModule;
                 if (module == null) continue;
                 // A charged module *fires* one of its charge projectiles: Gun.cs:4458-4470 picks
                 // `chargeProjectiles[GetChargeProjectile(chargeTime)].Projectile` and
@@ -307,8 +307,8 @@ namespace EtgMultiplayer
                         Projectile source = kind == 1 ? module.projectiles[v] : module.chargeProjectiles[v].Projectile;
                         tk2dBaseSprite sourceSprite = PlayerShotSprite(source);
                         if (source == null || sourceSprite == null) continue;
-                        if (!ProjectileMatches(source, projectile, false)
-                            && !PlayerShotFrameMatches(sourceSprite, liveSprite, allowCollectionMatch)) continue;
+                        if (matchMode == 0 ? !ProjectileMatches(source, projectile, true)
+                            : !PlayerShotFrameMatches(sourceSprite, liveSprite, matchMode == 2)) continue;
                         NetworkProjectile description = new NetworkProjectile();
                         description.kind = (byte)kind; description.template = (ushort)gun.PickupObjectId;
                         description.module = (byte)m; description.variant = (byte)v;
@@ -365,13 +365,17 @@ namespace EtgMultiplayer
                 + ":" + PlayerShotSprite(projectile).Collection.name;
             NetworkProjectile description;
             if (playerShotTemplates.TryGetValue(key, out description)) return description;
-            description = DescribeGunShot(gun, projectile, false);
-            if (description == null)
-                foreach (PickupObject pickup in PickupObjectDatabase.Instance.Objects)
-                {
-                    description = DescribeGunShot(pickup as Gun, projectile, true);
-                    if (description != null) break;
-                }
+            for (int matchMode = 0; matchMode < 3 && description == null; matchMode++)
+            {
+                description = DescribeGunShot(gun, projectile, matchMode);
+                if (description == null)
+                    foreach (PickupObject pickup in PickupObjectDatabase.Instance.Objects)
+                    {
+                        if (pickup == gun) continue;
+                        description = DescribeGunShot(pickup as Gun, projectile, matchMode);
+                        if (description != null) break;
+                    }
+            }
             if (description != null) playerShotTemplates[key] = description;
             else if (unknownPlayerShots.Count < 30 && unknownPlayerShots.Add(key))
                 LogBoth("Teammate projectile asset unresolved: " + key);
