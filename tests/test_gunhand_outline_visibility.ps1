@@ -32,6 +32,21 @@ $compileExit = $LASTEXITCODE
 [IO.File]::WriteAllText((Join-Path $run 'compile.log'), $compileOutput)
 if ($compileExit -ne 0) { throw "GunHand outline compilation failed; see $run/compile.log" }
 Write-Output 'GUNHAND-OUTLINE-COMPILE PASS CSharp=5 nativeUnityExecution=False'
+
+# #960 dispatch order: the follow must run every tick, so it has to sit before the
+# stable-visibility early return in `TickReplicaStackBody` (not inside it).
+$bodyStart = $text.IndexOf('private void TickReplicaStackBody')
+if ($bodyStart -lt 0) { throw 'TickReplicaStackBody not found' }
+$bodyEnd = $text.IndexOf("`n        private ", $bodyStart + 1)
+if ($bodyEnd -lt 0) { $bodyEnd = $text.Length }
+$body = $text.Substring($bodyStart, $bodyEnd - $bodyStart)
+$applyAt = $body.IndexOf('ApplyReplicaGunHandControllers(view, gunVisible, handVisible);')
+$gateAt = $body.IndexOf('if (view.primed && view.stackVisible == visible')
+if ($applyAt -lt 0) { throw 'GUNHAND-OUTLINE-ORDER FAIL follow call missing from TickReplicaStackBody' }
+if ($gateAt -lt 0) { throw 'GUNHAND-OUTLINE-ORDER FAIL stable-visibility gate missing' }
+if ($applyAt -gt $gateAt) { throw 'GUNHAND-OUTLINE-ORDER FAIL follow is behind the stable-visibility early return' }
+Write-Output 'GUNHAND-OUTLINE-ORDER PASS follow-precedes-stable-early-return'
+
 $output = & $exe 2>&1 | Out-String
 $testExit = $LASTEXITCODE
 [IO.File]::WriteAllText((Join-Path $run 'test.log'), $output)
