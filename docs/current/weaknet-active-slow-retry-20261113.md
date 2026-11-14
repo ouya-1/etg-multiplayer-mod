@@ -4,7 +4,7 @@
 
 已接受main`114a314f`正常merge原PR912`b1f0371d`为`9b484d4f`；产品/两个测试与原PR空diff，wire255/compat274不变。另一只执行代理full467/63/18/100warnings、authority290/0（原211+79本轮全部运行）、badge42/0三命令一次outer0无timeout；NoMutation仅不跑额外变异，旧修前负控未重跑。源码/完整raw具名及SUMMARY限定独核完成，未发现可证实新缺陷；[新证据](evidence-active911-20261114/result.json)/[限定核](evidence-active911-20261114/verification.md)。现机PS7已有Roslyn两DLL复制到声明工具目录供当前提取器，必要依赖保、不入Git。
 
-当前进度：已勾3/3（本轮+0），只原有限离线判据。原FAILED/缺证保留，不代实机/Steam/SDK拥塞/性能/原生效果；#914未实现骨架不带、不关。authority生成GUID scratch入口自清，保最小日志和freshDLL，旧local/保护拒绝不动；正式DLL/Release0.271.0不动，未WINDOW。按授权正常原PR合关功能票，不補勾、不关父。
+当前进度：已勾3/3（本轮+0），只原有限离线判据。原FAILED/缺证保留，不代实机/Steam/SDK拥塞/性能/原生效果；该次未带#914，后续独立修复见[弱网台账](weak-network-audit-20261112.md)。authority生成GUID scratch入口自清，保最小日志和freshDLL，旧local/保护拒绝不动；正式DLL/Release0.271.0不动，未WINDOW。按授权正常原PR合关功能票，不補勾、不关父。
 
 ## 范围与候选
 

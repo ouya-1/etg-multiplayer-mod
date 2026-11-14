@@ -90,17 +90,29 @@ namespace UnityEngine
     public static class Exploder
     {
         public static int explosions;
-        public static void Explode(Vector3 point, ExplosionData data, Vector2 ignore) { explosions++; }
+        public static ExplosionData lastData;
+        public static void Explode(Vector3 point, ExplosionData data, Vector2 ignore)
+        {
+            explosions++;
+            lastData = data;
+        }
     }
     public class GoopDefinition { }
     public class DeadlyDeadlyGoopManager
     {
+        public static int totalCircles;
+        public static float lastRadius;
         public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition definition)
         {
             return new DeadlyDeadlyGoopManager();
         }
         public int circles, lines;
-        public void TimedAddGoopCircle(Vector2 center, float radius, float duration) { circles++; }
+        public void TimedAddGoopCircle(Vector2 center, float radius, float duration)
+        {
+            circles++;
+            totalCircles++;
+            lastRadius = radius;
+        }
         public void TimedAddGoopLine(Vector2 start, Vector2 end, float radius, float duration) { lines++; }
     }
     public static class Time { public static float unscaledTime; public static int frameCount; }
@@ -116,11 +128,12 @@ public class HealPlayerItem : PlayerItem
     public float healingAmount = 1000f;
     public bool IsOrange;
 }
-public class ExplosionData { public GameObject effect = new GameObject(); }
+public class ExplosionData { public GameObject effect = new GameObject(); public float damage; }
 public class TargetedAttackPlayerItem : PlayerItem
 {
     public float maxDistance = 10f;
     public ExplosionData strikeExplosionData = new ExplosionData();
+    public bool doesStrike = true;
     public bool doesGoop = true;
     public GoopDefinition goopDefinition = new GoopDefinition();
     public float goopRadius = 2f;
@@ -376,6 +389,9 @@ namespace EtgMultiplayer
         private bool IsClient { get { return clientMode; } }
         private readonly List<byte[]> sentWorldPackets = new List<byte[]>();
         private readonly List<float> sentWorldPacketTimes = new List<float>();
+        private readonly List<SendResult> requestSendResults = new List<SendResult>();
+        private readonly List<byte[]> admittedRequests = new List<byte[]>();
+        private int refusedRequestsRemaining;
         private readonly List<byte[]> sentReceipts = new List<byte[]>();
         private readonly List<int> receiptWorldHalves = new List<int>();
         private readonly List<byte[]> broadcastAnswers = new List<byte[]>();
@@ -394,6 +410,14 @@ namespace EtgMultiplayer
             }
             sentWorldPackets.Add(packet);
             sentWorldPacketTimes.Add(Time.unscaledTime);
+            if (refusedRequestsRemaining > 0)
+            {
+                refusedRequestsRemaining--;
+                requestSendResults.Add(SendResult.WouldBlock);
+                return;
+            }
+            requestSendResults.Add(SendResult.Sent);
+            admittedRequests.Add(packet);
         }
         private void BroadcastWorldPacket(byte[] packet) { broadcastAnswers.Add(packet); }
         // C11: a recorded outcome is delivered per consumer, so this stub mirrors the product's per-peer
@@ -511,6 +535,8 @@ namespace EtgMultiplayer
                 // The strike's own half is pure presentation, and it is the one managed profile whose
                 // effect every receiving process shows locally (C13-A).
                 || (item is TargetedAttackPlayerItem && profile == ActiveProfileStrike)
+                || (item is TargetedAttackPlayerItem && profile == ActiveProfileGoopCircle
+                    && ((TargetedAttackPlayerItem)item).doesGoop)
                 || (item is TeleporterPrototypeItem && profile == ActiveProfileEscapeRope)
                 // Profile 9: the room object's own placement rule, run on the authority.
                 || (item is FoldingTableItem && profile == ActiveProfileRoomObject);
@@ -594,6 +620,22 @@ namespace EtgMultiplayer
             return index >= 0 && index < activeItemPending.Count ? activeItemPending[index].attempts : -1;
         }
         public int TestSentRequests { get { return sentWorldPackets.Count; } }
+        public int TestAdmittedRequests { get { return admittedRequests.Count; } }
+        public void TestRefuseNextRequests(int count) { refusedRequestsRemaining = count; }
+        public SendResult TestRequestSendResult(int index)
+        {
+            return index >= 0 && index < requestSendResults.Count ? requestSendResults[index] : SendResult.InvalidPacket;
+        }
+        public byte[] TestAdmittedRequest(int index)
+        {
+            return index >= 0 && index < admittedRequests.Count ? admittedRequests[index] : null;
+        }
+        public bool TestHasPending(uint ordinal)
+        {
+            foreach (PendingActiveItemRequest pending in activeItemPending)
+                if (pending.ordinal == ordinal) return true;
+            return false;
+        }
         public int TestBroadcastAnswers { get { return broadcastAnswers.Count; } }
         public byte[] TestLastAnswer(int index)
         {
@@ -617,6 +659,8 @@ namespace EtgMultiplayer
         {
             sentWorldPackets.Clear();
             sentWorldPacketTimes.Clear();
+            requestSendResults.Clear();
+            admittedRequests.Clear();
             broadcastAnswers.Clear();
             fixtureLog.Clear();
         }
@@ -692,6 +736,9 @@ namespace EtgMultiplayer
             activeItemAnswerOrder.Clear();
             activeItemAnswerIncarnation.Clear();
             activeItemWatermarks.Clear();
+#if ACTIVE_ITEM_RETIREMENT_WINDOW
+            activeItemRetiredBits.Clear();
+#endif
             activeItemNextAllowed.Clear();
             pendingEscapeFrom = null;
             pendingEscapeTo = null;
@@ -700,6 +747,11 @@ namespace EtgMultiplayer
         {
             Peer peer = peers[new PeerHandle(7)];
             peer.incarnationId = new Guid(incarnation);
+        }
+        public void TestRefreshHostBinding()
+        {
+            Peer peer = peers[new PeerHandle(7)];
+            ActiveItemAnswerTable(peer.assignedSlot, peer.incarnationId);
         }
         public void TestCoopPosition(int slot, float x, float y) { coopPositions[slot] = new Vector2(x, y); }
         // The real request packet goes into the real host-side handler; the return is how many answers
@@ -722,19 +774,27 @@ namespace EtgMultiplayer
             return index >= 0 && index < broadcastAnswers.Count ? broadcastAnswers[index] : null;
         }
         public void TestFailNextExecution() { failNextExecution = true; }
-        // The answer record is scoped to the world it describes: the product drops it in
-        // ClearActiveItemState (pinned by the runner against the product source), and this seam clears
-        // exactly the answer tables so that scope rule can be exercised without dragging the whole
-        // state reset - and every field it touches - into the fixture.
+        // The real product reset drops the floor's answers, receipts and retirement state together.
         public void TestClearAnswerRecord()
         {
-            activeItemAnswers.Clear();
-            activeItemAnswerOrder.Clear();
-            activeItemAnswerIncarnation.Clear();
-            // ClearActiveItemState (pinned by the runner) drops the watermark with the records and moves
-            // the generation; the seam mirrors that so a post-change request is a new activation.
-            activeItemWatermarks.Clear();
-            activeItemAnswerGeneration++;
+            ClearActiveItemState();
+        }
+        public int TestWatermarkSlots { get { return activeItemWatermarks.Count; } }
+        public uint TestWatermark(int slot)
+        {
+            uint watermark;
+            return activeItemWatermarks.TryGetValue(slot, out watermark) ? watermark : 0;
+        }
+        public int TestRetiredSlots
+        {
+            get
+            {
+#if ACTIVE_ITEM_RETIREMENT_WINDOW
+                return activeItemRetiredBits.Count;
+#else
+                return 0;
+#endif
+            }
         }
         public long TestReplays { get { return activeItemUseReplays; } }
         public long TestUnprovenReplay { get { return activeItemUseUnprovenReplay; } }
@@ -857,6 +917,8 @@ namespace EtgMultiplayer
         public long TestAnswerEvicted { get { return activeItemAnswerEvicted; } }
         public long TestSlotRebinds { get { return activeItemAnswerSlotRebinds; } }
         public long TestExecutedCount { get { return activeItemUseExecuted; } }
+        public long TestStrikeAccepted { get { return activeItemStrikeAccepted; } }
+        public long TestGoopAccepted { get { return activeItemGoopCircleAccepted; } }
         public long TestAcceptedCount { get { return activeItemUseAccepted; } }
         public long TestInvalid { get { return activeItemUseInvalid; } }
         public string TestLastReject { get { return activeItemUseLastReject; } }
@@ -908,6 +970,13 @@ public static class ActiveItemAuthorityTest
         TargetedAttackPlayerItem strike = new TargetedAttackPlayerItem();
         strike.PickupObjectId = 449;
         PickupObjectDatabase.Items[449] = strike;
+        TargetedAttackPlayerItem nuke = new TargetedAttackPlayerItem();
+        nuke.PickupObjectId = 443;
+        nuke.doesStrike = true;
+        nuke.strikeExplosionData.damage = 200f;
+        nuke.doesGoop = true;
+        nuke.goopRadius = 8f;
+        PickupObjectDatabase.Items[443] = nuke;
         // Profile 9 in both shapes: one whose own prefab can be placed, and one whose prefab field is
         // empty in this build (the authority's own branch refuses it after the preflight accepted).
         FoldingTableItem table = new FoldingTableItem();
@@ -1230,12 +1299,12 @@ public static class ActiveItemAuthorityTest
         host.TestHostRequest(first);
         byte[] recorded = host.TestAnswerAt(0);
         Time.unscaledTime = 0.5f;
-        client.TestQueuePendingViaRealSend(450, 3, 7, 12f, 10f);
-        byte[] third = client.TestLastRequestBytes;
-        host.TestHostRequest(third);
+        client.TestQueuePendingViaRealSend(450, 66, 7, 12f, 10f);
+        byte[] beyondWindow = client.TestLastRequestBytes;
+        host.TestHostRequest(beyondWindow);
         int answersBefore = host.TestBroadcastAnswers;
-        // Ordinal 2 never reached the authority: it is at or below the watermark but has no recorded
-        // outcome, so it is neither run now nor answered as executed.
+        // #914 changes the old 1 -> 3 -> 2 policy to 1 -> 66 -> 2: age 64 is outside the window.
+        // The original four checks remain; a nearby unseen ordinal is covered separately below.
         Check("c10-unrecorded-old-ordinal-produces-no-answer",
             host.TestHostRequest(WithOrdinal(first, 2u)) == 0 && host.TestBroadcastAnswers == answersBefore);
         Check("c10-unrecorded-old-ordinal-is-counted-as-unproven", host.TestUnprovenReplay == 1);
@@ -1256,7 +1325,7 @@ public static class ActiveItemAuthorityTest
         // The effect itself throws after doing part of its work: nothing may be announced as executed,
         // and the part that really happened stays a recorded fact.
         Time.unscaledTime = 1.0f;
-        client.TestQueuePendingViaRealSend(450, 4, 7, 12f, 10f);
+        client.TestQueuePendingViaRealSend(450, 67, 7, 12f, 10f);
         byte[] fourth = client.TestLastRequestBytes;
         host.TestFailNextExecution();
         answersBefore = host.TestBroadcastAnswers;
@@ -1267,13 +1336,13 @@ public static class ActiveItemAuthorityTest
         Check("c10-failed-execution-keeps-the-partial-work-fact",
             host.TestEscAcceptedCount == 3 && Math.Abs(host.TestEscapeAuthorityX - 100f) < 0.001f);
         client.TestTickRequests(0.2f, 11.2f);
-        // The client still has earlier pendings (1 and 3) it never saw answered, so the tick retransmits
+        // The client still has earlier pendings (1 and 66) it never saw answered, so the tick retransmits
         // several requests: take the one that really carries the unknown ordinal.
         byte[] fourthAgain = null;
         for (int i = 0; i < client.TestSentRequests; i++)
         {
             byte[] candidate = client.TestSentRequestPacket(i);
-            if (candidate != null && BitConverter.ToUInt32(candidate, 12) == 4u) fourthAgain = candidate;
+            if (candidate != null && BitConverter.ToUInt32(candidate, 12) == 67u) fourthAgain = candidate;
         }
         Check("c10-unknown-ordinal-is-retransmitted", fourthAgain != null);
         Check("c10-unknown-ordinal-retransmit-is-answered-indeterminate",
@@ -2673,6 +2742,311 @@ public static class ActiveItemAuthorityTest
             + " lastSend=" + changedRole.TestSentRequestTime(changedRole.TestSentRequests - 1));
     }
 
+    private static void NukeSubmissionsRecoverTransportHoles(int refusals, string scenario)
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91400001-1111-1111-1111-111111111111");
+        host.TestCoopPosition(2, 10f, 10f);
+        TargetedAttackPlayerItem nuke = (TargetedAttackPlayerItem)PickupObjectDatabase.GetById(443);
+        Time.unscaledTime = 0f;
+        int explosionsBefore = Exploder.explosions;
+        int circlesBefore = DeadlyDeadlyGoopManager.totalCircles;
+        client.TestRefuseNextRequests(refusals);
+        uint strikeOrdinal = client.TestSubmit(nuke, 1, new Vector2(12f, 10f));
+        uint goopOrdinal = client.TestSubmit(nuke, 2, new Vector2(12f, 10f));
+        byte[] strikeRequest = client.TestSentRequestPacket(0);
+        byte[] goopRequest = client.TestSentRequestPacket(1);
+        Check(scenario + "-same-443-submits-both-profiles-without-waiting", strikeOrdinal == 1
+            && goopOrdinal == 2 && nuke.doesStrike && nuke.doesGoop
+            && nuke.strikeExplosionData.damage == 200f && nuke.goopRadius == 8f
+            && client.TestSentRequests == 2 && client.TestPendingCount == 2
+            && strikeRequest != null && goopRequest != null
+            && BitConverter.ToInt32(strikeRequest, 8) == 443 && strikeRequest[24] == 1
+            && BitConverter.ToInt32(goopRequest, 8) == 443 && goopRequest[24] == 2
+            && client.TestSentRequestTime(0) == 0f && client.TestSentRequestTime(1) == 0f);
+        Check(scenario + "-fixture-transport-refuses-the-requested-first-sends",
+            client.TestRequestSendResult(0) == EtgMultiplayer.SendResult.WouldBlock
+            && client.TestRequestSendResult(1) == (refusals == 2
+                ? EtgMultiplayer.SendResult.WouldBlock : EtgMultiplayer.SendResult.Sent)
+            && client.TestAdmittedRequests == 2 - refusals && host.TestExecutedCount == 0);
+        if (refusals == 2)
+        {
+            client.TestTickRequests(0.16f, 0.16f);
+            Check(scenario + "-real-tick-retries-goop-before-strike", client.TestSentRequests == 4
+                && client.TestAdmittedRequests == 2
+                && SameBytes(goopRequest, client.TestAdmittedRequest(0))
+                && SameBytes(strikeRequest, client.TestAdmittedRequest(1)));
+        }
+        int goopAnswerIndex = host.TestBroadcastAnswers;
+        int goopAnswers = host.TestHostRequest(client.TestAdmittedRequest(0));
+        byte[] goopAnswer = host.TestAnswerAt(goopAnswerIndex);
+        if (goopAnswer != null) client.TestReceive(goopAnswer);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        Check(scenario + "-later-goop-has-a-real-executed-result", goopAnswers == 1
+            && goopAnswer != null && goopAnswer[5] == 1 && goopAnswer[24] == 2
+            && BitConverter.ToUInt32(goopAnswer, 12) == goopOrdinal
+            && host.TestWatermark(2) == goopOrdinal && host.TestGoopAccepted == 1
+            && DeadlyDeadlyGoopManager.totalCircles == circlesBefore + 1
+            && DeadlyDeadlyGoopManager.lastRadius == 8f && host.TestConfirmed == 1
+            && client.TestPendingCount == 1 && client.TestHasPending(strikeOrdinal));
+        if (refusals == 1)
+        {
+            Check(scenario + "-later-first-send-completes-before-any-retry-tick",
+                client.TestSentRequests == 2 && Time.unscaledTime == 0f);
+            client.TestTickRequests(0.16f, 0.16f);
+            Check(scenario + "-real-tick-retries-only-the-refused-strike", client.TestSentRequests == 3
+                && client.TestAdmittedRequests == 2
+                && SameBytes(strikeRequest, client.TestAdmittedRequest(1)));
+        }
+        int strikeAnswerIndex = host.TestBroadcastAnswers;
+        int strikeAnswers = host.TestHostRequest(client.TestAdmittedRequest(1));
+        byte[] strikeAnswer = host.TestAnswerAt(strikeAnswerIndex);
+        Check(scenario + "-hole-executes", strikeAnswers == 1 && strikeAnswer != null
+            && strikeAnswer[5] == 1 && strikeAnswer[6] == 0 && strikeAnswer[24] == 1
+            && BitConverter.ToInt32(strikeAnswer, 8) == 443
+            && BitConverter.ToUInt32(strikeAnswer, 12) == strikeOrdinal
+            && host.TestStrikeAccepted == 1 && host.TestGoopAccepted == 1
+            && host.TestExecutedCount == 2 && Exploder.explosions == explosionsBefore + 1
+            && Exploder.lastData == nuke.strikeExplosionData && Exploder.lastData.damage == 200f
+            && host.TestWatermark(2) == goopOrdinal);
+        if (strikeAnswer != null) client.TestReceive(strikeAnswer);
+        host.TestHostRequest(client.TestSentReceiptPacket(1));
+        Check(scenario + "-pending-converges", client.TestPendingCount == 0
+            && client.TestSentReceipts == 2 && client.TestPresentationPlayed == 1
+            && host.TestConfirmed == 2 && host.TestUnknown == 0 && host.TestDeferred == 0);
+        int sendsBefore = client.TestSentRequests;
+        client.TestTickRequests(2f, 2.16f);
+        Check(scenario + "-settled-results-stop-retries", client.TestPendingCount == 0
+            && client.TestSentRequests == sendsBefore);
+        host.TestHostRequest(strikeRequest);
+        host.TestHostRequest(goopRequest);
+        Check(scenario + "-duplicates-do-not-repeat-native-boundaries", host.TestExecutedCount == 2
+            && Exploder.explosions == explosionsBefore + 1
+            && DeadlyDeadlyGoopManager.totalCircles == circlesBefore + 1);
+        Diag(scenario + " native=fixture transport=fixture highest=" + host.TestWatermark(2)
+            + " executed=" + host.TestExecutedCount + " pending=" + client.TestPendingCount);
+    }
+
+    private static void DeferredHoleRecoversAfterALaterAdmission()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        AddTeleporter();
+        SetupEscapeFloor(100, 200);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91400002-2222-2222-2222-222222222222");
+        host.TestCoopPosition(2, 10f, 10f);
+        bool filled = true;
+        for (int activation = 1; activation <= 32; activation++)
+        {
+            Time.unscaledTime = activation * 0.5f;
+            uint ordinal = client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7,
+                new Vector2(12f, 10f));
+            int answerIndex = host.TestBroadcastAnswers;
+            host.TestHostRequest(client.TestAdmittedRequest(activation - 1));
+            byte[] answer = host.TestAnswerAt(answerIndex);
+            if (answer != null) client.TestReceive(answer);
+            filled &= ordinal == (uint)activation && answer != null && answer[5] == 1
+                && client.TestPendingCount == 0;
+        }
+        Check("i914-deferred-fills-real-unconfirmed-capacity", filled && host.TestAnswerCacheSize == 32
+            && host.TestExecutedCount == 32 && host.TestConfirmed == 0 && client.TestSentReceipts == 32);
+        Time.unscaledTime = 17f;
+        TargetedAttackPlayerItem nuke = (TargetedAttackPlayerItem)PickupObjectDatabase.GetById(443);
+        uint strikeOrdinal = client.TestSubmit(nuke, 1, new Vector2(12f, 10f));
+        byte[] strikeRequest = client.TestAdmittedRequest(32);
+        host.TestHostRequest(strikeRequest);
+        byte[] deferred = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
+        if (deferred != null) client.TestReceive(deferred);
+        Check("i914-deferred-is-real-capacity-backpressure", strikeOrdinal == 33 && deferred != null
+            && deferred[5] == 0 && deferred[6] == 6 && BitConverter.ToUInt32(deferred, 12) == 33
+            && host.TestDeferred == 1 && host.TestWatermark(2) == 32 && host.TestExecutedCount == 32
+            && client.TestPendingCount == 1 && client.TestDeferredAnswers == 1
+            && client.TestSentReceipts == 32);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        host.TestHostRequest(client.TestSentReceiptPacket(1));
+        uint goopOrdinal = client.TestSubmit(nuke, 2, new Vector2(12f, 10f));
+        int goopAnswerIndex = host.TestBroadcastAnswers;
+        host.TestHostRequest(client.TestAdmittedRequest(33));
+        byte[] goopAnswer = host.TestAnswerAt(goopAnswerIndex);
+        if (goopAnswer != null) client.TestReceive(goopAnswer);
+        host.TestHostRequest(client.TestSentReceiptPacket(32));
+        Check("i914-deferred-later-first-send-admits-after-real-receipts", goopOrdinal == 34
+            && goopAnswer != null && goopAnswer[5] == 1 && goopAnswer[24] == 2
+            && host.TestExecutedCount == 33 && host.TestWatermark(2) == 34
+            && host.TestConfirmed == 3 && host.TestAnswerEvicted == 1
+            && client.TestPendingCount == 1 && client.TestHasPending(strikeOrdinal));
+        client.TestTickRequests(0.16f, 17.16f);
+        byte[] retry = client.TestAdmittedRequest(34);
+        int strikeAnswerIndex = host.TestBroadcastAnswers;
+        int answers = host.TestHostRequest(retry);
+        byte[] strikeAnswer = host.TestAnswerAt(strikeAnswerIndex);
+        Check("i914-deferred-hole-executes", SameBytes(strikeRequest, retry) && answers == 1
+            && strikeAnswer != null && strikeAnswer[5] == 1 && strikeAnswer[24] == 1
+            && BitConverter.ToUInt32(strikeAnswer, 12) == strikeOrdinal
+            && host.TestExecutedCount == 34 && host.TestStrikeAccepted == 1
+            && host.TestGoopAccepted == 1 && host.TestWatermark(2) == 34 && host.TestAnswerEvicted == 2);
+        if (strikeAnswer != null) client.TestReceive(strikeAnswer);
+        host.TestHostRequest(client.TestSentReceiptPacket(33));
+        Check("i914-deferred-pending-converges", client.TestPendingCount == 0
+            && client.TestSentReceipts == 34 && host.TestConfirmed == 4 && host.TestDeferred == 1);
+        int sendsBefore = client.TestSentRequests;
+        client.TestTickRequests(2f, 19.16f);
+        Check("i914-deferred-terminal-result-stops-retries", client.TestPendingCount == 0
+            && client.TestSentRequests == sendsBefore);
+    }
+
+    private static void RetirementWindowDistinguishesAge63From64()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91400003-3333-3333-3333-333333333333");
+        host.TestCoopPosition(2, 10f, 10f);
+        TargetedAttackPlayerItem nuke = (TargetedAttackPlayerItem)PickupObjectDatabase.GetById(443);
+        Time.unscaledTime = 0f;
+        for (int activation = 1; activation <= 66; activation++)
+            client.TestSubmit(nuke, activation == 66 ? (byte)2 : (byte)1, new Vector2(12f, 10f));
+        host.TestHostRequest(client.TestAdmittedRequest(65));
+        Check("i914-boundary-later-66-retires-with-65-unseen-holes", host.TestWatermark(2) == 66
+            && host.TestExecutedCount == 1 && host.TestAnswerCacheSize == 1 && client.TestPendingCount == 66);
+        Time.unscaledTime = 0.5f;
+        int age63Index = host.TestBroadcastAnswers;
+        int age63Answers = host.TestHostRequest(client.TestAdmittedRequest(2));
+        byte[] age63 = host.TestAnswerAt(age63Index);
+        Check("i914-age63-hole-executes", age63Answers == 1 && age63 != null && age63[5] == 1
+            && BitConverter.ToUInt32(age63, 12) == 3 && host.TestExecutedCount == 2
+            && host.TestWatermark(2) == 66 && host.TestUnprovenReplay == 0);
+        Time.unscaledTime = 1f;
+        int answersBefore = host.TestBroadcastAnswers;
+        long executionsBefore = host.TestExecutedCount;
+        long unprovenBefore = host.TestUnprovenReplay;
+        int age64Answers = host.TestHostRequest(client.TestAdmittedRequest(1));
+        Check("i914-age64-hole-stays-unanswered-and-unexecuted", age64Answers == 0
+            && host.TestBroadcastAnswers == answersBefore && host.TestExecutedCount == executionsBefore
+            && host.TestUnprovenReplay == unprovenBefore + 1 && !AnswerExistsFor(host, 2));
+        int age65Answers = host.TestHostRequest(client.TestAdmittedRequest(0));
+        Check("i914-age65-hole-cannot-alias-an-unretired-bit", age65Answers == 0
+            && host.TestBroadcastAnswers == answersBefore && host.TestExecutedCount == executionsBefore
+            && host.TestUnprovenReplay == unprovenBefore + 2 && !AnswerExistsFor(host, 1));
+        if (age63 != null) client.TestReceive(age63);
+        Check("i914-age64-pending-is-not-falsely-retired", client.TestHasPending(2));
+    }
+
+    private static void ReclaimedRetiredBitsSurviveNearbyHoles()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91400004-4444-4444-4444-444444444444");
+        host.TestCoopPosition(2, 10f, 10f);
+        TargetedAttackPlayerItem nuke = (TargetedAttackPlayerItem)PickupObjectDatabase.GetById(443);
+        bool settled = true;
+        for (int activation = 1; activation <= 35; activation++)
+        {
+            Time.unscaledTime = activation * 0.5f;
+            client.TestSubmit(nuke, 1, new Vector2(activation == 2 ? 100f : 12f, 10f));
+            if (activation == 3) continue;
+            int answerIndex = host.TestBroadcastAnswers;
+            host.TestHostRequest(client.TestAdmittedRequest(activation - 1));
+            byte[] answer = host.TestAnswerAt(answerIndex);
+            if (answer != null) client.TestReceive(answer);
+            host.TestHostRequest(client.TestSentReceiptPacket((int)client.TestSentReceipts - 1));
+            settled &= answer != null && answer[5] == (activation == 2 ? 0 : 1);
+        }
+        Check("i914-reclaim-real-receipts-retire-success-and-rejection", settled
+            && host.TestConfirmed == 34 && host.TestAnswerEvicted == 2 && host.TestAnswerCacheSize == 32
+            && host.TestExecutedCount == 33 && host.TestWatermark(2) == 35
+            && client.TestPendingCount == 1 && client.TestHasPending(3));
+        Time.unscaledTime = 20f;
+        int answersBefore = host.TestBroadcastAnswers;
+        long executionsBefore = host.TestExecutedCount;
+        int explosionsBefore = Exploder.explosions;
+        int successReplay = host.TestHostRequest(client.TestAdmittedRequest(0));
+        host.TestCoopPosition(2, 100f, 10f);
+        int rejectionReplay = host.TestHostRequest(client.TestAdmittedRequest(1));
+        Check("i914-reclaimed-retired-bits-prevent-second-execution", successReplay == 0 && rejectionReplay == 0
+            && host.TestExecutedCount == executionsBefore && host.TestBroadcastAnswers == answersBefore
+            && Exploder.explosions == explosionsBefore && host.TestUnprovenReplay == 2);
+        host.TestCoopPosition(2, 10f, 10f);
+        int holeIndex = host.TestBroadcastAnswers;
+        host.TestHostRequest(client.TestAdmittedRequest(2));
+        byte[] hole = host.TestAnswerAt(holeIndex);
+        Check("i914-reclaimed-neighbor-hole-still-executes", hole != null && hole[5] == 1
+            && BitConverter.ToUInt32(hole, 12) == 3 && host.TestExecutedCount == executionsBefore + 1
+            && host.TestWatermark(2) == 35);
+        if (hole != null) client.TestReceive(hole);
+        host.TestHostRequest(client.TestSentReceiptPacket((int)client.TestSentReceipts - 1));
+        Check("i914-reclaimed-hole-pending-converges", client.TestPendingCount == 0 && host.TestConfirmed == 35);
+    }
+
+    private static void ExistingAnswerReplaysOutsideTheWindow()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91400005-5555-5555-5555-555555555555");
+        host.TestCoopPosition(2, 10f, 10f);
+        TargetedAttackPlayerItem nuke = (TargetedAttackPlayerItem)PickupObjectDatabase.GetById(443);
+        Time.unscaledTime = 0f;
+        client.TestSubmit(nuke, 1, new Vector2(12f, 10f));
+        byte[] firstRequest = client.TestAdmittedRequest(0);
+        host.TestHostRequest(firstRequest);
+        byte[] recorded = host.TestAnswerAt(0);
+        for (int activation = 2; activation <= 66; activation++)
+            client.TestSubmit(nuke, 2, new Vector2(12f, 10f));
+        host.TestHostRequest(client.TestAdmittedRequest(65));
+        int replayIndex = host.TestBroadcastAnswers;
+        int replays = host.TestHostRequest(firstRequest);
+        byte[] replay = host.TestAnswerAt(replayIndex);
+        Check("i914-existing-answer-replays-outside-64-window", host.TestWatermark(2) == 66
+            && replays == 1 && SameBytes(recorded, replay) && host.TestReplays == 1
+            && host.TestExecutedCount == 2 && host.TestUnprovenReplay == 0);
+        if (replay != null) client.TestReceive(replay);
+        host.TestHostRequest(client.TestSentReceiptPacket(0));
+        Check("i914-outside-window-recorded-result-retires-its-pending", !client.TestHasPending(1)
+            && client.TestPendingCount == 65 && host.TestConfirmed == 1);
+    }
+
+    private static void IdentityAndFloorResetRetirementState()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "91400006-6666-6666-6666-666666666666");
+        host.TestCoopPosition(2, 10f, 10f);
+        TargetedAttackPlayerItem nuke = (TargetedAttackPlayerItem)PickupObjectDatabase.GetById(443);
+        Time.unscaledTime = 0f;
+        client.TestSubmit(nuke, 1, new Vector2(12f, 10f));
+        host.TestHostRequest(client.TestAdmittedRequest(0));
+        host.TestRebindHostSlot("91400007-7777-7777-7777-777777777777");
+        host.TestRefreshHostBinding();
+        Check("i914-rebind-clears-both-retirement-dictionaries", host.TestWatermarkSlots == 0
+            && host.TestRetiredSlots == 0 && host.TestAnswerCacheSize == 0 && host.TestSlotRebinds == 1);
+        EtgMultiplayer.EtgMultiplayerPlugin rebound = new EtgMultiplayer.EtgMultiplayerPlugin();
+        rebound.TestConfigureClient(2);
+        Time.unscaledTime = 1f;
+        rebound.TestSubmit(nuke, 2, new Vector2(12f, 10f));
+        rebound.TestSubmit(nuke, 1, new Vector2(12f, 10f));
+        host.TestHostRequest(rebound.TestAdmittedRequest(1));
+        int earlierIndex = host.TestBroadcastAnswers;
+        host.TestHostRequest(rebound.TestAdmittedRequest(0));
+        byte[] earlier = host.TestAnswerAt(earlierIndex);
+        Check("i914-rebind-clears-the-previous-owners-retired-bit", earlier != null && earlier[5] == 1
+            && earlier[24] == 2 && BitConverter.ToUInt32(earlier, 12) == 1
+            && host.TestExecutedCount == 3 && host.TestWatermark(2) == 2
+            && host.TestAnswerCacheSize == 2 && host.TestSlotRebinds == 1);
+        host.TestClearAnswerRecord();
+        rebound.TestClearAnswerRecord();
+        Check("i914-floor-real-reset-clears-both-retirement-dictionaries", host.TestWatermarkSlots == 0
+            && host.TestRetiredSlots == 0 && host.TestAnswerCacheSize == 0 && rebound.TestPendingCount == 0);
+        uint freshOrdinal = rebound.TestSubmit(nuke, 2, new Vector2(12f, 10f));
+        int freshIndex = host.TestBroadcastAnswers;
+        host.TestHostRequest(rebound.TestAdmittedRequest(2));
+        byte[] fresh = host.TestAnswerAt(freshIndex);
+        if (fresh != null) rebound.TestReceive(fresh);
+        host.TestHostRequest(rebound.TestSentReceiptPacket(0));
+        Check("i914-floor-new-ordinal-one-completes-after-real-reset", freshOrdinal == 1
+            && fresh != null && fresh[5] == 1 && fresh[24] == 2 && host.TestWatermark(2) == 1
+            && rebound.TestPendingCount == 0 && host.TestConfirmed == 1);
+    }
+
     public static int Main(string[] args)
     {
         try
@@ -2714,6 +3088,13 @@ public static class ActiveItemAuthorityTest
             TimeBudgetKeepsEverySubsequentRetrySlow();
             HostDeferredRestoresFastRetriesAndARealOutcomeEndsThem();
             DisconnectAndNonClientTicksRetireSubmittedRequests();
+            NukeSubmissionsRecoverTransportHoles(2, "i914-double-refusal");
+            NukeSubmissionsRecoverTransportHoles(1, "i914-single-refusal");
+            DeferredHoleRecoversAfterALaterAdmission();
+            RetirementWindowDistinguishesAge63From64();
+            ReclaimedRetiredBitsSurviveNearbyHoles();
+            ExistingAnswerReplaysOutsideTheWindow();
+            IdentityAndFloorResetRetirementState();
         }
         catch (Exception exception)
         {

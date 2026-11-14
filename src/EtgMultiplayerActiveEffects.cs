@@ -50,7 +50,7 @@ namespace EtgMultiplayer
     //                 behave exactly as in the game; a rejected use keeps that consumption (the plan
     //                 allows it: rejection withdraws the prediction, not the item's own rules).
     //   delivery    - the request is retransmitted until the host's answer for that ordinal arrives;
-    //                 the host's per-slot watermark makes the retransmissions execute exactly once.
+    //                 the host's per-slot retirement window prevents retransmissions from executing twice.
     //   presentation- profile 1 plays the item's own explosion effect object at the accepted point;
     //                 profiles 2/3 need none, because the goop cells themselves are already
     //                 replicated as floor state by the R4 op/cell channel (verified by the fixture
@@ -356,6 +356,7 @@ namespace EtgMultiplayer
         // assertion that sent the wrong profile's bytes 100 times and counted zero replays.
         private readonly byte[][] lastActiveItemRequestByProfile = new byte[16][];
         private readonly Dictionary<int, uint> activeItemWatermarks = new Dictionary<int, uint>();
+        private readonly Dictionary<int, ulong> activeItemRetiredBits = new Dictionary<int, ulong>();
         // The recorded answer per (connection incarnation, ordinal).  Keyed by the incarnation and not
         // by the slot alone: a slot can be granted again to another connection, and the new owner's
         // ordinal 1 must never be answered with the previous owner's activation.  A record is released
@@ -438,6 +439,7 @@ namespace EtgMultiplayer
                 // be answered (or, worse, deliberately silenced) as a retransmission of a stranger's
                 // activation instead of being executed.
                 activeItemWatermarks.Remove(slot);
+                activeItemRetiredBits.Remove(slot);
                 activeItemAnswerSlotRebinds++;
                 LogBoth("Active-item answer cache rebound: slot " + slot
                     + " changed connection, the previous incarnation's answers and watermark are dropped");
@@ -644,14 +646,10 @@ namespace EtgMultiplayer
             answer.consumers.Add(slot);
             table[ordinal] = answer;
             // A definite rejection is terminal even after its confirmed answer is reclaimed.
-            // Keep delayed requests below the same watermark that prevents a second execution.
+            // Keep the rejection retired without treating unseen lower ordinals as executed.
             if (!unknown && result == ActiveItemResultRejected
                 && reason >= ActiveItemReasonUnknownItem && reason <= ActiveItemReasonProfile)
-            {
-                uint watermark;
-                if (!activeItemWatermarks.TryGetValue(slot, out watermark) || ordinal > watermark)
-                    activeItemWatermarks[slot] = ordinal;
-            }
+                MarkActiveItemRetired(slot, ordinal);
             Queue<uint> order;
             if (!activeItemAnswerOrder.TryGetValue(incarnation, out order))
             {
@@ -1811,12 +1809,14 @@ namespace EtgMultiplayer
                 return;
             }
             uint watermark;
-            if (activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark)
+            if (activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark
+                && (watermark - ordinal >= 64
+                    || (activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0))
             {
                 activeItemUseUnprovenReplay++;
                 activeItemUseLastReplay = "unproven ordinal=" + ordinal + " slot=" + connection.assignedSlot;
                 LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
-                    + connection.assignedSlot + " is at or below the watermark but has no recorded outcome;"
+                    + connection.assignedSlot + " is retired or outside the retirement window with no recorded outcome;"
                     + " it is neither executed nor answered as executed");
                 return;
             }
@@ -2023,7 +2023,7 @@ namespace EtgMultiplayer
                     "inside the acceptance interval");
                 return;
             }
-            activeItemWatermarks[connection.assignedSlot] = ordinal;
+            MarkActiveItemRetired(connection.assignedSlot, ordinal);
             activeItemNextAllowed[rateKey] = Time.unscaledTime + ActiveItemMinInterval;
             activeItemUseAccepted++;
             // R9.13: the item's own effect is this activation's window.  Everything the game's own
@@ -3504,10 +3504,34 @@ namespace EtgMultiplayer
             }
         }
 
+        private void MarkActiveItemRetired(int slot, uint ordinal)
+        {
+            uint watermark;
+            if (!activeItemWatermarks.TryGetValue(slot, out watermark))
+            {
+                activeItemWatermarks[slot] = ordinal;
+                activeItemRetiredBits[slot] = 1UL;
+                return;
+            }
+            ulong retired = activeItemRetiredBits[slot];
+            if (ordinal > watermark)
+            {
+                uint advance = ordinal - watermark;
+                activeItemRetiredBits[slot] = advance >= 64 ? 1UL : (retired << (int)advance) | 1UL;
+                activeItemWatermarks[slot] = ordinal;
+            }
+            else
+            {
+                uint age = watermark - ordinal;
+                if (age < 64) activeItemRetiredBits[slot] = retired | (1UL << (int)age);
+            }
+        }
+
         private void ClearActiveItemState()
         {
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
+            activeItemRetiredBits.Clear();
             // Answers do not survive the floor/session they described: a replayed answer from a
             // previous generation would name a destination that no longer exists.
             activeItemAnswers.Clear();
