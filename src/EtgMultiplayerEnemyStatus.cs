@@ -85,6 +85,7 @@ namespace EtgMultiplayer
         {
             public byte seq;          // 权威端：这一具已经闪了几次（回绕）
             public float elapsed = -1f; // 接收端游戏时间进度；负值为未播放/已结束。
+            public bool firstFrame;
         }
 
         private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
@@ -336,6 +337,7 @@ namespace EtgMultiplayer
                     enemyFlashByEntity[id] = flash;
                 }
                 flash.elapsed = 0f;
+                flash.firstFrame = true;
                 enemyStatusFlashStarted++;
             }
             enemyFlashSeqSeen[id] = flashSeq;
@@ -395,6 +397,8 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (kv.Value.elapsed < 0f) continue; // 权威端那份只有计数，没有时间线
+                if (kv.Value.firstFrame) kv.Value.firstFrame = false;
+                else kv.Value.elapsed += BraveTime.DeltaTime;
                 if (kv.Value.elapsed < EnemyFlashSeconds)
                 {
                     try
@@ -412,7 +416,6 @@ namespace EtgMultiplayer
                         }
                     }
                     catch (Exception) { }
-                    kv.Value.elapsed += BraveTime.DeltaTime;
                     continue;
                 }
                 kv.Value.elapsed = -1f;

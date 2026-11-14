@@ -83,8 +83,9 @@ namespace EtgMultiplayer
             UnityEngine.Color midpoint=UnityEngine.Color.Lerp(actor.CurrentOverrideColor,UnityEngine.Color.white,0.5f);
             Check(Same(actor.sprite.renderer.material.color,midpoint),"flash midpoint follows native linear fade");
             p.ReceiveEnemyFlashSequence(1,5);Check(p.enemyStatusFlashStarted==1,"duplicate sequence does not restart flash");
-            BraveTime.DeltaTime=0;UnityEngine.Time.unscaledTime+=2;p.TickEnemyFlash(2);
             UnityEngine.Color paused=actor.sprite.renderer.material.color;
+            BraveTime.DeltaTime=0;UnityEngine.Time.unscaledTime+=2;p.TickEnemyFlash(2);
+            Check(Same(actor.sprite.renderer.material.color,paused)&&p.enemyStatusFlashFinished==0,"first paused frame preserves the last visible flash phase");
             UnityEngine.Time.unscaledTime+=2;p.TickEnemyFlash(2);
             Check(Same(actor.sprite.renderer.material.color,paused)&&p.enemyStatusFlashFinished==0,"paused game delta holds flash despite unscaled wall time");
             BraveTime.DeltaTime=0.01f;p.TickEnemyFlash(0.01f);p.TickEnemyFlash(0.01f);
@@ -95,7 +96,37 @@ namespace EtgMultiplayer
             p.enemyStates.Remove(1);p.TickEnemyFlash(0.01f);
             Check(!p.enemyFlashByEntity.ContainsKey(1)&&!p.enemyFlashSeqSeen.ContainsKey(1),"removed actor clears flash state and baseline");
         }
+        private static void FlashVariableDelta()
+        {
+            UnityEngine.Time.unscaledTime=10;BraveTime.DeltaTime=0.01f;
+            EtgMultiplayerPlugin client=new EtgMultiplayerPlugin();AIActor actor=new AIActor();
+            actor.CurrentOverrideColor=new UnityEngine.Color(0,1,0,1);actor.sprite.renderer.material.color=actor.CurrentOverrideColor;
+            client.enemyStates[1]=new EnemyState { actor=actor };
+            client.ReceiveEnemyFlashSequence(1,0);client.ReceiveEnemyFlashSequence(1,1);
+            client.TickEnemyFlash(0.01f);
+            Check(Same(actor.sprite.renderer.material.color,UnityEngine.Color.white),"variable-delta flash starts white before consuming any frame delta");
+            BraveTime.DeltaTime=0.03f;UnityEngine.Time.unscaledTime+=0.03f;client.TickEnemyFlash(0.03f);
+            Check(Same(actor.sprite.renderer.material.color,new UnityEngine.Color(0.25f,1,0.25f,1))&&client.enemyStatusFlashFinished==0,
+                "resumed flash uses current 30ms delta rather than previous 10ms delta");
+            UnityEngine.Color paused=actor.sprite.renderer.material.color;
+            BraveTime.DeltaTime=0;UnityEngine.Time.unscaledTime+=1;client.TickEnemyFlash(1);
+            Check(Same(actor.sprite.renderer.material.color,paused)&&client.enemyStatusFlashFinished==0,
+                "first paused frame cannot consume the previous 30ms delta or finish flash");
+            BraveTime.DeltaTime=0.02f;UnityEngine.Time.unscaledTime+=0.02f;client.TickEnemyFlash(0.02f);
+            Check(Same(actor.sprite.renderer.material.color,actor.CurrentOverrideColor)&&client.enemyStatusFlashFinished==1,
+                "resumed delta crossing 40ms restores steady color in that same frame");
+            client.ReceiveEnemyFlashSequence(1,2);
+            BraveTime.DeltaTime=0.05f;UnityEngine.Time.unscaledTime+=0.05f;client.TickEnemyFlash(0.05f);
+            Check(Same(actor.sprite.renderer.material.color,UnityEngine.Color.white)&&client.enemyStatusFlashFinished==1,
+                "new sequence starts white even when its first frame delta exceeds flash duration");
+            BraveTime.DeltaTime=0;UnityEngine.Time.unscaledTime+=1;client.TickEnemyFlash(1);
+            Check(Same(actor.sprite.renderer.material.color,UnityEngine.Color.white)&&client.enemyStatusFlashFinished==1,
+                "pause after a long first frame preserves white without ending the new flash");
+            BraveTime.DeltaTime=0.04f;UnityEngine.Time.unscaledTime+=0.04f;client.TickEnemyFlash(0.04f);
+            Check(Same(actor.sprite.renderer.material.color,actor.CurrentOverrideColor)&&client.enemyStatusFlashFinished==2,
+                "new flash ends on the resumed 40ms frame");
+        }
         public static int Main()
-        { ReadStable();FlashTimeline();Console.WriteLine("STATUS_COLOR checks="+checks+" failures="+failures+" native=not-run");return failures==0?0:1; }
+        { ReadStable();FlashTimeline();FlashVariableDelta();Console.WriteLine("STATUS_COLOR checks="+checks+" failures="+failures+" native=not-run");return failures==0?0:1; }
     }
 }
