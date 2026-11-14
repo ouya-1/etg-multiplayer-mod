@@ -35,7 +35,10 @@ namespace EtgMultiplayer
             return !IsClient && sessionStarted && recoveryRuntimeEnabled && currentFloorDescriptor != null
                 && !string.IsNullOrEmpty(recoveryDirectory) && host != Guid.Empty && branch != Guid.Empty
                 && participantId == host && CurrentBranchId() == branch && sessionEpoch == epoch
-                && hostFloorCounter == floor && CanUseLocalNpc(player);
+                && hostFloorCounter == floor && GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && !GameManager.Instance.IsLoadingLevel && player != null
+                && player == GameManager.Instance.PrimaryPlayer && player.healthHaver != null
+                && !settlementPending && !settlementFinalized && !ClientRecoveryBlocked && !CheckpointLocalBlocked;
         }
 
         private string NpcHostJournalPath(Guid host, Guid branch, uint epoch)

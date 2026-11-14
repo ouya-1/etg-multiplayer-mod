@@ -184,29 +184,29 @@ namespace EtgMultiplayer
         private bool EnsureNpcHostTransactions()
         {
             if (IsClient) return false;
-            Guid branch = CurrentBranchId();
+            Guid host = participantId, branch = CurrentBranchId();
             if (npcTradeLoadedBranch == branch && npcTradeLoadedEpoch == sessionEpoch) return true;
-            if (!NpcTradeStorageReady()) return false;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (!NpcHostJournalCurrent(player, host, branch, sessionEpoch, hostFloorCounter)) return false;
             if (npcTradeLoading || npcTradeWriting) return false;
             npcTradeLoading = true;
             try
             {
                 uint epoch = sessionEpoch; int floor = hostFloorCounter; int generation = npcTradeGeneration;
                 object dungeon = GameManager.Instance.Dungeon;
-                string path = NpcHostJournalPath(participantId, branch, epoch);
+                string path = NpcHostJournalPath(host, branch, epoch);
                 if (File.Exists(path))
                 {
                     byte[] bytes = ReadRecoveryFile(path, RecoveryKindNpcHost);
                     RequireRecovery(bytes != null, "Existing NPC host journal is invalid; not replaced.");
                     NpcHostJournal journal = DecodeNpcHostJournal(bytes);
-                    RequireRecovery(journal.host == participantId && journal.branch == branch && journal.epoch == epoch
+                    RequireRecovery(journal.host == host && journal.branch == branch && journal.epoch == epoch
                         && journal.floor <= floor, "NPC host journal belongs to another world.");
                     List<NpcTrade> restored = NpcTradeCodec.DecodeOptional(journal.transactions);
                     foreach (NpcTrade trade in restored) ValidateNpcTradeAssets(trade);
-                    RecoveryInventory currentInventory = CaptureRecoveryInventory(GameManager.Instance.PrimaryPlayer);
+                    RecoveryInventory currentInventory = CaptureRecoveryInventory(player);
                     byte[] inventory = EncodeRecoveryInventory(currentInventory);
-                    if (!NpcTradeStorageReady() || CurrentBranchId() != branch || sessionEpoch != epoch
-                        || hostFloorCounter != floor || generation != npcTradeGeneration
+                    if (!NpcHostJournalCurrent(player, host, branch, epoch, floor) || generation != npcTradeGeneration
                         || !ReferenceEquals(dungeon, GameManager.Instance.Dungeon)) return false;
                     // Query remains available. New native mutations cannot use a mixed-vintage
                     // host inventory; a coherent checkpoint continuation creates its own branch.
@@ -259,16 +259,16 @@ namespace EtgMultiplayer
         {
             if (!EnsureNpcHostTransactions() || npcTradeWriting || npcTradeHostInventoryMismatch) return false;
             npcTradeWriting = true;
-            uint epoch = sessionEpoch; Guid branch = CurrentBranchId();
+            uint epoch = sessionEpoch; Guid host = participantId, branch = CurrentBranchId();
             int generation = npcTradeGeneration, floor = hostFloorCounter;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
             object dungeon = GameManager.Instance.Dungeon;
             try
             {
                 NpcTradeCodec.ValidateSuccessor(npcTrades, candidate);
                 npcTradeHostCandidate = candidate;
                 if (!PersistNpcContributionState()) return false;
-                if (!NpcTradeStorageReady() || sessionEpoch != epoch || CurrentBranchId() != branch
-                    || hostFloorCounter != floor || generation != npcTradeGeneration
+                if (!NpcHostJournalCurrent(player, host, branch, epoch, floor) || generation != npcTradeGeneration
                     || !ReferenceEquals(dungeon, GameManager.Instance.Dungeon))
                 {
                     // The atomic write may have succeeded. Force the read consumer before any
