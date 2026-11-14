@@ -400,7 +400,8 @@ namespace EtgMultiplayer
             authority = NewHost(CellType.PIT, true);
             Seller.m_isExploded = true;
             authority.HandlePickupDrop(Drop(1, new Vector2(11, 11)), new PeerHandle());
-            Check(!authority.lastCreated.pickup.IsBeingSold && Seller.Pending == 0, "exploded seller does not buy another drop");
+            Check(authority.lastCreated != null && !authority.lastCreated.pickup.IsBeingSold && Seller.Pending == 0,
+                "exploded seller does not buy another drop");
             authority = NewHost(CellType.FLOOR, false);
             GameObject.sellObject = null;
             authority.HandlePickupDrop(Drop(1, new Vector2(11, 11)), new PeerHandle());
