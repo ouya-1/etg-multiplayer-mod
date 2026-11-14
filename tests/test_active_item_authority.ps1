@@ -1,5 +1,6 @@
 param(
     [switch]$ExpectRed,
+    [switch]$ExpectRetirementRed,
     [switch]$NoMutation,
     [switch]$SafetyPath,
     # Control-only overrides, used by the -SafetyPath refusal control to force a taken result path in a
@@ -19,7 +20,7 @@ param(
 # stubs and the result says which ones.
 #
 # Two modes:
-#   * default / -ExpectRed : compile + run the suite in one GUID direct child of %TEMP%.
+#   * default / -ExpectRed / -ExpectRetirementRed : compile + run the suite in one GUID direct child of %TEMP%.
 #   * -SafetyPath          : build nothing.  It proves the runner's own safety gates with real
 #                            controls (planned root absent, reuse refused, a real junction refused as
 #                            the root and in the subtree, a real child process detected by identity,
@@ -37,10 +38,13 @@ param(
 #   * inputs are the staged candidate and the listed compiler/extractor dependencies; obsolete
 #     input and generated-source hash fences are not part of the current acceptance rules;
 #   * cleanup and result writing are independent of the behavioural test outcome;
-#   * `-ExpectRed` is the pre-fix phase: the current tree must fail on the named behavioural cases -
+#   * `-ExpectRed` targets the ownership regression; `-ExpectRetirementRed` targets #914 on actual old source.
+#     The selected pre-fix tree must fail on the named behavioural cases -
 #     a compile error, a crash or a missing SUMMARY is not red evidence;
 #   * the result directory, its label and its files are never reused or overwritten.
 $ErrorActionPreference = 'Stop'
+if ($ExpectRed -and $ExpectRetirementRed) { throw 'Choose one red expectation.' }
+$expectAnyRed = $ExpectRed -or $ExpectRetirementRed
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 if ($Label -and $Label -notmatch '^[a-z0-9][a-z0-9-]{0,31}$') {
     throw "LABEL: -Label must match ^[a-z0-9][a-z0-9-]{0,31}$ (got '$Label')."
@@ -290,7 +294,7 @@ function New-RunResultDirectory([string]$base, [string]$label, [string]$stamp, [
         refusedPath = $planned; fallback = $true }
 }
 
-$label = if ($Label) { $Label } elseif ($ExpectRed) { 'prefix-red' } elseif ($SafetyPath) { 'safety-path' } else { 'current' }
+$label = if ($Label) { $Label } elseif ($ExpectRetirementRed) { 'retirement-red' } elseif ($ExpectRed) { 'prefix-red' } elseif ($SafetyPath) { 'safety-path' } else { 'current' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $localRoot = if ($ResultBaseOverride) { $ResultBaseOverride } else { [IO.Path]::GetTempPath().TrimEnd('\') }
 $out = $null
@@ -650,6 +654,12 @@ try {
                 # line twice and fail with CS0102 (measured in C4).
                 'activeItemEscapeAccepted', 'activeItemEscapeAuthorityRoom', 'activeItemEscapeDestination',
                 'activeItemWatermarks', 'activeItemNextAllowed',
+                '?activeItemRetiredBits', '?MarkActiveItemRetired',
+                'ClearActiveItemState', 'activeItemShieldRemovals',
+                'damageCreditGeneration', 'damageCreditLedgerTotal', 'damageCreditLedgerEvents',
+                'damageCreditSentTotal', 'damageCreditNextSendAt', 'damageCreditSequence',
+                'activeItemDamageCreditEvents', 'activeItemDamageCreditAmount',
+                'activeItemDamageCreditAppliedTotal', 'activeItemSummonLive',
                 'activeItemUseReplays', 'activeItemUseUnknown',
                 'activeItemUseLastReplay', 'activeItemUseLastUnknown',
                 'ActiveItemAnswerCapacityPerSlot', 'activeItemAnswers', 'activeItemAnswerOrder',
@@ -729,6 +739,16 @@ try {
         $admissionIndex = $memberText.IndexOf('EnsureActiveItemAnswerRoom(connection.incarnationId, answers)')
         $executionIndex = $memberText.IndexOf('ExecuteAuthoritativeActiveProfile(connection.assignedSlot')
         $admissionBeforeExecution = [bool]($admissionIndex -ge 0 -and $executionIndex -gt $admissionIndex)
+        $legacyRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\)'
+        $windowRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\s*&& \(watermark - ordinal >= 64\s*\|\| \(activeItemRetiredBits\[connection\.assignedSlot\] & \(1UL << \(int\)\(watermark - ordinal\)\)\) != 0\)\)'
+        $hasRetiredBits = $memberText -match 'Dictionary<int, ulong> activeItemRetiredBits'
+        $legacyRetirement = -not $hasRetiredBits -and $memberText -match $legacyRetirementGuard
+        $windowRetirement = $hasRetiredBits -and $memberText -match $windowRetirementGuard -and
+            $memberText -match 'private void MarkActiveItemRetired\(int slot, uint ordinal\)'
+        $retirementTargets = @('i914-double-refusal-hole-executes', 'i914-double-refusal-pending-converges',
+            'i914-single-refusal-hole-executes', 'i914-single-refusal-pending-converges',
+            'i914-deferred-hole-executes', 'i914-deferred-pending-converges',
+            'i914-age63-hole-executes', 'i914-reclaimed-neighbor-hole-still-executes')
         $pins = [ordered]@{
             msgActiveItemUsed = if ($productText -match 'const byte MsgActiveItemUsed = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
             msgActiveItemUse = if ($productText -match 'const byte MsgActiveItemUse = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
@@ -758,7 +778,8 @@ try {
             # recorded.  A failed execution is recorded as unknown and is never announced as executed.
             answerReplaysTheRecordedBytes = [bool]($memberText -match 'SendActiveItemAnswerToConsumers\(recorded, ordinal\);')
             answerCarriesTheAppliedPoint = [bool]($memberText -match 'applied, ActiveItemResultExecuted, ActiveItemReasonNone\);')
-            unrecordedOrdinalIsNeverAnswered = [bool]($memberText -match 'ordinal <= watermark' -and
+            retirementPolicy = if ($windowRetirement) { 'retired-bits-64' } elseif ($legacyRetirement) { 'legacy-highest-only' } else { 'unrecognized' }
+            unrecordedOrdinalIsNeverAnswered = [bool](($legacyRetirement -or $windowRetirement) -and
                 $memberText -match 'activeItemUseUnprovenReplay\+\+')
             failedExecutionIsNeverAnnounced = [bool]($memberText -match 'if \(!appliedOk\)[\s\S]{0,1200}ReportActiveItemUnknown\(' -and
                 $memberText -match 'ActiveItemResultExecuted, ActiveItemReasonNone, true\)')
@@ -928,6 +949,7 @@ try {
             $exe = Join-Path $buildRoot ($name + '.exe')
             $arguments = @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
+            if ($hasRetiredBits) { $arguments += '-define:ACTIVE_ITEM_RETIREMENT_WINDOW' }
             $log = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
             $compileExit = $LASTEXITCODE
             Write-NewTextFile (Join-Path $out ($name + '.compile.log')) $log
@@ -957,14 +979,18 @@ try {
         }
 
         $current = Build-And-Run 'current' $members
+        $cases += [ordered]@{
+            name = 'current'; expectPass = (-not $expectAnyRed)
+            compileExit = $current.compileExit; runExit = $current.runExit; completed = $current.completed
+            summary = $current.summary; failedCases = $current.failedCases; command = $current.command
+        }
 
         # ---- mutation controls: each one reinstates one pre-fix behaviour in the extracted members ---
         # Two fixes are protected this way: the ownership gate (every answer must name this process's own
         # slot) and the recorded answer (the outcome the authority really produced, replayed byte for
-        # byte).  A literal pre-fix tree cannot host this fixture - the extractor takes members by name and
-        # the pre-fix sources do not declare the C10 members at all, which is a compile error rather than
-        # the behavioural red this runner requires - so the pre-fix behaviour is reinstated line by line
-        # inside the extracted tree, and the named cases have to fail on it.
+        # byte). The historical ownership predecessor predates C10, so those controls mutate extracted
+        # members. #914 also supports the actual 1c294063 source via optional new members; its red run
+        # must compile and reach SUMMARY with the named hole failures, never just fail extraction.
         $mutationDefs = @(
             [ordered]@{
                 name = 'reverted-ownership-check'
@@ -1053,8 +1079,48 @@ try {
                     'c14-the-refusal-is-recorded-as-unknown-and-never-executed')
             }
         )
+        if ($windowRetirement) {
+            $mutationDefs += @(
+                [ordered]@{
+                    name = 'reverted-retirement-window'
+                    from = $windowRetirementGuard
+                    to = 'if (activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark)'
+                    targets = $retirementTargets
+                }
+                [ordered]@{
+                    name = 'reverted-retired-bit-check'
+                    from = [regex]::Escape('(activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0')
+                    to = 'false'
+                    targets = @('i914-reclaimed-retired-bits-prevent-second-execution')
+                }
+                [ordered]@{
+                    name = 'reverted-retirement-age63'
+                    from = [regex]::Escape('watermark - ordinal >= 64')
+                    to = 'watermark - ordinal >= 63'
+                    targets = @('i914-age63-hole-executes')
+                }
+                [ordered]@{
+                    name = 'reverted-retirement-floor-clear'
+                    from = [regex]::Escape('activeItemRetiredBits.Clear();')
+                    to = ''
+                    targets = @('i914-floor-real-reset-clears-both-retirement-dictionaries')
+                }
+                [ordered]@{
+                    name = 'reverted-retirement-rebind-clear'
+                    from = [regex]::Escape('activeItemRetiredBits.Remove(slot);')
+                    to = ''
+                    targets = @('i914-rebind-clears-both-retirement-dictionaries')
+                }
+                [ordered]@{
+                    name = 'reverted-retirement-age-limit'
+                    from = [regex]::Escape('watermark - ordinal >= 64')
+                    to = 'false'
+                    targets = @('i914-age65-hole-cannot-alias-an-unretired-bit')
+                }
+            )
+        }
         $mutations = @()
-        if (-not $NoMutation -and -not $ExpectRed -and $current.compileExit -eq 0) {
+        if (-not $NoMutation -and -not $expectAnyRed -and $current.compileExit -eq 0) {
             foreach ($definition in $mutationDefs) {
                 $mutant = Join-Path $buildRoot ('active-item.ProductMembers.' + $definition.name + '.cs')
                 $reverted = $memberText -replace $definition.from, $definition.to
@@ -1078,7 +1144,8 @@ try {
         $targetCases = @('other-slot-answer-keeps-this-pending', 'other-slot-answer-keeps-retransmitting',
             'other-slot-rejection-keeps-pending', 'other-slot-rejection-keeps-retransmitting',
             'real-tick-still-retransmits-after-a-foreign-answer')
-        if ($ExpectRed) {
+        if ($ExpectRetirementRed) { $targetCases = $retirementTargets }
+        if ($expectAnyRed) {
             $redProved = ($current.compileExit -eq 0) -and $current.completed -and ($current.runExit -ne 0) -and
                 (@($targetCases | Where-Object { $current.failedCases -contains $_ }).Count -eq $targetCases.Count)
             if (-not $redProved) {
@@ -1096,11 +1163,6 @@ try {
             }
         }
 
-        $cases += [ordered]@{
-            name = 'current'; expectPass = (-not $ExpectRed)
-            compileExit = $current.compileExit; runExit = $current.runExit; completed = $current.completed
-            summary = $current.summary; failedCases = $current.failedCases; command = $current.command
-        }
         foreach ($entry in $mutations) {
             $cases += [ordered]@{
                 name = $entry.name; expectPass = $false; targets = $entry.targets
@@ -1192,7 +1254,7 @@ finally {
             elseif ($unreadableInputs.Count -gt 0) { 'INPUT_IDENTITY_UNREADABLE' }
             elseif ($failedControls.Count -gt 0) { 'SAFETY_PATH_FAILED' }
             elseif ($SafetyPath) { 'SAFETY_PATH_OK' }
-            elseif ($ExpectRed) { 'RED_CONFIRMED' }
+            elseif ($expectAnyRed) { 'RED_CONFIRMED' }
             else { 'PASS' }
         $disposition = Get-RunExitDisposition -hasFailure ($null -ne $failure) -cleanupStatus $cleanup.status `
             -unreadableCount $unreadableInputs.Count `
@@ -1201,6 +1263,7 @@ finally {
             schema = 'issue6-active-item-authority-v2'
             label = $label; mode = if ($SafetyPath) { 'safety-path' } else { 'suite' }
             expectRed = [bool]$ExpectRed; utc = (Get-Date).ToUniversalTime().ToString('o')
+            expectRetirementRed = [bool]$ExpectRetirementRed
             ps = $PSVersionTable.PSVersion.ToString()
             project = $project
             runner = $PSCommandPath
@@ -1226,11 +1289,14 @@ finally {
             exitPolicy = $disposition
             coverageGaps = @(
                 '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
-                'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911 新用例经 TestSubmit 调真实三参数入口，覆盖其 ordinal 分配、首发和六秒 deadline。旧用例仍保留手工 pending/ordinal seam，不代表全套从真实提交入口进入。'
+                'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911/#914 经 TestSubmit 调真实三参数入口。#914 三种空洞覆盖真实提交、重试、host、结果、pending与回执；旧用例仍保留手工 pending/ordinal seam。'
                 '应答、重传、ExecuteAuthoritativeActiveProfile、PickEscapeDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。Unity/ETG 动作由桩替代；本套件不执行原生游戏场景。'
-                'ClearActiveItemState 未抽取执行；TestClearAnswerRecord 是状态边界桩，清表源码检查的结果另见 pins。'
+                'ClearActiveItemState 与其所需字段从产品抽取；TestClearAnswerRecord 直接调用真实 reset，身份绑定仍经真实 ActiveItemAnswerTable。完整换层与会话入口未运行。'
                 'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
                 '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'
+                '#914 443 使用显式 damage200/goopRadius8/doesStrike/doesGoop 桩；爆炸与Goop只记录调用，不称资源实测或游戏伤害/地面验收。IsManagedActiveProfile 仍是家族边界桩，未运行原生 DoActiveEffect 或 Harmony prefix。'
+                '#914 首发拒收由既有 SendWorldPacket 夹具端口记录 WouldBlock 并不交付；不是产品传输/Steam SDK 拥塞实测。64是ordinal退休范围，不是双端WINDOW配对；未用WINDOW。'
+                '旧C10四Check保留，输入从1→3→2改为1→66→2(age64)，unknown改67；旧失败记录不改。-ExpectRetirementRed仅确认本轮实际旧源行为失败，不将其标成产品通过。'
             )
             outcome = $outcome
             failure = if ($null -ne $failure) { $failure.Exception.Message } else { $null }
