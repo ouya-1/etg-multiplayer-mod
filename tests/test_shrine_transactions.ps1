@@ -6,7 +6,8 @@ param(
     [switch]$ExpectFailure,
     [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate',
         'NoMirror', 'NoCrystal', 'NoAccept', 'WrongOrder', 'WrongEmitter', 'WrongPrayerPrefab', 'WrongOffset', 'WrongAnchor',
-        'NoParent', 'NoHeight', 'NoAttach', 'NoQuantize', 'NoFeedbackGate', 'AlwaysConsume', 'GhostNoRetry', 'PrematureAttempt')]
+        'NoParent', 'NoHeight', 'NoAttach', 'NoQuantize', 'NoFeedbackGate', 'AlwaysConsume', 'GhostNoRetry', 'PrematureAttempt',
+        'ClientChestReroll', 'LocalChestInitialization', 'NoLateChestDelivery')]
     [string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
@@ -22,24 +23,25 @@ while ($null -ne $ancestor) {
     if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse output ancestor.' }
     $ancestor = $ancestor.Parent
 }
-$names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs', 'EtgMultiplayerShrineTransactions.cs')
+$names = @('EtgMultiplayerShrines.cs', 'EtgMultiplayerShrineRules.cs', 'EtgMultiplayerShrineMeta.cs', 'EtgMultiplayerShrineTransactions.cs', 'EtgMultiplayerShrineChestResults.cs')
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
 $inputs += Join-Path $Source 'EtgMultiplayerPlayerPresentation.cs'
 $inputs += Join-Path $PSScriptRoot 'ShrineTransactionTests.cs'
+$inputs += Join-Path $PSScriptRoot 'ShrineChestResultTests.cs'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')
 $inputs += @(foreach ($name in $libraries) { Join-Path $BepInExCore $name })
 foreach ($path in $inputs) { if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing input: $path" } }
 $null = New-Item -ItemType Directory -Path $Out
-$ownedSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$ownedSid = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdentifier]).Value
 $registered = @()
 $expectedCase = ''
 $result = [ordered]@{
     mutation=$Mutation; expectedCase=''; status='INCOMPLETE'; source=$Source; out=$Out; bepInExCore=$BepInExCore
     expectedFailure=[bool]$ExpectFailure; compilerInvoked=$false; compileExit=$null; clrProductExecuted=$false; testExit=$null
-    nativeUnityExecution=$false; harmonyExecution=$false; projection='complete four shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery is a fixture boundary'
+    nativeUnityExecution=$false; harmonyExecution=$false; projection='complete five shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery and native chest are fixture boundaries'
     boundary='fixture Unity objects/component discovery, native costs/effects/conversations, clock, identity registry and transport; actual body cache executes but does not establish a native late-component lifecycle; no Unity/Wwise/native or dual-end acceptance'
-    codecRevision=255; compatibilityRevision=266; pluginVersion='0.266.0'
-    caseCoverage='178 existing cases plus twelve ported #464 cases; #706, #700, #693 and Glass retained; repeated settlement uses Pair product fake path'
+    codecRevision=255
+    caseCoverage='190 existing transaction cases and shrine chest result cases; late audience gets world results only; original transaction target identities remain frozen'
     feedbackBoundary='Peace/YV and standard same-ghost late sprite remain pending in actual null body cache; normal cache removal/replacement permits completion; not native late-component evidence'
     invocation=[ordered]@{command=$MyInvocation.Line; cwd=$PWD.Path; windir=$env:WINDIR}
     inputs=$inputs; cleanup='not started'; retained=@('compile.log', 'test.log', 'result.json')
@@ -53,9 +55,18 @@ try {
         $registered += $snapshot
     }
     if ($Mutation -ne 'None') {
-        $path = Join-Path $Out 'EtgMultiplayerShrineTransactions.cs'
+        $mutationFile = switch ($Mutation) {
+            ClientChestReroll { 'EtgMultiplayerShrines.cs' }
+            LocalChestInitialization { 'EtgMultiplayerShrineChestResults.cs' }
+            NoLateChestDelivery { 'EtgMultiplayerShrineChestResults.cs' }
+            default { 'EtgMultiplayerShrineTransactions.cs' }
+        }
+        $path = Join-Path $Out $mutationFile
         $text = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
         $from, $to, $expectedCase = switch ($Mutation) {
+            ClientChestReroll { 'IsClient ? SpawnShrineChestResult(entry.chestResult, room)'; 'IsClient ? gm.RewardManager.SpawnTotallyRandomChest(entry.cell)'; 'chest-result-before-state-departed-owner-and-repeat' }
+            LocalChestInitialization { 'if (result == null) return false;'; 'return false;'; 'chest-result-special-0' }
+            NoLateChestDelivery { 'if (original) continue;'; 'continue;'; 'chest-result-late-audience-uses-original-host-object' }
             NoGlassHide { 'advanced.ShatterSpriteDisable.renderer.enabled = false;'; ';'; 'glass-spent-state-hides-without-event' }
             NoGlassPlay { 'advanced.ShatterSystem.GetComponent<ParticleSystem>().Play();'; ';'; 'glass-granted-first-event-and-duplicate' }
             WrongGlassVerdict { 'accepted.verdict == ShrineVerdict.Granted && !advanced.ShatterSystem.activeSelf'; 'accepted.verdict == ShrineVerdict.Spent && !advanced.ShatterSystem.activeSelf'; 'glass-spent-state-hides-without-event' }
@@ -107,11 +118,11 @@ try {
     $exe = Join-Path $Out 'shrine-transactions.exe'
     $registered += $exe
     $framework = Split-Path -Parent $csc
-    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/define:SHRINE_BODY_CACHE', '/optimize-', "/out:$exe",
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/define:SHRINE_BODY_CACHE;SHRINE_CHEST_RESULTS', '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
     $arguments += $cacheSource
-    $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs')) { Join-Path $Out $name })
+    $arguments += @(foreach ($name in $names + @('ShrineTransactionTests.cs', 'ShrineChestResultTests.cs')) { Join-Path $Out $name })
     $result.compileCommand = @($csc) + $arguments
     $result.compilerInvoked = $true
     $compile = @(& $csc @arguments 2>&1)

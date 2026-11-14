@@ -94,6 +94,12 @@ namespace UnityEngine
         public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
     }
     public static class Time { public static float unscaledTime; }
+    public static class Random
+    {
+        public static float nextValue = 1f;
+        public static int reads;
+        public static float value { [MethodImpl(MethodImplOptions.NoInlining)] get { reads++; return nextValue; } }
+    }
     public static class Mathf
     {
         public static int RoundToInt(float x) { return (int)Math.Round(x); }
@@ -161,7 +167,7 @@ public class ShrineBenefit
     public BenefitType benefitType;
     public StatModifier[] statMods;
 }
-public class tk2dSpriteAnimator { }
+public class tk2dSpriteAnimator { public UnityEngine.Renderer renderer = new UnityEngine.Renderer(); }
 public static class GlassPrayerGeometry
 {
     public static Vector3 ToVector3ZUp(this Vector2 value) { return new Vector3(value.x, value.y, 0); }
@@ -214,6 +220,7 @@ public static class NativeFixture
 {
     public static int attempts, completed, spawns, nativeCostChecks;
     public static readonly List<IntVector2> spawnCells = new List<IntVector2>();
+    public static readonly List<Chest> createdChests = new List<Chest>();
     public static readonly List<string> feedbackEvents = new List<string>();
     public static bool throwEffect, spawnChest, costsAllowed = true, nativeCostsAllowed = true;
     public static Action effectCallback, costCallback, spawnCallback;
@@ -229,7 +236,7 @@ public static class NativeFixture
     public static void Reset()
     {
         attempts = completed = spawns = nativeCostChecks = 0;
-        spawnCells.Clear(); feedbackEvents.Clear();
+        spawnCells.Clear(); createdChests.Clear(); feedbackEvents.Clear();
         SpawnManager.prefabs.Clear(); SpawnManager.effects.Clear(); AkSoundEngine.events.Clear(); AkSoundEngine.emitters.Clear();
         throwEffect = spawnChest = false; costsAllowed = nativeCostsAllowed = true;
         effectCallback = costCallback = spawnCallback = null;
@@ -416,22 +423,84 @@ public class ChallengeShrineController : Component
     }
 }
 public class FoyerAlternateGunShrineController : Component { }
-public class Chest : Component { public void RegisterChestOnMinimap(RoomHandler room) { } }
-public class RewardManager
+public class GenericLootTable { }
+public class LootData
 {
-    private Chest Spawn(IntVector2 position)
+    public GenericLootTable lootTable;
+    public bool canDropMultipleItems;
+    public List<GenericLootTable> overrideItemLootTables;
+}
+public class Chest : Component
+{
+    public enum GeneralChestType { UNSPECIFIED, WEAPON, ITEM }
+    public enum SpecialChestIdentifier { NORMAL, RAT, SECRET_RAINBOW }
+    public GeneralChestType ChestType;
+    public SpecialChestIdentifier ChestIdentifier;
+    public LootData lootTable = new LootData();
+    public bool IsRainbowChest, IsLocked = true, IsLockBroken, IsSealed, PreventFuse;
+    private bool m_isMimic, m_isGlitchChest;
+    public bool IsMimic { get { return m_isMimic; } }
+    public bool IsGlitched { get { return m_isGlitchChest; } }
+    public tk2dSpriteAnimator LockAnimator = new tk2dSpriteAnimator();
+    public byte prefabKind;
+    public int initializations;
+    public void RegisterChestOnMinimap(RoomHandler room) { }
+    public void BecomeRainbowChest()
     {
-        NativeFixture.spawns++;
-        NativeFixture.spawnCells.Add(position);
-        if (NativeFixture.spawnCallback != null) NativeFixture.spawnCallback();
-        return new Chest();
+        IsRainbowChest = true;
+        lootTable.canDropMultipleItems = true;
+        lootTable.overrideItemLootTables = new List<GenericLootTable> { GameManager.Instance.RewardManager.GunsLootTable };
+        if (ChestIdentifier != SpecialChestIdentifier.SECRET_RAINBOW) { IsLocked = false; LockAnimator = null; }
+    }
+    public void BecomeGlitchChest() { m_isGlitchChest = true; }
+    private IEnumerator MimicIdleAnimCR() { yield return null; }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Initialize()
+    {
+        initializations++;
+        float roll = UnityEngine.Random.value;
+        if (IsRainbowChest || roll < 0.1f) BecomeRainbowChest();
+        else if (roll < 0.2f) BecomeGlitchChest();
+        else if (roll < 0.3f) m_isMimic = true;
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public Chest SpawnTotallyRandomChest(IntVector2 position) { return Spawn(position); }
+    public static Chest Spawn(Chest chestPrefab, Vector3 basePosition, RoomHandler room, bool ForceNoMimic = false)
+    {
+        NativeFixture.spawns++;
+        NativeFixture.spawnCells.Add(new IntVector2((int)basePosition.x, (int)basePosition.y));
+        if (NativeFixture.spawnCallback != null) NativeFixture.spawnCallback();
+        Chest chest = new Chest { prefabKind = chestPrefab.prefabKind, IsRainbowChest = chestPrefab.IsRainbowChest,
+            ChestIdentifier = chestPrefab.ChestIdentifier, IsLocked = chestPrefab.IsLocked,
+            IsLockBroken = chestPrefab.IsLockBroken, IsSealed = chestPrefab.IsSealed, PreventFuse = chestPrefab.PreventFuse };
+        chest.transform.position = basePosition;
+        chest.Initialize();
+        NativeFixture.createdChests.Add(chest);
+        return chest;
+    }
+}
+public class RewardManager
+{
+    public readonly Chest D_Chest = new Chest { prefabKind = 1 }, C_Chest = new Chest { prefabKind = 2 },
+        B_Chest = new Chest { prefabKind = 3 }, A_Chest = new Chest { prefabKind = 4 }, S_Chest = new Chest { prefabKind = 5 },
+        Rainbow_Chest = new Chest { prefabKind = 6, IsRainbowChest = true }, Synergy_Chest = new Chest { prefabKind = 7 };
+    public readonly GenericLootTable GunsLootTable = new GenericLootTable(), ItemsLootTable = new GenericLootTable();
+    public byte nextPrefab = 1;
+    public bool nextGun = true;
+    public int rngCalls, rewardCalls, roomClearCalls;
+    private Chest Spawn(IntVector2 position)
+    {
+        Chest prefab = new Chest[] { D_Chest, C_Chest, B_Chest, A_Chest, S_Chest, Rainbow_Chest, Synergy_Chest }[nextPrefab - 1];
+        Chest chest = Chest.Spawn(prefab, new Vector3(position.x, position.y, 0), RoomLookup.room);
+        chest.lootTable.lootTable = nextGun ? GunsLootTable : ItemsLootTable;
+        if (chest.lootTable.canDropMultipleItems) chest.lootTable.overrideItemLootTables[0] = chest.lootTable.lootTable;
+        return chest;
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public Chest SpawnRewardChestAt(IntVector2 position) { return Spawn(position); }
+    public Chest SpawnTotallyRandomChest(IntVector2 position) { rngCalls++; return Spawn(position); }
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public Chest SpawnRoomClearChestAt(IntVector2 position) { return Spawn(position); }
+    public Chest SpawnRewardChestAt(IntVector2 position) { rewardCalls++; return Spawn(position); }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Chest SpawnRoomClearChestAt(IntVector2 position) { roomClearCalls++; return Spawn(position); }
 }
 public class GameManager
 {
@@ -568,6 +637,21 @@ namespace EtgMultiplayer
             Check(info != null, "missing field " + field);
             info.SetValue(value, replacement);
         }
+        private static void CheckRetiredShrineAudience(EtgMultiplayerPlugin plugin)
+        {
+            foreach (ShrineDelivery delivery in plugin.shrineDeliveries.Values)
+                if (delivery.outcome != null)
+                    foreach (ShrineDeliveryTarget target in delivery.targets)
+                        Check(!plugin.ShrineDeliveryTargetCurrent(target), "original transaction target was rebound");
+            bool snapshot = false;
+            foreach (ShrineReplayEntry entry in plugin.replayedShrineOutcomes.Values)
+                foreach (ShrineDeliveryTarget target in entry.chestTargets)
+                {
+                    snapshot = true;
+                    Check(plugin.ShrineDeliveryTargetCurrent(target), "world snapshot retained stale identity");
+                }
+            Check(snapshot, "new admitted identity did not receive the world chest snapshot");
+        }
         private static object Get(object value, string field)
         {
             FieldInfo info = AccessTools.Field(value.GetType(), field);
@@ -587,6 +671,8 @@ namespace EtgMultiplayer
             RoomLookup.room = new RoomHandler();
             GameManager.Instance = new GameManager(); GameStatsManager.Instance = new GameStatsManager();
             Time.unscaledTime = 100;
+            UnityEngine.Random.nextValue = 1f;
+            UnityEngine.Random.reads = 0;
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             Instance = plugin; ShrineAuthorityEnabled = true;
             plugin.IsClient = client; plugin.hosting = !client; plugin.mySlot = client ? (byte)1 : (byte)0;
@@ -601,6 +687,12 @@ namespace EtgMultiplayer
         }
         private static byte[] Use(Component shrine, int slot, uint txn, uint mode, byte flags, uint origin)
         {
+            if (mode == (ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided))
+                return ShrineRules.BuildChestResult(ProtocolRevision, (byte)slot, ShrineIdOf(shrine), txn,
+                    shrine.transform.position.x, shrine.transform.position.y, (ShrineOutcome)flags, origin,
+                    new ShrineChestResult { prefab = 1, lootKind = 1, flags = ShrineChestResult.Locked,
+                        x = shrine.transform.position.x, y = shrine.transform.position.y,
+                        stateFlags = (byte)(flags | ShrineRules.StateFlagRelayPending) });
             MethodInfo builder = AccessTools.Method(typeof(ShrineRules), "BuildUse");
             List<object> args = new List<object> { ProtocolRevision, (byte)slot, ShrineIdOf(shrine), txn,
                 shrine.transform.position.x, shrine.transform.position.y, mode, flags };
@@ -803,6 +895,9 @@ namespace EtgMultiplayer
                 + " identity=product harmony=actual native=fixture unity=0");
 #else
             RunCases();
+#if SHRINE_CHEST_RESULTS
+            RunShrineChestResultCases();
+#endif
             Console.WriteLine("SHRINE-TRANSACTIONS checks=" + checks + " failures=" + failures
                 + " harmony=actual native=fixture unity=0");
 #endif
@@ -2467,8 +2562,8 @@ namespace EtgMultiplayer
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
                 int relays = 0;
                 foreach (SentPacket packet in p.sent) if (packet.packet[4] == ShrineRules.MsgUse) relays++;
-                Check(relays == 0 && NativeFixture.attempts == 1,
-                    "old delivery continued into a replacement target generation");
+                Check(relays > 0 && NativeFixture.attempts == 1, "world snapshot lost or original native effect reran");
+                CheckRetiredShrineAudience(p);
             });
             Case("delivery-target-binding-fence", delegate {
                 EtgMultiplayerPlugin p = Fresh(false);
@@ -2478,8 +2573,7 @@ namespace EtgMultiplayer
                 p.sendCallback = delegate { target.originBinding++; p.sendCallback = null; };
                 Accept(shrine);
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
-                foreach (SentPacket packet in p.sent)
-                    Check(packet.packet[4] != ShrineRules.MsgUse, "old delivery transferred into another binding");
+                CheckRetiredShrineAudience(p);
             });
             Case("delivery-floor-change-drops-old-outbox", delegate {
                 EtgMultiplayerPlugin p = Fresh(false);
@@ -2626,8 +2720,7 @@ namespace EtgMultiplayer
                 };
                 Accept(shrine);
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
-                foreach (SentPacket packet in p.sent)
-                    Check(packet.packet[4] != ShrineRules.MsgUse, "old delivery followed a changed target handle");
+                CheckRetiredShrineAudience(p);
             });
             Case("delivery-target-exact-peer-fence", delegate {
                 EtgMultiplayerPlugin p = Fresh(false);
@@ -2642,8 +2735,7 @@ namespace EtgMultiplayer
                 };
                 Accept(shrine);
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
-                foreach (SentPacket packet in p.sent)
-                    Check(packet.packet[4] != ShrineRules.MsgUse, "replacement target object inherited an old outcome");
+                CheckRetiredShrineAudience(p);
             });
             Case("delivery-target-slot-fence", delegate {
                 EtgMultiplayerPlugin p = Fresh(false);
@@ -2652,8 +2744,7 @@ namespace EtgMultiplayer
                 p.sendCallback = delegate { target.assignedSlot = 2; p.remotePlayers[2] = target; p.sendCallback = null; };
                 Accept(shrine);
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
-                foreach (SentPacket packet in p.sent)
-                    Check(packet.packet[4] != ShrineRules.MsgUse, "old target slot lease followed reassignment");
+                CheckRetiredShrineAudience(p);
             });
             Case("delivery-target-participant-fence", delegate {
                 EtgMultiplayerPlugin p = Fresh(false);
@@ -2662,8 +2753,7 @@ namespace EtgMultiplayer
                 p.sendCallback = delegate { target.participantId = Guid.NewGuid(); p.sendCallback = null; };
                 Accept(shrine);
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
-                foreach (SentPacket packet in p.sent)
-                    Check(packet.packet[4] != ShrineRules.MsgUse, "old delivery followed another participant");
+                CheckRetiredShrineAudience(p);
             });
             Case("observer-notconnected-recovers", delegate {
                 Trio trio = new Trio(); bool disconnected = true;
@@ -2702,7 +2792,8 @@ namespace EtgMultiplayer
                 for (int i = 0; i < 12; i++) { Time.unscaledTime += 0.4f; p.TickShrines(0); }
                 foreach (SentPacket packet in p.sent)
                     Check(packet.target.value != 2 || (packet.packet[4] == ShrineRules.MsgState
-                        && packet.packet[12] == (byte)ShrineVerdict.Recipe),
+                        && packet.packet[12] == (byte)ShrineVerdict.Recipe)
+                        || (packet.packet[4] == ShrineRules.MsgUse && packet.packet.Length == ShrineRules.ChestResultSize),
                         "a later participant inherited the original transaction audience");
             });
             Case("replay-full-receipt-capacity-and-overflow", delegate {
