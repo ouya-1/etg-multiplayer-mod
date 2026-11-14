@@ -169,10 +169,12 @@ public class tk2dSpriteAnimator
 public class Chest : Component
 {
     // Fixture model values, not native numeric identifiers; ordinary chests default to NONE.
-    public enum SpecialChestIdentifier { NONE = 0, RAT = 1 }
+    public enum SpecialChestIdentifier { NONE = 0, NORMAL = 0, RAT = 1 }
     public SpecialChestIdentifier ChestIdentifier;
     public tk2dSpriteAnimator[] SubAnimators;
     public bool IsOpen, pickedUp, IsLocked, IsLockBroken, m_isGlitchChest;
+    public bool IsGlitched { get { return m_isGlitchChest; } }
+    public void StartCoroutine(object routine) { throw new NotSupportedException("Chest exchange is outside this fixture."); }
     public string overrideOpenAnimName, openAnimName = "open";
     public int Quality = 2, IconRemovals, OpenCalls;
     public byte Flags;
@@ -212,11 +214,15 @@ public class CachedChestData
 {
     public static readonly List<CachedChestData> Spawned = new List<CachedChestData>();
     public static bool FailNextSpawn;
-    public readonly int Quality;
-    public readonly byte Flags;
+    public int Quality;
+    public byte Flags;
     public IntVector2 Position;
     public CachedChestData(Chest chest) { Quality = chest.Quality; Flags = chest.Flags; }
     public CachedChestData(string text)
+    {
+        Deserialize(text);
+    }
+    public void Deserialize(string text)
     {
         EtgMultiplayer.ChestCarryWire.Record record;
         if (!EtgMultiplayer.ChestCarryWire.TryParseSerialized(text, out record)) throw new FormatException(text);
@@ -283,6 +289,11 @@ namespace EtgMultiplayer
     public static class FireplaceWire { public const byte EnvironmentKind = 9; }
     public static class KickableWire { public const byte EnvironmentKind = 10; }
     public static class CrestDoorWire { public const byte EnvironmentKind = 11; }
+    public static class DemonFaceWaterWire
+    {
+        public const byte EnvironmentKind = 15;
+        public static object Read(byte[] packet) { throw new NotSupportedException("Demon face water is outside this fixture."); }
+    }
 
     public partial class EtgMultiplayerPlugin
     {
@@ -301,6 +312,15 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting, sessionStarted = true, HasManualPeer = true, replayingEnvironment, replayingTrap;
+        private bool coopChestMode, replayingCoopChestBreak;
+        private const byte EnvironmentSellPit = 16;
+        private void HandleSellPitState(byte[] packet) { }
+        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { }
+        private class ChestChange { public object routine; }
+        private ChestChange ChangeCoopChest(Chest chest, bool mode) { return new ChestChange(); }
+        private void UpdateCoopChestMode() { }
+        private object RunChestExchange(Chest chest, bool open) { throw new NotSupportedException("Chest exchange is outside this fixture."); }
+        private void HandleDemonFaceWaterState(object state) { throw new NotSupportedException("Demon face water is outside this fixture."); }
         private int hostFloorCounter = 5, myFloor = 5, environmentActorSlot;
         private byte mySlot;
         private uint sessionEpoch = 1;
@@ -508,8 +528,17 @@ namespace EtgMultiplayer
             Check(client.item.Cache.Count == 0 && source.gameObject.DestroyCalls == 0 && client.pendingChestCarries.Count == 0,
                 "rejection leaves actor source and cache unchanged");
             client.UseScene(); ChestCarryEffectPrefix(client.item, client.player);
+            client.myFloor = 6;
             client.ClearChestCarrySources();
-            Check(client.pendingChestCarries.Count == 0 && client.item.Cache.Count == 0, "floor clear drops only unapproved source transactions");
+            Check(client.pendingChestCarries.Count == 1 && client.item.Cache.Count == 0,
+                "floor clear retains unanswered source token without accepting speculative cache");
+            host.hostFloorCounter = 6;
+            host.UseScene();
+            host.HandleChestCarry(client.pendingChestCarries[client.pendingChestCarryOrder[0]].packet,
+                new Peer { assignedSlot = 1, handle = new PeerHandle(1) });
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            Check(client.pendingChestCarries.Count == 0 && client.item.Cache.Count == 0,
+                "unadmitted old-floor source is explicitly rejected after retry");
         }
         private static void TestHostAndFloor()
         {
@@ -693,6 +722,146 @@ namespace EtgMultiplayer
             Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
                 "old and current ordinal completions both settle their original cache references");
         }
+        private static void TestAuthoritativeCache(bool ackFirst)
+        {
+            Time.unscaledTime = 0;
+            int hostQuality = ackFirst ? ChestCarryWire.QualityA : ChestCarryWire.QualityD;
+            byte hostFlags = ackFirst ? ChestCarryWire.FlagMask : (byte)0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            Chest source = client.AddChest(10.125f, 12.1875f);
+            source.Quality = ackFirst ? ChestCarryWire.QualityD : ChestCarryWire.QualityS;
+            source.Flags = ackFirst ? (byte)0 : ChestCarryWire.FlagMask;
+            client.room.Selected = source;
+            client.chestCarryScratch.Add(new CachedChestData(source));
+            client.AnnounceChestCarry(client.item, client.chestCarryScratch, true, source);
+            uint token = client.pendingChestCarryOrder[0];
+            PendingChestCarry pending = client.pendingChestCarries[token];
+            CachedChestData originalCache = pending.chests[0];
+            byte[] request = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Chest hostSource = host.AddChest(10.125f, 12.1875f);
+            hostSource.Quality = hostQuality;
+            hostSource.Flags = hostFlags;
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1), loadedFloor = 5 };
+            host.peers.Add(peer.handle, peer);
+            host.HandleChestCarry(request, peer);
+            HostChestCarry entry = host.hostChestCarries[ChestCarryKey(1, token)];
+            Check(entry.records[0].quality == hostQuality && entry.records[0].flags == hostFlags
+                && entry.doubleTeleporters, "resolved host entity supplies quality and all four flags while retaining remote synergy");
+            byte[] ack = host.LastPacket(ChestCarryWire.MsgChestCarryAck);
+            byte[] state = host.LastPacket(MsgEnvironmentState);
+            if (!ackFirst)
+            {
+                client.Receive(state);
+                Check(client.item.Cache.Count == 0 && !pending.authorityReceived && !pending.sourceAccepted,
+                    "retirement arriving before authority cannot persist the client quality");
+            }
+            client.Receive(ack);
+            if (ackFirst) client.Receive(state);
+            Check(pending.authorityReceived && pending.sourceAccepted && client.item.Cache.Count == 1
+                && ReferenceEquals(client.item.Cache[0], originalCache) && originalCache.Quality == hostQuality
+                && originalCache.Flags == hostFlags, "ACK updates held cache in place before acceptance");
+            byte slot; uint retryToken; List<ChestCarryWire.Record> retryRecords;
+            Check(ChestCarryWire.ReadCarry(pending.packet, out slot, out retryToken, out retryRecords)
+                && retryToken == token && retryRecords[0].quality == hostQuality
+                && retryRecords[0].flags == hostFlags && retryRecords[0].DoubleTeleporters,
+                "retry packet carries the accepted authority and unchanged token");
+            host.UseScene();
+            host.HandleChestCarry(request, peer);
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            Check(client.item.Cache.Count == 1 && originalCache.Quality == hostQuality
+                && host.hostChestCarries.Count == 1 && source.gameObject.DestroyCalls == 1 && hostSource.gameObject.DestroyCalls == 1,
+                "duplicate original request replays host authority without repeated cache or retirement");
+            string saved = originalCache.Serialize();
+            EtgMultiplayerPlugin rejoined = new EtgMultiplayerPlugin(1);
+            rejoined.item.Cache.Add(new CachedChestData(saved));
+            ChestCarryMidGamePostfix(rejoined.item);
+            byte[] restored = rejoined.LastPacket(ChestCarryWire.MsgChestCarry);
+            List<ChestCarryWire.Record> restoredRecords;
+            Check(ChestCarryWire.ReadCarry(restored, out slot, out retryToken, out restoredRecords)
+                && restoredRecords[0].sourceId == 0 && restoredRecords[0].quality == hostQuality
+                && restoredRecords[0].flags == hostFlags, "saved accepted cache reannounces authority through native no-source restore branch");
+            client.UseScene(); client.myFloor = 6; client.ClearChestCarrySources();
+            Check(pending.sourceId == 0 && pending.records[0].quality == hostQuality
+                && pending.chests[0].Quality == hostQuality, "next floor retains authority after detaching source");
+            host.UseScene(); host.hostFloorCounter = 6; peer.loadedFloor = 6;
+            CachedChestData.Spawned.Clear();
+            host.TickChestCarryPlan(); Time.unscaledTime = 2; host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 1 && CachedChestData.Spawned[0].Quality == (ackFirst ? ChestCarryWire.QualityS : ChestCarryWire.QualityC)
+                && CachedChestData.Spawned[0].Flags == hostFlags,
+                "next-floor double teleporter upgrades host A to S or D to C with authoritative special flags");
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryRemove));
+            Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
+                "authoritative placement settles the same cached reference");
+        }
+
+        private static void TestLostAuthorityAcrossFloor(bool placedBeforeRetry)
+        {
+            Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            Chest source = client.AddChest(10, 12);
+            source.Quality = ChestCarryWire.QualityD;
+            client.room.Selected = source;
+            ChestCarryEffectPrefix(client.item, client.player);
+            uint token = client.pendingChestCarryOrder[0];
+            byte[] request = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Chest hostSource = host.AddChest(10, 12);
+            hostSource.Quality = ChestCarryWire.QualityS;
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1) };
+            host.HandleChestCarry(request, peer);
+            client.Receive(host.LastPacket(MsgEnvironmentState));
+            client.myFloor = 6; client.ClearChestCarrySources(); client.scene.Clear(); client.environmentStates.Clear();
+            Time.unscaledTime = 1;
+            client.TickChestCarryAnnounces();
+            Check(client.pendingChestCarries.ContainsKey(token) && client.item.Cache.Count == 0,
+                "lost authority remains retryable across floor with no speculative persisted value");
+            host.UseScene(); host.hostFloorCounter = 6;
+            if (placedBeforeRetry)
+            {
+                host.TickChestCarryPlan(); Time.unscaledTime = 3; host.TickChestCarryPlan();
+            }
+            host.HandleChestCarry(client.LastPacket(ChestCarryWire.MsgChestCarry), peer);
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            if (placedBeforeRetry)
+            {
+                PendingChestCarry awaiting;
+                Check(client.item.Cache.Count == 0 && client.pendingChestCarries.TryGetValue(token, out awaiting)
+                    && !awaiting.authorityReceived,
+                    "already placed duplicate with zero authority records never accepts speculative cache");
+                byte[] settlement = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
+                client.Receive(settlement);
+                client.Receive(settlement);
+                Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
+                    "placement before ACK settles original token without resurrecting carried cache");
+                return;
+            }
+            Check(client.item.Cache.Count == 1 && client.item.Cache[0].Quality == ChestCarryWire.QualityS
+                && client.pendingChestCarries[token].records[0].quality == ChestCarryWire.QualityS,
+                "cross-floor duplicate recovers original host authority after source retirement");
+        }
+
+        private static void TestAuthorityAckWire()
+        {
+            var records = new List<ChestCarryWire.Record> { new ChestCarryWire.Record { quality = 5, flags = 15, pad = 1 } };
+            byte[] ack = ChestCarryWire.BuildAck(9, ChestCarryWire.AckRegistered, 0, records);
+            uint token; byte status, reason; List<ChestCarryWire.Record> accepted;
+            Check(ack.Length == 17 && ChestCarryWire.ReadAck(ack, out token, out status, out reason, out accepted)
+                && accepted.Count == 1 && accepted[0].quality == 5 && accepted[0].flags == 15 && accepted[0].DoubleTeleporters,
+                "authoritative ACK roundtrips quality flags and synergy");
+            byte[] truncated = new byte[16]; Array.Copy(ack, truncated, 16);
+            Check(!ChestCarryWire.ValidateCarryAck(truncated), "truncated authority ACK rejected");
+            byte[] trailing = new byte[18]; Array.Copy(ack, trailing, ack.Length);
+            Check(!ChestCarryWire.ValidateCarryAck(trailing), "trailing authority ACK rejected");
+            ack[14] = 255;
+            Check(!ChestCarryWire.ValidateCarryAck(ack), "unknown authority quality rejected at wire boundary");
+            Check(!ChestCarryWire.ValidateCarryAck(ChestCarryWire.BuildAck(9, ChestCarryWire.AckRegistered, 0)),
+                "registered ACK cannot omit authority");
+            Check(ChestCarryWire.ValidateCarryAck(ChestCarryWire.BuildAck(9, ChestCarryWire.AckDuplicate, 0))
+                && ChestCarryWire.ValidateCarryAck(ChestCarryWire.BuildAck(9, ChestCarryWire.AckRejected, ChestCarryWire.ReasonSource)),
+                "terminal duplicate and rejection retain empty ACK format");
+        }
+
         public static int Main()
         {
             TestClientSource(false);
@@ -703,6 +872,11 @@ namespace EtgMultiplayer
             TestOwnerSlotsAndWire();
             TestMissedPlacementAcrossFloors();
             TestPartialResultsAcrossFloors();
+            TestAuthoritativeCache(false);
+            TestAuthoritativeCache(true);
+            TestLostAuthorityAcrossFloor(false);
+            TestLostAuthorityAcrossFloor(true);
+            TestAuthorityAckWire();
             Check(AkSoundEngine.Events.Count > 0 && SpawnManager.VfxPositions.Count > 0, "native event and teleport VFX ports are actually called");
             Console.WriteLine("CHEST_SOURCE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;

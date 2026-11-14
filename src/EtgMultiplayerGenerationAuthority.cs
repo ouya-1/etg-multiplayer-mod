@@ -397,6 +397,27 @@ namespace EtgMultiplayer
         private static string GenAuthorityKeyEncounter(string guid) { return "E:" + guid; }
         private static string GenAuthorityKeyRoom(string guid) { return "R:" + guid; }
 
+        public static bool GenAuthOverrideClover(Type __0, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __0 != typeof(SevenLeafCloverItem)) return true;
+            string value;
+            if (!plugin.GenAuthorityTryOverride("P:SevenLeafClover", out value)) return true;
+            __result = value == "1";
+            return false;
+        }
+
+        public static void GenAuthRecordClover(Type __0, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted
+                || __0 != typeof(SevenLeafCloverItem)) return;
+            if (!plugin.IsClient)
+                __result |= plugin.generationAssemblyOpen ? plugin.generationRemoteClover : plugin.RemoteTeamHasClover();
+            if (genDiagOpen && plugin.generationAssemblyOpen)
+                genDiagSeen["P:SevenLeafClover"] = __result ? "1" : "0";
+        }
+
         // ---- 覆盖钩子（prefix）：客户端生成窗口内返回主机快照值并跳过本机计算 ----
         // 诊断 postfix（GenDiagXxx）仍在后面跑，记录的是覆盖后的值——这正是客户端实际用于生成的值。
         // 这些方法必须是 static；通过 Instance 访问覆盖表。返回值 true=继续原方法，false=跳过。
@@ -532,10 +553,14 @@ namespace EtgMultiplayer
         private void InstallGenerationAuthorityHooks(Harmony harmony)
         {
             InstallDungeonLayoutHooks(harmony);
+            InstallCloverHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorReached"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeGenerationAssemblyReads"));
             Type stats = typeof(GameStatsManager);
             Type self = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll", new Type[] { typeof(Type) }),
+                prefix: new HarmonyMethod(self, "GenAuthOverrideClover"),
+                postfix: new HarmonyMethod(self, "GenAuthRecordClover"));
             PatchGenAuth(harmony, AccessTools.Method(stats, "GetFlag", new Type[] { typeof(GungeonFlags) }), self, "GenAuthOverrideFlag");
             PatchGenAuth(harmony, AccessTools.Method(stats, "GetPlayerStatValue", new Type[] { typeof(TrackedStats) }), self, "GenAuthOverrideStat");
             PatchGenAuth(harmony, AccessTools.Method(stats, "GetPlayerMaximum", new Type[] { typeof(TrackedMaximums) }), self, "GenAuthOverrideMax");

@@ -329,7 +329,9 @@ namespace EtgMultiplayer
                 || type == MsgVitalsReport || type == MsgVitalsSnapshot
                 || type == MsgSuperhotReport || type == MsgSuperhotState
                 || type == MsgSpiceState
+                || type == MsgCloverReport
                 || type == MsgPickupDrop || type == MsgPickupSpawn
+                || type == MsgSellPickup || type == MsgSellControl
                 || type == MsgPickupClaim || type == MsgPickupRemove || type == MsgSettlement
                 || type == MsgPickupAck || type == MsgPickupDropAck || type == MsgPickupReject
                 || type == MsgNpcTradeRequest || type == MsgNpcTradeReply
@@ -733,6 +735,11 @@ namespace EtgMultiplayer
             // Receiver storage ACKs do not authorize gameplay or complete recovery.
             if (packet[4] == AuthoredAudioDeliveryWire.AckMessage)
             { HandleAuthoredAudioDeliveryAck(packet, connection); return; }
+            if (packet[4] == MsgSellControl)
+            {
+                if (currentEnvelopeBinding == connection.originBinding) HandleSellControl(packet, source);
+                return;
+            }
             if (packet[4] == GunSoulResetWire.AckMessage) { HandleGunSoulAck(packet, connection.assignedSlot); return; }
             if (packet[4] == MsgHuntProgressAck)
             { HandleHuntProgressAck(packet, connection); return; }
@@ -802,6 +809,8 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgSuperhotReport && currentEnvelopeBinding == connection.originBinding)
                 HandleSuperhotReport(packet, connection);
             else if (packet[4] == MsgSpiceState) HandleSpiceState(packet, connection);
+            else if (packet[4] == MsgCloverReport && currentEnvelopeBinding == connection.originBinding)
+                HandleCloverReport(packet, connection);
             // P5-10：客户端上报"我（本机这名玩家）累计拾取了多少 A/S"。槽位取这一条连接的分配结果，
             // 不信包内自称；累计量上报因此在主机侧是幂等的（重复到达 delta = 0）。
             else if (packet[4] == MsgMagnificencePickup) HandleMagnificencePickupPacket(connection.assignedSlot, packet);

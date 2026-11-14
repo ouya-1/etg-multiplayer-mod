@@ -31,8 +31,8 @@ SHA256 `2927F6DC7F4E8AEE96F2B944AFA8BCAA8A29020586E41FAB9314E8BC54BC0EAF`），�
 ## 使用步骤
 
 1. 收集 ID：**主机侧一个、客机侧一个，共两个**。玩家发来的应是**完整字符串含前缀**，形如
-   `H262-7f3a9c21-om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` / `C262-7f3a9c21-om_...`
-   （`H` 主机 / `C` 客机 / `S` 单机；兼容号当前 `262`（运行时 `WireProtocol.CompatibilityRevision`，真源 `src/EtgMultiplayerProtocol.cs` 的 `public const int CompatibilityRevision`，内包wire byte仍255）；8 位十六进制是会话 tag；角色字母大小写不限）。
+   `H284-7f3a9c21-om_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` / `C284-7f3a9c21-om_...`
+   （`H` 主机 / `C` 客机 / `S` 单机；源码兼容号当前 `284`（运行时 `WireProtocol.CompatibilityRevision`，真源 `src/EtgMultiplayerProtocol.cs` 的 `public const int CompatibilityRevision`，内包wire byte仍255）；正式发行271保持原状，诊断号按实际运行版本。8 位十六进制是会话 tag；角色字母大小写不限）。
    两侧 ID 的会话 tag 通常相同，可据此人工核对；无会话时为 `00000000`。
    只有一侧时也继续，但要在报告里说明无法做两侧对比。
 2. 复制下面的「提示词正文」，替换 `<ID1>` / `<ID2>`，粘贴给 agent。
@@ -66,7 +66,7 @@ ID1：<ID1>
 ID2：<ID2>
 
 ID 格式为 `<角色><协议号>-<会话tag>-<message_id>`：`H` 主机 / `C` 客机 / `S` 单机，
-兼容号是 `WireProtocol.CompatibilityRevision`（当前 `262`，真源 `src/EtgMultiplayerProtocol.cs` 的 `public const int CompatibilityRevision`；内包wire byte255独立），8 位十六进制是会话 tag
+兼容号是 `WireProtocol.CompatibilityRevision`（源码当前 `284`，真源 `src/EtgMultiplayerProtocol.cs` 的 `public const int CompatibilityRevision`；正式发行271未升级，内包wire byte255独立），8 位十六进制是会话 tag
 （无会话时为 `00000000`），最后是消息 ID。
 玩家可能只发了裸 `om_...`：也接受。角色字母大小写不限（脚本规范化为大写）。
 前缀与载荷**内容**不一致时只告警，并以载荷为准；但前缀**语法**必须合法
@@ -88,7 +88,7 @@ ID 格式为 `<角色><协议号>-<会话tag>-<message_id>`：`H` 主机 / `C` �
   取 `message_id`），但真实通道尚未验收；未知旧包不能假装兼容。
 - 上述目录必须尚不存在；脚本不会覆盖。独立机器可用 -OutputRoot 指定已有安全根目录。
 - -AllowNetwork 是触网防误用开关，不代表已获用户授权或通过平台验证。
-- `-Id` 接受带前缀（`H262-7f3a9c21-om_...`，角色字母大小写不限）与裸 `om_...` 两种形式。
+- `-Id` 接受带前缀（`H284-7f3a9c21-om_...`，角色字母大小写不限）与裸 `om_...` 两种形式。
   前缀语法非法（缺协议号/tag、tag 非 8 位十六进制等）会返回 `DIAG_INVALID_ID`；改发裸 ID 即可。
 - 凭据从 Windows Credential Manager 自动读取（git credential，host 为 etg-diag-log）。
   不要向用户索要 App Secret，也不要把它写进任何文件、命令或报告。
@@ -225,7 +225,7 @@ App-A 的读权限必须保持零，不因自动撤回失败而自行加权限�
 - 会话 tag：主机 `BeginWireSession` 打印 opened；客机 `AcceptWireSession` 只接受值、不打印。
   重连可保留 tag，同 tag 也不等于同一轮 run。当前 pid 日志不等于当前会话日志；
   找不到边界时不可用全文兜底。
-- 兼容号：`WireProtocol.CompatibilityRevision`（`src/EtgMultiplayerProtocol.cs` 的 `public const int CompatibilityRevision`），当前 `262`；内包wire byte255独立保留。
+- 兼容号：`WireProtocol.CompatibilityRevision`（`src/EtgMultiplayerProtocol.cs` 的 `public const int CompatibilityRevision`），源码当前 `284`；正式发行271未升级，内包wire byte255独立保留。
   上传 ID 与载荷protocol携兼容号；两侧不一致说明日志可能不同局。
 - ID 前缀里的会话 tag 仅供人工核对；**配对权威是载荷内的 tag 和范围**，
   不得要求客机必须出现 opened 行。

@@ -108,6 +108,7 @@ public class PickupObject : Component, IPlayerInteractable
     public string name = "fake pickup";
     public bool HasBeenStatProcessed, HasProcessedStatMods, destroyed;
     public bool IgnoredByRat, ClearIgnoredByRatFlagOnPickup;
+    public bool IsBeingSold;
     public readonly List<object> primitives = new List<object>();
     public virtual void MidGameSerialize(List<object> values) { values.AddRange(primitives); }
 }
@@ -118,6 +119,8 @@ public class Gun : PickupObject
     public List<int> DuctTapeMergedGunIDs;
 }
 public class PassiveItem : PickupObject { protected bool m_pickedUpThisRun; }
+public class SpiceItem : PassiveItem { }
+public static class GlobalItemIds { public const int Spice = 276; }
 public class PlayerItem : PickupObject
 {
     protected bool m_pickedUpThisRun;
@@ -188,10 +191,18 @@ namespace EtgMultiplayer
         private readonly Guid participantId = new Guid("00000000-0000-0000-0000-000000000001");
         private readonly Dictionary<int, Guid> slots = new Dictionary<int, Guid>();
         private readonly List<byte[]> fakeBroadcasts = new List<byte[]>();
+        private readonly HashSet<Guid> fakeCreationFailures = new HashSet<Guid>();
+        private readonly List<Guid> fakeCreationOwners = new List<Guid>();
+        private readonly List<int> fakeCreationPickupIds = new List<int>();
+        private bool fakePedestalPositionAvailable = true;
+        private int fakePedestalPositionAttempts;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private bool IsClient { get { return client; } }
         private struct PeerHandle { public int value; }
-        private sealed class Peer { public int assignedSlot; public Guid participantId; }
+        private sealed class Peer { public int assignedSlot; public Guid participantId; public float lastRx; }
+        private const float PeerTimeout = 8f;
+        private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
+        private void SendPickupOutcomePacket(byte[] packet, Peer peer) { fakeResends++; }
 
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private Guid ParticipantForSlot(int slot)
@@ -207,6 +218,7 @@ namespace EtgMultiplayer
         private void PublishPickupDefinition(NetPickup entry) { fakeDefinitions++; }
         private void BroadcastRunPacket(byte[] packet) { fakeBroadcasts.Add(packet); }
         private bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player) { return true; }
+        private void ResetCoinPickupLatch(CurrencyPickup pickup) { }
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
         { if (!canAcquire) return false; fakeAcquisitions++; return true; }
         private void NpcRewardPickupGate(PickupObject pickup, ref bool blocked) { }
@@ -224,12 +236,19 @@ namespace EtgMultiplayer
         private static void DestroyGroundPickup(PickupObject pickup, string reason)
         { if (pickup != null) { pickup.destroyed = true; pickup.gameObject.SetActive(false); } }
         private bool TryPersonalPedestalPosition(PersonalLootTemplate template, out Vector2 position)
-        { position = template.position; return true; }
+        { fakePedestalPositionAttempts++; position = template.position; return fakePedestalPositionAvailable; }
         private NetPickup CreatePedestalPickup(int id, PickupState state, Vector2 position, Guid owner,
             byte variant, RewardPedestal pedestal)
-        { NetPickup entry = CreateOwnedSharedPickup(id, state, position, owner); entry.pedestalVariant = variant; return entry; }
+        {
+            NetPickup entry = CreateOwnedSharedPickup(id, state, position, owner);
+            if (entry != null) entry.pedestalVariant = variant;
+            return entry;
+        }
         private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
         {
+            fakeCreationOwners.Add(owner);
+            fakeCreationPickupIds.Add(state.pickupId);
+            if (fakeCreationFailures.Contains(owner)) return null;
             PickupObject pickup = FakePickup(state.pickupId, state.kind, PickupObjectDatabase.GetById(state.pickupId).quality);
             pickup.transform.position = position;
             NetPickup entry = new NetPickup { netId = id, pickupObjectId = state.pickupId,
@@ -263,6 +282,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Fresh(int count)
         {
             LootEngine.notes = 0;
+            Time.unscaledTime = 0;
             GameManager.Instance = new GameManager();
             PickupObjectDatabase.Instance = new PickupObjectDatabase();
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
@@ -325,6 +345,161 @@ namespace EtgMultiplayer
         private static int checks, failures;
         private static void Check(bool condition, string message)
         { checks++; if (!condition) { failures++; Console.WriteLine("FAIL " + message); } }
+
+        private static void RunPersonalLootRetryTests()
+        {
+            int initialChecks = checks, initialFailures = failures;
+            for (byte kind = 1; kind <= 3; kind++)
+            {
+                string label = "personal retry kind=" + kind + " ";
+                EtgMultiplayerPlugin plugin = Fresh(4);
+                PickupObject source = FakePickup(6010 + kind, kind, PickupObject.ItemQuality.A);
+                PickupObjectDatabase.Instance.byId[source.PickupObjectId] = source;
+                plugin.fakeCreationFailures.Add(plugin.slots[1]);
+                bool aborted = false;
+                try { plugin.RegisterPersonalWorldLoot(source, CapturePickupState(source), kind == 3); }
+                catch (InvalidOperationException error)
+                {
+                    aborted = true;
+                    Console.WriteLine("OBSERVED " + label + error.Message);
+                }
+                Check(!aborted, label + "null creation does not abort later slots");
+                PersonalLootTemplate template = plugin.personalLootTemplates[0];
+                Dictionary<int, int> rolls = plugin.personalRewardRolls[template.token];
+                int cachedId = rolls[1];
+                Check(!template.materializedSlots.Contains(1), label + "failed slot remains eligible for backfill");
+                Check(CountOwner(plugin, 1) == 0, label + "failed creation publishes no owned pickup");
+                Check(CountOwner(plugin, 2) == 1 && CountOwner(plugin, 3) == 1,
+                    label + "later slots receive their copies in the same registration");
+                NetPickup host = Entry(plugin, 0, source.PickupObjectId);
+                Check(host != null && host.pickup == source, label + "host keeps original live pickup");
+                Check(plugin.fakeCreationOwners.Count == 3 && plugin.fakeDefinitions == 3,
+                    label + "only successful host and remote copies are published");
+                Check(template.materializedSlots.Count == 3, label + "only successful slots are marked");
+                Check(plugin.personalWorldLootCreated + plugin.personalBossLootCreated == 3,
+                    label + "failed creation is excluded from created totals");
+                Check(plugin.personalRewardRolls.Count == 1 && rolls.Count == 3 && cachedId != source.PickupObjectId,
+                    label + "one token caches independent equipment rolls including failed slot");
+                Check(plugin.fakeCreationPickupIds[0] == cachedId, label + "factory first receives the cached roll");
+
+                PickupObjectDatabase.Instance.Objects.Clear();
+                for (int quality = 0; quality <= 5; quality++)
+                {
+                    PickupObject replacement = FakePickup(7000 + kind * 10 + quality, kind, (PickupObject.ItemQuality)quality);
+                    PickupObjectDatabase.Instance.Objects.Add(replacement);
+                    PickupObjectDatabase.Instance.byId[replacement.PickupObjectId] = replacement;
+                }
+                aborted = false;
+                try { plugin.BackfillPersonalLootForLateJoins(); }
+                catch (InvalidOperationException error)
+                {
+                    aborted = true;
+                    Console.WriteLine("OBSERVED " + label + "backfill " + error.Message);
+                }
+                Check(!aborted, label + "persistent creation failure does not abort backfill");
+                Check(plugin.fakeCreationOwners.Count == 4 && !template.materializedSlots.Contains(1),
+                    label + "persistent failure is retried and stays eligible");
+                Check(CountOwner(plugin, 2) == 1 && CountOwner(plugin, 3) == 1 && plugin.fakeDefinitions == 3,
+                    label + "failed backfill never republishes successful owners");
+                plugin.fakeCreationFailures.Clear();
+                plugin.BackfillPersonalLootForLateJoins();
+                NetPickup recovered = Entry(plugin, 1, cachedId);
+                Check(recovered != null && CountOwner(plugin, 1) == 1,
+                    label + "failed owner receives exactly one copy after recovery");
+                Check(recovered != null && recovered.state.kind == kind && recovered.rainbowGroup == null,
+                    label + "recovered equipment retains its kind and ordinary ownership");
+                Check(plugin.fakeCreationOwners.Count == 5 && plugin.fakeCreationPickupIds[4] == cachedId,
+                    label + "recovery reuses cached roll despite changed available pool");
+                Check(object.ReferenceEquals(rolls, plugin.personalRewardRolls[template.token])
+                    && rolls.Count == 3 && rolls[1] == cachedId,
+                    label + "original token and failed-slot roll remain cached");
+                Check(template.materializedSlots.Count == 4 && plugin.fakeDefinitions == 4,
+                    label + "recovery marks and publishes only the missing owner");
+                Check((kind == 3 ? plugin.personalBossLootCreated : plugin.personalWorldLootCreated) == 4,
+                    label + "recovery completes the correct reward total");
+                int attempts = plugin.fakeCreationOwners.Count;
+                for (int repeat = 0; repeat < 3; repeat++) plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.fakeCreationOwners.Count == attempts && plugin.fakeDefinitions == 4
+                    && plugin.netPickupsById.Count == 4, label + "repeated backfill never recreates or republishes copies");
+            }
+
+            EtgMultiplayerPlugin late = Fresh(1);
+            PickupObject lateSource = PickupObjectDatabase.GetById(2104);
+            late.RegisterPersonalWorldLoot(lateSource, CapturePickupState(lateSource), false);
+            PersonalLootTemplate lateTemplate = late.personalLootTemplates[0];
+            Check(lateTemplate.materializedSlots.SetEquals(new int[] { 0 })
+                && late.fakeCreationOwners.Count == 0 && late.personalRewardRolls.Count == 0,
+                "personal unregistered owners neither materialize nor consume rolls");
+            late.slots[2] = new Guid("00000000-0000-0000-0000-000000000003");
+            late.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(late, 2) == 1 && lateTemplate.materializedSlots.SetEquals(new int[] { 0, 2 }),
+                "personal newly registered owner receives the missing copy");
+            late.BackfillPersonalLootForLateJoins();
+            Check(late.fakeCreationOwners.Count == 1 && late.fakeDefinitions == 2,
+                "personal repeated late-join backfill remains idempotent");
+
+            EtgMultiplayerPlugin rainbow = Fresh(2);
+            AddMenu(rainbow, 800);
+            NetPickup selected = Entry(rainbow, 1, 1800);
+            RainbowLootGroup selectedGroup = selected.rainbowGroup;
+            RemoteClaim(rainbow, 1, selected);
+            foreach (PersonalLootTemplate template in rainbow.personalLootTemplates) template.materializedSlots.Remove(1);
+            int rainbowAttempts = rainbow.fakeCreationOwners.Count;
+            rainbow.fakeCreationFailures.Add(rainbow.slots[1]);
+            rainbow.BackfillPersonalLootForLateJoins();
+            rainbow.fakeCreationFailures.Clear();
+            rainbow.BackfillPersonalLootForLateJoins();
+            Check(selectedGroup.selectedOwners.Contains(rainbow.slots[1]) && CountOwner(rainbow, 1) == 0,
+                "personal selected rainbow owner never regains a menu during failure recovery");
+            Check(rainbow.fakeCreationOwners.Count == rainbowAttempts && rainbow.personalRewardRolls.Count == 0,
+                "personal selected rainbow owner bypasses both factory and independent rolls");
+
+            EtgMultiplayerPlugin pedestal = Fresh(4);
+            PersonalLootTemplate pedestalTemplate = new PersonalLootTemplate {
+                state = CapturePickupState(PickupObjectDatabase.GetById(2104)), token = "pedestal-retry",
+                pedestalVariant = 1, bossReward = true
+            };
+            pedestal.personalLootTemplates.Add(pedestalTemplate);
+            pedestal.fakeCreationFailures.Add(pedestal.slots[1]);
+            pedestal.BackfillPersonalLootForLateJoins();
+            int pedestalRoll = pedestal.personalRewardRolls[pedestalTemplate.token][1];
+            Check(!pedestalTemplate.materializedSlots.Contains(1) && CountOwner(pedestal, 1) == 0,
+                "personal pedestal null creation leaves failed slot eligible");
+            Check(CountOwner(pedestal, 0) == 1 && CountOwner(pedestal, 2) == 1 && CountOwner(pedestal, 3) == 1,
+                "personal pedestal failure preserves host and later slots");
+            Check(pedestal.fakeDefinitions == 3 && pedestal.personalBossLootCreated == 3,
+                "personal pedestal failure is neither published nor counted as created");
+            pedestal.fakeCreationFailures.Clear();
+            pedestal.BackfillPersonalLootForLateJoins();
+            NetPickup pedestalCopy = Entry(pedestal, 1, pedestalRoll);
+            Check(pedestalCopy != null && pedestalCopy.pedestalVariant == 1 && CountOwner(pedestal, 1) == 1,
+                "personal pedestal recovery preserves cached item and pedestal variant");
+            pedestal.BackfillPersonalLootForLateJoins();
+            Check(pedestal.fakeCreationOwners.Count == 5 && pedestal.fakeDefinitions == 4
+                && pedestal.personalBossLootCreated == 4, "personal pedestal recovery publishes each owner once");
+
+            pedestal = Fresh(2);
+            pedestalTemplate = new PersonalLootTemplate {
+                state = CapturePickupState(PickupObjectDatabase.GetById(2104)), token = "pedestal-placement",
+                pedestalVariant = 1, bossReward = true
+            };
+            pedestal.personalLootTemplates.Add(pedestalTemplate);
+            pedestal.fakePedestalPositionAvailable = false;
+            Time.unscaledTime = 10f;
+            pedestal.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(pedestal, 0) == 1 && !pedestalTemplate.materializedSlots.Contains(1)
+                && pedestalTemplate.pedestalPlacementRetryAt == 11f, "personal pedestal placement failure preserves retry deadline");
+            pedestal.fakePedestalPositionAvailable = true;
+            Time.unscaledTime = 10.5f;
+            pedestal.BackfillPersonalLootForLateJoins();
+            Check(pedestal.fakePedestalPositionAttempts == 1 && pedestal.fakeCreationOwners.Count == 1,
+                "personal pedestal placement waits until the existing deadline");
+            Time.unscaledTime = 11f;
+            pedestal.BackfillPersonalLootForLateJoins();
+            Check(pedestal.fakePedestalPositionAttempts == 2 && pedestal.fakeCreationOwners.Count == 2
+                && CountOwner(pedestal, 1) == 1, "personal pedestal placement resumes at its deadline");
+            Console.WriteLine("PERSONAL_LOOT checks=" + (checks - initialChecks) + " failures=" + (failures - initialFailures));
+        }
 
         public static int RunRainbowTests()
         {
@@ -471,6 +646,7 @@ namespace EtgMultiplayer
             Check(RainbowLootProcessingPrefix(null, null, ref unchanged) && unchanged == marker, "client factory remains native");
             Instance = null;
             Check(RainbowLootProcessingPrefix(null, null, ref unchanged), "absent plugin remains native");
+            RunPersonalLootRetryTests();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

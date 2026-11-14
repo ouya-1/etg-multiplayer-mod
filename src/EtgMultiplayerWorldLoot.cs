@@ -811,7 +811,7 @@ namespace EtgMultiplayer
                     ? state : RollPersonalRewardState(state, slot, template.token);
                 int id = nextPickupNetId++;
                 NetPickup copy = CreateOwnedSharedPickup(id, personal, template.position, owner);
-                if (copy == null) throw new InvalidOperationException("Could not instantiate a personal reward.");
+                if (copy == null) { template.materializedSlots.Remove(slot); return; }
                 copy.rainbowGroup = template.rainbowGroup;
                 if (personal.pickupId != state.pickupId)
                     LogBoth("Personal world reward rolled slot=" + slot + " from=" + state.pickupId

@@ -692,7 +692,7 @@ namespace EtgMultiplayer
         // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
         // #940: compatibility 281 carries actual Trigger forceZ, height and signed launcher boost;
         // shard records 24→28B and death-drop records 28→32B; gameplay wire byte255 stays unchanged.
-        public const int CompatibilityRevision = 282;
+        public const int CompatibilityRevision = 284;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -720,6 +720,7 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         private static readonly byte[] RunScopedTypes = new byte[]
         {
+            0x5C,
             // #614/#615/#616/#619-#622: the Gunon Past scene is a different floor from the one the
             // host is standing on, so both PastScene types are run scoped like 0xCF (boss music).
             0xF5, // PastSceneWire.Message: Past scene state fragments

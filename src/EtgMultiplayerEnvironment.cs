@@ -675,6 +675,7 @@ namespace EtgMultiplayer
             InstallCrestStateHooks(harmony);
             InstallTorchHooks(harmony);
             InstallDemonFaceWaterHooks(harmony);
+            InstallSellPresentationHooks(harmony);
             Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(AccessTools.Method(typeof(CursePotController), "Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("CursePotUpdatePrefix")),
@@ -2588,7 +2589,8 @@ namespace EtgMultiplayer
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
                 Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
             }
-            BroadcastWorldPacket(packet);
+            if (state.kind == EnvironmentSellPit) SendSellPitSnapshot(state, packet);
+            else BroadcastWorldPacket(packet);
             state.lastStatus = status;
             state.lastPublished = Time.unscaledTime;
         }
@@ -2596,6 +2598,11 @@ namespace EtgMultiplayer
         private void HandleEnvironmentState(byte[] packet)
         {
             if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (packet[25] == EnvironmentSellPit)
+            {
+                HandleSellPitState(packet);
+                return;
+            }
             if (packet[25] == EnvironmentCursePot)
             {
                 HandleCursePotState(packet);
@@ -3519,6 +3526,7 @@ namespace EtgMultiplayer
         private void TickEnvironment(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady()) return;
+            TickSellPresentation();
             TickCursePotStates();
             TickPressureDoorTerminals(dt);
             TickFireplaces(dt);
@@ -3542,6 +3550,8 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 TickClientDragunBridge();
+                foreach (EnvironmentState state in environmentStates.Values)
+                    if (state.kind == EnvironmentSellPit && !state.terminalTrigger) ApplySellPitState(state);
                 // Bounded per tick: a room's whole snapshot arrives at once and
                 // replaying all of it in one frame is what produced the 127ms
                 // client frame.  Leftovers stay pending for the next tick.
@@ -3654,6 +3664,7 @@ namespace EtgMultiplayer
 
         private void ClearEnvironmentState()
         {
+            ClearSellPresentation();
             mirrorShatters.Clear();
             cursePotStates.Clear();
             cursePotReportLedgers.Clear();

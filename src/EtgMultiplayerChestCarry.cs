@@ -82,6 +82,7 @@ namespace EtgMultiplayer
             public Chest source;
             public int sourceId;
             public bool sourceAccepted;
+            public bool authorityReceived;
             public readonly List<ChestCarryWire.Record> records = new List<ChestCarryWire.Record>();
             public readonly List<CachedChestData> chests = new List<CachedChestData>();
             public readonly List<bool> resolved = new List<bool>();
@@ -426,7 +427,8 @@ namespace EtgMultiplayer
         {
             if (pending.item == null) return false;   // UnityEngine.Object 的 null 判定：道具已销毁
             if (pending.sourceId != 0 && !pending.sourceAccepted)
-                return pending.source != null && !pending.source.IsOpen;
+                return pending.records[0].sourceFloor < myFloor
+                    || (pending.source != null && !pending.source.IsOpen);
             List<CachedChestData> chestos = ChestCarryChestos(pending.item);
             if (chestos == null) return false;
             for (int i = 0; i < pending.chests.Count; i++)
@@ -487,9 +489,11 @@ namespace EtgMultiplayer
             if (!IsClient) return;
             uint token;
             byte status, reason;
-            if (!ChestCarryWire.ReadAck(packet, out token, out status, out reason)) return;
+            List<ChestCarryWire.Record> records;
+            if (!ChestCarryWire.ReadAck(packet, out token, out status, out reason, out records)) return;
             PendingChestCarry pending;
             if (!pendingChestCarries.TryGetValue(token, out pending)) return;
+            if (records.Count != 0 && records.Count != pending.records.Count) return;
             chestCarryAcks++;
             if (status == ChestCarryWire.AckRejected)
             {
@@ -517,7 +521,22 @@ namespace EtgMultiplayer
                     + " (will retry slowly with the same token)");
                 return;
             }
-            AcceptChestCarrySource(pending);
+            if (records.Count > 0)
+            {
+                for (int index = 0; index < records.Count; index++)
+                {
+                    if (pending.resolved[index]) continue;
+                    ChestCarryWire.Record record = pending.records[index];
+                    record.quality = records[index].quality;
+                    record.flags = records[index].flags;
+                    record.pad = records[index].pad;
+                    pending.records[index] = record;
+                    pending.chests[index].Deserialize(ChestCarryWire.Serialize(record.quality, record.flags));
+                }
+                pending.packet = ChestCarryWire.BuildCarry(token, mySlot, pending.records);
+                pending.authorityReceived = true;
+                AcceptChestCarrySource(pending);
+            }
             pending.acknowledged = true;
             pending.slow = false;
             ChestCarryLog("ack", "CHESTCARRY: announce " + (status == ChestCarryWire.AckDuplicate ? "duplicate" : "registered")
@@ -656,7 +675,8 @@ namespace EtgMultiplayer
             if (stillRegistered || resolvedAlready)
             {
                 chestCarryDuplicates++;
-                SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone);
+                SendChestCarryAck(connection.handle, token, ChestCarryWire.AckDuplicate, ChestCarryWire.ReasonNone,
+                    stillRegistered ? existing.records : null);
                 // V04（0x9D）：这条重发的宣告说明对端还没收到移除包（否则它的 pending 已经摘表，
                 // 不会再来问）。已经落地过的 token 就再把保留的移除包定向补一次，不广播。
                 RepeatChestCarrySources(stillRegistered ? existing.records : records);
@@ -692,6 +712,11 @@ namespace EtgMultiplayer
                     SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRejected, ChestCarryWire.ReasonSource);
                     return;
                 }
+                ChestCarryWire.Record authoritative;
+                ChestCarryWire.TryParseSerialized(new CachedChestData(source).Serialize(), out authoritative);
+                sourceRecord.quality = authoritative.quality;
+                sourceRecord.flags = authoritative.flags;
+                records[0] = sourceRecord;
             }
             ledger.Admit(token, TransactionLedger.Accepted);
             HostChestCarry entry = new HostChestCarry();
@@ -715,7 +740,7 @@ namespace EtgMultiplayer
                     (ChestTeleporterItem)PickupObjectDatabase.GetById(573));
             else if (chestCarryPlanAt <= 0f)
                 chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
-            SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRegistered, ChestCarryWire.ReasonNone);
+            SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRegistered, ChestCarryWire.ReasonNone, entry.records);
             ChestCarryLog("register", "CHESTCARRY: announce token=" + token + " slot=" + slot + " count="
                 + records.Count + " syn=" + (entry.doubleTeleporters ? 1 : 0) + " chests=["
                 + string.Join(", ", records.ConvertAll(delegate(ChestCarryWire.Record r)
@@ -1023,9 +1048,10 @@ namespace EtgMultiplayer
             return cell.Value + IntVector2.One;
         }
 
-        private void SendChestCarryAck(PeerHandle target, uint token, byte status, byte reason)
+        private void SendChestCarryAck(PeerHandle target, uint token, byte status, byte reason,
+            List<ChestCarryWire.Record> records = null)
         {
-            byte[] packet = ChestCarryWire.BuildAck(token, status, reason);
+            byte[] packet = ChestCarryWire.BuildAck(token, status, reason, records);
             if (packet == null) return;
             SendWorldPacket(packet, target);
         }
@@ -1094,7 +1120,8 @@ namespace EtgMultiplayer
             {
                 uint token;
                 byte status, reason;
-                if (!ChestCarryWire.ReadAck(packet, out token, out status, out reason)) return false;
+                List<ChestCarryWire.Record> records;
+                if (!ChestCarryWire.ReadAck(packet, out token, out status, out reason, out records)) return false;
                 chestCarryTestLog.Add("ack token=" + token + " status=" + status + " reason=" + reason);
                 return true;
             }

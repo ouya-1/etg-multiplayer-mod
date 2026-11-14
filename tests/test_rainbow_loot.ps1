@@ -2,6 +2,7 @@ param(
     [string]$SourceDirectory = '',
     [switch]$WithoutChoiceCommit,
     [switch]$WithoutExactMenu,
+    [switch]$WithLegacyPersonalLootFailure,
     [string]$ParserDirectory = '',
     [string]$OutputDirectory = ''
 )
@@ -14,7 +15,7 @@ foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp
 $projection = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using System.IO; using System.Reflection; using System.Text; using UnityEngine; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
 $members = [ordered]@{
     'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'PassivePickedThisRun', 'ActivePickedThisRun', 'EquipmentKind', 'CapturePickupState', 'CapturePickupStateCore', 'EncodePickupState', 'DecodePickupState')
-    'EtgMultiplayerPickups.cs' = @('NetPickup', 'LocalDrop', 'PendingDrop', 'PickupOutcome', 'MsgPickupClaim', 'MsgPickupRemove', 'MsgPickupReject', 'PickupHeaderSize', 'netPickupsById', 'netPickupsByObject', 'pendingLocalDrops', 'pendingDrops', 'seenDropKeys', 'pendingPickupSpawns', 'pickupSpawnRetryAt', 'pickupDefinitionsLogged', 'pickupSpawnFailuresLogged', 'pickupSpawnCursor', 'pickupSnapshotTimer', 'completedPickupGrants', 'retiredPickupObjects', 'pickupOutcomes', 'RegisterOwnedHostPickup', 'TrackPickup', 'BuildPickupMessage', 'BuildPickupControl', 'FilterEquipmentPickup', 'HandlePickupClaim', 'CommitHostPickup', 'UnregisterPickup', 'ClearPickupState', 'ResetPickupSession')
+    'EtgMultiplayerPickups.cs' = @('NetPickup', 'LocalDrop', 'PendingDrop', 'PickupOutcome', 'MsgPickupClaim', 'MsgPickupRemove', 'MsgPickupReject', 'PickupHeaderSize', 'netPickupsById', 'netPickupsByObject', 'pendingLocalDrops', 'pendingDrops', 'seenDropKeys', 'pendingPickupSpawns', 'pickupSpawnRetryAt', 'pickupDefinitionsLogged', 'pickupSpawnFailuresLogged', 'pickupSpawnCursor', 'pickupSnapshotTimer', 'completedPickupGrants', 'retiredPickupObjects', 'pickupOutcomes', 'deferredPickupOutcomes', 'RegisterOwnedHostPickup', 'TrackPickup', 'BuildPickupMessage', 'BuildPickupControl', 'FilterEquipmentPickup', 'HandlePickupClaim', 'CommitHostPickup', 'UnregisterPickup', 'ClearPickupState', 'ResetPickupSession')
     'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate', 'PersonalLootTemplateCapacity', 'personalLootTemplates', 'personalRewardRolls', 'bossRewardRooms', 'convertedBossPedestals', 'personalBossLootCreated', 'personalWorldLootCreated', 'personalLootTemplateDrops', 'personalLootBackfilled', 'RollPersonalRewardState', 'RolledForAnySlot', 'RollRewardPickupId', 'RegisterPersonalWorldLoot', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins', 'ClearWorldLootState')
     'EtgMultiplayerSharing.cs' = @('publishedPickupIds', 'shareKeyConsumed', 'ShowPublishedPickup', 'CommitPickupSharing')
 }
@@ -39,6 +40,19 @@ foreach ($entry in $members.GetEnumerator()) {
             if ($text -ceq $before) { throw "CHOICE_MUTATION_NOT_APPLIED $name" }
             $mutations++
         }
+        if ($WithLegacyPersonalLootFailure -and $name -ceq 'MaterializePersonalLoot') {
+            $failures = @($nodes[0].DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'copy == null' -and
+                @($_.Parent.DescendantNodes() | Where-Object {
+                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq 'CreateOwnedSharedPickup'
+                }).Count -eq 1
+            })
+            if ($failures.Count -ne 1) { throw 'PERSONAL_LOOT_FAILURE_MUTATION_NOT_UNIQUE' }
+            $offset = $failures[0].Span.Start - $nodes[0].FullSpan.Start
+            $text = $text.Remove($offset, $failures[0].Span.Length).Insert($offset,
+                'if (copy == null) throw new InvalidOperationException("Could not instantiate a personal reward.");')
+            $mutations++
+        }
         if ($WithoutExactMenu -and $name -ceq 'MaterializePersonalLoot') {
             $conditionals = @($nodes[0].DescendantNodes() | Where-Object {
                 $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax] -and $_.Condition.ToString() -ceq 'template.rainbowGroup != null'
@@ -55,11 +69,13 @@ $null = $projection.AppendLine('} }')
 $root = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path ([IO.Path]::GetFullPath($env:TEMP)) ('etgm534-clr-' + [guid]::NewGuid().ToString('N')) }
 if (Test-Path -LiteralPath $root) { throw 'OUTPUT_EXISTS' }
 $null = New-Item -ItemType Directory -Path $root
+$outputOwner = (Get-Acl -LiteralPath $root).Owner
 Write-Output "OUTPUT=$root"
 $result = [ordered]@{ status = 'INCOMPLETE'; source = $source; members = $extracted;
     withoutChoiceCommit = $WithoutChoiceCommit.IsPresent; withoutExactMenu = $WithoutExactMenu.IsPresent; mutations = $mutations;
-    nativeExecution = $false; fakeBoundaries = @('Unity objects/physics', 'native acquisition', 'database fixture', 'transport/publication', 'NPC hooks', 'note effect');
-    compileExit = $null; testExit = $null; summary = $null; error = $null; cleanup = 'NOT_ATTEMPTED' }
+    withLegacyPersonalLootFailure = $WithLegacyPersonalLootFailure.IsPresent;
+    nativeExecution = $false; fakeBoundaries = @('Unity objects/physics', 'native acquisition', 'database fixture', 'transport/publication', 'NPC hooks', 'note effect', 'pickup factory/null injection', 'pedestal placement', 'coin pickup latch');
+    compileExit = $null; testExit = $null; summary = $null; personalLootSummary = $null; failedChecks = @(); error = $null; cleanup = 'NOT_ATTEMPTED' }
 $generated = @((Join-Path $root 'projection.cs'), (Join-Path $root 'RainbowLootTests.exe'))
 try {
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
@@ -75,6 +91,8 @@ try {
     $output | Set-Content -LiteralPath (Join-Path $root 'test.log') -Encoding utf8NoBOM
     $output
     $result.summary = $output | Where-Object { $_ -match '^SUMMARY ' } | Select-Object -Last 1
+    $result.personalLootSummary = $output | Where-Object { $_ -match '^PERSONAL_LOOT ' } | Select-Object -Last 1
+    $result.failedChecks = @($output | Where-Object { $_ -match '^FAIL ' })
     $result.status = if ($result.testExit -eq 0) { 'PASS' } else { 'FAILED' }
 } catch { $result.error = $_.Exception.Message; Write-Output "ERROR=$($result.error)" }
 finally {
@@ -87,8 +105,7 @@ finally {
             if ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_ANCESTOR' }
             $cursor = [IO.Path]::GetDirectoryName($cursor)
         }
-        $owner = [Security.Principal.NTAccount]::new((Get-Acl -LiteralPath $fullRoot).Owner).Translate([Security.Principal.SecurityIdentifier]).Value
-        if ($owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'OUTPUT_OWNER_CHANGED' }
+        if ((Get-Acl -LiteralPath $fullRoot).Owner -cne $outputOwner) { throw 'OUTPUT_OWNER_CHANGED' }
         foreach ($child in Get-ChildItem -LiteralPath $fullRoot -Recurse -Force) {
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPARSE_CHILD' }
         }
