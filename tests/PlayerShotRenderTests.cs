@@ -97,6 +97,7 @@ namespace EtgMultiplayer
             public NetworkProjectile frame;
             public PlayerShotOwnerLease ownerLease;
             public tk2dSprite visual;
+            public PlayerShotAfterImage afterImage;
             public float height;
             public Color32 color;
             public bool countedMissing;

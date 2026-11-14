@@ -219,6 +219,12 @@ public class RemoteGunVisual { public GameObject go; public int gunId; }
 
 namespace EtgMultiplayer
 {
+    internal sealed class PlayerShotAfterImage
+    {
+        internal static PlayerShotAfterImage Create(tk2dBaseSprite template, tk2dSprite visual) { return null; }
+        internal void Stop() { }
+    }
+
     public enum ChannelId { State, Control, Event, Bulk }
     public enum DeliveryKind { Unreliable, UnreliableNoDelay, Reliable, ReliableNoNagle }
     public enum SendResult { Sent, Dropped, Failed, BufferConsumed, WouldBlock, NotConnected, InvalidPacket }

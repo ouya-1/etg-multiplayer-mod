@@ -155,6 +155,7 @@ namespace EtgMultiplayer
             // #246：共享表现钟（源时间映射/≤120ms 有界外推/单帧回正限速）；0x77 无重定位位。
             public SourceSampleClock clock;
             public tk2dSprite visual;
+            public PlayerShotAfterImage afterImage;
             public float height;
             public Color32 color;
             // 第 26 轮：本端**第一次**见到这一发（首个 0x77 帧到达）的时刻，用于 `[shots-end]` 的存活读数。
@@ -1110,6 +1111,7 @@ namespace EtgMultiplayer
             }
             if (Time.unscaledTime - shot.frame.lastPacket > 0.75f) { DestroyTeammateShot(key, shot); return; }
             bool refreshColliders = false;
+            tk2dBaseSprite afterImageSource = null;
             if (shot.visual == null)
             {
                 Projectile prefab = ResolvePlayerShotPrefab(shot.frame);
@@ -1134,6 +1136,7 @@ namespace EtgMultiplayer
                 if (created == null) return;
                 shot.visual = created;
                 shot.visual.transform.position = shot.frame.position;
+                afterImageSource = sourceSprite;
                 refreshColliders = true;
                 teammateShotsCreated++;
             }
@@ -1206,6 +1209,7 @@ namespace EtgMultiplayer
             sprite.HeightOffGround = shot.height; sprite.color = shot.color;
             sprite.renderer.enabled = (shot.frame.flags & 1) != 0;
             sprite.UpdateZDepth();
+            if (afterImageSource != null) shot.afterImage = PlayerShotAfterImage.Create(afterImageSource, sprite);
             TickTeammateTrailZone(shot, displayed);
         }
 
