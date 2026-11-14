@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$Out, [switch]$BaselineOnly)
+param([string]$Out, [switch]$BaselineOnly, [switch]$ThresholdOnly)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -19,7 +19,7 @@ $generated = [Collections.Generic.List[string]]::new()
 $generatedOwners = @{}
 $cleanupError = $null
 $cases = [Collections.Generic.List[object]]::new()
-$result = [ordered]@{status='incomplete';nativeUnityExecution=$false;cases=$cases;error=$null
+$result = [ordered]@{status='incomplete';nativeUnityExecution=$false;cases=$cases;error=$null;thresholdOnly=[bool]$ThresholdOnly
     boundary='Actual consumer and extracted creation/retirement methods; Unity, resource, clock and trail-zone boundaries are fixtures.'}
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 Write-Host "OUTPUT $run"
@@ -33,7 +33,8 @@ function Invoke-Case([string]$Name, [string]$Slices, [string]$Consumer, [string]
     $generatedOwners[$slicePath] = (Get-Acl -LiteralPath $slicePath).Owner
     [IO.File]::WriteAllText($consumerPath, $Consumer, [Text.UTF8Encoding]::new($false))
     $generatedOwners[$consumerPath] = (Get-Acl -LiteralPath $consumerPath).Owner
-    $row = [ordered]@{name=$Name;compilerExit=$null;testExit=$null;expectedFailure=$Expected;failures=@()}
+    $testArguments = @(if ($ThresholdOnly -and $Expected) { '--thresholds-only' })
+    $row = [ordered]@{name=$Name;compilerExit=$null;testExit=$null;expectedFailure=$Expected;failures=@();arguments=$testArguments}
     $cases.Add($row)
     & $csc /noconfig /nologo /utf8output /warn:0 /langversion:5 /r:System.dll /r:System.Core.dll "/out:$exe" $slicePath $consumerPath `
         (Join-Path $PSScriptRoot 'PlayerShotAfterImageStubs.cs') (Join-Path $PSScriptRoot 'PlayerShotAfterImageTests.cs') 2>&1 |
@@ -41,7 +42,7 @@ function Invoke-Case([string]$Name, [string]$Slices, [string]$Consumer, [string]
     $row.compilerExit = $LASTEXITCODE
     if (Test-Path -LiteralPath $exe) { $generatedOwners[$exe] = (Get-Acl -LiteralPath $exe).Owner }
     if ($row.compilerExit -ne 0) { throw "Compilation failed: $Name" }
-    $log = @(& $exe 2>&1)
+    $log = @(& $exe @testArguments 2>&1)
     $row.testExit = $LASTEXITCODE
     $log | Set-Content -LiteralPath (Join-Path $run "$Name.log") -Encoding utf8NoBOM
     $row.failures = @($log | Where-Object { $_ -like 'FAIL *' })
@@ -82,14 +83,18 @@ try {
     $consumer = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPlayerShotAfterImage.cs'))
     Invoke-Case baseline $slices $consumer
     if (-not $BaselineOnly) {
-        $mutations = @(
+        $thresholdMutations = @(
+            @('short-delay', 'consumer', 'trail.spawnTimer = configuration.shadowTimeDelay;', 'trail.spawnTimer = 0.01f;', 'sufficient movement waits until native 50ms delay'),
+            @('large-translation', 'consumer', '<= settings.minTranslation', '<= 0.2f', 'movement 0.06 exceeds native 0.05 threshold')
+        )
+        $mutations = if ($ThresholdOnly) { $thresholdMutations } else { @(
             @('missing-consumer', 'slices', 'PlayerShotAfterImage.Create(afterImageSource, sprite)', 'null', 'consumer created'),
             @('wrong-resource', 'slices', 'PlayerShotAfterImage.Create(afterImageSource, sprite)', 'PlayerShotAfterImage.Create(sprite, sprite)', 'consumer created'),
             @('missing-stop', 'slices', 'if (shot.afterImage != null) shot.afterImage.Stop();', '', 'end stops emission and keeps remaining fade'),
             @('wrong-shader', 'consumer', 'Brave/Internal/HighPriestAfterImage', 'Brave/PlayerShader', 'native shader color and initial emission'),
             @('reset-lifetime', 'consumer', 'shadow.remaining -= delta;', 'shadow.remaining = settings.shadowLifetime - delta;', 'end stops emission and keeps remaining fade'),
             @('missing-release', 'consumer', 'UnityEngine.Object.Destroy(shadow.material);', 'shadow.material.SetFloat("_Opacity", 0);', 'retired objects and material released')
-        )
+        ) + $thresholdMutations }
         foreach ($mutation in $mutations) {
             $inputText = if ($mutation[1] -eq 'slices') { $slices } else { $consumer }
             if (-not $inputText.Contains($mutation[2])) { throw "Mutation target absent: $($mutation[0])" }

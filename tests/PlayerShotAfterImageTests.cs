@@ -81,7 +81,7 @@ namespace EtgMultiplayer
         { checks++; if (!value) failures++; Console.WriteLine((value ? "PASS " : "FAIL ") + name); }
         private static bool Near(float left, float right) { return Math.Abs(left - right) < 0.0001f; }
 
-        private PlayerShot Add(bool afterImage, uint id)
+        private PlayerShot Add(bool afterImage, uint id, float initialX = 10f)
         {
             tk2dSprite template = tk2dSprite.AddComponent(new GameObject("Charge_Shot_Projectile_Big Sprite"), new tk2dSpriteCollectionData(), 323);
             if (afterImage)
@@ -96,7 +96,7 @@ namespace EtgMultiplayer
             if (!playerShotOwners.TryGetValue(1, out lease))
             { lease = new PlayerShotOwnerLease { slot = 1 }; playerShotOwners.Add(1, lease); }
             PlayerShot shot = new PlayerShot { ownerLease = lease, frame = new NetworkProjectile {
-                id = id, owner = 1, scale = new Vector2(2, 3), position = new Vector3(10, 20, 0), angle = 45 }, height = 1 };
+                id = id, owner = 1, scale = new Vector2(2, 3), position = new Vector3(initialX, 20, 0), angle = 45 }, height = 1 };
             teammateShots.Add(id, shot);
             Render(shot);
             return shot;
@@ -235,11 +235,42 @@ namespace EtgMultiplayer
             Step(replacement, .21f); UnityEngine.Object.Flush();
         }
 
-        public static int Main()
+        private static void SpawnThresholds()
         {
-            AppearanceAndTiming();
-            Retirement("end"); Retirement("owner"); Retirement("clear"); Retirement("timeout");
-            OrdinaryAndConfiguration(); ReplacementIsolation();
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            PlayerShot shot = plugin.Add(true, 6, 0f);
+            PlayerShotAfterImage trail = shot.afterImage;
+            plugin.Advance(shot, .06f, .025f);
+            Check(Images(trail).Count == 0, "sufficient movement waits until native 50ms delay");
+            Step(trail, .025f);
+            Check(Images(trail).Count == 1, "native 50ms delay permits 0.06 movement");
+            plugin.DestroyTeammateShot(6);
+            Step(trail, .21f); UnityEngine.Object.Flush();
+
+            shot = plugin.Add(true, 7, 0f);
+            trail = shot.afterImage;
+            plugin.Advance(shot, .049f, .05f);
+            Check(Images(trail).Count == 0, "movement below native 0.05 threshold does not spawn");
+            shot.frame.position.x = .05f;
+            plugin.Render(shot); Step(trail, 0);
+            Check(Images(trail).Count == 0, "movement equal to native 0.05 threshold does not spawn");
+            shot.frame.position.x = .06f;
+            plugin.Render(shot); Step(trail, 0);
+            Check(Images(trail).Count == 1, "movement 0.06 exceeds native 0.05 threshold");
+            plugin.DestroyTeammateShot(7);
+            Step(trail, .21f); UnityEngine.Object.Flush();
+        }
+
+        public static int Main(string[] arguments)
+        {
+            bool thresholdOnly = arguments.Length > 0 && arguments[0] == "--thresholds-only";
+            if (!thresholdOnly)
+            {
+                AppearanceAndTiming();
+                Retirement("end"); Retirement("owner"); Retirement("clear"); Retirement("timeout");
+                OrdinaryAndConfiguration(); ReplacementIsolation();
+            }
+            SpawnThresholds();
             Console.WriteLine("PLAYER-SHOT-AFTERIMAGE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
