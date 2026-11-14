@@ -133,6 +133,12 @@ public static class StaticReferenceManager
 }
 namespace EtgMultiplayer
 {
+    internal sealed class PlayerShotAfterImage
+    {
+        internal static PlayerShotAfterImage Create(tk2dBaseSprite template, tk2dSprite visual) { return null; }
+        internal void Stop() { }
+    }
+
     public enum SendResult
     { Sent = 0, Dropped = 1, Failed = 2, BufferConsumed = 3, WouldBlock = 4, NotConnected = 5, InvalidPacket = 6 }
     // #246 边界：从 PlayerShots 抽取的字段声明引用这两个 reflection 消息 DTO；reflection 的

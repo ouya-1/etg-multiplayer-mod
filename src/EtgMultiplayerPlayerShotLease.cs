@@ -258,6 +258,8 @@ namespace EtgMultiplayer
 
         private static void DestroyPlayerShotVisual(PlayerShot shot)
         {
+            if (shot.afterImage != null) shot.afterImage.Stop();
+            shot.afterImage = null;
             tk2dSprite visual = shot.visual;
             shot.visual = null;
             if (visual != null) UnityEngine.Object.Destroy(visual.gameObject);
