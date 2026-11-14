@@ -59,8 +59,9 @@ namespace EtgMultiplayer
 
         partial void RouteAuthorizedNpcReward(NpcRewardDelivery delivery, ref bool handled)
         {
-            handled = true; // Production never falls back to the old host-only registration path.
-            if (delivery == null || delivery.origin == null || delivery.routing || Time.unscaledTime < delivery.retryAt) return;
+            handled = true;
+            if (delivery == null || delivery.origin == null || delivery.published
+                || delivery.routing || Time.unscaledTime < delivery.retryAt) return;
             delivery.retryAt = Time.unscaledTime + 0.5f; delivery.routing = true;
             try
             {
@@ -182,7 +183,16 @@ namespace EtgMultiplayer
                 if (trade != null && trade.localClaim == NpcTradeLocalClaim.Applied && !runtime.durable)
                     npcTradeDeferredExports[pickup] = new LocalDrop { pickup = pickup, debris = debris,
                         epoch = sessionEpoch, floor = IsClient ? myFloor : hostFloorCounter };
-                else runtime.debris = debris;
+                else
+                {
+                    if (runtime.native != null && ReferenceEquals(runtime.native.origin.pickup, pickup))
+                    {
+                        if (!ReferenceEquals(runtime.native.origin.debris, debris)
+                            || (runtime.native.grounded != null && !ReferenceEquals(runtime.native.grounded, debris))) return;
+                        runtime.native.grounded = debris;
+                    }
+                    runtime.debris = debris;
+                }
             }
         }
 

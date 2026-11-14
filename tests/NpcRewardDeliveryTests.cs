@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 namespace UnityEngine
@@ -7,34 +8,72 @@ namespace UnityEngine
     public class Object
     {
         public bool destroyed;
-        public static bool operator ==(Object a, Object b)
+        public static bool operator ==(Object left, Object right)
         {
-            bool x = ReferenceEquals(a, null) || a.destroyed, y = ReferenceEquals(b, null) || b.destroyed;
-            return x || y ? x == y : ReferenceEquals(a, b);
+            bool leftNull = ReferenceEquals(left, null) || left.destroyed;
+            bool rightNull = ReferenceEquals(right, null) || right.destroyed;
+            return leftNull || rightNull ? leftNull == rightNull : ReferenceEquals(left, right);
         }
-        public static bool operator !=(Object a, Object b) { return !(a == b); }
-        public override bool Equals(object o) { return ReferenceEquals(this, o); }
+        public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public override bool Equals(object value) { return ReferenceEquals(this, value); }
         public override int GetHashCode() { return base.GetHashCode(); }
     }
     public struct Vector2 { public float x, y; }
-    public class Transform { public Vector2 position; }
-    public class GameObject { public void SetActive(bool value) {} }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2 { x = value.x, y = value.y }; }
+    }
+    public class Transform { public Vector3 position; }
+    public class GameObject { public void SetActive(bool value) { } }
     public static class Time { public static float unscaledTime; }
 }
-public class PlayerController : UnityEngine.Object {}
+public class PlayerController : UnityEngine.Object
+{
+    public readonly List<Gun> guns = new List<Gun>();
+}
+public class GameManager
+{
+    public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
+    public object Dungeon = new object();
+    public PlayerController PrimaryPlayer;
+    public bool IsLoadingLevel;
+}
 public class PickupObject : UnityEngine.Object
 {
     private static int sequence;
-    private readonly int id = ++sequence;
-    public int PickupObjectId = 478, ammo = 37;
-    public Transform transform = new Transform();
-    public GameObject gameObject = new GameObject();
-    public int GetInstanceID() { return id; }
+    private readonly int instanceId = ++sequence;
+    public int PickupObjectId = 478, ammo = 37, flags;
+    public bool IgnoredByRat;
+    public readonly Transform transform = new Transform();
+    public readonly GameObject gameObject = new GameObject();
+    public int GetInstanceID() { return instanceId; }
 }
-public class Gun : PickupObject {}
-public class DebrisObject : UnityEngine.Object { public GameObject gameObject = new GameObject(); }
+public class Gun : PickupObject
+{
+    public List<int> DuctTapeMergedGunIDs = new List<int>();
+    public DebrisObject DropGun(float height) { return new DebrisObject { pickup = this }; }
+}
+public class DebrisObject : UnityEngine.Object
+{
+    public readonly GameObject gameObject = new GameObject();
+    public PickupObject pickup;
+    public EphemeralObject.EphemeralPriority Priority;
+    public T[] GetComponentsInChildren<T>(bool inactive) where T : class { return new T[] { pickup as T }; }
+}
+public class EphemeralObject { public enum EphemeralPriority { Critical } }
 public class GunberMuncherController : UnityEngine.Object { public int RequiredNumberOfGuns = 2, m_gunsTossed; }
-public class WitchCauldronController : UnityEngine.Object {}
+public class WitchCauldronController : UnityEngine.Object { }
+public static class PickupObjectDatabase
+{
+    public static PickupObject GetById(int pickupId) { return new Gun { PickupObjectId = pickupId }; }
+}
+public static class DuctTapeItem
+{
+    public static void DuctTapeGuns(Gun source, Gun target) { target.DuctTapeMergedGunIDs.Add(source.PickupObjectId); }
+}
 
 namespace EtgMultiplayer
 {
@@ -42,8 +81,17 @@ namespace EtgMultiplayer
     {
         private enum NpcDebitEvidence { Prepared, Removed, Uncertain }
         private enum NpcRewardEvidence { None, Observed, Returned, Uncertain }
-        private sealed class PickupState { public int pickupId, ammo, flags; }
-        private sealed class RecoveryEquipment { public PickupState state; }
+        private sealed class PickupState
+        {
+            public byte kind = 1;
+            public int pickupId, ammo, flags;
+            public readonly List<int> mergedGunIds = new List<int>();
+        }
+        private sealed class RecoveryEquipment
+        {
+            public PickupState state;
+            public readonly List<int> mergedGuns = new List<int>();
+        }
         private sealed class NpcGunPayment
         {
             public UnityEngine.Object owner;
@@ -52,7 +100,7 @@ namespace EtgMultiplayer
         }
         private sealed class NpcContribution
         {
-            public Guid participant, operation;
+            public Guid id, participant, operation;
             public uint epoch;
             public int floor, rewardId;
             public NpcDebitEvidence debit;
@@ -63,6 +111,7 @@ namespace EtgMultiplayer
         }
         private sealed class NpcRewardOrigin
         {
+            public EtgMultiplayerPlugin plugin;
             public UnityEngine.Object owner;
             public PlayerController player;
             public PickupObject pickup;
@@ -73,40 +122,64 @@ namespace EtgMultiplayer
         }
         private sealed class NetPickup
         {
+            public static int allocations;
             public int netId, pickupObjectId;
             public PickupObject pickup;
             public DebrisObject debris;
             public PickupState state;
             public Guid owner;
             public Vector2 position;
+            public NetPickup() { allocations++; }
         }
         private sealed class LocalDrop { public PickupObject pickup; public DebrisObject debris; public uint epoch; public int floor; }
         private sealed class PendingDrop { public PickupState state; public LocalDrop escrow; public byte[] packet; }
+        private sealed class NpcTradeAction { public Guid operation, payment; }
+        private sealed class PickupAcquisition
+        {
+            public bool completed, random, current = true;
+            public PickupObject acquired;
+        }
         private const byte MsgPickupDrop = 1;
+        private static EtgMultiplayerPlugin Instance;
         private readonly Dictionary<PickupObject, NpcRewardOrigin> npcRewardOrigins = new Dictionary<PickupObject, NpcRewardOrigin>();
         private readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
         private readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
-        private int nextPickupNetId = 1, nextDropId = 1, myFloor = 1, hostFloorCounter = 1, mySlot = 1, generation;
+        private readonly List<NpcTrade> npcTrades = new List<NpcTrade>();
+        private readonly Dictionary<Guid, NpcTradeReward> npcTradeRewards = new Dictionary<Guid, NpcTradeReward>();
+        private readonly Dictionary<PickupObject, NpcTradeReward> npcTradeRewardObjects = new Dictionary<PickupObject, NpcTradeReward>();
+        private readonly Dictionary<PickupObject, LocalDrop> npcTradeDeferredExports = new Dictionary<PickupObject, LocalDrop>();
+        private readonly Dictionary<PickupState, PickupAcquisition> pickupAcquisitions = new Dictionary<PickupState, PickupAcquisition>();
+        private readonly HashSet<NpcGunPayment> npcTradeNativePayments = new HashSet<NpcGunPayment>();
+        private readonly HashSet<Guid> npcTradeRecoveredClaims = new HashSet<Guid>();
+        private readonly Dictionary<object, NpcTradeAction> npcTradeActions = new Dictionary<object, NpcTradeAction>();
+        private readonly List<NpcTradeCommand> npcTradeOutgoing = new List<NpcTradeCommand>();
+        private readonly List<object> npcTradeInbox = new List<object>();
+        private readonly Dictionary<Guid, float> npcTradeNextSend = new Dictionary<Guid, float>();
+        private NpcTradeReward npcTradeClaimInFlight, npcTradeMaterializing;
+        private object npcTradeResume;
+        private bool npcTradeGrantActive, spawningSharedPickup, npcTradeHostInventoryMismatch;
+        private float npcTradeMaintenanceAt;
+        private int npcTradeTickCursor, npcTradeGeneration, npcTradePersistedGeneration = -1;
+        private int nextPickupNetId = 100, nextDropId = 1, myFloor = 1, hostFloorCounter = 1, mySlot = 1, npcRewardOriginGeneration;
         private uint sessionEpoch = 7;
         private bool IsClient, sessionStarted = true, ready = true, writeOk = true;
-        private Guid participantId = Guid.NewGuid();
-        private PlayerController player = new PlayerController();
-        private int writes, tracks, publishes, fanouts, owned, destroyed, sends, errors, captures;
-        private Action captureCallback, writeCallback, trackCallback, publishCallback;
-        private bool NpcRewardOriginCurrent(NpcRewardOrigin origin)
-        {
-            return sessionStarted && origin.epoch == sessionEpoch && origin.floor == (IsClient ? myFloor : hostFloorCounter)
-                && origin.generation == generation;
-        }
-        private bool CanUseLocalNpc(PlayerController value) { return ready && ReferenceEquals(player, value); }
+        private readonly Guid participantId = Guid.NewGuid(), branch = Guid.NewGuid();
+        private readonly PlayerController player = new PlayerController();
+        private NpcRewardOrigin origin;
+        private int writes, tracks, publishes, fanouts, owned, destroyed, sends, errors, captures, equipmentWrites, grants, recoveryCreations;
+        private Action captureCallback, writeCallback, acquiredCallback;
+
+        private bool CanUseLocalNpc(PlayerController value) { return sessionStarted && ready && ReferenceEquals(player, value); }
         private static bool NpcGunPaymentCurrent(NpcGunPayment payment) { return payment.current; }
-        private static bool SameNpcEquipment(RecoveryEquipment a, RecoveryEquipment b)
-        {
-            return a.state.pickupId == b.state.pickupId && a.state.ammo == b.state.ammo && a.state.flags == b.state.flags;
-        }
+        private Guid NpcAuthorityBranch() { return branch; }
+        private bool NpcTradeStorageReady() { return sessionStarted && ready; }
+        private bool EnsureNpcHostTransactions() { return true; }
+        private void TickNpcTradeNetwork() { }
+        private void TickNpcTradeActions() { }
+        private static void RequireRecovery(bool value, string reason) { if (!value) throw new InvalidDataException(reason); }
         private RecoveryEquipment CaptureRecoveryEquipment(PickupObject pickup)
         {
             captures++;
@@ -115,29 +188,94 @@ namespace EtgMultiplayer
         }
         private static RecoveryEquipment Equipment(PickupObject pickup)
         {
-            return new RecoveryEquipment { state = new PickupState { pickupId = pickup.PickupObjectId, ammo = pickup.ammo } };
+            RecoveryEquipment equipment = new RecoveryEquipment {
+                state = new PickupState { pickupId = pickup.PickupObjectId, ammo = pickup.ammo, flags = pickup.flags } };
+            Gun gun = pickup as Gun;
+            if (gun != null && gun.DuctTapeMergedGunIDs != null)
+            {
+                equipment.mergedGuns.AddRange(gun.DuctTapeMergedGunIDs);
+                equipment.state.mergedGunIds.AddRange(gun.DuctTapeMergedGunIDs);
+            }
+            return equipment;
         }
-        private bool PersistNpcContributionState() { writes++; if (writeCallback != null) writeCallback(); return writeOk; }
-        private void TrackPickup(NetPickup entry)
+        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> values, byte kind)
         {
-            tracks++;
-            netPickupsById[entry.netId] = entry;
-            netPickupsByObject[entry.pickup.GetInstanceID()] = entry;
-            if (trackCallback != null) trackCallback();
+            Instance.equipmentWrites++;
+            writer.Write(values.Count);
+            foreach (RecoveryEquipment value in values)
+            {
+                writer.Write(value.state.kind); writer.Write(value.state.pickupId);
+                writer.Write(value.state.ammo); writer.Write(value.state.flags); writer.Write(value.mergedGuns.Count);
+                foreach (int pickupId in value.mergedGuns) writer.Write(pickupId);
+            }
         }
-        private void PublishPickupDefinition(NetPickup entry) { publishes++; if (publishCallback != null) publishCallback(); }
+        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> values, byte kind, int maximum)
+        {
+            int count = reader.ReadInt32();
+            RequireRecovery(count >= 0 && count <= maximum, "fixture equipment count");
+            for (int index = 0; index < count; index++)
+            {
+                RecoveryEquipment value = new RecoveryEquipment { state = new PickupState {
+                    kind = reader.ReadByte(), pickupId = reader.ReadInt32(), ammo = reader.ReadInt32(), flags = reader.ReadInt32() } };
+                int merged = reader.ReadInt32();
+                for (int mergeIndex = 0; mergeIndex < merged; mergeIndex++)
+                {
+                    int pickupId = reader.ReadInt32();
+                    value.mergedGuns.Add(pickupId); value.state.mergedGunIds.Add(pickupId);
+                }
+                values.Add(value);
+            }
+        }
+        private bool PersistNpcContributionState()
+        {
+            writes++;
+            if (writeCallback != null) writeCallback();
+            return writeOk;
+        }
+        private bool PersistClientRecovery() { return pendingLocalDrops.Count == 0 && PersistNpcContributionState(); }
+        private bool QueueNpcTradeRequest(NpcTrade trade, NpcTradeCommand command, Guid payment)
+        { npcTradeOutgoing.Add(command); return true; }
+        private NpcTrade ProcessNpcTradeCommand(NpcTrade trade, NpcTradeCommand command, Guid payment, Guid participant, int slot)
+        {
+            if (command == NpcTradeCommand.Result)
+                NpcTradeCodec.CommitResult(trade, trade.pickupId == 0 ? nextPickupNetId++ : trade.pickupId,
+                    trade.proposedResult, trade.rewardX, trade.rewardY);
+            if (command == NpcTradeCommand.Claim) NpcTradeCodec.CommitClaim(trade, participant);
+            if (command == NpcTradeCommand.Ack) NpcTradeCodec.Acknowledge(trade, participant);
+            npcTradeGeneration++;
+            return trade;
+        }
+        private PickupObject CreateRecoveryItem(RecoveryEquipment equipment, PlayerController recipient)
+        {
+            recoveryCreations++;
+            Gun gun = new Gun { PickupObjectId = equipment.state.pickupId, ammo = equipment.state.ammo, flags = equipment.state.flags };
+            gun.DuctTapeMergedGunIDs.AddRange(equipment.mergedGuns);
+            return gun;
+        }
+        private bool TryAcquireSharedPickup(PickupState state, PickupObject source, PlayerController recipient)
+        {
+            if (pickupAcquisitions.ContainsKey(state)) return true;
+            Gun gun = source as Gun ?? new Gun { PickupObjectId = state.pickupId, ammo = state.ammo };
+            gun.flags |= 1; recipient.guns.Add(gun); grants++;
+            pickupAcquisitions.Add(state, new PickupAcquisition { acquired = gun, completed = true });
+            if (acquiredCallback != null) acquiredCallback();
+            return true;
+        }
+        private bool PickupAcquisitionCurrent(PickupAcquisition acquired) { return acquired.current; }
+        private bool PickupAcquisitionOwned(PickupAcquisition acquired) { return player.guns.Contains(acquired.acquired as Gun); }
+        private void TrackPickup(NetPickup entry) { tracks++; netPickupsById[entry.netId] = entry; netPickupsByObject[entry.pickup.GetInstanceID()] = entry; }
+        private void PublishPickupDefinition(NetPickup entry) { publishes++; }
         private void ReportNpcInteractionError(Exception error) { errors++; }
         private void LogBoth(string value) { errors++; }
         private PickupState CapturePickupState(PickupObject pickup) { return Equipment(pickup).state; }
-        private void TraceNpcRewardOrigin(PickupObject pickup, string stage, DebrisObject debris) {}
-        private void FlushNpcRewardReceipt(PickupObject pickup) {}
+        private void TraceNpcRewardOrigin(PickupObject pickup, string stage, DebrisObject debris) { }
         private bool IsPersonalBossDrop(PickupObject pickup, PickupState state) { return false; }
         private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool boss) { fanouts++; }
-        private void RegisterOwnedHostPickup(int id, PickupObject pickup, Guid owner) { owned++; }
+        private void RegisterOwnedHostPickup(int pickupId, PickupObject pickup, Guid owner) { owned++; }
         private void DestroyGroundPickup(PickupObject pickup, string reason) { destroyed++; }
-        private byte[] BuildPickupMessage(byte type, int id, PickupState state, Vector2 position, Guid winner, int slot) { return new byte[40]; }
+        private byte[] BuildPickupMessage(byte type, int pickupId, PickupState state, Vector2 position, Guid owner, int slot) { return new byte[40]; }
         private byte[] WrapRunPacket(byte[] packet) { return packet; }
-        private void DetachPickupInteraction(PickupObject pickup) {}
+        private void DetachPickupInteraction(PickupObject pickup) { }
         private void SendPendingDrop(PendingDrop pending) { sends++; }
         partial void HandleNpcRewardGrounded(PickupObject pickup, DebrisObject debris, ref bool handled);
         partial void NpcRewardPickupGate(PickupObject pickup, ref bool blocked);
@@ -145,6 +283,9 @@ namespace EtgMultiplayer
         partial void TickNpcRewardDelivery();
         partial void QueueNpcRewardDelivery(NpcRewardOrigin origin);
         partial void ResetNpcRewardDelivery();
+        partial void CompleteNpcContributionReward(NpcRewardOrigin origin, DebrisObject result, Exception failure);
+        partial void CaptureAuthorizedNpcResult(NpcRewardOrigin origin, RecoveryEquipment equipment);
+        partial void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled);
 
         private static int checks, failures;
         private static void Check(bool value, string name)
@@ -152,135 +293,295 @@ namespace EtgMultiplayer
             checks++; if (!value) failures++;
             Console.WriteLine((value ? "PASS " : "FAIL ") + name);
         }
-        private static EtgMultiplayerPlugin Fresh(bool witch)
+        private static void Run(string name, Action test)
+        {
+            Console.WriteLine("CASE " + name);
+            try { test(); }
+            catch (Exception error) { failures++; Console.WriteLine("ERROR " + name + " " + error); }
+        }
+        private static EtgMultiplayerPlugin Fresh(bool client, byte kind)
         {
             Time.unscaledTime = 0;
-            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
-            NpcRewardOrigin origin = new NpcRewardOrigin { epoch = p.sessionEpoch, floor = 1,
-                owner = witch ? (UnityEngine.Object)new WitchCauldronController() : new GunberMuncherController(),
-                player = p.player, operation = Guid.NewGuid(), pickup = new Gun(), debris = new DebrisObject() };
-            p.npcRewardOrigins.Add(origin.pickup, origin);
-            for (int i = 0; i < (witch ? 1 : 2); i++)
-                p.npcContributions.Add(new NpcContribution { participant = p.participantId, operation = origin.operation,
-                    epoch = p.sessionEpoch, floor = 1, debit = NpcDebitEvidence.Removed,
-                    rewardEvidence = NpcRewardEvidence.Returned, rewardEquipment = Equipment(origin.pickup),
-                    rewardId = origin.pickup.PickupObjectId, reward = origin.pickup,
-                    payment = new NpcGunPayment { owner = origin.owner, player = p.player } });
-            return p;
+            EtgMultiplayerPlugin plugin = Instance = new EtgMultiplayerPlugin { IsClient = client };
+            GameManager.Instance = new GameManager { PrimaryPlayer = plugin.player };
+            plugin.origin = new NpcRewardOrigin { plugin = plugin, epoch = plugin.sessionEpoch, floor = 1,
+                owner = kind == 3 ? (UnityEngine.Object)new WitchCauldronController()
+                    : new GunberMuncherController { RequiredNumberOfGuns = kind == 2 ? 10 : 2, m_gunsTossed = kind == 2 ? 10 : 0 },
+                player = plugin.player, operation = Guid.NewGuid(), pickup = new Gun() };
+            plugin.origin.debris = new DebrisObject { pickup = plugin.origin.pickup };
+            plugin.npcRewardOrigins.Add(plugin.origin.pickup, plugin.origin);
+            NpcTrade trade = new NpcTrade { id = plugin.origin.operation, host = Guid.NewGuid(), service = Guid.NewGuid(),
+                participant = plugin.participantId, branch = plugin.branch, epoch = plugin.sessionEpoch, floor = 1, kind = kind };
+            plugin.npcTrades.Add(trade);
+            for (int index = 0; index < (kind == 1 ? 2 : 1); index++)
+            {
+                Guid paymentId = Guid.NewGuid();
+                trade.payments.Add(new NpcTradePayment { id = paymentId, inventoryIndex = index,
+                    equipment = EncodeNpcTradeEquipment(Equipment(plugin.origin.pickup)), authorized = true,
+                    stage = NpcTradePaymentStage.Paid, local = NpcTradeLocalPayment.Paid });
+                plugin.npcContributions.Add(new NpcContribution { id = paymentId, participant = plugin.participantId,
+                    operation = trade.id, epoch = plugin.sessionEpoch, floor = 1, debit = NpcDebitEvidence.Removed,
+                    rewardEvidence = NpcRewardEvidence.Observed, rewardId = plugin.origin.pickup.PickupObjectId,
+                    reward = plugin.origin.pickup, payment = new NpcGunPayment { owner = plugin.origin.owner, player = plugin.player } });
+            }
+            plugin.pendingLocalDrops[plugin.origin.pickup.GetInstanceID()] = plugin.Drop(plugin.origin.pickup, plugin.origin.debris);
+            return plugin;
         }
-        private NpcRewardOrigin Origin() { foreach (NpcRewardOrigin o in npcRewardOrigins.Values) return o; return null; }
-        private void Ground(NpcRewardOrigin origin, DebrisObject debris)
+        private LocalDrop Drop(PickupObject pickup, DebrisObject debris)
+        { return new LocalDrop { pickup = pickup, debris = debris, epoch = sessionEpoch, floor = IsClient ? myFloor : hostFloorCounter }; }
+        private void Ground(PickupObject pickup, DebrisObject debris)
         {
-            LocalDrop drop = new LocalDrop { pickup = origin.pickup, debris = debris, epoch = sessionEpoch,
-                floor = IsClient ? myFloor : hostFloorCounter };
-            pendingLocalDrops[origin.pickup.GetInstanceID()] = drop;
-            GroundedLocalDrop(origin.pickup.GetInstanceID(), drop);
+            LocalDrop drop = Drop(pickup, debris);
+            pendingLocalDrops[pickup.GetInstanceID()] = drop;
+            GroundedLocalDrop(pickup.GetInstanceID(), drop);
         }
-        private void Ground() { NpcRewardOrigin o = Origin(); Ground(o, o.debris); }
+        private void Ground() { Ground(origin.pickup, origin.debris); }
+        private void ReturnReward() { CompleteNpcContributionReward(origin, origin.debris, null); }
+        private NpcTrade Trade { get { return npcTrades[0]; } }
+        private NpcRewardDelivery Delivery { get { return npcRewardDeliveries[origin.pickup]; } }
+        private NpcTradeReward Runtime { get { return npcTradeRewards[Trade.id]; } }
         private bool Blocked(PickupObject pickup) { bool blocked = false; NpcRewardPickupGate(pickup, ref blocked); return blocked; }
-        private void Tick() { Time.unscaledTime += 1; TickNpcRewardDelivery(); }
-        private bool Published() { return publishes > 0 && !Blocked(Origin().pickup); }
+        private void TickRoute() { Time.unscaledTime += 0.6f; TickNpcRewardDelivery(); }
+        private void TickTransactions()
+        {
+            Time.unscaledTime += 0.1f; TickNpcTransactions();
+            NpcTradeCommand[] commands = npcTradeOutgoing.ToArray(); npcTradeOutgoing.Clear();
+            foreach (NpcTradeCommand command in commands) ProcessNpcTradeCommand(Trade, command, Guid.Empty, participantId, 1);
+        }
+        private void Publish()
+        {
+            Ground(); ReturnReward(); TickRoute(); TickTransactions(); TickRoute();
+        }
+        private bool RequestClaim(PickupObject pickup)
+        {
+            bool handled = false;
+            FilterAuthorizedNpcPickup(pickup, player, ref handled);
+            return handled && Runtime.claimRequested;
+        }
+
+        private static void SuccessfulRoute(bool client, byte kind)
+        {
+            EtgMultiplayerPlugin plugin = Fresh(client, kind);
+            Check(plugin.Blocked(plugin.origin.pickup), "unbound native reward blocks pickup");
+            plugin.Publish();
+            Check(plugin.Delivery.published && !plugin.Blocked(plugin.origin.pickup), "authorized route publishes on host/client kind=" + kind + " client=" + client);
+            Check(ReferenceEquals(plugin.Runtime.pickup, plugin.origin.pickup)
+                && plugin.Delivery.entry.netId == plugin.Trade.pickupId && plugin.Delivery.entry.owner == plugin.participantId,
+                "authorized route retains original and committed identity");
+            Check(plugin.tracks == 0 && plugin.publishes == 0 && plugin.fanouts == 0 && plugin.destroyed == 0 && plugin.sends == 0,
+                "no legacy registration or ordinary escrow fallback");
+            int capturesBefore = plugin.captures, encodingsBefore = plugin.equipmentWrites, allocationsBefore = NetPickup.allocations;
+            NetPickup entry = plugin.Delivery.entry;
+            for (int iteration = 0; iteration < 8; iteration++)
+            {
+                plugin.Ground(); plugin.QueueNpcRewardDelivery(plugin.origin); plugin.TickRoute();
+            }
+            string context = " kind=" + kind + " client=" + client;
+            Check(plugin.captures == capturesBefore, "REGRESSION989 published route performs no capture" + context);
+            Check(plugin.equipmentWrites == encodingsBefore, "REGRESSION989 published route performs no equipment encoding" + context);
+            Check(NetPickup.allocations == allocationsBefore && ReferenceEquals(entry, plugin.Delivery.entry),
+                "REGRESSION989 published route retains NetPickup" + context);
+            Check(plugin.RequestClaim(plugin.origin.pickup), "published short circuit does not block claim request");
+            plugin.TickTransactions(); plugin.TickTransactions(); plugin.TickTransactions();
+            Check(plugin.Trade.localClaim == NpcTradeLocalClaim.Applied && plugin.Trade.claim == NpcTradeClaim.Acknowledged
+                && plugin.grants == 1 && plugin.player.guns.Contains(plugin.origin.pickup as Gun), "actual claim consumer grants once");
+            Check(plugin.npcRewardDeliveries.Count == 0 && plugin.npcRewardOrigins.Count == 0, "claim cleanup releases native provenance");
+            plugin.Ground(plugin.origin.pickup, new DebrisObject { pickup = plugin.origin.pickup });
+            Check(client ? plugin.sends == 1 : plugin.owned == 1, "post-claim drop follows ordinary owned path");
+            Check(plugin.grants == 1, "post-claim drop does not grant again");
+        }
+
+        private static void LandingOrder(bool client, byte kind, bool bindFirst)
+        {
+            EtgMultiplayerPlugin plugin = Fresh(client, kind);
+            if (!bindFirst)
+            {
+                plugin.Ground();
+                Check(!plugin.Delivery.published && plugin.Blocked(plugin.origin.pickup),
+                    "grounded observation before native return is not authority");
+            }
+            plugin.ReturnReward(); plugin.TickTransactions(); plugin.TickTransactions();
+            if (bindFirst && client)
+            {
+                Check(plugin.Trade.result == null && plugin.npcTradeRewards.Count == 0,
+                    "client in-flight persistence boundary delays authority binding");
+                plugin.Ground(); plugin.TickRoute(); plugin.TickTransactions(); plugin.TickRoute();
+            }
+            else if (bindFirst)
+            {
+                Check(ReferenceEquals(plugin.Runtime.native, plugin.Delivery) && plugin.Delivery.grounded == null,
+                    "actual RetryNpcTrade binds original before landing");
+                Check(!plugin.RequestClaim(plugin.origin.pickup), "airborne bound original cannot request claim");
+                DebrisObject foreign = new DebrisObject { pickup = plugin.origin.pickup };
+                plugin.Ground(plugin.origin.pickup, foreign);
+                Check(plugin.Delivery.grounded == null && ReferenceEquals(plugin.Runtime.debris, plugin.origin.debris),
+                    "REGRESSION991 foreign debris cannot certify or replace native landing");
+                plugin.Ground();
+                Check(ReferenceEquals(plugin.Delivery.grounded, plugin.origin.debris), "REGRESSION991 bound original records native landing");
+                Check(plugin.RequestClaim(plugin.origin.pickup), "REGRESSION991 bound then landed original requests claim");
+                plugin.Ground(plugin.origin.pickup, foreign);
+                Check(ReferenceEquals(plugin.Delivery.grounded, plugin.origin.debris)
+                    && ReferenceEquals(plugin.Runtime.debris, plugin.origin.debris), "REGRESSION991 later foreign debris cannot replace confirmed landing");
+                plugin.Ground(); plugin.TickRoute();
+            }
+            else plugin.TickRoute();
+            Check(plugin.Delivery.published && ReferenceEquals(plugin.Delivery.grounded, plugin.origin.debris),
+                "landing and return ordering reaches one published original client=" + client + " bindFirst=" + bindFirst);
+            Check(plugin.RequestClaim(plugin.origin.pickup), "ordered landing enables actual pickup filter");
+            plugin.TickTransactions(); plugin.TickTransactions();
+            Check(plugin.grants == 1 && plugin.Trade.localClaim == NpcTradeLocalClaim.Applied, "ordered landing reaches actual claim consumer");
+        }
+
+        private static void InvalidEvidence(bool client)
+        {
+            Action<EtgMultiplayerPlugin>[] invalidations = {
+                value => value.npcContributions.RemoveAt(0),
+                value => value.npcContributions.Add(value.npcContributions[0]),
+                value => value.npcContributions[0].debit = NpcDebitEvidence.Uncertain,
+                value => value.npcContributions[0].rewardEvidence = NpcRewardEvidence.Observed,
+                value => value.npcContributions[0].rewardEquipment = null,
+                value => value.npcContributions[0].reward = new Gun(),
+                value => value.npcContributions[0].rewardId++,
+                value => value.npcContributions[0].participant = Guid.NewGuid(),
+                value => value.npcContributions[0].epoch++,
+                value => value.npcContributions[0].floor++,
+                value => value.npcContributions[0].payment = null,
+                value => value.npcContributions[0].payment.current = false,
+                value => value.npcContributions[0].payment.removed = false,
+                value => value.npcContributions[0].payment.owner = new GunberMuncherController(),
+                value => value.npcContributions[0].payment.player = new PlayerController(),
+                value => value.Trade.payments[0].local = NpcTradeLocalPayment.Uncertain,
+                value => value.Trade.payments.RemoveAt(0),
+                value => value.Trade.branch = Guid.NewGuid(),
+                value => value.Trade.participant = Guid.NewGuid(),
+                value => value.Trade.epoch++,
+                value => value.Trade.floor++,
+                value => value.origin.owner.destroyed = true,
+                value => value.origin.generation++,
+                value => value.origin.debris = new DebrisObject { pickup = value.origin.pickup },
+                value => value.origin.operation = Guid.NewGuid(),
+                value => value.origin.pickup.ammo++,
+                value => value.ready = false
+            };
+            for (int index = 0; index < invalidations.Length; index++)
+            {
+                EtgMultiplayerPlugin plugin = Fresh(client, 1);
+                plugin.Ground(); plugin.ReturnReward();
+                NpcRewardDelivery delivery = plugin.Delivery;
+                invalidations[index](plugin); plugin.TickRoute();
+                Check(plugin.npcTradeRewards.Count == 0 && !delivery.published && plugin.Blocked(plugin.origin.pickup),
+                    "invalid authorization evidence remains blocked index=" + index + " client=" + client);
+                Check(plugin.tracks == 0 && plugin.publishes == 0 && plugin.nextPickupNetId == 100,
+                    "rejected route never falls back to legacy host grant");
+            }
+            EtgMultiplayerPlugin evil = Fresh(client, 2);
+            evil.Ground(); evil.ReturnReward();
+            ((GunberMuncherController)evil.origin.owner).m_gunsTossed = 9; evil.TickRoute();
+            Check(!evil.Delivery.published && evil.npcTradeRewards.Count == 0, "evil quota remains required");
+            ((GunberMuncherController)evil.origin.owner).m_gunsTossed = 10;
+            evil.TickRoute(); evil.TickTransactions(); evil.TickRoute();
+            Check(evil.Delivery.published, "valid evil quota can retry same original");
+        }
+
+        private static void LegitimateRetries(bool client)
+        {
+            EtgMultiplayerPlugin plugin = Fresh(client, 3);
+            plugin.Ground(); plugin.ReturnReward(); plugin.writeOk = false; plugin.TickRoute();
+            Check(plugin.npcTradeRewards.Count == 0 && !plugin.Delivery.published, "failed persistence keeps unpublished reward pending");
+            plugin.writeOk = true; plugin.TickRoute();
+            Check(plugin.npcTradeRewards.Count == 1 && !plugin.Delivery.published, "proposal without committed result still waits");
+            int capturesBefore = plugin.captures;
+            plugin.TickRoute();
+            Check(plugin.captures > capturesBefore && !plugin.Delivery.published, "unpublished delivery retains retry work");
+            plugin.TickTransactions(); plugin.TickRoute();
+            Check(plugin.Delivery.published, "result reply after retry publishes original");
+
+            plugin = Fresh(client, 3); plugin.Ground(); plugin.ReturnReward();
+            EtgMultiplayerPlugin target = plugin;
+            plugin.captureCallback = delegate { target.npcContributions[0].debit = NpcDebitEvidence.Uncertain; };
+            plugin.TickRoute();
+            Check(plugin.npcTradeRewards.Count == 0, "capture callback cannot bypass evidence revalidation");
+            plugin.captureCallback = null; plugin.npcContributions[0].debit = NpcDebitEvidence.Removed;
+            plugin.writeCallback = delegate { target.origin.generation++; };
+            plugin.TickRoute();
+            Check(plugin.npcTradeRewards.Count == 0, "write callback cannot publish stale result");
+
+            plugin = Fresh(client, 3); plugin.Ground(); plugin.ReturnReward(); target = plugin;
+            plugin.captureCallback = delegate { target.QueueNpcRewardDelivery(target.origin); };
+            plugin.TickRoute(); plugin.captureCallback = null; plugin.TickTransactions(); plugin.TickRoute();
+            Check(plugin.Delivery.published && plugin.npcTradeRewards.Count == 1, "reentrant queue keeps one operation");
+
+            plugin = Fresh(client, 3); plugin.Ground();
+            plugin.CompleteNpcContributionReward(plugin.origin, new DebrisObject { pickup = plugin.origin.pickup }, null);
+            plugin.TickRoute();
+            Check(plugin.npcContributions[0].rewardEvidence == NpcRewardEvidence.Uncertain && !plugin.Delivery.published,
+                "foreign native return cannot publish");
+        }
+
+        private static void RecoveryAndDeferredDrop(bool client)
+        {
+            EtgMultiplayerPlugin plugin = Fresh(client, 3); plugin.Publish();
+            NetPickup entry = plugin.Delivery.entry;
+            plugin.ResetNpcTradeRuntime(); plugin.TickRoute();
+            Check(ReferenceEquals(plugin.Delivery.entry, entry), "REGRESSION989 published delivery survives runtime reset without re-registration");
+            plugin.TickTransactions();
+            Check(ReferenceEquals(plugin.Runtime.native, plugin.Delivery) && ReferenceEquals(plugin.Runtime.pickup, plugin.origin.pickup)
+                && plugin.recoveryCreations == 0, "actual retry rebinds surviving published original");
+            Check(plugin.RequestClaim(plugin.origin.pickup), "rebound original still admits claim");
+            plugin.TickTransactions(); plugin.TickTransactions();
+            Check(plugin.grants == 1, "rebound original acquired once");
+
+            plugin = Fresh(client, 3); plugin.Publish();
+            byte[] journal = NpcTradeCodec.Encode(plugin.npcTrades);
+            plugin.ResetNpcTradeRuntime(); plugin.ResetNpcRewardDelivery(); plugin.npcRewardOrigins.Clear();
+            plugin.npcContributions.Clear(); plugin.pendingLocalDrops.Clear(); plugin.npcTrades.Clear();
+            plugin.npcTrades.AddRange(NpcTradeCodec.Decode(journal));
+            plugin.TickTransactions();
+            PickupObject recovered = plugin.Runtime.pickup;
+            Check(recovered != null && !ReferenceEquals(recovered, plugin.origin.pickup) && plugin.Runtime.native == null
+                && plugin.recoveryCreations == 1, "actual retry materializes fixed result without native delivery");
+            plugin.Ground(recovered, plugin.Runtime.debris);
+            Check(plugin.npcRewardDeliveries.Count == 0 && plugin.Runtime.native == null,
+                "recovery landing does not invent native provenance");
+            Check(plugin.RequestClaim(recovered), "recovery item still requests claim");
+            plugin.TickTransactions(); plugin.TickTransactions(); plugin.TickTransactions();
+            Check(plugin.grants == 1 && plugin.recoveryCreations == 1, "recovery claim consumes one fixed result");
+
+            plugin = Fresh(client, 3); plugin.Publish(); plugin.RequestClaim(plugin.origin.pickup); plugin.TickTransactions();
+            EtgMultiplayerPlugin target = plugin;
+            plugin.acquiredCallback = delegate { target.writeOk = false; };
+            plugin.TickTransactions();
+            Check(plugin.grants == 1 && plugin.Trade.localClaim == NpcTradeLocalClaim.Applied && !plugin.Runtime.durable,
+                "claim applied before failed durable write is retained");
+            DebrisObject exported = new DebrisObject { pickup = plugin.origin.pickup };
+            plugin.Ground(plugin.origin.pickup, exported);
+            Check(plugin.npcTradeDeferredExports.ContainsKey(plugin.origin.pickup)
+                && ReferenceEquals(plugin.Delivery.grounded, plugin.origin.debris) && plugin.owned == 0 && plugin.sends == 0,
+                "post-claim pending export does not overwrite original native landing");
+            plugin.writeOk = true; plugin.acquiredCallback = null; plugin.TickTransactions();
+            Check(plugin.grants == 1 && plugin.npcTradeDeferredExports.Count == 0 && plugin.npcRewardDeliveries.Count == 0
+                && (client ? plugin.sends == 1 : plugin.owned == 1), "durable claim retry releases one ordinary export");
+        }
+
         public static int Main()
         {
-            EtgMultiplayerPlugin p = Fresh(false); NpcRewardOrigin o = p.Origin();
-            Check(p.Blocked(o.pickup), "known reward blocked before landing");
-            p.Ground();
-            Check(p.Published() && p.fanouts == 0 && p.owned == 0 && p.destroyed == 0, "host routes exact reward outside generic classification");
-            Check(p.netPickupsById.Count == 1 && p.netPickupsById[1].state.ammo == 37
-                && p.netPickupsById[1].state.flags == 0 && p.netPickupsById[1].owner == p.participantId,
-                "one payer-owned original with unchanged unowned flag and ammo");
-            p.Ground(); p.QueueNpcRewardDelivery(o); p.Tick();
-            Check(p.publishes == 1 && p.nextPickupNetId == 2, "duplicate callbacks retain one identity");
-            p.CommitNpcRewardPickup(o.pickup);
-            Check(!p.Blocked(o.pickup) && p.npcRewardDeliveries.Count == 0, "commit releases only runtime pickup classification");
-            p.Ground(o, o.debris);
-            Check(p.fanouts == 1, "subsequent drop no longer inherits NPC provenance");
-
-            p = Fresh(true); p.Ground(); Check(p.Published(), "Witch single paid result routed");
-            p = Fresh(false); p.IsClient = true; p.Ground(); p.Tick();
-            Check(p.destroyed == 0 && p.fanouts == 0 && p.publishes == 0 && p.Blocked(p.Origin().pickup)
-                && p.sends == 0, "client replica held without escrow request or permission");
-            p = Fresh(false); o = p.Origin(); p.npcRewardOrigins.Clear(); p.Ground(o, o.debris);
-            Check(p.fanouts == 1, "unknown ordinary host reward keeps existing behavior");
-            p = Fresh(false); o = p.Origin(); p.npcRewardOrigins.Clear(); p.IsClient = true; p.Ground(o, o.debris);
-            Check(p.destroyed == 1, "unknown ordinary client drop still uses original classification");
-            p = Fresh(false); o = p.Origin(); DebrisObject debris = o.debris; o.debris = null;
-            foreach (NpcContribution r in p.npcContributions) r.rewardEvidence = NpcRewardEvidence.Observed;
-            p.Ground(o, debris);
-            Check(p.publishes == 0 && p.Blocked(o.pickup) && p.fanouts == 0, "early landing cannot grant an observed-only result");
-            o.debris = debris;
-            foreach (NpcContribution r in p.npcContributions) r.rewardEvidence = NpcRewardEvidence.Returned;
-            p.QueueNpcRewardDelivery(o); p.Tick();
-            Check(p.Published(), "native return unblocks previously grounded result on retry");
-
-            Action<EtgMultiplayerPlugin>[] invalid = {
-                q => q.npcContributions.RemoveAt(0),
-                q => q.npcContributions.Add(q.npcContributions[0]),
-                q => q.npcContributions[0].debit = NpcDebitEvidence.Uncertain,
-                q => q.npcContributions[0].rewardEvidence = NpcRewardEvidence.Uncertain,
-                q => q.npcContributions[0].reward = new Gun(),
-                q => q.npcContributions[0].rewardEquipment.state.ammo++,
-                q => q.npcContributions[0].participant = Guid.NewGuid(),
-                q => q.npcContributions[0].epoch++,
-                q => q.npcContributions[0].floor++,
-                q => q.npcContributions[0].payment = null,
-                q => q.npcContributions[0].payment.current = false,
-                q => q.npcContributions[0].payment.removed = false,
-                q => q.npcContributions[0].payment.owner = new GunberMuncherController(),
-                q => q.npcContributions[0].payment.player = new PlayerController(),
-                q => q.Origin().operation = Guid.Empty,
-                q => q.Origin().owner.destroyed = true,
-                q => q.Origin().generation++,
-                q => q.ready = false
-            };
-            for (int i = 0; i < invalid.Length; i++)
+            Console.WriteLine("BOUNDARIES Unity/admission/payment context/inventory acquisition/equipment field codec/storage/host transport are simulated; product routing, receipt, retry and claim consumers execute.");
+            foreach (bool client in new bool[] { false, true })
             {
-                p = Fresh(false); invalid[i](p); p.Ground();
-                Check(p.publishes == 0 && p.Blocked(p.Origin().pickup), "invalid payment/result remains held " + i);
+                foreach (byte kind in new byte[] { 1, 2, 3 })
+                {
+                    bool selectedClient = client; byte selectedKind = kind;
+                    string context = " client=" + selectedClient + " kind=" + selectedKind;
+                    Run("successful-route" + context, delegate { SuccessfulRoute(selectedClient, selectedKind); });
+                    Run("ground-before-binding" + context, delegate { LandingOrder(selectedClient, selectedKind, false); });
+                    Run("binding-before-ground" + context, delegate { LandingOrder(selectedClient, selectedKind, true); });
+                }
+                bool endpoint = client;
+                Run("invalid-evidence", delegate { InvalidEvidence(endpoint); });
+                Run("legitimate-retries", delegate { LegitimateRetries(endpoint); });
+                Run("recovery-and-export", delegate { RecoveryAndDeferredDrop(endpoint); });
             }
-            p = Fresh(true); p.npcContributions.Add(p.npcContributions[0]); p.Ground();
-            Check(p.publishes == 0, "Witch duplicate contribution not authorized");
-            p = Fresh(false); GunberMuncherController evil = (GunberMuncherController)p.Origin().owner;
-            evil.RequiredNumberOfGuns = 10; evil.m_gunsTossed = 9; p.Ground();
-            Check(p.publishes == 0, "evil native quota not bypassed");
-            evil.m_gunsTossed = 10; p.Tick();
-            Check(p.Published(), "evil native progress plus current verified donations accepted");
-            p = Fresh(false); p.writeOk = false; p.Ground();
-            Check(p.publishes == 0 && p.nextPickupNetId == 1 && p.Blocked(p.Origin().pickup), "failed durable receipt write allocates no identity");
-            p.writeOk = true; p.Tick(); Check(p.Published(), "writer recovery retries original reward");
-            p = Fresh(false); p.Origin().pickup.ammo++; p.Ground();
-            Check(p.publishes == 0, "changed actual equipment cannot use old receipt");
-            p = Fresh(false); p.writeCallback = delegate { p.sessionEpoch++; }; p.Ground();
-            Check(p.publishes == 0 && p.nextPickupNetId == 1, "write callback epoch change aborts before registration");
-            p = Fresh(false); p.captureCallback = delegate { if (p.captures == 2) p.generation++; }; p.Ground();
-            Check(p.publishes == 0 && p.nextPickupNetId == 1, "second capture callback generation change aborts");
-            p = Fresh(false); p.captureCallback = delegate {
-                if (p.captures == 2) p.npcContributions[0].rewardEvidence = NpcRewardEvidence.Uncertain;
-            }; p.Ground();
-            Check(p.publishes == 0, "postwrite capture callback revalidates evidence not only context");
-            p = Fresh(false); p.writeCallback = delegate { p.Ground(); p.Tick(); }; p.Ground();
-            Check(p.publishes == 1 && p.nextPickupNetId == 2, "reentrant callbacks allocate one result");
-            p = Fresh(false); p.publishCallback = delegate { throw new Exception("publish"); }; p.Ground();
-            Check(p.Blocked(p.Origin().pickup) && p.netPickupsById.Count == 1, "publish failure keeps tracked result blocked");
-            p.publishCallback = null; p.Tick();
-            Check(p.Published() && p.nextPickupNetId == 2 && p.netPickupsById.Count == 1, "publish retry reuses same entry and identity");
-            p = Fresh(false); p.trackCallback = delegate { throw new Exception("track"); }; p.Ground();
-            p.trackCallback = null; p.Tick();
-            Check(p.Published() && p.nextPickupNetId == 2, "partial track failure reuses same entry");
-            p = Fresh(false); p.publishCallback = delegate { throw new Exception("publish"); }; p.Ground();
-            p.publishCallback = null; p.netPickupsById[1] = new NetPickup(); p.Tick();
-            Check(p.publishes == 1 && p.Blocked(p.Origin().pickup), "retry never overwrites another entry's identity");
-            p = Fresh(false); p.trackCallback = delegate { p.sessionEpoch++; }; p.Ground();
-            Check(p.publishes == 0 && p.Blocked(p.Origin().pickup), "posttrack context invalidation blocks permission");
-            p = Fresh(false); for (int i = 0; i < 512; i++) p.netPickupsById[i + 20] = new NetPickup();
-            p.Ground(); Check(p.publishes == 0 && p.nextPickupNetId == 1, "pickup table capacity retains blocked original");
-            p = Fresh(false); o = p.Origin(); p.Ground(o, new DebrisObject());
-            Check(p.publishes == 0 && p.Blocked(o.pickup), "different landed debris never substitutes actual native result");
-            p = Fresh(false); p.Ground(); p.Origin().pickup.destroyed = true; p.Tick();
-            Check(p.npcRewardDeliveries.Count == 0, "destroyed result releases pending runtime bookkeeping");
-            p = Fresh(false); p.Ground(); p.ResetNpcRewardDelivery();
-            Check(p.npcRewardDeliveries.Count == 0 && p.Blocked(p.Origin().pickup), "delivery reset alone cannot authorize remaining origin");
-            Console.WriteLine("NPC-DELIVERY checks=" + checks + " failures=" + failures);
+            Console.WriteLine("NPC-DELIVERY checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }
     }
