@@ -30,7 +30,7 @@ public partial class EtgMultiplayerPlugin {
     private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();
     private bool sessionStarted = true, hosting, enemyStatusActive;
     private const byte ProtocolRevision = 94;
-    private float enemyStatusTimer, enemyStatusPendingTimer;
+    private float enemyStatusTimer, enemyStatusPendingTimer, enemyStatusRefreshTimer;
     private long enemyStatusSent, enemyStatusReceived, enemyStatusChanges, enemyStatusLogged;
     private long enemyStatusDeferred, enemyStatusDeferredApplied, enemyStatusDeferredExpired;
     private long enemyStatusDeferLogged, enemyStatusFlashStarted;
@@ -72,17 +72,17 @@ public partial class EtgMultiplayerPlugin {
         Time.unscaledTime = 10;
         EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
         host.enemyStates[1] = new EnemyState { actor=new AIActor() };
-        host.TickEnemyStatus(1);
+        host.TickEnemyStatus(0.1f);
         Check(host.sent.Count==1 && host.sent[0][15]==0, "initial status establishes zero baseline");
         host.enemyFlashByEntity[1] = new EnemyFlashState { seq=1 };
-        host.TickEnemyStatus(1);
+        host.TickEnemyStatus(0.1f);
         Check(host.sent.Count==2 && host.sent[1][15]==1, "sequence alone emits exact flash byte despite unchanged tint");
-        host.TickEnemyStatus(1);
+        host.TickEnemyStatus(0.1f);
         Check(host.sent.Count==2, "unchanged sequence does not resend forever");
-        host.enemyFlashByEntity[1].seq=255; host.TickEnemyStatus(1);
-        host.enemyFlashByEntity[1].seq=0; host.TickEnemyStatus(1);
+        host.enemyFlashByEntity[1].seq=255; host.TickEnemyStatus(0.1f);
+        host.enemyFlashByEntity[1].seq=0; host.TickEnemyStatus(0.1f);
         Check(host.sent.Count==4 && host.sent[3][15]==0, "host emits wrap from 255 to zero");
-        host.enemyStates[1].actor.flags=1; host.TickEnemyStatus(1);
+        host.enemyStates[1].actor.flags=1; host.TickEnemyStatus(0.1f);
         Check(host.sent.Count==5 && host.sent[4][10]==1, "ordinary flags remain independently observable");
 
         EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
@@ -90,10 +90,10 @@ public partial class EtgMultiplayerPlugin {
         client.HandleEnemyStatus(Record(1, 9));
         Check(client.enemyStatusFlashStarted==0 && client.enemyFlashSeqSeen[1]==9, "first snapshot is a baseline not a historical hit replay");
         client.HandleEnemyStatus(Record(1, 10));
-        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].until==10.04f, "subsequent sequence starts bounded local timeline");
-        float until=client.enemyFlashByEntity[1].until; Time.unscaledTime=10.01f;
+        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].elapsed==0f, "subsequent sequence starts bounded local timeline");
+        float elapsed=client.enemyFlashByEntity[1].elapsed; Time.unscaledTime=10.01f;
         client.HandleEnemyStatus(Record(1, 10));
-        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].until==until, "duplicate cannot restart flash deadline");
+        Check(client.enemyStatusFlashStarted==1 && client.enemyFlashByEntity[1].elapsed==elapsed, "duplicate cannot restart flash deadline");
         client.HandleEnemyStatus(Record(1, 255)); client.HandleEnemyStatus(Record(1, 0));
         Check(client.enemyStatusFlashStarted==3 && client.enemyFlashSeqSeen[1]==0, "receiver accepts byte wrap");
 

@@ -113,7 +113,8 @@ namespace EtgMultiplayer
         // 0.280.0 = **未部署**：#476 钻头共享房/成员恢复使用0xF8/80B，主动profile13避友情饼12；wire byte仍255。
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
-        public const string PluginVersion = "0.280.0";
+        // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
+        public const string PluginVersion = "0.281.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -4042,10 +4043,10 @@ namespace EtgMultiplayer
             death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
             int deathInstance = a != null && a.gameObject != null
                 ? a.gameObject.GetInstanceID() : 0;
-            // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（TTL 8s、上限 512）。
+            // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（上限 512，含合法 id 0）。
             if (deathInstance != 0) NoteDeathShardOwner(deathInstance, (ushort)id);
             // #318/dragun-spawnbones-debris：同一次死亡扫描把 实例→线上 id 交给骨屑捕获。
-            // #205 那张表拒绝 id 0，而枪龙正是 0，所以这里单独记一份（含 0、30 秒）。
+            // 骨屑捕获保有独立的死亡实例记账（含 id 0、30 秒），不与碎片表合并。
             if (deathInstance != 0) NoteDeathDropDeathId(deathInstance, id);
             // #368：同一处登记这具身体（含 id 0），死亡剪辑帧事件与死亡控制器的具名 VFX 继续按它转发。
             NoteEnemyVfxDying(id, a);

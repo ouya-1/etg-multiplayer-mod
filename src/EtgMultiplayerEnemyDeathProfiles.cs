@@ -45,11 +45,8 @@ namespace EtgMultiplayer
         public const byte AngleUnknown = 255;
         public const byte FlagManualShow = 1;
         public const byte FlagCorpse = 2;
-        // R10.3 (plan 13.5, explosion row): the victim's own death chain ran an explosion
-        // (`OnDeathBehavior`'s `ExplodeOnDeath`).  The wire carries the *fact*, never an ExplosionData
-        // or an effect object: every receiving process looks up its own copy of the same prefab's
-        // component and presents only that explosion's visual (see PresentDeathExplosion) - no damage,
-        // no force, no projectile deletion and no goop, all of which stay the authority's alone.
+        // 历史死亡描述符中的爆炸位保留在线格式；实际爆炸表现来自
+        // NativeExplosionCapture 的原生 Trigger stream，不再据此位推断/生成爆炸。
         public const byte FlagExplosion = 4;
 
         // The three policies of plan 13.4.6, in the terms the native game itself uses:

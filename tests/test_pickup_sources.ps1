@@ -5,14 +5,11 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root ('build/pickup-sources-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
-$inputs = [ordered]@{}
 foreach ($path in @('src/EtgMultiplayerPickupSources.cs', 'src/EtgMultiplayerPickupHighlight.cs',
     'tests/PickupSourcesTests.cs')) {
     $name = Split-Path -Leaf $path
     Copy-Item -LiteralPath (Join-Path $root $path) -Destination (Join-Path $out $name)
-    $inputs[$path] = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash
 }
-$inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe' }
 $exe = Join-Path $out 'pickup-sources.exe'

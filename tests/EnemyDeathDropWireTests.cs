@@ -21,6 +21,8 @@ public static class EnemyDeathDropWireTests
         record.index = 0;
         record.forceX = -32000;
         record.forceY = 32000;
+        record.forceZ = -150;
+        record.additionalHeightBoost = -3000;
         record.spawnX = -32768;
         record.spawnY = 32767;
         record.height = 60000;
@@ -53,11 +55,11 @@ public static class EnemyDeathDropWireTests
     {
         // 头/记录尺寸与容量的算术一致（容量由真源常量推出来，不在这里另抄一份）。
         Check(EnemyDeathDropWire.HeaderSize == 8, "header size");
-        Check(EnemyDeathDropWire.RecordSize == 28, "record size");
+        Check(EnemyDeathDropWire.RecordSize == 32, "record size");
         Check(EnemyDeathDropWire.MaxRecords ==
             (WireProtocol.MaxInnerPayload - EnemyDeathDropWire.HeaderSize) / EnemyDeathDropWire.RecordSize,
             "max records derives from the datagram budget");
-        Check(EnemyDeathDropWire.MaxRecords >= 40, "max records is a full burst");
+        Check(EnemyDeathDropWire.MaxRecords >= 36, "max records is a full burst");
 
         // 往返：每个字段逐位相等（含负值边界）。
         EnemyDeathDropWire.Record[] one = new EnemyDeathDropWire.Record[] { Helmet() };
@@ -75,9 +77,11 @@ public static class EnemyDeathDropWireTests
         Check(back.id == one[0].id, "id round trip");
         Check(back.kind == EnemyDeathDropWire.KindHelmet, "kind round trip");
         Check(back.index == one[0].index, "index round trip");
-        Check(back.forceX == one[0].forceX && back.forceY == one[0].forceY, "force round trip");
+        Check(back.forceX == one[0].forceX && back.forceY == one[0].forceY
+            && back.forceZ == one[0].forceZ, "force round trip");
         Check(back.spawnX == one[0].spawnX && back.spawnY == one[0].spawnY, "spawn round trip");
-        Check(back.height == one[0].height, "height round trip");
+        Check(back.height == one[0].height && back.additionalHeightBoost == one[0].additionalHeightBoost,
+            "height and signed boost round trip");
         Check(back.spin == one[0].spin, "spin round trip");
         Check(back.hostFrame == one[0].hostFrame, "frame round trip");
         Check(back.hostUtcMs == one[0].hostUtcMs, "utc round trip");
@@ -129,7 +133,7 @@ public static class EnemyDeathDropWireTests
         Check(!EnemyDeathDropWire.Valid(wrongMessage, Revision), "wrong message id refused");
         // 身份哈希缺失的记录等于「随便挑一个预制体」，整包拒绝。
         byte[] noIdentity = (byte[])packet.Clone();
-        for (int i = 0; i < 4; i++) noIdentity[EnemyDeathDropWire.HeaderSize + 24 + i] = 0;
+        for (int i = 0; i < 4; i++) noIdentity[EnemyDeathDropWire.HeaderSize + 28 + i] = 0;
         Check(!EnemyDeathDropWire.Valid(noIdentity, Revision), "missing prefab identity refused");
         // 名字哈希：区分、稳定、空名不合法。
         Check(EnemyDeathDropWire.NameHash("HelmetGold") != EnemyDeathDropWire.NameHash("helmetgold"),
@@ -197,6 +201,10 @@ public static class EnemyDeathDropWireTests
         Check(EnemyDeathDropWire.QuantizeHeight(-1f) == 0, "negative height clamps to zero");
         Check(EnemyDeathDropWire.QuantizeHeight(float.MaxValue) == 60000, "height high clamp");
         Check(EnemyDeathDropWire.QuantizeHeight(Single.NaN) == 0, "height NaN");
+        Check(EnemyDeathDropWire.QuantizeAdditionalHeightBoost(-3f) == -3000, "native negative boost");
+        Check(EnemyDeathDropWire.QuantizeAdditionalHeightBoost(32f) == 32000, "boost high clamp");
+        Check(EnemyDeathDropWire.QuantizeAdditionalHeightBoost(-32f) == -32000, "boost low clamp");
+        Check(EnemyDeathDropWire.QuantizeAdditionalHeightBoost(Single.NaN) == 0, "boost NaN");
         Check(EnemyDeathDropWire.QuantizeSpin(1f) == 100, "spin unit scale");
         Check(EnemyDeathDropWire.QuantizeSpin(-1e9f) == -32000, "spin clamp");
 

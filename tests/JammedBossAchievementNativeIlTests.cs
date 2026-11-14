@@ -144,9 +144,9 @@ internal static class JammedBossAchievementNativeIlTests
             Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
                 .Single(field => field.Name == "Revision").Constant) == 255
                 && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
-                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 280
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.280.0",
-                "candidate-280-protocol-and-plugin-version-match");
+                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 281
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.281.0",
+                "candidate-281-protocol-and-plugin-version-match");
         }
         Console.WriteLine("JAMMED_BOSS_ACHIEVEMENT_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

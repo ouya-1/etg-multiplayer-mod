@@ -22,7 +22,7 @@ foreach ($name in @('EnemyStatusSample', 'PendingEnemyStatus', 'EnemyFlashState'
     $pieces.Add($m[0].Value)
 }
 foreach ($name in @('MsgEnemyStatus', 'EnemyStatusRecordSize', 'EnemyStatusSendInterval', 'EnemyStatusFastInterval',
-    'EnemyFlashSeconds', 'EnemyStatusPendingMax', 'EnemyStatusPendingSeconds')) {
+    'EnemyStatusRefreshInterval', 'EnemyFlashSeconds', 'EnemyStatusPendingMax', 'EnemyStatusPendingSeconds')) {
     $m = [regex]::Matches($body, '(?m)^        private const [^\r\n]*\b' + $name + ' = [^;]+;')
     if ($m.Count -ne 1) { throw "Constant extraction mismatch: $name" }
     $pieces.Add($m[0].Value)

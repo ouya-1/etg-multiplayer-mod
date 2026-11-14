@@ -31,9 +31,11 @@ namespace EtgMultiplayer
             public Shader originalShader;
             public Material originalMaterial;
             public bool applied;
-            public float elapsed;
             public float originalAlpha = 1f;
             public float lastWrittenAlpha;
+            public tk2dSprite shadow;
+            public float originalShadowAlpha = 1f;
+            public float lastWrittenShadowAlpha = 1f;
             // 本分支动过 `usesOverrideMaterial` 前的值；只在正常退回时恢复。
             public bool originalUsesOverride;
             // 原生抬高 `HeightOffGround = 1f` 在 `!IsBlackPhantom` 守卫之外：黑幻影也要抬。
@@ -75,12 +77,20 @@ namespace EtgMultiplayer
                     if (fade.applied)
                     {
                         fade.applied = false;
-                        fade.elapsed = 0f;
                         Color restored = sprite.color;
                         if (Mathf.Abs(restored.a - fade.lastWrittenAlpha) <= 0.0001f)
                         {
                             restored.a = fade.originalAlpha;
                             sprite.color = restored;
+                        }
+                        if (fade.shadow != null)
+                        {
+                            Color shadowColor = fade.shadow.color;
+                            if (Mathf.Abs(shadowColor.a - fade.lastWrittenShadowAlpha) <= 0.0001f)
+                            {
+                                shadowColor.a = fade.originalShadowAlpha;
+                                fade.shadow.color = shadowColor;
+                            }
                         }
                         fade.originalShader = null;
                         fade.originalMaterial = null;
@@ -112,6 +122,13 @@ namespace EtgMultiplayer
                         fade.originalMaterial = sprite.renderer.sharedMaterial;
                         fade.originalAlpha = sprite.color.a;
                         fade.lastWrittenAlpha = fade.originalAlpha;
+                        tk2dSprite shadow = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
+                        fade.shadow = shadow;
+                        if (shadow != null)
+                        {
+                            fade.originalShadowAlpha = shadow.color.a;
+                            fade.lastWrittenShadowAlpha = fade.originalShadowAlpha;
+                        }
                         fade.originalUsesOverride = sprite.usesOverrideMaterial;
                         fade.applied = true;
                     }
@@ -132,11 +149,24 @@ namespace EtgMultiplayer
                     // 那具会被压在别的敌人后面（与主机的前后关系不一致）。
                     sprite.HeightOffGround = 1f;
                     sprite.UpdateZDepth();
-                    // 淡出：原生用 `aiAnimator.CurrentClipProgress`；客机副本的 AIAnimator 被冻结，
-                    // 进度恒 0，照抄会永远停在 alpha=1。这里按**这条 0xD4 记录进入消失态的时长**跑同一条
-                    // 曲线（`Lerp(1.5, 0, t)`，夹到 0..1），时间基准是本地 `Time.unscaledTime`。
-                    fade.elapsed += Time.unscaledDeltaTime;
-                    float alpha = Mathf.Clamp01(Mathf.Lerp(1.5f, 0f, fade.elapsed));
+                    // AIAnimator 本体虽禁用，但 getter 仍读已启用的根 spriteAnimator 播放头。
+                    tk2dSprite currentShadow = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
+                    if (!ReferenceEquals(currentShadow, fade.shadow))
+                    {
+                        if (fade.shadow != null)
+                        {
+                            Color oldShadowColor = fade.shadow.color;
+                            if (Mathf.Abs(oldShadowColor.a - fade.lastWrittenShadowAlpha) <= 0.0001f)
+                            {
+                                oldShadowColor.a = fade.originalShadowAlpha;
+                                fade.shadow.color = oldShadowColor;
+                            }
+                        }
+                        fade.shadow = currentShadow;
+                        if (currentShadow != null) fade.originalShadowAlpha = currentShadow.color.a;
+                        fade.lastWrittenShadowAlpha = currentShadow != null ? currentShadow.color.a : 0f;
+                    }
+                    float alpha = Mathf.Clamp01(Mathf.Lerp(1.5f, 0f, actor.aiAnimator.CurrentClipProgress));
                     Color color = sprite.color;
                     if (Mathf.Abs(color.a - alpha) > 0.01f)
                     {
@@ -144,20 +174,41 @@ namespace EtgMultiplayer
                         sprite.color = color;
                         fade.lastWrittenAlpha = alpha;
                     }
+                    if (fade.shadow != null)
+                    {
+                        Color shadowColor = fade.shadow.color;
+                        if (Mathf.Abs(shadowColor.a - alpha) > 0.01f)
+                        {
+                            shadowColor.a = alpha;
+                            fade.shadow.color = shadowColor;
+                            fade.lastWrittenShadowAlpha = alpha;
+                        }
+                    }
                 }
                 else
                 {
                     if (fade.applied)
                     {
                         fade.applied = false;
-                        fade.elapsed = 0f;
                         if (fade.originalShader != null && material != null && material.shader != fade.originalShader)
                             material.shader = fade.originalShader;
                         if (fade.originalMaterial != null) sprite.renderer.sharedMaterial = fade.originalMaterial;
                         sprite.usesOverrideMaterial = fade.originalUsesOverride;
                         Color color = sprite.color;
-                        color.a = fade.originalAlpha;
-                        sprite.color = color;
+                        if (Mathf.Abs(color.a - fade.lastWrittenAlpha) <= 0.0001f)
+                        {
+                            color.a = fade.originalAlpha;
+                            sprite.color = color;
+                        }
+                        if (fade.shadow != null)
+                        {
+                            Color shadowColor = fade.shadow.color;
+                            if (Mathf.Abs(shadowColor.a - fade.lastWrittenShadowAlpha) <= 0.0001f)
+                            {
+                                shadowColor.a = fade.originalShadowAlpha;
+                                fade.shadow.color = shadowColor;
+                            }
+                        }
                         fade.originalShader = null;
                         fade.originalMaterial = null;
                     }

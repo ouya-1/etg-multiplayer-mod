@@ -67,9 +67,9 @@ $record = Get-Content -LiteralPath $instancePath -Raw | ConvertFrom-Json
 if ($record.schema -ne 1 -or $record.issue_id -ne $issueId -or $record.instance -cne $instance -or
     $record.native_entry.admitted -ne $true) { throw 'Instance record is not admitted for #205.' }
 if ($Measurement -cnotin @($record.native_entry.measurements)) { throw 'Measurement is not admitted by the instance record.' }
-if ([int]$record.native_entry.record_size_bytes -ne 24 -or [int]$record.native_entry.max_records -ne 48 -or
+if ([int]$record.native_entry.record_size_bytes -ne 28 -or [int]$record.native_entry.max_records -ne 41 -or
     [int]$record.native_entry.header_size -ne 8) {
-    throw 'Instance record layout must be RecordSize=24 / MaxRecords=48 / Header=8.'
+    throw 'Instance record layout must be RecordSize=28 / MaxRecords=41 / Header=8.'
 }
 $window = [int]$record.native_entry.windows.$Measurement
 $groupCount = [int]$record.native_entry.groups.$Measurement
@@ -132,8 +132,8 @@ foreach ($peer in @(@('A', $peerA), @('B', $peerB))) {
             $gateProblems.Add($role + ': conclusion ' + $name)
         }
     }
-    if ([int]$row.recordSize -ne 24 -or [int]$row.maxRecords -ne 48 -or [int]$row.headerSize -ne 8) {
-        $gateProblems.Add($role + ': record layout (must publish 24/48/8)')
+    if ([int]$row.recordSize -ne 28 -or [int]$row.maxRecords -ne 41 -or [int]$row.headerSize -ne 8) {
+        $gateProblems.Add($role + ': record layout (must publish 28/41/8)')
     }
     if (@($row.shardRows).Count -lt 1) { $gateProblems.Add($role + ': no shard rows') }
 }

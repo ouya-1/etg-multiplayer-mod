@@ -189,9 +189,34 @@ namespace EtgMultiplayer
             return found as AIActor;
         }
 
+        // #966/#924：已由 0xCF 接管的 Boss 音乐不再重复进入敌人 SFX 通道。
+        // 原生有两处音乐就发在 Boss 自己的 gameObject 上，命中本通道的宿主判定：
+        // `SwitchToBossMusic` 的 `Stop_MUS_All` + 选中曲目
+        //（`decompiled/DungeonFloorMusicController.cs:185-186`，emitter 是 `source`，即
+        // `GenericIntroDoer` 所在的 Boss）、`MetalGearRatIntroDoer.MusicStopperCR` 连发 3 次
+        // `Stop_MUS_All`（`decompiled/MetalGearRatIntroDoer.cs:70`）。放行的话客机会在 0xCF 已经
+        // 开曲之后再吃一次全局 `Stop_MUS_All`，而 0xCF 幂等判据只比 playing/track/direct，同一状态
+        // 不会重放 ⇒ 整场战斗静音。
+        // Megalich/Infinilich.EndIntro 直接 PostEvent 的两条阶段曲尚无 0xCF 接管，
+        // 必须保留旧敌人 SFX 路由；这里判的是是否排除，不代表全部音乐都已有专道。
+        // SoundbanksInfo.xml 的 SFX IncludedEvents 为 1196 项，其中 81 项匹配音乐命名。
+        // 旧 3166/95 混入其他 Wwise 对象：MUS_Lich_Phase_02 是音频对象，VOL_MUS 是参数。
+        // `mushroom`、`Gun_Musical`、`Samus_*` 都不以过滤前缀开头。
+        // 声库里 `Play_Mus_State_Reset` 大小写不统一，所以忽略大小写比较。
+        private static bool EnemyScriptAudioIsMusicEvent(string eventName)
+        {
+            if (string.Equals(eventName, "Play_MUS_Lich_Phase_02", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(eventName, "Play_MUS_Lich_Phase_03", StringComparison.OrdinalIgnoreCase)) return false;
+            return eventName.StartsWith("play_mus_", StringComparison.OrdinalIgnoreCase)
+                || eventName.StartsWith("stop_mus_", StringComparison.OrdinalIgnoreCase)
+                || eventName.StartsWith("mus_", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(eventName, "VOL_MUS", StringComparison.OrdinalIgnoreCase);
+        }
+
         private void CaptureEnemyScriptAudio(string eventName, AIActor actor, GameObject emitter)
         {
             if (IsClient) return;
+            if (EnemyScriptAudioIsMusicEvent(eventName)) return;
             AuthoredAudioOrigin origin = CaptureAuthoredAudioOrigin();
             if (origin.plugin == null) return;
             AuthoredAudioEnemyOwner owner = CaptureAuthoredAudioEnemyOwner(actor, 3);
