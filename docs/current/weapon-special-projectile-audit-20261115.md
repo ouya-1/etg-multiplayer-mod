@@ -4,6 +4,8 @@
 
 本批[PR #998](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/998)已合入main并按用户口径关四票：#667为2/4（+2，R1/R2未验），#987/#988/#990各3/3（+3，仅限定源码/离线）。最终组合含并行NPC变更，已另做完整编译通过；父#23/#373仍开放，全量Goal继续。
 
+第二批基线`a638272f`：#1000目录ID顺序/首次终态发布/版本切换游标已修，当前9场景0失败、修前同夹具7失败，独立源审和完整488源编译通过。#1005原生先死亡的池状态恢复、#1007爆炸权威几何仍在隔离候选实现/验证；后者须扩单条终态并升级compat，不能按第一次HitEffects碰撞猜爆炸。
+
 ## 本轮修复范围
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
@@ -12,6 +14,7 @@
 | [#987](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/987) | 网格24帧预算耗尽仍遍历整表，尾部饿死；变化签名遗漏RGBA并与编码精度不同 | 轮询兼顾帧/字节预算与无效项，变化识别对齐实际编码，保#849周期刷新 | 独核通过；12场景2076/0，修前60失败；清理BLOCKED保留 |
 | [#988](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/988) | 终态按无用源采样时间分包挤占12包预算；广播到每个收件人都会扣共享预热 | 终态在原owner/目标域合批；模型记账每个已发送源版本一次 | 独核通过；production136/0、model16/0，修前7目标失败 |
 | [#990](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/990) | 前面候选的同帧/同图集弱匹配遮住后面的真实模板名称 | 名称→同帧→图集分级搜索，每级先源枪后全库；单模块扫描不再创建临时List | 独核通过；11/0，修前7目标失败 |
+| [#1000](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1000) | 主机发现顺序ID与客机排序ID不一致；首次终态资源新增不发布，定向流保旧游标 | 按Compare插入并统一发布，已有项直接返回，新增目录清定向游标 | 实际定义/目录/终态/模板解析9/0、修前7失败；完整编译0错误、102警告与独核通过 |
 
 `tools/inspect_weapon_projectile_resources.py`只读取安装资源中的默认/rawVolley普通与蓄力绑定，不包含final/alternate或运行时协同。328大弹的AfterImage为0.05秒间隔、0.2秒寿命、0.05最小位移、浅绿RGBA、targetHeight=-2；390高低档弹名称不同但均为sprite241/collection2926577187181167723。高档另带InstantProjectileEffectModifier。相同帧不证明本体像素不同，#990证明模板身份选择错误。反编译文件与资源不入Git。
 
@@ -39,9 +42,9 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 钻头爆炸与控制：直接伤害、`Exploder`的`#EXPLOSION`来源、附着眩晕/打断分属不同出口；正常命中请求只传伤害，击退方向/力度缺口也需独立复现。原生资源及合法触发还未全部查清。
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
 - 旧#672为敌人Astral销毁音，仍未实现；不混入玩家328残影或用另一pop声音代替。
-- **下一批优先核目录ID**：World.CatalogIdFor按发现顺序分配，客机安装前排序，目录指纹又自行排序。逆序发现两个GUID可保持指纹一致却将terminal的ID映到另一个资源；需实际Build/Install/terminal消费者的同链负控，不能只比较排序函数。
-- 原生弹丸先死亡分支：OnNetworkProjectileDestroyed删除身份后原生Despawn，可能绕过正常网络退休的表现注销及组件恢复；重借BeginDisabledComponentTracking清旧列表会丢恢复依据。下一批核真实回调→回池→重借，而非重复正常remove测试。
-- 爆炸接触语义：ProjectilePresentation的弹体中心/零旋转法线与原生“刚体接触点+零法线、墙碰撞中心+墙法线”不同，碎屑又另取碰撞法线。需三分支实际消费者测试；不改写#664/#654的有限源码结论。
+- #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
+- #1005原生弹丸先死亡分支已确证：OnNetworkProjectileDestroyed删除身份后原生Despawn绕过表现注销及组件恢复；重借清旧列表会丢恢复依据。原生Candle/OldKing引用的dark fireball动画器不会自动重新enabled。候选检查原生回调→回池→重借；Arc.HandleDestruction已先清准星，不能重复其OnDespawned副作用。
+- #1007爆炸接触语义已确证：现VFX中心/零旋转与原生规则不同；首次弹跳记录、斜墙HitEffects改法线及SuppressHitEffects使现bits/几何不可反推实际爆炸。单独记录Explode实参，保持#664/#654原Launch/声/scorch，旧有限结论不改写。
 - 冗余候选：RocketSync空集合每帧构造List；SpawnManager非池Despawn已Destroy而调用方再次Destroy。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
 
 ## 证据口径
