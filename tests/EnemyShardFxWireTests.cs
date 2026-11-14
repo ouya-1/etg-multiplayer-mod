@@ -42,6 +42,9 @@ public static class EnemyShardFxWireTests
         type.GetField("objectIndex").SetValue(record, objectIndex);
         type.GetField("forceX").SetValue(record, forceX);
         type.GetField("forceY").SetValue(record, forceY);
+        type.GetField("forceZ").SetValue(record, (short)150);
+        type.GetField("height").SetValue(record, (ushort)250);
+        type.GetField("additionalHeightBoost").SetValue(record, (short)-3000);
         type.GetField("spawnX").SetValue(record, spawnX);
         type.GetField("spawnY").SetValue(record, spawnY);
         type.GetField("hostFrame").SetValue(record, hostFrame);
@@ -115,8 +118,8 @@ public static class EnemyShardFxWireTests
         byte revision = 133;
         Check(ConstByte("MsgEnemyShardBurst") == 0x1B, "opcode must be 0x1B");
         Check(ConstInt("EnemyShardBurstHeaderSize") == 8, "header is 8 bytes");
-        Check(ConstInt("EnemyShardBurstRecordSize") == 24, "record is 24 bytes");
-        Check(ConstInt("EnemyShardBurstMaxRecords") == 48, "MaxRecords=(1164-8)/24=48");
+        Check(ConstInt("EnemyShardBurstRecordSize") == 28, "record is 28 bytes");
+        Check(ConstInt("EnemyShardBurstMaxRecords") == 41, "MaxRecords=(1164-8)/28=41");
         // #370：每次死亡上限必须 ≥ 资源卡允许的最大碎片数（Mimic 一族 Σmax=16），
         // 否则主机侧就截断，客机画的比原生少。
         Check(ConstInt("EnemyShardBurstPerDeathMax") == 16, "per-death bound covers the largest shard card (16)");
@@ -125,10 +128,10 @@ public static class EnemyShardFxWireTests
         Check(ConstInt("EnemyShardBurstChunkMax") == 16, "per-packet chunk bound is 16");
         Check(ConstInt("EnemyShardBurstPendingMax") == 256, "pending bound is 256");
 
-        uint utc = (uint)(1792478080218UL % 4294967296UL);
+        uint utc = (uint)(1792878080218UL % 4294967296UL);
         object one = NewRecord(0x1234, 1, 2, 1234, -2345, 160, -80, 77u, utc);
         byte[] packet = Build(revision, new object[] { one }, 0, 1);
-        Check(packet != null && packet.Length == 32, "single-record packet is 32 bytes");
+        Check(packet != null && packet.Length == 36, "single-record packet is 36 bytes");
         Check(packet[4] == 0x1B, "type byte at 4");
         Check(packet[5] == 0, "reserved header byte at 5");
         Check(packet[6] == 1, "count byte at 6");
@@ -143,7 +146,10 @@ public static class EnemyShardFxWireTests
         Check(BitConverter.ToInt16(packet, 18) == -80, "spawnY@18");
         Check(BitConverter.ToUInt32(packet, 20) == 77u, "hostFrame@20");
         Check(BitConverter.ToUInt32(packet, 24) == utc, "hostUtcMs@24");
-        Check(BitConverter.ToUInt32(packet, 28) == 0u, "record reserved word@28");
+        Check(BitConverter.ToUInt16(packet, 34) == 0, "record reserved word@34");
+        Check(BitConverter.ToInt16(packet, 28) == 150, "forceZ@28");
+        Check(BitConverter.ToUInt16(packet, 30) == 250, "height@30");
+        Check(BitConverter.ToInt16(packet, 32) == -3000, "signed additionalHeightBoost@32");
         object read = Read(packet, 0);
         Check((ushort)FieldValue(read, "id") == 0x1234, "round-trip id");
         Check((short)FieldValue(read, "forceY") == -2345, "round-trip forceY");
@@ -153,7 +159,7 @@ public static class EnemyShardFxWireTests
         object two = NewRecord(7, 0, 0, 0, 0, 0, 0, 1u, 2u);
         object three = NewRecord(9, 255, 255, -32000, 32000, -32000, 32000, 4294967295u, 4294967295u);
         byte[] multiPacket = Build(revision, new object[] { one, two, three }, 0, 3);
-        Check(multiPacket != null && multiPacket.Length == 8 + 3 * 24, "multi-record packet length");
+        Check(multiPacket != null && multiPacket.Length == 8 + 3 * 28, "multi-record packet length");
         Check(multiPacket[6] == 3, "multi-record count");
         Check(Validate(multiPacket, revision), "multi-record packet validates");
         object readTwo = Read(multiPacket, 2);
@@ -161,13 +167,13 @@ public static class EnemyShardFxWireTests
         Check((byte)FieldValue(readTwo, "cluster") == 255, "third record cluster");
         Check((short)FieldValue(readTwo, "forceX") == -32000, "third record forceX");
 
-        object[] maxRecords = new object[48];
-        for (int i = 0; i < 48; i++)
+        object[] maxRecords = new object[41];
+        for (int i = 0; i < 41; i++)
             maxRecords[i] = NewRecord((ushort)(i + 1), 0, 0, 1, 2, 3, 4, (uint)i, (uint)i);
-        byte[] maxPacket = Build(revision, maxRecords, 0, 48);
-        Check(maxPacket != null && maxPacket.Length == 8 + 48 * 24, "48-record packet is the max inner payload");
-        Check(Validate(maxPacket, revision), "48-record packet validates");
-        Check(Build(revision, maxRecords, 0, 49) == null, "49 records are refused by the builder");
+        byte[] maxPacket = Build(revision, maxRecords, 0, 41);
+        Check(maxPacket != null && maxPacket.Length == 8 + 41 * 28, "41-record packet fits the inner payload");
+        Check(Validate(maxPacket, revision), "41-record packet validates");
+        Check(Build(revision, maxRecords, 0, 42) == null, "42 records are refused by the builder");
 
         byte[] truncated = new byte[packet.Length - 1];
         Array.Copy(packet, truncated, truncated.Length);
@@ -181,7 +187,7 @@ public static class EnemyShardFxWireTests
         Check(!Validate(wrongType, revision), "wrong type is refused");
         byte[] headerReserved = (byte[])packet.Clone(); headerReserved[5] = 1;
         Check(!Validate(headerReserved, revision), "non-zero header reserved byte is refused");
-        byte[] recordReserved = (byte[])packet.Clone(); recordReserved[28] = 1;
+        byte[] recordReserved = (byte[])packet.Clone(); recordReserved[34] = 1;
         Check(!Validate(recordReserved, revision), "non-zero record reserved word is refused");
         byte[] wrongRevision = (byte[])packet.Clone(); wrongRevision[7] = 132;
         Check(!Validate(wrongRevision, revision), "wrong revision is refused");

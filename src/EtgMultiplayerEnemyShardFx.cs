@@ -19,7 +19,7 @@ namespace EtgMultiplayer
     //   [0..3] magic | [4] 0x1B | [5] 保留(=0) | [6] count | [7] ProtocolRevision
     //   记录 28B：id u16@0 | cluster u8@2 | object u8@3
     //            | forceX/Y/Z i16@4/6/20 | spawnX/Y i16@8/10 | hostFrame u32@12 | hostUtcMs u32@16
-    //            | height u16@22 | additionalHeightBoost u16@24 | 保留 u16@26（=0）
+    //            | height u16@22 | additionalHeightBoost i16@24 | 保留 u16@26（=0）
     // 主机每次死亡受 PerDeathMax=16 / 每包 ChunkMax=16 / pending PendingMax=256 有界。
     // PerDeathMax 必须 ≥ 资源卡允许的最大一次死亡碎片数：Mimic 一族 Σmax=16（`shardClusters` 六个簇
     // 各 1..4），原值 8 会在主机侧就截断掉第 9 条以后，客机看到的分明比原生少（#370 native-370f
@@ -52,7 +52,7 @@ namespace EtgMultiplayer
             public short spawnX;
             public short spawnY;
             public ushort height;
-            public ushort additionalHeightBoost;
+            public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
         }
@@ -68,7 +68,7 @@ namespace EtgMultiplayer
             public short spawnX;
             public short spawnY;
             public ushort height;
-            public ushort additionalHeightBoost;
+            public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
             public float expiresAt;
@@ -185,7 +185,7 @@ namespace EtgMultiplayer
             record.forceY = BitConverter.ToInt16(data, off + 6);
             record.forceZ = BitConverter.ToInt16(data, off + 20);
             record.height = BitConverter.ToUInt16(data, off + 22);
-            record.additionalHeightBoost = BitConverter.ToUInt16(data, off + 24);
+            record.additionalHeightBoost = BitConverter.ToInt16(data, off + 24);
             record.spawnX = BitConverter.ToInt16(data, off + 8);
             record.spawnY = BitConverter.ToInt16(data, off + 10);
             record.hostFrame = BitConverter.ToUInt32(data, off + 12);
@@ -292,7 +292,7 @@ namespace EtgMultiplayer
                 record.forceY = QuantizeShardForce(force.y);
                 record.forceZ = QuantizeShardForce(force.z);
                 record.height = EnemyDeathDropWire.QuantizeHeight(StartingHeightOf(debris));
-                record.additionalHeightBoost = EnemyDeathDropWire.QuantizeHeight(debris.additionalHeightBoost);
+                record.additionalHeightBoost = EnemyDeathDropWire.QuantizeAdditionalHeightBoost(debris.additionalHeightBoost);
                 record.spawnX = QuantizeShardSpawn(position.x);
                 record.spawnY = QuantizeShardSpawn(position.y);
                 record.hostFrame = (uint)Time.frameCount;
@@ -435,9 +435,9 @@ namespace EtgMultiplayer
                     pending.objectIndex = record.objectIndex;
                     pending.forceX = record.forceX;
                     pending.forceY = record.forceY;
-                    pending.forceZ = record.forceZ;
-                pending.height = record.height;
-                pending.additionalHeightBoost = record.additionalHeightBoost;
+                        pending.forceZ = record.forceZ;
+                    pending.height = record.height;
+                    pending.additionalHeightBoost = record.additionalHeightBoost;
                     pending.spawnX = record.spawnX;
                     pending.spawnY = record.spawnY;
                     pending.hostFrame = record.hostFrame;

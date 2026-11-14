@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-// #940: execute the real reserved fields, pending copy and actual capture/replay
+// #940: execute the real extended fields, pending copy and actual capture/replay
 // methods. Unity/prefab lookup is an explicit shape boundary; no native Update.
 namespace UnityEngine
 {
@@ -64,13 +64,14 @@ namespace EtgMultiplayer
             cluster.clusterObjects=new DebrisObject[1];cluster.clusterObjects[0]=new DebrisObject{gameObject=new UnityEngine.GameObject{id=88,name="debris"}};actor.shards=new SpawnShardsOnDeath{aiActor=actor,shardClusters=new ShardCluster[]{cluster}};
             p.prefab=actor;UnityEngine.Vector3 force=new UnityEngine.Vector3(1.25f,-.5f,1.5f);
             EtgMultiplayerPlugin.ShardSpawnPrefix(actor.shards);
-            StaticReferenceManager.AllDebris.Add(new DebrisObject{lastForce=force,lastHeight=.25f,gameObject=new UnityEngine.GameObject{id=99,name="debris(Clone)"}});
+            StaticReferenceManager.AllDebris.Add(new DebrisObject{lastForce=force,lastHeight=.25f,additionalHeightBoost=-3f,gameObject=new UnityEngine.GameObject{id=99,name="debris(Clone)"}});
             EtgMultiplayerPlugin.ShardSpawnPostfix(actor.shards);
             byte cc,oo; bool slot=p.ResolveShardSlot(actor.shards,StaticReferenceManager.AllDebris[0],1,out cc,out oo);
             Check(captured!=null,"real postfix captures new debris");
             if(captured==null)return;
             Check(captured.forceX==125&&captured.forceY==-50,"original horizontal quantization preserved");
             Check(captured.forceZ==150,"real capture preserves vertical Trigger force");
+            Check(captured.additionalHeightBoost==-3000,"real capture retains native negative additional height boost");
             byte[] packet=BuildEnemyShardBurstPacket(94,new List<EnemyShardBurstRecord>{captured},0,1);
             Check(packet.Length==36,"record size and datagram layout grow by four bytes");
             EnemyShardBurstRecord decoded=new EnemyShardBurstRecord();
@@ -81,6 +82,7 @@ namespace EtgMultiplayer
             pending.spawnX=decoded.spawnX;pending.spawnY=decoded.spawnY;pending.height=decoded.height;pending.additionalHeightBoost=decoded.additionalHeightBoost;pending.hostFrame=decoded.hostFrame;pending.hostUtcMs=decoded.hostUtcMs;
             EnemyShardBurstRecord retry=PendingToRecord(pending);
             Check(retry.forceZ==150,"pending copy retains vertical force");
+            Check(retry.additionalHeightBoost==-3000,"pending copy retains signed height boost");
             replayed=new DebrisObject();replayed.gameObject.sprite=new tk2dSprite();
             replayed.gameObject.debris=replayed;
             UnityEngine.GameObject template=replayed.gameObject;cluster.clusterObjects[0]=replayed;
@@ -97,4 +99,5 @@ public static class StaticReferenceManager { public static List<DebrisObject> Al
 namespace EtgMultiplayer { public static class EnemyDeathDropWire {
  public static float HeightUnits=1000f;
  public static ushort QuantizeHeight(float value){return (ushort)Math.Max(0,Math.Min(60000,(int)Math.Round(value*HeightUnits)));}
+ public static short QuantizeAdditionalHeightBoost(float value){return (short)Math.Max(-32000,Math.Min(32000,(int)Math.Round(value*HeightUnits)));}
 } }

@@ -8,7 +8,7 @@ $out=[IO.Path]::GetFullPath($OutputDirectory)
 if(-not [IO.Path]::IsPathFullyQualified($out)){throw 'OUTPUT_MUST_BE_ABSOLUTE'}
 if(Test-Path -LiteralPath $out){throw 'OUTPUT_NOT_FRESH'}
 $null=New-Item -ItemType Directory -Path $out
-$text=[IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyShardFx.cs'))
+$text=[IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyShardFx.cs')).Replace("`r`n","`n").Replace("`r","`n")
 $members=@()
 foreach($name in @('ShardSpawnPrefix','ShardSpawnPostfix','ShardWireIdFor','ResolveShardSlot','QuantizeShardForce','QuantizeShardSpawn','BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','ValidateEnemyShardBurst','ReplayShardRecord','PendingToRecord')){
  $pattern='(?ms)^        (?:private|internal|public) [^\r\n]*\b'+$name+'\([^)]*\).*?^        \}'

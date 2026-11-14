@@ -88,13 +88,13 @@
       "decompiled/HelmetController.cs:20-31 OnPreDeath（Mouser prefab 无该组件，D1 记 N/A-with-proof）",
       "decompiled/HealthHaver.cs:1310-1315 FinalizeDeath -> OnDeath 触发原生死亡附属"
     ],
-    "record_size_bytes": 24,
-    "max_records": 48,
+    "record_size_bytes": 28,
+    "max_records": 41,
     "header_size": 8,
     "channel": "Event/ReliableNoNagle",
-    "record_layout_note": "0x1B 记录 24B：id u16@0|cluster u8@2|object u8@3|forceX i16@4|forceY i16@6|spawnX i16@8|spawnY i16@10|hostFrame u32@12|hostUtcMs u32@16|保留 u32@20；MaxRecords=(1164-8)/24=48；主机每次死亡≤8、每包≤16、pending≤256。",
+    "record_layout_note": "0x1B 记录 28B：id u16@0|cluster u8@2|object u8@3|forceX i16@4|forceY i16@6|spawnX i16@8|spawnY i16@10|hostFrame u32@12|hostUtcMs u32@16|forceZ i16@20|height u16@22|additionalHeightBoost i16@24|保留 u16@26；MaxRecords=(1164-8)/28=41；主机每次死亡≤16、每包≤16、pending≤256。",
     "bounds": {
-      "per_death_max": 8,
+      "per_death_max": 16,
       "chunk_max": 16,
       "pending_max": 256
     },

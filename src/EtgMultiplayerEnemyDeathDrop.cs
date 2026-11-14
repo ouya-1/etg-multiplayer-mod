@@ -308,7 +308,7 @@ namespace EtgMultiplayer
                     record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
                     record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
                     record.forceZ = EnemyDeathDropWire.QuantizeForce(force.z);
-                    record.additionalHeightBoost = EnemyDeathDropWire.QuantizeHeight(debris.additionalHeightBoost);
+                    record.additionalHeightBoost = EnemyDeathDropWire.QuantizeAdditionalHeightBoost(debris.additionalHeightBoost);
                     record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
                     record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
                     record.height = EnemyDeathDropWire.QuantizeHeight(height);
@@ -486,7 +486,7 @@ namespace EtgMultiplayer
                     record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
                     record.forceY = EnemyDeathDropWire.QuantizeForce(force.y);
                     record.forceZ = EnemyDeathDropWire.QuantizeForce(force.z);
-                    record.additionalHeightBoost = EnemyDeathDropWire.QuantizeHeight(debris.additionalHeightBoost);
+                    record.additionalHeightBoost = EnemyDeathDropWire.QuantizeAdditionalHeightBoost(debris.additionalHeightBoost);
                     record.spawnX = EnemyDeathDropWire.QuantizeSpawn(position.x);
                     record.spawnY = EnemyDeathDropWire.QuantizeSpawn(position.y);
                     record.height = EnemyDeathDropWire.QuantizeHeight(height);
@@ -735,7 +735,7 @@ namespace EtgMultiplayer
             debris.Trigger(force, height, spin > 0f ? spin : 1f);
             // 仅通用无参launcher有此原生额外高度速度；头盔/骨屑不改。
             if (record.kind == EnemyDeathDropWire.KindDebris)
-                debris.additionalHeightBoost = EnemyDeathDropWire.HeightOf(record.additionalHeightBoost);
+                debris.additionalHeightBoost = EnemyDeathDropWire.AdditionalHeightBoostOf(record.additionalHeightBoost);
             deathDropReplayed++;
             if (record.kind == EnemyDeathDropWire.KindSpawnBones) deathDropBonesReplayed++;
             return true;

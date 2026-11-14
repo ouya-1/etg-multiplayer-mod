@@ -139,7 +139,7 @@ $sliceText = $header + $beginDebris + [Environment]::NewLine + $endDebris + [Env
 [IO.File]::WriteAllText($sliceFile, $sliceText, $utf8)
 
 $exe = Join-Path $out 'EnemyHelmetCapture.exe'
-$compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource)
+$compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource | ForEach-Object { [IO.Path]::GetFullPath($_) })
 
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER product=" + [IO.Path]::GetFullPath($ProductSource))
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER mod=" + [IO.Path]::GetFullPath($ModSource))
@@ -150,7 +150,7 @@ Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER runner=" + $PSCommandPath)
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER csc=" + $csc)
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER output=" + $out)
 
-$compilerOutput = & $csc -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -r:System.Core.dll -r:System.dll "-out:$exe" $compileSources 2>&1
+$compilerOutput = & $csc -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -r:System.Core.dll -r:System.dll "-out:$exe" @compileSources 2>&1
 $compileExit = $LASTEXITCODE
 $compilerLines = @($compilerOutput)
 $warningLines = @($compilerLines | Where-Object { $_ -match ': warning ' })

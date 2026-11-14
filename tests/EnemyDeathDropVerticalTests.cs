@@ -51,10 +51,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();
             DebrisObject debris=new DebrisObject();bodyObject=new UnityEngine.GameObject{debris=debris,name="debris"};debris.gameObject=bodyObject;bodyActor.gameObject=bodyObject;
             Console.WriteLine("body="+(p.DeathDropBodyFor(0)!=null)+" sources="+p.FlattenDebrisSources(bodyActor).Count+" hash="+EnemyDeathDropWire.NameHash(bodyObject.name));
-            EnemyDeathDropWire.Record record=Roundtrip(new EnemyDeathDropWire.Record{kind=EnemyDeathDropWire.KindDebris,forceX=125,forceY=-50,forceZ=150,spawnX=32,spawnY=-16,height=1000,spin=100,additionalHeightBoost=60000,nameHash=EnemyDeathDropWire.NameHash("debris"),hostFrame=17,hostUtcMs=29});
-            Check(record.forceZ==150&&record.additionalHeightBoost==60000&&record.hostFrame==17&&record.hostUtcMs==29,"all original times and new fields roundtrip");
+            EnemyDeathDropWire.Record record=Roundtrip(new EnemyDeathDropWire.Record{kind=EnemyDeathDropWire.KindDebris,forceX=125,forceY=-50,forceZ=150,spawnX=32,spawnY=-16,height=1000,spin=100,additionalHeightBoost=30000,nameHash=EnemyDeathDropWire.NameHash("debris"),hostFrame=17,hostUtcMs=29});
+            Check(record.forceZ==150&&record.additionalHeightBoost==30000&&record.hostFrame==17&&record.hostUtcMs==29,"all original times and new fields roundtrip");
             bool result=p.ReplayDeathDrop(record,true);
-            Check(result,"debris replay succeeds");Near(debris.force.z,1.5f,"Trigger vertical force restored");Near(debris.force.y,-.5f,"horizontal force preserved");Near(debris.height,1f,"Trigger height restored");Near(debris.additionalHeightBoost,60f,"debris boost restored after Trigger");
+            Check(result,"debris replay succeeds");Near(debris.force.z,1.5f,"Trigger vertical force restored");Near(debris.force.y,-.5f,"horizontal force preserved");Near(debris.height,1f,"Trigger height restored");Near(debris.additionalHeightBoost,30f,"debris boost restored after Trigger");
+            record=Roundtrip(new EnemyDeathDropWire.Record{kind=EnemyDeathDropWire.KindDebris,additionalHeightBoost=-3000,nameHash=EnemyDeathDropWire.NameHash("debris")});
+            Check(record.additionalHeightBoost==-3000,"native negative launcher boost roundtrips");
+            Check(p.ReplayDeathDrop(record,true),"negative launcher boost replays");Near(debris.additionalHeightBoost,-3f,"native negative launcher boost restored");
             debris.additionalHeightBoost=0;
             record=Roundtrip(new EnemyDeathDropWire.Record{kind=EnemyDeathDropWire.KindHelmet,forceZ=100,additionalHeightBoost=5000,nameHash=EnemyDeathDropWire.NameHash("debris"),height=750,spin=100});
             bodyObject.helmets=new[]{new HelmetController{helmetEffect=new UnityEngine.GameObject{debris=debris}}};

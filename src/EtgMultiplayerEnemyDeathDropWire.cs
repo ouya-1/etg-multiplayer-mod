@@ -18,7 +18,7 @@ namespace EtgMultiplayer
     //   头 8B：[0..3] magic | [4] 0xD3 | [5] count（1..MaxRecords）| [6] revision | [7] 保留 0
     //   记录 32B：id u16@0 | kind u8@2 | index u8@3 | forceX/forceY i16@4/6（×100）
     //            | spawnX/spawnY i16@8/10（×16）| height u16@12（×1000，DebrisObject.Trigger 的第二参）
-    //            | spin i16@14（×100，角度速度修饰）| forceZ i16@16（×100）| additionalHeightBoost u16@18（×1000）
+    //            | spin i16@14（×100，角度速度修饰）| forceZ i16@16（×100）| additionalHeightBoost i16@18（×1000）
     //            | hostFrame u32@20 | hostUtcMs u32@24 | nameHash u32@28
     // 索引的含义按 kind 分开：头盔是 HelmetController 在 GetComponentsInChildren 里的位置，其余是该敌人
     // 摊平后的 debrisSources 下标。两端用同一个枚举函数算，nameHash 是第二道闸。
@@ -58,8 +58,8 @@ namespace EtgMultiplayer
             public short spawnY;
             public ushort height;
             public short spin;
-            public short forceZ;              // 原保留16位，仍量化×100
-            public ushort additionalHeightBoost; // 原保留16位，量化×1000
+            public short forceZ;              // 新增16位，量化×100
+            public short additionalHeightBoost; // 新增16位，量化×1000
             public uint hostFrame;
             public uint hostUtcMs;
             public uint nameHash;
@@ -97,6 +97,12 @@ namespace EtgMultiplayer
             return (ushort)Math.Max(0, Math.Min(60000, (int)Math.Round(value * HeightUnits)));
         }
 
+        public static short QuantizeAdditionalHeightBoost(float value)
+        {
+            if (Single.IsNaN(value)) return 0;
+            return (short)Math.Max(-32000f, Math.Min(32000f, (float)Math.Round(value * HeightUnits)));
+        }
+
         public static short QuantizeSpin(float value)
         {
             if (Single.IsNaN(value)) return 0;
@@ -106,6 +112,7 @@ namespace EtgMultiplayer
         public static float ForceOf(short quantised) { return quantised / ForceUnits; }
         public static float SpawnOf(short quantised) { return quantised / SpawnUnits; }
         public static float HeightOf(ushort quantised) { return quantised / HeightUnits; }
+        public static float AdditionalHeightBoostOf(short quantised) { return quantised / HeightUnits; }
         public static float SpinOf(short quantised) { return quantised / SpinUnits; }
 
         public static byte[] Build(byte revision, Record[] records, int start, int count)
@@ -160,7 +167,7 @@ namespace EtgMultiplayer
             record.height = BitConverter.ToUInt16(data, off + 12);
             record.spin = BitConverter.ToInt16(data, off + 14);
             record.forceZ = BitConverter.ToInt16(data, off + 16);
-            record.additionalHeightBoost = BitConverter.ToUInt16(data, off + 18);
+            record.additionalHeightBoost = BitConverter.ToInt16(data, off + 18);
             record.hostFrame = BitConverter.ToUInt32(data, off + 20);
             record.hostUtcMs = BitConverter.ToUInt32(data, off + 24);
             record.nameHash = BitConverter.ToUInt32(data, off + 28);
