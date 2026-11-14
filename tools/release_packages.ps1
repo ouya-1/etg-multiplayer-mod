@@ -1,0 +1,322 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+Build or inspect release ZIPs without installing, launching, or fetching anything.
+.DESCRIPTION
+Build requires ProductDll and NotesDirectory. Verify requires PluginZip and FullZip.
+Both modes require the actual previous full ZIP, Version, Compat, CecilAssembly,
+and a new OutputDirectory. Build creates EtG-Multiplayer-v<Version>.zip and full.zip;
+both modes write result.json. Existing outputs are never replaced or cleaned.
+NotesDirectory contains README.txt, KNOWN-ISSUES.txt, BUILD-INFO.txt, CHANGELOG.md.
+Additional root .txt/.md documents are supported. The four required documents must
+be UTF-8 Chinese text with real newlines; BUILD-INFO includes Version, wire 255 and
+Compat. Files are copied as streams, preserving their original text encoding/newlines.
+Previous core/native runtime files and licenses are retained; previous release notes,
+personal configuration, game files, debug symbols and build receipts are not copied.
+The prior ZIP is supplied by the caller; this tool cannot certify its remote provenance.
+Checks cover ZIP streams/layout, managed metadata, resources, PE exports and notes.
+They do not establish native execution, installation, Steam, or product acceptance.
+#>
+param(
+    [Parameter(Mandatory)][ValidateSet('Build', 'Verify')][string]$Mode,
+    [string]$ProductDll,
+    [Parameter(Mandatory)][string]$PreviousFullZip,
+    [string]$NotesDirectory,
+    [string]$PluginZip,
+    [string]$FullZip,
+    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+    [Parameter(Mandatory)][ValidateRange(1, 2147483647)][int]$Compat,
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [Parameter(Mandatory)][string]$CecilAssembly
+)
+
+$ErrorActionPreference = 'Stop'
+$outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
+$null = New-Item -ItemType Directory -Path $outputRoot
+$checks = 0
+$packages = [Collections.Generic.List[object]]::new()
+$report = [ordered]@{
+    mode = $Mode; version = $Version; compat = $Compat; wire = 255
+    previousFullZip = [IO.Path]::GetFullPath($PreviousFullZip)
+    ok = $false; checks = 0; packages = $packages; failure = $null
+    boundary = 'Package inspection only; no native execution, installation, network or byte-identity certification'
+}
+$requiredNotes = @('README.txt', 'KNOWN-ISSUES.txt', 'BUILD-INFO.txt', 'CHANGELOG.md')
+$coreNames = @('0Harmony', '0Harmony20', 'BepInEx', 'BepInEx.Harmony', 'BepInEx.Preloader',
+    'HarmonyXInterop', 'Mono.Cecil', 'Mono.Cecil.Mdb', 'Mono.Cecil.Pdb', 'Mono.Cecil.Rocks',
+    'MonoMod.RuntimeDetour', 'MonoMod.Utils')
+$bridgeNames = @('EgmNet_GetAbiLayout', 'EgmNet_ProbeCapabilities', 'EgmNet_GetDtoLayout',
+    'EgmNet_OpenContext', 'EgmNet_CloseContext', 'EgmNet_DrainEvents', 'EgmNet_GetContextStatus',
+    'EgmNet_InitRelay', 'EgmNet_CreateSocketPair', 'EgmNet_GetConnectionState', 'EgmNet_CloseConnection',
+    'EgmNet_SendMessages', 'EgmNet_ReceiveMessages', 'EgmNet_CreatePollGroup', 'EgmNet_DestroyPollGroup',
+    'EgmNet_SetConnectionPollGroup', 'EgmNet_GetConnectionStats', 'EgmNet_GetMessageCounters',
+    'EgmNet_CreateListenSocketP2P', 'EgmNet_CloseListenSocket', 'EgmNet_ConnectP2P',
+    'EgmNet_AcceptConnection', 'EgmNet_GetConnectionInfo', 'EgmNet_AllocateConnectionToken',
+    'EgmNet_ClaimIncomingConnection', 'EgmNet_CloseConnectionChecked', 'EgmNet_GetLocalTimestamp')
+$bridgePath = 'BepInEx/plugins/etgm_native/etgm_steamnet_bridge.dll'
+$fullProductPath = 'BepInEx/plugins/EtgMultiplayerMod.dll'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+
+function Require([bool]$Condition, [string]$Description) {
+    if (-not $Condition) { throw $Description }
+    $script:checks++
+}
+
+function Is-License([string]$Name) {
+    return $Name -match '(?i)(^|/)(LICENSE[^/]*|COPYING[^/]*|NOTICE[^/]*|THIRD-PARTY[^/]*)$'
+}
+
+function Is-Runtime([string]$Name) {
+    return $Name -cin @('winhttp.dll', 'doorstop_config.ini') -or
+        ($Name -cmatch '^BepInEx/(core|plugins/etgm_native)/' -and
+            $Name -match '(?i)(\.(dll|exe|xml)$|\.dll\.build\.txt$|\.(deps|runtimeconfig)\.json$)')
+}
+
+function Read-ZipIndex([IO.Compression.ZipArchive]$Archive) {
+    $index = [Collections.Generic.Dictionary[string, IO.Compression.ZipArchiveEntry]]::new([StringComparer]::OrdinalIgnoreCase)
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Archive.Entries) {
+        $name = $entry.FullName
+        $parts = $name.TrimEnd('/').Split('/')
+        Require ($name -ne '' -and $name -notmatch '[\\:\x00-\x1f]' -and -not $name.StartsWith('/') -and
+            -not ($parts | Where-Object { $_ -in @('', '.', '..') })) "Unsafe ZIP path: $name"
+        Require ($seen.Add($name.TrimEnd('/'))) "Duplicate ZIP path: $name"
+        Require ((($entry.ExternalAttributes -shr 16) -band 0xF000) -ne 0xA000) "ZIP symbolic link: $name"
+        $stream = $entry.Open()
+        try {
+            $buffer = [byte[]]::new(65536)
+            $length = 0L
+            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) { $length += $read }
+            Require ($length -eq $entry.Length) "Incomplete ZIP stream: $name"
+        } finally { $stream.Dispose() }
+        if (-not $name.EndsWith('/')) {
+            Require ($entry.Length -gt 0) "Empty ZIP file: $name"
+            $index.Add($name, $entry)
+        }
+    }
+    return ,$index
+}
+
+function Read-Entry([IO.Compression.ZipArchiveEntry]$Entry) {
+    $stream = $Entry.Open()
+    $memory = [IO.MemoryStream]::new()
+    try { $stream.CopyTo($memory); return ,$memory.ToArray() }
+    finally { $stream.Dispose(); $memory.Dispose() }
+}
+
+function Read-Managed([byte[]]$Data) {
+    $memory = [IO.MemoryStream]::new($Data, $false)
+    $assembly = $null
+    try {
+        $assembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($memory)
+        $references = @{}
+        foreach ($reference in $assembly.MainModule.AssemblyReferences) { $references[$reference.Name] = $reference.Version.ToString() }
+        $plugin = $assembly.MainModule.Types | Where-Object { $_.FullName -ceq 'EtgMultiplayer.EtgMultiplayerPlugin' }
+        $registration = @($plugin.CustomAttributes | Where-Object { $_.AttributeType.FullName -ceq 'BepInEx.BepInPlugin' })
+        $pluginVersion = $null
+        $pluginId = $null
+        if ($registration.Count -eq 1) {
+            $pluginVersion = $registration[0].ConstructorArguments[2].Value
+            $pluginId = $registration[0].ConstructorArguments[0].Value
+        }
+        $wireType = $assembly.MainModule.Types | Where-Object { $_.FullName -ceq 'EtgMultiplayer.WireProtocol' }
+        $constants = @{}
+        foreach ($field in $wireType.Fields) { if ($field.HasConstant) { $constants[$field.Name] = $field.Constant } }
+        $sprites = @($assembly.MainModule.Resources | Where-Object {
+            $_ -is [Mono.Cecil.EmbeddedResource] -and $_.Name -cmatch '^EtgmSprites\.(sprites|browser-sprites)\..+\.png$'
+        })
+        return [pscustomobject]@{
+            name = $assembly.Name.Name; assemblyVersion = $assembly.Name.Version.ToString()
+            pluginVersion = $pluginVersion; pluginId = $pluginId; constants = $constants
+            spriteCount = $sprites.Count; references = $references
+        }
+    } finally {
+        if ($null -ne $assembly) { $assembly.Dispose() }
+        $memory.Dispose()
+    }
+}
+
+function Check-Notes($Index) {
+    foreach ($name in $requiredNotes) {
+        Require ($Index.ContainsKey($name)) "Missing release document: $name"
+        $text = $utf8.GetString((Read-Entry $Index[$name])).TrimStart([char]0xFEFF)
+        Require ($text -match '[\u3400-\u9fff]' -and $text.Contains("`n") -and
+            $text -notmatch '\r(?!\n)|\x00|\uFFFD') "Expected Chinese UTF-8 with real newlines: $name"
+        if ($name -eq 'BUILD-INFO.txt') {
+            Require ($text.Contains($Version) -and $text -match "(?<!\d)$Compat(?!\d)" -and
+                $text -match '(?<!\d)255(?!\d)') 'BUILD-INFO version/compat/wire do not match requested release'
+        }
+    }
+}
+
+function Copy-ZipEntry([IO.Compression.ZipArchive]$Destination, [string]$Name, [IO.Stream]$Source) {
+    $entry = $Destination.CreateEntry($Name, [IO.Compression.CompressionLevel]::Optimal)
+    $stream = $entry.Open()
+    try { $Source.CopyTo($stream) } finally { $stream.Dispose() }
+}
+
+function Check-Package([string]$Path, [string]$Kind, [string[]]$Inherited) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $index = Read-ZipIndex $archive
+        $productName = if ($Kind -eq 'plugin') { 'EtgMultiplayerMod.dll' } else { $fullProductPath }
+        Require ($index.ContainsKey($productName)) "$Kind missing plugin DLL"
+        foreach ($name in $index.Keys) {
+            $document = $name -notmatch '/' -and $name -match '(?i)\.(txt|md)$'
+            $allowed = $name -ceq $productName -or $document -or (Is-License $name)
+            if ($Kind -eq 'full') { $allowed = $allowed -or (Is-Runtime $name) }
+            Require $allowed "$Kind unexpected installation entry: $name"
+        }
+        Check-Notes $index
+        $product = Read-Managed (Read-Entry $index[$productName])
+        Require ($product.pluginId -ceq 'com.local.etg.multiplayer' -and $product.pluginVersion -ceq $Version) "$Kind BepInPlugin metadata mismatch"
+        Require ($product.constants['Revision'] -eq 255 -and $product.constants['CompatibilityRevision'] -eq $Compat) "$Kind wire/compat constants mismatch"
+        Require ($product.spriteCount -eq 63) "$Kind expected 63 embedded sprite resources"
+        $coreCount = 0
+        if ($Kind -eq 'full') {
+            foreach ($name in $Inherited) { Require ($index.ContainsKey($name)) "Missing inherited dependency/license: $name" }
+            foreach ($name in $coreNames) { Require ($index.ContainsKey("BepInEx/core/$name.dll")) "Missing core dependency: $name" }
+            foreach ($name in @($index.Keys | Where-Object { $_ -cmatch '^BepInEx/core/[^/]+\.dll$' })) {
+                $metadata = Read-Managed (Read-Entry $index[$name])
+                Require ($metadata.name -ceq [IO.Path]::GetFileNameWithoutExtension($name)) "Core assembly name mismatch: $name"
+                if ($product.references.ContainsKey($metadata.name)) {
+                    Require ($metadata.assemblyVersion -ceq $product.references[$metadata.name]) "Core reference version mismatch: $name"
+                }
+                $coreCount++
+            }
+            foreach ($name in @('winhttp.dll', 'doorstop_config.ini', $bridgePath, "$bridgePath.build.txt", 'THIRD-PARTY-LICENSES.txt')) {
+                Require ($index.ContainsKey($name)) "Missing runtime/license: $name"
+            }
+            $doorstop = $utf8.GetString((Read-Entry $index['doorstop_config.ini']))
+            Require ($doorstop -match '(?im)^\s*enabled\s*=\s*true\s*$' -and
+                $doorstop -match '(?im)^\s*targetAssembly\s*=\s*BepInEx[\\/]core[\\/]BepInEx\.Preloader\.dll\s*$') 'Doorstop preloader configuration mismatch'
+            $stamp = $utf8.GetString((Read-Entry $index["$bridgePath.build.txt"]))
+            Require ($stamp -match '(?m)^abiVersion=4\s*$' -and $stamp -match '(?m)^buildId=\d+\s*$' -and
+                $stamp -match '(?m)^sdkHeaderId=\S+\s*$') 'Existing bridge build stamp metadata missing or wrong ABI'
+            $bridgeExports = [EtgmReleasePe]::CallableExports((Read-Entry $index[$bridgePath]))
+            foreach ($name in $bridgeNames) { Require ($bridgeExports.Contains($name)) "Missing callable bridge export: $name" }
+            $loaderExports = [EtgmReleasePe]::CallableExports((Read-Entry $index['winhttp.dll']))
+            foreach ($name in @('WinHttpOpen', 'WinHttpOpenRequest', 'WinHttpConnect', 'WinHttpSendRequest', 'WinHttpReceiveResponse', 'WinHttpCloseHandle')) {
+                Require ($loaderExports.Contains($name)) "Missing loader export: $name"
+            }
+            $licenses = $utf8.GetString((Read-Entry $index['THIRD-PARTY-LICENSES.txt']))
+            foreach ($name in @('Bepis', 'Andreas Pardeike', 'Jb Evain', '0x0ade', 'CC0')) {
+                Require ($licenses.Contains($name)) "Missing third-party license notice: $name"
+            }
+        }
+        $packages.Add([ordered]@{ kind = $Kind; path = $Path; pluginVersion = $product.pluginVersion
+            wire = $product.constants['Revision']; compat = $product.constants['CompatibilityRevision']
+            spriteResources = $product.spriteCount; coreAssemblies = $coreCount })
+    } finally { $archive.Dispose() }
+}
+
+$previous = $null
+try {
+    Add-Type -Path (Resolve-Path -LiteralPath $CecilAssembly).Path
+    if (-not ('EtgmReleasePe' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+public static class EtgmReleasePe
+{
+    public static HashSet<string> CallableExports(byte[] data)
+    {
+        if (data[0] != 77 || data[1] != 90) throw new InvalidDataException("Missing DOS header");
+        int header = BitConverter.ToInt32(data, 60);
+        if (BitConverter.ToUInt32(data, header) != 0x4550 || BitConverter.ToUInt16(data, header + 4) != 0x8664)
+            throw new InvalidDataException("Expected Windows x64 PE");
+        int count = BitConverter.ToUInt16(data, header + 6);
+        int optional = header + 24;
+        if (BitConverter.ToUInt16(data, optional) != 0x20b) throw new InvalidDataException("Expected PE32+");
+        int sections = optional + BitConverter.ToUInt16(data, header + 20);
+        Func<uint, int> locate = address => {
+            for (int index = 0; index < count; index++) {
+                int section = sections + index * 40;
+                uint start = BitConverter.ToUInt32(data, section + 12);
+                uint size = Math.Max(BitConverter.ToUInt32(data, section + 8), BitConverter.ToUInt32(data, section + 16));
+                if (address >= start && address - start < size)
+                    return checked((int)(BitConverter.ToUInt32(data, section + 20) + address - start));
+            }
+            throw new InvalidDataException("PE address outside sections");
+        };
+        uint exportAddress = BitConverter.ToUInt32(data, optional + 112);
+        uint exportSize = BitConverter.ToUInt32(data, optional + 116);
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (exportAddress == 0) return result;
+        int table = locate(exportAddress);
+        uint functionCount = BitConverter.ToUInt32(data, table + 20);
+        uint nameCount = BitConverter.ToUInt32(data, table + 24);
+        int functions = locate(BitConverter.ToUInt32(data, table + 28));
+        int names = locate(BitConverter.ToUInt32(data, table + 32));
+        int ordinals = locate(BitConverter.ToUInt32(data, table + 36));
+        for (int index = 0; index < nameCount; index++) {
+            int nameStart = locate(BitConverter.ToUInt32(data, names + index * 4));
+            int nameEnd = Array.IndexOf(data, (byte)0, nameStart);
+            string name = Encoding.ASCII.GetString(data, nameStart, nameEnd - nameStart);
+            int ordinal = BitConverter.ToUInt16(data, ordinals + index * 2);
+            if (ordinal >= functionCount) throw new InvalidDataException("Invalid PE export ordinal");
+            uint target = BitConverter.ToUInt32(data, functions + ordinal * 4);
+            bool callable = target >= exportAddress && target - exportAddress < exportSize;
+            for (int sectionIndex = 0; !callable && sectionIndex < count; sectionIndex++) {
+                int section = sections + sectionIndex * 40;
+                uint start = BitConverter.ToUInt32(data, section + 12);
+                uint size = Math.Max(BitConverter.ToUInt32(data, section + 8), BitConverter.ToUInt32(data, section + 16));
+                callable = target >= start && target - start < size && (BitConverter.ToUInt32(data, section + 36) & 0x20000000) != 0;
+            }
+            if (callable) result.Add(name);
+        }
+        return result;
+    }
+}
+'@
+    }
+    $previous = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $PreviousFullZip).Path)
+    $priorIndex = Read-ZipIndex $previous
+    $inherited = @($priorIndex.Keys | Where-Object { (Is-Runtime $_) -or (Is-License $_) })
+    if ($Mode -eq 'Build') {
+        Require ([bool]$ProductDll -and [bool]$NotesDirectory) 'Build requires ProductDll and NotesDirectory'
+        $productPath = (Resolve-Path -LiteralPath $ProductDll).Path
+        $notesRoot = (Resolve-Path -LiteralPath $NotesDirectory).Path
+        $notes = @(Get-ChildItem -LiteralPath $notesRoot -File | Where-Object { $_.Extension -in @('.txt', '.md') })
+        foreach ($name in $requiredNotes) { Require ($name -cin $notes.Name) "Missing note input: $name" }
+        $PluginZip = Join-Path $outputRoot "EtG-Multiplayer-v$Version.zip"
+        $FullZip = Join-Path $outputRoot 'full.zip'
+        foreach ($kind in @('plugin', 'full')) {
+            $path = if ($kind -eq 'plugin') { $PluginZip } else { $FullZip }
+            $destination = [IO.Compression.ZipFile]::Open($path, [IO.Compression.ZipArchiveMode]::Create)
+            try {
+                if ($kind -eq 'full') {
+                    foreach ($name in $inherited) {
+                        $stream = $priorIndex[$name].Open()
+                        try { Copy-ZipEntry $destination $name $stream } finally { $stream.Dispose() }
+                    }
+                }
+                $productName = if ($kind -eq 'plugin') { 'EtgMultiplayerMod.dll' } else { $fullProductPath }
+                $stream = [IO.File]::OpenRead($productPath)
+                try { Copy-ZipEntry $destination $productName $stream } finally { $stream.Dispose() }
+                foreach ($note in $notes) {
+                    if ($kind -eq 'full') { Require ($note.Name -notin $inherited) "New notes collide with inherited license: $($note.Name)" }
+                    $stream = [IO.File]::OpenRead($note.FullName)
+                    try { Copy-ZipEntry $destination $note.Name $stream } finally { $stream.Dispose() }
+                }
+            } finally { $destination.Dispose() }
+        }
+    } else {
+        Require ([bool]$PluginZip -and [bool]$FullZip) 'Verify requires PluginZip and FullZip'
+        $PluginZip = (Resolve-Path -LiteralPath $PluginZip).Path
+        $FullZip = (Resolve-Path -LiteralPath $FullZip).Path
+    }
+    Check-Package $PluginZip 'plugin' @()
+    Check-Package $FullZip 'full' $inherited
+    $report.ok = $true
+} catch {
+    $report.failure = $_.Exception.Message
+} finally {
+    if ($null -ne $previous) { $previous.Dispose() }
+    $report.checks = $checks
+    [IO.File]::WriteAllText((Join-Path $outputRoot 'result.json'), ($report | ConvertTo-Json -Depth 6).Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+}
+if (-not $report.ok) { Write-Output "RELEASE_PACKAGES FAIL $($report.failure) result=$outputRoot\result.json"; exit 1 }
+Write-Output "RELEASE_PACKAGES PASS mode=$Mode checks=$checks result=$outputRoot\result.json"
