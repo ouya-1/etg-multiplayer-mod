@@ -10,6 +10,7 @@ namespace EtgMultiplayer
     {
         private static int nextId;
         private readonly int id = ++nextId;
+        public bool IsBeingSold;
         public int GetInstanceID() { return id; }
     }
     public partial class CurrencyPickup : PickupObject

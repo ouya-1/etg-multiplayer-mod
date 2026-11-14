@@ -108,6 +108,7 @@ public class PickupObject : Component, IPlayerInteractable
     public string name = "fake pickup";
     public bool HasBeenStatProcessed, HasProcessedStatMods, destroyed;
     public bool IgnoredByRat, ClearIgnoredByRatFlagOnPickup;
+    public bool IsBeingSold;
     public readonly List<object> primitives = new List<object>();
     public virtual void MidGameSerialize(List<object> values) { values.AddRange(primitives); }
 }

@@ -181,6 +181,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks.GetMethod("GunDroppedPostfix")));
             harmony.Patch(typeof(Gun).GetMethod("HandleThrownGunGrounded", all),
                 postfix: new HarmonyMethod(hooks.GetMethod("ThrownGunGroundedPostfix")));
+            harmony.Patch(AccessTools.Method(typeof(SellCellController), "AttemptSellItem"),
+                prefix: new HarmonyMethod(hooks.GetMethod("SellCellAttemptSellPrefix")));
             // The native throw only happens from ThrowGun (reached through CeaseAttack once the gun
             // has been prepped long enough).  Instrumenting the entry points is what separates
             // "the fixture never threw it" from "the throw was not observed" for the archived
@@ -251,6 +253,12 @@ namespace EtgMultiplayer
         {
             if (Instance != null && __result != null)
                 Instance.ObserveLocalDrop(__result.GetComponentInChildren<PickupObject>(), __result);
+        }
+
+        public static bool SellCellAttemptSellPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
         }
 
         public static void ThrowGunPostfix(Gun __instance)
@@ -521,7 +529,7 @@ namespace EtgMultiplayer
 
         private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
         {
-            if (pickup == null || ClientRecoveryBlocked || CheckpointLocalBlocked)
+            if (pickup == null || pickup.IsBeingSold || ClientRecoveryBlocked || CheckpointLocalBlocked)
             {
                 // Native coin collisions latch before Pickup; this prefix can skip the coin prefix.
                 CurrencyPickup coin = pickup as CurrencyPickup;
@@ -578,7 +586,8 @@ namespace EtgMultiplayer
             if (entry.pedestalVariant != 0) return PedestalClaimInReach(slot, entry);
             Peer remote;
             PlayerVitals vitals;
-            if (entry.pickup == null || !remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+            if (entry.pickup == null || entry.pickup.IsBeingSold
+                || !remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
                 || remote.floor != hostFloorCounter || Time.unscaledTime - remote.lastPacketTime > 1.5f)
                 return false;
             Vector2 offset = Vector2.zero;
@@ -1136,12 +1145,19 @@ namespace EtgMultiplayer
                     && netPickupsById.Count < 512 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
                 DungeonData data = GameManager.Instance.Dungeon.data;
                 int x = Mathf.FloorToInt(position.x), y = Mathf.FloorToInt(position.y);
-                valid &= data.CheckInBoundsAndValid(x, y) && data[x, y].type == CellType.FLOOR;
+                valid &= data.CheckInBoundsAndValid(x, y) && (data[x, y].type == CellType.FLOOR
+                    || (data[x, y].type == CellType.PIT && data[x, y].fallingPrevented));
                 netId = valid ? nextPickupNetId++ : 0;
                 NetPickup created = netId > 0 ? CreateOwnedSharedPickup(netId, state, position, connection.participantId) : null;
                 if (created == null) netId = 0;
                 seenDropKeys[key] = netId;
-                if (created != null) PublishPickupDefinition(created);
+                if (created != null)
+                {
+                    GameObject sellObject = GameObject.FindGameObjectWithTag("SellCellController");
+                    SellCellController sellCell = sellObject != null ? sellObject.GetComponent<SellCellController>() : null;
+                    if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
+                    PublishPickupDefinition(created);
+                }
             }
             byte[] receipt = BuildPickupControl(MsgPickupDropAck, operation);
             Array.Copy(BitConverter.GetBytes(netId), 0, receipt, 12, 4);
