@@ -313,6 +313,8 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting, sessionStarted = true, HasManualPeer = true, replayingEnvironment, replayingTrap;
         private bool coopChestMode, replayingCoopChestBreak;
+        private const byte EnvironmentSellPit = 16;
+        private void HandleSellPitState(byte[] packet) { }
         private class ChestChange { public object routine; }
         private ChestChange ChangeCoopChest(Chest chest, bool mode) { return new ChestChange(); }
         private void UpdateCoopChestMode() { }
