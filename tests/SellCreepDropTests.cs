@@ -36,6 +36,8 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public IntVector2 ToIntVector2(VectorConversions conversion)
+        { return new IntVector2 { x = (int)Math.Floor(x), y = (int)Math.Floor(y) }; }
         public static Vector2 operator +(Vector2 first, Vector2 second) { return new Vector2(first.x + second.x, first.y + second.y); }
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
     }
@@ -114,13 +116,18 @@ namespace Dungeonator
     public sealed class DungeonData
     {
         public readonly CellData cell = new CellData();
+        private readonly RoomHandler room = new RoomHandler();
         public bool CheckInBoundsAndValid(int horizontal, int vertical) { return horizontal >= 0 && vertical >= 0 && horizontal < 100 && vertical < 100; }
+        public bool CheckInBoundsAndValid(IntVector2 position) { return CheckInBoundsAndValid(position.x, position.y); }
+        public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 position) { return room; }
         public CellData this[int horizontal, int vertical] { get { return cell; } }
     }
     public sealed class Dungeon { public readonly DungeonData data = new DungeonData(); }
     public sealed class RoomHandler
     { public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>(); }
 }
+public struct IntVector2 { public int x, y; }
+public enum VectorConversions { Floor }
 public interface IPlayerInteractable { }
 public class tk2dBaseSprite : Component
 {
@@ -247,6 +254,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, int> seenDropKeys = new Dictionary<string, int>();
         private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
         private int definitions, grants, claims, creations, lastAck;
+        private int shareCommits, shareRequests, lastShareResponse = -1;
         private NetPickup lastCreated;
         private static int checks, failures;
         private bool CanCreateEnemyDummies() { return true; }
@@ -281,6 +289,14 @@ namespace EtgMultiplayer
         private void CommitHostPickup(NetPickup entry, byte slot) { }
         private void SendPickupClaim(NetPickup entry) { claims++; }
         private bool PedestalClaimInReach(int slot, NetPickup entry) { return true; }
+        private bool CanUsePickupSharing() { return true; }
+        private bool IsCoopDown(int slot) { return false; }
+        private bool TryCoopPosition(int slot, out Vector2 position)
+        { position = slot == 0 ? new Vector2(11, 11) : (Vector2)remotePlayers[slot].netPos; return true; }
+        private void SendPickupShare(NetPickup entry) { shareRequests++; }
+        private void SendWorldPacket(byte[] packet, PeerHandle target) { lastShareResponse = packet[12]; }
+        private void CommitPickupSharing(NetPickup entry)
+        { shareCommits++; entry.owner = Guid.Empty; PublishPickupDefinition(entry); }
         private static void Check(bool accepted, string label)
         {
             checks++;
@@ -419,6 +435,60 @@ namespace EtgMultiplayer
             Check(Seller.Sold == 3 && Seller.Pending == 0 && LootEngine.calls == 3 && LootEngine.currency == 213,
                 "native queue preserves price cap and special item pricing");
             Check(Seller.openings == 1, "native three sales and mastery token request pit opening once");
+            foreach (string requester in new[] { "host", "client", "remote" })
+            foreach (string shape in new[] { "sale", "ground", "pedestal" })
+            {
+                EtgMultiplayerPlugin sharing = NewHost(CellType.PIT, true);
+                Guid owner = requester == "remote" ? sharing.peers[new PeerHandle()].participantId : sharing.participantId;
+                NetPickup entry = new NetPickup { netId = 73, owner = owner, position = new Vector2(11, 11),
+                    state = new PickupState(), pedestalVariant = shape == "pedestal" ? (byte)1 : (byte)0 };
+                if (shape == "pedestal") sharing.netPickupsById.Add(entry.netId, entry);
+                else
+                {
+                    entry.pickup = MakeGun(entry.position, 100);
+                    entry.debris = entry.pickup.GetComponentInParent<DebrisObject>();
+                    sharing.TrackPickup(entry);
+                    if (shape == "sale") Seller.AttemptSellItem(entry.pickup);
+                }
+                Vector2 before = entry.pickup != null ? (Vector2)entry.pickup.transform.position : entry.position;
+                bool wasActive = entry.debris != null && entry.debris.gameObject.activeInHierarchy;
+                bool wasListed = entry.pickup != null && RoomHandler.unassignedInteractableObjects.Contains(entry.pickup as IPlayerInteractable);
+                sharing.IsClient = requester == "client";
+                bool accepted;
+                if (requester == "remote")
+                {
+                    sharing.HandlePickupShare(Drop(entry.netId, entry.position), new PeerHandle());
+                    accepted = sharing.lastShareResponse == 1;
+                    Check(sharing.lastShareResponse == (shape == "sale" ? 0 : 1), "remote share reply matches admission " + shape);
+                }
+                else accepted = sharing.RequestPickupSharing(entry.netId);
+                if (shape == "sale")
+                {
+                    Check(entry.pickup.IsBeingSold && !accepted && sharing.shareCommits == 0
+                        && sharing.shareRequests == 0 && !entry.pendingShare,
+                        "selling item rejects " + requester + " share");
+                    Check(entry.owner == owner && sharing.definitions == 0,
+                        "selling item share leaves owner and definitions unchanged " + requester);
+                    Check(((Vector2)entry.pickup.transform.position - before).sqrMagnitude == 0
+                        && entry.debris.gameObject.activeInHierarchy == wasActive
+                        && RoomHandler.unassignedInteractableObjects.Contains(entry.pickup as IPlayerInteractable) == wasListed,
+                        "selling item share leaves native sale presentation unchanged " + requester);
+                }
+                else if (requester == "client")
+                {
+                    Check(accepted && sharing.shareRequests == 1 && entry.pendingShare,
+                        "client sends normal share request " + shape);
+                    Check(entry.owner == owner && sharing.shareCommits == 0 && sharing.definitions == 0,
+                        "client waits for authoritative share " + shape);
+                }
+                else
+                {
+                    Check(accepted && sharing.shareCommits == 1 && sharing.shareRequests == 0,
+                        requester + " ordinary share commits once " + shape);
+                    Check(entry.owner == Guid.Empty && sharing.definitions == 1,
+                        requester + " ordinary share publishes once " + shape);
+                }
+            }
             Console.WriteLine("SELL-CREEP checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }

@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) ('build/sell-creep-' + [guid]::NewGuid().ToString('N'))),
-    [ValidateSet('None', 'ProtectedPit', 'HostSale', 'ClientAuthority', 'PickupGate', 'ClaimGate')]
+    [ValidateSet('None', 'ProtectedPit', 'HostSale', 'ClientAuthority', 'PickupGate', 'ClaimGate', 'ShareGate')]
     [string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
@@ -19,8 +19,9 @@ $pickups = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerPickups.cs')
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($pickups).GetRoot()
 function Member($root, [string]$name) {
     $nodes = @($root.DescendantNodes() | Where-Object {
-        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
-         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
+        (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
+          $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name) -or
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
     })
     if ($nodes.Count -ne 1) { throw "MEMBER_NOT_UNIQUE: $name" }
     $nodes[0].ToFullString()
@@ -28,7 +29,7 @@ function Member($root, [string]$name) {
 $names = @('NetPickup', 'LocalDrop', 'PendingDrop', 'TrackPickup', 'AlignSharedPickup',
     'HandlePickupDrop', 'FilterEquipmentPickup', 'ClaimIsInReach', 'SellCellAttemptSellPrefix')
 $members = @($names | ForEach-Object { Member $tree $_ }) -join "`n"
-if ($Mutation -ne 'None') {
+if ($Mutation -ne 'None' -and $Mutation -ne 'ShareGate') {
     $before = switch ($Mutation) {
         ProtectedPit { '(data[x, y].type == CellType.PIT && data[x, y].fallingPrevented)' }
         HostSale { 'if (sellCell != null) sellCell.AttemptSellItem(created.pickup);' }
@@ -46,6 +47,16 @@ if ($Mutation -ne 'None') {
     if ([regex]::Matches($members, [regex]::Escape($before)).Count -ne 1) { throw 'MUTATION_NOT_UNIQUE' }
     $members = $members.Replace($before, $after)
 }
+$sharing = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerSharing.cs'))).GetRoot()
+$shareNames = @('PickupShareRadius', 'MsgPickupShareResult', 'PickupShareInReach', 'RequestPickupSharing', 'HandlePickupShare')
+$shareMembers = @($shareNames | ForEach-Object { Member $sharing $_ }) -join "`n"
+if ($Mutation -eq 'ShareGate') {
+    $before = '(entry.pickup == null || entry.pickup.IsBeingSold)'
+    if ([regex]::Matches($shareMembers, [regex]::Escape($before)).Count -ne 1) { throw 'SHARE_MUTATION_NOT_UNIQUE' }
+    $shareMembers = $shareMembers.Replace($before, 'entry.pickup == null')
+}
+$members += "`n" + $shareMembers
 $install = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Member $tree 'InstallPickupHooks')).GetRoot()
 $hook = @($install.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString().Contains('typeof(SellCellController)')
@@ -75,12 +86,13 @@ $generated = @((Join-Path $output 'Product.cs'), (Join-Path $output 'NativeSale.
 $core = Join-Path $game 'BepInEx/core'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $result = [ordered]@{ source = $source; mutation = $Mutation; compileExit = $null; testExit = $null;
-    nativeUnityExecution = $false; realHarmony = $true; extractedProductMembers = $names;
+    nativeUnityExecution = $false; realHarmony = $true; extractedProductMembers = $names + $shareNames;
     extractedNativeMethods = @('AttemptSellItem', 'HandleSoldItem');
     staticNativeChecks = @('OnGrounded precedes sell attempt', 'SellCell placement uses protected pit cells');
     fakeBoundaries = @('Unity objects, transforms, collider and destruction', 'coroutine scheduling and time',
         'wire parsing and transport', 'prefab creation and pickup database', 'inventory grant and removal broadcast',
-        'currency spawn sink', 'pit opening request sink'); cleanup = 'NOT_RUN'; failure = $null }
+        'currency spawn sink', 'pit opening request sink', 'sharing commit and request sinks',
+        'co-op position, down state, input readiness and room lookup'); cleanup = 'NOT_RUN'; failure = $null }
 try {
     [IO.File]::WriteAllText($generated[0], $product, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($generated[1], $native, [Text.UTF8Encoding]::new($false))
@@ -109,6 +121,7 @@ try {
             ClientAuthority { 'FAIL client original cannot independently sell escrow' }
             PickupGate { 'FAIL selling item rejects host acquisition' }
             ClaimGate { 'FAIL selling item rejects remote claims in reach' }
+            ShareGate { 'FAIL selling item rejects host share' }
         }
         if ($result.testExit -ne 1 -or $result.failures -eq 0 -or -not $run.Contains($expected)) { throw 'NEGATIVE_CONTROL_NOT_BEHAVIORAL' }
     }
