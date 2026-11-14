@@ -13,8 +13,7 @@ $sources = @(
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 `
     -langversion:5 -target:exe "-out:$out" @sources
 if ($LASTEXITCODE -ne 0) { throw 'Steam membership test compilation failed.' }
-Get-FileHash -LiteralPath $sources -Algorithm SHA256 |
-    Export-Csv -LiteralPath (Join-Path $run 'source-manifest.csv') -NoTypeInformation
+$sources | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-paths.json') -Encoding utf8
 & $out | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw "Steam membership tests failed. Evidence: $run" }
 Write-Output "STEAM_MEMBERSHIP_EVIDENCE $run"

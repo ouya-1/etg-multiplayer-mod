@@ -58,10 +58,36 @@ namespace EtgMultiplayer
         private readonly SteamParticipantBindings steamParticipantBindings = new SteamParticipantBindings();
         private bool steamRoomPublicationPending;
         private float steamRoomPublicationAt;
+        private readonly List<string> steamMembershipSnapshot = new List<string>(SteamLobbySession.Capacity);
+        private int steamMembershipFrame = -1;
+        private ulong steamMembershipLobby;
+        private SteamLobbySession steamMembershipSession;
+        private int steamMembershipOperation;
+        private string steamMembershipOwnId = "";
 
         private bool IsActualSteamMember(string id)
         {
-            return IsActualSteamMember(steamLobbyId, id);
+            if (steamLobby == null || steamLobbyId.m_SteamID == 0UL || string.IsNullOrEmpty(id)) return false;
+            if (steamMembershipFrame != Time.frameCount || steamMembershipLobby != steamLobbyId.m_SteamID
+                || steamMembershipSession != steamLobby || steamMembershipOperation != steamLobby.OperationGeneration)
+            {
+                steamMembershipFrame = Time.frameCount;
+                steamMembershipLobby = steamLobbyId.m_SteamID;
+                steamMembershipSession = steamLobby;
+                steamMembershipOperation = steamLobby.OperationGeneration;
+                steamMembershipSnapshot.Clear();
+                steamMembershipOwnId = OwnSteamId();
+                try
+                {
+                    int count = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
+                    if (count < 1 || count > SteamLobbySession.Capacity) return false;
+                    for (int index = 0; index < count; index++)
+                        steamMembershipSnapshot.Add(SteamMatchmaking.GetLobbyMemberByIndex(steamLobbyId, index)
+                            .m_SteamID.ToString(CultureInfo.InvariantCulture));
+                }
+                catch (Exception) { steamMembershipSnapshot.Clear(); }
+            }
+            return steamMembershipSnapshot.Contains(id);
         }
 
         private static bool IsActualSteamMember(CSteamID lobby, string id)
@@ -83,24 +109,18 @@ namespace EtgMultiplayer
         {
             if (steamLobby == null || lobbyRemovedSteamIds.Contains(id) || !IsActualSteamMember(id)) return false;
             bool host = id == steamLobby.HostSteamId;
+            bool hostSide = steamLobby.HostSteamId.Length > 0 && steamLobby.HostSteamId == steamMembershipOwnId;
             bool retained = steamParticipantBindings.Contains(id);
-            if (SteamIsHostSide() && (sessionStarted || lobbyReturning || lobbyStage != 0) && !retained)
+            if (hostSide && (sessionStarted || lobbyReturning || lobbyStage != 0) && !retained)
                 return false;
-            if (SteamIsHostSide() && steamRoomVisibility == SteamRoomVisibility.Friends
+            if (hostSide && steamRoomVisibility == SteamRoomVisibility.Friends
                 && !retained && steamLobby.SlotOf(id) < 0)
             {
                 ulong value;
                 if (!ulong.TryParse(id, out value) || SteamFriends.GetFriendRelationship(new CSteamID(value))
                     != EFriendRelationship.k_EFriendRelationshipFriend) return false;
             }
-            if (SteamIsHostSide())
-            {
-                List<string> members = new List<string>();
-                int count = SteamMatchmaking.GetNumLobbyMembers(steamLobbyId);
-                for (int i = 0; i < count && i < 4; i++)
-                    members.Add(SteamMatchmaking.GetLobbyMemberByIndex(steamLobbyId, i).m_SteamID.ToString(CultureInfo.InvariantCulture));
-                steamLobby.SetLobbyMembers(members);
-            }
+            if (hostSide) steamLobby.SetLobbyMembers(steamMembershipSnapshot);
             return steamLobby.ExpectedPeer(id, host);
         }
 

@@ -49,6 +49,4 @@
 
 ## 后续维护
 
-接续[NEXT_GOAL](NEXT_GOAL.md)/AGENTS；≤8KiB、不追加流水。
-
-历史见Git `32bbe9e3`/[检索](../README.md#历史)。输入退役需重建，未运行不算通过。
+Steam/IP卡顿#970：[候选](steam-ip-stutter-20261114.md)，成员查询与音频缓冲窄修，实机未验。接续[NEXT_GOAL](NEXT_GOAL.md)。

@@ -128,8 +128,7 @@ namespace EtgMultiplayer
                     && call.Count == count && EqualBytes(call.Payload, expectedPayload)
                     && object.ReferenceEquals(call.Buffer, buffer) == wholeBuffer
                     && transport.SendsAttempted == 1 && transport.SendsSent == 1
-                    && transport.SendsFailed == 0 && transport.LastError == ""
-                    && transport.LastSendTarget == TestPeer + "/ch" + (int)policy.Channel + "/" + count + "B",
+                    && transport.SendsFailed == 0 && transport.LastError == "",
                     name);
             }
         }
@@ -274,7 +273,6 @@ namespace EtgMultiplayer
                         && EqualBytes(SteamNetworking.Sends[0].Payload, payload)
                         && transport.SendsAttempted == 1 && transport.SendsSent == 0 && transport.SendsFailed == 1
                         && transport.SendsNotConnected == 0 && transport.SendsInvalidPackets == 0
-                        && transport.LastSendTarget == ""
                         && transport.LastError == (throws ? "send-exception:fake-sdk-send" : "send-refused"),
                         "SDK failure returned without adapter retry throws=" + throws);
                     SteamNetworking.AcceptSend = true;
@@ -289,6 +287,172 @@ namespace EtgMultiplayer
             }
         }
 
+        private sealed class SdkBufferingModel : IDisposable
+        {
+            private sealed class PendingDelivery
+            {
+                internal byte[] Packet;
+                internal int DueMs;
+            }
+
+            internal const int LinkMs = 40;
+            private readonly bool sockets;
+            private readonly int bufferingMs;
+            private readonly SteamP2PTransport legacy = new SteamP2PTransport();
+            private readonly PeerHandle peer;
+            private readonly List<PendingDelivery> pending = new List<PendingDelivery>();
+
+            internal SdkBufferingModel(bool sockets, int bufferingMs)
+            {
+                this.sockets = sockets;
+                this.bufferingMs = bufferingMs;
+                peer = legacy.HandleFor(new CSteamID(TestPeer));
+            }
+
+            internal SendResult Send(byte[] packet, int nowMs)
+            {
+                TransportOpcodePolicy row;
+                if (!EtgMultiplayerTransportPolicy.TryGet(packet[4], out row))
+                    throw new InvalidOperationException("model packet has no product policy");
+                bool buffered;
+                byte[] payload;
+                if (sockets)
+                {
+                    int flags = SteamSocketsSendFlags.For(row.Delivery);
+                    buffered = (flags & SteamSocketsSendFlags.ReliableNoNagle) == SteamSocketsSendFlags.Reliable;
+                    payload = (byte[])packet.Clone();
+                }
+                else
+                {
+                    SendResult result = legacy.TrySend(peer, Policy(row.Channel, row.Delivery), packet, 0, packet.Length);
+                    if (result != SendResult.Sent) return result;
+                    SteamNetworking.SendCall call = SteamNetworking.Sends[SteamNetworking.Sends.Count - 1];
+                    buffered = call.SendType == EP2PSend.k_EP2PSendReliableWithBuffering;
+                    payload = call.Payload;
+                }
+                pending.Add(new PendingDelivery { Packet = payload,
+                    DueMs = nowMs + LinkMs + (buffered ? bufferingMs : 0) });
+                return SendResult.Sent;
+            }
+
+            internal bool Receive(int nowMs, out byte[] packet)
+            {
+                for (int index = 0; index < pending.Count; index++)
+                {
+                    if (pending[index].DueMs > nowMs) continue;
+                    packet = pending[index].Packet;
+                    pending.RemoveAt(index);
+                    return true;
+                }
+                packet = null;
+                return false;
+            }
+
+            public void Dispose() { legacy.Dispose(); }
+        }
+
+        private static void AudioBufferingScenario(bool sockets, int bufferingMs)
+        {
+            SteamNetworking.Reset();
+            string name = "model-" + (sockets ? "sockets" : "legacy") + "-buffer" + bufferingMs;
+            byte revision = WireProtocol.Revision;
+            AuthoredAudioDeliverySender sender = new AuthoredAudioDeliverySender(1, revision);
+            AuthoredAudioDeliveryInbox inbox = new AuthoredAudioDeliveryInbox();
+            byte[] kinds = { AuthoredAudioDeliveryWire.Event, AuthoredAudioDeliveryWire.Position,
+                AuthoredAudioDeliveryWire.Switch, AuthoredAudioDeliveryWire.End };
+            foreach (byte kind in kinds)
+            {
+                byte[] encoded = AuthoredAudioDeliveryWire.Encode(new AuthoredAudioDeliveryWire.Frame {
+                    Kind = kind, Stream = sender.Stream, Sequence = sender.NextSequence,
+                    CaptureSequence = sender.NextSequence, OwnerLease = 1, EmitterLease = 1,
+                    Site = 1, OwnerId = 1, Guid = "audio-owner", Name = "Play_test_audio" }, revision);
+                if (!sender.Enqueue(encoded)) throw new InvalidOperationException("real sender refused fixture frame");
+            }
+            int heartbeatMs = -1, openMs = -1, firstEventMs = -1, pendingBeforeAck = -1;
+            List<byte> playedKinds = new List<byte>();
+            List<ulong> playedSequences = new List<ulong>();
+            using (SdkBufferingModel forward = new SdkBufferingModel(sockets, bufferingMs))
+            using (SdkBufferingModel reverse = new SdkBufferingModel(sockets, bufferingMs))
+            {
+                byte[] heartbeat = new byte[8];
+                BitConverter.GetBytes(WireProtocol.Magic).CopyTo(heartbeat, 0);
+                heartbeat[4] = 0x02; heartbeat[7] = revision;
+                for (int nowMs = 0; nowMs <= 1500; nowMs++)
+                {
+                    ulong sequence;
+                    byte[] packet;
+                    float now = nowMs / 1000f;
+                    if (nowMs == 0) forward.Send(heartbeat, nowMs);
+                    for (int budget = 0; budget < 8 && sender.TrySend(now, out sequence, out packet); budget++)
+                        sender.Sent(sequence, now, forward.Send(packet, nowMs) == SendResult.Sent);
+                    while (forward.Receive(nowMs, out packet))
+                    {
+                        if (packet[4] == 0x02) { heartbeatMs = nowMs; continue; }
+                        AuthoredAudioDeliveryWire.Frame frame;
+                        if (!AuthoredAudioDeliveryWire.TryRead(packet, revision, out frame))
+                            throw new InvalidOperationException("real codec refused model delivery");
+                        if (frame.Kind == AuthoredAudioDeliveryWire.Open && openMs < 0) openMs = nowMs;
+                        if (frame.Kind == AuthoredAudioDeliveryWire.Event && firstEventMs < 0)
+                        { firstEventMs = nowMs; pendingBeforeAck = sender.Count; }
+                        byte[] ack;
+                        if (inbox.Receive(packet, revision, out ack)) reverse.Send(ack, nowMs);
+                    }
+                    while (reverse.Receive(nowMs, out packet))
+                    {
+                        AuthoredAudioDeliveryWire.Frame ack;
+                        if (!AuthoredAudioDeliveryWire.TryRead(packet, revision, out ack)
+                            || ack.Kind != AuthoredAudioDeliveryWire.Ack)
+                            throw new InvalidOperationException("real codec refused model ACK");
+                        sender.Acknowledge(ack.Stream, ack.Sequence);
+                    }
+                    while (inbox.TryPeek(out packet))
+                    {
+                        AuthoredAudioDeliveryWire.Frame frame;
+                        if (!AuthoredAudioDeliveryWire.TryRead(packet, revision, out frame)
+                            || !inbox.Retire(frame.Stream, frame.Sequence))
+                            throw new InvalidOperationException("real inbox refused ordered retirement");
+                        playedKinds.Add(frame.Kind);
+                        playedSequences.Add(frame.Sequence);
+                    }
+                }
+            }
+            Check(heartbeatMs == SdkBufferingModel.LinkMs, name + "-heartbeat-link-only");
+            Check(openMs == SdkBufferingModel.LinkMs, name + "-open-no-optional-wait");
+            Check(firstEventMs == SdkBufferingModel.LinkMs * 3 + 1, name + "-event-no-optional-wait");
+            bool ordered = playedKinds.Count == kinds.Length;
+            for (int index = 0; ordered && index < kinds.Length; index++)
+                ordered = playedKinds[index] == kinds[index] && playedSequences[index] == (ulong)index + 1;
+            Check(ordered, name + "-event-position-switch-end-order");
+            Check(sender.Count == 0 && inbox.Count == 0 && inbox.RetiredCount == kinds.Length,
+                name + "-real-ack-drains-sender");
+            Check(pendingBeforeAck == kinds.Length, name + "-sent-is-not-ack");
+            Console.WriteLine("STEAM_AUDIO_MODEL backend=" + (sockets ? "sockets-flags" : "legacy-adapter")
+                + " linkMs=" + SdkBufferingModel.LinkMs + " optionalBufferMs=" + bufferingMs
+                + " heartbeatMs=" + heartbeatMs + " openMs=" + openMs + " firstEventMs=" + firstEventMs
+                + " orderedFrames=" + playedKinds.Count + " pending=" + sender.Count);
+        }
+
+        private static void AudioNaglePolicies()
+        {
+            TransportOpcodePolicy audio, ack;
+            bool found = EtgMultiplayerTransportPolicy.TryGet(0xBF, out audio);
+            Check(found && audio.Channel == ChannelId.Event && audio.Lane == TransportLane.Event
+                && audio.Delivery == DeliveryKind.ReliableNoNagle, "audio-table-no-nagle");
+            byte[] payload = { 0x45, 0x54, 0x47, 0x4D, 0xBF, 0, 0, WireProtocol.Revision };
+            SendAndObserve(Policy(audio.Channel, audio.Delivery), EP2PSend.k_EP2PSendReliable,
+                payload, 0, payload.Length, payload, "audio-legacy-no-buffering");
+            Check(SteamSocketsSendFlags.For(audio.Delivery) == 9, "audio-sockets-reliable-no-nagle");
+            Check(!EtgMultiplayerTransportPolicy.IsLossTolerant(0xBF)
+                && !EtgMultiplayerTransportPolicy.IsLossTolerant(0xC0)
+                && EtgMultiplayerTransportPolicy.TryGet(0xC0, out ack)
+                && ack.Channel == ChannelId.Control && ack.Delivery == DeliveryKind.ReliableNoNagle,
+                "audio-and-ack-remain-reliable");
+            AudioBufferingScenario(false, 0);
+            AudioBufferingScenario(false, 200);
+            AudioBufferingScenario(true, 0);
+            AudioBufferingScenario(true, 5);
+        }
+
         public static int Main()
         {
             DeliveryMatrix();
@@ -297,6 +461,11 @@ namespace EtgMultiplayer
             ExistingBoundaries();
             SdkFailures();
             Console.WriteLine("STEAM_LEGACY_DELIVERY_RESULT pass=" + passed + " fail=" + failed);
+            int baselinePassed = passed, baselineFailed = failed;
+            AudioNaglePolicies();
+            Console.WriteLine("STEAM_AUDIO_NAGLE_RESULT pass=" + (passed - baselinePassed)
+                + " fail=" + (failed - baselineFailed));
+            Console.WriteLine("BOUNDARY fixed-link optional-delay model: heartbeat precedes isolated audio, no later forward flush; no MTU/loss/congestion simulation; real audio sender/inbox/ACK and Legacy adapter/Sockets flags; no Steam timing measurement or Wwise playback");
             Console.WriteLine("BOUNDARY exact product adapter / policy table to fake SDK; no Steam runtime, network delivery or timing acceptance");
             return failed == 0 ? 0 : 1;
         }

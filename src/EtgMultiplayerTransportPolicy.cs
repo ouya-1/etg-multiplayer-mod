@@ -372,7 +372,7 @@ namespace EtgMultiplayer
             Row(0xBC, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMineFlayerTrail"),   // MineFlayerTrailWire.Message
             Row(0xBD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCannonbalrogSmoke"),   // CannonbalrogSmokeWire.Message
             Row(0xBE, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDemonWallDeath"),   // DemonWallDeathWire.Message
-            Row(0xBF, ChannelId.Event, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
+            Row(0xBF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
             Row(0xC0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
             Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileReflectionTransport"),
             // #240：敌人血量的实例级镜像。State（高频、可丢、按最新覆盖）——丢一次由每秒的全量快照补回，

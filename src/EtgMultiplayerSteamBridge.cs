@@ -1513,6 +1513,7 @@ namespace EtgMultiplayer
         // 已验证的 metadata 决定（计划 16.2 第 6 条），这里只为了"让玩家看见房间里的人"。
         private void RefreshSteamRoster()
         {
+            steamMembershipFrame = -1;
             steamRosterText = "";
             steamRosterCount = 0;
             steamRosterMembers.Clear();

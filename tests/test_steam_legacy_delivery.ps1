@@ -1,6 +1,7 @@
 param(
     [string]$SourceDirectory = '',
     [string]$OutputDirectory = '',
+    [switch]$AudioPolicyNegativeControl,
     [ValidateRange(1, 120)][int]$TimeoutSeconds = 60
 )
 
@@ -29,13 +30,14 @@ $result = [ordered]@{
     outputDirectory = $out
     adapter = 'not-run'
     r13 = 'not-run'
+    audioNegativeControl = 'not-requested'
     cleanup = 'not-run'
     executions = [Collections.Generic.List[object]]::new()
-    boundary = 'Exact product SteamP2PTransport / ProbeSendPolicy slices and policy table to fake SDK; R13 managed contracts. No native Steam, networking, timing, or full plugin build.'
+    boundary = 'Exact product SteamP2PTransport / ProbeSendPolicy slices, policy table, Sockets flags and audio sender/inbox/ACK; fixed-link optional SDK buffering model; R13 managed contracts. No native Steam, networking, timing, Wwise execution, or full plugin build.'
 }
 $failure = $null
 
-function Invoke-LoggedProcess([string]$FilePath, [string[]]$Arguments, [string]$Name) {
+function Invoke-LoggedProcess([string]$FilePath, [string[]]$Arguments, [string]$Name, [int]$ExpectedExit = 0) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $FilePath
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
@@ -61,11 +63,11 @@ function Invoke-LoggedProcess([string]$FilePath, [string[]]$Arguments, [string]$
         $exitCode = $process.ExitCode
         $result.executions.Add([ordered]@{
             name = $Name; executable = $FilePath; arguments = $Arguments
-            exitCode = $exitCode; timedOut = $timedOut
+            exitCode = $exitCode; expectedExitCode = $ExpectedExit; timedOut = $timedOut
         })
         Write-Host $text
         if ($timedOut) { throw "$Name exceeded $TimeoutSeconds seconds; only this child was stopped." }
-        if ($exitCode -ne 0) { throw "$Name exited $exitCode; see $Name.log." }
+        if ($exitCode -ne $ExpectedExit) { throw "$Name exited $exitCode, expected $ExpectedExit; see $Name.log." }
         return $text
     } finally {
         $process.Dispose()
@@ -87,13 +89,17 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The .NET Framework C# compiler is required.' }
     $common = @((Join-Path $src 'EtgMultiplayerTransport.cs'), (Join-Path $src 'EtgMultiplayerSteamLobby.cs'))
+    $policyPath = Join-Path $src 'EtgMultiplayerTransportPolicy.cs'
+    $adapterSources = $common + @($policyPath, $slice,
+        (Join-Path $src 'EtgMultiplayerProtocol.cs'), (Join-Path $src 'EtgMultiplayerReliableStream.cs'),
+        (Join-Path $src 'EtgMultiplayerAuthoredAudioDelivery.cs'),
+        (Join-Path $PSScriptRoot 'SteamLegacyDeliveryTests.cs'))
     foreach ($suite in @('adapter', 'r13')) {
         $result[$suite] = 'blocked'
         $exe = Join-Path $out ($suite + '.exe')
         $generated.Add($exe)
         $sources = if ($suite -eq 'adapter') {
-            $common + @((Join-Path $src 'EtgMultiplayerTransportPolicy.cs'), $slice,
-                (Join-Path $PSScriptRoot 'SteamLegacyDeliveryTests.cs'))
+            $adapterSources
         } else {
             # R13's old wrapper requires PS5.1/deployed DLL hashes; run its managed
             # contracts directly instead. Its historical protocol fixture is unchanged.
@@ -108,14 +114,44 @@ try {
         $marker = if ($suite -eq 'adapter') { '(?m)^STEAM_LEGACY_DELIVERY_RESULT pass=80 fail=0\r?$' }
             else { '(?m)^R13_CONTRACT_FAILURES 0\r?$' }
         if ($testOutput -notmatch $marker) { throw "$suite did not report the complete expected result." }
+        if ($suite -eq 'adapter' -and $testOutput -notmatch '(?m)^STEAM_AUDIO_NAGLE_RESULT pass=28 fail=0\r?$') {
+            throw 'Audio policy/model cases did not report the complete expected result.'
+        }
         $result[$suite] = 'passed'
+    }
+    if ($AudioPolicyNegativeControl) {
+        $result.audioNegativeControl = 'blocked'
+        $policy = [IO.File]::ReadAllText($policyPath)
+        $target = 'Row(0xBF, ChannelId.Event, DeliveryKind.ReliableNoNagle,'
+        if ([regex]::Matches($policy, [regex]::Escape($target)).Count -ne 1) {
+            throw 'Expected exactly one current audio policy row for the one-line negative control.'
+        }
+        $beforePolicy = Join-Path $out 'BeforeAudioTransportPolicy.cs'
+        $generated.Add($beforePolicy)
+        [IO.File]::WriteAllText($beforePolicy, $policy.Replace($target, 'Row(0xBF, ChannelId.Event, DeliveryKind.Reliable,'))
+        $beforeExe = Join-Path $out 'audio-before.exe'
+        $generated.Add($beforeExe)
+        $beforeSources = @($adapterSources | ForEach-Object { if ($_ -eq $policyPath) { $beforePolicy } else { $_ } })
+        $beforeArgs = @('-nologo', '-noconfig', '-codepage:65001', '-langversion:5', '-target:exe',
+            '-r:System.dll', '-r:System.Core.dll', "-out:$beforeExe") + $beforeSources
+        $null = Invoke-LoggedProcess $compiler $beforeArgs 'audio-before-compile'
+        $result.audioNegativeControl = 'failed'
+        $beforeOutput = Invoke-LoggedProcess $beforeExe @() 'audio-before-test' 1
+        $expectedFailures = @('audio-table-no-nagle', 'audio-legacy-no-buffering', 'audio-sockets-reliable-no-nagle',
+            'model-legacy-buffer200-open-no-optional-wait', 'model-legacy-buffer200-event-no-optional-wait',
+            'model-sockets-buffer5-open-no-optional-wait', 'model-sockets-buffer5-event-no-optional-wait')
+        $actualFailures = @([regex]::Matches($beforeOutput, '(?m)^FAIL ([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value })
+        if ($beforeOutput -notmatch '(?m)^STEAM_LEGACY_DELIVERY_RESULT pass=80 fail=0\r?$' -or
+            $beforeOutput -notmatch '(?m)^STEAM_AUDIO_NAGLE_RESULT pass=21 fail=7\r?$' -or
+            @(Compare-Object $expectedFailures $actualFailures).Count -ne 0) {
+            throw 'The compiled one-line negative control did not fail only the expected audio cases.'
+        }
+        $result.audioNegativeControl = 'passed'
     }
 } catch {
     $failure = $_
     $result.error = $_.Exception.Message
 } finally {
-    # Retain logs/results, delete only this invocation's two executables and exact slice.
-    # No local/, copied product inputs, caches, hashes, or deployment files are involved.
     try {
         $directory = Get-Item -LiteralPath $out
         if ($directory.FullName -ne $out -or $directory.CreationTimeUtc -ne $createdAt -or
@@ -146,7 +182,7 @@ try {
         }
         $result.cleanup = 'passed'
         $result.removed = @($generated)
-        $result.retained = @('adapter-compile.log', 'adapter-test.log', 'r13-compile.log', 'r13-test.log', 'r13-contract.log', 'result.json')
+        $result.retained = @(Get-ChildItem -LiteralPath $out -File | Select-Object -ExpandProperty Name) + @('result.json')
     } catch {
         $result.cleanup = 'blocked'
         $result.cleanupReason = $_.Exception.Message

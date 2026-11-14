@@ -127,7 +127,6 @@ namespace EtgMultiplayer
             public long OversizeDrained, OversizeUnreadable, ReceiveErrors;
             public string LastError = "";
             public string LastReceiveError = "";
-            public string LastSendTarget = "";
 
             public TransportState State { get { return state; } }
             public int MaxDatagramBytes { get { return SteamTransportPolicy.StartDatagramBytes; } }
@@ -494,8 +493,6 @@ namespace EtgMultiplayer
                     return SendResult.Failed;
                 }
                 SendsSent++;
-                LastSendTarget = target.m_SteamID.ToString(CultureInfo.InvariantCulture)
-                    + "/ch" + SteamTransportPolicy.ChannelIndex(policy.Channel) + "/" + count + "B";
                 LastError = "";
                 // `Sent` = Steam 收下了这包；对端是否应用由应用层可靠层决定（不是 DurableApplied）。
                 return SendResult.Sent;
