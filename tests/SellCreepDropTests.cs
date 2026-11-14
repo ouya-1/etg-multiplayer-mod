@@ -40,6 +40,7 @@ namespace UnityEngine
         { return new IntVector2 { x = (int)Math.Floor(x), y = (int)Math.Floor(y) }; }
         public static Vector2 operator +(Vector2 first, Vector2 second) { return new Vector2(first.x + second.x, first.y + second.y); }
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
+        public static Vector2 Lerp(Vector2 first, Vector2 second, float amount) { return new Vector2(first.x + (second.x - first.x) * amount, first.y + (second.y - first.y) * amount); }
     }
     public partial struct Vector3
     {
@@ -106,8 +107,9 @@ namespace UnityEngine
         public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
         public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
+        public static float MoveTowards(float current, float target, float distance) { return current > target ? Math.Max(target, current - distance) : Math.Min(target, current + distance); }
     }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
 }
 namespace Dungeonator
 {
@@ -240,12 +242,15 @@ namespace EtgMultiplayer
         {
             public int assignedSlot = 1, lastDropOperation, floor = 1;
             public Guid participantId = Guid.NewGuid();
+            public uint originBinding = 1;
+            public PeerHandle handle;
+            public float lastRx;
             public bool hasPos = true;
             public Vector3 netPos = new Vector3(11, 11, 0);
             public float lastPacketTime;
         }
         private sealed class PlayerVitals { public int flags; public Vector2 hitboxOffset; }
-        private struct PeerHandle { }
+        private struct PeerHandle { public int value; }
         private const byte MsgPickupDropAck = 0x56;
         private bool hosting = true, IsClient, sessionStarted = true;
         private bool ClientRecoveryBlocked, CheckpointLocalBlocked, localDowned, settlementPending, settlementFinalized;
@@ -280,9 +285,14 @@ namespace EtgMultiplayer
             position = new Vector2(BitConverter.ToSingle(packet, 12), BitConverter.ToSingle(packet, 16));
             return new PickupState();
         }
-#endif
         private static byte[] BuildPickupControl(byte type, int operation) { return new byte[24]; }
-        private void SendRunPacket(byte[] packet, PeerHandle target) { lastAck = BitConverter.ToInt32(packet, 12); }
+#endif
+        private void SendRunPacket(byte[] packet, PeerHandle target) {
+            lastAck = BitConverter.ToInt32(packet, 12);
+#if SELL_PRESENTATION
+            sent.Add(packet);
+#endif
+        }
         private void PublishPickupDefinition(NetPickup pickup) { definitions++; }
         private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
         {
@@ -304,8 +314,11 @@ namespace EtgMultiplayer
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player) { grants++; return true; }
         private void CommitHostPickup(NetPickup entry, byte slot) {
 #if SELL_PRESENTATION
-            pickupOutcomes[entry.netId] = slot;
+            PickupOutcome outcome = new PickupOutcome { slot = slot, state = entry.state,
+                packet = BuildPickupMessage(MsgPickupRemove, entry.netId, entry.state, entry.position, Guid.Empty, slot) };
+            pickupOutcomes[entry.netId] = outcome;
             removals++;
+            foreach (Peer peer in peers.Values) SendPickupOutcomePacket(outcome.packet, peer);
 #endif
         }
         private void SendPickupClaim(NetPickup entry) { claims++; }
@@ -315,7 +328,12 @@ namespace EtgMultiplayer
         private bool TryCoopPosition(int slot, out Vector2 position)
         { position = slot == 0 ? new Vector2(11, 11) : (Vector2)remotePlayers[slot].netPos; return true; }
         private void SendPickupShare(NetPickup entry) { shareRequests++; }
-        private void SendWorldPacket(byte[] packet, PeerHandle target) { lastShareResponse = packet[12]; }
+        private void SendWorldPacket(byte[] packet, PeerHandle target) {
+            lastShareResponse = packet[12];
+#if SELL_PRESENTATION
+            sent.Add(packet);
+#endif
+        }
         private void CommitPickupSharing(NetPickup entry)
         { shareCommits++; entry.owner = Guid.Empty; PublishPickupDefinition(entry); }
         private static void Check(bool accepted, string label)

@@ -2589,7 +2589,8 @@ namespace EtgMultiplayer
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
                 Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
             }
-            BroadcastWorldPacket(packet);
+            if (state.kind == EnvironmentSellPit) SendSellPitSnapshot(state, packet);
+            else BroadcastWorldPacket(packet);
             state.lastStatus = status;
             state.lastPublished = Time.unscaledTime;
         }

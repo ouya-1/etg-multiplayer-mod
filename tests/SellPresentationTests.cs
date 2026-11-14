@@ -84,11 +84,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const uint Magic = 0x4554474D;
-        private const byte ProtocolRevision = 255, MsgPickupSpawn = 0x51, EnvironmentTriggered = 5;
+        private const int PacketSize = 24;
+        private const byte ProtocolRevision = 255, MsgPickupSpawn = 0x51, MsgPickupRemove = 0x53, MsgPickupAck = 0x55, EnvironmentTriggered = 5;
         private const int PickupHeaderSize = 40, PickupStateMinimum = 31, MaxPickupStateBytes = 900, PickupSpawnLength = 71;
+        private const int MaxPeers = 3;
+        private const float PeerTimeout = 8f, PickupRetryInterval = 0.35f;
+        private int myFloor = 1;
+        private PeerHandle manualPeer;
         private bool sceneReady = true;
         private int removals;
-        private readonly Dictionary<int, byte> pickupOutcomes = new Dictionary<int, byte>();
+        private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+        private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, float> pickupSpawnRetryAt = new Dictionary<int, float>();
+        private readonly HashSet<int> pickupSpawnFailuresLogged = new HashSet<int>();
+        private int pickupSpawnCursor;
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private sealed class EnvironmentState
@@ -109,6 +118,21 @@ namespace EtgMultiplayer
         private bool EnvironmentReplayAllowed() { return sceneReady; }
         private static int EnvironmentId(byte kind, Component component) { return 160000 + (int)component.transform.position.x * 100 + (int)component.transform.position.y; }
         private void LogBoth(string message) { Console.WriteLine(message); }
+        private bool PersistClientRecovery() { return true; }
+        private NetPickup CreatePedestalPickup(int id, PickupState state, Vector2 position, Guid owner, byte variant, RewardPedestal native) { return null; }
+        private void RemovePendingRetract(int id) { }
+        private void UnregisterPickup(NetPickup entry, bool keep)
+        {
+            netPickupsById.Remove(entry.netId);
+            netPickupsByObject.Remove(entry.groundObjectId);
+            retiredPickupObjects.Add(entry.groundObjectId);
+        }
+        private void EnqueueDeferredPickupOutcome(int id, PickupOutcome outcome)
+        {
+            if (outcome.localPickup != null) UnityEngine.Object.Destroy(outcome.localPickup.GetComponentInParent<DebrisObject>().gameObject);
+            completedPickupGrants.Add(id);
+            removals++;
+        }
         private void PublishEnvironmentState(EnvironmentState state, byte status)
         {
             state.lastStatus = status;
@@ -121,7 +145,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(state.position.x), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
             Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
-            sent.Add(packet);
+            if (state.kind == EnvironmentSellPit) SendSellPitSnapshot(state, packet);
+            else sent.Add(packet);
         }
         private static EtgMultiplayerPlugin Endpoint(bool client)
         {
@@ -130,9 +155,23 @@ namespace EtgMultiplayer
             Seller.transform.position = new Vector3(10, 10, 0);
             Seller.ConfigureOnPlacement(new RoomHandler());
             UnityEngine.Object.effects = 0;
+            Time.frameCount = 0;
+            Time.unscaledTime = 0f;
             return plugin;
         }
         private static byte[] Latest(EtgMultiplayerPlugin plugin) { return plugin.sent[plugin.sent.Count - 1]; }
+        private static byte[] LastType(EtgMultiplayerPlugin plugin, byte type)
+        {
+            for (int index = plugin.sent.Count - 1; index >= 0; index--) if (plugin.sent[index][4] == type) return plugin.sent[index];
+            return null;
+        }
+        private static void Tick(EtgMultiplayerPlugin plugin)
+        {
+            Instance = plugin;
+            Time.frameCount++;
+            Time.unscaledTime += 0.4f;
+            plugin.TickSellPresentation();
+        }
         private static int RunSellPresentation()
         {
             Harmony harmony = new Harmony("etgm.sell.presentation.fixture");
@@ -144,21 +183,30 @@ namespace EtgMultiplayer
             NetPickup original = host.CreateOwnedSharedPickup(73, new PickupState(), new Vector2(11, 11), owner);
             Seller.AttemptSellItem(original.pickup);
             Check(host.sent.Count == 1 && original.pickup.IsBeingSold, "native sell start publishes exact pickup");
+            Check(original.debris.gameObject.activeInHierarchy && original.owner == owner
+                && !RoomHandler.unassignedInteractableObjects.Contains(original.pickup as IPlayerInteractable),
+                "host sees private client sale without publication or interaction");
             byte[] first = Latest(host);
             Check(IsCompleteSellPickupPacket(first), "sale wire accepts native first step");
             Check(ReadParticipantId(first, 24) == owner && BitConverter.ToInt32(first, 8) == 73,
                 "sale preserves private owner and netId");
             Seller.Step();
             host.TickSellPresentation();
-            byte[] second = Latest(host);
+            byte[] second = host.sellPickupPresentations[73].packet;
             Check(BitConverter.ToUInt32(second, second.Length - 8) > 1 && BitConverter.ToSingle(second, second.Length - 4) < BitConverter.ToSingle(first, first.Length - 4),
                 "host captures native shrink progression");
             Seller.Drain();
             host.TickSellPresentation();
-            Check(LootEngine.calls == 1 && host.removals == 1 && host.pickupOutcomes[73] == 255,
+            Check(LootEngine.calls == 1 && host.removals == 1 && host.pickupOutcomes[73].slot == 255,
                 "host alone settles currency and publishes ordinary pickup terminal");
+            byte[] terminal = LastType(host, MsgPickupRemove);
+            Check(terminal[23] == 1 && BitConverter.ToUInt16(terminal, 5) == 1 && IsCompletePickupStatePacket(terminal),
+                "sale terminal sender preserves floor marker and passes pickup public shape");
+            byte[] invalidTerminal = (byte[])terminal.Clone();
+            invalidTerminal[22] = 1;
+            Check(!IsCompletePickupStatePacket(invalidTerminal), "sale terminal marker cannot label a pickup grant");
             host.TickSellPresentation();
-            Check(host.removals == 1 && host.sellPickupPresentations.Count == 0, "sale terminal retires once");
+            Check(host.removals == 1 && host.sellPickupPresentations[73].firstPacket == first, "sale terminal preserves unacknowledged first frame");
 
             EtgMultiplayerPlugin client = Endpoint(true);
             client.sceneReady = false;
@@ -167,6 +215,7 @@ namespace EtgMultiplayer
             client.HandleSellPickup(second);
             client.sceneReady = true;
             client.TickSellPresentation();
+            Tick(client);
             NetPickup shown = client.netPickupsById[73];
             Check(shown.owner == owner && shown.pickup.IsBeingSold && shown.debris.gameObject.activeInHierarchy,
                 "private foreign sale is visible without changing ownership");
@@ -175,7 +224,8 @@ namespace EtgMultiplayer
             float latestScale = shown.pickup.transform.localScale.x;
             Vector2 latestPosition = shown.pickup.transform.position;
             client.HandleSellPickup(first);
-            Check(shown.pickup.transform.localScale.x == latestScale, "duplicate and reordered samples do not rewind");
+            Check(shown.pickup.transform.localScale.x == latestScale && client.sellPickupPresentations[73].revision > 1,
+                "duplicate and reordered samples do not rewind");
             client.HandleSellPickup(second);
             Check(client.creations == 1 && shown.pickup.transform.localScale.x == latestScale, "duplicate samples do not respawn");
             shown.position = new Vector2(5, 5);
@@ -184,7 +234,7 @@ namespace EtgMultiplayer
             Seller.AttemptSellItem(shown.pickup);
             Seller.Drain();
             Check(LootEngine.calls == 0 && Seller.Sold == 0 && client.grants == 0, "client presentation never settles sale");
-            client.pickupOutcomes.Add(73, 255);
+            client.pickupOutcomes.Add(73, new PickupOutcome { slot = 255 });
             client.TickSellPresentation();
             client.HandleSellPickup(first);
             Check(client.sellPickupPresentations.Count == 0 && client.creations == 1, "terminal prevents stale sale resurrection");
@@ -192,6 +242,11 @@ namespace EtgMultiplayer
             client.completedPickupGrants.Add(73);
             client.HandleSellPickup(first);
             Check(client.creations == 0 && client.sellPickupPresentations.Count == 0, "terminal before first sale prevents materialization");
+            client = Endpoint(true);
+            client.myFloor = 2;
+            client.HandlePickupRemove(terminal);
+            Check(client.completedPickupGrants.Contains(73) && client.sellPickupRemovals.Count == 0 && client.creations == 0,
+                "previous floor sale terminal retires without waiting for floor scoped begin");
             client = Endpoint(true);
             NetPickup preexisting = client.CreateOwnedSharedPickup(73, new PickupState(), new Vector2(11, 11), owner);
             client.HandleSellPickup(first);
@@ -208,14 +263,15 @@ namespace EtgMultiplayer
             IEnumerator opening = hostSeller.Open();
             Check(opening.MoveNext() && opening.Current is WaitForSeconds && ((WaitForSeconds)opening.Current).duration == 3f,
                 "host native opening keeps three second wait");
-            byte[] phaseOne = Latest(host);
+            int pitId = EnvironmentId(EnvironmentSellPit, hostSeller);
+            byte[] phaseOne = host.sellPitDeliveries[pitId].stages[0];
             Check(BitConverter.ToSingle(phaseOne, 28) == 1 && hostSeller.m_isExploded && hostSeller.SellPitDweller.PreventInteraction,
                 "native pending phase publishes flight and interaction state");
             Check(opening.MoveNext() && UnityEngine.Object.effects == 1 && GameManager.Instance.Dungeon.data[11, 10].fallingPrevented,
                 "native blast precedes actual hole");
-            byte[] phaseTwo = Latest(host);
+            byte[] phaseTwo = host.sellPitDeliveries[pitId].stages[1];
             Check(!opening.MoveNext() && !GameManager.Instance.Dungeon.data[11, 10].fallingPrevented, "native terminal opens protected cells");
-            byte[] phaseThree = Latest(host);
+            byte[] phaseThree = host.sellPitDeliveries[pitId].stages[2];
             Check(BitConverter.ToSingle(phaseTwo, 28) == 2 && BitConverter.ToSingle(phaseThree, 28) == 3,
                 "host publishes actual blast and terminal phases");
             int phaseCount = host.sent.Count;
@@ -266,8 +322,112 @@ namespace EtgMultiplayer
             opening = Seller.Open();
             opening.MoveNext();
             Seller.Disable();
-            Check(BitConverter.ToSingle(Latest(host), 28) == 3 && !GameManager.Instance.Dungeon.data[11, 10].fallingPrevented,
+            Check(host.sellPitDeliveries[EnvironmentId(EnvironmentSellPit, Seller)].stages.Count == 2
+                && !GameManager.Instance.Dungeon.data[11, 10].fallingPrevented,
                 "host native disable publishes actual interrupted opening terminal");
+
+            client = Endpoint(true);
+            client.pendingPickupSpawns.Add(73, BuildPickupMessage(MsgPickupSpawn, 73, new PickupState(), new Vector2(11, 11), client.participantId, 0));
+            client.pickupSpawnRetryAt.Add(73, 0f);
+            client.HandlePickupRemove(terminal);
+            client.DrainPendingPickupSpawns();
+            Check(client.pendingPickupSpawns.Count == 0 && client.pickupSpawnRetryAt.Count == 0 && client.creations == 0,
+                "terminal before begin retires already queued spawn before real drain");
+            Check(client.sellPickupRemovals.ContainsKey(73) && !client.pickupOutcomes.ContainsKey(73)
+                && client.removals == 0 && client.creations == 0, "UDP terminal before begin waits without retiring or spawning");
+            client.HandleSellPickup(second);
+            Check(client.creations == 0, "latest pose cannot replace missing reliable begin");
+            client.HandleSellPickup(first);
+            NetPickup delayed;
+            client.netPickupsById.TryGetValue(73, out delayed);
+            Check(delayed != null && delayed.pickup.IsBeingSold && delayed.debris.gameObject.activeInHierarchy && client.removals == 0,
+                "retried begin materializes locked sale before terminal");
+            Check(LastType(client, MsgSellControl) == null, "begin ACK waits for presentation frame");
+            Tick(client);
+            Check(LastType(client, MsgSellControl) != null && client.completedPickupGrants.Contains(73)
+                && (delayed == null || delayed.pickup == null) && client.removals == 1 && LootEngine.calls == 0 && client.grants == 0,
+                "UDP terminal completes after presentation without sale settlement");
+            int created = client.creations;
+            client.HandleSellPickup(first);
+            client.HandlePickupRemove(terminal);
+            Check(client.creations == created && client.removals == 1, "duplicate begin and terminal never resurrect pickup");
+            byte[] beginAck = LastType(client, MsgSellControl);
+            Check(IsCompleteSellControlPacket(beginAck), "sale begin ACK shape is valid");
+
+            EtgMultiplayerPlugin retryHost = Endpoint(false);
+            NetPickup retryDrop = retryHost.CreateOwnedSharedPickup(73, new PickupState(), new Vector2(11, 11), owner);
+            Seller.AttemptSellItem(retryDrop.pickup);
+            byte[] retryFirst = retryHost.sellPickupPresentations[73].firstPacket;
+            Seller.Drain();
+            Tick(retryHost);
+            retryHost.sent.Clear();
+            Tick(retryHost);
+            Check(retryHost.sent.Contains(retryFirst) && retryHost.removals == 1,
+                "UDP dropped begin retries after successful native sale terminal");
+            if (IsCompleteSellControlPacket(beginAck)) retryHost.HandleSellControl(beginAck, new PeerHandle());
+            retryHost.sent.Clear();
+            Tick(retryHost);
+            Check(!retryHost.sent.Contains(retryFirst), "begin ACK stops only matching connection retries");
+            Peer reconnected = retryHost.peers[new PeerHandle()];
+            reconnected.originBinding++;
+            retryHost.sent.Clear();
+            retryHost.SendPickupOutcomePacket(retryHost.pickupOutcomes[73].packet, reconnected);
+            Check(Latest(retryHost)[23] == 0, "same participant new binding receives terminal without old sale replay");
+            Tick(retryHost);
+            Check(!retryHost.sent.Contains(retryFirst), "new binding does not inherit old sale audience");
+
+            host = Endpoint(false);
+            opening = Seller.Open();
+            opening.MoveNext(); opening.MoveNext(); opening.MoveNext();
+            pitId = EnvironmentId(EnvironmentSellPit, Seller);
+            SellPitDelivery delivery = host.sellPitDeliveries[pitId];
+            phaseOne = delivery.stages[0]; phaseTwo = delivery.stages[1]; phaseThree = delivery.stages[2];
+            Check(host.sent.Count == 0, "current pit audience cannot receive terminal snapshot before reliable stages");
+            Tick(host);
+            Check(Latest(host) == phaseOne, "pit sender starts with unacknowledged first stage");
+            client = Endpoint(true);
+            client.HandleSellControl(phaseThree, new PeerHandle());
+            Tick(client);
+            Check(GameManager.Instance.Dungeon.data[11, 10].fallingPrevented && UnityEngine.Object.effects == 0,
+                "phase three arriving first waits for authoritative earlier stages");
+            client.HandleSellControl(phaseOne, new PeerHandle());
+            Tick(client); Tick(client);
+            byte[] stageAck = LastType(client, MsgSellControl);
+            Check(IsCompleteSellControlPacket(stageAck) && BitConverter.ToUInt32(stageAck, 12) == 1,
+                "pit first stage acknowledged after application");
+            if (IsCompleteSellControlPacket(stageAck)) host.HandleSellControl(stageAck, new PeerHandle());
+            host.sent.Clear(); Tick(host); Tick(host);
+            Check(host.sent.Count == 2 && host.sent[0] == phaseTwo && host.sent[1] == phaseTwo,
+                "UDP missing explosion stage retries instead of advancing to terminal");
+            client.HandleSellControl(phaseTwo, new PeerHandle());
+            Tick(client);
+            Check(UnityEngine.Object.effects == 1 && GameManager.Instance.Dungeon.data[11, 10].fallingPrevented,
+                "recovered explosion is displayed before buffered terminal");
+            client.HandleSellControl(phaseTwo, new PeerHandle());
+            Tick(client); Tick(client);
+            Check(UnityEngine.Object.effects == 1 && !GameManager.Instance.Dungeon.data[11, 10].fallingPrevented,
+                "ordered stages open physical pit once after explosion interval");
+            byte[] terminalAck = LastType(client, MsgSellControl);
+            Check(IsCompleteSellControlPacket(terminalAck) && BitConverter.ToUInt32(terminalAck, 12) == 3,
+                "pit terminal sender ACK passes public shape after application");
+            if (IsCompleteSellControlPacket(terminalAck)) host.HandleSellControl(terminalAck, new PeerHandle());
+            host.sent.Clear(); Tick(host);
+            Check(host.sent.Count == 0 && delivery.acknowledged[1] == 3,
+                "cumulative terminal ACK releases stages after intermediate ACK loss");
+            Peer pitPeer = host.peers[new PeerHandle()];
+            pitPeer.originBinding++;
+            host.sent.Clear(); Tick(host);
+            Check(host.sent.Count == 0, "same participant new binding does not replay historical explosion");
+            host.PublishEnvironmentState(host.environmentStates[pitId], EnvironmentTriggered);
+            byte[] reconnectState = host.sent.Count > 0 ? Latest(host) : null;
+            Check(reconnectState != null, "new binding receives pit terminal despite old participant acknowledgement");
+            client = Endpoint(true);
+            if (reconnectState != null) client.HandleSellPitState(reconnectState);
+            Check(UnityEngine.Object.effects == 0 && !GameManager.Instance.Dungeon.data[11, 10].fallingPrevented,
+                "reconnected participant restores physical terminal without old explosion");
+            host.ClearSellPresentation();
+            Check(host.sellPitDeliveries.Count == 0 && host.sellPickupRemovals.Count == 0,
+                "floor teardown releases reliable sale and pit state");
             Console.WriteLine("SELL-PRESENTATION checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }

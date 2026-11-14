@@ -26,6 +26,14 @@ namespace EtgMultiplayer
             public float nextSend;
             public NetPickup entry;
             public byte[] packet;
+            public byte[] firstPacket;
+            public readonly HashSet<uint> recipients = new HashSet<uint>();
+            public readonly HashSet<uint> acknowledged = new HashSet<uint>();
+            public float nextBeginRetry;
+            public bool firstSeen, beginAcknowledged;
+            public int beginFrame = -1, displayFrame = -1;
+            public Vector2 firstPosition, displayPosition;
+            public float firstScale, displayScale;
         }
 
         private readonly Dictionary<int, SellPickupPresentation> sellPickupPresentations = new Dictionary<int, SellPickupPresentation>();
@@ -53,6 +61,8 @@ namespace EtgMultiplayer
             SellPickupPresentation sale = new SellPickupPresentation { id = entry.netId, entry = entry,
                 state = entry.state, owner = entry.owner };
             plugin.sellPickupPresentations.Add(sale.id, sale);
+            DetachPickupInteraction(targetItem);
+            (entry.debris != null ? entry.debris.gameObject : targetItem.gameObject).SetActive(true);
             plugin.PublishSellPickup(sale);
         }
 
@@ -66,6 +76,12 @@ namespace EtgMultiplayer
             Array.Copy(definition, sale.packet, definition.Length);
             Array.Copy(BitConverter.GetBytes(sale.revision), 0, sale.packet, definition.Length, 4);
             Array.Copy(BitConverter.GetBytes(sale.scale), 0, sale.packet, definition.Length + 4, 4);
+            if (sale.firstPacket == null)
+            {
+                sale.firstPacket = sale.packet;
+                foreach (Peer peer in peers.Values)
+                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) sale.recipients.Add(peer.originBinding);
+            }
             BroadcastWorldPacket(sale.packet);
             sale.nextSend = Time.unscaledTime + 0.1f;
         }
@@ -88,35 +104,51 @@ namespace EtgMultiplayer
             int id;
             Vector2 position;
             PickupState state = ReadPickupMessage(packet, out id, out position);
-            if (state == null || pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id)) return;
+            if (state == null) return;
             int tail = PickupHeaderSize + BitConverter.ToUInt16(packet, 20);
             uint revision = BitConverter.ToUInt32(packet, tail);
-            SellPickupPresentation sale;
-            if (sellPickupPresentations.TryGetValue(id, out sale))
+            if (pickupOutcomes.ContainsKey(id) || completedPickupGrants.Contains(id))
             {
-                if (unchecked((int)(revision - sale.revision)) <= 0) return;
+                if (revision == 1) SendSellControlAck(SellBeginAck, id, 1);
+                return;
             }
-            else
+            SellPickupPresentation sale;
+            if (!sellPickupPresentations.TryGetValue(id, out sale))
             {
                 sale = new SellPickupPresentation { id = id, state = state, owner = ReadParticipantId(packet, 24) };
                 sellPickupPresentations.Add(id, sale);
             }
-            sale.revision = revision;
-            sale.position = position;
-            sale.scale = BitConverter.ToSingle(packet, tail + 4);
+            float scale = BitConverter.ToSingle(packet, tail + 4);
+            if (revision == 1)
+            {
+                if (!sale.firstSeen)
+                {
+                    sale.firstSeen = true;
+                    sale.firstPosition = sale.displayPosition = position;
+                    sale.firstScale = sale.displayScale = scale;
+                }
+                if (sale.beginAcknowledged) SendSellControlAck(SellBeginAck, id, 1);
+            }
+            if (unchecked((int)(revision - sale.revision)) > 0)
+            {
+                sale.revision = revision;
+                sale.position = position;
+                sale.scale = scale;
+            }
             ApplySellPickup(sale);
         }
 
         private void ApplySellPickup(SellPickupPresentation sale)
         {
-            if (!CanCreateEnemyDummies()) return;
+            if (!sale.firstSeen || !CanCreateEnemyDummies()) return;
             NetPickup entry;
             if (!netPickupsById.TryGetValue(sale.id, out entry))
                 entry = CreateOwnedSharedPickup(sale.id, sale.state, sale.position, sale.owner);
             if (entry == null || entry.pickup == null) return;
             PickupObject pickup = entry.pickup;
-            if (!pickup.IsBeingSold)
+            if (sale.beginFrame < 0)
             {
+                sale.beginFrame = sale.displayFrame = Time.frameCount;
                 pickup.IsBeingSold = true;
                 DetachPickupInteraction(pickup);
                 GameManager.Instance.PrimaryPlayer.RemoveBrokenInteractable(pickup as IPlayerInteractable);
@@ -129,11 +161,35 @@ namespace EtgMultiplayer
                 if (entry.debris != null) entry.debris.enabled = false;
                 (entry.debris != null ? entry.debris.gameObject : pickup.gameObject).SetActive(true);
             }
+            if (sale.displayFrame != Time.frameCount)
+            {
+                sale.displayFrame = Time.frameCount;
+                Vector2 targetPosition = sale.position;
+                float targetScale = sale.scale;
+                if (sellPickupRemovals.ContainsKey(sale.id))
+                {
+                    targetScale = 0.01f;
+                    targetPosition = sale.firstPosition + new Vector2(pickup.sprite.GetBounds().extents.x
+                        * (sale.firstScale - targetScale) / 0.99f, 0f);
+                }
+                if (targetScale < sale.displayScale)
+                {
+                    float next = Mathf.MoveTowards(sale.displayScale, targetScale, 1.98f * BraveTime.DeltaTime);
+                    sale.displayPosition = Vector2.Lerp(sale.displayPosition, targetPosition,
+                        (sale.displayScale - next) / (sale.displayScale - targetScale));
+                    sale.displayScale = next;
+                }
+                if (!sale.beginAcknowledged)
+                {
+                    sale.beginAcknowledged = true;
+                    SendSellControlAck(SellBeginAck, sale.id, 1);
+                }
+            }
             Vector3 position = pickup.transform.position;
-            position.x = sale.position.x;
-            position.y = sale.position.y;
+            position.x = sale.displayPosition.x;
+            position.y = sale.displayPosition.y;
             pickup.transform.position = position;
-            pickup.transform.localScale = new Vector3(sale.scale, sale.scale, 1f);
+            pickup.transform.localScale = new Vector3(sale.displayScale, sale.displayScale, 1f);
             if (pickup.sprite != null) pickup.sprite.UpdateZDepth();
         }
 
@@ -142,27 +198,44 @@ namespace EtgMultiplayer
             sellPickupRetired.Clear();
             foreach (SellPickupPresentation sale in sellPickupPresentations.Values)
             {
-                if (pickupOutcomes.ContainsKey(sale.id) || completedPickupGrants.Contains(sale.id))
+                if (IsClient && (pickupOutcomes.ContainsKey(sale.id) || completedPickupGrants.Contains(sale.id)))
                 {
                     sellPickupRetired.Add(sale.id);
                     continue;
                 }
-                if (IsClient) ApplySellPickup(sale);
-                else if (sale.entry.pickup == null)
+                if (IsClient)
                 {
-                    CommitHostPickup(sale.entry, 255);
-                    sellPickupRetired.Add(sale.id);
+                    ApplySellPickup(sale);
+                    byte[] terminal;
+                    if (sellPickupRemovals.TryGetValue(sale.id, out terminal)
+                        && sale.beginAcknowledged && sale.displayScale <= 0.01f) HandlePickupRemove(terminal);
                 }
-                else if (((Vector2)sale.entry.pickup.transform.position - sale.position).sqrMagnitude > 0f
-                    || sale.entry.pickup.transform.localScale.x != sale.scale)
-                    PublishSellPickup(sale);
-                else if (Time.unscaledTime >= sale.nextSend)
+                else
                 {
-                    BroadcastWorldPacket(sale.packet);
-                    sale.nextSend = Time.unscaledTime + 0.1f;
+                    if (!pickupOutcomes.ContainsKey(sale.id))
+                    {
+                        foreach (Peer peer in peers.Values)
+                            if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) sale.recipients.Add(peer.originBinding);
+                        if (sale.entry.pickup == null) CommitHostPickup(sale.entry, 255);
+                        else if (((Vector2)sale.entry.pickup.transform.position - sale.position).sqrMagnitude > 0f
+                            || sale.entry.pickup.transform.localScale.x != sale.scale) PublishSellPickup(sale);
+                        else if (Time.unscaledTime >= sale.nextSend)
+                        {
+                            BroadcastWorldPacket(sale.packet);
+                            sale.nextSend = Time.unscaledTime + 0.1f;
+                        }
+                    }
+                    if (Time.unscaledTime >= sale.nextBeginRetry)
+                    {
+                        sale.nextBeginRetry = Time.unscaledTime + PickupRetryInterval;
+                        foreach (Peer peer in peers.Values)
+                            if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && sale.recipients.Contains(peer.originBinding)
+                                && !sale.acknowledged.Contains(peer.originBinding)) SendWorldPacket(sale.firstPacket, peer.handle);
+                    }
                 }
             }
             foreach (int id in sellPickupRetired) sellPickupPresentations.Remove(id);
+            TickSellPitDelivery();
         }
 
         public static void SellPitOpeningPostfix(SellCellController __instance, ref IEnumerator __result)
@@ -209,6 +282,7 @@ namespace EtgMultiplayer
             state.revision++;
             state.hitPoints = phase;
             state.terminalTrigger = true;
+            QueueSellPitStage(state);
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
@@ -263,6 +337,9 @@ namespace EtgMultiplayer
             sellPickupPresentations.Clear();
             sellPickupRetired.Clear();
             sellPitApplied.Clear();
+            sellPickupRemovals.Clear();
+            sellPitDeliveries.Clear();
+            sellPitReplays.Clear();
         }
     }
 }

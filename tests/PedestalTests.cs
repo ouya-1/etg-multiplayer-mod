@@ -240,6 +240,9 @@ namespace EtgMultiplayer
         private readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot = new List<KeyValuePair<int, LocalDrop>>();
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot = new List<KeyValuePair<int, PendingDrop>>();
         private Dictionary<int,PickupOutcome> pickupOutcomes=new Dictionary<int,PickupOutcome>();
+        private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
+        private readonly Dictionary<int, byte[]> sellPickupRemovals = new Dictionary<int, byte[]>();
+        private void SendPickupOutcomePacket(byte[] packet, Peer peer) { SendRunPacket(packet, peer.handle); }
         private int pickupSpawnCursor,grants,claims,commits,groundSpawns;
         private int nextPickupNetId=100,personalBossLootCreated,personalWorldLootCreated,personalLootBackfilled;
         private List<PersonalLootTemplate> personalLootTemplates=new List<PersonalLootTemplate>();
