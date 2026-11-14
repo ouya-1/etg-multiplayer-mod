@@ -905,7 +905,7 @@ namespace EtgMultiplayer
 
         private static void AlignSharedPickup(NetPickup entry)
         {
-            if (entry.pickup == null || entry.debris == null) return;
+            if (entry.pickup == null || entry.debris == null || entry.pickup.IsBeingSold) return;
             Vector2 delta = entry.position - (Vector2)entry.pickup.transform.position;
             entry.debris.transform.position += (Vector3)delta;
             entry.debris.ClearVelocity();

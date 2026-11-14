@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class Object
+    public partial class Object
     {
         private static int nextId;
         private readonly int instanceId = ++nextId;
@@ -41,7 +41,7 @@ namespace UnityEngine
         public static Vector2 operator +(Vector2 first, Vector2 second) { return new Vector2(first.x + second.x, first.y + second.y); }
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
     }
-    public struct Vector3
+    public partial struct Vector3
     {
         public float x, y, z;
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
@@ -80,7 +80,7 @@ namespace UnityEngine
         { foreach (Component value in components) if (value is T) return value as T; return null; }
         public static GameObject FindGameObjectWithTag(string tag) { return sellObject; }
     }
-    public class Component : Object
+    public partial class Component : Object
     {
         public GameObject gameObject;
         public Transform transform { get { return gameObject.transform; } }
@@ -113,20 +113,26 @@ namespace Dungeonator
 {
     public enum CellType { FLOOR, PIT, WALL }
     public sealed class CellData { public CellType type; public bool fallingPrevented; }
-    public sealed class DungeonData
+    public sealed partial class DungeonData
     {
         public readonly CellData cell = new CellData();
         private readonly RoomHandler room = new RoomHandler();
         public bool CheckInBoundsAndValid(int horizontal, int vertical) { return horizontal >= 0 && vertical >= 0 && horizontal < 100 && vertical < 100; }
         public bool CheckInBoundsAndValid(IntVector2 position) { return CheckInBoundsAndValid(position.x, position.y); }
         public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 position) { return room; }
-        public CellData this[int horizontal, int vertical] { get { return cell; } }
+        public CellData this[int horizontal, int vertical] { get {
+#if SELL_PRESENTATION
+            return this[new IntVector2(horizontal, vertical)];
+#else
+            return cell;
+#endif
+        } }
     }
-    public sealed class Dungeon { public readonly DungeonData data = new DungeonData(); }
+    public sealed partial class Dungeon { public readonly DungeonData data = new DungeonData(); }
     public sealed class RoomHandler
     { public static readonly List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>(); }
 }
-public struct IntVector2 { public int x, y; }
+public partial struct IntVector2 { public int x, y; }
 public enum VectorConversions { Floor }
 public interface IPlayerInteractable { }
 public class tk2dBaseSprite : Component
@@ -164,19 +170,19 @@ public class SpeculativeRigidbody
     public void Reinitialize() { }
 }
 public class HealthHaver { public bool IsDead; }
-public class PlayerController
+public partial class PlayerController
 {
     public bool IsGhost;
     public readonly HealthHaver healthHaver = new HealthHaver();
     public void RemoveBrokenInteractable(IPlayerInteractable target) { }
 }
-public class GameManager
+public partial class GameManager
 {
     public static GameManager Instance = new GameManager();
     public readonly Dungeon Dungeon = new Dungeon();
     public readonly PlayerController PrimaryPlayer = new PlayerController();
 }
-public class TalkDoerLite
+public partial class TalkDoerLite
 {
     public int events;
     public void SendPlaymakerEvent(string name) { events++; }
@@ -197,7 +203,7 @@ public static class PickupObjectDatabase
     public static readonly Gun template = new Gun();
     public static PickupObject GetById(int id) { return template; }
 }
-public class DungeonPlaceableBehaviour : Component
+public partial class DungeonPlaceableBehaviour : Component
 {
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
 }
@@ -213,7 +219,9 @@ public partial class SellCellController : DungeonPlaceableBehaviour
     public int Sold { get { return m_thingsSold; } }
     public int Pending { get { return coroutines.Count; } }
     public void StartCoroutine(IEnumerator routine) { if (routine.MoveNext()) coroutines.Add(routine); }
+#if !SELL_PRESENTATION
     private IEnumerator HandleSellPitOpening() { openings++; yield break; }
+#endif
     public void Step()
     {
         foreach (IEnumerator routine in new List<IEnumerator>(coroutines))
@@ -257,14 +265,22 @@ namespace EtgMultiplayer
         private int shareCommits, shareRequests, lastShareResponse = -1;
         private NetPickup lastCreated;
         private static int checks, failures;
-        private bool CanCreateEnemyDummies() { return true; }
+        private bool CanCreateEnemyDummies() {
+#if SELL_PRESENTATION
+            return sceneReady;
+#else
+            return true;
+#endif
+        }
         private static byte EquipmentKind(PickupObject pickup) { return pickup is Gun ? (byte)1 : (byte)2; }
+#if !SELL_PRESENTATION
         private static PickupState ReadPickupMessage(byte[] packet, out int operation, out Vector2 position)
         {
             operation = BitConverter.ToInt32(packet, 8);
             position = new Vector2(BitConverter.ToSingle(packet, 12), BitConverter.ToSingle(packet, 16));
             return new PickupState();
         }
+#endif
         private static byte[] BuildPickupControl(byte type, int operation) { return new byte[24]; }
         private void SendRunPacket(byte[] packet, PeerHandle target) { lastAck = BitConverter.ToInt32(packet, 12); }
         private void PublishPickupDefinition(NetPickup pickup) { definitions++; }
@@ -286,7 +302,12 @@ namespace EtgMultiplayer
         private void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled) { }
         private bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player) { return true; }
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player) { grants++; return true; }
-        private void CommitHostPickup(NetPickup entry, byte slot) { }
+        private void CommitHostPickup(NetPickup entry, byte slot) {
+#if SELL_PRESENTATION
+            pickupOutcomes[entry.netId] = slot;
+            removals++;
+#endif
+        }
         private void SendPickupClaim(NetPickup entry) { claims++; }
         private bool PedestalClaimInReach(int slot, NetPickup entry) { return true; }
         private bool CanUsePickupSharing() { return true; }
@@ -346,6 +367,9 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+#if SELL_PRESENTATION
+            return RunSellPresentation();
+#else
             Harmony harmony = new Harmony("etgm.sell-creep-drop.regression");
             InstallSellHook(harmony);
             foreach (CellType type in new[] { CellType.FLOOR, CellType.PIT, CellType.WALL })
@@ -491,6 +515,7 @@ namespace EtgMultiplayer
             }
             Console.WriteLine("SELL-CREEP checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
+#endif
         }
     }
     public class RewardPedestal { }
