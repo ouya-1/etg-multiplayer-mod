@@ -509,12 +509,18 @@ internal static class NpcInteractionNativeIlTests
             Check(Calls(Method(plugin, "CommitHostPickup", "EtgMultiplayer.EtgMultiplayerPlugin/NetPickup", "System.Byte"),
                 plugin.FullName, "CommitNpcRewardPickup"), "built successful host commit releases old reward provenance");
             MethodDefinition route = Method(plugin, "TryRouteNpcReward", "EtgMultiplayer.EtgMultiplayerPlugin/NpcRewardDelivery");
-            Check(Calls(route, plugin.FullName, "PersistNpcContributionState")
-                && Calls(route, plugin.FullName, "TrackPickup") && Calls(route, plugin.FullName, "PublishPickupDefinition")
-                && !Calls(route, plugin.FullName, "RegisterPersonalWorldLoot")
-                && !Calls(route, plugin.FullName, "RollPersonalRewardState")
-                && !Calls(route, "LootEngine", "SpawnItem"),
-                "built delivery registers existing result after persistence without reroll or native respawn");
+            MethodDefinition authorizedRoute = Method(plugin, "RouteAuthorizedNpcReward",
+                "EtgMultiplayer.EtgMultiplayerPlugin/NpcRewardDelivery", "System.Boolean&");
+            Check(Calls(route, plugin.FullName, "RouteAuthorizedNpcReward")
+                && Calls(authorizedRoute, plugin.FullName, "ValidateAuthorizedNpcResult")
+                && Calls(authorizedRoute, plugin.FullName, "PersistLocalNpcTrades")
+                && new[] { route, authorizedRoute }.All(method =>
+                    !Calls(method, plugin.FullName, "TrackPickup")
+                    && !Calls(method, plugin.FullName, "PublishPickupDefinition")
+                    && !Calls(method, plugin.FullName, "RegisterPersonalWorldLoot")
+                    && !Calls(method, plugin.FullName, "RollPersonalRewardState")
+                    && !Calls(method, "LootEngine", "SpawnItem")),
+                "built delivery uses authorized validation and persistence without ordinary registration or respawn");
             Check(Calls(Method(plugin, "PersistNpcContributionState"), plugin.FullName, "PersistClientRecovery")
                 && Calls(Method(plugin, "PersistNpcContributionState"), plugin.FullName, "PersistNpcHostJournal"),
                 "built contribution persistence routes host and client to distinct writers");
