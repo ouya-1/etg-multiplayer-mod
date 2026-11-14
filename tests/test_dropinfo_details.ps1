@@ -1,0 +1,62 @@
+param(
+    [Parameter(Mandatory=$true)][string]$SourceRoot,
+    [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [string]$Compiler = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+)
+$ErrorActionPreference = 'Stop'
+$panel = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerDropInfoPanel.cs') -Raw
+$details = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerDropInfoDetails.cs') -Raw
+$text = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerDropInfoText.cs') -Raw
+$sharing = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerSharing.cs') -Raw
+function Extract([string]$source, [string]$signature) {
+    $start = $source.IndexOf($signature, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw "Missing: $signature" }
+    $open = $source.IndexOf('{', $start)
+    $depth = 0
+    for ($i = $open; $i -lt $source.Length; $i++) {
+        if ($source[$i] -eq '{') { $depth++ }
+        if ($source[$i] -eq '}') { $depth--; if ($depth -eq 0) { return $source.Substring($start, $i - $start + 1) } }
+    }
+    throw "Unclosed: $signature"
+}
+if (!$panel.Contains('GUI.BeginScrollView(viewport, dropInfoScroll') -or !$panel.Contains('DropInfoTextGeneration')) { throw 'Full text or live refresh is not connected' }
+if ($panel.Contains('float perChar') -or $panel.Contains('row.sub') -or $panel.Contains('dropInfoIconResolveBudget = DropInfoIconResolvePerDraw')) { throw 'Obsolete panel path remains' }
+if (!$sharing.Contains('NetPickup entry = PrivatePickupToShare();')) { throw 'Sharing input does not use selected item' }
+$parts = @(
+    (Extract $panel 'private DropInfoRow BuildDropInfoRow('),
+    (Extract $panel 'private static float MeasureDropInfoWidth('),
+    (Extract $panel 'private static string DropInfoName('),
+    (Extract $panel 'private static string StripDropInfoCloneSuffix('),
+    (Extract $panel 'private string DropInfoQualityText('),
+    (Extract $panel 'private static Color DropInfoQualityColor('),
+    (Extract $panel 'private string DropInfoShootStyle('),
+    (Extract $panel 'private static string DropInfoDescription('),
+    (Extract $panel 'private static string CleanDropInfoText('),
+    (Extract $panel 'private string FitDropInfoText('),
+    (Extract $panel 'private static float DropInfoTextHeight('),
+    (Extract $panel 'private static float DropInfoLineHeight('),
+    (Extract $panel 'private int DropInfoOwnerBucket('),
+    (Extract $panel 'private string DropInfoOwnerNote('),
+    (Extract $panel 'private string ShareKeyName('),
+    (Extract $panel 'private string DropInfoShareHintText('),
+    (Extract $sharing 'private NetPickup PrivatePickupToShare()'),
+    (Extract $details 'private static string DropInfoNumber('),
+    (Extract $details 'private string DropInfoItemType('),
+    (Extract $details 'private string DropInfoGunDamageText('),
+    (Extract $details 'private void AppendDropInfoGunStats('),
+    (Extract $details 'private float DropInfoEstimatedDps('),
+    (Extract $text 'private enum DropInfoLabel'),
+    (Extract $text 'private string DropInfoTextLabel('),
+    (Extract $text 'private static DropInfoTextDocument DropInfoTextBuiltin(')
+)
+$fixture = Get-Content -LiteralPath (Join-Path $SourceRoot 'tests/DropInfoDetailTests.cs') -Raw
+$assertions = Get-Content -LiteralPath (Join-Path $SourceRoot 'tests/DropInfoDetailTests.Assertions.cs') -Raw
+$source = $fixture.Replace('    // METHODS', ($parts -join "`n") + "`n" + $assertions)
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+$cs = Join-Path $OutputDirectory 'DropInfoDetailTests.cs'
+$exe = Join-Path $OutputDirectory 'DropInfoDetailTests.exe'
+[IO.File]::WriteAllText($cs, $source, [Text.UTF8Encoding]::new($false))
+& $Compiler -nologo -utf8output -codepage:65001 -langversion:5 -target:exe "-out:$exe" $cs
+if ($LASTEXITCODE -ne 0) { throw 'C#5 detail test compilation failed' }
+& $exe
+if ($LASTEXITCODE -ne 0) { throw 'DropInfo detail method checks failed' }

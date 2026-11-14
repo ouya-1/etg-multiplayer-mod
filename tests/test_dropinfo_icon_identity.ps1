@@ -1,8 +1,7 @@
 param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$Compiler = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-)
+    [string]$Compiler = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
 $ErrorActionPreference = 'Stop'
 $drop = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerDropInfoPanel.cs') -Raw
 $score = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerScoreboard.cs') -Raw
@@ -32,7 +31,7 @@ $parts = @(
 )
 $build = [regex]::Match($drop, 'row\.pickupId = pickup\.PickupObjectId;\s+row\.collection = candidate\.sprite\.Collection;\s+row\.spriteId = candidate\.sprite\.spriteId;').Value
 if (!$build) { throw 'Selected row resource assignments missing' }
-foreach ($gate in @('if (!DropInfoPanelGate())', 'if (dropInfoRow == null)', 'if (height > available)')) {
+foreach ($gate in @('if (!DropInfoPanelGate())', 'if (dropInfoRow == null)')) {
     if (!$drop.Contains($gate + "`r`n            {`r`n                ClearDropInfoIcon();") -and
         !$drop.Contains($gate + "`n            {`n                ClearDropInfoIcon();")) { throw "Hidden cleanup missing: $gate" }
 }
@@ -67,10 +66,14 @@ class tk2dSpriteDefinition {
 class tk2dSpriteCollectionData : UnityEngine.Object { public tk2dSpriteDefinition[] spriteDefinitions; }
 class tk2dBaseSprite { public tk2dSpriteCollectionData Collection; public int spriteId; }
 class PickupObject { public int PickupObjectId, quality; }
-class PickupHighlightCandidate { public PickupObject pickup; public tk2dBaseSprite sprite; public int instanceId; }
+class Gun : PickupObject { }
+class PickupHighlightCandidate { public PickupObject pickup; public tk2dBaseSprite sprite; public int instanceId; public IPlayerInteractable native; }
+interface IPlayerInteractable { }
+class ShopItemController : IPlayerInteractable { public int ModifiedPrice; }
+static class JournalEntry { public static int ReloadDataSemaphore; }
 class IconTests {
     private tk2dSpriteCollectionData dropInfoIconCollection;
-    private int dropInfoIconSpriteId = -1, dropInfoIconResolveBudget;
+    private int dropInfoIconSpriteId = -1;
     private SettlementIcon dropInfoCurrentIcon;
     private bool dropInfoIconResolved, nativeMissing;
     private GUIStyle dropInfoIconFallbackStyle = new GUIStyle();
@@ -80,6 +83,10 @@ class IconTests {
     private readonly Dictionary<int, SettlementIcon> settlementIcons = new Dictionary<int, SettlementIcon>();
     private readonly Dictionary<int, SettlementIcon> settlementRuntimeWeaponIcons = new Dictionary<int, SettlementIcon>();
     private int DropInfoOwnerBucket(PickupObject p) { return 2; }
+    private string ShareKeyName() { return "F"; }
+    private int DropInfoTextGeneration { get { return 0; } }
+    private int DropInfoGunStatsSignature(Gun gun) { return gun.GetHashCode(); }
+    private int DropInfoGunStatsSignature(object gun) { return 0; }
     private SettlementIcon ResolvePickupIcon(int id) { borrowedCalls++; return settlementIcons[id]; }
     private SettlementIcon RenderNativeSettlementIcon(tk2dSpriteCollectionData c, int id) {
         nativeCalls++; lastCollection = c; lastSprite = id;
@@ -108,26 +115,28 @@ $tests = @'
         selected.instanceId--; selected.pickup.PickupObjectId++; Check(signature != ComputeDropInfoSignature(selected), "pickup signature retained"); selected.pickup.PickupObjectId--;
         SettlementIcon third = new SettlementIcon { texture = new Texture() }; settlementIcons[777] = third; settlementRuntimeWeaponIcons[777] = third;
         DropInfoRow row = BuildSelected(selected); Check(row.collection == a && row.spriteId == 0, "selected row pair");
-        dropInfoIconResolveBudget = 1; SettlementIcon first = DropInfoIcon(row); RenderTexture firstTarget = first.renderedTexture;
+        SettlementIcon first = DropInfoIcon(row); RenderTexture firstTarget = first.renderedTexture;
         Check(first != third && lastCollection == a && lastSprite == 0 && borrowedCalls == 0, "no same-ID third image");
-        selected.sprite.Collection = b; row = BuildSelected(selected); dropInfoIconResolveBudget = 1;
+        selected.sprite.Collection = b; row = BuildSelected(selected);
         SettlementIcon second = DropInfoIcon(row); RenderTexture secondTarget = second.renderedTexture;
         Check(firstTarget.destroyed && second != first && second != third && nativeCalls == 2, "collection switch releases owned target");
-        Check(DropInfoIcon(row) == second && nativeCalls == 2, "cached with exhausted budget");
+        Check(DropInfoIcon(row) == second && nativeCalls == 2, "same selected resource uses cache");
         DrawDropInfoIcon(row, new Rect(0, 0, 30, 30)); Check(GUI.drawn == second.texture && GUI.slots == 0 && nativeCalls == 2, "draw selected cache without another render");
         selected.sprite.spriteId = 1; row = BuildSelected(selected);
-        Check(DropInfoIcon(row) == null && secondTarget.destroyed && nativeCalls == 2, "sprite switch releases before budget deferral");
-        dropInfoIconResolveBudget = 1; SettlementIcon current = DropInfoIcon(row); RenderTexture currentTarget = current.renderedTexture;
-        dropInfoIconResolveBudget = 1; Check(DropInfoIcon(row) == current && nativeCalls == 3, "no per-draw rendering");
+        SettlementIcon current = DropInfoIcon(row); RenderTexture currentTarget = current.renderedTexture;
+        Check(DropInfoIcon(row) == current && secondTarget.destroyed && nativeCalls == 3, "sprite switch releases and resolves once");
+        Check(DropInfoIcon(row) == current && nativeCalls == 3, "no per-draw rendering");
         ClearDropInfoIcon(); Check(currentTarget.destroyed && dropInfoCurrentIcon == null && !dropInfoIconResolved, "hidden/end helper release");
-        nativeMissing = true; selected.sprite.Collection = a; selected.sprite.spriteId = 0; row = BuildSelected(selected); dropInfoIconResolveBudget = 1;
+        nativeMissing = true; selected.sprite.Collection = a; selected.sprite.spriteId = 0; row = BuildSelected(selected);
         SettlementIcon shared = DropInfoIcon(row); Check(shared.texture == atlas && shared.renderedTexture == null, "shared atlas fallback");
         Check(Near(shared.uv.x, .2f) && Near(shared.uv.y, .1f) && Near(shared.uv.width, .4f) && Near(shared.uv.height, .2f), "asymmetric UV uses vMin");
         Check(Near(shared.aspect, 2), "aspect retained");
         def.flipped = tk2dSpriteDefinition.FlipMode.TPackerCW; ClearDropInfoIcon(); Check(!atlas.destroyed, "shared atlas not destroyed");
-        dropInfoIconResolveBudget = 1; Check(DropInfoIcon(row) == null, "rotated fallback missing slot"); int calls = nativeCalls;
-        dropInfoIconResolveBudget = 1; DrawDropInfoIcon(row, new Rect(0, 0, 30, 30));
+        Check(DropInfoIcon(row) == null, "rotated fallback missing slot"); int calls = nativeCalls;
+        DrawDropInfoIcon(row, new Rect(0, 0, 30, 30));
         Check(nativeCalls == calls && GUI.slots == 1 && GUI.labels == 1 && dropInfoIconMissing == 1, "missing cached and drawn as slot");
+        DrawDropInfoIcon(row, new Rect(0, 0, 30, 30));
+        Check(nativeCalls == calls && GUI.slots == 2 && GUI.labels == 2 && dropInfoIconMissing == 2, "missing icon is not rendered every frame");
         def.flipped = tk2dSpriteDefinition.FlipMode.Tk2d; Check(ResolveCollectionIconFallback(a, 0) == null, "all non-None rotations rejected");
         nativeMissing = false; SettlementIcon native = ResolveCollectionIcon(a, 0); Check(native.renderedTexture != null, "native mesh remains first priority"); DestroySettlementTexture(native);
         ClearDropInfoIcon(); Check(!atlas.destroyed && borrowedCalls == 0, "final cleanup ownership");
