@@ -49,6 +49,4 @@
 
 ## 后续维护
 
-接续[NEXT_GOAL](NEXT_GOAL.md)/AGENTS；≤8KiB、不追加流水。
-
-历史见Git `32bbe9e3`/[检索](../README.md#历史)。输入退役需重建，未运行不算通过。
+延迟#965/#967：[候选282](ping-audit-20261114.md)，60→338ms离线复现已修；PR969待合，实机未验。接续[NEXT_GOAL](NEXT_GOAL.md)。

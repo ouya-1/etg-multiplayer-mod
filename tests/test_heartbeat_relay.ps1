@@ -66,7 +66,7 @@ try {
     foreach ($name in @('Magic', 'MaxPeers', 'PacketSize', 'MsgIdentity', 'MsgPlayerState', 'MsgHeartbeat',
             'FlagFlipX', 'FlagBodyHidden', 'FlagStealthed', 'FlagAltCostume', 'FlagMetalSkin',
             'HeartbeatDatagramCountSize', 'HeartbeatPingSize', 'HeartbeatPingTableSize', 'PingUnknown', 'PingTableFlag',
-            'PingReportStaleSeconds', 'RttStaleMs', 'RttSmoothing', 'PromptReplyInterval', 'heartbeatCountAbsent',
+            'PingReportStaleSeconds', 'RttStaleMs', 'RttSmoothing', 'GameplayHeartbeatInterval', 'heartbeatCountAbsent',
             'heartbeatFallbackPacket', 'heartbeatPingTable', 'pingTableBroadcastDue', 'reportedPingMs', 'reportedPingAt', 'pingRecvScratch')) {
         $pieces.Add((Get-Declaration 'Mod' $name))
     }
@@ -85,7 +85,7 @@ try {
         $exe = Join-Path $OutputDirectory "heartbeat-relay-$Name.exe"
         $temporary.Add($generated); $temporary.Add($exe)
         [IO.File]::WriteAllText($generated, $Text)
-        & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture 2>&1 |
+        & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture (Join-Path $SourceDirectory 'src/EtgMultiplayerProjectileWire.cs') 2>&1 |
             Tee-Object -FilePath (Join-Path $OutputDirectory "$Name.compile.log") | Out-Host
         $compileExit = $LASTEXITCODE
         if ($compileExit -ne 0) { return [ordered]@{ compileExit = $compileExit; exitCode = $null; summary = $null; failures = @() } }

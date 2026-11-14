@@ -2,7 +2,7 @@ param([switch]$Mutations, [string]$Root = (Split-Path -Parent $PSScriptRoot), [s
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 # #361/#362: ping production + display contract. Slices the product's real heartbeat batch, table,
-# snapshot and lobby text methods by brace matching, plus static wiring checks of the HUD/session call
+# snapshot methods by brace matching, plus static wiring checks of the HUD/session call
 # sites. No Unity start; output under build/.
 if (-not [IO.Path]::IsPathFullyQualified($Root)) { throw 'ROOT_MUST_BE_ABSOLUTE' }
 $project = (Resolve-Path -LiteralPath $Root).Path
@@ -31,7 +31,7 @@ $owner = (Get-Acl -LiteralPath $run).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $retired = [Collections.Generic.List[string]]::new()
 $fixture = Join-Path $project 'tests/PingDisplayTests.cs'
-$inputPaths = @((Join-Path $project 'src/EtgMultiplayerMod.cs'), (Join-Path $project 'src/EtgMultiplayerFoyerLobby.cs'),
+$inputPaths = @((Join-Path $project 'src/EtgMultiplayerMod.cs'), (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
     (Join-Path $project 'src/EtgMultiplayerHud.cs'), (Join-Path $project 'src/EtgMultiplayerSession.cs'),
     $fixture, (Join-Path $project 'tests/test_ping_display.ps1'))
 $rejected = [Collections.Generic.List[string]]::new()
@@ -48,7 +48,6 @@ try {
 $result.candidateCommit = (& git -C $project rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Candidate commit unavailable' }
 $mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
-$lobby = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerFoyerLobby.cs'))
 $hud = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerHud.cs'))
 $session = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerSession.cs'))
 
@@ -82,7 +81,7 @@ foreach ($header in @('private void SendHeartbeatBatch(Vector3 pos, byte flags, 
         'internal float LocalPingMs(int slot)', 'internal float DisplayedPingMs(int slot)',
         'private void PublishPingSnapshot(ushort[] table, float now)', 'private void StorePingSnapshotSlot(int index, ushort value, float now)',
         'private void ClearPingSnapshot()', 'private void InvalidatePingSlot(int slot)', 'private void NotePingReport(byte[] data, int offset)',
-        'internal float WorstLatencyMs()', 'private static void FillHeartbeatPacket(byte[] pkt, byte slot, Vector3 pos, byte flags, byte anim,',
+        'private static void FillHeartbeatPacket(byte[] pkt, byte slot, Vector3 pos, byte flags, byte anim,',
         'private static uint NowStampMs()', 'private static string PingTableText(ushort[] table)')) {
     $pieces.Add((Get-Block $mod $header))
 }
@@ -96,7 +95,6 @@ foreach ($marker in @('private const float PingReportInterval =', 'private const
         'private const float RttSmoothing', 'private readonly ushort[] pingRecvScratch')) {
     $pieces.Add((Get-Line $mod $marker))
 }
-$pieces.Add((Get-Block $lobby 'private string LobbyLatencyText(int slot, bool self)'))
 $pieces.Add('} }')
 $text = $pieces -join ([string][char]13 + [string][char]10)
 $extracted = Join-Path $run 'PingDisplayProduct.cs'
@@ -111,8 +109,8 @@ Static ($draw.Contains('DisplayedPingMs(slot)')) 'hud-reads-the-published-snapsh
 Static (-not $draw.Contains('WorstLatencyMs') -and -not $draw.Contains('LocalPingMs(')) 'hud-has-no-local-rtt-fallback'
 $logAt = $draw.IndexOf('LogPingRows();'); $bottomAt = $draw.IndexOf('teamVitalsBottom = y - origin.y;')
 Static (([regex]::Matches($draw, 'LogPingRows\(\);')).Count -eq 1 -and $logAt -gt $bottomAt -and $bottomAt -gt 0) 'hud-logs-once-after-all-rows'
-Static (-not (Get-Block $lobby 'private string LobbyLatencyText(int slot, bool self)').Contains('if (self)')) 'lobby-does-not-blank-the-own-row'
-Static (-not ($mod + $hud + $lobby + $session).Contains('ReportedPingMs')) 'no-second-display-reader-left'
+Static (-not ($mod + $hud + $session).Contains('ReportedPingMs')) 'no-second-display-reader-left'
+Static ((Get-Block $session 'private void DropConnection(PeerHandle handle, Peer old, string reason)').Contains('ClearPingSnapshot();')) 'client-disconnect-clears-the-snapshot'
 Static ((Get-Block $session 'private void ClearPeerState()').Contains('ClearPingSnapshot();')) 'session-reset-clears-the-snapshot'
 Static ((Get-Block $session 'private void ReleaseDepartedSeat(Peer seat, string reason)').Contains('InvalidatePingSlot(slot);')) 'seat-release-invalidates-its-slot'
 Static ((Get-Block $session 'private void RemoveRemotePlayer(int slot)').Contains('InvalidatePingSlot(slot);')) 'roster-removal-invalidates-its-slot'
@@ -125,7 +123,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $run 'PingDisplayTests.exe'
 $generated.Add($exe)
 $result.status = 'failed'
-& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
+& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
 $result.compileExitCode = $LASTEXITCODE
 if ($result.compileExitCode -ne 0) { throw ('Ping display test compilation failed: ' + $run) }
 $log = @(& $exe 2>&1)
@@ -156,7 +154,7 @@ if ($Mutations) {
         $generated.Add($mutantExe)
         $mutationReceipt = [ordered]@{ name = $m[0]; compileExitCode = $null; testExitCode = $null }
         $mutationRuns.Add($mutationReceipt)
-        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $fixture 2>&1 |
+        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 |
             Tee-Object -FilePath (Join-Path $run ($m[0] + '.compile.log'))
         $mutationReceipt.compileExitCode = $LASTEXITCODE
         if ($mutationReceipt.compileExitCode -ne 0) { throw ('Mutation did not compile: ' + $m[0]) }

@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.281.0";
+        public const string PluginVersion = "0.282.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -422,14 +422,11 @@ namespace EtgMultiplayer
             // 重来，拿旧基线去减会算出负数，所以基线一换两边归零、重新学。
             public uint peerDatagramsSent;
             public uint peerDatagramsDecoded;
-            // 用户需求（2026-09-21 深夜）：右上角显示**联机延迟**。心跳尾部追加 8 字节做 ping/pong：
-            //   [28..31] = 本端发送时刻（ms，本端时钟）；[32..35] = 最近一次收到的对端时刻（回显）。
-            // 对端把我的 [28..31] 原样回显在它的 [32..35] 里，于是 `RTT = 本端现在 − 回显值`，**同一条时钟**
-            // 相减，不需要对时；`rttMs < 0` 表示还没测到（显示为 `--`）。
             public uint lastPeerStamp;
             public uint lastSentStamp;
             public float rttMs = -1f;
-            public float nextPromptReplyAt;   // 即时回 ping 的限速时刻（见 PromptHeartbeatReply）
+            public float nextPingAt;
+            public float lastRttSampleAt;
             // V-1②：这条连接上本端累计**成功发送**的数据报数（心跳尾部报它），
             // 以及心跳自己的复用缓冲（尾部是每连接的，不能共用别的类型那一份）。
             public uint datagramsSentTo;
@@ -7970,13 +7967,9 @@ namespace EtgMultiplayer
             finally { pingTableBroadcastDue = false; }
         }
 
-        // V-1②：心跳按**每条连接**组包。它不能像别的类型那样在所有目标间共用一份缓冲，
-        // 因为尾部要写的是"这一条连接上我发了多少"；每条连接各持一块 28 字节复用缓冲
-        // （随连接记录一次性建立，稳态零分配）。对端还没登记连接记录时用一份类级兜底缓冲，
-        // 此时自报值只能是 0（没有记录就没有计数）。
         private byte[] heartbeatFallbackPacket;
         private void SendHeartbeatTo(PeerHandle to, byte slot, Vector3 pos, byte flags, byte anim,
-            byte frameIdx, byte sprX, ushort floor)
+            byte frameIdx, byte sprX, ushort floor, uint echo = 0u)
         {
             Peer peer;
             peers.TryGetValue(to, out peer);
@@ -7987,53 +7980,54 @@ namespace EtgMultiplayer
                 if (peer != null) peer.heartbeatPacket = pkt;
                 else heartbeatFallbackPacket = pkt;
             }
-            uint stamp = NowStampMs();
-            // 回显"我最近一次收到的它的时刻"：对端收到后就能算出**它那一侧**的 RTT；本端自己的 RTT
-            // 由它回显的 [32..35] 给出（见 NoteHeartbeatPing）。
-            uint echo = peer != null ? peer.lastPeerStamp : 0u;
-            if (peer != null) peer.lastSentStamp = stamp;
+            uint stamp = 0u;
+            if (echo == 0u && peer != null && Time.unscaledTime >= peer.nextPingAt)
+            {
+                uint now = NowStampMs();
+                if (peer.lastSentStamp == 0u || unchecked(now - peer.lastSentStamp) >= RttStaleMs)
+                {
+                    stamp = now;
+                }
+            }
             // Host 权威：只有主机填表，且**每个 5s 窗口只发一次**（复用心跳，不新增高频通信）。
             byte tableFlags = pingTableBroadcastDue ? PingTableFlag : (byte)0;
             FillHeartbeatPacket(pkt, slot, pos, flags, anim, frameIdx, sprX, floor,
                 peer != null ? peer.datagramsSentTo : 0u, stamp, echo, tableFlags, heartbeatPingTable);
-            SendTo(pkt, to);
+            SendResult result = SendTo(pkt, to);
+            if (stamp != 0u && (result == SendResult.Sent || result == SendResult.BufferConsumed))
+            {
+                peer.lastSentStamp = stamp;
+                peer.nextPingAt = Time.unscaledTime + GameplayHeartbeatInterval;
+            }
         }
 
-        // 收到一条带 ping 尾的心跳：记下对端时刻（供回显），并用回显值算 RTT。
-        // 只用本端时钟相减；超过 `RttStaleMs` 的回显（隔了几轮才回来的旧值）直接丢弃，
-        // 否则会把一次卡顿读成一个巨大的延迟尖峰。RTT 做指数平滑，右上角显示的是平滑值。
         private const float RttStaleMs = 5000f;
         private const float RttSmoothing = 0.3f;
 
         private void NoteHeartbeatPing(Peer peer, uint stamp, uint echo, uint now)
         {
             if (peer == null) return;
-            if (stamp != 0u) peer.lastPeerStamp = stamp;
-            if (echo == 0u || peer.lastSentStamp == 0u || echo != peer.lastSentStamp)
+            peer.lastPeerStamp = stamp;
+            if (echo == 0u) return;
+            if (peer.lastSentStamp == 0u || echo != peer.lastSentStamp)
             {
                 peer.rttEchoMisses++;
                 return;
             }
-            float sample = now >= echo ? (float)(now - echo) : -1f;
-            if (sample < 0f || sample > RttStaleMs) return;
-            peer.rttMs = peer.rttMs < 0f ? sample : peer.rttMs + (sample - peer.rttMs) * RttSmoothing;
+            peer.lastSentStamp = 0u;
+            float sample = unchecked(now - echo);
+            if (sample > RttStaleMs) return;
+            peer.rttMs = peer.rttMs < 0f || Time.unscaledTime - peer.lastRttSampleAt > PingReportStaleSeconds
+                ? sample : peer.rttMs + (sample - peer.rttMs) * RttSmoothing;
+            peer.lastRttSampleAt = Time.unscaledTime;
         }
-
-        // 收到**新的**对端时刻就立刻回一条心跳：否则回显要等对端下一个心跳周期（~0.25s）才回来，
-        // 右上角那个数字会把"心跳周期"也算成延迟（实测本机回环都能读到 36~239ms）。
-        // 限速 150ms 一次，且只对**新时刻**回 —— 否则两边会互相触发成无限 ping-pong。
-        private const float PromptReplyInterval = 0.15f;
 
         private void PromptHeartbeatReply(PeerHandle to, Peer peer)
         {
-            if (peer == null) return;
-            float now = Time.unscaledTime;
-            if (now < peer.nextPromptReplyAt) return;
-            peer.nextPromptReplyAt = now + PromptReplyInterval;
-            // The receiver ignores heartbeat coordinates without invalidating or
-            // refreshing the last admitted pose, so this zero pose is not applied.
+            if (peer == null || peer.lastPeerStamp == 0u) return;
             SendHeartbeatTo(to, mySlot, Vector3.zero, 0, 0, 0, 0,
-                (ushort)(IsClient ? myFloor : hostFloorCounter));
+                (ushort)(IsClient ? myFloor : hostFloorCounter), peer.lastPeerStamp);
+            peer.lastPeerStamp = 0u;
         }
 
         // 主机侧填表：槽位 0 = 主机自己（没有"到主机"的链路 ⇒ 未知），其余 = 该客户端 ↔ 主机的平滑 RTT。
@@ -8046,7 +8040,7 @@ namespace EtgMultiplayer
             {
                 Peer connection = entry.Value;
                 if (connection == null || connection.assignedSlot <= 0 || connection.assignedSlot > 3) continue;
-                if (connection.rttMs < 0f) continue;
+                if (connection.rttMs < 0f || Time.unscaledTime - connection.lastRttSampleAt > PingReportStaleSeconds) continue;
                 heartbeatPingTable[connection.assignedSlot] =
                     (ushort)Mathf.Clamp(Mathf.RoundToInt(connection.rttMs), 0, 60000);
             }
@@ -8146,19 +8140,6 @@ namespace EtgMultiplayer
         }
         private readonly ushort[] pingRecvScratch = new ushort[4];
 
-        // 诊断用：所有**已测到**连接里最差的一条（主机看到的是最慢的客户端；客户端通常只有到主机一条）。
-        // 一条都没测到时返回 -1。#361 起不再作为任何延迟显示的兜底。
-        internal float WorstLatencyMs()
-        {
-            float worst = -1f;
-            foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
-            {
-                Peer peer = entry.Value;
-                if (peer == null || peer.rttMs < 0f) continue;
-                if (peer.rttMs > worst) worst = peer.rttMs;
-            }
-            return worst;
-        }
 
         // 离会的**本地**清理（不碰 UI、不碰 Steam runtime、不碰原生流程）：暂停菜单退出、
         // 主机下发 leave（`HandleRemoteLeave`）、以及规格 B 的原生"保存并退出"三条路**共用这一份**——
@@ -8597,19 +8578,16 @@ namespace EtgMultiplayer
             WritePacketHeader(pkt, MsgHeartbeat, slot, pos, flags, anim, floor);
             pkt[20] = frameIdx;
             pkt[21] = sprX;
-            Array.Copy(BitConverter.GetBytes(datagramsSent), 0, pkt, PacketSize, 4);
-            // 延迟测量的两个尾字段：本端发送时刻 + 回显的对端时刻（见 Peer.lastPeerStamp 注释）。
-            Array.Copy(BitConverter.GetBytes(stampMs), 0, pkt, PacketSize + HeartbeatDatagramCountSize, 4);
-            Array.Copy(BitConverter.GetBytes(echoStamp), 0,
-                pkt, PacketSize + HeartbeatDatagramCountSize + 4, 4);
+            ProjectileWire.WriteUInt32(pkt, PacketSize, datagramsSent);
+            ProjectileWire.WriteUInt32(pkt, PacketSize + HeartbeatDatagramCountSize, stampMs);
+            ProjectileWire.WriteUInt32(pkt, PacketSize + HeartbeatDatagramCountSize + 4, echoStamp);
             // Host 权威 Ping 表（低频）：标志为 0 时读侧一个字节都不碰。
             int tableOffset = PacketSize + HeartbeatDatagramCountSize + HeartbeatPingSize;
             pkt[tableOffset] = pingTableFlags;
             for (int index = 0; index < 4; index++)
-                Array.Copy(BitConverter.GetBytes(pingTable[index]), 0, pkt, tableOffset + 1 + index * 2, 2);
+                ProjectileWire.WriteUInt16(pkt, tableOffset + 1 + index * 2, pingTable[index]);
         }
 
-        // 本端时钟（ms）。只用**本端**时钟做 RTT 相减，因此不依赖两端对时；回绕在 ~49 天后，忽略。
         // Host 权威 Ping 表：主机每 5s 填一次并广播；客户端只读（不自己算别人的延迟）。
         private readonly ushort[] heartbeatPingTable = new ushort[4] { PingUnknown, PingUnknown, PingUnknown, PingUnknown };
         private float nextPingReportAt;
@@ -8619,7 +8597,7 @@ namespace EtgMultiplayer
 
         private static uint NowStampMs()
         {
-            return (uint)(Time.unscaledTime * 1000f);
+            return (uint)(Time.realtimeSinceStartup * 1000f);
         }
 
         // V-1②：尾部只在"够长"时才读。旧格式（24 字节）的心跳照样收下，但**不碰**已记录的值——

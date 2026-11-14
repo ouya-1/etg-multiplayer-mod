@@ -63,7 +63,7 @@ namespace EtgMultiplayer
             public byte claimedSlot, charIdentity, clipIndex, clipFrame;
             public ushort floor;
             public PeerHandle handle;
-            public bool hasPos, hasIdentity, hasPoseSeq, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
+            public bool hasPos, hasIdentity, hasPoseSeq, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume, remoteMetalSkin;
             public float lastRx, lastPacketTime, poseUpdatedAt, rttMs, sprLocalX;
             public Vector2 velocity;
             public Vector3 prevNetPos, netPos, lastPos;
