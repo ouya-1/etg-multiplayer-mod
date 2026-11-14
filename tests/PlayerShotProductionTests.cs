@@ -154,6 +154,7 @@ public class PlayerController : GameActor
     public void CustomPostProcessProjectile(Projectile p) { }
 }
 public class PickupObject : Component { public int PickupObjectId; }
+public class PlayerSpaceshipController : PlayerController { }
 public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley;
@@ -191,6 +192,7 @@ public class GameManager
     public static readonly GameManager Instance = new GameManager();
     public static bool HasInstance { get { return true; } }
     public PlayerController PrimaryPlayer = new PlayerController();
+    public bool IsLoadingLevel;
 }
 public static class StaticReferenceManager { public static readonly List<Projectile> AllProjectiles = new List<Projectile>(); }
 public static class SpawnManager { public static GameObject SpawnDebris(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion r) { return null; } public static bool Despawn(GameObject o) { return false; } }
@@ -279,12 +281,16 @@ namespace EtgMultiplayer
         private byte mySlot;
         private PeerHandle manualPeer = new PeerHandle(100);
         private SendResult sendResult = SendResult.Sent;
+        private Func<PeerHandle, SendResult> sendResultForTarget;
         private Action onSend, onWatch;
         private int watches, logs;
         private uint LocalOriginBinding() { return localBinding; }
         private bool LocalVitalsReady() { return vitalsReady; }
         private bool CanCreateEnemyDummies() { return true; }
         private void ClearPlayerMeshState() { }
+        private void ChallengeFriendlyFireVisualEnded(ulong key) { }
+        private void TickChallengeFriendlyFire(float dt) { }
+        private void ClearChallengeFriendlyFire() { }
         private void WatchProjectile(Projectile projectile) { watches++; if (onWatch != null) onWatch(); }
         private Peer FindPeerBySlot(int slot)
         { foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer; return null; }
@@ -301,7 +307,8 @@ namespace EtgMultiplayer
         { return new tk2dSprite { name = name, Collection = source.Collection }; }
         private SendResult TrySendTo(byte[] data, PeerHandle target)
         {
-            Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target, result = sendResult };
+            Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target,
+                result = sendResultForTarget == null ? sendResult : sendResultForTarget(target) };
             attempts.Add(transmission);
             if (onSend != null) onSend();
             if (transmission.result == SendResult.Sent) sent.Add(transmission);
@@ -830,6 +837,7 @@ namespace EtgMultiplayer
                 Require(called && p.localPlayerShots.Count == 1 && Ids(p.sent, MsgPlayerShots).Count == 1,
                     "Retired callback cleanup erased replacement work.");
             });
+            RunPlayerShotProductionAuditTests();
             RunOwnerTransitionTests();
             RunWorldChannelTests();
             RunPlayerShotMotionTests();

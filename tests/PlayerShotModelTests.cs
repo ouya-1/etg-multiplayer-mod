@@ -299,6 +299,9 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return vitalsReady; }
         private bool CanCreateEnemyDummies() { return true; }
         private void ClearPlayerMeshState() { }
+        private void ChallengeFriendlyFireVisualEnded(ulong key) { }
+        private void TickChallengeFriendlyFire(float dt) { }
+        private void ClearChallengeFriendlyFire() { }
         private void WatchProjectile(Projectile projectile) { watches++; if (onWatch != null) onWatch(); }
         private Peer FindPeerBySlot(int slot)
         { foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer; return null; }
@@ -533,7 +536,7 @@ namespace EtgMultiplayer
                 Require(IsCompletePlayerShotPacket(packet, false), "complete gate rejected the product frame");
                 byte[] mutated = (byte[])packet.Clone(); mutated[7] = (byte)(ProtocolRevision - 1);
                 Require(!IsCompletePlayerShotPacket(mutated, false), "previous revision accepted");
-                mutated[7] = (byte)(ProtocolRevision + 1);
+                mutated[7] = unchecked((byte)(ProtocolRevision + 1));
                 Require(!IsCompletePlayerShotPacket(mutated, false), "next revision accepted");
                 mutated[7] = ProtocolRevision;
                 byte[] oversized = new byte[PlayerShotHeaderSize + 21 * PlayerShotRecordSize];
