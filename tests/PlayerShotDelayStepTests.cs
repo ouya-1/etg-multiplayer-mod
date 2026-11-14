@@ -109,6 +109,7 @@ namespace EtgMultiplayer
         private static tk2dSprite CreateRocketSprite(tk2dBaseSprite sprite, string name) { return new tk2dSprite(); }
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { throw new Exception(reason); }
         private void TickTeammateTrailZone(PlayerShot shot, Vector3 displayed) { }
+        private void ChallengeFriendlyFireVisualEnded(ulong key) { }
         private void SpawnRemoteFireCasing(PlayerShot shot) { }
         private void ShotDropLog(string kind, string message) { }
         private void ShotMakeLog(string channel, string message) { }

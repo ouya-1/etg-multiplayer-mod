@@ -1,0 +1,37 @@
+# 武器特殊弹幕：限定验证
+
+2026-11-15，发现/修前基线`56237532`；候选合入NPC工具PR993后继续融合。未实机、未部署/发行；未用WINDOW。这里记录实际方法与边界，不把检查数视为武器覆盖或功能完成率。
+
+## 分立执行与反例
+
+| 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
+|---|---|---|---|
+| #990模板 | 11检查、0失败；compile/test=0 | 原56237532正常编译，11检查中7失败、test=1 | 六个产品方法原样提取；Unity sprite和数据库为桩，覆盖同帧多档/模块、池编号、动画推进、跨库强弱优先及兼容回退 |
+| #667残影r1 | 30检查、0失败；compile/test=0 | 六种变异全部正常编译、test=1，分别缺消费者、错资源、漏Stop、错shader、错误余寿命、漏材质释放 | 实际消费者与创建/退休方法；手建328配置，不运行原生prefab/shader。缺消费者/错资源仅7检查且6失败；其余分别10/1/11/6失败，不宣称每组都跑满30项 |
+| #667门限r2 | 更新正控35检查、0失败；compile/test=0 | 仅新增两个门限变异各5检查，分别1/2失败、test=1；旧六变异未重跑 | 25ms即使位移0.06仍等待，50ms可生成；0.049/恰好0.05不生成，0.06生成。检出误用0.01间隔或0.2位移门限 |
+| #987网格 | 12场景、2076检查、0失败；compile/test=0 | 原56237532正常编译，12场景、2061检查、60失败、test=1 | 实际采集/发送/重组/退休方法，Unity/SDK桩；25/49/128项轮询、失效项、字节预算、RGBA、正负顶点/UV舍入、微小头字段变化、同编码去重；两侧原#849六场景均保留通过 |
+| #988生产 | production 136/0、model 16/0；两套compile/test=0 | 原56237532两套正常编译；production136中恰好7目标失败、test=1；model16/0、test=0 | 九个完整产品文件与原有夹具；Unity、资源、准入、传输为桩，Harmony只patch CLR夹具。三目标共享预热、终态合批、失败重试、240条上限与活弹同源分包均覆盖 |
+
+执行者与各自实现者分开；独立静态核验由另一审查者完成。#988静态确认只对ending放宽seq/time，owner/target域保留；成功流量仍按收件人累计，模型只按entry源version推进。同版本重试用例直接Flush固定version以隔离去重；正常Tick采样另有既有用例，不冒真实网络流量。
+
+## 原生资源只读证据
+
+现役工具`tools/inspect_weapon_projectile_resources.py --gun-ids 328 390`在实际`EtG_Data/StreamingAssets/Assets`的brave_resources_001/shared_auto_001/shared_auto_002执行成功，5条绑定。UnityPy1.25.4；只读、不执行Unity。
+
+- 328 charge0：Charge_Shot_Projectile_Big，Projectile路径-5689271122537791208，sprite323、collection2926577187181167723；AfterImage启用，delay≈0.05、lifetime≈0.2、minTranslation≈0.05、minEmission0/maxEmission200、targetHeight=-2，RGBA≈(0.7401623,1,0.6911765,1)，OptionalImageShader空、UseTargetLayer0。
+- 390 charge0/1：Mjolnir_Uncharged_Projectile、Mjolnir_Charged_Projectile，均sprite241/collection2926577187181167723，高档另有InstantProjectileEffectModifier。证明名称能区分而帧不能；不声称同帧必然有本体像素差。
+- 不限gunId的同工具扫描：379把Gun、755条default/rawVolley normal/charge绑定；不包含final/alternate、运行时协同或间接派生。统计不是完整原生功能覆盖。
+
+## 已发生失败与清理
+
+- #990 r1缺System.Core引用，编译失败；修runner后r2才得到有效正/负控。r1不改写为通过。
+- #988首次runner解析失败，未生成输出；之后r1 production136/0，但model中无效版本负控`255+1`发生编译期byte溢出。只改为unchecked保留无效版本语义；r2完整四编译及用例通过，r1失败保留。
+- #987 r1用例结果有效，但整体runner退出受清理`OUTPUT_HAS_LIVE_CONSUMER`阻断。规则仅排除自身PID、还会匹配包含输出参数的外层pwsh命令行，执行方式存在这一误匹配条件。事后只读观察无匹配活进程；原执行未记录具体阻断PID，不能事后断言具体PID。拒绝目录没有重删或换工具绕过，源码/exe/原始日志保留，cleanup仍BLOCKED。
+- #990 r2、#988 r2及#667 r2的生成源/fixture副本/DLL/exe已由现役runner清理，保留轻量日志/结果。#667 r1当前仅轻量日志/结果，旧result无清理审计字段，不倒填此前进程/所有权检查。
+- 原始证据位于本机TEMP的`etgm-shot990-{current,base}-20261115-r2`、`etgm-shot667-current-20261115-r1`、`etgm-mesh987-current-20261115-r1`、`etgm-shot988-current-20261115-r{1,2}`；保留首轮失败。资源JSON及UnityPy临时依赖用于后续未完成审计。未清理历史local、其他会话工作树、正式插件、资源、存档或.codegraph。
+
+## 完整融合与追加回归
+
+独立执行者对融合`d71ac469`运行安装目录现役`tools/build_review_candidate.ps1 -SourceDirectory <本工作树/src>`：488份源码、63资源、18引用，compiler=0、错误0、警告102。真实游戏程序集仅作编译引用；输出`etgm-weapons-full-20261115-r1`的编译进程已退出，工具清理私有DLL与scratch，保留result.json。未单独跑PlanOnly，完整编译已执行该入口的AST规则/输入检查。
+
+同一融合的delay-step回归r1因旧fixture缺`ChallengeFriendlyFireVisualEnded`边界桩编译失败，未运行测试；只补空桩保持既有断言后r2编译/测试均0，28检查0失败，生成源/exe已清理。#667门限追加结果见表；追加仅修改测试，不改变已编译产品。独立源码核验分别确认#667消费者、#987调度/编码、#988owner合批与逐版本记账、#990强弱匹配，无产品阻断。不能用focused CLR代完整插件编译，不能用离线检查代R1/R2实机。
