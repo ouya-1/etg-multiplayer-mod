@@ -2,12 +2,14 @@
 param(
     [string]$SourceDirectory = '',
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$NegativeRevision = '1ba7082ea9766788260602cfddeb6aa73461430f',
+    [string]$NegativeRevision = '56237532613a6b5cea115d71a1313ed554dfc395',
+    [string]$DeliveryNegativeRevision = '',
     [int]$TimeoutMs = 120000
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($TimeoutMs -le 0) { throw 'TimeoutMs must be positive' }
+if ($DeliveryNegativeRevision) { $NegativeRevision = $DeliveryNegativeRevision }
 $source = if ($SourceDirectory) { [IO.Path]::GetFullPath($SourceDirectory) }
     else { [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot)) }
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
@@ -19,16 +21,17 @@ while ($null -ne $ancestor) {
     if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'OUTPUT_REPARSE_ANCESTOR' }
     $ancestor = $ancestor.Parent
 }
-Write-Output "BEAM849 output=$out (fresh TEMP child; result and raw logs retained, generated slices/exes removed)"
+Write-Output "BEAM987 output=$out (fresh TEMP child; result and raw logs retained, generated slices/exes removed)"
 $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $resultLog = Join-Path $out 'result.log'
 $exit = 1
 $result = [ordered]@{
-    issue = 849; status = 'blocked'; sourceDirectory = $source; negativeRevision = $NegativeRevision
+    issue = 987; preservedIssue = 849; status = 'blocked'; sourceDirectory = $source; negativeRevision = $NegativeRevision
     fixture = (Join-Path $PSScriptRoot 'PlayerMeshLeaseTests.cs'); commands = @()
-    candidate = $null; negative = $null; boundary = 'Real product slices with Unity/asset/arrival/SDK/visual stubs; no native gun/Steam/pixels'
+    candidate = $null; negative = $null
+    boundary = 'Real product slices with Unity/asset/arrival/SDK/visual stubs; no native gun/Steam/pixels'
     cleanup = 'not-started'
 }
 function Write-Result([string]$text) {
@@ -97,7 +100,7 @@ function Write-MeshSlice([string]$text, [string]$path) {
         ($regions -join "`n") + "`n} }`n", [Text.UTF8Encoding]::new($false))
 }
 try {
-    Write-Result "BEAM849 candidate source=$source fixture=$($result.fixture) negative actual git source=$NegativeRevision"
+    Write-Result "BEAM987 candidate source=$source fixture=$($result.fixture) negative actual git source=$NegativeRevision"
     Write-Result $result.boundary
     $candidateText = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerPlayerMeshes.cs'))
     # Obtain the actual unmodified original product from Git, not a mutation or a
@@ -127,29 +130,48 @@ try {
         if ($control -eq 'candidate') {
             if ($test.exitCode -ne 0 -or $raw -notmatch 'BEAM849 SUMMARY failures=0') { throw 'CANDIDATE_TEST_FAILED' }
         } else {
-            # Original must actually fail the same stable-refresh and two recovery assertions.
-            # A compile error, unrelated crash, or stripped negative assertion is not a pass.
             $requiredFailures = @(
-                'FAIL stable mesh emits fresh complete sequences beyond 750ms',
-                'FAIL stable active remote never naturally retires',
-                'FAIL dropped-chunk recovery publishes a fresh complete stable frame',
-                'FAIL WouldBlock recovery publishes a fresh complete stable frame'
+                'FAIL BEAM987 dirty round-robin covers 25 meshes within 2 ticks',
+                'FAIL BEAM987 dirty round-robin covers 49 meshes within 3 ticks',
+                'FAIL BEAM987 dirty round-robin covers 128 meshes within 6 ticks',
+                'FAIL BEAM987 invalid meshes advance cursor by inspected slots',
+                'FAIL BEAM987 byte-budget cursor includes invalid inspected slot',
+                'FAIL BEAM987 red change sends before refresh',
+                'FAIL BEAM987 green change sends before refresh',
+                'FAIL BEAM987 blue change sends before refresh',
+                'FAIL BEAM987 alpha change sends before refresh',
+                'FAIL BEAM987 vertex-x change sends before refresh',
+                'FAIL BEAM987 vertex-y change sends before refresh',
+                'FAIL BEAM987 vertex-z change sends before refresh',
+                'FAIL BEAM987 negative-vertex-x change sends before refresh',
+                'FAIL BEAM987 negative-vertex-y change sends before refresh',
+                'FAIL BEAM987 negative-vertex-z change sends before refresh',
+                'FAIL BEAM987 uv-x change sends before refresh',
+                'FAIL BEAM987 uv-y change sends before refresh',
+                'FAIL BEAM987 position-x change sends before refresh',
+                'FAIL BEAM987 position-y change sends before refresh',
+                'FAIL BEAM987 position-z change sends before refresh',
+                'FAIL BEAM987 emission change sends before refresh',
+                'FAIL BEAM987 equal wire values stay deduplicated before refresh'
             )
-            if ($test.exitCode -eq 0) { throw 'ORIGINAL_PRODUCT_UNEXPECTED_PASS' }
+            if ($test.exitCode -eq 0) { throw 'DELIVERY_ORIGINAL_UNEXPECTED_PASS' }
             foreach ($line in $requiredFailures) {
-                if (-not $raw.Contains($line)) { throw "ORIGINAL_REQUIRED_FAILURE_MISSING $line" }
+                if (-not $raw.Contains($line)) { throw "DELIVERY_ORIGINAL_REQUIRED_FAILURE_MISSING $line" }
             }
-            if ($raw -notmatch 'BEAM849 SUMMARY failures=[1-9][0-9]*') { throw 'ORIGINAL_SUMMARY_MISSING' }
-            Write-Result 'Original product negative failed required stable/drop/WouldBlock assertions with unchanged full fixture.'
+            foreach ($case in @('stable', 'drop', 'wouldblock', 'change-budget', 'round-robin', 'end-ttl')) {
+                if (-not $raw.Contains("CASE $case failures=0")) { throw "DELIVERY_ORIGINAL_LEASE_REGRESSION $case" }
+            }
+            if ($raw -notmatch 'BEAM849 SUMMARY failures=[1-9][0-9]*') { throw 'DELIVERY_ORIGINAL_SUMMARY_MISSING' }
+            Write-Result 'BEAM987 original product failed delivery/dirty-payload assertions and retained all BEAM849 cases with the same full fixture.'
         }
     }
     $result.status = 'passed'
     $exit = 0
-    Write-Result 'BEAM849 PASS scoped offline candidate + actual-original negative; no Unity/Steam/native/pixels'
+    Write-Result 'BEAM987 PASS scoped offline candidate + current baseline negative, both retaining BEAM849 cases; no Unity/Steam/native/pixels'
 } catch {
     $result.status = if ($null -ne $result.candidate -and $result.candidate.exitCode -ne 0) { 'failed' } else { 'blocked' }
     $result.error = "$_"
-    Write-Result "BEAM849 $($result.status): $_"
+    Write-Result "BEAM987 $($result.status): $_"
 } finally {
     try {
         $ancestor = Get-Item -LiteralPath $out
@@ -168,7 +190,7 @@ try {
             if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'SCRATCH_REPARSE' }
             if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'SCRATCH_OWNER_MISMATCH' }
             Remove-Item -LiteralPath $path -Confirm:$false
-            Write-Result "BEAM849 cleanup removed generated $path"
+            Write-Result "BEAM987 cleanup removed generated $path"
         }
         # negative-source.stdout.log is the duplicate full original source, not behavior evidence.
         $sourceCopy = Join-Path $out 'negative-source.stdout.log'
@@ -178,12 +200,12 @@ try {
             Remove-Item -LiteralPath $sourceCopy -Confirm:$false
         }
         $result.cleanup = 'removed generated slices/exes and duplicate original source; retained result and raw compile/test logs; no local/cache'
-        Write-Result "BEAM849 cleanup $($result.cleanup)"
+        Write-Result "BEAM987 cleanup $($result.cleanup)"
     } catch {
         $exit = 1
         $result.status = 'blocked'
         $result.cleanup = "blocked: $_"
-        Write-Result "BEAM849 cleanup BLOCKED: $_"
+        Write-Result "BEAM987 cleanup BLOCKED: $_"
     }
     [IO.File]::WriteAllText((Join-Path $out 'result.json'), ($result | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 }
