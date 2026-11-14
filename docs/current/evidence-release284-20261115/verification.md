@@ -19,6 +19,18 @@ DLL及结果：TEMP的`etgm-release284-product-9d72bba856f54cef9b16bab0d70d8b7e/
 
 ## 上传与实际附件回检
 
-本地双包已可供审核，上传和真实下载回检尚未执行。执行后在本节登记实际Release/tag/asset与结果，不预记成功。
+Release8使用tag `v0.284.0`，目标`ed1d9f7ffc4434a185bdc1ed99b40052044bf099`（PR985合入）。该提交含已接受的全部产品修复、发行工具及累计说明；DLL实际构建源仍按包内BUILD-INFO的`10280f18`记录，后续只有发行说明更新。
+
+实际下载回检通过后公开发行，并回读`draft=false / prerelease=true`、Release8、两个附件名称/ID及tag目标；本地fetch后的v0.284.0也指向上述提交，没有移动旧标签。
+
+实际上传插件asset26 `EtG-Multiplayer-v0.284.0.zip`及整包asset27 `full.zip`，经Gitea实际下载至本轮`build/release284-20261115/actual-download/`。独立Verify退出0，**387项检查、无失败**；两包版本/兼容代/wire/63资源及整包12core均成立。Verify结果及命令保存在TEMP的`etgm-release284-actual-verify-90a2d045cb274d7d9f6b19db475ac4b5/`，不是本地原包改名冒充下载。
+
+```powershell
+pwsh -NoProfile -File tools/release_packages.ps1 -Mode Verify -PluginZip <实际下载插件ZIP> -FullZip <实际下载full.zip> -PreviousFullZip <实际上一full.zip> -Version 0.284.0 -Compat 284 -OutputDirectory <新的独占目录> -CecilAssembly <游戏BepInEx/core/Mono.Cecil.dll>
+```
 
 必要保留：发行DLL、两个当前发行ZIP、上一实际整包作为依赖输入、中文说明及轻量结果。旧清理BLOCKED未重试；不触碰local、正式插件、游戏资源和存档配置。
+
+实际下载校验完成后，已核绝对路径/祖先无重解析、所有权、目录仅有两份预期ZIP且无活跃消费者，删除本轮actual-download的两个冗余ZIP及空目录。回检结果和命令保留；删除后未再运行包检查，不另记一次通过。其余当前发行输入/产物保留，旧拒绝路径未动。
+
+发布文档更新后，独立执行协议文档同步检查10/0、退出0，三处声明和三处示例均为284；结果在本轮`build/independent-release284-final-protocol-20261115-014103-78be395b/result.json`。没有重复产品或包检查。

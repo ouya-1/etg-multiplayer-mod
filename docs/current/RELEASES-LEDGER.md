@@ -1,12 +1,13 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 当前源码/最新测试版及本机正式插件 **0.271.0 / wire255 / 兼容代271**。2026-11-13用户另行授权后，只替换正式联机DLL；安装前实际元数据为0.151.0，旧版备份在plugins外，安装后版本/注册/63资源回读成立。未启动游戏或验朋友联机，[部署记录](evidence-release271-20261113/deployment.md)。所有端须同为0.271.0，不仅比较内包byte255。
-- 最新发行：[v0.271.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.271.0)，2026-11-13，Release7/draft=false/prerelease=true，tag绑定accepted`4da3863cd456ae1335c060fffdec2477807c7bf0`，止于原PR528；后续合并按用户要求暂停。
-- [full.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/full.zip)（asset25）保12个BepInEx core、loader/Doorstop、插件/原生桥build stamp与许可，游戏根目录首次安装；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/EtG-Multiplayer-v0.271.0.zip)（asset24）保根DLL升级用途。依赖沿actualRelease6/asset21，不用个人配置或重编桥。
-- [累计说明](RELEASE-v0.271.0.md)覆盖v0.151.0@a6b41111→4da3863c：小怪/Boss/Past、弱网/Goop/环境/幽灵、物品/神龛/复活/统计/地图，以及工具与未验边界；附PR715二十旧候选与103平台合入/专题同步索引，不只今日两票。#86048/3功能未修、#6202/3/#3328/33及实机/持久化缺证保留。
-- 发行编译466/63/18/exit0/0diag100warnings摘要。首轮包说明换行两项FAILED保；r2文本保真、r3补两同步索引，最终本地及actual上传下载双包各75/0，只验ZIP流/布局/版本/依赖元数据/说明，未安装/启动/Steam/Save/永久部署或产品终验。[轻证](evidence-release271-20261113/verification.md)。
-- 本轮旧r1/r2重复ZIP、上一包下载输入及actual回下载副本已按来源清，保最终r3包/发行DLL/轻量结果；不碰local/旧拒清/正式资源/存档配置/.codegraph/他人WIP，不生成新hash/回收字节表。以下旧v0.151.0记录为当时历史。
+- 最新源码/测试发行 **0.284.0 / wire255 / compat284**，所有端须同为284，不能只比较内包255。**本机正式安装仍271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发布不替换插件或启动游戏。
+- 最新发行：[v0.284.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.284.0)，2026-11-15，Release8 / draft=false / prerelease=true，tag绑定`ed1d9f7ffc4434a185bdc1ed99b40052044bf099`，含PR984、972及985。
+- [full.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/full.zip)（asset27）为游戏根整包，保12core、loader/Doorstop、插件/原生桥stamp与许可；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0.zip)（asset26）保根DLL升级用途。依赖来自实际Release7/asset25，不取个人配置或重编桥。
+- [累计说明](RELEASE-v0.284.0.md)覆盖v0.271.0@4da3863c以来全部合入：进度/续局槽、挑战/钻头、反馈/小怪/详情、主动道具/RTT、卖枪/箱子与Steam优化，另含工具及流程文档；旧失败与未验边界分记。
+- 发行构建487源码/63资源/18引用，退出0、0错误102警告；本地双包395项、实际下载回检387项通过。[轻证](evidence-release284-20261115/verification.md)。不是安装、Steam、持久化或实机终验，不新增SHA/逐字节身份清单。
+- 上一[v0.271.0](RELEASE-v0.271.0.md)：Release7，tag`4da3863c`，asset24插件/25整包，累计自151、止于原PR528；当时发行编译466/63/18/100警告、双包75/0，首轮换行失败保留。[历史证据](evidence-release271-20261113/verification.md)。后续合并现已按新授权进入284，不沿用当时暂停排期。
+- 以下v0.151.0及更早记录为历史，原版本/部署/失败保留，不作为当前发行前置。
 - 历史版本规则：`0.<WireGen=Rev>.<DeploySeq>`；tag `v0.<Rev>.<Seq>`。最后一次本机正式部署仍为 **0.143.1 / Rev143**；当前源码与最新测试版为 **0.151.0 / Rev151**，DeploySeq0表示本代未永久部署。
 - 最新发行：[v0.151.0 测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.151.0)，2026-11-01，Release id6，`draft=false`、`prerelease=true`，tag绑定源码`a6b4111103817348d1b7cee723641901bd6ad894`（含PR410），双包与累计说明已补齐，未移动tag。
 - [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-20261101.zip)：根目录联机DLL，只替换已有BepInEx环境的插件；[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.151.0/EtG-Multiplayer-v0.151.0-full.zip)：含12个BepInEx core DLL、winhttp、Doorstop配置、插件与原生桥/build stamp，首次安装解压到游戏根目录。两包附README/KNOWN-ISSUES/BUILD-INFO/完整CHANGELOG，整包另有第三方许可；依赖从上一实际Release5/asset17取用，不声明重新编译或Steam验证。

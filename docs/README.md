@@ -12,7 +12,7 @@
 | [Gitea协作](current/GITEA_WORKFLOW.md) | 实时API、明确路径提交与同步 |
 | [实机长期授权](current/NATIVE_TEST_AUTHORIZATION.md) | 授权原话和受控测试边界；排期以当前Goal为准 |
 | [local清理入口](current/issue20-execution-20261012.md) | 现役保护边界；根AGENTS最新修订优先 |
-| [v0.151.0累计说明](current/RELEASE-v0.151.0.md) | 双包安装、跨会话增量与已知未验收 |
+| [v0.284.0累计说明](current/RELEASE-v0.284.0.md) | 双包安装、271之后全部合入与未验边界 |
 | [发布台账](current/RELEASES-LEDGER.md) / [发布方式](current/RELEASING.md) | 历史部署、依赖和累计发行规则 |
 | [日志取回](current/DIAGNOSTIC_LOG_FETCH_PROMPT.md) | #19按上传ID取回，不读用户存档配置 |
 
@@ -26,7 +26,7 @@
 - #318：[死亡Phantom](current/issue318-death-phantom-20261101.md)、[黑化节段](current/issue318-jammed-parts-native-20261101.md)。
 - #332：[独立漏同步候选与交接](current/boss-sync-gap-candidates-20261106.md)；PR 候选不代表合并或原生验收。
 - 2026-11-14玩家反馈：[#916八项回归审查](current/player-eight-regressions-20261114.md)，源码候选与未验边界分记，不代实机验收。
-- [Sell Creep/七叶草箱子](current/sell-clover-audit-20261114.md)：#973–#975修复与#976–#979剩余链路分别记账。
+- [Sell Creep/七叶草箱子](current/sell-clover-audit-20261114.md)：PR980/984已合入#973–#979，各2/3；源码与实机边界分记。
 - [#982原版流程分支](current/game-route-branches-20261115.md)：层表/flow/隐藏层入口与触发条件的离线取证，不含实机结论。
 - 其它：[弹幕实例台账](current/projectile-inventory.md)、[#23平滑](current/issue23-projectile-motion-20261015.md)、[#14范围矩阵](current/issue14-sync-acceptance-matrix-20261012.md)。
 

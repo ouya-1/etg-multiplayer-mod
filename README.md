@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.271.0测试版 / wire255、兼容代271](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.271.0)（2026-11-13）：
+[v0.284.0测试版 / wire255、兼容代284](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.284.0)（2026-11-15）：
 
-- [full.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/full.zip)：含BepInEx及原生桥，首次安装解压到游戏根目录。
-- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.271.0/EtG-Multiplayer-v0.271.0.zip)：已有BepInEx环境，只替换 `BepInEx/plugins/EtgMultiplayerMod.dll`。
+- [full.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/full.zip)：含BepInEx及原生桥，首次安装解压到游戏根目录。
+- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0.zip)：已有BepInEx环境，只替换 `BepInEx/plugins/EtgMultiplayerMod.dll`。
 
-所有端必须同为0.271.0，不能只凭内包byte255判兼容。本机正式插件未自动升级；[累计说明](docs/current/RELEASE-v0.271.0.md)覆盖上一v0.151.0以来所有会话，保失败/partial和实机缺证。用户要求暂停后续合并，本版止于原PR528，PR530等待合候选未入包。
+所有端必须同为0.284.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.284.0.md)覆盖上一v0.271.0以来的全部合入，含团队七叶草、神龛箱、携带品质、销售/秘密坑及Steam优化。完整编译和双包实际下载检查通过；实机、真实Steam/IP性能与全流程未验，旧失败/partial保留。本机正式安装仍271，本次发行不自动替换。
 
 ## 新会话入口
 
