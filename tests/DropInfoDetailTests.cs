@@ -24,7 +24,12 @@ namespace UnityEngine
         public Vector2 CalcSize(GUIContent content) { return new Vector2 { x = 100f }; }
         public float CalcHeight(GUIContent content, float width) { return lineHeight; }
     }
-    public static class StringTableManager { public static string GetItemsString(string key, int index) { return key; } }
+    public static class StringTableManager
+{
+    public static string GetItemsString(string key, int index) { return key; }
+    public static Dictionary<string, string> SynergyNames = new Dictionary<string, string>();
+    public static string GetSynergyString(string key, int index) { string text; return SynergyNames.TryGetValue(key, out text) ? text : ""; }
+}
     public static class UiSkin
     {
         public static Color InkColor = Color.white;
@@ -54,6 +59,7 @@ public class DropInfoTextDocument
     public string[] styleKeys = new string[0], styleTexts = new string[0];
     public string[] labels = new string[0], classKeys = new string[0], classTexts = new string[0];
     public string[] currencyKeys = new string[0], currencyTexts = new string[0];
+    public string[] noteKeys = new string[0], noteTexts = new string[0];
 }
 public class ProjectileData { public float damage, speed, range, force; }
 public class ExplosionData { public bool doDamage; public float damage; }
@@ -67,7 +73,7 @@ public class Projectile : Component
 public class ProjectileModule
 {
     public enum ShootStyle { SemiAutomatic, Automatic, Beam, Charged, Burst }
-    public class ChargeProjectile { public Projectile Projectile; }
+    public class ChargeProjectile { public float ChargeTime; public Projectile Projectile; }
     public ShootStyle shootStyle;
     public float cooldownTime, burstCooldownTime = .2f, LongestChargeTime, angleVariance;
     public int numberOfShotsInClip = -1, burstShotCount = 3;
@@ -106,12 +112,20 @@ public class PlayerStats
     public float GetStatValue(StatType type) { return Rate; }
 }
 public class Room { public Room GetAbsoluteRoom() { return this; } }
-public class PlayerController { public PlayerStats stats = new PlayerStats(); public Room CurrentRoom = new Room(); }
+public class PlayerController
+{
+    public PlayerStats stats = new PlayerStats();
+    public Room CurrentRoom = new Room();
+    public Gun CurrentGun, CurrentSecondaryGun;
+    public List<int> ActiveExtraSynergies = new List<int>();
+}
 public class GameManager
 {
     public static bool HasInstance;
     public static GameManager Instance = new GameManager();
     public PlayerController PrimaryPlayer = new PlayerController();
+    public PlayerController SecondaryPlayer = new PlayerController();
+    public AdvancedSynergyDatabase SynergyManager;
 }
 public class PickupObject : UnityEngine.Object
 {
@@ -125,6 +139,51 @@ public class PickupObject : UnityEngine.Object
     public EncounterTrackable trackable;
     public T GetComponent<T>() where T : class { return trackable as T; }
 }
+public static class PickupObjectDatabase
+{
+    public static Dictionary<int, PickupObject> Items = new Dictionary<int, PickupObject>();
+    public static PickupObject GetById(int id) { PickupObject item; return Items.TryGetValue(id, out item) ? item : null; }
+}
+public class SynergyEntry
+{
+    public enum SynergyActivation { ACTIVE, DEMO, INACTIVE, ACTIVE_UNBOOSTED }
+}
+// Minimal shape of the native AdvancedSynergyEntry fields the panel reads.
+public class AdvancedSynergyEntry
+{
+    public string NameKey;
+    public SynergyEntry.SynergyActivation ActivationStatus;
+    public List<int> MandatoryGunIDs = new List<int>();
+    public List<int> MandatoryItemIDs = new List<int>();
+    public List<int> OptionalGunIDs = new List<int>();
+    public List<int> OptionalItemIDs = new List<int>();
+    public bool ActiveWhenGunUnequipped;
+    public bool RequiresAtLeastOneGunAndOneItem;
+    public bool ContainsPickup(int id)
+    {
+        return MandatoryGunIDs.Contains(id) || MandatoryItemIDs.Contains(id)
+            || OptionalGunIDs.Contains(id) || OptionalItemIDs.Contains(id);
+    }
+    // Mirrors the native equip gate used by PlayerStats (decompiled/AdvancedSynergyEntry.cs:39-62).
+    public bool SynergyIsActive(PlayerController p, PlayerController p2)
+    {
+        if ((MandatoryGunIDs.Count > 0 || (RequiresAtLeastOneGunAndOneItem && OptionalGunIDs.Count > 0))
+            && !ActiveWhenGunUnequipped)
+        {
+            if (p != null && p.CurrentGun != null && (MandatoryGunIDs.Contains(p.CurrentGun.PickupObjectId)
+                || OptionalGunIDs.Contains(p.CurrentGun.PickupObjectId))) return true;
+            if (p2 != null && p2.CurrentGun != null && (MandatoryGunIDs.Contains(p2.CurrentGun.PickupObjectId)
+                || OptionalGunIDs.Contains(p2.CurrentGun.PickupObjectId))) return true;
+            if (p != null && p.CurrentSecondaryGun != null && (MandatoryGunIDs.Contains(p.CurrentSecondaryGun.PickupObjectId)
+                || OptionalGunIDs.Contains(p.CurrentSecondaryGun.PickupObjectId))) return true;
+            if (p2 != null && p2.CurrentSecondaryGun != null && (MandatoryGunIDs.Contains(p2.CurrentSecondaryGun.PickupObjectId)
+                || OptionalGunIDs.Contains(p2.CurrentSecondaryGun.PickupObjectId))) return true;
+            return false;
+        }
+        return true;
+    }
+}
+public class AdvancedSynergyDatabase { public AdvancedSynergyEntry[] synergies = new AdvancedSynergyEntry[0]; }
 public class PlayerItem : PickupObject { public int numberOfUses = 1, roomCooldown = 1; public float timeCooldown, damageCooldown; }
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { }
@@ -146,7 +205,7 @@ public class NetPickup
     public bool claimed, pendingClaim, pendingShare;
     public Room position = new Room();
 }
-class DropInfoRow { public string name = "", quality = "", type = "", stats = "", description = "", note = "", shareHint = ""; public float statsHeight, descriptionHeight, noteHeight, typeHeight, layoutWidth = -1f; public int pickupId, spriteId; public tk2dSpriteCollectionData collection; public Color qualityColor; public float distance; }
+class DropInfoRow { public string name = "", quality = "", type = "", stats = "", synergy = "", description = "", note = "", itemNote = "", shareHint = ""; public float statsHeight, descriptionHeight, synergyHeight, noteHeight, itemNoteHeight, typeHeight, layoutWidth = -1f; public int pickupId, spriteId; public tk2dSpriteCollectionData collection; public Color qualityColor; public float distance; }
 public class ShopItemController : IPlayerInteractable
 {
     public enum ShopCurrencyType { COINS, META_CURRENCY, KEYS, BLANKS }
@@ -159,6 +218,9 @@ public interface IPlayerInteractable { }
 class DropInfoDetailChecks
 {
     int checks;
+    // Mirrors the constants in src/EtgMultiplayerDropInfoDetails.cs (extracted methods reference them).
+    const int DropInfoSynergyLineCap = 6;
+    const int DropInfoSynergyNameCap = 3;
     Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
     PickupObject selectedPickup;
     bool pickupHighlightManual;
@@ -207,6 +269,12 @@ class DropInfoDetailChecks
     string DropInfoTextRoomCooldown() { return DropInfoTextLabel(DropInfoLabel.RoomCooldown); }
     string DropInfoTextTimeCooldown() { return DropInfoTextLabel(DropInfoLabel.TimeCooldown); }
     string DropInfoTextDamageCooldown() { return DropInfoTextLabel(DropInfoLabel.DamageCooldown); }
+    string DropInfoTextGunSummary() { return DropInfoTextLabel(DropInfoLabel.GunSummary); }
+    string DropInfoTextSynergy() { return DropInfoTextLabel(DropInfoLabel.Synergy); }
+    string DropInfoTextSynergyAny() { return DropInfoTextLabel(DropInfoLabel.SynergyAny); }
+    string DropInfoTextSynergyMore() { return DropInfoTextLabel(DropInfoLabel.SynergyMore); }
+    string DropInfoTextSynergyActive() { return DropInfoTextLabel(DropInfoLabel.SynergyActive); }
+    string DropInfoTextItemNote(int pickupId) { return ""; }
     string DropInfoTextGunClass(GunClass c) { return "类别 爆炸"; }
     string DropInfoTextCurrency(ShopItemController.ShopCurrencyType c) { return "金币"; }
     string DropInfoTextQuality(PickupObject.ItemQuality q) { return "B级"; }

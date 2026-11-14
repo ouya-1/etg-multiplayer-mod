@@ -6,23 +6,33 @@
 
 - 卡片仍只跟随描边选中的地面/奖励台/商店物件；名称与品质在顶部，正文滚动，长文不再截成省略号。
 - 显示类型、射击风格、枪械类别、实际伤害、爆炸伤害、弹匣/备弹、换弹、射击间隔、弹速、射程、击退、散布及模块数；主动道具显示次数和适用冷却。
-- 商店取 `ShopItemController.ModifiedPrice/CurrencyType`；地面物品区分基础买价和原生 Sell Pit 回收价，不混淆两者。
-- DPS 标为“基础估算”：普通弹丸按实际模块、弹丸和原生 `GetEstimatedShotsPerSecond` 汇总，含连射/换弹；光束按每秒语义；蓄力采用满蓄力。未把它描述为含协同、特殊控制器、反弹或实际命中率的精确结果。
-- 名称用真实 `GUIStyle` 测量；完整 `JournalEntry.GetNotificationPanelDescription` 和 `GetAmmonomiconFullEntry` 分段显示。正文用 `GUIStyle.CalcHeight`，滚动条出现时按新宽度重排。
+- 商店取 `ShopItemController.ModifiedPrice/CurrencyType`；地面物品区分基础买价和原生 Sell Pit 回收价（`SellCellController` 的 10% / 特殊品 3），不混淆两者。
+- DPS 标为“基础估算”：单发伤害 × 原生 `GetEstimatedShotsPerSecond`（含连射/换弹）；光束按每秒语义；蓄力采用满蓄力。不含玩家属性、协同改写、特殊控制器、反弹或命中率。
+- **变体池修正**：原生 `GetCurrentProjectile` 每次射击只从 `module.projectiles` 取一个变体，不是齐射。面板改为取平均（冲击与爆炸各自平均），不再把每个变体累加成一次射击；蓄力则列各档伤害、DPS 取满蓄力档。
+- 光束不借用 `GameManager.PrimaryPlayer` 的实时攻速加成：地面武器无主，展示的是基础值，避免把某名玩家的当前 buff 写进“基础估算”。
+- **协同**：从 `GameManager.SynergyManager.synergies`（`AdvancedSynergyDatabase`）读取与选中物品相关的条目，名称走 `StringTableManager.GetSynergyString(NameKey)`；必需搭配用 `+`、可选池用“任选 A / B”，每类最多列 3 个，最多 6 条协同后写“更多协同 N”。激活标记同时要求该索引在 `ActiveExtraSynergies` 内且原生 `SynergyIsActive` 为真（与 `PlayerStats.RecalculateStatsInternal` 同一谓词），未持在手上不算激活。`DEMO`/`INACTIVE` 不显示。换枪会进签名，卡片随手持状态刷新。
+- **逐件备注**：`dropinfo.json` 新增 `noteKeys`/`noteTexts`（键 = 物品 ID），用于补 Wiki 独有的交互/典故/版本说明；默认空表，缺省或旧 JSON 不显示该段。外部补充不改写游戏实时字段。
+- **物品描述**：`JournalEntry.GetNotificationPanelDescription` 与 `GetAmmonomiconFullEntry` 仍是主内容。Wiki 的“协同、交互、备注”里只有协同能由原生表完整给出；Duct Tape 之类单件交互是 Wiki 独有组合知识，没有原生结构化字段可读，因此留在可编辑备注里，不猜测、不硬编码。
+- 名称用真实 `GUIStyle` 测量；完整 `JournalEntry.GetNotificationPanelDescription` 和 `GetAmmonomiconFullEntry` 分段显示（摘要/简介/图鉴标题也走 JSON 文案表）。正文高度统一由 `DropInfoDetailsHeight` + `DropInfoDrawBlock` 计算，类型行、协同、备注全部计入，滚动条出现时按新宽度重排。
 - 品质区分 `EXCLUDED`/`SPECIAL` 与 D–S 级；旧 JSON 的新增 `labels`/类别/货币字段可缺省，逐字段回落内置值。绑定新文案同时刷新当前卡片与样式。
-- 手动 V 选中后，F 共享及提示指向同一可共享物件；自动仍取最近私有物。保留同房间/所有权/已领取等原有限制。
+- 手动 V 选中后，F 共享及提示指向同一可共享物件；自动仍取最近私有物。共享提示只在卡片下方单独画一次，不再混进正文备注重复出现。保留同房间/所有权/已领取等原有限制。
 - 图标解析（含缺失）按选中资源对缓存；删除每帧重置解析预算造成的重复离屏渲染。PR953 的异常资源释放与本票分开，不重复实现。
 
 ## 实际离线检查
 
-- `test_dropinfo_details.ps1`：实际生产方法切片，含完整 `BuildDropInfoRow`；26 项、0 失败。覆盖普通/连射/换弹、多弹丸爆炸、光束/射速、蓄力、多模块、旧 JSON 短数组、卡片简介/长文/价格与选中共享/异房反例。
+- `test_dropinfo_details.ps1`：实际生产方法切片，含完整 `BuildDropInfoRow`；**37 项、0 失败**。覆盖普通/连射/换弹、变体池平均（冲击 10/6、爆炸平均 12.5、单发 20.5）、光束不借用玩家攻速、蓄力满蓄力与满档弹速/射程/击退、多模块、旧 JSON 短数组、原生协同名/可选池/激活与未持枪反例/DEMO 隐藏/缺失表不伪造/6 条上限、卡片简介/长文/价格与选中共享/异房反例。
 - `test_dropinfo_icon_identity.ps1`：实际选中资源对、缓存、换图/隐藏释放、共享图集 UV、原生 mesh 优先及缺图连续绘制不重复渲染，通过。
 - `test_pickup_sources.ps1`：25 项、0 失败。
-- 用实际游戏程序集与 Unity IMGUI/JSON 模块完整编译 483 源、63 PNG，0 错误，既有警告保留，输出在独立 scratch，未部署。
+- 用实际游戏程序集与 Unity IMGUI/JSON 模块完整编译 483 源、63 PNG、18 引用，exit 0、0 错误、101 条既有警告；输出在独立 scratch，未部署。`build_review_candidate.ps1` 在本 worktree 下按自身父目录找 `EtG_Data`，因此改用同一组显式引用编译，没有修改构建脚本。
+
+## Wiki 参考（已核实可访问）
+
+- 先前 curl 403 只是该请求方式失败；用正常浏览器请求头后，`Void Core Cannon` 页面与公开 API 均返回 HTTP 200。页面字段：B 级、Burst、EXPLOSIVE、DPS 34.8、10 冲击 + 10 爆炸、弹匣 4、备弹 120、换弹 2.0s、射击间隔 0.2、弹速 40、射程 90、击退 10、散布 8、售价 30；另有协同 The Void Corps、Duct Tape / Lich's Eye Bullets 交互与若干典故备注。
+- Wiki 只是字段参考和内容来源：面板继续读当前游戏对象和原生协同表，不硬编码外部版本数值。Wiki 独有的交互/典故可通过 `noteKeys`/`noteTexts` 以物品 ID 补入，但本 PR 未替用户预填任何 Wiki 文本，避免把外部版本内容当成当前游戏事实。
 
 ## 未验与边界
 
-- 本轮没有启动游戏或运行真实 Unity GUI/字体像素验收；滚动手感、原生中文字体换行、各真实武器的最终展示、联机 F 实际副作用均未验。离线桩不替代这些验证。
-- 用户提供的 Wiki 页面与公开 API 均返回 HTTP 403，本轮未读到正文；没有硬编码 Wiki 或截图武器数值，以游戏实际对象/原生文案与 decompiled 源码为准。
-- 实现期间夹具编译/预期/房间状态多次失败，修正后才得到上述通过；不把开发期失败改写为原始问题，也不将合入或检查数量当实机通过。
+- 本轮没有启动游戏或运行真实 Unity GUI/字体像素验收；滚动手感、原生中文字体换行、各真实武器的最终展示、联机 F 实际副作用、协同段在实际中文字体下的换行均未验。离线桩不替代这些验证。
+- 变体池平均是静态语义修正，未逐把武器实机核对；原生特殊控制器（连发、随机弹道、Duct Tape 等）仍不在基础估算内。
+- 实现期间追加的夹具编译失败（缺 `ChargeTime`、静态/实例混用、缺常量）保留在开发过程，修正后才得到上述通过；不把开发期失败改写成原始问题，也不把合入或检查数量当实机通过。
 - 未使用 WINDOW 双端配对；本票是本地 UI/数值和选中行为，无双端同刻证据。

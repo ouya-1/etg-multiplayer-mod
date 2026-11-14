@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 
@@ -29,11 +30,15 @@ namespace EtgMultiplayer
             public string type = "";
             public Color qualityColor = Color.white;
             public string stats = "";
+            public string synergy = "";   // 原生协同表里与这件物品相关的条目（没有就不画）
             public string description = "";
-            public string note = "";     // 归属/共享（拿不到就不画）
+            public string note = "";      // 归属（拿不到就不画）
+            public string itemNote = "";  // dropinfo.json 的可选备注（没有就不画）
             public float descriptionHeight;
             public float statsHeight;
+            public float synergyHeight;
             public float noteHeight;
+            public float itemNoteHeight;
             public float typeHeight;
             public string shareHint = "";
             public float layoutWidth = -1f;
@@ -124,10 +129,11 @@ namespace EtgMultiplayer
                 shareHint = "";
                 shareBoxHeight = 0f;
             }
+            // 先按面板实际宽度排一次正文（滚动条宽度在绘制时再修正），高度估算不会继续用最大宽度。
+            DropInfoLayoutDetails(width - DropInfoPanelPad * 2f * scale, scale);
             float height = Mathf.Min(Mathf.Min(available - shareBoxHeight,
                 DropInfoPanelMaxHeight * scale), lineHeight + rowHeight + 3f * scale
-                + dropInfoRow.descriptionHeight + dropInfoRow.statsHeight + dropInfoRow.noteHeight
-                + DropInfoDetailsSpacing(dropInfoRow, scale)
+                + DropInfoDetailsHeight(dropInfoRow, scale)
                 + DropInfoPanelPad * 2f * scale
                 + (showCycleHint ? hintHeight + DropInfoPanelGap * scale : 0f));
 
@@ -192,32 +198,38 @@ namespace EtgMultiplayer
             return !panelOpen && !settlementPending && !settlementFinalized;
         }
 
-        private static float DropInfoDetailsSpacing(DropInfoRow row, float scale)
+        // 正文各块统一用"块前留一个 gap"的规则；高度与绘制共用这一条，避免两边漂移。
+        private static float DropInfoDetailsHeight(DropInfoRow row, float scale)
         {
             float gap = DropInfoPanelGap * scale;
-            return (row.stats.Length > 0 ? gap : 0f) + (row.note.Length > 0 ? gap : 0f)
-                + (row.description.IndexOf("\n\n", StringComparison.Ordinal) >= 0 ? gap : 0f);
+            float height = row.typeHeight;
+            if (row.stats.Length > 0) height += gap + row.statsHeight;
+            if (row.synergy.Length > 0) height += gap + row.synergyHeight;
+            if (row.description.Length > 0) height += gap + row.descriptionHeight;
+            if (row.note.Length > 0) height += gap + row.noteHeight;
+            if (row.itemNote.Length > 0) height += gap + row.itemNoteHeight;
+            return height;
         }
 
-        private static float DropInfoDetailsHeight(DropInfoRow row)
+        private void DropInfoLayoutDetails(float contentWidth, float scale)
         {
-            return row.typeHeight + row.statsHeight + row.descriptionHeight + row.noteHeight;
+            if (dropInfoRow.layoutWidth == contentWidth) return;
+            dropInfoRow.layoutWidth = contentWidth;
+            dropInfoRow.typeHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.type, contentWidth);
+            dropInfoRow.statsHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.stats, contentWidth);
+            dropInfoRow.synergyHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.synergy, contentWidth);
+            dropInfoRow.descriptionHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.description, contentWidth);
+            dropInfoRow.noteHeight = DropInfoTextHeight(dropInfoHintStyle, dropInfoRow.note, contentWidth);
+            dropInfoRow.itemNoteHeight = DropInfoTextHeight(dropInfoHintStyle, dropInfoRow.itemNote, contentWidth);
         }
 
         private void DrawDropInfoDescription(Rect viewport, float scale)
         {
-            bool needsScrollbar = dropInfoRow.statsHeight + dropInfoRow.descriptionHeight
-                + dropInfoRow.noteHeight > viewport.height + 1f;
+            // 先按现有高度判断要不要滚动条；滚动条占宽后由布局函数按新宽度重算。
+            bool needsScrollbar = DropInfoDetailsHeight(dropInfoRow, scale) > viewport.height + 1f;
             float contentWidth = viewport.width - (needsScrollbar ? 8f * scale : 0f);
-            dropInfoRow.typeHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.type, contentWidth);
-            if (dropInfoRow.layoutWidth != contentWidth)
-            {
-                dropInfoRow.layoutWidth = contentWidth;
-                dropInfoRow.statsHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.stats, contentWidth);
-                dropInfoRow.descriptionHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.description, contentWidth);
-                dropInfoRow.noteHeight = DropInfoTextHeight(dropInfoHintStyle, dropInfoRow.note, contentWidth);
-            }
-            float contentHeight = DropInfoDetailsHeight(dropInfoRow);
+            DropInfoLayoutDetails(contentWidth, scale);
+            float contentHeight = DropInfoDetailsHeight(dropInfoRow, scale);
             bool scrolling = contentHeight > viewport.height + 1f;
             if (!scrolling) dropInfoScroll = Vector2.zero;
             if (scrolling)
@@ -235,29 +247,28 @@ namespace EtgMultiplayer
             GUI.BeginScrollView(viewport, dropInfoScroll, new Rect(0f, 0f, contentWidth,
                 contentHeight), GUIStyle.none, GUIStyle.none);
             float y = 0f;
-            UiSkin.ShadowLabel(new Rect(0f, y, contentWidth, dropInfoRow.typeHeight),
-                dropInfoRow.type, dropInfoSubStyle);
-            y += dropInfoRow.typeHeight;
-            if (dropInfoRow.stats.Length > 0)
-            {
-                UiSkin.ShadowLabel(new Rect(0f, y, contentWidth, dropInfoRow.statsHeight),
-                    dropInfoRow.stats, dropInfoSubStyle);
-                y += dropInfoRow.statsHeight + DropInfoPanelGap * scale;
-            }
-            if (dropInfoRow.description.Length > 0)
-            {
-                UiSkin.ShadowLabel(new Rect(0f, y, contentWidth, dropInfoRow.descriptionHeight),
-                    dropInfoRow.description, dropInfoSubStyle);
-                y += dropInfoRow.descriptionHeight + (dropInfoRow.description.IndexOf("\n\n",
-                    StringComparison.Ordinal) >= 0 ? DropInfoPanelGap * scale : 0f);
-            }
-            if (dropInfoRow.note.Length > 0)
-            {
-                y += DropInfoPanelGap * scale;
-                UiSkin.ShadowLabel(new Rect(0f, y, contentWidth, dropInfoRow.noteHeight),
-                    dropInfoRow.note, dropInfoHintStyle);
-            }
+            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.type, dropInfoRow.typeHeight,
+                dropInfoSubStyle);
+            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.stats, dropInfoRow.statsHeight,
+                dropInfoSubStyle);
+            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.synergy, dropInfoRow.synergyHeight,
+                dropInfoSubStyle);
+            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.description,
+                dropInfoRow.descriptionHeight, dropInfoSubStyle);
+            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.note, dropInfoRow.noteHeight,
+                dropInfoHintStyle);
+            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.itemNote, dropInfoRow.itemNoteHeight,
+                dropInfoHintStyle);
             GUI.EndScrollView();
+        }
+
+        private static void DropInfoDrawBlock(ref float y, float width, float scale, string text,
+            float height, GUIStyle style)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (y > 0f) y += DropInfoPanelGap * scale;
+            UiSkin.ShadowLabel(new Rect(0f, y, width, height), text, style);
+            y += height;
         }
 
         // 行高一律取**样式自己的行高**（含字体上下留白）：行高比它小就会把字裁掉 —— 用户报的
@@ -345,10 +356,34 @@ namespace EtgMultiplayer
             signature = signature * 31 + ShareKeyName().GetHashCode();
             Gun gun = pickup as Gun;
             if (gun != null) signature = signature * 31 + DropInfoGunStatsSignature(gun);
+            signature = signature * 31 + DropInfoSynergySignature();
             ShopItemController shop = candidate.native as ShopItemController;
             if (shop != null) signature = signature * 31 + shop.ModifiedPrice;
             signature = signature * 31 + JournalEntry.ReloadDataSemaphore;
             signature = signature * 31 + DropInfoTextGeneration;
+            return signature;
+        }
+
+        // “已激活”跟着本端玩家的手持枪与协同索引变，不进签名的话换枪后卡片会停在旧状态。
+        private int DropInfoSynergySignature()
+        {
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            if (manager == null) return 0;
+            PlayerController primary = manager.PrimaryPlayer;
+            PlayerController secondary = manager.SecondaryPlayer;
+            int signature = primary != null && primary.CurrentGun != null ? primary.CurrentGun.PickupObjectId : -1;
+            signature = signature * 31 + (primary != null && primary.CurrentSecondaryGun != null
+                ? primary.CurrentSecondaryGun.PickupObjectId : -1);
+            signature = signature * 31 + (secondary != null && secondary.CurrentGun != null
+                ? secondary.CurrentGun.PickupObjectId : -1);
+            signature = signature * 31 + (secondary != null && secondary.CurrentSecondaryGun != null
+                ? secondary.CurrentSecondaryGun.PickupObjectId : -1);
+            List<int> active = primary != null ? primary.ActiveExtraSynergies : null;
+            if (active != null)
+            {
+                signature = signature * 31 + active.Count;
+                for (int i = 0; i < active.Count; i++) signature = signature * 31 + active[i];
+            }
             return signature;
         }
 
@@ -398,17 +433,16 @@ namespace EtgMultiplayer
                     .Append(' ').Append(DropInfoNumber(active.damageCooldown)).Append('s');
             }
             row.stats = stats.ToString();
+            row.synergy = DropInfoSynergyText(pickup);
             row.description = DropInfoDescription(pickup, gun);
             row.note = DropInfoOwnerNote(pickup);
+            row.itemNote = DropInfoItemNote(pickup);
             row.shareHint = DropInfoShareHintText(pickup);
-            if (row.shareHint.Length > 0)
-            {
-                if (row.note.Length > 0) row.note += "\n";
-                row.note += row.shareHint;
-            }
             row.statsHeight = DropInfoTextHeight(dropInfoSubStyle, row.stats, textWidth - 8f * scale);
+            row.synergyHeight = DropInfoTextHeight(dropInfoSubStyle, row.synergy, textWidth - 8f * scale);
             row.descriptionHeight = DropInfoTextHeight(dropInfoSubStyle, row.description, textWidth - 8f * scale);
             row.noteHeight = DropInfoTextHeight(dropInfoHintStyle, row.note, textWidth - 8f * scale);
+            row.itemNoteHeight = DropInfoTextHeight(dropInfoHintStyle, row.itemNote, textWidth - 8f * scale);
             return row;
         }
 
@@ -490,7 +524,7 @@ namespace EtgMultiplayer
             return DropInfoTextStyleFallback(style);
         }
 
-        private static string DropInfoDescription(PickupObject pickup, Gun gun)
+        private string DropInfoDescription(PickupObject pickup, Gun gun)
         {
             EncounterTrackable trackable = pickup.GetComponent<EncounterTrackable>();
             JournalEntry entry = trackable != null ? trackable.journalData : null;
@@ -501,11 +535,12 @@ namespace EtgMultiplayer
             if (summary == detail) summary = "";
             StringBuilder text = new StringBuilder();
             if (summary.Length > 0)
-                text.Append(pickup is Gun ? "摘要 " : "简介 ").Append(summary);
+                text.Append(pickup is Gun ? DropInfoTextGunSummary() : DropInfoTextLabel(DropInfoLabel.Summary))
+                    .Append(' ').Append(summary);
             if (detail.Length > 0)
             {
                 if (text.Length > 0) text.Append("\n\n");
-                text.Append("图鉴 ").Append(detail);
+                text.Append(DropInfoTextLabel(DropInfoLabel.Description)).Append(' ').Append(detail);
             }
             return text.ToString();
         }
@@ -571,6 +606,12 @@ namespace EtgMultiplayer
             int bucket = DropInfoOwnerBucket(pickup);
             if (bucket <= 0) return "";
             return DropInfoTextOwnerNote(bucket, ShareKeyName());
+        }
+
+        private string DropInfoItemNote(PickupObject pickup)
+        {
+            if (pickup == null) return "";
+            return DropInfoTextItemNote(pickup.PickupObjectId);
         }
 
         private string ShareKeyName()

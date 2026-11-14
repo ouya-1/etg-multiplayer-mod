@@ -87,6 +87,8 @@ class IconTests {
     private int DropInfoTextGeneration { get { return 0; } }
     private int DropInfoGunStatsSignature(Gun gun) { return gun.GetHashCode(); }
     private int DropInfoGunStatsSignature(object gun) { return 0; }
+    // The signature now folds in the local player's held guns; this harness has no GameManager.
+    private int DropInfoSynergySignature() { return 0; }
     private SettlementIcon ResolvePickupIcon(int id) { borrowedCalls++; return settlementIcons[id]; }
     private SettlementIcon RenderNativeSettlementIcon(tk2dSpriteCollectionData c, int id) {
         nativeCalls++; lastCollection = c; lastSprite = id;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using BepInEx;
@@ -92,6 +93,8 @@ namespace EtgMultiplayer
             public string[] classTexts = new string[0];
             public string[] currencyKeys = new string[0];
             public string[] currencyTexts = new string[0];
+            public string[] noteKeys = new string[0];
+            public string[] noteTexts = new string[0];
         }
 
         // 装载状态（全部只在主线程读写）。
@@ -108,6 +111,7 @@ namespace EtgMultiplayer
         private static DropInfoTextDocument dropInfoTextBuiltin;
         private Dictionary<string, string> dropInfoTextClassText;
         private Dictionary<string, string> dropInfoTextCurrencyText;
+        private Dictionary<string, string> dropInfoTextItemNote;
         private int dropInfoTextGeneration;
 
         // 内置默认文案 —— 这是**唯一的**代码侧文案来源：JSON 缺失/写坏/字段留空时都用它，
@@ -151,6 +155,7 @@ namespace EtgMultiplayer
                 "爆炸", "/秒", "弹匣", "备弹", "换弹", "射速间隔", "连射", "弹间隔", "蓄力",
                 "弹速", "射程", "击退", "散布", "射击模块", "无限", "买价", "售价", "不可出售",
                 "使用次数", "房间冷却", "时间冷却", "受击冷却", "滚轮 / 拖动查看完整图鉴",
+                "摘要", "协同", "任选", "更多协同", "已激活",
             };
             doc.classKeys = new string[]
             {
@@ -302,6 +307,9 @@ namespace EtgMultiplayer
                 document != null ? document.classKeys : null, document != null ? document.classTexts : null);
             dropInfoTextCurrencyText = MergeDropInfoTextEntries(builtin.currencyKeys, builtin.currencyTexts,
                 document != null ? document.currencyKeys : null, document != null ? document.currencyTexts : null);
+            // 逐件备注没有内置表：键 = 物品 ID，值 = 面板末段的补充文字；空表就不画这一段。
+            dropInfoTextItemNote = MergeDropInfoTextEntries(null, null,
+                document != null ? document.noteKeys : null, document != null ? document.noteTexts : null);
             // 文案不是永久缓存：重新绑定后必须重建选中的详情和文本样式。
             // 切换键提示在这里就拼好（键名是常量）⇒ 每帧一次字段读，不每帧拼字符串。
             string hint = DropInfoTextOr(document != null ? document.cycleHint : "", builtin.cycleHint);
@@ -495,6 +503,7 @@ namespace EtgMultiplayer
             Estimated, Damage, Explosion, PerSecond, Magazine, ReserveAmmo, Reload, FireInterval,
             Burst, BurstInterval, Charge, ProjectileSpeed, Range, Knockback, Spread, Modules,
             Infinite, Price, Sale, Unsellable, Uses, RoomCooldown, TimeCooldown, DamageCooldown, Scroll,
+            GunSummary, Synergy, SynergyAny, SynergyMore, SynergyActive,
         }
 
         private string DropInfoTextLabel(DropInfoLabel label)
@@ -534,6 +543,21 @@ namespace EtgMultiplayer
         internal string DropInfoTextRoomCooldown() { return DropInfoTextLabel(DropInfoLabel.RoomCooldown); }
         internal string DropInfoTextTimeCooldown() { return DropInfoTextLabel(DropInfoLabel.TimeCooldown); }
         internal string DropInfoTextDamageCooldown() { return DropInfoTextLabel(DropInfoLabel.DamageCooldown); }
+        internal string DropInfoTextGunSummary() { return DropInfoTextLabel(DropInfoLabel.GunSummary); }
+        internal string DropInfoTextSynergy() { return DropInfoTextLabel(DropInfoLabel.Synergy); }
+        internal string DropInfoTextSynergyAny() { return DropInfoTextLabel(DropInfoLabel.SynergyAny); }
+        internal string DropInfoTextSynergyMore() { return DropInfoTextLabel(DropInfoLabel.SynergyMore); }
+        internal string DropInfoTextSynergyActive() { return DropInfoTextLabel(DropInfoLabel.SynergyActive); }
+
+        // 逐件备注：键是物品 ID（`PickupObject.PickupObjectId`），值直接画在正文末尾。
+        // 用户可在 JSON 里补 Wiki 独有的交互/典故；这里读不到就返回空，不伪造。
+        internal string DropInfoTextItemNote(int pickupId)
+        {
+            string text;
+            string key = pickupId.ToString(CultureInfo.InvariantCulture);
+            if (!DropInfoTextTextMap(dropInfoTextItemNote, key, out text)) return "";
+            return text;
+        }
 
         internal string DropInfoTextGunClass(GunClass gunClass)
         {

@@ -25,10 +25,15 @@
         float burstDps = DropInfoEstimatedDps(gun);
         Console.WriteLine("burst actual=" + burstDps + " native=" + (10f * gun.DefaultModule.GetEstimatedShotsPerSecond(2f)));
         Check(Near(burstDps, 10f * gun.DefaultModule.GetEstimatedShotsPerSecond(2f)), "native burst plus reload DPS");
+
+        // `projectiles` 是原生 GetCurrentProjectile 的**变体池**：每次射击只取一个，
+        // 所以单发伤害/DPS 取平均，不能把每个变体都累计成一次齐射。
         gun.DefaultModule.projectiles.Add(Bullet(6, 25));
         damage = DropInfoGunDamageText(gun.DefaultModule, out total);
-        Check(damage == "10/6 爆炸 25" && total == 16f, "multiple projectiles and real explosion");
-        Check(Near(DropInfoEstimatedDps(gun), 16f * gun.DefaultModule.GetEstimatedShotsPerSecond(2f)), "all projectiles contribute to DPS");
+        Check(damage == "10/6 爆炸 12.5" && total == 20.5f,
+            "variant pool averages impact and explosion instead of summing every variant");
+        Check(Near(DropInfoEstimatedDps(gun), 20.5f * gun.DefaultModule.GetEstimatedShotsPerSecond(2f)),
+            "variant-pool DPS uses the average projectile");
 
         Gun beam = new Gun { DefaultModule = Module(40), AdjustedReloadTime = 2f };
         beam.DefaultModule.shootStyle = ProjectileModule.ShootStyle.Beam;
@@ -37,18 +42,27 @@
             "beam damage is per second, not a shot cadence");
         GameManager.HasInstance = true;
         GameManager.Instance.PrimaryPlayer.stats.Rate = 2f;
-        Check(Near(DropInfoEstimatedDps(beam), 80f), "beam actual rate-of-fire multiplier");
+        Check(Near(DropInfoEstimatedDps(beam), 40f),
+            "ground weapon estimate does not borrow a live player rate-of-fire buff");
         beam.DefaultModule.projectiles.Add(Bullet(20));
-        Check(Near(DropInfoEstimatedDps(beam), 60f), "random beams use average actual damage");
+        Check(Near(DropInfoEstimatedDps(beam), 30f), "beam variant pool uses average damage");
         GameManager.HasInstance = false;
 
         Gun charged = new Gun { DefaultModule = Module(0), AdjustedReloadTime = 1f };
         charged.DefaultModule.shootStyle = ProjectileModule.ShootStyle.Charged;
         charged.DefaultModule.projectiles.Clear();
-        charged.DefaultModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = Bullet(3) });
-        charged.DefaultModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = Bullet(10) });
+        Projectile chargedLow = Bullet(3);
+        chargedLow.baseData.speed = 20f; chargedLow.baseData.range = 10f; chargedLow.baseData.force = 2f;
+        Projectile chargedFull = Bullet(10);
+        chargedFull.baseData.speed = 40f; chargedFull.baseData.range = 90f; chargedFull.baseData.force = 10f;
+        charged.DefaultModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = chargedLow, ChargeTime = .2f });
+        charged.DefaultModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = chargedFull, ChargeTime = 1f });
         DropInfoGunDamageText(charged.DefaultModule, out total);
         Check(total == 10f, "charged estimate uses full charge, not every tier on every pull");
+        StringBuilder chargedStats = new StringBuilder();
+        AppendDropInfoGunStats(chargedStats, charged);
+        Check(chargedStats.ToString().Contains("弹速 40") && chargedStats.ToString().Contains("射程 90")
+            && chargedStats.ToString().Contains("击退 10"), "charged stats read the full-charge projectile");
 
         Gun volley = new Gun { DefaultModule = Module(3), AdjustedReloadTime = 1f,
             Volley = new ProjectileVolleyData() };
@@ -74,6 +88,13 @@
             && DropInfoTextLabel(DropInfoLabel.Reload) == "换弹", "short partial arrays are valid");
         current.labels[(int)DropInfoLabel.Damage] = "";
         Check(DropInfoTextLabel(DropInfoLabel.Damage) == "伤害", "empty label field falls back");
+        Check(DropInfoTextLabel(DropInfoLabel.Synergy) == "协同"
+            && DropInfoTextLabel(DropInfoLabel.SynergyActive) == "已激活", "synergy labels are in the label table");
+        Check(DropInfoTextBuiltin().labels.Length == (int)DropInfoLabel.SynergyActive + 1,
+            "builtin label array stays aligned with the enum");
+        Check(DropInfoTextBuiltin().noteKeys.Length == 0 && DropInfoTextBuiltin().noteTexts.Length == 0,
+            "per-item notes default to an empty editable table");
+
         Gun detailGun = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, trackable = new EncounterTrackable() };
         DropInfoRow row = BuildDropInfoRow(new PickupHighlightCandidate { pickup = detailGun }, 310f, 1f);
         Console.WriteLine("card stats=" + row.stats);
@@ -84,6 +105,69 @@
             && row.stats.Contains("买价 65") && row.stats.Contains("售价 7"), "complete actual stats row");
         Check(row.description.Contains("摘要 等离子球") && row.description.Contains("图鉴 舰对舰作战。完整图鉴"),
             "short summary and native full entry are retained");
+
+        // 协同来自原生 AdvancedSynergyDatabase：名称走 GetSynergyString，搭配物分开必需/可选，
+        // 是否激活同时看 ActiveExtraSynergies 与原生 SynergyIsActive（手持判定）。
+        Gun voidCannon = new Gun { PickupObjectId = 10, EncounterNameOrDisplayName = "真空核心大炮" };
+        Gun voidRifle = new Gun { PickupObjectId = 20, EncounterNameOrDisplayName = "虚空突击步枪" };
+        Gun voidShotgun = new Gun { PickupObjectId = 21, EncounterNameOrDisplayName = "虚空霰弹枪" };
+        PickupObject ductTape = new PassiveItem { PickupObjectId = 30, EncounterNameOrDisplayName = "胶带" };
+        PickupObjectDatabase.Items[10] = voidCannon;
+        PickupObjectDatabase.Items[20] = voidRifle;
+        PickupObjectDatabase.Items[21] = voidShotgun;
+        PickupObjectDatabase.Items[30] = ductTape;
+        StringTableManager.SynergyNames["#SYN_VOIDCORPS"] = "虚空军团";
+        StringTableManager.SynergyNames["#SYN_TAPE"] = "胶带组合";
+        AdvancedSynergyEntry corps = new AdvancedSynergyEntry {
+            NameKey = "#SYN_VOIDCORPS",
+            ActivationStatus = SynergyEntry.SynergyActivation.ACTIVE,
+            MandatoryGunIDs = new List<int> { 10 },
+            OptionalGunIDs = new List<int> { 20, 21 },
+        };
+        AdvancedSynergyEntry taped = new AdvancedSynergyEntry {
+            NameKey = "#SYN_TAPE",
+            ActivationStatus = SynergyEntry.SynergyActivation.ACTIVE,
+            MandatoryGunIDs = new List<int> { 10 },
+            MandatoryItemIDs = new List<int> { 30 },
+        };
+        AdvancedSynergyEntry demo = new AdvancedSynergyEntry {
+            NameKey = "#SYN_DEMO",
+            ActivationStatus = SynergyEntry.SynergyActivation.DEMO,
+            MandatoryGunIDs = new List<int> { 10 },
+        };
+        GameManager.HasInstance = true;
+        GameManager.Instance.SynergyManager = new AdvancedSynergyDatabase {
+            synergies = new AdvancedSynergyEntry[] { corps, taped, demo } };
+        GameManager.Instance.PrimaryPlayer.ActiveExtraSynergies.Clear();
+        GameManager.Instance.PrimaryPlayer.ActiveExtraSynergies.Add(0);
+        GameManager.Instance.PrimaryPlayer.CurrentGun = voidRifle;
+        string synergy = DropInfoSynergyText(voidCannon);
+        Console.WriteLine("synergy=" + synergy.Replace("\n", " / "));
+        Check(synergy.Contains("协同 虚空军团") && synergy.Contains("任选 虚空突击步枪 / 虚空霰弹枪"),
+            "native synergy name and optional pool are shown separately");
+        Check(synergy.Contains("已激活"), "held companion gun marks the synergy active");
+        Check(synergy.Contains("协同 胶带组合") && synergy.Contains("胶带"), "mandatory companion is listed");
+        Check(!synergy.Contains("SYN_DEMO") && !synergy.Contains("DEMO"), "demo synergy is hidden");
+        GameManager.Instance.PrimaryPlayer.CurrentGun = null;
+        Check(!DropInfoSynergyText(voidCannon).Contains("已激活"),
+            "owned but unequipped synergy is not marked active");
+        GameManager.Instance.PrimaryPlayer.CurrentGun = voidRifle;
+        GameManager.Instance.SynergyManager = null;
+        Check(DropInfoSynergyText(voidCannon) == "", "missing synergy database yields no fabricated rows");
+
+        // 超过上限时只列前 6 条，其余计数；不把整页撑爆。
+        AdvancedSynergyEntry[] many = new AdvancedSynergyEntry[8];
+        for (int i = 0; i < many.Length; i++)
+        {
+            many[i] = new AdvancedSynergyEntry { NameKey = "#SYN_MANY", ActivationStatus = SynergyEntry.SynergyActivation.ACTIVE,
+                MandatoryGunIDs = new List<int> { 10 } };
+        }
+        StringTableManager.SynergyNames["#SYN_MANY"] = "多重协同";
+        GameManager.Instance.SynergyManager = new AdvancedSynergyDatabase { synergies = many };
+        string capped = DropInfoSynergyText(voidCannon);
+        Check(capped.Contains("更多协同 2"), "synergy list is capped with a hidden count");
+        GameManager.Instance.SynergyManager = null;
+        GameManager.HasInstance = false;
 
         nearest = new NetPickup { owner = participantId };
         GameManager.HasInstance = true;
