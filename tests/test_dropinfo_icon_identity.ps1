@@ -29,7 +29,7 @@ $parts = @(
     (Extract-Block $score 'private SettlementIcon ResolveCollectionIconFallback('),
     (Extract-Block $score 'private SettlementIcon ResolveCollectionIcon(')
 )
-$build = [regex]::Match($drop, 'row\.pickupId = pickup\.PickupObjectId;\s+row\.collection = candidate\.sprite\.Collection;\s+row\.spriteId = candidate\.sprite\.spriteId;').Value
+$build = [regex]::Match($drop, 'row\.pickupId = pickup\.PickupObjectId;\s+(?:row\.pickup = pickup;\s+)?row\.collection = candidate\.sprite\.Collection;\s+row\.spriteId = candidate\.sprite\.spriteId;').Value
 if (!$build) { throw 'Selected row resource assignments missing' }
 foreach ($gate in @('if (!DropInfoPanelGate())', 'if (dropInfoRow == null)')) {
     if (!$drop.Contains($gate + "`r`n            {`r`n                ClearDropInfoIcon();") -and

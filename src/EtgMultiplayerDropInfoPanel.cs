@@ -23,6 +23,7 @@ namespace EtgMultiplayer
         private sealed class DropInfoRow
         {
             public int pickupId;
+            public PickupObject pickup;
             public tk2dSpriteCollectionData collection;
             public int spriteId;
             public string name = "";
@@ -40,7 +41,7 @@ namespace EtgMultiplayer
             public float noteHeight;
             public float itemNoteHeight;
             public float typeHeight;
-            public string shareHint = "";
+            public string shareHint = ""; // 仅日志/回归可读；绘制侧每帧重算
             public string fullName = "";  // 未裁剪的名称；面板更宽时按实际宽度重裁
             public float nameWidth = -1f;
             public float layoutWidth = -1f;
@@ -124,7 +125,10 @@ namespace EtgMultiplayer
             float iconSize = DropInfoPanelIconSize * scale;
             float rowHeight = Mathf.Max(iconSize, nameHeight + qualityHeight);
             bool showCycleHint = pickupHighlightCandidates.Count >= 2;
-            string shareHint = dropInfoRow.shareHint;
+            // 共享提示随“倒地/暂停/待共享”实时变化；行对象只在选中变化时重建，所以这里每帧重算，
+            // 缓存一份会在状态变化后继续显示旧的“F 共享”。
+            string shareHint = dropInfoRow.pickup != null
+                ? DropInfoShareHintText(dropInfoRow.pickup) : "";
             float shareBoxHeight = shareHint.Length > 0
                 ? DropInfoPanelPad * 2f * scale + hintHeight : 0f;
             if (available < 130f * scale)
@@ -402,6 +406,7 @@ namespace EtgMultiplayer
             PickupObject pickup = candidate.pickup;
             DropInfoRow row = new DropInfoRow();
             row.pickupId = pickup.PickupObjectId;
+            row.pickup = pickup;
             row.collection = candidate.sprite.Collection;
             row.spriteId = candidate.sprite.spriteId;
             row.distance = Mathf.Sqrt(candidate.distanceSquared);
