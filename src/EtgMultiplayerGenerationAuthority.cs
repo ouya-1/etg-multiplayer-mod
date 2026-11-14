@@ -407,12 +407,15 @@ namespace EtgMultiplayer
             return false;
         }
 
-        public static void GenAuthRecordClover(Type __0, bool __result)
+        public static void GenAuthRecordClover(Type __0, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !genDiagOpen || !plugin.generationAssemblyOpen
+            if (plugin == null || !plugin.sessionStarted
                 || __0 != typeof(SevenLeafCloverItem)) return;
-            genDiagSeen["P:SevenLeafClover"] = __result ? "1" : "0";
+            if (!plugin.IsClient)
+                __result |= plugin.generationAssemblyOpen ? plugin.generationRemoteClover : plugin.RemoteTeamHasClover();
+            if (genDiagOpen && plugin.generationAssemblyOpen)
+                genDiagSeen["P:SevenLeafClover"] = __result ? "1" : "0";
         }
 
         // ---- 覆盖钩子（prefix）：客户端生成窗口内返回主机快照值并跳过本机计算 ----
@@ -550,6 +553,7 @@ namespace EtgMultiplayer
         private void InstallGenerationAuthorityHooks(Harmony harmony)
         {
             InstallDungeonLayoutHooks(harmony);
+            InstallCloverHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Dungeonator.Dungeon), "FloorReached"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeGenerationAssemblyReads"));
             Type stats = typeof(GameStatsManager);

@@ -256,6 +256,7 @@ namespace EtgMultiplayer
             Row(0x59, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupShareResult"),     // MsgPickupShareResult
             Row(0x5A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPickupRetract"),     // MsgPickupRetract
             Row(0x5B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgActiveItemUse"),     // MsgActiveItemUse
+            Row(0x5C, ChannelId.State, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgCloverReport"),
             Row(0x5E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgActiveItemUsed"),     // MsgActiveItemUsed
             Row(0x5F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgDamageCredit"),     // MsgDamageCredit
             Row(0x60, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCoopLife"),   // MsgCoopLife

@@ -299,6 +299,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || currentFloorDescriptor == null) return;
             genDiagOpen = false;
             if (!IsClient) generationSpiceStage = (byte)SpiceLootCount(GameManager.Instance.PrimaryPlayer, false);
+            if (!IsClient) generationRemoteClover = RemoteTeamHasClover();
             generationAssemblyOpen = true;
             generationAssemblyDungeon = null;
             hostAssemblyReads = null;
