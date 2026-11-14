@@ -114,7 +114,7 @@ internal static class SuperBossRushFlagNativeIlTests
             Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "Revision").Constant) == 255
                 && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields.Single(field => field.Name == "CompatibilityRevision").Constant) == 281
                 && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.281.0",
-                "candidate-protocol-and-plugin-both278");
+                "candidate-protocol-and-plugin-both281");
         }
         Console.WriteLine("SUPER_BOSS_RUSH_FLAGS_NATIVE_IL checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
