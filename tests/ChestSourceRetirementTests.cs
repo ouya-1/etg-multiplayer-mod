@@ -824,7 +824,9 @@ namespace EtgMultiplayer
             client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
             if (placedBeforeRetry)
             {
-                Check(client.item.Cache.Count == 0 && !client.pendingChestCarries[token].authorityReceived,
+                PendingChestCarry awaiting;
+                Check(client.item.Cache.Count == 0 && client.pendingChestCarries.TryGetValue(token, out awaiting)
+                    && !awaiting.authorityReceived,
                     "already placed duplicate with zero authority records never accepts speculative cache");
                 byte[] settlement = host.LastPacket(ChestCarryWire.MsgChestCarryRemove);
                 client.Receive(settlement);
