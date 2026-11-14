@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 $drop = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerDropInfoPanel.cs') -Raw
 $score = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerScoreboard.cs') -Raw
 # Only the named small methods/classes below are extracted; no game assemblies or native execution.
+if (Test-Path -LiteralPath $OutputDirectory) { throw 'Output already exists' }
+$scriptDirectory = $PSScriptRoot
 function Extract-Block([string]$source, [string]$signature) {
     $start = $source.IndexOf($signature, [StringComparison]::Ordinal)
     if ($start -lt 0) { throw "Missing source block: $signature" }
@@ -18,6 +20,13 @@ function Extract-Block([string]$source, [string]$signature) {
     }
     throw "Unclosed source block: $signature"
 }
+$nativeRender = (Extract-Block $score 'private SettlementIcon RenderNativeSettlementIcon(').
+    Replace('NormalizeSettlementIconMaterial(renderer);', 'ObserveNativeSprite(collection, spriteId);').
+    Replace('Bounds untrimmed = sprite.GetUntrimmedBounds();', 'if (nativeMissing) throw new Exception("native fixture missing"); Bounds untrimmed = sprite.GetUntrimmedBounds();')
+if (!$nativeRender.Contains('ObserveNativeSprite(collection, spriteId);')) { throw 'Native fixture observation not injected' }
+if (!$nativeRender.Contains('native fixture missing')) { throw 'Native fixture failure hook not injected' }
+$fallbackIcon = Extract-Block $score 'private SettlementIcon ResolveCollectionIconFallback('
+$resolveIcon = Extract-Block $score 'private SettlementIcon ResolveCollectionIcon('
 $parts = @(
     (Extract-Block $drop 'private sealed class DropInfoRow'),
     (Extract-Block $drop 'private int ComputeDropInfoSignature('),
@@ -27,9 +36,13 @@ $parts = @(
     (Extract-Block $drop 'private static Rect FitDropInfoIcon('),
     (Extract-Block $score 'private sealed class SettlementIcon'),
     (Extract-Block $score 'private static void DestroySettlementTexture('),
-    (Extract-Block $score 'private SettlementIcon ResolveCollectionIconFallback('),
-    (Extract-Block $score 'private SettlementIcon ResolveCollectionIcon(')
+    $nativeRender,
+    $fallbackIcon,
+    $resolveIcon
 )
+if ($resolveIcon.IndexOf('private SettlementIcon ResolveCollectionIcon(', [StringComparison]::Ordinal) -ne 0) {
+    throw 'Wrong resolver extraction: ' + $resolveIcon
+}
 $build = [regex]::Match($drop, 'row\.pickupId = pickup\.PickupObjectId;\s+row\.collection = candidate\.sprite\.Collection;\s+row\.spriteId = candidate\.sprite\.spriteId;').Value
 if (!$build) { throw 'Selected row resource assignments missing' }
 foreach ($gate in @('if (!DropInfoPanelGate())', 'if (dropInfoRow == null)', 'if (height > available)')) {
@@ -37,61 +50,15 @@ foreach ($gate in @('if (!DropInfoPanelGate())', 'if (dropInfoRow == null)', 'if
         !$drop.Contains($gate + "`n            {`n                ClearDropInfoIcon();")) { throw "Hidden cleanup missing: $gate" }
 }
 if (!(Extract-Block $score 'private void ClearSettlementIconCache(').Contains('ClearDropInfoIcon();')) { throw 'End cleanup missing' }
-$stubs = @'
-using System;
-using System.Collections.Generic;
-using UnityEngine;
-namespace UnityEngine {
-    public class Object { public bool destroyed; public int id; public int GetInstanceID() { return id; } public static void Destroy(Object x) { x.destroyed = true; } }
-    public class Texture : Object { }
-    public class Texture2D : Texture { public static Texture2D whiteTexture = new Texture2D(); }
-    public class RenderTexture : Texture { }
-    public class Material { public Texture mainTexture; }
-    public struct Vector2 { public float x, y; public Vector2(float a, float b) { x = a; y = b; } }
-    public struct Vector3 { public float x, y; public Vector3(float a, float b) { x = a; y = b; } }
-    public struct Rect { public float x, y, width, height; public Rect(float a, float b, float c, float d) { x = a; y = b; width = c; height = d; } }
-    public struct Color { public float a; public Color(float r, float g, float b, float alpha) { a = alpha; } public static Color white = new Color(1, 1, 1, 1); }
-    public static class Mathf { public static float Abs(float x) { return Math.Abs(x); } public static float Min(float a, float b) { return Math.Min(a, b); } public static float Max(float a, float b) { return Math.Max(a, b); } }
-    public class GUIStyleState { public Color textColor; }
-    public class GUIStyle { public GUIStyleState normal = new GUIStyleState(); }
-    public static class GUI { public static Color color; public static Texture drawn; public static int slots, labels;
-        public static void DrawTextureWithTexCoords(Rect r, Texture t, Rect uv, bool alpha) { drawn = t; }
-        public static void DrawTexture(Rect r, Texture t) { slots++; }
-        public static void Label(Rect r, string text, GUIStyle s) { labels++; }
-    }
-}
-class tk2dSpriteDefinition {
-    public enum FlipMode { None, Tk2d, TPackerCW }
-    public FlipMode flipped; public Vector2[] uvs; public Material materialInst, material; public Vector3 untrimmedBoundsDataExtents;
-}
-class tk2dSpriteCollectionData : UnityEngine.Object { public tk2dSpriteDefinition[] spriteDefinitions; }
-class tk2dBaseSprite { public tk2dSpriteCollectionData Collection; public int spriteId; }
-class PickupObject { public int PickupObjectId, quality; }
-class PickupHighlightCandidate { public PickupObject pickup; public tk2dBaseSprite sprite; public int instanceId; }
-class IconTests {
-    private tk2dSpriteCollectionData dropInfoIconCollection;
-    private int dropInfoIconSpriteId = -1, dropInfoIconResolveBudget;
-    private SettlementIcon dropInfoCurrentIcon;
-    private bool dropInfoIconResolved, nativeMissing;
-    private GUIStyle dropInfoIconFallbackStyle = new GUIStyle();
-    private long dropInfoIconMissing;
-    private int nativeCalls, borrowedCalls, lastSprite;
-    private tk2dSpriteCollectionData lastCollection;
-    private readonly Dictionary<int, SettlementIcon> settlementIcons = new Dictionary<int, SettlementIcon>();
-    private readonly Dictionary<int, SettlementIcon> settlementRuntimeWeaponIcons = new Dictionary<int, SettlementIcon>();
-    private int DropInfoOwnerBucket(PickupObject p) { return 2; }
-    private SettlementIcon ResolvePickupIcon(int id) { borrowedCalls++; return settlementIcons[id]; }
-    private SettlementIcon RenderNativeSettlementIcon(tk2dSpriteCollectionData c, int id) {
-        nativeCalls++; lastCollection = c; lastSprite = id;
-        if (nativeMissing || c == null) return null;
-        RenderTexture t = new RenderTexture(); return new SettlementIcon { texture = t, renderedTexture = t };
-    }
-    private static void Check(bool value, string what) { if (!value) throw new Exception(what); }
-    private static bool Near(float a, float b) { return Math.Abs(a - b) < 0.00001f; }
-'@
+$stubs = [IO.File]::ReadAllText((Join-Path $scriptDirectory 'SettlementIconRenderFakes.cs.txt'))
 $tests = @'
+    private static int checkedCases;
     public static int Main() {
-        IconTests h = new IconTests(); h.Run(); Console.WriteLine("DropInfo selected-pair/cache/UV stub checks passed; no native or player acceptance."); return 0;
+        IconTests h = new IconTests();
+        h.Run();
+        h.RunNativeRenderCleanup();
+        Console.WriteLine("PASS selected-pair/cache/UV and native-render cleanup checks=" + checkedCases + "; Unity/native player not executed.");
+        return 0;
     }
     private void Run() {
         Texture atlas = new Texture();
@@ -132,9 +99,37 @@ $tests = @'
         nativeMissing = false; SettlementIcon native = ResolveCollectionIcon(a, 0); Check(native.renderedTexture != null, "native mesh remains first priority"); DestroySettlementTexture(native);
         ClearDropInfoIcon(); Check(!atlas.destroyed && borrowedCalls == 0, "final cleanup ownership");
     }
+    private void RunNativeRenderCleanup() {
+        long successesBefore = settlementIconNativeRenders;
+        long failuresBefore = settlementIconNativeRenderFailures;
+        RenderNativeSettlementIcon(nativeCollection, 0);
+        nativeCalls--;
+        RenderTexture.lastCreated = null;
+        Check(!nativeMissing && !settlementIconCamera.failRender, "native success precondition");
+        settlementIconCamera.failRender = true;
+        settlementIconCamera.targetTexture = new RenderTexture();
+        nativeMissing = false;
+        SettlementIcon failure = RenderNativeSettlementIcon(nativeCollection, 0);
+        RenderTexture failedTarget = RenderTexture.lastCreated;
+        Check(failure == null, "actual Render exception returns missing");
+        Check(failedTarget != null && failedTarget.destroyed, "actual exception destroys unowned target");
+        Check(settlementIconCamera.targetTexture == null, "actual exception unbinds camera target");
+        Check(settlementIconNativeRenderFailures == failuresBefore + 1 && settlementIconNativeRenders == successesBefore + 1, "actual failure accounting");
+        settlementIconCamera.failRender = false;
+        nativeMissing = false;
+        settlementIconCamera.targetTexture = new RenderTexture();
+        SettlementIcon recovered = RenderNativeSettlementIcon(nativeCollection, 0);
+        Check(recovered != null && recovered.renderedTexture == RenderTexture.lastCreated, "success after failure returns actual target");
+        Check(!recovered.renderedTexture.destroyed, "success preserves ownership transfer");
+        Check(settlementIconCamera.targetTexture == null && settlementIconNativeRenders == successesBefore + 2, "success unbinds and counts render");
+        DestroySettlementTexture(recovered);
+        Check(recovered.renderedTexture == null, "returned target follows existing cache cleanup");
+    }
 }
 '@
 $source = $stubs + ($parts -join "`n") + "`nprivate DropInfoRow BuildSelected(PickupHighlightCandidate candidate) { PickupObject pickup = candidate.pickup; DropInfoRow row = new DropInfoRow(); $build row.name = `"selected`"; return row; }`n" + $tests
+$expectedMethods = @('private sealed class SettlementIcon', 'private SettlementIcon RenderNativeSettlementIcon', 'private SettlementIcon ResolveCollectionIconFallback', 'private SettlementIcon ResolveCollectionIcon(')
+foreach ($method in $expectedMethods) { if (!$source.Contains($method)) { throw "Generated source lacks " + $method } }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $cs = Join-Path $OutputDirectory 'DropInfoIconTests.cs'
 $exe = Join-Path $OutputDirectory 'DropInfoIconTests.exe'
@@ -142,4 +137,12 @@ $exe = Join-Path $OutputDirectory 'DropInfoIconTests.exe'
 & $Compiler -nologo -utf8output -codepage:65001 -langversion:5 -target:exe "-out:$exe" $cs
 if ($LASTEXITCODE -ne 0) { throw 'C#5 stub compilation failed' }
 & $exe
-if ($LASTEXITCODE -ne 0) { throw 'DropInfo icon behavior check failed' }
+$testExit = $LASTEXITCODE
+foreach ($generatedFile in @($cs, $exe)) {
+    if (Test-Path -LiteralPath $generatedFile) {
+        $item = Get-Item -LiteralPath $generatedFile -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Generated file reparse point' }
+        Remove-Item -LiteralPath $item.FullName
+    }
+}
+if ($testExit -ne 0) { throw 'DropInfo icon behavior check failed' }
