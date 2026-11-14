@@ -50,4 +50,4 @@
 
 ## 后续维护
 
-延迟#965/#967：[源码282](ping-audit-20261114.md)已PR969合关，保4/4与3/3（+0）。Steam卡顿#970：[候选](steam-ip-stutter-20261114.md)待合；均实机未验。接续[NEXT_GOAL](NEXT_GOAL.md)。
+延迟#965/#967：[源码282](ping-audit-20261114.md)已PR969合关，保4/4与3/3（+0）。Steam卡顿#970：[候选](steam-ip-stutter-20261114.md)PR972待合；均实机未验。接续[NEXT_GOAL](NEXT_GOAL.md)。

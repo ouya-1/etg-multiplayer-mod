@@ -2,6 +2,8 @@
 
 关联 [#970](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/970)。审查基线 main `1c294063`，独立分支 `fix/steam-ip-stutter-audit-20261114`；已正常合入并行会话最新主线 `5c01cb87`，源码候选 `72bc5da8`。前轮延迟数值修复 PR #969 已由另一会话合入，本轮保留其实现、不重复、不代合。用户反馈“同延迟Steam比IP明显卡”，本轮只做源码与离线检查，不启动游戏、部署或发行，未用 WINDOW。
 
+交付 [PR #972](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/972) 开放待合；#970限定离线条款4/4（本轮+4），总体旧检查失败及真实体验缺证保留，不能当卡顿已完全验收。
+
 ## 结论与范围
 
 同一个 HUD RTT 不代表同一个收包处理成本、消息排队、丢包或抖动。默认 Steam 使用 LegacyP2P；Sockets 只有显式选择才启用，不能把 Sockets 的 native bridge 成本当成默认 Steam 的原因。
