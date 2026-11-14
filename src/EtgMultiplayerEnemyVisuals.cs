@@ -308,6 +308,7 @@ namespace EtgMultiplayer
             // 本端造出来的枪/手 renderer（`PrepareReplicaGunHands` 填一次），开关时逐个写 `enabled`。
             public Renderer[] gunHandsGunDrawn = NoRenderers;
             public Renderer[] gunHandsHandDrawn = NoRenderers;
+            public ReplicaGunHandStack[] gunHandStacks;
             public tk2dBaseSprite gunSprite;
             public tk2dSprite[] gunOutlines = NoOutlineSprites;
             public bool primed;
@@ -463,8 +464,12 @@ namespace EtgMultiplayer
                 // 两个空手节点。这里补一次「客机侧的造枪」，之后只按权威位开关 renderer。
                 if (view.gunHands == null) PrepareReplicaGunHands(view);
                 if (view.noStack && (view.gunHands == null || view.gunHands.Length == 0)) continue;
+                // #960：原生 `PlayerHandController.LateUpdate` 每帧都贴合挂点，与显隐变更门**无关**。
+                // 放在稳定态早退之前，否则"显隐没变、枪转了"这一段挂点就会停在上一次的位置。
+                ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
                 if (view.primed && view.stackVisible == visible
-                    && view.gunShown == gunVisible && view.handShown == handVisible) continue;
+                    && view.gunShown == gunVisible && view.handShown == handVisible)
+                    continue;
                 bool first = !view.primed;
                 view.primed = true;
                 view.stackVisible = visible;
@@ -956,6 +961,7 @@ namespace EtgMultiplayer
             view.gunHands = hands;
             List<Renderer> gunDrawn = new List<Renderer>();
             List<Renderer> handDrawn = new List<Renderer>();
+            List<ReplicaGunHandStack> stacks = new List<ReplicaGunHandStack>();
             int built = 0;
             try
             {
@@ -965,6 +971,7 @@ namespace EtgMultiplayer
                     ReplicaGunHandStack stack = BuildReplicaGunHandStack(hands[i], actor);
                     if (stack == null) continue;
                     built++;
+                    stacks.Add(stack);
                     // 绑定时把本体和各自描边一起缓存，逐帧只按枪/手自己的可见位写 renderer。
                     if (stack.sprite != null)
                     {
@@ -976,11 +983,14 @@ namespace EtgMultiplayer
                     }
                     if (stack.hand != null)
                     {
+                        int handStart = handDrawn.Count;
                         if (stack.hand.renderer != null) handDrawn.Add(stack.hand.renderer);
                         tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(stack.hand);
                         for (int n = 0; n < outlines.Length; n++)
                             if (outlines[n] != null && outlines[n].renderer != null)
                                 handDrawn.Add(outlines[n].renderer);
+                        // 每只手单独留一份，挂点消失时按原生 `ToggleRenderers(false)` 只关这一只。
+                        stack.handDrawn = handDrawn.GetRange(handStart, handDrawn.Count - handStart).ToArray();
                     }
                     if (view.gunHandsGunSprite == null) view.gunHandsGunSprite = stack.sprite;
                 }
@@ -988,6 +998,7 @@ namespace EtgMultiplayer
                 // （墙拟态在原生里就会出现「手节点开着、枪不画」的窗口），合成一条会把手也一起关掉。
                 view.gunHandsGunDrawn = gunDrawn.Count > 0 ? gunDrawn.ToArray() : NoRenderers;
                 view.gunHandsHandDrawn = handDrawn.Count > 0 ? handDrawn.ToArray() : NoRenderers;
+                view.gunHandStacks = stacks.ToArray();
                 if (replicaGunHandLogs < ReplicaGunHandLogCap)
                 {
                     replicaGunHandLogs++;
@@ -1019,6 +1030,11 @@ namespace EtgMultiplayer
             public Gun gun;
             public tk2dBaseSprite sprite;
             public tk2dSprite hand;
+            public Transform handTransform;
+            public Transform handAnchor;
+            public Vector3 handRestPosition;
+            // 这只手自己的 renderer（本体 + 描边），挂点失效时按原生 `ToggleRenderers(false)` 关它。
+            public Renderer[] handDrawn = NoRenderers;
         }
 
         private ReplicaGunHandStack BuildReplicaGunHandStack(GunHandController controller, AIActor actor)
@@ -1067,6 +1083,9 @@ namespace EtgMultiplayer
                     // 不是 `gun` 这个中间 Transform。挂错一层，`<手节点>/gun` 的子树就会混进这只手，
                     // 两端结构对不上（`-370ad` 实测客机 `gunKids=2` 而主机 `gunKids=1`）。
                     handGo.transform.parent = controller.transform;
+                    stack.handTransform = handGo.transform;
+                    stack.handRestPosition = handGo.transform.localPosition;
+                    stack.handAnchor = gun.PrimaryHandAttachPoint;
                     PlayerHandController hand = handGo.GetComponent<PlayerHandController>();
                     if (hand != null) hand.enabled = false;   // 不跑 `LateUpdate`（不跟随、不改高度）
                     Transform anchor = gun.PrimaryHandAttachPoint;
@@ -1095,6 +1114,8 @@ namespace EtgMultiplayer
             if (view == null || view.gunHands == null || view.gunHands.Length == 0) return;
             // 手节点本身只在「枪或手任一要画」时开（原生 `SetActive` 同时决定枪与手的层级可见性，
             // 但枪的 renderer 另有权威位，两者分开写）。枪/手的 renderer 各自跟各自的位。
+            // #960 起本函数每拍都跑（跟随挂点必须每帧），所以这些写也变成每拍写：值相同、无分配，
+            // 不引入额外开销；只是不再是「仅在变更时」写。
             bool showNode = gunVisible || handVisible;
             for (int i = 0; i < view.gunHands.Length; i++)
                 if (view.gunHands[i] != null && view.gunHands[i].gameObject != null)
@@ -1103,11 +1124,33 @@ namespace EtgMultiplayer
                 if (view.gunHandsGunDrawn[i] != null) view.gunHandsGunDrawn[i].enabled = gunVisible;
             for (int i = 0; i < view.gunHandsHandDrawn.Length; i++)
                 if (view.gunHandsHandDrawn[i] != null) view.gunHandsHandDrawn[i].enabled = handVisible;
+            if (view.gunHandStacks == null) return;
+            // 原生 PlayerHandController.LateUpdate：手的脚本在副本上冻结，直接复用本端真实挂点。
+            // 挂点存在且激活：每拍贴合 `QuantizeVector(attachPoint.position, 16f)`；
+            // 挂点缺失/未激活：`ToggleRenderers(false)` 并回 cached start，与原生两条分支一致。
+            // 与原生的一处已知偏差：激活分支原生写 `ToggleRenderers(!ForceRenderersOff)`，而这条路上
+            // `ForceRenderersOff` 从不被写（只有 `AIShooter`/`PlayerController` 会写）⇒ 原生等价于「挂点
+            // 活着就显示手」。这里改为服从权威位 `handVisible`（上面那次 `gunHandsHandDrawn` 写入），
+            // 这是 #939 独立显隐位的既定口径，不是 `LateUpdate` 的字面复刻。
+            for (int i = 0; i < view.gunHandStacks.Length; i++)
+            {
+                ReplicaGunHandStack stack = view.gunHandStacks[i];
+                if (stack.handTransform == null) continue;
+                if (stack.handAnchor != null && stack.handAnchor.gameObject.activeSelf)
+                    stack.handTransform.position = BraveUtility.QuantizeVector(stack.handAnchor.position, 16f);
+                else
+                {
+                    stack.handTransform.localPosition = stack.handRestPosition;
+                    for (int n = 0; n < stack.handDrawn.Length; n++)
+                        if (stack.handDrawn[n] != null) stack.handDrawn[n].enabled = false;
+                }
+                // 原生 `LateUpdate` 末句：两条分支之后都 `sprite.UpdateZDepth()`（`PlayerHandController.cs:88`）。
+                if (stack.hand != null) stack.hand.UpdateZDepth();
+            }
         }
 
         private void ApplyReplicaWeaponStack(ReplicaStackView view, bool gunVisible, bool handVisible)
         {
-            ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
             AIShooter shooter = view.shooter;
             if (shooter == null) return;
             // 枪 + 枪描边：原生 `AIShooter.UpdateGunRenderers` 的最后一句就是 `CurrentGun.ToggleRenderers`
