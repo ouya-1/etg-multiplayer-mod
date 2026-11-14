@@ -121,7 +121,9 @@ namespace EtgMultiplayer
         private long projectileTombstoneSkips;
         private bool hosting, IsClient = true;
         private const uint Magic = 0x4D475445;
-        private const byte ProtocolRevision = 135;   // #246（Revision 134→135）
+        private const byte ProtocolRevision = 255;
+        // Challenge bank resolution is not instantiated by this general motion fixture.
+        private const byte RoomChallengeProjectileKind = 4;
         private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
         private long trapBulletIndexMisses;
         private double currentDatagramQueueDelay;

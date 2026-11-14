@@ -379,7 +379,7 @@ namespace EtgMultiplayer
                 || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
-                || type == MsgRoomState || type == MsgBossAssembly || type == MsgBossAssemblyAck
+                || type == MsgRoomState || type == DrillRoomWire.Message || type == MsgBossAssembly || type == MsgBossAssemblyAck
                 || type == DoorLordSceneWire.Message
                 || type == MsgPickupShare || type == MsgPickupShareResult
                 || type == MsgPlayerShots || type == MsgPlayerShotEnds || type == MsgPlayerMesh || type == MsgPlayerMeshEnds
@@ -422,6 +422,10 @@ namespace EtgMultiplayer
                 // #371：形态状态同样是楼层状态（这一层的这一具现在是什么形态）。
                 || type == EnemyFormWire.Message
                 || type == StatusCrystalsWire.Message
+                || type == ChallengeRoomWire.Message
+                || type == AdrenalineWire.Message
+                || type == ChallengeCircleWire.Message
+                || type == ChallengeFriendlyFireWire.Message
                 || type == ForgeHammerWire.Message
                 || type == GripMasterBanishWire.Message
                 || type == BelloReactionWire.Message
@@ -736,6 +740,11 @@ namespace EtgMultiplayer
             { HandleEnemyKillProgressAck(packet, connection); return; }
             if (packet[4] == MsgBossFlagProgressAck)
             { HandleBossFlagProgressAck(packet, connection); return; }
+            if (packet[4] == DrillRoomWire.Message && packet[5] == (byte)DrillRoomOperation.Acknowledgement)
+            {
+                if (currentEnvelopeBinding == connection.originBinding) HandleDrillRoomAcknowledgement(packet, connection);
+                return;
+            }
             if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)
             {
                 if (packet[4] == MsgPlayerViewport) ViewportGateRejected("host recovery pending", "slot=" + connection.assignedSlot);
@@ -783,6 +792,9 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, connection.assignedSlot);
             }
             else if (packet[4] == BelloReactionWire.Message) HandleBelloFiring(packet, connection);
+            else if (packet[4] == ChallengeRoomWire.Message) HandleClientRoomChallengePacket(packet, connection);
+            else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
+            else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);
             else if (packet[4] == MsgProjectileContact) HandleProjectileContact(packet, source);
             else if (packet[4] == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(packet, source);

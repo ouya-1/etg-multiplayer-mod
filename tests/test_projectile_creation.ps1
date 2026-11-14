@@ -1,7 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Out, [string]$Case = 'all', [switch]$ExpectFailure,
-    [ValidateSet('None', 'NoDefer', 'NoSeed', 'NoGate')][string]$Mutation = 'None')
+    [ValidateSet('None', 'NoDefer', 'NoSeed', 'NoGate')][string]$Mutation = 'None',
+    [string]$ParserDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $Out = [IO.Path]::GetFullPath($Out)
@@ -48,7 +49,7 @@ function Invoke-Mutation([string]$body, [string]$name) {
     return $body.Replace($from, $to)
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$parser = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parser = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $parser $_ }
 $null = New-Item -ItemType Directory -Path $Out
@@ -64,7 +65,7 @@ try {
     }
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $names = @('NetworkProjectile', 'ProjectileRecordSize', 'projectileTrailStoppingField', 'TrapOwnerFamily', 'remoteProjectiles',
-        'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived',
+        'remoteProjectileIds', 'pendingProjectiles', 'removedProjectileIds', 'projectileSnapshotsReceived', 'projectileUnknownRemovals',
         'scratchPendingProjectileIds', 'scratchExpiredProjectileIds', 'scratchRemoteProjectileStates',
         'remoteProjectileTickActive', 'HandleProjectileSnapshot', 'IsProjectileSampleNewer',
         'TickRemoteProjectiles', 'CreateRemoteProjectile', 'DestroyRemoteProjectile',

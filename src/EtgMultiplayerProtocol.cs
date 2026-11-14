@@ -679,9 +679,18 @@ namespace EtgMultiplayer
         public const byte Revision = 255;
         // #505: compatibility 273 adds own-character flags to qualified Dragun E9 consumption.
         // #508/#515/#543/#547: compatibility 274 extends E7 to 20B with finite stats and own Master run.
+        // 275: 八项原终点/本人模式与平台成就内容融合，wire byte255不变。
+        // #457/#458/#488/#493: compatibility 277 adds room/adrenaline/circle/friendly-fire as EC/ED/EE/EF;
+        // Marine E1, Ghost E2/E3/E4 and gameplay wire byte255 retain their existing contracts.
+        // #480: compatibility 279 adds each participant's native save slot to recovery payloads;
+        // current channels and gameplay wire byte255 stay unchanged.
         // 八项原终点/本人模式与平台成就内容融合，wire byte255不变。
+        // #476: compatibility 280 adds DrillRoomWire 0xF8/80B for shared runtime rooms,
+        // participants and current-state recovery; Drill profile13 leaves Revive profile12 intact,
+        // and gameplay wire byte255 stays unchanged.
         // #921/#923: compatibility 276 preserves coin terminal state and separates intro dummy/shadow flags.
-        public const int CompatibilityRevision = 276;
+        // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
+        public const int CompatibilityRevision = 280;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -121,7 +121,8 @@ namespace EtgMultiplayer
             if (records == null || count <= 0 || count > MaxRecords || start < 0
                 || start + count > records.Length) return null;
             byte[] data = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            // 复用既有小端 writer；每条记录只写入返回的数据报，不再生成字段临时数组。
+            ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[5] = (byte)count;
             data[6] = revision;
@@ -131,21 +132,21 @@ namespace EtgMultiplayer
                 Record record = records[start + i];
                 if (!ValidRecord(record)) return null;
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.id), 0, data, at, 2);
+                ProjectileWire.WriteUInt16(data, at, record.id);
                 data[at + 2] = record.slot;
                 data[at + 3] = record.flags;
-                Array.Copy(BitConverter.GetBytes(record.pathHash), 0, data, at + 4, 4);
-                Array.Copy(BitConverter.GetBytes(record.clipHash), 0, data, at + 8, 4);
-                Array.Copy(BitConverter.GetBytes(record.clipIndex), 0, data, at + 12, 2);
+                ProjectileWire.WriteUInt32(data, at + 4, record.pathHash);
+                ProjectileWire.WriteUInt32(data, at + 8, record.clipHash);
+                ProjectileWire.WriteUInt16(data, at + 12, record.clipIndex);
                 data[at + 14] = record.frame;
                 data[at + 15] = record.generation;
-                Array.Copy(BitConverter.GetBytes(record.x), 0, data, at + 16, 2);
-                Array.Copy(BitConverter.GetBytes(record.y), 0, data, at + 18, 2);
-                Array.Copy(BitConverter.GetBytes(record.z), 0, data, at + 20, 2);
-                Array.Copy(BitConverter.GetBytes(record.rotation), 0, data, at + 22, 2);
-                Array.Copy(BitConverter.GetBytes(record.scaleX), 0, data, at + 24, 2);
-                Array.Copy(BitConverter.GetBytes(record.scaleY), 0, data, at + 26, 2);
-                Array.Copy(BitConverter.GetBytes(record.seq), 0, data, at + 28, 4);
+                ProjectileWire.WriteUInt16(data, at + 16, unchecked((ushort)record.x));
+                ProjectileWire.WriteUInt16(data, at + 18, unchecked((ushort)record.y));
+                ProjectileWire.WriteUInt16(data, at + 20, unchecked((ushort)record.z));
+                ProjectileWire.WriteUInt16(data, at + 22, unchecked((ushort)record.rotation));
+                ProjectileWire.WriteUInt16(data, at + 24, unchecked((ushort)record.scaleX));
+                ProjectileWire.WriteUInt16(data, at + 26, unchecked((ushort)record.scaleY));
+                ProjectileWire.WriteUInt32(data, at + 28, record.seq);
             }
             return data;
         }

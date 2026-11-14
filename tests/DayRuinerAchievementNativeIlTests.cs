@@ -147,14 +147,15 @@ internal static class DayRuinerAchievementNativeIlTests
                 "candidate-wrapper-branches-use-real-glitter47-and-jammed53");
             MethodDefinition publisher = Method(plugin, "PublishSharedBossProgress");
             Instruction[] publisherBody = publisher.Body.Instructions.ToArray();
+            Instruction[] deliveryBody = Method(plugin, "PublishBossFlagProgress").Body.Instructions.ToArray();
             Check(!publisherBody.Any(IsSetFlag)
                 && !publisherBody.Any(instruction => Calls(instruction, "PlatformInterface", "AchievementUnlock"))
                 && !publisherBody.Any(instruction => Calls(instruction, "AIActor", "PreDeath")),
                 "candidate-publisher-is-delivery-only");
             Check(publisher.Parameters.Any(parameter => parameter.ParameterType.FullName == "System.Nullable`1<Achievement>"),
                 "candidate-publisher-carries-optional-typed-achievement");
-            int kindOffset = IndexOf(publisherBody, instruction => Constant(instruction) == 5, 0);
-            int valueOffset = IndexOf(publisherBody, instruction => Constant(instruction) == 16, 0);
+            int kindOffset = IndexOf(deliveryBody, instruction => Constant(instruction) == 5, 0);
+            int valueOffset = IndexOf(deliveryBody, instruction => Constant(instruction) == 16, 0);
             Check(kindOffset >= 0 && valueOffset > kindOffset,
                 "candidate-publisher-retains-kind5-and-value16-offset-sites");
             Check(publisherBody.Any(instruction => {
@@ -162,12 +163,16 @@ internal static class DayRuinerAchievementNativeIlTests
                 return method != null && method.Name == "get_Value"
                     && method.DeclaringType.FullName == "System.Nullable`1<Achievement>";
             }), "candidate-publisher-reads-typed-achievement-value");
-            Check(plugin.Methods.Count(method => method.HasBody && method.Body.Instructions.Any(
-                    instruction => Calls(instruction, plugin.FullName, "PublishSharedBossProgress"))) == 2,
-                "candidate-publisher-has-two-real-source-callers");
+            string[] deliveryCallers = plugin.Methods.Where(method => method.HasBody && method.Body.Instructions.Any(
+                instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress")))
+                .Select(method => method.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            Check(deliveryCallers.SequenceEqual(new[] {
+                "PublishSharedBossProgress", "RegisterStoryPastStat", "RegisterSuperRushMeta",
+                "SetPersonalCharacterProgressFlag", "SetSharedBossFlag", "SetStoryPastFlag"
+            }), "candidate-shared-delivery-keeps-exact-world-platform-personal-and-story-source-callers");
             Instruction[] ordinary = Method(plugin, "SetSharedBossFlag").Body.Instructions.ToArray();
             Check(ordinary.Count(IsSetFlag) == 1 && ordinary.Any(
-                    instruction => Calls(instruction, plugin.FullName, "PublishSharedBossProgress")),
+                    instruction => Calls(instruction, plugin.FullName, "PublishBossFlagProgress")),
                 "candidate-ordinary-source-retains-one-original-flag-write");
 
             Instruction[] receive = Method(plugin, "HandleBossFlagProgress").Body.Instructions.ToArray();
@@ -185,9 +190,9 @@ internal static class DayRuinerAchievementNativeIlTests
                 "candidate-client-typed-path-reads-value16-and-original-default-playerindex");
             Check(!receive.Any(instruction => Calls(instruction, "AIActor", "PreDeath")
                     || Calls(instruction, "AIActor", "HandleRewards")
-                    || Calls(instruction, "ShaderProjModifier", "projectile_OnHitEnemy")
-                    || Calls(instruction, "GameStatsManager", "RegisterStatChange")),
-                "candidate-client-does-not-replay-native-ai-actor-shader-or-stat");
+                    || Calls(instruction, "ShaderProjModifier", "projectile_OnHitEnemy"))
+                && receive.Count(instruction => Calls(instruction, "GameStatsManager", "RegisterStatChange")) == 2,
+                "candidate-client-does-not-replay-native-ai-actor-shader-and-keeps-two-past-stat-consumers");
             Check(receive.Count(IsSetFlag) == 5, "candidate-client-retains-ordinary-flag-consumer");
             Check(receive.Any(instruction => Constant(instruction) == jammedFlag)
                 && receive.Any(instruction => Constant(instruction) == jammed)
@@ -221,9 +226,9 @@ internal static class DayRuinerAchievementNativeIlTests
             Check(Convert.ToByte(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
                     .Single(field => field.Name == "Revision").Constant) == 255
                 && Convert.ToInt32(candidate.MainModule.GetType("EtgMultiplayer.WireProtocol").Fields
-                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 275
-                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.275.0",
-                "candidate-200-protocol-and-version-match");
+                    .Single(field => field.Name == "CompatibilityRevision").Constant) == 280
+                && (string)plugin.Fields.Single(field => field.Name == "PluginVersion").Constant == "0.280.0",
+                "candidate-280-protocol-and-version-match");
             Check(Convert.ToByte(plugin.Fields.Single(field => field.Name == "MsgBossFlagProgress").Constant) == 0xE9
                 && Convert.ToByte(plugin.Fields.Single(field => field.Name == "MsgBossFlagProgressAck").Constant) == 0xEA,
                 "candidate-boss-progress-opcodes-unchanged");

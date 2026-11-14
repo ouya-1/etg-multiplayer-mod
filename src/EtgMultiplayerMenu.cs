@@ -626,8 +626,9 @@ namespace EtgMultiplayer
             {
                 if (networkMenuView != NetworkMenuView.Choose) return;
                 if (BeginHostContinuation()) EnterFoyerFromNetworkMenu();
-                else networkMenuStatus.Text = MenuText("HOST CHECKPOINT UNAVAILABLE",
-                    "\u4e3b\u673a\u68c0\u67e5\u70b9\u65e0\u6cd5\u6062\u590d");
+                else networkMenuStatus.Text = string.IsNullOrEmpty(hostCheckpointError)
+                    ? MenuText("HOST CHECKPOINT UNAVAILABLE", "\u4e3b\u673a\u68c0\u67e5\u70b9\u65e0\u6cd5\u6062\u590d")
+                    : hostCheckpointError;
             });
             networkAddressLabel = CreateNetworkMenuLabel("EtgmAddressLabel", 55f, 38f);
             networkAddressInput = networkMenu.AddControl<NetworkAddressTextbox>();
@@ -755,8 +756,8 @@ namespace EtgMultiplayer
                 : MenuText("MULTIPLAYER", "多人联机");
             networkHostButton.Text = MenuText("HOST GAME", "\u4f5c\u4e3a\u4e3b\u673a");
             networkJoinButton.Text = MenuText("JOIN GAME", "\u52a0\u5165\u6e38\u620f");
-            networkReconnectButton.Text = MenuText("REJOIN LAST RUN", "\u91cd\u65b0\u52a0\u5165\u4e0a\u4e00\u5c40");
-            networkContinueHostButton.Text = MenuText("CONTINUE LAST RUN", "\u7ee7\u7eed\u4e0a\u4e00\u5c40");
+            networkReconnectButton.Text = "重新加入上一局（槽 " + SaveManager.CurrentSaveSlot + "）";
+            networkContinueHostButton.Text = "继续上一局（槽 " + SaveManager.CurrentSaveSlot + "）";
             // 标签别再写 Ctrl+V 提示（太长会被 logo 压住，用户截图），提示移到下方状态行。
             networkAddressLabel.Text = MenuText("HOST ADDRESS OR STEAM LOBBY ID", "主机地址或 Steam 房间号");
             networkSteamHostButton.Text = roomOpen
@@ -786,7 +787,7 @@ namespace EtgMultiplayer
             networkConnectButton.Text = MenuText("CONNECT", "\u8fde\u63a5");
             networkBackButton.Text = connecting ? MenuText("CANCEL", "\u53d6\u6d88") : MenuText("BACK", "\u8fd4\u56de");
             networkMenuStatus.Text = choose && availableClientJournal == null && !string.IsNullOrEmpty(recoveryError)
-                ? MenuText("RECOVERY FILE UNAVAILABLE", "\u6062\u590d\u5b58\u6863\u65e0\u6cd5\u8bfb\u53d6") : "";
+                ? recoveryError : "";
             networkHostButton.IsVisible = networkJoinButton.IsVisible = choose;
             // Steam 页两行在两种形态下都出现：无房间=创建/加入（全宽），有房间=邀请/离开
             //（四格大厅的右列半宽按钮）。文案在上方按 roomOpen 切换。
@@ -895,11 +896,16 @@ namespace EtgMultiplayer
                 networkSteamCreateButton.RelativePosition = new Vector3(0f, 342f * s, 0f);
             }
             if (networkContinueHostButton.IsVisible)
-                networkMenuStatus.Text = MenuText("FLOOR CHECKPOINT ", "\u5173\u5361\u8d77\u70b9\u68c0\u67e5\u70b9 ")
+                networkMenuStatus.Text = "存档槽 " + SaveManager.CurrentSaveSlot + " · "
+                    + MenuText("FLOOR CHECKPOINT ", "\u5173\u5361\u8d77\u70b9\u68c0\u67e5\u70b9 ")
                     + availableHostCheckpoint.floor.generation;
-            else if (choose && !string.IsNullOrEmpty(hostCheckpointError))
-                networkMenuStatus.Text = MenuText("HOST CHECKPOINT UNAVAILABLE",
-                    "\u4e3b\u673a\u68c0\u67e5\u70b9\u65e0\u6cd5\u8bfb\u53d6");
+            else if (choose && !networkReconnectButton.IsVisible && !string.IsNullOrEmpty(hostCheckpointError))
+                networkMenuStatus.Text = hostCheckpointError;
+            else if (choose && networkReconnectButton.IsVisible)
+                networkMenuStatus.Text = "存档槽 " + SaveManager.CurrentSaveSlot + " · 重新加入本人上一局。";
+            else if (choose && !networkReconnectButton.IsVisible && string.IsNullOrEmpty(networkMenuStatus.Text))
+                networkMenuStatus.Text = "当前存档槽 " + SaveManager.CurrentSaveSlot
+                    + " 没有可继续的联机记录；其他槽的记录不会代入。";
             networkMenuStatus.RelativePosition = new Vector3(0f, (choose ? statusRow : joinStatusRow * s), 0f);
             networkMenuStatus.Height = (choose ? 62f : 76f) * s;
             // 地址标签/地址框/连接键**只属于**加入页与连接页。Steam 房间页把它们全部隐藏——

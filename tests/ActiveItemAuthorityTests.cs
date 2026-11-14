@@ -13,9 +13,9 @@ using UnityEngine;
 // PendingActiveItemRequest and the fields/constants they read.  The stand-ins below exist only for
 // the Unity/native object boundaries (Vector2/GameObject/PickupObjectDatabase/GameManager/
 // PlayerController/HealthHaver/StatModifier), the session transport (SendWorldPacket /
-// BroadcastWorldPacket) and the two escape *world* halves that need a live dungeon - the target of
+// BroadcastWorldPacket) and the escape/Drill *world* halves that need a live dungeon - the target of
 // this suite is the client-side answer bookkeeping, and it says so instead of pretending the
-// stubbed halves were exercised.
+// stubbed halves were exercised. Drill geometry and member admission remain in their separate suite.
 namespace UnityEngine
 {
     public struct Vector2
@@ -32,6 +32,10 @@ namespace UnityEngine
             return new Vector2(scale == 0f ? 0f : a.x / scale, scale == 0f ? 0f : a.y / scale);
         }
         public IntVector2 ToIntVector2() { return new IntVector2((int)x, (int)y); }
+        public static bool operator ==(Vector2 a, Vector2 b) { return a.x == b.x && a.y == b.y; }
+        public static bool operator !=(Vector2 a, Vector2 b) { return !(a == b); }
+        public override bool Equals(object other) { return other is Vector2 && this == (Vector2)other; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
     }
     public struct Vector3
@@ -40,6 +44,7 @@ namespace UnityEngine
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static implicit operator Vector3(Vector2 v) { return new Vector3(v.x, v.y, 0f); }
         public static implicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
+        public Vector2 XY() { return new Vector2(x, y); }
     }
     public struct Quaternion { public static Quaternion identity = new Quaternion(); }
     public class Object
@@ -202,6 +207,7 @@ public class RoomArea
     public IntVector2 basePosition;
     public string PrototypeRoomName = "room";
     public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.NORMAL;
+    public bool PrototypeLostWoodsRoom;
     public PrototypeDungeonRoom.RoomNormalSubCategory PrototypeRoomNormalSubcategory =
         PrototypeDungeonRoom.RoomNormalSubCategory.NORMAL;
 }
@@ -212,6 +218,8 @@ public class RoomHandler
     public bool IsStandardRoom = true;
     public bool EverHadEnemies = true;
     public bool IsShop;
+    public bool CompletelyPreventLeaving;
+    public IEnumerable<IPlayerInteractable> GetRoomInteractables() { return new IPlayerInteractable[0]; }
     public int enemies;
     public int resets;
     public int GetActiveEnemiesCount(ActiveEnemyType type) { return enemies; }
@@ -251,6 +259,16 @@ public class DungeonData
 }
 public class Dungeon { public DungeonData data = new DungeonData(); }
 public class TeleporterPrototypeItem : PlayerItem { }
+// Native Drill surfaces required by the real authority branches, not exercised by this suite.
+public class PaydayDrillItem : PlayerItem { }
+public interface IPlayerInteractable { }
+public class Chest : IPlayerInteractable
+{
+    public Transform transform = new Transform();
+    public bool IsLocked, IsLockBroken, IsMimic;
+    public float GetOverrideMaxDistance() { return 1f; }
+    public float GetDistanceToPoint(Vector2 point) { return ((Vector2)transform.position - point).magnitude; }
+}
 public class SpawnObjectPlayerItem : PlayerItem
 {
     public bool RequireEnemiesInRoom;
@@ -404,6 +422,22 @@ namespace EtgMultiplayer
         // the answer the product encodes); these are the session/native surfaces it reads.
         private bool hosting = true;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        // Drill world/member state is an explicit boundary. None of the authority cases starts a Drill.
+        private sealed class DrillTransitionContext
+        {
+            public RoomHandler Source;
+            public bool LocalEntered;
+            public Vector2 OriginalChestPosition;
+        }
+        private readonly Dictionary<int, DrillTransitionContext> drillHostRooms = new Dictionary<int, DrillTransitionContext>();
+        private readonly Dictionary<int, DrillTransitionContext> drillClientRooms = new Dictionary<int, DrillTransitionContext>();
+        private Chest pendingDrillRequestChest;
+        private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
+        private void StartRequestedDrill(PaydayDrillItem item, Chest chest)
+        {
+            throw new NotSupportedException("Drill world execution is outside this authority fixture.");
+        }
         // The real roster the product reads to tell "this seat is still held by a live participant" from
         // "the connection is gone": an explicit departure removes the entry, a timed-out connection keeps
         // it while the session runs (src/EtgMultiplayerSession.cs:891-896/1053 vs :871).
@@ -412,6 +446,7 @@ namespace EtgMultiplayer
         {
             public int assignedSlot;
             public Guid incarnationId;
+            public RoomHandler Room;
         }
         private readonly Dictionary<int, Vector2> coopPositions = new Dictionary<int, Vector2>();
         private bool TryCoopPosition(int slot, out Vector2 position)

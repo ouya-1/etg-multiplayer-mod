@@ -111,6 +111,7 @@ namespace EtgMultiplayer
         // incarnation; the host is told through the binding it hands back.
         private void RotateLocalIncarnation(string reason)
         {
+            localAdrenalineAttempts.Clear();
             connectionNonce++;
             localIncarnationId = Guid.Empty;
             EnsureLocalIncarnation();
@@ -142,6 +143,7 @@ namespace EtgMultiplayer
         private void ReleasePeerOrigin(Peer peer)
         {
             if (peer == null || peer.originBinding == 0u) return;
+            foreach (AdrenalineRoomState state in adrenalineRooms.Values) state.RemoteAttempts.Remove(peer.originBinding);
             originBindings.Release(peer.originBinding);
             peer.originBinding = 0u;
             peer.spiceStage = 0;
@@ -515,6 +517,16 @@ namespace EtgMultiplayer
             }
             if (returning != null && returning.handle.IsValid && !returning.handle.Equals(endpoint))
                 peers.Remove(returning.handle);
+            if (peer.admissionAttempt != attempt)
+            {
+                CaptureDrillParticipantPosition(peer);
+                peer.drillRoomReplayCursor = 0;
+                peer.drillRoomAcknowledgedCursor = 0;
+                peer.drillRoomRetryAt = 0f;
+                peer.drillRoomReplayCut = 0;
+                peer.drillRoomReplayStarted = false;
+                peer.loadedFloor = 0;
+            }
             peer.assignedSlot = assignedSlot;
             peer.contentVerified = true;
             // 第 16 轮（会话丢失定性，纯读数）：这条 hello 回应**发往它的来源端点**（下面是
