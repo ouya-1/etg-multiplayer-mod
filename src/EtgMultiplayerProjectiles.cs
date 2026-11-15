@@ -1654,7 +1654,7 @@ namespace EtgMultiplayer
                     BitConverter.ToSingle(packet, offset + 44));
                 float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
                 if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind))
-                    || (flags & ~(15 | 0x10 | 0x20 | 0x40 | 0x80)) != 0 || damage < 0f
+                    || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y) || !IsFinite(stoppingTrailLifetime)
