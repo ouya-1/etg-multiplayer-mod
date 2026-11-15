@@ -425,6 +425,7 @@ namespace EtgMultiplayer
                 || type == EnemyFormWire.Message
                 || type == StatusCrystalsWire.Message
                 || type == ChallengeRoomWire.Message
+                || type == NpcOxSourceWire.Message
                 || type == AdrenalineWire.Message
                 || type == ChallengeCircleWire.Message
                 || type == ChallengeFriendlyFireWire.Message
@@ -800,6 +801,7 @@ namespace EtgMultiplayer
             }
             else if (packet[4] == BelloReactionWire.Message) HandleBelloFiring(packet, connection);
             else if (packet[4] == ChallengeRoomWire.Message) HandleClientRoomChallengePacket(packet, connection);
+            else if (packet[4] == NpcOxSourceWire.Message) HandleClientNpcOxSource(packet, connection);
             else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
             else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);

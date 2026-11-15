@@ -2085,6 +2085,7 @@ namespace EtgMultiplayer
             ProfileMark("vitals");
             TickNetworkRooms(dt);
             TickNetworkChallengeRooms(dt);
+            TickNpcOxSources(dt);
             TickNetworkAdrenaline(dt);
             TickRoomChallengePlaceables();
             TickForgeHammers();
@@ -7185,6 +7186,7 @@ namespace EtgMultiplayer
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
             else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
+            else if (type == NpcOxSourceWire.Message) { if (IsClient) HandleNpcOxSource(data); }
             else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
             else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
             else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
@@ -7243,6 +7245,8 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case NpcOxSourceWire.Message:
+                    return NpcOxSourceWire.IsValid(data, ProtocolRevision);
                 case MsgSuperhotReport:
                 case MsgSuperhotState:
                     {

@@ -907,6 +907,7 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearNpcOxSources();
             localNpcGunslingTarget = null;
             challengeSnapshotSequence = receivedChallengeSnapshot = 0;
             ClearNetworkChallengeRooms();

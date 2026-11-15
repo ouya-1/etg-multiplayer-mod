@@ -469,6 +469,7 @@ namespace EtgMultiplayer
                         player.WarpToPoint(restore.snapshot.position, false, true);
                     RestoreNpcOxItems(restore);
                     RestoreNpcJailRecovery(restore);
+                    RestoreNpcOxSources(restore);
                 }
                 RequireRecoveryManagedInputs(restore);
                 InstallNpcContributionRecords(restore.contributions);

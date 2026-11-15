@@ -669,6 +669,7 @@ namespace EtgMultiplayer
             if (journal == null || journal.epoch != sessionEpoch || journal.identity != participantId
                 || journal.slot != mySlot || journal.host != ParticipantForSlot(0) || journal.floor > myFloor)
                 return false;
+            PrepareNpcOxRecovery(journal);
             if (journal.floor == myFloor) return true;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (player == null || !NativePlayerInputReady(player)) return false;
