@@ -396,6 +396,7 @@ namespace EtgMultiplayer
             {
                 Peer player = kv.Value;
                 player.poseGate.Watermark.Reset(reason, WireProtocol.OriginKey(player.originBinding), session);
+                player.hasLifeOrbReleasePose = false;
                 ResetRemotePoseSpatialState(player);
             }
             poseNamespaceResets++;
@@ -408,6 +409,7 @@ namespace EtgMultiplayer
             if (peer == null) return;
             peer.poseGate.Watermark.Reset("connection-released", Guid.Empty,
                 new WireSessionKey(wireSessionId, sessionEpoch));
+            peer.hasLifeOrbReleasePose = false;
             ResetRemotePoseSpatialState(peer);
         }
 
@@ -423,6 +425,7 @@ namespace EtgMultiplayer
                 && player.poseGate.Watermark.Session.Equals(session)) return;
             player.poseGate.Watermark.Reset(player.poseGate.Watermark.Resets > 0UL ? "rebind" : "bind",
                 originKey, session);
+            player.hasLifeOrbReleasePose = false;
             ResetRemotePoseSpatialState(player);
             poseNamespaceResets++;
         }

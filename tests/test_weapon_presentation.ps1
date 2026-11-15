@@ -50,6 +50,7 @@ $members = @{
         '?GunAtlasPositiveRecheckSeconds','?GunHashResourceUsable',
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
+        '?GunVfxLifeOrbRelease','?FlagLifeOrbRelease',
         'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
         'reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
         'remoteGunVfxReplay','remoteGunVfxRetire',
