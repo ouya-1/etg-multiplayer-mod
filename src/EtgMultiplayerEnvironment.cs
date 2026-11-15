@@ -71,6 +71,7 @@ namespace EtgMultiplayer
             public bool chestCarryApplied;
             public bool coopChest;
             public bool chestRevival;
+            public bool truthChest;
         }
 
         private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
@@ -397,7 +398,8 @@ namespace EtgMultiplayer
                     if ((request.packet[25] == FireplaceWire.EnvironmentKind
                         || request.packet[25] == KickableWire.EnvironmentKind
                         || request.packet[25] == TorchWire.EnvironmentKind
-                        || request.packet[25] == DemonFaceWaterWire.EnvironmentKind) && queue.connection != null)
+                        || request.packet[25] == DemonFaceWaterWire.EnvironmentKind
+                        || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
                     SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
                         BitConverter.ToInt32(request.packet, 8), 0f);
@@ -406,7 +408,22 @@ namespace EtgMultiplayer
                 if (queue.connection != null && queue.connection.environmentInFlight > 0)
                     queue.connection.environmentInFlight--;
                 long deferredStart = profileClock.ElapsedTicks;
-                if (request.packet[25] == FireplaceWire.EnvironmentKind)
+                if (request.packet[25] == EnvironmentChest && request.packet[24] == EnvironmentTruthChestUnsealed)
+                {
+                    int id = BitConverter.ToInt32(request.packet, 8);
+                    byte answer = ApplyTruthChestRequest(id);
+                    if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
+                    {
+                        queue.requests.Enqueue(request);
+                        pendingHostEnvironmentCount++;
+                        queue.connection.environmentInFlight++;
+                        continue;
+                    }
+                    if (answer == EnvironmentAckBusy) answer = EnvironmentAckUnknown;
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn, id, 0f);
+                }
+                else if (request.packet[25] == FireplaceWire.EnvironmentKind)
                 {
                     byte answer = ApplyFireplaceRequest(request.packet, request.slot,
                         Time.unscaledTime - request.receivedAt < FireplacePositionWaitSeconds);
@@ -576,7 +593,7 @@ namespace EtgMultiplayer
                 {
                     int attempts;
                     if ((IsColumnTerminalStatus(kind, status)
-                            || (kind == EnvironmentChest && status == EnvironmentChestCarried))
+                            || (kind == EnvironmentChest && (status == EnvironmentChestCarried || (packet[27] & 4) != 0)))
                         && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
                         && attempts >= EnvironmentReplayMaxAttempts)
                     {
@@ -669,6 +686,7 @@ namespace EtgMultiplayer
 
         private void InstallEnvironmentHooks(Harmony harmony)
         {
+            InstallTruthChestHooks(harmony);
             InstallMirrorShatterHooks(harmony);
             InstallFireplaceHooks(harmony);
             InstallKickableHooks(harmony);
@@ -1207,8 +1225,9 @@ namespace EtgMultiplayer
             if (kickable && (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out kickableValue)
                 || kickableValue.Slot != connection.assignedSlot)) return;
             byte status = packet[24];
+            bool truthChest = packet[25] == EnvironmentChest && status == EnvironmentTruthChestUnsealed;
             if (!torch && !demonFace && status != EnvironmentDamaged && status != EnvironmentFlipRequest
-                && status != EnvironmentTrapRequest) return;
+                && status != EnvironmentTrapRequest && !truthChest) return;
             int id = torch ? torchValue.Id : demonFace ? water.Id : BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
             float damage = torch || demonFace ? 0f : BitConverter.ToSingle(packet, 28);
@@ -1267,7 +1286,7 @@ namespace EtgMultiplayer
             // overflow its reliable capacity (plan 7.2) while honest requests
             // waited a frame each behind dead work.  No native call runs here:
             // every branch is a dictionary lookup or a flag test.
-            if (!fireplace && !kickable && !torch && !demonFace && EnvironmentRequestAnswersWithoutWork(id, kind))
+            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
                 environmentTerminalAtAdmission++;
                 ReplyEnvironmentTerminalState(id, txn, connection.handle);
@@ -1282,7 +1301,7 @@ namespace EtgMultiplayer
             }
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
-            ledger.Admit(txn, fireplace || kickable || torch || demonFace ? EnvironmentAckBusy : EnvironmentAckApplied);
+            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest ? EnvironmentAckBusy : EnvironmentAckApplied);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
             pending.demonFaceWater = water;
@@ -1721,7 +1740,7 @@ namespace EtgMultiplayer
 
         private bool OpenChestForClient(int id, Vector2 position)
         {
-            Chest chest = FindChestCarrySource(id, position);
+            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
             if (chest == null || chest.pickedUp) return false;
             GameManager gm = GameManager.Instance;
             PlayerController opener = gm != null ? gm.PrimaryPlayer : null;
@@ -1787,14 +1806,20 @@ namespace EtgMultiplayer
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             state.coopChest = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(__instance) == "coop_chest_open";
+            state.truthChest = __instance.IsTruthChest;
             plugin.PublishEnvironmentState(state, EnvironmentOpened);
         }
 
         private bool TryReplayChestOpen(int id, Vector2 position)
         {
             if (IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindChestCarrySource(id, position);
+            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
             if (chest == null) return false;
+            if (chest.IsTruthChest)
+            {
+                if (chest.IsBroken) return true;
+                ApplyTruthChestUnseal(chest);
+            }
             if (chest.pickedUp && chest.IsOpen) return true;
             if (ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
             // Visual-only replay.  The authoritative loot arrives through the
@@ -2110,11 +2135,11 @@ namespace EtgMultiplayer
                 + " was rejected by the host (txn=" + txn + ")");
         }
 
-        private void ClearPendingEnvironmentRequestsForObject(int id)
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
         {
             List<uint> answered = null;
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
-                if (request.Value.id == id)
+                if (request.Value.id == id && (status == 0 || request.Value.packet[24] == status))
                 {
                     if (answered == null) answered = new List<uint>();
                     answered.Add(request.Key);
@@ -2123,7 +2148,8 @@ namespace EtgMultiplayer
             for (int i = pendingEnvironmentSends.Count - 1; i >= 0; i--)
             {
                 byte[] packet = pendingEnvironmentSends[i];
-                if (BitConverter.ToInt32(packet, 8) == id && IsTerminalEnvironmentRequest(packet))
+                if (BitConverter.ToInt32(packet, 8) == id
+                    && (status != 0 ? packet[24] == status : IsTerminalEnvironmentRequest(packet)))
                 {
                     pendingEnvironmentSends.RemoveAt(i);
                     clearedQueued++;
@@ -2581,7 +2607,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
             packet[24] = status;
             packet[25] = state.kind;
-            packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0));
+            packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0) | (state.truthChest ? 4 : 0));
             Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
@@ -2648,9 +2674,9 @@ namespace EtgMultiplayer
             // the "status > EnvironmentTriggered" ceiling.  A column admits ONLY
             // its two authoritative statuses (cracked / broken); any other
             // status for that kind is rejected here and again at replay.
-            if (id <= 0 || revision == 0 || packet[27] > 3
+            if (id <= 0 || revision == 0 || packet[27] > (kind == EnvironmentChest ? 7 : 3)
                 || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)
-                    && !(kind == EnvironmentChest && status == EnvironmentChestCarried))
+                    && !(kind == EnvironmentChest && (status == EnvironmentChestCarried || status == EnvironmentTruthChestUnsealed)))
                 || kind < EnvironmentMinor || kind > EnvironmentColumn
                 || (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)
                 || (kind == EnvironmentDragunBridge && status != EnvironmentTriggered)) return;
@@ -2699,7 +2725,7 @@ namespace EtgMultiplayer
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
                 position = position, hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
-                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0 };
+                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0 };
             if (kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 state.chestCarrySlot = packet[EnvironmentFlipDirectionOffset];
@@ -2716,7 +2742,8 @@ namespace EtgMultiplayer
             }
             // Alive synchronizes HP, not unacknowledged damage transactions.
             // Preserve object-wide cleanup for the existing non-Alive states.
-            if (status != EnvironmentAlive) ClearPendingEnvironmentRequestsForObject(id);
+            if (status != EnvironmentAlive)
+                ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0);
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
             if (!EnvironmentReplayAllowed())
             {
@@ -2757,6 +2784,9 @@ namespace EtgMultiplayer
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             if (kind == EnvironmentChest && packet[24] == EnvironmentChestCarried)
                 return TryReplayChestCarrySource(id, position);
+            if (kind == EnvironmentChest && packet[24] == EnvironmentTruthChestUnsealed)
+                return TryReplayTruthChestUnseal(id);
+            if (kind == EnvironmentChest && packet[24] == EnvironmentBroken && (packet[27] & 4) != 0) return true;
             if (kind == EnvironmentTrap)
             {
                 BasicTrapController trap = FindTrap(id, position);
@@ -3657,6 +3687,7 @@ namespace EtgMultiplayer
             foreach (EnvironmentState state in environmentStates.Values)
                 if ((state.destroyed || state.lastStatus == EnvironmentOpened
                         || state.lastStatus == EnvironmentChestCarried
+                        || state.lastStatus == EnvironmentTruthChestUnsealed
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered))
                     && Time.unscaledTime - state.lastPublished > 0.75f)
                     PublishEnvironmentState(state, state.lastStatus);
