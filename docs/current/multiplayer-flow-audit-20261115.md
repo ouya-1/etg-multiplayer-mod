@@ -115,7 +115,7 @@ PR1084已合入`58073f0e`，#1083按源码已合入、实机未验关闭；合�
 
 ### #1085 / 草稿PR1086：同层重启恢复Clone等待资格
 
-基线`009f4176`，隔离树`etgm-flow-clone-recovery-20261115`。实际Capture仅在倒地且真实localCloneWaiting时保存既有bit4；成功completion按原journal的死亡/层、host life未复活/未推进死亡及最终仍倒地重算位，再发布到本地waiting。允许host life死亡计数尚落后，不从持有物/ACK推导旧缺位资格，hostResume无receipt保持原路径。12行产品候选已推，0/3（+0），独立静核无阻断，真实方法夹具与回归进行中；原#521的2/3不变，枪魂/英雄另审。未实机/部署/发行，未用WINDOW。
+基线`009f4176`，隔离树`etgm-flow-clone-recovery-20261115`。实际Capture仅在倒地且真实localCloneWaiting时保存既有bit4；成功completion按原journal的死亡/层、host life未复活/未推进死亡及最终仍倒地重算位，再发布到本地waiting。允许host life死亡计数尚落后，不从持有物/ACK推导旧缺位资格，hostResume无receipt保持原路径。12行产品候选已推，独立静核无阻断。`09a76858`专项25/0、旧completion252/49失败；暂停后续负控/编译，真实保护顺序缺陷由#1098修，另5合成边界保留。0/3（+0）；原#521的2/3不变，枪魂/英雄另审。未实机/部署/发行，未用WINDOW。
 
 ### #1087 / PR1088已合入：同高亮仍提交恢复角色
 
@@ -125,7 +125,13 @@ PR1088已合入`5b3091eb`，#1087按源码已合入、实机未验关闭；独�
 
 ### #1094 / 草稿PR1095：取消加入退休恢复待办并通知主机
 
-基线`58073f0e`，主树`etgm-play-flow-20261115`切`fix/flow-cancel-join-recovery-20261115`。未准入即可设置的pendingClientJournal在取消后残留，能阻塞随后自建房；已准入但仍Connecting时取消也漏leave。现先以旧句柄发既有leave，再走ResetLocalSessionState，最后保原Steam取消和页面返回。回厅原退休尾部提为共用RetireSessionRecovery，离会先释放保护/退休本次恢复，保available记录和磁盘，不安排旧角色重选。普通断线恢复不接终止清理，不改GUID生命周期。0/3（+0），产品已推，独立夹具/核验进行中。
+基线`58073f0e`，主树`etgm-play-flow-20261115`切`fix/flow-cancel-join-recovery-20261115`。未准入即可设置的pendingClientJournal在取消后残留，能阻塞随后自建房；已准入但仍Connecting时取消也漏leave。现先以旧句柄发既有leave，再走ResetLocalSessionState，最后保原Steam取消和页面返回。回厅原退休尾部提为共用RetireSessionRecovery，离会先释放保护/退休本次恢复，保available记录和磁盘，不安排旧角色重选。普通断线恢复不接终止清理，不改GUID生命周期。0/3（+0），产品独核无阻断；`6608ca79`首轮夹具DumpLinkLedger误用PeerHandle而非Peer，CS1502/1503未测试，正在修订并补Steam两条OR分支/退厅时状态断言，旧失败保。
+
+### #1098 / 草稿PR1099：幽灵恢复保护写入顺序
+
+基线`5b3091eb`，隔离树`etgm-flow-recovery-damage-order-20261115`。旧completion恢复前先把nativeDamage预期改成coop保存值（常false），但新ghost表现段先校验、后写实际保护，正常true恢复保护因此触发不一致并阻止完成。`76537ab8`删提前赋值，公共helper传当前保护，尾部原计算统一还原，不改公共helper/普通复活/校验。产品独核无阻断，0/3（+0），夹具/执行待完。
+
+原252/49失败静态分解为8正常、24故障端点未到达、12退休端点未到达，与顺序缺陷吻合；另5条在碰撞字段/材质/动画/ghost手部替身后人工退休，要求每端点立即停，超出真实分组校验及原生回调保证。旧FAIL保留，不能补guard或改stub抹掉；新结果必须单列合成观察与真实产品判据，不预写全通过。
 
 英雄续审已读完整原生死亡/坑恢复尾部与完成回执：自动超时重连保内存，显式重连会清；已授权牺牲由CoopLife驱动，不能仅由journal缺bit8判故障。牺牲中途进程退出没有完整协程断点恢复保证，未据此声称已通过或另开无实现票。
 
