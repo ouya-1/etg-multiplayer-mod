@@ -535,6 +535,7 @@ namespace EtgMultiplayer
             public byte remotePhase;
             public ushort remoteOperationId;
             public byte remoteOperationFlags;
+            public uint remoteMuzzleOverrideAddress;
             public bool remoteGunGated;
             public float lastDescriptorRequestAt;
             // P0-1: the last time the host cut and sent a FRESH goop snapshot to this peer
