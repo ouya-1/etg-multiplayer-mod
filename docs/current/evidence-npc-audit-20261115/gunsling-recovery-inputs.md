@@ -59,6 +59,8 @@ runner 只清本次生成的两个提取源、fixture 副本和 exe；删除前�
 
 ## 另行待办：临时挑战最小支持方向
 
+最终交付组合与#1046共用wire255/compat291/plugin0.291.0，已保并行武器/隐藏入口。f25bd914独立完整编译494源、18引用、63PNG，0错误/102警告、compiler/runner均0；输出`%TEMP%/etgm-npc-truth-hidden-candidate-fe02b30c90914a0494e8012ecc7f7254`，compile清、DLL保当前候选。后续只改测试/文档，未重复已结束局部。此组合不提升新进程任务FSM缺证。
+
 `CheckGunslingChallengeComplete.OnEnter` 的 DAISUKE 分支只设置本机 temporary mode/target；现役 `ChallengeRooms` 禁止本地原生 EnteredCombat/Update，由 host root 驱动共享组。`ChallengeRoomTransport` 的 host snapshot 会改写 client mode，client 上行只有现有 profile/overheat/blob 等消费事件，缺客机接受此任务的通知。反证：host 发起时已有目标房过滤、远端占房组与 modifier 同步，不能说完全不支持。
 
 后续最小实现至少需接通两处：从真实接受后的 action 上报本层目标房到 host 的现有组驱动；让组的 temporary mode 与目标房能够跨 snapshot 保留。已有 GroupRecord 含 Room/Generation/Mode 可复用，但接收处目前要求 record.Mode 等于全局 root mode，不能只加一次上行后就宣布完成。普通 Daisuke root 与 temporary target 的共存、结束/离层撤销仍需定案，避免直接覆盖全局常驻模式。付款、个人任务结果、奖励和原版“目标房清空即可完成”规则保留；不能新增付款人必须在场/击杀规则，也不以禁客机全部 King 服务代实现。本轮不修改此链。
