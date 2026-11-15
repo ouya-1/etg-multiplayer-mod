@@ -203,6 +203,33 @@ namespace EtgMultiplayer
                 && ticket.local == NpcTradeLocalPayment.Prepared && trade.branch == NpcAuthorityBranch()
                 && NpcTradeCodec.Same(ticket.equipment, EncodeNpcTradeEquipment(CaptureRecoveryEquipment(pending.gun)))
                 && NpcTradeActionCurrent(pending, true);
+            if (!authorized || trade.kind != 1) return;
+            GunberMuncherController muncher = pending.service as GunberMuncherController;
+            foreach (NpcTradePayment prior in trade.payments)
+            {
+                if (prior.id == ticket.id || prior.stage == NpcTradePaymentStage.Cancelled) continue;
+                NpcContribution contribution = npcContributions.Find(record => record.id == prior.id);
+                authorized = prior.stage == NpcTradePaymentStage.Paid && prior.local == NpcTradeLocalPayment.Paid
+                    && contribution != null && contribution.debit == NpcDebitEvidence.Removed
+                    && contribution.participant == participantId && contribution.epoch == sessionEpoch
+                    && contribution.floor == trade.floor && contribution.operation == Guid.Empty
+                    && contribution.rewardEvidence == NpcRewardEvidence.None
+                    && NpcTradeCodec.Same(prior.equipment, EncodeNpcTradeEquipment(contribution.equipment));
+                if (!authorized) return;
+                NpcGunPayment previous = contribution.payment;
+                if (previous != null && NpcGunPaymentCurrent(previous)
+                    && ReferenceEquals(previous.owner, muncher)) continue;
+                Gun first = PickupObjectDatabase.GetById(contribution.equipment.state.pickupId) as Gun;
+                authorized = muncher != null && first != null && !muncher.IsProcessing
+                    && !muncher.ShouldGiveReward && NpcMuncherSecond.GetValue(muncher) == null
+                    && (NpcMuncherFirst.GetValue(muncher) == null
+                        || ReferenceEquals(NpcMuncherFirst.GetValue(muncher), first));
+                if (!authorized) return;
+                NpcMuncherFirst.SetValue(muncher, first);
+                contribution.payment = new NpcGunPayment { plugin = this, owner = muncher,
+                    player = pending.action.player, inventory = pending.inventory, dungeon = pending.action.dungeon,
+                    epoch = pending.action.epoch, floor = pending.action.floor, removed = true };
+            }
         }
 
         partial void RequireNpcPaymentAuthority(NpcGunPayment payment, ref bool admitted)
