@@ -1,6 +1,6 @@
 # NPC个人服务奖励来源与验证边界
 
-关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`。2026-11-15主线回传：Erdos已接受当前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。主线最新组合整合尚未完成，票面勾选由主线更新；本次读取票面为0/4。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
+关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`93d2ec17`的main。2026-11-15主线回传：Erdos已接受合并前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。最终组合执行待Dewey，票面勾选由主线更新；此前读取票面为0/4。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
 
 ## 具名来源
 
@@ -115,11 +115,11 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 
 本轮读取的`origin/main`为`f46321dd`。与基线相比，Environment已有Truth请求/状态/重放及按status清理；合并时必须同时保留Truth筛选与个人变体排除，不能互选整段。ChestRevival已有`RunCoopChestTransform(chest, ...) → RestoreTruthChestUnseal`，个人来源的coop分流必须与之并存。Pickups已有`ArkController.IsResettingPlayers`入口；PickupState的MinusOne恢复、RecoveryCommit/RecoveryState的Ox接线，以及Mod的新hook、主线版本和检查点内容不能被旧文件覆盖。这里只记录已见重叠，最终冲突以主线实际三方合并结果为准。
 
-提交以`refs #1059`关联；本工作者不merge/push，主线接收提交后正常整合latest。Erdos限定静核已由主线回传接受，整合后检查和最终票面仍由主线收口。
+原产品提交`9cd5e857`以`refs #1059`关联；原交付未merge/push，后续正常merge见下节授权接续。Erdos限定静核已由主线回传接受，整合后检查和最终票面仍由主线收口。
 
 ## 合并后夹具依赖冻结
 
-主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。本次仅补测试依赖，不修改这些产品逻辑。随后主线授权本分支正常合入`93d2ec17`；版本由主线协调，夹具适配本身不升版本。
+主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。夹具适配以`fdfe18a5`提交，仅20个tests路径，不修改这些产品逻辑。随后按接续授权以`6dff5ce3`正常合入`93d2ec17`，自动合解Mod与ArkRouteTests，没有新增冲突。当前继承main的PluginVersion0.293.0/compat293；personal294由主线协调，未自行升版。未push。
 
 个人夹具补充Ark状态、Gun原生MinusOne及可丢/可售字段、Truth箱/状态字段、PlayerController三个私有Turbo修饰字段。这些用于当前抽取方法编译和反射绑定，不代表新增Ark/MinusOne/Truth/Ox/Turbo场景验收。Ox恢复主体未被个人runner抽取，本轮没有伪造Ox效果。
 
@@ -145,3 +145,5 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 | `test_sell_creep_drop.ps1` | 只在runner生成的partial中补个人拾取外部依赖；未编辑任何Sell*.cs。 |
 
 此清单是受影响入口映射，不是建议全量重跑。现阶段未执行这些适配后的套件，也未重跑旧7负控；Dewey负责最终组合的局部最小整合回归及全编译。r1/r2/r3与旧组合490源结果保留，不能移作新组合的执行结果。
+
+建议独立执行的最小组合是：个人奖励正控、Truth正控、ChestRevival正控、ArkRoute正控，以及环境AlivePending或Reordered之一的当前正控；再对最终版本完整编译。具体入口参数遵循各现役runner，新建独占输出，不沿用旧目录。此处只是交接执行范围，没有实际发起任务或宣称结果；不含旧7负控重跑。fixture的C#/PowerShell语法解析、diff与提交安全检查属于静态检查，不替代编译和执行。
