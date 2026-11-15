@@ -169,6 +169,16 @@ TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual105
 
 PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本批三张Issue创建/关联/验收/结论，PR草稿/最终/合并及关闭输入）均核普通文件、同owner、祖先无reparse、无活跃消费者，但自动审批审查在执行前拒绝逐文件Remove-Item，仅返回“blocked by policy”。全部保留，无删除，不换方式重试；测试原日志/资源审计输入/工作树及local未触碰。这不是前述runner生成物清理失败。
 
+## #1077/#1078：恢复期额度与蓄力枪口池（进行中）
+
+基线`3333de2a`，产品`6dc005e8`与`921b35ca/1c76cccf`，主树分别be10caac、26c6c2bd/8b2dd8c1，修复PR1080。独立产品静核接受；初版枪口地址误进入PosePayloadHash，后续恢复从RoomFootprintWire.Offset起，排除完整footer；旧发现保留，不新增同seq脚注接纳。规范地址4B使footer42B、pose91B、footprint74、副手56及descriptor58B保持。保并行NPC后compat299/plugin0.299.0、wire255。两票尚0/3（+0），不把静核或编译代替行为验收。
+
+完整build r1绑定`0538c9e9`：499源/63资源/18引用，compiler/runner均0、0错误/102警告，ok=true、diagnostics=[]、failure=null。`TEMP/etgm-recovery-muzzle-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。随后主线加入回前厅恢复退休#1072，已正常合并，最终组合仍须完整编译；本r1只证明原组合。
+
+#1077 Recovery夹具2aace103整合`84cdda45`独立执行：候选21/0/0，真3333de2a基线21中16精确指定FAIL、5通过、0ERROR；完整case名、InvalidOperationException及消息由runner与executor核原日志。两侧compile0、各31警告（CS0169×1、CS0414×4、CS0649×26），test0/1，runner0，无超时、stderr空。真实Hello/Drop/Bind/主机握手、完整生产与收发执行；transport门及同tuple置恢复为显式模型边界，物理网络/Unity非实测。1536枚正常Capture/End/扫描验证容量，原已birth End、普通WouldBlock、断线重绑等对照保持。
+
+独核发现r1有两段原票证据未闭合：容量耗量后只核再次Capture，未核健康recipient实际birth；同tuple恢复case零速度走Full，未覆盖票面模型None。旧21/0结果保留；正在仅补这两段，不能据r1把整票勾完。原Relay/Admission/Model历史套件未重跑。`TEMP/etgm-shotrecovery1077-current-20261115-r1`生成源码/fixture/库/exe已清，保compile/test stdout/stderr、提取行号及result。未实机/未用WINDOW/未部署发行；此前API输入清理BLOCKED不绕过。
+
 ## #1060/#1061：蓄力倍率与剑资格候选
 
 基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062已合入。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。兼容版本随并行接力/挑战/个人奖励正常顺延，最终compat295/plugin0.295.0、wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。两票聚焦正反控、独核及最终497源完整编译完成，各3/3关闭、实机未验。
