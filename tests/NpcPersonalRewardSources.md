@@ -16,6 +16,18 @@
 
 前置FSM独核定位Blacksmith为`-3872438279788387988`的states25/56/78；当前产品不按FSM数字硬编码。Doctor/Lost条件来自前置`remaining-service-states.json`核查；本轮文档核查未在安装树或当前main工作树找到该生成文件，因此不把这些资源参数描述为本轮重新抽取的证据。runner执行具名参数下的原生`SpawnPickup.OnEnter`，不实际加载FSM资源。
 
+## Manservantes具名遗漏候选（refs #10，未执行）
+
+本增量基线`a25bc9bf`，分支`fix/npc-manservantes-reward-20261115`；独立于已合PR1066/#1059的范围与旧结果。直接只读解析现役`shared_auto_001`确认Owner为`NPC_Manservantes`（GameObject `-2021715971361501966`），`Dungeon FSM -1494507222154087784`，`Reward`状态5经FINISHED进入`Gift and End`状态6；首个启用动作SpawnPickup的mode=2（DaveStyleFloorReward）、spawnLocation=0（GiveToPlayer）。后续15金币的原倍率处理、GiveConsumable和完成状态动作保留。
+
+原奖励由当前TalkingPlayer领取，不能改成原付款者。满active栏时`TryGivePrefabToPlayer → SpewLoot(single)`留下尚未领取的装备；此前具名过滤只含Doctor/Lost，主机扫描将其当普通世界奖励给其它席重掷。候选仅在`NpcPersonalGivePrefab`增加`NPC_Manservantes[/Clone] / Dungeon FSM / Gift and End / DaveStyleFloorReward / GiveToPlayer`，复用现有生成作用域、对象来源标记、扫描排除和本人领取；领取后原生Active Drop仍走分享。没有新增协议、schema、版本、账本或公共hook，不按物品ID豁免。
+
+定向入口为`test_npc_personal_rewards.ps1 -Case manservantes`，仍需原GameDirectory与DecompiledRoot。只选择新Manservantes用例；不传Case或传all仍执行原总套，不自动加跑本组或7个变异。`-SourceRevision a25bc9bf`（同义`-MainSourceRevision`）只换产品源码，保留当前fixture；独立执行时旧产品应编译成功，以具名来源/扫描断言报FAIL且errors=0，不能用编译失败或异常代替检出。新旧两次均使用runner默认GUID独占TEMP目录，不由外层传绝对OutputDirectory；原安全清理与日志保留合同不变。
+
+用例覆盖host/client角色、Owner原名/Clone、有空栏/满active栏、对话者更换、扫描前来源、旧对话者拒领、原生丢出旧active腾位、本人领取及领取后Active Drop克隆/分享；同一奖励的Owner/FSM/state/mode/location及非本地talker不匹配保持旧路由，Rainbow保原生纸条。满栏使用原生TryGive/Pickup填入已领物，腾位也调用原生Drop；前提断言失败后停止依赖该结果的case，不继续对缺失/未持有物操作，不捕获任意异常为通过。
+
+执行主体抽取原生OnEnter、TryGive、SpewLoot、Active Pickup/Drop/CopyStateFrom与产品扫描/领取代码，使用真实Harmony。资源FSM调度、DaveStyle随机选择、Unity、物理、GetEquippedWith容量处理、世界重掷/网络发布是替身；client的Scan是受控ObserveLocalDrop入口，不声称原生客机有周期扫描。未执行后续金币动作，也不包含原NativeEdges整套。普通角色枪上限为int.MaxValue，本组不伪造普通满枪栏；Synergrace fallback没有正常缺资源证据，不扩修。作者未编译/执行，当前没有新增PASS或独核结论，未用WINDOW；待主线建窄票/PR并安排独立定向正控及旧源对照，不重跑旧477或7负控。
+
 ## 箱、掉落、领取与缓存
 
 来源组件`NpcPersonalRewardSource`随箱/装备对象存在；生成调用使用临时作用域，在`Chest.Spawn`和两个`SpewLoot`重载的`Instantiate`后、以及`SpawnInternal`前传递来源。标记排除`CurrencyPickup`，不接管原生金币。不存在按303/558全局禁重掷、通用NPC事务或永久领取账本。
