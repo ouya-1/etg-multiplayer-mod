@@ -396,6 +396,16 @@ namespace EtgMultiplayer
                 Require(plugin.SentIds(21), "current floor room replica membership was not selected");
                 Require(visits.Count == 1 && visits[0].actor == selected && native.healthHaver.appliedCalls == 0,
                     "native activeEnemies or stale ParentRoom leaked into local selection");
+                plugin = Fresh();
+                AIActor sameRoom = plugin.Enemy(29, horizontal: 248, vertical: 14);
+                AIActor otherRoom = plugin.Enemy(30, horizontal: 251, vertical: 14);
+                InstantlyDamageAllProjectile roomBoundaryShot = Shot();
+                roomBoundaryShot.transform.position = new Vector3(249, 10, 0);
+                Move(roomBoundaryShot);
+                Require(plugin.SentIds(29), "same-room replica was not selected near room boundary");
+                Require(visits.Count == 1 && visits[0].actor == sameRoom
+                    && otherRoom.healthHaver.appliedCalls == 0,
+                    "same-radius replica from another room bypassed room filtering");
             });
             Check("native-normal-gone-health", delegate {
                 EtgMultiplayerPlugin plugin = Fresh();
