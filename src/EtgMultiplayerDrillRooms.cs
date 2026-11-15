@@ -364,10 +364,10 @@ namespace EtgMultiplayer
                     ClientJournalRestore restore = pendingTeleporterJournalPosition;
                     if (restore != null)
                     {
-                        IntVector2 position = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
+                        IntVector2 journalCell = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
                         DungeonData data = manager.Dungeon.data;
-                        if (data.CheckInBoundsAndValid(position) && data[position].type == CellType.FLOOR
-                            && data[position].parentRoom == eye)
+                        if (data.CheckInBoundsAndValid(journalCell) && data[journalCell].type == CellType.FLOOR
+                            && data[journalCell].parentRoom == eye)
                             StartCoroutine(RestoreTeleporterJournalPosition(restore));
                     }
                 }
