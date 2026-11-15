@@ -481,6 +481,7 @@ namespace EtgMultiplayer
                 incomeWalletRestored = true; incomeBranchAuthority = restore.snapshot.incomeBranch;
                 nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
                 localVitals = restore.vitals; player.DeathsThisRun = localVitals.deaths;
+                RestoreNpcGunslingTasks(restore);
                 restore.completed = true;
                 LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
                     + " grants=" + restore.snapshot.grants.Count + " pendingDrops=" + restore.snapshot.drops.Count);
@@ -490,6 +491,7 @@ namespace EtgMultiplayer
                 if (restore != null && !restore.completed)
                 {
                     restore.failed = true;
+                    CleanupNpcGunslingRestore(restore);
                     CleanupClientRecoveryStage(restore);
                 }
                 throw;

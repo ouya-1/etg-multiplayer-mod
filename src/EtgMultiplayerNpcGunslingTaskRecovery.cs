@@ -1,0 +1,432 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using HutongGames.PlayMaker;
+using HutongGames.PlayMaker.Actions;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private enum NpcGunslingPhase : byte { Paid = 1, Active, Failed, Succeeded }
+
+        private sealed class NpcGunslingTask
+        {
+            public int source, target, gunPrefab = -1, gunIndex = -1;
+            public GunslingChallengeType challenge;
+            public NpcGunslingPhase phase;
+            public string kingMode = "modeBegin";
+            public byte rewardSteps;
+            public PickupState groundState;
+            public Vector2 groundPosition;
+            public PlayMakerFSM king, servant;
+            public Gun suppliedGun;
+            public PickupObject ground;
+            public bool kingInstalled, servantInstalled;
+        }
+
+        private sealed class NpcGunslingRewardCall
+        {
+            public byte step;
+            public NpcGunslingTask previous;
+        }
+
+        private readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        [ThreadStatic] private static NpcGunslingTask npcGunslingRewardSpawning;
+
+        partial void InstallNpcGunslingTaskHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(TakeConsumable), "OnEnter"),
+                prefix: new HarmonyMethod(hooks, "NpcGunslingPaymentPrefix"),
+                transpiler: new HarmonyMethod(hooks, "NpcGunslingPaymentTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(ModeSwitchboard), "OnEnter"),
+                prefix: new HarmonyMethod(hooks, "NpcGunslingSwitchboardPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(CheckGunslingChallengeComplete), "OnEnter"),
+                postfix: new HarmonyMethod(hooks, "NpcGunslingTaskEntered"));
+            foreach (string method in new[] { "Succeed", "Fail" })
+                harmony.Patch(AccessTools.Method(typeof(CheckGunslingChallengeComplete), method),
+                    postfix: new HarmonyMethod(hooks, "NpcGunslingTaskResolved"));
+            harmony.Patch(AccessTools.Method(typeof(SetMode), "OnEnter"),
+                postfix: new HarmonyMethod(hooks, "NpcGunslingModeChanged"));
+            foreach (Type action in new[] { typeof(SpawnPickup), typeof(GiveConsumable), typeof(ChangeSaveStat) })
+                harmony.Patch(AccessTools.Method(action, "OnEnter"),
+                    prefix: new HarmonyMethod(hooks, "NpcGunslingRewardPrefix"),
+                    postfix: new HarmonyMethod(hooks, "NpcGunslingRewardPostfix"),
+                    finalizer: new HarmonyMethod(hooks, "NpcGunslingRewardFinished"));
+            harmony.Patch(AccessTools.Method(typeof(LootEngine), "SpewLoot", new[] { typeof(GameObject), typeof(Vector3) }),
+                postfix: new HarmonyMethod(hooks, "NpcGunslingRewardSpewed"));
+            foreach (string method in new[] { "Start", "OnEnable" })
+                harmony.Patch(AccessTools.Method(typeof(PlayMakerFSM), method),
+                    postfix: new HarmonyMethod(hooks, "NpcGunslingFsmEnabled"));
+        }
+
+        private static bool IsNpcGunslingAction(FsmStateAction action, string owner)
+        {
+            return Instance != null && Instance.sessionStarted && action.Fsm.Name == "Dungeon FSM"
+                && (action.Owner.name == owner || action.Owner.name == owner + "(Clone)");
+        }
+
+        private NpcGunslingTask FindNpcGunslingTask(FsmStateAction action)
+        {
+            RoomHandler source = action.Owner.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom();
+            int key = NetworkRoomKey(source.area.basePosition);
+            return npcGunslingTasks.Find(task => task.source == key);
+        }
+
+        private static T NpcGunslingAction<T>(PlayMakerFSM machine) where T : FsmStateAction
+        {
+            foreach (FsmState state in machine.Fsm.States)
+                foreach (FsmStateAction action in state.Actions)
+                    if (action is T) return (T)action;
+            return null;
+        }
+
+        public static IEnumerable<CodeInstruction> NpcGunslingPaymentTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo debit = AccessTools.Method(typeof(BravePlayMakerUtility), "SetConsumableValue");
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                if (Equals(instruction.operand, debit))
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(instruction.labels);
+                    instruction.labels.Clear();
+                    yield return load;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "NpcGunslingDebit");
+                }
+                yield return instruction;
+            }
+        }
+
+        public static void NpcGunslingDebit(PlayerController player, BravePlayMakerUtility.ConsumableType type,
+            float value, TakeConsumable action)
+        {
+            BravePlayMakerUtility.SetConsumableValue(player, type, value);
+            if (!IsNpcGunslingAction(action, "NPC_GunslingKing") || action.State.Name != "Accepted") return;
+            EtgMultiplayerPlugin plugin = Instance;
+            RoomHandler source = action.Owner.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom();
+            PlayMakerFSM king = action.Fsm.FsmComponent;
+            CheckGunslingChallengeComplete checker = NpcGunslingAction<CheckGunslingChallengeComplete>(king);
+            SelectGunslingGun selected = NpcGunslingAction<SelectGunslingGun>(king);
+            NpcGunslingTask task = new NpcGunslingTask {
+                source = NetworkRoomKey(source.area.basePosition), target = NetworkRoomKey(source.injectionTarget.area.basePosition),
+                challenge = (GunslingChallengeType)action.Fsm.Variables.GetFsmInt("ChallengeType").Value,
+                phase = NpcGunslingPhase.Paid, king = king, kingInstalled = true, suppliedGun = checker.GunToUse };
+            if (task.challenge == GunslingChallengeType.SPECIFIC_GUN && selected.SelectedObject != null)
+                task.gunPrefab = selected.SelectedObject.GetComponent<Gun>().PickupObjectId;
+            plugin.npcGunslingTasks.RemoveAll(existing => existing.source == task.source);
+            plugin.npcGunslingTasks.Add(task);
+            plugin.PersistClientRecovery();
+        }
+
+        public static bool NpcGunslingPaymentPrefix(TakeConsumable __instance)
+        {
+            if (!IsNpcGunslingAction(__instance, "NPC_GunslingKing") || __instance.State.Name != "Accepted") return true;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task == null || task.phase != NpcGunslingPhase.Paid) return true;
+            __instance.Finish();
+            return false;
+        }
+
+        public static bool NpcGunslingSwitchboardPrefix(ModeSwitchboard __instance)
+        {
+            if (!IsNpcGunslingAction(__instance, "NPC_GunslingKing")) return true;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task == null || task.phase != NpcGunslingPhase.Paid) return true;
+            FsmState accepted = Array.Find(__instance.Fsm.States, state => state.Name == "Accepted");
+            List<FsmStateAction> actions = new List<FsmStateAction>(accepted.Actions);
+            if (!actions.Exists(action => action is BeginConversation))
+            {
+                BeginConversation begin = new BeginConversation();
+                begin.Init(accepted);
+                actions.Insert(0, begin);
+                accepted.Actions = actions.ToArray();
+            }
+            __instance.Finish();
+            __instance.Fsm.SetState("Accepted");
+            return false;
+        }
+
+        public static void NpcGunslingTaskEntered(CheckGunslingChallengeComplete __instance)
+        {
+            if (!IsNpcGunslingAction(__instance, "NPC_GunslingKing")) return;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task == null) return;
+            task.phase = NpcGunslingPhase.Active;
+            task.kingMode = "modeQuest";
+            Instance.PersistClientRecovery();
+        }
+
+        public static void NpcGunslingTaskResolved(CheckGunslingChallengeComplete __instance, MethodBase __originalMethod)
+        {
+            if (!IsNpcGunslingAction(__instance, "NPC_GunslingKing")) return;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task == null) return;
+            bool success = __originalMethod.Name == "Succeed";
+            task.phase = success ? NpcGunslingPhase.Succeeded : NpcGunslingPhase.Failed;
+            task.kingMode = success ? "modeSucceed" : "modeFail";
+            task.suppliedGun = null;
+            Instance.PersistClientRecovery();
+        }
+
+        public static void NpcGunslingModeChanged(SetMode __instance)
+        {
+            if (!IsNpcGunslingAction(__instance, "NPC_GunslingKing")) return;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task == null) return;
+            task.kingMode = __instance.mode.Value;
+            if (task.phase == NpcGunslingPhase.Failed || task.phase == NpcGunslingPhase.Succeeded)
+                Instance.PersistClientRecovery();
+        }
+
+        private static byte NpcGunslingRewardStep(FsmStateAction action)
+        {
+            if (!IsNpcGunslingAction(action, "NPC_Manservantes") || action.State.Name != "Gift and End") return 0;
+            return action is SpawnPickup ? (byte)1 : action is GiveConsumable ? (byte)2
+                : action is ChangeSaveStat ? (byte)4 : (byte)0;
+        }
+
+        public static bool NpcGunslingRewardPrefix(FsmStateAction __instance, out object __state)
+        {
+            __state = null;
+            byte step = NpcGunslingRewardStep(__instance);
+            if (step == 0) return true;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task == null) return true;
+            if ((task.rewardSteps & step) != 0)
+            {
+                __instance.Finish();
+                return false;
+            }
+            __state = new NpcGunslingRewardCall { step = step, previous = npcGunslingRewardSpawning };
+            if (step == 1) npcGunslingRewardSpawning = task;
+            return true;
+        }
+
+        public static void NpcGunslingRewardPostfix(FsmStateAction __instance, object __state)
+        {
+            NpcGunslingRewardCall call = (NpcGunslingRewardCall)__state;
+            if (call == null || !__instance.Finished) return;
+            NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
+            if (task != null)
+            {
+                task.rewardSteps |= call.step;
+                Instance.PersistClientRecovery();
+            }
+        }
+
+        public static void NpcGunslingRewardSpewed(DebrisObject __result)
+        {
+            if (npcGunslingRewardSpawning != null && __result != null)
+                npcGunslingRewardSpawning.ground = __result.GetComponent<PickupObject>();
+        }
+
+        public static void NpcGunslingRewardFinished(object __state)
+        {
+            NpcGunslingRewardCall call = (NpcGunslingRewardCall)__state;
+            if (call != null && call.step == 1) npcGunslingRewardSpawning = call.previous;
+        }
+
+        private List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
+        {
+            List<NpcGunslingTask> saved = new List<NpcGunslingTask>();
+            foreach (NpcGunslingTask task in npcGunslingTasks)
+            {
+                NpcGunslingTask snapshot = new NpcGunslingTask {
+                    source = task.source, target = task.target, challenge = task.challenge, phase = task.phase,
+                    kingMode = task.kingMode, gunPrefab = task.gunPrefab,
+                    gunIndex = task.suppliedGun == null ? -1 : player.inventory.AllGuns.IndexOf(task.suppliedGun),
+                    rewardSteps = task.rewardSteps };
+                if (task.ground != null && IsNpcPersonalReward(task.ground))
+                {
+                    snapshot.groundState = CapturePickupState(task.ground);
+                    snapshot.groundPosition = task.ground.transform.position;
+                }
+                saved.Add(snapshot);
+            }
+            return saved;
+        }
+
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count == 0) return;
+            writer.Write(0x47534b31);
+            writer.Write(tasks.Count);
+            foreach (NpcGunslingTask task in tasks)
+            {
+                writer.Write(task.source); writer.Write(task.target); writer.Write((byte)task.challenge);
+                writer.Write((byte)task.phase); writer.Write(task.kingMode); writer.Write(task.gunPrefab);
+                writer.Write(task.gunIndex); writer.Write(task.rewardSteps);
+                byte[] ground = task.groundState == null ? new byte[0] : EncodePickupState(task.groundState);
+                writer.Write(ground.Length); writer.Write(ground);
+                writer.Write(task.groundPosition.x); writer.Write(task.groundPosition.y);
+            }
+        }
+
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        {
+            List<NpcGunslingTask> tasks = new List<NpcGunslingTask>();
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return tasks;
+            RequireRecovery(reader.ReadInt32() == 0x47534b31, "Invalid Gunsling task section.");
+            int count = reader.ReadInt32();
+            RequireRecovery(count >= 0 && count <= reader.BaseStream.Length - reader.BaseStream.Position,
+                "Invalid Gunsling task count.");
+            HashSet<int> sources = new HashSet<int>();
+            for (int index = 0; index < count; index++)
+            {
+                NpcGunslingTask task = new NpcGunslingTask {
+                    source = reader.ReadInt32(), target = reader.ReadInt32(), challenge = (GunslingChallengeType)reader.ReadByte(),
+                    phase = (NpcGunslingPhase)reader.ReadByte(), kingMode = reader.ReadString(),
+                    gunPrefab = reader.ReadInt32(), gunIndex = reader.ReadInt32(), rewardSteps = reader.ReadByte() };
+                int length = reader.ReadInt32();
+                RequireRecovery(length >= 0 && length <= MaxPickupStateBytes, "Invalid Gunsling ground reward size.");
+                if (length != 0)
+                {
+                    byte[] ground = reader.ReadBytes(length);
+                    task.groundState = DecodePickupState(ground, 0, ground.Length);
+                    RequireRecovery(task.groundState != null, "Invalid Gunsling ground reward.");
+                }
+                task.groundPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                RequireRecovery(sources.Add(task.source) && task.challenge >= GunslingChallengeType.NO_DAMAGE
+                    && task.challenge <= GunslingChallengeType.DAISUKE_CHALLENGES
+                    && task.phase >= NpcGunslingPhase.Paid && task.phase <= NpcGunslingPhase.Succeeded
+                    && task.rewardSteps <= 7 && task.gunPrefab >= -1 && task.gunPrefab <= ushort.MaxValue
+                    && task.gunIndex >= -1 && task.gunIndex < inventory.guns.Count
+                    && IsFinite(task.groundPosition.x) && IsFinite(task.groundPosition.y)
+                    && (task.kingMode == "modeBegin" || task.kingMode == "modeQuest" || task.kingMode == "modeFail"
+                        || task.kingMode == "modeCompleteFail" || task.kingMode == "modeSucceed" || task.kingMode == "modeComplete"),
+                    "Invalid Gunsling task record.");
+                if (task.gunIndex >= 0)
+                    RequireRecovery(inventory.guns[task.gunIndex].state.pickupId == task.gunPrefab
+                        && (inventory.guns[task.gunIndex].state.flags & 16) != 0, "Invalid supplied Gunsling gun binding.");
+                tasks.Add(task);
+            }
+            return tasks;
+        }
+
+        private static PlayMakerFSM FindNpcGunslingMachine(int source, string name)
+        {
+            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            foreach (PlayMakerFSM machine in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
+            {
+                if (!machine.gameObject.scene.IsValid() || machine.gameObject.scene != scene
+                    || machine.FsmName != "Dungeon FSM" || (machine.name != name && machine.name != name + "(Clone)")) continue;
+                TalkDoerLite npc = machine.GetComponent<TalkDoerLite>();
+                RoomHandler room = npc.GetAbsoluteParentRoom();
+                if (room == null || NetworkRoomKey(room.area.basePosition) != source) continue;
+                return machine;
+            }
+            return null;
+        }
+
+        private bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal)
+        {
+            if (journal.floor != myFloor) return true;
+            foreach (NpcGunslingTask task in journal.gunslingTasks)
+            {
+                PlayMakerFSM king = FindNpcGunslingMachine(task.source, "NPC_GunslingKing");
+                PlayMakerFSM servant = FindNpcGunslingMachine(task.source, "NPC_Manservantes");
+                if (king == null || servant == null || !networkRooms.ContainsKey(task.target)) return false;
+            }
+            return true;
+        }
+
+        private void RestoreNpcGunslingTasks(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.floor != restore.floor) return;
+            foreach (NpcGunslingTask task in restore.snapshot.gunslingTasks)
+            {
+                NpcGunslingTask previous = npcGunslingTasks.Find(existing => existing.source == task.source);
+                if (previous != null)
+                {
+                    if (previous.king != null && previous.kingInstalled) previous.king.Fsm.SetState("Idle");
+                    npcGunslingTasks.Remove(previous);
+                }
+                task.king = FindNpcGunslingMachine(task.source, "NPC_GunslingKing");
+                task.servant = FindNpcGunslingMachine(task.source, "NPC_Manservantes");
+                RoomHandler target = GameManager.Instance.Dungeon.data.rooms.Find(
+                    room => NetworkRoomKey(room.area.basePosition) == task.target);
+                RequireRecovery(task.king != null && task.servant != null && target != null, "Gunsling task world is unavailable.");
+                task.king.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom().injectionTarget = target;
+                task.suppliedGun = task.gunIndex < 0 ? null : restore.player.inventory.AllGuns[task.gunIndex];
+                if (task.groundState != null)
+                {
+                    if (previous != null && previous.ground != null && IsNpcPersonalReward(previous.ground))
+                        task.ground = previous.ground;
+                    else RestoreNpcGunslingGround(task, restore);
+                }
+                npcGunslingTasks.Add(task);
+                NpcGunslingFsmEnabled(task.king);
+                NpcGunslingFsmEnabled(task.servant);
+            }
+        }
+
+        public static void NpcGunslingFsmEnabled(PlayMakerFSM __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !__instance.enabled || !__instance.gameObject.activeInHierarchy || !__instance.Fsm.Started) return;
+            NpcGunslingTask task = plugin.npcGunslingTasks.Find(record => record.king == __instance || record.servant == __instance);
+            if (task == null) return;
+            if (task.king == __instance)
+            {
+                if (task.kingInstalled) return;
+                __instance.Fsm.Variables.GetFsmInt("ChallengeType").Value = (int)task.challenge;
+                __instance.Fsm.Variables.GetFsmString("currentMode").Value = task.kingMode;
+                CheckGunslingChallengeComplete checker = NpcGunslingAction<CheckGunslingChallengeComplete>(__instance);
+                if (task.gunPrefab >= 0 && (task.phase == NpcGunslingPhase.Paid || task.phase == NpcGunslingPhase.Active))
+                {
+                    Gun prefab = (Gun)PickupObjectDatabase.GetById(task.gunPrefab);
+                    NpcGunslingAction<SelectGunslingGun>(__instance).SelectedObject = prefab.gameObject;
+                    __instance.Fsm.Variables.GetFsmString("npcReplacementString").Value = prefab.encounterTrackable.journalData.GetPrimaryDisplayName();
+                    checker.GunToUsePrefab = task.suppliedGun == null ? null : prefab;
+                    checker.GunToUse = task.suppliedGun;
+                }
+                task.kingInstalled = true;
+                __instance.Fsm.RestartOnEnable = false;
+                __instance.Fsm.SetState(task.phase == NpcGunslingPhase.Active ? "Wait For Quest Complete" : "Idle");
+            }
+            else
+            {
+                if (task.servantInstalled) return;
+                task.servantInstalled = true;
+                __instance.Fsm.RestartOnEnable = false;
+                __instance.Fsm.Variables.GetFsmString("currentMode").Value = task.phase != NpcGunslingPhase.Succeeded
+                    ? "modeBegin" : task.rewardSteps == 7 ? "modeComplete" : "modeQuest";
+                __instance.Fsm.SetState("Idle");
+            }
+        }
+
+        private void RestoreNpcGunslingGround(NpcGunslingTask task, ClientJournalRestore restore)
+        {
+            PlayerController previousPlayer = npcPersonalSpawnPlayer;
+            bool previousSpawning = spawningSharedPickup;
+            npcPersonalSpawnPlayer = restore.player;
+            spawningSharedPickup = true;
+            try
+            {
+                GameObject prefab = PickupObjectDatabase.GetById(task.groundState.pickupId).gameObject;
+                DebrisObject debris = LootEngine.SpawnItem(prefab, task.groundPosition, Vector2.zero, 0f, false, false, true);
+                restore.created.Add(debris.gameObject);
+                task.ground = debris.GetComponent<PickupObject>();
+                ApplyPickupState(task.ground, task.groundState, false);
+            }
+            finally { npcPersonalSpawnPlayer = previousPlayer; spawningSharedPickup = previousSpawning; }
+        }
+
+        private void CleanupNpcGunslingRestore(ClientJournalRestore restore)
+        {
+            foreach (NpcGunslingTask task in restore.snapshot.gunslingTasks)
+            {
+                if (task.king != null && task.kingInstalled) task.king.Fsm.SetState("Idle");
+                npcGunslingTasks.Remove(task);
+            }
+        }
+    }
+}

@@ -40,6 +40,7 @@ namespace EtgMultiplayer
             public readonly List<RecoveryDrop> drops = new List<RecoveryDrop>();
             public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
             public byte[] npcTransactions = new byte[0];
+            public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
         }
 
         private static void ValidateClientJournal(ClientRecoveryJournal journal)
@@ -127,6 +128,7 @@ namespace EtgMultiplayer
                 }
                 WriteNpcContributions(writer, journal.npcContributions);
                 NpcTradeCodec.WriteJournal(writer, journal.npcTransactions);
+                WriteNpcGunslingTasks(writer, journal.gunslingTasks);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -187,6 +189,7 @@ namespace EtgMultiplayer
                     }
                     journal.npcContributions.AddRange(ReadNpcContributions(reader));
                     journal.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -217,6 +220,7 @@ namespace EtgMultiplayer
             journal.inventory = CaptureRecoveryInventory(player);
             journal.npcContributions.AddRange(CaptureNpcContributions(journal.inventory));
             journal.npcTransactions = CaptureLocalNpcTrades();
+            journal.gunslingTasks = CaptureNpcGunslingTasks(player);
             journal.ended = settlementFinalized;
             journal.hitSequence = nextHitSequence; journal.nextDrop = nextDropId;
             // The balance already contains in-memory credits, including credits
