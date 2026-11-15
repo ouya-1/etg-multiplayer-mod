@@ -222,6 +222,8 @@ try {
         $fireplaceRoot = Parse-Source (Read-Product 'EtgMultiplayerFireplace.cs')
         $queueParts.Add((One-Field $fireplaceRoot 'FireplacePositionWaitSeconds').ToString())
         $queueParts.Add((One-Field $environmentRoot 'EnvironmentMajor').ToString())
+        $queueParts.Add((One-Field $environmentRoot 'EnvironmentChest').ToString())
+        $queueParts.Add((One-Field $environmentRoot 'EnvironmentRequestTotalTimeout').ToString())
         $curseRoot = Parse-Source (Read-Product 'EtgMultiplayerCursePots.cs')
         $queueParts.Add((One-Field $curseRoot 'EnvironmentCursePot').ToString())
         foreach ($name in @('PendingEnvironmentRequest','HostEnvironmentQueue')) {

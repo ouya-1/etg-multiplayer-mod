@@ -118,6 +118,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const uint Magic = 0x4D475445;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private sealed class Peer
         {
             public int assignedSlot = 1, environmentInFlight;

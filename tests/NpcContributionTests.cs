@@ -149,7 +149,7 @@ namespace EtgMultiplayer
                 && Instance.saved.npcContributions.Count == 1
                 && Instance.saved.npcContributions[0].debit == NpcDebitEvidence.Removed
                 && Instance.saved.npcContributions[0].inventoryIndex == -1,
-                "confirmed debit and post-debit inventory share one v10 journal");
+                "confirmed debit and post-debit inventory share one current client journal");
             Check(before != null && before.debit == NpcDebitEvidence.Prepared, "snapshot does not alias runtime debit state");
 
             object routine = m.DoReward(p);
