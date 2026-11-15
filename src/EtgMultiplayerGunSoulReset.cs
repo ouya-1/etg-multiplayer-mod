@@ -414,7 +414,8 @@ namespace EtgMultiplayer
 
         public static bool GunSoulDungeonResetPrefix()
         {
-            return Instance == null || Instance.gunSoulReset == null || Instance.cookieRevivingPlayer == null;
+            return Instance == null || Instance.cookieRevivingPlayer == null
+                || (Instance.gunSoulReset == null && !Instance.gunSoulWorldRecovering);
         }
     }
 }
