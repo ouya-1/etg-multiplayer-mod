@@ -264,6 +264,8 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void ReplayDoctorPresentation(Peer peer) { }
+        private void RepublishLocalDoctorPresentation() { }
         private static EtgMultiplayerPlugin Instance;
         private bool localHeroEligible, localHeroFinished, localCloneWaiting, localGunSoulWaiting;
         private void ClearBossRevival() { }

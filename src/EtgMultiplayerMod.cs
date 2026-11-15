@@ -144,9 +144,10 @@ namespace EtgMultiplayer
         private const byte EnemySnapFlagHandHidden = 16;
         private const byte EnemySnapFlagGone = 32;
         private const byte EnemySnapFlagInactive = 64;
+        private const byte EnemySnapFlagEngaged = 128;
         private const byte EnemySnapDefinedFlags = EnemySnapFlagFlip | EnemySnapFlagHittable
             | EnemySnapFlagVisible | EnemySnapFlagGunHidden | EnemySnapFlagHandHidden | EnemySnapFlagGone
-            | EnemySnapFlagInactive;
+            | EnemySnapFlagInactive | EnemySnapFlagEngaged;
         private const byte MsgEnemyRemove = 0x11;  // host->client: [6]=count, then 2B/enemy id
         private const byte MsgRoomSeal = 0x12;     // host->client: [6]=1 sealed / 0 unsealed
         // [6..7]=id, [8]=guidLen, [9..9+guidLen)=guid, then protocol 48 adds the entity's own
@@ -923,6 +924,7 @@ namespace EtgMultiplayer
         private sealed class EnemyState
         {
             public AIActor actor;
+            public NetworkEnemyReplica replica;
             public object authoredAudioLease = new object();
             public bool deathObserved;
             public Guid deathParticipant;
@@ -960,6 +962,7 @@ namespace EtgMultiplayer
             public float bodyHeight;
             public bool gone;
             public bool inactive;
+            public bool engaged;
             // Authority-side weapon visibility (enemy-pose flag bits 3-4, negative
             // polarity: set = the authority is not drawing it).  False means "no
             // information" as well as "not hidden", which is exactly what the
@@ -1009,6 +1012,7 @@ namespace EtgMultiplayer
             public bool visible;
             public bool gone;
             public bool inactive;
+            public bool engaged;
             // Authority-side weapon visibility (bits 3-4 of the pose flag byte).  False is
             // also what an older sender reports, and the consumer treats false as "no
             // information" - the same value it would have used before this bit existed.
@@ -1428,6 +1432,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Predator lock-on hooks failed: " + e); }
                 try { InstallPlayerProjectileTargetHooks(h); }
                 catch (Exception e) { LogBoth("Player projectile target hooks failed: " + e); }
+                try { InstallPlayerExplosionDamageHooks(h); }
+                catch (Exception e) { LogBoth("Player explosion damage hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
                 catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
                 try { InstallVitalsHooks(h); }
@@ -2205,6 +2211,7 @@ namespace EtgMultiplayer
         private void LateUpdate()
         {
             TickNpcGunslingTasks(true);
+            TickDoctorPresentation();
             PrepareRemoteBabyDragun();
             TickPastScene();
             AllocLateProbe();
@@ -3045,6 +3052,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < cols.Length; i++) cols[i].enabled = false;
 
             EnemyState st = new EnemyState();
+            st.replica = go.GetComponent<NetworkEnemyReplica>();
             st.actor = go.GetComponent<AIActor>();
             if (st.actor == null) st.actor = go.GetComponentInChildren<AIActor>(true);
             // #612：`AIActor.Start()` 在 `forceUsesTrimmedBounds`（默认 true，`AIActor.cs:220`）下把
@@ -3092,6 +3100,8 @@ namespace EtgMultiplayer
                 st.visible = pose.visible;
                 st.gone = pose.gone;
                 st.inactive = pose.inactive;
+                st.engaged = pose.engaged;
+                st.replica.engaged = st.engaged;
                 // The pose already applied carries its sequence, so replays of
                 // that same datagram cannot move the fresh replica backwards.
                 st.sampleSeq = pose.seq;
@@ -4193,7 +4203,8 @@ namespace EtgMultiplayer
                 SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
                 pkt[off + 6] = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
                     | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
-                    | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0));
+                    | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0)
+                    | (a.HasBeenEngaged ? EnemySnapFlagEngaged : 0));
                 pkt[off + 7] = clipIdx;
                 pkt[off + 8] = frameIdx;
                 // [off+9] 原来是保留字节，revision 67→68 起是**权威端影子的精灵 id**
@@ -4246,7 +4257,6 @@ namespace EtgMultiplayer
             int n = data[6];
             int missing = 0;
             int invalid = 0;
-            int undefinedFlags = 0;
             int stale = 0;
             snapRxCount++;
             if (snapRxCount % 50 == 1)
@@ -4257,13 +4267,6 @@ namespace EtgMultiplayer
             {
                 int id = BitConverter.ToUInt16(data, off);
                 byte flags = data[off + 6];
-                // Enemy ids start at 0 (nextEnemyId), so 0 is a live id, not a
-                // sentinel; only the flags this build actually defines may be set.
-                // `EnemySnapDefinedFlags` grew by bits 3-4 (authority-side weapon
-                // visibility), so the mask must accept them while still rejecting a
-                // genuinely undefined bit - counted by its own name below, because a
-                // mixed-version pair and a corrupt datagram need different readings.
-                if ((flags & ~EnemySnapDefinedFlags) != 0) { undefinedFlags++; continue; }
                 EnemySample s = GetEnemySample(decoded);
                 s.id = id;
                 s.seq = BitConverter.ToUInt32(data, off + 10);
@@ -4274,6 +4277,7 @@ namespace EtgMultiplayer
                 s.visible = (flags & EnemySnapFlagVisible) != 0;
                 s.gone = (flags & EnemySnapFlagGone) != 0;
                 s.inactive = (flags & EnemySnapFlagInactive) != 0;
+                s.engaged = (flags & EnemySnapFlagEngaged) != 0;
                 s.gunHidden = (flags & EnemySnapFlagGunHidden) != 0;
                 s.handHidden = (flags & EnemySnapFlagHandHidden) != 0;
                 s.clip = data[off + 7];
@@ -4285,7 +4289,6 @@ namespace EtgMultiplayer
                 decoded++;
             }
             if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
-            if (undefinedFlags > 0) { ProfileInvalidPacket(MsgEnemySnap); snapUndefinedFlagCount += undefinedFlags; }
             for (int i = 0; i < decoded; i++)
             {
                 EnemySample s = enemySamplePool[i];
@@ -4330,6 +4333,7 @@ namespace EtgMultiplayer
                         pose.visible = s.visible;
                         pose.gone = s.gone;
                         pose.inactive = s.inactive;
+                        pose.engaged = s.engaged;
                         if (existed) ProfileMergedSample();
                         pendingEnemyPoses[s.id] = pose;
                     }
@@ -4368,6 +4372,8 @@ namespace EtgMultiplayer
                 st.visible = s.visible;
                 st.gone = s.gone;
                 st.inactive = s.inactive;
+                st.engaged = s.engaged;
+                st.replica.engaged = st.engaged;
                 // The authority's weapon visibility for this pose.  The pending-pose
                 // (spawn) path deliberately leaves these false: false *is* the
                 // pre-existing behaviour, so a replica's first frames keep the clip
@@ -7201,6 +7207,7 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, 0);
             }
             else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
+            else if (type == NpcDoctorWire.Message) { if (IsClient) HandleDoctorFrame(data); }
             else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
             else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
@@ -7613,6 +7620,8 @@ namespace EtgMultiplayer
                     return data.Length == GripMasterBanishWire.Size;
                 case BelloReactionWire.Message:
                     return data.Length >= BelloReactionWire.FiringSize && data.Length <= BelloReactionWire.MaxPacketSize;
+                case NpcDoctorWire.Message:
+                    return NpcDoctorWire.Valid(data, ProtocolRevision);
                 case GhostShotWire.MsgGhostShotIntent:
                 case GhostShotWire.MsgGhostShotState:
                 case GhostShotWire.MsgGhostShotEnd:
@@ -8922,11 +8931,8 @@ namespace EtgMultiplayer
                     if (GUILayout.Button("停止主机 (踢出所有玩家)",
                             UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Height(30)))
                     {
-                        hosting = false;
-                        sessionStarted = false;
-                        ClearPeerState();
-                        ClearEnemies();
-                        LogBoth("Host session STOPPED, peer table cleared.");
+                        LeaveNetworkSession("panel-stop", true);
+                        LogBoth("Host session STOPPED; peers notified and local session retired.");
                     }
 
                     GUILayout.Space(4);

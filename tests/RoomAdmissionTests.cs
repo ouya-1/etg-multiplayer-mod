@@ -217,6 +217,7 @@ namespace EtgMultiplayer
         private void ClearGripMasterBanish() { }
         private void ClearBelloReactions() { }
         private void ClearNpcOxSources() { }
+        private void ClearDoctorPresentation() { }
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         // Exact GunSoulReset product collection type; no Gun Soul gameplay is exercised here.
         private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();

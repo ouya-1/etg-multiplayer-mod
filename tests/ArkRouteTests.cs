@@ -198,6 +198,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
+        private void RepublishLocalDoctorPresentation() { }
         private static EtgMultiplayerPlugin Instance;
         private const int Magic = 123, MaxPeers = 3, StatsRecordSize = 1;
         private const byte MsgFloorDescriptor = 11, MsgFloorReady = 12, MsgRoomSeal = 13;

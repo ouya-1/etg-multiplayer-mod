@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    internal sealed class NetworkEnemyReplica : MonoBehaviour { }
+    internal sealed class NetworkEnemyReplica : MonoBehaviour { public bool engaged; }
 
     public partial class EtgMultiplayerPlugin
     {

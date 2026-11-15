@@ -2,7 +2,19 @@
 
 2026-11-15，发现/修前基线`56237532`；候选合入NPC工具PR993后继续融合。未实机、未部署/发行；未用WINDOW。这里记录实际方法与边界，不把检查数视为武器覆盖或功能完成率。
 
-## 分立执行与反例
+## #1104：玩家原生爆炸直接伤害
+
+产品8b341f75/34d0c420整合1f9da6e9/9b8b6f2e，三处来源调用绑定本端玩家，factory消费pending并沿ScopedNativeIterator跨delay延续；仅原生iterator直接engaged getter和ApplyDamage调用适配。snap0x80至pending/live/marker，EnemyHit0x04明确爆炸语义；主机inline/deferred不套玩家Boss倍率，以engaged交原HealthHaver判断。协议仍wire255、32B EnemyHit，compat305。八位mask已满后恒false检查删除，历史counter保留。产品独立源审接受。
+
+fixture6d6ed599整合4753828f，完整外部Exploder iterator/factory、ExplosiveModifier及Bore HandleBoring/OnDestroy只抽取到TEMP；实际Harmony接源→iterator→NetworkDamagePrefix→BeforeEnemyDamage→Queue→host inline/deferred/ACK及快照pending/live。HealthHaver伤害副作用、Unity、几何/协程、连接与传输仍CLR模型，不称完整Bore、Goop/击退/状态效果/视听或已发run-scope跨层验收。
+
+r1当前22/0、真2fe41037基线7通过/15精确失败已执行，但独核发现桩Fire/Ice/Poison及Unstoppable数值不符，参数结论受限。06246260仅改使用子集为原生4/8/16及5（不称完整枚举镜像），独立核值与22/15集合未变。修后r2绑定38fd12aa，当前22/0/0、真基线7通过/15指定失败/0ERROR；两侧Roslyn.Emit成功，test0/1、runner0，完整负控名字/消息见tests/player-explosion-damage-1104.md与result，编译失败或任意异常不算负控。
+
+相邻presence使用新TEMP入口及-SkipMutations，仅当前1331/0，名称baseline不代表历史源码；height当前30/0。两套编译/test/runner均0，生成物已清，保日志/result。维护c754cc61经非实现者独核接受，原C#用例/提取/变异不变。BossRush八位mask、Clock marker与visual合同仅源码适配；旧BossRush/Clock入口仍含SHA/local约束，本次未执行，不记通过。
+
+完整编译r1绑定4753828f为502源，r2绑定bbf419ae为503源；最终r3绑定ec63c43d，保换主机/F9离会主线后仍503源。三套均63资源/18引用、0错误/103警告、compiler/runner0、cleanup=DELETED/confirmed、residual=[]，仅保result。focused受测方法未改，不重跑。TEMP为etgm-player-explosion-full-20261115-r{1,2,3}、etgm-player-explosion1104-{current,baseline}-20261115-r{1,2}、etgm-enemy-{presence,height}1104-current-20261115-r1。所有已完成runner登记生成源/exe/DLL已清，保必要日志/spans/result。未实机/未用WINDOW/未部署发行，旧API清理拒绝保留、未重试或绕过。
+
+## 早期分立执行与反例
 
 | 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
 |---|---|---|---|
