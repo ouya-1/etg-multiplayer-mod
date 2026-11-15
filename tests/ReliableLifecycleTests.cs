@@ -122,14 +122,16 @@ namespace EtgMultiplayer
             FillBlankQueue(host);
             host.HandleBlankUsed(packet, handle);
             ReliableIdentityTests.Check("queue-host-full-existing-retry",
-                host.acks[2].state == TxnState.Accepted && host.blankRequestsDuplicate == 1);
+                host.acks[2].state == BlankAckAccepted && host.blankRequestsDuplicate == 1
+                && ledger.StateOfSequence(1) == TxnState.Accepted);
             host.HandleBlankUsed(BlankPacket(1, 11, false), handle);
             ReliableIdentityTests.Check("queue-host-full-existing-conflict",
                 host.acks[3].reason == BlankReasonStale);
             ledger.Commit(1, 22);
             host.HandleBlankUsed(packet, handle);
             ReliableIdentityTests.Check("queue-host-full-terminal-retry",
-                host.acks[4].state == TxnState.Executed && ledger.ResultHashOf(1) == 22);
+                host.acks[4].state == BlankAckExecuted && ledger.ResultHashOf(1) == 22
+                && ledger.StateOfSequence(1) == TxnState.Executed);
 
             host = new EtgMultiplayerPlugin(); peer = new Peer(); host.peers.Add(handle, peer);
             ledger = host.BlankReceiverFor(peer);
