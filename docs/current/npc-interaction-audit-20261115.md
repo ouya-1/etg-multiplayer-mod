@@ -40,7 +40,7 @@
 | Bello 表现包写个人解锁（撤回） | 初审按“未参与开枪”判缺陷过宽。独立回读#442正文/4评论及原生ShopItemController:155、BaseShopController:766：共享Gone对本地未解锁Payday货物本来就写旗，无开枪者或实际购买要求。保留现役行为，不私加参与掩码；货位索引错配另需正常反例，本轮未证。 |
 | #1001 Daisuke客机付费模式被主机覆盖 | **PR1017合入，3/3关闭。** 具名TakeConsumable付款拦客机并RESTART→Idle/End后提示房主发起，保主机/单机和其它服务。实际付款/收尾方法配真实Harmony回归112项修前51失败→候选0；FSM调度/存档/UI仍为替身，完整编译及独核完成。 |
 | #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
-| #1021 Tinker合法空选项事件被拒 | 四层实际交付FSM首个DialogueBox配置[空,"no"]，PlayMaker反序列化空项为null，原生Finish后Event(null)不跳转、继续付款。现役NpcResponses把null一概拒绝，菜单无法出现。已具名资源/IL核实，限定修复和夹具正在隔离工作树实现。 |
+| #1021 Tinker合法空选项事件被拒 | 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、最新compat285组合489源编译0错/102警告及175项IL/0失败、独核完成，待PR。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
 | Ox同层新进程恢复遗漏持有物 | 415/416存入additionalItems，现client journal只收普通装备，新玩家同层恢复不重装这两件。已核持有状态丢失，尚未核重新领取是否可达，不称永久任务丢失；同玩家短断线不清该列表、原生跨层清空与CurrentRobotArmFloor生成规则保留。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。

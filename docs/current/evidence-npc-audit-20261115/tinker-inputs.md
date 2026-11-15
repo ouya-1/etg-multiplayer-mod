@@ -1,6 +1,6 @@
-# Tinker 空响应事件：具名输入与待执行验证
+# Tinker 空响应事件：具名输入与独立验证
 
-2026-11-15。实施基线 `5dbbe2e3`，分支 `fix/npc-response-null-events-20261115`，专属工作树 `C:\Users\admin\AppData\Local\Temp\etgm-npc-response-null-events-20261115`。本轮用户要求有界实施、由独立执行者验证；未测试、未编译、未提交、未建票或推送。下列资产/IL依据来自此前只读审查，不是本候选运行结果。未用 WINDOW。
+2026-11-15，refs #1021。实施基线 `5dbbe2e3`，产品候选`63c95eb7`，并当前main后的`2819026a`包含compat285、Sell与并行武器/流程修复。分支 `fix/npc-response-null-events-20261115`，专属工作树 `C:\Users\admin\AppData\Local\Temp\etgm-npc-response-null-events-20261115`。实现、独立命令执行和静核分开；实际结果见末节。下列资产/IL依据是只读绑定，不是游戏执行结果。未用 WINDOW，未实机/部署/发行。
 
 ## 确定缺陷与限定修改
 
@@ -43,7 +43,7 @@
 
 旧“null event refused before display”断言已撤换；保留缺数组、错长度、索引越界和事件身份负控，并增加 null→具名及具名→null 的选择后变更拒绝。保留原12个产品变异负控，新增 `reject-null-event` 和 `skip-null-finish`；执行者必须看到正常编译后的行为失败，编译失败或缺 summary 不算负控通过。未修改公共 `NpcInteractionBatchTests.cs`。
 
-## 独立执行入口（本轮未执行）
+## 独立执行入口
 
 在专属工作树运行以下两个独立进程；第一个选择旧产品源码，第二个选择当前未提交候选，使用同一份当前夹具。`SourceRevision` 同时选择三个产品源文件，不选择历史 runner/测试文件。修前失败应保留为 FAIL，不能反记通过；只有修后 baseline 成功才继续执行14个变异负控。
 
@@ -56,4 +56,22 @@ runner 不再使用哈希、旧 manifest 或根据工作树父目录猜安装路
 
 准备、编译和执行在 try/finally 内；记录编译/测试进程，仅在它们退出且无当前输出消费者后清理本轮明确生成的源码/EXE/依赖副本。删除前核绝对路径、祖先及文件重解析点、目录/文件所有者；只用 PowerShell LiteralPath 删除已登记文件，不递归删目录，不动 local。保留编译日志、运行日志、stderr 和 result.json；清理受阻标 BLOCKED 并以失败退出，不绕过。功能结果与 cleanup 字段分开读取。
 
-冻结交接路径仅四个：产品文件、`tests/NpcResponseTests.cs`、`tests/test_npc_responses.ps1`、本文。本轮没有测试/编译产物，当前状态为待独立执行与审查，不填检查通过数量。Ox 保留此前“同层新角色未恢复additionalItems，但永久丢物/任务阻断缺证”的限定结论，本候选不改它。
+冻结交接路径仅四个：产品文件、`tests/NpcResponseTests.cs`、`tests/test_npc_responses.ps1`、本文。Ox 保留此前“同层新角色未恢复additionalItems，但永久丢物/任务阻断缺证”的限定结论，本候选不改它。
+
+## 实际执行与独立静核
+
+同一当前夹具：旧`5dbbe2e3`为**65检查/12失败**，编译0、test/runner1；候选**65/0**，编译/test/runner均0。14个变异各编译0、test1且有完整summary；候选runner按预期负控失败整体退出0，不以编译错误当检出。
+
+| 负控 | 行为失败数 |
+|---|---|
+| reject-null-event / skip-null-finish | 12 / 6 |
+| no-local / no-epoch / no-dungeon | 9 / 5 / 1 |
+| no-player-pair / no-state / no-fsm-active | 1 / 1 / 2 |
+| no-action-active / no-action-finished / no-selected-identity | 1 / 1 / 3 |
+| finish-before-callback / no-cleanup / no-bar-generation | 16 / 36 / 2 |
+
+每个夹具编译仅1个CS0649警告（BasicInteractItemGiver.m_pickedUp替身未赋值），stderr为空。旧结果`%TEMP%/etgm-npc-responses-9ee92dd58d2c43ff84b21393aa0d01ba`；候选及14负控`etgm-npc-responses-1a56dbec5fdc42c1b24c1794166c88b0`。保result和日志，生成源码/EXE/依赖副本全部按runner清理。
+
+`2819026a`完整编译**489源/18引用/63PNG、0错/102警告**，编译/runner均0；显式引用该DLL的NPC IL **175/0**，夹具编译/test/runner均0。构建结果与保留DLL在`%TEMP%/etgm-npc-tinker-candidate-20261115-121738-43c759efcbc64548b075843c1168354a`，compile scratch已清；IL结果在本树`build/npc-native-il-403972ef498a4fe196d26d14aafd5d81`，EXE/Cecil副本已清。未重复其它已结束套件。
+
+独立静核接受：重新读实际四FSM的16个顺序状态，并核安装PlayMaker的Finish登记、CheckAllActionsFinished移除完成项和ActivateActions接续；null Event无跳转与夹具对应。运行中的顺序调度、no转出、手动OnEnter重进仍是替身，未覆盖完整FSM最终FINISHED、实际付款或四层解锁。人工Select(-1)负控显式hasSelectedOption=true，原生GetPlayerConversationResponse返回该值再由真实产品拒绝负索引，不表示普通UI能够选负数。全部结果只证明限定源码/离线行为。
