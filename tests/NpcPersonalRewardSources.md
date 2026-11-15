@@ -16,6 +16,28 @@
 
 前置FSM独核定位Blacksmith为`-3872438279788387988`的states25/56/78；当前产品不按FSM数字硬编码。Doctor/Lost条件来自前置`remaining-service-states.json`核查；本轮文档核查未在安装树或当前main工作树找到该生成文件，因此不把这些资源参数描述为本轮重新抽取的证据。runner执行具名参数下的原生`SpawnPickup.OnEnter`，不实际加载FSM资源。
 
+## Manservantes具名遗漏候选（refs #1073）
+
+本增量关联[#1073](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1073)，父项#10，基线`a25bc9bf`，冻结源`17b5abd5`，分支`fix/npc-manservantes-reward-20261115`；独立于已合PR1066/#1059的范围与旧结果。直接只读解析现役`shared_auto_001`确认Owner为`NPC_Manservantes`（GameObject `-2021715971361501966`），`Dungeon FSM -1494507222154087784`，`Reward`状态5经FINISHED进入`Gift and End`状态6；首个启用动作SpawnPickup的mode=2（DaveStyleFloorReward）、spawnLocation=0（GiveToPlayer）。后续15金币的原倍率处理、GiveConsumable和完成状态动作保留。
+
+原奖励由当前TalkingPlayer领取，不能改成原付款者。满active栏时`TryGivePrefabToPlayer → SpewLoot(single)`留下尚未领取的装备；此前具名过滤只含Doctor/Lost，主机扫描将其当普通世界奖励给其它席重掷。候选仅在`NpcPersonalGivePrefab`增加`NPC_Manservantes[/Clone] / Dungeon FSM / Gift and End / DaveStyleFloorReward / GiveToPlayer`，复用现有生成作用域、对象来源标记、扫描排除和本人领取；领取后原生Active Drop仍走分享。没有新增wire字段、schema、账本或公共hook，不按物品ID豁免；最终正常接入武器PR1070后使用compat298/0.298.0，wire255/CJ13/HCP14保持。
+
+定向入口为`test_npc_personal_rewards.ps1 -Case manservantes`，仍需原GameDirectory与DecompiledRoot。只选择新Manservantes用例；不传Case或传all仍执行原总套，不自动加跑本组或7个变异。`-SourceRevision a25bc9bf`（同义`-MainSourceRevision`）只换产品源码，保留当前fixture；独立执行时旧产品应编译成功，以具名来源/扫描断言报FAIL且errors=0，不能用编译失败或异常代替检出。新旧两次均使用runner默认GUID独占TEMP目录，不由外层传绝对OutputDirectory；原安全清理与日志保留合同不变。
+
+用例覆盖host/client角色、Owner原名/Clone、有空栏/满active栏、对话者更换、扫描前来源、旧对话者拒领、原生丢出旧active腾位、本人领取及领取后Active Drop克隆/分享；同一奖励的Owner/FSM/state/mode/location及非本地talker不匹配保持旧路由，Rainbow保原生纸条。满栏使用原生TryGive/Pickup填入已领物，腾位也调用原生Drop；前提断言失败后停止依赖该结果的case，不继续对缺失/未持有物操作，不捕获任意异常为通过。
+
+执行主体抽取原生OnEnter、TryGive、SpewLoot、Active Pickup/Drop/CopyStateFrom与产品扫描/领取代码，使用真实Harmony。资源FSM调度、DaveStyle随机选择、Unity、物理、GetEquippedWith容量处理、世界重掷/网络发布是替身；client的Scan是受控ObserveLocalDrop入口，不声称原生客机有周期扫描。未执行后续金币动作，也不包含原NativeEdges整套。普通角色枪上限为int.MaxValue，本组不伪造普通满枪栏；Synergrace fallback没有正常缺资源证据，不扩修。作者未编译/执行，未用WINDOW；不重跑旧477或7负控。
+
+Dewey旧源对照已只读核`%TEMP%/etgm-npc-personal-check-1b64389b3c6546bab3e40d32a66a6238`的result、run及compile日志：`SourceRevision=a25bc9bf / Case=manservantes / Mutation=none`，compile0、44警告，test1、82项/10失败/errors0，主线回传outer1。原名/Clone在host/client各缺扫描前来源和扫描后存活，host另缺两项npc-personal扫描判定；是具名行为失败，非异常检出。
+
+Dewey新源结果位于`%TEMP%/etgm-npc-personal-check-16aa7332932c4c45967186801eba9658`，已只读核result、run及compile日志：冻结`17b5abd5`产品/fixture（report记录WORKTREE），`Case=manservantes / Mutation=none`，compile0、44警告，test0、106项/0失败/errors0，主线回传outer0。旧源因前提失败提前停止相应用例，所以断言数较少。两次scratch均由runner清除、日志保留；原report的issue=10保持原样，现入口关联1073。两次仅定向manservantes，未重跑旧477/7负控；结果不代表最新main合入后的最终组合完整编译或独立窄核。当前票面0/3不补勾，不将旧1059结果移作本票通过。
+
+确认Dewey旧新结果落盘、scratch清理完成后，以`6e3ef7eb`正常merge `5c1b79fa`，第二父项即该main；无冲突，未rebase或重贴文件。保392的PickupState/Pickups/WorldLoot/journal恢复接线及其ClientJournalFormat13，个人fixture自动合入`NPCCellKeyItem`依赖声明。整合后相对main包括具名条件、定向fixture/runner、本文侍从段、PluginVersion/CompatibilityRevision两处常量及下述392等价早返回。
+
+原`2d247c3c`由Dewey独立完整编译：499源/18引用/63PNG，0错误/102警告，compiler与实际outer均0。独占TEMP `issue4-candidate-build-62ede32a3c07450b814312d0ad8f298b`保result及DLL，scratch清理DELETED。随后武器PR1070占用297，以`7ae30b0d`正常无冲突合入main3333de2a并升298；NPC与夹具主体未改。该最终实际组合另行独立499源编译0错/102警告、compiler/outer0、EXITED/drained，TEMP `issue4-candidate-build-360859ac48ab4f27ba302d2261126a45`保result/DLL，scratch清理DELETED、无残留。两组合证据分开，未重跑侍从106、个人477或392。本票未实机、部署或发行。
+
+refs #1065：按Erdos独核补充，在CaptureNpcJailRecovery完成held/flags采集后、scene读取前加入`if (rooms.Count == 0) return saved;`，保非null恢复对象及已采字段，省去空房集合必无结果的FSM全量扫描，不加缓存/注册表，不改其它r2链；无耗时收益测量、不新增或重跑专测，完整编译使用此次最终组合，#1065仍4/4（本轮+0）。
+
 ## 箱、掉落、领取与缓存
 
 来源组件`NpcPersonalRewardSource`随箱/装备对象存在；生成调用使用临时作用域，在`Chest.Spawn`和两个`SpewLoot`重载的`Instantiate`后、以及`SpawnInternal`前传递来源。标记排除`CurrencyPickup`，不接管原生金币。不存在按303/558全局禁重掷、通用NPC事务或永久领取账本。
