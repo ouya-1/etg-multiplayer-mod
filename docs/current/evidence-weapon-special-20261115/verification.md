@@ -42,7 +42,19 @@ r1实际当前18/0、真基线8过/10指定失败，但独核P2确认异房目�
 
 合前full r1绑定838db470为505源；postmerge r2绑定fc7ee486，保并行Ox后为508源、compat307。两套均63资源/18引用、0error/103warnings、compiler/runner0，TEMP/etgm-instant-area-full-20261115-r{1,2}仅保result，DELETED/confirmed、residual=[]。PR1116合入fc7ee486，#1115正文3/3（+3）、关闭/短评论回读，源码已合入、实机未验。不部署发行，未用WINDOW，API清理旧拒绝保持、不绕过。
 
-## 早期结果表
+## #1124：玩家链闪电直接伤害
+
+真基线36ddf424；产品4d794537/59b9a682整合f3149c2e/456fd336，保相机/Ox后候选compat308/plugin0.308.0/wire255。仅真实ApplyLinearDamage的敌人getter/伤害调用追加modifier，玩家调用不变；actual local projectile owner限定engaged marker读取和链电归因。原相交/cooldown/result保持，32B EnemyHit 0x08保Chain Lightning来源，0x04仍爆炸；inline/deferred用engaged准入、无额外Boss倍率，普通0保既有行为。单一byte替原bool，三调用分别0/4/8，产品与差量独核接受。
+
+fixture6cb2c60c整合56660694：真实原生ApplyLinearDamage两分支、HandleDamageCooldown、LineIntersectsAABB/LineIntersectsLine与HasBeenEngaged属性临时抽取；实际Harmony与Combat/Queue/inline/deferred/ACK。AllEnemies由模型登记，原Awake不执行；健康副作用、调度、Unity、玩家伤害策略和传输/信封是明示模型；marker输入不冒快照到达证据，VFX/粒子/完整连线生命周期未验。原几何完全在框内false合同保持，原玩家分支另检查。
+
+当前绑定56660694，24/0/0；真36ddf424基线运行时工具HEAD55acf02e（只多爆炸runner依赖维护，不改变该专套），11过/13指定失败/0ERROR。Roslyn.Emit成功，warnings301/265（共同CS0169×9、CS0649×74；CS1701×218/182），error/hidden0，test0/1、runner0。全部case、精确异常类型/消息及模型边界见tests/PlayerChainLightningDamageFixtureSources.md；原生方法不进Git。独立fixture与落盘结果核验接受。
+
+55acf02e仅让旧爆炸runner按所选Combat引用抽同版链电常量，真2fe基线不读新文件、无参数替换，22/15原判据不变，独核接受。相邻仅Current：爆炸22/0、相机18/0，warnings148/99、errors0、hidden1/0，test/runner0，旧负控未重复。TEMP/etgm-chain1124-{current,baseline,explosion,instant}-20261116-r1已清生成源/exe/DLL，保日志/spans/result。
+
+完整full r1绑定55acf02e；合入Steam1119新产品后r2绑定f34f914b。两套均509源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-lightning-full-20261116-r{1,2}仅保result，DELETED/confirmed、residual=[]。49acafd9只合main文档未重跑，f34保留新Steam代码和双方状态，源码冲突为自动合并、唯一文档冲突已手工保留双方。专项及相邻受测方法未变，不重复。未实机、未用WINDOW、未部署发行，旧API清理拒绝不重试，正式271/发行0.284.0不动。
+
+## 早期结果表明细
 
 | 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
 |---|---|---|---|
