@@ -42,8 +42,19 @@ namespace EtgMultiplayer
         }
 
 #if RECOVERY_COMMIT
+        private void RestoreNpcGunslingTasks(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling tasks are outside the recovery commit fixture.");
+        }
+        private void CleanupNpcGunslingRestore(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling task cleanup is outside the recovery commit fixture.");
+        }
         private void RestoreNpcOxItems(ClientJournalRestore restore) { }
         private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
+        private void RestoreNpcOxSources(ClientJournalRestore restore) { }
         // NPC codecs and identity admission are explicit boundaries of this fixture.
         private sealed class PreparedNpcTradeRestore { }
         private static List<NpcContribution> PrepareNpcContributionRecords(List<NpcContribution> records)

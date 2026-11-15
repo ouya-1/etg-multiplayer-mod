@@ -15,9 +15,9 @@ using UnityEngine;
 // muzzle anchor (src/EtgMultiplayerWeapons.cs:609) and the native gun resource resolved by
 // ResolveGunVisual.  It adds no message, no field and no wire change.
 //
-// One presentation is keyed by (slot, operation id).  A start is the footer sample that
-// carries flags&1 with phase Fire (src/EtgMultiplayerWeapons.cs:342); an end is flags&2
-// (:346), a phase other than Fire, a gun change or an invalidated descriptor origin.  Only
+// One presentation is keyed by (slot, operation id).  Fire state can restore a missing
+// continuous muzzle pool; flags&1 starts audio once.  A phase other than Fire, a gun change,
+// an invalidated descriptor origin or a different current operation ends the presentation.  Only
 // the operation that is actually active can be retired, so a late stop of the previous
 // operation cannot kill the next one.
 namespace EtgMultiplayer
@@ -91,7 +91,7 @@ namespace EtgMultiplayer
         // The native continuous muzzle flash is spawned once per firing operation and destroyed
         // only when the operation ends (Gun.HandleShootEffects / Gun.CeaseAttack / Gun.ClearBeams,
         // decompiled/Gun.cs:3292-3320, :3172-3187, :4816-4845).  This is the receiver equivalent,
-        // driven entirely by the operation flags the footer already carries.
+        // driven by the current phase and operation the footer already carries.
         private void TickRemoteGunPresentation(int slot, Peer peer, RemoteWeaponDescriptor descriptor,
             RemoteGunVisual visual)
         {
@@ -118,16 +118,33 @@ namespace EtgMultiplayer
                     {
                         record.hasOperation = true;
                         record.lastOperation = operation;
+                        record.sharedVfxDeferred = false;
                     }
                 }
                 if (record.active)
                 {
-                    if (record.muzzlePool != null && (flags & FlagFireCaptured) != 0)
+                    string reason = null;
+                    if (peer.remotePhase != PhaseFire) reason = "phase-ended";
+                    else if (peer.remoteGunId != record.gunId) reason = "gun-changed";
+                    else if (!WeaponDescriptorOriginCurrent(peer, visual.origin)) reason = "descriptor-invalid";
+                    else if (operation != record.operationId) reason = "operation-changed";
+                    if (reason == null)
+                        UpdateRemoteGunPresentationAnchor(record, descriptor, visual);
+                    // Only the active operation is retired here; an older operation's stop was
+                    // already filtered by the stale-operation check above.
+                    else RetireRemoteGunPresentation(slot, reason);
+                }
+                if ((flags & FlagFireCaptured) != 0)
+                {
+                    if (!record.sharedVfxDeferred)
                     {
-                        // #217 互斥守卫 (b)：start 样本之后才看到捕获 bit（正常路径 start 与
-                        // capture 同采样，见 WriteWeaponFooter 的 UpdateOperation/Drain 顺序；
-                        // 只有队列溢出/未来池覆盖才会晚到），自建池立即退休避免双份；
-                        // 音频与 operation 退休判断都不动。
+                        record.sharedVfxDeferred = true;
+                        record.sharedPoolSkips++;
+                        LogRemoteGunPresentation(slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
+                            + " op=" + operation + " flags=" + flags);
+                    }
+                    if (record.muzzlePool != null)
+                    {
                         try { record.muzzlePool.DestroyAll(); }
                         catch (Exception) { record.failures++; }
                         record.muzzlePool = null;
@@ -135,34 +152,36 @@ namespace EtgMultiplayer
                         LogRemoteGunPresentation(slot, "vfx late-retire gun=" + peer.remoteGunId
                             + " op=" + operation + " flags=" + flags);
                     }
-                    string reason = null;
-                    if ((flags & 2) != 0) reason = "operation-ended";
-                    else if (peer.remotePhase != PhaseFire) reason = "phase-ended";
-                    else if (peer.remoteGunId != record.gunId) reason = "gun-changed";
-                    else if (!WeaponDescriptorOriginCurrent(peer, visual.origin)) reason = "descriptor-invalid";
-                    else if (operation != record.operationId) reason = "operation-changed";
-                    if (reason == null)
-                    {
-                        if ((flags & 1) != 0) record.duplicateStarts++;
-                        UpdateRemoteGunPresentationAnchor(record, descriptor, visual);
-                        return;
-                    }
-                    // Only the active operation is retired here; an older operation's stop was
-                    // already filtered by the stale-operation check above.
-                    RetireRemoteGunPresentation(slot, reason);
                 }
-                if ((flags & 1) == 0 || operation == 0) return;
+                if (operation == 0) return;
                 if (peer.remotePhase != PhaseFire) return;
                 if (peer.remoteGunId == NoRemoteGun || peer.remoteGunId != visual.gunId) return;
                 if (descriptor == null || !descriptor.present || descriptor.kind != WeaponDescriptorKindGun
                     || descriptor.gunId != peer.remoteGunId) return;
                 if (!WeaponDescriptorOriginCurrent(peer, visual.origin)) return;
-                if (operation == record.lastStartOperation)
+                bool startEdge = (flags & 1) != 0 && operation != record.lastStartOperation;
+                if ((flags & 1) != 0 && !startEdge) record.duplicateStarts++;
+                if (!startEdge)
                 {
-                    record.duplicateStarts++;
-                    return;
+                    if (record.muzzlePool != null || record.sharedVfxDeferred) return;
+                    GunVisualResource resource;
+                    if (!gunVisualResources.TryGetValue(peer.remoteGunId, out resource)
+                        || resource.nativeGun == null || !resource.nativeGun.usesContinuousMuzzleFlash) return;
+                    ProjectileModule module = resource.nativeGun.DefaultModule;
+                    if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Beam) return;
+                    VFXPool source = resource.nativeGun.muzzleFlashEffects;
+                    if (source == null || source.type == VFXPoolType.None || source.effects == null) return;
+                    bool hasEffects = false;
+                    for (int group = 0; group < source.effects.Length; group++)
+                    {
+                        VFXComplex complex = source.effects[group];
+                        if (complex == null || complex.effects == null || complex.effects.Length == 0) continue;
+                        hasEffects = true;
+                        break;
+                    }
+                    if (!hasEffects) return;
                 }
-                StartRemoteGunPresentation(slot, peer, descriptor, visual, record, operation);
+                StartRemoteGunPresentation(slot, peer, descriptor, visual, record, operation, startEdge);
             }
             catch (Exception e)
             {
@@ -186,10 +205,9 @@ namespace EtgMultiplayer
         }
 
         private void StartRemoteGunPresentation(int slot, Peer peer, RemoteWeaponDescriptor descriptor,
-            RemoteGunVisual visual, RemoteGunPresentation record, ushort operation)
+            RemoteGunVisual visual, RemoteGunPresentation record, ushort operation, bool startEdge)
         {
-            record.lastStartOperation = operation;
-            record.sharedVfxDeferred = false;
+            if (startEdge) record.lastStartOperation = operation;
             Gun gun = null;
             GunVisualResource resource = ResolveGunVisual(peer.remoteGunId);
             if (resource != null) gun = resource.nativeGun;
@@ -213,20 +231,8 @@ namespace EtgMultiplayer
                 return;
             }
             bool wantsVfx = false;
-            try { wantsVfx = gun.usesContinuousMuzzleFlash; }
+            try { wantsVfx = record.muzzlePool == null && !record.sharedVfxDeferred && gun.usesContinuousMuzzleFlash; }
             catch (Exception) { }
-            if (wantsVfx && (peer.remoteOperationFlags & FlagFireCaptured) != 0)
-            {
-                // #217 互斥守卫 (b)：本 op 的捕获 bit 说明 #217 已接到原生 pool 调用并会重放
-                // （beam+continuous 的常规口焰已被 (a) 捕获侧过滤，这里只剩 final/critical
-                // 覆盖等路径），再自建同一口焰池就是双份；让 #217 独占本 op 的 VFX，
-                // #222 只保留本端音频，audio/退休语义不变。
-                wantsVfx = false;
-                record.sharedVfxDeferred = true;
-                record.sharedPoolSkips++;
-                LogRemoteGunPresentation(slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
-                    + " op=" + operation + " flags=" + peer.remoteOperationFlags);
-            }
             VFXPool pool = null;
             if (wantsVfx)
             {
@@ -244,7 +250,7 @@ namespace EtgMultiplayer
             GameObject emitter = null;
             bool registered = false, posted = false;
             uint playingId = 0;
-            if (audioEnabled)
+            if (startEdge && audioEnabled)
             {
                 try
                 {
@@ -305,19 +311,25 @@ namespace EtgMultiplayer
             }
             if (pool == null && emitter == null)
             {
-                record.ineligible++;
-                LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
-                    + " beam=1 continuous=" + (wantsVfx ? "1" : "0") + " audio=" + (audioEnabled ? "1" : "0"));
+                if (record.muzzlePool == null && record.audio == null)
+                {
+                    record.ineligible++;
+                    LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
+                        + " beam=1 continuous=" + (wantsVfx ? "1" : "0") + " audio=" + (audioEnabled ? "1" : "0"));
+                }
                 return;
             }
             record.active = true;
             record.gunId = peer.remoteGunId;
             record.operationId = operation;
-            record.muzzlePool = pool;
-            record.audio = emitter;
-            record.audioRegistered = registered;
-            record.audioPosted = posted;
-            record.playingId = playingId;
+            if (pool != null) record.muzzlePool = pool;
+            if (startEdge)
+            {
+                record.audio = emitter;
+                record.audioRegistered = registered;
+                record.audioPosted = posted;
+                record.playingId = playingId;
+            }
             record.starts++;
             LogRemoteGunPresentation(slot, "start gun=" + record.gunId + " op=" + operation
                 + " vfx=" + (vfxSpawned ? "1" : "0") + " audio=" + (posted ? "1" : "0")

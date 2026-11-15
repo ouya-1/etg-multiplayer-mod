@@ -55,6 +55,12 @@ namespace EtgMultiplayer
         private void LogBoth(string text) { logs.Add(text); }
         private void ClearPeerState() { calls.Add("ClearPeerState"); peerCount = 0; }
         private void ClearEnemies() { calls.Add("ClearEnemies"); enemyCount = 0; }
+        private void LeaveNetworkSession(string reason, bool notifyPeers)
+        {
+            calls.Add("LeaveNetworkSession:" + reason + ":" + notifyPeers);
+            ClearPeerState(); ClearEnemies(); ClearManualPeer();
+            hosting = sessionStarted = false;
+        }
         private void PrepareClientRecovery(PeerHandle target)
         {
             calls.Add("PrepareClientRecovery");
@@ -140,8 +146,10 @@ namespace EtgMultiplayer
                 Check(p.BeginClientConnection(" 192.168.1.22:7788 "), name + " accepted");
                 Check(ReferenceEquals(p.activeTransport, adapter) && p.activeTransportKind == TransportKind.Udp,
                     name + " selects udp");
-                Check(string.Join(",", p.calls.ToArray()) ==
-                    "HandleFor,PrepareClientRecovery,ClearPeerState,ClearEnemies,SetManualPeer", name + " call order");
+                string expectedOrder = kind == TransportKind.Udp
+                    ? "HandleFor,LeaveNetworkSession:replace-session:True,ClearPeerState,ClearEnemies,ClearManualPeer,PrepareClientRecovery,SetManualPeer"
+                    : "HandleFor,ClearPeerState,ClearEnemies,PrepareClientRecovery,SetManualPeer";
+                Check(string.Join(",", p.calls.ToArray()) == expectedOrder, name + " call order");
                 Check(!p.hosting && !p.sessionStarted && !p.clientTeamEntryGranted && p.HasManualPeer &&
                     p.manualPeer.identity == "192.168.1.22:7788" && p.recoveryTarget.Equals(p.manualPeer), name + " client target");
                 Check(p.link == LinkState.Connecting && p.linkError == "" && p.sinceLastRx == 999f &&

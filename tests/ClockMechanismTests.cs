@@ -32,6 +32,7 @@ public sealed class tk2dSpriteAnimator { }
 #endif
 namespace EtgMultiplayer
 {
+    internal sealed class NetworkEnemyReplica { public bool engaged; }
     public partial class EtgMultiplayerPlugin
     {
         private bool listenFailed;
@@ -74,6 +75,7 @@ namespace EtgMultiplayer
         private EnemyState Add(int id)
         {
             EnemyState state = new EnemyState(); state.actor = new AIActor();
+            state.replica = new NetworkEnemyReplica();
             enemyStates[id] = state; return state;
         }
         private void Receive(int id, uint seq, float x, float arrival, float apply, byte clip = 0, byte frame = 0)

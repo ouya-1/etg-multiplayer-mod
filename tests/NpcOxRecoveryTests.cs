@@ -378,11 +378,23 @@ namespace EtgMultiplayer
     {
         private const int NpcJailKeyId = 392;
         private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
+        private sealed class NpcGunslingTask { }
+        private static void RestoreNpcGunslingTasks(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling tasks are outside the Ox fixture.");
+        }
+        private static void CleanupNpcGunslingRestore(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling task cleanup is outside the Ox fixture.");
+        }
         public static EtgMultiplayerPlugin Instance;
         private const byte RecoveryKindNpcHost = 4;
         private const ushort NpcHostJournalFormat = 2;
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private void AssertNpcTradeInventoryCapture() { }
+        private void RestoreNpcOxSources(ClientJournalRestore restore) { }
         private static int CaptureRecoveryChallengeMode() { return 0; }
         private static PickupState CapturePickupStateCore(PickupObject item, bool preserveMergedGun)
         { throw new NotSupportedException("Ordinary equipment capture is outside the Ox fixture"); }
@@ -394,6 +406,7 @@ namespace EtgMultiplayer
             public int floor, nextDrop;
             public Vector2 position;
             public RecoveryInventory inventory;
+            public readonly List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
             public readonly List<int> grants = new List<int>();
             public readonly List<int> drops = new List<int>();
         }
@@ -429,6 +442,8 @@ namespace EtgMultiplayer
         private Guid ParticipantForSlot(int slot) { return fixtureHost; }
         private ClientJournalRestore CaptureClientJournalRestore(ClientRecoveryJournal journal, PlayerController player)
         {
+            if (journal.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling tasks are outside the Ox fixture.");
             ClientRecoveryJournal snapshot = new ClientRecoveryJournal {
                 inventory = DecodeRecoveryInventory(EncodeRecoveryInventory(journal.inventory)), floor = journal.floor,
                 position = journal.position, nextDrop = journal.nextDrop, hitSequence = journal.hitSequence, incomeBranch = journal.incomeBranch };

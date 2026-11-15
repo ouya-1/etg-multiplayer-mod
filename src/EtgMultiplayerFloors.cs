@@ -1525,6 +1525,9 @@ namespace EtgMultiplayer
                     Array.Copy(BitConverter.GetBytes(myFloor), 0, ready, 12, 4);
                     WriteLayoutHashToFloorReady(ready);
                     SendTo(ready, manualPeer);
+                    if (mySlot != 0 && !clientRecoveryRequired && !clientHostResumeRequired
+                        && (clientReadyAdvertisedEpoch != sessionEpoch || clientReadyAdvertisedFloor != myFloor))
+                        RepublishLocalDoctorPresentation();
                     clientReadyAdvertisedEpoch = sessionEpoch;
                     clientReadyAdvertisedFloor = myFloor;
                     // FLOOR-TIMING：客机第一条 MsgFloorReady 发出的时刻（之后每 0.5 秒重发不再记）。
@@ -1676,8 +1679,10 @@ namespace EtgMultiplayer
                 peer.loadedFloor = 0;
                 return;
             }
+            bool doctorReplay = peer.loadedFloor != hostFloorCounter;
             peer.loadedFloor = hostFloorCounter;
             BeginDrillRoomReplay(peer);
+            if (doctorReplay) ReplayDoctorPresentation(peer);
             // FLOOR-TIMING：主机侧观测到的客机 MsgFloorReady 时刻（每层只记第一条）。
             if (hostFloorCounter == floorTimingHostFloor) LogHostPeerFloorTiming(peer.assignedSlot, Time.unscaledTime);
             // #12-D3/D4：把这份回执绑定到产出它的身份、连接与连接命名空间。

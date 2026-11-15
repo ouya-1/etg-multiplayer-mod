@@ -45,7 +45,7 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 
 另正常生成setup读到的40500/40501及Forge统计可能来自主机覆盖，但CurrentRobotArmFloor仍为本人，阶段不同会错误抑制或启用来源；续局覆盖也须核。#1035只解决实际已持物，静默恢复415不能补首次动态416。正常退出已保存减后任务层数时不会重生原阶段，不能误报必坏；仅journal先存持有零而原生任务阶段未保存的中断窗口缺绝对阶段证据。完整修法在独立树处理本人资格、主机真实携带/死亡与待领来源、组合绝对阶段，保已持装配，不新建通用任务框架。Dumbwaiter未发现发行资产绑定，不用作现役绕路。
 
-现关联#1091/WIP PR1093，0/4。独核进一步确认415/416实际RespawnsIfPitfall=false；原生AI坑伤→HandleRewards/HandleLootPinata→SpawnItem→Debris FallIntoPit销毁，候选r3会误认未生成而无限重造。r4用同一来源State4记录真实已生成后消失，沿Report/Snapshot/journal保留，不写Taken/Combined、不改防坑；区别首次C#空引用与Unity已销毁引用，清理/恢复语义仍待续审。当前只候选提交和安全检查，无编译/新专测/实机结果。
+现#1091/PR1093已合关4/4。独核确认415/416实际RespawnsIfPitfall=false；候选r3误认坑落销毁为未生成而无限重造，r4用来源State4记录实际自然消失，沿Report/Snapshot/journal保留，不写Taken/Combined、不改防坑。业务150/0及七负控、真实schema106/0四负控、最终兼容307/CJ15/HCP14组合508源编译与独核完成。没有实机/真实坑伤死亡结论，专测只执行奖励/掉落物坑销毁两段。
 
 ## 补充组件与场景导航
 
@@ -55,8 +55,23 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 |---|---|
 | 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
 | 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；HostileObject回切和房门链需实际FSM/房型核查，暂不以动作存在开缺陷票。 |
-| 矿洞ManfredRival | base_mines真实FSM含决斗变敌/退敌、聚拢玩家、生成敌人及BecomeGhost。发行房型可达性、战斗完成/重置和现役复制消费者仍独立只读核，不宣称已证坏。 |
+| 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。客机确认缺主机开战请求、战后NPC缺roomCleared/HostileObject接续、2002死亡旗漏消费者。已#1106/WIP PR1107，具名完整链候选503源编译过，专测和独核未完成，0/3。 |
 | CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
 | 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，原生按近距/房间及IgnoredByRat决定偷取。现TrackPickup明确设置IgnoredByRat及领取后清标；这会避开共享装备偷取，但是否属既定所有权政策须回查，不能直接删除。个人服务来源与未注册消耗品另须核。 |
 
 只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
+
+医生#1100/PR1102已合关3/3：独核发现的同进程重连漏终态已接真实分席→楼层ready，表现77/0、重连24/0及五有效负控/最终505源编译/独核完成，首两次编译失败保留。Shop#1101/PR1103仍0/4；初All INFRA保留，Codec8/0与五负控完成，夹具具体问题正窄补。远房Start死锁猜测经普通生成时序核不足以成立，不因理论风险加guard。
+
+## 普通服务同层新进程恢复
+
+从ed495348核到636d505b，上述相关journal/commit没有以下普通服务状态；NpcJailRecovery仅收监牢FSM，来源标签及医生旁观显示不代本人服务进度。这些是具名源码/实际资产缺链，不是实跑FAIL；不重开已接受来源/表现scope。
+
+| 服务 | 实际正常反例 | 最小恢复范围及边界 |
+|---|---|---|
+| Winchester | FSM-6925718138578747228付款后Give Gun & Start，打中一靶、剩弹已保存再新进程。枪剩弹已恢复，但新靶初始隐藏/无碰撞，唯一激活来自SpawnArtfulDodgerGun，journal不存激活/命中/结算。251 prefab无动态PostShootProjectileModifier，默认弹反弹10次，而15房Joe为2、其余3；该组件不实现IGunInheritable。 | 具名保存Paid未发枪、进行中、结算/个人箱终态，绑定原房/实际枪/四靶及参数，不重扣/重抽/统计/已领箱。末发在途/结算中断边界继续核；枪Start是否绑错房取决实际warp时序，不报必现。隔离实现进行中。 |
+| Lost Adventurer | FSM4205417534983450683的16/40/53置complete→24 Gift；正常领完且入包/保存后新进程回modeBegin，全图条件仍满足可再领奖。245xx永久旗不拦本层重复Gift。 | 保本人本层任务/给物实际阶段，区分感谢已置complete但Gift未执行、已入包、满栏落地；不能只存mode推断已给物。 |
+| Synergrace | FSM6797059063603321228的Accepted5非sequence立即扣款、等待对白后bless10→Give Gun17；期间保存重启，钱包已扣但Paid和SelectedPickupGameObject丢失，重进再次付款。 | 保已扣款、实际选定物、已生成个人箱及领取终态，不重扣/重抽/祝福统计。普通地面箱尚无journal恢复，传箱缓存已有专用恢复不能代替。 |
+| 医生本人服务 | Greet FSM-1129151603591680764的Do8置双方complete，Robot14/16/17给物后18complete；正常完成再受伤/保存，重启均回begin，可再次治疗/给礼，无本层永久完成旗。 | 保本人实际完成/Robot赠物结果；若收中断需区分进入Do和实际治疗事件，不能把modeComplete当已治疗。新旁观演出只恢复sprite，不修改本人FSM。 |
+
+定位：RecoveryJournal.CaptureClientJournal、RecoveryCommit.RestoreClientJournalTransaction；原生ArtfulDodgerTargetController:18、SpawnArtfulDodgerGun:97/99、Gun:5616。实际RoomTable-8251009019328789982覆盖原始/Joe/AG&D各五房，均四靶四发。未实机、未用WINDOW；不以名字数量代实际审查。

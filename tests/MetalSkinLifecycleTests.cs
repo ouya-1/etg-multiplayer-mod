@@ -38,6 +38,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void RemoveDoctorParticipant(int slot) { }
         private sealed class Peer { public int assignedSlot; public bool remoteMetalSkin; }
         private sealed class RemotePresentation { }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();

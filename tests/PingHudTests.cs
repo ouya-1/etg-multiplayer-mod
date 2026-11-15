@@ -80,6 +80,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void RemoveDoctorParticipant(int slot) { }
         private sealed class Peer
         {
             public int assignedSlot;

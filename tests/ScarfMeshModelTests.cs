@@ -167,6 +167,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void RemoveDoctorParticipant(int slot) { }
         // 真源里这些都在别的 partial 文件里；模型只补产品代码真正读到的那几个。
         private const byte ProtocolRevision = 155;
         private const float ProjectileSnapshotInterval = 0.05f;

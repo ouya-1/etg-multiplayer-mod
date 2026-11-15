@@ -26,9 +26,10 @@ public sealed class tk2dSpriteAnimator { }
 public sealed class SpeculativeRigidbody { public bool enabled = true, CollideWithOthers = true; }
 public sealed class HealthHaver { public bool IsDead; }
 public sealed class CompanionController { }
+public sealed class NetworkEnemyReplica { public bool engaged; }
 public sealed class AIActor
 {
-    public bool IsGone, gunDrawn = true, handDrawn = true;
+    public bool IsGone, HasBeenEngaged, gunDrawn = true, handDrawn = true;
     public bool enabled = true;
     public object CompanionOwner;
     public HealthHaver healthHaver = new HealthHaver();
@@ -49,7 +50,7 @@ public sealed class Tests
     private bool IsClient = true, listenFailed, spawningDummy;
     private int myFloor = 2;
     private const byte MsgEnemySnap = 0x10;
-    private const int EnemySnapshotRecordSize = 14, MaxPendingEnemyPoses = 4096, MaxMissingEnemyIds = 1024;
+    private const int MaxPendingEnemyPoses = 4096, MaxMissingEnemyIds = 1024;
     private int snapRxCount, snapInvalidCount, snapUndefinedFlagCount, enemyPoseRejects,
         enemyMissingClears, enemyStaleRejects, unseenSnapWarnings;
     private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
@@ -90,7 +91,7 @@ public sealed class Tests
     }
     private static byte[] Packet(int id, uint seq, byte flags)
     {
-        var data = new byte[22]; data[6] = 1;
+        var data = new byte[8 + EnemySnapshotRecordSize]; data[6] = 1;
         Array.Copy(BitConverter.GetBytes((ushort)id), 0, data, 8, 2);
         data[14] = flags; data[17] = 255;
         Array.Copy(BitConverter.GetBytes(seq), 0, data, 18, 4);
@@ -98,7 +99,7 @@ public sealed class Tests
     }
     private EnemyState Add(int id)
     {
-        var state = new EnemyState { actor = new AIActor(), floor = myFloor };
+        var state = new EnemyState { actor = new AIActor(), replica = new NetworkEnemyReplica(), floor = myFloor };
         enemyStates[id] = state; return state;
     }
     private static void Cases()
@@ -107,11 +108,12 @@ public sealed class Tests
         var dormant = new AIActor();
         dormant.gameObject.SetActive(false);
         Check((t.Encode(dormant, false) & 64) != 0, "inactive authority is not published as active");
-        Check(EnemySnapFlagGone == 32 && EnemySnapFlagInactive == 64 && EnemySnapDefinedFlags == 127,
+        Check(EnemySnapFlagGone == 32 && EnemySnapFlagInactive == 64
+            && EnemySnapFlagEngaged == 128 && EnemySnapDefinedFlags == 255,
             "presence bit and strict mask");
-        for (int bits = 0; bits < 128; bits++)
+        for (int bits = 0; bits < 256; bits++)
         {
-            var actor = new AIActor { IsGone = (bits & 32) != 0,
+            var actor = new AIActor { IsGone = (bits & 32) != 0, HasBeenEngaged = (bits & 128) != 0,
                 gunDrawn = (bits & 8) == 0, handDrawn = (bits & 16) == 0 };
             actor.gameObject.SetActive((bits & 64) == 0);
             actor.specRigidbody.CollideWithOthers = (bits & 2) != 0;
@@ -129,6 +131,8 @@ public sealed class Tests
                 "render and collision remain independent " + bits);
             Check(state.actor.gameObject.activeSelf == actor.gameObject.activeInHierarchy,
                 "live activity round trip " + bits);
+            Check(state.engaged == actor.HasBeenEngaged && state.replica.engaged == actor.HasBeenEngaged,
+                "engaged remains independent " + bits);
         }
         var s = t.Add(70);
         s.actor.IsGone = true;
@@ -152,7 +156,8 @@ public sealed class Tests
         Check(!s.actor.IsGone && !s.visible, "hidden does not mean gone");
         t.HandleEnemySnap(Packet(70, 15, 192));
         t.HandleEnemySnap(Packet(70, 15, 128));
-        Check(s.sampleSeq == 14 && t.snapUndefinedFlagCount == 2, "undefined bits rejected");
+        Check(s.sampleSeq == 15 && s.inactive && s.replica.engaged && t.snapUndefinedFlagCount == 0,
+            "all eight defined bits accepted without duplicate overwrite");
         s.sampleSeq = uint.MaxValue;
         t.HandleEnemySnap(Packet(70, 1, 32)); t.ApplyEnemyPresence(s);
         Check(s.actor.IsGone && s.sampleSeq == 1, "sequence wrap preserves presence ordering");

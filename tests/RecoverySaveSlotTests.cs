@@ -98,6 +98,21 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcGunslingTask { }
+        private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
+        { return new List<NpcGunslingTask>(); }
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the save-slot fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the save-slot fixture.");
+            return new List<NpcGunslingTask>();
+        }
         private sealed class NpcJailRecovery { }
         private static NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private static void WriteNpcJailRecovery(BinaryWriter writer, NpcJailRecovery saved)
@@ -110,6 +125,16 @@ namespace EtgMultiplayer
             if (reader.ReadByte() != 0) throw new NotSupportedException("No jail state in save-slot fixture");
             return null;
         }
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress) { throw new NotSupportedException("Ox source state is outside this fixture"); }
+        }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private void PrepareNpcOxRecovery(ClientRecoveryJournal journal) { }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, VitalsRecordSize = 8, StatsRecordSize = 4;
         private const byte LifePhaseAlive = 0, LifePhaseDowned = 1;

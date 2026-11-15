@@ -505,8 +505,9 @@ namespace EtgMultiplayer
             pendingPlayerMeshes.Remove(key);
         }
 
-        private bool HandlePlayerMesh(byte[] packet)
+        private bool HandlePlayerMesh(byte[] packet, out PlayerShotOwnerLease lease)
         {
+            lease = null;
             if (!IsCompletePlayerMesh(packet)) return false;
             int slot = packet[5], count = packet[6], start = BitConverter.ToUInt16(packet, 28);
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
@@ -529,6 +530,8 @@ namespace EtgMultiplayer
                 || !IsFinite(frame.shot.position.x) || !IsFinite(frame.shot.position.y) || !IsFinite(frame.shot.position.z)
                 || frame.shot.position.sqrMagnitude > 1e10f || !IsFinite(frame.emission) || Mathf.Abs(frame.emission) > 50000f
                 || frame.layer > 31 || packet[55] != 0) return false;
+            if (!TryPlayerShotOwner(slot, IsClient ? myFloor : hostFloorCounter,
+                currentEnvelopeBinding, out lease)) return false;
             ulong key = PlayerShotKey(slot, frame.shot.id);
             if (endedPlayerMeshes.Contains(key)) return true;
             // Plan 8.4 step 2: a fragment belongs to the in-flight slot that
@@ -721,14 +724,20 @@ namespace EtgMultiplayer
             if (!peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0) return;
             byte[] canonical = (byte[])packet.Clone();
             canonical[5] = (byte)peer.assignedSlot;
-            if (ending) HandlePlayerMeshEnds(canonical);
-            else if (!HandlePlayerMesh(canonical)) return;
+            PlayerShotOwnerLease lease;
+            if (ending)
+            {
+                if (!HandlePlayerMeshEnds(canonical, out lease)) return;
+            }
+            else if (!HandlePlayerMesh(canonical, out lease)) return;
             if (ending)
                 for (int i = 0; i < canonical[6]; i++)
                     peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8 + i * 4));
             else peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8));
+            byte[] wrapped = EnvelopeCodec.Write(canonical, WireProtocol.ScopeFloor, (ushort)lease.floor,
+                lease.epoch, lease.session, lease.binding);
             foreach (Peer recipient in peers.Values)
-                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(canonical, recipient.handle);
+                if (recipient != peer && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
         }
 
         private void ForgetLocalPlayerMesh(MeshFilter filter)
@@ -755,10 +764,13 @@ namespace EtgMultiplayer
                 if (pair.Value.projectile == projectile) ForgetLocalPlayerMesh(pair.Key);
         }
 
-        private void HandlePlayerMeshEnds(byte[] packet)
+        private bool HandlePlayerMeshEnds(byte[] packet, out PlayerShotOwnerLease lease)
         {
+            lease = null;
             int slot = packet[5];
-            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return;
+            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
+            if (!TryPlayerShotOwner(slot, IsClient ? myFloor : hostFloorCounter,
+                currentEnvelopeBinding, out lease)) return false;
             for (int i = 0; i < packet[6]; i++)
             {
                 uint id = BitConverter.ToUInt32(packet, 8 + i * 4);
@@ -781,16 +793,39 @@ namespace EtgMultiplayer
                 }
                 DestroyPlayerMesh(key);
             }
+            return true;
+        }
+
+        private void RetirePlayerMeshes(int slot)
+        {
+            foreach (ulong key in new List<ulong>(pendingPlayerMeshes.Keys))
+                if ((int)(key >> 32) == slot) ReleaseMeshSlot(key, false);
+            foreach (ulong key in new List<ulong>(supersededPlayerMeshes.Keys))
+                if ((int)(key >> 32) == slot) ReleaseMeshSlot(key, true);
+            foreach (ulong key in new List<ulong>(rejectedMeshSequences.Keys))
+                if ((int)(key >> 32) == slot) rejectedMeshSequences.Remove(key);
+            endedPlayerMeshes.RemoveWhere(delegate(ulong key) { return (int)(key >> 32) == slot; });
+            List<KeyValuePair<ulong, RemotePlayerMesh>> retiring =
+                new List<KeyValuePair<ulong, RemotePlayerMesh>>(teammateMeshes);
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in retiring)
+                if ((int)(pair.Key >> 32) == slot) teammateMeshes.Remove(pair.Key);
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in retiring)
+                if ((int)(pair.Key >> 32) == slot) DestroyPlayerMeshVisual(pair.Value);
         }
 
         private void DestroyPlayerMesh(ulong key)
         {
             RemotePlayerMesh remote;
             if (!teammateMeshes.TryGetValue(key, out remote)) return;
+            teammateMeshes.Remove(key);
+            DestroyPlayerMeshVisual(remote);
+        }
+
+        private static void DestroyPlayerMeshVisual(RemotePlayerMesh remote)
+        {
             if (remote.renderer != null) UnityEngine.Object.Destroy(remote.renderer.gameObject);
             if (remote.mesh != null) UnityEngine.Object.Destroy(remote.mesh);
             if (remote.material != null) UnityEngine.Object.Destroy(remote.material);
-            teammateMeshes.Remove(key);
         }
 
         // R6-P08: a signature over exactly the bytes BuildPlayerMeshPacket writes,
@@ -948,6 +983,12 @@ namespace EtgMultiplayer
 
         private void TickPlayerMeshes(float dt)
         {
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                PlayerShotOwnerLease lease;
+                if (playerShotOwners.TryGetValue(slot, out lease) && !PlayerShotOwnerCurrent(lease))
+                    RetirePlayerShotOwner(slot, lease);
+            }
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             playerMeshTimer -= dt;
             if (playerMeshTimer <= 0f)

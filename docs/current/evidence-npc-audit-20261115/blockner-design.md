@@ -1,6 +1,14 @@
 # Blockner具名开战与战后生命周期候选
 
-2026-11-15，基线`57676130`，初版产品`5ebdd661`；当前冻结产品`8ecd2925`包含`1fb39198`、`fb33d295`及集结入口、锁内重试、异房首次问候返修，测试冻结`e1f1868f`，见[专测交接和实际结果](blockner-tests-freeze.md)。独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。作者只读核对来源和执行证据，未自行编译、执行测试或实机，不使用WINDOW。已绑定#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），等待Popper全票结论。独立离线正例148/0及16负控检出完成；返修产品完整编译503源/18引用/63 PNG、0 error、102 warning、compiler/outer0，输出`TEMP/issue4-candidate-build-77ea79a53f6f46e8bc34ee9edeac6062`，scratch DELETED，候选DLL及结果保留。旧初版构建`TEMP/issue4-candidate-build-69007878991d480a8d4f0abfcbd7bdaf`仍仅对应`5ebdd661`，不冒充返修结果。后续提交refs #1106。保留本树基线compat301；主线Ox307/CJ15最终组合另行安排，本树不抢兼容号或schema。
+2026-11-16，原基线`57676130`，初版产品`5ebdd661`；已验产品`8ecd2925`包含`1fb39198`、`fb33d295`及集结入口、锁内重试、异房首次问候返修，测试冻结`e1f1868f`，证据`da662a6c`，见[专测交接和实际结果](blockner-tests-freeze.md)。独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。Popper已整票接受此限定产品/夹具，无剩余静核阻断。独立正例148/0、16负控检出、503源/18引用/63 PNG编译0错102警告/退出0均保原输入归属；构建目录`TEMP/issue4-candidate-build-77ea79a53f6f46e8bc34ee9edeac6062`，scratch DELETED，候选DLL及结果保留，旧`5ebdd661`首构建另保。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），本次main组合待独立整编和Popper合并窄核。作者未自行编译、执行测试或实机，未用WINDOW。
+
+## 主线组合冻结（2026-11-16）
+
+按用户授权正常merge `origin/main=52b4cb98`。唯一文本冲突在NpcInteraction安装入口及partial声明，合并保留Blockner、Ox、Gunsling任务、医生四项；原conversation→Blockner顺序保留。Mod自动合并保Blockner包准入和main医生LateUpdate、Ox tick、Gunsling tick及敌人engaged位。Floors、World、Session、Rooms、Recovery和相机选敌/流程接线沿main原样保留。
+
+兼容号按主线分配设`309/0.309.0`，避开链电#1124/PR1125候选308；wire255、CJ15、HCP14保持，CJ旧12/13/14兼容及Ox/Gunsling尾部未改。Blockner行为六文件（BossAssembly、BossFlagProgress、Environment、NpcBlockner、NpcBlocknerWire、NpcConversationLocks）相对`8ecd2925`不变，原三测试/runner相对`e1f1868f`不变。直接提取消费者已只读核对：个人奖励runner随源码提取全部partial声明，既有TickEnvironmentSends可选参数声明保留；Blockner选取的readiness/账本/room entry成员未引入main新依赖，无需增加其它替身。旧依赖补齐记录仍保留，不将未执行消费者称为已编译。
+
+本轮只做合并、版本分配和文档交接，不重跑148/16、不由作者编译，不把旧503源结果充作组合构建；最终完整编译由主线执行，Popper只核合并差异。
 
 ## 实际来源
 
@@ -81,29 +89,29 @@
 
 本次锁内重试沿已有Environment方法增加可选kind过滤。仅`NpcPersonalRewardTests.cs`的空`TickEnvironmentSends`依赖声明相应加可选参数；没有更改该套判据或重跑旧结果，其它已提取真实send方法的消费者保原无参调用。
 
-## P2双prefix关联修正（已离线执行，待独核）
+## P2双prefix关联修正（已离线执行及限定独核）
 
 Popper核实实际HarmonyX 2.9的WritePrefixes逐个AND结果：Blockner的Priority.First返回false仍会执行后续NpcConversationBeginPrefix。原会话prefix在Teleport to Center的Begin被跳过时，仍给本地主机写TalkingPlayer/TalkPartner/IsTalking并建lease，持续到Delay后End；影响约一秒期间其它交互，未新增原生input/UI锁，也不是永久锁。
 
 修正只给NpcConversationBeginPrefix增加bool __runOriginal参数，在state=null后false立返，不进行关联或lease写入。专测`conversation-skip-both-hooks`从真实客机确认/环境账本请求进入该状态，在Delay中四次观察同房、异房主机；同时读实际关联setter、真实lease字典、UI/input/camera/minimap边界。主机自选仍走真实Begin/End和正常lease；删除早退的真变异必须检出关联/lease，而不是凭UI锁断言。源码与夹具均未由作者编译或执行；旧503源成功不覆盖本P2改动，当前仍0/3（本轮+0）。专测交接见[blockner-tests-freeze.md](blockner-tests-freeze.md)。
 
-## P1实际入口补正（已离线执行，待独核）
+## P1实际入口补正（已离线执行及限定独核）
 
 1. 原TickEnvironment先用EnvironmentSceneReady→NativeFloorReady→NativePlayerInputReady阻挡会话输入锁，连同Blockner收包应用与超时一起停止。现在同一TickEnvironment入口先调用具名TickNpcBlockner，它自行要求会话、生成窗口关闭、当前描述符、无主客加载及真实FloorAlreadyStandsHere；后续环境工作仍保原EnvironmentSceneReady门。没有清输入锁、改变NativePlayerInputReady或放开世界请求队列。原生楼层未生成、房间不属当前地牢、目标楼层不符时具名tick也不推进。
 2. 原fixture的GetComponentsInRoom返回所有Npcs掩盖了inactive过滤，已删除并提取原生完整泛型方法；Unity FindObjectsOfType替身只返回active对象。产品使用原ResetPredefinedRoomLikeDarkSouls中已存在的OnDarkSoulsReset回调（原生拒绝条件之后、敌人Destroy之前）；现GunSoulRoomTranspiler保留此回调，毋须复制其reset准入、另作轮询或强活房。原事件前缀的PendingReset代码已移除。实际拒绝重置不置pending，active广播不重复推进，清层解绑列入专测。
 
-以上两项是Popper提出的正常链阻断；修前产品及错误fixture设计保留于Git/会话记录。指定离线组合已执行并记录正例与负控，结果不宣称真实Unity/Steam通过；Popper限定核仍待完成。新组合专测包括真实readiness链、对话锁下超时与快照推进，以及active过滤后的休眠重置。
+以上两项是Popper提出的正常链阻断；修前产品及错误fixture设计保留于Git/会话记录。指定离线组合已执行并记录正例与负控，Popper已限定接受，结果不宣称真实Unity/Steam通过。专测包括真实readiness链、对话锁下超时与快照推进，以及active过滤后的休眠重置。
 
-## 集结入口与真实重试补正（已离线执行，待独核）
+## 集结入口与真实重试补正（已离线执行及限定独核）
 
 Popper第三项P1：发行房`ManfredsRivalRoom01`为BOSS，首次只有NPC/laser，既无敌人也无intro；原GetBossAssembly先建门，ApplyBossBoarding落地锁输入，StartAssembledBossIntro查不到intro即返回，无法进入phase2。Boss又依赖该NPC三次确认才生成，正常入口互相等待。现在GetBossAssembly在建门前按准确原生房名返回null，交回NPC确认；不依赖NPC已绑定或active、不传送或清锁兜底，普通BOSS继续集结。专测从房外经真实PlayerEnter和原installer中的实际Harmony patch进入，确认没有gate，再由真实Begin和StartPathMoving进入三次确认后的路径；另房名保门作为反例。集结后段、物理走位、门动画没有被夹具执行。
 
 `fb33d295`先修了具名tick位置，但旧未执行fixture在Step门外直接调TickEnvironmentRequests，不能证明正常丢首包时仍重发。已移除该替身绕路；现在TickNpcBlockner经生成/加载门后调用既有请求tick，限定kind17，同时保其它kind的发送排队、重试和超时不被锁内入口推进。普通无参入口仍保原行为，nextRetryAt避免同帧重复重发。新夹具只从提取的真实TickEnvironment入口推进，保原门、主机队列、snapshot节拍和client retry调用，实收重发包交给主机原账本。其它kind先经真实dispatcher形成在途与pacer队列，锁内不推进，解锁后由原环境tick继续；没有手设Blockner phase或伪造ACK。
 
-## 异房首次问候P2（已离线执行，待独核）
+## 异房首次问候P2（已离线执行及限定独核）
 
 Popper新增正常链：ObserveNetworkRooms首次远端入房→InvokeRemoteRoomEntered→原OnEntered.Entered→TalkDoerLite.PlayerEnteredRoom→First Speech，此时RemoteDriven=false。2026-11-15只读发行FSM再次核实：初态两个BoolTest→Wait for Player to Enter→playerEnteredRoom→First Speech，只有被动BeginConversation与DialogueBox，结束回Idle。被动Begin仍会关联本地主机并CloseTextBox其它NPC，故主机正在另一房对话时会被打断；无新增input锁、非永久锁。
 
 修正就在现有具名Begin/Dialogue分支增加异房First Speech跳过；本房被动问候保留。夹具提取原生Start的Entered订阅、完整PlayerEnteredRoom、OnEntered的真实事件块及产品NativeRoomEntered.Invoke语句，用真实两个BoolTest和资产状态模型走首次问候；另一NPC会话先经真实Begin建立，随后检查关联、lease、CloseTextBox调用和UI/input未变。远端占房识别、RoomEntryScope物理隔离、OnEntered其它职责及文本渲染是明确边界，本票不重验这些通道，也不声称完整PlayMaker运行。移除此判断的负控须检出已有会话被影响；本房经真实PlayerEnter的被动问候仍须存在。
 
-前三项真实缺陷（双prefix、对话输入门、inactive reset）及新增两项均保留记录；指定离线执行为正例148/0、16项负控全部契约检出，未新增验收勾选，Issue仍0/3（本轮+0），等待Popper限定核和主线后续组合。
+前三项真实缺陷（双prefix、对话输入门、inactive reset）及新增两项均保留记录；指定离线执行为正例148/0、16项负控全部契约检出，Popper已整票限定接受。当前main组合未新增验收勾选，Issue仍0/3（本轮+0），待最终完整编译和合并窄核。

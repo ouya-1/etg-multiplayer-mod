@@ -1,10 +1,10 @@
 # Blockner 专测冻结说明
 
-2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；本次冻结产品`8ecd2925`。它包含双Harmony prefix修正`1fb39198`、对话输入门/原生inactive reset修正`fb33d295`，再加精确Blockner房间集结豁免、真实tick锁内kind17重试、异房First Speech跳过。本文件记录该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到返修。旧夹具`06ba6a5e`未执行且门外直调retry存在模型缺口，已纠正，旧记录保留。关联 #1106 / WIP PR1107，独立执行已完成但Popper尚未接受；当前进度：已勾0/3（本轮+0），本证据不等同实机验收。冻结时主线compat306，后续主线Ox307/CJ15组合另行安排，本树不调整兼容号/schema。
+2026-11-15冻结，2026-11-16记录整票接受及主线组合。测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，原产品基线 `57676130`；受检产品`8ecd2925`，受检测试`e1f1868f`，证据`da662a6c`，Popper已整票限定接受，无剩余静核阻断。五项返修与旧缺陷记录保留，旧夹具`06ba6a5e`门外直调retry模型缺口没有伪称执行绿。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），不等同实机验收。本轮正常merge `origin/main=52b4cb98`，兼容设309/0.309.0、CJ15/HCP14不变；已验Blockner行为和三测试/runner未改，未重跑148/16，主线另做最终整编与Popper合并窄核，详见[组合说明](blockner-design.md)。
 
 ## 入口
 
-PowerShell 7 无 profile，执行者从该树运行：
+以下保留已经结束的原独立执行命令，PowerShell 7无profile；不作为要求重跑，最终组合仅另做完整编译和合并窄核：
 
 ```powershell
 pwsh -NoProfile -File .\tests\test_npc_blockner.ps1 `
