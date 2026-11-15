@@ -50,10 +50,11 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             ShortcutDefinition? choice = ReadFoyerRushSelection(foyerRushElevator);
             return gm != null && gm.IsFoyer && !gm.IsLoadingLevel && !gm.IsPaused
-                && choice.HasValue && (choice.Value.IsBossRush || choice.Value.IsSuperBossRush)
+                && choice.HasValue
                 && (!foyerRushFrozen || choice.Equals(foyerRushSelection))
                 && foyerRushFloor != null && foyerRushFloor.renderer != null && foyerRushFloor.renderer.enabled
-                && RushPaid != null && (bool)RushPaid.GetValue(foyerRushElevator)
+                && ((!choice.Value.IsBossRush && !choice.Value.IsSuperBossRush)
+                    || (RushPaid != null && (bool)RushPaid.GetValue(foyerRushElevator)))
                 && RushRotating != null && !(bool)RushRotating.GetValue(foyerRushElevator)
                 && RushDeparting != null && !(bool)RushDeparting.GetValue(foyerRushElevator);
         }
@@ -111,8 +112,6 @@ namespace EtgMultiplayer
             if (plugin == null || gm == null || !gm.IsFoyer || (!plugin.hosting && !plugin.IsClient)) return true;
             // The client follows the host's descriptor, even if its local rotator selected a different entry.
             if (plugin.IsClient) return false;
-            ShortcutDefinition? choice = ReadFoyerRushSelection(__instance);
-            if (!plugin.foyerRushFrozen && choice.HasValue && !choice.Value.IsBossRush && !choice.Value.IsSuperBossRush) return true;
             if (otherSpecRigidbody == null || otherSpecRigidbody.GetComponent<PlayerController>() != gm.PrimaryPlayer) return false;
             if (!plugin.sessionStarted && plugin.lobbyStage == 0)
             {

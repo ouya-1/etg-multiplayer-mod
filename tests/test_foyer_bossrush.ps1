@@ -1,100 +1,203 @@
-param([switch]$Mutations)
-$ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
-$project = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $project ('build/foyer-bossrush-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$null = New-Item -ItemType Directory -Path $out
-$inputs = @('src/EtgMultiplayerFoyerBossRush.cs', 'src/EtgMultiplayerFoyerGate.cs',
-    'src/EtgMultiplayerFoyerLobby.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerCombat.cs', 'src/EtgMultiplayerLobbyRules.cs',
-    'decompiled/ShortcutElevatorController.cs', 'decompiled/ShortcutDefinition.cs',
-    'tests/FoyerBossRushTests.cs', 'tests/test_foyer_bossrush.ps1')
-@($inputs | ForEach-Object {
-    $source = Join-Path $project $_
-    $snapshot = Join-Path $out (Split-Path -Leaf $_)
-    Copy-Item -LiteralPath $source -Destination $snapshot
-    [ordered]@{ source=$source; snapshot=$snapshot; sha256=(Get-FileHash -LiteralPath $snapshot).Hash }
-}) | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'source-manifest.json') -Encoding utf8NoBOM
-function Extract([string]$file, [string]$name) {
-    $text = Get-Content -LiteralPath (Join-Path $out $file) -Raw
-    $hits = [regex]::Matches($text, '(?m)^[ \t]*private [^\r\n]*\b' + $name + '\([^\r\n]*\)')
-    if ($hits.Count -ne 1) { throw "Extraction not unique: $file/$name" }
-    $start = $hits[0].Index
-    $brace = $text.IndexOf('{', $start)
-    $depth = 1
-    for ($end = $brace + 1; $end -lt $text.Length -and $depth -gt 0; $end++) {
-        if ($text[$end] -eq '{') { $depth++ }
-        if ($text[$end] -eq '}') { $depth-- }
-    }
-    if ($depth -ne 0) { throw "Unbalanced: $file/$name" }
-    $text.Substring($start, $end - $start)
-}
-$gate = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerFoyerGate.cs') -Raw
-$lobby = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerFoyerLobby.cs') -Raw
-foreach ($pair in @(
-    @((Extract 'EtgMultiplayerFoyerGate.cs' 'InstallFoyerGateHooks'), 'InstallFoyerBossRushHooks(harmony);'),
-    @((Extract 'EtgMultiplayerFoyerLobby.cs' 'RequestLobbyStart'), 'FreezeFoyerRushEntry();'),
-    @((Extract 'EtgMultiplayerFoyerLobby.cs' 'CancelLobbyStart'), 'ResetFoyerRushEntry();'),
-    @((Extract 'EtgMultiplayerFoyerLobby.cs' 'ResetFoyerLobby'), 'ResetFoyerRushEntry();'),
-    @((Extract 'EtgMultiplayerFoyerGate.cs' 'TickFoyerGate'), 'FoyerRushAssemblyMask() == lobbyMembers'))) {
-    if (-not $pair[0].Contains($pair[1])) { throw "Missing product wiring: $($pair[1])" }
-}
-$product = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerFoyerBossRush.cs') -Raw
-$extracted = "using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
-foreach ($name in @('ObserveFoyerSlot', 'IsMainFoyerDoor', 'FoyerAssemblyPoint', 'FoyerAssemblyMask')) {
-    $extracted += (Extract 'EtgMultiplayerFoyerGate.cs' $name) + "`n"
-}
-$extracted += (Extract 'EtgMultiplayerCombat.cs' 'IsFinite') + "`n"
-foreach ($name in @('RequestLobbyStart', 'CancelLobbyStart')) {
-    $extracted += (Extract 'EtgMultiplayerFoyerLobby.cs' $name) + "`n"
-}
-$timer = [regex]::Matches((Extract 'EtgMultiplayerMod.cs' 'StartSession'), 'startLoadTimer = [^;]+;')
-if ($timer.Count -ne 1) { throw 'Missing start timer assignment.' }
-$extracted += "private void SetStartTimer() { $($timer[0].Value) } } }`n"
-$extracted += 'public partial class ShortcutElevatorController { ' +
-    (Extract 'ShortcutElevatorController.cs' 'OnElevatorTriggerEnter') + ' }'
-$cases = @(
-    @('Baseline','','',''),
-    @('Payment','&& RushPaid != null && (bool)RushPaid.GetValue(foyerRushElevator)','','unpaid cannot assemble'),
-    @('Rotation','&& RushRotating != null && !(bool)RushRotating.GetValue(foyerRushElevator)','','rotation cannot assemble'),
-    @('Departing','&& RushDeparting != null && !(bool)RushDeparting.GetValue(foyerRushElevator)','','departing cannot assemble'),
-    @('Renderer','&& foyerRushFloor.renderer.enabled','','hidden native floor cannot assemble'),
-    @('Selection','&& (!foyerRushFrozen || choice.Equals(foyerRushSelection))','','selection change cancels assembly'),
-    @('Client','if (plugin.IsClient) return false;','if (plugin.IsClient) return true;','client cannot independently depart even with another selection'),
-    @('Member','plugin.FoyerRushAssemblyMask() == plugin.lobbyLoadMembers','true','missing member cannot depart after commit'),
-    @('Commit','plugin.sessionStarted && plugin.foyerRushFrozen','true','no native departure before shared commit'),
-    @('Timer','startLoadTimer = foyerRushFrozen ? -1f : 2f;','startLoadTimer = 2f;','native entry suppresses ordinary timer'),
-    @('FrozenEntry','return lobbyStage == 0 && FoyerRushAvailable()','return FoyerRushAvailable()','front prepare cannot redirect to elevator'),
-    @('Foot','point = player.SpriteBottomCenter.XY();','point = player.transform.position;','local native foot position used'),
-    @('Expiry','Time.unscaledTime - peer.lastPacketTime <= 1.5f','true','expired pose cannot commit'),
-    @('Reset','foyerRushFrozen = false;','','reset clears native references and snapshot')
+#requires -Version 7.0
+param(
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [string]$EntrySourceDirectory,
+    [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
+    [string]$DecompiledDirectory,
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateSet('none', 'ordinary-bypass', 'ordinary-paid', 'payment', 'rotation', 'departing',
+        'renderer', 'selection', 'client', 'member', 'commit', 'timer', 'frozen-entry', 'foot',
+        'expiry', 'reset', 'ack', 'countdown', 'start-mode', 'start-shortcut-floor',
+        'start-shortcut-first', 'client-payment')]
+    [string]$NegativeControl = 'none'
 )
-$results = foreach ($case in $cases) {
-    if ($case[0] -ne 'Baseline' -and -not $Mutations) { continue }
-    $combined = $product + "`n" + $extracted
-    if ($case[1]) {
-        if (-not $combined.Contains($case[1])) { throw "Missing mutation: $($case[0])" }
-        $combined = $combined.Replace($case[1], $case[2])
-    }
-    $dir = Join-Path $out $case[0]
-    $null = New-Item -ItemType Directory -Path $dir
-    # Keep using directives at the head of their own generated compilation units.
-    $split = $combined.IndexOf("`nusing System; using UnityEngine;", [StringComparison]::Ordinal)
-    if ($split -lt 0) { throw 'Compilation boundary missing.' }
-    $adapter = Join-Path $dir 'adapter.cs'
-    $methods = Join-Path $dir 'methods.cs'
-    [IO.File]::WriteAllText($adapter, $combined.Substring(0, $split))
-    [IO.File]::WriteAllText($methods, $combined.Substring($split))
-    $exe = Join-Path $dir 'tests.exe'
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /langversion:5 "/out:$exe" `
-        $adapter $methods (Join-Path $out 'FoyerBossRushTests.cs') (Join-Path $out 'ShortcutDefinition.cs') `
-        (Join-Path $out 'EtgMultiplayerLobbyRules.cs') 2>&1 |
-        Set-Content -LiteralPath (Join-Path $dir 'compile.log')
-    if ($LASTEXITCODE -ne 0) { throw "Compile failed: $dir" }
-    $log = @(& $exe 2>&1); $code = $LASTEXITCODE
-    $log | Set-Content -LiteralPath (Join-Path $dir 'run.log')
-    $passed = if ($case[0] -eq 'Baseline') { $code -eq 0 } else { $code -ne 0 -and ($log -join "`n").Contains('FAIL: ' + $case[3]) }
-    if (-not $passed) { throw "Unexpected result: $dir`n$($log -join "`n")" }
-    [ordered]@{ case=$case[0]; passed=$passed; exitCode=$code; output=$log }
+$ErrorActionPreference = 'Stop'
+$SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
+if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerMod.cs')) { $SourceDirectory = Join-Path $SourceDirectory 'src' }
+if (-not $EntrySourceDirectory) { $EntrySourceDirectory = $SourceDirectory }
+$EntrySourceDirectory = [IO.Path]::GetFullPath($EntrySourceDirectory)
+if (Test-Path -LiteralPath (Join-Path $EntrySourceDirectory 'src/EtgMultiplayerFoyerBossRush.cs')) {
+    $EntrySourceDirectory = Join-Path $EntrySourceDirectory 'src'
 }
-[ordered]@{ passed=$true; nativeUnityExecution=$false; harmonyPatchExecution=$false; cases=@($results); evidence=$out } |
-    ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $out 'result.json')
+if (-not $DecompiledDirectory) { $DecompiledDirectory = Join-Path $GameDirectory 'multiplayer_mod/decompiled' }
+$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot) { throw 'Output must be a fresh direct TEMP child.' }
+if (Test-Path -LiteralPath $output) { throw 'Output already exists.' }
+$core = Join-Path $GameDirectory 'BepInEx/core'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
+    Add-Type -Path (Join-Path $PSHOME $assembly)
+}
+
+function Read-Type([string]$Path, [string]$Name) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($Path))
+    $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
+    if ($errors.Count) { throw "Source parse failed: $Path $errors" }
+    $types = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Name
+    })
+    if ($types.Count -ne 1) { throw "Type missing or ambiguous: $Path $Name" }
+    return $types[0]
+}
+
+function Read-Member($Class, [string]$Name) {
+    $members = @($Class.Members | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $Name }).Count -gt 0
+        } else { $_.Identifier.ValueText -ceq $Name }
+    })
+    if ($members.Count -ne 1) { throw "Member missing or ambiguous: $Name" }
+    return $members[0].ToString()
+}
+
+function Replace-Once([string]$Text, [string]$Before, [string]$After) {
+    if ([regex]::Matches($Text, [regex]::Escape($Before)).Count -ne 1) {
+        throw "Negative control target missing or ambiguous: $NegativeControl"
+    }
+    return $Text.Replace($Before, $After)
+}
+
+function Assert-NoReparseAncestors([string]$Path) {
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        if ((Test-Path -LiteralPath $cursor) -and
+            ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Reparse ancestor: $cursor"
+        }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
+}
+
+$entry = [IO.File]::ReadAllText((Join-Path $EntrySourceDirectory 'EtgMultiplayerFoyerBossRush.cs'))
+$gate = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerFoyerGate.cs') 'EtgMultiplayerPlugin'
+$lobby = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerFoyerLobby.cs') 'EtgMultiplayerPlugin'
+$mod = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs') 'EtgMultiplayerPlugin'
+$combat = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerCombat.cs') 'EtgMultiplayerPlugin'
+$members = [ordered]@{}
+foreach ($name in @('ObserveFoyerSlot', 'IsMainFoyerDoor', 'FoyerAssemblyPoint', 'FoyerAssemblyMask', 'EvaluateFoyerGate', 'TickFoyerGate')) {
+    $members[$name] = Read-Member $gate $name
+}
+foreach ($name in @('LocalFoyerReady', 'LobbyCharactersKnown', 'RequestLobbyStart', 'CancelLobbyStart',
+    'CountLobbyMembers', 'LobbyMissingMembers', 'TickFoyerLobby', 'AcceptLobbyAck')) {
+    $members[$name] = Read-Member $lobby $name
+}
+$members['StartSession'] = Read-Member $mod 'StartSession'
+$members['IsFinite'] = Read-Member $combat 'IsFinite'
+$mutations = @{
+    'ordinary-bypass' = @('entry', 'if (plugin.IsClient) return false;',
+        'if (plugin.IsClient) return false; ShortcutDefinition? choice = ReadFoyerRushSelection(__instance); if (!plugin.foyerRushFrozen && choice.HasValue && !choice.Value.IsBossRush && !choice.Value.IsSuperBossRush) return true;')
+    'ordinary-paid' = @('entry', '(!choice.Value.IsBossRush && !choice.Value.IsSuperBossRush)', 'false')
+    'payment' = @('entry', '(RushPaid != null && (bool)RushPaid.GetValue(foyerRushElevator))', 'true')
+    'rotation' = @('entry', '&& RushRotating != null && !(bool)RushRotating.GetValue(foyerRushElevator)', '')
+    'departing' = @('entry', '&& RushDeparting != null && !(bool)RushDeparting.GetValue(foyerRushElevator)', '')
+    'renderer' = @('entry', '&& foyerRushFloor.renderer.enabled', '')
+    'selection' = @('entry', '&& (!foyerRushFrozen || choice.Equals(foyerRushSelection))', '')
+    'client' = @('entry', 'if (plugin.IsClient) return false;', 'if (plugin.IsClient) return true;')
+    'member' = @('entry', 'plugin.FoyerRushAssemblyMask() == plugin.lobbyLoadMembers', 'true')
+    'commit' = @('entry', 'plugin.sessionStarted && plugin.foyerRushFrozen', 'true')
+    'timer' = @('StartSession', 'startLoadTimer = foyerRushFrozen ? -1f : 2f;', 'startLoadTimer = 2f;')
+    'frozen-entry' = @('entry', 'return lobbyStage == 0 && FoyerRushAvailable()', 'return FoyerRushAvailable()')
+    'foot' = @('entry', 'point = player.SpriteBottomCenter.XY();', 'point = player.transform.position;')
+    'expiry' = @('ObserveFoyerSlot', 'Time.unscaledTime - peer.lastPacketTime <= 1.5f', 'true')
+    'reset' = @('entry', 'foyerRushFrozen = false;', ';')
+    'ack' = @('TickFoyerLobby', 'else if ((lobbyAcks & members) == members)', 'else if (true)')
+    'countdown' = @('TickFoyerLobby', 'lobbyStage == 2 && Time.unscaledTime >= lobbyCountdownAt', 'lobbyStage == 2')
+    'start-mode' = @('StartSession', 'gm.CurrentGameMode = GameManager.GameMode.NORMAL;', ';')
+    'start-shortcut-floor' = @('StartSession', 'gm.LastShortcutFloorLoaded = 0;', ';')
+    'start-shortcut-first' = @('StartSession', 'gm.IsLoadingFirstShortcutFloor = false;', ';')
+    'client-payment' = @('entry', 'if (plugin == null || !plugin.IsClient || !GameManager.Instance.IsFoyer) return true;',
+        'if (true) return true;')
+}
+if ($NegativeControl -ne 'none') {
+    $mutation = $mutations[$NegativeControl]
+    if ($mutation[0] -eq 'entry') { $entry = Replace-Once $entry $mutation[1] $mutation[2] }
+    else { $members[$mutation[0]] = Replace-Once $members[$mutation[0]] $mutation[1] $mutation[2] }
+}
+$generated = "using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
+$generated += ($members.Values -join "`n") + "`n}}`n"
+$native = Read-Type (Join-Path $DecompiledDirectory 'ShortcutElevatorController.cs') 'ShortcutElevatorController'
+$nativeGenerated = "using System; using System.Collections; using System.Collections.Generic; using UnityEngine;`npublic partial class ShortcutElevatorController {`n"
+foreach ($name in @('OnElevatorTriggerEnter', 'DetermineAvailableShortcuts', 'HandleRushTriggerEntered', 'SetBossRushPaymentValid', 'TriggerShortcut')) {
+    $nativeGenerated += '[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]' +
+        (Read-Member $native $name) + "`n"
+}
+$ungated = (Read-Member $native 'OnElevatorTriggerEnter').Replace('void OnElevatorTriggerEnter(', 'void NativeUngatedCollision(')
+$nativeGenerated += $ungated + "`n}`n"
+$definition = Read-Type (Join-Path $DecompiledDirectory 'ShortcutDefinition.cs') 'ShortcutDefinition'
+$nativeGenerated += $definition.ToString()
+Write-Output "FOYER_OUTPUT=$output"
+Assert-NoReparseAncestors $output
+$null = New-Item -ItemType Directory -Path $output
+$owner = (Get-Acl -LiteralPath $output).Owner
+$dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
+$entryPath = Join-Path $output 'FoyerEntry.cs'
+$generatedPath = Join-Path $output 'FoyerSourceMembers.cs'
+$nativePath = Join-Path $output 'NativeShortcutMembers.cs'
+$executable = Join-Path $output 'FoyerBossRushTests.exe'
+$scratch = @($entryPath, $generatedPath, $nativePath, $executable) + @($dependencies | ForEach-Object { Join-Path $output $_ })
+$result = [ordered]@{
+    status = 'INCOMPLETE'; issue = 1034; negativeControl = $NegativeControl
+    sourceDirectory = $SourceDirectory; entrySourceDirectory = $EntrySourceDirectory
+    decompiledDirectory = [IO.Path]::GetFullPath($DecompiledDirectory)
+    compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
+    cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
+    nativeUnityExecution = $false; gameAssemblyLoaded = $false; harmonyPatchExecution = $true
+    boundary = 'Actual foyer entry source, full gate/prepare/ACK/countdown/StartSession methods, lobby rules and native elevator collision/unlock/payment announcement/TriggerShortcut methods. Harmony patches CLR stand-ins; poses, renderer, coroutine scheduler, native loading, seed/reset services, transport, admission/binding services and meta writers are stand-ins. No actual fee transfer, save writes, floor synchronization, Unity or Steam acceptance.'
+}
+try {
+    [IO.File]::WriteAllText($entryPath, $entry, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($nativePath, $nativeGenerated, [Text.UTF8Encoding]::new($false))
+    foreach ($name in $dependencies) { Copy-Item -LiteralPath (Join-Path $core $name) -Destination $output }
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
+        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
+        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
+        "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable",
+        $entryPath, $generatedPath, $nativePath, (Join-Path $SourceDirectory 'EtgMultiplayerLobbyRules.cs'),
+        (Join-Path $PSScriptRoot 'FoyerBossRushTests.cs'), (Join-Path $PSScriptRoot 'ShortcutEntryTests.cs'))
+    $compile = @(& $compiler @arguments 2>&1)
+    $result.compileExit = $LASTEXITCODE
+    $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
+    if ($result.compileExit -ne 0) { throw 'Fixture compile failed; see compile.log.' }
+    $testOutput = @(& $executable 2>&1)
+    $result.testExit = $LASTEXITCODE
+    $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
+    $testOutput | Write-Output
+    $result.checks = @($testOutput | Where-Object { $_ -match '^(PASS|FAIL:)' }).Count
+    $result.failures = @($testOutput | Where-Object { $_ -match '^FAIL:' })
+    if ($result.testExit -ne 0 -or $result.checks -eq 0 -or $result.failures.Count -ne 0) { throw 'Offline foyer fixture failed; see test.log.' }
+    if ($NegativeControl -ne 'none') { throw 'Negative control escaped business assertions.' }
+    $result.status = 'PASS_OFFLINE_ONLY'
+}
+catch { $result.status = 'FAIL'; $result.failure = $_.Exception.Message; throw }
+finally {
+    $canWriteResult = $false
+    try {
+        Assert-NoReparseAncestors $output
+        if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
+        $canWriteResult = $true
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+        if ($consumers.Count) { throw 'Output has an active consumer.' }
+        foreach ($path in $scratch) {
+            $absolute = [IO.Path]::GetFullPath($path)
+            if ([IO.Path]::GetDirectoryName($absolute) -ne $output) { throw "Scratch outside output: $path" }
+            Assert-NoReparseAncestors $absolute
+            if (Test-Path -LiteralPath $absolute) {
+                if ((Get-Item -LiteralPath $absolute -Force).PSIsContainer) { throw "Scratch is a directory: $absolute" }
+                if ((Get-Acl -LiteralPath $absolute).Owner -ne $owner) { throw "Scratch owner changed: $absolute" }
+            }
+        }
+        foreach ($path in $scratch) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false } }
+        $result.cleanup = 'DELETED_SCRATCH_LOGS_RETAINED'
+    }
+    catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message; throw }
+    finally {
+        if ($canWriteResult) { $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8 }
+        else { $result | ConvertTo-Json -Depth 5 | Write-Output }
+    }
+}
