@@ -1,6 +1,6 @@
 # 链闪电直接敌人伤害来源
 
-refs #373。基线 `36ddf42414772697a263e51bb8e67c4a8b3835b0`。本文件记录本候选的源码边界；未执行编译、测试或 API 操作，版本由集成处理。
+refs #1124 / PR1125 / 父#373。真基线 `36ddf42414772697a263e51bb8e67c4a8b3835b0`；产品4d794537/59b9a682已独核接受，整合f3149c2e/456fd336，已保相机/Ox主线。新增EnemyHit的0x08语义使候选compat308/plugin0.308.0，wire255/32B包长保持。本文件记录源码边界；本票尚未执行编译或行为测试，不把静审当测试通过。
 
 先用现有 CodeGraph 定位，再只读核对本分支源码和实际程序集 IL。CodeGraph 使用主工作树旧索引，其 Combat 尚未体现 #1104，不能代替指定基线。原生绝对输入为 `C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/EtG_Data/Managed/Assembly-CSharp.dll`，使用同游戏目录 `BepInEx/core/Mono.Cecil.dll` 读取；对应源码是该游戏目录 `multiplayer_mod/decompiled/ChainLightningModifier.cs`、`HealthHaver.cs`、`AIActor.cs`，未复制入仓库，也未执行原生方法。29/330 资源归属沿用用户提供的独核结论，未重新抽取资源。AIActor.Awake 注册 AllEnemies、OnDestroy 移除；不另建选敌列表。
 
