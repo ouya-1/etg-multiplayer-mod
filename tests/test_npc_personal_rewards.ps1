@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [Alias('MainSourceRevision')][string]$SourceRevision,
-    [ValidateSet('all', 'manservantes')][string]$Case = 'all',
+    [ValidateSet('all', 'manservantes', 'manuel')][string]$Case = 'all',
     [ValidateSet('none', 'gun-transient-flag', 'deserialize-spawn', 'drop-cache-lost', 'gift-source-lost',
         'mimic-owner-lost', 'glitch-native-skipped', 'unknown-retry')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-npc-personal-check-' + [guid]::NewGuid().ToString('N')))
@@ -256,6 +256,19 @@ if ($Case -eq 'manservantes') {
         'Unity cloning models serialized fields and components. GetEquippedWith, capacity value, physics, grounding, UI and actor availability are controlled substitutes. Later GiveConsumable/inflation actions are outside this runner; no coin behavior is claimed executed.'
         'SourceRevision (alias MainSourceRevision) replaces product inputs only, retaining current fixture and native extraction. An old product must compile and fail named behavior assertions with errors=0; compile/exception failures are not regression detection.'
         'No legacy 477-case run, seven-mutation run, Cecil NativeEdges suite, WINDOW pairing, deployment, save changes, network calls or hashes.'
+    )
+}
+if ($Case -eq 'manuel') {
+    $report.issue = 1096
+    $report.scope = 'named-monster-manuel-personal-gift'
+    $report.knownGap = 'Monster Manuel named caller candidate requires independent execution. Shared named Dave gift cases are parameterized; legacy default all and Manservantes assertions remain available, and neither is run by this case.'
+    $report.boundaries = @(
+        'Installs actual product personal/NPC and pickup hooks with real Harmony, and executes only Monster Manuel named gift cases for host/client and plain/Clone owner names.'
+        'Runs native SpawnPickup.OnEnter, LootEngine.TryGivePrefabToPlayer/SpewLoot(single), PlayerItem.Pickup/Drop/CopyStateFrom and PlayerController.DropActiveItem with controlled active capacity; recipient is the current actual local TalkingPlayer.'
+        'Product source tagging, pickup entry, CapturePickupState, TickGroundLootSweep and grounded sharing are executed. Full slot overflow, acquisition and later sharing, unrelated identity fields and Rainbow behavior retain the shared named gift assertions.'
+        'Actual asset is shared_auto_001 NPC_Monster_Manuel, Tutorial Knight Intro FSM 6366335478682298829, Set Mode state 7, DaveStyleFloorReward/GiveToPlayer. Injection prerequisite and placement are static asset evidence, not generated-room execution.'
+        'Fixture selects a controlled active reward; native reward pool selection, PlayMaker scheduling, Unity cloning/physics, real network and persistent recovery are not executed. No legacy suite, WINDOW, deployment, save changes or hashes.'
+        'Host Scan executes actual TickGroundLootSweep; client Scan directly invokes actual ObserveLocalDrop. Neither is native scene discovery or network scheduling.'
     )
 }
 $failure = $null
