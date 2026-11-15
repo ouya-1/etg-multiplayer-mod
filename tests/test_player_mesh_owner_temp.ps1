@@ -153,7 +153,7 @@ try {
     $admissionBoundary = [Collections.Generic.List[string]]::new()
     foreach ($node in $admissionNodes) {
         if ((Node-Name $node) -contains 'AdmissionHost') { break }
-        if ((Node-Name $node) -contains 'hitHistories') { continue }
+        if ((Node-Name $node) -contains 'HitHistory' -or (Node-Name $node) -contains 'hitHistories') { continue }
         $admissionBoundary.Add($node.ToFullString())
     }
     $admissionBoundary.Add((Select-Members $admissionText @('AdmissionHello') 'tests/PlayerShotAdmissionTests.cs'))
