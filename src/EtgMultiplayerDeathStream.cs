@@ -20,7 +20,6 @@ namespace EtgMultiplayer
     //          行为同型。环出环而客户端还没收到的包同理（15s > 3s ⇒ 先超时放弃）。
     //   换层   `ClearDeathDescriptorResends`（`ClearEnemies` 的楼层级清理）把 Death 域 namespace
     //          整域 DropWhere（floor=0 通配）、发送序号归 0、消费游标归 1、挂起表/水位表清空。
-    //          重连由 `Reconnect` 的 `blankStreams.DropAll()` 覆盖（共用 registry 实例，Domain=4）。
     //
     // 被取代的旧机制（保留失败面，不复用）：P3-1 的 6 次盲重发队列（`deathDescriptorResends`）
     // 与 E7 的"重连补播死亡环"（`ReplayRecentDeathDescriptors` 的死亡半边）——两者都由
