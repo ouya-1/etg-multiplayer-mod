@@ -247,6 +247,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         public static EtgMultiplayerPlugin Instance;
         private bool applyingPickupGrant, spawningSharedPickup, hosting;
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();
