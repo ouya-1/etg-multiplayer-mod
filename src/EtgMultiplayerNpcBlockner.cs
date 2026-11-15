@@ -24,6 +24,7 @@ namespace EtgMultiplayer
             internal float EndFacing;
             internal int Enemy = -1;
             internal NpcBlocknerFrame Received;
+            internal Action Reset;
         }
 
         private readonly Dictionary<int, NpcBlocknerBinding> npcBlockners = new Dictionary<int, NpcBlocknerBinding>();
@@ -58,10 +59,19 @@ namespace EtgMultiplayer
             int id = NetworkRoomKey(room.area.basePosition);
             NpcBlocknerBinding binding;
             if (npcBlockners.TryGetValue(id, out binding) && binding.Npc == npc) return binding;
+            if (binding != null) binding.Room.OnDarkSoulsReset -= binding.Reset;
             PlayMakerFSM machine = Array.Find(npc.GetComponents<PlayMakerFSM>(), candidate => candidate.FsmName == "ManfredRival");
             if (machine == null) return null;
             binding = new NpcBlocknerBinding { Id = id, Npc = npc, Machine = machine, Room = room,
                 NativeRestartOnEnable = machine.Fsm.RestartOnEnable };
+            binding.Reset = delegate {
+                if (IsClient || binding.Machine.Fsm.Active
+                    || binding.Machine.Fsm.ActiveState.Name != "Wait For Fight End") return;
+                binding.PendingReset = true;
+                if (binding.Npc.HostileObject != null)
+                    binding.EndFacing = binding.Npc.HostileObject.aiAnimator.FacingDirection;
+            };
+            room.OnDarkSoulsReset += binding.Reset;
             machine.Fsm.RestartOnEnable = false;
             npcBlockners[id] = binding;
             return binding;
@@ -192,13 +202,6 @@ namespace EtgMultiplayer
                 || (eventName != "roomCleared" && eventName != "resetRoomLikeDarkSouls")) return true;
             NpcBlocknerBinding binding = plugin.BindNpcBlockner(__instance as TalkDoerLite);
             if (binding == null) return true;
-            if (!plugin.IsClient && eventName == "resetRoomLikeDarkSouls" && !binding.Machine.Fsm.Active
-                && binding.Machine.Fsm.ActiveState.Name == "Wait For Fight End")
-            {
-                binding.PendingReset = true;
-                if (binding.Npc.HostileObject != null)
-                    binding.EndFacing = binding.Npc.HostileObject.aiAnimator.FacingDirection;
-            }
             return !plugin.IsClient && (eventName != "roomCleared" || (binding.BossDead && binding.RoomCleared));
         }
 
@@ -330,6 +333,8 @@ namespace EtgMultiplayer
 
         private void TickNpcBlockner()
         {
+            if (!sessionStarted || generationAssemblyOpen || currentFloorDescriptor == null
+                || IsHostOrClientLoading() || !FloorAlreadyStandsHere(currentFloorDescriptor)) return;
             if (Time.unscaledTime >= npcBlocknerScanAt)
             {
                 npcBlocknerScanAt = Time.unscaledTime + 1f;
@@ -368,7 +373,10 @@ namespace EtgMultiplayer
         private void ClearNpcBlockner()
         {
             foreach (NpcBlocknerBinding binding in npcBlockners.Values)
+            {
+                binding.Room.OnDarkSoulsReset -= binding.Reset;
                 if (binding.Machine != null) binding.Machine.Fsm.RestartOnEnable = binding.NativeRestartOnEnable;
+            }
             npcBlockners.Clear(); npcBlocknerFrames.Clear(); npcBlocknerScanAt = 0f;
         }
     }

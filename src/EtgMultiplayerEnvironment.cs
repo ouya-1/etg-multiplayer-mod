@@ -3613,8 +3613,8 @@ namespace EtgMultiplayer
 
         private void TickEnvironment(float dt)
         {
-            if (!sessionStarted || !EnvironmentSceneReady()) return;
             TickNpcBlockner();
+            if (!sessionStarted || !EnvironmentSceneReady()) return;
             TickSellPresentation();
             TickCursePotStates();
             TickPressureDoorTerminals(dt);
