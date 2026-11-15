@@ -47,7 +47,7 @@ public enum TrackedStats
     MASTERY_TOKENS_RECEIVED = 94
 }
 
-public enum GungeonFlags { ACHIEVEMENT_GUNGAME_COMPLETE = 300006, BOSSKILLED_OLDKING = 10180 }
+public enum GungeonFlags { ACHIEVEMENT_GUNGAME_COMPLETE = 300006, BOSSKILLED_OLDKING = 10180, SHOP_HAS_MET_BEETLE = 45602 }
 public enum Achievement { COMPLETE_GAME_WITH_ENCHANTED_GUN = 10 }
 public class PlatformInterface
 {
@@ -91,6 +91,8 @@ public class GameStatsManager
     public int subsequentCalls;
     public readonly List<float> sourceValues = new List<float>();
     public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
+    public HashSet<GungeonFlags> m_flags { get { return flags; } }
+    public float AccumulatedBeetleMerchantChance, AccumulatedUsedBeetleMerchantChance;
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void RegisterStatChange(TrackedStats stat, float value)
     {
