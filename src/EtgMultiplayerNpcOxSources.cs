@@ -32,7 +32,6 @@ namespace EtgMultiplayer
             Type hooks = typeof(EtgMultiplayerPlugin);
             foreach (MethodInfo target in new[] {
                 AccessTools.Method(typeof(RobotArmQuestController), "HandlePuzzleSetup"),
-                AccessTools.Method(typeof(RobotArmDumbwaiterController), "HandlePuzzleSetup"),
                 AccessTools.Method(typeof(RobotArmItem), "Pickup") })
                 harmony.Patch(target, transpiler: new HarmonyMethod(hooks, "NpcOxSourceTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(RobotArmQuestController), "HandlePuzzleSetup"),
@@ -43,9 +42,6 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(hooks, "NpcOxPickupPostfix"));
             harmony.Patch(AccessTools.Method(typeof(RobotArmQuestController), "CombineBalloonsWithArm"),
                 postfix: new HarmonyMethod(hooks, "NpcOxCombinedPostfix"));
-            harmony.Patch(AccessTools.Method(typeof(RobotArmDumbwaiterController), "Interact"),
-                prefix: new HarmonyMethod(hooks, "NpcOxDumbwaiterPrefix"),
-                postfix: new HarmonyMethod(hooks, "NpcOxDumbwaiterPostfix"));
             harmony.Patch(AccessTools.Method(typeof(RobotArmBalloonsItem), "AttachBalloonToGameActor"),
                 prefix: new HarmonyMethod(hooks, "NpcOxAttachPrefix"));
             harmony.Patch(AccessTools.Method(typeof(AIActor), "HandleLootPinata"),
@@ -169,16 +165,6 @@ namespace EtgMultiplayer
             plugin.npcOxLocal.Revision++;
             plugin.npcOxSendTimer = 0f;
             plugin.PersistClientRecovery();
-        }
-
-        public static void NpcOxDumbwaiterPrefix(ref int __state)
-        {
-            __state = GameStatsManager.Instance.CurrentRobotArmFloor;
-        }
-
-        public static void NpcOxDumbwaiterPostfix(int __state)
-        {
-            if (GameStatsManager.Instance.CurrentRobotArmFloor != __state) NpcOxCombinedPostfix();
         }
 
         public static bool NpcOxAttachPrefix()

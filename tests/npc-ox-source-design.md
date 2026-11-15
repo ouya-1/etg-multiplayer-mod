@@ -1,18 +1,18 @@
 # Ox 个人来源与同层阶段恢复候选
 
-2026-11-15，refs #10。原产品基线 `5bf9ea83` 已正常快进合入392已接受基线 `8eb412c9`；隔离树 `etgm-npc-ox-source-20261115`，分支 `fix/npc-ox-source-20261115`。候选 r2 按11产品路径与本设计提交冻结，产品与交Erdos静核的WIP相同；已有9份旧fixture依赖声明改动留工作区，未纳入本次提交。独立复杂夹具尚未编写，等静核真实缺陷回报后再安排；最终格式分配后的组合另轮冻结。本文件是来源与测试设计，不是执行结果。作者未编译、未运行测试或实机；#1035 原41/0及负控保持原范围，不重跑、不改写。旧 Gunsling 已结束结果与本任务无关。
+2026-11-15，refs #10。原产品基线 `5bf9ea83` 已正常快进合入392已接受基线 `8eb412c9`；隔离树 `etgm-npc-ox-source-20261115`，分支 `fix/npc-ox-source-20261115`。候选 r3 在r2提交 `a88c726b` 上仅移除无资产绑定依据的Dumbwaiter接线及专属回调，更新本设计；由主线转交Erdos继续独立产品核。9份旧fixture无来源依赖声明按明确路径另提交，保原判据及旧结果。真实Ox夹具后续由Dewey编写，当前作者不自写复杂替身；最终格式分配后的组合另轮冻结。本文件是来源与测试设计，不是执行结果。作者未编译、未运行测试或实机；#1035 原41/0及负控保持原范围，不重跑、不改写。旧 Gunsling 已结束结果与本任务无关。
 
 ## 正常链与实际资产
 
 - `brave_resources_001` 数据库415为 `RobotArmItem`（6688091172144349827），416为 `RobotArmBalloonsItem`（4074563680412343632）。`RobotArmPlaceable`（8946880527113432459）实际 `BasicInteractItemGiver` 为415、flag=0、取得后销毁。气球附件实际为 `VFX_BalloonAttach`（4517906338192235348）。
 - `dungeons/base_forge` 的 `NPC_Blacksmith_Forge` 有 ArmPoint；FSM -3872438279788387988 接 `armPickedUp`，读40500，进入说明。首次415原生 Pickup 置本人40500并动态分配416；后续目标层 Quest setup 分配415/416。
-- `shared_auto_001` Ox FSM 847484998505504048 的 Test Armness 检查本人415，最后对白写40502/40501。原生40502触发成就。未找到发行资产绑定的 Dumbwaiter 组件；全反编译源码仅该类自身出现类型名，setup仅由类内Start调用。r2曾给该类setup和Interact加hook，但没有证据表明它们是本票实际链所必需：已证实链为Quest setup、Arm/Balloons Pickup与Quest Combine。应在下一修订移除这两处patch和两个专属回调，不以未来适配为保留理由；本次不改Erdos正在读取的r2产品，不将该分支列入已证实范围或新增验收条件。
+- `shared_auto_001` Ox FSM 847484998505504048 的 Test Armness 检查本人415，最后对白写40502/40501。原生40502触发成就。未找到发行资产绑定的 Dumbwaiter 组件；全反编译源码仅该类自身出现类型名，setup仅由类内Start调用。r3已移除该类setup、Interact两处patch和两个专属回调，产品限定已证实的Quest setup、Arm/Balloons Pickup与Quest Combine链；Dumbwaiter不列入本票支持范围或验收条件。
 - 原生 `DungeonData.DistributeComplexSecretPuzzleItems` 选择普通非无害、非增援敌人并优先 signature，将物品挂入 AdditionalSimpleItemDrops；真实 `AIActor.HandleRewards→HandleLootPinata` 才产生死亡掉落。当前客机本地敌人隔离、复制体禁奖励，通用 EquipmentKind 不收415/416。
 - 原生 CurrentRobotArmFloor 是个人 fsProperty，失焦/正常退出会保存。正常保存后的同层重启不重复生成已组合阶段是反证，保留。需要补的是 journal 已记消费而原生阶段尚未落盘的新进程恢复缺口，不能描述成所有正常退出丢阶段。
 
 ## 产品接线
 
-1. `NpcOxSources` 的具名 transpiler 只覆盖 Quest/Dumbwaiter setup、Arm.Pickup 内的资格读取及分发调用。个人 flag 读原生 m_flags，统计按原生 session+character 求和；不修改其它地图生成读数，不修改 host/client 永久旗归属。普通生成和 checkpoint生成覆盖都不会替换这些具名读取。
+1. `NpcOxSources` 的具名 transpiler 只覆盖 Quest setup、Arm.Pickup 内的资格读取及分发调用。个人 flag 读原生 m_flags，统计按原生 session+character 求和；不修改其它地图生成读数，不修改 host/client 永久旗归属。普通生成和 checkpoint生成覆盖都不会替换这些具名读取。
 2. 首次动态/初始请求记录到本人 Ox 状态；0.35秒重报。主机按已准入 participant 接受，来源与 participant 绑定。主机调用真正原生分发器选敌，立即将本次追加条目转存为 Ox 私有来源，避免变成主机通用掉落。没有按ID全队复制，没有在玩家脚下补物。
 3. 主机真实 `HandleLootPinata` postfix 将该敌人的所属来源变为地面态，并记录原生掉落位置/精灵中心偏移。只有对应本人收到源状态，在真实 LootEngine.SpawnItem 生成可原生 Pickup 的415/416。气球按本人来源附到真实主机敌人/本端该敌人的复制体，不在敌人奖励禁令中开通通用奖励。
 4. 原生 Pickup/CheckForCombination/Combine保留；成功 Pickup 更新 Taken，组合记录绝对 Stage、Completed和两物已消费，并触发现有 journal 写入。来源未分配/携带/已落地/已领取分开；重复请求不重新抽现有携带者。
@@ -29,7 +29,7 @@
 
 ## 独立具名夹具设计（待实现与执行）
 
-夹具应提取完整 `NpcOxSources`、`NpcOxSourceWire`、`NpcOxJournal`，真实hook安装和实际Harmony；原生完整RobotArmItem/Balloons/Quest、DungeonData分发器、AIActor.HandleRewards/HandleLootPinata及所需成员；真实Acquire/Use/ClearPerLevelData、真实BasicInteractItemGiver；不得手写“死亡通知”等价替代原生死亡链。Dumbwaiter待移除hook不新增行为用例或复杂替身。完整死亡函数的随机普通金币/战利品依赖可用明确空资产替身，Ox分支不得替代。
+夹具应提取完整 `NpcOxSources`、`NpcOxSourceWire`、`NpcOxJournal`，真实hook安装和实际Harmony；原生完整RobotArmItem/Balloons/Quest、DungeonData分发器、AIActor.HandleRewards/HandleLootPinata及所需成员；真实Acquire/Use/ClearPerLevelData、真实BasicInteractItemGiver；不得手写“死亡通知”等价替代原生死亡链。Dumbwaiter接线已移除，不需要对应行为用例或替身。完整死亡函数的随机普通金币/战利品依赖可用明确空资产替身，Ox分支不得替代。
 
 | Case | 必须观察的行为 |
 |---|---|
