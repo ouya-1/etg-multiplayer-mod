@@ -69,6 +69,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloPlayerFiredPostfix"));
             harmony.Patch(belloStateSetter,
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloPlayerFiredPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(BaseShopController), "NotifyStealFailed"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloStealFailedPostfix"));
             harmony.Patch(AccessTools.Method(typeof(BaseShopController), "BeginState"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BelloGoneItemsTranspiler"));
             harmony.Patch(AccessTools.PropertyGetter(typeof(BehaviorSpeculator), "TargetRigidbody"),
@@ -132,8 +134,18 @@ namespace EtgMultiplayer
                     if (room != null && room != binding.Room && room.IsSealed)
                         belloPreventTeleportField.SetValue(__instance, true);
                 }
-            return !plugin.IsClient || binding.AppliedSequence == 0
-                || (byte)ReadBelloState(__instance) < (byte)BelloShopState.Hostile;
+            return !plugin.IsClient || !binding.PresentationOwned;
+        }
+
+        private static void BelloStealFailedPostfix(BaseShopController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return;
+            BelloBinding binding = plugin.BindBello(__instance);
+            if (binding == null || !binding.PresentationOwned) return;
+            binding.PresentationOwned = false;
+            binding.Keeper.aiAnimator.enabled = binding.AnimatorEnabled;
+            binding.Keeper.spriteAnimator.enabled = binding.SpriteAnimatorEnabled;
         }
 
         private static void BelloShopUpdatePostfix(BaseShopController __instance)
@@ -365,10 +377,13 @@ namespace EtgMultiplayer
         private void ApplyBelloReaction(BelloBinding binding, BelloReactionFrame frame)
         {
             BaseShopController shop = binding.Shop;
+            BelloShopState state = ReadBelloState(shop);
+            binding.AppliedSequence = frame.Sequence;
+            if (!binding.PresentationOwned && (byte)state >= (byte)BelloShopState.PreTeleportAway
+                && (byte)frame.State <= (byte)state) return;
             int hits = (int)belloHitCountField.GetValue(shop);
             if (frame.HitCount >= 1 && hits < 1) shop.shopkeepFSM.SendEvent("betrayalWarning");
             if (frame.HitCount >= 2 && hits < 2) shop.shopkeepFSM.SendEvent("betrayal");
-            BelloShopState state = ReadBelloState(shop);
             if (frame.TeleportCompleted && !binding.TeleportApplied)
             {
                 binding.TeleportApplied = true;
@@ -442,7 +457,6 @@ namespace EtgMultiplayer
             }
             foreach (PlayerController player in GameManager.Instance.AllPlayers)
                 if (player != null) player.ForceRefreshInteractable = true;
-            binding.AppliedSequence = frame.Sequence;
         }
 
         private static bool BelloTargetRigidbodyPrefix(BehaviorSpeculator __instance, ref SpeculativeRigidbody __result)

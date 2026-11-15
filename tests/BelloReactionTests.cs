@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using Dungeonator;
+using HarmonyLib;
 using UnityEngine;
 
 namespace UnityEngine
@@ -10,6 +12,8 @@ namespace UnityEngine
     public class Object
     {
         public static implicit operator bool(Object value) { return value != null; }
+        public static Object Instantiate(Object original) { return new GameObject(); }
+        public static void Destroy(Object value) { }
     }
 
     public struct Vector2
@@ -20,57 +24,43 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
         public static Vector2 operator -(Vector2 left, Vector2 right)
         { return new Vector2(left.x - right.x, left.y - right.y); }
+        public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2(); }
+        public Vector3 ToVector3ZUp() { return new Vector3(); }
     }
 
+    public struct Vector3 { public Vector3 Quantize(float step) { return this; } }
+    public sealed class Transform { public Vector3 position; }
     public class GameObject : Object
     {
         public bool activeSelf = true;
         public object component;
-        public void SetActive(bool active) { activeSelf = active; }
-        public T GetComponent<T>() where T : class { return component as T; }
+        public Transform transform = new Transform();
+        public void SetActive(bool value) { activeSelf = value; }
+        public T GetComponent<T>() where T : class
+        { return typeof(T) == typeof(tk2dBaseSprite) ? new tk2dBaseSprite() as T : component as T; }
     }
 
     public class Component : Object
     {
         public GameObject gameObject = new GameObject();
+        public Transform transform { get { return gameObject.transform; } }
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
 
     public static class Time { public static float unscaledTime; }
+    public static class Random { public static float value; }
     public static class Mathf { public static int Min(int left, int right) { return Math.Min(left, right); } }
 }
 
 namespace Dungeonator
 {
     public sealed class RoomHandler { public bool IsSealed; }
-    public sealed class Dungeon { }
-}
-
-namespace HarmonyLib
-{
-    public static class AccessTools
+    public sealed class Dungeon { public DungeonData data = new DungeonData(); }
+    public sealed class CellData { public RoomHandler parentRoom; }
+    public sealed class DungeonData
     {
-        private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-        public static FieldInfo Field(Type type, string name) { return type.GetField(name, Flags); }
-        public static MethodInfo Method(Type type, string name, Type[] parameters = null)
-        { return parameters == null ? type.GetMethod(name, Flags) : type.GetMethod(name, Flags, null, parameters, null); }
-        public static MethodInfo PropertyGetter(Type type, string name) { return type.GetProperty(name, Flags).GetGetMethod(true); }
-        public static MethodInfo PropertySetter(Type type, string name) { return type.GetProperty(name, Flags).GetSetMethod(true); }
-    }
-
-    public sealed class HarmonyMethod { public HarmonyMethod(Type type, string name) { } }
-    public sealed class Harmony
-    {
-        public void Patch(MethodInfo method, HarmonyMethod prefix = null, HarmonyMethod postfix = null, HarmonyMethod transpiler = null) { }
-    }
-
-    public sealed class CodeInstruction
-    {
-        public OpCode opcode;
-        public object operand;
-        public List<Label> labels = new List<Label>();
-        public List<object> blocks = new List<object>();
-        public CodeInstruction(OpCode code, object value = null) { opcode = code; operand = value; }
+        public bool CheckInBounds(IntVector2 position) { return false; }
+        public CellData this[IntVector2 position] { get { return null; } }
     }
 }
 
@@ -91,6 +81,36 @@ public static class StringTableManager
     public static string GetEnemiesString(string key) { return "Bello"; }
 }
 
+public struct IntVector2 { }
+public enum VectorConversions { Floor }
+public enum Tribool { Ready, Complete }
+public static class BraveTime { public static float DeltaTime; }
+public sealed class SuperReaperController
+{
+    public static SuperReaperController Instance;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
+}
+public sealed class OverridableBool
+{
+    public bool Overridden;
+    public void ClearOverrides() { Overridden = false; }
+    public bool UpdateTimers(float delta) { return false; }
+}
+public sealed class FakeGameActorEffectHandler : Component
+{
+    public int Removals;
+    public void RemoveAllEffects() { Removals++; }
+}
+public static class ResourceCache { public static UnityEngine.Object Acquire(string name) { return new GameObject(); } }
+public static class SpriteOutlineManager { public static void RemoveOutlineFromSprite(tk2dBaseSprite sprite) { } }
+public sealed class tk2dBaseSprite : Component
+{
+    public enum Anchor { MiddleCenter }
+    public Vector2 WorldCenter;
+    public float HeightOffGround;
+    public void PlaceAtPositionByAnchor(Vector3 position, Anchor anchor) { }
+    public void UpdateZDepth() { }
+}
 public enum ColliderType { HitBox }
 public sealed class SpeculativeRigidbody : Component
 {
@@ -109,15 +129,20 @@ public sealed class PlayerController : Component
     public RoomHandler CurrentRoom;
     public Gun CurrentGun = new Gun();
     public int Escapes;
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public void Update() { }
-    public void EscapeRoom(EscapeSealedRoomStyle style, bool resetRoom) { Escapes++; }
+    public void EscapeRoom(EscapeSealedRoomStyle style, bool resetCurrentRoom) { Escapes++; }
+    public void ReuniteWithOtherPlayer(PlayerController player) { }
 }
 public sealed class GameManager
 {
     public static GameManager Instance;
+    public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
+    public GameType CurrentGameType;
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer, BestActivePlayer;
     public PlayerController[] AllPlayers;
+    public PlayerController GetOtherPlayer(PlayerController player) { return null; }
 }
 public sealed class tk2dSpriteAnimationClip
 {
@@ -129,25 +154,34 @@ public sealed class tk2dSpriteAnimator
     public bool enabled = true;
     public tk2dSpriteAnimationClip CurrentClip;
     public int CurrentFrame;
+    public int Plays, FrameWrites;
     public readonly Dictionary<string, tk2dSpriteAnimationClip> Clips = new Dictionary<string, tk2dSpriteAnimationClip>();
     public tk2dSpriteAnimationClip GetClipByName(string name)
     { tk2dSpriteAnimationClip clip; Clips.TryGetValue(name, out clip); return clip; }
     public bool EventsSkipped;
     public void Play(tk2dSpriteAnimationClip clip, float start, float rate, bool skipEvents)
-    { CurrentClip = clip; EventsSkipped = skipEvents; }
-    public void SetFrame(int frame, bool triggerEvents) { CurrentFrame = frame; }
+    { CurrentClip = clip; CurrentFrame = 0; EventsSkipped = skipEvents; Plays++; }
+    public void SetFrame(int frame, bool triggerEvents) { CurrentFrame = frame; FrameWrites++; }
 }
 public sealed class AIAnimator
 {
     public bool enabled = true;
     public float FacingDirection;
+    public tk2dSpriteAnimator SpriteAnimator;
+    public string Playing;
+    public bool IsPlaying(string name) { return Playing == name; }
+    public void PlayUntilCancelled(string name)
+    {
+        Playing = name;
+        SpriteAnimator.Play(SpriteAnimator.GetClipByName(name), 0f, 0f, false);
+    }
 }
 public sealed class BehaviorSpeculator
 {
     public bool enabled;
     public int Interrupts;
-    public SpeculativeRigidbody TargetRigidbody { get { return null; } }
-    public Vector2 TargetVelocity { get { return Vector2.zero; } }
+    public SpeculativeRigidbody TargetRigidbody { [MethodImpl(MethodImplOptions.NoInlining)] get { return null; } }
+    public Vector2 TargetVelocity { [MethodImpl(MethodImplOptions.NoInlining)] get { return Vector2.zero; } }
     public void InterruptAndDisable() { enabled = false; Interrupts++; }
 }
 public sealed class Projectile : Component { public string OwnerName; }
@@ -155,21 +189,29 @@ public sealed class AIBulletBank : Component
 {
     public sealed class Entry { public GameObject BulletObject; }
     public object gameActor;
+    public Action<Projectile> OnProjectileCreated;
     public SpeculativeRigidbody FixedPlayerRigidbody;
     public readonly List<Entry> Bullets = new List<Entry>();
     public Entry GetBullet(string name) { return Bullets.Count == 0 ? null : Bullets[0]; }
-    public GameObject CreateProjectileFromBank(Vector2 position, float angle, string name, string spawnTransform,
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public GameObject CreateProjectileFromBank(Vector2 position, float angle, string bulletName, string spawnTransform,
         bool first, bool second, bool third)
     { return new GameObject(); }
 }
 public sealed class TalkDoerLite : Component
 {
     public bool IsInteractable = true, IsTalking;
+    public bool SuppressRoomEnterExitEvents;
+    public Tribool ShopStockStatus;
+    public UnityEngine.Object ultraFortunesFavor;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public AIBulletBank bulletBank = new AIBulletBank();
     public BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
     public AIAnimator aiAnimator = new AIAnimator();
     public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
+    public TalkDoerLite() { aiAnimator.SpriteAnimator = spriteAnimator; }
+    public void RegenerateCache() { }
 }
 public sealed class TestShopFsm
 {
@@ -184,18 +226,29 @@ public sealed class ShopItemController : Component
     public GungeonFlags FlagToSetOnSteal;
     public int CurrentPrice = 10, Stocks;
     public int? OverridePrice;
+    public PickupObject item = new PickupObject();
     public void ForceOutOfStock() { Acquired = true; Stocks++; }
 }
-public enum GungeonFlags { TestUnlock }
+public class PickupObject : Component { public EncounterTrackable encounterTrackable = new EncounterTrackable(); }
+public sealed class BankMaskItem : PickupObject { }
+public sealed class BankBagItem : PickupObject { }
+public sealed class PaydayDrillItem : PickupObject { }
+public sealed class EncounterTrackable : Component
+{
+    public bool Unlocked;
+    public bool PrerequisitesMet() { return Unlocked; }
+}
+public enum GungeonFlags { TestUnlock, BLUEPRINTBEETLE_GOLDIES, SHOP_BEETLE_ACTIVE }
 public sealed class GameStatsManager
 {
     public static readonly GameStatsManager Instance = new GameStatsManager();
     public int FlagSets;
+    public float AccumulatedBeetleMerchantChance, AccumulatedUsedBeetleMerchantChance;
     public void SetFlag(GungeonFlags flag, bool value) { FlagSets++; }
 }
-public sealed class BaseShopController : Component
+public sealed partial class BaseShopController : Component
 {
-    public enum AdditionalShopType { NONE, OTHER }
+    public enum AdditionalShopType { NONE, OTHER, FOYER_META }
     private enum ShopState { Default, GunDrawn, Hostile, PreTeleportAway, TeleportAway, Gone, RefuseService }
     public AdditionalShopType baseShopType;
     public GameObject cat = new GameObject();
@@ -205,17 +258,30 @@ public sealed class BaseShopController : Component
     private ShopState m_state;
     private int m_hitCount;
     private float m_timeSinceLastHit = 10f;
+    private float m_preTeleportTimer;
+    private bool m_wasCaughtStealing, m_onLastStockBeetle;
+    private readonly OverridableBool m_capableOfBeingStolenFrom = new OverridableBool();
+    private readonly FakeGameActorEffectHandler m_fakeEffectHandler = new FakeGameActorEffectHandler();
+    public bool IsBeetleMerchant, BeetleExhausted;
+    private bool IsMainShopkeep { get { return cat; } }
     private bool PreventTeleportingPlayerAway;
     private static bool s_emptyFutureShops;
+    private float m_stealChance = 1f;
+    private int m_itemsStolen;
+    private static float s_mainShopkeepStealChance = 1f;
+    private static int s_mainShopkeepItemsStolen;
     private readonly List<ShopItemController> m_itemControllers = new List<ShopItemController>();
     public int Id, GunEntries, HostileEntries, GoneEntries;
+    public float PreTeleportTimer { get { return m_preTeleportTimer; } }
+    public bool CaughtStealing { get { return m_wasCaughtStealing; } }
+    public int RemovedEffects { get { return m_fakeEffectHandler.Removals; } }
     public BaseShopController(int id, RoomHandler room)
     {
         Id = id;
         m_room = room;
         m_shopkeep = new TalkDoerLite();
         m_itemControllers.Add(new ShopItemController());
-        foreach (string name in new string[] { "idle", "gun", "fire", "button", "hide" })
+        foreach (string name in new string[] { "idle", "gun", "fire", "button", "button_hit", "hide" })
             m_shopkeep.spriteAnimator.Clips[name] = new tk2dSpriteAnimationClip { name = name };
         m_shopkeep.spriteAnimator.CurrentClip = m_shopkeep.spriteAnimator.Clips["idle"];
     }
@@ -232,61 +298,20 @@ public sealed class BaseShopController : Component
         PlayerFired();
         EtgMultiplayer.EtgMultiplayerPlugin.TestPublished(this);
     }
+    public void Tick(float delta)
+    {
+        BraveTime.DeltaTime = delta;
+        Time.unscaledTime += delta;
+        Update();
+    }
+    public void FinishButton() { m_shopkeep.aiAnimator.Playing = null; }
     public void Transition(int state) { State = (ShopState)state; }
     public static bool Empty { get { return s_emptyFutureShops; } }
-    private ShopState State
+    public static void CountState(BaseShopController __instance)
     {
-        get { return m_state; }
-        set { m_state = value; BeginState(value); EtgMultiplayer.EtgMultiplayerPlugin.TestPublished(this); }
-    }
-    private void Update() { }
-    private void PlayerFired()
-    {
-        if (!(m_timeSinceLastHit > 2f)) return;
-        m_hitCount++;
-        m_timeSinceLastHit = 0f;
-        if (m_state == ShopState.Default)
-        {
-            if (m_hitCount <= 1)
-            {
-                shopkeepFSM.SendEvent("betrayalWarning");
-                EtgMultiplayer.EtgMultiplayerPlugin.TestPublished(this);
-                return;
-            }
-            shopkeepFSM.SendEvent("betrayal");
-            State = ShopState.GunDrawn;
-        }
-        else if (m_state == ShopState.GunDrawn) State = ShopState.Hostile;
-        EtgMultiplayer.EtgMultiplayerPlugin.TestPublished(this);
-    }
-    private void LockItems() { foreach (ShopItemController item in m_itemControllers) item.Locked = true; }
-    private void BeginState(ShopState state)
-    {
-        if (state == ShopState.GunDrawn)
-        {
-            GunEntries++;
-            foreach (ShopItemController item in m_itemControllers) item.CurrentPrice *= 2;
-        }
-        else if (state == ShopState.Hostile)
-        {
-            HostileEntries++;
-            shopkeepFSM.enabled = false;
-            m_shopkeep.IsInteractable = false;
-            m_shopkeep.behaviorSpeculator.enabled = true;
-            LockItems();
-            s_emptyFutureShops = true;
-        }
-        else if (state == ShopState.Gone)
-        {
-            GoneEntries++;
-            cat.SetActive(false);
-            shopkeepFSM.enabled = false;
-            m_shopkeep.IsInteractable = false;
-            m_shopkeep.behaviorSpeculator.InterruptAndDisable();
-            m_shopkeep.specRigidbody.enabled = false;
-            foreach (ShopItemController item in EtgMultiplayer.EtgMultiplayerPlugin.TestGoneItems(this)) item.ForceOutOfStock();
-        }
-        else if (state == ShopState.TeleportAway) m_shopkeep.behaviorSpeculator.InterruptAndDisable();
+        if (__instance.m_state == ShopState.GunDrawn) __instance.GunEntries++;
+        if (__instance.m_state == ShopState.Hostile) __instance.HostileEntries++;
+        if (__instance.m_state == ShopState.Gone) __instance.GoneEntries++;
     }
 }
 public static class StaticReferenceManager
@@ -324,6 +349,8 @@ namespace EtgMultiplayer
         private static uint TrapBulletResourceHash(GameObject prefab) { return 0x12345678; }
         private static uint TrapBulletHash(NetworkProjectile state) { return 0x12345678; }
         private static bool IsTrapOwner(int owner) { return owner == TrapOwnerFamily; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool EnsureTrapBulletIndex() { return true; }
         private float SampleArrivalTime() { return Time.unscaledTime; }
         private bool IsRemoteTargetEligible(int slot, Peer peer) { return peer.Alive; }
         private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Alive ? peer.Room : null; }
@@ -333,7 +360,6 @@ namespace EtgMultiplayer
         { Registered++; RegisteredOwner = owner; RegisteredTemplate = template; RegisteredModule = module; RegisteredVariant = variant; }
         public static bool TestMayFire(BaseShopController shop) { return BelloPlayerFiredPrefix(shop); }
         public static void TestPublished(BaseShopController shop) { BelloPlayerFiredPostfix(shop); }
-        public static List<ShopItemController> TestGoneItems(BaseShopController shop) { return BelloItemsForState(shop); }
 
         private static int checks, failures;
         private static void Check(bool passed, string name)
@@ -372,6 +398,10 @@ namespace EtgMultiplayer
 
         public static int RunBelloCases()
         {
+            Harmony harmony = new Harmony("etgm.tests.bello.1002");
+            new EtgMultiplayerPlugin().InstallBelloReactionHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(BaseShopController), "BeginState"),
+                prefix: new HarmonyMethod(typeof(BaseShopController), "CountState"));
             RoomHandler room = new RoomHandler(), otherRoom = new RoomHandler();
             BaseShopController shop = new BaseShopController(11, room);
             EtgMultiplayerPlugin client = Start(true, shop);
@@ -455,6 +485,7 @@ namespace EtgMultiplayer
             BelloShopUpdatePrefix(hostShop);
             Check(hostShop.PreventTeleport, "existing remote sealed room prevents native timeout teleport");
             hostShop.Transition(5);
+            TestPublished(hostShop);
             Check(Latest(host).TeleportCompleted && Latest(host).PreventTeleport,
                 "native teleport-to-Gone outcome records its shared decision");
 
@@ -587,7 +618,7 @@ namespace EtgMultiplayer
             {
                 if (index != 4 && index != 5 && index != 6 && index != 7 && index != 16 && index < 17) continue;
                 byte[] malformed = (byte[])firingPacket.Clone();
-                malformed[index] = 255;
+                malformed[index] = index == 7 ? (byte)(malformed[index] ^ 1) : (byte)255;
                 Check(!BelloReactionWire.TryReadFiring(malformed, ProtocolRevision, out fact), "malformed firing field " + index);
             }
             Check(!BelloReactionWire.TryReadFiring(null, ProtocolRevision, out fact)
@@ -644,8 +675,219 @@ namespace EtgMultiplayer
             Check(!BelloRemoteShopPresence(heldShop), "stale paired shop report expires through existing presence policy");
             host.ClearBelloReactions();
             Check(host.belloRemoteFiring.Count == 0, "floor reset discards remote firing input");
-            Console.WriteLine("BELLO_PRODUCT checks=" + checks + " failures=" + failures + " native=false");
+            RunLocalDepartureCases(room);
+            Console.WriteLine("BELLO_PRODUCT checks=" + checks + " failures=" + failures
+                + " nativeUnity=false extractedNativeMethods=true realHarmony=true");
             return failures == 0 ? 0 : 1;
+        }
+
+        private void Receive(BelloReactionFrame frame)
+        {
+            HandleBelloReaction(BelloReactionWire.WriteReaction(frame, ProtocolRevision));
+            TickBelloReactions();
+            TickBelloPresentation();
+        }
+
+        private static BelloReactionFrame SharedFrame(int shop, uint sequence, BelloShopState state)
+        {
+            return new BelloReactionFrame { Shop = shop, Sequence = sequence, State = state,
+                HitCount = (byte)(state == BelloShopState.Default ? 1 : state == BelloShopState.GunDrawn ? 2 : 3),
+                FsmEnabled = state < BelloShopState.Hostile, Interactable = state < BelloShopState.Hostile,
+                CatActive = state != BelloShopState.Gone, EmptyFutureShops = state >= BelloShopState.Hostile,
+                Clip = state == BelloShopState.TeleportAway ? "button" : state == BelloShopState.Gone ? "hide" : "idle",
+                Prices = state == BelloShopState.Gone ? new BelloPrice[0] : new BelloPrice[] {
+                    new BelloPrice { Index = 0, Current = 20, Locked = state >= BelloShopState.Hostile } } };
+        }
+
+        private static void RunLocalDepartureCases(RoomHandler room)
+        {
+            foreach (BelloShopState initial in new BelloShopState[] { BelloShopState.Default, BelloShopState.GunDrawn,
+                BelloShopState.Hostile, BelloShopState.PreTeleportAway, BelloShopState.TeleportAway })
+            {
+                BaseShopController shop = new BaseShopController(61 + (int)initial, room);
+                EtgMultiplayerPlugin client = Start(true, shop);
+                uint sequence = 1;
+                client.Receive(SharedFrame(shop.Id, sequence, initial));
+                bool hadPresentation = client.belloBindings[shop].PresentationOwned;
+                Check(hadPresentation == (initial >= BelloShopState.Hostile),
+                    initial + " setup establishes the expected shared presentation ownership");
+                shop.NotifyStealSucceeded();
+                UnityEngine.Random.value = 0.75f;
+                Check(shop.StealChance > 0f && shop.StealChance < 1f && !shop.AttemptToSteal(),
+                    initial + " native success leaves an ordinary chance of subsequent failure");
+                shop.Keeper.IsTalking = true;
+                shop.NotifyStealFailed();
+                Check(shop.StateValue == 3 && shop.CaughtStealing && shop.RemovedEffects == 1
+                    && shop.shopkeepFSM.Events.Contains("caughtStealing") && shop.Items[0].Locked
+                    && !shop.Keeper.IsInteractable && BaseShopController.Empty,
+                    initial + " native theft failure enters locked local departure");
+                Check(!client.belloBindings[shop].PresentationOwned && shop.Keeper.aiAnimator.enabled
+                    && shop.Keeper.spriteAnimator.enabled && BelloShopUpdatePrefix(shop),
+                    initial + " theft releases prior presentation=" + hadPresentation);
+                shop.Tick(0.75f);
+                Check(shop.PreTeleportTimer == 0.75f && !shop.Keeper.IsTalking,
+                    initial + " native Update advances local timer and ends conversation");
+                int events = shop.shopkeepFSM.Events.Count;
+                int hits = shop.Hits;
+                shop.Keeper.spriteAnimator.CurrentFrame = 2;
+                int writes = shop.Keeper.spriteAnimator.FrameWrites;
+                int plays = shop.Keeper.spriteAnimator.Plays;
+                foreach (BelloShopState stale in new BelloShopState[] { BelloShopState.Default, BelloShopState.GunDrawn,
+                    BelloShopState.Hostile, BelloShopState.PreTeleportAway })
+                {
+                    client.Receive(SharedFrame(shop.Id, ++sequence, stale));
+                    client.TickBelloReactions();
+                    client.TickBelloPresentation();
+                    Check(shop.StateValue == 3 && shop.PreTeleportTimer == 0.75f && shop.Items[0].Locked
+                        && !shop.Keeper.IsInteractable && shop.shopkeepFSM.Events.Count == events && shop.Hits == hits,
+                        initial + " local PreTeleportAway survives newer " + stale);
+                    Check(client.belloBindings[shop].AppliedSequence == sequence
+                        && shop.Keeper.spriteAnimator.FrameWrites == writes && shop.Keeper.spriteAnimator.Plays == plays
+                        && shop.Keeper.spriteAnimator.CurrentFrame == 2 && !client.belloBindings[shop].PresentationOwned,
+                        initial + " ignored " + stale + " is consumed without repeated Tick or animation reset");
+                }
+                shop.Tick(1.25f);
+                Check(shop.StateValue == 3, initial + " native pre-teleport uses strict greater than two seconds");
+                shop.Tick(0.01f);
+                Check(shop.StateValue == 4 && shop.Keeper.aiAnimator.IsPlaying("button")
+                    && !shop.shopkeepFSM.enabled, initial + " native departure starts button animation");
+                shop.Keeper.spriteAnimator.CurrentFrame = 3;
+                plays = shop.Keeper.spriteAnimator.Plays;
+                foreach (BelloShopState stale in new BelloShopState[] { BelloShopState.Default, BelloShopState.Hostile,
+                    BelloShopState.PreTeleportAway, BelloShopState.TeleportAway })
+                {
+                    client.Receive(SharedFrame(shop.Id, ++sequence, stale));
+                    shop.Tick(0.1f);
+                    Check(shop.StateValue == 4 && shop.Keeper.spriteAnimator.CurrentFrame == 3
+                        && shop.Keeper.spriteAnimator.Plays == plays && !shop.shopkeepFSM.enabled,
+                        initial + " button is not restarted by " + stale);
+                }
+                shop.FinishButton();
+                shop.Tick(0.1f);
+                Check(shop.StateValue == 5 && shop.GoneEntries == 1 && shop.Items[0].Stocks == 1
+                    && !shop.cat.activeSelf && GameManager.Instance.PrimaryPlayer.Escapes == 1,
+                    initial + " native local button completion reaches Gone and escapes once");
+                plays = shop.Keeper.spriteAnimator.Plays;
+                foreach (BelloShopState stale in new BelloShopState[] { BelloShopState.Default, BelloShopState.Hostile,
+                    BelloShopState.PreTeleportAway, BelloShopState.TeleportAway, BelloShopState.Gone })
+                {
+                    BelloReactionFrame frame = SharedFrame(shop.Id, ++sequence, stale);
+                    frame.TeleportCompleted = stale == BelloShopState.Gone;
+                    client.Receive(frame);
+                    client.Receive(frame);
+                    Check(shop.StateValue == 5 && shop.GoneEntries == 1 && shop.Items[0].Stocks == 1
+                        && !shop.cat.activeSelf && shop.Keeper.spriteAnimator.Plays == plays
+                        && GameManager.Instance.PrimaryPlayer.Escapes == 1,
+                        initial + " local Gone ignores earlier or same phase=" + stale);
+                }
+                client.ClearBelloReactions();
+            }
+
+            BaseShopController future = new BaseShopController(71, room);
+            EtgMultiplayerPlugin futureClient = Start(true, future);
+            Check(BaseShopController.Empty, "previous native departure requests empty future shops");
+            if (BaseShopController.Empty) future.Transition(5);
+            int futurePlays = future.Keeper.spriteAnimator.Plays;
+            for (int phase = 0; phase <= 5; phase++)
+            {
+                futureClient.Receive(SharedFrame(future.Id, (uint)(phase + 1), (BelloShopState)phase));
+                future.Tick(0.1f);
+                Check(future.StateValue == 5 && future.GoneEntries == 1 && !future.cat.activeSelf
+                    && future.Items[0].Stocks == 1 && future.Keeper.spriteAnimator.Plays == futurePlays
+                    && !futureClient.belloBindings[future].PresentationOwned,
+                    "initial empty Gone survives shared phase " + phase);
+            }
+
+            foreach (BelloShopState localPhase in new BelloShopState[] { BelloShopState.PreTeleportAway, BelloShopState.TeleportAway })
+            foreach (BelloShopState later in new BelloShopState[] { BelloShopState.TeleportAway, BelloShopState.Gone })
+            {
+                if (later <= localPhase) continue;
+                BaseShopController shop = new BaseShopController(81 + (int)later, room);
+                EtgMultiplayerPlugin client = Start(true, shop);
+                client.Receive(SharedFrame(shop.Id, 1, BelloShopState.Default));
+                shop.NotifyStealFailed();
+                shop.Tick(localPhase == BelloShopState.TeleportAway ? 2.01f : 0.5f);
+                BelloReactionFrame advanced = SharedFrame(shop.Id, 2, later);
+                advanced.TeleportCompleted = later == BelloShopState.Gone;
+                client.Receive(advanced);
+                Check(shop.StateValue == (int)later && client.belloBindings[shop].PresentationOwned
+                    && !shop.Keeper.aiAnimator.enabled && !BelloShopUpdatePrefix(shop),
+                    "later shared phase takes over local departure " + localPhase + " -> " + later);
+                advanced.Sequence++;
+                advanced.AnimationFrame = 4;
+                client.Receive(advanced);
+                Check(shop.Keeper.spriteAnimator.CurrentFrame == 4,
+                    "same phase refresh remains active after shared takeover " + later);
+                BelloReactionFrame gone = SharedFrame(shop.Id, 4, BelloShopState.Gone);
+                gone.TeleportCompleted = true;
+                client.Receive(gone);
+                gone.Sequence++;
+                client.Receive(gone);
+                shop.FinishButton();
+                shop.Tick(1f);
+                Check(shop.GoneEntries == 1 && GameManager.Instance.PrimaryPlayer.Escapes == 1,
+                    "shared completion after local departure escapes once " + later);
+            }
+
+            BaseShopController shared = new BaseShopController(91, room);
+            EtgMultiplayerPlugin sharedClient = Start(true, shared);
+            sharedClient.Receive(SharedFrame(shared.Id, 1, BelloShopState.Hostile));
+            sharedClient.Receive(SharedFrame(shared.Id, 2, BelloShopState.PreTeleportAway));
+            shared.Tick(3f);
+            Check(shared.StateValue == 3 && shared.PreTeleportTimer == 0f && !BelloShopUpdatePrefix(shared),
+                "shared pre-teleport retains host timer ownership");
+            sharedClient.Receive(SharedFrame(shared.Id, 3, BelloShopState.TeleportAway));
+            shared.FinishButton();
+            shared.Tick(1f);
+            Check(shared.StateValue == 4 && GameManager.Instance.PrimaryPlayer.Escapes == 0,
+                "shared teleport cannot finish through client Update");
+            BelloReactionFrame prevented = SharedFrame(shared.Id, 4, BelloShopState.Gone);
+            prevented.TeleportCompleted = true;
+            prevented.PreventTeleport = true;
+            sharedClient.Receive(prevented);
+            Check(shared.StateValue == 5 && GameManager.Instance.PrimaryPlayer.Escapes == 0,
+                "shared prevent-teleport decision remains authoritative");
+
+            BaseShopController payday = new BaseShopController(92, room);
+            payday.Items[0].item = new BankMaskItem();
+            payday.Items[0].SetsFlagOnSteal = true;
+            EtgMultiplayerPlugin paydayHost = Start(false, payday);
+            paydayHost.BindBello(payday);
+            payday.Fire();
+            int flags = GameStatsManager.Instance.FlagSets;
+            payday.Transition(5);
+            TestPublished(payday);
+            BelloReactionFrame paydayGone = Latest(paydayHost);
+            Check(GameStatsManager.Instance.FlagSets == flags + 1 && paydayGone.Prices.Length == 1
+                && paydayGone.Prices[0].Override == 0 && !paydayGone.Prices[0].Locked,
+                "extracted native Gone supplies unpurchased locked Payday result");
+            BaseShopController paydayReplica = new BaseShopController(92, room);
+            paydayReplica.Items[0].item = new BankMaskItem();
+            paydayReplica.Items[0].SetsFlagOnSteal = true;
+            EtgMultiplayerPlugin paydayClient = Start(true, paydayReplica);
+            paydayClient.Receive(paydayGone);
+            paydayGone.Sequence++;
+            paydayClient.Receive(paydayGone);
+            Check(GameStatsManager.Instance.FlagSets == flags + 2 && !paydayReplica.Items[0].Acquired
+                && paydayReplica.Items[0].OverridePrice == 0 && !paydayReplica.Items[0].Locked,
+                "shared Gone keeps original Payday unlock without local firing or purchasing");
+
+            BaseShopController other = new BaseShopController(93, room) { cat = null, baseShopType = BaseShopController.AdditionalShopType.OTHER };
+            EtgMultiplayerPlugin otherClient = Start(true, other);
+            other.NotifyStealFailed();
+            Check(other.StateValue == 6 && other.Items[0].Locked && other.Keeper.SuppressRoomEnterExitEvents
+                && otherClient.belloBindings.Count == 0 && BelloShopUpdatePrefix(other),
+                "other merchants keep native RefuseService without Bello binding");
+
+            BaseShopController offline = new BaseShopController(94, room);
+            EtgMultiplayerPlugin offlinePlugin = Start(true, offline);
+            offlinePlugin.sessionStarted = false;
+            offline.NotifyStealFailed();
+            offline.Tick(2.01f);
+            offline.FinishButton();
+            offline.Tick(0.1f);
+            Check(offline.StateValue == 5 && GameManager.Instance.PrimaryPlayer.Escapes == 1
+                && offlinePlugin.belloBindings.Count == 0, "offline theft departure stays native");
         }
     }
     public static class BelloReactionTestProgram
