@@ -737,7 +737,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 bool worldReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
-                    && NativeFloorReady(currentFloorDescriptor);
+                    && NativeFloorReady(currentFloorDescriptor) && NpcGunslingRecoveryReady(pendingClientJournal);
                 if (!clientRecoveryApplied && worldReady)
                 {
                     try
