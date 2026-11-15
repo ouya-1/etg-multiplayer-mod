@@ -99,3 +99,13 @@ PR1024合入`5a53875f`时又保留并行Tinker的NpcResponses两行产品变更�
 TEMP结果`etgm-variants1015-focused/templates/delay/production-20261115-r1`（各独立目录）保原始compile/test/result；生成切片、完整源副本、fixture副本、DLL/exe已清。full目录`etgm-variants1015-full-20261115-r1`仅保result。新fixture与旧依赖修正后首次执行即上述结果；未用WINDOW，不新记原生通过。旧Beholster runner保历史父目录游戏引用/hash清单限制，本轮不运行其旧变异或身份清单。
 
 PR1031已合入`2b5f29f4`，#1015正文3/3（+3）与三项勾选一致，结论评论及关闭已回读确认。源码已合入、实机未验；父总表保持开放，#1028/#1029/#1030及其余全量审计继续，发行284/正式安装271不动。
+
+## #1028/#1029/#1030：枪口租约、分类与追踪候选
+
+三票实现/修前基线`a1bf5cd9`，隔离源提交分别`42413675/a7f32b73/c02b6803`，主树组合`d7a0d6c9`。独立源码核验分别由非实现者完成，focused输入`818f4e24`（仅并入Turbo产品变化）。
+
+- #1028：实际提取安装、捕获、租约/退休方法，以真实Harmony patch CLR SpawnManager/PrefabPool模型，不直接调用产品hook。当前12场景0失败0异常；真基线12中精确8项指定断言失败、4对照通过、0异常，双侧compiler0/test0或1。覆盖上层/显式pool/直接底层/FIFO回池、跨槽/同槽重借、无scope原生借用、非池销毁与正常退休/容量。底层prefix与上层重复观察为一次归属解除，单租约列表删除，无每帧/全租约扫描；原生广播/激活/killer仍为模型。
+- #1029：实际Drain、发布语句、Replay/选pool按count消费，当前73/0、真基线73中23断言失败，双侧compiler0/test0或1；包含五个指定反例，不把23条断言当23个独立缺陷。同类fire分批、保预算/旧枪丢弃/reload元数据/scene位；reload不改op，用已接纳pose序号区分批次。真实发布顺序防RemoteGunVisual结构写回覆盖序号。child消费者明确为桩，Planet597同reload相同批次只确认条件性判重；实际资源及原Gun装填门已核，正常在线完整触发尚缺证，不据此宣称全fire消费者一致或普通597已坏。
+- #1030：实际产品query/transpiler和完整原Homing源码（仅TEMP复制），真实Harmony安装于CLR模型，当前10/0/0；NoHook仅跳安装，10中精确3指定行为失败，另7过、0异常，双侧compiler0/test0或1。核IL栈/标签、protected m_projectile/AssignProjectile、房间/楼层、原筛选/Helix/OverrideMotionModule、列表复用及host/nonlocal原查询。Unity数学/真值/对象/room为桩，未执行游戏程序集或实机轨迹；查询仍扫描enemyStates，不宣称无扫描成本。
+
+各TEMP `etgm-vfxlease1028-current-20261115-r1`、`etgm-vfxbatch1029-current-20261115-r1`、`etgm-homing1030-{current,nohook}-20261115-r1`已清登记的生成源码/原生源码临时副本/DLL/exe，保compile/test/spans或result。无非预期执行失败；未用WINDOW。完整组合r1(d7a0d6c9)、保Turbo后的r2(818f4e24)均490源/0错误/102警告。main又合入Ark的多处产品/兼容287变化后，r3绑定`4ad8865d`，490源/63资源/18引用、compiler0、0错误/102警告、cleanup=DELETED；三套已测输入未变，focused不重复。`etgm-gun-vfx-homing-full-20261115-r{1,2,3}`仅保result。PR1033已合入`ae412261`，三功能票正文各3/3（+3）、结论评论与关闭已回读，注明源码已合入、实机未验。父总表开放，未部署/发行。
