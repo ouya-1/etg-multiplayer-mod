@@ -446,7 +446,7 @@ namespace EtgMultiplayer
             };
             BaseShopController.LoadFromMidGameSave(context.shop);
             GameStatsManager.Instance.isTurboMode = context.turbo;
-            GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+            if (!IsClient) GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
         }
 
         private void RestoreCheckpointPlayer(CheckpointPlayer saved)
@@ -577,6 +577,8 @@ namespace EtgMultiplayer
                 || checkpoint.floor.scene != currentFloorDescriptor.scene || checkpoint.floor.seed != currentFloorDescriptor.seed
                 || checkpoint.floor.bossRushMode != currentFloorDescriptor.bossRushMode
                 || checkpoint.floor.pastMode != currentFloorDescriptor.pastMode
+                || checkpoint.floor.shortcutFloor != currentFloorDescriptor.shortcutFloor
+                || checkpoint.floor.firstShortcutFloor != currentFloorDescriptor.firstShortcutFloor
                 || checkpoint.floor.nextIndex != currentFloorDescriptor.nextIndex
                 || !checkpoint.players.TryGetValue(mySlot, out player) || player.identity != participantId
                 || checkpoint.layout == 0)

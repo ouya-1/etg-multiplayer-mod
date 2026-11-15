@@ -42,6 +42,7 @@ namespace EtgMultiplayer
         }
 
 #if RECOVERY_COMMIT
+        private void RestoreNpcOxItems(ClientJournalRestore restore) { }
         // NPC codecs and identity admission are explicit boundaries of this fixture.
         private sealed class PreparedNpcTradeRestore { }
         private static List<NpcContribution> PrepareNpcContributionRecords(List<NpcContribution> records)

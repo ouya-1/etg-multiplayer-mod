@@ -40,7 +40,7 @@ namespace EtgMultiplayer
         private const ushort RecoveryFormat = 10;
         // Host 12 adds each participant's native save slot to the current checkpoint payload.
         // Original PR482 used host 11; do not accept that older candidate as this merged layout.
-        private const ushort HostCheckpointFormat = 13;
+        private const ushort HostCheckpointFormat = 14;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
@@ -137,6 +137,7 @@ namespace EtgMultiplayer
                 | (player.CharacterUsesRandomGuns ? 2 : 0) | (player.HasTakenDamageThisRun ? 4 : 0)
                 | (player.HasFiredNonStartingGun ? 8 : 0) | (player.GetComponent<Bloodthirst>() != null ? 16 : 0)
                 | (player.IsTemporaryEeveeForUnlock ? 32 : 0));
+            result.flags |= CaptureNpcOxItems(player);
             result.mastery = player.MasteryTokensCollectedThisRun;
             result.challenge = CaptureRecoveryChallengeMode();
             result.health = player.healthHaver.GetCurrentHealth();
@@ -167,7 +168,7 @@ namespace EtgMultiplayer
         {
             RequireRecovery(inventory != null, "Missing recovery inventory.");
             RequireRecovery(Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
-                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge) && (inventory.flags & ~63) == 0,
+                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge),
                 "Invalid recovery character.");
             RequireRecovery(IsFinite(inventory.health) && inventory.health >= 0f && inventory.health <= 1000f
                 && IsFinite(inventory.armor) && inventory.armor >= 0f && inventory.armor <= 1000f,

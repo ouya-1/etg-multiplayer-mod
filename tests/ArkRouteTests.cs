@@ -143,6 +143,13 @@ public sealed class GameLevelDefinition
     public string dungeonSceneName, dungeonPrefabPath;
     public List<DungeonFlowLevelEntry> flowEntries = new List<DungeonFlowLevelEntry>();
 }
+public sealed class RunData { public bool SpawnAngryToadie; public int[] AgdInjectionRunCounts = new int[0]; }
+public static class BaseShopController { public static void LoadFromMidGameSave(object shop) { } }
+public sealed class GameStatsManager
+{
+    public static GameStatsManager Instance = new GameStatsManager();
+    public bool isTurboMode, rainbowRunToggled;
+}
 public sealed class GameManager
 {
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
@@ -152,9 +159,14 @@ public sealed class GameManager
     public static bool IsCoopPast, IsGunslingerPast, SKIP_FOYER;
     public GameMode CurrentGameMode;
     public GameType CurrentGameType;
-    public bool IsLoadingLevel, IsFoyer, throwNextLoad, loadedCoop, loadedGunslinger;
-    public string InjectedLevelName, loadedScene;
-    public int loads;
+    public bool IsLoadingLevel, IsFoyer, throwNextLoad, loadedCoop, loadedGunslinger, loadedRainbow;
+    public bool IsLoadingFirstShortcutFloor, loadedFirstShortcutFloor, consumeShortcutFirst;
+    public int LastShortcutFloorLoaded, loadedShortcutFloor;
+    public GameMode loadedMode;
+    public string InjectedLevelName, loadedScene, InjectedFlowPath;
+    public RunData RunData = new RunData();
+    public int loads, delayedNextLoads, delayedRushLoads, delayedNextIndex;
+    public float delayedNextDelay;
     public Action onLoad;
     public PlayerController PrimaryPlayer;
     public PlayerController[] AllPlayers;
@@ -167,10 +179,17 @@ public sealed class GameManager
     public void LoadCustomLevel(string scene)
     {
         loads++; loadedScene = scene; loadedCoop = IsCoopPast; loadedGunslinger = IsGunslingerPast;
+        loadedMode = CurrentGameMode; loadedShortcutFloor = LastShortcutFloorLoaded;
+        loadedFirstShortcutFloor = IsLoadingFirstShortcutFloor;
+        loadedRainbow = EtgMultiplayer.EtgMultiplayerPlugin.ReadNpcRainbowMode(GameStatsManager.Instance.rainbowRunToggled);
         if (onLoad != null) onLoad();
         if (throwNextLoad) { throwNextLoad = false; throw new InvalidOperationException("fixture native load failure"); }
+        if (consumeShortcutFirst) IsLoadingFirstShortcutFloor = false;
     }
     public void LoadCustomFlowForDebug(string flow, string prefab, string scene) { LoadCustomLevel(scene); }
+    public void DelayedLoadNextLevel(float delay)
+    { delayedNextLoads++; delayedNextDelay = delay; delayedNextIndex = nextLevelIndex; }
+    public void DelayedLoadBossrushFloor(float delay) { delayedRushLoads++; }
 }
 public static class SaveManager { public enum SaveSlot { A, B, C, D } public static SaveSlot CurrentSaveSlot; }
 
@@ -187,6 +206,8 @@ namespace EtgMultiplayer
         private bool lobbyGameplayBegun, lobbyGameplayBeginSeen, pendingStartSeen, hasPendingRoomSeal, pendingRoomSealed;
         private bool localDowned, clonePreparationPending, clientFloorWaitFailed, clientFloorNativeWaitStarted, generationAssemblyOpen;
         private bool pendingFoyerRestart, nativeReady, authorityReady = true, continuationReady = true;
+        private bool checkNativeRoute;
+        private int readySends;
         private int hostFloorCounter = 1, hostSeed = 50, myFloor = 1, lastFollowedFloor, sessionSeedCache, prepares, enemyClears;
         private uint sessionEpoch = 42, clientReadyAdvertisedEpoch;
         private int clientReadyAdvertisedFloor, clientGenAuthorityWaitStartFloor, clientNativeLoadErrors;
@@ -235,8 +256,10 @@ namespace EtgMultiplayer
         private bool ClientFloorWaitMatches() { return true; }
         private bool ClientFloorWaitExpired() { return false; }
         private void FailClientFloorWait() { clientFloorWaitFailed = true; }
-        private bool FloorAlreadyStandsHere(FloorDescriptor floor) { return nativeReady; }
-        private bool NativeFloorReady(FloorDescriptor floor) { return nativeReady; }
+        private bool FloorAlreadyStandsHere(FloorDescriptor floor) { return NativeFloorReady(floor); }
+        private bool NativeFloorReady(FloorDescriptor floor)
+        { return nativeReady && (!checkNativeRoute || NativeFloorDestinationMatches(floor, GameManager.Instance,
+            GameManager.Instance.GetLevelDefinitionFromName(GameManager.Instance.loadedScene))); }
         private void ReleaseNetworkRestartInput() { networkRestartInputHeld = false; }
         private void LogHostFloorTiming() { }
         private void TickLayoutBarrier() { }
@@ -247,15 +270,25 @@ namespace EtgMultiplayer
         private void LogClientFloorTimingReadySent() { }
         private uint LocalLayoutHash() { return 1; }
         private void ConsumeDeferredFloorRequests(int floor, string reason) { }
-        private bool ExplicitFloorRecoveryReady() { return nativeReady; }
+        private bool ExplicitFloorRecoveryReady() { return NativeFloorReady(currentFloorDescriptor); }
         private bool PrepareHostContinuationForFloorLoad(bool nativeLoadFollows) { events.Add("continuation"); return continuationReady; }
         private bool ClientGenAuthorityReadyForFloor(int floor) { return authorityReady; }
         private bool ClientGenAuthorityPendingForFloor(int floor) { return !authorityReady; }
         private byte[] BuildPacket(byte kind, byte slot, Vector3 position, byte flags = 0) { return new byte[32]; }
         private void HandleRoomSeal(byte[] packet) { }
         private void WriteLayoutHashToFloorReady(byte[] packet) { }
-        private void SendTo(byte[] packet, object peer) { }
+        private void SendTo(byte[] packet, object peer) { readySends++; }
         private void InvokeNativeCoopRestart(FloorDescriptor floor) { InvokeNativeFloorDestination(floor); }
+        private FloorDescriptor capturedCloneFloor;
+        private bool holdCloneCheckpoint, capturedCloneNext;
+        private string capturedCloneCustom;
+        private int cloneCheckpointCalls;
+        private bool TryBeginHostCheckpoint(FloorDescriptor floor, bool next, string custom)
+        {
+            cloneCheckpointCalls++; capturedCloneFloor = floor;
+            capturedCloneNext = next; capturedCloneCustom = custom;
+            return holdCloneCheckpoint;
+        }
 
         private bool droppingGunSoulIntoPile, settlementPending, settlementFinalized, CheckpointLocalBlocked;
         private bool shareKeyConsumed, spawningSharedPickup, applyingPickupGrant, allowPersistence = true, allowPickup = true;
@@ -276,7 +309,16 @@ namespace EtgMultiplayer
         private bool RecordNpcPickupDecision(PickupObject pickup, bool allowed) { decisions++; return allowed; }
 
         private sealed class CheckpointPlayer { public Guid identity; public byte slot; public SaveManager.SaveSlot nativeSaveSlot; }
-        private sealed class CheckpointNativeContext { public byte value; }
+        private sealed class CheckpointNativeContext
+        {
+            public byte value, mode;
+            public int shortcut;
+            public string injectedFlow;
+            public RunData run = new RunData();
+            public object shop;
+            public bool turbo, rainbow;
+        }
+        private CheckpointNativeContext checkpointGenerationContext;
         private sealed class PlayerRunStats { }
         private sealed class CoopLife
         {
@@ -302,8 +344,10 @@ namespace EtgMultiplayer
         }
         private static CheckpointPlayer DecodeCheckpointPlayer(byte[] bytes)
         { return new CheckpointPlayer { identity = ReadParticipantId(bytes, 0), slot = bytes[16], nativeSaveSlot = (SaveManager.SaveSlot)bytes[17] }; }
-        private static void WriteCheckpointNativeContext(BinaryWriter writer, CheckpointNativeContext context) { writer.Write(context.value); }
-        private static CheckpointNativeContext ReadCheckpointNativeContext(BinaryReader reader) { return new CheckpointNativeContext { value = reader.ReadByte() }; }
+        private static void WriteCheckpointNativeContext(BinaryWriter writer, CheckpointNativeContext context)
+        { writer.Write(context.value); writer.Write(context.mode); writer.Write(context.shortcut); writer.Write(context.rainbow); }
+        private static CheckpointNativeContext ReadCheckpointNativeContext(BinaryReader reader)
+        { return new CheckpointNativeContext { value = reader.ReadByte(), mode = reader.ReadByte(), shortcut = reader.ReadInt32(), rainbow = ReadCheckpointBool(reader) }; }
         private void WriteRunStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats) { bytes[offset] = (byte)slot; }
         private static PlayerRunStats ReadRunStatsRecord(byte[] bytes, int offset) { return bytes[offset] <= MaxPeers ? new PlayerRunStats() : null; }
         private Guid participantId = Guid.NewGuid(), hostId = Guid.NewGuid(), clientHostTransfer, wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
@@ -385,6 +429,7 @@ namespace EtgMultiplayer
                 new PlayerItem { PickupObjectId = 401 }, new PassiveItem { PickupObjectId = 501 } }) PickupObjectDatabase.Items[item.PickupObjectId] = item;
             PlayerController player = new PlayerController(); SeedEquipment(player);
             GameManager.Instance = new GameManager { PrimaryPlayer = player, AllPlayers = new[] { player } };
+            GameStatsManager.Instance = new GameStatsManager();
             GameManager.IsCoopPast = GameManager.IsGunslingerPast = ArkController.IsResettingPlayers = false;
             foreach (string scene in new[] { "tt_castle", "tt_forge", "tt_bullethell" })
                 GameManager.Instance.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = scene, dungeonPrefabPath = "Base_" + scene });
@@ -512,7 +557,7 @@ namespace EtgMultiplayer
                 Check(Instance.currentFloorDescriptor == null, "invalid reset destination rejected " + invalid.scene + "/" + invalid.arkReset);
             }
             Fresh(true);
-            byte[] reserved = BuildFloorDescriptor(ordinary); reserved[7] = 16;
+            byte[] reserved = BuildFloorDescriptor(ordinary); reserved[7] = 12;
             Instance.AcceptFloorDescriptor(reserved);
             Check(Instance.currentFloorDescriptor == null, "unknown reset action rejected by decoder");
         }
@@ -570,7 +615,7 @@ namespace EtgMultiplayer
         private static HostCheckpoint Checkpoint(FloorDescriptor floor)
         {
             HostCheckpoint checkpoint = new HostCheckpoint { id = Guid.NewGuid(), host = Instance.hostId, created = DateTime.UtcNow.Ticks,
-                epoch = floor.epoch, floor = floor, layout = 1, incomeBranch = Guid.NewGuid(), native = new CheckpointNativeContext { value = 71 } };
+                epoch = floor.epoch, floor = floor, layout = 1, incomeBranch = Guid.NewGuid(), native = new CheckpointNativeContext { value = 71, rainbow = floor.rainbow } };
             for (byte slot = 0; slot <= 1; slot++)
             {
                 Guid identity = Instance.ParticipantForSlot(slot);
@@ -593,7 +638,7 @@ namespace EtgMultiplayer
         private static void TestCheckpoint()
         {
             Fresh(true);
-            Check(HostCheckpointFormat == 13 && CompatibilityRevision >= 286, "route layout uses host format 13 and Ark-compatible revision");
+            Check(HostCheckpointFormat == 14 && CompatibilityRevision >= 289, "route layout uses host format 14 and shortcut-rainbow-compatible revision");
             foreach (FloorDescriptor floor in new[] { Floor("tt_bullethell", 0, 0), Floor("tt_bullethell", 2, 2),
                 Floor("fs_coop", 1, 1), Floor("tt_castle", 2, 0) })
             {
@@ -603,7 +648,7 @@ namespace EtgMultiplayer
                 Check(decoded != null && decoded.floor.scene == floor.scene && decoded.floor.pastMode == floor.pastMode
                     && decoded.floor.arkReset == floor.arkReset && decoded.native.value == 71 && decoded.players.Count == 2,
                     "checkpoint envelope preserves route and following sections " + floor.scene + "/" + floor.arkReset);
-                packed[4] = 12; packed[5] = 0;
+                packed[4] = 13; packed[5] = 0;
                 Check(UnpackRecoveryFile(1, packed) == null, "old host format rejected before decoding route layout");
             }
             HostCheckpoint invalid = Checkpoint(Floor("tt_bullethell", 0, 2));
@@ -798,6 +843,7 @@ namespace EtgMultiplayer
                 Harmony harmony = new Harmony("etgm.1018.ark.route");
                 Instance.InstallArkResetTestHook(harmony); InstallEquipmentHooks(harmony);
                 TestEntryReset(); TestDescriptors(); TestClientLoad(); TestCheckpoint(); TestRecovery(); TestAppliedRecoveryTransition();
+                TestShortcutRoutes();
                 Console.WriteLine("ARK_ROUTE checks=" + checks + " failures=0 boundary=EXTRACTED_METHODS_ENGINE_STANDINS");
                 return 0;
             }

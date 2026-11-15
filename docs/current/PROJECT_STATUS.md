@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十三票合关，含PR1033/1039；#1038 LifeOrb实施，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十二票合关。[流程](multiplayer-flow-audit-20261115.md)Ark#1018/PR1023原版路线145/0、演出444/0及负控/独核；续隐藏入口/捷径/接力。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十三票合关，1038实施，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十四票合关，PR1040含Bowler/Ox。[流程](multiplayer-flow-audit-20261115.md)Ark及捷径1034已合关；入口390/0、路线419/0、NPC186/0，源码289。续隐藏入口/接力。全量未完、实机未验、安装271。

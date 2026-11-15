@@ -385,6 +385,7 @@ namespace EtgMultiplayer
                 && BossRushRoutes.ValidDestination(checkpoint.floor.bossRushMode,
                     checkpoint.floor.nextIndex, checkpoint.floor.scene)
                 && ValidPastRoute(checkpoint.floor)
+                && ValidShortcutRoute(checkpoint.floor)
                 && checkpoint.players.Count >= 1 && checkpoint.players.Count <= MaxPeers + 1
                 && checkpoint.players.ContainsKey(0) && checkpoint.players[0].identity == checkpoint.host,
                 "Invalid host checkpoint header.");
@@ -405,6 +406,8 @@ namespace EtgMultiplayer
                 writer.Write(checkpoint.floor.bossRushMode);
                 writer.Write(checkpoint.floor.pastMode);
                 writer.Write(checkpoint.floor.arkReset);
+                writer.Write(checkpoint.floor.shortcutFloor);
+                writer.Write(checkpoint.floor.firstShortcutFloor);
                 RequireRecovery(checkpoint.floor.scene.Length > 0, "Missing checkpoint destination.");
                 foreach (char c in checkpoint.floor.scene)
                     RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
@@ -464,9 +467,11 @@ namespace EtgMultiplayer
                     checkpoint.floor = new FloorDescriptor {
                         epoch = checkpoint.epoch, generation = reader.ReadInt32(), seed = reader.ReadInt32(),
                         nextIndex = reader.ReadInt32(), scene = ReadCheckpointString(reader, 96),
-                        bossRushMode = reader.ReadByte(), pastMode = reader.ReadByte(), arkReset = reader.ReadByte()
+                        bossRushMode = reader.ReadByte(), pastMode = reader.ReadByte(), arkReset = reader.ReadByte(),
+                        shortcutFloor = reader.ReadByte(), firstShortcutFloor = ReadCheckpointBool(reader)
                     };
                     checkpoint.native = ReadCheckpointNativeContext(reader);
+                    checkpoint.floor.rainbow = checkpoint.native.rainbow;
                     int count = reader.ReadByte();
                     RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
                     for (int i = 0; i < count; i++)
