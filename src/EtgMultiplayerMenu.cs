@@ -1185,11 +1185,12 @@ namespace EtgMultiplayer
             }
             if (networkMenuView == NetworkMenuView.Connecting)
             {
-                ClearPeerState();
-                ClearEnemies();
-                ClearManualPeer();
-                sessionStarted = hosting = false;
-                link = LinkState.Listening;
+                if (HasManualPeer)
+                {
+                    byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
+                    for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++) SendTo(leave, manualPeer);
+                }
+                ResetLocalSessionState();
                 linkError = "";
                 // 取消一次 Steam 加入要把 lobby 一起退掉（幂等：没进过也安全）。
                 if (steamJoining || (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0))

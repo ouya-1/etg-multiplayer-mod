@@ -69,9 +69,13 @@ namespace EtgMultiplayer
 
         private bool TryPlayerShotOwner(byte[] packet, out PlayerShotOwnerLease lease)
         {
+            return TryPlayerShotOwner(packet[5], BitConverter.ToInt32(packet, 12),
+                BitConverter.ToUInt32(packet, 16), out lease);
+        }
+
+        private bool TryPlayerShotOwner(int slot, int floor, uint binding, out PlayerShotOwnerLease lease)
+        {
             lease = null;
-            int slot = packet[5], floor = BitConverter.ToInt32(packet, 12);
-            uint binding = BitConverter.ToUInt32(packet, 16);
             Peer owner = PlayerShotPeer(slot);
             if (!sessionStarted || wireSessionId == Guid.Empty || sessionEpoch == 0
                 || floor != (IsClient ? myFloor : hostFloorCounter)
@@ -122,6 +126,7 @@ namespace EtgMultiplayer
                     teammateShots.Remove(pair.Key);
                     teammateShotsEnded++;
                 }
+            RetirePlayerMeshes(slot);
             foreach (KeyValuePair<ulong, PlayerShot> pair in retiring)
                 if (ReferenceEquals(pair.Value.ownerLease, expected))
                     DestroyPlayerShotVisual(pair.Value);

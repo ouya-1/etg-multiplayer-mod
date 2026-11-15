@@ -7237,8 +7237,16 @@ namespace EtgMultiplayer
             {
                 if (IsClient) HandleHeartStoragePacket(data);
             }
-            else if (type == MsgPlayerMesh) { if (IsClient) HandlePlayerMesh(data); }
-            else if (type == MsgPlayerMeshEnds) { if (IsClient) HandlePlayerMeshEnds(data); }
+            else if (type == MsgPlayerMesh)
+            {
+                PlayerShotOwnerLease lease;
+                if (IsClient) HandlePlayerMesh(data, out lease);
+            }
+            else if (type == MsgPlayerMeshEnds)
+            {
+                PlayerShotOwnerLease lease;
+                if (IsClient) HandlePlayerMeshEnds(data, out lease);
+            }
             else if (type == MsgWeaponDescriptor) { if (IsClient) AcceptWeaponDescriptorPacket(data); }
             else if (type == MsgWeaponDescriptorRequest) { if (IsClient) HandleWeaponDescriptorRequestFromHost(data); }
 
@@ -8191,6 +8199,7 @@ namespace EtgMultiplayer
         // 清理序列只有一处，不会再漂。调用者各自负责：落盘、通知对端、Steam teardown、linkError 文案、UI 去向。
         private void ResetLocalSessionState()
         {
+            RetireSessionRecovery();
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
             TickNpcConversationLocks(true);
