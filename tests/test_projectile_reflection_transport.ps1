@@ -38,7 +38,7 @@ $expectedFailures = @(
     'FAIL transport-tick-budget-container-reused: Root ticks did not reuse and clear the same budget container.',
     'FAIL transport-tick-budget-container-reused-after-exception: Root ticks did not reuse and clear the same budget container.')
 $result = [ordered]@{
-    issue=1042;status='INCOMPLETE';source=$Source;out=$Out;baseline=$BaselineRevision;runs=@()
+    issue=1042;status='INCOMPLETE';source=$Source;sourceHead=$null;out=$Out;baseline=$BaselineRevision;runs=@()
     nativeUnityExecution=$false;nativeReflectionExecution=$false;networkExecution=$false
     parentDispatcherExecution=$false
     compilation='Twelve complete product files plus seven verbatim World envelope/game-send methods and four constants, for current and baseline with the same fixture'
@@ -93,6 +93,7 @@ function Assert-Call([string]$File, [string]$Method, [string]$Call, [bool]$Messa
         verification='AST call-site only; parent method not executed by this fixture'})
 }
 try {
+    $result.sourceHead = git -C $Source rev-parse HEAD
     foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
         Add-Type -Path (Join-Path $PSHOME "$name.dll")
     }

@@ -678,7 +678,7 @@ namespace EtgMultiplayer
                 Pair p = new Pair(); p.Start(); byte[] good = p.sent[0].inner;
                 foreach (int offset in new int[] { 0, 4, 5, 6, 7 })
                 {
-                    byte[] bytes = (byte[])good.Clone(); bytes[offset] = 255;
+                    byte[] bytes = (byte[])good.Clone(); bytes[offset] = offset == 7 ? (byte)(good[offset] ^ 1) : (byte)255;
                     Require(!ProjectileReflectionTransportWire.Validate(bytes), "Malformed header was accepted.");
                 }
                 for (int size = 0; size < good.Length; size++)
