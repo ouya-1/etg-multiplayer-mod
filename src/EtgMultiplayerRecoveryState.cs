@@ -470,6 +470,8 @@ namespace EtgMultiplayer
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();
+                foreach (string field in new[] { "m_turboSpeedModifier", "m_turboRollSpeedModifier", "m_turboEnemyBulletModifier" })
+                    typeof(PlayerController).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(player, null);
                 foreach (StatModifier modifier in inventory.modifiers)
                     player.ownerlessStatModifiers.Add(new StatModifier {
                         statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount });

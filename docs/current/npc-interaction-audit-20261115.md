@@ -9,8 +9,8 @@
 | 对话准入、选项、输入/HUD 锁 | 通读 NpcInteraction、NpcTalkAdmission、NpcResponses、NpcConversationLocks、CrestConversation；对照 TalkDoerLite、BeginConversation、EndConversation、DialogueBox 及对应测试。普通路径已有保护，未随意删除。实际铁匠 FSM 已绑定脚本自动 locked 缺陷，另 #994 修复。 |
 | 交易与恢复 | 通读 NpcTradeLedger/Wire、NpcTradeAdmission/Network/Storage/Delivery、NpcHostJournal/Checkpoint；追读恢复、库存、楼层、生命周期和网络入口。独立核到主机倒地、奖励落地顺序、半配方重建和不变 Query 的问题，分项列于下表。 |
 | 扣枪、配方、奖励来源与 giver | 通读 NpcGunActions/GunPayment/MuncherCycles/Contributions/RewardOrigin/Receipt/Delivery 及对应测试；对照 GunberMuncherController、WitchCauldronController、BasicInteractItemGiver、LootEngine、GunInventory。既有精确实例扣枪、复用周期及 ForceAsExtant 正常路径保留。 |
-| 外围 NPC 服务 | 已追读商店/Bello、Sell Creep、Winchester、挑战及前厅模式、铁匠/Frifle/Ox/Ledge/OldMan/Tinker；直接读取具名资产 FSM。全部商人变体、Winchester 房型与表现、Tinker 各层失败分支、Ox additionalItems 恢复、Ledge 后续生成仍未核完。老者 #470、镜头 #500、BossRush #629 已合入修复及原实机缺证保留。 |
-| 验证工具 | 全源码 487 文件完成独立编译；这只证明编译，不表示逐文件行为审查或全部 NPC 可用。NPC 旧 runner 和替身覆盖存在过时内容，按具体消费者修正。 |
+| 外围 NPC 服务 | 已读商店九类BaseShop与ShopItem购买/偷窃支路、Bello/Sell、Winchester目标/枪弹结束、挑战、前厅模式、铁匠/Frifle/Ox/Ledge/OldMan/Tinker；直接读具名资产。Tinker四层失败/拒绝/重进源码链已核；Winchester远端玩家弹为无Projectile展示，不命中本人目标；Frifle前厅本人领奖/meta币保原生。仍核其它商人变体、Vampire/LostAdventurer/Doctor/Albern、Ox恢复和Ledge监牢链，不用六bundle名字扫描充当行为覆盖。老者#470、镜头#500、BossRush#629原实机缺证保留。 |
+| 验证工具 | 当前主线相关组合489源独立编译；Bowler未合候选490源另记。编译不表示逐文件行为审查或全部NPC可用。NPC旧runner/替身覆盖按具体消费者迁移，已完成IL、回复、Tinker等现役入口，剩余不盲跑。 |
 
 本工作树无 CodeGraph 索引；安装主仓已有索引只用于定位，结论逐处对照当前工作树。游戏父目录 AGENTS 不存在，保留本仓 PowerShell7/禁 profile 等现行规则。反编译源码仅只读，不进入提交。
 
@@ -34,7 +34,7 @@
 
 | 候选 | 实际入口与需核闭环 |
 |---|---|
-| 客机个人服务生成箱没有主机实体 | **源码独核确认，尚无修复。** `SynergraceGiveSelectedPickup.OnEnter` 与 `ArtfulDodgerRoomController.HandleReward` 本地Chest.Spawn；通用开箱请求寻找主机现存箱，神龛来源只认authoringShrineChest。需贯通个人箱、箱内掉落和领取，不能只放行Open。资产：shared_auto_001 Synergrace FSM6797059063603321228、Dodger FSM-6925718138578747228。 |
+| 客机个人服务生成箱没有主机实体 | **源码独核确认，WIP未验收。** Synergrace与Dodger本地Chest.Spawn；通用开箱请求找主机实体。隔离候选正在贯通具名箱/箱内掉落/领取/缓存，独核发现枪克隆后标记不退役、两阶段反序列化重复生成、主动载体Drop不传缓存，正返工；mimic/glitch归属仍核。不能只放行Open或用不正确clone替身验收。资产：shared_auto_001 Synergrace FSM6797059063603321228、Dodger FSM-6925718138578747228。 |
 | 主机个人地面奖励被全队重掷 | **源码独核确认，尚无修复。** 铁匠FSM状态25/56/78 SpawnPickup303、OffsetFromTalkDoer，303品质5；地面扫描收编为普通世界奖励并分发队友。只禁止303重掷仍错误复制个人物，需保个人来源。 |
 | #1002 Bello未变化快照覆盖本地偷窃失败 | **PR1017合入，3/3关闭。** 按PresentationOwned管理接管，偷窃失败恢复本地动画及离店，消费较早/同阶段共享包但不回退本地。r1候选223项仅旧协议负控失败：当前协议255使旧赋255没有损坏数据；改为翻位真负控后r2修前223/111失败→候选223/0，静核接受。r1失败保留。 |
 | Bello 表现包写个人解锁（撤回） | 初审按“未参与开枪”判缺陷过宽。独立回读#442正文/4评论及原生ShopItemController:155、BaseShopController:766：共享Gone对本地未解锁Payday货物本来就写旗，无开枪者或实际购买要求。保留现役行为，不私加参与掩码；货位索引错配另需正常反例，本轮未证。 |
@@ -42,8 +42,9 @@
 | #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
 | #1021 Tinker合法空选项事件被拒 | **PR1025合入，3/3关闭。** 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、compat285组合489源编译0错/102警告及175项IL/0失败、独核完成。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
 | Ox同层新进程恢复遗漏持有物 | 415/416存入additionalItems，现client journal只收普通装备，新玩家同层恢复不重装这两件。已核持有状态丢失，尚未核重新领取是否可达，不称永久任务丢失；同玩家短断线不清该列表、原生跨层清空与CurrentRobotArmFloor生成规则保留。 |
-| Bowler入口彩虹箱两端存在性不一致 | 免费开关只写本机rainbowRunToggled，普通楼层描述符不携带它；原生Dungeon按各端IsRainbowRun生成入口箱。主机有/客机无时开箱重放找不到源，反向则客机请求主机不存在的箱。现RainbowLoot个人选择通道已存在，不误报彩虹奖励全缺。修法需与并行#1018描述符变更衔接。 |
-| Tonic恢复后Turbo修饰丢失 | 原生LateUpdate把ignoredForSaveData修饰加入ownerless列表并缓存三个引用；ApplyRecoveryInventory重建列表却留下缓存，后续原生不重加。真实同一玩家恢复即可发生，与虚构换玩家case不同。隔离候选正在同步该缓存生命周期，尚未验收。普通开关免费，付费是个人镀金，不按无效模式费用处理。 |
+| #1026 Bowler入口彩虹箱两端存在性不一致 | 免费toggle未进楼层描述符，Dungeon各端自行生成导致缺箱/虚箱。候选沿主机描述符及checkpoint既有native字段提供Rainbow判断，保本机偏好及Foyer/Past/Tutorial排除，旧490源编译0错/102警告；独核补client续局不覆盖raw后，实际夹具仍编写中。需与并行#1018描述符/版本衔接，候选compat287；不改#534个人八选一，不误报奖励全缺。 |
+| #1027 Tonic恢复后Turbo修饰丢失 | **PR1032合入，3/3关闭。** 重建ownerless列表时清三个原生缓存，随后原生LateUpdate重建瞬态修饰。真实同一玩家恢复即触发，280项修前105失败→0，完整489源编译0错/102警告、独核完成。普通开关免费、付费为个人镀金；不写瞬态修饰入保存，不改模式偏好。实际倍率/帧序/完整装备未验。[夹具与证据](../../tests/NpcTurboRecoveryTests.md)。 |
+| Ledge监牢392钥匙缺客机来源 | 实际监牢用NPCCellKeyItem392触发本人npcCellUnlocked；现EquipmentKind不收该类且client敌人不产奖励。已发现源码缺链，继续独核是否有其它钥匙/开锁路径与全部NPC监牢覆盖，不以无运行证据声称实机失败。 |
 | Sorceress祝福不同（反证） | 实际6 Meta购买本人CharacterUsesRandomGuns，#575/#634允许主客祝福不同，现恢复已有个人flags捕获/还原；不能把个人祝福未复制主机当缺陷。监牢→前厅与所有模式组合仍未全核。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
