@@ -1,6 +1,6 @@
 # Gunsling个人任务恢复候选
 
-2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`。本文只记录本票执行输入和替身边界，不代当前总表或Issue进度。最终候选含main`2fe41037`，compat302/0.302.0、CJ14接受13/12、HCP14不动；以交接消息的冻结commit选择输入。作者未执行测试、编译或游戏，只有源码/资产/IL静读、语法解析与Git检查。
+2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`。本文只记录本票执行输入和替身边界，不代当前总表或Issue进度。受检候选`49cf8a8c`含main`2fe41037`，compat302/0.302.0、CJ14接受13/12、HCP14不动。作者未执行本票测试、编译或游戏；独立执行结果、首轮夹具编译失败和模型局限见[执行证据](../docs/current/evidence-npc-audit-20261115/gunsling-task-recovery-results.md)。
 
 ## 普通复现与修复范围
 
@@ -58,17 +58,19 @@ King实际状态：7 Accepted为非sequence，DialogueBox在前，TakeConsumable
 
 候选不强激活远房、不重新实现判据：由原生Fsm.Init/Start/SetState建立四类checker，恢复的inactive任务由插件调原生Fsm.Update/LateUpdate。实际IL显示SetState同步进入状态，checker.OnEnter只建立监听/临时目标，不同步结算；清房在OnLateUpdate，失败来自玩家事件或OnUpdate。RestartOnEnable=false保留状态和订阅；真实Stop在RestartOnEnable=true时调用StopAndReset并逐Entered action执行OnExit，所以销毁/清层先沿此路径解绑。fixture按这几个已读IL分支建模，未执行真实Unity调度。原生成功/失败postfix晚于SetMode，保存最终阶段；恢复期间写盘被事务拒绝时沿已有周期写入，不另加防护。
 
-## 验证入口（未执行）
+## 已执行候选的验证入口
+
+以下保留独立执行输入；本轮仅核读结果，不请求重复执行。
 
 ```powershell
 pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
   -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' `
   -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' `
   -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-task-recovery-20261115' `
-  -SourceRevision '<最终冻结提交>'
+  -SourceRevision '49cf8a8cdf734f507b42cb5d1530e8229d9fbceb'
 ```
 
-默认`-Case all -Mutation none`只跑任务行为正控；另用同命令加`-Case schema`跑合法格式正控，各自默认新GUID独占TEMP。先正控，首编译/运行ERROR回作者，不自修。正控绿后必要负控：paid/paid-double-debit、active/fallback-lost、active/gun-cleanup-lost、rewards/gift-replay、inactive/inactive-gate、inactive/inactive-dispatch-lost、schema/legacy13-rejected，分别传`-Case`和`-Mutation`且每次新TEMP。不复用旧101/8或snapshot-retirement结果。runner显式安装/反编译/源码目录，C#5及实际Harmony；清理核绝对路径、祖先重解析点、创建时owner、进程HasExited和消费者，保护阻断保留且不绕删。
+默认`-Case all -Mutation none`为任务行为正控，独立执行9cases/192checks/0failures/0errors；同命令加`-Case schema`为合法格式正控，1case/26checks/0failures/0errors。两者compile/test/outer均0。七个具名负控分别传`-Case`和`-Mutation`，均独占新GUID TEMP，实际compile0/test1/outer1/errors0并命中行为断言；原始FAIL照实保留，具体计数与输出见执行证据。不复用旧101/8或snapshot-retirement结果。runner显式安装/反编译/源码目录，C#5及实际Harmony；清理核绝对路径、祖先重解析点、创建时owner、进程HasExited和消费者，保护阻断保留且不绕删。
 
 具名场景：Paid未结束与退出重进、四类型新对象/实际fallback、三种失败和错误beam、指定枪新实例/满枪栏null、King完成但侍从待领、later TalkingPlayer、真实物品/退款动作后的sequence切点、满栏实际地面礼物领取前后、Rainbow、已失败/已领取重启、房间权威及远房inactive首次启动、重复事务、跨层和旧无task。
 
@@ -80,4 +82,6 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
 
 追加顺序为npcTransactions→jail→task；旧12无jail/task、旧13有jail无task均保持任务未知。flow1063没有眼房磁盘尾块，保Capture前TickTeleporterJournalPosition和pending位置选择，以及Commit的positionPending/before与completed后pending赋值；flow1072和甲虫/武器主线变更正常merge保留。
 
-#1073的侍从具名个人来源caller已随主线合入，本票不重复该条件。恢复不重演已完成成功/失败/礼物统计；原生全局存档与journal不是同一磁盘事务，不声称任意掉电时两文件原子提交。两名本地玩家库存跨进程迁移不属现primary journal能力；later TalkingPlayer用当前本地primary更替，真实领奖不绑付款人。上述均为待独立执行候选，不记PASS/FAIL或完整编译通过。
+#1073的侍从具名个人来源caller已随主线合入，本票不重复该条件。恢复不重演已完成成功/失败/礼物统计；原生全局存档与journal不是同一磁盘事务，不声称任意掉电时两文件原子提交。两名本地玩家库存跨进程迁移不属现primary journal能力；later TalkingPlayer用当前本地primary更替，真实领奖不绑付款人。
+
+独立完整编译实际输入为`8a157e6c`：502src/18refs/63PNG，0error/102warnings，compiler/outer0。`49cf8a8c`只修夹具WorldCenter类型，产品src未变；不把旧编译登记成新提交实跑。inactive真实IL窄核已由主代理回传接受；首`Initialized=false`的Init分支夹具未跑，仅有静核支持。Erdos仍核全票剩余部分，不据局部通过提前记全票接受。后续main组合须另行完整编译；未验Unity实际调度、磁盘恢复、网络或游戏全流程，未用WINDOW。
