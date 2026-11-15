@@ -73,7 +73,7 @@ function Get-Identity([string]$path) {
 
 function Write-NewTextFile([string]$path, [string]$text) {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
-    $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
+    $stream = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
     try {
         $stream.Write($bytes, 0, $bytes.Length)
         $stream.Flush($true)
