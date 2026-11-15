@@ -110,6 +110,10 @@ public static class FixtureVectorConversions
 {
     public static IntVector2 IntXY(this Vector2 position, VectorConversions conversion)
     { return new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y)); }
+#if !PLAYER_PROJECTILE_TARGETS_CHAIN
+    public static RoomHandler GetAbsoluteRoom(this Vector2 position)
+    { return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(position.IntXY(VectorConversions.Floor)); }
+#endif
 }
 
 public static partial class BraveMathCollege
@@ -165,6 +169,18 @@ public class SpawnProjModifier : Component
     private Projectile p;
     private void Update() { }
 }
+#if !PLAYER_PROJECTILE_TARGETS_CHAIN
+public class ChainBulletsModifier : Component
+{
+    private void DoChain(Projectile projectile, SpeculativeRigidbody hit) { }
+}
+#if !PLAYER_PROJECTILE_TARGETS_SPAWN
+public sealed class SpeculativeRigidbody : Component
+{
+    public Vector2 UnitCenter;
+}
+#endif
+#endif
 public class ProjectileMotionModule
 {
     public float adjusted;

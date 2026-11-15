@@ -179,6 +179,7 @@ try {
     $ownedPaths.Add($exe)
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize+',
+        '/define:PLAYER_PROJECTILE_TARGETS_CHAIN',
         "/out:$exe", '/main:ChainProjectileTargetsTests', "/reference:$(Join-Path $Out '0Harmony.dll')",
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
         $product, $fixture, $extra, $nativeChain, $nativeClosest, $nativeRoom, (Join-Path $Out 'HomingModifier.cs'))

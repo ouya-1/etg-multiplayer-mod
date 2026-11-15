@@ -8,6 +8,8 @@
 
 `InstallPlayerProjectileTargetHooks → Harmony.Patch(Update) → 原生Update初始化p/m_srb并累计elapsed → 改写GetRandomActiveEnemy(false) → 实际产品候选helper → 原生Update空/重复break及角度计算 → 原生SpawnProjectile → CLR SpawnManager池模型 → 原生Owner/Shooter赋值`。
 
+2026-11-15 #1112 相邻夹具维护基于正常合入 `00e8b51a` 的产品：共享空 `ChainBulletsModifier.DoChain` 与 `Vector2.GetAbsoluteRoom` 仅满足新增安装依赖，不验证Chain行为。runner为Spawn定义 `PLAYER_PROJECTILE_TARGETS_SPAWN`，沿用本套已有 `SpeculativeRigidbody.UnitCenter`，排除共享简化刚体以免重复类。原16项行为断言、抽取及真基线预期保持；本轮仅编辑，未编译、未测试、未调用API，旧结果不改写，未用WINDOW。
+
 原生源仅抽取到TEMP，不入库、不改写方法体：
 
 - `SpawnProjModifier.cs`：全部字段和枚举、完整 `SpawnPos` 属性、完整 `Update`、完整 `SpawnProjectile`。未抽取碰撞分支及其三个handler。保留字段原始初始化值和属性标记；fixture显式设置已确认198的flight/complex/aimed=true、2秒、每次1发输入。

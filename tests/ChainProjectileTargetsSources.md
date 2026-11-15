@@ -23,7 +23,9 @@
 
 ## 实际抽取与连接
 
-独立入口 `test_chain_projectile_targets_temp.ps1` 只读现有共享 `PlayerProjectileTargetsTests.cs`，不修改1090四个冻结文件。TEMP模型仅将AIActor声明改partial并替换Random类，使专用模型能提供ParentRoom属性、概率/圆内随机记录。两control使用同一模型，不向基线产品或原生算法注入修复。
+独立入口 `test_chain_projectile_targets_temp.ps1` 只读共享 `PlayerProjectileTargetsTests.cs`；首次夹具交付未修改1090四个冻结文件。TEMP模型将AIActor声明改partial并替换Random类，使专用模型能提供ParentRoom属性、概率/圆内随机记录。两control使用同一模型，不向基线产品或原生算法注入修复。
+
+2026-11-15 #1112 相邻夹具维护基于正常合入 `00e8b51a` 的产品：共享模型新增Homing/Bore/Spawn所需的空Chain安装依赖和命中房间模型；本入口定义 `PLAYER_PROJECTILE_TARGETS_CHAIN`，排除共享空Chain类、简化刚体及GetAbsoluteRoom扩展，继续只编译完整原生Chain抽取、本套刚体和原生查房方法，避免重复类或扩展。本套18项冻结逻辑、真基线、负控预期及既有独立完成结果不改、不重跑；本轮仅编辑依赖与runner编译条件，未编译、未测试、未调用API，未用WINDOW。不包含 `1c90b0c1` 的Instant产品。
 
 外部原生源仅生成至独占TEMP，不入Git：
 
