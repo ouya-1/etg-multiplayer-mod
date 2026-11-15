@@ -2,6 +2,8 @@
 
 ## 2026-11-15 runner维护冻结交接（#1052）
 
+PR1056已合入，#1052按限定工具/源码离线3/3关闭，源码已合入、实机未验。独立静核接受13路径、无产品改动、实际提取/七场景与原判据保留；最终53负控及350/178正控由主线执行，旧ERROR保留。随后已正常接入实时main，未重复无关构建；父#10开放。
+
 本节为当前入口说明；下文2026-10-13正文、hash、退出码、旧失败和实测均为历史证据，原样保留。下文“重跑”建议、隐式游戏目录及hash身份栅栏不再是现役执行要求。维护起点`9bcf6f20`，已正常快进合入main `a37bb35c`（含`f1cbf0da`、compat289、HostCheckpoint14/ClientJournal12），保留NpcContribution/Checkpoint的shortcut新内容。隔离树`C:\Users\admin\AppData\Local\Temp\etgm-npc-runner-maintenance-20261115`、分支`fix/npc-runner-maintenance-20261115`。维护编写者未编辑产品/Bowler，未自行运行维护测试或编译；下列实测由主线独立执行。36项交易负控已分三有效批检出，最后两处断言修改后的正控也已由主线定向确认。专项票为[#1052](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1052)，本提交仅绑定该票；最终独立静核结论由主线收取，不以本编写者的语法检查代替。
 
 本专项冻结范围仅以下13路径，提交也限定这些路径；不含产品、Bowler夹具或其它工作树：

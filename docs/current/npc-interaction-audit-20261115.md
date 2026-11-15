@@ -50,9 +50,11 @@
 | #1046 Albern回答后的解封不共享 | **PR1055合入、源码/离线3/3关闭，实机未验。** 现环境通道接共同解封入口，保原生时点/原请求账本，补终态、Opened先到、晚生重放及coop锁恢复。独立61/0、七真负控、静核接受；组合291完整494源编译通过。旧ChestRevival缺Sell接口、Fireplace owner门阻断保留，不称其它环境回归通过。[证据](../../tests/truth-chest-freeze.md)。 |
 | #1047 指定枪恢复 | **PR1055合入、源码/离线3/3关闭，实机未验。** PickupState bit16保实际MinusOne语义，恢复后禁丢卖并可由有效checker成功/失败原逻辑清理。独立165项修前40失败→0、静核及组合编译完成；完整新进程任务FSM未验。[证据](evidence-npc-audit-20261115/gunsling-recovery-inputs.md)。 |
 | Gunsling客机临时挑战 | 客机DaisukeTemporary缺主机目标组且被快照覆盖。独核支持单目标沿OwnerProfile上报、主机按实际King injection/fallback启动；离房不退役，目标已清空才退休，隔离实现/夹具中。原完成仅需目标房清空，不能加本人击杀门，Manservantes仍奖后来TalkingPlayer。 |
-| #1052 六个旧验证入口 | 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；无独有行为的API compile退役。正控97/46/64/350/178/86均零失败，53具名负控检出；初编译/异常失败保留，静核/PR收口中。未执行旧hash流程，不改历史实测。 |
+| #1052 六个旧验证入口 | **PR1056合入，工具/源码离线3/3关闭，实机未验。** 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；API compile退役。正控97/46/64/350/178/86均零失败、53负控检出、独核接受；初编译/异常失败保留，不改历史实测。[当前维护证据](issue10-dsh-transaction-review-20261013.md)。 |
 
 个人奖励最终冻结r1首次独立执行compile0、469检查/2失败，均为重复楼层callback与原生spawning flag判据，作者继续核真实生命周期；7个变异未跑。此轮输出`%TEMP%/etgm-npc-personal-check-20261115-positive`随后cleanup因OUTPUT_HAS_LIVE_CONSUMER阻断，保留不重试；子编译/测试进程已退出，后续只读consumer0不抹掉当时阻断。外层命令含输出路径可匹配该门，但没有当时PID不能断言唯一原因。Glitch执行到原生Open调用DelayedLoad，完整layout承接为静核；旧FAIL不改写。
+
+r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
 

@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十六票合关，续反射/爆炸，保667/987。[NPC](npc-interaction-audit-20261115.md)十六票合关，PR1055后源码291；1052待合，个人奖励469/2返工。[流程](multiplayer-flow-audit-20261115.md)Ark/捷径/隐藏已合，续接力。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十六票合关，续反射/爆炸，保667/987。[NPC](npc-interaction-audit-20261115.md)十七票合关，含工具PR1056；源码291，个人奖励旧469/2保留，392/临时挑战待验。[流程](multiplayer-flow-audit-20261115.md)Ark/捷径/隐藏已合，续接力。全量未完、实机未验、安装271。
