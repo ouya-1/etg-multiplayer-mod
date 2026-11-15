@@ -51,6 +51,19 @@ namespace EtgMultiplayer
         private int nextDropId;
         private ClientRecoveryJournal pendingClientJournal, lastPersistedJournal;
         private int persistenceCalls;
+        private int journalCaptureCalls, journalCurrentCalls, journalRenewCalls;
+        private ClientJournalRestore capturedJournalRestore;
+        private bool ClientJournalRestoreCurrent(ClientJournalRestore restore) { journalCurrentCalls++; return true; }
+        private bool ClientJournalRestoreRenewable(ClientJournalRestore restore, ClientRecoveryJournal journal, PlayerController player) { return false; }
+        private void RenewClientJournalRestore(ClientJournalRestore restore, ClientRecoveryJournal journal, PlayerController player) { journalRenewCalls++; }
+        private ClientJournalRestore CaptureClientJournalRestore(ClientRecoveryJournal journal, PlayerController player)
+        {
+            Check(pendingTeleporterJournalPosition == null, "new transaction clears deferred position before capture endpoint");
+            journalCaptureCalls++;
+            capturedJournalRestore = new ClientJournalRestore { player = player, data = GameManager.Instance.Dungeon.data,
+                epoch = sessionEpoch, floor = myFloor, journal = journal, snapshot = journal };
+            return capturedJournalRestore;
+        }
         private readonly List<Coroutine> recoveryRoutines = new List<Coroutine>();
         private sealed class WalletApplication
         {
@@ -345,19 +358,26 @@ namespace EtgMultiplayer
                 }
         }
 
+        private static ClientRecoveryJournal Journal(Vector2 target)
+        {
+            return new ClientRecoveryJournal { identity = Instance.participantId, epoch = Instance.sessionEpoch,
+                slot = Instance.mySlot, host = Instance.hostIdentity, floor = Instance.myFloor, position = target };
+        }
+
         private static ClientJournalRestore PendingJournal(Vector2 target)
         {
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             player.transform.position = new Vector3(4f, 5f, 0f);
-            ClientJournalRestore restore = new ClientJournalRestore {
-                player = player, data = GameManager.Instance.Dungeon.data, epoch = Instance.sessionEpoch, floor = Instance.myFloor,
-                snapshot = new ClientRecoveryJournal { floor = Instance.myFloor, position = target }
-            };
-            Instance.pendingClientJournal = restore.snapshot;
+            ClientRecoveryJournal journal = Journal(target);
+            Instance.pendingClientJournal = journal;
             Instance.clientRecoveryRequired = true;
-            Instance.FixtureBeginJournalRestore();
+            int capturesBefore = Instance.journalCaptureCalls;
+            Instance.FixtureBeginJournalRestore(journal);
+            Check(Instance.journalCaptureCalls == capturesBefore + 1 && !Instance.clientJournalRestoreActive,
+                "actual new transaction entry reaches capture and releases active flag");
+            ClientJournalRestore restore = Instance.capturedJournalRestore;
             Instance.FixtureRestorePosition(restore, player);
-            Check(restore.positionPending && restore.positionBeforeRoomReplay == player.transform.position
+            Check(restore.positionPending && restore.positionBeforeRoomReplay == player.transform.position.XY()
                 && Instance.pendingTeleporterJournalPosition == null && player.warps == 0,
                 "actual position block records missing geometry without installing unfinished transaction");
             Instance.clientJournalRestores[player] = restore;
@@ -463,6 +483,56 @@ namespace EtgMultiplayer
                 "full CaptureClientJournal invalidates movement before selecting saved position");
         }
 
+        private static void RecoveryDepthOnly()
+        {
+            EtgMultiplayerPlugin client = Fresh(true);
+            ClientJournalRestore restore = PendingJournal(new Vector2(192f, 94f));
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            player.transform.position = new Vector3(4f, 5f, 9f);
+            client.TickDrillRooms();
+            ClientRecoveryJournal saved = client.CaptureClientJournal();
+            Check(ReferenceEquals(client.pendingTeleporterJournalPosition, restore) && saved.position == restore.snapshot.position
+                && player.warps == 0, "depth-only body change preserves deferred target through tick and capture");
+            Deliver(client, DrillRoomWire.Build(Eye(1), ProtocolRevision)); client.TickDrillRooms();
+            Coroutine delayed = ExpectJournalWait();
+            player.transform.position = new Vector3(4f, 5f, -7f);
+            Check(!delayed.routine.MoveNext() && player.warps == 1 && player.transform.position.XY() == restore.snapshot.position
+                && client.pendingTeleporterJournalPosition == null && client.persistenceCalls == 1,
+                "depth-only change during delay still restores target exactly once");
+        }
+
+        private static void RecoveryDuplicateTransaction()
+        {
+            foreach (bool roomCreated in new[] { false, true })
+            {
+                EtgMultiplayerPlugin client = Fresh(true);
+                ClientJournalRestore restore = PendingJournal(new Vector2(192f, 94f));
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                Coroutine delayed = null;
+                if (roomCreated)
+                {
+                    Deliver(client, DrillRoomWire.Build(Eye(1), ProtocolRevision)); client.TickDrillRooms();
+                    delayed = ExpectJournalWait();
+                }
+                client.FixtureBeginJournalRestore(restore.journal);
+                Check(ReferenceEquals(client.pendingTeleporterJournalPosition, restore)
+                    && ReferenceEquals(client.clientJournalRestores[player], restore)
+                    && client.journalCaptureCalls == 1 && client.journalCurrentCalls == 1 && client.journalRenewCalls == 0
+                    && !client.clientJournalRestoreActive && player.warps == 0 && client.persistenceCalls == 0,
+                    "actual same-transaction dictionary branch returns without clearing or recapturing pending position " + roomCreated);
+                Check(client.CaptureClientJournal().position == restore.snapshot.position,
+                    "same-transaction retry still captures saved eye destination " + roomCreated);
+                if (!roomCreated)
+                {
+                    Deliver(client, DrillRoomWire.Build(Eye(1), ProtocolRevision)); client.TickDrillRooms();
+                    delayed = ExpectJournalWait();
+                }
+                Check(!delayed.routine.MoveNext() && player.warps == 1 && player.transform.position.XY() == restore.snapshot.position
+                    && client.pendingTeleporterJournalPosition == null && client.persistenceCalls == 1,
+                    "same-transaction retry preserves eventual eye-room restoration " + roomCreated);
+            }
+        }
+
         private static void RecoveryOwnership()
         {
             foreach (string change in new[] { "epoch", "floor", "data", "player", "session", "clear", "new-restore" })
@@ -478,7 +548,13 @@ namespace EtgMultiplayer
                 else if (change == "player") GameManager.Instance.PrimaryPlayer = new PlayerController();
                 else if (change == "session") client.sessionStarted = false;
                 else if (change == "clear") client.ClearDrillRooms();
-                else client.FixtureBeginJournalRestore();
+                else
+                {
+                    client.FixtureAcknowledgeJournal(new ClientRecoveryCompletion {
+                        journalReceipt = client.clientJournalRestores[original], player = original });
+                    client.FixtureBeginJournalRestore(Journal(new Vector2(226f, 14f)));
+                    Check(client.journalCaptureCalls == 2, "new transaction after ACK reaches actual capture call");
+                }
                 client.TickDrillRooms(); delayed.routine.MoveNext();
                 Check(client.pendingTeleporterJournalPosition == null && original.warps == 0 && client.persistenceCalls == 0,
                     "actual ownership or lifecycle cancellation retires pending coroutine " + change);
@@ -487,6 +563,9 @@ namespace EtgMultiplayer
             PendingJournal(new Vector2(192f, 94f));
             Deliver(replacement, DrillRoomWire.Build(Eye(1), ProtocolRevision)); replacement.TickDrillRooms();
             Coroutine old = ExpectJournalWait();
+            replacement.FixtureAcknowledgeJournal(new ClientRecoveryCompletion {
+                journalReceipt = replacement.clientJournalRestores[GameManager.Instance.PrimaryPlayer],
+                player = GameManager.Instance.PrimaryPlayer });
             ClientJournalRestore current = PendingJournal(new Vector2(226f, 14f));
             old.routine.MoveNext();
             Check(ReferenceEquals(replacement.pendingTeleporterJournalPosition, current)
@@ -521,7 +600,7 @@ namespace EtgMultiplayer
             {
                 Fresh(false); Instance.InstallEyeFixture(new Harmony("etgm.1063.eye"));
                 Codec(); NativeCreation(); CreationReplay(); DeliveryAndLegacy(); NativeReturn(); RecoveryBoundary();
-                RecoveryMovement(); RecoveryOwnership(); RecoveryRoomMatch();
+                RecoveryMovement(); RecoveryDepthOnly(); RecoveryDuplicateTransaction(); RecoveryOwnership(); RecoveryRoomMatch();
                 Console.WriteLine("TELEPORTER_EYE checks=" + checks + " failures=0 boundary=NATIVE_METHODS_ENGINE_ENDPOINTS");
                 return 0;
             }

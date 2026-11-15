@@ -77,6 +77,10 @@ namespace UnityEngine
         public static Vector2 operator *(Vector2 value, float factor) { return new Vector2(value.x * factor, value.y * factor); }
         public static Vector2 operator *(float factor, Vector2 value) { return value * factor; }
         public static Vector2 operator /(Vector2 value, float factor) { return value * (1f / factor); }
+        public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
+        public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
+        public override bool Equals(object other) { return other is Vector2 && this == (Vector2)other; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
     public struct Vector3
     {
