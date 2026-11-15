@@ -165,6 +165,11 @@ namespace EtgMultiplayer
                     else SetRecoveryError("The recovery character does not belong to this room.");
                 }
             }
+            RetireSessionRecovery();
+        }
+
+        private void RetireSessionRecovery()
+        {
             continuingHostCheckpoint = null;
             hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
             activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = null;
