@@ -136,7 +136,7 @@ Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fi
 
 ## #1048/#1050/#1051：反射等待、双持操作与本地活弹接纳
 
-三票修前基线均为`cc9011c7`，共同PR1053。实现、独立源审、命令执行分立；三票限定验收各3/3，待合入。最终组合`b75d9f33`正常保留NPC Truth/任务枪/工具变更，源码compat291/plugin0.291.0、wire255；本批产品本身不扩wire长度或要求新兼容版本。父总表、全量目标及旧缺证保持。
+三票修前基线均为`cc9011c7`，共同PR1053已合入`027dd549`。实现、独立源审、命令执行分立；三票正文各3/3（+3）、结论评论与关闭回读确认，注明源码已合入、实机未验。最终组合`b75d9f33`正常保留NPC Truth/任务枪/工具变更，源码compat291/plugin0.291.0、wire255；本批产品本身不扩wire长度或要求新兼容版本。父总表、全量目标及旧缺证保持。
 
 - #1048产品`880aa465`：只在当前AwaitingApplication、endpoint已让出模拟、实际holder匹配有效peer/route时保留disabled world弹，原0x30续发最后有效采样并把网络速度置零、跳ReadHostProjectile。null/inactive/缺body/普通disabled/死亡/离线/namespace退休保持。另`5ea57e03`在真实晚Applied入口拒绝已退休null projectile，避免Dictionary null键异常。冻结不是授权瞬间精确位置，原stopped/刚体快照不被改写；Applied原水位拦晚freeze，含uint回绕。
 - #1050产品`9ac3ca57`：两手各自operation counter，UpdateOperation显式ref，两个既有footer分别写；主手fire drain/scene不推进副手。资源35/22冷却0.1/0.3秒、协同后各9弹，可主手先空后装填、副手再开火。副手AdjustedReloadTime继承主手，两者用0.7秒；35六枚shell第2帧/12fps，20Hz模型中0.20秒首批完成、0.35副手开火、0.55不得再出六枚。两reload效果池为空，不声称重复非空VFX；charge条件性分支不纳本次。

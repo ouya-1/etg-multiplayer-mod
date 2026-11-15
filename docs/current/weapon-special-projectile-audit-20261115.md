@@ -16,7 +16,7 @@
 
 #1041保持kind独立、已接纳同seq修订首次另一bit、fire gate与placed reload-op。夹具以人为payload marker接纳修订；真实PosePayloadHash不含weapon footer，仅改bit/op的同seq包不会成为接受修订，不冒完整收包证据。#1042仅finally Clear复用容器，保快照列表、每peer预算分配及嵌套预算；现役runner移除旧文件hash断言，TEMP生成物已清，无GC/FPS收益测量。
 
-#1048/#1050/#1051已在PR1053完成限定源码/离线验收，各3/3，待合入。反射真实Request→Suspend→0x30→Applied当前8/0，真基线4指定失败；双持完整footer/装填调度25/0，真基线9指定失败；本地活弹接纳production159/0＋model16/0，真基线production六指定失败。独立静核接受，最终组合`b75d9f33`保NPC后compat291/plugin0.291.0、wire255，494源完整编译0错误/102警告。Presentation依赖和旧灰tint断言修正后另记104/0，旧失败保留；#1051收紧判据只读复核原日志，未重跑。未实机、未部署/发行，全量审计继续。
+#1048/#1050/#1051已PR1053合入`027dd549`，各3/3关票，仅限定源码/离线验收。反射真实Request→Suspend→0x30→Applied当前8/0，真基线4指定失败；双持完整footer/装填调度25/0，真基线9指定失败；本地活弹接纳production159/0＋model16/0，真基线production六指定失败。独立静核接受，最终组合`b75d9f33`保NPC后compat291/plugin0.291.0、wire255，494源完整编译0错误/102警告。Presentation依赖和旧灰tint断言修正后另记104/0，旧失败保留；#1051收紧判据只读复核原日志，未重跑。源码已合入、实机未验，未部署/发行，全量审计继续。
 
 ## 本轮修复范围
 
