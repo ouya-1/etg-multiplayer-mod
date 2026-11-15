@@ -54,7 +54,7 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "GunSoulRecoveryDeathPostfix"));
             harmony.Patch(AccessTools.Method(typeof(ExtraLifeItem), "Update"),
                 prefix: new HarmonyMethod(hooks, "GunSoulRecoveryBonfirePrefix"),
-                postfix: new HarmonyMethod(hooks, "GunSoulRecoveryBonfirePostfix") { priority = Priority.Last });
+                finalizer: new HarmonyMethod(hooks, "GunSoulRecoveryBonfireFinished"));
         }
 
         public static void GunSoulRecoveryDeathPostfix(PlayerController __instance)
@@ -70,11 +70,13 @@ namespace EtgMultiplayer
             __state = ((List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null)).Count;
         }
 
-        public static void GunSoulRecoveryBonfirePostfix(ExtraLifeItem __instance, int __state)
+        public static Exception GunSoulRecoveryBonfireFinished(ExtraLifeItem __instance, int __state,
+            Exception __exception)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __instance.Owner != GameManager.Instance.PrimaryPlayer
-                || ((List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null)).Count == __state) return;
+            if (__exception != null || plugin == null || !plugin.sessionStarted
+                || __instance.Owner != GameManager.Instance.PrimaryPlayer
+                || ((List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null)).Count == __state) return __exception;
             GameObject fire = ExtraLifeItem.LastActivatedBonfire;
             if (fire != null && fire.GetComponent<GunSoulRecoveryBonfire>() == null
                 && fire.transform.position.GetAbsoluteRoom() == __instance.Owner.CurrentRoom)
@@ -84,6 +86,7 @@ namespace EtgMultiplayer
                 binding.room = __instance.Owner.CurrentRoom.area.basePosition;
             }
             plugin.PersistClientRecovery();
+            return null;
         }
 
         private GunSoulRecovery CaptureGunSoulRecovery(PlayerController player)
