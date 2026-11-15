@@ -20,7 +20,7 @@ refs #373。固定产品基线 `f34f914b62b7664b842bc962da21bbe074cf1219`，来�
 
 ## 本轮产品接线
 
-`src/PlayerLifeOrbBurst.cs` 的 installer 只 patch 真实 `HandleReloadPressed` 和 `ProcessEnemy`。一个 transpiler 按已安装的原方法选择替换点：前者仅替唯一房间 ApplyAction 调用并追加原参数 owner；后者仅替 HealthHaver.ApplyDamage 调用，并通过真实 `this.m_lastOwner` 追加来源。ProcessEnemy 的有 owner 和缺 owner 两处调用都保留各自原参数。替换前将 labels/blocks 放在追加参数的首条指令上，保留入口栈；不伪造 Projectile、不改原方法分支、伤害计算或 VFX/ClearSoul 顺序。
+`src/EtgMultiplayerPlayerLifeOrbBurst.cs` 的 installer 只 patch 真实 `HandleReloadPressed` 和 `ProcessEnemy`。一个 transpiler 按已安装的原方法选择替换点：前者仅替唯一房间 ApplyAction 调用并追加原参数 owner；后者仅替 HealthHaver.ApplyDamage 调用，并通过真实 `this.m_lastOwner` 追加来源。ProcessEnemy 的有 owner 和缺 owner 两处调用都保留各自原参数。替换前将 labels/blocks 放在追加参数的首条指令上，保留入口栈；不伪造 Projectile、不改原方法分支、伤害计算或 VFX/ClearSoul 顺序。
 
 选敌适配器只处理已开局本端客机 owner；其他情况执行原 room 方法。候选来自现有 enemyStates 的当前 floor、存在且带 NetworkEnemyReplica 的 actor；用 actor.CenterPosition 的 dungeon cell 判断实际所属 room，复用现有副本选敌口径。距离原点仍是原调用传入的 **owner.transform.position.XY()**，不会改成 owner.CenterPosition。保原 radius（正常 100）、严格边界和 callback 实距；原 ProcessEnemy 继续执行正常敌人/Gone/health 判据，不额外套 engaged、碰撞、Boss 排除或 harmless 排除。
 
