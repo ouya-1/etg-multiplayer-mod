@@ -137,6 +137,9 @@ try {
         'DestroyRemoteProjectile', 'WatchProjectile', 'OnNetworkProjectileDestroyed', 'NetworkProjectileReused',
         'RemoveHostProjectile', 'AbandonPreparedProjectile', 'AbandonPreparedHideState',
         'RestorePreparedHideColliders', 'RestorePreparedHideRenderers')
+    if ($product.Contains('private sealed class RemoteProjectileExplosion')) {
+        $names += 'RemoteProjectileExplosion'
+    }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($name in $names) {
