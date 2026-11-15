@@ -1,0 +1,215 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte TeleporterSynergy = 1;
+        private const byte TeleporterInCombat = 2;
+        private const byte TeleporterRoom = 0;
+        private const byte TeleporterNone = 1;
+        private const byte TeleporterEye = 2;
+        private const byte TeleporterNextFloor = 3;
+        private const byte TeleporterSewer = 4;
+        private const byte TeleporterCathedral = 5;
+        private const byte TeleporterFlash = 6;
+        private const byte TeleporterDestinationMask = 7;
+        private const byte TeleporterHalfCooldown = 8;
+        private static readonly MethodInfo TeleporterNativeEffect = AccessTools.Method(typeof(TeleporterPrototypeItem), "PlayTeleporterEffect");
+        private static readonly MethodInfo TeleporterNativeSingle = AccessTools.Method(typeof(TeleporterPrototypeItem), "TelefragRandomEnemy");
+        private static readonly MethodInfo TeleporterNativeRoom = AccessTools.Method(typeof(TeleporterPrototypeItem), "TelefragRoom");
+        private byte pendingTeleporterResult;
+        private uint teleporterTelefragOrdinal;
+        private readonly List<ulong> teleporterFlashApplied = new List<ulong>();
+
+        private sealed class TeleporterUse
+        {
+            public TeleporterPrototypeItem Item;
+            public float DamageCooldown;
+        }
+
+        private readonly Dictionary<uint, TeleporterUse> teleporterUses = new Dictionary<uint, TeleporterUse>();
+
+        public static bool TeleporterCooldownPrefix(TeleporterPrototypeItem __instance, PlayerController user)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || user != GameManager.Instance.PrimaryPlayer) return true;
+            TeleporterUse use;
+            if (plugin.teleporterUses.TryGetValue(plugin.activeItemUseOrdinal, out use) && use.Item == __instance)
+                use.DamageCooldown = __instance.CurrentDamageCooldown;
+            return false;
+        }
+
+        private RoomHandler PickTeleporterDestination(TeleporterPrototypeItem item, RoomHandler from, byte flags)
+        {
+            pendingTeleporterResult = TeleporterNone;
+            if (from.CompletelyPreventLeaving) return null;
+            Dungeon dungeon = GameManager.Instance.Dungeon;
+            GlobalDungeonData.ValidTilesets tileset = dungeon.tileIndices.tilesetId;
+            float chance = UnityEngine.Random.value;
+            bool synergy = (flags & TeleporterSynergy) != 0;
+            RoomHandler target = null;
+            if (chance < item.ChanceToGoToNextFloor)
+            {
+                if (tileset != GlobalDungeonData.ValidTilesets.FORGEGEON && tileset != GlobalDungeonData.ValidTilesets.HELLGEON)
+                    pendingTeleporterResult = TeleporterNextFloor;
+            }
+            else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom
+                && (flags & TeleporterInCombat) == 0)
+            {
+                pendingTeleporterResult = TeleporterEye;
+                if (synergy) pendingTeleporterResult |= TeleporterHalfCooldown;
+            }
+            else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom + item.ChanceToGoToSpecialRoom)
+            {
+                List<RoomHandler> rooms = new List<RoomHandler>(dungeon.data.rooms).Shuffle();
+                foreach (RoomHandler room in rooms)
+                    if (room.IsSecretRoom) target = room;
+                if (target == null)
+                    foreach (RoomHandler room in rooms)
+                        if (room.IsShop || room.IsSecretRoom || room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.REWARD)
+                        {
+                            if (room.IsSecretRoom)
+                                room.secretRoomManager.HandleDoorBrokenOpen(room.secretRoomManager.doorObjects[0]);
+                            target = room;
+                            break;
+                        }
+                if (synergy) pendingTeleporterResult |= TeleporterHalfCooldown;
+            }
+            else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom
+                + item.ChanceToGoToSpecialRoom + item.ChanceToGoToBossFoyer)
+            {
+                target = ChestTeleporterItem.FindBossFoyer();
+                if (synergy) pendingTeleporterResult |= TeleporterHalfCooldown;
+            }
+            else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom
+                + item.ChanceToGoToSpecialRoom + item.ChanceToGoToSecretFloor
+                && (tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON || tileset == GlobalDungeonData.ValidTilesets.GUNGEON))
+            {
+                pendingTeleporterResult = tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON
+                    ? TeleporterSewer : TeleporterCathedral;
+            }
+            else
+            {
+                List<RoomHandler> rooms = new List<RoomHandler>(dungeon.data.rooms).Shuffle();
+                foreach (RoomHandler room in rooms)
+                    if ((room.area.PrototypeRoomNormalSubcategory != PrototypeDungeonRoom.RoomNormalSubCategory.TRAP
+                        && room.IsStandardRoom && room.EverHadEnemies)
+                        || room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.REWARD || room.IsShop)
+                    {
+                        target = room;
+                        break;
+                    }
+            }
+            if (target != null) pendingTeleporterResult = (byte)(TeleporterRoom | (pendingTeleporterResult & TeleporterHalfCooldown));
+            return target;
+        }
+
+        private IEnumerator TeleporterRemoteTelefrag(TeleporterPrototypeItem item, RoomHandler target, int slot,
+            uint ordinal, bool allEnemies)
+        {
+            yield return new WaitForSeconds(1.5f);
+            if (!target.HasActiveEnemies(RoomHandler.ActiveEnemyType.All)) yield break;
+            int previousSlot = applyingEffectSlot;
+            string previousCause = applyingEffectCause;
+            uint previousOrdinal = teleporterTelefragOrdinal;
+            applyingEffectSlot = slot;
+            applyingEffectCause = "profile=7 item=" + item.PickupObjectId + " ordinal=" + ordinal;
+            teleporterTelefragOrdinal = ordinal;
+            try
+            {
+                (allEnemies ? TeleporterNativeRoom : TeleporterNativeSingle).Invoke(item, new object[] { target });
+            }
+            finally
+            {
+                applyingEffectSlot = previousSlot;
+                applyingEffectCause = previousCause;
+                teleporterTelefragOrdinal = previousOrdinal;
+            }
+        }
+
+        private void PlayRemoteTeleporterEffect(PlayerController local)
+        {
+            TeleporterNativeEffect.Invoke(PickupObjectDatabase.GetById(449), new object[] { local });
+        }
+
+        private IEnumerator EnterRemoteTeleporterEye(PlayerController local, RoomHandler room)
+        {
+            yield return new WaitForSeconds(0.25f);
+            local.WarpToPoint((room.area.basePosition + new IntVector2(12, 4)).ToVector2());
+            if (GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER)
+                GameManager.Instance.GetOtherPlayer(local).ReuniteWithOtherPlayer(local);
+        }
+
+        public static IEnumerable<CodeInstruction> TeleporterTelefragTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                MethodInfo method = instruction.operand as MethodInfo;
+                if (method != null && method.DeclaringType == typeof(UnityEngine.Object)
+                    && method.Name == "Instantiate" && method.ReturnType == typeof(GameObject)
+                    && method.GetParameters().Length == 3)
+                {
+                    CodeInstruction item = new CodeInstruction(OpCodes.Ldarg_0);
+                    item.labels.AddRange(instruction.labels);
+                    item.blocks.AddRange(instruction.blocks);
+                    instruction.labels.Clear();
+                    instruction.blocks.Clear();
+                    yield return item;
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TeleporterInstantiateTelefrag");
+                }
+                else if (method != null && method.DeclaringType == typeof(Pixelator) && method.Name == "FadeToColor")
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "TeleporterTelefragFlash");
+                }
+                yield return instruction;
+            }
+        }
+
+        public static GameObject TeleporterInstantiateTelefrag(GameObject prefab, Vector3 position, Quaternion rotation,
+            TeleporterPrototypeItem item)
+        {
+            GameObject effect = UnityEngine.Object.Instantiate(prefab, position, rotation);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient)
+            {
+                Vector3 at = effect.transform.position;
+                plugin.playerItemPoofQueue.Enqueue(new PlayerItemPoofWire.Record {
+                    itemId = (uint)item.PickupObjectId, eventSeq = ++plugin.playerItemPoofNextSeq,
+                    field = "TelefragVFXPrefab", x = at.x, y = at.y, z = at.z
+                });
+                plugin.playerItemPoofCaptured++;
+            }
+            return effect;
+        }
+
+        public static void TeleporterTelefragFlash(Pixelator pixelator, float duration, Color color, bool reverse, float hold)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.applyingEffectSlot <= 0)
+            {
+                pixelator.FadeToColor(duration, color, reverse, hold);
+                return;
+            }
+            Peer peer;
+            if (plugin.remotePlayers.TryGetValue(plugin.applyingEffectSlot, out peer))
+            {
+                byte[] packet = plugin.BuildActiveItemUsedPacket(plugin.applyingEffectSlot, 449,
+                    plugin.teleporterTelefragOrdinal, ActiveProfileEscape, Vector2.zero,
+                    ActiveItemResultExecuted, ActiveItemReasonNone);
+                packet[27] = TeleporterFlash;
+                plugin.SendWorldPacket(packet, peer.handle);
+            }
+        }
+    }
+}

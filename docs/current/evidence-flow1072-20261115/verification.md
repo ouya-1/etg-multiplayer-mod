@@ -1,6 +1,6 @@
 # #1072 回前厅恢复退休验证
 
-基线`09709adf`，PR1074；产品`717be327`，已正常融合NPC/武器最新main至`ed0907d3`。沿用compat298/wire255/host14/CJ13，无本票新协议。当前3/3只限源码/离线；实机未验，未发行/部署，安装271保持。未用WINDOW，N/T不适用。
+基线`09709adf`，PR1074；产品`717be327`，已正常融合NPC/武器最新main至`ed0907d3`。沿用compat298/wire255/host14/CJ13，无本票新协议。PR1074合入`22dc7d1c`，#1072按源码已合入、实机未验关闭，独立树已快进并核HEAD=origin/main。当前3/3只限源码/离线；未发行/部署，安装271保持。未用WINDOW，N/T不适用。
 
 ## 行为与范围
 
@@ -22,6 +22,7 @@
 | `etgm-flow1072-delayed-r1` | 22/0 | 延迟重开/菜单回归，旧恢复退休端点为空替身 |
 | `etgm-flow1072-entry-r1` | 390/0 | 前厅/BossRush/普通捷径回归，旧恢复退休端点为空替身 |
 | `etgm-flow1072-full-r2` | 499源/0错/102警告，工具/编译器0 | f507dd1f，已含监牢/武器main |
+| `etgm-flow1072-full-r3` | 499源/0错/102警告，工具/编译器0 | ed0907d3，含NPC PR1075；其后只有文档改动 |
 
 真实执行RetireFoyerRecovery、EnterFoyerRestart、消息/Tick、角色选择方法、LobbyAdmissionsClear/LobbyExclusiveWorkClear/空间集合/prepare/倒计时/commit复查、完整ResetCombatSession/ResetCoopSession，Harmony观察次数。未把门判据恒真化；未入席/未验内容连接仍阻止准备。已有恢复证据对象保原failed/未完成，不伪造成功。
 
