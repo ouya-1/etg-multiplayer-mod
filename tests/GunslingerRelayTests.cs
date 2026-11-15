@@ -8,6 +8,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void RepublishLocalDoctorPresentation() { }
         private static EtgMultiplayerPlugin Instance;
         private const int Magic = 123, MaxPeers = 3;
         private const byte MsgFloorDescriptor = 11, MsgFloorReady = 12, MsgRoomSeal = 13;

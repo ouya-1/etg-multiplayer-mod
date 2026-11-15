@@ -295,15 +295,18 @@ namespace EtgMultiplayer
         public byte mySlot;
         private int manualPeer;
         private uint currentEnvelopeBinding = 7;
-        private sealed class Peer { public int assignedSlot, handle; public uint originBinding = 7; }
-        private object currentFloorDescriptor = new object();
+        private sealed partial class Peer { public int assignedSlot, handle; public uint originBinding = 7; }
+        private FloorDescriptor currentFloorDescriptor = new FloorDescriptor { generation = 2, epoch = 42 };
         public bool floorReady = true;
         private bool FloorAlreadyStandsHere(object floor) { return floorReady && !GameManager.Instance.IsLoadingLevel; }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         public readonly List<byte[]> packets = new List<byte[]>();
+        public bool transportConnected = true;
+        public readonly List<byte[]> offlinePackets = new List<byte[]>();
         private void BroadcastWorldPacket(byte[] packet) { packets.Add(packet); }
-        private void SendWorldPacket(byte[] packet, int peer) { packets.Add(packet); }
+        private void SendWorldPacket(byte[] packet, int peer)
+        { if (transportConnected) packets.Add(packet); else offlinePackets.Add(packet); }
         partial void InstallNpcDoctorPresentationHooks(Harmony harmony);
         public void Install() { InstallNpcDoctorPresentationHooks(new Harmony("etgm.doctor.fixture")); }
         public void Tick() { TickDoctorPresentation(); }
@@ -329,7 +332,7 @@ namespace EtgMultiplayer
         public int RemoteCount { get { return doctorRemoteShows.Count; } }
     }
 }
-public static class Fixture
+public static partial class Fixture
 {
     public static List<GameObject> objects = new List<GameObject>();
     public static List<Coroutine> routines = new List<Coroutine>();
@@ -558,17 +561,21 @@ public static class Fixture
         Check(heals == healsBefore && tent.IsProcessing && GameManager.Instance.PrimaryPlayer.locks.Contains("smash test"),
             "presentation interruption neither replays healing nor invents native input cleanup");
     }
-    public static int Main()
+    public static int Main(string[] arguments)
     {
         try
         {
             SmashTentController unused;
             Reset(false, 0, out unused).Install();
-            byte[] packet = NativeShow();
-            if (packet != null)
+            if (arguments.Length == 1 && arguments[0] == "reconnect") ReconnectPresentation();
+            else
             {
-                Receiver(packet, true); Receiver(packet, false);
-                if (failures == 0) { LateAndInterrupted(packet); SourceInterruption(); }
+                byte[] packet = NativeShow();
+                if (packet != null)
+                {
+                    Receiver(packet, true); Receiver(packet, false);
+                    if (failures == 0) { LateAndInterrupted(packet); SourceInterruption(); }
+                }
             }
         }
         catch (Exception error) { errors++; Console.WriteLine("ERROR " + error); }

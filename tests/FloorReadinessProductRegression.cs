@@ -107,6 +107,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private void ReplayDoctorPresentation(Peer peer) { }
+        private void RepublishLocalDoctorPresentation() { }
         private const uint Magic = 0x4D475445;
         private const byte MsgRoomSeal = 1, MsgLobbyGameplayBegin = 0xAA, MsgGenAuthority = 0xAE;
         private const int MaxPeers = 3, GenAuthorityHeaderSize = 56, GenAuthorityChunkBytes = 1100;

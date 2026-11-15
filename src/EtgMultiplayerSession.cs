@@ -212,6 +212,11 @@ namespace EtgMultiplayer
                         LogBoth("Host assigned us slot " + mySlot);
                     }
                     clientTeamEntryGranted |= data[44] == 1;
+                    if (firstSlotAssignment)
+                    {
+                        clientReadyAdvertisedEpoch = 0u;
+                        clientReadyAdvertisedFloor = -1;
+                    }
                     // UDP can deliver the first descriptor before our seat. Continue its
                     // waiter without restarting its deadline or native loading phase.
                     if (firstSlotAssignment && clientFloorWait != null)

@@ -1,6 +1,6 @@
 # 医生个人治疗的远端呈现候选
 
-2026-11-15，临时关联 refs #10，具体Issue/PR由主代理另建。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；本记录不声称包含后续 `5b3091eb`。`0x6B`由主线预留，`0x6A`属于Ox。独立完整编译、局部正控及四负控结果见末节；首轮编译失败保留。没有实机、声音或像素验收，未使用WINDOW。
+2026-11-15，refs #1100，WIP PR1102。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生首次冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；`dcb5827a`补原始结果。Popper独核后本轮另修同进程重连补报，见末节；没有合入后续main或自行增版本。`0x6B`由主线预留，`0x6A`属于Ox。旧独立完整编译、局部正控及四负控结果保留，新返修未执行。没有实机、声音或像素验收，未使用WINDOW。
 
 ## 原生来源
 
@@ -25,7 +25,7 @@
 
 ## 收发与输入约束
 
-使用既有floor envelope和 `Event / ReliableNoNagle`，没有第二套ACK、定时重试或协议账本。主机在普通HandleFloorReady第一次进入loadedFloor，以及既有恢复握手就绪路径补发本层最新呈现。同进程客户端恢复握手成功后补报自己保留的最后状态；补报递增序号并静音。新进程没有医生个人服务存档恢复，本候选只接收主机尚持有的本层呈现，不据此消耗或恢复本地治疗资格。
+使用既有floor envelope和 `Event / ReliableNoNagle`，没有第二套ACK、定时重试或协议账本。主机在普通HandleFloorReady第一次进入loadedFloor，以及既有恢复握手就绪路径补发本层最新呈现。同进程客户端实际重新获席后，在本层ready分支补报自己保留的最后状态；需要磁盘/主机checkpoint恢复的仍沿既有成功握手补报。补报递增序号并静音。新进程没有医生个人服务存档恢复，本候选只接收主机尚持有的本层呈现，不据此消耗或恢复本地治疗资格。
 
 固定169字节：
 
@@ -81,3 +81,17 @@
 完整编译绑定 `9ae0b68ffd4c14d20420bae889206db85981a9d2`：输出 `issue4-candidate-build-46b45f82963a49e89809afc0edee71dc`，result为503个源码、63个资源、18个引用，compile exit0、0错误诊断、102warning、stage=compiled、ok=true；独立执行者报告outer0。`f5c2f420`没有改产品源码，此处保留原构建归属，不冒称重新编译了该提交。
 
 六份医生输出均确认 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`，目录当前只留result和日志；完整编译scratch清理状态DELETED、residual为空，保留候选DLL与result。没有再次清理或重建旧scratch。本节仅建立独立编译/局部机制证据，真实原生场景、音频、首帧/像素、跨进程收发及最新主线组合仍未验。
+
+## Popper独核后的同进程重连返修（未执行）
+
+`dcb5827a`存在普通路径遗漏：`HandleParticipantHello`仅在process身份变化时置recoveryRequired；同进程离线结束原生协程后，本端留下Complete，主机仍留断线时Interrupted。旧夹具手调RepublishLocalDoctorPresentation只证明方法，不覆盖实际分席入口，因此旧77/0和四负控不能反证该缺陷。
+
+最小产品改动只有 `EtgMultiplayerSession.cs` 和 `EtgMultiplayerFloors.cs`：合法SlotAssign首次从mySlot=0取得席位时清现有clientReadyAdvertisedEpoch/Floor；实际已站本层且ExplicitFloorRecoveryReady成立的发送分支，在非个人/主机checkpoint恢复时补报一次，再沿原逻辑记录ready。重复SlotAssign和周期FloorReady不重新补报；真正再次断线获席可再补一次。保原恢复握手接线和换层清理，不新增字段、协议、持久账本或重试循环。
+
+两包不保证顺序：0x0C为Control/lane1，0x6B为Event/lane2，均ReliableNoNagle；Legacy按不同channel读，Sockets按不同lane发。保此窄接法的依据是实际接收门不依赖peer.loadedFloor，而不是假定ready先到。主机 `Identity.HandleParticipantHello → BuildSlotAssignment → BindPeerOrigin`先安装peer席位/origin后下发；客户端SlotAssign先写localOriginBinding、mySlot后才可能进入后续ready tick。`World.HandleWorldEnvelope`核epoch/wire/floor，`HandleClientWorldPacket`核已连接席位、recoveryRequired及主机全局recoveryReadiness，`HandleDoctorUplink`核slot/origin。普通同进程回接不置recoveryRequired、不重绑主机全局恢复namespace；`RecoveryBaselineReady`和两个IncomeDomainProvider的hosting分支不等待该peer FloorReady。因此在该具名路径，医生包先于FloorReady到达也可接收；不声称任意恢复门拒收或传输发送失败都有本轮新增补救。
+
+`test_npc_doctor_presentation.ps1 -Case reconnect`单独运行新组，`-Case reconnect -Mutation Reconnect`仅移除真实ready分支的补报调用；原默认presentation组和四个旧负控保留，不安排重跑。新增 `NpcDoctorReconnectTests.cs`复用真实医生协程，离线期间继续至Complete；runner逐字抽取SlotAssign完整if块、TickExplicitFloor已在当前层的完整if块、完整ExplicitFloorRecoveryReady/HandleFloorReady，以及主机三个准入if块。用例包括正常获席、未ready暂不发送、重复席位/周期ready、第二次重连、磁盘/主机checkpoint恢复不提前补报、来源换层退役、无来源、主机倒序收到医生包、错误origin/恢复门、旁观静音且无治疗。
+
+边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。当前只完成源码及夹具，作者未编译或运行，新正控/定向负控/最终组合完整编译待独立执行；旧首失败及77/四负控结果不改写。
+
+新增公共依赖仅补空入口/字段，旧断言不改：`test_first_floor_seat_lifecycle.ps1`、`test_floor_readiness_product.ps1`（及其RecoveryProbe消费者）、`test_floor_slot_assignment.ps1`、`test_ark_route.ps1`、`test_gunslinger_relay.ps1`、`test_player_shot_lease.ps1 -IdentityProbe`。列出用于最终整合排程，不要求重跑旧套。

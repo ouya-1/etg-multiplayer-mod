@@ -1,11 +1,14 @@
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
-    [ValidateSet('None', 'Capture', 'LocalPriority', 'Fairy', 'NativeSideEffect')][string]$Mutation = 'None',
+    [ValidateSet('presentation', 'reconnect')][string]$Case = 'presentation',
+    [ValidateSet('None', 'Capture', 'LocalPriority', 'Fairy', 'NativeSideEffect', 'Reconnect')][string]$Mutation = 'None',
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-npc-doctor-' + [guid]::NewGuid().ToString('N')))
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required; invoke with -NoProfile' }
+if (($Mutation -eq 'Reconnect' -and $Case -ne 'reconnect') -or
+    ($Case -eq 'reconnect' -and $Mutation -notin @('None', 'Reconnect'))) { throw 'MUTATION_CASE_MISMATCH' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $decompiled = (Resolve-Path -LiteralPath $DecompiledRoot).Path
@@ -43,6 +46,21 @@ function Extract([string]$Text, [string]$Signature) {
 Assert-NoReparse $output
 $presentation = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerNpcDoctorPresentation.cs'))
 $wire = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerNpcDoctorWire.cs'))
+$floors = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerFloors.cs'))
+$session = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerSession.cs'))
+$world = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerWorld.cs'))
+$slotBranch = Extract $session 'if (type == MsgSlotAssign)'
+$readyBranch = Extract $floors 'if (lastFollowedFloor == currentFloorDescriptor.generation)'
+$routing = 'using System; using UnityEngine; using PeerHandle = System.Int32; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+    'private void AcceptDoctorFixtureSeat(byte[] data) { byte type = data[4];' + $slotBranch + '}' +
+    'private void TickDoctorFixtureReady(float dt) {' + $readyBranch + '}' +
+    (Extract $floors 'private bool ExplicitFloorRecoveryReady(') +
+    (Extract $floors 'private void HandleFloorReady(') +
+    'private void DoctorFixtureUplink(byte[] packet, PeerHandle source) { Peer connection;' +
+    (Extract $world 'if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)') +
+    (Extract $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)') +
+    (Extract $world 'if (packet[4] != MsgEnemyRequest && !recoveryReadiness.AllowGameplayRequest())') +
+    'if (packet[4] == NpcDoctorWire.Message) HandleDoctorUplink(packet, connection);' + '}}'
 $nativeTent = [IO.File]::ReadAllText((Join-Path $decompiled 'SmashTentController.cs'))
 $nativeTent = $nativeTent.Replace('private void HandleSmashEvent(',
     '[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] private void HandleSmashEvent(')
@@ -72,16 +90,27 @@ switch ($Mutation) {
         $after = 'show.Tent.Source.DrGreet.TalkingPlayer = GameManager.Instance.PrimaryPlayer; show.Tent.Source.DoSmash(); show.Validated = true;'
         $expected = 'FAIL observer causes no native healing bottle consumption FSM or input changes'
     }
+    Reconnect {
+        $before = 'RepublishLocalDoctorPresentation();'
+        $after = ';'
+        $expected = 'FAIL same-process ready branch republishes retained doctor terminal exactly once'
+    }
 }
 if ($Mutation -ne 'None') {
-    if (-not $presentation.Contains($before)) { throw 'MUTATION_TARGET_MISSING' }
-    $presentation = $presentation.Replace($before, $after)
+    if ($Mutation -eq 'Reconnect') {
+        if (-not $routing.Contains($before)) { throw 'MUTATION_TARGET_MISSING' }
+        $routing = $routing.Replace($before, $after)
+    } else {
+        if (-not $presentation.Contains($before)) { throw 'MUTATION_TARGET_MISSING' }
+        $presentation = $presentation.Replace($before, $after)
+    }
 }
-$scratchNames = @('Presentation.cs', 'Wire.cs', 'SmashTentController.cs', 'Fairy.cs', 'NpcDoctorPresentationTests.cs',
+$scratchNames = @('Presentation.cs', 'Wire.cs', 'SmashTentController.cs', 'Fairy.cs', 'Routing.cs',
+    'NpcDoctorPresentationTests.cs', 'NpcDoctorReconnectTests.cs',
     'NpcDoctorPresentationTests.exe', '0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
 $report = [ordered]@{
-    issue = 10; status = 'NOT_RUN'; sourceDirectory = $project; mutation = $Mutation
+    issue = 1100; status = 'NOT_RUN'; sourceDirectory = $project; case = $Case; mutation = $Mutation
     outputDirectory = $output; compileExit = $null; testExit = $null; checks = $null; failures = $null; errors = $null
     mutationDetected = $false; cleanup = 'NOT_RUN'; nativeUnity = $false; nativeGame = $false
     boundaries = @(
@@ -90,6 +119,9 @@ $report = [ordered]@{
         'Receiver uses product sprite-only creation, masks, native interaction association priority, concurrent remote selection, terminal idle, bottle fragments, interruption, ready replay and cleanup. Silence is never completion. No observer DoSmash or health effect is authorized.'
         'Audio PostEvent is counted by a substitute. The named bottle asset event and lack of existing authored-audio admission are static evidence, not audible playback evidence. First-frame publication is exercised; first-frame rendered visibility is not guaranteed by this model.'
         'Networking, floor envelope/readiness, actual NPC asset/FSM execution, rendering, sprite collection mapping and collision engine are not executed. Public routing integration requires separate static review and full compilation.'
+        'Reconnect case executes the verbatim SlotAssign branch, current-floor ready branch with actual ExplicitFloorRecoveryReady, and complete host HandleFloorReady. Complete packet/host admission, native readiness/layout, transport delivery and other routing collaborators are substitutes; the entire HandlePacket/TickExplicitFloor dispatchers are not executed.'
+        'Reconnect reverse-order delivery executes the three actual host gameplay admission if-blocks and real HandleDoctorUplink with loadedFloor still zero. Host global readiness is a ready/not-ready input; the envelope codec and transport lanes are static-review boundaries, not executed networking.'
+        'Reconnect case drives native completion while transport is disconnected, then actual seat/ready branches and doctor uplink. Default presentation case retains the original suite; no automatic negative-control batch.'
         'Mutations require compile0/test1/errors0 plus named assertion. Exceptions do not count as successful regression detection.'
         'No game process, deployment, hashes, WINDOW pairing or measured performance benefit.'
     )
@@ -103,7 +135,9 @@ try {
     [IO.File]::WriteAllText((Join-Path $output 'Wire.cs'), $wire)
     [IO.File]::WriteAllText((Join-Path $output 'SmashTentController.cs'), $nativeTent)
     [IO.File]::WriteAllText((Join-Path $output 'Fairy.cs'), $nativeActor)
+    [IO.File]::WriteAllText((Join-Path $output 'Routing.cs'), $routing)
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcDoctorPresentationTests.cs') -Destination $output
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcDoctorReconnectTests.cs') -Destination $output
     foreach ($library in $scratchNames | Where-Object { $_.EndsWith('.dll') }) {
         Copy-Item -LiteralPath (Join-Path $game ('BepInEx/core/' + $library)) -Destination $output
     }
@@ -116,7 +150,7 @@ try {
         -RedirectStandardOutput (Join-Path $output 'compile.log') -RedirectStandardError (Join-Path $output 'compile.err.log')
     $processes.Add($compile); $report.compileExit = $compile.ExitCode
     if ($compile.ExitCode -ne 0) { throw 'NPC_DOCTOR_COMPILE_FAILED' }
-    $test = Start-Process -FilePath $exe -WorkingDirectory $output -WindowStyle Hidden -Wait -PassThru `
+    $test = Start-Process -FilePath $exe -ArgumentList $Case -WorkingDirectory $output -WindowStyle Hidden -Wait -PassThru `
         -RedirectStandardOutput (Join-Path $output 'run.log') -RedirectStandardError (Join-Path $output 'run.err.log')
     $processes.Add($test); $report.testExit = $test.ExitCode
     $log = [IO.File]::ReadAllText((Join-Path $output 'run.log'))

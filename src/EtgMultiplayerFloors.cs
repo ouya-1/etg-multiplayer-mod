@@ -1525,6 +1525,9 @@ namespace EtgMultiplayer
                     Array.Copy(BitConverter.GetBytes(myFloor), 0, ready, 12, 4);
                     WriteLayoutHashToFloorReady(ready);
                     SendTo(ready, manualPeer);
+                    if (mySlot != 0 && !clientRecoveryRequired && !clientHostResumeRequired
+                        && (clientReadyAdvertisedEpoch != sessionEpoch || clientReadyAdvertisedFloor != myFloor))
+                        RepublishLocalDoctorPresentation();
                     clientReadyAdvertisedEpoch = sessionEpoch;
                     clientReadyAdvertisedFloor = myFloor;
                     // FLOOR-TIMING：客机第一条 MsgFloorReady 发出的时刻（之后每 0.5 秒重发不再记）。
