@@ -1,6 +1,6 @@
 # NPC个人服务奖励来源与验证边界
 
-关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`8baec164`的main（包含Gunsling合并`93d2ec17`及其后两笔文档）。2026-11-15主线回传：Erdos已接受合并前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。最终组合完整编译、个人正控及Ark正控已由Dewey完成，Truth正控待执行，详见末节；票面勾选由主线更新。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
+关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`8baec164`的main（含Gunsling合并`93d2ec17`及后续文档），最终wire255/compat294/0.294.0。Erdos已接受冻结产品、r3、main合入及20个依赖夹具限定范围，无必修阻断；Dewey最终完整编译、个人/Ark/Truth最小正控已完成，详见末节。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
 
 ## 具名来源
 
@@ -146,8 +146,15 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 
 此清单是受影响入口映射，不是建议全量重跑。旧7项个人负控没有因整合而重跑。r1/r2/r3与旧组合490源结果保留，不能移作新组合的执行结果。
 
-主线已读真实日志并回传Dewey最终组合结果：497源完整编译0错102警告，个人正控477/0、Ark正控419/0。此处记录主线回传，不补造本工作者尚未核对的TEMP目录或额外执行字段。
+主线已读真实result及日志：最终组合由Dewey独立执行，所有本次scratch已清，候选DLL和轻量日志保留，不部署。
 
-Truth下一次独立执行使用`test_truth_chest.ps1 -PositiveOnly`及原必需GameDirectory/DecompiledRoot参数，新建默认GUID独占TEMP。报告`positiveOnly=true`，`cases`仅含原`baseline`正控，`mutations=[]`；PASS仅表示该正控按原判据通过，不表示7项Truth变异已执行。未传开关时`positiveOnly=false`，原正控、7项变异定义和判据不变。编译、异常、清理及失败退出合同保持原样。当前入口修改尚未执行，交Dewey执行。
+| 范围 | 实际输入与结果 | 独占TEMP输出 |
+| --- | --- | --- |
+| 完整产品 | 880ad337，与1d313d06产品相同；497源/18引用/63PNG，0错/102警告，compiler0、ok=true | `issue4-candidate-build-4379f8229f2c4d358265d6d83132cb2f` |
+| 个人来源正控 | 当前整合源与适配夹具，477项/0失败/errors0，compile0/test0 | `etgm-npc-personal-check-5853b45e599b482dbd2991f61e725577` |
+| ArkRoute route正控 | 当前整合源，419项/0失败，compile0/test0；保原Ark reset优先入口 | `etgm-npc-ark-route-r2-b6913413aa7c48bdb2fbacc230700de7` |
+| Truth正控 | 589b8b7c `-PositiveOnly`，61项/0失败，compile0/test0 | `etgm-truth-chest-30b76d8e54d24130a81973df91bc8293` |
 
-EnvironmentAlivePending因当前入口硬跑旧/新组合及owner门风险，按接续指令暂不运行、不修改；不能列为本轮已验。其他未回传结果的套件仍未记通过。fixture的C#/PowerShell语法解析、diff与提交安全检查属于静态检查，不替代编译和执行；Glitch后续传播仍只有前述静核链。
+Truth实际执行使用`test_truth_chest.ps1 -PositiveOnly`及原必需GameDirectory/DecompiledRoot参数；报告`positiveOnly=true`，`cases`仅含原`baseline`正控，`mutations=[]`。PASS仅表示该正控按原判据通过，不表示7项Truth变异本次执行。未传开关仍执行原正控与七变异，判据不变。编译、异常、清理及失败退出合同保持，Erdos已窄核接受。
+
+EnvironmentAlivePending当前入口硬跑旧/新组合，本次未运行；不把依赖适配称为全部环境回归通过。ChestRevival前次已有Sell常量/helper缺失编译4错且确认基线存在，不重启该阻断；Fireplace旧owner门阻断不绕过。其他未执行套件不记通过。fixture语法检查、完整编译、离线执行及静核分开，不代实机；Glitch后续传播仍只有前述静核链。
