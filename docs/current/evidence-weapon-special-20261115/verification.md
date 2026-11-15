@@ -200,3 +200,13 @@ Relay产品bcb8647b整合6b996bcc：End置TerminalReplay0x10，接收允许该�
 277e5ff7差量产品独核已接受，End路径使用endHeader不受无record筛除影响；relay行为fixture仍待执行，原P1是静态发现。完整组合r1绑定`13946362`，497源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；`TEMP/etgm-bore-relay-full-20261115-r1` cleanup=DELETED/confirmed、residual=[]、retained=null，仅保result。
 
 Bore fixture3f50ebd1整合`7315841c`，独立执行当前16/0/0、真a25bc9bf16中精确七指定失败/九通过/0ERROR；七项为安装缺失和六消费者观察，完整名称/消息见tests/CerebralBoreTargetsSources.md，不称七个缺陷。实际Harmony安装产品transpiler在外部AcquireTarget提取体；实际BraveUtility三重载选择，Unity/room注册/replica标记/owner aim仍模型，原Start/Move/附着/伤害/爆炸/OnDestroy未运行。产品与fixture源审接受。Homing原完整外部源码及十项回归10/0/0。三套compile0，Bore各3warning、Homing2warning（共同CS0649×2，Bore多CS0414×1），test0/1/0、runner均0。`TEMP/etgm-bore1068-{current,baseline,homing}-20261115-r1`已清源码/exe/依赖副本，保compile/test/result，Bore另spans；无NoHook重跑/非预期失败。限定#1068为3/3待合，#1069仍0/3，未实机/未用WINDOW。
+
+Relay fixture1ceec29f整合`cc75b59e`后首次独立组合运行已完成：current production178/0、model16/0；真a25bc9bf production178中精确八指定失败/170过、model16/0；NoRecordFilter候选副本变异仅end-only/live共窗口一项指定失败/177过、model16/0。六次compile0/0error，production各19warnings（CS0169×1、CS0414×4、CS0649×14），model各16（CS0169×1、CS0414×1、CS0649×14）；test依次0/0、1/0、1/0，runner0，无ERROR/超时、stderr空。固定完整case集合/数目/type/message全部符合，八项与变异精确消息见tests/player-shot-relay-1069.md。总178由原136＋22本地接纳＋20relay组成，只替换旧relay-unchanged，不声称原159全保；model非法位0x10→0x20后另获本轮16/0。
+
+真实producer Capture/End/采末位置/编码0x77与0x78，经实际Envelope读取、Relay/receiver/Enqueue/Tick/Flush，按原目标核seq/sourceMillis和提交顺序，再由真实收端创建/退休。same-Pump只模拟连续调用顺序，未跑外层网络泵；Unity/资源/物理发送/Steam仍模型，不保证接包或至少显示一帧。首份末态位仅decoder独立case手动OR，其他生产/顺序用双方各自实际包；live admission负控不用新位，归因缺发。NoRecordFilter只TEMP删一次筛选，限定ArgumentNullException(value)、真实BitConverter及Flush栈和end-only状态才转指定FAIL，其余异常拒绝；旧bcb仅静态发现不倒记已执行。产品/fixture与原日志独核接受。
+
+`TEMP/etgm-relay1069-current-20261115-r1`已核路径/owner/无活跃消费者并清生成源码、fixture/库副本、exe；保stdout/stderr、提取行号及result。旧-Admission159合同与当前正确relay接纳冲突，139da82e整合0c24a6f9将-Admission归一为-Relay，默认a25/178＋16，删除旧断言/六失败配置/编译符号；显式cc901基线在建输出前报退休错误。独立差量核确认原Relay有效编译输入与行为不变，未重跑六套；历史1051结果保留，#988默认入口保持。
+
+main加入PR1071监牢恢复、compat296后正常合入，本批顺延compat297/plugin0.297.0。最终full r2绑定`2541b9b2`：499源/63资源/18引用，compiler/runner0、0error/102warnings、ok=true、diagnostics=[]；`TEMP/etgm-bore-relay-full-20261115-r2` cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。r1的497源证据保留，focused输入未变不重复。未实机/部署/发行，未用WINDOW、无N/T。
+
+入口维护独立预检绑定0c24a6f9：PS AST解析0错误，Admission在issue/基线/生成前归Relay，178/16及默认a25成立。实际一次`-Admission -BaselineRevision cc9011c7 -Out TEMP/etgm-relay1069-retired-entry-20261115-r1`在第18行返回明确退休错误、退出1，目录前后均不存在。完整哈希与同前缀条件只静读核；无新产物或文件日志，以原工具输出留证。不计产品失败/负控、不声称全suite再执行。独立差量核确认有效Relay编译分支等价、#988不变，两票限定各3/3待合。

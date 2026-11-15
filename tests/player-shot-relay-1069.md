@@ -1,6 +1,6 @@
 # #1069 relay接纳与首份末姿态夹具
 
-真实修前固定 `a25bc9bf`。产品为 `bcb8647b` 和 `277e5ff7`；compat296由lead统一集成，本fixture不改版本。fixture `1ceec29f`整合为主树`cc75b59e`后，独立执行r1完成，Beauvoir已接受fixture及原日志；实现者未运行测试或编译。无实机、无WINDOW，原#1051及#988的执行结果不改写。
+真实修前固定 `a25bc9bf`。产品为 `bcb8647b` 和 `277e5ff7`；执行时compat296，保并行监牢后的最终组合297，wire255。fixture `1ceec29f`整合为主树`cc75b59e`后，独立执行r1完成，独核接受fixture及原日志；实现者未运行测试或编译。无实机、无WINDOW，原#1051及#988的执行结果不改写。
 
 ## 复用入口与预期
 
@@ -14,7 +14,7 @@
 pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Relay -Mutation NoRecordFilter
 ```
 
-首次三控制组合已在`TEMP/etgm-relay1069-current-20261115-r1`执行结束，原日志和result保留。本次别名维护仍映射同一178/16集合，不重跑六套；executor仅做解析、拒旧基线及不执行编译/测试的映射预检，必要时只核AST赋值，review确认#988默认路径保持。此入口差量尚未取得独立预检结果。若后续只需复查变异，不直接重跑完整命令重复current/baseline；届时按实际需要窄调入口，本轮不新增通用控制调度框架。
+首次三控制组合已在`TEMP/etgm-relay1069-current-20261115-r1`执行结束，原日志和result保留。别名维护仍映射同一178/16集合，不重跑六套；独立差量核接受，executor在0c24a6f9完成PS解析0错误、初始化AST映射检查，并实际以-Admission/cc901基线调用一次，退出1、明确退休提示，输出目录调用前后均不存在。完整cc901哈希仅静读核匹配同条件，未重复调用。这是入口拒绝预检，不计产品失败，也不宣称更新后全suite重跑。若后续只复查变异，按实际需要窄调入口，不直接重复全套。
 
 冻结判据与r1实际结果一致：候选production178/0、model16/0；真基线production恰好8项指定断言失败、另170项通过，model16/0；NoRecordFilter仅混合window用例1项指定失败、另177项通过，model16/0。六次编译均退出0，无ERROR、无超时，case无缺失/重复；production退出码分别0/1/1，model均0。runner逐项核完整`FAIL case :: InvalidOperationException: message`，同名不同消息或任意其他异常不得充当负控。这些是原r1证据，不声称本次别名差量已运行。
 
@@ -51,4 +51,4 @@ live接纳两个负控使用实际低4位live包，基线decoder正常接受，�
 
 PowerShell7、自带Roslyn用于原成员提取，Framework64 v4 csc/System/System.Core；Harmony/MonoMod/Cecil从明确GameDirectory的BepInEx/core临时复制。Unity、资源查询、物理发送、内容/Steam名册及无关清理为原fixture边界，CLR owner钩子仍由原用例安装执行。runner固定model/source-clock/default编码路径，不加载游戏程序集，不启动游戏。
 
-沿原runner只清本次owned TEMP文件列表；结束核绝对路径、重解析祖先、owner和活跃消费者，移除本次源码/fixture/库/exe副本，保留stdout/stderr、提取成员行号JSON和result.json。r1结果已记录上述清理完成；清理失败仍须记blocked且非零退出。没有新增hash或身份回执，没有运行旧checker。编译、正负控及独核由独立执行者/reviewer完成；lead另报产品497源完整编译0错误。本次入口维护仅做静态检查，不能据此声称新执行通过。
+沿原runner只清本次owned TEMP文件列表；结束核绝对路径、重解析祖先、owner和活跃消费者，移除本次源码/fixture/库/exe副本，保留stdout/stderr、提取成员行号JSON和result.json。r1结果已记录清理完成。六次compile均0error，production各19warnings、model各16，test0/0、1/0、1/0，stderr空/无超时/runner0。没有新增hash/身份回执或旧checker。完整组合另核最终2541b9b2的499源码0错误/102警告，前497源组合结果保留；不据入口预检重复行为套件或冒实机通过。
