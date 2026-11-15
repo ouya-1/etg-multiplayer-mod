@@ -18,6 +18,8 @@
 
 #1048/#1050/#1051已PR1053合入`027dd549`，各3/3关票，仅限定源码/离线验收。反射真实Request→Suspend→0x30→Applied当前8/0，真基线4指定失败；双持完整footer/装填调度25/0，真基线9指定失败；本地活弹接纳production159/0＋model16/0，真基线production六指定失败。独立静核接受，最终组合`b75d9f33`保NPC后compat291/plugin0.291.0、wire255，494源完整编译0错误/102警告。Presentation依赖和旧灰tint断言修正后另记104/0，旧失败保留；#1051收紧判据只读复核原日志，未重跑。源码已合入、实机未验，未部署/发行，全量审计继续。
 
+下一批基线`f46321dd`：#1060同步真实蓄力倍率并移除同消费者临时模块List、#1061传递运行时剑反射资格，均隔离实施中、0/3（+0），未执行验收。274蓄力枪口override已闭合正常资源反例，尚在确定最小身份传输方案，不建仅发现的票。
+
 ## 本轮修复范围
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
@@ -70,8 +72,10 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
 - #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
 - 冗余候选：RocketSync空集合快照已#1022窄修；SpawnManager非池Despawn已Destroy而调用方再次Destroy仍待核。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
-- 反射暂停误退休已#1048修复并完成真实调用链正反控；冻结沿最后有效世界采样，连续丢包超过0.75秒仍可能TTL退休，非精确授权瞬间像素。退休后晚Applied的null键异常同步窄修。另两项源码缺口继续：主机采纳只写数值及adopted身份，没有原ReflectBullet的脚本解除、碰撞mask/例外、原生Owner/Shooter及ResetDistance；Agunim反射弹IsReflectedBySword在发射脚本运行时设true，客户端裸prefab未带该位，HeroSword反射分支可在请求前跳过。原有0x30/0x77排他、授权隔离与禁止整段剑伤害重跑保留，不以旧模型默认true证明剑入口。
-- 蓄力新增待核：远端只累加DeltaTime，原Gun乘ChargeAmountMultiplier；ResolveChargedModule每帧构造List。双持共用operation已#1050以35/22真实资源配置闭合主手reload反例并修复；charged分支仍缺真实配对反例，不扩大本次验收。
+- 反射暂停误退休已#1048修复并完成真实调用链正反控；冻结沿最后有效世界采样，连续丢包超过0.75秒仍可能TTL退休，非精确授权瞬间像素。原生采纳缺口独核成立：脚本仍可改速度、原Shooter/碰撞例外/mask及AI伤害分类不变、旧距离继续累计。远端没有真实PlayerController；把Owner填主机玩家会串属性/回调，简单置null也会被移动、Silencer及碰撞当敌弹。修host mask还必须避免client已反射副本重复提伤害请求；旧adopted归属应在后续真实归属变化时终止。不能仅补几个调用宣称完整原生修复，不重跑ReflectBullet随机/缩放/回调或整剑伤害。
+- 剑资格归#1061：实际子弹过去Uncle Bullet Gift给574 Wonderboy，HeroSwordDoesntBlank=true；417/813为false，走消弹。AgunimReflect1实际bank reflect真弹在Fire返回后设IsReflectedBySword=true，假弹不设，Phantom同prefab不同脚本不能统一赋true。0x30未带运行时位；拟flags0x40，普通/prepared/commit及反射snapshot保位，支持false清旧池状态。出生记录在Fire内已冻结，第一包可能早于赋值，后续真实采样才修正；不改模板/冻结首包，不冒首帧可反射或旧夹具默认true为证。
+- 蓄力归#1060：354 Military Training实际stat25乘1.2，陆战队起始含354；328唯一0.6秒档UsesVfx，池VFX_Charge_Shot_Charge，原生约0.5秒跨档、远端仅累加DeltaTime约0.6秒，时间为源码推导。现役stats19项无25；恢复记录虽存被动/修饰符，charge消费者不用。ResolveChargedModule在每次有效远端主手Charge绘制、档位相同早退前构造List；拟遍历原列表，保空表不fallback及第一合格优先，无GC/FPS实测。双持charge完整表现与接收起点偏差不在此票。
+- 274 Matter/Antimatter实际rawVolley第0 SemiAutomatic、第1 Charged，1.5秒条目UsedProperties48含muzzle override而不含UsesVfx。正常蓄满释放的End分支第0返回false，第1实际选override。普通VFX_Matter_Antimatter_Muzzleflash动画1帧/18fps，override VFX_Crestfallen_Gun_Muzzleflash动画10帧/23fps；捕获却分类Normal、footer丢池身份、接收选普通池。事件正常到达也选错，0x77弹丸描述不能补枪口池；正在核最小身份传递和批次规则，未实现/未实机。
 
 ## 证据口径
 

@@ -166,3 +166,5 @@ Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fi
 TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual1050-{current,batch,dedupe,lifeorb-current,lifeorb-oldrelease}-20261115-r1`、`etgm-dual1050-presentation-20261115-r{1,2,3}`、`etgm-admission1051-current-20261115-r1`的原日志/spans/result。各runner核绝对路径、祖先重解析、owner及活跃消费者后已清本次源码/exe/依赖副本；资源审计输入和隔离worktree仍供后续审计，历史#987拒绝不重试。
 
 完整build r1绑定`929e01e7`，493源/63资源/18引用、0错误/102警告；因main增加真实NPC产品，r2绑定`b75d9f33`重做最终组合，494源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-reflection-dual-rejoin-full-20261115-r{1,2}`的cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。受测focused源码未变，不重复。未实机、未部署/发行；未用WINDOW、无N/T采样。
+
+PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本批三张Issue创建/关联/验收/结论，PR草稿/最终/合并及关闭输入）均核普通文件、同owner、祖先无reparse、无活跃消费者，但自动审批审查在执行前拒绝逐文件Remove-Item，仅返回“blocked by policy”。全部保留，无删除，不换方式重试；测试原日志/资源审计输入/工作树及local未触碰。这不是前述runner生成物清理失败。
