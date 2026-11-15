@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none', 'missing-install', 'missing-hell-entered', 'missing-hell-frame',
         'missing-secret-flight', 'missing-secret-interact', 'missing-fall-transpiler',
-        'hell-client-allowed', 'hell-cryo-blocked', 'secret-client-allowed', 'secret-host-blocked',
+        'hell-client-allowed', 'hell-cryo-blocked', 'secret-client-allowed', 'secret-host-blocked', 'secret-cryo-allowed',
         'pit-client-allowed', 'pit-host-filtered', 'pit-cryo-filtered', 'pit-first-read-only',
         'pit-last-read-only', 'whole-fall-blocked')]
     [string]$NegativeControl = 'none'
@@ -108,6 +108,13 @@ $mutations = @{
 if ($mutations.ContainsKey($NegativeControl)) {
     $mutation = $mutations[$NegativeControl]
     $members[$mutation[0]] = Replace-Once $members[$mutation[0]] $mutation[1] $mutation[2]
+}
+if ($NegativeControl -eq 'secret-cryo-allowed') {
+    $text = Replace-Once $members['ClientSecretFloorEntryPrefix'] 'ClientSecretFloorEntryPrefix()' `
+        'ClientSecretFloorEntryPrefix(SecretFloorInteractableController __instance)'
+    $members['ClientSecretFloorEntryPrefix'] = Replace-Once $text `
+        'return plugin == null || !plugin.sessionStarted || !plugin.IsClient;' `
+        'return plugin == null || !plugin.sessionStarted || !plugin.IsClient || ((FsmBool)AccessTools.Field(typeof(SecretFloorInteractableController), "m_cryoBool").GetValue(__instance)).Value;'
 }
 if ($NegativeControl -in @('pit-first-read-only', 'pit-last-read-only')) {
     $text = $members['ClientPitfallRouteTranspiler']

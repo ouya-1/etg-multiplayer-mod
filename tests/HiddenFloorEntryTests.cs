@@ -106,6 +106,30 @@ namespace EtgMultiplayer
 
             foreach (bool flight in new[] { false, true })
             {
+                PlayerController player = Fresh("client"); player.IsFlying = true;
+                SecretFloorInteractableController entry = new SecretFloorInteractableController("ss_resourcefulrat", true);
+                if (flight) { entry.Flight(player); entry.Flight(player); entry.Flight(player); }
+                else entry.Interact(player);
+                Check(GameManager.Instance.customLoads == 0 && !entry.Loading && entry.HoverTime == 0f
+                    && GameManager.saves == 0 && GameManager.Instance.menuLoads == 0,
+                    "client Cryo still rejects Secret flight and interact before route side effects " + flight);
+                entry.Enter(player);
+                Check(player.LevelToLoadOnPitfall == "midgamesave",
+                    "client Cryo trigger retains save marker after rejected entry " + flight);
+                entry.Remain(player);
+                Check(entry.coroutineStarts == 1 && !entry.Loading && GameManager.saves == 0,
+                    "client Cryo remain can start after rejected entry " + flight);
+                entry.DrainFixtureCoroutines();
+                Check(entry.Loading && entry.HoverTime == 0f && GameManager.saves == 1
+                    && GameManager.savedTileset == GlobalDungeonData.ValidTilesets.SEWERGEON
+                    && GameManager.Instance.menuLoads == 1 && GameManager.Instance.menuMain && GameManager.Instance.menuUnload
+                    && GameManager.Instance.menuDelay == 1.5f && GameManager.Instance.customLoads == 0
+                    && GameManager.Instance.nextLoads == 0 && player.LevelToLoadOnPitfall == "midgamesave",
+                    "client Cryo save and menu remain reachable after rejected flight or interact " + flight);
+            }
+
+            foreach (bool flight in new[] { false, true })
+            {
                 PlayerController player = Fresh("host"); player.IsFlying = true;
                 SecretFloorInteractableController entry = new SecretFloorInteractableController("tt_sewer", false);
                 entry.WorldLocks.Add(new InteractableLock { IsLocked = true });
@@ -158,7 +182,8 @@ namespace EtgMultiplayer
                         && player.CurrentInputState == PlayerInputState.NoInput && !player.healthHaver.IsVulnerable
                         && player.healthHaver.flashEnds == 1 && player.fixtureFallRoutines == 1,
                         "complete Fall retains base fall callbacks stats and coroutine " + role + "/" + destination);
-                    Check(player.CachedDestination == expected && player.LevelToLoadOnPitfall == string.Empty
+                    Check((string.IsNullOrEmpty(expected) ? string.IsNullOrEmpty(player.CachedDestination) : player.CachedDestination == expected)
+                        && player.LevelToLoadOnPitfall == string.Empty
                         && other.CurrentInputState == (string.IsNullOrEmpty(expected) ? PlayerInputState.AllInput : PlayerInputState.NoInput)
                         && Pixelator.Instance.fades == (string.IsNullOrEmpty(expected) ? 0 : 1)
                         && GameUIRoot.Instance.hides == (string.IsNullOrEmpty(expected) ? 0 : 1),
