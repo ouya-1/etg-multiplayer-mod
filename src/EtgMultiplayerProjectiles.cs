@@ -1021,6 +1021,8 @@ namespace EtgMultiplayer
                 // reflection identity is retired while `projectile` and `id` are
                 // still paired, so a bare teardown can never re-localise it.
                 RememberClientReflectionProjection(projectile, id);
+                StopRemoteProjectilePresentation(projectile, false, 0, true);
+                RestoreReusedComponentState(projectile);
                 remoteProjectileIds.Remove(projectile);
                 remoteProjectiles.Remove(id);
             }

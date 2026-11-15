@@ -85,7 +85,8 @@ namespace EtgMultiplayer
                     view.tiledTrails[i].enabled = true;
         }
 
-        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects)
+        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects,
+            bool nativeDestruction = false)
         {
             RemoteProjectilePresentation view;
             if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
@@ -104,7 +105,7 @@ namespace EtgMultiplayer
             if (projectile.ParticleTrail != null) BraveUtility.EnableEmission(projectile.ParticleTrail, false);
             if (projectile.TrailRenderer != null) projectile.TrailRenderer.Clear();
             if (projectile.CustomTrailRenderer != null) projectile.CustomTrailRenderer.Clear();
-            if (projectile is ArcProjectile) projectile.OnDespawned();
+            if (!nativeDestruction && projectile is ArcProjectile) projectile.OnDespawned();
         }
 
         private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
