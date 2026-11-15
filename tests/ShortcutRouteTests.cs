@@ -9,11 +9,10 @@ namespace EtgMultiplayer
             Fresh(client);
             GameManager manager = GameManager.Instance;
             manager.dungeonFloors.Clear();
-            string[] scenes = { "tt_foyer", "tt_castle", "tt5", "tt_mines", "tt_catacombs", "tt_forge" };
-            string[] prefabs = { "Base_Foyer", "Base_Castle", "Base_Gungeon", "Base_Mines", "Base_Catacombs", "Base_Forge" };
+            string[] scenes = { "tt_foyer", "tt_castle", "tt5", "tt_mines", "tt_catacombs", "tt_forge", "tt_bullethell" };
+            string[] prefabs = { "Base_Foyer", "Base_Castle", "Base_Gungeon", "Base_Mines", "Base_Catacombs", "Base_Forge", "Base_BulletHell" };
             for (int index = 0; index < scenes.Length; index++)
                 manager.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = scenes[index], dungeonPrefabPath = prefabs[index] });
-            manager.customFloors.Add(new GameLevelDefinition { dungeonSceneName = "tt_bullethell", dungeonPrefabPath = "Base_BulletHell" });
             return manager;
         }
 
@@ -88,7 +87,7 @@ namespace EtgMultiplayer
                 {
                     FreshShortcut(true);
                     FloorDescriptor floor = Floor(reset == 1 ? "fs_coop" : "tt_bullethell", reset == 1 ? (byte)1 : (byte)3, reset);
-                    floor.nextIndex = 6; floor.shortcutFloor = start; floor.firstShortcutFloor = true;
+                    floor.nextIndex = reset == 1 ? 6 : 7; floor.shortcutFloor = start; floor.firstShortcutFloor = true;
                     byte[] packet = BuildFloorDescriptor(floor);
                     Instance.AcceptFloorDescriptor(packet);
                     FloorDescriptor accepted = Instance.currentFloorDescriptor;
@@ -112,10 +111,10 @@ namespace EtgMultiplayer
                 manager.LastShortcutFloorLoaded = start; manager.IsLoadingFirstShortcutFloor = false;
                 Instance.hostFloorCounter = 7;
                 manager.SetNextLevelIndex(start + 2);
-                string target = start == 4 ? "tt_bullethell" : manager.dungeonFloors[start + 2].dungeonSceneName;
-                FloorDescriptor floor = Instance.DescribeNativeDestination(start == 4 ? target : null, start != 4);
+                string target = manager.dungeonFloors[start + 2].dungeonSceneName;
+                FloorDescriptor floor = Instance.DescribeNativeDestination(null, true);
                 Check(floor != null && floor.shortcutFloor == start && !floor.firstShortcutFloor
-                    && floor.scene == target && floor.nextIndex == Math.Min(start + 3, manager.dungeonFloors.Count)
+                    && floor.scene == target && floor.nextIndex == start + 3
                     && !floor.restart && floor.cloneSlot == 0 && floor.generation == 8,
                     "later floor retains shortcut start without first replay " + start);
                 byte[] packet = BuildFloorDescriptor(floor);
@@ -124,6 +123,7 @@ namespace EtgMultiplayer
                 Instance.AcceptFloorDescriptor(packet); Instance.TickExplicitFloor(0.1f);
                 Check(manager.loads == 1 && manager.loadedScene == target
                     && manager.loadedMode == GameManager.GameMode.SHORTCUT && manager.loadedShortcutFloor == start
+                    && (int)NativeNextFloor.GetValue(manager) == start + 3
                     && !manager.loadedFirstShortcutFloor, "later floor loader suppresses first " + start);
 
                 foreach (bool first in new[] { false, true })
@@ -254,7 +254,7 @@ namespace EtgMultiplayer
             foreach (byte flags in new byte[] { 0x50, 0x60, 0x70, 0x80, 0x8A, 0x1C, 0x10, 0x90 })
             {
                 GameManager manager = FreshShortcut(true);
-                FloorDescriptor prior = Floor("tt_bullethell", 2, 2); prior.nextIndex = 6;
+                FloorDescriptor prior = Floor("tt_bullethell", 2, 2); prior.nextIndex = 7;
                 Instance.AcceptFloorDescriptor(BuildFloorDescriptor(prior));
                 FloorDescriptor admitted = Instance.currentFloorDescriptor;
                 int clears = Instance.enemyClears, prepared = Instance.prepares;
