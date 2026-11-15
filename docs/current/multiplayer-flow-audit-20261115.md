@@ -139,14 +139,16 @@ PR1099已合入`2c55ce2c`，#1098按源码已合入、实机未验关闭；五�
 
 ### #1108 / 草稿PR1109：换目标与F9停止显式离会
 
-基线`4f5b0b01`，主树`fix/flow-replace-stop-session-20261115`。活动UDP改连不同主机不发旧leave会留下旧席位；F9停止同样只清表。`c98588ea`提正式LeaveNetworkSession供两入口/CloseTeamRoom共用，先通知再Reset与Steam退出，UI仍由调用者决定。目标有效和传输检查通过才退出，保同目标重连/未开局重试。0/3（+0），夹具/独核在途，旧#709仅A诊断1/4，不能据此补B/C。
+基线`4f5b0b01`，主树`fix/flow-replace-stop-session-20261115`。`c98588ea`提正式LeaveNetworkSession供换房/F9停止/CloseTeamRoom共用，先通知再Reset与Steam退出，保同目标重连/未开局重试与UI分离。最终replace259/0及16负控、cancel115/0、LAN entry250/0+两负、LAN address60/0+负控，含NPC/Gunsling304组合502源0错/102警告，产品与夹具独核无阻断。[证据](evidence-flow1108-20261115/verification.md)。3/3（+3）仅源码离线，旧#709仅A诊断1/4，不补B/C。
 
-另一确认缺陷：同局手动重连DropAll清host本层Blank/Death广播流，Blank重发可重复表现；Death已消费10、hold12缺11后首收13会把游标前移，破坏原hold/ACK。两流均origin0且host计数不随本客机重连重置；待独立实现，保普通超时/换层/真正退役连接域语义，未先开无修复PR的票。
+### #1110 / 草稿PR1111：同局重连保留广播账本
+
+两条host本层流均origin0且计数不随接收者重连重置；原DropAll让Blank重放、Death消费10/缺11/hold12后先到13跳过旧hold。`4d1ce858`去重连全registry清空，保同层账本及待办一起存续；真正换层/换局及非零请求域退休保持。0/3（+0），产品独核无阻断，夹具编写中；隔离树`etgm-flow-reconnect-streams-20261115`。
 
 英雄续审已读完整原生死亡/坑恢复尾部与完成回执：自动超时重连保内存，显式重连会清；已授权牺牲由CoopLife驱动，不能仅由journal缺bit8判故障。牺牲中途进程退出没有完整协程断点恢复保证，未据此声称已通过或另开无实现票。
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
 
-下一步接`etgm-play-flow-20261115`菜单候选，完成#1083后继续Clone/枪魂/全灭与准入退出交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
+下一步接`etgm-play-flow-20261115`换房候选，收口#1108并验证#1110，继续枪魂/英雄/全灭与准入退出交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。

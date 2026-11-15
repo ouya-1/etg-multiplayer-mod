@@ -460,7 +460,7 @@ if ($Action -eq 'build') {
                 'HandleEnemySnap', 'SampleArrivalTime', 'InterpEntity', 'InterpEntityHistory', '?InterpEnemyHistory',
                 'EnemySnapshotRecordSize', 'MsgEnemySnap',
                 'EnemySnapFlagFlip', 'EnemySnapFlagHittable', 'EnemySnapFlagVisible', 'EnemySnapFlagGunHidden',
-                'EnemySnapFlagHandHidden', 'EnemySnapFlagGone', 'EnemySnapFlagInactive', 'EnemySnapDefinedFlags')
+                'EnemySnapFlagHandHidden', 'EnemySnapFlagGone', 'EnemySnapFlagInactive', 'EnemySnapFlagEngaged', 'EnemySnapDefinedFlags')
             'EtgMultiplayerWorld.cs' = @('PendingEnemyPose', 'MaxPendingEnemyPoses', 'MaxMissingEnemyIds')
         }
         if ($Action -eq 'authority') { $members['EtgMultiplayerMod.cs'] += 'ApplyEnemyBodyFrame' }
