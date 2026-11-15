@@ -1,6 +1,6 @@
 # InstantlyDamageAllProjectile 范围选敌窄修
 
-本次产品差量基于当前隔离树的Chain产品提交，提交信息只关联 `refs #373`。#1112 Chain fixture及其已冻结文件不改、不重跑；本差量不改版本、不增加slow协议、不添加全局 `ApplyActionToNearbyEnemies` hook。
+refs #1115，当前集成基线00e8b51a；产品1c90b0c1整合ac9ad032，依赖PR1114的Chain产品。#1112 Chain fixture及其已冻结文件不改、不重跑；本差量不改版本、不增加slow协议、不添加全局 `ApplyActionToNearbyEnemies` hook。
 
 ## 原生依据
 
