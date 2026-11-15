@@ -30,7 +30,33 @@ TEMP为etgm-chain1112-{current,baseline}-20261115-r1、etgm-continuous-muzzle-11
 
 PR1114已合入36ddf424，#1112/#1113正文各3/3（+3）、关闭与短评论回读，源码已合入、实机未验。合并同时main加入医生PR1102及兼容306，因此原503源full只代表合前组合；已独立另跑postmerge r2绑定36ddf424，505源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-continuous-full-20261115-r2仅保result，cleanup=DELETED/confirmed、residual=[]。focused方法不变未重复；发行/安装与父总表不动。
 
-## 早期验证表
+## #1115：相机范围选敌
+
+产品1c90b0c1整合ac9ad032，true baseline00e8b51a。仅在InstantlyDamageAllProjectile.Move唯一ApplyAction调用追加this，本端client复用当前floor/弹丸room复制体，保原负radius、严格平方距离、lambda实距和原ProcessEnemy；host/offline/foreign回原私有activeEnemies。实际481 charge.25与618 strong1.5资源是已有只读来源，fixture没有加载prefab；只修选敌，不称618慢速或全玩法同步。产品独立静核接受。
+
+fixture00498e17整合838db470，外部完整Instant类、原Projectile Owner/OwnerName/ModifiedDamage、原房间action/两种GetAbsoluteRoom只抽TEMP；真实Harmony installer→Move/ProcessEnemy→NetworkDamagePrefix→Before/TryFind/Queue进入实际32B包。HealthHaver为模型、传输仅记录，未执行完整combat installer/postfix、ACK/host接收、slow迭代/Unity/视听；DamageToBosses属性是恒3输入桩（索引桩0而原生22），只证明实际乘法和包值。
+
+r1实际当前18/0、真基线8过/10指定失败，但独核P2确认异房目标在100半径外，不能独立证明房间排除，旧结果按此限制保留。c686259b在同一case原探针后加Fresh/shot(249,10)、同房(248,14)、异房(251,14)，两目标都在100内，只同房进入visits/sent；case18及十条精确失败名/消息保持，差量独核接受。修后r2绑定c686259b当前18/0/0、真基线8过/10指定失败/0ERROR，Roslyn.Emit成功，warnings99/92（CS1701×90/83、CS0649×7、CS0169×2），0error/hidden，test0/1、runner0、stderr空。TEMP/etgm-instant1115-{current,baseline}-20261115-r{1,2}已清生成源/exe/DLL，保日志/spans/result。补探针为fixture纠正，不当新产品修复；没有重跑旧失败或改旧结果。
+
+相邻维护66210d0e整合270ad0e9，只给共享fixture新增Instant.Move安装空壳及调用即抛的Room action，四套断言保持，独核接受。Current Homing10/0（270ad0e9）、Bore16/0、Spawn16/0、Chain18/0（后3为仅合NPC文档的1446a4fb），warnings3/4/3/3、0error、compiler/test/runner均0。TEMP/etgm-instant1115-{homing,bore,spawn,chain}-20261115-r1已清生成物；无负控重跑。
+
+合前full r1绑定838db470为505源；postmerge r2绑定fc7ee486，保并行Ox后为508源、compat307。两套均63资源/18引用、0error/103warnings、compiler/runner0，TEMP/etgm-instant-area-full-20261115-r{1,2}仅保result，DELETED/confirmed、residual=[]。PR1116合入fc7ee486，#1115正文3/3（+3）、关闭/短评论回读，源码已合入、实机未验。不部署发行，未用WINDOW，API清理旧拒绝保持、不绕过。
+
+## #1124：玩家链闪电直接伤害
+
+真基线36ddf424；产品4d794537/59b9a682整合f3149c2e/456fd336，保相机/Ox后候选compat308/plugin0.308.0/wire255。仅真实ApplyLinearDamage的敌人getter/伤害调用追加modifier，玩家调用不变；actual local projectile owner限定engaged marker读取和链电归因。原相交/cooldown/result保持，32B EnemyHit 0x08保Chain Lightning来源，0x04仍爆炸；inline/deferred用engaged准入、无额外Boss倍率，普通0保既有行为。单一byte替原bool，三调用分别0/4/8，产品与差量独核接受。
+
+fixture6cb2c60c整合56660694：真实原生ApplyLinearDamage两分支、HandleDamageCooldown、LineIntersectsAABB/LineIntersectsLine与HasBeenEngaged属性临时抽取；实际Harmony与Combat/Queue/inline/deferred/ACK。AllEnemies由模型登记，原Awake不执行；健康副作用、调度、Unity、玩家伤害策略和传输/信封是明示模型；marker输入不冒快照到达证据，VFX/粒子/完整连线生命周期未验。原几何完全在框内false合同保持，原玩家分支另检查。
+
+当前绑定56660694，24/0/0；真36ddf424基线运行时工具HEAD55acf02e（只多爆炸runner依赖维护，不改变该专套），11过/13指定失败/0ERROR。Roslyn.Emit成功，warnings301/265（共同CS0169×9、CS0649×74；CS1701×218/182），error/hidden0，test0/1、runner0。全部case、精确异常类型/消息及模型边界见tests/PlayerChainLightningDamageFixtureSources.md；原生方法不进Git。独立fixture与落盘结果核验接受。
+
+55acf02e仅让旧爆炸runner按所选Combat引用抽同版链电常量，真2fe基线不读新文件、无参数替换，22/15原判据不变，独核接受。相邻仅Current：爆炸22/0、相机18/0，warnings148/99、errors0、hidden1/0，test/runner0，旧负控未重复。TEMP/etgm-chain1124-{current,baseline,explosion,instant}-20261116-r1已清生成源/exe/DLL，保日志/spans/result。
+
+完整full r1绑定55acf02e；合入Steam1119新产品后r2绑定f34f914b。两套均509源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-lightning-full-20261116-r{1,2}仅保result，DELETED/confirmed、residual=[]。49acafd9只合main文档未重跑，f34保留新Steam代码和双方状态，源码冲突为自动合并、唯一文档冲突已手工保留双方。专项及相邻受测方法未变，不重复。未实机、未用WINDOW、未部署发行，旧API清理拒绝不重试，正式271/发行0.284.0不动。
+
+PR1125已合入5b95a13a，#1124正文3/3（+3）、关闭与短结论回读，源码已合入、实机未验。合前新增Steam产品已r2组合编译，后续只并NPC文档、未改变编译输入；本地HEAD已快进main。独立网格/材质及LifeOrb放魂另实施，父总表不关闭，不按票数计算整体完成率。
+
+## 早期结果表
 
 | 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
 |---|---|---|---|

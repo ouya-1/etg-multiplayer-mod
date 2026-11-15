@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.307.0";
+        public const string PluginVersion = "0.308.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -651,6 +651,8 @@ namespace EtgMultiplayer
         private bool UseUdpTransport()
         {
             if (udpTransport == null) return false;
+            if (steamLobby != null && steamLobby.Phase != SteamLobbyPhase.Idle
+                && steamLobby.Phase != SteamLobbyPhase.Unavailable) return false;
             if (activeTransportKind == TransportKind.Udp && activeTransport == udpTransport) return true;
             if (sessionStarted || hosting || HasManualPeer)
             {
@@ -1433,8 +1435,12 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Predator lock-on hooks failed: " + e); }
                 try { InstallPlayerProjectileTargetHooks(h); }
                 catch (Exception e) { LogBoth("Player projectile target hooks failed: " + e); }
-                try { InstallPlayerExplosionDamageHooks(h); }
-                catch (Exception e) { LogBoth("Player explosion damage hooks failed: " + e); }
+                try
+                {
+                    InstallPlayerExplosionDamageHooks(h);
+                    InstallPlayerChainLightningDamageHooks(h);
+                }
+                catch (Exception e) { LogBoth("Player native damage hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
                 catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
                 try { InstallVitalsHooks(h); }
@@ -8923,8 +8929,15 @@ namespace EtgMultiplayer
                 {
                     if (GUILayout.Button("开启主机 (等待玩家加入)", GUILayout.Height(30)))
                     {
-                        hosting = true;
-                        LogBoth("Host session OPENED.");
+                        if (UseUdpTransport())
+                        {
+                            hosting = true;
+                            linkError = "";
+                            LogBoth("Host session OPENED.");
+                        }
+                        else linkError = udpTransport == null
+                            ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
+                            : MenuText("Leave the current session before using LAN/IP.", "请先取消或退出当前Steam会话，再使用局域网/IP连接。");
                     }
                 }
                 else

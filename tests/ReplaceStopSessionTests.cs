@@ -13,8 +13,9 @@ namespace EtgMultiplayer
             plugin.hosting = host; plugin.sessionStarted = started; plugin.sessionEpoch = 37;
             plugin.activeTransport = plugin.udpTransport; plugin.activeTransportKind = TransportKind.Udp;
             plugin.networkMenuView = NetworkMenuView.Steam; plugin.link = LinkState.Connected;
-            plugin.steamJoining = true; plugin.steamJoinLobbyTarget = "old-lobby";
-            plugin.steamLobby.CurrentLobbyId = "old-lobby";
+            plugin.steamJoining = false; plugin.steamJoinLobbyTarget = "";
+            plugin.steamLobby.Phase = SteamLobbyPhase.Idle;
+            plugin.steamLobby.CurrentLobbyId = "";
             plugin.clientTeamEntryGranted = true;
             return plugin;
         }
@@ -142,6 +143,12 @@ namespace EtgMultiplayer
         private static void HostExit(string entry, bool inRun, bool notify)
         {
             EtgMultiplayerPlugin host = FreshSession(true, inRun);
+            if (entry != "replace")
+            {
+                host.activeTransportKind = TransportKind.Steam; host.activeTransport = new object();
+                host.steamLobby.Phase = SteamLobbyPhase.SessionHandshake;
+                host.steamLobby.CurrentLobbyId = "old-lobby";
+            }
             GameManager localManager = GameManager.Instance;
             PlayerController localPlayer = localManager.PrimaryPlayer;
             Dictionary<int, EtgMultiplayerPlugin> recipients = new Dictionary<int, EtgMultiplayerPlugin>();
