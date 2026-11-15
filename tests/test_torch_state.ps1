@@ -33,7 +33,7 @@ $members = @(
     'MsgEnvironmentAck', 'EnvironmentPacketSize', 'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject',
     'EnvironmentTableSpawn', 'EnvironmentTrap', 'EnvironmentDamaged', 'EnvironmentFlipRequest', 'EnvironmentTrapRequest',
     'EnvironmentFlipDirectionOffset', 'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
-    'EnvironmentRequestRetryInterval', 'EnvironmentSendRatePerSecond', 'EnvironmentSendBurst', 'PendingEnvironmentSendsCapacity',
+    'EnvironmentRequestRetryInterval', 'EnvironmentRequestTotalTimeout', 'EnvironmentSendRatePerSecond', 'EnvironmentSendBurst', 'PendingEnvironmentSendsCapacity',
     'PendingHostRequestCapacity', 'PendingHostRequestPerConnection', 'HostEnvironmentRequestsPerFrame',
     'environmentStates', 'pendingEnvironmentRequests', 'pendingEnvironmentSends', 'environmentRequestCounter',
     'environmentSendTokens', 'environmentSendTokenAt', 'environmentSendsPaced', 'environmentRequestAcks',

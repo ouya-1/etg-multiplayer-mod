@@ -141,6 +141,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic = WireProtocol.Magic;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private const float FireplacePositionWaitSeconds = 0.5f;
         private bool IsClient, hosting, sessionStarted = true, TransportReady = true, HasManualPeer = true;
         private byte mySlot; private int hostFloorCounter = 1; private uint sessionEpoch = 1;
@@ -171,6 +172,8 @@ namespace EtgMultiplayer
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new InvalidOperationException("Wrong fireplace apply"); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new InvalidOperationException("Wrong kickable apply"); }
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { throw new NotSupportedException("DemonFace water route is not tested by this fixture"); }
+        private byte ApplyTruthChestRequest(int id)
+        { throw new NotSupportedException("Truth chest requests are outside the torch fixture."); }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic apply"); }
         private bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { throw new InvalidOperationException("Wrong generic fast path"); }
         private void ReplyEnvironmentTerminalState(int id, uint transaction, PeerHandle source) { throw new InvalidOperationException("Wrong generic terminal"); }

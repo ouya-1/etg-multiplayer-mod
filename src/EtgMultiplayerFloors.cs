@@ -298,6 +298,7 @@ namespace EtgMultiplayer
         private void InstallFloorHooks(Harmony harmony)
         {
             InstallBossRushFloorHooks(harmony);
+            InstallHiddenFloorEntryHooks(harmony);
             harmony.Patch(AccessTools.PropertyGetter(typeof(GameStatsManager), "IsRainbowRun"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRainbowModeTranspiler"));
             harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),

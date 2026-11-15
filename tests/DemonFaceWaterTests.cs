@@ -138,6 +138,9 @@ namespace EtgMultiplayer
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new InvalidOperationException("Unexpected kickable apply"); }
         // Explicit unrelated-family boundaries: the real queue must never route a water packet here.
         private byte ApplyTorchRequest(TorchEvent value) { throw new NotSupportedException("Torch native apply is not tested by this fixture"); }
+        private const byte EnvironmentTruthChestUnsealed = 8;
+        private byte ApplyTruthChestRequest(int id)
+        { throw new NotSupportedException("Truth chest requests are outside the demon face water fixture."); }
         private void HandleCursePotRequest(byte[] packet, Peer connection) { throw new NotSupportedException("CursePot route is not tested by this fixture"); }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint transaction, PeerHandle source)
         { throw new InvalidOperationException("Unexpected generic apply"); }

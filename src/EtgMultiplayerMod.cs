@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.289.0";
+        public const string PluginVersion = "0.291.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -506,6 +506,8 @@ namespace EtgMultiplayer
             // R2 dual watermark: sequence + source clock + position validity are
             // reset together per (WireSession, origin binding).
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
+            public bool hasLifeOrbReleasePose;
+            public uint lastLifeOrbReleasePose;
             // R8.2: the last weapon footer this peer sent (gun id / visual revision / aim angle /
             // gun state).  Read by the ghost drive to build the sprite-only gun visual.
             public ushort remoteGunId = NoRemoteGun;
@@ -2354,9 +2356,6 @@ namespace EtgMultiplayer
         // 真正的团队换层（ExitController.cs:45、ElevatorDepartureController.cs:333 的下潜分支、
         // FoyerGungeonDoor.cs:122、Chest.cs:1123 传送、PlayerController.cs:3929 克隆死亡等）走的都是
         // "正常下一层"索引，这两个标志一次都不会为真 ⇒ 判据不会误伤换层。
-        // 语义：联机中途"保存并退出"目前**没有裁定**，所以这里只保证**不软锁**、让原生流程跑完
-        // （主机照原版落盘 midgame save 并进 Breach；客户端照原版回自己的 Breach 选人界面）；
-        // 会话簿记（sessionStarted／peers／floor 描述符）不做额外处理，等裁定后再定去向。
         // 只读 GameManager 的两个静态标志：hook 挂在 GameManager 的实例方法上，走到这里时
         // GameManager 类型必然已初始化（且没有 GameManager 时两个标志本来就是 false），
         // 因此不需要 HasInstance 守卫；也正因为只读静态标志，这个判据可以离线断言。

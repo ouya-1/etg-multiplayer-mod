@@ -201,6 +201,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic=0x4D475445;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private const byte ProtocolRevision=/*REVISION*/99,EnvironmentMinor=1,EnvironmentTableSpawn=4,EnvironmentTrap=6;
         private const byte EnvironmentDamaged=4,EnvironmentFlipRequest=5,EnvironmentTrapRequest=6;
         private const byte EnvironmentAckApplied=1,EnvironmentAckUnknown=3,EnvironmentAckBusy=4;
@@ -228,6 +229,8 @@ namespace EtgMultiplayer
         // MINOR_REPLAY_SOURCE
         private byte ApplyFireplaceRequest(byte[] packet,int slot,bool waitForPosition = false) { throw new Exception("wrong fireplace dispatcher"); }
         private byte ApplyTorchRequest(TorchEvent value) { throw new Exception("wrong torch dispatcher"); }
+        private byte ApplyTruthChestRequest(int id)
+        { throw new NotSupportedException("Truth chest requests are outside the kickable fixture."); }
         private void HandleCursePotRequest(byte[] packet,Peer connection) { throw new Exception("wrong curse-pot dispatcher"); }
         private void ClearPendingEnvironmentReplay(int id) { clearedReplayId=id; }
         private bool EnvironmentRequestAnswersWithoutWork(int id,byte kind) { throw new Exception("kickable entered generic fast path"); }

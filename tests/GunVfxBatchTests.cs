@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -17,7 +18,12 @@ namespace UnityEngine
     {
         public Vector3 position, localEulerAngles, localScale;
     }
-    public class GameObject { public Transform transform = new Transform(); }
+    public struct Quaternion { }
+    public class GameObject
+    {
+        public Transform transform = new Transform();
+        public T GetComponent<T>() where T : class { return null; }
+    }
     public static class Time { public static float unscaledTime; }
 }
 
@@ -36,10 +42,27 @@ public class VFXPool
 }
 public class Gun
 {
+    public int PickupObjectId = 550;
     public bool IsFiring, preventRotation;
     public VFXPool muzzleFlashEffects, finalMuzzleFlashEffects, CriticalMuzzleFlashEffects, reloadEffects, emptyReloadEffects;
     public Transform reloadOffset = new Transform();
+    public readonly SpawnObjectOnReloadPressed sceneSpawn = new SpawnObjectOnReloadPressed();
+    public readonly ShovelGunModifier sceneDig = new ShovelGunModifier();
+    public T GetComponent<T>() where T : class
+    {
+        if (typeof(T) == typeof(SpawnObjectOnReloadPressed)) return sceneSpawn as T;
+        if (typeof(T) == typeof(ShovelGunModifier)) return sceneDig as T;
+        return null;
+    }
 }
+public class Projectile { }
+public class SpawnObjectOnReloadPressed
+{
+    public GameObject SpawnObject = new GameObject();
+    public float tossForce, DelayTime;
+    public bool preventRotation;
+}
+public class ShovelGunModifier { public GameObject HoleVFX = new GameObject(); }
 
 namespace EtgMultiplayer
 {
@@ -48,6 +71,7 @@ namespace EtgMultiplayer
         private class RemoteWeaponDescriptor { }
         private class Peer
         {
+            public ushort remoteGunId;
             public ushort remoteOperationId;
             public byte remotePhase, remoteOperationFlags;
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
@@ -67,15 +91,21 @@ namespace EtgMultiplayer
         private Transform RemoteGunVfxReloadAnchor(RemoteGunVfxLease lease, Transform anchor, bool mirrored) { return anchor; }
         private void ReplayRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual) { }
         private void LogGunVfxFailure(string stage, Exception error) { throw new InvalidOperationException(stage, error); }
-        private void ReplayRemoteReloadSceneSpawn(Peer peer, RemoteGunVfxLease lease, int slot, RemoteGunVisual visual)
+        private ReloadSceneSnapshot CaptureReloadSceneSnapshot(RemoteGunVfxLease lease, Gun template, RemoteGunVisual visual)
+        { return new ReloadSceneSnapshot { valid = true }; }
+        private void StartCoroutine(IEnumerator routine) { routine.MoveNext(); }
+        private void LogReloadScene(string side, int slot, int gunId, string kind, string anchor, GameObject prefab) { }
+        private IEnumerator ReplayRemoteReloadSceneSpawnRoutine(int slot, ushort gunId,
+            GameObject prefab, ReloadSceneSnapshot snapshot, GameObject ghost, float delay, bool preventRotation)
         {
-            if (ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnOperationId, ref lease.lastReloadSceneSpawnAt, peer.remoteOperationId))
-                sceneSpawns++;
+            sceneSpawns++;
+            yield break;
         }
-        private void ReplayRemoteReloadSceneDig(Peer peer, RemoteGunVfxLease lease, int slot, RemoteGunVisual visual)
+        private IEnumerator ReplayRemoteReloadSceneDigRoutine(int slot, ushort gunId,
+            GameObject holeVfx, ReloadSceneSnapshot snapshot, GameObject ghost)
         {
-            if (ReloadSceneEventFresh(ref lease.lastReloadSceneDigOperationId, ref lease.lastReloadSceneDigAt, peer.remoteOperationId))
-                sceneDigs++;
+            sceneDigs++;
+            yield break;
         }
         private void ReplayRemoteReloadScenePlacedObject(Peer peer, int slot, RemoteGunVisual visual) { scenePlaced++; }
 
@@ -328,7 +358,7 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
-            Console.WriteLine("BOUNDARY actual queue/drain/operation flags, placed-visual publication slice, replay dedup, pool/count selection, reload scene dispatch and pose gate; Unity pools/resources/anchors/lease lookup and LifeOrb/child effects are stubs; no native execution.");
+            Console.WriteLine("BOUNDARY actual queue/drain/operation flags, placed-visual publication slice, replay dedup, pool/count selection, reload scene dispatch, Spawn/Dig entry methods and pose gate; Unity pools/resources/anchors/lease lookup, scene coroutines and LifeOrb/child effects are stubs; scene counters measure scheduling; no native execution.");
             MixedFireKinds(); BudgetAndOperations(); ReloadSameFlags(); ReloadMixedAndScene();
             OldGunAndQueueCapacity(); PoolFallback();
             Console.WriteLine("GUN-VFX-BATCH checks=" + checks + " failures=" + failures);

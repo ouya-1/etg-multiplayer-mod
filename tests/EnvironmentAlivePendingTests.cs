@@ -109,6 +109,7 @@ namespace EtgMultiplayer
         private const uint Magic = 0x4D475445;
         // External chest/bridge branches are outside this fixture's object boundary.
         private const byte EnvironmentChestCarried = 7, EnvironmentDragunBridge = 7;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private const int MaxPeers = 3;
         private const float FireplacePositionWaitSeconds = 1f;
         private sealed class Peer
@@ -179,6 +180,8 @@ namespace EtgMultiplayer
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new NotSupportedException(); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new NotSupportedException(); }
         private byte ApplyTorchRequest(TorchEvent value) { throw new NotSupportedException(); }
+        private byte ApplyTruthChestRequest(int id)
+        { throw new NotSupportedException("Truth chest requests are outside the environment alive fixture."); }
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { throw new NotSupportedException(); }
         private void LogBoth(string text) {}
         private void EnvironmentLogThrottled(string key, string text) {}
