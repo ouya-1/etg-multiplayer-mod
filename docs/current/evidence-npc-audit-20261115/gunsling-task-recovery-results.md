@@ -64,6 +64,6 @@ result.json记录502源文件、18引用、63PNG，compiler exit0、0error/102wa
 
 首失败、两正控及七变异的result.json均记录`SCRATCH_REMOVED_LOGS_RETAINED`；完整编译记录scratch清理DELETED/confirmed true/residual空，候选DLL及最小结果保留。本轮只读结果，没有删除、停止进程或再次执行。
 
-本证据先提交为`e9a34c06`，再以`d08db81a`正常merge指定main`1e7cb814`，包含Manuel PR1097；受检组合`dedd790a`为compat303/0.303.0，保CJ14接受13/12及HCP14。Gunsling任务产品、行为/schema夹具及runner相对49cf不变；组合完整编译结果已如实补记，主代理回传Erdos全票接受dedd。随后只补无任务提取依赖并按授权合入main2c55ce2c；该新组合完整编译及新增依赖/合解独核待回，不重复已结束局部。Issue/PR与统一推送安全核由主代理处理。
+本证据先提交为`e9a34c06`，再以`d08db81a`正常merge指定main`1e7cb814`，包含Manuel PR1097；受检组合`dedd790a`为compat303/0.303.0，保CJ14接受13/12及HCP14。Gunsling任务产品、行为/schema夹具及runner相对49cf不变；组合完整编译结果已如实补记，主代理回传Erdos全票接受dedd。随后以`d5cf0a38`只补无任务提取依赖，以`1e42bdaa`正常合入main2c55ce2c，并补新main Clone组合的空任务声明，版本与schema不变；具体依赖和既存缺口见冻结说明。该新组合完整编译及新增依赖/合解独核待回，不重复已结束局部。主线flow1098的业务277/0及五个合成观察FAIL按原证据保留。Issue/PR与统一推送安全核由主代理处理。
 
 合并检查发现main带入的23个flow1083/1087 JSON文件有既存行尾空白报告，已核这些文件与指定main相同，未顺手改写。此次新增证据和版本改动单独通过diff空白检查；暂存及提交树另过仓库安全检查，均不代产品测试。

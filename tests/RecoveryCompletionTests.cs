@@ -399,7 +399,14 @@ namespace EtgMultiplayer
         }
 #endif
         private void RestoreClientJournal(ClientRecoveryJournal journal) { }
-        private bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal) { return true; }
+        private bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal)
+        {
+#if CLONE_RECOVERY
+            if (journal.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling tasks are outside the Clone recovery fixture.");
+#endif
+            return true;
+        }
         private void TickNpcHostJournal(float dt) { }
         private void SelectRecoveredCharacter() { }
         private bool SelectCheckpointCharacter(byte character) { return true; }

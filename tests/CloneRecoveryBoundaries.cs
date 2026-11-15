@@ -18,6 +18,19 @@ namespace EtgMultiplayer
         private sealed class RecoveryInventory { public int currency; }
         private sealed class NpcContribution { }
         private sealed class NpcJailRecovery { }
+        private sealed class NpcGunslingTask { }
+        private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
+        { return new List<NpcGunslingTask>(); }
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the Clone recovery fixture.");
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new InvalidDataException("Gunsling task data is outside the Clone recovery fixture.");
+            return new List<NpcGunslingTask>();
+        }
         private sealed class PreparedNpcTradeRestore { }
         private sealed class RecoveryEscrowSnapshot { }
         private sealed class PendingDrop { public byte[] packet; public bool rejected; }

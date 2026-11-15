@@ -4,6 +4,8 @@
 
 最终组合已在证据提交`e9a34c06`之后正常merge指定main`1e7cb814`，merge提交`d08db81a`，保Manuel PR1097及现有流程修复；冻结`dedd790a`为compat303/0.303.0，CJ14接受13/12、HCP14不变。Gunsling任务产品、行为/schema夹具和runner相对49cf不变；局部结果仍归属49cf，未重跑。主代理独立完整编译dedd790a已完成：502src/18refs/63PNG、0error/102warnings、compiler/outer0、scratch清，具体输出见执行证据；不代全票独核。
 
+新增无任务依赖提交`d5cf0a38`后，以`1e42bdaa`正常merge指定main`2c55ce2c`，无冲突；保flow1094取消恢复与flow1098保护顺序，compat303/CJ14/HCP14不变。任务产品和专测仍未修改；新main的Clone提取组合另补空任务capture/read/write声明。交接消息的最终冻结commit供主代理完整编译，新增依赖及合解由独立核验者查看，不重复局部任务验证；main原五个合成观察FAIL保留，不当作已通过。
+
 ## 普通复现与修复范围
 
 客机正常接受Gunsling任务并付款，在Accepted对话仍显示时退出进程，或任务进行/失败/成功待领/已领奖后退出；按现有客户端journal恢复到同层。旧journal只恢复库存和通用原生状态，新的King和Manservantes仍从modeBegin开始，实际任务与库存脱节。已有MinusOne枪字段恢复、临时目标传输不等于恢复个人任务。
@@ -101,6 +103,7 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
 | npc-ox-recovery | NpcOxRecoveryTests仅补无任务表和restore/cleanup；其外层快照若有任务则抛范围外，不静默丢任务。无新增任务codec。 |
 | teleporter-eye | 实际只提取完整CaptureClientJournal和部分事务投影，TeleporterEyeTests补任务字段/capture；投影未含任务restore/cleanup，所以不补这些调用。 |
 | recovery-handshake / recovery-completion | 各自原fixture补NpcGunslingRecoveryReady；没有引入任务场景或完整任务状态模型。 |
+| 新main recovery-completion的CloneRecovery组合 | CloneRecoveryBoundaries补类型、capture/read/write；Completion的ready在该编译条件下拒绝非空任务。真实journal类型来自提取，未重复声明字段或扩大Clone场景。 |
 | npc-gunsling-challenge / room-admission | 两个fixture补ClearNetworkRooms所需空任务列表和范围外销毁入口；不执行任务FSM恢复。 |
 | npc-interaction native IL | 已有CJ常量断言改14；不把程序集检查升级为游戏行为验收。 |
 
@@ -109,3 +112,5 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
 已排除无新增依赖的入口：Ark只提取preload、ACK completion和framing，不提取任务capture/restore/ready/ClearNetworkRooms，HCP14拒旧13的断言不变；boss-walls对ClearNetworkRooms仅做源码Contains，不编译其方法体；NPC mode/personal runner已提取所有具名partial安装声明，无需新增fake。
 
 静读同时看到的既存缺口保持未修、未执行：journal-income仍有11/10及future12的旧断言与旧hash入口；Ox仍有framing固定12的旧断言；Income/SaveSlot/Jail/Ox的部分完整Capture/Commit提取已缺flow1063的TickTeleporterJournalPosition/pendingTeleporterJournalPosition或positionPending/positionBeforeRoomReplay声明。以上在dedd父输入已存在，不能宣称本次最小接线使这些旧套整体可编译/通过；也不伪记一次未执行的COMPILE_FAILED。历史原结果保留。
+
+合入2c55ce2c时RecoveryCompletionTests自动保留本票ready声明及主线保护顺序场景，随后补Clone编译条件下的范围外判定。合入的27个flow1094/1098 JSON既存行尾空白与指定main相同，未改写；本票差异单独检查，安全核不代编译。未执行旧hash入口或任何产品/夹具编译。
