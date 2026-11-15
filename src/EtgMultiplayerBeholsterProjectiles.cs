@@ -108,27 +108,14 @@ namespace EtgMultiplayer
                 NoteBeholsterProjectileCapture(gun, shot);
                 return;
             }
-            List<ProjectileModule> modules = gun.Volley != null
-                ? gun.Volley.projectiles : new List<ProjectileModule> { gun.DefaultModule };
-            for (int m = 0; m < modules.Count && m < 256; m++)
+            for (int matchMode = 0; matchMode < 2; matchMode++)
             {
-                ProjectileModule module = modules[m];
-                if (module == null) continue;
-                for (int i = 0; i < module.projectiles.Count && i < 256; i++)
-                    if (ProjectileMatches(module.projectiles[i], shot, false))
-                    {
-                        RegisterHostProjectile(shot, source.owner, 1, (ushort)gun.PickupObjectId, (byte)m, (byte)i);
-                        NoteBeholsterProjectileCapture(gun, shot);
-                        return;
-                    }
-                if (module.chargeProjectiles == null) continue;
-                for (int i = 0; i < module.chargeProjectiles.Count && i < 256; i++)
-                    if (ProjectileMatches(module.chargeProjectiles[i].Projectile, shot, false))
-                    {
-                        RegisterHostProjectile(shot, source.owner, 2, (ushort)gun.PickupObjectId, (byte)m, (byte)i);
-                        NoteBeholsterProjectileCapture(gun, shot);
-                        return;
-                    }
+                NetworkProjectile description = DescribeGunShot(gun, shot, matchMode, false);
+                if (description == null) continue;
+                RegisterHostProjectile(shot, source.owner, description.kind, description.template,
+                    description.module, description.variant);
+                NoteBeholsterProjectileCapture(gun, shot);
+                return;
             }
         }
 

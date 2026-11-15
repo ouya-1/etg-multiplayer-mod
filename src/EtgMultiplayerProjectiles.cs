@@ -915,17 +915,13 @@ namespace EtgMultiplayer
             Gun gun = actor.aiShooter != null ? actor.aiShooter.CurrentGun : null;
             if (gun != null)
             {
-                List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles : new List<ProjectileModule> { gun.DefaultModule };
-                for (int m = 0; m < modules.Count && m < 256; m++)
+                for (int matchMode = 0; matchMode < 2; matchMode++)
                 {
-                    ProjectileModule module = modules[m];
-                    for (int i = 0; i < module.projectiles.Count && i < 256; i++)
-                        if (ProjectileMatches(module.projectiles[i], projectile, false))
-                        { RegisterHostProjectile(projectile, owner, 1, (ushort)gun.PickupObjectId, (byte)m, (byte)i); return; }
-                    if (module.chargeProjectiles != null)
-                        for (int i = 0; i < module.chargeProjectiles.Count && i < 256; i++)
-                            if (ProjectileMatches(module.chargeProjectiles[i].Projectile, projectile, false))
-                            { RegisterHostProjectile(projectile, owner, 2, (ushort)gun.PickupObjectId, (byte)m, (byte)i); return; }
+                    NetworkProjectile description = DescribeGunShot(gun, projectile, matchMode, false);
+                    if (description == null) continue;
+                    RegisterHostProjectile(projectile, owner, description.kind, description.template,
+                        description.module, description.variant);
+                    return;
                 }
             }
             string key = actor.EnemyGuid + ":" + projectile.name;
@@ -1834,16 +1830,7 @@ namespace EtgMultiplayer
                 }
                 return overridePrefab;
             }
-            Gun source = PickupObjectDatabase.GetById(state.template) as Gun;
-            if (source == null) return null;
-            ProjectileModule module = source.Volley != null
-                ? state.module < source.Volley.projectiles.Count ? source.Volley.projectiles[state.module] : null
-                : source.DefaultModule;
-            if (module == null) return null;
-            if (state.kind == 1) return state.variant < module.projectiles.Count ? module.projectiles[state.variant] : null;
-            if (state.kind == 2 && module.chargeProjectiles != null && state.variant < module.chargeProjectiles.Count)
-                return module.chargeProjectiles[state.variant].Projectile;
-            return null;
+            return ResolvePlayerShotPrefab(state);
         }
 
         // The enemy prefab named by the guid, loaded from the database without
