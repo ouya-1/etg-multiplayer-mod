@@ -372,6 +372,9 @@ namespace EtgMultiplayer
                 Peer peer = host.AdmitShotRecipient(101); host.Step();
                 RequireAdmissionFrame(host, host.AdmissionEntry(projectile), peer, 2);
             });
+#if PLAYER_SHOT_RELAY
+            RunPlayerShotRelayTests();
+#else
             Case("admission1051-relay-unchanged", delegate {
                 EtgMultiplayerPlugin sender = Client(1), host = Host(); byte[] packet = Packet(sender);
                 Relay(host, packet); host.Step();
@@ -389,6 +392,7 @@ namespace EtgMultiplayer
                 Require(entry.ended && host.ShotPacketsTo(old.handle).Count == 0,
                     "Relay terminal state gained a newly admitted recipient.");
             });
+#endif
         }
     }
 }

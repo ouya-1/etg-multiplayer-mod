@@ -343,7 +343,7 @@ namespace EtgMultiplayer
         {
             checks++;
             try { Reset(); body(); Console.WriteLine("PASS " + name); }
-            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + " :: " + error.GetType().Name + ": " + error.Message); }
+            catch (Exception error) { failures++; Console.WriteLine((error is InvalidOperationException ? "FAIL " : "ERROR ") + name + " :: " + error.GetType().Name + ": " + error.Message); }
         }
         private static void Reset()
         {
