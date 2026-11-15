@@ -79,15 +79,13 @@ try {
         # type. The fixture never supplies a conflicting selector signature.
         $selectorType = $selector.ReturnType.ToString()
         if ($selectorType -cne 'void' -and $selectorType -cne 'bool') { throw 'UNSUPPORTED_UDP_SELECTOR_RETURN_TYPE' }
-        $classifier = (Member $steamSource 'ClassDeclarationSyntax' 'SteamJoinTargets').ToString()
-        $targetEnum = (Member $steamSource 'EnumDeclarationSyntax' 'SteamJoinTarget').ToString()
         if ($variant.name -eq 'no-family') {
             $family = [regex]::new('\s*\|\|\s*address\.AddressFamily\s*!=\s*AddressFamily\.InterNetwork')
             if ($family.Matches($parser).Count -ne 1) { throw 'FAMILY_NEGATIVE_CONTROL_TARGET_MISSING' }
             $parser = $family.Replace($parser, '')
         }
         $prepared = $fixture + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
-            $parser + "`n" + $begin + "`n" + $selector.ToString() + "`n} `n" + $targetEnum + "`n" + $classifier + "`n}`n"
+            $parser + "`n" + $begin + "`n" + $selector.ToString() + "`n} }`n"
         $sourcePath = Join-Path $output ($variant.name + '.generated.cs')
         $exePath = Join-Path $output ($variant.name + '.exe')
         $compileLog = Join-Path $output ($variant.name + '.compile.log')
@@ -97,7 +95,8 @@ try {
         [IO.File]::WriteAllText($sourcePath, $prepared, [Text.UTF8Encoding]::new($false))
         $compileArgs = @('/nologo', '/noconfig', '/target:exe',
             ('/reference:' + (Join-Path ([IO.Path]::GetDirectoryName($compiler)) 'System.dll')),
-            ('/out:' + $exePath), $sourcePath)
+            ('/reference:' + (Join-Path ([IO.Path]::GetDirectoryName($compiler)) 'System.Core.dll')),
+            ('/out:' + $exePath), $sourcePath, $steamPath)
         $receipt = [ordered]@{
             variant = $variant.name; sourceRoot = $variant.root; productFiles = @($modPath, $menuPath, $steamPath)
             selectorReturnType = $selectorType; expectedRegression = $variant.regression
