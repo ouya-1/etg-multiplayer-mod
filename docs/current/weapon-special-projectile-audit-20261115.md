@@ -20,7 +20,7 @@
 
 基线`f46321dd`的#1060真实蓄力倍率/临时模块List、#1061运行时剑反射资格已PR1062合入`c33f8027`，各3/3关闭。保并行个人奖励main294，本批compat295/plugin0.295.0、wire255；stats108B/快照104B每行，0x30仍52B。#1060候选23/0，真基线七布局＋五消费者指定失败；Presentation104/0，StatsConvergence62/0。#1061当前20/0（含原1048八项）、真基线精确八Sword失败/十二过，AST9项单列。独核及最终`a9d1145a`完整497源编译0错误/102警告完成；源码已合入、实机未验，原生/模型及首样本边界见证据。274 override正常资源反例已闭合，方案尚未实施，不建仅发现的票。
 
-当前基线`a25bc9bf`：#1068钻头选敌、#1069中继接纳/首末态均PR1070待合，限定各3/3，保监牢主线后compat297/plugin0.297.0。Bore16/0、真基线七指定失败/九过、Homing10/0；relay production178/0＋model16/0，真基线八指定失败，NoRecordFilter变异唯一指定失败，独核及最终499源编译完成。TerminalReplay0x10保持52B，分姿态/结束头，未birth原目标在原0.75秒期限内先末态；不保证下游呈现，End-first/未知首terminal保持。旧Admission入口已归Relay并退役过期断言，原P1静态发现与变异证据分开。钻头眩晕/爆炸及未birth恢复积压另待修。
+基线`a25bc9bf`的#1068钻头选敌、#1069中继接纳/首末态已PR1070合入`978fa53e`，各3/3关闭，保监牢主线后compat297/plugin0.297.0。Bore16/0、真基线七指定失败/九过、Homing10/0；relay production178/0＋model16/0，真基线八指定失败，NoRecordFilter变异唯一指定失败，独核及最终499源编译完成。TerminalReplay0x10保持52B，分姿态/结束头，未birth原目标在原0.75秒期限内先末态；不保证下游呈现，End-first/未知首terminal保持。旧Admission入口已归Relay并退役过期断言，原P1静态发现与变异证据分开。源码已合入、实机未验，钻头眩晕/爆炸及未birth恢复积压另待修。
 
 ## 本轮修复范围
 
