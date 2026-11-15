@@ -24,6 +24,8 @@
 
 ## 本轮修复范围
 
+基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已进入[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)，产品350ff173/960cc664整合a04a8009/3b221266，候选compat302/plugin0.302.0。两票各0/3（+0），具体产品独核与夹具准备中；包长保持，mesh中继封套保原射手binding故提升兼容。未实机、未使用WINDOW、未部署发行。
+
 基线`3333de2a`的#1077恢复期未birth目标积压与#1078真实蓄力枪口池身份已由[PR1080](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1080)合入`a9a33930`，各3/3（+3，仅限定源码/离线）关闭。保并行NPC/传送后compat301/plugin0.301.0；footer42B、pose91B、副手56保持，footprint74。恢复21/0与两项补强2/0及真负控，枪口47/0与真基线38指定失败、组合delta3/0、五套相邻回归、独核与最终501源编译完成。#1077只退休恢复中未birth receipt，保已birth End；#1078规范DB地址随同类批次传递并排除重放回采。初次地址误入PosePayloadHash已修正，排除完整footer；不扩同seq接纳。旧编译失败/原r1缺证另保，源码已合入、实机未验、未用WINDOW。
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
@@ -82,8 +84,8 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 网格材质反驳：121 Energy Cannon＋204正常可染色，原始材质EmissivePower约60.4/ColorPower39.9；0x79消费者复制当前sprite definition材质后换同属性shader，ColorPower有自然来源，不能因未传字段就说重置7。发光shader实读无BRIGHTNESS_CLAMP_ON变体；333＋204非发光shader ON仅做RGB/HSV往返，未闭合可见亮度差。713不同子sprite ColorPower线索依赖INACTIVE协同且本体EXCLUDED，不能强生充正常证据；107为Raiden，染色方法为空。无实机/像素结论，不据此建票或扩大为全部材质已验。
 - 274 Matter/Antimatter实际rawVolley第0 SemiAutomatic、第1 Charged，1.5秒条目UsedProperties48含muzzle override而不含UsesVfx。正常蓄满释放的End分支第0返回false，第1实际选override。普通VFX_Matter_Antimatter_Muzzleflash动画1帧/18fps，override VFX_Crestfallen_Gun_Muzzleflash动画10帧/23fps；旧捕获分类Normal丢身份。#1078候选以规范地址(274,1,0)传递，当前枪与胶带来源按完整池配置固定首个等价项；274为All单组，多组随机选组与DB外资源不冒覆盖。
 - 瞬时全房弹：481实际0.25秒Charged发Camera_Gun_Projectile；618仅1.5秒强档/耗弹5发Mega_Flash，弱档普通弹。两者InstantlyDamageAll.Move调用弹丸房间ApplyActionToNearbyEnemies，内部私有activeEnemies不经过GetActiveEnemies，现Homing/Bore钩子不能补。可按lambda.Target真实Instant实例单次选候选，保原radius/距离/ProcessEnemy；未实施。481初始无slow/stun，618有0倍率慢速1秒hold/0.5秒out；命中通道可送伤害但不携慢速，现RadialSlowComposition仅host，不能把选敌窄修称全部玩法同步。资源/源码只读，无实机。
-- 198 Ashes of a Gunslinger普通module0/variant0的Boo_Projectile启用flight/complex/aimAtEnemies，母弹存活超过2秒时正常发1枚Boo_Small；协同135只把间隔乘0.33。Update调用GetRandomActiveEnemy(false)直接读取空的原生房间表，现Homing/Bore查询替换不能补。独立资源/源码已核，最小候选将仅此调用接现复制体候选、保随机与harmless规则/原空或重复break及Owner传递；不把母弹提前死亡算缺陷，不冒子弹伤害/像素结论，产品准备中。
-- 0x79席位复用：显式离席释放slot后新participant从mesh1起，旧(slot,id) tombstone可挡到全局Clear；同身份恢复ACK104续ID不属此缺陷。两份独立源审接受复用playerShotOwners接纳/退休五表、按原射手binding封套中继的最小方案；同时会让mesh遵守已有恢复门租约退休语义，不只影响离席。产品准备中，不新增独立namespace系统。
+- 198 Ashes of a Gunslinger普通module0/variant0的Boo_Projectile启用flight/complex/aimAtEnemies，母弹存活超过2秒时正常发1枚Boo_Small；协同135只把间隔乘0.33。Update直接读空原生房间表，Homing/Bore不能补。#1090/PR1092候选只替此查询、用已初始化p接现复制体候选，保随机/harmless规则、原空或重复break及Owner传递；不把母弹提前死亡算缺陷，不冒子弹伤害/像素结论。
+- 0x79席位复用：显式离席释放slot后新participant从mesh1起，旧(slot,id) tombstone可挡到全局Clear；同身份恢复ACK104续ID不属此缺陷。#1089/PR1092候选复用playerShotOwners接纳/退休五表、按原射手binding封套中继；同时让mesh遵守已有恢复门租约退休语义，不只影响离席，不新增独立namespace系统。
 - 生产恢复：恢复未完成的已接纳peer身份有效且周期Hello保活，Due阻挡发送，结束条目可占满本地1024额度。#1077候选使初捕/local及relay补目标跳恢复门，扫描退休未birth目标；保accepted tuple以在门开后新live重建。已birth End/普通WouldBlock保留，原256扫描预算不变、非一帧全释放。普通离线8秒清目标，不能概称断网必永久积压；未新增TTL。
 
 ## 证据口径
