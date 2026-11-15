@@ -59,7 +59,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 
 这些是尚未交付的审计线索，不新增只有发现而没有修复PR的功能票，不把旧票缺证改成失败：
 
-- 特殊选敌：CerebralBore、InstantDamageOneEnemy和SpawnProjModifier自动瞄敌分支读取原生房间敌人集合；复制体注册/AI禁用与Predator既有专项适配需逐条对照，保原目标标记及随机规则。
+- 特殊选敌：CerebralBore已#1068候选修查询并取得正反控，PR1070待合。InstantDamageOneEnemy、SpawnProjModifier自动瞄敌分支仍需逐条对照复制体注册与原算法；前者实际正常枪绑定尚未找到，不凭类存在宣称可达。
 - #1030普通Homing已仅替换ModifyVelocity查询，传真实m_projectile、按弹丸room/当前floor取replica，保原算法/host路径。实际593/45/6配置半径10/6/5、角速540/500/600只作输入证据；原Homing源码只临时参与CLR算法/Harmony验证，不是游戏程序集或实机轨迹验收。
 - #1028实例→租约反向索引在SpawnManager/PrefabPool自然回池时解除，主动退休/驱逐先摘除再回池；#1029同类分批，装填op不变，以已接纳pose序号区分其后续fire批。均无实机收益或像素结论。
 - 装填分支：550实际HoleVFX为无子对象的VFX_Shovel_Hole（pathId6680389880248643878），5帧/10fps/Once无帧事件、无killer，普通自动播放结束不回池，撤回自然结束→跨借用误收推断。切枪/容量退休后的池对象协程空转已由#1036收口，无性能收益实测。ReloadSceneEventFresh相同op超0.5秒再消费旧bit已闭合到逐帧render和至少3秒pose保鲜，归#1041；普通196实际reloadTime=0、RequiresActualReload=false、reload动画7帧/10fps，合法再次DoSpawn时非reload会递增op，不作为“同reload多按同op”的实机证据。#228失败/UNCOVERED保留。
@@ -75,10 +75,12 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
 - 冗余候选：RocketSync空集合快照已#1022窄修；SpawnManager非池Despawn已Destroy而调用方再次Destroy仍待核。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
 - 反射暂停误退休已#1048修复并完成真实调用链正反控；冻结沿最后有效世界采样，连续丢包超过0.75秒仍可能TTL退休，非精确授权瞬间像素。原生采纳缺口独核成立：脚本仍可改速度、原Shooter/碰撞例外/mask及AI伤害分类不变、旧距离继续累计。远端没有真实PlayerController；把Owner填主机玩家会串属性/回调，简单置null也会被移动、Silencer及碰撞当敌弹。修host mask还必须避免client已反射副本重复提伤害请求；旧adopted归属应在后续真实归属变化时终止。不能仅补几个调用宣称完整原生修复，不重跑ReflectBullet随机/缩放/回调或整剑伤害。
-- 剑资格归#1061：实际子弹过去Uncle Bullet Gift给574 Wonderboy，HeroSwordDoesntBlank=true；417/813为false，走消弹。AgunimReflect1实际bank reflect真弹在Fire返回后设IsReflectedBySword=true，假弹不设，Phantom同prefab不同脚本不能统一赋true。0x30未带运行时位；拟flags0x40，普通/prepared/commit及反射snapshot保位，支持false清旧池状态。出生记录在Fire内已冻结，第一包可能早于赋值，后续真实采样才修正；不改模板/冻结首包，不冒首帧可反射或旧夹具默认true为证。
-- 蓄力归#1060：354 Military Training实际stat25乘1.2，陆战队起始含354；328唯一0.6秒档UsesVfx，池VFX_Charge_Shot_Charge，原生约0.5秒跨档、远端仅累加DeltaTime约0.6秒，时间为源码推导。现役stats19项无25；恢复记录虽存被动/修饰符，charge消费者不用。ResolveChargedModule在每次有效远端主手Charge绘制、档位相同早退前构造List；拟遍历原列表，保空表不fallback及第一合格优先，无GC/FPS实测。双持charge完整表现与接收起点偏差不在此票。
+- 剑资格#1061已合：实际574 Wonderboy及Agunim真/假弹资源脚本对应成立，0x30 flags0x40传实际值，Apply与反射snapshot保位，false清旧对象状态。出生记录在Fire内已冻结，第一包可能早于赋值，后续采样才修正；不改模板/冻结首包，不冒首帧可反射。417/813消弹、Phantom不同脚本边界保留。
+- 蓄力#1060已合：354 Military Training stat25乘1.2、328的0.6秒UsesVfx档为实际反例；现役stats已20项含25，charge消费者按所属slot倍率累计。ResolveChargedModule已移临时List，保空列表不fallback及第一合格优先，无GC/FPS实测；双持完整charge、首份stats前默认1和接收起点偏差保留。
 - 网格材质反驳：121 Energy Cannon＋204正常可染色，原始材质EmissivePower约60.4/ColorPower39.9；0x79消费者复制当前sprite definition材质后换同属性shader，ColorPower有自然来源，不能因未传字段就说重置7。发光shader实读无BRIGHTNESS_CLAMP_ON变体；333＋204非发光shader ON仅做RGB/HSV往返，未闭合可见亮度差。713不同子sprite ColorPower线索依赖INACTIVE协同且本体EXCLUDED，不能强生充正常证据；107为Raiden，染色方法为空。无实机/像素结论，不据此建票或扩大为全部材质已验。
 - 274 Matter/Antimatter实际rawVolley第0 SemiAutomatic、第1 Charged，1.5秒条目UsedProperties48含muzzle override而不含UsesVfx。正常蓄满释放的End分支第0返回false，第1实际选override。普通VFX_Matter_Antimatter_Muzzleflash动画1帧/18fps，override VFX_Crestfallen_Gun_Muzzleflash动画10帧/23fps；捕获却分类Normal、footer丢池身份、接收选普通池。事件正常到达也选错，0x77弹丸描述不能补枪口池；正在核最小身份传递和批次规则，未实现/未实机。
+- 瞬时全房弹：481实际0.25秒Charged发Camera_Gun_Projectile；618仅1.5秒强档/耗弹5发Mega_Flash，弱档普通弹。两者InstantlyDamageAll.Move调用弹丸房间ApplyActionToNearbyEnemies，内部私有activeEnemies不经过GetActiveEnemies，现Homing/Bore钩子不能补。可按lambda.Target真实Instant实例单次选候选，保原radius/距离/ProcessEnemy；未实施。481初始无slow/stun，618有0倍率慢速1秒hold/0.5秒out；命中通道可送伤害但不携慢速，现RadialSlowComposition仅host，不能把选敌窄修称全部玩法同步。资源/源码只读，无实机。
+- 生产保留线索：恢复未完成的已接纳peer身份有效且周期Hello保活，Due阻挡发送，结束条目仍占本地1024额度；持续正常开火可挤满而影响健康队友新弹捕获。普通离线8秒会清目标、偶发Failed后Sent可收尾，不能概称断网必永久WouldBlock。正在核恢复边界/接收清空以定最小修法，未新增TTL或理论guard、未建仅发现的票。
 
 ## 证据口径
 
