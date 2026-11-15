@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     {
         private Guid participantId = Guid.NewGuid();
         private bool recoveryRuntimeEnabled = true;
+        private bool settlementPending, settlementFinalized, ClientRecoveryBlocked, CheckpointLocalBlocked;
         private object currentFloorDescriptor = new object();
         private int npcRewardOriginGeneration, writes;
         private bool writeFails;

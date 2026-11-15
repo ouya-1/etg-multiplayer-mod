@@ -11,7 +11,8 @@ param(
         'pending-clear', 'loader-mode', 'scene-clears-mode', 'readiness-mode', 'checkpoint-mode',
         'checkpoint-reset', 'restore-mode', 'checkpoint-format', 'compatibility',
         'missing-reset-hook', 'reset-retry', 'drop-reset', 'pickup-reset', 'observe-reset',
-        'recovery-reset', 'recovery-repeat', 'recovery-factory-flag', 'ack-factory-health', 'ack-host-down')]
+        'recovery-reset', 'recovery-repeat', 'recovery-factory-flag', 'ack-factory-health', 'ack-host-down',
+        'applied-admission', 'applied-tick', 'applied-factory-flag', 'same-floor-reset')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -113,7 +114,7 @@ if ($Suite -eq 'entry') {
     $continuation = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerHostContinuation.cs') 'EtgMultiplayerPlugin'
     $members['HandleHostRestoreChunk'] = (Read-Member $continuation 'HandleHostRestoreChunk').ToString()
     $reconnect = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerReconnect.cs') 'EtgMultiplayerPlugin'
-    foreach ($name in @('ClientInventoryPreparation', 'ClearClientInventoryPreparation', 'ClientInventoryPreparationMatches',
+    foreach ($name in @('clientRecoveryArkFactoryReset', 'ClientInventoryPreparation', 'ClearClientInventoryPreparation', 'ClientInventoryPreparationMatches',
         'RequireClientInventoryPreparation', 'PrepareRecoveryForFloorLoad')) {
         $members[$name] = (Read-Member $reconnect $name).ToString()
     }
@@ -168,9 +169,13 @@ if ($Suite -eq 'entry') {
         'observe-reset' = @('ObserveLocalDrop', 'if (ArkController.IsResettingPlayers) return;', ';')
         'recovery-reset' = @('PrepareRecoveryForFloorLoad', 'ResetArkPlayer(player, currentFloorDescriptor.arkReset);', ';')
         'recovery-repeat' = @('PrepareRecoveryForFloorLoad', 'if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)', 'if (false)')
-        'recovery-factory-flag' = @('PrepareRecoveryForFloorLoad', 'prepared.arkFactoryReset = currentFloorDescriptor.arkReset == 1;', 'prepared.arkFactoryReset = false;')
-        'ack-factory-health' = @('ApplyClientRecoveryCompletion', '&& (clientInventoryPreparation == null || !clientInventoryPreparation.arkFactoryReset)', '')
+        'recovery-factory-flag' = @('PrepareRecoveryForFloorLoad', 'clientRecoveryArkFactoryReset = currentFloorDescriptor.arkReset == 1;', 'clientRecoveryArkFactoryReset = false;')
+        'ack-factory-health' = @('ApplyClientRecoveryCompletion', '&& !clientRecoveryArkFactoryReset', '')
         'ack-host-down' = @('ApplyClientRecoveryCompletion', 'bool hostDown = life.downed && life.deaths > life.revivedDeaths;', 'bool hostDown = false;')
+        'applied-admission' = @('AcceptFloorDescriptor', '(!clientRecoveryRequired || clientRecoveryApplied)', '!clientRecoveryRequired')
+        'applied-tick' = @('TickExplicitFloor', '(!clientRecoveryRequired || clientRecoveryApplied)', '!clientRecoveryRequired')
+        'applied-factory-flag' = @('TickExplicitFloor', 'if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;', ';')
+        'same-floor-reset' = @('AcceptFloorDescriptor', 'byte arkReset = !newSession && floor.generation > myFloor && !floor.resume', 'byte arkReset = !newSession && !floor.resume')
     }
     if ($NegativeControl -eq 'compatibility') {
         $members['CompatibilityRevision'] = 'public const int CompatibilityRevision = 0;'
@@ -211,7 +216,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false
-    boundary = 'Extracted product entry, complete Accept/Tick, loader, checkpoint envelope, restore admission, three pickup hooks, complete recovery preparation and ACK apply/publish; native ResetPlayers/ResetToFactorySettings source. Engine, readiness, inventory restoration, completion capture/lease validation, player payload, journal serialization, chunk transport and equipment endpoints are stand-ins. No native aiming, Unity, Steam or pixel acceptance.'
+    boundary = 'Extracted product entry, complete Accept/Tick, loader, checkpoint envelope, restore admission, three pickup hooks, complete recovery preparation and ACK apply/publish; native ResetPlayers/ResetToFactorySettings source. Engine, readiness, inventory restoration, post-install Applied notification, completion capture/lease validation, player payload, journal serialization, chunk transport and equipment endpoints are stand-ins. No native aiming, Unity, Steam or pixel acceptance.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))

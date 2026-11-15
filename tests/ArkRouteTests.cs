@@ -329,7 +329,7 @@ namespace EtgMultiplayer
         }
         private ClientRecoveryJournal pendingClientJournal;
         private ClientInventoryPreparation clientInventoryPreparation;
-        private bool recoveryRuntimeEnabled = true, clientRecoveryApplied, clientRecoveryInventoryPrepared;
+        private bool recoveryRuntimeEnabled = true, clientRecoveryApplied;
         private int inventoryRestores;
         private static bool NativePlayerInputReady(PlayerController player) { return player.CurrentInputState == PlayerInputState.AllInput; }
         private static void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { }
@@ -550,7 +550,7 @@ namespace EtgMultiplayer
             Check(player.inventory.destroys == 0 && player.inventory.guns[0].PickupObjectId == 901 && player.HasActiveItem(903)
                 && player.HasPassiveItem(902) && player.healthHaver.health == 1f && player.IsVisible && player.inputs.Count == 0,
                 "client gunslinger keeps equipment and health while releasing Ark input");
-            foreach (string condition in new[] { "downed", "ghost", "dead", "resume", "recovery", "new-session" })
+            foreach (string condition in new[] { "downed", "ghost", "dead", "resume", "new-session" })
             {
                 Fresh(true); player = GameManager.Instance.PrimaryPlayer;
                 FloorDescriptor floor = Floor("fs_pilot", 0, 1);
@@ -558,12 +558,10 @@ namespace EtgMultiplayer
                 if (condition == "ghost") player.IsGhost = true;
                 if (condition == "dead") player.healthHaver.health = 0f;
                 if (condition == "resume") floor.resume = true;
-                if (condition == "recovery") Instance.clientRecoveryRequired = true;
                 if (condition == "new-session") floor.epoch++;
                 Instance.AcceptFloorDescriptor(BuildFloorDescriptor(floor));
                 Check(Instance.clientArkReset == 0, "ineligible arrival does not arm normal reset " + condition);
                 Instance.localDowned = player.IsGhost = false; player.healthHaver.health = 1f;
-                Instance.clientRecoveryApplied = true;
                 Instance.TickExplicitFloor(0.1f);
                 Check(player.inventory.destroys == 0, "load never rechecks an initially ineligible arrival into reset " + condition);
             }
@@ -650,7 +648,7 @@ namespace EtgMultiplayer
             Instance.TickExplicitFloor(0.1f);
             CheckFactory(player, "cross-floor recovery factory");
             Check(Instance.inventoryRestores == 1 && Instance.clientInventoryPreparation.completed
-                && Instance.clientInventoryPreparation.arkFactoryReset, "cross-floor restore records completed factory preparation");
+                && Instance.clientRecoveryArkFactoryReset, "cross-floor restore records completed factory preparation");
             Instance.TickExplicitFloor(2f);
             Check(Instance.inventoryRestores == 1 && player.inventory.destroys == 1 && GameManager.Instance.loads == 2,
                 "cross-floor retry never reapplies saved inventory or factory reset");
@@ -662,7 +660,8 @@ namespace EtgMultiplayer
             Check(Instance.localVitals.damageTaken == 12 && Instance.localVitals.armorLost == 3 && Instance.localVitals.deaths == 4
                 && player.DeathsThisRun == 4 && Instance.nextHitSequence == 8 && Instance.nextDropId == 9,
                 "factory ACK retains captured statistics deaths and recovery counters");
-            Check(!Instance.clientRecoveryRequired && Instance.clientInventoryPreparation == null && completion.completed,
+            Check(!Instance.clientRecoveryRequired && Instance.clientInventoryPreparation == null
+                && !Instance.clientRecoveryArkFactoryReset && completion.completed,
                 "factory ACK publishes and clears preparation");
             RecoveryArrival("fs_robot", 0, 1, 1, 0); player = GameManager.Instance.PrimaryPlayer;
             player.characterIdentity = PlayableCharacters.Robot; player.ForceZeroHealthState = true;
@@ -689,8 +688,17 @@ namespace EtgMultiplayer
                 if (scenario == "dead-body") Instance.pendingClientJournal.inventory.health = 0f;
                 if (scenario == "host-resume") Instance.clientHostResumeRequired = true;
                 Instance.TickExplicitFloor(0.1f);
-                Check(player.inventory.destroys == 0 && (Instance.clientInventoryPreparation == null
-                    || !Instance.clientInventoryPreparation.arkFactoryReset), "recovery avoids factory reset " + scenario);
+                Check(player.inventory.destroys == 0 && !Instance.clientRecoveryArkFactoryReset,
+                    "recovery avoids factory reset " + scenario);
+                if (scenario == "same-floor")
+                {
+                    Check(Instance.inventoryRestores == 0 && Instance.clientInventoryPreparation == null,
+                        "same-floor journal bypasses pre-load inventory restore and factory reset");
+                    Instance.clientLoadingFloor = null;
+                    Instance.TickExplicitFloor(0.1f);
+                    Check(Instance.inventoryRestores == 0 && player.inventory.destroys == 0,
+                        "same-floor journal load retry does not replay inventory or factory reset");
+                }
                 if (scenario == "gunslinger")
                 {
                     Check(player.IsVisible && player.inputs.Count == 0 && player.HasActiveItem(903), "gunslinger recovery releases Ark with saved equipment");
@@ -703,6 +711,85 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void TestAppliedRecoveryTransition()
+        {
+            foreach (byte reset in new byte[] { 1, 2 })
+            {
+                RecoveryArrival("tt_bullethell", 0, 0, 1, 0);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                ClientRecoveryJournal oldJournal = Instance.pendingClientJournal;
+                Instance.TickExplicitFloor(0.1f);
+                Check(Instance.inventoryRestores == 1 && Instance.clientInventoryPreparation != null
+                    && Instance.clientInventoryPreparation.completed && player.HasPassiveItem(902)
+                    && player.HasActiveItem(903) && player.healthHaver.health == oldJournal.inventory.health,
+                    "old journal inventory installed before pending-ACK transition " + reset);
+                Instance.nativeReady = true;
+                Instance.TickExplicitFloor(0.1f);
+                Check(Instance.lastFollowedFloor == 2 && Instance.clientLoadingFloor == null,
+                    "restored previous floor completes native load before next Ark " + reset);
+                Instance.clientRecoveryApplied = true;
+                Instance.nativeReady = false;
+                Gun currentGun = new Gun { PickupObjectId = 911 };
+                PassiveItem currentPassive = new PassiveItem { PickupObjectId = 912 };
+                PlayerItem currentActive = new PlayerItem { PickupObjectId = 913 };
+                player.inventory.guns.Clear(); player.inventory.guns.Add(currentGun);
+                player.passiveItems.Clear(); player.passiveItems.Add(currentPassive);
+                player.activeItems.Clear(); player.activeItems.Add(currentActive);
+                player.healthHaver.health = 2f;
+                player.IsVisible = false; player.SetInputOverride("ark");
+                FloorDescriptor next = Floor(reset == 1 ? "fs_pilot" : "tt_bullethell", reset == 1 ? (byte)0 : (byte)2, reset);
+                next.generation = 3;
+                byte[] packet = BuildFloorDescriptor(next);
+                Instance.AcceptFloorDescriptor(packet);
+                Check(Instance.clientRecoveryRequired && Instance.clientRecoveryApplied && Instance.clientArkReset == reset
+                    && Instance.myFloor == 3 && Instance.inventoryRestores == 1
+                    && ReferenceEquals(Instance.pendingClientJournal, oldJournal),
+                    "applied recovery awaiting ACK admits next-floor Ark action " + reset);
+                GameManager.Instance.throwNextLoad = true;
+                Instance.TickExplicitFloor(0.1f);
+                Check(Instance.inventoryRestores == 1 && Instance.clientArkReset == 0 && Instance.clientLoadingFloor == null
+                    && Instance.recoveryErrors == 0, "applied next-floor reset does not reinstall old journal before load retry " + reset);
+                if (reset == 1) CheckFactory(player, "applied recovery next-floor factory");
+                else Check(player.inventory.destroys == 0 && ReferenceEquals(player.inventory.guns[0], currentGun)
+                    && ReferenceEquals(player.passiveItems[0], currentPassive) && ReferenceEquals(player.activeItems[0], currentActive)
+                    && player.healthHaver.health == 2f && player.CharacterUsesRandomGuns && player.IsVisible && player.inputs.Count == 0,
+                    "applied recovery next-floor keep preserves progressed equipment and health");
+                Check(Instance.clientRecoveryArkFactoryReset == (reset == 1), "next-floor action records pending-ACK factory protection " + reset);
+                Instance.AcceptFloorDescriptor(packet);
+                Instance.TickExplicitFloor(2f);
+                Check(Instance.inventoryRestores == 1 && player.inventory.destroys == (reset == 1 ? 1 : 0)
+                    && player.drops.Count == (reset == 1 ? 2 : 0) && GameManager.Instance.loads == 3,
+                    "applied recovery duplicate descriptor and retry never repeat reset or journal install " + reset);
+                ClientRecoveryCompletion completion = Completion(player, false);
+                Instance.ApplyClientRecoveryCompletion(completion, new PlayerVitals { sequence = 5, health = 1f, armor = 2f });
+                Instance.PublishClientRecoveryCompletion(completion);
+                Check(player.healthHaver.health == (reset == 1 ? 6f : 1f)
+                    && player.healthHaver.Armor == (reset == 1 ? 0f : 2f)
+                    && Instance.localVitals.health == player.healthHaver.health && Instance.localVitals.armor == player.healthHaver.Armor,
+                    "applied next-floor ACK preserves factory body or applies keep-route authority " + reset);
+                Check(!Instance.clientRecoveryArkFactoryReset && Instance.clientInventoryPreparation == null
+                    && !Instance.clientRecoveryRequired && completion.completed,
+                    "applied next-floor ACK clears factory protection and preparation " + reset);
+            }
+
+            RecoveryArrival("tt_bullethell", 0, 0, 1, 0);
+            PlayerController sameFloorPlayer = GameManager.Instance.PrimaryPlayer;
+            Instance.TickExplicitFloor(0.1f);
+            Instance.nativeReady = true; Instance.TickExplicitFloor(0.1f);
+            Check(Instance.inventoryRestores == 1 && Instance.lastFollowedFloor == 2,
+                "same-floor replay probe starts with installed journal and completed floor");
+            Instance.clientRecoveryApplied = true;
+            Instance.currentFloorDescriptor = null;
+            sameFloorPlayer.IsVisible = false; sameFloorPlayer.SetInputOverride("ark");
+            Instance.AcceptFloorDescriptor(BuildFloorDescriptor(Floor("tt_bullethell", 2, 2)));
+            Check(Instance.currentFloorDescriptor != null && Instance.clientArkReset == 0,
+                "same-floor applied journal does not arm historical Ark action");
+            Instance.TickExplicitFloor(0.1f);
+            Check(Instance.inventoryRestores == 1 && sameFloorPlayer.inventory.destroys == 0
+                && !sameFloorPlayer.IsVisible && sameFloorPlayer.inputs.Contains("ark") && GameManager.Instance.loads == 1,
+                "same-floor applied journal does not replay input release reset or inventory");
+        }
+
         public static int Main()
         {
             try
@@ -710,7 +797,7 @@ namespace EtgMultiplayer
                 Fresh(false);
                 Harmony harmony = new Harmony("etgm.1018.ark.route");
                 Instance.InstallArkResetTestHook(harmony); InstallEquipmentHooks(harmony);
-                TestEntryReset(); TestDescriptors(); TestClientLoad(); TestCheckpoint(); TestRecovery();
+                TestEntryReset(); TestDescriptors(); TestClientLoad(); TestCheckpoint(); TestRecovery(); TestAppliedRecoveryTransition();
                 Console.WriteLine("ARK_ROUTE checks=" + checks + " failures=0 boundary=EXTRACTED_METHODS_ENGINE_STANDINS");
                 return 0;
             }

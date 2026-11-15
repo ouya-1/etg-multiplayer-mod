@@ -10,7 +10,7 @@ namespace EtgMultiplayer
     {
         private const int MaxCheckpointPlayerBytes = 256 * 1024, StatsRecordSize = 1;
         private const byte ProtocolRevision = 94, MsgCheckpoint = 0x0E,
-            CheckpointPrepare = 1, CheckpointUpload = 4, CheckpointRestore = 7, CheckpointCancel = 8;
+            CheckpointPrepare = 1, CheckpointCapture = 3, CheckpointUpload = 4, CheckpointRestore = 7, CheckpointCancel = 8;
         private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896, Magic = 123;
         private byte mySlot = 1;
         private sealed class GameStats { public byte value; }
