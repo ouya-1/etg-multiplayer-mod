@@ -92,7 +92,7 @@ NPC组合 `7ed38f6c` 完整编译487源、0错/102警告，175项IL通过，所�
 
 ## #1013 Sell Creep成功回应
 
-起点`fe398b5d`。`DeferSellPickupRemoval`复用现有当前楼层、售卖终包、缩小结束及outcome去重，只给实际出售者客机补`playerSoldSomething`；不再执行出售、出币或计数。旁观**客机**不新增事件，主机代卖的原生一次回应保留。源绑定为原生SellCellController.HandleSoldItem和实际PitDweller FSM-2918128703257155121的Passive/Unlocked On Sold。
+起点`fe398b5d`，已PR1020合入，按原源码/离线判据3/3关闭，实机未验。`DeferSellPickupRemoval`复用现有当前楼层、售卖终包、缩小结束及outcome去重，只给实际出售者客机补`playerSoldSomething`；不再执行出售、出币或计数。旁观**客机**不新增事件，主机代卖的原生一次回应保留。源绑定为原生SellCellController.HandleSoldItem和实际PitDweller FSM-2918128703257155121的Passive/Unlocked On Sold。
 
 独立执行`test_sell_presentation.ps1 -GameDirectory <game>`，分别加`-SourceRevision fe398b5d`、省略参数、`-Mutation Feedback`、`-Mutation FeedbackOwner`：
 
