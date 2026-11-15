@@ -90,6 +90,7 @@ namespace EtgMultiplayer
         private sealed class RecoveryDrop { public int operation; public byte[] packet; public bool rejected; }
         private sealed class PendingDrop { public byte[] packet; public bool rejected; }
         private sealed class NpcJailRecovery { }
+        private sealed class NpcGunslingTask { }
         private sealed class ClientRecoveryJournal
         {
             public Guid identity, host, incomeBranch;
@@ -100,6 +101,7 @@ namespace EtgMultiplayer
             public Vector2 position;
             public RecoveryInventory inventory;
             public NpcJailRecovery jail;
+            public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
             public readonly List<int> npcContributions = new List<int>(), grants = new List<int>();
             public object npcTransactions;
             public bool ended;
@@ -120,6 +122,8 @@ namespace EtgMultiplayer
         private static void RequireRecovery(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
         private RecoveryInventory CaptureRecoveryInventory(PlayerController player) { return new RecoveryInventory { currency = player.carriedConsumables.Currency }; }
         private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
+        private List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
+        { return new List<NpcGunslingTask>(); }
         private List<int> CaptureNpcContributions(RecoveryInventory inventory) { return new List<int>(); }
         private object CaptureLocalNpcTrades() { return null; }
         private void WriteVitalsRecord(byte[] record, int offset, byte slot, PlayerVitals vitals) { }
