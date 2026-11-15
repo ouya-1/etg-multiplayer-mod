@@ -68,6 +68,8 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer;
         private byte mySlot, lastSentIdentity = 255;
         private uint sessionEpoch, localOriginBinding, blankTransactionCounter, rosterRevision;
+        private uint clientReadyAdvertisedEpoch;
+        private int clientReadyAdvertisedFloor = -1;
         private Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid();
         private int hostFloorCounter, myFloor;
         private bool pendingStartSeen, hasRosterRevision;
@@ -200,6 +202,7 @@ namespace EtgMultiplayer
         private void ReleaseSteamParticipant(Guid identity) { events.Add("release-steam-seat"); }
         private void InvalidatePingSlot(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
+        private void RemoveDoctorParticipant(int slot) { events.Add("doctor-remove:" + slot); }
         private void DiscardConnectionWork(Peer peer) { events.Add("discard"); }
         private void DumpLinkLedger(Peer peer, string reason) { }
         private void ClearPingSnapshot() { }
