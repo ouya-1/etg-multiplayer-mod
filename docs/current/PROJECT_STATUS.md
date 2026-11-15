@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-并行[武器](weapon-special-projectile-audit-20261115.md)PR998/1008合入，余1005/1007，保667的2/4及987清理BLOCKED；[NPC](npc-interaction-audit-20261115.md)五票合关。[流程](multiplayer-flow-audit-20261115.md)1006/1011已PR1010/1012合关，1009重开22/0及组合编译/独核通过。全量未完、实机未验，安装271不动。
+并行[武器](weapon-special-projectile-audit-20261115.md)PR998/1008合，余1005/1007，保667的2/4及987清理BLOCKED；[NPC](npc-interaction-audit-20261115.md)首五票合关、1001–4红绿独核完成。[流程](multiplayer-flow-audit-20261115.md)1006/1011已合关，1009重开22/0及组合编译/独核通过。全量未完、实机未验，安装271不动。
