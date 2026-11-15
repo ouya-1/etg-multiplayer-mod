@@ -1,5 +1,7 @@
 # Blockner 专测冻结说明
 
+链电并行接续：PR合并请求返回405后回读确认未合入，main已新增PR1125至50f973a8。正常merge为d5e01eaa，产品冲突仅版本两常量保309，链电源码/安装随main保留，CJ15/HCP14不变。该新组合独立511源、18引用、63PNG编译0错103警告，compiler/outer0，输出`%TEMP%/issue4-candidate-build-72fed7439b3c432cb1cab20089557bf6`，scratchDELETED，保DLL/最小结果；没有重跑148/16。
+
 最终接续：主代理正常合main65a28ca7，产品组合c82e9b94保留Steam1119的实际UDP/F9准入，产品源码只有该并行增量，三个摘要冲突保两边最新事实。对c82e9b94另独立完整编译510源、18引用、63PNG，0错103警告、compiler/outer0；输出`%TEMP%/issue4-candidate-build-a5e290fefec04ea8b5463cad3bf29076`，scratchDELETED，无原生执行。旧25dd1ff1构建仍独立归档，不把它充当该新组合结果；本次未重复148项或十六负控。兼容309/CJ15/HCP14保持。
 
 2026-11-15冻结，2026-11-16记录整票接受及主线组合。测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，原产品基线 `57676130`；受检产品`8ecd2925`，受检测试`e1f1868f`，证据`da662a6c`，Popper已整票限定接受，无剩余静核阻断。五项返修与旧缺陷记录保留，旧夹具`06ba6a5e`门外直调retry模型缺口没有伪称执行绿。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），不等同实机验收。本轮正常merge `origin/main=52b4cb98`，兼容设309/0.309.0、CJ15/HCP14不变；已验Blockner行为和三测试/runner未改，未重跑148/16，`25dd1ff1`组合独立510源整编已完成，后续最新main同步及合并窄核交主代理，详见[组合说明](blockner-design.md)。
