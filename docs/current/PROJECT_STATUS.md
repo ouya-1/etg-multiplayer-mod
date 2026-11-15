@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十六票合关，含PR1044三修复，源码290；续反射/爆炸等，保667/987边界。[NPC](npc-interaction-audit-20261115.md)十四票合关，含PR1040。[流程](multiplayer-flow-audit-20261115.md)Ark/捷径1034已合；入口390/0、路线419/0、NPC186/0。续隐藏入口/接力。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十六票合关，含PR1044，源码290；续反射/爆炸，保667/987边界。[NPC](npc-interaction-audit-20261115.md)十四票合关。[流程](multiplayer-flow-audit-20261115.md)Ark/捷径1034/隐藏1043已合；隐藏260/0及负控，捷径Hell夹具纠错复验中。续接力/余流程。全量未完、实机未验、安装271。
