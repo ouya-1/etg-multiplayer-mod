@@ -621,7 +621,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
         private bool clientJournalRestoreActive, clientRecoveryInventoryPrepared, incomeBaselineInstalled, incomeWalletRestored;
-        private bool settlementFinalized, localDowned;
+        private bool settlementFinalized, localDowned, localCloneWaiting;
         private object clientInventoryPreparation, manualPeer;
         private int nextDropId = 1;
         private uint nextHitSequence;
@@ -655,6 +655,24 @@ namespace EtgMultiplayer
         private void InstallLocalNpcTrades(object records) { }
         private static void InstallRecoveryWallet(WalletApplication wallet, WalletApplication after) { }
         private void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private sealed class NpcOxProgress { }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        {
+            if (progress != null) throw new NotSupportedException("Ox progress is outside the Gunsling behavior fixture.");
+            writer.Write(0x31584F); writer.Write(false);
+        }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return null;
+            if (reader.ReadInt32() != 0x31584F) throw new InvalidDataException("Unexpected Ox section.");
+            if (reader.ReadByte() != 0) throw new NotSupportedException("Ox progress is outside the Gunsling behavior fixture.");
+            return null;
+        }
+        private void RestoreNpcOxSources(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.ox != null) throw new NotSupportedException("Ox restoration is outside the Gunsling behavior fixture.");
+        }
         private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private void RestoreNpcJailRecovery(ClientJournalRestore restore)
         { if (restore.snapshot.jail != null) throw new NotSupportedException("Jail gameplay is outside this fixture."); }

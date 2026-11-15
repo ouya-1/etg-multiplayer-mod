@@ -415,6 +415,7 @@ namespace EtgMultiplayer
         private void ClearAllCircleBurstChallenge() { }
         private void ClearChallengeFriendlyFire() { }
         private void ClearRoomChallengePlaceables() { }
+        private void ClearNpcOxSources() { }
         private void ClearForgeHammers() { }
         private void ClearGripMasterBanish() { }
         private void ClearBelloReactions() { }

@@ -24,12 +24,31 @@ namespace EtgMultiplayer
         private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
         {
             if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the Clone recovery fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
         }
         private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
         {
-            if (reader.BaseStream.Position != reader.BaseStream.Length)
-                throw new InvalidDataException("Gunsling task data is outside the Clone recovery fixture.");
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the Clone recovery fixture.");
             return new List<NpcGunslingTask>();
+        }
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress)
+            { throw new NotSupportedException("Ox progress is outside the Clone recovery fixture."); }
+        }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        {
+            if (progress != null) throw new NotSupportedException("Ox progress is outside the Clone recovery fixture.");
+        }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader)
+        {
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new NotSupportedException("Ox progress is outside the Clone recovery fixture.");
+            return null;
         }
         private sealed class PreparedNpcTradeRestore { }
         private sealed class RecoveryEscrowSnapshot { }

@@ -135,6 +135,7 @@ if ($Suite -eq 'Spawn') {
     $result.boundary += ' SpawnProjModifier.Update is an empty installation dependency here; GetRandomActiveEnemy throws if unexpectedly invoked outside Suite Spawn.'
 }
 $result.boundary += ' ChainBulletsModifier.DoChain is an empty installation dependency in all three suites, not Chain behavior evidence. SpeculativeRigidbody.UnitCenter and Vector2.GetAbsoluteRoom are CLR dependency models; Suite Spawn supplies its existing rigidbody model.'
+$result.boundary += ' InstantlyDamageAllProjectile.Move is an empty installation dependency; RoomHandler.ApplyActionToNearbyEnemies throws if invoked. Neither supplies Instant area behavior evidence; that uses the independent #1115 fixture.'
 function Generated-Source([string]$Name, [string]$Text) {
     $path = Join-Path $Out $Name
     $ownedPaths.Add($path)

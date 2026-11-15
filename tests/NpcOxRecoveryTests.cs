@@ -394,6 +394,7 @@ namespace EtgMultiplayer
         private const ushort NpcHostJournalFormat = 2;
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private void AssertNpcTradeInventoryCapture() { }
+        private void RestoreNpcOxSources(ClientJournalRestore restore) { }
         private static int CaptureRecoveryChallengeMode() { return 0; }
         private static PickupState CapturePickupStateCore(PickupObject item, bool preserveMergedGun)
         { throw new NotSupportedException("Ordinary equipment capture is outside the Ox fixture"); }

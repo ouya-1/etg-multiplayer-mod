@@ -609,17 +609,29 @@ namespace EtgMultiplayer
         private static int CaptureRecoveryChallengeMode() { return 0; }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private static void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress) { throw new NotSupportedException("Ox source state is outside this fixture"); }
+        }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
+        private void RestoreNpcOxSources(ClientJournalRestore restore) { }
         private sealed class NpcGunslingTask { }
         private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
         { return new List<NpcGunslingTask>(); }
         private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
         {
             if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the jail fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
         }
         private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
         {
-            if (reader.BaseStream.Position != reader.BaseStream.Length)
-                throw new InvalidDataException("Gunsling task data is outside the jail fixture.");
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the jail fixture.");
             return new List<NpcGunslingTask>();
         }
         private static void RestoreNpcGunslingTasks(ClientJournalRestore restore)

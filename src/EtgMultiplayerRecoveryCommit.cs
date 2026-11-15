@@ -477,6 +477,7 @@ namespace EtgMultiplayer
                     }
                     RestoreNpcOxItems(restore);
                     RestoreNpcJailRecovery(restore);
+                    RestoreNpcOxSources(restore);
                 }
                 RequireRecoveryManagedInputs(restore);
                 InstallNpcContributionRecords(restore.contributions);

@@ -117,3 +117,5 @@
 版本只将主线 `0.304.0 / compat304` 升为分配给医生的 `0.305.0 / compat305`，CJ14/HCP14及wire255不变，不改Ox候选。该组合只做合并差异、待提交内容和提交后安全检查，没有作者编译/测试；旧503源构建及77/24局部结果仍绑定原候选，不能当本组合完整编译结果。
 
 主代理随后独立完整编译冻结提交 `454280d2ecfab082b4677356b4d071b154846e25`，输出 `%TEMP%/issue4-candidate-build-00fdcd8799ee49a69c9893777228b937`。作者已只读核对原始result：sourceHead与该冻结一致，504个源码、18个引用、63个PNG资源，compiler exit0、0错误诊断、102warning，stage=compiled、ok=true；执行者报告实际outer0。scratch清理状态DELETED、residual为空、子进程EXITED，保留候选DLL及result。此次只补文档，不改变已编译产品或夹具、不再次合main、编译或运行。该结果只证明指定组合可编译，不扩为Unity、Steam、原生运行、像素/音频或部署验收；旧首失败和局部替身边界保留。
+
+PR1102已正常合入 `d3fb5e94`；其父主线含玩家爆炸PR1105，同样曾分配305。合后 `ed495348` 统一为compat306/0.306.0，CJ14/HCP14保持。主代理对该实际组合另行完整编译：`%TEMP%/issue4-candidate-build-21e0b32ccf7f43ab9120230418c26403`，505源码、18引用、63PNG，compiler/outer0、0错误、103警告，scratch已清、当前DLL与最小结果保留。此结果绑定ed495348，不冒覆盖随后链反应/枪口焰PR1114。源码已合入、实机未验；原始失败与模型边界保持。
