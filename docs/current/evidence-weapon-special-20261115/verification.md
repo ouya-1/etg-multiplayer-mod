@@ -66,7 +66,7 @@ PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件
 
 旧`etgm-retire1005-current-r1`因fixture错误Dictionary<Projectile,uint>.Remove(uint)编译失败，未运行测试，无有效负控；保留原失败。替换fixture后独核确认同实例注册、原禁用组件、第二次登记后的晚到旧ID、Arc原生顺序及负控归因。组合抽取曾静态发现NetworkProjectile新增terminalExplosion却漏提取同级类型；仅runner按所选源码存在性补类型，未运行该不完整版本、未改产品或增加case。
 
-独立执行r2候选输入`bdbfbc30`，10场景/0失败/0异常；同夹具`a638272f`编译成功、10场景中5个指定断言失败、0异常。失败分别为回池前未恢复、表现表泄漏、重借未追踪动画器、原生下一消费者继承disabled动画器、Arc原生路径未恢复组件；正常network退休、host/local、无订阅池前缀、Arc网络退休五个对照通过。两侧compiler0，test分别0/1，runner认可预期语义失败。输出`etgm-retire1005-{current,base}-20261115-r2`已清生成源/exe，保留compile/test/spans/result。未执行runner保留的四种单点变异，不冒已通过。
+独立执行r2候选输入`bdbfbc30`，10场景/0失败/0异常；同夹具`a638272f`编译成功、10场景中5个指定断言失败、0异常。失败分别为回池前未恢复、表现表泄漏、重借未追踪动画器、原生下一消费者继承disabled动画器、Arc原生路径未恢复组件；正常network退休、host/local、无订阅池前缀、Arc网络退休五个对照通过。两侧compiler0，test分别0/1，runner认可预期语义失败。执行者另对`11004883`完成一次ExtraArcCleanup：10场景仅Arc原生额外OnDespawned断言失败，9个对照过、0异常，compiler0/test1；未跑另三种变异。三组各80条夹具警告、runner退出0。输出`etgm-retire1005-{current,base,extraarc}-20261115-r2`已清生成源/exe，保留compile/test/spans/result。此处依据执行者最终报告补记已发生的Arc负控，纠正此前误写“四种均未执行”。
 
 实际提取创建/订阅/销毁/重用/移除方法以及完整Pooling/Presentation源；Unity对象、clone、Arc标记、池广播、动画器、时钟、反射与本地弹钩子为模型。NetworkProjectileReused由夹具显式调用，Harmony安装/原生副作用/网络/像素未验。独立静态与命令执行分立，未用WINDOW。
 
