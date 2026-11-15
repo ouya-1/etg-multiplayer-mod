@@ -1,12 +1,46 @@
 # Gunsling 临时挑战：测试作者交接
 
-专项为#1058。受检WIP随后提交98232a9b，产品无变化；3271fb07正常接入Albern/任务枪及工具维护主线，OwnerProfile尾4字节新语义使用compat292/plugin0.292.0，wire255不变，最终组合构建另记。
+专项为#1058。受检WIP随后提交98232a9b，产品无变化；13eaef2b正常接入最新武器及团队接力主线976abf19，OwnerProfile尾4字节新语义使用compat293/plugin0.293.0，wire255不变，最终组合构建另记。
 
-2026-11-15，冻结测试已由独立执行者完成：**正例7场景101项/0失败，八个行为负控全部检出**。作者本轮仅核录现有结果，不重跑、不修改测试逻辑或判据；作者未编译、未执行 runner/测试、未实机。本提交关联 NPC 总审查 #10，专项票号由主线后续建立并引用。本交接不作产品独立静核结论；Erdos 产品静核仍待回。未使用 WINDOW。
+2026-11-15，原冻结测试已由独立执行者完成：**正例7场景101项/0失败，八个行为负控全部检出**。原记录不改写、不重跑。新增同层清场快照次序回归由Fermat独立执行，旧0bade68d为133项14失败，新3afa68c2为133项0失败，两次编译0错/5警告、errors0。测试作者未执行；Erdos负责产品静核。未使用WINDOW。
 
 - 测试树：`C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-challenge-tests-20261115`，分支 `test/npc-gunsling-challenge-20261115`，基线 `77b7ffde`。
 - 实际执行的产品源：`C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-challenge-20261115`，分支 `fix/npc-gunsling-challenge-20261115`，基线 `77b7ffde` 上五个 tracked 改动加新 `EtgMultiplayerNpcGunslingChallenge.cs` 的未提交 WIP。两份报告均记 `sourceRevision=WORKTREE`，不是只编译原始 `77b7ffde`，也不代后续提交或主线组合输入。作者只读产品树，没有复制或改写其产品文件。
-- 本轮只新增四路径：`tests/NpcGunslingChallengeFixture.cs`、`tests/NpcGunslingChallengeTests.cs`、`tests/test_npc_gunsling_challenge.ps1`、本说明。
+- 原测试交付为四路径：`tests/NpcGunslingChallengeFixture.cs`、`tests/NpcGunslingChallengeTests.cs`、`tests/test_npc_gunsling_challenge.ps1`、本说明。本轮只改后三者，保留原 Unity/Driver 替身，不改产品。
+
+## 新增定向冻结：snapshot-retirement-order
+
+旧产品选择 `0bade68d`，新产品选择 `3afa68c2`（compat292不变）。中间 `97bf2ea3` 将发送/接收 snapshot 序号重置从 `ClearNetworkChallengeRooms` 移至 `ClearNetworkRooms`；`3afa68c2` 在旧序拒绝之后、模式设置之前记录 None 的接收序号。新旧均从所选提交提取全部入口，不把当前新行拼进旧 slice。runner 已有的完整 `ClearNetworkChallengeRooms`、`ClearNetworkRooms`、`HandleRoomChallengePacket` 提取仍保留，三个变更均走真实方法体。
+
+单个具名 case 按以下顺序验收：
+
+1. 主机真实 OnEnter 启动，driver 建组并实际发出50个 Temporary 快照；两个客机模型均用真实 receiver 收到50，已有组与高接收序号。继续发51–54但暂缓交付，保留54的真实组包。
+2. 主机目标清场，真实 driver 排队销毁 root、停组，再经原生 OnDestroy 与产品 prefix 清理。模型帧结束前的实际广播为55号空组 Temporary；保留该包，验证同层 root 销毁未把发送序号清零。下一实际广播应是递增的 None56，真正交给两个客机。
+3. 第一客机收 None 后暂不 FlushDestroy，在旧 root 仍排队销毁时交付55/54；检查 None 水位、原组状态、root 创建数未被旧包改变，再调用模型帧末销毁，检查 root/组退役及接收水位保留。第二客机先收 None并完成销毁，再交付55/54，检查旧包不能重建 root/组。
+4. 主机再次实际发出 None57；第一客机已有空 root，验证接收器的空 root 清理分支仍推进并保留水位，再交付54不能恢复挑战。
+5. 真实 `ClearNetworkChallengeRooms` 分别保主机发送和客机接收序号，同时原 owner 序号仍清理。再分别调用真实完整 `ClearNetworkRooms`，两端 snapshot 序号归零；下一层实际发出的 None1 可被实际 receiver 接受。
+
+没有手写清序算法，没有直接赋值 snapshot counter、修改包序号或替代产品 receiver/driver。helper 增加可选 `endFrame=false`，仅该新例将若干收包放在同一模型帧；旧七例仍默认每次交付后 FlushDestroy。`Object.Instantiate` 的同步 root 注册仍是既有替身边界，此例不声称覆盖真实 Start/FindObjectOfType 调度。
+
+迟到包交付针对现役 `UseUdpTransport` 不保序路径；不是声称 Steam lane2 FIFO 会正常乱序。这里只在内存中保留真实发包并改变交付次序，未执行 UDP/socket/Unity。时间门限及窗口配对均不验收。楼层重置仅核真实清理入口及新楼层包接收，不把旧楼层包直接越过外层会话/楼层信封准入。
+
+旧 `0bade68d` 预期在同层清场/None接收处出现行为失败；新 `3afa68c2` 预期通过，均待 Fermat 实际执行。编译、提取、启动、异常仍单列基础设施结果，不计行为红。禁止为了预期结果改 fixture 或源；首阻断回传主线/作者。
+
+只执行以下两次具名 case，不执行默认 All，不加 `-IncludeMutations`，不重启原101项和八负控。每次自动使用全新独占 TEMP，旧输出不覆盖；完整 `result.json`、编译/运行日志、checks/failures/errors、两类退出与 runner 退出及 cleanup 均按实际记录。
+
+```powershell
+$challengeTests = 'C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-challenge-tests-20261115'
+$challengeProduct = 'C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-challenge-20261115'
+pwsh -NoProfile -File "$challengeTests\tests\test_npc_gunsling_challenge.ps1" `
+  -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' `
+  -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' `
+  -SourceDirectory $challengeProduct -SourceRevision 0bade68d -Case snapshot-retirement-order
+
+pwsh -NoProfile -File "$challengeTests\tests\test_npc_gunsling_challenge.ps1" `
+  -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' `
+  -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' `
+  -SourceDirectory $challengeProduct -SourceRevision 3afa68c2 -Case snapshot-retirement-order
+```
 
 ## 已完成的独立执行
 
@@ -28,7 +62,7 @@
 
 两次正例编译也均为0错误、5警告。两份 `result.json` 的 cleanup 均为 `SCRATCH_REMOVED_LOGS_RETAINED`；正例目录仅留 JSON及4份日志，含负控目录仅留 JSON及36份日志。负控真实失败保留，未把编译失败或异常算作行为检出。作者此次只读核录这些既有结果，没有新增测试执行。
 
-结论限于本说明所列提取入口与替身边界；不代产品独立静核、完整产品编译、Unity、真实网络/时序、资源 FSM、任务存档或实机验收。Erdos 待回不因局部测试绿而改为已接受。
+原结果限于当时七个场景的提取入口与替身边界；未覆盖多次高序号后清场实际向客机交付 None、None接收水位与迟到 Temporary，不代新增定向例、产品独立静核、完整产品编译、Unity、真实网络/时序、资源 FSM、任务存档或实机验收。
 
 ## 真实提取入口
 
@@ -54,6 +88,7 @@
 5. `other-challenge-types`：无伤、翻滚、指定枪走真实 OnEnter/OnExit 与原生订阅分支，均不注册 temporary target；未开 session 时仅保原生行为，不发 profile。不是四任务成功/失败、奖励或付款专项。
 6. `native-fallback`：完整原生 CheckTargetRoomComplete.OnEnter 调用 CheckRoom 改 client injection，checker 使用其实际结果；host 未改 injection 时接受等价 fallback。保持首个符合条件的 connected room、可见性条件，不接受 obscured/reobscured 或另一分支。
 7. `admission-and-wire`：普通 Challenge/Mega root 不被临时请求覆盖；真实 King 名称/目标房匹配/当前房 receiver 条件保留；已清空 target 不重启。OwnerProfile 尾四字节可非零，其余既有事件仍要求零尾。
+8. `snapshot-retirement-order`：新增定向独立执行133项，修前14失败→修后0；不并入原七场景101项结果。旧输出`etgm-npc-gunsling-challenge-run-4953673880b7436ea020ba839f475715`、新输出`etgm-npc-gunsling-challenge-run-3a5855ded56a410fa8efe48b74a59022`均在TEMP，scratch已清、轻量日志保留。
 
 `-IncludeMutations` 增加八个定向行为负控：不记录 target、profile 尾归零、receiver 忽略 target、离房误删 root、清空不退休 root、楼层保旧 target、禁 fallback、取消临时类型过滤。每项必须 compile=0、test=1、errors=0 且命中对应具名 FAIL 才算检出；提取/编译/异常不作行为红。负控仅改独占 TEMP 提取副本，不改产品或 fixture。
 
@@ -63,11 +98,21 @@
 
 Unity Instantiate 只克隆模型 prefab，root 注册同步完成；Destroy 登记后在模型帧结束调用真实 native OnDestroy 与产品 prefix。没有宣称 Unity Start 顺序或销毁时限已验。原生 root getter/setter 仍是真源；模型世界切换只保存各世界静态上下文。
 
+### Singleton 时序只读核对（产品3afa68c2）
+
+原生 `ChallengeManager.cs:35` 的 Instance getter 在缓存为空/已销毁时调用 `FindObjectOfType<ChallengeManager>()` 并写回，不是只能等 `Start:87` 首次登记。setter:47 对旧根只排队 Destroy，Instantiate 新根后不写 m_instance；因此 fixture:63 的同步 `FixtureRegisterRoot` 确有差异。原生 checker `CheckGunslingChallengeComplete.cs:74` 自身也使用“set Temporary→立即 Instance 写 target”。正常无根入口可由 getter 查找刚创建的活动根，未发现新增代码必须依赖 fixture 同步登记的证据。
+
+主机新增 `AcceptNpcGunslingTarget`（`src/EtgMultiplayerNpcGunslingChallenge.cs:19`）先用真实 getter 检查 None；尚存的待销毁 Temporary/普通模式根会使本次返回，不会在其上覆盖/误写新 target。没有旧根时才 set Temporary→getter→写 target；同一 Update 后段 driver 再建组。重复 profile 仍按0.1秒发送，本地 target 不随挑战 root 的 cleanup 清掉。产品 `RoomChallengeManagerStartPrefix`（`src/EtgMultiplayerChallengeRooms.cs:600`）只抑制已绑定组 manager 的 Start，真实 root 的 Start 保留，组不会通过自己的 Start 抢登记。
+
+客机原生 OnEnter 后收到 host None、同一 PumpReceive 内再收到更新的 Temporary，是正常可达序列：`src/EtgMultiplayerMod.cs:6635` 的收包循环没有包间帧末屏障；旧根仍存时，后一包可用旧根创建消费组。帧末旧根 OnDestroy 经产品 prefix 清组，原生 OnDestroy 清缓存；3afa68c2 保同层快照序号和本地 target，主机根/目标不受客机销毁影响。随后严格更新的周期快照先通过 setter 建根并 return，再一份更新快照建立 host 选择的消费组。这里存在可恢复的暂时清组/重建，不能把 fixture 的每包 FlushDestroy 当作真实立即收敛，也未据此找到需要额外 guard 的持续任务丢失。已终止 None 之后迟到的更旧 Temporary 是另一条 UDP 链，3afa68c2 的 None 水位修正及新增定向例专门覆盖。
+
+一般恢复 `src/EtgMultiplayerRecoveryState.cs:481` 只设置原生模式，没有接着向 Instance 写任务 target；:86 的 setter/Start/OnDestroy hooks 仅使 capture 缓存失效，没有额外 singleton 登记。原生普通挑战已激活时，`CheckTargetRoomComplete.ChooseRandomChallenge` 排除临时类型。本核对未发现上述正常入口另有确定缺陷，结论不扩大为所有模式/FSM恢复已验；Unity 实际 Start/销毁调度、包到达间隔及效果显示仍未执行，不把本作者核对当 Erdos 产品独核或 Fermat 实测结果。
+
 `ChallengeManager.TriggerNewChallenges` 复用抽取计数模型，选择一个 fixture modifier，调用真实 `InstantiateRoomChallenge/BindRoomChallenge`，以观测 driver 是否抽取/重抽以及 snapshot 是否传递同一 catalog id。**不是原生随机权重/互斥筛选或 modifier 效果验收。** 效果启动/停止、UI/minimap、统计、场景查询、完整资源 FSM、支付、伤害与奖励、副作用协程均为替身或未执行。原生 fallback 的随机任务类型选择由 fixture 固定为可选的临时挑战，房间回退判断来自原生 CheckRoom。
 
 ## 已执行入口（命令留作来源，作者未执行）
 
-本轮独立执行已完成，不安排重复执行。正例目录对应未加 `-IncludeMutations`，含负控目录对应下列命令。`SourceDirectory` 必填，不隐式读取测试树里的旧产品；若后续选择已提交产品，可追加 `-SourceRevision <该产品提交>`，须另记实际输入。`77b7ffde` 缺新 partial，不能直接选它当行为负控，也不混用新 partial 与旧产品冒充真实旧版。
+原七场景独立执行已完成，不安排重复执行。正例目录对应未加 `-IncludeMutations`，含负控目录对应下列历史命令。当前默认 All 已包含新增场景，本轮只用前节的 `-Case snapshot-retirement-order`。`SourceDirectory` 必填，不隐式读取测试树里的旧产品；可用 `-SourceRevision` 固定全部产品输入。`77b7ffde` 缺新 partial，不能直接选它当行为负控，也不混用新 partial 与旧产品冒充真实旧版。
 
 ```powershell
 $challengeTests = 'C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-challenge-tests-20261115'

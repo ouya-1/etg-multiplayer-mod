@@ -3,12 +3,18 @@ param(
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [Parameter(Mandatory)][string]$SourceDirectory,
     [string]$SourceRevision = '',
+    [ValidateSet('All', 'entry-profile-snapshot', 'departure-and-target-clear', 'clear-without-any-group',
+        'host-start-and-floor-reset', 'other-challenge-types', 'native-fallback', 'admission-and-wire',
+        'snapshot-retirement-order')]
+    [string]$Case = 'All',
     [switch]$IncludeMutations,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-challenge-run-' + [guid]::NewGuid().ToString('N')))
 )
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required; invoke with -NoProfile.' }
+if ($IncludeMutations -and $Case -ne 'All') { throw 'Existing mutation suite requires All; omit IncludeMutations for a targeted case.' }
+$selectedCaseName = $Case
 $project = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $decompiled = (Resolve-Path -LiteralPath $DecompiledRoot).Path
@@ -71,6 +77,7 @@ $report = [ordered]@{
     cases = [Collections.Generic.List[object]]::new()
     mutations = [Collections.Generic.List[object]]::new()
     includeMutations = [bool]$IncludeMutations
+    selectedCase = $selectedCaseName
     cleanup = 'NOT_RUN'
     realHarmony = $true
     nativeUnity = $false
@@ -79,6 +86,7 @@ $report = [ordered]@{
         'SourceDirectory supplies all product inputs; current test worktree supplies fixtures. New partial is required; a pre-feature revision missing it is an infrastructure error, never a behavioral red.'
         'Whole native checker and CheckTargetRoomComplete classes execute, with namespace wrapping and NoInlining on patched checker OnEnter only.'
         'Native ChallengeManager Instance, ChallengeModeType and OnDestroy plus actual product destruction prefix execute. Unity Instantiate registers the root synchronously; Destroy dispatches OnDestroy at explicit fixture frame end. Unity Start scheduling is not reproduced.'
+        'snapshot-retirement-order batches real receiver calls before explicit FlushDestroy and also delivers late Temporary after destruction. Sequences and packets come from the real host driver; in-memory UDP reordering model, not a Unity or socket execution.'
         'Full real TickNetworkChallengeRooms, Create/Stop/SetLocal groups, capture/profile writer, receiver, snapshot sender/receiver and ClearNetworkRooms execute without method-body replacement.'
         'Existing ChallengeRoomDriverTests supplies common type/clock/random/floor-data stubs directly. Expanded player/room models preserve its occupancy and selection-counter conventions.'
         'TriggerNewChallenges selects one fixture modifier and invokes the actual InstantiateRoomChallenge/BindRoomChallenge path. This proves driver selection count and transport, not native random weighting or modifier effects.'
@@ -144,7 +152,7 @@ function Run-Case([string]$Name, [string]$Product, [string]$Npc, [string]$Wire) 
     $case.compilerErrors = [regex]::Matches($compileLog, '\berror CS\d+').Count
     $case.compilerWarnings = [regex]::Matches($compileLog, '\bwarning CS\d+').Count
     if ($compile.ExitCode -ne 0) { Write-Output $compileLog; throw "Compile failed: $Name $output" }
-    $test = Start-Process -FilePath $exe -WorkingDirectory $output -WindowStyle Hidden -PassThru `
+    $test = Start-Process -FilePath $exe -ArgumentList @($selectedCaseName) -WorkingDirectory $output -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $output ($Name + '.log')) -RedirectStandardError (Join-Path $output ($Name + '.err.log'))
     $processes.Add($test)
     $test.WaitForExit()

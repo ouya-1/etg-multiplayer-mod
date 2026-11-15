@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     {
         private static int checks, failures, errors, cases;
         private static string currentCase;
+        private static string selectedCase = "All";
         private static void Check(bool condition, string label)
         {
             checks++;
@@ -19,6 +20,7 @@ namespace EtgMultiplayer
         }
         private static void RunCase(string name, Action action)
         {
+            if (selectedCase != "All" && selectedCase != name) return;
             cases++;
             currentCase = name;
             try { action(); }
@@ -83,12 +85,12 @@ namespace EtgMultiplayer
             world.FlushDestroy();
             return peer;
         }
-        private void ReceiveSnapshot(byte[] packet)
+        private void ReceiveSnapshot(byte[] packet, bool endFrame = true)
         {
             Use();
             Check(ChallengeRoomWire.IsValid(packet), "real wire boundary admits host snapshot");
             if (ChallengeRoomWire.IsValid(packet)) HandleRoomChallengePacket(packet);
-            world.FlushDestroy();
+            if (endFrame) world.FlushDestroy();
         }
         private static int Target(byte[] packet) { return BitConverter.ToInt32(packet, 28); }
 
@@ -349,8 +351,132 @@ namespace EtgMultiplayer
             }
         }
 
-        public static int Main()
+        private static void SnapshotRetirementOrder()
         {
+            EtgMultiplayerPlugin pendingClient = World(true), emptyClient = World(true), host = World(false);
+            host.Enter(GunslingChallengeType.DAISUKE_CHALLENGES);
+            host.world.game.PrimaryPlayer.CurrentRoom = host.Room(20);
+            pendingClient.world.game.PrimaryPlayer.CurrentRoom = pendingClient.Room(20);
+            emptyClient.world.game.PrimaryPlayer.CurrentRoom = emptyClient.Room(20);
+            for (int index = 0; index < 50; index++)
+            {
+                host.Tick(0.3f);
+                byte[] snapshot = host.sentSnapshots[host.sentSnapshots.Count - 1];
+                pendingClient.ReceiveSnapshot(snapshot);
+                emptyClient.ReceiveSnapshot(snapshot);
+            }
+            Check(host.challengeSnapshotSequence == 50 && pendingClient.receivedChallengeSnapshot == 50
+                && emptyClient.receivedChallengeSnapshot == 50,
+                "real repeated Temporary snapshots establish high sender and receiver sequences");
+            Check(host.challengeRoomGroups.ContainsKey(20) && pendingClient.challengeRoomGroups.ContainsKey(20)
+                && emptyClient.challengeRoomGroups.ContainsKey(20), "high sequence clients consume actual host group");
+            for (int index = 0; index < 4; index++) host.Tick(0.3f);
+            byte[] delayedGroup = host.sentSnapshots[host.sentSnapshots.Count - 1];
+            uint delayedGroupSequence = BitConverter.ToUInt32(delayedGroup, 8);
+            Check(delayedGroupSequence == 54 && delayedGroup[6] == 1
+                && delayedGroup[7] == (byte)ChallengeModeType.GunslingKingTemporary,
+                "delayed Temporary group packet comes from real sender without sequence rewriting");
+            ChallengeManager hostRoot = ChallengeManager.Instance;
+            host.Room(20).Enemies = false;
+            host.Tick(0.01f);
+            byte[] delayedRetiring = host.sentSnapshots[host.sentSnapshots.Count - 1];
+            uint retiringSequence = BitConverter.ToUInt32(delayedRetiring, 8);
+            Check(hostRoot.gameObject.destroyed && host.world.rootDestroys == 1
+                && host.challengeRoomGroups.Count == 0 && ChallengeManager.ChallengeModeType == ChallengeModeType.None,
+                "host clear runs real driver root retirement and native OnDestroy");
+            Check(retiringSequence > delayedGroupSequence
+                && delayedRetiring[7] == (byte)ChallengeModeType.GunslingKingTemporary && delayedRetiring[6] == 0,
+                "retirement frame can publish empty Temporary before native root destruction");
+            Check(host.challengeSnapshotSequence == retiringSequence,
+                "same-floor root OnDestroy preserves host snapshot sequence");
+            host.Tick(0.3f);
+            byte[] none = host.sentSnapshots[host.sentSnapshots.Count - 1];
+            uint noneSequence = BitConverter.ToUInt32(none, 8);
+            Check(none[7] == (byte)ChallengeModeType.None && none[6] == 0 && noneSequence > retiringSequence,
+                "first post-retirement None snapshot advances beyond all Temporary snapshots");
+
+            pendingClient.Use();
+            ChallengeManager pendingRoot = ChallengeManager.Instance;
+            int pendingCreates = pendingClient.world.rootCreates;
+            pendingClient.ReceiveSnapshot(none, false);
+            Check(pendingClient.receivedChallengeSnapshot == noneSequence
+                && pendingClient.world.pendingDestroy.Contains(pendingRoot.gameObject) && !pendingRoot.gameObject.destroyed,
+                "None records terminal watermark before old native root is destroyed");
+            pendingClient.ReceiveSnapshot(delayedRetiring, false);
+            Check(pendingClient.receivedChallengeSnapshot == noneSequence && ChallengeManager.Instance == pendingRoot
+                && pendingClient.challengeRoomGroups.ContainsKey(20) && pendingClient.world.rootCreates == pendingCreates,
+                "late empty Temporary cannot alter pending-root state or terminal watermark");
+            pendingClient.ReceiveSnapshot(delayedGroup, false);
+            Check(pendingClient.receivedChallengeSnapshot == noneSequence && ChallengeManager.Instance == pendingRoot
+                && pendingClient.world.rootCreates == pendingCreates,
+                "late Temporary group is rejected before frame-end root destruction");
+            pendingClient.world.FlushDestroy();
+            Check(pendingRoot.gameObject.destroyed && ChallengeManager.ChallengeModeType == ChallengeModeType.None
+                && pendingClient.challengeRoomGroups.Count == 0 && pendingClient.receivedChallengeSnapshot == noneSequence,
+                "client native OnDestroy converges to None without erasing terminal watermark");
+
+            emptyClient.Use();
+            ChallengeManager emptyRoot = ChallengeManager.Instance;
+            int emptyCreates = emptyClient.world.rootCreates;
+            emptyClient.ReceiveSnapshot(none);
+            Check(emptyRoot.gameObject.destroyed && ChallengeManager.ChallengeModeType == ChallengeModeType.None
+                && emptyClient.challengeRoomGroups.Count == 0 && emptyClient.receivedChallengeSnapshot == noneSequence,
+                "post-frame client receives new None and retires its actual root and group");
+            emptyClient.ReceiveSnapshot(delayedRetiring);
+            Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None && emptyClient.world.rootCreates == emptyCreates
+                && emptyClient.receivedChallengeSnapshot == noneSequence,
+                "late empty Temporary cannot recreate root after frame-end destruction");
+            emptyClient.ReceiveSnapshot(delayedGroup);
+            Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None && emptyClient.challengeRoomGroups.Count == 0
+                && emptyClient.world.rootCreates == emptyCreates && emptyClient.receivedChallengeSnapshot == noneSequence,
+                "late Temporary group cannot restore a completed challenge after destruction");
+
+            host.Tick(0.3f);
+            byte[] laterNone = host.sentSnapshots[host.sentSnapshots.Count - 1];
+            uint laterNoneSequence = BitConverter.ToUInt32(laterNone, 8);
+            pendingClient.ReceiveSnapshot(laterNone);
+            Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None
+                && pendingClient.receivedChallengeSnapshot == laterNoneSequence && laterNoneSequence > noneSequence,
+                "new None with already empty root advances receiver watermark");
+            pendingClient.ReceiveSnapshot(delayedGroup);
+            Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None && pendingClient.challengeRoomGroups.Count == 0
+                && pendingClient.world.rootCreates == pendingCreates && pendingClient.receivedChallengeSnapshot == laterNoneSequence,
+                "empty-root None cleanup preserves rejection of delayed Temporary");
+
+            host.Use();
+            uint hostSequence = host.challengeSnapshotSequence;
+            host.ClearNetworkChallengeRooms();
+            host.world.FlushDestroy();
+            Check(host.challengeSnapshotSequence == hostSequence && hostSequence > 50,
+                "real same-floor ClearNetworkChallengeRooms preserves send sequence");
+            pendingClient.Room(20).Enemies = false;
+            pendingClient.Profile();
+            Check(pendingClient.challengeOwnerSequence > 0, "real profile populates owner sequence before cleanup");
+            pendingClient.ClearNetworkChallengeRooms();
+            pendingClient.world.FlushDestroy();
+            Check(pendingClient.receivedChallengeSnapshot == laterNoneSequence && pendingClient.challengeOwnerSequence == 0,
+                "real same-floor ClearNetworkChallengeRooms preserves receive sequence and clears owner sequence");
+            host.Use();
+            host.ClearNetworkRooms();
+            host.world.FlushDestroy();
+            Check(host.challengeSnapshotSequence == 0 && host.receivedChallengeSnapshot == 0,
+                "real floor ClearNetworkRooms resets host snapshot counters");
+            pendingClient.Use();
+            pendingClient.ClearNetworkRooms();
+            pendingClient.world.FlushDestroy();
+            Check(pendingClient.challengeSnapshotSequence == 0 && pendingClient.receivedChallengeSnapshot == 0,
+                "real floor ClearNetworkRooms resets client snapshot counters");
+            host.Tick(0.3f);
+            byte[] floorNone = host.sentSnapshots[host.sentSnapshots.Count - 1];
+            pendingClient.ReceiveSnapshot(floorNone);
+            Check(BitConverter.ToUInt32(floorNone, 8) == 1 && pendingClient.receivedChallengeSnapshot == 1
+                && ChallengeManager.ChallengeModeType == ChallengeModeType.None,
+                "new floor accepts restarted sequence through real sender and receiver");
+        }
+
+        public static int Main(string[] args)
+        {
+            selectedCase = args.Length == 0 ? "All" : args[0];
             Harmony harmony = new Harmony("etgm.npc.gunsling.challenge.offline");
             try
             {
@@ -364,6 +490,8 @@ namespace EtgMultiplayer
                 RunCase("other-challenge-types", OtherChallengeTypes);
                 RunCase("native-fallback", FallbackFromNative);
                 RunCase("admission-and-wire", AdmissionAndWire);
+                RunCase("snapshot-retirement-order", SnapshotRetirementOrder);
+                if (cases == 0) throw new ArgumentException("Unknown case: " + selectedCase);
             }
             catch (Exception error) { errors++; Console.WriteLine("ERROR install: " + error); }
             Console.WriteLine("NPC-GUNSLING-CHALLENGE cases=" + cases + " checks=" + checks
