@@ -505,7 +505,7 @@ namespace EtgMultiplayer
         public static bool PastSceneOutcomePrefix(bool isDeath, bool isVictory)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive) return true;
+            if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive || !isDeath || !isVictory) return true;
             if (plugin.IsClient) return plugin.pastSceneApplyingControl;
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
                 Values = new[] { 0f, isDeath ? 1f : 0f, isVictory ? 1f : 0f, 0f, 0f, 0f } }, true);
@@ -962,6 +962,8 @@ namespace EtgMultiplayer
 
         private void ApplyPastSceneFrame(PastSceneWire.Frame frame)
         {
+            if (frame.Kind == PastSceneWire.Outcome && frame.Values[0] == 0f
+                && (frame.Values[1] == 0f || frame.Values[2] == 0f)) return;
             if (frame.Kind == PastSceneWire.View) { pastSceneViewFrame = frame; return; }
             if (frame.Kind == PastSceneWire.Player) { pastScenePlayerFrame = frame; return; }
             if (frame.Kind == PastSceneWire.Mesh || frame.Kind == PastSceneWire.Particles)
