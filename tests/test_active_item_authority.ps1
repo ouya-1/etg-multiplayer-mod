@@ -61,7 +61,7 @@ $extractor = if ($ExtractorPath) { $ExtractorPath } else { Join-Path $project 't
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 $systemDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.dll"
 $coreDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll"
-$roslynDir = Join-Path (Split-Path $extractor -Parent) 'sync_audit/bin/Debug/net8.0'
+$roslynDir = $PSHOME
 $roslynDlls = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $roslynDir $_ }
 $pwshHost = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
@@ -731,7 +731,7 @@ try {
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
         $roslynUsed = @([AppDomain]::CurrentDomain.GetAssemblies() |
-            Where-Object { $_.Location -and $_.Location.StartsWith($roslynDir, [StringComparison]::OrdinalIgnoreCase) } |
+            Where-Object { $_.GetName().Name -in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') } |
             ForEach-Object { Identity $_.Location })
 
         # ---- pins: the fixture's stubs must describe the same wire the product uses -------------

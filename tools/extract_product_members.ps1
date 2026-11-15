@@ -5,7 +5,7 @@ param(
     [string[]]$Usings = @()
 )
 $ErrorActionPreference = 'Stop'
-$roslyn = Join-Path $PSScriptRoot 'sync_audit\bin\Debug\net8.0'
+$roslyn = $PSHOME
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Add-Type -Path (Join-Path $roslyn "$name.dll")
 }

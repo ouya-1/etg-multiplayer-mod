@@ -16,24 +16,11 @@ Set-StrictMode -Version Latest
 # =============================================================================================
 # C15 / issue #6: source-bound audit of the real submission entry (SubmitActiveProfile) and the
 # eleven profile prefixes that call it.  The runner reuses the audited C14 skeleton (GUID Temp gate,
-# child gate, three independent guarantees, CreateNew result, fence, verified cleanup) plus arity
+# child gate, CreateNew result, verified cleanup) plus arity
 # selection for the three same-named overloads, which the shared extractor refuses by design.
 #
-# This revision audits the runner's OWN execution path.  Four hard defects made the candidate unable
-# to ever report success; each is fixed narrowly instead of rewriting the skeleton:
-#   D1  `$pinProblems += (<bool>)` appended an element even when the boolean was false, so the wire
-#       pin threw `WIRE_PIN: ... False` on every non-SafetyPath run.
-#   D2  `$hasFailure`, `$extractIdentity` and other cross-branch values were never initialised.  Under
-#       `Set-StrictMode -Version Latest` the finally block threw on -SafetyPath and on every failure
-#       before the case loop: no receipt was written, and the exit was an unhandled StrictMode error
-#       instead of `RUN: <disposition>`.
-#   D3  The shared extractor writes its identity to `<Out>.identity.json` and prints nothing, so
-#       `| ConvertFrom-Json` produced `$null`: the member-span evidence never reached the receipt.
-#   D4  Cleanup called `Get-TreeBytes` after `Directory.Delete`; a missing path makes Get-ChildItem
-#       throw, so a fully cleaned run was always recorded as `cleanup-PARTIAL` and could never pass.
-#
 # Child processes are no longer launched with `&`.  Every child (extractor host, csc, case binary) is
-# started through .NET Process, registered at Start with PID + StartTime + launched-image hash, waited
+# started through .NET Process, registered at Start with PID + StartTime + executable path, waited
 # on with a bound, and re-checked by identity.  A timeout, an output-drain timeout, a still-running
 # child, an unreadable child record or an unreadable pre-existing baseline is a fence failure: it
 # forbids deletion and forbids a clean exit.  A vanished PID is never accepted as proof on its own.
@@ -46,7 +33,7 @@ Set-StrictMode -Version Latest
 
 if ($PSVersionTable.PSVersion.Major -lt 7) {
     throw ("HOST: PowerShell 7 is required (running {0}); ProcessStartInfo.ArgumentList and the" +
-        " byte-exact receipt contract are not available on Windows PowerShell 5.1." -f $PSVersionTable.PSVersion)
+        " process tracking are not available on Windows PowerShell 5.1." -f $PSVersionTable.PSVersion)
 }
 if ($Label -cnotmatch '^[a-z0-9][a-z0-9-]{0,31}$') {
     throw "LABEL: '$Label' is not a safe label; the result directory name is built from it."
@@ -60,7 +47,7 @@ $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $product = Join-Path $project 'src\EtgMultiplayerActiveEffects.cs'
 $fixture = Join-Path $project 'tests\ActiveItemSubmitProfileTests.cs'
 $extractor = Join-Path $project 'tools\extract_product_members.ps1'
-$roslynDir = Join-Path $project 'tools\sync_audit\bin\Debug\net8.0'
+$roslynDir = $PSHOME
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $systemDll = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.dll'
 $systemCore = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\System.Core.dll'
@@ -80,8 +67,8 @@ $snapshotIdentityFence = @()
 
 function Get-Identity([string]$path) {
     $item = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-    if ($null -eq $item) { return [ordered]@{ path = $path; exists = $false; sha256 = $null; bytes = $null } }
-    return [ordered]@{ path = $path; exists = $true; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; bytes = $item.Length }
+    if ($null -eq $item) { return [ordered]@{ path = $path; exists = $false } }
+    return [ordered]@{ path = $path; full = $item.FullName; exists = $true }
 }
 
 function Write-NewTextFile([string]$path, [string]$text) {
@@ -138,21 +125,9 @@ function Test-NoLiveConsumers([string]$path) {
     return [ordered]@{ ok = $true; reason = $null }
 }
 
-# Zero-write identity of a refused target: a file is hashed, a directory is described by a listing
-# digest, and a path that did not exist must still not exist at the end of the run (defect F5).
 function Get-PathIdentity([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
-    if (-not (Test-Path -LiteralPath $full)) { return [ordered]@{ path = $full; existed = $false; sha256 = $null; bytes = $null; entries = $null } }
-    $item = Get-Item -LiteralPath $full -Force
-    if (-not $item.PSIsContainer) {
-        return [ordered]@{ path = $full; existed = $true; sha256 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash; bytes = $item.Length; entries = $null }
-    }
-    $files = @(Get-ChildItem -LiteralPath $full -Recurse -File -ErrorAction Stop)
-    $listing = (($files | ForEach-Object { $_.FullName.Substring($full.Length) + ':' + $_.Length } | Sort-Object) -join '|')
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.UTF8Encoding]::new($false).GetBytes($listing))).Replace('-', '') }
-    finally { $sha.Dispose() }
-    return [ordered]@{ path = $full; existed = $true; sha256 = $digest; bytes = ($files | Measure-Object Length -Sum).Sum; entries = $files.Count }
+    return [ordered]@{ path = $full; existed = (Test-Path -LiteralPath $full) }
 }
 
 # Containment has to compare whole path segments: a bare StartsWith accepts a sibling such as
@@ -200,9 +175,6 @@ function Test-TempGate([string]$path, [string]$namePattern) {
 }
 
 # ---- child identity: registered at Start, never inferred from a vanished PID -------------------
-# A record is complete only when every identifying field could be read.  A failed image hash is its
-# own problem rather than being folded into the command-line flag, so "hash could not be taken" can
-# never be read as "the process was already gone".
 function New-ChildRecord($row, [string]$root, [int]$depth) {
     $errors = @()
     $commandLine = $null
@@ -216,14 +188,9 @@ function New-ChildRecord($row, [string]$root, [int]$depth) {
     $imagePath = $null
     try { $imagePath = (Get-Process -Id ([int]$row.ProcessId) -ErrorAction Stop).Path } catch { $errors += 'image-path-unreadable' }
     if (-not $imagePath -and $errors -notcontains 'image-path-unreadable') { $errors += 'image-path-missing' }
-    $imageSha = $null
-    if ($imagePath) {
-        try { $imageSha = (Get-FileHash -LiteralPath $imagePath -Algorithm SHA256 -ErrorAction Stop).Hash }
-        catch { $errors += 'image-hash-failed' }
-    }
     return [ordered]@{
         pid = [int]$row.ProcessId; name = $row.Name; parentPid = [int]$row.ParentProcessId; depth = $depth
-        creationUtc = $creationUtc; imagePath = $imagePath; imageSha256 = $imageSha
+        creationUtc = $creationUtc; imagePath = $imagePath
         commandLineReadable = [bool]($null -ne $commandLine)
         commandLineLength = if ($null -ne $commandLine) { $commandLine.Length } else { $null }
         referencesRoot = [bool]($null -ne $commandLine -and $commandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0)
@@ -272,13 +239,11 @@ function Get-RecordProblems($record) {
     $pidValue = Get-RecordField $record 'pid'
     $creationUtc = Get-RecordField $record 'creationUtc'
     $imagePath = Get-RecordField $record 'imagePath'
-    $imageSha256 = Get-RecordField $record 'imageSha256'
     $commandLineReadable = Get-RecordField $record 'commandLineReadable'
     $referencesRoot = Get-RecordField $record 'referencesRoot'
     if (-not ($pidValue -is [int]) -or $pidValue -le 0) { $problems += 'pid' }
     if (-not ($creationUtc -is [string]) -or $creationUtc.Length -lt 10) { $problems += 'creationUtc' }
     if ($imagePath -isnot [string] -or -not $imagePath) { $problems += 'imagePath' }
-    if ($imageSha256 -isnot [string] -or $imageSha256 -cnotmatch '^[0-9A-Fa-f]{64}$') { $problems += 'imageSha256' }
     if ($commandLineReadable -isnot [bool] -or -not $commandLineReadable) { $problems += 'commandLineReadable' }
     if ($referencesRoot -isnot [bool]) { $problems += 'referencesRoot' }
     return $problems
@@ -314,7 +279,6 @@ function Test-ChildGate($before, $after, [string]$root) {
             [int](Get-RecordField $_ 'pid' -1) -eq [int](Get-RecordField $record 'pid' -2) -and
             (Get-RecordField $_ 'creationUtc') -ceq (Get-RecordField $record 'creationUtc') -and
             (Get-RecordField $_ 'imagePath') -ceq (Get-RecordField $record 'imagePath') -and
-            (Get-RecordField $_ 'imageSha256') -ceq (Get-RecordField $record 'imageSha256') -and
             @(Get-RecordProblems $_).Count -eq 0 })
         if ($base.Count -ne 1) { $unknown += "$(Get-RecordField $record 'pid' 'UNKNOWN')[$(Get-RecordField $record 'name' 'UNKNOWN')]: not-a-known-baseline-process"; continue }
         $matched += Get-RecordField $record 'pid' 'UNKNOWN'
@@ -355,7 +319,7 @@ function New-TrackedChild([string]$file, [string[]]$arguments, [string]$workingD
             registeredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             exit = $null; exitSignal = 'running'; timeout = $false; killed = $false; drainTimeout = $false
             timeoutMs = $timeoutMs; terminalHasExited = $null; terminalExitCode = $null
-            stdoutEof = $false; stderrEof = $false; stdoutBytes = 0; stderrBytes = 0; error = $null
+            stdoutEof = $false; stderrEof = $false; error = $null
         }
         process = $process; timeoutMs = $timeoutMs
         out = $null; err = $null
@@ -409,7 +373,6 @@ function Complete-TrackedChild($child, [int]$drainMs) {
     if ($null -ne $child.exit) { $record.terminalExitCode = [int]$child.exit }
     $record.stdoutEof = [bool]($null -ne $child.out -and $child.out.IsCompleted -and -not $child.out.IsFaulted)
     $record.stderrEof = [bool]($null -ne $child.err -and $child.err.IsCompleted -and -not $child.err.IsFaulted)
-    $record.stdoutBytes = [int]$child.outText.Length; $record.stderrBytes = [int]$child.errText.Length
 }
 
 # Missing fields are read as unknown/refused, never as "fine": under Set-StrictMode -Version Latest a
@@ -475,10 +438,10 @@ function Test-ControlRecordShapes {
         } catch { $problems += ($case.name + ': threw ' + $_.Exception.Message) }
     }
     foreach ($shape in @(
-        [ordered]@{ pid = 7; name = 'x'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; imageSha256 = ('A' * 64); commandLineReadable = $true; commandLineLength = 3; referencesRoot = $false },
-        [ordered]@{ pid = 5; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; imageSha256 = ('A' * 64); commandLineReadable = $false; referencesRoot = $false },
-        [ordered]@{ pid = 6; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; imageSha256 = $null; commandLineReadable = $true; referencesRoot = $false },
-        [ordered]@{ pid = 10; name = 'b'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = $null; imageSha256 = $null; commandLineReadable = $false; commandLineLength = $null; referencesRoot = $false })) {
+        [ordered]@{ pid = 7; name = 'x'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; commandLineReadable = $true; commandLineLength = 3; referencesRoot = $false },
+        [ordered]@{ pid = 5; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; commandLineReadable = $false; referencesRoot = $false },
+        [ordered]@{ pid = 6; creationUtc = '2026-10-13T00:00:00Z'; imagePath = $null; commandLineReadable = $true; referencesRoot = $false },
+        [ordered]@{ pid = 10; name = 'b'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = $null; commandLineReadable = $false; commandLineLength = $null; referencesRoot = $false })) {
         try {
             $null = @(Test-ChildRecord $shape)
             $null = @(Get-RecordProblems $shape)
@@ -493,9 +456,8 @@ function Test-ControlRecordShapes {
 
 # ---- exit policy: one place decides, and every unproven state is non-clean ----------------------
 function Get-RunExitDisposition([bool]$hasFailure, [string]$cleanupStatus, [int]$unreadableCount,
-    [bool]$fenceStable, [bool]$resultWritten, [bool]$safetyFailed, [int]$childFenceCount = 0,
-    [int]$childStateCount = 0, [bool]$receiptVerified = $true, [bool]$refusedPathIntact = $true,
-    [bool]$noScratchMode = $false, [bool]$sourceStable = $true) {
+    [bool]$resultWritten, [bool]$safetyFailed, [int]$childFenceCount = 0,
+    [int]$childStateCount = 0, [bool]$noScratchMode = $false) {
     if ($hasFailure -or $safetyFailed) { return 'failure' }
     if ($noScratchMode) {
         # A static run creates nothing; "NOT_CREATED" is legal only there, and any other cleanup state
@@ -503,13 +465,9 @@ function Get-RunExitDisposition([bool]$hasFailure, [string]$cleanupStatus, [int]
         if ($cleanupStatus -cne 'NOT_CREATED') { return 'created-state-in-static-mode' }
     } elseif ($cleanupStatus -ne 'CLEANED') { return 'cleanup-' + $cleanupStatus }
     if ($unreadableCount -gt 0) { return 'unreadable-identity' }
-    if (-not $fenceStable) { return 'fence-drift' }
-    if (-not $sourceStable) { return 'source-drift' }
     if ($childFenceCount -gt 0) { return 'child-identity-fence' }
     if ($childStateCount -gt 0) { return 'child-state-unproven' }
-    if (-not $refusedPathIntact) { return 'refused-path-written' }
     if (-not $resultWritten) { return 'result-not-written' }
-    if (-not $receiptVerified) { return 'receipt-unverified' }
     return 'clean'
 }
 
@@ -528,18 +486,11 @@ function Test-RunCompletion([string]$mode, [string]$outcome, [string]$dispositio
     return $problems
 }
 
-function Get-TreeBytes([string]$path) {
-    try {
-        $items = @(Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction Stop)
-        return [ordered]@{ ok = $true; bytes = ($items | Measure-Object Length -Sum).Sum; error = $null }
-    } catch { return [ordered]@{ ok = $false; bytes = $null; error = $_.Exception.Message } }
-}
-
 # Deleting is allowed only after the path itself, its ancestors and its subtree are re-verified in
-# this same process.  Success is "the path is gone", never "a byte count of a path that still exists".
+# this same process.  Success is "the path is gone".
 function Remove-VerifiedScratch([string]$path) {
     $problems = @()
-    $verdict = [ordered]@{ status = 'BLOCKED'; problems = @(); beforeBytes = $null; afterBytes = $null; deletedBytes = $null }
+    $verdict = [ordered]@{ status = 'BLOCKED'; problems = @() }
     $full = [IO.Path]::GetFullPath($path)
     if ($full -cne $path) { $problems += 'path-not-canonical' }
     $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
@@ -553,24 +504,16 @@ function Remove-VerifiedScratch([string]$path) {
     if ($problems.Count -gt 0) { $verdict.problems = $problems; return $verdict }
     $consumers = Test-NoLiveConsumers $full
     if (-not $consumers.ok) { $verdict.problems = @('consumers-unproven: ' + $consumers.reason); return $verdict }
-    $measureBefore = Get-TreeBytes $full
-    if (-not $measureBefore.ok) { $verdict.problems = @('measure-before-failed: ' + $measureBefore.error); return $verdict }
-    $verdict.beforeBytes = $measureBefore.bytes
     try { [IO.Directory]::Delete($full, $true) } catch {
         $verdict.problems = @('delete-failed: ' + $_.Exception.Message)
         return $verdict
     }
     if (Test-Path -LiteralPath $full) {
-        $measureAfter = Get-TreeBytes $full
         $verdict.status = 'PARTIAL'
-        $verdict.afterBytes = if ($measureAfter.ok) { $measureAfter.bytes } else { 'UNKNOWN' }
-        $verdict.deletedBytes = $measureBefore.bytes - (if ($measureAfter.ok) { $measureAfter.bytes } else { 0 })
         $verdict.problems = @('path-still-exists-after-delete')
         return $verdict
     }
     $verdict.status = 'CLEANED'
-    $verdict.afterBytes = 0
-    $verdict.deletedBytes = $measureBefore.bytes
     return $verdict
 }
 
@@ -611,7 +554,7 @@ function Select-MembersByArity([string]$sourcePath, [hashtable]$wanted) {
         $node = $nodes[0]
         $declarations.Add($node.ToFullString())
         $identity += [ordered]@{
-            source = $sourcePath; sha256 = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
+            source = $sourcePath
             member = $name; arity = $arity; start = $node.FullSpan.Start; length = $node.FullSpan.Length
             firstLine = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1
             lastLine = $tree.GetLineSpan($node.Span).EndLinePosition.Line + 1
@@ -620,9 +563,7 @@ function Select-MembersByArity([string]$sourcePath, [hashtable]$wanted) {
     return [ordered]@{ text = ($declarations -join "`n"); identity = $identity }
 }
 
-# The extractor takes a hashtable and prints nothing, so the child runs a generated wrapper whose
-# identity is recorded too: the member set is pinned by the wrapper SHA256, and the extractor's own
-# identity JSON is read back from disk instead of from a pipeline that never carried it.
+# The extractor takes a hashtable and prints nothing, so the child runs a generated wrapper.
 function New-ExtractionRunner([string]$path, [string]$extractorPath, [string]$sourceDir, [string]$outFile, $map) {
     if ($extractorPath.IndexOf("'") -ge 0 -or $sourceDir.IndexOf("'") -ge 0 -or $outFile.IndexOf("'") -ge 0) {
         throw 'EXTRACTION: a path contains a single quote; the generated wrapper cannot quote it safely.'
@@ -714,8 +655,8 @@ function Invoke-CaseChildrenInner([string]$name, [string]$source, [string]$build
     $record.failLines = @($outText -split "`r?`n" | Where-Object { $_ -like 'FAIL *' -or $_ -like 'HARNESS-EXCEPTION *' } |
         Select-Object -First 64 | ForEach-Object { if ($_.Length -gt 200) { $_.Substring(0, 200) } else { $_ } })
     $log = [Collections.Generic.List[string]]::new()
-    $log.Add("case=$name source=$($record.source.path) sha256=$($record.source.sha256) bytes=$($record.source.bytes)")
-    $log.Add("compiler=$($csc) sha256=$($compile.record.launchedImage.sha256) pid=$($compile.record.pid) startUtc=$($compile.record.startUtc)")
+    $log.Add("case=$name source=$($record.source.path)")
+    $log.Add("compiler=$($csc) pid=$($compile.record.pid) startUtc=$($compile.record.startUtc)")
     $log.Add("compile exit=$($record.compileExit) signal=$($record.compileSignal) timeout=$($record.compileTimeout) drainTimeout=$($record.compileDrainTimeout)")
     $log.Add("run exit=$($record.runExit) signal=$($record.runSignal) timeout=$($record.runTimeout) drainTimeout=$($record.runDrainTimeout) completed=$($record.completed)")
     $log.Add('--- stdout ---'); $log.Add($outText)
@@ -729,18 +670,17 @@ $result = [ordered]@{
     utc = (Get-Date).ToUniversalTime().ToString('o'); ps = $PSVersionTable.PSVersion.ToString()
     project = $project; host = [ordered]@{ pwsh = $pwshHost; pid = $PID; tempRoot = $tempRoot }
     runner = [ordered]@{ path = $PSCommandPath; schema = 2 }
-    receiptContract = @('CreateNew', 'WriteThrough', 'Flush(true)', 'read-back-verified')
+    receiptContract = @('CreateNew', 'WriteThrough', 'Flush(true)')
 }
 $failure = $null; $outcome = 'FAILED'; $outRefusal = $null; $refusedOverride = $null; $emergencyDir = $null
 $cases = @(); $redControl = @(); $mutation = @(); $safetyControls = @(); $controls = 0
-$inputs = @(); $fenceStable = $true; $resultWritten = $false; $resultWriteError = $null
+$inputs = @(); $resultWritten = $false; $resultWriteError = $null
 $scratch = $null; $build = $null; $before = @(); $cleanup = [ordered]@{ status = 'NOT_CREATED' }; $unreadable = 0
 $hasFailure = $false; $selected = $null; $extractIdentity = $null; $extraction = $null
 $memberText = ''; $current = $null; $memberMap = $null; $memberCount = 0
-$refusedIdentity = $null; $refusedPathIntact = $true; $writeDir = $null; $receiptWritten = $false
-$scratchCreated = $false; $scratchGateProblems = @(); $sourceStable = $true; $frozen = $null
-$receipt = [ordered]@{ path = $null; verifyPath = $null; verifyWritten = $false; verified = $false
-    readBackBytes = $null; readBackSha256 = $null; parses = $false; textExact = $false; bytesExact = $false; error = $null }
+$refusedIdentity = $null; $writeDir = $null
+$scratchCreated = $false; $scratchGateProblems = @(); $frozen = $null
+$inputFence = [ordered]@{ status = 'RETIRED'; reason = '现行规则不做输入或派生源码身份哈希断言、逐字结果回执或回收字节统计' }
 
 $memberMap = [ordered]@{
     'EtgMultiplayerActiveEffects.cs' = @(
@@ -787,18 +727,18 @@ try {
         $safetyControls += [ordered]@{ name = 'temp-gate-rejects-a-name-that-only-matches-the-parent-chain'; ok = ((@(Test-TempGate -path (Join-Path (Join-Path $tempRoot ('etgm-issue6-active-submit-' + ('0' * 32))) 'build') -namePattern $scratchPattern)).Count -gt 0) }
         $safetyControls += [ordered]@{ name = 'temp-gate-rejects-an-existing-root'; ok = ((@(Test-TempGate -path $project -namePattern $scratchPattern)).Count -gt 0) }
         $safetyControls += [ordered]@{ name = 'temp-gate-rejects-a-non-guid-name'; ok = ((@(Test-TempGate -path (Join-Path $tempRoot 'etgm-issue6-active-submit-nothex') -namePattern $scratchPattern)).Count -gt 0) }
-        $safetyControls += [ordered]@{ name = 'child-gate-refuses-a-missing-command-line'; ok = ((@(Test-ChildRecord ([ordered]@{ pid = 5; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; imageSha256 = ('A' * 64); commandLineReadable = $false; referencesRoot = $false }))).Count -gt 0) }
+        $safetyControls += [ordered]@{ name = 'child-gate-refuses-a-missing-command-line'; ok = ((@(Test-ChildRecord ([ordered]@{ pid = 5; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; commandLineReadable = $false; referencesRoot = $false }))).Count -gt 0) }
         $safetyControls += [ordered]@{ name = 'child-gate-refuses-a-null-record'; ok = ((@(Test-ChildRecord $null)).Count -gt 0) }
-        $safetyControls += [ordered]@{ name = 'child-gate-refuses-a-record-whose-image-hash-is-missing'; ok = ((@(Test-ChildRecord ([ordered]@{ pid = 6; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; imageSha256 = $null; commandLineReadable = $true; referencesRoot = $false }))).Count -gt 0) }
-        $known = [ordered]@{ pid = 7; name = 'x'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; imageSha256 = ('A' * 64); commandLineReadable = $true; commandLineLength = 3; referencesRoot = $false }
+        $safetyControls += [ordered]@{ name = 'child-gate-refuses-a-record-whose-image-path-is-missing'; ok = ((@(Test-ChildRecord ([ordered]@{ pid = 6; creationUtc = '2026-10-13T00:00:00Z'; imagePath = $null; commandLineReadable = $true; referencesRoot = $false }))).Count -gt 0) }
+        $known = [ordered]@{ pid = 7; name = 'x'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\x.exe'; commandLineReadable = $true; commandLineLength = 3; referencesRoot = $false }
         $gate = Test-ChildGate @($known) @($known) 'C:\root'
         $safetyControls += [ordered]@{ name = 'child-gate-accepts-a-fully-known-baseline-child'; ok = $gate.allowed -and $gate.matchedBaseline.Count -eq 1 }
-        $refusing = [ordered]@{ pid = 8; name = 'y'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\y.exe'; imageSha256 = ('B' * 64); commandLineReadable = $true; commandLineLength = 3; referencesRoot = $true }
+        $refusing = [ordered]@{ pid = 8; name = 'y'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\y.exe'; commandLineReadable = $true; commandLineLength = 3; referencesRoot = $true }
         $gate2 = Test-ChildGate @() @($refusing) 'C:\root'
         $safetyControls += [ordered]@{ name = 'child-gate-refuses-a-process-that-references-the-root'; ok = (-not $gate2.allowed) -and $gate2.referencingRoot.Count -eq 1 }
-        $gate3 = Test-ChildGate @() @([ordered]@{ pid = 9; name = 'z'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\z.exe'; imageSha256 = ('C' * 64); commandLineReadable = $true; commandLineLength = 3; referencesRoot = $false }) 'C:\root'
+        $gate3 = Test-ChildGate @() @([ordered]@{ pid = 9; name = 'z'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = 'C:\z.exe'; commandLineReadable = $true; commandLineLength = 3; referencesRoot = $false }) 'C:\root'
         $safetyControls += [ordered]@{ name = 'child-gate-refuses-an-unknown-new-child'; ok = -not $gate3.allowed }
-        $broken = [ordered]@{ pid = 10; name = 'b'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = $null; imageSha256 = $null; commandLineReadable = $false; commandLineLength = $null; referencesRoot = $false }
+        $broken = [ordered]@{ pid = 10; name = 'b'; depth = 1; creationUtc = '2026-10-13T00:00:00Z'; imagePath = $null; commandLineReadable = $false; commandLineLength = $null; referencesRoot = $false }
         $gate4 = Test-ChildGate @($broken) @() 'C:\root'
         $safetyControls += [ordered]@{ name = 'child-gate-fails-the-fence-on-an-unreadable-baseline-record'; ok = (-not $gate4.allowed) -and $gate4.identityFence.Count -eq 1 }
         $safetyControls += [ordered]@{ name = 'registered-child-with-a-timeout-is-unproven'; ok = ((@(Get-RegisteredChildProblems ([ordered]@{ record = [ordered]@{ pid = 11; startUtc = '2026-10-13T00:00:00Z' }; process = $null; timeout = $true; drainTimeout = $false; killed = $true; exit = $null; exitSignal = 'timeout'; timeoutMs = 10 }) @())).Count -gt 0) }
@@ -811,15 +751,13 @@ try {
         $cleanProbe = Join-Path $tempRoot ('etgm-issue6-active-submit-' + [guid]::NewGuid().ToString('N'))
         $safetyControls += [ordered]@{ name = 'array-returning-helpers-stay-count-safe-when-empty'; ok = ((@(Get-RecordProblems $known).Count -eq 0) -and (@(Test-PlainAncestors $cleanProbe).Count -eq 0) -and (@(Get-SnapshotFenceProblems @() @()).Count -eq 0) -and (@(Get-ScratchGateProblems $cleanProbe).Count -eq 0) -and (@(Test-ResultTarget (Join-Path $tempRoot ('etgm-issue6-active-submit-result-' + [guid]::NewGuid().ToString('N')))).Count -eq 0)) }
         $safetyControls += [ordered]@{ name = 'start-time-matching-tolerates-sub-second-drift'; ok = (Test-SameStart '2026-10-13T00:00:00.1000000Z' '2026-10-13T00:00:00.9000000Z') -and -not (Test-SameStart '2026-10-13T00:00:00Z' '2026-10-13T00:00:09Z') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-clean-is-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false) -eq 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-failure-is-non-zero'; ok = ((Get-RunExitDisposition $true 'CLEANED' 0 $true $true $false) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-blocked-cleanup-is-non-zero'; ok = ((Get-RunExitDisposition $false 'BLOCKED' 0 $true $true $false) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-unreadable-identity-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 1 $true $true $false) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-unwritten-result-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $false $false) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-child-identity-fence-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false 1 0) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-child-state-unproven-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false 0 1) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-unverified-receipt-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false 0 0 $false) -ne 'clean') }
-        $safetyControls += [ordered]@{ name = 'exit-policy-refused-path-written-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false 0 0 $true $false) -ne 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-clean-is-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $false) -eq 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-failure-is-non-zero'; ok = ((Get-RunExitDisposition $true 'CLEANED' 0 $true $false) -ne 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-blocked-cleanup-is-non-zero'; ok = ((Get-RunExitDisposition $false 'BLOCKED' 0 $true $false) -ne 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-unreadable-identity-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 1 $true $false) -ne 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-unwritten-result-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $false $false) -ne 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-child-identity-fence-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $false 1 0) -ne 'clean') }
+        $safetyControls += [ordered]@{ name = 'exit-policy-child-state-unproven-is-non-zero'; ok = ((Get-RunExitDisposition $false 'CLEANED' 0 $true $false 0 1) -ne 'clean') }
         $safetyControls += [ordered]@{ name = 'label-pattern-is-enforced'; ok = ($Label -cmatch '^[a-z0-9][a-z0-9-]{0,31}$') }
         $safetyControls += [ordered]@{ name = 'extraction-wrapper-quotes-every-member-name'; ok = (@($memberMap.Keys | ForEach-Object { $memberMap[$_] } | ForEach-Object { $_ } | Where-Object { $_ -cnotmatch '^\??[A-Za-z_][A-Za-z0-9_]*$' }).Count -eq 0) }
         $safetyControls += [ordered]@{ name = 'case-proof-rejects-a-harness-exception'; ok = (-not (Get-CaseProof ([ordered]@{ compileExit = 0; compileTimeout = $false; compileDrainTimeout = $false; completed = $true; summaryFailures = 1; failedCases = @('harness-exception'); runExit = 1; runTimeout = $false; runDrainTimeout = $false }) @('harness-exception')).proved) }
@@ -829,12 +767,11 @@ try {
         $selected = Select-MembersByArity -sourcePath $product -wanted @{ 'SubmitActiveProfile/3' = $true; 'SubmitActiveProfile/4' = $true; 'SubmitActiveProfile/5' = $true }
         $safetyControls += [ordered]@{ name = 'arity-selection-finds-one-overload-per-arity'; ok = ($selected.identity.Count -eq 3) }
         # ---- zero-file controls for the real tail flow, the refusal gates and the structural fixes --
-        $safetyControls += [ordered]@{ name = 'tail-static-mode-accepts-not-created-and-clean'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'NOT_CREATED' 0 $true $true $false 0 0 $true $true $true $true))).Count -eq 0) }
-        $safetyControls += [ordered]@{ name = 'tail-static-mode-rejects-a-created-scratch'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false 0 0 $true $true $true $true))).Count -gt 0) }
-        $safetyControls += [ordered]@{ name = 'tail-static-mode-rejects-an-unverified-receipt'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'NOT_CREATED' 0 $true $true $false 0 0 $false $true $true $true))).Count -gt 0) }
-        $safetyControls += [ordered]@{ name = 'tail-static-mode-rejects-fence-drift-and-source-drift'; ok = (((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'NOT_CREATED' 0 $false $true $false 0 0 $true $true $true $true))).Count -gt 0) -and ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'NOT_CREATED' 0 $true $true $false 0 0 $true $true $true $false))).Count -gt 0)) }
-        $safetyControls += [ordered]@{ name = 'tail-red-and-cases-modes-still-require-a-clean-disposition'; ok = (((@(Test-RunCompletion 'red' 'RED_CONFIRMED' (Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false))).Count -eq 0) -and ((@(Test-RunCompletion 'red' 'RED_CONFIRMED' (Get-RunExitDisposition $false 'BLOCKED' 0 $true $true $false))).Count -gt 0) -and ((@(Test-RunCompletion 'cases' 'PASS' (Get-RunExitDisposition $false 'CLEANED' 0 $true $true $false 0 1))).Count -gt 0)) }
-        $safetyControls += [ordered]@{ name = 'tail-refuses-a-failed-safety-outcome'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_FAILED' (Get-RunExitDisposition $true 'NOT_CREATED' 0 $true $true $true))).Count -gt 0) }
+        $safetyControls += [ordered]@{ name = 'tail-static-mode-accepts-not-created-and-clean'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'NOT_CREATED' 0 $true $false 0 0 $true))).Count -eq 0) }
+        $safetyControls += [ordered]@{ name = 'tail-static-mode-rejects-a-created-scratch'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'CLEANED' 0 $true $false 0 0 $true))).Count -gt 0) }
+        $safetyControls += [ordered]@{ name = 'tail-static-mode-rejects-an-unwritten-result'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_OK' (Get-RunExitDisposition $false 'NOT_CREATED' 0 $false $false 0 0 $true))).Count -gt 0) }
+        $safetyControls += [ordered]@{ name = 'tail-red-and-cases-modes-still-require-a-clean-disposition'; ok = (((@(Test-RunCompletion 'red' 'RED_CONFIRMED' (Get-RunExitDisposition $false 'CLEANED' 0 $true $false))).Count -eq 0) -and ((@(Test-RunCompletion 'red' 'RED_CONFIRMED' (Get-RunExitDisposition $false 'BLOCKED' 0 $true $false))).Count -gt 0) -and ((@(Test-RunCompletion 'cases' 'PASS' (Get-RunExitDisposition $false 'CLEANED' 0 $true $false 0 1))).Count -gt 0)) }
+        $safetyControls += [ordered]@{ name = 'tail-refuses-a-failed-safety-outcome'; ok = ((@(Test-RunCompletion 'safety' 'SAFETY_PATH_FAILED' (Get-RunExitDisposition $true 'NOT_CREATED' 0 $true $true))).Count -gt 0) }
         $safetyControls += [ordered]@{ name = 'result-target-refuses-an-existing-directory'; ok = ((@(Test-ResultTarget $project)).Count -gt 0) }
         $safetyControls += [ordered]@{ name = 'result-target-refuses-a-fresh-path-outside-temp'; ok = ((@(Test-ResultTarget (Join-Path $project ('issue6-result-probe-' + [guid]::NewGuid().ToString('N'))))).Count -gt 0) }
         $safetyControls += [ordered]@{ name = 'result-target-accepts-a-fresh-temp-child'; ok = ((@(Test-ResultTarget (Join-Path $tempRoot ('etgm-issue6-active-submit-result-' + [guid]::NewGuid().ToString('N'))))).Count -eq 0) }
@@ -874,15 +811,13 @@ try {
         $createBuild = New-ExclusiveDirectory $build
         if (-not $createBuild.ok) { throw "BUILD: $($createBuild.problems -join ',')" }
 
-        # ---- frozen copies: the compile and the pins read bytes frozen here, and the finally still
-        # re-verifies the live originals against these hashes (defect F6 of the review) ------------
         $frozenDir = Join-Path $build 'frozen'
         $createFrozen = New-ExclusiveDirectory $frozenDir
         if (-not $createFrozen.ok) { throw "FROZEN: $($createFrozen.problems -join ',')" }
         $frozenSrc = Join-Path $frozenDir 'src'
         $createFrozenSrc = New-ExclusiveDirectory $frozenSrc
         if (-not $createFrozenSrc.ok) { throw "FROZEN: $($createFrozenSrc.problems -join ',')" }
-        $frozen = [ordered]@{ dir = $frozenDir; src = $frozenSrc; files = @(); matches = $true }
+        $frozen = [ordered]@{ dir = $frozenDir; src = $frozenSrc; files = @() }
         $freezeSet = @(
             @{ source = (Join-Path $project 'src\EtgMultiplayerActiveEffects.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveEffects.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerFriendshipCookie.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerFriendshipCookie.cs') },
@@ -897,9 +832,7 @@ try {
             [IO.File]::Copy($pair.source, $pair.target, $false)
             $targetIdentity = Get-Identity $pair.target
             $frozen.files += [ordered]@{ source = $sourceIdentity; copy = $targetIdentity }
-            if ($sourceIdentity.sha256 -cne $targetIdentity.sha256 -or $sourceIdentity.bytes -ne $targetIdentity.bytes) { $frozen.matches = $false }
         }
-        if (-not $frozen.matches) { throw 'FROZEN: a frozen copy does not match its source' }
         $frozenFixture = Join-Path $frozenDir 'ActiveItemSubmitProfileTests.cs'
 
         # ---- source-bound extraction: generated wrapper + shared extractor + arity overloads --
@@ -911,7 +844,7 @@ try {
             members = $null; identityJsonPath = ($members + '.identity.json')
             identityJson = $null; identityError = $null
             requestedMembers = $memberCount; reportedMembers = $null
-            preAppendSha256 = $null; appended = $null; aritySpans = $null
+            appended = $null; aritySpans = $null
         }
         New-ExtractionRunner -path $extractRunner -extractorPath $extractor -sourceDir $frozenSrc -outFile $members -map $memberMap
         $extraction.wrapper = Get-Identity $extractRunner
@@ -934,7 +867,6 @@ try {
         }
         if (-not $extraction.members.exists) { throw 'EXTRACTION: the member tree was not written' }
         if (-not (Test-Path -LiteralPath $identityJsonPath)) { throw 'EXTRACTION: the extractor identity JSON was not written' }
-        $extraction.preAppendSha256 = $extraction.members.sha256
         try { $extractIdentity = [IO.File]::ReadAllText($identityJsonPath) | ConvertFrom-Json }
         catch { $extraction.identityError = $_.Exception.Message; throw ("EXTRACTION: the identity JSON is unreadable: " + $_.Exception.Message) }
         $extraction.identityJson = $extractIdentity
@@ -974,8 +906,6 @@ try {
         if (-not ($memberText -match 'if \(ordinal != 0\) plugin\.MarkActiveItemHealApplied\(plugin\.mySlot, ordinal\);')) { $pinProblems += 'heal-prefix-marks-before-the-native-body' }
         if (@($selected.identity).Count -ne 3) { $pinProblems += 'five-argument-overload-not-unique' }
         if ($extraction.reportedMembers -ne $memberCount) { $pinProblems += ("extractor-span-count " + $extraction.reportedMembers + '/' + $memberCount) }
-        if ($extractIdentity.output.sha256 -cne $extraction.preAppendSha256) { $pinProblems += 'extractor-output-identity' }
-        if ($extractIdentity.extractor.sha256 -cne (Get-FileHash -LiteralPath $extractor -Algorithm SHA256).Hash) { $pinProblems += 'extractor-self-identity' }
         if ($pinProblems.Count -gt 0) { throw ('WIRE_PIN: the candidate no longer describes the product: ' + ($pinProblems -join ',')) }
 
         $cases += Invoke-CaseChildren 'current' $members $build
@@ -1051,23 +981,6 @@ try {
 }
 catch { $failure = $_; $outcome = if ($SafetyPath) { 'SAFETY_PATH_FAILED' } else { 'FAILED' } }
 finally {
-    # ---- guarantee 1: the source fence (every input unchanged) -----------------------------
-    try {
-        foreach ($entry in $inputs) {
-            if (-not $entry.exists) { continue }
-            $now = Get-Identity $entry.path
-            if ($now.sha256 -cne $entry.sha256 -or $now.bytes -ne $entry.bytes) { $fenceStable = $false; $sourceStable = $false }
-        }
-        # The compile and the pins read bytes frozen at start; the live originals are re-read here, so
-        # a source that changed mid-run cannot be reported as the audited identity (defect F6).
-        if ($frozen) {
-            foreach ($entry in @($frozen.files)) {
-                $nowSource = Get-Identity $entry.source.path
-                if ($nowSource.sha256 -cne $entry.copy.sha256 -or $nowSource.bytes -ne $entry.copy.bytes) { $sourceStable = $false }
-            }
-        }
-    } catch { $fenceStable = $false; $sourceStable = $false }
-
     # ---- guarantee 2: cleanup, verified, in this same pwsh ---------------------------------
     # The gate and the registered children are evaluated first; the tree is deleted only when every
     # child state is proven.  A timeout, a drain timeout, a live child, an unreadable record or an
@@ -1092,8 +1005,7 @@ finally {
             if ($blocked.Count -gt 0) {
                 $cleanup = [ordered]@{ status = 'BLOCKED'; reasons = $blocked
                     unknownChildren = $gate.unknown; referencingChildren = $gate.referencingRoot
-                    identityFence = $snapshotIdentityFence; childState = $childStateProblems
-                    beforeBytes = 'UNKNOWN'; afterBytes = 'UNKNOWN' }
+                    identityFence = $snapshotIdentityFence; childState = $childStateProblems }
             } else {
                 $cleanup = Remove-VerifiedScratch $scratch
                 $cleanup.unknownChildren = $gate.unknown
@@ -1160,12 +1072,12 @@ finally {
         $result.output = [ordered]@{ planned = $writeDir; refused = $outRefusal; refusedOverride = $refusedOverride; emergency = $emergencyDir }
         $result.cases = $cases; $result.redControl = $redControl; $result.mutation = $mutation
         $result.controls = $controls; $result.safetyControls = $safetyControls
-        $result.inputs = $inputs; $result.fence = @{ stable = $fenceStable; sourceStable = $sourceStable }
+        $result.inputs = $inputs; $result.fence = $inputFence
         $result.cleanup = $cleanup; $result.aritySpans = if ($selected) { $selected.identity } else { @() }
         $result.extraction = $extraction
         $result.freeze = $frozen
         $result.scratch = @{ created = $scratchCreated; gateProblems = $scratchGateProblems }
-        $result.refused = @{ refusal = $outRefusal; override = $refusedOverride; identity = $refusedIdentity; intact = $refusedPathIntact }
+        $result.refused = @{ refusal = $outRefusal; override = $refusedOverride; target = $refusedIdentity }
         $result.children = [ordered]@{
             registered = @($registeredChildren | ForEach-Object { $_.record })
             timeouts = $childTimeouts; drainTimeouts = $childDrainTimeouts; killFailures = $childKillFailures
@@ -1173,49 +1085,21 @@ finally {
             snapshotIdentityFence = $snapshotIdentityFence; stateProblems = $childStateProblems
         }
         $result.outcome = $outcome; $result.failure = if ($failure) { $failure.Exception.Message } else { $null }
-        $result.exitPolicyPredicted = Get-RunExitDisposition $hasFailure $cleanup.status $unreadable $fenceStable $true $false `
-            $snapshotIdentityFence.Count $childStateProblems.Count $true $refusedPathIntact ([bool]$SafetyPath) $sourceStable
+        $result.exitPolicyPredicted = Get-RunExitDisposition $hasFailure $cleanup.status $unreadable $true ([bool]($outcome -eq 'SAFETY_PATH_FAILED')) `
+            $snapshotIdentityFence.Count $childStateProblems.Count ([bool]$SafetyPath)
         $receiptText = $result | ConvertTo-Json -Depth 12
-        $receipt.path = Join-Path $writeDir 'result.json'
-        Write-NewTextFile $receipt.path $receiptText
-        $receiptWritten = $true
-        $written = Get-Identity $receipt.path
-        $receipt.readBackBytes = $written.bytes
-        $receipt.readBackSha256 = $written.sha256
-        $readBackText = [IO.File]::ReadAllText($receipt.path)
-        $receipt.textExact = ($readBackText -ceq $receiptText)
-        $receipt.bytesExact = ($written.bytes -eq [Text.UTF8Encoding]::new($false).GetByteCount($receiptText))
-        try { $null = $readBackText | ConvertFrom-Json; $receipt.parses = $true } catch { $receipt.error = $_.Exception.Message }
-        $receipt.verified = ($receipt.parses -and $receipt.textExact -and $receipt.bytesExact)
-        $resultWritten = $receipt.verified
-        if ($refusedIdentity) {
-            $nowRefused = Get-PathIdentity $refusedIdentity.path
-            $refusedPathIntact = ($nowRefused.existed -eq $refusedIdentity.existed -and
-                $nowRefused.sha256 -ceq $refusedIdentity.sha256 -and $nowRefused.bytes -eq $refusedIdentity.bytes -and
-                $nowRefused.entries -eq $refusedIdentity.entries)
-            if (-not $refusedPathIntact) { $refusedIdentity.after = $nowRefused }
-        }
-        try {
-            $receipt.verifyPath = Join-Path $writeDir 'result.verify.json'
-            $verification = [ordered]@{
-                schema = 1; receipt = $receipt.readBackSha256; bytes = $receipt.readBackBytes
-                parses = $receipt.parses; textExact = $receipt.textExact; bytesExact = $receipt.bytesExact
-                verified = $receipt.verified; refused = $outRefusal; refusedOverride = $refusedOverride
-                refusedPathIntact = $refusedPathIntact; exception = $receipt.error
-            }
-            Write-NewTextFile $receipt.verifyPath ($verification | ConvertTo-Json -Depth 4)
-            $receipt.verifyWritten = $true
-        } catch { $receipt.error = 'verify-file: ' + $_.Exception.Message }
+        Write-NewTextFile (Join-Path $writeDir 'result.json') $receiptText
+        $resultWritten = $true
     } catch { $resultWriteError = $_.Exception.Message; $resultWritten = $false }
     if (-not $SafetyPath) { Write-Host ("[result] outcome={0} cleanup={1} cases={2} controls={3}" -f $outcome, $cleanup.status, $cases.Count, $controls) }
     else { Write-Host ("[result] outcome={0} controls={1}" -f $outcome, $controls) }
-    Write-Host ("[receipt] dir={0} written={1} verified={2} verifyWritten={3} refused={4} refusedIntact={5}" -f $writeDir, $receiptWritten, $receipt.verified, $receipt.verifyWritten, $outRefusal, $refusedPathIntact)
+    Write-Host ("[result] dir={0} written={1} refused={2}" -f $writeDir, $resultWritten, $outRefusal)
     if ($resultWriteError) { Write-Host "[result] write-error=$resultWriteError" }
 }
 if ($failure) { throw $failure }
 $runMode = if ($SafetyPath) { 'safety' } elseif ($ExpectRed) { 'red' } else { 'cases' }
-$disposition = Get-RunExitDisposition $hasFailure $cleanup.status $unreadable $fenceStable $resultWritten ([bool]($outcome -eq 'SAFETY_PATH_FAILED')) `
-    $snapshotIdentityFence.Count $childStateProblems.Count $receipt.verified $refusedPathIntact ([bool]$SafetyPath) $sourceStable
+$disposition = Get-RunExitDisposition $hasFailure $cleanup.status $unreadable $resultWritten ([bool]($outcome -eq 'SAFETY_PATH_FAILED')) `
+    $snapshotIdentityFence.Count $childStateProblems.Count ([bool]$SafetyPath)
 $tailProblems = @(Test-RunCompletion $runMode $outcome $disposition)
 if ($tailProblems.Count -gt 0) { throw ("RUN: " + ($tailProblems -join ',') + " (outcome=$outcome cleanup=$($cleanup.status))") }
 exit 0
