@@ -26,7 +26,7 @@ pwsh -NoProfile -File tests/test_recovery_completion.ps1 -NegativeControl old-da
 
 ## 五项旧反例照实报告
 
-旧 `etgm-flow1085-completion-r1` 的 **252/49** 与五条原 FAIL 保持原样。按 Parfit 独核及用户定界，新 run 仍真正执行原退休注入，计算原 `Calls.Count` 立即不再增长断言并打印 `oldAssertion=FAIL/PASS`，不改成 SKIP，也不把 observation 计入主业务 PASS。
+旧 `etgm-flow1085-completion-r1` 的 **252/49** 与五条原 FAIL 保持原样。按原生调用核对及 Parfit 独核，新 run 仍真正执行原退休注入，计算原 `Calls.Count` 立即不再增长断言并打印 `oldAssertion=FAIL/PASS`，不改成 SKIP，也不把 observation 计入主业务 PASS。
 
 | 原用例后缀 | 超出真实调用保证的假设 |
 | --- | --- |
