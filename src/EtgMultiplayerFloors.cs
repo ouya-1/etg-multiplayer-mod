@@ -270,6 +270,7 @@ namespace EtgMultiplayer
             public string scene;
             public bool restart;
             public bool resume;
+            public bool rainbow;
             public byte lobbyMembers;
             public byte bossRushMode;
             public byte cloneSlot;
@@ -278,6 +279,8 @@ namespace EtgMultiplayer
         private void InstallFloorHooks(Harmony harmony)
         {
             InstallBossRushFloorHooks(harmony);
+            harmony.Patch(AccessTools.PropertyGetter(typeof(GameStatsManager), "IsRainbowRun"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRainbowModeTranspiler"));
             harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelHook")),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
@@ -546,6 +549,7 @@ namespace EtgMultiplayer
         {
             int sent = 0;
             if (!hosting || IsClient || floor == null) return 0;
+            floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
             foreach (Peer peer in peers.Values)
             {
                 if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
@@ -658,6 +662,7 @@ namespace EtgMultiplayer
 
         private void BeginHostFloor(FloorDescriptor floor)
         {
+            floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
             PrepareCoopFloorLoad(floor.generation);
             ResetLayoutForHostFloor();
             nextFloorRestartsRun = false;
@@ -697,7 +702,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(floor.nextIndex), 0, packet, 20, 4);
-            packet[24] = floor.restart ? (byte)1 : (byte)0;
+            packet[24] = (byte)((floor.restart ? 1 : 0) | (floor.rainbow ? 2 : 0));
             packet[25] = floor.resume ? (byte)1 : (byte)0;
             packet[26] = floor.resume ? (byte)0 : floor.lobbyMembers;
             packet[27] = floor.bossRushMode;
@@ -713,14 +718,15 @@ namespace EtgMultiplayer
             floor.seed = BitConverter.ToInt32(packet, 16);
             floor.nextIndex = BitConverter.ToInt32(packet, 20);
             floor.scene = Encoding.ASCII.GetString(packet, 28, packet[6]);
-            floor.restart = packet[24] == 1;
+            floor.restart = (packet[24] & 1) != 0;
+            floor.rainbow = (packet[24] & 2) != 0;
             floor.resume = packet[25] == 1;
             floor.lobbyMembers = packet[26];
             floor.bossRushMode = packet[27];
             floor.cloneSlot = packet[5];
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
-                || packet[24] > 1 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
+                || packet[24] > 3 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
                 || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
                 || (floor.restart && floor.generation != 1)
                 || (floor.restart && floor.resume)
