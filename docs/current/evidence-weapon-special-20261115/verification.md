@@ -121,3 +121,15 @@ PR1033已完成的API临时JSON已核TEMP绝对路径、祖先无重解析点、
 Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fixture回池计数只证明成功回池次数；重复Despawn桩先抛且产品会吞，不独立证明“没有重复调用”。独核通过实际控制流确认holder已空时尾部不再调用Despawn。未执行游戏程序集、Unity或实机，无GC/FPS收益测量。
 
 `TEMP/etgm-shovel1036-current-20261115-r1`已清生成源/exe，保原始日志/spans/result。`TEMP/etgm-shovel1036-full-20261115-r1`绑定组合b0113da3，490源/63资源/18引用、compiler0、0错误/102警告，cleanup=DELETED、residual为空、无retained，仅保result。无超时或非预期失败；未用WINDOW。PR1039已合入`7727cfbf`，正文限定2/2（+2）、结论评论与关闭回读确认；源码已合入、实机未验。
+
+## #1038/#1041/#1042：真实释放、场景去重与预算复用
+
+三位实施者分别提交LifeOrb `c5ba9e89/8c9799af`、scene `66252f15`、budget `c333b2f5`；独立交叉源审与另一工作者执行。组合先保NPC `e1e97d57`，再正常合并捷径 `a37bb35c`，兼容顺延290。产品冻结`8d0f7fdb`；仅测试依赖修正后最终验证`de7cada4`。PR1044待合，不把单一产品修复或本批离线数当全量完成率。
+
+- LifeOrb：真实外部完整LifeOrbGunModifier源码只临时复制TEMP，以实际安装语句做Harmony CLR hook；抽实际ClearSoul observer、队列/Drain、operation、footer写读语句、pose gate/reset和消费者。当前10场景0失败0异常；OldRelease替换7f304cc9的旧clear/state/replay成员，10中精确8指定失败、2对照过、0异常。双侧compile0/test0或1，warnings10/12，runner0。此负控是旧释放路径变异，不是完整基线，八项失败不代八个独立机制证明。按键/Gun.Reload、level-store、信封/marker、Unity/room/VFX为桩，非完整真实接收、原生资源生成或伤害验收。Peer水位保visual重建、仅namespace清；595排Shovel、未见旧level仍释放、释放后新level保留。pulse丢包/绘制前覆盖/切枪容量丢弃、既有level归属及房间伤害仍未修。
+- Scene：真实Spawn/Dig入口、helper与scene dispatcher并入batch。首轮f52ebad0当前28/0、真9bc基线28中精确5失败；默认Batch73/0、真a1bf基线23断言失败。1038确改Drain/fixture依赖后，最终8d0f7fdb的r2重新得到相同结果，双侧compile0/test0或1，warnings各21、runner0。计数仅协程调度，资源/锚点/租约查找/协程为模型；同seq修订使用人为payload marker。真实PosePayloadHash不含footer，单改scene位/op/phase不被接纳；已接纳修订的分派结论不能扩大为实际footer解码验收。普通196 reloadTime0反驳保留。
+- Budget：12完整产品文件、7实际World/发送方法，current71/0；真9bc基线71中精确3个容器复用/清空目标失败，其余68过，双侧compile0/test0或1、runner0。另各7项AST wiring单列。现役runner已移除旧文件SHA/prune依赖；编译/warn:0抑制警告，不称零warning。嵌套8预算、异常busy/grant复位与下帧新预算保持，Clear释放键/值但保容器；每peer预算及重入快照仍分配，不称Tick零分配或FPS改善。
+
+首次失败原样保留：`TEMP/etgm-lifeorb1038-current-20261115-r1`缺System.dll，Queue类型编译1、test未跑，不算负控；`TEMP/etgm-reflection1042-current-20261115-r1`编译0、71中唯一malformed-header失败，基线未跑，因为旧fixture把版本字节置255而当前合法值已255。a3d0af46补显式System/System.Core和两处受Session reset影响的Peer模型字段；21282830仅令坏版本字节异或1，保产品拒绝判据，另记sourceHead。独核接受这两修正，r2使用新目录，不改r1结果。
+
+最终TEMP目录：`etgm-lifeorb1038-{current,oldrelease}-20261115-r2`、`etgm-reflection1042-current-20261115-r2`、`etgm-reload1041-{batch,dedupe}-20261115-r{1,2}`均清登记的生成源码/exe/依赖，保原始compile/test/spans或wiring/result。上述失败目录也已清可再生成物，原日志/result保留。`etgm-weapon-events-full-20261115-r1`绑定de7cada4，492源/63资源/18引用、compiler0、0错误/102警告，ok=true、diagnostics为空、cleanup=DELETED、residual为空、retained=null，仅保result。未用WINDOW、无N/T，未实机/部署/发行。#987旧清理拒绝与历史验收不动。

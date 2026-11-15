@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十三票合关，1038实施，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十四票合关，PR1040含Bowler/Ox。[流程](multiplayer-flow-audit-20261115.md)Ark及捷径1034已合关；入口390/0、路线419/0、NPC186/0，源码289。续隐藏入口/接力。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十三票合关，1038/1041/1042已核待PR1044，候选290，保667/987边界。[NPC](npc-interaction-audit-20261115.md)十四票合关，含PR1040。[流程](multiplayer-flow-audit-20261115.md)Ark/捷径1034已合；入口390/0、路线419/0、NPC186/0，主线289。续隐藏入口/接力。全量未完、实机未验、安装271。
