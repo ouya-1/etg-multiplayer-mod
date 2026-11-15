@@ -28,6 +28,8 @@
 
 旧Homing套仍为完整外部 `HomingModifier.cs` 加原10项用例，唯一用例正文差异是直调 `PlayerProjectileTargetsTranspiler(original, native)`，其中 `native` 明确来自 `HomingModifier.ModifyVelocity` 的MethodInfo。该套的空Bore方法仅满足新增安装依赖，不证明Bore行为。`-Suite Bore` 在TEMP将整个空Bore类替换为实际提取类，不保留重复声明。
 
+2026-11-15 #1112 相邻夹具维护基于正常合入 `00e8b51a` 的产品：共享模型补空 `ChainBulletsModifier.DoChain`、`SpeculativeRigidbody.UnitCenter` 和按既有Dungeon数据查房的 `Vector2.GetAbsoluteRoom`，仅满足新增installer/helper依赖，不构成Chain行为证据。Homing原10项与Bore原16项断言、真基线及负控预期保持；本轮仅编辑，未编译、未测试、未调用API，旧结果不改写，未用WINDOW。
+
 真实基线installer仍只安装Homing，且transpiler仍只有一个参数。runner仅在基线TEMP模型内把那个不执行的旧Homing直调参数表适配回 `(original)`，不改基线产品、installer或Bore原生方法。Bore的IL用例先检查实际安装信息；基线在明确的缺安装断言处失败，随后各行为用例独立运行，不会以反射参数数量错误充当负控。
 
 ## 固定用例与真基线预期

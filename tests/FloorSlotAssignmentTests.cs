@@ -52,6 +52,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void RepublishLocalDoctorPresentation() { }
         private const uint Magic = 0x4D475445;
         private const int MaxPeers = 3, PacketSize = 24;
         private const byte MsgSlotAssign = 0x03, MsgRoomSeal = 0x20;

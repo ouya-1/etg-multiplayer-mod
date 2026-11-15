@@ -418,6 +418,7 @@ namespace EtgMultiplayer
         private void ClearForgeHammers() { }
         private void ClearGripMasterBanish() { }
         private void ClearBelloReactions() { }
+        private void ClearDoctorPresentation() { }
         private void ClearGhostExploration() { }
         private void ClearDrillRooms() { }
         private void ClearRoomLightingObservation() { }

@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.305.0";
+        public const string PluginVersion = "0.306.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2210,6 +2210,7 @@ namespace EtgMultiplayer
         private void LateUpdate()
         {
             TickNpcGunslingTasks(true);
+            TickDoctorPresentation();
             PrepareRemoteBabyDragun();
             TickPastScene();
             AllocLateProbe();
@@ -7204,6 +7205,7 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, 0);
             }
             else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
+            else if (type == NpcDoctorWire.Message) { if (IsClient) HandleDoctorFrame(data); }
             else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
             else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
@@ -7614,6 +7616,8 @@ namespace EtgMultiplayer
                     return data.Length == GripMasterBanishWire.Size;
                 case BelloReactionWire.Message:
                     return data.Length >= BelloReactionWire.FiringSize && data.Length <= BelloReactionWire.MaxPacketSize;
+                case NpcDoctorWire.Message:
+                    return NpcDoctorWire.Valid(data, ProtocolRevision);
                 case GhostShotWire.MsgGhostShotIntent:
                 case GhostShotWire.MsgGhostShotState:
                 case GhostShotWire.MsgGhostShotEnd:
