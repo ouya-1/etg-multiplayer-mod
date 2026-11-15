@@ -14,6 +14,8 @@
 
 #1041基线`9bcf6f20`：ReloadScene Spawn/Dig各按已接受PoseSeq消费一次，移除同op的0.5秒放行；kind独立、同seq修订首次另一bit、fire gate和placed reload-op保持。当前进度：已勾0/2（本轮+0），候选未运行测试/编译、未独核、未推送。`tests/test_gun_vfx_batch.ps1 -Suite ReloadSceneDedupe`复用实际pose gate、drain、ReplayRemoteGunVfx、ReplayRemoteReloadScene、Spawn/Dig入口及helper，28项断言；真实基线静态预期恰有5项指定失败，调度后的资源/协程仅模型计数，不代Unity或原生press。原batch 73项断言保留，但模型与抽取依赖已改，执行者须另跑默认Batch回归；#1038也改该fixture，整合后重新核依赖，旧73/0不移作新候选结果。
 
+#1042反射Tick预算容器：独立树合入main `e1e97d57`后，仅将外层finally的置null改为Clear，保两处peer快照、每peer预算创建及nested busy/grant门控。现有异常恢复夹具保原行为断言，改验空容器，并增正常/异常后各连续两次实际外层Tick的容器复用、清空和预算重置。现役`tests/test_projectile_reflection_transport.ps1`已移除SHA/prune依赖，默认创建fresh direct TEMP，保12完整产品文件、7实际World/发送方法和AST接线；同夹具分别编译current及真实`9bcf6f20`，基线仅允许三个容器合同用例失败。运行后只清本轮生成的基线源码、提取文件和exe，保日志/结果。可执行入口：`pwsh -NoProfile -File tests/test_projectile_reflection_transport.ps1`；本轮按授权未运行测试或编译，未调用API，验收+0，无性能收益断言。重连设计继续暂停于只读汇报。
+
 ## 本轮修复范围
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |

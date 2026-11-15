@@ -525,15 +525,63 @@ namespace EtgMultiplayer
                 bool caught = false;
                 try { p.C.Tick(0.2f); }
                 catch (InvalidOperationException) { caught = true; }
+                Dictionary<PeerHandle, ReflectionTransportTickBudget> retained = p.C.reflectionTransportTickBudgets;
+                bool clearedAfterFailure = retained != null && retained.Count == 0;
                 Require(caught && !p.C.reflectionTransportBusy && !p.C.reflectionTransportGrantDispatch
-                    && p.C.reflectionTransportTickBudgets == null && p.Peek(false) == null,
+                    && p.Peek(false) == null,
                     "A failed grant left a live tick scope or an executable copy of itself.");
                 int handled = 0;
                 p.C.inboundProjectileReflectionGrant = delegate { handled++; return true; };
                 Require(p.Queue(true, p.Message(ProjectileReflectionMessageKind.Grant, 3)), "No follow-up grant.");
                 p.H.Tick(0.3f); p.Pump(); p.C.Tick(0.3f);
                 Require(handled == 1, "A failed grant suppressed a later root tick.");
+                Require(clearedAfterFailure
+                    && ReferenceEquals(retained, p.C.reflectionTransportTickBudgets)
+                    && p.C.reflectionTransportTickBudgets.Count == 0,
+                    "A completed root tick did not retain an empty budget container.");
             });
+            foreach (bool throwFirst in new[] { false, true })
+            {
+                bool exceptional = throwFirst;
+                Check(exceptional ? "transport-tick-budget-container-reused-after-exception"
+                    : "transport-tick-budget-container-reused", delegate {
+                    Pair pair = new Pair(); pair.Start();
+                    List<Dictionary<PeerHandle, ReflectionTransportTickBudget>> containers =
+                        new List<Dictionary<PeerHandle, ReflectionTransportTickBudget>>();
+                    int handled = 0;
+                    bool cleared = true;
+                    pair.C.inboundProjectileReflectionGrant = delegate {
+                        handled++;
+                        Dictionary<PeerHandle, ReflectionTransportTickBudget> container = pair.C.reflectionTransportTickBudgets;
+                        containers.Add(container);
+                        ReflectionTransportTickBudget budget = container[pair.Host];
+                        Require(container.Count == 1 && budget.consumed == 1 && budget.sent == 0,
+                            "A root tick inherited the preceding tick's budget data.");
+                        if (exceptional && handled == 1)
+                            throw new InvalidOperationException("Synthetic budget callback failure.");
+                        return true;
+                    };
+                    for (int tick = 0; tick < 2; tick++)
+                    {
+                        Require(pair.Queue(true, pair.Message(ProjectileReflectionMessageKind.Grant, 3)), "No budget grant.");
+                        pair.H.Tick(0.1f + tick * 0.2f); pair.Pump();
+                        bool caught = false;
+                        try { pair.C.Tick(0.2f + tick * 0.2f); }
+                        catch (InvalidOperationException error)
+                        {
+                            if (error.Message != "Synthetic budget callback failure.") throw;
+                            caught = true;
+                        }
+                        Require(caught == (exceptional && tick == 0) && handled == tick + 1
+                            && !pair.C.reflectionTransportBusy && !pair.C.reflectionTransportGrantDispatch
+                            && pair.Peek(false) == null, "A root tick did not complete its grant scope.");
+                        cleared &= ReferenceEquals(containers[tick], pair.C.reflectionTransportTickBudgets)
+                            && containers[tick].Count == 0;
+                    }
+                    Require(cleared && ReferenceEquals(containers[0], containers[1]),
+                        "Root ticks did not reuse and clear the same budget container.");
+                });
+            }
         }
 
         private static void GateCases()

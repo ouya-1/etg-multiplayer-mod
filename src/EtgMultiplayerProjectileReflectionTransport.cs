@@ -308,7 +308,7 @@ namespace EtgMultiplayer
                 if (!nested)
                 {
                     reflectionTransportBusy = false;
-                    reflectionTransportTickBudgets = null;
+                    reflectionTransportTickBudgets.Clear();
                 }
             }
         }
