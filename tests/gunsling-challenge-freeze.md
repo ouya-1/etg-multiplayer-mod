@@ -1,5 +1,7 @@
 # Gunsling 临时挑战：测试作者交接
 
+专项为#1058。受检WIP随后提交98232a9b，产品无变化；3271fb07正常接入Albern/任务枪及工具维护主线，OwnerProfile尾4字节新语义使用compat292/plugin0.292.0，wire255不变，最终组合构建另记。
+
 2026-11-15，冻结测试已由独立执行者完成：**正例7场景101项/0失败，八个行为负控全部检出**。作者本轮仅核录现有结果，不重跑、不修改测试逻辑或判据；作者未编译、未执行 runner/测试、未实机。本提交关联 NPC 总审查 #10，专项票号由主线后续建立并引用。本交接不作产品独立静核结论；Erdos 产品静核仍待回。未使用 WINDOW。
 
 - 测试树：`C:\Users\admin\AppData\Local\Temp\etgm-npc-gunsling-challenge-tests-20261115`，分支 `test/npc-gunsling-challenge-20261115`，基线 `77b7ffde`。
