@@ -4,7 +4,7 @@ using System.Text;
 
 namespace EtgMultiplayer
 {
-    // P5-6（全 20 项属性同步，载荷=**终值**）：19 项属性的加法型定长消息 + 它的离线规则层。
+    // P5-6（载荷=**终值**）：20 项属性的加法型定长消息 + 它的离线规则层。
     //
     // 为什么发终值：发的是 `PlayerStats.RecalculateStats` 之后 `StatValues[]` 里的值
     // （`GetStatValue`，`decompiled/PlayerStats.cs:63,145-148`），不传修饰符分解。反向语义
@@ -13,36 +13,35 @@ namespace EtgMultiplayer
     // `GetStatModifier`（`:151-160`，StatValues/BaseStatValues）**不用于传输**：除零与语义都不稳。
     //
     // 索引表按 `decompiled/PlayerStats.cs:7-40` 的 `StatType` 实测（**31** 项，索引 0..30）写死
-    // 19 个：`Curse`（14）不在其中 —— 它的权威仍在 vitals 核心记录偏移 2 的既有字节上（P5-1），
+    // 20 个：`Curse`（14）不在其中 —— 它的权威仍在 vitals 核心记录偏移 2 的既有字节上（P5-1），
     // 不重复承载。顺序固定，`Validate` 把"索引漂移"当非法包拒掉（防的是枚举被改而线上悄悄变形）。
     //
     // 这个文件 **UnityEngine-free**：同一份源码既编进插件，也被离线自检直接编译来跑断言
     // （与 `src/EtgMultiplayerGoopWire.cs` 同例）⇒ 产品与断言共用同一份字节布局。
     //
-    //   MsgPlayerStats 0x94（client → host，floor 作用域，103 字节）
-    //     [0..3] magic u32 | [4] 0x94 | [5] slot | [6] count(=19) | [7] ProtocolRevision
-    //     [8+5i .. 12+5i] = { statIndex u8, value f32 小端 }，i = 0..18
+    //   MsgPlayerStats 0x94（client → host，floor 作用域，108 字节）
+    //     [0..3] magic u32 | [4] 0x94 | [5] slot | [6] count(=20) | [7] ProtocolRevision
+    //     [8+5i .. 12+5i] = { statIndex u8, value f32 小端 }，i = 0..19
     //
-    //   MsgPlayerStatsSnapshot 0x95（host → all，floor 作用域，12 + 99×count 字节）
+    //   MsgPlayerStatsSnapshot 0x95（host → all，floor 作用域，12 + 104×count 字节）
     //     [0..3] magic | [4] 0x95 | [5] 0 | [6] count(≤4) | [7] ProtocolRevision | [8..11] revision u32
-    //     每条记录 99 字节 = { slot u8, count u8(=19), reserved u16(=0), 19 × {idx u8, f32} }
+    //     每条记录 104 字节 = { slot u8, count u8(=20), reserved u16(=0), 20 × {idx u8, f32} }
     //
-    // 旧端不认识这两个类型：`IsCompletePacket` 的 `default: return false` 与 `IsWorldPayload`
-    // 白名单都会把它们静默丢掉（同 0x8E/0x8F、0x90/0x91、0x92/0x93 的先例），所以不需要升
-    // `Revision`——新旧混跑时本机制只在新端之间成立，不会把旧端拖进半懂的状态。
+    // ChargeAmountMultiplier追加在原19项之后，旧索引顺序不变；长度与count变化需要兼容代隔离。
     public static class PlayerStatsWire
     {
         public const byte MsgPlayerStats = 0x94;
         public const byte MsgPlayerStatsSnapshot = 0x95;
 
-        public const int StatIndexCount = 19;
-        public const int RecordSize = StatIndexCount * 5;          // 95 = 19 × (u8 索引 + f32 终值)
+        public const int StatIndexCount = 20;
+        public const int ChargeAmountPosition = 19;
+        public const int RecordSize = StatIndexCount * 5;          // 100 = 20 × (u8 索引 + f32 终值)
         public const int HeaderSize = 8;
-        public const int PacketSize = HeaderSize + RecordSize;     // 103
+        public const int PacketSize = HeaderSize + RecordSize;     // 108
         public const byte CountValue = (byte)StatIndexCount;
 
         public const int SnapshotHeaderSize = 12;
-        public const int SnapshotRecordSize = 4 + RecordSize;      // 99
+        public const int SnapshotRecordSize = 4 + RecordSize;      // 104
         // 4 人拓扑（`MaxPeers = 3`）⇒ 槽位 0..3，最多 4 条记录。
         public const int MaxSnapshotRecords = 4;
 
@@ -50,7 +49,7 @@ namespace EtgMultiplayer
         // 这里留足四个数量级：越界只可能是线路损坏，不是"某个效果太强"。
         public const float MaxAbsValue = 1e6f;
 
-        // 19 个索引，顺序即线上顺序。Curse(14) 不在其中（见文件头）。
+        // 20 个索引，顺序即线上顺序。Curse(14) 不在其中（见文件头）。
         private static readonly byte[] indices = new byte[]
         {
             0,  // MovementSpeed
@@ -72,6 +71,7 @@ namespace EtgMultiplayer
             21, // DodgeRollDamage
             22, // DamageToBosses
             28, // DodgeRollSpeedMultiplier
+            25,
         };
 
         private static readonly string[] names = new string[]
@@ -79,7 +79,7 @@ namespace EtgMultiplayer
             "movementSpeed", "rateOfFire", "accuracy", "health", "coolness", "damage",
             "projectileSpeed", "itemCapacity", "ammoCapacity", "reloadSpeed", "piercing",
             "knockback", "bulletScale", "clipCapacity", "bounces", "blanksPerFloor",
-            "dodgeRollDamage", "damageToBosses", "dodgeRollSpeed",
+            "dodgeRollDamage", "damageToBosses", "dodgeRollSpeed", "chargeAmount",
         };
 
         public static int StatIndexAt(int position)
@@ -115,7 +115,7 @@ namespace EtgMultiplayer
             return IsFinite(value) && value >= -MaxAbsValue && value <= MaxAbsValue;
         }
 
-        // 单个槽位的上报包。`values` 按 `StatIndexAt(0..18)` 的顺序给出；短表按 0 补齐。
+        // 单个槽位的上报包。`values` 按 `StatIndexAt(0..19)` 的顺序给出；短表按 0 补齐。
         public static byte[] Build(uint magic, int slot, float[] values, byte revision)
         {
             byte[] packet = new byte[PacketSize];
@@ -257,7 +257,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // 逐槽位哈希：把 19 个终值的**位型**折成一个 u64（FNV-1a），只用于诊断与夹具对账
+        // 逐槽位哈希：把 20 个终值的**位型**折成一个 u64（FNV-1a），只用于诊断与夹具对账
         // （"这一槽变了、那一槽没变"）。float→double 是有损注入的双射（每个 float 对应一个
         // 唯一 double），所以两条不同的在线值不会哈希到一起，而且这个转换不分配。
         public static ulong HashOf(float[] values)
@@ -285,8 +285,7 @@ namespace EtgMultiplayer
     // 主机侧的**每槽位终值表**（P5-6）。纯数据、Unity-free，所以离线自检直接跑这一份：
     // 产品里"收下一条上报 → 更新自己那一槽"的语义与断言驱动的是同一个类。
     //
-    // 为什么没有序号：设计包 §3.2 把 103 字节的布局定死了（表头 8 + 19×5），没有给 u32 序号
-    // 留位置，所以这里按"最后写者胜"收敛，并用"值未变则不动 revision"做去重。
+    // 上行布局没有给 u32 序号留位置，所以这里按"最后写者胜"收敛，并用"值未变则不动 revision"做去重。
     // 代价与纠正路径：UDP 乱序时陈旧上报可能把槽位写回旧值；主机每 0.2 秒重发全快照，
     // 属性所属端见 self drift 后强制补发（上行仍至少间隔 0.25 秒）。普通上行仍按重算事件去重，
     // 不是每 0.25 秒无条件上报；客户端拒旧快照版本，同版本仍可触发 self drift 对账。
@@ -373,6 +372,12 @@ namespace EtgMultiplayer
             return copy;
         }
 
+        public float ValueFor(int slot, int position, float defaultValue)
+        {
+            float[] row;
+            return bySlot.TryGetValue(slot, out row) ? row[position] : defaultValue;
+        }
+
         public ulong HashFor(int slot)
         {
             float[] row;
@@ -387,7 +392,7 @@ namespace EtgMultiplayer
             Rejections = 0;
         }
 
-        // 夹具与诊断共用的一行：`st=[0:<hash>,1:-,...]:strevN:stnN:strejN`。哈希只覆盖 19 个终值的
+        // 夹具与诊断共用的一行：`st=[0:<hash>,1:-,...]:strevN:stnN:strejN`。哈希只覆盖 20 个终值的
         // 位型，所以"只更新自己那一槽"这种断言不需要比浮点文本。
         // 键名带 `st` 前缀是**故意的**：诊断行里同时出现属性表与 meter 表，同名键（rev/n/rej）
         // 会让夹具分不清读的是哪一张表。

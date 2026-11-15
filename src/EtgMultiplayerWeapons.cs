@@ -2167,10 +2167,10 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    // The native gun adds BraveTime.DeltaTime to its charge clock on every update
-                    // (Gun.cs:4131); hitstop slows both ends by the same clock, so this is the
-                    // closest shared time base that needs no new wire field.
-                    state.elapsed += BraveTime.DeltaTime;
+                    // The native gun scales BraveTime.DeltaTime by the owner's final charge stat
+                    // (Gun.cs:4131); the existing stats table supplies the corresponding remote slot.
+                    state.elapsed += BraveTime.DeltaTime
+                        * statsTable.ValueFor(slot, PlayerStatsWire.ChargeAmountPosition, 1f);
                 }
                 ProjectileModule module = ResolveChargedModule(resource != null ? resource.nativeGun : null);
                 if (module == null)
@@ -2298,12 +2298,12 @@ namespace EtgMultiplayer
         private static ProjectileModule ResolveChargedModule(Gun gun)
         {
             if (gun == null) return null;
-            List<ProjectileModule> modules = new List<ProjectileModule>();
-            if (gun.Volley != null && gun.Volley.projectiles != null) modules.AddRange(gun.Volley.projectiles);
-            else if (gun.DefaultModule != null) modules.Add(gun.DefaultModule);
-            for (int i = 0; i < modules.Count; i++)
+            ProjectileVolleyData volley = gun.Volley;
+            List<ProjectileModule> modules = volley != null ? volley.projectiles : null;
+            int count = modules != null ? modules.Count : 1;
+            for (int index = 0; index < count; index++)
             {
-                ProjectileModule module = modules[i];
+                ProjectileModule module = modules != null ? modules[index] : gun.DefaultModule;
                 if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Charged
                     || module.chargeProjectiles == null || module.chargeProjectiles.Count == 0) continue;
                 return module;
