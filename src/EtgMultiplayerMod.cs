@@ -1432,8 +1432,12 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Predator lock-on hooks failed: " + e); }
                 try { InstallPlayerProjectileTargetHooks(h); }
                 catch (Exception e) { LogBoth("Player projectile target hooks failed: " + e); }
-                try { InstallPlayerExplosionDamageHooks(h); }
-                catch (Exception e) { LogBoth("Player explosion damage hooks failed: " + e); }
+                try
+                {
+                    InstallPlayerExplosionDamageHooks(h);
+                    InstallPlayerChainLightningDamageHooks(h);
+                }
+                catch (Exception e) { LogBoth("Player native damage hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
                 catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
                 try { InstallVitalsHooks(h); }

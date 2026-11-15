@@ -383,8 +383,9 @@ namespace EtgMultiplayer
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider,
-            bool ignoreCaps, bool nativePlayerExplosion, ref object observation)
+            bool ignoreCaps, bool nativePlayerExplosion, ref object observation, byte nativePlayerDamageFlags = 0)
         {
+            if (nativePlayerExplosion) nativePlayerDamageFlags |= EnemyHitNativePlayerExplosion;
             if (IsGhostDamage(health, source)) return true;
             int id;
             EnemyState enemy;
@@ -399,7 +400,7 @@ namespace EtgMultiplayer
             // `IsClient || SessionPlayerCount() > 1`：**单人会话一字不改**（1P 下碾压仍进 world/unknown，
             // 与加这条之前完全一致）；多人会话里才把碾压归给驾驶者那一端（客户端 → 排队给主机落地，
             // 主机本端 → slot 0），这正是 D27 要补的那条缺口。
-            bool localPlayerDamage = nativePlayerExplosion || source == "primaryplayer" || source == "Player ID 0"
+            bool localPlayerDamage = nativePlayerDamageFlags != 0 || source == "primaryplayer" || source == "Player ID 0"
                 || source == "DODGEROLL" || source == "DODGEROLL OF AWESOME"
                 || (source == MineCartCrushSource && (IsClient || SessionPlayerCount() > 1)
                     && LocalCartCrushDamage(health));
@@ -410,10 +411,10 @@ namespace EtgMultiplayer
                 if (sessionStarted && mySlot > 0 && enemy.floor == myFloor && localPlayerDamage
                     && IsFinite(damage) && damage > 0f)
                 {
-                    if (!nativePlayerExplosion && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                    if (nativePlayerDamageFlags == 0 && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                         damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
                     QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps,
-                        nativePlayerExplosion);
+                        nativePlayerDamageFlags);
                 }
                 return false;
             }
@@ -490,7 +491,7 @@ namespace EtgMultiplayer
 
         private void QueueEnemyHit(int id, EnemyState enemy, float damage, Vector2 direction,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
-            bool nativePlayerExplosion)
+            byte nativePlayerDamageFlags)
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage <= 0f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
@@ -501,7 +502,7 @@ namespace EtgMultiplayer
             packet[4] = MsgEnemyHit;
             packet[5] = mySlot;
             packet[6] = (byte)((ignoreFrames ? 1 : 0) | (ignoreCaps ? 2 : 0)
-                | (nativePlayerExplosion ? EnemyHitNativePlayerExplosion : 0));
+                | nativePlayerDamageFlags);
             packet[7] = (byte)category;
             Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 8, 2);
             int colliderIndex = collider != null && enemy.actor.specRigidbody != null
@@ -544,6 +545,7 @@ namespace EtgMultiplayer
             Vector2 direction = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
             DamageCategory category = (DamageCategory)packet[7];
             bool nativePlayerExplosion = (packet[6] & EnemyHitNativePlayerExplosion) != 0;
+            bool nativePlayerChainLightning = (packet[6] & EnemyHitNativePlayerChainLightning) != 0;
             if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -578,7 +580,7 @@ namespace EtgMultiplayer
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
                 && enemy.actor.healthHaver != null && !enemy.actor.healthHaver.IsDead
-                && (nativePlayerExplosion ? enemy.actor.HasBeenEngaged
+                && (nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
                         && enemy.actor.specRigidbody.CollideWithOthers))
             {
@@ -644,7 +646,8 @@ namespace EtgMultiplayer
                 try
                 {
                     health.ApplyDamage(damage, direction, nativePlayerExplosion
-                        ? StringTableManager.GetEnemiesString("#EXPLOSION") : "etgm-player-" + connection.assignedSlot,
+                        ? StringTableManager.GetEnemiesString("#EXPLOSION")
+                        : nativePlayerChainLightning ? "Chain Lightning" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0);
                 }
@@ -727,10 +730,11 @@ namespace EtgMultiplayer
                 float remaining = 0f;
                 HitHistory history;
                 bool nativePlayerExplosion = (hit.flags & EnemyHitNativePlayerExplosion) != 0;
+                bool nativePlayerChainLightning = (hit.flags & EnemyHitNativePlayerChainLightning) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
                     && !enemy.actor.healthHaver.IsDead
-                    && (nativePlayerExplosion ? enemy.actor.HasBeenEngaged
+                    && (nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
                             && enemy.actor.specRigidbody.CollideWithOthers))
                 {
@@ -750,7 +754,8 @@ namespace EtgMultiplayer
                     {
                         health.ApplyDamage(hit.damage, hit.direction,
                             nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
-                                : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
+                                : nativePlayerChainLightning ? "Chain Lightning"
+                                    : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0);
                     }
