@@ -2354,9 +2354,6 @@ namespace EtgMultiplayer
         // 真正的团队换层（ExitController.cs:45、ElevatorDepartureController.cs:333 的下潜分支、
         // FoyerGungeonDoor.cs:122、Chest.cs:1123 传送、PlayerController.cs:3929 克隆死亡等）走的都是
         // "正常下一层"索引，这两个标志一次都不会为真 ⇒ 判据不会误伤换层。
-        // 语义：联机中途"保存并退出"目前**没有裁定**，所以这里只保证**不软锁**、让原生流程跑完
-        // （主机照原版落盘 midgame save 并进 Breach；客户端照原版回自己的 Breach 选人界面）；
-        // 会话簿记（sessionStarted／peers／floor 描述符）不做额外处理，等裁定后再定去向。
         // 只读 GameManager 的两个静态标志：hook 挂在 GameManager 的实例方法上，走到这里时
         // GameManager 类型必然已初始化（且没有 GameManager 时两个标志本来就是 false），
         // 因此不需要 HasInstance 守卫；也正因为只读静态标志，这个判据可以离线断言。
