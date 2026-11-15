@@ -7232,8 +7232,16 @@ namespace EtgMultiplayer
             {
                 if (IsClient) HandleHeartStoragePacket(data);
             }
-            else if (type == MsgPlayerMesh) { if (IsClient) HandlePlayerMesh(data); }
-            else if (type == MsgPlayerMeshEnds) { if (IsClient) HandlePlayerMeshEnds(data); }
+            else if (type == MsgPlayerMesh)
+            {
+                PlayerShotOwnerLease lease;
+                if (IsClient) HandlePlayerMesh(data, out lease);
+            }
+            else if (type == MsgPlayerMeshEnds)
+            {
+                PlayerShotOwnerLease lease;
+                if (IsClient) HandlePlayerMeshEnds(data, out lease);
+            }
             else if (type == MsgWeaponDescriptor) { if (IsClient) AcceptWeaponDescriptorPacket(data); }
             else if (type == MsgWeaponDescriptorRequest) { if (IsClient) HandleWeaponDescriptorRequestFromHost(data); }
 
