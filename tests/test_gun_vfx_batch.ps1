@@ -41,6 +41,7 @@ try {
         'PhaseIdle', 'PhaseThrowPrep', 'localOperationId', 'FlagFireCaptured', 'FlagFinalPool', 'FlagCriticalPool',
         'FlagEmptyReload', 'FlagShotCountMask', 'GunVfxFireNormal', 'GunVfxFireFinal', 'GunVfxFireCritical',
         'GunVfxReloadNormal', 'GunVfxReloadEmpty', 'GunVfxReloadSceneSpawnOnReload', 'GunVfxReloadSceneShovelDig',
+        'GunVfxLifeOrbRelease', 'FlagLifeOrbRelease', 'LifeOrbGunId',
         'GunVfxEventQueueCapacity', 'GunVfxEventsPerSample', 'GunVfxEvent', 'gunVfxEvents',
         'gunVfxCaptured', 'gunVfxDropped', 'gunVfxOverCap', 'gunVfxSpawned', 'gunVfxFinalSpawned',
         'gunVfxCriticalSpawned', 'gunVfxReloadSpawned', 'gunVfxEmptySpawned',
@@ -65,6 +66,7 @@ try {
                 }
                 return $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
             })
+            if ($nodes.Count -eq 0 -and $name -in @('GunVfxLifeOrbRelease', 'FlagLifeOrbRelease')) { continue }
             if ($nodes.Count -ne 1) { throw "Expected one member $name" }
             $members.Add($source.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
         }

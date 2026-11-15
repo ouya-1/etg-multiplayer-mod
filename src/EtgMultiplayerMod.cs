@@ -506,6 +506,8 @@ namespace EtgMultiplayer
             // R2 dual watermark: sequence + source clock + position validity are
             // reset together per (WireSession, origin binding).
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
+            public bool hasLifeOrbReleasePose;
+            public uint lastLifeOrbReleasePose;
             // R8.2: the last weapon footer this peer sent (gun id / visual revision / aim angle /
             // gun state).  Read by the ghost drive to build the sprite-only gun visual.
             public ushort remoteGunId = NoRemoteGun;

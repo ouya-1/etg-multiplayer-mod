@@ -71,6 +71,7 @@ namespace EtgMultiplayer
         private class RemoteWeaponDescriptor { }
         private class Peer
         {
+            public ushort remoteGunId;
             public ushort remoteOperationId;
             public byte remotePhase, remoteOperationFlags;
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
