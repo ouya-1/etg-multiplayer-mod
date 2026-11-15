@@ -22,7 +22,13 @@ Gun.Reload/PlayerController按键顺序、Unity/room伤害、level-set观察、�
 
 pulse丢包、同frame后续pose在绘制前覆盖、切枪/容量丢弃仍可能漏视觉，不是exactly-once送达。peer水位只防已接纳pose内的重复消费；不新增可靠通道、累计或pending系统。房间ApplyAction缺replica的伤害/逐敌效果、既有level归属缺口不在此票。未用WINDOW，无N/T。
 
-## 独立执行输入（尚未执行）
+## 首轮失败与依赖修复
+
+主树组合`8d0f7fdb`的`TEMP/etgm-lifeorb1038-current-20261115-r1`保留真实失败：compileExit=1、testExit=null、checks=0，生成物已清。`LifeOrbProduct.cs(28,18)`的Queue缺失来自提取的`gunVfxEvents`字段；生成文件首行已有文件级`using System.Collections.Generic`，后续protocol类型仍在同一namespace内，非using/namespace提取错误。Framework的Queue<T>定义于System.dll，runner的`/noconfig`禁用csc.rsp默认引用，而此前仅显式引用0Harmony，故无法解析Queue。此次显式引用同Framework目录的System.dll与System.Core.dll，保mscorlib默认引用和既有四个Harmony运行依赖副本。
+
+同轮补RoomAdmissionTests与HasPosAvailabilityTests的Peer.hasLifeOrbReleasePose，以承接其runner实际提取的三处Session namespace reset赋值。搜索当前tests/tools的同签名调用/提取：LifeOrb fixture已从Mod抽取字段，其余命中使用既有stub或只读源码，不需额外适配；RoomAdmissionIntegrationTests共用RoomAdmissionTests的Peer。未运行旧hash runner。修复提交仅含测试依赖与本说明，不含产品/版本修改，供主树290单独cherry-pick；未复跑，不改写r1失败或宣布通过。
+
+## 独立执行输入（依赖修复后待执行）
 
 在本候选树使用PowerShell 7 `-NoProfile`运行。下列两个Out须为尚不存在的TEMP直属绝对路径，重跑使用新名字，不覆盖旧结果。
 
@@ -32,11 +38,11 @@ $lifeOrbArgs = @{
     CoreDirectory = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\BepInEx\core'
     ParserDirectory = 'C:\Program Files\PowerShell\7'
 }
-& .\tests\test_life_orb_release_temp.ps1 @lifeOrbArgs -Out 'C:\Users\admin\AppData\Local\Temp\etgm-lifeorb1038-current-20261115-r1'
-& .\tests\test_life_orb_release_temp.ps1 @lifeOrbArgs -Out 'C:\Users\admin\AppData\Local\Temp\etgm-lifeorb1038-oldrelease-20261115-r1' -Mutation OldRelease -ExpectRegression
+& .\tests\test_life_orb_release_temp.ps1 @lifeOrbArgs -Out 'C:\Users\admin\AppData\Local\Temp\etgm-lifeorb1038-current-20261115-r2'
+& .\tests\test_life_orb_release_temp.ps1 @lifeOrbArgs -Out 'C:\Users\admin\AppData\Local\Temp\etgm-lifeorb1038-oldrelease-20261115-r2' -Mutation OldRelease -ExpectRegression
 ```
 
-输入还需Framework64 v4.0.30319 csc与CoreDirectory中的0Harmony、Mono.Cecil、MonoMod.RuntimeDetour、MonoMod.Utils。本轮仅只读确认输入路径，未加载/运行测试。独立执行者先完成focused正反控，lead整合#1041/#1042后按组合范围做focused和一次完整build，不在实现树重复执行。
+输入还需Framework64 v4.0.30319 csc、System.dll、System.Core.dll与CoreDirectory中的0Harmony、Mono.Cecil、MonoMod.RuntimeDetour、MonoMod.Utils。本轮仅只读确认输入路径/元数据，未加载/运行测试。独立执行者先完成focused正反控，lead整合#1041/#1042后按组合范围做focused和一次完整build，不在实现树重复执行。
 
 ## TEMP生成物登记
 

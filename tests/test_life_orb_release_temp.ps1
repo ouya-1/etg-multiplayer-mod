@@ -159,8 +159,13 @@ try {
     }
     $exe = Join-Path $Out 'LifeOrbReleaseTests.exe'
     $owned.Add($exe)
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    & $compiler /nologo /noconfig /utf8output /codepage:65001 /langversion:5 /optimize+ /main:LifeOrbReleaseTests "/out:$exe" "/r:$(Join-Path $Out '0Harmony.dll')" $generated (Join-Path $Out 'LifeOrbGunModifier.cs') (Join-Path $Out 'LifeOrbReleaseTests.cs') 2>&1 |
+    $frameworkDirectory = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+    $compiler = Join-Path $frameworkDirectory 'csc.exe'
+    $compilerArguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize+',
+        '/main:LifeOrbReleaseTests', "/out:$exe", "/r:$(Join-Path $frameworkDirectory 'System.dll')",
+        "/r:$(Join-Path $frameworkDirectory 'System.Core.dll')", "/r:$(Join-Path $Out '0Harmony.dll')",
+        $generated, (Join-Path $Out 'LifeOrbGunModifier.cs'), (Join-Path $Out 'LifeOrbReleaseTests.cs'))
+    & $compiler @compilerArguments 2>&1 |
         Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; not a product counterexample.' }
