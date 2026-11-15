@@ -2210,6 +2210,7 @@ namespace EtgMultiplayer
         private void LateUpdate()
         {
             TickNpcGunslingTasks(true);
+            TickDoctorPresentation();
             PrepareRemoteBabyDragun();
             TickPastScene();
             AllocLateProbe();
@@ -7204,6 +7205,7 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, 0);
             }
             else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
+            else if (type == NpcDoctorWire.Message) { if (IsClient) HandleDoctorFrame(data); }
             else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
             else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
@@ -7614,6 +7616,8 @@ namespace EtgMultiplayer
                     return data.Length == GripMasterBanishWire.Size;
                 case BelloReactionWire.Message:
                     return data.Length >= BelloReactionWire.FiringSize && data.Length <= BelloReactionWire.MaxPacketSize;
+                case NpcDoctorWire.Message:
+                    return NpcDoctorWire.Valid(data, ProtocolRevision);
                 case GhostShotWire.MsgGhostShotIntent:
                 case GhostShotWire.MsgGhostShotState:
                 case GhostShotWire.MsgGhostShotEnd:
