@@ -48,6 +48,8 @@ compile.log定位`NativeMembers.cs(534,54): CS0172`：Vector3/Vector2双向隐�
 
 result.json记录502源文件、18引用、63PNG，compiler exit0、0error/102warnings，terminal EXITED、waited/drained均true、stage compiled、ok true；执行者回传outer0。`49cf8a8c`产品src相对该输入未变，但实际完整编译仍归属8a157e6c，不改写成49cf或后续main组合实跑。
 
+最终组合`dedd790a66aad1c8f8719e708fe2b7eef3eafe62`已由主代理独立完整编译，工具提交仍为上述4edd143c，输出`C:\Users\admin\AppData\Local\Temp\issue4-candidate-build-3069bd8ec245427c9cac6dab0ecccedf`。已核result.json：502src/18refs/63PNG、compiler exit0、0error/102warnings，terminal EXITED、waited/drained true、stage compiled、ok true；执行者回传outer0。scratch记录DELETED/confirmed true/residual空，候选DLL与最小结果保留。该结果限定为含Manuel的303组合编译，不代运行或全票独核。
+
 ## 模型边界与静核状态
 
 - 行为组执行整段任务partial、实际Capture/Encode/Decode/Restore事务、真实Harmony及提取的原生checker、付款/给物/退款/统计、CheckRoom和LootEngine给物函数。库存/PickupState/Vitals/空contribution为任务行为替身；192checks不证明旧文件格式合法。
@@ -62,6 +64,6 @@ result.json记录502源文件、18引用、63PNG，compiler exit0、0error/102wa
 
 首失败、两正控及七变异的result.json均记录`SCRATCH_REMOVED_LOGS_RETAINED`；完整编译记录scratch清理DELETED/confirmed true/residual空，候选DLL及最小结果保留。本轮只读结果，没有删除、停止进程或再次执行。
 
-本证据先提交为`e9a34c06`，再以`d08db81a`正常merge指定main`1e7cb814`，包含Manuel PR1097；最终组合升compat303/0.303.0，保CJ14接受13/12及HCP14。Gunsling任务产品、行为/schema夹具及runner相对49cf不变；最终冻结commit见交接消息。组合完整编译由主代理另跑，不重跑已结束局部；未完成的组合编译和全票独核均不登记通过。Issue/PR与统一推送安全核由主代理处理。
+本证据先提交为`e9a34c06`，再以`d08db81a`正常merge指定main`1e7cb814`，包含Manuel PR1097；最终组合`dedd790a`为compat303/0.303.0，保CJ14接受13/12及HCP14。Gunsling任务产品、行为/schema夹具及runner相对49cf不变；组合完整编译结果已如实补记，已结束局部未重跑。仍等待Erdos全票剩余独核，不提前登记接受。Issue/PR与统一推送安全核由主代理处理。
 
 合并检查发现main带入的23个flow1083/1087 JSON文件有既存行尾空白报告，已核这些文件与指定main相同，未顺手改写。此次新增证据和版本改动单独通过diff空白检查；暂存及提交树另过仓库安全检查，均不代产品测试。

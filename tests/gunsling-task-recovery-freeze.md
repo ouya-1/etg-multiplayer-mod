@@ -2,7 +2,7 @@
 
 2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`。本文只记录本票执行输入和替身边界，不代当前总表或Issue进度。受检候选`49cf8a8c`含main`2fe41037`，compat302/0.302.0、CJ14接受13/12、HCP14不动。作者未执行本票测试、编译或游戏；独立执行结果、首轮夹具编译失败和模型局限见[执行证据](../docs/current/evidence-npc-audit-20261115/gunsling-task-recovery-results.md)。
 
-最终组合已在证据提交`e9a34c06`之后正常merge指定main`1e7cb814`，merge提交`d08db81a`，保Manuel PR1097及现有流程修复；本次冻结升compat303/0.303.0，CJ14接受13/12、HCP14不变。交接消息中的最终commit为组合编译输入。Gunsling任务产品、行为/schema夹具和runner相对49cf不变；局部结果仍归属49cf，未重跑。组合完整编译由主代理另跑，不能用旧8a157e6c完整编译代替。
+最终组合已在证据提交`e9a34c06`之后正常merge指定main`1e7cb814`，merge提交`d08db81a`，保Manuel PR1097及现有流程修复；冻结`dedd790a`为compat303/0.303.0，CJ14接受13/12、HCP14不变。Gunsling任务产品、行为/schema夹具和runner相对49cf不变；局部结果仍归属49cf，未重跑。主代理独立完整编译dedd790a已完成：502src/18refs/63PNG、0error/102warnings、compiler/outer0、scratch清，具体输出见执行证据；不代全票独核。
 
 ## 普通复现与修复范围
 
@@ -86,4 +86,4 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
 
 #1073的侍从具名个人来源caller已随主线合入，本票不重复该条件。恢复不重演已完成成功/失败/礼物统计；原生全局存档与journal不是同一磁盘事务，不声称任意掉电时两文件原子提交。两名本地玩家库存跨进程迁移不属现primary journal能力；later TalkingPlayer用当前本地primary更替，真实领奖不绑付款人。
 
-独立完整编译实际输入为`8a157e6c`：502src/18refs/63PNG，0error/102warnings，compiler/outer0。`49cf8a8c`只修夹具WorldCenter类型，产品src未变；不把旧编译登记成新提交实跑。inactive真实IL窄核已由主代理回传接受；首`Initialized=false`的Init分支夹具未跑，仅有静核支持。Erdos仍核全票剩余部分，不据局部通过提前记全票接受。后续main组合须另行完整编译；未验Unity实际调度、磁盘恢复、网络或游戏全流程，未用WINDOW。
+首独立完整编译实际输入为`8a157e6c`：502src/18refs/63PNG，0error/102warnings，compiler/outer0。`49cf8a8c`只修夹具WorldCenter类型，产品src未变；不把旧编译登记成新提交实跑。最终dedd790a组合另有独立完整编译结果，见本文开头及执行证据。inactive真实IL窄核已由主代理回传接受；首`Initialized=false`的Init分支夹具未跑，仅有静核支持。Erdos仍核全票剩余部分，不据局部通过提前记全票接受。未验Unity实际调度、磁盘恢复、网络或游戏全流程，未用WINDOW。
