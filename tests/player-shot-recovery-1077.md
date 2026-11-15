@@ -1,6 +1,6 @@
 # #1077 恢复期未birth目标积压夹具
 
-产品提交 `6dc005e8`，真实修前基线 `3333de2a`；修复PR1080由lead整合。产品只改PlayerShotProduction，复用accepted表、计数、扫描和发送预算。本文与夹具由实现者静态编写，未执行测试或编译；预期不是结果。#1068/#1069及PR1070已经结束的执行输入、日志和结论保留，不重跑、不追改。
+产品提交 `6dc005e8`，真实修前基线 `3333de2a`；修复PR1080由lead整合。产品只改PlayerShotProduction，复用accepted表、计数、扫描和发送预算。独立r1已完成候选21/0、真基线16指定失败/5通过；独核后仅补两项RecoveryDelta并另跑候选2/0、真基线2指定失败，不重复其余19项。均零ERROR、两侧compile0/各31warnings、test0/1、runner0，实际边界见本文及证据台账。#1068/#1069及PR1070旧结果保留，不重跑、不追改。
 
 lead已回报原夹具 `2aace103` 的r1执行结束：候选21/0，真 `3333de2a` 精确16FAIL／5PASS，两次compile均0／各31warnings，runner0。该结果只属于原r1输入，保留不改。独核随后指出容量释放后健康peer实际birth、模型None恢复补回两项缺证；本差量只补原21项中的 `local-same-tuple-rejoin` 与 `capacity-multiple-scans`，未执行差量，不将r1结果扩称为新断言已通过。
 

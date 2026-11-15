@@ -14,7 +14,7 @@
 
 ## 固定检查与真基线
 
-47 项，runner 固定名称全集及真基线精确失败集合；任何编译失败、异常、缺检查不算预期负控。静态预期 candidate 47/0，基线 38 fail / 9 pass，尚未执行。
+47 项，runner 固定名称全集及真基线精确失败集合；任何编译失败、异常、缺检查不算预期负控。独立r2已执行 candidate 47/0，真3333基线38 fail / 9 pass、零ERROR；r1缺System using的编译失败另保。编译Roslyn.Emit成功，warnings28/29、零hidden，test0/1、runner0；资源/实际方法边界保持。
 
 基线预期失败分两类，不以断言数冒充机制数：
 
@@ -31,7 +31,7 @@ Gun/模块状态、DB、VFX 资源、Unity transforms、pool spawn、lease looku
 
 原 Batch73 / Dedupe28 断言保持；共享模型补真实 resolver 所需模块/池类型，runner 读取实际 resolver。LifeOrb 抽取补 override 常量/队列字段；Presentation / DualWield 补新 footer 字段，DualWield 继续锁副手56并跟随实际 footer 长度。Mimic 的 footer 合同改42；RoomAdmission 改91及对应硬偏移，检查数不减少。Room/HasPos 的 Ingest 桩仍仅为原接纳边界，不作 override 重放证据。
 
-预期执行列表：ChargeMuzzle current + 真基线；受改输入的 Batch73、Dedupe28、DualWield25、Presentation104、LifeOrb10（原 OldRelease 对照照既有方案）；Mimic/Room 的布局适配独立静核，不调用历史 hash runner。是否额外执行由 lead/executor 安排。已结束历史结果不改写，新输入未运行不继承通过。
+独立新输入执行：ChargeMuzzle及真基线；Batch73/0、Dedupe28/0、DualWield25/0及真基线9指定失败、Presentation104/0、LifeOrb10/0均完成；未重跑OldRelease。Mimic/Room布局适配仅独立静核，不调用历史hash runner。已结束历史结果不改写，详细日志/清理见本轮证据台账。
 
 清理只处理本 runner 新建 TEMP 目录内登记的源码、exe、依赖 DLL；查祖先重解析点、owner、活动消费者与每个文件所在目录后原生 PowerShell Remove-Item，不递归，不碰游戏资源/插件/存档/worktree。保编译/用例日志与 result。未使用 WINDOW。
 
