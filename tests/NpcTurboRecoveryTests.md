@@ -1,8 +1,8 @@
 # Tonic库存恢复定向夹具
 
-基线 `1edb9da5`，专属分支 `fix/npc-turbo-recovery-20261115`。本次作者仅编写、静读源码和夹具，未运行或编译；结果待独立执行。主线另行建Issue/PR，不变更既有失败记录。
+基线 `1edb9da5`，专属分支 `fix/npc-turbo-recovery-20261115`，refs #1027。作者编写、主线独立执行，真实红绿与完整编译结果见末节；旧失败保留，不将源码/离线检查当原生验收。
 
-产品只在 `ApplyRecoveryInventory` 创建新 `ownerlessStatModifiers` 后，清空原生三个 `m_turbo*` 引用。后续原生 `LateUpdate → UpdateTurboModeStats` 按当前Turbo开关正常创建、加入和重算。仍不保存 `ignoredForSaveData` 修饰，不改恢复格式、模式开关或恢复调度。
+产品只在 `ApplyRecoveryInventory` 创建新 `ownerlessStatModifiers` 后，清空原生三个 `m_turbo*` 引用。后续原生 `LateUpdate → UpdateTurboModeStats` 按当前Turbo开关正常创建、加入和重算。仍不保存 `ignoredForSaveData` 修饰，不改恢复格式、模式开关或恢复调度。当前关联 #1027；作者未执行，独立执行结果如下。
 
 ## 来源和边界
 
@@ -30,6 +30,14 @@ pwsh -NoProfile -File .\tests\test_npc_turbo_recovery.ps1 -DecompiledRoot 'C:\Pr
 pwsh -NoProfile -File .\tests\test_npc_turbo_recovery.ps1 -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' -SourceRevision 1edb9da5
 ```
 
-第二条是同夹具、修前产品的负控：应完成编译并出现缓存重建/属性恢复的行为失败。runner仍记录 `FAIL`、返回1，不把预期旧失败改写为通过；编译/提取失败另计，不能充当行为负控。当前源码绿和负控红均待独立执行，本文件不给断言数或成功回执。
+第二条是同夹具、修前产品的负控：完成编译后出现缓存重建/属性恢复的行为失败。runner仍记录 `FAIL`、返回1，不把预期旧失败改写为通过；编译/提取失败另计，不能充当行为负控。
 
 另外三个既有恢复夹具 `MetronomeRecoveryTests.cs`、`RecoveryJournalIncomeTests.cs`、`RecoveryInventoryFailureTests.cs` 仅补齐原生已有的三个私有字段，使真实恢复方法能访问相同结构；未改旧断言和旧失败。未重跑这些已结束测试。未使用WINDOW。
+
+## 独立执行结果
+
+同夹具对旧`1edb9da5`执行**280检查/105失败**，编译退出0、test/runner1；候选`c43dbc57`的冻结改动为**280/0**，三个退出均0。旧输出`%TEMP%/etgm-npc-turbo-recovery-run-3616efa817aa47d6931ed85488fc4d39`，候选输出`etgm-npc-turbo-recovery-run-fb422ffcb438437c880b137edf6829e2`。生成源码和EXE均已清，仅保result/日志；没有执行游戏或写入实际恢复存档。
+
+正常合并最新main后的`ab3f1543`完整编译：**489源/63PNG/18引用，0错/102警告，编译及runner退出0**。结果和保留DLL在`%TEMP%/etgm-npc-turbo-candidate-d89d13b1608b448996de34c34489d6c9`；编译scratch已清。Tinker/武器等并行修复保留，不重复已结束局部套件。
+
+独立静核接受产品与夹具限定范围：原生换装/死亡已有清三缓存的同类生命周期；当前清理在既有资产/角色/恢复校验和装备预创建之后，持久修饰按原路径随后恢复。真实同一player及PlayerIDX分支成立，未将其它瞬态修饰扩入修复。三个旧fixture只补字段而未重跑。静核和普通CLR结果不代真实资源倍率、帧序、Unity帧循环或原生完整库存副作用验收。
