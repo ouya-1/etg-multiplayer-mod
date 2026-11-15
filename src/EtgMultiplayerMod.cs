@@ -3597,9 +3597,10 @@ namespace EtgMultiplayer
             if (recoveryReadiness.Stage == RecoveryStage.CatchingUp) recoveryReadiness.Evaluate();
         }
 
-        private void StartSession()
+        private void StartSession(bool nativeRestart = false)
         {
             EndHostCheckpoint();
+            byte startingMembers = nativeRestart ? LobbySeatReservationMask() : lobbyMembers;
             GameManager gm = GameManager.Instance;
             int baseSeed = 0;
             try { if (gm != null) baseSeed = gm.CurrentRunSeed; } catch { }
@@ -3622,7 +3623,8 @@ namespace EtgMultiplayer
             ResetParticipantRun();
             ResetCombatSession();
             ResetFloorDescriptors();
-            lobbyLoadMembers = lobbyMembers;
+            lobbyLoadMembers = startingMembers;
+            if (FoyerLobbyRules.Count(lobbyLoadMembers) < 2) lobbyLoadMembers = 0;
             lobbyLoadDeadline = Time.unscaledTime + 120f;
             lobbyLoadStartedAt = Time.unscaledTime;
             hostFloorCounter = 0;
@@ -3637,7 +3639,7 @@ namespace EtgMultiplayer
             // (see AcceptSessionControl), because a per-process branch would be a
             // different namespace and every commit would be refused.
             if (!IsClient) InstallLocalIncomeBaseline(0UL, 0L);
-            if (gm != null)
+            if (gm != null && !nativeRestart)
             {
                 gm.CurrentGameMode = GameManager.GameMode.NORMAL;
                 gm.LastShortcutFloorLoaded = 0;
@@ -3652,7 +3654,7 @@ namespace EtgMultiplayer
                 if (gm != null) gm.InitializeForRunWithSeed(seed);
             }
             catch (Exception e) { LogBoth("Seed init failed: " + e.Message); }
-            startLoadTimer = foyerRushFrozen ? -1f : 2f;
+            startLoadTimer = nativeRestart || foyerRushFrozen ? -1f : 2f;
         }
 
         // 2026-09-19（用户实机报"同种子但两侧地图不同"）：每次真正进入一层时，四个端各打一行
