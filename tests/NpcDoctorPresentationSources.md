@@ -82,7 +82,7 @@
 
 六份医生输出均确认 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`，目录当前只留result和日志；完整编译scratch清理状态DELETED、residual为空，保留候选DLL与result。没有再次清理或重建旧scratch。本节仅建立独立编译/局部机制证据，真实原生场景、音频、首帧/像素、跨进程收发及最新主线组合仍未验。
 
-## Popper独核后的同进程重连返修（未执行）
+## Popper独核后的同进程重连返修（首编译失败，修后未执行）
 
 `dcb5827a`存在普通路径遗漏：`HandleParticipantHello`仅在process身份变化时置recoveryRequired；同进程离线结束原生协程后，本端留下Complete，主机仍留断线时Interrupted。旧夹具手调RepublishLocalDoctorPresentation只证明方法，不覆盖实际分席入口，因此旧77/0和四负控不能反证该缺陷。
 
@@ -92,6 +92,8 @@
 
 `test_npc_doctor_presentation.ps1 -Case reconnect`单独运行新组，`-Case reconnect -Mutation Reconnect`仅移除真实ready分支的补报调用；原默认presentation组和四个旧负控保留，不安排重跑。新增 `NpcDoctorReconnectTests.cs`复用真实医生协程，离线期间继续至Complete；runner逐字抽取SlotAssign完整if块、TickExplicitFloor已在当前层的完整if块、完整ExplicitFloorRecoveryReady/HandleFloorReady，以及主机三个准入if块。用例包括正常获席、未ready暂不发送、重复席位/周期ready、第二次重连、磁盘/主机checkpoint恢复不提前补报、来源换层退役、无来源、主机倒序收到医生包、错误origin/恢复门、旁观静音且无治疗。
 
-边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。当前只完成源码及夹具，作者未编译或运行，新正控/定向负控/最终组合完整编译待独立执行；旧首失败及77/四负控结果不改写。
+边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。作者未编译或运行，新正控首编译失败见下；修后正控/定向负控/最终组合完整编译待独立执行，旧首失败及77/四负控结果不改写。
 
 新增公共依赖仅补空入口/字段，旧断言不改：`test_first_floor_seat_lifecycle.ps1`、`test_floor_readiness_product.ps1`（及其RecoveryProbe消费者）、`test_floor_slot_assignment.ps1`、`test_ark_route.ps1`、`test_gunslinger_relay.ps1`、`test_player_shot_lease.ps1 -IdentityProbe`。列出用于最终整合排程，不要求重跑旧套。
+
+`a75064fa`新reconnect首独立正控输出 `%TEMP%/etgm-npc-doctor-7218c17f6bbc410db4c4920b4838e2a4`：已只读核对result及compile.log，`Routing.cs(175,95) CS1513`缺闭括号，compileExit=1、status=ERROR，testExit/checks/failures/errors均null、mutationDetected=false；执行者报告实际outer1。scratch已清，原始result/编译日志保留，不能记为行为测试执行。原因是runner新增DoctorFixtureUplink包装后，末尾仍只有两个闭括号，未同时闭合方法、partial class和namespace。本次仅将该拼接尾部补为三个闭括号并更新此说明，不改产品条件或断言；修后未自跑、未编译，不声称已通过。

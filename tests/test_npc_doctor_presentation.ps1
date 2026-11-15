@@ -60,7 +60,7 @@ $routing = 'using System; using UnityEngine; using PeerHandle = System.Int32; na
     (Extract $world 'if (!hosting || !peers.TryGetValue(source, out connection) || connection.assignedSlot <= 0)') +
     (Extract $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)') +
     (Extract $world 'if (packet[4] != MsgEnemyRequest && !recoveryReadiness.AllowGameplayRequest())') +
-    'if (packet[4] == NpcDoctorWire.Message) HandleDoctorUplink(packet, connection);' + '}}'
+    'if (packet[4] == NpcDoctorWire.Message) HandleDoctorUplink(packet, connection);' + '}}}'
 $nativeTent = [IO.File]::ReadAllText((Join-Path $decompiled 'SmashTentController.cs'))
 $nativeTent = $nativeTent.Replace('private void HandleSmashEvent(',
     '[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] private void HandleSmashEvent(')
