@@ -146,6 +146,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.EnumeratorMoveNext(NativeHeroSacrifice),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HeroSacrificeTranspiler"));
             InstallGunSoulResetHooks(harmony);
+            InstallGunSoulRecoveryHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamageDirectional"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostFinalDamageTranspiler"));
             BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -1708,6 +1709,7 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
+            ClearGunSoulRecoveryWorld();
             ClearGhostShots();
             ClearGhostCorpses();
             ReleaseMinimapMarkers();
@@ -1757,6 +1759,7 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             ClearGunSoulReset();
+            ClearGunSoulRecoveryWorld();
             ClearGhostShots();
             receivedGhostShotSequence = 0;
             ClearGhostCorpses();

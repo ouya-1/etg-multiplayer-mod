@@ -41,6 +41,7 @@ namespace EtgMultiplayer
         }
         private ClientInventoryPreparation clientInventoryPreparation;
         private uint clientRecoveryCompletedEpoch;
+        private uint clientGunSoulRecoverySequence;
         private float clientRecoveryTimer, recoveryHandshakeTimer;
         private string recoveryHandshakeRejectReason = "";
         private float recoveryHandshakeRejectTimer;
@@ -170,7 +171,8 @@ namespace EtgMultiplayer
         private bool ClientRecoveryBlocked
         {
             get { return recoveryRuntimeEnabled && IsClient && sessionStarted
-                && (clientRecoveryRequired || clientHostResumeRequired || mySlot == 0 || sinceLastRx > 2f); }
+                && (clientRecoveryRequired || clientHostResumeRequired || gunSoulWorldRecovering
+                    || mySlot == 0 || sinceLastRx > 2f); }
         }
 
         // 2026-10-27（客机体验）：只有真正的恢复/续局流程才让客机整体静音。下行短暂静默
@@ -616,6 +618,7 @@ namespace EtgMultiplayer
 
         private void ClearClientInventoryPreparation()
         {
+            clientGunSoulRecoverySequence = 0;
             clientRecoveryInventoryPrepared = false;
             clientRecoveryArkFactoryReset = false;
             clientInventoryPreparation = null;
@@ -681,7 +684,8 @@ namespace EtgMultiplayer
                     host = ParticipantForSlot(0), epoch = sessionEpoch, slot = mySlot, floor = myFloor,
                     bytes = EncodeClientJournal(journal) };
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
-                ApplyRecoveryInventory(player, journal.inventory);
+                ApplyRecoveryInventory(player, journal.inventory, journal.gunSoul);
+                RestoreGunSoulRecoveryAppearance(player, journal.gunSoul);
                 if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
                 {
@@ -715,6 +719,7 @@ namespace EtgMultiplayer
             if (ClientRecoveryBlocked || CheckpointLocalBlocked) ProtectForRecovery();
             else ReleaseRecoveryProtection();
             if (clientHostResumeRequired) return;
+            if (GunSoulWorldRecoveryReady) TickGunSoulRecoveryWorld();
             if (clientRecoveryRequired)
             {
                 if (currentFloorDescriptor == null || mySlot == 0) return;
@@ -737,8 +742,13 @@ namespace EtgMultiplayer
                     SetRecoveryError("The host has not reached the saved recovery floor.");
                     return;
                 }
-                bool worldReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
-                    && NativeFloorReady(currentFloorDescriptor) && NpcGunslingRecoveryReady(pendingClientJournal);
+                bool floorReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
+                    && NativeFloorReady(currentFloorDescriptor);
+                uint? topologyCut = GunSoulWorldRecoveryTopologyCut;
+                TickGunSoulWorldRecovery(floorReady,
+                    topologyCut.HasValue && drillRoomAppliedSequence >= topologyCut.Value);
+                bool worldReady = floorReady && GunSoulWorldRecoveryReady
+                    && NpcGunslingRecoveryReady(pendingClientJournal);
                 if (!clientRecoveryApplied && worldReady)
                 {
                     try
@@ -749,6 +759,7 @@ namespace EtgMultiplayer
                         clientRecoveryApplied = true;
                         clientRecoveryRestores++;
                         recoveryHandshakeTimer = 0f;
+                        TickGunSoulRecoveryWorld();
                     }
                     catch (Exception error) { SetRecoveryError("Client restore failed: " + error.Message); return; }
                 }
@@ -761,6 +772,9 @@ namespace EtgMultiplayer
                     SetRecoveryError("Client recovery receipt no longer belongs to this owner.");
                     return;
                 }
+                if (!PrepareGunSoulRecoveryRevival(pendingClientJournal.gunSoul,
+                    pendingClientJournal.vitals.deaths, pendingClientJournal.floor,
+                    out clientGunSoulRecoverySequence)) return;
                 recoveryHandshakeTimer -= dt;
                 if (recoveryHandshakeTimer <= 0f)
                 {
@@ -835,6 +849,8 @@ namespace EtgMultiplayer
             }
             if (peer.recoveryRequired)
             {
+                if (!GunSoulPeerWorldRecoveryReady(peer)) return;
+                CompleteGunSoulPeerWorldRecovery(peer);
                 peer.recoveryRequired = false;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values) outcome.acknowledged.Remove(peer.participantId);
             }
