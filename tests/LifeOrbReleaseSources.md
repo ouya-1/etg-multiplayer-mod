@@ -1,6 +1,6 @@
 # #1038 LifeOrb真实释放候选交接
 
-2026-11-15。实现`c5ba9e89`，正常合并main `e1e97d57`后推进compat289/plugin0.289.0；wire byte255与primary footer长度不变。候选在`C:/Users/admin/AppData/Local/Temp/etgm-player-homing-20261115`、分支`fix/player-homing-targets-20261115`。当前进度：已勾0/3（本轮+0）。实施者只做源码静态检查，未执行测试/编译/实机/API、未推送，待独立review/executor及修复PR；不能把本文件的预期写成通过。
+2026-11-15。实现`c5ba9e89`，依赖修正`a3d0af46`；最终主树组合`de7cada4`保并行NPC/捷径并顺延compat290/plugin0.290.0，wire byte255与primary footer长度不变。隔离实现树为`C:/Users/admin/AppData/Local/Temp/etgm-player-homing-20261115`；实施者未执行测试，独立review/executor随后完成正控10/0、OldRelease精确8指定失败及完整492源编译。PR1044待合，限定3/3，实机未验。[实际结果和首次失败](../docs/current/evidence-weapon-special-20261115/verification.md)。
 
 ## 产品范围
 

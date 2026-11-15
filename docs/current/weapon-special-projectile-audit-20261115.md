@@ -10,11 +10,11 @@
 
 #1028/#1029/#1030已共同PR1033合入`ae412261`并各3/3关闭：租约12/0、修前8指定失败；分类73/0、修前23断言失败；追踪10/0、NoHook三个指定失败，独核完成。整合并行Ark/Turbo后490源完整编译0错误/102警告，现源码287（Ark升级），发行/安装不动。源码已合入、实机未验；Planet597子粒子不在本次验收，条件性判重不能直接宣称正常玩法已坏。
 
-#1036铲子退休协程已一行改为观察entry.holder；实际IEnumerator当前7/0、真实基线仅切枪/容量两项失败，独核与490源完整编译0错误/102警告完成，已PR1039合入`7727cfbf`、2/2关票，实机未验。无GC/FPS收益实测。#1038 LifeOrb真实释放候选已提交并正常合并`e1e97d57`，保NPC与holder修复；compat289/plugin0.289.0，0/3（本轮+0），待独核、执行及修复PR。#1041的lease去重字段/helper由并行票负责，本候选不改；[冻结范围和执行输入](../../tests/LifeOrbReleaseSources.md)。本轮禁测试/编译/API，未更新远端票面。
+#1036铲子退休协程已一行改为观察entry.holder；实际IEnumerator当前7/0、真实基线仅切枪/容量两项失败，独核与490源完整编译0错误/102警告完成，已PR1039合入`7727cfbf`、2/2关票，实机未验。无GC/FPS收益实测。
 
-#1041基线`9bcf6f20`：ReloadScene Spawn/Dig各按已接受PoseSeq消费一次，移除同op的0.5秒放行；kind独立、同seq修订首次另一bit、fire gate和placed reload-op保持。当前进度：已勾0/2（本轮+0），候选未运行测试/编译、未独核、未推送。`tests/test_gun_vfx_batch.ps1 -Suite ReloadSceneDedupe`复用实际pose gate、drain、ReplayRemoteGunVfx、ReplayRemoteReloadScene、Spawn/Dig入口及helper，28项断言；真实基线静态预期恰有5项指定失败，调度后的资源/协程仅模型计数，不代Unity或原生press。原batch 73项断言保留，但模型与抽取依赖已改，执行者须另跑默认Batch回归；#1038也改该fixture，整合后重新核依赖，旧73/0不移作新候选结果。
+#1038/#1041/#1042已进入共同PR1044，保并行NPC及捷径后候选`de7cada4`为compat290/plugin0.290.0。LifeOrb实际ClearSoul捕获/现有队列/footer片段/消费者10场景通过，OldRelease变异精确8指定失败；装填去重28/0、真基线5失败，受改batch73/0、真基线23失败；反射预算71/0、真基线3失败，另7项AST接线单列。独核及492源完整编译0错误/102警告完成，待合入；限定3/3、2/2、2/2，不代实机。首次LifeOrb缺System引用编译失败、反射旧坏包用例将版本改成合法255的失败保留；修正后另跑，详细边界见证据。
 
-#1042反射Tick预算容器：独立树合入main `e1e97d57`后，仅将外层finally的置null改为Clear，保两处peer快照、每peer预算创建及nested busy/grant门控。现有异常恢复夹具保原行为断言，改验空容器，并增正常/异常后各连续两次实际外层Tick的容器复用、清空和预算重置。现役`tests/test_projectile_reflection_transport.ps1`已移除SHA/prune依赖，默认创建fresh direct TEMP，保12完整产品文件、7实际World/发送方法和AST接线；同夹具分别编译current及真实`9bcf6f20`，基线仅允许三个容器合同用例失败。运行后只清本轮生成的基线源码、提取文件和exe，保日志/结果。可执行入口：`pwsh -NoProfile -File tests/test_projectile_reflection_transport.ps1`；本轮按授权未运行测试或编译，未调用API，验收+0，无性能收益断言。重连设计继续暂停于只读汇报。
+#1041保持kind独立、已接纳同seq修订首次另一bit、fire gate与placed reload-op。夹具以人为payload marker接纳修订；真实PosePayloadHash不含weapon footer，仅改bit/op的同seq包不会成为接受修订，不冒完整收包证据。#1042仅finally Clear复用容器，保快照列表、每peer预算分配及嵌套预算；现役runner移除旧文件hash断言，TEMP生成物已清，无GC/FPS收益测量。重连方案未实施。
 
 ## 本轮修复范围
 
@@ -68,6 +68,8 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
 - #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
 - 冗余候选：RocketSync空集合快照已#1022窄修；SpawnManager非池Despawn已Destroy而调用方再次Destroy仍待核。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
+- 反射三项独立源码反例尚未实施/测试：主机授权Suspend关闭刚体后，下一次0x30 Tick把disabled当删除，早于队列Applied消费；主机采纳只写数值及adopted身份，没有原ReflectBullet的脚本解除、碰撞mask/例外、原生Owner/Shooter及ResetDistance；Agunim反射弹IsReflectedBySword在发射脚本运行时设true，客户端裸prefab未带该位，HeroSword反射分支可在请求前跳过。原有0x30/0x77排他、授权隔离与禁止整段剑伤害重跑保留，不以旧模型默认true证明剑入口。
+- 蓄力新增待核：远端只累加DeltaTime，原Gun乘ChargeAmountMultiplier；ResolveChargedModule每帧构造List。双持两手共用operation可能使副手相位重启主手charge/reload，待真实双持组合/原生行为反驳，不先建票。
 
 ## 证据口径
 
