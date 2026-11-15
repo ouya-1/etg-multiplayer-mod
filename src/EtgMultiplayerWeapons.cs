@@ -3184,6 +3184,14 @@ namespace EtgMultiplayer
                 else LogBoth("gun presentation: SpawnManager.SpawnVFX not found");
             }
             catch (Exception e) { LogBoth("gun presentation: spawned-VFX capture patch failed: " + e); }
+            foreach (Type[] signature in new[] {
+                new Type[] { typeof(GameObject) },
+                new Type[] { typeof(GameObject), typeof(PathologicalGames.PrefabPool) } })
+                harmony.Patch(AccessTools.Method(typeof(SpawnManager), "Despawn", signature),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EndGunVfxLease"));
+            harmony.Patch(AccessTools.Method(typeof(PathologicalGames.PrefabPool), "DespawnInstance",
+                new Type[] { typeof(Transform), typeof(bool) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GunVfxPooledDespawned"));
             // #228: the native reload triggers of the ticket guns.  Both are iterator methods, so a
             // prefix runs when StartCoroutine receives them (the scheduling frame); the spawn
             // itself happens DelayTime/0.75s later inside the coroutine.  A missing method only
@@ -3448,6 +3456,8 @@ namespace EtgMultiplayer
         [ThreadStatic] private static GunVfxSpawnScope gunVfxSpawnScope;
         private readonly Dictionary<int, RemoteGunVfxLease> remoteGunVfxLeases =
             new Dictionary<int, RemoteGunVfxLease>();
+        private readonly Dictionary<GameObject, RemoteGunVfxLease> remoteGunVfxOwners =
+            new Dictionary<GameObject, RemoteGunVfxLease>();
         private long gunVfxLogs;
 
         // Postfix of SpawnManager.SpawnVFX: only instances spawned by one of our replay scopes are
@@ -3469,17 +3479,38 @@ namespace EtgMultiplayer
                     GameObject leaseObject = lease.spawned[i];
                     // A finished effect is destroyed or returned to the pool by its own killer; the
                     // lease only keeps roots that are still playing, so this list stays bounded.
-                    if (leaseObject == null || !leaseObject.activeInHierarchy) lease.spawned.RemoveAt(i);
+                    if (leaseObject == null || !leaseObject.activeInHierarchy)
+                    {
+                        plugin.remoteGunVfxOwners.Remove(leaseObject);
+                        lease.spawned.RemoveAt(i);
+                    }
                 }
                 while (lease.spawned.Count >= GunVfxLeaseCapacity)
                 {
-                    plugin.DespawnGunVfx(lease.spawned[0]);
+                    GameObject oldest = lease.spawned[0];
                     lease.spawned.RemoveAt(0);
+                    plugin.remoteGunVfxOwners.Remove(oldest);
+                    plugin.DespawnGunVfx(oldest);
                     plugin.gunVfxOverCap++;
                 }
                 lease.spawned.Add(__result);
+                plugin.remoteGunVfxOwners[__result] = lease;
             }
             catch (Exception) { }
+        }
+
+        private static void EndGunVfxLease(GameObject instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            RemoteGunVfxLease lease;
+            if (plugin == null || instance == null || !plugin.remoteGunVfxOwners.TryGetValue(instance, out lease)) return;
+            plugin.remoteGunVfxOwners.Remove(instance);
+            lease.spawned.Remove(instance);
+        }
+
+        private static void GunVfxPooledDespawned(Transform xform)
+        {
+            EndGunVfxLease(xform.gameObject);
         }
 
         private static bool GunVfxPoolHasPrefab(VFXPool pool, GameObject prefab)
@@ -4517,6 +4548,8 @@ namespace EtgMultiplayer
             for (int i = lease.spawned.Count - 1; i >= 0; i--)
             {
                 GameObject leaseObject = lease.spawned[i];
+                lease.spawned.RemoveAt(i);
+                remoteGunVfxOwners.Remove(leaseObject);
                 if (leaseObject != null && leaseObject.activeInHierarchy) DespawnGunVfx(leaseObject);
             }
             lease.spawned.Clear();
