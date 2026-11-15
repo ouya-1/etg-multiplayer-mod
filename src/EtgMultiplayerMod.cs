@@ -1438,6 +1438,7 @@ namespace EtgMultiplayer
                 {
                     InstallPlayerExplosionDamageHooks(h);
                     InstallPlayerChainLightningDamageHooks(h);
+                    InstallPlayerLifeOrbBurstHooks(h);
                 }
                 catch (Exception e) { LogBoth("Player native damage hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
