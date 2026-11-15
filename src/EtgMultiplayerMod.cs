@@ -4253,7 +4253,6 @@ namespace EtgMultiplayer
             int n = data[6];
             int missing = 0;
             int invalid = 0;
-            int undefinedFlags = 0;
             int stale = 0;
             snapRxCount++;
             if (snapRxCount % 50 == 1)
@@ -4264,13 +4263,6 @@ namespace EtgMultiplayer
             {
                 int id = BitConverter.ToUInt16(data, off);
                 byte flags = data[off + 6];
-                // Enemy ids start at 0 (nextEnemyId), so 0 is a live id, not a
-                // sentinel; only the flags this build actually defines may be set.
-                // `EnemySnapDefinedFlags` grew by bits 3-4 (authority-side weapon
-                // visibility), so the mask must accept them while still rejecting a
-                // genuinely undefined bit - counted by its own name below, because a
-                // mixed-version pair and a corrupt datagram need different readings.
-                if ((flags & ~EnemySnapDefinedFlags) != 0) { undefinedFlags++; continue; }
                 EnemySample s = GetEnemySample(decoded);
                 s.id = id;
                 s.seq = BitConverter.ToUInt32(data, off + 10);
@@ -4293,7 +4285,6 @@ namespace EtgMultiplayer
                 decoded++;
             }
             if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
-            if (undefinedFlags > 0) { ProfileInvalidPacket(MsgEnemySnap); snapUndefinedFlagCount += undefinedFlags; }
             for (int i = 0; i < decoded; i++)
             {
                 EnemySample s = enemySamplePool[i];
