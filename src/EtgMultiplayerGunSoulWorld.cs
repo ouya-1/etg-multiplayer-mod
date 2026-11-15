@@ -216,6 +216,7 @@ namespace EtgMultiplayer
                 step.positionX = result.transform.position.x;
                 step.positionY = result.transform.position.y;
                 step.positionZ = result.transform.position.z;
+                plugin.TrackGunSoulWorldObject(step, result, room);
                 plugin.gunSoulReset.steps.Add(step);
                 plugin.gunSoulReset.capturedObjects.Remove(result);
                 break;
@@ -253,6 +254,7 @@ namespace EtgMultiplayer
                 foreach (IPlayerInteractable interactable in interactables) room.RegisterInteractable(interactable);
                 room.HandleFields(placed, result);
                 result.transform.parent = room.hierarchyParent;
+                plugin.TrackGunSoulWorldObject(step, result, room);
                 Dictionary<int, RoomEventTriggerArea> triggers = (Dictionary<int, RoomEventTriggerArea>)GunSoulTriggerMap.GetValue(room);
                 if (placed.linkedTriggerAreaIDs != null && triggers != null)
                     foreach (int trigger in placed.linkedTriggerAreaIDs)
