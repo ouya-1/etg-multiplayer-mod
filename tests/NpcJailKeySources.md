@@ -77,7 +77,7 @@ schema增量已把ClientJournalFormat改为13；UnpackRecoveryFile沿用r2中仅
 
 合并仅两处文本冲突：NpcHostJournalTests同时保main的host14与本侧client13；test_npc_gun_payment同时保host14→13、client13→12及main新增shortcut负控。产品文件自动合并后逐处静核：Ark reset仍先于个人来源，个人来源仍先于392普通个人世界物品分发；ground sweep保personal排除；MinusOne位16及~31/还原行为、Ox捕获/恢复、接力源与HCP14均保留。原14fixture与personal依赖增量没有文本冲突，均保留。新交叉编译依赖只做三处窄补：NpcJailKeyTests明确无personal来源边界；NpcPersonalRewardTests增加空392类型；新合入NpcGunslingRecoveryTests增加空392类型及常量。后两套没有执行392专测的替身路径，不据此声称已编译或测试通过。
 
-后续武器main `a25bc9bf`合并无文本冲突。StatsWire的20项/108B/104B布局与蓄力倍率、反射资格0x40的采集/恢复/反射后保留、对应武器测试与runner均原样保留；对该main的差异只来自392候选及明确296版本分配。295已由武器PR1062使用，因此392组合候选使用296。最终499源完整编译、schema三项19/0及个人来源477/0正控已独立完成；不重跑r2四负控，不把历史武器/main结果算成本候选结果。
+后续武器main `a25bc9bf`合并无文本冲突。StatsWire的20项/108B/104B布局与蓄力倍率、反射资格0x40的采集/恢复/反射后保留、对应武器测试与runner均原样保留；对该main的差异只来自392候选及明确296版本分配。295已由武器PR1062使用，因此392组合候选使用296。最终499源完整编译、schema三项19/0及个人来源477/0正控已独立完成；schema19/0随后发现嵌套交易替身缺陷，不能作为完整合法旧12交易块兼读证据，修订见下文。产品源码未变，不重跑完整构建或r2四负控，不把历史武器/main结果算成本候选结果。
 
 现有周期PersistClientRecovery仍是对话后真旗/变量的持久化入口；Interact postfix补即时消耗/锁快照。原生SetFlag不等于写磁盘，本实现也未另加Save。最后一次成功journal之后尚未落盘的对话不是已恢复证据。
 
@@ -85,21 +85,26 @@ schema增量已把ClientJournalFormat改为13；UnpackRecoveryFile沿用r2中仅
 
 `tests/test_npc_jail_key.ps1` 从SourceDirectory提取当前产品kind/codec、来源登记、个人副本、SendPickupClaim/BuildPickupControl/BuildPacket/WritePacketHeader/AlignSharedPickup及claim/remove/outcome、CaptureClientJournal及完整journal/inventory codec、文件封装、RestoreClientJournalTransaction/cleanup和真实DoorIdFor/ComputeDoorId；复制两个392产品partial。读取实际NPCCellKeyItem、原生Acquire/ClearPerLevelData、Lock.Interact/ForceUnlock、Debris.MaybeRespawnIfImportant和门Update/Open；Harmony作用于夹具内的这些原生方法。
 
-Unity对象/场景/物理/资源实例化、PlayMaker执行引擎、网络收发、普通装备安装、NPC交易/收入payload和外层恢复管理由明确替身控制。FSM替身重现已核事件推进、mode选择、enabled/active hierarchy、scene筛选、Start/RestartOnEnable及Vampire子物体显隐；房内枚举现在排除inactive层级，不再无条件返回房内列表。它不证明真实Unity生成、PlayMaker延迟帧序或真实存盘成功。r2的old-journal曾用当前空尾块去掉presence字节构造旧形状；schema增量改从基线`e1e97d57b67147c359358628a063e949e87890ed`实际提取EncodeClientJournal、PackRecoveryFile及ClientJournalFormat，只重命名这三个符号以并存。旧编码器直接产生无尾payload和真12头，当前13读取；仍使用明确的库存/交易等夹具依赖，不称为历史玩家存档样本。
+Unity对象/场景/物理/资源实例化、PlayMaker执行引擎、网络收发、普通装备安装、NPC贡献/收入payload和外层恢复管理由明确替身控制。FSM替身重现已核事件推进、mode选择、enabled/active hierarchy、scene筛选、Start/RestartOnEnable及Vampire子物体显隐；房内枚举现在排除inactive层级，不再无条件返回房内列表。它不证明真实Unity生成、PlayMaker延迟帧序或真实存盘成功。r2的old-journal曾用当前空尾块去掉presence字节构造旧形状；schema增量改从基线`e1e97d57b67147c359358628a063e949e87890ed`实际提取EncodeClientJournal、PackRecoveryFile及ClientJournalFormat，只重命名这三个符号以并存。旧编码器直接产生无尾payload和真12头，当前13读取；NPC交易嵌套边界的后续修正如下，其他明确替身仍保留，不称为历史玩家存档样本。
 
 r2有20个命名case；新增真实client掉坑→claim实包（非零x/y）→host来源承接→近距判定→原生领取，以及inactive捕获/首次激活/后续当前态与三个变量真实更新保留/销毁不回捕。原reach中单改remote坐标却声称pitfall成功的断言已改成同房远处拒绝，离房允许和近距允许独立保留；旧r1覆盖绿不能证明这两处修订。r2独立正控20case/69check/0fail；新反例仅在上述夹具边界内成立，不代真实Unity/PlayMaker执行。
 
-schema增量当前总22个case；`-SchemaOnly`仅选择old-journal、journal13-roundtrip、journal-format-boundary三项，不安装Harmony hooks或运行r2来源/FSM案例，不接受同时指定r2 Mutation。实际三项19检查零失败/infra0，覆盖真12文件读取与null未知、13持有/锁/旗/NPC字段roundtrip、已声明尾块截断、11/未来格式拒绝、其他kind不吃12兼容及旧新文件完整性。入口追加`-SchemaOnly`，结果明确记录schemaOnly及legacySourceRevision，沿用独占TEMP规则。不重跑已结束r2四负控。
+schema增量当前总22个case；`-SchemaOnly`仅选择old-journal、journal13-roundtrip、journal-format-boundary三项，不安装Harmony hooks或运行r2来源/FSM案例，不接受同时指定r2 Mutation。旧实际三项19检查零失败/infra0保留，但Erdos确认其手写NpcTradeCodec.WriteJournal写长度0、ReadJournal接受0；产品ReadJournal要求长度至少4，合法空交易须由NpcTradeCodec.Empty()编码。因此旧19/0仅是该替身边界下结果，不证明真实合法嵌套交易日志兼读。
+
+本次仅修NpcJailKeyTests、runner及本来源说明：移除嵌套手写NpcTradeCodec，runner直接复制候选完整src/NpcTradeLedger.cs参与夹具编译，CaptureLocalNpcTrades明确返回真实Empty()。真实WriteJournal/ReadJournal/Decode/ValidateOwner由原产品journal调用链执行；该文件及其类型自足，不需要引入NpcTradeWire。只读对比基线e1e与当前候选的NpcTradeLedger.cs无差异。原19条判据全部保留，另在旧12及新13回环各确认解出的nested至少4字节、真实Decode接受且为空；DecodeClientJournal原本已调用真实ValidateOwner。这是空交易场景，不声称验证非空交易流程。
+
+修订后Dewey仅执行`-SchemaOnly`三case，21检查/0失败/infra0，compile/test/runner均0、47警告。报告tradeCodecSource指完整真实NpcTradeLedger，schemaOnly/legacySourceRevision明确。Erdos窄核接受实际旧writer加合法空nested，非历史玩家磁盘存档或非空交易流程。旧19/0及result/run.log保留；产品未改，未重复完整build、个人正控或r2四负控。
 
 最终05efa8f1独立执行及主线回读结果：
 
 | 范围 | 实际结果 | 独占TEMP输出 |
 | --- | --- | --- |
 | 全部产品编译 | 499源/18引用/63PNG，0错/102警告，compiler/runner0 | `issue4-candidate-build-4f81badccb79496394caae607bbdfaf4` |
-| SchemaOnly | 3case/19项/0失败/infra0，compile/test/runner0，47警告；旧writer来自e1e97d57 | `etgm-npc-jail-key-tests-5099639ca452498680bcb0f40aabd74c` |
+| SchemaOnly旧替身边界 | 3case/19项/0失败/infra0，compile/test/runner0，47警告；旧writer来自e1e97d57，但nested交易长度0不符合真实codec，保有限证据 | `etgm-npc-jail-key-tests-5099639ca452498680bcb0f40aabd74c` |
+| SchemaOnly真实空nested修订 | 2904d19e加本次测试WIP，3case/21项/0失败/infra0，compile/test/runner0、47警告；旧writer及完整交易codec执行 | `etgm-npc-jail-key-tests-6d2e23fff53f4cadb34d9f383958da1e` |
 | 个人来源组合正控 | 477项/0失败/errors0，compile/test/runner0，44警告，mutation=none；392为此套范围外依赖 | `etgm-npc-personal-check-f3f2ddbf47b549318fccb87f1a12ba01` |
 
-三处scratch已清，保候选DLL与轻量result/日志；未启动游戏、部署或写原生存档。个人正控只核最新Filter/WorldLoot共存，不冒称重跑392全套。
+上述四处scratch已清，保候选DLL与轻量result/日志；未启动游戏、部署或写原生存档。个人正控只核最新Filter/WorldLoot共存，不冒称重跑392全套。
 
 本轮已完成的执行入口（留作来源记录，不要求重跑）：
 

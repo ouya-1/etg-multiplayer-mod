@@ -563,13 +563,6 @@ namespace EtgMultiplayer
         }
         private readonly WalletApplication wallet = new WalletApplication();
         private WalletApplication LocalWallet() { return wallet; }
-        private static class NpcTradeCodec
-        {
-            public static void ValidateOwner(byte[] bytes, Guid identity, uint epoch, int floor)
-            { if (bytes.Length != 0) throw new NotSupportedException(); }
-            public static void WriteJournal(BinaryWriter writer, byte[] value) { writer.Write(value.Length); writer.Write(value); }
-            public static byte[] ReadJournal(BinaryReader reader) { return reader.ReadBytes(reader.ReadInt32()); }
-        }
         private sealed class RainbowLootGroup { public readonly HashSet<Guid> selectedOwners = new HashSet<Guid>(); }
         private bool PedestalClaimInReach(int slot, NetPickup entry) { throw new NotSupportedException(); }
         private bool TryPersonalPedestalPosition(PersonalLootTemplate template, out Vector2 position) { position = template.position; return true; }
@@ -626,7 +619,7 @@ namespace EtgMultiplayer
         private static List<NpcContribution> ReadNpcContributions(BinaryReader reader)
         { RequireRecovery(reader.ReadUInt16() == 0, "fixture contributions must be empty"); return new List<NpcContribution>(); }
         private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return new List<NpcContribution>(); }
-        private byte[] CaptureLocalNpcTrades() { return new byte[0]; }
+        private byte[] CaptureLocalNpcTrades() { return NpcTradeCodec.Empty(); }
         private string ConnectionText(int peer) { return "127.0.0.1:7777"; }
         private static void WriteVitalsRecord(byte[] record, int offset, byte slot, PlayerVitals vitals)
         { Array.Copy(BitConverter.GetBytes(vitals.deaths), 0, record, 0, 4); }
@@ -1052,6 +1045,9 @@ namespace EtgMultiplayer
                 Check(journal != null && journal.jail == null && journal.identity == before.identity
                     && journal.nativeSaveSlot == before.nativeSaveSlot && journal.incomeCommit == before.incomeCommit
                     && journal.grants.Contains(94), "v12 without extension retains existing fields and unknown jail state");
+                Check(journal != null && journal.npcTransactions.Length >= 4
+                    && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
+                    "v12 nested empty trade journal passes real codec and owner validation");
                 NPCCellKeyItem source = FixtureWorld.Key(new Vector2(10, 0), true);
                 plugin.RestoreClientJournalTransaction(journal);
                 Check(source && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0, "unknown old holding does not clear or invent key sources");
@@ -1070,6 +1066,9 @@ namespace EtgMultiplayer
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
                 Check(BitConverter.ToUInt16(framed, 4) == 13 && journal != null && journal.jail != null,
                     "current encoder writes v13 header and roundtrips jail extension");
+                Check(journal != null && journal.npcTransactions.Length >= 4
+                    && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
+                    "v13 nested empty trade journal passes real codec and owner validation");
                 Check(journal != null && journal.jail != null && journal.jail.held == 1
                     && journal.jail.unlocked.Count == 1 && journal.jail.unlocked[0] == before.jail.unlocked[0]
                     && journal.jail.flags.Contains(GungeonFlags.LEDGEGOBLIN_COMPLETED_FIRST_DUNGEON),

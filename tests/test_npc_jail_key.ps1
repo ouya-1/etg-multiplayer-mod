@@ -73,16 +73,18 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cases = $null; checks = $null; failures = $null
     infrastructure = $null; compileErrors = @(); compileWarnings = $null; mutation = $Mutation
     schemaOnly = $SchemaOnly.IsPresent; legacySourceRevision = $legacyRevision
+    tradeCodecSource = 'src/NpcTradeLedger.cs'
     negativeControl = $null; cleanup = 'NOT_RUN'; nativeUnity = $false; windowPairing = $false
     boundaries = @(
         'Extracted product kind/capture/codec, pickup prefix/filter/reach/claim/remove/outcome completion, personal template materialization, client journal capture/codec, inventory codec, disk framing and restore transaction execute.'
         'Native NPCCellKeyItem source, AcquirePuzzleItem, ClearPerLevelData and InteractableLock.Interact/ForceUnlock execute; Harmony patches the fixture native methods.'
-        'Unity scene/render/physics and database creation, network packet delivery, ordinary equipment installation, NPC trade/income payloads and outer recovery receipts are controlled fixture boundaries.'
+        'Unity scene/render/physics and database creation, network packet delivery, ordinary equipment installation, NPC contribution/income payloads and outer recovery receipts are controlled fixture boundaries.'
         'Jail FSM fixtures model active hierarchy and scene enumeration, first Start and repeated RestartOnEnable, selection, variables and Ledge event advancement; the installed PlayMaker engine and actual scene generation do not execute.'
         'Pitfall invokes the native MaybeRespawnIfImportant against fixture LootEngine/world creation. No real physics or installed game process executes.'
         'Mutations disable product source/restore/activation wiring or restore unlimited jail reach; these are interface negative controls, not historical product revisions.'
         'No real native save or client journal filesystem write executes; actual binary codecs and recovery framing execute in memory.'
         'Schema cases use the base revision client v12 encoder and file packer, current v13 codec and kind-specific admission; SchemaOnly skips the r2 source and lifecycle cases.'
+        'The complete product NpcTradeLedger.cs supplies Empty, WriteJournal, ReadJournal, Decode and ValidateOwner; trade capture explicitly supplies a real empty journal, without executing trade transactions.'
     )
 }
 $failure = $null
@@ -164,6 +166,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $scratch $file), $partialText)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcJailKeyTests.cs') -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'NPCCellKeyItem.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'GungeonFlags.cs') -Destination $scratch
     $nativeMembers = [ordered]@{
