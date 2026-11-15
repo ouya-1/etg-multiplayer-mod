@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    // P5-6（全 20 项属性同步，载荷=**终值**）：通道 + 每槽位权威表 + 离线对账入口。
+    // P5-6（20 项属性同步，载荷=**终值**）：通道 + 每槽位权威表 + 离线对账入口。
     //
     // 本表已有消费者：WorldLoot.RoomRewardCoolness 从已连接槽位的 values[4] 读取 Coolness，
     // 用于主机房间奖励；本模块只传终值与维护镜像，不改原生属性或扩展聚合规则。
@@ -14,10 +14,10 @@ namespace EtgMultiplayer
     // 上行由原生重算标脏，至少间隔 0.25s；普通同值去重，基线与 self drift 强制补发。
     // 只有传输收下包（Sent/BufferConsumed）才更新上次发送值、基线与 dirty；暂拒下一拍再试。
     // 主机沿用 0.2s 计时器广播全快照，即使 revision 不变也发，避免最后一包丢失后永久旧镜像。
-    // 稳定四人载荷 408B：每客机约 2.04KB/s、三客机约 6.12KB/s，不含封套/传输开销；不每帧发。
+    // 稳定四人载荷 428B：每客机约 2.14KB/s、三客机约 6.42KB/s，不含封套/传输开销；不每帧发。
     // 会话/换层后的第一份在 LocalVitalsReady() 成立时发送，不依赖原生恰好重算。
     //
-    // 落地（**终值口径**）：接收端把 19 个终值**原样**写进每槽位表（`PlayerStatsTable.Apply`），
+    // 落地（**终值口径**）：接收端把 20 个终值**原样**写进每槽位表（`PlayerStatsTable.Apply`），
     // 不重算修饰符分解、不解释反向/取整语义（那是消费者的事）。属性所属端才是权威，所以
     // 客户端收到主机快照里**自己那一槽**时只做对账：不一致就计数并重发自己的终值
     // （`statsSelfDrift`），**不**把别人那份写进自己的原生 `PlayerStats`。
@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             statsDirty = true;
         }
 
-        // 采集本机自己那名玩家的 19 项终值。`GetStatValue` 就是重算后的终值
+        // 采集本机自己那名玩家的 20 项终值。`GetStatValue` 就是重算后的终值
         // （`decompiled/PlayerStats.cs:63,145-148`），不读 `BaseStatValues`、不拼修饰符。
         private bool CollectLocalStatValues(float[] into)
         {
@@ -248,7 +248,7 @@ namespace EtgMultiplayer
             }
         }
 
-        // 诊断行（夹具抓取）：权威表的逐槽位哈希 + 收/发/拒/漂移计数。哈希只覆盖 19 个终值的
+        // 诊断行（夹具抓取）：权威表的逐槽位哈希 + 收/发/拒/漂移计数。哈希只覆盖 20 个终值的
         // 位型，所以"只更新自己那一槽"这类断言不需要比浮点文本。
         private string DescribePlayerStatsAuthority()
         {

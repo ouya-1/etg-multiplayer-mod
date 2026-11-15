@@ -4,7 +4,15 @@ using UnityEngine;
 
 public static class StaticReferenceManager
 {
+#if SWORD_ENTRY
+    public static readonly List<Projectile> ProjectileObjects = new List<Projectile>();
+    public static System.Collections.ObjectModel.ReadOnlyCollection<Projectile> AllProjectiles
+    { get { return ProjectileObjects.AsReadOnly(); } }
+    public static readonly List<MinorBreakable> AllMinorBreakables = new List<MinorBreakable>();
+    public static readonly List<MajorBreakable> AllMajorBreakables = new List<MajorBreakable>();
+#else
     public static readonly List<Projectile> AllProjectiles = new List<Projectile>();
+#endif
 }
 
 namespace EtgMultiplayer
@@ -35,10 +43,12 @@ namespace EtgMultiplayer
         private sealed class EnemyState { public AIActor actor; public int floor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly HashSet<int> missingEnemyIds = new HashSet<int>();
+#if !SWORD_ENTRY
         private sealed class NativeReflectionCallerScope { }
         private sealed class ClientReflectionPending { }
         private NativeReflectionCallerScope nativeReflectionCaller;
         private readonly Dictionary<uint, object> preparedHideStates = new Dictionary<uint, object>();
+#endif
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
         private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies, sourceClockRelocations;
         private readonly List<byte[]> worldPackets = new List<byte[]>();
@@ -129,11 +139,15 @@ namespace EtgMultiplayer
             internal byte[] lastFreeze;
             private int worldCursor;
 
-            internal Pair(uint initialSequence = 0)
+            internal Pair(uint initialSequence = 0, bool swordEligible = false)
             {
                 Time.unscaledTime = 10f;
                 BraveTime.DeltaTime = 0.05f;
+#if SWORD_ENTRY
+                StaticReferenceManager.ProjectileObjects.Clear();
+#else
                 StaticReferenceManager.AllProjectiles.Clear();
+#endif
                 GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
                 host = new EtgMultiplayerPlugin { projectileSequence = initialSequence };
                 Instance = host;
@@ -143,7 +157,8 @@ namespace EtgMultiplayer
                 client = new EtgMultiplayerPlugin { hosting = false, IsClient = true, mySlot = 1,
                     binding = peer.binding, incarnation = peer.incarnation, wireSessionId = host.wireSessionId };
                 AIActor enemy = new AIActor();
-                projectile = new Projectile { Owner = enemy, Shooter = enemy.specRigidbody };
+                projectile = new Projectile { Owner = enemy, Shooter = enemy.specRigidbody,
+                    IsReflectedBySword = swordEligible };
                 host.enemyStates.Add(42, new EnemyState { actor = enemy, floor = host.hostFloorCounter });
                 projectile.transform.position = new Vector3(2f, 3f, -1f);
                 host.birthGroupScanCapture = true;

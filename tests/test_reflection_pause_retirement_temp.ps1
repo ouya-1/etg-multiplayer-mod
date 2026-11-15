@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [string]$ParserDirectory = $PSHOME,
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
+    [switch]$SwordEntry,
+    [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 
@@ -111,6 +113,40 @@ $selections = [ordered]@{
     'EtgMultiplayerPlayerShotLease.cs' = @('SourceMillisNow')
     'EtgMultiplayerChallengeRoomEffects.cs' = @('RoomChallengeProjectileKind')
 }
+$baselineRevision = 'cc9011c7'
+$entryPoint = 'ReflectionPauseRetirementTests'
+$summaryPrefix = 'REFLECTION_PAUSE'
+if ($SwordEntry) {
+    $result.issue = 1061
+    $result.boundary = 'Actual ReadHost/Register/Tick/0x30 codec/Apply/CommitPreparedGroupMember/reflection snapshot, extracted native Gun.HandleHeroSwordSlash and actual Harmony tail transpiler, actual ForwardClientReflectionRequest/codec/delivery. ReflectBullet prefix and accepted caller scope/lease are explicit fixture boundaries; no full BeforeProjectileReflection or hook installation claim. Unity scalars, prefab creation/hide, connection admission and physical network are modeled. Damage/breakable behavior is not tested. Original eight #1048 cases run before sword patches. No game or full plugin build.'
+    $baselineRevision = 'f46321dd'
+    $entryPoint = 'ProjectileSwordEntryTests'
+    $summaryPrefix = 'SWORD_ENTRY'
+    $allCases += @('sword-default-false', 'sword-sample-true', 'sword-decode-true',
+        'sword-fresh-true-request', 'sword-ordinary-first-next-sample', 'sword-apply-before-sprite',
+        'sword-pool-reuse-false', 'sword-prepared-latest-commit', 'sword-snapshot-keeps-bit',
+        'sword-blank-417', 'sword-blank-813', 'sword-native-selector-controls')
+    $baselineAssertions = [ordered]@{
+        'sword-sample-true' = 'Live sword eligibility was not encoded.'
+        'sword-decode-true' = 'Valid sword eligibility record was rejected.'
+        'sword-fresh-true-request' = 'Fresh true sample did not reach the sword Request entry.'
+        'sword-ordinary-first-next-sample' = 'Later true sample did not reach the sword Request entry.'
+        'sword-apply-before-sprite' = 'Sprite-less Apply lost sword eligibility.'
+        'sword-pool-reuse-false' = 'False sample did not clear reused eligibility.'
+        'sword-prepared-latest-commit' = 'Prepared commit did not apply latest eligibility.'
+        'sword-snapshot-keeps-bit' = 'Reflection snapshot cleared world sword eligibility.'
+    }
+    $selections['EtgMultiplayerProjectiles.cs'] += @('CommitPreparedGroupMember',
+        'birthGroupCommitTombstoned', 'birthGroupCommitEnableTotalMs', 'birthGroupCommitFrames')
+    $selections['EtgMultiplayerProjectileReflectionNative.cs'] += @('NativeReflectionInvocation',
+        'ClientReflectionPending', 'clientReflectionPending', 'clientReflectionNextTransaction',
+        'clientReflectionForwarded', 'clientReflectionReplaying', 'clientReflectionReplayInProgress',
+        'clientReflectionTailSkipped', 'ReflectionLeasePeer', 'ForwardClientReflectionRequest')
+    $selections['EtgMultiplayerProjectileReflectionCallers.cs'] = @('NativeReflectionCallerScope',
+        'NativeReflectionDeferredCall', 'nativeReflectionCaller', 'clientReflectionDeferredCalls',
+        'NativeReflectionCallerCurrent', 'RememberDeferredClientEntry',
+        'ProjectileReflectionTailTranspiler', 'ProjectileReflectionTailAllowed')
+}
 
 function Read-Source([string]$Relative, [string]$Revision) {
     if ($Revision) {
@@ -189,6 +225,141 @@ function Write-ScalarStubs {
     Write-Generated 'ScalarStubs.cs' ($pieces -join "`n")
 }
 
+function Write-NativeSword {
+    $path = Join-Path $NativeRoot 'Gun.cs'
+    $text = [IO.File]::ReadAllText($path)
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $nodes = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -ceq 'Gun' -and $_.Identifier.ValueText -ceq 'HandleHeroSwordSlash'
+    })
+    if ($nodes.Count -ne 1) { throw 'Cannot extract actual native sword method.' }
+    $node = $nodes[0]
+    $spans.Add([ordered]@{control='native-source';file=$path;member='HandleHeroSwordSlash';
+        line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+        start=$node.Span.Start;length=$node.Span.Length})
+    Write-Generated 'NativeSword.cs' ('using System.Collections.Generic; using System.Collections.ObjectModel; using UnityEngine; public partial class Gun {' +
+        $text.Substring($node.Span.Start, $node.Span.Length) + '}')
+}
+
+function Read-SwordWiring([string]$Control, [string]$Revision) {
+    $text = Read-Source 'src/EtgMultiplayerProjectiles.cs' $Revision
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $methods = @{}
+    foreach ($node in $root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+    }) { $methods[$node.Identifier.ValueText] = $node }
+    $checks = [ordered]@{}
+    foreach ($entry in @(@('CreateRemoteProjectile', 'false'), @('PrepareRemoteProjectile', 'true'))) {
+        $calls = @($methods[$entry[0]].DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+            $_.Expression.ToString() -ceq 'CreateRemoteProjectileCore' -and
+            $_.ArgumentList.Arguments.Count -eq 2 -and
+            $_.ArgumentList.Arguments[1].Expression.ToString() -ceq $entry[1]
+        })
+        $checks[$entry[0]] = $calls.Count -eq 1
+    }
+    $core = $methods['CreateRemoteProjectileCore']
+    $staged = @($core.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        $_.Condition.ToString() -ceq 'staged' -and
+        @($_.Statement.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+            $_.Expression.ToString() -ceq 'ApplyPreparedHide'
+        }).Count -eq 1
+    })
+    $applies = @($core.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'ApplyProjectileVisual'
+    })
+    $checks['ordinary-apply-after-staged-return'] = $staged.Count -eq 1 -and $applies.Count -eq 1 -and
+        $staged[0].Span.End -lt $applies[0].Span.Start -and
+        @($staged[0].Statement.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax] -and
+            $_.Expression.ToString() -ceq 'true'
+        }).Count -eq 1
+    $commitApplies = @($methods['CommitPreparedGroupMember'].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'ApplyProjectileVisual'
+    })
+    $checks['commit-apply'] = $commitApplies.Count -eq 1
+    $callerText = Read-Source 'src/EtgMultiplayerProjectileReflectionCallers.cs' $Revision
+    $callerRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($callerText).GetRoot()
+    $callerMethods = @{}
+    foreach ($node in $callerRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+    }) { $callerMethods[$node.Identifier.ValueText] = $node }
+    $registrations = @($callerMethods['InstallProjectileReflectionCallerHooks'].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'PatchProjectileReflectionCaller' -and
+        $_.ArgumentList.Arguments[1].Expression.ToString() -ceq 'typeof(Gun)' -and
+        $_.ArgumentList.Arguments[2].Expression.ToString() -ceq '"HandleHeroSwordSlash"'
+    })
+    $checks['sword-caller-registration'] = $registrations.Count -eq 1
+    $tailPatches = @($callerMethods['PatchProjectileReflectionTailCallSite'].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'harmony.Patch' -and
+        $_.ArgumentList.Arguments[0].Expression.ToString() -ceq 'sword'
+    })
+    $checks['sword-tail-registration'] = $tailPatches.Count -eq 1
+    $tailLookups = @($callerMethods['PatchProjectileReflectionTailCallSite'].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'AccessTools.DeclaredMethod' -and
+        $_.ArgumentList.Arguments[0].Expression.ToString() -ceq 'typeof(Gun)' -and
+        $_.ArgumentList.Arguments[1].Expression.ToString() -ceq '"HandleHeroSwordSlash"'
+    })
+    $checks['sword-tail-native-lookup'] = $tailLookups.Count -eq 1
+    $nativeText = Read-Source 'src/EtgMultiplayerProjectileReflectionNative.cs' $Revision
+    $nativeRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($nativeText).GetRoot()
+    $before = @($nativeRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'BeforeProjectileReflection'
+    })
+    $forwards = @($before[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'ForwardClientReflectionRequest'
+    })
+    $checks['reflection-entry-forward-call'] = $forwards.Count -eq 1
+    $prefix = @($nativeRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'ProjectileReflectionPrefix'
+    })
+    $beforeCalls = @($prefix[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.ToString() -ceq 'plugin.BeforeProjectileReflection'
+    })
+    $checks['actual-prefix-before-call'] = $beforeCalls.Count -eq 1
+    $result.wiring += [ordered]@{control=$Control;checks=$checks}
+    foreach ($name in $checks.Keys) { if (-not $checks[$name]) { throw "Missing sword wiring: $Control/$name" } }
+}
+
+function Compile-SwordFixture([string]$Control, [string[]]$Sources, [string[]]$Libraries,
+    [string]$Framework, [string]$Executable) {
+    $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2).WithPreprocessorSymbols([string[]]@('SWORD_ENTRY'))
+    foreach ($path in $Sources) {
+        $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            [IO.File]::ReadAllText($path), $options, $path, [Text.Encoding]::UTF8))
+    }
+    $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
+    $referencePaths = @(@('mscorlib.dll', 'System.dll', 'System.Core.dll') | ForEach-Object { Join-Path $Framework $_ }) + $Libraries
+    foreach ($path in $referencePaths) {
+        $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))
+    }
+    $compileOptions = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
+        [Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithMainTypeName($entryPoint)
+    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+        "$Control-sword-entry", $trees.ToArray(), $references.ToArray(), $compileOptions)
+    $stream = [IO.File]::Create($Executable)
+    try { $emitted = $compilation.Emit($stream) } finally { $stream.Dispose() }
+    $log = Join-Path $Out "$Control-compile.stdout.log"
+    [IO.File]::WriteAllLines($log, [string[]]@($emitted.Diagnostics | ForEach-Object { $_.ToString() }))
+    $result.commands += [ordered]@{name="$Control-compile";program='Roslyn.Emit';
+        language='CSharp7_2';sources=$Sources;references=@($references.Display);stdout=$log;success=$emitted.Success}
+    if (-not $emitted.Success) { throw "$Control compilation failed; not a behavioral negative control." }
+}
+
 function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $Program
@@ -228,13 +399,19 @@ function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments) 
 try {
     $result.sourceHead = & git -C $project rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve candidate HEAD.' }
-    $result.baselineCommit = & git -C $project rev-parse --verify 'cc9011c7^{commit}'
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve baseline cc9011c7.' }
+    $result.baselineCommit = & git -C $project rev-parse --verify ($baselineRevision + '^{commit}')
+    if ($LASTEXITCODE -ne 0) { throw "Cannot resolve baseline $baselineRevision." }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $fixture = Write-Generated 'ReflectionPauseRetirementTests.cs' (Read-Source 'tests/ReflectionPauseRetirementTests.cs' '')
     $stubs = Write-ScalarStubs
+    $extraSources = @()
+    if ($SwordEntry) {
+        $result.wiring = @()
+        $extraSources += Write-Generated 'ProjectileSwordEntryTests.cs' (Read-Source 'tests/ProjectileSwordEntryTests.cs' '')
+        $extraSources += Write-NativeSword
+    }
     $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
         $path = Join-Path $Out $name
         $generated.Add($path)
@@ -252,17 +429,22 @@ try {
         })
         $exe = Join-Path $Out "$control.exe"
         $generated.Add($exe)
-        $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
-            '/main:ReflectionPauseRetirementTests', "/out:$exe", "/reference:$(Join-Path $framework 'System.dll')",
-            "/reference:$(Join-Path $framework 'System.Core.dll')") + @($libraries | ForEach-Object { "/reference:$_" }) +
-            @($source, $fixture, $stubs) + $sources
-        $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments
-        if ($compile.exitCode -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
+        if ($SwordEntry) {
+            Read-SwordWiring $control $revision
+            Compile-SwordFixture $control (@($source, $fixture, $stubs) + $sources + $extraSources) $libraries $framework $exe
+        } else {
+            $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
+                "/main:$entryPoint", "/out:$exe", "/reference:$(Join-Path $framework 'System.dll')",
+                "/reference:$(Join-Path $framework 'System.Core.dll')") + @($libraries | ForEach-Object { "/reference:$_" }) +
+                @($source, $fixture, $stubs) + $sources
+            $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments
+            if ($compile.exitCode -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
+        }
         $run = Invoke-Recorded "$control-test" $exe @()
         $lines = @(Get-Content -LiteralPath $run.stdout)
-        $summary = @($lines | Where-Object { $_ -match '^REFLECTION_PAUSE ' })
+        $summary = @($lines | Where-Object { $_ -match ('^' + $summaryPrefix + ' ') })
         if ($summary.Count -ne 1) { throw "$control did not finish its fixture." }
-        $match = [regex]::Match($summary[0], '^REFLECTION_PAUSE cases=(\d+) failures=(\d+) errors=(\d+) native=false$')
+        $match = [regex]::Match($summary[0], ('^' + $summaryPrefix + ' cases=(\d+) failures=(\d+) errors=(\d+) native=false$'))
         if (-not $match.Success) { throw "$control has an invalid summary." }
         $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) ' })
         $actualCases = @($outcomes | ForEach-Object { ($_ -split ' ', 3)[1] })

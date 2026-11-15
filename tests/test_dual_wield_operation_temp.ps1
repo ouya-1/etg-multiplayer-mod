@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('DualWield', 'Presentation')][string]$Suite = 'DualWield',
+    [ValidateSet('DualWield', 'Presentation', 'ChargeStats')][string]$Suite = 'DualWield',
+    [string]$NativeModuleSource,
     [string]$ParserDirectory = $PSHOME,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
@@ -30,7 +31,9 @@ $owner = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdenti
 $generated = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{
-    issue = 1050; suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null; baseline = 'cc9011c7'
+    issue = $(if ($Suite -eq 'ChargeStats') { 1060 } else { 1050 })
+    suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null
+    baseline = $(if ($Suite -eq 'ChargeStats') { 'f46321dd' } else { 'cc9011c7' })
     sourceMode = 'CURRENT_WORKTREE_FILES'; nativeExecution = $false; window = 'NOT_USED'
     boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner; full PastSceneWire/Protocol/ReliableStream sources supply types, while Past view flags default to None and ghost material restore is an untested no-op boundary. Native input/cooldown, pose envelope, pixels, charged modules, Past behavior and full plugin build are not tested.'
     commands = @(); runs = @(); cleanup = 'NOT_ATTEMPTED'
@@ -54,6 +57,23 @@ $expectedChecks = @(
     'primary-wrap-skips-zero', 'primary-wrap-keeps-other-hand', 'primary-stable-after-wrap',
     'secondary-wrap-skips-zero', 'secondary-wrap-keeps-other-hand', 'secondary-stable-after-wrap'
 )
+if ($Suite -eq 'ChargeStats') {
+    $result.boundary = 'Actual stats collection, report build/accept, snapshot build/handle, table and complete primary charge consumer. External native ProjectileModule.GetChargeProjectile is extracted unchanged only into TEMP. Unity, GetStatValue, resource data, VFX endpoints and connection-slot dispatch are modeled; transport is direct byte delivery. No native Gun clock/input, real resource spawn, pixels, stat recalculation or GC/FPS claim. Module-list allocation removal is reviewed statically, not mirrored in a test.'
+    $expectedChecks = @('charge-old-indices-preserved', 'charge-stat25-appended', 'charge-actual-collect-final-value',
+        'charge-uplink-108-count20', 'charge-host-uses-connection-slot', 'charge-snapshot-104-per-row',
+        'charge-snapshot-mirrors-final-value', 'charge-rejects-old-uplink-shape', 'charge-rejects-old-snapshot-shape',
+        'charge-nonfinite-boundary-rejected', 'charge-transport-does-not-recalculate',
+        'charge-training-before-threshold', 'charge-training-reaches-at-half-second',
+        'charge-training-uses-resource-pool-clone', 'charge-stable-level-spawns-once', 'charge-no-table-default-one',
+        'charge-zero-keeps-zero-clock', 'charge-other-slots-do-not-change-primary', 'charge-slot-two-uses-own-final-value',
+        'charge-new-mirror-value-updates-live-clock', 'charge-phase-release-retires', 'charge-new-operation-starts-zero',
+        'charge-stats-reset-restores-default')
+    $expectedFailures = @('charge-stat25-appended', 'charge-actual-collect-final-value', 'charge-uplink-108-count20',
+        'charge-snapshot-104-per-row', 'charge-snapshot-mirrors-final-value', 'charge-rejects-old-uplink-shape',
+        'charge-rejects-old-snapshot-shape', 'charge-training-reaches-at-half-second',
+        'charge-training-uses-resource-pool-clone', 'charge-zero-keeps-zero-clock',
+        'charge-slot-two-uses-own-final-value', 'charge-new-mirror-value-updates-live-clock')
+}
 function Read-Source([string]$File, [string]$Revision) {
     if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $File)) }
     $lines = & git -C $project show ($Revision + ':' + $File)
@@ -130,12 +150,48 @@ function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments) 
 try {
     $result.sourceHead = & git -C $project rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve HEAD.' }
-    $result.baseline = & git -C $project rev-parse --verify 'cc9011c7^{commit}'
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve baseline cc9011c7.' }
+    $result.baseline = & git -C $project rev-parse --verify ($result.baseline + '^{commit}')
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the selected baseline.' }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $model = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'WeaponPresentationTests.cs'))
+    if ($Suite -eq 'ChargeStats') {
+        if (-not $NativeModuleSource) { throw 'ChargeStats requires the external native ProjectileModule.cs path.' }
+        $result.nativeModuleSource = (Resolve-Path -LiteralPath $NativeModuleSource).Path
+        $nativeText = [IO.File]::ReadAllText($result.nativeModuleSource)
+        $nativeRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($nativeText).GetRoot()
+        $nativeMethods = @($nativeRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'ProjectileModule' -and $_.Identifier.ValueText -ceq 'GetChargeProjectile'
+        })
+        $modelRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($model).GetRoot()
+        $stubMethods = @($modelRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'ProjectileModule' -and $_.Identifier.ValueText -ceq 'GetChargeProjectile'
+        })
+        $players = @($modelRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'PlayerController'
+        })
+        $charges = @($modelRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'ProjectileModule' -and $_.Identifier.ValueText -ceq 'ChargeProjectile'
+        })
+        if ($nativeMethods.Count -ne 1 -or $stubMethods.Count -ne 1 -or $players.Count -ne 1 -or $charges.Count -ne 1) {
+            throw 'Expected one native selector and its fixture boundaries.'
+        }
+        $nativeMethod = $nativeText.Substring($nativeMethods[0].Span.Start, $nativeMethods[0].Span.Length)
+        $edits = @(
+            @{start=$stubMethods[0].Span.Start;length=$stubMethods[0].Span.Length;text=$nativeMethod},
+            @{start=$players[0].OpenBraceToken.Span.End;length=0;text="`n    public PlayerStats stats;"},
+            @{start=$charges[0].OpenBraceToken.Span.End;length=0;text="`n        public float ChargeTime;"}
+        )
+        foreach ($edit in ($edits | Sort-Object start -Descending)) {
+            $model = $model.Remove($edit.start, $edit.length).Insert($edit.start, $edit.text)
+        }
+        $spans.Add([ordered]@{control='all';file=$result.nativeModuleSource;member='ProjectileModule.GetChargeProjectile';
+            line=$nativeMethods[0].GetLocation().GetLineSpan().StartLinePosition.Line + 1})
+    }
     if ($Suite -eq 'DualWield') {
         $members = @{
             'EtgMultiplayerWeapons.cs' = @(
@@ -192,6 +248,13 @@ try {
         }, $true))
         if ($tables.Count -ne 1) { throw 'Expected a literal presentation member table.' }
         $members = $tables[0].SafeGetValue()
+        if ($Suite -eq 'ChargeStats') {
+            $members['EtgMultiplayerStats.cs'] += @('CollectLocalStatValues','BuildPlayerStatsPacket','AcceptPlayerStats',
+                'BuildPlayerStatsSnapshot','HandlePlayerStatsSnapshot','LocalStatsSlot','SameStatistics','ResetPlayerStatsSession',
+                'PlayerStatsMaxRecordsPerPacket','statsSnapshotSlots','statsSnapshotValues','statsSnapshotTimer',
+                'statsSendTimer','statsSnapshotRevision','statsSnapshotRows','statsMirrorScratch','hasStatsSnapshot',
+                'statsBaselineSent','statsDirty','statsReportsSent','statsSlotMismatch','statsSelfDrift')
+        }
         $protocol = Read-Source 'src/EtgMultiplayerProtocol.cs' ''
         $wire = [regex]::Match($protocol, 'public const byte Revision = (\d+);')
         if (-not $wire.Success) { throw 'Cannot read wire revision.' }
@@ -204,26 +267,35 @@ try {
         }
         $mainType = 'EtgMultiplayer.EtgMultiplayerPlugin'
         $controls = @('candidate')
+        if ($Suite -eq 'ChargeStats') {
+            $fixtures += Write-Generated 'ChargeStatsTests.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChargeStatsTests.cs')))
+            $mainType = 'EtgMultiplayer.ChargeStatsEntry'
+            $controls += 'baseline'
+        }
     }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     foreach ($control in $controls) {
         $revision = if ($control -eq 'baseline') { $result.baseline } else { '' }
         $product = Extract-Product $members $control $revision
+        $controlFixtures = @($fixtures)
+        if ($Suite -ne 'DualWield') {
+            $controlFixtures += Write-Generated "$control-StatsWire.cs" (Read-Source 'src/EtgMultiplayerStatsWire.cs' $revision)
+        }
         $exe = Join-Path $Out "$control.exe"
         $generated.Add($exe)
         $arguments = @('/nologo','/noconfig','/utf8output','/codepage:65001','/langversion:5',"/main:$mainType","/out:$exe",
-            "/reference:$(Join-Path $framework 'System.dll')","/reference:$(Join-Path $framework 'System.Core.dll')",$product) + $fixtures
+            "/reference:$(Join-Path $framework 'System.dll')","/reference:$(Join-Path $framework 'System.Core.dll')",$product) + $controlFixtures
         $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments
         if ($compile.exitCode -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
         $run = Invoke-Recorded "$control-test" $exe @()
         $lines = @(Get-Content -LiteralPath $run.stdout)
         $lines | Write-Host
-        $prefix = if ($Suite -eq 'DualWield') { 'DUAL_WIELD_OPERATION' } else { 'WEAPON' }
+        $prefix = if ($Suite -eq 'DualWield') { 'DUAL_WIELD_OPERATION' } elseif ($Suite -eq 'ChargeStats') { 'CHARGE_STATS' } else { 'WEAPON' }
         $summary = @($lines | Where-Object { $_ -match "^$prefix " })
         if ($summary.Count -ne 1) { throw "$control did not finish." }
         $pattern = if ($Suite -eq 'DualWield') {
             '^DUAL_WIELD_OPERATION checks=(\d+) failures=(\d+) errors=(\d+) native=false$'
-        } else { '^WEAPON checks=(\d+) failures=(\d+) nativeUnityExecution=false$' }
+        } else { "^$prefix checks=(\d+) failures=(\d+) nativeUnityExecution=false$" }
         $match = [regex]::Match($summary[0], $pattern)
         if (-not $match.Success) { throw "$control invalid summary." }
         $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL) ' })
@@ -234,17 +306,19 @@ try {
             [int]$match.Groups[1].Value -ne $outcomes.Count -or [int]$match.Groups[2].Value -ne $failures.Count) {
             throw "$control incomplete or erroneous execution."
         }
-        if ($Suite -eq 'DualWield') {
+        if ($Suite -in @('DualWield', 'ChargeStats')) {
             $names = @($outcomes | ForEach-Object { $_.Substring(5) })
-            if ([int]$match.Groups[3].Value -ne 0 -or $outcomes.Count -ne $expectedChecks.Count -or
+            if (($Suite -eq 'DualWield' -and [int]$match.Groups[3].Value -ne 0) -or $outcomes.Count -ne $expectedChecks.Count -or
                 @(Compare-Object ($expectedChecks | Sort-Object) ($names | Sort-Object)).Count -ne 0) {
                 throw "$control did not execute the exact check set."
             }
+        } elseif ($Suite -eq 'Presentation' -and $outcomes.Count -ne 104) {
+            throw 'Presentation did not execute all 104 checks.'
         }
         if ($control -eq 'baseline') {
             if ($run.exitCode -ne 1 -or $failures.Count -ne $expectedFailures.Count -or
                 @(Compare-Object ($expectedFailures | Sort-Object) ($failures | Sort-Object)).Count -ne 0) {
-                throw 'Baseline did not fail at exactly the nine target assertions.'
+                throw 'Baseline did not fail at exactly the target assertions.'
             }
         } elseif ($run.exitCode -ne 0 -or $failures.Count -ne 0) { throw 'Candidate failed.' }
     }

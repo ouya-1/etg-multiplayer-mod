@@ -166,3 +166,25 @@ Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fi
 TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual1050-{current,batch,dedupe,lifeorb-current,lifeorb-oldrelease}-20261115-r1`、`etgm-dual1050-presentation-20261115-r{1,2,3}`、`etgm-admission1051-current-20261115-r1`的原日志/spans/result。各runner核绝对路径、祖先重解析、owner及活跃消费者后已清本次源码/exe/依赖副本；资源审计输入和隔离worktree仍供后续审计，历史#987拒绝不重试。
 
 完整build r1绑定`929e01e7`，493源/63资源/18引用、0错误/102警告；因main增加真实NPC产品，r2绑定`b75d9f33`重做最终组合，494源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-reflection-dual-rejoin-full-20261115-r{1,2}`的cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。受测focused源码未变，不重复。未实机、未部署/发行；未用WINDOW、无N/T采样。
+
+PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本批三张Issue创建/关联/验收/结论，PR草稿/最终/合并及关闭输入）均核普通文件、同owner、祖先无reparse、无活跃消费者，但自动审批审查在执行前拒绝逐文件Remove-Item，仅返回“blocked by policy”。全部保留，无删除，不换方式重试；测试原日志/资源审计输入/工作树及local未触碰。这不是前述runner生成物清理失败。
+
+## #1060/#1061：蓄力倍率与剑资格候选
+
+基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。主树先准备compat292，随后正常保留团队接力/挑战主线升级至293；武器候选顺延compat294/plugin0.294.0，wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。两票聚焦正反控、独核及最终496源完整编译完成，限定各3/3，PR待合入。
+
+独立完整build r1绑定`e7d69c11`，实际495源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-charge-sword-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。只做完整编译一次，没有部署/实机或focused通过声明。
+
+已知边界：#1060只有倍率落表后的逐帧累积修正，首份stats前仍默认1，后到值不追补此前elapsed；原接收起点误差保留。直接遍历原模块只消显式临时List/复制数组，不称性能实测。#1061实际574资源/过去赠枪及Agunim脚本真/假分支已只读核，首次出生快照在Fire内早于脚本赋true仍可能为false；后续真实采样才传新值，不能用模板统一赋true或倒改冻结记录。原生Owner/mask/脚本转换未修；未用WINDOW、无N/T采样。
+
+#1060执行输入`ce741eac`：真实采集→报告→Accept→snapshot→镜像→主手绘制→charge消费者贯通，候选23/0、真f46321dd恰好12指定失败/11通过、0CASE_ERROR。其中七项采集/布局合同，五项消费者检查：0.5秒跨档及pool、零倍率、slot2倍率、同charge接收新倍率；名称详见tests/ChargeStatsSources.md。双侧compiler0、警告33/37、test0/1、runner0。只将完整原生GetChargeProjectile方法临时抽入CLR模型，输入/最终属性值/连接分派/Unity/资源/VFX仍模型；未将原生正文提交Git。
+
+相邻Presentation104/0、26警告，StatsConvergence62/0、22警告，compiler/test/runner均0、无超时。Presentation保原常量selector桩，仅回归原104项；stats只将四行快照长度408→428，余断言保持。独立fixture审查接受并核原日志。`TEMP/etgm-charge1060-{current,presentation}-20261115-r1`、`TEMP/etgm-stats-837-charge1060-20261115-r1`已清生成源码/exe，保日志/spans/result，后者仅compile/test/result。后续NPC并入未改这些实际受测方法，不重复focused；含NPC的新组合full另记。
+
+#1061 fixture380e0fe5整合为`ad5fdb7c`后独立执行：候选20场景/0失败/0ERROR，真f46321dd20中八条精确Sword断言失败、十二通过、0ERROR；原#1048八场景双方全过。负控分别定位采样未编码、接收拒位、新样本未到请求、后续样本未到请求、无sprite丢位、false未清旧值、prepared commit漏位、反射snapshot清位，完整名称/消息见tests/projectile-sword-entry-1061.md。双方Roslyn.Emit C#7.2成功、0error、各239warnings（CS0169×16、CS0649×97、CS1701×126），另12条hidden CS8019不计warning；无独立csc退出码，test0/1、runner0，无超时、stderr空。九项AST wiring每侧9/9单列，不和行为合计。
+
+实际外部Gun.HandleHeroSwordSlash完整方法仅TEMP提取，执行原资格/距离/角度/owner/blank筛选与真实Tail hook；ReflectBullet prefix为明示转接边界，直接调用真实Forward/队列/codec/delivery，caller scope与lease由模型装配。完整创建/隐藏对象装配为模型，后续解码、Apply、prepared commit实际执行；本套并未执行生产完整prefix或原生反射体。普通首样本→后续样本行为不冒Fire内真实出生组冻结，后者只静核。417/813取资源已知false配置验证原blank分支；复用false清除为对象状态模型，不是Unity池验收。产品/fixture独立静核接受，未发现非预期失败。
+
+`TEMP/etgm-sword1061-current-20261115-r1`已清生成源码/exe/库副本，保日志/spans/result。保并行NPC挑战后最终full r2绑定`ad5fdb7c`：496源/63资源/18引用，C#5 compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；`TEMP/etgm-charge-sword-full-20261115-r2` cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。r1的495源结果保留为旧组合，不冒最终组合；#1060聚焦未重跑。两票限定验收各3/3，PR1062待合入；未实机/部署/发行，未用WINDOW、无N/T。
+
+合并前main又加入PR1066个人奖励、compat294，正常保留其产品并顺延本批compat295/plugin0.295.0。最终full r3绑定`a9d1145a`：497源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]，cleanup=DELETED、confirmed=true、residual=[]、retained=null；仅保`TEMP/etgm-charge-sword-full-20261115-r3/result.json`。r1/r2保原组合结果；四套focused输入未变、不重复。随后仅合并main状态文档，无产品变化。
