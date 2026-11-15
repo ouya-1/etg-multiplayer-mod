@@ -58,7 +58,7 @@ public static class PastSceneWireTests
             PastSceneWire.FloorBreak, PastSceneWire.Outcome, PastSceneWire.Clockhair, PastSceneWire.End,
             PastSceneWire.Credits, PastSceneWire.Door, PastSceneWire.Camera, PastSceneWire.Rigidbody,
             PastSceneWire.Fog, PastSceneWire.World, PastSceneWire.Tunnel, PastSceneWire.PitTiles, PastSceneWire.Player };
-        int[] lengths = { 25, 6, 4, 3, 2, 6, 8, 0, 8, 2, 21, 6, 3, 1, 23, 5, 5 };
+        int[] lengths = { 26, 6, 4, 3, 2, 6, 8, 0, 8, 2, 21, 6, 3, 2, 23, 5, 5 };
         for (int index = 0; index < kinds.Length; index++)
         {
             PastSceneWire.Frame source = Frame(kinds[index], lengths[index]);

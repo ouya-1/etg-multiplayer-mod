@@ -229,6 +229,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            if (ArkController.IsResettingPlayers) return true;
             if (plugin.droppingGunSoulIntoPile) return true;
             if (plugin.localDowned || plugin.settlementPending || plugin.settlementFinalized || plugin.CheckpointLocalBlocked) return false;
             if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.NearestPrivatePickup() != null))
@@ -296,6 +297,7 @@ namespace EtgMultiplayer
 
         private void ObserveLocalDrop(PickupObject pickup, DebrisObject debris)
         {
+            if (ArkController.IsResettingPlayers) return;
             if (droppingGunSoulIntoPile) return;
             // Every rejection names its gate once: an archived "the thrown gun vanished" failure
             // could not be attributed because this path returned silently.
@@ -512,6 +514,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
+            if (ArkController.IsResettingPlayers) return true;
             try
             {
                 if (plugin.applyingPickupGrant)

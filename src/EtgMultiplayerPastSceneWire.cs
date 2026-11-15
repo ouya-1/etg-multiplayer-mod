@@ -31,6 +31,18 @@ namespace EtgMultiplayer
         public const byte PitTiles = 18;
         public const byte Player = 19;
 
+        [Flags]
+        public enum ViewFlags
+        {
+            None = 0,
+            Ark = 1,
+            GunsHidden = 2,
+            HandsHidden = 4,
+            HostBodyHidden = 8,
+            AllPlayersHidden = 16,
+            FollowersHidden = 32
+        }
+
         public sealed class Property
         {
             public string Name;
@@ -222,12 +234,16 @@ namespace EtgMultiplayer
                     frame.Materials[index] = material;
                 }
                 if (stream.Position != stream.Length || frame.Layer < 0 || frame.Layer > 31) return null;
-                int expected = kind == View ? 25 : kind == Warp ? 3 : kind == FloorBreak ? 2
+                int expected = kind == View ? 26 : kind == Warp ? 3 : kind == FloorBreak ? 2
                     : kind == Outcome ? 6 : kind == Clockhair ? 8 : kind == Dialogue ? 4 : kind == Label ? 6
                     : kind == Credits ? 8 : kind == End ? 0 : kind == Door ? 2 : kind == Camera ? 21
-                    : kind == Rigidbody ? 6 : kind == Fog ? 3 : kind == World ? 1 : kind == Tunnel ? 23
+                    : kind == Rigidbody ? 6 : kind == Fog ? 3 : kind == World ? 2 : kind == Tunnel ? 23
                     : kind == PitTiles ? 5 : kind == Player ? 5 : 9;
                 if (frame.Values.Length != expected) return null;
+                if (kind == View && (frame.Values[25] < 0f || frame.Values[25] > 63f
+                    || frame.Values[25] != (int)frame.Values[25])) return null;
+                if (kind == World && (frame.Values[0] != 0f && frame.Values[0] != 1f
+                    || frame.Values[1] != 0f && frame.Values[1] != 1f)) return null;
                 if (kind == Mesh)
                 {
                     int vertices = frame.Vertices.Length / 3;

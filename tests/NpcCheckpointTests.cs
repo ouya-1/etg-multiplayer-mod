@@ -2,17 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
+public static class SaveManager { public enum SaveSlot { A, B, C, D } public static SaveSlot CurrentSaveSlot; }
+
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
         private const int MaxCheckpointPlayerBytes = 256 * 1024, StatsRecordSize = 1;
         private const byte ProtocolRevision = 94, MsgCheckpoint = 0x0E,
-            CheckpointPrepare = 1, CheckpointUpload = 4, CheckpointRestore = 7, CheckpointCancel = 8;
+            CheckpointPrepare = 1, CheckpointCapture = 3, CheckpointUpload = 4, CheckpointRestore = 7, CheckpointCancel = 8;
         private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896, Magic = 123;
         private byte mySlot = 1;
         private sealed class GameStats { public byte value; }
-        private sealed class FloorDescriptor { public uint epoch; public int generation, seed, nextIndex; public string scene; public byte bossRushMode; }
+        private sealed class FloorDescriptor { public uint epoch; public int generation, seed, nextIndex; public string scene; public byte bossRushMode, pastMode, arkReset; }
         private sealed class CheckpointNativeContext { public byte value; }
         private sealed class PlayerRunStats { }
         private sealed class CoopLife { public Guid identity; public int deaths, revivedDeaths, reviveFloor; public bool downed; }
@@ -90,6 +92,19 @@ namespace EtgMultiplayer
             checkpoint.floor.bossRushMode = 0;
             checkpoint.floor.scene = originalScene; checkpoint.floor.nextIndex = originalNext;
 
+            foreach (byte reset in new byte[] { 0, 1, 2 })
+            {
+                checkpoint.floor.scene = reset == 1 ? "fs_coop" : "tt_bullethell";
+                checkpoint.floor.pastMode = reset == 1 ? (byte)1 : (byte)2;
+                checkpoint.floor.arkReset = reset;
+                decoded = DecodeHostCheckpoint(EncodeHostCheckpoint(checkpoint));
+                Check(decoded != null && decoded.floor.pastMode == checkpoint.floor.pastMode
+                    && decoded.floor.arkReset == reset && decoded.players[0].npcContributions.Count == 1,
+                    "host checkpoint preserves Ark route alongside contribution evidence " + reset);
+            }
+            checkpoint.floor.scene = originalScene; checkpoint.floor.pastMode = checkpoint.floor.arkReset = 0;
+            Check(HostCheckpointFormat == 13, "host checkpoint format carries Ark route fields");
+
             CheckpointPlayer uploaded = DecodeCheckpointPlayer(EncodeCheckpointPlayer(checkpoint.players[0]));
             Check(NpcCheckpointMatches(uploaded, uploaded.identity, 0, checkpoint.epoch, checkpoint.floor.generation),
                 "valid raw player upload accepts same epoch previous-floor evidence");
@@ -133,8 +148,8 @@ namespace EtgMultiplayer
             Array.Resize(ref bytes, bytes.Length + 1);
             Check(DecodeHostCheckpoint(bytes) == null, "host checkpoint suffix rejected");
             byte[] packed = PackRecoveryFile(1, EncodeHostCheckpoint(checkpoint));
-            packed[4] = 9;
-            Check(UnpackRecoveryFile(1, packed) == null, "old host v9 file is rejected not interpreted as v10");
+            packed[4] = 12;
+            Check(UnpackRecoveryFile(1, packed) == null, "old host v12 file is rejected before Ark route decoding");
 
             uint issued = checkpoint.epoch + 10;
             RebaseNpcCheckpoint(checkpoint, issued);
