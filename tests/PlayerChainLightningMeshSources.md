@@ -1,6 +1,6 @@
 # 链电连线网格与原生材质参数来源
 
-refs #373。2026-11-16 从 fetch 后的 `origin/main`（`d2aa9e4a63ba414b8eab7cfbc7135c455ef34c4c`）新建 `fix/chain-lightning-mesh-20261116`，工作树为 `C:/Users/admin/AppData/Local/Temp/etgm-chain-lightning-mesh-20261116`。本轮只修改 `src/EtgMultiplayerPlayerMeshes.cs` 与本文件；不修改 Combat、Mod、协议兼容版本及其他工作者文件。产品候选尚未编译、测试或实机验收，未调用 API、推送、部署或修改票面，不新增验收勾选。线级协议版本由 lead 在整合时顺延。
+refs #1130 / 父#373。产品39f21367/426959b7基于d2aa9e4a，整合a0f4ca32/6269c31d于独立树etgm-chain-link-integration-20261116，保Blockner主线后候选compat310/plugin0.310.0/wire255；0x79头64B、每顶点14B。真修前基线50f973a8的mesh源码同产品起点。当前0/3，尚未编译、行为或实机验收；产品源审/夹具中，未部署发行。
 
 ## 实际读取来源
 
