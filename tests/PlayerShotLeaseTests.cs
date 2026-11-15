@@ -222,6 +222,7 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return true; }
         private bool CanCreateEnemyDummies() { return true; }
         private void ClearPlayerMeshState() { }
+        private void RetirePlayerMeshes(int slot) { }
         private void RemoveRemoteTarget(int slot) { }
         private void WatchProjectile(Projectile projectile) { }
         private void NoteUnknownPlayerShotBody(Projectile projectile) { }

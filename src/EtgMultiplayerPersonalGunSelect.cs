@@ -17,6 +17,8 @@ namespace EtgMultiplayer
             MethodInfo moveNext = AccessTools.EnumeratorMoveNext(routine);
             harmony.Patch(moveNext,
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalGunSelectTranspiler"));
+            harmony.Patch(moveNext,
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalPauseInputTranspiler"));
         }
 
         public static IEnumerable<CodeInstruction> PersonalGunSelectTranspiler(IEnumerable<CodeInstruction> instructions)

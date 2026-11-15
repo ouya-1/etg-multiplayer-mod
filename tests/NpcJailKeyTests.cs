@@ -619,6 +619,29 @@ namespace EtgMultiplayer
         { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
         private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
         private void RestoreNpcOxSources(ClientJournalRestore restore) { }
+        private sealed class NpcGunslingTask { }
+        private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
+        { return new List<NpcGunslingTask>(); }
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the jail fixture.");
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new InvalidDataException("Gunsling task data is outside the jail fixture.");
+            return new List<NpcGunslingTask>();
+        }
+        private static void RestoreNpcGunslingTasks(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling tasks are outside the jail fixture.");
+        }
+        private static void CleanupNpcGunslingRestore(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0)
+                throw new NotSupportedException("Gunsling task cleanup is outside the jail fixture.");
+        }
         private static void ValidateNpcContributionJournal(ClientRecoveryJournal journal)
         { if (journal.npcContributions.Count != 0) throw new NotSupportedException(); }
         private static bool ParseConnectTarget(string text, int port, out System.Net.IPEndPoint endpoint)
@@ -677,7 +700,7 @@ namespace EtgMultiplayer
         }
         private static void Run(string name, Action body)
         {
-            if (schemaOnly && name != "old-journal" && name != "journal13-roundtrip" && name != "journal-format-boundary") return;
+            if (schemaOnly && name != "old-journal" && name != "current-journal-roundtrip" && name != "journal-format-boundary") return;
             cases++; currentCase = name;
             try { body(); }
             catch (Exception error) { infrastructure++; Console.WriteLine("INFRA " + name + ": " + error); }
@@ -1049,8 +1072,8 @@ namespace EtgMultiplayer
                 before.grants.Add(94);
                 byte[] legacy = EncodeLegacyClientJournal12(before);
                 byte[] framed = PackLegacyRecoveryFile12(2, legacy);
-                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 13,
-                    "historical encoder produces actual v12 file distinct from current v13");
+                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 14,
+                    "historical encoder produces actual v12 file distinct from current v14");
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
                 Check(journal != null && journal.jail == null && journal.identity == before.identity
                     && journal.nativeSaveSlot == before.nativeSaveSlot && journal.incomeCommit == before.incomeCommit
@@ -1062,7 +1085,7 @@ namespace EtgMultiplayer
                 plugin.RestoreClientJournalTransaction(journal);
                 Check(source && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0, "unknown old holding does not clear or invent key sources");
             });
-            Run("journal13-roundtrip", delegate {
+            Run("current-journal-roundtrip", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true);
                 GameManager.Instance.PrimaryPlayer.AcquirePuzzleItem(FixtureWorld.Key(Vector2.zero, false));
                 InteractableLock jail = FixtureWorld.Jail(new Vector2(4, 0)); jail.IsLocked = false;
@@ -1074,18 +1097,18 @@ namespace EtgMultiplayer
                 ClientRecoveryJournal before = plugin.CaptureClientJournal();
                 byte[] payload = EncodeClientJournal(before), framed = PackRecoveryFile(2, payload);
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
-                Check(BitConverter.ToUInt16(framed, 4) == 13 && journal != null && journal.jail != null,
-                    "current encoder writes v13 header and roundtrips jail extension");
+                Check(BitConverter.ToUInt16(framed, 4) == 14 && journal != null && journal.jail != null,
+                    "current encoder writes v14 header and roundtrips jail extension without tasks");
                 Check(journal != null && journal.npcTransactions.Length >= 4
                     && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
-                    "v13 nested empty trade journal passes real codec and owner validation");
+                    "current nested empty trade journal passes real codec and owner validation");
                 Check(journal != null && journal.jail != null && journal.jail.held == 1
                     && journal.jail.unlocked.Count == 1 && journal.jail.unlocked[0] == before.jail.unlocked[0]
                     && journal.jail.flags.Contains(GungeonFlags.LEDGEGOBLIN_COMPLETED_FIRST_DUNGEON),
-                    "v13 retains held count stable lock identity and actual true flag");
+                    "current journal retains held count stable lock identity and actual true flag");
                 Check(journal != null && journal.jail != null && journal.jail.npcs.Count == 1
                     && journal.jail.npcs[0].mode == "modeFirstDungeon" && journal.jail.npcs[0].talked && journal.jail.npcs[0].hasTalked,
-                    "v13 retains saved NPC mode and conversation fields");
+                    "current journal retains saved NPC mode and conversation fields");
                 Array.Resize(ref payload, payload.Length - 1);
                 Check(DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, payload))) == null,
                     "truncated present jail extension is rejected after valid file framing");
@@ -1096,7 +1119,7 @@ namespace EtgMultiplayer
                 byte[] current = PackRecoveryFile(2, EncodeClientJournal(journal));
                 byte[] rejected = (byte[])legacy.Clone(); rejected[4] = 11;
                 Check(UnpackRecoveryFile(2, rejected) == null, "client v11 remains rejected");
-                rejected = (byte[])current.Clone(); rejected[4] = 14;
+                rejected = (byte[])current.Clone(); rejected[4] = 15;
                 Check(UnpackRecoveryFile(2, rejected) == null, "unknown future client format remains rejected");
                 foreach (byte kind in new byte[] { 1, 3, RecoveryKindNpcHost })
                 {

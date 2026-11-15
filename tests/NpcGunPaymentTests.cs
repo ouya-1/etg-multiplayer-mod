@@ -174,6 +174,17 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 #if NPC_CONTRIBUTIONS
+        private sealed class NpcGunslingTask { }
+        private static void WriteNpcGunslingTasks(System.IO.BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the gun-payment fixture.");
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(System.IO.BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new System.IO.InvalidDataException("Gunsling task data is outside the gun-payment fixture.");
+            return new List<NpcGunslingTask>();
+        }
         private sealed class NpcJailRecovery { }
         private static void WriteNpcJailRecovery(System.IO.BinaryWriter writer, NpcJailRecovery saved)
         {

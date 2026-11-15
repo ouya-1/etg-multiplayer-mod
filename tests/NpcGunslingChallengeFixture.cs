@@ -352,6 +352,10 @@ namespace EtgMultiplayer
     internal static class ChallengePlaceableWire { internal const byte Kind = 10; }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcGunslingTask { public object king; }
+        private readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        private static void NpcGunslingFsmDestroyed(object king)
+        { throw new NotSupportedException("Task FSM cleanup is outside the challenge transport fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private sealed class Peer { public RoomHandler Room; public byte assignedSlot; }
         private sealed class ChallengeParticipant

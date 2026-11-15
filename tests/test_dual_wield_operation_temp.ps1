@@ -195,7 +195,7 @@ try {
     if ($Suite -eq 'DualWield') {
         $members = @{
             'EtgMultiplayerWeapons.cs' = @(
-                'NoRemoteGun','WeaponSecondaryBlockSize','WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryOffset',
+                'NoRemoteGun','WeaponSecondaryBlockSize','WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryOffset','?WeaponMuzzleOverrideOffset',
                 'WeaponPhaseOffset','OverrideColorOffset','FlatColorOffset','PhaseIdle','PhaseThrowPrep',
                 'HandOffsetScale','WriteQuantised','ReadQuantised','RemoteSecondarySample','remoteSecondarySamples',
                 'RemoteGunOperation','remoteGunOperations','GunVisualResource','RemoteGunFireSampleWindow',
@@ -215,7 +215,7 @@ try {
                 'remoteReloadLogs','remoteReloadLogAt','remoteReloadShells',
                 'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
                 'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
-                'GunVfxLifeOrbRelease','FlagLifeOrbRelease','GunVfxEventQueueCapacity','GunVfxEventsPerSample',
+                'GunVfxLifeOrbRelease','FlagLifeOrbRelease','?GunVfxFireOverride','?gunVfxOverrideAddress','GunVfxEventQueueCapacity','GunVfxEventsPerSample',
                 'GunVfxEvent','gunVfxEvents','QueueGunVfxEvent','DrainGunVfxEvents','gunVfxCaptured','gunVfxDropped','gunVfxOverCap',
                 'ReloadSceneSpawnPending','ReloadSceneDigPending','QueueReloadSceneEvent','ReloadSceneCaseFor','ReloadSceneLogLimit',
                 'reloadScenePendingGun','reloadScenePendingBits','reloadSceneCaptured','reloadSceneDeferred',

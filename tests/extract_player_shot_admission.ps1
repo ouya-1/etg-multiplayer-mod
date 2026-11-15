@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Prefix,
-    [Parameter(Mandatory)][string]$Out
+    [Parameter(Mandatory)][string]$Out,
+    [switch]$Recovery,
+    [switch]$MeshOwner
 )
 $ErrorActionPreference = 'Stop'
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
@@ -13,6 +15,14 @@ $members = [ordered]@{
     'EtgMultiplayerSession.cs' = @('DropConnection', 'DiscardConnectionWork', 'MsgReject',
         'RejectReasonContentManifest', 'RejectReasonProtocol', 'PeerTimeout')
     'EtgMultiplayerMod.cs' = @('NextFreeSlot', 'BuildPacket', 'WritePacketHeader', 'MsgSlotAssign', 'PacketSize')
+}
+if ($Recovery) {
+    $members['EtgMultiplayerReconnect.cs'] = @('BuildRecoveryHandshake', 'HandleRecoveryHandshake',
+        'MsgRecoveryHandshake', 'RecoveryHandshakeNonceOffset', 'RecoveryHandshakeSize')
+    $members['EtgMultiplayerVitals.cs'] = @('RecoveryHandshakeVitalsOffset')
+}
+if ($MeshOwner) {
+    $members['EtgMultiplayerSession.cs'] += @('HandlePeerLeaveRequest', 'ReleaseDepartedSeat')
 }
 $text = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
 $spans = @()
@@ -27,10 +37,11 @@ foreach ($file in $members.Keys) {
             (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq $name) -or
              ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -contains $name))
         })
-        if ($nodes.Count -ne 1) { throw "Expected one product member: $file $name; found $($nodes.Count)" }
-        $node = $nodes[0]
-        $null = $text.AppendLine($sourceText.Substring($node.Span.Start, $node.Span.Length))
-        $spans += [ordered]@{ file = $file; member = $name; line = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1 }
+        if ($nodes.Count -eq 0) { throw "Product member missing: $file $name" }
+        foreach ($node in $nodes) {
+            $null = $text.AppendLine($sourceText.Substring($node.Span.Start, $node.Span.Length))
+            $spans += [ordered]@{ file = $file; member = $name; line = $tree.GetLineSpan($node.Span).StartLinePosition.Line + 1 }
+        }
     }
 }
 $null = $text.AppendLine('} }')

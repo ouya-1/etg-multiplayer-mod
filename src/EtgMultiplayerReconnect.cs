@@ -596,11 +596,10 @@ namespace EtgMultiplayer
                 return;
             }
             FoyerCharacterSelectFlag selected = Foyer.Instance.CurrentSelectedCharacterFlag;
-            if (selected == saved) return;
             recoverySelectingCharacter = true;
             // 大厅里已经选过（玩家手动点了别的角色）但与存档不符：强制纠正回断线前的角色，
             // 与主机权威保持一致；否则进关时 ApplyRecoveryInventory 会因为角色不符整包中止。
-            if (selected != null)
+            if (selected != null && selected != saved)
                 LogBoth("Recovery: 强制回到断线前角色 " + (PlayableCharacters)pendingClientJournal.inventory.character);
             StartRecoveryCharacterSelection(saved);
         }
@@ -739,7 +738,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 bool worldReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
-                    && NativeFloorReady(currentFloorDescriptor);
+                    && NativeFloorReady(currentFloorDescriptor) && NpcGunslingRecoveryReady(pendingClientJournal);
                 if (!clientRecoveryApplied && worldReady)
                 {
                     try

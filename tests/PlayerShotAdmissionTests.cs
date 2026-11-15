@@ -33,7 +33,8 @@ namespace EtgMultiplayer
         private readonly HashSet<ulong> lobbyRemovedSteamIds = new HashSet<ulong>();
         private readonly Dictionary<int, AdrenalineRoomState> adrenalineRooms = new Dictionary<int, AdrenalineRoomState>();
         private readonly HashSet<PeerHandle> pendingTransportRecovery = new HashSet<PeerHandle>();
-        private readonly Dictionary<Peer, int> hitHistories = new Dictionary<Peer, int>();
+        private sealed class HitHistory { public bool hasHighest; public uint highest; }
+        private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
         private readonly List<int> pendingDrillRoomEvents = new List<int>(), pendingEnemyHits = new List<int>();
         private readonly ReliableStreamRegistry blankStreams = new ReliableStreamRegistry();
@@ -372,23 +373,7 @@ namespace EtgMultiplayer
                 Peer peer = host.AdmitShotRecipient(101); host.Step();
                 RequireAdmissionFrame(host, host.AdmissionEntry(projectile), peer, 2);
             });
-            Case("admission1051-relay-unchanged", delegate {
-                EtgMultiplayerPlugin sender = Client(1), host = Host(); byte[] packet = Packet(sender);
-                Relay(host, packet); host.Step();
-                PlayerShotProductionEntry entry = host.playerShotProduction[PlayerShotKey(1, 1)];
-                Peer old = host.peers[new PeerHandle(102)];
-                host.participants[old.participantId] = old; old.processIdentity = Guid.NewGuid();
-                host.DisconnectShotRecipient(old); host.AdmitShotRecipient(112, old);
-                uint version = entry.version;
-                Array.Copy(BitConverter.GetBytes(2u), 0, packet, 8, 4); Relay(host, packet); host.Step();
-                Require(entry.version > version && host.ShotPacketsTo(new PeerHandle(103)).Count == 1,
-                    "Relay control did not consume and forward a fresh source record.");
-                Require(host.ShotPacketsTo(old.handle).Count == 0 && entry.targets.Count == 2,
-                    "Host-local admission changed relay recipient semantics.");
-                Relay(host, Terminal(packet, 3)); host.Step();
-                Require(entry.ended && host.ShotPacketsTo(old.handle).Count == 0,
-                    "Relay terminal state gained a newly admitted recipient.");
-            });
+            RunPlayerShotRelayTests();
         }
     }
 }

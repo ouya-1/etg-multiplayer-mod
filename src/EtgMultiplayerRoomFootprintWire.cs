@@ -11,10 +11,9 @@ namespace EtgMultiplayer
 
     public static class RoomFootprintWire
     {
-        // #225 (protocol 134): the pose weapon footer grew from 24 to 38 bytes (a 14-byte secondary
-        // dual-wield block at 56..69), so the room footprint moved behind it.  Size is unchanged and
-        // TryRead's exact length is derived from Offset + Size, so the inner pose is now 87 bytes.
-        public const int Offset = 70;
+        // The weapon footer ends with a four-byte charge muzzle address at 70..73; the secondary
+        // block stays at 56..69. TryRead's exact length is Offset + Size, now 91 bytes.
+        public const int Offset = 74;
         public const int Size = 17;
         private const int MaxPixel = 1048576;
         private const int MaxSpan = 1024;

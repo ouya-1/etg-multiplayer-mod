@@ -194,6 +194,10 @@ namespace EtgMultiplayer
     public struct PeerHandle { }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcGunslingTask { public object king; }
+        private readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        private static void NpcGunslingFsmDestroyed(object king)
+        { throw new NotSupportedException("Task FSM cleanup is outside the room admission fixture."); }
         private const int PacketSize = 24;
         private const byte FlagFlipX = 1, FlagBodyHidden = 2, FlagStealthed = 4, FlagAltCostume = 8;
         private const byte FlagMetalSkin = 0x10; // Product Mod's shader-state pose bit.
@@ -319,15 +323,15 @@ namespace EtgMultiplayer
             RoomFootprint decoded;
             RoomFootprint box = Box(-25, 33, 19, 21);
             byte[] packet = Packet(box, 1);
-            Check(packet.Length == 87 && RoomFootprintWire.TryRead(packet, out decoded)
+            Check(packet.Length == 91 && RoomFootprintWire.TryRead(packet, out decoded)
                 && decoded.MinX == -25 && decoded.MinY == 33 && decoded.MaxX == -6 && decoded.MaxY == 54,
                 "signed primary corners roundtrip");
             Check(!RoomFootprintWire.TryRead(null, out decoded), "null wire rejected");
-            foreach (int size in new[] { 0, 24, 32, 56, 70, 86, 88, 100 })
+            foreach (int size in new[] { 0, 24, 32, 56, 87, 90, 92, 100 })
                 Check(!RoomFootprintWire.TryRead(new byte[size], out decoded), "exact wire length " + size);
-            packet[70] = 2;
+            packet[RoomFootprintWire.Offset] = 2;
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "unknown footprint flag rejected");
-            packet[70] = 0;
+            packet[RoomFootprintWire.Offset] = 0;
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "absent footprint cannot carry corners");
             RoomFootprintWire.Write(packet, new RoomFootprint());
             Check(RoomFootprintWire.TryRead(packet, out decoded) && !decoded.Present,
@@ -344,7 +348,7 @@ namespace EtgMultiplayer
             Check(RoomFootprintWire.Valid(Box(-1048576, -1048576, 1023, 1023))
                 && RoomFootprintWire.Valid(Box(1048576, 1048576, 0, 0)), "inclusive world bounds");
             RoomFootprintWire.Write(packet, box);
-            Array.Copy(BitConverter.GetBytes(int.MaxValue), 0, packet, 79, 4);
+            Array.Copy(BitConverter.GetBytes(int.MaxValue), 0, packet, RoomFootprintWire.Offset + 9, 4);
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "malformed received bounds rejected");
         }
         private static void GeometryCases()
@@ -360,7 +364,7 @@ namespace EtgMultiplayer
             local.specRigidbody = new SpeculativeRigidbody { PrimaryPixelCollider = Collider(box),
                 HitboxPixelCollider = Collider(Box(200, 200, 3, 3)) };
             Check(SampleRoomFootprint(local).MaxX == 16, "sample primary collider not hitbox");
-            byte[] packet = new byte[87];
+            byte[] packet = new byte[RoomFootprintWire.Offset + RoomFootprintWire.Size];
             p.WriteRoomFootprint(packet);
             RoomFootprint decoded;
             Check(RoomFootprintWire.TryRead(packet, out decoded) && decoded.MaxX == 16,
@@ -546,7 +550,7 @@ namespace EtgMultiplayer
             plugin.ApplyRemotePose(stale, remote, new PeerHandle(), 1);
             Check(remote.roomFootprint.MinX == 1 && plugin.footerReads == 2,
                 "stale pose cannot replace footprint");
-            packet = Packet(Box(20, 20, 16, 16), 2); packet[70] = 2;
+            packet = Packet(Box(20, 20, 16, 16), 2); packet[RoomFootprintWire.Offset] = 2;
             plugin.ApplyRemotePose(packet, remote, new PeerHandle(), 1);
             Check(remote.roomFootprint.MinX == 1, "malformed pose cannot replace footprint");
             packet = Packet(Box(20, 20, 16, 16), 2);

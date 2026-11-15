@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
-    [string]$SourceRevision,
+    [Alias('MainSourceRevision')][string]$SourceRevision,
+    [ValidateSet('all', 'manservantes', 'manuel')][string]$Case = 'all',
     [ValidateSet('none', 'gun-transient-flag', 'deserialize-spawn', 'drop-cache-lost', 'gift-source-lost',
         'mimic-owner-lost', 'glitch-native-skipped', 'unknown-retry')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-npc-personal-check-' + [guid]::NewGuid().ToString('N')))
@@ -185,9 +186,9 @@ switch ($Mutation) {
         $personal = $personal.Replace($before, '')
     }
     'gift-source-lost' {
-        $before = '&& action.spawnLocation == SpawnPickup.SpawnLocation.GiveToPlayer && (doctor || lost)'
+        $before = '&& action.spawnLocation == SpawnPickup.SpawnLocation.GiveToPlayer && (doctor || lost'
         if (-not $personal.Contains($before)) { throw 'MUTATION_TARGET_MISSING' }
-        $personal = $personal.Replace($before, $before + ' && false')
+        $personal = $personal.Replace($before, '&& false ' + $before)
     }
     'mimic-owner-lost' {
         $before = 'rewards.owner = source.owner != Guid.Empty ? source.owner : Instance.participantId;'
@@ -216,7 +217,7 @@ $scratch = @('NativeMethods.cs', 'ProductMethods.cs', 'PersonalRewards.cs', 'Npc
     'TransactionLedger.cs', 'NpcPersonalRewardTests.exe') + $dependencies
 $processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
 $report = [ordered]@{
-    issue = 1059; status = 'NOT_RUN'; sourceDirectory = $project
+    issue = 1059; status = 'NOT_RUN'; sourceDirectory = $project; case = $Case
     sourceRevision = $(if ($SourceRevision) { $SourceRevision } else { 'WORKTREE' }); mutation = $Mutation
     outputDirectory = $out; compileExit = $null; testExit = $null; checks = $null; failures = $null; errors = $null; cleanup = 'NOT_RUN'
     mutationDetected = $false
@@ -241,6 +242,35 @@ $report = [ordered]@{
         'No WINDOW pairing; no deployment, save changes, network calls, or hashes.'
     )
 }
+if ($Case -eq 'manservantes') {
+    $report.issue = 1073
+    $report.knownGap = 'Manservantes named caller candidate is not compiled or executed by its author. This case does not execute the legacy personal suite, its seven mutations, native FSM scheduling, reward selection, Unity, network transport or persistent recovery.'
+    $report.boundaries = @(
+        'Installs current product personal/NPC and pickup hooks with real Harmony. Executes only Manservantes named gift cases for host/client roles and plain/Clone owner names; default all retains the legacy suite.'
+        'Executes extracted native SpawnPickup.OnEnter, LootEngine.TryGivePrefabToPlayer, SpewLoot(single), PlayerItem.Pickup/Drop/CopyStateFrom, PlayerController.DropActiveItem and LootEngine.SpawnItem.'
+        'Fills the active slot through native TryGivePrefabToPlayer/Pickup; tests overflow leaves the acquired item held, source belongs to current talker before scanning, previous talker cannot claim, and recipient frees capacity through native Drop before claiming.'
+        'Host executes product TickGroundLootSweep with controlled Unity discovery; client Scan invokes product ObserveLocalDrop as a controlled observation entry, not a native client periodic sweep. Pickup admission and acquired-state capture use product bodies.'
+        'After claim, native active Drop clones and CopyStateFrom precedes drop observation. Host owned registration and client pending-drop routing execute product bodies; world reroll, publication, wire encoding/delivery and storage are fixture boundaries.'
+        'Owner/FSM/state/mode/location/nonlocal-talker mismatches preserve existing routing for the same pickup. Rainbow executes native note branch with a controlled note sink.'
+        'Actual asset binding was read statically from shared_auto_001 NPC_Manservantes / Dungeon FSM -1494507222154087784 / Gift and End state 6; fixture constructs those parameters and selects a controlled active reward, without loading assets or running the FSM/reward randomizer.'
+        'Unity cloning models serialized fields and components. GetEquippedWith, capacity value, physics, grounding, UI and actor availability are controlled substitutes. Later GiveConsumable/inflation actions are outside this runner; no coin behavior is claimed executed.'
+        'SourceRevision (alias MainSourceRevision) replaces product inputs only, retaining current fixture and native extraction. An old product must compile and fail named behavior assertions with errors=0; compile/exception failures are not regression detection.'
+        'No legacy 477-case run, seven-mutation run, Cecil NativeEdges suite, WINDOW pairing, deployment, save changes, network calls or hashes.'
+    )
+}
+if ($Case -eq 'manuel') {
+    $report.issue = 1096
+    $report.scope = 'named-monster-manuel-personal-gift'
+    $report.knownGap = 'Monster Manuel named caller candidate requires independent execution. Shared named Dave gift cases are parameterized; legacy default all and Manservantes assertions remain available, and neither is run by this case.'
+    $report.boundaries = @(
+        'Installs actual product personal/NPC and pickup hooks with real Harmony, and executes only Monster Manuel named gift cases for host/client and plain/Clone owner names.'
+        'Runs native SpawnPickup.OnEnter, LootEngine.TryGivePrefabToPlayer/SpewLoot(single), PlayerItem.Pickup/Drop/CopyStateFrom and PlayerController.DropActiveItem with controlled active capacity; recipient is the current actual local TalkingPlayer.'
+        'Product source tagging, pickup entry, CapturePickupState, TickGroundLootSweep and grounded sharing are executed. Full slot overflow, acquisition and later sharing, unrelated identity fields and Rainbow behavior retain the shared named gift assertions.'
+        'Actual asset is shared_auto_001 NPC_Monster_Manuel, Tutorial Knight Intro FSM 6366335478682298829, Set Mode state 7, DaveStyleFloorReward/GiveToPlayer. Injection prerequisite and placement are static asset evidence, not generated-room execution.'
+        'Fixture selects a controlled active reward; native reward pool selection, PlayMaker scheduling, Unity cloning/physics, real network and persistent recovery are not executed. No legacy suite, WINDOW, deployment, save changes or hashes.'
+        'Host Scan executes actual TickGroundLootSweep; client Scan directly invokes actual ObserveLocalDrop. Neither is native scene discovery or network scheduling.'
+    )
+}
 $failure = $null
 Write-Output "NPC_PERSONAL_OUTPUT=$out"
 $null = New-Item -ItemType Directory -Path $out
@@ -262,7 +292,7 @@ try {
     $processes.Add($compile)
     $report.compileExit = $compile.ExitCode
     if ($compile.ExitCode -ne 0) { throw 'NPC_PERSONAL_COMPILE_FAILED' }
-    $test = Start-Process -FilePath $exe -ArgumentList @('"{0}"' -f $nativeAssembly) -WorkingDirectory $out -WindowStyle Hidden -Wait -PassThru `
+    $test = Start-Process -FilePath $exe -ArgumentList @(('"{0}"' -f $nativeAssembly), $Case) -WorkingDirectory $out -WindowStyle Hidden -Wait -PassThru `
         -RedirectStandardOutput (Join-Path $out 'run.log') -RedirectStandardError (Join-Path $out 'run.err.log')
     $processes.Add($test)
     $report.testExit = $test.ExitCode

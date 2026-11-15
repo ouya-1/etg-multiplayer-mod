@@ -155,7 +155,7 @@ flow 节点按 `roomCategory` 分：`n` 普通 / `h` HUB / `b` BOSS / `r` 奖励
 | 怎么进房 | 房名含 `SewersEntrance` → `SecretRoomBuilder.cs:629-632` 把 `revealStyle` 设成 `FireplacePuzzle`：**浇灭壁炉火**（水/不可燃 goop/光束，`FireplaceController.cs:96-152`）后壁炉可交互 | `[源码]` |
 | 门禁 | `WorldLocks` 两个 `InteractableLock`，`lockMode=0`(NORMAL)、`UnlockAnimName=lock_open` → **每把要 1 把钥匙**（`InteractableLock.cs:178-186`） | `[资产]`+`[源码]` |
 | 目标 | `targetLevelName=tt_sewer`，`TargetTileset=4`，`GoesToRatFloor=0`；解锁后 `Update()` 放坑，掉下去 `LoadCustomLevel("tt_sewer")`（`:300-306`） | `[资产]` |
-| 备选入口 | ①`TeleporterPrototypeItem` 1% 分支（`TeleporterPrototypeItem.cs:160-169`，仅 Castle/Gungeon）；②中途存档 `levelSaved=SEWERGEON` → `DelayedLoadMidgameSave` 直接 `tt_sewer`（`GameManager.cs:1611`） | `[源码]` |
+| 备选入口 | ①`TeleporterPrototypeItem`有Castle→Sewer源码分支，但实际item449的前置Boss前厅阈值0.17覆盖隐藏阈值0.13，现配置不可达；②中途存档 `levelSaved=SEWERGEON` → `DelayedLoadMidgameSave` 直接 `tt_sewer`（`GameManager.cs:1611`） | `[源码]`+`[资产复核]`，见6.2 |
 
 ### 3.2 Abbey of the True Gun（`tt_cathedral`，社区「2.5」）
 
@@ -167,7 +167,7 @@ flow 节点按 `roomCategory` 分：`n` 普通 / `h` HUB / `b` BOSS / `r` 奖励
 | 门禁 | 交互（`CrestDoorController.cs:216`）弹 `#CATHEDRAL_PROMPT`/`#CATHEDRAL_YES`，`canUse = interactor.healthHaver.HasCrest`（`:231`）；接受 → `Open()`（`:152`）**移除所有玩家的 `CathedralCrestItem`**（`:160-170`）并滑开石棺 4 s；随后走进打开的台阶触发 `HandleGoToCathedral`（`:108-141`）→ `DoMidgameSave(CATHEDRALGEON)` + `DelayedLoadCustomLevel(0.5f,"tt_cathedral")`（`:137-138`） | `[源码]` |
 | 冠 | `CathedralCrestItem`（`PickupObjectId=305`，GO `2894408304369954781`）；拾取时 `HasCrest=true` 且 **+1 护甲**，**受到任何伤害即掉冠并移除**（`CathedralCrestItem.cs:3-19`） | `[资产]`+`[源码]` |
 | 冠的刷新点 | 本轮扫遍 30 个 bundle，只有 `brave_resources_001` 引用该 prefab，**没有找到任何房间把它摆出来** → `未定位`（游戏内是随机祭坛/神殿给，资源侧入口可能在未扫描的注入表里） | `[未定位]` |
-| 备选入口 | ①`TeleporterPrototypeItem` 1%（`TeleporterPrototypeItem.cs:170-175`，仅 Gungeon）；②Oubliette 里还有 `Cathedral Crest Room` 注入（`sharedInjectionData`=`Sewers Common Injection Data`，`exactRoom=Cathedral_Special_CrestRoom`，`placementRules=[1]`，`chanceToLock=0.5`，前置 `DEMO_MODE`）——**给走下水道路线的人补冠** | `[资产]` |
+| 备选入口 | ①`TeleporterPrototypeItem`有Gungeon→Cathedral源码分支，但现资源阈值遮蔽，实际不可达（见6.2）；②Oubliette 里还有 `Cathedral Crest Room` 注入（`sharedInjectionData`=`Sewers Common Injection Data`，`exactRoom=Cathedral_Special_CrestRoom`，`placementRules=[1]`，`chanceToLock=0.5`，前置 `DEMO_MODE`）——**给走下水道路线的人补冠** | `[资产]` |
 | 目标 tileset | 8 (CATHEDRALGEON)，`GetNextTileset(CATHEDRALGEON)=MINEGEON` → 打完回主线 3 层 | `[源码]` `GameManager.cs:954-968` |
 
 ### 3.3 Rat's Lair（`ss_resourcefulrat`，社区「3.5」）
@@ -305,7 +305,7 @@ flow 节点按 `roomCategory` 分：`n` 普通 / `h` HUB / `b` BOSS / `r` 奖励
 | 教程 | Breach 下方拱门 `Foyer_Archway_Lower_Left`（`FoyerGungeonDoor LoadsCustomLevel=1, LevelNameToLoad=tt_tutorial`） | `tt_tutorial`；**合作模式下该门直接 `return`（进不去）**（`FoyerGungeonDoor.cs:26-31`） | `[资产]`+`[源码]` |
 | 教程离开 | `Tutorial Exit` 的 `Elevator_Departure_Tutorial`（`ReturnToFoyerWithNewInstance=1`） | `DelayedReturnToFoyer` | `[资产]` |
 | 6.1 Glitch Chest | 箱子初始化：Castle/Gungeon/Mines 且 `NUMBER_ATTEMPTS>10` 且 `BOSSKILLED_BEHOLSTER` 且非教程，`Random.value<0.001`；或 `ForceGlitchChest` | 开箱时 `InjectedFlowPath="Core Game Flows/Secret_DoubleBeholster_Flow"` + `DelayedLoadNextLevel` → **同层重生成成双 Beholster 路线** | `Chest.cs:647-650,1111-1124` `[源码]`；flow `Secret_DoubleBeholster_Flow`(4 节点) `[资产]` |
-| 6.2 Teleporter Prototype | 主动道具，`ChanceToGoToNextFloor/EyeballRoom/SpecialRoom/BossFoyer/SecretFloor` 各 1% | 1% 直接下一层、1% 眼球房、10% 特殊房、1% Boss 前厅、1% 隐藏层（Castle→`tt_sewer`、Gungeon→`tt_cathedral`，并写中途存档） | `TeleporterPrototypeItem.cs:10-18,97-176` `[源码]` |
+| 6.2 Teleporter Prototype | item449实际字段Next/Eye/Special/Boss/Secret分别1%/1%/10%/5%/1%；一次Random按else-if顺序判断 | Next区间在Forge/Hell无动作；Eye需非战斗，否则落Special；Boss阈值0.17在隐藏阈值0.13之前，故现配置隐藏路线不可达。目标不存在不重抽。DOUBLE_TELEPORTERS在Eye/Special/Boss分支按原DidDamage减少冷却 | `TeleporterPrototypeItem.cs:97-213`及实际PickupObjectDatabase[449] `[源码]`+`[资产复核]`；[只读字段结果](evidence-flow1063-20261115/assets-r1.json)，更正初版仅源码推断的“1%隐藏入口” |
 | 6.3 Clone | `ExtraLifeItem(CLONE)` 死亡触发 | 满血复活，`SetNextLevelIndex(1 (+LastShortcutFloorLoaded))`，重开本局第 1 层（合作会把幽灵队友拉回） | `PlayerController.cs:3892-3975` `[源码]` |
 | 6.4 Quick Restart | 死亡页 Space | 清中途存档，`nextLevelIndex=1 (+LastShortcutFloorLoaded)`；BOSSRUSH 直接回第 1 层；**SUPERBOSSRUSH 按钮被禁** | `GameManager.cs:1187-1263`、`AmmonomiconDeathPageController.cs:628-645` `[源码]` |
 | 6.5 继续游戏 | 前厅 Continue（`MainMenuFoyerController.cs:226-243`） | `DelayedLoadMidgameSave`：SEWER→`tt_sewer`、CATHEDRAL→`tt_cathedral`、RATGEON→`ss_resourcefulrat`、OFFICEGEON→`tt_nakatomi`、FINALGEON→`fs_<char>`（Gunslinger→`tt_bullethell`）、其它→`DelayedLoadNextLevel` | `GameManager.cs:1606-1653` `[源码]` |

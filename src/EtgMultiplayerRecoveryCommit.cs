@@ -26,6 +26,8 @@ namespace EtgMultiplayer
             public PeerHandle connection;
             public Peer transport, identity;
             public bool started, completed, failed, hostResume, recoveryRequired, incomeInstalled, incomeRestored;
+            public bool positionPending;
+            public Vector2 positionBeforeRoomReplay;
             public WalletApplication wallet, walletBefore, walletAfter;
             public List<NpcContribution> contributions;
             public PreparedNpcTradeRestore trades;
@@ -451,6 +453,7 @@ namespace EtgMultiplayer
                         "A completed recovery attempt cannot be adopted by another player.");
                 }
                 RequireRecovery(clientJournalRestores.Count < ClientJournalRestoreCapacity, "Recovery attempt capacity exhausted.");
+                pendingTeleporterJournalPosition = null;
                 restore = CaptureClientJournalRestore(journal, player);
                 PrepareClientJournalCommit(restore);
                 if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)
@@ -467,6 +470,11 @@ namespace EtgMultiplayer
                     int x = Mathf.FloorToInt(restore.snapshot.position.x), y = Mathf.FloorToInt(restore.snapshot.position.y);
                     if (data.CheckInBoundsAndValid(x, y) && data[x, y].type == Dungeonator.CellType.FLOOR)
                         player.WarpToPoint(restore.snapshot.position, false, true);
+                    else
+                    {
+                        restore.positionPending = true;
+                        restore.positionBeforeRoomReplay = player.transform.position;
+                    }
                     RestoreNpcOxItems(restore);
                     RestoreNpcJailRecovery(restore);
                     RestoreNpcOxSources(restore);
@@ -483,7 +491,9 @@ namespace EtgMultiplayer
                 incomeWalletRestored = true; incomeBranchAuthority = restore.snapshot.incomeBranch;
                 nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
                 localVitals = restore.vitals; player.DeathsThisRun = localVitals.deaths;
+                RestoreNpcGunslingTasks(restore);
                 restore.completed = true;
+                if (restore.positionPending) pendingTeleporterJournalPosition = restore;
                 LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
                     + " grants=" + restore.snapshot.grants.Count + " pendingDrops=" + restore.snapshot.drops.Count);
             }
@@ -492,6 +502,7 @@ namespace EtgMultiplayer
                 if (restore != null && !restore.completed)
                 {
                     restore.failed = true;
+                    CleanupNpcGunslingRestore(restore);
                     CleanupClientRecoveryStage(restore);
                 }
                 throw;

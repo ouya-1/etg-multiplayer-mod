@@ -25,11 +25,11 @@ shared_auto_002 Generic Jailed NPC-3801349073400695561的variant8/9/10绑定Ledg
 
 InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemDrops→AIActor:2697/2720死亡SpawnDebris。NPCCellKeyItem:33离房自动拾取、:75碰撞、:124 AcquirePuzzleItem，PlayerController:5161存additionalItems。InteractableLock:198消耗本人的钥匙并广播本端npcCellUnlocked，Ledge FSM-5605076864468643732经Core Switch 2写个人完成旗。
 
-当前PickupState分类、Pickups具体类hook/登记和WorldLoot扫描均不收392；货币SpawnItem/Trigger/SpawnDebris观察与宣告接收限定CurrencyPickup，不能代替。客机本地敌人隔离、复制体禁奖励；DoorLock只同步普通锁，明确排除NPC_JAIL。DropPuzzleItem未找到反编译调用者，掉坑重生需先有本端钥匙，不能补首次来源。恢复普通装备也不保该additionalItems。
+首次核对时PickupState分类、Pickups具体类hook/登记和WorldLoot扫描不收392；货币链不能代替。客机本地敌人隔离、复制体禁奖励；DoorLock只同步普通锁，排除NPC_JAIL。DropPuzzleItem未找到反编译调用者，掉坑重生不能补首次来源，普通装备恢复也不保additionalItems；该缺链现由下述PR1071修复。
 
 因此双方任务阶段一致、正常生成上述监牢且客机无旧钥匙时，击杀携钥敌人后存在源码缺链。最低完整修复需要个人392分发、正常Acquire/消费以及同层已持有/已消费恢复；仅增加kind4会漏掉扫描前自动拾取。其它NPC监牢可能共用此链，但尚未逐个核完全部放置，不扩称所有救援失败。
 
-392现为#1065：r2来源/领取/掉坑、同层持有/消费及非活跃NPC恢复已独立20case/69项零失败，四负控5/20/3/7行为失败；格式与当前main整合仍待验，旧r1不覆盖新增距离/激活问题。未用WINDOW，N/T不适用；不改写旧原生失败或行政关闭状态。
+392现已#1065/PR1071合关4/4：来源/领取/掉坑、持有/消费及非活跃NPC恢复独立69/0、四负控5/20/3/7；CJ13兼容12，最终499源编译/个人477/修订schema21均通过限定检查。旧schema19/0交易替身不合法，保有限边界；源码已合入、实机未验。统一主机监牢布局下每端有个人实体锁，原生锁生成后不再按救援旗筛钥匙；本人消费后读写本端真旗，不需再按客机旧阶段删钥匙。未用WINDOW，不改旧失败。
 
 ## Gunsling King与旧验证入口
 
@@ -44,3 +44,21 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 实际415/416分别为RobotArmItem与RobotArmBalloonsItem；RobotArmPlaceable的BasicInteractItemGiver给415、flag0、取得后销毁，Forge的ArmPoint和前厅Ox最终交付FSM847484998505504048已绑。首次415原Pickup分配416至AI AdditionalSimpleItemDrops；后续目标层setup分配415/416。客机隔离本地敌人、复制体禁奖，现EquipmentKind不收两者，故首次/后续来源确有缺链。
 
 另正常生成setup读到的40500/40501及Forge统计可能来自主机覆盖，但CurrentRobotArmFloor仍为本人，阶段不同会错误抑制或启用来源；续局覆盖也须核。#1035只解决实际已持物，静默恢复415不能补首次动态416。正常退出已保存减后任务层数时不会重生原阶段，不能误报必坏；仅journal先存持有零而原生任务阶段未保存的中断窗口缺绝对阶段证据。完整修法在独立树处理本人资格、主机真实携带/死亡与待领来源、组合绝对阶段，保已持装配，不新建通用任务框架。Dumbwaiter未发现发行资产绑定，不用作现役绕路。
+
+现关联#1091/WIP PR1093，0/4。独核确认415/416实际RespawnsIfPitfall=false；原生AI坑伤→HandleRewards/HandleLootPinata→SpawnItem→Debris FallIntoPit销毁，候选r3会误认未生成而无限重造。r4用同一来源State4记录真实已生成后消失，沿Report/Snapshot/journal保留，不写Taken/Combined、不改防坑；产品完整限定静核接受。独立18case150/0及七个有效负控、502源编译完成，夹具核和最终schema整合仍待；没有实机/真实坑伤死亡结论，专测只执行奖励/掉落物坑销毁两段。
+
+## 补充组件与场景导航
+
+2026-11-15按另外21个bundle的NPC前缀对象补读启用FSM动作，新增31个FSM对象、57类动作；再按实际MonoScript类TalkDoerLite读取全部安装bundle，定位112个组件绑定。此数含prefab/场景重复，不是NPC总数或验收分母。唯一未解析引用为brave_resources_001外部unity default resources脚本12001；未把它当不存在。只读脚本首两次因空脚本指针和缺外部资源中断，修正为跳空指针/明确记录缺资源后才得到该索引，无产品测试结论。
+
+| 补读范围 | 当前线索及证据边界 |
+|---|---|
+| 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
+| 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；HostileObject回切和房门链需实际FSM/房型核查，暂不以动作存在开缺陷票。 |
+| 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。客机确认缺主机开战请求、战后NPC缺roomCleared/HostileObject接续、2002死亡旗漏消费者。已#1106/WIP PR1107，具名完整链候选503源编译过，专测和独核未完成，0/3。 |
+| CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
+| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，原生按近距/房间及IgnoredByRat决定偷取。现TrackPickup明确设置IgnoredByRat及领取后清标；这会避开共享装备偷取，但是否属既定所有权政策须回查，不能直接删除。个人服务来源与未注册消耗品另须核。 |
+
+只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
+
+医生#1100/WIP PR1102原候选77/0和四负控、503源编译已完成；独核发现同进程重连不走recoveryRequired，现仅挂恢复握手的RepublishLocalDoctorPresentation漏报离线期间实际完成终态。已返作者修真正重新分席/楼层ready入口，原通过范围不扩大，0/3。Shop#1101/PR1103为0/4，502源编译过、独立专测在写；远房Start死锁猜测经普通生成时序核不足以成立：全房先激活、Start只跨帧等生成结束、房处理受loading门，不因理论风险加guard。
