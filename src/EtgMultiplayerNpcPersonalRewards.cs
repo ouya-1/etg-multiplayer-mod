@@ -227,9 +227,12 @@ namespace EtgMultiplayer
                 && action.State.Name == "Gift" && action.mode == SpawnPickup.Mode.DaveStyleFloorReward;
             bool manservantes = (owner == "NPC_Manservantes" || owner == "NPC_Manservantes(Clone)")
                 && action.State.Name == "Gift and End" && action.mode == SpawnPickup.Mode.DaveStyleFloorReward;
+            bool manuel = (owner == "NPC_Monster_Manuel" || owner == "NPC_Monster_Manuel(Clone)")
+                && action.Fsm.Name == "Tutorial Knight Intro FSM" && action.State.Name == "Set Mode"
+                && action.mode == SpawnPickup.Mode.DaveStyleFloorReward;
             PlayerController previous = npcPersonalSpawnPlayer;
-            npcPersonalSpawnPlayer = action.Fsm.Name == "Dungeon FSM"
-                && action.spawnLocation == SpawnPickup.SpawnLocation.GiveToPlayer && (doctor || lost || manservantes)
+            npcPersonalSpawnPlayer = action.spawnLocation == SpawnPickup.SpawnLocation.GiveToPlayer
+                && (action.Fsm.Name == "Dungeon FSM" && (doctor || lost || manservantes) || manuel)
                 ? NpcPersonalServicePlayer(player) : null;
             try { return LootEngine.TryGivePrefabToPlayer(item, player, attemptForce); }
             finally { npcPersonalSpawnPlayer = previous; }
