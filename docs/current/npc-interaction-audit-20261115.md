@@ -53,6 +53,7 @@
 | #1073 侍从满栏赠物来源 | **PR1075合入、源码/离线3/3关闭，实机未验。** 原Gift and End满active栏落地漏个人来源，现具名caller复用原来源链，保当前领取者/领取后Drop分享。旧82项10失败→新106/0；最终compat298组合499源编译0错/102警告及限定静核完成。另补#1065空rooms早返回保held/flags，未测耗时收益。[证据](../../tests/NpcPersonalRewardSources.md)。 |
 | #1081 甲虫清层概率 | **PR1082合入、源码/离线3/3关闭，实机未验。** 客机清层事实按本人真实资格更新五主层概率，原stat/ACK/去重及Used概率保留。53项旧5失败→0，最终compat300组合501源编译/独核完成；另空NPC待办免List分配，无实测性能收益。商店概率持久恢复另继续。[证据](../../tests/NpcBeetleProgressSources.md)。 |
 | #1096 秘密房Manuel满栏赠物 | **PR1097合入、源码/离线3/3关闭，实机未验。** 实际Tutorial Knight Intro FSM/Set Mode的Dave赠物补本人来源，保领取后Drop分享。旧82项10失败→新106/0，最终compat302组合501源编译及限定独核完成；这是秘密房赠物，不是教程Boss战。host真实sweep/client手调ObserveLocalDrop等边界见[证据](../../tests/NpcManuelRewardSources.md)。 |
+| #1076 Gunsling完整任务恢复 | **PR1079合入、源码/离线4/4关闭，实机未验。** Paid、四类型/fallback/已给枪实例、Gift三个实际完成点与未领地面、inactive原生FSM调度退出均限定核验；行为192/0、合法schema26/0、七有效负控，全票独核接受。最终含并行武器组合304完整502源编译过，CJ14接受13/12、HCP14；首次Init仅静核、首编译失败与旧suite缺口保留。[证据](evidence-npc-audit-20261115/gunsling-task-recovery-results.md)。 |
 | #1052 六个旧验证入口 | **PR1056合入，工具/源码离线3/3关闭，实机未验。** 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；API compile退役。正控97/46/64/350/178/86均零失败、53负控检出、独核接受；初编译/异常失败保留，不改历史实测。[当前维护证据](issue10-dsh-transaction-review-20261013.md)。 |
 
 个人奖励r1的469/2保留：旧全局协程计数混入源箱动画，改真实owner/销毁模型后另记r3。七有效负控为r2四+r3三；r2另三项目标失败后异常曾误记检出，已修runner但保留ERROR。最终main组合已独立477/419/61正控及497源编译。r1输出`%TEMP%/etgm-npc-personal-check-20261115-positive`的cleanup活跃消费者阻断保留不重试，后续consumer0不抹旧阻断，无当时PID不判唯一原因。
