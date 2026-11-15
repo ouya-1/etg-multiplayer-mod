@@ -12,6 +12,9 @@ namespace EtgMultiplayer
     {
         private const string PastSceneInput = "etgm-host-past-scene";
         private static readonly FieldInfo ArkHeldPastGunField = AccessTools.Field(typeof(ArkController), "m_heldPastGun");
+        private static readonly FieldInfo ArkNebulaActiveField = AccessTools.Field(typeof(EndTimesNebulaController), "m_isActive");
+        private static readonly FieldInfo ArkNebulaPartialTargetField = AccessTools.Field(typeof(EndTimesNebulaController), "m_partiallyActiveRenderTarget");
+        private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
         private sealed class PastSceneSource
         {
             public Renderer Renderer;
@@ -37,6 +40,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, Renderer> localPastSceneSources = new Dictionary<string, Renderer>();
         private readonly Dictionary<Renderer, bool> localArkSceneRenderers = new Dictionary<Renderer, bool>();
         private readonly Dictionary<PlayerController, bool> localArkScenePlayers = new Dictionary<PlayerController, bool>();
+        private readonly Dictionary<PlayerController, bool> localArkFollowerVisibility = new Dictionary<PlayerController, bool>();
+        private readonly Dictionary<Renderer, bool> localArkFollowerRenderers = new Dictionary<Renderer, bool>();
+        private readonly Dictionary<Behaviour, bool> localArkFollowerBehaviours = new Dictionary<Behaviour, bool>();
+        private readonly Dictionary<string, dfPanel> clientPastCompletePanels = new Dictionary<string, dfPanel>();
         private readonly Dictionary<string, Component> localPastSceneTargets = new Dictionary<string, Component>();
         private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
         private readonly Dictionary<string, uint> pastSceneIds = new Dictionary<string, uint>();
@@ -65,6 +72,15 @@ namespace EtgMultiplayer
         private GameObject pastSceneTunnelContainer;
         private ClockhairController hostPastClockhair;
         private ArkController pastSceneArk;
+        private Dungeon arkSceneDungeon;
+        private bool arkSceneSavedEndTimes;
+        private bool arkSceneSavedMinimap;
+        private EndTimesNebulaController arkSceneNebula;
+        private bool arkSceneSavedNebulaActive;
+        private Camera arkSceneSavedBackgroundCamera;
+        private PastSceneWire.Frame pastSceneWorldFrame;
+        private dfPanel hostPastCompletePanel;
+        private string hostPastCompletePanelSource;
         private Material pastClockDistortion;
         private Material pastClockDesaturation;
         private TerminatorPanelController hostPastTerminator;
@@ -172,6 +188,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneCreditsPrefix"));
             harmony.Patch(AccessTools.Method(typeof(EndTimesNebulaController), "BecomeInactive"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkSceneNebulaInactivePostfix"));
+            harmony.Patch(AccessTools.Method(typeof(dfGUIManager), "AddPrefab", new[] { typeof(GameObject) }),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneCompletePanelPostfix"));
             harmony.Patch(AccessTools.Method(typeof(DimensionFogController), "Update"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneFogUpdatePrefix"));
             harmony.Patch(AccessTools.Method(typeof(InfinilichIntroDoer), "ModifyWorld"),
@@ -267,7 +285,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || !plugin.pastSceneActive) return;
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.World, Id = 7,
-                Values = new[] { value ? 1f : 0f } }, true);
+                Values = new[] { value ? 1f : 0f, 0f } }, true);
         }
 
         public static void PastScenePitTilesPostfix(MegalichIntroDoer __instance, bool value)
@@ -289,12 +307,21 @@ namespace EtgMultiplayer
             pastSceneVfxPrefabs.Add(ResourceCache.Acquire("Global VFX/VFX_Item_Pickup") as GameObject);
         }
 
-        public static void ArkSceneNebulaInactivePostfix()
+        public static void ArkSceneNebulaInactivePostfix(bool destroy)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || plugin.pastSceneArk == null) return;
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.World, Id = 7,
-                Values = new[] { 0f } }, true);
+                Values = new[] { 0f, destroy ? 1f : 0f } }, true);
+        }
+
+        public static void PastSceneCompletePanelPostfix(GameObject prefab, dfControl __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || plugin.IsClient || !plugin.sessionStarted || !plugin.pastSceneActive) return;
+            if (prefab.name != "PastGameCompletePanel" && prefab.name != "StandardGameCompletePanel") return;
+            plugin.hostPastCompletePanel = (dfPanel)__result;
+            plugin.hostPastCompletePanelSource = "complete/" + prefab.name;
         }
 
         private void RegisterPastSceneController(Component controller)
@@ -616,6 +643,11 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !GameManager.HasInstance) return;
             GameManager manager = GameManager.Instance;
+            if (settlementPending || settlementFinalized)
+            {
+                if (pastSceneActive) { ClearPastScene(); FreezeLocalRunControls(); manager.PauseRaw(true); }
+                return;
+            }
             if (manager.IsLoadingLevel) return;
             if (Time.unscaledTime >= pastSceneDiscoverAt)
             {
@@ -624,7 +656,7 @@ namespace EtgMultiplayer
                 foreach (PastLabMarineController controller in UnityEngine.Object.FindObjectsOfType<PastLabMarineController>()) RegisterPastSceneController(controller);
                 foreach (RobotPastController controller in UnityEngine.Object.FindObjectsOfType<RobotPastController>()) RegisterPastSceneController(controller);
                 foreach (BulletPastRoomController controller in UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>()) RegisterPastSceneController(controller);
-                if (IsClient && pastSceneActive && manager.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+                if (IsClient && (pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0)
                     foreach (ArkController controller in UnityEngine.Object.FindObjectsOfType<ArkController>()) RegisterPastSceneController(controller);
             }
             if (!pastSceneActive) return;
@@ -897,6 +929,10 @@ namespace EtgMultiplayer
                 foreach (PlayerController participant in manager.AllPlayers)
                     if (participant.healthHaver.IsAlive && participant.IsVisible) { allPlayersHidden = false; break; }
                 if (allPlayersHidden) pastSceneViewFlags |= PastSceneWire.ViewFlags.AllPlayersHidden;
+                bool followersHidden = true;
+                foreach (PlayerController participant in manager.AllPlayers)
+                    if (participant.healthHaver.IsAlive && participant.LastFollowerVisibilityState) { followersHidden = false; break; }
+                if (followersHidden) pastSceneViewFlags |= PastSceneWire.ViewFlags.FollowersHidden;
             }
             PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.View, Id = 1, Visible = true,
                 Values = new[] { position.x, position.y, position.z, camera.OverrideZoomScale, camera.CurrentZoomScale,
@@ -997,6 +1033,15 @@ namespace EtgMultiplayer
             }
             GameUIRoot ui = GameUIRoot.Instance;
             if (ui == null || ui.Manager == null) return;
+            if (hostPastCompletePanel != null)
+            {
+                PublishPastSceneLabel(hostPastCompletePanel, hostPastCompletePanelSource);
+                foreach (dfLabel label in hostPastCompletePanel.GetComponentsInChildren<dfLabel>(true))
+                    PublishPastSceneLabel(label, hostPastCompletePanelSource + "/" + BossChildPath(label.transform, hostPastCompletePanel.transform));
+            }
+            else if (hostPastCompletePanelSource != null)
+                PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Label,
+                    Id = PastSceneId(hostPastCompletePanelSource), Source = hostPastCompletePanelSource, Values = new float[6] }, false);
             Transform panelTransform = ui.Manager.transform.Find("CreditsPanel");
             dfScrollPanel panel = panelTransform != null ? panelTransform.GetComponent<dfScrollPanel>() : null;
             if (panel == null)
@@ -1026,7 +1071,7 @@ namespace EtgMultiplayer
 
         private void HandlePastScene(byte[] packet)
         {
-            if (!IsClient || BitConverter.ToUInt16(packet, 16) != myFloor) return;
+            if (!IsClient || settlementPending || settlementFinalized || BitConverter.ToUInt16(packet, 16) != myFloor) return;
             PastSceneWire.Frame frame = pastSceneAssembler.Accept(packet);
             if (frame == null) return;
             if (!pastSceneActive) pastSceneDiscoverAt = 0f;
@@ -1043,6 +1088,8 @@ namespace EtgMultiplayer
             if (frame.Kind == PastSceneWire.View)
             {
                 pastSceneViewFrame = frame;
+                if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) == 0
+                    && ((PastSceneWire.ViewFlags)(int)frame.Values[25] & PastSceneWire.ViewFlags.Ark) != 0) pastSceneDiscoverAt = 0f;
                 pastSceneViewFlags = (PastSceneWire.ViewFlags)(int)frame.Values[25];
                 return;
             }
@@ -1109,10 +1156,11 @@ namespace EtgMultiplayer
             if (frame.Kind == PastSceneWire.Tunnel) { ApplyPastSceneTunnel(frame); return; }
             if (frame.Kind == PastSceneWire.World)
             {
+                pastSceneWorldFrame = frame;
                 EndTimesNebulaController nebula = UnityEngine.Object.FindObjectOfType<EndTimesNebulaController>();
                 if (nebula != null)
                 {
-                    if (frame.Values[0] != 0f) nebula.BecomeActive(); else nebula.BecomeInactive(false);
+                    if (frame.Values[0] != 0f) nebula.BecomeActive(); else nebula.BecomeInactive(frame.Values[1] != 0f);
                 }
                 return;
             }
@@ -1407,6 +1455,20 @@ namespace EtgMultiplayer
             }
             if (arkScene)
             {
+                if (arkSceneDungeon == null)
+                {
+                    arkSceneDungeon = manager.Dungeon;
+                    arkSceneSavedEndTimes = arkSceneDungeon.IsEndTimes;
+                    arkSceneSavedMinimap = Minimap.Instance.TemporarilyPreventMinimap;
+                    arkSceneSavedBackgroundCamera = pixelator.AdditionalBGCamera;
+                    arkSceneNebula = UnityEngine.Object.FindObjectOfType<EndTimesNebulaController>();
+                    arkSceneSavedNebulaActive = arkSceneNebula != null && (bool)ArkNebulaActiveField.GetValue(arkSceneNebula);
+                    arkSceneDungeon.IsEndTimes = true;
+                    Minimap.Instance.ToggleMinimap(false);
+                    Minimap.Instance.TemporarilyPreventMinimap = true;
+                    if (arkSceneNebula != null && (pastSceneWorldFrame == null || pastSceneWorldFrame.Values[0] != 0f))
+                        arkSceneNebula.BecomeActive();
+                }
                 bool allPlayersHidden = (pastSceneViewFlags & PastSceneWire.ViewFlags.AllPlayersHidden) != 0;
                 foreach (PlayerController participant in manager.AllPlayers)
                 {
@@ -1421,6 +1483,7 @@ namespace EtgMultiplayer
                     participant.ToggleGunRenderers((pastSceneViewFlags & PastSceneWire.ViewFlags.GunsHidden) == 0, PastSceneInput);
                     participant.ToggleHandRenderers((pastSceneViewFlags & PastSceneWire.ViewFlags.HandsHidden) == 0, PastSceneInput);
                 }
+                ApplyArkSceneFollowers((pastSceneViewFlags & PastSceneWire.ViewFlags.FollowersHidden) != 0);
             }
             else player.IsVisible = frame.Values[12] != 0f;
             manager.PreventPausing = frame.Values[13] != 0f;
@@ -1510,6 +1573,36 @@ namespace EtgMultiplayer
 
         private void ApplyPastSceneLabel(PastSceneWire.Frame frame)
         {
+            if (frame.Source.StartsWith("complete/", StringComparison.Ordinal))
+            {
+                string[] path = frame.Source.Split(new[] { '/' }, 3);
+                if (path[1] != "PastGameCompletePanel" && path[1] != "StandardGameCompletePanel") return;
+                dfPanel panel;
+                if (!clientPastCompletePanels.TryGetValue(path[1], out panel))
+                {
+                    if (!frame.Visible) return;
+                    panel = (dfPanel)GameUIRoot.Instance.Manager.AddPrefab((GameObject)BraveResources.Load("Global Prefabs/" + path[1]));
+                    clientPastCompletePanels[path[1]] = panel;
+                    panel.BringToFront();
+                    panel.PerformLayout();
+                }
+                dfControl completeTarget = panel;
+                if (path.Length == 3)
+                {
+                    completeTarget = null;
+                    foreach (dfLabel label in panel.GetComponentsInChildren<dfLabel>(true))
+                        if (BossChildPath(label.transform, panel.transform) == path[2]) { completeTarget = label; break; }
+                    if (completeTarget == null) return;
+                }
+                completeTarget.gameObject.SetActive(frame.Visible);
+                completeTarget.IsVisible = frame.Visible;
+                completeTarget.Width = frame.Values[0]; completeTarget.Height = frame.Values[1];
+                completeTarget.RelativePosition = new Vector3(frame.Values[2], frame.Values[3], frame.Values[4]);
+                completeTarget.Opacity = frame.Values[5];
+                dfLabel completeText = completeTarget as dfLabel;
+                if (completeText != null) completeText.Text = frame.Text;
+                return;
+            }
             if (clientPastTerminator == null)
             {
                 dfControl control = GameUIRoot.Instance.Manager.AddPrefab((GameObject)BraveResources.Load("Global Prefabs/TerminatorPanel"));
@@ -1577,8 +1670,77 @@ namespace EtgMultiplayer
             Pixelator.Instance.AdditionalPreBGCamera = camera;
         }
 
+        private void ApplyArkSceneFollowers(bool hidden)
+        {
+            if (hidden)
+            {
+                foreach (PlayerController participant in GameManager.Instance.AllPlayers)
+                {
+                    if (!localArkFollowerVisibility.ContainsKey(participant))
+                        localArkFollowerVisibility[participant] = participant.LastFollowerVisibilityState;
+                    List<Transform> followers = new List<Transform>();
+                    foreach (IPlayerOrbital orbital in participant.orbitals) followers.Add(orbital.GetTransform());
+                    foreach (PlayerOrbitalFollower orbital in participant.trailOrbitals) if (orbital != null) followers.Add(orbital.transform);
+                    foreach (AIActor companion in participant.companions) if (companion != null) followers.Add(companion.transform);
+                    foreach (Transform follower in followers)
+                    {
+                        foreach (Renderer renderer in follower.GetComponentsInChildren<Renderer>(true))
+                            if (!localArkFollowerRenderers.ContainsKey(renderer)) localArkFollowerRenderers[renderer] = renderer.enabled;
+                        foreach (Behaviour behaviour in follower.GetComponentsInChildren<Behaviour>(true))
+                            if ((behaviour is tk2dBaseSprite || behaviour is tk2dSpriteAnimator) && !localArkFollowerBehaviours.ContainsKey(behaviour))
+                                localArkFollowerBehaviours[behaviour] = behaviour.enabled;
+                    }
+                    participant.ToggleFollowerRenderers(false);
+                }
+                foreach (Dictionary<uint, CompanionProxy> proxies in companionProxies.Values)
+                    foreach (CompanionProxy proxy in proxies.Values)
+                        if (proxy.go != null)
+                            foreach (Renderer renderer in proxy.go.GetComponentsInChildren<Renderer>(true))
+                            {
+                                if (!localArkFollowerRenderers.ContainsKey(renderer)) localArkFollowerRenderers[renderer] = renderer.enabled;
+                                renderer.enabled = false;
+                            }
+                return;
+            }
+            foreach (KeyValuePair<PlayerController, bool> entry in localArkFollowerVisibility)
+                if (entry.Key != null) entry.Key.LastFollowerVisibilityState = entry.Value;
+            foreach (KeyValuePair<Renderer, bool> entry in localArkFollowerRenderers)
+                if (entry.Key != null) entry.Key.enabled = entry.Value;
+            foreach (KeyValuePair<Behaviour, bool> entry in localArkFollowerBehaviours)
+                if (entry.Key != null) entry.Key.enabled = entry.Value;
+            localArkFollowerVisibility.Clear(); localArkFollowerRenderers.Clear(); localArkFollowerBehaviours.Clear();
+        }
+
         private void ClearPastScene()
         {
+            ApplyArkSceneFollowers(false);
+            if (arkSceneDungeon != null)
+            {
+                arkSceneDungeon.IsEndTimes = arkSceneSavedEndTimes;
+                if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = arkSceneSavedMinimap;
+                if (arkSceneNebula != null && !arkSceneSavedNebulaActive)
+                {
+                    arkSceneNebula.BecomeInactive(false);
+                    if ((RenderTexture)ArkNebulaPartialTargetField.GetValue(arkSceneNebula) == null)
+                    {
+                        if (GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.LOW
+                            || GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.VERY_LOW)
+                        {
+                            RenderTexture target = RenderTexture.GetTemporary(Pixelator.Instance.CurrentMacroResolutionX,
+                                Pixelator.Instance.CurrentMacroResolutionY, 0, RenderTextureFormat.Default);
+                            ArkNebulaPartialTargetField.SetValue(arkSceneNebula, target);
+                            arkSceneNebula.NebulaCamera.targetTexture = target;
+                            arkSceneNebula.NebulaCamera.enabled = true;
+                            Material portal = (Material)ArkNebulaPortalMaterialField.GetValue(arkSceneNebula);
+                            if (portal != null) portal.SetTexture("_PortalTex", target);
+                            Shader.SetGlobalTexture("_EndTimesVortex", target);
+                        }
+                        else arkSceneNebula.BecomePartiallyActive();
+                    }
+                }
+                if (Pixelator.HasInstance) Pixelator.Instance.AdditionalBGCamera = arkSceneSavedBackgroundCamera;
+            }
+            arkSceneDungeon = null; arkSceneNebula = null; arkSceneSavedBackgroundCamera = null; pastSceneWorldFrame = null;
             if (pastSceneViewAcquired && pastScenePlayer != null)
             {
                 pastScenePlayer.ClearInputOverride(PastSceneInput);
@@ -1621,6 +1783,8 @@ namespace EtgMultiplayer
                 UnityEngine.Object.Destroy(pastClockDistortion); UnityEngine.Object.Destroy(pastClockDesaturation);
             }
             if (clientPastTerminator != null) UnityEngine.Object.Destroy(clientPastTerminator.gameObject);
+            foreach (dfPanel panel in clientPastCompletePanels.Values) if (panel != null) UnityEngine.Object.Destroy(panel.gameObject);
+            clientPastCompletePanels.Clear(); hostPastCompletePanel = null; hostPastCompletePanelSource = null;
             foreach (KeyValuePair<Renderer, bool> entry in localArkSceneRenderers)
                 if (entry.Key != null) entry.Key.enabled = entry.Value;
             foreach (KeyValuePair<PlayerController, bool> entry in localArkScenePlayers)
