@@ -8,7 +8,7 @@
 
 #1022空火箭表列表快照已四个Count条件窄修，实际Tick/终态/落地19/0、独核与完整编译通过，已PR1024合关2/2；无实机GC/FPS收益数据。#1015已PR1031合关3/3，统一0x30两处枪弹描述、0x77/0x79及共享缓存：DB main→alternate→每模块final，普通变体尾加finalProjectile；保bank0/override3、普通原下标、空槽/重复引用。正控93/0、修前44行为失败+1版本差异、四组回归及完整编译通过。
 
-#1028/#1029/#1030已完成限定离线正反控与独核，待共同PR1033合入：租约12/0、修前8指定失败；分类73/0、修前23断言失败；追踪10/0、NoHook三个指定失败。整合并行Ark/Turbo后490源完整编译0错误/102警告，现源码287（Ark升级），发行/安装不动。原子粒子Planet597装填期间同类批次去重未随#1029修复，尚需真实触发核对；不把child桩称已过。
+#1028/#1029/#1030已共同PR1033合入`ae412261`并各3/3关闭：租约12/0、修前8指定失败；分类73/0、修前23断言失败；追踪10/0、NoHook三个指定失败，独核完成。整合并行Ark/Turbo后490源完整编译0错误/102警告，现源码287（Ark升级），发行/安装不动。源码已合入、实机未验；Planet597子粒子不在本次验收，条件性判重不能直接宣称正常玩法已坏。
 
 ## 本轮修复范围
 
@@ -50,7 +50,8 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 特殊选敌：CerebralBore、InstantDamageOneEnemy和SpawnProjModifier自动瞄敌分支读取原生房间敌人集合；复制体注册/AI禁用与Predator既有专项适配需逐条对照，保原目标标记及随机规则。
 - #1030普通Homing已仅替换ModifyVelocity查询，传真实m_projectile、按弹丸room/当前floor取replica，保原算法/host路径。实际593/45/6配置半径10/6/5、角速540/500/600只作输入证据；原Homing源码只临时参与CLR算法/Harmony验证，不是游戏程序集或实机轨迹验收。
 - #1028实例→租约反向索引在SpawnManager/PrefabPool自然回池时解除，主动退休/驱逐先摘除再回池；#1029同类分批，装填op不变，以已接纳pose序号区分其后续fire批。均无实机收益或像素结论。
-- 装填分支新增待核：ReloadSceneEventFresh相同op超0.5秒可再消费旧bit；550孔洞的pooled entry仅while(instance!=null)，是否自然回池及是否有跨借用旧归属需查实际HoleVFX。已有#228失败/UNCOVERED保留，尚不建只有发现的票。
+- 装填分支：550实际HoleVFX为无子对象的VFX_Shovel_Hole（pathId6680389880248643878），5帧/10fps/Once无帧事件、无killer，普通自动播放结束不回池，撤回自然结束→跨借用误收推断。确定缺陷是切枪/容量退休将entry.holder置空后，协程仍持未销毁的池对象逐帧轮询；容量32不约束已摘除entry的协程，拟窄修停止，无性能收益实测。ReloadSceneEventFresh相同op超0.5秒再消费旧bit仍待核；#228失败/UNCOVERED保留。
+- Planet597实际child启用fire10/reload20，冷却0.7秒，无reload volley，原Gun拒绝装填中继续开火。无有效收件人时真实队列可积8发，在reload中排4+4；但首次挂载有意抑制旧事件，尚未闭合“已有child持续有效、两批均应消费”的正常实例。保留同op同flags的条件性源码结论，不据此修改或新建功能票。
 - LifeOrb595释放不能仅按新reload阶段推断：已reload期间再获得灵魂后再次按键、或满弹有灵魂时按键，原OnReloadPressed仍会释放；现接收仅新reload op触发burst，可能只退头顶效果。尚未建票/实现，下一步须真实释放事件而非继续猜phase。
 - 玩家爆炸另属未修链：#1007仅hostProjectiles终态，不覆盖普通0x77。19/39 ExplosiveModifier、362/717及624强蓄力CerebralBore的客户端范围伤害用本地化#EXPLOSION来源，被BeforeEnemyDamage丢弃；NativeExplosionScope仅敌人死亡/机甲，不自动承接玩家爆炸视觉。主机本地伤害及血量同步、钻头OwnerName直接伤害、环境破坏请求与已有主动道具爆炸各自有效，不称所有爆炸后果都缺失。393正常Charged实际Anvil，不能用普通槽残留Drill判故障；169本体无ExplosiveModifier，吞597 Jupiter等爆炸弹才构成间接链。资源/源码结论，未实机。
 - 活弹重连目标：独立源审确认主机单个收件人重绑不会全局清生产context，持续本地采样/relay record只更新version、不补targets；未过期的旧entry可能一直没有重连者新身份。相同身份的recovery暂停可恢复、relay过期重建也可恢复，不报所有重连都失败。修复须保旧队列fence，绑定真实连接接纳再等新鲜数据，模型新目标还需创建描述；尚未执行离线反例，不建只有发现的票。
