@@ -70,6 +70,8 @@
 
 已为Winchester缺链建立[#1126](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1126)，验收限定为付款阶段/四靶状态/房型反弹参数/结算与奖励终态四项；对应修复PR待隔离实现，不以库存恢复或重新开始小游戏代替。
 
+鼠戒替换未领个人奖励新票#1128/WIP PR1129：原生HandleGrabby从prefab另生物品丢本人来源，主机会全队重掷、客机未领枪会被Drop/grounded链销毁；非枪不套该即时链。f628fbd3仅23行沿原SpawnInternal传目标合法来源，保原戒指消耗/同品质选择/统计与领取后分享。实际资产/IL独核、508源完整编译0错103警告完成，0/3待独立新机制夹具；不改共有物既有防鼠。医生本人正常/进行中服务恢复另隔离实现，来源及旁观显示已验范围不改。
+
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
