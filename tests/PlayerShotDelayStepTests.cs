@@ -70,9 +70,16 @@ public class ProjectileModule
 {
     public enum ShootStyle { Charged }
     public ShootStyle shootStyle;
-    public List<ProjectileModule> projectiles = new List<ProjectileModule>();
+    public ProjectileVolleyData finalVolley;
 }
-public class Gun { public ProjectileModule Volley, DefaultModule; }
+public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+public class Gun
+{
+    public ProjectileVolleyData Volley, alternateVolley;
+    public ProjectileModule DefaultModule;
+    public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
+    public ProjectileModule singleModule { get { return DefaultModule; } }
+}
 public static class PickupObjectDatabase { public static object GetById(int id) { return null; } }
 
 namespace EtgMultiplayer

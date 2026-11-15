@@ -192,6 +192,10 @@ namespace EtgMultiplayer
                 if (hideSince.TryGetValue(peer.assignedSlot, out hideSinceAt))
                     hiddenFor = Time.unscaledTime - hideSinceAt;
                 bool visible = !hideWanted || hiddenFor < HideGraceSeconds;
+                if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0
+                    && ((pastSceneViewFlags & PastSceneWire.ViewFlags.AllPlayersHidden) != 0
+                        || peer.assignedSlot == 0 && (pastSceneViewFlags & PastSceneWire.ViewFlags.HostBodyHidden) != 0))
+                    visible = false;
                 if (!visible)
                 {
                     int hiddenBits = state.reasons & PresHiddenMask;
@@ -377,6 +381,8 @@ namespace EtgMultiplayer
         {
             // #225: both hands of a dual pair are one visibility decision; the rule itself lives in
             // the gun drive so a hidden/downed body can never keep one gun of the pair visible.
+            if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0
+                && (pastSceneViewFlags & PastSceneWire.ViewFlags.GunsHidden) != 0) visible = false;
             return SetRemoteGunVisualsVisible(peer, ghost, visible);
         }
 

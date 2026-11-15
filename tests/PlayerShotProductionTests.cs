@@ -159,6 +159,9 @@ public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule = new ProjectileModule();
+    public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
+    public ProjectileVolleyData alternateVolley;
+    public ProjectileModule singleModule { get { return DefaultModule; } }
     public GameObject shellCasing;
     // #218 远程抛壳：数量/帧延迟/射击动画 fps/枪管挂点。
     public int shellsToLaunchOnFire;
@@ -174,6 +177,8 @@ public class ProjectileModule
     public ShootStyle shootStyle;
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
+    public Projectile finalProjectile;
+    public ProjectileVolleyData finalVolley;
 }
 public class PickupObjectDatabase
 {

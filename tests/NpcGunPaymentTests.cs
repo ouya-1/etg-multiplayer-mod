@@ -82,6 +82,7 @@ public class Stats
 }
 public class PlayerController : UnityEngine.Object
 {
+    public object healthHaver = new object();
     public GunInventory inventory = new GunInventory();
     public Stats stats = new Stats();
     public Vector3 CenterPosition;
@@ -115,6 +116,7 @@ public class GameManager
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
     public object Dungeon = new object();
+    public bool IsLoadingLevel;
 }
 public class PickupObjectDatabase
 {

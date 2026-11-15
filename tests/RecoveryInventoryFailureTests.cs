@@ -186,6 +186,7 @@ public sealed class Inventory
 }
 public sealed partial class PlayerController : UnityEngine.Object
 {
+    private StatModifier m_turboSpeedModifier, m_turboRollSpeedModifier, m_turboEnemyBulletModifier;
     public bool inputOverridden;
     public void SetInputOverride(string reason)
     {

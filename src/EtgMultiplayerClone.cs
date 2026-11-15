@@ -109,7 +109,8 @@ namespace EtgMultiplayer
                             epoch = plugin.sessionEpoch, generation = plugin.hostFloorCounter + 1,
                             seed = DerivedSeed(plugin.hostSeed, plugin.hostFloorCounter + 1),
                             nextIndex = nextIndex, scene = definition.dungeonSceneName,
-                            bossRushMode = (byte)manager.CurrentGameMode, cloneSlot = plugin.teamCloneSlot
+                            bossRushMode = (byte)manager.CurrentGameMode, cloneSlot = plugin.teamCloneSlot,
+                            pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0))
                         };
                         if (plugin.TryBeginHostCheckpoint(floor, false, floor.scene)) return;
                         break;
