@@ -1463,6 +1463,12 @@ namespace EtgMultiplayer
                 BeginSettlement(1);
             }
             if (!settlementPending) return;
+            if (settlementDrainStarted >= 0f
+                && Time.unscaledTime - settlementDrainStarted >= SettlementClosingSeconds)
+            {
+                FreezeSettlement();
+                return;
+            }
             // R12（计划 14.3.4）：冻结前先给**已接纳**的因果事件一个有限期限落地（命中请求的
             // 延后队列、还没收到确认的那些）。期限之内要等；期限到了就冻结，并把"这份表关于
             // 这些事是不完整的"标在表头上——不当成零，也不无限等。
@@ -1473,12 +1479,9 @@ namespace EtgMultiplayer
                 return;
             }
             bool drained = SettlementPendingBacklog() == 0;
-            bool drainExpired = settlementDrainStarted > 0f
+            bool drainExpired = settlementDrainStarted >= 0f
                 && Time.unscaledTime - settlementDrainStarted >= SettlementDrainSeconds;
-            // 总期限：等确认也好、等落地也好，过了它就必须冻结（标不完整），不能一直等。
-            bool closingExpired = settlementDrainStarted > 0f
-                && Time.unscaledTime - settlementDrainStarted >= SettlementClosingSeconds;
-            if ((!FinalReportsReady() || (!drained && !drainExpired)) && !closingExpired)
+            if (!FinalReportsReady() || (!drained && !drainExpired))
             {
                 closingStableSince = -1f;
                 return;

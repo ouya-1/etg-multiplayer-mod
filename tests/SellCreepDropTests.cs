@@ -187,7 +187,8 @@ public partial class GameManager
 public partial class TalkDoerLite
 {
     public int events;
-    public void SendPlaymakerEvent(string name) { events++; }
+    public string lastEvent;
+    public void SendPlaymakerEvent(string name) { events++; lastEvent = name; }
 }
 public static class BraveTime { public static float DeltaTime { get { return 0.25f; } } }
 public static class GlobalItemIds

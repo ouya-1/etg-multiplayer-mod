@@ -85,7 +85,8 @@ namespace EtgMultiplayer
                     view.tiledTrails[i].enabled = true;
         }
 
-        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects)
+        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects,
+            bool nativeDestruction = false)
         {
             RemoteProjectilePresentation view;
             if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
@@ -104,7 +105,7 @@ namespace EtgMultiplayer
             if (projectile.ParticleTrail != null) BraveUtility.EnableEmission(projectile.ParticleTrail, false);
             if (projectile.TrailRenderer != null) projectile.TrailRenderer.Clear();
             if (projectile.CustomTrailRenderer != null) projectile.CustomTrailRenderer.Clear();
-            if (projectile is ArcProjectile) projectile.OnDespawned();
+            if (!nativeDestruction && projectile is ArcProjectile) projectile.OnDespawned();
         }
 
         private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
@@ -167,7 +168,9 @@ namespace EtgMultiplayer
             if ((effects & 4) != 0 && projectile.hitEffects != null && projectile.hitEffects.HasProjectileDeathVFX)
                 projectile.hitEffects.HandleProjectileDeathVFX(center, 0f, null, Vector2.zero,
                     projectile.specRigidbody.Velocity);
-            if ((effects & 1) == 0) return;
+            if ((effects & 1) == 0 || state == null || state.terminalExplosion == null) return;
+            Vector3 explosionPosition = state.terminalExplosion.position.ToVector3ZUp();
+            Vector2 sourceNormal = state.terminalExplosion.sourceNormal;
             ExplosiveModifier explosive = projectile.GetComponent<ExplosiveModifier>();
             if (explosive == null || !explosive.doExplosion || explosive.explosionData == null) return;
             ExplosionData source = explosive.explosionData.useDefaultExplosion
@@ -176,8 +179,8 @@ namespace EtgMultiplayer
             // breakables, goop ignition, projectile deletion and screen/mixer side effects.
             if (source.effect != null)
             {
-                GameObject visual = SpawnManager.SpawnVFX(source.effect, center, source.rotateEffectToNormal
-                    ? Quaternion.Euler(0f, 0f, Vector2.zero.ToAngle()) : Quaternion.identity);
+                GameObject visual = SpawnManager.SpawnVFX(source.effect, explosionPosition, source.rotateEffectToNormal
+                    ? Quaternion.Euler(0f, 0f, sourceNormal.ToAngle()) : Quaternion.identity);
                 if (visual != null)
                 {
                     if (source.playDefaultSFX)
@@ -188,8 +191,6 @@ namespace EtgMultiplayer
                         AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
                         UnityEngine.Object.Destroy(soundSource, 5f);
                     }
-                    Vector2 sourceNormal = state != null && state.terminalCollision != null
-                        ? new Vector2(state.terminalCollision.normalX, state.terminalCollision.normalY) : Vector2.zero;
                     foreach (ExplosionDebrisLauncher launcher in visual.GetComponentsInChildren<ExplosionDebrisLauncher>())
                         if (sourceNormal == Vector2.zero) launcher.Launch();
                         else launcher.Launch(sourceNormal);
