@@ -9,12 +9,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+if ($Admission) { $Relay = $true }
 $project = Split-Path -Parent $PSScriptRoot
-$issue = if ($Relay) { 1069 } elseif ($Admission) { 1051 } else { 988 }
-if ($Admission -and -not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = 'cc9011c7' }
+$issue = if ($Relay) { 1069 } else { 988 }
 if ($Relay) {
-    $Admission = $true
     if (-not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = 'a25bc9bf' }
+    elseif ($BaselineRevision -like 'cc9011c7*') {
+        throw 'Baseline cc9011c7 belongs to the retired Admission159 suite. Use: pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Relay -BaselineRevision a25bc9bf'
+    }
 }
 if ($Mutation -ne 'None' -and -not $Relay) { throw 'Mutation requires Relay mode.' }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -37,7 +39,7 @@ $result = [ordered]@{
     boundary = 'Complete product files; Unity, game resources, connection admission and transport are fixtures. Harmony patches CLR fixture methods only. No native game, Unity or Steam validation.'
     cleanup = 'not-started'; mutation = $Mutation
 }
-if ($Admission) {
+if ($Relay) {
     $result.boundary = 'Complete shot producer/receiver and protocol files, verbatim Hello/assignment/binding/DropConnection/DiscardConnectionWork and packet/slot methods; Unity/resources, Peer DTO, content/Steam checks, unrelated cleanup and physical transport are fixtures. No native or network validation.'
 }
 if ($Relay) {
@@ -107,19 +109,10 @@ try {
         'audit988-model-three-target-warmups', 'audit988-model-failed-send-retry', 'audit988-model-partial-target-retry'
     )
     $memberNames = @()
-    if ($Admission) {
+    if ($Relay) {
         $names += @('EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs')
         $memberNames = @('EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs')
         $fixtures.production += 'PlayerShotAdmissionTests.cs'
-        $requiredFailureMessages = [ordered]@{
-            'admission1051-late-join-fresh-birth' = 'Accepted recipient missed the live shot birth.'
-            'admission1051-reconnect-new-binding' = 'Accepted recipient missed the live shot birth.'
-            'admission1051-independent-entry-targets' = 'Live entries did not receive independent target receipts.'
-            'admission1051-model-none-fresh-birth' = 'No independent accepted-recipient target.'
-            'admission1051-model-none-wouldblock-retry' = 'No independent accepted-recipient target.'
-            'admission1051-steam-accepted-birth' = 'Accepted recipient missed the live shot birth.'
-        }
-        $requiredFailures = @($requiredFailureMessages.Keys)
     }
     $relayCases = @(
         'relay1069-live-hello-birth', 'relay1069-reconnect-birth', 'relay1069-terminal-bit-produced',
@@ -175,7 +168,7 @@ try {
             $text = $pattern.Replace($text, 'entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8)', 1)
             [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
         }
-        if ($Admission) {
+        if ($Relay) {
             $extracted = Join-Path $Out "$control-AdmissionMembers.cs"
             $generated.Add($extracted)
             & (Join-Path $PSScriptRoot 'extract_player_shot_admission.ps1') -Source $Out -Prefix "$control-" -Out $extracted
@@ -194,8 +187,7 @@ try {
                 "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
             $arguments += @(foreach ($file in $names) { Join-Path $Out "$control-$file" })
             $arguments += @(foreach ($file in $fixtures[$suite]) { Join-Path $Out $file })
-            if ($Relay) { $arguments += '/define:PLAYER_SHOT_RELAY' }
-            if ($Admission -and $suite -eq 'production') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
+            if ($Relay -and $suite -eq 'production') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
             $compile = Invoke-Recorded "$name-compile" $compiler $arguments
             if ($compile.exitCode -ne 0) { throw "$name compilation failed; not a valid negative control." }
             $test = Invoke-Recorded "$name-test" $executable @()
@@ -217,8 +209,8 @@ try {
             if ([int]$Matches[1] -ne $checks.Count -or [int]$Matches[2] -ne $failures.Count) {
                 throw "$name summary does not match its case results."
             }
-            if ($Admission) {
-                $expectedChecks = if ($suite -eq 'production') { if ($Relay) { 178 } else { 159 } } else { 16 }
+            if ($Relay) {
+                $expectedChecks = if ($suite -eq 'production') { 178 } else { 16 }
                 if ($checks.Count -ne $expectedChecks) {
                     $result.status = 'failed'
                     throw "$name expected $expectedChecks checks, got $($checks.Count)."
@@ -240,7 +232,7 @@ try {
             $expectedFailures = @()
             $expectedMessages = [ordered]@{}
             if ($control -eq 'baseline' -and $suite -eq 'production') { $expectedFailures = $requiredFailures }
-            if ($Admission -and $control -eq 'baseline' -and $suite -eq 'production') { $expectedMessages = $requiredFailureMessages }
+            if ($Relay -and $control -eq 'baseline' -and $suite -eq 'production') { $expectedMessages = $requiredFailureMessages }
             if ($control -eq 'no-record-filter' -and $suite -eq 'production') {
                 $expectedMessages = [ordered]@{
                     'relay1069-end-only-and-live-window' = 'End-only pose batch passed a null header to BitConverter.'

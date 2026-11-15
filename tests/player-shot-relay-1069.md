@@ -1,20 +1,22 @@
 # #1069 relay接纳与首份末姿态夹具
 
-真实修前固定 `a25bc9bf`。产品为 `bcb8647b` 和 `277e5ff7`；compat296由lead统一集成，本fixture不改版本。当前仅实现和静态自审，未编译、未运行候选/基线/变异，验收仍0/3（+0），无实机、无WINDOW。原#1051及#988的执行结果不改写。
+真实修前固定 `a25bc9bf`。产品为 `bcb8647b` 和 `277e5ff7`；compat296由lead统一集成，本fixture不改版本。fixture `1ceec29f`整合为主树`cc75b59e`后，独立执行r1完成，Beauvoir已接受fixture及原日志；实现者未运行测试或编译。无实机、无WINDOW，原#1051及#988的执行结果不改写。
 
 ## 复用入口与预期
 
-复用 `test_player_shot_production_temp.ps1 -Relay`，完整production/lease/receiver/model/codec文件和真实Hello/assignment/binding/DropConnection提取沿原入口。原159项由production136项与#1051新增23项组成；Relay模式只替换其中锁定旧范围的`admission1051-relay-unchanged`，其余136项和22项本地接纳用例保持，再加入20项新relay合同，合计178（159−1＋20），不是原159项全保。model仍16项，原非法flags输入由0x10改0x20，必须取得新执行结果，不能继承旧16/0。非Relay模式仍保留旧relay范围断言，不作为当前新产品的验收入口。
+复用 `test_player_shot_production_temp.ps1 -Relay`，完整production/lease/receiver/model/codec文件和真实Hello/assignment/binding/DropConnection提取沿原入口。原159项由production136项与#1051新增23项组成；只移除锁定旧范围的`admission1051-relay-unchanged`，其余136项和22项本地接纳用例保持，再加入20项新relay合同，合计178（159−1＋20），不是原159项全保。model仍16项，非法flags输入由0x10改0x20，r1已取得新结果，没有继承旧16/0。
 
-一次执行候选、真实基线和可选NoRecordFilter变异，使用不存在的TEMP直接子目录：
+`-Admission`现在仅是`-Relay`别名，在issue和baseline处理前归一化；两者均为#1069、默认`a25bc9bf`、production178/model16。源码直接调用`RunPlayerShotRelayTests`，旧relay不变分支、159计数及六失败配置已退休。显式传入退休基线`cc9011c7`（含完整commit写法）会在创建输出目录、复制或编译前报错并给出现役Relay命令，不静默覆盖。未指定两个开关时仍走#988默认入口及其原基线`56237532`。
+
+现役完整命令形状如下；只有另有执行任务时才使用尚不存在的TEMP直接子目录：
 
 ```powershell
-pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Relay -Mutation NoRecordFilter -Out "$env:TEMP/etgm-relay1069-current-20261115-r1"
+pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Relay -Mutation NoRecordFilter
 ```
 
-此命令用于尚未执行的首次三控制组合。若执行结束后只需修订或复查变异，不直接重跑本命令重复current/baseline；届时按实际需要窄调入口，本轮不新增通用控制调度框架。
+首次三控制组合已在`TEMP/etgm-relay1069-current-20261115-r1`执行结束，原日志和result保留。本次别名维护仍映射同一178/16集合，不重跑六套；executor仅做解析、拒旧基线及不执行编译/测试的映射预检，必要时只核AST赋值，review确认#988默认路径保持。此入口差量尚未取得独立预检结果。若后续只需复查变异，不直接重跑完整命令重复current/baseline；届时按实际需要窄调入口，本轮不新增通用控制调度框架。
 
-预期候选production178/0、model16/0；真基线production恰好8项指定断言失败、另170项通过，model16/0。NoRecordFilter预期production仅混合window用例1项指定失败、另177项通过，model16/0。全部控制都必须编译成功、无ERROR、无超时、case无缺失/重复，production退出码分别0/1/1，model均0。runner逐项核完整`FAIL case :: InvalidOperationException: message`，同名不同消息或任意其他异常不得充当负控。上述均为冻结预期，不是执行结果。
+冻结判据与r1实际结果一致：候选production178/0、model16/0；真基线production恰好8项指定断言失败、另170项通过，model16/0；NoRecordFilter仅混合window用例1项指定失败、另177项通过，model16/0。六次编译均退出0，无ERROR、无超时，case无缺失/重复；production退出码分别0/1/1，model均0。runner逐项核完整`FAIL case :: InvalidOperationException: message`，同名不同消息或任意其他异常不得充当负控。这些是原r1证据，不声称本次别名差量已运行。
 
 | 真基线指定失败 | 精确消息 |
 |---|---|
@@ -49,4 +51,4 @@ live接纳两个负控使用实际低4位live包，基线decoder正常接受，�
 
 PowerShell7、自带Roslyn用于原成员提取，Framework64 v4 csc/System/System.Core；Harmony/MonoMod/Cecil从明确GameDirectory的BepInEx/core临时复制。Unity、资源查询、物理发送、内容/Steam名册及无关清理为原fixture边界，CLR owner钩子仍由原用例安装执行。runner固定model/source-clock/default编码路径，不加载游戏程序集，不启动游戏。
 
-沿原runner只清本次owned TEMP文件列表；结束核绝对路径、重解析祖先、owner和活跃消费者，移除本次源码/fixture/库/exe副本，保留stdout/stderr、提取成员行号JSON和result.json。清理失败记blocked且非零退出。没有新增hash或身份回执，没有运行旧checker。编译、正负控、完整plugin编译及独核交独立执行者/reviewer；实现者仅做语法解析和源码检查，不能据此勾验收。
+沿原runner只清本次owned TEMP文件列表；结束核绝对路径、重解析祖先、owner和活跃消费者，移除本次源码/fixture/库/exe副本，保留stdout/stderr、提取成员行号JSON和result.json。r1结果已记录上述清理完成；清理失败仍须记blocked且非零退出。没有新增hash或身份回执，没有运行旧checker。编译、正负控及独核由独立执行者/reviewer完成；lead另报产品497源完整编译0错误。本次入口维护仅做静态检查，不能据此声称新执行通过。
