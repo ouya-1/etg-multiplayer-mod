@@ -1,10 +1,10 @@
 # #1051 主机本地活弹后续接纳夹具
 
-产品提交 `2994f575`；隔离树已正常合入 `77b7ffde`，真实修前对照固定为 `cc9011c7`。本轮只实现和静态阅读，未编译、未执行测试、未调用 API、未推送；票面验收仍由 lead 维护，不能把下列预期当结果。compat 保持 290，wire 保持 255，不使用 WINDOW 判定。
+产品提交 `2994f575`，真实修前对照固定为 `cc9011c7`。独立执行r1绑定 `fb95cec5`：current production159/0、model16/0；真基线production159中精确六项指定失败、153通过，model16/0，全部compiler0。产品不要求兼容升级；组合因并行NPC升至291，wire255。不使用WINDOW判定。
 
 现役入口复用 `tests/test_player_shot_production_temp.ps1`，只新增 `-Admission` 模式，不调用带旧 SHA 断言及安装相对路径的 `test_player_shot_production.ps1` / `test_player_shot_model.ps1`。默认仍保留 #988 模式。
 
-供 executor 后续运行，当前未执行：
+现役入口（本次执行已经结束）：
 
 ```powershell
 pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Admission
@@ -12,7 +12,7 @@ pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Admission
 
 输出默认新建 direct TEMP 子目录，也可用 `-Out` 指定尚不存在的 direct TEMP 子目录。依赖显式 `-GameDirectory` 下的 BepInEx/core，默认是实际游戏安装路径。沿用 runner 的进程超时、所有权和重解析点检查及生成物清理；保留 stdout/stderr、result.json 和方法来源行号，清掉本轮复制的源码、fixture、依赖 DLL、提取源码和 exe。不调用 local/prune，不补 SHA 断言，不改历史结果。
 
-原 production 136 项和 model 16 项逻辑全部保留；新增 23 项编入 production，同一次 Main 在原用例后调用。当前和真实修前均使用同一组 fixture，分别读取各自完整产品文件及实际接纳/断开方法，不在修前注入新产品行为。预期当前 production 159/0、model 16/0；修前 production 仅以下六项失败，其他新增反控、旧 production 和 model 均应保持原合同。数量为源码设计预期，执行结果待 executor。
+原 production 136 项和 model 16 项逻辑全部保留；新增 23 项编入 production，同一次 Main 在原用例后调用。当前和真实修前使用同一组 fixture，分别读取各自完整产品文件及实际接纳/断开方法，不在修前注入新产品行为。执行得到当前 production159/0、model16/0；修前production仅以下六项失败，其他新增反控、旧production和model保持原合同。
 
 - `admission1051-late-join-fresh-birth`
 - `admission1051-reconnect-new-binding`
@@ -22,6 +22,8 @@ pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Admission
 - `admission1051-steam-accepted-birth`
 
 仅 Admission 模式强制 current/baseline 的 production 各 159 项、model 各 16 项，并核汇总与逐项输出一致。六个指定失败必须是 `InvalidOperationException` 且精确匹配消息：late-join/reconnect/steam 为 `Accepted recipient missed the live shot birth.`；independent 为 `Live entries did not receive independent target receipts.`；两项 model-none 为 `No independent accepted-recipient target.`。其他异常或同名不同消息不得算有效负控。原 `Require` 和 `Case` 已输出这些类型/消息，业务夹具不变；旧输入执行结果照实保留，完成后可只读核原 stdout 的数量、汇总、退出码及六条完整失败行，不为判据补强重跑已完成行为，也不覆盖原 result.json。
+
+`6065a715` 在r1之后收紧runner数量及完整失败行判据；executor与独立reviewer只读重核原日志，均满足新判据，没有重跑产品或声称修改后的runner已执行。双侧production各19警告、model各16警告，current test0、baseline production test1/model test0、runner0，stderr空、无超时。`TEMP/etgm-admission1051-current-20261115-r1` 已清本次源码/fixture/依赖/exe副本，保原日志、来源行段及result。独立静核接受产品及该runner差量；完整编译见专题证据，实机和真实Steam接纳未验。
 
 `extract_player_shot_admission.ps1` 从各自源码用 Roslyn 原样提取 Hello、BuildSlotAssignment、Bind/ReleasePeerOrigin、ReadParticipantId、ParticipantSlotReserved、NextFreeSlot、DropConnection、DiscardConnectionWork、BuildPacket/WritePacketHeader 及必要常量。完整 producer、lease、encoder/receiver、model、协议和 OriginBindingTable 进入编译；测试从真实 Hello/DropConnection 进入，再调用真实 Capture/Step/Flush，检查封包、源时刻、位置、binding、独立 target 和送达记账。
 

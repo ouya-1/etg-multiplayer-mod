@@ -42,14 +42,14 @@ footer由完整 writer 写出，再由完整 reader读入；不是手写 transpo
 
 正常另一次主手reload以增量检查调度+1、shell+6，避免基线前一缺陷污染对照。两手wrap各自跳零和稳定相位不再递增为对照。基线不存在副手字段时，fixture反射只跳过字段预置；其真实writer/UpdateOperation仍按原逻辑运行，不能用该预置分支制造负控结果。
 
-## 待执行入口
+## 执行结果与入口
 
-实现者不运行测试。executor已完成DualWield候选25/0/0、真实基线精确9失败/16通过，两次编译均0错误/8警告；`968f0650`的Batch73/0＋原23负控、Dedupe28/0＋原5负控、LifeOrb10/0＋OldRelease精确8失败/2对照也已完成，均compile0/runner0，不重跑。Presentation r1因缺pastSceneViewFlags、PastSceneWire及RestoreRemoteGhostFormMaterial产生11条CS0103，测试未执行；r2编译0错误/26警告，104项中103通过、1失败。两个 `TEMP/etgm-dual1050-presentation-20261115-r1`／`r2` 目录的原日志/结果保留。仅Presentation待修正后另用新建直接TEMP子目录执行，不运行旧hash runner、不增加旧mutation全套验收。
+实现者不运行测试。executor已完成DualWield候选25/0/0、真实基线精确9失败/16通过，两次编译均0错误/8警告；`968f0650`的Batch73/0＋原23负控、Dedupe28/0＋原5负控、LifeOrb10/0＋OldRelease精确8失败/2对照也已完成，均compile0/runner0，不重跑。Presentation r1因缺pastSceneViewFlags、PastSceneWire及RestoreRemoteGhostFormMaterial产生11条CS0103，测试未执行；r2编译0错误/26警告，104项中103通过、1失败。r3绑定 `f0930331` 得到104/0，compiler/test/runner均0、26警告。`TEMP/etgm-dual1050-presentation-20261115-r{1,2,3}` 各目录原日志/结果保留；未运行旧hash runner或旧mutation全套。
 
 | 范围 | 入口及预期 |
 |---|---|
 | #1050（已结束） | `tests/test_dual_wield_operation_temp.ps1 -Suite DualWield`：候选25项＋真实基线精确9失败已完成，不重跑 |
-| WeaponPresentation | 同一新runner `-Out <fresh-TEMP-child> -Suite Presentation`：r1/r2失败保留，校正旧tint断言后另用r3目录；保104项，只以PowerShell AST读取旧runner字面量members表，不执行其代码 |
+| WeaponPresentation（已结束） | 同一新runner `-Out <fresh-TEMP-child> -Suite Presentation`：r1/r2失败保留，校正旧tint断言后r3为104/0；只以PowerShell AST读取旧runner字面量members表，不执行其代码 |
 | #1029 batch（已结束） | `tests/test_gun_vfx_batch.ps1 -Suite Batch`：73/0、原23负控已完成，不重跑 |
 | #1041（已结束） | 同上 `-Suite ReloadSceneDedupe`：28/0、原5负控已完成，不重跑 |
 | #1038（已结束） | `tests/test_life_orb_release_temp.ps1`：10/0及 `-Mutation OldRelease -ExpectRegression` 精确8失败/2对照已完成，不重跑 |
@@ -58,6 +58,6 @@ LifeOrb的OldRelease仅替换原三个release成员，UpdateOperation仍取当�
 
 Presentation依赖修正仅增加模型内的 `PastSceneWire.ViewFlags.None` 字段和无操作 `RestoreRemoteGhostFormMaterial` 边界桩；该套不建立ghostMaterial，不断言Past/ghost材质恢复。新runner仅在Presentation分支将完整 `EtgMultiplayerPastSceneWire.cs`、`EtgMultiplayerProtocol.cs`、`EtgMultiplayerReliableStream.cs` 接入编译清单，不伪造wire枚举/功能。这三个源码副本登记进原有TEMP清理清单。不删用例或产品成员，不作为Past验收；DualWield分支排除EtgMultiplayer命名空间，两个新增模型成员及三份依赖均不进入已结束的DualWield输入。
 
-r2唯一失败为旧 `downed is immediate grey body and hidden gun not body disappearance`。历史已合提交 `4099e10b5dfff041b388f562cbd439ef88a8fb48`（refs #481）已将 `ApplyPresentation` 的downed sprite tint改为 `Color.white`；真正幽灵色由 `ApplyRemoteOverrideColor` 的 `_SpecialFlags` 与 `_FlatColor=GhostFormColor` 负责。当前只校正 `WeaponPresentationTickTests.cs` 的该case名称和白tint预期，身体可见、枪隐藏、outline保持及 `presentationDownedGreyFrames==1` 原检查全部保留；计数器历史名称不证明灰色像素。该套未验证完整ghost shader或材质恢复，不扩大#481、不改产品回灰；断言修正尚未执行，r2失败不改写为通过。
+r2唯一失败为旧 `downed is immediate grey body and hidden gun not body disappearance`。历史已合提交 `4099e10b5dfff041b388f562cbd439ef88a8fb48`（refs #481）已将 `ApplyPresentation` 的downed sprite tint改为 `Color.white`；真正幽灵色由 `ApplyRemoteOverrideColor` 的 `_SpecialFlags` 与 `_FlatColor=GhostFormColor` 负责。当前只校正 `WeaponPresentationTickTests.cs` 的该case名称和白tint预期，身体可见、枪隐藏、outline保持及 `presentationDownedGreyFrames==1` 原检查全部保留；计数器历史名称不证明灰色像素。该套未验证完整ghost shader或材质恢复，不扩大#481、不改产品回灰；r3另记通过，r2失败不改写，独立审查已接受两个夹具修正。
 
 新runner只在新建TEMP目录生成源码/exe，记录编译/执行日志与span列表；finally先检查绝对路径、祖先重解析点、所有者和实际进程消费者，仅逐个删除本次登记的源码/exe，不递归删除，不触碰local、游戏或插件。日志/spans/result保留。未使用WINDOW，无采样N/T。完整插件编译仍由lead/executor另行安排，不由此runner启动。
