@@ -583,8 +583,9 @@ namespace EtgMultiplayer
         {
             if (encoded == null || encoded.Length < 44 || encoded.Length > MaxRecoveryBytes + 44
                 || BitConverter.ToUInt32(encoded, 0) != RecoveryMagic
-                || BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
+                || (BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
                     : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat)
+                    && !(kind == 2 && BitConverter.ToUInt16(encoded, 4) == 12))
                 || encoded[6] != kind || encoded[7] != 0 || BitConverter.ToInt32(encoded, 8) != encoded.Length - 44)
                 return null;
             byte[] payload = new byte[encoded.Length - 44];
