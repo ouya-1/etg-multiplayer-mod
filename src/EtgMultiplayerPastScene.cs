@@ -588,7 +588,7 @@ namespace EtgMultiplayer
         public static bool PastSceneRestartPrefix(QuickRestartOptions options)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive) return true;
+            if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive || plugin.coordinatedRestart) return true;
             if (plugin.IsClient) return plugin.pastSceneApplyingControl;
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
                 Text = GameManager.LastUsedPlayerPrefab != null ? GameManager.LastUsedPlayerPrefab.name : "",

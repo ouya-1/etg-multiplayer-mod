@@ -49,6 +49,13 @@
 
 ## 确定缺口与后续实现顺序
 
+### #1054：Eevee→Gunslinger第二局接力（实现中）
+
+- 基线`77b7ffde`。仅转译原Infinilich死亡协程的QuickRestart调用；资格、旧角色通关flag、主机Prefab换枪手均由原生分支执行。先排队，等该旧局Boss/个人进度ACK清空后消费，不将Outcome日志当换层。
+- 复用StartSession的新run/epoch/统计清理，接力保SHORTCUT起点、禁大厅定时加载；restart描述符驱动客机真实QuickRestart重建各自角色。先清旧演出/NPC贡献，客机清旧钱包命名空间；不提前写枪手解锁或Past。SUPER接力单次改为NORMAL，避免原版保SUPER却生成普通Castle的混合模式；不补发原接力分支已跳过的Super奖励。
+- 主机合法checkpoint中枪手尚未解锁时，以未激活临时参数对象复用原Foyer选角生成，随后销毁参数；不提供永久旗或解锁、仍走原背包/统计恢复。独立夹具/执行/静态核验进行中，当前0/4（+0）。
+- 已确认边界：当前接力仅在场队伍；既有ResetParticipantRun移除离线记录，旧epoch journal不能恢复第二局，不声称离线跨接力成立。缺端与全流程边界如实保留，不据字典保留伪造恢复。
+
 ### #1043 / PR1045已合入：隐藏坑/地狱入口副作用前分流
 
 - 基线`a37bb35c`。已核两个地狱外层触发在Grab之前会改洞/委托状态，故在外层前缀拒客机普通路线，Cryo为真保原生保存退出。隐藏坑飞行和直接交互先拒客机，保Remain的Cryo路径。

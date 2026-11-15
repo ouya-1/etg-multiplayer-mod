@@ -25,6 +25,7 @@ namespace EtgMultiplayer
 
         private void ResetFoyerRestartSession()
         {
+            gunslingerRelayPending = false;
             pendingFoyerRestart = enteringFoyerRestart = recoveringIntoFoyer = false;
             foyerRestartSequence = appliedFoyerRestartSequence = 0;
             foyerRestartPacket = null;
@@ -92,6 +93,7 @@ namespace EtgMultiplayer
 
         private void TickFoyerRestart()
         {
+            TickGunslingerRelay();
             TickFoyerRestartRelay();
             if (recoveringIntoFoyer) TickFoyerRecoveryCharacter();
             if (!pendingFoyerRestart || !GameManager.HasInstance) return;
@@ -140,6 +142,7 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
+            gunslingerRelayPending = false;
             try
             {
                 ReleaseRecoveryProtection();
@@ -184,6 +187,9 @@ namespace EtgMultiplayer
                     if (gm.dungeonFloors[i].dungeonSceneName == destination.scene) { target = i; break; }
                 if (target < 0) throw new InvalidOperationException("Restart destination is not a native floor.");
                 gm.TargetQuickRestartLevel = target;
+                gm.CurrentGameMode = destination.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;
+                gm.LastShortcutFloorLoaded = destination.shortcutFloor;
+                gm.IsLoadingFirstShortcutFloor = destination.firstShortcutFloor;
             }
             coordinatedRestart = true;
             try { gm.QuickRestart(new QuickRestartOptions {
