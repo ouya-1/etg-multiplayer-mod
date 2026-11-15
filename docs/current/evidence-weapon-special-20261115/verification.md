@@ -82,4 +82,6 @@ PR1019创建后，main新合并NPC PR1017，正常保留其五个产品文件（
 
 完整full r1绑定`b2bc9f34`；随后保留并行SellDelivery产品改动，r2绑定`38c63baa`。两次489源/63资源/18引用、0错误/102警告、compiler0、cleanup=DELETED，仅留result。focused输出`etgm-rocket1022-current-20261115-r1`在核TEMP绝对路径/祖先无重解析/所有权/无活跃消费者后，清PreparedSource.cs/exe，保原始prepare/compile/execution日志及两份result；full目录`etgm-rocket1022-full-20261115-r{1,2}`。未实机/部署/发行、未用WINDOW。
 
+PR1024合入`5a53875f`时又保留并行Tinker的NpcResponses两行产品变更，因此独立postmerge full r3另核该组合：489源、0错误/102警告、compiler0、cleanup=DELETED，仅保`etgm-rocket1022-full-20261115-r3/result.json`；focused未重跑。#1022正文2/2（+2）、结论评论及关闭已完成，明确源码已合入、实机未验；父总表和#1015继续。
+
 已清本轮#1000纠正文及#1005/#1007/PR1019完成后的临时API JSON输入。保留#1015当前输入、资源只读JSON和UnityPy依赖用于后续审计；旧#987拒绝目录及历史local未触碰。
