@@ -1,6 +1,6 @@
 # NPC个人服务奖励来源与验证边界
 
-关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`93d2ec17`的main。2026-11-15主线回传：Erdos已接受合并前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。最终组合执行待Dewey，票面勾选由主线更新；此前读取票面为0/4。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
+关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`8baec164`的main（包含Gunsling合并`93d2ec17`及其后两笔文档）。2026-11-15主线回传：Erdos已接受合并前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。最终组合执行待Dewey，票面勾选由主线更新；此前读取票面为0/4。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
 
 ## 具名来源
 
@@ -119,7 +119,7 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 
 ## 合并后夹具依赖冻结
 
-主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。夹具适配以`fdfe18a5`提交，仅20个tests路径，不修改这些产品逻辑。随后按接续授权以`6dff5ce3`正常合入`93d2ec17`，自动合解Mod与ArkRouteTests，没有新增冲突。当前继承main的PluginVersion0.293.0/compat293；personal294由主线协调，未自行升版。未push。
+主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。夹具适配以`fdfe18a5`提交，仅20个tests路径，不修改这些产品逻辑。随后按接续授权以`6dff5ce3`正常merge origin/main；核实其第二父项为`8baec164`，包含`93d2ec17`及随后文档更新。自动合解Mod与ArkRouteTests，没有新增冲突。当前继承main的PluginVersion0.293.0/compat293；personal294由主线协调，未自行升版。未push。
 
 个人夹具补充Ark状态、Gun原生MinusOne及可丢/可售字段、Truth箱/状态字段、PlayerController三个私有Turbo修饰字段。这些用于当前抽取方法编译和反射绑定，不代表新增Ark/MinusOne/Truth/Ox/Turbo场景验收。Ox恢复主体未被个人runner抽取，本轮没有伪造Ox效果。
 
