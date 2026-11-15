@@ -41,6 +41,7 @@ namespace EtgMultiplayer
             public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
             public byte[] npcTransactions = new byte[0];
             public NpcJailRecovery jail;
+            public NpcOxProgress ox;
             public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
         }
 
@@ -66,6 +67,7 @@ namespace EtgMultiplayer
                 "Invalid recovery income watermark.");
             ValidateNpcContributionJournal(journal);
             NpcTradeCodec.ValidateOwner(journal.npcTransactions, journal.identity, journal.epoch, journal.floor);
+            RequireRecovery(journal.ox == null || NpcOxSourceWire.Valid(journal.ox), "Invalid Ox progress.");
             byte[] vitals = new byte[VitalsRecordSize];
             WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals);
             RequireRecovery(ReadVitalsRecord(vitals, 0) != null, "Invalid recovery life counters.");
@@ -131,6 +133,7 @@ namespace EtgMultiplayer
                 NpcTradeCodec.WriteJournal(writer, journal.npcTransactions);
                 WriteNpcJailRecovery(writer, journal.jail);
                 WriteNpcGunslingTasks(writer, journal.gunslingTasks);
+                WriteNpcOxProgress(writer, journal.ox);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -193,6 +196,7 @@ namespace EtgMultiplayer
                     journal.npcTransactions = NpcTradeCodec.ReadJournal(reader);
                     if (stream.Position < stream.Length) journal.jail = ReadNpcJailRecovery(reader);
                     journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory);
+                    journal.ox = ReadNpcOxProgress(reader);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -225,6 +229,7 @@ namespace EtgMultiplayer
                 journal.position = pendingTeleporterJournalPosition.snapshot.position;
             journal.inventory = CaptureRecoveryInventory(player);
             journal.jail = CaptureNpcJailRecovery(player);
+            journal.ox = CaptureNpcOxProgress();
             journal.npcContributions.AddRange(CaptureNpcContributions(journal.inventory));
             journal.npcTransactions = CaptureLocalNpcTrades();
             journal.gunslingTasks = CaptureNpcGunslingTasks(player);

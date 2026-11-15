@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.306.0";
+        public const string PluginVersion = "0.307.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2093,6 +2093,7 @@ namespace EtgMultiplayer
             ProfileMark("vitals");
             TickNetworkRooms(dt);
             TickNetworkChallengeRooms(dt);
+            TickNpcOxSources(dt);
             TickNetworkAdrenaline(dt);
             TickRoomChallengePlaceables();
             TickForgeHammers();
@@ -7194,6 +7195,7 @@ namespace EtgMultiplayer
             else if (type == EnemyFormWire.Message) { if (IsClient) HandleEnemyForm(data); }
             else if (type == StatusCrystalsWire.Message) { if (IsClient) HandleStatusCrystals(data); }
             else if (type == ChallengeRoomWire.Message) { if (IsClient) HandleRoomChallengePacket(data); }
+            else if (type == NpcOxSourceWire.Message) { if (IsClient) HandleNpcOxSource(data); }
             else if (type == AdrenalineWire.Message) { if (IsClient) HandleAdrenalinePacket(data); }
             else if (type == ChallengeCircleWire.Message) { if (IsClient) HandleCircleBurstChallengePacket(data); }
             else if (type == ChallengeFriendlyFireWire.Message) { if (IsClient) HandleChallengeFriendlyFirePacket(data); }
@@ -7261,6 +7263,8 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case NpcOxSourceWire.Message:
+                    return NpcOxSourceWire.IsValid(data, ProtocolRevision);
                 case MsgSuperhotReport:
                 case MsgSuperhotState:
                     {

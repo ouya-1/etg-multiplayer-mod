@@ -907,6 +907,7 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            ClearNpcOxSources();
             foreach (NpcGunslingTask task in npcGunslingTasks)
                 if (task.king != null) NpcGunslingFsmDestroyed(task.king);
             npcGunslingTasks.Clear();
