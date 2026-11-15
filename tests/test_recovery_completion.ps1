@@ -1,45 +1,42 @@
+#requires -Version 7.0
 param(
-    [string]$SourceDirectory = '',
-    [string]$OutputRoot = '',
-    [string]$Label = 'current'
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$CloneRecovery,
+    [ValidateSet('none', 'capture-waiting', 'capture-invents', 'publish-waiting', 'same-floor',
+        'before-death', 'after-death', 'host-death', 'revived-death', 'host-lag', 'journal-bit',
+        'next-downed', 'snapshot-alias', 'vitals-waiting', 'clone-consumer', 'early-publish')]
+    [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
-if ($Label -notmatch '^[A-Za-z0-9-]{1,16}$') { throw 'Invalid evidence label.' }
-$project = Split-Path -Parent $PSScriptRoot
-if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
-if (-not $OutputRoot) { $OutputRoot = Join-Path $project 'local' }
-$SourceDirectory = (Resolve-Path -LiteralPath $SourceDirectory).Path
-$OutputRoot = (Resolve-Path -LiteralPath $OutputRoot).Path
-$out = Join-Path $OutputRoot ('tc-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$inputRoot = Join-Path $out 'inputs'
-if ((Join-Path $inputRoot 'CompletionProductMembers.cs.identity.json').Length -ge 260) {
-    throw 'Legacy Windows path limit exceeded.'
+if (-not $CloneRecovery -and $NegativeControl -ne 'none') { throw 'Clone negative controls require -CloneRecovery.' }
+$source = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot -or (Test-Path -LiteralPath $output)) {
+    throw 'Output must be a fresh direct TEMP child; existing evidence is never overwritten.'
 }
-New-Item -ItemType Directory -Path $inputRoot | Out-Null
-function Identity([string]$path) {
-    $file = Get-Item -LiteralPath $path
-    return [ordered]@{ path = $file.FullName; size = $file.Length; sha256 = (Get-FileHash -LiteralPath $path).Hash }
+function No-Reparse([string]$Path) {
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        if ((Test-Path -LiteralPath $cursor) -and ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Reparse ancestor: $cursor"
+        }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
 }
-$sources = @('EtgMultiplayerReconnect.cs', 'EtgMultiplayerHostContinuation.cs', 'EtgMultiplayerLifecycle.cs',
-    'EtgMultiplayerRecoveryCommit.cs', 'EtgMultiplayerVitals.cs', 'EtgMultiplayerProtocol.cs',
-    'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerIdentity.cs')
-$hasCompletion = Test-Path -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerRecoveryCompletion.cs')
-if ($hasCompletion) { $sources += 'EtgMultiplayerRecoveryCompletion.cs' }
-$manifest = @()
-foreach ($name in $sources + @('RecoveryCompletionTests.cs', 'test_recovery_completion.ps1')) {
-    $original = if ($name -in $sources) { Join-Path $SourceDirectory $name } else { Join-Path $PSScriptRoot $name }
-    $snapshot = Join-Path $inputRoot $name
-    Copy-Item -LiteralPath $original -Destination $snapshot
-    $manifest += [ordered]@{ original = Identity $original; snapshot = Identity $snapshot }
+function Write-NewText([string]$Path, [string]$Text) {
+    $stream = [IO.FileStream]::new($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
 }
-$extractor = Join-Path $project 'tools\extract_product_members.ps1'
-$extractorSnapshot = Join-Path $inputRoot 'extract_product_members.ps1'
-Copy-Item -LiteralPath $extractor -Destination $extractorSnapshot
-$manifest += [ordered]@{ original = Identity $extractor; snapshot = Identity $extractorSnapshot }
-$manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
-$projected = Join-Path $inputRoot 'CompletionProductMembers.cs'
-& $extractor -Source $inputRoot -Out $projected -Members @{
+function Replace-Once([string]$Text, [string]$Before, [string]$After) {
+    if ([regex]::Matches($Text, [regex]::Escape($Before)).Count -ne 1) { throw "Mutation target missing or ambiguous: $Before" }
+    return $Text.Replace($Before, $After)
+}
+$members = @{
     'EtgMultiplayerMod.cs' = @('Magic')
     'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
     'EtgMultiplayerReconnect.cs' = @('MsgRecoveryHandshake', 'RecoveryHandshakeSize', 'RecoveryInput',
@@ -50,51 +47,179 @@ $projected = Join-Path $inputRoot 'CompletionProductMembers.cs'
         'TickClientRecovery', 'ResetCurrentClientForReconnect')
     'EtgMultiplayerHostContinuation.cs' = @('TickClientHostContinuation', 'ResetClientHostContinuation')
     'EtgMultiplayerLifecycle.cs' = @('CoopDownInput', 'CoopResultsInput', 'LifePhaseAlive', 'LifePhaseDowned',
-        'LifePhaseRecovering', 'LifeReasonNone', 'LifeProfileNone', 'CoopLife', 'ProtectCoopPlayer',
-        'ApplyLocalDowning', 'RestoreCoopPlayer', '?ValidateCoopNative', '?ApplyCoopDowningNative',
-        '?RestoreCoopPlayerNative')
+        'LifePhaseRecovering', 'LifeReasonNone', 'LifeReasonFloorLoad', 'LifeProfileNone', 'CoopLife', 'ProtectCoopPlayer',
+        'ApplyLocalDowning', 'RestoreCoopPlayer', 'ValidateCoopNative', 'ApplyCoopDowningNative', 'RestoreCoopPlayerNative')
     'EtgMultiplayerRecoveryCommit.cs' = @('CopyRecoveryVitals', 'RecoveryVitalsSame')
     'EtgMultiplayerVitals.cs' = @('VitalsCoreSize', 'RecoveryHandshakeVitalsOffset', 'RecoveryHandshakeTailOffset',
         'PlayerVitals', 'WriteVitalsCoreRecord', 'WriteVitalsCore', 'ReadVitalsCoreRecord', 'ReadVitalsCore')
 }
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64/v4.0.30319/csc.exe'
-$exe = Join-Path $out 'RecoveryCompletionTests.exe'
-$compiled = @($projected) + @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs',
-    'EtgMultiplayerReliableStream.cs', 'RecoveryCompletionTests.cs' |
-    ForEach-Object { Join-Path $inputRoot $_ })
-if ($hasCompletion) { $compiled += Join-Path $inputRoot 'EtgMultiplayerRecoveryCompletion.cs' }
-$arguments = @('/nologo', '/utf8output', '/langversion:5', "/out:$exe") + $compiled
-if ($hasCompletion) { $arguments += '/define:RECOVERY_COMPLETION' }
+if ($CloneRecovery) {
+    $members['EtgMultiplayerMod.cs'] += 'MaxPeers'
+    $members['EtgMultiplayerLifecycle.cs'] += @('CoopSlotConnected', 'LifeReasonRecovered')
+    $members['EtgMultiplayerRecoveryJournal.cs'] = @('RecoveryDrop', 'ClientRecoveryJournal', 'ValidateClientJournal',
+        'CaptureClientJournal', 'EncodeClientJournal', 'DecodeClientJournal')
+    $members['EtgMultiplayerRecoveryState.cs'] = @('MaxRecoveryBytes')
+    $members['EtgMultiplayerWorld.cs'] = @('WorldEnvelopeSize', 'MsgWorldEnvelope')
+    $members['EtgMultiplayerPickups.cs'] = @('MsgPickupDrop', 'PickupSpawnLength', 'PickupHeaderSize')
+    $members['EtgMultiplayerPickupState.cs'] = @('PickupStateMinimum')
+    $members['EtgMultiplayerRecoveryCommit.cs'] += @('ClientJournalRestore', 'CaptureClientJournalRestore',
+        'CopyRecoveryWallet', 'InstallRecoveryWallet', 'RecoveryBytesSame', 'ClientJournalRestoreIdentified',
+        'ClientJournalRestoreOwned', 'ClientJournalRestoreCurrent', 'ClientJournalRestoreCommitted',
+        'ClientJournalRestoreRenewable', 'RenewClientJournalRestore')
+    $members['EtgMultiplayerVitals.cs'] += @('VitalsEquipBytes', 'VitalsRecordSize', 'MsgVitalsReport',
+        'PendingProjectileContact', 'pendingProjectileContacts', 'WriteVitalsRecord', 'ReadVitalsRecord',
+        'LocalVitalsReady', 'TickPlayerVitals', 'BuildVitalsReportPacket', 'AcceptVitalsReport', 'AcceptPlayerVitals')
+    $members['EtgMultiplayerClone.cs'] = @('TryBeginTeamClone')
+}
+$expected = @{
+    'capture-waiting' = 'clone-capture-True-True'; 'capture-invents' = 'clone-capture-True-False'
+    'publish-waiting' = 'clone-same-floor-same-death'; 'same-floor' = 'clone-cross-floor-renew'
+    'before-death' = 'clone-before-old-death'; 'after-death' = 'clone-ack-new-death'
+    'host-death' = 'clone-host-life-new-death'; 'revived-death' = 'clone-revived-ordinal'
+    'host-lag' = 'clone-host-life-lagging'; 'journal-bit' = 'clone-no-bit'
+    'next-downed' = 'clone-native-alive'; 'snapshot-alias' = 'clone-snapshot-not-journal'
+    'vitals-waiting' = 'clone-same-floor-same-death'; 'clone-consumer' = 'clone-same-floor-same-death'
+    'early-publish' = 'clone-failure-does-not-publish-health'
+}
+$mutations = @{
+    'capture-waiting' = @('if ((journal.vitals.flags & 1) != 0 && localCloneWaiting) journal.vitals.flags |= 4;', '')
+    'capture-invents' = @('if ((journal.vitals.flags & 1) != 0 && localCloneWaiting) journal.vitals.flags |= 4;', 'if ((journal.vitals.flags & 1) != 0) journal.vitals.flags |= 4;')
+    'publish-waiting' = @('if (completion.journalReceipt != null) localCloneWaiting = (completion.after.flags & 4) != 0;', '')
+    'same-floor' = @('&& journal.floor == completion.handshake.floor', '')
+    'before-death' = @('&& completion.before.deaths == journal.vitals.deaths', '')
+    'after-death' = @('&& completion.after.deaths == journal.vitals.deaths', '')
+    'host-death' = @('&& life.deaths <= journal.vitals.deaths', '')
+    'revived-death' = @('&& life.revivedDeaths < journal.vitals.deaths', '')
+    'host-lag' = @('life.deaths <= journal.vitals.deaths', 'life.deaths == journal.vitals.deaths')
+    'journal-bit' = @('&& (journal.vitals.flags & 5) == 5', '')
+    'next-downed' = @('bool cloneWaiting = completion.nextDowned &&', 'bool cloneWaiting =')
+    'snapshot-alias' = @('ClientRecoveryJournal journal = completion.handshake.journal;', 'ClientRecoveryJournal journal = completion.journalReceipt.snapshot;')
+    'vitals-waiting' = @('if (localCloneWaiting) flags |= 4;', '')
+    'clone-consumer' = @('playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 4) != 0', 'playerVitals.TryGetValue(slot, out vitals) && false')
+    'early-publish' = @('completion.started = true;', 'completion.started = true; localCloneWaiting = true;')
+}
+No-Reparse $output
+$null = New-Item -ItemType Directory -Path $output
+$owner = (Get-Acl -LiteralPath $output).Owner
+$scratch = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
-    status = 'INCOMPLETE'; compileCommand = @($compiler) + $arguments; compiler = Identity $compiler
-    compiledInputs = @($compiled | ForEach-Object { Identity $_ }); hasCompletion = $hasCompletion
-    nativeUnityExecution = $false; nativeExecution = 'fixture'; admissionExecution = 'fixture'
-    journalExecution = 'receipt-boundary'; lifecycleExecution = 'projected-product'; persistenceExecution = 'boundary'
+    status = 'INCOMPLETE'; issue = 1085; suite = $(if ($CloneRecovery) { 'clone' } else { 'completion' })
+    sourceDirectory = $source; negativeControl = $NegativeControl; compileExit = $null; testExit = $null
+    checks = 0; failures = @(); cleanup = 'NOT_RUN'; nativeUnityExecution = $false; harmonyExecution = $false
+    projection = @(); compiledInputs = @(); boundaries = @(
+        'Full RecoveryCompletion.cs; complete selected handshake and lifecycle members; Unity calls are fault-injectable stubs.',
+        'Clone suite uses complete CaptureClientJournal/Validate/Encode/Decode, Vitals Tick/build/read/accept and TryBeginTeamClone.',
+        'Inventory, wallet environment, empty NPC sections, admission, file persistence, transport and PrepareLocalClone coroutine are endpoints.',
+        'Initial native journal installation is fixture setup; original journal and real frozen snapshot vitals are separate.',
+        'Renewal uses complete real receipt capture/identity/current/renewable/renew methods and a named existing-receipt branch projection.',
+        'No historical format12 file-envelope sample; no claim of format12 disk-file compatibility or real restart/network/Unity execution.')
 }
 try {
+    $extractor = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/extract_product_members.ps1'
+    $projectionPath = Join-Path $output 'CompletionMembers.cs'
+    $scratch.Add($projectionPath)
+    & $extractor -Source $source -Out $projectionPath -Members $members -Usings @('System.IO', 'System.Net', 'System.Reflection')
+    $projection = [IO.File]::ReadAllText($projectionPath)
+    $completion = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerRecoveryCompletion.cs'))
+    if ($CloneRecovery) {
+        $commitPath = Join-Path $source 'EtgMultiplayerRecoveryCommit.cs'
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($commitPath))
+        $method = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -eq 'RestoreClientJournalTransaction'
+        })
+        if ($method.Count -ne 1) { throw 'Missing restore transaction.' }
+        $existing = @($method[0].DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -eq 'clientJournalRestores.TryGetValue(player, out previous)'
+        })
+        if ($existing.Count -ne 1) { throw 'Missing existing-receipt branch.' }
+        $projection += "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private void FixtureRenewCompletedJournal(ClientRecoveryJournal journal) { PlayerController player = GameManager.Instance.PrimaryPlayer; ClientJournalRestore previous; " +
+            $existing[0].ToString() + ' throw new InvalidOperationException("Fixture requires an existing receipt."); } } }'
+        $result.projection = @(@{ name = 'FixtureRenewCompletedJournal'; source = $commitPath;
+            line = $tree.GetLineSpan($existing[0].Span).StartLinePosition.Line + 1;
+            boundary = 'Only existing-receipt branch; transaction wrapper and first installation excluded.' })
+        if ($NegativeControl -ne 'none') {
+            $mutation = $mutations[$NegativeControl]
+            if ($NegativeControl -in @('capture-waiting', 'capture-invents', 'vitals-waiting', 'clone-consumer')) {
+                $projection = Replace-Once $projection $mutation[0] $mutation[1]
+            } else { $completion = Replace-Once $completion $mutation[0] $mutation[1] }
+        }
+    }
+    $generated = Join-Path $output 'RecoveryProduct.cs'
+    $completionPath = Join-Path $output 'RecoveryCompletion.cs'
+    $exe = Join-Path $output 'RecoveryTests.exe'
+    $scratch.Add($generated); $scratch.Add($completionPath); $scratch.Add($exe)
+    Write-NewText $generated $projection
+    Write-NewText $completionPath $completion
+    foreach ($path in @($generated, $completionPath)) {
+        $parsed = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path))
+        $parseErrors = @($parsed.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
+        if ($parseErrors.Count) { throw "Generated source parse failed: $path $parseErrors" }
+    }
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $compiled = @($generated, $completionPath, (Join-Path $PSScriptRoot 'RecoveryCompletionTests.cs')) +
+        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerMeterWire.cs', 'EtgMultiplayerReliableStream.cs' | ForEach-Object { Join-Path $source $_ })
+    $define = 'RECOVERY_COMPLETION'
+    $main = 'RecoveryCompletionMain'
+    if ($CloneRecovery) {
+        $compiled += @('CloneRecoveryBoundaries.cs', 'CloneRecoveryTests.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ })
+        $define += ';CLONE_RECOVERY'; $main = 'CloneRecoveryMain'
+    }
+    $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
+        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
+        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
+        "/define:$define", "/main:$main", "/out:$exe") + $compiled
+    $result.compiledInputs = $compiled
     $compileLog = @(& $compiler @arguments 2>&1 | ForEach-Object { [string]$_ })
     $result.compileExit = $LASTEXITCODE
-    $compileLog | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
-    $result.compileLog = Identity (Join-Path $out 'compile.log')
-    if ($result.compileExit -ne 0) {
-        $compileLog | Write-Output
-        throw 'Recovery completion fixture compilation failed.'
-    }
-    $result.executable = Identity $exe
-    $result.testCommand = @($exe)
+    Write-NewText (Join-Path $output 'compile.log') ($compileLog -join "`n")
+    if ($result.compileExit -ne 0) { throw 'Compilation failed; not negative-control evidence.' }
     $testLog = @(& $exe 2>&1 | ForEach-Object { [string]$_ })
     $result.testExit = $LASTEXITCODE
-    $testLog | Set-Content -LiteralPath (Join-Path $out 'tests.log') -Encoding utf8
-    $result.testLog = Identity (Join-Path $out 'tests.log')
+    Write-NewText (Join-Path $output 'tests.log') ($testLog -join "`n")
     $testLog | Write-Output
-    $summaries = @($testLog | Where-Object { $_ -match '^RECOVERY-COMPLETION checks=(\d+) failures=(\d+) ' })
-    if ($summaries.Count -ne 1) { throw 'Missing unique recovery completion summary.' }
-    [void]($summaries[0] -match '^RECOVERY-COMPLETION checks=(\d+) failures=(\d+) ')
-    $result.checks = [int]$Matches[1]; $result.failures = [int]$Matches[2]
-    $result.status = if ($result.testExit -eq 0 -and $result.failures -eq 0) { 'PASS_OFFLINE_NOT_NATIVE' } else { 'COUNTEREXAMPLES' }
+    $result.checks = @($testLog | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
+    $result.failures = @($testLog | Where-Object { $_ -match '^FAIL ' })
+    $result.executionErrors = @($testLog | Where-Object { $_ -match '^ERROR ' })
+    if ($result.executionErrors.Count) { throw 'Unexpected fixture exception; not negative-control evidence.' }
+    $prefix = if ($CloneRecovery) { 'CLONE-RECOVERY' } else { 'RECOVERY-COMPLETION' }
+    $summaries = @($testLog | Where-Object { $_ -match "^$prefix checks=(\d+) failures=(\d+) " })
+    if ($summaries.Count -ne 1) { throw 'Missing unique summary.' }
+    [void]($summaries[0] -match "^$prefix checks=(\d+) failures=(\d+) ")
+    if ([int]$Matches[1] -ne $result.checks -or [int]$Matches[2] -ne $result.failures.Count -or $result.checks -eq 0) { throw 'Summary/count mismatch.' }
+    if ($NegativeControl -eq 'none') {
+        if ($result.testExit -ne 0 -or $result.failures.Count) { throw 'Positive behavioral counterexample.' }
+        $result.status = 'PASS_OFFLINE_ONLY'
+    } else {
+        $result.expectedFailure = $expected[$NegativeControl]
+        $named = @($result.failures | Where-Object { $_.StartsWith('FAIL ' + $result.expectedFailure + ' ', [StringComparison]::Ordinal) })
+        if ($result.testExit -ne 1 -or $named.Count -ne 1) { throw 'Expected named behavioral failure not reached.' }
+        $result.status = 'EXPECTED_BEHAVIOR_FAILURE'
+    }
+} catch {
+    $result.status = 'FAIL'; $result.error = $_.Exception.ToString(); $result.scriptStackTrace = $_.ScriptStackTrace
+    throw
+} finally {
+    try {
+        No-Reparse $output
+        if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+                ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+        if ($consumers.Count) { throw 'Output has an active consumer.' }
+        foreach ($path in $scratch) {
+            if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ne $output) { throw 'Scratch outside output.' }
+            No-Reparse $path
+            if (Test-Path -LiteralPath $path) {
+                if ((Get-Item -LiteralPath $path).PSIsContainer -or (Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'Scratch owner/type changed.' }
+            }
+        }
+        foreach ($path in $scratch) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false } }
+        $result.cleanup = 'SCRATCH_REMOVED_LOGS_RETAINED'
+    } catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message; throw }
+    finally {
+        Write-NewText (Join-Path $output 'result.json') ($result | ConvertTo-Json -Depth 10)
+        Write-Output "RESULT $output"
+    }
 }
-finally {
-    $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
-    Write-Output "RESULT $out"
-}
-if ($result.testExit -ne 0) { exit 1 }

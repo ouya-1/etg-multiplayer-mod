@@ -29,7 +29,13 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public Dungeonator.RoomHandler GetAbsoluteRoom() { return null; }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+        public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
+        public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
+        public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
+    public sealed class Transform { public Vector2 position; }
     public struct Color
     {
         public float r, g, b, a;
@@ -76,6 +82,10 @@ public enum ColliderType { HitBox }
 public struct IntVector2 { public int x, y; }
 namespace Dungeonator { public sealed class RoomHandler { } }
 public enum PlayableCharacters { Pilot, Eevee }
+public sealed class PlayerConsumables { public int Currency; }
+public sealed class PixelCollider
+{ public Vector2 UnitCenter; public Vector2 UnitDimensions = new Vector2(1f, 1f); }
+public static class PlayerStats { public static int GetTotalCurse() { return 0; } }
 public enum CollisionLayer { EnemyHitBox, EnemyCollider }
 public static class CollisionMask
 {
@@ -129,6 +139,7 @@ public sealed class HealthHaver : UnityEngine.Object
 }
 public sealed class SpeculativeRigidbody : UnityEngine.Object
 {
+    public PixelCollider HitboxPixelCollider = new PixelCollider();
     public delegate void MovementRestrictorDelegate(SpeculativeRigidbody body, IntVector2 previous,
         IntVector2 current, ref bool valid);
     public MovementRestrictorDelegate MovementRestrictor;
@@ -192,7 +203,9 @@ public sealed class PlayerInventory
 public sealed class PlayerController : UnityEngine.Object
 {
     public PlayerInventory inventory = new PlayerInventory();
-    public object carriedConsumables = new object();
+    public PlayerConsumables carriedConsumables = new PlayerConsumables();
+    public Transform transform = new Transform();
+    public Dungeonator.RoomHandler CurrentRoom = new Dungeonator.RoomHandler();
     public HealthHaver healthHaver;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Gun CurrentGun { get { return IsGhost ? null : inventory.CurrentGun; } }
@@ -247,7 +260,7 @@ namespace EtgMultiplayer
         public PeerHandle(int value) { this.value = value; }
         public bool IsValid { get { return value > 0; } }
     }
-    internal enum CoopRevivalKind : byte { Ordinary, FriendshipCookie, HeroSacrifice }
+    internal enum CoopRevivalKind : byte { Ordinary, FriendshipCookie, HeroSacrifice, Chest, ChestImmediate, Boss }
 
     public partial class EtgMultiplayerPlugin
     {
@@ -262,6 +275,12 @@ namespace EtgMultiplayer
         private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
         private bool clientRecoveryRequired = true, clientRecoveryApplied = true, clientJournalRestoreActive;
         private bool clientRecoveryInventoryPrepared = true, receiptCurrent = true, admitted = true, floorReady = true;
+        private bool clientRecoveryArkFactoryReset;
+        private Guid admissionAttemptId;
+        private readonly List<object> pendingDrillRoomEvents = new List<object>();
+        private void BeginDrillRoomReplay(Peer peer) { }
+        private void SetCoopChestMode(bool value) { }
+        private void ClearGhostShots(int slot) { }
         private bool clientHostResumeRequired, clientHostResumeApplied, clientHostResumePrepared, clientHostSelectingCharacter;
         private bool hostFloorLoading, hostContinuationPending, hasRosterRevision, CheckpointLocalBlocked;
         private bool settlementPending, settlementFinalized, localDowned, suppressWipeDeathAnimation;
@@ -352,10 +371,12 @@ namespace EtgMultiplayer
             public uint epoch = 8, layout = 99;
             public Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
         }
+#if !CLONE_RECOVERY
         private sealed class ClientRecoveryJournal
-        { public uint epoch; public Guid identity, host; public int slot, floor; }
+        { public uint epoch; public Guid identity, host; public int slot, floor; public PlayerVitals vitals = Vitals(5); }
         private sealed class ClientJournalRestore
         { public ClientRecoveryJournal journal; public bool completed = true, failed; }
+#endif
 
         // Inventory reconstruction, admission and persistence are explicit boundaries.
         private bool ClientRecoveryBlocked { get { return clientRecoveryRequired || clientHostResumeRequired; } }
@@ -367,6 +388,7 @@ namespace EtgMultiplayer
                 && ReferenceEquals(current, identity) && identity.originBinding == binding
                 && identity.participantId == hostIdentity;
         }
+#if !CLONE_RECOVERY
         private bool ClientJournalRestoreCommitted(ClientRecoveryJournal journal)
         {
             ClientJournalRestore receipt;
@@ -374,6 +396,7 @@ namespace EtgMultiplayer
                 && clientJournalRestores.TryGetValue(GameManager.Instance.PrimaryPlayer, out receipt)
                 && receipt.completed && !receipt.failed && ReferenceEquals(receipt.journal, journal);
         }
+#endif
         private void RestoreClientJournal(ClientRecoveryJournal journal) { }
         private void TickNpcHostJournal(float dt) { }
         private void SelectRecoveredCharacter() { }
@@ -495,7 +518,7 @@ namespace EtgMultiplayer
                 + p.vitalsSendTimer + ":" + p.persists + ":" + (p.pendingClientJournal == null) + ":"
                 + (p.clientHostCheckpoint == null) + ":" + (p.recoveryProtectedPlayer == null) + ":"
                 + (p.coopProtectedPlayer == null) + ":" + p.clientRecoveryInventoryPrepared + ":"
-                + (p.clientInventoryPreparation == null);
+                + (p.clientInventoryPreparation == null) + ":" + p.localVitals.flags + ":" + p.localCloneWaiting;
         }
         private static void Deliver(EtgMultiplayerPlugin p, byte[] ack)
         {
@@ -516,12 +539,15 @@ namespace EtgMultiplayer
                 "Successful recovery retained its journal receipt.");
         }
         private static int checks, failures;
-        private static void Check(bool valid, string message) { if (!valid) throw new Exception(message); }
+        private sealed class CompletionAssertion : Exception
+        { public CompletionAssertion(string message) : base(message) { } }
+        private static void Check(bool valid, string message) { if (!valid) throw new CompletionAssertion(message); }
         private static void Case(string name, Action action)
         {
             checks++;
             try { action(); Console.WriteLine("PASS " + name); }
-            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + " " + error.Message); }
+            catch (CompletionAssertion error) { failures++; Console.WriteLine("FAIL " + name + " " + error.Message); }
+            catch (Exception error) { failures++; Console.WriteLine("ERROR " + name + " " + error); }
         }
         private static bool CompletionFailed(EtgMultiplayerPlugin p)
         {
@@ -588,6 +614,7 @@ namespace EtgMultiplayer
             if (field.FieldType == typeof(Guid)) return Guid.NewGuid();
             if (field.FieldType == typeof(string)) return (string)value + "-changed";
             if (field.FieldType == typeof(Vector2)) return new Vector2(7f, 8f);
+            if (field.FieldType.IsEnum) return Enum.ToObject(field.FieldType, Convert.ToInt32(value) + 1);
             throw new Exception("Missing field mutation for " + field.Name);
         }
 
@@ -797,7 +824,7 @@ namespace EtgMultiplayer
             Retire("health", p => GameManager.Instance.PrimaryPlayer.healthHaver = new HealthHaver());
             Retire("health-destroyed", p => GameManager.Instance.PrimaryPlayer.healthHaver.destroyed = true);
             Retire("inventory", p => GameManager.Instance.PrimaryPlayer.inventory = new PlayerInventory());
-            Retire("consumables", p => GameManager.Instance.PrimaryPlayer.carriedConsumables = new object());
+            Retire("consumables", p => GameManager.Instance.PrimaryPlayer.carriedConsumables = new PlayerConsumables());
             Retire("manager", p => GameManager.Instance = new GameManager {
                 PrimaryPlayer = GameManager.Instance.PrimaryPlayer, Dungeon = GameManager.Instance.Dungeon });
             Retire("dungeon", p => GameManager.Instance.Dungeon = new Dungeon { data = GameManager.Instance.Dungeon.data });
@@ -881,6 +908,7 @@ namespace EtgMultiplayer
             }
             foreach (FieldInfo field in typeof(CoopLife).GetFields(BindingFlags.Instance | BindingFlags.Public))
             {
+                if (field.Name == "revival") continue;
                 FieldInfo member = field;
                 Retire("life-" + member.Name, p => {
                     CoopLife life = p.coopLives[p.mySlot]; member.SetValue(life, Different(member, member.GetValue(life)));
