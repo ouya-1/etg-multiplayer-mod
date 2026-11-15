@@ -32,7 +32,9 @@ Dewey旧源对照已只读核`%TEMP%/etgm-npc-personal-check-1b64389b3c6546bab3e
 
 Dewey新源结果位于`%TEMP%/etgm-npc-personal-check-16aa7332932c4c45967186801eba9658`，已只读核result、run及compile日志：冻结`17b5abd5`产品/fixture（report记录WORKTREE），`Case=manservantes / Mutation=none`，compile0、44警告，test0、106项/0失败/errors0，主线回传outer0。旧源因前提失败提前停止相应用例，所以断言数较少。两次scratch均由runner清除、日志保留；原report的issue=10保持原样，现入口关联1073。两次仅定向manservantes，未重跑旧477/7负控；结果不代表最新main合入后的最终组合完整编译或独立窄核。当前票面0/3不补勾，不将旧1059结果移作本票通过。
 
-确认Dewey旧新结果落盘、scratch清理完成后，以`6e3ef7eb`正常merge `5c1b79fa`，第二父项即该main；无冲突，未rebase或重贴文件。保392的PickupState/Pickups/WorldLoot/journal恢复接线及其ClientJournalFormat13，个人fixture自动合入`NPCCellKeyItem`依赖声明。整合后相对main包括具名条件、定向fixture/runner、本文侍从段、PluginVersion/CompatibilityRevision两处常量及下述392等价早返回。最终组合完整编译与整合窄核交主线，作者不执行、不将整合前106/0冒作新组合结果；本票未部署或发行。
+确认Dewey旧新结果落盘、scratch清理完成后，以`6e3ef7eb`正常merge `5c1b79fa`，第二父项即该main；无冲突，未rebase或重贴文件。保392的PickupState/Pickups/WorldLoot/journal恢复接线及其ClientJournalFormat13，个人fixture自动合入`NPCCellKeyItem`依赖声明。整合后相对main包括具名条件、定向fixture/runner、本文侍从段、PluginVersion/CompatibilityRevision两处常量及下述392等价早返回。
+
+最终`2d247c3c`由Dewey独立完整编译：499源/18引用/63PNG，0错误/102警告，compiler与实际outer均0，子进程EXITED/drained。独占TEMP `issue4-candidate-build-62ede32a3c07450b814312d0ad8f298b`保result及DLL，scratch清理DELETED、无残留；未重跑侍从106、个人477或392，整合前定向结果与最终编译分开。本票未实机、部署或发行。
 
 refs #1065：按Erdos独核补充，在CaptureNpcJailRecovery完成held/flags采集后、scene读取前加入`if (rooms.Count == 0) return saved;`，保非null恢复对象及已采字段，省去空房集合必无结果的FSM全量扫描，不加缓存/注册表，不改其它r2链；无耗时收益测量、不新增或重跑专测，完整编译使用此次最终组合，#1065仍4/4（本轮+0）。
 
