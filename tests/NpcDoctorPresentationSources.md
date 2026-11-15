@@ -112,6 +112,6 @@
 
 ## 最终主线组合（完整编译待执行）
 
-证据提交 `87e92ad6` 后正常merge指定main `67600025`，不rebase或重贴文件。仅两文件发生冲突：`EtgMultiplayerMod.LateUpdate`同时保留Gunsling的TickNpcGunslingTasks(true)和医生TickDoctorPresentation；`EtgMultiplayerNpcInteraction`同时保留两者安装调用及partial声明。主线Clone恢复、选角、取消加入、玩家网格和目标选择等变更随正常合并保留。用户已明确授权继续正常整合最新main，不将“仅docs”作为整合限制；后续主线合并事实在完成后记录。
+证据提交 `87e92ad6` 后正常merge指定main `67600025`，形成 `860337cd`，不rebase或重贴文件。仅两文件发生冲突：`EtgMultiplayerMod.LateUpdate`同时保留Gunsling的TickNpcGunslingTasks(true)和医生TickDoctorPresentation；`EtgMultiplayerNpcInteraction`同时保留两者安装调用及partial声明。主线Clone恢复、选角、取消加入、玩家网格和目标选择等变更随正常合并保留。随后正常merge当前fetch所见origin/main `07427114`，无冲突，保留#1108换主机与F9停止显式离会的源码、夹具及证据；医生产品语义没有追加修改。
 
 版本只将主线 `0.304.0 / compat304` 升为分配给医生的 `0.305.0 / compat305`，CJ14/HCP14及wire255不变，不改Ox候选。该组合只做合并差异、待提交内容和提交后安全检查，没有作者编译/测试；旧503源构建及77/24局部结果仍绑定原候选，不能当本组合完整编译结果。

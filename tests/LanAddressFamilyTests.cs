@@ -46,6 +46,8 @@ namespace EtgMultiplayer
         private void PrepareClientRecovery(PeerHandle handle) { prepareCalls++; }
         private void ClearPeerState() { clearPeerCalls++; }
         private void ClearEnemies() { clearEnemyCalls++; }
+        private void LeaveNetworkSession(string reason, bool notifyPeers)
+        { throw new InvalidOperationException("Unexpected session replacement in address-family fixture"); }
         private void SetManualPeer(PeerHandle handle) { setPeerCalls++; manualPeer = handle; HasManualPeer = true; }
         private string ConnectionText(PeerHandle handle) { return handle.id.ToString(); }
         private void LogBoth(string text) { logCalls++; }
