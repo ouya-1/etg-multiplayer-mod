@@ -10,6 +10,8 @@
 
 2026-11-15 #1112 相邻夹具维护基于正常合入 `00e8b51a` 的产品：共享空 `ChainBulletsModifier.DoChain` 与 `Vector2.GetAbsoluteRoom` 仅满足新增安装依赖，不验证Chain行为。runner为Spawn定义 `PLAYER_PROJECTILE_TARGETS_SPAWN`，沿用本套已有 `SpeculativeRigidbody.UnitCenter`，排除共享简化刚体以免重复类。原16项行为断言、抽取及真基线预期保持；本轮仅编辑，未编译、未测试、未调用API，旧结果不改写，未用WINDOW。
 
+2026-11-15 #1115 必要相邻维护：clean 树正常合入 `origin/main c7903dc5` 后，共享模型只补空 `InstantlyDamageAllProjectile.Move` 和调用即抛出的 `RoomHandler.ApplyActionToNearbyEnemies` 安装依赖。`fc1b4fda` 的条件定义、已有 `Vector2.magnitude`、Spawn16断言与真基线保持；不改变TEMP原生替换，范围选敌另由独立 #1115 夹具覆盖。本轮未编译、未测试、未调用API，旧结果不改写，未用WINDOW。
+
 原生源仅抽取到TEMP，不入库、不改写方法体：
 
 - `SpawnProjModifier.cs`：全部字段和枚举、完整 `SpawnPos` 属性、完整 `Update`、完整 `SpawnProjectile`。未抽取碰撞分支及其三个handler。保留字段原始初始化值和属性标记；fixture显式设置已确认198的flight/complex/aimed=true、2秒、每次1发输入。

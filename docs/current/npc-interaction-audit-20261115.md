@@ -68,6 +68,8 @@
 
 继续确认Winchester、Lost、Synergrace和医生本人服务同层新进程缺口，实际FSM和正常反例见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。Winchester进入具名隔离实现，末发/结算仍须明确恢复边界；其它服务待最小完整候选后配Issue/PR，不将来源或旁观显示已验误作本人服务恢复已验。教程及鼠偷取审查继续，整体未完成。
 
+已为Winchester缺链建立[#1126](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1126)，验收限定为付款阶段/四靶状态/房型反弹参数/结算与奖励终态四项；对应修复PR待隔离实现，不以库存恢复或重新开始小游戏代替。
+
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。

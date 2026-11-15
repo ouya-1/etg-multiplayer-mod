@@ -169,6 +169,10 @@ public class SpawnProjModifier : Component
     private Projectile p;
     private void Update() { }
 }
+public class InstantlyDamageAllProjectile : Projectile
+{
+    private void Move() { }
+}
 #if !PLAYER_PROJECTILE_TARGETS_CHAIN
 public class ChainBulletsModifier : Component
 {
@@ -204,6 +208,8 @@ namespace Dungeonator
         public ActiveEnemyType lastType;
         public AIActor GetRandomActiveEnemy(bool allowHarmless = true)
         { throw new NotSupportedException("Spawn suite must extract the native random query"); }
+        public void ApplyActionToNearbyEnemies(Vector2 position, float radius, Action<AIActor, float> action)
+        { throw new NotSupportedException("Instant area behavior belongs to its dedicated fixture"); }
         public List<AIActor> GetActiveEnemies(ActiveEnemyType type)
         {
             queries++;

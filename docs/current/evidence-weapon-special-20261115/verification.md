@@ -30,7 +30,19 @@ TEMP为etgm-chain1112-{current,baseline}-20261115-r1、etgm-continuous-muzzle-11
 
 PR1114已合入36ddf424，#1112/#1113正文各3/3（+3）、关闭与短评论回读，源码已合入、实机未验。合并同时main加入医生PR1102及兼容306，因此原503源full只代表合前组合；已独立另跑postmerge r2绑定36ddf424，505源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-continuous-full-20261115-r2仅保result，cleanup=DELETED/confirmed、residual=[]。focused方法不变未重复；发行/安装与父总表不动。
 
-## 早期验证表
+## #1115：相机范围选敌
+
+产品1c90b0c1整合ac9ad032，true baseline00e8b51a。仅在InstantlyDamageAllProjectile.Move唯一ApplyAction调用追加this，本端client复用当前floor/弹丸room复制体，保原负radius、严格平方距离、lambda实距和原ProcessEnemy；host/offline/foreign回原私有activeEnemies。实际481 charge.25与618 strong1.5资源是已有只读来源，fixture没有加载prefab；只修选敌，不称618慢速或全玩法同步。产品独立静核接受。
+
+fixture00498e17整合838db470，外部完整Instant类、原Projectile Owner/OwnerName/ModifiedDamage、原房间action/两种GetAbsoluteRoom只抽TEMP；真实Harmony installer→Move/ProcessEnemy→NetworkDamagePrefix→Before/TryFind/Queue进入实际32B包。HealthHaver为模型、传输仅记录，未执行完整combat installer/postfix、ACK/host接收、slow迭代/Unity/视听；DamageToBosses属性是恒3输入桩（索引桩0而原生22），只证明实际乘法和包值。
+
+r1实际当前18/0、真基线8过/10指定失败，但独核P2确认异房目标在100半径外，不能独立证明房间排除，旧结果按此限制保留。c686259b在同一case原探针后加Fresh/shot(249,10)、同房(248,14)、异房(251,14)，两目标都在100内，只同房进入visits/sent；case18及十条精确失败名/消息保持，差量独核接受。修后r2绑定c686259b当前18/0/0、真基线8过/10指定失败/0ERROR，Roslyn.Emit成功，warnings99/92（CS1701×90/83、CS0649×7、CS0169×2），0error/hidden，test0/1、runner0、stderr空。TEMP/etgm-instant1115-{current,baseline}-20261115-r{1,2}已清生成源/exe/DLL，保日志/spans/result。补探针为fixture纠正，不当新产品修复；没有重跑旧失败或改旧结果。
+
+相邻维护66210d0e整合270ad0e9，只给共享fixture新增Instant.Move安装空壳及调用即抛的Room action，四套断言保持，独核接受。Current Homing10/0（270ad0e9）、Bore16/0、Spawn16/0、Chain18/0（后3为仅合NPC文档的1446a4fb），warnings3/4/3/3、0error、compiler/test/runner均0。TEMP/etgm-instant1115-{homing,bore,spawn,chain}-20261115-r1已清生成物；无负控重跑。
+
+合前full r1绑定838db470为505源；postmerge r2绑定fc7ee486，保并行Ox后为508源、compat307。两套均63资源/18引用、0error/103warnings、compiler/runner0，TEMP/etgm-instant-area-full-20261115-r{1,2}仅保result，DELETED/confirmed、residual=[]。PR1116合入fc7ee486，#1115正文3/3（+3）、关闭/短评论回读，源码已合入、实机未验。不部署发行，未用WINDOW，API清理旧拒绝保持、不绕过。
+
+## 早期结果表
 
 | 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
 |---|---|---|---|
