@@ -105,11 +105,13 @@
 
 主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。传送原型#1063/PR1067另按自身证据合关4/4。
 
-### #1083 / 草稿PR1084：个人菜单阻止后台选角/选枪输入
+### #1083 / PR1084已合入：个人菜单阻止后台选角/选枪输入
 
 基线`9b1abece`。个人菜单不置全局IsPaused，原生Foyer.HandleCharacterSelect和GameUIRoot.HandleMetalGearGunSelect仍直接读它：前者无PrimaryPlayer时仍导航/确认，后者UI输入绕过身体override。两处真实MoveNext接已有PersonalPauseInputTranspiler，保原选角刚关菜单抑制、轮盘提交/锁清理和独立倍率来源。不新增全局暂停，不清其它输入锁。普通图鉴关闭永久锁未证实，不改它；原#419/#420的3/4与实机缺证保持。
 
 已融合NPC PR1082与武器PR1080/源码301；3/3（+3）仅源码离线。最终完整编译501/0错/102警告；旧pause静态16/16、输入hooks14/0与三负控、gun静态7/7成立。完整原选角/轮盘首轮180/0，保wheel误关菜单断言缺失/Flush替身过度清动作的局限；修订后208/0及六业务负控成立，产品/最终夹具独核无阻断。[证据](evidence-flow1083-20261115/verification.md)。未实机/部署/发行，未用WINDOW。
+
+PR1084已合入`58073f0e`，#1083按源码已合入、实机未验关闭；合入时本地HEAD与origin/main一致，未部署。
 
 ### #1085 / 草稿PR1086：同层重启恢复Clone等待资格
 
@@ -119,7 +121,11 @@
 
 基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具把该缺陷记为PASS，正在纠正并补真实负控；0/3（+0），不改原#494证据。未实机/部署/发行，未用WINDOW。
 
-取消加入另已确认pendingClientJournal残留可阻塞随后自建房出发，Connecting清manualPeer前也缺现有leave通知；正核最小退出清理与Steam边界，未实施不先开票。
+### #1094 / 草稿PR1095：取消加入退休恢复待办并通知主机
+
+基线`58073f0e`，主树`etgm-play-flow-20261115`切`fix/flow-cancel-join-recovery-20261115`。未准入即可设置的pendingClientJournal在取消后残留，能阻塞随后自建房；已准入但仍Connecting时取消也漏leave。现先以旧句柄发既有leave，再走ResetLocalSessionState，最后保原Steam取消和页面返回。回厅原退休尾部提为共用RetireSessionRecovery，离会先释放保护/退休本次恢复，保available记录和磁盘，不安排旧角色重选。普通断线恢复不接终止清理，不改GUID生命周期。0/3（+0），产品已推，独立夹具/核验进行中。
+
+英雄续审已读完整原生死亡/坑恢复尾部与完成回执：自动超时重连保内存，显式重连会清；已授权牺牲由CoopLife驱动，不能仅由journal缺bit8判故障。牺牲中途进程退出没有完整协程断点恢复保证，未据此声称已通过或另开无实现票。
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
 
