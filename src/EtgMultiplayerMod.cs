@@ -8186,6 +8186,7 @@ namespace EtgMultiplayer
         // 清理序列只有一处，不会再漂。调用者各自负责：落盘、通知对端、Steam teardown、linkError 文案、UI 去向。
         private void ResetLocalSessionState()
         {
+            RetireSessionRecovery();
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
             TickNpcConversationLocks(true);
