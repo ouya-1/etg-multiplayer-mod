@@ -95,4 +95,6 @@ Erdos独核接受产品与夹具限定范围。晚生实体是合成输入，不
 
 最终组合接入#1047、最新武器和隐藏入口：f25bd914/compat291完整编译**494源、18引用、63PNG，0错/102警告，compiler/runner均0**，独立执行者Dewey；输出`%TEMP%/etgm-npc-truth-hidden-candidate-fe02b30c90914a0494e8012ecc7f7254`，compile已清、DLL保当前候选。前一组合53aa217e的493源0错在`etgm-npc-truth-gunsling-candidate-62530504c66748b1ad3fde1ac30aee8f`，归属分开，未重复局部。随后16个非Truth夹具仅补范围外接口、ChestRevival非法bit4改bit8，产品未变。
 
+PR1055已合入；#1046与#1047均按原限定源码/离线3/3关闭，源码已合入、实机未验，父#10保持开放，不将行政关闭作为原生验收。
+
 有限兼容代表未通过，保为既有基础设施阻断：ChestRevival在`%TEMP%/etgm-npc-truth-chest-revival-d0ac6f49788342b3941066557ba99e29`编译4错，缺既有SellPit常量及两个接口，测试未执行，scratch已清。Fireplace normal在`%TEMP%/etgm-npc-truth-fireplace-41dd128cbf654137ae16795a25b56b80`因原owner检查拒绝，编译未开始、cleanup也BLOCKED；目录保留，不换方式绕保护。它们不是Truth行为失败，也不能写成其它环境回归通过；未扩大修复无关旧夹具。
