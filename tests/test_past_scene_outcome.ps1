@@ -1,11 +1,14 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$BaselineRevision = '',
     [switch]$ExpectRegression
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
+$source = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$sourceProject = Split-Path -Parent $source
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not $output.StartsWith($tempRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
@@ -25,10 +28,10 @@ try {
     $sources = @{}
     foreach ($name in @('EtgMultiplayerPastScene.cs', 'EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
         $sources[$name] = if ($BaselineRevision) {
-            $text = & git -C $project show ($BaselineRevision + ':src/' + $name)
+            $text = & git -C $sourceProject show ($BaselineRevision + ':src/' + $name)
             if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline $name" }
             $text -join "`n"
-        } else { [IO.File]::ReadAllText((Join-Path $project ('src/' + $name))) }
+        } else { [IO.File]::ReadAllText((Join-Path $source $name)) }
     }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
@@ -48,7 +51,9 @@ try {
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $output 'PastSceneOutcomeTests.exe'
-    $compile = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$executable" @generated (Join-Path $PSScriptRoot 'PastSceneOutcomeTests.cs') 2>&1)
+    $defines = @()
+    if ($sources['EtgMultiplayerPastSceneWire.cs'].Contains('enum ViewFlags')) { $defines += '-define:PAST_SCENE_VIEW_FLAGS' }
+    $compile = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$executable" @defines @generated (Join-Path $PSScriptRoot 'PastSceneOutcomeTests.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     $generated.Add($executable)
     Set-Content -LiteralPath (Join-Path $output 'compile.log') -Value ($compile -join [Environment]::NewLine) -Encoding utf8
@@ -65,7 +70,8 @@ try {
     $summary = [regex]::Match(($testOutput -join "`n"), 'PAST_OUTCOME checks=(\d+) failures=(\d+) native=false')
     [ordered]@{
         issue = 1011
-        sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { & git -C $project rev-parse HEAD })
+        sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { & git -C $sourceProject rev-parse HEAD })
+        sourceDirectory = $source
         sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE' })
         scope = 'Actual prefix, complete frame consumer and wire codecs; game objects, visual work, settlement request and network are stand-ins'
         native = $false; window = 'NOT_USED'; compileExit = $compileExit; testExit = $testExit

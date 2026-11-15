@@ -76,7 +76,11 @@ namespace EtgMultiplayer
     {
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, pastSceneActive = true, IsClient, pastSceneApplyingControl;
-        private PastSceneWire.Frame pastSceneViewFrame, pastScenePlayerFrame;
+        private PastSceneWire.Frame pastSceneViewFrame, pastScenePlayerFrame, pastSceneWorldFrame;
+        private float pastSceneDiscoverAt;
+#if PAST_SCENE_VIEW_FLAGS
+        private PastSceneWire.ViewFlags pastSceneViewFlags;
+#endif
         private readonly HashSet<uint> pastSceneEndedViews = new HashSet<uint>();
         private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
         private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
