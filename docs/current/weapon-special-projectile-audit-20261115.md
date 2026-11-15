@@ -4,7 +4,7 @@
 
 本批[PR #998](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/998)已合入main并按用户口径关四票：#667为2/4（+2，R1/R2未验），#987/#988/#990各3/3（+3，仅限定源码/离线）。最终组合含并行NPC变更，已另做完整编译通过；父#23/#373仍开放，全量Goal继续。
 
-第二批基线`a638272f`：#1000目录ID顺序/首次终态发布/版本切换游标已PR1008合关3/3，当前9场景0失败、修前同夹具7失败，独立源审和完整488源编译通过；正文残留旧PR/进度/未勾选已纠正，本次+0。#1005原生先死亡的池状态恢复、#1007爆炸权威几何仍在隔离候选实现/验证；后者须扩单条终态并升级compat，不能按第一次HitEffects碰撞猜爆炸。
+第二批基线`a638272f`：#1000已PR1008合关3/3，9场景0失败、修前7失败，源审和完整编译通过；正文残留旧PR/进度/未勾选已纠正，本次+0。#1005原生先死亡池状态恢复与#1007独立爆炸几何均已离线正反控、独核及最终组合完整编译，待PR；源码compat285/plugin0.285.0、wire255，未发行。#1015切换/末发模板已关联隔离候选，尚未验收。
 
 ## 本轮修复范围
 
@@ -15,10 +15,16 @@
 | [#988](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/988) | 终态按无用源采样时间分包挤占12包预算；广播到每个收件人都会扣共享预热 | 终态在原owner/目标域合批；模型记账每个已发送源版本一次 | 独核通过；production136/0、model16/0，修前7目标失败 |
 | [#990](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/990) | 前面候选的同帧/同图集弱匹配遮住后面的真实模板名称 | 名称→同帧→图集分级搜索，每级先源枪后全库；单模块扫描不再创建临时List | 独核通过；11/0，修前7目标失败 |
 | [#1000](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1000) | 主机发现顺序ID与客机排序ID不一致；首次终态资源新增不发布，定向流保旧游标 | 按Compare插入并统一发布，已有项直接返回，新增目录清定向游标 | 实际定义/目录/终态/模板解析9/0、修前7失败；完整编译0错误、102警告与独核通过 |
+| [#1005](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1005) | live remote原生先死亡移除身份后，回池漏Stop/Restore；重借清掉未恢复列表 | 原生事件删身份前注销表现并恢复组件；原生Arc跳过额外OnDespawned，保正常网络退休 | 实际创建/订阅/死亡/池前缀/重借/退休10/0，修前10中5失败；独核及完整编译通过，旧r1编译失败保留 |
+| [#1007](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1007) | 首次HitEffects几何不能代表真实Explode位置/法线；arm B固定12B容不下扩展 | 捕获Explode实参，44B独立几何驱动VFX/旋转/debris；仅12B复用scratch | 17场景155/0，修前143中52失败；独核及最终完整编译通过，实机未验 |
 
 `tools/inspect_weapon_projectile_resources.py`只读取安装资源中的默认/rawVolley普通与蓄力绑定，不包含final/alternate或运行时协同。328大弹的AfterImage为0.05秒间隔、0.2秒寿命、0.05最小位移、浅绿RGBA、targetHeight=-2；390高低档弹名称不同但均为sprite241/collection2926577187181167723。高档另带InstantProjectileEffectModifier。相同帧不证明本体像素不同，#990证明模板身份选择错误。反编译文件与资源不入Git。
 
 全DB只读扫描得到379把Gun、755条模块/变体绑定（重复资源可多次出现，非验收分母）。BlackHoleDoer对应169；CerebralBoreProjectile对应362/393/624/717；Helix对应230/274/612/708；InputGuided对应372/477/744；SpawnProjModifier同时启用complex与瞄敌字段对应198。InstantlyDamageAll对应481/618；本次范围未找到InstantDamageOneEnemy，不能将类存在直接说成可用原版枪触发。未扫描分支仍按范围声明保留。
+
+另由独立只读审查核379把Gun的final/alternate/reload字段（不是以上工具已支持这些分支）：395/464实际IsTrickGun换弹会交换raw/alternate。DescribeGunShot从运行时Volley取得下标，Resolve却从DB默认Volley读取且只检查非空，可把395 Hybrid_Magic_Wand_Projectile解析成普通弹、464 Shellegun_Red_Beam解析成普通Shellegun弹；随后PlayerMeshes图集匹配返回，静态丢拖尾/光束采集成立，已关联#1015隔离实现。
+
+184 Lawgiver的finalVolley火弹能回退275 Flare Gun，相同本体/Trail/Exhaust图集和帧保留其基本表现；但弹壳使用回退枪ID，184每发1枚、275为空/0，存在串枪配置路径。6 Zorgun末发RPG/Grenade/CerebralBore都有普通绑定可按名称找到同资源，且自身shellCasing为空；撤回“末发必丢模板/弹壳”推断。91 H4MMER末发Hammer未枚举但同图集普通模板仍可恢复实帧585，不能称本体消失。28 Mailbox末发枪口焰已有Weapons独立通路。379把rawOptionalReloadVolley均空，alternate模块无Charged；运行时协同/数据库外资源仍未排除。以上是源码/资源结论，无实机或像素验收，待针对性修复PR。
 
 ## 阅读覆盖及边界
 
@@ -43,8 +49,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
 - 旧#672为敌人Astral销毁音，仍未实现；不混入玩家328残影或用另一pop声音代替。
 - #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
-- #1005原生弹丸先死亡分支已确证：OnNetworkProjectileDestroyed删除身份后原生Despawn绕过表现注销及组件恢复；重借清旧列表会丢恢复依据。原生Candle/OldKing引用的dark fireball动画器不会自动重新enabled。候选检查原生回调→回池→重借；Arc.HandleDestruction已先清准星，不能重复其OnDespawned副作用。
-- #1007爆炸接触语义已确证：现VFX中心/零旋转与原生规则不同；首次弹跳记录、斜墙HitEffects改法线及SuppressHitEffects使现bits/几何不可反推实际爆炸。单独记录Explode实参，保持#664/#654原Launch/声/scorch，旧有限结论不改写。
+- #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
 - 冗余候选：RocketSync空集合每帧构造List；SpawnManager非池Despawn已Destroy而调用方再次Destroy。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
 
 ## 证据口径
