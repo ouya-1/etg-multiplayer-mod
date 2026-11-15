@@ -4,6 +4,7 @@ using System.Net;
 
 namespace EtgMultiplayer
 {
+    public enum ChannelId { Control }
     // The runner supplies the actual entry/transport/parser/reconnect methods in another partial.
     // Only their external dependencies are stubs; calls expose ordering and destructive work.
     public partial class EtgMultiplayerPlugin
@@ -34,6 +35,7 @@ namespace EtgMultiplayer
         private object activeTransport;
         private TransportKind activeTransportKind;
         private UdpAdapter udpTransport;
+        private SteamLobbySession steamLobby = new SteamLobbySession(true);
         private bool sessionStarted, hosting, HasManualPeer, listenFailed;
         private bool clientTeamEntryGranted, recoveryRuntimeEnabled = true;
         private bool IsClient { get { return !hosting && HasManualPeer; } }
