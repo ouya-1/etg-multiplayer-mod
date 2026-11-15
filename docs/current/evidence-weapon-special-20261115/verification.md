@@ -171,8 +171,12 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 
 ## #1060/#1061：蓄力倍率与剑资格候选
 
-基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。主树先准备compat292，但并行main团队接力已占用292；正常合入`976abf19`后将本批顺延compat293/plugin0.293.0，wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。产品审查不代行为验收，两票当前0/3（+0），fixture尚未执行。
+基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。主树先准备compat292，随后正常保留团队接力/挑战主线升级至293；武器候选顺延compat294/plugin0.294.0，wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。#1060聚焦与相邻回归和完整495源编译已完成；#1061行为fixture待执行，两票票面均0/3（+0）。
 
 独立完整build r1绑定`e7d69c11`，实际495源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-charge-sword-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。只做完整编译一次，没有部署/实机或focused通过声明。
 
 已知边界：#1060只有倍率落表后的逐帧累积修正，首份stats前仍默认1，后到值不追补此前elapsed；原接收起点误差保留。直接遍历原模块只消显式临时List/复制数组，不称性能实测。#1061实际574资源/过去赠枪及Agunim脚本真/假分支已只读核，首次出生快照在Fire内早于脚本赋true仍可能为false；后续真实采样才传新值，不能用模板统一赋true或倒改冻结记录。原生Owner/mask/脚本转换未修；未用WINDOW、无N/T采样。
+
+#1060执行输入`ce741eac`：真实采集→报告→Accept→snapshot→镜像→主手绘制→charge消费者贯通，候选23/0、真f46321dd恰好12指定失败/11通过、0CASE_ERROR。其中七项采集/布局合同，五项消费者检查：0.5秒跨档及pool、零倍率、slot2倍率、同charge接收新倍率；名称详见tests/ChargeStatsSources.md。双侧compiler0、警告33/37、test0/1、runner0。只将完整原生GetChargeProjectile方法临时抽入CLR模型，输入/最终属性值/连接分派/Unity/资源/VFX仍模型；未将原生正文提交Git。
+
+相邻Presentation104/0、26警告，StatsConvergence62/0、22警告，compiler/test/runner均0、无超时。Presentation保原常量selector桩，仅回归原104项；stats只将四行快照长度408→428，余断言保持。独立fixture审查接受并核原日志。`TEMP/etgm-charge1060-{current,presentation}-20261115-r1`、`TEMP/etgm-stats-837-charge1060-20261115-r1`已清生成源码/exe，保日志/spans/result，后者仅compile/test/result。后续NPC并入未改这些实际受测方法，不重复focused；含NPC的新组合full另记。

@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十九票合关，PR1062两票0/3待验；蓄力23/0、Presentation104/0、StatsConvergence62/0、495源组合编译通过，剑夹具待验，保667/987。[NPC](npc-interaction-audit-20261115.md)十八票含PR1064，133项修前14失败→0/496源编译过；个人奖励/392待验，旧失败保留。[流程](multiplayer-flow-audit-20261115.md)#1054/PR1057接力4/4仅源码离线，243/0及负控、495源编译过；离线跨接力未支持。当前main compat293；武器候选顺延294。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十九票合关；PR1062蓄力正反控及回归过，剑待验，保667/987。[NPC](npc-interaction-audit-20261115.md)十八票含PR1064，133项修前14失败→0；个人奖励/392待验，旧失败保留。[流程](multiplayer-flow-audit-20261115.md)接力4/4仅离线，243/0及负控，离线跨接力未支持。候选294，全量未完、实机未验、安装271。

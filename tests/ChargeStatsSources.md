@@ -1,8 +1,8 @@
 # 蓄力终值贯通夹具（#1060）
 
-真实基线 `f46321dd`，产品提交 `d99b52aaba53aa75c478c49f3c1c3cec303c50e9`。本提交只交测试与依赖说明，不改产品或版本。lead 已整合产品并与 #1061 共用 PR1062；接力合并后本批 compat293，wire255。版本及最终组合编译由 lead 管理，隔离树不混入并行产品。
+真实基线 `f46321dd`，产品提交 `d99b52aaba53aa75c478c49f3c1c3cec303c50e9`，与 #1061 共用 PR1062。执行时组合compat293，后来保留NPC挑战main后武器候选顺延294，wire255。版本及最终组合编译由lead管理，不据此重复已结束的focused。
 
-当前为未执行候选：实现者仅做源码、提取依赖及语法静核，未运行测试、编译或原生游戏；#1060 仍 0/3，不将预期结果写成通过。未用 WINDOW，无采样 N/T。
+独立执行输入 `ce741eac`：ChargeStats候选23/0、真实基线恰好12指定失败/11通过、0CASE_ERROR；双侧compiler0、警告33/37、test0/1、runner0。Presentation104/0、26警告；StatsConvergence62/0、22警告，两者compiler/test/runner均0。产品与fixture独立审查接受；实现者未执行。完整组合编译按专题记录，未实机、未用WINDOW、无N/T。
 
 ## 实际抽取与模型边界
 
@@ -22,7 +22,7 @@
 
 ## 固定正反控
 
-ChargeStats 固定23个名称。候选预期23通过；真实 `f46321dd` 预期仅下列12个断言失败、其余11个通过。12是断言数，不是12种机制；其中7个是新增采集/布局合同，5个是消费者观察，跨档及对应pool两个断言观察同一延迟缺陷。
+ChargeStats固定23个名称，执行结果符合预先冻结的判据：候选23通过，真实 `f46321dd` 仅下列12个断言失败、其余11个通过。12是断言数，不是12种机制；其中7个是新增采集/布局合同，5个是消费者观察，跨档及对应pool两个断言观察同一延迟缺陷。
 
 | 类别 | 精确基线失败名 | 观察 |
 |---|---|---|
@@ -52,9 +52,9 @@ runner 要求总数及完整名称集合一致，基线退出码1且失败名称
 - 另一个读取同成员表的 `test_primary_weapon_playout.ps1` 补完整 StatsWire；同时补共享模型已有 PastSceneWire 类型的完整源码依赖。只做依赖接线，不要求重跑历史 #868 正反控，也不把旧hash runner列为新增验收。
 - `ResolveChargedModule` 消分配只静核：保持gun为空返回null，Volley或其projectiles为空时尝试DefaultModule，非null空列表不回退；按现有顺序返回首个非null、Charged且chargeProjectiles非空的模块，不按UsesVfx重排。每个合法主手显示帧可达本消费者，修改消除临时模块List/复制，不报告GC/FPS收益。原生完整多模块/副手charge、274 override muzzle及起点误差不在本票范围。
 
-## 交给 executor 的入口
+## 已执行入口与清理
 
-以下是待执行计划，目录须为全新TEMP直接子目录；实现者没有启动这些命令：
+以下三套已由独立执行者完成，不重复；实现者没有运行。实际独占TEMP目录依次为 `etgm-charge1060-current-20261115-r1`、`etgm-charge1060-presentation-20261115-r1`、`etgm-stats-837-charge1060-20261115-r1`：
 
 1. `pwsh -NoProfile -File tests/test_dual_wield_operation_temp.ps1 -Suite ChargeStats -Out "$env:TEMP/etgm-charge1060-r1" -NativeModuleSource 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled/ProjectileModule.cs'`：候选23项与真实基线精确12败/11通过。
 2. `pwsh -NoProfile -File tests/test_dual_wield_operation_temp.ps1 -Suite Presentation -Out "$env:TEMP/etgm-charge1060-presentation-r1"`：新编译输入的104项回归，不拿 #1050 旧结果替代。
@@ -63,3 +63,5 @@ runner 要求总数及完整名称集合一致，基线退出码1且失败名称
 最终完整插件编译由 lead/executor 在组合候选另行执行。旧 #1050 DualWield、Batch73、Dedupe28、LifeOrb及历史失败结果不改写，本票不要求重跑。
 
 TEMP runner 沿用既有清理：先核输出绝对路径、祖先非重解析点、所有者、活跃消费者；只逐个删除本次登记的源码/exe，保日志、spans及result，不递归删目录。含原生方法的模型副本进入同一登记清单；外部原生源码只读，不作为清理目标。不触碰local、游戏资源、正式插件或共享工作树。
+
+三套生成物均已清理，保原日志/spans/result（Stats套仅有compile.log/test.log/result）。独核已只读核正反控原日志，不把七项新布局断言当七个产品行为缺陷，也不把真实档位选择的CLR执行当原生游戏输入/像素验收。
