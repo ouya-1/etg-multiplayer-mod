@@ -117,9 +117,11 @@ PR1084已合入`58073f0e`，#1083按源码已合入、实机未验关闭；合�
 
 基线`009f4176`，隔离树`etgm-flow-clone-recovery-20261115`。实际Capture仅在倒地且真实localCloneWaiting时保存既有bit4；成功completion按原journal的死亡/层、host life未复活/未推进死亡及最终仍倒地重算位，再发布到本地waiting。允许host life死亡计数尚落后，不从持有物/ACK推导旧缺位资格，hostResume无receipt保持原路径。12行产品候选已推，0/3（+0），独立静核无阻断，真实方法夹具与回归进行中；原#521的2/3不变，枪魂/英雄另审。未实机/部署/发行，未用WINDOW。
 
-### #1087 / 草稿PR1088：同高亮仍提交恢复角色
+### #1087 / PR1088已合入：同高亮仍提交恢复角色
 
-基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具把该缺陷记为PASS，正在纠正并补真实负控；0/3（+0），不改原#494证据。未实机/部署/发行，未用WINDOW。
+基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具错误PASS预期已纠正，历史保留。完整原创建/费用方法组合45/0；重加错误早退为45/12目标失败，runner原FAIL保；最终合菜单组合501源0错/102警告，产品/夹具独核完成，3/3（+3）仅源码离线。[证据及替身边界](evidence-flow1087-20261115/verification.md)。不改原#494证据，未实机/部署/发行，未用WINDOW。
+
+PR1088已合入`5b3091eb`，#1087按源码已合入、实机未验关闭；独立树合入时HEAD与origin/main一致。
 
 ### #1094 / 草稿PR1095：取消加入退休恢复待办并通知主机
 
