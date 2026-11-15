@@ -171,7 +171,11 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 
 ## #1077/#1078：恢复期额度与蓄力枪口池
 
-下一批PR1092另记：#1089产品350ff173、#1090产品960cc664，主树a04a8009/3b221266；独立具体产品源审接受，仍各0/3（+0）、夹具准备中。完整build r1绑定`af02058f`、compat302：501源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；cleanup=DELETED、confirmed=true、residual=[]、retained=null。保`TEMP/etgm-mesh-spawn-full-20261115-r1/result.json`，无Retain/部署/原生；不以此编译替代两票行为验收。
+下一批PR1092另记：#1089产品350ff173、#1090产品960cc664，主树a04a8009/3b221266；独立具体产品源审接受。#1090已3/3（+3，仅限定离线），#1089仍0/3（+0）。完整build r1绑定`af02058f`、compat302：501源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；cleanup=DELETED、confirmed=true、residual=[]、retained=null。保`TEMP/etgm-mesh-spawn-full-20261115-r1/result.json`。保并行个人菜单3行后r2绑定`f183c75e`（src同d0c8896d），同为501/63/18、0错误/102警告、compiler/runner0、ok=true；清理同r1，保`TEMP/etgm-mesh-spawn-full-20261115-r2/result.json`。不部署/原生，不以编译替代行为。
+
+#1090 fixture1ada8c75整合`f62ddbe5`：Spawn实际16/0，真2fe41037基线精确6指定失败/10过、零ERROR；一项安装结构与五项行为差异，不作六个独立机制。两侧compiler0/CS0649×3、test0/1、runner0。完整实际原生Update/SpawnProjectile/Room随机查询临时抽取，真实Harmony接线、原Spawn写Owner/Shooter，Unity/资源/随机模型边界不代实际分布或像素。随后共享installer/transpiler新输入在`f183c75e`执行Homing10/0（3warnings）/Bore16/0（4warnings），compiler/test/runner0，未重跑旧NoHook或Bore基线。产品/夹具独核接受。四套TEMP为`etgm-spawn1090-{current,baseline,homing,bore}-20261115-r1`，生成源/exe/依赖均清，保日志/result及适用spans。
+
+#1089 fixture6854d402整合f183c75e，提取器冲突保留原Recovery与新MeshOwner各自分支。r1/r2/r3均在首次提取阶段发生null调用，尚未编译或执行22项。r1没有stack；r2诊断提交8d83c4bd整合c889297f定位Select-Members87，r3将spans显式参数后仍在span元数据构造行失败，排除“仅List.Add为空”猜测，正在进一步定位。旧失败未作行为负控；独核另要求排除重复HitHistory及适配旧mesh/shot/AfterImage消费者。r1/r2登记生成物已清；r3清理报告活跃消费者BLOCKED，保原结论、不绕过删除，需执行者确认实际残留范围。目录为`TEMP/etgm-mesh1089-current-baseline-20261115-r{1,2,3}`。
 
 基线`3333de2a`，产品`6dc005e8`与`921b35ca/1c76cccf`，主树分别be10caac、26c6c2bd/8b2dd8c1，修复PR1080。独立产品/夹具静核接受；初版枪口地址误进入PosePayloadHash，后续恢复从RoomFootprintWire.Offset起，排除完整footer；旧发现保留，不新增同seq脚注接纳。规范地址4B使footer42B、pose91B、footprint74、副手56及descriptor58B保持。保并行NPC/传送后最终compat301/plugin0.301.0、wire255，两票各3/3（+3），仅限定源码/离线。
 
