@@ -4,7 +4,7 @@
 
 PR1037已合入`477c493f`，Issue1034按4/4源码/离线关闭，明确源码已合入、实机未验。
 
-后续纠错：用户指定的原版资源表明确主线七项，Bullet Hell为index6。r2/r3夹具误列Hell为custom，原“真实列表”核验口径撤回，旧结果不能证明真实Forge→Hell(nextIndex7)。产品按定义索引计算及接收校验正常，本次只修测试；修订836c17c2正在独立重跑路线正控与相关负控，旧结果保留。
+后续纠错PR1049：用户指定的原版资源表明确主线七项，Bullet Hell为index6。r2/r3夹具误列Hell为custom，原“真实列表”核验口径撤回，旧结果不能证明真实Forge→Hell(nextIndex7)。产品按定义索引计算及接收校验正常，本次只修测试；修订836c17c2独立路线r4为419/0，明确Forge→Hell走next分支且主客游标7，四个相关负控均编译0/test1/runner1，独立补丁核验无遗漏。旧结果保留。
 
 ## 产品与依据
 
@@ -24,6 +24,7 @@ PR1037已合入`477c493f`，Issue1034按4/4源码/离线关闭，明确源码已
 | `etgm-flow1034-route-r1` | 编译0、测试0，327项0失败 | 初版Clone错误模拟新局，floor列表漏前厅；保留结果，但不能据此验收Clone |
 | `etgm-flow1034-route-r2` | 编译0、测试0，355项0失败 | 修正前厅index0/Hell custom，真实Clone包装方法、同epoch及递增generation；保Ark回归 |
 | `etgm-flow1034-route-r3` | 编译0、测试0，419项0失败 | NPC合并后四捷径/first/rainbow组合及checkpoint；保原Ark与Clone回归 |
+| `etgm-flow1034-route-r4` | 编译0、测试0，419项0失败 | 修复真实七层表及Hell index6/nextIndex7；mixed flags与非法包prior索引同步修正 |
 | `etgm-flow1034-npc-r1` | 186项0失败，30个内置负控拒绝 | 贡献/主机与客机journal/checkpoint格式回归，host14/client12/NPC2 |
 | `etgm-flow1034-npc-r2` | 186项0失败，30个内置负控拒绝 | NPC合并后同一贡献回归，新增字段不移位 |
 | `etgm-flow1034-full-r1` | 489源、0错误、102警告 | 当时HEAD为d561但含未提交路线改动，非纯d561基线构建 |
@@ -36,6 +37,8 @@ PR1037已合入`477c493f`，Issue1034按4/4源码/离线关闭，明确源码已
 路线11个选定负控均编译0、test exit1，命中业务失败：read-reset-mask、wire-shortcut-first、describe-first-generation、loader-shortcut-mode、loader-shortcut-start、loader-shortcut-first、readiness-shortcut-first、checkpoint-shortcut、checkpoint-shortcut-first、restore-shortcut、restore-shortcut-first。每组在首个失败停止，不把不同检查数相加算功能覆盖。
 
 NPC融合后另跑四个相关路线负控：wire-rainbow、read-rainbow、read-reset-mask、checkpoint-shortcut-first，均编译0、test/runner exit1，分别命中wire、admission或restore业务断言。最终正控入口390/0、路线419/0、NPC186/0；完整产品492源/0错/102警告。
+
+Hell夹具纠错r4仅重跑相关read-reset-mask、shortcut-range、loader-shortcut-start、loader-shortcut-first，均编译0/test1/runner1，命中预期业务FAIL；没有重复独立入口/NPC/完整编译。此轮运行产品已含后续hidden-entry及武器main修复，compat290，测试修正未改产品。
 
 独立入口审查发现成员变化经`ResetLobbyReadiness`清stage却残留冻结电梯，余下玩家不能改走前门；已补调用`ResetFoyerRushEntry`。原入口r1未抽真实名单/reset，且取消仅覆盖prepare阶段。修订r2通过390项，并新增readiness-reset负控准确命中剩余两人无法改前门；selection/ACK/countdown三组相关负控重跑也成立，均编译0/test1。原r1保留，不能拿它代新增缺陷验证。
 
