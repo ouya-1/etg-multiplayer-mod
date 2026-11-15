@@ -125,7 +125,7 @@ try {
             (Read-Member $moduleText 'ChargeProjectile' 'UsesAdditionalWwiseEvent').ToString() + '} }')
         $nativeSlice = Join-Path $run 'NativeMethods.cs'
         $generated.Add($nativeSlice)
-        [IO.File]::WriteAllText($nativeSlice, "using UnityEngine;`n" + ($nativePieces -join "`n"), [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($nativeSlice, "using System; using UnityEngine;`n" + ($nativePieces -join "`n"), [Text.UTF8Encoding]::new($false))
         $harmony = Join-Path $run '0Harmony.dll'
         foreach ($library in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
             $destination = Join-Path $run $library
