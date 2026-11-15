@@ -609,6 +609,16 @@ namespace EtgMultiplayer
         private static int CaptureRecoveryChallengeMode() { return 0; }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private static void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress) { throw new NotSupportedException("Ox source state is outside this fixture"); }
+        }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
+        private void RestoreNpcOxSources(ClientJournalRestore restore) { }
         private static void ValidateNpcContributionJournal(ClientRecoveryJournal journal)
         { if (journal.npcContributions.Count != 0) throw new NotSupportedException(); }
         private static bool ParseConnectTarget(string text, int port, out System.Net.IPEndPoint endpoint)

@@ -154,6 +154,16 @@ namespace EtgMultiplayer
             return null;
         }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress) { throw new NotSupportedException("Ox source state is outside this fixture"); }
+        }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private void PrepareNpcOxRecovery(ClientRecoveryJournal journal) { }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, VitalsRecordSize = 32, WorldEnvelopeSize = 16,
             PickupSpawnLength = 16, PickupStateMinimum = 1, MaxPickupStateBytes = 4096;

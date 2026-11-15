@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -185,6 +186,14 @@ namespace EtgMultiplayer
             return null;
         }
 #endif
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress) { throw new NotSupportedException("Ox source state is outside this fixture"); }
+        }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient = true, blocked;
         private uint sessionEpoch = 9;
