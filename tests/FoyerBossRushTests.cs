@@ -239,6 +239,7 @@ namespace EtgMultiplayer
         private void ResetParticipantRun() { sessionStarts++; }
         private byte LobbySeatReservationMask() { return lobbyMembers; }
         private void ResetCombatSession() { }
+        private void RetireFoyerRecovery() { }
         private void ResetFloorDescriptors() { lobbyLoadMembers = 0; }
         private void ResetIncomeState() { }
         private void InstallLocalIncomeBaseline(ulong commit, long cumulative) { }
