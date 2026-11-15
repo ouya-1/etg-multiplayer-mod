@@ -1,6 +1,6 @@
 # 联机游玩流程审查
 
-目标是通读项目，核对联机正常游玩、隐藏/特殊路线、结束与再开，修复有充分证据的问题并提供对应 Issue/PR。当前只完成首批调用链审查，**未完成全项目审计**。原版基准见[路线全集](game-route-branches-20261115.md)，最新用户允许调整强制结算设计；不启动游戏、不部署，正式安装仍271。
+目标是通读项目，核对联机正常游玩、隐藏/特殊路线、结束与再开，修复有充分证据的问题并提供对应 Issue/PR。首批三修复已PR1010/1012/1014合入，对应#1006/#1011/#1009关闭，**未完成全项目审计，Ark提前结算仍未恢复原版流程**。原版基准见[路线全集](game-route-branches-20261115.md)，最新用户允许调整强制结算设计；不启动游戏、不部署，正式安装仍271。
 
 ## 基线与已审范围
 
@@ -8,9 +8,9 @@
 
 已沿源码读取：`Lifecycle`死亡/胜利/重开入口、`Scoreboard`建账/最终确认/冻结/补正/显示、`TeamSettlement`返回按钮、`Restart`协调回前厅、`Floors`原生入口/描述符/跟随、`PastScene`结果事件。原版核对Ark、GameManager的延迟重开以及PauseMenu调用链；独立审查另核隐藏坑、地狱抓取、普通捷径和Eevee接力。
 
-## 已有候选
+## 修复与验证
 
-### #1006：结算总截止被统计/确认更新推迟
+### #1006 / PR1010已合入：结算总截止被统计/确认更新推迟
 
 - 问题：`TickSettlement`先检查统计revision变化并早退，之后才检查六秒总期限；`HandleFinalStatsReady`又会刷新稳定计时。持续更新可无限推迟冻结。起点0被`>0`排除。普通缺确认时到期也额外等待稳定窗口。
 - 修复：六秒总期限在稳定窗口之前判定，仍调用现有`FreezeSettlement`保留真实缺端/未确认/未落地标记和补正；正常稳定0.5秒路径保留。未改胜负、复活优先级或消息结构。
@@ -18,7 +18,23 @@
 - 执行：`tests/test_settlement_correction.ps1 -OutputDirectory <全新TEMP>`；基线加`-BaselineRevision 6fdf819d -ExpectRegression`。最终current-r4为237项0失败，baseline-r5为165项30失败（截止），基线缺最终包而跳过72项后续断言。覆盖真实主客入口/ready、稳定提前收尾、0/40秒起点、三种结算reason、持续revision/ready、积压、在线未确认、保留席位的实际断线及补正后的缺端/未确认标记。完整488源编译成功、0错误/102警告，非实机。
 - 失败保留：首个夹具CS0176修正后初版99/24、147/0；独核指出缺端用例未断席，补测current-r2/r3分别24/12失败，原因是夹具把离线席位当在线未确认并要求它等满六秒。已改真实断席及独立预期，未改产品迎合测试。此前未提交文档预写的124/36及172/0无执行证据，已撤回。
 - 边界：游戏对象/暂停/网络/GUI/存档写入为替身；真实方法覆盖入口、tick、ready、冻结、完整性、codec、ACK及补正。未验真实伤害、Unity画面、Steam或四端。未使用WINDOW，N/T不适用。
-- [最终轻量证据](evidence-flow1006-20261115/current-result.json)及同目录基线/编译结果已收录。临时结果在`%TEMP%/etgm-flow1006-{baseline-r1,baseline-r2,baseline-r5,current-r1,current-r2,current-r3,current-r4,full-r1}`；生成EXE/抽取源及完整编译DLL/响应文件已清理。产品与最终测试独立只读核验无阻断；三秒排空精确时点未单独断言。待PR交付。
+- [最终轻量证据](evidence-flow1006-20261115/current-result.json)及同目录基线/编译结果已收录。PR1010合入`28fd7a4a`，Issue已按源码合入关闭，5/5仅源码/离线，实机未验。融合PR1008后完整编译仍488源/0错误/102警告，见`%TEMP%/etgm-flow1006-integrated-full-r1/result.json`。产品与最终测试独立只读核验无阻断；三秒排空精确时点未单独断言。
+- 清理：`%TEMP%/etgm-flow1006-{baseline-r1,baseline-r2,baseline-r5,current-r1,current-r2,current-r3,current-r4,full-r1,integrated-full-r1}`只保轻量结果/日志；生成EXE/抽取源及完整编译DLL/响应文件均已清理，旧失败不改写。
+
+### #1011 / PR1012已合入：普通图鉴被Past事件误判为胜利
+
+- 原版暂停菜单`DoShowBestiary`调用`OpenAmmonomicon(false,false)`；Lich第一阶段死亡后`pastSceneActive`继续覆盖同层后续阶段。旧前缀没有检查两个参数，发布Outcome；客机消费者只看`Values[0]==0`就调用胜利。主机没有对应结算、客机却冻结；客机本地图鉴同时被前缀拦截。
+- 候选只让原生真正`isDeath && isVictory`进入胜利发布；普通/失败Outcome在消费者修改控制状态、退役身体及结算前退出。没有把普通图鉴转成新界面，没有改原结算/死亡旗writer或restart分支。
+- `tests/test_past_scene_outcome.ps1 -OutputDirectory <全新TEMP>`；基线`-BaselineRevision 28fd7a4a -ExpectRegression`为27项11失败，候选27项0失败。抽取完整前缀和完整消费方法、真实wire编解码，验证主客/单机/场景状态、普通页/失败/胜利、旧编码非胜利帧不退役与restart保持。游戏对象/画面/网络/最终结算请求为替身，非Unity或真实接包。
+- [轻量证据](evidence-flow1011-20261115/current-result.json)含基线、候选及独立完整编译488源/0错误/102警告。独核原版死亡/胜利及重开语义无阻断；源码方法测试不执行Harmony，不能用单前缀返回值推断其它前缀未执行（本机HarmonyX以AND累积结果）。执行者核对原test.log及result一致；原编译静默未产生compile.log，runner已补空输出也写文件，不倒填旧日志。PR1012已合入`fb647bb1`，Issue按源码/离线3/3关闭，实机未验。输出`%TEMP%/etgm-flow1011-{baseline-r1,current-r1,full-r1}`只保轻量日志/result，EXE/生成源/编译DLL已清，未用WINDOW。
+
+### #1009 / PR1014已合入：延迟重开在写loading前协调返回
+
+- 原版`DelayedQuickRestart_CR`先置loading再调用`QuickRestart`；旧Mod到内层才转`RestartToFoyer`，又被loading门拒绝，原生入口也被取消。现把同一已有前缀挂在延迟外层，保原加载门、单机和协调入口；客机暂停菜单在`DoQuickRestart`进入原生确认/换角色/隐藏HUD前退出，并在原按钮显示“仅主机可重开”。主机确认/取消不改。
+- 独立工作树`etgm-flow-restart-20261115`，产品`86939987`；正常融合PR1010/1012得到`2c551e09`。实现者与执行者分开，独立只读原版源码/IL及HarmonyX顺序审查无阻断。
+- `tests/test_DelayedQuickRestart.ps1 -OutputDirectory <全新TEMP>`使用真实三个钩子注册、产品前缀/协调返回及四个原版方法，在替身引擎执行Harmony：正控22/0；`-NegativeControl no-delayed-hook`为22/7、`no-menu-hook`22/3、`allow-loading`22/1，均编译0、普通业务反例退出1。
+- [轻量证据](evidence-flow1009-20261115/positive-result.json)含四组正反控及三修复组合完整编译488源/0错误/102警告。未覆盖`NumMetas>0`二次确认、完整剧情Harmony链；原生QuickRestart主体/传输/画面/teardown为替身，不代实机或Eevee接力。未用WINDOW。
+- PR1014已合入`4d25ce3a`，Issue按源码/离线3/3关闭，实机未验。已清本轮4组测试的复制依赖DLL、EXE及抽取原版源码，保compile/test/result；组合编译DLL/响应文件已清。
 
 ## 确定缺口与后续实现顺序
 
@@ -26,8 +42,8 @@
 
 | 路径 | 当前证据 | 待处理 |
 |---|---|---|
-| 普通图鉴与Past/Lich结果事件 | `PastSceneOutcomePrefix`未判`isDeath/isVictory`；客机Outcome消费一律请求胜利。Lich第一阶段后`pastSceneActive`仍真，主机开普通图鉴可能使客机进入单边结算 | 普通图鉴不得发布结果或被客机钩子拦截，真实结果按语义消费 |
-| 暂停菜单延迟重开（#1009） | 原版先设置loading再调用QuickRestart；Mod前缀转`RestartToFoyer`又因loading拒绝，原版调用同时被取消 | 已在独立`etgm-flow-restart-20261115`实施：延迟入口接管、客机菜单副作用前提示，验证/PR待交 |
+| 普通图鉴与Past/Lich结果事件（#1011） | PR1012已合入，27/0及基线11失败 | 源码已合入、实机未验 |
+| 暂停菜单延迟重开（#1009） | PR1014已合入，22项正控/三负控/组合完整编译/独核已完成 | 源码已合入、实机未验 |
 | END_TIMES Ark | 当前交互直接团队胜利，不执行原生瞄准/资格/选路。#12评论4959已决定恢复主机原版选路，本次用户再次授权 | 连同客机角色重置、模式标志、演出和换层衔接一起实现，不只删除前缀分支 |
 | 地狱洞/隐藏坑 | 客机输入锁/黑屏发生在DelayedLoad/LoadCustom被拦截之前；本地待办无主机请求和恢复 | 在抓取/跨层坠落之前实现协调入口；大教堂已有提前拦截不重复修 |
 | 普通捷径 | `sessionStarted=false`的普通Shortcut放行主机原生，未走大厅准备提交；客机留前厅 | 衔接现有集合/准备/首层描述符并保SHORTCUT模式 |
@@ -36,5 +52,7 @@
 ## 未完成范围
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
+
+下一步回到`etgm-play-flow-20261115`接实时main。Ark方案已有用户与#12评论4959授权，无需再问：主机原生资格/瞄准决定全队唯一目的地，真实终点才结算。普通地狱与Gunslinger Past都叫`tt_bullethell`，须在现有描述符补路线/重置语义；原生`ResetPlayers(false)`满血/最终战装备/取消随机枪，`true`刻意保装备，两者不可混同。客机只在授权加载应用一次，衔接`ClearPastScene`清理；同时启用Ark的`pastSceneActive`、登记本体与临时持枪演出，保客机入口拒绝及既有真实完成flag writer。不能只让前缀return true或在入口提前授完成。路线及复位跨文件耦合，应完整验证后交一张有对应PR的功能票。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。
