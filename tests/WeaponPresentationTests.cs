@@ -347,6 +347,7 @@ namespace EtgMultiplayer
             public PeerHandle handle = new PeerHandle { id = 1 };
             public ushort remoteGunId, remoteGunSprite, remoteGunAngle, remoteOperationId;
             public byte remoteGunState, remotePhase, remoteOperationFlags;
+            public uint remoteMuzzleOverrideAddress;
             public Vector2 remoteGunOffset;
             public bool presGunPlayed;
             public ushort presGunId, presGunAngle;

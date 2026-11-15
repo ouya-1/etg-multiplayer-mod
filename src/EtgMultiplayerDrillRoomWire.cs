@@ -18,7 +18,8 @@ namespace EtgMultiplayer
         ParticipantCameraHold = 12,
         ParticipantFade = 13,
         ParticipantRestore = 14,
-        Acknowledgement = 15
+        Acknowledgement = 15,
+        CreepyEye = 16
     }
 
     [Flags]
@@ -113,6 +114,15 @@ namespace EtgMultiplayer
                 || (packet[53] & ~15) != 0 || packet[54] != 0 || packet[55] != 0
                 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic) return false;
             DrillRoomEvent value = Read(packet);
+            if (value.Operation == DrillRoomOperation.CreepyEye)
+                return value.Sequence != 0 && value.TargetX >= 0 && value.TargetY >= 0
+                    && value.TargetX <= short.MaxValue && value.TargetY <= short.MaxValue
+                    && value.Width == 24 && value.Height == 24
+                    && value.SourceX == 0 && value.SourceY == 0 && value.ChestId == 0
+                    && value.ChestX == 0f && value.ChestY == 0f && value.ChestZ == 0f
+                    && value.ChestFlags == 0 && value.Slot == 0
+                    && value.ParticipantState == DrillParticipantState.None && value.Participant == Guid.Empty
+                    && value.PlayerX == 0f && value.PlayerY == 0f;
             return value.Operation >= DrillRoomOperation.Duplicate && value.Operation <= DrillRoomOperation.ParticipantRestore
                 && (value.Operation == DrillRoomOperation.ParticipantRestore
                     ? (value.ParticipantState & DrillParticipantState.Entered) != 0

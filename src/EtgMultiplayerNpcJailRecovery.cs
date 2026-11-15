@@ -53,6 +53,7 @@ namespace EtgMultiplayer
             saved.unlocked.Sort();
             foreach (GungeonFlags flag in NpcJailFlags)
                 if (GameStatsManager.Instance.m_flags.Contains(flag)) saved.flags.Add(flag);
+            if (rooms.Count == 0) return saved;
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
             foreach (PlayMakerFSM fsm in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {

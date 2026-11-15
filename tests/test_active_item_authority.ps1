@@ -61,7 +61,7 @@ $extractor = if ($ExtractorPath) { $ExtractorPath } else { Join-Path $project 't
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 $systemDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.dll"
 $coreDll = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/System.Core.dll"
-$roslynDir = Join-Path (Split-Path $extractor -Parent) 'sync_audit/bin/Debug/net8.0'
+$roslynDir = $PSHOME
 $roslynDlls = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
     ForEach-Object { Join-Path $roslynDir $_ }
 $pwshHost = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
@@ -311,6 +311,7 @@ $cleanup.root_planned = Join-Path $tempBase $rootName
 
 $inputPaths = @($product, $modSource, $combatSource, $identitySource, $protocolSource, $fixture,
     (Join-Path $sourceRoot 'EtgMultiplayerFriendshipCookie.cs'),
+    (Join-Path $sourceRoot 'EtgMultiplayerTeleporterPrototype.cs'),
     $PSCommandPath, $extractor, $pwshHost, $compiler, $systemDll, $coreDll) + $roslynDlls
 
 try {
@@ -672,7 +673,7 @@ try {
                 # fixture stand-ins (recorded as a boundary in the result).
                 'pendingEscapeFrom', 'pendingEscapeTo', 'pendingSummonPrefab', 'pendingSummonRoom',
                 'activeItemSummonAccepted', 'pendingRoomObjectCell', 'activeItemRopeAccepted',
-                'pendingRopeFrom', 'pendingRopeTo', 'PickEscapeDestination', 'RoomName',
+                'pendingRopeFrom', 'pendingRopeTo', 'RoomName',
                 'ActiveItemReasonRange', 'ActiveItemReasonAbsentUser', 'ActiveItemReasonBusy',
                 'ActiveItemReasonUnknownItem', 'ActiveItemReceiptRejected',
                 'ActiveItemReach', 'ActiveItemNoReachCheck',
@@ -719,6 +720,10 @@ try {
                 # execution entry point tells the caller whether any effect ran at all (`out bool applied`).
                 'ReportActiveItemUnknown')
             'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
+            'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterRoom',
+                'TeleporterNone', 'TeleporterEye', 'TeleporterNextFloor', 'TeleporterSewer', 'TeleporterCathedral',
+                'TeleporterFlash', 'TeleporterDestinationMask', 'TeleporterHalfCooldown', 'pendingTeleporterResult',
+                'TeleporterUse', 'teleporterUses', 'teleporterFlashApplied', 'PickTeleporterDestination')
             'EtgMultiplayerMod.cs' = @('Magic')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
@@ -726,7 +731,7 @@ try {
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
         $roslynUsed = @([AppDomain]::CurrentDomain.GetAssemblies() |
-            Where-Object { $_.Location -and $_.Location.StartsWith($roslynDir, [StringComparison]::OrdinalIgnoreCase) } |
+            Where-Object { $_.GetName().Name -in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') } |
             ForEach-Object { Identity $_.Location })
 
         # ---- pins: the fixture's stubs must describe the same wire the product uses -------------
@@ -1063,7 +1068,7 @@ try {
             # apply the outcome confirms it anyway and the authority stops re-sending it.
             [ordered]@{
                 name = 'reverted-application-gate'
-                from = [regex]::Escape('if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal))')
+                from = [regex]::Escape('if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]))')
                 to = 'if (false)'
                 targets = @('c13-an-outcome-that-could-not-be-applied-is-not-confirmed',
                     'c13-the-re-sent-outcome-is-applied-exactly-once-on-retry')
@@ -1290,7 +1295,7 @@ finally {
             coverageGaps = @(
                 '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
                 'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911/#914 经 TestSubmit 调真实三参数入口。#914 三种空洞覆盖真实提交、重试、host、结果、pending与回执；旧用例仍保留手工 pending/ordinal seam。'
-                '应答、重传、ExecuteAuthoritativeActiveProfile、PickEscapeDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。Unity/ETG 动作由桩替代；本套件不执行原生游戏场景。'
+                '应答、重传、ExecuteAuthoritativeActiveProfile、PickTeleporterDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。旧套件RNG固定普通分支；Shuffle/原生EscapeRoom/新特殊动作是边界桩。真实原生投影与Harmony另见test_teleporter_prototype，不以本套代验。'
                 'ClearActiveItemState 与其所需字段从产品抽取；TestClearAnswerRecord 直接调用真实 reset，身份绑定仍经真实 ActiveItemAnswerTable。完整换层与会话入口未运行。'
                 'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
                 '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'

@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Prefix,
-    [Parameter(Mandatory)][string]$Out
+    [Parameter(Mandatory)][string]$Out,
+    [switch]$Recovery
 )
 $ErrorActionPreference = 'Stop'
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
@@ -13,6 +14,11 @@ $members = [ordered]@{
     'EtgMultiplayerSession.cs' = @('DropConnection', 'DiscardConnectionWork', 'MsgReject',
         'RejectReasonContentManifest', 'RejectReasonProtocol', 'PeerTimeout')
     'EtgMultiplayerMod.cs' = @('NextFreeSlot', 'BuildPacket', 'WritePacketHeader', 'MsgSlotAssign', 'PacketSize')
+}
+if ($Recovery) {
+    $members['EtgMultiplayerReconnect.cs'] = @('BuildRecoveryHandshake', 'HandleRecoveryHandshake',
+        'MsgRecoveryHandshake', 'RecoveryHandshakeNonceOffset', 'RecoveryHandshakeSize')
+    $members['EtgMultiplayerVitals.cs'] = @('RecoveryHandshakeVitalsOffset')
 }
 $text = [Text.StringBuilder]::new("using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
 $spans = @()

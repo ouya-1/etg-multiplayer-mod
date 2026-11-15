@@ -148,6 +148,7 @@ $result = [ordered]@{
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false
     gameAssemblyLoaded = $false
+    recoveryBoundary = 'Ordinary delayed/direct restart scenarios begin with a player and no old recovery journal, continuation checkpoint or pending peer recovery. RetireFoyerRecovery is a no-op dependency stub. Recovery retirement and no-player recovery selection are not tested here; the separate #1072 FoyerRecoveryRestartTests fixture exercises those paths. This fixture retains its delayed/coordinated restart and prefab scope.'
     boundary = 'Extracted product methods and four native source methods execute with Harmony on fake engine objects. QuickRestart body, transport, UI rendering, teardown and coroutine scheduler are stubs. Not a full product build or native acceptance.'
 }
 try {

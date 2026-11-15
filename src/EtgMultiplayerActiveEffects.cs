@@ -627,6 +627,11 @@ namespace EtgMultiplayer
             // A late rejection has no pending request left to echo; carry its flags for the receipt.
             if (!unknown && result == ActiveItemResultRejected)
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
+            if (!unknown && result == ActiveItemResultExecuted && profile == ActiveProfileEscape)
+            {
+                answer.packet[ActiveItemRequestFlagsOffset] = flags;
+                answer.packet[27] = pendingTeleporterResult;
+            }
             // Every authenticated process that has to apply the shared half of this result.  A profile
             // that reaches other processes has a local half on *every* process: the heal applies to each
             // body (6), and the strike's explosion presentation is built locally by every receiver (1).
@@ -715,6 +720,11 @@ namespace EtgMultiplayer
                 harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), name)),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EscapeWorldTranspiler"));
             InstallDrillRoomHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(TeleporterPrototypeItem), "AfterCooldownApplied"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterCooldownPrefix"));
+            foreach (string method in new[] { "TelefragRandomEnemy", "TelefragRoom" })
+                harmony.Patch(AccessTools.Method(typeof(TeleporterPrototypeItem), method),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterTelefragTranspiler"));
             // Every hook below is the single world-affecting call of its family.  A method the game
             // does not have is not silently ignored: the missing hook is logged, because without it a
             // client's use would run locally instead of being submitted to the host.
@@ -1035,7 +1045,12 @@ namespace EtgMultiplayer
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner == null || owner != user) return true;
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileEscape)) return true;
-            plugin.SubmitActiveProfile(__instance, ActiveProfileEscape, owner.CenterPosition);
+            byte flags = 0;
+            if (user.HasActiveBonusSynergy(CustomSynergyType.DOUBLE_TELEPORTERS)) flags |= TeleporterSynergy;
+            if (user.IsInCombat) flags |= TeleporterInCombat;
+            uint ordinal = plugin.SubmitActiveProfile(__instance, ActiveProfileEscape, owner.CenterPosition, true, flags);
+            plugin.teleporterUses[ordinal] = new TeleporterUse { Item = __instance };
+            AkSoundEngine.PostEvent("Play_OBJ_teleport_depart_01", __instance.gameObject);
             return false;
         }
 
@@ -1919,17 +1934,15 @@ namespace EtgMultiplayer
                 GameManager gmEscape = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler fromRoom = gmEscape != null && gmEscape.Dungeon != null && gmEscape.Dungeon.data != null
                     ? gmEscape.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
-                RoomHandler toRoom = fromRoom != null ? PickEscapeDestination() : null;
-                if (fromRoom == null || toRoom == null)
+                if (fromRoom == null)
                 {
                     activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
-                        fromRoom == null ? "the initiator is not in a resolvable room"
-                            : "no legal destination room on this floor");
+                        "the initiator is not in a resolvable room");
                     return;
                 }
                 pendingEscapeFrom = fromRoom;
-                pendingEscapeTo = toRoom;
+                pendingEscapeTo = PickTeleporterDestination((TeleporterPrototypeItem)item, fromRoom, requestFlags);
             }
             // Profile 8 needs its creation site resolved before the use is accepted, too: the item's own
             // "enemies in the room" precondition is part of the item's own rule, and an accepted use
@@ -2066,6 +2079,21 @@ namespace EtgMultiplayer
             LogBoth("Active-item use executed: " + activeItemUseLast);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
                 requestFlags, point, applied, ActiveItemResultExecuted, ActiveItemReasonNone);
+            if (profile == ActiveProfileEscape)
+            {
+                byte destination = (byte)(pendingTeleporterResult & TeleporterDestinationMask);
+                if (destination == TeleporterNextFloor || destination == TeleporterSewer || destination == TeleporterCathedral)
+                {
+                    GameManager manager = GameManager.Instance;
+                    Pixelator.Instance.FadeToBlack(0.5f);
+                    if (destination == TeleporterNextFloor) manager.DelayedLoadNextLevel(0.5f);
+                    else
+                    {
+                        GameManager.DoMidgameSave(GlobalDungeonData.ValidTilesets.CATHEDRALGEON);
+                        manager.DelayedLoadCustomLevel(0.5f, destination == TeleporterSewer ? "tt_sewer" : "tt_cathedral");
+                    }
+                }
+            }
         }
 
         // One place decides what a spent activation with no provable outcome looks like: counted, recorded
@@ -2515,20 +2543,30 @@ namespace EtgMultiplayer
                 RoomHandler to = pendingEscapeTo;
                 pendingEscapeFrom = null;
                 pendingEscapeTo = null;
-                if (from == null || to == null)
+                byte destination = (byte)(pendingTeleporterResult & TeleporterDestinationMask);
+                if (destination == TeleporterEye)
                 {
-                    LogBoth("Authoritative escape for " + itemId + " on slot " + slot
-                        + " has no destination room; not applied");
-                    applied = false;
-                    return origin;
+                    to = CreateTeleporterEyeRoom();
                 }
                 activeItemEscapeAccepted++;
+                if (to == null) return origin;
                 activeItemEscapeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeItemEscapeDestination = "slot=" + slot + " from=" + from.area.basePosition
                     + " to=" + to.area.basePosition + " name=" + RoomName(to);
                 LogBoth("Authoritative escape for " + itemId + " on slot " + slot + ": "
                     + activeItemEscapeDestination);
-                StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal));
+                if (destination == TeleporterRoom)
+                {
+                    to.EnsureUpstreamLocksUnlocked();
+                    if (to.IsSecretRoom && to.secretRoomManager != null && to.secretRoomManager.doorObjects.Count > 0)
+                        to.secretRoomManager.doorObjects[0].BreakOpen();
+                    StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal));
+                    if ((to.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
+                        && to.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
+                        || to.area.IsProceduralRoom)
+                        StartCoroutine(TeleporterRemoteTelefrag((TeleporterPrototypeItem)item, to, slot, ordinal,
+                            (requestFlags & TeleporterSynergy) != 0));
+                }
                 return new Vector2(to.area.basePosition.x, to.area.basePosition.y);
             }
             if (profile == ActiveProfileHeal)
@@ -2698,39 +2736,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // The item's own destination rule for the plain-room branch (`TeleporterPrototypeItem`'s final
-        // else): the first room of a shuffled pass that is a standard, non-trap room that ever had
-        // enemies, or a reward room, or the shop.  The floor-changing branches (next floor, secret
-        // floor, the creepy eye room, boss foyer) are deliberately *not* part of this profile: a client's
-        // press must not change the floor, and the plan's rule is that a teleport may not step over a
-        // floor or room the session has not authorised.  Returns null when the floor offers none.
-        private RoomHandler PickEscapeDestination()
-        {
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null)
-                return null;
-            List<RoomHandler> rooms = new List<RoomHandler>(gm.Dungeon.data.rooms);
-            for (int i = rooms.Count - 1; i > 0; i--)
-            {
-                int j = UnityEngine.Random.Range(0, i + 1);
-                RoomHandler swap = rooms[i];
-                rooms[i] = rooms[j];
-                rooms[j] = swap;
-            }
-            for (int i = 0; i < rooms.Count; i++)
-            {
-                RoomHandler room = rooms[i];
-                if (room == null || room.area == null) continue;
-                bool standard = room.IsStandardRoom
-                    && room.area.PrototypeRoomNormalSubcategory != PrototypeDungeonRoom.RoomNormalSubCategory.TRAP
-                    && room.EverHadEnemies;
-                if (standard || room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.REWARD
-                    || room.IsShop)
-                    return room;
-            }
-            return null;
-        }
-
         private string RoomName(RoomHandler room)
         {
             if (room == null || room.area == null) return "none";
@@ -2782,7 +2787,7 @@ namespace EtgMultiplayer
         // The initiator's own body is the only body an escape moves (the item's own rule), so the
         // receiving end resolves the authority's destination room in its own dungeon and uses the same
         // native teleport the item's own code uses.
-        private bool ApplyEscapeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal)
+        private bool ApplyEscapeOnThisProcess(Vector2 destinationBase, int initiatorSlot, uint ordinal, byte result)
         {
             ulong key = ActiveItemHealKey(initiatorSlot, ordinal);
             if (activeItemEscapeAppliedKeys.Contains(key)) return true;
@@ -2791,6 +2796,21 @@ namespace EtgMultiplayer
             // Not-ready means exactly that: nothing was applied, so this call proves nothing and the
             // key stays absent - the authority's re-send tries again once the world exists.
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return false;
+            PlayerController local = gm.PrimaryPlayer;
+            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
+            byte destination = (byte)(result & TeleporterDestinationMask);
+            TeleporterUse use;
+            if (destination != TeleporterRoom && destination != TeleporterEye)
+            {
+                if (destination != TeleporterNone) PlayRemoteTeleporterEffect(local);
+                if (teleporterUses.TryGetValue(ordinal, out use) && (result & TeleporterHalfCooldown) != 0 && use.Item != null)
+                    use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
+                activeItemEscapeAppliedKeys.Add(key);
+                if (activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
+                    activeItemEscapeAppliedKeys.RemoveAt(0);
+                teleporterUses.Remove(ordinal);
+                return true;
+            }
             IntVector2 wanted = new IntVector2(Mathf.RoundToInt(destinationBase.x),
                 Mathf.RoundToInt(destinationBase.y));
             RoomHandler room = null;
@@ -2810,12 +2830,25 @@ namespace EtgMultiplayer
                 LogBoth("Escape destination " + wanted + " from the authority is not a room in this dungeon");
                 return false;
             }
-            PlayerController local = gm.PrimaryPlayer;
-            if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
-            Vector2 target = room.area.basePosition.ToVector2();
-            IntVector2? cell = room.GetRandomAvailableCell(new IntVector2(2, 2), CellTypes.FLOOR);
-            if (cell.HasValue) target = cell.Value.ToCenterVector2();
-            local.TeleportToPoint(target, true);
+            if (destination == TeleporterEye)
+            {
+                PlayRemoteTeleporterEffect(local);
+                AkSoundEngine.PostEvent("Play_OBJ_teleport_depart_01", local.gameObject);
+                GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_YELLOW_CHAMBER, true);
+                StartCoroutine(EnterRemoteTeleporterEye(local, room));
+            }
+            else
+            {
+                local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room);
+                if (room.IsSecretRoom && room.secretRoomManager != null && room.secretRoomManager.doorObjects.Count > 0)
+                    room.secretRoomManager.doorObjects[0].BreakOpen();
+            }
+            if (teleporterUses.TryGetValue(ordinal, out use))
+            {
+                if ((result & TeleporterHalfCooldown) != 0 && use.Item != null)
+                    use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
+                teleporterUses.Remove(ordinal);
+            }
             // The move really happened: only now is this activation recorded as applied here, and the
             // count/capacity are maintained after the world action - so even a logging failure later
             // cannot make a retry teleport the same body twice.
@@ -2825,7 +2858,7 @@ namespace EtgMultiplayer
             activeItemEscapeAppliedRoom = new Vector2(room.area.basePosition.x, room.area.basePosition.y);
             activeItemEscapeApplied++;
             LogBoth("Authoritative escape applied to this process's own body: " + RoomName(room) + " at "
-                + target);
+                + destinationBase);
             return true;
         }
 
@@ -3220,6 +3253,16 @@ namespace EtgMultiplayer
             int itemId = BitConverter.ToInt32(packet, 8);
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
+            if (profile == ActiveProfileEscape && packet[27] == TeleporterFlash)
+            {
+                if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
+                ulong key = ActiveItemHealKey(mySlot, ordinal);
+                if (teleporterFlashApplied.Contains(key)) return;
+                Pixelator.Instance.FadeToColor(0.25f, Color.white, true);
+                teleporterFlashApplied.Add(key);
+                if (teleporterFlashApplied.Count > ActiveItemHealKeyCapacity) teleporterFlashApplied.RemoveAt(0);
+                return;
+            }
             bool ordinaryRejection = packet[5] == ActiveItemResultRejected
                 && packet[6] >= ActiveItemReasonUnknownItem && packet[6] <= ActiveItemReasonProfile;
             float x = BitConverter.ToSingle(packet, 16), y = BitConverter.ToSingle(packet, 20);
@@ -3317,6 +3360,8 @@ namespace EtgMultiplayer
                             + " (no application, no refund, no replay)");
                     }
                     activeItemPending.RemoveAt(i);
+                    if (profile == ActiveProfileEscape && packet[5] == ActiveItemResultRejected)
+                        teleporterUses.Remove(ordinal);
                     LogBoth("Active-item request answered profile=" + pending.profile + " item=" + itemId
                         + " ordinal=" + ordinal + " result=" + packet[5] + " reason=" + packet[6]);
                     // The owner confirms the outcome it really holds - after it has dealt with it below.
@@ -3410,7 +3455,7 @@ namespace EtgMultiplayer
             // room the authority picked - the point fields carry that room's own base position.
             if (profile == ActiveProfileEscape)
             {
-                if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal))
+                if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]))
                 {
                     activeItemPresentationFailed++;
                     LogBoth("Active-item escape result ordinal=" + ordinal
@@ -3557,6 +3602,9 @@ namespace EtgMultiplayer
             activeItemEscapeAppliedKeys.Clear();
             pendingEscapeFrom = null;
             pendingEscapeTo = null;
+            pendingTeleporterResult = TeleporterNone;
+            teleporterUses.Clear();
+            teleporterFlashApplied.Clear();
             pendingSummonPrefab = null;
             pendingSummonRoom = null;
             pendingRoomObjectCell = null;

@@ -34,7 +34,8 @@ namespace EtgMultiplayer
         private readonly HashSet<ulong> lobbyRemovedSteamIds = new HashSet<ulong>();
         private readonly Dictionary<int, AdrenalineRoomState> adrenalineRooms = new Dictionary<int, AdrenalineRoomState>();
         private readonly HashSet<PeerHandle> pendingTransportRecovery = new HashSet<PeerHandle>();
-        private readonly Dictionary<Peer, int> hitHistories = new Dictionary<Peer, int>();
+        private sealed class HitHistory { public bool hasHighest; public uint highest; }
+        private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
         private readonly List<int> pendingDrillRoomEvents = new List<int>(), pendingEnemyHits = new List<int>();
         private readonly ReliableStreamRegistry blankStreams = new ReliableStreamRegistry();
