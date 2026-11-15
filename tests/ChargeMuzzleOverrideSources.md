@@ -34,3 +34,12 @@ Gun/模块状态、DB、VFX 资源、Unity transforms、pool spawn、lease looku
 预期执行列表：ChargeMuzzle current + 真基线；受改输入的 Batch73、Dedupe28、DualWield25、Presentation104、LifeOrb10（原 OldRelease 对照照既有方案）；Mimic/Room 的布局适配独立静核，不调用历史 hash runner。是否额外执行由 lead/executor 安排。已结束历史结果不改写，新输入未运行不继承通过。
 
 清理只处理本 runner 新建 TEMP 目录内登记的源码、exe、依赖 DLL；查祖先重解析点、owner、活动消费者与每个文件所在目录后原生 PowerShell Remove-Item，不递归，不碰游戏资源/插件/存档/worktree。保编译/用例日志与 result。未使用 WINDOW。
+
+## 仲裁独立差量
+
+`test_gun_vfx_batch.ps1 -ArbitrationDelta` 自动选择 ChargeMuzzle 的实际方法抽取，只使用新增 `ChargeMuzzleArbitrationTests` 入口运行当前候选的3项固定检查，无旧baseline；若传非空 BaselineRevision 会在创建输出目录前拒绝。NativeSourceDirectory / CoreDirectory / OutputDirectory 参数沿用原入口。原47项源码与检查集合不变，不调用原 Main，不重跑 r2；本差量尚未执行。
+
+- `muzzle-arbitration-four-captures-then-scene`：同一枪使用274双模块模型，实际 HandleShootEffects→Harmony capture 独立调用4次，地址均 `(274,1,0)`；合成 scene pending3。首footer明确4发，地址正确，pending保留；真实接收/重放不调度scene。下一非fire footer清地址并输出两scene位，实际scene分派各调度一次；重复draw不增加。4次捕获不称为一次原生burst；scene计数只表示进入模型协程，不表示生成或销毁实际物体。
+- `muzzle-arbitration-release-before-override` / `muzzle-arbitration-release-after-override`：参数化两种排队顺序，在同一持枪上以实际 QueueGunVfxEvent 注入release，override仍从实际capture进入。首样本仅1发override，低于容量4，release仍留队，不能由容量满掩盖仲裁错误；下一非fire样本只有release位、地址0、队列空。
+
+scene pending和release是合成组合输入，不声称274原资源同时带这些能力。release组只核实际 Drain/footer，不调用接收重放，不以空桩 ReplayRemoteLifeOrb 声称release消费或dig零消费；消费者证据仍属既有真实LifeOrb套。共享抽取、CLR模型、清理边界同原入口。未编译、未执行原47或本差量；r1编译失败及r2既有记录保留。

@@ -3,11 +3,19 @@ param(
     [string]$OutputDirectory,
     [string]$BaselineRevision,
     [ValidateSet('Batch', 'ReloadSceneDedupe', 'ChargeMuzzle')][string]$Suite = 'Batch',
+    [switch]$ArbitrationDelta,
     [string]$NativeSourceDirectory,
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core'
 )
 $ErrorActionPreference = 'Stop'
-if (-not $PSBoundParameters.ContainsKey('BaselineRevision')) {
+if ($ArbitrationDelta) {
+    if ($PSBoundParameters.ContainsKey('Suite') -and $Suite -ne 'ChargeMuzzle') {
+        throw 'ArbitrationDelta uses the ChargeMuzzle extraction only.'
+    }
+    if ($BaselineRevision) { throw 'ArbitrationDelta runs only the current candidate.' }
+    $Suite = 'ChargeMuzzle'
+    $BaselineRevision = ''
+} elseif (-not $PSBoundParameters.ContainsKey('BaselineRevision')) {
     $BaselineRevision = if ($Suite -eq 'ChargeMuzzle') { '3333de2a' } elseif ($Suite -eq 'ReloadSceneDedupe') { '9bcf6f20' } else { 'a1bf5cd9' }
 }
 $project = Split-Path -Parent $PSScriptRoot
@@ -27,7 +35,8 @@ $runOwner = (Get-Acl -LiteralPath $run).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
     issue = $(if ($Suite -eq 'ChargeMuzzle') { 1078 } elseif ($Suite -eq 'ReloadSceneDedupe') { 1041 } else { 1029 })
-    suite = $Suite; status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
+    suite = $Suite; arbitrationDelta = [bool]$ArbitrationDelta
+    status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
     boundary = 'Actual queue/drain, operation flags, exact placed-visual publication statements, replay dedup, pool/count selection, reload scene dispatch, Spawn/Dig entry methods and pose gate. Footer field transport, captured scene pending bits, Unity pools/resources/anchors, lease lookup, LifeOrb/child effects and scene coroutines are fixtures. Scene counters measure scheduling only. No game execution or pixel acceptance.'
 }
 $muzzleChecks = @('muzzle-pose-layout-91','muzzle-footprint-offset-74','muzzle-secondary-offset-56',
@@ -50,6 +59,10 @@ $muzzleFailures = @($muzzleChecks | Where-Object { $_ -notin @('muzzle-secondary
     'muzzle-hash-still-includes-room','muzzle-footprint-exact-length',
     'muzzle-274-used-properties48-not-charge-vfx','muzzle-274-end-below-threshold-no-event',
     'muzzle-274-end-second-module-effects-reachable') })
+$muzzleExpectedChecks = if ($ArbitrationDelta) {
+    @('muzzle-arbitration-four-captures-then-scene',
+        'muzzle-arbitration-release-before-override', 'muzzle-arbitration-release-after-override')
+} else { $muzzleChecks }
 function Read-Source([string]$Relative, [string]$Revision) {
     if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $Relative)) }
     $text = git -C $project show "${Revision}:$Relative"
@@ -95,6 +108,9 @@ try {
         'ReplayRemoteReloadSceneSpawn', 'ReplayRemoteReloadSceneDig')
     if ($Suite -eq 'ChargeMuzzle') {
         $result.boundary = 'Actual native Gun.HandleEndGunShoot(volley), HandleSpecificEndGunShoot, HandleShootEffects and ProjectileModule.GetChargeProjectile/properties extracted unchanged only to TEMP, real Harmony pool postfix installed from the product installer statement, actual capture/classification/address mapping/queue/drain, exact primary footer event statements, RoomFootprintWire, pose hash/gate and replay consumer. Native input, runtime clock, DB/resources, transforms, pool spawn, lease lookup and end side effects are CLR models. No game execution, pixel acceptance, full footer body/descriptor/secondary behavior, random/sequential chosen-group equivalence or Planet residual claim.'
+        if ($ArbitrationDelta) {
+            $result.boundary = 'Delta only: four separate actual HandleShootEffects calls through the Harmony capture, then actual drain/footer fields/pose gate/replay and scene dispatch. Scene pending bits and LifeOrb release queue entries are synthetic inputs on the same held gun. Scene counters measure coroutine scheduling only. Release-before/after cases stop at actual drain/footer output; ReplayRemoteLifeOrb remains a no-op boundary and is not used as evidence. No claim of one native burst, real combined gun resources, release consumption or zero dig consumption; the existing LifeOrb suite covers its consumer. Original 47 checks and baseline are not executed.'
+        }
         if (-not $NativeSourceDirectory) { throw 'ChargeMuzzle requires the external decompiled source directory.' }
         $names += @('WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryBlockSize','WeaponSecondaryOffset',
             'WeaponMuzzleOverrideOffset','WeaponPhaseOffset','CaptureGunPoolCall','ClassifyGunVfxPool',
@@ -259,6 +275,10 @@ try {
             $fixtureSources += @((Join-Path $PSScriptRoot 'ChargeMuzzleOverrideTests.cs'), $nativeSlice, $footprint)
             $references += "/r:$harmony"
             $mainType = 'ChargeMuzzleOverrideTests'
+            if ($ArbitrationDelta) {
+                $fixtureSources += Join-Path $PSScriptRoot 'ChargeMuzzleArbitrationTests.cs'
+                $mainType = 'ChargeMuzzleArbitrationTests'
+            }
         }
         if ($Suite -eq 'ChargeMuzzle') {
             $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
@@ -292,20 +312,20 @@ try {
         $entry.testExit = $LASTEXITCODE
         $lines | Set-Content -LiteralPath (Join-Path $run "$control-test.log") -Encoding utf8
         $lines | Write-Output
-        $summaryPrefix = if ($Suite -eq 'ChargeMuzzle') { 'CHARGE-MUZZLE' } elseif ($Suite -eq 'ReloadSceneDedupe') { 'RELOAD-SCENE-DEDUPE' } else { 'GUN-VFX-BATCH' }
+        $summaryPrefix = if ($ArbitrationDelta) { 'CHARGE-MUZZLE-ARBITRATION' } elseif ($Suite -eq 'ChargeMuzzle') { 'CHARGE-MUZZLE' } elseif ($Suite -eq 'ReloadSceneDedupe') { 'RELOAD-SCENE-DEDUPE' } else { 'GUN-VFX-BATCH' }
         $summary = @($lines | Where-Object { $_ -match "^$summaryPrefix checks=\d+ failures=\d+$" })
         if ($summary.Count -ne 1) { throw "$control fixture did not finish." }
         $null = $summary[0] -match 'checks=(\d+) failures=(\d+)'
         $entry.checks = [int]$Matches[1]
         $reportedFailures = [int]$Matches[2]
         $entry.failures = @($lines | Where-Object { $_ -match '^FAIL ' } | ForEach-Object { $_.Substring(5) })
-        $expectedChecks = if ($Suite -eq 'ChargeMuzzle') { $muzzleChecks.Count } elseif ($Suite -eq 'ReloadSceneDedupe') { 28 } else { 73 }
+        $expectedChecks = if ($Suite -eq 'ChargeMuzzle') { $muzzleExpectedChecks.Count } elseif ($Suite -eq 'ReloadSceneDedupe') { 28 } else { 73 }
         $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL) ' })
         if ($entry.checks -ne $expectedChecks -or $outcomes.Count -ne $expectedChecks -or
             $entry.failures.Count -ne $reportedFailures) { throw "$control did not complete the expected checks." }
         if ($Suite -eq 'ChargeMuzzle') {
             $actualNames = @($outcomes | ForEach-Object { $_.Substring(5) })
-            if (@(Compare-Object ($muzzleChecks | Sort-Object) ($actualNames | Sort-Object)).Count -ne 0 -or
+            if (@(Compare-Object ($muzzleExpectedChecks | Sort-Object) ($actualNames | Sort-Object)).Count -ne 0 -or
                 @($lines | Where-Object { $_ -match '^ERROR ' }).Count -ne 0) { throw 'Charge muzzle did not complete the exact check set.' }
         }
         if ($control -eq 'candidate') {
