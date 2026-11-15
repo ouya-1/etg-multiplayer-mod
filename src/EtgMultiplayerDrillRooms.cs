@@ -293,7 +293,9 @@ namespace EtgMultiplayer
 
         private void BeginDrillRoomReplay(Peer peer)
         {
-            if (peer.drillRoomReplayStarted) return;
+            if (peer.drillRoomReplayStarted && !DrillRoomRecoveryActive(peer)) return;
+            if (DrillRoomRecoveryActive(peer) && !GunSoulPeerWorldRecoveryReady(peer)) return;
+            peer.drillRoomRecoveryAttempt = Guid.Empty;
             peer.drillRoomReplayCut = drillRoomSentSequence;
             peer.drillRoomReplayStarted = true;
             for (int index = drillRoomStates.Count - 1; index >= 0; index--)
@@ -316,18 +318,33 @@ namespace EtgMultiplayer
             }
         }
 
+        private bool DrillRoomRecoveryActive(Peer peer)
+        {
+            return peer.drillRoomReplayStarted && peer.drillRoomRecoveryAttempt != Guid.Empty
+                && peer.drillRoomRecoveryAttempt == peer.admissionAttempt;
+        }
+
+        private void BeginDrillRoomRecovery(Peer peer)
+        {
+            peer.drillRoomRecoveryAttempt = peer.admissionAttempt;
+            peer.drillRoomReplayCut = drillRoomSentSequence;
+            peer.drillRoomReplayStarted = true;
+        }
+
         private void TickDrillRooms()
         {
             TickTeleporterJournalPosition();
-            if (!sessionStarted || CheckpointLocalBlocked) return;
+            if (!sessionStarted || (CheckpointLocalBlocked
+                && !(IsClient && gunSoulWorldRecovering && clientCheckpointBarrier == null))) return;
             GameManager manager = GameManager.Instance;
             if (manager == null || manager.Dungeon == null || manager.IsLoadingLevel) return;
             if (!IsClient)
             {
                 foreach (Peer peer in peers.Values)
                 {
-                    if (peer.assignedSlot <= 0 || peer.loadedFloor != hostFloorCounter
-                        || !peer.drillRoomReplayStarted || peer.recoveryRequired || peer.lastRx >= PeerTimeout) continue;
+                    bool recovery = DrillRoomRecoveryActive(peer);
+                    if (peer.assignedSlot <= 0 || !peer.drillRoomReplayStarted || peer.lastRx >= PeerTimeout
+                        || (!recovery && (peer.loadedFloor != hostFloorCounter || peer.recoveryRequired))) continue;
                     if (peer.drillRoomReplayCursor > peer.drillRoomAcknowledgedCursor
                         && Time.unscaledTime >= peer.drillRoomRetryAt)
                     {
@@ -336,10 +353,11 @@ namespace EtgMultiplayer
                     }
                     if (peer.drillRoomReplayCursor == peer.drillRoomAcknowledgedCursor)
                         peer.drillRoomRetryAt = Time.unscaledTime + 0.35f;
-                    for (int sent = 0; sent < 4 && peer.drillRoomReplayCursor < drillRoomHistory.Count; sent++)
+                    int limit = recovery ? (int)peer.drillRoomReplayCut : drillRoomHistory.Count;
+                    for (int sent = 0; sent < 4 && peer.drillRoomReplayCursor < limit; sent++)
                     {
                         DrillRoomEvent replay = drillRoomHistory[peer.drillRoomReplayCursor];
-                        if (replay.Sequence <= peer.drillRoomReplayCut
+                        if ((recovery || replay.Sequence <= peer.drillRoomReplayCut)
                             && replay.Operation >= DrillRoomOperation.ParticipantEnter
                             && replay.Operation <= DrillRoomOperation.ParticipantRestore)
                         {
@@ -355,6 +373,8 @@ namespace EtgMultiplayer
             }
             DrillRoomEvent value;
             if (!pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)) return;
+            if (gunSoulWorldRecovering && value.Operation >= DrillRoomOperation.ParticipantEnter
+                && value.Operation <= DrillRoomOperation.ParticipantRestore) return;
             if (value.Operation == DrillRoomOperation.CreepyEye)
             {
                 drillReplayCreation = value;
@@ -558,6 +578,7 @@ namespace EtgMultiplayer
                 peer.drillRoomRetryAt = 0f;
                 peer.drillRoomReplayCut = 0;
                 peer.drillRoomReplayStarted = false;
+                peer.drillRoomRecoveryAttempt = Guid.Empty;
             }
             drillRoomHistory.Clear();
             drillRoomStates.Clear();

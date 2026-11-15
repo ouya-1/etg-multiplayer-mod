@@ -77,6 +77,8 @@ namespace EtgMultiplayer
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 if (!CoopSlotConnected(slot)) continue;
+                Peer peer = slot == 0 ? null : FindPeerBySlot(slot);
+                if (peer != null && DrillRoomRecoveryActive(peer)) continue;
                 members |= (byte)(1 << slot);
                 if (!IsCoopDown(slot)) return false;
                 PlayerVitals vitals;
@@ -147,6 +149,7 @@ namespace EtgMultiplayer
                 }
                 else BeginGunSoulWorldRecovery();
             }
+            TickGunSoulOnlineRecovery();
             if (pendingGunSoulBonfire != null && Time.unscaledTime >= gunSoulBonfireSendAt)
             {
                 SendWorldPacket(pendingGunSoulBonfire, manualPeer);
@@ -166,6 +169,8 @@ namespace EtgMultiplayer
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
                     if ((plan.frame.members & (1 << slot)) == 0 || !CoopSlotConnected(slot)) continue;
+                    Peer peer = slot == 0 ? null : FindPeerBySlot(slot);
+                    if (peer != null && DrillRoomRecoveryActive(peer)) continue;
                     byte reached;
                     if (!plan.receipts.TryGetValue(slot, out reached) || reached < plan.frame.phase) complete = false;
                 }
@@ -229,6 +234,8 @@ namespace EtgMultiplayer
                 return;
             }
             if (clientRecoveryRequired || clientHostResumeRequired) BeginGunSoulWorldRecovery();
+            if (gunSoulReset == null && frame.phase > 1 && frame.sequence > gunSoulCompletedSequence)
+                BeginGunSoulWorldRecovery();
             if (gunSoulWorldRecovering || !GunSoulLivePlayerReady())
             {
                 ReceiveGunSoulWorldFrame(frame);
@@ -312,9 +319,17 @@ namespace EtgMultiplayer
 
         private void HandleGunSoulAck(byte[] packet, int slot)
         {
-            if (!IsClient && packet[5] <= 2 && (packet[6] & 128) != 0)
+            if ((packet[6] & 128) != 0)
             {
-                HandleGunSoulWorldRequest(packet, slot);
+                if (!IsClient && packet[5] <= 3) HandleGunSoulWorldRequest(packet, slot);
+                else if (IsClient && packet[5] == 3 && gunSoulWorldOnlineResultApplied && gunSoulWorldRecoveryReady
+                    && !clientRecoveryRequired && !clientHostResumeRequired
+                    && BitConverter.ToUInt32(packet, 8) == gunSoulWorldHistoryApplied)
+                {
+                    CompleteGunSoulWorldRecovery();
+                    ReleaseRecoveryProtection();
+                    PersistClientRecovery();
+                }
                 return;
             }
             uint sequence = BitConverter.ToUInt32(packet, 8);
