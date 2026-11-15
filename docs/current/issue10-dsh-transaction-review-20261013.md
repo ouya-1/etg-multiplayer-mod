@@ -1,5 +1,87 @@
 # Gitea #10 / 任务F：NPC 事务「主机权威未知付款」真实缺口与最小修复（2026-10-13）
 
+## 2026-11-15 runner维护冻结交接（#1052）
+
+PR1056已合入，#1052按限定工具/源码离线3/3关闭，源码已合入、实机未验。独立静核接受13路径、无产品改动、实际提取/七场景与原判据保留；最终53负控及350/178正控由主线执行，旧ERROR保留。随后已正常接入实时main，未重复无关构建；父#10开放。
+
+本节为当前入口说明；下文2026-10-13正文、hash、退出码、旧失败和实测均为历史证据，原样保留。下文“重跑”建议、隐式游戏目录及hash身份栅栏不再是现役执行要求。维护起点`9bcf6f20`，已正常快进合入main `a37bb35c`（含`f1cbf0da`、compat289、HostCheckpoint14/ClientJournal12），保留NpcContribution/Checkpoint的shortcut新内容。隔离树`C:\Users\admin\AppData\Local\Temp\etgm-npc-runner-maintenance-20261115`、分支`fix/npc-runner-maintenance-20261115`。维护编写者未编辑产品/Bowler，未自行运行维护测试或编译；下列实测由主线独立执行。36项交易负控已分三有效批检出，最后两处断言修改后的正控也已由主线定向确认。专项票为[#1052](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1052)，本提交仅绑定该票；最终独立静核结论由主线收取，不以本编写者的语法检查代替。
+
+本专项冻结范围仅以下13路径，提交也限定这些路径；不含产品、Bowler夹具或其它工作树：
+
+| 路径 | 操作 |
+| --- | --- |
+| `docs/current/issue-resumption-plans-20261017.psd1` | 更新现役/历史入口说明 |
+| `docs/current/issue10-dsh-transaction-review-20261013.md` | 更新维护交接与执行证据 |
+| `tests/NpcContributionTests.cs` | 更新旧格式文案，保当前格式断言 |
+| `tests/NpcTradeAdapterTests.cs` | 当前共享fixture、Ark门禁与具名reader判据 |
+| `tests/NpcTradeLedgerTests.cs` | 具名Uncertain→Paid行为断言与错误区分 |
+| `tests/NpcTransactionResultRegressions.cs` | 七场景接共享真实执行链 |
+| `tests/NpcTransactionServiceIdentityTests.cs` | 当前服务身份夹具与错误报告 |
+| `tests/test_npc_reward_origin.ps1` | 现代化输入、独占TEMP及退出报告 |
+| `tests/test_npc_talk_admission.ps1` | 现代化输入、独占TEMP及退出报告 |
+| `tests/test_npc_transaction_api_compile.ps1` | 退役删除 |
+| `tests/test_npc_transaction_result_regressions.ps1` | 接共享交易runner，保七场景 |
+| `tests/test_npc_transaction_service_identity.ps1` | 现代化输入、独占TEMP及退出报告 |
+| `tests/test_npc_transactions.ps1` | 现代化共享执行链及Mutation筛选 |
+
+五入口统一显式传入产品`src`目录，不从其它树补缺失源码；GameDirectory/DecompiledRoot仅用于实际需要的依赖。输出默认各自独占TEMP，保留result与编译/运行日志，记录compile/test/runner退出、警告及清理；准备/编译/缺summary/异常均记ERROR，不能当行为红或负控命中。scratch清理核绝对路径、重解析点、所有者及活跃消费者；不清旧产物、不写local，不计算输入/产物hash或回收字节。产品`NpcTradeWire`完整性hash负控及服务身份DeriveGuid保留。
+
+| 入口 | 真实执行依赖与边界 | 独占TEMP前缀 |
+| --- | --- | --- |
+| `test_npc_talk_admission.ps1` | 完整产品TalkAdmission、提取原生Interact/TalkingPlayer、真实Harmony；共享准入、Unity/FSM为替身。保11负控，可`-NoMutations`先跑基线。 | `etgm-npc-talk-admission-` |
+| `test_npc_reward_origin.ps1` | 完整产品RewardOrigin与真实Harmony；掉落工厂/协程宿主/Unity为替身，不证明付款权威。保6负控，可`-NoMutations`。 | `etgm-npc-reward-origin-` |
+| `test_npc_transactions.ps1` | 真ledger/wire、request/reply、付款准入、retry/tick、领取与恢复方法。补真实NpcHostJournalCurrent、HarmlessUnreservedNpcTrade、NpcGunPaymentCurrent及付款类型；付款native动作、几何、库存codec/磁盘封装仍是夹具。保20+16负控，post-write-generation锚点随当前真实门禁更新，可`-NoMutations`。 | `etgm-npc-transactions-` |
+| `test_npc_transaction_service_identity.ps1` | 六个实际服务身份/解析/距离/预约/DeriveGuid方法；几何与设备codec为替身。显式反编译文件仅作语义参考，不假称执行原生方法。 | `etgm-npc-service-identity-` |
+| `test_npc_transaction_result_regressions.ps1` | 转调用同一transactions提取链，默认先共享adapter基线再七场景，`-NoBaseline`仅跳共享基线。移除旧空类替换与重复Gun/Origin/Delivery/维护字段，不镜像当前产品。 | `etgm-npc-transactions-` |
+
+共享adapter现以同一服务实例和具名本机付款上下文承接#1004首枪续交输入；真实AuthorizeNpcActionDebit负责校验，夹具不替代该规则。日志门禁的settlement/recovery旗标、Muncher反射字段宿主及付款动作仍为明确替身。原七场景完整保留：丢结果后服务消失、跨层/库存不符的固定结果重放、提案不可替换、提案冻结后续扣款、付款/结果乱序及冲突重复、原生插入结果未知、连贯恢复仅补缺失奖励。它们不等于真实NPC/Unity/Steam或生产磁盘codec验收。
+
+主线独立执行交接：Talk97/0、Origin46/0、Identity64/0，三组compile/test/runner均0；Talk/Origin共17负控compile0/test1，本轮不修改或重跑这两个入口。交易首轮ledger350/0；adapter在`%TEMP%/etgm-npc-transactions-faac539e002f41b488b1e3e62289a18c/native-boundary-adapters-compile.log`报CS0103缺ArkController，compile1、test未启动、runner1、cleanup=SCRATCH_REMOVED_LOGS_RETAINED。该轮是基础设施ERROR，Result尚未执行，不记行为红。
+
+共享adapter已补`ArkController.IsResettingPlayers`的public static bool形状，对照原生`ArkController.cs:45`。实际`EquipmentPickupPrefix`仍从产品原样提取；新增ArkResetPickupGate检查同一无授权嵌套私有奖励在重置前拒绝、重置期间放行、结束后恢复拒绝，并在finally恢复旗标。只控制原生状态输入，不替代产品门禁，不执行Ark.ResetPlayers/Unity。已有领取/嵌套拒绝与结果七场景均保留。主线独立正控已完成：`%TEMP%/etgm-npc-transactions-b06ac300939f454596513922370fd3a5/result.json`为ledger350/0、adapter178/0；`%TEMP%/etgm-npc-transactions-1478dae6cc534a8d949a97db3498b79c/result.json`为结果七场景86/0。compile/test/runner均0，ledger编译0警告，adapter/结果各26警告；两轮cleanup均SCRATCH_REMOVED_LOGS_RETAINED。本编写轮仅回读，不重跑。
+
+交易负控旧轮`%TEMP%/etgm-npc-transactions-494a528aa53b475ba4b2096ae793bfd1/result.json`保持ERROR：前6个负控各compile0/test1/failures1/errors0；第7个payment-resolution-removed为compile0/test2、248 checks/0 failures/1 error，编译1警告，runner1，cleanup=SCRATCH_REMOVED_LOGS_RETAINED。产品在Transitions的Uncertain→Paid处抛`InvalidDataException("NPC trade: payment terminal conflict")`，此前被顶层当异常。现在仅在该具名转换调用处捕获此类型且消息完全一致的拒绝，将其交回原“持久回执解决未知扣款”断言；其它类型或消息仍向顶层传播为ERROR。没有放宽任意异常为负控命中。
+
+后续筛选轮`%TEMP%/etgm-npc-transactions-2df6b610395f43ec8740af49cc65a4c1/result.json`也保持ERROR：余下14个ledger及wait-before-enter共15负控均compile0/test1/errors0检出；host-write-before-publish为compile0/test2、22 checks/0 failures/1 error，编译27警告，runner1，cleanup=SCRATCH_REMOVED_LOGS_RETAINED。该变体省去Persist后，NormalAndDuplicateFlow真实reader重读得到空账本，原索引访问越界。小修仅在原具名ACK消费Check中、索引访问前加入实际`host.npcTrades.Count == 1`，保留Ensure调用、ACK内容判据及原断言文字，使缺写造成的空账本成为该行为断言失败；不捕获任意索引异常，不改产品或变体。
+
+最后筛选轮`%TEMP%/etgm-npc-transactions-3b2c56bd13274ffcaf83753ae99a201a/result.json`为PASS：host-write-before-publish及后14个adapter共15负控，每项compile0/test1、failures1/errors0，runner0；无正控执行（baselineRun=false），请求15/检出15。修后的host-write-before-publish为22 checks/1 failure/0 errors。该轮每项编译0错误，host-write-before-publish与retry-entry-skips-payments各27警告，其余各26警告；cleanup=SCRATCH_REMOVED_LOGS_RETAINED。旧两轮ERROR不改写。
+
+以下按真实输出划分证据；路径均为`%TEMP%/etgm-npc-transactions-<目录后缀>/result.json`，所有列出的轮次均已结束、scratch清理完成并保留日志。失败数是测试判据失败，不是基础设施错误；负控test1为预期检出。
+
+| 目录后缀 | 有效范围与checks/failures/errors | compile / test / runner退出 | 编译警告与整轮状态 |
+| --- | --- | --- | --- |
+| `b06ac300939f454596513922370fd3a5` | 修改最后两处断言前正控：ledger350/0/0、adapter178/0/0 | 各0 / 各0 / 0 | ledger0、adapter26；PASS |
+| `1478dae6cc534a8d949a97db3498b79c` | 原七结果场景86/0/0 | 0 / 0 / 0 | 26；PASS |
+| `494a528aa53b475ba4b2096ae793bfd1` | 有效前6 ledger，每项failures1/errors0；第7项248/0/1不计检出；该轮另含修改前正控350/0/0、178/0/0 | 前6各0/1，第7项0/2；runner1 | 前6各0或1，第7项1；ERROR保留 |
+| `2df6b610395f43ec8740af49cc65a4c1` | 有效余14 ledger＋wait-before-enter，每项failures1/errors0；下一项22/0/1不计检出；无正控 | 有效15各0/1，下一项0/2；runner1 | ledger各0或1、wait26、阻断项27；ERROR保留 |
+| `3b2c56bd13274ffcaf83753ae99a201a` | 有效最后15 adapter，每项failures1/errors0；无正控 | 各0 / 各1 / 0 | 各26或27；PASS |
+| `f6417652a3b5430287d5d6f03d4adff3` | 最后两处断言修改后正控：ledger350/0/0、adapter178/0/0；无负控 | 各0 / 各0 / 0 | ledger0、adapter26；PASS |
+
+三批有效范围互不重复，共36个具名负控（20 ledger＋16 adapter），是6＋15＋15的累计证据，不是重跑旧整套，也不把ERROR整轮算PASS。前6仅为receipt-cannot-lock-service、one-shot-service-consumed、byte-capacity、authorization-required、normal-two-guns、global-payment-id，发生在ledger窄异常判据修改前；中批为payment-resolution-removed至request-cannot-deny这14个ledger及wait-before-enter，发生在ledger修改后、adapter Count修改前；末批从host-write-before-publish至nested-private-claim，发生在Count修改后。修前两次阻断另存为真实ERROR，不在36个有效检出中重复计数。
+
+最后ledger的Uncertain→Paid精确异常处理、adapter的`Count == 1`具名reader判据修改后，主线只执行一次现有`-NoMutations`正控，没有重跑全部套件。结果`%TEMP%/etgm-npc-transactions-f6417652a3b5430287d5d6f03d4adff3/result.json`为PASS：ledger350/0/0、adapter178/0/0，两个编译器与两个test进程均退出0，runner0；编译错误0、ledger警告0、adapter警告26；`baselineRun=true`、`mutantsRequested=0`、`cleanupOk=true`、`residualPaths=[]`，scratch已清理。该轮才是两处修改后的正控证据，修改前正控与36负控不代替它；不新增PositiveOnly参数，未重跑已结束的36负控、Talk/Origin、Identity或七结果场景。
+
+`test_npc_transaction_api_compile.ps1`无独有checker/调用者，已退役；完整编译改用安装主仓现役`tools/build_review_candidate.ps1 -SourceDirectory <候选src> -RetainCandidate -OutputDirectory <全新独占TEMP>`，不复用正式build入口。本轮不执行它。NpcContributionTests的“v10 journal”仅改说明文字，保留主线现役ClientJournal12/HostCheckpoint14断言。
+
+以下为主线已完成的最终正控命令记录，非待执行指令；从本测试树以PS7/NoProfile启动，产品输入为`src`，默认独占TEMP。本编写者未执行：
+
+```powershell
+$npcSource = 'C:\Users\admin\AppData\Local\Temp\etgm-npc-runner-maintenance-20261115\src'
+pwsh -NoProfile -File .\tests\test_npc_transactions.ps1 -SourceDirectory $npcSource -NoMutations
+```
+
+Talk、Origin、Transactions入口不加`-NoMutations`时包含各自原具名负控；已结束轮次不重跑。交易新增可选`-Mutation`名称筛选：单名、PowerShell字符串数组或逗号分隔字符串，名字不带`mutant-`前缀；显式筛选自动跳过ledger和adapter正控，只按原目录顺序执行选中的变体，不需`-NoBaseline`。未知名称在编译前记ERROR，不能与`-NoMutations`或ResultRegressions混用。无筛选仍保原默认行为。结果另记selectedMutations、baselineRun与请求总数，提前停止不把未执行变体漏出分母。
+
+以下为最后15项已完成轮次的筛选范围记录，非待执行指令；不再次运行：
+
+```powershell
+$npcCompletedMutations = 'host-write-before-publish,atomic-applied-marker,unknown-inventory-capture,native-acquisition-once,post-write-generation,prepared-before-native,early-native-instance-tag,merged-once,receipt-retry-fairness,payer-retry-query-only,stale-receipt-raises,retry-entry-skips-payments,transient-pose-refusal,host-authority-fallback,nested-private-claim'
+```
+
+ResultRegressions的`-Label`旧参数退役，必要时用`-OutputDirectory`指定不存在且匹配前缀的TEMP直接子目录。初次冻结静核：5个runner及1个psd1语法0错误，5个C#文件按C#5语法0错误；实际交易提取链、身份六方法和原生Talk提取语法0错误，交易/身份未解析直接调用0，交易共享字段无重复；交易20+16、Talk11、Origin6负控的原锚点（post-write-generation已迁到当前门禁）及变异后语法均匹配。原七场景名与原断言文字保留。初次静核未发现Ark外部类型缺失，不能代编译。后续两处断言修改静态语法0错误、diff检查通过；当前行为证据为三批有效负控及最终定向正控，首轮Ark编译ERROR和两轮判据ERROR均保留。最终独立静核由Erdos交主线确认，本节不预填通过。未用WINDOW。
+
+## 原2026-10-13记录
+
 状态：离线实现 + 离线验证完成，未部署、未提交、未改共享 current 进度。
 范围：`src/NpcTradeLedger.cs`、`src/EtgMultiplayerNpcTradeNetwork.cs`、`src/EtgMultiplayerNpcTradeDelivery.cs`、
 `tests/NpcTradeAdapterTests.cs`、`tests/NpcTradeLedgerTests.cs`、`tests/test_npc_transactions.ps1`（均为本任务独占文件）。

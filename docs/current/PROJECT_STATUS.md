@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十六票合关，源码290；续反射/爆炸，保667/987边界。[NPC](npc-interaction-audit-20261115.md)十四票合关。[流程](multiplayer-flow-audit-20261115.md)六票及Hell夹具纠错已合；#1054/PR1057接力验证中，0/4，离线跨接力未支持。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十六票合关，保667/987。[NPC](npc-interaction-audit-20261115.md)十七票合关，源码291；旧469/2保留，392/临时挑战待验。[流程](multiplayer-flow-audit-20261115.md)六票与Hell纠错已合；#1054/PR1057接力0/4，离线跨接力未支持。全量未完、实机未验、安装271。

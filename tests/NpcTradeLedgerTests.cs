@@ -202,8 +202,14 @@ namespace EtgMultiplayer
                 && NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Reserved, NpcTradePaymentStage.Reserved)
                 && NpcTradeCodec.CanAdvancePayment(NpcTradePaymentStage.Reserved, NpcTradePaymentStage.Paid),
                 "settled receipts are never rewritten and unknown outcomes are never refunded");
-            NpcTradeCodec.MarkPayment(unknown, unknown.payments[0].id, NpcTradePaymentStage.Paid);
-            Check(unknown.payments[0].stage == NpcTradePaymentStage.Paid
+            bool receiptAccepted = true;
+            try { NpcTradeCodec.MarkPayment(unknown, unknown.payments[0].id, NpcTradePaymentStage.Paid); }
+            catch (InvalidDataException error)
+            {
+                if (error.Message != "NPC trade: payment terminal conflict") throw;
+                receiptAccepted = false;
+            }
+            Check(receiptAccepted && unknown.payments[0].stage == NpcTradePaymentStage.Paid
                 && NpcTradeCodec.HoldsService(unknown),
                 "the payer's later durable receipt is the evidence that resolves an unknown debit");
             NpcTrade cancelled = Draft(3);
@@ -313,13 +319,20 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+            int failures = 0, errors = 0;
             try
             {
                 Journals(); Transitions(); Wire();
-                Console.WriteLine("NPC_TRADE_LEDGER_PASS checks=" + checks + " nativeUnity=false realNetwork=false");
-                return 0;
             }
-            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+            catch (Exception error)
+            {
+                if (error.Message.StartsWith("ASSERT: ", StringComparison.Ordinal)) failures++;
+                else errors++;
+                Console.Error.WriteLine(error);
+            }
+            Console.WriteLine("NPC_TRADE_LEDGER checks=" + checks + " failures=" + failures + " errors=" + errors
+                + " nativeUnity=false realNetwork=false");
+            return errors != 0 ? 2 : failures != 0 ? 1 : 0;
         }
     }
 }
