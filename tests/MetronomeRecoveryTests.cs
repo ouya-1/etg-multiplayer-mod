@@ -201,6 +201,7 @@ public static class DuctTapeItem
 }
 public class PlayerController
 {
+    private StatModifier m_turboSpeedModifier, m_turboRollSpeedModifier, m_turboEnemyBulletModifier;
     private int m_selectedItemIndex;
     public Inventory inventory;
     public readonly HealthHaver healthHaver = new HealthHaver();
