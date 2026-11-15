@@ -96,6 +96,7 @@ public sealed class Inventory
 }
 public sealed partial class PlayerController
 {
+    private StatModifier m_turboSpeedModifier, m_turboRollSpeedModifier, m_turboEnemyBulletModifier;
     public Inventory inventory = new Inventory();
     public HealthHaver healthHaver = new HealthHaver();
     public PlayerStats stats = new PlayerStats();
