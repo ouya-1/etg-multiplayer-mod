@@ -4,6 +4,7 @@ using System.Net.Sockets;
 
 namespace EtgMultiplayer
 {
+    public enum ChannelId { Control }
     // ParseConnectTarget, BeginClientConnection, UseUdpTransport and the Steam
     // classifier are supplied verbatim by the runner, not reimplemented here.
     public partial class EtgMultiplayerPlugin
@@ -31,6 +32,7 @@ namespace EtgMultiplayer
         private bool listenFailed;
         private readonly PortConfig cfgRemotePort = new PortConfig();
         private readonly UdpStub udpTransport = new UdpStub();
+        private SteamLobbySession steamLobby = new SteamLobbySession(true);
         private object activeTransport = new object();
         private TransportKind activeTransportKind = TransportKind.Steam;
         private bool sessionStarted, hosting, HasManualPeer, clientTeamEntryGranted;
