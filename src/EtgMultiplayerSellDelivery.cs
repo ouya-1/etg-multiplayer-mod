@@ -97,6 +97,12 @@ namespace EtgMultiplayer
             if (sellPickupPresentations.TryGetValue(id, out sale) && sale.beginAcknowledged && sale.displayScale <= 0.01f)
             {
                 sellPickupRemovals.Remove(id);
+                if (sale.owner == participantId)
+                {
+                    GameObject target = GameObject.FindGameObjectWithTag("SellCellController");
+                    SellCellController seller = target != null ? target.GetComponent<SellCellController>() : null;
+                    if (seller != null) seller.SellPitDweller.SendPlaymakerEvent("playerSoldSomething");
+                }
                 return false;
             }
             sellPickupRemovals[id] = packet;
