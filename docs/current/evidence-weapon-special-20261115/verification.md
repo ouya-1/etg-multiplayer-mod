@@ -210,3 +210,5 @@ Relay fixture1ceec29f整合`cc75b59e`后首次独立组合运行已完成：curr
 main加入PR1071监牢恢复、compat296后正常合入，本批顺延compat297/plugin0.297.0。最终full r2绑定`2541b9b2`：499源/63资源/18引用，compiler/runner0、0error/102warnings、ok=true、diagnostics=[]；`TEMP/etgm-bore-relay-full-20261115-r2` cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。r1的497源证据保留，focused输入未变不重复。未实机/部署/发行，未用WINDOW、无N/T。
 
 入口维护独立预检绑定0c24a6f9：PS AST解析0错误，Admission在issue/基线/生成前归Relay，178/16及默认a25成立。实际一次`-Admission -BaselineRevision cc9011c7 -Out TEMP/etgm-relay1069-retired-entry-20261115-r1`在第18行返回明确退休错误、退出1，目录前后均不存在。完整哈希与同前缀条件只静读核；无新产物或文件日志，以原工具输出留证。不计产品失败/负控、不声称全suite再执行。独立差量核确认有效Relay编译分支等价、#988不变，两票限定各3/3待合。
+
+PR1070已合入`978fa53e`，#1068/#1069正文各3/3（+3）、结论评论和关闭回读确认，源码已合入、实机未验，父总表开放。测试生成物按前述runner清理完成；API输入暂留TEMP，上一保护拒绝未重试，不换方式删除。全量审计仍含恢复期未birth积压、274override、网格席位namespace等，不能按已关票数报完成率。
