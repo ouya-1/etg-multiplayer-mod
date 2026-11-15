@@ -222,21 +222,52 @@ public class Projectile : Component { }
 public enum AKRESULT { AK_Success, AK_Fail }
 public static class AkSoundEngine
 {
+#if CONTINUOUS_MUZZLE
+    public static int ShotPosts, LoopStops, PlayingStops;
+#endif
     public static void SetObjectPosition(GameObject gameObject, Transform transform) { }
     public static AKRESULT RegisterGameObj(GameObject gameObject) { return AKRESULT.AK_Success; }
     public static void SetSwitch(string switchGroup, string switchValue, GameObject gameObject) { }
-    public static uint PostEvent(string eventName, GameObject gameObject) { return 0u; }
+    public static uint PostEvent(string eventName, GameObject gameObject)
+    {
+#if CONTINUOUS_MUZZLE
+        if (eventName == "Play_WPN_gun_shot_01") return (uint)++ShotPosts;
+        if (eventName == "Stop_WPN_gun_loop_01") LoopStops++;
+#endif
+        return 0u;
+    }
     public static void UnregisterGameObj(GameObject gameObject) { }
-    public static void StopPlayingID(uint playingId) { }
+    public static void StopPlayingID(uint playingId)
+    {
+#if CONTINUOUS_MUZZLE
+        PlayingStops++;
+#endif
+    }
 }
-public enum VFXPoolType { None, Muzzle }
+public enum VFXPoolType { None, Muzzle, Single = 4 }
 public class VFXComplex { public object[] effects; }
 public class VFXPool
 {
     public VFXPoolType type;
     public VFXComplex[] effects;
-    public void SpawnAtPosition(Vector3 position, float zRotation, Transform parent, Vector2 first, Vector2 second, float depthOffset, bool flag) { }
-    public void DestroyAll() { }
+#if CONTINUOUS_MUZZLE
+    public static int Created, SpawnCalls, DestroyCalls;
+    public int spawns, destroys;
+    public Transform lastParent;
+    public VFXPool() { Created++; }
+#endif
+    public void SpawnAtPosition(Vector3 position, float zRotation, Transform parent, Vector2 first, Vector2 second, float depthOffset, bool flag)
+    {
+#if CONTINUOUS_MUZZLE
+        SpawnCalls++; spawns++; lastParent = parent;
+#endif
+    }
+    public void DestroyAll()
+    {
+#if CONTINUOUS_MUZZLE
+        DestroyCalls++; destroys++;
+#endif
+    }
     // sisyphus 裁定（2026-10-21，#221 窄修）：本票 charge 消费者产品代码引用的最小 stand-in 声明；不是产品逻辑。
     public void ToggleRenderers(bool value) { }
 }
