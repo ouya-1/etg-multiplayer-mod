@@ -28,7 +28,9 @@ TEMP为etgm-chain1112-{current,baseline}-20261115-r1、etgm-continuous-muzzle-11
 
 相邻维护f2eb7cfd整合fc1b4fda：仅补Chain空安装依赖、UnitCenter/GetAbsoluteRoom模型，三套旧断言不变；专Chain定义编译符号排除空壳，仍抽完整原生类，独立差量核接受。主执行者在fc1b4fda运行Homing10/0、Bore16/0、Spawn16/0，warnings3/4/3、errors0、compiler/test/runner均0；TEMP/etgm-chain1112-{homing,bore,spawn}-20261115-r1已清生成物。审查者另在原f2eb7cfd错误地重复执行相同三套，结果相同，TEMP/etgm-chain1112-adjacent-{homing,bore,spawn}-f2eb7cfd-20261115-r1亦已清；不把重复次数当新增覆盖，已要求停止执行。产品未变，不重复full或Chain18。未实机、未用WINDOW、未部署发行。
 
-## 早期分立验证表
+PR1114已合入36ddf424，#1112/#1113正文各3/3（+3）、关闭与短评论回读，源码已合入、实机未验。合并同时main加入医生PR1102及兼容306，因此原503源full只代表合前组合；已独立另跑postmerge r2绑定36ddf424，505源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-continuous-full-20261115-r2仅保result，cleanup=DELETED/confirmed、residual=[]。focused方法不变未重复；发行/安装与父总表不动。
+
+## 早期验证表
 
 | 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
 |---|---|---|---|

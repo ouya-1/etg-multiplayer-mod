@@ -26,9 +26,9 @@
 
 #1104客机原生玩家爆炸直接伤害已由[PR1105](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1105)合入accfda63，3/3（+3）关闭，compat305/plugin0.305.0。三处实际调用绑定来源，ScopedNativeIterator延续，直接engaged/ApplyDamage调用边限定；snap0x80与EnemyHit0x04、inline/deferred保持实际爆炸参数且不加玩家Boss倍率。原夹具枚举偏差已修，r2当前22/0、真基线15指定失败；presence1331/0、height30/0、独核及最终503源编译完成。源码已合入、实机未验；Goop/击退/状态效果、真实HealthHaver副作用及已发run-scope跨层边界不冒修复。
 
-#1112链反应与#1113持续口焰已进入[PR1114](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1114)，各限定3/3待合。Chain仅替DoChain查询，真实命中回调18/0、真基线五指定失败；口焰当前28/0、真基线14失败、初版10失败，Presentation104/0。产品/夹具独核、相邻Homing10/Bore16/Spawn16零失败与最终503源编译完成，维护补空安装依赖不代Chain行为。390径向来源和595连续池为独立资源证据，不代实机像素或完整特殊玩法。
+#1112链反应与#1113持续口焰已由[PR1114](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1114)合入36ddf424，各3/3（+3）关闭。Chain仅替DoChain查询，真实命中回调18/0、真基线五指定失败；口焰当前28/0、真基线14失败、初版10失败，Presentation104/0。产品/夹具独核、相邻Homing10/Bore16/Spawn16零失败，保并行医生后最终505源编译完成（compat306）。维护补空安装依赖不代Chain行为。源码已合入、实机未验；390径向来源和595连续池为独立资源证据，不代像素或完整玩法。
 
-#1115相机范围选敌已有[PR1116](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1116)，0/3（+0），产品1c90b0c1整合ac9ad032并独核接受，夹具中。仅替481/618的Move范围查询，保原ProcessEnemy；618慢速、整体玩法/视听未修。依赖PR1114先合，无新协议，未编译或行为验收。
+#1115相机范围选敌已有[PR1116](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1116)，0/3（+0），产品1c90b0c1整合ac9ad032并独核接受，夹具中。仅替481/618的Move范围查询，保原ProcessEnemy；618慢速、整体玩法/视听未修。已并PR1114/医生main，候选66dcdd89、compat306，无新协议，未编译或行为验收。
 
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 
