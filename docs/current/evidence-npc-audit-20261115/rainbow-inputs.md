@@ -17,6 +17,8 @@ Ark适配在9737802c首次独立运行：**9场景、177检查、0失败/0错误
 
 最终Bowler/Ox源码组合4decf360完整编译**492源、18引用、63PNG，0错误/102警告，退出0**。结果`%TEMP%/etgm-npc-rainbow-candidate-b4203e26c0074104b4768a65abc95c0e/result.json`，compile已清、DLL保留当前候选；至9737802c仅文档/测试变化，无需重编。此前0380的490源及f4874836的491源构建保留各自归属，不冒充最终组合。未用WINDOW，N/T不适用。
 
+交付前并入并行铲子单行修复，e3cbab87再次独立完整编译492源/18引用/63PNG，0错误/102警告、退出0；结果`%TEMP%/etgm-npc-rainbow-candidate-5a7b55166fd34c5a9eb3e92f9bdc4f23`，compile已清、DLL保当前候选。NPC局部未重复。PR1040已合入，#1026/#1035按限定源码/离线3/3关闭，源码已合入、实机未验，父#10开放。
+
 ## 实际执行对象
 
 - 完整提取所选产品 `InstallFloorHooks`、`BuildFloorDescriptor`、`AcceptFloorDescriptor`、`SendEarlyFloorDescriptor`、`BeginHostFloor`、`IsClient`、`IsPastScene`、`FloorDestinationAvailable`，以及真实描述符/常量、BossRushRoutes 和 FoyerLobbyRules.Count；不复制实现为另一份测试算法。

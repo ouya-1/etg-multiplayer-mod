@@ -41,13 +41,14 @@
 | #1001 Daisuke客机付费模式被主机覆盖 | **PR1017合入，3/3关闭。** 具名TakeConsumable付款拦客机并RESTART→Idle/End后提示房主发起，保主机/单机和其它服务。实际付款/收尾方法配真实Harmony回归112项修前51失败→候选0；FSM调度/存档/UI仍为替身，完整编译及独核完成。 |
 | #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
 | #1021 Tinker合法空选项事件被拒 | **PR1025合入，3/3关闭。** 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、compat285组合489源编译0错/102警告及175项IL/0失败、独核完成。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
-| #1035 Ox同层新进程恢复遗漏持有物 | 已完成限定持有修复、独立12case/41项0失败、Capture/Restore/双接线负控11/20/22失败及静核。flags高两位保存415/416，同层静默装配本人持有与气球、退役当前场景同种重生来源，保跨层清空/另一类/他人持有。与Bowler共用compat288候选待PR；不是整个Ox任务验收。[来源和证据](../../tests/NpcOxRecoverySources.md)。 |
-| #1026 Bowler入口彩虹箱两端存在性不一致 | 主机描述符提供Rainbow判断，保原生排除及客机本机偏好，checkpoint复用native.rainbow；修前112项/36失败→0380候选113/0，最终Ark/Ox组合9场景177/0、独核成立，492源完整编译0错/102警告；compat288/0.288.0待PR。Rainbow本身不增加磁盘字段，Ark带format13，不能称整个布局未变。不改#534八选一。[证据](evidence-npc-audit-20261115/rainbow-inputs.md)。 |
+| #1035 Ox同层新进程恢复遗漏持有物 | **PR1040合入，源码/离线3/3关闭，实机未验。** 独立12case/41项0失败、Capture/Restore/双接线负控11/20/22失败及静核。flags高两位保存415/416，同层静默装配本人持有与气球、退役当前场景同种重生来源，保跨层清空/另一类/他人持有。不是整个Ox任务验收。[来源和证据](../../tests/NpcOxRecoverySources.md)。 |
+| #1026 Bowler入口彩虹箱两端存在性不一致 | **PR1040合入，源码/离线3/3关闭，实机未验。** 主机描述符提供Rainbow判断，保原生排除及客机本机偏好，checkpoint复用native.rainbow；修前112项/36失败→0380候选113/0，最终9场景177/0、独核成立；兼容288/0.288.0组合492源编译0错/102警告。Rainbow不另增磁盘字段，Ark带format13，不称整体布局未变；不改#534八选一。[证据](evidence-npc-audit-20261115/rainbow-inputs.md)。 |
 | #1027 Tonic恢复后Turbo修饰丢失 | **PR1032合入，3/3关闭。** 重建ownerless列表时清三个原生缓存，随后原生LateUpdate重建瞬态修饰。真实同一玩家恢复即触发，280项修前105失败→0，完整489源编译0错/102警告、独核完成。普通开关免费、付费为个人镀金；不写瞬态修饰入保存，不改模式偏好。实际倍率/帧序/完整装备未验。[夹具与证据](../../tests/NpcTurboRecoveryTests.md)。 |
 | Ledge监牢392钥匙缺客机来源 | 实际监牢用NPCCellKeyItem392触发本人npcCellUnlocked；现EquipmentKind不收该类且client敌人不产奖励。已发现源码缺链，继续独核是否有其它钥匙/开锁路径与全部NPC监牢覆盖，不以无运行证据声称实机失败。 |
 | Sorceress祝福不同（反证） | 实际6 Meta购买本人CharacterUsesRandomGuns，#575/#634允许主客祝福不同，现恢复已有个人flags捕获/还原；不能把个人祝福未复制主机当缺陷。监牢→前厅与所有模式组合仍未全核。 |
 | Lost/医生满栏赠物来源丢失 | 具名GiveToPlayer溢出经SpewLoot落地后，主机扫描当世界奖励重掷给其他人；医生Robot满主动栏抽558为具体触发。纳入个人来源完整候选，不全局排除558。正常直接入包暂无破坏证据。 |
 | Albern回答后的解封不共享 | 实际两答案均原生解封本端TruthChest；开箱网络从Open才接入，回答后尚未开箱时队友仍被IsSealed挡住。正在反驳/设计最小共享解封闭环，不称整箱无法领取。 |
+| Gunsling客机临时挑战与指定枪恢复 | 具名King FSM四类共用个人15×价格倍率付款；客机DaisukeTemporary缺主机目标组启动，且本机模式被主机快照覆盖。指定枪运行期不可丢/卖及MinusOne标记未进恢复，重建变普通枪并不再匹配原清枪条件；正在独核最小修复。原完成仅需目标房清空，不能新增本人击杀门，Manservantes奖励仍给后来TalkingPlayer。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
 

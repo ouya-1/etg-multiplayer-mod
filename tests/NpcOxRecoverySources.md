@@ -82,3 +82,5 @@ Tonic 的专属 WT 名为 `npc-turbo-recovery`，最新 main 的 runner 与 fixt
 四轮infrastructure均0，负控均confirmed=true；检查数差来自失败后的执行分支。scratch已清，保result与日志。整合Ark后的`ee29bc7e`完整编译490源、18引用、63PNG，0错误/102警告，编译/runner退出0；输出`%TEMP%/etgm-npc-ox-candidate-ee724fac2d98470a8bf700041b819361`，DLL保留供当前候选，编译scratch已清。随后`59854e1c`仅补五个共同fixture，不改变产品。
 
 独立静核接受同层接点、Start停用、附件归属、当前scene及持有类型过滤、giver直接退役和created失败清理。失败清理只处理本次创建物及持有引用，不声称回滚已经退役的世界来源或完整原生事务。最终与Bowler/Ark组合4decf360共用compat288/0.288.0，独立完整编译492源、18引用、63PNG，0错误/102警告、退出0；结果`%TEMP%/etgm-npc-rainbow-candidate-b4203e26c0074104b4768a65abc95c0e`，compile清理完成、DLL保当前候选。后续9737802c只有测试/文档变化，未重编。未用WINDOW，N/T不适用。
+
+PR1040已合入，#1035按限定源码/离线3/3关闭，源码已合入、实机未验；父#10保持开放。并入并行铲子修复后的e3cbab87新组合另行独立编译492源0错/102警告，结果`%TEMP%/etgm-npc-rainbow-candidate-5a7b55166fd34c5a9eb3e92f9bdc4f23`，compile已清，DLL保当前基线。Ox局部没有重复执行。
