@@ -125,7 +125,7 @@ PR1088已合入`5b3091eb`，#1087按源码已合入、实机未验关闭；独�
 
 ### #1094 / 草稿PR1095：取消加入退休恢复待办并通知主机
 
-基线`58073f0e`，主树`etgm-play-flow-20261115`切`fix/flow-cancel-join-recovery-20261115`。未准入即可设置的pendingClientJournal在取消后残留，能阻塞随后自建房；已准入但仍Connecting时取消也漏leave。现先以旧句柄发既有leave，再走ResetLocalSessionState，最后保原Steam取消和页面返回。回厅原退休尾部提为共用RetireSessionRecovery，离会先释放保护/退休本次恢复，保available记录和磁盘，不安排旧角色重选。普通断线恢复不接终止清理，不改GUID生命周期。0/3（+0），产品独核无阻断；`6608ca79`首轮夹具DumpLinkLedger误用PeerHandle而非Peer，CS1502/1503未测试，正在修订并补Steam两条OR分支/退厅时状态断言，旧失败保。
+基线`58073f0e`，主树`etgm-play-flow-20261115`切`fix/flow-cancel-join-recovery-20261115`。未准入即可设置的pendingClientJournal在取消后残留，能阻塞随后自建房；已准入但仍Connecting时取消也漏leave。现先以旧句柄发既有leave，再走ResetLocalSessionState，最后保原Steam取消和页面返回。回厅退休尾部提为共用RetireSessionRecovery，离会先释放保护/退休本次恢复，保available记录和磁盘，不安排旧角色重选。普通断线恢复不接终止清理，不改GUID生命周期。最终115/0及11负控、回厅159/0与7退休负控、含NPC302完整501源0错/102警告、产品/夹具独核完成，3/3（+3）仅源码离线。[证据](evidence-flow1094-20261115/verification.md)保首轮CS1502/1503和二轮112/1（夹具误套create-cancel），修订只限定正确分支，实机未验。
 
 ### #1098 / 草稿PR1099：幽灵恢复保护写入顺序
 
