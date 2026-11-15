@@ -162,6 +162,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopGameOverPrefix")));
             harmony.Patch(typeof(GameManager).GetMethod("QuickRestart", all),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopQuickRestartPrefix")));
+            harmony.Patch(typeof(GameManager).GetMethod("DelayedQuickRestart", all),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopQuickRestartPrefix")));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleCloneItem"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NetworkClonePrefix"));
             harmony.Patch(AccessTools.EnumeratorMoveNext(NativeCloneEffect),
