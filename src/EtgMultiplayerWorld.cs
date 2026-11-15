@@ -304,6 +304,7 @@ namespace EtgMultiplayer
             public bool visible;
             public bool gone;
             public bool inactive;
+            public bool engaged;
             // 影子的精灵 id（`MsgEnemySnap` 的 `[off+9]`，revision 68 起；255 = 无影子对象）。
             public byte shadowSprite = 255;
             public float height;

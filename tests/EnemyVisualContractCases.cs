@@ -13,13 +13,12 @@ using System.Text;
 //
 //   encode   src/EtgMultiplayerMod.cs  `pkt[off + 6] = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
 //                                         | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden));`
-//   decode   src/EtgMultiplayerMod.cs  `if ((flags & ~EnemySnapDefinedFlags) != 0) { invalid++; continue; }`
 //                                      `s.flip = (flags & 1) != 0;` / `s.hittable = (flags & 2) != 0;` / `s.visible = (flags & 4) != 0;`
 //
 // Bits 3-4 (`gunHidden=8`, `handHidden=16`) are **negative** bits: SET means the authority is NOT
 // drawing that weapon part (a positive "drawn" bit could not be told apart from an older sender's
 // silence).  They are not interchangeable, and an older end never sets them - so the compatibility
-// criterion is "the first three bits are unchanged AND the defined mask is 31", and a clear hidden
+// criterion is "the first three bits are unchanged", and a clear hidden
 // bit means "no information" (the receiver keeps its own clip rule), never "the authority draws it".
 //   apply    src/EtgMultiplayerMod.cs  `body.CollideWithOthers = st.hittable;` (TickEnemyGhosts)
 //                                      `sprite.renderer.enabled = state.visible;` (ApplyEnemyVisibility)
@@ -63,7 +62,7 @@ public static class EnemyVisualContractCases
             OrphanMatrix();
             WireLayoutIsTheProtocol();
             RoundTrip();
-            ReservedBitsRejected();
+            FullFlagByteDefined();
             RendererAndHitboxAreIndependent();
             FlipIsOrthogonal();
             FixtureRecordAddressing();
@@ -92,7 +91,6 @@ public static class EnemyVisualContractCases
     // The parsed numbers are the VALUES the product ORs into the flag byte (`1`, `2`, `4`), not
     // bit indices: the encoder writes `(flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)`
     // and the decoder reads `(flags & 2) != 0`.  Keeping them as values is what makes the
-    // reserved-mask comparison below the same `~7` the receiver applies.
 
     private static bool IsSingleBit(int value)
     {
@@ -109,12 +107,6 @@ public static class EnemyVisualContractCases
         return (flags & flag) != 0;
     }
 
-    // The receiver's guard: only the defined bits may be set.
-    private static bool Rejected(int flags)
-    {
-        return (flags & ~ReservedMask) != 0;
-    }
-
     // --- cases ------------------------------------------------------------------------------
 
     private static void LayoutWellFormed()
@@ -123,8 +115,8 @@ public static class EnemyVisualContractCases
             "flip, hittable and visible are each a single flag-bit value inside the byte");
         Check(FlipBit != HittableBit && FlipBit != VisibleBit && HittableBit != VisibleBit,
             "flip, hittable and visible occupy three distinct bits");
-        Check(ReservedMask == (FlipBit | HittableBit | VisibleBit | GunHiddenBit | HandHiddenBit),
-            "the receiver's defined mask is exactly the five defined bits, so bits 0-4 inclusive (guard `(flags & ~mask) != 0`)");
+        Check(ReservedMask == 255,
+            "all eight snapshot flag bits have defined meanings");
         Check(RecordSize == 20, "a snapshot record is 20 bytes (the fixture addresses 20-byte records)");
         Check(FlagsOffset >= 0 && FlagsOffset + 1 <= RecordSize,
             "the flag byte sits inside the record");
@@ -154,8 +146,8 @@ public static class EnemyVisualContractCases
     private static void WireLayoutIsTheProtocol()
     {
         Check(FlipBit == 1 && HittableBit == 2 && VisibleBit == 4 && GunHiddenBit == 8 && HandHiddenBit == 16
-            && ReservedMask == 31,
-            "the snapshot flag layout is still flip=1, hittable=2, visible=4, gunHidden=8, handHidden=16, reserved=~31");
+            && ReservedMask == 255,
+            "the visual bits retain their values within the fully defined flag byte");
     }
 
     // Bits 3-4 (round 20): negative hide bits, non-interchangeable, and a clear bit carries no
@@ -173,8 +165,6 @@ public static class EnemyVisualContractCases
             "the gun and hand hide bits are not interchangeable (different bits, so a swap changes the byte)");
         Check((Encode(0, 1, 1) | GunHiddenBit | HandHiddenBit) <= ReservedMask,
             "hiding both weapon parts stays inside the defined mask (the receiver must not treat it as an undefined flag)");
-        Check(((Encode(0, 1, 1) | GunHiddenBit | HandHiddenBit) | (ReservedMask + 1)) > ReservedMask,
-            "an undefined bit above the defined mask is still detectable (the guard has not been over-broadened)");
     }
 
     private static void RoundTrip()
@@ -192,18 +182,12 @@ public static class EnemyVisualContractCases
         Check(ok, "all eight flag combinations round-trip through the product's bit positions");
     }
 
-    private static void ReservedBitsRejected()
+    private static void FullFlagByteDefined()
     {
         bool ok = true;
         for (int flags = 0; flags <= 255; flags++)
-            if (Rejected(flags) != ((flags & ~ReservedMask) != 0)) ok = false;
-        Check(ok, "the reserved-bit guard rejects exactly the flags outside the defined bits (mask "
-            + ReservedMask + ")");
-        // 第 20 轮：定义位从 3 个长到 5 个（掩码 31）⇒ 位 3/4（8/16）现在是**合法**的隐藏位，
-        // 第一个未定义位是 **32**。旧写法用 `ReservedMask | 8` 当"未定义位"，掩码一改就会误判。
-        Check(Rejected(ReservedMask | 32) && !Rejected(ReservedMask | GunHiddenBit | HandHiddenBit)
-            && !Rejected(ReservedMask),
-            "the first undefined bit (32) is rejected while the full defined mask (31, weapon hide bits included) is accepted");
+            if ((flags & ~ReservedMask) != 0) ok = false;
+        Check(ok, "no byte value contains an undefined snapshot flag bit");
     }
 
     // The orphaned test's second contract: the drawn/hidden bit never decides the hitbox, and
@@ -213,7 +197,6 @@ public static class EnemyVisualContractCases
         bool both = false, drawOnly = false, hitOnly = false, neither = false;
         for (int flags = 0; flags <= 255; flags++)
         {
-            if (Rejected(flags)) continue;
             bool v = Decode(flags, VisibleBit), h = Decode(flags, HittableBit);
             if (v && h) both = true;
             else if (v) drawOnly = true;
@@ -229,9 +212,7 @@ public static class EnemyVisualContractCases
         bool ok = true;
         for (int flags = 0; flags <= 255; flags++)
         {
-            if (Rejected(flags)) continue;
             int flipped = flags ^ FlipBit;
-            if (Rejected(flipped)) ok = false;
             if (Decode(flags, VisibleBit) != Decode(flipped, VisibleBit)) ok = false;
             if (Decode(flags, HittableBit) != Decode(flipped, HittableBit)) ok = false;
             if (Decode(flags, FlipBit) == Decode(flipped, FlipBit)) ok = false;

@@ -57,7 +57,9 @@ $encode = Find-Line 'pkt\[off \+ 6\] = \(byte\)\(\(flip \? (\d+) : 0\) \| \(hitt
 $encodeWeapon = Find-Line '\(gunDrawn \? 0 : EnemySnapFlagGunHidden\) \| \(handDrawn \? 0 : EnemySnapFlagHandHidden\)' 'encoder weapon hide bits'
 $gunHiddenDecl = Find-Line 'private const byte EnemySnapFlagGunHidden = (\d+);' 'gun-hidden flag value'
 $handHiddenDecl = Find-Line 'private const byte EnemySnapFlagHandHidden = (\d+);' 'hand-hidden flag value'
-$definedGuard = Find-Line '\(flags & ~EnemySnapDefinedFlags\) != 0' 'defined-flag guard'
+$goneDecl = Find-Line 'private const byte EnemySnapFlagGone = (\d+);' 'gone flag value'
+$inactiveDecl = Find-Line 'private const byte EnemySnapFlagInactive = (\d+);' 'inactive flag value'
+$engagedDecl = Find-Line 'private const byte EnemySnapFlagEngaged = (\d+);' 'engaged flag value'
 # 第 20 轮：解码器改成**具名常量**（`(flags & EnemySnapFlagFlip) != 0`）⇒ 正则两种写法都认，
 # 取不到字面量就回落去读声明（下面按名字解析五个值）；旧的字面量 `~7` 守卫已不存在，改用具名守卫。
 $decodeFlip = Find-Line 's\.flip = \(flags & (?:EnemySnapFlagFlip|(\d+))\) != 0;' 'decoder flip bit'
@@ -84,13 +86,10 @@ if ($visDecl) { $visBit = [int]$visDecl.g[0] }
 if ($decodeFlip -and $decodeFlip.g[0]) { $flipBit = [int]$decodeFlip.g[0] }
 if ($decodeHit -and $decodeHit.g[0]) { $hitBit = [int]$decodeHit.g[0] }
 if ($decodeVis -and $decodeVis.g[0]) { $visBit = [int]$decodeVis.g[0] }
-if ($reserved) { $mask = [int]$reserved.g[0] }
-# 第 20 轮：掩码用**具名常量**（`EnemySnapDefinedFlags = Flip|Hittable|Visible|GunHidden|HandHidden`），
-# 声明本身跨两行 ⇒ 按名字把五个值 OR 起来（这正是产品那一行的语义），并要求解码器确实引用这个具名常量。
 if ($gunHiddenDecl) { $gunHiddenBit = [int]$gunHiddenDecl.g[0] }
 if ($handHiddenDecl) { $handHiddenBit = [int]$handHiddenDecl.g[0] }
-if (-not $definedGuard) { $red.Add('ENEMYVISUAL-SOURCE-MISSING the decoder does not guard on the named EnemySnapDefinedFlags mask') }
-$mask = $flipBit -bor $hitBit -bor $visBit -bor $gunHiddenBit -bor $handHiddenBit
+$mask = $flipBit -bor $hitBit -bor $visBit -bor $gunHiddenBit -bor $handHiddenBit -bor
+    [int]$goneDecl.g[0] -bor [int]$inactiveDecl.g[0] -bor [int]$engagedDecl.g[0]
 if ($recordSize) { $size = [int]$recordSize.g[0] }
 if ($seqCopy) { $seqOff = [int]$seqCopy.g[0] }
 
