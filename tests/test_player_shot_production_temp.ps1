@@ -2,13 +2,16 @@ param(
     [string]$BaselineRevision = '56237532',
     [string]$Out = '',
     [string]$GameDirectory = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon',
-    [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
+    [ValidateRange(1, 60)][int]$TimeoutSeconds = 60,
+    [switch]$Admission
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path -Parent $PSScriptRoot
+$issue = if ($Admission) { 1051 } else { 988 }
+if ($Admission -and -not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = 'cc9011c7' }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-if (-not $Out) { $Out = Join-Path $tempRoot ('etgm-shotproduction-988-' + [Guid]::NewGuid().ToString('N')) }
+if (-not $Out) { $Out = Join-Path $tempRoot ("etgm-shotproduction-$issue-" + [Guid]::NewGuid().ToString('N')) }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($Out) -ne $tempRoot) { throw 'Output must be a direct TEMP child.' }
 if (Test-Path -LiteralPath $Out) { throw "Output already exists: $Out" }
@@ -17,15 +20,18 @@ while ($null -ne $ancestor) {
     if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'TEMP has a reparse ancestor.' }
     $ancestor = $ancestor.Parent
 }
-Write-Output "SHOT988 output=$Out; retain execution logs and result, remove generated sources and binaries."
+Write-Output "SHOT$issue output=$Out; retain execution logs and result, remove generated sources and binaries."
 $null = New-Item -ItemType Directory -Path $Out
 $owner = (Get-Acl -LiteralPath $Out).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
-    issue = 988; status = 'blocked'; project = $project; baselineRevision = $BaselineRevision
+    issue = $issue; status = 'blocked'; project = $project; baselineRevision = $BaselineRevision
     baselineCommit = $null; candidateHead = $null; output = $Out; commands = @(); suites = @()
     boundary = 'Complete product files; Unity, game resources, connection admission and transport are fixtures. Harmony patches CLR fixture methods only. No native game, Unity or Steam validation.'
     cleanup = 'not-started'
+}
+if ($Admission) {
+    $result.boundary = 'Complete shot producer/receiver and protocol files, verbatim Hello/assignment/binding/DropConnection/DiscardConnectionWork and packet/slot methods; Unity/resources, Peer DTO, content/Steam checks, unrelated cleanup and physical transport are fixtures. No native or network validation.'
 }
 $exitCode = 1
 function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments, [string]$OutputFile = '') {
@@ -89,6 +95,15 @@ try {
         'audit988-terminal-target-retry', 'audit988-terminal-record-limit',
         'audit988-model-three-target-warmups', 'audit988-model-failed-send-retry', 'audit988-model-partial-target-retry'
     )
+    $memberNames = @()
+    if ($Admission) {
+        $names += @('EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs')
+        $memberNames = @('EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs')
+        $fixtures.production += 'PlayerShotAdmissionTests.cs'
+        $requiredFailures = @('admission1051-late-join-fresh-birth', 'admission1051-reconnect-new-binding',
+            'admission1051-independent-entry-targets', 'admission1051-model-none-fresh-birth',
+            'admission1051-model-none-wouldblock-retry', 'admission1051-steam-accepted-birth')
+    }
     foreach ($name in $fixtures.production + $fixtures.model) {
         $path = Join-Path $Out $name
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $path
@@ -100,7 +115,7 @@ try {
         $generated.Add($path)
     }
     foreach ($control in @('candidate', 'baseline')) {
-        foreach ($name in $names) {
+        foreach ($name in ($names + $memberNames)) {
             $path = Join-Path $Out "$control-$name"
             $generated.Add($path)
             if ($control -eq 'candidate') {
@@ -109,6 +124,11 @@ try {
                 $source = Invoke-Recorded "baseline-source-$name" $git @('show', "$($result.baselineCommit):src/$name") $path
                 if ($source.exitCode -ne 0) { throw "Baseline source unavailable: $name" }
             }
+        }
+        if ($Admission) {
+            $extracted = Join-Path $Out "$control-AdmissionMembers.cs"
+            $generated.Add($extracted)
+            & (Join-Path $PSScriptRoot 'extract_player_shot_admission.ps1') -Source $Out -Prefix "$control-" -Out $extracted
         }
     }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
@@ -123,6 +143,7 @@ try {
                 "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
             $arguments += @(foreach ($file in $names) { Join-Path $Out "$control-$file" })
             $arguments += @(foreach ($file in $fixtures[$suite]) { Join-Path $Out $file })
+            if ($Admission -and $suite -eq 'production') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
             $compile = Invoke-Recorded "$name-compile" $compiler $arguments
             if ($compile.exitCode -ne 0) { throw "$name compilation failed; not a valid negative control." }
             $test = Invoke-Recorded "$name-test" $executable @()
@@ -159,10 +180,10 @@ try {
     }
     $result.status = 'passed-offline-candidate-and-baseline-negative'
     $exitCode = 0
-    Write-Output 'SHOT988 candidate fixtures passed; baseline failed exactly the seven targeted cases with the same fixtures.'
+    Write-Output "SHOT$issue candidate fixtures passed; baseline failed exactly the $($requiredFailures.Count) targeted cases with the same fixtures."
 } catch {
     $result.error = $_.Exception.Message
-    Write-Output "SHOT988 $($result.status): $($result.error)"
+    Write-Output "SHOT$issue $($result.status): $($result.error)"
 } finally {
     try {
         $ancestor = Get-Item -LiteralPath $Out
@@ -190,7 +211,7 @@ try {
         $exitCode = 1
         $result.status = 'blocked'
         $result.cleanup = "blocked: $($_.Exception.Message)"
-        Write-Output "SHOT988 cleanup $($result.cleanup)"
+        Write-Output "SHOT$issue cleanup $($result.cleanup)"
     }
     [IO.File]::WriteAllText((Join-Path $Out 'result.json'), ($result | ConvertTo-Json -Depth 8))
 }
