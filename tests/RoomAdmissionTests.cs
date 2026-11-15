@@ -194,6 +194,10 @@ namespace EtgMultiplayer
     public struct PeerHandle { }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcGunslingTask { public object king; }
+        private readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        private static void NpcGunslingFsmDestroyed(object king)
+        { throw new NotSupportedException("Task FSM cleanup is outside the room admission fixture."); }
         private const int PacketSize = 24;
         private const byte FlagFlipX = 1, FlagBodyHidden = 2, FlagStealthed = 4, FlagAltCostume = 8;
         private const byte FlagMetalSkin = 0x10; // Product Mod's shader-state pose bit.

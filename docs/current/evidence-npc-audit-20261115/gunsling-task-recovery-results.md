@@ -54,7 +54,7 @@ result.json记录502源文件、18引用、63PNG，compiler exit0、0error/102wa
 
 - 行为组执行整段任务partial、实际Capture/Encode/Decode/Restore事务、真实Harmony及提取的原生checker、付款/给物/退款/统计、CheckRoom和LootEngine给物函数。库存/PickupState/Vitals/空contribution为任务行为替身；192checks不证明旧文件格式合法。
 - PlayMaker/Unity生命周期是按所读真实IL建立的模型，不是实际Unity调度。inactive组在King根inactive、Dungeon disabled时提交，玩家伤害/翻滚/错枪及产品Tick先于King激活，随后才启用King/侍从检查终态与领奖；未手工调用inactive checker。正确/错误beam在active组覆盖。
-- 主代理回传inactive真实IL窄核接受。首`Fsm.Initialized=false`的Init分支夹具未跑，仅有静核支持，不能用inactive的75checks冒充该分支执行。Erdos继续全票剩余核，尚未登记全票接受。
+- 主代理先回传inactive真实IL窄核接受，后回传Erdos全票accept dedd790a。首`Fsm.Initialized=false`的Init分支夹具未跑，仅有静核支持，不能用inactive的75checks冒充该分支执行。后续新增夹具依赖及main合解不在这份接受范围内。
 - Daisuke检查原生任务模式/目标与清房，不代完整共享modifier传输和游戏战斗。房间激活、权威到达、钱包、UI/动画、通胀固定15、随机奖励池、克隆/物理均有替身；非空无关trade/jail恢复、teleporter待回放位置明确抛范围外。
 - 领奖切点是实际动作Finish之后；later TalkingPlayer用当前本地primary更替，不证明双本地玩家库存跨进程迁移。原生全局存档与journal不构成同一磁盘事务，不声称任意掉电时原子提交。
 - schema独立使用6560220d旧12、8eb412c9旧13的真实writer，以及当前14 framing/ValidateClientJournal、真实库存/至少31字节PickupState/104字节Vitals/contribution/trade/jail/task codec。输入含合法空drops/contributions/trades及非空jail/task，另以真实MinusOne库存验证旧无task仍未知；world drop处理若被调用则抛范围外。
@@ -64,6 +64,6 @@ result.json记录502源文件、18引用、63PNG，compiler exit0、0error/102wa
 
 首失败、两正控及七变异的result.json均记录`SCRATCH_REMOVED_LOGS_RETAINED`；完整编译记录scratch清理DELETED/confirmed true/residual空，候选DLL及最小结果保留。本轮只读结果，没有删除、停止进程或再次执行。
 
-本证据先提交为`e9a34c06`，再以`d08db81a`正常merge指定main`1e7cb814`，包含Manuel PR1097；最终组合`dedd790a`为compat303/0.303.0，保CJ14接受13/12及HCP14。Gunsling任务产品、行为/schema夹具及runner相对49cf不变；组合完整编译结果已如实补记，已结束局部未重跑。仍等待Erdos全票剩余独核，不提前登记接受。Issue/PR与统一推送安全核由主代理处理。
+本证据先提交为`e9a34c06`，再以`d08db81a`正常merge指定main`1e7cb814`，包含Manuel PR1097；受检组合`dedd790a`为compat303/0.303.0，保CJ14接受13/12及HCP14。Gunsling任务产品、行为/schema夹具及runner相对49cf不变；组合完整编译结果已如实补记，主代理回传Erdos全票接受dedd。随后只补无任务提取依赖并按授权合入main2c55ce2c；该新组合完整编译及新增依赖/合解独核待回，不重复已结束局部。Issue/PR与统一推送安全核由主代理处理。
 
 合并检查发现main带入的23个flow1083/1087 JSON文件有既存行尾空白报告，已核这些文件与指定main相同，未顺手改写。此次新增证据和版本改动单独通过diff空白检查；暂存及提交树另过仓库安全检查，均不代产品测试。

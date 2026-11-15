@@ -86,4 +86,26 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
 
 #1073的侍从具名个人来源caller已随主线合入，本票不重复该条件。恢复不重演已完成成功/失败/礼物统计；原生全局存档与journal不是同一磁盘事务，不声称任意掉电时两文件原子提交。两名本地玩家库存跨进程迁移不属现primary journal能力；later TalkingPlayer用当前本地primary更替，真实领奖不绑付款人。
 
-首独立完整编译实际输入为`8a157e6c`：502src/18refs/63PNG，0error/102warnings，compiler/outer0。`49cf8a8c`只修夹具WorldCenter类型，产品src未变；不把旧编译登记成新提交实跑。最终dedd790a组合另有独立完整编译结果，见本文开头及执行证据。inactive真实IL窄核已由主代理回传接受；首`Initialized=false`的Init分支夹具未跑，仅有静核支持。Erdos仍核全票剩余部分，不据局部通过提前记全票接受。未验Unity实际调度、磁盘恢复、网络或游戏全流程，未用WINDOW。
+首独立完整编译实际输入为`8a157e6c`：502src/18refs/63PNG，0error/102warnings，compiler/outer0。`49cf8a8c`只修夹具WorldCenter类型，产品src未变；不把旧编译登记成新提交实跑。最终dedd790a组合另有独立完整编译结果，见本文开头及执行证据。主代理已回传Erdos全票accept dedd790a；首`Initialized=false`的Init分支夹具未跑，仅有静核支持。后续新增依赖/合解另核，不重复已结束192/schema26/七变异。未验Unity实际调度、磁盘恢复、网络或游戏全流程，未用WINDOW。
+
+## 既有提取夹具的无任务依赖
+
+本次只补声明及随CJ14变化的格式断言，不执行或编译这些套件，不以产品502源完整编译代替提取夹具可编译。任务专测三文件及runner保持49cf输入。各原有非任务场景范围保持；无任务capture返回空表，restore/cleanup只接受空表，非空明确抛范围外。Handshake/Completion的原journal替身不含任务状态，ready固定true仅代表该既有无任务模型。ClearNetworkRooms提供空表及king占位；实际触发任务FSM销毁时抛范围外。
+
+| 实际提取入口 | 最小补充位置与内容 |
+|---|---|
+| journal-income及其Equipment/PostInventory/HostContinuation、floor-receipt组合 | RecoveryJournalIncomeTests补任务类型、capture/read/write/ready；RecoveryCommitFixture补restore/cleanup。共用该夹具的入口无需重复声明。 |
+| save-slot | RecoverySaveSlotTests补类型、capture/read/write；RecoverySaveSlotNativeIlTests的CJ常量改14，HCP仍14。 |
+| npc-gun-payment的Contributions组 | NpcGunPaymentTests仅在NPC_CONTRIBUTIONS定义类型/read/write；NpcContributionTests报当前14，runner具名client-version变异由14改13。未扩大普通付款/Actions/Cycles。 |
+| npc-jail-key | NpcJailKeyTests补类型、capture/read/write/restore/cleanup；真实旧12 writer不改，当前roundtrip标14，未知未来负控改15。SchemaOnly选择名与runner边界说明同步。 |
+| npc-ox-recovery | NpcOxRecoveryTests仅补无任务表和restore/cleanup；其外层快照若有任务则抛范围外，不静默丢任务。无新增任务codec。 |
+| teleporter-eye | 实际只提取完整CaptureClientJournal和部分事务投影，TeleporterEyeTests补任务字段/capture；投影未含任务restore/cleanup，所以不补这些调用。 |
+| recovery-handshake / recovery-completion | 各自原fixture补NpcGunslingRecoveryReady；没有引入任务场景或完整任务状态模型。 |
+| npc-gunsling-challenge / room-admission | 两个fixture补ClearNetworkRooms所需空任务列表和范围外销毁入口；不执行任务FSM恢复。 |
+| npc-interaction native IL | 已有CJ常量断言改14；不把程序集检查升级为游戏行为验收。 |
+
+真实CJ14尾顺序仍为contributions→npcTransactions→jail→task。WriteNpcGunslingTasks遇Count0完全不写字节，绝不伪造0byte或int0占位；非空才写int32 GSK1(0x47534b31)、int32 count和记录。无任务fake的read只接受流末尾，余字节按范围外/非法尾处理；完整任务codec及真实旧12/13合法输入已在专测schema26覆盖。旧12缺jail/task与旧13有jail无task均保持未知。后续Ox schema15需要空task占位/分段识别，由主代理组合实现和验证；本次不改schema14已接受语义。
+
+已排除无新增依赖的入口：Ark只提取preload、ACK completion和framing，不提取任务capture/restore/ready/ClearNetworkRooms，HCP14拒旧13的断言不变；boss-walls对ClearNetworkRooms仅做源码Contains，不编译其方法体；NPC mode/personal runner已提取所有具名partial安装声明，无需新增fake。
+
+静读同时看到的既存缺口保持未修、未执行：journal-income仍有11/10及future12的旧断言与旧hash入口；Ox仍有framing固定12的旧断言；Income/SaveSlot/Jail/Ox的部分完整Capture/Commit提取已缺flow1063的TickTeleporterJournalPosition/pendingTeleporterJournalPosition或positionPending/positionBeforeRoomReplay声明。以上在dedd父输入已存在，不能宣称本次最小接线使这些旧套整体可编译/通过；也不伪记一次未执行的COMPILE_FAILED。历史原结果保留。

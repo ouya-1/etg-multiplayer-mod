@@ -375,6 +375,7 @@ namespace EtgMultiplayer
                 && receipt.completed && !receipt.failed && ReferenceEquals(receipt.journal, journal);
         }
         private void RestoreClientJournal(ClientRecoveryJournal journal) { }
+        private bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal) { return true; }
         private void TickNpcHostJournal(float dt) { }
         private void SelectRecoveredCharacter() { }
         private bool SelectCheckpointCharacter(byte character) { return true; }
