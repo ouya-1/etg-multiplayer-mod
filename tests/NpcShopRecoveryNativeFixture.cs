@@ -83,13 +83,17 @@ namespace UnityEngine
     public class Transform : Object
     {
         public GameObject gameObject;
-        public Transform parent;
-        private Vector3 positionValue;
+        private Transform parentValue;
+        public Transform parent
+        {
+            get { return parentValue; }
+            set { Vector3 worldPosition=position;parentValue=value;position=worldPosition; }
+        }
         public Vector3 localPosition;
         public Vector3 position
         {
-            get { return parent == null ? positionValue : parent.position + localPosition; }
-            set { if (parent == null) positionValue = value; else localPosition = value - parent.position; }
+            get { return parent == null ? localPosition : parent.position + localPosition; }
+            set { localPosition=parent == null ? value : value-parent.position; }
         }
         public bool IsUnder(Transform ancestor) { for (Transform current = this; current != null; current = current.parent) if (ReferenceEquals(current, ancestor)) return true; return false; }
         public Transform Find(string child) { return ShopWorld.Current.objects.FirstOrDefault(root => root.transform.parent == this && root.name == child)?.transform; }
@@ -179,6 +183,7 @@ public class ShopWorld
     public readonly Dictionary<int,PickupObject> prefabs=new Dictionary<int,PickupObject>();
     public readonly List<RoomHandler> rooms=new List<RoomHandler>();
     public readonly List<string> events=new List<string>();
+    public readonly List<string> nativeCalls=new List<string>();
     public float randomValue=.5f;
     public int warps,grants,statWrites,flagWrites,setupSelections,differentiators,animationEvents;
     public GameManager manager;
@@ -195,6 +200,7 @@ public class ShopWorld
         prefabs.Add(106,Item<KeyBulletPickup>(106,10));
         prefabs.Add(107,Item<Gun>(107,30));
         prefabs.Add(108,Item<PlayerItem>(108,30));
+        prefabs.Add(109,Item<PassiveItem>(109,35));
     }
     public void Activate() { Current=this; GameManager.Instance=manager; GameStatsManager.Instance=stats; BaseShopController.LoadFromMidGameSave(staticShop); }
     public void Suspend() { staticShop=BaseShopController.GetStaticShopDataForMidGameSave(); }
@@ -229,29 +235,29 @@ public class ShopWorld
         }
         return clone;
     }
-    public BaseShopController Shop(BaseShopController.AdditionalShopType kind,int[] first,int[] second=null,int[] subsidiary=null,float coordinate=20)
+    public BaseShopController Shop(BaseShopController.AdditionalShopType kind,int[] first,int[] second=null,int[] subsidiary=null,float coordinate=20,bool startFsm=true)
     {
         RoomHandler room=new RoomHandler { origin=new Vector2(coordinate,0) }; rooms.Add(room);
         GameObject roomRoot=new GameObject("room"); roomRoot.transform.position=room.origin; room.root=roomRoot;
-        GameObject root=new GameObject("shop"); root.transform.parent=roomRoot.transform;
+        GameObject root=new GameObject("shop"); root.transform.parent=roomRoot.transform; root.transform.localPosition=Vector3.zero;
         BaseShopController shop=root.AddComponent<BaseShopController>(); shop.baseShopType=kind;
         shop.spawnPositions=Anchors(root,first.Length,0); shop.spawnPositionsGroup2=Anchors(root,second==null?0:second.Length,4);
         shop.shopItems=new GenericLootTable(first); shop.shopItemsGroup2=second==null?null:new GenericLootTable(second);
         shop.spawnGroupTwoItem1Chance=shop.spawnGroupTwoItem2Chance=shop.spawnGroupTwoItem3Chance=1;
         manager.RewardManager.queue.Clear(); if (second!=null) foreach(int identity in second) manager.RewardManager.queue.Enqueue(identity);
         if(kind==BaseShopController.AdditionalShopType.RESRAT_SHORTCUT) foreach(int identity in first) manager.RewardManager.queue.Enqueue(identity);
-        GameObject keeper=Visual("keeper"); keeper.transform.parent=root.transform;
+        GameObject keeper=Visual("keeper"); keeper.transform.parent=root.transform; keeper.transform.localPosition=Vector3.zero;
         keeper.AddComponent<AIAnimator>(); keeper.AddComponent<tk2dSpriteAnimator>().Play("idle"); keeper.AddComponent<BehaviorSpeculator>(); keeper.AddComponent<AIBulletBank>();
         TalkDoerLite talk=keeper.AddComponent<TalkDoerLite>(); talk.IsInteractable=true;
-        shop.shopkeepFSM=keeper.AddComponent<PlayMakerFSM>(); shop.shopkeepFSM.Start();
+        shop.shopkeepFSM=keeper.AddComponent<PlayMakerFSM>(); if(startFsm)shop.shopkeepFSM.Start();
         if(kind==BaseShopController.AdditionalShopType.NONE)
         {
-            shop.cat=Visual("cat"); shop.cat.transform.parent=root.transform;
+            shop.cat=Visual("cat"); shop.cat.transform.parent=root.transform; shop.cat.transform.localPosition=Vector3.zero;
             UltraFortunesFavor fortune=keeper.AddComponent<UltraFortunesFavor>(); fortune.Start();
         }
         if(subsidiary!=null)
         {
-            GameObject zoneRoot=Visual("zone"); zoneRoot.transform.parent=root.transform;
+            GameObject zoneRoot=Visual("zone"); zoneRoot.transform.parent=root.transform; zoneRoot.transform.localPosition=Vector3.zero;
             ShopSubsidiaryZone zone=zoneRoot.AddComponent<ShopSubsidiaryZone>(); zone.spawnPositions=Anchors(zoneRoot,subsidiary.Length,8); zone.shopItems=new GenericLootTable(subsidiary);
             room.zones.Add(zone);
         }
@@ -547,7 +553,7 @@ public partial class PlayerController : GameActor
     public void DidUnstealthyAction() { ShopWorld.Current.events.Add("unstealthy"); }
     public void DoVibration(Vibration.Time time,Vibration.Strength strength) { }
     public void SwapToAlternateCostume() { IsUsingAlternateCostume=!IsUsingAlternateCostume; }
-    public void WarpToPoint(Vector2 position,bool first,bool second) { ShopWorld.Current.warps++; transform.position=position; CurrentRoom=position.GetAbsoluteRoom(); CurrentRoom.Enter(this); }
+    public void WarpToPoint(Vector2 position,bool first,bool second) { ShopWorld.Current.warps++;ShopWorld.Current.nativeCalls.Add("warp");transform.position=position; CurrentRoom=position.GetAbsoluteRoom(); CurrentRoom.Enter(this); }
     public void EscapeRoom(EscapeSealedRoomStyle style,bool resetCurrentRoom) { CurrentRoom=GameManager.Instance.Dungeon.data.room; }
     public void ReuniteWithOtherPlayer(PlayerController player) { CurrentRoom=player.CurrentRoom; }
 }

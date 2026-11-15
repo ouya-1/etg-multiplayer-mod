@@ -3,13 +3,15 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
-    [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec')][string]$Case = 'All',
-    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate')][string]$Mutation = 'None'
+    [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec','Review','Stock','RandomGuns','BelloEntry','FsmStart','GenerationSampling')][string]$Case = 'All',
+    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 -NoProfile is required.' }
 if ($Mutation -ne 'None' -and -not $PSBoundParameters.ContainsKey('Case')) {
-    $Case = @{ Capture='Transactions'; Restore='Transactions'; CheckpointPersonal='Checkpoint'; RatTotal='Transactions'; StartGate='Lifecycle' }[$Mutation]
+    $Case = @{ Capture='Transactions'; Restore='Transactions'; CheckpointPersonal='Checkpoint'; RatTotal='Transactions'; StartGate='Lifecycle'
+        StockList='Stock'; SoldoutPosition='Stock'; RandomSetup='RandomGuns'; RandomRestore='RandomGuns'; BelloWarp='BelloEntry'; BelloRollback='BelloEntry'
+        FsmStart='FsmStart'; FsmOnce='FsmStart'; PersonalFlag='GenerationSampling'; PersonalStat='GenerationSampling' }[$Mutation]
 }
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -93,7 +95,8 @@ try {
             'CheckpointPlayer','CheckpointNativeContext','CopyNativeStats','WriteCheckpointStats','ReadCheckpointStats','WriteCheckpointString',
             'ReadCheckpointString','ReadCheckpointBool','ReadCheckpointBytes','EncodeCheckpointPlayer','DecodeCheckpointPlayer',
             'CaptureCheckpointPlayer','RestoreCheckpointNativeStats')
-        'EtgMultiplayerHostContinuation.cs' = @('ApplyCheckpointNativeContext','RestoreCheckpointPlayer','PrepareHostContinuationForFloorLoad','TickHostContinuation','ApplyResumeFloorEntryEffects')
+        'EtgMultiplayerHostContinuation.cs' = @('ApplyCheckpointNativeContext','RestoreCheckpointPlayer','PrepareHostContinuationForFloorLoad','TickHostContinuation','ApplyResumeFloorEntryEffects',
+            'CheckpointGenerationFlagPrefix','CheckpointGenerationStatPrefix')
         'EtgMultiplayerReconnect.cs' = @('PrepareRecoveryForFloorLoad','TickClientRecovery','PersistClientRecovery')
         'EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction','CleanupClientRecoveryStage')
         'EtgMultiplayerBelloReaction.cs' = @('BelloBinding','belloBindings','belloReactions','belloRoomField','belloKeeperField','BindBello')
@@ -161,6 +164,16 @@ try {
         CheckpointPersonal = @('ProductMembers.cs','RestoreNpcShopPersonal(player, clientHostCheckpoint.players[mySlot].shop);','','checkpoint: client restores own checkpoint probability')
         RatTotal = @('EtgMultiplayerNpcShopRecovery.cs','saved.ratKeyPaid - permanent','saved.ratKeyPaid','rat-key: native total does not double count permanent contribution')
         StartGate = @('EtgMultiplayerNpcShopRecovery.cs','if (runtime != null && runtime.pending != null && !runtime.started) return false;','','start-gate: unfinished saved Start prevents transaction and warp')
+        StockList = @('EtgMultiplayerNpcShopRecovery.cs','GameManager.Instance.ExtantShopTrackableGuids.Remove(trackable.EncounterGuid);','GameManager.Instance.ExtantShopTrackableGuids.Contains(trackable.EncounterGuid);','purchase: exact stock multiset removes regenerated contribution and preserves other shop')
+        SoldoutPosition = @('EtgMultiplayerNpcShopRecovery.cs','slot.sign = sign;','sign.transform.localPosition = Vector3.zero; slot.sign = sign;','purchase: restored soldout sign keeps shelf world position')
+        RandomSetup = @('EtgMultiplayerNpcShopRecovery.cs','plugin.npcShopRecoverySetup = runtime != null && runtime.pending != null;','plugin.npcShopRecoverySetup = false;','random-gun-initialization: pending native setup suppresses differentiator and rat quota side effects')
+        RandomRestore = @('EtgMultiplayerNpcShopRecovery.cs','return Instance == null || (!Instance.npcShopRebuilding && !Instance.npcShopRecoverySetup);','return Instance == null || !Instance.npcShopRecoverySetup;','random-gun-initialization: journal rebuild suppresses differentiator and rat quota side effects')
+        BelloWarp = @('EtgMultiplayerNpcShopRecovery.cs','NpcShopEntered.SetValue(shop, saved.entered);','NpcShopEntered.SetValue(shop, false);','bello-first-entry: journal installs selected key before warp without another selection')
+        BelloRollback = @('EtgMultiplayerNpcShopRecovery.cs','NpcShopEntered.SetValue(shop, saved.entered);','NpcShopEntered.SetValue(shop, true);','bello-first-entry: first entry after checkpoint reselects exactly once in native order')
+        FsmStart = @('EtgMultiplayerNpcShopRecovery.cs','new string[] { "Start", "OnEnable" }','new string[] { "OnEnable" }','unstarted-fsm: Start hook consumes the saved binding exactly once')
+        FsmOnce = @('EtgMultiplayerNpcShopRecovery.cs','saved.applied || !__instance.Fsm.Started','!__instance.Fsm.Started','unstarted-fsm: later enable preserves native progress after Start binding')
+        PersonalFlag = @('EtgMultiplayerNpcShopRecovery.cs','metBeetle = stats.m_flags.Contains(GungeonFlags.SHOP_HAS_MET_BEETLE),','metBeetle = stats.GetFlag(GungeonFlags.SHOP_HAS_MET_BEETLE),','generation-sampling: checkpoint and journal retain local flags under generation override')
+        PersonalStat = @('EtgMultiplayerNpcShopRecovery.cs','ratKeyPaid = ratPaid, ratSeed = stats.CurrentResRatShopSeed,','ratKeyPaid = stats.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY), ratSeed = stats.CurrentResRatShopSeed,','generation-sampling: checkpoint and journal retain local rat total under generation override')
     }
     if ($Mutation -ne 'None') {
         $change = $mutations[$Mutation]; $path = Join-Path $scratch $change[0]; $text = [IO.File]::ReadAllText($path)
