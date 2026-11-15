@@ -1867,6 +1867,7 @@ namespace EtgMultiplayer
             TickNpcTransactions();
             // Instance lazily creates GameManager; only native startup may do that.
             if (!GameManager.HasInstance) return;
+            TickNpcGunslingTasks(false);
             // unscaled: keep the transport and ghosts alive even when the game
             // pauses itself (Time.timeScale = 0)
             float dt = Time.unscaledDeltaTime;
@@ -2202,6 +2203,7 @@ namespace EtgMultiplayer
         // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
         private void LateUpdate()
         {
+            TickNpcGunslingTasks(true);
             PrepareRemoteBabyDragun();
             TickPastScene();
             AllocLateProbe();
