@@ -27,7 +27,7 @@ namespace EtgMultiplayer
             public Peer transport, identity;
             public bool started, completed, failed, hostResume, recoveryRequired, incomeInstalled, incomeRestored;
             public bool positionPending;
-            public Vector3 positionBeforeRoomReplay;
+            public Vector2 positionBeforeRoomReplay;
             public WalletApplication wallet, walletBefore, walletAfter;
             public List<NpcContribution> contributions;
             public PreparedNpcTradeRestore trades;
@@ -418,7 +418,6 @@ namespace EtgMultiplayer
         private void RestoreClientJournalTransaction(ClientRecoveryJournal journal)
         {
             RequireRecovery(!clientJournalRestoreActive, "Client journal restoration is already in progress.");
-            pendingTeleporterJournalPosition = null;
             clientJournalRestoreActive = true;
             ClientJournalRestore restore = null;
             try
@@ -454,6 +453,7 @@ namespace EtgMultiplayer
                         "A completed recovery attempt cannot be adopted by another player.");
                 }
                 RequireRecovery(clientJournalRestores.Count < ClientJournalRestoreCapacity, "Recovery attempt capacity exhausted.");
+                pendingTeleporterJournalPosition = null;
                 restore = CaptureClientJournalRestore(journal, player);
                 PrepareClientJournalCommit(restore);
                 if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)

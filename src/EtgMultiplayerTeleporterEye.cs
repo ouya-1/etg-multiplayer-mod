@@ -47,7 +47,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || sessionEpoch != restore.epoch || myFloor != restore.floor
                 || manager == null || manager.Dungeon == null || manager.Dungeon.data != restore.data
                 || manager.PrimaryPlayer != restore.player || restore.player == null
-                || restore.player.transform.position != restore.positionBeforeRoomReplay)
+                || restore.player.transform.position.XY() != restore.positionBeforeRoomReplay)
                 pendingTeleporterJournalPosition = null;
         }
 
