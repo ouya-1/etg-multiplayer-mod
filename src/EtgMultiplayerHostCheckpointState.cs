@@ -471,6 +471,7 @@ namespace EtgMultiplayer
                         shortcutFloor = reader.ReadByte(), firstShortcutFloor = ReadCheckpointBool(reader)
                     };
                     checkpoint.native = ReadCheckpointNativeContext(reader);
+                    checkpoint.floor.rainbow = checkpoint.native.rainbow;
                     int count = reader.ReadByte();
                     RequireRecovery(count >= 1 && count <= MaxPeers + 1, "Invalid checkpoint roster size.");
                     for (int i = 0; i < count; i++)

@@ -9,8 +9,8 @@
 | 对话准入、选项、输入/HUD 锁 | 通读 NpcInteraction、NpcTalkAdmission、NpcResponses、NpcConversationLocks、CrestConversation；对照 TalkDoerLite、BeginConversation、EndConversation、DialogueBox 及对应测试。普通路径已有保护，未随意删除。实际铁匠 FSM 已绑定脚本自动 locked 缺陷，另 #994 修复。 |
 | 交易与恢复 | 通读 NpcTradeLedger/Wire、NpcTradeAdmission/Network/Storage/Delivery、NpcHostJournal/Checkpoint；追读恢复、库存、楼层、生命周期和网络入口。独立核到主机倒地、奖励落地顺序、半配方重建和不变 Query 的问题，分项列于下表。 |
 | 扣枪、配方、奖励来源与 giver | 通读 NpcGunActions/GunPayment/MuncherCycles/Contributions/RewardOrigin/Receipt/Delivery 及对应测试；对照 GunberMuncherController、WitchCauldronController、BasicInteractItemGiver、LootEngine、GunInventory。既有精确实例扣枪、复用周期及 ForceAsExtant 正常路径保留。 |
-| 外围 NPC 服务 | 已读商店九类BaseShop与ShopItem购买/偷窃支路、Bello/Sell、Winchester目标/枪弹结束、挑战、前厅模式、铁匠/Frifle/Ox/Ledge/OldMan/Tinker；直接读具名资产。Tinker四层失败/拒绝/重进源码链已核；Winchester远端玩家弹为无Projectile展示，不命中本人目标；Frifle前厅本人领奖/meta币保原生。仍核其它商人变体、Vampire/LostAdventurer/Doctor/Albern、Ox恢复和Ledge监牢链，不用六bundle名字扫描充当行为覆盖。老者#470、镜头#500、BossRush#629原实机缺证保留。 |
-| 验证工具 | 当前主线相关组合489源独立编译；Bowler未合候选490源另记。编译不表示逐文件行为审查或全部NPC可用。NPC旧runner/替身覆盖按具体消费者迁移，已完成IL、回复、Tinker等现役入口，剩余不盲跑。 |
+| 外围 NPC 服务 | 已读商店九类BaseShop与ShopItem购买/偷窃支路、Bello/Sell、Winchester全部15房型目标/枪弹结束、挑战、前厅模式、铁匠/Frifle/Ox/Ledge/OldMan/Tinker及Vampire/Lost/Doctor/Albern；具名资产和实际行为见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。确认满栏赠物来源与Albern解封新缺口；Vampire本人收款/扣血、Frifle前厅领奖暂无破坏证据。仍核商人变体、Gunsling与远端演出；不以名字扫描充当覆盖，老者#470、镜头#500、BossRush#629原缺证保留。 |
+| 验证工具 | 已合主线及各冻结候选分别记录完整编译；Bowler/Ox最新组合结果不复用旧构建。编译不表示逐文件行为审查或全部NPC可用。NPC旧runner/替身覆盖按具体消费者迁移，已完成IL、回复、Tinker等现役入口，剩余不盲跑。 |
 
 本工作树无 CodeGraph 索引；安装主仓已有索引只用于定位，结论逐处对照当前工作树。游戏父目录 AGENTS 不存在，保留本仓 PowerShell7/禁 profile 等现行规则。反编译源码仅只读，不进入提交。
 
@@ -41,11 +41,13 @@
 | #1001 Daisuke客机付费模式被主机覆盖 | **PR1017合入，3/3关闭。** 具名TakeConsumable付款拦客机并RESTART→Idle/End后提示房主发起，保主机/单机和其它服务。实际付款/收尾方法配真实Harmony回归112项修前51失败→候选0；FSM调度/存档/UI仍为替身，完整编译及独核完成。 |
 | #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
 | #1021 Tinker合法空选项事件被拒 | **PR1025合入，3/3关闭。** 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、compat285组合489源编译0错/102警告及175项IL/0失败、独核完成。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
-| Ox同层新进程恢复遗漏持有物 | 415/416存入additionalItems，现client journal只收普通装备，新玩家同层恢复不重装这两件。已核持有状态丢失，尚未核重新领取是否可达，不称永久任务丢失；同玩家短断线不清该列表、原生跨层清空与CurrentRobotArmFloor生成规则保留。 |
-| #1026 Bowler入口彩虹箱两端存在性不一致 | 免费toggle未进楼层描述符，Dungeon各端自行生成导致缺箱/虚箱。候选沿主机描述符及checkpoint既有native字段提供Rainbow判断，保本机偏好及Foyer/Past/Tutorial排除，旧490源编译0错/102警告；独核补client续局不覆盖raw后，实际夹具仍编写中。需与并行#1018描述符/版本衔接，候选compat287；不改#534个人八选一，不误报奖励全缺。 |
+| #1035 Ox同层新进程恢复遗漏持有物 | 已完成限定持有修复、独立12case/41项0失败、Capture/Restore/双接线负控11/20/22失败及静核。flags高两位保存415/416，同层静默装配本人持有与气球、退役当前场景同种重生来源，保跨层清空/另一类/他人持有。与Bowler共用compat288候选待PR；不是整个Ox任务验收。[来源和证据](../../tests/NpcOxRecoverySources.md)。 |
+| #1026 Bowler入口彩虹箱两端存在性不一致 | 主机描述符提供Rainbow判断，保原生排除及客机本机偏好，checkpoint复用native.rainbow；修前112项/36失败→0380候选113/0，最终Ark/Ox组合9场景177/0、独核成立，492源完整编译0错/102警告；compat288/0.288.0待PR。Rainbow本身不增加磁盘字段，Ark带format13，不能称整个布局未变。不改#534八选一。[证据](evidence-npc-audit-20261115/rainbow-inputs.md)。 |
 | #1027 Tonic恢复后Turbo修饰丢失 | **PR1032合入，3/3关闭。** 重建ownerless列表时清三个原生缓存，随后原生LateUpdate重建瞬态修饰。真实同一玩家恢复即触发，280项修前105失败→0，完整489源编译0错/102警告、独核完成。普通开关免费、付费为个人镀金；不写瞬态修饰入保存，不改模式偏好。实际倍率/帧序/完整装备未验。[夹具与证据](../../tests/NpcTurboRecoveryTests.md)。 |
 | Ledge监牢392钥匙缺客机来源 | 实际监牢用NPCCellKeyItem392触发本人npcCellUnlocked；现EquipmentKind不收该类且client敌人不产奖励。已发现源码缺链，继续独核是否有其它钥匙/开锁路径与全部NPC监牢覆盖，不以无运行证据声称实机失败。 |
 | Sorceress祝福不同（反证） | 实际6 Meta购买本人CharacterUsesRandomGuns，#575/#634允许主客祝福不同，现恢复已有个人flags捕获/还原；不能把个人祝福未复制主机当缺陷。监牢→前厅与所有模式组合仍未全核。 |
+| Lost/医生满栏赠物来源丢失 | 具名GiveToPlayer溢出经SpewLoot落地后，主机扫描当世界奖励重掷给其他人；医生Robot满主动栏抽558为具体触发。纳入个人来源完整候选，不全局排除558。正常直接入包暂无破坏证据。 |
+| Albern回答后的解封不共享 | 实际两答案均原生解封本端TruthChest；开箱网络从Open才接入，回答后尚未开箱时队友仍被IsSealed挡住。正在反驳/设计最小共享解封闭环，不称整箱无法领取。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
 

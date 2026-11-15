@@ -10,7 +10,7 @@
 
 #1028/#1029/#1030已共同PR1033合入`ae412261`并各3/3关闭：租约12/0、修前8指定失败；分类73/0、修前23断言失败；追踪10/0、NoHook三个指定失败，独核完成。整合并行Ark/Turbo后490源完整编译0错误/102警告，现源码287（Ark升级），发行/安装不动。源码已合入、实机未验；Planet597子粒子不在本次验收，条件性判重不能直接宣称正常玩法已坏。
 
-#1036铲子退休协程已一行改为观察entry.holder；实际IEnumerator当前7/0、真实基线仅切枪/容量两项失败，独核与490源完整编译0错误/102警告完成，待PR1039合入。无GC/FPS收益实测。#1038 LifeOrb真实释放正在隔离实现，未验收。
+#1036铲子退休协程已一行改为观察entry.holder；实际IEnumerator当前7/0、真实基线仅切枪/容量两项失败，独核与490源完整编译0错误/102警告完成，已PR1039合入`7727cfbf`、2/2关票，实机未验。无GC/FPS收益实测。#1038 LifeOrb真实释放正在隔离实现，未验收。
 
 ## 本轮修复范围
 
@@ -56,7 +56,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - Planet597实际child启用fire10/reload20，冷却0.7秒，无reload volley，原Gun拒绝装填中继续开火。无有效收件人时真实队列可积8发，在reload中排4+4；但首次挂载有意抑制旧事件，尚未闭合“已有child持续有效、两批均应消费”的正常实例。保留同op同flags的条件性源码结论，不据此修改或新建功能票。
 - LifeOrb595释放不能仅按新reload阶段推断：已reload期间再获得灵魂后再次按键、或满弹有灵魂时按键，原OnReloadPressed仍会释放；现接收仅新reload op触发burst，可能只退头顶效果。#1038正在沿现有事件队列实施真实ClearSoul(false)释放，595非fire专属位与pose去重，保包长/装填operation；丢包、渲染前覆盖及切枪丢弃仍按既有事件边界，不扩可靠通道或宣称玩法全修。
 - 玩家爆炸另属未修链：#1007仅hostProjectiles终态，不覆盖普通0x77。19/39 ExplosiveModifier、362/717及624强蓄力CerebralBore的客户端范围伤害用本地化#EXPLOSION来源，被BeforeEnemyDamage丢弃；NativeExplosionScope仅敌人死亡/机甲，不自动承接玩家爆炸视觉。主机本地伤害及血量同步、钻头OwnerName直接伤害、环境破坏请求与已有主动道具爆炸各自有效，不称所有爆炸后果都缺失。393正常Charged实际Anvil，不能用普通槽残留Drill判故障；169本体无ExplosiveModifier，吞597 Jupiter等爆炸弹才构成间接链。资源/源码结论，未实机。
-- 活弹重连目标：独立源审确认主机单个收件人重绑不会全局清生产context，持续本地采样/relay record只更新version、不补targets；未过期的旧entry可能一直没有重连者新身份。相同身份的recovery暂停可恢复、relay过期重建也可恢复，不报所有重连都失败。修复须保旧队列fence，绑定真实连接接纳再等新鲜数据，模型新目标还需创建描述；尚未执行离线反例，不建只有发现的票。
+- 活弹重连目标：独立源审确认主机单个收件人重绑不会全局清生产context，持续本地采样/relay record只更新version、不补targets；未过期的旧entry可能一直没有重连者新身份。客机断线清context可重新捕获；相同身份recovery与relay过期重建也可恢复，不报所有重连都失败。拟挂成功Hello落实assignment/binding后的接纳快照，再等有效新鲜样本补独立target；原fence保持，模型None决策仍需birth且不得重置旧目标keepalive。relay末态0x77无ended位，仅新sequence不足以判活；sourceMillis不前进的已知重放可辨，漏最后活样本后的首个末态仍无法完全区分。尚未执行入口集成反例，不建只有发现的票。
 - 黑洞：原`BlackHoleDoer`跳过disabled AIActor；持续伤害的空来源和主机吸力执行是否有等效消费者需闭合，不能只放宽复制体AI检查。
 - 钻头爆炸与控制：直接伤害、`Exploder`的`#EXPLOSION`来源、附着眩晕/打断分属不同出口；正常命中请求只传伤害，击退方向/力度缺口也需独立复现。原生资源及合法触发还未全部查清。
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
