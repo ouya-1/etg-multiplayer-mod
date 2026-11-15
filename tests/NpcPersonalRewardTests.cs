@@ -826,7 +826,7 @@ namespace EtgMultiplayer
             RegisterEnvironmentRequest(packet, id, txn, Time.unscaledTime);
         }
         private void SendWorldPacket(byte[] packet, PeerHandle peer) { variantPackets.Add(packet); }
-        private void TickEnvironmentSends() { }
+        private void TickEnvironmentSends(byte onlyKind = 0) { }
         private void ProfileRetry() { }
         private void EnvironmentLogThrottled(string category, string message) { }
         private void SendEnvironmentAck(PeerHandle peer, byte status, uint txn, int source, float applied) { variantAnswers.Add(status); }

@@ -2073,15 +2073,16 @@ namespace EtgMultiplayer
             pendingEnvironmentRequests[txn] = pending;
         }
 
-        private void TickEnvironmentSends()
+        private void TickEnvironmentSends(byte onlyKind = 0)
         {
             if (!IsClient || pendingEnvironmentSends.Count == 0) return;
             float now = Time.unscaledTime;
             RefillEnvironmentSendTokens(now);
-            while (environmentSendTokens >= 1f && pendingEnvironmentSends.Count > 0)
+            for (int index = 0; environmentSendTokens >= 1f && index < pendingEnvironmentSends.Count;)
             {
-                byte[] packet = pendingEnvironmentSends[0];
-                pendingEnvironmentSends.RemoveAt(0);
+                byte[] packet = pendingEnvironmentSends[index];
+                if (onlyKind != 0 && packet[25] != onlyKind) { index++; continue; }
+                pendingEnvironmentSends.RemoveAt(index);
                 if (IsTerminalEnvironmentRequest(packet))
                 {
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
@@ -2567,15 +2568,16 @@ namespace EtgMultiplayer
                 + connection.assignedSlot + " at " + position);
         }
 
-        private void TickEnvironmentRequests()
+        private void TickEnvironmentRequests(byte onlyKind = 0)
         {
             if (!IsClient) return;
-            TickEnvironmentSends();
+            TickEnvironmentSends(onlyKind);
             List<uint> expired = null;
             float now = Time.unscaledTime;
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> entry in pendingEnvironmentRequests)
             {
                 ClientEnvironmentRequest request = entry.Value;
+                if (onlyKind != 0 && request.packet[25] != onlyKind) continue;
                 int action = ClassifyEnvironmentRequest(now, request.firstSentAt, request.nextRetryAt);
                 if (action == EnvironmentRequestExpire)
                 {

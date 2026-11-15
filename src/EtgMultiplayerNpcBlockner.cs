@@ -117,7 +117,8 @@ namespace EtgMultiplayer
             {
                 bool success = state == "Success Speech Shiledless";
                 bool intro = state == "Teleport to Center" || state == "Final Notice";
-                if ((success && !inRoom) || (!success && (binding.RemoteDriven || (intro && (!inRoom || plugin.IsClient)))))
+                if (((success || state == "First Speech") && !inRoom)
+                    || (!success && (binding.RemoteDriven || (intro && (!inRoom || plugin.IsClient)))))
                 {
                     __instance.Finish();
                     return false;
@@ -335,6 +336,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || generationAssemblyOpen || currentFloorDescriptor == null
                 || IsHostOrClientLoading() || !FloorAlreadyStandsHere(currentFloorDescriptor)) return;
+            if (IsClient) TickEnvironmentRequests(NpcBlocknerWire.EnvironmentKind);
             if (Time.unscaledTime >= npcBlocknerScanAt)
             {
                 npcBlocknerScanAt = Time.unscaledTime + 1f;
