@@ -410,9 +410,6 @@ namespace EtgMultiplayer
             {
                 challengeRoomGroups.Remove(NetworkRoomKey(group.Room.area.basePosition));
                 UnityEngine.Object.Destroy(group.Manager.gameObject);
-                ChallengeManager root = ChallengeManager.Instance;
-                if (!IsClient && root != null && group.Manager.ChallengeMode == ChallengeModeType.GunslingKingTemporary)
-                    UnityEngine.Object.Destroy(root.gameObject);
             }
             challengeSnapshotTimer = 0f;
         }
@@ -454,6 +451,13 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             GameManager manager = GameManager.Instance;
             ChallengeManager root = ChallengeManager.Instance;
+            if (!IsClient && root != null && root.ChallengeMode == ChallengeModeType.GunslingKingTemporary
+                && root.GunslingTargetRoom != null
+                && !root.GunslingTargetRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+            {
+                UnityEngine.Object.Destroy(root.gameObject);
+                root = null;
+            }
             if (IsClient)
             {
                 foreach (ChallengeRoomGroup group in challengeRoomGroups.Values)
@@ -565,11 +569,15 @@ namespace EtgMultiplayer
             {
                 challengeProfileTimer = 0.1f;
                 PlayerController player = manager.PrimaryPlayer;
+                if (localNpcGunslingTarget != null
+                    && !localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+                    localNpcGunslingTarget = null;
                 if (player.CurrentRoom != null)
                     SendWorldPacket(ChallengeRoomWire.WriteEvent(ChallengeRoomWire.OwnerProfile,
                         NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, ++challengeOwnerSequence,
                         (ushort)player.inventory.AllGuns.Count,
-                        Time.realtimeSinceStartup - player.RealtimeEnteredCurrentRoom, 0f), manualPeer);
+                        Time.realtimeSinceStartup - player.RealtimeEnteredCurrentRoom, 0f,
+                        localNpcGunslingTarget == null ? 0 : NetworkRoomKey(localNpcGunslingTarget.area.basePosition)), manualPeer);
             }
         }
 
@@ -584,7 +592,7 @@ namespace EtgMultiplayer
             challengeBossRooms.Clear();
             challengeWaveSequences.Clear();
             challengeWorldEventSequence = 0;
-            challengeSnapshotSequence = receivedChallengeSnapshot = challengeOwnerSequence = 0;
+            challengeOwnerSequence = 0;
             challengeSnapshotTimer = challengeProfileTimer = 0f;
         }
 

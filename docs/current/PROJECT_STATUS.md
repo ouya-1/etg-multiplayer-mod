@@ -2,7 +2,7 @@
 
 2026-11-15。**全部玩家可见同步**未完成。
 
-## 当前检查点与发行
+## 检查点与发行
 
 - 最新测试发行 **v0.284.0 / wire255 / compat284**，tag`ed1d9f7f`；[双包与累计说明](RELEASE-v0.284.0.md)覆盖271以来全部合入，含PR984/972/985。独立完整编译及本地395/实际下载387项包检查通过，实机未验。[发行证据](evidence-release284-20261115/verification.md)。
 - 本机正式安装仍**271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发行不替换插件。[台账](RELEASES-LEDGER.md)，V47属历史。
@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十九票合关，PR1062两票0/3待验，保667/987。[NPC](npc-interaction-audit-20261115.md)十七票合关，旧469/2保留，392/临时挑战待验。[流程](multiplayer-flow-audit-20261115.md)#1054/PR1057接力4/4仅源码离线，243/0与负控、495源编译过，离线跨接力未支持。候选293，全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十九票合关，PR1062两票0/3待验；蓄力23/0、Presentation104/0、StatsConvergence62/0、495源组合编译通过，剑夹具待验，保667/987。[NPC](npc-interaction-audit-20261115.md)十八票含PR1064，133项修前14失败→0/496源编译过；个人奖励/392待验，旧失败保留。[流程](multiplayer-flow-audit-20261115.md)#1054/PR1057接力4/4仅源码离线，243/0及负控、495源编译过；离线跨接力未支持。当前main compat293；武器候选顺延294。全量未完、实机未验、安装271。

@@ -63,6 +63,7 @@ namespace EtgMultiplayer
             if (packet[5] != ChallengeRoomWire.Snapshot || !CanCreateEnemyDummies()) return;
             uint snapshot = BitConverter.ToUInt32(packet, 8);
             if (snapshot <= receivedChallengeSnapshot) return;
+            if (packet[7] == (byte)ChallengeModeType.None) receivedChallengeSnapshot = snapshot;
             if (ChallengeManager.ChallengeModeType != (ChallengeModeType)packet[7])
             {
                 ChallengeManager.ChallengeModeType = (ChallengeModeType)packet[7];
@@ -116,6 +117,7 @@ namespace EtgMultiplayer
             if (room == null || NetworkRoomKey(room.area.basePosition) != BitConverter.ToInt32(packet, 8)) return;
             if (packet[5] == ChallengeRoomWire.OwnerProfile)
             {
+                AcceptNpcGunslingTarget(BitConverter.ToInt32(packet, 28));
                 challengeOwnerProfiles[connection.assignedSlot] = new ChallengeParticipant
                 {
                     ReportedGunCount = BitConverter.ToUInt16(packet, 6),
