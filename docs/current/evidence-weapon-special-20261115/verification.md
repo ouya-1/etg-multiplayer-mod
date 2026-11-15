@@ -190,3 +190,9 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 合并前main又加入PR1066个人奖励、compat294，正常保留其产品并顺延本批compat295/plugin0.295.0。最终full r3绑定`a9d1145a`：497源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]，cleanup=DELETED、confirmed=true、residual=[]、retained=null；仅保`TEMP/etgm-charge-sword-full-20261115-r3/result.json`。r1/r2保原组合结果；四套focused输入未变、不重复。随后仅合并main状态文档，无产品变化。
 
 PR1062已合入`c33f8027`，#1060/#1061正文各3/3（+3）、≤300字结论及关闭已回读，注明源码已合入、实机未验；父总表仍开放。上一批API JSON清理被保护拒绝后未重试，本批API输入亦暂留TEMP，不以换名或替代删除方式绕过；测试生成物已按各runner完成清理，与此阻断分开。当前资源输入及隔离工作树继续用于全量审计。
+
+## #1068/#1069：钻头选敌与中继候选
+
+交付基线`a25bc9bf`，PR1070。Bore产品9684cf83整合b2edc332，installer新增AcquireTarget，现transpiler按MethodBase区分Bore this/Homing.m_projectile，复用实际PlayerProjectileRoomTargets；原生room、aim、UniquePlayerTargetFlag及最近算法不改。独立源审与程序集IL只读核通过，两处query栈room/type追加this匹配helper；不是行为执行。fixture正在实施，0/3。
+
+Relay产品bcb8647b整合6b996bcc：End置TerminalReplay0x10，接收允许该位，live新记录才补合法accepted tuple；header/endHeader分别保最后姿态和结束。原未birth target仅在明确terminal原observedAt后0.75秒内先发record，WouldBlock重试间隔仍挡End、expiry放行。已有End永未Sent时可保留的旧合同不变，不能称entry绝对TTL。静核发现unknown end-only A+同owner live B共窗口时，A在frame合批读空header的P1；277e5ff7整合ac1d1290先排entry.record==null，待差量独核和真实对照。无已执行失败/通过声明。候选compat296、wire255、0x77 52B；0/3，未实机/未用WINDOW。
