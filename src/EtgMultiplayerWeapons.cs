@@ -4212,7 +4212,7 @@ namespace EtgMultiplayer
             entry.originBinding = startOwner != null ? startOwner.originBinding : 0u;
             TrackRemoteReloadScene(slot, entry);
             LogReloadScene("receiver", slot, gunId, "shovel-dig", anchorKind, holeVfx);
-            while (instance != null)
+            while (entry.holder != null)
             {
                 if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
                     break;

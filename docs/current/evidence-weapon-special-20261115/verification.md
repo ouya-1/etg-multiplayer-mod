@@ -109,3 +109,15 @@ PR1031已合入`2b5f29f4`，#1015正文3/3（+3）与三项勾选一致，结论
 - #1030：实际产品query/transpiler和完整原Homing源码（仅TEMP复制），真实Harmony安装于CLR模型，当前10/0/0；NoHook仅跳安装，10中精确3指定行为失败，另7过、0异常，双侧compiler0/test0或1。核IL栈/标签、protected m_projectile/AssignProjectile、房间/楼层、原筛选/Helix/OverrideMotionModule、列表复用及host/nonlocal原查询。Unity数学/真值/对象/room为桩，未执行游戏程序集或实机轨迹；查询仍扫描enemyStates，不宣称无扫描成本。
 
 各TEMP `etgm-vfxlease1028-current-20261115-r1`、`etgm-vfxbatch1029-current-20261115-r1`、`etgm-homing1030-{current,nohook}-20261115-r1`已清登记的生成源码/原生源码临时副本/DLL/exe，保compile/test/spans或result。无非预期执行失败；未用WINDOW。完整组合r1(d7a0d6c9)、保Turbo后的r2(818f4e24)均490源/0错误/102警告。main又合入Ark的多处产品/兼容287变化后，r3绑定`4ad8865d`，490源/63资源/18引用、compiler0、0错误/102警告、cleanup=DELETED；三套已测输入未变，focused不重复。`etgm-gun-vfx-homing-full-20261115-r{1,2,3}`仅保result。PR1033已合入`ae412261`，三功能票正文各3/3（+3）、结论评论与关闭已回读，注明源码已合入、实机未验。父总表开放，未部署/发行。
+
+PR1033已完成的API临时JSON已核TEMP绝对路径、祖先无重解析点、同所有者及无活跃消费者后删除；上述原始验证结果、当前资源审计输入和隔离工作树保留，#987旧清理拒绝未重试。
+
+## #1036：退休铲子孔洞协程
+
+实现`1c9fe60b`，主树组合`b0113da3`；基线`ae412261`。唯一产品变更是DigRoutine循环观察entry.holder。实际550资源无自然回池killer；本票只修切枪/容量退休后的多余轮询，不新增池归属系统。
+
+实现、独核、命令执行由不同工作者完成。`test_shovel_dig_retirement_temp.ps1`抽取实际完整IEnumerator、身份门、entry跟踪/容量/退休、枪视觉销毁链，MoveNext驱动编译后的真实迭代器。当前7场景0失败0异常；真基线7中精确switch-retirement与capacity-retirement两项“仍yield”失败，其余5项通过，双侧compiler0/test0或1、各22警告，runner0。正常存续、销毁、六种身份失效、延迟期失效及切枪不取消已排定生成保持。
+
+Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fixture回池计数只证明成功回池次数；重复Despawn桩先抛且产品会吞，不独立证明“没有重复调用”。独核通过实际控制流确认holder已空时尾部不再调用Despawn。未执行游戏程序集、Unity或实机，无GC/FPS收益测量。
+
+`TEMP/etgm-shovel1036-current-20261115-r1`已清生成源/exe，保原始日志/spans/result。`TEMP/etgm-shovel1036-full-20261115-r1`绑定组合b0113da3，490源/63资源/18引用、compiler0、0错误/102警告，cleanup=DELETED、residual为空、无retained，仅保result。无超时或非预期失败；未用WINDOW。PR1039已合入`7727cfbf`，正文限定2/2（+2）、结论评论与关闭回读确认；源码已合入、实机未验。
