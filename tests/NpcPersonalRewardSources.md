@@ -1,6 +1,6 @@
 # NPC个人服务奖励来源与验证边界
 
-关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`8baec164`的main（包含Gunsling合并`93d2ec17`及其后两笔文档）。2026-11-15主线回传：Erdos已接受合并前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。最终组合执行待Dewey，票面勾选由主线更新；此前读取票面为0/4。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
+关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选原基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`；现已正常合入截至`8baec164`的main（包含Gunsling合并`93d2ec17`及其后两笔文档）。2026-11-15主线回传：Erdos已接受合并前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。最终组合完整编译、个人正控及Ark正控已由Dewey完成，Truth正控待执行，详见末节；票面勾选由主线更新。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
 
 ## 具名来源
 
@@ -119,7 +119,7 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 
 ## 合并后夹具依赖冻结
 
-主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。夹具适配以`fdfe18a5`提交，仅20个tests路径，不修改这些产品逻辑。随后按接续授权以`6dff5ce3`正常merge origin/main；核实其第二父项为`8baec164`，包含`93d2ec17`及随后文档更新。自动合解Mod与ArkRouteTests，没有新增冲突。当前继承main的PluginVersion0.293.0/compat293；personal294由主线协调，未自行升版。未push。
+主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。夹具适配以`fdfe18a5`提交，仅20个tests路径，不修改这些产品逻辑。随后按接续授权以`6dff5ce3`正常merge origin/main；核实其第二父项为`8baec164`，包含`93d2ec17`及随后文档更新。自动合解Mod与ArkRouteTests，没有新增冲突。主线随后以`1d313d06`配置personal compat294；当前`880ad337`的产品源码与之相同。本轮仅调整Truth runner入口和说明，不再改产品或版本。未push。
 
 个人夹具补充Ark状态、Gun原生MinusOne及可丢/可售字段、Truth箱/状态字段、PlayerController三个私有Turbo修饰字段。这些用于当前抽取方法编译和反射绑定，不代表新增Ark/MinusOne/Truth/Ox/Turbo场景验收。Ox恢复主体未被个人runner抽取，本轮没有伪造Ox效果。
 
@@ -130,7 +130,7 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 | `test_npc_personal_rewards.ps1` | `NpcPersonalRewardTests.cs`补合并后字段；报告注明替身范围。 |
 | `test_chest_revival.ps1` | `ChestRevivalTests.cs`补个人箱分类、开箱调用依赖；仍编译真实ChestRevival文件。 |
 | `test_chest_source_retirement.py` | `ChestSourceRetirementTests.cs`补个人缓存子型/换层入口及个人箱分类边界。 |
-| `test_truth_chest.ps1` | `TruthChestFixture.cs`补个人变体类型、连接owner、队列/ACK依赖。 |
+| `test_truth_chest.ps1` | `TruthChestFixture.cs`补个人变体类型、连接owner、队列/ACK依赖；新增可选`-PositiveOnly`仅跳过7项mutation，默认仍执行正控及全部变异。 |
 | `test_environment_alive_pending_temp.ps1`、`test_environment_reordered_request_temp.ps1` | 共用`EnvironmentAlivePendingTests.cs`，补个人来源、队列/ACK及连接owner。 |
 | `test_environment_legacy_temp.ps1 -Suite Major`、`test_major_damage_context.ps1` | `MajorDamageContextTests.cs`补个人来源及请求入口；Terminal子套未新增依赖。 |
 | `test_environment_related_temp.ps1`的Fireplace/Kickable/Torch/Water，以及各原`test_fireplace.ps1 / test_kickable.ps1 / test_torch_state.ps1 / test_demon_face_water.ps1` | 四个对应fixture补个人变体请求/执行依赖；Torch/Water另补身份分类与ACK。 |
@@ -144,6 +144,10 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 | `test_rainbow_loot.ps1` | `RainbowLootTests.cs`补个人来源分类与领取入口。 |
 | `test_sell_creep_drop.ps1` | 只在runner生成的partial中补个人拾取外部依赖；未编辑任何Sell*.cs。 |
 
-此清单是受影响入口映射，不是建议全量重跑。现阶段未执行这些适配后的套件，也未重跑旧7负控；Dewey负责最终组合的局部最小整合回归及全编译。r1/r2/r3与旧组合490源结果保留，不能移作新组合的执行结果。
+此清单是受影响入口映射，不是建议全量重跑。旧7项个人负控没有因整合而重跑。r1/r2/r3与旧组合490源结果保留，不能移作新组合的执行结果。
 
-建议独立执行的最小组合是：个人奖励正控、Truth正控、ChestRevival正控、ArkRoute正控，以及环境AlivePending或Reordered之一的当前正控；再对最终版本完整编译。具体入口参数遵循各现役runner，新建独占输出，不沿用旧目录。此处只是交接执行范围，没有实际发起任务或宣称结果；不含旧7负控重跑。fixture的C#/PowerShell语法解析、diff与提交安全检查属于静态检查，不替代编译和执行。
+主线已读真实日志并回传Dewey最终组合结果：497源完整编译0错102警告，个人正控477/0、Ark正控419/0。此处记录主线回传，不补造本工作者尚未核对的TEMP目录或额外执行字段。
+
+Truth下一次独立执行使用`test_truth_chest.ps1 -PositiveOnly`及原必需GameDirectory/DecompiledRoot参数，新建默认GUID独占TEMP。报告`positiveOnly=true`，`cases`仅含原`baseline`正控，`mutations=[]`；PASS仅表示该正控按原判据通过，不表示7项Truth变异已执行。未传开关时`positiveOnly=false`，原正控、7项变异定义和判据不变。编译、异常、清理及失败退出合同保持原样。当前入口修改尚未执行，交Dewey执行。
+
+EnvironmentAlivePending因当前入口硬跑旧/新组合及owner门风险，按接续指令暂不运行、不修改；不能列为本轮已验。其他未回传结果的套件仍未记通过。fixture的C#/PowerShell语法解析、diff与提交安全检查属于静态检查，不替代编译和执行；Glitch后续传播仍只有前述静核链。
