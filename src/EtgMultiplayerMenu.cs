@@ -1073,9 +1073,14 @@ namespace EtgMultiplayer
                 return false;
             }
             if (ReconnectCurrentClient(handle)) return true;
+            if (hosting || (HasManualPeer && !manualPeer.Equals(handle)))
+                LeaveNetworkSession("replace-session", true);
+            else
+            {
+                ClearPeerState();
+                ClearEnemies();
+            }
             PrepareClientRecovery(handle);
-            ClearPeerState();
-            ClearEnemies();
             hosting = false;
             sessionStarted = false;
             clientTeamEntryGranted = false;

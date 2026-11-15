@@ -19,12 +19,15 @@
 | 最终completion-r2 | 277业务项/0失败；五合成观察仍oldAssertion=FAIL，意外观察失败0；整体带已报告限制 |
 | 最终完整编译 | 501源码/0错误/102警告，工具/编译退出0，无Retain，自清DELETED |
 | 合武器303后的完整编译 | `bee73d1e`，501源码/0错误/102警告，工具/编译退出0，full-r2；恢复本体不变未重跑局部用例 |
+| 合入时NPC Gunsling304组合补验 | `3850d86a`，clone-r3为25/0，completion-r3为277业务0失败及五原FAIL观察；full-r3为502源0错/102警告 |
 
 负控失败数：capture-waiting 6、capture-invents 11、publish-waiting 3、same-floor 1、before-death 1、after-death 1、host-death 1、revived-death 1、host-lag 1、journal-bit 3、next-downed 1、snapshot-alias 2、vitals-waiting 4、clone-consumer 5、early-publish 5。后两种先出现其它FAIL时也核指定目标实际存在，不以任意失败代检出。
 
 原49失败揭示既存幽灵恢复保护预期顺序错误，已由独立#1098/PR1099修并验；另外五项合成退休要求每个无回调端点后立即停止，仍执行和单列，不算通过。最终组合的观察继续调用与未发布/未持久化/不重放详见同轮JSON及#1098说明，不写“所有测试零失败”。中间合并runner遗留三行冲突标记由`13d0ed08`在执行前修正，没有运行失败证据，不能伪造为跑过的失败轮次。
 
 命令：`tests/test_recovery_completion.ps1 -CloneRecovery -OutputDirectory <全新TEMP>`；负控加对应`-NegativeControl`。不带CloneRecovery为共用completion回归。完整编译走现役build_review_candidate。最终之后只融合NPC文档，未重跑无变化检查。
+
+PR1086已合入`3850d86a`，#1085按源码已合入、实机未验关闭，合入时独立树HEAD与origin/main一致。合入窗口同时进入Gunsling PR1079，新增journal任务段/Ready，故另做r3组合正控与完整编译。Turing窄核12行Clone完整保留，空任务段与产品EOF语义一致；夹具仍使用空任务/Ready端点，不能代Gunsling+Clone实际混合库存恢复。旧15负控的判据未变未重跑。
 
 ## 证据范围
 

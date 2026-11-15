@@ -147,7 +147,7 @@ namespace EtgMultiplayer
             CloseTeamRoom("", true);
         }
 
-        private void CloseTeamRoom(string message, bool notifyPeers)
+        private void LeaveNetworkSession(string reason, bool notifyPeers)
         {
             byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
             if (notifyPeers && hosting && !IsClient)
@@ -158,13 +158,17 @@ namespace EtgMultiplayer
             }
             else if (notifyPeers && HasManualPeer)
                 for (int i = 0; i < NativeLeaveSendCount; i++) SendTo(leave, manualPeer);
-            ReleaseRecoveryProtection();
-            SteamSessionTeardown("team-leave");
             ResetLocalSessionState();
+            SteamSessionTeardown(reason);
             steamJoining = false;
             steamJoinLobbyTarget = "";
             steamNotice = "";
             steamNoticeUntil = 0f;
+        }
+
+        private void CloseTeamRoom(string message, bool notifyPeers)
+        {
+            LeaveNetworkSession("team-leave", notifyPeers);
             linkError = message;
             SetNetworkMenuView(NetworkMenuView.Choose);
             networkMenuStatus.Text = message;
