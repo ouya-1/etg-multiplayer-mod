@@ -57,7 +57,7 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 | 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；HostileObject回切和房门链需实际FSM/房型核查，暂不以动作存在开缺陷票。 |
 | 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。客机确认缺主机开战请求、战后NPC缺roomCleared/HostileObject接续、2002死亡旗漏消费者。已#1106/WIP PR1107，具名完整链候选503源编译过，专测和独核未完成，0/3。 |
 | CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
-| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，原生按近距/房间及IgnoredByRat决定偷取。现TrackPickup明确设置IgnoredByRat及领取后清标；这会避开共享装备偷取，但是否属既定所有权政策须回查，不能直接删除。个人服务来源与未注册消耗品另须核。 |
+| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，按原生距离/房间/模式判据偷取；TrackPickup的IgnoredByRat保护从初始Git基线已存在，不删除。ID463鼠戒自身防鼠，不保护未登记个人奖励。实际个人奖不走TrackPickup，鼠戒替换从prefab另生物品漏来源，已#1128/WIP PR1129最小传递；主机全队重掷、客机未领枪被grounded销毁，非枪不套同一即时链。实际源/资产/IL独核及508源编译完成，0/3待新行为夹具。 |
 
 只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
 
