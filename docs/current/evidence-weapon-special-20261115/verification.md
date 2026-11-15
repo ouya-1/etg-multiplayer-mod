@@ -48,4 +48,26 @@ PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件
 
 独立源码核验确认排序前提仅空表/有序插入/客户端排序/换层clear，两个真实新增调用入口完整；定向流切版本时游标归零保留公平等待年龄。限制：removal为桩，目录补发/再次owner请求由夹具调度，未跑完整dispatcher、传输封装、真实pending重试时序；不称真实网络恢复通过。
 
-独立完整编译`etgm-catalog1000-full-20261115-r1`绑定`4c1a2ad7`：488源、0错误、102警告、compiler0；仅保result，私有候选/scratch已清。之后并入并行NPC仅文档，无新增产品差异。票面曾误记3/3而完整编译尚未执行，已立即更正2/3并保原错误评论；以上full完成后才可勾第三项。未实机/部署/发行，未用WINDOW。
+独立完整编译`etgm-catalog1000-full-20261115-r1`绑定`4c1a2ad7`：488源、0错误、102警告、compiler0；仅保result，私有候选/scratch已清。之后并入并行NPC仅文档，无新增产品差异。票面曾误记3/3而完整编译尚未执行，已立即更正2/3并保原错误评论；full完成后已勾第三项并经PR1008合关。后续回读发现正文仍混有旧PR998、0/3及第三项未勾残留，现已统一为当前3/3（本次+0），不重跑旧验证、不删除错误评论。未实机/部署/发行，未用WINDOW。
+
+## 第二批：#1007爆炸几何
+
+实现基线`a638272f`；`73dde0f2`在主树整合为`44430439`，随后保留并行结算PR1010，focused输入`8185be32`。实际Explode观察收集Contact或UnitCenter与原sourceNormal，单条终态44B末16B独立传递爆炸几何；碰撞事实仍独立保存。live/prepared在退休前使用同一位置/法线播放VFX、旋转及两种debris重载。仅12B复用PerfArms B scratch，28/44B按实际长度分配；wire255、源码compat285/plugin0.285.0，发行仍284。
+
+执行前独立静态发现并修正两个夹具阻断：抽取presentation字段与fixture重复声明、误把有碰撞位的合法包当无碰撞占位反例；另将suppressed-wall用例两端真实设置SuppressHitEffects。以上均为静态发现，不能说成已运行失败。修正后独核确认可执行。
+
+独立执行`tests/test_explosion_terminal_geometry_temp.ps1`，输出`etgm-explosion1007-current-20261115-r1`：候选17场景/155检查/0失败/0异常，编译/测试退出0；同夹具修前17场景/143检查/52失败/0异常，编译0、测试1，11项指定行为负控全部命中。双侧各33条切片未赋值/未使用警告，无错误或超时。runner退出0，已清生成切片/exe/重复源，保留原始compile/test日志与result。
+
+覆盖body/object/wall/air、首次弹跳后命中、斜墙法线改写、禁HitEffects、prepared/pending/unknown/重复终态、12/28/44与同长度batch、finite边界、默认/空effect/不旋转、声/scorch、doExplosion=false及arm B。产品观察、编码、准入、解码、回放和退休为真实切片；Unity/资源/音频/传输/池是桩，未执行真实Harmony钩子或像素效果。未用WINDOW，完整组合编译见下。
+
+## 第二批：#1005原生先退休与组合编译
+
+产品仅在live remote原生OnDestruction删身份前Stop/Restore；Stop增加nativeDestruction参数，避免Arc原生已清落点标记后再提前执行OnDespawned/Cleanup。其他正常网络退休保原Arc路径，host/local没有新增入口；不扩大为所有销毁入口或visualOnly全部字段原值恢复。
+
+旧`etgm-retire1005-current-r1`因fixture错误Dictionary<Projectile,uint>.Remove(uint)编译失败，未运行测试，无有效负控；保留原失败。替换fixture后独核确认同实例注册、原禁用组件、第二次登记后的晚到旧ID、Arc原生顺序及负控归因。组合抽取曾静态发现NetworkProjectile新增terminalExplosion却漏提取同级类型；仅runner按所选源码存在性补类型，未运行该不完整版本、未改产品或增加case。
+
+独立执行r2候选输入`bdbfbc30`，10场景/0失败/0异常；同夹具`a638272f`编译成功、10场景中5个指定断言失败、0异常。失败分别为回池前未恢复、表现表泄漏、重借未追踪动画器、原生下一消费者继承disabled动画器、Arc原生路径未恢复组件；正常network退休、host/local、无订阅池前缀、Arc网络退休五个对照通过。两侧compiler0，test分别0/1，runner认可预期语义失败。执行者另对`11004883`完成一次ExtraArcCleanup：10场景仅Arc原生额外OnDespawned断言失败，9个对照过、0异常，compiler0/test1；未跑另三种变异。三组各80条夹具警告、runner退出0。输出`etgm-retire1005-{current,base,extraarc}-20261115-r2`已清生成源/exe，保留compile/test/spans/result。此处依据执行者最终报告补记已发生的Arc负控，纠正此前误写“四种均未执行”。
+
+实际提取创建/订阅/销毁/重用/移除方法以及完整Pooling/Presentation源；Unity对象、clone、Arc标记、池广播、动画器、时钟、反射与本地弹钩子为模型。NetworkProjectileReused由夹具显式调用，Harmony安装/原生副作用/网络/像素未验。独立静态与命令执行分立，未用WINDOW。
+
+独立完整组合build r1绑定`4af56f5e`，随后正常并入并行PR1012/1014/1016带来的Lifecycle/Menu/PastScene三个产品变更，故新增r2绑定`11004883`；两次均488源/63资源/18引用，compiler0、0错误、102警告，cleanup=DELETED。`etgm-retire-explosion-full-20261115-r{1,2}`仅保result。并行变更不触两票产品切片，focused未重复。无实机/部署/发行，正式271和原#987清理BLOCKED保留。

@@ -246,6 +246,12 @@ namespace EtgMultiplayer
             public ProjectileMotionHistory motion;
             public byte terminalEffects;
             public RemoteProjectileCollision terminalCollision;
+            public RemoteProjectileExplosion terminalExplosion;
+        }
+
+        private sealed class RemoteProjectileExplosion
+        {
+            public Vector2 position, sourceNormal;
         }
 
         private sealed class RemoteProjectileCollision
@@ -1015,6 +1021,8 @@ namespace EtgMultiplayer
                 // reflection identity is retired while `projectile` and `id` are
                 // still paired, so a bare teardown can never re-localise it.
                 RememberClientReflectionProjection(projectile, id);
+                StopRemoteProjectilePresentation(projectile, false, 0, true);
+                RestoreReusedComponentState(projectile);
                 remoteProjectileIds.Remove(projectile);
                 remoteProjectiles.Remove(id);
             }
@@ -1041,14 +1049,22 @@ namespace EtgMultiplayer
                 plugin.hostProjectiles[id].terminalEffects |= 4;
         }
 
-        private static void ObserveRemoteProjectileExplosion(ExplosiveModifier __instance)
+        private static void ObserveRemoteProjectileExplosion(ExplosiveModifier __instance,
+            Vector2 sourceNormal, CollisionData cd)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.hosting) return;
-            Projectile projectile = __instance != null ? __instance.projectile : null;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || __instance == null || !__instance.doExplosion) return;
+            Projectile projectile = __instance.projectile;
             uint id;
             if (projectile != null && plugin.hostProjectileIds.TryGetValue(projectile, out id))
-                plugin.hostProjectiles[id].terminalEffects |= 1;
+            {
+                NetworkProjectile state = plugin.hostProjectiles[id];
+                state.terminalEffects |= 1;
+                state.terminalExplosion = new RemoteProjectileExplosion {
+                    position = cd != null ? cd.Contact : __instance.specRigidbody.UnitCenter,
+                    sourceNormal = sourceNormal
+                };
+            }
         }
 
         private static void ObserveRemoteProjectileTileImpact(Projectile __instance, CollisionData lcr,
@@ -1107,9 +1123,10 @@ namespace EtgMultiplayer
             if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
             hostProjectiles.Remove(id);
             ForgetMeduziProjectileVisual(id);
-            byte[] packet;
-            if (PerfArms.Candidate("B")) packet = perfArmsProjectileRemove;
-            else packet = new byte[state.terminalCollision == null ? 12 : 28];
+            bool hasExplosion = (state.terminalEffects & 1) != 0 && state.terminalExplosion != null;
+            int length = hasExplosion ? 44 : state.terminalCollision == null ? 12 : 28;
+            byte[] packet = PerfArms.Candidate("B") && length == 12
+                ? perfArmsProjectileRemove : new byte[length];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgProjectileRemove;
             packet[5] = 0;
@@ -1122,6 +1139,13 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteSingle(packet, 16, state.terminalCollision.y);
                 ProjectileWire.WriteSingle(packet, 20, state.terminalCollision.normalX);
                 ProjectileWire.WriteSingle(packet, 24, state.terminalCollision.normalY);
+            }
+            if (hasExplosion)
+            {
+                ProjectileWire.WriteSingle(packet, 28, state.terminalExplosion.position.x);
+                ProjectileWire.WriteSingle(packet, 32, state.terminalExplosion.position.y);
+                ProjectileWire.WriteSingle(packet, 36, state.terminalExplosion.sourceNormal.x);
+                ProjectileWire.WriteSingle(packet, 40, state.terminalExplosion.sourceNormal.y);
             }
             BroadcastWorldPacket(packet);
         }
@@ -2255,10 +2279,7 @@ namespace EtgMultiplayer
 
         private void HandleProjectileRemove(byte[] packet)
         {
-            // A collision-bearing terminal is one exact 28-byte record. Legacy 12-byte
-            // single removals and 8+4*N batches remain valid, but cannot invent impact
-            // geometry or effects that the authority did not send.
-            if (packet.Length == 28)
+            if (packet[6] == 1 && (packet.Length == 28 || packet.Length == 44))
             {
                 uint id = BitConverter.ToUInt32(packet, 8);
                 NetworkProjectile state;
@@ -2267,12 +2288,17 @@ namespace EtgMultiplayer
                     && !preparedProjectiles.TryGetValue(id, out state)) state = null;
                 if (state != null && (packet[7] & 56) != 0)
                 {
-                    RemoteProjectileCollision collision = new RemoteProjectileCollision {
+                    state.terminalCollision = new RemoteProjectileCollision {
                         x = BitConverter.ToSingle(packet, 12), y = BitConverter.ToSingle(packet, 16),
                         normalX = BitConverter.ToSingle(packet, 20), normalY = BitConverter.ToSingle(packet, 24)
                     };
-                    if (IsFinite(collision.x) && IsFinite(collision.y)
-                        && IsFinite(collision.normalX) && IsFinite(collision.normalY)) state.terminalCollision = collision;
+                }
+                if (state != null && packet.Length == 44)
+                {
+                    state.terminalExplosion = new RemoteProjectileExplosion {
+                        position = new Vector2(BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32)),
+                        sourceNormal = new Vector2(BitConverter.ToSingle(packet, 36), BitConverter.ToSingle(packet, 40))
+                    };
                 }
             }
             for (int i = 0; i < packet[6]; i++)
