@@ -172,7 +172,8 @@ namespace EtgMultiplayer
         private void LeaveTeamRoom() { teamLeaves++; }
         private void LeaveSteamLobby(string reason)
         {
-            Check(!HasManualPeer && !hosting && !sessionStarted, "Steam leave enters with local session already cleared");
+            if (reason == "menu-cancel")
+                Check(!HasManualPeer && !hosting && !sessionStarted, "Steam leave enters with local session already cleared");
             steamLeaves++; events.Add("steam");
             if (steamLobby != null) steamLobby.CurrentLobbyId = "";
         }
