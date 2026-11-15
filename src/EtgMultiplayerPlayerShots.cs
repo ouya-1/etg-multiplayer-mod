@@ -12,6 +12,7 @@ namespace EtgMultiplayer
         private const byte MsgPlayerShots = 0x77;
         private const byte MsgPlayerShotEnds = 0x78;
         private const int PlayerShotRecordSize = 52;
+        private const byte PlayerShotTerminalReplay = 0x10;
         private readonly Dictionary<Projectile, PlayerShot> localPlayerShots = new Dictionary<Projectile, PlayerShot>();
         private readonly Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
         private readonly HashSet<ulong> endedTeammateShots = new HashSet<ulong>();
@@ -684,7 +685,7 @@ namespace EtgMultiplayer
                 Vector2 velocity = new Vector2(BitConverter.ToSingle(packet, o + 24), BitConverter.ToSingle(packet, o + 28));
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, o + 36), BitConverter.ToSingle(packet, o + 40));
                 float height = BitConverter.ToSingle(packet, o + 44);
-                if (id == 0 || duplicate || kind < 1 || kind > 2 || (flags & ~15) != 0
+                if (id == 0 || duplicate || kind < 1 || kind > 2 || (flags & ~(15 | PlayerShotTerminalReplay)) != 0
                     || position.sqrMagnitude > 1e10f || velocity.sqrMagnitude > 1e10f
                     || Mathf.Abs(scale.x) > 100f || Mathf.Abs(scale.y) > 100f || Mathf.Abs(height) > 1000f)
                 {
