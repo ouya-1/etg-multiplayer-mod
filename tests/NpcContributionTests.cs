@@ -256,11 +256,13 @@ namespace EtgMultiplayer
             Fresh(); p = Player(new Gun(61)); m = new GunberMuncherController(); m.TossPlayerEquippedGun(p);
             ClientRecoveryJournal j = Instance.saved;
             byte[] encoded = EncodeClientJournal(j), packed = PackRecoveryFile(2, encoded);
-            Check(BitConverter.ToUInt16(packed, 4) == 10 && UnpackRecoveryFile(2, packed) != null,
-                "actual file header uses client v10");
+            Check(BitConverter.ToUInt16(packed, 4) == 12 && UnpackRecoveryFile(2, packed) != null,
+                "actual file header uses client v12");
             byte[] host = PackRecoveryFile(1, new byte[] { 1, 2, 3 });
-            Check(BitConverter.ToUInt16(host, 4) == 10 && UnpackRecoveryFile(1, host) != null,
-                "host checkpoint framing uses v10");
+            Check(BitConverter.ToUInt16(host, 4) == 13 && UnpackRecoveryFile(1, host) != null,
+                "host checkpoint framing uses v13");
+            packed[4] = 11;
+            Check(UnpackRecoveryFile(2, packed) == null, "legacy v11 client header explicitly rejected");
             packed[4] = 9;
             Check(UnpackRecoveryFile(2, packed) == null, "legacy v9 client header explicitly rejected");
             packed[4] = 8;
