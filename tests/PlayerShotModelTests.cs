@@ -352,7 +352,7 @@ namespace EtgMultiplayer
         {
             checks++;
             try { Reset(); body(); Console.WriteLine("PASS " + name); }
-            catch (Exception error) { failures++; Console.WriteLine("FAIL " + name + " :: " + error.GetType().Name + ": " + error.Message); }
+            catch (Exception error) { failures++; Console.WriteLine((error is InvalidOperationException ? "FAIL " : "ERROR ") + name + " :: " + error.GetType().Name + ": " + error.Message); }
         }
         private static void Reset()
         {
@@ -555,8 +555,8 @@ namespace EtgMultiplayer
                 Require(!IsCompletePlayerShotPacket(oversized, false), "count 21 accepted");
                 byte[] bad = (byte[])packet.Clone(); Array.Copy(BitConverter.GetBytes(0u), 0, bad, PlayerShotHeaderSize, 4);
                 Require(!p.ValidatePlayerShotFrames(bad, 1), "id=0 accepted");
-                bad = (byte[])packet.Clone(); bad[PlayerShotHeaderSize + 9] = 0x10;
-                Require(!p.ValidatePlayerShotFrames(bad, 1), "flags 0x10 accepted");
+                bad = (byte[])packet.Clone(); bad[PlayerShotHeaderSize + 9] = 0x20;
+                Require(!p.ValidatePlayerShotFrames(bad, 1), "flags 0x20 accepted");
                 byte[] duplicate = new byte[PlayerShotHeaderSize + 2 * PlayerShotRecordSize];
                 Array.Copy(packet, duplicate, PlayerShotHeaderSize + PlayerShotRecordSize);
                 Array.Copy(packet, PlayerShotHeaderSize, duplicate, PlayerShotHeaderSize + PlayerShotRecordSize, PlayerShotRecordSize);
