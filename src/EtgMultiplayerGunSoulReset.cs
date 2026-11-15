@@ -138,7 +138,7 @@ namespace EtgMultiplayer
         private void TickGunSoulReset()
         {
             if (!IsClient) CaptureGunSoulWorldRetirements();
-            if (IsClient && (clientRecoveryRequired || clientHostResumeRequired)) BeginGunSoulWorldRecovery();
+            if (IsClient && clientRecoveryRequired && !clientHostResumeRequired) BeginGunSoulWorldRecovery();
             if (IsClient && !gunSoulWorldRecovering && gunSoulWorldPendingLive != null && GunSoulLivePlayerReady())
             {
                 GunSoulWorldTransfer pending = gunSoulWorldPendingLive;
@@ -233,8 +233,9 @@ namespace EtgMultiplayer
                 if (gunSoulWorldRecovering) ReceiveGunSoulWorldFrame(frame);
                 return;
             }
-            if (clientRecoveryRequired || clientHostResumeRequired) BeginGunSoulWorldRecovery();
-            if (gunSoulReset == null && frame.phase > 1 && frame.sequence > gunSoulCompletedSequence)
+            if (clientRecoveryRequired && !clientHostResumeRequired) BeginGunSoulWorldRecovery();
+            if (!clientHostResumeRequired && gunSoulReset == null && frame.phase > 1
+                && frame.sequence > gunSoulCompletedSequence)
                 BeginGunSoulWorldRecovery();
             if (gunSoulWorldRecovering || !GunSoulLivePlayerReady())
             {
