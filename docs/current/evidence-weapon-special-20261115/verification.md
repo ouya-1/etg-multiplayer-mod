@@ -168,3 +168,11 @@ TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual105
 完整build r1绑定`929e01e7`，493源/63资源/18引用、0错误/102警告；因main增加真实NPC产品，r2绑定`b75d9f33`重做最终组合，494源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-reflection-dual-rejoin-full-20261115-r{1,2}`的cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。受测focused源码未变，不重复。未实机、未部署/发行；未用WINDOW、无N/T采样。
 
 PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本批三张Issue创建/关联/验收/结论，PR草稿/最终/合并及关闭输入）均核普通文件、同owner、祖先无reparse、无活跃消费者，但自动审批审查在执行前拒绝逐文件Remove-Item，仅返回“blocked by policy”。全部保留，无删除，不换方式重试；测试原日志/资源审计输入/工作树及local未触碰。这不是前述runner生成物清理失败。
+
+## #1060/#1061：蓄力倍率与剑资格候选
+
+基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。主树先准备compat292，但并行main团队接力已占用292；正常合入`976abf19`后将本批顺延compat293/plugin0.293.0，wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。产品审查不代行为验收，两票当前0/3（+0），fixture尚未执行。
+
+独立完整build r1绑定`e7d69c11`，实际495源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-charge-sword-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。只做完整编译一次，没有部署/实机或focused通过声明。
+
+已知边界：#1060只有倍率落表后的逐帧累积修正，首份stats前仍默认1，后到值不追补此前elapsed；原接收起点误差保留。直接遍历原模块只消显式临时List/复制数组，不称性能实测。#1061实际574资源/过去赠枪及Agunim脚本真/假分支已只读核，首次出生快照在Fire内早于脚本赋true仍可能为false；后续真实采样才传新值，不能用模板统一赋true或倒改冻结记录。原生Owner/mask/脚本转换未修；未用WINDOW、无N/T采样。
