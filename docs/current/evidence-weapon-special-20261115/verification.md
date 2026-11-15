@@ -92,7 +92,7 @@ PR1024合入`5a53875f`时又保留并行Tinker的NpcResponses两行产品变更�
 
 独立源审确认无sprite的敌枪名称匹配、原普通索引、charge优先、#990强度与跨库回退保持。明确分配边界：0x30新Describe会先构造临时NetworkProjectile，再注册新state；原Volley路径多一次描述对象，无Volley同时省原临时List及数组，不声称此次全程更省分配。这是已知非阻断代价，未测FPS。
 
-新`test_player_shot_variant_catalog.ps1`实际提取player/enemy/Beholster捕获、注册、两resolver、资源键/缓存插入命中、网格捕获解析、模型模块及弹壳选择；候选93/0，真实基线4af同夹具93中45失败，双侧编译成功、test0/1，包含14项指定反例。覆盖395切换拖尾、464两个beam网格、184末发保持原枪弹壳、91末发、6别名、ordinary/charge、默认缓存预热后alternate、双向tuple/cache、空槽和重复引用。反向预热是夹具显式用玩家描述调用真实RememberBulletTemplate，不冒生产0x77接收会写缓存。
+新`test_player_shot_variant_catalog.ps1`实际提取player/enemy/Beholster捕获、注册、两resolver、资源键/缓存插入命中、网格捕获解析、模型模块及弹壳选择；候选93/0，真实基线4af同夹具93中45失败（44行为断言及1个compat286版本差异），双侧编译成功、各4警告、test0/1，包含14项指定行为反例。覆盖395切换拖尾、464两个beam网格、184末发保持原枪弹壳、91末发、6别名、ordinary/charge、默认缓存预热后alternate、双向tuple/cache、空槽和重复引用。反向预热是夹具显式用玩家描述调用真实RememberBulletTemplate，不冒生产0x77接收会写缓存。
 
 既有当前回归：模板11/0、delay28/0、production136/0、model16/0，compiler/test均0；production/model按现无hash temp执行步骤只跑current完整9产品文件，未调用旧hash runner或旧负控。Harmony仅patch CLR夹具。Unity/资源/物理采样/生命周期/传输/birth groups/协程调度仍为桩，未实机/像素。完整build `a32dc15a`为489源/63资源/18引用、0错误/102警告、compiler0，cleanup=DELETED。
 
