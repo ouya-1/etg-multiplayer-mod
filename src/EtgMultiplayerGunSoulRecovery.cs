@@ -14,13 +14,14 @@ namespace EtgMultiplayer
         private static readonly FieldInfo GunSoulBonfiredRooms = AccessTools.Field(typeof(ExtraLifeItem), "s_bonfiredRooms");
         private int nextGunSoulPileRecoveryId;
         private bool gunSoulRecoveryPickupActive;
+        private PendingGunSoulRecoveryWorld pendingGunSoulRecoveryWorld;
 
         private sealed class GunSoulRecovery
         {
             public bool waiting, hollow, bonfirePending;
             public int pendingCursedMaximum, lastBonfire = -1;
             public float cursedMaximum;
-            public uint bonfireSequence;
+            public uint bonfireSequence, personalSequence;
             public IntVector2 pendingBonfireRoom;
             public readonly List<GunSoulPileRecovery> piles = new List<GunSoulPileRecovery>();
             public readonly List<IntVector2> bonfiredRooms = new List<IntVector2>();
@@ -39,6 +40,18 @@ namespace EtgMultiplayer
             public int pickupId;
             public IntVector2 room;
             public Vector3 position;
+        }
+
+        private sealed class PendingGunSoulRecoveryWorld
+        {
+            public PlayerController player;
+            public DungeonData data;
+            public int floor;
+            public uint epoch, bonfireSequence;
+            public GunSoulBonfireRecovery lastBonfire;
+            public readonly List<GunSoulPileRecovery> piles = new List<GunSoulPileRecovery>();
+            public readonly List<IntVector2> bonfiredRooms = new List<IntVector2>();
+            public readonly List<GunSoulBonfireRecovery> bonfires = new List<GunSoulBonfireRecovery>();
         }
 
         private void InstallGunSoulRecoveryHooks(Harmony harmony)
@@ -63,9 +76,15 @@ namespace EtgMultiplayer
                 plugin.PersistClientRecovery();
         }
 
-        public static void GunSoulRecoveryBonfirePrefix(out int __state)
+        public static void GunSoulRecoveryBonfirePrefix(ExtraLifeItem __instance, out int __state)
         {
-            __state = ((List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null)).Count;
+            List<RoomHandler> rooms = (List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null);
+            EtgMultiplayerPlugin plugin = Instance;
+            PendingGunSoulRecoveryWorld pending = plugin == null ? null : plugin.CurrentGunSoulRecoveryWorld();
+            RoomHandler room = __instance.Owner == null ? null : __instance.Owner.CurrentRoom;
+            if (pending != null && room != null && pending.bonfiredRooms.Remove(room.area.basePosition)
+                && !rooms.Contains(room)) rooms.Add(room);
+            __state = rooms.Count;
         }
 
         public static Exception GunSoulRecoveryBonfireFinished(ExtraLifeItem __instance, int __state,
@@ -87,7 +106,7 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private GunSoulRecovery CaptureGunSoulRecovery(PlayerController player)
+        private GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint personalSequence)
         {
             RequireRecovery(!gunSoulRecoveryPickupActive && !droppingGunSoulIntoPile,
                 "Gun Soul contents are still moving between the player and a pile.");
@@ -95,33 +114,47 @@ namespace EtgMultiplayer
                 waiting = (localDowned || player.healthHaver.IsDead) && localGunSoulWaiting,
                 pendingCursedMaximum = localGunSoulCursedMaximum,
                 hollow = player.IsDarkSoulsHollow, cursedMaximum = player.healthHaver.CursedMaximum,
-                bonfireSequence = localBonfireSequence, bonfirePending = pendingGunSoulBonfire != null
+                bonfireSequence = localBonfireSequence, bonfirePending = pendingGunSoulBonfire != null,
+                personalSequence = personalSequence
             };
+            PendingGunSoulRecoveryWorld pending = CurrentGunSoulRecoveryWorld();
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            HashSet<int> livePiles = new HashSet<int>();
             foreach (PileOfDarkSoulsPickup pile in Resources.FindObjectsOfTypeAll<PileOfDarkSoulsPickup>())
             {
-                if (pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX
-                    || (bool)GunSoulPilePickedUp.GetValue(pile)) continue;
+                if (pile.gameObject.scene != scene || pile.TargetPlayerID != player.PlayerIDX) continue;
                 GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
+                if (binding != null) livePiles.Add(binding.id);
+                if ((bool)GunSoulPilePickedUp.GetValue(pile)) continue;
                 if (binding == null)
                 {
                     binding = pile.gameObject.AddComponent<GunSoulRecoveryPile>();
                     binding.id = ++nextGunSoulPileRecoveryId;
+                    livePiles.Add(binding.id);
                 }
                 GunSoulPileRecovery contents = new GunSoulPileRecovery {
                     id = binding.id, position = pile.transform.position, currency = pile.containedCurrency };
                 foreach (PassiveItem item in pile.passiveItems) contents.passives.Add(CaptureRecoveryEquipment(item));
                 saved.piles.Add(contents);
             }
+            if (pending != null)
+                foreach (GunSoulPileRecovery contents in pending.piles)
+                    if (!livePiles.Contains(contents.id)) saved.piles.Add(contents);
             saved.piles.Sort((left, right) => left.id.CompareTo(right.id));
             foreach (RoomHandler room in (List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null))
                 saved.bonfiredRooms.Add(room.area.basePosition);
+            if (pending != null)
+                foreach (IntVector2 room in pending.bonfiredRooms)
+                    if (!saved.bonfiredRooms.Contains(room)) saved.bonfiredRooms.Add(room);
             foreach (GunSoulRecoveryBonfire fire in Resources.FindObjectsOfTypeAll<GunSoulRecoveryBonfire>())
             {
                 if (fire.gameObject.scene != scene) continue;
                 saved.bonfires.Add(new GunSoulBonfireRecovery {
                     pickupId = fire.pickupId, room = fire.room, position = fire.transform.position });
             }
+            if (pending != null)
+                foreach (GunSoulBonfireRecovery fire in pending.bonfires)
+                    if (!saved.bonfires.Exists(existing => existing.room == fire.room)) saved.bonfires.Add(fire);
             saved.bonfires.Sort((left, right) => left.room.x != right.room.x
                 ? left.room.x.CompareTo(right.room.x) : left.room.y.CompareTo(right.room.y));
             if (ExtraLifeItem.LastActivatedBonfire != null)
@@ -129,6 +162,8 @@ namespace EtgMultiplayer
                 IntVector2 lastRoom = ExtraLifeItem.LastActivatedBonfire.transform.position.GetAbsoluteRoom().area.basePosition;
                 saved.lastBonfire = saved.bonfires.FindIndex(fire => fire.room == lastRoom);
             }
+            if (pending != null && pending.lastBonfire != null && pending.bonfireSequence == localBonfireSequence)
+                saved.lastBonfire = saved.bonfires.FindIndex(fire => fire.room == pending.lastBonfire.room);
             if (pendingGunSoulBonfire != null)
                 saved.pendingBonfireRoom = new IntVector2(BitConverter.ToInt16(pendingGunSoulBonfire, 12),
                     BitConverter.ToInt16(pendingGunSoulBonfire, 14));
@@ -158,6 +193,7 @@ namespace EtgMultiplayer
             }
             writer.Write(saved.lastBonfire); writer.Write(saved.bonfireSequence); writer.Write(saved.bonfirePending);
             writer.Write(saved.pendingBonfireRoom.x); writer.Write(saved.pendingBonfireRoom.y);
+            writer.Write(saved.personalSequence);
         }
 
         private static GunSoulRecovery ReadGunSoulRecovery(BinaryReader reader)
@@ -212,6 +248,7 @@ namespace EtgMultiplayer
             saved.lastBonfire = reader.ReadInt32(); saved.bonfireSequence = reader.ReadUInt32();
             saved.bonfirePending = ReadCheckpointBool(reader);
             saved.pendingBonfireRoom = new IntVector2(reader.ReadInt32(), reader.ReadInt32());
+            saved.personalSequence = reader.ReadUInt32();
             RequireRecovery(saved.lastBonfire >= -1 && saved.lastBonfire < saved.bonfires.Count
                 && (!saved.bonfirePending || saved.bonfireSequence != 0 && rooms.Contains(saved.pendingBonfireRoom)),
                 "Invalid Gun Soul bonfire notification.");
@@ -231,27 +268,61 @@ namespace EtgMultiplayer
             player.HandleDarkSoulsHollowTransition(saved.hollow);
         }
 
-        private bool GunSoulRecoveryWorldReady(GunSoulRecovery saved, int savedFloor)
+        private PendingGunSoulRecoveryWorld CurrentGunSoulRecoveryWorld()
         {
-            if (saved == null || savedFloor != myFloor) return true;
-            DungeonData data = GameManager.Instance.Dungeon.data;
-            foreach (GunSoulPileRecovery pile in saved.piles)
-            {
-                IntVector2 cell = new IntVector2(Mathf.FloorToInt(pile.position.x), Mathf.FloorToInt(pile.position.y));
-                if (!data.CheckInBoundsAndValid(cell) || data.GetAbsoluteRoomFromPosition(cell) == null) return false;
-            }
-            foreach (IntVector2 origin in saved.bonfiredRooms)
-            {
-                RoomHandler room = data.GetAbsoluteRoomFromPosition(origin);
-                if (room == null || room.area.basePosition != origin) return false;
-            }
-            return true;
+            PendingGunSoulRecoveryWorld pending = pendingGunSoulRecoveryWorld;
+            if (pending == null) return null;
+            GameManager manager = GameManager.Instance;
+            if (!sessionStarted || sessionEpoch != pending.epoch || myFloor != pending.floor
+                || manager == null || manager.Dungeon == null || manager.Dungeon.data != pending.data
+                || pending.player == null || manager.PrimaryPlayer != pending.player)
+                pendingGunSoulRecoveryWorld = null;
+            return pendingGunSoulRecoveryWorld;
         }
 
-        private void RestoreGunSoulRecoveryWorld(GunSoulRecovery saved, int savedFloor,
-            PlayerController player, List<GameObject> created)
+        private void QueueGunSoulRecoveryWorld(GunSoulRecovery saved, int savedFloor, PlayerController player)
         {
+            pendingGunSoulRecoveryWorld = null;
             if (saved == null || savedFloor != myFloor) return;
+            PendingGunSoulRecoveryWorld pending = new PendingGunSoulRecoveryWorld {
+                player = player, floor = savedFloor, epoch = sessionEpoch,
+                data = GameManager.Instance.Dungeon.data, bonfireSequence = saved.bonfireSequence,
+                lastBonfire = saved.lastBonfire < 0 ? null : saved.bonfires[saved.lastBonfire] };
+            pending.piles.AddRange(saved.piles);
+            pending.bonfiredRooms.AddRange(saved.bonfiredRooms);
+            pending.bonfires.AddRange(saved.bonfires);
+            foreach (GunSoulPileRecovery contents in pending.piles)
+                nextGunSoulPileRecoveryId = Math.Max(nextGunSoulPileRecoveryId, contents.id);
+            var scene = GameManager.Instance.Dungeon.gameObject.scene;
+            foreach (GunSoulRecoveryPile binding in Resources.FindObjectsOfTypeAll<GunSoulRecoveryPile>())
+                if (binding.gameObject.scene == scene
+                    && binding.GetComponent<PileOfDarkSoulsPickup>().TargetPlayerID == player.PlayerIDX)
+                    pending.piles.RemoveAll(contents => contents.id == binding.id);
+            if (unchecked((int)(saved.bonfireSequence - localBonfireSequence)) >= 0)
+            {
+                localBonfireSequence = saved.bonfireSequence;
+                pendingGunSoulBonfire = null;
+                if (saved.bonfirePending)
+                {
+                    byte[] packet = new byte[16];
+                    Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+                    packet[4] = GunSoulResetWire.BonfireMessage; packet[7] = ProtocolRevision;
+                    Array.Copy(BitConverter.GetBytes(saved.bonfireSequence), 0, packet, 8, 4);
+                    Array.Copy(BitConverter.GetBytes((short)saved.pendingBonfireRoom.x), 0, packet, 12, 2);
+                    Array.Copy(BitConverter.GetBytes((short)saved.pendingBonfireRoom.y), 0, packet, 14, 2);
+                    pendingGunSoulBonfire = packet;
+                    gunSoulBonfireSendAt = 0f;
+                }
+            }
+            pendingGunSoulRecoveryWorld = pending;
+        }
+
+        private void TickGunSoulRecoveryWorld()
+        {
+            PendingGunSoulRecoveryWorld pending = CurrentGunSoulRecoveryWorld();
+            if (pending == null || GameManager.Instance.IsLoadingLevel) return;
+            PlayerController player = pending.player;
+            DungeonData data = pending.data;
             var scene = GameManager.Instance.Dungeon.gameObject.scene;
             Dictionary<int, PileOfDarkSoulsPickup> existing = new Dictionary<int, PileOfDarkSoulsPickup>();
             foreach (GunSoulRecoveryPile binding in Resources.FindObjectsOfTypeAll<GunSoulRecoveryPile>())
@@ -260,71 +331,102 @@ namespace EtgMultiplayer
                 if (binding.gameObject.scene == scene && pile.TargetPlayerID == player.PlayerIDX)
                     existing[binding.id] = pile;
             }
-            foreach (GunSoulPileRecovery contents in saved.piles)
-            {
-                nextGunSoulPileRecoveryId = Math.Max(nextGunSoulPileRecoveryId, contents.id);
-                if (existing.ContainsKey(contents.id)) continue;
-                GameObject root = UnityEngine.Object.Instantiate(
-                    (GameObject)BraveResources.Load("Global Prefabs/PileOfSouls"), contents.position, Quaternion.identity);
-                created.Add(root);
-                PileOfDarkSoulsPickup pile = root.GetComponent<PileOfDarkSoulsPickup>();
-                root.AddComponent<GunSoulRecoveryPile>().id = contents.id;
-                pile.TargetPlayerID = player.PlayerIDX;
-                pile.containedCurrency = contents.currency;
-                foreach (RecoveryEquipment item in contents.passives)
-                {
-                    ExtraLifeItem prefab = PickupObjectDatabase.GetById(item.state.pickupId) as ExtraLifeItem;
-                    RequireRecovery(prefab != null && prefab.extraLifeMode == ExtraLifeItem.ExtraLifeMode.DARK_SOULS,
-                        "The saved Gun Soul asset is unavailable.");
-                    PassiveItem passive = (PassiveItem)CreateRecoveryItem(item, player);
-                    created.Add(passive.gameObject);
-                    passive.transform.position = contents.position;
-                    DetachPickupInteraction(passive);
-                    DebrisObject debris = passive.GetComponent<DebrisObject>();
-                    if (debris != null) debris.enabled = false;
-                    pile.passiveItems.Add(passive);
-                }
-                pile.ToggleItems(false);
-                RoomHandler.unassignedInteractableObjects.Add(pile);
-            }
             Dictionary<IntVector2, GameObject> fires = new Dictionary<IntVector2, GameObject>();
             foreach (GunSoulRecoveryBonfire binding in Resources.FindObjectsOfTypeAll<GunSoulRecoveryBonfire>())
                 if (binding.gameObject.scene == scene) fires[binding.room] = binding.gameObject;
-            foreach (GunSoulBonfireRecovery savedFire in saved.bonfires)
-            {
-                if (fires.ContainsKey(savedFire.room)) continue;
-                ExtraLifeItem source = PickupObjectDatabase.GetById(savedFire.pickupId) as ExtraLifeItem;
-                RequireRecovery(source != null && source.BonfireSynergyBonfire != null,
-                    "The saved Gun Soul bonfire asset is unavailable.");
-                GameObject fire = UnityEngine.Object.Instantiate(source.BonfireSynergyBonfire,
-                    savedFire.position, Quaternion.identity);
-                created.Add(fire);
-                GunSoulRecoveryBonfire binding = fire.AddComponent<GunSoulRecoveryBonfire>();
-                binding.pickupId = savedFire.pickupId; binding.room = savedFire.room;
-                PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(fire.GetComponent<SpeculativeRigidbody>());
-                fires.Add(savedFire.room, fire);
-            }
             List<RoomHandler> bonfired = (List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null);
-            foreach (IntVector2 origin in saved.bonfiredRooms)
+            List<GameObject> created = new List<GameObject>();
+            bool previousRecovery = applyingRecovery;
+            applyingRecovery = true;
+            try
             {
-                RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(origin);
-                if (!bonfired.Contains(room)) bonfired.Add(room);
+                for (int index = pending.piles.Count - 1; index >= 0; index--)
+                {
+                    GunSoulPileRecovery contents = pending.piles[index];
+                    if (!existing.ContainsKey(contents.id))
+                    {
+                        IntVector2 cell = new IntVector2(Mathf.FloorToInt(contents.position.x), Mathf.FloorToInt(contents.position.y));
+                        if (!data.CheckInBoundsAndValid(cell) || data.GetAbsoluteRoomFromPosition(cell) == null) continue;
+                        GameObject root = UnityEngine.Object.Instantiate(
+                            (GameObject)BraveResources.Load("Global Prefabs/PileOfSouls"), contents.position, Quaternion.identity);
+                        created.Add(root);
+                        PileOfDarkSoulsPickup pile = root.GetComponent<PileOfDarkSoulsPickup>();
+                        pile.containedCurrency = contents.currency;
+                        foreach (RecoveryEquipment item in contents.passives)
+                        {
+                            ExtraLifeItem prefab = PickupObjectDatabase.GetById(item.state.pickupId) as ExtraLifeItem;
+                            RequireRecovery(prefab != null && prefab.extraLifeMode == ExtraLifeItem.ExtraLifeMode.DARK_SOULS,
+                                "The saved Gun Soul asset is unavailable.");
+                            PassiveItem passive = (PassiveItem)CreateRecoveryItem(item, player);
+                            created.Add(passive.gameObject);
+                            passive.transform.position = contents.position;
+                            DetachPickupInteraction(passive);
+                            DebrisObject debris = passive.GetComponent<DebrisObject>();
+                            if (debris != null) debris.enabled = false;
+                            pile.passiveItems.Add(passive);
+                        }
+                        pile.ToggleItems(false);
+                        root.AddComponent<GunSoulRecoveryPile>().id = contents.id;
+                        pile.TargetPlayerID = player.PlayerIDX;
+                        RoomHandler.unassignedInteractableObjects.Add(pile);
+                        created.Clear();
+                    }
+                    pending.piles.RemoveAt(index);
+                }
+                for (int index = pending.bonfiredRooms.Count - 1; index >= 0; index--)
+                {
+                    IntVector2 origin = pending.bonfiredRooms[index];
+                    RoomHandler room = data.GetAbsoluteRoomFromPosition(origin);
+                    if (room == null || room.area.basePosition != origin) continue;
+                    if (!bonfired.Contains(room)) bonfired.Add(room);
+                    pending.bonfiredRooms.RemoveAt(index);
+                }
+                for (int index = pending.bonfires.Count - 1; index >= 0; index--)
+                {
+                    GunSoulBonfireRecovery savedFire = pending.bonfires[index];
+                    RoomHandler room = data.GetAbsoluteRoomFromPosition(savedFire.room);
+                    if (room == null || room.area.basePosition != savedFire.room) continue;
+                    if (!fires.ContainsKey(savedFire.room))
+                    {
+                        ExtraLifeItem source = PickupObjectDatabase.GetById(savedFire.pickupId) as ExtraLifeItem;
+                        RequireRecovery(source != null && source.BonfireSynergyBonfire != null,
+                            "The saved Gun Soul bonfire asset is unavailable.");
+                        GameObject fire = UnityEngine.Object.Instantiate(source.BonfireSynergyBonfire,
+                            savedFire.position, Quaternion.identity);
+                        created.Add(fire);
+                        PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(fire.GetComponent<SpeculativeRigidbody>());
+                        GunSoulRecoveryBonfire binding = fire.AddComponent<GunSoulRecoveryBonfire>();
+                        binding.pickupId = savedFire.pickupId; binding.room = savedFire.room;
+                        fires.Add(savedFire.room, fire);
+                        created.Clear();
+                    }
+                    pending.bonfires.RemoveAt(index);
+                }
+                if (pending.lastBonfire != null)
+                {
+                    GameObject last;
+                    if (localBonfireSequence != pending.bonfireSequence) pending.lastBonfire = null;
+                    else if (fires.TryGetValue(pending.lastBonfire.room, out last))
+                    {
+                        ExtraLifeItem.LastActivatedBonfire = observedGunSoulBonfire = last;
+                        pending.lastBonfire = null;
+                    }
+                }
+                if (pending.piles.Count == 0 && pending.bonfiredRooms.Count == 0
+                    && pending.bonfires.Count == 0 && pending.lastBonfire == null)
+                    pendingGunSoulRecoveryWorld = null;
             }
-            ExtraLifeItem.LastActivatedBonfire = saved.lastBonfire < 0 ? null : fires[saved.bonfires[saved.lastBonfire].room];
-            observedGunSoulBonfire = ExtraLifeItem.LastActivatedBonfire;
-            localBonfireSequence = saved.bonfireSequence;
-            pendingGunSoulBonfire = null;
-            if (saved.bonfirePending)
+            catch (Exception error)
             {
-                byte[] packet = new byte[16];
-                Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
-                packet[4] = GunSoulResetWire.BonfireMessage; packet[7] = ProtocolRevision;
-                Array.Copy(BitConverter.GetBytes(saved.bonfireSequence), 0, packet, 8, 4);
-                Array.Copy(BitConverter.GetBytes((short)saved.pendingBonfireRoom.x), 0, packet, 12, 2);
-                Array.Copy(BitConverter.GetBytes((short)saved.pendingBonfireRoom.y), 0, packet, 14, 2);
-                pendingGunSoulBonfire = packet;
-                gunSoulBonfireSendAt = 0f;
+                foreach (GameObject value in created) UnityEngine.Object.Destroy(value);
+                SetRecoveryError("Gun Soul world recovery failed: " + error.Message);
             }
+            finally { applyingRecovery = previousRecovery; }
+        }
+
+        private void ClearGunSoulRecoveryWorld()
+        {
+            pendingGunSoulRecoveryWorld = null;
         }
     }
 
