@@ -202,6 +202,8 @@ e1af66fa整合`58e0c1ee`的ArbitrationDelta实际3/0：四次真实HandleShootEf
 
 表中全部0编译error/0测试ERROR/0 hidden，runner均0，当前test0/负控test1。前两套Roslyn.Emit C#7.2成功（compilerExit0为映射，非独立csc退出），其余实际csc0。生成源/exe/复制依赖均清，保日志/result和适用spans。TEMP路径为`etgm-charge-muzzle1078-current-20261115-r2`、`etgm-charge-muzzle1078-arbitration-20261115-r1`及`etgm-muzzle1078-{batch,dedupe,dual,presentation,lifeorb}-20261115-r1`。Mimic42/Room91及硬偏移仅静核适配，未重新执行旧local/hash入口。无实机/像素/GC/FPS结论，多组池随机选组、未知DB外资源、Planet残余与可靠送达仍保边界。
 
+PR1080已合入`a9a33930`，#1077/#1078正文各3/3（+3）、短结论和关闭均回读，注明源码已合入、实机未验；父总表继续开放。本批API输入仍保TEMP，未重试此前“blocked by policy”拒绝的清理或绕过方式；所有测试runner登记生成物已清，仅保必要日志/result，活跃资源审计输入与下一批隔离树保留。
+
 ## #1060/#1061：蓄力倍率与剑资格候选
 
 基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062已合入。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。兼容版本随并行接力/挑战/个人奖励正常顺延，最终compat295/plugin0.295.0、wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。两票聚焦正反控、独核及最终497源完整编译完成，各3/3关闭、实机未验。

@@ -24,7 +24,7 @@
 
 ## 本轮修复范围
 
-基线`3333de2a`的#1077恢复期未birth目标积压与#1078真实蓄力枪口池身份已进入[PR1080](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1080)，各3/3（+3，仅限定源码/离线），待合入。保并行NPC/传送后compat301/plugin0.301.0；footer42B、pose91B、副手56保持，footprint74。恢复21/0与两项补强2/0及真负控，枪口47/0与真基线38指定失败、组合delta3/0、五套相邻回归、独核与最终501源编译完成。#1077只退休恢复中未birth receipt，保已birth End；#1078规范DB地址随同类批次传递并排除重放回采。初次地址误入PosePayloadHash已修正，排除完整footer；不扩同seq接纳。旧编译失败/原r1缺证另保，未实机/未用WINDOW。
+基线`3333de2a`的#1077恢复期未birth目标积压与#1078真实蓄力枪口池身份已由[PR1080](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1080)合入`a9a33930`，各3/3（+3，仅限定源码/离线）关闭。保并行NPC/传送后compat301/plugin0.301.0；footer42B、pose91B、副手56保持，footprint74。恢复21/0与两项补强2/0及真负控，枪口47/0与真基线38指定失败、组合delta3/0、五套相邻回归、独核与最终501源编译完成。#1077只退休恢复中未birth receipt，保已birth End；#1078规范DB地址随同类批次传递并排除重放回采。初次地址误入PosePayloadHash已修正，排除完整footer；不扩同seq接纳。旧编译失败/原r1缺证另保，源码已合入、实机未验、未用WINDOW。
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
 |---|---|---|---|
