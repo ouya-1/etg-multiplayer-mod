@@ -26,7 +26,7 @@ namespace EtgMultiplayer
         private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
         private byte[] lastClientJournalBytes;
         private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
-        private bool clientRecoveryInventoryPrepared;
+        private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
         private sealed class ClientInventoryPreparation
         {
             public PlayerController player;
@@ -37,7 +37,7 @@ namespace EtgMultiplayer
             public byte slot;
             public int floor;
             public byte[] bytes;
-            public bool completed, arkFactoryReset;
+            public bool completed;
         }
         private ClientInventoryPreparation clientInventoryPreparation;
         private uint clientRecoveryCompletedEpoch;
@@ -618,6 +618,7 @@ namespace EtgMultiplayer
         private void ClearClientInventoryPreparation()
         {
             clientRecoveryInventoryPrepared = false;
+            clientRecoveryArkFactoryReset = false;
             clientInventoryPreparation = null;
         }
 
@@ -685,7 +686,7 @@ namespace EtgMultiplayer
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
                 {
                     ResetArkPlayer(player, currentFloorDescriptor.arkReset);
-                    prepared.arkFactoryReset = currentFloorDescriptor.arkReset == 1;
+                    clientRecoveryArkFactoryReset = currentFloorDescriptor.arkReset == 1;
                 }
                 // Keep a consumed attempt even if a native callback invalidated its source.
                 clientInventoryPreparation = prepared;

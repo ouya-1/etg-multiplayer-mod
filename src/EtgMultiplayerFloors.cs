@@ -786,7 +786,8 @@ namespace EtgMultiplayer
             if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
                 return;
             if (!newSession && floor.generation < myFloor) return;
-            byte arkReset = !newSession && !floor.resume && !clientRecoveryRequired
+            byte arkReset = !newSession && floor.generation > myFloor && !floor.resume
+                && (!clientRecoveryRequired || clientRecoveryApplied)
                 && !clientHostResumeRequired && gm != null && gm.PrimaryPlayer != null
                 && !localDowned && !gm.PrimaryPlayer.IsGhost && gm.PrimaryPlayer.healthHaver.IsAlive
                 ? floor.arkReset : (byte)0;
@@ -1600,8 +1601,12 @@ namespace EtgMultiplayer
                 byte arkReset = clientArkReset;
                 clientArkReset = 0;
                 PlayerController arkPlayer = gm.PrimaryPlayer;
-                if (arkReset != 0 && !clientHostResumeRequired && !clientRecoveryRequired && arkPlayer.healthHaver.IsAlive)
+                if (arkReset != 0 && !clientHostResumeRequired
+                    && (!clientRecoveryRequired || clientRecoveryApplied) && arkPlayer.healthHaver.IsAlive)
+                {
                     ResetArkPlayer(arkPlayer, arkReset);
+                    if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;
+                }
                 if (currentFloorDescriptor.restart) InvokeNativeCoopRestart(currentFloorDescriptor);
                 else InvokeNativeFloorDestination(currentFloorDescriptor);
             }
