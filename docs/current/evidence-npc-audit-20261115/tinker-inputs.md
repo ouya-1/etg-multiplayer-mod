@@ -1,6 +1,6 @@
 # Tinker 空响应事件：具名输入与独立验证
 
-2026-11-15，refs #1021。实施基线 `5dbbe2e3`，产品候选`63c95eb7`，并当前main后的`2819026a`包含compat285、Sell与并行武器/流程修复。分支 `fix/npc-response-null-events-20261115`，专属工作树 `C:\Users\admin\AppData\Local\Temp\etgm-npc-response-null-events-20261115`。实现、独立命令执行和静核分开；实际结果见末节。下列资产/IL依据是只读绑定，不是游戏执行结果。未用 WINDOW，未实机/部署/发行。
+2026-11-15，refs #1021。**PR1025已合入，原源码/离线判据3/3关闭，源码已合入、实机未验。** 实施基线 `5dbbe2e3`，产品候选`63c95eb7`，并当前main后的`2819026a`包含compat285、Sell与并行武器/流程修复。分支 `fix/npc-response-null-events-20261115`，专属工作树 `C:\Users\admin\AppData\Local\Temp\etgm-npc-response-null-events-20261115`。实现、独立命令执行和静核分开；实际结果见末节。下列资产/IL依据是只读绑定，不是游戏执行结果。未用 WINDOW，未实机/部署/发行。
 
 ## 确定缺陷与限定修改
 
