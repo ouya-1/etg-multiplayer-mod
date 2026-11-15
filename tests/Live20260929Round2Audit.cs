@@ -51,6 +51,9 @@ namespace EtgMultiplayer
     public struct PeerHandle { public bool IsValid; }
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the round-two audit fixture."); }
         private const int Magic = 123;
         private const byte ProtocolRevision = 80;
         private const int MaxPeers = 3;

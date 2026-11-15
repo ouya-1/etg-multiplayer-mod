@@ -1,6 +1,6 @@
 # Blockner具名开战与战后生命周期候选
 
-2026-11-15，基线`57676130`，独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。这是产品作者的来源核对与交接设计，**未编译、未执行测试、未实机、未独立接受**；不使用WINDOW。Issue/PR由主代理在实际候选形成后创建，暂用refs #10。保留基线compat301，合入兼容号由主线分配；已知最新main已为compat302，本候选尚未合它。
+2026-11-15，基线`57676130`，产品候选`5ebdd661`，独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。这是产品作者的来源核对与交接设计；作者未编译、未执行测试、未实机，不使用WINDOW。已绑定#1106/WIP PR1107，当前进度：已勾0/3（本轮+0）。主线回传独立完整编译503源、0 error、102 warning、outer exit 0，结果在`TEMP/issue4-candidate-build-69007878991d480a8d4f0abfcbd7bdaf`，scratch已清；产品独核与专测尚未完成。后续提交refs #1106。保留基线compat301，合入兼容号由主线分配；已知最新main已为compat302，本候选尚未合它。
 
 ## 实际来源
 
@@ -59,6 +59,22 @@
 4. Boss复制体缺失/已销毁后真实EndHositlity调用仍显示NPC；进入原Success/BecomeGhost/SetMode/RestartWhenFinished、本地成功对白；同阶段重复包不重放。绑定或FSM晚启动、先收到Won、即时不在房后再交互均要覆盖。
 5. 真实ResetPredefinedRoomLikeDarkSouls和现GunSoulWorld边界，核补回增援层、DontMoveNPC与下次开战；旧attempt请求、同层迟到Combat/Won包不能倒退。真实RoomHandler停启房间后保当前战斗状态；休眠时实际reset事件不能丢失，Boss/骑士已清场但FSM休眠时激活后完成。ClearEnvironmentState清层重置记录且恢复RestartOnEnable，不能在fixture手写清序算法。
 6. 真实奖励之后断线重新绑定，持续Rewarded快照补本地旗且重复包不重复SetFlag；奖励前不补旗。世界包楼层/会话、连接世代、忙队列、5秒失败恢复沿现账本验证。
-7. 本候选增加Environment依赖`NpcBlocknerWire`、`ApplyNpcBlocknerRequest`、`HandleNpcBlocknerState`、`TickNpcBlockner`、`ClearNpcBlockner`。现Truth/Torch等摘取这些公共入口的旧夹具需要独立作者适配依赖，不把缺依赖编译失败当行为红。BossFlagProgress旧fixture枚举缺2002，亦需补真实枚举值；NoteNpcBlocknerReward是partial调用，允许旧独立BossFlag切片不包含具名产品实现。没有修改或重跑旧夹具。
+7. 本候选增加Environment依赖`NpcBlocknerWire`、`ApplyNpcBlocknerRequest`、`HandleNpcBlocknerState`、`TickNpcBlockner`、`ClearNpcBlockner`。旧消费者已补最小依赖声明，范围见下文；不把缺依赖编译失败当行为红。NoteNpcBlocknerReward是partial调用，允许旧独立BossFlag切片不包含具名产品实现。没有重跑旧夹具，补声明不构成专测。
 
 未验边界：真实PlayMaker Finish/事件同步重入、Unity帧末Destroy、房间可见性停用/重新启用、真实网络乱序/掉包、动画帧与像素、跨机器全流程；没有以纯包codec代这些验证。主机仍只支持原有楼层边界持久恢复，不增加主机同层磁盘任务恢复。这里只负责当前已绑定矿洞Blockner，教程Manuel与Ox来源保持独立。
+
+## 旧消费者依赖补齐（未执行）
+
+仅增加旧fixture编译所需声明，产品、runner、旧断言和历史结果未改。每份fixture按实际提取入口就近加kind17常量；Blockner请求、接收或校验若意外被调用均抛NotSupportedException，不模拟接受或成功。无Blockner对象的旧场景中，tick/clear是明确空边界，不能用这些替身验Blockner生命周期。
+
+| 实际提取范围 | 旧fixture补项 |
+| --- | --- |
+| 请求入口及真实队列 | Fireplace、Kickable、TorchState、DemonFaceWater：kind17、ApplyNpcBlocknerRequest |
+| 请求及接收 | EnvironmentAlivePending（含Reordered共用）、TruthChestFixture：kind17、ApplyNpcBlocknerRequest、HandleNpcBlocknerState |
+| 仅请求admission | MajorDamageContext：kind17 |
+| 接收 | EnvironmentTerminalReplay、ChestRevival、ChestSourceRetirement（Python runner）、DragunBridge、HangingDeferredReplay、MajorHitPointsCompletion、Live20260929Round2Audit：kind17、HandleNpcBlocknerState |
+| 接收及完整clear | Column：kind17、HandleNpcBlocknerState、ClearNpcBlockner空边界 |
+| 接收前缀、tick前缀与包入口 | CursePotPresentation：kind17、HandleNpcBlocknerState、Valid拒绝越界调用；TickNpcBlockner空边界。它的clear仅提取原集合清理语句，不执行完整clear。 |
+| 完整BossFlagProgress | BossFlagProgressTests仅补真实枚举TUTORIAL_KILLED_MANFREDS_RIVAL=2002；不新增2002验收断言。 |
+
+本次仅审查源提取关系与Git差异，未编译、未跑这些旧suite，也未新建执行输出。独立503源构建对应原产品候选，不是本次旧fixture编译结果。

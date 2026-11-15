@@ -474,6 +474,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin : MonoBehaviour
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the chest revival fixture."); }
         private sealed class NpcPersonalRewardSource
         { public PlayerController player; public uint variantRequest; public bool variantApplying; }
         private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
