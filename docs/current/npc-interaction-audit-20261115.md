@@ -66,3 +66,5 @@
 清理实际边界：各runner的源码/EXE/引用副本及私有测试数据已清；资产venv `etgm-npc-peripheral-assets-20261115-a`、baseline/reward/host/talk四个已替代DLL及随后单独清理的7ed组合DLL，均被自动审批拒绝，仅返回blocked by policy，保留且不重试绕过。四个已合入修复worktree含历史tracked local；现役prune_local.ps1:87仍强制ApprovePlanSha256，按用户规则不执行该旧闸，也不用worktree remove旁路，回收保持BLOCKED。此边界不降低已成立的源码/离线结果，不统计回收量。
 
 第二批5db组合的已替代DLL单独清理同样在CreateProcess前被自动审批拒绝，核验/删除均未执行；保留、不重试，详见修复记录。最新组合与Sell候选保作当前基线/待交付输入，所有新runner scratch已清。
+
+PR1040交付后，单独清理已替代Bowler 0380/f487两份DLL也在CreateProcess前被自动审批拒绝，仅返回blocked by policy；核验及删除均未执行，不改路径或入口重试。具体目录`etgm-npc-rainbow-candidate-03eabe6d4c5349e2bcec6396c0fb9cf2`、`etgm-npc-rainbow-candidate-aede3eb5ad824d27980128147a648e38`保留。最终e3cbab87 DLL与轻量证据为当前基线；local旧hash闸与此前拒绝不绕过，不统计回收量。
