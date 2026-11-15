@@ -172,6 +172,8 @@ function Write-ScalarStubs {
         foreach ($node in $root.Members) {
             if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
                 $node.Name.ToString() -ceq 'EtgMultiplayer') { continue }
+            if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                $node.Identifier.ValueText -ceq 'ReflectionNativeTestEntry') { continue }
             $pieces.Add($text.Substring($node.Span.Start, $node.Span.Length))
             $spans.Add([ordered]@{control='shared-fixture';file=$relative;member=$node.GetType().Name;
                 line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
@@ -197,9 +199,9 @@ function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments) 
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
-    foreach ($name in @('ETGM_BIRTH_GROUP_OFF', 'ETGM_SOURCE_CLOCK_LEGACY', 'ETGM_SOURCE_CLOCK_DIAG',
+    foreach ($environmentName in @('ETGM_BIRTH_GROUP_OFF', 'ETGM_SOURCE_CLOCK_LEGACY', 'ETGM_SOURCE_CLOCK_DIAG',
         'ETGM_SOURCE_CLOCK_TRACE', 'ETGM_REPLICA_LEGACY_CLOCK', 'ETGM_REPLICA_STARVE_DIAG',
-        'ETGM_REPLICA_NO_JUMP_CAP', 'ETGM_REPLICA_VISUAL_ONLY')) { $start.Environment[$name] = '0' }
+        'ETGM_REPLICA_NO_JUMP_CAP', 'ETGM_REPLICA_VISUAL_ONLY')) { $start.Environment[$environmentName] = '0' }
     foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
