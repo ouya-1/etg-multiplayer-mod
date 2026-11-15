@@ -22,6 +22,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(ChainBulletsModifier), "DoChain"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "Move"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
         }
 
         public static IEnumerable<CodeInstruction> PlayerProjectileTargetsTranspiler(IEnumerable<CodeInstruction> original,
@@ -29,14 +31,19 @@ namespace EtgMultiplayer
         {
             bool randomTarget = __originalMethod.DeclaringType == typeof(SpawnProjModifier);
             bool chainTarget = __originalMethod.DeclaringType == typeof(ChainBulletsModifier);
-            MethodInfo query = randomTarget
-                ? AccessTools.Method(typeof(RoomHandler), "GetRandomActiveEnemy", new Type[] { typeof(bool) })
-                : AccessTools.Method(typeof(RoomHandler), "GetActiveEnemies", new Type[] { typeof(RoomHandler.ActiveEnemyType) });
+            bool nearbyAction = __originalMethod.DeclaringType == typeof(InstantlyDamageAllProjectile);
+            MethodInfo query = nearbyAction
+                ? AccessTools.Method(typeof(RoomHandler), "ApplyActionToNearbyEnemies",
+                    new Type[] { typeof(Vector2), typeof(float), typeof(Action<AIActor, float>) })
+                : randomTarget
+                    ? AccessTools.Method(typeof(RoomHandler), "GetRandomActiveEnemy", new Type[] { typeof(bool) })
+                    : AccessTools.Method(typeof(RoomHandler), "GetActiveEnemies", new Type[] { typeof(RoomHandler.ActiveEnemyType) });
             FieldInfo projectile = randomTarget ? AccessTools.Field(typeof(SpawnProjModifier), "p")
                 : AccessTools.Field(typeof(HomingModifier), "m_projectile");
             MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin),
-                chainTarget ? "PlayerProjectileChainRoomTargets"
-                    : randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
+                nearbyAction ? "PlayerProjectileNearbyEnemyAction"
+                    : chainTarget ? "PlayerProjectileChainRoomTargets"
+                        : randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
             foreach (CodeInstruction instruction in original)
             {
                 if (!instruction.Calls(query))
@@ -53,6 +60,30 @@ namespace EtgMultiplayer
                 else if (randomTarget || __originalMethod.DeclaringType == typeof(HomingModifier))
                     yield return new CodeInstruction(OpCodes.Ldfld, projectile);
                 yield return new CodeInstruction(OpCodes.Call, replacement);
+            }
+        }
+
+        public static void PlayerProjectileNearbyEnemyAction(RoomHandler room, Vector2 position, float radius,
+            Action<AIActor, float> action, Projectile projectile)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || !(projectile.Owner is PlayerController)
+                || projectile.Owner != GameManager.Instance.PrimaryPlayer)
+            {
+                room.ApplyActionToNearbyEnemies(position, radius, action);
+                return;
+            }
+
+            List<AIActor> targets = PlayerProjectileRoomTargets(room, RoomHandler.ActiveEnemyType.All, projectile);
+            float squaredRadius = radius * radius;
+            for (int index = 0; index < targets.Count; index++)
+            {
+                AIActor actor = targets[index];
+                if (!actor) continue;
+                Vector2 offset = actor.CenterPosition - position;
+                if (radius < 0f || offset.sqrMagnitude < squaredRadius)
+                    action(actor, offset.magnitude);
             }
         }
 
