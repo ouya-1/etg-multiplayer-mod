@@ -1,6 +1,6 @@
 # 医生个人治疗的远端呈现候选
 
-2026-11-15，临时关联 refs #10。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），无冲突，保留主线 `0.301.0 / compat301`，不自增版本。`0x6B`由主线预留，`0x6A`属于Ox。以下是源码与资产静核及待独立执行的候选说明，没有编译、测试、实机、声音或像素通过结果，未使用WINDOW。
+2026-11-15，临时关联 refs #10，具体Issue/PR由主代理另建。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；本记录不声称包含后续 `5b3091eb`。`0x6B`由主线预留，`0x6A`属于Ox。独立完整编译、局部正控及四负控结果见末节；首轮编译失败保留。没有实机、声音或像素验收，未使用WINDOW。
 
 ## 原生来源
 
@@ -55,6 +55,29 @@
 
 `test_npc_doctor_presentation.ps1`默认只执行正控；可单独选择Capture、LocalPriority、Fairy、NativeSideEffect四个负控。默认独占GUID Temp，无hash；使用完整两份产品源、真实Harmony、完整原生SmashTentController及原生GameActor两段仙女方法。异常独立记errors，负控必须compile0/test1/errors0且命中具名断言。前提失效保留断言并停止相应依赖场景，不将异常算检出。
 
-协程由局部调度器推进；AIAnimator时间、动画事件、交谈进入、Unity对象、移动、血量/UI、网络和音频是明确替身。覆盖实际协程尾段、瓶子创建捕获、正常终态、来源中断、本人后续治疗、并行患者、晚加载/补发、资源边界与清理；不等于真实FSM/Unity/像素/声音/Steam执行。未运行此runner、未编译全产品，不存在可报的通过计数。
+协程由局部调度器推进；AIAnimator时间、动画事件、交谈进入、Unity对象、移动、血量/UI、网络和音频是明确替身。覆盖实际协程尾段、瓶子创建捕获、正常终态、来源中断、本人后续治疗、并行患者、晚加载/补发、资源边界与清理；不等于真实FSM/Unity/像素/声音/Steam执行。实现作者未执行runner或构建；以下为独立执行后的原始result/log只读核验，不扩大替身证据范围。
 
 依赖适配只补外部呈现空方法，旧判据未改：`test_first_floor_seat_lifecycle.ps1`、`test_floor_readiness_product.ps1`、`test_recovery_handshake.ps1`、`test_recovery_completion.ps1`、`test_npc_gunsling_challenge.ps1`、`test_room_admission.ps1`、`test_challenge_rooms_offline.ps1`、`test_metal_skin_lifecycle.ps1`、`test_player_shot_lease.ps1`、`test_scarf_mesh_model.ps1`、`test_shrine_identity.ps1`、`test_ping_hud.ps1`及使用`extract_player_shot_admission.ps1`的PlayerShotAdmission夹具。列出依赖不表示授权或建议整套重跑；旧runner自身边界仍保留。
+
+## 独立执行与首失败保留
+
+本节已只读核对六份医生 `result.json`、相应 `compile.log/run.log` 及完整编译 `result.json`，未重跑、未改原始输出。下列目录均位于 `%TEMP%`。
+
+| 候选/用例 | checks / failures / errors | compile / test | 原result状态 | mutationDetected | 输出目录 |
+| --- | --- | --- | --- | --- | --- |
+| `9ae0b68f` 首正控 | 未执行，三字段均null | 1 / null | ERROR | false | `etgm-npc-doctor-c0afe300e12d417abaed74523466a233` |
+| `f5c2f420` 正控 | 77 / 0 / 0 | 0 / 0 | PASS_SCOPED | false | `etgm-npc-doctor-156000a118674259bcb607f460600d22` |
+| `f5c2f420` Capture | 5 / 1 / 0 | 0 / 1 | FAIL | true | `etgm-npc-doctor-27252882a2df4594a9d888620cd70d7b` |
+| `f5c2f420` LocalPriority | 64 / 4 / 0 | 0 / 1 | FAIL | true | `etgm-npc-doctor-1e93ce5be82542b88b1b139cc0dbed76` |
+| `f5c2f420` Fairy | 64 / 9 / 0 | 0 / 1 | FAIL | true | `etgm-npc-doctor-493c2c36f2404233bcf1c8c548f6f9fc` |
+| `f5c2f420` NativeSideEffect | 18 / 4 / 0 | 0 / 1 | FAIL | true | `etgm-npc-doctor-2b9c74dcaed041c8aa9dd63047481f86` |
+
+首失败为 `SmashTentController.cs(120,43) CS1739`：抽取的原生 `SetActive(value: false)` 与夹具 `SetActive(bool active)` 参数名不符。`f5c2f420`只将夹具参数名改为value，保留首次ERROR/compile1/未执行，不将其改写成行为测试失败或通过。独立执行者报告该次outer1。
+
+四负控的run.log分别命中 `native show emits doctor frame`、`local service takes doctor display priority while remote fairy continues`、`frame captures bottle hide smash and native fairy`、`observer causes no native healing bottle consumption FSM or input changes`。均为compile0/test1/errors0且mutationDetected=true；runner识别到预期失败后返回0，原result仍保留FAIL和test1。各负控在前提失败后停止相应依赖场景，故checks少于正控，不是漏跑后假报77项通过。
+
+独立执行者报告正控及四负控exec外层均0；正控为脚本直接调用，调用后LASTEXITCODE为空，不能将该空值写成单独runner进程的exit0。result本身记录的是编译器和测试exe退出码，未记录exec外层字段。五个成功编译的局部运行各有一条CS0649（夹具manualPeer保持默认0）；未混入完整产品的警告计数。
+
+完整编译绑定 `9ae0b68ffd4c14d20420bae889206db85981a9d2`：输出 `issue4-candidate-build-46b45f82963a49e89809afc0edee71dc`，result为503个源码、63个资源、18个引用，compile exit0、0错误诊断、102warning、stage=compiled、ok=true；独立执行者报告outer0。`f5c2f420`没有改产品源码，此处保留原构建归属，不冒称重新编译了该提交。
+
+六份医生输出均确认 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`，目录当前只留result和日志；完整编译scratch清理状态DELETED、residual为空，保留候选DLL与result。没有再次清理或重建旧scratch。本节仅建立独立编译/局部机制证据，真实原生场景、音频、首帧/像素、跨进程收发及最新主线组合仍未验。
