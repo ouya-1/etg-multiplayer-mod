@@ -85,7 +85,7 @@ function Select-Members([string]$Text, [string[]]$Names, [string]$File, [Collect
             if (-not $seen.Add($node.Span.Start)) { continue }
             $selected.Add($node.ToFullString())
             $span = [ordered]@{ file = $File; member = $name
-                line = $node.SyntaxTree.GetLineSpan($node.Span).StartLinePosition.Line + 1
+                line = $node.GetLocation().GetLineSpan().StartLinePosition.Line + 1
                 parameters = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { $node.ParameterList.ToString() } else { '' } }
             $Spans.Add($span)
         }
