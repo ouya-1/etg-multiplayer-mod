@@ -12,6 +12,8 @@
 
 #1036铲子退休协程已一行改为观察entry.holder；实际IEnumerator当前7/0、真实基线仅切枪/容量两项失败，独核与490源完整编译0错误/102警告完成，已PR1039合入`7727cfbf`、2/2关票，实机未验。无GC/FPS收益实测。#1038 LifeOrb真实释放正在隔离实现，未验收。
 
+#1041基线`9bcf6f20`：ReloadScene Spawn/Dig各按已接受PoseSeq消费一次，移除同op的0.5秒放行；kind独立、同seq修订首次另一bit、fire gate和placed reload-op保持。当前进度：已勾0/2（本轮+0），候选未运行测试/编译、未独核、未推送。`tests/test_gun_vfx_batch.ps1 -Suite ReloadSceneDedupe`复用实际pose gate、drain、ReplayRemoteGunVfx、ReplayRemoteReloadScene、Spawn/Dig入口及helper，28项断言；真实基线静态预期恰有5项指定失败，调度后的资源/协程仅模型计数，不代Unity或原生press。原batch 73项断言保留，但模型与抽取依赖已改，执行者须另跑默认Batch回归；#1038也改该fixture，整合后重新核依赖，旧73/0不移作新候选结果。
+
 ## 本轮修复范围
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
@@ -52,7 +54,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 特殊选敌：CerebralBore、InstantDamageOneEnemy和SpawnProjModifier自动瞄敌分支读取原生房间敌人集合；复制体注册/AI禁用与Predator既有专项适配需逐条对照，保原目标标记及随机规则。
 - #1030普通Homing已仅替换ModifyVelocity查询，传真实m_projectile、按弹丸room/当前floor取replica，保原算法/host路径。实际593/45/6配置半径10/6/5、角速540/500/600只作输入证据；原Homing源码只临时参与CLR算法/Harmony验证，不是游戏程序集或实机轨迹验收。
 - #1028实例→租约反向索引在SpawnManager/PrefabPool自然回池时解除，主动退休/驱逐先摘除再回池；#1029同类分批，装填op不变，以已接纳pose序号区分其后续fire批。均无实机收益或像素结论。
-- 装填分支：550实际HoleVFX为无子对象的VFX_Shovel_Hole（pathId6680389880248643878），5帧/10fps/Once无帧事件、无killer，普通自动播放结束不回池，撤回自然结束→跨借用误收推断。确定缺陷是切枪/容量退休将entry.holder置空后，协程仍持未销毁的池对象逐帧轮询；容量32不约束已摘除entry的协程，拟窄修停止，无性能收益实测。ReloadSceneEventFresh相同op超0.5秒再消费旧bit仍待核；#228失败/UNCOVERED保留。
+- 装填分支：550实际HoleVFX为无子对象的VFX_Shovel_Hole（pathId6680389880248643878），5帧/10fps/Once无帧事件、无killer，普通自动播放结束不回池，撤回自然结束→跨借用误收推断。切枪/容量退休后的池对象协程空转已由#1036收口，无性能收益实测。ReloadSceneEventFresh相同op超0.5秒再消费旧bit已闭合到逐帧render和至少3秒pose保鲜，归#1041；普通196实际reloadTime=0、RequiresActualReload=false、reload动画7帧/10fps，合法再次DoSpawn时非reload会递增op，不作为“同reload多按同op”的实机证据。#228失败/UNCOVERED保留。
 - Planet597实际child启用fire10/reload20，冷却0.7秒，无reload volley，原Gun拒绝装填中继续开火。无有效收件人时真实队列可积8发，在reload中排4+4；但首次挂载有意抑制旧事件，尚未闭合“已有child持续有效、两批均应消费”的正常实例。保留同op同flags的条件性源码结论，不据此修改或新建功能票。
 - LifeOrb595释放不能仅按新reload阶段推断：已reload期间再获得灵魂后再次按键、或满弹有灵魂时按键，原OnReloadPressed仍会释放；现接收仅新reload op触发burst，可能只退头顶效果。#1038正在沿现有事件队列实施真实ClearSoul(false)释放，595非fire专属位与pose去重，保包长/装填operation；丢包、渲染前覆盖及切枪丢弃仍按既有事件边界，不扩可靠通道或宣称玩法全修。
 - 玩家爆炸另属未修链：#1007仅hostProjectiles终态，不覆盖普通0x77。19/39 ExplosiveModifier、362/717及624强蓄力CerebralBore的客户端范围伤害用本地化#EXPLOSION来源，被BeforeEnemyDamage丢弃；NativeExplosionScope仅敌人死亡/机甲，不自动承接玩家爆炸视觉。主机本地伤害及血量同步、钻头OwnerName直接伤害、环境破坏请求与已有主动道具爆炸各自有效，不称所有爆炸后果都缺失。393正常Charged实际Anvil，不能用普通槽残留Drill判故障；169本体无ExplosiveModifier，吞597 Jupiter等爆炸弹才构成间接链。资源/源码结论，未实机。

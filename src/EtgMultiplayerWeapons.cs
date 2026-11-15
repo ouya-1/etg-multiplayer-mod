@@ -3396,10 +3396,6 @@ namespace EtgMultiplayer
                 if (object.ReferenceEquals(gun, player.CurrentSecondaryGun)) reloadSceneDropped++;
                 return;
             }
-            // RF-1/RF-2: a non-reload event advances the operation id now, so the receiver's
-            // (opId, bit) dedupe token is unique even when the native phase never changes (196
-            // full-clip press has no reload phase at all).  Reload-phase events must not bump it
-            // (#215 reload-window bookkeeping), they dedupe on the reload's own operation id.
             if (!gun.IsReloading)
             {
                 localOperationId++;
@@ -3445,13 +3441,8 @@ namespace EtgMultiplayer
             public ushort lastFireOperationId;
             public byte lastFireFlags;
             public ushort lastReloadOperationId;
-            // #228: (opId, bit) dedupe tokens for the two reload-scene event bits.  The same
-            // footer sample is read on every render frame until the next pose arrives, so a bit
-            // must only dispatch once per (operation id, kind).
-            public ushort lastReloadSceneSpawnOperationId;
-            public float lastReloadSceneSpawnAt;
-            public ushort lastReloadSceneDigOperationId;
-            public float lastReloadSceneDigAt;
+            public uint? lastReloadSceneSpawnPoseSequence;
+            public uint? lastReloadSceneDigPoseSequence;
             // #228: the placed-object reload scene (Gun.ObjectToInstantiateOnReload) triggers on
             // its own reload operation id, independently of the VFXPool replay above.
             public ushort lastReloadScenePlacedOperationId;
@@ -3739,20 +3730,14 @@ namespace EtgMultiplayer
                 Mathf.Round(value.z / grid) * grid);
         }
 
-        private bool ReloadSceneEventFresh(ref ushort lastOperationId, ref float lastAt,
-            ushort operationId)
+        private bool ReloadSceneEventFresh(ref uint? lastPoseSequence, uint poseSequence)
         {
-            // A footer sample is read again on every render frame until the next pose arrives, so
-            // a set event bit may only dispatch once per (operation id, kind).  Two real events
-            // of one kind always carry different operation ids (capture bumps it outside a
-            // reload; a reload can only dig/shield once).
-            if (operationId == lastOperationId && Time.unscaledTime - lastAt < 0.5f)
+            if (lastPoseSequence == poseSequence)
             {
                 reloadSceneDedup++;
                 return false;
             }
-            lastOperationId = operationId;
-            lastAt = Time.unscaledTime;
+            lastPoseSequence = poseSequence;
             return true;
         }
 
@@ -3784,8 +3769,8 @@ namespace EtgMultiplayer
         private void ReplayRemoteReloadSceneSpawn(Peer peer, RemoteGunVfxLease lease, int slot,
             RemoteGunVisual visual)
         {
-            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnOperationId,
-                ref lease.lastReloadSceneSpawnAt, peer.remoteOperationId)) return;
+            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnPoseSequence,
+                peer.poseGate.Watermark.PoseSeq)) return;
             reloadSceneRecv++;
             Gun template = GunTemplateFor(peer);
             SpawnObjectOnReloadPressed trigger = template != null
@@ -3830,8 +3815,8 @@ namespace EtgMultiplayer
         private void ReplayRemoteReloadSceneDig(Peer peer, RemoteGunVfxLease lease, int slot,
             RemoteGunVisual visual)
         {
-            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneDigOperationId,
-                ref lease.lastReloadSceneDigAt, peer.remoteOperationId)) return;
+            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneDigPoseSequence,
+                peer.poseGate.Watermark.PoseSeq)) return;
             reloadSceneRecv++;
             Gun template = GunTemplateFor(peer);
             ShovelGunModifier dig = template != null ? template.GetComponent<ShovelGunModifier>() : null;
