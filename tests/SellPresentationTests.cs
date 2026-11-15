@@ -172,6 +172,99 @@ namespace EtgMultiplayer
             Time.unscaledTime += 0.4f;
             plugin.TickSellPresentation();
         }
+        private static void RunSellFeedback()
+        {
+            foreach (bool terminalFirst in new[] { false, true })
+            foreach (string audience in new[] { "seller", "observer", "shared" })
+            {
+                EtgMultiplayerPlugin client = Endpoint(true);
+                SellCellController clientSeller = Seller;
+                GameManager clientManager = GameManager.Instance;
+                EtgMultiplayerPlugin host = Endpoint(false);
+                Peer peer = host.peers[new PeerHandle()];
+                peer.participantId = audience == "seller" ? client.participantId : Guid.NewGuid();
+                NetPickup original;
+                if (audience == "shared")
+                {
+                    original = host.CreateOwnedSharedPickup(73, new PickupState(), new Vector2(11, 11), Guid.Empty);
+                    Seller.AttemptSellItem(original.pickup);
+                }
+                else
+                {
+                    byte[] request = BuildPickupMessage(0x50, 1, new PickupState(), new Vector2(11, 11), Guid.NewGuid(), 0);
+                    Array.Copy(BitConverter.GetBytes((ushort)host.hostFloorCounter), 0, request, 5, 2);
+                    host.HandlePickupDrop(request, new PeerHandle());
+                    original = host.lastCreated;
+                    Check(original != null && original.owner == peer.participantId,
+                        "feedback sale owner comes from actual dropping peer");
+                }
+                int id = original.netId;
+                byte[] first = host.sellPickupPresentations[id].firstPacket;
+                Check(Seller.SellPitDweller.events == 0, "native feedback waits for sale completion");
+                Seller.Drain();
+                Tick(host);
+                byte[] terminal = LastType(host, MsgPickupRemove);
+                Check(Seller.SellPitDweller.events == 1 && Seller.SellPitDweller.lastEvent == "playerSoldSomething"
+                    && Seller.Sold == 1 && LootEngine.calls == 1,
+                    "native host sale retains one feedback and one settlement");
+
+                Instance = client;
+                GameManager.Instance = clientManager;
+                GameObject.sellObject = clientSeller.gameObject;
+                LootEngine.calls = LootEngine.currency = 0;
+                if (terminalFirst)
+                {
+                    client.HandlePickupRemove(terminal);
+                    client.HandlePickupRemove(terminal);
+                    Tick(client);
+                    Check(clientSeller.SellPitDweller.events == 0 && client.removals == 0,
+                        "feedback waits for missing sale begin");
+                }
+                client.HandleSellPickup(first);
+                client.HandleSellPickup(first);
+                if (!terminalFirst)
+                {
+                    Tick(client);
+                    Tick(client);
+                    Check(clientSeller.SellPitDweller.events == 0 && client.removals == 0,
+                        "feedback waits for authoritative terminal");
+                    client.HandlePickupRemove(terminal);
+                    client.HandlePickupRemove(terminal);
+                }
+                Check(clientSeller.SellPitDweller.events == 0, "feedback waits for shrink completion");
+                Tick(client);
+                Tick(client);
+                int expected = audience == "seller" ? 1 : 0;
+                Check(clientSeller.SellPitDweller.events == expected
+                    && (expected == 0 || clientSeller.SellPitDweller.lastEvent == "playerSoldSomething"),
+                    "feedback targets only actual local seller " + audience + "/" + terminalFirst);
+                Check(client.completedPickupGrants.Contains(id) && client.removals == 1
+                    && clientSeller.Sold == 0 && clientSeller.Pending == 0 && LootEngine.calls == 0
+                    && LootEngine.currency == 0 && client.grants == 0,
+                    "feedback does not replay native sale or currency " + audience);
+                client.HandlePickupRemove(terminal);
+                client.completedPickupGrants.Remove(id);
+                client.HandlePickupRemove(terminal);
+                client.completedPickupGrants.Add(id);
+                client.HandleSellPickup(first);
+                Tick(client);
+                Check(clientSeller.SellPitDweller.events == expected && client.removals == 1,
+                    "feedback duplicates stop at completed and pending outcomes " + audience);
+
+                if (audience != "seller") continue;
+                client = Endpoint(true);
+                client.myFloor = 2;
+                client.HandlePickupRemove(terminal);
+                Check(Seller.SellPitDweller.events == 0 && client.removals == 1,
+                    "old floor sale terminal has no feedback");
+                client = Endpoint(true);
+                byte[] ordinary = (byte[])terminal.Clone();
+                ordinary[23] = 0;
+                client.HandlePickupRemove(ordinary);
+                Check(Seller.SellPitDweller.events == 0 && client.removals == 1,
+                    "ordinary removal and reconnect terminal have no feedback");
+            }
+        }
         private static int RunSellPresentation()
         {
             Harmony harmony = new Harmony("etgm.sell.presentation.fixture");
@@ -428,6 +521,7 @@ namespace EtgMultiplayer
             host.ClearSellPresentation();
             Check(host.sellPitDeliveries.Count == 0 && host.sellPickupRemovals.Count == 0,
                 "floor teardown releases reliable sale and pit state");
+            RunSellFeedback();
             Console.WriteLine("SELL-PRESENTATION checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
         }
