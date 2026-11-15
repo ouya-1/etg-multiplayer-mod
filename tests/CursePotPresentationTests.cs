@@ -207,6 +207,15 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalVariant { public int source; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private static bool ValidNpcPersonalVariantPacket(byte[] packet)
+        { throw new NotSupportedException("Personal NPC admission is outside the curse-pot fixture."); }
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        { throw new NotSupportedException("Personal NPC request is outside the curse-pot fixture."); }
+        private void CompleteNpcPersonalVariant(uint request, byte outcome)
+        { throw new NotSupportedException("Personal NPC acknowledgement is outside the curse-pot fixture."); }
         private static EtgMultiplayerPlugin Instance;
         private sealed class Peer
         {

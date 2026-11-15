@@ -18,6 +18,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return true;
+            if (IsNpcPersonalReward(__instance)) return true;
             __result = plugin.RegisterRainbowLoot(__instance, items);
             return false;
         }

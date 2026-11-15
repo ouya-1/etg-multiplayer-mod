@@ -16,6 +16,13 @@ namespace EtgMultiplayer
             if (player == null || player.CurrentRoom == null) return;
             Chest source = player.CurrentRoom.GetNearestInteractable(player.CenterPosition, 1f, player) as Chest;
             if (source == null || source.IsOpen || source.GetAbsoluteParentRoom() != player.CurrentRoom) return;
+            if (IsNpcPersonalReward(source))
+            {
+                if (NpcPersonalSource(source).variantRequest != 0) return;
+                ChestCarryChestos(item).Add(new NpcPersonalChestData(source));
+                RetireChestCarrySource(source, item);
+                return;
+            }
             int sourceId = EnvironmentId(EnvironmentChest, source);
             if (sourceId <= 0 || IsChestCarrySourceTerminal(sourceId)) return;
             foreach (PendingChestCarry pending in pendingChestCarries.Values)

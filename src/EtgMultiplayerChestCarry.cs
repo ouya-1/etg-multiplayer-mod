@@ -218,6 +218,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.CHARACTER_PAST)
                 return true;   // 原生在这两种情形下本来也不重放
+            plugin.StartNpcPersonalChestCarry(__instance);
             plugin.OnChestCarryFloorLoaded(__instance);
             return false;
         }
@@ -237,7 +238,9 @@ namespace EtgMultiplayer
             List<CachedChestData> chestos = ChestCarryChestos(__instance);
             if (chestos == null || chestos.Count == 0) return;
             plugin.chestCarryScratch.Clear();
-            for (int i = 0; i < chestos.Count; i++) plugin.chestCarryScratch.Add(chestos[i]);
+            for (int i = 0; i < chestos.Count; i++)
+                if (!(chestos[i] is NpcPersonalChestData)) plugin.chestCarryScratch.Add(chestos[i]);
+            if (plugin.chestCarryScratch.Count == 0) return;
             bool doubleTeleporters = plugin.LocalHasDoubleTeleporters(__instance.LastOwner);
             if (plugin.IsClient)
             {
@@ -282,7 +285,8 @@ namespace EtgMultiplayer
             List<CachedChestData> chestos = ChestCarryChestos(item);
             if (chestos == null || chestos.Count == 0) return;
             chestCarryScratch.Clear();
-            for (int i = 0; i < chestos.Count; i++) chestCarryScratch.Add(chestos[i]);
+            for (int i = 0; i < chestos.Count; i++)
+                if (!(chestos[i] is NpcPersonalChestData)) chestCarryScratch.Add(chestos[i]);
             bool doubleTeleporters = LocalHasDoubleTeleporters(item.LastOwner);
             RegisterHostLocalCarry(item, chestCarryScratch, doubleTeleporters);
         }
@@ -464,6 +468,7 @@ namespace EtgMultiplayer
                 chestCarryScratch.Clear();
                 for (int k = 0; k < chestos.Count; k++)
                 {
+                    if (chestos[k] is NpcPersonalChestData) continue;
                     if (HasLiveCarry(chestos[k])) continue;   // 已经有一条未落地的宣告 ⇒ 不重复登记
                     chestCarryScratch.Add(chestos[k]);
                 }

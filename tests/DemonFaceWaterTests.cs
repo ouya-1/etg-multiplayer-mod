@@ -102,6 +102,15 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalVariant { public int source; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        { throw new NotSupportedException("Personal NPC request is outside the water fixture."); }
+        private byte ApplyNpcPersonalVariant(NpcPersonalVariant variant, Guid owner)
+        { throw new NotSupportedException("Personal NPC execution is outside the water fixture."); }
+        private void CompleteNpcPersonalVariant(uint request, byte outcome)
+        { throw new NotSupportedException("Personal NPC acknowledgement is outside the water fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic = WireProtocol.Magic;
         private const float FireplacePositionWaitSeconds = 0.5f;
@@ -114,6 +123,7 @@ namespace EtgMultiplayer
         private struct PeerHandle { public int Value; public bool IsValid { get { return Value > 0; } } }
         private sealed class Peer
         {
+            public Guid participantId;
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
             public PeerHandle handle = new PeerHandle { Value = 2 };
