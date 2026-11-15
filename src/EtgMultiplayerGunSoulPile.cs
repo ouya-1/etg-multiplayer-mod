@@ -10,25 +10,16 @@ namespace EtgMultiplayer
     {
         private bool droppingGunSoulIntoPile;
 
-        public static bool GunSoulRecoveryInteractPrefix()
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted
-                || (!plugin.ClientRecoveryBlocked && !plugin.CheckpointLocalBlocked);
-        }
-
-        public static bool GunSoulRecoveryPickupPrefix(PileOfDarkSoulsPickup __instance,
+        public static void GunSoulRecoveryPickupPrefix(PileOfDarkSoulsPickup __instance,
             PlayerController player, out bool __state)
         {
             __state = false;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted) return true;
-            if (plugin.ClientRecoveryBlocked || plugin.CheckpointLocalBlocked) return false;
+            if (plugin == null || !plugin.sessionStarted) return;
             if (player != GameManager.Instance.PrimaryPlayer || __instance.TargetPlayerID != player.PlayerIDX
-                || (bool)GunSoulPilePickedUp.GetValue(__instance)) return true;
+                || (bool)GunSoulPilePickedUp.GetValue(__instance)) return;
             plugin.gunSoulRecoveryPickupActive = true;
             __state = true;
-            return true;
         }
 
         public static void GunSoulRecoveryPickupPostfix(bool __state)

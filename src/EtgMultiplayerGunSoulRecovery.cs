@@ -48,8 +48,6 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "GunSoulRecoveryPickupPrefix"),
                 postfix: new HarmonyMethod(hooks, "GunSoulRecoveryPickupPostfix"),
                 finalizer: new HarmonyMethod(hooks, "GunSoulRecoveryPickupFinished"));
-            harmony.Patch(AccessTools.Method(typeof(PileOfDarkSoulsPickup), "Interact"),
-                prefix: new HarmonyMethod(hooks, "GunSoulRecoveryInteractPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "Die"),
                 postfix: new HarmonyMethod(hooks, "GunSoulRecoveryDeathPostfix"));
             harmony.Patch(AccessTools.Method(typeof(ExtraLifeItem), "Update"),
@@ -225,6 +223,11 @@ namespace EtgMultiplayer
             if (saved == null) return;
             localGunSoulCursedMaximum = saved.pendingCursedMaximum;
             player.healthHaver.CursedMaximum = saved.cursedMaximum;
+        }
+
+        private void RestoreGunSoulRecoveryAppearance(PlayerController player, GunSoulRecovery saved)
+        {
+            if (saved == null) return;
             player.HandleDarkSoulsHollowTransition(saved.hollow);
         }
 
