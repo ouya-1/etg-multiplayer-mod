@@ -1,6 +1,6 @@
 # 医生个人治疗的远端呈现候选
 
-2026-11-15，refs #1100，WIP PR1102。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生首次冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；`dcb5827a`补原始结果。Popper独核后本轮另修同进程重连补报，见末节；没有合入后续main或自行增版本。`0x6B`由主线预留，`0x6A`属于Ox。旧独立完整编译、局部正控及四负控结果保留，新返修未执行。没有实机、声音或像素验收，未使用WINDOW。
+2026-11-15，refs #1100，WIP PR1102。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生首次冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，当时保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；`dcb5827a`补原始结果。Popper独核后另修同进程重连补报，`92b1cb16`定向独立正控24/0、负控8/1且errors0，见末节；最终主线组合完整编译仍待执行。`0x6B`由主线预留，`0x6A`属于Ox。旧独立完整编译、77项局部正控、四负控和两次首编译失败均保留。没有实机、声音或像素验收，未使用WINDOW。
 
 ## 原生来源
 
@@ -82,7 +82,7 @@
 
 六份医生输出均确认 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`，目录当前只留result和日志；完整编译scratch清理状态DELETED、residual为空，保留候选DLL与result。没有再次清理或重建旧scratch。本节仅建立独立编译/局部机制证据，真实原生场景、音频、首帧/像素、跨进程收发及最新主线组合仍未验。
 
-## Popper独核后的同进程重连返修（首编译失败，修后未执行）
+## Popper独核后的同进程重连返修
 
 `dcb5827a`存在普通路径遗漏：`HandleParticipantHello`仅在process身份变化时置recoveryRequired；同进程离线结束原生协程后，本端留下Complete，主机仍留断线时Interrupted。旧夹具手调RepublishLocalDoctorPresentation只证明方法，不覆盖实际分席入口，因此旧77/0和四负控不能反证该缺陷。
 
@@ -92,8 +92,18 @@
 
 `test_npc_doctor_presentation.ps1 -Case reconnect`单独运行新组，`-Case reconnect -Mutation Reconnect`仅移除真实ready分支的补报调用；原默认presentation组和四个旧负控保留，不安排重跑。新增 `NpcDoctorReconnectTests.cs`复用真实医生协程，离线期间继续至Complete；runner逐字抽取SlotAssign完整if块、TickExplicitFloor已在当前层的完整if块、完整ExplicitFloorRecoveryReady/HandleFloorReady，以及主机三个准入if块。用例包括正常获席、未ready暂不发送、重复席位/周期ready、第二次重连、磁盘/主机checkpoint恢复不提前补报、来源换层退役、无来源、主机倒序收到医生包、错误origin/恢复门、旁观静音且无治疗。
 
-边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。作者未编译或运行，新正控首编译失败见下；修后正控/定向负控/最终组合完整编译待独立执行，旧首失败及77/四负控结果不改写。
+边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。作者未编译或运行，新正控首编译失败及修后独立结果见下；最终组合完整编译待独立执行，旧首失败及77/四负控结果不改写。
 
 新增公共依赖仅补空入口/字段，旧断言不改：`test_first_floor_seat_lifecycle.ps1`、`test_floor_readiness_product.ps1`（及其RecoveryProbe消费者）、`test_floor_slot_assignment.ps1`、`test_ark_route.ps1`、`test_gunslinger_relay.ps1`、`test_player_shot_lease.ps1 -IdentityProbe`。列出用于最终整合排程，不要求重跑旧套。
 
 `a75064fa`新reconnect首独立正控输出 `%TEMP%/etgm-npc-doctor-7218c17f6bbc410db4c4920b4838e2a4`：已只读核对result及compile.log，`Routing.cs(175,95) CS1513`缺闭括号，compileExit=1、status=ERROR，testExit/checks/failures/errors均null、mutationDetected=false；执行者报告实际outer1。scratch已清，原始result/编译日志保留，不能记为行为测试执行。原因是runner新增DoctorFixtureUplink包装后，末尾仍只有两个闭括号，未同时闭合方法、partial class和namespace。本次仅将该拼接尾部补为三个闭括号并更新此说明，不改产品条件或断言；修后未自跑、未编译，不声称已通过。
+
+## `92b1cb16` 修后独立执行（已完成）
+
+主代理独立执行 `tests/test_npc_doctor_presentation.ps1 -Case reconnect`：`etgm-npc-doctor-6a3610e4a5934c419585f5e8a70c9362`，`compileExit=0/testExit=0`，`checks=24/failures=0/errors=0`，result=`PASS_SCOPED`，scratch清理结果为 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`。该组仍是离线局部夹具，不是Unity、Steam、真实envelope或像素/音频验收。
+
+主代理独立执行 `-Case reconnect -Mutation Reconnect`：`etgm-npc-doctor-967217a0b1744be8af39214f4c5a82ea`，`compileExit=0/testExit=1`，`checks=8/failures=1/errors=0`，`mutationDetected=true`，命中 `same-process ready branch republishes retained doctor terminal exactly once`，result按负控保留 `FAIL`，scratch清理结果同上。一次较早因主代理误用workdir导致的CreateProcess OS267没有启动，不计入这次编译或行为结果；随后正确路径才得到上述有效负控结果。该负控不改产品验收结论。
+
+这两组未重跑既有77项正控、四个旧负控或旧首失败。医生最终整合预留compat305；CJ14/HCP14保持不变，等待主代理对合入组合做独立完整编译。
+
+两份result、run.log与compile.log均已只读核对；正控14warning，负控15warning，均无编译错误。执行者报告两次实际outer0；负控outer0是runner检出预期失败后的退出码，不改变test1/FAIL。两目录当前只留result与日志，没有再次清理旧输出。
