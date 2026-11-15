@@ -8,6 +8,24 @@ namespace UnityEngine
     {
         public static FoyerCharacterSelectFlag[] flags = new FoyerCharacterSelectFlag[0];
         public static Target[] FindObjectsOfType<Target>() { return (Target[])(object)flags; }
+        public static void Destroy(GameObject target) { target.destroyed = true; }
+    }
+    public struct Vector3 { public float x, y, z; }
+    public sealed class Transform { public Vector3 position; }
+    public sealed class GameObject
+    {
+        public readonly Transform transform = new Transform();
+        public bool activeSelf = true, destroyed;
+        public string name;
+        public GameObject(string label) { name = label; }
+        public void SetActive(bool active) { activeSelf = active; }
+        public Target AddComponent<Target>() where Target : class, new()
+        {
+            Target component = new Target();
+            FoyerCharacterSelectFlag flag = component as FoyerCharacterSelectFlag;
+            if (flag != null) flag.transform = transform;
+            return component;
+        }
     }
 }
 
@@ -31,6 +49,7 @@ public static class CharacterSelectController
 }
 public sealed class FoyerCharacterSelectFlag
 {
+    public UnityEngine.Transform transform = new UnityEngine.Transform();
     public string CharacterPrefabPath;
     public bool IsAlternateCostume, IsEevee, IsGunslinger, unlocked = true, visible = true, rigidbody = true;
     public int availabilityQueries;
@@ -87,6 +106,13 @@ namespace EtgMultiplayer
     {
         private sealed class RecoveryInventory { public byte character; }
         private sealed class ClientRecoveryJournal { public RecoveryInventory inventory; }
+        private sealed class CheckpointPlayer { public RecoveryInventory inventory; }
+        private sealed class HostCheckpoint
+        {
+            public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
+        }
+        private bool IsClient, hostContinuationPending;
+        private HostCheckpoint continuingHostCheckpoint;
         private ClientRecoveryJournal pendingClientJournal;
         private bool recoverySelectingCharacter;
         private string recoveryError = "";
