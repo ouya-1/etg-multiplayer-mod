@@ -294,7 +294,8 @@ namespace EtgMultiplayer
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 Peer peer = FindPeerBySlot(slot);
-                if (peer == null || ReferenceEquals(peer, except)) continue;
+                if (peer == null || ReferenceEquals(peer, except)
+                    || peer.recoveryRequired || peer.transportRecoveryPending) continue;
                 PlayerShotProductionTarget target = CapturePlayerShotTarget(peer);
                 if (PlayerShotTargetIdentityCurrent(target)) entry.targets.Add(target);
             }
@@ -467,10 +468,12 @@ namespace EtgMultiplayer
                     if ((entry.record[9] & PlayerShotTerminalReplay) == 0)
                         foreach (PlayerShotProductionTarget accepted in playerShotAcceptedRecipients)
                         {
-                            if (!PlayerShotTargetIdentityCurrent(accepted) || ReferenceEquals(accepted.peer, origin)) continue;
+                            if (!PlayerShotTargetIdentityCurrent(accepted) || ReferenceEquals(accepted.peer, origin)
+                                || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
                             int index = 0;
                             while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
-                            if (index < entry.targets.Count && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
+                            if (index < entry.targets.Count && !entry.targets[index].retired
+                                && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
                             PlayerShotProductionTarget target = CapturePlayerShotTarget(accepted.peer);
                             if (index < entry.targets.Count) entry.targets[index] = target;
                             else entry.targets.Add(target);
@@ -566,10 +569,12 @@ namespace EtgMultiplayer
                     if (!IsClient)
                         foreach (PlayerShotProductionTarget accepted in playerShotAcceptedRecipients)
                         {
-                            if (!PlayerShotTargetIdentityCurrent(accepted)) continue;
+                            if (!PlayerShotTargetIdentityCurrent(accepted)
+                                || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
                             int index = 0;
                             while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
-                            if (index < entry.targets.Count && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
+                            if (index < entry.targets.Count && !entry.targets[index].retired
+                                && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
                             PlayerShotProductionTarget target = CapturePlayerShotTarget(accepted.peer);
                             if (index < entry.targets.Count) entry.targets[index] = target;
                             else entry.targets.Add(target);
@@ -584,7 +589,8 @@ namespace EtgMultiplayer
             bool complete = entry.ended && now >= entry.replayUntil;
             foreach (PlayerShotProductionTarget target in entry.targets)
             {
-                if (!PlayerShotTargetIdentityCurrent(target)) target.retired = true;
+                if (!PlayerShotTargetIdentityCurrent(target) || !target.birthSent
+                    && (target.peer.recoveryRequired || target.peer.transportRecoveryPending)) target.retired = true;
                 if (!target.retired && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow))
                     complete = false;
             }

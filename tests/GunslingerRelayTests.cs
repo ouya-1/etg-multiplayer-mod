@@ -87,6 +87,7 @@ namespace EtgMultiplayer
         private void ResetFloorDescriptors()
         { currentFloorDescriptor = clientLoadingFloor = clientFloorWait = null; lobbyLoadMembers = 0; pendingArkReset = clientArkReset = 0; }
         private void RetireFoyerLobby() { lobbyMembers = 0; }
+        private void RetireFoyerRecovery() { }
         private void TickFoyerRecoveryCharacter() { }
         private void BroadcastPacket(byte[] packet) { foyerBroadcasts++; }
         private void LogBoth(string text) { }

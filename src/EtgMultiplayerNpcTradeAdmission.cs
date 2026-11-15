@@ -317,6 +317,7 @@ namespace EtgMultiplayer
 
         private void TickNpcTradeActions()
         {
+            if (npcTradeActions.Count == 0) return;
             foreach (NpcTradeAction pending in new List<NpcTradeAction>(npcTradeActions.Values))
             {
                 if (pending.nativeStarted)

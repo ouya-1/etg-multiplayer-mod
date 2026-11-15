@@ -22,7 +22,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WeaponPresentationTickTests.cs'
 Copy-Item -LiteralPath $PSCommandPath -Destination $inputs.FullName
 $members = @{
     'EtgMultiplayerWeapons.cs' = @('SpawnRemoteReloadClip','remoteReloadPeer','remoteReloadLastOp','StartRemoteReloadCasings','remoteReloadCancelSkips','RemoteReloadLog','RemoteReloadCasingRoutine','remoteReloadLogs','RemoteReloadLogLimit','remoteReloadLogAt','RemoteReloadLogSeconds','RemoteReloadRoutineCurrent',
-        'NoRemoteGun','WeaponFooterSize','WeaponFooterOffset','WeaponPhaseOffset',
+        'NoRemoteGun','WeaponFooterSize','WeaponFooterOffset','WeaponPhaseOffset','?WeaponMuzzleOverrideOffset',
         'OverrideColorOffset','FlatColorOffset','PhaseIdle','PhaseThrowPrep',
         'WeaponDescriptorSize','WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual',
         'GunVisualResource','remoteGunVisuals','gunVisualResources','HandOffsetScale',
@@ -50,7 +50,7 @@ $members = @{
         '?GunAtlasPositiveRecheckSeconds','?GunHashResourceUsable',
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
-        '?GunVfxLifeOrbRelease','?FlagLifeOrbRelease',
+        '?GunVfxLifeOrbRelease','?FlagLifeOrbRelease','?GunVfxFireOverride','?gunVfxOverrideAddress',
         'GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents','DrainGunVfxEvents',
         'reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
         'remoteGunVfxReplay','remoteGunVfxRetire',

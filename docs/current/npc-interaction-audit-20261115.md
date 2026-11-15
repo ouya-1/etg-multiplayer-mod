@@ -50,11 +50,15 @@
 | #1046 Albern回答后的解封不共享 | **PR1055合入、源码/离线3/3关闭，实机未验。** 现环境通道接共同解封入口，保原生时点/原请求账本，补终态、Opened先到、晚生重放及coop锁恢复。独立61/0、七真负控、静核接受；组合291完整494源编译通过。旧ChestRevival缺Sell接口、Fireplace owner门阻断保留，不称其它环境回归通过。[证据](../../tests/truth-chest-freeze.md)。 |
 | #1047 指定枪恢复 | **PR1055合入、源码/离线3/3关闭，实机未验。** PickupState bit16保实际MinusOne语义，恢复后禁丢卖并可由有效checker成功/失败原逻辑清理。独立165项修前40失败→0、静核及组合编译完成；完整新进程任务FSM未验。[证据](evidence-npc-audit-20261115/gunsling-recovery-inputs.md)。 |
 | #1058 Gunsling客机临时挑战 | **PR1064合入、源码/离线3/3关闭，实机未验。** OwnerProfile上报原生目标，主机按King injection/fallback启动现组；离房保任务、清空退休。同层保快照序号、None记水位，避免结束拒收/UDP迟到重启。101项/八负控，追加定向133项旧14失败→0；compat293最终496源编译0错/102警告及独核成立。原完成只需目标清空，付款/后来TalkingPlayer奖励保留；真实Singleton调度/网络/效果未验。[证据](../../tests/gunsling-challenge-freeze.md)。 |
+| #1073 侍从满栏赠物来源 | **PR1075合入、源码/离线3/3关闭，实机未验。** 原Gift and End满active栏落地漏个人来源，现具名caller复用原来源链，保当前领取者/领取后Drop分享。旧82项10失败→新106/0；最终compat298组合499源编译0错/102警告及限定静核完成。另补#1065空rooms早返回保held/flags，未测耗时收益。[证据](../../tests/NpcPersonalRewardSources.md)。 |
+| #1081 甲虫清层概率 | **PR1082合入、源码/离线3/3关闭，实机未验。** 客机清层事实按本人真实资格更新五主层概率，原stat/ACK/去重及Used概率保留。53项旧5失败→0，最终compat300组合501源编译/独核完成；另空NPC待办免List分配，无实测性能收益。商店概率持久恢复另继续。[证据](../../tests/NpcBeetleProgressSources.md)。 |
 | #1052 六个旧验证入口 | **PR1056合入，工具/源码离线3/3关闭，实机未验。** 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；API compile退役。正控97/46/64/350/178/86均零失败、53负控检出、独核接受；初编译/异常失败保留，不改历史实测。[当前维护证据](issue10-dsh-transaction-review-20261013.md)。 |
 
 个人奖励r1的469/2保留：旧全局协程计数混入源箱动画，改真实owner/销毁模型后另记r3。七有效负控为r2四+r3三；r2另三项目标失败后异常曾误记检出，已修runner但保留ERROR。最终main组合已独立477/419/61正控及497源编译。r1输出`%TEMP%/etgm-npc-personal-check-20261115-positive`的cleanup活跃消费者阻断保留不重试，后续consumer0不抹旧阻断，无当时PID不判唯一原因。
 
-392旧r1的52/0不覆盖距离/激活缺陷；首schema19/0嵌套交易长度0不合法，修完整真实codec后另记21/0，仅真实旧writer加合法空nested，不代历史磁盘/非空交易流程。Ox首次来源完整范围继续实现。Gunsling已付款新进程丢checker/选枪绑定、成功未领丢Manservantes资格已独核；候选涵盖四任务、已付对话未结束、失败/待领/已领。侍从Gift and End正常满active栏溢出也漏个人来源，正在另补具名caller，不扩写1059已合范围。商店变体保存与医生远端演出未核完。
+392旧r1的52/0不覆盖距离/激活缺陷；首schema19/0嵌套交易长度0不合法，修真实codec后另记21/0，不代历史磁盘/非空交易。Ox来源#1091/WIP PR1093为0/4：r3删除无绑定Dumbwaiter接线，但独核发现415/416真实掉坑销毁后反复重造；r4 `ea90fe4d`记录自然消失终态，尚待续审与独立夹具，未编译/测试，不记通过。Gunsling#1076/PR1079仍0/4，正合schema14/远房生命周期；独立只读发现旧12/13夹具公共载荷仍是假格式、inactive用例未覆盖目标房监听空档及新Teleporter提取依赖未齐，已交作者修正，未实际编译不能记编译失败。涵盖已付款未结束对话、四任务、失败及待领已领。商店货位/偷窃/免费额度、甲虫概率及HCP本人状态恢复隔离实现；医生纯显示候选须闭合本地服务优先/实际终态/迟到显示，不改本人治疗，未证断线永久留锁不扩修。
+
+补读其余21个bundle后，NPC前缀索引新增31个FSM对象/57动作类；另按真实TalkDoerLite组件扫描安装bundle，定位112个绑定，包含8个非NPC前缀对象。唯一未解析脚本引用为brave_resources_001的unity default resources外部资源，不冒完整覆盖。资产名称/数量仅导航；教程链、矿洞Manfred决斗与鼠偷取仍逐处核真实触发和现役消费者。Past控制器已有专用接管，不能因通用NPC表无名字报缺陷。详见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。主线已正常接入并行PR1080（`2fe41037`，compat301），未重复任何旧测试。
 
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 
