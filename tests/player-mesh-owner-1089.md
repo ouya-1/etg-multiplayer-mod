@@ -1,0 +1,39 @@
+# #1089 玩家网格owner生命周期夹具
+
+产品`350ff173`已由lead整合`a04a8009`；本夹具基线`2fe41037`，集成分支`fix/mesh-spawn-target-integration-20261115`。版本由lead统一302，本差量不改产品/版本。以下均为待独立执行输入：未运行测试、编译或原生游戏，不能把预期写成结果；未用WINDOW。
+
+## 独立执行入口
+
+在已整合产品和本夹具的树运行：
+
+```powershell
+pwsh -NoProfile -File tests/test_player_mesh_owner_temp.ps1 -Out "$env:TEMP/etgm-mesh1089-current-baseline-r1"
+```
+
+只接受不存在的TEMP直接子目录。当前产品取该树实际源码；负控取真实`git show 2fe41037`，双方用同一套22行为用例。预期当前22通过，真基线12个指定断言失败/10通过，均0ERROR。runner固定完整名称、数量、专用`MeshOwnerAssertionFailure`类型与完整消息；编译失败、NullReferenceException、超时、额外/缺少用例均不算有效负控。7项AST接线另列，不混入行为数。
+
+## 实际方法与模型边界
+
+- `PlayerMeshLeaseTests.cs`复用Unity几何桩及原MakeMesh/MakeBeam，不运行或改写原#849/#987行为用例。仅把五个模型类型声明改partial，并为旧空Destroy增加可选partial观察点；没有新实现时仍为空调用。新suite的销毁观察验证五表先摘除、再释放三类表现对象。
+- Roslyn按完整成员提取PlayerMeshes所有字段/内部类型和方法，排除安装、原生Trail hook、资源解析及Unity材质创建。实际Capture/Read/Build/Service/Handle/Relay/End/Tick/Retire/Clear保原文；资源resolver返回几何桩，ApplyVisual只建立可观察对象，不代表真实资源/像素。
+- 提取共享`PlayerShotOwnerLease`、所有`TryPlayerShotOwner`重载及接纳/退休方法。按每文件node span去重，同名重载全部保留；没有伪造0x77给mesh用。唯一手造24B头仅在共享shot-owner对照中调用原0x77 tuple入口。
+- 复用既有Hello边界桩及`extract_player_shot_admission.ps1`，提取实际Hello、BuildSlotAssignment、Bind/Release、NextFreeSlot、HandlePeerLeaveRequest、ReleaseDepartedSeat、DropConnection、DiscardConnectionWork。外部content/Steam资格、名册分发、非本票业务清理是明确桩。显式Leave确实经过产品释放participant/seat；新Hello实际重用席位并生成新binding，mesh实际Capture从id1开始。
+- 实际`EnvelopeCodec`与完整`HandleWorldEnvelope`执行B→host→C和host0。外层`HandlePacket`、内层两个大dispatcher不执行，以AST确认真实接线；fixture dispatcher只路由mesh/end。不会声称有`ValidateWorldSource`同名方法，也不把模型路由当真实接纳/恢复大门。epoch/floor/session及客户端host来源门在真实Envelope方法执行；slot/binding由真实mesh/共享lease入口验证。
+- ACK104测试执行实际BuildRecoveryHandshake、HandleRecoveryHandshake主机写ACK、客户端分支，以及完整CaptureClientRecoveryCompletion、RequireClientRecoveryCompletion、PublishClientRecoveryCompletion和copy比较方法。生命/背包/角色是scalar桩，完整恢复提交的原生副作用未执行；fixture的Complete入口只连接实际capture/publication。空vitals记录为合法边界，不能代表非空vitals或磁盘恢复。最终再次执行实际Capture，检查id=max(local,ACK104)+1。
+- 仅stub `RemoveRemotePlayer`非mesh业务；它仍先摘remotePlayers再调实际RetirePlayerShotPeer。Identity announcement/roster没有在此套执行，客户端名册由明确模型设置；因此不冒充整个首次入房/网络收包验收。
+
+## 覆盖与基线目标
+
+| 行为组 | 用例 | 真基线预期 |
+|---|---|---|
+| 显式Leave与新身份 | same-slot-id、end-only-leave | 2个指定失败：旧墓碑持续到全局Clear |
+| 中继与来源拒绝 | relay-origin-binding、old-uplink-mesh、old-uplink-end、client-old-downlink | 4个指定失败：host重包来源、旧包污染状态/水位 |
+| 五表与首包切换 | five-tables-exact-bytes、rebind-first-mesh、rebind-first-end | 3个指定失败；五表数据均由实际分片/冲突/End路径建立，保另一slot及两份独立字节数 |
+| 共享退休 | mesh-only-host-recovery、mesh-only-client-recovery、shared-shot-owner-retirement | 3个指定失败；明确恢复门失效也清mesh，并非只在显式离开清 |
+| 原合同对照 | End-first、乱序双帧完成、重复/冲突、原0.25秒窗口、ACK104双方向max、host0、envelope四门、拒绝Hello、同binding周期Hello | 10项双方通过预期 |
+
+故意不改协议字段、不增加owner系统、不恢复旧mesh、不扩网络可靠性。接收End先于片段时同owner墓碑仍压住迟到帧；只在共享owner退休/替换或全局Clear后释放。普通同身份重启仍恢复ACK104水位，不能归类为id归零缺陷。
+
+## 输出与清理
+
+result记录实际Git HEAD/基线commit、编译/执行exit、严格摘要与AST结果，无hash/identity回执。每个control保提取成员路径/行号/重载签名，以及Hello成员来源。生成源码、完整输入副本、exe全部登记，finally核输出绝对路径、祖先非reparse、owner与活跃消费者后逐文件清理；不递归、不碰local/原生资源/其他worktree。保留result、编译/测试日志与来源spans。结果尚未取得，待独立执行与Carson审查。
