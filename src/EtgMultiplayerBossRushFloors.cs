@@ -29,7 +29,8 @@ namespace EtgMultiplayer
                 epoch = plugin.sessionEpoch, generation = plugin.hostFloorCounter + 1,
                 seed = DerivedSeed(plugin.hostSeed, plugin.hostFloorCounter + 1),
                 nextIndex = next, scene = sceneName, bossRushMode = mode,
-                restart = plugin.nextFloorRestartsRun, cloneSlot = plugin.teamCloneSlot
+                restart = plugin.nextFloorRestartsRun, cloneSlot = plugin.teamCloneSlot,
+                pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0))
             };
             if (plugin.TryBeginHostCheckpoint(floor, false, sceneName)) return false;
             plugin.BeginHostFloor(floor);
@@ -60,6 +61,8 @@ namespace EtgMultiplayer
         private static bool NativeBossRushFloorMatches(FloorDescriptor floor, GameManager gm,
             GameLevelDefinition definition)
         {
+            if (GameManager.IsCoopPast != ((floor.pastMode & 1) != 0)
+                || GameManager.IsGunslingerPast != ((floor.pastMode & 2) != 0)) return false;
             if (floor.bossRushMode == 0)
                 return (byte)gm.CurrentGameMode != BossRushRoutes.Normal
                     && (byte)gm.CurrentGameMode != BossRushRoutes.Super;
@@ -75,6 +78,8 @@ namespace EtgMultiplayer
         private static void InvokeNativeFloorDestination(FloorDescriptor floor)
         {
             GameManager gm = GameManager.Instance;
+            GameManager.IsCoopPast = (floor.pastMode & 1) != 0;
+            GameManager.IsGunslingerPast = (floor.pastMode & 2) != 0;
             if (floor.bossRushMode == 0)
             {
                 // A client may still carry its previous run's Boss Rush mode. The host's
