@@ -592,7 +592,7 @@ namespace EtgMultiplayer
             challengeBossRooms.Clear();
             challengeWaveSequences.Clear();
             challengeWorldEventSequence = 0;
-            challengeSnapshotSequence = receivedChallengeSnapshot = challengeOwnerSequence = 0;
+            challengeOwnerSequence = 0;
             challengeSnapshotTimer = challengeProfileTimer = 0f;
         }
 
