@@ -99,14 +99,30 @@
 
 ## 未完成范围
 
-复活恢复续审发现：Client journal把vitals.flags覆写为倒地bit1，进程重启后Clone/枪魂waiting字段未恢复，随后新Vitals会覆盖主机等待资格；枪魂虚空/CursedMaximum也未保存。当前仅静态确认，待完整核魂堆/币与后续取回，不把补字段称完整枪魂恢复。英雄完整协程及协议/生命周期未读完。另窄核普通/高级龙BOSSRUSH终点、Super Infinilich终点及相邻Harmony无新增误结算；非全Boss验收。
+复活恢复续审：Client journal把vitals.flags覆写为倒地bit1，重启后Clone/枪魂waiting字段未恢复，随后新Vitals覆盖主机等待资格。Clone已进入#1085/PR1086。枪魂缺口还包含待执行限制、当前CursedMaximum/原生hollow材质、私人魂堆的489与币、篝火生成集合/发送水位及进行中phase1–3计划；不能用补两字段代完整恢复。原生取魂用PlayerIDX归属，恢复钱/物及解除hollow，不是直接满血。枪魂与英雄完整恢复链继续审，尚未开无实现的票。另窄核普通/高级龙BOSSRUSH终点、Super Infinilich终点及相邻Harmony无新增误结算；非全Boss验收。
 
 ### #1072 / PR1074：回前厅退休旧局恢复状态
 
-主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。并行传送原型#1063/PR1067仍0/4验证中，不由此票代验。
+主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。传送原型#1063/PR1067另按自身证据合关4/4。
+
+### #1083 / 草稿PR1084：个人菜单阻止后台选角/选枪输入
+
+基线`9b1abece`。个人菜单不置全局IsPaused，原生Foyer.HandleCharacterSelect和GameUIRoot.HandleMetalGearGunSelect仍直接读它：前者无PrimaryPlayer时仍导航/确认，后者UI输入绕过身体override。两处真实MoveNext接已有PersonalPauseInputTranspiler，保原选角刚关菜单抑制、轮盘提交/锁清理和独立倍率来源。不新增全局暂停，不清其它输入锁。普通图鉴关闭永久锁未证实，不改它；原#419/#420的3/4与实机缺证保持。
+
+已融合NPC PR1082与武器PR1080/源码301；3/3（+3）仅源码离线。最终完整编译501/0错/102警告；旧pause静态16/16、输入hooks14/0与三负控、gun静态7/7成立。完整原选角/轮盘首轮180/0，保wheel误关菜单断言缺失/Flush替身过度清动作的局限；修订后208/0及六业务负控成立，产品/最终夹具独核无阻断。[证据](evidence-flow1083-20261115/verification.md)。未实机/部署/发行，未用WINDOW。
+
+### #1085 / 草稿PR1086：同层重启恢复Clone等待资格
+
+基线`009f4176`，隔离树`etgm-flow-clone-recovery-20261115`。实际Capture仅在倒地且真实localCloneWaiting时保存既有bit4；成功completion按原journal的死亡/层、host life未复活/未推进死亡及最终仍倒地重算位，再发布到本地waiting。允许host life死亡计数尚落后，不从持有物/ACK推导旧缺位资格，hostResume无receipt保持原路径。12行产品候选已推，0/3（+0），独立静核无阻断，真实方法夹具与回归进行中；原#521的2/3不变，枪魂/英雄另审。未实机/部署/发行，未用WINDOW。
+
+### #1087 / 草稿PR1088：同高亮仍提交恢复角色
+
+基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具把该缺陷记为PASS，正在纠正并补真实负控；0/3（+0），不改原#494证据。未实机/部署/发行，未用WINDOW。
+
+取消加入另已确认pendingClientJournal残留可阻塞随后自建房出发，Connecting清manualPeer前也缺现有leave通知；正核最小退出清理与Steam边界，未实施不先开票。
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
 
-下一步接`etgm-play-flow-20261115`实时main，继续传送原型、准入退出及Clone/枪魂/全灭交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
+下一步接`etgm-play-flow-20261115`菜单候选，完成#1083后继续Clone/枪魂/全灭与准入退出交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。

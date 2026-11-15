@@ -44,3 +44,19 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 实际415/416分别为RobotArmItem与RobotArmBalloonsItem；RobotArmPlaceable的BasicInteractItemGiver给415、flag0、取得后销毁，Forge的ArmPoint和前厅Ox最终交付FSM847484998505504048已绑。首次415原Pickup分配416至AI AdditionalSimpleItemDrops；后续目标层setup分配415/416。客机隔离本地敌人、复制体禁奖，现EquipmentKind不收两者，故首次/后续来源确有缺链。
 
 另正常生成setup读到的40500/40501及Forge统计可能来自主机覆盖，但CurrentRobotArmFloor仍为本人，阶段不同会错误抑制或启用来源；续局覆盖也须核。#1035只解决实际已持物，静默恢复415不能补首次动态416。正常退出已保存减后任务层数时不会重生原阶段，不能误报必坏；仅journal先存持有零而原生任务阶段未保存的中断窗口缺绝对阶段证据。完整修法在独立树处理本人资格、主机真实携带/死亡与待领来源、组合绝对阶段，保已持装配，不新建通用任务框架。Dumbwaiter未发现发行资产绑定，不用作现役绕路。
+
+现关联#1091/WIP PR1093，0/4。独核进一步确认415/416实际RespawnsIfPitfall=false；原生AI坑伤→HandleRewards/HandleLootPinata→SpawnItem→Debris FallIntoPit销毁，候选r3会误认未生成而无限重造。r4用同一来源State4记录真实已生成后消失，沿Report/Snapshot/journal保留，不写Taken/Combined、不改防坑；区别首次C#空引用与Unity已销毁引用，清理/恢复语义仍待续审。当前只候选提交和安全检查，无编译/新专测/实机结果。
+
+## 补充组件与场景导航
+
+2026-11-15按另外21个bundle的NPC前缀对象补读启用FSM动作，新增31个FSM对象、57类动作；再按实际MonoScript类TalkDoerLite读取全部安装bundle，定位112个组件绑定。此数含prefab/场景重复，不是NPC总数或验收分母。唯一未解析引用为brave_resources_001外部unity default resources脚本12001；未把它当不存在。只读脚本首两次因空脚本指针和缺外部资源中断，修正为跳空指针/明确记录缺资源后才得到该索引，无产品测试结论。
+
+| 补读范围 | 当前线索及证据边界 |
+|---|---|
+| 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
+| 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；HostileObject回切和房门链需实际FSM/房型核查，暂不以动作存在开缺陷票。 |
+| 矿洞ManfredRival | base_mines真实FSM含决斗变敌/退敌、聚拢玩家、生成敌人及BecomeGhost。发行房型可达性、战斗完成/重置和现役复制消费者仍独立只读核，不宣称已证坏。 |
+| CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
+| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，原生按近距/房间及IgnoredByRat决定偷取。现TrackPickup明确设置IgnoredByRat及领取后清标；这会避开共享装备偷取，但是否属既定所有权政策须回查，不能直接删除。个人服务来源与未注册消耗品另须核。 |
+
+只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
