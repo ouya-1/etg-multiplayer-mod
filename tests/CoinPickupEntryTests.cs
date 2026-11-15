@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         public bool IsBeingSold;
         public int GetInstanceID() { return id; }
     }
+    public class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
     public partial class CurrencyPickup : PickupObject
     {
         public bool IsMetaCurrency, PreventPickup;
@@ -70,6 +71,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
         private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
         private sealed class PickupState { public byte kind; }
+        private static PickupState CapturePickupState(PickupObject pickup)
+        { throw new NotSupportedException("No jail source in coin entry fixture"); }
+        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool bossReward)
+        { throw new NotSupportedException("No jail source in coin entry fixture"); }
         private sealed class NetPickup
         {
             public Guid owner;

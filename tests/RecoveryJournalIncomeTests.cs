@@ -141,6 +141,18 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcJailRecovery { }
+        private static NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
+        private static void WriteNpcJailRecovery(BinaryWriter writer, NpcJailRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("No jail state in income fixture");
+            writer.Write(false);
+        }
+        private static NpcJailRecovery ReadNpcJailRecovery(BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No jail state in income fixture");
+            return null;
+        }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, VitalsRecordSize = 32, WorldEnvelopeSize = 16,

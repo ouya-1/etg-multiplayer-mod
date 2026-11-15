@@ -72,6 +72,7 @@ namespace EtgMultiplayer
     public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
     public class CurrencyPickup : PickupObject { public int currencyValue; }
     public class SilencerItem : PickupObject { }
+    public class NPCCellKeyItem : PickupObject { }
 
     // Mirrors BankBagItem: bool HasSetOrder + three string fields pushed straight
     // from the fields, with no null guard in the native serializer.
@@ -117,6 +118,10 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private const int NpcJailKeyId = 392;
+        private static EtgMultiplayerPlugin Instance;
+        private bool IsClient;
+        private int myFloor = 1, hostFloorCounter = 1;
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
 
         private static int failures;

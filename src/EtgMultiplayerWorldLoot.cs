@@ -733,6 +733,8 @@ namespace EtgMultiplayer
             RainbowLootGroup rainbowGroup = null)
         {
             if (original == null || netPickupsByObject.ContainsKey(original.GetInstanceID())) return;
+            NPCCellKeyItem jailKey = original as NPCCellKeyItem;
+            if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;
             string token = (bossReward ? "boss:" : "world:") + (int)(position.x * 2f) + ":" + (int)(position.y * 2f)
                 + ":" + state.kind + ":" + state.pickupId;
@@ -1056,6 +1058,8 @@ namespace EtgMultiplayer
         private static bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player)
         {
             if (player == null || player.IsGhost || player.healthHaver == null || player.healthHaver.IsDead) return false;
+            NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
+            if (jailKey != null) return !jailKey.IsBeingDestroyed;
             HealthPickup health = pickup as HealthPickup;
             if (health != null)
                 return player.HealthAndArmorSwapped ? health.healAmount > 0f
@@ -1101,7 +1105,11 @@ namespace EtgMultiplayer
                 }
                 SilencerItem blank = pickup as SilencerItem;
                 if (blank != null) blank.ForceAsExtant = true;
+                NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
+                if (jailKey != null && !player.additionalItems.Contains(jailKey)) jailKey.DropLogic();
+                if (jailKey != null) jailKey.enabled = false;
                 pickup.Pickup(player);
+                if (jailKey != null) return player.additionalItems.Contains(jailKey);
                 AmmoPickup ammo = pickup as AmmoPickup;
                 return ammo == null || ammo.pickedUp;
             }
