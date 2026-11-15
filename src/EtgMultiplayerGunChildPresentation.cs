@@ -71,6 +71,7 @@ namespace EtgMultiplayer
             internal int reloadMax;
             internal ushort lastFireOperationId;
             internal byte lastFireFlags;
+            internal uint lastFireOverrideAddress;
             internal ushort lastReloadOperationId;
             internal long ticks;
             internal long fires;
@@ -323,6 +324,7 @@ namespace EtgMultiplayer
             record.lastFireOperationId = peer.remoteOperationId;
             record.lastFireFlags = (byte)(flags & (FlagFireCaptured | FlagFinalPool
                 | FlagCriticalPool | FlagShotCountMask));
+            record.lastFireOverrideAddress = peer.remoteMuzzleOverrideAddress;
             record.lastReloadOperationId = peer.remotePhase == PhaseReload
                 ? peer.remoteOperationId : (ushort)0;
             if (record.particles == null)
@@ -596,10 +598,12 @@ namespace EtgMultiplayer
                 | FlagCriticalPool | FlagShotCountMask));
             if ((flags & FlagFireCaptured) != 0
                 && (peer.remoteOperationId != record.lastFireOperationId
-                    || fireFlags != record.lastFireFlags))
+                    || fireFlags != record.lastFireFlags
+                    || peer.remoteMuzzleOverrideAddress != record.lastFireOverrideAddress))
             {
                 record.lastFireOperationId = peer.remoteOperationId;
                 record.lastFireFlags = fireFlags;
+                record.lastFireOverrideAddress = peer.remoteMuzzleOverrideAddress;
                 if (record.fireEnabled && allows)
                 {
                     int shots = ((flags & FlagShotCountMask) >> 6) + 1;

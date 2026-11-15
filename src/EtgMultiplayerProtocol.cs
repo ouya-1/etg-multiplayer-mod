@@ -692,7 +692,7 @@ namespace EtgMultiplayer
         // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
         // #940: compatibility 281 carries actual Trigger forceZ, height and signed launcher boost;
         // shard records 24→28B and death-drop records 28→32B; gameplay wire byte255 stays unchanged.
-        public const int CompatibilityRevision = 300;
+        public const int CompatibilityRevision = 301;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

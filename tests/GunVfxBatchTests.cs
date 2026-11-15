@@ -17,6 +17,7 @@ namespace UnityEngine
     public class Transform
     {
         public Vector3 position, localEulerAngles, localScale;
+        public static implicit operator bool(Transform value) { return value != null; }
     }
     public struct Quaternion { }
     public class GameObject
@@ -28,24 +29,45 @@ namespace UnityEngine
 }
 
 public class tk2dBaseSprite { }
-public enum VFXPoolType { None, All }
+public enum VFXPoolType { None, All, SequentialGroups, RandomGroups, Single }
+public enum VFXAlignment { Fixed, NormalAligned, VelocityAligned }
+public class VFXObject
+{
+    public GameObject effect;
+    public bool orphaned, attached = true, persistsOnDeath, usesZHeight, destructible;
+    public float zHeight;
+    public VFXAlignment alignment;
+}
+public class VFXComplex
+{
+    public delegate GameObject SpawnMethod(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools);
+    public VFXObject[] effects;
+}
 public class VFXPool
 {
     public VFXPoolType type = VFXPoolType.All;
-    public object[] effects = { new object() };
+    public VFXComplex[] effects = { new VFXComplex { effects = new VFXObject[0] } };
     public string label;
     public List<string> spawns;
-    public void SpawnAtPosition(Vector3 position, float angle, Transform anchor, Vector2 velocity,
-        Vector2 normal, float height, bool keepReferences)
-    { spawns.Add(label); }
+    public Transform lastParent;
+    public float lastAngle;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public void SpawnAtPosition(Vector3 position, float angle, Transform anchor, Vector2? velocity,
+        Vector2? normal, float? height, bool keepReferences, VFXComplex.SpawnMethod spawnMethod = null,
+        tk2dBaseSprite spriteParent = null, bool ignoresPools = false)
+    { lastParent = anchor; lastAngle = angle; if (spawns != null) spawns.Add(label); }
     public void RemoveDespawnedVfx() { }
 }
-public class Gun
+public partial class Gun
 {
     public int PickupObjectId = 550;
     public bool IsFiring, preventRotation;
     public VFXPool muzzleFlashEffects, finalMuzzleFlashEffects, CriticalMuzzleFlashEffects, reloadEffects, emptyReloadEffects;
     public Transform reloadOffset = new Transform();
+    public bool usesContinuousMuzzleFlash;
+    public ProjectileModule DefaultModule, singleModule;
+    public ProjectileVolleyData Volley, RawSourceVolley, alternateVolley;
+    public List<int> DuctTapeMergedGunIDs;
     public readonly SpawnObjectOnReloadPressed sceneSpawn = new SpawnObjectOnReloadPressed();
     public readonly ShovelGunModifier sceneDig = new ShovelGunModifier();
     public T GetComponent<T>() where T : class
@@ -55,6 +77,27 @@ public class Gun
         return null;
     }
 }
+public partial class ProjectileModule
+{
+    public enum ShootStyle { Projectile, SemiAutomatic, Beam, Charged }
+    public ShootStyle shootStyle;
+    public ProjectileVolleyData finalVolley;
+    public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
+    public partial class ChargeProjectile
+    {
+        public float ChargeTime;
+        public bool UsesOverrideMuzzleFlashVfxPool;
+        public VFXPool OverrideMuzzleFlashVfxPool;
+    }
+}
+public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+public static class PickupObjectDatabase
+{
+    public static readonly Dictionary<int, Gun> Guns = new Dictionary<int, Gun>();
+    public static object GetById(int id) { Gun gun; return Guns.TryGetValue(id, out gun) ? gun : null; }
+}
+public partial class PlayerController { public Gun CurrentGun; }
+public partial class GameManager { public static GameManager Instance; public PlayerController PrimaryPlayer; }
 public class Projectile { }
 public class SpawnObjectOnReloadPressed
 {
@@ -74,6 +117,7 @@ namespace EtgMultiplayer
             public ushort remoteGunId;
             public ushort remoteOperationId;
             public byte remotePhase, remoteOperationFlags;
+            public uint remoteMuzzleOverrideAddress;
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
             public Gun gun;
         }
@@ -81,6 +125,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RemoteGunVfxLease> remoteGunVfxLeases = new Dictionary<int, RemoteGunVfxLease>();
         private Peer currentPeer;
         private bool sessionStarted = true;
+        private static EtgMultiplayerPlugin Instance;
         private Action<int> remoteGunVfxReplay;
         private int sceneSpawns, sceneDigs, scenePlaced;
         private Peer WeaponOwnerForSlot(int slot) { return currentPeer; }
@@ -350,7 +395,7 @@ namespace EtgMultiplayer
         {
             Rig rig = new Rig();
             rig.gun.finalMuzzleFlashEffects.type = VFXPoolType.None;
-            rig.gun.CriticalMuzzleFlashEffects.effects = new object[0];
+            rig.gun.CriticalMuzzleFlashEffects.effects = new VFXComplex[0];
             rig.Enqueue(GunVfxFireFinal, GunVfxFireCritical);
             rig.Deliver(PhaseIdle); rig.Deliver(PhaseIdle);
             Check(rig.Count("normal") == 2 && rig.Count("final") == 0 && rig.Count("critical") == 0,
