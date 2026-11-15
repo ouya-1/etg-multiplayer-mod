@@ -22,6 +22,8 @@ namespace EtgMultiplayer
         private int foyerRestartRemaining;
         private float foyerRestartRetryAt = -1f;
         private bool recoveringIntoFoyer;
+        private byte foyerRecoveryCharacter, foyerRecoverySlot;
+        private Guid foyerRecoveryHost;
 
         private void ResetFoyerRestartSession()
         {
@@ -84,7 +86,7 @@ namespace EtgMultiplayer
             {
                 // A restarted client joins through the native selector. A
                 // quick restart here has no player to preserve and strands it.
-                recoveringIntoFoyer = pendingClientJournal != null;
+                RetireFoyerRecovery();
                 LogBoth("Return acknowledged in the existing foyer; native character entry retained.");
                 return;
             }
@@ -105,32 +107,81 @@ namespace EtgMultiplayer
 
         private void TickFoyerRecoveryCharacter()
         {
-            if (!IsClient || sessionStarted || pendingClientJournal == null)
+            if (sessionStarted)
             {
                 recoveringIntoFoyer = false;
                 return;
             }
-            if (!clientTeamEntryGranted || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
+            if ((IsClient && !clientTeamEntryGranted) || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
                 || !GameManager.Instance.IsFoyer || Foyer.DoMainMenu) return;
-            Guid host = ParticipantForSlot(0);
-            if (host == Guid.Empty) return;
-            if (pendingClientJournal.identity != participantId || pendingClientJournal.slot != mySlot
-                || pendingClientJournal.host != host)
+            if (IsClient)
             {
-                recoveringIntoFoyer = false;
-                SetRecoveryError("The recovery character does not belong to this room.");
-                return;
+                Guid host = ParticipantForSlot(0);
+                if (host == Guid.Empty) return;
+                if (foyerRecoverySlot != mySlot || foyerRecoveryHost != host)
+                {
+                    recoveringIntoFoyer = false;
+                    SetRecoveryError("The recovery character does not belong to this room.");
+                    return;
+                }
             }
             if (GameManager.Instance.PrimaryPlayer == null)
             {
-                SelectRecoveredCharacter();
-                return;
+                byte character = foyerRecoveryCharacter;
+                if (character == (byte)PlayableCharacters.Gunslinger
+                    && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))
+                    character = (byte)PlayableCharacters.Eevee;
+                if (!SelectCheckpointCharacter(character)) return;
             }
             // The previous run is over. Only its character choice survives.
             recoveringIntoFoyer = false;
+        }
+
+        private void RetireFoyerRecovery()
+        {
+            recoveringIntoFoyer = false;
+            GameManager manager = GameManager.Instance;
+            if (manager != null && manager.IsFoyer && manager.PrimaryPlayer == null)
+            {
+                HostCheckpoint checkpoint = IsClient ? clientHostCheckpoint : continuingHostCheckpoint;
+                CheckpointPlayer saved;
+                if (checkpoint != null && checkpoint.players.TryGetValue(IsClient ? mySlot : 0, out saved)
+                    && saved.identity == participantId)
+                {
+                    foyerRecoveryCharacter = saved.inventory.character;
+                    foyerRecoveryHost = checkpoint.host;
+                    foyerRecoverySlot = IsClient ? mySlot : (byte)0;
+                    recoveringIntoFoyer = true;
+                }
+                else if (IsClient && pendingClientJournal != null)
+                {
+                    if (pendingClientJournal.identity == participantId && pendingClientJournal.slot == mySlot)
+                    {
+                        foyerRecoveryCharacter = pendingClientJournal.inventory.character;
+                        foyerRecoveryHost = pendingClientJournal.host;
+                        foyerRecoverySlot = mySlot;
+                        recoveringIntoFoyer = true;
+                    }
+                    else SetRecoveryError("The recovery character does not belong to this room.");
+                }
+            }
+            continuingHostCheckpoint = null;
+            hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
+            activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = null;
+            checkpointNativeRestores.Clear();
+            ResetClientHostContinuation();
             pendingClientJournal = null;
             clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+            clientRecoveryCompletedEpoch = 0;
+            clientJournalRestores.Clear();
+            clientRecoveryCompletions.Clear();
             ClearClientInventoryPreparation();
+            foreach (Peer peer in participants.Values)
+            {
+                peer.recoveryRequired = false;
+                peer.hostResumeRequired = false;
+                peer.hostResumeSender = null;
+            }
             ReleaseRecoveryProtection();
         }
 
@@ -142,6 +193,7 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
+            bool keepCharacterEntry = gm.IsFoyer && gm.PrimaryPlayer == null;
             gunslingerRelayPending = false;
             if (GameManager.LastUsedPlayerPrefab != null
                 && GameManager.LastUsedPlayerPrefab.GetComponent<PlayerController>().characterIdentity == PlayableCharacters.Gunslinger
@@ -150,13 +202,13 @@ namespace EtgMultiplayer
             try
             {
                 ReleaseRecoveryProtection();
-                ResetCoopSession();
                 ResetCombatSession();
                 ClearEnemies();
                 ResetFloorDescriptors();
                 ResetRoomCapacityState();
             }
             catch (Exception e) { LogBoth("Foyer restart teardown failed: " + e); }
+            RetireFoyerRecovery();
             RetireFoyerLobby();
             sessionStarted = false;
             sessionEpoch = 0;
@@ -165,6 +217,11 @@ namespace EtgMultiplayer
             followLoadTimer = startLoadTimer = -1f;
             hasPendingRoomSeal = false;
             if (gm.IsPaused) gm.ForceUnpause();
+            if (keepCharacterEntry)
+            {
+                LogBoth("Returned to the existing foyer; native character entry retained.");
+                return;
+            }
             int oldTarget = gm.TargetQuickRestartLevel;
             coordinatedRestart = true;
             try

@@ -145,6 +145,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; harmonyPatchExecution = $true
+    recoveryBoundary = 'Ordinary foyer entry scenarios contain no old recovery journal, continuation checkpoint or pending peer recovery. RetireFoyerRecovery is a no-op dependency stub; existing admission/exclusive stubs do not test recovery gates. Recovery retirement and no-player recovery selection belong to the separate #1072 FoyerRecoveryRestartTests fixture, not this entry/prepare regression.'
     boundary = 'Actual foyer entry source, full gate/prepare/ACK/countdown/StartSession, ConnectedLobbyMembers and ResetLobbyReadiness methods, lobby rules and native elevator collision/unlock/payment announcement/TriggerShortcut methods. Member departure removes fixture peers; one case calls the real readiness reset at the DropConnection boundary, another reaches it through the real lobby tick membership change. Full DropConnection and transport cleanup are not executed. Harmony patches CLR stand-ins; poses, renderer, coroutine scheduler, native loading, seed/reset services outside lobby readiness, transport, admission/binding services and meta writers are stand-ins. No actual fee transfer, save writes, floor synchronization, Unity or Steam acceptance.'
 }
 try {

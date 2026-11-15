@@ -190,6 +190,7 @@ namespace EtgMultiplayer
         private void ResetFloorDescriptors() { }
         private void ResetRoomCapacityState() { }
         private void RetireFoyerLobby() { }
+        private void RetireFoyerRecovery() { }
         private static void LogBoth(string message) { }
     }
 }
@@ -202,7 +203,8 @@ public partial class GameManager
     private bool m_loadingLevel;
     private IEnumerator delay;
     public bool IsLoadingLevel { get { return m_loadingLevel; } }
-    public bool IsPaused;
+    public bool IsPaused, IsFoyer;
+    public PlayerController PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Gunslinger };
     public int TargetQuickRestartLevel = -1;
     public int DelayedStarts, QuickCalls, LastTarget;
     public bool CoordinatedAtQuick;
