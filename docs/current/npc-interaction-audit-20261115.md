@@ -47,8 +47,10 @@
 | Ledge监牢392钥匙缺客机来源 | 实际监牢用NPCCellKeyItem392触发本人npcCellUnlocked；现EquipmentKind不收该类且client敌人不产奖励。已发现源码缺链，继续独核是否有其它钥匙/开锁路径与全部NPC监牢覆盖，不以无运行证据声称实机失败。 |
 | Sorceress祝福不同（反证） | 实际6 Meta购买本人CharacterUsesRandomGuns，#575/#634允许主客祝福不同，现恢复已有个人flags捕获/还原；不能把个人祝福未复制主机当缺陷。监牢→前厅与所有模式组合仍未全核。 |
 | Lost/医生满栏赠物来源丢失 | 具名GiveToPlayer溢出经SpewLoot落地后，主机扫描当世界奖励重掷给其他人；医生Robot满主动栏抽558为具体触发。纳入个人来源完整候选，不全局排除558。正常直接入包暂无破坏证据。 |
-| Albern回答后的解封不共享 | 实际两答案均原生解封本端TruthChest；开箱网络从Open才接入，回答后尚未开箱时队友仍被IsSealed挡住。正在反驳/设计最小共享解封闭环，不称整箱无法领取。 |
-| Gunsling客机临时挑战与指定枪恢复 | 具名King FSM四类共用个人15×价格倍率付款；客机DaisukeTemporary缺主机目标组启动，且本机模式被主机快照覆盖。指定枪运行期不可丢/卖及MinusOne标记未进恢复，重建变普通枪并不再匹配原清枪条件；正在独核最小修复。原完成仅需目标房清空，不能新增本人击杀门，Manservantes奖励仍给后来TalkingPlayer。 |
+| #1046 Albern回答后的解封不共享 | 现环境通道接共同解封入口，保原生时点/原请求账本，补终态、Opened先到、晚生重放及coop锁恢复。独立61/0、七真负控、静核接受；与任务枪组合291完整494源编译通过待PR。相关旧ChestRevival缺Sell接口、Fireplace owner门阻断保留，不称其它环境回归通过。[证据](../../tests/truth-chest-freeze.md)。 |
+| #1047 指定枪恢复 | PickupState bit16保实际MinusOne语义，恢复后禁丢卖并可由有效checker的成功/失败原逻辑清理。独立165项修前40失败→0、静核及组合编译完成待PR；完整新进程任务FSM未验。[证据](evidence-npc-audit-20261115/gunsling-recovery-inputs.md)。 |
+| Gunsling客机临时挑战 | 客机DaisukeTemporary缺主机目标组且被快照覆盖。独核支持单目标沿OwnerProfile上报、主机按实际King injection/fallback启动；离房不退役，目标已清空才退休，隔离实现/夹具中。原完成仅需目标房清空，不能加本人击杀门，Manservantes仍奖后来TalkingPlayer。 |
+| #1052 六个旧验证入口 | 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；无独有行为的API compile退役。正控97/46/64/350/178/86均零失败，53具名负控检出；初编译/异常失败保留，静核/PR收口中。未执行旧hash流程，不改历史实测。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
 

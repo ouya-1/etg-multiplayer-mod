@@ -45,6 +45,7 @@ class CrestDoorWire { public const byte EnvironmentKind = 11; }
 partial class MajorHitPointsCompletionTests
 {
     const byte ProtocolRevision = 151;
+    const byte EnvironmentTruthChestUnsealed = 8;
     class EnvironmentState
     {
         public int id;
@@ -52,7 +53,7 @@ partial class MajorHitPointsCompletionTests
         public uint revision;
         public Vector2 position;
         public float hitPoints;
-        public bool destroyed, terminalTrigger;
+        public bool destroyed, terminalTrigger, truthChest;
     }
     Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
     Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
@@ -83,7 +84,7 @@ partial class MajorHitPointsCompletionTests
     void HandleKickableState(byte[] packet) {}
     void HandleCrestDoorState(byte[] packet) {}
     void TryReplayDragunBridge(EnvironmentState state) {}
-    void ClearPendingEnvironmentRequestsForObject(int id) {}
+    void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
     BasicTrapController FindTrap(int id, Vector2 position) { return null; }
     HangingObjectController FindHanging(int id, Vector2 position) { return null; }
     void CallHangingFall(HangingObjectController hanging) {}

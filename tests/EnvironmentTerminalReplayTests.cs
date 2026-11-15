@@ -55,6 +55,7 @@ class EnvironmentTerminalReplayTests
     const byte EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3;
     const byte EnvironmentTableSpawn = 4, EnvironmentChest = 5;
     const byte EnvironmentChestCarried = 7;
+    const byte EnvironmentTruthChestUnsealed = 8;
     const int MaxPeers = 3;
     const byte EnvironmentAlive = 0, EnvironmentBroken = 1, EnvironmentSpawned = 2, EnvironmentOpened = 3;
     const byte EnvironmentTrap = 6, EnvironmentDragunBridge = 7, EnvironmentTriggered = 5;
@@ -67,7 +68,7 @@ class EnvironmentTerminalReplayTests
         public uint revision;
         public Vector2 position;
         public float hitPoints;
-        public bool destroyed, terminalTrigger, coopChest, chestRevival;
+        public bool destroyed, terminalTrigger, coopChest, chestRevival, truthChest;
         public byte chestCarrySlot;
         public uint chestCarryToken;
         public bool chestCarryApplied;
@@ -102,7 +103,7 @@ class EnvironmentTerminalReplayTests
     void HandleKickableState(byte[] packet) {}
     void HandleCrestDoorState(byte[] packet) {}
     void TryReplayDragunBridge(EnvironmentState state) {}
-    void ClearPendingEnvironmentRequestsForObject(int id) {}
+    void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
     BasicTrapController FindTrap(int id, Vector2 position) { return null; }
     HangingObjectController FindHanging(int id, Vector2 position) { return null; }
     void CallHangingFall(HangingObjectController hanging) {}
