@@ -172,6 +172,19 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+#if NPC_CONTRIBUTIONS
+        private sealed class NpcJailRecovery { }
+        private static void WriteNpcJailRecovery(System.IO.BinaryWriter writer, NpcJailRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("No jail state in gun-payment fixture");
+            writer.Write(false);
+        }
+        private static NpcJailRecovery ReadNpcJailRecovery(System.IO.BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No jail state in gun-payment fixture");
+            return null;
+        }
+#endif
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient = true, blocked;
         private uint sessionEpoch = 9;

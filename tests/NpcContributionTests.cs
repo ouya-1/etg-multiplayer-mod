@@ -256,8 +256,8 @@ namespace EtgMultiplayer
             Fresh(); p = Player(new Gun(61)); m = new GunberMuncherController(); m.TossPlayerEquippedGun(p);
             ClientRecoveryJournal j = Instance.saved;
             byte[] encoded = EncodeClientJournal(j), packed = PackRecoveryFile(2, encoded);
-            Check(BitConverter.ToUInt16(packed, 4) == 12 && UnpackRecoveryFile(2, packed) != null,
-                "actual file header uses client v12");
+            Check(BitConverter.ToUInt16(packed, 4) == 13 && UnpackRecoveryFile(2, packed) != null,
+                "actual file header uses client v13");
             byte[] host = PackRecoveryFile(1, new byte[] { 1, 2, 3 });
             Check(BitConverter.ToUInt16(host, 4) == 14 && UnpackRecoveryFile(1, host) != null,
                 "host checkpoint framing uses v14");
@@ -267,8 +267,8 @@ namespace EtgMultiplayer
             Check(UnpackRecoveryFile(2, packed) == null, "legacy v9 client header explicitly rejected");
             packed[4] = 8;
             Check(UnpackRecoveryFile(2, packed) == null, "legacy v8 client header explicitly rejected");
-            Array.Resize(ref encoded, encoded.Length - 1);
-            Check(DecodeClientJournal(encoded) == null, "truncated contribution journal rejected");
+            Array.Resize(ref encoded, encoded.Length - 2);
+            Check(DecodeClientJournal(encoded) == null, "truncated journal body before optional jail suffix rejected");
             encoded = EncodeClientJournal(j); Array.Resize(ref encoded, encoded.Length + 1);
             Check(DecodeClientJournal(encoded) == null, "unexpected journal suffix rejected");
             NpcContribution duplicate = CopyNpcContribution(j.npcContributions[0]);

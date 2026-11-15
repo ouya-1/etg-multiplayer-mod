@@ -346,6 +346,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const int NpcJailKeyId = 392;
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient = true, recoveryRuntimeEnabled = true;
         private uint sessionEpoch = 9;
