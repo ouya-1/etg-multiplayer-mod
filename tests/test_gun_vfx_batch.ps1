@@ -98,16 +98,30 @@ try {
             $protocol.Add($protocolSource.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
         }
         $slice = Join-Path $run "$control-Slices.cs"
+        $fixture = Join-Path $run "$control-Fixture.cs"
         $executable = Join-Path $run "$control-GunVfxBatch.exe"
         $generated.Add($slice)
+        $generated.Add($fixture)
         $generated.Add($executable)
+        $fixtureText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GunVfxBatchTests.cs'))
+        $operationMethod = @($syntax.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Identifier.ValueText -ceq 'UpdateOperation'
+        })
+        if ($operationMethod.Count -ne 1) { throw 'Expected one UpdateOperation method.' }
+        if ($operationMethod[0].ParameterList.Parameters.Count -eq 4) {
+            $fixtureText = $fixtureText.Replace('ref sender.localOperationId,', '')
+        } elseif ($operationMethod[0].ParameterList.Parameters.Count -ne 5) {
+            throw 'Unexpected UpdateOperation signature.'
+        }
+        [IO.File]::WriteAllText($fixture, $fixtureText, [Text.UTF8Encoding]::new($false))
         [IO.File]::WriteAllText($slice,
             "using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
             ($members -join "`n") + "`n}`n" + ($protocol -join "`n") + "`n}", [Text.UTF8Encoding]::new($false))
         $entry = [ordered]@{ control = $control; compilerExit = $null; testExit = $null; checks = 0; failures = @() }
         $result.runs += $entry
         $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        $fixtureSources = @((Join-Path $PSScriptRoot 'GunVfxBatchTests.cs'))
+        $fixtureSources = @($fixture)
         $mainType = 'EtgMultiplayer.EtgMultiplayerPlugin'
         if ($Suite -eq 'ReloadSceneDedupe') {
             $fixtureSources += Join-Path $PSScriptRoot 'ReloadSceneDedupeTests.cs'

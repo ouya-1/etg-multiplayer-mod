@@ -119,7 +119,7 @@ try {
     $pieces.Add('}')
     $writer = Member $weapons 'EtgMultiplayerPlugin' 'WriteWeaponFooter'
     $reader = Member $weapons 'EtgMultiplayerPlugin' 'IngestWeaponFooter'
-    $pieces.Add('private void WriteLifeOrbFooterFixture(byte[] pkt, Gun gunInHand, byte phase, ref byte lastPhase, ref float started) { ushort gunId = (ushort)gunInHand.PickupObjectId; int spriteId = 0; ushort angle = 0; byte state = 0; byte phaseFlags = UpdateOperation(phase, gunInHand, ref lastPhase, ref started);')
+    $pieces.Add('private void WriteLifeOrbFooterFixture(byte[] pkt, Gun gunInHand, byte phase, ref byte lastPhase, ref float started) { ushort gunId = (ushort)gunInHand.PickupObjectId; int spriteId = 0; ushort angle = 0; byte state = 0; byte phaseFlags = UpdateOperation(phase, gunInHand, ref localOperationId, ref lastPhase, ref started);')
     foreach ($prefix in @('phaseFlags |= DrainGunVfxEvents(', 'Array.Copy(BitConverter.GetBytes(gunId),',
         'Array.Copy(BitConverter.GetBytes((ushort)Mathf.Clamp(spriteId,', 'Array.Copy(BitConverter.GetBytes(angle),',
         'pkt[WeaponFooterOffset + 7] =', 'pkt[WeaponPhaseOffset] =',

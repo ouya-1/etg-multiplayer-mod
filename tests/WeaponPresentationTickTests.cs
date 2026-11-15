@@ -110,11 +110,11 @@ namespace EtgMultiplayer
                 r.peer.lastPacketTime = 13.4f; r.peer.poseSeq++; Frame(r, 13.4f);
                 return grace && hidden && AllVisible(r, true);
             });
-            Case("downed is immediate grey body and hidden gun not body disappearance", delegate {
+            Case("downed immediately keeps white body tint and outline with visible body and hidden gun", delegate {
                 var r = PresentedRig(); Frame(r, 10);
                 r.p.coopLives[1] = new CoopLife { downed = true }; Frame(r, 10.01f);
                 return !r.Sprite.renderer.enabled && r.ghost.GetComponent<tk2dBaseSprite>().renderer.enabled
-                    && r.ghost.GetComponent<tk2dBaseSprite>().color == new Color(.65f, .65f, .65f, 1)
+                    && r.ghost.GetComponent<tk2dBaseSprite>().color == Color.white
                     && r.p.outlineVisibility[1] && r.p.presentationDownedGreyFrames == 1;
             });
             Case("current life recovery restores gun and white body", delegate {

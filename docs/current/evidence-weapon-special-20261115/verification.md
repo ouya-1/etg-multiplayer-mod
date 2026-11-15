@@ -133,3 +133,36 @@ Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fi
 首次失败原样保留：`TEMP/etgm-lifeorb1038-current-20261115-r1`缺System.dll，Queue类型编译1、test未跑，不算负控；`TEMP/etgm-reflection1042-current-20261115-r1`编译0、71中唯一malformed-header失败，基线未跑，因为旧fixture把版本字节置255而当前合法值已255。a3d0af46补显式System/System.Core和两处受Session reset影响的Peer模型字段；21282830仅令坏版本字节异或1，保产品拒绝判据，另记sourceHead。独核接受这两修正，r2使用新目录，不改r1结果。
 
 最终TEMP目录：`etgm-lifeorb1038-{current,oldrelease}-20261115-r2`、`etgm-reflection1042-current-20261115-r2`、`etgm-reload1041-{batch,dedupe}-20261115-r{1,2}`均清登记的生成源码/exe/依赖，保原始compile/test/spans或wiring/result。上述失败目录也已清可再生成物，原日志/result保留。`etgm-weapon-events-full-20261115-r1`绑定de7cada4，492源/63资源/18引用、compiler0、0错误/102警告，ok=true、diagnostics为空、cleanup=DELETED、residual为空、retained=null，仅保result。未用WINDOW、无N/T，未实机/部署/发行。#987旧清理拒绝与历史验收不动。
+
+## #1048/#1050/#1051：反射等待、双持操作与本地活弹接纳
+
+三票修前基线均为`cc9011c7`，共同PR1053。实现、独立源审、命令执行分立；三票限定验收各3/3，待合入。最终组合`b75d9f33`正常保留NPC Truth/任务枪/工具变更，源码compat291/plugin0.291.0、wire255；本批产品本身不扩wire长度或要求新兼容版本。父总表、全量目标及旧缺证保持。
+
+- #1048产品`880aa465`：只在当前AwaitingApplication、endpoint已让出模拟、实际holder匹配有效peer/route时保留disabled world弹，原0x30续发最后有效采样并把网络速度置零、跳ReadHostProjectile。null/inactive/缺body/普通disabled/死亡/离线/namespace退休保持。另`5ea57e03`在真实晚Applied入口拒绝已退休null projectile，避免Dictionary null键异常。冻结不是授权瞬间精确位置，原stopped/刚体快照不被改写；Applied原水位拦晚freeze，含uint回绕。
+- #1050产品`9ac3ca57`：两手各自operation counter，UpdateOperation显式ref，两个既有footer分别写；主手fire drain/scene不推进副手。资源35/22冷却0.1/0.3秒、协同后各9弹，可主手先空后装填、副手再开火。副手AdjustedReloadTime继承主手，两者用0.7秒；35六枚shell第2帧/12fps，20Hz模型中0.20秒首批完成、0.35副手开火、0.55不得再出六枚。两reload效果池为空，不声称重复非空VFX；charge条件性分支不纳本次。
+- #1051产品`2994f575`：成功业务Hello落实binding后记录完整接纳tuple，仅后续有效本地活样本补独立target；同槽替换不堆积，同tuple不重置。模型None允许新target birth，成功记流量后返回，不改共享锚点/lastSent/warmup；WouldBlock保留重试。Flush缓存、ended、非法样本和relay旧entry不补目标。旧接纳tuple保留但现peer/绑定fence校验仍成立，没有新增namespace状态或TerminalReplay位。
+
+独立执行结果：
+
+| 范围 / 输入 | 当前 | 真修前或明确变异 | 编译 / 警告 |
+|---|---|---|---|
+| #1048 r2 / `929e01e7` | 8场景/0失败/0ERROR | cc9011c7：8中4指定失败、4对照过、0ERROR | 双侧0 / 各89 |
+| #1050 / `968f0650` | 25/0/0 | cc9011c7：25中9指定失败、16对照过、0ERROR | 双侧0 / 各8 |
+| 受改Batch / `968f0650` | 73/0 | a1bf5cd9：73中23断言失败 | 双侧0 / 各21 |
+| 受改ReloadSceneDedupe / `968f0650` | 28/0 | 9bcf6f20：28中5指定失败 | 双侧0 / 各21 |
+| 受改LifeOrb / `968f0650` | 10/0/0 | OldRelease成员变异：10中8指定失败、2对照过 | 双侧0 / 10与12 |
+| Presentation r3 / `f0930331` | 104/0 | 本轮未再跑旧变异 | 0 / 26 |
+| #1051 production / `fb95cec5` | 159/0 | cc9011c7：159中6指定失败、153通过 | 双侧0 / 各19 |
+| #1051 model / `fb95cec5` | 16/0 | cc9011c7：16/0 | 双侧0 / 各16 |
+
+所有上述runner退出0；当前test0、预期失败对照test1，#1051基线model test0。#1048四条精确负控分别是request-tick-applied-resume的`awaiting reflection retired at world tick`、freeze-keeps-replica-past-ttl的`awaiting reflection retired before freeze renewal`、applied-watermark-wrap的`awaiting reflection retired before wrapped watermark`、retired-late-applied的`retired Applied used null projectile dictionary key`。最后一项只在真实handler处认可ArgumentNullException且ParamName=key，其他异常为ERROR。89警告分别CS0169×15、CS0414×1、CS0649×73。
+
+#1051原136生产和16模型项保留，新增23项；六项基线均InvalidOperationException，late-join/reconnect/steam为`Accepted recipient missed the live shot birth.`，independent为`Live entries did not receive independent target receipts.`，两个model-none为`No independent accepted-recipient target.`。`6065a715`在执行后收紧runner固定159/16与完整失败行；executor和reviewer只读核r1原stdout、汇总、退出码均满足，没有重跑产品或宣称新runner已执行。默认#988模式未改。
+
+真实路径与模型边界：#1048抽15whole＋6文件成员，执行Request/Suspend/world Tick/0x30 codec/TTL/Applied/resume/sequence；client endpoint Execute的postState由delegate构造，不证明原生ReflectBullet/caller tail/Owner/mask或HeroSword入口。#1050完整footer writer/reader、原operation和装填协程，观察实际shell出口；原生输入/Gun.Attack/Reload、Unity/资源/动画/pose外层是模型。#1051实际Hello/Drop/Bind/Release/Assignment及完整生产、编码、接收、Flush；内容指纹、Steam名册/物理transport、Unity及无关清理为桩，不是外层dispatcher或真实Steam入网。负控、静态、完整编译不冒实机或像素验收。
+
+历史失败不改写：反射`TEMP/etgm-reflection-pause1048-current-20261115-r1`编译1，旧ReflectionNativeTestEntry引用未抽取入口，test/baseline未跑；PowerShell `$name`误覆写`$Name`导致编译日志名ETGM_REPLICA_VISUAL_ONLY.stdout.log。`d60ea41e`仅排除旧入口和改环境循环变量后另跑r2。Presentation r1缺pastSceneViewFlags/PastSceneWire/RestoreRemoteGhostFormMaterial，11条CS0103，test未跑；328a补完整三协议文件、flags=None与材质恢复边界桩。r2编译0、104中1旧downed灰tint断言失败；已合#481历史4099e10b让顶点白色、shader负责幽灵色。8a8仅纠正case名/Color.white预期，保可见/隐藏/outline/计数检查，r3另记104/0；不证明ghost shader或Past材质恢复。
+
+TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual1050-{current,batch,dedupe,lifeorb-current,lifeorb-oldrelease}-20261115-r1`、`etgm-dual1050-presentation-20261115-r{1,2,3}`、`etgm-admission1051-current-20261115-r1`的原日志/spans/result。各runner核绝对路径、祖先重解析、owner及活跃消费者后已清本次源码/exe/依赖副本；资源审计输入和隔离worktree仍供后续审计，历史#987拒绝不重试。
+
+完整build r1绑定`929e01e7`，493源/63资源/18引用、0错误/102警告；因main增加真实NPC产品，r2绑定`b75d9f33`重做最终组合，494源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-reflection-dual-rejoin-full-20261115-r{1,2}`的cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。受测focused源码未变，不重复。未实机、未部署/发行；未用WINDOW、无N/T采样。
