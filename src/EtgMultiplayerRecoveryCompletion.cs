@@ -279,6 +279,16 @@ namespace EtgMultiplayer
             completion.after.maximum = completion.nativeMaximum;
             completion.after.armor = completion.nativeArmor;
             completion.after.flags = (byte)((completion.after.flags & ~1) | (completion.nextDowned ? 1 : 0));
+            if (completion.journalReceipt != null)
+            {
+                ClientRecoveryJournal journal = completion.handshake.journal;
+                bool cloneWaiting = completion.nextDowned && (journal.vitals.flags & 5) == 5
+                    && journal.floor == completion.handshake.floor
+                    && completion.before.deaths == journal.vitals.deaths
+                    && completion.after.deaths == journal.vitals.deaths
+                    && life.deaths <= journal.vitals.deaths && life.revivedDeaths < journal.vitals.deaths;
+                completion.after.flags = (byte)((completion.after.flags & ~4) | (cloneWaiting ? 4 : 0));
+            }
             completion.completedAt = Time.unscaledTime;
             validate();
         }
@@ -295,6 +305,7 @@ namespace EtgMultiplayer
             localVitals.armorLost = completion.after.armorLost; localVitals.deaths = completion.after.deaths;
             completion.player.DeathsThisRun = completion.after.deaths;
             localDowned = completion.nextDowned;
+            if (completion.journalReceipt != null) localCloneWaiting = (completion.after.flags & 4) != 0;
             if (completion.nextDowned)
             {
                 localDownAnchor = completion.lifeBefore.anchor;

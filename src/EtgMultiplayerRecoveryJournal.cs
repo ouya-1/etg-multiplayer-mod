@@ -240,6 +240,7 @@ namespace EtgMultiplayer
             journal.vitals.maximum = player.healthHaver.GetMaxHealth();
             journal.vitals.armor = player.healthHaver.Armor;
             journal.vitals.flags = (byte)(localDowned || player.healthHaver.IsDead ? 1 : 0);
+            if ((journal.vitals.flags & 1) != 0 && localCloneWaiting) journal.vitals.flags |= 4;
             foreach (int id in completedPickupGrants) journal.grants.Add(id);
             foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
                 journal.drops.Add(new RecoveryDrop {
