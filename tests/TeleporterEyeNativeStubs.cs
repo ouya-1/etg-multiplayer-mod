@@ -71,6 +71,7 @@ namespace UnityEngine
         public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
         public Vector2 normalized { get { return magnitude == 0f ? new Vector2() : this / magnitude; } }
         public Vector2 WithY(float value) { return new Vector2(x, value); }
+        public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2((int)Math.Floor(x), (int)Math.Floor(y)); }
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
         public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
         public static Vector2 operator *(Vector2 value, float factor) { return new Vector2(value.x * factor, value.y * factor); }
@@ -140,11 +141,13 @@ namespace Dungeonator
         public int Height { get { return cellData[0].Length; } }
         public readonly List<RoomHandler> rooms = new List<RoomHandler>();
         public CellData this[int horizontal, int vertical] { get { return cellData[horizontal][vertical]; } }
+        public CellData this[IntVector2 position] { get { return this[position.x, position.y]; } }
         public int clearedCaches;
         public DungeonData(int width, int height) { cellData = BraveUtility.MultidimensionalArrayResize<CellData>(null, 0, 0, width, height); }
         public void ClearCachedCellData() { clearedCaches++; }
         public bool CheckInBoundsAndValid(int horizontal, int vertical)
         { return horizontal >= 0 && vertical >= 0 && horizontal < Width && vertical < Height && cellData[horizontal][vertical] != null; }
+        public bool CheckInBoundsAndValid(IntVector2 position) { return CheckInBoundsAndValid(position.x, position.y); }
         public RoomHandler RoomAt(float horizontal, float vertical)
         { return CheckInBoundsAndValid((int)horizontal, (int)vertical) ? this[(int)horizontal, (int)vertical].parentRoom : null; }
     }
@@ -249,12 +252,25 @@ public sealed class PlayerController : Component
     public Vector3 SpriteDimensions = new Vector3(2f, 3f, 0f);
     public int warps, teleports, reunites;
     public bool defaultVfx;
+    public PlayerConsumables carriedConsumables = new PlayerConsumables();
+    public HealthHaver healthHaver = new HealthHaver();
+    public Action afterWarp;
     public void WarpToPoint(Vector2 point, bool effects = false, bool followers = true)
-    { warps++; transform.position = point; CurrentRoom = transform.position.GetAbsoluteRoom(); }
+    { warps++; transform.position = point; CurrentRoom = transform.position.GetAbsoluteRoom(); if (afterWarp != null) afterWarp(); }
     public void TeleportToPoint(Vector2 point, bool useDefaultTeleportVFX)
     { teleports++; defaultVfx = useDefaultTeleportVFX; transform.position = point; }
     public void ReuniteWithOtherPlayer(PlayerController player) { reunites++; }
 }
+public enum VectorConversions { Floor }
+public sealed class PlayerConsumables { public int Currency = 37; }
+public sealed class HealthHaver
+{
+    public float Armor;
+    public bool IsDead;
+    public float GetCurrentHealth() { return 3f; }
+    public float GetMaxHealth() { return 3f; }
+}
+public static class SaveManager { public static int CurrentSaveSlot; }
 public sealed class GameManager : Component
 {
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }

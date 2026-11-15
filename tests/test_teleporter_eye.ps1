@@ -7,7 +7,10 @@ param(
     [ValidateSet('none', 'missing-install', 'missing-transpiler', 'wrong-origin-constructor', 'native-origin',
         'eye-padding', 'client-publishes', 'cut-eye-as-participant', 'skip-retry', 'skip-ack', 'repeat-create',
         'legacy-padding', 'legacy-chest-return', 'wire-eye-chest', 'return-without-room', 'return-too-early',
-        'missing-enter-subscription', 'ignore-checkpoint-gate')]
+        'missing-enter-subscription', 'ignore-checkpoint-gate', 'journal-not-installed', 'journal-new-restore-keeps-old',
+        'journal-capture-target', 'journal-capture-tick', 'journal-movement', 'journal-floor', 'journal-data',
+        'journal-skip-tick', 'journal-skip-delayed-check', 'journal-needs-pending-journal', 'journal-parent-room',
+        'journal-skip-warp', 'journal-clear-floor')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -70,7 +73,8 @@ foreach ($name in @('DrillParticipant', 'pendingRemoteDrillItem', 'pendingDrillR
     $members[$name] = (Read-Member $participants $name).ToString()
 }
 $eye = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerTeleporterEye.cs') 'EtgMultiplayerPlugin'
-foreach ($name in @('InstallTeleporterEyeHooks', 'CreateTeleporterEyeRoom', 'TeleporterEyeRoomCreatedPostfix')) {
+foreach ($name in @('InstallTeleporterEyeHooks', 'CreateTeleporterEyeRoom', 'TeleporterEyeRoomCreatedPostfix',
+    'pendingTeleporterJournalPosition', 'TickTeleporterJournalPosition', 'RestoreTeleporterJournalPosition')) {
     $members[$name] = (Read-Member $eye $name).ToString()
 }
 $installer = Read-Member $rooms 'InstallDrillRoomHooks'
@@ -82,14 +86,43 @@ $members['InstallEyeFixture'] = 'private void InstallEyeFixture(Harmony harmony)
 $checkpoint = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerCheckpointTransfer.cs') 'EtgMultiplayerPlugin'
 $members['CheckpointLocalBlocked'] = (Read-Member $checkpoint 'CheckpointLocalBlocked').ToString()
 $recovery = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerRecoveryCommit.cs') 'EtgMultiplayerPlugin'
+$restoreType = Read-Member $recovery 'ClientJournalRestore'
+$restoreFields = @($restoreType.Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    @($_.Declaration.Variables | Where-Object {
+        $_.Identifier.ValueText -in @('player', 'data', 'snapshot', 'epoch', 'floor', 'completed', 'positionPending', 'positionBeforeRoomReplay')
+    }).Count -gt 0
+})
+$members['ClientJournalRestore'] = 'private sealed class ClientJournalRestore {' +
+    (($restoreFields | ForEach-Object { $_.ToString() }) -join "`n") + '}'
+$members['clientJournalRestores'] = (Read-Member $recovery 'clientJournalRestores').ToString()
 $restore = Read-Member $recovery 'RestoreClientJournalTransaction'
 $positionBlocks = @($restore.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
     $_.Condition.ToString() -eq 'restore.snapshot.floor == restore.floor'
 })
 if ($positionBlocks.Count -ne 1) { throw 'Journal position projection missing or ambiguous.' }
-$members['FixtureRestorePosition'] = 'private void FixtureRestorePosition(RestoreContext restore, PlayerController player) {' +
+$members['FixtureRestorePosition'] = 'private void FixtureRestorePosition(ClientJournalRestore restore, PlayerController player) {' +
     $positionBlocks[0].ToString() + '}'
+$beginRestore = @($restore.Body.Statements | Where-Object { $_.ToString() -eq 'pendingTeleporterJournalPosition = null;' })
+$commitRestore = @($restore.DescendantNodes() | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -eq 'restore.completed = true;') -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'restore.positionPending')
+})
+$members['FixtureBeginJournalRestore'] = 'private void FixtureBeginJournalRestore() {' +
+    (($beginRestore | ForEach-Object { $_.ToString() }) -join "`n") + '}'
+$members['FixtureCommitJournalRestore'] = 'private void FixtureCommitJournalRestore(ClientJournalRestore restore) {' +
+    (($commitRestore | ForEach-Object { $_.ToString() }) -join "`n") + '}'
+$journal = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerRecoveryJournal.cs') 'EtgMultiplayerPlugin'
+$members['CaptureClientJournal'] = (Read-Member $journal 'CaptureClientJournal').ToString()
+$completion = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerRecoveryCompletion.cs') 'EtgMultiplayerPlugin'
+$publishCompletion = Read-Member $completion 'PublishClientRecoveryCompletion'
+$ackCleanup = @($publishCompletion.Body.Statements | Where-Object {
+    $_.ToString() -in @('clientRecoveryRequired = false;', 'pendingClientJournal = null;') -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'completion.journalReceipt != null')
+})
+$members['FixtureAcknowledgeJournal'] = 'private void FixtureAcknowledgeJournal(ClientRecoveryCompletion completion) {' +
+    (($ackCleanup | ForEach-Object { $_.ToString() }) -join "`n") + '}'
 $mutations = @{
     'missing-transpiler' = @('InstallTeleporterEyeHooks', 'transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillRuntimeRoomTranspiler")', 'transpiler: null')
     'wrong-origin-constructor' = @('DrillRuntimeRoomTranspiler', 'typeof(IntVector2) ? 1 : 2', 'typeof(IntVector2) ? 2 : 2')
@@ -102,6 +135,19 @@ $mutations = @{
     'legacy-padding' = @('DrillResizeCells', 'value.Operation == DrillRoomOperation.Duplicate ? 16', 'value.Operation == DrillRoomOperation.Duplicate ? 0')
     'legacy-chest-return' = @('TickDrillRooms', 'if (sourceRegistered) context.Source.RegisterInteractable(sourceChest);', 'if (sourceRegistered) { }')
     'ignore-checkpoint-gate' = @('TickDrillRooms', '|| CheckpointLocalBlocked', '')
+    'journal-not-installed' = @('FixtureCommitJournalRestore', 'pendingTeleporterJournalPosition = restore;', ';')
+    'journal-new-restore-keeps-old' = @('FixtureBeginJournalRestore', 'pendingTeleporterJournalPosition = null;', ';')
+    'journal-capture-target' = @('CaptureClientJournal', 'journal.position = pendingTeleporterJournalPosition.snapshot.position;', ';')
+    'journal-capture-tick' = @('CaptureClientJournal', 'TickTeleporterJournalPosition();', ';')
+    'journal-movement' = @('TickTeleporterJournalPosition', '|| restore.player.transform.position != restore.positionBeforeRoomReplay', '')
+    'journal-floor' = @('TickTeleporterJournalPosition', '|| myFloor != restore.floor', '')
+    'journal-data' = @('TickTeleporterJournalPosition', '|| manager.Dungeon.data != restore.data', '')
+    'journal-skip-tick' = @('TickDrillRooms', 'TickTeleporterJournalPosition();', ';')
+    'journal-skip-delayed-check' = @('RestoreTeleporterJournalPosition', 'TickTeleporterJournalPosition();', ';')
+    'journal-needs-pending-journal' = @('RestoreTeleporterJournalPosition', 'if (pendingTeleporterJournalPosition != restore)', 'if (pendingClientJournal == null || pendingTeleporterJournalPosition != restore)')
+    'journal-parent-room' = @('TickDrillRooms', '&& data[journalCell].parentRoom == eye', '')
+    'journal-skip-warp' = @('RestoreTeleporterJournalPosition', 'restore.player.WarpToPoint(restore.snapshot.position, false, true);', ';')
+    'journal-clear-floor' = @('ClearDrillRooms', 'pendingTeleporterJournalPosition = null;', ';')
 }
 if ($mutations.ContainsKey($NegativeControl)) {
     $mutation = $mutations[$NegativeControl]
@@ -173,7 +219,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; realHarmony = $true
-    boundary = 'Complete native Dungeon.AddRuntimeRoom(IntVector2,GameObject) executes with the real product installer and Harmony transpiler/postfix; actual first IntVector2 constructor and CellData resize calls are patched. Full native HandleCreepyEyeWarp, CreepyEyeController Start/HandlePlayerEntered/HandleAutowarpOut/LateUpdate execute. Complete product Tick/codec/ACK/history/replay/clear and geometry helpers execute. Native room cell stamping, prefab Instantiate, Unity lifecycle scheduling, pathfinding, goop reset, sprites, transport and player warp/teleport are endpoints; fixture invokes real Start after creation and manually resumes IEnumerator after inspecting WaitForSeconds, not wall-clock timing or full PlayerController teleport. Legacy Drill geometry/shape/participant services are stand-ins; shared product ordering, cut, padding and chest state are covered, not the full drill battle. Same-floor recovery uses real CheckpointLocalBlocked and an AST-selected native product journal position if block; peer recovery completion is explicitly simulated, full recovery handshake/layout barrier/profile7 is not executed or accepted. Missing eye geometry skips journal position; later creation does not itself restore that position. No Unity, pixel, Steam, real asset or whole recovery acceptance.'
+    boundary = 'Complete native Dungeon.AddRuntimeRoom(IntVector2,GameObject) executes with the real product installer and Harmony transpiler/postfix; actual first IntVector2 constructor and CellData resize calls are patched. Full native HandleCreepyEyeWarp, CreepyEyeController Start/HandlePlayerEntered/HandleAutowarpOut/LateUpdate execute. Complete product Tick/codec/ACK/history/replay/clear, geometry helpers, TickTeleporterJournalPosition, RestoreTeleporterJournalPosition and CaptureClientJournal execute. AST projections retain actual transaction fields, entry pending-clear, same-floor position block and successful pending installation; the full restore transaction, inventory commit, validation and rollback do not execute. ACK projection executes the original receipt dictionary removal, recovery flag and pending journal clearing, without the full handshake. Capture wallet/inventory/vitals and persistence IO are endpoints; capture position selection is real product code. Native room cell stamping, prefab Instantiate, Unity lifecycle scheduling, pathfinding, goop reset, sprites, transport and player warp/teleport are endpoints; fixture invokes real Start after creation and manually resumes IEnumerator after inspecting WaitForSeconds, not wall-clock timing or full PlayerController teleport. Legacy Drill geometry/shape/participant services are stand-ins; shared product ordering, cut, padding and chest state are covered, not the full drill battle. Peer recovery completion is simulated; full recovery handshake/layout barrier/profile7 is not executed or accepted. No Unity, pixel, Steam, real asset or whole recovery acceptance.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))

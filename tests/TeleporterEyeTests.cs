@@ -20,7 +20,8 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, hosting = true, IsClient, recoveryRuntimeEnabled = true;
         private bool hostContinuationPending, clientHostResumeRequired;
         private object hostCheckpointBarrier, clientCheckpointBarrier;
-        private int hostFloorCounter = 1, manualPeer = 1;
+        private int hostFloorCounter = 1, manualPeer = 1, myFloor = 1;
+        private uint sessionEpoch = 42;
         private byte mySlot = 1;
         private Guid participantId = Guid.NewGuid();
         private sealed class Peer
@@ -42,9 +43,69 @@ namespace EtgMultiplayer
         private static int NetworkRoomKey(IntVector2 point) { return (point.x << 16) ^ point.y; }
         private static int EnvironmentId(byte kind, Chest chest) { return chest.id; }
         private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context) { participantApplications++; }
-        private sealed class RestoreSnapshot { public int floor; public Vector2 position; }
-        private sealed class RestoreContext { public int floor; public RestoreSnapshot snapshot; }
-        private void RestoreNpcOxItems(RestoreContext restore) { }
+        private void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
+        private readonly Guid hostIdentity = Guid.NewGuid();
+        private bool settlementFinalized, localDowned, clientRecoveryRequired;
+        private uint nextHitSequence;
+        private int nextDropId;
+        private ClientRecoveryJournal pendingClientJournal, lastPersistedJournal;
+        private int persistenceCalls;
+        private readonly List<Coroutine> recoveryRoutines = new List<Coroutine>();
+        private sealed class WalletApplication
+        {
+            public Guid BranchId = Guid.NewGuid();
+            public ulong InMemoryAppliedCommit;
+            public long InMemoryAppliedEarned;
+            public uint WalletRevision;
+        }
+        private sealed class RecoveryInventory { public int currency; }
+        private sealed class PlayerVitals
+        {
+            public uint sequence = 1;
+            public float health, maximum, armor;
+            public byte flags;
+        }
+        private sealed class RecoveryDrop { public int operation; public byte[] packet; public bool rejected; }
+        private sealed class PendingDrop { public byte[] packet; public bool rejected; }
+        private sealed class ClientRecoveryJournal
+        {
+            public Guid identity, host, incomeBranch;
+            public byte slot;
+            public uint epoch, hitSequence;
+            public int floor, nativeSaveSlot, nextDrop;
+            public string address;
+            public Vector2 position;
+            public RecoveryInventory inventory;
+            public readonly List<int> npcContributions = new List<int>(), grants = new List<int>();
+            public object npcTransactions;
+            public bool ended;
+            public ulong incomeCommit;
+            public long incomeCumulative;
+            public PlayerVitals vitals;
+            public readonly List<RecoveryDrop> drops = new List<RecoveryDrop>();
+        }
+        private sealed class ClientRecoveryCompletion { public ClientJournalRestore journalReceipt; public PlayerController player; }
+        private readonly WalletApplication wallet = new WalletApplication();
+        private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
+        private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
+        private readonly PlayerVitals localVitals = new PlayerVitals();
+        private const int VitalsRecordSize = 16;
+        private WalletApplication LocalWallet() { return wallet; }
+        private Guid ParticipantForSlot(int slot) { return slot == 0 ? hostIdentity : participantId; }
+        private string ConnectionText(int peer) { return "fixture-peer"; }
+        private static void RequireRecovery(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+        private RecoveryInventory CaptureRecoveryInventory(PlayerController player) { return new RecoveryInventory { currency = player.carriedConsumables.Currency }; }
+        private List<int> CaptureNpcContributions(RecoveryInventory inventory) { return new List<int>(); }
+        private object CaptureLocalNpcTrades() { return null; }
+        private void WriteVitalsRecord(byte[] record, int offset, byte slot, PlayerVitals vitals) { }
+        private PlayerVitals ReadVitalsRecord(byte[] record, int offset) { return new PlayerVitals(); }
+        private Coroutine StartCoroutine(IEnumerator routine)
+        {
+            Coroutine started = new Coroutine { routine = routine };
+            routine.MoveNext(); recoveryRoutines.Add(started); return started;
+        }
+        private void PersistClientRecovery() { persistenceCalls++; lastPersistedJournal = CaptureClientJournal(); }
         private static int checks;
         private static void Check(bool success, string name)
         { checks++; if (!success) throw new Exception("FAIL " + name); Console.WriteLine("PASS " + name); }
@@ -284,6 +345,37 @@ namespace EtgMultiplayer
                 }
         }
 
+        private static ClientJournalRestore PendingJournal(Vector2 target)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            player.transform.position = new Vector3(4f, 5f, 0f);
+            ClientJournalRestore restore = new ClientJournalRestore {
+                player = player, data = GameManager.Instance.Dungeon.data, epoch = Instance.sessionEpoch, floor = Instance.myFloor,
+                snapshot = new ClientRecoveryJournal { floor = Instance.myFloor, position = target }
+            };
+            Instance.pendingClientJournal = restore.snapshot;
+            Instance.clientRecoveryRequired = true;
+            Instance.FixtureBeginJournalRestore();
+            Instance.FixtureRestorePosition(restore, player);
+            Check(restore.positionPending && restore.positionBeforeRoomReplay == player.transform.position
+                && Instance.pendingTeleporterJournalPosition == null && player.warps == 0,
+                "actual position block records missing geometry without installing unfinished transaction");
+            Instance.clientJournalRestores[player] = restore;
+            Instance.FixtureCommitJournalRestore(restore);
+            Check(restore.completed && ReferenceEquals(Instance.pendingTeleporterJournalPosition, restore),
+                "actual success statements retain completed transaction for room replay");
+            return restore;
+        }
+
+        private static Coroutine ExpectJournalWait()
+        {
+            Check(Instance.recoveryRoutines.Count == 1 && Instance.recoveryRoutines[0].routine.Current is WaitForSeconds
+                && ((WaitForSeconds)Instance.recoveryRoutines[0].routine.Current).duration == 0.25f
+                && GameManager.Instance.PrimaryPlayer.warps == 0,
+                "matching created room starts actual quarter second recovery coroutine before warp");
+            return Instance.recoveryRoutines[0];
+        }
+
         private static void RecoveryBoundary()
         {
             EtgMultiplayerPlugin host = Fresh(false); host.CreateTeleporterEyeRoom();
@@ -293,20 +385,134 @@ namespace EtgMultiplayer
             Check(host.sent.Count == 1, "history can send after simulated recovery completion");
             byte[] packet = host.sent[0];
             EtgMultiplayerPlugin client = Fresh(true);
-            RestoreContext restore = new RestoreContext { floor = 1,
-                snapshot = new RestoreSnapshot { floor = 1, position = new Vector2(86f, 14f) } };
-            client.FixtureRestorePosition(restore, GameManager.Instance.PrimaryPlayer);
-            Check(GameManager.Instance.PrimaryPlayer.warps == 0, "actual journal position block skips nonexistent runtime cell");
+            ClientJournalRestore restore = PendingJournal(new Vector2(86f, 14f));
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            ClientRecoveryJournal saved = client.CaptureClientJournal();
+            Check(saved.position.x == 86f && saved.position.y == 14f && saved.inventory.currency == 37
+                && player.transform.position.x == 4f, "full CaptureClientJournal preserves deferred target while body remains at initial position");
+            client.FixtureAcknowledgeJournal(new ClientRecoveryCompletion { journalReceipt = restore, player = player });
+            Check(client.pendingClientJournal == null && !client.clientRecoveryRequired && client.clientJournalRestores.Count == 0
+                && ReferenceEquals(client.pendingTeleporterJournalPosition, restore),
+                "actual ACK cleanup projection removes journal and dictionary without losing retained eye transaction");
+            client.PersistClientRecovery();
+            Check(client.lastPersistedJournal.position.x == 86f && client.lastPersistedJournal.position.y == 14f,
+                "ACK immediate persistence endpoint captures deferred target instead of spawn position");
             Deliver(client, packet); client.clientHostResumeRequired = true; client.TickDrillRooms();
             Check(GameManager.Instance.Dungeon.data.rooms.Count == 0 && client.acknowledgements.Count == 0,
                 "actual checkpoint blocked property defers eye replay during host resume");
             client.clientHostResumeRequired = false; client.TickDrillRooms();
-            Check(GameManager.Instance.Dungeon.data.rooms.Count == 1 && GameManager.Instance.PrimaryPlayer.warps == 0,
-                "creation after simulated handshake builds geometry but does not replay skipped journal position");
-            client.FixtureRestorePosition(restore, GameManager.Instance.PrimaryPlayer);
-            Check(GameManager.Instance.PrimaryPlayer.warps == 1, "isolated actual journal position block can use an already present eye cell");
-            restore.snapshot.floor = 0; client.FixtureRestorePosition(restore, GameManager.Instance.PrimaryPlayer);
-            Check(GameManager.Instance.PrimaryPlayer.warps == 1, "journal position projection does not warp across floors");
+            Coroutine delayed = ExpectJournalWait();
+            CreepyEyeController eye = UnityEngine.Object.Instances[0].GetComponent<CreepyEyeController>();
+            eye.FixtureStart();
+            player.afterWarp = delegate { player.CurrentRoom.Enter(player); };
+            Check(!delayed.routine.MoveNext() && player.warps == 1 && player.transform.position.x == 86f
+                && player.transform.position.y == 14f && client.pendingTeleporterJournalPosition == null
+                && client.persistenceCalls == 2 && client.lastPersistedJournal.position.x == 86f,
+                "actual delayed recovery survives ACK clearing and persists actual warp once");
+            Check(eye.routines.Count == 1 && ((WaitForSeconds)eye.routines[0].routine.Current).duration == 15f,
+                "explicit warp-entry endpoint invokes real Start subscription after lifecycle wait");
+            Deliver(client, packet); client.TickDrillRooms();
+            Check(player.warps == 1 && client.recoveryRoutines.Count == 1,
+                "duplicate room packet cannot replay journal warp");
+            ClientJournalRestore present = new ClientJournalRestore { floor = 1,
+                snapshot = new ClientRecoveryJournal { floor = 1, position = new Vector2(87f, 15f) } };
+            client.FixtureRestorePosition(present, player);
+            Check(player.warps == 2 && !present.positionPending, "already present native cell keeps immediate journal warp path");
+            present.snapshot.floor = 0; client.FixtureRestorePosition(present, player);
+            Check(player.warps == 2 && !present.positionPending, "journal position projection does not warp across floors");
+        }
+
+        private static void RecoveryMovement()
+        {
+            foreach (bool roomCreated in new[] { false, true })
+            {
+                EtgMultiplayerPlugin client = Fresh(true);
+                PendingJournal(new Vector2(192f, 94f));
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                Coroutine delayed = null;
+                if (roomCreated)
+                {
+                    Deliver(client, DrillRoomWire.Build(Eye(1), ProtocolRevision)); client.TickDrillRooms();
+                    delayed = ExpectJournalWait();
+                }
+                player.transform.position = new Vector3(6f, 5f, 0f);
+                client.clientHostResumeRequired = true; client.TickDrillRooms();
+                Check(client.pendingTeleporterJournalPosition == null,
+                    "per-tick movement invalidates journal even while checkpoint gate blocks replay " + roomCreated);
+                player.transform.position = new Vector3(4f, 5f, 0f);
+                client.clientHostResumeRequired = false;
+                if (roomCreated) delayed.routine.MoveNext();
+                else { Deliver(client, DrillRoomWire.Build(Eye(1), ProtocolRevision)); client.TickDrillRooms(); }
+                Check(player.warps == 0 && client.pendingTeleporterJournalPosition == null && client.persistenceCalls == 0,
+                    "moving away then returning never revives cancelled eye recovery " + roomCreated);
+                Check(client.CaptureClientJournal().position.x == 4f, "cancelled recovery capture saves actual returned position " + roomCreated);
+            }
+            EtgMultiplayerPlugin waiting = Fresh(true);
+            PendingJournal(new Vector2(192f, 94f));
+            Deliver(waiting, DrillRoomWire.Build(Eye(1), ProtocolRevision)); waiting.TickDrillRooms();
+            Coroutine recheck = ExpectJournalWait();
+            GameManager.Instance.PrimaryPlayer.transform.position = new Vector3(7f, 5f, 0f);
+            recheck.routine.MoveNext();
+            Check(GameManager.Instance.PrimaryPlayer.warps == 0 && waiting.pendingTeleporterJournalPosition == null,
+                "coroutine rechecks movement after wait without requiring an intervening room tick");
+            EtgMultiplayerPlugin capture = Fresh(true);
+            PendingJournal(new Vector2(192f, 94f));
+            GameManager.Instance.PrimaryPlayer.transform.position = new Vector3(8f, 5f, 0f);
+            ClientRecoveryJournal moved = capture.CaptureClientJournal();
+            Check(capture.pendingTeleporterJournalPosition == null && moved.position.x == 8f && moved.position.y == 5f,
+                "full CaptureClientJournal invalidates movement before selecting saved position");
+        }
+
+        private static void RecoveryOwnership()
+        {
+            foreach (string change in new[] { "epoch", "floor", "data", "player", "session", "clear", "new-restore" })
+            {
+                EtgMultiplayerPlugin client = Fresh(true);
+                PendingJournal(new Vector2(192f, 94f));
+                PlayerController original = GameManager.Instance.PrimaryPlayer;
+                Deliver(client, DrillRoomWire.Build(Eye(1), ProtocolRevision)); client.TickDrillRooms();
+                Coroutine delayed = ExpectJournalWait();
+                if (change == "epoch") client.sessionEpoch++;
+                else if (change == "floor") client.myFloor++;
+                else if (change == "data") GameManager.Instance.Dungeon.data = new DungeonData(64, 64);
+                else if (change == "player") GameManager.Instance.PrimaryPlayer = new PlayerController();
+                else if (change == "session") client.sessionStarted = false;
+                else if (change == "clear") client.ClearDrillRooms();
+                else client.FixtureBeginJournalRestore();
+                client.TickDrillRooms(); delayed.routine.MoveNext();
+                Check(client.pendingTeleporterJournalPosition == null && original.warps == 0 && client.persistenceCalls == 0,
+                    "actual ownership or lifecycle cancellation retires pending coroutine " + change);
+            }
+            EtgMultiplayerPlugin replacement = Fresh(true);
+            PendingJournal(new Vector2(192f, 94f));
+            Deliver(replacement, DrillRoomWire.Build(Eye(1), ProtocolRevision)); replacement.TickDrillRooms();
+            Coroutine old = ExpectJournalWait();
+            ClientJournalRestore current = PendingJournal(new Vector2(226f, 14f));
+            old.routine.MoveNext();
+            Check(ReferenceEquals(replacement.pendingTeleporterJournalPosition, current)
+                && GameManager.Instance.PrimaryPlayer.warps == 0, "old coroutine cannot consume a newer successful recovery transaction");
+            Deliver(replacement, DrillRoomWire.Build(Eye(2, 214, 10), ProtocolRevision)); replacement.TickDrillRooms();
+            Check(replacement.recoveryRoutines.Count == 2, "new recovery only schedules against its matching eye room");
+            replacement.recoveryRoutines[1].routine.MoveNext();
+            Check(GameManager.Instance.PrimaryPlayer.warps == 1 && GameManager.Instance.PrimaryPlayer.transform.position.x == 226f,
+                "new transaction receives its own replay destination");
+        }
+
+        private static void RecoveryRoomMatch()
+        {
+            EtgMultiplayerPlugin client = Fresh(true);
+            ClientJournalRestore restore = PendingJournal(new Vector2(192f, 94f));
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            data.cellData = BraveUtility.MultidimensionalArrayResize(data.cellData, data.Width, data.Height, 300, 160);
+            RoomHandler unrelated = Room(190, 92);
+            data.cellData[192][94] = new CellData(new IntVector2(192, 94), CellType.FLOOR) { parentRoom = unrelated };
+            Deliver(client, DrillRoomWire.Build(Eye(1, 214, 10), ProtocolRevision)); client.TickDrillRooms();
+            Check(client.recoveryRoutines.Count == 0 && ReferenceEquals(client.pendingTeleporterJournalPosition, restore),
+                "valid floor cell belonging to another room cannot trigger eye recovery");
+            Deliver(client, DrillRoomWire.Build(Eye(2), ProtocolRevision)); client.TickDrillRooms();
+            Coroutine matching = ExpectJournalWait(); matching.routine.MoveNext();
+            Check(GameManager.Instance.PrimaryPlayer.warps == 1 && GameManager.Instance.PrimaryPlayer.CurrentRoom.area.basePosition.x == 180,
+                "pending recovery waits for exact parentRoom created by replay");
         }
 
         public static int Main()
@@ -315,6 +521,7 @@ namespace EtgMultiplayer
             {
                 Fresh(false); Instance.InstallEyeFixture(new Harmony("etgm.1063.eye"));
                 Codec(); NativeCreation(); CreationReplay(); DeliveryAndLegacy(); NativeReturn(); RecoveryBoundary();
+                RecoveryMovement(); RecoveryOwnership(); RecoveryRoomMatch();
                 Console.WriteLine("TELEPORTER_EYE checks=" + checks + " failures=0 boundary=NATIVE_METHODS_ENGINE_ENDPOINTS");
                 return 0;
             }
