@@ -68,8 +68,8 @@ namespace EtgMultiplayer
                 "decoded host journal grants no runtime owner or delivery authority");
             Check(BitConverter.ToUInt16(PackRecoveryFile(4, encoded), 4) == 2
                 && BitConverter.ToUInt16(PackRecoveryFile(1, encoded), 4) == 14
-                && BitConverter.ToUInt16(PackRecoveryFile(2, encoded), 4) == 12,
-                "local host evidence has independent v2 framing alongside checkpoint v14 and client v12");
+                && BitConverter.ToUInt16(PackRecoveryFile(2, encoded), 4) == 13,
+                "local host evidence has independent v2 framing alongside checkpoint v14 and client v13");
             byte[] oldHostNpc = PackRecoveryFile(4, encoded); oldHostNpc[4] = 1;
             Check(UnpackRecoveryFile(4, oldHostNpc) == null, "legacy kind-four v1 is rejected before decoding or overwriting");
             byte[] suffix = new byte[encoded.Length + 1]; Array.Copy(encoded, suffix, encoded.Length);

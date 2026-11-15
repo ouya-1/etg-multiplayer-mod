@@ -175,6 +175,7 @@ namespace EtgMultiplayer
         private void InstallPickupHooks(Harmony harmony)
         {
             InstallSpiceHooks(harmony);
+            InstallNpcJailKeyHooks(harmony);
             BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
             Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(typeof(Gun).GetMethod("DropGun", all),
@@ -209,7 +210,8 @@ namespace EtgMultiplayer
                 if (!typeof(Gun).IsAssignableFrom(type) && !typeof(PassiveItem).IsAssignableFrom(type)
                     && !typeof(PlayerItem).IsAssignableFrom(type) && !typeof(HealthPickup).IsAssignableFrom(type)
                     && !typeof(AmmoPickup).IsAssignableFrom(type) && !typeof(KeyBulletPickup).IsAssignableFrom(type)
-                    && !typeof(CurrencyPickup).IsAssignableFrom(type)) continue;
+                    && !typeof(CurrencyPickup).IsAssignableFrom(type)
+                    && !typeof(NPCCellKeyItem).IsAssignableFrom(type)) continue;
                 MethodInfo pickup = type.GetMethod("Pickup", all | BindingFlags.DeclaredOnly,
                     null, new Type[] { typeof(PlayerController) }, null);
                 if (pickup == null || pickup.IsAbstract) continue;
@@ -551,12 +553,20 @@ namespace EtgMultiplayer
             bool npcHandled = false;
             FilterAuthorizedNpcPickup(pickup, player, ref npcHandled);
             if (npcHandled) return false;
+            NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
+            if (jailKey != null && jailKey.IsBeingDestroyed) return false;
             int instanceId = pickup.GetInstanceID();
             if (pendingLocalDrops.ContainsKey(instanceId) || retiredPickupObjects.Contains(instanceId)) return false;
             foreach (PendingDrop drop in pendingDrops.Values)
                 if (drop.escrow.pickup == pickup) return false;
             NetPickup entry;
-            if (!netPickupsByObject.TryGetValue(instanceId, out entry)) return true;
+            if (!netPickupsByObject.TryGetValue(instanceId, out entry))
+            {
+                if (!(pickup is NPCCellKeyItem)) return true;
+                if (IsClient) return false;
+                RegisterPersonalWorldLoot(pickup, CapturePickupState(pickup), false);
+                if (!netPickupsByObject.TryGetValue(instanceId, out entry)) return false;
+            }
             if (entry.owner != Guid.Empty && entry.owner != participantId) return false;
             if (player == null || player != GameManager.Instance.PrimaryPlayer || player.healthHaver.IsDead
                 || localDowned || settlementPending || settlementFinalized
@@ -587,7 +597,14 @@ namespace EtgMultiplayer
                 TracePedestalClaim(IsClient ? mySlot : 0, entry, "request");
             }
             entry.claimSentAt = Time.unscaledTime;
-            SendWorldPacket(BuildPickupControl(MsgPickupClaim, entry.netId), manualPeer);
+            byte[] packet = BuildPickupControl(MsgPickupClaim, entry.netId);
+            if (entry.pickup is NPCCellKeyItem)
+            {
+                Vector2 position = entry.pickup.transform.position;
+                Array.Copy(BitConverter.GetBytes(position.x), 0, packet, 12, 4);
+                Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 16, 4);
+            }
+            SendWorldPacket(packet, manualPeer);
         }
 
         private bool ClaimIsInReach(int slot, NetPickup entry)
@@ -605,7 +622,12 @@ namespace EtgMultiplayer
                 if ((vitals.flags & 1) != 0) return false;
                 offset = vitals.hitboxOffset;
             }
-            return ((Vector2)remote.netPos + offset - (Vector2)entry.pickup.transform.position).sqrMagnitude <= 9f;
+            if (((Vector2)remote.netPos + offset - (Vector2)entry.pickup.transform.position).sqrMagnitude <= 9f)
+                return true;
+            if (!(entry.pickup is NPCCellKeyItem)) return false;
+            RoomHandler keyRoom = entry.pickup.transform.position.GetAbsoluteRoom();
+            RoomHandler remoteRoom = remote.netPos.GetAbsoluteRoom();
+            return keyRoom != null && remoteRoom != null && keyRoom != remoteRoom;
         }
 
         private void HandlePickupClaim(byte[] packet, PeerHandle source)
@@ -622,6 +644,13 @@ namespace EtgMultiplayer
             }
             NetPickup entry;
             if (!netPickupsById.TryGetValue(id, out entry) || entry.claimed) return;
+            if (entry.pickup is NPCCellKeyItem && entry.owner == connection.participantId)
+            {
+                Vector2 position = new Vector2(BitConverter.ToSingle(packet, 12), BitConverter.ToSingle(packet, 16));
+                if (!IsFinite(position.x) || !IsFinite(position.y)) return;
+                entry.position = position;
+                AlignSharedPickup(entry);
+            }
             if ((entry.owner != Guid.Empty && entry.owner != connection.participantId)
                 || !ClaimIsInReach(connection.assignedSlot, entry))
             {
@@ -952,6 +981,7 @@ namespace EtgMultiplayer
                 if (entry.pickupObjectId != state.pickupId || entry.pedestalVariant != packet[23]) return;
                 if (owner == Guid.Empty && entry.owner != Guid.Empty) ShowPublishedPickup(entry);
                 if (entry.owner != owner) return;
+                if (entry.pickup is NPCCellKeyItem) return;
                 entry.position = position;
                 if (entry.pedestalVariant != 0) return;
                 if (entry.debris != null && entry.debris.Static) AlignSharedPickup(entry);
@@ -1076,6 +1106,12 @@ namespace EtgMultiplayer
         {
             if (completedPickupGrants.Contains(id)) return;
             bool mine = outcome.slot <= MaxPeers && outcome.winner == participantId && participantId != Guid.Empty;
+            if (outcome.state.pickupId == NpcJailKeyId)
+            {
+                int sourceFloor = (int)outcome.state.extra[0];
+                if (mine && sourceFloor > myFloor) return;
+                if (sourceFloor < myFloor) mine = false;
+            }
             if (mine)
             {
                 // P2-4 (H3): a precondition that is not met *yet* is not a lost reward.

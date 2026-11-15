@@ -150,6 +150,7 @@ public class GameManager
 public class HealthHaver { public bool IsDead; }
 public class PlayerController { public HealthHaver healthHaver=new HealthHaver(); public bool IsGhost,IsInputOverridden; }
 public class PickupObject : Component,IPlayerInteractable { public int PickupObjectId; }
+public class NPCCellKeyItem : PickupObject { }
 public class DebrisObject : Component { public bool Static; }
 public class PickupObjectDatabase
 {

@@ -331,6 +331,7 @@ public class PickupObject : BraveBehaviour
     }
 }
 public interface IGunInheritable { void InheritData(Gun gun); }
+public class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
 public static class ArkController { public static bool IsResettingPlayers; }
 public class Projectile { }
 public class ProjectileModule

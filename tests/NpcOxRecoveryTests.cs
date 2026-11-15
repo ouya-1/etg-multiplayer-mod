@@ -376,6 +376,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const int NpcJailKeyId = 392;
+        private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
         public static EtgMultiplayerPlugin Instance;
         private const byte RecoveryKindNpcHost = 4;
         private const ushort NpcHostJournalFormat = 2;

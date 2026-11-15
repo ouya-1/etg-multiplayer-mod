@@ -48,6 +48,8 @@ namespace UnityEngine
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
         public static Vector3 zero { get { return new Vector3(); } }
         public static Vector3 one { get { return new Vector3(1, 1, 1); } }
+        public RoomHandler GetAbsoluteRoom()
+        { return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(((Vector2)this).ToIntVector2(VectorConversions.Floor)); }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
         public static Vector3 operator +(Vector3 first, Vector3 second) { return new Vector3(first.x + second.x, first.y + second.y, first.z + second.z); }
@@ -158,6 +160,7 @@ public class PassiveItem : PickupObject, IPlayerInteractable { }
 public class PlayerItem : PickupObject, IPlayerInteractable { }
 public class CurrencyPickup : PickupObject { }
 public class KeyBulletPickup : PickupObject { }
+public class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
 public class HealthPickup : PickupObject { }
 public class DebrisObject : Component
 {
@@ -279,6 +282,10 @@ namespace EtgMultiplayer
 #endif
         }
         private static byte EquipmentKind(PickupObject pickup) { return pickup is Gun ? (byte)1 : (byte)2; }
+        private static PickupState CapturePickupState(PickupObject pickup)
+        { throw new NotSupportedException("No jail source in sell fixture"); }
+        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool bossReward)
+        { throw new NotSupportedException("No jail source in sell fixture"); }
 #if !SELL_PRESENTATION
         private static PickupState ReadPickupMessage(byte[] packet, out int operation, out Vector2 position)
         {

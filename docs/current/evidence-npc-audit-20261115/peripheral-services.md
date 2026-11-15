@@ -25,11 +25,11 @@ shared_auto_002 Generic Jailed NPC-3801349073400695561的variant8/9/10绑定Ledg
 
 InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemDrops→AIActor:2697/2720死亡SpawnDebris。NPCCellKeyItem:33离房自动拾取、:75碰撞、:124 AcquirePuzzleItem，PlayerController:5161存additionalItems。InteractableLock:198消耗本人的钥匙并广播本端npcCellUnlocked，Ledge FSM-5605076864468643732经Core Switch 2写个人完成旗。
 
-当前PickupState分类、Pickups具体类hook/登记和WorldLoot扫描均不收392；货币SpawnItem/Trigger/SpawnDebris观察与宣告接收限定CurrencyPickup，不能代替。客机本地敌人隔离、复制体禁奖励；DoorLock只同步普通锁，明确排除NPC_JAIL。DropPuzzleItem未找到反编译调用者，掉坑重生需先有本端钥匙，不能补首次来源。恢复普通装备也不保该additionalItems。
+首次核对时PickupState分类、Pickups具体类hook/登记和WorldLoot扫描不收392；货币链不能代替。客机本地敌人隔离、复制体禁奖励；DoorLock只同步普通锁，排除NPC_JAIL。DropPuzzleItem未找到反编译调用者，掉坑重生不能补首次来源，普通装备恢复也不保additionalItems；该缺链现由下述PR1071修复。
 
 因此双方任务阶段一致、正常生成上述监牢且客机无旧钥匙时，击杀携钥敌人后存在源码缺链。最低完整修复需要个人392分发、正常Acquire/消费以及同层已持有/已消费恢复；仅增加kind4会漏掉扫描前自动拾取。其它NPC监牢可能共用此链，但尚未逐个核完全部放置，不扩称所有救援失败。
 
-392现为#1065：r2来源/领取/掉坑、同层持有/消费及非活跃NPC恢复已独立20case/69项零失败，四负控5/20/3/7行为失败；格式与当前main整合仍待验，旧r1不覆盖新增距离/激活问题。未用WINDOW，N/T不适用；不改写旧原生失败或行政关闭状态。
+392现已#1065/PR1071合关4/4：来源/领取/掉坑、持有/消费及非活跃NPC恢复独立69/0、四负控5/20/3/7；CJ13兼容12，最终499源编译/个人477/修订schema21均通过限定检查。旧schema19/0交易替身不合法，保有限边界；源码已合入、实机未验。统一主机监牢布局下每端有个人实体锁，原生锁生成后不再按救援旗筛钥匙；本人消费后读写本端真旗，不需再按客机旧阶段删钥匙。未用WINDOW，不改旧失败。
 
 ## Gunsling King与旧验证入口
 
