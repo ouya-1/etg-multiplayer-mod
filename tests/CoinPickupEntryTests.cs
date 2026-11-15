@@ -47,6 +47,10 @@ namespace EtgMultiplayer
     public struct PeerHandle { }
     public partial class EtgMultiplayerPlugin
     {
+        private static class ArkController { public static bool IsResettingPlayers { get { return false; } } }
+        private sealed class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
+        private static NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
+        private bool CanUseLocalNpc(PlayerController player) { throw new NotSupportedException("Personal NPC pickup is outside the coin fixture."); }
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, applyingPickupGrant, ClientRecoveryBlocked, CheckpointLocalBlocked;
         private bool IsClient = true, pendingStartSeen, localDowned, settlementPending, settlementFinalized;

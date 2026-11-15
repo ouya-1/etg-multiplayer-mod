@@ -284,6 +284,7 @@ namespace EtgMultiplayer
         // reconnect (review P1-02/P1-05).
         private sealed class PendingEnvironmentRequest
         {
+            public NpcPersonalVariant personalVariant;
             public TorchEvent torch;
             public DemonFaceWaterEvent demonFaceWater;
             public byte[] packet;
@@ -399,6 +400,7 @@ namespace EtgMultiplayer
                         || request.packet[25] == KickableWire.EnvironmentKind
                         || request.packet[25] == TorchWire.EnvironmentKind
                         || request.packet[25] == DemonFaceWaterWire.EnvironmentKind
+                        || request.personalVariant != null
                         || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
                     SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
@@ -456,6 +458,12 @@ namespace EtgMultiplayer
                     byte answer = ApplyDemonFaceWaterRequest(request.demonFaceWater);
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, request.demonFaceWater.Id, 0f);
+                }
+                else if (request.personalVariant != null)
+                {
+                    byte answer = ApplyNpcPersonalVariant(request.personalVariant, queue.connection.participantId);
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn, request.personalVariant.source, 0f);
                 }
                 else ApplyEnvironmentRequest(request.packet, request.slot, request.txn, request.source);
                 // The native Break()/damage is 5-8ms and runs here, not in the pump:
@@ -872,6 +880,7 @@ namespace EtgMultiplayer
         private static int EnvironmentId(byte kind, Component component)
         {
             if (component == null || component.transform == null) return 0;
+            if (IsNpcPersonalReward(component)) return 0;
             if (kind == EnvironmentMinor)
             {
                 int kickable = KickableEnvironmentId(component);
@@ -1151,6 +1160,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
+            NpcPersonalRewardSource personal = NpcPersonalSource(__instance);
+            if (personal != null) return personal.variantRequest == 0;
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return false;
             if (!plugin.IsClient || plugin.replayingEnvironment) return true;
@@ -1183,6 +1194,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingEnvironment) return true;
+            NpcPersonalRewardSource personal = NpcPersonalSource(__instance);
+            if (personal != null) return personal.variantRequest == 0;
             // Client-side bullet/explosion damage on a major breakable becomes
             // a host request; the host applies it natively and broadcasts the
             // resulting HP stage back to everyone.
@@ -1204,6 +1217,11 @@ namespace EtgMultiplayer
         private void HandleEnvironmentRequest(byte[] packet, Peer connection)
         {
             if (IsClient || !hosting || connection == null || connection.assignedSlot <= 0) return;
+            if (IsNpcPersonalVariantPacket(packet))
+            {
+                HandleNpcPersonalVariantRequest(packet, connection);
+                return;
+            }
             if (packet == null || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
             if (packet[25] == EnvironmentCursePot)
             {
@@ -1756,10 +1774,23 @@ namespace EtgMultiplayer
             catch (Exception e) { LogBoth("Chest request failed: " + e.Message); return false; }
         }
 
-        public static bool ChestOpenPrefix(Chest __instance)
+        public static bool ChestOpenPrefix(Chest __instance, PlayerController __0 = null)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            NpcPersonalRewardSource personalSource = NpcPersonalSource(__instance);
+            if (personalSource != null)
+            {
+                if (personalSource.variantApplying && !plugin.IsClient) return true;
+                if (personalSource.variantRequest != 0) return false;
+                if (personalSource.player != __0 || !plugin.CanUseLocalNpc(__0)) return false;
+                if (plugin.IsClient && __instance.IsGlitched)
+                {
+                    plugin.RequestNpcPersonalVariant(__instance, null, true);
+                    return false;
+                }
+                return true;
+            }
             if (plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, __instance))) return false;
             if (plugin.replayingEnvironment) return true;
             if (!plugin.IsClient)
@@ -1794,6 +1825,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted
                 || __instance == null || !__instance.IsOpen) return;
+            if (IsNpcPersonalReward(__instance)) return;
             int id = EnvironmentId(EnvironmentChest, __instance);
             if (id <= 0 || plugin.IsChestCarrySourceTerminal(id)) return;
             EnvironmentState state;
@@ -2123,6 +2155,7 @@ namespace EtgMultiplayer
             }
             if (!pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
             pendingEnvironmentRequests.Remove(txn);
+            if (IsNpcPersonalVariantPacket(pending.packet)) CompleteNpcPersonalVariant(txn, status);
             if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
             {
                 environmentRequestAcks++;
@@ -2139,7 +2172,8 @@ namespace EtgMultiplayer
         {
             List<uint> answered = null;
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
-                if (request.Value.id == id && (status == 0 || request.Value.packet[24] == status))
+                if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
+                    && (status == 0 || request.Value.packet[24] == status))
                 {
                     if (answered == null) answered = new List<uint>();
                     answered.Add(request.Key);
@@ -2551,6 +2585,7 @@ namespace EtgMultiplayer
             {
                 ClientEnvironmentRequest request = pendingEnvironmentRequests[expired[i]];
                 pendingEnvironmentRequests.Remove(expired[i]);
+                if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
                 // A request that ran out of time is a failure, not a success:
                 // count it and report it without pretending the host answered.
                 environmentRequestExpired++;
@@ -2569,6 +2604,7 @@ namespace EtgMultiplayer
         private void PublishBreakable(Component component, byte kind, bool destroyed, float hitPoints)
         {
             if (component == null || !sessionStarted || IsClient) return;
+            if (IsNpcPersonalReward(component)) return;
             int id = EnvironmentId(kind, component);
             if (id <= 0) return;
             EnvironmentState state;

@@ -51,12 +51,14 @@ namespace EtgMultiplayer
             InstallNpcResponseHooks(harmony);
             InstallNpcConversationLockHooks(harmony);
             InstallNpcModeServiceHooks(harmony);
+            InstallNpcPersonalRewardHooks(harmony);
         }
 
         partial void InstallNpcTalkAdmissionHooks(Harmony harmony);
         partial void InstallNpcResponseHooks(Harmony harmony);
         partial void InstallNpcConversationLockHooks(Harmony harmony);
         partial void InstallNpcModeServiceHooks(Harmony harmony);
+        partial void InstallNpcPersonalRewardHooks(Harmony harmony);
 
         private bool CanUseLocalNpc(PlayerController player)
         {

@@ -299,6 +299,16 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalRewardSource
+        { public PlayerController player; public uint variantRequest; public bool variantApplying; }
+        private sealed class NpcPersonalChestData : CachedChestData
+        { public NpcPersonalChestData(Chest chest) : base(chest) { } }
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private void StartNpcPersonalChestCarry(ChestTeleporterItem item) { }
+        private bool CanUseLocalNpc(PlayerController player) { throw new NotSupportedException("Personal NPC chest is outside the source retirement fixture."); }
+        private bool RequestNpcPersonalVariant(Chest chest, object contents, bool glitch)
+        { throw new NotSupportedException("Personal NPC variant is outside the source retirement fixture."); }
         private const int MaxPeers = 3, EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
         private const int EnvironmentIndexCapacity = 4096, EnvironmentReplaysPerFrame = 1;
         private const int EnvironmentReplayMaxAttempts = 8, EnvironmentReplayGiveUpLogCap = 8;

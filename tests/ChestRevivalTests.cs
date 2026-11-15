@@ -474,6 +474,13 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin : MonoBehaviour
     {
+        private sealed class NpcPersonalRewardSource
+        { public PlayerController player; public uint variantRequest; public bool variantApplying; }
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private bool CanUseLocalNpc(PlayerController player) { throw new NotSupportedException("Personal NPC chest is outside the revival fixture."); }
+        private bool RequestNpcPersonalVariant(Chest chest, object contents, bool glitch)
+        { throw new NotSupportedException("Personal NPC variant is outside the revival fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private const byte EnvironmentTruthChestUnsealed = 8;
         private bool IsClient { get; set; }

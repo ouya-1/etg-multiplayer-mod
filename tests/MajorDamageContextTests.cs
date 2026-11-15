@@ -117,6 +117,12 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalVariant { public int source; }
+        private sealed class NpcPersonalRewardSource { public uint variantRequest; }
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        { throw new NotSupportedException("Personal NPC request is outside the major damage fixture."); }
         private const uint Magic = 0x4D475445;
         private const byte EnvironmentTruthChestUnsealed = 8;
         private sealed class Peer

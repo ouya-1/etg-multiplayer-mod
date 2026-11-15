@@ -183,6 +183,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static bool IsNpcPersonalReward(Component component) { return false; }
         public static EtgMultiplayerPlugin Instance;
         private bool IsClient { get { return HasManualPeer; } }
         private bool HasManualPeer, sessionStarted;

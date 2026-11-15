@@ -55,6 +55,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static bool IsNpcPersonalReward(Component component) { return false; }
         private static EtgMultiplayerPlugin Instance;
         private readonly List<MinorBreakable> minorList = new List<MinorBreakable>();
         private readonly List<MajorBreakable> majorList = new List<MajorBreakable>();

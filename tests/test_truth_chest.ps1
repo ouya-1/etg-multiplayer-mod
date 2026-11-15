@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceRevision = '',
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [switch]$PositiveOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
@@ -57,6 +58,7 @@ $scratch = [Collections.Generic.List[string]]::new()
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 $report = [ordered]@{
     status = 'NOT_RUN'
+    positiveOnly = $PositiveOnly.IsPresent
     sourceRevision = $(if ($revision) { $revision } else { 'WORKTREE' })
     sourceDirectory = $project
     fixtureDirectory = $PSScriptRoot
@@ -264,6 +266,7 @@ try {
             @{name='opened-with-lock'; unit='product'; before='ApplyTruthChestUnseal(chest);';
                 after='GC.KeepAlive(chest);'; expected='Opened arriving first clears truth lock without native loot'}
         )
+        if ($PositiveOnly) { $mutations = @() }
         foreach ($mutation in $mutations) {
             $units = @{product=$product; truth=$truth; native=$native}
             $text = $units[$mutation.unit]
