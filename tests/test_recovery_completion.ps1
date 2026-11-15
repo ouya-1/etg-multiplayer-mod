@@ -166,6 +166,8 @@ try {
         $define += ';CLONE_RECOVERY'; $main = 'CloneRecoveryMain'
     }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
+        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
+        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/define:$define", "/main:$main", "/out:$exe") + $compiled
     $result.compiledInputs = $compiled
     $compileLog = @(& $compiler @arguments 2>&1 | ForEach-Object { [string]$_ })
