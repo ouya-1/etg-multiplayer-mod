@@ -108,6 +108,8 @@ namespace EtgMultiplayer
                 cookieRevivingPlayer = player;
                 try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
                 finally { cookieRevivingPlayer = null; }
+                gunSoulPreparedPlayer = player;
+                gunSoulPreparedSequence = plan.frame.sequence;
                 player.CurrentInputState = PlayerInputState.NoInput;
             }
             plan.localReady = pendingGunSoulBonfire == null;
@@ -236,6 +238,9 @@ namespace EtgMultiplayer
             if (clientRecoveryRequired && !clientHostResumeRequired) BeginGunSoulWorldRecovery();
             if (!clientHostResumeRequired && gunSoulReset == null && frame.phase > 1
                 && frame.sequence > gunSoulCompletedSequence)
+                BeginGunSoulWorldRecovery();
+            if (!clientHostResumeRequired && gunSoulReset != null && frame.phase == 3
+                && frame.sequence == gunSoulReset.frame.sequence && !gunSoulReset.localDone && !gunSoulReset.running)
                 BeginGunSoulWorldRecovery();
             if (gunSoulWorldRecovering || !GunSoulLivePlayerReady())
             {

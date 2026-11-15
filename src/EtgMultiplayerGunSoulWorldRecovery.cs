@@ -56,12 +56,19 @@ namespace EtgMultiplayer
         private IEnumerator gunSoulWorldRecoveryRoutine;
         private uint gunSoulWorldObjectSequence, gunSoulWorldHistoryApplied, gunSoulPersonalSequence;
         private uint gunSoulWorldOnlineStartSequence;
+        private PlayerController gunSoulPreparedPlayer;
+        private uint gunSoulPreparedSequence;
         private bool gunSoulWorldRecovering, gunSoulWorldRecoveryReady, gunSoulWorldOnlineResultApplied;
         private float gunSoulWorldRequestAt;
 
         private uint CaptureGunSoulPersonalSequence() { return gunSoulPersonalSequence; }
 
-        private void RestoreGunSoulPersonalSequence(uint sequence) { gunSoulPersonalSequence = sequence; }
+        private void RestoreGunSoulPersonalSequence(uint sequence)
+        {
+            gunSoulPersonalSequence = sequence;
+            gunSoulPreparedPlayer = null;
+            gunSoulPreparedSequence = 0;
+        }
 
         private void CommitGunSoulRecoveryRevival(uint sequence) { gunSoulPersonalSequence = sequence; }
 
@@ -436,11 +443,16 @@ namespace EtgMultiplayer
             Vector3 position;
             if (localGunSoulWaiting && TryGetGunSoulRecoveryRevival(localVitals.deaths, out sequence, out position))
             {
-                RecoverCoopPitFall(player);
-                RestoreCoopStatusLayer(player);
-                cookieRevivingPlayer = player;
-                try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                finally { cookieRevivingPlayer = null; }
+                if (gunSoulPreparedPlayer != player || gunSoulPreparedSequence != sequence)
+                {
+                    RecoverCoopPitFall(player);
+                    RestoreCoopStatusLayer(player);
+                    cookieRevivingPlayer = player;
+                    try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
+                    finally { cookieRevivingPlayer = null; }
+                    gunSoulPreparedPlayer = player;
+                    gunSoulPreparedSequence = sequence;
+                }
                 player.transform.position = position;
                 player.Reinitialize();
                 player.ForceChangeRoom(position.GetAbsoluteRoom());
@@ -538,6 +550,8 @@ namespace EtgMultiplayer
             gunSoulWorldReceipts.Clear();
             gunSoulRecoveryResults.Clear();
             gunSoulWorldObjectSequence = gunSoulWorldHistoryApplied = gunSoulPersonalSequence = 0;
+            gunSoulPreparedPlayer = null;
+            gunSoulPreparedSequence = 0;
             CompleteGunSoulWorldRecovery();
         }
     }
