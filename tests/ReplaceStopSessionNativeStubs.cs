@@ -16,6 +16,8 @@ namespace UnityEngine
         public static GUILayoutOption Height(float value) { return new GUILayoutOption(); }
         public static bool Button(string label, GUIStyle style, params GUILayoutOption[] options)
         { buttonCalls++; return click; }
+        public static bool Button(string label, params GUILayoutOption[] options)
+        { buttonCalls++; return click; }
     }
 }
 namespace EtgMultiplayer
