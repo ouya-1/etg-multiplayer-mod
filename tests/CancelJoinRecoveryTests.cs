@@ -151,21 +151,27 @@ namespace EtgMultiplayer
         {
             foreach (bool browser in new[] { false, true })
                 foreach (bool target in new[] { false, true })
-                {
-                    EtgMultiplayerPlugin client = Fresh(target); client.SeedRecoveryWork();
-                    client.connectionFromBrowser = browser; client.steamJoining = true;
-                    client.steamJoinLobbyTarget = "old-lobby"; client.steamLobby.CurrentLobbyId = "old-lobby";
-                    client.BackFromNetworkMenu(); client.CheckRetired();
-                    Check(client.steamLeaves == 1 && !client.steamJoining && client.steamJoinLobbyTarget == ""
-                        && client.steamLobby.CurrentLobbyId == "" && !client.connectionFromBrowser
-                        && client.networkMenuView == (browser ? NetworkMenuView.SteamBrowser : NetworkMenuView.Join),
-                        "Steam cancel clears join target and returns to originating UI");
-                    Check(client.events.IndexOf("reset") < client.events.IndexOf("steam")
-                        && client.events.IndexOf("steam") < client.events.IndexOf("view")
-                        && client.sent.Count == (target ? NativeLeaveSendCount : 0), "Steam cancellation follows local reset and precedes UI return");
-                    int resets = client.combatResets; client.BackFromNetworkMenu();
-                    Check(client.combatResets == resets && client.steamLeaves == 1, "same-frame Back remains idempotent");
-                }
+                    foreach (bool joining in new[] { true, false })
+                    {
+                        EtgMultiplayerPlugin client = Fresh(target); client.SeedRecoveryWork();
+                        client.hosting = !target; client.sessionStarted = true;
+                        client.connectionFromBrowser = browser; client.steamJoining = joining;
+                        client.steamJoinLobbyTarget = "old-lobby";
+                        client.steamLobby = joining ? null : new SteamLobby { CurrentLobbyId = "old-lobby" };
+                        client.BackFromNetworkMenu(); client.CheckRetired();
+                        Check(client.steamLeaves == 1, joining
+                            ? "Steam joining without lobby still cancels native join"
+                            : "Steam existing lobby without joining still leaves native lobby");
+                        Check(!client.steamJoining && client.steamJoinLobbyTarget == ""
+                            && (client.steamLobby == null || client.steamLobby.CurrentLobbyId == "") && !client.connectionFromBrowser
+                            && client.networkMenuView == (browser ? NetworkMenuView.SteamBrowser : NetworkMenuView.Join),
+                            "Steam cancel clears join target and returns to originating UI");
+                        Check(client.events.IndexOf("reset") < client.events.IndexOf("steam")
+                            && client.events.IndexOf("steam") < client.events.IndexOf("view")
+                            && client.sent.Count == (target ? NativeLeaveSendCount : 0), "Steam cancellation follows local reset and precedes UI return");
+                        int resets = client.combatResets; client.BackFromNetworkMenu();
+                        Check(client.combatResets == resets && client.steamLeaves == 1, "same-frame Back remains idempotent");
+                    }
         }
         private static void OtherPages()
         {

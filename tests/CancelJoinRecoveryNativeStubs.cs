@@ -170,7 +170,12 @@ namespace EtgMultiplayer
         private void SetNetworkMenuView(NetworkMenuView view) { events.Add("view"); networkMenuView = view; }
         private void CloseNativeNetworkMenu(bool show) { menuCloses++; networkMenuView = NetworkMenuView.Closed; }
         private void LeaveTeamRoom() { teamLeaves++; }
-        private void LeaveSteamLobby(string reason) { steamLeaves++; events.Add("steam"); steamLobby.CurrentLobbyId = ""; }
+        private void LeaveSteamLobby(string reason)
+        {
+            Check(!HasManualPeer && !hosting && !sessionStarted, "Steam leave enters with local session already cleared");
+            steamLeaves++; events.Add("steam");
+            if (steamLobby != null) steamLobby.CurrentLobbyId = "";
+        }
         private bool ConnectionMatches(PeerHandle peer, string address) { return peer.ToString() == address; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
@@ -184,7 +189,7 @@ namespace EtgMultiplayer
         private void InvalidatePingSlot(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
         private void DiscardConnectionWork(Peer peer) { events.Add("discard"); }
-        private void DumpLinkLedger(PeerHandle peer, string reason) { }
+        private void DumpLinkLedger(Peer peer, string reason) { }
         private void ClearPingSnapshot() { }
         private void ClearPlayerShotState() { }
         private void ClearCoopPastDuel() { }

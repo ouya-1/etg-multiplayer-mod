@@ -3,7 +3,8 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none', 'skip-retirement', 'skip-leave', 'reset-before-leave', 'skip-seat-release',
-        'skip-reset', 'steam-before-reset', 'end-saved-recovery', 'reconnect-retires')]
+        'skip-reset', 'steam-before-reset', 'session-clear-after-steam', 'skip-steam-joining',
+        'skip-steam-lobby', 'end-saved-recovery', 'reconnect-retires')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -85,6 +86,8 @@ $mutations = @{
     'skip-leave' = @('BackFromNetworkMenu', 'SendTo(leave, manualPeer);', ';', 'cancel leave receiver releases admitted seat and slot state')
     'skip-seat-release' = @('HandlePeerLeaveRequest', 'ReleaseDepartedSeat(connection, "explicit-leave");', ';', 'cancel leave receiver releases admitted seat and slot state')
     'skip-reset' = @('BackFromNetworkMenu', 'ResetLocalSessionState();', ';', 'cancel retires pending client recovery')
+    'skip-steam-joining' = @('BackFromNetworkMenu', 'steamJoining || (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0)', '(steamLobby != null && steamLobby.CurrentLobbyId.Length > 0)', 'Steam joining without lobby still cancels native join')
+    'skip-steam-lobby' = @('BackFromNetworkMenu', 'steamJoining || (steamLobby != null && steamLobby.CurrentLobbyId.Length > 0)', 'steamJoining', 'Steam existing lobby without joining still leaves native lobby')
     'end-saved-recovery' = @('RetireSessionRecovery', 'pendingClientJournal = null;', 'EndClientRecovery(); EndHostCheckpoint(); pendingClientJournal = null;', 'cancel preserves available saves without disk or end writes')
     'reconnect-retires' = @('ResetCurrentClientForReconnect', 'ClearBossRevival();', 'RetireSessionRecovery(); ClearBossRevival();', 'ordinary reconnect retains active recovery work')
 }
@@ -103,7 +106,15 @@ if ($NegativeControl -eq 'reset-before-leave') {
 if ($NegativeControl -eq 'steam-before-reset') {
     $members['BackFromNetworkMenu'] = Replace-Once $members['BackFromNetworkMenu'] 'ResetLocalSessionState();' ';'
     $members['BackFromNetworkMenu'] = Replace-Once $members['BackFromNetworkMenu'] 'steamJoining = false;' 'ResetLocalSessionState(); steamJoining = false;'
-    $expectedFailure = 'FAIL Steam cancellation follows local reset and precedes UI return'
+    $expectedFailure = 'FAIL Steam leave enters with local session already cleared'
+}
+if ($NegativeControl -eq 'session-clear-after-steam') {
+    foreach ($statement in @('ClearManualPeer();', 'hosting = false;', 'sessionStarted = false;')) {
+        $members['ResetLocalSessionState'] = Replace-Once $members['ResetLocalSessionState'] $statement ';'
+    }
+    $members['BackFromNetworkMenu'] = Replace-Once $members['BackFromNetworkMenu'] 'steamJoining = false;' `
+        'ClearManualPeer(); hosting = false; sessionStarted = false; steamJoining = false;'
+    $expectedFailure = 'FAIL Steam leave enters with local session already cleared'
 }
 $generated = @'
 using System;
@@ -126,7 +137,7 @@ $result = [ordered]@{
     expectedFailureMatched = $null; sourceDirectory = $SourceDirectory
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; window = 'NOT_USED'
-    boundary = 'Full product BackFromNetworkMenu, ResetLocalSessionState, RetireSessionRecovery, recovery preparation/retirement/protection release and ordinary reconnect reset execute. Full lobby admission/exclusive/prepare/ACK/countdown/commit and spatial assembly methods plus FoyerLobbyRules execute; StartSession and host room creation are endpoints. Full BuildPacket/WritePacketHeader/BuildSlotAssignment and TeamEntryWire execute. Named AST projections retain original HandlePacket slot-assignment if and top-level host leave if; pre-dispatch integrity, source, Steam authorization and full Hello admission are not executed. Host seat is seeded as already admitted; assignment projection applies the genuine product branch. Full HandlePeerLeaveRequest/DropConnection/ReleaseDepartedSeat execute against fixture dictionaries. SendTo is a synchronous delivery/ordering endpoint, not transport acceptance. ClearPeerState and combat/floor/NPC services are endpoints; retirement and ClearManualPeer are actual product. Saved inputs are in-memory fixtures; persistence/end endpoints count invocations, no real files are loaded or written by product. UI/Steam/native player/protection services are stand-ins; no engine, network, recovery handshake, disk recovery or complete new-run acceptance. Old #1072 regression runner remains separate.'
+    boundary = 'Full product BackFromNetworkMenu, ResetLocalSessionState, RetireSessionRecovery, recovery preparation/retirement/protection release and ordinary reconnect reset execute. Full lobby admission/exclusive/prepare/ACK/countdown/commit and spatial assembly methods plus FoyerLobbyRules execute; StartSession and host room creation are endpoints. Full BuildPacket/WritePacketHeader/BuildSlotAssignment and TeamEntryWire execute. Named AST projections retain original HandlePacket slot-assignment if and top-level host leave if; pre-dispatch integrity, source, Steam authorization and full Hello admission are not executed. Host seat is seeded as already admitted; assignment projection applies the genuine product branch. Full HandlePeerLeaveRequest/DropConnection/ReleaseDepartedSeat execute against fixture dictionaries. SendTo is a synchronous delivery/ordering endpoint, not transport acceptance. ClearPeerState and combat/floor/NPC services are endpoints; retirement and ClearManualPeer are actual product. Saved inputs are in-memory fixtures; persistence/end endpoints count invocations, no real files are loaded or written by product. Steam cases independently seed joining without a lobby and an existing lobby without joining; retained host/client session flags are seeded to observe actual clearing at the LeaveSteamLobby endpoint, not a native connection lifecycle. UI/Steam/native player/protection services are stand-ins; no engine, network, recovery handshake, disk recovery or complete new-run acceptance. Old #1072 regression runner remains separate.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
