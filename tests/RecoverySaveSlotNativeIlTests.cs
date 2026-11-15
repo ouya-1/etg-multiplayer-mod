@@ -76,7 +76,7 @@ internal static class RecoverySaveSlotNativeIlTests
                 "compiled-end-checkpoint-resolves-record-slot-path");
             foreach (string fieldName in new[] { "HostCheckpointFormat", "ClientJournalFormat", "RecoveryFormat", "NpcHostJournalFormat" })
             {
-                int expected = fieldName == "HostCheckpointFormat" ? 12 : fieldName == "ClientJournalFormat" ? 12
+                int expected = fieldName == "HostCheckpointFormat" ? 14 : fieldName == "ClientJournalFormat" ? 13
                     : fieldName == "RecoveryFormat" ? 10 : 2;
                 Check(Convert.ToInt32(plugin.Fields.Single(field => field.Name == fieldName).Constant) == expected,
                     "compiled-kind-format-" + fieldName);

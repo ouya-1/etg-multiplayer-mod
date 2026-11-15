@@ -40,6 +40,7 @@ namespace EtgMultiplayer
             public readonly List<RecoveryDrop> drops = new List<RecoveryDrop>();
             public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
             public byte[] npcTransactions = new byte[0];
+            public NpcJailRecovery jail;
             public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
         }
 
@@ -128,6 +129,7 @@ namespace EtgMultiplayer
                 }
                 WriteNpcContributions(writer, journal.npcContributions);
                 NpcTradeCodec.WriteJournal(writer, journal.npcTransactions);
+                WriteNpcJailRecovery(writer, journal.jail);
                 WriteNpcGunslingTasks(writer, journal.gunslingTasks);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
@@ -189,6 +191,7 @@ namespace EtgMultiplayer
                     }
                     journal.npcContributions.AddRange(ReadNpcContributions(reader));
                     journal.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    if (stream.Position < stream.Length) journal.jail = ReadNpcJailRecovery(reader);
                     journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
@@ -218,6 +221,7 @@ namespace EtgMultiplayer
             journal.epoch = sessionEpoch; journal.floor = myFloor; journal.address = ConnectionText(manualPeer);
             journal.position = player.transform.position;
             journal.inventory = CaptureRecoveryInventory(player);
+            journal.jail = CaptureNpcJailRecovery(player);
             journal.npcContributions.AddRange(CaptureNpcContributions(journal.inventory));
             journal.npcTransactions = CaptureLocalNpcTrades();
             journal.gunslingTasks = CaptureNpcGunslingTasks(player);

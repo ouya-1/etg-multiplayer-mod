@@ -8,7 +8,7 @@ if ($Label -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid label' }
 $run = Join-Path $project ('local\weapon-presentation-' + $Label + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 if (Test-Path -LiteralPath $run) { throw 'Evidence exists' }
 $inputs = New-Item -ItemType Directory -Path (Join-Path $run 'inputs')
-foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerGunPresentation.cs')) {
+foreach ($name in @('EtgMultiplayerWeapons.cs','EtgMultiplayerPlayerShots.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerGunPresentation.cs','EtgMultiplayerStats.cs','EtgMultiplayerStatsWire.cs')) {
     Copy-Item -LiteralPath (Join-Path $SourceDirectory $name) -Destination $inputs.FullName
 }
 foreach ($name in @('EtgMultiplayerPlayerPresentation.cs','EtgMultiplayerMod.cs')) {
@@ -79,6 +79,7 @@ $members = @{
         'GhostBody','ghostBodies','GhostBodyFor','FindBodyAnimator','FindBodySprite','BodySpriteFor',
         'SetRemoteGunVisible','ReleasePresentation'
     )
+    'EtgMultiplayerStats.cs' = @('statsTable')
     'EtgMultiplayerMod.cs' = @('PeerFloorMismatchSeconds','peerFloorMismatchSince','GhostFloorMismatchGraceSeconds',
         # #366: TickPresentation's freshness goes through RemotePoseFresh; the fixture supplies IsClient/PeerTimeout.
         'RemotePoseFresh','ReplicaHeldByOutage','EnemyOutageHoldSlack','EnemyOutageRecoveryGrace',
@@ -97,6 +98,7 @@ $framework = Split-Path -Parent $compiler
 $compileArgs = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5',"-out:$exe",
     "-r:$framework\System.dll","-r:$framework\System.Core.dll",
     (Join-Path $inputs.FullName 'Product.cs'), (Join-Path $inputs.FullName 'Fixture.cs'),
+    (Join-Path $inputs.FullName 'EtgMultiplayerStatsWire.cs'),
     (Join-Path $inputs.FullName 'WeaponDescriptorTests.cs'), (Join-Path $inputs.FullName 'WeaponPresentationTickTests.cs'))
 $output = @(& $compiler @compileArgs 2>&1 | ForEach-Object { "$_" })
 $compileExit = $LASTEXITCODE
@@ -150,6 +152,7 @@ else {
         "-r:$framework\System.dll","-r:$framework\System.Core.dll",
         '-main:EtgMultiplayer.MimicGunPresentationEntry',
         (Join-Path $inputs.FullName 'Product.cs'), (Join-Path $inputs.FullName 'Fixture.cs'),
+        (Join-Path $inputs.FullName 'EtgMultiplayerStatsWire.cs'),
         (Join-Path $inputs.FullName 'WeaponDescriptorTests.cs'), (Join-Path $inputs.FullName 'WeaponPresentationTickTests.cs'),
         (Join-Path $inputs.FullName 'MimicGunPresentationTests.cs'))
     $mimicCompileOutput = @(& $compiler @mimicCompileArgs 2>&1 | ForEach-Object { "$_" })

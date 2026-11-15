@@ -468,6 +468,7 @@ namespace EtgMultiplayer
                     if (data.CheckInBoundsAndValid(x, y) && data[x, y].type == Dungeonator.CellType.FLOOR)
                         player.WarpToPoint(restore.snapshot.position, false, true);
                     RestoreNpcOxItems(restore);
+                    RestoreNpcJailRecovery(restore);
                 }
                 RequireRecoveryManagedInputs(restore);
                 InstallNpcContributionRecords(restore.contributions);

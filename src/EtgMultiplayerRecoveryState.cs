@@ -44,7 +44,7 @@ namespace EtgMultiplayer
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
-        private const ushort ClientJournalFormat = 12;
+        private const ushort ClientJournalFormat = 13;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool applyingRecovery;
@@ -583,8 +583,9 @@ namespace EtgMultiplayer
         {
             if (encoded == null || encoded.Length < 44 || encoded.Length > MaxRecoveryBytes + 44
                 || BitConverter.ToUInt32(encoded, 0) != RecoveryMagic
-                || BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
+                || (BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
                     : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat)
+                    && !(kind == 2 && BitConverter.ToUInt16(encoded, 4) == 12))
                 || encoded[6] != kind || encoded[7] != 0 || BitConverter.ToInt32(encoded, 8) != encoded.Length - 44)
                 return null;
             byte[] payload = new byte[encoded.Length - 44];
