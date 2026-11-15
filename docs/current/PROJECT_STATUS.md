@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十九票合关，保667/987。[NPC](npc-interaction-audit-20261115.md)十七票合关含工具PR1056，旧469/2保留，392/临时挑战待验。[流程](multiplayer-flow-audit-20261115.md)六票与Hell纠错已合；#1054/PR1057接力243/0，待整合编译，离线跨接力未支持。候选292，全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十九票合关，保667/987。[NPC](npc-interaction-audit-20261115.md)十七票合关含工具PR1056，旧469/2保留，392/临时挑战待验。[流程](multiplayer-flow-audit-20261115.md)六票与Hell纠错已合；#1054/PR1057接力4/4仅源码离线，243/0与负控、495源编译完成，离线跨接力未支持。候选292，全量未完、实机未验、安装271。
