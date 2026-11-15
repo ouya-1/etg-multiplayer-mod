@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)九票合关，1028–1030实现中，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十二票合关。[流程](multiplayer-flow-audit-20261115.md)Ark#1018/PR1023恢复原版路线，145/0、演出444/0及负控/独核；续隐藏入口/捷径/接力。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)九票合关，1028–1030实现中，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十二票合关。[流程](multiplayer-flow-audit-20261115.md)Ark1018已合关，145/0、演出444/0及负控/独核；#1034捷径准备/路线恢复实现中0/4。续隐藏入口/接力。全量未完、实机未验、安装271。

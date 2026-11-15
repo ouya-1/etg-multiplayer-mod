@@ -64,8 +64,8 @@ namespace EtgMultiplayer
             if (GameManager.IsCoopPast != ((floor.pastMode & 1) != 0)
                 || GameManager.IsGunslingerPast != ((floor.pastMode & 2) != 0)) return false;
             if (floor.bossRushMode == 0)
-                return (byte)gm.CurrentGameMode != BossRushRoutes.Normal
-                    && (byte)gm.CurrentGameMode != BossRushRoutes.Super;
+                return gm.CurrentGameMode == (floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT)
+                    && (floor.shortcutFloor == 0 || gm.LastShortcutFloorLoaded == floor.shortcutFloor);
             string flow, prefab;
             if ((byte)gm.CurrentGameMode != floor.bossRushMode || definition == null
                 || !BossRushRoutes.TryResolve(floor.bossRushMode, floor.nextIndex, floor.scene, out flow, out prefab)
@@ -82,10 +82,9 @@ namespace EtgMultiplayer
             GameManager.IsGunslingerPast = (floor.pastMode & 2) != 0;
             if (floor.bossRushMode == 0)
             {
-                // A client may still carry its previous run's Boss Rush mode. The host's
-                // ordinary destination must not inherit that local route state.
-                if ((byte)gm.CurrentGameMode == BossRushRoutes.Normal || (byte)gm.CurrentGameMode == BossRushRoutes.Super)
-                    gm.CurrentGameMode = GameManager.GameMode.NORMAL;
+                gm.CurrentGameMode = floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;
+                gm.LastShortcutFloorLoaded = floor.shortcutFloor;
+                gm.IsLoadingFirstShortcutFloor = floor.firstShortcutFloor;
                 gm.LoadCustomLevel(floor.scene);
                 return;
             }
@@ -93,6 +92,8 @@ namespace EtgMultiplayer
             if (!BossRushRoutes.TryResolve(floor.bossRushMode, floor.nextIndex, floor.scene, out flow, out prefab))
                 throw new InvalidOperationException("Invalid native Boss Rush destination.");
             gm.CurrentGameMode = (GameManager.GameMode)floor.bossRushMode;
+            gm.LastShortcutFloorLoaded = 0;
+            gm.IsLoadingFirstShortcutFloor = false;
             gm.SetNextLevelIndex(floor.nextIndex);
             // This is the same native loader used by InstantLoadBossRushFloor,
             // after host authorization or an already-committed checkpoint.

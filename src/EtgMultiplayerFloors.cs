@@ -277,6 +277,8 @@ namespace EtgMultiplayer
             public byte cloneSlot;
             public byte pastMode;
             public byte arkReset;
+            public byte shortcutFloor;
+            public bool firstShortcutFloor;
         }
 
         private static bool ValidPastRoute(FloorDescriptor floor)
@@ -284,6 +286,12 @@ namespace EtgMultiplayer
             return floor.pastMode <= 3 && (floor.arkReset == 0
                 || (floor.bossRushMode == 0 && (floor.arkReset == 1 && IsPastScene(floor.scene)
                     || floor.arkReset == 2 && floor.scene == "tt_bullethell" && (floor.pastMode & 2) != 0)));
+        }
+
+        private static bool ValidShortcutRoute(FloorDescriptor floor)
+        {
+            return floor.shortcutFloor <= 4 && (!floor.firstShortcutFloor || floor.shortcutFloor != 0)
+                && (floor.bossRushMode == 0 || floor.shortcutFloor == 0);
         }
 
         private void InstallFloorHooks(Harmony harmony)
@@ -492,6 +500,11 @@ namespace EtgMultiplayer
             floor.cloneSlot = teamCloneSlot;
             floor.pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0));
             floor.arkReset = pendingArkReset;
+            if (gm.CurrentGameMode == GameManager.GameMode.SHORTCUT)
+            {
+                floor.shortcutFloor = (byte)gm.LastShortcutFloorLoaded;
+                floor.firstShortcutFloor = gm.IsLoadingFirstShortcutFloor;
+            }
             return floor;
         }
 
@@ -732,7 +745,8 @@ namespace EtgMultiplayer
             packet[4] = MsgFloorDescriptor;
             packet[5] = floor.cloneSlot;
             packet[6] = (byte)scene.Length;
-            packet[7] = (byte)(floor.pastMode | (floor.arkReset << 2));
+            packet[7] = (byte)(floor.pastMode | (floor.arkReset << 2)
+                | (floor.shortcutFloor << 4) | (floor.firstShortcutFloor ? 128 : 0));
             Array.Copy(BitConverter.GetBytes(floor.epoch), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
@@ -759,12 +773,15 @@ namespace EtgMultiplayer
             floor.bossRushMode = packet[27];
             floor.cloneSlot = packet[5];
             floor.pastMode = (byte)(packet[7] & 3);
-            floor.arkReset = (byte)(packet[7] >> 2);
+            floor.arkReset = (byte)((packet[7] >> 2) & 3);
+            floor.shortcutFloor = (byte)((packet[7] >> 4) & 7);
+            floor.firstShortcutFloor = (packet[7] & 128) != 0;
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
                 || packet[24] > 1 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
                 || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
                 || !ValidPastRoute(floor)
+                || !ValidShortcutRoute(floor)
                 || (floor.restart && floor.generation != 1)
                 || (floor.restart && floor.resume)
                 || (floor.lobbyMembers != 0 && (floor.generation != 1 || floor.resume
