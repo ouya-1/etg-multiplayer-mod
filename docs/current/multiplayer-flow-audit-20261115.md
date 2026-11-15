@@ -153,7 +153,9 @@ PR1099已合入`2c55ce2c`，#1098按源码已合入、实机未验关闭；五�
 
 OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定Steam句柄；开主机按钮也漏共用准入。`57e78caf`用实际SteamLobbySession非Idle/Unavailable状态拒绝，检查先于UDP快速返回，F9消费结果且显示错误。专项292/0与三具名业务负控、换房259/0、取消115/0、LAN250/0及60/0和三旧负控、508源编译/独核完成。初轮医生依赖及LAN缺System.Core的编译失败原样保留。[证据与端点](evidence-flow1119-20261115/verification.md)。
 
-#1110修正双peer/真实IsClient夹具后为19/2，幸存Blank请求ACK错误暴露#1122/PR1123：内部Txn Accepted2/Executed4/Aborted5不能直接充当wire ACK1/2/0。窄修映射已11/0及旧caller97/0、两负控7/3具名失败，待组合验收，旧19/2不改写。#1117/PR1121个人枪魂快照与#1118/PR1127世界历史均0/4；集成树`etgm-flow-gunsoul-integration-20261115`正接CJ16/动态房间拓扑→历史→当前NPC/个人完成，首个510源编译过，未当整链通过。
+#1119已PR1120合入`8f2b8839`，3/3仅源码离线、实机未验；最终含相机组合508源0错103警告，合入时本地HEAD与origin/main一致。
+
+#1110修正双peer/真实IsClient夹具后为19/2，幸存Blank请求ACK错误暴露#1122/PR1123：内部Txn Accepted2/Executed4/Aborted5不能直接充当wire ACK1/2/0。窄修映射已11/0及旧caller97/0、两负控7/3具名失败，含Ox/相机最终508源编译及独核完成，3/3仅源码离线；1110组合19/0待最终独核，旧19/2不改写。[ACK证据](evidence-flow1122-20261115/verification.md)。#1117/PR1121个人枪魂快照与#1118/PR1127世界历史均0/4；集成树`etgm-flow-gunsoul-integration-20261115`正接CJ16/动态房间拓扑→历史→原事务/当前NPC→个人结果，首个510源编译过，未当整链通过。同层早装库存违反原事务预检已撤，未执行测试或作为接受候选。
 
 下一步完成1119、1122与1110组合交付，继续枪魂两票、英雄/全灭及Steam保存退出/旧局加入；整体审计未完。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管电梯/前厅门，故障箱Open已有提前接管。未实施范围不提前开无修复PR的Issue。
 
