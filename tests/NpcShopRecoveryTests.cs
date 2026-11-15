@@ -1,0 +1,585 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using HarmonyLib;
+using UnityEngine;
+using Dungeonator;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        public static EtgMultiplayerPlugin Instance;
+        partial void InstallNpcShopRecoveryHooks(Harmony harmony);
+        private const byte RecoveryKindNpcHost=4;
+        private const ushort NpcHostJournalFormat=2;
+        private const int ClientJournalRestoreCapacity=8;
+        private bool IsClient=true,sessionStarted=true,recoveryRuntimeEnabled=true;
+        private bool ClientRecoveryBlocked,CheckpointLocalBlocked,applyingPickupGrant,spawningSharedPickup;
+        private bool clientRecoveryRequired,clientRecoveryApplied,clientRecoveryInventoryPrepared,clientRecoveryArkFactoryReset;
+        private bool clientJournalRestoreActive,clientRecoveryCompletionActive,settlementFinalized,localDowned;
+        private bool incomeBaselineInstalled,incomeWalletRestored;
+        private bool clientHostResumeRequired,clientHostResumePrepared,hostContinuationPending,hostContinuationPrepared,hostSelectingCharacter;
+        private Guid participantId=Guid.NewGuid(),fixtureHost=Guid.NewGuid(),wireSessionId=Guid.NewGuid(),runId=Guid.NewGuid();
+        private Guid incomeBaselineId,incomeBranchAuthority;
+        private uint sessionEpoch=3,nextHitSequence;
+        private byte mySlot=1;
+        private int myFloor=4,hostFloorCounter=4,lastFollowedFloor=4,nextDropId=1,clientRecoveryWrites,clientRecoveryRestores;
+        private int clientHostResumeRestores,hostContinuationRestores,nativeLoads;
+        private float clientRecoveryTimer,recoveryHandshakeTimer,hostCheckpointNoticeUntil;
+        private object clientLoadingFloor;
+        private int manualPeer;
+        private string recoveryError="",hostCheckpointError="",clientRecoveryPath="fixture-memory";
+        private byte[] disk,lastClientJournalBytes;
+        private ClientRecoveryJournal pendingClientJournal,availableClientJournal;
+        private ClientJournalRestore pendingTeleporterJournalPosition;
+        private ClientInventoryPreparation clientInventoryPreparation;
+        private PlayerVitals localVitals=new PlayerVitals { sequence=1,health=3,maximum=3,hitboxSize=new Vector2(1,1) };
+        private readonly ShopWorld world;
+        private readonly WalletApplication wallet=new WalletApplication();
+        private readonly HashSet<int> completedPickupGrants=new HashSet<int>();
+        private readonly Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
+        private readonly List<object> pendingLocalDrops=new List<object>();
+        private readonly Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
+        private readonly Dictionary<PlayerController,ClientJournalRestore> clientJournalRestores=new Dictionary<PlayerController,ClientJournalRestore>();
+        private readonly Dictionary<PlayerController,CheckpointNativeRestore> checkpointNativeRestores=new Dictionary<PlayerController,CheckpointNativeRestore>();
+        private CheckpointNativeRestore activeCheckpointNativeRestore,hostCheckpointNativeRestore,clientCheckpointNativeRestore;
+        private HostCheckpoint continuingHostCheckpoint,clientHostCheckpoint;
+        private CheckpointNativeContext checkpointGenerationContext;
+        private FloorDescriptor currentFloorDescriptor=new FloorDescriptor { generation=4 };
+        private bool failAfterShop;
+        private sealed class ShrineMeta { }
+        private sealed class FloorDescriptor { public int generation,nextIndex;public byte pastMode,arkReset; }
+        private sealed class HostCheckpoint
+        {
+            public Guid id=Guid.NewGuid();public uint layout=1;public FloorDescriptor floor=new FloorDescriptor();
+            public CheckpointNativeContext native;public Dictionary<int,CheckpointPlayer> players=new Dictionary<int,CheckpointPlayer>();
+        }
+        private sealed class CheckpointNativeRestore
+        { public PlayerController player;public CheckpointPlayer saved;public HostCheckpoint checkpoint;public bool completed,failed,floorLoadStarted; }
+        private sealed class CoopLife { public Guid identity; }
+        private sealed class NpcGunPayment { }
+        private sealed class PendingDrop { public byte[] packet;public bool rejected; }
+        private sealed class WalletApplication
+        { public Guid BranchId=Guid.NewGuid(),PendingBaselineId;public uint WalletRevision;public ulong InMemoryAppliedCommit;public long InMemoryAppliedEarned; }
+        private sealed class ClientInventoryPreparation
+        {
+            public PlayerController player;public object inventory,consumables;public ClientRecoveryJournal journal;
+            public Guid wire,run,participant,host;public uint epoch;public byte slot;public int floor;public byte[] bytes;public bool completed;
+        }
+        private sealed class ClientJournalRestore
+        {
+            public PlayerController player;public ClientRecoveryJournal journal,snapshot;
+            public int floor;public bool started,completed,failed,positionPending;public Vector2 positionBeforeRoomReplay;
+            public List<GameObject> created=new List<GameObject>();public Dictionary<int,PendingDrop> drops=new Dictionary<int,PendingDrop>();
+            public object contributions,trades;public WalletApplication wallet,walletAfter;public PlayerVitals vitals;
+        }
+        private EtgMultiplayerPlugin()
+        {
+            world=new ShopWorld();Instance=this;world.manager.PrimaryPlayer.carriedConsumables.Currency=200;
+            world.manager.PrimaryPlayer.carriedConsumables.KeyBullets=5;
+            world.manager.PrimaryPlayer.Blanks=2;
+        }
+        private void Activate() { world.Activate();Instance=this; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value)&&!float.IsInfinity(value); }
+        private Guid ParticipantForSlot(int slot) { return slot==0?fixtureHost:participantId; }
+        private string ConnectionText(int peer) { return "127.0.0.1:7777"; }
+        private WalletApplication LocalWallet() { return wallet; }
+        private void AssertNpcTradeInventoryCapture() { }
+        private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
+        private static int CaptureRecoveryChallengeMode() { return 0; }
+        private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
+        private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return new List<NpcContribution>(); }
+        private byte[] CaptureLocalNpcTrades() { return NpcTradeCodec.Empty(); }
+        private void TickTeleporterJournalPosition() { }
+        private static bool IsCompletePacket(byte[] packet) { throw new NotSupportedException("No escrow packets in shop fixture"); }
+        private static Guid ReadParticipantId(byte[] packet,int offset) { throw new NotSupportedException("No escrow packets in shop fixture"); }
+        private static PickupState ReadPickupMessage(byte[] packet,out int identity,out Vector2 position) { throw new NotSupportedException("No escrow packets in shop fixture"); }
+        private bool CanCreateEnemyDummies() { return !GameManager.Instance.IsLoadingLevel; }
+        private bool NativeFloorReady(FloorDescriptor descriptor) { return descriptor!=null&&!GameManager.Instance.IsLoadingLevel&&!Dungeon.IsGenerating; }
+        private bool NativePlayerInputReady(PlayerController player) { return player!=null; }
+        private static void WriteRecoveryFile(string path,byte kind,byte[] payload) { Instance.disk=PackRecoveryFile(kind,payload); }
+        private bool QuarantineInvalidEscrows() { return false; }
+        private void SetRecoveryError(string error) { recoveryError=error;Console.WriteLine("PRODUCT_ERROR "+error); }
+        private void SetHostCheckpointError(string error) { hostCheckpointError=error;Console.WriteLine("PRODUCT_ERROR "+error); }
+        private void LogBoth(string text) { Console.WriteLine("PRODUCT "+text); }
+        private void TickNpcHostJournal(float delta) { }
+        private void ProtectForRecovery() { }
+        private void ReleaseRecoveryProtection() { }
+        private void SelectRecoveredCharacter() { }
+        private void SendClientRecoveryHandshake() { }
+        private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { ValidateRecoveryAssets(journal.inventory); }
+        private void RequireClientInventoryPreparation(ClientRecoveryJournal journal,PlayerController player)
+        { RequireRecovery(clientInventoryPreparation!=null&&clientInventoryPreparation.journal==journal&&clientInventoryPreparation.player==player,"Fixture preparation ownership"); }
+        private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared,ClientRecoveryJournal journal,PlayerController player)
+        { return prepared.player==player&&prepared.journal==journal; }
+        private void ResetArkPlayer(PlayerController player,byte mode) { throw new NotSupportedException("Ark excluded"); }
+        private ClientJournalRestore CaptureClientJournalRestore(ClientRecoveryJournal journal,PlayerController player)
+        {
+            ClientRecoveryJournal snapshot=DecodeClientJournal(EncodeClientJournal(journal));
+            RequireRecovery(snapshot!=null,"Real journal snapshot rejected");
+            return new ClientJournalRestore { player=player,journal=journal,snapshot=snapshot,floor=myFloor,wallet=wallet,walletAfter=wallet,vitals=snapshot.vitals };
+        }
+        private void PrepareClientJournalCommit(ClientJournalRestore restore) { ValidateClientJournal(restore.snapshot); }
+        private void RequireRecoveryManagedInputs(ClientJournalRestore restore)
+        { RequireRecovery(restore.player==GameManager.Instance.PrimaryPlayer,"Fixture native player changed"); }
+        private void StageClientRecoveryDrops(ClientJournalRestore restore) { RequireRecovery(restore.snapshot.drops.Count==0,"Escrow stage excluded"); }
+        private bool ClientJournalRestoreCurrent(ClientJournalRestore restore) { return restore.floor==myFloor; }
+        private bool ClientJournalRestoreRenewable(ClientJournalRestore restore,ClientRecoveryJournal journal,PlayerController player) { return myFloor>restore.floor; }
+        private void RenewClientJournalRestore(ClientJournalRestore restore,ClientRecoveryJournal journal,PlayerController player) { restore.floor=myFloor; }
+        private bool ClientJournalRestoreCommitted(ClientRecoveryJournal journal)
+        { ClientJournalRestore restore;return clientJournalRestores.TryGetValue(GameManager.Instance.PrimaryPlayer,out restore)&&restore.journal==journal&&restore.completed&&!restore.failed; }
+        private void RestoreNpcOxItems(ClientJournalRestore restore) { RequireRecovery((restore.snapshot.inventory.flags&0xc0)==0,"Ox excluded"); }
+        private void RestoreNpcJailRecovery(ClientJournalRestore restore) { RequireRecovery(restore.snapshot.jail==null,"Jail mount excluded"); }
+        private void InstallNpcContributionRecords(object records) { if(failAfterShop) throw new InvalidOperationException("fixture after shop failure"); }
+        private void InstallLocalNpcTrades(object records) { }
+        private static void InstallRecoveryWallet(WalletApplication target,WalletApplication source) { }
+        private int EnvironmentId(byte kind,BaseShopController shop) { return (int)shop.transform.position.x+1; }
+        private CheckpointNativeRestore BeginCheckpointNativeRestore(HostCheckpoint checkpoint,byte slot)
+        {
+            RequireRecovery(activeCheckpointNativeRestore==null&&checkpoint.players.ContainsKey(slot),"Fixture checkpoint owner unavailable");
+            CheckpointPlayer saved=checkpoint.players[slot];
+            RequireRecovery(saved.identity==participantId&&saved.slot==slot,"Fixture checkpoint owner mismatch");
+            CheckpointNativeRestore restore=new CheckpointNativeRestore { player=GameManager.Instance.PrimaryPlayer,saved=saved,checkpoint=checkpoint };
+            checkpointNativeRestores[restore.player]=restore;activeCheckpointNativeRestore=restore;return restore;
+        }
+        private bool CheckpointNativeRestoreMatches(CheckpointNativeRestore restore,bool nativeContext)
+        { return restore!=null&&!restore.failed&&restore.player==GameManager.Instance.PrimaryPlayer; }
+        private void RequireCheckpointNativeRestore(CheckpointNativeRestore restore,bool nativeContext)
+        { RequireRecovery(activeCheckpointNativeRestore==restore&&CheckpointNativeRestoreMatches(restore,nativeContext),"Fixture checkpoint receipt retired"); }
+        private string FailCheckpointNativeRestore(CheckpointNativeRestore restore,Exception error) { if(restore!=null)restore.failed=true;return error.Message; }
+        private void RestoreNpcCheckpoint(CheckpointPlayer saved) { RequireRecovery(saved.npcContributions.Count==0,"NPC payment mount excluded"); }
+        private void ApplyLocalDowning(PlayerController player,bool animate) { throw new NotSupportedException("Downed checkpoint excluded"); }
+        private void PrepareCoopFloorLoad(int floor) { }
+        private bool SelectCheckpointCharacter(byte character) { throw new NotSupportedException("Character selection excluded"); }
+        private void InvokeNativeFloorDestination(FloorDescriptor floor) { nativeLoads++; }
+        private uint CheckpointLayoutHash() { return 1; }
+        private void ReleaseCheckpointRecoveryProtection(CheckpointNativeRestore restore) { }
+
+        private static int cases,checks,failures,infrastructure;
+        private static string currentCase;
+        private static bool Check(bool condition,string detail)
+        { checks++;if(!condition)failures++;Console.WriteLine((condition?"PASS ":"FAIL ")+currentCase+": "+detail);return condition; }
+        private static void Run(string name,Action action)
+        { cases++;currentCase=name;try { action(); } catch(Exception error) { infrastructure++;Console.WriteLine("INFRA "+name+": "+error); } }
+        private static BaseShopController Shop(EtgMultiplayerPlugin plugin,BaseShopController.AdditionalShopType kind,int[] first,int[] second=null,int[] zone=null)
+        {
+            BaseShopController shop=plugin.world.Shop(kind,first,second,zone);
+            plugin.world.FinishLoading();
+            GameManager.Instance.PrimaryPlayer.CurrentRoom=shop.GetAbsoluteParentRoom();
+            GameManager.Instance.PrimaryPlayer.transform.position=shop.GetAbsoluteParentRoom().origin;
+            shop.GetAbsoluteParentRoom().Enter(GameManager.Instance.PrimaryPlayer);
+            return shop;
+        }
+        private static byte[] Save(EtgMultiplayerPlugin plugin)
+        {
+            RequireRecovery(plugin.PersistClientRecovery()&&plugin.disk!=null,"Actual save failed: "+plugin.recoveryError);
+            return (byte[])plugin.disk.Clone();
+        }
+        private static EtgMultiplayerPlugin Restart(EtgMultiplayerPlugin previous,byte[] disk,BaseShopController.AdditionalShopType kind,int[] first,
+            out BaseShopController shop,int[] second=null,int[] zone=null,bool finish=true)
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();plugin.participantId=previous.participantId;plugin.fixtureHost=previous.fixtureHost;
+            plugin.pendingClientJournal=DecodeClientJournal(UnpackRecoveryFile(2,disk));
+            RequireRecovery(plugin.pendingClientJournal!=null,"Actual current journal decode failed");
+            plugin.clientRecoveryRequired=true;plugin.ClientRecoveryBlocked=true;
+            shop=plugin.world.Shop(kind,first,second,zone);
+            if(finish) { plugin.world.FinishLoading();plugin.TickClientRecovery(.1f);plugin.world.FlushDestroy(); }
+            return plugin;
+        }
+        private static bool CapturedShop(ClientRecoveryJournal journal)
+        { return Check(journal.shop!=null&&journal.shop.shops.Count==1,"journal contains actual purchased shop"); }
+        private static void Purchase()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.BLACKSMITH,new[] {101,101},new[] {-1,102},new[] {103,-1});
+            ShopItemController bought=ShopWorld.Items(shop)[0];Vector2 anchor=bought.transform.parent.position;
+            bought.Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            Check(bought.Acquired&&bought==null&&GameManager.Instance.PrimaryPlayer.passiveItems.Count==1
+                &&GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==180,"native purchase grants original item pays once and destroys shelf object");
+            ClientRecoveryJournal journal=plugin.CaptureClientJournal();if(!CapturedShop(journal))return;
+            Check(journal.shop.shops[0].slots.Count==6&&journal.shop.shops[0].slots.Count(slot=>slot.pickup<0)==2,
+                "physical empty anchors and subsidiary slots captured");
+            byte[] saved=Save(plugin);BaseShopController rebuilt;
+            EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.BLACKSMITH,new[] {102,103},out rebuilt,new[] {101,-1},new[] {-1,-1});
+            Check(restored.clientRecoveryApplied&&restored.recoveryError=="","actual same-floor transaction commits");
+            NpcShopRuntime runtime=restored.npcShopRuntimes[rebuilt];
+            NpcShopSlotRuntime retired=runtime.slots.Single(slot=>(Vector2)slot.anchor.position==anchor);
+            restored.world.FlushDestroy();
+            Check(retired.saved.acquired&&retired.item==null&&retired.sign!=null,"restored purchased anchor is retired");
+            Check(GameManager.Instance.PrimaryPlayer.passiveItems.Count==1&&GameManager.Instance.PrimaryPlayer.passiveItems[0].PickupObjectId==101
+                &&GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==180,"real inventory mount and wallet retain purchased cut");
+            Check(runtime.slots.Count(slot=>slot.item!=null&&slot.item.item.PickupObjectId==101)==1,"same pickup on other anchor remains for sale");
+            Check(rebuilt.GetAbsoluteParentRoom().zones[0].gameObject.activeSelf&&runtime.zones[0].bodies.All(body=>body.enabled),
+                "saved nonempty subsidiary restores visibility and collision after empty regeneration");
+            int warps=restored.world.warps,events=restored.world.events.Count;
+            restored.RestoreClientJournalTransaction(restored.pendingClientJournal);
+            Check(restored.world.warps==warps&&restored.world.events.Count==events&&GameManager.Instance.PrimaryPlayer.passiveItems.Count==1,
+                "duplicate transaction does not purchase grant warp or replay events");
+            Check(!GameManager.Instance.ExtantShopTrackableGuids.Contains("item-102")||runtime.slots.Any(slot=>slot.saved.pickup==102),
+                "regenerated stock tracking replaced by saved stock");
+        }
+        private static void PersistentAndCurrency()
+        {
+            foreach(BaseShopController.AdditionalShopType kind in new[] {BaseShopController.AdditionalShopType.GOOP,BaseShopController.AdditionalShopType.BLANK,
+                BaseShopController.AdditionalShopType.KEY,BaseShopController.AdditionalShopType.CURSE,BaseShopController.AdditionalShopType.TRUCK})
+            {
+                EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,kind,new[] {105});
+                ShopItemController item=ShopWorld.Items(shop)[0];if(kind==BaseShopController.AdditionalShopType.BLANK)item.CurrencyType=ShopItemController.ShopCurrencyType.BLANKS;
+                int price=item.ModifiedPrice;item.Interact(GameManager.Instance.PrimaryPlayer);item.Interact(GameManager.Instance.PrimaryPlayer);
+                Check(!item.Acquired&&item!=null&&GameManager.Instance.PrimaryPlayer.passiveItems.Count==2,"persistent native purchase twice "+kind);
+                Check(kind==BaseShopController.AdditionalShopType.KEY?GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets==5-2*price
+                    :GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==200-2*price,"native currency branch "+kind);
+                byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,kind,new[] {101},out rebuilt);
+                Check(restored.clientRecoveryApplied&&ShopWorld.Items(rebuilt)[0].item.PickupObjectId==105&&!ShopWorld.Items(rebuilt)[0].Acquired,
+                    "persistent shelf stays purchasable after restore "+kind);
+                if(kind==BaseShopController.AdditionalShopType.CURSE)
+                    Check(GameManager.Instance.PrimaryPlayer.ownerlessStatModifiers.Sum(modifier=>modifier.amount)==5,"curse costs restored without recharging");
+                if(kind==BaseShopController.AdditionalShopType.BLANK)Check(GameManager.Instance.PrimaryPlayer.Blanks==4,"native blanks gained once per purchase");
+            }
+        }
+        private static void ActiveOverflow()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(102).gameObject,GameManager.Instance.PrimaryPlayer);
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(103).gameObject,GameManager.Instance.PrimaryPlayer);
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {108});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            Check(GameManager.Instance.PrimaryPlayer.activeItems.Count==2&&GameManager.Instance.PrimaryPlayer.activeItems.Any(item=>item.PickupObjectId==103)
+                &&GameManager.Instance.PrimaryPlayer.activeItems.Any(item=>item.PickupObjectId==108),
+                "real GetEquippedWith replaces old full-slot active");
+            Check(Resources.FindObjectsOfTypeAll<PlayerItem>().Count(item=>item.PickupObjectId==102&&item.GetComponent<DebrisObject>()!=null)==1,
+                "real DropActiveItem and Drop create old-item ground object");
+            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {102},out rebuilt);
+            Check(restored.clientRecoveryApplied&&GameManager.Instance.PrimaryPlayer.activeItems.Count==2
+                &&GameManager.Instance.PrimaryPlayer.activeItems.Any(item=>item.PickupObjectId==108),
+                "actual active pickup codec and inventory mount preserve purchased active");
+        }
+        private static void Theft(bool forced,bool success)
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101,102});
+            GameManager.Instance.PrimaryPlayer.IsCapableOfStealing=true;plugin.world.randomValue=success?0:1;
+            if(!success)AccessTools.PropertySetter(typeof(BaseShopController),"StealChance").Invoke(shop,new object[] {.1f});
+            if(forced)ShopWorld.Items(shop)[0].ForceSteal(GameManager.Instance.PrimaryPlayer);else ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);
+            plugin.world.FlushDestroy();bool received=forced||success;
+            Check(GameManager.Instance.PrimaryPlayer.passiveItems.Count==(received?1:0)&&GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==200,
+                "native steal grant and unpaid wallet match outcome");
+            Check(GameManager.Instance.PrimaryPlayer.IsThief==received&&GameManager.Instance.PrimaryPlayer.ownerlessStatModifiers.Count==(received?1:0),
+                "capture follows native thief and curse tail");
+            if(received)Check(shop.StealChance==.1f&&shop.ItemsStolen==1,"non-Bello successful steal lowers chance once");
+            if(!success)Check(shop.WasCaughtStealing&&ShopWorld.Items(shop).Where(item=>item!=null).All(item=>item.Locked),"native failure refuses service and locks stock");
+            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {103,105},out rebuilt);
+            Check(restored.clientRecoveryApplied&&rebuilt.WasCaughtStealing==!success&&GameManager.Instance.PrimaryPlayer.IsThief==received,
+                "restored theft outcome matches complete transaction cut");
+            Check(!restored.world.events.Contains("caughtStealing")&&!restored.world.events.Contains("stolen"),"restore does not replay stealing events");
+            if(!success)
+            {
+                GameManager.Instance.PrimaryPlayer.CurrentRoom=GameManager.Instance.Dungeon.data.room;ShopWorld.UpdateShop(rebuilt);restored.world.FlushDestroy();
+                Check(Convert.ToInt32(NpcShopStateField.GetValue(rebuilt))==5,"native refused shop becomes Gone on ordinary exit");
+            }
+        }
+        private static void RatQuota(int limit)
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();GameManager.Instance.Dungeon.tileIndices.tilesetId=limit==2?GlobalDungeonData.ValidTilesets.CATACOMBGEON:GlobalDungeonData.ValidTilesets.FORGEGEON;
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.RESRAT_SHORTCUT,new[] {101,102,103});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.RESRAT_SHORTCUT,new[] {105,101,102},out rebuilt);
+            GameManager.Instance.Dungeon.tileIndices.tilesetId=limit==2?GlobalDungeonData.ValidTilesets.CATACOMBGEON:GlobalDungeonData.ValidTilesets.FORGEGEON;
+            if(!Check(restored.clientRecoveryApplied,"precondition rat restore commits"))return;
+            Check((int)NpcShopPurchased.GetValue(rebuilt)==1,"restored native free quota already includes first purchase");
+            List<ShopItemController> live=ShopWorld.Items(rebuilt).Where(item=>item!=null&&!item.Acquired).ToList();
+            for(int index=0;index<limit-1;index++)live[index].Interact(GameManager.Instance.PrimaryPlayer);
+            restored.world.FlushDestroy();
+            Check(ShopWorld.Items(rebuilt).All(item=>item.Acquired)&&GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==200,
+                "real final purchase invokes native recursive out-of-stock at floor quota");
+            Check(!ShopWorld.Keeper(rebuilt).IsInteractable,"native rat quota locks keeper after final grant");
+        }
+        private static void RatKey()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();GameStats permanent=new GameStats();permanent.SetStat(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY,100);
+            GameStatsManager.Instance.m_characterStats.Add(PlayableCharacters.Pilot,permanent);
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {104});ShopItemController key=ShopWorld.Items(shop)[0];
+            key.Interact(GameManager.Instance.PrimaryPlayer);
+            Check(!key.Acquired&&GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==0&&GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY)==300,
+                "real insufficient Rat key purchase pays partial total without grant");
+            byte[] saved=Save(plugin);BaseShopController rebuilt;
+            EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {101},out rebuilt,finish:false);
+            GameStats savedPermanent=new GameStats();savedPermanent.SetStat(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY,250);
+            GameStatsManager.Instance.m_characterStats.Add(PlayableCharacters.Pilot,savedPermanent);
+            restored.world.FinishLoading();restored.TickClientRecovery(.1f);
+            Check(GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY)==300,
+                "native total does not double count permanent contribution");
+            restored.RestoreClientJournalTransaction(restored.pendingClientJournal);
+            Check(GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY)==300&&ShopWorld.Items(rebuilt)[0].ModifiedPrice==700,
+                "duplicate restore does not add installment again");
+            GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency=700;ShopWorld.Items(rebuilt)[0].Interact(GameManager.Instance.PrimaryPlayer);
+            Check(GameManager.Instance.PrimaryPlayer.passiveItems.Any(item=>item is SpecialKeyItem)&&GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY)==1000,
+                "remaining native payment completes actual key purchase");
+        }
+        private static void StartGate(bool cancel)
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {101,102,106});
+            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106},out rebuilt,finish:false);
+            rebuilt.GetAbsoluteParentRoom().root.SetActive(false);
+            restored.TickClientRecovery(.1f);
+            if(!Check(!restored.clientRecoveryApplied&&restored.world.warps==0&&restored.clientJournalRestores.Count==0&&restored.recoveryError=="",
+                "unfinished saved Start prevents transaction and warp"))return;
+            rebuilt.GetAbsoluteParentRoom().root.SetActive(true);Dungeon.IsGenerating=true;restored.world.Frame();
+            Check(!restored.npcShopRuntimes[rebuilt].started,"first native yield does not mark runtime started");
+            if(cancel)
+            {
+                rebuilt.GetAbsoluteParentRoom().root.SetActive(false);rebuilt.GetAbsoluteParentRoom().root.SetActive(true);
+                Dungeon.IsGenerating=false;restored.world.Frame();restored.world.Frame();restored.TickClientRecovery(.1f);
+                Check(restored.world.starts[0].cancelled&&!restored.npcShopRuntimes[rebuilt].started&&!restored.clientRecoveryApplied,
+                    "conditional interrupted Start stays stopped and gate does not invent completion");
+                Console.WriteLine("BOUNDARY conditional room deactivation is not established as reachable during normal loading");
+                return;
+            }
+            restored.world.Frame();restored.TickClientRecovery(.1f);
+            Check(!restored.clientRecoveryApplied,"generation wait keeps recovery closed");
+            Dungeon.IsGenerating=false;restored.world.Frame();restored.world.Frame();restored.TickClientRecovery(.1f);
+            Check(restored.clientRecoveryApplied&&restored.world.warps==1,"normal complete Start enables one recovery transaction");
+            Check(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance==plugin.pendingChance(saved),"saved pending Start does not repeat Bello chance increment");
+        }
+        private float pendingChance(byte[] saved) { return DecodeClientJournal(UnpackRecoveryFile(2,saved)).shop.personal.stealChance; }
+        private static void StateAndPresentation()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {101,102,106});
+            TalkDoerLite keeper=ShopWorld.Keeper(shop);keeper.spriteAnimator.Play(keeper.spriteAnimator.GetClipByName("idle"),.1f,0,false);
+            AccessTools.PropertySetter(typeof(BaseShopController),"State").Invoke(shop,new[] {Enum.ToObject(NpcShopStateField.FieldType,1)});
+            keeper.IsTalking=true;keeper.IsTalking=false;keeper.ForceNonInteractable=true;
+            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106},out rebuilt);
+            TalkDoerLite after=ShopWorld.Keeper(rebuilt);
+            Check(ShopWorld.Items(rebuilt)[0].CurrentPrice==40&&Convert.ToInt32(NpcShopStateField.GetValue(rebuilt))==1,"restore does not re-enter GunDrawn price doubling");
+            Check(after.spriteAnimator.CurrentFrame==1&&restored.world.animationEvents==0,"real animation Play and SetFrame suppress restored frame events");
+            after.spriteAnimator.SetFrame(2,true);Check(restored.world.animationEvents==1,"later native frame event remains active");
+            Check(!after.IsInteractable&&after.ForceNonInteractable&&(float)NpcShopInteractableTimer.GetValue(after)>.0f,"short native talk timer and force lock captured independently");
+            BraveTime.DeltaTime=1;after.FixtureUpdate();BraveTime.DeltaTime=.1f;
+            Check(after.IsInteractable&&after.ForceNonInteractable,"native timer can finish without clearing force lock");
+            int resets=rebuilt.shopkeepFSM.Fsm.resets;rebuilt.shopkeepFSM.FsmVariables.mode.Value="later";
+            rebuilt.gameObject.SetActive(false);rebuilt.gameObject.SetActive(true);rebuilt.shopkeepFSM.OnEnable();
+            Check(rebuilt.shopkeepFSM.Fsm.resets==resets&&rebuilt.shopkeepFSM.FsmVariables.mode.Value=="later","applied FSM binding does not reset later state on re-enable");
+        }
+        private static void CleanupAfterShop()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101,102});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            byte[] saved=Save(plugin);BaseShopController rebuilt;
+            EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {103,105},out rebuilt,finish:false);
+            restored.failAfterShop=true;restored.world.FinishLoading();restored.TickClientRecovery(.1f);
+            ClientJournalRestore receipt;
+            if(!Check(restored.clientJournalRestores.TryGetValue(GameManager.Instance.PrimaryPlayer,out receipt),"precondition transaction reached controlled post-shop failure"))return;
+            Check(receipt.failed&&!receipt.completed&&!restored.clientRecoveryApplied&&restored.recoveryError=="Client restore failed: fixture after shop failure",
+                "exact injected post-shop error consumes the actual failed transaction");
+            Check(receipt.created.Count>0&&restored.npcShopRestored==null&&restored.npcShopRuntimes[rebuilt].pending==null,
+                "real cleanup cancels installed shop pending state");
+            restored.world.FlushDestroy();
+            Check(receipt.created.All(root=>root==null)&&rebuilt.GetAbsoluteParentRoom().interactables.Count==0,
+                "real cleanup deregisters and destroys its recreated shelves and signs");
+            int warps=restored.world.warps;restored.failAfterShop=false;restored.TickClientRecovery(.1f);
+            Check(!restored.clientRecoveryApplied&&restored.world.warps==warps&&restored.clientJournalRestores.Count==1,
+                "failed native attempt is not silently replayed");
+        }
+        private static void DeferredFsm()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101});
+            shop.shopkeepFSM.FsmVariables.mode.Value="savedMode";shop.shopkeepFSM.FsmVariables.talked.Value=true;
+            byte[] saved=Save(plugin);BaseShopController rebuilt;
+            EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {102},out rebuilt,finish:false);
+            restored.world.FinishLoading();rebuilt.GetAbsoluteParentRoom().root.SetActive(false);restored.TickClientRecovery(.1f);
+            if(!Check(restored.clientRecoveryApplied,"precondition fully started inactive shop restores"))return;
+            NpcShopRestoredFsm binding=rebuilt.shopkeepFSM.GetComponent<NpcShopRestoredFsm>();
+            if(!Check(binding!=null&&!binding.applied&&rebuilt.shopkeepFSM.Fsm.resets==0,"inactive FSM defers actual binding without resetting engine"))return;
+            ClientRecoveryJournal pending=restored.CaptureClientJournal();
+            Check(pending.shop.shops[0].mode=="savedMode"&&pending.shop.shops[0].talked,"capture preserves deferred mode instead of regenerated FSM values");
+            rebuilt.GetAbsoluteParentRoom().root.SetActive(true);rebuilt.shopkeepFSM.OnEnable();
+            Check(binding.applied&&rebuilt.shopkeepFSM.Fsm.resets==1&&rebuilt.shopkeepFSM.FsmVariables.mode.Value=="savedMode"
+                &&rebuilt.shopkeepFSM.FsmVariables.talked.Value,"actual OnEnable hook applies deferred binding once");
+            rebuilt.shopkeepFSM.OnEnable();Check(rebuilt.shopkeepFSM.Fsm.resets==1,"duplicate enable does not repeat binding");
+        }
+        private static void CrossFloor()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {101,102,106});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            MidGameStaticShopData personal=BaseShopController.GetStaticShopDataForMidGameSave();personal.MainShopkeepStealChance=.35f;BaseShopController.LoadFromMidGameSave(personal);
+            byte[] saved=Save(plugin);
+            EtgMultiplayerPlugin restored=new EtgMultiplayerPlugin();restored.participantId=plugin.participantId;restored.fixtureHost=plugin.fixtureHost;
+            restored.myFloor=restored.lastFollowedFloor=5;restored.currentFloorDescriptor.generation=5;
+            restored.pendingClientJournal=DecodeClientJournal(UnpackRecoveryFile(2,saved));restored.clientRecoveryRequired=true;
+            if(!Check(restored.PrepareRecoveryForFloorLoad(),"precondition actual cross-floor preparation succeeds"))return;
+            Check(Math.Abs(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance-.35f)<.0001f
+                &&GameManager.Instance.PrimaryPlayer.passiveItems.Count==1,"pre-load restores personal shop cut and real inventory");
+            BaseShopController nextShop=Shop(restored,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106});restored.TickClientRecovery(.1f);restored.world.FlushDestroy();
+            Check(restored.clientRecoveryApplied&&restored.recoveryError==""&&restored.world.warps==0,"later-floor transaction commits without old-floor warp");
+            Check(restored.npcShopRuntimes[nextShop].pending==null&&ShopWorld.Items(nextShop).Select(item=>item.item.PickupObjectId).SequenceEqual(new[] {103,105,106})
+                &&ShopWorld.Items(nextShop).All(item=>!item.Acquired),"old shelves and free quotas do not replace new-floor stock");
+            Check(Math.Abs(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance-.6f)<.0001f,
+                "new-floor original Start adds probability exactly once after pre-load");
+        }
+        private static CheckpointPlayer Checkpoint(EtgMultiplayerPlugin plugin,float chance,bool newRun=false)
+        {
+            MidGameStaticShopData shop=BaseShopController.GetStaticShopDataForMidGameSave();shop.MainShopkeepStealChance=chance;BaseShopController.LoadFromMidGameSave(shop);
+            return DecodeCheckpointPlayer(EncodeCheckpointPlayer(plugin.CaptureCheckpointPlayer(newRun)));
+        }
+        private static HostCheckpoint HostInput(CheckpointPlayer saved,float hostChance)
+        {
+            HostCheckpoint checkpoint=new HostCheckpoint { native=new CheckpointNativeContext { shop=new MidGameStaticShopData { MainShopkeepStealChance=hostChance },run=new RunData() } };
+            checkpoint.players.Add(saved.slot,saved);return checkpoint;
+        }
+        private static void CheckpointPersonal(bool load)
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            GameStatsManager.Instance.AccumulatedBeetleMerchantChance=.6f;GameStatsManager.Instance.AccumulatedUsedBeetleMerchantChance=.4f;
+            GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHOP_HAS_MET_BEETLE);
+            CheckpointPlayer saved=Checkpoint(plugin,.35f);
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {101,102,106});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            GameStatsManager.Instance.AccumulatedBeetleMerchantChance=.9f;GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHOP_BEETLE_ACTIVE);
+            ClientRecoveryJournal later=plugin.CaptureClientJournal();
+            if(load)
+            {
+                Guid identity=plugin.participantId,host=plugin.fixtureHost;
+                byte[] laterBytes=EncodeClientJournal(later),savedBytes=EncodeCheckpointPlayer(saved);
+                plugin=new EtgMultiplayerPlugin();plugin.participantId=identity;plugin.fixtureHost=host;
+                later=DecodeClientJournal(laterBytes);saved=DecodeCheckpointPlayer(savedBytes);
+                plugin.clientRecoveryRequired=true;
+            }
+            plugin.pendingClientJournal=later;
+            plugin.clientHostCheckpoint=HostInput(saved,.8f);plugin.clientHostResumeRequired=true;
+            if(!Check(plugin.PrepareHostContinuationForFloorLoad(load),"precondition real checkpoint prepare succeeds"))return;
+            Check(Math.Abs(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance-(load?.35f:.6f))<.0001f,
+                "client restores own checkpoint probability");
+            Check(GameStatsManager.Instance.AccumulatedBeetleMerchantChance==.6f&&GameStatsManager.Instance.AccumulatedUsedBeetleMerchantChance==.4f
+                &&!GameStatsManager.Instance.m_flags.Contains(GungeonFlags.SHOP_BEETLE_ACTIVE)&&GameStatsManager.Instance.m_flags.Contains(GungeonFlags.SHOP_HAS_MET_BEETLE),
+                "checkpoint personal Beetle values override newer journal and host context");
+            if(!load)
+            {
+                plugin.world.FlushDestroy();Check(ShopWorld.Items(shop).All(item=>item!=null&&!item.Acquired),"stay-floor restores actual entry stock");
+                float chance=BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance;
+                plugin.PrepareHostContinuationForFloorLoad(false);Check(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance==chance,"same checkpoint prepare does not add another Start increment");
+            }
+            else
+            {
+                BaseShopController newShop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106});
+                Check(Math.Abs(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance-.6f)<.0001f
+                    &&plugin.npcShopRuntimes[newShop].pending==null&&ShopWorld.Items(newShop).All(item=>!item.Acquired),
+                    "fresh-process native Start uses checkpoint personal value and ignores later journal shelves");
+            }
+        }
+        private static void HostPersonal()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();plugin.IsClient=false;plugin.mySlot=0;plugin.fixtureHost=plugin.participantId;
+            CheckpointPlayer saved=Checkpoint(plugin,.3f);plugin.continuingHostCheckpoint=HostInput(saved,.9f);plugin.hostContinuationPending=true;
+            plugin.TickHostContinuation();
+            Check(plugin.hostContinuationPrepared&&plugin.nativeLoads==1&&Math.Abs(BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance-.3f)<.0001f,
+                "host actual continuation restores its personal snapshot after context");
+            plugin.TickHostContinuation();Check(!plugin.hostContinuationPending&&plugin.nativeLoads==1,"host completion does not repeat personal restore or load");
+        }
+        private static void NewRunPersonal()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            BaseShopController.LoadFromMidGameSave(new MidGameStaticShopData {MainShopkeepStealChance=.2f,MainShopkeepItemsStolen=3,EmptyFutureShops=true});
+            GameManager.Instance.PrimaryPlayer.IsThief=true;
+            GameStatsManager.Instance.Session.SetStat(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY,300);
+            GameStatsManager.Instance.AccumulatedBeetleMerchantChance=.6f;GameStatsManager.Instance.AccumulatedUsedBeetleMerchantChance=.4f;
+            GameStatsManager.Instance.m_flags.Add(GungeonFlags.SHOP_HAS_MET_BEETLE);
+            CheckpointPlayer saved=DecodeCheckpointPlayer(EncodeCheckpointPlayer(plugin.CaptureCheckpointPlayer(true)));
+            if(!Check(saved!=null&&saved.shop!=null,"precondition real new-run checkpoint player roundtrip"))return;
+            Check(saved.shop.stealChance==1&&saved.shop.stolen==0&&!saved.shop.empty&&!saved.shop.thief,
+                "new-run capture resets run-local shop history");
+            Check(saved.shop.ratKeyPaid==300&&saved.shop.beetleChance==.6f&&saved.shop.beetleUsedChance==.4f&&saved.shop.metBeetle,
+                "new-run capture keeps personal Rat payment and Beetle progress");
+            Check(GameManager.Instance.PrimaryPlayer.IsThief&&BaseShopController.GetStaticShopDataForMidGameSave().MainShopkeepStealChance==.2f,
+                "new-run capture does not mutate current native state");
+        }
+        private static void GoneRollback(bool initiallyGone)
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();CheckpointPlayer saved=Checkpoint(plugin,.2f);
+            if(initiallyGone) { MidGameStaticShopData empty=BaseShopController.GetStaticShopDataForMidGameSave();empty.EmptyFutureShops=true;BaseShopController.LoadFromMidGameSave(empty);saved.shop.empty=true; }
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {101,102,106});
+            TalkDoerLite keeper=ShopWorld.Keeper(shop);
+            for(int repeat=0;repeat<2;repeat++)
+            {
+                if(!initiallyGone)AccessTools.PropertySetter(typeof(BaseShopController),"State").Invoke(shop,new[] {Enum.ToObject(NpcShopStateField.FieldType,5)});
+                plugin.world.FlushDestroy();
+                BelloBinding binding=plugin.BindBello(shop);binding.AppliedSequence=8;binding.TeleportCompleted=true;
+                plugin.belloReactions[binding.Id]=new BelloReactionFrame { State=BelloShopState.Gone,Sequence=8 };
+                plugin.clientHostResumePrepared=false;plugin.clientHostResumeRequired=true;plugin.clientHostCheckpoint=HostInput(saved,.9f);
+                if(!Check(plugin.PrepareHostContinuationForFloorLoad(false),"precondition rollback "+repeat))return;
+                plugin.world.FlushDestroy();
+                if(keeper.ultraFortunesFavor!=null)keeper.ultraFortunesFavor.Start();
+                Check(initiallyGone?keeper.ultraFortunesFavor==null:keeper.ultraFortunesFavor!=null&&keeper.specRigidbody.PixelColliders.Count==2,
+                    "rollback respects initial shield and does not accumulate colliders "+repeat);
+                Check(!plugin.belloReactions.ContainsKey(binding.Id)&&binding.AppliedSequence==0&&!binding.TeleportCompleted,"rollback retires stale Bello reaction "+repeat);
+            }
+        }
+        private static void JournalThenCheckpoint()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();CheckpointPlayer checkpoint=Checkpoint(plugin,.25f);
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.NONE,new[] {101,102,106});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            byte[] disk=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,disk,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106},out rebuilt);
+            if(!Check(restored.clientRecoveryApplied,"precondition journal restores before later checkpoint"))return;
+            restored.clientHostCheckpoint=HostInput(checkpoint,.9f);restored.clientHostResumeRequired=true;
+            if(!Check(restored.PrepareHostContinuationForFloorLoad(false),"precondition later checkpoint prepare"))return;
+            restored.world.FlushDestroy();
+            Check(ShopWorld.Items(rebuilt).Select(item=>item.item.PickupObjectId).SequenceEqual(new[] {101,102,106})&&ShopWorld.Items(rebuilt).All(item=>!item.Acquired),
+                "journal preserves original entry stock for later stay-floor checkpoint");
+        }
+        private static void Codec()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101});
+            ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            ClientRecoveryJournal journal=plugin.CaptureClientJournal();journal.jail=new NpcJailRecovery { held=1 };journal.jail.unlocked.Add(23);
+            NpcTrade trade=new NpcTrade { id=Guid.NewGuid(),host=journal.host,branch=Guid.NewGuid(),participant=journal.identity,service=Guid.NewGuid(),epoch=journal.epoch,floor=journal.floor,kind=1 };
+            byte[] equipment;
+            using(MemoryStream stream=new MemoryStream())using(BinaryWriter writer=new BinaryWriter(stream))
+            { WriteRecoveryEquipment(writer,new List<RecoveryEquipment> {new RecoveryEquipment {state=new PickupState {kind=1,pickupId=107}}},1);equipment=stream.ToArray(); }
+            trade.payments.Add(new NpcTradePayment {id=Guid.NewGuid(),equipment=equipment,stage=NpcTradePaymentStage.Reserved,local=NpcTradeLocalPayment.Waiting});
+            journal.npcTransactions=NpcTradeCodec.Encode(new List<NpcTrade> {trade});
+            byte[] payload=EncodeClientJournal(journal);ClientRecoveryJournal decoded=DecodeClientJournal(UnpackRecoveryFile(2,PackRecoveryFile(2,payload)));
+            if(!Check(decoded!=null,"real complete current journal with nested transaction decodes"))return;
+            Check(decoded.inventory.passives.Count==1&&decoded.jail.held==1&&decoded.shop.shops[0].slots[0].acquired&&NpcTradeCodec.Decode(decoded.npcTransactions).Count==1,
+                "real inventory vitals jail nested trade and shop coexist");
+            Check(DecodeClientJournal(payload.Take(payload.Length-1).ToArray())==null&&DecodeClientJournal(payload.Concat(new byte[] {1}).ToArray())==null,
+                "real journal rejects truncated shop and suffix");
+            byte[] framed=PackRecoveryFile(2,payload);framed[framed.Length-1]^=1;
+            Check(UnpackRecoveryFile(2,framed)==null,"existing product integrity check rejects corrupt framing");
+            CheckpointPlayer player=plugin.CaptureCheckpointPlayer(false);player.npcTransactions=NpcTradeCodec.Encode(new List<NpcTrade> {trade});
+            CheckpointPlayer restored=DecodeCheckpointPlayer(EncodeCheckpointPlayer(player));
+            Check(restored!=null&&restored.shop!=null&&NpcTradeCodec.Decode(restored.npcTransactions).Count==1,"real per-player checkpoint codec preserves shop and legal nested trade");
+            journal.shop.shops[0].stealChance=float.NaN;Check(DecodeClientJournal(EncodeClientJournal(journal))==null,"shop reader rejects NaN probability");
+            journal.shop.shops[0].stealChance=.1f;journal.shop.shops[0].slots.Add(journal.shop.shops[0].slots[0].Copy());
+            Check(DecodeClientJournal(EncodeClientJournal(journal))==null,"shop reader rejects duplicate shelf anchor");
+        }
+        public static int Main(string[] arguments)
+        {
+            string selected=arguments.Length==0?"All":arguments[0];
+            try
+            {
+                Harmony harmony=new Harmony("etgm.tests.shop.recovery");new EtgMultiplayerPlugin().InstallNpcShopRecoveryHooks(harmony);
+                if(selected=="All"||selected=="Transactions")
+                {
+                    Run("purchase",Purchase);Run("persistent",PersistentAndCurrency);Run("active-overflow",ActiveOverflow);
+                    Run("steal-success",()=>Theft(false,true));Run("steal-failed",()=>Theft(false,false));Run("force-steal",()=>Theft(true,false));
+                    Run("rat-quota-2",()=>RatQuota(2));Run("rat-quota-3",()=>RatQuota(3));Run("rat-key",RatKey);
+                }
+                if(selected=="All"||selected=="Lifecycle")
+                { Run("start-gate",()=>StartGate(false));Run("conditional-start-interruption",()=>StartGate(true));Run("presentation",StateAndPresentation);Run("cleanup",CleanupAfterShop);Run("deferred-fsm",DeferredFsm); }
+                if(selected=="All"||selected=="Checkpoint")
+                {
+                    Run("checkpoint",()=>CheckpointPersonal(false));Run("checkpoint-new-load",()=>CheckpointPersonal(true));Run("checkpoint-host",HostPersonal);
+                    Run("checkpoint-gone",()=>GoneRollback(false));Run("checkpoint-initial-gone",()=>GoneRollback(true));Run("journal-then-checkpoint",JournalThenCheckpoint);
+                    Run("cross-floor",CrossFloor);Run("checkpoint-new-run",NewRunPersonal);
+                }
+                if(selected=="All"||selected=="Codec")Run("codec",Codec);
+            }
+            catch(Exception error) { infrastructure++;Console.WriteLine("INFRA setup: "+error); }
+            Console.WriteLine("NPC-SHOP-RECOVERY cases="+cases+" checks="+checks+" failures="+failures+" infrastructure="+infrastructure);
+            return infrastructure!=0?2:failures!=0?1:0;
+        }
+    }
+    public static class SteamJoinTargets
+    { public static bool IsSteamPeerAddress(string value) { throw new NotSupportedException("Fixture journals use actual IP parser, Steam address excluded"); } }
+}
