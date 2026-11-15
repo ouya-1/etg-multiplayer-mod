@@ -100,12 +100,13 @@ namespace EtgMultiplayer
                 State("Question Specific Gun", new SelectGunslingGun()), State("Give Gun", new SpawnGunslingGun()),
                 State("Accepted", new DialogueBox(), new TakeConsumable { amount = 15f }),
                 State("Begin Quest", new EndConversation(), Mode("modeQuest", true)), State("Wait For Quest Complete", checker),
-                State("Succeed", Mode("modeSucceed")),
-                State("You are a failure", new ChangeSaveStat { stat = TrackedStats.GUNSLING_KING_CHALLENGES_FAILED, statChange = 1f }, Mode("modeFail")),
+                State("Succeed", Mode("modeSucceed"), new EndConversation(), new RestartWhenFinished()),
+                State("You are a failure", new ChangeSaveStat { stat = TrackedStats.GUNSLING_KING_CHALLENGES_FAILED, statChange = 1f }, Mode("modeFail"), new EndConversation(), new RestartWhenFinished()),
                 State("Inform Reward and Complete 2", Mode("modeComplete")), State("Outro Fail", Mode("modeCompleteFail")) });
             plugin.fixtureKing.Fsm.transitions.Add("modeQuest", "Wait For Quest Complete");
             plugin.fixtureKing.Fsm.transitions.Add("challengeSucceed", "Succeed");
             plugin.fixtureKing.Fsm.transitions.Add("challengeFail", "You are a failure");
+            plugin.fixtureKing.Fsm.transitions.Add("RESTART", "Idle");
             plugin.fixtureServant = plugin.Machine("NPC_Manservantes(Clone)", new[] {
                 State("Idle", new EndConversation()), State("Mode Switchboard", new ModeSwitchboard()), State("Reward", new BeginConversation(), new DialogueBox()),
                 State("Gift and End", new SpawnPickup { mode = SpawnPickup.Mode.DaveStyleFloorReward,
@@ -198,7 +199,7 @@ namespace EtgMultiplayer
                     Check(ChallengeManager.Instance.GunslingTargetRoom == restored.fixtureTarget,
                         "temporary native entry binds target without a second payment");
                 restored.fixtureTarget.enemies = false;
-                restored.Checker().OnLateUpdate();
+                restored.fixtureKing.Frame(true);
                 Check(restored.npcGunslingTasks[0].phase == NpcGunslingPhase.Succeeded
                     && restored.fixtureServant.FsmVariables.GetFsmString("currentMode").Value == "modeQuest",
                     challenge + " native clear enables later servant reward");
@@ -216,7 +217,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin restored = Restart(original.Snapshot());
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 if (challenge == GunslingChallengeType.NO_DAMAGE) player.healthHaver.Damage();
-                else if (challenge == GunslingChallengeType.NO_DODGE_ROLL) { player.IsDodgeRolling = true; restored.Checker().OnUpdate(); }
+                else if (challenge == GunslingChallengeType.NO_DODGE_ROLL) { player.IsDodgeRolling = true; restored.fixtureKing.Frame(false); }
                 else
                 {
                     Gun wrong = player.inventory.AddGunToInventory((Gun)PickupObjectDatabase.GetById(40), false);
@@ -260,7 +261,7 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Won()
         {
             EtgMultiplayerPlugin original = Fresh(); original.Pay(GunslingChallengeType.NO_DAMAGE, true);
-            original.fixtureTarget.enemies = false; original.Checker().OnLateUpdate();
+            original.fixtureTarget.enemies = false; original.fixtureKing.Frame(true);
             original.fixtureKing.Fsm.SetState("Inform Reward and Complete 2");
             return original;
         }
@@ -357,11 +358,9 @@ namespace EtgMultiplayer
             journal = original.CaptureClientJournal();
             ClientRecoveryJournal current = DecodeClientJournal(EncodeClientJournal(journal));
             journal.gunslingTasks.Clear();
-            restored = Restart(EncodeLegacy12(journal));
+            restored = Restart(EncodeClientJournal(journal));
             Check(restored.npcGunslingTasks.Count == 0 && GameManager.Instance.PrimaryPlayer.inventory.AllGuns[0].IsMinusOneGun,
-                "actual legacy12 writer does not invent paid task from MinusOne or permanent flags");
-            restored = Restart(EncodeLegacy13(journal));
-            Check(restored.npcGunslingTasks.Count == 0, "actual legacy13 writer retains unknown task");
+                "absent task does not invent payment from modeled MinusOne or permanent flags");
             current.jail = new NpcJailRecovery { held = 1 };
             current.jail.unlocked.Add(42);
             ClientRecoveryJournal combined = DecodeClientJournal(EncodeClientJournal(current));
@@ -383,115 +382,94 @@ namespace EtgMultiplayer
             byte[] snapshot = original.saved;
             EtgMultiplayerPlugin restored = Fresh(); restored.fixtureTarget.enemies = false;
             restored.RestoreClientJournalTransaction(DecodeClientJournal(snapshot));
-            restored.Checker().OnLateUpdate();
+            restored.fixtureKing.Frame(true);
             Check(restored.npcGunslingTasks[0].phase == NpcGunslingPhase.Succeeded,
                 "authoritative target cleared while absent completes through native checker");
         }
 
         private static void InactiveRoomRecovery()
         {
-            foreach (bool active in new[] { false, true })
+            foreach (GunslingChallengeType challenge in Enum.GetValues(typeof(GunslingChallengeType)))
+            foreach (bool clear in new[] { false, true })
             {
-                EtgMultiplayerPlugin original = Fresh(); original.Pay(GunslingChallengeType.SPECIFIC_GUN, active);
+                EtgMultiplayerPlugin original = Fresh(); original.Pay(challenge, true);
                 byte[] bytes = original.Snapshot();
                 EtgMultiplayerPlugin restored = Fresh();
                 foreach (PlayMakerFSM machine in new[] { restored.fixtureKing, restored.fixtureServant })
                 {
+                    machine.OnDisable();
                     machine.gameObject.activeInHierarchy = false;
                     machine.enabled = false;
-                    machine.Fsm.Started = machine.Fsm.Active = false;
+                    machine.Fsm.Started = false;
                 }
                 ClientRecoveryJournal journal = DecodeClientJournal(bytes);
-                Check(restored.NpcGunslingRecoveryReady(journal), "inactive distant NPC room permits inventory transaction and handshake");
+                Check(restored.NpcGunslingRecoveryReady(journal), "inactive distant NPC room permits inventory transaction");
                 restored.RestoreClientJournalTransaction(journal);
                 NpcGunslingTask task = restored.npcGunslingTasks.Single();
-                Check(!task.kingInstalled && !task.servantInstalled && restored.clientJournalRestores[GameManager.Instance.PrimaryPlayer].completed,
-                    "inactive task is committed while native FSM installation is deferred");
-                byte[] pending = restored.Snapshot();
-                Check(DecodeClientJournal(pending).gunslingTasks.Single().gunIndex == 0,
-                    "snapshot before NPC activation retains actual supplied gun binding");
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                Check(task.kingInstalled && !task.servantInstalled && !task.king.gameObject.activeInHierarchy
+                    && restored.clientJournalRestores[player].completed,
+                    "native King state and subscriptions install before transaction completes without activating room");
+                if (challenge == GunslingChallengeType.SPECIFIC_GUN)
+                    Check(DecodeClientJournal(restored.Snapshot()).gunslingTasks.Single().gunIndex == 0,
+                        "snapshot before NPC activation retains supplied instance binding");
+                if (!clear)
+                {
+                    if (challenge == GunslingChallengeType.NO_DAMAGE) player.healthHaver.Damage();
+                    else if (challenge == GunslingChallengeType.NO_DODGE_ROLL)
+                    { player.IsDodgeRolling = true; restored.TickNpcGunslingTasks(false); }
+                    else if (challenge == GunslingChallengeType.SPECIFIC_GUN)
+                        player.Fire(player.inventory.AddGunToInventory((Gun)PickupObjectDatabase.GetById(40), false), false);
+                    else Check(ChallengeManager.Instance.GunslingTargetRoom == restored.fixtureTarget,
+                        "Daisuke target is installed before King activation");
+                }
+                restored.fixtureTarget.enemies = false;
+                restored.TickNpcGunslingTasks(true);
+                bool success = clear || challenge == GunslingChallengeType.DAISUKE_CHALLENGES;
+                Check(task.phase == (success ? NpcGunslingPhase.Succeeded : NpcGunslingPhase.Failed)
+                    && task.king.Fsm.ActiveState.Name == "Idle" && !task.king.gameObject.activeInHierarchy,
+                    challenge + " resolves through product scheduling before King activation, clear=" + clear);
+                float failuresBefore = GameStatsManager.Instance.Stat(TrackedStats.GUNSLING_KING_CHALLENGES_FAILED);
+                player.healthHaver.Damage();
+                restored.TickNpcGunslingTasks(false); restored.TickNpcGunslingTasks(true);
+                Check(GameStatsManager.Instance.Stat(TrackedStats.GUNSLING_KING_CHALLENGES_FAILED) == failuresBefore,
+                    "terminal native state exit removes listeners and prevents repeat failure stats");
                 restored.fixtureKing.gameObject.activeInHierarchy = true;
                 restored.fixtureKing.enabled = true;
-                restored.fixtureKing.OnEnable();
-                Check(!task.kingInstalled, "first OnEnable does not install before native Start");
-                restored.fixtureKing.Start();
-                Check(task.kingInstalled && task.king.Fsm.ActiveState.Name == (active ? "Wait For Quest Complete" : "Idle")
-                    && restored.Checker().GunToUse == GameManager.Instance.PrimaryPlayer.inventory.AllGuns[0],
-                    "native Start installs saved phase and fresh inventory gun exactly once");
-                if (active)
-                {
-                    restored.fixtureTarget.enemies = false;
-                    restored.Checker().OnLateUpdate();
-                }
+                restored.fixtureKing.OnEnable(); restored.fixtureKing.Start();
+                Check(task.king.Fsm.ActiveState.Name == "Idle" && task.kingMode == (success ? "modeSucceed" : "modeFail"),
+                    "later native activation preserves terminal state without replay");
                 restored.fixtureServant.gameObject.activeInHierarchy = true;
                 restored.fixtureServant.enabled = true;
                 restored.fixtureServant.OnEnable(); restored.fixtureServant.Start();
                 Check(task.servantInstalled && restored.fixtureServant.FsmVariables.GetFsmString("currentMode").Value
-                    == (active ? "modeQuest" : "modeBegin"), "later servant activation installs current reward eligibility");
-                if (active)
+                    == (success ? "modeQuest" : "modeBegin"), "later servant activation installs current reward eligibility");
+                if (success)
                 {
-                    restored.Claim(GameManager.Instance.PrimaryPlayer);
+                    restored.Claim(player);
+                    restored.fixtureServant.OnDisable();
                     restored.fixtureServant.OnEnable();
                     Check(restored.fixtureServant.FsmVariables.GetFsmString("currentMode").Value == "modeComplete",
                         "subsequent OnEnable does not roll back claimed state");
                 }
             }
-        }
-
-        private static void JournalSchema()
-        {
-            EtgMultiplayerPlugin original = Fresh(); original.Pay(GunslingChallengeType.SPECIFIC_GUN, true);
-            ClientRecoveryJournal journal = original.CaptureClientJournal();
-            journal.jail = new NpcJailRecovery { held = 1 };
-            journal.jail.unlocked.Add(42);
-            journal.jail.flags.Add(GungeonFlags.GUNSLING_KING_RESCUED_FROM_CELL);
-            journal.jail.npcs.Add(new NpcJailFsmRecovery { position = new Vector2(10, 0), fsm = "Jail FSM",
-                mode = "modeComplete", talked = true, hasTalked = true });
-            byte[] old12File = PackLegacy12(2, EncodeLegacy12(journal));
-            byte[] old13File = PackLegacy13(2, EncodeLegacy13(journal));
-            byte[] new14File = PackRecoveryFile(2, EncodeClientJournal(journal));
-            Check(BitConverter.ToUInt16(old12File, 4) == 12 && BitConverter.ToUInt16(old13File, 4) == 13
-                && BitConverter.ToUInt16(new14File, 4) == 14, "actual old12/old13/new14 file writers retain their versions");
-            ClientRecoveryJournal old12 = DecodeClientJournal(UnpackRecoveryFile(2, old12File));
-            ClientRecoveryJournal old13 = DecodeClientJournal(UnpackRecoveryFile(2, old13File));
-            ClientRecoveryJournal current = DecodeClientJournal(UnpackRecoveryFile(2, new14File));
-            Check(old12 != null && old12.jail == null && old12.gunslingTasks.Count == 0,
-                "actual old12 without either tail stays unknown");
-            Check(old13 != null && old13.jail != null && old13.jail.held == 1
-                && old13.jail.unlocked.Single() == 42 && old13.jail.npcs.Single().talked && old13.gunslingTasks.Count == 0,
-                "actual old13 preserves jail while absent task stays unknown");
-            Check(current != null && current.jail != null && current.jail.npcs.Single().hasTalked
-                && current.jail.flags.Single() == GungeonFlags.GUNSLING_KING_RESCUED_FROM_CELL
-                && current.gunslingTasks.Count == 1 && current.gunslingTasks[0].phase == NpcGunslingPhase.Active
-                && current.gunslingTasks[0].gunIndex == 0 && current.gunslingTasks[0].target == 30,
-                "new14 file roundtrip preserves jail then actual task and supplied instance binding");
-            foreach (ClientRecoveryJournal decoded in new[] { old12, old13, current })
-            {
-                Check(decoded != null && decoded.npcTransactions.Length >= 4,
-                    "decoded journal contains legal nonzero nested trade payload");
-                if (decoded == null) continue;
-                Check(NpcTradeCodec.Decode(decoded.npcTransactions).Count == 0, "real nested trade decoder accepts empty ledger");
-                NpcTradeCodec.ValidateOwner(decoded.npcTransactions, decoded.identity, decoded.epoch, decoded.floor);
-            }
-            journal.gunslingTasks.Clear();
-            ClientRecoveryJournal empty14 = DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, EncodeClientJournal(journal))));
-            Check(empty14 != null && empty14.jail.held == 1 && empty14.gunslingTasks.Count == 0,
-                "new14 without task remains unknown despite MinusOne and jail flags");
-            byte[] host = PackRecoveryFile(1, new byte[] { 1 });
-            Check(HostCheckpointFormat == 14 && BitConverter.ToUInt16(host, 4) == 14
-                && UnpackRecoveryFile(1, host) != null, "HCP14 framing remains unchanged");
-            foreach (ushort version in new ushort[] { 12, 13 })
-            {
-                byte[] alteredHost = (byte[])host.Clone();
-                BitConverter.GetBytes(version).CopyTo(alteredHost, 4);
-                Check(UnpackRecoveryFile(1, alteredHost) == null, "legacy client exception does not admit host format " + version);
-            }
-            foreach (ushort version in new ushort[] { 11, 15 })
-            {
-                byte[] unsupported = (byte[])new14File.Clone();
-                BitConverter.GetBytes(version).CopyTo(unsupported, 4);
-                Check(UnpackRecoveryFile(2, unsupported) == null, "unsupported client version " + version + " stays rejected");
-            }
+            EtgMultiplayerPlugin paid = Fresh(); paid.Pay(GunslingChallengeType.NO_DAMAGE, false);
+            byte[] paidBytes = paid.Snapshot();
+            EtgMultiplayerPlugin pending = Fresh();
+            pending.fixtureKing.OnDisable();
+            pending.fixtureKing.enabled = false; pending.fixtureKing.gameObject.activeInHierarchy = false;
+            pending.RestoreClientJournalTransaction(DecodeClientJournal(paidBytes));
+            GameManager.Instance.PrimaryPlayer.healthHaver.Damage();
+            pending.fixtureTarget.enemies = false; pending.TickNpcGunslingTasks(true);
+            Check(pending.npcGunslingTasks.Single().phase == NpcGunslingPhase.Paid,
+                "paid unfinished dialogue does not start combat judgement during inactive recovery");
+            EtgMultiplayerPlugin listening = Fresh(); listening.Pay(GunslingChallengeType.NO_DAMAGE, true);
+            listening = Restart(listening.Snapshot());
+            float beforeDestroy = GameStatsManager.Instance.Stat(TrackedStats.GUNSLING_KING_CHALLENGES_FAILED);
+            listening.fixtureKing.OnDestroy();
+            GameManager.Instance.PrimaryPlayer.healthHaver.Damage();
+            Check(GameStatsManager.Instance.Stat(TrackedStats.GUNSLING_KING_CHALLENGES_FAILED) == beforeDestroy,
+                "native destruction exits the restored checker and detaches subscriptions");
         }
 
         public static int Main(string[] arguments)
@@ -502,7 +480,6 @@ namespace EtgMultiplayer
             new EtgMultiplayerPlugin().InstallNpcGunslingTaskHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(SpawnPickup), "OnEnter"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcPersonalRewardSiteTranspiler"));
-            if (selected == "all" || selected == "schema") Run("journal-schema-12-13-14", JournalSchema);
             if (selected == "all" || selected == "paid") Run("paid-dialogue", PaidDialogue);
             if (selected == "all" || selected == "active")
             {

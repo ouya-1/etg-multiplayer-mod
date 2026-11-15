@@ -27,7 +27,7 @@ namespace EtgMultiplayer
             public PlayMakerFSM king, servant;
             public Gun suppliedGun;
             public PickupObject ground;
-            public bool kingInstalled, servantInstalled;
+            public bool kingInstalled, servantInstalled, recovered;
         }
 
         private sealed class NpcGunslingRewardCall
@@ -64,6 +64,8 @@ namespace EtgMultiplayer
             foreach (string method in new[] { "Start", "OnEnable" })
                 harmony.Patch(AccessTools.Method(typeof(PlayMakerFSM), method),
                     postfix: new HarmonyMethod(hooks, "NpcGunslingFsmEnabled"));
+            harmony.Patch(AccessTools.Method(typeof(PlayMakerFSM), "OnDestroy"),
+                prefix: new HarmonyMethod(hooks, "NpcGunslingFsmDestroyed"));
         }
 
         private static bool IsNpcGunslingAction(FsmStateAction action, string owner)
@@ -173,6 +175,13 @@ namespace EtgMultiplayer
             task.phase = success ? NpcGunslingPhase.Succeeded : NpcGunslingPhase.Failed;
             task.kingMode = success ? "modeSucceed" : "modeFail";
             task.suppliedGun = null;
+            if (task.recovered && !__instance.Fsm.Active)
+            {
+                __instance.Fsm.SetState(success ? "Succeed" : "You are a failure");
+                __instance.Fsm.SetState("Idle");
+                if (success && task.servantInstalled)
+                    task.servant.Fsm.Variables.GetFsmString("currentMode").Value = "modeQuest";
+            }
             Instance.PersistClientRecovery();
         }
 
@@ -363,6 +372,7 @@ namespace EtgMultiplayer
                     else RestoreNpcGunslingGround(task, restore);
                 }
                 npcGunslingTasks.Add(task);
+                task.recovered = true;
                 NpcGunslingFsmEnabled(task.king);
                 NpcGunslingFsmEnabled(task.servant);
             }
@@ -371,12 +381,13 @@ namespace EtgMultiplayer
         public static void NpcGunslingFsmEnabled(PlayMakerFSM __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !__instance.enabled || !__instance.gameObject.activeInHierarchy || !__instance.Fsm.Started) return;
+            if (plugin == null) return;
             NpcGunslingTask task = plugin.npcGunslingTasks.Find(record => record.king == __instance || record.servant == __instance);
             if (task == null) return;
             if (task.king == __instance)
             {
                 if (task.kingInstalled) return;
+                if (!__instance.Fsm.Initialized) __instance.Fsm.Init(__instance);
                 __instance.Fsm.Variables.GetFsmInt("ChallengeType").Value = (int)task.challenge;
                 __instance.Fsm.Variables.GetFsmString("currentMode").Value = task.kingMode;
                 CheckGunslingChallengeComplete checker = NpcGunslingAction<CheckGunslingChallengeComplete>(__instance);
@@ -390,17 +401,41 @@ namespace EtgMultiplayer
                 }
                 task.kingInstalled = true;
                 __instance.Fsm.RestartOnEnable = false;
+                if (!__instance.Fsm.Started) __instance.Fsm.Start();
                 __instance.Fsm.SetState(task.phase == NpcGunslingPhase.Active ? "Wait For Quest Complete" : "Idle");
             }
             else
             {
-                if (task.servantInstalled) return;
+                if (task.servantInstalled || !__instance.enabled || !__instance.gameObject.activeInHierarchy
+                    || !__instance.Fsm.Started) return;
                 task.servantInstalled = true;
                 __instance.Fsm.RestartOnEnable = false;
                 __instance.Fsm.Variables.GetFsmString("currentMode").Value = task.phase != NpcGunslingPhase.Succeeded
                     ? "modeBegin" : task.rewardSteps == 7 ? "modeComplete" : "modeQuest";
                 __instance.Fsm.SetState("Idle");
             }
+        }
+
+        private void TickNpcGunslingTasks(bool late)
+        {
+            if (!sessionStarted) return;
+            foreach (NpcGunslingTask task in npcGunslingTasks)
+            {
+                if (!task.recovered || task.phase != NpcGunslingPhase.Active || task.king == null
+                    || (task.king.enabled && task.king.gameObject.activeInHierarchy)) continue;
+                if (late) task.king.Fsm.LateUpdate();
+                else task.king.Fsm.Update();
+            }
+        }
+
+        public static void NpcGunslingFsmDestroyed(PlayMakerFSM __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            NpcGunslingTask task = plugin.npcGunslingTasks.Find(record => record.king == __instance);
+            if (task == null || !task.recovered) return;
+            __instance.Fsm.RestartOnEnable = true;
+            __instance.Fsm.Stop();
         }
 
         private void RestoreNpcGunslingGround(NpcGunslingTask task, ClientJournalRestore restore)

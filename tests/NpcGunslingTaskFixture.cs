@@ -132,9 +132,17 @@ public class PlayMakerFSM : MonoBehaviour
     public string FsmName { get { return Fsm.Name; } }
     public FsmVariables FsmVariables { get { return Fsm.Variables; } }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    public void OnEnable() { Fsm.Active = true; if (Fsm.RestartOnEnable) Fsm.SetState("Idle"); }
+    public void OnEnable() { Fsm.OnEnable(); }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    public void Start() { if (!Fsm.Started) { Fsm.Started = true; Fsm.SetState("Idle"); } }
+    public void Start() { if (!Fsm.Started) Fsm.Start(); }
+    public void OnDisable() { Fsm.Stop(); }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public void OnDestroy() { Fsm.FsmComponent = null; }
+    public void Frame(bool late)
+    {
+        if (!enabled || !gameObject.activeInHierarchy || Fsm.Finished) return;
+        if (late) Fsm.LateUpdate(); else Fsm.Update();
+    }
 }
 namespace HutongGames.PlayMaker
 {
@@ -161,11 +169,64 @@ namespace HutongGames.PlayMaker
         public FsmState[] States;
         public FsmState ActiveState;
         public Type pauseAfterAction;
-        public bool Active = true, Started = true, RestartOnEnable = true, SuppressGlobalTransitions;
+        public bool Started = true, Initialized = true, Finished, RestartOnEnable = true, SuppressGlobalTransitions;
+        private bool entered;
+        public bool Active { get { return FsmComponent.enabled && FsmComponent.gameObject.activeInHierarchy && !Finished && ActiveState != null; } }
         public readonly Dictionary<string, string> transitions = new Dictionary<string, string>();
         public void Event(FsmEvent value) { if (value != null) Event(value.Name); }
         public void Event(string value)
-        { string state; if (transitions.TryGetValue(value, out state)) SetState(state); }
+        { string state; if (Active && transitions.TryGetValue(value, out state)) SetState(state); }
+        public void Init(MonoBehaviour owner)
+        {
+            FsmComponent = (PlayMakerFSM)owner;
+            if (Initialized) return;
+            Initialized = true;
+            foreach (FsmState state in States)
+                foreach (FsmStateAction action in state.Actions) { action.Init(state); action.Awake(); }
+        }
+        public void Start() { Started = true; Finished = false; SetState(ActiveState == null ? "Idle" : ActiveState.Name); }
+        public void OnEnable()
+        {
+            Finished = false;
+            if (ActiveState == null || RestartOnEnable)
+            {
+                ActiveState = States.First(state => state.Name == "Idle"); entered = false;
+                if (Started) Start();
+            }
+        }
+        public void Stop()
+        {
+            if (RestartOnEnable) { Exit(); ActiveState = null; }
+            Finished = true;
+        }
+        private void Exit()
+        {
+            if (ActiveState != null && entered)
+                foreach (FsmStateAction action in ActiveState.Actions)
+                    if (action.Entered) { action.OnExit(); action.Entered = false; }
+            entered = false;
+        }
+        public void Update()
+        {
+            if (ActiveState == null) return;
+            if (!entered) SetState(ActiveState.Name);
+            FsmState current = ActiveState;
+            foreach (FsmStateAction action in current.Actions)
+            {
+                if (action.Entered && !action.Finished) action.OnUpdate();
+                if (ActiveState != current) break;
+            }
+        }
+        public void LateUpdate()
+        {
+            if (ActiveState == null || !entered) return;
+            FsmState current = ActiveState;
+            foreach (FsmStateAction action in current.Actions)
+            {
+                if (action.Entered && !action.Finished) action.OnLateUpdate();
+                if (ActiveState != current) break;
+            }
+        }
         public void AdvanceDialogue()
         {
             foreach (DialogueBox dialogue in ActiveState.Actions.OfType<DialogueBox>()) dialogue.Finish();
@@ -174,12 +235,13 @@ namespace HutongGames.PlayMaker
         }
         public void SetState(string name)
         {
-            if (ActiveState != null)
-                foreach (FsmStateAction action in ActiveState.Actions) action.OnExit();
+            Exit();
             ActiveState = States.First(state => state.Name == name);
+            entered = true;
+            foreach (FsmStateAction action in ActiveState.Actions) { action.Finished = false; action.Entered = false; }
             foreach (FsmStateAction action in ActiveState.Actions)
             {
-                action.Init(ActiveState); action.Finished = false;
+                action.Init(ActiveState); action.Entered = true;
                 action.OnEnter();
                 if (action.State != ActiveState) break;
                 if (pauseAfterAction != null && pauseAfterAction.IsInstanceOfType(action)) break;
@@ -194,7 +256,7 @@ namespace HutongGames.PlayMaker
         public GameObject Owner;
         public Fsm Fsm;
         public FsmState State;
-        public bool Finished;
+        public bool Finished, Entered;
         public void Init(FsmState state) { State = state; Fsm = state.Fsm; Owner = Fsm.FsmComponent.gameObject; }
         public virtual void Awake() { }
         public virtual void OnEnter() { }
@@ -244,11 +306,15 @@ namespace HutongGames.PlayMaker.Actions
         }
     }
     public class ResumeGlobalTransitions : FsmStateAction { }
+    public interface INonFinishingState { }
+    public partial class RestartWhenFinished : FsmStateAction, INonFinishingState { }
     public class EndConversation : FsmStateAction
     { public override void OnEnter() { Owner.GetComponent<TalkDoerLite>().TalkingPlayer = null; Finish(); } }
     public class DialogueBox : FsmStateAction { public override void OnEnter() { FixtureCounters.dialogues++; } }
     public static class BravePlayMakerUtility
     {
+        public static bool AllOthersAreFinished(FsmStateAction action)
+        { return action.State.Actions.All(other => ReferenceEquals(other, action) || other is INonFinishingState || other.Finished); }
         public enum ConsumableType { Currency, Hearts }
         public static float GetConsumableValue(PlayerController player, ConsumableType type)
         { if (type != ConsumableType.Currency) throw new NotSupportedException(); return player.carriedConsumables.Currency; }
@@ -542,7 +608,8 @@ namespace EtgMultiplayer
             public PlayerController player;
             public ClientRecoveryJournal snapshot, journal;
             public int floor;
-            public bool started, completed, failed;
+            public bool started, completed, failed, positionPending;
+            public Vector2 positionBeforeRoomReplay;
             public readonly List<GameObject> created = new List<GameObject>();
             public readonly Dictionary<int, PendingDrop> drops = new Dictionary<int, PendingDrop>();
             public object contributions, trades;
@@ -561,6 +628,9 @@ namespace EtgMultiplayer
         private Guid incomeBaselineId, incomeBranchAuthority;
         private PlayerVitals localVitals = new PlayerVitals { sequence = 1 };
         private byte[] saved;
+        private ClientJournalRestore pendingTeleporterJournalPosition;
+        private void TickTeleporterJournalPosition()
+        { if (pendingTeleporterJournalPosition != null) throw new NotSupportedException("Teleporter room replay is outside this fixture."); }
         private Guid ParticipantForSlot(int slot) { return fixtureHost; }
         private string ConnectionText(object peer) { return "fixture"; }
         private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return new List<NpcContribution>(); }

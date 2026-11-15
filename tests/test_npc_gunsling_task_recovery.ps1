@@ -5,7 +5,7 @@ param(
     [string]$SourceRevision = '',
     [ValidateSet('all', 'schema', 'paid', 'active', 'rewards', 'inactive')][string]$Case = 'all',
     [ValidateSet('none', 'paid-double-debit', 'fallback-lost', 'gun-cleanup-lost', 'gift-replay',
-        'inactive-gate', 'legacy13-rejected')][string]$Mutation = 'none',
+        'inactive-gate', 'inactive-dispatch-lost', 'legacy13-rejected')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-task-run-' + [guid]::NewGuid().ToString('N')))
 )
 
@@ -66,7 +66,9 @@ function Members([string]$Text, [string]$ClassName, [string[]]$Names) {
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $core = Join-Path $game 'BepInEx/core'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
-$fixtures = @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs')
+$fixtures = if ($Case -eq 'schema') { @('NpcGunslingTaskSchemaTests.cs') }
+    else { @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs') }
+if ($Mutation -eq 'legacy13-rejected' -and $Case -ne 'schema') { throw 'legacy13-rejected requires the real schema case.' }
 foreach ($inputPath in @($compiler) + @($dependencies | ForEach-Object { Join-Path $core $_ }) +
     @($fixtures | ForEach-Object { Join-Path $PSScriptRoot $_ })) {
     if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { throw "Missing input: $inputPath" }
@@ -99,7 +101,8 @@ $report = [ordered]@{
         'Actual native TakeConsumable, SetMode, ModeSwitchboard, SpawnGunslingGun, complete checker, CheckRoom, SpawnPickup, GiveConsumable, ChangeSaveStat and LootEngine grant methods execute.'
         'Real Harmony installs product hooks and existing personal reward site transpiler. FSM schedules the selected named asset actions; UI, scene lifecycle and PlayMaker implementation are models.'
         'Inventory snapshot/apply and pickup codecs model the previously accepted MinusOne restoration; this suite tests binding to a new instance, not equipment serialization again.'
-        'Actual nested trade codec, jail codec, legacy12/13 payload writers and file packing, and current14 file packing/unpacking execute. Recovery ownership, wallet, vitals, empty contributions and room authority arrival are modeled. Nonempty unrelated gameplay restore throws.'
+        'Case schema uses real legacy12/13 writers, current14 validation, inventory/pickup/vitals/contribution/trade/jail/task codecs and file framing. Empty world drops avoid unrelated packet processing, which throws if called.'
+        'Other cases use inventory/vitals/contribution models for task behavior only; they do not establish old journal compatibility. Recovery ownership, wallet, room activation and authority arrival are models.'
         'DaveStyle selection chooses one fixture item; native full-inventory overflow runs, SpewLoot/Instantiate are models with personal-source marking. No random-pool, actual physics or rendering claim.'
         'File framing runs in memory with the real product checksum; disk writes, sockets, Unity and installed game execution are outside this suite.'
     )
@@ -131,7 +134,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $fixture) -Destination $path
     }
     $product = [Collections.Generic.List[string]]::new()
-    $product.Add('using System; using System.Collections; using System.Collections.Generic; using System.IO; using System.Text; using System.Security.Cryptography; using System.Reflection; using System.Reflection.Emit; using UnityEngine; using HarmonyLib; using HutongGames.PlayMaker; using HutongGames.PlayMaker.Actions; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $imports = 'using System; using System.Collections; using System.Collections.Generic; using System.IO; using System.Net; using System.Net.Sockets; using System.Text; using System.Security.Cryptography; using System.Reflection; using System.Reflection.Emit; using UnityEngine;'
+    if ($Case -ne 'schema') { $imports += ' using HarmonyLib; using HutongGames.PlayMaker; using HutongGames.PlayMaker.Actions;' }
+    $product.Add($imports + ' namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $selections = [ordered]@{
         'src/EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop', 'ClientRecoveryJournal', 'CaptureClientJournal', 'EncodeClientJournal', 'DecodeClientJournal')
         'src/EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction', 'CleanupClientRecoveryStage')
@@ -140,6 +145,25 @@ try {
         'src/EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes', 'RecoveryMagic', 'RecoveryFormat', 'HostCheckpointFormat', 'ClientJournalFormat', 'PackRecoveryFile', 'UnpackRecoveryFile')
         'src/EtgMultiplayerNpcHostJournal.cs' = @('RecoveryKindNpcHost', 'NpcHostJournalFormat')
     }
+    if ($Case -eq 'schema') {
+        $selections.Remove('src/EtgMultiplayerRecoveryCommit.cs')
+        $selections.Remove('src/EtgMultiplayerNpcPersonalRewards.cs')
+        $selections['src/EtgMultiplayerRecoveryJournal.cs'] = @('RecoveryDrop', 'ClientRecoveryJournal', 'ValidateClientJournal', 'EncodeClientJournal', 'DecodeClientJournal')
+        $selections['src/EtgMultiplayerRecoveryState.cs'] += @('RecoveryEquipment', 'RecoveryInventory', 'RequireRecovery',
+            'ValidateRecoveryInventory', 'WriteRecoveryEquipment', 'ReadRecoveryEquipment', 'EncodeRecoveryInventory', 'DecodeRecoveryInventory')
+        $selections['src/EtgMultiplayerPickupState.cs'] = @('MaxPickupStateBytes', 'PickupStateMinimum', 'PickupState', 'EncodePickupState', 'DecodePickupState')
+        $selections['src/EtgMultiplayerVitals.cs'] = @('VitalsEquipBytes', 'VitalsRecordSize', 'VitalsCoreSize', 'PlayerVitals',
+            'WriteVitalsRecord', 'WriteVitalsCore', 'ReadVitalsRecord', 'ReadVitalsCore')
+        $selections['src/EtgMultiplayerNpcContributions.cs'] = @('MaxNpcContributions', 'NpcDebitEvidence', 'NpcContribution',
+            'WriteNpcContributions', 'ReadNpcContributions', 'ValidateNpcContributionJournal', 'ValidateNpcContributionInventory', 'SameNpcEquipment')
+        $selections['src/EtgMultiplayerNpcRewardReceipt.cs'] = @('NpcRewardEvidence', 'WriteNpcRewardEvidence', 'ReadNpcRewardEvidence', 'ValidateNpcRewardGroups')
+        $selections['src/EtgMultiplayerNpcGunslingTaskRecovery.cs'] = @('NpcGunslingPhase', 'NpcGunslingTask', 'WriteNpcGunslingTasks', 'ReadNpcGunslingTasks')
+        $selections['src/EtgMultiplayerCombat.cs'] = @('IsFinite')
+        $selections['src/EtgMultiplayerMod.cs'] = @('MaxPeers', 'ParseConnectTarget')
+        $selections['src/EtgMultiplayerWorld.cs'] = @('MsgWorldEnvelope', 'WorldEnvelopeSize')
+        $selections['src/EtgMultiplayerPickups.cs'] = @('MsgPickupDrop', 'PickupHeaderSize', 'PickupSpawnLength')
+        $selections['src/EtgMultiplayerNpcJailKey.cs'] = @('NpcJailKeyId')
+    }
     foreach ($file in $selections.Keys) {
         $text = Read-Product $file
         if ($Mutation -eq 'legacy13-rejected' -and $file -eq 'src/EtgMultiplayerRecoveryState.cs') {
@@ -147,7 +171,7 @@ try {
         }
         foreach ($member in (Members $text 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
     }
-    foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'))) {
+    if ($Case -eq 'schema') { foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'))) {
         $legacyLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryJournal.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy writer: $($legacy[0])" }
         $legacyWriter = (Members ($legacyLines -join "`n") 'EtgMultiplayerPlugin' @('EncodeClientJournal'))
@@ -159,9 +183,18 @@ try {
             $product.Add($member.Replace('ClientJournalFormat', ('LegacyClientJournalFormat' + $legacySuffix)).Replace(
                 'PackRecoveryFile(', ('PackLegacy' + $legacySuffix + '(')))
         }
-    }
+    } }
     $product.Add('}}')
+    if ($Case -eq 'schema') {
+        foreach ($support in @(@('src/EtgMultiplayerProtocol.cs', 'WireProtocol', @('MsgWorldEnvelope', 'EnvelopeSize')),
+            @('src/EtgMultiplayerSteamLobby.cs', 'SteamJoinTargets', @('MinLobbyDigits', 'MaxLobbyDigits', 'PeerPrefix', 'IsSteamPeerAddress', 'Classify')))) {
+            $product.Add('namespace EtgMultiplayer { public static class ' + $support[1] + ' {')
+            foreach ($member in (Members (Read-Product $support[0]) $support[1] $support[2])) { $product.Add($member) }
+            $product.Add('}}')
+        }
+    }
     $null = Write-Scratch 'ProductMembers.cs' ($product -join "`n")
+    if ($Case -ne 'schema') {
     $taskProduct = Read-Product 'src/EtgMultiplayerNpcGunslingTaskRecovery.cs'
     switch ($Mutation) {
         'paid-double-debit' {
@@ -180,6 +213,9 @@ try {
         'inactive-gate' {
             $taskProduct = Mutate-Once $taskProduct 'king == null || servant == null || !networkRooms.ContainsKey(task.target)' 'king == null || servant == null || !king.enabled || !servant.enabled || !king.gameObject.activeInHierarchy || !servant.gameObject.activeInHierarchy || !networkRooms.ContainsKey(task.target)'
         }
+        'inactive-dispatch-lost' {
+            $taskProduct = Mutate-Once $taskProduct 'if (late) task.king.Fsm.LateUpdate();' 'if (late) return;'
+        }
     }
     $null = Write-Scratch 'GunslingTaskProduct.cs' $taskProduct
     $null = Write-Scratch 'NpcTradeLedger.cs' (Read-Product 'src/NpcTradeLedger.cs')
@@ -195,10 +231,11 @@ try {
     $native.Add('public partial class CheckTargetRoomComplete {')
     $native.Add((Members ([IO.File]::ReadAllText((Join-Path $decompiled 'HutongGames.PlayMaker.Actions/CheckTargetRoomComplete.cs'))) 'CheckTargetRoomComplete' @('CheckRoom')))
     $native.Add('}')
-    foreach ($class in @('TakeConsumable', 'SpawnGunslingGun', 'SetMode', 'ModeSwitchboard', 'SpawnPickup', 'GiveConsumable', 'ChangeSaveStat')) {
+    foreach ($class in @('TakeConsumable', 'SpawnGunslingGun', 'SetMode', 'ModeSwitchboard', 'SpawnPickup', 'GiveConsumable', 'ChangeSaveStat', 'RestartWhenFinished')) {
         $native.Add("public partial class $class {")
         $names = @('OnEnter')
         if ($class -eq 'SetMode') { $names += 'JumpToState' }
+        if ($class -eq 'RestartWhenFinished') { $names += @('OnUpdate', 'GoToStartState') }
         foreach ($member in (Members ([IO.File]::ReadAllText((Join-Path $decompiled "HutongGames.PlayMaker.Actions/$class.cs"))) $class $names)) {
             $native.Add($member)
         }
@@ -208,9 +245,18 @@ try {
     $nativeText = ($native -join "`n") -replace '(?m)^(\s*)(public override void OnEnter\()', '$1[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]$1$2'
     $nativeText = $nativeText -replace '(?m)^(\s*)(private void (?:Succeed|Fail)\()', '$1[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]$1$2'
     $null = Write-Scratch 'NativeMembers.cs' $nativeText
+    } else {
+        $null = Write-Scratch 'NpcTradeLedger.cs' (Read-Product 'src/NpcTradeLedger.cs')
+        $null = Write-Scratch 'MeterWire.cs' (Read-Product 'src/EtgMultiplayerMeterWire.cs')
+        foreach ($name in @('GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs')) {
+            $null = Write-Scratch $name ([IO.File]::ReadAllText((Join-Path $decompiled $name)))
+        }
+    }
     $exe = Join-Path $output 'NpcGunslingTaskTests.exe'
     $scratch.Add($exe)
-    $sources = @('ProductMembers.cs', 'GunslingTaskProduct.cs', 'NpcTradeLedger.cs', 'NativeMembers.cs') + $fixtures
+    $sources = if ($Case -eq 'schema') {
+        @('ProductMembers.cs', 'NpcTradeLedger.cs', 'MeterWire.cs', 'GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs') + $fixtures
+    } else { @('ProductMembers.cs', 'GunslingTaskProduct.cs', 'NpcTradeLedger.cs', 'NativeMembers.cs') + $fixtures }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')),
         ('/out:"{0}"' -f $exe)) + @($sources | ForEach-Object { '"{0}"' -f (Join-Path $output $_) })

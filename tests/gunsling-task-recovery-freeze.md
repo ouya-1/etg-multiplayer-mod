@@ -1,6 +1,6 @@
 # Gunsling个人任务恢复候选
 
-2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`，已正常合入main`3333de2a`。本文只记录本票输入和替身边界，不代当前总表。作者没有执行测试、编译或游戏；当前只有源码/资产静读、语法解析和diff检查。等待#1073进入main后整合，尚未宣布最终执行冻结。
+2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`。本文只记录本票执行输入和替身边界，不代当前总表或Issue进度。最终候选含main`2fe41037`，compat302/0.302.0、CJ14接受13/12、HCP14不动；以交接消息的冻结commit选择输入。作者未执行测试、编译或游戏，只有源码/资产/IL静读、语法解析与Git检查。
 
 ## 普通复现与修复范围
 
@@ -13,7 +13,7 @@
 - Failed/Succeeded恢复模式而不调用Fail/Succeed。King已modeComplete仍可保侍从modeQuest待领。下一次领奖使用当时TalkingPlayer，不固定为付款人。
 - Gift and End真实sequence中SpawnPickup、GiveConsumable、ChangeSaveStat各自原生Finish后才记对应位；恢复跳过已经完成的动作，未完成部分仍经原生Reward对话进入。不把一次给物等同整段领奖完成。
 - 满栏来源caller由独立#1073负责。本票仅在实际SpawnPickup调用范围内观察SpewLoot的真实结果，复用既有个人来源判断/生成hook与PickupState。没有真实地面对象就不制造地面奖励；已领取后不恢复旧地面副本。
-- 同层按当前scene的Resources全对象绑定King/侍从，包含inactive；不把enabled/Fsm.Active作为恢复完成条件。已启动的FSM当场安装，未启动的各自等原生Start/OnEnable首次安装，随后不反复覆盖模式。目标房权威记录仍须到达。跨层不恢复旧任务；旧journal无task字段保持未知，不据MinusOne或永久完成旗补造付款。
+- 同层按当前scene的Resources全对象绑定King/侍从，包含inactive；目标房权威记录须到达。King在事务内初始化原生FSM并进入保存阶段，Active立即建立原生监听；仅该恢复任务的King disabled/inactive时由插件Update/LateUpdate续调Fsm.Update/LateUpdate。原生Fail/Succeed已经发生但事件因inactive被拒时，走实际失败/成功状态及Idle，不重调Fail/Succeed；恢复终态本身不重演副作用。侍从仍等正常Start/OnEnable安装当前领奖资格。跨层不恢复旧任务，无task不据MinusOne/永久旗补造付款。
 
 ## 原生与实际资源依据
 
@@ -54,7 +54,9 @@ King实际状态：7 Accepted为非sequence，DialogueBox在前，TakeConsumable
 
 另只读检查实际PlayMaker.dll的IL：FsmState.ActivateActions对非sequence继续后续OnEnter；Finish只登记完成而非同步强制FINISHED跳转；空FsmEvent返回。BeginConversation默认Normal/Default和overrideNpcScreenHeight=-1；不在恢复阻塞期强行开启对话。房间HasActiveEnemies现由EtgMultiplayerMod.ClientHasNoActiveEnemies读取networkRooms，等待目标记录后才恢复checker，避免将未收到权威数据的空本地列表当成清房。
 
-普通远房恢复阻断已修：原生RoomHandler.cs:619按当前房/相邻房/摄像机范围决定active，633/641对房间MotionHandler根SetActive(false)。产品Rooms只维持本人/远端占用及相邻房，不保证远处Gunsling房active。Reconnect.cs:292 ProtectForRecovery锁输入，740的worldReady发生在Commit内WarpToPoint之前；因此把FindObjectsOfType活动对象及enabled/Fsm.Active置为ready门槛会卡住恢复，玩家也不能移动触发激活。候选改scene内全对象并延迟安装，不强激活房间、不强开FSM。实际PlayMaker.dll的Start在未Started时调用Fsm.Start，OnEnable先处理RestartOnEnable；本票postfix只安装尚未安装的具名task，设置RestartOnEnable=false以免后续房间启用退回Idle。夹具覆盖首次OnEnable早于Start、未激活先写journal及侍从后启用/已领奖再启用。
+普通远房恢复依据：RoomHandler.cs:619、633/641会停用房间根；Reconnect的输入保护和worldReady先于事务Warp。原生LoopFlowBuilder.cs:151/387把King注入目标前，CheckTargetRoomComplete.cs:44的fallback只选来源相邻房，但这不足以证明恢复落点必在Location FSM的0.5秒初启之后。实际PlayMaker.dll的Fsm.Active检查enabled/activeInHierarchy；ProcessEvent拒绝inactive，Unity也不调其Update。故仅延后安装不能闭合目标房先受伤/翻滚/错枪/清房路径。
+
+候选不强激活远房、不重新实现判据：由原生Fsm.Init/Start/SetState建立四类checker，恢复的inactive任务由插件调原生Fsm.Update/LateUpdate。实际IL显示SetState同步进入状态，checker.OnEnter只建立监听/临时目标，不同步结算；清房在OnLateUpdate，失败来自玩家事件或OnUpdate。RestartOnEnable=false保留状态和订阅；真实Stop在RestartOnEnable=true时调用StopAndReset并逐Entered action执行OnExit，所以销毁/清层先沿此路径解绑。fixture按这几个已读IL分支建模，未执行真实Unity调度。原生成功/失败postfix晚于SetMode，保存最终阶段；恢复期间写盘被事务拒绝时沿已有周期写入，不另加防护。
 
 ## 验证入口（未执行）
 
@@ -66,14 +68,16 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
   -SourceRevision '<最终冻结提交>'
 ```
 
-默认仅正控，每次新GUID独占TEMP；不复用旧101项/8负控或snapshot-retirement定向结果。runner要求显式安装/反编译/源码目录，支持提交选择；真实Harmony及C#5离线提取，写compile/run日志和result.json，首编译/运行ERROR应交回作者，不自行修复。清理仅本轮登记的直接scratch文件，核绝对路径、祖先重解析点、创建时owner、进程HasExited及实际消费者；阻断就保留目录，不停止或绕删。
+默认`-Case all -Mutation none`只跑任务行为正控；另用同命令加`-Case schema`跑合法格式正控，各自默认新GUID独占TEMP。先正控，首编译/运行ERROR回作者，不自修。正控绿后必要负控：paid/paid-double-debit、active/fallback-lost、active/gun-cleanup-lost、rewards/gift-replay、inactive/inactive-gate、inactive/inactive-dispatch-lost、schema/legacy13-rejected，分别传`-Case`和`-Mutation`且每次新TEMP。不复用旧101/8或snapshot-retirement结果。runner显式安装/反编译/源码目录，C#5及实际Harmony；清理核绝对路径、祖先重解析点、创建时owner、进程HasExited和消费者，保护阻断保留且不绕删。
 
 具名场景：Paid未结束与退出重进、四类型新对象/实际fallback、三种失败和错误beam、指定枪新实例/满枪栏null、King完成但侍从待领、later TalkingPlayer、真实物品/退款动作后的sequence切点、满栏实际地面礼物领取前后、Rainbow、已失败/已领取重启、房间权威及远房inactive首次启动、重复事务、跨层和旧无task。
 
-夹具执行整段task产品、实际Capture/Encode/DecodeClientJournal及RestoreClientJournalTransaction、真实NpcTradeLedger嵌套codec及jail codec、实际6560220d旧12和8eb412c9旧13 payload writer、所列原生checker和各给取动作、CheckRoom及LootEngine两给物函数。PlayMaker调度是按已核资产建模，Finish与空event语义显式；UI、动画、通胀计算/固定15金额、DaveStyle随机池、场景生命周期、房间网络到达、Unity克隆/物理为替身。库存与PickupState codec只模拟先前已接受的字段恢复和新实例，不冒库存全测；钱包/身份/空contribution/vitals替身不代其事务验收，非空无关trade/jail玩法恢复抛范围外（jail数据编解码可真实共存）。Gift切点是在实际动作完成后截取journal，不伪造领奖位。没有执行完整Unity/网络/磁盘framing，不使用WINDOW。
+行为组执行整段task产品、当前Capture/Encode/Decode及Restore事务、真实trade/jail codec、原生checker/给取动作/RestartWhenFinished/CheckRoom/LootEngine两给物函数。库存/PickupState/Vitals/空contribution是行为替身，不证明合法旧格式；UI、动画、通胀/固定15、随机池、场景/网络、克隆/物理为模型。非空无关trade/jail恢复及teleporter待回放位置明确抛范围外。inactive组先在King根inactive且Dungeon disabled时提交，再通过玩家事件与产品Tick发生失败/清房，最后才启用King/侍从，检查终态与领奖不重演；不直接调用inactive checker。
+
+独立schema组使用6560220d旧12、8eb412c9旧13真实payload/framing writer及当前14读写，提取真实ValidateClientJournal、库存/31字节起PickupState/104字节Vitals、contribution含验证、trade、jail、task codec。合法空drops/contributions/trades，非空jail和任务，另用实际MinusOne库存检查旧无task不推断；world drop处理范围外抛异常。framing只在内存，未验真实磁盘、Unity、网络或运行时全流程，不使用WINDOW。
 
 ## 整合约束与剩余缺证
 
-392 PR1071已进main8eb412c9，CJ13接受12，HCP14。本票已正常merge到5c1b79fa并解决唯一journal追加冲突，按npcTransactions→jail→task排列，旧12无jail/task、旧13无task均未知。最终CJ14接受13/12由主线协调，本票不改版本常量；协调前不可把分支尾布局当发行格式。
+追加顺序为npcTransactions→jail→task；旧12无jail/task、旧13有jail无task均保持任务未知。flow1063没有眼房磁盘尾块，保Capture前TickTeleporterJournalPosition和pending位置选择，以及Commit的positionPending/before与completed后pending赋值；flow1072和甲虫/武器主线变更正常merge保留。
 
-#1073的17b5abd5提供侍从具名个人来源caller，本票不重复该条件，最终正常merge含它之后再冻结执行满栏场景。不是复用1059旧结论。恢复不重演已经完成的成功/失败/礼物统计；原生全局存档与客户端journal不是同一个磁盘事务，不声称任意机器掉电时两个文件原子提交。无task的历史库存保原状，不追认任务。两名不同本地玩家的库存跨进程迁移不是现客户端primary journal能力；later TalkingPlayer测试使用当前本地primary更替，真实领奖不绑付款人。
+#1073的侍从具名个人来源caller已随主线合入，本票不重复该条件。恢复不重演已完成成功/失败/礼物统计；原生全局存档与journal不是同一磁盘事务，不声称任意掉电时两文件原子提交。两名本地玩家库存跨进程迁移不属现primary journal能力；later TalkingPlayer用当前本地primary更替，真实领奖不绑付款人。上述均为待独立执行候选，不记PASS/FAIL或完整编译通过。
