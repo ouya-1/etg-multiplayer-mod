@@ -299,6 +299,7 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return vitalsReady; }
         private bool CanCreateEnemyDummies() { return true; }
         private void ClearPlayerMeshState() { }
+        private void RetirePlayerMeshes(int slot) { }
         private void ChallengeFriendlyFireVisualEnded(ulong key) { }
         private void TickChallengeFriendlyFire(float dt) { }
         private void ClearChallengeFriendlyFire() { }

@@ -171,6 +171,20 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 
 ## #1077/#1078：恢复期额度与蓄力枪口池
 
+下一批PR1092另记：#1089产品350ff173、#1090产品960cc664，主树a04a8009/3b221266；独立具体产品源审接受。#1090已3/3（+3，仅限定离线），#1089仍0/3（+0）。完整build r1绑定`af02058f`、compat302：501源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；cleanup=DELETED、confirmed=true、residual=[]、retained=null。保`TEMP/etgm-mesh-spawn-full-20261115-r1/result.json`。保并行个人菜单3行后r2绑定`f183c75e`（src同d0c8896d），同为501/63/18、0错误/102警告、compiler/runner0、ok=true；清理同r1，保`TEMP/etgm-mesh-spawn-full-20261115-r2/result.json`。不部署/原生，不以编译替代行为。
+
+#1090 fixture1ada8c75整合`f62ddbe5`：Spawn实际16/0，真2fe41037基线精确6指定失败/10过、零ERROR；一项安装结构与五项行为差异，不作六个独立机制。两侧compiler0/CS0649×3、test0/1、runner0。完整实际原生Update/SpawnProjectile/Room随机查询临时抽取，真实Harmony接线、原Spawn写Owner/Shooter，Unity/资源/随机模型边界不代实际分布或像素。随后共享installer/transpiler新输入在`f183c75e`执行Homing10/0（3warnings）/Bore16/0（4warnings），compiler/test/runner0，未重跑旧NoHook或Bore基线。产品/夹具独核接受。四套TEMP为`etgm-spawn1090-{current,baseline,homing,bore}-20261115-r1`，生成源/exe/依赖均清，保日志/result及适用spans。
+
+#1089 fixture6854d402整合f183c75e，提取器冲突保留原Recovery与新MeshOwner各自分支。r1/r2/r3首次提取null调用，均未编译/执行22项；r1无stack，r2定位Select-Members87，r3显式spans仍在元数据构造行失败，排除List为空猜测。独立只读节点诊断确认PS读取node.SyntaxTree为空、GetLocation有效；f860整合0ee2改取行。r4通过candidate AST7/7后CS0102：大小写不敏感选择把PlayerVitals类型和playerVitals字段一起抽入；486整合4b4改-ccontains根治，原失败保留不作负控。共享HitHistory排除、旧mesh及五份非mesh退休依赖已适配并独核；原生反射消费者仅源码维护，退役RuntimeSmoke不恢复。r1/r2/r4生成物已清；r3活跃消费者清理BLOCKED保留，随后只读确认仅四Git日志/result，无生成物和活跃消费者，未重试删除。目录为`TEMP/etgm-mesh1089-current-baseline-20261115-r{1,2,3,4}`。
+
+#1089 r5绑定`4b4e48f9`：候选22/0、真2fe41037精确12条MeshOwnerAssertionFailure/10过，零ERROR；AST接线每侧7/7单列。compile0、各49warnings（CS0414×5、CS0649×44）、test0/1、runner0，无超时、stderr空。实际Hello/Leave/Bind、mesh生产/重组/中继/owner退休、Envelope与ACK104 capture/publication执行；dispatcher/名册分发、完整恢复原生副作用、Unity/资源/transport为桩，保真实边界。r5登记生成源/exe已清，保日志/spans/result。
+
+旧mesh新组合输入`354f5584`在`TEMP/etgm-mesh1089-lease-20261115-r1`实际current2076/0、真562基线2001过/60失败（实际2061条判定，不冒2076同分母），原BEAM849六组全过，22条指定目标失败均在60中。compiler0/警告11与7（均CS0649）、test0/1、runner0，零ERROR/超时，stderr空，清理成功。非mesh完整Lease新入口CandidateOnly在`8fcd3a41`只跑当前production136/0＋model16/0，compiler/test/runner0，warnings11/16，零ERROR/hidden/超时、stderr空，baselineRevision/Commit=null；未重复旧负控/Relay/Recovery/full。`TEMP/etgm-mesh1089-shotreg-20261115-r1`源码/fixture/库/exe已清，保日志/result；空mesh边界不代mesh行为验收。
+
+保并行Manuel及Reconnect变更后最终full r3绑定`7fe8f5f6`、compat303/plugin0.303.0：501源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；cleanup=DELETED、confirmed=true、residual=[]、retained=null。保`TEMP/etgm-mesh-spawn-full-20261115-r3/result.json`；后续仅夹具/文档变化。
+
+合前main新增取消加入/恢复保护顺序，正常保留后最终full r4绑定`f0a9b3e2`：501源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；cleanup=DELETED、confirmed=true、residual=[]、retained=null，保`TEMP/etgm-mesh-spawn-full-20261115-r4/result.json`。修改位于未被本票提取的恢复原生应用方法及菜单/重启入口，focused实际输入保持，不重复运行。
+
 基线`3333de2a`，产品`6dc005e8`与`921b35ca/1c76cccf`，主树分别be10caac、26c6c2bd/8b2dd8c1，修复PR1080。独立产品/夹具静核接受；初版枪口地址误进入PosePayloadHash，后续恢复从RoomFootprintWire.Offset起，排除完整footer；旧发现保留，不新增同seq脚注接纳。规范地址4B使footer42B、pose91B、footprint74、副手56及descriptor58B保持。保并行NPC/传送后最终compat301/plugin0.301.0、wire255，两票各3/3（+3），仅限定源码/离线。
 
 完整build r1绑定`0538c9e9`：499源/63资源/18引用，compiler/runner均0、0错误/102警告，ok=true、diagnostics=[]、failure=null。`TEMP/etgm-recovery-muzzle-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。随后主线加入回前厅恢复退休#1072，正常合并后另做r2；本r1只证明原组合。
