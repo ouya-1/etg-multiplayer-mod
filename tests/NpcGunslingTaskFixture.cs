@@ -373,6 +373,7 @@ public static class PickupObjectDatabase
 }
 public static partial class LootEngine
 {
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     public static DebrisObject SpewLoot(GameObject item, Vector3 position)
     { return SpawnItem(item, position, Vector2.zero, 0f); }
     public static DebrisObject SpawnItem(GameObject item, Vector3 position, Vector2 direction, float force,

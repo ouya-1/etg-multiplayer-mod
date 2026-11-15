@@ -1,6 +1,6 @@
 # Gunsling个人任务恢复候选
 
-2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`。本文只记录本票输入和替身边界，不代当前总表。作者没有执行测试、编译或游戏；当前只有源码/资产静读、语法解析和diff检查。
+2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`，已正常合入main`3333de2a`。本文只记录本票输入和替身边界，不代当前总表。作者没有执行测试、编译或游戏；当前只有源码/资产静读、语法解析和diff检查。等待#1073进入main后整合，尚未宣布最终执行冻结。
 
 ## 普通复现与修复范围
 
@@ -45,7 +45,7 @@ King实际状态：7 Accepted为非sequence，DialogueBox在前，TakeConsumable
 | 同上 | 217 | OnExit解绑；234伤害、251翻滚、267侍从、286清房结算 |
 | HutongGames.PlayMaker.Actions/SpawnGunslingGun.cs | 8 | 只有真实返回Gun才写MinusOne及checker两枪字段 |
 | LootEngine.cs | 449 | 满枪栏可SpewLoot并return null；付款不证明持枪 |
-| LootEngine.cs | 476 | TryGivePrefabToPlayer满主动栏/满枪栏走实际SpewLoot；不强发 |
+| LootEngine.cs | 473 | TryGivePrefabToPlayer满主动栏/满枪栏走实际SpewLoot；不强发 |
 | HutongGames.PlayMaker.Actions/SpawnPickup.cs | 65 | 实际TalkingPlayer、DaveStyle选择、Rainbow纸条/直接给物支路 |
 | HutongGames.PlayMaker.Actions/GiveConsumable.cs | 31 | 使用当次TalkingPlayer退款 |
 | HutongGames.PlayMaker.Actions/ChangeSaveStat.cs | 22 | 真实统计副作用 |
