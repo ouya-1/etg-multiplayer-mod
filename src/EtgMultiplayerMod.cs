@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.285.0";
+        public const string PluginVersion = "0.286.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -7355,8 +7355,25 @@ namespace EtgMultiplayer
                 case MsgProjectileSnapshot:
                     return data.Length >= 12 && data[6] <= 24 && data.Length >= 12 + data[6] * ProjectileRecordSize;
                 case MsgProjectileRemove:
-                    return (data[6] == 1 && (data.Length == 12 || data.Length == 28))
-                        || (data[7] == 0 && data.Length >= 8 + data[6] * 4);
+                {
+                    if (data[6] != 1) return data[7] == 0 && data.Length == 8 + data[6] * 4;
+                    if (data.Length == 12) return (data[7] & 1) == 0;
+                    if (data.Length != 28 && data.Length != 44) return false;
+                    if (data.Length == 44 && (data[7] & 1) == 0) return false;
+                    if (data.Length == 28 && ((data[7] & 1) != 0 || (data[7] & 56) == 0)) return false;
+                    if ((data[7] & 56) != 0 || data.Length == 44)
+                        for (int offset = 12; offset < 28; offset += 4)
+                            if (!IsFinite(BitConverter.ToSingle(data, offset))) return false;
+                    if (data.Length == 44)
+                    {
+                        if ((data[7] & 56) == 0)
+                            for (int offset = 12; offset < 28; offset += 4)
+                                if (BitConverter.ToUInt32(data, offset) != 0) return false;
+                        for (int offset = 28; offset < 44; offset += 4)
+                            if (!IsFinite(BitConverter.ToSingle(data, offset))) return false;
+                    }
+                    return true;
+                }
                 case MsgPlayerShots:
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:

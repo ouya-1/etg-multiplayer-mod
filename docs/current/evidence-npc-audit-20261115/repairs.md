@@ -87,3 +87,24 @@ NPC组合 `7ed38f6c` 完整编译487源、0错/102警告，175项IL通过，所�
 组合`5dbbe2e3`包含并行PR1008及四产品候选，完整编译**489源/18引用/63PNG，0错/102警告，退出0**；现役IL**175/0**、夹具编译/检查/runner均0。结果在`%TEMP%/etgm-npc-pass2-candidate-20261115-113859-6da341cd50084d63a4d3779ee3782c7f/result.json`，候选DLL同目录保留。IL结果在集成树`build/npc-native-il-732d9d53d97a4156b54588602f0bc85b`。两工具scratch清理完成；完整编译和IL不改写r1行为失败，也不代真实Unity/Harmony交互。
 
 随后接入并行流程PR1010/1012/1014，`a1fe111b`新增Lifecycle/Menu/PastScene/Scoreboard改动，NPC四候选未变。对新组合独立完整编译仍为**489源/63PNG/18引用，0错/102警告，编译/runner退出0**；显式引用新DLL的IL**175/0**，三个退出均0，未重复局部套件。构建结果在`%TEMP%/etgm-npc-flow-candidate-dc651697b1d44f3296f38d6cf1dbb6e0`，IL在集成树`build/npc-native-il-flow-eb1def57f7a84595b054627859e94d92`。scratch已清、无活跃消费者，候选及轻量结果保留，不部署。
+
+第二批已被新组合替代的`etgm-npc-pass2-candidate-20261115-113859-6da341cd50084d63a4d3779ee3782c7f/EtgMultiplayerMod.dll`单独清理也被自动审批拒绝，仅返回blocked by policy；该命令在CreateProcess前阻断，路径/所有权/消费者核验和删除均未执行。文件保留，不重试或换方式。其余已拒旧目标未触碰。
+
+## #1013 Sell Creep成功回应
+
+起点`fe398b5d`，已PR1020合入，按原源码/离线判据3/3关闭，实机未验。`DeferSellPickupRemoval`复用现有当前楼层、售卖终包、缩小结束及outcome去重，只给实际出售者客机补`playerSoldSomething`；不再执行出售、出币或计数。旁观**客机**不新增事件，主机代卖的原生一次回应保留。源绑定为原生SellCellController.HandleSoldItem和实际PitDweller FSM-2918128703257155121的Passive/Unlocked On Sold。
+
+独立执行`test_sell_presentation.ps1 -GameDirectory <game>`，分别加`-SourceRevision fe398b5d`、省略参数、`-Mutation Feedback`、`-Mutation FeedbackOwner`：
+
+| 输入 | 检查/失败 | compile/test/runner退出 | 独占目录（%TEMP%下） |
+|---|---|---|---|
+| 修前 | 116/4 | 0/1/1 | etgm-sell-presentation-8a8184d8ce324c238412cde0a9e1783e |
+| 候选 | 116/0 | 0/0/0 | etgm-sell-presentation-ad3980e50f6149eebfa9e6f9b7cd743e |
+| 移除回应负控 | 116/4 | 0/1/0 | etgm-sell-presentation-23a1d9df4bfb4c03a9b2d0034e7632d8 |
+| 移除owner条件负控 | 116/8 | 0/1/0 | etgm-sell-presentation-4fb4dcb13830453bb7e2baf5afac2e78 |
+
+每轮夹具编译38警告，无基础设施错误；负控runner按预期测试失败返回0，不能把runner0写成产品行为通过。各scratch已清，保result/compile/run日志。
+
+独立静核确认产品`HandlePickupRemove`在新增调用前先检查completedPickupGrants/pickupOutcomes，首次随后登记outcome，覆盖终包重传与后续Tick。测试真实执行HandlePickupDrop→HandleSellPickup→HandlePickupRemove/Tick及原生售卖方法；CommitHostPickup、deferred销毁、存储/传输和事件接收为替身。只验证事件名/次数，未执行真实PitDweller FSM/UI；client实际丢枪请求、换层和重连全链不在该夹具内。
+
+候选`a9db8e50`并最新main后的`06247f77`独立完整编译：**489源/18引用/63PNG、0错/102警告，编译/runner均0**。结果与保留DLL在`%TEMP%/etgm-npc-sell-candidate-957ea94d39a343589de4e79b24c0b671`；compile scratch已清，不重跑已结束局部套件或IL。仅源码/离线，未实机、部署、发行或使用WINDOW。
