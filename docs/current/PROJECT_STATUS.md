@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-并行[武器](weapon-special-projectile-audit-20261115.md)四修复已PR998合关；#667保2/4、#987清理BLOCKED，目录ID/退休/爆炸等待续。[NPC](npc-interaction-audit-20261115.md)PR993/995/996/997合关五票3/3（源码/离线）；配方恢复/Query/个人奖励/Bello/Daisuke/Sell待修，Payday候选撤回。均未实机，安装271不动。[NEXT_GOAL](NEXT_GOAL.md)。
+并行[武器](weapon-special-projectile-audit-20261115.md)PR998合关，余目录/退休/爆炸；[NPC](npc-interaction-audit-20261115.md)五票合关，余配方/Query/服务。[流程审查](multiplayer-flow-audit-20261115.md)#1006截止候选237/0、完整编译通过，待PR；Ark/重开待续。全量未完成、未实机，安装271不动。[NEXT_GOAL](NEXT_GOAL.md)。
