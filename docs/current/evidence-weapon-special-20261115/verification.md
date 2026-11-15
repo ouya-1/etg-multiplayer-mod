@@ -97,3 +97,5 @@ PR1024合入`5a53875f`时又保留并行Tinker的NpcResponses两行产品变更�
 既有当前回归：模板11/0、delay28/0、production136/0、model16/0，compiler/test均0；production/model按现无hash temp执行步骤只跑current完整9产品文件，未调用旧hash runner或旧负控。Harmony仅patch CLR夹具。Unity/资源/物理采样/生命周期/传输/birth groups/协程调度仍为桩，未实机/像素。完整build `a32dc15a`为489源/63资源/18引用、0错误/102警告、compiler0，cleanup=DELETED。
 
 TEMP结果`etgm-variants1015-focused/templates/delay/production-20261115-r1`（各独立目录）保原始compile/test/result；生成切片、完整源副本、fixture副本、DLL/exe已清。full目录`etgm-variants1015-full-20261115-r1`仅保result。新fixture与旧依赖修正后首次执行即上述结果；未用WINDOW，不新记原生通过。旧Beholster runner保历史父目录游戏引用/hash清单限制，本轮不运行其旧变异或身份清单。
+
+PR1031已合入`2b5f29f4`，#1015正文3/3（+3）与三项勾选一致，结论评论及关闭已回读确认。源码已合入、实机未验；父总表保持开放，#1028/#1029/#1030及其余全量审计继续，发行284/正式安装271不动。
