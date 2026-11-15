@@ -255,8 +255,7 @@ namespace EtgMultiplayer
                     completion.health.IsVulnerable = true;
                     validate();
                 }
-                if (ownsSnapshot) completion.nativeDamage = completion.coopDamage;
-                RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.coopDamage,
+                RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.nativeDamage,
                     completion.coopCollisions, completion.coopColor, validate);
                 player.CurrentInputState = PlayerInputState.AllInput;
                 validate();
