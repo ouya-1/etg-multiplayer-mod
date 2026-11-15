@@ -296,6 +296,7 @@ namespace EtgMultiplayer
         private const byte MsgWeaponDescriptor = 0x18;
         private const float PeerTimeout = 10;
         private bool sessionStarted = true, IsClient, hosting = true, HasManualPeer;
+        private PastSceneWire.ViewFlags pastSceneViewFlags = PastSceneWire.ViewFlags.None;
         private int myFloor = 1, hostFloorCounter = 1;
         private Guid wireSessionId = Guid.NewGuid();
         private uint sessionEpoch = 1, localOriginBinding = 55;
@@ -320,6 +321,7 @@ namespace EtgMultiplayer
         private void IngestRemoteGunOperation(Peer peer) { }
         private void ConsumeRemoteGunOperation(Peer peer) { }
         private void PruneRemoteGunOperations() { }
+        private static void RestoreRemoteGhostFormMaterial(RemotePresentation presentation) { }
         private byte mySlot;
         private PeerHandle manualPeer;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();

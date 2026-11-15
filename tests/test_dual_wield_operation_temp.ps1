@@ -32,7 +32,7 @@ $spans = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{
     issue = 1050; suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null; baseline = 'cc9011c7'
     sourceMode = 'CURRENT_WORKTREE_FILES'; nativeExecution = $false; window = 'NOT_USED'
-    boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner. Native input/cooldown, pose envelope, pixels, charged modules and full plugin build are not tested.'
+    boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner; full PastSceneWire/Protocol/ReliableStream sources supply types, while Past view flags default to None and ghost material restore is an untested no-op boundary. Native input/cooldown, pose envelope, pixels, charged modules, Past behavior and full plugin build are not tested.'
     commands = @(); runs = @(); cleanup = 'NOT_ATTEMPTED'
 }
 $exitCode = 1
@@ -198,6 +198,9 @@ try {
         $fixtures = @(Write-Generated 'WeaponPresentationTests.cs' ($model.Replace('/* REVISION */121', $wire.Groups[1].Value)))
         foreach ($name in @('WeaponDescriptorTests.cs', 'WeaponPresentationTickTests.cs')) {
             $fixtures += Write-Generated $name ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name)))
+        }
+        foreach ($name in @('EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
+            $fixtures += Write-Generated $name (Read-Source ('src/' + $name) '')
         }
         $mainType = 'EtgMultiplayer.EtgMultiplayerPlugin'
         $controls = @('candidate')
