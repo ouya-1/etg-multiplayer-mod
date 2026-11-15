@@ -1,6 +1,6 @@
 # Rainbow 入口箱独立夹具交接
 
-2026-11-15，refs #1026 / #10，承接既有 #534 的个人奖励边界。测试树 `etgm-npc-rainbow-tests-20261115`，分支 `test/npc-rainbow-entry-20261115`，基线 `9b7ee216`。此前Faraday独立执行旧版112 checks/36 failures/0 errors→0380候选113/0/0，旧失败保留；本轮只读复核已有result.json与run.log，引用见下表，未重跑。此次适配合入Ark后的真实Floors依赖，冻结输入为 `83f329ca`，按用户授权仅提交三个夹具/证据文件，不运行测试、编译、游戏，不修改产品。**新适配版本及新增Ark场景均为 NOT_RUN**，此前结果不自动覆盖本版本。
+2026-11-15，refs #1026 / #10，承接既有 #534 的个人奖励边界。测试树 `etgm-npc-rainbow-tests-20261115`，基线 `9b7ee216`。作者只编写夹具；Faraday独立执行旧版112项/36失败→0380候选113/0，随后最终Ark/Ox组合9737802c及新适配夹具为9场景177/0，旧失败保留，未重跑旧版本。实现、编写、执行与独立静核分开；不是实机验收。
 
 冻结文件为 `tests/NpcRainbowModeTests.cs`、`tests/test_npc_rainbow_mode.ps1` 和本文。产品输入是另一树 `etgm-npc-rainbow-entry-20261115`：当前 `83f329ca`，wire255/compat288/plugin0.288.0，已含client续局raw偏好修复、Ark/main及Ox整合；主线交接确认Floors与 `f4874836` 相同，后续新增涉及Recovery。runner从所选源码读取版本，不硬编码兼容号。旧版仍可选择 `9b7ee216`，不为它补造Rainbow或Ark实现；旧对照与已完成测试均不因本适配自动重跑。
 
@@ -13,7 +13,9 @@
 
 两份同目录 `run.log` 均有完整NPC-RAINBOW summary，实际context恢复场景分别为22 checks/8 failures与22/0。两份result均记录 `cleanup=SCRATCH_REMOVED_LOGS_RETAINED`，编译与测试子进程已退出、无超时；本轮没有再清理这些目录。修后result自身记录 `sourceRevision=WORKTREE`、compat287/plugin0.287.0，`0380b5c3` 的提交归属来自执行者交接，不把WORKTREE字段解释为提交身份证明。
 
-本次Ark适配仅完成PowerShell语法、C#有/无 `NPC_RAINBOW_ARK` 两种语法及直接产品调用依赖静态核查；不等于编译或行为通过。`83f329ca` 配合本次冻结夹具、尤其 `ark-rainbow-flag-coexistence` 场景仍为 **NOT_RUN**，暂无本版运行退出码或结果目录。Rainbow自身复用已有native.rainbow，不增磁盘字段；Ark整合已带format13，不能把历史布局结论扩为当前组合布局不变。
+Ark适配在9737802c首次独立运行：**9场景、177检查、0失败/0错误，compile/test/runner均0，局部编译0错误/10警告**。新增Ark/Rainbow位共存64项、实际续局context22项全过，另列3项SOURCE_ONLY均成立。结果`%TEMP%/etgm-npc-rainbow-mode-6b1fb6f4ab294bc8bbe05298ebf426e5/result.json`；scratch已清、日志保留、子进程正常退出。Rainbow复用已有native.rainbow，不增磁盘字段；Ark整合已带format13，不将历史布局结论扩大为整个组合不变。
+
+最终Bowler/Ox源码组合4decf360完整编译**492源、18引用、63PNG，0错误/102警告，退出0**。结果`%TEMP%/etgm-npc-rainbow-candidate-b4203e26c0074104b4768a65abc95c0e/result.json`，compile已清、DLL保留当前候选；至9737802c仅文档/测试变化，无需重编。此前0380的490源及f4874836的491源构建保留各自归属，不冒充最终组合。未用WINDOW，N/T不适用。
 
 ## 实际执行对象
 
