@@ -26,7 +26,7 @@ namespace EtgMultiplayer
         private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
         private byte[] lastClientJournalBytes;
         private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
-        private bool clientRecoveryInventoryPrepared;
+        private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
         private sealed class ClientInventoryPreparation
         {
             public PlayerController player;
@@ -618,6 +618,7 @@ namespace EtgMultiplayer
         private void ClearClientInventoryPreparation()
         {
             clientRecoveryInventoryPrepared = false;
+            clientRecoveryArkFactoryReset = false;
             clientInventoryPreparation = null;
         }
 
@@ -681,6 +682,12 @@ namespace EtgMultiplayer
                     bytes = EncodeClientJournal(journal) };
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
                 ApplyRecoveryInventory(player, journal.inventory);
+                if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
+                    && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
+                {
+                    ResetArkPlayer(player, currentFloorDescriptor.arkReset);
+                    clientRecoveryArkFactoryReset = currentFloorDescriptor.arkReset == 1;
+                }
                 // Keep a consumed attempt even if a native callback invalidated its source.
                 clientInventoryPreparation = prepared;
                 RequireRecovery(ClientInventoryPreparationMatches(prepared, journal, player),

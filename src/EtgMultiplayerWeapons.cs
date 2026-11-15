@@ -126,6 +126,7 @@ namespace EtgMultiplayer
             // second gun's operation state from the primary hand's slot.
             public ushort lastOperationId;
             public byte lastPhase;
+            public uint lastFirePoseSequence;
         }
 
         // #225: one pose sample's secondary weapon block, decoded by IngestWeaponFooter.  It is kept
@@ -1915,14 +1916,13 @@ namespace EtgMultiplayer
             visual.stateFlags = peer.remoteGunState;
             visual.lastOperationId = peer.remoteOperationId;
             visual.lastPhase = peer.remotePhase;
+            visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
             // lane #217: replay this sample's captured native pool calls now that the gun this
             // process draws is placed (plan §6 names this consumption point).  Only a fully
             // placed visual gets here, so a pool event can never invent a gun object; the native
             // spawn work itself lives in ReplayRemoteGunVfx, wired by InstallGunPresentationHooks.
             if (remoteGunVfxReplay != null) { try { remoteGunVfxReplay(slot); } catch (Exception) { } }
-            visual.drawReady = true;
-            remoteGunVisuals[slot] = visual;
             // Lane #221: the charge VFX consumer runs only after the gun this process draws is
             // placed, so its anchor rides the same sample and aim as the gun.  It is the merged
             // file's only charge consumer and shares no mutable state with the #217/#222/#228
@@ -3075,8 +3075,11 @@ namespace EtgMultiplayer
             }
             int fireCount = 0, reloadCount = 0, emptyReloadCount = 0;
             bool final = false, critical = false;
+            byte fireKind = 0;
+            bool deferFire = false;
             int drained = 0;
-            while (drained < GunVfxEventsPerSample && gunVfxEvents.Count > 0)
+            int pending = gunVfxEvents.Count;
+            while (pending-- > 0)
             {
                 GunVfxEvent captured = gunVfxEvents.Dequeue();
                 if (!object.ReferenceEquals(captured.gun, gunInHand))
@@ -3084,7 +3087,17 @@ namespace EtgMultiplayer
                     gunVfxDropped++;
                     continue;
                 }
+                bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
+                    || captured.kind == GunVfxFireCritical;
+                if (drained >= GunVfxEventsPerSample
+                    || (isFire && (deferFire || (fireCount > 0 && captured.kind != fireKind))))
+                {
+                    if (isFire) deferFire = true;
+                    gunVfxEvents.Enqueue(captured);
+                    continue;
+                }
                 drained++;
+                if (isFire) fireKind = captured.kind;
                 switch (captured.kind)
                 {
                     case GunVfxFireNormal: fireCount++; break;
@@ -3184,6 +3197,14 @@ namespace EtgMultiplayer
                 else LogBoth("gun presentation: SpawnManager.SpawnVFX not found");
             }
             catch (Exception e) { LogBoth("gun presentation: spawned-VFX capture patch failed: " + e); }
+            foreach (Type[] signature in new[] {
+                new Type[] { typeof(GameObject) },
+                new Type[] { typeof(GameObject), typeof(PathologicalGames.PrefabPool) } })
+                harmony.Patch(AccessTools.Method(typeof(SpawnManager), "Despawn", signature),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EndGunVfxLease"));
+            harmony.Patch(AccessTools.Method(typeof(PathologicalGames.PrefabPool), "DespawnInstance",
+                new Type[] { typeof(Transform), typeof(bool) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GunVfxPooledDespawned"));
             // #228: the native reload triggers of the ticket guns.  Both are iterator methods, so a
             // prefix runs when StartCoroutine receives them (the scheduling frame); the spawn
             // itself happens DelayTime/0.75s later inside the coroutine.  A missing method only
@@ -3448,6 +3469,8 @@ namespace EtgMultiplayer
         [ThreadStatic] private static GunVfxSpawnScope gunVfxSpawnScope;
         private readonly Dictionary<int, RemoteGunVfxLease> remoteGunVfxLeases =
             new Dictionary<int, RemoteGunVfxLease>();
+        private readonly Dictionary<GameObject, RemoteGunVfxLease> remoteGunVfxOwners =
+            new Dictionary<GameObject, RemoteGunVfxLease>();
         private long gunVfxLogs;
 
         // Postfix of SpawnManager.SpawnVFX: only instances spawned by one of our replay scopes are
@@ -3469,17 +3492,38 @@ namespace EtgMultiplayer
                     GameObject leaseObject = lease.spawned[i];
                     // A finished effect is destroyed or returned to the pool by its own killer; the
                     // lease only keeps roots that are still playing, so this list stays bounded.
-                    if (leaseObject == null || !leaseObject.activeInHierarchy) lease.spawned.RemoveAt(i);
+                    if (leaseObject == null || !leaseObject.activeInHierarchy)
+                    {
+                        plugin.remoteGunVfxOwners.Remove(leaseObject);
+                        lease.spawned.RemoveAt(i);
+                    }
                 }
                 while (lease.spawned.Count >= GunVfxLeaseCapacity)
                 {
-                    plugin.DespawnGunVfx(lease.spawned[0]);
+                    GameObject oldest = lease.spawned[0];
                     lease.spawned.RemoveAt(0);
+                    plugin.remoteGunVfxOwners.Remove(oldest);
+                    plugin.DespawnGunVfx(oldest);
                     plugin.gunVfxOverCap++;
                 }
                 lease.spawned.Add(__result);
+                plugin.remoteGunVfxOwners[__result] = lease;
             }
             catch (Exception) { }
+        }
+
+        private static void EndGunVfxLease(GameObject instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            RemoteGunVfxLease lease;
+            if (plugin == null || instance == null || !plugin.remoteGunVfxOwners.TryGetValue(instance, out lease)) return;
+            plugin.remoteGunVfxOwners.Remove(instance);
+            lease.spawned.Remove(instance);
+        }
+
+        private static void GunVfxPooledDespawned(Transform xform)
+        {
+            EndGunVfxLease(xform.gameObject);
         }
 
         private static bool GunVfxPoolHasPrefab(VFXPool pool, GameObject prefab)
@@ -3532,10 +3576,14 @@ namespace EtgMultiplayer
                     | FlagShotCountMask));
                 if ((flags & FlagFireCaptured) != 0
                     && (peer.remoteOperationId != lease.lastFireOperationId
-                        || fireFlags != lease.lastFireFlags))
+                        || fireFlags != lease.lastFireFlags
+                        || (peer.remotePhase == PhaseReload
+                            && peer.poseGate.Watermark.PoseSeq != visual.lastFirePoseSequence)))
                 {
                     lease.lastFireOperationId = peer.remoteOperationId;
                     lease.lastFireFlags = fireFlags;
+                    visual.lastFirePoseSequence = peer.poseGate.Watermark.PoseSeq;
+                    remoteGunVisuals[slot] = visual;
                     ReplayRemoteGunFire(peer, lease, slot, angle, visual.mirrored, fireFlags);
                 }
                 if (peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
@@ -4517,6 +4565,8 @@ namespace EtgMultiplayer
             for (int i = lease.spawned.Count - 1; i >= 0; i--)
             {
                 GameObject leaseObject = lease.spawned[i];
+                lease.spawned.RemoveAt(i);
+                remoteGunVfxOwners.Remove(leaseObject);
                 if (leaseObject != null && leaseObject.activeInHierarchy) DespawnGunVfx(leaseObject);
             }
             lease.spawned.Clear();
