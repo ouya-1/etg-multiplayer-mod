@@ -400,6 +400,7 @@ namespace EtgMultiplayer
 
         private void CleanupClientRecoveryStage(ClientJournalRestore restore)
         {
+            CancelNpcShopRecovery(restore);
             foreach (GameObject created in restore.created)
             {
                 if (created == null) continue;
@@ -459,10 +460,13 @@ namespace EtgMultiplayer
                 restore.started = true;
                 clientJournalRestores.Add(player, restore);
                 if (!clientRecoveryInventoryPrepared) ApplyRecoveryInventory(player, restore.snapshot.inventory);
+                if (!clientRecoveryInventoryPrepared && restore.snapshot.shop != null)
+                    RestoreNpcShopPersonal(player, restore.snapshot.shop.personal);
                 RequireRecoveryManagedInputs(restore);
                 StageClientRecoveryDrops(restore);
                 if (restore.snapshot.floor == restore.floor)
                 {
+                    RestoreNpcShopRecovery(restore);
                     Dungeonator.DungeonData data = GameManager.Instance.Dungeon.data;
                     int x = Mathf.FloorToInt(restore.snapshot.position.x), y = Mathf.FloorToInt(restore.snapshot.position.y);
                     if (data.CheckInBoundsAndValid(x, y) && data[x, y].type == Dungeonator.CellType.FLOOR)

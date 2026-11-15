@@ -8190,6 +8190,7 @@ namespace EtgMultiplayer
             TickNpcConversationLocks(true);
             ResetNpcContributions();
             ResetNpcGunActions();
+            ResetNpcShopRecovery();
             ResetCoopSession();
             ResetCombatSession();
             ResetRoomCapacityState();
