@@ -1,6 +1,6 @@
 # Tonic库存恢复定向夹具
 
-基线 `1edb9da5`，专属分支 `fix/npc-turbo-recovery-20261115`，refs #1027。作者编写、主线独立执行，真实红绿与完整编译结果见末节；旧失败保留，不将源码/离线检查当原生验收。
+基线 `1edb9da5`，专属分支 `fix/npc-turbo-recovery-20261115`，refs #1027。**已PR1032合入，原源码/离线判据3/3关闭，源码已合入、实机未验。** 作者编写、主线独立执行，真实红绿与完整编译结果见末节；旧失败保留，不将源码/离线检查当原生验收。
 
 产品只在 `ApplyRecoveryInventory` 创建新 `ownerlessStatModifiers` 后，清空原生三个 `m_turbo*` 引用。后续原生 `LateUpdate → UpdateTurboModeStats` 按当前Turbo开关正常创建、加入和重算。仍不保存 `ignoredForSaveData` 修饰，不改恢复格式、模式开关或恢复调度。当前关联 #1027；作者未执行，独立执行结果如下。
 

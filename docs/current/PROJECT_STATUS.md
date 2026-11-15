@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)九票合关，含1015/PR1031；1028/1029/1030实现中，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十一票合关、含Tinker1025，Payday撤回。[流程](multiplayer-flow-audit-20261115.md)1006/1011/1009已合关，离线/编译/独核通过；Ark提前结算待改。未完、实机未验，安装271不动。
+[武器](weapon-special-projectile-audit-20261115.md)九票合关，含1015/PR1031；1028/1029/1030实现中，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十二票合关，含Turbo1032。[流程](multiplayer-flow-audit-20261115.md)1006/1011/1009已合关，离线/编译/独核通过；Ark提前结算待改。未完、实机未验，安装271不动。
