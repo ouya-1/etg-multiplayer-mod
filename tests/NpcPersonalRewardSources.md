@@ -20,7 +20,7 @@
 
 本增量关联[#1073](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1073)，父项#10，基线`a25bc9bf`，冻结源`17b5abd5`，分支`fix/npc-manservantes-reward-20261115`；独立于已合PR1066/#1059的范围与旧结果。直接只读解析现役`shared_auto_001`确认Owner为`NPC_Manservantes`（GameObject `-2021715971361501966`），`Dungeon FSM -1494507222154087784`，`Reward`状态5经FINISHED进入`Gift and End`状态6；首个启用动作SpawnPickup的mode=2（DaveStyleFloorReward）、spawnLocation=0（GiveToPlayer）。后续15金币的原倍率处理、GiveConsumable和完成状态动作保留。
 
-原奖励由当前TalkingPlayer领取，不能改成原付款者。满active栏时`TryGivePrefabToPlayer → SpewLoot(single)`留下尚未领取的装备；此前具名过滤只含Doctor/Lost，主机扫描将其当普通世界奖励给其它席重掷。候选仅在`NpcPersonalGivePrefab`增加`NPC_Manservantes[/Clone] / Dungeon FSM / Gift and End / DaveStyleFloorReward / GiveToPlayer`，复用现有生成作用域、对象来源标记、扫描排除和本人领取；领取后原生Active Drop仍走分享。没有新增协议、schema、版本、账本或公共hook，不按物品ID豁免。
+原奖励由当前TalkingPlayer领取，不能改成原付款者。满active栏时`TryGivePrefabToPlayer → SpewLoot(single)`留下尚未领取的装备；此前具名过滤只含Doctor/Lost，主机扫描将其当普通世界奖励给其它席重掷。候选仅在`NpcPersonalGivePrefab`增加`NPC_Manservantes[/Clone] / Dungeon FSM / Gift and End / DaveStyleFloorReward / GiveToPlayer`，复用现有生成作用域、对象来源标记、扫描排除和本人领取；领取后原生Active Drop仍走分享。没有新增wire字段、schema、账本或公共hook，不按物品ID豁免；因产品语义变化，按主线分配使用compat297/0.297.0，wire byte255不变。
 
 定向入口为`test_npc_personal_rewards.ps1 -Case manservantes`，仍需原GameDirectory与DecompiledRoot。只选择新Manservantes用例；不传Case或传all仍执行原总套，不自动加跑本组或7个变异。`-SourceRevision a25bc9bf`（同义`-MainSourceRevision`）只换产品源码，保留当前fixture；独立执行时旧产品应编译成功，以具名来源/扫描断言报FAIL且errors=0，不能用编译失败或异常代替检出。新旧两次均使用runner默认GUID独占TEMP目录，不由外层传绝对OutputDirectory；原安全清理与日志保留合同不变。
 
@@ -28,9 +28,11 @@
 
 执行主体抽取原生OnEnter、TryGive、SpewLoot、Active Pickup/Drop/CopyStateFrom与产品扫描/领取代码，使用真实Harmony。资源FSM调度、DaveStyle随机选择、Unity、物理、GetEquippedWith容量处理、世界重掷/网络发布是替身；client的Scan是受控ObserveLocalDrop入口，不声称原生客机有周期扫描。未执行后续金币动作，也不包含原NativeEdges整套。普通角色枪上限为int.MaxValue，本组不伪造普通满枪栏；Synergrace fallback没有正常缺资源证据，不扩修。作者未编译/执行，未用WINDOW；不重跑旧477或7负控。
 
-Dewey旧源对照已只读核`%TEMP%/etgm-npc-personal-check-1b64389b3c6546bab3e40d32a66a6238`的result、run及compile日志：`SourceRevision=a25bc9bf / Case=manservantes / Mutation=none`，compile0、44警告，test1、82项/10失败/errors0。原名/Clone在host/client各缺扫描前来源和扫描后存活，host另缺两项npc-personal扫描判定；是具名行为失败，非异常检出。
+Dewey旧源对照已只读核`%TEMP%/etgm-npc-personal-check-1b64389b3c6546bab3e40d32a66a6238`的result、run及compile日志：`SourceRevision=a25bc9bf / Case=manservantes / Mutation=none`，compile0、44警告，test1、82项/10失败/errors0，主线回传outer1。原名/Clone在host/client各缺扫描前来源和扫描后存活，host另缺两项npc-personal扫描判定；是具名行为失败，非异常检出。
 
-Dewey新源结果位于`%TEMP%/etgm-npc-personal-check-16aa7332932c4c45967186801eba9658`，已只读核result、run及compile日志：冻结`17b5abd5`产品/fixture（report记录WORKTREE），`Case=manservantes / Mutation=none`，compile0、44警告，test0、106项/0失败/errors0。旧源因前提失败提前停止相应用例，所以断言数较少。两次scratch均由runner清除、日志保留；原report的issue=10保持原样，现入口关联1073。两次仅定向manservantes，未重跑旧477/7负控；结果不代表最新main合入后的最终组合完整编译或独立窄核。当前票面0/3不补勾，不将旧1059结果移作本票通过。
+Dewey新源结果位于`%TEMP%/etgm-npc-personal-check-16aa7332932c4c45967186801eba9658`，已只读核result、run及compile日志：冻结`17b5abd5`产品/fixture（report记录WORKTREE），`Case=manservantes / Mutation=none`，compile0、44警告，test0、106项/0失败/errors0，主线回传outer0。旧源因前提失败提前停止相应用例，所以断言数较少。两次scratch均由runner清除、日志保留；原report的issue=10保持原样，现入口关联1073。两次仅定向manservantes，未重跑旧477/7负控；结果不代表最新main合入后的最终组合完整编译或独立窄核。当前票面0/3不补勾，不将旧1059结果移作本票通过。
+
+确认Dewey旧新结果落盘、scratch清理完成后，以`6e3ef7eb`正常merge `5c1b79fa`，第二父项即该main；无冲突，未rebase或重贴文件。保392的PickupState/Pickups/WorldLoot/journal恢复接线及其ClientJournalFormat13，个人fixture自动合入`NPCCellKeyItem`依赖声明；本票没有修改这些392逻辑。整合后相对main仅具名条件、定向fixture/runner、本文侍从段和PluginVersion/CompatibilityRevision两处常量。最终组合完整编译与整合窄核交主线，作者不执行、不将整合前106/0冒作新组合结果；本票未部署或发行。
 
 ## 箱、掉落、领取与缓存
 
