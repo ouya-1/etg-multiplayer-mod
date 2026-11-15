@@ -100,9 +100,15 @@ try {
         $names += @('EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs')
         $memberNames = @('EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs')
         $fixtures.production += 'PlayerShotAdmissionTests.cs'
-        $requiredFailures = @('admission1051-late-join-fresh-birth', 'admission1051-reconnect-new-binding',
-            'admission1051-independent-entry-targets', 'admission1051-model-none-fresh-birth',
-            'admission1051-model-none-wouldblock-retry', 'admission1051-steam-accepted-birth')
+        $requiredFailureMessages = [ordered]@{
+            'admission1051-late-join-fresh-birth' = 'Accepted recipient missed the live shot birth.'
+            'admission1051-reconnect-new-binding' = 'Accepted recipient missed the live shot birth.'
+            'admission1051-independent-entry-targets' = 'Live entries did not receive independent target receipts.'
+            'admission1051-model-none-fresh-birth' = 'No independent accepted-recipient target.'
+            'admission1051-model-none-wouldblock-retry' = 'No independent accepted-recipient target.'
+            'admission1051-steam-accepted-birth' = 'Accepted recipient missed the live shot birth.'
+        }
+        $requiredFailures = @($requiredFailureMessages.Keys)
     }
     foreach ($name in $fixtures.production + $fixtures.model) {
         $path = Join-Path $Out $name
@@ -163,6 +169,13 @@ try {
             if ([int]$Matches[1] -ne $checks.Count -or [int]$Matches[2] -ne $failures.Count) {
                 throw "$name summary does not match its case results."
             }
+            if ($Admission) {
+                $expectedChecks = if ($suite -eq 'production') { 159 } else { 16 }
+                if ($checks.Count -ne $expectedChecks) {
+                    $result.status = 'failed'
+                    throw "$name expected $expectedChecks checks, got $($checks.Count)."
+                }
+            }
             if ($suite -eq 'production' -and $lines -notcontains 'PASS owner-install-fixture-hooks') {
                 throw "$name did not execute the existing owner fixture hooks."
             }
@@ -175,6 +188,15 @@ try {
                 $failures.Count -ne $expectedFailures.Count) {
                 $result.status = 'failed'
                 throw "$name unexpected behavior: missing=[$($missing -join ',')] unexpected=[$($unexpected -join ',')] exit=$($test.exitCode)"
+            }
+            if ($Admission -and $control -eq 'baseline' -and $suite -eq 'production') {
+                foreach ($failure in $requiredFailures) {
+                    $expectedLine = "FAIL $failure :: InvalidOperationException: $($requiredFailureMessages[$failure])"
+                    if ($lines -cnotcontains $expectedLine) {
+                        $result.status = 'failed'
+                        throw "$name missing exact assertion failure: $expectedLine"
+                    }
+                }
             }
         }
     }

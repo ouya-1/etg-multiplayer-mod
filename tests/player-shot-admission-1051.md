@@ -21,6 +21,8 @@ pwsh -NoProfile -File tests/test_player_shot_production_temp.ps1 -Admission
 - `admission1051-model-none-wouldblock-retry`
 - `admission1051-steam-accepted-birth`
 
+仅 Admission 模式强制 current/baseline 的 production 各 159 项、model 各 16 项，并核汇总与逐项输出一致。六个指定失败必须是 `InvalidOperationException` 且精确匹配消息：late-join/reconnect/steam 为 `Accepted recipient missed the live shot birth.`；independent 为 `Live entries did not receive independent target receipts.`；两项 model-none 为 `No independent accepted-recipient target.`。其他异常或同名不同消息不得算有效负控。原 `Require` 和 `Case` 已输出这些类型/消息，业务夹具不变；旧输入执行结果照实保留，完成后可只读核原 stdout 的数量、汇总、退出码及六条完整失败行，不为判据补强重跑已完成行为，也不覆盖原 result.json。
+
 `extract_player_shot_admission.ps1` 从各自源码用 Roslyn 原样提取 Hello、BuildSlotAssignment、Bind/ReleasePeerOrigin、ReadParticipantId、ParticipantSlotReserved、NextFreeSlot、DropConnection、DiscardConnectionWork、BuildPacket/WritePacketHeader 及必要常量。完整 producer、lease、encoder/receiver、model、协议和 OriginBindingTable 进入编译；测试从真实 Hello/DropConnection 进入，再调用真实 Capture/Step/Flush，检查封包、源时刻、位置、binding、独立 target 和送达记账。
 
 Unity 时间/对象/资源、Peer DTO、物理发送、内容指纹和 Steam 名册查询是显式桩；无关队列/大厅/视觉清理由桩承接，RemoveRemotePlayer 桩保留实际 RetirePlayerShotPeer 调用。Steam 分支只证明给定名册查询结果后的业务接纳/拒绝，不证明真实 Steam 入网。没有执行外层网络 dispatcher 或原生游戏。
