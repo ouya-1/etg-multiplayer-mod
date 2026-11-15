@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)相机已合，链电1124/PR1125候选308，保667/987。[NPC](npc-interaction-audit-20261115.md)二十六票；商店/Blockner/Winchester续审。[流程](multiplayer-flow-audit-20261115.md)Steam1119合关；ACK1122离线3/3，广播1110组合19/0待独核，枪魂1117/1118接线。五合成FAIL/旧252/49/广播19/2保。源码307，全量/跨接力未完、实机未验，安装271。
+[武器](weapon-special-projectile-audit-20261115.md)链电1124/PR1125已合308，保667/987。[NPC](npc-interaction-audit-20261115.md)二十六票；商店/Blockner/Winchester续审。[流程](multiplayer-flow-audit-20261115.md)Steam1119合关；ACK1122离线3/3，广播1110组合19/0待独核，枪魂1117/1118接线。五合成FAIL/旧252/49/广播19/2保。全量/跨接力未完、实机未验，安装271。
