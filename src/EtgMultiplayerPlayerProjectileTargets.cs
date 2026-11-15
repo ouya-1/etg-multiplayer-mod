@@ -16,9 +16,12 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(HomingModifier), "ModifyVelocity"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "AcquireTarget"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
         }
 
-        public static IEnumerable<CodeInstruction> PlayerProjectileTargetsTranspiler(IEnumerable<CodeInstruction> original)
+        public static IEnumerable<CodeInstruction> PlayerProjectileTargetsTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod)
         {
             MethodInfo query = AccessTools.Method(typeof(RoomHandler), "GetActiveEnemies",
                 new Type[] { typeof(RoomHandler.ActiveEnemyType) });
@@ -35,7 +38,8 @@ namespace EtgMultiplayer
                 owner.labels.AddRange(instruction.labels);
                 owner.blocks.AddRange(instruction.blocks);
                 yield return owner;
-                yield return new CodeInstruction(OpCodes.Ldfld, projectile);
+                if (__originalMethod.DeclaringType == typeof(HomingModifier))
+                    yield return new CodeInstruction(OpCodes.Ldfld, projectile);
                 yield return new CodeInstruction(OpCodes.Call, replacement);
             }
         }
