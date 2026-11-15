@@ -2978,8 +2978,8 @@ namespace EtgMultiplayer
         // state byte (WeaponFooterOffset+7): bits 0-5 are the #215 gun state; bit6 belongs to
         // #229 (Life Orb) and bit7 stays unassigned. Release uses phaseFlags, not this state byte.
         //
-        // Compatibility 289 assigns non-fire bit7 to LifeOrb release on gun 595. Footer lengths,
-        // operation fields and wire byte255 stay unchanged; pre-289 peers lack this meaning
+        // Compatibility 290 assigns non-fire bit7 to LifeOrb release on gun 595. Footer lengths,
+        // operation fields and wire byte255 stay unchanged; pre-290 peers lack this meaning
         // and are excluded by the existing compatibility admission check.
         private const byte GunVfxReloadSceneSpawnOnReload = 6;   // published as bit6 on a non-fire sample
         private const byte GunVfxReloadSceneShovelDig = 7;       // published as bit7 on a non-fire sample
@@ -4606,7 +4606,7 @@ namespace EtgMultiplayer
         //                                  EtgMultiplayerActiveEffects.cs, written here)
         //   bit7 0x80 reserved             never written by this build, the read side ignores it
         //
-        // The level describes the sender's own local gun at this sample. Compatibility 289
+        // The level describes the sender's own local gun at this sample. Compatibility 290
         // carries the independent release pulse in phaseFlags bit7; this state byte and all
         // footer offsets retain their layout.
         private byte lifeOrbStateBits;
