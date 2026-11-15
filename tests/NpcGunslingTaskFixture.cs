@@ -452,7 +452,7 @@ public static partial class LootEngine
     public static void SpawnBowlerNote(object prefab, Vector2 position, RoomHandler room, bool doPoof) { FixtureCounters.notes++; }
     public static void DoDefaultItemPoof(Vector2 point) { }
 }
-public class tk2dSprite : Component { public object Collection; public int spriteId; public Vector3 WorldCenter; }
+public class tk2dSprite : Component { public object Collection; public int spriteId; public Vector2 WorldCenter; }
 public class Minimap
 {
     public static Minimap Instance = new Minimap();
