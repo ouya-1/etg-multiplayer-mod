@@ -178,11 +178,13 @@ namespace EtgMultiplayer
         private static void WriteNpcGunslingTasks(System.IO.BinaryWriter writer, List<NpcGunslingTask> tasks)
         {
             if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the gun-payment fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
         }
         private static List<NpcGunslingTask> ReadNpcGunslingTasks(System.IO.BinaryReader reader, RecoveryInventory inventory)
         {
-            if (reader.BaseStream.Position != reader.BaseStream.Length)
-                throw new System.IO.InvalidDataException("Gunsling task data is outside the gun-payment fixture.");
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new System.IO.InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the gun-payment fixture.");
             return new List<NpcGunslingTask>();
         }
         private sealed class NpcJailRecovery { }

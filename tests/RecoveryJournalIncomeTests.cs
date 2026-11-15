@@ -147,11 +147,13 @@ namespace EtgMultiplayer
         private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
         {
             if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the income fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
         }
         private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
         {
-            if (reader.BaseStream.Position != reader.BaseStream.Length)
-                throw new InvalidDataException("Gunsling task data is outside the income fixture.");
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the income fixture.");
             return new List<NpcGunslingTask>();
         }
         private static bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal)

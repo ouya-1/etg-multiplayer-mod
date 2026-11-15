@@ -631,7 +631,7 @@ namespace EtgMultiplayer
         private bool IsClient, sessionStarted = true, ClientRecoveryBlocked, CheckpointLocalBlocked;
         private bool genDiagOpen = true, recoveryRuntimeEnabled = true, clientRecoveryRequired, clientRecoveryApplied;
         private bool clientRecoveryInventoryPrepared, clientHostResumeRequired, clientRecoveryArkFactoryReset;
-        private bool clientJournalRestoreActive, incomeBaselineInstalled, incomeWalletRestored, settlementFinalized, localDowned, applyingRecovery;
+        private bool clientJournalRestoreActive, incomeBaselineInstalled, incomeWalletRestored, settlementFinalized, localDowned, localCloneWaiting, applyingRecovery;
         private int myFloor = 4, nextDropId = 1, lastFollowedFloor = 4, clientRecoveryWrites;
         private uint sessionEpoch = 3, nextHitSequence, currentEnvelopeBinding;
         private byte mySlot;
@@ -643,6 +643,7 @@ namespace EtgMultiplayer
         private object clientLoadingFloor;
         private int manualPeer;
         private ClientRecoveryJournal pendingClientJournal, availableClientJournal;
+        private ClientJournalRestore pendingTeleporterJournalPosition;
         private PlayerVitals localVitals = new PlayerVitals { sequence = 1, health = 3, maximum = 3, hitboxSize = new Vector2(1, 1) };
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
@@ -689,7 +690,8 @@ namespace EtgMultiplayer
             public PlayerController player;
             public ClientRecoveryJournal snapshot, journal;
             public int floor;
-            public bool started, completed, failed;
+            public bool started, completed, failed, positionPending;
+            public Vector2 positionBeforeRoomReplay;
             public readonly List<GameObject> created = new List<GameObject>();
             public readonly Dictionary<int, PendingDrop> drops = new Dictionary<int, PendingDrop>();
             public object contributions, trades;
@@ -714,6 +716,39 @@ namespace EtgMultiplayer
         private static PickupState CapturePickupStateCore(PickupObject item, bool merged)
         { throw new NotSupportedException("Ordinary equipment capture is outside Ox fixture"); }
         private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
+        private sealed class NpcGunslingTask { public object king; }
+        private readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        private List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
+        {
+            if (npcGunslingTasks.Count != 0) throw new NotSupportedException("Gunsling gameplay is outside the Ox fixture.");
+            return new List<NpcGunslingTask>();
+        }
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling gameplay is outside the Ox fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling gameplay is outside the Ox fixture.");
+            return new List<NpcGunslingTask>();
+        }
+        private static void RestoreNpcGunslingTasks(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0) throw new NotSupportedException("Gunsling restoration is outside the Ox fixture.");
+        }
+        private static void CleanupNpcGunslingRestore(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.gunslingTasks.Count != 0) throw new NotSupportedException("Gunsling cleanup is outside the Ox fixture.");
+        }
+        private static void NpcGunslingFsmDestroyed(object machine)
+        { throw new NotSupportedException("Gunsling FSM lifecycle is outside the Ox fixture."); }
+        private void TickTeleporterJournalPosition()
+        {
+            if (pendingTeleporterJournalPosition != null) throw new NotSupportedException("Teleporter replay is outside the Ox fixture.");
+        }
         private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return new List<NpcContribution>(); }
         private byte[] CaptureLocalNpcTrades() { return NpcTradeCodec.Empty(); }
         private static bool IsCompletePacket(byte[] packet) { throw new NotSupportedException("Outer envelope is a static boundary"); }
