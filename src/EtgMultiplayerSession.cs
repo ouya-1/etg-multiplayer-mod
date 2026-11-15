@@ -449,7 +449,7 @@ namespace EtgMultiplayer
         {
             uint hash = PayloadHash(BitConverter.ToSingle(data, 8), BitConverter.ToSingle(data, 12),
                 BitConverter.ToSingle(data, 16), data[6], data[7], data[20], data[21]);
-            for (int i = WeaponMuzzleOverrideOffset; i < data.Length; i++)
+            for (int i = RoomFootprintWire.Offset; i < data.Length; i++)
                 hash = unchecked((hash ^ data[i]) * 16777619u);
             return hash == 0u ? 1u : hash;
         }
