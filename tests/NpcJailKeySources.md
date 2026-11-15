@@ -1,6 +1,6 @@
 # NPC 监牢钥匙392候选来源与执行边界
 
-2026-11-15，关联[#1065](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1065)，隔离树 `etgm-npc-jail-key-20261115`，分支 `fix/npc-jail-key-20261115`，基线 `e1e97d57`。392 r2实现输入保持冻结：8个产品源文件与392专测/runner/本来源说明为一组，14个共享fixture为独立变更组。Dewey已独立执行r2正控与四项负控，主代理和实现者均只读核对result.json/run.log；本次提交只更新实测记录，不改已执行源码或夹具。实现者未编译、执行专测或游戏、部署、推送或更新票面，未使用 WINDOW。ClientJournal13兼容旧12、最新组合compat、独立静核及组合候选验证仍由主代理随后安排，不将本轮局部离线结果称为整体交付。
+2026-11-15，关联[#1065](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1065)，隔离树 `etgm-npc-jail-key-20261115`，分支 `fix/npc-jail-key-20261115`，基线 `e1e97d57`。r2产品/专测已提交`5f9af761`，14个共享fixture独立提交`19d7597c`。Dewey已独立执行r2正控与四项负控，主代理和实现者均只读核对result.json/run.log；这些旧结果与输入保留，不重跑。随后授权的schema13增量另行冻结提交，尚未执行，不能套用r2绿。实现者未编译、执行专测或游戏、部署、推送或更新票面，未使用 WINDOW。独立静核及组合候选验证仍由主代理随后安排，不将本轮局部离线结果称为整体交付。
 
 ## 修改范围和正常链
 
@@ -71,7 +71,9 @@ Vanish范围静核：shared_auto_001/002中本候选14个监牢FSM（npcCellUnlo
 
 不占用RecoveryInventory.flags；其0x40/0x80继续归Ox。ClientJournal保留原字段顺序，只附加独立尾块。没有尾块的旧v12读为jail=null，表示未知，不推断0持有、不清来源或解锁；现有文件封装保留，并允许kind2旧v12读取。
 
-本树未修改compat/ClientJournalFormat/HostCheckpointFormat常量。**主线交付前需改为ClientJournalFormat13并保旧12读取，另分配最新组合compat**；当前本树仍写12，仅供冻结候选核验。合最新main时必须保shortcut的HostCheckpointFormat14与字段；392不改host checkpoint布局。不能把新尾块仍写旧12作为正式版本交付。
+schema增量已把ClientJournalFormat改为13；UnpackRecoveryFile沿用r2中仅kind2追加接受旧12的条件，其他kind、长度、magic、保留位和完整性逻辑未变。DecodeClientJournal无尾仍为jail=null，不推断零持有。没有引入通用schema框架。compat/PluginVersion未改；本树HostCheckpointFormat仍为基线13，后续主线合入必须保shortcut的14与字段，392不改变host checkpoint布局。已执行r2仍属于写12的旧候选，不能作为新13交付证据。
+
+现役断言同步范围：NpcInteractionNativeIlTests改client13；RecoverySaveSlotNativeIlTests改client13并按主线组合目标核host14（当前未合main树不据此宣称该IL入口通过）；test_npc_gun_payment的client-version负控改13→12，并更新其实际编译消费者NpcContributionTests/NpcHostJournalTests的client13断言。NpcContributionTests截断输入改为越过新增空尾presence字节后截断原body，避免把合法旧无尾误当损坏。历史income审计、旧非现役脚本及Ox冻结版本断言未动。
 
 现有周期PersistClientRecovery仍是对话后真旗/变量的持久化入口；Interact postfix补即时消耗/锁快照。原生SetFlag不等于写磁盘，本实现也未另加Save。最后一次成功journal之后尚未落盘的对话不是已恢复证据。
 
@@ -79,9 +81,11 @@ Vanish范围静核：shared_auto_001/002中本候选14个监牢FSM（npcCellUnlo
 
 `tests/test_npc_jail_key.ps1` 从SourceDirectory提取当前产品kind/codec、来源登记、个人副本、SendPickupClaim/BuildPickupControl/BuildPacket/WritePacketHeader/AlignSharedPickup及claim/remove/outcome、CaptureClientJournal及完整journal/inventory codec、文件封装、RestoreClientJournalTransaction/cleanup和真实DoorIdFor/ComputeDoorId；复制两个392产品partial。读取实际NPCCellKeyItem、原生Acquire/ClearPerLevelData、Lock.Interact/ForceUnlock、Debris.MaybeRespawnIfImportant和门Update/Open；Harmony作用于夹具内的这些原生方法。
 
-Unity对象/场景/物理/资源实例化、PlayMaker执行引擎、网络收发、普通装备安装、NPC交易/收入payload和外层恢复管理由明确替身控制。FSM替身重现已核事件推进、mode选择、enabled/active hierarchy、scene筛选、Start/RestartOnEnable及Vampire子物体显隐；房内枚举现在排除inactive层级，不再无条件返回房内列表。它不证明真实Unity生成、PlayMaker延迟帧序或真实存盘成功。old-journal用当前空尾块去掉presence字节构造旧v12形状，**不是历史存档样本**。
+Unity对象/场景/物理/资源实例化、PlayMaker执行引擎、网络收发、普通装备安装、NPC交易/收入payload和外层恢复管理由明确替身控制。FSM替身重现已核事件推进、mode选择、enabled/active hierarchy、scene筛选、Start/RestartOnEnable及Vampire子物体显隐；房内枚举现在排除inactive层级，不再无条件返回房内列表。它不证明真实Unity生成、PlayMaker延迟帧序或真实存盘成功。r2的old-journal曾用当前空尾块去掉presence字节构造旧形状；schema增量改从基线`e1e97d57b67147c359358628a063e949e87890ed`实际提取EncodeClientJournal、PackRecoveryFile及ClientJournalFormat，只重命名这三个符号以并存。旧编码器直接产生无尾payload和真12头，当前13读取；仍使用明确的库存/交易等夹具依赖，不称为历史玩家存档样本。
 
-现在20个命名case；新增真实client掉坑→claim实包（非零x/y）→host来源承接→近距判定→原生领取，以及inactive捕获/首次激活/后续当前态与三个变量真实更新保留/销毁不回捕。原reach中单改remote坐标却声称pitfall成功的断言已改成同房远处拒绝，离房允许和近距允许独立保留；旧r1覆盖绿不能证明这两处修订。r2独立正控20case/69check/0fail；新反例仅在上述夹具边界内成立，不代真实Unity/PlayMaker执行。
+r2有20个命名case；新增真实client掉坑→claim实包（非零x/y）→host来源承接→近距判定→原生领取，以及inactive捕获/首次激活/后续当前态与三个变量真实更新保留/销毁不回捕。原reach中单改remote坐标却声称pitfall成功的断言已改成同房远处拒绝，离房允许和近距允许独立保留；旧r1覆盖绿不能证明这两处修订。r2独立正控20case/69check/0fail；新反例仅在上述夹具边界内成立，不代真实Unity/PlayMaker执行。
+
+schema增量当前总22个case；`-SchemaOnly`仅选择old-journal、journal13-roundtrip、journal-format-boundary三项，不安装Harmony hooks或运行r2来源/FSM案例，不接受同时指定r2 Mutation。覆盖真12文件读取与null未知、13持有/锁/旗/NPC字段roundtrip、已声明尾块截断、11/未来格式拒绝、其他kind不吃12兼容及旧新文件完整性。待独立执行最小命令为上述入口追加`-SchemaOnly`；仍编译当前专测所需提取源，结果明确记录schemaOnly及legacySourceRevision，输出/清理沿用现有独占TEMP规则。实现者仅完成AST语法和diff静核，新case/check/fail未取得，不重跑已结束r2四负控。
 
 本轮已完成的执行入口（留作来源记录，不要求重跑）：
 
@@ -136,6 +140,6 @@ r1不覆盖同房远距正确性、inactive scene捕获或后续OnEnable不重�
 
 test_recovery_completion和verify_recovery_completion_spans只提取CopyRecoveryVitals/RecoveryVitalsSame，未引入392事务调用；audit_consumable_pickup_vfx/audit_demon_face_water是文本审计，不能与上述编译消费者混计。
 
-NpcTurboRecoveryTests仅提取CaptureRecoveryInventory/ApplyRecoveryInventory及库存codec，已有CaptureNpcOxItems空方法，本次392不进入该捕获链，无需新接线。主线此前已核`1842358d`/compat291；合入须保任务枪IsMinusOneGun、pickup flags位16与~31校验及shortcut Host格式14。392专测Gun替身已补默认false的IsMinusOneGun字段供组合后的实际capture使用，不代表已编译组合候选；本树产品常量不改。
+NpcTurboRecoveryTests仅提取CaptureRecoveryInventory/ApplyRecoveryInventory及库存codec，已有CaptureNpcOxItems空方法，本次392不进入该捕获链，无需新接线。主线此前已核`1842358d`/compat291；合入须保任务枪IsMinusOneGun、pickup flags位16与~31校验及shortcut Host格式14。392专测Gun替身已补默认false的IsMinusOneGun字段供组合后的实际capture使用，不代表已编译组合候选；本树仅改上述ClientJournalFormat，不分配compat。
 
 Ox下一线索仅保留：首次415本地Pickup动态把416挂AI掉落；client敌人无奖且415/416没有EquipmentKind/Pickup入口。需另核guest个人旗决定的来源，不复制host任务/全队奖旗。本392候选未处理该链，不改Ox冻结代码或结论。

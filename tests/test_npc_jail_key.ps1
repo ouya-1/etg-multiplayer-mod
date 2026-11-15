@@ -3,10 +3,13 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$DecompiledRoot,
-    [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation')][string]$Mutation = 'None'
+    [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation')][string]$Mutation = 'None',
+    [switch]$SchemaOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 with -NoProfile is required.' }
+if ($SchemaOnly -and $Mutation -ne 'None') { throw 'SchemaOnly does not run the r2 mutation cases.' }
+$legacyRevision = 'e1e97d57b67147c359358628a063e949e87890ed'
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
 if (-not $DecompiledRoot) { $DecompiledRoot = Join-Path $game 'multiplayer_mod/decompiled' }
@@ -69,6 +72,7 @@ $result = [ordered]@{
     outputDirectory = $output; status = 'NOT_RUN'; stage = 'extraction'
     compileExit = $null; testExit = $null; cases = $null; checks = $null; failures = $null
     infrastructure = $null; compileErrors = @(); compileWarnings = $null; mutation = $Mutation
+    schemaOnly = $SchemaOnly.IsPresent; legacySourceRevision = $legacyRevision
     negativeControl = $null; cleanup = 'NOT_RUN'; nativeUnity = $false; windowPairing = $false
     boundaries = @(
         'Extracted product kind/capture/codec, pickup prefix/filter/reach/claim/remove/outcome completion, personal template materialization, client journal capture/codec, inventory codec, disk framing and restore transaction execute.'
@@ -78,6 +82,7 @@ $result = [ordered]@{
         'Pitfall invokes the native MaybeRespawnIfImportant against fixture LootEngine/world creation. No real physics or installed game process executes.'
         'Mutations disable product source/restore/activation wiring or restore unlimited jail reach; these are interface negative controls, not historical product revisions.'
         'No real native save or client journal filesystem write executes; actual binary codecs and recovery framing execute in memory.'
+        'Schema cases use the base revision client v12 encoder and file packer, current v13 codec and kind-specific admission; SchemaOnly skips the r2 source and lifecycle cases.'
     )
 }
 $failure = $null
@@ -87,6 +92,26 @@ try {
     foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $roslyn $assembly)
     }
+    $legacyMembers = [ordered]@{
+        'EtgMultiplayerRecoveryJournal.cs' = @('EncodeClientJournal')
+        'EtgMultiplayerRecoveryState.cs' = @('ClientJournalFormat','PackRecoveryFile')
+    }
+    $legacyProduct = [Text.StringBuilder]::new()
+    $null = $legacyProduct.AppendLine('using System; using System.Collections.Generic; using System.IO; using System.Text; using System.Security.Cryptography; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    foreach ($file in $legacyMembers.Keys) {
+        $legacyText = & git -C $source show ($legacyRevision + ':src/' + $file)
+        if ($LASTEXITCODE -ne 0) { throw "Legacy schema source unavailable: $legacyRevision $file" }
+        $legacyPath = Join-Path $scratch ('legacy-' + $file + '.txt')
+        [IO.File]::WriteAllText($legacyPath, ($legacyText -join "`n"))
+        foreach ($member in (Read-Members $legacyPath 'EtgMultiplayerPlugin' $legacyMembers[$file])) {
+            $renamed = $member.Replace('EncodeClientJournal(', 'EncodeLegacyClientJournal12(').
+                Replace('PackRecoveryFile(', 'PackLegacyRecoveryFile12(').
+                Replace('ClientJournalFormat', 'LegacyClientJournalFormat12')
+            $null = $legacyProduct.AppendLine($renamed)
+        }
+    }
+    $null = $legacyProduct.AppendLine('}}')
+    [IO.File]::WriteAllText((Join-Path $scratch 'LegacySchemaMembers.cs'), $legacyProduct.ToString())
     $members = [ordered]@{
         'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes','PickupStateMinimum','PassivePickedThisRun','ActivePickedThisRun',
             'PickupState','EquipmentKind','CapturePickupState','CapturePickupStateCore','EncodePickupState','DecodePickupState')
@@ -184,7 +209,8 @@ try {
         throw "Fixture compilation failed: $output/compile.log"
     }
     $result.stage = 'run'
-    $result.testExit = Invoke-OwnedProcess 'run' $executable @()
+    $runArguments = if ($SchemaOnly) { @('--schema') } else { @() }
+    $result.testExit = Invoke-OwnedProcess 'run' $executable $runArguments
     $runLog = [IO.File]::ReadAllText((Join-Path $output 'run.log'))
     Write-Output $runLog
     $summary = [regex]::Match($runLog, 'NPC-JAIL cases=(\d+) checks=(\d+) failures=(\d+) infrastructure=(\d+)')

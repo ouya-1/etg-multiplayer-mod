@@ -662,6 +662,7 @@ namespace EtgMultiplayer
 
         private static int cases, checks, failures, infrastructure;
         private static string currentCase;
+        private static bool schemaOnly;
         private static void Check(bool condition, string detail)
         {
             checks++; if (!condition) failures++;
@@ -669,6 +670,7 @@ namespace EtgMultiplayer
         }
         private static void Run(string name, Action body)
         {
+            if (schemaOnly && name != "old-journal" && name != "journal13-roundtrip" && name != "journal-format-boundary") return;
             cases++; currentCase = name;
             try { body(); }
             catch (Exception error) { infrastructure++; Console.WriteLine("INFRA " + name + ": " + error); }
@@ -696,12 +698,16 @@ namespace EtgMultiplayer
         private static void InvokeUpdate(NPCCellKeyItem key)
         { typeof(NPCCellKeyItem).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(key, null); }
 
-        public static int Main()
+        public static int Main(string[] args)
         {
-            Harmony harmony = new Harmony("etgm.fixture.npc-jail");
-            Fresh(false).InstallNpcJailKeyHooks(harmony);
-            harmony.Patch(AccessTools.Method(typeof(NPCCellKeyItem), "Pickup"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EquipmentPickupPrefix"));
+            schemaOnly = Array.IndexOf(args, "--schema") >= 0;
+            if (!schemaOnly)
+            {
+                Harmony harmony = new Harmony("etgm.fixture.npc-jail");
+                Fresh(false).InstallNpcJailKeyHooks(harmony);
+                harmony.Patch(AccessTools.Method(typeof(NPCCellKeyItem), "Pickup"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EquipmentPickupPrefix"));
+            }
             Run("auto-before-sweep", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(false);
                 NPCCellKeyItem key = FixtureWorld.Key(new Vector2(100, 0), true);
@@ -1032,14 +1038,70 @@ namespace EtgMultiplayer
                     && FixtureWorld.roomEvents == 0, "only real rescue conversation flag restored");
             });
             Run("old-journal", delegate {
-                EtgMultiplayerPlugin plugin = Fresh(true); ClientRecoveryJournal journal = plugin.Journal(); journal.jail = null;
-                byte[] current = EncodeClientJournal(journal); byte[] legacy = new byte[current.Length - 1]; Array.Copy(current, legacy, legacy.Length);
-                byte[] framed = PackRecoveryFile(2, legacy); framed[4] = 12; framed[5] = 0;
-                journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
-                Check(journal != null && journal.jail == null, "v12 without extension remains readable and unknown");
+                EtgMultiplayerPlugin plugin = Fresh(true); ClientRecoveryJournal before = plugin.CaptureClientJournal();
+                before.grants.Add(94);
+                byte[] legacy = EncodeLegacyClientJournal12(before);
+                byte[] framed = PackLegacyRecoveryFile12(2, legacy);
+                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 13,
+                    "historical encoder produces actual v12 file distinct from current v13");
+                ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
+                Check(journal != null && journal.jail == null && journal.identity == before.identity
+                    && journal.nativeSaveSlot == before.nativeSaveSlot && journal.incomeCommit == before.incomeCommit
+                    && journal.grants.Contains(94), "v12 without extension retains existing fields and unknown jail state");
                 NPCCellKeyItem source = FixtureWorld.Key(new Vector2(10, 0), true);
                 plugin.RestoreClientJournalTransaction(journal);
                 Check(source && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0, "unknown old holding does not clear or invent key sources");
+            });
+            Run("journal13-roundtrip", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true);
+                GameManager.Instance.PrimaryPlayer.AcquirePuzzleItem(FixtureWorld.Key(Vector2.zero, false));
+                InteractableLock jail = FixtureWorld.Jail(new Vector2(4, 0)); jail.IsLocked = false;
+                PlayMakerFSM fsm = FixtureWorld.Fsm(new Vector2(5, 0), "Ledge Goblin Dungeon FSM");
+                fsm.FsmVariables.FindFsmString("currentMode").Value = "modeFirstDungeon";
+                fsm.FsmVariables.FindFsmBool("talked").Value = true;
+                fsm.FsmVariables.FindFsmBool("hasTalked").Value = true;
+                GameStatsManager.Instance.m_flags.Add(GungeonFlags.LEDGEGOBLIN_COMPLETED_FIRST_DUNGEON);
+                ClientRecoveryJournal before = plugin.CaptureClientJournal();
+                byte[] payload = EncodeClientJournal(before), framed = PackRecoveryFile(2, payload);
+                ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
+                Check(BitConverter.ToUInt16(framed, 4) == 13 && journal != null && journal.jail != null,
+                    "current encoder writes v13 header and roundtrips jail extension");
+                Check(journal != null && journal.jail != null && journal.jail.held == 1
+                    && journal.jail.unlocked.Count == 1 && journal.jail.unlocked[0] == before.jail.unlocked[0]
+                    && journal.jail.flags.Contains(GungeonFlags.LEDGEGOBLIN_COMPLETED_FIRST_DUNGEON),
+                    "v13 retains held count stable lock identity and actual true flag");
+                Check(journal != null && journal.jail != null && journal.jail.npcs.Count == 1
+                    && journal.jail.npcs[0].mode == "modeFirstDungeon" && journal.jail.npcs[0].talked && journal.jail.npcs[0].hasTalked,
+                    "v13 retains saved NPC mode and conversation fields");
+                Array.Resize(ref payload, payload.Length - 1);
+                Check(DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, payload))) == null,
+                    "truncated present jail extension is rejected after valid file framing");
+            });
+            Run("journal-format-boundary", delegate {
+                EtgMultiplayerPlugin plugin = Fresh(true); ClientRecoveryJournal journal = plugin.CaptureClientJournal();
+                byte[] legacy = PackLegacyRecoveryFile12(2, EncodeLegacyClientJournal12(journal));
+                byte[] current = PackRecoveryFile(2, EncodeClientJournal(journal));
+                byte[] rejected = (byte[])legacy.Clone(); rejected[4] = 11;
+                Check(UnpackRecoveryFile(2, rejected) == null, "client v11 remains rejected");
+                rejected = (byte[])current.Clone(); rejected[4] = 14;
+                Check(UnpackRecoveryFile(2, rejected) == null, "unknown future client format remains rejected");
+                foreach (byte kind in new byte[] { 1, 3, RecoveryKindNpcHost })
+                {
+                    byte[] framed = PackRecoveryFile(kind, new byte[0]);
+                    ushort expected = kind == 1 ? HostCheckpointFormat : kind == RecoveryKindNpcHost ? NpcHostJournalFormat : RecoveryFormat;
+                    Check(BitConverter.ToUInt16(framed, 4) == expected && UnpackRecoveryFile(kind, framed) != null,
+                        "other kind retains its existing framing " + kind);
+                    framed[4] = 12; framed[5] = 0;
+                    Check(UnpackRecoveryFile(kind, framed) == null, "legacy client v12 admission is not shared with kind " + kind);
+                }
+                foreach (byte[] framed in new byte[][] { legacy, current })
+                {
+                    int format = BitConverter.ToUInt16(framed, 4);
+                    byte[] damaged = (byte[])framed.Clone(); damaged[damaged.Length - 1] ^= 1;
+                    Check(UnpackRecoveryFile(2, damaged) == null, "payload corruption rejected for client v" + format);
+                    byte[] truncated = (byte[])framed.Clone(); Array.Resize(ref truncated, truncated.Length - 1);
+                    Check(UnpackRecoveryFile(2, truncated) == null, "file truncation rejected for client v" + format);
+                }
             });
             Console.WriteLine("NPC-JAIL cases=" + cases + " checks=" + checks + " failures=" + failures + " infrastructure=" + infrastructure);
             return infrastructure != 0 ? 2 : failures == 0 ? 0 : 1;

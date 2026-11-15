@@ -469,7 +469,7 @@ internal static class NpcInteractionNativeIlTests
                 && Calls(Method(plugin, "ResetClientRecoveryForEpoch", "System.UInt32"),
                     plugin.FullName, "ResetNpcContributions"), "built session and epoch resets clear runtime contribution bindings");
             Check(Convert.ToUInt16(plugin.Fields.Single(f => f.Name == "RecoveryFormat").Constant) == 10
-                && Convert.ToUInt16(plugin.Fields.Single(f => f.Name == "ClientJournalFormat").Constant) == 12
+                && Convert.ToUInt16(plugin.Fields.Single(f => f.Name == "ClientJournalFormat").Constant) == 13
                 && Convert.ToByte(product.MainModule.GetType("EtgMultiplayer.WireProtocol")
                     .Fields.Single(f => f.Name == "Revision").Constant) == byte.Parse(args[3]),
                 "host and client disk formats plus current negotiated wire revision match");
