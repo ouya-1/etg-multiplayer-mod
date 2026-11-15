@@ -1,6 +1,6 @@
 # Blockner具名开战与战后生命周期候选
 
-2026-11-15，基线`57676130`，初版产品`5ebdd661`；当前候选含`1fb39198`、`fb33d295`及本次集结入口、锁内重试、异房首次问候返修，冻结入口见[专测交接](blockner-tests-freeze.md)。独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。这是产品作者的来源核对与交接设计；作者未编译、未执行测试、未实机，不使用WINDOW。已绑定#1106/WIP PR1107，当前进度：已勾0/3（本轮+0）。主线回传独立完整编译503源、0 error、102 warning、outer exit 0，结果在`TEMP/issue4-candidate-build-69007878991d480a8d4f0abfcbd7bdaf`，scratch已清；该结果仅属初版，不覆盖返修。产品独核与专测尚未完成。后续提交refs #1106。保留基线compat301，已知主线医生组合为compat306；本树不抢兼容号或schema，整合由主线协调。
+2026-11-15，基线`57676130`，初版产品`5ebdd661`；当前候选含`1fb39198`、`fb33d295`及本次集结入口、锁内重试、异房首次问候返修，冻结入口见[专测交接](blockner-tests-freeze.md)。独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。这是产品作者的来源核对、交接设计和离线结果索引；作者未编译或实机执行，独立执行者已完成指定夹具，不使用WINDOW。已绑定#1106/WIP PR1107，当前进度：已勾0/3（本轮+0）。主线回传独立完整编译503源、0 error、102 warning、outer exit 0，结果在`TEMP/issue4-candidate-build-69007878991d480a8d4f0abfcbd7bdaf`，scratch已清；该结果仅属初版，不覆盖返修。返修离线结果和边界见冻结说明，Popper限定核尚未完成。后续提交refs #1106。保留基线compat301，已知主线医生组合为compat306；本树不抢兼容号或schema，整合由主线协调。
 
 ## 实际来源
 
@@ -51,7 +51,7 @@
 
 ## 独立审核与夹具交接
 
-以下是拟测判据，均未执行；独立作者与执行者须记录Unity/PlayMaker替身边界。
+以下是本票判据；独立执行结果、日志路径和warning边界见`blockner-tests-freeze.md`，不把离线夹具当作Unity/Steam实测。
 
 1. 真实资产状态表加真实StartPathMoving/Ensure/SpawnEnemies/BecomeHostile入口；专测调用真实InstallNpcBlocknerHooks和InstallNpcConversationLockHooks，同时安装于实际HarmonyX。外围InstallNpcInteractionHooks其余服务不加载，经真实环境admission/queue/ACK，从客机确认到主机两骑士加Boss；主机自身发起、远房主机不被锁/拉、不同NPC旁路。
 2. 原敌人ID分配和定义晚到覆盖0/65535/-1；客户端生成入口不能被替身自行变成host生成。仅有Intro不能声称Combat，确认/开战重试以及两个客户端重复请求不能重复增援。
@@ -92,7 +92,7 @@ Popper核实实际HarmonyX 2.9的WritePrefixes逐个AND结果：Blockner的Prior
 1. 原TickEnvironment先用EnvironmentSceneReady→NativeFloorReady→NativePlayerInputReady阻挡会话输入锁，连同Blockner收包应用与超时一起停止。现在同一TickEnvironment入口先调用具名TickNpcBlockner，它自行要求会话、生成窗口关闭、当前描述符、无主客加载及真实FloorAlreadyStandsHere；后续环境工作仍保原EnvironmentSceneReady门。没有清输入锁、改变NativePlayerInputReady或放开世界请求队列。原生楼层未生成、房间不属当前地牢、目标楼层不符时具名tick也不推进。
 2. 原fixture的GetComponentsInRoom返回所有Npcs掩盖了inactive过滤，已删除并提取原生完整泛型方法；Unity FindObjectsOfType替身只返回active对象。产品使用原ResetPredefinedRoomLikeDarkSouls中已存在的OnDarkSoulsReset回调（原生拒绝条件之后、敌人Destroy之前）；现GunSoulRoomTranspiler保留此回调，毋须复制其reset准入、另作轮询或强活房。原事件前缀的PendingReset代码已移除。实际拒绝重置不置pending，active广播不重复推进，清层解绑列入专测。
 
-以上两项是Popper提出的正常链阻断；修前产品及未执行的错误fixture设计保留于Git/会话记录，不宣称曾测绿。新组合专测包括真实readiness链、对话锁下超时与快照推进，以及active过滤后的休眠重置。尚未独立接受或执行。
+以上两项是Popper提出的正常链阻断；修前产品及错误fixture设计保留于Git/会话记录。指定离线组合已执行并记录正例与负控，结果不宣称真实Unity/Steam通过；Popper限定核仍待完成。新组合专测包括真实readiness链、对话锁下超时与快照推进，以及active过滤后的休眠重置。
 
 ## 集结入口与真实重试补正（待独立执行）
 
@@ -106,4 +106,4 @@ Popper新增正常链：ObserveNetworkRooms首次远端入房→InvokeRemoteRoom
 
 修正就在现有具名Begin/Dialogue分支增加异房First Speech跳过；本房被动问候保留。夹具提取原生Start的Entered订阅、完整PlayerEnteredRoom、OnEntered的真实事件块及产品NativeRoomEntered.Invoke语句，用真实两个BoolTest和资产状态模型走首次问候；另一NPC会话先经真实Begin建立，随后检查关联、lease、CloseTextBox调用和UI/input未变。远端占房识别、RoomEntryScope物理隔离、OnEntered其它职责及文本渲染是明确边界，本票不重验这些通道，也不声称完整PlayMaker运行。移除此判断的负控须检出已有会话被影响；本房经真实PlayerEnter的被动问候仍须存在。
 
-前三项真实缺陷（双prefix、对话输入门、inactive reset）及新增两项均保留记录；尚无新机制执行结果或新增验收，0/3（本轮+0）。
+前三项真实缺陷（双prefix、对话输入门、inactive reset）及新增两项均保留记录；指定离线执行为正例148/0、16项负控全部契约检出，未新增验收勾选，Issue仍0/3（本轮+0），等待Popper限定核和主线后续组合。

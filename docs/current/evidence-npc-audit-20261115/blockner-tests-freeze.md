@@ -1,6 +1,6 @@
 # Blockner 专测冻结说明
 
-2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；本次冻结产品`8ecd2925`。它包含双Harmony prefix修正`1fb39198`、对话输入门/原生inactive reset修正`fb33d295`，再加精确Blockner房间集结豁免、真实tick锁内kind17重试、异房First Speech跳过。本文件供该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到返修。旧夹具`06ba6a5e`未执行且门外直调retry存在模型缺口，已纠正，旧记录保留。关联 #1106 / WIP PR1107，当前0/3（本轮+0）；作者没有编译、运行夹具或实机执行，独核尚未全接受。主线compat306，本树不调整兼容号/schema。
+2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；本次冻结产品`8ecd2925`。它包含双Harmony prefix修正`1fb39198`、对话输入门/原生inactive reset修正`fb33d295`，再加精确Blockner房间集结豁免、真实tick锁内kind17重试、异房First Speech跳过。本文件供该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到返修。旧夹具`06ba6a5e`未执行且门外直调retry存在模型缺口，已纠正，旧记录保留。关联 #1106 / WIP PR1107，独立执行已完成但Popper尚未接受；本证据不等同实机验收。主线compat306，本树不调整兼容号/schema。
 
 ## 入口
 
@@ -14,7 +14,17 @@ pwsh -NoProfile -File .\tests\test_npc_blockner.ps1 `
   -SourceRevision 8ecd2925 -Case All -IncludeMutations
 ```
 
-默认 `All` 包含十个场景，全部尚未执行。加 `-IncludeMutations` 在同次正例之后执行十六个负控，每个只运行其定向场景；不需先跑All再重复一轮All加负控。局部复核可指定 `-Case boss-assembly-entry`、`-Case conversation-readiness-timeout`、`-Case remote-first-speech`或其它具名case；负控要求 `All`。runner 编译隔离输出到新的 `TEMP\etgm-npc-blockner-run-*`，记录compile/test退出、原始警告/错误、checks/failures/errors及负控检出；校验本次输出的绝对路径、重解析祖先、所有者、活跃消费者后仅清本次scratch，保留日志与 `result.json`。不写游戏资源或正式插件，不计算hash。作者没有产生运行目录。
+默认 `All` 包含十个场景。加 `-IncludeMutations` 在同次正例之后执行十六个负控，每个只运行其定向场景；不需先跑All再重复一轮All加负控。局部复核可指定 `-Case boss-assembly-entry`、`-Case conversation-readiness-timeout`、`-Case remote-first-speech`或其它具名case；负控要求 `All`。runner 编译隔离输出到新的 `TEMP\etgm-npc-blockner-run-*`，记录compile/test退出、原始警告/错误、checks/failures/errors及负控检出；校验本次输出的绝对路径、重解析祖先、所有者、活跃消费者后仅清本次scratch，保留日志与 `result.json`。不写游戏资源或正式插件，不计算hash。
+
+## 独立执行证据
+
+执行者使用产品`SourceRevision=8ecd2925ecfd06b02e9f51dbd36aba6f940ebe8`和测试树`sourceHead=e1f1868fe78998e97c590f5d9f4b2c9886bb5fe0`，输出目录为`C:\Users\admin\AppData\Local\Temp\etgm-npc-blockner-run-d131e1ed1d2b41009ec09dba06c8e859`。`result.json`报告`status=PASS`、`cleanup=SCRATCH_REMOVED_LOGS_RETAINED`，runner outer exit 0；目录核查保留各compile/test日志与结果，scratch已清理。
+
+正例：10 cases、148 checks、0 failures、0 errors；compile exit 0、test exit 0、compiler warnings 40。十个case均在`candidate.log`出现且总计148/0，非错误日志为空。
+
+16项负控均compile exit 0、test exit 1、errors 0，且`result.json`逐项`rejected=true`：`skip-host-start` 1、`drop-room-clear` 5、`lose-terminal-position` 1、`lose-inactive-reset` 2、`restart-on-enable` 2、`drop-late-reward` 2、`reapply-success` 3、`accept-old-state` 1、`ignore-run-original` 18、`restore-input-gated-npc-tick` 2、`drop-room-reset-subscription` 2、`restore-blockner-assembly-gate` 1、`drop-locked-blockner-retry` 1、`retry-other-kinds-while-locked` 1、`send-other-kinds-while-locked` 1、`allow-remote-first-speech` 3 failures。负控compiler warnings为40，唯一例外`drop-late-reward`为42；各`.err.log`为空。负控failure是预期变异检出，不改写为产品失败。
+
+该结果仅证明离线夹具在指定产品/测试revision下的正例和变异契约；不证明真实Unity、Steam/UDP、PlayMaker运行、实机战斗或Popper独立接受。未使用WINDOW。输出目录由执行者保留作为最小日志证据，后续清理不计入本提交。
 
 十个具名case为：`client-start-remote-host`、`conversation-skip-both-hooks`、`conversation-readiness-timeout`、`boss-assembly-entry`、`remote-first-speech`、`boss-first-last-knight`、`host-start-late-client`、`inactive-reset-stale`、`timeout-duplicates`、`admission-boundaries`。覆盖主机异房请求开战、两组prefix、真实输入锁下丢首包重试/超时/快照推进、真实集结入口、异房问候保已有会话、Boss先死和房间休眠期间最后骑士清场、HostileObject主客双方销毁后成功、主机自选/Boss最后死/晚到NPC绑定、普通停启及原生reset重开、超时和两客机重复确认、换层丢弃与不同NPC旁路。0/65535是codec范围检查，敌人定义复制与ID登记仍是模型；不声称完整Mod.OnEnemyEnable/网络实体通道实测。
 
@@ -40,6 +50,6 @@ Environment提取Blockner所需的真实请求准入、队列、ACK、重试与�
 
 PlayMaker状态转移、逐动作序列/Finish及停启是依据已审实际资产和PlayMaker IL写的具名小模型，未运行PlayMaker引擎；DialogueBox输入与计时、ManfredKnightsSpawned消息、动画动作及遗留缺失SetFsmString目标均为明确边界。Unity渲染、对象销毁帧末、房间可见性停启、输入/UI对象、NPC准入、网络传输和敌人定义用显式替身。Placement按照资产两骑士位置经AIActor.Spawn模型登记，AI与伤害不运行；BecomeGhost调用真实动作但ConvertToGhost只计数。BossFlag包装和2002真实生产者执行，外发ACK链只计数、不称全套BossFlag通道重验。
 
-敌人死亡只提取 `ForceDeath` 的真实 `HandleRewards` 与父房间注销语句，未宣称完整 Unity 战斗或真实 Steam/UDP。测试不手写 `Phase`、`BossDead`、`RoomCleared` 或 `Rewarded` 来制造成功；提取/编译失败记录为 infrastructure error，行为失败才记录 failure。测试exe exit0=通过、1=行为失败、2=执行/模型异常；runner在首编译/运行阻断立即停，保日志和compile/test退出、warning/error原值。前置产品行为断言失败会停止该case后续依赖步骤，保该行为失败，不制造找不到Boss等附带异常。当前没有任何checks/failures实测数字。
+敌人死亡只提取 `ForceDeath` 的真实 `HandleRewards` 与父房间注销语句，未宣称完整 Unity 战斗或真实 Steam/UDP。测试不手写 `Phase`、`BossDead`、`RoomCleared` 或 `Rewarded` 来制造成功；提取/编译失败记录为 infrastructure error，行为失败才记录 failure。测试exe exit0=通过、1=行为失败、2=执行/模型异常；runner在首编译/运行阻断立即停，保日志和compile/test退出、warning/error原值。前置产品行为断言失败会停止该case后续依赖步骤，保该行为失败，不制造找不到Boss等附带异常。实际执行结果见上方“独立执行证据”，不使用WINDOW。
 
 该夹具不覆盖教程 Ser Manuel、Albern、其它 NPC、Ox、跨层持久任务或实机全流程；旧 `503 source / 0 error / 102 warning` 结果对应原产品候选，不能作为本 P2 或本冻结夹具的实测证据。未使用 WINDOW 配对。
