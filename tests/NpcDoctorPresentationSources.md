@@ -1,6 +1,6 @@
 # 医生个人治疗的远端呈现候选
 
-2026-11-15，refs #1100，WIP PR1102。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生首次冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，当时保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；`dcb5827a`补原始结果。Popper独核后另修同进程重连补报，`92b1cb16`定向独立正控24/0、负控8/1且errors0，见末节；最终主线组合完整编译仍待执行。`0x6B`由主线预留，`0x6A`属于Ox。旧独立完整编译、77项局部正控、四负控和两次首编译失败均保留。没有实机、声音或像素验收，未使用WINDOW。
+2026-11-15，refs #1100，WIP PR1102。工作树 `etgm-npc-doctor-presentation-20261115`，原基线 `3333de2a`，医生首次冻结提交 `fcb1d1ac`。随后正常merge已fetch的 `origin/main 58073f0e`（包含用户指定的 `57676130`），形成 `9ae0b68f`，无冲突，当时保留主线 `0.301.0 / compat301`。`f5c2f420`仅修夹具SetActive参数名，产品源码与 `9ae0b68f` 相同；`dcb5827a`补原始结果。Popper独核后另修同进程重连补报，`92b1cb16`定向独立正控24/0、负控8/1且errors0；最终组合 `454280d2` 独立完整编译504源、0错误、102warning，见末节。`0x6B`由主线预留，`0x6A`属于Ox。旧独立完整编译、77项局部正控、四负控和两次首编译失败均保留。没有实机、声音或像素验收，未使用WINDOW。
 
 ## 原生来源
 
@@ -80,7 +80,7 @@
 
 完整编译绑定 `9ae0b68ffd4c14d20420bae889206db85981a9d2`：输出 `issue4-candidate-build-46b45f82963a49e89809afc0edee71dc`，result为503个源码、63个资源、18个引用，compile exit0、0错误诊断、102warning、stage=compiled、ok=true；独立执行者报告outer0。`f5c2f420`没有改产品源码，此处保留原构建归属，不冒称重新编译了该提交。
 
-六份医生输出均确认 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`，目录当前只留result和日志；完整编译scratch清理状态DELETED、residual为空，保留候选DLL与result。没有再次清理或重建旧scratch。本节仅建立独立编译/局部机制证据，真实原生场景、音频、首帧/像素、跨进程收发及最新主线组合仍未验。
+六份医生输出均确认 `GENERATED_INPUTS_AND_BINARIES_REMOVED_LOGS_RETAINED`，目录当前只留result和日志；完整编译scratch清理状态DELETED、residual为空，保留候选DLL与result。没有再次清理或重建旧scratch。本节仅建立原候选独立编译/局部机制证据，真实原生场景、音频、首帧/像素及跨进程收发仍未验；最终主线组合编译另见末节。
 
 ## Popper独核后的同进程重连返修
 
@@ -92,7 +92,7 @@
 
 `test_npc_doctor_presentation.ps1 -Case reconnect`单独运行新组，`-Case reconnect -Mutation Reconnect`仅移除真实ready分支的补报调用；原默认presentation组和四个旧负控保留，不安排重跑。新增 `NpcDoctorReconnectTests.cs`复用真实医生协程，离线期间继续至Complete；runner逐字抽取SlotAssign完整if块、TickExplicitFloor已在当前层的完整if块、完整ExplicitFloorRecoveryReady/HandleFloorReady，以及主机三个准入if块。用例包括正常获席、未ready暂不发送、重复席位/周期ready、第二次重连、磁盘/主机checkpoint恢复不提前补报、来源换层退役、无来源、主机倒序收到医生包、错误origin/恢复门、旁观静音且无治疗。
 
-边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。作者未编译或运行，新正控首编译失败及修后独立结果见下；最终组合完整编译待独立执行，旧首失败及77/四负控结果不改写。
+边界：没有执行完整HandlePacket/TickExplicitFloor外层、真实envelope/transport、主机全局恢复状态机或Steam；native readiness/layout、连接断开与交付、未涉及的路由协作者仍是替身。新组不手调Republish来满足目标断言。作者未编译或运行，新正控首编译失败、修后独立结果及最终组合完整编译见下，旧首失败及77/四负控结果不改写。
 
 新增公共依赖仅补空入口/字段，旧断言不改：`test_first_floor_seat_lifecycle.ps1`、`test_floor_readiness_product.ps1`（及其RecoveryProbe消费者）、`test_floor_slot_assignment.ps1`、`test_ark_route.ps1`、`test_gunslinger_relay.ps1`、`test_player_shot_lease.ps1 -IdentityProbe`。列出用于最终整合排程，不要求重跑旧套。
 
@@ -104,14 +104,16 @@
 
 主代理独立执行 `-Case reconnect -Mutation Reconnect`：`etgm-npc-doctor-967217a0b1744be8af39214f4c5a82ea`，`compileExit=0/testExit=1`，`checks=8/failures=1/errors=0`，`mutationDetected=true`，命中 `same-process ready branch republishes retained doctor terminal exactly once`，result按负控保留 `FAIL`，scratch清理结果同上。一次较早因主代理误用workdir导致的CreateProcess OS267没有启动，不计入这次编译或行为结果；随后正确路径才得到上述有效负控结果。该负控不改产品验收结论。
 
-这两组未重跑既有77项正控、四个旧负控或旧首失败。医生最终整合使用主线分配的compat305；CJ14/HCP14保持不变，等待主代理对合入组合做独立完整编译。
+这两组未重跑既有77项正控、四个旧负控或旧首失败。医生最终整合使用主线分配的compat305；CJ14/HCP14保持不变，主代理对合入组合的独立完整编译见末节。
 
 两份result、run.log与compile.log均已只读核对；正控14warning，负控15warning，均无编译错误。执行者报告两次实际outer0；负控outer0是runner检出预期失败后的退出码，不改变test1/FAIL。两目录当前只留result与日志，没有再次清理旧输出。
 
 主代理已转达Popper接受本次重连窄修及新24项正控、Reconnect负控的限定证据，产品无需再改；该独立静核结论不代最终主线组合编译或实机验收。
 
-## 最终主线组合（完整编译待执行）
+## 最终主线组合及独立完整编译
 
 证据提交 `87e92ad6` 后正常merge指定main `67600025`，形成 `860337cd`，不rebase或重贴文件。仅两文件发生冲突：`EtgMultiplayerMod.LateUpdate`同时保留Gunsling的TickNpcGunslingTasks(true)和医生TickDoctorPresentation；`EtgMultiplayerNpcInteraction`同时保留两者安装调用及partial声明。主线Clone恢复、选角、取消加入、玩家网格和目标选择等变更随正常合并保留。随后正常merge当前fetch所见origin/main `07427114`，无冲突，保留#1108换主机与F9停止显式离会的源码、夹具及证据；医生产品语义没有追加修改。
 
 版本只将主线 `0.304.0 / compat304` 升为分配给医生的 `0.305.0 / compat305`，CJ14/HCP14及wire255不变，不改Ox候选。该组合只做合并差异、待提交内容和提交后安全检查，没有作者编译/测试；旧503源构建及77/24局部结果仍绑定原候选，不能当本组合完整编译结果。
+
+主代理随后独立完整编译冻结提交 `454280d2ecfab082b4677356b4d071b154846e25`，输出 `%TEMP%/issue4-candidate-build-00fdcd8799ee49a69c9893777228b937`。作者已只读核对原始result：sourceHead与该冻结一致，504个源码、18个引用、63个PNG资源，compiler exit0、0错误诊断、102warning，stage=compiled、ok=true；执行者报告实际outer0。scratch清理状态DELETED、residual为空、子进程EXITED，保留候选DLL及result。此次只补文档，不改变已编译产品或夹具、不再次合main、编译或运行。该结果只证明指定组合可编译，不扩为Unity、Steam、原生运行、像素/音频或部署验收；旧首失败和局部替身边界保留。
