@@ -446,7 +446,7 @@ namespace EtgMultiplayer
             };
             BaseShopController.LoadFromMidGameSave(context.shop);
             GameStatsManager.Instance.isTurboMode = context.turbo;
-            GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
+            if (!IsClient) GameStatsManager.Instance.rainbowRunToggled = context.rainbow;
         }
 
         private void RestoreCheckpointPlayer(CheckpointPlayer saved)
