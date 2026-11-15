@@ -476,6 +476,7 @@ namespace EtgMultiplayer
                         restore.positionBeforeRoomReplay = player.transform.position;
                     }
                     RestoreNpcOxItems(restore);
+                    RestoreNpcJailRecovery(restore);
                 }
                 RequireRecoveryManagedInputs(restore);
                 InstallNpcContributionRecords(restore.contributions);

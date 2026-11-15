@@ -45,7 +45,7 @@ namespace EtgMultiplayer
             public PlayerShotOwnerLease owner;
             public PlayerShotProductionTarget origin;
             public PlayerShot local;
-            public byte[] header, record;
+            public byte[] header, endHeader, record;
             public uint id, version;
             // #246：本条目姿态的源采样时刻（Time.unscaledTime ms，与位置读取同 tick）。终值姿态沿用
             // 最后采样时刻（不重打）；同 sampleMillis 的条目才允许同包（Flush 分组）。
@@ -394,6 +394,7 @@ namespace EtgMultiplayer
             // coalesce 吸收）。0x78 头的 [20..23] 另取结束批构建时刻，仅诊断/保序。
             // Repeated final poses must not restart the receiver's extrapolation.
             shot.frame.velocity = Vector2.zero;
+            shot.frame.flags |= PlayerShotTerminalReplay;
             entry.ended = true;
             entry.sendDecision = PlayerShotSendDecision.Full;
             entry.replayUntil = Time.unscaledTime + PlayerShotReplayWindow;
@@ -448,19 +449,32 @@ namespace EtgMultiplayer
                 if (!ending && entry.record != null
                     && unchecked((int)(sequence - BitConverter.ToUInt32(entry.header, 8))) <= 0) continue;
                 if (ending && entry.ended) continue;
-                entry.header = new byte[PlayerShotHeaderSize];
-                Array.Copy(packet, 0, entry.header, 0, PlayerShotHeaderSize);
                 if (ending)
                 {
+                    entry.endHeader = new byte[PlayerShotHeaderSize];
+                    Array.Copy(packet, 0, entry.endHeader, 0, PlayerShotHeaderSize);
                     entry.ended = true;
                     entry.replayUntil = Time.unscaledTime;
                 }
                 else
                 {
+                    entry.header = new byte[PlayerShotHeaderSize];
+                    Array.Copy(packet, 0, entry.header, 0, PlayerShotHeaderSize);
                     entry.record = new byte[PlayerShotRecordSize];
                     Array.Copy(packet, offset, entry.record, 0, PlayerShotRecordSize);
                     entry.observedAt = observedAt;
                     entry.version++;
+                    if ((entry.record[9] & PlayerShotTerminalReplay) == 0)
+                        foreach (PlayerShotProductionTarget accepted in playerShotAcceptedRecipients)
+                        {
+                            if (!PlayerShotTargetIdentityCurrent(accepted) || ReferenceEquals(accepted.peer, origin)) continue;
+                            int index = 0;
+                            while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
+                            if (index < entry.targets.Count && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
+                            PlayerShotProductionTarget target = CapturePlayerShotTarget(accepted.peer);
+                            if (index < entry.targets.Count) entry.targets[index] = target;
+                            else entry.targets.Add(target);
+                        }
                 }
             }
         }
@@ -595,9 +609,14 @@ namespace EtgMultiplayer
             if (!PlayerShotProductionEntryCurrent(entry) || !PlayerShotTargetIdentityCurrent(target)
                 || target.peer.recoveryRequired || target.peer.transportRecoveryPending) return false;
             float now = Time.unscaledTime;
+            bool pendingRelayBirth = entry.local == null && entry.ended && entry.record != null
+                && (entry.record[9] & PlayerShotTerminalReplay) != 0 && !target.birthSent
+                && now >= entry.observedAt && now - entry.observedAt < PlayerShotQueuedPoseLifetime;
             if (ending)
-                return entry.ended && now >= entry.replayUntil && now >= target.nextEndAt
+                return entry.ended && !pendingRelayBirth && now >= entry.replayUntil && now >= target.nextEndAt
                     && (!target.endSent || now - target.firstEndAt < PlayerShotEndRepeatWindow);
+            if (entry.local == null && entry.ended)
+                return pendingRelayBirth && now >= target.nextFrameAt;
             if (!entry.ended && entry.modelLinear)
                 // #247：模型弹只在有创建/预热/修正/保活决策时发；nextFrameAt 即逐目标的 nextDueAt。
                 // 外观/角度/偏差修正必须即时（不等保活定时器），但每个采样只发一次（同一样本版本
@@ -631,7 +650,7 @@ namespace EtgMultiplayer
                 return BuildPlayerShotPacket(shots, 0, shots.Count, first.sampleMillis);
             }
             byte[] packet = new byte[PlayerShotHeaderSize + entries.Count * (ending ? 4 : PlayerShotRecordSize)];
-            Array.Copy(first.header, packet, PlayerShotHeaderSize);
+            Array.Copy(ending ? first.endHeader : first.header, packet, PlayerShotHeaderSize);
             packet[4] = ending ? MsgPlayerShotEnds : MsgPlayerShots;
             packet[6] = (byte)entries.Count;
             for (int i = 0; i < entries.Count; i++)
@@ -672,7 +691,8 @@ namespace EtgMultiplayer
                     PlayerShotProductionEntry entry = window[(firstIndex + candidate) % window.Count];
                     if (entry.slot != first.slot || !ReferenceEquals(entry.owner, first.owner)
                         || (entry.local == null) != (first.local == null)
-                        || (!ending && entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8))
+                        || (!ending && entry.local == null && (entry.record == null
+                            || BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8)))
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
                         || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)

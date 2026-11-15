@@ -19,6 +19,8 @@ namespace UnityEngine
         public readonly Transform transform = new Transform();
         public bool replica;
         public Projectile attachedProjectile;
+        public RoomHandler absoluteRoom;
+        public RoomHandler GetAbsoluteParentRoom() { return absoluteRoom; }
         public T GetComponent<T>() where T : class { return attachedProjectile as T; }
     }
 
@@ -30,6 +32,11 @@ namespace UnityEngine
         public float sqrMagnitude { get { return x * x + y * y; } }
         public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
         public float ToAngle() { return (float)(Math.Atan2(y, x) * 180.0 / Math.PI); }
+        public static float SqrMagnitude(Vector2 value) { return value.sqrMagnitude; }
+        public static Vector2 operator +(Vector2 left, Vector2 right)
+        { return new Vector2(left.x + right.x, left.y + right.y); }
+        public static Vector2 operator *(Vector2 value, float scale)
+        { return new Vector2(value.x * scale, value.y * scale); }
         public static Vector2 operator -(Vector2 left, Vector2 right)
         { return new Vector2(left.x - right.x, left.y - right.y); }
         public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
@@ -55,6 +62,7 @@ namespace UnityEngine
     public sealed class Transform
     {
         public Vector3 position;
+        public Vector3 right = new Vector3(1f, 0f, 0f);
         public Quaternion rotation;
     }
 
@@ -101,13 +109,18 @@ public class BraveBehaviour : Component
     public tk2dBaseSprite sprite;
     protected virtual void OnDestroy() { }
 }
-public class PlayerController : Component { public RoomHandler CurrentRoom; }
-public class AIActor : Component
+public class PlayerController : Component
+{
+    public RoomHandler CurrentRoom;
+    public Vector3 unadjustedAimPoint;
+}
+public class AIActor : BraveBehaviour
 {
     public Vector2 CenterPosition;
     public bool IsWorthShootingAt = true;
     public bool IsGone, IgnoreForRoomClear, dead;
     public bool vulnerable = true;
+    public bool UniquePlayerTargetFlag;
 }
 public class Projectile : Component
 {
@@ -123,6 +136,10 @@ public class HelixProjectile : Projectile
     public float adjusted;
     public int adjustments;
     public void AdjustRightVector(float angle) { adjusted += angle; adjustments++; }
+}
+public class CerebralBoreProjectile : Projectile
+{
+    protected void AcquireTarget() { }
 }
 public class ProjectileMotionModule
 {
@@ -267,7 +284,7 @@ namespace EtgMultiplayer
                 int queryIndex = original.FindIndex(instruction => instruction.Calls(query));
                 Label target = generator.DefineLabel();
                 original[queryIndex].labels.Add(target);
-                List<CodeInstruction> changed = PlayerProjectileTargetsTranspiler(original).ToList();
+                List<CodeInstruction> changed = PlayerProjectileTargetsTranspiler(original, native).ToList();
                 Require(changed.Count == original.Count + 2 && changed[queryIndex].opcode == OpCodes.Ldarg_0
                     && changed[queryIndex + 1].opcode == OpCodes.Ldfld && Equals(changed[queryIndex + 1].operand, field)
                     && changed[queryIndex + 2].Calls(adapter), "query stack is not room,type,this.m_projectile");

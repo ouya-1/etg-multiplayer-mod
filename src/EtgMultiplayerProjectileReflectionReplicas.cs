@@ -114,7 +114,7 @@ namespace EtgMultiplayer
                 state.scale = new Vector2(observation.ScaleX, observation.ScaleY);
                 if (observation.SpriteId >= 0)
                     state.spriteId = (ushort)Mathf.Clamp(observation.SpriteId, 0, ushort.MaxValue);
-                state.flags = (byte)((state.flags & (12 | 0x30)) | (observation.Black ? 1 : 0)
+                state.flags = (byte)((state.flags & (12 | 0x30 | 0x40)) | (observation.Black ? 1 : 0)
                     | (observation.PlayerCollision ? 2 : 0));
                 // The existing per-projectile 0x30 sequence gate rejects pre-reflection packets.
                 state.sequence = snapshot.WorldSequence;

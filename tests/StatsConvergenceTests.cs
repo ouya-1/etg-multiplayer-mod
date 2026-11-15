@@ -82,7 +82,7 @@ namespace EtgMultiplayer
             for (int slot = 1; slot <= 3; slot++)
                 host.AcceptPlayerStats(slot, host.BuildPlayerStatsPacket(slot, Values(20 + slot)));
             host.Tick(0);
-            Check(host.snapshots.Count == 1 && host.snapshots[0].Length == 408, "four-slot initial snapshot is 408 bytes");
+            Check(host.snapshots.Count == 1 && host.snapshots[0].Length == 428, "four-slot initial snapshot is 428 bytes");
             uint revision = BitConverter.ToUInt32(host.snapshots[0], 8);
             EtgMultiplayerPlugin[] clients = new EtgMultiplayerPlugin[3];
             for (int i = 0; i < clients.Length; i++)

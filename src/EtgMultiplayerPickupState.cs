@@ -35,7 +35,7 @@ namespace EtgMultiplayer
         private static byte EquipmentKind(PickupObject pickup)
         {
             return pickup is HealthPickup || pickup is AmmoPickup || pickup is KeyBulletPickup
-                || pickup is CurrencyPickup || pickup is SilencerItem ? (byte)4
+                || pickup is CurrencyPickup || pickup is SilencerItem || pickup is NPCCellKeyItem ? (byte)4
                 : pickup is Gun ? (byte)1 : pickup is PassiveItem ? (byte)2
                 : pickup is PlayerItem ? (byte)3 : (byte)0;
         }
@@ -64,6 +64,8 @@ namespace EtgMultiplayer
                 state.timeCooldown = health != null ? health.healAmount : 0f;
                 state.roomCooldown = health != null ? health.armorAmount : 0;
                 state.uses = ammo != null ? (int)ammo.mode : 0;
+                if (pickup is NPCCellKeyItem && Instance != null)
+                    state.extra.Add(Instance.IsClient ? Instance.myFloor : Instance.hostFloorCounter);
                 return state;
             }
             Gun gun = pickup as Gun;
@@ -209,6 +211,9 @@ namespace EtgMultiplayer
                         else if (tag == 5) state.extra.Add(null);
                         else return null;
                     }
+                    if (state.pickupId == NpcJailKeyId && (state.kind != 4 || state.extra.Count != 1
+                        || !(state.extra[0] is int) || (int)state.extra[0] <= 0
+                        || (int)state.extra[0] > ushort.MaxValue)) return null;
                     return stream.Position == stream.Length ? state : null;
                 }
             }

@@ -129,7 +129,7 @@ try {
     foreach ($mode in $modes) {
         $texts = @{}
         foreach ($name in @($members.Keys) + @('EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs',
-                'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
+                'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerStatsWire.cs', 'EtgMultiplayerPastSceneWire.cs')) {
             if ($texts.ContainsKey($name)) { continue }
             if ($mode -eq 'baseline') {
                 $read = Captured "$mode-source-$name" $git @('-C', $source, 'show', "$($baseline.Text.Trim()):src/$name")
@@ -180,7 +180,7 @@ try {
         $draw = Generated "$mode-Draw.cs" ("using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private void DrawWeaponPlayout(Peer p, GameObject go, float now) { Time.unscaledTime = now; float dt = .016f; var kv = new System.Collections.Generic.KeyValuePair<int, Peer>(1, p);`n" + $bodySelection + "`nUpdateRemoteGunVisual(p, go); } } }`n")
         $fixturePath = Generated "$mode-Fixture.cs" ($fixture.Replace('/* REVISION */121', $revision))
         $inputs = @($product, $draw, $fixturePath) + $fixtureInputs
-        foreach ($name in @('EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
+        foreach ($name in @('EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerStatsWire.cs', 'EtgMultiplayerPastSceneWire.cs')) {
             $inputs += Generated "$mode-$name" $texts[$name]
         }
         $exe = Join-Path $out "$mode-primary868.exe"
