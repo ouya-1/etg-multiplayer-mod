@@ -1632,6 +1632,126 @@ public static class Fixture
         Check(LootEngine.notes == 1 && Inventory(GameManager.Instance.PrimaryPlayer).Count == 0 && lostPlugin.shared == 0,
             "Lost Gift keeps native rainbow note branch");
     }
+    private static void ManservantesGifts(bool client)
+    {
+        foreach (string owner in new[] { "NPC_Manservantes", "NPC_Manservantes(Clone)" })
+        foreach (bool full in new[] { false, true })
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin plugin = Reset(client);
+            PlayerController previousTalker = GameManager.Instance.PrimaryPlayer;
+            SpawnPickup action = new SpawnPickup { Owner = Talker(owner),
+                Fsm = new Fsm { Name = "Dungeon FSM" }, State = new FsmState { Name = "Gift and End" },
+                mode = SpawnPickup.Mode.DaveStyleFloorReward, spawnLocation = SpawnPickup.SpawnLocation.GiveToPlayer };
+            PlayerController player = new GameObject().AddComponent<PlayerController>();
+            GameManager.Instance.PrimaryPlayer = player;
+            action.Owner.GetComponent<TalkDoerLite>().TalkingPlayer = player;
+            GameManager.Instance.RewardManager.daveReward = 108;
+            PlayerItem held = null;
+            if (full)
+            {
+                bool filled = LootEngine.TryGivePrefabToPlayer(PickupObjectDatabase.GetById(102).gameObject, player);
+                Check(filled && player.activeItems.Count == player.maxActiveItemsHeld,
+                    "Manservantes recipient starts with a natively acquired full active slot");
+                if (!filled || player.activeItems.Count != player.maxActiveItemsHeld) continue;
+                held = player.activeItems[0];
+            }
+            action.OnEnter();
+            Check(action.finished && previousTalker.activeItems.Count == 0,
+                "Manservantes native gift finishes without rewarding previous talker");
+            if (!full)
+            {
+                Check(player.activeItems.Count == 1 && player.activeItems[0].PickupObjectId == 108
+                    && player.activeItems[0].LastOwner == player && plugin.shared == 0 && plugin.requests == 0,
+                    "Manservantes available slot receives native gift for current talker");
+                continue;
+            }
+            PlayerItem gift = spawnedObjects.Select(value => value.GetComponent<PlayerItem>())
+                .LastOrDefault(value => value != null && value.PickupObjectId == 108);
+            Check(gift != null && gift.GetComponent<DebrisObject>() != null
+                && player.activeItems.Count == 1 && player.activeItems.Contains(held),
+                "Manservantes full active slot spews new reward and retains held item");
+            if (gift == null || gift.GetComponent<DebrisObject>() == null) continue;
+            EtgMultiplayer.NpcPersonalRewardSource source = gift.GetComponent<EtgMultiplayer.NpcPersonalRewardSource>();
+            Check(source != null && source.player == player && source.owner == Guid.Empty,
+                "Manservantes overflow source is current talker before scan");
+            plugin.Scan(gift);
+            bool survived = !gift.gameObject.destroyed && plugin.Pending == 0 && plugin.shared == 0;
+            Check(survived, "Manservantes full active gift survives personal ground routing");
+            if (!client)
+                Check(EtgMultiplayer.EtgMultiplayerPlugin.sweepTrace.Any(value => value.Contains("pickup id=108 ")
+                    && value.Contains("verdict=npc-personal")), "Manservantes host sweep excludes named gift");
+            if (!survived) continue;
+            gift.Pickup(previousTalker);
+            Check(previousTalker.activeItems.Count == 0 && gift.LastOwner == null,
+                "Manservantes previous talker cannot claim current talker's gift");
+            DebrisObject oldDrop = player.DropActiveItem(held);
+            Check(oldDrop != null && player.activeItems.Count == 0,
+                "Manservantes recipient frees active slot through native Drop");
+            if (oldDrop == null || player.activeItems.Count != 0) continue;
+            gift.Pickup(player);
+            bool acquired = player.activeItems.Contains(gift) && gift.LastOwner == player;
+            Check(acquired, "Manservantes current talker claims native overflow reward");
+            if (!acquired) continue;
+            int sharedBefore = plugin.shared, requestsBefore = plugin.requests;
+            DebrisObject dropped = player.DropActiveItem(gift);
+            PlayerItem droppedGift = dropped != null ? dropped.GetComponent<PlayerItem>() : null;
+            Check(droppedGift != null && !ReferenceEquals(droppedGift, gift) && gift.gameObject.destroyed
+                && player.activeItems.Count == 0,
+                "Manservantes claimed active Drop uses native clone and retires inventory object");
+            if (droppedGift == null) continue;
+            Check((plugin.CapturedFlags(droppedGift) & 1) != 0,
+                "Manservantes dropped clone retains native acquired flag");
+            Check(client ? plugin.requests == requestsBefore + 1 : plugin.shared == sharedBefore + 1,
+                "Manservantes claimed reward reenters normal sharing");
+        }
+        foreach (string mismatch in new[] { "owner", "fsm", "state", "mode", "location", "talker" })
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin plugin = Reset(client);
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (mismatch == "talker") player = new GameObject().AddComponent<PlayerController>();
+            bool filled = LootEngine.TryGivePrefabToPlayer(PickupObjectDatabase.GetById(102).gameObject, player);
+            Check(filled && player.activeItems.Count == player.maxActiveItemsHeld,
+                "Manservantes unmatched case starts at native active capacity " + mismatch);
+            if (!filled || player.activeItems.Count != player.maxActiveItemsHeld) continue;
+            GameManager.Instance.RewardManager.daveReward = 108;
+            SpawnPickup action = new SpawnPickup {
+                Owner = Talker(mismatch == "owner" ? "NPC_Manservantes_Jailed" : "NPC_Manservantes"),
+                Fsm = new Fsm { Name = mismatch == "fsm" ? "Foyer FSM" : "Dungeon FSM" },
+                State = new FsmState { Name = mismatch == "state" ? "Reward" : "Gift and End" },
+                mode = mismatch == "mode" ? SpawnPickup.Mode.SpecifyPickup : SpawnPickup.Mode.DaveStyleFloorReward,
+                pickupId = new FsmInt { Value = 108 },
+                spawnLocation = mismatch == "location" ? SpawnPickup.SpawnLocation.AtPlayer : SpawnPickup.SpawnLocation.GiveToPlayer };
+            action.Owner.GetComponent<TalkDoerLite>().TalkingPlayer = player;
+            action.OnEnter();
+            PlayerItem gift = spawnedObjects.Select(value => value.GetComponent<PlayerItem>())
+                .LastOrDefault(value => value != null && value.PickupObjectId == 108);
+            Check(action.finished && gift != null, "Manservantes unmatched source still executes native gift " + mismatch);
+            if (gift == null) continue;
+            Check(gift.GetComponent<EtgMultiplayer.NpcPersonalRewardSource>() == null,
+                "Manservantes identity boundary leaves same item unmarked " + mismatch);
+            plugin.Scan(gift);
+            Check(client ? gift.gameObject.destroyed : plugin.shared == 1,
+                "Manservantes unmatched source retains world routing " + mismatch);
+        }
+        EtgMultiplayer.EtgMultiplayerPlugin rainbowPlugin = Reset(client);
+        PlayerController rainbowPlayer = GameManager.Instance.PrimaryPlayer;
+        bool rainbowFilled = LootEngine.TryGivePrefabToPlayer(PickupObjectDatabase.GetById(102).gameObject, rainbowPlayer);
+        Check(rainbowFilled && rainbowPlayer.activeItems.Count == rainbowPlayer.maxActiveItemsHeld,
+            "Manservantes Rainbow case starts at native active capacity");
+        if (!rainbowFilled || rainbowPlayer.activeItems.Count != rainbowPlayer.maxActiveItemsHeld) return;
+        GameManager.Instance.RewardManager.daveReward = 108;
+        GameStatsManager.Instance.IsRainbowRun = true;
+        SpawnPickup rainbow = new SpawnPickup { Owner = Talker("NPC_Manservantes"),
+            Fsm = new Fsm { Name = "Dungeon FSM" }, State = new FsmState { Name = "Gift and End" },
+            mode = SpawnPickup.Mode.DaveStyleFloorReward, spawnLocation = SpawnPickup.SpawnLocation.GiveToPlayer };
+        rainbow.OnEnter();
+        Check(rainbow.finished && LootEngine.notes == 1 && rainbowPlayer.activeItems.Count == 1
+            && rainbowPlayer.activeItems[0].PickupObjectId == 102
+            && !spawnedObjects.Any(value => value.GetComponent<PlayerItem>() != null
+                && value.GetComponent<PlayerItem>().PickupObjectId == 108)
+            && rainbowPlugin.shared == 0 && rainbowPlugin.requests == 0,
+            "Manservantes Rainbow retains native note without overflow equipment");
+    }
     private static Chest PersonalVariant(bool glitch)
     {
         EtgMultiplayer.EtgMultiplayerPlugin plugin = EtgMultiplayer.EtgMultiplayerPlugin.Instance;
@@ -1805,11 +1925,21 @@ public static class Fixture
             Item<Gun>(100); Item<PassiveItem>(101); Item<PlayerItem>(102); Item<CurrencyPickup>(103); Item<BulletThatCanKillThePast>(303); Item<ChestTeleporterItem>(573); Item<PlayerItem>(558);
             EtgMultiplayer.EtgMultiplayerPlugin plugin = Reset(false);
             plugin.Install(new Harmony("etgm.npc.personal.fixture"));
-            Services(false); Services(true); OtherSources(false); OtherSources(true); Carry(false); Carry(true);
-            CarryRecovery(false); CarryRecovery(true); CarryDropAndGroundCopies(false); CarryDropAndGroundCopies(true);
-            OrdinaryCarryDeserialize(false); OrdinaryCarryDeserialize(true);
-            FullInventoryGifts(false); FullInventoryGifts(true); Variants();
-            NativeEdges(args[0]);
+            string selectedCase = args.Length > 1 ? args[1] : "all";
+            if (selectedCase == "manservantes")
+            {
+                Item<PlayerItem>(108);
+                ManservantesGifts(false); ManservantesGifts(true);
+            }
+            else if (selectedCase == "all")
+            {
+                Services(false); Services(true); OtherSources(false); OtherSources(true); Carry(false); Carry(true);
+                CarryRecovery(false); CarryRecovery(true); CarryDropAndGroundCopies(false); CarryDropAndGroundCopies(true);
+                OrdinaryCarryDeserialize(false); OrdinaryCarryDeserialize(true);
+                FullInventoryGifts(false); FullInventoryGifts(true); Variants();
+                NativeEdges(args[0]);
+            }
+            else throw new ArgumentException("Unknown fixture case: " + selectedCase);
         }
         catch (Exception error) { errors++; Console.WriteLine("ERROR " + error); }
         Console.WriteLine("NPC-PERSONAL checks=" + checks + " failures=" + failures + " errors=" + errors);
