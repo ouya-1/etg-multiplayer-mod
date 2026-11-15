@@ -6,6 +6,8 @@
 
 第二批基线`a638272f`：#1000已PR1008合关3/3，9场景0失败、修前7失败，源审和完整编译通过；正文残留旧PR/进度/未勾选已纠正，本次+0。#1005原生先死亡池状态恢复与#1007独立爆炸几何均经PR1019合入main并各3/3关票，仅限定源码/离线；最终组合489源完整编译0错误、102警告，源码compat285/plugin0.285.0、wire255，未发行。#1015切换/末发模板已关联隔离候选，尚未验收。
 
+#1022空火箭表列表快照已用四个Count条件窄修，时钟及非空循环保持；实际Tick/终态/落地离线正控19/0、独核与完整编译通过，已PR1024合关2/2。只确认省去空List构造，无实机GC/FPS收益数据。#1015仍在统一0x30两处枪弹描述入口、0x77/0x79及共享缓存；保bank kind0/Beholster override kind3、普通原下标，不将中间空module槽当目录终点，当前0/3。
+
 ## 本轮修复范围
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
@@ -44,13 +46,14 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 这些是尚未交付的审计线索，不新增只有发现而没有修复PR的功能票，不把旧票缺证改成失败：
 
 - 特殊选敌：CerebralBore、InstantDamageOneEnemy和SpawnProjModifier自动瞄敌分支读取原生房间敌人集合；复制体注册/AI禁用与Predator既有专项适配需逐条对照，保原目标标记及随机规则。
+- 活弹重连目标：独立源审确认主机单个收件人重绑不会全局清生产context，持续本地采样/relay record只更新version、不补targets；未过期的旧entry可能一直没有重连者新身份。相同身份的recovery暂停可恢复、relay过期重建也可恢复，不报所有重连都失败。修复须保旧队列fence，绑定真实连接接纳再等新鲜数据，模型新目标还需创建描述；尚未执行离线反例，不建只有发现的票。
 - 黑洞：原`BlackHoleDoer`跳过disabled AIActor；持续伤害的空来源和主机吸力执行是否有等效消费者需闭合，不能只放宽复制体AI检查。
 - 钻头爆炸与控制：直接伤害、`Exploder`的`#EXPLOSION`来源、附着眩晕/打断分属不同出口；正常命中请求只传伤害，击退方向/力度缺口也需独立复现。原生资源及合法触发还未全部查清。
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
 - 旧#672为敌人Astral销毁音，仍未实现；不混入玩家328残影或用另一pop声音代替。
 - #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
 - #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
-- 冗余候选：RocketSync空集合每帧构造List；SpawnManager非池Despawn已Destroy而调用方再次Destroy。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
+- 冗余候选：RocketSync空集合快照已#1022窄修；SpawnManager非池Despawn已Destroy而调用方再次Destroy仍待核。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
 
 ## 证据口径
 
