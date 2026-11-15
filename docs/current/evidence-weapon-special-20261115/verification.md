@@ -73,3 +73,13 @@ PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件
 独立完整组合build r1绑定`4af56f5e`，随后正常并入并行PR1012/1014/1016带来的Lifecycle/Menu/PastScene三个产品变更，故新增r2绑定`11004883`；两次均488源/63资源/18引用，compiler0、0错误、102警告，cleanup=DELETED。`etgm-retire-explosion-full-20261115-r{1,2}`仅保result。并行变更不触两票产品切片，focused未重复。无实机/部署/发行，正式271和原#987清理BLOCKED保留。
 
 PR1019创建后，main新合并NPC PR1017，正常保留其五个产品文件（含新增NpcModeServices），仅文档冲突已合并双方状态。独立full r3绑定`9f97363e`，489源/63资源/18引用，compiler0、0错误、102警告、diagnostics空，cleanup=DELETED；`etgm-retire-explosion-full-20261115-r3`仅保result，focused未重跑。PR1019已合入`2459948c`；#1005/#1007正文各3/3（+3），≤300字结论与关闭均完成，明确源码已合入、实机未验。未关父总表，#1015和全量审计继续。
+
+## #1022空火箭快照
+
+基线`3cbc4c45`，产品`b2bc9f34`仅TickRocketSync四个Count条件，空表不构造快照。独核确认rocketSendTimer仍每帧递减、主机到期即重置50ms；非空快照、循环内删除、模板重试、完成记录→落地→ACK顺序未动。主机本帧新排入的终态仍处理，两个空终态return不影响调用方后续工作。不报实机分配采样、GC暂停或FPS收益。
+
+独立执行既有`test_rocket_landing_spawn.ps1 -Variant Candidate -PrepareOnly`：静态8/0；随后.NET4编译其真实产品提取源码并执行既有RocketLandingSpawnTests，CLR19/0、compiler/test均0、8条夹具警告。两者不合计为27项产品测试。无新镜像测试，不跑旧基线/变异；此次回归因实际Tick改动而执行。Unity Instantiate/Exploder/VFX、模板、传输及场景准入为桩，不是原生执行。
+
+完整full r1绑定`b2bc9f34`；随后保留并行SellDelivery产品改动，r2绑定`38c63baa`。两次489源/63资源/18引用、0错误/102警告、compiler0、cleanup=DELETED，仅留result。focused输出`etgm-rocket1022-current-20261115-r1`在核TEMP绝对路径/祖先无重解析/所有权/无活跃消费者后，清PreparedSource.cs/exe，保原始prepare/compile/execution日志及两份result；full目录`etgm-rocket1022-full-20261115-r{1,2}`。未实机/部署/发行、未用WINDOW。
+
+已清本轮#1000纠正文及#1005/#1007/PR1019完成后的临时API JSON输入。保留#1015当前输入、资源只读JSON和UnityPy依赖用于后续审计；旧#987拒绝目录及历史local未触碰。

@@ -325,22 +325,24 @@ namespace EtgMultiplayer
                 if (rocketSendTimer <= 0f)
                 {
                     rocketSendTimer = 0.05f;
-                    foreach (KeyValuePair<int, HostRocket> pair in new List<KeyValuePair<int, HostRocket>>(hostRockets))
-                    {
-                        HostRocket entry = pair.Value;
-                        if (entry.rocket == null)
+                    if (hostRockets.Count != 0)
+                        foreach (KeyValuePair<int, HostRocket> pair in new List<KeyValuePair<int, HostRocket>>(hostRockets))
                         {
-                            entry.frame.sequence++;
-                            QueueRocketEnd(entry.frame);
-                            hostRockets.Remove(pair.Key);
+                            HostRocket entry = pair.Value;
+                            if (entry.rocket == null)
+                            {
+                                entry.frame.sequence++;
+                                QueueRocketEnd(entry.frame);
+                                hostRockets.Remove(pair.Key);
+                            }
+                            else if (entry.rocket.sprite != null)
+                            {
+                                ObserveRocketFrame(entry);
+                                BroadcastWorldPacket(BuildRocketPacket(MsgRocketState, entry.frame));
+                            }
                         }
-                        else if (entry.rocket.sprite != null)
-                        {
-                            ObserveRocketFrame(entry);
-                            BroadcastWorldPacket(BuildRocketPacket(MsgRocketState, entry.frame));
-                        }
-                    }
                 }
+                if (rocketEnds.Count == 0) return;
                 foreach (KeyValuePair<int, RocketEnd> pair in new List<KeyValuePair<int, RocketEnd>>(rocketEnds))
                 {
                     RocketEnd end = pair.Value;
@@ -357,13 +359,15 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            foreach (KeyValuePair<int, RocketVisual> pair in new List<KeyValuePair<int, RocketVisual>>(rocketVisuals))
-            {
-                RocketVisual visual = pair.Value;
-                if (Time.unscaledTime - visual.receivedAt > 2f) { DestroyRocketVisual(pair.Key); continue; }
-                if (visual.template == null) visual.template = ResolveRocketTemplate(visual.frame);
-                if (visual.template != null) DrawRocketVisual(visual, dt);
-            }
+            if (rocketVisuals.Count != 0)
+                foreach (KeyValuePair<int, RocketVisual> pair in new List<KeyValuePair<int, RocketVisual>>(rocketVisuals))
+                {
+                    RocketVisual visual = pair.Value;
+                    if (Time.unscaledTime - visual.receivedAt > 2f) { DestroyRocketVisual(pair.Key); continue; }
+                    if (visual.template == null) visual.template = ResolveRocketTemplate(visual.frame);
+                    if (visual.template != null) DrawRocketVisual(visual, dt);
+                }
+            if (rocketEnds.Count == 0) return;
             foreach (KeyValuePair<int, RocketEnd> pair in new List<KeyValuePair<int, RocketEnd>>(rocketEnds))
             {
                 RocketEnd end = pair.Value;
