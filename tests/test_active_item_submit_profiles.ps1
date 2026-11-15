@@ -760,6 +760,7 @@ $memberMap = [ordered]@{
         'LocalOwnerForActiveItem', 'IsManagedActiveProfile', 'SummonEntityPrefab', 'AnyCorpseInUserRoom',
         'ActiveItemHealKey', 'MarkActiveItemHealApplied', 'SendActiveItemRequest', 'BuildActiveItemRequest')
     'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
+    'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterUse', 'teleporterUses')
     'EtgMultiplayerMod.cs' = @('Magic')
     'EtgMultiplayerCombat.cs' = @('IsFinite')
     'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
@@ -772,6 +773,7 @@ try {
         (Join-Path $roslynDir 'Microsoft.CodeAnalysis.dll'), (Join-Path $roslynDir 'Microsoft.CodeAnalysis.CSharp.dll'),
         (Join-Path $project 'src\EtgMultiplayerMod.cs'), (Join-Path $project 'src\EtgMultiplayerCombat.cs'),
         (Join-Path $project 'src\EtgMultiplayerFriendshipCookie.cs'),
+        (Join-Path $project 'src\EtgMultiplayerTeleporterPrototype.cs'),
         (Join-Path $project 'src\EtgMultiplayerIdentity.cs'), (Join-Path $project 'src\EtgMultiplayerProtocol.cs'))
     $inputs = @($inputPaths | ForEach-Object { Get-Identity $_ })
     $unreadable = @($inputs | Where-Object { -not $_.exists }).Count
@@ -884,6 +886,7 @@ try {
         $freezeSet = @(
             @{ source = (Join-Path $project 'src\EtgMultiplayerActiveEffects.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveEffects.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerFriendshipCookie.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerFriendshipCookie.cs') },
+            @{ source = (Join-Path $project 'src\EtgMultiplayerTeleporterPrototype.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerTeleporterPrototype.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerMod.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerMod.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerCombat.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerCombat.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerIdentity.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerIdentity.cs') },

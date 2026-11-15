@@ -73,7 +73,7 @@ namespace UnityEngine
     }
     public static class Time { public static float unscaledTime; }
 }
-public class PickupObject { public int PickupObjectId; public string name = "item"; }
+public class PickupObject { public int PickupObjectId; public string name = "item"; public GameObject gameObject = new GameObject(); }
 public class PlayerItem : PickupObject
 {
     public PlayerController LastOwner;
@@ -95,7 +95,7 @@ public class PlayerController
     public Vector2 CenterPosition;
     public Vector3 unadjustedAimPoint;
     public RoomHandler CurrentRoom;
-    public bool IsInMinecart;
+    public bool IsInMinecart, IsInCombat;
     public MineCartController currentMineCart;
     // The item's own synergy predicate: the fixture answers per requested synergy type, including the
     // "the call itself throws" case the corpse-blast prefix guards with try/catch.
@@ -110,7 +110,8 @@ public class PlayerController
         return false;
     }
 }
-public enum CustomSynergyType { CORPSE_EXPLOSHOOT, CRISIS_ROCK }
+public enum CustomSynergyType { CORPSE_EXPLOSHOOT, CRISIS_ROCK, DOUBLE_TELEPORTERS }
+public static class AkSoundEngine { public static void PostEvent(string name, GameObject target) { } }
 public class MineCartController
 {
     public int evacuations;
