@@ -101,7 +101,13 @@ transport 收的是实际内包，使用受控 peer/participant/process/binding 
 
 Forge Blacksmith/ArmPoint 和 placeable prefab 由具名替身建模；真正 giver.Start/Interact、LootEngine grant、Pickup 是原生方法。SetFlag 的持久化/成就副作用、通知显示、普通币/自定义掉落是受控边界；普通币/自定义资产输入关闭，误入抛错。未为无关全通道增加替身。
 
-最终 schema、旧版本迁移、主机同层崩溃恢复、最终整合后的 full build、游戏/Steam/实机仍缺证。上表 r4 完整编译不代替最终整合构建；局部正控也不扩大本节替身边界。
+业务正控没有执行最终格式迁移，另由[npc-journal15-freeze.md](npc-journal15-freeze.md)记录真实旧12/13/14及新15的9case106/0和四有效负控。主机同层崩溃恢复、游戏/Steam/实机仍缺证；局部正控不扩大本节替身边界。
+
+## 最终整合
+
+正常合入Gunsling及main `c7903dc5`（含医生、爆炸、链反应/枪口焰），最终候选 `f5560abb` 为compat307/0.307.0、CJ15、HCP14。schema实现仍是已接受的 `77204643`：仅客户端kind2接受旧12/13/14，trade→jail→固定Gunsling tag/count（含空）→Ox。格式正控及四负控运行输入仍绑定77204643，不冒称在307重新执行；旧Ox150/Gunsling192及各自七负控没有重复。
+
+独立静核接受r4完整产品、业务夹具及最终f5560abb合并/schema测试整合；RoomAdmission同时保留医生与Ox清理，0x6A/0x6B和各安装/生命周期接线保留。主代理独立完整编译f5560abb：`%TEMP%/issue4-candidate-build-6196e4ef6702491291ce0e6b4f59e3e7`，508源、18引用、63PNG，compiler/outer0、0错误、103警告。scratch清理DELETED，候选DLL与result保留，未部署；既有旧suite的最小接口适配仍未运行，不借该整编冒称全测试编译或实机验收。未用WINDOW。
 
 ## 输出和清理
 
