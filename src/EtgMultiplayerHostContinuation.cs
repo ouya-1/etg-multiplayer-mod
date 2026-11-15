@@ -576,6 +576,7 @@ namespace EtgMultiplayer
                 || checkpoint.ended || checkpoint.epoch != sessionEpoch || checkpoint.floor.generation != myFloor
                 || checkpoint.floor.scene != currentFloorDescriptor.scene || checkpoint.floor.seed != currentFloorDescriptor.seed
                 || checkpoint.floor.bossRushMode != currentFloorDescriptor.bossRushMode
+                || checkpoint.floor.pastMode != currentFloorDescriptor.pastMode
                 || checkpoint.floor.nextIndex != currentFloorDescriptor.nextIndex
                 || !checkpoint.players.TryGetValue(mySlot, out player) || player.identity != participantId
                 || checkpoint.layout == 0)
@@ -613,6 +614,8 @@ namespace EtgMultiplayer
                 clientCheckpointNativeRestore = restore;
                 RestoreCheckpointPlayer(clientHostCheckpoint.players[mySlot]);
                 ApplyCheckpointNativeContext(clientHostCheckpoint.native);
+                GameManager.IsCoopPast = (clientHostCheckpoint.floor.pastMode & 1) != 0;
+                GameManager.IsGunslingerPast = (clientHostCheckpoint.floor.pastMode & 2) != 0;
                 RequireCheckpointNativeRestore(restore, true);
                 if (!nativeLoadFollows) ApplyResumeFloorEntryEffects(player);
                 RequireCheckpointNativeRestore(restore, true);

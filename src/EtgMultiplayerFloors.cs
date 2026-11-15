@@ -74,6 +74,8 @@ namespace EtgMultiplayer
         private float clientNativeLoadStartedAt, clientNativeLoadLogAt;
         private int clientNativeLoadErrors;
         private bool hostFloorLoading;
+        private byte pendingArkReset;
+        private byte clientArkReset;
         private int nativeFloorLoadDepth;
         private float floorReadySendTimer;
         private bool hasPendingRoomSeal;
@@ -273,6 +275,15 @@ namespace EtgMultiplayer
             public byte lobbyMembers;
             public byte bossRushMode;
             public byte cloneSlot;
+            public byte pastMode;
+            public byte arkReset;
+        }
+
+        private static bool ValidPastRoute(FloorDescriptor floor)
+        {
+            return floor.pastMode <= 3 && (floor.arkReset == 0
+                || (floor.bossRushMode == 0 && (floor.arkReset == 1 && IsPastScene(floor.scene)
+                    || floor.arkReset == 2 && floor.scene == "tt_bullethell" && (floor.pastMode & 2) != 0)));
         }
 
         private void InstallFloorHooks(Harmony harmony)
@@ -302,6 +313,8 @@ namespace EtgMultiplayer
                 LogBoth("P5-18 Ark interact hook missing: ArkController.Interact not found");
             harmony.Patch(typeof(ArkController).GetMethod("OnEnteredRange"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ArkEnteredRangePostfix")));
+            harmony.Patch(AccessTools.Method(typeof(ArkController), "ResetPlayers"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ArkResetPlayersPrefix"));
             InstallHostCheckpointHooks(harmony);
             InstallRecoveryChallengeHooks(harmony);
             LogBoth("Explicit native floor destination hooks applied.");
@@ -316,12 +329,14 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm != null && gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
             {
-                // The host's real chest interaction commits the shared victory; no Clockhair/Past sequence.
                 if (!plugin.IsClient && plugin.hosting && !gm.IsLoadingLevel
                     && __instance != null && interactor != null && interactor == gm.PrimaryPlayer
                     && interactor.CurrentRoom != null
                     && interactor.CurrentRoom.GetNearestInteractable(interactor.CenterPosition, 1f, interactor) == __instance)
-                    plugin.RequestVictorySettlement();
+                {
+                    plugin.BeginArkScene(__instance);
+                    return true;
+                }
                 return false;
             }
             if (!plugin.IsClient) return true;
@@ -338,10 +353,31 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return;
             if (GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
-                    __instance.transform, 5f, "联机在此由主机结算团队胜利，不进入角色过去，也不计个人过去完成。");
+                    __instance.transform, 5f, "由主机瞄准选择全队目的地，资格按主机原版进度判定；到达真正终点后结算。");
             else if (plugin.IsClient)
                 TextBoxManager.ShowInfoBox(__instance.transform.position + new Vector3(0f, 2f, 0f),
                     __instance.transform, 5f, "该入口只能由主机发起，客机不能自行进入。");
+        }
+
+        public static void ArkResetPlayersPrefix(bool isGunslingerPast)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient)
+                plugin.pendingArkReset = isGunslingerPast ? (byte)2 : (byte)1;
+        }
+
+        private static void ResetArkPlayer(PlayerController player, byte reset)
+        {
+            ArkController.IsResettingPlayers = true;
+            if (reset == 1)
+            {
+                player.ResetToFactorySettings(true, true);
+                player.CharacterUsesRandomGuns = false;
+            }
+            player.IsVisible = true;
+            player.ClearInputOverride("ark");
+            player.ClearAllInputOverrides();
+            ArkController.IsResettingPlayers = false;
         }
 
         // 无参数判据（boss-rush 的 `DelayedLoadBossrushFloor` 挂载与离线夹具都按这个名字调用）。
@@ -454,6 +490,8 @@ namespace EtgMultiplayer
             floor.scene = scene;
             floor.restart = nextFloorRestartsRun;
             floor.cloneSlot = teamCloneSlot;
+            floor.pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0));
+            floor.arkReset = pendingArkReset;
             return floor;
         }
 
@@ -658,6 +696,7 @@ namespace EtgMultiplayer
 
         private void BeginHostFloor(FloorDescriptor floor)
         {
+            pendingArkReset = 0;
             PrepareCoopFloorLoad(floor.generation);
             ResetLayoutForHostFloor();
             nextFloorRestartsRun = false;
@@ -693,6 +732,7 @@ namespace EtgMultiplayer
             packet[4] = MsgFloorDescriptor;
             packet[5] = floor.cloneSlot;
             packet[6] = (byte)scene.Length;
+            packet[7] = (byte)(floor.pastMode | (floor.arkReset << 2));
             Array.Copy(BitConverter.GetBytes(floor.epoch), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(floor.generation), 0, packet, 12, 4);
             Array.Copy(BitConverter.GetBytes(floor.seed), 0, packet, 16, 4);
@@ -718,10 +758,13 @@ namespace EtgMultiplayer
             floor.lobbyMembers = packet[26];
             floor.bossRushMode = packet[27];
             floor.cloneSlot = packet[5];
+            floor.pastMode = (byte)(packet[7] & 3);
+            floor.arkReset = (byte)(packet[7] >> 2);
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
                 || packet[24] > 1 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1
                 || !BossRushRoutes.ValidDestination(floor.bossRushMode, floor.nextIndex, floor.scene)
+                || !ValidPastRoute(floor)
                 || (floor.restart && floor.generation != 1)
                 || (floor.restart && floor.resume)
                 || (floor.lobbyMembers != 0 && (floor.generation != 1 || floor.resume
@@ -743,6 +786,11 @@ namespace EtgMultiplayer
             if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
                 return;
             if (!newSession && floor.generation < myFloor) return;
+            byte arkReset = !newSession && floor.generation > myFloor && !floor.resume
+                && (!clientRecoveryRequired || clientRecoveryApplied)
+                && !clientHostResumeRequired && gm != null && gm.PrimaryPlayer != null
+                && !localDowned && !gm.PrimaryPlayer.IsGhost && gm.PrimaryPlayer.healthHaver.IsAlive
+                ? floor.arkReset : (byte)0;
             TraceFloorTransition("superseded", true);
             // A newer descriptor supersedes the old readiness waiter, not the native coroutine.
             // Tick still waits for gm.IsLoadingLevel before invoking the new destination.
@@ -781,6 +829,7 @@ namespace EtgMultiplayer
             }
             ClearEnemies();
             currentFloorDescriptor = floor;
+            clientArkReset = arkReset;
             // FLOOR-TIMING：客机收到描述符的时刻（全部既有判据都已经过了才会走到这里）。
             BeginClientFloorTiming(floor);
             if (lobbyFirstLoad)
@@ -1549,6 +1598,15 @@ namespace EtgMultiplayer
             {
                 nativeDescriptorLoads++;
                 TraceFloorTransition("native-invoke");
+                byte arkReset = clientArkReset;
+                clientArkReset = 0;
+                PlayerController arkPlayer = gm.PrimaryPlayer;
+                if (arkReset != 0 && !clientHostResumeRequired
+                    && (!clientRecoveryRequired || clientRecoveryApplied) && arkPlayer.healthHaver.IsAlive)
+                {
+                    ResetArkPlayer(arkPlayer, arkReset);
+                    if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;
+                }
                 if (currentFloorDescriptor.restart) InvokeNativeCoopRestart(currentFloorDescriptor);
                 else InvokeNativeFloorDestination(currentFloorDescriptor);
             }
@@ -1677,6 +1735,8 @@ namespace EtgMultiplayer
             clientFloorNativeWaitStarted = clientFloorWaitFailed = false;
             hostFloorLoading = false;
             nativeFloorLoadDepth = 0;
+            pendingArkReset = 0;
+            clientArkReset = 0;
             hasPendingRoomSeal = false;
             floorReadySendTimer = 0f;
             // 前移广播的幂等键与 FLOOR-TIMING 锚点跟着世代一起清，避免下一会话拿旧世代复用。

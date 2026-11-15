@@ -384,6 +384,7 @@ namespace EtgMultiplayer
                 && checkpoint.floor.nextIndex >= 0 && checkpoint.floor.nextIndex <= 100
                 && BossRushRoutes.ValidDestination(checkpoint.floor.bossRushMode,
                     checkpoint.floor.nextIndex, checkpoint.floor.scene)
+                && ValidPastRoute(checkpoint.floor)
                 && checkpoint.players.Count >= 1 && checkpoint.players.Count <= MaxPeers + 1
                 && checkpoint.players.ContainsKey(0) && checkpoint.players[0].identity == checkpoint.host,
                 "Invalid host checkpoint header.");
@@ -402,6 +403,8 @@ namespace EtgMultiplayer
                 writer.Write(checkpoint.floor.generation); writer.Write(checkpoint.floor.seed);
                 writer.Write(checkpoint.floor.nextIndex); WriteCheckpointString(writer, checkpoint.floor.scene, 96);
                 writer.Write(checkpoint.floor.bossRushMode);
+                writer.Write(checkpoint.floor.pastMode);
+                writer.Write(checkpoint.floor.arkReset);
                 RequireRecovery(checkpoint.floor.scene.Length > 0, "Missing checkpoint destination.");
                 foreach (char c in checkpoint.floor.scene)
                     RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
@@ -461,7 +464,7 @@ namespace EtgMultiplayer
                     checkpoint.floor = new FloorDescriptor {
                         epoch = checkpoint.epoch, generation = reader.ReadInt32(), seed = reader.ReadInt32(),
                         nextIndex = reader.ReadInt32(), scene = ReadCheckpointString(reader, 96),
-                        bossRushMode = reader.ReadByte()
+                        bossRushMode = reader.ReadByte(), pastMode = reader.ReadByte(), arkReset = reader.ReadByte()
                     };
                     checkpoint.native = ReadCheckpointNativeContext(reader);
                     int count = reader.ReadByte();
