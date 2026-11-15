@@ -1,6 +1,6 @@
 # Blockner 专测冻结说明
 
-2026-11-15冻结，2026-11-16记录整票接受及主线组合。测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，原产品基线 `57676130`；受检产品`8ecd2925`，受检测试`e1f1868f`，证据`da662a6c`，Popper已整票限定接受，无剩余静核阻断。五项返修与旧缺陷记录保留，旧夹具`06ba6a5e`门外直调retry模型缺口没有伪称执行绿。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），不等同实机验收。本轮正常merge `origin/main=52b4cb98`，兼容设309/0.309.0、CJ15/HCP14不变；已验Blockner行为和三测试/runner未改，未重跑148/16，主线另做最终整编与Popper合并窄核，详见[组合说明](blockner-design.md)。
+2026-11-15冻结，2026-11-16记录整票接受及主线组合。测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，原产品基线 `57676130`；受检产品`8ecd2925`，受检测试`e1f1868f`，证据`da662a6c`，Popper已整票限定接受，无剩余静核阻断。五项返修与旧缺陷记录保留，旧夹具`06ba6a5e`门外直调retry模型缺口没有伪称执行绿。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），不等同实机验收。本轮正常merge `origin/main=52b4cb98`，兼容设309/0.309.0、CJ15/HCP14不变；已验Blockner行为和三测试/runner未改，未重跑148/16，`25dd1ff1`组合独立510源整编已完成，后续最新main同步及合并窄核交主代理，详见[组合说明](blockner-design.md)。
 
 ## 入口
 
@@ -46,6 +46,8 @@ pwsh -NoProfile -File .\tests\test_npc_blockner.ps1 `
 该结果仅证明离线夹具在指定产品/测试revision下的正例和变异契约；不证明真实Unity、Steam/UDP、PlayMaker运行、实机战斗或Popper独立接受。未使用WINDOW。输出目录由执行者保留作为最小日志证据，后续清理不计入本提交。
 
 独立完整产品编译另记：安装主仓`tools/build_review_candidate.ps1`读取本树`src`，`result.json`记`baseline.sourceHead=e1f1868f`，与产品`8ecd2925`之间无src差异。此次实际输入503源、18引用、63 PNG，compiler exit 0、0 errors、102 warnings；执行者回传outer exit 0。结果为`C:\Users\admin\AppData\Local\Temp\issue4-candidate-build-77ea79a53f6f46e8bc34ee9edeac6062`，`stage=compiled`、`ok=true`、`failure=null`；scratch cleanup `DELETED`、无residual，目录保候选DLL及`result.json`，未部署。此为返修后产品的独立完整编译，区别于旧`5ebdd661`首构建`issue4-candidate-build-69007878991d480a8d4f0abfcbd7bdaf`；两次结果各归其输入，不代后续main组合或运行验收。
+
+主线组合独立完整编译（2026-11-16）另记：同一现役builder读取本树`src`，结果的`baseline.sourceHead=25dd1ff12486542bd080e1e5054f87b0562e4d8e`，对应产品合并`341d2717`（纳入main `52b4cb98`）加文档更新。实际输入510源、18引用、63 PNG，compiler exit 0、0 errors、103 warnings；执行者回传outer exit 0。输出为`C:\Users\admin\AppData\Local\Temp\issue4-candidate-build-d8b325eb12c54bac95deb4f8e3b3ddbe`；作者只读核实`stage=compiled`、`ok=true`、`failure=null`，scratch cleanup `DELETED`、residual为空，目录保候选DLL与`result.json`。本次仅补文档，不重跑/编译、不清理该目录、不部署；旧503与新510分开记录。用户随后通知main已到`8f2b8839`，后续正常merge和组合检查由主代理处理，本次结果不冒充该更新后的构建或Popper合并窄核结论。
 
 十个具名case为：`client-start-remote-host`、`conversation-skip-both-hooks`、`conversation-readiness-timeout`、`boss-assembly-entry`、`remote-first-speech`、`boss-first-last-knight`、`host-start-late-client`、`inactive-reset-stale`、`timeout-duplicates`、`admission-boundaries`。覆盖主机异房请求开战、两组prefix、真实输入锁下丢首包重试/超时/快照推进、真实集结入口、异房问候保已有会话、Boss先死和房间休眠期间最后骑士清场、HostileObject主客双方销毁后成功、主机自选/Boss最后死/晚到NPC绑定、普通停启及原生reset重开、超时和两客机重复确认、换层丢弃与不同NPC旁路。0/65535是codec范围检查，敌人定义复制与ID登记仍是模型；不声称完整Mod.OnEnemyEnable/网络实体通道实测。
 

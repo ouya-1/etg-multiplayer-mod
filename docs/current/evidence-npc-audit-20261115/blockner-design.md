@@ -1,6 +1,6 @@
 # Blockner具名开战与战后生命周期候选
 
-2026-11-16，原基线`57676130`，初版产品`5ebdd661`；已验产品`8ecd2925`包含`1fb39198`、`fb33d295`及集结入口、锁内重试、异房首次问候返修，测试冻结`e1f1868f`，证据`da662a6c`，见[专测交接和实际结果](blockner-tests-freeze.md)。独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。Popper已整票接受此限定产品/夹具，无剩余静核阻断。独立正例148/0、16负控检出、503源/18引用/63 PNG编译0错102警告/退出0均保原输入归属；构建目录`TEMP/issue4-candidate-build-77ea79a53f6f46e8bc34ee9edeac6062`，scratch DELETED，候选DLL及结果保留，旧`5ebdd661`首构建另保。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0），本次main组合待独立整编和Popper合并窄核。作者未自行编译、执行测试或实机，未用WINDOW。
+2026-11-16，原基线`57676130`，初版产品`5ebdd661`；已验产品`8ecd2925`包含`1fb39198`、`fb33d295`及集结入口、锁内重试、异房首次问候返修，测试冻结`e1f1868f`，证据`da662a6c`，见[专测交接和实际结果](blockner-tests-freeze.md)。独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。Popper已整票接受此限定产品/夹具，无剩余静核阻断。独立正例148/0、16负控检出、503源/18引用/63 PNG编译0错102警告/退出0均保原输入归属；构建目录`TEMP/issue4-candidate-build-77ea79a53f6f46e8bc34ee9edeac6062`，scratch DELETED，候选DLL及结果保留，旧`5ebdd661`首构建另保。关联#1106/WIP PR1107，当前进度：已勾0/3（本轮+0）；本次`25dd1ff1`组合已独立510源编译0错103警告，后续最新main同步及合并窄核交主代理。作者未自行编译、执行测试或实机，未用WINDOW。
 
 ## 主线组合冻结（2026-11-16）
 
@@ -8,7 +8,7 @@
 
 兼容号按主线分配设`309/0.309.0`，避开链电#1124/PR1125候选308；wire255、CJ15、HCP14保持，CJ旧12/13/14兼容及Ox/Gunsling尾部未改。Blockner行为六文件（BossAssembly、BossFlagProgress、Environment、NpcBlockner、NpcBlocknerWire、NpcConversationLocks）相对`8ecd2925`不变，原三测试/runner相对`e1f1868f`不变。直接提取消费者已只读核对：个人奖励runner随源码提取全部partial声明，既有TickEnvironmentSends可选参数声明保留；Blockner选取的readiness/账本/room entry成员未引入main新依赖，无需增加其它替身。旧依赖补齐记录仍保留，不将未执行消费者称为已编译。
 
-组合产品冻结提交`341d2717`，父提交为`da662a6c`与`52b4cb98`，源码清点510个C#文件（只是静态输入数量，非编译结果）。本轮只做合并、版本分配和文档交接，不重跑148/16、不由作者编译，不把旧503源结果充作组合构建；最终完整编译由主线执行，Popper只核合并差异。
+组合产品冻结提交`341d2717`，父提交为`da662a6c`与`52b4cb98`；文档提交`25dd1ff1`没有src差异。该组合现已独立完整编译：实际sourceHead为`25dd1ff1`，510源、18引用、63 PNG、0错103警告、compiler exit 0，执行者回传outer exit 0。结果目录`TEMP/issue4-candidate-build-d8b325eb12c54bac95deb4f8e3b3ddbe`；只读核对`result.json`为compiled/ok、failure null、scratch DELETED且residual为空，目录保候选DLL及结果。旧503源结果仍单独绑定`8ecd2925`产品，不用其替代此510源构建。作者只补证据，未重跑148/16、未编译或清理产物。主线后续已到`8f2b8839`（用户回传，流程Steam pending），由主代理接树正常merge并检查；本次510源结果不覆盖该后续组合，作者不再合main。
 
 ## 实际来源
 
