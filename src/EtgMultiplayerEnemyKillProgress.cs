@@ -107,6 +107,17 @@ namespace EtgMultiplayer
             {
                 TrackedStats stat = (TrackedStats)BitConverter.ToInt32(packet, 16);
                 GameStatsManager.Instance.RegisterStatChange(stat, 1f);
+                if (GameStatsManager.Instance.m_flags.Contains(GungeonFlags.SHOP_HAS_MET_BEETLE))
+                {
+                    switch (stat)
+                    {
+                        case TrackedStats.TIMES_CLEARED_CASTLE: GameStatsManager.Instance.AccumulatedBeetleMerchantChance = 0.2f; break;
+                        case TrackedStats.TIMES_CLEARED_GUNGEON: GameStatsManager.Instance.AccumulatedBeetleMerchantChance = 0.4f; break;
+                        case TrackedStats.TIMES_CLEARED_MINES: GameStatsManager.Instance.AccumulatedBeetleMerchantChance = 0.6f; break;
+                        case TrackedStats.TIMES_CLEARED_CATACOMBS: GameStatsManager.Instance.AccumulatedBeetleMerchantChance = 0.8f; break;
+                        case TrackedStats.TIMES_CLEARED_FORGE: GameStatsManager.Instance.AccumulatedBeetleMerchantChance = 1f; break;
+                    }
+                }
                 if (stat == TrackedStats.MASTERY_TOKENS_RECEIVED)
                     GameManager.Instance.PrimaryPlayer.MasteryTokensCollectedThisRun++;
                 if (stat == TrackedStats.TIMES_CLEARED_FORGE && GameManager.Instance.PrimaryPlayer.CharacterUsesRandomGuns)
