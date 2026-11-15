@@ -192,6 +192,13 @@ namespace EtgMultiplayer
             foreach (byte bit in new byte[] { 1, 2 })
             {
                 NpcOxSource source = bit == 1 ? entry.Progress.Arm : entry.Progress.Balloons;
+                NpcOxSource reportedSource = bit == 1 ? report.Arm : report.Balloons;
+                if (source.State == NpcOxSourceWire.SourceGone || reportedSource.State == NpcOxSourceWire.SourceGone)
+                {
+                    source.State = NpcOxSourceWire.SourceGone;
+                    if (bit == 1) entry.ArmCarrier = null; else entry.BalloonCarrier = null;
+                    continue;
+                }
                 if (!active || (entry.Progress.Taken & bit) != 0)
                 {
                     source.State = 0;
@@ -285,7 +292,9 @@ namespace EtgMultiplayer
             if (snapshot.Revision != npcOxLocal.Revision) return;
             npcOxAwaitingSnapshot = false;
             bool changed = npcOxLocal.Stage != snapshot.Stage || npcOxLocal.Flags != snapshot.Flags
-                || npcOxLocal.Taken != snapshot.Taken;
+                || npcOxLocal.Taken != snapshot.Taken
+                || (snapshot.Arm.State == NpcOxSourceWire.SourceGone && npcOxLocal.Arm.State != snapshot.Arm.State)
+                || (snapshot.Balloons.State == NpcOxSourceWire.SourceGone && npcOxLocal.Balloons.State != snapshot.Balloons.State);
             npcOxLocal.Stage = snapshot.Stage; npcOxLocal.Flags |= snapshot.Flags; npcOxLocal.Taken |= snapshot.Taken;
             npcOxLocal.Requested |= snapshot.Requested;
             if (snapshot.Arm.State >= npcOxLocal.Arm.State) npcOxLocal.Arm = snapshot.Arm;
@@ -300,14 +309,36 @@ namespace EtgMultiplayer
             if (!ClientRecoveryBlocked && !CheckpointLocalBlocked && CanCreateEnemyDummies()) ShowNpcOxSources();
         }
 
-        private void ShowNpcOxSources()
+        private bool ObserveNpcOxSourceLoss()
         {
-            if (npcOxAwaitingSnapshot) return;
+            bool changed = false;
             foreach (byte bit in new byte[] { 1, 2 })
             {
                 NpcOxSource source = bit == 1 ? npcOxLocal.Arm : npcOxLocal.Balloons;
                 PickupObject drop = bit == 1 ? npcOxArmDrop : npcOxBalloonDrop;
-                if ((npcOxLocal.Taken & bit) != 0)
+                if (source.State != 3 || (npcOxLocal.Taken & bit) != 0
+                    || ReferenceEquals(drop, null) || drop != null) continue;
+                source.State = NpcOxSourceWire.SourceGone;
+                if (bit == 1) npcOxArmDrop = null; else npcOxBalloonDrop = null;
+                changed = true;
+            }
+            if (changed)
+            {
+                npcOxLocal.Revision++;
+                npcOxSendTimer = 0f;
+            }
+            return changed;
+        }
+
+        private void ShowNpcOxSources()
+        {
+            if (npcOxAwaitingSnapshot) return;
+            if (ObserveNpcOxSourceLoss()) PersistClientRecovery();
+            foreach (byte bit in new byte[] { 1, 2 })
+            {
+                NpcOxSource source = bit == 1 ? npcOxLocal.Arm : npcOxLocal.Balloons;
+                PickupObject drop = bit == 1 ? npcOxArmDrop : npcOxBalloonDrop;
+                if ((npcOxLocal.Taken & bit) != 0 || source.State == NpcOxSourceWire.SourceGone)
                 {
                     if (drop != null) UnityEngine.Object.Destroy(drop.gameObject);
                     if (bit == 1) npcOxArmDrop = null; else npcOxBalloonDrop = null;

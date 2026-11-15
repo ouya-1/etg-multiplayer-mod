@@ -32,6 +32,7 @@ namespace EtgMultiplayer
     {
         internal const byte Message = 0x6A, Report = 1, Snapshot = 2;
         internal const byte Seen = 1, Delivered = 2, Rewarded = 4, Eligible = 8, Completed = 16;
+        internal const byte SourceGone = 4;
         internal const int JournalTag = 0x31584F;
 
         internal static byte[] Write(NpcOxProgress progress, byte kind, byte revision)
@@ -48,10 +49,10 @@ namespace EtgMultiplayer
 
         internal static bool IsValid(byte[] packet, byte revision)
         {
-            if (packet == null || packet.Length < 16 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
+            if (packet == null || packet.Length < 18 || BitConverter.ToUInt32(packet, 0) != WireProtocol.Magic
                 || packet[4] != Message || packet[6] != 0 || packet[7] != revision
                 || (packet[5] != Report && packet[5] != Snapshot)
-                || packet.Length != (packet[5] == Report ? 16 : 40)
+                || packet.Length != (packet[5] == Report ? 18 : 40)
                 || (packet[5] == Snapshot && (packet[17] != 0 || packet[29] != 0))) return false;
             return Valid(Read(packet));
         }
@@ -70,7 +71,11 @@ namespace EtgMultiplayer
         {
             writer.Write(progress.Revision); writer.Write(progress.Stage); writer.Write(progress.Flags);
             writer.Write(progress.Requested); writer.Write(progress.Taken);
-            if (!sources) return;
+            if (!sources)
+            {
+                writer.Write(progress.Arm.State); writer.Write(progress.Balloons.State);
+                return;
+            }
             foreach (NpcOxSource source in new[] { progress.Arm, progress.Balloons })
             {
                 writer.Write(source.State); writer.Write((byte)0); writer.Write(source.Enemy);
@@ -82,7 +87,11 @@ namespace EtgMultiplayer
         {
             NpcOxProgress result = new NpcOxProgress { Revision = reader.ReadUInt32(), Stage = reader.ReadByte(),
                 Flags = reader.ReadByte(), Requested = reader.ReadByte(), Taken = reader.ReadByte() };
-            if (!sources) return result;
+            if (!sources)
+            {
+                result.Arm.State = reader.ReadByte(); result.Balloons.State = reader.ReadByte();
+                return result;
+            }
             foreach (NpcOxSource source in new[] { result.Arm, result.Balloons })
             {
                 source.State = reader.ReadByte();
@@ -97,7 +106,7 @@ namespace EtgMultiplayer
             if (progress.Revision == 0 || progress.Stage > 5 || progress.Flags > 31
                 || progress.Requested > 3 || progress.Taken > 3) return false;
             foreach (NpcOxSource source in new[] { progress.Arm, progress.Balloons })
-                if (source.State > 3 || float.IsNaN(source.X) || float.IsInfinity(source.X)
+                if (source.State > SourceGone || float.IsNaN(source.X) || float.IsInfinity(source.X)
                     || float.IsNaN(source.Y) || float.IsInfinity(source.Y)
                     || Math.Abs(source.X) > 100000f || Math.Abs(source.Y) > 100000f) return false;
             return true;

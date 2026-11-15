@@ -10,6 +10,7 @@ namespace EtgMultiplayer
         private NpcOxProgress CaptureNpcOxProgress()
         {
             RefreshNpcOxProgress();
+            ObserveNpcOxSourceLoss();
             return npcOxLocal.Copy();
         }
 
