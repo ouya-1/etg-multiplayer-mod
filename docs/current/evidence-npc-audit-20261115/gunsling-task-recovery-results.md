@@ -69,3 +69,5 @@ result.json记录502源文件、18引用、63PNG，compiler exit0、0error/102wa
 合并检查发现main带入的23个flow1083/1087 JSON文件有既存行尾空白报告，已核这些文件与指定main相同，未顺手改写。此次新增证据和版本改动单独通过diff空白检查；暂存及提交树另过仓库安全检查，均不代产品测试。
 
 最终依赖及主线组合`0e28a3d3`正常合入`2c55ce2c`，保新增恢复清理和completion.nativeDamage顺序。独立完整编译502源/18引用/63PNG，0错误102警告、compiler/outer0，输出`issue4-candidate-build-274d05b6c2654776a95873b20b596bc5`；scratch清、当前DLL与最小证据保留。独立全票静核已接受任务产品，新增无任务提取消费依赖/Clone条件及合解亦已接受；旧suite既存格式、teleporter声明和hash入口缺口仍未修验，不称整体回归通过。已结束192/26与七负控没有重跑。
+
+PR1079合入为`9e3b5155`时，并行武器PR1092刚进入`8a3a41f7`且也使用compat303；三方合并未冲突，主代理核到版本重复后立即以`6e8b7bd3`统一为compat304/0.304.0，保双方产品、CJ14接受13/12、HCP14。合后303组合独立编译目录`issue4-candidate-build-9980129e0f114f2d9bcc3fbdb822c2c1`，最终304组合目录`issue4-candidate-build-6e1041de31e74772bf8639d1b973c5d7`，均502源/18引用/63PNG，0错误102警告、compiler/outer0；scratch清，当前候选及轻量证据保留。没有部署或发行中间303组合。#1076按源码/离线4/4关闭，源码已合入、实机未验；父#10开放。
