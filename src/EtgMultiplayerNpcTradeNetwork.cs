@@ -352,9 +352,23 @@ namespace EtgMultiplayer
                 }
                 MergeNpcTradeLocalEvidence(merged, local);
                 NpcTradeCodec.ValidateSuccessor(new List<NpcTrade> { local }, new List<NpcTrade> { merged });
-                List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
-                next.RemoveAll(delegate(NpcTrade value) { return value.id == merged.id; }); next.Add(merged);
-                npcTrades = next; npcTradeGeneration++;
+                bool changed = merged.pickupId != local.pickupId || merged.claim != local.claim
+                    || merged.localClaim != local.localClaim || merged.rewardX != local.rewardX || merged.rewardY != local.rewardY
+                    || (merged.result == null) != (local.result == null)
+                    || (merged.proposedResult == null) != (local.proposedResult == null)
+                    || merged.payments.Count != local.payments.Count;
+                foreach (NpcTradePayment ticket in merged.payments)
+                {
+                    NpcTradePayment previous = local.Payment(ticket.id);
+                    if (previous == null || ticket.stage != previous.stage || ticket.local != previous.local
+                        || ticket.authorized != previous.authorized) changed = true;
+                }
+                if (changed)
+                {
+                    List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
+                    next.RemoveAll(delegate(NpcTrade value) { return value.id == merged.id; }); next.Add(merged);
+                    npcTrades = next; npcTradeGeneration++;
+                }
                 foreach (NpcTradeAction pending in npcTradeActions.Values)
                     if (pending.operation == reply.id && pending.payment == payment && !pending.nativeStarted
                         && !pending.rejected && (command == NpcTradeCommand.Reserve || command == NpcTradeCommand.Query))
