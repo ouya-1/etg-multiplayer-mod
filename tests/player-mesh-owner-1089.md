@@ -1,6 +1,6 @@
 # #1089 玩家网格owner生命周期夹具
 
-产品`350ff173`已由lead整合`a04a8009`；本夹具基线`2fe41037`，集成分支`fix/mesh-spawn-target-integration-20261115`。版本由lead统一302，本差量不改产品/版本。以下均为待独立执行输入：未运行测试、编译或原生游戏，不能把预期写成结果；未用WINDOW。
+产品`350ff173`已整合`a04a8009`；本夹具基线`2fe41037`，集成分支`fix/mesh-spawn-target-integration-20261115`，最终compat303。独立r5已完成当前22/0、真基线精确12失败/10通过，AST各7单列、compile0/各49warnings、test0/1、runner0。r1–r4失败保留，边界见本文；旧mesh2076/0与真负控、当前shot136/model16回归及最终501源编译已完成。未运行原生游戏、未用WINDOW。
 
 ## 独立执行入口
 
@@ -52,4 +52,4 @@ Admission共享模型已有`HitHistory`和`hitHistories`，新runner同时排除
 
 ## 输出与清理
 
-result记录实际Git HEAD/基线commit、编译/执行exit、严格摘要与AST结果，无hash/identity回执。每个control保提取成员路径/行号/重载签名，以及Hello成员来源。生成源码、完整输入副本、exe全部登记，finally核输出绝对路径、祖先非reparse、owner与活跃消费者后逐文件清理；不递归、不碰local/原生资源/其他worktree。保留result、编译/测试日志与来源spans。结果尚未取得，待独立执行与Carson审查。
+result记录实际Git HEAD/基线commit、编译/执行exit、严格摘要与AST结果，无hash/identity回执。每个control保提取成员路径/行号/重载签名，以及Hello成员来源。生成源码、完整输入副本、exe全部登记，finally核输出绝对路径、祖先非reparse、owner与活跃消费者后逐文件清理；不递归、不碰local/原生资源/其他worktree。r5生成物已清，保result、编译/测试日志与来源spans；r3旧清理BLOCKED保持，未绕过删除。独立审查及实际计数详见证据台账。
