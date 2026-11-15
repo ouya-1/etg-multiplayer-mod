@@ -24,3 +24,5 @@
 | e9ecc136完整编译 | 501源/18引用/63PNG，0错102警告，compiler/outer0 | `issue4-candidate-build-98776a3bd5ff465a805059423d50e078` |
 
 修前来源前提失败后不运行依赖场景，因此实际82项；修后106项不是删除失败断言。两次专测scratch及编译scratch已清，仅保日志/结果和候选DLL。host执行真实TickGroundLootSweep，client Scan手调真实ObserveLocalDrop，不能称两端实际场景扫描。独立限定静核确认发行绑定、本人语义及三文件改动成立；0.05是选择权重，不是每局固定5%。随后只修报告issue归属、SpewLoot函数名和上述边界，没有改变产品/测试判据，不重复已结束测试。最终主线整合编译另记。
+
+最终`fae6a189`正常合入`5b3091eb`并设compat302/0.302.0，CJ13/HCP14不变。独立完整编译501源/18引用/63PNG，0错102警告、compiler/outer0，目录`issue4-candidate-build-261a1b946b704de787913aaaf5020583`；scratch已清，当前DLL及轻量结果保留。没有重复局部106项。最初两份专测result仍写继承的issue1059及SpewItem，保持原件；实际归属为#1096、原生函数为SpewLoot(single)，后续runner报告已纠正，旧结果不重写。
