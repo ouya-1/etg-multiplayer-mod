@@ -172,7 +172,21 @@ public class tk2dBaseSprite : Component
     public void UpdateZDepth() { if (ThrowDepth) throw new InvalidOperationException("depth-update-injected"); }
 }
 public class tk2dSprite : tk2dBaseSprite { }
-public class tk2dSpriteAnimator : Component { public tk2dSpriteAnimation Library; public bool IsPlaying(string clip) { return false; } public tk2dSpriteAnimationClip GetClipByName(string name) { return null; } }
+public class tk2dSpriteAnimator : Component
+{
+    public tk2dSpriteAnimation Library;
+    public bool IsPlaying(string clip) { return false; }
+    public tk2dSpriteAnimationClip GetClipByName(string name)
+    {
+        if (Library == null || Library.clips == null) return null;
+        foreach (object entry in Library.clips)
+        {
+            tk2dSpriteAnimationClip clip = entry as tk2dSpriteAnimationClip;
+            if (clip != null && clip.name == name) return clip;
+        }
+        return null;
+    }
+}
 public class tk2dSpriteAnimation { public object[] clips; }
 public class tk2dSpriteAnimationClip { public string name; public float fps; }
 public class Gun : UnityEngine.Object
@@ -200,8 +214,7 @@ public class Gun : UnityEngine.Object
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule;
     public tk2dBaseSprite GetSprite() { return sprite; }
-    // #218 窄修：产品代码从 Gun 组件取 animator/debris；夹具 Gun 无真实组件树，返回 null（调用方均判空）。
-    public T GetComponent<T>() where T : class { return null; }
+    public T GetComponent<T>() where T : class { return spriteAnimator as T; }
 }
 public class Projectile : Component { }
 // #222 窄修：GunPresentation 的远程枪口池只读取/包装这几项；夹具给最小声明（不复制产品行为）。
