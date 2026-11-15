@@ -1,6 +1,6 @@
 # 甲虫商人清层概率候选
 
-2026-11-15，refs #10。基线a4b3c941，隔离树etgm-npc-beetle-progress-20261115。当前仅补客机消费真实清层事实时遗漏的个人概率，另清掉每帧空NPC待处理集合的无用List分配；不把这两项当整个商店恢复。商店货位、偷窃、免费额度及HCP个人状态另在完整恢复候选处理。
+2026-11-15，refs #1081，父#10。基线a4b3c941，隔离树etgm-npc-beetle-progress-20261115。当前仅补客机消费真实清层事实时遗漏的个人概率，另清掉每帧空NPC待处理集合的无用List分配；不把这两项当整个商店恢复。商店货位、偷窃、免费额度及HCP个人状态另在完整恢复候选处理。
 
 ## 原生依据与产品范围
 
@@ -16,4 +16,11 @@
 
 定向覆盖五层×本人已见/未见、原stat/ACK保留、Used概率/旗不改、重复事件不覆盖后续变化、十二种无关事实、旧origin拒收。真实收包/去重/ACK执行；统计对象、传输、资格及存档均为明确替身。原生FloorCleared映射只读源码比对，未执行Unity或真实磁盘，不声称概率影响生成/抽中已验。旧源同fixture应编译成功并在具名个人概率判据报失败；编译/异常为ERROR，不计行为红。
 
-执行者分别运行默认新源及`-SourceRevision a4b3c941`，其余必需GameDirectory一致；不重跑旧NPC或敌人progress套件。实现者未执行测试/完整编译。最终版本、独立静核、完整构建、Issue和PR待收口；无实机、部署或发行，未用WINDOW。
+执行者Dewey分别运行fda7a3bc与`-SourceRevision a4b3c941`，其余必需GameDirectory一致；仅新Main，不重跑旧176套。独立Erdos已核实际五层映射、本地资格、去重及空集合等价省工，限定接受；原生映射静读与运行模型边界不混同。
+
+| 输入 | 实际checks/failures/errors | compile/test/outer | 独占TEMP输出 |
+| --- | --- | --- | --- |
+| 旧a4b3c941 | 53/5/0 | 0/1/1，0警告 | `etgm-npc-beetle-68d1dd878da345079a8dc4640789fbaf` |
+| 新fda7a3bc | 53/0/0 | 0/0/0，0警告 | `etgm-npc-beetle-0859aff3426049a88216b801cc9ac95a` |
+
+五个旧失败均为已见过甲虫的五主层个人概率未更新，其他判据成立；错误/异常未冒行为红。两次scratch清，保result/日志。最后正常合入回前厅及传送原型main c16488dc，候选c74e9792使用compat300/0.300.0、wire255/CJ13/HCP14。独立完整编译501源/18引用/63PNG，0错/102警告、compiler及实际outer均0，EXITED/drained；TEMP `issue4-candidate-build-0be67180e64c4f5192ab8bc8cdee5029`保候选DLL及result，scratch清理DELETED、无残留。未重复局部53/旧176，未实机、部署或发行，未用WINDOW。
