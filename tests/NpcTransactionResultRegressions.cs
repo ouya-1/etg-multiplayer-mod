@@ -8,12 +8,6 @@ using UnityEngine;
 // Ledger, request/reply handlers, admission, retry/maintenance, reward gates and
 // acquisition bodies are extracted unchanged from product sources by the runner.
 // No Unity, Steam, actual loot RNG, installed plugin or user recovery file runs here.
-public class EphemeralObject { public enum EphemeralPriority { Critical } }
-public partial class Gun
-{
-    public static int fixtureDrops;
-    public DebrisObject DropGun(float height) { fixtureDrops++; return new DebrisObject(); }
-}
 public static class NpcTransactionResultRegressionMain
 {
     public static int Main(string[] args) { return EtgMultiplayer.EtgMultiplayerPlugin.RunNpcTransactionResultRegressions(args); }
@@ -22,34 +16,16 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed partial class NpcRewardOrigin
-        {
-            public Guid operation;
-            public PickupObject pickup;
-            public DebrisObject debris;
-            public bool current = true;
-        }
-        private sealed partial class NpcRewardDelivery
-        {
-            public NpcRewardOrigin origin;
-            public DebrisObject grounded;
-        }
-        private readonly Dictionary<PickupObject, NpcRewardDelivery> npcRewardDeliveries = new Dictionary<PickupObject, NpcRewardDelivery>();
-        private float npcTradeMaintenanceAt;
-        private int npcTradeTickCursor;
-        private static bool NpcRewardOriginCurrent(NpcRewardOrigin origin) { return origin != null && origin.current; }
-        partial void AuthorizedNpcRewardGate(PickupObject pickup, ref bool handled, ref bool blocked);
-        partial void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled);
-
-        private static int transactionFailures;
+        private static int transactionFailures, transactionErrors;
         private static void TransactionCase(string name, Action test)
         {
             int before = checks;
             try { test(); Console.WriteLine("PASS case=" + name + " checks=" + (checks - before)); }
             catch (Exception error)
             {
-                transactionFailures++;
-                Console.Error.WriteLine("FAIL case=" + name + " checks=" + (checks - before) + " " + error);
+                bool assertion = error.Message.StartsWith("ASSERT: ", StringComparison.Ordinal);
+                if (assertion) transactionFailures++; else transactionErrors++;
+                Console.Error.WriteLine((assertion ? "FAIL" : "ERROR") + " case=" + name + " checks=" + (checks - before) + " " + error);
             }
         }
         private static void SetNativeProposal(EtgMultiplayerPlugin client, NpcTrade trade, int pickup, bool merged)
@@ -235,7 +211,7 @@ namespace EtgMultiplayer
         }
         public static int RunNpcTransactionResultRegressions(string[] args)
         {
-            fixtureRoot = args[0]; Directory.CreateDirectory(fixtureRoot); checks = 0; transactionFailures = 0;
+            fixtureRoot = args[0]; Directory.CreateDirectory(fixtureRoot); checks = 0; transactionFailures = 0; transactionErrors = 0;
             TransactionCase("lost-result-owner-disappears", LostResultAfterServiceDisappears);
             TransactionCase("immutable-result-later-floor", CommittedResultAcrossFloorAndInventoryMismatch);
             TransactionCase("native-proposal-immutable", ProposalCannotBeReplacedAtCommit);
@@ -244,8 +220,8 @@ namespace EtgMultiplayer
             TransactionCase("explicit-uncertain-native-exception", UncertainNativeIsAnExplicitException);
             TransactionCase("coherent-recovery-maintenance", CoherentRecoveryReplaysOnlyMissingGrant);
             Console.WriteLine("NPC_TRANSACTION_RESULT checks=" + checks + " failures=" + transactionFailures
-                + " nativeUnity=false realTransport=false nativePredicatesFixture=true");
-            return transactionFailures == 0 ? 0 : 1;
+                + " errors=" + transactionErrors + " nativeUnity=false realTransport=false nativePredicatesFixture=true");
+            return transactionErrors != 0 ? 2 : transactionFailures != 0 ? 1 : 0;
         }
     }
 }

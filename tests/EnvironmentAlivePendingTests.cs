@@ -106,13 +106,26 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; public bool IsValid { get { return id > 0; } } }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalVariant { public int source; }
+        private sealed class NpcPersonalRewardSource { public uint variantRequest; }
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        { throw new NotSupportedException("Personal NPC request is outside the environment ordering fixture."); }
+        private byte ApplyNpcPersonalVariant(NpcPersonalVariant variant, Guid owner)
+        { throw new NotSupportedException("Personal NPC execution is outside the environment ordering fixture."); }
+        private void CompleteNpcPersonalVariant(uint request, byte outcome)
+        { throw new NotSupportedException("Personal NPC acknowledgement is outside the environment ordering fixture."); }
         private const uint Magic = 0x4D475445;
         // External chest/bridge branches are outside this fixture's object boundary.
         private const byte EnvironmentChestCarried = 7, EnvironmentDragunBridge = 7;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private const int MaxPeers = 3;
         private const float FireplacePositionWaitSeconds = 1f;
         private sealed class Peer
         {
+            public Guid participantId;
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
             public PeerHandle handle = new PeerHandle { id = 1 };
@@ -179,6 +192,8 @@ namespace EtgMultiplayer
         private byte ApplyFireplaceRequest(byte[] packet, int slot, bool wait) { throw new NotSupportedException(); }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new NotSupportedException(); }
         private byte ApplyTorchRequest(TorchEvent value) { throw new NotSupportedException(); }
+        private byte ApplyTruthChestRequest(int id)
+        { throw new NotSupportedException("Truth chest requests are outside the environment alive fixture."); }
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { throw new NotSupportedException(); }
         private void LogBoth(string text) {}
         private void EnvironmentLogThrottled(string key, string text) {}

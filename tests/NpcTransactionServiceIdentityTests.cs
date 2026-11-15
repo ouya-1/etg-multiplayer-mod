@@ -190,13 +190,15 @@ namespace EtgMultiplayer
             host.remotePlayers[1]=peer;host.playerVitals[1]=vitals;
             return new Scene {host=host,service=service,talk=talk,trade=trade,ticket=ticket,peer=peer,vitals=vitals};
         }
-        private static int checks,failures;
+        private static int checks,failures,errors;
         private static void Check(bool condition,string reason){if(!condition)throw new Exception("ASSERT: "+reason);checks++;}
         private static void Case(string name,Action test)
         {
             int start=checks;
             try{test();Console.WriteLine("PASS case="+name+" checks="+(checks-start));}
-            catch(Exception error){failures++;Console.Error.WriteLine("FAIL case="+name+" checks="+(checks-start)+" "+error);}
+            catch(Exception error){bool assertion=error.Message.StartsWith("ASSERT: ",StringComparison.Ordinal);
+                if(assertion)failures++;else errors++;
+                Console.Error.WriteLine((assertion?"FAIL":"ERROR")+" case="+name+" checks="+(checks-start)+" "+error);}
         }
         private static void IdentityAndVariants()
         {
@@ -298,8 +300,8 @@ namespace EtgMultiplayer
             Case("product-reservation-geometry-participant-gun",ActualReservationGeometryAndPlayerBinding);
             Case("remote-center-inside",RemoteHitboxInsideLikeLocal);
             Case("remote-center-outside",RemoteHitboxOutsideLikeLocal);
-            Console.WriteLine("NPC_TRANSACTION_IDENTITY checks="+checks+" failures="+failures+" nativeUnity=false fixtureGeometry=true");
-            return failures==0?0:1;
+            Console.WriteLine("NPC_TRANSACTION_IDENTITY checks="+checks+" failures="+failures+" errors="+errors+" nativeUnity=false fixtureGeometry=true");
+            return errors!=0?2:failures!=0?1:0;
         }
     }
 }

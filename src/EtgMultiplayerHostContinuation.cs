@@ -422,8 +422,20 @@ namespace EtgMultiplayer
                     saved = flag;
                     break;
                 }
-            // 检查点角色在本机拿不到旗标：返回 false 让调用者下一帧重试（不写错误，理由见上）。
-            if (saved == null) return false;
+            if (saved == null)
+            {
+                if (character != (byte)PlayableCharacters.Gunslinger || IsClient || !hostContinuationPending
+                    || continuingHostCheckpoint == null
+                    || continuingHostCheckpoint.players[0].inventory.character != character) return false;
+                GameObject selection = new GameObject("CheckpointGunslingerSelection");
+                selection.SetActive(false);
+                saved = selection.AddComponent<FoyerCharacterSelectFlag>();
+                saved.CharacterPrefabPath = path;
+                selection.transform.position = flags[0].transform.position;
+                StartRecoveryCharacterSelection(saved);
+                UnityEngine.Object.Destroy(selection);
+                return true;
+            }
             FoyerCharacterSelectFlag selected = Foyer.Instance.CurrentSelectedCharacterFlag;
             // 大厅里已经高亮着别的角色（玩家手动点了别的，或者只是大厅的默认高亮）：纠回检查点角色，
             // 与主机权威保持一致。高亮相同也照样提交，理由见上面 (ii)。
@@ -577,6 +589,8 @@ namespace EtgMultiplayer
                 || checkpoint.floor.scene != currentFloorDescriptor.scene || checkpoint.floor.seed != currentFloorDescriptor.seed
                 || checkpoint.floor.bossRushMode != currentFloorDescriptor.bossRushMode
                 || checkpoint.floor.pastMode != currentFloorDescriptor.pastMode
+                || checkpoint.floor.shortcutFloor != currentFloorDescriptor.shortcutFloor
+                || checkpoint.floor.firstShortcutFloor != currentFloorDescriptor.firstShortcutFloor
                 || checkpoint.floor.nextIndex != currentFloorDescriptor.nextIndex
                 || !checkpoint.players.TryGetValue(mySlot, out player) || player.identity != participantId
                 || checkpoint.layout == 0)

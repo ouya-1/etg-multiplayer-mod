@@ -101,11 +101,18 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalVariant { public int source; }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        { throw new NotSupportedException("Personal NPC request is outside the fireplace fixture."); }
+        private byte ApplyNpcPersonalVariant(NpcPersonalVariant variant, Guid owner)
+        { throw new NotSupportedException("Personal NPC execution is outside the fireplace fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = /*REVISION*/98;
         private const byte EnvironmentAckUnknown = 3, EnvironmentAckApplied = 1;
         private const byte EnvironmentAckBusy = 4;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private const byte EnvironmentMinor = 1, EnvironmentTableSpawn = 4, EnvironmentTrap = 6;
         private const byte EnvironmentDamaged = 4, EnvironmentFlipRequest = 7, EnvironmentTrapRequest = 6;
         private const int EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
@@ -127,6 +134,7 @@ namespace EtgMultiplayer
         private struct PeerHandle { }
         private sealed class Peer
         {
+            public Guid participantId;
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
             public PeerHandle handle;
@@ -138,6 +146,8 @@ namespace EtgMultiplayer
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied) { acknowledgements.Add(status); }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source) { genericApplies++; }
         private byte ApplyKickableRequest(byte[] packet, int slot) { throw new Exception("wrong kickable dispatcher"); }
+        private byte ApplyTruthChestRequest(int id)
+        { throw new NotSupportedException("Truth chest requests are outside the fireplace fixture."); }
         private static bool IsEnvironmentDirection(byte direction) { return direction == 0 || direction == 2 || direction == 4 || direction == 6; }
         private static double ProfileSeconds(long ticks) { return 0; }
         private void PerfDeferredWork(double ms, string name) { }

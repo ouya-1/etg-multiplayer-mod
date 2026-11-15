@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using HarmonyLib;
 using UnityEngine;
 
 namespace UnityEngine
@@ -25,29 +26,26 @@ namespace UnityEngine
     }
     public class Transform { public Vector3 position; }
     public static class Time { public static float unscaledTime; }
+    public static class Object { public static T[] FindObjectsOfType<T>() { return new T[0]; } }
 }
 public static class TextBoxManager
 {
+    public static int notices;
     public static void ShowInfoBox(Vector3 position, UnityEngine.Transform anchor, float duration, string text,
-        bool instant = true, bool showContinueText = false) { }
+        bool instant = true, bool showContinueText = false) { notices++; }
 }
-namespace HarmonyLib
-{
-    public class Harmony { public void Patch(MethodInfo m, HarmonyMethod prefix) { } }
-    public class HarmonyMethod { public HarmonyMethod(MethodInfo m) { } }
-    public static class AccessTools
-    {
-        public static FieldInfo Field(Type t, string n) { return t.GetField(n, BindingFlags.Instance | BindingFlags.NonPublic); }
-        public static MethodInfo Method(Type t, string n) { return t.GetMethod(n, BindingFlags.Instance | BindingFlags.NonPublic); }
-    }
-}
-public enum GungeonFlags { NONE }
+public enum GungeonFlags { NONE, SHERPA_UNLOCK1_COMPLETE, SHERPA_UNLOCK2_COMPLETE, SHERPA_UNLOCK3_COMPLETE, SHERPA_UNLOCK4_COMPLETE }
 public class LongEnumAttribute : Attribute { }
 public class Transform { public Vector2 position; }
 public class Health { public bool IsDead; }
 public class PlayerController
 {
     public bool IsGhost;
+    public byte characterIdentity;
+    public object gameObject = new object(), CurrentRoom = new object();
+    public PlayerInputState CurrentInputState;
+    public int scenePreparations;
+    public void PrepareForSceneTransition() { scenePreparations++; }
     public Transform transform = new Transform();
     public Health healthHaver = new Health();
     public Vector2 SpriteBottomCenter { get { return transform.position + new Vector2(0, 0.25f); } }
@@ -66,8 +64,17 @@ public class CollisionData { }
 public class GameManager
 {
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
+    public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance;
-    public bool IsFoyer = true, IsLoadingLevel, IsPaused;
+    public bool IsFoyer = true, IsLoadingLevel, IsPaused, IsSelectingCharacter, IsLoadingFirstShortcutFloor;
+    public GameMode CurrentGameMode;
+    public int CurrentRunSeed = 2345, LastShortcutFloorLoaded, nextLevelIndex, seedInitializations, delayedLoads;
+    public string loadedScene;
+    public float loadDelay;
+    public void SetNextLevelIndex(int value) { nextLevelIndex = value; }
+    public void InitializeForRunWithSeed(int seed) { seedInitializations++; }
+    public void DelayedLoadCustomLevel(float delay, string scene) { delayedLoads++; loadDelay = delay; loadedScene = scene; }
+    public void DelayedLoadBossrushFloor(float delay) { delayedLoads++; loadDelay = delay; loadedScene = "bossrush"; }
     public PlayerController PrimaryPlayer = new PlayerController();
     public GameType CurrentGameType;
     public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
@@ -80,27 +87,93 @@ public class FoyerGungeonDoor
 }
 public partial class ShortcutElevatorController
 {
+    public ShortcutDefinition[] definedShortcuts;
     private List<ShortcutDefinition> availableShortcuts = new List<ShortcutDefinition>();
     private int m_selectedShortcutIndex;
     private bool m_bossRushValid, m_isRotating, m_isDeparting;
     public UnityEngine.Transform transform = new UnityEngine.Transform();
     public int nativeDepartures;
+    public NativeAnimator RotatorShells = new NativeAnimator(), Elevator = new NativeAnimator();
+    public Renderer ElevatorFloor = new Renderer();
+    private readonly Queue<IEnumerator> routines = new Queue<IEnumerator>();
     public ShortcutElevatorController()
     {
         availableShortcuts.Add(new ShortcutDefinition { IsBossRush = true });
         availableShortcuts.Add(new ShortcutDefinition { IsSuperBossRush = true });
         availableShortcuts.Add(new ShortcutDefinition { targetLevelName = "tt5" });
+        availableShortcuts.Add(new ShortcutDefinition { targetLevelName = "tt_mines" });
+        availableShortcuts.Add(new ShortcutDefinition { targetLevelName = "tt_catacombs" });
+        availableShortcuts.Add(new ShortcutDefinition { targetLevelName = "tt_forge" });
+        for (int index = 2; index < availableShortcuts.Count; index++)
+        {
+            ShortcutDefinition choice = availableShortcuts[index];
+            choice.requiredFlag = (GungeonFlags)(index - 1);
+            availableShortcuts[index] = choice;
+        }
+        definedShortcuts = availableShortcuts.ToArray();
     }
     public void Configure(int selection, bool paid, bool rotating, bool departing)
     { m_selectedShortcutIndex = selection; m_bossRushValid = paid; m_isRotating = rotating; m_isDeparting = departing; }
-    private IEnumerator TriggerShortcut() { yield break; }
-    private void StartCoroutine(IEnumerator routine) { nativeDepartures++; }
+    public void RefreshUnlocked() { DetermineAvailableShortcuts(); }
+    private void StartCoroutine(IEnumerator routine) { nativeDepartures++; routines.Enqueue(routine); }
+    public void DrainDeparture()
+    {
+        while (routines.Count > 0)
+        {
+            IEnumerator routine = routines.Dequeue();
+            int steps = 0;
+            while (routine.MoveNext()) if (++steps > 10) throw new Exception("fixture coroutine did not finish");
+        }
+    }
+    public void EnterPaymentZone(SpeculativeRigidbody player, SpeculativeRigidbody floor)
+    { HandleRushTriggerEntered(player, floor, new CollisionData()); }
     public void Collide(SpeculativeRigidbody player, SpeculativeRigidbody floor, bool gated)
     {
-        if (!gated || EtgMultiplayer.EtgMultiplayerPlugin.FoyerBossRushPrefix(this, player, floor))
-            OnElevatorTriggerEnter(player, floor, new CollisionData());
+        if (gated) OnElevatorTriggerEnter(player, floor, new CollisionData());
+        else NativeUngatedCollision(player, floor, new CollisionData());
     }
 }
+public enum PlayerInputState { AllInput, NoInput }
+public enum TrackedStats { NUMBER_ATTEMPTS }
+public sealed class GameStatsManager
+{
+    public static GameStatsManager Instance = new GameStatsManager();
+    public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
+    public int attempts, writes;
+    public bool GetFlag(GungeonFlags flag) { return flags.Contains(flag); }
+    public void SetFlag(GungeonFlags flag, bool value) { writes++; if (value) flags.Add(flag); else flags.Remove(flag); }
+    public void RegisterStatChange(TrackedStats stat, float value) { attempts += (int)value; }
+}
+public sealed class Foyer
+{
+    public static Foyer Instance = new Foyer();
+    public static bool DoMainMenu;
+    public int departures;
+    public void OnDepartedFoyer() { departures++; }
+}
+public sealed class NativeSprite { public void SetSprite(string name) { } }
+public sealed class NativeAnimator
+{
+    public NativeSprite sprite = new NativeSprite();
+    public string CurrentClip;
+    private int frames;
+    public void Play(string clip) { CurrentClip = clip; frames = 2; }
+    public bool IsPlaying(string clip) { return frames-- > 0; }
+}
+public static class BraveTime { public static float DeltaTime = 0.3f; }
+public sealed class Pixelator
+{
+    public static Pixelator Instance = new Pixelator();
+    public void FadeToBlack(float duration) { }
+}
+public sealed class TalkDoerLite
+{
+    public object ParentRoom;
+    public int announcements;
+    public void SendPlaymakerEvent(string name) { if (name == "announceBossRush") announcements++; }
+    public static implicit operator bool(TalkDoerLite speaker) { return speaker != null; }
+}
+public static class StaticReferenceManager { public static List<TalkDoerLite> AllNpcs = new List<TalkDoerLite>(); }
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -109,10 +182,23 @@ namespace EtgMultiplayer
         private bool hosting = true, IsClient, sessionStarted;
         private byte mySlot, lobbyMembers, lobbyFoyerMask, lobbyHoldMask, lobbyStage, lobbyLoadMembers;
         private byte lobbyReady, lobbyAcks;
-        private uint lobbyRevision, lobbyStartId;
+        private uint lobbyRevision, lobbyStartId, lobbyEpoch = 1, lobbyRetiredEpoch;
         private float lobbyPrepareAt;
         private bool SteamHasLobby;
         private float startLoadTimer;
+        private float foyerGateScanTimer, foyerGateDiagnosticAt, lobbyStartDiagnosticAt;
+        private float lobbyCountdownAt, lobbyBroadcastAt, lobbyRequestAt, lobbyNameAt, lobbyFoyerAt, lobbyHostLostAt = -1f;
+        private bool lobbyReturning, lobbyReadyPending;
+        private byte lobbyLocalCharacter = 255, lobbyRules = FoyerLobbyRules.DefaultRules, lobbyConflictMask;
+        private readonly byte[] lobbyCharacterMask = new byte[4];
+        private const float LobbyReconnectHoldSeconds = 30f, PeerTimeout = 8f;
+        private enum LinkState { Connected, Connecting }
+        private LinkState link;
+        private string linkError;
+        private int hostSeed, hostFloorCounter, myFloor, sessionStarts, broadcasts;
+        private uint sessionEpoch;
+        private Guid runId, runBranchId;
+        private float lobbyLoadDeadline, lobbyLoadStartedAt;
         private FoyerGungeonDoor foyerPartyDoor;
         private const int MaxPeers = 3;
         private const float ExitGateRadius = 3;
@@ -122,30 +208,61 @@ namespace EtgMultiplayer
             public int floor;
             public float lastPacketTime;
             public Vector2 netPos;
+            public int assignedSlot;
+            public float lastRx;
         }
+        private struct PeerHandle { public int slot; }
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
-        private bool LocalFoyerReady() { return true; }
         private bool LobbyAdmissionsClear() { return true; }
-        private bool LobbyCharactersKnown() { return true; }
         private bool LobbyExclusiveWorkClear() { return true; }
-        private byte ConnectedLobbyMembers() { return lobbyMembers; }
         private bool SetSteamRoomJoinable(bool value, string reason) { return true; }
         private void SendLobbyState() { }
         private void NoteLobbyEvent(string text) { }
+        private void TickTeamRoom() { }
+        private void HideFoyerLobby() { }
+        private void SetOwnLobbyReady(bool value) { if (!value) lobbyReady &= (byte)~(1 << mySlot); }
+        private void UpdateLobbyHolds() { }
+        private void NoteMemberMaskChange(byte before, byte after) { }
+        private void CollectLobbyCharacterMask() { }
+        private int FirstConflictSlot(byte conflicts) { return 0; }
+        private bool LobbyBindingsValid() { return true; }
+        private void BroadcastSessionState() { broadcasts++; }
+        private void SendLobbyReadyRequest() { }
+        private void LeaveMultiplayerToMainMenu() { }
+        private void SendOwnLobbyName() { }
+        private void SendOwnFoyerReady() { }
+        private void EndHostCheckpoint() { }
+        private void EnsureWireSession() { }
+        private void BeginRecoveryBarrier(string reason, int floor) { }
+        private void TickRecoveryBarrier() { }
+        private void ResetParticipantRun() { sessionStarts++; }
+        private byte LobbySeatReservationMask() { return lobbyMembers; }
+        private void ResetCombatSession() { }
+        private void ResetFloorDescriptors() { lobbyLoadMembers = 0; }
+        private void ResetIncomeState() { }
+        private void InstallLocalIncomeBaseline(ulong commit, long cumulative) { }
+        private static int DerivedSeed(int seed, int floor) { return seed + floor; }
         private static void LogBoth(string text) { }
         private static string MenuText(string english, string chinese) { return english; }
         private static int checks;
         private static void Check(bool ok, string name)
-        { checks++; if (!ok) throw new Exception("FAIL: " + name); }
+        { checks++; if (!ok) throw new Exception("FAIL: " + name); Console.WriteLine("PASS " + name); }
         private static EtgMultiplayerPlugin New(int members)
         {
             Instance = new EtgMultiplayerPlugin();
             Time.unscaledTime = 10;
             GameManager.Instance = new GameManager();
+            GameStatsManager.Instance = new GameStatsManager(); Foyer.Instance = new Foyer(); Foyer.DoMainMenu = false;
+            StaticReferenceManager.AllNpcs.Clear(); TextBoxManager.notices = 0;
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(30, 30);
             Instance.lobbyMembers = Instance.lobbyFoyerMask = (byte)((1 << members) - 1);
             for (int slot = 1; slot < members; slot++)
-                Instance.remotePlayers.Add(slot, new Peer { lastPacketTime = 10, netPos = new Vector2(30, 30) });
+            {
+                Peer peer = new Peer { assignedSlot = slot, lastPacketTime = 10, netPos = new Vector2(30, 30) };
+                Instance.remotePlayers.Add(slot, peer);
+                Instance.peers.Add(new PeerHandle { slot = slot }, peer);
+            }
             Instance.foyerPartyDoor = new FoyerGungeonDoor();
             Instance.foyerPartyDoor.specRigidbody.UnitCenter = new Vector2(10, 11.5f);
             return Instance;
@@ -198,8 +315,8 @@ namespace EtgMultiplayer
                     p.lobbyHoldMask = 2;
                     Check(p.FoyerAssemblyMask() != p.lobbyMembers, "held seat cannot commit");
                     p.lobbyHoldMask = 0;
-                    p.lobbyLoadMembers = p.lobbyMembers; p.sessionStarted = true; p.lobbyStage = 2;
-                    p.SetStartTimer();
+                    p.lobbyStage = 2;
+                    p.StartSession();
                     Check(p.startLoadTimer == -1, "native entry suppresses ordinary timer");
                     p.remotePlayers[1].netPos = new Vector2(10, 10);
                     elevator.Collide(body, floor, true);
@@ -242,7 +359,7 @@ namespace EtgMultiplayer
             p = New(2);
             elevator.Configure(2, true, false, false);
             elevator.Collide(PlayerBody(), floor, true);
-            Check(elevator.nativeDepartures == 3, "ordinary host shortcut unchanged");
+            Check(elevator.nativeDepartures == 2 && !p.sessionStarted, "ordinary host shortcut waits for shared commit");
             elevator.Configure(0, true, false, false);
             elevator.Collide(PlayerBody(), floor, true);
             p.lobbyStage = 1;
@@ -251,7 +368,7 @@ namespace EtgMultiplayer
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(10, 10);
             p.remotePlayers[1].netPos = new Vector2(10, 10);
             Check(p.FoyerAssemblyMask() == 3, "leaving elevator restores front door assembly");
-            p.FreezeFoyerRushEntry(); p.SetStartTimer();
+            p.FreezeFoyerRushEntry(); p.StartSession();
             Check(!p.foyerRushFrozen && p.startLoadTimer == 2, "front door retains ordinary timer");
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(30, 31);
             Check(!p.UseFoyerRushAssembly(), "local native foot position used");
@@ -267,7 +384,9 @@ namespace EtgMultiplayer
         {
             try
             {
-                GateMatrix(); ScopeAndCounterexample();
+                var installer = New(2);
+                installer.InstallFoyerBossRushHooks(new Harmony("etgm.1034.foyer-entry"));
+                GateMatrix(); ScopeAndCounterexample(); TestShortcutEntries();
                 Console.WriteLine("FOYER_BOSSRUSH PASS checks=" + checks + " nativeUnityExecution=false");
                 return 0;
             }

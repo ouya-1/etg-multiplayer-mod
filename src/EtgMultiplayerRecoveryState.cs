@@ -40,7 +40,7 @@ namespace EtgMultiplayer
         private const ushort RecoveryFormat = 10;
         // Host 12 adds each participant's native save slot to the current checkpoint payload.
         // Original PR482 used host 11; do not accept that older candidate as this merged layout.
-        private const ushort HostCheckpointFormat = 13;
+        private const ushort HostCheckpointFormat = 14;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.

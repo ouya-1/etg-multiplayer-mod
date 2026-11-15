@@ -3726,12 +3726,18 @@ namespace EtgMultiplayer
         // player's own 595 gun, so the bit is cleared on every path it takes (reload release,
         // OnDisable while switching away, a lost/disabled gun).  A null current gun is accepted:
         // that is exactly the 'gun gone' case the ticket calls out.
-        public static void LifeOrbSoulClearedPostfix(LifeOrbGunModifier __instance, bool disabling)
+        public static void LifeOrbSoulClearedPostfix(LifeOrbGunModifier __instance, bool disabling, Gun ___m_gun)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return;
             try
             {
+                GameManager manager = GameManager.Instance;
+                PlayerController player = manager != null ? manager.PrimaryPlayer : null;
+                if (!disabling && plugin.sessionStarted && player != null && ___m_gun != null
+                    && ___m_gun.PickupObjectId == LifeOrbGunId && ___m_gun.CurrentOwner == player
+                    && player.CurrentGun == ___m_gun)
+                    plugin.QueueGunVfxEvent(___m_gun, GunVfxLifeOrbRelease);
                 if (plugin.lifeOrbStateBits == 0) return;
                 plugin.lifeOrbStateBits = 0;
                 plugin.lifeOrbCleared++;

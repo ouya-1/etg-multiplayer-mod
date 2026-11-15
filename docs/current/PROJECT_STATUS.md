@@ -1,8 +1,8 @@
 # 当前项目状态
 
-2026-11-15。**全部玩家可见机制与效果同步**未完成。
+2026-11-15。**全部玩家可见同步**未完成。
 
-## 当前检查点与发行
+## 检查点与发行
 
 - 最新测试发行 **v0.284.0 / wire255 / compat284**，tag`ed1d9f7f`；[双包与累计说明](RELEASE-v0.284.0.md)覆盖271以来全部合入，含PR984/972/985。独立完整编译及本地395/实际下载387项包检查通过，实机未验。[发行证据](evidence-release284-20261115/verification.md)。
 - 本机正式安装仍**271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发行不替换插件。[台账](RELEASES-LEDGER.md)，V47属历史。
@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)十三票合关，1038实施，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十四票合关，PR1040含Bowler/Ox；源码288，续个人奖励/392/Albern/Gunsling及工具。[流程](multiplayer-flow-audit-20261115.md)Ark已合；续隐藏入口/捷径/接力。全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)十九票合关，保667/987。[NPC](npc-interaction-audit-20261115.md)十九票含PR1066，497源编译及477/419/61正控过；392格式待验，旧失败保留。[流程](multiplayer-flow-audit-20261115.md)#1054/PR1057接力4/4仅源码离线，243/0及负控、495源编译过；离线跨接力未支持。源码294，全量未完、实机未验、安装271。

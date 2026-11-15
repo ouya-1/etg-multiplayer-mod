@@ -173,6 +173,8 @@ public class Chest : Component
     public SpecialChestIdentifier ChestIdentifier;
     public tk2dSpriteAnimator[] SubAnimators;
     public bool IsOpen, pickedUp, IsLocked, IsLockBroken, m_isGlitchChest;
+    public bool IsBroken;
+    public bool IsTruthChest { get { return false; } }
     public bool IsGlitched { get { return m_isGlitchChest; } }
     public void StartCoroutine(object routine) { throw new NotSupportedException("Chest exchange is outside this fixture."); }
     public string overrideOpenAnimName, openAnimName = "open";
@@ -297,6 +299,16 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalRewardSource
+        { public PlayerController player; public uint variantRequest; public bool variantApplying; }
+        private sealed class NpcPersonalChestData : CachedChestData
+        { public NpcPersonalChestData(Chest chest) : base(chest) { } }
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private void StartNpcPersonalChestCarry(ChestTeleporterItem item) { }
+        private bool CanUseLocalNpc(PlayerController player) { throw new NotSupportedException("Personal NPC chest is outside the source retirement fixture."); }
+        private bool RequestNpcPersonalVariant(Chest chest, object contents, bool glitch)
+        { throw new NotSupportedException("Personal NPC variant is outside the source retirement fixture."); }
         private const int MaxPeers = 3, EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
         private const int EnvironmentIndexCapacity = 4096, EnvironmentReplaysPerFrame = 1;
         private const int EnvironmentReplayMaxAttempts = 8, EnvironmentReplayGiveUpLogCap = 8;
@@ -304,6 +316,7 @@ namespace EtgMultiplayer
         private const float EnvironmentTerminalReplayRetrySeconds = 5f;
         private const byte MsgEnvironmentState = 0x7D, EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3;
         private const byte EnvironmentTableSpawn = 4, EnvironmentChest = 5, EnvironmentTrap = 6, EnvironmentDragunBridge = 7;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private const byte EnvironmentColumn = 12, EnvironmentColumnCracked = 6, EnvironmentAlive = 0, EnvironmentBroken = 1;
         private const byte EnvironmentSpawned = 2, EnvironmentOpened = 3, EnvironmentDamaged = 4, EnvironmentTriggered = 5;
         private const byte EnvironmentFlipRequest = 5, EnvironmentTrapRequest = 6, EnvironmentSourceState = 1, EnvironmentSourceHostRequest = 2;
@@ -395,7 +408,12 @@ namespace EtgMultiplayer
         private void EnvironmentLogThrottled(string key, string value) {}
         private static double ProfileSeconds(long ticks) { return 0; }
         private void PerfDeferredWork(double milliseconds, string name) {}
-        private void ClearPendingEnvironmentRequestsForObject(int id) {}
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
+        private static Chest FindTruthChest(int id) { return null; }
+        private static void ApplyTruthChestUnseal(Chest chest)
+        { throw new NotSupportedException("Truth chest unseal is outside the chest source fixture."); }
+        private bool TryReplayTruthChestUnseal(int id)
+        { throw new NotSupportedException("Truth chest replay is outside the chest source fixture."); }
         private void HandleCursePotState(byte[] packet)
         { throw new NotSupportedException("Curse pot replay is outside the chest source fixture."); }
         private void HandleTorchState(TorchEvent state)

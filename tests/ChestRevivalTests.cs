@@ -309,6 +309,8 @@ public sealed class Chest : MonoBehaviour
     public bool IsLocked;
     public bool IsLockBroken;
     public bool IsGlitched;
+    public bool IsBroken;
+    public bool IsTruthChest { get { return false; } }
     public SpecialChestIdentifier ChestIdentifier;
     public tk2dSpriteAnimator[] SubAnimators;
     private string overrideOpenAnimName;
@@ -472,7 +474,15 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin : MonoBehaviour
     {
+        private sealed class NpcPersonalRewardSource
+        { public PlayerController player; public uint variantRequest; public bool variantApplying; }
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private bool CanUseLocalNpc(PlayerController player) { throw new NotSupportedException("Personal NPC chest is outside the revival fixture."); }
+        private bool RequestNpcPersonalVariant(Chest chest, object contents, bool glitch)
+        { throw new NotSupportedException("Personal NPC variant is outside the revival fixture."); }
         public static EtgMultiplayerPlugin Instance;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private bool IsClient { get; set; }
         private bool hosting;
         private bool sessionStarted;
@@ -982,7 +992,17 @@ namespace EtgMultiplayer
 
         private void ClearPendingEnvironmentReplay(int id) { pendingEnvironmentReplays.Remove(id); }
 
-        private void ClearPendingEnvironmentRequestsForObject(int id) { }
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) { }
+
+        private static Chest FindTruthChest(int id) { return null; }
+
+        private static void ApplyTruthChestUnseal(Chest chest)
+        { throw new NotSupportedException("Truth chest unseal is outside the chest revival fixture."); }
+
+        private bool TryReplayTruthChestUnseal(int id)
+        { throw new NotSupportedException("Truth chest replay is outside the chest revival fixture."); }
+
+        private void RestoreTruthChestUnseal(Chest chest) { }
 
         private bool TrySpawnFoldingTable(Vector2 position) { return false; }
 
@@ -1453,8 +1473,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin invalid = FxClient(2, false);
             invalid.FxHandleEnvironment(EtgMultiplayerPlugin.FxEnvironmentPacket(300,
                 EtgMultiplayerPlugin.FxEnvironmentChest, EtgMultiplayerPlugin.FxEnvironmentOpened,
-                1, 4, Vector2.zero));
-            Check(!invalid.FxHasEnvironmentState(300), "actual environment packet rejects byte27 over three");
+                1, 8, Vector2.zero));
+            Check(!invalid.FxHasEnvironmentState(300), "actual environment packet rejects byte27 over seven");
 
             EtgMultiplayerPlugin host = FxHost();
             FxDown(host, 1, 1); FxDown(host, 2, 1); FxDown(host, 3, 1);

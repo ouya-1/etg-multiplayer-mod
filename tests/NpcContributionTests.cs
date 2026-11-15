@@ -149,7 +149,7 @@ namespace EtgMultiplayer
                 && Instance.saved.npcContributions.Count == 1
                 && Instance.saved.npcContributions[0].debit == NpcDebitEvidence.Removed
                 && Instance.saved.npcContributions[0].inventoryIndex == -1,
-                "confirmed debit and post-debit inventory share one v10 journal");
+                "confirmed debit and post-debit inventory share one current client journal");
             Check(before != null && before.debit == NpcDebitEvidence.Prepared, "snapshot does not alias runtime debit state");
 
             object routine = m.DoReward(p);
@@ -259,8 +259,8 @@ namespace EtgMultiplayer
             Check(BitConverter.ToUInt16(packed, 4) == 13 && UnpackRecoveryFile(2, packed) != null,
                 "actual file header uses client v13");
             byte[] host = PackRecoveryFile(1, new byte[] { 1, 2, 3 });
-            Check(BitConverter.ToUInt16(host, 4) == 13 && UnpackRecoveryFile(1, host) != null,
-                "host checkpoint framing uses v13");
+            Check(BitConverter.ToUInt16(host, 4) == 14 && UnpackRecoveryFile(1, host) != null,
+                "host checkpoint framing uses v14");
             packed[4] = 11;
             Check(UnpackRecoveryFile(2, packed) == null, "legacy v11 client header explicitly rejected");
             packed[4] = 9;

@@ -1,6 +1,13 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = 'a1bf5cd9')
+param(
+    [string]$OutputDirectory,
+    [string]$BaselineRevision,
+    [ValidateSet('Batch', 'ReloadSceneDedupe')][string]$Suite = 'Batch'
+)
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('BaselineRevision')) {
+    $BaselineRevision = if ($Suite -eq 'ReloadSceneDedupe') { '9bcf6f20' } else { 'a1bf5cd9' }
+}
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 $run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\') } else {
@@ -17,8 +24,9 @@ $null = New-Item -ItemType Directory -Path $run
 $runOwner = (Get-Acl -LiteralPath $run).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
-    issue = 1029; status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
-    boundary = 'Actual queue/drain, operation flags, exact placed-visual publication statements, replay dedup, pool/count selection, reload scene dispatch and pose gate. Footer field transport, Unity pools/resources/anchors, lease lookup, LifeOrb/child effects and reload scene resource spawning are fixtures. No game execution or pixel acceptance.'
+    issue = $(if ($Suite -eq 'ReloadSceneDedupe') { 1041 } else { 1029 })
+    suite = $Suite; status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
+    boundary = 'Actual queue/drain, operation flags, exact placed-visual publication statements, replay dedup, pool/count selection, reload scene dispatch, Spawn/Dig entry methods and pose gate. Footer field transport, captured scene pending bits, Unity pools/resources/anchors, lease lookup, LifeOrb/child effects and scene coroutines are fixtures. Scene counters measure scheduling only. No game execution or pixel acceptance.'
 }
 function Read-Source([string]$Relative, [string]$Revision) {
     if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $Relative)) }
@@ -33,12 +41,15 @@ try {
         'PhaseIdle', 'PhaseThrowPrep', 'localOperationId', 'FlagFireCaptured', 'FlagFinalPool', 'FlagCriticalPool',
         'FlagEmptyReload', 'FlagShotCountMask', 'GunVfxFireNormal', 'GunVfxFireFinal', 'GunVfxFireCritical',
         'GunVfxReloadNormal', 'GunVfxReloadEmpty', 'GunVfxReloadSceneSpawnOnReload', 'GunVfxReloadSceneShovelDig',
+        'GunVfxLifeOrbRelease', 'FlagLifeOrbRelease', 'LifeOrbGunId',
         'GunVfxEventQueueCapacity', 'GunVfxEventsPerSample', 'GunVfxEvent', 'gunVfxEvents',
         'gunVfxCaptured', 'gunVfxDropped', 'gunVfxOverCap', 'gunVfxSpawned', 'gunVfxFinalSpawned',
         'gunVfxCriticalSpawned', 'gunVfxReloadSpawned', 'gunVfxEmptySpawned',
         'reloadScenePendingGun', 'reloadScenePendingBits', 'reloadSceneDeferred', 'reloadSceneDedup',
+        'reloadSceneRecv', 'reloadSceneNoRef', 'reloadSceneHandoff', 'reloadSceneDropped', 'ReloadSceneSnapshot',
         'QueueGunVfxEvent', 'DrainGunVfxEvents', 'UpdateOperation', 'ReplayRemoteGunVfx', 'ReplayRemoteGunFire',
-        'ReplayRemoteGunReload', 'GunVfxPoolUsable', 'ReplayRemoteReloadScene', 'ReloadSceneEventFresh')
+        'ReplayRemoteGunReload', 'GunVfxPoolUsable', 'ReplayRemoteReloadScene', 'ReloadSceneEventFresh',
+        'ReplayRemoteReloadSceneSpawn', 'ReplayRemoteReloadSceneDig')
     $protocolNames = @('WireSessionKey', 'SourceTickCodec', 'RemotePoseGate', 'RemotePoseWatermark', 'PoseAcceptResult', 'PoseReject')
     $controls = @('candidate')
     if ($BaselineRevision) { $controls += 'baseline' }
@@ -55,6 +66,7 @@ try {
                 }
                 return $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
             })
+            if ($nodes.Count -eq 0 -and $name -in @('GunVfxLifeOrbRelease', 'FlagLifeOrbRelease')) { continue }
             if ($nodes.Count -ne 1) { throw "Expected one member $name" }
             $members.Add($source.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
         }
@@ -86,16 +98,36 @@ try {
             $protocol.Add($protocolSource.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
         }
         $slice = Join-Path $run "$control-Slices.cs"
+        $fixture = Join-Path $run "$control-Fixture.cs"
         $executable = Join-Path $run "$control-GunVfxBatch.exe"
         $generated.Add($slice)
+        $generated.Add($fixture)
         $generated.Add($executable)
+        $fixtureText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GunVfxBatchTests.cs'))
+        $operationMethod = @($syntax.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Identifier.ValueText -ceq 'UpdateOperation'
+        })
+        if ($operationMethod.Count -ne 1) { throw 'Expected one UpdateOperation method.' }
+        if ($operationMethod[0].ParameterList.Parameters.Count -eq 4) {
+            $fixtureText = $fixtureText.Replace('ref sender.localOperationId,', '')
+        } elseif ($operationMethod[0].ParameterList.Parameters.Count -ne 5) {
+            throw 'Unexpected UpdateOperation signature.'
+        }
+        [IO.File]::WriteAllText($fixture, $fixtureText, [Text.UTF8Encoding]::new($false))
         [IO.File]::WriteAllText($slice,
             "using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
             ($members -join "`n") + "`n}`n" + ($protocol -join "`n") + "`n}", [Text.UTF8Encoding]::new($false))
         $entry = [ordered]@{ control = $control; compilerExit = $null; testExit = $null; checks = 0; failures = @() }
         $result.runs += $entry
         $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/out:$executable" $slice (Join-Path $PSScriptRoot 'GunVfxBatchTests.cs') 2>&1 |
+        $fixtureSources = @($fixture)
+        $mainType = 'EtgMultiplayer.EtgMultiplayerPlugin'
+        if ($Suite -eq 'ReloadSceneDedupe') {
+            $fixtureSources += Join-Path $PSScriptRoot 'ReloadSceneDedupeTests.cs'
+            $mainType = 'ReloadSceneDedupeTests'
+        }
+        & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/main:$mainType" "/out:$executable" $slice @fixtureSources 2>&1 |
             Set-Content -LiteralPath (Join-Path $run "$control-compile.log") -Encoding utf8
         $entry.compilerExit = $LASTEXITCODE
         if ($entry.compilerExit -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
@@ -103,13 +135,27 @@ try {
         $entry.testExit = $LASTEXITCODE
         $lines | Set-Content -LiteralPath (Join-Path $run "$control-test.log") -Encoding utf8
         $lines | Write-Output
-        $summary = @($lines | Where-Object { $_ -match '^GUN-VFX-BATCH checks=\d+ failures=\d+$' })
+        $summaryPrefix = if ($Suite -eq 'ReloadSceneDedupe') { 'RELOAD-SCENE-DEDUPE' } else { 'GUN-VFX-BATCH' }
+        $summary = @($lines | Where-Object { $_ -match "^$summaryPrefix checks=\d+ failures=\d+$" })
         if ($summary.Count -ne 1) { throw "$control fixture did not finish." }
         $null = $summary[0] -match 'checks=(\d+) failures=(\d+)'
         $entry.checks = [int]$Matches[1]
+        $reportedFailures = [int]$Matches[2]
         $entry.failures = @($lines | Where-Object { $_ -match '^FAIL ' } | ForEach-Object { $_.Substring(5) })
+        $expectedChecks = if ($Suite -eq 'ReloadSceneDedupe') { 28 } else { 73 }
+        $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL) ' })
+        if ($entry.checks -ne $expectedChecks -or $outcomes.Count -ne $expectedChecks -or
+            $entry.failures.Count -ne $reportedFailures) { throw "$control did not complete the expected checks." }
         if ($control -eq 'candidate') {
             if ($entry.testExit -ne 0 -or $entry.failures.Count -ne 0) { throw 'Candidate fixture failed.' }
+        } elseif ($Suite -eq 'ReloadSceneDedupe') {
+            $expectedFailures = @('scene-same-pose-half-second-once', 'scene-same-pose-two-seconds-once',
+                'scene-next-sequence-both-kinds-rendered', 'scene-revision-kinds-stay-consumed',
+                'scene-operation-revision-does-not-repeat-kinds')
+            if ($entry.testExit -ne 1 -or $entry.failures.Count -ne $expectedFailures.Count -or
+                @(Compare-Object ($expectedFailures | Sort-Object) ($entry.failures | Sort-Object)).Count -ne 0) {
+                throw 'Reload scene baseline did not fail at exactly the expected assertions.'
+            }
         } else {
             if ($entry.testExit -ne 1) { throw 'Baseline did not report behavioral failure.' }
             foreach ($required in @('mixed-pool-order-0', 'mixed-pool-order-1', 'mixed-pool-order-2',

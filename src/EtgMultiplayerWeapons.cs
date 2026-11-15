@@ -459,7 +459,8 @@ namespace EtgMultiplayer
                     }
                     phase = GunPhase(gun, player);
                     phase = SlashPhase(phase, gun);    // #223: legal Hero Sword swing window (7)
-                    phaseFlags = UpdateOperation(phase, gun, ref lastLocalPhase, ref localPhaseStartedAt);
+                    phaseFlags = UpdateOperation(phase, gun, ref localOperationId,
+                        ref lastLocalPhase, ref localPhaseStartedAt);
                 }
                 // #225: the second gun is sampled from the object the shooter's own game draws, by
                 // the same rules as the primary (own sprite id/aim/hand/phase, never the primary's
@@ -492,7 +493,7 @@ namespace EtgMultiplayer
                     }
                     secondaryContentHash = GunContentHash(secondary);
                     secondaryPhase = GunPhase(secondary, player, true);
-                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary,
+                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref localSecondaryOperationId,
                         ref lastSecondaryPhase, ref secondaryPhaseStartedAt);
                 }
             }
@@ -573,7 +574,7 @@ namespace EtgMultiplayer
                 WriteQuantised(pkt, WeaponSecondaryOffset + 6, secondaryHandOffset.x);
                 WriteQuantised(pkt, WeaponSecondaryOffset + 8, secondaryHandOffset.y);
                 pkt[WeaponSecondaryOffset + 10] = secondaryPhase;
-                Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponSecondaryOffset + 11, 2);
+                Array.Copy(BitConverter.GetBytes(localSecondaryOperationId), 0, pkt, WeaponSecondaryOffset + 11, 2);
                 pkt[WeaponSecondaryOffset + 13] = secondaryPhaseFlags;
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
@@ -614,10 +615,8 @@ namespace EtgMultiplayer
         }
 
         private ushort localOperationId;
+        private ushort localSecondaryOperationId;
         private byte lastLocalPhase = PhaseIdle;
-        // #225: the pair shares the one monotonic operation counter (so an id never names two
-        // operations), but each hand keeps its own last phase/start, or alternating fire would
-        // overwrite the other hand's operation and the receiver's shared slot would lose edges.
         private byte lastSecondaryPhase = PhaseIdle;
         private bool gunSwitchedThisSample;
 
@@ -625,15 +624,16 @@ namespace EtgMultiplayer
         // means "a new fire/reload/charge/throw started at this sample", and the stop flag means
         // "the previous operation phase ended here, with or without a completion packet".  The
         // receiver therefore never depends on a single End event surviving.
-        private byte UpdateOperation(byte phase, Gun gun, ref byte lastPhase, ref float phaseStartedAt)
+        private byte UpdateOperation(byte phase, Gun gun, ref ushort operationId,
+            ref byte lastPhase, ref float phaseStartedAt)
         {
             byte flags = 0;
             bool starting = phase != PhaseIdle
                 && (phase != lastPhase || (phase == PhaseFire && !gun.IsFiring));
             if (starting && phase != lastPhase)
             {
-                localOperationId++;
-                if (localOperationId == 0) localOperationId = 1;
+                operationId++;
+                if (operationId == 0) operationId = 1;
                 flags |= 1;
                 phaseStartedAt = Time.unscaledTime;
             }
@@ -2951,6 +2951,8 @@ namespace EtgMultiplayer
         private const byte GunVfxFireCritical = 3;
         private const byte GunVfxReloadNormal = 4;
         private const byte GunVfxReloadEmpty = 5;
+        private const byte GunVfxLifeOrbRelease = 6;
+        private const byte FlagLifeOrbRelease = 128;
 
         // #228 reload-scene events.  The native reload of the three ticket cases spawns objects
         // outside the VFXPool path (SpawnObjectOnReloadPressed on 196/550, ShovelGunModifier's
@@ -2968,19 +2970,17 @@ namespace EtgMultiplayer
         //   bit5   = FlagEmptyReload (the empty reload pool was used)       (#217, existing)
         //   bit6/7 = FIRE sample: shot count - 1 (0..3)                     (#217, existing, strict)
         //   bit6   = NON-fire sample: spawn-on-reload event                 (#228, this ticket)
-        //   bit7   = NON-fire sample: shovel-dig event                      (#228, this ticket)
+        //   bit7   = NON-fire sample: LifeOrb release for gun 595, otherwise shovel-dig
         // A sample is a "fire sample" exactly when FlagFireCaptured is set.  On such a sample
         // bit6/7 keep the #217 shot-count meaning and MUST NOT be decoded as events; the sender
         // never encodes an event there and keeps it pending for the next non-fire sample.
         //
         // state byte (WeaponFooterOffset+7): bits 0-5 are the #215 gun state; bit6 belongs to
-        // #229 (Life Orb) and bit7 stays unassigned -- this ticket writes neither of them.
+        // #229 (Life Orb) and bit7 stays unassigned. Release uses phaseFlags, not this state byte.
         //
-        // Protocol stays 134: no length/opcode/layout change, only a second meaning for two
-        // bits that are already redefined by the fire-sample contract.  An old receiver reads
-        // bit6/7 as shotCount only when FlagFireCaptured is set, so a non-fire event sample
-        // degrades there to "no event" (no crash, no invented object); an old sender never sets
-        // these bits outside a fire sample, so a new receiver sees no event from it.
+        // Compatibility 290 assigns non-fire bit7 to LifeOrb release on gun 595. Footer lengths,
+        // operation fields and wire byte255 stay unchanged; pre-290 peers lack this meaning
+        // and are excluded by the existing compatibility admission check.
         private const byte GunVfxReloadSceneSpawnOnReload = 6;   // published as bit6 on a non-fire sample
         private const byte GunVfxReloadSceneShovelDig = 7;       // published as bit7 on a non-fire sample
         // Pending bit values used by the two native capture hooks (not part of the wire byte).
@@ -3077,6 +3077,13 @@ namespace EtgMultiplayer
             bool final = false, critical = false;
             byte fireKind = 0;
             bool deferFire = false;
+            bool lifeOrbRelease = false;
+            bool queuedFire = false;
+            foreach (GunVfxEvent captured in gunVfxEvents)
+                if (object.ReferenceEquals(captured.gun, gunInHand)
+                    && (captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
+                        || captured.kind == GunVfxFireCritical))
+                { queuedFire = true; break; }
             int drained = 0;
             int pending = gunVfxEvents.Count;
             while (pending-- > 0)
@@ -3090,6 +3097,7 @@ namespace EtgMultiplayer
                 bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
                     || captured.kind == GunVfxFireCritical;
                 if (drained >= GunVfxEventsPerSample
+                    || (captured.kind == GunVfxLifeOrbRelease && (phase == PhaseFire || queuedFire || lifeOrbRelease))
                     || (isFire && (deferFire || (fireCount > 0 && captured.kind != fireKind))))
                 {
                     if (isFire) deferFire = true;
@@ -3105,8 +3113,10 @@ namespace EtgMultiplayer
                     case GunVfxFireCritical: fireCount++; critical = true; break;
                     case GunVfxReloadNormal: reloadCount++; break;
                     case GunVfxReloadEmpty: reloadCount++; emptyReloadCount++; break;
+                    case GunVfxLifeOrbRelease: lifeOrbRelease = true; break;
                 }
             }
+            if (lifeOrbRelease) flags |= FlagLifeOrbRelease;
             if (fireCount > 0)
             {
                 flags |= FlagFireCaptured;
@@ -3396,10 +3406,6 @@ namespace EtgMultiplayer
                 if (object.ReferenceEquals(gun, player.CurrentSecondaryGun)) reloadSceneDropped++;
                 return;
             }
-            // RF-1/RF-2: a non-reload event advances the operation id now, so the receiver's
-            // (opId, bit) dedupe token is unique even when the native phase never changes (196
-            // full-clip press has no reload phase at all).  Reload-phase events must not bump it
-            // (#215 reload-window bookkeeping), they dedupe on the reload's own operation id.
             if (!gun.IsReloading)
             {
                 localOperationId++;
@@ -3445,13 +3451,8 @@ namespace EtgMultiplayer
             public ushort lastFireOperationId;
             public byte lastFireFlags;
             public ushort lastReloadOperationId;
-            // #228: (opId, bit) dedupe tokens for the two reload-scene event bits.  The same
-            // footer sample is read on every render frame until the next pose arrives, so a bit
-            // must only dispatch once per (operation id, kind).
-            public ushort lastReloadSceneSpawnOperationId;
-            public float lastReloadSceneSpawnAt;
-            public ushort lastReloadSceneDigOperationId;
-            public float lastReloadSceneDigAt;
+            public uint? lastReloadSceneSpawnPoseSequence;
+            public uint? lastReloadSceneDigPoseSequence;
             // #228: the placed-object reload scene (Gun.ObjectToInstantiateOnReload) triggers on
             // its own reload operation id, independently of the VFXPool replay above.
             public ushort lastReloadScenePlacedOperationId;
@@ -3595,9 +3596,6 @@ namespace EtgMultiplayer
                 // #228: reload-scene event bits (non-fire samples only) and the placed-object
                 // reload scene.  One line keeps the #217 fire/reload replay above untouched.
                 ReplayRemoteReloadScene(peer, lease, slot, visual, flags);
-                // lane #229: the LifeOrb overhead/burst is driven by the footer state bit6 level
-                // latch and by the same reload operation edge above (no second release bit is
-                // added; the level seen before this sample decides whether the burst was armed).
                 ReplayRemoteLifeOrb(slot, peer, visual);
             }
             catch (Exception e) { LogGunVfxFailure("replay", e); }
@@ -3739,20 +3737,14 @@ namespace EtgMultiplayer
                 Mathf.Round(value.z / grid) * grid);
         }
 
-        private bool ReloadSceneEventFresh(ref ushort lastOperationId, ref float lastAt,
-            ushort operationId)
+        private bool ReloadSceneEventFresh(ref uint? lastPoseSequence, uint poseSequence)
         {
-            // A footer sample is read again on every render frame until the next pose arrives, so
-            // a set event bit may only dispatch once per (operation id, kind).  Two real events
-            // of one kind always carry different operation ids (capture bumps it outside a
-            // reload; a reload can only dig/shield once).
-            if (operationId == lastOperationId && Time.unscaledTime - lastAt < 0.5f)
+            if (lastPoseSequence == poseSequence)
             {
                 reloadSceneDedup++;
                 return false;
             }
-            lastOperationId = operationId;
-            lastAt = Time.unscaledTime;
+            lastPoseSequence = poseSequence;
             return true;
         }
 
@@ -3767,7 +3759,7 @@ namespace EtgMultiplayer
             {
                 if ((flags & (1 << GunVfxReloadSceneSpawnOnReload)) != 0)
                     ReplayRemoteReloadSceneSpawn(peer, lease, slot, visual);
-                if ((flags & (1 << GunVfxReloadSceneShovelDig)) != 0)
+                if (peer.remoteGunId != LifeOrbGunId && (flags & (1 << GunVfxReloadSceneShovelDig)) != 0)
                     ReplayRemoteReloadSceneDig(peer, lease, slot, visual);
             }
             // Gun.CreateAmp runs at the reload start: its own operation edge (independent of the
@@ -3784,8 +3776,8 @@ namespace EtgMultiplayer
         private void ReplayRemoteReloadSceneSpawn(Peer peer, RemoteGunVfxLease lease, int slot,
             RemoteGunVisual visual)
         {
-            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnOperationId,
-                ref lease.lastReloadSceneSpawnAt, peer.remoteOperationId)) return;
+            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnPoseSequence,
+                peer.poseGate.Watermark.PoseSeq)) return;
             reloadSceneRecv++;
             Gun template = GunTemplateFor(peer);
             SpawnObjectOnReloadPressed trigger = template != null
@@ -3830,8 +3822,8 @@ namespace EtgMultiplayer
         private void ReplayRemoteReloadSceneDig(Peer peer, RemoteGunVfxLease lease, int slot,
             RemoteGunVisual visual)
         {
-            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneDigOperationId,
-                ref lease.lastReloadSceneDigAt, peer.remoteOperationId)) return;
+            if (!ReloadSceneEventFresh(ref lease.lastReloadSceneDigPoseSequence,
+                peer.poseGate.Watermark.PoseSeq)) return;
             reloadSceneRecv++;
             Gun template = GunTemplateFor(peer);
             ShovelGunModifier dig = template != null ? template.GetComponent<ShovelGunModifier>() : null;
@@ -4614,33 +4606,18 @@ namespace EtgMultiplayer
         //                                  EtgMultiplayerActiveEffects.cs, written here)
         //   bit7 0x80 reserved             never written by this build, the read side ignores it
         //
-        // Degradation, no revision bump: the footer length (24 + #225's 14-byte secondary block),
-        // the message, the opcode and every offset are untouched, so an older receiver (protocol
-        // 134) keeps reading this byte and only masks 16|32 - it sees bit6 as "no soul": it does
-        // not crash and does not take a wrong path.  An older sender leaves bit6 clear, so this
-        // build reads "no soul" for it.  The level describes the sender's own local gun at this
-        // sample; it is never derived from a sprite id or a clip name.
+        // The level describes the sender's own local gun at this sample. Compatibility 290
+        // carries the independent release pulse in phaseFlags bit7; this state byte and all
+        // footer offsets retain their layout.
         private byte lifeOrbStateBits;
         private const byte LifeOrbSoulStateBit = 0x40;
         private const ushort LifeOrbGunId = 595;
-        // The receiver's per-slot LifeOrb lease.  The level is a latch over received samples:
-        // native order at a reload press is "spawn OnBurstGunVFX -> damage -> ClearSoul", so the
-        // sample that first carries the new reload operation may already read level 0.  The burst
-        // therefore uses the level seen *before* the sample being applied (state.level), while the
-        // reload operation edge itself is #217's operation id (the same edge its reload replay
-        // uses, which survives a lost footer sample).  No second release bit exists on the wire.
         private sealed class RemoteLifeOrbState
         {
             public bool level;
             public GameObject overhead;
             public tk2dBaseSprite overheadSprite;
             public Transform barrelAnchor;
-            // Set when this sample's reload released the burst.  The sender's ClearSoul runs in
-            // the same frame as its footer sample, so that sample (or the next one) can still carry
-            // bit6=1 after the release; without this latch the next sample would Show the overhead
-            // again and read as a leftover of the old effect.
-            public bool awaitClear;
-            public ushort lastReleaseOperationId;
             public long samples;
             public long shown;
             public long released;
@@ -4683,45 +4660,27 @@ namespace EtgMultiplayer
 
         // Local reconstruction of the two Life Orb effects: the template gun of the same id owns the
         // same modifier and therefore the same OverheadVFX/OnBurstGunVFX prefab references (no name
-        // is hardcoded), exactly like #217 rebuilds the gun's own muzzle/reload pools.  The level,
-        // the release edge and the retirement are all footer/operation data the receiver already
-        // has; nothing is inferred from a sprite id.
+        // is hardcoded), exactly like #217 rebuilds the gun's own muzzle/reload pools.
         private void ReplayRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual)
         {
-            if (peer == null || visual.go == null || visual.body == null) return;
+            if (peer == null || peer.remoteGunId != LifeOrbGunId || visual.go == null || visual.body == null) return;
             RemoteLifeOrbState state = LifeOrbStateFor(slot);
             bool level = (peer.remoteGunState & LifeOrbSoulStateBit) != 0;
-            bool reloadEdge = peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
-                && peer.remoteOperationId != state.lastReleaseOperationId;
+            bool release = peer.remotePhase != PhaseFire && (peer.remoteOperationFlags & FlagFireCaptured) == 0
+                && (peer.remoteOperationFlags & FlagLifeOrbRelease) != 0 && peer.poseGate.Watermark.HasPoseSeq
+                && (!peer.hasLifeOrbReleasePose || peer.lastLifeOrbReleasePose != peer.poseGate.Watermark.PoseSeq);
             state.samples++;
             lifeOrbSamples++;
-            bool wasLevel = state.level;
-            // A cleared level ends the release latch; until then a stale bit6 in the sample that
-            // follows the release must not replay the overhead (C5 leftover-effect criterion).
-            if (!level) state.awaitClear = false;
-            // A fresh 0 -> 1 rise after a release is a new soul, not the stale bit6 of the one that
-            // was released: the native can store a soul while the reload is still running (the
-            // overhead then reappears on the sender), so this rise must be allowed to Show again
-            // instead of waiting for the next clear.
-            if (level && !wasLevel) state.awaitClear = false;
-            if (level && state.overhead == null && !state.awaitClear)
-                ShowRemoteLifeOrb(slot, peer, visual, state);
-            if (reloadEdge)
+            if (release)
             {
-                state.lastReleaseOperationId = peer.remoteOperationId;
-                // The burst is armed by the level that was visible before the clear, never by the
-                // sample that already carries level 0 (the same-frame clear race).  Only a real
-                // release raises the latch: a plain reload (no level before it) must not suppress a
-                // soul that gets stored during that reload.
-                if (wasLevel)
-                {
-                    ReleaseRemoteLifeOrb(slot, peer, visual, state);
-                    state.awaitClear = true;
-                }
+                peer.hasLifeOrbReleasePose = true;
+                peer.lastLifeOrbReleasePose = peer.poseGate.Watermark.PoseSeq;
+                ReleaseRemoteLifeOrb(slot, peer, visual, state);
             }
-            else if (!level && wasLevel)
+            if (level && state.overhead == null)
+                ShowRemoteLifeOrb(slot, peer, visual, state);
+            else if (!level && state.overhead != null)
             {
-                // Cleared without a reload sample (gun disabled, lost or stowed): drop it too.
                 RetireLifeOrbOverhead(state);
                 LogLifeOrb("retire", slot, state);
             }

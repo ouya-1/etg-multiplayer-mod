@@ -27,7 +27,7 @@ namespace UnityEngine
     public struct Quaternion { public static Quaternion identity; }
     public static class Time { public static float unscaledTime; }
     public class Transform { public Vector3 position; }
-    public class Component { public Transform transform = new Transform(); }
+    public class Component : Object { public Transform transform = new Transform(); }
     public class GameObject
     {
         public PickupObject pickup;
@@ -74,8 +74,15 @@ public class Gun : PickupObject
 public class PlayerItem : PickupObject { public bool ForceAsExtant; }
 public class PassiveItem : PickupObject { }
 public class GunInventory { public readonly List<Gun> AllGuns = new List<Gun>(); }
+public static class ArkController { public static bool IsResettingPlayers; }
+public sealed class GunberMuncherController : Component
+{
+    public Gun m_first, m_second;
+    public bool IsProcessing, ShouldGiveReward;
+}
 public class PlayerController
 {
+    public object healthHaver = new object();
     public GunInventory inventory = new GunInventory();
     public Gun CurrentGun { get { return inventory.AllGuns.Count == 0 ? null : inventory.AllGuns[0]; } }
     public Vector2 CenterPosition;
@@ -129,14 +136,21 @@ namespace EtgMultiplayer
             public byte[] transactions;
         }
         private enum NpcDebitEvidence { Prepared, Removed, Uncertain }
+        private enum NpcRewardEvidence { None, Returned }
         private sealed class NpcContribution
         {
-            public Guid id; public int inventoryIndex; public NpcDebitEvidence debit;
+            public Guid id, participant, operation; public uint epoch; public int inventoryIndex, floor; public NpcDebitEvidence debit;
             public RecoveryEquipment equipment;
+            public NpcRewardEvidence rewardEvidence;
+            public NpcGunPayment payment;
         }
-        private sealed class NpcGunPayment
-        { public Component owner; public Gun gun; public PlayerController player; public bool removed; }
-        private sealed class NpcGunAction { public FsmStateAction action; public bool current = true; }
+        private sealed class NpcGunAction
+        {
+            public FsmStateAction action; public bool current = true;
+            public PlayerController player; public object dungeon; public uint epoch; public int floor;
+        }
+        private static readonly System.Reflection.FieldInfo NpcMuncherFirst = typeof(GunberMuncherController).GetField("m_first");
+        private static readonly System.Reflection.FieldInfo NpcMuncherSecond = typeof(GunberMuncherController).GetField("m_second");
         private sealed class NpcTradeAction
         {
             public NpcGunAction action; public Component service; public Gun gun; public GunInventory inventory;
@@ -145,10 +159,7 @@ namespace EtgMultiplayer
         }
         // NpcRewardOrigin is the real production nested type, inlined by the runner (it carries the
         // epoch/floor/generation identity NpcRewardOriginCurrent keys on) -- never a fixture stub.
-        // Shape limited to what the extracted retry path reads (.origin). The full production type
-        // (src/EtgMultiplayerNpcRewardDelivery.cs:11-18) also carries grounded/entry/routing fields
-        // that no inlined member under test touches; reward *routing* is out of this fixture's scope.
-        private sealed class NpcRewardDelivery { public NpcRewardOrigin origin; }
+        private sealed class NpcRewardDelivery { public NpcRewardOrigin origin; public DebrisObject grounded; }
         // Real checkpoint envelope shapes (src/EtgMultiplayerHostCheckpointState.cs:21-65), so the
         // genuine floor-boundary consumer runs instead of a hand-written stage.
         private sealed class CheckpointPlayer { public byte[] npcTransactions = new byte[0]; }
@@ -182,6 +193,7 @@ namespace EtgMultiplayer
         private bool pickupAcquisitionReady = true, applyingPickupGrant, spawningSharedPickup;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
+        private bool settlementPending, settlementFinalized, ClientRecoveryBlocked, CheckpointLocalBlocked;
         private object currentFloorDescriptor = new object();
         private Guid participantId, incomeBranchAuthority, branch;
         private uint sessionEpoch = 44, currentEnvelopeBinding = 7;
@@ -216,6 +228,8 @@ namespace EtgMultiplayer
         partial void AuthorizeNpcNestedPickup(PickupObject pickup, PlayerController player, ref bool admitted);
         partial void ObserveNpcAcquisitionObject(PickupAcquisition attempt, PickupObject result);
         partial void HandleAuthorizedNpcGrounded(PickupObject pickup, DebrisObject debris, ref bool handled);
+        partial void AuthorizedNpcRewardGate(PickupObject pickup, ref bool handled, ref bool blocked);
+        partial void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled);
 
         private void Switch() { Instance = this; GameManager.Instance = world; }
         private Guid CurrentBranchId() { return branch; }
@@ -234,11 +248,6 @@ namespace EtgMultiplayer
         { return nativeAdmits && inReach; } // Native component/pose validation remains a stated fixture boundary.
         private bool NpcRemoteInReach(int slot, Vector2 target, float maximum, out Peer remote)
         { remote = null; return inReach; }
-        private static bool HarmlessUnreservedNpcTrade(NpcTrade trade)
-        {
-            return trade.result == null && trade.proposedResult == null && trade.claim == NpcTradeClaim.None
-                && trade.payments.All(p => !p.authorized && (p.local == NpcTradeLocalPayment.Waiting || p.local == NpcTradeLocalPayment.Cancelled));
-        }
         private void SendRunPacket(byte[] packet, PeerHandle destination) { sent.Add(packet); }
         // The shipped reporter is a bounded budget (src/EtgMultiplayerNpcInteraction.cs:80-84:
         // `if (npcInteractionErrors++ < 8)`). Mirroring it here is what makes a routine
@@ -394,8 +403,11 @@ namespace EtgMultiplayer
         }
         private NpcTradeAction PrepareAction(NpcTrade trade, Guid payment)
         {
-            NpcGunAction entry = new NpcGunAction { action = new FsmStateAction() };
-            NpcTradeAction pending = new NpcTradeAction { action = entry, service = new Component(), gun = world.PrimaryPlayer.CurrentGun,
+            NpcGunAction entry = new NpcGunAction { action = new FsmStateAction(), player = world.PrimaryPlayer,
+                dungeon = world.Dungeon, epoch = sessionEpoch, floor = myFloor };
+            NpcTradeAction previous = npcTradeActions.Values.FirstOrDefault(value => value.operation == trade.id);
+            Component service = previous != null ? previous.service : trade.kind == 1 ? new GunberMuncherController() : new Component();
+            NpcTradeAction pending = new NpcTradeAction { action = entry, service = service, gun = world.PrimaryPlayer.CurrentGun,
                 inventory = world.PrimaryPlayer.inventory, operation = trade.id, payment = payment };
             npcTradeActions.Add(entry, pending);
             entry.action.enter = delegate
@@ -407,9 +419,11 @@ namespace EtgMultiplayer
                 npcGunActionCall = entry;
                 try
                 {
-                    NpcGunPayment debit = new NpcGunPayment { owner = pending.service, gun = pending.gun, player = world.PrimaryPlayer };
+                    NpcGunPayment debit = new NpcGunPayment { plugin = this, owner = pending.service, gun = pending.gun,
+                        player = world.PrimaryPlayer, inventory = pending.inventory, dungeon = world.Dungeon, epoch = sessionEpoch, floor = myFloor };
                     bool admitted = true; RequireNpcPaymentAuthority(debit, ref admitted); if (!admitted) return;
-                    NpcContribution record = new NpcContribution { inventoryIndex = 0, equipment = CaptureRecoveryEquipment(pending.gun) };
+                    NpcContribution record = new NpcContribution { inventoryIndex = 0, equipment = CaptureRecoveryEquipment(pending.gun),
+                        participant = participantId, epoch = sessionEpoch, floor = myFloor, payment = debit };
                     BindAuthorizedNpcContribution(debit, record, ref admitted); if (!admitted) return;
                     npcContributions.Add(record); if (!PersistLocalNpcTrades()) return;
                     EnterNpcPaymentNativeScope(debit);
@@ -491,7 +505,7 @@ namespace EtgMultiplayer
             client.QueueNpcTradeRequest(trade, NpcTradeCommand.Ack, Guid.Empty); Pump(host, client);
             Check(NpcTradeCodec.Find(client.npcTrades, trade.id).claim == NpcTradeClaim.Acknowledged, "ACK is durable at both peers");
             host.Switch(); host.npcTrades.Clear(); host.npcTradeLoadedBranch = Guid.Empty;
-            Check(host.EnsureNpcHostTransactions() && host.npcTrades[0].claim == NpcTradeClaim.Acknowledged,
+            Check(host.EnsureNpcHostTransactions() && host.npcTrades.Count == 1 && host.npcTrades[0].claim == NpcTradeClaim.Acknowledged,
                 "actual within-branch reader consumes ACK before later decisions");
             Check(host.nextPickupNetId == 201, "reader restores pickup ID high watermark");
             host.world.PrimaryPlayer.inventory.AllGuns.Add(new Gun { PickupObjectId = 55 }); host.npcTradeLoadedBranch = Guid.Empty;
@@ -577,6 +591,25 @@ namespace EtgMultiplayer
             client.Switch(); client.incomeBranchAuthority = Guid.Empty;
             Check(!client.NpcTradeStorageReady(), "locally generated branch is not a host authorization fallback");
         }
+        private static void ArkResetPickupGate()
+        {
+            EtgMultiplayerPlugin client = Pair()[1];
+            Gun reward = new Gun { PickupObjectId = 99 };
+            client.npcTradeRewardObjects.Add(reward, new NpcTradeReward { pickup = reward });
+            client.applyingPickupGrant = true;
+            Check(!EquipmentPickupPrefix(reward, client.world.PrimaryPlayer),
+                "actual pickup prefix refuses unrelated nested private reward outside Ark reset");
+            try
+            {
+                ArkController.IsResettingPlayers = true;
+                Check(EquipmentPickupPrefix(reward, client.world.PrimaryPlayer),
+                    "actual pickup prefix permits Ark reset before nested private reward arbitration");
+            }
+            finally { ArkController.IsResettingPlayers = false; }
+            Check(!EquipmentPickupPrefix(reward, client.world.PrimaryPlayer),
+                "actual pickup prefix restores nested private reward refusal after Ark reset");
+        }
+
         private static void ApplyFailureRecoveryAndNestedGrant()
         {
             EtgMultiplayerPlugin[] pair = Pair(); EtgMultiplayerPlugin host = pair[0], client = pair[1];
@@ -1002,16 +1035,24 @@ namespace EtgMultiplayer
         }
         public static int Main(string[] args)
         {
+            int testFailures = 0, testErrors = 0;
             try
             {
                 fixtureRoot = args[0]; Directory.CreateDirectory(fixtureRoot);
+                ArkResetPickupGate();
                 NormalAndDuplicateFlow(); ReusableServiceWithoutReceipt(); RefusalsAndLostReplies(); ApplyFailureRecoveryAndNestedGrant();
                 DelayedPredecessorAndPose(); CrashPreimageAndEarlyDrop(); WriteThenContextChange();
                 Issue10OlderFloorReconciliation();
-                Console.WriteLine("NPC_TRADE_ADAPTER_PASS checks=" + checks + " nativeUnity=false realTransport=false storageCodecFixture=true");
-                return 0;
             }
-            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+            catch (Exception error)
+            {
+                if (error.Message.StartsWith("ASSERT: ", StringComparison.Ordinal)) testFailures++;
+                else testErrors++;
+                Console.Error.WriteLine(error);
+            }
+            Console.WriteLine("NPC_TRADE_ADAPTER checks=" + checks + " failures=" + testFailures + " errors=" + testErrors
+                + " nativeUnity=false realTransport=false storageCodecFixture=true");
+            return testErrors != 0 ? 2 : testFailures != 0 ? 1 : 0;
         }
     }
 }

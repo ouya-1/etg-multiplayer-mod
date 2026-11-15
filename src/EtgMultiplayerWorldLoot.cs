@@ -676,7 +676,8 @@ namespace EtgMultiplayer
                     groundLootTracePickups++;
                     swept++;
                     if (pickup == null || pickup.gameObject == null) continue;
-                    if (!pickup.gameObject.activeInHierarchy) verdict = "inactive";
+                    if (RegisterNpcPersonalMimicDrop(pickup)) verdict = "npc-personal";
+                    else if (!pickup.gameObject.activeInHierarchy) verdict = "inactive";
                     else if (pickup.sprite == null) verdict = "no-sprite";
                     else if (!pickup.sprite.enabled) verdict = "sprite-off";
                     DebrisObject debris = null;

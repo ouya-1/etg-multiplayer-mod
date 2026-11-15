@@ -596,6 +596,10 @@ namespace EtgMultiplayer
         private void EnqueueDeferredPickupOutcome(int id, PickupOutcome outcome)
         { deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome)); }
         private bool RecordNpcPickupDecision(PickupObject pickup, bool result) { return result; }
+        private sealed class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
+        private static NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
+        private bool CanUseLocalNpc(PlayerController player)
+        { throw new NotSupportedException("Personal NPC rewards are outside the jail fixture"); }
         private void AuthorizeNpcNestedPickup(PickupObject pickup, PlayerController player, ref bool admitted) { }
         private void NpcRewardPickupGate(PickupObject pickup, ref bool blocked) { }
         private void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled) { }

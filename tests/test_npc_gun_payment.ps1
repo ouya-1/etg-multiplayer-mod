@@ -115,6 +115,7 @@ if ($Contributions) {
     $native += $pastNames[0].Value
     $native += Method 'EtgMultiplayerFloors.cs' 'internal static bool IsPastScene('
     $native += Method 'EtgMultiplayerFloors.cs' 'private static bool ValidPastRoute('
+    $native += Method 'EtgMultiplayerFloors.cs' 'private static bool ValidShortcutRoute('
     foreach ($signature in @('private sealed class RecoveryDrop', 'private sealed class ClientRecoveryJournal')) {
         $native += Method 'EtgMultiplayerRecoveryJournal.cs' $signature $true
     }
@@ -277,10 +278,12 @@ if ($Contributions) {
     foreach ($mutation in @(
         @{name='checkpoint-mode-write'; before='writer.Write(checkpoint.floor.bossRushMode);'; after='writer.Write((byte)0);'},
         @{name='checkpoint-mode-read'; before='bossRushMode = reader.ReadByte()'; after='bossRushMode = (byte)(reader.ReadByte() * 0)'},
-        @{name='checkpoint-version'; before='private const ushort HostCheckpointFormat = 13;'; after='private const ushort HostCheckpointFormat = 12;'},
+        @{name='checkpoint-version'; before='private const ushort HostCheckpointFormat = 14;'; after='private const ushort HostCheckpointFormat = 13;'},
         @{name='client-version'; before='private const ushort ClientJournalFormat = 13;'; after='private const ushort ClientJournalFormat = 12;'},
         @{name='checkpoint-past-mode'; before='writer.Write(checkpoint.floor.pastMode);'; after='writer.Write((byte)0);'},
-        @{name='checkpoint-ark-reset'; before='writer.Write(checkpoint.floor.arkReset);'; after='writer.Write((byte)0);'}
+        @{name='checkpoint-ark-reset'; before='writer.Write(checkpoint.floor.arkReset);'; after='writer.Write((byte)0);'},
+        @{name='checkpoint-shortcut'; before='writer.Write(checkpoint.floor.shortcutFloor);'; after='writer.Write((byte)0);'},
+        @{name='checkpoint-shortcut-first'; before='writer.Write(checkpoint.floor.firstShortcutFloor);'; after='writer.Write(false);'}
     )) {
         if ([regex]::Matches($codec, [regex]::Escape($mutation.before)).Count -ne 1) {
             throw "NPC_CHECKPOINT_MUTATION_NOT_UNIQUE: $($mutation.name)"

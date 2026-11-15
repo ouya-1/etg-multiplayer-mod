@@ -35,6 +35,7 @@ namespace EtgMultiplayer
         public List<int> DuctTapeMergedGunIDs;
         public bool HasBeenPickedUp;
         public bool HasEverBeenAcquiredByPlayer;
+        public bool IsMinusOneGun;
         public int ammo;
         public int ClipShotsRemaining;
         public int ClipCapacity;
@@ -275,6 +276,13 @@ namespace EtgMultiplayer
                 "an out of range pickup id is still refused");
 
             byte[] good = EncodePickupState(CapturePickupState(new BankBagShapedItem { PickupObjectId = 431 }));
+            foreach (byte flag in new byte[] { 32, 64, 128 })
+            {
+                byte[] invalidFlags = (byte[])good.Clone();
+                invalidFlags[3] |= flag;
+                Check(DecodePickupState(invalidFlags, 0, invalidFlags.Length) == null,
+                    "undefined equipment flag is still refused: " + flag);
+            }
             byte[] badTag = (byte[])good.Clone();
             badTag[badTag.Length - 1] = 9;
             Check(DecodePickupState(badTag, 0, badTag.Length) == null, "an unknown wire tag is still refused");

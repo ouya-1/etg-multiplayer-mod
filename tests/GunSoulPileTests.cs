@@ -70,6 +70,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static class ArkController { public static bool IsResettingPlayers { get { return false; } } }
+        private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
         public static EtgMultiplayerPlugin Instance;
         public bool sessionStarted;
         private bool localDowned;

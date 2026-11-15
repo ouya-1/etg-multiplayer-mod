@@ -81,6 +81,7 @@ namespace EtgMultiplayer
                             state.mergedGunIds.Add(id);
                 if (gun.HasBeenPickedUp) state.flags |= 1;
                 if (gun.HasEverBeenAcquiredByPlayer) state.flags |= 8;
+                if (gun.IsMinusOneGun) state.flags |= 16;
                 state.ammo = Math.Max(0, gun.ammo);
                 state.clip = Math.Max(0, gun.ClipShotsRemaining);
             }
@@ -179,7 +180,7 @@ namespace EtgMultiplayer
                         state.mergedGunIds.Add(mergedId);
                     }
                     int count = reader.ReadUInt16();
-                    if (state.kind < 1 || state.kind > 4 || (state.flags & ~15) != 0
+                    if (state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0
                         || state.ammo < 0 || state.ammo > 1000000 || state.clip < 0 || state.clip > 1000000
                         || !IsFinite(state.timeCooldown) || state.timeCooldown < 0f || state.timeCooldown > 1e6f
                         || !IsFinite(state.damageCooldown) || state.damageCooldown < 0f || state.damageCooldown > 1e7f
@@ -267,6 +268,12 @@ namespace EtgMultiplayer
                 ReconstructMergedVolley(gun, state);
                 gun.HasBeenPickedUp = inventory || (state.flags & 1) != 0;
                 gun.HasEverBeenAcquiredByPlayer = inventory || (state.flags & 8) != 0;
+                gun.IsMinusOneGun = (state.flags & 16) != 0;
+                if (gun.IsMinusOneGun)
+                {
+                    gun.CanBeDropped = false;
+                    gun.CanBeSold = false;
+                }
                 gun.ammo = state.ammo;
                 if (inventory) gun.ClipShotsRemaining = Math.Min(state.clip, gun.ClipCapacity);
             }
