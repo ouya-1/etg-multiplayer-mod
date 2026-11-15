@@ -63,6 +63,7 @@ namespace EtgMultiplayer
         }
 
         private uint LocalOriginBinding() { return (uint)(10 + (IsClient ? mySlot : 0)); }
+        private void RetirePlayerMeshes(int slot) { }
 
         private PlayerShotOwnerLease FixtureLease()
         {

@@ -34,6 +34,14 @@ pwsh -NoProfile -File tests/test_player_mesh_owner_temp.ps1 -Out "$env:TEMP/etgm
 
 故意不改协议字段、不增加owner系统、不恢复旧mesh、不扩网络可靠性。接收End先于片段时同owner墓碑仍压住迟到帧；只在共享owner退休/替换或全局Clear后释放。普通同身份重启仍恢复ACK104水位，不能归类为id归零缺陷。
 
+## 组合依赖边界
+
+Admission共享模型已有`HitHistory`和`hitHistories`，新runner同时排除二者，使用`PlayerMeshOwnerBoundary.cs`的定义。成员来源列表显式传入`Select-Members`，元数据构造与Add分行；异常保存类型、调用栈与InvocationInfo。r1/r2/r3均在编译前失败，不计行为证据，原TEMP结果保留；executor报告r3停在元数据构造、尚未执行Add，已反驳List为空猜测，null具体属性待定位。r3清理疑有活跃消费者，由executor报告范围，不绕过保护删除。
+
+非mesh的Production、Model、AfterImage、Lease和LegacyLease五份边界只增加空`RetirePlayerMeshes(int slot)`。LegacyLease由Render、DelayStep、Allocations复用；Production也由Relay/Admission/Recovery入口复用。只满足真实lease新增调用的编译依赖，不模拟mesh退休，也不以此证明mesh效果。HybridSourceClock、AllocA1Pilot和ReflectionPause仅抽取头部/源时钟成员，不含退休方法，无需增加此桩。旧runner的hash/环境限制未在本轮治理，未运行任何入口。
+
+旧`test_player_mesh_lease_temp.ps1`保留#849/#987全部用例和真负控要求，按实际End方法签名选择新旧切片。新签名侧额外原文提取共享owner接纳、有效性、退休及销毁成员（包含所有Try重载）；`PlayerMeshLeaseOwnerBoundary.cs`仅提供固定已接纳host0、floor4、binding10、session/epoch和整数transport handle，并将旧单参调用接至真实新签名。此边界不执行Hello/envelope/rebind，相关行为仍属本票22例；旧签名负控不引入新owner依赖。新增生成切片与负控lease源码输出均登记原finally清理，未改变旧断言或旧结果。
+
 ## 输出与清理
 
 result记录实际Git HEAD/基线commit、编译/执行exit、严格摘要与AST结果，无hash/identity回执。每个control保提取成员路径/行号/重载签名，以及Hello成员来源。生成源码、完整输入副本、exe全部登记，finally核输出绝对路径、祖先非reparse、owner与活跃消费者后逐文件清理；不递归、不碰local/原生资源/其他worktree。保留result、编译/测试日志与来源spans。结果尚未取得，待独立执行与Carson审查。
