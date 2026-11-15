@@ -161,7 +161,26 @@ namespace EtgMultiplayer
                 if (!WeaponDescriptorOriginCurrent(peer, visual.origin)) return;
                 bool startEdge = (flags & 1) != 0 && operation != record.lastStartOperation;
                 if ((flags & 1) != 0 && !startEdge) record.duplicateStarts++;
-                if (!startEdge && (record.muzzlePool != null || record.sharedVfxDeferred)) return;
+                if (!startEdge)
+                {
+                    if (record.muzzlePool != null || record.sharedVfxDeferred) return;
+                    GunVisualResource resource;
+                    if (!gunVisualResources.TryGetValue(peer.remoteGunId, out resource)
+                        || resource.nativeGun == null || !resource.nativeGun.usesContinuousMuzzleFlash) return;
+                    ProjectileModule module = resource.nativeGun.DefaultModule;
+                    if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Beam) return;
+                    VFXPool source = resource.nativeGun.muzzleFlashEffects;
+                    if (source == null || source.type == VFXPoolType.None || source.effects == null) return;
+                    bool hasEffects = false;
+                    for (int group = 0; group < source.effects.Length; group++)
+                    {
+                        VFXComplex complex = source.effects[group];
+                        if (complex == null || complex.effects == null || complex.effects.Length == 0) continue;
+                        hasEffects = true;
+                        break;
+                    }
+                    if (!hasEffects) return;
+                }
                 StartRemoteGunPresentation(slot, peer, descriptor, visual, record, operation, startEdge);
             }
             catch (Exception e)
