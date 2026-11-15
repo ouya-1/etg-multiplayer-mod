@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)三十票含链/口焰PR1114；相机1115/PR1116续验，保667/987。[NPC](npc-interaction-audit-20261115.md)二十五票；Ox格式15待合核、商店/Blockner继续。[流程](multiplayer-flow-audit-20261115.md)菜单/选角/取消/保护/Clone合关；换房1108为3/3离线、广播1110为0/3；五合成FAIL/旧252/49保。源码306，全量/跨接力未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)三十票含链/口焰PR1114；相机1115/PR1116续验，保667/987。[NPC](npc-interaction-audit-20261115.md)二十六票；商店/Blockner返修，续Winchester。[流程](multiplayer-flow-audit-20261115.md)菜单/选角/取消/保护/Clone合关；换房1108为3/3离线、广播1110为0/3；五合成FAIL/旧252/49保。源码307，全量/跨接力未完、实机未验、安装271。
