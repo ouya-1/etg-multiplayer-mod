@@ -18,7 +18,7 @@ pwsh -NoProfile -File tests/test_recovery_completion.ps1 -NegativeControl old-da
 ## 新用例
 
 - journal/checkpoint 两条路径，各自真实执行完整 Capture/Require/Apply/Publish completion 和共享 RestoreCoopPlayerNative；普通角色、Robot、已有生命、仅甲，以及保存保护、debug god、无旧 coop owner 的 recoverySavedPreventDamage true/false。
-- 每个原生端点调用前后观测保护：进入 ghost 恢复时为 true，ghost 退出、输入处理、invulnerability 均仍受保护；只有既有最后保护写回恢复最终值。期间 Managed（含 flags/waiting）不提前发布，成功后相同 ACK 不重放。
+- 每个接入 CompletionNative.Run 的替身端点调用前后观测保护：进入 ghost 恢复时为 true，ghost 退出、输入处理、invulnerability 均仍受保护；只有既有最后保护写回恢复最终值。未插桩端点及 Unity 内部过程不在观测范围。期间 Managed（含 flags/waiting）不提前发布，成功后相同 ACK 不重放。
 - 失败注入：ghost helper 入口前后、ghost input 段后、invulnerability 后、RecoveryInput 释放后、最终保护写入前后。检查未发布、未持久化、失败实例被保留、相同 ACK/新 nonce 不重放。旧健康写回退休用例及其余 fault/retire 用例保留。
 - `old-damage-order` 只在生成的完整 completion 副本恢复旧的提前 `nativeDamage=coopDamage` 和旧 helper 参数；要求编译成功、testExit=1，并命中 `completion-damage-order-revive-journal-normal`，失败原因包含真实保护不一致。编译错误、任意其它断言失败不代目标负控。
 
