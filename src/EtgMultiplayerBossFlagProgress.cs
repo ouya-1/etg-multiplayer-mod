@@ -13,6 +13,7 @@ namespace EtgMultiplayer
         private const byte MsgBossFlagProgressAck = 0xEA;
         private const float BossFlagProgressRetryInterval = 0.35f;
         private static readonly HashSet<GungeonFlags> sharedBossFlags = new HashSet<GungeonFlags> {
+            GungeonFlags.TUTORIAL_KILLED_MANFREDS_RIVAL,
             GungeonFlags.BOSSKILLED_BULLET_KING, GungeonFlags.BOSSKILLED_BULLET_BROS,
             GungeonFlags.BOSSKILLED_GATLING_GULL, GungeonFlags.BOSSKILLED_MEDUZI,
             GungeonFlags.BOSSKILLED_BASHELLISK, GungeonFlags.BOSSKILLED_TANK,
@@ -52,6 +53,8 @@ namespace EtgMultiplayer
         private WireSessionKey bossFlagProgressRun;
         private uint bossFlagProgressEvent;
 
+        partial void NoteNpcBlocknerReward(GungeonFlags flag);
+
         private void RefreshBossFlagProgressRun()
         {
             WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
@@ -84,6 +87,7 @@ namespace EtgMultiplayer
             manager.SetFlag(flag, value);
             EtgMultiplayerPlugin plugin = Instance;
             if (!value || !sharedBossFlags.Contains(flag) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            plugin.NoteNpcBlocknerReward(flag);
             plugin.PublishBossFlagProgress((int)flag, 0);
         }
 

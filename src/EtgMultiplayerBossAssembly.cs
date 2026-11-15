@@ -112,6 +112,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || room == null || room.area == null
                 || room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS) return null;
+            if (room.GetRoomName() == "ManfredsRivalRoom01") return null;
             int key = NetworkRoomKey(room.area.basePosition);
             BossAssembly gate;
             if (bossAssemblies.TryGetValue(key, out gate) && gate.bound) return gate;
