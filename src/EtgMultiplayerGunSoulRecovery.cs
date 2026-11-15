@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -15,6 +16,7 @@ namespace EtgMultiplayer
         private int nextGunSoulPileRecoveryId;
         private bool gunSoulRecoveryPickupActive;
         private PendingGunSoulRecoveryWorld pendingGunSoulRecoveryWorld;
+        private GunSoulRecoveryRevival gunSoulRecoveryRevival, startingGunSoulRecoveryRevival;
 
         private sealed class GunSoulRecovery
         {
@@ -54,6 +56,76 @@ namespace EtgMultiplayer
             public readonly List<GunSoulBonfireRecovery> bonfires = new List<GunSoulBonfireRecovery>();
         }
 
+        private sealed class GunSoulRecoveryRevival
+        {
+            public PlayerController player;
+            public DungeonData data;
+            public GunSoulRecovery saved;
+            public int deaths, floor;
+            public uint epoch, sequence;
+            public Vector3 position;
+            public GunSoulRecoveryNativeIterator resurrection, landing;
+            public bool completed, failed;
+        }
+
+        private sealed class GunSoulRecoveryNativeIterator : IEnumerator, IDisposable
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+            private readonly GunSoulRecoveryRevival revival;
+            private readonly IEnumerator native;
+            private object current;
+            private bool disposed;
+            public bool completed;
+
+            public GunSoulRecoveryNativeIterator(EtgMultiplayerPlugin plugin,
+                GunSoulRecoveryRevival revival, IEnumerator native)
+            {
+                this.plugin = plugin; this.revival = revival;
+                this.native = new ScopedNativeIterator<PlayerController>(native, revival.player,
+                    () => plugin.cookieRevivingPlayer, player => plugin.cookieRevivingPlayer = player, null);
+            }
+
+            public object Current { get { return current; } }
+
+            public bool MoveNext()
+            {
+                if (disposed) return false;
+                try
+                {
+                    if (revival.failed || !plugin.GunSoulRecoveryRevivalCurrent(revival))
+                    {
+                        Dispose();
+                        return false;
+                    }
+                    if (native.MoveNext())
+                    {
+                        current = native.Current;
+                        return true;
+                    }
+                    completed = true;
+                    Dispose();
+                    return false;
+                }
+                catch (Exception error)
+                {
+                    revival.failed = true;
+                    plugin.SetRecoveryError("Gun Soul native revival failed: " + error.Message);
+                    Dispose();
+                    return false;
+                }
+            }
+
+            public void Reset() { throw new NotSupportedException(); }
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                if (!completed) revival.failed = true;
+                ((IDisposable)native).Dispose();
+            }
+        }
+
         private void InstallGunSoulRecoveryHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
@@ -66,6 +138,17 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(ExtraLifeItem), "Update"),
                 prefix: new HarmonyMethod(hooks, "GunSoulRecoveryBonfirePrefix"),
                 finalizer: new HarmonyMethod(hooks, "GunSoulRecoveryBonfireFinished"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "CoopResurrectInternal"),
+                postfix: new HarmonyMethod(hooks, "GunSoulRecoveryResurrectionPostfix"));
+        }
+
+        public static void GunSoulRecoveryResurrectionPostfix(PlayerController __instance, ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            GunSoulRecoveryRevival revival = plugin == null ? null : plugin.startingGunSoulRecoveryRevival;
+            if (revival == null || revival.player != __instance) return;
+            revival.resurrection = new GunSoulRecoveryNativeIterator(plugin, revival, __result);
+            __result = revival.resurrection;
         }
 
         public static void GunSoulRecoveryDeathPostfix(PlayerController __instance)
@@ -268,6 +351,108 @@ namespace EtgMultiplayer
             player.HandleDarkSoulsHollowTransition(saved.hollow);
         }
 
+        private bool GunSoulRecoveryRevivalCurrent(GunSoulRecoveryRevival revival)
+        {
+            GameManager manager = GameManager.Instance;
+            return gunSoulRecoveryRevival == revival && sessionStarted && sessionEpoch == revival.epoch
+                && myFloor == revival.floor && manager != null && manager.Dungeon != null
+                && manager.Dungeon.data == revival.data && revival.player != null
+                && manager.PrimaryPlayer == revival.player;
+        }
+
+        private bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved, int journalDeaths, int journalFloor,
+            out uint appliedSequence)
+        {
+            appliedSequence = 0;
+            GunSoulRecoveryRevival revival = gunSoulRecoveryRevival;
+            if (revival != null && (!GunSoulRecoveryRevivalCurrent(revival)
+                || revival.saved != saved || revival.deaths != journalDeaths || revival.floor != journalFloor))
+            {
+                ClearGunSoulRecoveryRevival();
+                revival = null;
+            }
+            if (saved == null || journalFloor != myFloor) return true;
+            if (revival != null && revival.failed) return false;
+            if (revival != null && revival.completed)
+            {
+                appliedSequence = revival.sequence;
+                return true;
+            }
+            try
+            {
+                if (revival == null)
+                {
+                    uint sequence;
+                    Vector3 position;
+                    if (!TryGetGunSoulRecoveryRevival(journalDeaths, out sequence, out position)
+                        || sequence <= saved.personalSequence) return true;
+                    GameManager manager = GameManager.Instance;
+                    PlayerController player = manager.PrimaryPlayer;
+                    revival = new GunSoulRecoveryRevival {
+                        player = player, data = manager.Dungeon.data, saved = saved,
+                        deaths = journalDeaths, floor = journalFloor, epoch = sessionEpoch,
+                        sequence = sequence, position = position };
+                    gunSoulRecoveryRevival = revival;
+                    ProtectForRecovery();
+                    bool ownsSnapshot = coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID();
+                    RestoreCoopPlayerNative(player, false, ownsSnapshot, true, coopSavedCollisions, coopSavedColor, null);
+                    RestoreCoopStatusLayer(player);
+                    PlayerController previousPlayer = cookieRevivingPlayer;
+                    GunSoulRecoveryRevival previousRevival = startingGunSoulRecoveryRevival;
+                    cookieRevivingPlayer = player;
+                    startingGunSoulRecoveryRevival = revival;
+                    try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
+                    finally
+                    {
+                        cookieRevivingPlayer = previousPlayer;
+                        startingGunSoulRecoveryRevival = previousRevival;
+                    }
+                    RequireRecovery(revival.resurrection != null, "Gun Soul native resurrection was not observed.");
+                }
+                if (revival.failed || !revival.resurrection.completed) return false;
+                if (revival.landing == null)
+                {
+                    PlayerController player = revival.player;
+                    pendingTeleporterJournalPosition = null;
+                    player.transform.position = revival.position;
+                    player.Reinitialize();
+                    player.ForceChangeRoom(revival.position.GetAbsoluteRoom());
+                    if (saved.pendingCursedMaximum > 0) player.healthHaver.CursedMaximum = saved.pendingCursedMaximum;
+                    player.HandleDarkSoulsHollowTransition(saved.hollow || saved.pendingCursedMaximum > 0);
+                    if (player.characterIdentity == PlayableCharacters.Robot) player.healthHaver.Armor = 2f;
+                    GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
+                    IEnumerator native = (IEnumerator)AccessTools.Method(typeof(PlayerController), "HandleFallSpawn")
+                        .Invoke(player, new object[] { 0f });
+                    revival.landing = new GunSoulRecoveryNativeIterator(this, revival, native);
+                    player.StartCoroutine(revival.landing);
+                }
+                if (revival.failed || !revival.landing.completed) return false;
+                CommitGunSoulRecoveryRevival(revival.sequence);
+                revival.completed = true;
+                appliedSequence = revival.sequence;
+                return true;
+            }
+            catch (Exception error)
+            {
+                if (revival != null) revival.failed = true;
+                SetRecoveryError("Gun Soul recovery result failed: " + error.Message);
+                return false;
+            }
+        }
+
+        private void ClearGunSoulRecoveryRevival()
+        {
+            GunSoulRecoveryRevival revival = gunSoulRecoveryRevival;
+            gunSoulRecoveryRevival = null;
+            if (revival == null) return;
+            foreach (GunSoulRecoveryNativeIterator routine in new[] { revival.resurrection, revival.landing })
+            {
+                if (routine == null) continue;
+                if (revival.player != null) revival.player.StopCoroutine(routine);
+                routine.Dispose();
+            }
+        }
+
         private PendingGunSoulRecoveryWorld CurrentGunSoulRecoveryWorld()
         {
             PendingGunSoulRecoveryWorld pending = pendingGunSoulRecoveryWorld;
@@ -426,6 +611,7 @@ namespace EtgMultiplayer
 
         private void ClearGunSoulRecoveryWorld()
         {
+            ClearGunSoulRecoveryRevival();
             pendingGunSoulRecoveryWorld = null;
         }
     }
