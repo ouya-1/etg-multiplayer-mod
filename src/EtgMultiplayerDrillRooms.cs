@@ -111,6 +111,7 @@ namespace EtgMultiplayer
 
         private void InstallDrillRoomHooks(Harmony harmony)
         {
+            InstallTeleporterEyeHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "Interact", new Type[] { typeof(PlayerController) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DrillChestInteractPrefix"));
             harmony.Patch(AccessTools.Method(typeof(PaydayDrillItem), "DoEffect"),
@@ -231,7 +232,8 @@ namespace EtgMultiplayer
         {
             ConstructorInfo vector = AccessTools.Constructor(typeof(IntVector2), new Type[] { typeof(int), typeof(int) });
             int vectorIndex = 0;
-            int originIndex = __originalMethod.Name == "RuntimeDuplicateChunk" ? 1 : 2;
+            int originIndex = __originalMethod.Name == "RuntimeDuplicateChunk"
+                || __originalMethod.GetParameters()[0].ParameterType == typeof(IntVector2) ? 1 : 2;
             foreach (CodeInstruction instruction in original)
             {
                 CodeInstruction copy = new CodeInstruction(instruction);
@@ -263,7 +265,8 @@ namespace EtgMultiplayer
             if (creation.HasValue)
             {
                 DrillRoomEvent value = creation.Value;
-                int padding = value.Operation == DrillRoomOperation.Duplicate ? 16 : 6;
+                int padding = value.Operation == DrillRoomOperation.Duplicate ? 16
+                    : value.Operation == DrillRoomOperation.CreepyEye ? 0 : 6;
                 newWidth = Math.Max(oldWidth, value.TargetX + value.Width + padding);
                 newHeight = Math.Max(oldHeight, value.TargetY + value.Height + padding);
             }
@@ -336,7 +339,8 @@ namespace EtgMultiplayer
                     {
                         DrillRoomEvent replay = drillRoomHistory[peer.drillRoomReplayCursor];
                         if (replay.Sequence <= peer.drillRoomReplayCut
-                            && replay.Operation >= DrillRoomOperation.ParticipantEnter)
+                            && replay.Operation >= DrillRoomOperation.ParticipantEnter
+                            && replay.Operation <= DrillRoomOperation.ParticipantRestore)
                         {
                             replay.Operation = DrillRoomOperation.ChestState;
                             replay.ParticipantState = DrillParticipantState.None;
@@ -350,6 +354,16 @@ namespace EtgMultiplayer
             }
             DrillRoomEvent value;
             if (!pendingDrillRoomEvents.TryGetValue(drillRoomAppliedSequence + 1, out value)) return;
+            if (value.Operation == DrillRoomOperation.CreepyEye)
+            {
+                drillReplayCreation = value;
+                try { CreateTeleporterEyeRoom(); }
+                finally { drillReplayCreation = null; }
+                pendingDrillRoomEvents.Remove(value.Sequence);
+                drillRoomAppliedSequence = value.Sequence;
+                SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);
+                return;
+            }
             Dungeon dungeon = manager.Dungeon;
             PaydayDrillItem drill = (PaydayDrillItem)PickupObjectDatabase.GetById(625);
             int key = NetworkRoomKey(new IntVector2(value.TargetX, value.TargetY));
