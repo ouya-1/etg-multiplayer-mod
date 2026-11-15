@@ -14,7 +14,7 @@ namespace EtgMultiplayer
         private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896, Magic = 123;
         private byte mySlot = 1;
         private sealed class GameStats { public byte value; }
-        private sealed class FloorDescriptor { public uint epoch; public int generation, seed, nextIndex; public string scene; public byte bossRushMode, pastMode, arkReset; }
+        private sealed class FloorDescriptor { public uint epoch; public int generation, seed, nextIndex; public string scene; public byte bossRushMode, pastMode, arkReset, shortcutFloor; public bool firstShortcutFloor; }
         private sealed class CheckpointNativeContext { public byte value; }
         private sealed class PlayerRunStats { }
         private sealed class CoopLife { public Guid identity; public int deaths, revivedDeaths, reviveFloor; public bool downed; }
@@ -103,7 +103,18 @@ namespace EtgMultiplayer
                     "host checkpoint preserves Ark route alongside contribution evidence " + reset);
             }
             checkpoint.floor.scene = originalScene; checkpoint.floor.pastMode = checkpoint.floor.arkReset = 0;
-            Check(HostCheckpointFormat == 13, "host checkpoint format carries Ark route fields");
+            Check(HostCheckpointFormat == 14, "host checkpoint format carries Ark and shortcut route fields");
+            for (byte shortcut = 1; shortcut <= 4; shortcut++)
+                foreach (bool first in new[] { false, true })
+                {
+                    checkpoint.floor.shortcutFloor = shortcut;
+                    checkpoint.floor.firstShortcutFloor = first;
+                    decoded = DecodeHostCheckpoint(EncodeHostCheckpoint(checkpoint));
+                    Check(decoded != null && decoded.floor.shortcutFloor == shortcut && decoded.floor.firstShortcutFloor == first
+                        && decoded.players[0].npcContributions[0].id == id && decoded.native.value == 42,
+                        "shortcut checkpoint preserves following NPC evidence " + shortcut + "/" + first);
+                }
+            checkpoint.floor.shortcutFloor = 0; checkpoint.floor.firstShortcutFloor = false;
 
             CheckpointPlayer uploaded = DecodeCheckpointPlayer(EncodeCheckpointPlayer(checkpoint.players[0]));
             Check(NpcCheckpointMatches(uploaded, uploaded.identity, 0, checkpoint.epoch, checkpoint.floor.generation),
@@ -148,8 +159,8 @@ namespace EtgMultiplayer
             Array.Resize(ref bytes, bytes.Length + 1);
             Check(DecodeHostCheckpoint(bytes) == null, "host checkpoint suffix rejected");
             byte[] packed = PackRecoveryFile(1, EncodeHostCheckpoint(checkpoint));
-            packed[4] = 12;
-            Check(UnpackRecoveryFile(1, packed) == null, "old host v12 file is rejected before Ark route decoding");
+            packed[4] = 13;
+            Check(UnpackRecoveryFile(1, packed) == null, "old host v13 file is rejected before shortcut route decoding");
 
             uint issued = checkpoint.epoch + 10;
             RebaseNpcCheckpoint(checkpoint, issued);

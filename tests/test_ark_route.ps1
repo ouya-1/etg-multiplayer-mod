@@ -12,7 +12,15 @@ param(
         'checkpoint-reset', 'restore-mode', 'checkpoint-format', 'compatibility',
         'missing-reset-hook', 'reset-retry', 'drop-reset', 'pickup-reset', 'observe-reset',
         'recovery-reset', 'recovery-repeat', 'recovery-factory-flag', 'ack-factory-health', 'ack-host-down',
-        'applied-admission', 'applied-tick', 'applied-factory-flag', 'same-floor-reset')]
+        'applied-admission', 'applied-tick', 'applied-factory-flag', 'same-floor-reset',
+        'wire-shortcut', 'wire-shortcut-first', 'read-shortcut', 'read-shortcut-first', 'read-reset-mask',
+        'describe-shortcut', 'describe-shortcut-first', 'describe-first-generation', 'shortcut-range',
+        'shortcut-first-without-start', 'shortcut-rush', 'admission-shortcut', 'loader-shortcut-mode',
+        'loader-shortcut-start', 'loader-shortcut-first', 'loader-normal-clear', 'loader-rush-clear',
+        'readiness-shortcut-mode', 'readiness-shortcut-start', 'readiness-shortcut-first',
+        'checkpoint-shortcut', 'checkpoint-shortcut-first', 'checkpoint-read-shortcut', 'checkpoint-read-first',
+        'checkpoint-shortcut-validation', 'checkpoint-first-bool', 'restore-shortcut', 'restore-shortcut-first',
+        'clone-index', 'clone-checkpoint', 'clone-native-load', 'clone-client-index', 'clone-client-load')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -97,7 +105,7 @@ if ($Suite -eq 'entry') {
     if ($NegativeControl -eq 'missing-notice') { $members['ArkEnteredRangePostfix'] = 'public static void ArkEnteredRangePostfix(ArkController __instance) {}' }
     $fixture = Join-Path $PSScriptRoot 'ArkSettlementTests.cs'
 } else {
-    foreach ($name in @('FloorDescriptor', 'FloorWindowState', 'PastSceneNames', 'IsPastScene', 'ValidPastRoute',
+    foreach ($name in @('FloorDescriptor', 'FloorWindowState', 'PastSceneNames', 'IsPastScene', 'ValidPastRoute', 'ValidShortcutRoute',
         'pendingArkReset', 'clientArkReset', 'ArkResetPlayersPrefix', 'ResetArkPlayer', 'DescribeNativeDestination', 'BeginHostFloor',
         'BuildFloorDescriptor', 'AcceptFloorDescriptor', 'NativeFloorDestinationMatches', 'TickExplicitFloor')) {
         $members[$name] = (Read-Member $floors $name).ToString()
@@ -106,13 +114,19 @@ if ($Suite -eq 'entry') {
     foreach ($name in @('FloorDestinationAvailable', 'NativeBossRushFloorMatches', 'InvokeNativeFloorDestination')) {
         $members[$name] = (Read-Member $boss $name).ToString()
     }
+    $clone = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerClone.cs') 'EtgMultiplayerPlugin'
+    foreach ($name in @('CloneSetNextLevelIndex', 'CloneDelayedNextLevel', 'CloneDelayedBossrushFloor')) {
+        $members[$name] = (Read-Member $clone $name).ToString()
+    }
     $checkpoint = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerHostCheckpointState.cs') 'EtgMultiplayerPlugin'
     foreach ($name in @('HostCheckpoint', 'WriteCheckpointString', 'ReadCheckpointString', 'ReadCheckpointBool',
         'ReadCheckpointBytes', 'EncodeHostCheckpoint', 'DecodeHostCheckpoint')) {
         $members[$name] = (Read-Member $checkpoint $name).ToString()
     }
     $continuation = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerHostContinuation.cs') 'EtgMultiplayerPlugin'
-    $members['HandleHostRestoreChunk'] = (Read-Member $continuation 'HandleHostRestoreChunk').ToString()
+    foreach ($name in @('HandleHostRestoreChunk', 'ApplyCheckpointNativeContext')) {
+        $members[$name] = (Read-Member $continuation $name).ToString()
+    }
     $reconnect = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerReconnect.cs') 'EtgMultiplayerPlugin'
     foreach ($name in @('clientRecoveryArkFactoryReset', 'ClientInventoryPreparation', 'ClearClientInventoryPreparation', 'ClientInventoryPreparationMatches',
         'RequireClientInventoryPreparation', 'PrepareRecoveryForFloorLoad')) {
@@ -152,7 +166,7 @@ if ($Suite -eq 'entry') {
         'wire-mode' = @('BuildFloorDescriptor', 'floor.pastMode | (floor.arkReset << 2)', '(floor.arkReset << 2)')
         'wire-reset' = @('BuildFloorDescriptor', 'floor.pastMode | (floor.arkReset << 2)', 'floor.pastMode')
         'read-mode' = @('AcceptFloorDescriptor', 'floor.pastMode = (byte)(packet[7] & 3);', 'floor.pastMode = 0;')
-        'read-reset' = @('AcceptFloorDescriptor', 'floor.arkReset = (byte)(packet[7] >> 2);', 'floor.arkReset = 0;')
+        'read-reset' = @('AcceptFloorDescriptor', 'floor.arkReset = (byte)((packet[7] >> 2) & 3);', 'floor.arkReset = 0;')
         'describe-mode' = @('DescribeNativeDestination', '(GameManager.IsGunslingerPast ? 2 : 0)', '0')
         'describe-reset' = @('DescribeNativeDestination', 'floor.arkReset = pendingArkReset;', 'floor.arkReset = 0;')
         'pending-clear' = @('BeginHostFloor', 'pendingArkReset = 0;', ';')
@@ -162,7 +176,7 @@ if ($Suite -eq 'entry') {
         'checkpoint-mode' = @('EncodeHostCheckpoint', 'writer.Write(checkpoint.floor.pastMode);', 'writer.Write((byte)0);')
         'checkpoint-reset' = @('EncodeHostCheckpoint', 'writer.Write(checkpoint.floor.arkReset);', 'writer.Write((byte)0);')
         'restore-mode' = @('HandleHostRestoreChunk', '|| checkpoint.floor.pastMode != currentFloorDescriptor.pastMode', '')
-        'checkpoint-format' = @('HostCheckpointFormat', '13', '12')
+        'checkpoint-format' = @('HostCheckpointFormat', '14', '13')
         'reset-retry' = @('TickExplicitFloor', 'clientArkReset = 0;', ';')
         'drop-reset' = @('EquipmentDropAllowedPrefix', 'if (ArkController.IsResettingPlayers) return true;', ';')
         'pickup-reset' = @('EquipmentPickupPrefix', 'if (ArkController.IsResettingPlayers) return true;', ';')
@@ -176,6 +190,39 @@ if ($Suite -eq 'entry') {
         'applied-tick' = @('TickExplicitFloor', '(!clientRecoveryRequired || clientRecoveryApplied)', '!clientRecoveryRequired')
         'applied-factory-flag' = @('TickExplicitFloor', 'if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;', ';')
         'same-floor-reset' = @('AcceptFloorDescriptor', 'byte arkReset = !newSession && floor.generation > myFloor && !floor.resume', 'byte arkReset = !newSession && !floor.resume')
+        'wire-shortcut' = @('BuildFloorDescriptor', '(floor.shortcutFloor << 4)', '0')
+        'wire-shortcut-first' = @('BuildFloorDescriptor', '(floor.firstShortcutFloor ? 128 : 0)', '0')
+        'read-shortcut' = @('AcceptFloorDescriptor', 'floor.shortcutFloor = (byte)((packet[7] >> 4) & 7);', 'floor.shortcutFloor = 0;')
+        'read-shortcut-first' = @('AcceptFloorDescriptor', 'floor.firstShortcutFloor = (packet[7] & 128) != 0;', 'floor.firstShortcutFloor = false;')
+        'read-reset-mask' = @('AcceptFloorDescriptor', 'floor.arkReset = (byte)((packet[7] >> 2) & 3);', 'floor.arkReset = (byte)(packet[7] >> 2);')
+        'describe-shortcut' = @('DescribeNativeDestination', 'floor.shortcutFloor = (byte)gm.LastShortcutFloorLoaded;', 'floor.shortcutFloor = 0;')
+        'describe-shortcut-first' = @('DescribeNativeDestination', 'floor.firstShortcutFloor = gm.IsLoadingFirstShortcutFloor;', 'floor.firstShortcutFloor = false;')
+        'describe-first-generation' = @('DescribeNativeDestination', 'floor.firstShortcutFloor = gm.IsLoadingFirstShortcutFloor;', 'floor.firstShortcutFloor = floor.generation == 1;')
+        'shortcut-range' = @('ValidShortcutRoute', 'floor.shortcutFloor <= 4', 'true')
+        'shortcut-first-without-start' = @('ValidShortcutRoute', '(!floor.firstShortcutFloor || floor.shortcutFloor != 0)', 'true')
+        'shortcut-rush' = @('ValidShortcutRoute', '(floor.bossRushMode == 0 || floor.shortcutFloor == 0)', 'true')
+        'admission-shortcut' = @('AcceptFloorDescriptor', '|| !ValidShortcutRoute(floor)', '')
+        'loader-shortcut-mode' = @('InvokeNativeFloorDestination', 'gm.CurrentGameMode = floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;', 'gm.CurrentGameMode = GameManager.GameMode.NORMAL;')
+        'loader-shortcut-start' = @('InvokeNativeFloorDestination', 'gm.LastShortcutFloorLoaded = floor.shortcutFloor;', 'gm.LastShortcutFloorLoaded = 0;')
+        'loader-shortcut-first' = @('InvokeNativeFloorDestination', 'gm.IsLoadingFirstShortcutFloor = floor.firstShortcutFloor;', 'gm.IsLoadingFirstShortcutFloor = false;')
+        'loader-normal-clear' = @('InvokeNativeFloorDestination', 'gm.LastShortcutFloorLoaded = floor.shortcutFloor;', 'if (floor.shortcutFloor != 0) gm.LastShortcutFloorLoaded = floor.shortcutFloor;')
+        'loader-rush-clear' = @('InvokeNativeFloorDestination', 'gm.LastShortcutFloorLoaded = 0;', ';')
+        'readiness-shortcut-mode' = @('NativeBossRushFloorMatches', 'gm.CurrentGameMode == (floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT)', 'true')
+        'readiness-shortcut-start' = @('NativeBossRushFloorMatches', '(floor.shortcutFloor == 0 || gm.LastShortcutFloorLoaded == floor.shortcutFloor)', 'true')
+        'readiness-shortcut-first' = @('NativeBossRushFloorMatches', '(floor.shortcutFloor == 0 || gm.LastShortcutFloorLoaded == floor.shortcutFloor)', '(floor.shortcutFloor == 0 || gm.LastShortcutFloorLoaded == floor.shortcutFloor) && gm.IsLoadingFirstShortcutFloor == floor.firstShortcutFloor')
+        'checkpoint-shortcut' = @('EncodeHostCheckpoint', 'writer.Write(checkpoint.floor.shortcutFloor);', 'writer.Write((byte)0);')
+        'checkpoint-shortcut-first' = @('EncodeHostCheckpoint', 'writer.Write(checkpoint.floor.firstShortcutFloor);', 'writer.Write(false);')
+        'checkpoint-read-shortcut' = @('DecodeHostCheckpoint', 'shortcutFloor = reader.ReadByte()', 'shortcutFloor = (byte)(reader.ReadByte() * 0)')
+        'checkpoint-read-first' = @('DecodeHostCheckpoint', 'firstShortcutFloor = ReadCheckpointBool(reader)', 'firstShortcutFloor = ReadCheckpointBool(reader) && false')
+        'checkpoint-shortcut-validation' = @('EncodeHostCheckpoint', '&& ValidShortcutRoute(checkpoint.floor)', '')
+        'checkpoint-first-bool' = @('DecodeHostCheckpoint', 'firstShortcutFloor = ReadCheckpointBool(reader)', 'firstShortcutFloor = reader.ReadByte() != 0')
+        'restore-shortcut' = @('HandleHostRestoreChunk', '|| checkpoint.floor.shortcutFloor != currentFloorDescriptor.shortcutFloor', '')
+        'restore-shortcut-first' = @('HandleHostRestoreChunk', '|| checkpoint.floor.firstShortcutFloor != currentFloorDescriptor.firstShortcutFloor', '')
+        'clone-index' = @('CloneSetNextLevelIndex', 'manager.SetNextLevelIndex(index);', 'manager.SetNextLevelIndex(1);')
+        'clone-checkpoint' = @('CloneDelayedNextLevel', 'if (plugin.TryBeginHostCheckpoint(plugin.DescribeNativeDestination(null, true), true, null)) return;', ';')
+        'clone-native-load' = @('CloneDelayedNextLevel', 'manager.DelayedLoadNextLevel(delay);', ';')
+        'clone-client-index' = @('CloneSetNextLevelIndex', 'plugin == null || !plugin.sessionStarted || !plugin.IsClient', 'true')
+        'clone-client-load' = @('CloneDelayedNextLevel', 'plugin == null || !plugin.sessionStarted || !plugin.IsClient', 'true')
     }
     if ($NegativeControl -eq 'compatibility') {
         $members['CompatibilityRevision'] = 'public const int CompatibilityRevision = 0;'
@@ -211,12 +258,12 @@ $generatedPath = Join-Path $output 'ArkSourceMembers.cs'
 $executable = Join-Path $output 'ArkTests.exe'
 $scratch = @($generatedPath, $executable) + @($dependencies | ForEach-Object { Join-Path $output $_ })
 $result = [ordered]@{
-    status = 'INCOMPLETE'; issue = 1018; suite = $Suite; negativeControl = $NegativeControl
+    status = 'INCOMPLETE'; issue = $(if ($Suite -eq 'route') { 1034 } else { 1018 }); suite = $Suite; negativeControl = $NegativeControl
     sourceDirectory = $SourceDirectory; decompiledDirectory = [IO.Path]::GetFullPath($DecompiledDirectory)
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false
-    boundary = 'Extracted product entry, complete Accept/Tick, loader, checkpoint envelope, restore admission, three pickup hooks, complete recovery preparation and ACK apply/publish; native ResetPlayers/ResetToFactorySettings source. Engine, readiness, inventory restoration, post-install Applied notification, completion capture/lease validation, player payload, journal serialization, chunk transport and equipment endpoints are stand-ins. No native aiming, Unity, Steam or pixel acceptance.'
+    boundary = 'Extracted product entry, complete Describe/Begin/codec/Accept/Tick, CloneSetNextLevelIndex/CloneDelayedNextLevel/CloneDelayedBossrushFloor, route validators and destination matching, loader, checkpoint envelope, restore admission and native context apply, three pickup hooks, complete recovery preparation and ACK apply/publish; native ResetPlayers/ResetToFactorySettings source. Clone tests supply the native HandleCloneEffect target index formula; its coroutine and transpiler are not executed. Engine, checkpoint barrier capture, delayed loader, native first consumption, readiness outside route matching, inventory restoration, host continuation orchestration, post-install Applied notification, completion capture/lease validation, native context and player payload serialization, journal serialization, chunk transport and equipment endpoints are stand-ins. No native generation, aiming, Unity, Steam or pixel acceptance.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
@@ -225,7 +272,10 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable", $generatedPath, $fixture)
-    if ($Suite -eq 'route') { $arguments += Join-Path $SourceDirectory 'BossRushRoutes.cs' }
+    if ($Suite -eq 'route') {
+        $arguments += Join-Path $SourceDirectory 'BossRushRoutes.cs'
+        $arguments += Join-Path $PSScriptRoot 'ShortcutRouteTests.cs'
+    }
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
