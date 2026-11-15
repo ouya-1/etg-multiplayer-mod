@@ -24,7 +24,9 @@
 
 迟到包交付针对现役 `UseUdpTransport` 不保序路径；不是声称 Steam lane2 FIFO 会正常乱序。这里只在内存中保留真实发包并改变交付次序，未执行 UDP/socket/Unity。时间门限及窗口配对均不验收。楼层重置仅核真实清理入口及新楼层包接收，不把旧楼层包直接越过外层会话/楼层信封准入。
 
-旧 `0bade68d` 预期在同层清场/None接收处出现行为失败；新 `3afa68c2` 预期通过，均待 Fermat 实际执行。编译、提取、启动、异常仍单列基础设施结果，不计行为红。禁止为了预期结果改 fixture 或源；首阻断回传主线/作者。
+Fermat已分别执行旧 `0bade68d` 与新 `3afa68c2`，133项14失败→0；两次errors0、编译退出0，旧test/runner退出1，新退出0。编译、提取、启动、异常仍单列基础设施结果，不计行为红。旧失败保留，未为预期结果修改fixture或源。
+
+最终组合13eaef2b由另一独立执行者完整编译：496源、18引用、63 PNG，0错误/102警告，编译器与runner均退出0。TEMP `issue4-candidate-build-0e11284914fe4e379ea424372626d351`保留result.json及候选DLL，compile scratch已清；未部署。前次0bade68d的495源编译仍为旧组合证据，不代当前。
 
 只执行以下两次具名 case，不执行默认 All，不加 `-IncludeMutations`，不重启原101项和八负控。每次自动使用全新独占 TEMP，旧输出不覆盖；完整 `result.json`、编译/运行日志、checks/failures/errors、两类退出与 runner 退出及 cleanup 均按实际记录。
 
