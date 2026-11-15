@@ -265,7 +265,6 @@ namespace EtgMultiplayer
 
         private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
         {
-            if (tasks.Count == 0) return;
             writer.Write(0x47534b31);
             writer.Write(tasks.Count);
             foreach (NpcGunslingTask task in tasks)

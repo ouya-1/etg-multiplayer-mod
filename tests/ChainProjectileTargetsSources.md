@@ -27,6 +27,8 @@
 
 2026-11-15 #1112 相邻夹具维护基于正常合入 `00e8b51a` 的产品：共享模型新增Homing/Bore/Spawn所需的空Chain安装依赖和命中房间模型；本入口定义 `PLAYER_PROJECTILE_TARGETS_CHAIN`，排除共享空Chain类、简化刚体及GetAbsoluteRoom扩展，继续只编译完整原生Chain抽取、本套刚体和原生查房方法，避免重复类或扩展。本套18项冻结逻辑、真基线、负控预期及既有独立完成结果不改、不重跑；本轮仅编辑依赖与runner编译条件，未编译、未测试、未调用API，未用WINDOW。不包含 `1c90b0c1` 的Instant产品。
 
+2026-11-15 #1115 必要相邻维护：clean 树正常合入 `origin/main c7903dc5`，保留 `fc1b4fda` 条件依赖。共享模型补空 `InstantlyDamageAllProjectile.Move` 和调用即抛出的 `RoomHandler.ApplyActionToNearbyEnemies`，只服务新增installer/helper；已有 `Vector2.magnitude` 沿用。Chain18逻辑、原生抽取与真基线预期不动，runner只补边界声明；真实 #1115 范围夹具使用独立文件，不读取共享空壳。本轮未编译、未测试、未调用API，不将旧执行结果扩称本轮通过，未用WINDOW。
+
 外部原生源仅生成至独占TEMP，不入Git：
 
 - 完整`ChainBulletsModifier`类，包含真实五字段、Start、HandleHitEnemy、DoChain。

@@ -73,6 +73,7 @@ $result = [ordered]@{
     errors = @()
     failureAssertions = [ordered]@{}
 }
+$result.boundary += ' InstantlyDamageAllProjectile.Move is an empty installation dependency; RoomHandler.ApplyActionToNearbyEnemies throws if invoked. Neither supplies Instant area behavior evidence; that uses the independent #1115 fixture.'
 
 function Generated-Source([string]$Name, [string]$Text) {
     $path = Join-Path $Out $Name

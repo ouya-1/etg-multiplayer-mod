@@ -5,7 +5,8 @@ param(
     [string]$SourceRevision = '',
     [ValidateSet('all', 'schema', 'paid', 'active', 'rewards', 'inactive')][string]$Case = 'all',
     [ValidateSet('none', 'paid-double-debit', 'fallback-lost', 'gun-cleanup-lost', 'gift-replay',
-        'inactive-gate', 'inactive-dispatch-lost', 'legacy13-rejected')][string]$Mutation = 'none',
+        'inactive-gate', 'inactive-dispatch-lost', 'legacy13-rejected', 'legacy14-rejected',
+        'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-task-run-' + [guid]::NewGuid().ToString('N')))
 )
 
@@ -68,7 +69,8 @@ $core = Join-Path $game 'BepInEx/core'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $fixtures = if ($Case -eq 'schema') { @('NpcGunslingTaskSchemaTests.cs') }
     else { @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs') }
-if ($Mutation -eq 'legacy13-rejected' -and $Case -ne 'schema') { throw 'legacy13-rejected requires the real schema case.' }
+if ($Mutation -in @('legacy13-rejected', 'legacy14-rejected', 'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost') -and
+    $Case -ne 'schema') { throw "$Mutation requires the real schema case." }
 foreach ($inputPath in @($compiler) + @($dependencies | ForEach-Object { Join-Path $core $_ }) +
     @($fixtures | ForEach-Object { Join-Path $PSScriptRoot $_ })) {
     if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { throw "Missing input: $inputPath" }
@@ -101,10 +103,20 @@ $report = [ordered]@{
         'Actual native TakeConsumable, SetMode, ModeSwitchboard, SpawnGunslingGun, complete checker, CheckRoom, SpawnPickup, GiveConsumable, ChangeSaveStat and LootEngine grant methods execute.'
         'Real Harmony installs product hooks and existing personal reward site transpiler. FSM schedules the selected named asset actions; UI, scene lifecycle and PlayMaker implementation are models.'
         'Inventory snapshot/apply and pickup codecs model the previously accepted MinusOne restoration; this suite tests binding to a new instance, not equipment serialization again.'
-        'Case schema uses real legacy12/13 writers, current14 validation, inventory/pickup/vitals/contribution/trade/jail/task codecs and file framing. Empty world drops avoid unrelated packet processing, which throws if called.'
+        'Case schema uses real legacy12/13/14 payload and framing writers, including the historical14 task writer; current15 validation, inventory/pickup/vitals/contribution/trade/jail/task/Ox codecs are real. Empty world drops avoid unrelated packet processing, which throws if called.'
+        'Schema Clone input carries native dead/waiting flags and Clone inventory through the actual codecs; native death, Clone execution and recovery handshake are not invoked.'
         'Other cases use inventory/vitals/contribution models for task behavior only; they do not establish old journal compatibility. Recovery ownership, wallet, room activation and authority arrival are models.'
         'DaveStyle selection chooses one fixture item; native full-inventory overflow runs, SpewLoot/Instantiate are models with personal-source marking. No random-pool, actual physics or rendering claim.'
         'File framing runs in memory with the real product checksum; disk writes, sockets, Unity and installed game execution are outside this suite.'
+    )
+}
+if ($Case -eq 'schema') {
+    $report.boundaries = @(
+        'Real legacy12 6560220d, legacy13 8eb412c9 and legacy14 67600025 payload/framing writers; legacy14 calls its own historical WriteNpcGunslingTasksLegacy14, preserving the omitted empty section.'
+        'Current15 ValidateClientJournal and inventory/pickup/104-byte vitals/contribution/trade/jail/task/Ox codecs execute. Empty and nonempty task/Ox, nonempty jail and valid empty/nonempty nested trades are inputs.'
+        'Clone inventory and dead/waiting flags are schema inputs from the established native semantics; no native death, CaptureClientJournal, Clone coroutine, handshake or gameplay restore executes.'
+        'World drops and contributions are empty. Out-of-scope world packet helpers throw. Unity types are data-only placeholders; Gunsling/Ox gameplay and scene lifecycle do not execute.'
+        'Framing runs in memory with the real product checksum. HCP14 checks framing only, with an opaque payload. No personal save, disk write, network or installed game execution.'
     )
 }
 function Write-Scratch([string]$Name, [string]$Text) {
@@ -158,6 +170,7 @@ try {
             'WriteNpcContributions', 'ReadNpcContributions', 'ValidateNpcContributionJournal', 'ValidateNpcContributionInventory', 'SameNpcEquipment')
         $selections['src/EtgMultiplayerNpcRewardReceipt.cs'] = @('NpcRewardEvidence', 'WriteNpcRewardEvidence', 'ReadNpcRewardEvidence', 'ValidateNpcRewardGroups')
         $selections['src/EtgMultiplayerNpcGunslingTaskRecovery.cs'] = @('NpcGunslingPhase', 'NpcGunslingTask', 'WriteNpcGunslingTasks', 'ReadNpcGunslingTasks')
+        $selections['src/EtgMultiplayerNpcOxJournal.cs'] = @('WriteNpcOxProgress', 'ReadNpcOxProgress')
         $selections['src/EtgMultiplayerCombat.cs'] = @('IsFinite')
         $selections['src/EtgMultiplayerMod.cs'] = @('MaxPeers', 'ParseConnectTarget')
         $selections['src/EtgMultiplayerWorld.cs'] = @('MsgWorldEnvelope', 'WorldEnvelopeSize')
@@ -169,12 +182,31 @@ try {
         if ($Mutation -eq 'legacy13-rejected' -and $file -eq 'src/EtgMultiplayerRecoveryState.cs') {
             $text = Mutate-Once $text 'BitConverter.ToUInt16(encoded, 4) == 13' 'BitConverter.ToUInt16(encoded, 4) == 12'
         }
+        if ($Mutation -eq 'legacy14-rejected' -and $file -eq 'src/EtgMultiplayerRecoveryState.cs') {
+            $text = Mutate-Once $text 'BitConverter.ToUInt16(encoded, 4) == 14' 'BitConverter.ToUInt16(encoded, 4) == 12'
+        }
+        if ($Mutation -eq 'empty-task-omitted' -and $file -eq 'src/EtgMultiplayerNpcGunslingTaskRecovery.cs') {
+            $text = Mutate-Once $text 'writer.Write(0x47534b31);' 'if (tasks.Count == 0) return; writer.Write(0x47534b31);'
+        }
+        if ($Mutation -eq 'ox-tail-lost' -and $file -eq 'src/EtgMultiplayerRecoveryJournal.cs') {
+            $text = Mutate-Once $text 'WriteNpcOxProgress(writer, journal.ox);' ''
+        }
+        if ($Mutation -eq 'clone-bit-lost' -and $file -eq 'src/EtgMultiplayerVitals.cs') {
+            $text = Mutate-Once $text 'packet[offset + 1] = vitals.flags;' 'packet[offset + 1] = (byte)(vitals.flags & ~4);'
+        }
         foreach ($member in (Members $text 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
     }
-    if ($Case -eq 'schema') { foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'))) {
+    if ($Case -eq 'schema') { foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'), @('67600025', 'EncodeLegacy14'))) {
         $legacyLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryJournal.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy writer: $($legacy[0])" }
         $legacyWriter = (Members ($legacyLines -join "`n") 'EtgMultiplayerPlugin' @('EncodeClientJournal'))
+        if ($legacy[1] -eq 'EncodeLegacy14') {
+            $legacyTaskLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerNpcGunslingTaskRecovery.cs'))
+            if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy14 task writer: $($legacy[0])" }
+            $legacyTaskWriter = Members ($legacyTaskLines -join "`n") 'EtgMultiplayerPlugin' @('WriteNpcGunslingTasks')
+            $product.Add($legacyTaskWriter.Replace('WriteNpcGunslingTasks(', 'WriteNpcGunslingTasksLegacy14('))
+            $legacyWriter = $legacyWriter.Replace('WriteNpcGunslingTasks(', 'WriteNpcGunslingTasksLegacy14(')
+        }
         $product.Add($legacyWriter.Replace('EncodeClientJournal(', ($legacy[1] + '(')))
         $legacyState = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryState.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy framing: $($legacy[0])" }
@@ -186,7 +218,7 @@ try {
     } }
     $product.Add('}}')
     if ($Case -eq 'schema') {
-        foreach ($support in @(@('src/EtgMultiplayerProtocol.cs', 'WireProtocol', @('MsgWorldEnvelope', 'EnvelopeSize')),
+        foreach ($support in @(@('src/EtgMultiplayerProtocol.cs', 'WireProtocol', @('Magic', 'MsgWorldEnvelope', 'EnvelopeSize')),
             @('src/EtgMultiplayerSteamLobby.cs', 'SteamJoinTargets', @('MinLobbyDigits', 'MaxLobbyDigits', 'PeerPrefix', 'IsSteamPeerAddress', 'Classify')))) {
             $product.Add('namespace EtgMultiplayer { public static class ' + $support[1] + ' {')
             foreach ($member in (Members (Read-Product $support[0]) $support[1] $support[2])) { $product.Add($member) }
@@ -248,6 +280,7 @@ try {
     } else {
         $null = Write-Scratch 'NpcTradeLedger.cs' (Read-Product 'src/NpcTradeLedger.cs')
         $null = Write-Scratch 'MeterWire.cs' (Read-Product 'src/EtgMultiplayerMeterWire.cs')
+        $null = Write-Scratch 'NpcOxSourceWire.cs' (Read-Product 'src/EtgMultiplayerNpcOxSourceWire.cs')
         foreach ($name in @('GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs')) {
             $null = Write-Scratch $name ([IO.File]::ReadAllText((Join-Path $decompiled $name)))
         }
@@ -255,7 +288,7 @@ try {
     $exe = Join-Path $output 'NpcGunslingTaskTests.exe'
     $scratch.Add($exe)
     $sources = if ($Case -eq 'schema') {
-        @('ProductMembers.cs', 'NpcTradeLedger.cs', 'MeterWire.cs', 'GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs') + $fixtures
+        @('ProductMembers.cs', 'NpcTradeLedger.cs', 'MeterWire.cs', 'NpcOxSourceWire.cs', 'GunslingChallengeType.cs', 'PlayableCharacters.cs', 'ChallengeModeType.cs', 'GungeonFlags.cs') + $fixtures
     } else { @('ProductMembers.cs', 'GunslingTaskProduct.cs', 'NpcTradeLedger.cs', 'NativeMembers.cs') + $fixtures }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')),
