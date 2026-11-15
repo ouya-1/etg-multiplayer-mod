@@ -74,8 +74,8 @@ namespace EtgMultiplayer
                 && GameManager.HasInstance && projectile.Owner is PlayerController
                 && projectile.Owner == GameManager.Instance.PrimaryPlayer
                 && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
-                    ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps, false, ref observation,
-                    EnemyHitNativePlayerChainLightning)) return;
+                    ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
+                    EnemyHitNativePlayerChainLightning, ref observation)) return;
             health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
         }

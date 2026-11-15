@@ -8,12 +8,12 @@ refs #373。基线 `36ddf42414772697a263e51bb8e67c4a8b3835b0`。本文件记录�
 
 新 getter 仅在客户端、已开始会话、实际 `modifier.projectile` 的 owner 是本端 `PrimaryPlayer` 时，从敌人根节点向上读取既有 `NetworkEnemyReplica.engaged`；其他 host、offline、foreign、无 plugin、无会话或无 marker 情况回到原生 `AIActor.HasBeenEngaged`。伤害入口以同一实际 modifier/projectile 条件决定是否进入现有 `BeforeEnemyDamage`，否则直接调用原生 `ApplyDamage`。
 
-`BeforeEnemyDamage` 保留原爆炸 bool 入参，并增加显式 `byte` flags：普通命中为 `0x00`，原爆炸归一为 `0x04`，链闪电为 `0x08`。32B `MsgEnemyHit` 的 `packet[6]` 保留 `0x01`/`0x02` 的原有含义。客户端队列、主机 inline/deferred 队列、ACK、去重、cooldown 和原有准入继续使用同一入口；`0x04` 与 `0x08` 都使用 `engaged` 准入，不补 Boss 倍率。主机来源分别保持 `#EXPLOSION` 与 `Chain Lightning`，普通来源保持 `etgm-player-<slot>`。
+`BeforeEnemyDamage` 在原爆炸 bool 参数位置使用唯一的 `byte nativePlayerDamageFlags`，其后仍为 `ref object observation`：普通命中为 `0x00`，爆炸为 `0x04`，链闪电为 `0x08`。没有可选参数、bool 归一或兼容 overload。32B `MsgEnemyHit` 的 `packet[6]` 保留 `0x01`/`0x02` 的原有含义。客户端队列、主机 inline/deferred 队列、ACK、去重、cooldown 和原有准入继续使用同一入口；`0x04` 与 `0x08` 都使用 `engaged` 准入，不补 Boss 倍率。主机来源分别保持 `#EXPLOSION` 与 `Chain Lightning`，普通来源保持 `etgm-player-<slot>`。
 
 原生 `HealthHaver.ApplyDamageDirectional` 先检查无敌等准入，再应用 damage type modifier、`AllDamageMultiplier` 和 Boss 来源倍率，后续 ModifyDamage/cap 仍由游戏执行。Boss 来源倍率只匹配 `primaryplayer`/`secondaryplayer`；`Chain Lightning` 与原爆炸来源不匹配，因此客机均不预乘 `DamageToBosses`，主机保留相应原生来源。普通命中的既有倍率行为不变。
 
-本轮核对的三个 BeforeEnemyDamage 调用为 NetworkDamagePrefix（false/default 0）、ApplyPlayerExplosionDamage（true/default 0，归一 0x04）、ApplyPlayerChainLightningDamage（false/显式 0x08）。不改爆炸产品文件。现有 pending 请求仍经 WrapWorldPacket、原 epoch/floor、重试/过期、gunId、ACK 消费；deferred 原样保存 packet flags 并在落地时重查 engaged。没有另增队列、期限或去重机制。原生 result 和 cooldown 反映原生相交路径，不表示主机已确认扣血；后续 ACK 为零时也不改写原生结果。
+本轮核对的三个 BeforeEnemyDamage 调用为 NetworkDamagePrefix（显式 0）、ApplyPlayerExplosionDamage（EnemyHitNativePlayerExplosion）、ApplyPlayerChainLightningDamage（EnemyHitNativePlayerChainLightning）。爆炸产品文件仅调整这一处 caller，三者原有语义保持。现有 pending 请求仍经 WrapWorldPacket、原 epoch/floor、重试/过期、gunId、ACK 消费；deferred 原样保存 packet flags 并在落地时重查 engaged。没有另增队列、期限或去重机制。原生 result 和 cooldown 反映原生相交路径，不表示主机已确认扣血；后续 ACK 为零时也不改写原生结果。
 
-最小后续验证建议：实际 Harmony 安装后核对仅敌人两个调用点替换及原栈/labels，玩家 ApplyDamage 保留；用原生相交和 cooldown 驱动本端 replica.engaged 的 true/false 与 host/offline/foreign 对照；通过实际 32B 发送、inline/deferred、重复请求及 ACK 路径核对 0x08 的来源/伤害/Boss 不加倍；回归普通命中与 0x04 爆炸。现有 `test_player_explosion_damage_temp.ps1` 仅抽取 Combat 成员并包含爆炸产品，后续 executor 需纳入新链电常量依赖（或完整新文件及相应原生类型），不能将缺依赖编译错误当产品负控。本轮不修改或运行该夹具，不做实机，不使用 WINDOW；无运行生成物或清理对象。
+最小后续验证建议：实际 Harmony 安装后核对仅敌人两个调用点替换及原栈/labels，玩家 ApplyDamage 保留；用原生相交和 cooldown 驱动本端 replica.engaged 的 true/false 与 host/offline/foreign 对照；通过实际 32B 发送、inline/deferred、重复请求及 ACK 路径核对 0x08 的来源/伤害/Boss 不加倍；回归普通命中与 0x04 爆炸。现有 `test_player_explosion_damage_temp.ps1` 仅抽取 Combat 成员并包含爆炸产品，后续 executor 需纳入新链电常量依赖（或完整新文件及相应原生类型），由 fixture 自身 runner 适配真基线签名，不为旧夹具在产品保留双参数；不能将缺依赖编译错误当产品负控。本轮不修改或运行该夹具，不做实机，不使用 WINDOW；无运行生成物或清理对象。
 
 范围只覆盖这条直接敌人伤害路径，不覆盖全链 projectile 同步、VFX、mesh、粒子、slow、音频、像素、连接选择或完整链生命周期；没有新增 ThreadStatic、iterator、context、TTL、任意 source 白名单或额外消息。

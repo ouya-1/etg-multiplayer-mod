@@ -326,7 +326,7 @@ namespace EtgMultiplayer
             if (Instance.BeforePlayerDamage(__instance, ref __state)) return true;
             return Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
                 damageCategory, ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
-                false, ref __state);
+                0, ref __state);
         }
 
         public static void NetworkDamagePostfix(HealthHaver __instance, object __state)
@@ -383,9 +383,8 @@ namespace EtgMultiplayer
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider,
-            bool ignoreCaps, bool nativePlayerExplosion, ref object observation, byte nativePlayerDamageFlags = 0)
+            bool ignoreCaps, byte nativePlayerDamageFlags, ref object observation)
         {
-            if (nativePlayerExplosion) nativePlayerDamageFlags |= EnemyHitNativePlayerExplosion;
             if (IsGhostDamage(health, source)) return true;
             int id;
             EnemyState enemy;
