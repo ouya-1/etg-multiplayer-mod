@@ -1,6 +1,6 @@
 # Blockner 专测冻结说明
 
-2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；本次冻结产品`8ecd2925`。它包含双Harmony prefix修正`1fb39198`、对话输入门/原生inactive reset修正`fb33d295`，再加精确Blockner房间集结豁免、真实tick锁内kind17重试、异房First Speech跳过。本文件供该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到返修。旧夹具`06ba6a5e`未执行且门外直调retry存在模型缺口，已纠正，旧记录保留。关联 #1106 / WIP PR1107，独立执行已完成但Popper尚未接受；本证据不等同实机验收。主线compat306，本树不调整兼容号/schema。
+2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；本次冻结产品`8ecd2925`。它包含双Harmony prefix修正`1fb39198`、对话输入门/原生inactive reset修正`fb33d295`，再加精确Blockner房间集结豁免、真实tick锁内kind17重试、异房First Speech跳过。本文件记录该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到返修。旧夹具`06ba6a5e`未执行且门外直调retry存在模型缺口，已纠正，旧记录保留。关联 #1106 / WIP PR1107，独立执行已完成但Popper尚未接受；当前进度：已勾0/3（本轮+0），本证据不等同实机验收。冻结时主线compat306，后续主线Ox307/CJ15组合另行安排，本树不调整兼容号/schema。
 
 ## 入口
 
@@ -18,13 +18,34 @@ pwsh -NoProfile -File .\tests\test_npc_blockner.ps1 `
 
 ## 独立执行证据
 
-执行者使用产品`SourceRevision=8ecd2925ecfd06b02e9f51dbd36aba6f940ebe8`和测试树`sourceHead=e1f1868fe78998e97c590f5d9f4b2c9886bb5fe0`，输出目录为`C:\Users\admin\AppData\Local\Temp\etgm-npc-blockner-run-d131e1ed1d2b41009ec09dba06c8e859`。`result.json`报告`status=PASS`、`cleanup=SCRATCH_REMOVED_LOGS_RETAINED`，runner outer exit 0；目录核查保留各compile/test日志与结果，scratch已清理。
+执行者使用产品`SourceRevision=8ecd2925ecfd06b02e9f51dbd36aba6f940ebe8e`和测试树`sourceHead=e1f1868fe78998e97c590f5d9f4b2c9886bb5fe0`，输出目录为`C:\Users\admin\AppData\Local\Temp\etgm-npc-blockner-run-d131e1ed1d2b41009ec09dba06c8e859`。`result.json`报告`status=PASS`、`cleanup=SCRATCH_REMOVED_LOGS_RETAINED`；执行者回传runner outer exit 0，含义是正例通过且全部负控被检出的契约成立。目录只读核查保留各compile/test日志与结果，scratch已清理；作者没有重跑或删除结果。
 
-正例：10 cases、148 checks、0 failures、0 errors；compile exit 0、test exit 0、compiler warnings 40。十个case均在`candidate.log`出现且总计148/0，非错误日志为空。
+正例：10 cases、148 checks、0 failures、0 errors；compile exit 0、test exit 0、compiler errors 0、warnings 40。十个case均在`candidate.log`出现且总计148/0，`candidate.err.log`与`candidate-compile.err.log`为空。
 
-16项负控均compile exit 0、test exit 1、errors 0，且`result.json`逐项`rejected=true`：`skip-host-start` 1、`drop-room-clear` 5、`lose-terminal-position` 1、`lose-inactive-reset` 2、`restart-on-enable` 2、`drop-late-reward` 2、`reapply-success` 3、`accept-old-state` 1、`ignore-run-original` 18、`restore-input-gated-npc-tick` 2、`drop-room-reset-subscription` 2、`restore-blockner-assembly-gate` 1、`drop-locked-blockner-retry` 1、`retry-other-kinds-while-locked` 1、`send-other-kinds-while-locked` 1、`allow-remote-first-speech` 3 failures。负控compiler warnings为40，唯一例外`drop-late-reward`为42；各`.err.log`为空。负控failure是预期变异检出，不改写为产品失败。
+16项负控各运行1个case，均compile exit 0、test exit 1、compiler errors 0、errors 0；`result.json`逐项`rejected=true`，对应日志均含指定FAIL断言。日志摘要、FAIL行数及警告数经只读核对一致，各`.err.log`为空。负控failure保留为预期变异的行为失败，不把test exit 1写成0。
+
+| 负控 | checks | failures | compiler warnings |
+| --- | ---: | ---: | ---: |
+| skip-host-start | 1 | 1 | 40 |
+| drop-room-clear | 15 | 5 | 40 |
+| lose-terminal-position | 15 | 1 | 40 |
+| lose-inactive-reset | 9 | 2 | 40 |
+| restart-on-enable | 4 | 2 | 40 |
+| drop-late-reward | 8 | 2 | 42 |
+| reapply-success | 15 | 3 | 40 |
+| accept-old-state | 10 | 1 | 40 |
+| ignore-run-original | 48 | 18 | 40 |
+| restore-input-gated-npc-tick | 5 | 2 | 40 |
+| drop-room-reset-subscription | 9 | 2 | 40 |
+| restore-blockner-assembly-gate | 3 | 1 | 40 |
+| drop-locked-blockner-retry | 5 | 1 | 40 |
+| retry-other-kinds-while-locked | 19 | 1 | 40 |
+| send-other-kinds-while-locked | 19 | 1 | 40 |
+| allow-remote-first-speech | 5 | 3 | 40 |
 
 该结果仅证明离线夹具在指定产品/测试revision下的正例和变异契约；不证明真实Unity、Steam/UDP、PlayMaker运行、实机战斗或Popper独立接受。未使用WINDOW。输出目录由执行者保留作为最小日志证据，后续清理不计入本提交。
+
+独立完整产品编译另记：安装主仓`tools/build_review_candidate.ps1`读取本树`src`，`result.json`记`baseline.sourceHead=e1f1868f`，与产品`8ecd2925`之间无src差异。此次实际输入503源、18引用、63 PNG，compiler exit 0、0 errors、102 warnings；执行者回传outer exit 0。结果为`C:\Users\admin\AppData\Local\Temp\issue4-candidate-build-77ea79a53f6f46e8bc34ee9edeac6062`，`stage=compiled`、`ok=true`、`failure=null`；scratch cleanup `DELETED`、无residual，目录保候选DLL及`result.json`，未部署。此为返修后产品的独立完整编译，区别于旧`5ebdd661`首构建`issue4-candidate-build-69007878991d480a8d4f0abfcbd7bdaf`；两次结果各归其输入，不代后续main组合或运行验收。
 
 十个具名case为：`client-start-remote-host`、`conversation-skip-both-hooks`、`conversation-readiness-timeout`、`boss-assembly-entry`、`remote-first-speech`、`boss-first-last-knight`、`host-start-late-client`、`inactive-reset-stale`、`timeout-duplicates`、`admission-boundaries`。覆盖主机异房请求开战、两组prefix、真实输入锁下丢首包重试/超时/快照推进、真实集结入口、异房问候保已有会话、Boss先死和房间休眠期间最后骑士清场、HostileObject主客双方销毁后成功、主机自选/Boss最后死/晚到NPC绑定、普通停启及原生reset重开、超时和两客机重复确认、换层丢弃与不同NPC旁路。0/65535是codec范围检查，敌人定义复制与ID登记仍是模型；不声称完整Mod.OnEnemyEnable/网络实体通道实测。
 
