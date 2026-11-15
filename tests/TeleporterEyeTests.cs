@@ -51,6 +51,7 @@ namespace EtgMultiplayer
         private static int EnvironmentId(byte kind, Chest chest) { return chest.id; }
         private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context) { participantApplications++; }
         private void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
         private readonly Guid hostIdentity = Guid.NewGuid();
         private bool settlementFinalized, localDowned, clientRecoveryRequired;
@@ -88,6 +89,7 @@ namespace EtgMultiplayer
         }
         private sealed class RecoveryDrop { public int operation; public byte[] packet; public bool rejected; }
         private sealed class PendingDrop { public byte[] packet; public bool rejected; }
+        private sealed class NpcJailRecovery { }
         private sealed class ClientRecoveryJournal
         {
             public Guid identity, host, incomeBranch;
@@ -97,6 +99,7 @@ namespace EtgMultiplayer
             public string address;
             public Vector2 position;
             public RecoveryInventory inventory;
+            public NpcJailRecovery jail;
             public readonly List<int> npcContributions = new List<int>(), grants = new List<int>();
             public object npcTransactions;
             public bool ended;
@@ -116,6 +119,7 @@ namespace EtgMultiplayer
         private string ConnectionText(int peer) { return "fixture-peer"; }
         private static void RequireRecovery(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
         private RecoveryInventory CaptureRecoveryInventory(PlayerController player) { return new RecoveryInventory { currency = player.carriedConsumables.Currency }; }
+        private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private List<int> CaptureNpcContributions(RecoveryInventory inventory) { return new List<int>(); }
         private object CaptureLocalNpcTrades() { return null; }
         private void WriteVitalsRecord(byte[] record, int offset, byte slot, PlayerVitals vitals) { }
