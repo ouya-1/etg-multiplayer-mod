@@ -316,6 +316,7 @@ try {
     if ($result.compileExit -ne 0) { throw 'Fixture compile failed; see compile.log.' }
     $testOutput = @(& $executable 2>&1)
     $result.testExit = $LASTEXITCODE
+    $testOutput = [string[]]$testOutput
     [IO.File]::WriteAllLines((Join-Path $output 'test.log'), [string[]]$testOutput, [Text.UTF8Encoding]::new($false))
     $testOutput | Write-Output
     $result.checks = @($testOutput | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
