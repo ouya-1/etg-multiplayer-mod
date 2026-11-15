@@ -7682,7 +7682,8 @@ namespace EtgMultiplayer
                     return IsNpcPersonalVariantPacket(data) ? ValidNpcPersonalVariantPacket(data)
                         : data.Length == 40 && data[7] == ProtocolRevision
                         && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision))
-                        && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision));
+                        && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision))
+                        && (data[25] != NpcBlocknerWire.EnvironmentKind || NpcBlocknerWire.Valid(data, ProtocolRevision));
                 case MsgGenAuthority:
                     return IsCompleteGenAuthorityPacket(data);
                 case MsgLeaveSession:

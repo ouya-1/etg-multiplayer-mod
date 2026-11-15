@@ -1,0 +1,64 @@
+# Blockner具名开战与战后生命周期候选
+
+2026-11-15，基线`57676130`，独立树`etgm-npc-blockner-20261115`，分支`fix/npc-blockner-20261115`。这是产品作者的来源核对与交接设计，**未编译、未执行测试、未实机、未独立接受**；不使用WINDOW。Issue/PR由主代理在实际候选形成后创建，暂用refs #10。保留基线compat301，合入兼容号由主线分配；已知最新main已为compat302，本候选尚未合它。
+
+## 实际来源
+
+以下来自安装游戏的Unity资产只读解析和反编译，不提交原资产、原生源码或生成二进制。
+
+| 对象 | 发行资源绑定 |
+| --- | --- |
+| NPC | `dungeons/base_mines`中`NPC_ManfredRival_001`，GameObject路径ID `5265120171772654724`；FSM `ManfredRival`，路径ID `7609944910515245008`，25个状态。中文名封锁者布洛克纳，非Albern。 |
+| 房间 | `ManfredsRivalRoom01`，路径ID `1196844903790231113`，BOSS房，`InvalidInCoop=false`。 |
+| 可达入口 | `Mines Common Injection Data`路径ID `5748403452526125623`的Blockner注入；旗2000为真、2002为假，`TIMES_REACHED_MINES>1`及非demo要求。现役五个F3 flow均引用此注入，矿洞PatternSettings使用这些flow。 |
+| 骑士 | 房间NPC_TRIGGER_A（60）增援层，两个`ec8ea75b557d4e7b8ceeaacdf6f8238c`，位置(29,32)/(12,32)，由Final Notice的真实SpawnEnemies触发。 |
+| Boss | Begin Fight的BecomeHostile绑定`bb73eeeb9e584fbeaf35877ec176de28`；敌人库映射`Assets/Data/Enemies/Bosses/ManfredsRival.prefab`，带ManfredsRivalKnightsController，实际检查的prefab没有GenericIntroDoer。 |
+| 成功旗 | 该Boss实际AIActor设置`SetsFlagOnDeath=true`、`FlagToSetOnDeath=2002`。`ForceDeath→HandleRewards→GameStatsManager.SetFlag`是生产者，2002会触发BEAT_MANFREDS_RIVAL成就。 |
+
+真实FSM链为：三次Ready回答→Look Behind You→Move Up(StartPathMoving)→Wait For Path Complete(move动画、Wait 3秒、EndConversation)→Wait For Player Approach；实际onAreaEntered/playerInteract→Teleport to Center(BeginConversation、Delay 1秒、StopPathMoving、EnsurePlayersAreInRoomArea)→Final Notice(SpawnEnemies、ManfredKnightsSpawned消息、PreloadBossBar、限时对白)→Begin Fight(封房、EndConversation、BecomeHostile、EnsurePlayersAreInRoomArea)→Wait For Fight End。
+
+成功从`roomCleared→Success`执行EndHositlity、解封、hasWon=true、BecomeGhost，再SetMode进入`Success Speech Shiledless`的原生被动、非锁定对白和RestartWhenFinished。资产Success Without Shield的SetFsmString仍引用旧名`Tutorial Knight 003 pits`；原生该动作查找失败仅警告并Finish，不阻断SetMode，候选不改这个单机资产遗留值。
+
+重置从真实`ResetPredefinedRoomLikeDarkSouls`销毁敌人、发送`resetRoomLikeDarkSouls`、补回增援层；FSM执行`Reset Room→EndHositlity(DontMoveNPC=true)→Wait For Player Approach`。保留现GunSoulWorld对真实重置的接线及已获房间奖励的BOSS不再重置规则。
+
+## 最小具名实现
+
+- 只绑定精确NPC名（含Clone形式）和`ManfredRival`，房间origin使用现NetworkRoomKey。没有通用FSM状态复制、任务引擎、替代敌人生成或强杀清场。
+- 客机完成实际确认后，在真实StartPathMoving入口请求Approach；随后实际区域/交互进入EnsurePlayersAreInRoomArea时请求Intro。主机接账本请求后运行原Look Behind You/Teleport to Center状态；主机自己发起沿原FSM执行。主机SpawnEnemies与BecomeHostile保持原代码，现敌人定义/快照和房间链承接骑士与Boss。
+- 主机代客机驱动时跳过需要本机输入的对白，避免锁住另一房间的主机。原Ensure矩形(18,14)–(26,18)仅在本机玩家身处目标房间时执行，不把另一房间的人拉进战斗。客机等待主机期间不运行StartPathMoving、StopPathMoving或Ensure副作用；收到阶段后按原动作推进。客机不会执行本地增援和Boss生成。
+- 阶段为Idle/Approach/Intro/Combat/Won/Retry；主机每0.1秒发布NPC位置、朝向、敌人ID、attempt和snapshot sequence。客户端只在attempt/phase变化时进入对应具名状态，重复包不重复成功对白；保留最新包等待NPC/FSM启动，敌人定义晚到时继续绑定HostileObject。敌人ID含0和65535，缺失为int -1。
+- 客机Intro可以播放其本地路径动作，但BecomeHostile阶段须等真实主机Combat，不凭本地Delay结束认定开战。客户端Success/Reset的EndHositlity使用主机NPC最终位置和朝向，不解引用可能已销毁的复制体；原BecomeGhost、hasWon、SetMode、成功对白仍运行。玩家不在房间时跳过即时对白，之后真实交互仍走成功mode。
+- 主机ForceDeath入口保留真实HostileObject终点。只有本房ProcessRoomEvents(ON_ENEMIES_CLEARED)与Boss真实死亡均成立，才补送该NPC的roomCleared。原GameManager广播按BestActivePlayer.CurrentRoom选NPC，主机在别房时会漏本房、别房清场也可误送本房；具名事件入口因此限制真实本房完成。Boss先死、骑士后死时仍能恢复NPC，不能以Boss死亡提前成功。
+- 2002加入现BossFlag白名单，保HandleRewards生产者与原ACK。该真实SetSharedBossFlag调用同时标记本次Blockner的Rewarded；阶段快照携此位给同层晚到/重连客户端，只在本地旗未置时写入。不从进入Won推造奖励，也不从既有存档2002反推本场已赢；Boss死亡但尚有骑士与最终全房成功分开。
+- 原Reset Room推进attempt、清当前敌人/死亡/清房状态，保同层sequence和已经真实产出的Rewarded。旧attempt请求不能再开战，迟到旧快照不能逆转重置或成功；真实清层/会话结束随ClearEnvironmentState清具名记录。请求复用现5秒重试上限，超时回可交互的原生等待状态，不冒充主机接受。
+- 实际资产`RestartOnEnable=true`；RoomHandler.SetRoomActive会停启含NPC的hierarchyParent。具名绑定在会话内关闭该FSM的RestartOnEnable，房间休眠再激活保持当前等待/战斗状态，避免重新进入仅检查HasDoneIntroYet的初态而再开战；ClearNpcBlockner恢复资产原值。真实Reset事件不受影响。
+- 安装PlayMaker.dll的只读IL确认：Fsm.Stop在RestartOnEnable=false时保留当前状态；Fsm.ProcessEvent在Active=false时直接返回。故主机记录休眠期间实际收到的resetRoomLikeDarkSouls与原Boss朝向，激活后执行原Reset Room；同理本房真实清场记录保留到FSM激活再发roomCleared。没有执行PlayMaker或Unity方法来宣称此链实测通过。
+
+## 环境账本与格式
+
+复用`0x7D`的40字节包，kind17（基线无冲突）；普通World envelope继续提供会话/楼层边界。没有新opcode或落盘schema。
+
+| 字节 | 含义 |
+| --- | --- |
+| 0–7 | 原magic/type；5为请求slot或快照0，6为具名阶段，7为现wire revision |
+| 8–15 | 房间key；请求transaction或主机snapshot sequence |
+| 16–23 | NPC X/Y；请求为0 |
+| 24–27 | 请求6/快照5、kind17、Rewarded 0/1、reserved0 |
+| 28–35 | attempt、NPC facing（请求facing为0） |
+| 36–39 | int敌人ID，-1表示尚无实体；请求固定-1 |
+
+真实入口为`IsCompletePacket→HandleWorldEnvelope/HandleHostRequest→HandleEnvironmentRequest→现EnvironmentTransactionLedger/HostEnvironmentQueue→TickHostEnvironmentRequests→ApplyNpcBlocknerRequest`；返回走现0x85 ACK。快照走`HandleEnvironmentState→HandleNpcBlocknerState→TickNpcBlockner`，只在现EnvironmentSceneReady后应用。边界检查在包入口，内部直接读合法结构。主机按本连接slot与现TryCoopPosition确定请求人仍在该房，重复交易由原账本应答，另一交易重复确认由phase/RemoteDriven避免重开原动作。
+
+## 独立审核与夹具交接
+
+以下是拟测判据，均未执行；独立作者与执行者须记录Unity/PlayMaker替身边界。
+
+1. 真实资产状态表加真实StartPathMoving/Ensure/SpawnEnemies/BecomeHostile入口，实际InstallNpcInteractionHooks安装Harmony，经完整环境admission/queue/ACK，从客机确认到主机两骑士加Boss；主机自身发起、远房主机不被锁/拉、不同NPC旁路。
+2. 原敌人ID分配和定义晚到覆盖0/65535/-1；客户端生成入口不能被替身自行变成host生成。仅有Intro不能声称Combat，确认/开战重试以及两个客户端重复请求不能重复增援。
+3. 从真实ForceDeath/HandleRewards/既有BossFlag transpiler，到真实DeregisterEnemy/ProcessRoomEvents；覆盖Boss最后死与Boss先死骑士后死，另房清场不能发成功。用真实2002生产者，不能fixture直接设Rewarded/hasWon伪称闭环。
+4. Boss复制体缺失/已销毁后真实EndHositlity调用仍显示NPC；进入原Success/BecomeGhost/SetMode/RestartWhenFinished、本地成功对白；同阶段重复包不重放。绑定或FSM晚启动、先收到Won、即时不在房后再交互均要覆盖。
+5. 真实ResetPredefinedRoomLikeDarkSouls和现GunSoulWorld边界，核补回增援层、DontMoveNPC与下次开战；旧attempt请求、同层迟到Combat/Won包不能倒退。真实RoomHandler停启房间后保当前战斗状态；休眠时实际reset事件不能丢失，Boss/骑士已清场但FSM休眠时激活后完成。ClearEnvironmentState清层重置记录且恢复RestartOnEnable，不能在fixture手写清序算法。
+6. 真实奖励之后断线重新绑定，持续Rewarded快照补本地旗且重复包不重复SetFlag；奖励前不补旗。世界包楼层/会话、连接世代、忙队列、5秒失败恢复沿现账本验证。
+7. 本候选增加Environment依赖`NpcBlocknerWire`、`ApplyNpcBlocknerRequest`、`HandleNpcBlocknerState`、`TickNpcBlockner`、`ClearNpcBlockner`。现Truth/Torch等摘取这些公共入口的旧夹具需要独立作者适配依赖，不把缺依赖编译失败当行为红。BossFlagProgress旧fixture枚举缺2002，亦需补真实枚举值；NoteNpcBlocknerReward是partial调用，允许旧独立BossFlag切片不包含具名产品实现。没有修改或重跑旧夹具。
+
+未验边界：真实PlayMaker Finish/事件同步重入、Unity帧末Destroy、房间可见性停用/重新启用、真实网络乱序/掉包、动画帧与像素、跨机器全流程；没有以纯包codec代这些验证。主机仍只支持原有楼层边界持久恢复，不增加主机同层磁盘任务恢复。这里只负责当前已绑定矿洞Blockner，教程Manuel与Ox来源保持独立。
