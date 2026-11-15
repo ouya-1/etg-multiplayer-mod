@@ -43,6 +43,16 @@ try {
             if ($nodes.Count -ne 1) { throw "Expected one method $name" }
             $members.Add($source.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
         }
+        if ($relative -eq 'src/EtgMultiplayerPlayerShots.cs') {
+            foreach ($name in @('TryGunShotModule', 'GunShotProjectileAt')) {
+                $nodes = @($syntax.DescendantNodes() | Where-Object {
+                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+                    $_.Identifier.ValueText -ceq $name -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+                })
+                if ($nodes.Count -eq 1) { $members.Add($source.Substring($nodes[0].Span.Start, $nodes[0].Span.Length)) }
+                elseif (-not $BaselineRevision -or $nodes.Count -gt 1) { throw "Expected one method $name" }
+            }
+        }
     }
     $wrapper = "using System; using System.Collections.Generic;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($members -join "`n") + "`n} }"
