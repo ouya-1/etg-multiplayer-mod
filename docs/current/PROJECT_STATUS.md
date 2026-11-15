@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)二十三票合关，保667/987。[NPC](npc-interaction-audit-20261115.md)二十二票含PR1082，旧失败保留。[流程](multiplayer-flow-audit-20261115.md)回厅1072合关3/3、传送1063合关4/4仅源码离线；菜单1083/PR1084为0/3，选角/选枪接个人暂停、独立验证中。续复活恢复，离线跨接力未支持。源码300，全量未完、实机未验、安装271。
+[武器](weapon-special-projectile-audit-20261115.md)二十五票合关，保667/987。[NPC](npc-interaction-audit-20261115.md)二十二票含PR1082。[流程](multiplayer-flow-audit-20261115.md)回厅1072合关3/3、传送1063合关4/4仅离线；菜单1083/PR1084、Clone1085/PR1086、选角1087/PR1088各0/3验证中。离线跨接力未支持。源码301，旧失败保，全量未完、实机未验、安装271。
