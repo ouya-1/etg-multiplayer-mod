@@ -1,6 +1,24 @@
 # 本人商店恢复候选来源与整合边界
 
-refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线 `f889fd70`。初版夹具提交`28d3c632`已由主代理独立执行，结果为 **INFRA_FAILED**；本轮只修Codec场景输入及本说明，不改产品/runner/其它组，不编译或执行夹具，不merge/push。修后Codec仍 **NOT_RUN**。票面由主代理统一维护；没有使用WINDOW。
+refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线 `f889fd70`。初版夹具`28d3c632`的All结果保留 **INFRA_FAILED**；主代理已独立执行`06abb415`修后Codec正控及五个接线负控，结果见下表。本轮作者只读核结果、更新本说明，不修改产品/夹具/runner，不编译、执行或重跑，不merge/push。票面由主代理统一维护；Erdos产品独核仍在进行，离线夹具结果不等于完整产品验收，没有使用WINDOW。
+
+## 独立执行结果（分轮保留）
+
+以下逐项核对各轮`result.json`、`test.log` summary和`compile.log`；负控还核对实际日志包含runner指定的具名FAIL及`negativeControl.confirmed=true`。每轮编译均为0退出/221 warnings/0 errors，`test.err.log`为空；`cleanup=REMOVED_SCRATCH`且只读核scratch均不存在。实际outer来自主代理独立执行回报，不由`runnerExit`推断；本轮没有启动这些入口或清理旧产物。
+
+每行目录的绝对路径为`C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-`加表中完整后缀；结果文件均在该目录的`result.json`，日志同目录保留。
+
+| 输入/运行 | cases/checks/failures/infra | compile/test/runner/实际outer | result状态与判定 | 独占目录后缀 |
+| --- | --- | --- | --- | --- |
+| `28d3c632` All正控 | 23/123/0/1 | 0/2/2/2 | INFRA_FAILED，原Codec捕获异常，绝不改PASS | `b0a2874b40454651a2799f0d5dd64aff` |
+| `06abb415` `-Case Codec` | 1/8/0/0 | 0/0/0/0 | PASSED，仅修后Codec | `9c52b77770834ff5a9e448bec0fc3b68` |
+| `06abb415` Capture | 9/52/20/0 | 0/1/1/1 | FAILED，具名捕获断言检出，有效负控 | `acff9f7a51b040a5b03705a98f50c080` |
+| `06abb415` Restore | 9/60/19/0 | 0/1/1/1 | FAILED，具名已购货位恢复断言检出，有效负控 | `eeafd6a658fb4313bfa16e2283780f01` |
+| `06abb415` CheckpointPersonal | 8/35/5/0 | 0/1/1/1 | FAILED，具名本人概率断言检出，有效负控 | `c18d045fe3194d2bbb38ead596f2455e` |
+| `06abb415` RatTotal | 9/60/2/0 | 0/1/1/1 | FAILED，具名永久统计去重断言检出，有效负控 | `43156f0c2fc94b838c7aaa448210d43c` |
+| `06abb415` StartGate | 5/18/2/0 | 0/1/1/1 | FAILED，具名Start事务门断言检出，有效负控 | `082f83e385ad4c08818001f400c7d0fb` |
+
+首轮日志中非Codec的22个case完整执行，共119 checks/0 failures，无该范围INFRA；按原分组为Transactions 9/60/0、Lifecycle 5/24/0、Checkpoint 8/35/0。这些是首轮日志的范围汇总，沿用整轮test/outer2，没有独立的组进程退出码。首轮Codec仅执行4个check后INFRA；修后Codec另记1/8/0/infra0，不拼成一轮All通过，不覆盖首轮异常。修后没有重复其它三个组正控，五负控为各自独立运行；具名目标见执行入口表。完整HCP外层、最终schema/旧writer、PlayMaker资源动作、真实Unity和产品独核边界不变。
 
 ## 首轮阻断与窄修
 
@@ -10,7 +28,7 @@ refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115
 
 原生`PixelCollider.cs:124,838`以实际像素位置/尺寸计算世界UnitCenter，`SpeculativeRigidbody.cs:977`更新碰撞体位置。夹具没有这套物理同步。最小修复仅在Codec场景进店后显式提供已同步的碰撞体世界中心：当前位置加非零本地偏移`(.25,.5)`，保原size(1,1)，并增加实际捕获和codec往返后的slot/offset/size判据。没有改localVitals、公共writer/reader或校验，没有伪造CheckpointPlayer输出。此输入不证明原生物理或调度已验，也不据此排除其它尚未执行到的产品问题。
 
-修后仅由独立执行者运行以下窄命令；不重跑其它三个组或任何负控：
+修后Codec已由独立执行者使用以下窄命令完成，命令仅供溯源，不表示再次执行要求；其它三个组正控未重跑。随后五个接线负控的独立结果见上表：
 
 ```powershell
 pwsh -NoProfile -File tests/test_npc_shop_recovery.ps1 -Case Codec -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-tests-20261115'
