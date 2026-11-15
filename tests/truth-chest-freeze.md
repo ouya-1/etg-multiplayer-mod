@@ -1,11 +1,11 @@
 # Albern 真相箱解封候选与独立执行入口
 
-日期：2026-11-15。状态：源码与专测冻结，**NOT_RUN**。本轮未测试、未编译、未运行游戏；未提交、推送、建票或更新当前总文档。没有 WINDOW 判定。
+日期：2026-11-15。源码与专测已由作者冻结、独立执行者验证、独立静核接受；实际结果见末节。未实机、部署或发行，未用WINDOW。
 
 工作树：`C:\Users\admin\AppData\Local\Temp\etgm-npc-truth-chest-20261115`。
 分支：`fix/npc-truth-chest-20261115`；基线：`9bcf6f20349871548f05fd29da520a538d0ada5f`。
 关联 Issue：[#1046](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1046)；本候选提交使用 `refs #1046`，保留冻结时的验证口径，独立执行结果由主线记录。
-用户通报最新主线 `f1cbf0da / compat289 / HostCheckpoint14`；本候选仍在既有基线实施，未合并主线、未改协议或兼容版本。最终 merge/compat 由主线协调。
+首次受检为该基线的冻结候选；随后正常合入shortcut/Bowler/Ox及任务枪候选，最终兼容号与组合构建另记，不将首次491源结果冒充最终组合。
 
 ## 冻结路径
 
@@ -73,3 +73,22 @@ runner 使用真实 Harmony；抽取并执行完整原生 OpenTruthChest 类、�
 清理仅处理本次登记的输出直接子文件；先核绝对路径、祖先/文件重解析点、所有权和活跃消费者，再删生成源码、依赖复制件及可执行文件，保留日志与 result.json。条件不满足记录 cleanup=BLOCKED，不绕过删除拒绝。
 
 完整产品编译、与最新主线合并后的 compat 协调以及既有专项夹具兼容由独立执行/主线处理。此候选增改共享 Environment 方法字段，旧的“只抽取部分方法、手写环境字段”的专项夹具需跟随依赖更新；本专测不据此声称全库测试通过，也不改旧 hash runner 扩大本票。
+
+## 独立执行和静核
+
+冻结产品ab77b42d由Faraday独立执行默认入口。结果`%TEMP%/etgm-truth-chest-3d6e0d6fa8424b94aaa23f1c05be8f33`，实际如下；没有跑不存在新partial的历史版本，不把负控当历史红。
+
+| 输入 | 检查/失败 | compile/test | 编译警告 |
+|---|---|---|---|
+| 当前候选baseline | 61/0 | 0/0 | 9 |
+| early-exit | 47/4 | 0/1 | 10 |
+| no-break-terminal | 61/1 | 0/1 | 9 |
+| no-coop-restore | 61/1 | 0/1 | 9 |
+| clear-open-request | 61/2 | 0/1 | 9 |
+| drop-late-entity | 61/4 | 0/1 | 9 |
+| no-repeat | 61/1 | 0/1 | 9 |
+| opened-with-lock | 61/3 | 0/1 | 9 |
+
+七负控均命中指定断言，编译错误0、运行stderr为空；runner退出0，scratch源码/依赖/EXE已清，保result和日志。early-exit在目标失败后不继续该分支，检查数减少不表示缩减判据。独立完整编译首次491源、18引用、63PNG，0错/102警告、compiler/runner均0，输出`%TEMP%/etgm-npc-truth-chest-candidate-9c8feb5ebfd44345af3d9229c106de99`，compile已清、DLL保候选。
+
+Erdos独核接受产品与夹具限定范围。晚生实体是合成输入，不宣称实际资源必然晚生；ClearEnvironmentState未执行，完整退出/主机续局仍缺运行证据。静核不是实机验收；未用WINDOW，N/T不适用。
