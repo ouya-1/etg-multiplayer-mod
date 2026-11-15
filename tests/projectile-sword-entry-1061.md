@@ -1,6 +1,6 @@
-# #1061 剑反射资格位：待执行夹具
+# #1061 剑反射资格位夹具
 
-基线 `f46321dd`，由 lead 整合到联合 PR1062。产品提交 `8dcd4291`，去空校验差量 `c462d1f1`，均 `refs #1061`。本次只实现与源码静核，未运行脚本、测试、编译或游戏，未调用 API、未推送。Issue 保持 **0/3（本轮 +0）**，未用 WINDOW。版本由 lead 统一管理；记录仍 52B、wire255。
+基线 `f46321dd`，联合PR1062。产品提交 `8dcd4291`，去空校验差量 `c462d1f1`。独立执行绑定 `ad5fdb7c`：候选20/0/0，真实基线20中八条精确Sword断言失败、十二通过、0ERROR；双方Roslyn.Emit成功，test0/1、runner0。产品和fixture独立审查接受。compat294，记录52B、wire255；未实机、未用WINDOW。
 
 ## 独立执行入口
 
@@ -12,7 +12,7 @@ pwsh -NoProfile -File tests/test_reflection_pause_retirement_temp.ps1 -SwordEntr
 
 `Out` 必须为不存在的 TEMP 直接子目录。runner 默认从实际游戏 `multiplayer_mod/decompiled/Gun.cs` 读取 `HandleHeroSwordSlash`，可用 `-NativeRoot` 指定同结构只读来源；不加载或启动游戏。Roslyn 按方法节点提取完整正文，不重写筛选谓词。原生反编译文本混用命名参数与后续位置参数，SwordEntry 模式使用 C# 7.2 Roslyn Emit；`result.json` 记录真实 `success`、诊断日志和引用，不伪造 csc exit code，不代替独立的 C#5 完整插件编译。
 
-共 **20 个行为 case**：保留 #1048 原八项，新增十二项。当前预期 20/0/0；真实基线 `f46321dd` 已含 #1048 修复，预期十二项 PASS、八个精确断言 FAIL、零 ERROR。新模式不会沿用 `cc9011c7` 的四个 #1048 负控。旧模式仍保留原八项及原基线口径；本次不要重跑全部历史反射套件。
+共 **20 个行为 case**：保留 #1048 原八项，新增十二项。执行符合事前冻结判据：当前20/0/0；真实基线 `f46321dd` 已含 #1048 修复，十二项PASS、八个精确断言FAIL、零ERROR。新模式不沿用 `cc9011c7` 的四个 #1048 负控。旧模式保留原八项及原基线口径；本次没有重跑全部历史反射套件。
 
 原八项在安装本次剑 Harmony patch 前执行，当前候选的一次运行也承担共享 fixture 变化后的 #1048 限定回归。旧已完成结果保留为旧输入证据，不宣称对修改后的模型自动有效。
 
@@ -59,4 +59,6 @@ pwsh -NoProfile -File tests/test_reflection_pause_retirement_temp.ps1 -SwordEntr
 
 完整原生方法只生成在本次独占 TEMP 中；其源文件、方法、行/span 登记到 `spans.json`，生成路径登记到现有 `generated` 清理清单。finally 检查绝对目录、祖先/reparse、owner、活跃消费者后删除本轮生成源码、exe、库副本，保留日志、spans/result。没有新 hash/identity 回执，没有提交原生反编译源码或程序集。
 
-交付仅为待执行输入；20/0 与基线八个目标失败均是预期，不是已取得结果。独立执行者负责当前/基线 focused 和受影响 #1048 的一次限定回归；lead 负责 PR、版本、票面与当前短文档。
+实际输出 `TEMP/etgm-sword1061-current-20261115-r1`：双方Emit为C#7.2，0error、各239warnings（CS0169×16、CS0649×97、CS1701×126），另12条hidden CS8019不计warning；没有独立csc退出码。test分别0/1、无超时、stderr空、runner0。九项AST wiring双方9/9单列，不加进20行为case。八条基线失败名称与消息精确匹配上表；原#1048八项双方全过。
+
+生成源码/exe/库副本已清，保compile/test/spans/result。完整组合另由executor以C#5编译496源，0错误/102警告，见专题证据；本套原生Gun方法的CLR执行仍不代真实游戏、完整生产prefix链、资源创建或像素验收。实现、静核、命令执行分立，无非预期失败，不重复已结束检查。
