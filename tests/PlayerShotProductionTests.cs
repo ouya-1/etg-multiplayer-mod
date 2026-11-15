@@ -341,6 +341,10 @@ namespace EtgMultiplayer
         { if (!condition) throw new InvalidOperationException(message); }
         private static void Case(string name, Action body)
         {
+#if PLAYER_SHOT_RECOVERY1077_DELTA
+            if (name != "recovery1077-local-same-tuple-rejoin"
+                && name != "recovery1077-capacity-multiple-scans") return;
+#endif
             checks++;
             try { Reset(); body(); Console.WriteLine("PASS " + name); }
             catch (Exception error) { failures++; Console.WriteLine((error is InvalidOperationException ? "FAIL " : "ERROR ") + name + " :: " + error.GetType().Name + ": " + error.Message); }

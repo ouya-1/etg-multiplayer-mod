@@ -192,21 +192,51 @@ namespace EtgMultiplayer
                 });
             }
             Case("recovery1077-local-same-tuple-rejoin", delegate {
-                EtgMultiplayerPlugin host = AdmissionHost(); Peer recipient = host.AdmitShotRecipient(101);
-                host.sendResult = SendResult.WouldBlock;
-                Projectile projectile = host.Capture(2); host.Step();
+                EtgMultiplayerPlugin host = AdmissionHost(); Peer healthy = host.AdmitShotRecipient(101);
+                Projectile projectile = host.Capture(2);
+                projectile.specRigidbody.Velocity = new Vector2(10, 0);
+                host.Step(); AdvanceAdmissionModel(host, projectile); AdvanceAdmissionModel(host, projectile);
                 PlayerShotProductionEntry entry = host.AdmissionEntry(projectile);
+                PlayerShotProductionTarget healthyTarget = AdmissionTarget(entry, healthy);
+                Require(entry.modelLinear && entry.modelHasSentSnapshot && entry.modelWarmupsLeft == 0
+                    && healthyTarget.birthSent && host.playerShotModelWarmups == 2,
+                    "Recovery None control did not complete normal model warmup for its healthy recipient.");
+                Peer recipient = host.AdmitShotRecipient(102);
+                host.sendResultForTarget = delegate(PeerHandle handle) {
+                    return handle.Equals(recipient.handle) ? SendResult.WouldBlock : SendResult.Sent;
+                };
+                AdvanceAdmissionModel(host, projectile);
                 PlayerShotProductionTarget before = AdmissionTarget(entry, recipient);
-                recipient.recoveryRequired = true; host.Step();
-                host.sendResult = SendResult.Sent; OpenRecovery(host, recipient);
+                Require(entry.sendDecision == PlayerShotSendDecision.None && before != null && !before.birthSent
+                    && host.attempts.Exists(delegate(Transmission item) {
+                        return item.target.Equals(recipient.handle) && item.result == SendResult.WouldBlock;
+                    }), "Recovery None control did not attempt the unborn recipient through WouldBlock.");
+                recipient.recoveryRequired = true; AdvanceAdmissionModel(host, projectile);
+                host.sendResultForTarget = null; OpenRecovery(host, recipient);
                 host.FlushPlayerShotProduction(new List<PlayerShotProductionEntry> { entry });
                 bool sentCached = host.ShotPacketsTo(recipient.handle).Count != 0;
-                host.sent.Clear(); projectile.sprite.transform.position = new Vector3(27, 3, 4); host.Step();
+                LinearShotModel anchor = entry.model;
+                float lastSent = entry.modelLastSentAt, healthyDue = healthyTarget.nextFrameAt;
+                uint version = entry.version, sentVersion = entry.modelSentVersion, healthyVersion = healthyTarget.sentVersion;
+                long warmups = host.playerShotModelWarmups, traffic = host.playerShotModelFramesSent;
+                host.sent.Clear(); AdvanceAdmissionModel(host, projectile);
+                Require(entry.version > version && entry.modelLinear && entry.modelWarmupsLeft == 0
+                    && entry.sendDecision == PlayerShotSendDecision.None,
+                    "Recovery birth sample did not retain the normal None decision.");
                 PlayerShotProductionTarget after = AdmissionTarget(entry, recipient);
                 Require(!sentCached && before.retired && !ReferenceEquals(before, after)
                     && after != null && after.birthSent && SamePlayerShotTarget(before, after),
                     "Local recovery did not replace the retired same-tuple target on fresh sampling.");
-                RequireAdmissionFrame(host, entry, recipient, 27);
+                RequireAdmissionFrame(host, entry, recipient, projectile.sprite.transform.position.x);
+                Require(host.ShotPacketsTo(healthy.handle).Count == 0
+                    && ReferenceEquals(healthyTarget, AdmissionTarget(entry, healthy))
+                    && healthyTarget.nextFrameAt == healthyDue && healthyTarget.sentVersion == healthyVersion,
+                    "Recovery None birth changed the healthy recipient's receipt.");
+                Require(entry.modelLastSentAt == lastSent && entry.modelSentVersion == sentVersion
+                    && entry.model.time == anchor.time && entry.model.x == anchor.x && entry.model.y == anchor.y
+                    && entry.model.z == anchor.z && entry.model.vx == anchor.vx && entry.model.vy == anchor.vy
+                    && host.playerShotModelWarmups == warmups && host.playerShotModelFramesSent == traffic + 1,
+                    "Recovery None birth changed shared model state or successful traffic accounting.");
             });
             Case("recovery1077-relay-same-tuple-rejoin", delegate {
                 RelayScenario scenario = new RelayScenario(); scenario.host.sendResult = SendResult.WouldBlock;
@@ -276,8 +306,12 @@ namespace EtgMultiplayer
                     "Recovery-only unborn entries exhausted local capacity across normal production scans.");
                 Require(recipient.recoveryRequired && host.ShotPacketsTo(recipient.handle).Count == 0,
                     "Capacity control opened recovery or sent gameplay to its blocked recipient.");
+                Peer healthy = host.AdmitShotRecipient(102);
                 Projectile next = host.Capture(31);
                 Require(host.localPlayerShots.ContainsKey(next), "Capacity did not admit the next live projectile.");
+                host.Step(); RequireAdmissionFrame(host, host.AdmissionEntry(next), healthy, 31);
+                Require(recipient.recoveryRequired && host.ShotPacketsTo(recipient.handle).Count == 0,
+                    "Healthy birth after capacity drain sent gameplay to the recovering recipient.");
             });
             Case("recovery1077-mixed-target-ending", delegate {
                 EtgMultiplayerPlugin host = AdmissionHost(); Peer healthy = host.AdmitShotRecipient(101);

@@ -6,12 +6,14 @@ param(
     [switch]$Admission,
     [switch]$Relay,
     [switch]$Recovery,
+    [switch]$RecoveryDelta,
     [ValidateSet('None', 'NoRecordFilter')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 if ($Admission) { $Relay = $true }
 if ($Recovery -and $Relay) { throw 'Recovery is an independent focused suite; do not combine it with Relay or Admission.' }
+if ($RecoveryDelta -and -not $Recovery) { throw 'RecoveryDelta requires Recovery mode.' }
 $project = Split-Path -Parent $PSScriptRoot
 $issue = if ($Recovery) { 1077 } elseif ($Relay) { 1069 } else { 988 }
 if ($Recovery -and -not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = '3333de2a' }
@@ -41,7 +43,7 @@ $result = [ordered]@{
     issue = $issue; status = 'blocked'; project = $project; baselineRevision = $BaselineRevision
     baselineCommit = $null; candidateHead = $null; output = $Out; commands = @(); suites = @()
     boundary = 'Complete product files; Unity, game resources, connection admission and transport are fixtures. Harmony patches CLR fixture methods only. No native game, Unity or Steam validation.'
-    cleanup = 'not-started'; mutation = $Mutation
+    cleanup = 'not-started'; mutation = $Mutation; recoveryDelta = [bool]$RecoveryDelta
 }
 if ($extractAdmission) {
     $result.boundary = 'Complete shot producer/receiver and protocol files, verbatim Hello/assignment/binding/DropConnection/DiscardConnectionWork and packet/slot methods; Unity/resources, Peer DTO, content/Steam checks, unrelated cleanup and physical transport are fixtures. No native or network validation.'
@@ -175,6 +177,14 @@ try {
             'recovery1077-born-local-end', 'recovery1077-born-relay-end', 'recovery1077-capacity-multiple-scans',
             'recovery1077-mixed-target-ending', 'recovery1077-client-scope', 'recovery1077-wouldblock-keeps-end',
             'recovery1077-disconnect-rebind')
+        if ($RecoveryDelta) {
+            $recoveryCases = @('recovery1077-local-same-tuple-rejoin', 'recovery1077-capacity-multiple-scans')
+            $deltaMessages = [ordered]@{}
+            foreach ($caseName in $recoveryCases) { $deltaMessages[$caseName] = $requiredFailureMessages[$caseName] }
+            $requiredFailureMessages = $deltaMessages
+            $requiredFailures = @($requiredFailureMessages.Keys)
+        }
+        $result.recoveryCases = $recoveryCases
     }
     $fixtureNames = @(foreach ($suite in $suites) { $fixtures[$suite] }) | Select-Object -Unique
     foreach ($name in $fixtureNames) {
@@ -227,7 +237,11 @@ try {
                 "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
             $arguments += @(foreach ($file in $names) { Join-Path $Out "$control-$file" })
             $arguments += @(foreach ($file in $fixtures[$suite]) { Join-Path $Out $file })
-            if ($Recovery) { $arguments += '/define:PLAYER_SHOT_RECOVERY1077' }
+            if ($Recovery) {
+                $defines = '/define:PLAYER_SHOT_RECOVERY1077'
+                if ($RecoveryDelta) { $defines += ',PLAYER_SHOT_RECOVERY1077_DELTA' }
+                $arguments += $defines
+            }
             if ($extractAdmission -and $suite -ne 'model') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
             $compile = Invoke-Recorded "$name-compile" $compiler $arguments
             if ($compile.exitCode -ne 0) { throw "$name compilation failed; not a valid negative control." }
@@ -257,7 +271,9 @@ try {
                     throw "$name expected $expectedChecks checks, got $($checks.Count)."
                 }
             }
-            if ($Recovery -and $checks.Count -ne 21) { throw "$name expected 21 checks, got $($checks.Count)." }
+            if ($Recovery -and $checks.Count -ne $recoveryCases.Count) {
+                throw "$name expected $($recoveryCases.Count) checks, got $($checks.Count)."
+            }
             if ($extractAdmission) {
                 $caseNames = @($checks | ForEach-Object { ($_ -split ' ')[1] })
                 if (@($caseNames | Select-Object -Unique).Count -ne $caseNames.Count) { throw "$name has duplicate cases." }
