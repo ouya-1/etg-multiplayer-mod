@@ -2,6 +2,8 @@
 
 2026-11-15，refs #1076，父#10。隔离分支`fix/npc-gunsling-task-recovery-20261115`，起点`6560220d`。本文只记录本票执行输入和替身边界，不代当前总表或Issue进度。受检候选`49cf8a8c`含main`2fe41037`，compat302/0.302.0、CJ14接受13/12、HCP14不动。作者未执行本票测试、编译或游戏；独立执行结果、首轮夹具编译失败和模型局限见[执行证据](../docs/current/evidence-npc-audit-20261115/gunsling-task-recovery-results.md)。
 
+最终组合已在证据提交`e9a34c06`之后正常merge指定main`1e7cb814`，merge提交`d08db81a`，保Manuel PR1097及现有流程修复；本次冻结升compat303/0.303.0，CJ14接受13/12、HCP14不变。交接消息中的最终commit为组合编译输入。Gunsling任务产品、行为/schema夹具和runner相对49cf不变；局部结果仍归属49cf，未重跑。组合完整编译由主代理另跑，不能用旧8a157e6c完整编译代替。
+
 ## 普通复现与修复范围
 
 客机正常接受Gunsling任务并付款，在Accepted对话仍显示时退出进程，或任务进行/失败/成功待领/已领奖后退出；按现有客户端journal恢复到同层。旧journal只恢复库存和通用原生状态，新的King和Manservantes仍从modeBegin开始，实际任务与库存脱节。已有MinusOne枪字段恢复、临时目标传输不等于恢复个人任务。
