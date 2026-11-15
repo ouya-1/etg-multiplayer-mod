@@ -29,6 +29,7 @@
 - [Sell Creep/七叶草箱子](current/sell-clover-audit-20261114.md)：PR980/984已合入#973–#979，各2/3；源码与实机边界分记。
 - [NPC交互审查](current/npc-interaction-audit-20261115.md)：当前审查覆盖、确定缺陷、修复与验证边界；整体仍在进行。
 - [#982原版流程分支](current/game-route-branches-20261115.md)：层表/flow/隐藏层入口与触发条件的离线取证，不含实机结论。
+- [联机流程审查](current/multiplayer-flow-audit-20261115.md)：结算、重开与隐藏/特殊路线调用链，修复与剩余范围分记。
 - 2026-11-15[武器特殊弹幕审查](current/weapon-special-projectile-audit-20261115.md)：模板、残影、网格与多目标发送修复；完整覆盖和剩余问题在专题记录。
 - 其它：[弹幕实例台账](current/projectile-inventory.md)、[#23平滑](current/issue23-projectile-motion-20261015.md)、[#14范围矩阵](current/issue14-sync-acceptance-matrix-20261012.md)。
 

@@ -155,6 +155,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseMenuStartedPostfix")));
             harmony.Patch(AccessTools.Method(typeof(PauseMenuController), "DoExitToMainMenu"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseRoomExitPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(PauseMenuController), "DoQuickRestart"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseQuickRestartPrefix")));
             InstallPersonalGunSelectHooks(harmony);
             InstallPersonalPauseHooks(harmony);
             LogBoth("Native multiplayer menu installed below New Game; pause leave hook installed.");
@@ -222,6 +224,15 @@ namespace EtgMultiplayer
             if (plugin == null || (!plugin.sessionStarted && !plugin.HasManualPeer && !plugin.hosting))
                 return true;
             plugin.LeaveMultiplayerToMainMenu();
+            return false;
+        }
+
+        public static bool PauseQuickRestartPrefix(PauseMenuController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.coordinatedRestart || !plugin.IsClient)
+                return true;
+            __instance.QuickRestartButton.Text = MenuText("Only the host can restart", "仅主机可重开");
             return false;
         }
 
