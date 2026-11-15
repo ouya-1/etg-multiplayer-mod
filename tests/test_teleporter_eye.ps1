@@ -10,10 +10,46 @@ param(
         'missing-enter-subscription', 'ignore-checkpoint-gate', 'journal-not-installed', 'journal-new-restore-keeps-old',
         'journal-capture-target', 'journal-capture-tick', 'journal-movement', 'journal-floor', 'journal-data',
         'journal-skip-tick', 'journal-skip-delayed-check', 'journal-needs-pending-journal', 'journal-parent-room',
-        'journal-skip-warp', 'journal-clear-floor', 'journal-depth-cancels', 'journal-duplicate-clears')]
+        'journal-skip-warp', 'journal-clear-floor', 'journal-depth-cancels', 'journal-duplicate-clears',
+        'ack-before-eye-initialization')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
+$expectedFailures = @{
+    'missing-install' = 'FAIL real Harmony postfix registers native AddRuntimeRoom once'
+    'missing-transpiler' = 'FAIL real Harmony applies host coordinates and preserves existing cells on smaller client grid'
+    'wrong-origin-constructor' = 'FAIL real Harmony applies host coordinates and preserves existing cells on smaller client grid'
+    'native-origin' = 'FAIL real Harmony applies host coordinates and preserves existing cells on smaller client grid'
+    'eye-padding' = 'FAIL eye resize covers authoritative origin without drill padding'
+    'client-publishes' = 'FAIL native construction has no authority publication for client'
+    'cut-eye-as-participant' = 'FAIL replay cut preserves eye creation and suppresses only old participant action'
+    'skip-retry' = 'FAIL lost ACK retries ordered history'
+    'skip-ack' = 'FAIL cumulative ACK stops retransmission'
+    'repeat-create' = 'FAIL retried applied packets reACK cumulative sequence without duplicate prefab'
+    'legacy-padding' = 'FAIL legacy consumer and padding remain intact Duplicate'
+    'legacy-chest-return' = 'FAIL legacy expand shrink and chest return apply through full product Tick Duplicate'
+    'wire-eye-chest' = 'FAIL eye rejects malformed field at 36'
+    'return-without-room' = 'FAIL real eye return only teleports local player still inside False/True'
+    'return-too-early' = 'FAIL real eye starts one fifteen second wait without early teleport True/True'
+    'missing-enter-subscription' = 'FAIL real eye starts one fifteen second wait without early teleport True/True'
+    'ignore-checkpoint-gate' = 'FAIL actual checkpoint blocked property defers eye replay during host resume'
+    'journal-not-installed' = 'FAIL actual success statements retain completed transaction for room replay'
+    'journal-new-restore-keeps-old' = 'FAIL new transaction clears deferred position before capture endpoint'
+    'journal-capture-target' = 'FAIL full CaptureClientJournal preserves deferred target while body remains at initial position'
+    'journal-capture-tick' = 'FAIL full CaptureClientJournal invalidates movement before selecting saved position'
+    'journal-movement' = 'FAIL per-tick movement invalidates journal even while checkpoint gate blocks replay False'
+    'journal-floor' = 'FAIL actual ownership or lifecycle cancellation retires pending coroutine floor'
+    'journal-data' = 'FAIL actual ownership or lifecycle cancellation retires pending coroutine data'
+    'journal-skip-tick' = 'FAIL per-tick movement invalidates journal even while checkpoint gate blocks replay False'
+    'journal-skip-delayed-check' = 'FAIL coroutine rechecks movement after wait without requiring an intervening room tick'
+    'journal-needs-pending-journal' = 'FAIL actual delayed recovery survives ACK clearing and persists actual warp once'
+    'journal-parent-room' = 'FAIL valid floor cell belonging to another room cannot trigger eye recovery'
+    'journal-skip-warp' = 'FAIL actual delayed recovery survives ACK clearing and persists actual warp once'
+    'journal-clear-floor' = 'FAIL actual ownership or lifecycle cancellation retires pending coroutine clear'
+    'journal-depth-cancels' = 'FAIL depth-only body change preserves deferred target through tick and capture'
+    'journal-duplicate-clears' = 'FAIL actual same-transaction dictionary branch returns without clearing or recapturing pending position False'
+    'ack-before-eye-initialization' = 'FAIL eye initialization completes before ACK and replay scope clears'
+}
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
 if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerTeleporterEye.cs')) {
     $SourceDirectory = Join-Path $SourceDirectory 'src'
@@ -184,6 +220,20 @@ if ($NegativeControl -eq 'repeat-create') {
     $members['HandleDrillRoomEvent'] = Replace-Once $members['HandleDrillRoomEvent'] 'DrillRoomEvent value = DrillRoomWire.Read(packet);' `
         'DrillRoomEvent value = DrillRoomWire.Read(packet); if (value.Sequence <= drillRoomAppliedSequence && value.Operation == DrillRoomOperation.CreepyEye) CreateTeleporterEyeRoom();'
 }
+if ($NegativeControl -eq 'ack-before-eye-initialization') {
+    $tick = Read-Member $rooms 'TickDrillRooms'
+    $eyeReplay = @($tick.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        $_.Condition.ToString() -eq 'value.Operation == DrillRoomOperation.CreepyEye'
+    })
+    if ($eyeReplay.Count -ne 1) { throw 'Eye replay mutation boundary missing or ambiguous.' }
+    $original = $eyeReplay[0].ToString()
+    $changed = Replace-Once $original `
+        'SendWorldPacket(DrillRoomWire.BuildAcknowledgement(drillRoomAppliedSequence, ProtocolRevision), manualPeer);' ';'
+    $changed = Replace-Once $changed 'RoomHandler eye = CreateTeleporterEyeRoom();' `
+        'SendWorldPacket(DrillRoomWire.BuildAcknowledgement(value.Sequence, ProtocolRevision), manualPeer); RoomHandler eye = CreateTeleporterEyeRoom();'
+    $members['TickDrillRooms'] = Replace-Once $members['TickDrillRooms'] $original $changed
+}
 $header = @'
 using System;
 using System.Collections;
@@ -242,6 +292,7 @@ $executable = Join-Path $output 'TeleporterEyeTests.exe'
 $scratch = @($generatedPath, $wirePath, $executable) + @($dependencies | ForEach-Object { Join-Path $output $_ })
 $result = [ordered]@{
     status = 'INCOMPLETE'; issue = 1063; negativeControl = $NegativeControl
+    expectedFailure = $expectedFailures[$NegativeControl]; expectedFailureMatched = $null
     sourceDirectory = $SourceDirectory; decompiledDirectory = [IO.Path]::GetFullPath($DecompiledDirectory)
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
@@ -272,7 +323,11 @@ try {
         if ($result.testExit -ne 0 -or $result.checks -eq 0 -or $result.failures.Count -ne 0) { throw 'Eye baseline failed; see test.log.' }
         $result.status = 'PASS_OFFLINE_ONLY'
     } else {
-        if ($result.testExit -ne 1 -or $result.failures.Count -eq 0) { throw 'Negative control did not fail a business assertion.' }
+        $result.expectedFailureMatched = $result.failures.Count -eq 1 -and
+            $result.failures[0] -ceq $result.expectedFailure
+        if ($result.testExit -ne 1 -or -not $result.expectedFailureMatched) {
+            throw "Negative control did not fail its expected business assertion: $($result.expectedFailure)"
+        }
         $result.status = 'EXPECTED_BUSINESS_REJECTION'
     }
 }

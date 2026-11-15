@@ -35,11 +35,18 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
         private readonly List<byte[]> sent = new List<byte[]>(), acknowledgements = new List<byte[]>();
+        private readonly List<int> pathfinderCallsAtAcknowledgement = new List<int>();
+        private readonly List<IntVector2> pathfinderOriginsAtAcknowledgement = new List<IntVector2>();
         private SendResult nextSend = SendResult.Sent;
         private int participantApplications;
         private SendResult TrySendWorldPacketToPeer(byte[] packet, int peer)
         { if (nextSend != SendResult.WouldBlock) sent.Add(packet); return nextSend; }
-        private void SendWorldPacket(byte[] packet, int peer) { acknowledgements.Add(packet); }
+        private void SendWorldPacket(byte[] packet, int peer)
+        {
+            acknowledgements.Add(packet);
+            pathfinderCallsAtAcknowledgement.Add(Pathfinder.Instance.calls);
+            pathfinderOriginsAtAcknowledgement.Add(Pathfinder.Instance.origin);
+        }
         private static int NetworkRoomKey(IntVector2 point) { return (point.x << 16) ^ point.y; }
         private static int EnvironmentId(byte kind, Chest chest) { return chest.id; }
         private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context) { participantApplications++; }
@@ -240,11 +247,18 @@ namespace EtgMultiplayer
             Check(client.drillRoomHistory.Count == 0 && client.drillClientRooms.Count == 0 && client.drillRoomAppliedSequence == 1
                 && client.participantApplications == 0 && GameManager.Instance.PrimaryPlayer.warps == 0,
                 "eye replay bypasses chest participant and local warp paths");
-            Check(Pathfinder.Instance.calls == 1 && Pathfinder.Instance.origin.x == 180 && !client.drillReplayCreation.HasValue,
+            Check(Pathfinder.Instance.calls == 1 && Pathfinder.Instance.origin.x == 180 && !client.drillReplayCreation.HasValue
+                && client.acknowledgements.Count == 1 && BitConverter.ToUInt32(client.acknowledgements[0], 8) == 1
+                && client.pathfinderCallsAtAcknowledgement[0] == 1
+                && client.pathfinderOriginsAtAcknowledgement[0].x == 180 && client.pathfinderOriginsAtAcknowledgement[0].y == 90,
                 "eye initialization completes before ACK and replay scope clears");
             client.TickDrillRooms();
             Check(dungeon.data.rooms.Count == 2 && client.drillRoomAppliedSequence == 2 && dungeon.data.Height == 114,
                 "next ordered creation preserves taller prior allocation");
+            Check(client.acknowledgements.Count == 2 && BitConverter.ToUInt32(client.acknowledgements[1], 8) == 2
+                && client.pathfinderCallsAtAcknowledgement[1] == 2
+                && client.pathfinderOriginsAtAcknowledgement[1].x == 214 && client.pathfinderOriginsAtAcknowledgement[1].y == 10,
+                "second eye ACK observes its own initialization rather than prior room initialization");
             Deliver(client, first); Deliver(client, second); client.TickDrillRooms();
             Check(dungeon.data.rooms.Count == 2 && UnityEngine.Object.Instances.Count == 2
                 && BitConverter.ToUInt32(client.acknowledgements.Last(), 8) == 2,
