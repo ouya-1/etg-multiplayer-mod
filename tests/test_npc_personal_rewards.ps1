@@ -243,7 +243,7 @@ $report = [ordered]@{
     )
 }
 if ($Case -eq 'manservantes') {
-    $report.issue = 10
+    $report.issue = 1073
     $report.knownGap = 'Manservantes named caller candidate is not compiled or executed by its author. This case does not execute the legacy personal suite, its seven mutations, native FSM scheduling, reward selection, Unity, network transport or persistent recovery.'
     $report.boundaries = @(
         'Installs current product personal/NPC and pickup hooks with real Harmony. Executes only Manservantes named gift cases for host/client roles and plain/Clone owner names; default all retains the legacy suite.'

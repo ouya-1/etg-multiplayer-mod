@@ -16,9 +16,9 @@
 
 前置FSM独核定位Blacksmith为`-3872438279788387988`的states25/56/78；当前产品不按FSM数字硬编码。Doctor/Lost条件来自前置`remaining-service-states.json`核查；本轮文档核查未在安装树或当前main工作树找到该生成文件，因此不把这些资源参数描述为本轮重新抽取的证据。runner执行具名参数下的原生`SpawnPickup.OnEnter`，不实际加载FSM资源。
 
-## Manservantes具名遗漏候选（refs #10，未执行）
+## Manservantes具名遗漏候选（refs #1073）
 
-本增量基线`a25bc9bf`，分支`fix/npc-manservantes-reward-20261115`；独立于已合PR1066/#1059的范围与旧结果。直接只读解析现役`shared_auto_001`确认Owner为`NPC_Manservantes`（GameObject `-2021715971361501966`），`Dungeon FSM -1494507222154087784`，`Reward`状态5经FINISHED进入`Gift and End`状态6；首个启用动作SpawnPickup的mode=2（DaveStyleFloorReward）、spawnLocation=0（GiveToPlayer）。后续15金币的原倍率处理、GiveConsumable和完成状态动作保留。
+本增量关联[#1073](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1073)，父项#10，基线`a25bc9bf`，冻结源`17b5abd5`，分支`fix/npc-manservantes-reward-20261115`；独立于已合PR1066/#1059的范围与旧结果。直接只读解析现役`shared_auto_001`确认Owner为`NPC_Manservantes`（GameObject `-2021715971361501966`），`Dungeon FSM -1494507222154087784`，`Reward`状态5经FINISHED进入`Gift and End`状态6；首个启用动作SpawnPickup的mode=2（DaveStyleFloorReward）、spawnLocation=0（GiveToPlayer）。后续15金币的原倍率处理、GiveConsumable和完成状态动作保留。
 
 原奖励由当前TalkingPlayer领取，不能改成原付款者。满active栏时`TryGivePrefabToPlayer → SpewLoot(single)`留下尚未领取的装备；此前具名过滤只含Doctor/Lost，主机扫描将其当普通世界奖励给其它席重掷。候选仅在`NpcPersonalGivePrefab`增加`NPC_Manservantes[/Clone] / Dungeon FSM / Gift and End / DaveStyleFloorReward / GiveToPlayer`，复用现有生成作用域、对象来源标记、扫描排除和本人领取；领取后原生Active Drop仍走分享。没有新增协议、schema、版本、账本或公共hook，不按物品ID豁免。
 
@@ -26,7 +26,11 @@
 
 用例覆盖host/client角色、Owner原名/Clone、有空栏/满active栏、对话者更换、扫描前来源、旧对话者拒领、原生丢出旧active腾位、本人领取及领取后Active Drop克隆/分享；同一奖励的Owner/FSM/state/mode/location及非本地talker不匹配保持旧路由，Rainbow保原生纸条。满栏使用原生TryGive/Pickup填入已领物，腾位也调用原生Drop；前提断言失败后停止依赖该结果的case，不继续对缺失/未持有物操作，不捕获任意异常为通过。
 
-执行主体抽取原生OnEnter、TryGive、SpewLoot、Active Pickup/Drop/CopyStateFrom与产品扫描/领取代码，使用真实Harmony。资源FSM调度、DaveStyle随机选择、Unity、物理、GetEquippedWith容量处理、世界重掷/网络发布是替身；client的Scan是受控ObserveLocalDrop入口，不声称原生客机有周期扫描。未执行后续金币动作，也不包含原NativeEdges整套。普通角色枪上限为int.MaxValue，本组不伪造普通满枪栏；Synergrace fallback没有正常缺资源证据，不扩修。作者未编译/执行，当前没有新增PASS或独核结论，未用WINDOW；待主线建窄票/PR并安排独立定向正控及旧源对照，不重跑旧477或7负控。
+执行主体抽取原生OnEnter、TryGive、SpewLoot、Active Pickup/Drop/CopyStateFrom与产品扫描/领取代码，使用真实Harmony。资源FSM调度、DaveStyle随机选择、Unity、物理、GetEquippedWith容量处理、世界重掷/网络发布是替身；client的Scan是受控ObserveLocalDrop入口，不声称原生客机有周期扫描。未执行后续金币动作，也不包含原NativeEdges整套。普通角色枪上限为int.MaxValue，本组不伪造普通满枪栏；Synergrace fallback没有正常缺资源证据，不扩修。作者未编译/执行，未用WINDOW；不重跑旧477或7负控。
+
+Dewey旧源对照已只读核`%TEMP%/etgm-npc-personal-check-1b64389b3c6546bab3e40d32a66a6238`的result、run及compile日志：`SourceRevision=a25bc9bf / Case=manservantes / Mutation=none`，compile0、44警告，test1、82项/10失败/errors0。原名/Clone在host/client各缺扫描前来源和扫描后存活，host另缺两项npc-personal扫描判定；是具名行为失败，非异常检出。
+
+Dewey新源结果位于`%TEMP%/etgm-npc-personal-check-16aa7332932c4c45967186801eba9658`，已只读核result、run及compile日志：冻结`17b5abd5`产品/fixture（report记录WORKTREE），`Case=manservantes / Mutation=none`，compile0、44警告，test0、106项/0失败/errors0。旧源因前提失败提前停止相应用例，所以断言数较少。两次scratch均由runner清除、日志保留；原report的issue=10保持原样，现入口关联1073。两次仅定向manservantes，未重跑旧477/7负控；结果不代表最新main合入后的最终组合完整编译或独立窄核。当前票面0/3不补勾，不将旧1059结果移作本票通过。
 
 ## 箱、掉落、领取与缓存
 
