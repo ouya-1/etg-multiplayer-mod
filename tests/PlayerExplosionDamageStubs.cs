@@ -221,8 +221,8 @@ public class GameActorFreezeEffect : GameActorEffect { }
 public class GameActorFireEffect : GameActorEffect { }
 public class GameActorHealthEffect : GameActorEffect { }
 public class CollisionData { public Vector2 Contact; }
-[Flags] public enum CoreDamageTypes { None = 0, Fire = 1, Ice = 2, Poison = 4 }
-public enum DamageCategory { Normal, Unstoppable }
+[Flags] public enum CoreDamageTypes { None = 0, Fire = 4, Ice = 8, Poison = 0x10 }
+public enum DamageCategory { Normal = 0, DoT = 1, Collision = 2, Environment = 3, BlackBullet = 4, Unstoppable = 5 }
 public class PixelCollider
 {
     public Vector2 UnitCenter, UnitBottomLeft, UnitDimensions, UnitTopCenter;
