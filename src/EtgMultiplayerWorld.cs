@@ -1295,22 +1295,22 @@ namespace EtgMultiplayer
             entry.kind = kind;
             entry.module = module;
             entry.variant = variant;
-            uint id = ProjectileDescriptorCatalog.IdOf(descriptorCatalog, entry);
-            if (id != 0u) return id;
+            int index = 0;
+            while (index < descriptorCatalog.Count)
+            {
+                int comparison = ProjectileDescriptorCatalog.Compare(descriptorCatalog[index], entry);
+                if (comparison == 0) return (uint)(index + 1);
+                if (comparison > 0) break;
+                index++;
+            }
             if (descriptorCatalog.Count >= ProjectileDescriptorCatalog.MaxCatalogEntries) return 0u;
-            descriptorCatalog.Add(entry);
-            return (uint)descriptorCatalog.Count;
+            descriptorCatalog.Insert(index, entry);
+            PublishDescriptorCatalog();
+            return (uint)(index + 1);
         }
         private void AddCatalogGuid(string guid)
         {
-            if (string.IsNullOrEmpty(guid)) return;
-            ProjectileDescriptorWire2 probe = new ProjectileDescriptorWire2();
-            probe.guid = guid;
-            probe.kind = 0;
-            if (ProjectileDescriptorCatalog.IdOf(descriptorCatalog, probe) != 0u) return;
-            uint id = CatalogIdFor(guid, 0, 0, 0, 0);
-            if (id == 0u) return;
-            PublishDescriptorCatalog();
+            if (!string.IsNullOrEmpty(guid)) CatalogIdFor(guid, 0, 0, 0, 0);
         }
         // A new entry changes the fingerprint, so the host tells its peers instead
         // of letting them discover the mismatch on a late bullet.
@@ -1325,6 +1325,7 @@ namespace EtgMultiplayer
         {
             descriptorCatalogFingerprint = ProjectileDescriptorCatalog.Fingerprint(descriptorCatalog);
             if (!hosting || descriptorCatalog.Count == 0) return;
+            ClearCatalogSendCursors();
             catalogBroadcastPending = true;
             catalogBroadcastCursor = 0;
             ServiceCatalogBroadcast();

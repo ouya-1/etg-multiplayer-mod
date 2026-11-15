@@ -18,7 +18,7 @@
 - 执行：`tests/test_settlement_correction.ps1 -OutputDirectory <全新TEMP>`；基线加`-BaselineRevision 6fdf819d -ExpectRegression`。最终current-r4为237项0失败，baseline-r5为165项30失败（截止），基线缺最终包而跳过72项后续断言。覆盖真实主客入口/ready、稳定提前收尾、0/40秒起点、三种结算reason、持续revision/ready、积压、在线未确认、保留席位的实际断线及补正后的缺端/未确认标记。完整488源编译成功、0错误/102警告，非实机。
 - 失败保留：首个夹具CS0176修正后初版99/24、147/0；独核指出缺端用例未断席，补测current-r2/r3分别24/12失败，原因是夹具把离线席位当在线未确认并要求它等满六秒。已改真实断席及独立预期，未改产品迎合测试。此前未提交文档预写的124/36及172/0无执行证据，已撤回。
 - 边界：游戏对象/暂停/网络/GUI/存档写入为替身；真实方法覆盖入口、tick、ready、冻结、完整性、codec、ACK及补正。未验真实伤害、Unity画面、Steam或四端。未使用WINDOW，N/T不适用。
-- 轻量结果在`%TEMP%/etgm-flow1006-{baseline-r1,baseline-r2,baseline-r5,current-r1,current-r2,current-r3,current-r4,full-r1}`；生成EXE/抽取源及完整编译DLL/响应文件已清理。产品静态独核无阻断，最终测试增量复核中，待PR交付。
+- [最终轻量证据](evidence-flow1006-20261115/current-result.json)及同目录基线/编译结果已收录。临时结果在`%TEMP%/etgm-flow1006-{baseline-r1,baseline-r2,baseline-r5,current-r1,current-r2,current-r3,current-r4,full-r1}`；生成EXE/抽取源及完整编译DLL/响应文件已清理。产品与最终测试独立只读核验无阻断；三秒排空精确时点未单独断言。待PR交付。
 
 ## 确定缺口与后续实现顺序
 
@@ -27,7 +27,7 @@
 | 路径 | 当前证据 | 待处理 |
 |---|---|---|
 | 普通图鉴与Past/Lich结果事件 | `PastSceneOutcomePrefix`未判`isDeath/isVictory`；客机Outcome消费一律请求胜利。Lich第一阶段后`pastSceneActive`仍真，主机开普通图鉴可能使客机进入单边结算 | 普通图鉴不得发布结果或被客机钩子拦截，真实结果按语义消费 |
-| 暂停菜单延迟重开 | 原版先设置loading再调用QuickRestart；Mod前缀转`RestartToFoyer`又因loading拒绝，原版调用同时被取消 | 在延迟入口接管，并核现役暂停菜单是否仍可触发 |
+| 暂停菜单延迟重开（#1009） | 原版先设置loading再调用QuickRestart；Mod前缀转`RestartToFoyer`又因loading拒绝，原版调用同时被取消 | 已在独立`etgm-flow-restart-20261115`实施：延迟入口接管、客机菜单副作用前提示，验证/PR待交 |
 | END_TIMES Ark | 当前交互直接团队胜利，不执行原生瞄准/资格/选路。#12评论4959已决定恢复主机原版选路，本次用户再次授权 | 连同客机角色重置、模式标志、演出和换层衔接一起实现，不只删除前缀分支 |
 | 地狱洞/隐藏坑 | 客机输入锁/黑屏发生在DelayedLoad/LoadCustom被拦截之前；本地待办无主机请求和恢复 | 在抓取/跨层坠落之前实现协调入口；大教堂已有提前拦截不重复修 |
 | 普通捷径 | `sessionStarted=false`的普通Shortcut放行主机原生，未走大厅准备提交；客机留前厅 | 衔接现有集合/准备/首层描述符并保SHORTCUT模式 |
