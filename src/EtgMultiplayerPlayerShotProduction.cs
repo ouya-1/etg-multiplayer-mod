@@ -691,7 +691,8 @@ namespace EtgMultiplayer
                     PlayerShotProductionEntry entry = window[(firstIndex + candidate) % window.Count];
                     if (entry.slot != first.slot || !ReferenceEquals(entry.owner, first.owner)
                         || (entry.local == null) != (first.local == null)
-                        || (!ending && entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8))
+                        || (!ending && entry.local == null && (entry.record == null
+                            || BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8)))
                         // #246：本地条目按源采样时刻同包（跨帧积压拆多包）；中继条目已由同 sequence 隐含同批。
                         || (!ending && entry.local != null && entry.sampleMillis != first.sampleMillis)) continue;
                     foreach (PlayerShotProductionTarget target in entry.targets)
