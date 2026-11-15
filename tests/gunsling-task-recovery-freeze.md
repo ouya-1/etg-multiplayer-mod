@@ -70,10 +70,10 @@ pwsh -NoProfile -File tests/test_npc_gunsling_task_recovery.ps1 `
 
 具名场景：Paid未结束与退出重进、四类型新对象/实际fallback、三种失败和错误beam、指定枪新实例/满枪栏null、King完成但侍从待领、later TalkingPlayer、真实物品/退款动作后的sequence切点、满栏实际地面礼物领取前后、Rainbow、已失败/已领取重启、房间权威及远房inactive首次启动、重复事务、跨层和旧无task。
 
-夹具执行整段task产品、实际Capture/Encode/DecodeClientJournal及RestoreClientJournalTransaction、真实NpcTradeLedger嵌套codec、所列原生checker和各给取动作、CheckRoom及LootEngine两给物函数。PlayMaker调度是按已核资产建模，Finish与空event语义显式；UI、动画、通胀计算/固定15金额、DaveStyle随机池、场景生命周期、房间网络到达、Unity克隆/物理为替身。库存与PickupState codec只模拟先前已接受的字段恢复和新实例，不冒库存全测；钱包/身份/空contribution/vitals替身不代其事务验收，非空无关trade抛范围外。Gift切点是在实际动作完成后截取journal，不伪造领奖位。没有执行完整Unity/网络/磁盘framing，不使用WINDOW。
+夹具执行整段task产品、实际Capture/Encode/DecodeClientJournal及RestoreClientJournalTransaction、真实NpcTradeLedger嵌套codec及jail codec、实际6560220d旧12和8eb412c9旧13 payload writer、所列原生checker和各给取动作、CheckRoom及LootEngine两给物函数。PlayMaker调度是按已核资产建模，Finish与空event语义显式；UI、动画、通胀计算/固定15金额、DaveStyle随机池、场景生命周期、房间网络到达、Unity克隆/物理为替身。库存与PickupState codec只模拟先前已接受的字段恢复和新实例，不冒库存全测；钱包/身份/空contribution/vitals替身不代其事务验收，非空无关trade/jail玩法恢复抛范围外（jail数据编解码可真实共存）。Gift切点是在实际动作完成后截取journal，不伪造领奖位。没有执行完整Unity/网络/磁盘framing，不使用WINDOW。
 
 ## 整合约束与剩余缺证
 
-392 PR1071已进main8eb412c9，CJ13接受12，HCP14。本票起点未含jail；正常merge后必须按npcTransactions→jail→task排列，旧12无jail/task、旧13无task均未知。最终CJ14接受13/12由主线协调，本票不改版本常量；整合前不可把分支尾布局当发行格式。
+392 PR1071已进main8eb412c9，CJ13接受12，HCP14。本票已正常merge到5c1b79fa并解决唯一journal追加冲突，按npcTransactions→jail→task排列，旧12无jail/task、旧13无task均未知。最终CJ14接受13/12由主线协调，本票不改版本常量；协调前不可把分支尾布局当发行格式。
 
 #1073的17b5abd5提供侍从具名个人来源caller，本票不重复该条件，最终正常merge含它之后再冻结执行满栏场景。不是复用1059旧结论。恢复不重演已经完成的成功/失败/礼物统计；原生全局存档与客户端journal不是同一个磁盘事务，不声称任意机器掉电时两个文件原子提交。无task的历史库存保原状，不追认任务。两名不同本地玩家的库存跨进程迁移不是现客户端primary journal能力；later TalkingPlayer测试使用当前本地primary更替，真实领奖不绑付款人。

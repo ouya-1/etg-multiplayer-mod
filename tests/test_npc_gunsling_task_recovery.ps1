@@ -91,10 +91,10 @@ $report = [ordered]@{
     window = 'NOT_USED'
     boundaries = @(
         'Whole Gunsling task product partial and actual journal capture/encode/decode and restore transaction execute.'
-        'Actual native TakeConsumable, SetMode, ModeSwitchboard, SpawnGunslingGun, complete checker, SpawnPickup, GiveConsumable, ChangeSaveStat and LootEngine grant methods execute.'
+        'Actual native TakeConsumable, SetMode, ModeSwitchboard, SpawnGunslingGun, complete checker, CheckRoom, SpawnPickup, GiveConsumable, ChangeSaveStat and LootEngine grant methods execute.'
         'Real Harmony installs product hooks and existing personal reward site transpiler. FSM schedules the selected named asset actions; UI, scene lifecycle and PlayMaker implementation are models.'
         'Inventory snapshot/apply and pickup codecs model the previously accepted MinusOne restoration; this suite tests binding to a new instance, not equipment serialization again.'
-        'Recovery ownership checks, wallet ledger, vitals, empty NPC ledgers and room authority arrival are explicit boundaries. Nonempty unrelated ledgers throw.'
+        'Actual nested trade codec, jail codec and legacy12/13 payload writers execute. Recovery ownership, wallet, vitals, empty contributions and room authority arrival are modeled. Nonempty unrelated gameplay restore throws.'
         'DaveStyle selection chooses one fixture item; native full-inventory overflow runs, SpewLoot/Instantiate are models with personal-source marking. No random-pool, actual physics or rendering claim.'
         'No socket, Unity, installed game execution or disk journal file framing is tested. Format constants and client13/14 coordination remain with main.'
     )
@@ -126,9 +126,16 @@ try {
         'src/EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop', 'ClientRecoveryJournal', 'CaptureClientJournal', 'EncodeClientJournal', 'DecodeClientJournal')
         'src/EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction', 'CleanupClientRecoveryStage')
         'src/EtgMultiplayerNpcPersonalRewards.cs' = @('NpcPersonalRewardSiteTranspiler', 'NpcPersonalGivePrefab')
+        'src/EtgMultiplayerNpcJailRecovery.cs' = @('NpcJailFlags', 'NpcJailRecovery', 'NpcJailFsmRecovery', 'WriteNpcJailRecovery', 'ReadNpcJailRecovery')
     }
     foreach ($file in $selections.Keys) {
         foreach ($member in (Members (Read-Product $file) 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
+    }
+    foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'))) {
+        $legacyLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryJournal.cs'))
+        if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy writer: $($legacy[0])" }
+        $legacyWriter = (Members ($legacyLines -join "`n") 'EtgMultiplayerPlugin' @('EncodeClientJournal'))
+        $product.Add($legacyWriter.Replace('EncodeClientJournal(', ($legacy[1] + '(')))
     }
     $product.Add('}}')
     $null = Write-Scratch 'ProductMembers.cs' ($product -join "`n")
@@ -157,6 +164,7 @@ try {
     }
     $native.Add('}')
     $nativeText = ($native -join "`n") -replace '(?m)^(\s*)(public override void OnEnter\()', '$1[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]$1$2'
+    $nativeText = $nativeText -replace '(?m)^(\s*)(private void (?:Succeed|Fail)\()', '$1[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]$1$2'
     $null = Write-Scratch 'NativeMembers.cs' $nativeText
     $exe = Join-Path $output 'NpcGunslingTaskTests.exe'
     $scratch.Add($exe)

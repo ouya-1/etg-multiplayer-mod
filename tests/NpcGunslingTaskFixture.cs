@@ -17,7 +17,8 @@ namespace UnityEngine
         public static implicit operator bool(Object value) { return value != null && !value.destroyed; }
         public static void Destroy(Object value) { if (value != null) value.destroyed = true; }
         public static T[] FindObjectsOfType<T>() where T : Object
-        { return objects.OfType<T>().Where(value => !value.destroyed).ToArray(); }
+        { return objects.OfType<T>().Where(value => !value.destroyed
+            && (!(value is Component) || ((Component)(Object)value).gameObject.activeInHierarchy)).ToArray(); }
         public static GameObject Instantiate(GameObject source, Vector3 position, Quaternion rotation)
         {
             PickupObject original = source.GetComponent<PickupObject>();
@@ -56,6 +57,7 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float first, float second) { x = first; y = second; }
         public static Vector2 zero { get { return new Vector2(); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y); }
     }
@@ -408,7 +410,11 @@ public class GameUIRoot
 public enum GungeonFlags
 {
     GUNSLING_KING_CHALLENGE_TYPE_ONE_COMPLETE, GUNSLING_KING_CHALLENGE_TYPE_TWO_COMPLETE,
-    GUNSLING_KING_CHALLENGE_TYPE_THREE_COMPLETE, GUNSLING_KING_CHALLENGE_TYPE_FOUR_COMPLETE, GUNSLING_KING_ACTIVE_IN_FOYER
+    GUNSLING_KING_CHALLENGE_TYPE_THREE_COMPLETE, GUNSLING_KING_CHALLENGE_TYPE_FOUR_COMPLETE, GUNSLING_KING_ACTIVE_IN_FOYER,
+    FRIFLE_ACTIVE_IN_FOYER, LOST_ADVENTURER_RESCUED_FROM_CELL, SHOP_GOOP_ACTIVE, SHOP_HAS_MET_BEETLE,
+    META_SHOP_ACTIVE_IN_FOYER, SHOP_KEY_ACTIVE, GUNSLING_KING_RESCUED_FROM_CELL, SHOP_BLANK_ACTIVE,
+    SHOP_CURSE_ACTIVE, LEDGEGOBLIN_ACTIVE_IN_FOYER, LEDGEGOBLIN_COMPLETED_FIRST_DUNGEON,
+    LEDGEGOBLIN_COMPLETED_SECOND_DUNGEON, LEDGEGOBLIN_COMPLETED_THIRD_DUNGEON, VAMPIRE_RELEASED, SYNERGRACE_UNLOCKED
 }
 public enum TrackedStats { GUNSLING_KING_CHALLENGES_FAILED, GUNSLING_KING_CHALLENGES_COMPLETED }
 public class GameStatsManager
@@ -578,6 +584,9 @@ namespace EtgMultiplayer
         private void InstallLocalNpcTrades(object records) { }
         private static void InstallRecoveryWallet(WalletApplication wallet, WalletApplication after) { }
         private void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
+        private void RestoreNpcJailRecovery(ClientJournalRestore restore)
+        { if (restore.snapshot.jail != null) throw new NotSupportedException("Jail gameplay is outside this fixture."); }
         private void LogBoth(string message) { Console.WriteLine("PRODUCT " + message); }
         public static DebrisObject NpcBlacksmithSpawnItem(GameObject item, Vector3 position, Vector2 direction,
             float force, bool invalid, bool poof, bool height, SpawnPickup action)

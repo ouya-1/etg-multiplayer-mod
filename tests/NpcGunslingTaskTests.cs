@@ -353,10 +353,20 @@ namespace EtgMultiplayer
             restored = Fresh(); restored.myFloor = 5; restored.RestoreClientJournalTransaction(journal);
             Check(restored.npcGunslingTasks.Count == 0, "old floor task does not bind new floor NPC");
             original = Fresh(); original.Pay(GunslingChallengeType.SPECIFIC_GUN, true);
-            journal = original.CaptureClientJournal(); journal.gunslingTasks.Clear();
-            restored = Restart(EncodeClientJournal(journal));
+            journal = original.CaptureClientJournal();
+            ClientRecoveryJournal current = DecodeClientJournal(EncodeClientJournal(journal));
+            journal.gunslingTasks.Clear();
+            restored = Restart(EncodeLegacy12(journal));
             Check(restored.npcGunslingTasks.Count == 0 && GameManager.Instance.PrimaryPlayer.inventory.AllGuns[0].IsMinusOneGun,
-                "legacy journal does not invent paid task from MinusOne or permanent flags");
+                "actual legacy12 writer does not invent paid task from MinusOne or permanent flags");
+            restored = Restart(EncodeLegacy13(journal));
+            Check(restored.npcGunslingTasks.Count == 0, "actual legacy13 writer retains unknown task");
+            current.jail = new NpcJailRecovery { held = 1 };
+            current.jail.unlocked.Add(42);
+            ClientRecoveryJournal combined = DecodeClientJournal(EncodeClientJournal(current));
+            Check(combined != null && combined.jail.held == 1 && combined.jail.unlocked.Single() == 42
+                && combined.gunslingTasks.Single().phase == NpcGunslingPhase.Active,
+                "real jail section precedes task without consuming task bytes");
         }
 
         private static void PaidExitAndCompletedTarget()
