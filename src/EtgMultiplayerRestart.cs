@@ -143,6 +143,10 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
             gunslingerRelayPending = false;
+            if (GameManager.LastUsedPlayerPrefab != null
+                && GameManager.LastUsedPlayerPrefab.GetComponent<PlayerController>().characterIdentity == PlayableCharacters.Gunslinger
+                && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))
+                GameManager.LastUsedPlayerPrefab = (GameObject)ResourceCache.Acquire("PlayerEevee");
             try
             {
                 ReleaseRecoveryProtection();
