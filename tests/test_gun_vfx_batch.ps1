@@ -1,0 +1,145 @@
+#requires -Version 7.0
+param([string]$OutputDirectory, [string]$BaselineRevision = 'a1bf5cd9')
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+$run = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\') } else {
+    Join-Path $tempRoot ('etgm-gun-vfx-batch-' + [Guid]::NewGuid().ToString('N'))
+}
+if (-not $run.StartsWith($tempRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-Path -LiteralPath $run)) { throw 'Output must be a fresh TEMP child.' }
+$ancestor = Get-Item -LiteralPath (Split-Path -Parent $run)
+while ($null -ne $ancestor) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse output ancestor.' }
+    $ancestor = $ancestor.Parent
+}
+$null = New-Item -ItemType Directory -Path $run
+$runOwner = (Get-Acl -LiteralPath $run).Owner
+$generated = [Collections.Generic.List[string]]::new()
+$result = [ordered]@{
+    issue = 1029; status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
+    boundary = 'Actual queue/drain, operation flags, exact placed-visual publication statements, replay dedup, pool/count selection, reload scene dispatch and pose gate. Footer field transport, Unity pools/resources/anchors, lease lookup, LifeOrb/child effects and reload scene resource spawning are fixtures. No game execution or pixel acceptance.'
+}
+function Read-Source([string]$Relative, [string]$Revision) {
+    if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $Relative)) }
+    $text = git -C $project show "${Revision}:$Relative"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline $Relative" }
+    return $text -join "`n"
+}
+try {
+    Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+    Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+    $names = @('RemoteGunVisual', 'RemoteGunVfxLease', 'GunVfxSpawnScope', 'gunVfxSpawnScope',
+        'PhaseIdle', 'PhaseThrowPrep', 'localOperationId', 'FlagFireCaptured', 'FlagFinalPool', 'FlagCriticalPool',
+        'FlagEmptyReload', 'FlagShotCountMask', 'GunVfxFireNormal', 'GunVfxFireFinal', 'GunVfxFireCritical',
+        'GunVfxReloadNormal', 'GunVfxReloadEmpty', 'GunVfxReloadSceneSpawnOnReload', 'GunVfxReloadSceneShovelDig',
+        'GunVfxEventQueueCapacity', 'GunVfxEventsPerSample', 'GunVfxEvent', 'gunVfxEvents',
+        'gunVfxCaptured', 'gunVfxDropped', 'gunVfxOverCap', 'gunVfxSpawned', 'gunVfxFinalSpawned',
+        'gunVfxCriticalSpawned', 'gunVfxReloadSpawned', 'gunVfxEmptySpawned',
+        'reloadScenePendingGun', 'reloadScenePendingBits', 'reloadSceneDeferred', 'reloadSceneDedup',
+        'QueueGunVfxEvent', 'DrainGunVfxEvents', 'UpdateOperation', 'ReplayRemoteGunVfx', 'ReplayRemoteGunFire',
+        'ReplayRemoteGunReload', 'GunVfxPoolUsable', 'ReplayRemoteReloadScene', 'ReloadSceneEventFresh')
+    $protocolNames = @('WireSessionKey', 'SourceTickCodec', 'RemotePoseGate', 'RemotePoseWatermark', 'PoseAcceptResult', 'PoseReject')
+    $controls = @('candidate')
+    if ($BaselineRevision) { $controls += 'baseline' }
+    foreach ($control in $controls) {
+        $revision = if ($control -eq 'baseline') { $BaselineRevision } else { '' }
+        $source = Read-Source 'src/EtgMultiplayerWeapons.cs' $revision
+        $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
+        $members = [Collections.Generic.List[string]]::new()
+        foreach ($name in $names) {
+            $nodes = @($syntax.DescendantNodes() | Where-Object {
+                if ($_.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { return $false }
+                if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                    return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+                }
+                return $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+            })
+            if ($nodes.Count -ne 1) { throw "Expected one member $name" }
+            $members.Add($source.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
+        }
+        $publisher = @($syntax.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'UpdateRemotePrimaryGunVisual'
+        })
+        if ($publisher.Count -ne 1) { throw 'Expected one primary visual publisher.' }
+        $statements = @($publisher[0].Body.Statements)
+        $start = -1
+        $end = -1
+        for ($index = 0; $index -lt $statements.Count; $index++) {
+            $statementText = $statements[$index].ToString()
+            if ($statementText.StartsWith('visual.lastOperationId = peer.remoteOperationId;', [StringComparison]::Ordinal)) { $start = $index }
+            if ($statementText.StartsWith('UpdateRemoteChargeVisual(', [StringComparison]::Ordinal)) { $end = $index - 1 }
+        }
+        if ($start -lt 0 -or $end -lt $start) { throw 'Cannot locate placed-visual publication slice.' }
+        $publication = $source.Substring($statements[$start].Span.Start,
+            $statements[$end].Span.End - $statements[$start].Span.Start)
+        $members.Add("private void PublishPlacedGunForFixture(int slot, Peer peer, RemoteGunVisual visual) {`n" + $publication + "`n}")
+        $protocolSource = Read-Source 'src/EtgMultiplayerProtocol.cs' $revision
+        $protocolSyntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($protocolSource).GetRoot()
+        $protocol = [Collections.Generic.List[string]]::new()
+        foreach ($name in $protocolNames) {
+            $nodes = @($protocolSyntax.DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+            })
+            if ($nodes.Count -ne 1) { throw "Expected one protocol type $name" }
+            $protocol.Add($protocolSource.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
+        }
+        $slice = Join-Path $run "$control-Slices.cs"
+        $executable = Join-Path $run "$control-GunVfxBatch.exe"
+        $generated.Add($slice)
+        $generated.Add($executable)
+        [IO.File]::WriteAllText($slice,
+            "using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+            ($members -join "`n") + "`n}`n" + ($protocol -join "`n") + "`n}", [Text.UTF8Encoding]::new($false))
+        $entry = [ordered]@{ control = $control; compilerExit = $null; testExit = $null; checks = 0; failures = @() }
+        $result.runs += $entry
+        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/out:$executable" $slice (Join-Path $PSScriptRoot 'GunVfxBatchTests.cs') 2>&1 |
+            Set-Content -LiteralPath (Join-Path $run "$control-compile.log") -Encoding utf8
+        $entry.compilerExit = $LASTEXITCODE
+        if ($entry.compilerExit -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
+        $lines = @(& $executable 2>&1)
+        $entry.testExit = $LASTEXITCODE
+        $lines | Set-Content -LiteralPath (Join-Path $run "$control-test.log") -Encoding utf8
+        $lines | Write-Output
+        $summary = @($lines | Where-Object { $_ -match '^GUN-VFX-BATCH checks=\d+ failures=\d+$' })
+        if ($summary.Count -ne 1) { throw "$control fixture did not finish." }
+        $null = $summary[0] -match 'checks=(\d+) failures=(\d+)'
+        $entry.checks = [int]$Matches[1]
+        $entry.failures = @($lines | Where-Object { $_ -match '^FAIL ' } | ForEach-Object { $_.Substring(5) })
+        if ($control -eq 'candidate') {
+            if ($entry.testExit -ne 0 -or $entry.failures.Count -ne 0) { throw 'Candidate fixture failed.' }
+        } else {
+            if ($entry.testExit -ne 1) { throw 'Baseline did not report behavioral failure.' }
+            foreach ($required in @('mixed-pool-order-0', 'mixed-pool-order-1', 'mixed-pool-order-2',
+                'reload-identical-batches-both-rendered', 'reload-mixed-pool-order')) {
+                if ($entry.failures -cnotcontains $required) { throw "Baseline missed target failure: $required" }
+            }
+        }
+    }
+    $result.status = 'passed-offline'
+} catch {
+    $result.status = 'failed'
+    $result.error = $_.Exception.Message
+    Write-Output $result.error
+} finally {
+    $ancestor = Get-Item -LiteralPath $run
+    while ($null -ne $ancestor) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse cleanup ancestor.' }
+        $ancestor = $ancestor.Parent
+    }
+    if ((Get-Acl -LiteralPath $run).Owner -cne $runOwner) { throw 'Output owner changed.' }
+    $active = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase) })
+    if ($active.Count) { throw 'Output has active consumers.' }
+    foreach ($path in $generated) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $item = Get-Item -LiteralPath $path
+        if ($item.DirectoryName -ine $run -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-Acl -LiteralPath $path).Owner -cne $runOwner) { throw 'Generated output owner or location changed.' }
+        Remove-Item -LiteralPath $path
+    }
+    $result.cleanup = 'Generated slices and executables removed; compile/test logs and result retained.'
+    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
+}
+if ($result.status -ne 'passed-offline') { exit 1 }

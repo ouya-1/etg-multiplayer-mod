@@ -126,6 +126,7 @@ namespace EtgMultiplayer
             // second gun's operation state from the primary hand's slot.
             public ushort lastOperationId;
             public byte lastPhase;
+            public uint lastFirePoseSequence;
         }
 
         // #225: one pose sample's secondary weapon block, decoded by IngestWeaponFooter.  It is kept
@@ -1915,14 +1916,13 @@ namespace EtgMultiplayer
             visual.stateFlags = peer.remoteGunState;
             visual.lastOperationId = peer.remoteOperationId;
             visual.lastPhase = peer.remotePhase;
+            visual.drawReady = true;
             remoteGunVisuals[slot] = visual;
             // lane #217: replay this sample's captured native pool calls now that the gun this
             // process draws is placed (plan §6 names this consumption point).  Only a fully
             // placed visual gets here, so a pool event can never invent a gun object; the native
             // spawn work itself lives in ReplayRemoteGunVfx, wired by InstallGunPresentationHooks.
             if (remoteGunVfxReplay != null) { try { remoteGunVfxReplay(slot); } catch (Exception) { } }
-            visual.drawReady = true;
-            remoteGunVisuals[slot] = visual;
             // Lane #221: the charge VFX consumer runs only after the gun this process draws is
             // placed, so its anchor rides the same sample and aim as the gun.  It is the merged
             // file's only charge consumer and shares no mutable state with the #217/#222/#228
@@ -3075,8 +3075,11 @@ namespace EtgMultiplayer
             }
             int fireCount = 0, reloadCount = 0, emptyReloadCount = 0;
             bool final = false, critical = false;
+            byte fireKind = 0;
+            bool deferFire = false;
             int drained = 0;
-            while (drained < GunVfxEventsPerSample && gunVfxEvents.Count > 0)
+            int pending = gunVfxEvents.Count;
+            while (pending-- > 0)
             {
                 GunVfxEvent captured = gunVfxEvents.Dequeue();
                 if (!object.ReferenceEquals(captured.gun, gunInHand))
@@ -3084,7 +3087,17 @@ namespace EtgMultiplayer
                     gunVfxDropped++;
                     continue;
                 }
+                bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
+                    || captured.kind == GunVfxFireCritical;
+                if (drained >= GunVfxEventsPerSample
+                    || (isFire && (deferFire || (fireCount > 0 && captured.kind != fireKind))))
+                {
+                    if (isFire) deferFire = true;
+                    gunVfxEvents.Enqueue(captured);
+                    continue;
+                }
                 drained++;
+                if (isFire) fireKind = captured.kind;
                 switch (captured.kind)
                 {
                     case GunVfxFireNormal: fireCount++; break;
@@ -3563,10 +3576,14 @@ namespace EtgMultiplayer
                     | FlagShotCountMask));
                 if ((flags & FlagFireCaptured) != 0
                     && (peer.remoteOperationId != lease.lastFireOperationId
-                        || fireFlags != lease.lastFireFlags))
+                        || fireFlags != lease.lastFireFlags
+                        || (peer.remotePhase == PhaseReload
+                            && peer.poseGate.Watermark.PoseSeq != visual.lastFirePoseSequence)))
                 {
                     lease.lastFireOperationId = peer.remoteOperationId;
                     lease.lastFireFlags = fireFlags;
+                    visual.lastFirePoseSequence = peer.poseGate.Watermark.PoseSeq;
+                    remoteGunVisuals[slot] = visual;
                     ReplayRemoteGunFire(peer, lease, slot, angle, visual.mirrored, fireFlags);
                 }
                 if (peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
