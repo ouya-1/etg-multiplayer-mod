@@ -132,6 +132,7 @@ public class AmmoPickup : PickupObject { public enum AmmoPickupMode { Full, Spre
 public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
 public class CurrencyPickup : PickupObject { public int currencyValue; }
 public class SilencerItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
 public class EncounterTrackable : Component { public bool PrerequisitesMet() { return true; } }
 public class DebrisObject : Component { }
 public class MajorBreakable { public int breaks; public void Break(Vector2 direction) { breaks++; } }
@@ -177,6 +178,8 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, PacketSize = 24;
+        private const int NpcJailKeyId = 392;
+        private int myFloor = 1;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = 151;
         private int nextPickupNetId = 1, nextDropId = 1, hostFloorCounter = 1;

@@ -21,6 +21,7 @@ public class AmmoPickup : PickupObject { }
 public class KeyBulletPickup : PickupObject { }
 public class CurrencyPickup : PickupObject { }
 public class SilencerItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject { }
 
 public class DebrisObject
 {

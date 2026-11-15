@@ -62,6 +62,7 @@ public enum CustomSynergyType { COIN_KING_OF_HEARTS }
 public class Gun { public bool CanGainAmmo, InfiniteAmmo; public int ammo, AdjustedMaxAmmo; }
 public class PlayerController
 {
+    public readonly System.Collections.Generic.List<PickupObject> additionalItems = new System.Collections.Generic.List<PickupObject>();
     public bool IsGhost, HealthAndArmorSwapped, synergy;
     public HealthHaver healthHaver;
     public SpeculativeRigidbody specRigidbody;
@@ -94,6 +95,11 @@ public partial class HealthPickup : PickupObject
 }
 public class AmmoPickup : PickupObject { public bool pickedUp; }
 public class SilencerItem : PickupObject { public bool ForceAsExtant; }
+public class NPCCellKeyItem : PickupObject
+{
+    public bool IsBeingDestroyed, enabled;
+    public void DropLogic() { throw new NotSupportedException("No jail key in heart conversion fixture"); }
+}
 public static class PickupObjectDatabase { public static PickupObject source; public static PickupObject GetById(int id) { return source; } }
 public static class AkSoundEngine { public static int calls; public static void PostEvent(string name, GameObject value) { calls++; } }
 public static class LootEngine

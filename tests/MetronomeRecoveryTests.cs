@@ -132,6 +132,7 @@ public class AmmoPickup : PickupObject { public enum AmmoPickupMode { Full, Half
 public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
 public class CurrencyPickup : PickupObject { public int currencyValue; }
 public class SilencerItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject { }
 public class Bloodthirst { }
 public enum PlayableCharacters { Pilot }
 public enum ChallengeModeType { None }
@@ -248,6 +249,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
+        private const int NpcJailKeyId = 392;
         public static EtgMultiplayerPlugin Instance;
         private bool applyingPickupGrant, spawningSharedPickup, hosting;
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();
